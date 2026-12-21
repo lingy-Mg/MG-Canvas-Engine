@@ -601,7 +601,7 @@ python -B scripts/check-ai-browser.py --png --arrange --out (Join-Path $env:TEMP
 
 只在独立组件上触发动作。脑图主题、流程节点、表格等可作为 `target`。用 `control` 新建，`configureInteraction` 和 `configureScript` 仅编辑已有组件。见[原生控件示例](../skills/mg-canvas-diagrams/examples/components.json)。纯前端调试见[带工程预览](Device-Testing.md#纯前端与画板数据)。
 
-用 `tools --script variants` 查看各类型的样式，或用 `tools --script variants.select` 只读选择类。实时调用 `canvas_read` 时传 `{"detail":"status","script":"variants.select"}`。可在 [体验走查批次](../skills/mg-canvas-diagrams/examples/review-controls.json) 中查看评分、标签页、穿梭框与单元格双向同步。控件的 `config.kind` 表示数据类型，`config.settings.variant` 选择具体控件。推荐只查询要用的类型。旧引擎不认识新增字段时，先换用更新的引擎。
+用 `tools --script variants` 查看各类型的样式，或用 `tools --script variants.select` 只读选择类。实时调用 `canvas_read` 时传 `{"detail":"status","script":"variants.select"}`。可在 [体验走查批次](../skills/mg-canvas-diagrams/examples/review-controls.json) 中查看评分、标签页、穿梭框与单元格双向同步。控件的 `config.kind` 表示数据类型，`config.settings.variant` 选择具体功能或样式。相同用途只创建一个对象，改样式时保留原值、选项、绑定和脚本。普通单行输入用 `kind:"text"`，下划线用 `settings:{variant:"line"}`。邮箱保留 `variant:"email"`，用 `fieldStyle:"line"` 叠加下划线。只显示结果用 `display`，只读输入用 `settings.readOnly:true`。新建不再接受 `variable`。旧引擎不认识新增字段时，先换用更新的引擎。
 
 例如 `{"op":"control","id":"rating","label":"体验","x":80,"y":100,"config":{"version":1,"kind":"number","min":0,"max":5,"step":1,"value":"4","settings":{"variant":"rating","feedback":"success","feedbackText":"已记录"}}}`。可省略宽高采用该样式的起始尺寸。给长标题和大字号留出额外空间。`canvas_snapshot` 只含画布像素，浏览器界面截图才能看到原生控件和弹层。详见[组件指南](Interaction-Guide.md#查找组件与调整状态)。
 

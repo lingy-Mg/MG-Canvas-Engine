@@ -4,6 +4,8 @@ import type {Point} from "../core/geometry.ts";
 import {readField,type Lookup} from "./interaction-values.ts";
 
 export type ComponentKind=Exclude<ControlKind,"hotspot">;
+// Old documents may still contain a variable object with a stable script identity.
+export type InsertKind=Exclude<ComponentKind,"variable">;
 export type Component=ShapeObject&{interaction:Interaction&{kind:ComponentKind}};
 // Ordinary shapes, cards, connectors, topic hotspots and table links never own a live input.
 export function isComponent(item?:BoardObject):item is Component{
@@ -25,7 +27,7 @@ export const skins=[
   {name:"危险",fill:"#FFE7E8",stroke:"#C94454"},
   {name:"深色",fill:"#292723",stroke:"#54514D"}
 ] as const;
-export const presets:Record<ComponentKind,[string,number,number,Partial<Interaction>?]>={
+export const presets:Record<InsertKind,[string,number,number,Partial<Interaction>?]>={
   button:["按钮",164,48,{value:"false"}],
   checkbox:["复选框",176,46,{value:"false"}],
   switch:["开关",168,46,{value:"true"}],
@@ -41,12 +43,11 @@ export const presets:Record<ComponentKind,[string,number,number,Partial<Interact
   task:["待完成的任务",224,48,{task:{}}],
   progress:["进度",256,50,{value:"60"}],
   display:["文本",220,48,{value:"待更新"}],
-  variable:["共享值",220,52],
   form:["填写表单",184,48],
   gantt:["任务甘特图",394,192]
 };
 
-export function newComponent(kind:ComponentKind,id:string,at:Point):Component{
+export function newComponent(kind:InsertKind,id:string,at:Point):Component{
   const [label,width,height,config]=presets[kind];
   const {fill,stroke}=skins[kind==="button"||kind==="form"?1:0];
   const group=["button","task","gantt","display","progress"].includes(kind)?{}:{settings:{group:"表单 1"}};

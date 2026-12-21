@@ -30,7 +30,7 @@ def exercise(page, samples):
                 new Set(labels.map(l=>l.offsetTop)).size,
                 !choices||choices.scrollHeight<=choices.clientHeight+1];
     })""")
-    assert len({(kind, style) for _,kind,style,*_ in visible}) == 72
+    assert len({(kind, style) for _,kind,style,*_ in visible}) == 68
     for key,kind,style,layout,lines,fits in visible:
         c = samples[key]
         assert (kind,style,layout)==(c["kind"],c["settings"]["variant"],c["settings"].get("layout")), key
@@ -63,9 +63,14 @@ def exercise(page, samples):
     field("date1").fill("2027-03-10")
     expect(field("dates1").first).to_have_value("2027-03-10")
     expect(widget("gantt0")).to_contain_text("2027-03-10 至 2027-03-15")
-    field("variable2").fill("v3.9")
-    field("variable2").press("Enter")
+    expect(widget("build2")).to_have_attribute("data-kind","text")
+    field("build2").fill("v3.9")
+    field("build2").press("Enter")
     expect(widget("display2")).to_contain_text("v3.9")
+    expect(widget("display1")).to_contain_text("v2.1")
+    page.keyboard.press("Control+z")
+    expect(field("build2")).to_have_value("v2.2")
+    expect(widget("display2")).to_contain_text("v2.2")
     widget("form1").locator(".mc-action").click()
     dialog=page.get_by_role("dialog")
     expect(dialog).to_be_visible()
@@ -133,7 +138,7 @@ def check():
         exercise(page,{op["id"]:op["config"] for op in ops if op["op"]=="control"})
         assert not errors, errors
         browser.close()
-        print("Verified 88 native controls, all 72 variants, row/column/grid bindings, stepper, form, naming and appearance")
+        print("Verified 88 native controls, 68 base variants, linked version fields, row/column/grid bindings, stepper, form, naming and appearance")
 
 
 if __name__=="__main__":

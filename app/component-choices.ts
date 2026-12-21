@@ -14,7 +14,9 @@ export function drawChoices(ctx:FaceContext,options:readonly string[],optionLabe
     if(c.kind!=="multi")return submit(key);
     // Preserve the same canonical option order as ordinary checkbox groups.
     const next=options.filter(v=>v===key?!selected.has(v):selected.has(v));
-    if(next.length||!c.settings?.required)submit(next.join("、"));
+    // The native checkbox has already toggled. Submit even an empty selection
+    // so shared validation restores the prior face when the field is required.
+    submit(next.join("、"));
   };
   const state={...ctx,options,label:optionLabel,selected,change,clearable};
   box.append(title);

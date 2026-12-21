@@ -8,11 +8,14 @@ import {exposeCanvasTools} from "../app/canvas-webmcp.ts";
 import type {BoardDocument} from "../core/document.ts";
 import {zoomAt} from "../core/geometry.ts";
 import {AssetVault} from "../features/image-assets.ts";
+import {captureClipboard,decodeClipboard,encodeClipboard,pasteClipboard} from "../features/clipboard.ts";
+import {shapePreset} from "../features/flow.ts";
+import {scriptObjects} from "../features/script-objects.ts";
 import {animatedGif} from "./fixtures/images.ts";
 import {canvasToolDefinitions} from "../platform/canvas-tools.ts";
 import {createLiveCommands} from "../platform/live-commands.ts";
 import type {BlockReason} from "../platform/live-commands.ts";
-import {decodeProject} from "../platform/project.ts";
+import {decodeProject,encodeProject} from "../platform/project.ts";
 import {SceneProjection} from "../scene/projector.ts";
 import {EditorSession} from "../session/editor.ts";
 
@@ -815,6 +818,55 @@ test("AI authors a linked report, rehearses a script without running it and comm
   assert.ok(Array.isArray(info.results)&&info.results[0].applied===false&&info.results[0].changes[0].to==="true");
   await b.call("canvas_edit",batch(b.revision(),"forbidden",[{op:"triggerInteraction",id:"sign"}]),"INVALID");
   assert.equal(doc,b.editor.doc);b.editor.undo();assert.equal(b.editor.doc,initial);
+});
+
+test("MCP only offers text for single-line values and rejects new legacy controls atomically",async()=>{
+  const b=board(),baseRevision=b.revision();
+  const help=await b.call("canvas_read",{detail:"status",script:"controls"});
+  const kinds=(help.script as {controls:string}).controls.split(", ");
+  assert.ok(kinds.includes("text")&&!kinds.includes("variable"));
+  await b.call("canvas_read",{detail:"status",script:"variants.variable"},"INVALID");
+  const id="draft",config={kind:"variable",version:1,value:"v1"};
+  const input={op:"control",id,x:0,y:0,label:"版本草稿",config:{...config,kind:"text"}};
+  const program=(kind:string)=>({...input,config:{version:2,kind:"button",command:"script",
+    script:'let field = control.create("'+kind+'", "版本号", 0, 80)'}});
+  const trial={op:"previewScript",id};
+  const batches=[
+    [{...input,config}],
+    [input,{op:"configureInteraction",id,config}],
+    [input,{op:"configureScript",id,config:{...config,version:2,trigger:"change",script:'require(true,"ok")'}}],
+    [{op:"create",value:{...shapePreset("process",{x:0,y:0},id),interaction:config}}],
+    [program("variable"),trial]
+  ];
+  for(const [i,operations] of batches.entries()){
+    await b.call("canvas_edit",batch(baseRevision,"invalid-"+i,operations),"INVALID");
+    assert.equal(b.revision(),baseRevision);assert.deepEqual(b.editor.doc.order,[]);
+  }
+  const plan=await b.call("canvas_plan",{baseRevision,operations:[program("text"),trial]});
+  assert.ok(Array.isArray(plan.results)&&plan.results.at(-1).added===1);
+});
+
+test("legacy variable IDs, bindings and values survive MCP edits, undo, save and clipboard",async()=>{
+  const id="old",config={kind:"variable",version:1,value:"v1"} as const;
+  const old={...shapePreset("process",{x:0,y:0},id),interaction:config};
+  const b=board({document:{...blank,schemaVersion:9,order:[id],objects:{old}},assets:[]});
+  const before=b.editor.doc;
+  await b.call("canvas_edit",batch(b.revision(),"revise",[
+    {op:"configureInteraction",id,config:{...config,settings:{variant:"filled"}}},
+    {op:"triggerInteraction",id,input:"v2"},
+    {op:"control",id:"echo",x:0,y:80,label:"版本",config:{version:2,kind:"display",script:'bind(object("共享变量01").value)'}}
+  ]));
+  b.editor.undo();assert.equal(b.editor.doc,before);b.editor.redo();
+  const doc=decodeProject(encodeProject(b.editor.doc,b.vault)).document;
+  assert.deepEqual(scriptObjects(doc).resolve("共享变量01"),{id});
+  assert.deepEqual(doc.objects.old.interaction,{...config,value:"v2",settings:{variant:"filled"}});
+  assert.deepEqual(doc.objects.echo.interaction?.target,{id});
+  const copy=captureClipboard(doc,[id,"echo"],b.vault)!;
+  assert.ok(pasteClipboard(b.editor,b.vault,decodeClipboard(encodeClipboard(copy))!));
+  const pasted=b.editor.selectedIds.map(key=>b.editor.doc.objects[key]);
+  const field=pasted.find(o=>o.interaction?.kind==="variable")!;
+  assert.notEqual(field.id,id);assert.equal(field.interaction?.value,"v2");
+  assert.equal(pasted.find(o=>o.interaction?.kind==="display")!.interaction?.target?.id,field.id);
 });
 
 test("script trials validate the staged board and cannot grant privileges or bypass a protected layer",async()=>{

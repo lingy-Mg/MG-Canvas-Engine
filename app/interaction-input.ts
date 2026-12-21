@@ -1,15 +1,16 @@
+import {componentName} from "../features/component-catalog.ts";
 import {isComponent} from "../features/components.ts";
 import type {Interaction} from "../core/interactions.ts";
 import {controlField,enabled,controlSource,readField,statusNames} from "../features/interaction-values.ts";
 import {controlWrites,lookup,choices,transactionFor,validateValue} from "../features/interaction-edits.ts";
 import type {Write} from "../features/interaction-edits.ts";
-import {btn,choose,dialog,el,input,kinds,labelled,names,row} from "./interaction-ui.ts";
+import {btn,choose,dialog,el,input,labelled,names,row} from "./interaction-ui.ts";
 import type {Host} from "./interaction-ui.ts";
 
 /** Form drafts live only in the dialog. Build every write before applying any of them. */
 export function editInputs(host:Host,id:string,c:Interaction,submit:(writes:Write[],done:()=>void)=>void){
   const e=host.editor,doc=e.doc,get=lookup(doc),form=c.kind==="form";
-  const title=(key:string)=>readField(get,{id:key},"text")||kinds[doc.objects[key].interaction!.kind];
+  const title=(key:string)=>readField(get,{id:key},"text")||componentName(doc.objects[key].interaction!);
   const ids=form?doc.order.filter(key=>{
     const a=doc.objects[key].interaction;
     return isComponent(doc.objects[key])&&a&&a.settings?.group===c.settings?.group&&!!a.settings?.group&&!a.disabled&&!a.settings.readOnly&&a.settings.feedback!=="loading"&&

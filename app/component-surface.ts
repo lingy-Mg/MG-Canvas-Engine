@@ -2,14 +2,15 @@ import {screenToWorld,worldToScreen,localToWorld} from "../core/geometry.ts";
 import type {Point} from "../core/geometry.ts";
 import type {Reference} from "../core/interactions.ts";
 import {allocateId} from "../core/id.ts";
-import {library,fromLibrary,isExtra,type LibraryItem} from "../features/component-library.ts";
-import {isComponent,type ComponentKind,type Component} from "../features/components.ts";
-import {btn,el,input,kinds,type Host} from "./interaction-ui.ts";
+import {fromLibrary,type LibraryItem} from "../features/component-library.ts";
+import {families,matchFamily,componentName,type Family} from "../features/component-catalog.ts";
+import {isComponent,type InsertKind,type Component} from "../features/components.ts";
+import {btn,el,input,type Host} from "./interaction-ui.ts";
 import {componentPanel,type ComponentActions} from "./component-panel.ts";
 import {drawFace} from "./component-face.ts";
 import {componentGestures} from "./component-gestures.ts";
 
-const icons:Record<ComponentKind,string>={
+const icons:Record<InsertKind,string>={
   button:"M2 5h20v14H2z M7 12h10",checkbox:"M3 3h18v18H3z M7 12l3 3 7-7",
   switch:"M8 6h8a6 6 0 0 1 0 12H8A6 6 0 1 1 8 6M15 9a3 3 0 1 1 0 6 3 3 0 1 1 0-6",
   select:"M2 5h20v14H2z M6 12h5 M15 11l2 2 2-2",
@@ -21,24 +22,21 @@ const icons:Record<ComponentKind,string>={
   date:"M3 5h18v16H3zM3 10h18M8 3v4M16 3v4M8 15h2",dates:"M2 5h20v16H2zM2 10h20M7 3v4M17 3v4M7 15h10M15 13l2 2-2 2",
   task:"M7 5H4v16h16V5h-3M8 3h8v4H8zM8 14l3 3 5-6",
   progress:"M3 8h18v8H3zM6 11v2M9 11v2M12 11v2",display:"M2 4h20v13H2zM8 21h8M12 17v4M7 10h10",
-  variable:"M8 3Q5 3 5 7v2l-3 3 3 3v2q0 4 3 4M16 3q3 0 3 4v2l3 3-3 3v2q0 4-3 4M10 10l4 4M14 10l-4 4",
   form:"M5 3h14v18H5zM8 7h8M8 11h8M8 16h4",gantt:"M3 3v18h18M7 6h7v2H7zM10 12h10v2H10zM7 17h5"
 };
 const styleIcon:Record<string,string>={
-  rating:"m12 2 3 7 7 1-5 5 1 7-6-4-6 4 1-7-5-5 7-1Z",hearts:"M12 21S2 14 2 8a5.5 5.5 0 0 1 10-3 5.5 5.5 0 0 1 10 3q0 5-10 13Z",
-  search:"M17 10a7 7 0 1 0-14 0 7 7 0 1 0 14 0M15 15l6 6",color:"M12 2Q4 11 4 14a8 8 0 0 0 16 0Q20 11 12 2ZM8 14q0 3 3 4",
-  email:"M3 5h18v14H3ZM3 6l9 7 9-7",url:"m9 15 6-6m-5-2 3-3a5 5 0 0 1 7 7l-3 3M7 10l-3 3a5 5 0 0 0 7 7l3-3",
-  time:"M21 12a9 9 0 1 0-18 0 9 9 0 1 0 18 0M12 6v6l4 2",code:"m7 7-5 5 5 5M17 7l5 5-5 5M14 4l-4 16",
+  rating:"m12 2 3 7 7 1-5 5 1 7-6-4-6 4 1-7-5-5 7-1Z",
+  color:"M12 2Q4 11 4 14a8 8 0 0 0 16 0Q20 11 12 2ZM8 14q0 3 3 4",
+  time:"M21 12a9 9 0 1 0-18 0 9 9 0 1 0 18 0M12 6v6l4 2",datetime:"M3 5h18v8M3 5v16h9M3 10h12M8 3v4M16 3v4M22 17a5 5 0 1 0-10 0 5 5 0 0 0 10 0M17 14v3l2 1",
+  month:"M3 5h18v16H3zM3 10h18M8 3v4M16 3v4M7 14h2m3 0h2m3 0h1M7 17h2m3 0h2",
+  week:"M3 5h18v16H3zM3 10h18M8 3v4M16 3v4M6 14h12v3H6z",
   otp:"M2 7h5v10H2ZM10 7h4v10h-4ZM17 7h5v10h-5Z",tags:"M3 3h9l9 9-9 9-9-9ZM8 7v1",
-  combobox:"M3 5h18v14H3ZM15 11l2 2 2-2M10 11a2.5 2.5 0 1 0-5 0 2.5 2.5 0 0 0 5 0Zm0 2 2 2",
-  tree:"M4 4h5v5H4ZM14 10h6v4h-6Zm0 8h6v4h-6ZM6 9v11h8M6 12h8",cascader:"M3 4h8v12H3Zm10 4h8v12h-8ZM6 8l2 2-2 2m10 0h2m-2 4h2",
-  listbox:"M4 3h16v18H4ZM8 8h8m-8 4h8m-8 4h5",transfer:"M2 4h5v16H2ZM17 4h5v16h-5ZM9 9h6l-2-2m2 8H9l2 2",
+  tree:"M4 4h5v5H4ZM14 10h6v4h-6Zm0 8h6v4h-6ZM6 9v11h8M6 12h8",
+  transfer:"M2 4h5v16H2ZM17 4h5v16h-5ZM9 9h6l-2-2m2 8H9l2 2",
   tabs:"M3 18h18M4 14V6h7v8m3 0V8h6v6",breadcrumb:"m3 9 3 3-3 3M10 9l3 3-3 3m7-6 3 3-3 3",
   steps:"M7 12a2.5 2.5 0 1 0-5 0 2.5 2.5 0 1 0 5 0Zm10 0a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0ZM7 12h10",
-  pagination:"m6 9-3 3 3 3M18 9l3 3-3 3M9 7h6v10H9Z",pager:"m9 7-5 5 5 5M15 7l5 5-5 5",
-  vertical:"M12 2v7m0 6v7m3-10a3 3 0 1 0-6 0 3 3 0 1 0 6 0Z",dashboard:"M4 17a9 9 0 1 1 16 0M12 14l5-5M6 10h1m5-4v1",
-  avatar:"M16 8a4 4 0 1 0-8 0 4 4 0 1 0 8 0ZM4 21a8 7 0 0 1 16 0Z",alert:"M12 3 2 20h20ZM12 9v4m0 3v.5",
-  statistic:"M3 20h18M5 17v-6h3v6m3 0V5h3v12m3 0V8h3v9",timeline:"M5 4v16M3 6h4M3 12h4M3 18h4M11 6h9m-9 6h6m-6 6h9",
+  pagination:"m6 9-3 3 3 3M18 9l3 3-3 3M9 7h6v10H9Z",collapse:"M3 4h18v16H3zM3 12h18M6 8h5M15 7l2 2 2-2M6 16h10",
+  timeline:"M5 4v16M3 6h4M3 12h4M3 18h4M11 6h9m-9 6h6m-6 6h9",
   spinner:"M12 3a9 9 0 1 0 9 9",divider:"M2 12h6m8 0h6m-10-5v10"
 };
 export function componentSurface(host:Host,actions:ComponentActions){
@@ -95,34 +93,47 @@ export function componentSurface(host:Host,actions:ComponentActions){
     if(!pending||!inside(p)||!host.ready())return;
     const {width:w,height:h}=previewItem!,pos=screenToWorld(p,e.camera);
     const item=fromLibrary(pending,allocateId("control"),{x:Math.round(pos.x-w/2),y:Math.round(pos.y-h/2)});
+    const purpose=componentName(item.interaction);
+    // New labels describe the purpose even after a switch from stars to hearts.
+    const placed=pending.variant==="default"||pending.label!==item.label?item:{...item,label:purpose};
     hideShelf();
-    if(e.commitEdit({label:"添加"+kinds[item.interaction.kind],patches:[{op:"putObject",value:item}]},e.generation,[item.id])){
-      panel.show(item,true);canvas.focus({preventScroll:true});
+    if(e.commitEdit({label:"添加"+purpose,patches:[{op:"putObject",value:placed}]},e.generation,[placed.id])){
+      panel.show(placed,true);canvas.focus({preventScroll:true});
     }else host.notify("未能放置组件",true);
   }
   const bar=el("div","","mc-filters"),tabs=el("div","","mc-families");
-  const search=input("","search","搜索组件或样式"),counter=el("span","","mc-found");
-  search.setAttribute("aria-label","搜索组件或样式");
+  const search=input("","search","搜索组件或属性"),counter=el("span","","mc-found");
+  search.setAttribute("aria-label","搜索组件或属性");
   counter.setAttribute("role","status");
-  const cards:{entry:LibraryItem;button:HTMLButtonElement;terms:string}[]=[];
+  type Card={family:Family;entry:LibraryItem;button:HTMLButtonElement;hint:HTMLElement};
+  const cards:Card[]=[];
+  let currentCategory="常用";
   const empty=el("span","未找到组件，试试“下拉”或“评分”","mc-none");
   function filter(group:string,query=""){
     if(pending)cancel();
     if(!query)search.value="";
     const needle=query.trim().toLowerCase();
+    currentCategory=group;
     for(const node of tabs.querySelectorAll("button"))node.setAttribute("aria-pressed",String(!needle&&node.textContent===group));
     let count=0;
-    for(const {entry,button,terms} of cards){
-      const show=needle?terms.includes(needle):group==="常用"?entry.variant==="default":entry.category===group;
-      button.hidden=!show;
-      if(show)count++;
+    for(const card of cards){
+      const {button,family,hint}=card;
+      const match=needle?matchFamily(family,needle):
+        (group==="常用"?family.common:family.entry.category===group)?family.entry:undefined;
+      button.hidden=!match;
+      if(!match)continue;
+      count++;card.entry=match;
+      const detail=match!==family.entry?match.label:"";
+      hint.textContent=detail;hint.hidden=!detail;
+      button.title=family.label+(detail?" · "+detail:"");
     }
     counter.textContent=count+" 项";empty.hidden=!!count;strip.scrollLeft=0;
+    updateArrows();
   }
   for(const family of ["常用","输入","选择","日期时间","数值","操作","导航","展示"]){
     tabs.append(btn(family,()=>filter(family)));
   }
-  search.oninput=()=>filter("常用",search.value);
+  search.oninput=()=>filter(currentCategory,search.value);
   search.onkeydown=ev=>{
     if(ev.isComposing||ev.keyCode===229)return;
     if(ev.key==="Enter"){
@@ -133,19 +144,18 @@ export function componentSurface(host:Host,actions:ComponentActions){
   };
   bar.append(tabs,search,counter);
   function buildStrip(){
-    for(const entry of library){
-      const {kind:k,variant,label,category}=entry,standard=variant==="default";
-      const b=btn("",()=>arm(entry,b));
+    for(const family of families){
+      const {entry,label}=family,{kind:k,variant}=entry;
+      const b=btn("",()=>{arm(card.entry,b);canvas.focus({preventScroll:true});});
       const svg=document.createElementNS("http://www.w3.org/2000/svg","svg");
       const path=document.createElementNS(svg.namespaceURI,"path");path.setAttribute("d",styleIcon[variant]??icons[k]);
       svg.setAttribute("viewBox","0 0 24 24");svg.setAttribute("aria-hidden","true");svg.append(path);
-      const specialized=isExtra(entry)&&!["button","form","checkbox","task","switch"].includes(k);
-      const title=standard?kinds[k]:specialized&&variant!=="segmented"?label:kinds[k]+" · "+label;
-      b.append(svg,el("span",title));b.title=title;b.setAttribute("aria-pressed","false");
-      if(standard)b.dataset.component=k;
+      const hint=el("small");
+      const card:Card={family,entry,button:b,hint};
+      b.append(svg,el("span",label),hint);b.setAttribute("aria-pressed","false");
+      if(variant==="default")b.dataset.component=k;
       else b.dataset.preset=k+"."+variant;
-      if(standard&&["text","task","form"].includes(k))b.className="mc-divider";
-      cards.push({entry,button:b,terms:[title,kinds[k],k,label,variant,category].join(" ").toLowerCase()});
+      cards.push(card);
       strip.append(b);
       let drag:{id:number;at:Point;live:boolean}|undefined;
       b.onpointerdown=event=>{
@@ -155,7 +165,7 @@ export function componentSurface(host:Host,actions:ComponentActions){
       b.onpointermove=event=>{
         if(drag?.id!==event.pointerId)return;
         const p=local(event);
-        if(!drag.live&&Math.hypot(p.x-drag.at.x,p.y-drag.at.y)>6){drag.live=true;arm(entry,b);}
+        if(!drag.live&&Math.hypot(p.x-drag.at.x,p.y-drag.at.y)>6){drag.live=true;arm(card.entry,b);}
         if(drag.live)preview(p);
       };
       b.onpointerup=event=>{
@@ -183,14 +193,24 @@ export function componentSurface(host:Host,actions:ComponentActions){
   const tray=el("div","","mc-tray"),close=btn("×",hideShelf,"mc-close");
   close.setAttribute("aria-label","关闭组件栏");
   strip.append(empty);
-  tray.append(scroll(-1),strip,scroll(1),more,close);
+  const prev=scroll(-1),next=scroll(1);
+  function updateArrows(){
+    const max=strip.scrollWidth-strip.clientWidth;
+    prev.disabled=strip.scrollLeft<1;
+    next.disabled=strip.scrollLeft>=max-1;
+  }
+  strip.onscroll=updateArrows;
+  const overflow=new ResizeObserver(updateArrows);
+  overflow.observe(strip);
+  signal.addEventListener("abort",()=>overflow.disconnect(),{once:true});
+  tray.append(prev,strip,next,more,close);
   shelf.append(bar,tray);filter("常用");
   strip.onwheel=ev=>{if(ev.deltaY&&!ev.ctrlKey){strip.scrollLeft+=ev.deltaY;ev.preventDefault();}};
   const opts={capture:true,signal};
   window.addEventListener("keydown",event=>{
     if(event.isComposing||event.keyCode===229||document.querySelector("dialog[open]"))return;
     if(event.key==="Escape"&&event.target===search&&search.value){
-      event.preventDefault();event.stopImmediatePropagation();filter("常用");return;
+      event.preventDefault();event.stopImmediatePropagation();filter(currentCategory);return;
     }
     if(event.key==="Escape"&&(pending||!shelf.hidden)){
       event.preventDefault();event.stopImmediatePropagation();hideShelf();canvas.focus();return;

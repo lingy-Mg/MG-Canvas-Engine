@@ -50,6 +50,7 @@ export function interactionOperation(doc:BoardDocument,op:Record<string,unknown>
   }
   if(op.op==="configureInteraction"||op.op==="configureScript"||op.op==="control"){
     if(!validInteraction(config)||config.kind==="hotspot"||config.sourceTopic||config.hotspots||config.outputs||config.links)throw new Error("请提供单项配置，映射和运行结果由引擎管理");
+    if(config.kind==="variable"&&c?.kind!=="variable")throw new Error("新建单行输入请使用 kind: text，通过 .value 读写内容");
     if(op.op!=="configureInteraction"&&config.script&&usesObjectSyntax(config.script)){
       config=componentCode(doc,id,config,config.script);
       if(!validInteraction(config))throw new Error("无效的对象脚本");

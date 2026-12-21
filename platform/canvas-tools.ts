@@ -56,7 +56,7 @@ const nativeObject:ToolSchema={type:"object",required:["id","kind"],properties:{
   kind:choice("shape","connector","text","mindmap","ink","image","attachment","path","table","calendar","section")},
   description:"Complete native object. Inspect a similar object with detail:full. Supply a fresh id and preserve required geometry and references."};
 const configFields:ToolSchema={type:"object",required:["version","kind"],
-  description:"Native Interaction. v1 basic, v2 extended scripts. Standalone components only. V2 script accepts object(name), cell(table,1,1), or first-line bind(object(name).field) with quoted names. Change can watch own value. Use settings.variant, layout, hideLabel, size, feedback. Discover styles with canvas_read detail:status script:variants or variants.text."};
+  description:"Native Interaction. v1 basic, v2 extended scripts. Standalone components only. V2 script accepts object(name), cell(table,1,1), or first-line bind(object(name).field) with quoted names. Change can watch own value. Use settings.variant, layout, hideLabel, size, feedback. Optional settings.fieldStyle (line/filled/stacked) combines with input variants such as email. Discover styles with canvas_read detail:status script:variants or variants.text."};
 const recordTarget=schemaObject({id:stableId,topicId:stableId},["id"]);
 const cellPoint={id:stableId,row:index,col:index};
 const assetFields={assetId:stableId,base64:{type:"string",description:"Original Base64 without data URL prefix. Desktop arguments are limited to 1 MiB. Use disk file operations for large inputs."}};

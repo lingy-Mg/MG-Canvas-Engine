@@ -23,7 +23,8 @@ import {tableLinks} from "./interaction-table-links.ts";
 import {configure} from "./interaction-config.ts";
 import {openGantt} from "./interaction-gantt.ts";
 import {authorizeScripts,evaluateScript} from "./interaction-runner.ts";
-import {btn,dialog,el,input,kinds,labelled,names,row} from "./interaction-ui.ts";
+import {componentName} from "../features/component-catalog.ts";
+import {btn,dialog,el,input,labelled,names,row} from "./interaction-ui.ts";
 import type {Apply,Host,Request} from "./interaction-ui.ts";
 
 export {interactionOperation,scriptDirectory,scriptHelp} from "../features/interaction-commands.ts";
@@ -208,7 +209,7 @@ function mount(host:Host){
         if(!available(id)||doc!==e.doc)throw new Error("画板已变化，请重试");
         const commit=()=>{
           if(!available(id)||doc!==e.doc)throw new Error("画板已变化，请重试");
-          if(!apply(writes,"操作"+kinds[c.kind]))report("当前值没有变化");
+          if(!apply(writes,"操作"+componentName(c)))report("当前值没有变化");
         };
         if(!preview&&!c.settings?.confirm){commit();done?.();return;}
         const locks=e.lockRevision,visibility=e.visibilityRevision,revision=e.history.revision;

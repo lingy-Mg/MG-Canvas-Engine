@@ -197,8 +197,6 @@
 .mc-shelf{bottom:calc(var(--dock-height,62px) + var(--dock-bottom,12px) + 10px);left:50%;transform:translateX(-50%);max-width:calc(100% - 24px);width:max-content;display:flex;align-items:center;gap:4px;padding:6px}
 .mc-strip{display:flex;gap:2px;overflow-x:auto;overscroll-behavior:contain;scrollbar-width:none}
 .mc-strip button{flex:none;flex-direction:column;font-size:12px;min-width:58px;padding:7px 8px;white-space:nowrap;position:relative}
-.mc-strip .mc-divider{margin-left:11px}
-.mc-divider::before{content:"";position:absolute;left:-7px;height:26px;width:1px;background:var(--line)}
 .mc-strip svg{stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;fill:none;width:21px;height:21px}
 .mc-strip button:focus-visible{outline-offset:-2px}
 :is(.mc-panel,.mc-shelf) button:hover,.mc-more summary:hover{background:var(--hover)}
@@ -227,13 +225,13 @@
 /* Native controls retain keyboard navigation, selection and form semantics in every layout. */
 .mc-face[role=button][tabindex]{cursor:pointer}
 .mc-date-pair{display:flex;align-items:center;gap:5px;flex:1;border-radius:inherit}
-.mc-face[data-variant=stacked]{display:grid;grid-template-columns:minmax(0,1fr);grid-auto-rows:auto;align-content:center;gap:6px}
-.mc-face[data-variant=stacked]:has(>output,>input+span){grid-template-columns:1fr auto}
-.mc-face[data-variant=stacked]>.mc-label{width:auto;max-width:100%;margin:0;grid-column:1/-1}
-.mc-widget[data-kind=textarea] [data-variant=stacked]{grid-template-rows:auto minmax(0,1fr)}
-.mc-widget[data-kind=textarea] [data-variant=stacked]:has(.mc-label[hidden]){grid-template-rows:minmax(0,1fr)}
-.mc-face[data-variant=line] :is(input,textarea,select){border:0;border-bottom:2px solid var(--mc-accent);border-radius:0;background:transparent;color:var(--text);padding-inline:2px}
-.mc-face[data-variant=filled] :is(input,textarea,select){border:1px solid transparent;background:color-mix(in srgb,var(--mc-fill),var(--mc-ink) 8%)}
+.mc-face[data-field-style=stacked]{display:grid;grid-template-columns:minmax(0,1fr);grid-auto-rows:auto;align-content:center;gap:6px}
+.mc-face[data-field-style=stacked]:has(>output,>input+span,>.mc-search+span){grid-template-columns:1fr auto}
+.mc-face[data-field-style=stacked]>.mc-label{width:auto;max-width:100%;margin:0;grid-column:1/-1}
+.mc-widget[data-kind=textarea] [data-field-style=stacked],.mc-face[data-variant=listbox][data-field-style=stacked]{grid-template-rows:auto minmax(0,1fr)}
+.mc-widget[data-kind=textarea] [data-field-style=stacked]:has(.mc-label[hidden]),.mc-face[data-variant=listbox][data-field-style=stacked]:has(.mc-label[hidden]){grid-template-rows:minmax(0,1fr)}
+.mc-face[data-field-style=line] :is(input:not(.mc-picker input),textarea,select,.mc-picker){border:0;border-bottom:2px solid var(--mc-accent);border-radius:0;background:transparent;color:var(--text);padding-inline:2px}
+.mc-face[data-field-style=filled] :is(input:not(.mc-picker input),textarea,select,.mc-picker){border:1px solid transparent;background:color-mix(in srgb,var(--mc-fill),var(--mc-ink) 8%)}
 .mc-face[data-variant=stepper]{gap:4px}
 .mc-face[data-variant=stepper] .mc-step{width:27px;min-height:32px;flex:none;border:1px solid var(--line);color:var(--text);background:var(--surface);font-size:16px}
 .mc-face[data-variant=stepper] .mc-step:hover{background:var(--soft)}

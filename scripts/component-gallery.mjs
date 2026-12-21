@@ -41,7 +41,7 @@ function matrix(){
   title("title","组件配色  /  按类型对照",0,0,1100,34);
   title("guide","每列独立联动。放大后可直接编辑，点铅笔查看属性。",1190,4,1200,23);
   const overrides={
-    text:{value:"林夏"},textarea:{value:"已完成交互走查。"},variable:{value:"v2.4"},
+    text:{value:"林夏"},textarea:{value:"已完成交互走查。"},
     date:{value:"2027-01-08"},task:{task:{stage:"active",progress:35,date:"2027-01-11",endDate:"2027-01-15"}}
   };
   for(const [col,skin] of skins.entries()){

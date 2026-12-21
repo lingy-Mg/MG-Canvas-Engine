@@ -4,7 +4,7 @@
 .mc-search::before,.mc-search::after{content:"";position:absolute;pointer-events:none;opacity:.68}
 .mc-search::before{left:11px;top:calc(50% - 7px);width:9px;height:9px;border:1.6px solid;border-radius:50%}
 .mc-search::after{left:21px;top:calc(50% + 3px);width:6px;height:2px;transform:rotate(45deg);transform-origin:left center;background:currentColor;border-radius:1px}
-.mc-face .mc-search input[type=search]{padding-inline:34px 30px}
+.mc-face[data-field-style] .mc-search input[type=search]{padding-inline:34px 30px}
 .mc-search input::-webkit-search-cancel-button{appearance:none}
 .mc-widget .mc-clear,.mc-widget .mc-chip button{width:20px;height:20px;flex:none;border-radius:50%;padding:0;font-size:16px;line-height:1}
 .mc-widget .mc-clear{position:absolute;right:6px;top:50%;transform:translateY(-50%);background:color-mix(in srgb,currentColor 9%,transparent)}

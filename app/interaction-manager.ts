@@ -1,3 +1,4 @@
+import {componentName} from "../features/component-catalog.ts";
 import {isComponent} from "../features/components.ts";
 import {entries,getEntry,ownerId,topicOf,patchesFor,single} from "../features/interaction-entries.ts";
 import {repairReference,repairSlots,renameAlias} from "../features/interaction-repair.ts";
@@ -9,7 +10,7 @@ import {readField,controlField} from "../features/interaction-values.ts";
 import {lookup} from "../features/interaction-edits.ts";
 import type {Activity} from "../features/interaction-edits.ts";
 import {detach,problems} from "../features/interaction-templates.ts";
-import {btn,choose,dialog,el,input,kinds,labelled,names,row} from "./interaction-ui.ts";
+import {btn,choose,dialog,el,input,labelled,names,row} from "./interaction-ui.ts";
 import type {Host} from "./interaction-ui.ts";
 import {codeReference} from "./component-code.ts";
 import {templates} from "./interaction-library.ts";
@@ -43,7 +44,7 @@ export function manage(host:Host,traces:ReadonlyMap<string,Activity>,edit:(id?:s
       }
       return r;
     });
-    const title=kinds[c.kind]+" · "+(readField(get,{id:owner,topicId:c.sourceTopic},"text")?.slice(0,60)||id);
+    const title=componentName(c)+" · "+(readField(get,{id:owner,topicId:c.sourceTopic},"text")?.slice(0,60)||id);
     const bad=problems(c,get);
     const key=[title,id,c.template?.name,...Object.keys(c.aliases??{}),...refs.flatMap(r=>[r.topicId,r.id,readField(get,r,"text")?.slice(0,60)])].join(" ").toLowerCase();
     return [{id,title,c,refs,bad,key}];

@@ -4,9 +4,10 @@ import {calendarDay} from "../core/calendar-date.ts";
 import {scopeOf,taskWindow} from "../features/task-view.ts";
 import {commandKind,controlField,controlLabel,controlSource,enabled,readField,statusNames} from "../features/interaction-values.ts";
 import {choices,lookup} from "../features/interaction-edits.ts";
-import {btn,el,input,kinds,type Host} from "./interaction-ui.ts";
+import {btn,el,input,type Host} from "./interaction-ui.ts";
 import type {ComponentActions} from "./component-panel.ts";
 
+import {componentName} from "../features/component-catalog.ts";
 import {feedbackLabels} from "../features/component-library.ts";
 import {drawInputs} from "./component-inputs.ts";
 import {drawChoices} from "./component-choices.ts";
@@ -28,10 +29,11 @@ export function drawFace(root:HTMLElement,item:Component,host:Host,actions:Compo
   const active=enabled(get,id,c);
   const loading=p?.feedback==="loading";
   const blocked=!!(loading||locked(id)||invalid||p?.readOnly||c.disabled||!active);
-  const caption=label.trim()||kinds[kind],hideLabel=!!p?.hideLabel||!label.trim();
+  const caption=label.trim()||componentName(c),hideLabel=!!p?.hideLabel||!label.trim();
   const box=el("div","","mc-face"),title=el("span",caption+(p?.required?" *":""),"mc-label");
   title.hidden=hideLabel;
   box.dataset.variant=p?.variant??"default";
+  box.dataset.fieldStyle=p?.fieldStyle??box.dataset.variant;
   if(kind==="radio"||kind==="multi")box.dataset.layout=p?.layout??"row";
   root.classList.toggle("mc-gantt",kind==="gantt");
   root.classList.remove("mc-done");
@@ -56,7 +58,7 @@ export function drawFace(root:HTMLElement,item:Component,host:Host,actions:Compo
   if(!plain&&(kind==="button"||kind==="form")){
     root.style.setProperty("--mc-text-accent","light-dark("+paintWithContrast(stroke,"#ffffff")+","+paintWithContrast(stroke,"#272727")+")");
   }else root.style.removeProperty("--mc-text-accent");
-  if(!plain&&!track&&p?.variant!=="line"&&kind!=="button"&&kind!=="form")box.style.colorScheme=contrastInk(fill)==="#000"?"light":"dark";
+  if(!plain&&!track&&box.dataset.fieldStyle!=="line"&&kind!=="button"&&kind!=="form")box.style.colorScheme=contrastInk(fill)==="#000"?"light":"dark";
   root.style.setProperty("--mc-ink",plain?"var(--text)":contrastInk(fill));
   if(field==="progress"&&kind==="range"&&!p?.unit)title.title="百分比";
   const submit=(next?:string,end?:string)=>{

@@ -1,12 +1,14 @@
 import {validInteraction,type Interaction} from "../core/interactions.ts";
-import {isComponent,skins,standardFill,type Component} from "../features/components.ts";
+import {isComponent,presets,skins,standardFill,type Component} from "../features/components.ts";
 import {componentIcons,feedbackLabels} from "../features/component-library.ts";
-import {variantsFor,layoutsFor,variantHeight,footprint} from "../features/component-variants.ts";
-import {validateValue} from "../features/interaction-edits.ts";
+import {appearance,componentName,ownerOf,switchAppearance} from "../features/component-catalog.ts";
+import {controlField,controlSource,readField} from "../features/interaction-values.ts";
+import {layoutsFor,variantHeight,footprint} from "../features/component-variants.ts";
+import {lookup,validateValue} from "../features/interaction-edits.ts";
 import {scriptObjects} from "../features/script-objects.ts";
 import type {Program} from "../features/interaction-script.ts";
 import {codeSection} from "./component-code.ts";
-import {btn,choose,el,input,kinds,labelled,row,type Host} from "./interaction-ui.ts";
+import {btn,choose,el,input,labelled,row,type Host} from "./interaction-ui.ts";
 
 export type ComponentActions={
   objects:()=>void;check:(item:Component,plan:Program)=>void;activate:(id:string,plan:Program)=>void;
@@ -35,7 +37,7 @@ export function componentPanel(host:Host,actions:ComponentActions){
     if(!force&&(current===item||item.id===closed))return;
     closed=undefined;
     const {id,label,interaction:c}=item,{kind,settings:p}=c,generation=e.generation;
-    const opening=current?.id!==id;
+    const opening=current?.id!==id,owner=ownerOf(c),title=componentName(c);
     current=item;
     const oldScroll=root.scrollTop;
     root.hidden=false;
@@ -43,7 +45,7 @@ export function componentPanel(host:Host,actions:ComponentActions){
     close.setAttribute("aria-label","关闭组件属性");
     error.setAttribute("role","status");
     const head=el("header");
-    head.append(el("strong",kinds[kind]),el("small",scriptObjects(e.doc).identify({id})?.id??"组件属性"),close);
+    head.append(el("strong",title),el("small",scriptObjects(e.doc).identify({id})?.id??"组件属性"),close);
     // The live position form retains focus while a number is being typed.
     if(!opening&&geometry?.current()){
       root.querySelector("header")!.replaceWith(head);
@@ -64,18 +66,23 @@ export function componentPanel(host:Host,actions:ComponentActions){
       if(e.generation!==generation||e.doc.objects[id]!==item||e.isLocked(id)||e.isHidden(id))return warn("组件已变化，请重新选择");
       if(!validInteraction(next.interaction))return warn("请检查内容、选项和数值范围");
       if(JSON.stringify(item)===JSON.stringify(next))return;
-      if(!e.commitEdit({label:"修改"+kinds[kind],patches:[{op:"putObject",value:next}]},generation,[id]))warn("无法编辑，请检查图层锁定状态");
+      if(!e.commitEdit({label:"修改"+title,patches:[{op:"putObject",value:next}]},generation,[id]))warn("无法编辑，请检查图层锁定状态");
     }
     function warn(text:string){error.textContent=text;}
     function update(patch:Partial<Interaction>){
       const interaction=compact({...c,...patch});
       if(interaction.kind!=="hotspot"){
-        const styleChanged=p?.variant!==interaction.settings?.variant;
+        const styleChanged=p?.variant!==interaction.settings?.variant||p?.fieldStyle!==interaction.settings?.fieldStyle;
         const fit=patch.options||styleChanged||p?.layout!==interaction.settings?.layout||p?.hideLabel!==interaction.settings?.hideLabel||
           p?.size!==interaction.settings?.size||p?.feedback!==interaction.settings?.feedback;
-        const hint=styleChanged&&footprint(interaction.settings?.variant);
-        const width=hint?Math.max(item.width,hint[0]):item.width;
-        const baseline=variantHeight(c,item.width),height=variantHeight(interaction,width);
+        // Use the recommended size for untouched defaults. Never reset a manually
+        // enlarged frame, and keep the width when only a field border changes.
+        const base=kind==="variable"?undefined:presets[kind];
+        const before=footprint(p?.variant),after=footprint(interaction.settings?.variant);
+        const oldWidth=before?.[0]??base?.[1],newWidth=after?.[0]??base?.[1];
+        const width=p?.variant!==interaction.settings?.variant&&item.width===oldWidth&&newWidth?newWidth:item.width;
+        const baseline=Math.max(variantHeight(c,item.width),before?.[1]??base?.[2]??0);
+        const height=Math.max(variantHeight(interaction,width),after?.[1]??base?.[2]??0);
         const nextHeight=item.height===baseline?height:Math.max(item.height,height);
         put({...item,interaction,...(fit?{width,height:nextHeight}:{})} as Component);
       }
@@ -95,17 +102,35 @@ export function componentPanel(host:Host,actions:ComponentActions){
       title.checked=!p?.hideLabel;title.onchange=()=>setSettings({hideLabel:title.checked?undefined:true});
       body.append(labelled("显示标题",title));
     }
-    const variants=variantsFor(kind),layouts=layoutsFor(kind,p?.variant);
-    const style=choose(variants,p?.variant??"default"),layout=choose(layouts,p?.layout??"row");
-    style.onchange=()=>{
-      const variant=style.value==="default"?undefined:style.value;
-      const setDigits=variant==="otp"&&(p?.limit===undefined||p.limit<4||p.limit>8);
-      setSettings({variant,...(setDigits?{limit:6}:p?.variant==="otp"&&variant!=="otp"?{limit:undefined}:{})});
-    };
-    layout.onchange=()=>setSettings({layout:layout.value==="row"?undefined:layout.value as "grid"|"column"});
-    const preview=row(labelled("样式",style));
-    if(Object.keys(layouts).length)preview.append(labelled("排列",layout));
-    body.append(preview);
+    const {styles,value:styleKey}=appearance(c);
+    const layouts=layoutsFor(kind,p?.variant);
+    const preview=row();
+    if(owner&&owner.family.modes.length>1){
+      const modes=Object.fromEntries(owner.family.modes.map(m=>[m.entries[0].variant,m.name]));
+      const currentMode=owner.mode.entries[0].variant;
+      const mode=choose(modes,currentMode);
+      mode.onchange=()=>{
+        const settings=switchAppearance(c,mode.value,true);
+        if(kind==="text"&&(mode.value==="email"||mode.value==="url")){
+          const value=readField(lookup(e.doc),controlSource(id,c),controlField(c));
+          try{if(value)validateValue({...c,settings},value,[]);}
+          catch(err){mode.value=currentMode;return warn("已保留原内容。"+(err as Error).message);}
+        }
+        update({settings});
+      };
+      preview.append(labelled(kind==="select"||kind==="multi"?"选择方式":"输入类型",mode));
+    }
+    if(Object.keys(styles).length>1){
+      const style=choose(styles,styleKey);
+      style.onchange=()=>update({settings:switchAppearance(c,style.value)});
+      preview.append(labelled("样式",style));
+    }
+    if(preview.childElementCount)body.append(preview);
+    if(Object.keys(layouts).length){
+      const layout=choose(layouts,p?.layout??"row");
+      layout.onchange=()=>setSettings({layout:layout.value==="row"?undefined:layout.value as "grid"|"column"});
+      body.append(labelled("排列",layout));
+    }
     if(p?.variant==="leading"||p?.variant==="icon"){
       const icon=choose(componentIcons,p.icon??(kind==="form"?"edit":"add"));
       icon.onchange=()=>setSettings({icon:icon.value as keyof typeof componentIcons});
@@ -122,9 +147,7 @@ export function componentPanel(host:Host,actions:ComponentActions){
       body.append(labelled("勾选状态",checked));
     }
     if(p?.variant==="tree"||p?.variant==="cascader")body.append(el("p","用 / 分级，例如 华东/杭州/西湖。"));
-    if(p?.variant==="timeline")body.append(el("p","用顿号分隔时间线上的各项。"));
     if(p?.variant==="otp")body.append(el("p","演示码会随画板保存，请勿填写真实验证码。"));
-    if(kind==="variable")body.append(el("p","在此输入一个值，其他组件可以用它的编号读写 .value。只想展示结果时请用动态文本。"));
     if(force&&view.querySelector(".mc-widget:focus-within :focus-visible"))name.focus({preventScroll:true});
     if(["select","multi","radio"].includes(kind)){
       section("选项");
@@ -164,7 +187,12 @@ export function componentPanel(host:Host,actions:ComponentActions){
       }
       body.append(limits);
     }
-    if(!c.target&&(kind==="progress"||kind==="display"))
+    if(!c.target&&kind==="display"&&p?.variant==="timeline"){
+      const lines=el("textarea");
+      lines.rows=4;lines.value=c.value??"";
+      lines.onchange=()=>update({value:lines.value});
+      body.append(labelled("时间线内容（每行一项）",lines));
+    }else if(!c.target&&(kind==="progress"||kind==="display"&&p?.variant!=="skeleton"&&!(p?.variant==="divider"&&!p.hideLabel&&label.trim())))
       field(kind==="progress"?"进度（0–100）":"显示内容",c.value??"",v=>{
         if(kind==="progress"&&(!v||!Number.isFinite(+v)||+v<0||+v>100))return warn("请填写 0 到 100 之间的进度");
         update({value:v});
@@ -207,15 +235,15 @@ export function componentPanel(host:Host,actions:ComponentActions){
     body.append(swatches);
     const state=choose({normal:"可用",readOnly:"只读",disabled:"停用"},c.disabled?"disabled":p?.readOnly?"readOnly":"normal");
     state.onchange=()=>update({disabled:state.value==="disabled"?true:undefined,settings:compact({...p,readOnly:state.value==="readOnly"?true:undefined})});
-    const appearance=row(labelled("状态",state));
+    const states=row(labelled("状态",state));
     if(!["radio","multi","checkbox","switch","range","task","progress","display"].includes(kind)){
       const radius=item.cornerRadius??10;
       const corners=choose({"0":"直角","10":"圆角","24":"胶囊"},String(radius));
       if(![0,10,24].includes(radius))corners.add(new Option("圆角 "+radius,String(radius),true,true));
       corners.onchange=()=>put({...item,cornerRadius:+corners.value});
-      appearance.append(labelled("形状",corners));
+      states.append(labelled("形状",corners));
     }
-    body.append(appearance);
+    body.append(states);
     const size=choose({small:"小号",default:"标准",large:"大号"},p?.size??"default");
     size.onchange=()=>setSettings({size:size.value==="default"?undefined:size.value as "small"|"large"});
     const feedback=choose({none:"无",...feedbackLabels},p?.feedback??"none");

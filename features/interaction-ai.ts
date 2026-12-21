@@ -4,8 +4,9 @@ import {flowGroupOf} from "../core/flow-groups.ts";
 import {bindCell} from "../core/binding-keys.ts";
 import type {CellLink,Interaction,Reference} from "../core/interactions.ts";
 import {controlStyles} from "./component-library.ts";
+import {presets} from "./components.ts";
 import {footprint,variantHeight} from "./component-variants.ts";
-import {controls,fields,commands,validInteraction} from "../core/interactions.ts";
+import {fields,commands,validInteraction} from "../core/interactions.ts";
 import type {Transaction,ChangeSet} from "../core/history.ts";
 import {shapePreset} from "./flow.ts";
 import {MAX_LABEL_LENGTH} from "./plain-text.ts";
@@ -40,8 +41,8 @@ export function scriptDirectory(){
   output["style.set"]="(@目标,样式名,值)";
   output["require"]='(条件,"说明")';
   output.functions=functions.join(", ");
-  output.controls=controls.filter(k=>k!=="hotspot").join(", ");
-  output.variants="variants 或 variants.kind 按需查样式，settings.variant 设置。尺寸默认按样式推荐。";
+  output.controls=Object.keys(presets).join(", ");
+  output.variants="variants 或 variants.kind 按需查样式，settings.variant 设置。输入框可选 settings.fieldStyle（line/filled/stacked），可与 email 等功能组合。尺寸默认按样式推荐。";
   output.commands=commands.join(", ");
   output.fields=fields.join(", ");
   for(const [name,[,caption]] of Object.entries(hostActions))output["request."+name]=caption+" · 需工作台单独确认";
@@ -66,8 +67,7 @@ export function makeControl(id:string,op:Args):BoardObject{
   const c=validInteraction(op.config)?op.config:undefined;
   const footprintHint=footprint(c?.settings?.variant);
   const {x,y,label,width=footprintHint?.[0]??192}=op;
-  const height=op.height!==undefined?op.height:(c&&integer(width)&&(footprintHint||c.settings?.feedback||c.settings?.size)?
-    Math.max(52,variantHeight(c,width)):52);
+  const height=op.height!==undefined?op.height:c&&integer(width)?Math.max(52,variantHeight(c,width)):52;
   if(!integer(x)||!integer(y)||!integer(width)||!integer(height)||width<1||height<1||
     typeof label!=="string"||label.length>MAX_LABEL_LENGTH)throw new Error("检查控件名称、整数坐标和正整数尺寸");
   return {...shapePreset("process",{x,y},id),at:{x,y},label,width,height};

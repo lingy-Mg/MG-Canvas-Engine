@@ -36,7 +36,7 @@ def exercise(browser, uri):
         }""", key)
 
     menu = page.locator("#arrange-menu")
-    for key, control in (("name", "input"), ("stage", "select"), ("finish", ".mc-action"),
+    for key, control in (("name", "input"), ("build", "input"), ("stage", "select"), ("finish", ".mc-action"),
                          ("notify", "input"), ("slider", "input"), ("device", "input")):
         widget(key).locator(control).first.click(button="right")
         expect(menu).to_be_visible()

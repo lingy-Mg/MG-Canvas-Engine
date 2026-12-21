@@ -46,7 +46,7 @@ export function variantHeight(c:Interaction,width:number):number{
 function faceHeight(c:Interaction,width:number):number{
   const {variant,layout,hideLabel,labels}=c.settings??{};
   const preset=footprint(variant);
-  if(preset&&variant!=="segmented")return preset[1];
+  if(preset&&variant!=="segmented")return preset[1]+(c.settings?.fieldStyle==="stacked"&&!hideLabel?26:0);
   if(c.kind==="radio"||c.kind==="multi"){
     const options=labels??c.options??[];
     const widthLeft=width-(hideLabel?27:97);

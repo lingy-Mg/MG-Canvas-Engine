@@ -1,6 +1,6 @@
 import type {Point} from "../core/geometry.ts";
 import type {EditorSession} from "../session/editor.ts";
-import type {Reference,ControlKind,Field} from "../core/interactions.ts";
+import type {Reference,Field} from "../core/interactions.ts";
 import type {Write} from "../features/interaction-edits.ts";
 export type NativePlan=(tx:import("../core/history.ts").Transaction,ops:readonly unknown[])=>import("../core/history.ts").Transaction;
 export type Host={native:NativePlan;ready:()=>boolean;nativeFaces:(ids:ReadonlySet<string>)=>void;covered:(id:string)=>boolean;
@@ -13,11 +13,6 @@ export type Host={native:NativePlan;ready:()=>boolean;nativeFaces:(ids:ReadonlyS
   locate:(ref:Reference,range?:import("../features/table.ts").CellRange)=>void;hit:(event:PointerEvent)=>Reference|undefined;notify:(message:string,announce?:boolean)=>void};
 export type Request={point:Point;palette?:boolean;id?:string};
 export type Apply=(writes:Write[],label?:string)=>boolean;
-export const kinds:Record<ControlKind,string>={
-  button:"按钮",checkbox:"复选框",switch:"开关",select:"下拉框",radio:"单选组",multi:"多选组",
-  text:"单行输入",textarea:"多行输入",number:"数字框",range:"滑块",date:"日期",progress:"进度条",
-  display:"动态文本",form:"表单",variable:"共享变量",dates:"日期范围",gantt:"甘特窗口",task:"独立任务",hotspot:"点击现有元素"
-};
 export const names:Record<Field,string>={
   completed:"完成状态",status:"工作状态",progress:"进度 %",date:"开始日",endDate:"结束日",duration:"工期（天）",
   count:"完成数 / 总数",owner:"负责人",priority:"优先级",tags:"标签",text:"标题或正文",note:"备注",

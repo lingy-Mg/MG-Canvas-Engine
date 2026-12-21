@@ -1,18 +1,18 @@
 import {basicVariants,componentVariants,type Interaction} from "../core/interactions.ts";
 import type {Point} from "../core/geometry.ts";
-import {newComponent,presets,type ComponentKind,type Component} from "./components.ts";
+import {newComponent,presets,type InsertKind,type Component} from "./components.ts";
 import {footprint,variantHeight,variantsFor} from "./component-variants.ts";
 
-export type LibraryItem={kind:ComponentKind;variant:string;label:string;category:string};
-function category(kind:ComponentKind,v:string){
+export type LibraryItem={kind:InsertKind;variant:string;label:string;category:string};
+function category(kind:InsertKind,v:string){
   if(["time","datetime","month","week"].includes(v)||kind==="date"||kind==="dates")return "日期时间";
-  if(["text","textarea","variable"].includes(kind))return "输入";
+  if(["text","textarea"].includes(kind))return "输入";
   if(["select","multi","radio"].includes(kind))return ["tabs","steps","breadcrumb"].includes(v)?"导航":"选择";
   if(["number","range","progress"].includes(kind))return "数值";
   if(kind==="display"||kind==="gantt")return "展示";
   return "操作";
 }
-const kinds=Object.keys(presets) as ComponentKind[];
+const kinds=Object.keys(presets) as InsertKind[];
 export const library:LibraryItem[]=kinds.flatMap(kind=>{
   const labels=variantsFor(kind);
   return Object.keys(labels).map(variant=>({

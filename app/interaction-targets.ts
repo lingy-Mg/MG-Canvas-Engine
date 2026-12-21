@@ -2,7 +2,8 @@ import {bindCell,address} from "../core/binding-keys.ts";
 import type {Reference} from "../core/interactions.ts";
 import type {BoardDocument} from "../core/document.ts";
 import type {Host} from "./interaction-ui.ts";
-import {btn,el,input,kinds,labelled,row} from "./interaction-ui.ts";
+import {componentName} from "../features/component-catalog.ts";
+import {btn,el,input,labelled,row} from "./interaction-ui.ts";
 type Tree={id:string;columns:readonly {id:string;title:string}[]};
 type Target={tree?:Tree;ref:Reference;name:string;table?:import("../core/table.ts").TableObject};
 export function targets(doc:BoardDocument,hidden:ReadonlySet<string>){
@@ -24,7 +25,7 @@ export function targets(doc:BoardDocument,hidden:ReadonlySet<string>){
       list.push({table:item,ref:{id},name:"整张表格 · "+(item.cells[0][0].text||id)});
     }else if(["text","shape","connector","section","path"].includes(item.kind)){
       const title=item.kind==="text"?item.text:item.kind==="section"?item.title:"label" in item?item.label:"路径";
-      const type=item.interaction?kinds[item.interaction.kind]:item.kind==="text"?"文字":item.kind==="section"?"区域":"元素";
+      const type=item.interaction?componentName(item.interaction):item.kind==="text"?"文字":item.kind==="section"?"区域":"元素";
       list.push({ref:{id},name:type+" · "+(title||id).slice(0,65)});
     }else list.push({ref:{id},name:"定位 · "+item.kind+" · "+id});
   }

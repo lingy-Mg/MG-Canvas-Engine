@@ -5,6 +5,61 @@ import sys
 from playwright.sync_api import expect, sync_playwright
 
 
+def required_multi(page):
+    # Configure four live instances with the same last remaining selection.
+    ids=["multisegmentedcolumn","multisegmented","dropdown","transfer"]
+    def read():
+        return page.evaluate("""async ids => {
+            const data=(await mgCanvasTools.callTool("canvas_read",{detail:"full",ids})).structuredContent;
+            return {revision:data.revision, configs:Object.fromEntries(
+                data.objects.map(({object})=>[object.id,object.interaction]))};
+        }""",ids)
+    result=page.evaluate("""async ({revision,configs}) => {
+        const operations=Object.entries(configs).map(([id,c])=>({
+            op:"configureInteraction",id,config:{...c,value:"设计",settings:{...c.settings,
+                variant:id==="multisegmentedcolumn"?"default":c.settings.variant,required:true}}
+        }));
+        return (await mgCanvasTools.callTool("canvas_edit",{
+            operationId:"required-multi-test",baseRevision:revision,operations
+        })).structuredContent;
+    }""",read())
+    assert result["ok"],result
+    normal,segmented,dropdown,transfer=[page.locator(f'.mc-widget[data-id="{key}"]') for key in ids]
+    expect(normal.locator(".mc-options")).to_be_visible()
+    before=read()
+    for control in [normal,segmented]:
+        last=control.get_by_label("设计")
+        last.click()
+        expect(last).to_be_checked()
+        last.press("Space")
+        expect(last).to_be_checked()
+    expect(transfer.get_by_role("button",name="移出设计")).to_be_disabled()
+    remove=dropdown.get_by_role("button",name="移除设计")
+    expect(remove).to_be_disabled()
+    search=dropdown.get_by_role("combobox")
+    search.click()
+    selected=dropdown.get_by_role("option",name="设计")
+    selected.click()
+    expect(selected).to_have_attribute("aria-selected","true")
+    search.press("Backspace")
+    expect(selected).to_have_attribute("aria-selected","true")
+    search.press("Escape")
+    expect(remove).to_be_disabled()
+    assert read()==before, "A rejected deselection must not mutate the document or its revision"
+    for control in [normal,segmented]:
+        control.get_by_label("开发").check()
+        control.get_by_label("设计").uncheck()
+    transfer.get_by_role("button",name="移入开发").click()
+    transfer.get_by_role("button",name="移出设计").click()
+    search.click()
+    dropdown.get_by_role("option",name="开发").click()
+    expect(remove).to_be_enabled()
+    search.press("Escape")
+    remove.click()
+    expect(dropdown.get_by_role("button",name="移除开发")).to_be_disabled()
+    assert {c["value"] for c in read()["configs"].values()}=={"开发"}
+
+
 def exercise(page):
     def widget(key):
         return page.locator(f'.mc-widget[data-id="{key}"]')
@@ -125,6 +180,7 @@ def exercise(page):
     expect(combo).to_be_enabled()
     panel.get_by_role("button",name="关闭组件属性").click()
     assert not page.locator(".mc-pick-list:popover-open").count()
+    required_multi(page)
 
 
 if __name__=="__main__":

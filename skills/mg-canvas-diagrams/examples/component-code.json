@@ -12,9 +12,9 @@
   {"op":"control","id":"titleInput","label":"主题","x":-16,"y":384,"width":497,"height":52,"config":{"version":2,"kind":"text","script":"bind(object(\"移动端验收\").text)"}},
   {"op":"control","id":"owner","label":"负责人","x":536,"y":304,"width":499,"height":52,"config":{"version":2,"kind":"text","script":"bind(cell(\"表格01\", 2, 1).text)"}},
   {"op":"control","id":"version","label":"版本","x":536,"y":384,"width":499,"height":52,"config":{"version":2,"kind":"text","script":"bind(cell(\"表格01\", 2, 2).text)"}},
-  {"op":"create","value":{"id":"actions","kind":"text","at":{"x":0,"y":478},"width":530,"height":35,"text":"03    共享变量与按钮脚本","fontSize":18,"fontWeight":700,"colorMode":"auto","color":"#193B56","align":"left","rotation":0}},
-  {"op":"create","value":{"id":"description","kind":"text","at":{"x":0,"y":526},"width":1000,"height":32,"text":"变量与显示值同步。按钮会预演更新，确认后可一次撤销。","fontSize":15,"fontWeight":500,"colorMode":"auto","color":"#193B56","align":"left","rotation":0}},
-  {"op":"control","id":"build","label":"版本草稿","x":-16,"y":582,"width":326,"height":52,"config":{"version":2,"kind":"variable","value":"v2.5"}},
+  {"op":"create","value":{"id":"actions","kind":"text","at":{"x":0,"y":478},"width":530,"height":35,"text":"03    单行输入与按钮脚本","fontSize":18,"fontWeight":700,"colorMode":"auto","color":"#193B56","align":"left","rotation":0}},
+  {"op":"create","value":{"id":"description","kind":"text","at":{"x":0,"y":526},"width":1000,"height":32,"text":"修改版本草稿后，右侧标签同步显示新值。点击按钮将草稿写入表格并完成移动端验收。","fontSize":15,"fontWeight":500,"colorMode":"auto","color":"#193B56","align":"left","rotation":0}},
+  {"op":"control","id":"build","label":"版本草稿","x":-16,"y":582,"width":326,"height":52,"config":{"version":2,"kind":"text","value":"v2.5"}},
   {"op":"control","id":"echo","label":"当前草稿","x":334,"y":582,"width":311,"height":52,"config":{"version":2,"kind":"display","settings":{"variant":"tag"},"script":"bind(object(\"版本草稿\").value)"}},
   {"op":"control","id":"update","label":"写入表格并完成验收","x":668,"y":582,"width":368,"height":52,"config":{"version":2,"kind":"button","settings":{"variant":"raised"},"script":"cell.set(cell(\"表格01\", 2, 2), object(\"版本草稿\").value)\ntask.complete(object(\"移动端验收\"))"}},
   {"op":"update","id":"update","fields":{"fill":"#FF6000","stroke":"#FF6000"}}

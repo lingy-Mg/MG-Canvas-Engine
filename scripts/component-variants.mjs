@@ -17,16 +17,16 @@ title("tip","每列对应一个页面。点开关、拖滑块，或更改单选�
 
 function rows(left){
   let y=86;
-  return (kind,heading,configure,layout)=>{
+  return (kind,heading,configure,{layout,prefix=kind}={})=>{
     const entries=basics(kind),stride=Math.floor((pane-32)/entries.length);
     const suffix=layout??"",labels=entries.map(([,label])=>label).join("  /  ");
-    title("head"+kind+suffix,heading+"    ·    "+labels,left+16,y,pane-60);
+    title("head"+prefix+suffix,heading+"    ·    "+labels,left+16,y,pane-60);
     y+=46;
     let high=0;
     const row=[];
     for(const [i,[variant,style]] of entries.entries()){
       const {label=style,skin=0,minHeight=48,settings,...patch}=configure(i,style);
-      const id=kind+suffix+i,x=left+stride*i,width=stride-18;
+      const id=prefix+suffix+i,x=left+stride*i,width=stride-18;
       const {interaction}=newComponent(kind,id,{x,y});
       const config={...interaction,...patch,settings:{...settings,variant,...(layout?{layout}:{})}};
       if(config.target)delete config.value;
@@ -64,8 +64,8 @@ left("range","07    拖动进度",i=>({...bind(i,"progress"),label:columns[i]}))
 left("progress","08    进度反馈",i=>({...bind(i,"progress"),label:columns[i],skin:[0,3,5,4][i]}));
 left("text","09    负责人",i=>({...bind(i,"owner"),label:columns[i],settings:group(i)}));
 left("textarea","10    备注",i=>({...bind(i,"note"),label:columns[i],minHeight:92,settings:{...group(i),help:"输入复测记录"}}));
-left("variable","11    共享变量",i=>({value:"v2."+i,label:"版本",settings:group(i)}));
-left("display","12    实时摘要",i=>({...bind(i,"progress"),label:columns[i],aliases:{build:{id:"variable"+i}},
+left("text","11    版本号",i=>({value:"v2."+i,label:"版本",settings:group(i)}),{prefix:"build"});
+left("display","12    实时摘要",i=>({...bind(i,"progress"),label:columns[i],aliases:{build:{id:"build"+i}},
   settings:{format:"{build.value}  ·  {target.owner}  ·  {target.progress}%"}}));
 left("form","13    表单",i=>({label:i===4?"批量调整排期":"填写"+columns[i]+"验收",skin:1,settings:group(i)}));
 
@@ -76,7 +76,7 @@ for(const kind of ["radio","multi"]){
     right(kind,(n++)+"    "+(single?"单选":"多选")+"  /  "+name,i=>({
       ...bind(i,single?"priority":"tags"),label:columns[i],options:single?["低","中","高","急"]:["图","文","声","像"],
       settings:layout==="row"?group(i):{}
-    }),layout);
+    }),{layout});
   }
 }
 right("date","20    开始日期",i=>({...bind(i,"date"),label:columns[i],settings:group(4)}));

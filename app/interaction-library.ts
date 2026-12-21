@@ -1,9 +1,10 @@
+import {componentName} from "../features/component-catalog.ts";
 import {getEntry,patchesFor,single,ownerId} from "../features/interaction-entries.ts";
 import {library} from "../platform/interaction-library.ts";
 import {createVersion,instantiate,upgrade,detach} from "../features/interaction-templates.ts";
 import type {Interaction} from "../core/interactions.ts";
 import {lookup,controlWrites,impacts,transactionFor} from "../features/interaction-edits.ts";
-import {btn,choose,dialog,el,input,kinds,labelled,row} from "./interaction-ui.ts";
+import {btn,choose,dialog,el,input,labelled,row} from "./interaction-ui.ts";
 import type {Host} from "./interaction-ui.ts";
 import {planCommands} from "../features/interaction-planner.ts";
 import {authorizeScripts,evaluateScript,compileExtended} from "./interaction-runner.ts";
@@ -33,7 +34,7 @@ export function templates(host:Host,ids:string[],use?:(seed:Interaction)=>void,d
     }
     if(!versions.length){d.body.append(el("p","本机尚无模板。请先保存控件，再打开模板库。"));return;}
     const pin=versions.findLastIndex(v=>v.template.id===current?.template?.id);
-    const select=choose(Object.fromEntries(versions.map((c,i)=>[i,c.template.name+" · v"+c.template.version+" · "+kinds[c.kind]])),
+    const select=choose(Object.fromEntries(versions.map((c,i)=>[i,c.template.name+" · v"+c.template.version+" · "+componentName(c)])),
       String(prefer>=0?prefer:pin<0?versions.length-1:pin));
     const actions=row(),preview=el("div","","mi-block");
     catalog.replaceChildren(labelled("模板版本",select),actions,preview);
@@ -47,7 +48,7 @@ export function templates(host:Host,ids:string[],use?:(seed:Interaction)=>void,d
     function update(){
       const v=versions[Number(select.value)];
       actions.replaceChildren();preview.replaceChildren(el("pre",JSON.stringify(v,null,2)));
-      if(use)actions.append(btn("套用到配置",()=>{d.close();use(instantiate(v,current));},"primary"));
+      if(use&&(v.kind!=="variable"||current?.kind==="variable"))actions.append(btn("套用到配置",()=>{d.close();use(instantiate(v,current));},"primary"));
       if(ids.length)actions.append(btn("预览升级或回退",()=>{
         try{
           const next=ids.map(id=>upgrade(v,getEntry(doc,id)!,lookup(doc)));

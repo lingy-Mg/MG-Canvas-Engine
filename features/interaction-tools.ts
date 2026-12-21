@@ -33,6 +33,7 @@ export function newControl(get:Lookup,a:ScriptArgs,task:boolean):BoardObject{
   const offset=task?0:1,kind=task?"task":controls.find(k=>k===a.str(0));
   const at={x:a.coord(1+offset),y:a.coord(2+offset)};
   const target=a.size>4?a.handle(4).ref:undefined;
+  if(kind==="variable")throw new Error('新建单行输入请使用 control.create("text", 名称, x, y)');
   if(!kind||kind==="hotspot"||kind==="form")throw new Error("请选择可独立创建的控件类型");
   const field=a.size>5?fields.find(k=>k===a.str(5)):!target&&kind!=="task"?"value":
     ["checkbox","switch","button","task"].includes(kind)?"completed":kind==="progress"||kind==="range"?"progress":

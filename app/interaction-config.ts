@@ -6,6 +6,7 @@ import {planCommands} from "../features/interaction-planner.ts";
 import {contextFor,scriptInputs,activateProgram} from "../features/interaction-programs.ts";
 import {cellLocation} from "../features/interaction-values.ts";
 import {columnOptions} from "../features/interaction-edits.ts";
+import {families,componentName} from "../features/component-catalog.ts";
 import {isComponent} from "../features/components.ts";
 import {replaceEntry} from "../features/interaction-entries.ts";
 import {codeReference} from "./component-code.ts";
@@ -15,7 +16,7 @@ import type {Interaction,Reference,ControlKind,Effect,Field} from "../core/inter
 import type {BoardObject} from "../core/document.ts";
 import {readField,controlField,commandKind,statusNames} from "../features/interaction-values.ts";
 import {lookup,transactionFor} from "../features/interaction-edits.ts";
-import {btn,choose,dialog,el,input,kinds,labelled,names,row} from "./interaction-ui.ts";
+import {btn,choose,dialog,el,input,labelled,names,row} from "./interaction-ui.ts";
 import type {Host,Request} from "./interaction-ui.ts";
 import {detachTask} from "../features/task-merge.ts";
 import {conditionEditor} from "./interaction-conditions.ts";
@@ -33,10 +34,12 @@ export function configure(optionsIn:Options){
   const item=request.id?doc.objects[request.id]:undefined;
   if(request.id&&!isComponent(item)||seed?.kind==="hotspot")return host.notify("只能编辑独立组件",true);
   const savedConfig=item?.interaction,key=item?.id??"",existing=seed??savedConfig;
+  if(existing?.kind==="variable"&&savedConfig?.kind!=="variable")return host.notify("此旧版模板仅可用于原组件",true);
   const d=dialog(host,newTask?"新增任务":"组件高级设置","mc-advanced-panel");
   const preset=existing?.kind??(newTask?"task":"button");
   if(existing?.template)d.body.append(el("small",existing.template.name+" · v"+existing.template.version));
-  const control=choose(Object.fromEntries(Object.entries(kinds).filter(([k])=>k!=="hotspot")),preset);
+  const types=Object.fromEntries(families.filter(f=>f.entry.variant==="default").map(f=>[f.entry.kind,f.label]));
+  const control=choose(item&&existing?{[preset]:componentName(existing)}:types,preset);
   control.disabled=!!item||!!newTask;
   const label=input(item?.kind==="shape"?item.label:newTask?"新任务":"确认完成");
   const labelRow=labelled("显示名称",label);
@@ -221,7 +224,7 @@ export function configure(optionsIn:Options){
   function render(reset=false){
     const k=control.value as ControlKind,button=k==="button",check=k==="checkbox"||k==="switch"||k==="task";
     if(reset){
-      if(!item)label.value=k==="task"?"新任务":check?"完成任务":button?"确认完成":k==="select"?"工作状态":kinds[k];
+      if(!item)label.value=k==="task"?"新任务":check?"完成任务":button?"确认完成":k==="select"?"工作状态":types[k];
       if(button)command.value="complete";
       field.value=check||button?"completed":k==="select"||k==="radio"?"status":k==="date"?"date":
         ["number","range","progress"].includes(k)?"progress":"text";
@@ -242,11 +245,11 @@ export function configure(optionsIn:Options){
     const isScript=button&&command.value==="script";
     if(!button||["set","append","replace","add","clear"].includes(command.value))
       compatible(field,target.read(),k!=="display",check?["completed","value"]:undefined);
-    toggle(target.box,!["form","task","variable"].includes(k));
-    toggle(cmdLabel,button);toggle(fieldRow,!["task","dates","variable","form","gantt"].includes(k)&&(!button||!["complete","reopen","toggle","shift","script","focus","outline","filter","child","gantt","locate","reset","cycle","milestone"].includes(command.value)));
+    toggle(target.box,!["form","task"].includes(k));
+    toggle(cmdLabel,button);toggle(fieldRow,!["task","dates","form","gantt"].includes(k)&&(!button||!["complete","reopen","toggle","shift","script","focus","outline","filter","child","gantt","locate","reset","cycle","milestone"].includes(command.value)));
     toggle(range,k==="range"||k==="number");toggle(optionsRow,["select","radio","multi"].includes(k));toggle(sourceOptions.box,!optionsRow.hidden);
-    toggle(valueRow,button?["set","append","add","shift","replace","filter"].includes(command.value):(!target.read()||k==="variable")&&!check&&!["display","progress","dates","form","gantt"].includes(k));
-    toggle(autoLine,!isScript&&!["task","form","variable","gantt"].includes(k));toggle(scripting,isScript||!autoLine.hidden&&automatic.checked);toggle(effects,!isScript&&k!=="gantt"&&!!existing?.effects?.length);
+    toggle(valueRow,button?["set","append","add","shift","replace","filter"].includes(command.value):!target.read()&&!check&&!["display","progress","dates","form","gantt"].includes(k));
+    toggle(autoLine,!isScript&&!["task","form","gantt"].includes(k));toggle(scripting,isScript||!autoLine.hidden&&automatic.checked);toggle(effects,!isScript&&k!=="gantt"&&!!existing?.effects?.length);
     refs.open=aliases.size>0;
     d.message.textContent="";
   }

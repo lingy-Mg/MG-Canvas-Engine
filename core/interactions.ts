@@ -18,6 +18,8 @@ export const basicVariants:Readonly<Record<ControlKind,readonly string[]>>={
   range:["compact","stacked"],progress:["thin","segments","ring"],display:["tag","metric","notice"],
   gantt:["compact"],hotspot:[]
 };
+// A specialized editor keeps its data format when the input border or caption changes.
+export const styledFields=["email","url","tel","search","time","datetime","month","week","count","code","combobox","listbox","dropdown"] as const;
 const buttonStyles=["dashed","link","round","leading","icon"];
 export const componentVariants:Readonly<Record<ControlKind,readonly string[]>>={
   ...basicVariants,
@@ -41,7 +43,7 @@ export type TaskRecord=Work&Readonly<{completed?:boolean;date?:string;endDate?:s
 const comparisons=["eq","ne","contains","empty","gt","lt","ge","le","entered","left"] as const;
 export type Preferences=Readonly<{group?:string;unit?:string;help?:string;confirm?:string;required?:true;readOnly?:true;guardAuto?:true;
   feedback?:typeof feedbackStates[number];feedbackText?:string;size?:"small"|"large";icon?:typeof controlIcons[number];
-  liveInput?:true;hideLabel?:true;variant?:string;layout?:"row"|"column"|"grid";
+  liveInput?:true;hideLabel?:true;variant?:string;fieldStyle?:"line"|"filled"|"stacked";layout?:"row"|"column"|"grid";
   limit?:number;order?:number;labels?:readonly string[];defaultValue?:string;format?:string;when?:string;hide?:true;
   branches?:readonly string[];columns?:readonly string[];statusLabels?:readonly string[];statusColors?:readonly string[];
   match?:readonly string[];replace?:string;accent?:string;scale?:string}>;
@@ -126,6 +128,7 @@ export function validInteraction(x:unknown):x is Interaction{
       if(key==="icon")return !listed(["button","form"],x.kind)||!listed(controlIcons,v);
       if(key==="liveInput")return v!==true||!listed(["text","textarea","variable"],x.kind);
       if(key==="layout")return !listed(["radio","multi"],x.kind)||!listed(["row","column","grid"],v);
+      if(key==="fieldStyle")return !listed(fieldsWithCaption,v)||!listed(styledFields,Reflect.get(p,"variant"));
       if(key==="variant")return x.kind==="hotspot"||v!=="default"&&!listed(componentVariants[x.kind as ControlKind],v);
       if(["limit","order"].includes(key))return !Number.isSafeInteger(v)||v<1||v>12000;
       if(key==="branches")return !Array.isArray(v)||v.length>32||!v.every(s=>isId(s)&&!!x.aliases&&Object.hasOwn(x.aliases,s));
