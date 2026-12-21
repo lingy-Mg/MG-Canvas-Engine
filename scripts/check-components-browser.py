@@ -126,6 +126,16 @@ def exercise(browser, url, folder, offline=False):
     control = page.evaluate("""id => mgCanvasTools.callTool('canvas_read',{detail:'full',ids:[id]})
                             .then(r => r.structuredContent.objects[0].object)""", cid)
     assert control["interaction"]["kind"] == "select"
+    position = panel.locator('[data-custom="geometry"]')
+    x_field = position.locator('[name="geometry-x"]')
+    expect(x_field).to_be_hidden()
+    position.locator("summary").click()
+    expect(x_field).to_have_value(str(control["at"]["x"]))
+    x_field.press("ArrowUp")
+    expect(x_field).to_have_value(str(control["at"]["x"] + 1))
+    x_field.press("Control+z")
+    expect(x_field).to_have_value(str(control["at"]["x"]))
+    position.locator("summary").click()
     assert not errors, errors
     field=panel.get_by_label("标题",exact=True)
     field.fill("审核状态")

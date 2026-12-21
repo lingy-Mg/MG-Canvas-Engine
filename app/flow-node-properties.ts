@@ -7,7 +7,6 @@ import {diagramInk,type WorkspaceTheme} from "../platform/theme.ts";
 import {darkFlowPaint} from "../scene/flow-palette.ts";
 import type {EditorSession} from "../session/editor.ts";
 import {resizable} from "../session/resize.ts";
-import {planShapeTransform} from "../session/shape-properties.ts";
 import {geometryArrangeGroups} from "./desktop-menus.ts";
 import {nodePresets} from "./node-presets.ts";
 import {customFields,describeCustom,numberPresets,propertyChoice,propertySection} from "./property-choices.ts";
@@ -84,22 +83,6 @@ export function nodeAppearance(editor:EditorSession,ids:readonly Id[],enabled:()
     const value=common(doc(),ids,s=>!!s.nodeStyle?.keepFill);
     toggle.indeterminate=value===undefined;toggle.checked=!!value;
   });
-  if(ids.length===1&&editor.selectedIds.length===1){
-    const size=customFields(header,"node-geometry","位置与尺寸");
-    const item=(d:BoardDocument)=>d.objects[ids[0]] as ShapeObject;
-    describeCustom(size,live,()=>{
-      const s=item(doc());return s.width+" × "+s.height;
-    });
-    for(const [axis,name] of [["x","位置 X"],["y","位置 Y"],["width","宽度"],["height","高度"]] as const){
-      const position=axis==="x"||axis==="y";
-      live.number(size,"node-"+axis,name,d=>position?item(d).at[axis]:item(d)[axis],
-        (d,v)=>planShapeTransform(d,item(d),{...item(d).at,[axis]:v},editor.hiddenIds),position?undefined:1,undefined,true,1);
-    }
-    live.number(size,"node-rotation","旋转角度 °",d=>Number((item(d).rotation*180/Math.PI).toFixed(4)),(d,n)=>{
-      const s=item(d);
-      return planShapeTransform(d,s,{...s.at,shapeStyle:{rotation:n*Math.PI/180,strokeWidth:s.strokeWidth??DEFAULT_SHAPE_STROKE}},editor.hiddenIds);
-    },undefined,undefined,false,1);
-  }
   return live;
 }
 

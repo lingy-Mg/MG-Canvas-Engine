@@ -11,6 +11,9 @@ export function MindQuickPanel({desktop=false}:{desktop?:boolean}){
         <Control as="h2" id="mind-panel-title">脑图属性</Control>
         <Control as="p" id="mind-panel-topic"/>
       </div>
+      {desktop&&<Control as="button" id="property-lock" type="button" className="workspace-command" aria-label="锁定选区" hidden>
+        <svg className="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><Control as="use" id="property-lock-icon" href="#glyph-unlock"/></svg>
+      </Control>}
       <Control as="button" id="close-mind-properties" type="button" className="workspace-command" aria-label={desktop?"收起属性":"收起脑图属性"} title="收起属性">
         <HeaderGlyph name="close"/>
       </Control>

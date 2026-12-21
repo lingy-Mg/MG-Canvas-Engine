@@ -83,8 +83,9 @@ function MindSwatches({theme}:{theme:string}){
 export const PropertyField=memo(function PropertyField({field:f}:{field:PropertyWidget}){
   switch(f.kind){
     case "number":{
-      const input=<input name={f.name} id={f.increment?"field-"+f.name:undefined} type="number" step="any" required aria-label={f.caption}
+      const input=<input name={f.name} id={f.increment&&!f.symbol?"field-"+f.name:undefined} type="number" step="any" required aria-label={f.caption}
         min={f.min} max={f.max} defaultValue={f.value}/>;
+      if(f.symbol)return <label className="geometry-value" title={f.caption}><span>{f.symbol}</span>{input}</label>;
       if(!f.increment)return <label><span>{f.caption}</span>{input}</label>;
       return <div className="property-number"><label htmlFor={"field-"+f.name}>{f.caption}</label>
         <div className="number-controls">

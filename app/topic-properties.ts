@@ -69,10 +69,11 @@ function mapStyleControls(editor:EditorSession,map:MindMap,live:LiveProperties,s
   choice("layout","mindLayout","排列方式",mindLayoutLabels);
   structureOptionControls(editor,live,layout,get,(d,key,value)=>key==="fishboneDirection"?withFishboneDirection(get(d),value??"left"):
     withMindStructureOption(get(d),key,value));
-  const size=desktop?customFields(layout,"map-geometry","自定义间距、大小与原点"):layout;
+  const size=desktop?customFields(layout,"map-geometry","自定义间距与大小"):layout;
   size.append(grid);
   choice("skin","mindSkin","主题皮肤",{rounded:"圆角",square:"方角",capsule:"胶囊"});
   choice("theme","mindPalette","分支色板",{spectrum:"缤纷",indigo:"靛蓝",mint:"薄荷",warm:"暖橙"});
+  if(desktop)return layout;
   const origin=document.createElement("fieldset"),legend=document.createElement("legend"),position=document.createElement("div");
   origin.className="mind-choice";legend.textContent="整图原点";position.className="transform-fields";
   for(const key of ["x","y"] as const)live.number(position,key,key.toUpperCase(),d=>get(d).origin[key],(d,n)=>{

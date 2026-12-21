@@ -2796,6 +2796,8 @@ input.desktop-file-name{width:280px;user-select:text;background:var(--surface);b
 .windows-workspace #mind-panel-topic{margin:1px 0 0;color:var(--muted);line-height:17px;font-variant-numeric:tabular-nums}
 .windows-workspace #close-mind-properties{color:var(--muted);border-radius:50%}
 .windows-workspace #close-mind-properties:hover{color:var(--head);background:var(--hover)}
+.windows-workspace #property-lock{margin-inline-end:-6px;min-width:32px}
+.windows-workspace #property-lock:not([aria-pressed=true]){color:var(--muted)}
 #desktop-property-scopes{flex:none;display:flex;gap:4px;padding:0 14px 8px}
 #desktop-property-scopes button{
   position:relative;flex:1;min-width:0;min-height:32px;padding:0 4px;white-space:nowrap;
@@ -2921,10 +2923,10 @@ input.desktop-file-name{width:280px;user-select:text;background:var(--surface);b
   grid-auto-flow:row;grid-template-columns:repeat(5,minmax(0,1fr));row-gap:2px
 }
 .windows-workspace #mind-panel-fields .format-stroke-presets:has(button:nth-child(11)){grid-template-columns:repeat(6,minmax(0,1fr))}
-.windows-workspace #mind-panel-fields .format-swatch{min-width:0;padding:4px;min-height:32px;border-radius:9px}
-.windows-workspace #mind-panel-fields .format-swatch::before{width:100%;height:22px;border-radius:6px;box-sizing:border-box}
+.windows-workspace #mind-panel-fields .format-swatch{min-width:0;padding:3px;min-height:34px;border-radius:9px}
+.windows-workspace #mind-panel-fields .format-swatch::before{width:min(26px,100%);aspect-ratio:1;height:auto;border-radius:50%;box-sizing:border-box}
 .windows-workspace #mind-panel-fields .format-swatch[data-shape-stroke]::before{border:1px solid color-mix(in srgb,var(--text) 18%,transparent);background:var(--swatch)}
-.windows-workspace #mind-panel-fields .format-swatch[aria-pressed=true]{box-shadow:inset 0 0 0 2px var(--focus)}
+.windows-workspace #mind-panel-fields .format-swatch[aria-pressed=true]::before{box-shadow:0 0 0 2px var(--surface),0 0 0 4px var(--focus)}
 .custom-properties,.number-presets,.node-presets,.preset-notice,.node-alignment,.node-distribution{grid-column:1/-1;min-width:0}
 .custom-properties{border:1px solid var(--line);border-radius:10px;overflow:clip}
 .custom-properties summary{
@@ -2943,6 +2945,52 @@ input.desktop-file-name{width:280px;user-select:text;background:var(--surface);b
 .custom-properties[open]>summary{font-weight:600;color:var(--head);background:var(--well)}
 .custom-properties>.transform-fields{padding:10px;--label:66px}
 .custom-properties[data-custom=map-geometry]>.transform-fields{grid-template-columns:minmax(0,1fr)}
+.geometry-properties{--row:34px;min-width:0;padding-bottom:12px;border-bottom:1px solid var(--line);margin:0}
+.mc-panel>.geometry-properties{margin:10px 16px 0}
+.geometry-properties .custom-properties{border:0;border-radius:0;overflow:visible}
+.geometry-properties .custom-properties>summary{
+  min-height:28px;padding:0 2px;color:var(--head);font-weight:650;border-radius:6px;
+  background:transparent;line-height:18px;white-space:nowrap
+}
+.geometry-properties .custom-properties>summary:hover{color:var(--accent-ink)}
+.geometry-properties .custom-properties>summary::after{order:1;flex:none;margin:0 2px;color:var(--muted)}
+.geometry-properties :is(.custom-value,.geometry-units){
+  order:2;margin-left:auto;overflow:hidden;text-overflow:ellipsis;color:var(--muted);font-size:12px;font-weight:400
+}
+.geometry-properties details:not([open]) .geometry-units,.geometry-properties details[open] .custom-value{display:none}
+.geometry-fields{
+  display:grid;grid-template-columns:repeat(2,minmax(0,1fr)) var(--row);gap:8px;
+  padding:9px 0 2px;min-width:0;align-items:center
+}
+.geometry-fields .geometry-value{
+  display:flex;align-items:center;gap:7px;height:var(--row);min-width:0;padding:0 10px;
+  background:var(--well);border-radius:8px;color:var(--muted);font-size:12px;font-weight:500
+}
+.geometry-value>span{flex:none;min-width:12px}
+.geometry-fields>.property-info{grid-column:1/-1}
+.geometry-value:has(input:disabled){opacity:.7}
+.geometry-value:focus-within{outline:2px solid var(--focus);outline-offset:-1px}
+.geometry-value:has([aria-invalid=true]){outline:1px solid var(--danger)}
+.geometry-fields .geometry-value input[type=number]{
+  min-width:0;width:100%;height:100%;padding:0;min-height:0;appearance:textfield;background:transparent;
+  color:var(--head);border:0;outline:none;text-align:left;font:500 13px var(--workspace-font,system-ui,sans-serif);
+  font-variant-numeric:tabular-nums
+}
+.geometry-value input::-webkit-inner-spin-button,.geometry-value input::-webkit-outer-spin-button{appearance:none;margin:0}
+.geometry-value:has([name=geometry-rotation])::after{content:"°";font-size:15px}
+.geometry-value:has([name=geometry-rotation])>span{font-size:16px}
+.geometry-fields .geometry-action{
+  min-height:var(--row);min-width:0;display:flex;align-items:center;justify-content:center;gap:5px;
+  padding:0 2px;color:var(--secondary);border:0;border-radius:8px;background:transparent;cursor:pointer;font-size:12px
+}
+.geometry-action .ui-icon{width:17px;height:17px}
+.geometry-fields .geometry-action[aria-pressed=true]{background:var(--soft);color:var(--accent-ink)}
+.geometry-fields .geometry-action:disabled{cursor:default}
+.geometry-turns{display:grid;grid-column:2/-1;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+.geometry-turns .geometry-action{background:var(--well);color:var(--text)}
+.geometry-turns .geometry-action:first-child svg{transform:scaleX(-1)}
+.geometry-fields .geometry-action:enabled:hover{background:var(--hover);color:var(--head)}
+@media(pointer:coarse){.geometry-properties{--row:44px}}
 .windows-workspace #mind-panel-fields .custom-properties [name=arrangeGap]{
   background:var(--well);text-align:center;min-height:var(--row);border-radius:8px;color:var(--head)
 }
@@ -3055,6 +3103,7 @@ input.desktop-file-name{width:280px;user-select:text;background:var(--surface);b
     position:absolute;right:4px;top:4px;padding:0
   }
   .windows-workspace .mind-panel-head:has(+ #desktop-property-scopes:not([hidden]))>:not(button){display:none}
+  .windows-workspace .mind-panel-head:has(+ #desktop-property-scopes:not([hidden])) #property-lock{display:none}
   .windows-workspace #desktop-property-scopes{padding:4px 54px 8px 8px}
   .windows-workspace #mind-panel-fields{padding-block:6px;scroll-padding-block:4px}
 }
@@ -3067,11 +3116,11 @@ input.desktop-file-name{width:280px;user-select:text;background:var(--surface);b
   .windows-workspace #mind-quick-panel{--row:44px}
   .windows-workspace #mind-panel-fields .format-stroke-presets{grid-auto-flow:row;grid-template-columns:repeat(4,minmax(0,1fr))}
   .windows-workspace #mind-panel-fields .format-swatch{min-height:44px}
-  .windows-workspace #mind-panel-fields .format-swatch::before{height:28px}
+  .windows-workspace #mind-panel-fields .format-swatch::before{width:min(28px,100%)}
   .windows-workspace #mind-panel-fields .appearance-paint{grid-template-columns:var(--label) 44px minmax(0,1fr)}
   .windows-workspace #mind-panel-fields .appearance-paint .paint-choice{width:40px;height:38px}
   .windows-workspace #mind-panel-fields .font-picker :is(label,summary){min-height:44px}
-  .windows-workspace #close-mind-properties{min-height:44px;min-width:44px}
+  .windows-workspace :is(#close-mind-properties,#property-lock){min-height:44px;min-width:44px}
 }
 @media(forced-colors:active){
   .windows-workspace #mind-panel-fields :is(.property-faces label:has(:checked),button[aria-pressed=true],.mind-choice-grid input:checked+span){

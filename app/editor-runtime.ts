@@ -101,6 +101,7 @@ import { canvasThemes,diagramInk,labelSurface,parseTheme,resolveTheme,standalone
 import {automaticTextColor} from "../core/text-style.ts";
 import {TextFormatBar,standaloneCapabilities,formatSeries} from "./text-format-bar.ts";
 import {DesktopProperties,propertyIcon} from "./desktop-properties.ts";
+import {geometryProperties} from "./geometry-properties.ts";
 import type {FormatChange,FormatGesture,ScreenArea} from "./text-format-bar.ts";
 import {placeSelectionCount} from "./selection-count.ts";
 import type { WorkspaceTheme } from "../platform/theme.ts";
@@ -955,6 +956,7 @@ function closeMindPanel(restoreFocus=true){
 }
 ui.on("toggle-mind-properties","click",()=>{if(mindPanel.hidden)openMindPanel();else closeMindPanel();});
 ui.on("close-mind-properties","click",()=>closeMindPanel());
+if(desktop)ui.on("property-lock","click",()=>changeObjectLocks(!editor.selectionLocked));
 listen(compactMindPanel,"change",syncMindPanel);
 listen(mindPanel,"keydown",event=>{
   if(event.key==="Escape"&&!event.defaultPrevented&&!event.isComposing&&event.keyCode!==229&&closeMindPanel())event.preventDefault();
@@ -1170,6 +1172,22 @@ function updateSelectionControls(change?:ChangeSet) {
     const focused=document.activeElement instanceof HTMLElement&&mindPanel.contains(document.activeElement)?document.activeElement:undefined;
     const map=item?.kind==="mindmap"&&!batchTopics?item:undefined;
     const topic=map&&focusedMapTopic(map);
+    const whole=map?(!topic||topic.topicId===map.rootId):!editor.selectedTopics.size;
+    const locked=editor.selectionLocked,lockLabel=locked?"解锁选区":"锁定选区";
+    ui.patch("property-lock",{hidden:!whole||!!tables.range,title:lockLabel,"aria-label":lockLabel,"aria-pressed":locked});
+    ui.patch("property-lock-icon",{href:locked?"#glyph-lock":"#glyph-unlock"});
+    if(whole&&!editor.selectionLocked){
+      const geometry=geometryProperties(editor,()=>enabled()&&!lockControlsBusy()&&!mindDraft,()=>{
+        const bounds=projector.selectedBounds(editor.selectedIds,displayPatch());
+        if(!bounds||editor.busy)return;
+        const a=worldToScreen(bounds.min,editor.camera),b=worldToScreen(bounds.max,editor.camera);
+        editor.pan({x:(unobstructedWidth()-a.x-b.x)/2,y:(height-76-a.y-b.y)/2});
+      },imageOptions?.toggleRatio);
+      if(geometry){
+        auxiliaryProperties.push(geometry.dispose);
+        inside.prepend(geometry.form);
+      }
+    }
     const retainedScope=map&&outlineEditor.active?desktopProperties.mindScope:undefined;
     const defaultScope=retainedScope??(map&&(!topic||topic.topicId===map.rootId)?"map":undefined);
     desktopProperties.mount(owner,inside,pages,Boolean(map),defaultScope);
@@ -3336,6 +3354,7 @@ function openInteractions(palette=false){
         nativeFaces=ids;priorPaint=undefined;invalidate();
       },
       covered:id=>interactionMask?.has(id)??false,
+      componentGeometry:(enabled,locate)=>geometryProperties(editor,enabled,locate),
       componentMenu:(id,client)=>openArrange(id,client,canvas),
       blocked:()=>!!desktopMenuBlock()||reopening||closingDesktop,canExport:()=>!importsBusy()&&canUseMindMapFile(),
       command:runDesktopCanvasCommand,download:downloadAttachment,shortcut:selectionShortcut,locate:locateInteraction,

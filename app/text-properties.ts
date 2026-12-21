@@ -44,8 +44,6 @@ export function textProperties(editor:EditorSession,item:TextObject,enabled:()=>
   });
   const ink=(d:BoardDocument)=>standaloneInk(text(d),theme);
   if(desktop){
-    const height=live.number(frame,"textHeight","固定高度",d=>text(d).height,(d,n)=>change(d,{height:n}),1,undefined,true,1);
-    live.watch(()=>{height.closest<HTMLElement>(".property-number")!.hidden=text(editor.doc).heightMode!=="fixed";});
     const doc=()=>editor.doc;
     textPaintControls(live,doc,style,"textInk",ink,d=>automaticTextColor(text(d)),
       (d,color)=>change(d,color?{colorMode:"custom",color}:{colorMode:"auto"}));

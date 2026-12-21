@@ -109,8 +109,8 @@ export function liveProperties(editor:EditorSession,form:HTMLFormElement,enabled
     }
   }
   function number(grid:HTMLElement,name:string,caption:string,read:(doc:BoardDocument)=>number|undefined,
-    plan:(doc:BoardDocument,value:number)=>PropertyResult,min?:number,max?:number,integer=false,increment?:number){
-    const row=propertyWidget(grid,{kind:"number",name,caption,value:read(editor.doc),min,max,increment},form);
+    plan:(doc:BoardDocument,value:number)=>PropertyResult,min?:number,max?:number,integer=false,increment?:number,symbol?:string){
+    const row=propertyWidget(grid,{kind:"number",name,caption,value:read(editor.doc),min,max,increment,symbol},form);
     const field=row.querySelector("input")!;
     if(integer)integerFields(field);
     input(field,"修改"+caption,read,d=>{

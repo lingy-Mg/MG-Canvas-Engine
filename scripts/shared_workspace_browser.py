@@ -27,7 +27,7 @@ def verify_roster_placement(page):
     page.wait_for_function(at_edge, timeout=3000)
     page.screenshot(path="dist/qa/sharing/roster-attachment.png")
     # The button fits under the panel, but a centered list would cover the download action.
-    page.set_viewport_size({"width": 1100, "height": 680})
+    page.set_viewport_size({"width": 1100, "height": 790})
     page.wait_for_function(at_edge, timeout=3000)
     page.locator("#share-roster-toggle").hover()
     expect(page.locator("#share-roster-list")).to_be_visible()
@@ -39,6 +39,12 @@ def verify_roster_placement(page):
     }""")
     page.screenshot(path="dist/qa/sharing/roster-attachment-list.png")
     page.mouse.move(10, 10)
+    # Changing the inspector's height also moves the roster without a viewport resize.
+    panel.locator('[data-custom="geometry"] summary').click()
+    page.wait_for_function("""() => document.querySelector("#shared-roster").getBoundingClientRect().right <
+        document.querySelector("#mind-quick-panel").getBoundingClientRect().left""", timeout=3000)
+    panel.locator('[data-custom="geometry"] summary').click()
+    page.wait_for_function(at_edge, timeout=3000)
     page.set_viewport_size({"width": 1100, "height": 560})
     page.wait_for_function("""() => document.querySelector("#shared-roster").getBoundingClientRect().right <
         document.querySelector("#mind-quick-panel").getBoundingClientRect().left""", timeout=3000)

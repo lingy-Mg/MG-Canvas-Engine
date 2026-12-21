@@ -3,7 +3,7 @@ import {planImageTransform} from "../session/image-properties.ts";
 import type {ImageTransform} from "../session/image-properties.ts";
 import type {EditorSession} from "../session/editor.ts";
 import {liveProperties} from "./property-draft.ts";
-import {customFields,numberPresets,propertySection} from "./property-choices.ts";
+import {numberPresets,propertySection} from "./property-choices.ts";
 import {propertyWidget} from "./property-view.ts";
 
 export function imageProperties(editor:EditorSession,item:ImageObject,enabled:()=>boolean,desktop=false){
@@ -34,24 +34,11 @@ export function imageProperties(editor:EditorSession,item:ImageObject,enabled:()
           s.height===Math.max(1,Math.round(asset.pixelHeight*n/100)));
       },(d,n)=>change(d,{imageScale:n/100}),"%");
     }
-    const detail=customFields(grid,"image","自定义尺寸");
-    for(const side of ["width","height"] as const){
-      live.number(detail,side==="width"?"imageWidth":"imageHeight",side==="width"?"宽度":"高度",d=>image(d)[side],
-        (d,n)=>change(d,{[side]:n,ratioDriver:side}),1,undefined,true,1);
-    }
-    const ratio=propertyWidget(detail,{kind:"switch",name:"imageLock",caption:"锁定比例"}).querySelector("input")!;
-    ratio.onchange=options.toggleRatio;
-    propertyWidget(detail,{kind:"action",label:"恢复原始比例",glyph:"ratio",run:options.restoreRatio});
-    live.number(detail,"imageRotation","旋转角度 °",d=>Number((image(d).rotation*180/Math.PI).toFixed(4)),
-      (d,n)=>change(d,{imageRotation:n*Math.PI/180}),undefined,undefined,false,1);
+    propertyWidget(grid,{kind:"action",label:"恢复原始比例",glyph:"ratio",run:options.restoreRatio});
     const style=propertySection(form,"外观");
     const shadow=propertyWidget(style,{kind:"switch",name:"imageShadow",caption:"阴影"}).querySelector("input")!;
     shadow.onchange=options.toggleShadow;
-    propertyWidget(style,{kind:"action",label:"旋转 90°",glyph:"rotate",run:options.rotate});
-    live.watch(()=>{
-      const s=image(editor.doc);
-      ratio.checked=s.lockAspect!==false;shadow.checked=s.shadow!==false;
-    });
+    live.watch(()=>{shadow.checked=image(editor.doc).shadow!==false;});
   }
   return {...live,options};
 }

@@ -3,7 +3,7 @@ import type {TextFamily} from "../core/text-style.ts";
 
 export type PropertyWidget=
   | {kind:"actions";actions:readonly {label:string;disabled?:boolean;destructive?:boolean;run:()=>void}[]}
-  | {kind:"number";name:string;caption:string;value?:number;min?:number;max?:number;increment?:number}
+  | {kind:"number";name:string;caption:string;value?:number;min?:number;max?:number;increment?:number;symbol?:string}
   | {kind:"faces"}
   | {kind:"radio";name:string;caption:string;values:readonly (readonly [string,string])[];initial:string;change:(el:HTMLInputElement)=>void}
   | {kind:"color";name:string;caption:string;placeholder?:string;allowTransparent?:boolean}
