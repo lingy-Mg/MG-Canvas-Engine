@@ -170,7 +170,7 @@ export function buildScene(doc:BoardDocument,preview?:Preview,ids?:readonly Id[]
   }
   return sectionsBehind(layoutSceneLabels(projectGeometry(doc,preview,ids)));
 }
-export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly Id[]):Scene {
+export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly Id[],hidden?:ReadonlySet<Id>):Scene {
   const lookup = (id:Id) => preview?.objects.get(id) ?? doc.objects[id];
   const topicRows=preview?.topicLayouts&&((id:Id)=>preview.topicLayouts?.get(id));
   const route=connectorRoutes(lookup,topicRows);
@@ -232,7 +232,7 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
         box(object,object.shape,object.cornerRadius,object.fill,object.stroke,object.strokeWidth,undefined,dark);
         const asset=object.assetId&&doc.assets[object.assetId];
         if(asset&&isImageAsset(asset))items.push({kind:"image",box:flowImageBox(object,asset),assetId:asset.id,shadow:false});
-        const caption=action?controlLayout(id,object,action,lookup,items,line):object.label;
+        const caption=action?controlLayout(id,object,action,lookup,items,line,doc.order,hidden):object.label;
         if(caption)items.push({kind:"nodeLabel",box:flowLabelBox(object),text:caption,
           fontSize:object.labelFontSize??flowLabelDefaults.shape.size,weight:object.labelFontWeight??flowLabelDefaults.shape.weight,
           color:object.nodeStyle?.textColor??diagramInk(object.fill,"light"),

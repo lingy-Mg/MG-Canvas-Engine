@@ -25,6 +25,8 @@ python -X utf8 examples/mgcanvas.py inspect 发布验收台.mgcanvas --kind bind
 
 ## 控件与脚本
 
+工作台从底部「表格」菜单放置表格、甘特图和日历。CLI 与实时 MCP 仍用 `op:"control"`、`config.kind:"gantt"` 放置甘特窗口，见[任务和甘特图示例](../examples/components.json)。只需按钮打开甘特图时用 `kind:"button"` 和 `command:"gantt"`。
+
 先用 `tools --script variants.select` 或实时 `canvas_read {"detail":"status","script":"variants.select"}` 查所需类型，`variants` 返回全表。组件栏按用途分组。相同用途只放一个控件，改外观保留原编号、值、选项、事件和绑定。选用 `config.kind` 和 `config.settings.variant`。参考[体验走查](../examples/review-controls.json)创建双向联动。用当前版本的完整编辑器核对交互。
 
 - 可编辑单行值用 `text`，只读输入加 `settings.readOnly:true`，显示结果用 `display`。不要新建 `variable`。共享值用 `bind(object("输入框01").value)` 指向没有其他绑定的输入框，或直接共用同一目标字段。

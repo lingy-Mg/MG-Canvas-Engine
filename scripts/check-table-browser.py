@@ -11,6 +11,62 @@ from workspace_browser_controls import open_header_disclosure, set_workspace_the
 from ai.render_png import local_browser
 
 
+def check_table_picker(page, canvas, export, reopen, shots):
+    picker = page.locator("#table-options")
+    arrow = page.locator("#table-picker")
+    arrow.click()
+    expect(picker).to_be_in_viewport(ratio=1)
+    expect(picker.locator("strong")).to_have_text(["表格", "甘特图", "日历"])
+    expect(page.locator("#place-table")).to_be_focused()
+    if shots:
+        picker.screenshot(path=shots / "table-picker.png")
+    page.keyboard.press("ArrowRight")
+    expect(page.locator("#tool-gantt")).to_be_focused()
+    page.keyboard.press("Enter")
+    expect(picker).to_be_hidden()
+    expect(canvas).to_be_focused()
+    origin = canvas.bounding_box()
+    x, y = origin["x"] + 140, origin["y"] + 175
+    page.mouse.move(x, y)
+    preview = page.locator("#placement-preview")
+    expect(preview).to_have_attribute("data-kind", "gantt")
+    expect(preview).to_be_visible()
+    page.keyboard.press("Escape")
+    expect(preview).to_be_hidden()
+    assert not export()["document"]["objects"]
+    arrow.click()
+    page.locator("#tool-gantt").click()
+    page.mouse.move(x, y)
+    page.mouse.down()
+    page.mouse.move(x + 450, y + 230, steps=6)
+    page.mouse.up()
+    launch = page.get_by_role("button", name="打开甘特图", exact=True)
+    expect(launch).to_be_visible()
+    launch.click()
+    dialog = page.get_by_role("dialog")
+    expect(dialog).to_contain_text("任务甘特图")
+    dialog.get_by_role("button", name="新增独立任务").click()
+    dialog.get_by_label("显示名称").fill("核对工期")
+    dialog.get_by_role("button", name="保存", exact=True).click()
+    rows = page.locator(".mc-gantt .mc-schedule")
+    expect(rows).to_contain_text("核对工期")
+    page.locator("#undo").click()
+    expect(rows).not_to_contain_text("核对工期")
+    saved = export()
+    gantt, = saved["document"]["objects"].values()
+    assert gantt["interaction"]["kind"] == "gantt"
+    assert (gantt["width"], gantt["height"]) == (450, 230)
+    page.locator("#undo").click()
+    expect(launch).to_have_count(0)
+    assert not export()["document"]["objects"]
+    page.locator("#redo").click()
+    expect(launch).to_be_visible()
+    reopen(json.dumps(saved).encode())
+    expect(launch).to_be_visible()
+    assert export()["document"] == saved["document"]
+    print("Verified the table picker, Gantt keyboard navigation, drag, task updates, undo and reopening.")
+
+
 def check_placement(page, canvas, controls, export, empty, shots):
     tool, ghost = page.locator("#tool-table"), page.locator("#placement-preview")
     undo, redo = page.locator("#undo"), page.locator("#redo")
@@ -371,6 +427,8 @@ def check(page, context, preview, shots):
     open_bytes(fixture.read_bytes())
     assert export()["document"] == old["document"]
     empty = dict(schemaVersion=1, id="grid-check", theme="paper", objects={}, order=[], assets={})
+    open_bytes(json.dumps(dict(empty, id="table-picker-check")).encode())
+    check_table_picker(page, canvas, export, open_bytes, shots)
     open_bytes(json.dumps(empty).encode())
     check_placement(page, canvas, chrome, export, empty, shots)
     check_dividers(page, canvas, chrome, bar, open_bytes, export, shots)
@@ -773,6 +831,8 @@ def check(page, context, preview, shots):
 
     page.locator("#toggle-creation").click()
     page.locator("#tool-table").click()
+    expect(page.locator("#table-options")).to_be_in_viewport(ratio=1)
+    page.locator("#place-table").click()
     bounds = canvas.bounding_box()
     x, y = bounds["x"] + 46, bounds["y"] + 220
     contact("touchStart", (x, y))

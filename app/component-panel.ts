@@ -263,10 +263,12 @@ export function componentPanel(host:Host,actions:ComponentActions){
       const face=view.querySelector<HTMLElement>('.mc-widget[data-id="'+CSS.escape(id)+'"]');
       if(!face)return;
       const area=host.canvas.getBoundingClientRect(),obstacle=root.getBoundingClientRect(),rect=face.getBoundingClientRect();
-      if(rect.right<obstacle.left-16||rect.bottom<obstacle.top-16||rect.top>obstacle.bottom+16)return;
+      const bottomSheet=obstacle.width>area.width*.7;
+      const left=bottomSheet&&kind==="gantt"?Math.min(0,Math.max(area.left+12-rect.left,area.right-12-rect.right)):0;
+      if(!left&&(rect.right<obstacle.left-16||rect.bottom<obstacle.top-16||rect.top>obstacle.bottom+16))return;
       const before=moved&&e.camera===moved.after?moved.before:e.camera;
-      if(obstacle.width>area.width*.7){
-        e.pan({x:0,y:Math.min(0,Math.max(area.top+16-rect.top,obstacle.top-16-rect.bottom))});
+      if(bottomSheet){
+        e.pan({x:left,y:Math.min(0,Math.max(area.top+16-rect.top,obstacle.top-16-rect.bottom))});
       }else e.pan({x:Math.min(0,Math.max(area.left+16-rect.left,obstacle.left-16-rect.right)),y:0});
       moved={before,after:e.camera};
     });

@@ -1,7 +1,7 @@
 import {standardFill,type Component} from "../features/components.ts";
 import {contrastInk,paintWithContrast} from "../platform/theme.ts";
 import {calendarDay} from "../core/calendar-date.ts";
-import {scopeOf,taskWindow} from "../features/task-view.ts";
+import {boardSchedule,scheduleRows} from "../features/task-view.ts";
 import {commandKind,controlField,controlLabel,controlSource,enabled,readField,statusNames} from "../features/interaction-values.ts";
 import {choices,lookup} from "../features/interaction-edits.ts";
 import {btn,el,input,type Host} from "./interaction-ui.ts";
@@ -121,8 +121,7 @@ export function drawFace(root:HTMLElement,item:Component,host:Host,actions:Compo
       button.textContent="打开甘特图";
       const header=el("div","","mc-schedule-head"),rows=el("div","","mc-schedule");
       header.append(title,button);box.append(header,rows);
-      const {roots,fixed}=scopeOf(c);
-      const tasks=taskWindow(get,roots,fixed,24);
+      const tasks=scheduleRows(get,e.doc.order,c,24,e.hiddenIds);
       const days=tasks.flatMap(t=>t.date?[calendarDay(t.date)!,calendarDay(t.endDate??t.date)!]:[]);
       const first=Math.min(...days),duration=Math.max(...days)-first+1;
       for(const t of tasks){
@@ -140,7 +139,7 @@ export function drawFace(root:HTMLElement,item:Component,host:Host,actions:Compo
         }
         rows.append(line);
       }
-      if(!tasks.length)rows.append(el("span",c.target?"请检查任务是否可用":"点铅笔选择要显示的任务"));
+      if(!tasks.length)rows.append(el("span",boardSchedule(c)?"暂无任务，打开后可添加":"请检查任务是否可用"));
     }else{
       if(hideLabel){
         named(button);

@@ -1,6 +1,7 @@
 import type {Id} from "../core/document.ts";
 import type {Field,Interaction,Reference} from "../core/interactions.ts";
 import {controlField,gateValue,readField} from "./interaction-values.ts";
+import {boardSchedule} from "./task-view.ts";
 import type {Lookup} from "./interaction-values.ts";
 
 export const referenceKey=(r:Reference)=>JSON.stringify([r.id,r.topicId,r.row,r.col,r.treeRoot,r.columnId]);
@@ -17,9 +18,11 @@ function value(get:Lookup,r:Reference,field:Source){
  * explicit Gantt range depends on the full tree, including its structure. */
 export class Dependencies<T>{
   private sources=new Map<Id,Map<string,Bucket<T>>>();
+  readonly boardSchedules=new Set<T>();
+  windowsFor(id:Id){return this.sources.get(id)?.get("window")?.readers;}
   private grids?:Map<Id,Map<number,Map<number,Bucket<T>[]>>>;
   has(id:Id){return this.sources.has(id)||!!this.grids?.has(id);}
-  get size(){return this.sources.size+(this.grids?.size??0);}
+  get size(){return this.sources.size+(this.grids?.size??0)+this.boardSchedules.size;}
   track(reader:T,ref:Reference|undefined,field:Source,remove=false){
     if(!ref||ref.lost)return;
     if(ref.row!==undefined&&field!=="window"){
@@ -91,6 +94,9 @@ export class Dependencies<T>{
   display(reader:T,c:Interaction,remove=false){
     const f=controlField(c),ref=c.target;
     if(c.kind==="gantt"){
+      if(boardSchedule(c)){
+        if(remove)this.boardSchedules.delete(reader);else this.boardSchedules.add(reader);
+      }
       this.track(reader,ref,"window",remove);
       for(const r of Object.values(c.aliases??{}))this.track(reader,r,"window",remove);
     }else if(c.kind!=="hotspot"){

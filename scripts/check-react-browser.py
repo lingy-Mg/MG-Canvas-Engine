@@ -243,8 +243,9 @@ def verify_calendar(context, url):
     assert w >= cal["width"] and h >= cal["height"]
     page.set_viewport_size({"width": 420, "height": 735})
     page.locator("#toggle-creation").click()
-    page.locator("#tool-calendar-compact").click()
-    expect(page.locator("#tool-calendar-compact")).to_have_attribute("aria-pressed", "true")
+    page.locator("#tool-table").click()
+    page.locator("#tool-calendar").click()
+    expect(page.locator("#tool-calendar")).to_have_attribute("aria-pressed", "true")
     page.mouse.click(110, 235)
     page.keyboard.press("F2")
     expect(field).to_be_focused()

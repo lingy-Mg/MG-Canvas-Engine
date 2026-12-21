@@ -6,6 +6,36 @@ import {defaultPenColor} from "../ink-toolbar.ts";
 import {gridColumnChoices} from "../mind-structure-options.ts";
 import {HeaderGlyph} from "./HeaderCanvasActions.tsx";
 
+function TableOptions(){
+  return <div id="table-options" popover="auto" role="group" aria-label="表格、甘特图与日历">
+    <Control as="button" id="place-table" type="button" aria-label="表格">
+      <svg aria-hidden="true" viewBox="0 0 64 40">
+        <rect x="3" y="3" width="58" height="34" rx="4"/>
+        <path className="sample-head" d="M3 7q0-4 4-4h50q4 0 4 4v6H3Z"/>
+        <path d="M3 13h58M3 25h58M23 13v24M42 13v24"/>
+      </svg>
+      <strong>表格</strong><small>整理数据</small>
+    </Control>
+    <Control as="button" id="tool-gantt" type="button" aria-label="甘特图">
+      <svg aria-hidden="true" viewBox="0 0 64 40">
+        <rect x="3" y="3" width="58" height="34" rx="4"/>
+        <path d="M20 3v34M34 3v34M48 3v34M8 11h7M8 20h7M8 29h7"/>
+        <path className="sample-bars" d="M25 11h11M31 20h17M45 29h10"/>
+      </svg>
+      <strong>甘特图</strong><small>安排工期</small>
+    </Control>
+    <Control as="button" id="tool-calendar" type="button" aria-label="日历">
+      <svg aria-hidden="true" viewBox="0 0 64 40">
+        <rect x="6" y="5" width="52" height="32" rx="4"/>
+        <path className="sample-head" d="M6 9q0-4 4-4h44q4 0 4 4v6H6Z"/>
+        <path d="M17 2v7M47 2v7M6 15h52M15 22h2m9 0h1m10 0h1m9 0h2M15 30h2m9 0h1m20 0h2"/>
+        <circle cx="37.5" cy="30" r="3"/>
+      </svg>
+      <strong>日历</strong><small>记录日程</small>
+    </Control>
+  </div>;
+}
+
 const phoneQuickTools=[
   ["shapes","图形"],["sticky","便签"],["connect","连接"],["mind","脑图"],
 ] as const;
@@ -210,17 +240,14 @@ export function ToolDock({phoneMenus=false}:{phoneMenus?:boolean}){
           <span>便签</span>
         </Control>
         <div className="table-tool-group">
-          <Control as="button" id="tool-table" className="tool" type="button" title="放置表格" aria-pressed="false">
+          <Control as="button" id="tool-table" className="tool" type="button" title="表格、甘特图与日历" aria-pressed="false" aria-controls="table-options">
             <HeaderGlyph name="table"/>
             <span>表格</span>
           </Control>
-          <button type="button" id="table-picker" popoverTarget="table-options" aria-label="表格与日历" title="表格与日历">
+          <button type="button" id="table-picker" popoverTarget="table-options" aria-label="表格、甘特图与日历" title="表格、甘特图与日历">
             <svg aria-hidden="true" viewBox="0 0 16 16"><path d="m4 10 4-4 4 4"/></svg>
           </button>
         </div>
-        <Control as="button" id="tool-calendar-compact" className="tool" type="button" title="放置日历" aria-pressed="false">
-          <HeaderGlyph name="calendar"/><span>日历</span>
-        </Control>
         <Control as="button" id="tool-interactions" className="tool" type="button" title="添加交互组件" aria-controls="component-shelf">
           <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="12" rx="6"/><circle cx="15" cy="12" r="3" fill="currentColor"/></svg>
           <span>组件</span>
@@ -257,10 +284,7 @@ export function ToolDock({phoneMenus=false}:{phoneMenus?:boolean}){
         </Control>
       </div>
     </DockRail>
-    <div id="table-options" popover="auto" role="group" aria-label="放置到画布">
-      <Control as="button" id="place-table" type="button"><HeaderGlyph name="table"/>表格</Control>
-      <Control as="button" id="tool-calendar" type="button"><HeaderGlyph name="calendar"/>日历</Control>
-    </div>
+    <TableOptions/>
     <div id="calendar-editor" role="dialog" aria-labelledby="calendar-edit-day" hidden>
       <div className="day-heading">
         <button type="button" data-prev="" aria-label="上一天" title="上一天">‹</button>

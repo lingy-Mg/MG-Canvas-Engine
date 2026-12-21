@@ -1,6 +1,7 @@
 import type { BoardDocument,BoardObject,Connector,Id } from "../core/document.ts";
 import {rememberEmptyConnections} from "../core/connection-index.ts";
 import {Dependencies} from "../features/interaction-dependencies.ts";
+import {isTaskSource} from "../features/task-view.ts";
 import {formulaRevision} from "../platform/formulas.ts";
 import type { Rect } from "../core/geometry.ts";
 import {gridPoint} from "../core/geometry.ts";
@@ -82,7 +83,7 @@ export class SceneProjection {
     const linked=doc.schemaVersion>=9;
     for(let offset=0;offset<doc.order.length;offset+=192){
       const ids=doc.order.slice(offset,offset+192);
-      for(const group of projectGeometry(doc,undefined,ids)){
+      for(const group of projectGeometry(doc,undefined,ids,this.hidden)){
         next.push(group);
         this.registerGroup(group);
       }
@@ -187,6 +188,17 @@ export class SceneProjection {
     for(const id of ids)if(!previous.has(id)){const g=this.identity.get(id);if(g){this.unindexGroup(g);changed.push(g);}}
     for(const id of previous)if(!ids.has(id)){const g=this.identity.get(id);if(g){this.indexGroup(g);changed.push(g);}}
     this.refreshLabels(changed);
+    if(this.controls){
+      const schedules=new Set<Id>();
+      let all=false;
+      for(const {id} of changed){
+        if(!isTaskSource(this.doc.objects[id]))continue;
+        all=true;
+        this.controls.windowsFor(id)?.forEach(reader=>schedules.add(reader));
+      }
+      if(all)this.controls.boardSchedules.forEach(reader=>schedules.add(reader));
+      if(schedules.size)this.reproject([...schedules]);
+    }
   }
   private registerEdge(connector:Connector):void{
     for(const id of endpoints(connector)){
@@ -232,14 +244,17 @@ export class SceneProjection {
     if(doc.schemaVersion>=9&&(this.controls||change.added.some(id=>doc.objects[id]?.interaction)||
         change.updated.some(id=>doc.objects[id]?.interaction))){
       const base=(id:Id)=>this.doc.objects[id],get=(id:Id)=>doc.objects[id];
+      let tasksChanged=change.orderChanged;
       for(const id of direct){
         const before=base(id)?.interaction,after=get(id)?.interaction;
+        if(this.controls?.boardSchedules.size)tasksChanged||=isTaskSource(base(id))||isTaskSource(get(id));
         if(before!==after){
           if(before)this.controls?.display(id,before,true);
           if(after)(this.controls??=new Dependencies()).display(id,after);
         }
         this.controls?.changes(id,base,get,reader=>dirty.add(reader));
       }
+      if(tasksChanged)this.controls?.boardSchedules.forEach(reader=>dirty.add(reader));
       this.trimControls();
     }
     if(dirty.size>Math.max(512,doc.order.length*.22))return this.reset(doc);
@@ -268,7 +283,7 @@ export class SceneProjection {
   private reproject(dirty:readonly Id[]):ProjectionUpdate{
     const before=dirty.flatMap(id=>this.group(id)??[]);
     for(const id of dirty)this.unregisterGroup(id);
-    const updated=projectGeometry(this.doc,undefined,dirty);
+    const updated=projectGeometry(this.doc,undefined,dirty,this.hidden);
     for(const group of updated)this.registerGroup(group);
     this.refreshLabels([...before,...updated]);
     return {mode:"incremental",projected:updated.length};
@@ -282,7 +297,7 @@ export class SceneProjection {
     for(const id of override.topicLayouts?.keys()??[])dirty.add(id);
     for(const id of dirty)for(const link of this.adjacency.get(id)??[])dirty.add(link);
     const ids=[...dirty].filter(id=>!this.hidden.has(id));
-    const updated=projectGeometry(this.doc,override,ids),patch=new Map(updated.map(g=>[g.id,g]));
+    const updated=projectGeometry(this.doc,override,ids,this.hidden),patch=new Map(updated.map(g=>[g.id,g]));
     if(viewport&&ids.length>=64)this.refreshLabels(updated,patch,viewport);
     else this.refreshLabels([...ids.flatMap(id=>this.group(id)??[]),...updated],patch);
     return patch;
@@ -384,7 +399,7 @@ export class SceneProjection {
     const items=[...copies.objects.values()];
     const plan={movers:items.filter(item=>item.kind!=="connector"),connectors:items.filter(item=>item.kind==="connector")};
     let source:Rect|undefined;
-    for(const group of projectGeometry(this.doc,copies,copies.ids)){
+    for(const group of projectGeometry(this.doc,copies,copies.ids,this.hidden)){
       const item=copies.objects.get(group.id)!;
       if(item.kind!=="connector")source=mergeBounds(source,alignmentBounds(item,group.bounds));
     }

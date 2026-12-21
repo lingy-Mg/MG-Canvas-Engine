@@ -1409,37 +1409,54 @@ input.desktop-file-name{width:280px;user-select:text;background:var(--surface);b
   border-radius:inherit;border-bottom-left-radius:0;border-bottom-right-radius:0;
   background:color-mix(in srgb,var(--focus) 12%,transparent);border-bottom:1px solid color-mix(in srgb,var(--focus) 60%,transparent)
 }
-.table-tool-group{display:flex;align-items:center}
+.table-tool-group{display:flex;align-items:center;gap:1px}
 #table-picker{
-  align-self:stretch;min-width:20px;padding:0 2px;border:0;border-radius:6px;background:transparent;color:var(--secondary);cursor:pointer
+  align-self:stretch;min-width:24px;padding:0 2px;border:0;border-radius:6px;background:transparent;color:var(--secondary);cursor:pointer
 }
-#table-picker svg{width:15px;height:15px;stroke:currentColor;stroke-width:1.7;fill:none}
-#table-picker:hover,#table-picker.calendar-armed{
+#table-picker svg{width:16px;height:16px;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;fill:none}
+#table-picker:hover,#workspace:has(#table-options:popover-open) #table-picker{
   background:var(--soft);color:var(--accent-ink)
 }
+#workspace:has(#table-options:popover-open) #table-picker svg{transform:rotate(180deg)}
 #table-options,#calendar-editor{
   position:fixed;inset:auto;margin:0;border:1px solid var(--line);background:var(--surface);
   border-radius:12px;color:var(--text);box-shadow:var(--toolbar-shadow)
 }
-#table-options{padding:5px;width:148px}
+#table-options{
+  --chooser-width:min(338px,100vw - 16px);
+  width:var(--chooser-width);bottom:var(--table-bottom);max-height:calc(100dvh - var(--table-bottom) - 8px);
+  left:clamp(8px,var(--table-anchor) - var(--chooser-width) / 2,100vw - var(--chooser-width) - 8px);
+  padding:7px;overflow:auto;overscroll-behavior:contain
+}
+#table-options:popover-open{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px}
 #table-options button,#calendar-editor button{
   display:flex;align-items:center;gap:9px;padding:7px 12px;font:inherit;border:0;cursor:pointer;border-radius:7px;background:transparent;color:var(--text)
 }
-#table-options button{width:100%;min-height:40px}
-#table-options button:hover,#calendar-editor button:hover{background:var(--hover)}
-#table-options svg{height:18px;width:18px}
-#main-tools #tool-calendar-compact{display:none}
-@media(max-width:800px){
-  #workspace:not(.android-workspace) #main-tools #tool-calendar-compact{display:flex}
-  #workspace:not(.android-workspace) .table-tool-group{display:contents}
-  #workspace:not(.android-workspace) #table-picker{display:none}
+#table-options button{
+  flex-direction:column;gap:1px;min-width:0;padding:10px 3px 8px;outline-offset:-2px;line-height:1.5
 }
-.android-workspace[data-phone] #main-tools #tool-calendar-compact{display:flex}
+#table-options button:hover,#calendar-editor button:hover{background:var(--hover)}
+#table-options button:is([aria-pressed=true],:active){background:var(--soft);color:var(--accent-ink)}
+#table-options strong{font-size:14px;font-weight:600}
+#table-options small{color:var(--muted);font-size:12px}
+#table-options svg{
+  width:min(64px,90%);height:40px;margin-bottom:5px;fill:none;color:var(--muted);stroke:currentColor;stroke-width:1.5;
+  stroke-linecap:round;stroke-linejoin:round
+}
+#table-options rect{fill:var(--surface)}
+#table-options .sample-head{fill:var(--soft)}
+#table-options .sample-bars{stroke:var(--brand);stroke-width:5}
+#table-options circle{fill:var(--brand);stroke:none}
+#table-options button:is(:hover,[aria-pressed=true],:focus-visible) svg{color:var(--accent-ink)}
+@media(max-width:800px){
+  .table-tool-group{display:contents}
+  #table-picker{display:none}
+}
 .android-workspace .table-tool-group{display:contents}
 .android-workspace #table-picker{display:none}
-.android-workspace:not([data-phone]) #tool-table>span::after{content:"⌃";margin-inline-start:2px}
-.android-workspace:not([data-phone]) #main-tools:has(#tool-calendar-compact[aria-pressed=true]) #tool-table{
-  background:var(--soft);color:var(--accent-ink)
+.android-workspace #tool-table::after,#creation-tools[data-open] #tool-table::after{
+  content:"";position:absolute;top:6px;right:6px;width:5px;height:5px;
+  border:solid currentColor;border-width:1.5px 1.5px 0 0;transform:rotate(-45deg)
 }
 #calendar-editor{
   z-index:20;box-sizing:border-box;width:min(356px,calc(100vw - 16px));padding:14px;overflow:auto;overscroll-behavior:contain;
@@ -1547,6 +1564,12 @@ input.desktop-file-name{width:280px;user-select:text;background:var(--surface);b
 #placement-preview[data-kind=calendar]{
   background-image:linear-gradient(to right,var(--line) 1px,transparent 1px),linear-gradient(var(--line) 1px,transparent 1px);
   background-size:calc(100% / 7) 100%,100% calc(100% / 6)
+}
+#placement-preview[data-kind=gantt]{
+  --bar:linear-gradient(var(--focus),var(--focus));
+  background-image:var(--bar),var(--bar),var(--bar),linear-gradient(to right,var(--line) 1px,transparent 1px);
+  background-size:25% 4%,35% 4%,30% 4%,12.5% 100%;background-position:12% 16%,32% 29%,82% 80%,0 0;
+  background-repeat:no-repeat,no-repeat,no-repeat,repeat-x
 }
 #placement-preview[data-kind=table]{
   background-image:linear-gradient(var(--focus),var(--focus)),linear-gradient(var(--focus),var(--focus));
@@ -2139,7 +2162,7 @@ input.desktop-file-name{width:280px;user-select:text;background:var(--surface);b
 .android-workspace[data-phone] #viewport:has(.secondary-tools:not([hidden])){
   --phone-history-clearance:calc(var(--toolbar-control-height) + 2 * var(--toolbar-padding) + 10px)
 }
-.android-workspace[data-phone] #viewport:has(#creation-tools[data-open]) #phone-history{display:none}
+.android-workspace[data-phone] #viewport:has(#creation-tools[data-open],#table-options:popover-open) #phone-history{display:none}
 .android-workspace[data-phone] #viewport :is(#canvas-notice,.flow-help){
   inset-block-start:calc(var(--phone-canvas-top) + var(--phone-canvas-clearance) + var(--phone-mind-clearance,0px));
   inset-inline-start:var(--phone-left);max-width:min(450px,calc(100% - var(--phone-left) - var(--phone-right)))

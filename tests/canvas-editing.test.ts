@@ -144,6 +144,16 @@ test("committed subpixel ink keeps its exact centerline and small pressure chang
     else assert.equal(overview.arcs.get(ink.color),samples.length);
   }
 });
+test("gantt placement shares the preset size, supports reverse drags and keeps the task header usable",()=>{
+  const camera={zoom:2,offset:{x:31,y:-17}},start={x:51,y:23},end={x:951,y:523};
+  const at={x:10,y:20};
+  assert.deepEqual(placementBox("gantt",start,camera),{at,width:394,height:192});
+  assert.equal(placementBox("gantt",start,{...camera,zoom:1},undefined,undefined,390).width,342);
+  assert.equal(placementBox("gantt",start,{...camera,zoom:1},undefined,undefined,280).width,240);
+  assert.deepEqual(placementBox("gantt",end,camera,start),{at,width:450,height:250});
+  assert.deepEqual(placementBox("gantt",start,camera,end),{at,width:450,height:250});
+  assert.deepEqual(placementBox("gantt",{x:81,y:45},camera,start),{at,width:260,height:120});
+});
 test("dragged colored and plain stickies use the same box in either direction and at any zoom",()=>{
   const camera={zoom:2,offset:{x:31,y:-17}},start={x:51,y:23},end={x:651,y:263};
   const box={at:{x:10,y:20},width:300,height:120};

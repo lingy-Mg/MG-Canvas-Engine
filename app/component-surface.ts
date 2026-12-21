@@ -2,6 +2,7 @@ import {screenToWorld,worldToScreen,localToWorld} from "../core/geometry.ts";
 import type {Point} from "../core/geometry.ts";
 import type {Reference} from "../core/interactions.ts";
 import {allocateId} from "../core/id.ts";
+import {boardSchedule,isTaskSource} from "../features/task-view.ts";
 import {fromLibrary,type LibraryItem} from "../features/component-library.ts";
 import {families,matchFamily,componentName,type Family} from "../features/component-catalog.ts";
 import {isComponent,type InsertKind,type Component} from "../features/components.ts";
@@ -146,6 +147,8 @@ export function componentSurface(host:Host,actions:ComponentActions){
   function buildStrip(){
     for(const family of families){
       const {entry,label}=family,{kind:k,variant}=entry;
+      // The table picker owns insertion. Keep the family for existing boards, scripts and the inspector.
+      if(k==="gantt")continue;
       const b=btn("",()=>{arm(card.entry,b);canvas.focus({preventScroll:true});});
       const svg=document.createElementNS("http://www.w3.org/2000/svg","svg");
       const path=document.createElementNS(svg.namespaceURI,"path");path.setAttribute("d",styleIcon[variant]??icons[k]);
@@ -245,9 +248,10 @@ export function componentSurface(host:Host,actions:ComponentActions){
   const cells=new Map<string,{node:HTMLElement;item:Component}>();
   let generation=e.generation,doc=e.doc,frame=0,dirty=true,locks=e.lockRevision,visibility=e.visibilityRevision;
   // Compare against the last painted frame so a burst of edits never loses a dependency.
-  let painted=e.doc;
+  let painted=e.doc,tasksChanged=false;
   function sourceChanged({interaction:c}:Component){
     if(painted===e.doc)return false;
+    if(tasksChanged&&boardSchedule(c))return true;
     const changed=({id}:Reference)=>painted.objects[id]!==e.doc.objects[id];
     return !!(c.target&&changed(c.target)||c.aliases&&Object.values(c.aliases).some(changed));
   }
@@ -292,7 +296,7 @@ export function componentSurface(host:Host,actions:ComponentActions){
     for(const [id,{node}] of cells)if(!faces.has(id)){node.remove();cells.delete(id);}
     host.nativeFaces(faces);
     if(!pending&&!e.busy&&shelf.hidden&&arrange?.hidden!==false)panel.sync();
-    painted=e.doc;dirty=false;
+    painted=e.doc;dirty=tasksChanged=false;
   }
   function schedule(){if(!frame)frame=requestAnimationFrame(sync);}
   const unsub=e.listen(change=>{
@@ -300,6 +304,7 @@ export function componentSurface(host:Host,actions:ComponentActions){
       dirty=true;generation=e.generation;controls.clear();hideShelf();panel.hide();
       for(const id of e.doc.order)if(isComponent(e.doc.objects[id]))controls.add(id);
     }else if(change){
+      tasksChanged||=change.orderChanged||change.updated.some(id=>isTaskSource(doc.objects[id])||isTaskSource(e.doc.objects[id]));
       for(const id of change.removed)controls.delete(id);
       for(const id of [...change.added,...change.updated]){
         if(isComponent(e.doc.objects[id]))controls.add(id);else controls.delete(id);

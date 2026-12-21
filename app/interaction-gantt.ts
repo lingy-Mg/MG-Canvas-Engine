@@ -8,17 +8,12 @@ import {readField,statusNames} from "../features/interaction-values.ts";
 import {dialog,el,btn,choose,input,row,labelled,names} from "./interaction-ui.ts";
 import type {Apply,Host} from "./interaction-ui.ts";
 
-import {taskWindow,scopeOf,taskKey} from "../features/task-view.ts";
+import {scheduleRows,scopeOf,taskKey,isTaskSource} from "../features/task-view.ts";
 import type {TaskRow as Task} from "../features/task-view.ts";
 import {reviewMerge} from "./interaction-merge.ts";
 
 function tasks(doc:BoardDocument,hidden:ReadonlySet<string>,collapsed:Set<string>,control?:Interaction){
-  const {roots,fixed}=scopeOf(control);
-  const get=(id:string)=>hidden.has(id)?undefined:doc.objects[id];
-  const all=taskWindow(get,roots.length||fixed.length?roots:doc.order.flatMap(id=>{
-    const item=get(id);
-    return item?.kind==="mindmap"||item?.interaction?.task?[{id}]:[];
-  }),fixed,Infinity);
+  const all=scheduleRows(lookup(doc),doc.order,control,Infinity,hidden);
   const parents:Task[]=[],out:Task[]=[];
   let skip=Infinity;
   for(const row of all){
@@ -406,7 +401,7 @@ export function openGantt(host:Host,apply:Apply,create:()=>void,focus?:Reference
       const relevant=(id:string)=>{
         if(ids.size&&range.value!=="board"&&!ids.has(id))return false;
         const a=doc.objects[id],b=e.doc.objects[id];
-        return a?.kind==="mindmap"||b?.kind==="mindmap"||!!a?.interaction?.task||!!b?.interaction?.task;
+        return isTaskSource(a)||isTaskSource(b);
       };
       if(!change.added.some(relevant)&&!change.updated.some(relevant)&&!change.removed.some(relevant)){
         doc=e.doc;return;

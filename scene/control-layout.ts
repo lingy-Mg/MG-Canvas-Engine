@@ -4,13 +4,14 @@ import type {Point} from "../core/geometry.ts";
 import {localToWorld} from "../core/geometry.ts";
 import type {Lookup} from "../features/interaction-values.ts";
 import type {Primitive} from "./board.ts";
-import {taskWindow,scopeOf} from "../features/task-view.ts";
+import {boardSchedule,scheduleRows} from "../features/task-view.ts";
 import {calendarDay} from "../core/calendar-date.ts";
 import {controlField,controlLabel,controlSource,readField} from "../features/interaction-values.ts";
 
 const point=(x:number,y:number)=>({x,y});
 type Line=(p:Point[],color:string,width:number,arrow?:undefined,curved?:boolean,pick?:boolean)=>void;
-export function controlLayout(id:Id,object:ShapeObject,action:Interaction,lookup:Lookup,items:Primitive[],line:Line){
+export function controlLayout(id:Id,object:ShapeObject,action:Interaction,lookup:Lookup,items:Primitive[],line:Line,
+                              order:readonly Id[],hidden?:ReadonlySet<Id>){
   const caption=controlLabel(id,object.label,action,lookup);
   if(action.kind==="progress"&&object.shape==="rect"&&object.width>=44&&object.height>=26){
     const value=Number(readField(lookup,controlSource(id,action),controlField(action)));
@@ -21,15 +22,14 @@ export function controlLayout(id:Id,object:ShapeObject,action:Interaction,lookup
     }
   }
   if(action.kind==="gantt"&&object.rotation===0&&object.width>=200&&object.height>=70){
-    const {roots,fixed}=scopeOf(action);
-    const rows=taskWindow(lookup,roots,fixed,Math.min(24,Math.floor((object.height-36)/24)));
+    const rows=scheduleRows(lookup,order,action,Math.min(24,Math.floor((object.height-36)/24)),hidden);
     const x=object.at.x,y=object.at.y,w=object.width;
     const label=(text:string,dx:number,dy:number,maxWidth:number,weight=500)=>items.push({kind:"text",text,
       at:point(x+dx,y+dy),size:12,color:"#243751",darkColor:"#DCEBFF",align:"left",weight,maxWidth});
     label(caption+"  ↗",12,17,w-24,700);
     const days=rows.flatMap(t=>t.date?[calendarDay(t.date)!,calendarDay(t.endDate??t.date)!]:[]);
     const first=Math.min(...days),span=Math.max(...days)-first+1;
-    if(!rows.length)label("请检查任务引用",12,44,w-24);
+    if(!rows.length)label(boardSchedule(action)?"暂无任务":"请检查任务引用",12,44,w-24);
     for(const [i,t] of rows.entries()){
       const pct=Number(readField(lookup,t.ref,"progress")),top=43+i*24,left=x+w*.52,right=x+w-14;
       label((pct===100?"☑ ":"☐ ")+t.name,12+Math.min(20,t.depth*8),top,w*.36-22);

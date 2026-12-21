@@ -117,9 +117,9 @@ def shelf(page):
         if group=="输入":
             assert titles==["单行输入","多行输入","标签输入","取色器","分格码"],titles
             tray.screenshot(path=OUT/"shelf-input.png")
-    assert len(seen)==35,len(seen)
+    assert len(seen)==34 and "甘特窗口" not in seen,seen
     query=tray.get_by_role("searchbox")
-    for word in ("共享变量","variable","没有此控件"):
+    for word in ("共享变量","variable","甘特","gantt","没有此控件"):
         query.fill(word)
         expect(tray.locator(".mc-none")).to_be_visible()
     query.press("Escape")

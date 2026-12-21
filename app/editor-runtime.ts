@@ -6,7 +6,7 @@ import { allocateId } from "../core/id.ts";
 import {scheduleRows} from "../features/mindmap-schedule.ts";
 import {MAX_MIND_DIMENSION_TITLE,validDimensionTitle} from "../core/mind-structure.ts";
 import {cellAt,createTable} from "../features/table.ts";
-import {isComponent} from "../features/components.ts";
+import {isComponent,newComponent} from "../features/components.ts";
 import {createSection,sectionAround,sectionContains,sectionContent} from "../features/sections.ts";
 import {DEFAULT_SECTION_TITLE,type SectionObject} from "../core/section.ts";
 import {hitTableDivider} from "../features/table-geometry.ts";
@@ -356,7 +356,8 @@ const pictureImports=new PictureImports(()=>reopening,()=>{
   updateStatus();
 });
 const importsBusy=()=>Boolean(importing||pictureImports.busy);
-let tableArmed=false,calendarArmed=false;
+type TableTool="table"|"gantt"|"calendar";
+let tableTool:TableTool|undefined;
 let sectionArmed=false;
 let cardArmed:CardKind|undefined;
 let textPointer:{ id:number; type:string; start:Point; current:Point; moved?:boolean }|undefined;
@@ -1455,7 +1456,7 @@ function updateChrome() {
     ui.onboarding.set(practice.step(editor.doc,singleTopicSelection(),writing));
   }
   if(mind.armed)placement.arm("mind");
-  else if(textArmed)placement.arm(sectionArmed?"section":calendarArmed?"calendar":tableArmed?"table":cardArmed);
+  else if(textArmed)placement.arm(sectionArmed?"section":tableTool??cardArmed);
   else if(inkArmed&&!inkTools.eraser)placement.arm("ink",inkTools.brush());
   else if(paths.mode==="draw"&&!paths.points.length)placement.arm("path");
   else placement.arm(flow.shapeTool??(flow.mode==="connect"&&!flow.working?"connector":undefined));
@@ -1572,8 +1573,9 @@ function updateChrome() {
     sectionArmed?"拖出区域大小，或点一下放置"+keyHint("cancel","取消"):
     cardArmed==="sticky"?"单击放置便签，或拖出便签大小"+keyHint("cancel","取消"):
     cardArmed?"点画布放置"+cardName(cardArmed):
-    calendarArmed?"点画布放置日历，或拖出日历大小"+keyHint("cancel","取消"):
-    tableArmed?"点画布放置表格":
+    tableTool==="calendar"?"点画布放置日历，或拖出日历大小"+keyHint("cancel","取消"):
+    tableTool==="gantt"?"点画布放置甘特图，或拖出甘特图大小"+keyHint("cancel","取消"):
+    tableTool==="table"?"点画布放置表格":
     box?.kind==="calendar"?"点日期看清单 · 双击空白添日程 · 拖日程改期 · 拖标题移动":
     box?.kind==="table"?(tables.range?"直接输入编辑 · Shift 点选范围 · 拖格线调行高列宽":"拖格线调行高列宽 · 拖表体移动 · 拖四角缩放"):
     box?.kind==="section"?"双击标题编辑"+keyHint("edit","编辑区域")+" · 拖边框移动 · 拖边柄或四角改大小":
@@ -1593,13 +1595,14 @@ function updateChrome() {
   setPressed("tool-document",cardArmed==="markdown");
   setPressed("tool-sticky",cardArmed==="sticky");
   ui.patch("document-tools",{hidden:cardArmed!=="markdown"});
-  setPressed("tool-table",tableArmed);
-  setPressed("tool-calendar-compact",calendarArmed);
-  tablePicker.classList.toggle("calendar-armed",calendarArmed);
+  setPressed("tool-table",!!tableTool);
+  setPressed("place-table",tableTool==="table");
+  setPressed("tool-gantt",tableTool==="gantt");
+  setPressed("tool-calendar",tableTool==="calendar");
   setPressed("tool-section",sectionArmed);
   ui.patch("layers-panel",{inert:ink.drawing});
   const tableAxis=editor.resizingTableAxis;
-  canvas.style.cursor=tableAxis?(tableAxis==="row"?"row-resize":"col-resize"):rightPress?.lastPanPoint||ink.panning?"grabbing":editor.draggingCopies?"copy":paths.mode?(paths.pointer&&editingAnchors&&!paths.inserting?"grabbing":"crosshair"):editor.resizingText&&box?.kind==="text"?textWidthCursor(box.rotation):editor.transforming?"grabbing":inkArmed?inkTools.cursor:sectionArmed||calendarArmed?"crosshair":textArmed?"text":mind.armed||flow.mode||flow.pointer?"crosshair":editor.preview?"move":editor.tool==="hand"||space?"grab":"default";
+  canvas.style.cursor=tableAxis?(tableAxis==="row"?"row-resize":"col-resize"):rightPress?.lastPanPoint||ink.panning?"grabbing":editor.draggingCopies?"copy":paths.mode?(paths.pointer&&editingAnchors&&!paths.inserting?"grabbing":"crosshair"):editor.resizingText&&box?.kind==="text"?textWidthCursor(box.rotation):editor.transforming?"grabbing":inkArmed?inkTools.cursor:sectionArmed||tableTool?"crosshair":textArmed?"text":mind.armed||flow.mode||flow.pointer?"crosshair":editor.preview?"move":editor.tool==="hand"||space?"grab":"default";
   const undoDisabled=!editor.canUndo&&!textOverlay.active,redoDisabled=!editor.canRedo||textOverlay.active;
   ui.patch("undo",{disabled:undoDisabled,title:undoDisabled&&editor.history.past.length?"解锁相关图层后可撤销":"撤销"});
   const redoHint=textOverlay.active?"文字编辑期间请在输入框内重做":"解锁相关图层后可重做";
@@ -3083,19 +3086,19 @@ listen(canvas,"pointerup",event=>{
     const pending=textPointer;
     if(pending?.id!==event.pointerId)return;
     textPointer=undefined;
-    if(sectionArmed||calendarArmed||cardArmed==="sticky"){
+    const dragTool=resizablePlacement();
+    if(dragTool){
       if(!reopening&&event.button===0&&document.elementFromPoint(event.clientX,event.clientY)===canvas){
         const dragged=pending.moved||placementDragged(pending.start,p);
-        const box=placementBox(sectionArmed?"section":calendarArmed?"calendar":placement.stickyTool,p,editor.camera,dragged?pending.start:undefined,editor.activeGrid);
-        if(calendarArmed){
-          placeCalendar(box);
-        }else if(sectionArmed)placeSection(box);
+        const box=placementBox(dragTool,p,editor.camera,dragged?pending.start:undefined,editor.activeGrid,width);
+        if(dragTool==="calendar"||dragTool==="gantt")placeSchedule(dragTool,box);
+        else if(sectionArmed)placeSection(box);
         else placeCard("sticky",box.at,placement.color,box);
       }else paintPlacement();
       return;
     }
     if(!pending.moved&&p.x>=0&&p.y>=0&&p.x<width&&p.y<height&&!placementDragged(pending.start,p)){
-      if(tableArmed){
+      if(tableTool==="table"){
         if(reopening)return;
         const table=createTable(placementBox("table",p,editor.camera,undefined,editor.activeGrid).at);
         const style=editor.creationStyles.table;
@@ -3420,7 +3423,7 @@ function openInteractions(palette=false){
     if(lifetime.signal.aborted||generation!==editor.generation||palette&&lockControlsBusy())return;
     if(palette)activateSelectionTool();
     openWorkbench({editor,canvas,tables,ui,desktop,sharing:__DESKTOP_SHARING__,
-      ready:()=>!multiSelect&&!space&&!inkArmed&&!textArmed&&!mind.armed&&!paths.mode&&!flow.mode&&!calendarArmed&&!sectionArmed&&
+      ready:()=>!multiSelect&&!space&&!inkArmed&&!textArmed&&!mind.armed&&!paths.mode&&!flow.mode&&!tableTool&&!sectionArmed&&
         !textOverlay.active&&!outlineEditor.active&&editor.tool==="select"&&!lockControlsBusy(),
       nativeFaces:ids=>{
         if(ids.size===nativeFaces.size&&Array.from(ids).every(id=>nativeFaces.has(id)))return;
@@ -3501,7 +3504,7 @@ function openArrange(id:Id|undefined,client:Point,source:HTMLElement,pinIndex?:n
     showArrange(source,[
       item("node","添加流程节点",()=>{activateSelectionTool();placeProcess(point);}),
       item("picture-node","添加图片流程节点…",()=>{activateSelectionTool();openPicturePicker({kind:"new-node",at:point});}),
-      item("calendar","添加日历",()=>placeCalendar({at:gridTarget(point,editor.activeGrid)})),
+      item("calendar","添加日历",()=>placeSchedule("calendar",{at:gridTarget(point,editor.activeGrid)})),
       item("text","添加文字",()=>{activateSelectionTool();placeCard("sticky",point,"transparent");}),
       item("section","添加区域框",()=>placeSection(placementBox("section",worldToScreen(point,editor.camera),editor.camera,undefined,editor.activeGrid))),
       item("all","全选可见对象",selectBoardObjects,!editor.doc.order.some(key=>!editor.isHidden(key))),
@@ -4558,10 +4561,15 @@ function placeProcess(point:Point){
   const box=placementBox("process",worldToScreen(point,editor.camera),editor.camera,undefined,editor.activeGrid);
   createFlowNode(editor,"process",point,{...box,rotation:0});
 }
-function placeCalendar({at,...size}:{at:Point;width?:number;height?:number}){
-  const value={...createCalendar(at),...size};
+function resizablePlacement(){
+  if(sectionArmed)return "section";
+  if(tableTool==="calendar"||tableTool==="gantt")return tableTool;
+  if(cardArmed==="sticky")return placement.stickyTool;
+}
+function placeSchedule(kind:"calendar"|"gantt",{at,...size}:{at:Point;width?:number;height?:number}){
+  const value={...(kind==="calendar"?createCalendar(at):newComponent("gantt",allocateId("control"),at)),...size};
   activateSelectionTool();
-  editor.commitEdit({label:"插入日历",patches:[{op:"putObject",value}]},editor.generation,[value.id]);
+  editor.commitEdit({label:kind==="calendar"?"插入日历":"插入甘特图",patches:[{op:"putObject",value}]},editor.generation,[value.id]);
   canvas.focus({preventScroll:true});
 }
 function openCalendarDay(id:Id){
@@ -4570,26 +4578,49 @@ function openCalendarDay(id:Id){
   const today=localDay(),day=dayEditor.selectedDay(item)??(today.startsWith(item.month)?today:item.month+"-01");
   dayEditor.open(item,day,"write");
 }
-listen(tableOptions,"beforetoggle",()=>{
-  const anchor=(android?required("tool-table"):tablePicker).getBoundingClientRect();
-  tableOptions.style.left=Math.max(8,Math.min(innerWidth-158,anchor.right-110))+"px";
-  tableOptions.style.bottom=innerHeight-anchor.top+10+"px";
+function positionTableOptions(){
+  // In compact mode the creation sheet closes before the picker opens.
+  const dock=mainDock.getBoundingClientRect();
+  const anchor=compactTools.matches?dock:(android?required("tool-table"):tablePicker).getBoundingClientRect();
+  tableOptions.style.setProperty("--table-anchor",anchor.left+anchor.width/2+"px");
+  tableOptions.style.setProperty("--table-bottom",innerHeight-dock.top+8+"px");
+}
+listen(tableOptions,"beforetoggle",event=>{
+  const open=(event as ToggleEvent).newState==="open";
+  if(open)positionTableOptions();
+  if(android||compactTools.matches)ui.patch("tool-table",{"aria-expanded":open});
 });
-ui.on("place-table","click",()=>{tableOptions.hidePopover();armText(true,"table");canvas.focus({preventScroll:true});});
-for(const id of ["tool-calendar","tool-calendar-compact"])ui.on(id,"click",()=>{
-  tableOptions.hidePopover();armText(!calendarArmed,"calendar");canvas.focus({preventScroll:true});
+listen(window,"resize",()=>{if(tableOptions.matches(":popover-open"))positionTableOptions();});
+listen(tableOptions,"toggle",()=>{
+  if(!tableOptions.matches(":popover-open"))return;
+  (tableOptions.querySelector<HTMLElement>("[aria-pressed=true]")??required("place-table")).focus({preventScroll:true});
+});
+listen(tableOptions,"keydown",event=>{
+  if(!["ArrowLeft","ArrowRight","Home","End"].includes(event.key))return;
+  event.preventDefault();
+  const choices=Array.from(tableOptions.querySelectorAll("button"));
+  const i=choices.findIndex(b=>b===event.target);
+  const next=event.key==="Home"?0:event.key==="End"?choices.length-1:(i+(event.key==="ArrowLeft"?-1:1)+choices.length)%choices.length;
+  choices[next].focus({preventScroll:true});
+});
+for(const [id,tool] of [["place-table","table"],["tool-gantt","gantt"],["tool-calendar","calendar"]] as const)ui.on(id,"click",()=>{
+  tableOptions.hidePopover();armText(true,tool);canvas.focus({preventScroll:true});
 });
 ui.on("tool-table","click",()=>{
-  armText(!tableArmed,"table");canvas.focus({preventScroll:true});
-  // Keep the full tablet button available for a direct placement, even at the narrowest dock width.
-  if(android&&!compactTools.matches&&tableArmed)tableOptions.showPopover();
+  if(android||creationOpen()){
+    if(creationOpen())setCreationTools(false,true);
+    tableOptions.showPopover();
+    return;
+  }
+  armText(tableTool!=="table","table");canvas.focus({preventScroll:true});
 });
 ui.on("tool-section","click",()=>{armText(!sectionArmed,"section");canvas.focus({preventScroll:true});});
-function armText(active:boolean,kind?:"table"|"calendar"|"section"|CardKind){
+function armText(active:boolean,kind?:TableTool|"section"|CardKind){
   if(active){paths.cancel();setInkMode(false);}
   if(active&&textOverlay.active)textOverlay.close();
   if(active){editor.cancel();flow.cancel(true);mind.reset();}
-  tableArmed=active&&kind==="table";calendarArmed=active&&kind==="calendar";sectionArmed=active&&kind==="section";
+  tableTool=active&&(kind==="table"||kind==="gantt"||kind==="calendar")?kind:undefined;
+  sectionArmed=active&&kind==="section";
   cardArmed=active&&(kind==="sticky"||kind==="markdown")?kind:undefined;
   textArmed=active;textPointer=undefined;
   updateChrome();invalidate();
@@ -6317,7 +6348,7 @@ async function topicClipboardAction(action:"cut"|"copy"|"paste",ref:TopicRef){
 let pastePointer:{point:Point;generation:symbol}|undefined;
 function paintPlacement(portFeedback=false){
   if(!placement.active)return;
-  const pointer=sectionArmed||calendarArmed||cardArmed==="sticky"?textPointer:undefined;
+  const pointer=resizablePlacement()?textPointer:undefined;
   const suspended=portFeedback||space||editor.busy||reopening||ink.drawing||!!rightPress||textOverlay.active||
     !!paths.pointer||!!mind.pointer?.moving||(!pointer&&!!textPointer?.moved);
   placement.paint(editor.camera,suspended,pointer?{...pointer,dragged:Boolean(pointer.moved)}:flow.shapePointer,editor.activeGrid);
@@ -7282,6 +7313,7 @@ if(phoneView){
     if(tableOptions.matches(":popover-open")){tableOptions.hidePopover();return true;}
     if(creationOpen()){setCreationTools(false,true);return true;}
     if(hasContact()){interruptCanvas(false);return true;}
+    if(tableTool){activateSelectionTool();return true;}
     if(multiSelect){activateSelectionTool();return true;}
     if(paths.mode){cancelPathStep();return true;}
     if(flow.pending){flow.cancel();updateChrome();invalidate();return true;}

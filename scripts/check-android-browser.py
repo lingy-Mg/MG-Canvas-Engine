@@ -572,9 +572,33 @@ def check_gestures(page, phone):
     cdp.detach()
 
 
+def check_gantt(page):
+    def choose():
+        if page.locator("#toggle-creation").is_visible():
+            page.locator("#toggle-creation").tap()
+        page.locator("#tool-table").tap()
+        expect(page.locator("#table-options")).to_be_in_viewport(ratio=1)
+        page.locator("#tool-gantt").tap()
+        expect(page.locator("#tool-gantt")).to_have_attribute("aria-pressed", "true")
+
+    choose()
+    assert page.evaluate("() => window.__MGCANVAS_ANDROID_BACK__()")
+    expect(page.locator("#tool-gantt")).to_have_attribute("aria-pressed", "false")
+    choose()
+    page.touchscreen.tap(page.viewport_size["width"] // 2, 150)
+    launch = page.get_by_role("button", name="打开甘特图", exact=True)
+    expect(launch).to_be_in_viewport(ratio=1)
+    launch.tap()
+    expect(page.get_by_role("dialog")).to_contain_text("任务甘特图")
+
+
 def check_phone_calendar(page):
     page.locator("#toggle-creation").tap()
-    page.locator("#tool-calendar-compact").tap()
+    page.locator("#tool-table").tap()
+    picker = page.locator("#table-options")
+    expect(picker).to_be_in_viewport(ratio=1)
+    expect(picker.locator("button")).to_have_count(3)
+    page.locator("#tool-calendar").tap()
     page.touchscreen.tap(30, 130)
     panel = page.locator("#calendar-editor")
     # The compatibility click after a tap must never activate a newly revealed button.
@@ -612,10 +636,11 @@ def check_phone_calendar(page):
     expect(panel).to_be_hidden()
 
 
-def check(browser, width, height, pen_only=False, gestures=False, calendar=False):
+def check(browser, width, height, pen_only=False, gestures=False, calendar=False, gantt=False):
     config = json.loads((ROOT / "src-tauri/tauri.android.conf.json").read_text("utf-8"))
     csp = config["app"]["security"]["csp"]
     paths = {"/index.html": "text/html", "/app/main.js": "text/javascript",
+             "/app/interactions.js": "text/javascript",
              "/app/style.css": "text/css", "/brand-icon.png": "image/png", "/app/board-html.js": "text/javascript"}
 
     def serve(route):
@@ -637,8 +662,11 @@ def check(browser, width, height, pen_only=False, gestures=False, calendar=False
         page.goto(ORIGIN + "/index.html")
         expect(page.locator("#workspace")).to_have_class("android-workspace")
         expect(page.locator("#project-title")).to_have_text("未命名")
-        if calendar:
-            check_phone_calendar(page)
+        if calendar or gantt:
+            if gantt:
+                check_gantt(page)
+            else:
+                check_phone_calendar(page)
             assert not errors, errors
             return
         if gestures:
@@ -732,7 +760,7 @@ def check(browser, width, height, pen_only=False, gestures=False, calendar=False
             page.locator("#tool-table").tap()
             expect(page.locator("#tool-calendar")).to_be_in_viewport(ratio=1)
             page.locator("#tool-calendar").tap()
-            expect(page.locator("#tool-calendar-compact")).to_have_attribute("aria-pressed", "true")
+            expect(page.locator("#tool-calendar")).to_have_attribute("aria-pressed", "true")
             page.locator("#tool-select").evaluate("el => el.click()")
             check_dock(default_tools)
         expect(dock.locator("#tool-element-notes")).to_be_visible(visible=not phone)
@@ -875,7 +903,7 @@ def check(browser, width, height, pen_only=False, gestures=False, calendar=False
             page.locator("#toggle-creation").tap()
             expect(page.locator("#creation-tools")).to_be_visible()
             expect(page.locator("#creation-tools #tool-interactions")).to_be_visible()
-            expect(page.locator("#tool-calendar-compact")).to_be_visible()
+            expect(page.locator("#tool-table")).to_be_visible()
             expect(page.locator("#creation-tools #tool-image")).to_be_visible()
             expect(page.locator("#creation-tools #tool-ink")).to_be_visible()
             expect(history).to_be_hidden()
@@ -1038,6 +1066,8 @@ if __name__ == "__main__":
                 check(browser, *viewport, pen_only=args.pen_only)
         if not args.pen_only:
             if not args.gestures_only:
+                for viewport in ((280, 650), (390, 844), (721, 768)):
+                    check(browser, *viewport, gantt=True)
                 for viewport in ((280, 650), (360, 800), (390, 844), (412, 915)):
                     check(browser, *viewport, calendar=True)
             for viewport in ((390, 844), (1024, 768)):

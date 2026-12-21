@@ -12,7 +12,7 @@ import {compileScript,runScript} from "../features/interaction-script.ts";
 import {scriptInputs} from "../app/interaction-runner.ts";
 import {mergeTask,detachTask} from "../features/task-merge.ts";
 import {entries,entry,replaceEntry,patchesFor} from "../features/interaction-entries.ts";
-import {scopeOf,taskWindow} from "../features/task-view.ts";
+import {scheduleRows,scopeOf,taskWindow} from "../features/task-view.ts";
 import {previewDependencies,setPredecessor,scheduleEntry} from "../features/task-dependencies.ts";
 import {encodeProjectArchive,readProjectInput,readValidatedProjectInput} from "../platform/project-archive.ts";
 import {applyRevision,revisionBetween} from "../core/revision.ts";
@@ -395,6 +395,41 @@ test("seeded mixed task edits, folded trees, links, undo and reload match a fres
       assert.deepEqual(structuredClone(saved),structuredClone(e.doc));check(saved);
     }else check(structuredClone(e.doc));
   }
+});
+
+test("unbound Gantt windows follow visible board tasks, respect explicit scopes and stop at the preview limit",()=>{
+  const e=editor({schemaVersion:1,id:"board-rows",theme:"paper",objects:{},order:[],assets:{}});
+  const add=(id:string,interaction:Interaction)=>({op:"putObject" as const,value:{...mixed.objects["shape-start"],label:id,
+    width:420,height:160,rotation:0,id,interaction}});
+  const c:Interaction={kind:"gantt",version:1};
+  assert(e.commitEdit({label:"放置甘特图",patches:[add("chart",c)]},e.generation));
+  const scene=new SceneProjection(e.doc);
+  const rows=()=>JSON.stringify(scene.group("chart"));
+  e.listen(change=>{if(change)scene.update(e.doc,change);});
+  assert.match(rows(),/暂无任务/);
+  const task:Interaction={kind:"task",version:1,task:{}};
+  assert(e.commitEdit({label:"新增任务",patches:[add("firstTask",task),add("nextTask",task)]},e.generation));
+  assert.match(rows(),/firstTask/);
+  assert.match(rows(),/nextTask/);
+  const get=lookup(e.doc);
+  const first=scheduleRows(id=>{assert.notEqual(id,"nextTask");return get(id);},e.doc.order,c,1);
+  assert.deepEqual(first.map(t=>t.name),["firstTask"]);
+  scene.setHidden(new Set(["firstTask"]));
+  assert.doesNotMatch(rows(),/firstTask/);
+  assert.match(rows(),/nextTask/);
+  scene.setHidden(new Set());
+  assert.match(rows(),/firstTask/);
+  const scoped={...c,target:{id:"firstTask"},field:"date" as const};
+  assert(e.commitEdit({label:"限定范围",patches:[add("chart",scoped)]},e.generation));
+  assert.doesNotMatch(rows(),/nextTask/);
+  scene.setHidden(new Set(["firstTask"]));
+  assert.doesNotMatch(rows(),/firstTask|nextTask/);
+  scene.setHidden(new Set());
+  assert.match(rows(),/firstTask/);
+  e.undo();
+  assert.match(rows(),/nextTask/);
+  e.undo();
+  assert.match(rows(),/暂无任务/);
 });
 
 test("embedded task ranges are bounded, reproject with referenced leaves and follow a reversible merge",()=>{
