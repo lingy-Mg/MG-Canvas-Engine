@@ -5,6 +5,8 @@ import {enabled} from "../features/interaction-values.ts";
 import type {Program,Intent} from "../features/interaction-script.ts";
 import {runtimeCommit} from "../features/runtime-commit.ts";
 import {isComponent} from "../features/components.ts";
+import {privateRuntime,runtimeText,type AppEvent} from "../features/interaction-runtime.ts";
+import {appendHistory,traceMetadata,type History} from "./runtime-history.ts";
 import {compileExtended} from "./interaction-runner.ts";
 import {refreshReadout} from "./component-face.ts";
 import {btn,dialog,el,type Host} from "./interaction-ui.ts";
@@ -13,7 +15,7 @@ type Track=ReturnType<typeof prepareTimeline>;
 type Instance={
   id:string;config:Interaction;program:Program;track:Track;
   time:number;playing:boolean;started:boolean;frame?:AnimationFrame;last:number;
-  generation:symbol;doc:Host["editor"]["doc"];
+  generation:symbol;doc:Host["editor"]["doc"];history:History;
 };
 type Action={key:string;kind:"press"|"reset"|"seek"|"event";value?:string};
 type Route={id:string;kind:Action["kind"]};
@@ -28,7 +30,7 @@ export function componentPlayback(host:Host,face:(id:string)=>HTMLElement|undefi
                                   controls:ReadonlySet<string>,inspect:()=>void){
   const {editor:e,signal}=host;
   const active=new Map<string,Instance>(),opening=new Map<string,Opening>();
-  const errors=new Map<string,string>(),routes=new WeakMap<Interaction,ReturnType<typeof timelineRoutes>>();
+  const errors=new Map<string,{message:string;history?:History}>(),routes=new WeakMap<Interaction,ReturnType<typeof timelineRoutes>>();
   let routed:Map<string,Route[]>|undefined,merged:AnimationFrame|undefined,raf=0,recent:string|undefined;
   const available=(id:string)=>!!e.doc.objects[id]&&!e.isLocked(id)&&!e.isHidden(id)&&!host.covered(id);
   const usable=(id:string,c?:Interaction)=>!!c&&available(id)&&!c.disabled&&!c.settings?.readOnly&&
@@ -37,19 +39,28 @@ export function componentPlayback(host:Host,face:(id:string)=>HTMLElement|undefi
     const item=e.doc.objects[id];
     return item?.kind==="shape"&&item.label||id;
   };
-  function fail(id:string,err:unknown){
-    const message=errorText(err);
+  function fail(id:string,err:unknown,history?:History,redacted=active.get(id)?.track.redacted){
+    const config=e.doc.objects[id]?.interaction;
+    const message=redacted||config&&privateRuntime(config,lookup(e.doc))?"含敏感输入的应用执行失败，详细值已隐藏":runtimeText(errorText(err),320);
     if(errors.size>=MAX_ACTIVE)errors.delete(errors.keys().next().value!);
-    errors.set(id,message);
+    errors.set(id,{message,history});
     host.notify(title(id)+" · "+message,true);inspect();
+  }
+  function record(p:Instance,a:Action,receipt?:AppEvent,error?:unknown,time=p.time){
+    if(p.track.redacted)return;
+    const alias=a.kind==="event"?p.track.events.get(a.key)??a.key:a.kind;
+    const before=p.track.inputs[alias]??e.doc.objects[a.key]?.interaction?.value??"";
+    p.history=appendHistory(p.history,{
+      doc:e.doc,config:p.config,program:p.program,time,sourceId:a.key,event:alias,
+      state:p.track.state,receipt,error,reason:a.kind==="seek"?"画面计算失败":"事件执行失败",
+      input:error!==undefined&&a.value!==undefined?{from:runtimeText(before),to:runtimeText(a.value)}:undefined
+    });
   }
   function read(ids?:readonly string[]){
     const wanted=ids&&new Set(ids);
-    return [...active.values()].filter(p=>!wanted||wanted.has(p.id)).map(({id,track,time,playing})=>({
-      id,time:Number(time.toFixed(3)),duration:track.duration,playing,state:{...track.state},
-      trace:track.trace.slice(-8).map(({event,time,changes})=>({
-        event,time:Number(time.toFixed(3)),changed:[...new Set(changes.map(c=>c.name))]
-      }))
+    return [...active.values()].filter(p=>!wanted||wanted.has(p.id)).map(({id,track,time,playing,history})=>({
+      id,time:Number(time.toFixed(3)),duration:track.duration,playing,
+      ...(track.redacted?{state:{},trace:[],redacted:true as const}:{state:{...track.state},trace:traceMetadata(history)})
     }));
   }
   function join(){
@@ -174,6 +185,7 @@ export function componentPlayback(host:Host,face:(id:string)=>HTMLElement|undefi
       }
       try{p.frame=sample(p);}
       catch(err){
+        record(p,{kind:"seek",key:p.id},undefined,err);
         p.time=before;p.playing=false;
         try{p.frame=sample(p);}catch{/* Keep the last valid frame if the pause branch also failed. */}
         fail(p.id,err);
@@ -185,25 +197,44 @@ export function componentPlayback(host:Host,face:(id:string)=>HTMLElement|undefi
   function reconcile(permissions=false){
     routed=undefined;
     let changed=false;
-    for(const id of errors.keys())if(!timelineScript(e.doc.objects[id]?.interaction))errors.delete(id);
+    for(const id of errors.keys())if(!active.has(id)||!timelineScript(e.doc.objects[id]?.interaction))errors.delete(id);
     for(const p of active.values()){
       if(e.generation!==p.generation||e.doc.objects[p.id]?.interaction!==p.config||!usable(p.id,p.config)){
         active.delete(p.id);changed=true;continue;
       }
       if(!permissions&&p.doc===e.doc)continue;
       const groupChange=p.doc.flowGroups?.members!==e.doc.flowGroups?.members;
-      const touched=permissions||groupChange||[...p.frame?.objects.keys()??[]].some(id=>p.doc.objects[id]!==e.doc.objects[id])||
+      const deps=p.program.dependencies??[];
+      const changedSource=deps.some(id=>!available(id)||p.doc.objects[id]?.interaction?.script!==e.doc.objects[id]?.interaction?.script);
+      const touched=permissions||groupChange||changedSource||deps.some(id=>p.doc.objects[id]!==e.doc.objects[id])||
+        [...p.frame?.objects.keys()??[]].some(id=>p.doc.objects[id]!==e.doc.objects[id])||
         Object.values(p.config.aliases??{}).some(ref=>p.doc.objects[ref.id]!==e.doc.objects[ref.id]);
       p.doc=e.doc;
       if(!touched)continue;
       try{
+        if(changedSource)throw new Error("引用的脚本已修改或不可用，应用已停止，请重新运行");
         const next=prepareTimeline(e.doc,p.config,p.program,available);
+        if(next.redacted!==p.track.redacted)throw new Error("输入的隐私设置已变化，应用已停止，请重新运行");
         if(next.app)next.restore(p.track.state,p.track.trace,p.track.inputs);
         p.track=next;p.frame=sample(p);
       }catch(err){active.delete(p.id);fail(p.id,err);}
       changed=true;
     }
     if(changed)publish();
+  }
+  function seek(id:string,time:number){
+    const p=active.get(id);
+    if(!p||!p.track.duration||!Number.isFinite(time)||!usable(id,p.config))return;
+    const old={time:p.time,started:p.started,playing:p.playing};
+    p.time=Math.max(0,Math.min(p.track.duration,time));p.playing=false;p.started=true;
+    try{
+      // Pure sampling. Scrubbing and stepping must not replay press, reset or save.
+      p.frame=sample(p);errors.delete(id);recent=id;
+    }catch(err){
+      record(p,{kind:"seek",key:id},undefined,err);
+      Object.assign(p,old);fail(id,err);return;
+    }
+    publish();
   }
   function submit(p:Instance,a:Action){
     const {id,track}=p,control=e.doc.objects[a.key]?.interaction;
@@ -248,7 +279,10 @@ export function componentPlayback(host:Host,face:(id:string)=>HTMLElement|undefi
         const tx=runtimeCommit(e.doc,p.config,intents,available);
         if(tx&&!e.commitEdit(tx,p.generation))throw new Error("未能保存数据，请检查当前编辑、锁定或隐藏状态");
       }
-      recent=id;errors.delete(id);
+      if(active.get(id)===p){
+        if(track.trace!==prior.trace)record(p,a,track.trace.at(-1));
+        recent=id;errors.delete(id);
+      }
     }catch(err){
       Object.assign(p,old);
       if(track.app)track.restore(prior.state,prior.trace,prior.inputs);
@@ -263,8 +297,9 @@ export function componentPlayback(host:Host,face:(id:string)=>HTMLElement|undefi
     const send=(p:Instance,event:Action)=>{
       try{submit(p,event);}
       catch(err){
+        record(p,event,undefined,err);
         if(!p.frame)active.delete(id);
-        fail(id,err);redraw(event.key);
+        fail(id,err,!p.frame?p.history:undefined,p.track.redacted);redraw(event.key);
       }
     };
     const instance=active.get(id);
@@ -280,11 +315,11 @@ export function componentPlayback(host:Host,face:(id:string)=>HTMLElement|undefi
     if(active.size+opening.size>=MAX_ACTIVE){reject("当前应用较多，请先结束部分应用");return;}
     const doc=e.doc,generation=e.generation,request={doc,queue:[a]};
     opening.set(id,request);
-    void compileExtended(c,lookup(doc),signal).then(program=>{
+    void compileExtended(c,lookup(doc),signal,available).then(program=>{
       if(opening.get(id)!==request||signal.aborted||generation!==e.generation)return;
       if(doc!==e.doc||!usable(id,c))throw new Error("画板已更新，请重试");
       const track=prepareTimeline(doc,c,program,available);
-      const p:Instance={id,config:c,program,track,time:0,playing:false,started:false,last:performance.now(),generation,doc};
+      const p:Instance={id,config:c,program,track,time:0,playing:false,started:false,last:performance.now(),generation,doc,history:[]};
       active.set(id,p);
       for(const event of request.queue){
         if(active.get(id)!==p)break;
@@ -310,7 +345,7 @@ export function componentPlayback(host:Host,face:(id:string)=>HTMLElement|undefi
   async function play(id:string,c:Interaction,preview:boolean){
     if(!timelineScript(c)||!usable(id,c))throw new Error("应用按钮不可用");
     if(!preview){request(id,{key:id,kind:"press"});return;}
-    const doc=e.doc,program=await compileExtended(c,lookup(doc),signal);
+    const doc=e.doc,program=await compileExtended(c,lookup(doc),signal,available);
     if(doc!==e.doc||signal.aborted)return;
     const track=prepareTimeline(doc,c,program,available);
     track.sample(0);if(track.duration)track.sample(track.duration);
@@ -318,14 +353,18 @@ export function componentPlayback(host:Host,face:(id:string)=>HTMLElement|undefi
   }
   function index(){
     // Index declared routes on first use. Opening a board never executes an app.
-    const map=new Map<string,Route[]>();
+    const map=new Map<string,Route[]>(),get=lookup(e.doc);
     for(const id of controls){
       const c=e.doc.objects[id]?.interaction;
       if(!c||!timelineScript(c)||!c.aliases)continue;
-      let r=routes.get(c);
+      // Resolve shared listeners again after every revision. If a source has
+      // become unavailable, still intercept previously local input so it cannot
+      // fall through into a document edit. Compilation rechecks all providers.
+      const external=/\b(?:instance|use)\b/.test(c.script!);
+      let r=external?undefined:routes.get(c);
       if(!r){
-        try{r=timelineRoutes(c);}
-        catch{continue;}
+        try{r=timelineRoutes(c,get,available);}
+        catch{r=routes.get(c);}
         if(!r)continue;
         routes.set(c,r);
       }
@@ -356,8 +395,8 @@ export function componentPlayback(host:Host,face:(id:string)=>HTMLElement|undefi
     request(id,{key,kind,value});return true;
   }
   function info(id:string){
-    const p=active.get(id);
-    return {track:p?.track,time:p?.time??0,playing:p?.playing??false,error:errors.get(id)};
+    const p=active.get(id),err=errors.get(id);
+    return {track:p?.track,time:p?.time??0,playing:p?.playing??false,error:err?.message,history:p?.history??err?.history};
   }
   signal.addEventListener("abort",clear,{once:true});
   document.addEventListener("visibilitychange",()=>{
@@ -371,7 +410,7 @@ export function componentPlayback(host:Host,face:(id:string)=>HTMLElement|undefi
     const id=recent&&active.has(recent)?recent:[...active.keys()].at(-1);
     if(id)finish(id);
   },{signal});
-  return {play,intercept,syncControls,reconcile,clear,read,info,finish,
+  return {play,seek,intercept,syncControls,reconcile,clear,read,info,finish,
     projection:(id:string)=>merged?.objects.get(id),
     reset:(id:string)=>invoke(id,{kind:"reset",key:id})};
 }

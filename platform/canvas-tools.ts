@@ -60,16 +60,17 @@ const configFields:ToolSchema={type:"object",required:["version","kind"],
 const recordTarget=schemaObject({id:stableId,topicId:stableId},["id"]);
 const cellPoint={id:stableId,row:index,col:index};
 const scalar:ToolSchema={type:["string","number","boolean","null"],maxLength:16384};
+const trialKey:ToolSchema={type:"string",pattern:"^(?:[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}|@[a-zA-Z][a-zA-Z0-9_]{0,47})$"};
 const assertions=schemaObject({
   state:{type:"object",additionalProperties:scalar,description:"Subset of the current application's state, compared after the event."},
   objects:{type:"object",additionalProperties:{type:"object",additionalProperties:scalar},
-    description:"Object ID or whole-object script alias to expected fields, e.g. {caption:{text:'2'},button:{disabled:true}}. ID wins. Also accepts visible, value, x, y, width, height, rotation and fill."},
+    description:"Object ID or whole-object alias to expected fields, e.g. {caption:{text:'2'},button:{disabled:true}}. ID wins. Use @alias to select a local binding. Also accepts visible, value, x, y, width, height, rotation and fill."},
   plannedWrites:index
 });
 const trialSteps:ToolSchema={type:"array",minItems:1,maxItems:32,
   description:"App or timeline. Ordered samples from a fresh instance. Event before sample. Failed expectations reject the batch. No saved edits.",
   items:schemaObject({time:{type:"number",minimum:0,maximum:3600,description:"Seconds. Default previous time or zero."},
-    playing:{type:"boolean"},event:{...stableId,description:"app only: press, reset, subscribed control ID or alias."},value:text(12000),expect:assertions})};
+    playing:{type:"boolean"},event:{...trialKey,description:"app only: press, reset, subscribed control ID or alias. Use @alias to target this instance."},value:text(12000),expect:assertions})};
 const assetFields={assetId:stableId,base64:{type:"string",description:"Original Base64 without data URL prefix. Desktop arguments are limited to 1 MiB. Use disk file operations for large inputs."}};
 const objectIds:ToolSchema={type:"array",items:stableId,minItems:1,uniqueItems:true};
 const cellStyle=schemaObject({
@@ -119,10 +120,15 @@ const editOperation:ToolSchema={oneOf:[
   op("setMapLayout",{id:stableId,group,layout:choice(...MIND_LAYOUTS)},["id","layout"]),
   op("setBranchSide",{id:stableId,topicId:stableId,group,side:choice("left","right")},["id","topicId","side"]),
   op("control",{id:stableId,x:integer,y:integer,width:size,height:size,label,config:configFields},["id","x","y","label","config"]),
+  op("instantiateApp",{id:{...stableId,description:"Source app owner button, even inside a group."},newId:stableId,x:integer,y:integer,
+    members:{...ids,minItems:0,maxItems:1000,description:"Extra object IDs. Local aliases, complete groups and internal connectors are included automatically. Maximum 1000 objects total."},
+    parameters:{type:"object",additionalProperties:{type:["string","number","boolean"],maxLength:1024},description:"Override declared parameters only. Keep each parameter's original type."},
+    linked:{type:"boolean",description:"Default true reuses source logic. False embeds independent code. x/y locate the copy's owner button. Returns source-to-copy object mapping and group IDs."}},
+    ["id","newId","x","y"]),
   op("configureScript",{id:stableId,group,config:{...configFields,required:["version","kind","script"]}},["id","config"]),
   op("previewScript",{id:stableId,group,steps:trialSteps,
     checksOnly:{type:"boolean",description:"App or timeline with explicit steps and no watch. Return checkedSteps and plannedWrites without frames. Failed checks still identify the step and field."},
-    watch:{...ids,maxItems:8,description:"Object IDs or whole-object script aliases to inspect in each frame. IDs take precedence. Preserves keys."},clicked:schemaObject(cellPoint,["id","row","col"]),
+    watch:{...ids,items:trialKey,maxItems:8,description:"Object IDs or whole-object aliases. IDs take precedence. Use @alias for this instance. Preserves keys."},clicked:schemaObject(cellPoint,["id","row","col"]),
     selection:schemaObject({...cellPoint,endRow:index,endCol:index},["id","row","col","endRow","endCol"])},["id"]),
   op("reviewRecords",{id:stableId,group,offset:index,limit:{type:"integer",minimum:1,maximum:100},
     choices:{type:"array",minItems:1,maxItems:256,description:"Omit to list differences. Reuse stable cell references at the same revision. use=task refreshes the cell, use=cell updates a task from a two-way cell.",
@@ -178,6 +184,9 @@ const operations={type:"array",minItems:1,maxItems:1000,items:editOperation} sat
 const brief={type:"boolean",description:"Return counts and concise findings instead of bounds and repeated hints."} satisfies ToolSchema;
 export const statusReadSchema=schemaObject({...canvasReadSchema.properties,
   detail:choice("summary","full","context","outline","status","runtime"),
+  fields:{type:"array",items:{type:"string",pattern:"^[a-zA-Z][a-zA-Z0-9_]{0,47}$"},minItems:1,maxItems:32,uniqueItems:true,
+    description:"With detail:runtime, return only these state keys. Missing keys are omitted."},
+  trace:{type:"boolean",description:"With detail:runtime, omit for recent event summaries. False omits history. True includes source and saved-field locations if available, without old/new values."},
   script:{...text(64),description:"With status, look up script signatures by family or name (index, app, frame, variants.select, table, task.complete)."},
   ops:{type:"array",items:stableId,minItems:1,maxItems:5,uniqueItems:true,
     description:"With detail:status request full schemas for 1–5 edit operations, e.g. ['table','cell']."},

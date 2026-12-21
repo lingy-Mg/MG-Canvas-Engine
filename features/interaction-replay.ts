@@ -3,6 +3,7 @@ import type {Transaction} from "../core/history.ts";
 import type {Interaction} from "../core/interactions.ts";
 import type {prepareTimeline} from "./interaction-animation.ts";
 import type {Scalar} from "./interaction-script.ts";
+import {parameterLabel} from "./interaction-values.ts";
 import {runtimeCommit} from "./runtime-commit.ts";
 
 type Player=ReturnType<typeof prepareTimeline>;
@@ -24,7 +25,7 @@ function inspect(item:BoardObject,shot:Frame,player:Player):Fields{
   if("width" in o){result.width=number(o.width);result.height=number(o.height);}
   if("rotation" in o)result.rotation=number(o.rotation*180/Math.PI);
   if(o.kind==="text"){result.text=o.text;if(o.color)result.fill=o.color;}
-  if(o.kind==="shape")result.text=o.label;
+  if(o.kind==="shape")result.text=parameterLabel(o.label,o.interaction);
   if((o.kind==="shape"||o.kind==="path")&&o.fill)result.fill=o.fill;
   if(o.interaction){
     const alias=player.events.get(id);
@@ -57,14 +58,30 @@ export function replayFrames(doc:BoardDocument,c:Interaction,player:Player,op:Re
   if(!Array.isArray(watch)||op.watch!==undefined&&!watch.length||watch.length>8||new Set(watch).size!==watch.length)
     return fail("watch 需要 1 至 8 个不同的对象 ID 或脚本别名");
   const target=(key:unknown)=>{
-    if(!isId(key))return fail("无效的对象 ID 或脚本别名 · "+String(key).slice(0,128));
-    const ref=c.aliases?.[key];
-    // Never redirect an existing locked or hidden ID through a same-named alias.
-    if(!Object.hasOwn(doc.objects,key)&&ref&&(ref.lost||ref.topicId!==undefined||ref.row!==undefined))
+    if(typeof key!=="string")return fail("观察目标需要对象 ID 或脚本别名");
+    const explicit=key.startsWith("@"),name=explicit?key.slice(1):key;
+    if(!isId(name))return fail("无效的对象 ID 或脚本别名 · "+key.slice(0,128));
+    // @name explicitly refers to this instance's local binding, even when
+    // another instance owns a real object with the same name.
+    const byId=!explicit&&Object.hasOwn(doc.objects,name),ref=c.aliases?.[name];
+    if(!byId&&ref&&(ref.lost||ref.topicId!==undefined||ref.row!==undefined))
       return fail("观察别名必须指向有效的完整对象，不能使用主题或单元格 · "+key);
-    const id=Object.hasOwn(doc.objects,key)?key:ref?.id;
+    const id=byId?name:ref?.id;
     if(!id||!Object.hasOwn(doc.objects,id)||!available(id))return fail("对象 ID 或脚本别名不存在、锁定或隐藏 · "+key);
     return doc.objects[id];
+  };
+  const eventName=(key:unknown)=>{
+    if(!player.app||typeof key!=="string")return fail("event 需要 app 脚本及合法的事件名或组件 ID");
+    if(key==="press"||key==="reset")return key;
+    if(key.startsWith("@")){
+      const alias=key.slice(1),item=target(key);
+      if(item.id===player.reset)return "reset";
+      if(player.events.get(item.id)!==alias)return fail("未订阅该组件别名 · "+key);
+      return alias;
+    }
+    if(!isId(key))return fail("无效的事件名或组件 ID");
+    if(player.reset&&(key===player.reset||!Object.hasOwn(doc.objects,key)&&c.aliases?.[key]?.id===player.reset))return "reset";
+    return player.events.get(key)??key;
   };
   const items=watch.map(key=>({key,item:target(key)}));
   const steps=op.steps===undefined?(player.duration?[{time:0},{time:player.duration/2},{time:player.duration}]:[{time:0}]):op.steps;
@@ -84,9 +101,7 @@ export function replayFrames(doc:BoardDocument,c:Interaction,player:Player,op:Re
       if(value!==undefined&&(event===undefined||typeof value!=="string"||value.length>12000))return fail("value 需要事件和不超过 12000 字符的字符串");
       let count=0,trace:Record<string,unknown>|undefined;
       if(event!==undefined){
-        if(!player.app||!isId(event))return fail("event 需要 app 脚本及合法的事件名或组件 ID");
-        const name=event==="press"||event==="reset"?event:player.events.get(event)??
-          (player.reset&&(event===player.reset||!Object.hasOwn(doc.objects,event)&&c.aliases?.[event]?.id===player.reset)?"reset":event);
+        const name=eventName(event);
         if(name==="reset"){time=0;playing=false;}
         // The workbench receives a press before it starts the clock.
         const result=player.dispatch(name,value as string|undefined,time,name==="press"?false:playing);

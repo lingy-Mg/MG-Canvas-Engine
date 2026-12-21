@@ -72,6 +72,7 @@ test("every advertised disk example runs against its prerequisite objects and su
     "moveTopic","topic","setBranchSide","setTopicCompletion","setMapLayout"]);
   await apply([{op:"control",id:"box",x:0,y:0,label:"勾选",config:{kind:"checkbox",version:1}},"configureInteraction","inspectInteraction","previewInteraction","rebindInteraction","triggerInteraction","setInteractionEnabled"],map);
   await apply(["table","control","mapRecords","reviewRecords","configureScript","previewScript"],map);
+  await apply([...JSON.parse(readFileSync(join(examples,"runtime-ops.json"),"utf8")),"instantiateApp"]);
   await apply(["deleteTopic"],map);
   await apply(["flowchart"]);
   await apply(["table","fitTableRows"]);
@@ -320,6 +321,42 @@ test("Windows disk new --ops reopens the new archive with verified cell text and
   assert.deepEqual(created.report.animatedAssetIds,["gif"]);
   assert.deepEqual(Buffer.from((await readProjectInput(created.output!)).assets[0].bytes),bytes);
   await assert.rejects(runDiskTool("new",{arguments:{operations:[]}},new Uint8Array()),/1–1000/);
+});
+
+test("reusable apps retain local aliases, parameter overrides and code linkage after disk reopen",async t=>{
+  const folder=mkdtempSync(join(tmpdir(),"mg-application-"));
+  t.after(()=>rmSync(folder,{recursive:true,force:true}));
+  const path=join(folder,"验收台.mgcanvas"),ops=join(examples,"reusable-app.json");
+  const invoke=(...args:string[])=>{
+    const result=run("mgcanvas.py","--repo",join(examples,"../../.."),...args);
+    assert.equal(result.status,0,result.stderr);return JSON.parse(result.stdout);
+  };
+  const tools=invoke("tools","--op","instantiateApp");
+  assert.ok(tools.operations.instantiateApp.includes("parameters"));
+  const created=invoke("new",path,"--ops",ops,"--check");
+  assert.equal(created.audit.total,0);assert.equal(created.copyCount,2);assert.equal(created.trialCount,3);
+  const [linked,local]=created.appCopies;
+  assert.equal(linked.newId,"second");assert.equal(local.newId,"third");
+  const input=readFileSync(path),doc=(await readProjectInput(input)).document;
+  assert.equal(doc.order.length,7);assert.equal(doc.objects.second.interaction?.parameters?.step,2);
+  assert.match(doc.objects.second.interaction!.script!,/^instance\(/);
+  assert.equal(doc.objects.second.interaction!.aliases!.output.id,linked.mapping.result);
+  assert.equal(doc.objects.third.interaction!.aliases!.output.id,local.mapping.result);
+  assert.doesNotMatch(doc.objects.third.interaction!.script!,/\b(?:use|instance)\b/);
+  const replay=join(folder,"应用回放.json");
+  writeFileSync(replay,JSON.stringify(JSON.parse(readFileSync(ops,"utf8")).slice(-3)));
+  const checks=invoke("replay",path,"--rev",created.revision,"--ops",replay);
+  assert.deepEqual(checks.scriptTrials.map(t=>t.checkedSteps),[1,1,1]);
+  const receipt=await runDiskTool("apply",{arguments:{operationId:"copy",baseRevision:created.revision,operations:[
+    {op:"instantiateApp",id:"second",newId:"fourth",parameters:{step:4},x:944,y:88},
+    {op:"previewScript",id:"fourth",watch:["fourth"],steps:[{event:"press",expect:{state:{count:4}}}]}
+  ]}},input);
+  const after=(await readProjectInput(await receipt.output!.bytes())).document;
+  assert.equal(after.order.length,9);
+  assert.equal(receipt.report.results[1].frames[0].watch.fourth.text,"登记 4 件");
+  assert.equal(after.objects.fourth.label,"登记 {param.step} 件");
+  assert.equal(after.objects.fourth.interaction!.aliases!.output.id,receipt.report.results[0].mapping[linked.mapping.result]);
+  assert.deepEqual(readFileSync(path),input);
 });
 
 test("runtime example runs on the native disk bridge and Python CLI with identical read-only outcomes",async t=>{

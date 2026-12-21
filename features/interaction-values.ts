@@ -97,12 +97,25 @@ export function readField(get:Lookup,ref:Reference,field:Field):string|undefined
   if(field==="status")return done?"done":sum.blocked?"blocked":topic?.childIds.length?(sum.percent?"active":"todo"):work?.stage??"todo";
 }
 
+/** Keep the stored caption editable. Substitute only typed local parameters,
+ * without evaluating expressions or reading another component. */
+export function parameterLabel(label:string,c?:Interaction):string{
+  const params=c?.parameters;
+  if(!params||c.version!==2||c.kind!=="button"||!label.includes("{param."))return label;
+  let remaining=512;
+  return label.replace(/\{param\.([a-zA-Z]\w{0,47})\}/g,(match,key)=>{
+    if(!Object.hasOwn(params,key))return match;
+    const value=String(params[key]).slice(0,remaining);
+    remaining-=value.length;
+    return value;
+  });
+}
 export function controlLabel(id:Id,label:string,c:Interaction,get:Lookup){
   if(c.kind==="hotspot")return label;
   const ref=controlSource(id,c),field=controlField(c);
   const value=readField(get,ref,field);
   const prefix=c.disabled?"⏸ ":c.target&&(value===undefined||c.target.lost)?"⚠ ":"";
-  if(c.kind==="button"||c.kind==="form"||c.kind==="gantt")return prefix+label;
+  if(c.kind==="button"||c.kind==="form"||c.kind==="gantt")return prefix+parameterLabel(label,c);
   if(c.kind==="dates"&&!c.target)return prefix+label+" "+(value?.replace("/"," — ")||"请选择");
   if(c.kind==="dates")return prefix+label+" "+(value||"未排期")+(value?" — "+(readField(get,ref,"endDate")||"里程碑"):"");
   if(c.kind==="display"&&c.settings?.format){

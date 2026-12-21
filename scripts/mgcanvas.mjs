@@ -20,7 +20,7 @@ import { renderPng } from "./ai/png.mjs";
 const flags={
   help:[], capabilities:["script"], new:["out","id","format","ops"], serve:["file","session","port"],
   audit:["file","session","id","gap","min-font-px","zoom","offset","limit","rev"],
-  runtime:["session","id","offset","limit","rev"],replay:["file","ops","rev"],
+  runtime:["session","id","offset","limit","rev","fields","trace"],replay:["file","ops","rev"],
   inspect:["file","session","id","map","kind"], context:["file","session","id","kind","query","offset","limit","rev"], status:["file","session"],
   outline:["file","session","map","branch","depth","ids","offset","limit","rev"],
   "edit-state":["session","id"], "set-layer":["session","id","rev","locked","visible"],
@@ -32,7 +32,7 @@ const exits={USAGE:2,INVALID:2,NOT_FOUND:2,TOO_LARGE:2,STALE:3,CONFLICT:3,ID_CON
   IO:4,OFFLINE:4,FORBIDDEN:4,RENDER_DEPENDENCY:4,BROWSER_UNAVAILABLE:4,RENDER_FAILED:4,UNKNOWN_OUTCOME:5};
 const help={protocol:"mgcanvas-cli/1",usage:"node scripts/mgcanvas.mjs COMMAND --file PATH | --session DESCRIPTOR [options]",
   newWithOperations:"new --out PATH --ops FILE|- builds from one operations array, verifies the serialized project and audits layout. Does not overwrite.",
-  replay:"replay --file PATH --ops FILE|- [--rev REV] isolates 1–8 previewScript operations. runtime --session DESCRIPTOR [--id OWNER] reads active state and recent events. Discover syntax with capabilities --script app.",
+  replay:"replay --file PATH --ops FILE|- [--rev REV] isolates 1–8 previewScript operations. runtime --session DESCRIPTOR [--id OWNER] [--fields a,b] [--trace true|false] reads active state and recent events. Discover instantiateApp and syntax with capabilities --script app.",
   commands:flags,operations:diskOperations,read:canvasReadSchema,audit:diskAuditSchema,objectKinds:["shape","connector","mindmap","text","image","attachment","ink","path","table","calendar","section"],
   outline:"Board directory by default. --map ID|TITLE reads one level; --branch ID|TITLE reads a subtree. --depth N|all, --ids true, --limit N, --offset N, --rev REV. Markdown is in the markdown field.",
   operationDetails:{
@@ -171,7 +171,9 @@ async function main() {
   if(command==="context"||command==="outline"||command==="audit"||command==="runtime"){
     const {id,kind,query,offset,limit,rev,map,branch,depth}=opts;
     if(opts.ids!==undefined&&!["true","false"].includes(opts.ids))reject("USAGE","Expected --ids true or false");
+    if(opts.trace!==undefined&&!["true","false"].includes(opts.trace))reject("USAGE","Expected --trace true or false");
     const args=Object.fromEntries(Object.entries({detail:command,ids:id===undefined?undefined:command==="audit"?id.split(","):[id],kind,query,map,branch,
+      fields:opts.fields?.split(","),trace:opts.trace===undefined?undefined:opts.trace==="true",
       minGap:opts.gap===undefined?undefined:Number(opts.gap),minFontPx:opts["min-font-px"]===undefined?undefined:Number(opts["min-font-px"]),
       zoom:opts.zoom===undefined?undefined:Number(opts.zoom),
       depth:depth==="all"?Number.MAX_SAFE_INTEGER:depth===undefined?undefined:Number(depth),includeIds:opts.ids===undefined?undefined:opts.ids==="true",baseRevision:rev,

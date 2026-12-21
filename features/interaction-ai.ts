@@ -12,7 +12,8 @@ import {shapePreset} from "./flow.ts";
 import {MAX_LABEL_LENGTH} from "./plain-text.ts";
 import {catalog} from "./interaction-catalog.ts";
 import {hostActions} from "./interaction-host.ts";
-import {compileScript,scriptBasics} from "./interaction-script.ts";
+import {scriptBasics} from "./interaction-script.ts";
+import {compileComponentScript} from "./interaction-modules.ts";
 import {prepareTimeline,timelineScript} from "./interaction-animation.ts";
 import {replayFrames} from "./interaction-replay.ts";
 import {activateProgram,contextFor} from "./interaction-programs.ts";
@@ -42,10 +43,15 @@ export function scriptDirectory(){
   output["app"]='独立 v2 脚本按钮。app() 无时钟，app(48,seek=slider,reset=clear,rate=speed,loop=repeat) 带时钟，命名参数可选。先声明状态、函数、动作和事件，再写每次渲染共用的 let、if 和 frame.*。';
   output["app.state"]='state count = 0 声明实例状态。on press { set count = count + 1 }，frame.text(caption,concat("数量 ",count))。状态随复位或重新打开清空。';
   output["app.fn"]='fn total(n) = n * 12 定义纯函数。action add(n) { set count = count + n } 定义可在事件中调用的动作。先声明再使用。';
+  output["app.use"]='在 app() 后、state 等声明前写 use common。common 是另一应用按钮的别名。只导入 fn 和 action，使用当前应用的状态和别名，不能在共享动作中 save。';
+  output["app.instance"]='instance(source) 复用来源按钮整份逻辑，使用自己的别名、参数和状态。别名需指向正常可用的按钮，最多 16 个依赖、深度 8，禁止循环。';
+  output["app.copy"]='用 {"op":"instantiateApp","id":"counter","newId":"second","x":960,"y":94} 复制整套应用。可选 parameters 覆盖同类型参数、members 加入额外对象、linked:false 展开为独立代码。用 mapping 找到新对象。';
   output["app.on"]='on press 响应主按钮，on reset 响应复位。on quantity { set count = number(event.value) } 使用别名绑定独立控件。event.value 为字符串，event.source 为来源别名。';
   output["app.save"]='仅按钮事件可用 save(record.text,total(count)) 规划持久写入。previewScript 只校验，返回 plannedWrites，不实际提交。';
   output["app.replay"]='previewScript 示例 {"op":"previewScript","id":"run","watch":["label"],"steps":[{"event":"press","expect":{"state":{"count":1}}},{"event":"reset"}]}。支持 time、playing、value、expect.objects 和 expect.plannedWrites，最多 32 步、8 个对象。watch 与 expect.objects 可用对象 ID 或脚本别名，ID 优先。实时 canvas_read 传 {"detail":"runtime","ids":["run"]} 读取活动状态和最近事件。';
   output["app.checks"]='批量验收用 {"op":"previewScript","id":"run","checksOnly":true,"steps":[{"event":"press","expect":{"state":{"count":1}}}]}。与 watch 互斥。成功返回 checkedSteps、plannedWrites 等统计，省略帧数据。';
+  output["app.alias"]='副本的预演可在 event、watch 和 expect.objects 中写 @别名，固定指向当前实例绑定的对象，避免误读同名 ID。返回键名保留 @。';
+  output["app.label"]='版本 2 按钮标题可写“登记 {param.step} 件”。检查副本时用 expect.objects 中相应按钮的 text 断言替换后的显示标题。';
   output["timeline"]='按钮脚本首行 timeline(秒数, seek=滑块, reset=复位按钮, rate=倍速选择, loop=循环开关)，命名参数可省。只读 event.time、event.duration、event.playing。查 frame 了解画面命令。';
   output["frame.follow"]="(@成员,@已变换对象,dx?,dy?,缩放?,角度?) 自身或所在组跟随目标，偏移使用目标局部坐标";
   output["frame.visible"]="(@成员,条件) 显示或隐藏对象或所在组";
@@ -94,10 +100,10 @@ export function makeControl(id:string,op:Args):BoardObject{
   return {...shapePreset("process",{x,y},id),at:{x,y},label,width,height};
 }
 
-export function checkProgram(c:Interaction,get:Lookup){
+export function checkProgram(c:Interaction,get:Lookup,available?:Available){
   if(!c.script?.trim()||!c.trigger&&(c.command!=="script"||!["button","progress","display","gantt"].includes(c.kind)))
     throw new Error("点击脚本请使用 command:script，自动脚本请指定 trigger:change");
-  const inputs=contextFor(c,get),program=compileScript(c.script,inputs,c.version===2);
+  const inputs=contextFor(c,get),program=compileComponentScript(c,inputs,get,available);
   if(program.timeline&&(!timelineScript(c)||c.trigger))bad("时间轴只用于独立按钮");
   if(c.trigger){
     activateProgram(c,program);
@@ -119,7 +125,7 @@ function point(get:Lookup,raw:unknown,available:Available){
 export function trialProgram(doc:BoardDocument,id:string,c:Interaction,op:Args,available:Available,native:BoardPlanner,
   validate:(tx:Transaction)=>Pick<ChangeSet,"added"|"updated"|"removed">){
   const get=lookup(doc);
-  const {inputs,program}=checkProgram(c,get);
+  const {inputs,program}=checkProgram(c,get,available);
   if(program.timeline){
     if(op.clicked!==undefined||op.selection!==undefined)bad("应用与时间轴预演不接受表格点击或选区");
     const player=prepareTimeline(doc,c,program,available);

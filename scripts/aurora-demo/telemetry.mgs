@@ -1,0 +1,12 @@
+app(reset=back)
+// 两张读数卡和主控制台共享同一套展示曲线，单位为演示秒。
+fn elapsed(sec) = concat("T", clock(sec-6))
+fn fuelOne(sec, reduced) = keys(sec, 0,100, 5.4,100, 15,36, 20,36, 22,30, 33,30, 40,12) - pick(reduced,17 - 7 * ease(33,40,sec),0)
+fn fuelTwo(sec) = keys(sec, 0,100, 17,100, 24.5,19, 26,19, 27,15)
+fn reserves(sec, reduced) = concat("一级 ", round(fuelOne(sec,reduced)), "%    二级 ", round(fuelTwo(sec)), "%")
+fn reading(sec, reduced) = concat(elapsed(sec), "   ·   ", reserves(sec,reduced))
+// 仅这张卡片使用下面的状态和事件。
+state cursor = 0
+on press { set cursor = pick(cursor >= 48, 0, min(48,cursor + param.step)) }
+frame.text(sample, reading(cursor,false))
+frame.fill(sample, pick(cursor >= 40, "#69E3BB", "#F2F6FD"))

@@ -3,11 +3,14 @@ import {address,bindCell} from "../core/binding-keys.ts";
 import {validInteraction,type Field,type Interaction,type Reference} from "../core/interactions.ts";
 import {scriptObjects} from "./script-objects.ts";
 import {tokenize} from "./interaction-script.ts";
+import {moduleLinks,resolveAppSource} from "./interaction-modules.ts";
 import {lookup} from "./interaction-edits.ts";
 import {controlField,readField,statusNames} from "./interaction-values.ts";
 import {targetFields} from "./components.ts";
 
 const direct=/^boardRef\d+$/;
+const provider=/^boardModuleRef\d+$/;
+const linkPosition=(t:Token[],i:number)=>t[i-1]?.s==="use"||t[i-1]?.s==="("&&t[i-2]?.s==="instance";
 export function componentEvent(kind:Interaction["kind"]){
   if(["button","display","progress"].includes(kind))return "点击时";
   if(kind==="form")return "提交表单时";
@@ -41,7 +44,7 @@ export function componentSource(doc:BoardDocument,c:Interaction){
   const target=c.target&&expression(doc,c.target);
   const code=rewrite(c.script??"",(t,i)=>{
     const key=t[i].s,ref=c.aliases?.[key];
-    if(direct.test(key)&&ref&&t[i-1]?.s!==".")return [1,expression(doc,ref)];
+    if((direct.test(key)||provider.test(key)&&linkPosition(t,i))&&ref&&t[i-1]?.s!==".")return [1,expression(doc,ref)];
   });
   if(!target)return code;
   if(c.kind==="button"&&!c.script){
@@ -77,24 +80,64 @@ export function usesObjectSyntax(source:string){
   return t.some(({s},i)=>["bind","object","cell"].includes(s)&&t[i-1]?.s!=="."&&t[i+1]?.s==="(");
 }
 
+function oldProviders(c:Interaction){
+  try{
+    const links=moduleLinks(c);
+    return new Set(links.instance?[links.instance]:links.uses);
+  }catch{
+    // Raw object(...) source from the CLI has not been resolved yet. A broken
+    // old header must not prevent an author from replacing it with valid code.
+    return new Set<string>();
+  }
+}
+const names=(tokens:Token[])=>new Set(tokens.filter((_,i)=>tokens[i-1]?.s!==".").map(t=>t.s));
+
+/** configureScript can pass back an old alias dictionary with a replacement
+ * script. Release obsolete code-only slots before checking their availability. */
+export function pruneModuleAliases(before:Interaction,next:Interaction):Interaction{
+  const providers=oldProviders(before);
+  if(!providers.size||!next.aliases||next.script===before.script)return next;
+  const explicit=names(tokenize(next.script??"")),aliases={...next.aliases};
+  let changed=false;
+  for(const key of providers)if(aliases[key]&&aliases[key].id===before.aliases?.[key]?.id&&!explicit.has(key)){
+    delete aliases[key];changed=true;
+  }
+  return changed?{...next,aliases}:next;
+}
+
 /** Resolve names once at save. Only typed, stable references survive into the worker. */
 export function componentCode(doc:BoardDocument,id:string,c:Interaction,source:string){
   const get=lookup(doc),kind=c.kind;
   if(kind==="hotspot")throw new Error("仅独立组件可运行脚本");
   const aliases:Record<string,Reference>=Object.create(null),keys=new Map<string,string>();
   const {target:old,field,command,script,trigger,aliases:existing,retain,outputs,...rest}=c;
-  for(const [key,ref] of Object.entries(existing??{}))if(!direct.test(key))aliases[key]=ref;
+  const raw=tokenize(source),app=raw[0]?.s==="app"||raw[0]?.s==="instance";
+  const linked=raw[0]?.s==="instance"||app&&raw.some((t,i)=>t.s==="use"&&/^[a-zA-Z]/.test(raw[i+1]?.s??""));
+  const links=oldProviders(c);
+  // A linked instance's code contains only its source link. Its data slots
+  // are still used by the resolved program. Keep them across editor round trips
+  // and never let a new code reference consume a numbered data slot.
+  const explicit=names(raw);
+  for(const [key,ref] of Object.entries(existing??{})){
+    const module=links.has(key);
+    if(app&&(direct.test(key)||module&&provider.test(key)))keys.set((module?"module:":"")+JSON.stringify(ref),key);
+    if(!module&&(!direct.test(key)||linked)||explicit.has(key))aliases[key]=ref;
+  }
   let target:Reference|undefined,property:Field|undefined;
   const program=rewrite(source,(t,i)=>{
     const match=referenceAt(doc,t,i);
     if(!match)return;
     const [count,ref]=match;
-    const key=JSON.stringify(ref);
+    const module=app&&linkPosition(t,i);
+    const key=(module?"module:":"")+JSON.stringify(ref);
     let alias=keys.get(key);
     if(!alias){
-      alias="boardRef"+(keys.size+1);
-      aliases[alias]=ref;keys.set(key,alias);
+      let n=1;
+      do{alias=(module?"boardModuleRef":"boardRef")+n++;}
+      while(Object.hasOwn(aliases,alias)||app&&Object.hasOwn(existing??{},alias));
+      keys.set(key,alias);
     }
+    aliases[alias]=ref;
     return [count,alias];
   });
   const tokens=tokenize(program),at=(n:number)=>tokens[n]?.s;
@@ -123,5 +166,8 @@ export function componentCode(doc:BoardDocument,id:string,c:Interaction,source:s
   if(outputs&&(next.script!==script||JSON.stringify(next.aliases)!==JSON.stringify(existing)))
     throw new Error("请先在组件列表检查并清理脚本已生成的对象");
   if(!validInteraction(next))throw new Error("配置超出限制，请检查脚本和引用数量");
+  // Resolve against the proposed owner. Its previous script must not make a
+  // self-reference or a cycle look like a valid link while the editor saves.
+  if(linked&&get(id))resolveAppSource(next,key=>key===id?{...get(id)!,interaction:next}:get(key));
   return next;
 }

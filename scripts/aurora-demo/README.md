@@ -6,13 +6,19 @@
 
 ## 生成与复验
 
+[共享组件版](../../docs/fixtures/Launch-Modules.mgcanvas)把主动画放在 [console.mgs](console.mgs)，对照卡和共用函数放在 [telemetry.mgs](telemetry.mgs)。两张卡各自推进，独立于主动画。工程只用原生画板元素、控件与脚本。数值是演示关键帧。
+
 在仓库根目录运行。生成器仅用于首次排版。运行时直接用工程里的控件、脚本与图形。请给 `new` 指定未用过的路径。
 
 ```powershell
 $demo = "dist/qa/native-launch"
 $cli = "skills/mg-canvas-diagrams/examples/mgcanvas.py"
 node scripts/aurora-demo/native.mjs
+node scripts/aurora-demo/native.mjs --modules
 node scripts/aurora-demo/orders.mjs
+python -X utf8 $cli --repo . new "$demo/console.mgcanvas" --ops "$demo/modular.json" --check
+python -X utf8 $cli --repo . replay "$demo/console.mgcanvas" --ops "$demo/modular-checks.json"
+node --test tests/app-package.test.ts tests/module-engine.test.ts tests/runtime-history.test.ts
 python -X utf8 $cli --repo . new "$demo/demo.mgcanvas" --ops "$demo/native.json" --check
 python -X utf8 $cli --repo . new "$demo/shop.mgcanvas" --ops "$demo/orders.json" --check
 python -X utf8 $cli --repo . replay "$demo/demo.mgcanvas" --ops "$demo/flight-checks.json"
@@ -20,6 +26,7 @@ python -X utf8 $cli --repo . replay "$demo/demo.mgcanvas" --ops "$demo/flight-re
 python -X utf8 $cli --repo . replay "$demo/shop.mgcanvas" --ops "$demo/orders-replay.json"
 node --test tests/board-apps.test.ts tests/runtime-engine.test.ts tests/aurora-demo.test.ts
 npm run build
+python -X utf8 scripts/aurora-demo/check-apps.py
 python -X utf8 scripts/aurora-demo/check-apps.py "$demo/demo.mgcanvas" "$demo/shop.mgcanvas"
 python -X utf8 scripts/check-runtime-workbench.py
 python -X utf8 scripts/check-ai-browser.py --runtime
@@ -27,4 +34,4 @@ python -X utf8 scripts/check-ai-browser.py --runtime
 
 `flight-checks.json` 核对 10 步，只返回统计。查对象细节时用 `flight-replay.json`。两个请求使用相同步骤。一次实测中，含三个观察对象、去掉观察对象、开启 `checksOnly` 时的 CLI 标准输出依次为 6726、2459、291 字节。该数字包含修订号和换行，随工程标识和环境有变化。字节数只衡量响应体积。
 
-`check-apps.py` 不传参数时使用仓库两份工程。浏览器测试覆盖实际输入、播放、联动、MCP 读数及预演、快照、保存、撤销、重开与调试。输出在 `dist/qa/native-launch/`。纯前端修改重新构建网页即可。旧版单时间轴[工程](../../docs/fixtures/Native-Launch.mgcanvas)保留作兼容回归，用 `python -X utf8 scripts/aurora-demo/check-native.py` 验证。
+`check-apps.py` 默认使用共享组件版和双店订货，额外验证对照卡复用、步长与标题、独立脚本和共享函数查找。浏览器测试覆盖实际输入、播放、联动、MCP 读数及预演、快照、保存、撤销、重开与调试。输出在 `dist/qa/native-launch/`。纯前端修改重新构建网页即可。旧版单时间轴[工程](../../docs/fixtures/Native-Launch.mgcanvas)保留作兼容回归，用 `python -X utf8 scripts/aurora-demo/check-native.py` 验证。

@@ -195,15 +195,32 @@
 .mc-runtime summary span{float:right;color:var(--muted);font-weight:400;font-variant-numeric:tabular-nums}
 .mc-runtime .mi-row button{font-size:12px;flex:1;white-space:nowrap}
 .mc-runtime .mi-row button:disabled{opacity:.5;cursor:default}
-.mc-runtime dl{display:grid;grid-template-columns:1fr 1.4fr;gap:4px 8px;overflow-wrap:anywhere}
+.mc-runtime [hidden]{display:none!important}
+.mc-panel .mc-runtime .mi-row{gap:5px;align-items:center}
+.mc-panel .mc-runtime .mi-row>button{padding:6px 7px}
+.mc-panel .mc-runtime .mi-row>:is(input,select){min-height:30px;min-width:0;width:0;font-size:12px;padding:4px 6px}
+.mc-panel .mc-runtime .mi-row>select{width:84px}
+.mc-panel .mc-runtime .mc-runtime-clock>input{flex:1.55;appearance:textfield;text-align:center;font-variant-numeric:tabular-nums}
+.mc-runtime-clock input::-webkit-inner-spin-button{appearance:none}
+.mc-runtime :is(.mc-runtime-clock,.mc-runtime-filter,.mc-runtime-past){margin-top:8px}
+.mc-runtime-past{padding:5px 6px;background:var(--soft);color:var(--accent-ink);border-radius:7px}
+.mc-panel .mc-runtime .mc-runtime-past>button{margin-left:auto;flex:none}
+.mc-runtime dl{display:grid;gap:4px;overflow-wrap:anywhere;max-height:160px;overflow:auto;margin:10px 0}
+.mc-runtime dl>div{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.4fr);gap:8px}
 .mc-runtime dd{font-variant-numeric:tabular-nums;text-align:right;margin:0}
 .mc-runtime small,.mc-runtime dt{color:var(--muted)}
 .mc-runtime small{display:block;font-size:12px}
-.mc-runtime ol{max-height:152px;overflow:auto;list-style:none;padding:0;margin:6px 0 10px;overflow-wrap:anywhere}
+.mc-panel .mc-runtime small button{display:inline-flex;vertical-align:baseline}
+.mc-runtime ol{max-height:220px;overflow:auto;list-style:none;padding:0;margin:6px 0 10px;overflow-wrap:anywhere}
+.mc-panel .mc-runtime-event{display:flex;align-items:center;justify-content:space-between;width:100%;min-height:28px;gap:6px;text-align:left;font-size:12px;font-weight:600;padding:4px}
+.mc-runtime-event span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mc-runtime-event time{font-weight:400;color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap}
+.mc-runtime-event[aria-pressed=true]{background:var(--soft);color:var(--accent-ink)}
+.mc-runtime .mc-runtime-failed small:first-of-type{color:var(--danger)}
 .mc-runtime li+li{border-top:1px solid var(--line);margin-top:5px;padding-top:5px}
 .mc-panel .mc-runtime p.mc-runtime-error{color:var(--danger);margin-bottom:6px}
 .mc-runtime :is(dl,ol,p):empty{display:none}
-.mc-runtime dl:empty+strong+ol+p{margin-top:8px}
+.mc-panel .mc-runtime>p:last-child{margin-top:8px}
 .mc-directory-rows{display:grid;gap:6px}
 .mc-directory-rows code{width:106px;user-select:text}
 .mc-directory-rows input{flex:1}

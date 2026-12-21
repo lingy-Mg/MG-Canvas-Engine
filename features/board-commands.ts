@@ -64,6 +64,7 @@ function keys(input: Record<string, unknown>, allowed: string[]) {
 }
 const interactionFields={
   control:["id","x","y","label","width","height","config"],
+  instantiateApp:["id","newId","x","y","members","parameters","linked"],
   configureScript:["id","config","group"],
   previewScript:["id","group","clicked","selection","steps","watch","checksOnly"],
   reviewRecords:["id","group","offset","limit","choices"],
@@ -75,15 +76,15 @@ const interactionFields={
   triggerInteraction:["id","input","end","group"],
   setInteractionEnabled:["id","enabled","group"],
 };
-let interactionPlan:typeof import("./interaction-commands.ts").interactionOperation|undefined;
+let interactionCommands:typeof import("./interaction-commands.ts")|undefined;
 /** Only tool calls using the interaction directory need the deferred module. */
 export async function scriptHelpForTools(query:string){
   const {scriptHelp}=await import("./interaction-commands.ts");
   try{return scriptHelp(query);}catch(error){reject("INVALID",(error as Error).message);}
 }
 export function loadInteractionCommands(raw:unknown){
-  if(interactionPlan||!Array.isArray(raw)||!raw.some(x=>typeof x?.op==="string"&&Object.hasOwn(interactionFields,x.op)))return;
-  return import("./interaction-commands.ts").then(api=>{interactionPlan=api.interactionOperation;});
+  if(interactionCommands||!Array.isArray(raw)||!raw.some(x=>typeof x?.op==="string"&&Object.hasOwn(interactionFields,x.op)))return;
+  return import("./interaction-commands.ts").then(api=>{interactionCommands=api;});
 }
 const structureFields = {
   addTopic:["id","topicId","relation","newId","text","group"], deleteTopic:["id","topicId","group"],
@@ -100,6 +101,19 @@ export function scriptTrials(results:readonly OperationResult[]=[]){
     ({id,topicId,added,updated,removed,writes,requiresConfirmation,...(frames?{frames}:{}),
       ...(checkedSteps!==undefined?{checkedSteps}:{}),
       ...(plannedWrites!==undefined?{plannedWrites}:{})})),trialCount:trials.length};
+}
+export function interactionSummary(results:readonly OperationResult[]=[]){
+  const copies=results.filter(r=>r.op==="instantiateApp");
+  if(!copies.length)return scriptTrials(results);
+  const appCopies=copies.slice(0,8).map(copy=>{
+    const {id,newId,mapping,groupIds}=copy;
+    const memberCount=Object.keys(mapping as Record<string,string>).length;
+    const groupCount=(groupIds as string[]).length;
+    if(memberCount<=32&&groupCount<=32)return copy;
+    return {...copy,mapping:{[String(id)]:newId},memberCount,mappingTruncated:true,
+      groupCount,groupIds:(groupIds as string[]).slice(0,32)};
+  });
+  return {...scriptTrials(results),appCopies,copyCount:copies.length};
 }
 function newId(value:unknown,prefix:string,exists:(id:string)=>boolean):string {
   if(value!==undefined){
@@ -293,7 +307,7 @@ function prepare(editor: EditorSession, input: unknown,detachEdgesOnRemove:boole
     }
   };
   const patches: Patch[] = [], assets: AssetPayload[] = [];
-  let remainingBytes=MAX_TOTAL_ASSET_BYTES,replaySteps=0,replayBytes=0;
+  let remainingBytes=MAX_TOTAL_ASSET_BYTES,replaySteps=0,replayBytes=0,copiedObjects=0;
   const released = new Set<string>();
   const results:OperationResult[]=[];
   // Derived operations read a validated, private snapshot of all prior operations in this batch.
@@ -319,17 +333,35 @@ function prepare(editor: EditorSession, input: unknown,detachEdgesOnRemove:boole
     const op = record(raw), name = string(op.op, "op") as keyof typeof operationFields;
     if (!Object.hasOwn(operationFields, name)) reject("INVALID", "Unknown operation: " + name);
     keys(op, ["op", ...operationFields[name]]);
+    if(name==="instantiateApp"){
+      if(!interactionCommands)reject("INVALID","Interaction tools have not loaded");
+      const current=stagedDocument(),hidden=editor.hiddenIdsFor(current),existing=current.flowGroups?.members??{};
+      const id=string(op.id,"application ID"),copy=string(op.newId,"new application ID");
+      const available=(key:string)=>!!objectById(current,key)&&!hidden.has(key)&&!editor.isLocked(key);
+      if(!isId(id)||!Object.hasOwn(current.objects,id))reject("NOT_FOUND","Unknown application ID: "+id);
+      if(!available(id))reject("CONFLICT","Source application is locked or hidden");
+      newId(copy,"application",key=>objects.has(key)||Object.hasOwn(current.assets,key)||Object.hasOwn(existing,key));
+      const {objects:added,groups,mapping}=interactionCommands.instantiateApp(current,op,available);
+      if((copiedObjects+=added.length)>1000)reject("TOO_LARGE","A batch supports up to 1000 copied application objects");
+      const groupIds=Object.keys(groups),group=groupIds.find(key=>groups[key].includes(copy));
+      for(const item of added)put(item);
+      if(groupIds.length)setGroups({...existing,...groups});
+      results.push({index,op:name,id,newId:copy,linked:op.linked!==false,mapping,groupIds,...(group?{group}:{})});
+      return;
+    }
     if(Object.hasOwn(interactionFields,name)||["update","remove","topic","cell","fitTableRows","moveTopic"].includes(name)||Object.hasOwn(structureFields,name)){
       const group=flowGroupOf(pendingGroups?stagedDocument():staged.doc,string(op.id,"object ID"));
-      if(group!==op.group)reject("CONFLICT","Member edits require the current group ID: "+(group??"(none)"));
+      // Read-only trials may follow an instantiation before its group IDs are known.
+      if(group!==op.group&&!(name==="previewScript"&&op.group===undefined))
+        reject("CONFLICT","Member edits require the current group ID: "+(group??"(none)"));
     }
     if(Object.hasOwn(interactionFields,name)){
-      if(!interactionPlan)reject("INVALID","Interaction tools have not loaded");
+      if(!interactionCommands)reject("INVALID","Interaction tools have not loaded");
       if(name==="previewScript"&&Array.isArray(op.steps)&&(replaySteps+=op.steps.length)>128)
         reject("TOO_LARGE","A batch supports up to 128 replay steps. Split the trials.");
       const current=stagedDocument(),hidden=editor.hiddenIdsFor(current);
       if(name==="control")newId(string(op.id,"id"),"control",key=>objects.has(key)||Object.hasOwn(current.assets,key)||Object.hasOwn(current.flowGroups?.members??{},key));
-      const result=interactionPlan(current,op,put,id=>!!objectById(current,id)&&!hidden.has(id)&&!editor.isLocked(id),
+      const result=interactionCommands.interactionOperation(current,op,put,id=>!!objectById(current,id)&&!hidden.has(id)&&!editor.isLocked(id),
         (prior,ops)=>planBoardOperations(editor,prior,ops,staged),tx=>dispatch(staged,tx).changeSet);
       if(name==="previewScript"&&"frames" in result&&
         (replayBytes+=new TextEncoder().encode(JSON.stringify(result.frames)).length)>512*1024)

@@ -28,7 +28,7 @@ import {componentName} from "../features/component-catalog.ts";
 import {btn,dialog,el,input,labelled,names,row} from "./interaction-ui.ts";
 import type {Apply,Host,Request} from "./interaction-ui.ts";
 
-export {interactionOperation,scriptDirectory,scriptHelp} from "../features/interaction-commands.ts";
+export {interactionOperation,scriptDirectory,scriptHelp,instantiateApp} from "../features/interaction-commands.ts";
 declare const __INTERACTION_STYLES__:string;
 let installed=false;
 const workbenches=new WeakMap<Host["editor"],ReturnType<typeof mount>>();

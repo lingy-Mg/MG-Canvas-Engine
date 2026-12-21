@@ -60,7 +60,7 @@ function rewire(item:BoardObject,remap:(r:Reference)=>Reference):BoardObject{
   const interaction=mapReferences(item.interaction,remap);
   return interaction===item.interaction?item:{...item,interaction};
 }
-function selectionDocument(doc:BoardDocument,selected:readonly Id[],hidden?:ReadonlySet<Id>,ranges?:ReadonlyMap<Id,ReadonlySet<Id>>):BoardDocument|undefined{
+export function selectionDocument(doc:BoardDocument,selected:readonly Id[],hidden?:ReadonlySet<Id>,ranges?:ReadonlyMap<Id,ReadonlySet<Id>>):BoardDocument|undefined{
   const ids=new Set(hidden?.size?selected.filter(id=>!hidden.has(id)):selected),members:Record<Id,readonly Id[]>=Object.create(null);
   if(doc.flowGroups){
     const rows=doc.flowGroups.members,complete=new Map<Id,boolean>();
@@ -207,16 +207,17 @@ function remapObject(item:BoardObject,id:Id,objects:ReadonlyMap<Id,Id>,assets:Re
 }
 /** Allocate identities once, in source paint order. An in-board drag can then
  * translate the same copies for every frame without staging image data. */
-function cloneFragment(before:BoardDocument,source:BoardDocument,assetIds:ReadonlyMap<Id,Id>,delta:Point):ObjectCopies|undefined{
+export function cloneFragment(before:BoardDocument,source:BoardDocument,assetIds:ReadonlyMap<Id,Id>,delta:Point,
+                              allocate:(kind:string,oldId?:Id)=>Id=allocateId):ObjectCopies|undefined{
   const ids=new Map<Id,Id>(),objects=new Map<Id,BoardObject>(),mapTopics=new Map<Id,ReadonlyMap<Id,Id>>();
   const occupied=new Set([...before.order,...Object.keys(before.flowGroups?.members??{}),...Object.keys(before.assets),...assetIds.values()]);
   for(const old of source.order){
-    const id=allocateId(source.objects[old].kind);if(occupied.has(id))return;
+    const id=allocate(source.objects[old].kind,old);if(occupied.has(id))return;
     occupied.add(id);ids.set(old,id);
   }
   for(const old of ids.keys()){
     const item=source.objects[old];
-    if(item.kind==="mindmap")mapTopics.set(old,new Map(Object.keys(item.topics).map(topicId=>[topicId,allocateId("topic")])));
+    if(item.kind==="mindmap")mapTopics.set(old,new Map(Object.keys(item.topics).map(topicId=>[topicId,allocate("topic")])));
   }
   for(const [old,id] of ids){
     const copy=remapObject(source.objects[old],id,ids,assetIds,mapTopics,delta);
@@ -244,7 +245,7 @@ function cloneFragment(before:BoardDocument,source:BoardDocument,assetIds:Readon
   const members={...before.flowGroups?.members};
   const groupIds=new Map<Id,Id>();
   for(const old of Object.keys(source.flowGroups.members)){
-    const group=allocateId("group");if(occupied.has(group))return;
+    const group=allocate("group");if(occupied.has(group))return;
     occupied.add(group);groupIds.set(old,group);
   }
   for(const [old,group] of groupIds)members[group]=source.flowGroups.members[old].map(id=>groupIds.get(id)??ids.get(id)!);

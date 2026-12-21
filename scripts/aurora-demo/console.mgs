@@ -1,0 +1,113 @@
+app(48, seek=seek, reset=reset, rate=speed, loop=loop)
+use telemetryKit
+// 本轮操作独立于两张燃料对照卡。
+state mission = scenario.value
+state opened = -1
+state marked = ""
+state saved = false
+fn lowMode() = mission == "低燃料返航"
+fn telemetry(h,v) = concat(round(h), " m   ·   ", round(v), " m/s")
+fn canOpen(sec) = mission == "手动开伞" && opened < 0 && sec >= 30 && sec < 36
+action record(sec) {
+  set marked = concat(mission, "   ·   ", reading(sec, lowMode()))
+  set saved = false
+}
+on press { set opened = -1 }
+on scenario {
+  set mission = event.value
+  set opened = -1
+  set marked = ""
+  set saved = false
+}
+on deploy {
+  require(canOpen(event.time), "手动开伞窗口为第 30 至 36 秒")
+  set opened = event.time
+  record(event.time)
+}
+on mark { record(event.time) }
+on logbook {
+  require(marked != "", "请先标记时刻")
+  save(archive.text, marked)
+  set saved = true
+}
+
+// 画面仅从当前时间和状态派生。拖回开伞前即可复现当时的画面。
+let t = event.time
+let low = lowMode()
+let manual = mission == "手动开伞"
+let openAt = pick(manual, pick(opened < 0,36,opened),32)
+let lost = mission == "遥测中断" && t >= 21 && t < 24
+frame.disabled(deploy, !canOpen(t))
+frame.disabled(logbook, marked == "" || (saved && archive.text == marked))
+frame.text(marker, pick(marked == "", "可在任意时刻记录两级剩余燃料", marked))
+frame.fill(phase, pick(lost || canOpen(t), "#FF9956", "#69E3BB"))
+let rise = ease(6, 16, t)
+let backA = ease(19, 40, t)
+let backB = ease(25, 47, t)
+let xA = -286 * ease(15, 25, t)
+let xB = 277 * ease(15, 27, t)
+let high = pick(low, param.lift * 0.79, param.lift)
+let yA = high * (backA - rise)
+let yB = high * (backB - rise) - 30 * ease(15, 24, t) + 149 * backB
+let tiltA = -12 * sin(3.14159 * ease(15, 33, t))
+let tiltB = 10 * sin(3.14159 * ease(15, 32, t))
+// 每组用一个成员作为轴心，位移均相对设计稿。
+frame.group(arms, -55 * ease(1, 3, t), 0)
+frame.group(booster, xA, yA, 1, tiltA)
+frame.group(orbiter, xB, yB, 1, tiltB)
+let pulse = 7.2 + 0.9 * sin(t * 41) + 0.5 * sin(t * 71)
+let burn = ease(5.4, 6, t) * (0.12 + 0.88 * ease(6, 12, t)) * (1 - ease(14.5, 15, t))
+let brake = ease(31, 33, t) * (1 - ease(33, 40, t))
+let next = ease(17, 17.8, t) * (1 - ease(23, 25, t))
+// 尾焰、支腿和伞随各自的弹体移动。只需给出局部偏移和展开比例。
+frame.follow(fireA, booster, 0, 34, pulse * (burn + brake * 0.58))
+frame.follow(fireB, orbiter, 0, 30, pulse * next)
+frame.follow(legs, booster, 0, -19, 8 * ease(33, 36, t))
+frame.follow(chute, orbiter, 0, -22, 9 * ease(openAt, openAt+1.6, t) * (1 - ease(47, 48, t)))
+// 飞行仪表使用展演数据。每次拖动都从头计算当前帧。
+let gain = pick(low, param.lowHeight, 1)
+let a = gain * keys(t, 0,0, 6,0, 9,270, 15,4840, 20,7400, 28,3310, 35,292, 38,24, 40,0)
+let b = gain * keys(t, 0,0, 6,0, 9,270, 15,4840, 19,10800, 25,16200, 30,8650, 33,2570, 35,490, 37,219, 44,18, 47,0)
+let va = gain * keys(t, 0,0, 6,0, 9,240, 15,1080, 20,0, 28,-606, 35,-133, 38,-30, 40,0)
+let vb = gain * keys(t, 0,0, 6,0, 9,240, 15,1080, 19,1570, 25,0, 30,-1920, 33,-1590, 35,-332, 37,-44, 44,-12, 47,0)
+frame.value(fuelA, fuelOne(t, low))
+frame.value(fuelB, fuelTwo(t))
+frame.text(timer, elapsed(t))
+frame.visible(counter, t >= 3 && t < 6)
+frame.text(counter, pick(t < 4, "3", pick(t < 5, "2", "1")))
+frame.text(baseData, pick(lost, "信号中断", telemetry(a, va)))
+frame.text(upperData, pick(lost, "信号中断", telemetry(b, vb)))
+let temp = keys(t, 0,21, 6,21, 15,85, 24,211, 31,391, 47,38)
+frame.text(temperature, pick(lost,"等待遥测恢复",concat("外壳 ",round(temp)," °C      供电 ",round(100-13*t/48),"%")))
+frame.text(view, pick(t<6,"01    /    发射台全景",pick(t<15,"02    /    上升",pick(t<25,"03    /    分离追踪","04    /    双区回收"))))
+if t < 3 {
+ frame.text(phase,"系统自检")
+ frame.text(note,pick(low,"一级余量偏低，启用低空演示","遥测链路在线，检查两级连接并收回支撑臂。"))
+} else if t < 6 {
+ frame.text(phase,"倒计时")
+ frame.text(note,"支撑臂已撤离，等待点火。")
+} else if t < 15 {
+ frame.text(phase,"点火升空")
+ frame.text(note,"组合体离开发射平台，一级燃料持续消耗。")
+} else if t < 25 {
+ frame.text(phase,pick(lost,"信号中断","两级分离"))
+ frame.text(note,pick(lost,"视频追踪正常，等待遥测恢复。","一级滑向左侧回收区，二级继续爬升。"))
+} else if manual && t >= 30 && t < openAt {
+ frame.text(phase,"等待开伞")
+ frame.text(note,"请点「手动开伞」。第 36 秒启用自动保护。")
+} else if manual && t >= openAt && t < 40 {
+ frame.text(phase,pick(opened < 0,"自动保护","手动开伞"))
+ frame.text(note,pick(opened < 0,"自动保护已开伞，二级开始减速。",concat("手动开伞   ", elapsed(opened), "    ·    二级正在减速。")))
+} else if t < 33 {
+ frame.text(phase,"返航下降")
+ frame.text(note,"二级到达最高点，向右侧回收区下降。")
+} else if t < 40 {
+ frame.text(phase,"双区回收")
+ frame.text(note,pick(low,"一级燃料偏低，正在减速。二级降落伞已打开。","一级展开支腿，二级在降落伞下减速。"))
+} else if t < 47 {
+ frame.text(phase,"一级已着陆")
+ frame.text(note,"一级着陆，二级接近右侧回收平台。")
+} else {
+ frame.text(phase,"回收完成")
+ frame.text(note,concat("两级均已回收。最高高度 ",fixed(16.2*gain,2)," km    ·    飞行时间 41 秒"))
+}

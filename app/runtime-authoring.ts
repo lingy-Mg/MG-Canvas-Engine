@@ -1,6 +1,8 @@
 import type {Component} from "../features/components.ts";
 import {scriptObjects} from "../features/script-objects.ts";
-import {expression} from "../features/component-code.ts";
+import {componentCode,expression} from "../features/component-code.ts";
+import {moduleLinks,resolveAppSource} from "../features/interaction-modules.ts";
+import {tokenize} from "../features/interaction-script.ts";
 import {contextFor} from "../features/interaction-programs.ts";
 import {lookup} from "../features/interaction-edits.ts";
 import {scriptSuggestions} from "./interaction-script-editor.ts";
@@ -14,7 +16,7 @@ export function attachRuntimeAuthoring(code:HTMLTextAreaElement,host:Host,item:C
     try{
       const bindings=contextFor(c,lookup(e.doc));
       // Direct references are converted back to object("...") in this editor.
-      for(const name of Object.keys(bindings))if(/^boardRef\d+$/.test(name))delete bindings[name];
+      for(const name of Object.keys(bindings))if(/^board(?:Module)?Ref\d+$/.test(name))delete bindings[name];
       return bindings;
     }catch{return {};}
   });
@@ -29,12 +31,22 @@ export function attachRuntimeAuthoring(code:HTMLTextAreaElement,host:Host,item:C
   const query=input("","search","搜索引用名、编号或对象名称");
   query.setAttribute("aria-label","查找脚本对象");
   library.hidden=true;
-  const insert=btn("插入引用",()=>{
-    library.hidden=!library.hidden;
-    insert.setAttribute("aria-expanded",String(!library.hidden));
+  let modules=false;
+  const moduleNames=new Map<string,string[]>();
+  function toggle(shared:boolean){
+    moduleNames.clear();
+    library.hidden=!library.hidden&&modules===shared;
+    modules=shared;
+    query.placeholder=shared?"搜索按钮、函数或动作名":"搜索引用名、编号或对象名称";
+    query.value="";
+    insert.setAttribute("aria-expanded",String(!library.hidden&&!shared));
+    reuse.setAttribute("aria-expanded",String(!library.hidden&&shared));
     if(library.hidden){code.focus();return;}
     render();query.focus();
-  });
+  }
+  const insert=btn("插入引用",()=>toggle(false)),reuse=btn("共享函数",()=>toggle(true));
+  reuse.setAttribute("aria-expanded","false");
+  reuse.title="查找其他应用的函数与动作，插入共享代码引用";
   insert.setAttribute("aria-expanded","false");
   const change=()=>{
     const s=code.value.slice(0,code.selectionStart);
@@ -42,9 +54,28 @@ export function attachRuntimeAuthoring(code:HTMLTextAreaElement,host:Host,item:C
   };
   const paste=(value:string)=>{
     code.setRangeText(value,code.selectionStart,code.selectionEnd,"end");
-    library.hidden=true;insert.setAttribute("aria-expanded","false");
+    library.hidden=true;insert.setAttribute("aria-expanded","false");reuse.setAttribute("aria-expanded","false");
     code.focus();code.dispatchEvent(new Event("input",{bubbles:true}));
   };
+  function useModule(key:string,ref:string){
+    try{
+      const tokens=tokenize(code.value);
+      let end=0;
+      if(tokens.length){
+        if(tokens[0].s!=="app"||tokens[1]?.s!=="(")throw new Error("请先使用 app() 作为入口。关联副本需在原件中引用代码。");
+        let depth=0;
+        for(const token of tokens.slice(1)){
+          if(token.s==="(")depth++;
+          if(token.s===")"&&--depth===0){end=token.offset+1;break;}
+        }
+        if(!end)throw new Error("请补全 app 的右括号");
+        const config=componentCode(e.doc,item.id,c,code.value);
+        if(moduleLinks(config).uses.some(k=>config.aliases?.[k]?.id===key))throw new Error("已引用该按钮的共享代码");
+      }
+      code.setSelectionRange(end,end);
+      paste((end?"\n":(code.value?"\n":"")+"app()\n")+"use "+ref+"\n");
+    }catch(err){matches.replaceChildren(el("p",(err as Error).message));}
+  }
   function render(){
     const doc=e.doc,index=scriptObjects(doc),q=query.value.trim().toLowerCase();
     const rows:HTMLElement[]=[];
@@ -54,8 +85,35 @@ export function attachRuntimeAuthoring(code:HTMLTextAreaElement,host:Host,item:C
       option.title=value;
       option.append(el("small",detail.slice(0,40)));rows.push(option);
     }
+    if(modules){
+      const available=(id:string)=>!e.isHidden(id)&&!e.isLocked(id)&&!host.covered(id);
+      for(const key of doc.order){
+        const target=doc.objects[key],definition=target.interaction;
+        if(key===item.id||definition?.kind!=="button"||!definition.script||definition.disabled||definition.settings?.readOnly||
+          !/^(?:\s|\/\/[^\n]*\n)*app\s*\(/.test(definition.script)||!available(key))continue;
+        const entry=index.identify({id:key});
+        if(!entry)continue;
+        try{
+          // Ask the same linker used by execution. Do not offer invalid exports or private handlers.
+          const probe={...c,version:2 as const,command:"script" as const,script:"app()\nuse library",aliases:{library:{id:key}}};
+          let names=moduleNames.get(key);
+          if(!names){
+            const {source,dependencies}=resolveAppSource(probe,lookup(doc),available);
+            if(dependencies.includes(item.id))continue;
+            names=[...source.matchAll(/^(?:action|fn)\s+(\w+)/gm)].map(m=>m[1]);
+            moduleNames.set(key,names);
+          }
+          if(!names.length||q&&!(entry.name+" "+entry.id+" "+names.join(" ")).toLowerCase().includes(q))continue;
+          const option=btn(entry.name,()=>useModule(key,expression(doc,entry.ref)));
+          option.append(el("small",names.join(" · ")));option.title=entry.id;rows.push(option);
+          if(rows.length>=24)break;
+        }catch{/* A malformed or unavailable provider cannot be offered. */}
+      }
+      matches.replaceChildren(...(rows.length?rows:[el("p","可共享其他应用按钮里定义的 fn 函数和 action 动作。")]));
+      return;
+    }
     for(const [alias,ref] of Object.entries(c.aliases??{})){
-      if(ref.lost||/^boardRef\d+$/.test(alias))continue;
+      if(ref.lost||/^board(?:Module)?Ref\d+$/.test(alias))continue;
       const entry=index.identify(ref.row===undefined?ref:{id:ref.id});
       if(entry)offer(alias,alias,entry.name===entry.id||ref.row!==undefined?expression(doc,ref):entry.name+" · "+entry.id);
     }
@@ -73,7 +131,9 @@ export function attachRuntimeAuthoring(code:HTMLTextAreaElement,host:Host,item:C
   for(const type of ["focus","input","keyup","pointerup","select"])code.addEventListener(type,change);
   code.addEventListener("script-error",event=>{assistant.error((event as CustomEvent).detail);change();});
   code.title="Ctrl + 空格补全，F1 查语法，Ctrl + Enter 保存";
-  tools.append(position,insert,wide);
+  tools.append(position,insert);
+  if(c.kind==="button")tools.append(reuse);
+  tools.append(wide);
   root.append(tools,library,code,assistant.menu);
   return root;
 }

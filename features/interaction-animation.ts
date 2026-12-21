@@ -4,6 +4,8 @@ import {flowGroupOf,groupUnit} from "../core/flow-groups.ts";
 import {contextFor} from "./interaction-programs.ts";
 import {runProgram,runtimeSubscriptions,timelineHeader,tokenize,type Inputs,type Program,type Scalar} from "./interaction-script.ts";
 import {lookup} from "./interaction-edits.ts";
+import {resolveAppSource,verifyAppLinks} from "./interaction-modules.ts";
+import type {Lookup} from "./interaction-values.ts";
 import {runtimeInstance,type AppState} from "./interaction-runtime.ts";
 
 export type AnimationFrame={
@@ -14,14 +16,15 @@ export type AnimationFrame={
   disabled:Set<string>;
 };
 export const timelineScript=(c?:Interaction)=>c?.version===2&&c.kind==="button"&&c.command==="script"&&
-  !!c.script&&/^(?:\s|\/\/[^\n]*\n)*(?:timeline|app)(?:\s|\/\/[^\n]*\n)*\(/.test(c.script);
+  !!c.script&&/^(?:\s|\/\/[^\n]*\n)*(?:timeline|app|instance)(?:\s|\/\/[^\n]*\n)*\(/.test(c.script);
 
 /** Header inspection alone cannot start an app. Full validation happens at prepare time. */
-export function timelineRoutes(c:Interaction){
+export function timelineRoutes(c:Interaction,get?:Lookup,available?:(id:string)=>boolean){
   const events=new Map<string,string>();
   if(!timelineScript(c))return {seek:undefined,reset:undefined,events};
-  const tokens=tokenize(c.script!),known=(alias:string)=>Object.hasOwn(c.aliases??{},alias);
-  const spec=timelineHeader(tokens,known)?.timeline;
+  const link=resolveAppSource(c,get,available);
+  const tokens=tokenize(link.source),known=(alias:string)=>Object.hasOwn(c.aliases??{},alias)&&!link.providers?.includes(alias);
+  const spec=timelineHeader(tokens,known,link)?.timeline;
   const id=(alias?:string)=>alias&&!c.aliases?.[alias]?.lost?c.aliases?.[alias]?.id:undefined;
   if(spec?.app)for(const alias of [spec.rate,spec.loop,...runtimeSubscriptions(tokens,known)]){
     const key=id(alias);
@@ -61,7 +64,9 @@ export function prepareTimeline(doc:BoardDocument,c:Interaction,program:Program,
   const spec=program.timeline;
   if(!spec||!timelineScript(c)||c.trigger||c.effects?.length||c.target||c.retain||c.outputs)
     throw new Error("时间轴只用于独立按钮，不可混合绑定、动作或自动脚本");
-  const get=lookup(doc),base=contextFor(c,get);
+  const get=lookup(doc);
+  verifyAppLinks(c,program,get,available);
+  const base=contextFor(c,get);
   if(program.app)for(const {alias} of program.reads){
     if(alias==="event"||alias==="param")continue;
     const ref=c.aliases?.[alias];

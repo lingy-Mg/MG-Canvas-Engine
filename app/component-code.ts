@@ -112,8 +112,9 @@ export function codeSection(host:Host,item:Component,actions:ComponentActions){
     save.disabled=true;
     try{
       const next=componentCode(doc,id,c,text);
-      const plan=next.script?await compileExtended(next,lookup(doc),host.signal):undefined;
-      if(plan?.timeline)prepareTimeline(doc,next,plan,key=>!e.isLocked(key)&&!e.isHidden(key)).sample(0);
+      const available=(key:string)=>!!doc.objects[key]&&!e.isLocked(key)&&!e.isHidden(key)&&!host.covered(key);
+      const plan=next.script?await compileExtended(next,lookup(doc),host.signal,available):undefined;
+      if(plan?.timeline)prepareTimeline(doc,next,plan,available).sample(0);
       if(plan&&next.trigger)actions.check({...item,interaction:next} as Component,plan);
       if(doc!==e.doc||!box.isConnected||text!==code.value)throw new Error("内容已更新，请重新保存");
       if(!e.commitEdit({label:"编辑组件脚本",patches:[{op:"putObject",value:{...item,interaction:next}}]},e.generation,[id]))
@@ -134,5 +135,5 @@ export function codeSection(host:Host,item:Component,actions:ComponentActions){
   box.append(heading);
   if(!["task","form","button"].includes(c.kind))box.append(intro);
   box.append(hint,attachRuntimeAuthoring(code,host,item),row(btn("对象编号",actions.objects),btn("语法",()=>scriptHelp(host)),save),status);
-  return Object.assign(box,{goToLine});
+  return Object.assign(box,{goToLine,hasDraft:()=>ready&&code.value!==original});
 }

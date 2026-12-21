@@ -1,4 +1,4 @@
-import {loadInteractionCommands,scriptHelpForTools,scriptTrials} from "../features/board-commands.ts";
+import {loadInteractionCommands,scriptHelpForTools,interactionSummary} from "../features/board-commands.ts";
 import {isRecord,objectById} from "../core/document.ts";
 import type {BoardObject} from "../core/document.ts";
 import {flowGroupOf} from "../core/flow-groups.ts";
@@ -31,7 +31,11 @@ type Live=ReturnType<typeof createLiveCommands>;
 type ActiveInstance=Readonly<{
   id:string;time:number;duration:number;playing:boolean;
   state:Readonly<Record<string,string|number|boolean|null>>;
-  trace:readonly {event:string;time:number;changed:readonly string[]}[];
+  redacted?:boolean;
+  trace:readonly {event:string;time:number;changed:readonly string[];sourceId?:string;source?:string;
+    changes?:readonly {name:string;line:number;sourceId?:string}[];
+    saved?:readonly {id:string;field:string;row?:number;col?:number;topicId?:string}[];
+    failure?:{line?:number;reason:string}}[];
 }>;
 type Hooks={display?:CanvasDisplay;editor:EditorSession;live:()=>Live;vault:()=>AssetVault;scene:SceneProjection;boardTitle?:()=>string;
   runtime?:(ids?:readonly string[])=>readonly ActiveInstance[];
@@ -84,17 +88,26 @@ function read(h:Hooks,args:Args,live:Live){
       zoom:e.camera.zoom,...(schemas?{schemas}:{})};
   }
   if(args.ops||args.script!==undefined)reject("INVALID","ops and script require detail:status");
+  if(args.detail!=="runtime"&&(args.fields!==undefined||args.trace!==undefined))
+    reject("INVALID","fields and trace require detail:runtime");
   if(args.detail==="runtime"){
-    if(Object.keys(args).some(k=>!["detail","ids","offset","limit","baseRevision"].includes(k)))
-      reject("INVALID","runtime takes only owner ids, offset, limit and baseRevision");
+    if(Object.keys(args).some(k=>!["detail","ids","offset","limit","baseRevision","fields","trace"].includes(k)))
+      reject("INVALID","runtime takes only owner ids, offset, limit, baseRevision, fields and trace");
     if(!h.runtime)reject("UNSUPPORTED","This viewer does not expose application state");
     const ids=args.ids as string[]|undefined;
     for(const id of ids??[])if(!objectById(doc,id))reject("NOT_FOUND","Unknown object ID: "+id);
     // Runtime state can change without a document revision. Never start programs on read.
     const rows=h.runtime(ids).filter(({id})=>objectById(doc,id)&&!e.isHidden(id)&&(!ids||ids.includes(id)));
     const offset=(args.offset as number|undefined)??0,limit=Math.min((args.limit as number|undefined)??8,8);
-    const instances=rows.slice(offset,offset+limit).map(({id,time,duration,playing,state,trace})=>
-      ({id,time,duration,playing,state,trace:trace.slice(-8)}));
+    const fields=args.fields as string[]|undefined;
+    const instances=rows.slice(offset,offset+limit).map(({id,time,duration,playing,state,trace,redacted})=>{
+      const base={id,time,duration,playing};
+      if(redacted)return {...base,redacted:true,state:{},...(args.trace===false?{}:{trace:[]})};
+      const values=fields?Object.fromEntries(fields.filter(name=>Object.hasOwn(state,name)).map(name=>[name,state[name]])):state;
+      if(args.trace===false)return {...base,state:values};
+      const recent=trace.slice(-8);
+      return {...base,state:values,trace:args.trace?recent:recent.map(({event,time,changed})=>({event,time,changed}))};
+    });
     return {...status,boardId:doc.id,instances,offset,nextOffset:offset+limit<rows.length?offset+limit:null};
   }
   if(args.detail==="outline"){
@@ -190,7 +203,7 @@ function audit(h:Hooks,args:Args){
     ...(args.includeGroups?{groups:readBoardContext(h.editor.doc,{kind:"group",limit:40})}:{})};
 }
 function editCounts(edit:ReturnType<typeof applyCanvasEdits>){
-  return {...scriptTrials(edit.results),changed:edit.changed,added:edit.addedIds.length,updated:edit.updatedIds.length,removed:edit.removedIds.length};
+  return {...interactionSummary(edit.results),changed:edit.changed,added:edit.addedIds.length,updated:edit.updatedIds.length,removed:edit.removedIds.length};
 }
 function plan(h:Hooks,args:Args,retain:(ops:readonly CanvasEdit[])=>string){
   const supplied=args.operations as CanvasEdit[]|undefined,repairIds=args.repairIds as string[]|undefined;

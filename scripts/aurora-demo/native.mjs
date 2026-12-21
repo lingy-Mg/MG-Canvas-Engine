@@ -1,6 +1,8 @@
 // Build plain MG operations. All motion, state and branching live in the button's editable script.
 import {mkdir,writeFile,readFile} from "node:fs/promises";
 const output=new URL("../../dist/qa/native-launch/",import.meta.url);
+const modular=process.argv.includes("--modules");
+const program=async name=>(await readFile(new URL(name+".mgs",import.meta.url),"utf8")).replaceAll("\r\n","\n").trim();
 await mkdir(output,{recursive:true});
 const ops=[],groups=[],aliases={};
 let serial=0,seed=856,parts,origin;
@@ -217,9 +219,30 @@ function shell(y,h,upper){
 }
 group("booster",918,543,()=>shell(543,119,false));
 group("orbiter",918,424,()=>shell(424,88,true));
-const script=(await readFile(new URL("launch.mgs",import.meta.url),"utf8")).trim();
+const script=await program(modular?"console":"launch");
 ops.push(...groups);
-control("run",20,687,210,53,"启动发射","button",{command:"script",aliases,script},"#FF7639");
+if(modular){
+  // Preserve artwork as a single reusable background without changing the
+  // independently animated groups or the controls' event boundaries.
+  ops.push({op:"groupObjects",groupId:"stageSet",members:[
+    "group-panel","group-horizon","group-pads","group-tower","heading","subtitle","brand","clockTitle","sensors",
+    "caption0","caption1","fuelTitle","eventMark","markerLabel","archiveLabel","pad0","pad1","pad2"
+  ]});
+  aliases.scenery={id:"heading"};
+  group("probeCase",0,918,()=>{
+    rect(0,918,702,116,"#111F2C");rect(0,918,5,116,mint);
+    text("probeLegend",24,934,392,"标准任务    /    余量对照",16,muted);
+    text("sample",24,975,399,"T−00:06.0   ·   一级 100%    二级 100%",18,white,600);
+  },false);
+  ops.push(groups.at(-1));
+  control("probeReset",590,944,96,64,"归零","button",{settings:{variant:"outline"}},mint);
+  control("probe",439,944,139,64,"推进 {param.step} 秒","button",{command:"script",parameters:{step:5},
+    aliases:{sample:{id:"sample"},back:{id:"probeReset"}},script:await program("telemetry")},mint);
+  ops.push({op:"instantiateApp",id:"probe",newId:"probeB",x:1157,y:944,parameters:{step:10}});
+  aliases.telemetryKit={id:"probe"};
+}
+control("run",20,687,210,53,"启动发射","button",{command:"script",aliases,script,
+  ...(modular?{parameters:{lift:152,lowHeight:.74}}:{})},"#FF7639");
 const basic={op:"previewScript",id:"run"};
 const smoke={...basic,watch:["phase","marker","deploy"],steps:[
   {event:"scenario",value:"手动开伞"},
@@ -233,7 +256,13 @@ const smoke={...basic,watch:["phase","marker","deploy"],steps:[
   {event:"scenario",value:"遥测中断",time:22,expect:{objects:{phase:{text:"信号中断"}}}},
   {time:24,expect:{objects:{phase:{text:"两级分离"}}}}
 ]};
-await writeFile(new URL("native.json",output),JSON.stringify([...ops,basic]));
-await writeFile(new URL("flight-replay.json",output),JSON.stringify([smoke],null,2));
-await writeFile(new URL("flight-checks.json",output),JSON.stringify([{...basic,checksOnly:true,steps:smoke.steps}],null,2));
+const probes=modular?["probe","probeB"].map((id,index)=>({op:"previewScript",id,checksOnly:true,steps:[
+  {event:"press",expect:{state:{cursor:index?10:5}}},
+  {event:"press",expect:{state:{cursor:index?20:10}}},
+  {event:"reset",expect:{state:{cursor:0}}}
+]})):[];
+const prefix=modular?"modular":"flight";
+await writeFile(new URL(modular?"modular.json":"native.json",output),JSON.stringify([...ops,basic,...probes]));
+await writeFile(new URL(prefix+"-replay.json",output),JSON.stringify([smoke,...probes],null,2));
+await writeFile(new URL(prefix+"-checks.json",output),JSON.stringify([{...basic,checksOnly:true,steps:smoke.steps},...probes],null,2));
 console.log(ops.length+" operations · "+Object.keys(aliases).length+" references");

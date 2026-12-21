@@ -3469,6 +3469,11 @@ function openInteractions(palette=false){
       },
       animation:presentScriptedFrame,
       covered:id=>interactionMask?.has(id)??false,
+      async copyPackage(doc){
+        const fragment=captureClipboard(doc,doc.order,vault);
+        if(!fragment)throw new Error("组件没有可复制的成员");
+        await writeCanvasClipboard(canvasClipboardContents(fragment));
+      },
       componentGeometry:(enabled,locate)=>geometryProperties(editor,enabled,locate),
       componentMenu:(id,client)=>openArrange(id,client,canvas),
       blocked:()=>!!desktopMenuBlock()||reopening||closingDesktop,canExport:()=>!importsBusy()&&canUseMindMapFile(),

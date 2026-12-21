@@ -10,6 +10,7 @@ import type {Program} from "../features/interaction-script.ts";
 import {codeSection} from "./component-code.ts";
 import {timelineScript} from "../features/interaction-animation.ts";
 import {runtimeInspector} from "./runtime-inspector.ts";
+import {appPackageTools} from "./app-package-tools.ts";
 import type {ComponentPlayback} from "./component-playback.ts";
 import {btn,choose,el,input,labelled,row,type Host} from "./interaction-ui.ts";
 
@@ -104,8 +105,17 @@ export function componentPanel(host:Host,actions:ComponentActions){
     function section(title:string){body.append(el("h3",title));}
     const name=field("标题",label,v=>put({...item,label:v.trim()}));
     const source=codeSection(host,item,actions);
-    debug=timelineScript(c)&&actions.runtime?runtimeInspector(item,actions.runtime,source.goToLine):undefined;
-    if(debug)body.append(debug.root);
+    function goToLine(line:number,sourceId?:string){
+      if(!sourceId||sourceId===id)return source.goToLine(line);
+      if(source.hasDraft())return warn("当前脚本有未保存的修改，请先保存再查看引用的脚本");
+      const target=e.doc.objects[sourceId];
+      if(!isComponent(target)||e.isLocked(sourceId)||e.isHidden(sourceId)||host.covered(sourceId))
+        return warn("引用的脚本已移除、隐藏或锁定");
+      host.locate({id:sourceId});show(target,true);
+      root.querySelector<typeof source>(".mc-code")?.goToLine(line);
+    }
+    debug=timelineScript(c)&&actions.runtime?runtimeInspector(item,actions.runtime,goToLine):undefined;
+    if(debug)body.append(debug.root,appPackageTools(host,item,goToLine,source.hasDraft));
     name.placeholder="可留空";
     if(!["button","form"].includes(kind)){
       const title=input("","checkbox");

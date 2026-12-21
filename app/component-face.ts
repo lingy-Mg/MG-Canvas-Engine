@@ -2,7 +2,7 @@ import {standardFill,type Component} from "../features/components.ts";
 import {contrastInk,paintWithContrast} from "../platform/theme.ts";
 import {calendarDay} from "../core/calendar-date.ts";
 import {boardSchedule,scheduleRows} from "../features/task-view.ts";
-import {commandKind,controlField,controlLabel,controlSource,enabled,readField,statusNames} from "../features/interaction-values.ts";
+import {commandKind,controlField,controlLabel,controlSource,enabled,parameterLabel,readField,statusNames} from "../features/interaction-values.ts";
 import {choices,lookup} from "../features/interaction-edits.ts";
 import {btn,el,input,type Host} from "./interaction-ui.ts";
 import type {ComponentActions} from "./component-panel.ts";
@@ -40,8 +40,9 @@ export function refreshReadout(root:HTMLElement,item:Component){
 }
 
 export function drawFace(root:HTMLElement,item:Component,host:Host,actions:ComponentActions,edit:()=>void){
-  const {editor:e}=host,{id,label}=item,projected=actions.runtime?.projection(id);
+  const {editor:e}=host,{id}=item,projected=actions.runtime?.projection(id);
   const c=projected?.interaction??item.interaction,{kind,settings:p}=c,read=lookup(e.doc);
+  const label=parameterLabel(item.label,c);
   const get=projected?(key:string)=>key===id?projected:read(key):read;
   const source=controlSource(id,c),field=controlField(c),raw=readField(get,source,field),value=raw??"";
   const locked=(key:string)=>e.isLocked(key)||e.isHidden(key)||!get(key);

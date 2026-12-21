@@ -4,6 +4,7 @@ import type {Reference,Field} from "../core/interactions.ts";
 import type {Write} from "../features/interaction-edits.ts";
 export type NativePlan=(tx:import("../core/history.ts").Transaction,ops:readonly unknown[])=>import("../core/history.ts").Transaction;
 export type Host={native:NativePlan;ready:()=>boolean;nativeFaces:(ids:ReadonlySet<string>)=>void;covered:(id:string)=>boolean;
+  copyPackage?:(doc:import("../core/document.ts").BoardDocument)=>Promise<void>;
   animation:(frame?:import("../features/interaction-animation.ts").AnimationFrame)=>void;
   componentGeometry?:(enabled:()=>boolean,locate:()=>void)=>{form:HTMLFormElement;current:()=>boolean;dispose:()=>void}|undefined;
   componentMenu:(id:string,client:Point)=>void;

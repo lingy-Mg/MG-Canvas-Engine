@@ -659,3 +659,24 @@ node scripts/mgcanvas.mjs replay --file 验收计数.mgcanvas --ops "$examples/r
 - 应用的 `plannedWrites` 给出 `save` 意图数量，按步骤和整条预演返回。用 `expect.plannedWrites` 核对本步。预演校验目标和事务，不提交，也不把假设写入的值传给下一步。真实效果由用户在工作台操作后核对。
 
 源码会话已连接工作台时可用 `node scripts/mgcanvas.mjs runtime --session 会话描述文件 --id 主按钮ID` 查询实际状态。该命令只读，支持 `--rev`、`--limit` 和 `--offset`。桌面 MCP 用 [canvas_read 与 canvas_plan](Desktop-MCP.md#检查运行中的应用)。
+
+### 复制应用和复用逻辑
+
+[三套验收计数器示例](../skills/mg-canvas-diagrams/examples/reusable-app.json)先定义通用规则，再创建一个步长为 1 的主按钮，最后复制出步长为 2、3 的两份面板。每个面板都有独立的显示组件与计数状态。修改通用规则后，第一份和第二份会采用新逻辑，第三份保留复制时的逻辑。
+
+```powershell
+$examples = "skills/mg-canvas-diagrams/examples"
+python -X utf8 "$examples/mgcanvas.py" --repo . tools --op instantiateApp
+python -X utf8 "$examples/mgcanvas.py" --repo . new 多套验收台.mgcanvas --ops "$examples/reusable-app.json" --check
+```
+
+`{"op":"instantiateApp","id":"counter","newId":"second","x":472,"y":88,"parameters":{"step":2}}` 以指定主按钮为起点，复制应用的本地对象、完整分组和内部连线。源按钮可位于分组内。新主按钮 ID 必须未占用，`x`、`y` 是它左上角的整数世界坐标。可用 `members` 指定附加对象 ID。整批最多复制 1000 个对象。原有组保留，副本只复制各自所需分组。隐藏、锁定或失效的成员会让整批失败。
+
+- `parameters` 只覆盖已有同类型参数。默认 `linked:true` 让副本复用代码，独立保存别名和参数。复制已有实例时仍引用原来源。设为 `false` 时展开为独立脚本。各自输入和状态都从初始值开始。
+- 版本 2 按钮的 `label` 可写 `登记 {param.step} 件`。参数为 2 时按钮显示「登记 2 件」，预演中 `watch` 和 `expect.objects` 的 `text` 取替换后的显示标题。
+- `event`、`watch` 与 `expect.objects` 可以写 `@别名` 强制选择当前实例的绑定。若源对象 ID 恰好与副本的别名同名，`watch:["meter","@meter"]` 能分别返回原件和副本。响应保留请求中的键名。
+- 编辑结果的 `results` 含源 ID、`newId`、`linked`、对象 ID 对应表 `mapping`、新增的 `groupIds` 和可选的直接父组 `group`。建图校验报告与实时 `brief:true` 通过 `appCopies` 返回前 8 个复制结果，`copyCount` 为总数。单份超过 32 个成员或 32 个分组时，摘要给出 `mappingTruncated:true`、`memberCount`、`groupCount`，只保留主按钮映射和前 32 个组 ID。需要成员明细请用完整编辑回执。
+- 副本可直接在同批以 `newId` 预演。`previewScript` 可省略父组，提供时必须匹配，实际编辑组内成员仍要提供父组。
+- 自己创建布局时用 `instance(source)`，为新按钮配置指向原按钮的 `source`、各本地别名和参数。只复用函数与动作时紧跟 `app(...)` 写 `use common`。共享动作不能直接或间接调用 `save`。用 `inspectInteraction` 看 `dependencies` 和 `issues`。依赖限制及完整示例见[复用指南](../skills/mg-canvas-diagrams/references/interactions.md#复用整套应用或部分逻辑)。
+
+实际点击后用 `node scripts/mgcanvas.mjs runtime --session 会话描述文件 --id second --fields count --trace false` 只查计数。多个状态键以逗号分隔。去掉 `--trace false` 可看最近事件摘要，改为 `--trace true` 可定位赋值的来源与行号。敏感实例会标记 `redacted:true`，不提供状态值或事件明细。

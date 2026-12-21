@@ -1,12 +1,13 @@
 import type {Interaction} from "../core/interactions.ts";
-import type {Inputs,Intent,Program} from "../features/interaction-script.ts";
+import type {Inputs,Intent,Program,ScriptLink} from "../features/interaction-script.ts";
+import {resolveAppSource} from "../features/interaction-modules.ts";
 import type {Lookup} from "../features/interaction-values.ts";
 import {bindingsOf,contextFor,resolveWrites,activateProgram,scalar} from "../features/interaction-programs.ts";
 import type {Write} from "../features/interaction-edits.ts";
 export {scriptInputs} from "../features/interaction-programs.ts";
 declare const __INTERACTION_WORKER__:string;
 
-type Job={source:string;inputs:Inputs;extended?:boolean};
+type Job={source:string;inputs:Inputs;extended?:boolean;link?:ScriptLink};
 async function request(payload:{programs:Job[]}|Job&{checkOnly:boolean},signal:AbortSignal){
   signal.throwIfAborted();
   const url=URL.createObjectURL(new Blob([__INTERACTION_WORKER__],{type:"text/javascript"}));
@@ -17,7 +18,10 @@ async function request(payload:{programs:Job[]}|Job&{checkOnly:boolean},signal:A
       abort=()=>reject(new Error("脚本已取消"));
       signal.addEventListener("abort",abort,{once:true});
       timer=window.setTimeout(()=>reject(new Error("脚本运行超时")),1000);
-      worker!.onmessage=({data})=>{if(data.error)reject(new Error(data.error));else resolve(data);};
+      worker!.onmessage=({data})=>{
+        if(data.error)reject(Object.assign(new Error(data.error),{scriptOrigin:data.scriptOrigin}));
+        else resolve(data);
+      };
       worker!.onerror=()=>reject(new Error("脚本工作线程不可用"));
       worker!.postMessage(payload);
     });
@@ -29,14 +33,19 @@ async function request(payload:{programs:Job[]}|Job&{checkOnly:boolean},signal:A
 // Cache only the program and the names of readable fields. The WeakMap releases
 // a program with its configuration. Runtime values always come from a new snapshot.
 const compiled=new WeakMap<Interaction,{shape:string;program:Program}>();
-export async function compileExtended(c:Interaction,get:Lookup,signal:AbortSignal){
+export async function compileExtended(c:Interaction,get:Lookup,signal:AbortSignal,available?:(id:string)=>boolean){
   if(!c.script?.trim())throw new Error("请先填写脚本");
+  signal.throwIfAborted();
+  const {source,dependencies,origins,providers}=resolveAppSource(c,get,available);
+  const link=dependencies.length?{dependencies,origins,providers}:undefined;
   const inputs=contextFor(c,get);
   for(const row of Object.values(inputs))for(const key of Object.keys(row))row[key]=null;
   signal.throwIfAborted();
-  const shape=JSON.stringify(inputs),saved=compiled.get(c);
+  // Even if the instance itself is unchanged, one of its source buttons may
+  // have been edited, replaced or locked. Never return the old plan in that case.
+  const shape=JSON.stringify([inputs,source,link]),saved=compiled.get(c);
   if(saved?.shape===shape)return saved.program;
-  const {plans}=await request({programs:[{source:c.script,inputs,extended:true}]},signal);
+  const {plans}=await request({programs:[{source,inputs,extended:true,link}]},signal);
   compiled.set(c,{shape,program:plans[0]});
   return plans[0];
 }

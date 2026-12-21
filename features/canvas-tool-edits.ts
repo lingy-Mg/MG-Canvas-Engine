@@ -10,6 +10,7 @@ import type {AssetVault} from "./image-assets.ts";
 type NodeOp={op:"node";id:string;x:number;y:number;width?:number;height?:number;shape?:ShapeKind;label?:string;labelFontSize?:number;labelDirection?:FlowLabelDirection;fill?:string;stroke?:string};
 type EdgeOp={op:"edge";id:string;from:string;to:string;fromPort?:PortId;toPort?:PortId;label?:string;labelFontSize?:number;routing?:Connector["routing"];arrow?:Connector["arrow"];stroke?:string};
 export type CanvasEdit=NodeOp|EdgeOp|{op:"update";id:string;group?:string;fields:Record<string,unknown>}|{op:"remove";id:string;group?:string}|
+  {op:"instantiateApp";id:string;newId:string;x:number;y:number;members?:string[];parameters?:Record<string,string|number|boolean>;linked?:boolean}|
   {op:"create"|"addImage"|"addAttachment";value:{id:string;kind:string};[field:string]:unknown}|
   {op:"groups"|"groupObjects"|"ungroup"|"transformGroup"|"setGroupLocked"|"setLocked"|"arrange"|"layoutFlow"|"order"|"theme";[field:string]:unknown}|
   {op:"control"|"configureScript"|"previewScript"|"reviewRecords"|"mapRecords"|"configureInteraction"|"inspectInteraction"|"previewInteraction"|"rebindInteraction"|"triggerInteraction"|"setInteractionEnabled"|"table"|"fitTableRows"|"card"|"mindmap"|"addTopic"|"deleteTopic"|"moveTopic"|"setMapLayout"|"setBranchSide"|"setTopicCompletion"|"addDownstream";id:string;[field:string]:unknown}|
@@ -32,6 +33,7 @@ export function applyCanvasEdits(editor:EditorSession,vault:AssetVault,operation
   const doc:BoardDocument=editor.doc,planned=new Set<string>();
   for(const op of operations){
     if(op.op==="node"||op.op==="card"||op.op==="control")planned.add(op.id);
+    if(op.op==="instantiateApp")planned.add(op.newId);
     if((op.op==="create"||op.op==="addImage")&&op.value.kind==="shape")planned.add(op.value.id);
   }
   const native=operations.map((op,index)=>{

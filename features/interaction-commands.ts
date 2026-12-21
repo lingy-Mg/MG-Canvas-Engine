@@ -1,5 +1,5 @@
 import type {BoardDocument,BoardObject} from "../core/document.ts";
-import {prepareTimeline} from "./interaction-animation.ts";
+import {prepareTimeline,timelineScript} from "./interaction-animation.ts";
 import type {Interaction,Reference} from "../core/interactions.ts";
 import {validInteraction,mapReferences} from "../core/interactions.ts";
 import {isId} from "../core/id.ts";
@@ -8,12 +8,13 @@ import {problems} from "./interaction-templates.ts";
 import {controlWrites,impacts,lookup,transactionFor,watchRules} from "./interaction-edits.ts";
 import type {Write} from "./interaction-edits.ts";
 import {controlField} from "./interaction-values.ts";
-import {componentCode,componentSource,usesObjectSyntax} from "./component-code.ts";
+import {componentCode,componentSource,pruneModuleAliases,usesObjectSyntax} from "./component-code.ts";
 import {isComponent} from "./components.ts";
 import {makeControl,checkProgram,trialProgram,mapTableRecords,reviewRecords} from "./interaction-ai.ts";
 import type {BoardPlanner} from "./interaction-planner.ts";
 import type {Transaction} from "../core/history.ts";
 export {scriptDirectory,scriptHelp} from "./interaction-ai.ts";
+export {instantiateApp} from "./app-package.ts";
 
 export function rebind(c:Interaction,slot:string,r:Reference){
   if(slot==="primary"&&c.target)return {...c,target:r};
@@ -40,6 +41,13 @@ export function interactionOperation(doc:BoardDocument,op:Record<string,unknown>
     throw new Error("仅独立组件可设置或触发动作。请用 control 新建组件，将画板对象作为目标");
   const raw=entry(owner.interaction,topicId),c=raw&&single(raw);
   const basic={id,...(topicId?{topicId}:{})};
+  function validateProgram(next:Interaction){
+    // Resolve the proposed owner too, so changing a source cannot introduce
+    // a cycle through one of its existing instances.
+    const proposed=replaceEntry(owner!,topicId as string|undefined,next);
+    const {program}=checkProgram(next,key=>key===id?proposed:get(key),available);
+    if(program.timeline)prepareTimeline(doc,next,program,available).sample(0);
+  }
   function write(next:Interaction){
     if(!validInteraction(next)||next.hotspots||next.sourceTopic!==topicId||topicId&&next.kind!=="hotspot")
       throw new Error("配置或主题入口无效");
@@ -59,6 +67,7 @@ export function interactionOperation(doc:BoardDocument,op:Record<string,unknown>
     if(op.op==="configureInteraction"&&config.script!==undefined)throw new Error("含脚本请使用 configureScript");
     if(!config.script&&(config.command==="script"||config.trigger))throw new Error("缺少脚本正文");
     if(c?.task&&config.kind!=="task")throw new Error("更改独立任务类型请先在工作台确认");
+    if(c&&op.op==="configureScript")config=pruneModuleAliases(c,config);
     mapReferences(config,r=>{if(r.lost||!available(r.id)||!get(r.id))throw new Error("目标不可用 · "+r.id);return r;});
     const next={...config,...(c?.links?{version:2 as const,links:c.links}:{})};
     if(c?.outputs){
@@ -66,10 +75,7 @@ export function interactionOperation(doc:BoardDocument,op:Record<string,unknown>
         JSON.stringify(next.target)!==JSON.stringify(c.target))throw new Error("请先在工作台确认是否清除旧脚本的创建结果");
       Object.assign(next,{outputs:c.outputs});
     }
-    if(config.script){
-      const {program}=checkProgram(next,get);
-      if(program.timeline)prepareTimeline(doc,next,program,available).sample(0);
-    }
+    if(config.script)validateProgram(next);
     return {...write(next),...(config.script?{compiled:true}:{})};
   }
   if(!c)throw new Error("未找到联动入口");
@@ -81,8 +87,15 @@ export function interactionOperation(doc:BoardDocument,op:Record<string,unknown>
     for(const [name,r] of Object.entries(c.aliases??{}))slots["alias."+name]=r;
     c.effects?.forEach((a,i)=>slots["action."+(a.slot??i)]=a.target);
     const issues=problems(c,get);
-    if(c.script)try{checkProgram(c,get);}catch(error){issues.push((error as Error).message);}
-    return {...basic,kind:c.kind,field:controlField(c),enabled:!c.disabled,script:!!c.script,...(c.version===2&&!issues.length&&(c.target||c.script)?{source:componentSource(doc,c)}:{}),slots,issues,valid:!issues.length};
+    let dependencies:readonly string[]|undefined;
+    if(c.script)try{
+      const {program}=checkProgram(c,get,available);
+      dependencies=program.dependencies;
+      if(program.timeline)prepareTimeline(doc,c,program,available);
+    }catch(error){issues.push((error as Error).message);}
+    return {...basic,kind:c.kind,field:controlField(c),enabled:!c.disabled,script:!!c.script,
+      ...(dependencies?.length?{dependencies}:{}),
+      ...(c.version===2&&!issues.length&&(c.target||c.script)?{source:componentSource(doc,c)}:{}),slots,issues,valid:!issues.length};
   }
   if(op.op==="setInteractionEnabled"){
     if(typeof op.enabled!=="boolean")throw new Error("enabled 应为布尔值");
@@ -93,7 +106,9 @@ export function interactionOperation(doc:BoardDocument,op:Record<string,unknown>
     if(typeof op.slot!=="string"||!validInteraction({version:1,kind:"display",target}))throw new Error("目标槽或引用无效");
     const ref=target as Reference;
     if(ref.lost||!get(ref.id)||!available(ref.id))throw new Error("目标不可用 · "+ref.id);
-    return {...write(rebind(c,op.slot,ref)),slot:op.slot,target:ref};
+    const next=rebind(c,op.slot,ref);
+    if(timelineScript(next))validateProgram(next);
+    return {...write(next),slot:op.slot,target:ref};
   }
   if(!["previewInteraction","triggerInteraction"].includes(String(op.op))||c.script||c.kind==="form"||c.kind==="gantt"||
     ["focus","outline","filter","gantt","child","script","locate"].includes(c.command??""))

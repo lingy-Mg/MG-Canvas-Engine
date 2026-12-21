@@ -1,6 +1,7 @@
 import type {BoardDocument,BoardObject} from "../core/document.ts";
 import type {Transaction} from "../core/history.ts";
 import type {Reference} from "../core/interactions.ts";
+import {parameterLabel} from "./interaction-values.ts";
 import {numberScriptObjects,scriptKey,scriptMembers,validScriptName} from "../core/script-identities.ts";
 
 export type ScriptObject=Readonly<{id:string;name:string;customName?:string;ref:Reference}>;
@@ -18,7 +19,7 @@ function title(item:BoardObject,topicId?:string){
     case "mindmap":return item.topics[topicId??item.rootId].text.trim();
     case "connector":return item.label.trim();
     case "shape":{
-      if(!item.content)return item.label.trim();
+      if(!item.content)return parameterLabel(item.label,item.interaction).trim();
       const first=item.label.trimStart().split("\n",1)[0].trim();
       return item.content.kind==="markdown"?first.replace(/^#{1,6}\s+/,""):first;
     }

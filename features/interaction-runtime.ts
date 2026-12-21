@@ -6,13 +6,58 @@ import type {AnimationFrame} from "./interaction-animation.ts";
 
 export type AppState=Readonly<Record<string,Scalar>>;
 type InputValues=Readonly<Record<string,string>>;
-type Change=Readonly<{name:string;from:Scalar;to:Scalar;line:number}>;
-export type AppEvent=Readonly<{event:string;time:number;changes:readonly Change[];writes:readonly Intent[]}>;
+export type StateChange=Readonly<{name:string;from:Scalar;to:Scalar;line:number}>;
+export type AppEvent=Readonly<{
+  event:string;time:number;changes:readonly StateChange[];writes:readonly Intent[];
+  input?:Readonly<{from:string;to:string}>;
+  assignments?:readonly StateChange[];saveLines?:readonly number[];truncated?:true;
+}>;
 export type RenderApp=(inputs:Inputs,state:AppState,time:number,playing:boolean)=>AnimationFrame;
 type Controls={seek?:string;reset?:string;rate?:string;loop?:string};
 const sources=["button","text","textarea","variable","number","switch","checkbox","radio","multi","select","range","date"];
 const empty=Object.freeze({});
 const MAX_STATE=32000;
+const MAX_ASSIGNMENTS=48;
+const confidential=/密码|口令|口令码|验证码|密钥|令牌|私钥|password|passwd|secret|api[_-]?key|token|^pin$|^otp$/i;
+/** A formula can derive an arbitrary value from a private input. Mask the
+ * entire instance rather than trying to guess which expressions use it. */
+export function privateRuntime(c:Interaction,get:Lookup,program?:Program){
+  if(Object.keys(c.parameters??{}).some(name=>confidential.test(name))||
+    program?.app?.initial.some(step=>step.op==="set"&&confidential.test(step.name)))return true;
+  for(const [name,ref] of Object.entries(c.aliases??{})){
+    const item=get(ref.id);
+    if(confidential.test(name)||item?.interaction?.settings?.variant==="otp"||
+       item?.kind==="shape"&&item.interaction&&confidential.test(item.label))return true;
+  }
+  return false;
+}
+export function runtimeText(value:string,max=128){
+  return value.length<=max?value:value.slice(0,max-1)+"…";
+}
+export const runtimeValue=(v:Scalar)=>typeof v==="string"?runtimeText(v):v;
+/** Keep a small diagnostic history separate from the full save receipt. A
+ * long field, a save payload or an OTP must never accumulate in the trace. */
+function diagnostic(event:AppEvent):AppEvent{
+  const shorten=(c:StateChange)=>Object.freeze({...c,from:runtimeValue(c.from),to:runtimeValue(c.to)});
+  return Object.freeze({...event,
+    changes:Object.freeze(event.changes.map(shorten)),
+    ...(event.assignments&&{assignments:Object.freeze(event.assignments.map(shorten))}),
+    writes:Object.freeze(event.writes.map(w=>Object.freeze({...w,value:""})))
+  });
+}
+function remember(previous:readonly AppEvent[],entry:AppEvent){
+  const history=[...previous.slice(-19),entry];
+  let budget=65536;
+  for(let i=history.length-1;i>=0;i--){
+    const e=history[i];
+    budget-=e.event.length+(e.input?.from.length??0)+(e.input?.to.length??0);
+    for(const list of [e.changes,e.assignments??[]])for(const c of list)
+      budget-=c.name.length+String(c.from).length+String(c.to).length+32;
+    for(const w of e.writes)budget-=w.alias.length+w.field.length+24;
+    if(budget<0)return Object.freeze(history.slice(i+1));
+  }
+  return Object.freeze(history);
+}
 
 function checkState(state:AppState){
   let size=0;
@@ -27,7 +72,7 @@ function checkState(state:AppState){
  * mutable state. User events are staged, checked and projected before publication. */
 export function runtimeInstance(c:Interaction,program:Program,base:Inputs,get:Lookup,available:(id:string)=>boolean,
     controls:Controls,render:RenderApp){
-  const spec=program.timeline!,app=program.app;
+  const spec=program.timeline!,app=program.app,redacted=privateRuntime(c,get,program);
   const {seek,reset,rate,loop}=controls,duration=spec.duration;
   const events=new Map<string,string>(),byAlias=new Map<string,string>();
   function register(alias:string|undefined){
@@ -107,28 +152,44 @@ export function runtimeInstance(c:Interaction,program:Program,base:Inputs,get:Lo
       speedOf(nextInputs);
     }else if(value!=="")throw new Error("按钮事件不接受输入值");
     const next=nextInputs===inputs?context:project(nextInputs);
-    const lines=new Map<string,number>();
-    if(resetting)for(const step of app.initial)if(step.op==="set")lines.set(step.name,step.line);
+    const lines=new Map<string,number>(),assignments:StateChange[]=[],saveLines:number[]=[];
+    let atLine=0,truncated=false;
+    function log(name:string,from:Scalar,to:Scalar,line:number){
+      lines.set(name,line);
+      if(from===to||redacted)return;
+      if(assignments.length>=MAX_ASSIGNMENTS){truncated=true;return;}
+      assignments.push(Object.freeze({name,from:runtimeValue(from),to:runtimeValue(to),line}));
+    }
+    if(resetting)for(const step of app.initial)if(step.op==="set")log(step.name,state[step.name],draft[step.name],step.line);
     const writes=runProgram(program,{...next,event:{time,duration,playing,source:event,value,old}},{
-      app:{phase:"event",state:draft,set(name,value,line){draft[name]=value;lines.set(name,line);}},
+      at(line){atLine=line;},
+      app:{phase:"event",state:draft,set(name,value,line){log(name,draft[name],value,line);draft[name]=value;}},
       frame(){throw new Error("请在事件之外绘制画面");},
       call(){throw new Error("应用事件不能执行结构操作");},
       write(intent){
         if(event!=="press"&&(!control||control.kind!=="button"))throw new Error("只有按钮事件可以保存");
         const target=c.aliases?.[intent.alias];
         if(!target||target.lost||!available(target.id))throw new Error("保存目标不可用 · "+intent.alias);
+        saveLines.push(atLine);
       }
     });
     checkState(draft);
     // A derived property can fail even after every assignment succeeded.
     // Validate the entire candidate before publishing state, input or diagnostics.
     render(next,draft,time,playing);
-    const changes:Change[]=[];
+    const changes:StateChange[]=[];
     for(const [name,line] of lines)if(state[name]!==draft[name])
       changes.push(Object.freeze({name,from:state[name],to:draft[name],line}));
-    const receipt=Object.freeze({event,time,changes:Object.freeze(changes),writes:Object.freeze(writes.map(w=>Object.freeze(w)))});
+    const receipt:AppEvent=Object.freeze({
+      event,time,changes:Object.freeze(changes),writes:Object.freeze(writes.map(w=>Object.freeze(w))),
+      ...(control&&control.kind!=="button"&&!redacted&&{input:Object.freeze({from:runtimeText(old),to:runtimeText(value)})}),
+      ...((assignments.length!==changes.length||assignments.some((step,i)=>step.line!==changes[i].line))&&
+          {assignments:Object.freeze(assignments)}),
+      ...(saveLines.length&&{saveLines:Object.freeze(saveLines)}),
+      ...(truncated&&{truncated:true as const})
+    });
     state=Object.freeze(draft);inputs=nextInputs;context=next;
-    trace=Object.freeze([...trace.slice(-19),receipt]);
+    if(!redacted)trace=remember(trace,diagnostic(receipt));
     return receipt;
   }
   /** Re-link a previously active app after a document revision. No handler is replayed. */
@@ -139,9 +200,9 @@ export function runtimeInstance(c:Interaction,program:Program,base:Inputs,get:Lo
     for(const [name,value] of Object.entries(values))validate(name,value);
     const next=project(values);
     state=Object.freeze({...saved});inputs=Object.freeze({...values});context=next;
-    trace=Object.freeze(history.slice(-20));
+    trace=redacted?Object.freeze([]):Object.freeze(history.slice(-20));
   }
-  return {duration,seek,reset,rate,loop,sample,dispatch,restore,events,app:!!app,
+  return {duration,seek,reset,rate,loop,sample,dispatch,restore,events,app:!!app,redacted,
     get speed(){return speedOf(inputs);},get repeat(){return !!loop&&valueOf(inputs,loop)==="true";},
     get state(){return state;},get trace(){return trace;},get inputs(){return inputs;}};
 }

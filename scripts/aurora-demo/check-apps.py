@@ -1,6 +1,7 @@
 """Exercise an embedded app in the unmodified workbench. Run after npm run build."""
 import base64
 import json
+import re
 from pathlib import Path
 import runpy
 import sys
@@ -179,9 +180,67 @@ def orders(b):
     assert not b.errors,b.errors
     print("orders: two live instances, three-cell commits, undo and independent reset passed",flush=True)
 
+def modules(b):
+    page=b.page
+    before=b.revision()
+    for key in ("probe","probe","probeB","probeB","probeB"):
+        b.face(key).click()
+    b.seek(23)
+    assert b.state("probe")=={"cursor":10}
+    assert b.state("probeB")=={"cursor":30}
+    assert before==b.revision()
+    b.shot("modules-side-by-side")
+    b.face("probeReset").click()
+    assert b.state("probe")=={"cursor":0} and b.state("probeB")=={"cursor":30}
+    b.face("probeB").press("F2")
+    page.locator(".mc-package > summary").click()
+    expect(page.locator(".mc-package")).to_contain_text("整套 6 个对象")
+    b.shot("modules-package")
+    page.get_by_label("step",exact=True).fill("8")
+    page.get_by_role("button",name="创建副本",exact=True).click()
+    assert b.read(detail="status")["board"]["objectCount"]==637
+    active=page.locator('.mc-widget[data-id^="app-"]').filter(has_text="推进")
+    expect(active).to_have_count(1)
+    expect(active.locator(".mc-action")).to_have_text("推进 8 秒")
+    new_id=active.get_attribute("data-id")
+    b.face(new_id).click()
+    expect(page.locator(".mc-runtime > summary")).to_contain_text("运行中")
+    assert b.state(new_id)=={"cursor":8}
+    b.shot("modules-clone")
+    b.face(new_id).press("F2")
+    panel=page.locator(".mc-package")
+    if panel.get_attribute("open") is None:
+        panel.locator("summary").click()
+    panel.get_by_role("button",name="转为独立脚本",exact=True).click()
+    code=page.get_by_label("组件脚本")
+    page.locator(".mc-code > summary").click()
+    expect(code).to_have_value(re.compile(r"app\(reset="))
+    b.undo()
+    b.undo()
+    assert b.revision()!=before
+    expect(page.locator('.mc-widget[data-id^="app-"]')).to_have_count(0)
+    page.locator("#fit").click()
+    b.face("run").press("F2")
+    page.locator(".mc-code > summary").click()
+    page.get_by_role("button",name="共享函数",exact=True).click()
+    page.get_by_label("查找脚本对象").fill("reserves")
+    expect(page.locator(".mc-code-matches")).to_contain_text("fuelOne")
+    page.locator(".mc-code-matches button").click()
+    expect(page.locator(".mc-code-matches")).to_contain_text("已引用")
+    page.locator(".mc-code > summary").click()
+    page.locator(".mc-package > summary").click()
+    page.get_by_text("管理参数",exact=True).click()
+    page.get_by_label("参数名",exact=True).fill("extra")
+    page.get_by_role("button",name="添加参数",exact=True).click()
+    assert '"extra": 1' in json.dumps(b.read(detail="full",ids=["run"]))
+    b.undo()
+    assert '"extra": 1' not in json.dumps(b.read(detail="full",ids=["run"]))
+    assert not b.errors,b.errors
+    print("modules: independent steps, parameter overrides, linked copy, detach, undo and shared routine lookup passed",flush=True)
+
 with serve() as url,sync_playwright() as pw:
     browser=pw.chromium.launch(channel="chrome",headless=True,args=["--enable-blink-features=WebMCP"])
-    source=Path(sys.argv[1]).resolve() if len(sys.argv)>1 else fixtures/"Launch-Console.mgcanvas"
+    source=Path(sys.argv[1]).resolve() if len(sys.argv)>1 else fixtures/"Launch-Modules.mgcanvas"
     b=Board(browser,url,source)
     try:
         flight(b)
@@ -191,6 +250,10 @@ with serve() as url,sync_playwright() as pw:
         assert b.read(detail="runtime")["instances"]==[]
         assert "T+00:30.0" in json.dumps(b.read(detail="full",ids=["archive"]),ensure_ascii=False)
         print("saved project reopened with only the explicitly recorded reading",flush=True)
+        if b.face("probeB").count():
+            b=Board(browser,url,source)
+            expect(b.face("run")).to_have_text("启动发射")
+            modules(b)
         b=Board(browser,url,Path(sys.argv[2]).resolve() if len(sys.argv)>2 else fixtures/"Order-Workbench.mgcanvas")
         orders(b)
     except Exception:

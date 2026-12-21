@@ -36,6 +36,40 @@ frame.disabled(publish, count == 0)
 - 先用 `expect.state`、`expect.objects`、`expect.plannedWrites` 核对必要字段。例 `{"event":"qty","value":"5","expect":{"state":{"count":5},"objects":{"meter":{"value":100}}}}`。失败会指出步骤下标和字段。定位偏差时才给操作加 `watch`，最多 8 个对象。`watch` 与 `expect.objects` 优先匹配真实 ID，也支持指向完整对象的脚本别名，响应保留请求中的键名。不可使用主题或单元格别名。可查文字、值、显隐、禁用、坐标、尺寸、旋转角度和填充，按对象类型提供。
 - 用户在工作台实际操作后，`canvas_read` 传 `{"detail":"runtime","ids":["counter"]}` 看主按钮的活动状态和最近 8 条事件。空列表表示当前没有匹配的活动实例。临时状态可变而文档修订不变。用 `canvas_snapshot` 确认画面，原生弹层和键盘输入在工作台里实测。
 
+## 复用整套应用或部分逻辑
+
+需要多个功能相同的面板时，优先设计一个应用并验收一次。用 `tools --op instantiateApp` 和 `tools --script app` 确认当前引擎支持复用。实时只需一次 `canvas_read`，传 `{"detail":"status","script":"app","ops":["instantiateApp","previewScript"]}`。
+
+| 已有内容 | 选择 |
+| --- | --- |
+| 一整套按钮、输入、展示和画面 | `instantiateApp` 自动复制本地引用、完整分组和内部连线。副本拥有自己的输入、状态和参数，默认共享源代码 |
+| 已经排好另一套控件 | 给新的独立主按钮配置 `script:"instance(source)"`，在它的 `aliases` 里把 `source` 指向原按钮，其他别名指向新控件。所需参数在副本中声明 |
+| 两套不同流程只共享计算或动作 | 在 `app(...)` 与状态声明间写 `use common`，别名 `common` 指向提供 `fn` 或 `action` 的独立应用按钮。导入的函数和动作使用调用方的状态、参数和别名。共享动作不能直接或间接调用 `save` |
+| 后续需要单独改写一份代码 | 复制时传 `linked:false`，把逻辑展开成独立脚本 |
+
+最少写入示例适用于[可复用计数器](../examples/reusable-app.json)中的源按钮。每次按下的增量由已声明的 `param.step` 决定。
+
+版本 2 按钮的标题可以写 `登记 {param.step} 件`。复制时覆盖 `step` 为 2，副本自动显示「登记 2 件」。可用 `expect.objects.second.text` 验证实际显示的标题。
+
+拿到 `appCopies` 时先查 `mappingTruncated`。单份超过 32 个对象或组时，摘要只列主按钮映射、前 32 个组和总数。验证副本用 `@别名`，确实需要成员 ID 时用完整编辑回执的 `results`。
+
+```json
+[
+  {"op":"instantiateApp","id":"counter","newId":"second","x":472,"y":88,"parameters":{"step":2}},
+  {"op":"previewScript","id":"second","checksOnly":true,"steps":[
+    {"event":"press","expect":{"state":{"count":2},"objects":{"second":{"text":"登记 2 件"},"@output":{"value":"2"}}}}
+  ]}
+]
+```
+
+坐标是副本主按钮左上角。用 `members` 补上脚本没有引用的说明文字等。代码提供者继续作为引用，单批实际复制对象总数不超过 1000。修改关联副本的界面时，用回执中的 `mapping` 查新对象 ID、`group` 查主按钮的直接父组。无需猜测命名或展开整张画板。组内应用的 `previewScript` 可以不带 `group`。
+
+**跨实例复用预演时，优先写 `@别名`。** 在 `event`、`watch` 和 `expect.objects` 中加上 `@`，即便源对象 ID 与别名同名，也会命中当前实例的控件。例如 `{"event":"@qty","value":"3","expect":{"objects":{"@meter":{"value":60}}}}`。可用 `watch:["meter","@meter"]` 同时查看源对象和副本。结果保留请求键名。主按钮和复位事件仍用 `press` 和 `reset`。
+
+同一批用 `configureScript` 先定义来源，再创建实例。可在原组件上检查 `inspectInteraction` 的 `dependencies`、`slots` 与 `issues`。实例直接引用原应用，不能手写嵌套实例。复制已有实例时引擎自动指向原来源。依赖不能失效、锁定、隐藏、循环或重复，至多 16 个来源、深度 8。共享代码中的对象别名应明确命名，避免依靠生成顺序。
+
+实测时先查 `{"detail":"runtime","ids":["second"],"fields":["count"],"trace":false}`。不传 `trace` 时返回事件摘要。需要定位共享代码才传 `trace:true`，读取 `changes` 中的源按钮 ID 与行号、`saved` 中的目标字段位置或 `failure` 的原因，不会包含赋值前后的内容。标记 `redacted:true` 的实例已隐藏状态和历史，不能据此判定脚本未执行。
+
 ## 最短路径
 
 在技能目录运行。开发仓库的命令在子命令前加 `--repo <仓库根目录>`。输出选新路径。

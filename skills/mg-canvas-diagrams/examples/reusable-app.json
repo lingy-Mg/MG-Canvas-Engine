@@ -1,0 +1,10 @@
+[
+  {"op":"control","id":"rules","label":"共享规则","x":0,"y":0,"width":212,"height":64,"config":{"version":2,"kind":"button","command":"script","script":"app()\nstate count = 0\nfn cap(n) = min(10, n)\naction inc(n) { set count = cap(count + n) }"}},
+  {"op":"control","id":"result","label":"计数","x":236,"y":0,"width":212,"height":64,"config":{"version":2,"kind":"display","value":"0","settings":{"variant":"metric"}}},
+  {"op":"control","id":"counter","label":"登记 {param.step} 件","x":236,"y":88,"width":212,"height":64,"config":{"version":2,"kind":"button","command":"script","aliases":{"common":{"id":"rules"},"output":{"id":"result"}},"parameters":{"step":1},"script":"app()\nuse common\nstate count = 0\non press { inc(param.step) }\nframe.value(output, count)"}},
+  {"op":"instantiateApp","id":"counter","newId":"second","x":472,"y":88,"parameters":{"step":2},"linked":true},
+  {"op":"instantiateApp","id":"counter","newId":"third","x":708,"y":88,"parameters":{"step":3},"linked":false},
+  {"op":"previewScript","id":"counter","checksOnly":true,"steps":[{"event":"press","expect":{"state":{"count":1},"objects":{"counter":{"text":"登记 1 件"},"@output":{"value":"1"}}}}]},
+  {"op":"previewScript","id":"second","checksOnly":true,"steps":[{"event":"press","expect":{"state":{"count":2},"objects":{"second":{"text":"登记 2 件"},"@output":{"value":"2"}}}}]},
+  {"op":"previewScript","id":"third","checksOnly":true,"steps":[{"event":"press","expect":{"state":{"count":3},"objects":{"third":{"text":"登记 3 件"},"@output":{"value":"3"}}}}]}
+]

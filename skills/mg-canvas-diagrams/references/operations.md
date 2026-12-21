@@ -76,6 +76,8 @@
 
 只需要检查通过与否时，给应用或时间轴的 `previewScript` 指定 `steps` 和 `checksOnly:true`，省略 `watch`。成功只返回 `checkedSteps`、`plannedWrites` 等统计，单批最多 128 步。
 
+复用现有应用用 `instantiateApp`。最小写法为 `{"op":"instantiateApp","id":"counter","newId":"second","x":472,"y":88}`。位置指副本主按钮左上角。可加 `members` 指定附加对象、`parameters` 覆盖已声明的同类型参数。默认关联源代码，`linked:false` 展开为独立程序。单批复制合计最多 1000 个对象。组内主按钮可以直接复制和隔离预演，实际编辑仍要明确直接父组。回执的 `mapping` 记录对象 ID 对应关系，`groupIds` 只列新增分组。详见[复用指南](interactions.md#复用整套应用或部分逻辑)和[实例](../examples/reusable-app.json)。
+
 磁盘批次和实时工具都能对已有对象操作。先 `inspectInteraction` 查询并校验一个入口，结果含 `slots`、`valid` 和 `issues`。旧主题入口仅供兼容检查，组内成员带 `group`。新建独立组件用 `control`，替换已有组件设置用 `configureInteraction` 和完整无脚本配置，如 `{"op":"configureInteraction","id":"box","config":{"version":1,"kind":"checkbox","target":{"id":"map","topicId":"task"},"field":"completed"}}`。
 
 - `previewInteraction` 计算普通控件影响，不写文档。可传字符串 `input`、日期范围的 `end` 及 `rules:true` 模拟普通自动动作。磁盘上使用临时副本或新输出文件。实时只读预演用 `canvas_plan`，保留完整结果。

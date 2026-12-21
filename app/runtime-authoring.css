@@ -12,5 +12,22 @@
 .mc-code-library input{width:100%}
 .mc-code-library .mi-row{margin-bottom:8px}
 .mc-code-matches p{padding:8px}
+.mc-panel .mc-package{border:1px solid var(--line);border-radius:10px;padding:10px 12px;font-size:12px}
+.mc-package summary{font-weight:600}
+.mc-package[open]>div{display:grid;gap:8px;margin-top:10px;min-width:0}
+.mc-panel .mc-package p{margin:0;color:var(--muted);line-height:1.55}
+.mc-panel .mc-package button{white-space:normal;font-size:12px;overflow-wrap:anywhere}
+.mc-panel .mc-package .mc-module{color:var(--accent-ink);text-align:left}
+.mc-panel .mc-package .mc-link{background:var(--brand);color:#161413}
+.mc-panel .mc-package .mi-row{display:flex;flex-wrap:wrap}
+.mc-panel .mc-package .mi-row button{flex:1}
+.mc-panel .mc-package-options,.mc-panel .mc-package-options label{display:flex;align-items:center;gap:4px;flex-wrap:wrap}
+.mc-panel .mc-package-options{justify-content:space-between}
+.mc-panel .mc-package-options select{width:auto}
+.mc-package output:empty{display:none}
+.mc-package details[open]{display:grid;gap:6px;border-bottom:1px solid var(--line);padding-block:6px}
+.mc-package details[open]>summary{margin-bottom:6px}
+.mc-package details>.mi-row label{flex:1;min-width:80px}
+.mc-panel .mc-package details>button{width:100%}
 .mc-panel .mc-runtime small button{background:none;color:var(--accent-ink);padding:2px 0;font-size:inherit;min-height:0;text-decoration:underline;text-underline-offset:3px}
 .mc-code:has(.mc-code-wide) .mc-code-tools{position:sticky;top:0;z-index:1;background:var(--surface);padding-block:4px}

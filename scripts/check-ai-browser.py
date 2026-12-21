@@ -622,29 +622,52 @@ def check_runtime(browser, work):
         buttons.filter(has_text="验收一件").wait_for()
         revision = cli("status", *session)["revision"]
 
-        def read():
-            return cli("runtime", *session, "--id", "counter", "--rev", revision)["instances"]
+        def read(*flags, owner="counter"):
+            return cli("runtime", *session, "--id", owner, "--rev", revision, *flags)["instances"]
+
+        def call(name, **kwargs):
+            result = page.evaluate('''async ([name,args]) =>
+                (await window.mgCanvasTools.callTool(name, args)).structuredContent''', [name, kwargs])
+            assert result["ok"], result
+            return result
 
         assert read() == []
-        result = page.evaluate('''async args =>
-            (await window.mgCanvasTools.callTool("canvas_plan", args)).structuredContent''',
-            {"operations": operations, "trialsOnly": True, "baseRevision": revision})
-        assert result["ok"] and not result["changed"] and result["trialCount"] == 1, result
+        result = call("canvas_plan", operations=operations, trialsOnly=True, baseRevision=revision)
+        assert not result["changed"] and result["trialCount"] == 1, result
         assert result["scriptTrials"][0]["plannedWrites"] == 1 and read() == []
         buttons.filter(has_text="验收一件").click()
         assert read()[0]["state"]["count"] == 1
         amount = page.locator('[data-kind="number"] input')
         amount.fill("5")
         amount.press("Enter")
-        assert read()[0]["state"]["count"] == 5
+        short = read("--fields", "count", "--trace", "false")[0]
+        assert short["state"] == {"count": 5} and "trace" not in short
         buttons.filter(has_text="清空计数").click()
         final = read()[0]
         assert final["state"]["count"] == 0
         events = [entry["event"] for entry in final["trace"]]
         assert events == ["press", "qty", "reset"], events
         assert not cli("status", *session)["dirty"] and file.read_bytes() == original
+        branch = {"op": "instantiateApp", "id": "counter", "newId": "branch", "x": 236, "y": 438}
+        probe = {"op": "previewScript", "id": "branch", "checksOnly": True, "steps": [
+            {"event": "press", "expect": {"state": {"count": 1}}}]}
+        draft = call("canvas_plan", operations=[branch, probe], baseRevision=revision, brief=True, retain=True)
+        assert draft["scriptTrials"][0]["checkedSteps"] == 1
+        commit = call("canvas_edit", baseRevision=revision, operationId="duplicate", planId=draft["planId"], brief=True)
+        assert commit["appCopies"] == draft["appCopies"]
+        revision = commit["revision"]
+        call("canvas_view", action="fit", baseRevision=revision)
+        page.locator('.mc-widget[data-id="branch"] button.mc-action').click()
+        branch_state = read("--trace", "true", owner="branch")[0]
+        assert branch_state["state"] == {"count": 1}
+        change = branch_state["trace"][0]["changes"][0]
+        assert change["sourceId"] == "counter" and change["name"] == "count" and change["line"] > 0
+        assert "from" not in change and "to" not in change
+        call("canvas_history", baseRevision=revision, operationId="undo-copy", action="undo")
+        assert not page.locator('.mc-widget[data-id="branch"]').count() and file.read_bytes() == original
         assert not errors, errors
-        return {"checks": ["isolated-plan", "runtime-read", "control-input", "reset", "unchanged-project"],
+        return {"checks": ["isolated-plan", "runtime-read", "control-input", "reset", "unchanged-project",
+                           "instantiate-app", "module-source", "undo-copy"],
                 "events": events}
     finally:
         proc.terminate()

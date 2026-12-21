@@ -36,6 +36,7 @@ license: LicenseRef-MG-Canvas-NonCommercial-1.0
 | --- | --- | --- |
 | 交互控件、脚本、任务表与甘特图 | 用 `interaction` 或 `binding` 查入口或映射。先建目标，再用 `control`、`mapRecords` 和 `previewScript` 同批建图验算 | [交互指南](references/interactions.md) · [可运行示例](examples/interactive-ops.json) |
 | 多控件应用、状态与动画 | 先查 `tools --script app`。只随时间变化用 `timeline`，需记忆输入或响应多个控件用 `app`。用 `replay` 或 `canvas_plan` 的 `trialsOnly` 一次验证一串操作。实际状态从 `canvas_read` 的 `runtime` 读取 | [应用指南](references/interactions.md#多控件应用与回放) · [创建](examples/runtime-ops.json) · [回放](examples/runtime-replay.json) |
+| 重复控件组、同逻辑多实例 | 一次建好并验算主按钮。用 `instantiateApp` 复制整套应用并覆盖参数，按别名断言副本。只共享函数和动作时用 `use` | [复用指南](references/interactions.md#复用整套应用或部分逻辑) · [实例](examples/reusable-app.json) |
 | 多张表、检测报告、截图证据 | 用 `table` 或本地 `tableFile` 创建可编辑表格。按 `canvas_view.cells` 放大局部 | [报告与验收示例](references/reports.md) |
 | 设计综合画板、验收或修正遮挡 | 先定阅读顺序和间距。用 `canvas_snapshot` 看当前画面，`canvas_media` 查播放和分页，`canvas_audit` 找问题，`canvas_plan` 预演 | [设计和复查](references/review.md) · [自动复查脚本](examples/review-live.py) |
 | 看全板、查资料、找目标 | `read 文件` 看目录，`--notes` 查备注，`--assets` 查资源，`--layers` 看显式分组与保存锁。修改前用 `inspect` 取 ID 和修订 | [工程读写](references/project.md) |

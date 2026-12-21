@@ -84,6 +84,28 @@
 
 **看工作台实际状态。** 用户操作后，用 `canvas_read` 传 `{"detail":"runtime","ids":["counter"]}`。按主按钮 ID 查询，不传 ID 时列出当前可见的活动实例。每页最多 8 个，返回 `instances`、`offset` 和 `nextOffset`。每个实例含 `id`、`time`、`duration`、`playing`、`state`，以及 `trace` 中最近 8 个事件的名称、时间和改变的状态名。未启动的程序不返回实例。查询不会启动、暂停或重置程序。文档修订能防止读错版本，但临时状态和时钟可以在同一修订内变化。配合 `canvas_snapshot` 核对当前画面。
 
+只需状态时可传 `{"detail":"runtime","ids":["second"],"fields":["count"],"trace":false}`。过滤的键不存在时会省略。定位错误再传 `trace:true`，可查看赋值源按钮和行号 `changes`、保存目标位置 `saved`、错误摘要 `failure`。每个事件最多列出 8 个赋值和 8 个保存位置，不传旧值、新值或保存内容。标记 `redacted:true` 的敏感实例只返回基本运行信息。
+
+### 从已有应用创建副本
+
+用 `canvas_read` 一次查 `{"detail":"status","script":"app","ops":["instantiateApp","previewScript"]}`。以[可复用计数器](../skills/mg-canvas-diagrams/examples/reusable-app.json)为例，以下请求从原按钮再创建一个步长为 4 的副本。传给普通 `canvas_plan`，不能用仅接受预演的 `trialsOnly`。
+
+```json
+{
+  "baseRevision":"替换为当前 revision",
+  "brief":true,
+  "retain":true,
+  "operations":[
+    {"op":"instantiateApp","id":"counter","newId":"fourth","x":944,"y":88,"parameters":{"step":4}},
+    {"op":"previewScript","id":"fourth","checksOnly":true,"steps":[
+      {"event":"press","expect":{"state":{"count":4},"objects":{"fourth":{"text":"登记 4 件"},"@output":{"value":"4"}}}}
+    ]}
+  ]
+}
+```
+
+查看 `scriptTrials`、`appCopies` 和排版结果。通过后用原 `baseRevision`、返回的 `planId` 以及新 `operationId` 调用 `canvas_edit`，整批可以一次撤销。预演与提交使用相同的映射。副本按本地别名和参数运行，默认复用源逻辑。需要独立代码时加 `linked:false`。在 `event`、`watch` 和 `expect.objects` 中写 `@output` 这样的别名，可避免与原件 ID 冲突。详见[复制约束和回执字段](AI-CLI.md#复制应用和复用逻辑)。
+
 ## 看当前画面并检查排版
 
 先确认画板 ID 和修订。下面是独立的 `tools/call` 参数示例，需替换修订和对象 ID。要查看全图可先调用 `canvas_view` 适配，适配会改变窗口视口。
