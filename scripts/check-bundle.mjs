@@ -11,6 +11,8 @@ assert(readFileSync("dist/app/latex/latex.js","utf8").includes("loadTypesetter")
 const map=JSON.parse(html.match(/<script type="importmap">([^<]+)<\/script>/)[1]);
 assert(map.imports["./latex/latex.js"].startsWith("data:text/javascript;base64,"));
 assert(bundle.includes('import("./interactions.js")'));
+assert(bundle.includes('import("./avoidance.js")'));
+assert.equal(map.imports["./avoidance.js"],"data:text/javascript;base64,"+readFileSync("dist/app/avoidance.js").toString("base64"));
 assert.equal(map.imports["./interactions.js"],"data:text/javascript;base64,"+readFileSync("dist/app/interactions.js").toString("base64"));
 assert.equal(html.match(/<script type="module" data-mgcanvas-editor>\n([\s\S]*?)<\/script>/)?.[1],bundle);
 assert.equal(html.match(/<style>\n([\s\S]*?)\n<\/style>/)?.[1],css);

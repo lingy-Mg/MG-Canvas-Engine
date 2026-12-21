@@ -1489,6 +1489,8 @@ def verify_object_snap(context, url):
 
 def verify_grid_snap(context, url):
     page = context.new_page()
+    imports = []
+    page.on("request", lambda req: imports.append(req.url) if req.url.endswith("/avoidance.js") else None)
     page.set_viewport_size({"width": 1280, "height": 900})
     page.goto(url)
     shots = ROOT / "dist/qa/grid"
@@ -1499,7 +1501,10 @@ def verify_grid_snap(context, url):
     expect(toggle).not_to_be_checked()
     avoidance = page.get_by_role("switch", name="对象自动避让")
     expect(avoidance).not_to_be_checked()
-    avoidance.click()
+    assert not imports, imports
+    with page.expect_response("**/avoidance.js") as loaded:
+        avoidance.click()
+    assert loaded.value.ok and len(imports) == 1, imports
     expect(avoidance).to_be_checked()
     toggle.click()
     expect(toggle).to_be_checked()
@@ -4357,6 +4362,7 @@ def verify_desktop(browser):
         "/app/main.js": "text/javascript", "/app/board-html.js": "text/javascript",
         "/app/mindmap-pdf.js": "text/javascript", "/app/mindmap-pptx.js": "text/javascript",
         "/app/announcements.js": "text/javascript", "/app/design-preview.js": "text/javascript", "/app/interactions.js": "text/javascript",
+        "/app/avoidance.js": "text/javascript",
         "/app/sharing.js": "text/javascript", "/app/share.css": "text/css",
     }
 

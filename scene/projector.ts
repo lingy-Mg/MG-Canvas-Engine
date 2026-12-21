@@ -42,7 +42,7 @@ export class SceneProjection {
   private grid=new SceneGrid();
   private visibleLabels=0;
   private rank=new Map<Id,number>();
-  private previous?:ReturnType<SceneProjection["snapshot"]>;
+  private previous?:ReturnType<SceneProjection["snapshot"]>|{doc:BoardDocument;hidden:ReadonlySet<Id>;swap:()=>void};
   private markdownRevision=formulaRevision;
   constructor(doc:BoardDocument, empty=false){this.doc=doc;if(!empty)this.reset(doc);}
   private snapshot(){
@@ -217,6 +217,45 @@ export class SceneProjection {
     return this.doc.objects[id]?.kind==="section"?rank-this.doc.order.length-1:rank;
   }
 
+  get canStageShapes(){return !this.controls&&!this.visibleLabels;}
+  hasBindings(id:Id){return this.adjacency.has(id);}
+  forgetPreparedMoves(){if(this.previous&&"swap" in this.previous)this.previous=undefined;}
+  /** Stage only independent shapes with unchanged identities, paint order
+   * and bindings. A cancelled move never changes the visible projection. */
+  *prepareShapeMoves(before:BoardDocument,after:BoardDocument,change:ChangeSet):Generator<void,(()=>void)|undefined>{
+    const hidden=this.hidden,grid=this.grid;
+    if(this.doc!==before||this.visibleLabels||this.controls||before.order!==after.order)return;
+    const staged=grid.stageMoves(),groups:DrawGroup[]=[];
+    for(let i=0;i<change.updated.length;i+=96){
+      const ids=change.updated.slice(i,i+96);
+      for(const id of ids){
+        const item=after.objects[id];
+        if(item?.kind!=="shape"||item.content||item.interaction||this.adjacency.has(id)||hidden.has(id))return;
+      }
+      for(const g of projectGeometry(after,undefined,ids)){
+        const old=this.identity.get(g.id);
+        if(!old||!staged.move(g.id,labelIndexBounds(old),labelIndexBounds(g)))return;
+        groups.push(g);
+      }
+      yield;
+    }
+    if(groups.length!==change.updated.length)return;
+    // Keep only changed cells and groups for the immediately preceding edit.
+    const swap=()=>{
+      staged.swap();
+      for(let i=0;i<groups.length;i++){
+        const g=groups[i];
+        groups[i]=this.identity.get(g.id)!;
+        this.identity.set(g.id,g);
+      }
+      this.previous={doc:this.doc,hidden,swap};
+      this.ordered=undefined;this.doc=this.doc===before?after:before;
+    };
+    return ()=>{
+      if(this.doc===before&&this.hidden===hidden&&this.grid===grid)swap();
+    };
+  }
+
   /** Accept exactly the authoritative ChangeSet for this preceding document. A
    * new board/missing delta/global style/broad edit deliberately falls back. */
   update(doc:BoardDocument,change?:ChangeSet):ProjectionUpdate{
@@ -224,8 +263,8 @@ export class SceneProjection {
     const previous=this.previous;
     this.previous=undefined;
     if(change&&previous?.doc===doc&&previous.hidden===this.hidden){
-      this.previous=this.snapshot();
-      this.restore(previous);
+      if("swap" in previous)previous.swap();
+      else {this.previous=this.snapshot();this.restore(previous);}
       return {mode:"reuse",projected:0};
     }
     if(!change||doc.id!==this.doc.id)return this.reset(doc);

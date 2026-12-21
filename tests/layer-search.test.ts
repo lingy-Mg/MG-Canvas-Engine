@@ -59,6 +59,13 @@ test("unchanged membership reuses the projection through movement and matching-l
   assert.equal(s.list(renamed.state.doc,key,renamed.changeSet),first);
   assert.equal(s.list(renamed.state.doc,key),first);
 });
+test("an empty layer filter never computes names after a move",()=>{
+  const h=createHistory(layerSearchBoard()),s=new LayerSearch(),first=s.list(h.doc,"");
+  const shape=h.doc.objects["s-10"] as ShapeObject;
+  const moved=dispatch(h,{label:"move",patches:[{op:"putObject",value:{...shape,at:{x:-18,y:200}}}]});
+  const doc=moved.state.doc,item={...doc.objects[shape.id],get label(){return assert.fail("unexpected name lookup");}};
+  assert.equal(s.list({...doc,objects:{...doc.objects,[shape.id]:item}},"",moved.changeSet),first);
+});
 test("20000 cached names are read once across queries and result pages stay bounded",()=>{
   const base=numberedLayers(20000);let reads=0;
   const objects=Object.fromEntries(base.order.map(id=>{

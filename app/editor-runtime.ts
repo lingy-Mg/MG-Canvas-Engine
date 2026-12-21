@@ -120,6 +120,7 @@ import {desktopProjectWire,projectDownload,projectManifestDownload,readProjectFo
 import {isProjectArchive,type ProjectInput} from "../platform/project-archive.ts";
 import {withBoardThumbnail} from "./board-thumbnail.ts";
 import type {OpenProjectPackage} from "./project-transfer.ts";
+import {avoidanceHost} from "../session/avoidance-host.ts";
 import {encodeBoardMarkdown} from "../platform/board-markdown.ts";
 import { AssetCapacityError,AssetVault,inspectImage,MAX_FILE_BYTES,MAX_IMAGE_BYTES } from "../features/image-assets.ts";
 import {attachmentSizeLabel,commitCanvasFiles} from "../features/attachments.ts";
@@ -1647,9 +1648,14 @@ cleanups.push(ui.shortcuts.subscribe(()=>{
 }));
 cleanups.push(editor.listen(change=>{
   if(previousDoc!==editor.doc){
-    const animate=change&&change.added.length+change.updated.length+change.removed.length<=512&&
+    // Large aligned runs retain only visible poses. Animate those tracks
+    // while publishing the complete change to history and persistence.
+    const visible=avoidance?.displayed;
+    const movement=change&&change.updated.length>512&&visible?.size&&visible.size<=512&&
+      !change.added.length&&!change.removed.length?{...change,updated:[...visible.keys()]}:change;
+    const animate=movement&&movement.added.length+movement.updated.length+movement.removed.length<=512&&
       !outlineEditor.active&&previousDoc.id===editor.doc.id&&motionAllowed()&&!viewportPaused&&width&&height;
-    const old=animate?motion.capture(change,id=>projector.group(id,scenePatch),id=>projector.paintOrder(id)):undefined;
+    const old=animate?motion.capture(movement,id=>projector.group(id,scenePatch),id=>projector.paintOrder(id)):undefined;
     if(sceneDoc!==editor.doc){
       if(openingProjection){
         projector.usePrepared(openingProjection,editor.doc);
@@ -1657,9 +1663,9 @@ cleanups.push(editor.listen(change=>{
       }else projector.update(editor.doc,change);
       sceneDoc=editor.doc;
     }
-    if(old&&change){
+    if(old&&movement){
       const region=rectBetween(screenToWorld({x:-32,y:-32},editor.camera),screenToWorld({x:width+32,y:height+32},editor.camera));
-      motion.transition(previousDoc,editor.doc,change,old,id=>projector.group(id),region,performance.now(),
+      motion.transition(previousDoc,editor.doc,movement,old,id=>projector.group(id),region,performance.now(),
         previousDrag&&!avoidance?.displayed,writingInk,committingTopic,avoidance?.displayed??paintedLayout,
         !!avoidance);
     }else motion.clear();
@@ -1704,7 +1710,7 @@ function updateScene(){
   if(changed){projector.update(editor.doc);sceneDoc=editor.doc;}
   projector.setHidden(interactionMask??editor.hiddenIds);
   const raw=paths.preview??editor.preview;
-  const preview=avoidance&&raw&&raw===editor.preview?avoidance.preview(raw,performance.now(),!!motionAllowed()):raw;
+  const preview=avoidance&&raw&&raw===editor.preview?avoidance.preview(raw,performance.now(),!!motionAllowed(),visibleWorld(editor.camera)):raw;
   const revealed=mind.revealed;
   const windowed=editor.groupTransform&&preview&&preview.ids.length>=64&&!motion.active;
   if(windowed&&(previewWindow?.camera!==editor.camera||previewWindow.width!==width||previewWindow.height!==height))scenePatchDirty=true;
@@ -1942,10 +1948,10 @@ function displayFrame(timestamp:number,firstFrame=false){
     if(!translation)translationCandidates=undefined;
     // Hit tests and commits still use live geometry. Rigid layers can instead
     // draw their committed geometry and selection outline at a shared offset.
-    const layer=translation&&(!avoidance||editor.preview?.ids.length===editor.doc.order.length)&&editor.preview?.ids.length===translation.plan.movers.length&&!motion.active&&!paths.mode&&!mindDraft&&!mind.revealed&&!mind.pointer&&
+    const layer=translation&&editor.preview?.ids.length===translation.plan.movers.length&&!motion.active&&!paths.mode&&!mindDraft&&!mind.revealed&&!mind.pointer&&
       !ink.drawing&&!textOverlay.active&&!flow.mode&&!downstream.patch&&!scenePatch.size&&
       !editor.selectedTopics.size&&!vault.hasAnimations&&priorPaint?.camera===editor.camera&&
-      typeof OffscreenCanvas!=="undefined"?movingLayer(translation.plan):undefined;
+      typeof OffscreenCanvas!=="undefined"&&(!avoidance||avoidance.canTranslate(editor.preview,translation))?movingLayer(translation.plan):undefined;
     const movingIds=layer?.ids;
     if(!movingIds)updateScene();
     const marquee=editor.marqueeSelection(hitCanvasMarquee),ranges=marquee?.topics??editor.selectedTopics;
@@ -3485,7 +3491,7 @@ function openTopicMenu(ref:TopicRef,client:Point):boolean{
   return true;
 }
 function separateObjects(){
-  if(!lockControlsBusy())void avoidance?.separate(message=>window.confirm(message),yieldToEditor);
+  if(!lockControlsBusy())void avoidance?.separate(message=>window.confirm(message));
 }
 function openArrange(id:Id|undefined,client:Point,source:HTMLElement,pinIndex?:number){
   dismissArrange();
@@ -4767,19 +4773,22 @@ bindCanvasSwitch(ui,lifetime.signal,"settings-grid-snap",enabled=>{
   syncSnapping();
 });
 let avoidanceToken=0;
-bindCanvasSwitch(ui,lifetime.signal,"object-avoidance",enabled=>{
+const toggleAvoidance=bindCanvasSwitch(ui,lifetime.signal,"object-avoidance",enabled=>{
   const token=++avoidanceToken;
   if(!enabled){
     if(avoidance){
-      avoidance.reset();avoidance=undefined;editor.prepareAvoidance=undefined;textOverlay.onSubmitting=undefined;
+      if(editor.finishingDrop)editor.cancel();
+      projector.forgetPreparedMoves();
+      avoidance.reset();avoidance=undefined;editor.prepareAvoidance=undefined;editor.prepareDrop=undefined;textOverlay.onSubmitting=undefined;
       scenePatchDirty=true;invalidate();
     }
     return;
   }
   void import("../session/object-avoidance.ts").then(({ObjectAvoidance})=>{
     if(token!==avoidanceToken||lifetime.signal.aborted)return;
-    const controller=avoidance=new ObjectAvoidance(editor,projector,message=>clipboardStatus(message,true));
+    const controller=avoidance=new ObjectAvoidance(editor,projector,message=>clipboardStatus(message,true),avoidanceHost());
     editor.prepareAvoidance=avoidance.plan;
+    editor.prepareDrop=avoidance.prepareDrop;
     // Text fields close before their transaction runs. Restore their original
     // editing mode and selection if a fixed obstacle prevented publication.
     textOverlay.onSubmitting=draft=>{
@@ -4791,9 +4800,13 @@ bindCanvasSwitch(ui,lifetime.signal,"object-avoidance",enabled=>{
           restoreTextDraft(draft);
       });
     };
+  }).catch(()=>{
+    if(token!==avoidanceToken||lifetime.signal.aborted)return;
+    toggleAvoidance();
+    clipboardStatus("自动避让加载失败，已关闭。请刷新后重试。",true);
   });
 });
-cleanups.push(()=>{avoidance?.reset();editor.prepareAvoidance=undefined;textOverlay.onSubmitting=undefined;});
+cleanups.push(()=>{avoidance?.reset();editor.prepareAvoidance=undefined;editor.prepareDrop=undefined;textOverlay.onSubmitting=undefined;});
 const toggleSnap=bindCanvasSwitch(ui,lifetime.signal,"settings-drag-snap",enabled=>{
   snapMoves=enabled;
   ui.patch("drag-snap",{"aria-pressed":enabled});

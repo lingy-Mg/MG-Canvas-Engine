@@ -201,7 +201,9 @@ export class EditorSession {
   get selectedIds(): readonly Id[] { return this.picked; }
   get dirty(): boolean { return this.savedRevision !== this.history.revision; }
   get generation(): symbol { return this.sessionId; }
-  get busy(): boolean { return this.pointers.size > 0; }
+  private pendingDrop?:Promise<void>;
+  get finishingDrop(){return this.pendingDrop;}
+  get busy(): boolean { return this.pointers.size > 0||!!this.pendingDrop; }
   get navigating():boolean{return this.gesture?.kind==="pinch"||this.gesture?.kind==="pending"&&this.gesture.action==="pan";}
   get draggingObjects():boolean{return this.gesture?.kind==="pending"&&this.gesture.action==="drag";}
   previewsOnFrame(id:number):boolean{
@@ -523,6 +525,14 @@ export class EditorSession {
   /** Local workspace edits only. History, remote revisions and explicit tool
    * batches must reproduce their original coordinates. */
   prepareAvoidance?:(transaction:Transaction)=>Transaction|undefined;
+  prepareDrop?:(raw:MovePreview)=>Promise<{result:HistoryResult;install?:()=>void}|undefined>|"blocked"|undefined;
+  commitPreparedMoves(base:History,{result,install}:{result:HistoryResult;install?:()=>void}){
+    if(this.busy||this.state!==base||!this.accepts(result,true))return false;
+    this.state=result.state;
+    install?.();
+    this.emit(result.changeSet);
+    return true;
+  }
   commitEdit(transaction:Transaction, generation: symbol, selected?: readonly Id[],placement?:History,series?:{start:History;head:History}):boolean {
     if(this.busy||this.generation!==generation||series&&series.head!==this.state)return false;
     if(this.prepareInteraction&&!series){
@@ -624,6 +634,7 @@ export class EditorSession {
     return Boolean(r);
   }
   down(id: number, type: string, screen: Point, hit: Id | undefined, hand: boolean, shift=false, intent?:BoxHandle|"copy"|"multi",paintedPath?:Box): void {
+    if(this.pendingDrop)return;
     if (this.pointers.has(id)||type==="touch"&&this.gesture?.kind==="pinch") return;
     this.pointers.set(id, { point:screen, type });
     if (this.pointers.size > 1) {
@@ -923,6 +934,30 @@ export class EditorSession {
         if(change)this.keep(copies.ids);
       } else if (this.preview) {
         this.keep(this.preview.ids);
+        if(this.prepareDrop&&g.kind==="pending"&&g.action==="drag"&&!g.copy){
+          const raw=this.preview,work=this.prepareDrop(raw);
+          if(work==="blocked"){this.cancel();return;}
+          if(work){
+            const base=this.state,locks=this.lockRevision,visibility=this.visibilityRevision,rule=this.prepareDrop;
+            const done:Promise<void>=work.then(prepared=>{
+              if(this.pendingDrop!==done)return;
+              const current=this.preview===raw&&this.state===base&&locks===this.lockRevision&&
+                visibility===this.visibilityRevision&&rule===this.prepareDrop;
+              let change:ChangeSet|undefined;
+              if(current&&prepared&&this.accepts(prepared.result,true)){
+                this.state=prepared.result.state;change=prepared.result.changeSet;
+                prepared.install?.();
+              }else if(current&&!prepared){
+                change=this.apply({label:"移动对象",patches:movePatches(raw.objects)},g.delta);
+              }
+              this.gesture=undefined;this.clearPreview();this.emit(change);
+            },()=>{
+              if(this.pendingDrop===done)this.cancel();
+            });
+            this.pendingDrop=done;
+            this.emit();return;
+          }
+        }
         const label=g.kind==="groupTransform"?(g.scaling?"等比缩放分组":"旋转分组"):g.kind==="tableBand"?(g.divider.axis==="row"?"调整表格行高":"调整表格列宽"):
           g.kind==="textWidth"?"调整文字行宽":g.kind==="pathTransform"?(g.axis?"等比缩放路径":"旋转路径"):g.kind==="rotate"?"旋转对象":g.action==="resize"?"调整对象尺寸":"移动对象";
         change=this.apply({label,patches:movePatches(this.preview.objects)},g.kind==="pending"?g.delta:undefined);
@@ -941,7 +976,7 @@ export class EditorSession {
     this.gesture = this.pointers.size ? { kind:"blocked" } : undefined;
     this.emit(change);
   }
-  private clearPreview():void { this.preview=undefined;this.marquee=undefined;this.marqueeCache=undefined; }
+  private clearPreview():void { this.pendingDrop=undefined;this.preview=undefined;this.marquee=undefined;this.marqueeCache=undefined; }
   pointerCancelled(id: number): void {
     if (!this.pointers.delete(id)) return;
     this.clearPreview();

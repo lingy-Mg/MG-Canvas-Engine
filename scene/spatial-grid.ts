@@ -29,6 +29,41 @@ export class SceneGrid{
   add(id:Id,box:Rect){return this.change(id,box,true);}
   remove(id:Id,box:Rect){this.change(id,box,false);}
 
+  /** Stage changes to small-object buckets without changing what queries see
+   * during preparation. Reuse memberships inside the same cell range. */
+  stageMoves(){
+    const edits=new Map<string,{x:number;y:number;ids:Set<Id>}>();
+    const update=(id:Id,b:ReturnType<typeof cellRange>,add:boolean)=>{
+      for(let y=b.y1;y<=b.y2;y++)for(let x=b.x1;x<=b.x2;x++){
+        const address=key(x,y);
+        let entry=edits.get(address);
+        if(!entry){
+          entry={x,y,ids:new Set(this.fine.get(address))};
+          edits.set(address,entry);
+        }
+        if(add)entry.ids.add(id);else entry.ids.delete(id);
+      }
+    };
+    return {
+      move:(id:Id,from:Rect,to:Rect)=>{
+        const a=cellRange(from),b=cellRange(to);
+        if(!a.safe||!b.safe||a.count>MAX_FOOTPRINT||b.count>MAX_FOOTPRINT)return false;
+        if(a.x1!==b.x1||a.x2!==b.x2||a.y1!==b.y1||a.y2!==b.y2){update(id,a,false);update(id,b,true);}
+        return true;
+      },
+      swap:()=>{
+        for(const [address,entry] of edits){
+          const {x,y,ids}=entry;
+          entry.ids=this.fine.get(address)??new Set();
+          const tx=Math.floor(x/TILE_SIDE),ty=Math.floor(y/TILE_SIDE);
+          const slot=(y-ty*TILE_SIDE)*TILE_SIDE+(x-tx*TILE_SIDE),tile=this.tile(tx,ty);
+          if(ids.size){this.fine.set(address,ids);tile.fine.set(slot,ids);}
+          else{this.fine.delete(address);tile.fine.delete(slot);this.prune(tx,ty,tile);}
+        }
+      }
+    };
+  }
+
   private tile(x:number,y:number){
     const address=key(x,y);
     let tile=this.tiles.get(address);

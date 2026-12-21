@@ -106,7 +106,17 @@ async function buildEditor(outfile,plugins=[],deferredImports=[]){
 const latex=await buildLatex(browserModuleOptions);
 await latex.write("dist/app/latex");
 const interactionEntry="./interactions.js";
+const avoidanceEntry="./avoidance.js";
+const avoidanceBuild=await build({...browserModuleOptions,entryPoints:["session/object-avoidance.ts"]});
+if(avoidanceBuild.outputFiles.length!==1||Object.values(avoidanceBuild.metafile.outputs).some(entry=>entry.imports.length)||
+  Object.keys(avoidanceBuild.metafile.inputs).some(file=>file.startsWith("core/")||file==="scene/board.ts"||file==="session/editor.ts"))
+  throw new Error("Avoidance must reuse the mounted document, scene and history");
+const avoidance=avoidanceBuild.outputFiles[0].contents;
+await writeFile("dist/app/avoidance.js",avoidance);
 const deferInteractions={name:"defer-interactions",setup({onResolve}){
+  onResolve({filter:/object-avoidance\.ts$/},({kind})=>{
+    if(kind==="dynamic-import")return {path:avoidanceEntry,external:true};
+  });
   onResolve({filter:/^\.\/interaction-(workbench|commands)\.ts$/},({kind})=>{
     if(kind==="dynamic-import")return {path:interactionEntry,external:true};
   });
@@ -125,8 +135,10 @@ for(const part of [interpreter,workbench]){
 }
 const interactions=workbench.outputFiles[0].contents;
 await writeFile("dist/app/interactions.js",interactions);
-const inlineModules=latex.importMap.replace('{"imports":{','{"imports":{"./interactions.js":"data:text/javascript;base64,'+Buffer.from(interactions).toString("base64")+'",');
-const output=await buildEditor("dist/app/main.js",[deferLatex,deferInteractions],[latexEntry,interactionEntry]);
+const embedded=[[interactionEntry,interactions],[avoidanceEntry,avoidance]].map(([key,bytes])=>
+  JSON.stringify(key)+':"data:text/javascript;base64,'+Buffer.from(bytes).toString("base64")+'",').join("");
+const inlineModules=latex.importMap.replace('{"imports":{','{"imports":{'+embedded);
+const output=await buildEditor("dist/app/main.js",[deferLatex,deferInteractions],[latexEntry,interactionEntry,avoidanceEntry]);
 if(/<\/script/i.test(output.text))throw new Error("The inline editor bundle contains an HTML script end tag");
 await writeFile(output.path,output.text);
 await writeFile("dist/app/index.html",index);
@@ -169,12 +181,13 @@ if(process.argv.includes("--desktop")){
     setup({onResolve}){
       onResolve({filter:/.*/},({kind,path})=>{
         if(kind==="dynamic-import"&&(path==="./interaction-workbench.ts"||path==="./interaction-commands.ts"))return {path:interactionEntry,external:true};
+        if(kind==="dynamic-import"&&path==="../session/object-avoidance.ts")return {path:avoidanceEntry,external:true};
         if(kind==="dynamic-import"&&Object.hasOwn(exportModules,path))return {path:`./${exportModules[path].file}`,external:true};
       });
     },
   };
   const nativeEditor=await buildDesktopEntry(target+"/app",editorOptions,exportPlugin,
-    [interactionEntry,...Object.values(exportModules).map(({file})=>`./${file}`)]);
+    [interactionEntry,avoidanceEntry,...Object.values(exportModules).map(({file})=>`./${file}`)]);
   const exportAssets=await Promise.all(Object.entries(exportModules).map(async ([library,{file,exportName}])=>{
     const module=await build({
       ...browserModuleOptions,outfile:`${target}/app/${file}`,define:library==="../platform/design-preview.ts"?designData:editorOptions.define,
@@ -199,6 +212,7 @@ if(process.argv.includes("--desktop")){
   await mkdir(target+"/app",{recursive:true});
   await latex.write(target+"/app/latex");
   await writeFile(target+"/app/interactions.js",interactions);
+  await writeFile(target+"/app/avoidance.js",avoidance);
   await copyFile("dist/app/style.css",target+"/app/style.css");
   await copyFile("app/share.css",target+"/app/share.css");
   for(const asset of [...nativeEditor,...exportAssets])await writeFile(asset.path,asset.contents);

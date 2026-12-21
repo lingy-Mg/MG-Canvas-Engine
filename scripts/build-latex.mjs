@@ -12,6 +12,8 @@ export const deferLatex={
   },
 };
 export function checkEditorInputs(inputs){
+  if(inputs.some(path=>path==="session/object-avoidance.ts"||path==="scene/avoidance-row.ts"||path.endsWith("/avoidance.ts")))
+    throw Error("The disabled editor must not include the collision solver");
   if(inputs.some(path=>path.startsWith("node_modules/@mathjax/")||path.startsWith("node_modules/mhchemparser/")))
     throw Error("The editor entry must not include MathJax or extension dependencies");
   if(inputs.some(path=>path.startsWith("app/interaction-")||

@@ -1,36 +1,30 @@
 import type {BoardDocument,BoardObject,Id} from "../core/document.ts";
-import {discardGeometryCopy,prepareGeometryCopy} from "../core/document.ts";
-import {prepareConnections} from "../core/connection-index.ts";
-import type {Transaction} from "../core/history.ts";
-import {isValidatedHistoryDocument} from "../core/history.ts";
-import type {Point} from "../core/geometry.ts";
-import {displacement,geometryChanged,separateOverlaps,type Displacement,type Footprints} from "../scene/avoidance.ts";
+import type {AvoidanceHost} from "./avoidance-host.ts";
+import type {History,Transaction} from "../core/history.ts";
+import type {Point,Rect} from "../core/geometry.ts";
+import {displacement,geometryChanged,separateOverlaps,selectionCorridor,type Displacement,type Footprints} from "../scene/avoidance.ts";
 import type {SceneProjection} from "../scene/projector.ts";
+import {ContactRow} from "../scene/avoidance-row.ts";
 import type {EditorSession} from "./editor.ts";
-import {moveObjects,movePatches,objectOrigin} from "./transform.ts";
-import type {MovePreview} from "./transform.ts";
+import type {MovePlan,MovePreview} from "./transform.ts";
 
 const origin={x:0,y:0};
+const denseMessage="附近对象过密，请移到空白处或先分开重叠。";
 type Poses=ReadonlyMap<Id,BoardObject>;
 function translate(item:BoardObject,delta:Point):BoardObject{
-  const p=objectOrigin(item);
+  const p=item.kind==="mindmap"?item.origin:item.kind!=="connector"?item.at:undefined;
   if(!p)return item;
   const at={x:p.x+delta.x,y:p.y+delta.y};
   return item.kind==="mindmap"?{...item,origin:at}:{...item,at};
 }
-function movement(doc:BoardDocument,objects:Poses){
+function movement(doc:BoardDocument,objects:Poses,{objectOrigin}:AvoidanceHost){
   for(const [id,item] of objects){
     const old=doc.objects[id],a=old&&objectOrigin(old),b=objectOrigin(item);
     if(a&&b)return {x:b.x-a.x,y:b.y-a.y};
   }
   return origin;
 }
-function* prepare(doc:BoardDocument){
-  if(!isValidatedHistoryDocument(doc))return;
-  yield* prepareConnections(doc);
-  yield* prepareGeometryCopy(doc);
-}
-function applyOffsets(doc:BoardDocument,next:Map<Id,BoardObject>,plan:Displacement[]){
+function applyOffsets(doc:BoardDocument,next:Map<Id,BoardObject>,plan:Displacement[],{moveObjects}:AvoidanceHost){
   for(const {ids,delta} of plan)for(const id of ids){
     const item=doc.objects[id];
     if(item.kind!=="connector")next.set(id,translate(item,delta));
@@ -42,6 +36,7 @@ function applyOffsets(doc:BoardDocument,next:Map<Id,BoardObject>,plan:Displaceme
  * committed scene, never from a rounded sample of the animated pose. */
 export class ObjectAvoidance{
   private editor:EditorSession;
+  private host:AvoidanceHost;
   private scene:SceneProjection;
   private cache:Footprints=new WeakMap();
   private report:(message:string)=>void;
@@ -54,35 +49,158 @@ export class ObjectAvoidance{
   private arranging=false;
   private rendered?:MovePreview;
   private constrained=false;
+  private corridor?:{plan:MovePlan;check:ReturnType<typeof selectionCorridor>};
+  private visibility?:EditorSession["visibilityRevision"];
+  private locks?:EditorSession["lockRevision"];
+  private preparedFor?:MovePreview;
+  private row?:ContactRow;
+  private viewport?:Rect;
+  private checkpoint:()=>Promise<void>;
   rejected=false;
   animating=false;
-  constructor(editor:EditorSession,scene:SceneProjection,report:(message:string)=>void){
-    this.editor=editor;this.scene=scene;this.report=report;
+  constructor(editor:EditorSession,scene:SceneProjection,report:(message:string)=>void,host:AvoidanceHost,
+    checkpoint:()=>Promise<void>=()=>new Promise(resolve=>setTimeout(resolve,0))){
+    this.editor=editor;this.scene=scene;this.report=report;this.host=host;
+    this.checkpoint=checkpoint;
   }
   get displayed(){return this.shown;}
   get constrainedDrop(){return this.constrained;}
   reset(){
-    if(this.source)discardGeometryCopy(this.source);
+    if(this.source)this.host.discardGeometryCopy(this.source);
     this.prep=undefined;
+    this.corridor=undefined;this.preparedFor=undefined;this.row=undefined;this.viewport=undefined;
     this.source=undefined;this.goal=undefined;this.shown=undefined;this.raw=undefined;
     this.animating=false;this.constrained=false;this.time=0;this.rendered=undefined;
   }
+  private prepareFrame(raw:MovePreview){
+    const {doc,visibilityRevision,lockRevision}=this.editor;
+    if(this.source!==doc||this.visibility!==visibilityRevision||this.locks!==lockRevision){
+      this.reset();this.source=doc;this.visibility=visibilityRevision;this.locks=lockRevision;
+      if(doc.order.length>=10000)this.prep=this.host.prepare(doc);
+    }
+    if(this.prep&&this.preparedFor!==raw){
+      this.preparedFor=raw;
+      const until=performance.now()+.65;
+      do{if(this.prep.next().done){this.prep=undefined;break;}}while(performance.now()<until);
+    }
+  }
+  canTranslate(raw:MovePreview,{plan,delta}:{plan:MovePlan;delta:Point}){
+    if(plan.movers.length<120||plan.connectors.length)return false;
+    this.prepareFrame(raw);
+    if(this.corridor?.plan!==plan){
+      const {doc}=this.editor;
+      this.corridor={plan,check:plan.movers.length===doc.order.length&&plan.movers.every(o=>doc.objects[o.id]===o)?
+        ()=>true:selectionCorridor(doc,this.scene,plan.movers)};
+    }
+    const free=this.corridor.check?.(delta)??false;
+    if(free)this.constrained=false;
+    return free;
+  }
+  private contactRow({plan,delta}:{plan:MovePlan;delta:Point}){
+    const e=this.editor,doc=e.doc;
+    if(plan.movers.length!==1||plan.connectors.length||doc.order.length<128||doc.flowGroups||
+      !this.scene.canStageShapes||delta.x&&delta.y)return;
+    const item=plan.movers[0];
+    if(item.kind!=="shape"||item.rotation||item.content||item.shape!=="rect"||
+       item.interaction||this.scene.hasBindings(item.id)||doc.objects[item.id]!==item||!this.scene.group(item.id))return;
+    if(!this.row||this.row.root!==item||this.row.sign!==Math.sign(delta[this.row.axis]))
+      this.row=new ContactRow(doc,this.scene,item,delta,id=>e.isLocked(id));
+    return this.row;
+  }
+  private rowPreview(row:ContactRow,delta:Point,objects:Poses,view?:Rect){
+    let moved:Map<Id,BoardObject>|undefined;
+    for(const [id,x,y] of row.positions(delta,view)){
+      const item=this.editor.doc.objects[id];
+      if(item.kind==="shape")(moved??=new Map(objects)).set(id,{...item,at:{x,y}});
+    }
+    this.constrained=false;
+    return moved??objects;
+  }
+  private *stageMoves(base:History,label:string,moves:Iterable<readonly [Id,number,number]>){
+    const result=yield* this.host.prepareShapeMoves(base,label,moves);
+    if(!result)return;
+    const install=yield* this.scene.prepareShapeMoves(base.doc,result.state.doc,result.changeSet);
+    return {result,install};
+  }
+  private *prepareBatch(plan:MovePlan,delta:Point,row?:ContactRow){
+    const base=this.editor.history;
+    if(row){
+      while(!row.ready(performance.now()+1))yield;
+      if(!row.accepts(delta)||row.members.length<512)return;
+    }
+    if(this.prep){yield* this.prep;this.prep=undefined;}
+    if(base.doc.order.length<10000)yield* this.host.prepare(base.doc);
+    function* moves():Generator<readonly [Id,number,number]>{
+      for(const item of plan.movers){
+        if(item.kind!=="shape")throw new Error("Unexpected object in shape translation");
+        yield [item.id,item.at.x+delta.x,item.at.y+delta.y];
+      }
+      if(row)yield* row.positions(delta);
+    }
+    return yield* this.stageMoves(base,"移动对象",moves());
+  }
+  prepareDrop=(raw:MovePreview)=>{
+    const e=this.editor,drag=e.dragTranslation;
+    if(!drag)return;
+    if(drag.plan.movers.length>4096&&drag.plan.movers.length!==e.doc.order.length&&
+      !drag.plan.connectors.length&&!this.canTranslate(raw,drag)){
+      this.rejected=true;this.report(denseMessage);return "blocked" as const;
+    }
+    if(e.doc.flowGroups||!this.scene.canStageShapes||drag.plan.connectors.length)return;
+    this.prepareFrame(raw);
+    const row=this.contactRow(drag);
+    if(row){
+      if(row.ready(performance.now()+.5)&&(!row.accepts(drag.delta)||row.members.length<512))return;
+    }else if(drag.plan.movers.length<512||!this.canTranslate(raw,drag)||
+      drag.plan.movers.some(item=>item.kind!=="shape"||item.content||item.interaction||
+        this.scene.hasBindings(item.id)||item!==e.doc.objects[item.id]))return;
+    const work=this.prepareBatch(drag.plan,drag.delta,row);
+    const run=async()=>{
+      try{
+        do{
+          await this.checkpoint();
+          if(e.preview!==raw||e.doc!==this.source||e.prepareDrop!==this.prepareDrop)return;
+          const end=performance.now()+2;
+          do{
+            const step=work.next();
+            if(step.done)return step.value;
+          }while(performance.now()<end);
+        }while(true);
+      }catch(error){
+        this.report("移动准备失败，已取消本次操作。");
+        throw error;
+      }
+    };
+    return run();
+  };
   private solve(objects:Poses,removed?:ReadonlySet<Id>){
     const e=this.editor,doc=e.doc;
-    const plan=displacement({doc,scene:this.scene,scope:e.editingGroup,cache:this.cache,
-      protected:id=>e.isLocked(id)||e.isHidden(id)||!!removed?.has(id)},objects,movement(doc,objects),removed,!!e.dragTranslation);
+    const plan=displacement({doc,scene:this.scene,geometry:this.host,scope:e.editingGroup,cache:this.cache,
+      protected:id=>e.isLocked(id)||e.isHidden(id)||!!removed?.has(id)},objects,movement(doc,objects,this.host),removed,!!e.dragTranslation);
     if(typeof plan==="string")return plan;
     if(!plan.length)return objects;
-    return applyOffsets(doc,new Map(objects),plan);
+    return applyOffsets(doc,new Map(objects),plan,this.host);
   }
-  async separate(confirm:(message:string)=>boolean,checkpoint:()=>Promise<void>){
+  private *prepareArrangement(base:History,label:string,plan:Displacement[]){
+    const {doc}=base;
+    function* moves():Generator<readonly [Id,number,number]>{
+      for(const {ids,delta} of plan)for(const id of ids){
+        const item=doc.objects[id];
+        if(item.kind!=="shape")throw new Error("Unexpected object in shape arrangement");
+        yield [id,item.at.x+delta.x,item.at.y+delta.y];
+      }
+    }
+    yield* this.host.prepare(doc);
+    return yield* this.stageMoves(base,label,moves());
+  }
+  async separate(confirm:(message:string)=>boolean,checkpoint=this.checkpoint){
     if(this.arranging)return;
-    const e=this.editor,doc=e.doc,selected=e.selectedIds,locks=e.lockRevision,visibility=e.visibilityRevision;
-    const current=()=>e.doc===doc&&e.selectedIds===selected&&e.lockRevision===locks&&e.visibilityRevision===visibility&&
+    const e=this.editor,base=e.history,doc=e.doc,selected=e.selectedIds,locks=e.lockRevision,visibility=e.visibilityRevision;
+    const current=()=>e.history===base&&e.selectedIds===selected&&e.lockRevision===locks&&e.visibilityRevision===visibility&&
       e.prepareAvoidance===this.plan&&!e.busy;
     this.arranging=true;
     try{
-      const work=separateOverlaps({doc,scene:this.scene,scope:e.editingGroup,protected:id=>e.isHidden(id)||e.isLocked(id)},selected);
+      const work=separateOverlaps({doc,scene:this.scene,geometry:this.host,scope:e.editingGroup,protected:id=>e.isHidden(id)||e.isLocked(id)},selected);
       let result=work.next();
       while(!result.done){
         const end=performance.now()+3;
@@ -90,12 +208,25 @@ export class ObjectAvoidance{
         if(!result.done){await checkpoint();if(!current())return;}
       }
       if(result.value==="blocked"){this.report("有无法分开的锁定或密集对象，请缩小选区后重试。");return;}
-      const changes=applyOffsets(doc,new Map(),result.value);
-      if(!changes.size){this.report("未发现需要分开的对象。");return;}
-      if(current()&&confirm("将移动 "+changes.size+" 个对象，为"+(selected.length?"选区":"当前画板")+"留出间距。可一步撤销，继续吗？")&&current()){
-        const ready=e.prepareConfirmation({label:"分开已有重叠",patches:movePatches(changes)});
-        ready.commit();
+      const plan=result.value,count=plan.reduce((sum,move)=>sum+move.ids.length,0),label="分开已有重叠";
+      if(!count){this.report("未发现需要分开的对象。");return;}
+      if(!current()||!confirm("将移动 "+count+" 个对象，为"+(selected.length?"选区":"当前画板")+"留出间距。可一步撤销，继续吗？")||!current())return;
+      if(count>=512&&!doc.flowGroups&&this.scene.canStageShapes&&
+        plan.every(({ids})=>doc.objects[ids[0]].kind==="shape")){
+        const stage=this.prepareArrangement(base,label,plan);
+        try{
+          let next=stage.next();
+          while(!next.done){
+            const end=performance.now()+2;
+            do{next=stage.next();}while(!next.done&&performance.now()<end);
+            if(!next.done){await checkpoint();if(!current())return;}
+          }
+          if(next.value){e.commitPreparedMoves(base,next.value);return;}
+        }finally{this.host.discardGeometryCopy(doc);}
       }
+      if(!current())return;
+      const changes=applyOffsets(doc,new Map(),plan,this.host);
+      e.prepareConfirmation({label,patches:this.host.movePatches(changes)}).commit();
     }catch{this.report("此布局无法安全应用，画板保持原样。");}
     finally{this.arranging=false;}
   }
@@ -111,7 +242,7 @@ export class ObjectAvoidance{
       let lo=0,hi=1,best:Poses|undefined;
       for(let i=0;i<9;i++){
         const t=(lo+hi)/2;
-        const step=moveObjects(drag.plan,{x:drag.delta.x*t,y:drag.delta.y*t});
+        const step=this.host.moveObjects(drag.plan,{x:drag.delta.x*t,y:drag.delta.y*t});
         if(!step.size)break;
         const sample=this.solve(step);
         if(typeof sample==="string")hi=t;
@@ -123,6 +254,9 @@ export class ObjectAvoidance{
   }
   plan=(transaction:Transaction):Transaction|undefined=>{
     this.rejected=false;
+    const drag=this.editor.dragTranslation,raw=this.editor.preview;
+    if(drag&&raw&&this.canTranslate(raw,drag)&&transaction.patches.length===drag.plan.movers.length&&
+      transaction.patches.every(p=>p.op==="putObject"&&raw.objects.get(p.value.id)===p.value))return transaction;
     const objects=new Map<Id,BoardObject>(),removed=new Set<Id>();
     let needs=false;
     for(const patch of transaction.patches){
@@ -133,10 +267,13 @@ export class ObjectAvoidance{
       if(geometryChanged(this.editor.doc.objects[item.id],item))needs=true;
     }
     if(!needs)return transaction;
-    const positions=this.resolve(objects,removed);
+    const row=drag&&objects.size===1&&raw?.objects.get(drag.plan.movers[0]?.id)===objects.values().next().value?
+      this.contactRow(drag):undefined;
+    const positions=drag&&row&&row.ready()&&row.accepts(drag.delta)?
+      this.rowPreview(row,drag.delta,objects):this.resolve(objects,removed);
     if(typeof positions==="string"){
       this.rejected=true;
-      this.report(positions==="dense"?"附近对象过密，请移到空白处或先分开重叠。":"无法留出间距，请调整位置或解锁附近对象。");
+      this.report(positions==="dense"?denseMessage:"无法留出间距，请调整位置或解锁附近对象。");
       return;
     }
     if(positions===objects)return transaction;
@@ -147,28 +284,34 @@ export class ObjectAvoidance{
       extras.delete(p.value.id);
       return value?{...p,value}:p;
     });
-    return {...transaction,patches:[...patches,...movePatches(extras)]};
+    return {...transaction,patches:[...patches,...this.host.movePatches(extras)]};
   };
   /** Sample the entire chain with a shared time step. When pressure is
    * removed, old neighbors ease back to their original document positions. */
-  preview(raw:MovePreview,now:number,animate:boolean):MovePreview{
+  preview(raw:MovePreview,now:number,animate:boolean,viewport?:Rect):MovePreview{
     const {doc}=this.editor;
-    if(this.source!==doc){
-      this.reset();this.source=doc;
-      if(doc.order.length>=10000)this.prep=prepare(doc);
-    }
-    if(raw===this.raw&&this.rendered&&now-this.time<2)return this.rendered;
-    if(this.prep){
-      const until=performance.now()+1;
-      do{if(this.prep.next().done){this.prep=undefined;break;}}while(performance.now()<until);
-    }
+    this.prepareFrame(raw);
+    const movedView=this.viewport?.min.x!==viewport?.min.x||this.viewport?.min.y!==viewport?.min.y||
+      this.viewport?.max.x!==viewport?.max.x||this.viewport?.max.y!==viewport?.max.y;
+    if(!movedView&&raw===this.raw&&this.rendered&&(!this.animating||now-this.time<2))return this.rendered;
     const drag=this.editor.dragTranslation;
-    // A whole-board translation has no external neighbors. Keep its lazy
-    // layer intact instead of materializing the selection on each frame.
-    if(drag&&raw.ids.length===doc.order.length)return raw;
-    if(raw!==this.raw){
-      this.raw=raw;
-      const solved=this.resolve(raw.objects);
+    if(drag&&this.canTranslate(raw,drag)&&!this.shown?.size){
+      this.shown=undefined;this.animating=false;this.raw=undefined;
+      return raw;
+    }
+    if(drag&&drag.plan.movers.length>4096&&!drag.plan.connectors.length){
+      this.raw=raw;this.viewport=viewport;this.constrained=true;this.animating=false;
+      this.shown=new Map();
+      return this.rendered={ids:raw.ids,objects:this.shown};
+    }
+    if(raw!==this.raw||movedView){
+      const row=drag&&this.contactRow(drag);
+      if(row&&!row.ready(performance.now()+1)){
+        this.animating=true;
+        return this.rendered??{ids:raw.ids,objects:new Map()};
+      }
+      this.raw=raw;this.viewport=viewport;
+      const solved=row&&drag&&row.accepts(drag.delta)?this.rowPreview(row,drag.delta,raw.objects,viewport):this.resolve(raw.objects);
       this.goal=typeof solved==="string"?new Map():solved;
     }
     const goal=this.goal!;
@@ -181,6 +324,7 @@ export class ObjectAvoidance{
     const weight=1-Math.exp(-Math.min(80,Math.max(1,this.time?now-this.time:16))/26);
     this.time=now;
     const shown=new Map<Id,BoardObject>();
+    const {objectOrigin}=this.host;
     const sample=(item:BoardObject,returning=false)=>{
       const old=this.shown?.get(item.id)??doc.objects[item.id];
       const a=old&&objectOrigin(old),b=objectOrigin(item);

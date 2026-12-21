@@ -363,16 +363,16 @@ export function objectKeys(doc:BoardDocument){
   return geometryKeys.get(doc.objects)??Object.keys(doc.objects);
 }
 type GeometryDraft={copy:Record<Id,BoardObject>;offset:number};
-const drafts=new WeakMap<BoardDocument["objects"],GeometryDraft>();
+let drafts:WeakMap<BoardDocument["objects"],GeometryDraft>|undefined;
 /** One consumable table per immutable source. No mutable table escapes, even
  * if a different edit publishes the draft while preparation is suspended. */
 export function* prepareGeometryCopy(doc:ValidatedDocument){
   const source=doc.objects;
-  if(drafts.has(source)||!geometryKeys.has(source)&&!Object.isFrozen(source))return;
+  if(drafts?.has(source)||!geometryKeys.has(source)&&!Object.isFrozen(source))return;
   const keys=objectKeys(doc);
   geometryKeys.set(source,keys);
   const draft:GeometryDraft={copy:Object.create(null),offset:0};
-  drafts.set(source,draft);
+  (drafts??=new WeakMap()).set(source,draft);
   while(draft.offset<keys.length&&drafts.get(source)===draft){
     const end=Math.min(draft.offset+512,keys.length);
     while(draft.offset<end){
@@ -382,11 +382,11 @@ export function* prepareGeometryCopy(doc:ValidatedDocument){
     yield;
   }
 }
-export function discardGeometryCopy(doc:BoardDocument){drafts.delete(doc.objects);}
+export function discardGeometryCopy(doc:BoardDocument){drafts?.delete(doc.objects);}
 export function cloneForGeometry(doc:BoardDocument,updates:Iterable<BoardObject>){
   const source=doc.objects,keys=objectKeys(doc);
-  const draft=drafts.get(source);
-  if(draft)drafts.delete(source);
+  const draft=drafts?.get(source);
+  if(draft)drafts!.delete(source);
   const copy:Record<Id,BoardObject>=draft?.copy??Object.create(null);
   for(let i=draft?.offset??0;i<keys.length;i++){const key=keys[i];copy[key]=source[key];}
   for(const item of updates){

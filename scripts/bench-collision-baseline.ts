@@ -7,6 +7,7 @@ import {prepareConnections} from "../core/connection-index.ts";
 import {createHistory,dispatch,undo,isValidatedHistoryDocument} from "../core/history.ts";
 import {SceneProjection} from "../scene/projector.ts";
 import {displacement} from "../scene/avoidance.ts";
+import {avoidanceHost} from "../session/avoidance-host.ts";
 import type {GridQueryWork} from "../scene/spatial-grid.ts";
 import {box} from "../tests/fixtures/viewport-access.ts";
 
@@ -43,7 +44,7 @@ function query(count:number,near:number){
   const rejection:number[]=[];
   if(near>1024){
     const proposed=new Map([["new",box("new",48,48)]]);
-    const context={doc,scene,protected:()=>false};
+    const context={doc,scene,geometry:avoidanceHost(),protected:()=>false};
     for(let i=-10;i<60;i++){
       const start=performance.now();
       const result=displacement(context,proposed,{x:0,y:0});

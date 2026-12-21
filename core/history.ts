@@ -488,6 +488,33 @@ function geometryDispatch(state:History,transaction:Transaction):HistoryResult|u
   return {state:asState(doc,state.revision+1,appendCapped(state.past,frame(transaction.label,state.doc,changeSet,true)),[]),changeSet};
 }
 
+/** Only an origin can change in this batch. Read every other property from
+ * the validated source, and leave bound or structural edits to dispatch. */
+export function* prepareShapeMoves(state:History,label:string,
+  moves:Iterable<readonly [Id,number,number]>):Generator<void,HistoryResult|undefined>{
+  const {doc}=state;
+  if(!isValidatedHistoryDocument(doc)||doc.flowGroups)return;
+  const links=incident(doc),updates=new Map<Id,BoardObject>();
+  for(const [id,x,y] of moves){
+    const old=objectById(doc,id);
+    if(old?.kind!=="shape"||old.content||old.interaction||links.has(id)||updates.has(id))return;
+    const at=Object.freeze({x,y});
+    if(!isPoint(at)||!onGrid(at))return;
+    if(x===old.at.x&&y===old.at.y)continue;
+    const next={...old,at};
+    if(!isBox(next)||!hasIntegerGeometry(next))return;
+    updates.set(id,Object.freeze(next));
+    if(updates.size%128===0)yield;
+  }
+  if(!updates.size)return;
+  const next=withGeometry(doc,updates.values());
+  reuseConnections(doc,next);
+  checkedDocuments.set(next,"published");
+  yield;
+  const changeSet=freezeData<ChangeSet>({...unchanged,updated:[...updates.keys()]});
+  return {state:asState(next,state.revision+1,appendCapped(state.past,frame(label,doc,changeSet,true)),[]),changeSet};
+}
+
 /** Narrow transformation of already-validated rows. Geometry fields are revalidated,
  * and all affected bound connectors are checked against the final draft. Identity,
  * assets, ordering, bindings, tree internals and structural edits use the full validator. */

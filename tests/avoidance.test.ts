@@ -5,9 +5,10 @@ import {SceneProjection} from "../scene/projector.ts";
 import {SceneMotion} from "../scene/motion.ts";
 import {footprint} from "../scene/avoidance.ts";
 import {touches} from "../features/avoidance.ts";
-import {diffDocuments} from "../core/history.ts";
+import {diffDocuments,prepareShapeMoves} from "../core/history.ts";
 import {EditorSession} from "../session/editor.ts";
 import {ObjectAvoidance} from "../session/object-avoidance.ts";
+import {avoidanceHost} from "../session/avoidance-host.ts";
 import {box} from "./fixtures/viewport-access.ts";
 import {newCard} from "../features/card-content.ts";
 import {objectOrigin} from "../session/transform.ts";
@@ -24,13 +25,113 @@ function setup(items:BoardObject[]=chain(),enabled=true){
   const e=new EditorSession(doc,camera,(ids,c)=>scene.prepareDrag(ids,{min:point(-100),max:point(1000,800)},c.zoom));
   const scene=new SceneProjection(e.doc),messages:string[]=[];
   e.setSnapping(false,"none");
-  const solver=new ObjectAvoidance(e,scene,message=>messages.push(message));
-  if(enabled)e.prepareAvoidance=solver.plan;
+  const solver=new ObjectAvoidance(e,scene,message=>messages.push(message),avoidanceHost(),async()=>{});
+  if(enabled){e.prepareAvoidance=solver.plan;e.prepareDrop=solver.prepareDrop;}
   e.listen(change=>{if(change){scene.update(e.doc,change);solver.reset();}scene.setHidden(e.hiddenIds);});
   const pos=(id:string)=>objectOrigin(e.doc.objects[id])!;
   const drag=(x:number)=>{e.down(1,"mouse",point(30,10),"a",false);e.up(1,point(30+x,10));};
   return {e,solver,scene,messages,pos,drag};
 }
+test("long rows commit both directions beyond the viewport and swap the exact grid on undo and redo",async()=>{
+  for(const axis of ["x","y"] as const)for(const sign of [-1,1]){
+    const step=axis==="x"?112:60,at=(v:number)=>axis==="x"?point(sign*v):point(0,sign*v);
+    const items=Array.from({length:1024},(_,i)=>{
+      const {x,y}=at(i*step+(i>400?12:0));
+      return rect(i?"r"+i:"a",x,y);
+    });
+    const {e,solver,scene,pos}=setup(items),before=e.doc;
+    const view={min:point(-400,-300),max:point(400,300)};
+    const delta=at(87),to=point(30+delta.x,10+delta.y);
+    e.down(1,"mouse",point(30,10),"a",false);
+    e.move(1,to);
+    for(let i=1;i<50;i++){
+      const preview=solver.preview(e.preview!,i*8,true,view);
+      assert(preview.objects.size<20);
+    }
+    assert(solver.displayed?.has("r1"));
+    e.up(1,to);
+    assert(e.finishingDrop&&e.busy);assert.equal(e.doc,before);
+    await e.finishingDrop;
+    assert(!e.busy);
+    for(let i=1;i<items.length;i++)assert.deepEqual(pos("r"+i),at(step*i+87));
+    assert.equal(e.history.past.length,1);
+    const after=e.doc;
+    for(const target of [after,before,after]){
+      if(target!==e.doc){if(target===before)e.undo();else e.redo();}
+      assert.equal(e.doc,target);
+      const check=new SceneProjection(target);
+      for(let i=0;i<1024;i+=37){
+        const {x,y}=at(i*step);
+        const area={min:point(x-2,y-2),max:point(x+32,y+32)};
+        assert.deepEqual(scene.query(area).map(g=>g.id),check.query(area).map(g=>g.id));
+      }
+    }
+  }
+});
+test("cancelling a pending quick release or disabling the rule discards the entire batch",async()=>{
+  for(const disable of [false,true]){
+    const {e,drag,scene}=setup(Array.from({length:1100},(_,i)=>rect(i?"r"+i:"a",i*112)));
+    const before=e.doc,last=scene.group("r1099");
+    drag(80);
+    const pending=e.finishingDrop;
+    assert(pending);
+    if(disable)e.prepareDrop=undefined;else e.cancel();
+    await pending;
+    assert.equal(e.doc,before);assert(!e.busy&&!e.canUndo);
+    assert.equal(scene.group("r1099"),last);
+  }
+});
+test("a distant locked and linked pair leaves the local row available, a lock in the row stops it",async()=>{
+  const nodes=Array.from({length:640},(_,i)=>rect(i?"r"+i:"a",i*112));
+  const edge:Connector={id:"edge",kind:"connector",from:{kind:"anchor",objectId:"left",portId:"east"},
+    to:{kind:"anchor",objectId:"right",portId:"west"},routing:"curve",arrow:"end",label:"",stroke:"#222222",waypoints:[]};
+  const {e,drag,pos}=setup([...nodes,rect("left",0,600),rect("right",500,600),edge]);
+  e.setLayerLocks(["left"],true);
+  drag(60);assert(e.finishingDrop);await e.finishingDrop;
+  assert.equal(pos("r639").x,639*112+60);
+  assert.equal(pos("left").x,0);
+  e.undo();
+  e.setLayerLocks(["r2"],true);
+  drag(60);await e.finishingDrop;
+  assert.equal(pos("a").x,0);assert.equal(pos("r2").x,224);
+});
+test("a large clear or obstructed selection never materializes the lazy preview",async()=>{
+  const items=Array.from({length:4500},(_,i)=>rect(i?"r"+i:"a",i%90*120,Math.floor(i/90)*64));
+  const {e,solver,pos,messages}=setup([...items,rect("wall",10840)]);
+  e.selectObjects(items.map(o=>o.id));
+  for(const travel of [150,32]){
+    e.down(1,"mouse",point(30,10),"a",false);
+    e.move(1,point(30+travel,10));
+    const raw=e.preview!;
+    Object.defineProperty(raw,"objects",{get:()=>assert.fail("materialized lazy preview")});
+    const preview=solver.preview(raw,1,true);
+    if(travel===150)assert.equal(preview.objects.size,0);else assert.equal(preview,raw);
+    e.up(1,point(30+travel,10));
+    await e.finishingDrop;
+  }
+  assert.equal(messages.length,1);assert.equal(pos("a").x,32);assert.equal(pos("wall").x,10840);
+  assert.equal(e.history.past.length,1);
+});
+test("identical stacks separate into verified slots with one reversible commit",async()=>{
+  const {e,solver,messages,pos}=setup(Array.from({length:1500},(_,i)=>rect("r"+i,0)));
+  const before=e.doc;
+  await solver.separate(message=>{assert.match(message,/1499/);return true;});
+  assert.deepEqual(messages,[]);assert.equal(e.history.past.length,1);
+  assert.equal(new Set(e.doc.order.map(id=>{
+    const {x,y}=pos(id);
+    assert(x%112===0&&y%60===0);
+    return x+","+y;
+  })).size,1500);
+  e.undo();assert.equal(e.doc,before);
+});
+test("staged origin updates reject invalid coordinates and bound shapes",()=>{
+  const edge:Connector={id:"edge",kind:"connector",from:{kind:"anchor",objectId:"a",portId:"east"},
+    to:{kind:"anchor",objectId:"b",portId:"west"},routing:"curve",arrow:"end",label:"",stroke:"#222222",waypoints:[]};
+  const {e}=setup([...chain(),edge]);
+  for(const [id,x] of [["c",NaN],["c",1.5],["a",20],["edge",10],["nonexistent",1]] as const)
+    assert.deepEqual(prepareShapeMoves(e.history,"invalid",[[id,x,0]]).next(),{done:true,value:undefined});
+  assert(!e.canUndo);
+});
 test("off leaves ordinary overlap unchanged; on pushes a chain on pointerup and restores it in one undo",()=>{
   const off=setup(chain(),false);
   off.drag(84);assert.equal(off.pos("b").x,130);
@@ -132,7 +233,7 @@ test("expanding a folded mind map releases room for the new topic without moving
     child:{id:"child",text:"展开的内容",childIds:[],collapsed:false},
   }};
   const {e,pos,scene}=setup([map,rect("a",140)]);
-  const free=()=>!footprint(e.doc.objects.tree,scene.group("tree")!).some(r=>touches(r,point(0),scene.group("a")!.bounds,point(0)));
+  const free=()=>!footprint(e.doc.objects.tree,scene.group("tree")!,avoidanceHost()).some(r=>touches(r,point(0),scene.group("a")!.bounds,point(0)));
   assert(free());assert(e.toggleRootFold("tree"));
   assert.deepEqual(pos("tree"),map.origin);
   assert.notDeepEqual(pos("a"),point(140));assert(free());

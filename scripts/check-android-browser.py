@@ -641,6 +641,7 @@ def check(browser, width, height, pen_only=False, gestures=False, calendar=False
     csp = config["app"]["security"]["csp"]
     paths = {"/index.html": "text/html", "/app/main.js": "text/javascript",
              "/app/interactions.js": "text/javascript",
+             "/app/avoidance.js": "text/javascript",
              "/app/style.css": "text/css", "/brand-icon.png": "image/png", "/app/board-html.js": "text/javascript"}
 
     def serve(route):

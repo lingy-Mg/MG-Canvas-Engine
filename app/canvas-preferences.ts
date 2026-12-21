@@ -44,7 +44,7 @@ export function bindCanvasSwitch(ui:WorkspaceUI,signal:AbortSignal,id:keyof type
     ui.patch(id,{"aria-checked":enabled});
     apply(enabled,event);
   });
-  const toggle=(event:MouseEvent)=>pref.set(!pref.value,event);
+  const toggle=(event?:MouseEvent)=>pref.set(!pref.value,event);
   ui.on(id,"click",toggle);
   return toggle;
 }
