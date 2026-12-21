@@ -118,7 +118,7 @@ export function controlLabel(id:Id,label:string,c:Interaction,get:Lookup){
   if(value===undefined)return prefix+(label||"目标已失效");
   if(c.kind==="checkbox"||c.kind==="switch"||c.kind==="task"){
     const count=field==="completed"&&value!=="true"&&readField(get,ref,"count");
-    return prefix+(value==="true"?"☑ ":count&&!count.startsWith("0/")?"◩ ":"☐ ")+label;
+    return prefix+(value==="true"?"☑ ":(c.kind==="checkbox"&&!c.target&&value==="mixed"||count&&!count.startsWith("0/"))?"◩ ":"☐ ")+label;
   }
   const shown=c.settings?.labels&&c.options?value.split("、").map(v=>c.settings!.labels![c.options!.indexOf(v)]||v).join("、"):undefined;
   const visible=shown??(field==="status"?statusNames[value as keyof typeof statusNames]:

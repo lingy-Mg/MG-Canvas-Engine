@@ -2,8 +2,9 @@ import {screenToWorld,worldToScreen,localToWorld} from "../core/geometry.ts";
 import type {Point} from "../core/geometry.ts";
 import type {Reference} from "../core/interactions.ts";
 import {allocateId} from "../core/id.ts";
-import {isComponent,newComponent,presets,type ComponentKind,type Component} from "../features/components.ts";
-import {btn,el,kinds,type Host} from "./interaction-ui.ts";
+import {library,fromLibrary,isExtra,type LibraryItem} from "../features/component-library.ts";
+import {isComponent,type ComponentKind,type Component} from "../features/components.ts";
+import {btn,el,input,kinds,type Host} from "./interaction-ui.ts";
 import {componentPanel,type ComponentActions} from "./component-panel.ts";
 import {drawFace} from "./component-face.ts";
 import {componentGestures} from "./component-gestures.ts";
@@ -23,6 +24,23 @@ const icons:Record<ComponentKind,string>={
   variable:"M8 3Q5 3 5 7v2l-3 3 3 3v2q0 4 3 4M16 3q3 0 3 4v2l3 3-3 3v2q0 4-3 4M10 10l4 4M14 10l-4 4",
   form:"M5 3h14v18H5zM8 7h8M8 11h8M8 16h4",gantt:"M3 3v18h18M7 6h7v2H7zM10 12h10v2H10zM7 17h5"
 };
+const styleIcon:Record<string,string>={
+  rating:"m12 2 3 7 7 1-5 5 1 7-6-4-6 4 1-7-5-5 7-1Z",hearts:"M12 21S2 14 2 8a5.5 5.5 0 0 1 10-3 5.5 5.5 0 0 1 10 3q0 5-10 13Z",
+  search:"M17 10a7 7 0 1 0-14 0 7 7 0 1 0 14 0M15 15l6 6",color:"M12 2Q4 11 4 14a8 8 0 0 0 16 0Q20 11 12 2ZM8 14q0 3 3 4",
+  email:"M3 5h18v14H3ZM3 6l9 7 9-7",url:"m9 15 6-6m-5-2 3-3a5 5 0 0 1 7 7l-3 3M7 10l-3 3a5 5 0 0 0 7 7l3-3",
+  time:"M21 12a9 9 0 1 0-18 0 9 9 0 1 0 18 0M12 6v6l4 2",code:"m7 7-5 5 5 5M17 7l5 5-5 5M14 4l-4 16",
+  otp:"M2 7h5v10H2ZM10 7h4v10h-4ZM17 7h5v10h-5Z",tags:"M3 3h9l9 9-9 9-9-9ZM8 7v1",
+  combobox:"M3 5h18v14H3ZM15 11l2 2 2-2M10 11a2.5 2.5 0 1 0-5 0 2.5 2.5 0 0 0 5 0Zm0 2 2 2",
+  tree:"M4 4h5v5H4ZM14 10h6v4h-6Zm0 8h6v4h-6ZM6 9v11h8M6 12h8",cascader:"M3 4h8v12H3Zm10 4h8v12h-8ZM6 8l2 2-2 2m10 0h2m-2 4h2",
+  listbox:"M4 3h16v18H4ZM8 8h8m-8 4h8m-8 4h5",transfer:"M2 4h5v16H2ZM17 4h5v16h-5ZM9 9h6l-2-2m2 8H9l2 2",
+  tabs:"M3 18h18M4 14V6h7v8m3 0V8h6v6",breadcrumb:"m3 9 3 3-3 3M10 9l3 3-3 3m7-6 3 3-3 3",
+  steps:"M7 12a2.5 2.5 0 1 0-5 0 2.5 2.5 0 1 0 5 0Zm10 0a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0ZM7 12h10",
+  pagination:"m6 9-3 3 3 3M18 9l3 3-3 3M9 7h6v10H9Z",pager:"m9 7-5 5 5 5M15 7l5 5-5 5",
+  vertical:"M12 2v7m0 6v7m3-10a3 3 0 1 0-6 0 3 3 0 1 0 6 0Z",dashboard:"M4 17a9 9 0 1 1 16 0M12 14l5-5M6 10h1m5-4v1",
+  avatar:"M16 8a4 4 0 1 0-8 0 4 4 0 1 0 8 0ZM4 21a8 7 0 0 1 16 0Z",alert:"M12 3 2 20h20ZM12 9v4m0 3v.5",
+  statistic:"M3 20h18M5 17v-6h3v6m3 0V5h3v12m3 0V8h3v9",timeline:"M5 4v16M3 6h4M3 12h4M3 18h4M11 6h9m-9 6h6m-6 6h9",
+  spinner:"M12 3a9 9 0 1 0 9 9",divider:"M2 12h6m8 0h6m-10-5v10"
+};
 export function componentSurface(host:Host,actions:ComponentActions){
   const {editor:e,canvas,signal}=host,view=canvas.parentElement!;
   const layer=el("div","","mc-layer"),shelf=el("div","","mc-shelf"),strip=el("div","","mc-strip");
@@ -32,14 +50,14 @@ export function componentSurface(host:Host,actions:ComponentActions){
   shelf.setAttribute("role","toolbar");shelf.setAttribute("aria-label","插入组件");
   canvas.after(layer);
   view.append(shelf,ghost,message);shelf.hidden=ghost.hidden=message.hidden=true;
-  let pending:ComponentKind|undefined;
+  let pending:LibraryItem|undefined,previewItem:Component|undefined;
   const panel=componentPanel(host,actions),arrange=document.getElementById("arrange-menu");
   componentGestures(host,layer,item=>panel.show(item,true));
   function tip(text:string){
     message.replaceChildren(el("span",text),btn("取消",cancel));message.hidden=false;
   }
   function cancel(){
-    pending=undefined;
+    pending=undefined;previewItem=undefined;
     delete view.dataset.componentPick;
     ghost.hidden=message.hidden=true;
     layer.inert=!host.ready();
@@ -51,14 +69,16 @@ export function componentSurface(host:Host,actions:ComponentActions){
   function toggle(){
     if(!shelf.hidden){hideShelf();return;}
     panel.hide();shelf.hidden=false;opener?.setAttribute("aria-expanded","true");
-    strip.scrollLeft=0;strip.querySelector("button")?.focus({preventScroll:true});
+    if(!cards.length)buildStrip();
+    filter("常用");strip.querySelector<HTMLButtonElement>("button:not([hidden])")?.focus({preventScroll:true});
   }
-  function arm(kind:ComponentKind,b:HTMLButtonElement){
+  function arm(entry:LibraryItem,b:HTMLButtonElement){
     cancel();panel.hide();
-    pending=kind;view.dataset.componentPick=kind;
+    pending=entry;view.dataset.componentPick=entry.kind;
+    previewItem=fromLibrary(entry,"preview",{x:0,y:0});
     b.setAttribute("aria-pressed","true");
-    layer.inert=true;tip("在画布上放置"+kinds[kind]);
-    ghost.textContent=presets[kind][0];
+    layer.inert=true;tip("在画布上放置"+b.title);
+    ghost.textContent=b.title;
   }
   const local=(event:PointerEvent)=>{
     const box=canvas.getBoundingClientRect();
@@ -67,46 +87,86 @@ export function componentSurface(host:Host,actions:ComponentActions){
   const inside=(p:Point)=>p.x>=0&&p.x<canvas.clientWidth&&p.y>=0&&p.y<canvas.clientHeight;
   function preview(p:Point){
     if(!pending)return;
-    const [,w,h]=presets[pending],z=e.camera.zoom;
+    const {width:w,height:h}=previewItem!,z=e.camera.zoom;
     ghost.hidden=!inside(p);
     Object.assign(ghost.style,{width:w+"px",height:h+"px",transform:"translate("+(p.x-w*z/2)+"px,"+(p.y-h*z/2)+"px) scale("+z+")"});
   }
   function place(p:Point){
     if(!pending||!inside(p)||!host.ready())return;
-    const [,w,h]=presets[pending],pos=screenToWorld(p,e.camera);
-    const item=newComponent(pending,allocateId("control"),{x:Math.round(pos.x-w/2),y:Math.round(pos.y-h/2)});
+    const {width:w,height:h}=previewItem!,pos=screenToWorld(p,e.camera);
+    const item=fromLibrary(pending,allocateId("control"),{x:Math.round(pos.x-w/2),y:Math.round(pos.y-h/2)});
     hideShelf();
     if(e.commitEdit({label:"添加"+kinds[item.interaction.kind],patches:[{op:"putObject",value:item}]},e.generation,[item.id])){
       panel.show(item,true);canvas.focus({preventScroll:true});
     }else host.notify("未能放置组件",true);
   }
-  for(const k of Object.keys(presets) as ComponentKind[]){
-    const b=btn("",()=>arm(k,b));
-    const svg=document.createElementNS("http://www.w3.org/2000/svg","svg");
-    const path=document.createElementNS(svg.namespaceURI,"path");path.setAttribute("d",icons[k]);
-    svg.setAttribute("viewBox","0 0 24 24");svg.setAttribute("aria-hidden","true");svg.append(path);
-    b.append(svg,el("span",kinds[k]));b.dataset.component=k;b.title=kinds[k];b.setAttribute("aria-pressed","false");
-    if(["text","task","form"].includes(k))b.className="mc-divider";
-    strip.append(b);
-    let drag:{id:number;at:Point;live:boolean}|undefined;
-    b.onpointerdown=event=>{
-      if(event.button||event.pointerType==="touch")return;
-      drag={id:event.pointerId,at:local(event),live:false};b.setPointerCapture(event.pointerId);
-    };
-    b.onpointermove=event=>{
-      if(drag?.id!==event.pointerId)return;
-      const p=local(event);
-      if(!drag.live&&Math.hypot(p.x-drag.at.x,p.y-drag.at.y)>6){drag.live=true;arm(k,b);}
-      if(drag.live)preview(p);
-    };
-    b.onpointerup=event=>{
-      if(drag?.live){
-        const p=local(event);if(inside(p)&&p.y<shelf.offsetTop)place(p);else cancel();
-        b.addEventListener("click",ev=>ev.stopImmediatePropagation(),{capture:true,once:true,signal:AbortSignal.timeout(150)});
-      }
-      drag=undefined;
-    };
-    b.onpointercancel=()=>{drag=undefined;cancel();};
+  const bar=el("div","","mc-filters"),tabs=el("div","","mc-families");
+  const search=input("","search","搜索组件或样式"),counter=el("span","","mc-found");
+  search.setAttribute("aria-label","搜索组件或样式");
+  counter.setAttribute("role","status");
+  const cards:{entry:LibraryItem;button:HTMLButtonElement;terms:string}[]=[];
+  const empty=el("span","未找到组件，试试“下拉”或“评分”","mc-none");
+  function filter(group:string,query=""){
+    if(pending)cancel();
+    if(!query)search.value="";
+    const needle=query.trim().toLowerCase();
+    for(const node of tabs.querySelectorAll("button"))node.setAttribute("aria-pressed",String(!needle&&node.textContent===group));
+    let count=0;
+    for(const {entry,button,terms} of cards){
+      const show=needle?terms.includes(needle):group==="常用"?entry.variant==="default":entry.category===group;
+      button.hidden=!show;
+      if(show)count++;
+    }
+    counter.textContent=count+" 项";empty.hidden=!!count;strip.scrollLeft=0;
+  }
+  for(const family of ["常用","输入","选择","日期时间","数值","操作","导航","展示"]){
+    tabs.append(btn(family,()=>filter(family)));
+  }
+  search.oninput=()=>filter("常用",search.value);
+  search.onkeydown=ev=>{
+    if(ev.isComposing||ev.keyCode===229)return;
+    if(ev.key==="Enter"){
+      ev.preventDefault();
+      const first=cards.find(x=>!x.button.hidden);
+      if(first){arm(first.entry,first.button);canvas.focus({preventScroll:true});}
+    }
+  };
+  bar.append(tabs,search,counter);
+  function buildStrip(){
+    for(const entry of library){
+      const {kind:k,variant,label,category}=entry,standard=variant==="default";
+      const b=btn("",()=>arm(entry,b));
+      const svg=document.createElementNS("http://www.w3.org/2000/svg","svg");
+      const path=document.createElementNS(svg.namespaceURI,"path");path.setAttribute("d",styleIcon[variant]??icons[k]);
+      svg.setAttribute("viewBox","0 0 24 24");svg.setAttribute("aria-hidden","true");svg.append(path);
+      const specialized=isExtra(entry)&&!["button","form","checkbox","task","switch"].includes(k);
+      const title=standard?kinds[k]:specialized&&variant!=="segmented"?label:kinds[k]+" · "+label;
+      b.append(svg,el("span",title));b.title=title;b.setAttribute("aria-pressed","false");
+      if(standard)b.dataset.component=k;
+      else b.dataset.preset=k+"."+variant;
+      if(standard&&["text","task","form"].includes(k))b.className="mc-divider";
+      cards.push({entry,button:b,terms:[title,kinds[k],k,label,variant,category].join(" ").toLowerCase()});
+      strip.append(b);
+      let drag:{id:number;at:Point;live:boolean}|undefined;
+      b.onpointerdown=event=>{
+        if(event.button||event.pointerType==="touch")return;
+        drag={id:event.pointerId,at:local(event),live:false};b.setPointerCapture(event.pointerId);
+      };
+      b.onpointermove=event=>{
+        if(drag?.id!==event.pointerId)return;
+        const p=local(event);
+        if(!drag.live&&Math.hypot(p.x-drag.at.x,p.y-drag.at.y)>6){drag.live=true;arm(entry,b);}
+        if(drag.live)preview(p);
+      };
+      b.onpointerup=event=>{
+        if(drag?.live){
+          const p=local(event);if(inside(p)&&p.y<shelf.offsetTop)place(p);else cancel();
+          b.addEventListener("click",ev=>ev.stopImmediatePropagation(),{capture:true,once:true,signal:AbortSignal.timeout(150)});
+        }
+        drag=undefined;
+      };
+      b.onpointercancel=()=>{drag=undefined;cancel();};
+    }
   }
   const more=el("details","","mc-more"),menu=el("div");
   more.append(el("summary","管理"),menu);
@@ -120,11 +180,18 @@ export function componentSurface(host:Host,actions:ComponentActions){
     const b=btn(direction===1?"›":"‹",()=>strip.scrollBy({left:direction*strip.clientWidth*.65,behavior:"smooth"}),"mc-arrow");
     b.setAttribute("aria-label",direction===1?"更多组件":"前面的组件");return b;
   }
-  shelf.append(scroll(-1),strip,scroll(1),more,btn("×",hideShelf,"mc-close"));
+  const tray=el("div","","mc-tray"),close=btn("×",hideShelf,"mc-close");
+  close.setAttribute("aria-label","关闭组件栏");
+  strip.append(empty);
+  tray.append(scroll(-1),strip,scroll(1),more,close);
+  shelf.append(bar,tray);filter("常用");
   strip.onwheel=ev=>{if(ev.deltaY&&!ev.ctrlKey){strip.scrollLeft+=ev.deltaY;ev.preventDefault();}};
   const opts={capture:true,signal};
   window.addEventListener("keydown",event=>{
     if(event.isComposing||event.keyCode===229||document.querySelector("dialog[open]"))return;
+    if(event.key==="Escape"&&event.target===search&&search.value){
+      event.preventDefault();event.stopImmediatePropagation();filter("常用");return;
+    }
     if(event.key==="Escape"&&(pending||!shelf.hidden)){
       event.preventDefault();event.stopImmediatePropagation();hideShelf();canvas.focus();return;
     }
@@ -174,7 +241,7 @@ export function componentSurface(host:Host,actions:ComponentActions){
     if(drag?.plan!==moving?.plan)movers=new Set(drag?.plan.movers.map(item=>item.id));
     moving=drag;
     const camera=e.camera,z=camera.zoom,w=canvas.clientWidth,h=canvas.clientHeight;
-    const keep=new Set<string>(),faces=new Set<string>();
+    const faces=new Set<string>();
     // Keep actual faces in a fit-to-window overview of a form or style sheet.
     // A dense dashboard still switches to the lighter canvas pass before zooming out.
     const showFaces=z>=.35||(z>=.15&&controls.size<=192);
@@ -187,7 +254,6 @@ export function componentSurface(host:Host,actions:ComponentActions){
       const at=worldToScreen(drag&&movers.has(id)?{x:origin.x+drag.delta.x,y:origin.y+drag.delta.y}:origin,camera);
       const radius=rotation?Math.hypot(width,height)*z:0;
       if(at.x-radius>w||at.y-radius>h||at.x+width*z+radius<0||at.y+height*z+radius<0)continue;
-      keep.add(id);
       faces.add(id);
       let cell=cells.get(id);
       if(!cell){
@@ -196,14 +262,14 @@ export function componentSurface(host:Host,actions:ComponentActions){
         layer.append(node);cell={node,item};cells.set(id,cell);
       }
       const node=cell.node;
-      if(!node.childElementCount||item!==cell.item||dirty||sourceChanged(item)&&!node.querySelector("textarea:focus,input[type=text]:focus")){
+      if(!node.childElementCount||item!==cell.item||dirty||sourceChanged(item)&&!node.querySelector("textarea:focus,input:focus:not([type=checkbox],[type=radio],[type=range],[role=combobox])")){
         const edit=()=>{if(!e.isLocked(id)){e.select(id);panel.show(item,true);}};
         drawFace(node,item,host,actions,edit);cell.item=item;
       }
       node.classList.toggle("selected",e.selectedIds.includes(id));
       Object.assign(node.style,{width:width+"px",height:height+"px",transform:"translate("+at.x+"px,"+at.y+"px) rotate("+rotation+"rad) scale("+z+")"});
     }
-    for(const [id,{node}] of cells)if(!keep.has(id)){node.remove();cells.delete(id);}
+    for(const [id,{node}] of cells)if(!faces.has(id)){node.remove();cells.delete(id);}
     host.nativeFaces(faces);
     if(!pending&&!e.busy&&shelf.hidden&&arrange?.hidden!==false)panel.sync();
     painted=e.doc;dirty=false;

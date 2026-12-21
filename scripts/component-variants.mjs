@@ -1,10 +1,13 @@
 // Recreate an editable board from the live shelf catalogue. Pipe stdout to an --ops file.
 import {newComponent,presets,skins} from "../features/components.ts";
+import {basicVariants} from "../core/interactions.ts";
 import {layoutsFor,variantHeight,variantsFor} from "../features/component-variants.ts";
 
 const ops=[],pane=1568,columns=["首页","搜索","详情","结算"],names=["林夏","陈嘉","苏言","高原"];
 const tasks=columns.map((_,i)=>({id:"task"+i}));
-const variants=Object.keys(presets).reduce((sum,k)=>sum+Object.keys(variantsFor(k)).length,0);
+// The second board (component-library.mjs) covers specialized inputs and navigation.
+function basics(kind){const labels=variantsFor(kind);return ["default",...basicVariants[kind]].map(v=>[v,labels[v]]);}
+const variants=Object.keys(presets).reduce((sum,k)=>sum+basics(k).length,0);
 function title(id,text,x,y,width,size=18){
   ops.push({op:"create",value:{id,kind:"text",at:{x,y},width,height:size+14,text,
     fontSize:size,fontWeight:size>=18?700:500,colorMode:"auto",color:"#193B56",align:"left",rotation:0}});
@@ -15,7 +18,7 @@ title("tip","每列对应一个页面。点开关、拖滑块，或更改单选�
 function rows(left){
   let y=86;
   return (kind,heading,configure,layout)=>{
-    const entries=Object.entries(variantsFor(kind)),stride=Math.floor((pane-32)/entries.length);
+    const entries=basics(kind),stride=Math.floor((pane-32)/entries.length);
     const suffix=layout??"",labels=entries.map(([,label])=>label).join("  /  ");
     title("head"+kind+suffix,heading+"    ·    "+labels,left+16,y,pane-60);
     y+=46;

@@ -25,6 +25,13 @@ python -X utf8 examples/mgcanvas.py inspect 发布验收台.mgcanvas --kind bind
 
 ## 控件与脚本
 
+先用 `tools --script variants.select` 或实时 `canvas_read {"detail":"status","script":"variants.select"}` 查所需类型，`variants` 返回全表。18 个基础类型共有 132 项预设，使用 `config.settings.variant`。参考[体验走查](../examples/review-controls.json)创建双向联动。用完整编辑器打开，轻量对话预览不支持交互组件。
+
+- `text` 有 search、email、url、tel、time、datetime、month、week、color、otp、tags。颜色用 `#RRGGBB`，标签用顿号，分格码只写虚构演示数字。`textarea` 有 count、code。`date.today` 与 `dates.periods` 是带快捷按钮的日期输入。
+- `select` 有 combobox、listbox、tabs、steps、breadcrumb、tree、cascader。树与级联用 `options:["华东/上海","华东/杭州"]`，值为完整路径。`multi` 有 dropdown、transfer，多选值用顿号。`radio` 和 `multi` 的 segmented 可配排列。标签页等只更新选择值，不自行切换页面。
+- `number` 有 rating、hearts（0–5）、pagination、pager（正整数）。`range` 有 ticks、vertical。`progress` 有 dashboard、striped。`display` 有 badge、alert、avatar、skeleton、spinner、collapse、statistic、empty、timeline、divider。
+- 按钮或表单用 `variant:"leading"` 或 `"icon"` 配合 `icon:"add"|"check"|"edit"|"search"|"arrow"|"save"|"send"|"delete"|"star"|"refresh"|"close"|"more"`。尺寸可省略以便取推荐起始值。反馈可设 `feedback:"info"|"success"|"warning"|"error"|"loading"` 与 `feedbackText`，可选 `size:"small"|"large"`。加载状态阻止操作，错误提示不代替校验。未绑定复选框的 `value:"mixed"` 表示部分选中。旧后端拒绝新字段时别覆盖原件。
+
 直接复用[标准组件示例](../examples/components.json)。它含全部 18 类组件，每类 1 例。只需外观时也使用原生 `control`，不要画假下拉或复选框。优先把多个组件绑定到相同字段，避免重复规则。普通节点、脑图主题和表格只能作为目标。旧热点仅供回读。组件过小时请加宽，尤其要给多选、日期范围和长名称预留空间。可用 `npm run preview -- --file 路径.mgcanvas` 载入浏览器副本，直接测试更改、撤销和重开。
 
 - [对象脚本示例](../examples/component-code.json)直接用 `config.version:2`、`config.script`。先创建被引用对象。`bind(object("移动端验收").completed)` 让开关与任务共用状态，`bind(cell("表格01", 2, 1).text)` 同步指定单元格。保存时转为稳定引用。编号按类型独立递增，重名时使用编程编号，勿猜测已有对象的编号。单元格行列从 1 开始。原生 `target` 的行列从 0 开始。

@@ -13,6 +13,8 @@ npm run preview -- --file "docs/fixtures/Interaction-Table.mgcanvas"
 
 要复测组件，构建后依次执行 `python -B -X utf8 scripts/check-components-browser.py`、`python -B -X utf8 scripts/check-component-gestures.py` 和 `python -B -X utf8 scripts/check-component-variants.py`。覆盖 18 类实际操作、整块右键和拖动、对象脚本、离线保存重开、72 项样式和选项排列。1280 × 720 的全览用例检查 88 个控件及勾选值。画板上至多有 192 个控件时，缩放到 15% 仍展示原生控件。控件更多时，低于 35% 会切换到简化绘制。截图位于 `dist/qa/components/` 和 `dist/qa/gestures/`。用 `node scripts/component-variants.mjs` 输出变体批次，`node scripts/component-gallery.mjs` 输出状态对照，加 `--matrix` 输出 18 × 8 配色对照。
 
+运行 `python -B -X utf8 scripts/check-component-library.py` 会重建并离线打开两张工程，测试 60 项新增预设、状态和排列共 80 个实例，以及 9 个控件与表格共享字段的双向写入。它还会检查明暗主题、键盘输入、面板、组件栏搜索和实时工具的一次撤销。截图在 `dist/qa/controls-plus/`。`node scripts/component-library.mjs` 可单独生成批次。基础样式和新增样式的集合由 `tests/component-variants.test.ts` 对照实际目录检查。
+
 修改前端后，在另一个终端运行 `npm run build`，刷新原地址即可。每次刷新都会重读磁盘工程和最新前端，先导出想保留的改动。用「文件」导出工程后重新打开，核对内容、附件与组件绑定。`Ctrl+C` 停止服务。`--file` 不与 `--lan` 混用。
 
 离线调试用 `node scripts/mgcanvas.mjs preview --file "画板.mgcanvas" --out "离线编辑器.html"`。输出文件名须未被使用。这个 HTML 包含可编辑画板与原始资源，按工程文件保护。它与界面导出的只读 HTML 用途不同。

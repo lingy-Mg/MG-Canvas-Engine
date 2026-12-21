@@ -1,0 +1,18 @@
+[
+  {"op":"create","value":{"id":"heading","kind":"text","at":{"x":16,"y":0},"width":522,"height":50,"text":"移动端体验走查","fontSize":34,"fontWeight":700,"colorMode":"auto","color":"#193B56","align":"left","rotation":0}},
+  {"op":"create","value":{"id":"hint","kind":"text","at":{"x":594,"y":10},"width":614,"height":32,"text":"修改上方控件，或双击下表中的值。两处会同步更新。","fontSize":16,"fontWeight":500,"colorMode":"auto","color":"#193B56","align":"left","rotation":0}},
+  {"op":"table","id":"result","x":16,"y":502,"width":1184,"minRowHeight":50,"headerStyle":{"background":"#2A5559","color":"#FFFFFF","fontWeight":700},"columnWeights":[1.2,1,1.9,1,1,2.1],"cells":[["评审人","环节","检查范围","体验评分","完成度","建议"],["林夏","原型","首页、搜索","4","75","调整空状态提示"]]},
+  {"op":"create","value":{"id":"who","kind":"text","at":{"x":16,"y":84},"width":330,"height":37,"text":"01    评审信息","fontSize":21,"fontWeight":700,"colorMode":"auto","color":"#193B56","align":"left","rotation":0}},
+  {"op":"create","value":{"id":"category","kind":"text","at":{"x":420,"y":84},"width":330,"height":37,"text":"02    覆盖范围","fontSize":21,"fontWeight":700,"colorMode":"auto","color":"#193B56","align":"left","rotation":0}},
+  {"op":"create","value":{"id":"evaluation","kind":"text","at":{"x":834,"y":84},"width":330,"height":37,"text":"03    评分与建议","fontSize":21,"fontWeight":700,"colorMode":"auto","color":"#193B56","align":"left","rotation":0}},
+  {"op":"control","id":"reviewer","x":0,"y":144,"width":384,"height":56,"label":"评审人","config":{"version":2,"kind":"select","options":["林夏","周舟","许晨","陈嘉"],"settings":{"variant":"combobox","required":true},"script":"bind(cell(\"表格01\", 2, 1).text)"}},
+  {"op":"control","id":"phase","x":0,"y":228,"width":384,"height":60,"label":"环节","config":{"version":2,"kind":"select","options":["需求","原型","开发","验收"],"settings":{"variant":"tabs"},"script":"bind(cell(\"表格01\", 2, 2).text)"}},
+  {"op":"control","id":"milestones","x":0,"y":318,"width":384,"height":74,"label":"评审流程","config":{"version":2,"kind":"select","options":["需求","原型","开发","验收"],"settings":{"variant":"steps","hideLabel":true},"script":"bind(cell(\"表格01\", 2, 2).text)"}},
+  {"op":"control","id":"scope","x":404,"y":144,"width":392,"height":58,"label":"页面","config":{"version":2,"kind":"multi","options":["首页","搜索","详情","结算","设置"],"settings":{"variant":"dropdown"},"script":"bind(cell(\"表格01\", 2, 3).text)"}},
+  {"op":"control","id":"switcher","x":404,"y":228,"width":392,"height":174,"label":"检查范围","config":{"version":2,"kind":"multi","options":["首页","搜索","详情","结算","设置"],"settings":{"variant":"transfer","hideLabel":true},"script":"bind(cell(\"表格01\", 2, 3).text)"}},
+  {"op":"control","id":"stars","x":818,"y":144,"width":394,"height":58,"label":"体验","config":{"version":2,"kind":"number","min":0,"max":5,"step":1,"settings":{"variant":"rating"},"script":"bind(cell(\"表格01\", 2, 4).text)"}},
+  {"op":"control","id":"percent","x":818,"y":222,"width":394,"height":72,"label":"完成度","config":{"version":2,"kind":"range","min":0,"max":100,"step":5,"settings":{"variant":"ticks","unit":"%"},"script":"bind(cell(\"表格01\", 2, 5).text)"}},
+  {"op":"control","id":"advice","x":818,"y":312,"width":394,"height":100,"label":"建议","config":{"version":2,"kind":"textarea","settings":{"variant":"count","limit":64},"script":"bind(cell(\"表格01\", 2, 6).text)"}},
+  {"op":"create","value":{"id":"current","kind":"text","at":{"x":16,"y":438},"width":264,"height":37,"text":"评审记录","fontSize":21,"fontWeight":700,"colorMode":"auto","color":"#193B56","align":"left","rotation":0}},
+  {"op":"control","id":"summary","x":820,"y":432,"width":392,"height":52,"label":"完成度","config":{"version":2,"kind":"progress","settings":{"variant":"striped"},"script":"bind(cell(\"表格01\", 2, 5).text)"}}
+]

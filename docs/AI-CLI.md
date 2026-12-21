@@ -601,6 +601,10 @@ python -B scripts/check-ai-browser.py --png --arrange --out (Join-Path $env:TEMP
 
 只在独立组件上触发动作。脑图主题、流程节点、表格等可作为 `target`。用 `control` 新建，`configureInteraction` 和 `configureScript` 仅编辑已有组件。见[原生控件示例](../skills/mg-canvas-diagrams/examples/components.json)。纯前端调试见[带工程预览](Device-Testing.md#纯前端与画板数据)。
 
+用 `tools --script variants` 查看各类型的样式，或用 `tools --script variants.select` 只读选择类。实时调用 `canvas_read` 时传 `{"detail":"status","script":"variants.select"}`。可在 [体验走查批次](../skills/mg-canvas-diagrams/examples/review-controls.json) 中查看评分、标签页、穿梭框与单元格双向同步。控件的 `config.kind` 表示数据类型，`config.settings.variant` 选择具体控件。推荐只查询要用的类型。旧引擎不认识新增字段时，先换用更新的引擎。
+
+例如 `{"op":"control","id":"rating","label":"体验","x":80,"y":100,"config":{"version":1,"kind":"number","min":0,"max":5,"step":1,"value":"4","settings":{"variant":"rating","feedback":"success","feedbackText":"已记录"}}}`。可省略宽高采用该样式的起始尺寸。给长标题和大字号留出额外空间。`canvas_snapshot` 只含画布像素，浏览器界面截图才能看到原生控件和弹层。详见[组件指南](Interaction-Guide.md#查找组件与调整状态)。
+
 [双向同步示例](../skills/mg-canvas-diagrams/examples/component-code.json)展示了 `config.version:2` 的对象语法。`config.script` 可直接写 `bind(object("主题01").completed)` 或 `bind(cell("表格01", 2, 1).text)`。先创建被引用对象，名称重复时用编程编号。保存后立即解析为稳定内部引用。仅含 `bind` 时无需脚本授权，调用 `inspectInteraction` 查看 `source`。输入类组件的变化脚本可监听自身，按钮脚本只预演。可用 `tools --script object`、`tools --script bind`、`tools --script cell` 查询语法。
 
 完整写法见[交互画板指南](../skills/mg-canvas-diagrams/references/interactions.md)。在仓库根目录试用[发布验收台](../skills/mg-canvas-diagrams/examples/interactive-ops.json)，输出路径须未占用。

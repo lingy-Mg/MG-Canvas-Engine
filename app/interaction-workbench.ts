@@ -98,7 +98,7 @@ function mount(host:Host){
       if(!c||key!==id||!isComponent(doc.objects[id])||!available(id)||c.disabled)throw new Error("控件未启用、已锁定或隐藏");
       if(["progress","display"].includes(c.kind)&&c.command!=="script")return;
       const get=lookup(doc);
-      if(!enabled(get,id,c)||c.settings?.readOnly)throw new Error("控件只读或条件不满足");
+      if(!enabled(get,id,c)||c.settings?.readOnly||c.settings?.feedback==="loading")throw new Error("控件只读或条件不满足");
       const cmd=commandKind(c),activation=e.prepareInteraction;
       if(cmd==="outline"||cmd==="focus"||cmd==="filter"){
         if(!c.target||c.target.lost||!available(c.target.id))throw new Error("目标已失效、锁定或隐藏");
@@ -337,7 +337,8 @@ function mount(host:Host){
         const before=base(id)?.interaction,after=get(id)?.interaction;
         if(before===after)continue;
         if(before?.links!==after?.links||before?.effects!==after?.effects||before?.trigger!==after?.trigger||
-          before?.disabled!==after?.disabled||before?.target!==after?.target||before?.field!==after?.field)rebuild=true;
+          before?.disabled!==after?.disabled||before?.target!==after?.target||before?.field!==after?.field||
+          (before?.effects||after?.effects||before?.trigger||after?.trigger)&&before?.settings!==after?.settings)rebuild=true;
         const active=authorization?.get(id);
         if(active&&authorization&&active.config!==after){
           if(!after||signature(active.config)!==signature(after)){

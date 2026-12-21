@@ -12,7 +12,7 @@ export function editInputs(host:Host,id:string,c:Interaction,submit:(writes:Writ
   const title=(key:string)=>readField(get,{id:key},"text")||kinds[doc.objects[key].interaction!.kind];
   const ids=form?doc.order.filter(key=>{
     const a=doc.objects[key].interaction;
-    return isComponent(doc.objects[key])&&a&&a.settings?.group===c.settings?.group&&!!a.settings?.group&&!a.disabled&&!a.settings.readOnly&&
+    return isComponent(doc.objects[key])&&a&&a.settings?.group===c.settings?.group&&!!a.settings?.group&&!a.disabled&&!a.settings.readOnly&&a.settings.feedback!=="loading"&&
       !["form","display","progress","task","gantt","button","hotspot"].includes(a.kind);
   }).sort((a,b)=>(get(a)?.interaction?.settings?.order??Infinity)-(get(b)?.interaction?.settings?.order??Infinity)):[id];
   if(!ids.length||ids.length>128)throw new Error("请为表单指定同组的 1 至 128 个输入控件");
@@ -67,6 +67,7 @@ export function editInputs(host:Host,id:string,c:Interaction,submit:(writes:Writ
         read=()=>start.value;last=()=>end.value;
       }else if(a.kind==="checkbox"||a.kind==="switch"){
         const check=input("","checkbox");check.checked=value==="true";
+        if(!reset&&a.kind==="checkbox"&&!a.target&&value==="mixed")check.indeterminate=true;
         if(!reset&&field==="completed"&&!check.checked){const count=readField(get,ref,"count");check.indeterminate=!!count&&!count.startsWith("0/");}
         if(a.kind==="switch")check.setAttribute("role","switch");
         block.append(labelled(label,check));
@@ -119,7 +120,11 @@ export function editInputs(host:Host,id:string,c:Interaction,submit:(writes:Writ
           read=()=>checks.filter(x=>x.check.checked).map(x=>x.check.value).join("、");
         }
       }else{
-        const edit=a.kind==="textarea"?el("textarea"):input("",a.kind==="variable"?"text":a.kind);
+        const variant=p?.variant??"";
+        const type=a.kind==="text"&&["search","tel","url","email","time","week","month","datetime"].includes(variant)?
+          variant==="datetime"?"datetime-local":variant:a.kind==="variable"?"text":a.kind;
+        const edit=a.kind==="textarea"?el("textarea"):input("",type);
+        if(variant==="otp"){edit.inputMode="numeric";edit.placeholder="仅填写演示数字";}
         if(edit instanceof HTMLInputElement&&(a.kind==="number"||a.kind==="range")){
           edit.min=String(a.min??0);edit.max=String(a.max??100);edit.step=String(a.step??1);
         }

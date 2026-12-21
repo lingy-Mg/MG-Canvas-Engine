@@ -3,6 +3,8 @@ import {isId,isRecord} from "../core/document.ts";
 import {flowGroupOf} from "../core/flow-groups.ts";
 import {bindCell} from "../core/binding-keys.ts";
 import type {CellLink,Interaction,Reference} from "../core/interactions.ts";
+import {controlStyles} from "./component-library.ts";
+import {footprint,variantHeight} from "./component-variants.ts";
 import {controls,fields,commands,validInteraction} from "../core/interactions.ts";
 import type {Transaction,ChangeSet} from "../core/history.ts";
 import {shapePreset} from "./flow.ts";
@@ -39,12 +41,19 @@ export function scriptDirectory(){
   output["require"]='(条件,"说明")';
   output.functions=functions.join(", ");
   output.controls=controls.filter(k=>k!=="hotspot").join(", ");
+  output.variants="variants 或 variants.kind 按需查样式，settings.variant 设置。尺寸默认按样式推荐。";
   output.commands=commands.join(", ");
   output.fields=fields.join(", ");
   for(const [name,[,caption]] of Object.entries(hostActions))output["request."+name]=caption+" · 需工作台单独确认";
   return output;
 }
 export function scriptHelp(query:string){
+  if(query==="variants"||query.startsWith("variants.")){
+    if(query==="variants.")bad("未知控件类型");
+    const result=controlStyles(query.split(".")[1]);
+    if(!Object.keys(result).length||query.split(".").length>2)bad("未知控件类型");
+    return result;
+  }
   const index=scriptDirectory();
   if(!query||query==="index")return {families:[...new Set(Object.keys(index).map(name=>name.split(".")[0]))]};
   const prefix=query.endsWith(".")?query:query+".";
@@ -54,7 +63,11 @@ export function scriptHelp(query:string){
 }
 
 export function makeControl(id:string,op:Args):BoardObject{
-  const {x,y,label,width=192,height=52}=op;
+  const c=validInteraction(op.config)?op.config:undefined;
+  const footprintHint=footprint(c?.settings?.variant);
+  const {x,y,label,width=footprintHint?.[0]??192}=op;
+  const height=op.height!==undefined?op.height:(c&&integer(width)&&(footprintHint||c.settings?.feedback||c.settings?.size)?
+    Math.max(52,variantHeight(c,width)):52);
   if(!integer(x)||!integer(y)||!integer(width)||!integer(height)||width<1||height<1||
     typeof label!=="string"||label.length>MAX_LABEL_LENGTH)throw new Error("检查控件名称、整数坐标和正整数尺寸");
   return {...shapePreset("process",{x,y},id),at:{x,y},label,width,height};

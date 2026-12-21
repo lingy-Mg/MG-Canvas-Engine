@@ -1,0 +1,30 @@
+/* Native controls inherit the component swatch and remain usable at board zoom. */
+.mc-search,.mc-counted,.mc-digits,.mc-tags{position:relative;flex:1;border-radius:inherit}
+.mc-search{color:var(--mc-ink)}
+.mc-search::before,.mc-search::after{content:"";position:absolute;pointer-events:none;opacity:.68}
+.mc-search::before{left:11px;top:calc(50% - 7px);width:9px;height:9px;border:1.6px solid;border-radius:50%}
+.mc-search::after{left:21px;top:calc(50% + 3px);width:6px;height:2px;transform:rotate(45deg);transform-origin:left center;background:currentColor;border-radius:1px}
+.mc-face .mc-search input[type=search]{padding-inline:34px 30px}
+.mc-search input::-webkit-search-cancel-button{appearance:none}
+.mc-widget .mc-clear,.mc-widget .mc-chip button{width:20px;height:20px;flex:none;border-radius:50%;padding:0;font-size:16px;line-height:1}
+.mc-widget .mc-clear{position:absolute;right:6px;top:50%;transform:translateY(-50%);background:color-mix(in srgb,currentColor 9%,transparent)}
+.mc-widget :is(.mc-clear,.mc-chip button):hover{background:color-mix(in srgb,currentColor 20%,transparent)}
+.mc-face[data-variant=color]{gap:7px}
+.mc-face[data-variant=color] input[type=color]{padding:4px;flex:0 0 37px;height:34px;cursor:pointer}
+.mc-face input[type=color]::-webkit-color-swatch-wrapper{padding:0}
+.mc-face input[type=color]::-webkit-color-swatch{border:1px solid #80808050;border-radius:5px}
+.mc-face input[type=color]::-moz-color-swatch{border:1px solid #80808050;border-radius:5px}
+.mc-face[data-variant=color] input[type=text],.mc-face[data-variant=code] textarea{font:13px/1.5 ui-monospace,Consolas,monospace;tab-size:2}
+.mc-face[data-variant=datetime] input[type=datetime-local]{padding-inline:5px;font-size:13px}
+.mc-widget .mc-face :is(input,textarea):user-invalid,.mc-widget .mc-counted textarea:invalid,.mc-widget .mc-digits[aria-invalid=true] input{border-color:var(--danger)}
+.mc-counted{height:100%;color:var(--mc-ink)}
+.mc-face .mc-counted textarea{padding-bottom:23px}
+.mc-counted small{position:absolute;bottom:5px;right:13px;font:12px/1.2 var(--workspace-font,system-ui,sans-serif);pointer-events:none;opacity:.75}
+.mc-digits{display:flex;gap:clamp(2px,2%,7px)}
+.mc-face .mc-digits input[type=text]{flex:1;padding:4px 0;text-align:center;font:600 17px/1.1 ui-monospace,Consolas,monospace;border-radius:6px;min-height:34px}
+.mc-digits input:focus{outline:2px solid var(--brand);outline-offset:-2px}
+.mc-tags{display:flex;flex-wrap:wrap;align-items:center;gap:4px;max-height:100%;overflow:auto;scrollbar-width:thin;padding:4px 6px;background:var(--mc-fill);border:1px solid var(--mc-edge);color:var(--mc-ink)}
+.mc-tags:focus-within{outline:2px solid var(--brand);outline-offset:1px}
+.mc-face .mc-tags input[type=text]{order:1;flex:1 0 70px;height:24px;min-height:24px;background:transparent;border:none;outline:none;padding:0 2px}
+.mc-chip{display:inline-flex;align-items:center;gap:3px;height:24px;max-width:100%;padding:1px 2px 1px 8px;background:color-mix(in srgb,currentColor 9%,transparent);font-size:13px;border-radius:6px}
+.mc-chip>span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}

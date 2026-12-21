@@ -781,6 +781,9 @@ test("AI authors a linked report, rehearses a script without running it and comm
   const operations=JSON.parse(readFileSync("skills/mg-canvas-diagrams/examples/interactive-ops.json","utf8"));
   const help=await b.call("canvas_read",{detail:"status",script:"table.bind",ops:["control","configureScript","mapRecords"]});
   assert.deepEqual(Object.keys(help.script as object),["table.bind"]);
+  const styles=await b.call("canvas_read",{detail:"status",script:"variants.select"});
+  assert.match((styles.script as {select:string}).select,/combobox.*tree.*cascader/);
+  await b.call("canvas_read",{detail:"status",script:"variants.unknown"},"INVALID");
   await b.call("canvas_read",{detail:"status",script:"bad.command"},"INVALID");
   await b.call("canvas_read",{detail:"full",script:"table"},"INVALID");
   const draft=await b.call("canvas_plan",{baseRevision,operations,brief:true,retain:true});

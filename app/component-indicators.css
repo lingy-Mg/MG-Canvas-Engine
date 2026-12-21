@@ -1,0 +1,84 @@
+/* Use the same eight skins and theme tokens as regular canvas controls. */
+.mc-rating,.mc-pagination,.mc-indicator,.mc-marked-range,.mc-gauge,.mc-indicator-text{
+  user-select:none;touch-action:none;font-variant-numeric:tabular-nums}
+.mc-rating,.mc-pagination,.mc-indicator{display:flex;align-items:center;flex:1;gap:8px}
+.mc-rating{gap:0;max-width:166px}
+.mc-rating label{display:grid;place-items:center;position:relative;flex:1;height:34px;cursor:pointer}
+.mc-widget .mc-rating input[type=radio]{position:absolute;inset:0;width:100%;height:100%;opacity:0}
+.mc-rating svg{display:block;width:min(88%,26px);fill:transparent;stroke:var(--muted);stroke-width:1.5;stroke-linejoin:round}
+.mc-rating label:has(:focus-visible){outline:2px solid var(--focus);outline-offset:-1px;border-radius:6px}
+.mc-rating label.mc-earned svg{stroke:var(--mc-accent);fill:var(--mc-accent)}
+.mc-widget:not(.mc-tinted) [data-variant=hearts] .mc-rating{--mc-accent:#e34f68}
+.mc-widget.mc-tinted .mc-rating{background:var(--mc-fill);border-radius:8px;padding:0 4px;--mc-accent:var(--mc-ink);--muted:var(--mc-ink)}
+.mc-rating:has(input:enabled:hover) label svg{stroke:var(--mc-accent);fill:var(--mc-accent)}
+.mc-rating:has(input:enabled:hover) label:hover~label svg{stroke:var(--muted);fill:transparent}
+
+.mc-pagination{gap:4px;font-size:13px;border-radius:inherit}
+.mc-pagination button{flex:1;max-width:34px;height:32px;color:var(--text);padding:0 2px}
+.mc-pagination button svg,.mc-indicator button svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.mc-pagination button:enabled:hover,.mc-marks button:enabled:hover{color:var(--accent-ink);background:var(--soft)}
+.mc-pagination button:disabled{opacity:.4;cursor:default}
+.mc-widget .mc-pagination button[aria-current=page]{background:var(--brand);color:var(--on-brand);font-weight:650}
+.mc-tinted .mc-pagination button[aria-current=page]{background:var(--mc-fill);color:var(--mc-ink);border:1px solid var(--mc-edge)}
+.mc-pagination span{white-space:nowrap;flex:none;color:var(--muted)}
+.mc-widget .mc-pagination input[type=number]{width:3.5em;text-align:center;appearance:textfield;padding-inline:3px}
+.mc-pagination input::-webkit-inner-spin-button{appearance:none}
+
+.mc-marked-range{display:flex;flex:1;flex-direction:column;justify-content:center;gap:1px}
+.mc-marked-range input[type=range]{flex:none;width:100%;height:22px;touch-action:none}
+.mc-face[data-variant=ticks]{padding-left:4px;gap:13px}
+.mc-marks{position:relative;height:23px;margin-inline:8px}
+.mc-marks button{position:absolute;top:0;transform:translateX(-50%);width:25%;max-width:40px;overflow:hidden;
+  font-size:11px;color:var(--muted);padding:1px 0;height:23px;flex-direction:column;gap:2px}
+.mc-marks button::before{content:"";width:1px;height:4px;background:currentColor}
+.mc-face[data-variant=vertical]{flex-direction:column;padding:8px 4px;gap:6px}
+.mc-face[data-variant=vertical] .mc-label{width:auto;max-width:100%}
+.mc-face[data-variant=vertical] .mc-marked-range{min-height:0;align-items:center}
+.mc-face[data-variant=vertical] input[type=range]{writing-mode:vertical-lr;direction:rtl;flex:1;width:32px;height:100%;min-height:32px}
+.mc-face[data-variant=vertical] output{text-align:center}
+.mc-face[data-variant=striped] progress{height:14px;
+  --mc-stripes:repeating-linear-gradient(-45deg,#fff5 0 5px,transparent 5px 10px)}
+.mc-face[data-variant=striped] progress::-webkit-progress-value{background:var(--mc-stripes),var(--mc-accent)}
+.mc-face[data-variant=striped] progress::-moz-progress-bar{background:var(--mc-stripes),var(--mc-accent)}
+.mc-face[data-variant=dashboard] progress{position:absolute;width:1px;min-width:0;height:1px;clip-path:inset(50%)}
+.mc-gauge{display:grid;place-items:center;height:100%;max-height:120px;aspect-ratio:100/90;max-width:100%}
+.mc-gauge :is(svg,.mc-amount){grid-area:1/1}
+.mc-gauge svg{width:100%;height:100%;fill:none;stroke-width:8;stroke:var(--line);stroke-linecap:round}
+.mc-gauge path+path{stroke:var(--mc-accent)}
+.mc-gauge .mc-amount{font-weight:650;font-size:18px}
+
+.mc-indicator{max-height:100%;gap:11px;border-radius:inherit;overflow:hidden}
+.mc-indicator-body{display:flex;flex-direction:column;gap:3px;flex:1}
+.mc-indicator .mc-label{max-width:100%;font-weight:600}
+.mc-indicator-text{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mc-face[data-variant=badge] .mc-indicator-text{display:block;min-width:23px;border-radius:16px;text-align:center;
+  font-size:12px;line-height:23px;font-weight:600;color:var(--on-brand);background:var(--brand);padding:0 7px}
+.mc-tinted [data-variant=badge] .mc-indicator-text{color:var(--mc-ink);background:var(--mc-fill);border:1px solid var(--mc-edge)}
+.mc-face:is([data-variant=alert],[data-variant=statistic],[data-variant=collapse]) .mc-indicator{
+  color:var(--mc-ink);background:var(--mc-fill);border:1px solid var(--mc-edge);padding:10px 14px}
+.mc-face[data-variant=alert] .mc-indicator{padding:8px 12px}
+.mc-face[data-variant=alert] .mc-indicator-text,.mc-face[data-variant=spinner] .mc-indicator-text{font-size:13px;opacity:.86}
+.mc-info,.mc-avatar{display:grid;place-items:center;flex:none;border-radius:50%;font-weight:650}
+.mc-info{width:20px;height:20px;background:var(--mc-ink);color:var(--mc-fill);font:700 14px Georgia,serif}
+.mc-avatar{width:40px;height:40px;background:var(--soft);color:var(--accent-ink)}
+.mc-tinted .mc-avatar,.mc-tinted [data-variant=spinner] .mc-spinner{background:var(--mc-fill);color:var(--mc-ink)}
+.mc-indicator:has(.mc-avatar,.mc-spinner) .mc-label,.mc-face[data-variant=statistic] .mc-label{font-size:12px;font-weight:500;opacity:.78}
+.mc-face[data-variant=statistic] .mc-indicator{height:100%;padding:10px 16px}
+.mc-face[data-variant=statistic] .mc-indicator-text{font-size:26px;line-height:1.25;font-weight:650;letter-spacing:-.025em}
+.mc-face[data-variant=collapse] .mc-indicator{display:flex;flex-direction:column;gap:0;padding:0;align-self:flex-start}
+.mc-indicator button{width:100%;justify-content:space-between;padding:10px 12px;color:inherit}
+.mc-indicator button:focus-visible{outline-offset:-3px}
+.mc-indicator button:hover{background:color-mix(in srgb,currentColor 6%,transparent)}
+.mc-indicator button[aria-expanded=true] svg{transform:rotate(180deg)}
+.mc-face[data-variant=collapse] .mc-indicator-text{width:100%;white-space:pre-wrap;overflow:auto;
+  overflow-wrap:anywhere;font-size:13px;padding:9px 12px;border-top:1px solid var(--mc-edge);scrollbar-width:thin}
+.mc-spinner{width:22px;height:22px;border:2px solid var(--line);border-top-color:var(--mc-accent);
+  border-radius:50%;flex:none;animation:mc-spin .78s linear infinite}
+.mc-bones{display:grid;grid-template-columns:36px 1fr;gap:7px 12px;align-items:center;flex:1;animation:mc-pulse 1.7s ease-in-out infinite alternate}
+.mc-bones i{background:color-mix(in srgb,var(--text) 14%,transparent);height:10px;border-radius:5px}
+.mc-bones i:first-child{grid-row:1/3;height:36px;border-radius:50%}
+.mc-bones i:last-child{width:68%}
+.mc-tinted .mc-bones i{background:color-mix(in srgb,var(--mc-fill),var(--mc-edge) 32%)}
+@keyframes mc-spin{to{transform:rotate(360deg)}}
+@keyframes mc-pulse{to{opacity:.5}}
+@media(prefers-reduced-motion:reduce){.mc-spinner,.mc-bones{animation:none}}

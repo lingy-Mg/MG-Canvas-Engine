@@ -56,7 +56,7 @@ const nativeObject:ToolSchema={type:"object",required:["id","kind"],properties:{
   kind:choice("shape","connector","text","mindmap","ink","image","attachment","path","table","calendar","section")},
   description:"Complete native object. Inspect a similar object with detail:full. Supply a fresh id and preserve required geometry and references."};
 const configFields:ToolSchema={type:"object",required:["version","kind"],
-  description:"Native Interaction. v1 basic, v2 extended scripts. Standalone components only. V2 script accepts object(name), cell(table,1,1), or first-line bind(object(name).field) with quoted names. Change can watch own value. Use settings.variant, layout, hideLabel. Use canvas_read detail:status script:index."};
+  description:"Native Interaction. v1 basic, v2 extended scripts. Standalone components only. V2 script accepts object(name), cell(table,1,1), or first-line bind(object(name).field) with quoted names. Change can watch own value. Use settings.variant, layout, hideLabel, size, feedback. Discover styles with canvas_read detail:status script:variants or variants.text."};
 const recordTarget=schemaObject({id:stableId,topicId:stableId},["id"]);
 const cellPoint={id:stableId,row:index,col:index};
 const assetFields={assetId:stableId,base64:{type:"string",description:"Original Base64 without data URL prefix. Desktop arguments are limited to 1 MiB. Use disk file operations for large inputs."}};
@@ -165,7 +165,7 @@ const operations={type:"array",minItems:1,maxItems:1000,items:editOperation} sat
 const brief={type:"boolean",description:"Return counts and concise findings instead of bounds and repeated hints."} satisfies ToolSchema;
 const statusReadSchema=schemaObject({...canvasReadSchema.properties,
   detail:choice("summary","full","context","outline","status"),
-  script:{...text(64),description:"With status, look up script signatures by family or name (index, controls, table, task.complete)."},
+  script:{...text(64),description:"With status, look up script signatures by family or name (index, variants, variants.select, controls, table, task.complete)."},
   ops:{type:"array",items:stableId,minItems:1,maxItems:5,uniqueItems:true,
     description:"With detail:status request full schemas for 1–5 edit operations, e.g. ['table','cell']."},
 });

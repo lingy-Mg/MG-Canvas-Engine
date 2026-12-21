@@ -255,7 +255,7 @@ export function choices(get:Lookup,c:Interaction,gate?:string){
   return (c.options??[]).filter((_,i)=>!c.settings?.match?.[i]||c.settings.match[i]===active);
 }
 export function controlWrites(get:Lookup,id:Id,input?:string,end?:string,gate?:string,c=get(id)?.interaction):Write[]{
-  if(!c||c.disabled||c.settings?.readOnly||(gate!==undefined&&c.settings?.when?gate!==c.settings.when:!enabled(get,id,c)))throw new Error("控件未启用或只读");
+  if(!c||c.disabled||c.settings?.readOnly||c.settings?.feedback==="loading"||(gate!==undefined&&c.settings?.when?gate!==c.settings.when:!enabled(get,id,c)))throw new Error("控件未启用或只读");
   const writes=c.kind==="form"?[]:primaryWrites(get,id,input,end,gate,c);
   if(c.effects?.some(a=>a.click)){
     const old=c.kind==="form"?"false":readField(get,controlSource(id,c),controlField(c))??"";
@@ -313,11 +313,45 @@ function primaryWrites(get:Lookup,id:Id,input?:string,end?:string,gate?:string,c
   return [{target,field,value}];
 }
 
+// Match canvas inputs and form/MCP submissions. These strings are data, never executable content.
+function validateTextInput(variant:string|undefined,value:string,limit?:number){
+  const time=/^(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d{1,3})?)?$/;
+  switch(variant){
+    case "email":
+      if(!/^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)*$/.test(value)||
+        value.split("@")[1].split(".").some(s=>s.length>63||s.startsWith("-")||s.endsWith("-")))fail("请填写有效的邮箱地址");
+      break;
+    case "url":if(!URL.canParse(value))fail("请填写完整网址");break;
+    case "color":if(!/^#[0-9a-fA-F]{6}$/.test(value))fail("请填写 #RRGGBB 颜色");break;
+    case "otp":{
+      const n=limit&&limit>=4&&limit<=8?limit:6;
+      if(value.length!==n||!/^[0-9]+$/.test(value))fail("请填写 "+n+" 位数字");
+      break;
+    }
+    case "month":if(calendarDay(value+"-01")===undefined)fail("请填写有效的月份");break;
+    case "week":{
+      const year=value.slice(0,4),week=Number(value.slice(6));
+      const first=calendarDay(year+"-01-01");
+      if(!/^\d{4}-W\d{2}$/.test(value)||first===undefined||week<1||week>53)fail("请填写有效的周");
+      if(week===53){
+        const weekday=new Date(year+"-01-01T00:00:00Z").getUTCDay();
+        if(weekday!==4&&(weekday!==3||calendarDay(year+"-02-29")===undefined))fail("该年没有第 53 周");
+      }
+      break;
+    }
+    case "time":if(!time.test(value))fail("请填写有效的时间");break;
+    case "datetime":
+      if(value[10]!=="T"||calendarDay(value.slice(0,10))===undefined||!time.test(value.slice(11)))fail("请填写有效的日期和时间");
+      break;
+  }
+}
+
 export function validateValue(c:Interaction,value:string,list:readonly string[],formInput=false){
   const check=["checkbox","switch"].includes(c.kind);
   if(c.settings?.required&&(!value.trim()||formInput&&check&&value!=="true"))fail("请填写必填项");
   if(check&&!["true","false"].includes(value))fail("需要有效的勾选状态");
   if(c.settings?.limit&&Array.from(value).length>c.settings.limit)fail("超过最大字数 "+c.settings.limit);
+  if(c.kind==="text"&&value)validateTextInput(c.settings?.variant,value,c.settings?.limit);
   if(c.kind==="date"&&value&&calendarDay(value)===undefined)fail("请填写有效日期");
   if(c.kind==="range"||c.kind==="number"&&value!==""){
     const n=Number(value);
@@ -384,7 +418,7 @@ export function watchRules(doc:BoardDocument,programs?:ReadonlyMap<Id,Activation
   let links:TaskLinks|undefined=active;
   for(const [key,c] of entries(doc)){
     const id=ownerId(key),program=programs?.get(key);
-    if(!c||c.disabled)continue;
+    if(!c||c.disabled||c.settings?.feedback==="loading")continue;
     if(c.links)(links??=new TaskLinks()).add(c);
     if(key!==id||!isComponent(doc.objects[id]))continue;
     const effects=c.effects?.filter(a=>!a.click);

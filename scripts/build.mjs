@@ -115,7 +115,9 @@ const interpreter=await build({...browserModuleOptions,entryPoints:["app/interac
 const workbench=await build({...browserModuleOptions,entryPoints:["app/interaction-workbench.ts"],
   define:{__INTERACTION_WORKER__:JSON.stringify(interpreter.outputFiles[0].text),
     __INTERACTION_HELP__:JSON.stringify(await readFile("docs/Scripting.md","utf8")),
-    __INTERACTION_STYLES__:JSON.stringify(await readFile("app/interactions.css","utf8"))}});
+    __INTERACTION_STYLES__:JSON.stringify((await Promise.all(
+      ["interactions","component-library","component-inputs","component-choices","component-indicators"].map(name=>readFile("app/"+name+".css","utf8"))
+    )).join("\n"))}});
 for(const part of [interpreter,workbench]){
   if(part.outputFiles.length!==1||Object.values(part.metafile.outputs).some(output=>output.imports.length)||
      Object.keys(part.metafile.inputs).some(file=>file.startsWith("tests/")||file==="session/editor.ts"))

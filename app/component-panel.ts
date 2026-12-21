@@ -1,6 +1,7 @@
 import {validInteraction,type Interaction} from "../core/interactions.ts";
 import {isComponent,skins,standardFill,type Component} from "../features/components.ts";
-import {variantsFor,layoutsFor,variantHeight} from "../features/component-variants.ts";
+import {componentIcons,feedbackLabels} from "../features/component-library.ts";
+import {variantsFor,layoutsFor,variantHeight,footprint} from "../features/component-variants.ts";
 import {validateValue} from "../features/interaction-edits.ts";
 import {scriptObjects} from "../features/script-objects.ts";
 import type {Program} from "../features/interaction-script.ts";
@@ -69,9 +70,14 @@ export function componentPanel(host:Host,actions:ComponentActions){
     function update(patch:Partial<Interaction>){
       const interaction=compact({...c,...patch});
       if(interaction.kind!=="hotspot"){
-        const fit=patch.options||p?.variant!==interaction.settings?.variant||p?.layout!==interaction.settings?.layout||p?.hideLabel!==interaction.settings?.hideLabel;
-        const baseline=variantHeight(c,item.width),height=variantHeight(interaction,item.width);
-        put({...item,interaction,...(fit?{height:item.height===baseline?height:Math.max(item.height,height)}:{})} as Component);
+        const styleChanged=p?.variant!==interaction.settings?.variant;
+        const fit=patch.options||styleChanged||p?.layout!==interaction.settings?.layout||p?.hideLabel!==interaction.settings?.hideLabel||
+          p?.size!==interaction.settings?.size||p?.feedback!==interaction.settings?.feedback;
+        const hint=styleChanged&&footprint(interaction.settings?.variant);
+        const width=hint?Math.max(item.width,hint[0]):item.width;
+        const baseline=variantHeight(c,item.width),height=variantHeight(interaction,width);
+        const nextHeight=item.height===baseline?height:Math.max(item.height,height);
+        put({...item,interaction,...(fit?{width,height:nextHeight}:{})} as Component);
       }
     }
     function setSettings(patch:Partial<Interaction["settings"]>){update({settings:compact({...p,...patch})});}
@@ -89,13 +95,35 @@ export function componentPanel(host:Host,actions:ComponentActions){
       title.checked=!p?.hideLabel;title.onchange=()=>setSettings({hideLabel:title.checked?undefined:true});
       body.append(labelled("显示标题",title));
     }
-    const variants=variantsFor(kind),layouts=layoutsFor(kind);
+    const variants=variantsFor(kind),layouts=layoutsFor(kind,p?.variant);
     const style=choose(variants,p?.variant??"default"),layout=choose(layouts,p?.layout??"row");
-    style.onchange=()=>setSettings({variant:style.value==="default"?undefined:style.value});
+    style.onchange=()=>{
+      const variant=style.value==="default"?undefined:style.value;
+      const setDigits=variant==="otp"&&(p?.limit===undefined||p.limit<4||p.limit>8);
+      setSettings({variant,...(setDigits?{limit:6}:p?.variant==="otp"&&variant!=="otp"?{limit:undefined}:{})});
+    };
     layout.onchange=()=>setSettings({layout:layout.value==="row"?undefined:layout.value as "grid"|"column"});
     const preview=row(labelled("样式",style));
     if(Object.keys(layouts).length)preview.append(labelled("排列",layout));
     body.append(preview);
+    if(p?.variant==="leading"||p?.variant==="icon"){
+      const icon=choose(componentIcons,p.icon??(kind==="form"?"edit":"add"));
+      icon.onchange=()=>setSettings({icon:icon.value as keyof typeof componentIcons});
+      body.append(labelled("图标",icon));
+    }
+    if(["text","textarea","variable","number","select","radio","multi","dates","date","checkbox","switch"].includes(kind)){
+      const required=input("","checkbox");required.checked=!!p?.required;
+      required.onchange=()=>setSettings({required:required.checked||undefined});
+      body.append(labelled(kind==="switch"||kind==="checkbox"?"必须勾选":"必填",required));
+    }
+    if(kind==="checkbox"&&!c.target){
+      const checked=choose({false:"未选中",true:"选中",mixed:"部分选中"},c.value??"false");
+      checked.onchange=()=>update({value:checked.value});
+      body.append(labelled("勾选状态",checked));
+    }
+    if(p?.variant==="tree"||p?.variant==="cascader")body.append(el("p","用 / 分级，例如 华东/杭州/西湖。"));
+    if(p?.variant==="timeline")body.append(el("p","用顿号分隔时间线上的各项。"));
+    if(p?.variant==="otp")body.append(el("p","演示码会随画板保存，请勿填写真实验证码。"));
     if(kind==="variable")body.append(el("p","在此输入一个值，其他组件可以用它的编号读写 .value。只想展示结果时请用动态文本。"));
     if(force&&view.querySelector(".mc-widget:focus-within :focus-visible"))name.focus({preventScroll:true});
     if(["select","multi","radio"].includes(kind)){
@@ -155,6 +183,15 @@ export function componentPanel(host:Host,actions:ComponentActions){
     if(["text","textarea","variable","number"].includes(kind))
       field("占位提示",p?.help??"",v=>setSettings({help:v||undefined}));
     if(["text","textarea","variable"].includes(kind)){
+      const digits=p?.variant==="otp";
+      const limit=field(digits?"位数（4–8）":"最多字数",String(p?.limit??(digits?6:"")),v=>{
+        if(!v&&!digits)return setSettings({limit:undefined});
+        if(!Number.isInteger(+v)||+v<(digits?4:1)||+v>(digits?8:12000))return warn(digits?"位数应为 4 至 8":"请输入 1 至 12000 的整数");
+        setSettings({limit:+v});
+      },"number");
+      limit.min=digits?"4":"1";limit.max=digits?"8":"12000";limit.placeholder="不限";
+    }
+    if(["text","textarea","variable"].includes(kind)&&!["otp","tags"].includes(p?.variant??"")){
       const timing=choose({commit:"回车或移开焦点",live:"输入停顿时同步"},p?.liveInput?"live":"commit");
       timing.onchange=()=>setSettings({liveInput:timing.value==="live"?true:undefined});
       body.append(labelled("更新时机",timing));
@@ -179,6 +216,16 @@ export function componentPanel(host:Host,actions:ComponentActions){
       appearance.append(labelled("形状",corners));
     }
     body.append(appearance);
+    const size=choose({small:"小号",default:"标准",large:"大号"},p?.size??"default");
+    size.onchange=()=>setSettings({size:size.value==="default"?undefined:size.value as "small"|"large"});
+    const feedback=choose({none:"无",...feedbackLabels},p?.feedback??"none");
+    feedback.onchange=()=>setSettings({feedback:feedback.value==="none"?undefined:feedback.value as keyof typeof feedbackLabels});
+    body.append(row(labelled("字号",size),labelled("反馈",feedback)));
+    if(p?.feedback){
+      const hint=field("反馈文字",p.feedbackText??"",v=>setSettings({feedbackText:v.trim()||undefined}));
+      hint.placeholder=feedbackLabels[p.feedback];hint.maxLength=160;
+      if(p.feedback==="loading")body.append(el("p","加载中暂停操作。完成后将反馈改回“无”。"));
+    }
     body.append(codeSection(host,item,actions));
     if(c.trigger)body.append(btn(actions.authorized(id)?"撤销本次自动脚本授权":"审核自动脚本",()=>actions.authorized(id)?actions.revoke():actions.authorize()));
     root.scrollTop=force||opening?0:oldScroll;

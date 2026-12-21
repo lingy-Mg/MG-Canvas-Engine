@@ -4097,7 +4097,7 @@ listen(document,"keydown",event=>{
   }
   if(event.isComposing||event.keyCode===229||event.getModifierState?.("AltGraph"))return;
   if(!onCanvas&&event.target instanceof Element&&event.target.closest(".mc-widget")&&
-    !event.target.matches('textarea,input[type="text"],input[type="number"],input[type="date"]')){
+    !event.target.matches('textarea,input:not([type=checkbox],[type=radio],[type=range],[type=color])')){
     const action=shortcuts().match(event);
     if(action==="undo"||action==="redo"){event.preventDefault();changeHistory(action==="redo");}
     return;

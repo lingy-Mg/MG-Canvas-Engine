@@ -33,6 +33,7 @@ export function preferences(p:Preferences={},gantt=false){
     const statusLabels=labels.map((el,i)=>el.value.trim()||Object.values(statusNames)[i]),statusColors=colors.map(el=>el.value);
     if(new Set(statusLabels).size!==4)throw new Error("任务状态名称不能重复");
     return Object.fromEntries(Object.entries({
+      feedback:p.feedback,feedbackText:p.feedbackText,icon:p.icon,size:p.size,
       liveInput:p.liveInput,variant:p.variant,layout:p.layout,hideLabel:p.hideLabel,
       ...(selected.length?{columns:selected}:{}),
       ...(statusLabels.some((s,i)=>s!==Object.values(statusNames)[i])?{statusLabels}:{}),

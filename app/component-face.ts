@@ -7,13 +7,27 @@ import {choices,lookup} from "../features/interaction-edits.ts";
 import {btn,el,input,kinds,type Host} from "./interaction-ui.ts";
 import type {ComponentActions} from "./component-panel.ts";
 
+import {feedbackLabels} from "../features/component-library.ts";
+import {drawInputs} from "./component-inputs.ts";
+import {drawChoices} from "./component-choices.ts";
+import {drawIndicators} from "./component-indicators.ts";
+import {actionIcon,drawSummary,dateShortcuts} from "./component-extras.ts";
+
+export type FaceContext={
+  root:HTMLElement;box:HTMLDivElement;title:HTMLSpanElement;item:Component;c:Component["interaction"];
+  caption:string;host:Host;value:string;blocked:boolean;
+  named:<T extends HTMLElement>(field:T,name?:string)=>T;
+  submit:(next?:string,end?:string)=>void;
+  bindInput:(entry:HTMLInputElement|HTMLTextAreaElement)=>void;
+};
 export function drawFace(root:HTMLElement,item:Component,host:Host,actions:ComponentActions,edit:()=>void){
   const {editor:e}=host,{id,label,interaction:c}=item,{kind,settings:p}=c,get=lookup(e.doc);
   const source=controlSource(id,c),field=controlField(c),raw=readField(get,source,field),value=raw??"";
   const locked=(key:string)=>e.isLocked(key)||e.isHidden(key)||!get(key);
   const invalid=!!c.target&&(source.lost||locked(source.id)||raw===undefined&&c.command!=="locate"&&c.command!=="script");
   const active=enabled(get,id,c);
-  const blocked=!!(locked(id)||invalid||p?.readOnly||c.disabled||!active);
+  const loading=p?.feedback==="loading";
+  const blocked=!!(loading||locked(id)||invalid||p?.readOnly||c.disabled||!active);
   const caption=label.trim()||kinds[kind],hideLabel=!!p?.hideLabel||!label.trim();
   const box=el("div","","mc-face"),title=el("span",caption+(p?.required?" *":""),"mc-label");
   title.hidden=hideLabel;
@@ -22,7 +36,10 @@ export function drawFace(root:HTMLElement,item:Component,host:Host,actions:Compo
   root.classList.toggle("mc-gantt",kind==="gantt");
   root.classList.remove("mc-done");
   root.dataset.kind=kind;
-  root.dataset.state=invalid?"invalid":c.disabled?"disabled":blocked?"readonly":"ready";
+  root.dataset.state=invalid?"invalid":c.disabled?"disabled":loading?"loading":blocked?"readonly":"ready";
+  root.dataset.size=p?.size??"default";
+  root.dataset.feedback=p?.feedback??"";
+  box.setAttribute("aria-busy",String(loading));
   root.title=invalid?"目标不可用，请检查脚本中的对象":p?.help||caption;
   root.style.borderRadius=(item.cornerRadius??10)+"px";
   const accent=active&&p?.accent&&/^#[0-9a-f]{6}$/i.test(p.accent)?p.accent:undefined;
@@ -54,7 +71,48 @@ export function drawFace(root:HTMLElement,item:Component,host:Host,actions:Compo
     if(p?.required&&field.matches("input,textarea,select,[role=radiogroup]"))field.setAttribute("aria-required","true");
     return field;
   }
-  if(kind==="button"||kind==="form"||kind==="gantt"){
+  function bindInput(entry:HTMLInputElement|HTMLTextAreaElement){
+    const area=entry instanceof HTMLTextAreaElement;
+    if(p?.required)entry.required=true;
+    const validate=()=>{
+      const valid=entry.validity.valid;
+      entry.setAttribute("aria-invalid",String(!valid));
+      if(!valid)entry.title=entry.validationMessage;
+      else entry.removeAttribute("title");
+      return valid;
+    };
+    entry.addEventListener("keydown",ev=>{
+      const key=ev as KeyboardEvent;
+      if(key.isComposing||key.keyCode===229)return;
+      if(key.key==="Escape"){
+        entry.value=value;entry.dispatchEvent(new Event("input"));entry.removeAttribute("aria-invalid");
+        entry.blur();host.canvas.focus({preventScroll:true});key.stopPropagation();
+      }
+      if(key.key==="Enter"&&(!area||key.ctrlKey||key.metaKey)){
+        key.preventDefault();key.stopPropagation();
+        if(!validate()){entry.reportValidity();return;}
+        entry.blur();host.canvas.focus({preventScroll:true});
+      }
+    });
+    let pending:number|undefined;
+    const cancel=()=>clearTimeout(pending);
+    entry.addEventListener("compositionstart",cancel);
+    entry.addEventListener("input",ev=>{
+      cancel();
+      if((ev as InputEvent).isComposing)return;
+      if(entry.hasAttribute("aria-invalid"))validate();
+      if(p?.liveInput&&!blocked&&!p.confirm)pending=window.setTimeout(()=>{
+        if(entry.isConnected&&document.activeElement===entry&&entry.value!==value&&validate())submit(entry.value);
+      },320);
+    });
+    entry.addEventListener("blur",cancel);
+    entry.onchange=()=>{cancel();if(validate())submit(entry.value);};
+  }
+  const context:FaceContext={root,box,title,item,c,caption,host,value,blocked,named,submit,bindInput};
+  const formatted=kind==="display"?controlLabel(id,"",c,get):value;
+  if(drawInputs(context)||drawIndicators(context,formatted)||drawSummary(context,formatted)){
+    // Specialized faces share submission, focus, availability, and the editor below.
+  }else if(kind==="button"||kind==="form"||kind==="gantt"){
     const button=btn(label,()=>submit(),"mc-action");
     if(kind==="button"&&commandKind(c)==="toggle")button.setAttribute("aria-pressed",String(value==="true"));
     if(kind==="gantt"){
@@ -86,13 +144,17 @@ export function drawFace(root:HTMLElement,item:Component,host:Host,actions:Compo
         named(button);
         button.textContent=kind==="form"?"✎":"▶";
       }
+      if(p?.variant==="icon"||p?.variant==="leading"){
+        if(p.variant==="icon"||hideLabel){button.textContent="";named(button);}
+        button.prepend(actionIcon(p.icon??(kind==="form"?"edit":"add")));
+      }
       box.append(button);
     }
   }else if(kind==="checkbox"||kind==="switch"||kind==="task"){
     const toggle=named(input("","checkbox"));
     toggle.checked=value==="true";
     const count=field==="completed"&&readField(get,source,"count");
-    toggle.indeterminate=!!count&&!toggle.checked&&!count.startsWith("0/");
+    toggle.indeterminate=kind==="checkbox"&&!c.target&&value==="mixed"||!!count&&!toggle.checked&&!count.startsWith("0/");
     if(kind==="switch")toggle.setAttribute("role","switch");
     if(kind==="task"&&toggle.checked)root.classList.add("mc-done");
     toggle.onchange=()=>submit(kind==="task"?undefined:String(toggle.checked));
@@ -105,32 +167,34 @@ export function drawFace(root:HTMLElement,item:Component,host:Host,actions:Compo
       if(ref&&locked(ref.id))throw new Error("选项来源不可用");
       options=choices(get,c);
     }catch(err){root.title=(err as Error).message;root.dataset.state="invalid";}
-    const caption=(v:string)=>p?.labels?.[c.options?.indexOf(v)??-1]||(field==="status"?statusNames[v as keyof typeof statusNames]:undefined)||v;
-    box.append(title);
-    if(kind==="select"){
-      const list=named(el("select"));
-      const clearable=!p?.required&&field!=="status";
-      if(clearable||!options.includes(value)){
-        const placeholder=new Option(value&&!options.includes(value)?"选项已失效":value?"清空选择":"请选择","");
-        placeholder.disabled=!clearable;
-        list.add(placeholder);
+    const optionName=(v:string)=>p?.labels?.[c.options?.indexOf(v)??-1]||(field==="status"?statusNames[v as keyof typeof statusNames]:undefined)||v;
+    const clearable=!p?.required&&field!=="status";
+    if(!drawChoices(context,options,optionName,clearable)){
+      box.append(title);
+      if(kind==="select"){
+        const list=named(el("select"));
+        if(clearable||!options.includes(value)){
+          const placeholder=new Option(value&&!options.includes(value)?"选项已失效":value?"清空选择":"请选择","");
+          placeholder.disabled=!clearable;
+          list.add(placeholder);
+        }
+        for(const key of options)list.add(new Option(optionName(key),key));
+        list.value=options.includes(value)?value:"";
+        list.onchange=()=>submit(list.value);
+        box.append(list);
+      }else{
+        const group=named(el("div","","mc-options"));
+        group.setAttribute("role",kind==="radio"?"radiogroup":"group");
+        const selected=new Set(value.split("、"));
+        for(const key of options){
+          const line=el("label"),toggle=input(key,kind==="radio"?"radio":"checkbox");
+          if(kind==="radio")toggle.name="mc-radio-"+id;
+          toggle.checked=selected.has(key);
+          toggle.onchange=()=>submit(kind==="radio"?key:Array.from(group.querySelectorAll<HTMLInputElement>("input:checked"),node=>node.value).join("、"));
+          line.append(toggle,el("span",optionName(key)));group.append(line);
+        }
+        box.append(group);
       }
-      for(const key of options)list.add(new Option(caption(key),key));
-      list.value=options.includes(value)?value:"";
-      list.onchange=()=>submit(list.value);
-      box.append(list);
-    }else{
-      const group=named(el("div","","mc-options"));
-      group.setAttribute("role",kind==="radio"?"radiogroup":"group");
-      const selected=new Set(value.split("、"));
-      for(const key of options){
-        const line=el("label"),toggle=input(key,kind==="radio"?"radio":"checkbox");
-        if(kind==="radio")toggle.name="mc-radio-"+id;
-        toggle.checked=selected.has(key);
-        toggle.onchange=()=>submit(kind==="radio"?key:Array.from(group.querySelectorAll<HTMLInputElement>("input:checked"),node=>node.value).join("、"));
-        line.append(toggle,el("span",caption(key)));group.append(line);
-      }
-      box.append(group);
     }
   }else if(kind==="display"){
     box.append(named(el("span",controlLabel(id,hideLabel?"":label,c,get),"mc-value")));
@@ -178,28 +242,10 @@ export function drawFace(root:HTMLElement,item:Component,host:Host,actions:Compo
       }
     }
     if(type!=="range"&&p?.unit)box.append(el("span",p.unit));
-    entry.addEventListener("keydown",ev=>{
-      const event=ev as KeyboardEvent;
-      if(event.isComposing||event.keyCode===229)return;
-      if(event.key==="Escape"){entry.value=value;entry.blur();host.canvas.focus({preventScroll:true});event.stopPropagation();}
-      if(event.key==="Enter"&&(!area||event.ctrlKey||event.metaKey)){event.preventDefault();entry.blur();host.canvas.focus({preventScroll:true});}
-    });
-    let pending:number|undefined;
-    if(p?.liveInput&&!blocked&&!p.confirm){
-      const cancel=()=>clearTimeout(pending);
-      entry.addEventListener("compositionstart",cancel);
-      entry.addEventListener("input",ev=>{
-        cancel();
-        if((ev as InputEvent).isComposing)return;
-        pending=window.setTimeout(()=>{
-          if(entry.isConnected&&document.activeElement===entry&&entry.value!==value)submit(entry.value);
-        },320);
-      });
-      entry.addEventListener("blur",cancel);
-    }
-    entry.onchange=()=>{clearTimeout(pending);submit(entry.value);};
+    bindInput(entry);
   }
-  const clickable=(kind==="progress"||kind==="display")&&c.command==="script";
+  if(p?.variant==="today"||p?.variant==="periods")dateShortcuts(context);
+  const clickable=(kind==="progress"||kind==="display"&&p?.variant!=="collapse")&&c.command==="script";
   if(clickable){
     box.setAttribute("role","button");
     box.setAttribute("aria-label",kind==="progress"?caption+" "+box.querySelector(".mc-amount")?.textContent:box.textContent||caption);
@@ -211,9 +257,10 @@ export function drawFace(root:HTMLElement,item:Component,host:Host,actions:Compo
     }
   }
   for(const child of box.querySelectorAll<HTMLInputElement>("input,select,textarea,button")){
-    if(p?.readOnly&&!c.disabled&&!invalid&&active&&!locked(id)&&child.matches("input[type=text],textarea")){
+    if(p?.feedback==="error"&&child.matches("input,select,textarea"))child.setAttribute("aria-invalid","true");
+    if(p?.readOnly&&!loading&&!c.disabled&&!invalid&&active&&!locked(id)&&child.matches("input:not([type=checkbox],[type=radio],[type=range],[type=color]),textarea")){
       child.readOnly=true;
-    }else child.disabled=blocked||root.dataset.state==="invalid";
+    }else child.disabled||=blocked||root.dataset.state==="invalid";
   }
   if(blocked&&!locked(id))box.onclick=event=>{if(!(event.target as Element).closest("[readonly]"))edit();};
   const grip=el("span","","mc-grip");grip.title="拖动移动，单击编辑";
@@ -238,8 +285,15 @@ export function drawFace(root:HTMLElement,item:Component,host:Host,actions:Compo
   const cursor=p?.liveInput&&focused>=0&&(activeField instanceof HTMLInputElement||activeField instanceof HTMLTextAreaElement)?
     [activeField.selectionStart,activeField.selectionEnd,activeField.selectionDirection] as const:undefined;
   root.replaceChildren(grip,box,gear);
+  if(p?.feedback){
+    const message=el("span",p.feedbackText||feedbackLabels[p.feedback],"mc-feedback");
+    message.id="mc-feedback-"+id;
+    message.setAttribute("role","status");
+    for(const field of box.querySelectorAll("input,textarea,select,button"))field.setAttribute("aria-describedby",message.id);
+    root.append(message);
+  }
   const replacement=focused>=0?root.querySelectorAll<HTMLElement>(focusable)[focused]:undefined;
   replacement?.focus({preventScroll:true});
-  if(cursor&&(replacement instanceof HTMLInputElement||replacement instanceof HTMLTextAreaElement))
+  if(cursor&&cursor[0]!==null&&cursor[1]!==null&&(replacement instanceof HTMLInputElement||replacement instanceof HTMLTextAreaElement))
     replacement.setSelectionRange(cursor[0],cursor[1],cursor[2]??undefined);
 }
