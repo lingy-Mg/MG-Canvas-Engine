@@ -57,7 +57,7 @@ test("three native apps share one set of readings, new flight matches every lega
   assert.deepEqual([a.state.cursor,b.state.cursor],[5,20]);
 });
 
-test("linked copies are deterministic, move complete groups, keep inputs local, write only to new targets",async()=>{
+test("independent copies are deterministic, move complete groups, keep inputs local, write only to new targets",async()=>{
   const op={id:"run",newId:"second",x:1650,y:900};
   const copy=instantiateApp(doc,op,available);
   assert.equal(copy.objects.length,619);
@@ -109,12 +109,13 @@ test("portable app crosses boards as standalone logic, including grouped graphic
   }
 });
 
-test("repeated copies use the original provider, detached code and type-checked overrides are independent",()=>{
+test("repeated copies materialize the original provider, detached code and type-checked overrides are independent",()=>{
   const op={id:"probeB",x:1500,y:400,newId:"third",parameters:{step:8}};
   const copy=instantiateApp(doc,op,available);
   const d=insert(doc,copy).doc;
   const c=d.objects.third.interaction!;
-  assert.equal(c.aliases![moduleLinks(c).instance!].id,"probe");
+  assert.equal(moduleLinks(c).instance,undefined);
+  assert.ok(!Object.values(c.aliases!).some(r=>r.id==="probe"));
   assert.equal(parameterLabel(d.objects.third.label!,c),"推进 8 秒");
   assert.equal(parameterLabel("{param.step} / {param.unknown}",c),"8 / {param.unknown}");
   assert.equal(parameterLabel(d.objects.probeB.label!,d.objects.probeB.interaction),"推进 10 秒");

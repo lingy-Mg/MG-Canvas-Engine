@@ -15,6 +15,9 @@ import type {BoardPlanner} from "./interaction-planner.ts";
 import type {Transaction} from "../core/history.ts";
 import {appUpdatePatches,completeAppParameters} from "./app-compatibility.ts";
 export {scriptDirectory,scriptHelp} from "./interaction-ai.ts";
+export {upgradeLegacyPrograms} from "./legacy-programs.ts";
+export {defineComponent,updateComponent,detachComponent,insertComponent,removeComponent,inspectComponents} from "./component-definitions.ts";
+export {inspectProgram,editProgram} from "./program-inspection.ts";
 export {instantiateApp} from "./app-package.ts";
 export {layoutApps,placeApp} from "./app-layout.ts";
 export {syncAppParameters,repairParameterTypes} from "./app-compatibility.ts";
@@ -66,7 +69,7 @@ export function interactionOperation(doc:BoardDocument,op:Record<string,unknown>
     return {...basic,kind:next.kind,enabled:!next.disabled};
   }
   if(op.op==="configureInteraction"||op.op==="configureScript"||op.op==="control"){
-    if(!validInteraction(config)||config.kind==="hotspot"||config.sourceTopic||config.hotspots||config.outputs||config.links)throw new Error("请提供单项配置，映射和运行结果由引擎管理");
+    if(!validInteraction(config)||config.definition||config.parts||config.kind==="hotspot"||config.sourceTopic||config.hotspots||config.outputs||config.links)throw new Error("请提供单项配置，映射和运行结果由引擎管理");
     if(config.kind==="variable"&&c?.kind!=="variable")throw new Error("新建单行输入请使用 kind: text，通过 .value 读写内容");
     if(op.op!=="configureInteraction"&&config.script&&usesObjectSyntax(config.script)){
       config=componentCode(doc,id,config,config.script);
@@ -76,6 +79,7 @@ export function interactionOperation(doc:BoardDocument,op:Record<string,unknown>
     if(!config.script&&(config.command==="script"||config.trigger))throw new Error("缺少脚本正文");
     if(c?.task&&config.kind!=="task")throw new Error("更改独立任务类型请先在工作台确认");
     if(c&&op.op==="configureScript")config=pruneModuleAliases(c,config);
+    if(c?.parts&&config.kind==="button")config={...config,parts:c.parts};
     mapReferences(config,r=>{if(r.lost||!available(r.id)||!get(r.id))throw new Error("目标不可用 · "+r.id);return r;});
     const next=completeAppParameters(doc,{...config,...(c?.links?{version:2 as const,links:c.links}:{})},available,c);
     if(c?.outputs){

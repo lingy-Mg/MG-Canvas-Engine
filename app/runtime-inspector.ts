@@ -28,7 +28,7 @@ function destination(t:Entry["saved"][number]){
  * or repeat writes. Clock buttons call a separate pure sampler. */
 export function runtimeInspector(item:Component,runtime:ComponentPlayback,goToLine:(line:number,sourceId?:string,library?:string)=>void,graphics:HTMLElement){
   const {id,interaction:c}=item;
-  const root=el("details","","mc-runtime"),header=el("summary","运行状态");
+  const root=el("section","","mc-runtime"),header=el("div","运行状态","mc-runtime-title");
   const badge=el("span"),error=el("p","","mc-runtime-error"),state=el("dl"),events=el("ol");
   const reset=btn("复位",()=>live(()=>runtime.reset(id))),stop=btn("结束",()=>live(()=>runtime.finish(id)));
   const play=btn("运行",()=>live(()=>void runtime.play(id,c,false).catch(err=>{error.textContent=String(err);})));
@@ -120,8 +120,8 @@ export function runtimeInspector(item:Component,runtime:ComponentPlayback,goToLi
     const {track,time,playing,error:message,history}=runtime.info(id);
     const label=message?"执行失败":!track?"未运行":track.duration?
       (playing?"播放 ":"暂停 ")+time.toFixed(1)+" s":"运行中";
+    if(root.hidden)return;
     if(badge.textContent!==label)badge.textContent=label;
-    if(!root.open)return;
     if(error.textContent!==(message??""))error.textContent=message??"";
     const action=!track?.duration?"运行":playing?"暂停":time>=track.duration?"重播":time?"继续":"播放";
     if(play.textContent!==action)play.textContent=action;
@@ -156,7 +156,6 @@ export function runtimeInspector(item:Component,runtime:ComponentPlayback,goToLi
       "运行值仅在本次打开时保留。按钮显式保存的内容可撤销。";
     if(note.textContent!==help)note.textContent=help;
   }
-  root.ontoggle=refresh;
   refresh();
   return {root,refresh};
 }

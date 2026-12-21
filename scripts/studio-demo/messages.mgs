@@ -1,0 +1,8 @@
+fn stamp(t) = concat("T",clock(t-6))
+fn reading(mode,t,a,b) = concat(mode,"   ",stamp(t),"   ",round(a),"% / ",round(b),"%")
+fn cabin(t) = concat("电量  ",round(100-18*t/60),"%      舱温  ",round(keys(t,0,21,17,34,30,25,40,41,58,19))," °C")
+fn height(h,lost) = pick(lost,"—",concat(round(h)," m"))
+fn phase(t) = pick(t<6,"发射准备",pick(t<17,"点火升空",pick(t<30,"两级分离",pick(t<49,"分段回收",pick(t<58,"一级着陆","任务完成")))))
+fn outbound(t,low) = pick(t<6,pick(low,"一级燃料偏低，最高高度降低 20%。","发射台已就绪，抱臂正在撤离。"),pick(t<17,"一级发动机工作中。","两级分离，返回舱继续爬升。"))
+fn inbound(t,start,auto) = pick(t<start,"一级正在返航，准备展开降落伞。",pick(t<49,pick(auto,"已自动开伞，一级即将着陆。","已开伞，一级即将着陆。"),"一级着陆，等待返回舱回收。"))
+fn message(t,start,lost,waiting,auto,low) = pick(lost,"遥测暂时中断，第 27 秒恢复。",pick(waiting,"现在可开伞，46 秒将自动接管。",pick(t<30,outbound(t,low),pick(t<58,inbound(t,start,auto),pick(low,"回收成功，最高 14.4 km。","回收成功，最高 18 km。")))))

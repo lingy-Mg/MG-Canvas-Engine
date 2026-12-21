@@ -145,6 +145,16 @@ function libraryParts(library:NonNullable<Lookup["library"]>,name:string){
 /** Follow only explicit, stable board references. The result contains source
  * text and source locations, never the provider's data, parameters or bindings. */
 export function resolveAppSource(c:Interaction,get?:Lookup,available?:Available):Resolved{
+  return link(c,get,available);
+}
+
+/** Removing a legacy button relationship must not also sever intentionally
+ * shared library imports. Validate the whole expanded script first. */
+export function independentSource(c:Interaction,get:Lookup,available:Available){
+  return link(c,get,available,true).source;
+}
+
+function link(c:Interaction,get?:Lookup,available?:Available,keepLibraries=false):Resolved{
   const raw=c.script??"",plain={source:raw,dependencies:[],origins:[]};
   if(c.version!==2||!/\b(?:instance|use)\b/.test(raw))return plain;
   let {tokens,links,source}=syntax(c);
@@ -154,6 +164,7 @@ export function resolveAppSource(c:Interaction,get?:Lookup,available?:Available)
   if(!independent(c))reject(tokens[0],"共享模块和实例只用于独立的应用按钮");
   const dependencies=new Set<string>(),stack=new Set<Interaction>([c]);
   const libraries=new Set<string>(),visiting=new Set<string>();
+  const imports=keepLibraries?new Set<string>():undefined;
   function provider(button:Interaction,alias:string){
     const ref=button.aliases&&Object.hasOwn(button.aliases,alias)?button.aliases[alias]:undefined;
     const item=ref&&!ref.lost&&!ref.topicId&&ref.row===undefined&&(!available||available(ref.id))&&get?.(ref.id);
@@ -204,7 +215,7 @@ export function resolveAppSource(c:Interaction,get?:Lookup,available?:Available)
   function include(parent:Interaction,alias:string){
     const module=provider(parent,alias),data=module.data;
     stack.add(module.config);
-    for(const name of data.links.libraries)includeLibrary(name);
+    for(const name of data.links.libraries){imports?.add(name);includeLibrary(name);}
     for(const name of data.links.uses)include(module.config,name);
     const spans=data.exports??=exportsOf(data.tokens,data.links.body,module.id);
     if(!spans.length&&!data.links.uses.length&&!data.links.libraries.length)throw new Error("共享来源未声明 fn 或 action · "+alias);
@@ -218,12 +229,21 @@ export function resolveAppSource(c:Interaction,get?:Lookup,available?:Available)
   else{
     const end=tokens[links.head-1];
     append(source.slice(0,end.offset+end.s.length),{line:1,column:1},ownerId);
-    for(const name of links.libraries)includeLibrary(name);
+    for(const name of links.libraries){imports?.add(name);includeLibrary(name);}
     for(const name of links.uses)include(owner,name);
     const body=tokens[links.body];
     if(body)append(source.slice(body.offset),body,ownerId);
   }
   const expanded=parts.join("\n");
   tokenize(expanded); // Enforce the same total size and token ceilings after linking.
+  if(imports){
+    // With no button imports, keep comments and layout exactly as authored.
+    if(!links.uses.length)return {...plain,source};
+    const local=parts.filter((_,i)=>!origins[i].library);
+    local.splice(1,0,...Array.from(imports,name=>"use library("+JSON.stringify(name)+")"));
+    const script=local.join("\n");
+    tokenize(script);
+    return {...plain,source:script};
+  }
   return {source:expanded,dependencies:[...dependencies],providers,origins,...(libraries.size&&{libraries:[...libraries]})};
 }

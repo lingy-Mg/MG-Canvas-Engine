@@ -3,6 +3,7 @@ import {groupUnit,selectionGroupOf} from "../core/flow-groups.ts";
 import {mapReferences} from "../core/interactions.ts";
 import type {Reference} from "../core/interactions.ts";
 import {libraryReferences,moduleLinks,resolveAppSource} from "./interaction-linker.ts";
+import {app,appMembers,independentInteraction} from "./app-members.ts";
 import {getMap,planTopicPaste,selectedTopicTrees,withoutSelectedTopics} from "./mindmap.ts";
 import type {TopicRef} from "./mindmap.ts";
 import {detachEndpoints,missingTopic} from "./flow-ports.ts";
@@ -130,24 +131,58 @@ export function selectionDocument(doc:BoardDocument,selected:readonly Id[],hidde
     ...organization(baseVersion,objects,members),id:"clipboard-fragment",theme:doc.theme,order,objects,assets,
   };
 }
+/** Resolve legacy links before the fragment loses access to source buttons.
+ * All local data members are present in full, so their IDs are still valid. */
+function independentApps(doc:BoardDocument,fragment:BoardDocument,available:(id:Id)=>boolean){
+  let objects:Record<Id,BoardObject>|undefined;
+  for(const id of fragment.order){
+    const item=fragment.objects[id];
+    if(!app(item.interaction))continue;
+    const interaction=independentInteraction(doc,id,available);
+    if(interaction!==doc.objects[id].interaction)(objects??={...fragment.objects})[id]={...item,interaction};
+  }
+  return objects?{...fragment,objects}:fragment;
+}
+
+/** Ctrl+C, Ctrl+D and drag-copy share one expansion rule. Explicit package
+ * creation still uses selectionDocument directly and chooses its own linkage. */
+function copyDocument(doc:BoardDocument,selected:readonly Id[],hidden?:ReadonlySet<Id>,ranges?:ReadonlyMap<Id,ReadonlySet<Id>>){
+  const available=(id:Id)=>Object.hasOwn(doc.objects,id)&&!hidden?.has(id);
+  const members=new Set<Id>();
+  for(const id of selected){
+    if(members.has(id)||!available(id)||!app(doc.objects[id].interaction))continue;
+    for(const key of appMembers(doc,id,available)){
+      const range=ranges?.get(key),item=doc.objects[key];
+      if(range&&item.kind==="mindmap"&&range.size<Object.keys(item.topics).length)
+        throw new Error("应用引用了部分选中的脑图，请选中整张脑图或只复制应用");
+      members.add(key);
+    }
+  }
+  if(!members.size)return selectionDocument(doc,selected,hidden,ranges);
+  const fragment=selectionDocument(doc,[...selected,...members],hidden,ranges);
+  return fragment&&independentApps(doc,fragment,available);
+}
+
 /** Carry only the referenced sources. A normal paste into a different board
  * must not install code or silently pick up another module with the same name. */
 function clipboardLibrary(doc:BoardDocument,fragment:BoardDocument){
-  if(!doc.scriptLibrary)return fragment;
   const names=new Set<string>(),scriptLibrary:Record<string,string>={};
   for(const id of fragment.order){
     const c=fragment.objects[id].interaction;
-    if(c?.kind==="button")for(const name of moduleLinks(c).libraries??[])names.add(name);
+    if(c&&app(c))for(const name of moduleLinks(c).libraries??[])names.add(name);
   }
   for(const name of names){
-    const source=doc.scriptLibrary[name];
-    if(!source)continue;
+    const source=doc.scriptLibrary?.[name];
+    if(!source)throw new Error("缺少共享代码，无法复制 · "+name);
     scriptLibrary[name]=source;
     for(const dependency of libraryReferences(source))names.add(dependency);
   }
   return Object.keys(scriptLibrary).length?{...fragment,scriptLibrary}:fragment;
 }
 function localizeClipboard(doc:BoardDocument,source:BoardDocument){
+  // A complete fragment from an older editor can still contain instance().
+  // Never use names or objects in the destination to repair an incomplete one.
+  source=clipboardLibrary(source,independentApps(source,source,id=>Object.hasOwn(source.objects,id)));
   if(!source.scriptLibrary||Object.entries(source.scriptLibrary).every(([key,text])=>doc.scriptLibrary?.[key]===text))return source;
   const objects={...source.objects};
   const get=Object.assign((id:string)=>Object.hasOwn(source.objects,id)?source.objects[id]:undefined,{library:source.scriptLibrary});
@@ -163,7 +198,7 @@ function localizeClipboard(doc:BoardDocument,source:BoardDocument){
   return {...source,objects};
 }
 export function captureClipboard(doc:BoardDocument,selected:readonly Id[],vault:AssetVault,hidden?:ReadonlySet<Id>,ranges?:ReadonlyMap<Id,ReadonlySet<Id>>):ClipboardFragment|undefined{
-  const selectedDoc=selectionDocument(doc,selected,hidden,ranges);
+  const selectedDoc=copyDocument(doc,selected,hidden,ranges);
   if(!selectedDoc)return;
   const source=clipboardLibrary(doc,selectedDoc);
   const payloads=Object.keys(source.assets).map(id=>{
@@ -287,7 +322,7 @@ export function cloneFragment(before:BoardDocument,source:BoardDocument,assetIds
 }
 
 export function prepareDragCopies(editor:EditorSession,ids:readonly Id[],vault:AssetVault):ObjectCopies|undefined{
-  const source=selectionDocument(editor.doc,ids,editor.hiddenIds,editor.selectedTopics);
+  const source=copyDocument(editor.doc,ids,editor.hiddenIds,editor.selectedTopics);
   if(!source)return;
   const assets=new Map<Id,Id>();
   for(const id of Object.keys(source.assets)){
@@ -375,7 +410,11 @@ export function prepareClipboardCut(editor:EditorSession,vault:AssetVault,focuse
     captureClipboard(before,selected,vault,editor.hiddenIds,cutRanges);
   if(!fragment)return;
   const removed=new Set<Id>(),maps=new Map<Id,MindMap>(),patches:Patch[]=[];
-  for(const id of fragment.document.order){
+  // A cut carries the same self-contained data as a copy, but never deletes
+  // additional objects that were included only to satisfy an app reference.
+  const originals=selectionDocument(before,selected,editor.hiddenIds,cutRanges);
+  if(!originals)return;
+  for(const id of originals.order){
     const item=before.objects[id];
     if(!item)continue;
     const range=cutRanges.get(id);

@@ -166,7 +166,7 @@ test("library, auto placement, member report and layout stage and undo as one li
   assert.equal(member.results[1].modules[0].source,"fn total(n) = n * 12");
   const d=b.editor.doc,source=d.objects.second;
   const legacy=board({document:{...d,objects:{...d.objects,second:{...source,
-    interaction:{...source.interaction!,parameters:{step:"手填",stepLocal:13}}}}},assets:[]});
+    interaction:{...source.interaction!,script:"instance(base)",aliases:{...source.interaction!.aliases,base:{id:"counter"}},parameters:{step:"手填",stepLocal:13}}}}},assets:[]});
   const old=legacy.revision();
   await legacy.call("canvas_edit",batch(old,"type-unsafe",[{op:"syncAppParameters",id:"second"}]),"INVALID");
   const fixed=await legacy.call("canvas_edit",batch(old,"type-backup",[{op:"syncAppParameters",id:"second",repairTypes:true}]));
@@ -218,7 +218,10 @@ test("instantiateApp caps copied members across the batch and rolls earlier copi
 
 test("linked application code follows provider changes but retains local values and rejects lost or cyclic dependencies",async()=>{
   const b=board(),ops=reusableExample();
-  await b.call("canvas_edit",batch(b.revision(),"apps",ops));
+  // Load an actual old-format provider chain. New copies never create this syntax.
+  const legacy={...ops[2],id:"second",x:472,config:{...ops[2].config,script:"instance(base)",
+    aliases:{base:{id:"counter"},output:{id:"resultB"}},parameters:{step:2}}};
+  await b.call("canvas_edit",batch(b.revision(),"apps",[...ops.slice(0,3),{...ops[1],id:"resultB",x:472},legacy,...ops.slice(4)]));
   const read=async(id:string)=> (await b.call("canvas_plan",{baseRevision:b.revision(),operations:[{op:"inspectInteraction",id}]})).results[0];
   assert.deepEqual((await read("second")).dependencies,["counter","rules"]);
   assert.equal((await read("third")).dependencies,undefined);

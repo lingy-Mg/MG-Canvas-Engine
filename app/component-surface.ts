@@ -8,6 +8,9 @@ import {fromLibrary,type LibraryItem} from "../features/component-library.ts";
 import {families,matchFamily,componentName,type Family} from "../features/component-catalog.ts";
 import {isComponent,type InsertKind,type Component} from "../features/components.ts";
 import {btn,el,input,type Host} from "./interaction-ui.ts";
+import {groupBounds,buildScene} from "../scene/board.ts";
+import {componentPatches,insertComponent} from "../features/component-definitions.ts";
+import {openComponents} from "./my-components.ts";
 import {openLibrary} from "./code-library.ts";
 import {componentPanel,type ComponentActions} from "./component-panel.ts";
 import {drawFace} from "./component-face.ts";
@@ -51,7 +54,8 @@ export function componentSurface(host:Host,actions:ComponentActions){
   shelf.setAttribute("role","toolbar");shelf.setAttribute("aria-label","插入组件");
   canvas.after(layer);
   view.append(shelf,ghost,message);shelf.hidden=ghost.hidden=message.hidden=true;
-  let pending:LibraryItem|undefined,previewItem:Component|undefined;
+  type Custom={name:string;dx:number;dy:number};
+  let pending:LibraryItem|Custom|undefined,previewItem:{width:number;height:number}|undefined;
   const cells=new Map<string,{node:HTMLElement;item:Component}>();
   const controls=new Set(e.doc.order.filter(id=>isComponent(e.doc.objects[id])));
   const playback=componentPlayback(host,id=>cells.get(id)?.node,redraw,controls,()=>panel.inspect());
@@ -84,6 +88,7 @@ export function componentSurface(host:Host,actions:ComponentActions){
     if(!shelf.hidden){hideShelf();return;}
     panel.hide();showShelf(true);
     if(!cards.length)buildStrip();
+    refreshCustom();
     filter("常用");strip.querySelector<HTMLButtonElement>("button:not([hidden])")?.focus({preventScroll:true});
   }
   function arm(entry:LibraryItem,b:HTMLButtonElement){
@@ -93,6 +98,20 @@ export function componentSurface(host:Host,actions:ComponentActions){
     b.setAttribute("aria-pressed","true");
     layer.inert=true;tip("在画布上放置"+b.title);
     ghost.textContent=b.title;
+  }
+  function armCustom(name:string,b:HTMLButtonElement){
+    const def=e.doc.componentDefinitions?.[name];
+    if(!def)return;
+    const {owner,members}=def,main=members.objects[owner];
+    if(!isComponent(main))return;
+    const box=groupBounds(buildScene(members),new Set(members.order));
+    if(!box)return;
+    cancel();panel.hide();
+    pending={name,dx:main.at.x-box.min.x,dy:main.at.y-box.min.y};
+    view.dataset.componentPick="custom";
+    previewItem={width:box.max.x-box.min.x,height:box.max.y-box.min.y};
+    b.setAttribute("aria-pressed","true");
+    layer.inert=true;tip("放置「"+name+"」 · 独立副本");ghost.textContent=name;
   }
   const local=(event:PointerEvent)=>{
     const box=canvas.getBoundingClientRect();
@@ -108,6 +127,17 @@ export function componentSurface(host:Host,actions:ComponentActions){
   function place(p:Point){
     if(!pending||!inside(p)||!host.ready())return;
     const {width:w,height:h}=previewItem!,pos=screenToWorld(p,e.camera);
+    if("dx" in pending){
+      const {name,dx,dy}=pending,newId=allocateId("control");
+      try{
+        const doc=e.doc,copy=insertComponent(doc,{name,newId,x:Math.round(pos.x-w/2+dx),y:Math.round(pos.y-h/2+dy)},
+          key=>!!doc.objects[key]&&!e.isLocked(key)&&!e.isHidden(key)&&!host.covered(key));
+        hideShelf();
+        if(!e.commitEdit({label:"放置"+name,patches:componentPatches(doc,copy)},e.generation,[newId]))throw new Error("未能放置组件");
+        panel.sync();canvas.focus({preventScroll:true});
+      }catch(error){cancel();host.notify((error as Error).message,true);}
+      return;
+    }
     const item=fromLibrary(pending,allocateId("control"),{x:Math.round(pos.x-w/2),y:Math.round(pos.y-h/2)});
     const purpose=componentName(item.interaction);
     // New labels describe the purpose even after a switch from stars to hearts.
@@ -123,6 +153,20 @@ export function componentSurface(host:Host,actions:ComponentActions){
   counter.setAttribute("role","status");
   type Card={family:Family;entry:LibraryItem;button:HTMLButtonElement;hint:HTMLElement};
   const cards:Card[]=[];
+  const custom=new Map<string,HTMLButtonElement>();
+  const mine=btn("我的",()=>filter("我的"));
+  function refreshCustom(){
+    for(const b of custom.values())b.remove();
+    custom.clear();
+    for(const name of Object.keys(e.doc.componentDefinitions??{})){
+      const b=btn("",()=>{armCustom(name,b);canvas.focus({preventScroll:true});});
+      b.dataset.definition=name;b.title=name;
+      b.append(el("span","▦","mc-definition-icon"),el("span",name));
+      enableDrag(b,()=>armCustom(name,b));
+      custom.set(name,b);strip.append(b);
+    }
+    mine.hidden=!custom.size;
+  }
   let currentCategory="常用";
   const empty=el("span","未找到组件，试试“下拉”或“评分”","mc-none");
   function filter(group:string,query=""){
@@ -143,12 +187,17 @@ export function componentSurface(host:Host,actions:ComponentActions){
       hint.textContent=detail;hint.hidden=!detail;
       button.title=family.label+(detail?" · "+detail:"");
     }
+    for(const [name,b] of custom){
+      b.hidden=needle?!name.toLowerCase().includes(needle):group!=="我的";
+      if(!b.hidden)count++;
+    }
     counter.textContent=count+" 项";empty.hidden=!!count;strip.scrollLeft=0;
     updateArrows();
   }
   for(const family of ["常用","输入","选择","日期时间","数值","操作","导航","展示"]){
     tabs.append(btn(family,()=>filter(family)));
   }
+  tabs.append(mine);
   search.oninput=()=>filter(currentCategory,search.value);
   search.onkeydown=ev=>{
     if(ev.isComposing||ev.keyCode===229)return;
@@ -156,6 +205,7 @@ export function componentSurface(host:Host,actions:ComponentActions){
       ev.preventDefault();
       const first=cards.find(x=>!x.button.hidden);
       if(first){arm(first.entry,first.button);canvas.focus({preventScroll:true});}
+      else strip.querySelector<HTMLButtonElement>("button[data-definition]:not([hidden])")?.click();
     }
   };
   bar.append(tabs,search,counter);
@@ -175,6 +225,10 @@ export function componentSurface(host:Host,actions:ComponentActions){
       else b.dataset.preset=k+"."+variant;
       cards.push(card);
       strip.append(b);
+      enableDrag(b,()=>arm(card.entry,b));
+    }
+  }
+  function enableDrag(b:HTMLButtonElement,begin:()=>void){
       let drag:{id:number;at:Point;live:boolean}|undefined;
       b.onpointerdown=event=>{
         if(event.button||event.pointerType==="touch")return;
@@ -183,7 +237,7 @@ export function componentSurface(host:Host,actions:ComponentActions){
       b.onpointermove=event=>{
         if(drag?.id!==event.pointerId)return;
         const p=local(event);
-        if(!drag.live&&Math.hypot(p.x-drag.at.x,p.y-drag.at.y)>6){drag.live=true;arm(card.entry,b);}
+        if(!drag.live&&Math.hypot(p.x-drag.at.x,p.y-drag.at.y)>6){drag.live=true;begin();}
         if(drag.live)preview(p);
       };
       b.onpointerup=event=>{
@@ -194,13 +248,12 @@ export function componentSurface(host:Host,actions:ComponentActions){
         drag=undefined;
       };
       b.onpointercancel=()=>{drag=undefined;cancel();};
-    }
   }
   const more=el("details","","mc-more"),menu=el("div");
   more.append(el("summary","管理"),menu);
   function populate(){
     const run=(fn:()=>void)=>()=>{more.open=false;hideShelf();fn();};
-    menu.replaceChildren(btn("编程对象",run(actions.objects)),btn("组件列表",run(actions.list)),btn("共享代码库",run(()=>openLibrary(host))),btn("表格绑定",run(actions.table)),btn("任务甘特图",run(actions.gantt)),
+    menu.replaceChildren(btn("我的组件",run(()=>openComponents(host))),btn("编程对象",run(actions.objects)),btn("组件列表",run(actions.list)),btn("共享代码库",run(()=>openLibrary(host))),btn("表格绑定",run(actions.table)),btn("任务甘特图",run(actions.gantt)),
       actions.authorized()?btn("撤销脚本授权",run(actions.revoke)):btn("审核自动脚本",run(actions.authorize)));
   }
   more.ontoggle=populate;

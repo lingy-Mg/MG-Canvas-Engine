@@ -38,7 +38,7 @@ function complete(doc:BoardDocument,c:Interaction,available:Available,row:Member
   }
   row.extra=Object.keys(local).filter(key=>!Object.hasOwn(defaults,key));
   if(row.incompatible.length&&!keepTypes)throw new Error("副本参数类型不符 · "+row.incompatible.map(key=>
-    key+" 需要"+kind(defaults[key])+"，当前为"+kind(local[key])).join("、")+"。请在副本「复用组件 → 检查参数与关联脚本」修复类型，或转为独立脚本");
+    key+" 需要"+kind(defaults[key])+"，当前为"+kind(local[key])).join("、")+"。请在副本「开发工作台 → 组件与参数 → 检查参数与关联脚本」修复类型，或转为独立脚本");
   if(!row.missing.length&&Object.keys(local).length===Object.keys(c.parameters??{}).length)return c;
   const next={...c,parameters:{...defaults,...local}};
   if(!validInteraction(next)){
@@ -122,6 +122,13 @@ function ensure(result:ReturnType<typeof inspect>){
   return patches;
 }
 
+/** Check a publication with one dependency walk and one shared compile cache. */
+export function verifyPlacements(before:BoardDocument,after:BoardDocument,ids:string[],available:Available){
+  if(!ids.length)return;
+  const {report}=inspect(after,appDependents(before,ids),available);
+  if(!report.valid)throw new Error(report.issues.slice(0,3).join("；"));
+}
+
 export function compatibilityReport(doc:BoardDocument,id:string,available:Available):CompatibilityReport{
   return inspect(doc,appDependents(doc,id),available).report;
 }
@@ -134,6 +141,16 @@ export function syncAppParameters(doc:BoardDocument,id:string,available:Availabl
 export function appUpdatePatches(doc:BoardDocument,id:string,next:Interaction,available:Available):Put[]{
   const item=doc.objects[id],before=item?.interaction;
   if(!item||!available(id))throw new Error("组件已删除、锁定或隐藏");
+  // Ordinary script edits are local. Only updateComponent may publish to a definition.
+  if(before?.definition&&(!next.definition||before.script!==next.script)){
+    const {definition:_,...independent}=next;
+    const labels=doc.componentDefinitions?.[before.definition]?.labels;
+    next=independent;
+    if(labels&&independent.parameters){
+      const entries=Object.entries(labels).filter(([key])=>Object.hasOwn(independent.parameters!,key));
+      if(entries.length)next={...independent,parameterLabels:Object.fromEntries(entries)};
+    }
+  }
   if(!validInteraction(next))throw new Error("组件配置无效");
   const value={...item,interaction:completeAppParameters(doc,next,available,before)};
   const own:Put={op:"putObject",value};

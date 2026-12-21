@@ -45,6 +45,6 @@ export function libraryUsers(doc:BoardDocument,name:string){
   const {modules,direct,linked}=consumers(doc);
   return closure(linked,closure(modules,[name]).flatMap(key=>direct.get(key)??[]));
 }
-export function appDependents(doc:BoardDocument,id:string){
-  return closure(consumers(doc).linked,[id]);
+export function appDependents(doc:BoardDocument,id:string|readonly string[]){
+  return closure(consumers(doc).linked,typeof id==="string"?[id]:[...id]);
 }

@@ -43,11 +43,13 @@ export function scriptDirectory(){
   output["app"]='独立 v2 脚本按钮。app() 无时钟，app(48,seek=slider,reset=clear,rate=speed,loop=repeat) 带时钟，命名参数可选。先声明状态、函数、动作和事件，再写每次渲染共用的 let、if 和 frame.*。';
   output["app.state"]='state count = 0 声明实例状态。on press { set count = count + 1 }，frame.text(caption,concat("数量 ",count))。状态随复位或重新打开清空。';
   output["app.fn"]='fn total(n) = n * 12 定义纯函数。action add(n) { set count = count + n } 定义可在事件中调用的动作。先声明再使用。';
-  output["app.use"]='在 app() 后、state 等声明前写 use common。common 是另一应用按钮的别名。只导入 fn 和 action，使用当前应用的状态和别名，不能在共享动作中 save。';
-  output["app.instance"]='instance(source) 复用来源按钮整份逻辑，使用自己的别名、参数和状态。别名需指向正常可用的按钮，最多 16 个依赖、深度 8，禁止循环。';
+  output["app.use"]='新建请用代码库。旧文件在 app() 后、state 等声明前写 use common。common 是另一应用按钮的别名。只导入 fn 和 action，使用当前应用的状态和别名，不能在共享动作中 save。';
+  output["app.instance"]='旧文件兼容：instance(source) 复用来源按钮整份逻辑，使用自己的别名、参数和状态。别名需指向正常可用的按钮，最多 16 个依赖、深度 8，禁止循环。';
   output["app.library"]='先 setModule {name:"pricing",source:"fn cost(n)=12*n"}，再在 app() 下一行写 use library("pricing")。无须额外按钮。inspectLibrary 查看引用，removeModule 删除未使用模块。';
   output["app.layout"]='instantiateApp 省略 x,y 时自动找空位。layoutApps {ids:["left","right"],layout:"row",gap:24} 整套排列，支持 column 或 grid。inspectApp {id:"left",limit:0} 查看范围和参数兼容性，syncAppParameters 仅补齐缺失默认值。';
-  output["app.copy"]='用 {"op":"instantiateApp","id":"counter","newId":"second","x":960,"y":94} 复制整套应用。可选 parameters 覆盖同类型参数、members 加入额外对象、linked:false 展开为独立代码。用 mapping 找到新对象。';
+  output["app.component"]='defineComponent {id,name,labels?} 将整套组件保存到画板，labels 例如 {step:"每次增加数量",price:"单价"}，insertComponent {name,newId,parameters?,linked?} 默认独立。updateComponent {name,source} 发布到所有关联项。inspectComponents 查看定义，detachComponent 解除关联。';
+  output["app.events"]='inspectProgram {id,event?} 查看事件、数据、代码来源。用 setEvent {id,event,body} 单改一个事件并独立保存。setParameters {id,parameters} 只改本份参数。';
+  output["app.copy"]='用 {"op":"instantiateApp","id":"counter","newId":"second","x":960,"y":94} 复制整套应用。可选 parameters 覆盖同类型参数、members 加入额外对象、默认独立，linked:true 关联画板定义，没有时自动创建。用 mapping 找到新对象。';
   output["app.on"]='on press 响应主按钮，on reset 响应复位。on quantity { set count = number(event.value) } 使用别名绑定独立控件。event.value 为字符串，event.source 为来源别名。';
   output["app.save"]='仅按钮事件可用 save(record.text,total(count)) 规划持久写入。previewScript 只校验，返回 plannedWrites，不实际提交。';
   output["app.replay"]='previewScript 示例 {"op":"previewScript","id":"run","watch":["label"],"steps":[{"event":"press","expect":{"state":{"count":1}}},{"event":"reset"}]}。支持 time、playing、value、expect.objects 和 expect.plannedWrites，最多 32 步、8 个对象。watch 与 expect.objects 可用对象 ID 或脚本别名，ID 优先。实时 canvas_read 传 {"detail":"runtime","ids":["run"]} 读取活动状态和最近事件。';

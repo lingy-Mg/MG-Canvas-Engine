@@ -20,6 +20,13 @@ def open_latex(page):
     return dialog
 
 
+def close_latex(page):
+    page.keyboard.press("Escape")
+    # Escape hides the native dialog before its queued close event clears
+    # React's modal shortcut guard. Wait for unmount before sending canvas keys.
+    expect(page.locator("#latex-settings")).to_have_count(0)
+
+
 def verify_latex_switches(context, url):
     page = context.new_page()
     page.set_default_timeout(7000)
@@ -59,23 +66,23 @@ $$\begin{aligned}a&=1\\b&=2\end{aligned}$$"""
     expect(dialog.get_by_role("checkbox", name="ams", exact=True)).to_be_checked()
     assert "latex.js" in modules and any(name.startswith("AmsConfiguration-") for name in modules), modules
     assert not any(name.startswith(("MhchemConfiguration-", "CancelConfiguration-", "PhysicsConfiguration-")) for name in modules)
-    page.keyboard.press("Escape")
+    close_latex(page)
     check_editor(1, 3)
     open_latex(page)
     for name in ["mhchem", "cancel", "physics"]:
         dialog.get_by_role("checkbox", name=name, exact=True).check()
     expect(status).to_contain_text("4 个扩展包")
     assert not any(name.startswith(("ColorConfiguration-", "UnitsConfiguration-")) for name in modules)
-    page.keyboard.press("Escape")
+    close_latex(page)
     check_editor(4, 0)
     open_latex(page)
     dialog.get_by_role("checkbox", name="cancel", exact=True).uncheck()
     expect(status).to_contain_text("3 个扩展包")
-    page.keyboard.press("Escape")
+    close_latex(page)
     check_editor(3, 1)
     open_latex(page)
     switch.click()
-    page.keyboard.press("Escape")
+    close_latex(page)
     check_editor(0, 0)
     modules.clear()
     page.reload()
@@ -105,7 +112,7 @@ def verify_markdown_math(context, url, shots=None):
     dialog = open_latex(page)
     dialog.get_by_role("switch").click()
     expect(dialog.get_by_role("status")).to_contain_text("1 个扩展包")
-    page.keyboard.press("Escape")
+    close_latex(page)
     sample = ROOT / "docs/fixtures/Markdown-Math.md"
     source = sample.read_text(encoding="utf-8")
     page.locator("#markdown-picker").set_input_files(sample)

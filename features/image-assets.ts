@@ -218,6 +218,7 @@ export function releaseObjectAssets(doc:BoardDocument,removed:ReadonlySet<Id>):P
     if(asset&&!removed.has(item.id))unused.delete(asset);
     if(!unused.size)break;
   }
+  for(const def of Object.values(doc.componentDefinitions??{}))for(const key of Object.keys(def.members.assets))unused.delete(key);
   return [...unused].map(id=>({op:"removeAsset",id}));
 }
 

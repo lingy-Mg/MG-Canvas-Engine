@@ -1,5 +1,7 @@
 **简体中文** · [English](README.en.md)
 
+试用[自定义组件与开发工作台](docs/Component-Studio.md)。在[计价器](docs/fixtures/Counter-09.mgcanvas)的「组件 → 管理 → 我的组件」填好数量和单价，放置一台新计价器。打开[晨星 09](docs/fixtures/Dawn-09.mgcanvas)可逐帧查看分段回收。请用当前源码构建的工作台打开，旧版可能无法读取新的组件定义。
+
 # ![图个明白 · Map It Out](docs/images/map-it-out.png)
 
 **图个明白**是一款适用于 Windows 和 Android 的无限画布工具。你可以先贴一张便签记下想法，拉出一棵思维导图拆解任务，再把办事顺序连成流程。文字、图片、表格和压感笔迹都可以放在同一张画板上，存成一个能继续编辑的 `.mgcanvas` 文件。
@@ -10,7 +12,7 @@
 
 点底部「组件」放置[按钮、输入框、下拉框等](docs/Interaction-Guide.md)，在画布上直接操作，选中后在右侧编辑。打开[版本发布示例](docs/fixtures/Interaction-Table.mgcanvas?raw=true)可试用表格、脑图和甘特图双向同步。从「组件 → 管理 → 表格绑定」按记录生成节点。[展览排班示例](docs/fixtures/Interaction-Launch.mgcanvas?raw=true)包含表单、甘特窗口和自动脚本。普通规则随画板生效，自动脚本需单独授权。扩展脚本与表格映射使用 v10，请保留旧工程副本。详见[画板脚本使用手册](docs/Scripting.md)。
 
-试试[极光 08 · 冰湾发射与分段回收](docs/fixtures/Polaris-08.mgcanvas)。选择「手动回收」，点「启动发射」，把顶部时间轴拖到第 38 秒后点「开伞」。选中发射按钮按 F2，展开「运行状态」，可以拖动挂点或一次预览多个时刻。[操作与复用](docs/Interaction-Guide.md#试用画板应用) · [用实时 WebMCP 从空板生成并检查画面](scripts/aurora-demo/README.md#极光-08)
+试试[极光 08 · 冰湾发射与分段回收](docs/fixtures/Polaris-08.mgcanvas)。选择「手动回收」，点「启动发射」，把顶部时间轴拖到第 38 秒后点「开伞」。选中发射按钮按 F2，打开「开发工作台 → 调试」，可以拖动挂点或一次预览多个时刻。[操作与复用](docs/Interaction-Guide.md#试用画板应用) · [用实时 WebMCP 从空板生成并检查画面](scripts/aurora-demo/README.md#极光-08)
 
 ## 用一张图筹备社区换书日
 

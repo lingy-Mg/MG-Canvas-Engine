@@ -9,15 +9,17 @@ import {placeApp} from "../features/app-layout.ts";
 import {appUpdatePatches} from "../features/app-compatibility.ts";
 import {appCompatibility} from "./app-compatibility.ts";
 import {openLibrary} from "./code-library.ts";
+import {defineComponent,detachComponent} from "../features/component-definitions.ts";
+import {openComponents,parameterLabels,parameterNames} from "./my-components.ts";
+import {parameterLabel} from "../features/interaction-values.ts";
 import {memberPreview} from "./app-members.ts";
 import {btn,choose,el,input,labelled,row,type Host} from "./interaction-ui.ts";
 
 export function appPackageTools(host:Host,item:Component,goToLine:(line:number,sourceId?:string)=>void,hasDraft:()=>boolean){
-  const root=el("details","","mc-package"),e=host.editor,{id,interaction:c}=item;
-  if(!/^(?:\s|\/\/[^\n]*\n)*(?:app|instance)\b/.test(c.script??"")){root.hidden=true;return root;}
-  const summary=el("summary","复用组件"),body=el("div"),error=el("output");
+  const root=el("section","","mc-package"),e=host.editor,{id,interaction:c}=item;
+  const body=el("div"),error=el("output");
   const generation=e.generation;
-  root.append(summary,body,error);
+  root.append(body,error);
   error.setAttribute("role","status");
   const usable=(key:string)=>!!e.doc.objects[key]&&!e.isLocked(key)&&!e.isHidden(key)&&!host.covered(key);
   const act=(fn:()=>void|Promise<void>)=>async()=>{
@@ -28,27 +30,40 @@ export function appPackageTools(host:Host,item:Component,goToLine:(line:number,s
       await fn();
     }catch(err){error.textContent=(err as Error).message;}
   };
-  function update(interaction:Interaction,label:string){
-    const changes=appUpdatePatches(e.doc,id,interaction,usable);
+  function apply(changes:Patch[],label:string){
     if(!e.commitEdit({label,patches:changes},generation,[id]))throw new Error("组件未更改");
     host.notify(label,true);
   }
+  function update(interaction:Interaction,label:string){
+    apply(appUpdatePatches(e.doc,id,interaction,usable),label);
+  }
   function render(){
     const doc=e.doc,links=moduleLinks(c);
+    const labels=parameterLabels(doc,c);
+    const library=btn("我的组件",act(()=>openComponents(host)),"mc-module");
+    const caption=el("strong",c.definition?"已关联 · "+c.definition:"自定义组件");
+    body.append(row(caption,library));
+    if(c.definition){
+      body.append(el("p","参数值只影响当前组件。需要增删参数时可解除关联，保留本地代码和数据。"),
+        btn("解除关联",act(()=>apply(detachComponent(e.doc,id,usable),"已解除关联"))));
+    }else{
+      const name=input(parameterLabel(item.label,c).replace(/\s+/g,"").slice(0,48),"text","例如 计价器");
+      name.maxLength=48;
+      name.setAttribute("aria-label","自定义组件名称");
+      const names=parameterNames(doc,id);
+      body.append(el("p","把这套控件和脚本存入画板。之后可以重复放置，各自保留参数和数据。"),names.root);
+      const save=btn("保存为自定义组件",act(()=>{
+        apply(defineComponent(e.doc,id,name.value.trim(),usable,[],names.read()),"已保存到我的组件");
+      }),"mc-link");
+      body.append(row(name,save));
+    }
+    body.append(appCompatibility(host,item,act));
     const ids=appMembers(doc,id,usable);
-    body.append(memberPreview(doc,id,ids,key=>act(()=>host.locate({id:key}))()),appCompatibility(host,item,act));
+    body.append(memberPreview(doc,id,ids,key=>act(()=>host.locate({id:key}))()));
     for(const name of links.libraries??[])body.append(btn("共享代码库 · "+name,act(()=>openLibrary(host,name)),"mc-module"));
-    const options=el("div","","mc-package-options");
     const direction=el("select");
     direction.setAttribute("aria-label","放置位置");
     direction.add(new Option("放在右侧","right"));direction.add(new Option("放在下方","below"));
-    const linked=input("","checkbox");linked.checked=true;
-    linked.setAttribute("aria-label","跟随原件脚本");
-    const label=el("label");label.append(linked," 跟随原件脚本");
-    const note=el("p");
-    function explain(){note.textContent=linked.checked?"原件修改脚本后，副本也会更新。输入、数据和运行状态各自独立。":"副本带完整脚本，之后可以单独修改。";}
-    linked.onchange=explain;explain();
-    options.append(label,direction);
     if(!links.instance){
       const dependents=doc.order.filter(key=>{
         const other=doc.objects[key].interaction;
@@ -70,7 +85,7 @@ export function appPackageTools(host:Host,item:Component,goToLine:(line:number,s
         body.append(used);
       }
     }
-    if(links.instance||links.uses.length||links.libraries?.length){
+    if(!c.definition&&(links.instance||links.uses.length)){
       const index=scriptObjects(doc);
       for(const key of links.instance?[links.instance]:links.uses){
         const ref=c.aliases?.[key];
@@ -82,10 +97,11 @@ export function appPackageTools(host:Host,item:Component,goToLine:(line:number,s
       body.append(btn("转为独立脚本",act(()=>update(detachApp(e.doc,id,usable),"已转为独立脚本"))));
     }
     const params=new Map<string,HTMLInputElement>();
+    body.append(el("h3","本组件参数"));
     function values(){
       const result:Record<string,number|boolean|string>={};
       for(const [key,node] of params){
-        if(node.type==="number"&&!Number.isFinite(node.valueAsNumber))throw new Error("请输入有效数值 · "+key);
+        if(node.type==="number"&&!Number.isFinite(node.valueAsNumber))throw new Error("请输入有效数值 · "+(labels?.[key]??key));
         result[key]=node.type==="checkbox"?node.checked:node.type==="number"?node.valueAsNumber:node.value;
       }
       return result;
@@ -94,10 +110,12 @@ export function appPackageTools(host:Host,item:Component,goToLine:(line:number,s
       const field=input(String(value),typeof value==="number"?"number":typeof value==="boolean"?"checkbox":"text");
       if(field.type==="checkbox")field.checked=!!value;
       if(field.type==="number")field.step="any";
-      params.set(key,field);body.append(labelled(key,field));
+      const title=labels?.[key],label=labelled(title??key,field);
+      if(title)label.firstElementChild!.append(el("code","param."+key));
+      params.set(key,field);body.append(label);
     }
     if(params.size)body.append(btn("更新本组件参数",act(()=>update(withAppParameters(e.doc,id,values(),usable),"已更新组件参数"))));
-    if(!links.instance){
+    if(!links.instance&&!c.definition){
       const manage=el("details");
       const key=input("","text","例如 step"),kind=choose({number:"数字",text:"文字",checkbox:"开关"},"number");
       const initial=input("1","number");
@@ -107,9 +125,9 @@ export function appPackageTools(host:Host,item:Component,goToLine:(line:number,s
         if(typeof value==="number"&&!Number.isFinite(value))throw new Error("请输入有效的数字初值");
         update(changeParameter(e.doc,id,key.value.trim(),value,usable),"已添加参数");
       }));
-      manage.append(el("summary","管理参数"),el("p","脚本中写 param.step，标题中写 {param.step}。新增参数会为关联副本补齐默认值，保留已有自定义值。"),
+      manage.append(el("summary","管理参数"),el("p","脚本中写 param.step，标题中写 {param.step}。封装前可为参数设置显示名。"),
         labelled("参数名",key),row(labelled("类型",kind),labelled("初值",initial)),add);
-      for(const name of params.keys())manage.append(btn("移除 "+name,act(()=>{
+      for(const name of params.keys())manage.append(btn("移除 "+(labels?.[name]??name),act(()=>{
         update(changeParameter(e.doc,id,name,undefined,usable),"已移除参数");
       })));
       body.append(manage);
@@ -118,23 +136,19 @@ export function appPackageTools(host:Host,item:Component,goToLine:(line:number,s
       const doc=e.doc;
       const newId=allocateId("app");
       const {objects,groups}=instantiateApp(doc,{id,newId,...placeApp(doc,{id,direction:direction.value==="below"?"down":"right"},usable),
-        ...(params.size?{parameters:values()}:{}),linked:linked.checked},usable);
+        ...(params.size?{parameters:values()}:{}),linked:false},usable);
       const patches:Patch[]=objects.map(value=>({op:"putObject",value}));
       if(Object.keys(groups).length)patches.push({op:"setFlowGroups",members:{...doc.flowGroups?.members,...groups}});
       if(!e.commitEdit({label:"创建应用副本",patches},generation,[newId]))throw new Error("未能放置，请检查可编辑范围");
       host.locate({id:newId});host.notify("已复制 "+objects.length+" 个对象，可一次撤销",true);
     }),"mc-link");
-    const actions=row(make);
+    const actions=row(direction,make);
     if(host.copyPackage)actions.append(btn("跨画板复制",act(async()=>{
       await host.copyPackage!(portableApp(e.doc,id,usable));
       host.notify("已复制整套组件和独立脚本，可在其他画板粘贴",true);
     })));
-    body.append(el("p","整套 "+ids.length+" 个对象，包含引用的数据和分组。"),options,note,actions);
+    body.append(el("h3","独立复制"),el("p","整套 "+ids.length+" 个对象，带上面填写的参数。副本可以单独修改。"),actions);
   }
-  root.ontoggle=()=>{
-    if(!root.open)return;
-    body.replaceChildren();error.textContent="";
-    try{render();}catch(err){error.textContent=(err as Error).message;}
-  };
+  try{render();}catch(err){error.textContent=(err as Error).message;}
   return root;
 }

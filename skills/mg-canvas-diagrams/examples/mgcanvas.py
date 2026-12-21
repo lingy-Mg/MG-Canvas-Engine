@@ -150,7 +150,9 @@ def verify_file(engine, path, desktop_cli):
     validator = str(engine[-1])
     report = invoke([*engine, *args], error_fields={"validator": validator})
     if desktop_cli and (len(engine) != 1 or Path(validator).resolve() != Path(desktop_cli).resolve()):
-        invoke([desktop_cli, *args], error_fields={"validator": desktop_cli, "desktopCli": desktop_cli})
+        invoke([desktop_cli, *args], error_fields={"validator": desktop_cli, "desktopCli": desktop_cli,
+               "verifiedBy": validator, "desktopCompatible": False,
+               "hint": "磁盘后端已校验通过，当前安装版未通过。请核对目标构建和字段支持，保留原工程。"})
     return {**report, "validator": validator, "desktopCli": desktop_cli}
 
 

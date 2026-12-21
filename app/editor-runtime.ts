@@ -3553,7 +3553,7 @@ function openInteractions(palette=false){
         const geometry=geometryProperties(editor,enabled,locate??centerPropertySelection);
         if(geometry){
           selectionFont(editor,geometry);
-          objectAlignment(geometry.form,editor,enabled,shortcutLabel,true);
+          if(editor.selectedIds.length>1)objectAlignment(geometry.form,editor,enabled,shortcutLabel,true);
         }
         return geometry;
       },

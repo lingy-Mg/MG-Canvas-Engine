@@ -1,0 +1,69 @@
+app(60,seek=scrub,rate=speed,reset=restart,loop=repeat)
+use library("晨星遥测")
+use library("回收提示")
+
+state mode = scenario.value
+state opened = -1
+fn low() = mode == "低燃料"
+fn manual() = mode == "手动回收"
+fn waiting(t) = manual() && opened < 0 && t >= 38 && t < 46
+
+on press { set opened = -1 }
+on scenario {
+  set mode = event.value
+  set opened = -1
+}
+on deploy {
+  require(waiting(event.time),"请在第 38 至 46 秒之间开伞")
+  set opened = event.time
+}
+on record {
+  let now = event.time
+  save(log.text,reading(mode,now,tankA(now,low()),tankB(now)))
+}
+
+let t = event.time
+let start = pick(manual(),pick(opened<0,46,opened),40)
+let lost = mode == "信号中断" && t >= 22 && t < 27
+let gain = pick(low(),0.8,1)
+let a = altitudeA(t)*gain
+let b = altitudeB(t)*gain
+// 保留标题栏和塔架的净空。
+let lift = clamp(param.lift,160,198)*gain
+let leftY = -lift*(ease(6,22,t)-ease(22,49,t))-4*ease(44,49,t)
+let rightY = -lift*ease(6,22,t)-26*gain*ease(17,30,t)+(136+lift+26*gain)*ease(30,58,t)
+let bank = sin(3.14159265*ease(17,34,t))
+
+// 抱臂、一级、返回舱各有自己的局部坐标。
+frame.group(arm,0,0,1-0.72*ease(1,7,t),0)
+frame.group(stage,-360*ease(17,36,t),leftY,1,-24*bank)
+frame.group(pod,360*ease(17,39,t),rightY,1,20*bank)
+
+// 每个子件只声明一次挂点，随主体转向、变速。
+let pulse = 6.3+0.7*sin(47*t)+0.6*sin(32*t)
+let flame = ease(6,9,t)*(1-ease(15,17,t))+0.54*ease(33,36,t)*(1-ease(42,47,t))
+frame.attach(plume,stage,0,68,min(max(0,-leftY)/18.5,pulse*flame),0,0,-3)
+frame.attach(jet,pod,0,58,pulse*ease(21,23,t)*(1-ease(28,30,t)),0,0,-3)
+frame.attach(feet,stage,0,40,4*ease(38,44,t),0,0,0)
+let span = clamp((336+rightY-109)/21.5,0,7.5)*ease(start,start+2,t)*(1-ease(56,58,t))
+frame.attach(chute,pod,0,-88,span,0,0,9)
+frame.group(mist,0,-18*ease(5,12,t),6*ease(5,8,t)*(1-ease(9,13,t)))
+frame.visible(countdown,t>=3 && t<6)
+frame.text(countdown,pick(t<4,"3",pick(t<5,"2","1")))
+
+frame.text(clockFace,stamp(t))
+frame.text(phaseLabel,pick(lost,"正在重连",pick(waiting(t),"等待开伞",phase(t))))
+frame.fill(phaseLabel,pick(lost || waiting(t),"#FFB960","#7EE0CE"))
+frame.disabled(deploy,!waiting(t))
+frame.value(firstTank,tankA(t,low()))
+frame.value(lastTank,tankB(t))
+frame.text(heightA,height(a,lost))
+frame.text(heightB,height(b,lost))
+frame.text(summary,pick(lost,"等待信号恢复",cabin(t)))
+frame.text(prompt,message(t,start,lost,waiting(t),manual() && opened<0,low()))
+
+frame.visible(standard,!low())
+frame.visible(reduced,low())
+frame.move(cursor,16*t,0)
+frame.move(markerA,16*t,-a/240)
+frame.move(markerB,16*t,-b/240)

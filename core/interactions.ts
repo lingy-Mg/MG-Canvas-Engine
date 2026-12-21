@@ -1,3 +1,4 @@
+import {moduleName} from "./script-library.ts";
 import {isId} from "./id.ts";
 import {validDateRange} from "./calendar-date.ts";
 import type {Id} from "./document.ts";
@@ -56,7 +57,7 @@ export type Interaction=Readonly<{
   version:1|2;links?:readonly CellLink[];outputs?:Readonly<Record<string,Reference>>;retain?:"reuse"|"stop";kind:ControlKind;settings?:Preferences;target?:Reference;field?:Field;command?:typeof commands[number];value?:string;
   options?:readonly string[];min?:number;max?:number;step?:number;disabled?:true;sourceTopic?:Id;hotspots?:readonly Interaction[];
   aliases?:Readonly<Record<string,Reference>>;script?:string;trigger?:"change";
-  parameters?:Readonly<Record<string,string|boolean|number>>;template?:Readonly<{id:string;name:string;version:number}>;effects?:readonly Effect[];task?:TaskRecord;
+  parts?:readonly Reference[];definition?:string;parameterLabels?:Readonly<Record<string,string>>;parameters?:Readonly<Record<string,string|boolean|number>>;template?:Readonly<{id:string;name:string;version:number}>;effects?:readonly Effect[];task?:TaskRecord;
 }>;
 const row=(x:unknown,keys:readonly string[]):x is Record<string,unknown>=>typeof x==="object"&&x!==null&&!Array.isArray(x)&&
   (Object.getPrototypeOf(x)===Object.prototype||Object.getPrototypeOf(x)===null)&&Object.keys(x).every(k=>keys.includes(k)&&Reflect.get(x,k)!==undefined);
@@ -91,7 +92,7 @@ function effect(e:unknown){
     (!("equals" in e)||string(e.equals))&&(!("otherwise" in e)||string(e.otherwise));
 }
 export function validInteraction(x:unknown):x is Interaction{
-  if(!row(x,["version","links","outputs","retain","kind","target","field","command","value","options","min","max","step","disabled","aliases","script","effects","task","sourceTopic","hotspots","trigger","parameters","template","settings"])||
+  if(!row(x,["version","links","outputs","retain","kind","target","field","command","value","options","min","max","step","disabled","aliases","script","effects","task","sourceTopic","hotspots","trigger","parameters","parameterLabels","parts","definition","template","settings"])||
      x.version!==1&&x.version!==2||!listed(controls,x.kind)||"target" in x&&!reference(x.target)||"field" in x&&!listed(fields,x.field)||
      "command" in x&&!listed(commands,x.command)||"value" in x&&!string(x.value)||"disabled" in x&&x.disabled!==true||
      "sourceTopic" in x&&!isId(x.sourceTopic)||"script" in x&&(!string(x.script,16384)||new TextEncoder().encode(x.script as string).length>16384))return false;
@@ -139,6 +140,9 @@ export function validInteraction(x:unknown):x is Interaction{
     }))return false;
   }
   if("trigger" in x&&(x.trigger!=="change"||!x.script||x.command==="script"||!x.target&&x.version!==2))return false;
+  if("parts" in x&&(!Array.isArray(x.parts)||x.parts.length>999||!x.parts.length||
+    !x.parts.every(r=>reference(r)&&row(r,["id","lost"]))||new Set(x.parts.map(r=>r.id)).size!==x.parts.length))return false;
+  if("definition" in x&&(!moduleName(x.definition)||x.kind!=="button"||x.version!==2||x.command!=="script"||!x.script))return false;
   if("template" in x){
     const t=x.template;
     if(!row(t,["id","name","version"])||!isId(t.id)||!string(t.name,100)||!t.name||typeof t.version!=="number"||!Number.isSafeInteger(t.version)||t.version<1)return false;
@@ -147,6 +151,11 @@ export function validInteraction(x:unknown):x is Interaction{
     const p=x.parameters;
     if(!p||typeof p!=="object"||Array.isArray(p)||Object.keys(p).length>32||
       !Object.entries(p).every(([k,v])=>/^[a-zA-Z][a-zA-Z0-9_]{0,47}$/.test(k)&&isId(k)&&(string(v,1024)||typeof v==="boolean"||Number.isFinite(v))))return false;
+  }
+  if("parameterLabels" in x){
+    const labels=x.parameterLabels;
+    if(!labels||typeof labels!=="object"||Array.isArray(labels)||Object.entries(labels).some(([key,value])=>
+      !Object.hasOwn(x.parameters??{},key)||typeof value!=="string"||!value.trim()||value.length>64))return false;
   }
   if(x.kind==="task"?!validWork(x.task,true):"task" in x)return false;
   if("effects" in x&&(!Array.isArray(x.effects)||x.effects.length>32||!x.effects.every(effect)))return false;
@@ -170,6 +179,7 @@ export function mapReferences(value:Interaction,remap:(ref:Reference,field?:Fiel
   const update=(ref:Reference,field?:Field,name?:string)=>{const next=remap(ref,field,value,name);if(ref!==next)changed=true;return next;};
   const next={...value,...(value.target?{target:update(value.target,value.kind==="gantt"||value.command==="gantt"||value.command==="filter"?"date":
       value.command==="complete"||value.command==="reopen"?"completed":value.field??"text","target")}:{}),
+    ...(value.parts?{parts:value.parts.map(r=>update(r))}:{}),
     ...(value.links?{links:value.links.map(l=>{
       const cell=update(l.cell,"text"),task=update(l.task,"completed");
       return cell===l.cell&&task===l.task?l:{...l,cell,task};

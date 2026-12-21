@@ -83,6 +83,14 @@ test("every advertised disk example runs against its prerequisite objects and su
   assert.equal(inspection.report.results[0].attachments[0].anchorY,4);
   const request=JSON.parse(readFileSync(join(examples,"attachment-frames.json"),"utf8"));
   validateToolInput(canvasToolDefinitions.find(t=>t.name==="canvas_snapshot")!.inputSchema,request);
+  const counter=JSON.parse(readFileSync(join(examples,"library-app.json"),"utf8")).slice(0,3);
+  await apply([...counter,"defineComponent","insertComponent","inspectComponents","inspectProgram","updateComponent",
+    "detachComponent","setParameters","setEvent","removeComponent","upgradePrograms"]);
+  const demo=await apply(JSON.parse(readFileSync(join(examples,"component-studio.json"),"utf8")));
+  const board=(await readProjectInput(demo)).document;
+  assert.equal(board.componentDefinitions?.["计价器"].labels?.price,"单价");
+  assert.equal(board.objects.orderB.interaction?.parameters?.price,15);
+  assert.equal(board.objects.counter.interaction?.parameters?.price,12);
   const withLibrary=await apply(["setModule","inspectLibrary"]);
   assert.equal((await readProjectInput(withLibrary)).document.scriptLibrary?.pricing,"fn total(n) = n * 12");
   const removed=await apply(["removeModule"],withLibrary);
@@ -198,6 +206,17 @@ function runPython(...args: string[]) {
   if (result.error) throw result.error;
   return result;
 }
+
+test("skill reads component names, labels and placement counts without disclosing values or scripts",()=>{
+  const invoke=(name:string,...flags:string[])=>runPython(join(examples,"mgcanvas.py"),"read",
+    fileURLToPath(new URL("../docs/fixtures/"+name+"-09.mgcanvas",import.meta.url)),"--components",...flags);
+  const report=invoke("Counter");
+  assert.equal(report.status,0,report.stderr);
+  assert.deepEqual(JSON.parse(report.stdout),{components:[{name:"计价器",parameters:{step:"每次增加数量",price:"单价"},
+    memberCount:44,linkedCount:2}],total:1,nextOffset:null});
+  assert.deepEqual(JSON.parse(invoke("Counter","--offset","1").stdout).components,[]);
+  assert.equal(JSON.parse(invoke("Dawn").stdout).total,0);
+});
 
 test("standalone skill uses the web workbench for offline, archive and mixed-project previews",async t=>{
   const folder=mkdtempSync(join(tmpdir(),"mg-workspace-"));
@@ -357,7 +376,8 @@ test("reusable apps retain local aliases, parameter overrides and code linkage a
   assert.equal(linked.newId,"second");assert.equal(local.newId,"third");
   const input=readFileSync(path),doc=(await readProjectInput(input)).document;
   assert.equal(doc.order.length,7);assert.equal(doc.objects.second.interaction?.parameters?.step,2);
-  assert.match(doc.objects.second.interaction!.script!,/^instance\(/);
+  assert.match(doc.objects.second.interaction!.script!,/^app\(/);
+  assert.ok(doc.componentDefinitions?.[doc.objects.second.interaction!.definition!]);
   assert.equal(doc.objects.second.interaction!.aliases!.output.id,linked.mapping.result);
   assert.equal(doc.objects.third.interaction!.aliases!.output.id,local.mapping.result);
   assert.doesNotMatch(doc.objects.third.interaction!.script!,/\b(?:use|instance)\b/);
@@ -633,6 +653,7 @@ with patch.dict(mgcanvas.os.environ, {}, clear=True), \\
     code, failure = verify()
     assert code == 2 and failure["code"] == "INVALID"
     assert failure["validator"] == failure["desktopCli"] == str(desktop)
+    assert failure["verifiedBy"] == str(bundled) and failure["desktopCompatible"] is False
     assert verified_by == [bundled, desktop]
     code, explicit = verify("--cli", str(bundled))
     assert code == 0 and explicit["desktopCli"] is None

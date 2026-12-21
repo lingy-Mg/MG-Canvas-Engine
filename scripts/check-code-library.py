@@ -72,7 +72,7 @@ def check(browser, url):
     run.click()
     expect(out).to_contain_text("5")
     run.press("F2")
-    page.locator(".mc-code > summary").click()
+    page.locator(".mc-open-studio").click()
     page.get_by_role("button", name="共享函数", exact=True).click()
     page.locator(".mc-code-matches button").filter(has_text="通用函数").click()
     expect(page.get_by_label("组件脚本")).to_be_editable()

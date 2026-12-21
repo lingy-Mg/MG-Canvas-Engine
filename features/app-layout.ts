@@ -62,13 +62,14 @@ function clearSpace(doc:BoardDocument,scene:Scene,skip:Set<string>,box:Box,gap:n
 
 /** Find a position for an app copy. The public coordinate is the owner
  * button's origin, even when another member extends above or to its left. */
-export function placeApp(doc:BoardDocument,op:Args,available:Available){
+export function placeApp(doc:BoardDocument,op:Args,available:Available,template?:BoardDocument){
+  const source=template??doc;
   const {id,direction="right"}=op;
-  if(!isId(id)||!isComponent(doc.objects[id]))return fail("请指定应用主按钮");
+  if(!isId(id)||!isComponent(source.objects[id]))return fail("请指定应用主按钮");
   if(direction!=="right"&&direction!=="down")return fail("放置方向需要 right 或 down");
   const gap=integer(op.gap,24,"gap",0,2000);
-  const ids=appMembers(doc,id,available,op.members),scene=buildScene(doc);
-  const box=measure(scene)(ids),at=(doc.objects[id] as {at:Point}).at;
+  const ids=template?.order??appMembers(doc,id,available,op.members),scene=buildScene(doc);
+  const box=measure(template?buildScene(template):scene)(ids),at=(source.objects[id] as {at:Point}).at;
   const x=integer(op.x,at.x+(direction==="right"?box.width+gap:0),"x");
   const y=integer(op.y,at.y+(direction==="down"?box.height+gap:0),"y");
   const position=clearSpace(doc,scene,new Set(),{...box,x:box.x+x-at.x,y:box.y+y-at.y},gap,direction);

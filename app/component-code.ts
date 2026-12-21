@@ -1,6 +1,7 @@
 import {renameScriptObject,scriptObjects} from "../features/script-objects.ts";
 import {prepareTimeline,timelineScript} from "../features/interaction-animation.ts";
-import type {Reference} from "../core/interactions.ts";
+import type {Interaction,Reference} from "../core/interactions.ts";
+import {tokenize} from "../features/interaction-source.ts";
 import {componentCode,expression,parseReference,componentEvent,componentSource} from "../features/component-code.ts";
 import {lookup} from "../features/interaction-edits.ts";
 import type {Component} from "../features/components.ts";
@@ -10,6 +11,12 @@ import {scriptHelp} from "./interaction-help.ts";
 import type {ComponentActions} from "./component-panel.ts";
 import {attachRuntimeAuthoring} from "./runtime-authoring.ts";
 import {appUpdatePatches,completeAppParameters} from "../features/app-compatibility.ts";
+import {moduleLinks} from "../features/interaction-modules.ts";
+import {appDependents} from "../features/app-dependencies.ts";
+import {app,independentInteraction} from "../features/app-members.ts";
+import {updateComponent} from "../features/component-definitions.ts";
+import {eventOwners,inspectProgram} from "../features/program-inspection.ts";
+import {parameterLabels} from "./my-components.ts";
 
 /** Text-only references for older templates. No canvas picking or eager cell list. */
 export function codeReference(host:Host,initial:Reference|undefined,label:string){
@@ -67,9 +74,57 @@ export function objectDirectory(host:Host){
   render();search.focus();
 }
 
-export function codeSection(host:Host,item:Component,actions:ComponentActions){
-  const {editor:e}=host,{id,interaction:c}=item;
-  const box=el("details","","mc-code"),heading=el("summary","脚本 · "+componentEvent(c.kind));
+export type CodeDraft={original:string;text:string};
+
+function referenceList(host:Host,c:Interaction,code:HTMLTextAreaElement){
+  const {editor:e}=host,params=Object.entries(c.parameters??{});
+  const labels=parameterLabels(e.doc,c);
+  const refs=Object.entries(c.aliases??{}).filter(([key])=>!/^board(?:Module)?Ref\d+$/.test(key));
+  if(!params.length&&!refs.length)return;
+  const list=el("details","","mc-source-refs");
+  function locate(key:string){
+    try{
+      const tokens=tokenize(code.value);
+      const uses=tokens.filter((t,i)=>t.s==="param"&&tokens[i+1]?.s==="."&&tokens[i+2]?.s===key);
+      const token=uses.find(t=>t.offset>=code.selectionEnd)??uses[0];
+      if(!token)return host.notify("当前脚本没有直接使用 param."+key);
+      const target=tokens[tokens.indexOf(token)+2];
+      code.dispatchEvent(new CustomEvent("script-error",{detail:"第 "+token.line+" 行"}));
+      code.setSelectionRange(token.offset,target.offset+key.length);
+      code.scrollIntoView({block:"center"});
+    }catch(error){host.notify((error as Error).message);}
+  }
+  const brief=params.slice(0,2).map(([k,v])=>(labels?.[k]??k)+" = "+JSON.stringify(v).slice(0,28));
+  if(params.length>2)brief.push("共 "+params.length+" 个参数");
+  if(refs.length)brief.push(refs.length+" 个对象引用");
+  list.append(el("summary",brief.join(" · ")));
+  list.ontoggle=()=>{
+    if(!list.open)return;
+    const doc=e.doc,index=scriptObjects(doc),body=el("dl");
+    for(const [key,value] of params){
+      const title=labels?.[key],detail=el("dt");
+      const jump=btn(title??"param."+key,()=>locate(key));
+      jump.title="在脚本中查找 param."+key+"，再次点击跳转到下一处";
+      if(title)jump.append(el("code","param."+key));
+      detail.append(jump);
+      body.append(detail,el("dd",JSON.stringify(value).slice(0,120)));
+    }
+    for(const [key,ref] of refs){
+      const target=!ref.lost&&doc.objects[ref.id]&&!e.isHidden(ref.id)&&index.identify(ref);
+      const text=ref.lost||!doc.objects[ref.id]?"已失效":e.isHidden(ref.id)?"已隐藏":ref.row!==undefined?
+        expression(doc,ref):target?target.name.slice(0,60)+" · "+target.id:"暂不可用";
+      body.append(el("dt",key),el("dd",text));
+    }
+    list.querySelector("dl")?.remove();list.append(body);
+  };
+  return list;
+}
+
+export function codeSection(host:Host,item:Component,actions:ComponentActions,drafts:Map<string,CodeDraft>,
+  mark:()=>void,jump:(line:number,id:string)=>void){
+  const {editor:e}=host,{id,interaction:c}=item,generation=e.generation;
+  const available=(key:string)=>!!e.doc.objects[key]&&!e.isLocked(key)&&!e.isHidden(key)&&!host.covered(key);
+  const box=el("section","","mc-code"),heading=el("strong",componentEvent(c.kind));
   const code=el("textarea"),status=el("output");
   status.setAttribute("role","status");code.spellcheck=false;code.rows=6;
   code.setAttribute("aria-label","组件脚本");
@@ -80,25 +135,87 @@ export function codeSection(host:Host,item:Component,actions:ComponentActions){
     c.kind==="form"||c.kind==="task"?'content.set(object("便签01"), "已更新")':'bind(object("便签01").text)';
   code.placeholder=sample;
   const save=btn("保存脚本",()=>void commit(),"mc-link");
-  const hint=el("p",timelineScript(c)?"点击组件触发事件。展开「运行状态」可查看变量、最近事件或复位。":
+  const count=c.definition?e.doc.order.filter(key=>e.doc.objects[key].interaction?.definition===c.definition).length:0;
+  const publish=btn("同步到 "+count+" 个组件",()=>void commit(true),"mc-publish");
+  publish.hidden=!c.definition;
+  const hint=el("p",timelineScript(c)?"":
     c.kind==="button"?"用 app() 组织状态和事件，或用 timeline(秒数) 播放动画。":
     ["progress","display","gantt"].includes(c.kind)?"点击动作会先预演。":"值提交后运行，可用 event.old 和 event.value。");
   const intro=el("p","首行用 bind 共享一个字段。对象可写编号或名称。");
-  let original="",ready=false;
+  const note=el("p","","mc-script-scope");
+  const draft=el("small","","mc-draft-badge");
+  const reset=btn("还原",()=>{
+    code.value=original;
+    conflict=false;status.textContent="";code.readOnly=false;
+    refresh();code.focus();
+  });
+  reset.title="丢弃未保存的草稿，恢复已保存的代码";
+  const prior=drafts.get(id);
+  let original="",local=c,legacy=false,conflict=false,failed=false;
+  function editable(){
+    if(!/^(?:\s|\/\/[^\n]*\n)*instance\b/.test(c.script??""))return c;
+    return independentInteraction(e.doc,id,available);
+  }
+  const picker=el("select");picker.setAttribute("aria-label","跳到事件");
+  picker.add(new Option("跳到事件…",""));
+  picker.onchange=()=>{
+    if(picker.value)goToLine(Number(picker.value));
+    picker.value="";
+  };
   function refresh(){
-    save.textContent=!code.value.trim()?"清除脚本与绑定":!["button","progress","display","gantt"].includes(c.kind)&&code.value.split("\n").some(line=>line.trim()&&!line.trim().startsWith("bind("))?"保存并启用":"保存";
-    save.disabled=code.value===original;
+    const changed=conflict||code.value!==original;
+    save.textContent=!code.value.trim()?"清除脚本与绑定":legacy||c.definition?"仅保存为独立脚本":
+      !["button","progress","display","gantt"].includes(c.kind)&&code.value.split("\n").some(line=>line.trim()&&!line.trim().startsWith("bind("))?"保存并启用":"保存";
+    save.disabled=failed||conflict||!changed;
+    publish.disabled=save.disabled||!code.value.trim();
+    reset.hidden=!changed||failed;
+    picker.hidden=changed||picker.length<2;
+    draft.textContent=changed?"未保存":"";
+    if(!conflict&&!failed){
+      if(changed)drafts.set(id,{original,text:code.value});
+      else drafts.delete(id);
+    }
+    mark();
   }
-  function loadSource(){
-    if(!box.open||ready)return;
-    ready=true;
-    try{code.value=original=componentSource(e.doc,c);refresh();}
-    catch(error){status.textContent=String(error);save.disabled=true;}
+  try{
+    local=editable();
+    legacy=local!==c;
+    original=componentSource(e.doc,local);
+    code.value=prior?.text??original;
+    if(prior&&prior.original!==original){
+      code.readOnly=conflict=true;
+      status.textContent="源脚本已变化。请先复制草稿内容，再点「还原」查看最新脚本。";
+    }
+    if(c.definition){
+      note.textContent="关联「"+c.definition+"」。独立保存将解除关联。同步会更新定义和所有关联组件的脚本，各自保留参数和数据。";
+    }else if(legacy){
+      const source=c.aliases?.[moduleLinks(c).instance!];
+      const entry=source&&scriptObjects(e.doc).identify(source);
+      note.textContent="沿用「"+(entry?.name||entry?.id||"原件")+"」的脚本。编辑后只改这份，并解除与原件的关联。";
+      if(source)note.append(btn("查看原件",()=>jump(1,source.id)));
+    }else if(timelineScript(c)){
+      const others=appDependents(e.doc,id).length-1;
+      if(others)note.textContent="另有 "+others+" 个按钮引用此脚本，保存后也会使用新版。";
+    }
+  }catch(error){
+    failed=code.readOnly=true;
+    code.value=prior?.text??"";
+    code.placeholder="无法读取原始脚本";
+    status.textContent=(error as Error).message;
   }
-  box.ontoggle=loadSource;
+  if(app(c)&&!failed)try{
+    const info=inspectProgram(e.doc,id,{},available);
+    if("events" in info&&info.events&&info.legacy===legacy&&!moduleLinks(local).uses.length){
+      for(const {event,line,target} of info.events){
+        const entry=target&&scriptObjects(e.doc).identify({id:target});
+        const name=event==="press"?"主按钮":event==="reset"?"复位":entry&&entry.name||event;
+        picker.add(new Option(name+" · 第 "+line+" 行",String(line)));
+      }
+    }
+  }catch{/* Keep malformed scripts editable. */}
+  refresh();
   function goToLine(line:number){
-    box.open=true;
-    loadSource();
+    if(failed)return;
     if(code.value!==original){
       status.textContent="脚本有未保存的修改，事件行号对应上次保存的版本。";
       status.scrollIntoView({block:"nearest"});
@@ -107,24 +224,30 @@ export function codeSection(host:Host,item:Component,actions:ComponentActions){
     code.dispatchEvent(new CustomEvent("script-error",{detail:"第 "+line+" 行"}));
     code.scrollIntoView({block:"center"});
   }
-  async function commit(){
+  async function commit(shared=false){
     const doc=e.doc,text=code.value;
-    if(text===original||doc.objects[id]!==item)return;
-    save.disabled=true;
+    if(save.disabled||shared&&publish.disabled||doc.objects[id]!==item)return;
+    save.disabled=publish.disabled=true;
     try{
-      const available=(key:string)=>!!doc.objects[key]&&!e.isLocked(key)&&!e.isHidden(key)&&!host.covered(key);
-      const next=completeAppParameters(doc,componentCode(doc,id,c,text),available,c);
+      if(!available(id)||componentSource(doc,editable())!==original)
+        throw new Error("脚本来源已变化，请复制草稿后重新选择组件");
+      const {definition,...standalone}=local;
+      const next=completeAppParameters(doc,componentCode(doc,id,standalone,text),available,local);
       const plan=next.script?await compileExtended(next,lookup(doc),host.signal,available):undefined;
       if(plan?.timeline)prepareTimeline(doc,next,plan,available).sample(0);
       if(plan&&next.trigger)actions.check({...item,interaction:next} as Component,plan);
-      if(doc!==e.doc||!box.isConnected||text!==code.value)throw new Error("内容已更新，请重新保存");
-      const patches=appUpdatePatches(doc,id,next,available);
-      if(!e.commitEdit({label:"编辑组件脚本",patches},e.generation,[id]))
+      if(doc!==e.doc||!box.isConnected||text!==code.value||!available(id))throw new Error("内容已更新，请重新保存");
+      if(shared&&(!next.script||!definition||JSON.stringify(next.aliases)!==JSON.stringify(c.aliases)))
+        throw new Error("同步只更新脚本。对象引用发生了变化，请保存为独立脚本。");
+      const patches=shared?updateComponent(doc,c.definition!,next.script!,available):appUpdatePatches(doc,id,next,available);
+      if(!e.commitEdit({label:shared?"同步组件脚本":"编辑组件脚本",patches},generation,[id]))
         throw new Error("未能保存，请检查对象是否锁定");
+      drafts.delete(id);mark();
       if(plan&&next.trigger)actions.activate(id,plan);
-      host.notify(patches.length>1?"已保存，并为 "+(patches.length-1)+" 个副本补齐参数":
+      host.notify(shared?"已同步「"+c.definition+"」的脚本":patches.length>1?"已保存，并为 "+(patches.length-1)+" 个副本补齐参数":
         next.trigger?"已保存并在本次打开期间启用":"已保存组件脚本");
     }catch(error){
+      if(!box.isConnected||e.generation!==generation)return;
       status.textContent=(error as Error).message;refresh();
       const origin=(error as {scriptOrigin?:{id?:string;library?:string}}).scriptOrigin;
       if(!origin?.id&&!origin?.library)code.dispatchEvent(new CustomEvent('script-error',{detail:error}));
@@ -136,8 +259,18 @@ export function codeSection(host:Host,item:Component,actions:ComponentActions){
     if(ev.key==="F1"){ev.preventDefault();scriptHelp(host);}
     if((ev.ctrlKey||ev.metaKey)&&ev.key==="Enter"){ev.preventDefault();void commit();}
   };
-  box.append(heading);
+  for(const owner of eventOwners(e.doc,id,available)){
+    const entry=scriptObjects(e.doc).identify({id:owner.id});
+    const name=entry?.name||entry?.id||owner.id;
+    box.append(btn("由「"+name+"」处理 · "+owner.event+" · 第 "+owner.line+" 行",()=>jump(owner.line,owner.id),"mc-handler"));
+  }
+  box.append(row(heading,picker,draft,reset),note);
+  const refs=referenceList(host,local,code);
+  if(refs)box.append(refs);
   if(!["task","form","button"].includes(c.kind))box.append(intro);
-  box.append(hint,attachRuntimeAuthoring(code,host,item),row(btn("对象编号",actions.objects),btn("语法",()=>scriptHelp(host)),save),status);
-  return Object.assign(box,{goToLine,hasDraft:()=>ready&&code.value!==original});
+  const footer=row(btn("对象编号",actions.objects),btn("语法",()=>scriptHelp(host)),publish,save);
+  footer.classList.add("mc-code-footer");
+  if(hint.textContent)box.append(hint);
+  box.append(attachRuntimeAuthoring(code,host,{...item,interaction:local} as Component),footer,status);
+  return Object.assign(box,{goToLine});
 }

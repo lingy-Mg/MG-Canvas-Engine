@@ -1,21 +1,18 @@
 import {validInteraction,type Interaction} from "../core/interactions.ts";
+import {worldToScreen} from "../core/geometry.ts";
+import {buildScene,groupBounds} from "../scene/board.ts";
 import {isComponent,presets,skins,standardFill,type Component} from "../features/components.ts";
 import {componentIcons,feedbackLabels} from "../features/component-library.ts";
 import {appearance,componentName,ownerOf,switchAppearance} from "../features/component-catalog.ts";
-import {controlField,controlSource,readField} from "../features/interaction-values.ts";
+import {controlField,controlSource,readField,parameterLabel} from "../features/interaction-values.ts";
 import {layoutsFor,variantHeight,footprint} from "../features/component-variants.ts";
 import {lookup,validateValue} from "../features/interaction-edits.ts";
 import {scriptObjects} from "../features/script-objects.ts";
 import type {Program} from "../features/interaction-script.ts";
-import {codeSection} from "./component-code.ts";
-import {timelineScript} from "../features/interaction-animation.ts";
-import {runtimeInspector} from "./runtime-inspector.ts";
-import {openSheet} from "./runtime-sheet.ts";
-import {appPackageTools} from "./app-package-tools.ts";
-import {attachmentTools} from "./app-attachment-tools.ts";
+import {componentStudio} from "./component-studio.ts";
+import type {CodeDraft} from "./component-code.ts";
 import {componentSelection,type ComponentInspector} from "./component-selection.ts";
 import {appLayoutTools} from "./app-layout-tools.ts";
-import {openLibrary} from "./code-library.ts";
 import type {ComponentPlayback} from "./component-playback.ts";
 import {btn,choose,el,input,labelled,row,type Host} from "./interaction-ui.ts";
 
@@ -36,7 +33,10 @@ export function componentPanel(host:Host,actions:ComponentActions){
   view.append(root);
   let current:Component|undefined,closed:string|undefined;
   let layout:ReturnType<typeof appLayoutTools>|undefined,multiple:string|undefined,closedMultiple:string|undefined;
-  let debug:ReturnType<typeof runtimeInspector>|undefined;
+  let studio:ReturnType<typeof componentStudio>|undefined;
+  // Session-only drafts never leak across projects, even for identical object IDs.
+  const drafts=new Map<string,CodeDraft>();
+  let generation=e.generation;
   let gap="24";
   root.addEventListener("input",event=>{
     const input=event.target;
@@ -52,6 +52,7 @@ export function componentPanel(host:Host,actions:ComponentActions){
       closed=closedMultiple=undefined;
       sync();
       if(root.hidden)return;
+      studio?.close();
       const title=focusTitle&&current?root.querySelector<HTMLInputElement>(".mc-fields input[data-title]"):null;
       (title??root.querySelector<HTMLElement>("summary, .mc-fields input, .mc-fields button"))?.focus({preventScroll:true});
       title?.select();
@@ -65,7 +66,7 @@ export function componentPanel(host:Host,actions:ComponentActions){
     host.componentInspector?.(inspector);
   }
   const hide=(restore=false)=>{
-    debug=undefined;
+    studio?.dispose();studio=undefined;
     if(multiple)closedMultiple=multiple;
     multiple=undefined;layout?.dispose();layout=undefined;
     geometry?.dispose();geometry=undefined;
@@ -83,7 +84,17 @@ export function componentPanel(host:Host,actions:ComponentActions){
       const field=geometry.form.querySelector<HTMLInputElement>('[name="arrangeGap"]');
       if(field)field.value=gap;
       root.firstElementChild!.after(geometry.form);
+      const position=geometry.form.querySelector("details[data-custom=geometry]");
+      position?.addEventListener("toggle",()=>{
+        if(!position.hasAttribute("open")&&layout?.root instanceof HTMLDetailsElement)layout.root.open=false;
+      });
+      if(id&&layout)mountLayout();
     }
+  }
+  function mountLayout(){
+    const position=geometry?.form.querySelector("details[data-custom=geometry]");
+    if(!layout||!position)return;
+    position.append(layout.root);
   }
   function show(item:Component,force=false){
     // F2 and the edit affordance may select the entire group.
@@ -93,7 +104,8 @@ export function componentPanel(host:Host,actions:ComponentActions){
     }
     if(!force&&item.id===closed)return;
     if(!force&&current===item){refreshGeometry(item.id);return;}
-    layout?.dispose();multiple=closedMultiple=undefined;
+    studio?.dispose();studio=undefined;
+    layout?.dispose();layout=undefined;multiple=closedMultiple=undefined;
     closed=undefined;
     const {id,label,interaction:c}=item,{kind,settings:p}=c,generation=e.generation;
     const opening=current?.id!==id,owner=ownerOf(c),title=componentName(c);
@@ -145,32 +157,31 @@ export function componentPanel(host:Host,actions:ComponentActions){
       body.append(labelled(title,box));return box;
     }
     function section(title:string){body.append(el("h3",title));}
-    const name=field("标题",label,v=>put({...item,label:v.trim()}));
+    const caption=parameterLabel(label,c),dynamic=caption!==label;
+    const name=field("标题",caption,v=>put({...item,label:v.trim()}));
     name.dataset.title="";
-    const source=codeSection(host,item,actions);
-    function goToLine(line:number,sourceId?:string,library?:string){
-      if(library)return openLibrary(host,library,line);
-      if(!sourceId||sourceId===id)return source.goToLine(line);
-      if(source.hasDraft())return warn("当前脚本有未保存的修改，请先保存再查看引用的脚本");
-      const target=e.doc.objects[sourceId];
-      if(!isComponent(target)||e.isLocked(sourceId)||e.isHidden(sourceId)||host.covered(sourceId))
-        return warn("引用的脚本已移除、隐藏或锁定");
-      host.locate({id:sourceId});show(target,true);
-      root.querySelector<typeof source>(".mc-code")?.goToLine(line);
+    studio=componentStudio(host,item,actions,root,drafts,(target,line)=>{
+      host.locate({id:target.id});show(target,true);
+      if(current?.id===target.id)studio?.open("script",line);
+    },reveal);
+    if(dynamic){
+      name.readOnly=true;
+      const edit=btn("编辑标题模板",()=>{
+        name.readOnly=false;name.value=label;name.focus();name.select();
+        edit.hidden=true;
+      });
+      name.addEventListener("blur",()=>{
+        if(name.value===label){name.readOnly=true;name.value=caption;edit.hidden=false;}
+      });
+      const line=row(el("span","由参数生成"),edit);
+      if(studio.canReuse)line.append(btn("修改参数",()=>studio?.open("reuse")));
+      line.classList.add("mc-dynamic-title");body.append(line);
     }
-    function previewSheet(){
-      if(source.hasDraft())return warn("请先保存脚本再预览");
-      try{openSheet(host,item);}catch(error){warn((error as Error).message);}
-    }
-    debug=undefined;
-    if(timelineScript(c)&&actions.runtime){
-      const graphics=row(attachmentTools(host,item,source.hasDraft));
-      if(host.sampleFrames)graphics.append(btn("画面预览",previewSheet,"mc-sheet-open"));
-      debug=runtimeInspector(item,actions.runtime,goToLine,graphics);
-      body.append(debug.root,appPackageTools(host,item,goToLine,source.hasDraft));
-    }
-    layout=appLayoutTools(host,[id],source.hasDraft);
-    body.append(layout.root);
+    layout=appLayoutTools(host,[id],studio.hasDraft);
+    if(geometry){
+      geometry.form.querySelector(".mc-layout-options")?.remove();
+      mountLayout();
+    }else body.append(layout.root);
     name.placeholder="可留空";
     if(!["button","form"].includes(kind)){
       const title=input("","checkbox");
@@ -329,7 +340,7 @@ export function componentPanel(host:Host,actions:ComponentActions){
       hint.placeholder=feedbackLabels[p.feedback];hint.maxLength=160;
       if(p.feedback==="loading")body.append(el("p","加载中暂停操作。完成后将反馈改回“无”。"));
     }
-    body.append(source);
+    body.append(studio.entry,studio.space);
     if(c.trigger)body.append(btn(actions.authorized(id)?"撤销本次自动脚本授权":"审核自动脚本",()=>actions.authorized(id)?actions.revoke():actions.authorize()));
     root.scrollTop=force||opening?0:oldScroll;
     if(opening)reveal();
@@ -342,8 +353,22 @@ export function componentPanel(host:Host,actions:ComponentActions){
       if(root.hidden||current?.id!==id||e.generation!==generation||e.busy||host.signal.aborted)return;
       const face=view.querySelector<HTMLElement>('.mc-widget[data-id="'+CSS.escape(id)+'"]');
       if(!face)return;
-      const area=host.canvas.getBoundingClientRect(),obstacle=root.getBoundingClientRect(),rect=face.getBoundingClientRect();
+      const area=host.canvas.getBoundingClientRect(),obstacle=root.getBoundingClientRect();
+      let rect=face.getBoundingClientRect();
       const bottomSheet=obstacle.width>area.width*.7;
+      // A price or readout often sits to the right of its button. Include the
+      // app's visible outputs only if the whole span fits at the user's zoom.
+      if(!bottomSheet&&studio?.canReuse&&current.interaction.aliases){
+        const keys=Object.values(current.interaction.aliases)
+          .filter(r=>!r.lost&&e.doc.objects[r.id]&&!e.isHidden(r.id)).map(r=>r.id);
+        const box=groupBounds(buildScene(e.doc,undefined,[...new Set([id,...keys])]));
+        if(box){
+          const a=worldToScreen(box.min,e.camera),b=worldToScreen(box.max,e.camera);
+          const x=Math.min(rect.left,area.left+a.x),right=Math.max(rect.right,area.left+b.x);
+          const y=Math.min(rect.top,area.top+a.y),bottom=Math.max(rect.bottom,area.top+b.y);
+          if(right-x<=obstacle.left-area.left-32)rect=new DOMRect(x,y,right-x,bottom-y);
+        }
+      }
       const left=bottomSheet&&kind==="gantt"?Math.min(0,Math.max(area.left+12-rect.left,area.right-12-rect.right)):0;
       if(!left&&(rect.right<obstacle.left-16||rect.bottom<obstacle.top-16||rect.top>obstacle.bottom+16))return;
       const before=moved&&e.camera===moved.after?moved.before:e.camera;
@@ -355,10 +380,14 @@ export function componentPanel(host:Host,actions:ComponentActions){
   }
   root.addEventListener("keydown",event=>{
     if(event.isComposing)return;
-    if(event.key==="Escape"){event.preventDefault();hide(true);host.canvas.focus();}
+    if(event.key==="Escape"){
+      event.preventDefault();
+      if(!studio?.close()){hide(true);host.canvas.focus();}
+    }
     event.stopPropagation();
   });
   function sync(){
+    if(generation!==e.generation){drafts.clear();generation=e.generation;}
     const ids=componentSelection(e);
     if(!ids){inspector.reset();return;}
     const item=e.selectedIds.length===1?e.doc.objects[ids[0]]:undefined;
@@ -379,5 +408,5 @@ export function componentPanel(host:Host,actions:ComponentActions){
     refreshGeometry(undefined,selectionChanged);
   }
   host.componentInspector?.(inspector);
-  return {root,hide,show,sync,reveal,inspect:()=>debug?.refresh()};
+  return {root,hide,show,sync,reveal,inspect:()=>studio?.inspect()};
 }

@@ -13,13 +13,14 @@ import type {TableObject} from "./table.ts";
 import { hasIntegerGeometry } from "./document-grid.ts";
 import { onGrid } from "./geometry.ts";
 import { validInkGeometry } from "../features/ink.ts";
-import type { BoardAsset,BoardDocument,BoardObject,GroupMembers,Id,ValidatedDocument } from "./document.ts";
+import type { BoardAsset,BoardDocument,BoardObject,ComponentDefinition,GroupMembers,Id,ValidatedDocument } from "./document.ts";
 
 export type Patch =
   | Readonly<{ op: "putObject"; value: BoardObject; automaticDetach?: true; automaticRoute?: true }>
   | Readonly<{ op: "removeObject"; id: Id }>
   | Readonly<{ op:"setLocks"; ids:readonly Id[] }>
   | Readonly<{ op:"setScriptName"; key:string; name:string }>
+  | Readonly<{ op:"setComponentDefinition"; name:string; value:ComponentDefinition|null }>
   | Readonly<{ op:"setScriptModule"; name:string; source:string|null }>
   | Readonly<{ op:"setFlowGroups"; members:GroupMembers }>
   | Readonly<{ op: "setOrder"; ids: readonly Id[] }>
@@ -29,6 +30,7 @@ export type Patch =
 export type Transaction = Readonly<{ label: string; patches: readonly Patch[] }>;
 export type ChangeSet = Readonly<{
   libraryChanged?:boolean;
+  definitionsChanged?:boolean;
   added: readonly Id[]; updated: readonly Id[]; removed: readonly Id[];
   invalidatedMaps: readonly Id[]; invalidatedConnectors: readonly Id[];
   assetsChanged: readonly Id[]; groupsChanged?:boolean; locksChanged?:boolean; scriptObjectsChanged?:boolean; orderChanged: boolean; themeChanged: boolean;
@@ -199,6 +201,7 @@ export function dispatch(state: History, transaction: Transaction): HistoryResul
   const removedFromOrder = new Set<Id>();
   const appendedToOrder = new Set<Id>();
   let theme = doc.theme;
+  let definitions:Record<string,ComponentDefinition>|undefined;
   let library:Record<string,string>|undefined;
   const renames=new Map<string,string>();
   let members=doc.flowGroups?.members,explicitGroups=false,removed=false;
@@ -253,6 +256,12 @@ export function dispatch(state: History, transaction: Transaction): HistoryResul
         throw new DocumentValidationError([{path:"layerLocks",message:"请单独提交锁定或解锁操作"}]);
       case "setScriptName":
         renames.set(patch.key,patch.name);break;
+      case "setComponentDefinition":
+        if(!moduleName(patch.name))throw new DocumentValidationError([{path:"componentDefinitions",message:"组件名无效"}]);
+        definitions??={...doc.componentDefinitions};
+        if(patch.value===null)delete definitions[patch.name];
+        else definitions[patch.name]=freezeData(structuredClone(patch.value));
+        break;
       case "setScriptModule":
         if(!moduleName(patch.name))throw new DocumentValidationError([{path:"scriptLibrary",message:"代码库模块名无效"}]);
         library??={...doc.scriptLibrary};
@@ -285,7 +294,7 @@ export function dispatch(state: History, transaction: Transaction): HistoryResul
   const previous=baseSchema(doc);
   const required=objects?contentVersion(Object.values(finalObjects)):previous;
   const base=required===1&&previous===2?2:required;
-  const {flowGroups,layerLocks,scriptObjects,scriptLibrary,...ordinary}=doc;
+  const {flowGroups,layerLocks,scriptObjects,scriptLibrary,componentDefinitions,...ordinary}=doc;
   const metadata=organization(base,finalObjects,members,layerLocks?.ids);
   if(metadata.flowGroups){
     if(members===flowGroups?.members&&base===previous)metadata.flowGroups=flowGroups!;
@@ -294,6 +303,7 @@ export function dispatch(state: History, transaction: Transaction): HistoryResul
   if(metadata.layerLocks)metadata.layerLocks=base===previous?layerLocks!:Object.freeze(metadata.layerLocks);
   let next:BoardDocument = {
     ...ordinary,...metadata,
+    ...(definitions?Object.keys(definitions).length?{componentDefinitions:Object.freeze(definitions)}:{}:componentDefinitions?{componentDefinitions}:{}),
     ...(library?Object.keys(library).length?{scriptLibrary:Object.freeze(library)}:{}:scriptLibrary?{scriptLibrary}:{}),
     objects: objects ? Object.freeze(objects) : doc.objects,
     assets: assets ? Object.freeze(assets) : doc.assets,
@@ -395,6 +405,7 @@ function rebaseTop(stack:readonly Frame[],before:BoardDocument,after:BoardDocume
   const resources=new Set(change.assetsChanged);
   if(local.themeChanged&&change.themeChanged||local.groupsChanged&&change.groupsChanged||local.locksChanged&&change.locksChanged||
     local.scriptObjectsChanged&&change.scriptObjectsChanged||
+    local.definitionsChanged&&change.definitionsChanged||
     local.libraryChanged&&change.libraryChanged||
     local.assetsChanged.some(id=>resources.has(id))||
     [local.added,local.updated,local.removed].some(ids=>ids.some(id=>touched.has(id))))return [];
@@ -627,7 +638,7 @@ export function validatedGeometry(doc:BoardDocument,patches:readonly Patch[]):{d
   return {doc:next as ValidatedDocument,changeSet};
 }
 function hasChanges(change: ChangeSet): boolean {
-  return Boolean(change.added.length || change.updated.length || change.removed.length || change.assetsChanged.length || change.orderChanged || change.themeChanged || change.groupsChanged || change.locksChanged || change.scriptObjectsChanged || change.libraryChanged);
+  return Boolean(change.added.length || change.updated.length || change.removed.length || change.assetsChanged.length || change.orderChanged || change.themeChanged || change.groupsChanged || change.locksChanged || change.scriptObjectsChanged || change.libraryChanged || change.definitionsChanged);
 }
 /** JSON values only. Key order is not semantic, child-array order is semantic. */
 function equal(a: unknown, b: unknown): boolean {
@@ -695,6 +706,7 @@ export function diffDocuments(before: BoardDocument, after: BoardDocument): Chan
     ...(!equal(before.flowGroups?.members,after.flowGroups?.members)?{groupsChanged:true}:{}),
     ...(!equal(before.layerLocks?.ids,after.layerLocks?.ids)?{locksChanged:true}:{}),
     ...(!equal(before.scriptObjects,after.scriptObjects)?{scriptObjectsChanged:true}:{}),
+    ...(!equal(before.componentDefinitions,after.componentDefinitions)?{definitionsChanged:true}:{}),
     ...(!equal(before.scriptLibrary,after.scriptLibrary)?{libraryChanged:true}:{}),
     assetsChanged, orderChanged: !equal(before.order, after.order), themeChanged: before.theme !== after.theme,
   });

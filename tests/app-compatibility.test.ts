@@ -101,7 +101,8 @@ test("a detached instance may retain an incompatible local value when its own co
   assert.deepEqual(detached.aliases,{out:{id:"b"}});
   const standalone=instantiateApp(before,{id:"copy",newId:"free",x:200,y:300,linked:false},usable);
   assert.deepEqual(standalone.objects.find(o=>o.id==="free")?.interaction?.parameters,detached.parameters);
-  assert.throws(()=>instantiateApp(before,{id:"copy",newId:"linked",x:200,y:300},usable),/类型/);
+  assert.throws(()=>instantiateApp(before,{id:"copy",newId:"linked",x:200,y:300,linked:true},usable),/defineComponent/);
+  assert.deepEqual(instantiateApp(before,{id:"copy",newId:"free",x:200,y:300},usable),standalone);
 });
 
 test("explicit type repair preserves every old value, avoids name collisions and is one undo",()=>{

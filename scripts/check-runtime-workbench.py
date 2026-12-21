@@ -151,7 +151,12 @@ def check(browser, url):
     assert apps()["runA"]["state"] == {"count": 5}
     button("runA").press("F2")
     panel = page.locator(".mc-runtime")
-    panel.locator("summary").click()
+
+    def debug():
+        page.locator(".mc-open-studio").click()
+        page.locator(".mc-studio-nav [data-page=debug]").click()
+
+    debug()
     expect(panel.locator(".mc-runtime-error")).to_contain_text("拒绝本次事件")
     expect(panel.locator("dd")).to_have_text("5")
     expect(panel.locator("li").first).to_contain_text("拒绝本次事件")
@@ -194,8 +199,7 @@ def check(browser, url):
     assert apps()["runB"]["playing"]
     button("conflict").click()
     button("conflict").press("F2")
-    if not panel.locator("summary").evaluate("e => e.parentElement.open"):
-        panel.locator("summary").click()
+    debug()
     expect(panel.locator(".mc-runtime-error")).to_contain_text("正在使用")
     assert set(apps()) == {"runA", "runB"}
     expect(widget("outA")).to_contain_text("0")
@@ -218,8 +222,7 @@ def check(browser, url):
     page.locator("#undo").click()
     assert len(apps()) == 2
     button("runA").press("F2")
-    if not panel.locator("summary").evaluate("e => e.parentElement.open"):
-        panel.locator("summary").click()
+    debug()
     panel.get_by_role("button", name="结束").click()
     expect(widget("outA")).to_contain_text("原稿")
     assert list(apps()) == ["runB"]
@@ -250,7 +253,7 @@ def check(browser, url):
     dialog.get_by_role("button", name="确定").click()
     expect(widget("echo")).to_contain_text("已确认")
     button("formApp").press("F2")
-    panel.locator("summary").click()
+    debug()
     expect(panel.locator("ol")).to_contain_text("空文本 → 中文输入")
     assert "中文输入" not in str(apps()["formApp"]["trace"])
     assert read("status")["revision"] == revision
@@ -259,8 +262,7 @@ def check(browser, url):
 
     def show(key):
         button(key).press("F2")
-        if not panel.locator("summary").evaluate("e => e.parentElement.open"):
-            panel.locator("summary").click()
+        debug()
 
     def edit(operation_id, operation):
         value = {"baseRevision": read("status")["revision"], "operationId": operation_id,
@@ -352,7 +354,8 @@ def check(browser, url):
     def package(key):
         button(key).press("F2")
         section = page.locator(".mc-package")
-        section.locator(":scope > summary").click()
+        page.locator(".mc-open-studio").click()
+        page.locator(".mc-studio-nav [data-page=reuse]").click()
         return section
 
     initial = params()
@@ -371,7 +374,7 @@ def check(browser, url):
     page.locator("#undo").click()
     assert params() == initial
     button("common").press("F2")
-    page.locator(".mc-code > summary").click()
+    page.locator(".mc-open-studio").click()
     original = code.input_value()
     code.fill(original.replace("action bump()", "action bump(x)").replace("press{bump()}", "press{bump(1)}"))
     rev = read("status")["revision"]

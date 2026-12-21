@@ -92,6 +92,12 @@
 
 模块编辑后，受影响的运行实例需重启。读取 `detail:"runtime",trace:true` 时变更位置可能包含 `library` 和模块中的行号。检查真实画面时先用 `canvas_view` 取景，再用 `canvas_snapshot` 对照，快照中的矢量控件与工作台控件可能有差异。完整的浏览器 WebMCP 建图流程见[逐星 07](../scripts/aurora-demo/README.md#从空白画板实时生成逐星-07)。
 
+### 从组件库放置和修改
+
+先用 `canvas_read` 查询 `{"detail":"status","ops":["defineComponent","insertComponent","inspectProgram","setParameters","setEvent"]}`。旧桌面服务缺少操作时，请切换到包含新工具的工作台。浏览器里的实时工具不代表桌面服务已升级。
+
+将[双订单示例](../skills/mg-canvas-diagrams/examples/component-studio.json)作为 `operations` 交给 `canvas_plan`，核对 `appReports`、`appCopies` 和两次 `scriptTrials`。使用原 `baseRevision`、返回的 `planId` 和新的 `operationId` 调用 `canvas_edit`。修改参数用 `setParameters`，修改单个事件用 `setEvent`，发布前用 `inspectComponents` 核对影响范围。详见[字段与同步规则](AI-CLI.md#自定义组件和局部编辑)。
+
 ### 从已有应用创建副本
 
 用 `canvas_read` 一次查 `{"detail":"status","script":"app","ops":["instantiateApp","previewScript"]}`。以[可复用计数器](../skills/mg-canvas-diagrams/examples/reusable-app.json)为例，以下请求从原按钮再创建一个步长为 4 的副本。传给普通 `canvas_plan`，不能用仅接受预演的 `trialsOnly`。
@@ -110,7 +116,7 @@
 }
 ```
 
-查看 `scriptTrials`、`appCopies` 和排版结果。通过后用原 `baseRevision`、返回的 `planId` 以及新 `operationId` 调用 `canvas_edit`，整批可以一次撤销。预演与提交使用相同的映射。副本按本地别名和参数运行，默认复用源逻辑。需要独立代码时加 `linked:false`。在 `event`、`watch` 和 `expect.objects` 中写 `@output` 这样的别名，可避免与原件 ID 冲突。详见[复制约束和回执字段](AI-CLI.md#复制应用和复用逻辑)。
+查看 `scriptTrials`、`appCopies` 和排版结果。通过后用原 `baseRevision`、返回的 `planId` 以及新 `operationId` 调用 `canvas_edit`，整批可以一次撤销。预演与提交使用相同的映射。副本按本地别名和参数运行，默认独立运行。要同步脚本才用 `linked:true`。在 `event`、`watch` 和 `expect.objects` 中写 `@output` 这样的别名，可避免与原件 ID 冲突。详见[复制约束和回执字段](AI-CLI.md#复制应用和复用逻辑)。
 
 ## 看当前画面并检查排版
 

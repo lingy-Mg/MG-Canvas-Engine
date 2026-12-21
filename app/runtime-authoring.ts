@@ -8,6 +8,7 @@ import {lookup} from "../features/interaction-edits.ts";
 import {scriptSuggestions} from "./interaction-script-editor.ts";
 import {openLibrary,moduleSignatures,importLine} from "./code-library.ts";
 import {btn,el,input,type Host} from "./interaction-ui.ts";
+import {parameterLabels} from "./my-components.ts";
 
 /** Enhance the existing editor without a second script format, modal or mode. */
 export function attachRuntimeAuthoring(code:HTMLTextAreaElement,host:Host,item:Component):HTMLElement{
@@ -29,7 +30,8 @@ export function attachRuntimeAuthoring(code:HTMLTextAreaElement,host:Host,item:C
   });
   wide.setAttribute("aria-pressed","false");
   const library=el("div","","mc-code-library"),matches=el("div","","mc-code-matches");
-  const query=input("","search","搜索引用名、编号或对象名称");
+  const hint=c.parameters?"搜索参数、引用名、编号或对象名称":"搜索引用名、编号或对象名称";
+  const query=input("","search",hint);
   query.setAttribute("aria-label","查找脚本对象");
   library.hidden=true;
   let modules=false;
@@ -38,7 +40,7 @@ export function attachRuntimeAuthoring(code:HTMLTextAreaElement,host:Host,item:C
     moduleNames.clear();
     library.hidden=!library.hidden&&modules===shared;
     modules=shared;
-    query.placeholder=shared?"搜索模块、按钮、函数或动作":"搜索引用名、编号或对象名称";
+    query.placeholder=shared?"搜索模块、按钮、函数或动作":hint;
     manage.hidden=!shared;
     query.value="";
     insert.setAttribute("aria-expanded",String(!library.hidden&&!shared));
@@ -69,7 +71,7 @@ export function attachRuntimeAuthoring(code:HTMLTextAreaElement,host:Host,item:C
       const tokens=tokenize(code.value);
       let end=0;
       if(tokens.length){
-        if(tokens[0].s!=="app"||tokens[1]?.s!=="(")throw new Error("请先使用 app() 作为入口。关联副本需在原件中引用代码。");
+        if(tokens[0].s!=="app"||tokens[1]?.s!=="(")throw new Error("请先使用 app() 作为入口。");
         let depth=0;
         for(const token of tokens.slice(1)){
           if(token.s==="(")depth++;
@@ -128,6 +130,10 @@ export function attachRuntimeAuthoring(code:HTMLTextAreaElement,host:Host,item:C
       matches.replaceChildren(...(rows.length?rows:[el("p","可在代码库中新建模块，或引用其他应用里的 fn 函数和 action 动作。")]));
       return;
     }
+    const labels=parameterLabels(doc,c);
+    for(const [key,value] of Object.entries(c.parameters??{})){
+      offer("param."+key,labels?.[key]??key,"param."+key+" = "+JSON.stringify(value));
+    }
     for(const [alias,ref] of Object.entries(c.aliases??{})){
       if(ref.lost||/^board(?:Module)?Ref\d+$/.test(alias))continue;
       const entry=index.identify(ref.row===undefined?ref:{id:ref.id});
@@ -140,7 +146,7 @@ export function attachRuntimeAuthoring(code:HTMLTextAreaElement,host:Host,item:C
       if(table)offer('cell("'+entry.id+'", 1, 1)',entry.id+" · 单元格","修改行列序号");
       if(rows.length>=32)break;
     }
-    matches.replaceChildren(...(rows.length?rows:[el("p","未找到匹配的对象")]));
+    matches.replaceChildren(...(rows.length?rows:[el("p",c.parameters?"未找到匹配的参数或对象":"未找到匹配的对象")]));
   }
   query.oninput=render;
   library.append(query,manage,matches);

@@ -149,7 +149,8 @@ def verify(page, session, file):
     assert call(detail="status")["revision"] == revision
     run.focus()
     page.keyboard.press("F2")
-    page.locator(".mc-runtime summary").click()
+    page.locator(".mc-open-studio").click()
+    page.locator(".mc-studio-nav [data-page=debug]").click()
     page.locator(".mc-sheet-open").click()
     panel = page.locator(".mc-sheet[open]")
     image = panel.locator("img")

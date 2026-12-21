@@ -147,9 +147,11 @@ python -X utf8 $tool read $board --notes --query '验收凭据' --full --limit 5
 
 ### 检查与转换
 
+用 `python -X utf8 examples/mgcanvas.py read 计价器.mgcanvas --components` 快速列出画板里的组件定义、参数键与显示名、成员数和关联份数。支持 `--offset`、`--limit`。只读，不返回脚本和业务值。需要默认值、具体关联 ID 或事件时用 `inspectComponents`、`inspectProgram`。
+
 默认 `verify` 先用选定的磁盘后端校验。找到本机安装版 CLI 时，再用安装版校验同一文件。成功回执的 `validator` 是磁盘后端，`desktopCli` 是通过校验的安装版路径。`desktopCli` 为 `null` 时，回执只反映所用后端的结果。自动校验使用实际程序路径，两个 CLI 的版本号相同也会分别检查。
 
-指定 `--cli` 或 `--repo` 时，`verify` 只用指定后端。交付给不同环境时，用 `mgcanvas.py --cli <目标安装目录的 mgcanvas.exe> verify <工程>` 直接检查目标构建。失败回执的 `validator` 标出拒绝文件的后端，新构建的 `issues` 会指出对象字段。用 `--version` 的 `buildId` 核对具体 Windows CLI。可把 `verify` 的 `requirements` 与 `disk-tools` 的 `project` 字段对照，并用目标 CLI 的 `inspect` 核对交付需要的对象字段。
+出现 `desktopCompatible:false` 表示 `verifiedBy` 所示后端已校验通过，安装版未通过。保持工程完整，使用匹配的工作台复查。指定 `--cli` 或 `--repo` 时，`verify` 只用指定后端。交付给不同环境时，用 `mgcanvas.py --cli <目标安装目录的 mgcanvas.exe> verify <工程>` 直接检查目标构建。失败回执的 `validator` 标出拒绝文件的后端，新构建的 `issues` 会指出对象字段。用 `--version` 的 `buildId` 核对具体 Windows CLI。可把 `verify` 的 `requirements` 与 `disk-tools` 的 `project` 字段对照，并用目标 CLI 的 `inspect` 核对交付需要的对象字段。
 
 用 `mgcanvas.py png <工程> --out <新PNG>` 输出整板。放大检查某个对象时加 `--id <对象ID>`。`--region X,Y,WIDTH,HEIGHT` 输出同一区域内的多个对象，四个值是画板世界坐标和尺寸。负 X 坐标写成 `--region=-35,10,300,200`。`tools` 的 `pngRegion` 和输出的 `regionRender` 标明实际方式。`native` 由 CLI 直接渲染区域。`crop` 由旧版 CLI 渲染整板，再由本机 Python 的 Pillow 按整板比例和偏移裁切，因此倍率仍受整板尺寸限制。缺少 Pillow 时仍可用旧版整板和单对象导出。
 

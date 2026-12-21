@@ -47,9 +47,8 @@ def check(browser, url):
 
     def open_panel(key="run"):
         page.locator(f'.mc-widget[data-id="{key}"] .mc-action').press("F2")
-        summary = page.locator(".mc-runtime summary")
-        if not summary.evaluate("s=>s.parentElement.open"):
-            summary.click()
+        page.locator(".mc-open-studio").click()
+        page.locator(".mc-studio-nav [data-page=debug]").click()
         graphics = page.locator(".mc-runtime .mc-runtime-graphics")
         expect(graphics.locator(".mc-sheet-open")).to_be_visible()
         if key == "lift":

@@ -1,0 +1,104 @@
+import {test} from "node:test";
+import assert from "node:assert/strict";
+import {readFileSync} from "node:fs";
+import {assertDocument,type BoardDocument} from "../core/document.ts";
+import {applyRevision,revisionBetween,revisionKeys} from "../core/revision.ts";
+import {createHistory,dispatch,undo,redo} from "../core/history.ts";
+import {runDiskTool} from "../app/desktop-disk-tools.ts";
+import {readProjectInput,writeProjectArchive} from "../platform/project-archive.ts";
+import {defineComponent,insertComponent,updateComponent,removeComponent,componentPatches,inspectComponents} from "../features/component-definitions.ts";
+import {libraryPlan} from "../features/code-library.ts";
+import {appMembers} from "../features/app-members.ts";
+import {editProgram,inspectProgram,eventOwners} from "../features/program-inspection.ts";
+import {appUpdatePatches} from "../features/app-compatibility.ts";
+import {instantiateApp,changeParameter} from "../features/app-package.ts";
+import {shapePreset} from "../features/flow.ts";
+
+const steps=JSON.parse(readFileSync(new URL("../skills/mg-canvas-diagrams/examples/library-app.json",import.meta.url),"utf8")).slice(0,3);
+const base=await runDiskTool("new",{arguments:{operations:steps}},new Uint8Array());
+const {document}=await readProjectInput(await base.output!.bytes());
+const known=(d:BoardDocument)=>(id:string)=>Object.hasOwn(d.objects,id);
+const name="计价器";
+const labels={step:"每次增加数量"};
+const def=(doc:BoardDocument)=>defineComponent(doc,"counter",name,known(doc),[],labels);
+const start=dispatch(createHistory(document),{label:"封装",patches:def(document)});
+const doc=start.state.doc;
+
+test("component definition, parameter labels and independent data survive undo, redo and revision replay",()=>{
+  const revision=revisionBetween(document,doc,start.changeSet);
+  assert.ok(revisionKeys(revision).includes("componentDefinitions"));
+  const restored=applyRevision(document,structuredClone(revision));
+  assert.deepEqual(restored.componentDefinitions,doc.componentDefinitions);
+  assert.equal(restored.objects.counter.interaction?.definition,name);
+  assert.equal(undo(start.state).state.doc.componentDefinitions,undefined);
+  assert.deepEqual(redo(undo(start.state).state).state.doc.componentDefinitions,doc.componentDefinitions);
+  const {components}=inspectComponents(doc,{name,includeSource:true},known(doc));
+  assert.deepEqual(components[0].labels,labels);
+  assert.throws(()=>changeParameter(doc,"counter","newParam",5,known(doc)),/解除关联/);
+  const {definition,...local}=doc.objects.counter.interaction!;
+  const edited=appUpdatePatches(doc,"counter",{...local,script:local.script+"\n// standalone"},known(doc));
+  assert.deepEqual(edited[0].value.interaction?.parameterLabels,labels);
+  const independent=insertComponent(doc,{name,newId:"independent"},known(doc));
+  const own=dispatch(start.state,{label:"独立放置",patches:componentPatches(doc,independent)}).state.doc;
+  assert.deepEqual(own.objects.independent.interaction?.parameterLabels,labels);
+  assert.deepEqual(inspectProgram(own,"independent",{},known(own)).labels,labels);
+  assert.throws(()=>defineComponent(document,"counter",name,known(document),[],{another:"未知"}),/显示名/);
+  assert.throws(()=>removeComponent(doc,name),/解除关联/);
+  const nested=structuredClone(doc) as any;
+  nested.componentDefinitions[name].members.componentDefinitions={};
+  assert.throws(()=>assertDocument(nested),/组件/);
+});
+
+test("even the last placement may be deleted, saved and reinserted, with shared modules protected",async()=>{
+  const empty=dispatch(start.state,{label:"删除",patches:doc.order.map(id=>({op:"removeObject" as const,id}))}).state.doc;
+  const again=(await readProjectInput(await writeProjectArchive(empty,new Map()))).document;
+  assert.deepEqual(again.order,[]);
+  assert.throws(()=>libraryPlan(again,"pricing",null),/组件/);
+  assert.throws(()=>libraryPlan(again,"pricing","fn other(n) = n"),/total|共享库/);
+  const copy=insertComponent(again,{name,newId:"c",parameters:{step:7},linked:true},known(again));
+  const saved=dispatch(createHistory(again),{label:"从库放置",patches:componentPatches(again,copy)}).state.doc;
+  assert.equal(saved.objects.c.interaction?.parameters?.step,7);
+  assert.equal(saved.objects.c.interaction?.aliases?.out.id,copy.mapping.amount);
+  assert.deepEqual(saved.objects.c.interaction?.script,document.objects.counter.interaction?.script);
+  const forgotten=dispatch(createHistory(again),{label:"删除定义",patches:removeComponent(again,name)}).state.doc;
+  assert.equal(forgotten.componentDefinitions,undefined);
+  assert.equal(libraryPlan(forgotten,"pricing",null).patches.length,1);
+});
+
+test("decorations outside script bindings are retained when placing and copying the component again",()=>{
+  const box=shapePreset("process",{x:12,y:192},"background");
+  const s=dispatch(createHistory(document),{label:"说明",patches:[{op:"putObject",value:box}]}).state;
+  const saved=dispatch(s,{label:"保存选区",patches:defineComponent(s.doc,"counter",name,known(s.doc),["background"])}).state;
+  const c=insertComponent(saved.doc,{name,newId:"a"},known(saved.doc));
+  const placed=dispatch(saved,{label:"放置",patches:componentPatches(saved.doc,c)}).state.doc;
+  assert.equal(placed.objects.a.interaction?.definition,undefined);
+  assert.ok(appMembers(placed,"a",known(placed)).includes(c.mapping.background));
+  const b=instantiateApp(placed,{id:"a",newId:"b",x:800,y:140},known(placed));
+  assert.equal(b.objects.length,3);
+  assert.equal(b.objects.find(i=>i.id==="b")!.interaction?.parts?.[0].id,b.mapping[c.mapping.background]);
+});
+
+test("editing a single handler preserves other blocks, while publishing updates only linked placements",()=>{
+  const copy=insertComponent(doc,{name,newId:"other",linked:true,parameters:{step:3}},known(doc));
+  const s=dispatch(start.state,{label:"放置",patches:componentPatches(doc,copy)}).state;
+  const info=inspectProgram(s.doc,"other",{event:"press"},known(s.doc));
+  assert.deepEqual(info.state,["count"]);
+  assert.equal(info.events![0].body,"set count = count + param.step");
+  assert.deepEqual(eventOwners(s.doc,copy.mapping.amount,known(s.doc)),[]);
+  const source=s.doc.objects.counter.interaction!.script!+"\n// unchanged";
+  assert.throws(()=>updateComponent(s.doc,name,source,id=>id!=="other"),/锁定/);
+  assert.throws(()=>updateComponent(s.doc,name,"app() on press { set bad = 1 }",known(s.doc)));
+  const next=dispatch(s,{label:"同步",patches:updateComponent(s.doc,name,source,known(s.doc))}).state;
+  assert.equal(next.doc.objects.other.interaction?.script,source);
+  assert.equal(next.doc.objects.other.interaction?.parameters?.step,3);
+  const change=(event:string,body:string)=>editProgram(next.doc,"other",{op:"setEvent",event,body},known(next.doc));
+  assert.deepEqual(change("press",info.events![0].body!),[]);
+  assert.throws(()=>change("press","} on reset {"),/边界/);
+  const edited=dispatch(next,{label:"独立编辑",patches:change("press","set count = count + 10")}).state;
+  assert.equal(edited.doc.objects.other.interaction?.definition,undefined);
+  assert.deepEqual(edited.doc.objects.other.interaction?.parameterLabels,labels);
+  assert.ok(edited.doc.objects.other.interaction!.script!.endsWith("// unchanged"));
+  assert.equal(edited.doc.objects.counter.interaction?.script,source);
+  assert.equal(undo(edited).state.doc.objects.other.interaction?.definition,name);
+  assert.equal(change("reset","set count = 0").length,1);
+});

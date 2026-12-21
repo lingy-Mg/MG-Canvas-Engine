@@ -1,0 +1,12 @@
+[
+  {"op":"setModule","name":"pricing","source":"fn total(n, price) = n * price"},
+  {"op":"control","id":"amount","label":"金额","x":0,"y":0,"width":200,"height":64,"config":{"version":2,"kind":"display","value":"0","settings":{"variant":"metric"}}},
+  {"op":"control","id":"counter","label":"加 {param.step} 件","x":0,"y":80,"width":200,"height":56,"config":{"version":2,"kind":"button","command":"script","aliases":{"out":{"id":"amount"}},"parameters":{"step":1,"price":12},"script":"app()\nuse library(\"pricing\")\nstate count = 0\non press { set count = count + param.step }\nframe.value(out, total(count, param.price))"}},
+  {"op":"defineComponent","id":"counter","name":"计价器","labels":{"step":"每次增加数量","price":"单价"}},
+  {"op":"insertComponent","name":"计价器","newId":"orderB","parameters":{"step":3},"linked":true},
+  {"op":"inspectComponents","name":"计价器"},
+  {"op":"inspectProgram","id":"orderB","event":"press"},
+  {"op":"setParameters","id":"orderB","parameters":{"price":15}},
+  {"op":"previewScript","id":"orderB","checksOnly":true,"steps":[{"event":"press","expect":{"state":{"count":3},"objects":{"@out":{"value":"45"}}}}]},
+  {"op":"previewScript","id":"counter","checksOnly":true,"steps":[{"event":"press","expect":{"state":{"count":1},"objects":{"@out":{"value":"12"}}}}]}
+]

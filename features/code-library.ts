@@ -30,7 +30,13 @@ export function libraryPlan(doc:BoardDocument,name:string,source:string|null,
   if(source===null&&current===undefined)throw new Error("找不到代码库模块 · "+name);
   if(current===source)return {label,patches:[]};
   const users=libraryUsers(doc,name),others=libraryDependents(doc,name);
+  const definitions=Object.entries(doc.componentDefinitions??{}).flatMap(([key,{members}])=>{
+    const scope={...members,scriptLibrary:doc.scriptLibrary};
+    const ids=libraryUsers(scope,name);
+    return ids.length?[{key,scope,ids}]:[];
+  });
   if(source===null){
+    if(definitions.length)throw new Error("模块仍由自定义组件使用 · "+definitions.map(d=>d.key).join("、"));
     if(users.length||others.length)throw new Error("模块仍被 "+users.length+" 个应用和 "+others.length+" 个模块引用，请先解除引用");
   }else{
     const scriptLibrary={...doc.scriptLibrary,[name]:source};
@@ -39,6 +45,8 @@ export function libraryPlan(doc:BoardDocument,name:string,source:string|null,
     check(after,name);
     for(const other of others)check(after,other);
     verifyLibraryUpdate(doc,after,name,available,users);
+    for(const {scope,ids} of definitions)
+      verifyLibraryUpdate(scope,{...scope,scriptLibrary},name,id=>!!scope.objects[id],ids);
   }
   return {label,patches:[{op:"setScriptModule",name,source}]};
 }

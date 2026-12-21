@@ -704,7 +704,45 @@ python -X utf8 skills/mg-canvas-diagrams/examples/mgcanvas.py --repo . png docs/
 
 调整时将 `{"op":"inspectAttachments","id":"launch","child":"feet"}` 放入 `canvas_plan`，在 `appReports` 中找原行和 `editable`。例如 `{"op":"editAttachment","id":"launch","child":"feet","line":33,"y":33.7}`。行号必须以实际回执为准，偏移允许 ±100000 以内的小数。关联副本查看原件，条件和动态坐标在源码里处理。校验后用 `planId` 提交，原取景复拍。[可运行示例和读图步骤](../skills/mg-canvas-diagrams/references/review.md#检查运动画面)。
 
-### 复制应用和复用逻辑
+### 自定义组件和局部编辑
+
+磁盘批次和实时 MCP 复用以下操作。在仓库用当前源码运行[双订单示例](../skills/mg-canvas-diagrams/examples/component-studio.json)。选用新的输出路径。
+
+```powershell
+$cli = "skills/mg-canvas-diagrams/examples/mgcanvas.py"
+python -X utf8 $cli --repo . tools --op defineComponent
+python -X utf8 $cli --repo . new "双订单.mgcanvas" --ops skills/mg-canvas-diagrams/examples/component-studio.json --check
+python -X utf8 $cli --repo . read "双订单.mgcanvas" --components
+python -X utf8 $cli --repo . verify "双订单.mgcanvas"
+```
+
+`read 文件 --components` 只读定义名、参数显示名和数量，按 `--offset` 与 `--limit` 分页，不返回代码或参数值。默认双后端校验出现 `desktopCompatible:false` 时，`verifiedBy` 指向通过的后端，`validator` 指向拒绝的安装版。
+
+`counter` 每次增加 1 件，单价 12 元。`orderB` 通过组件名插入，步长 3，单价改为 15 元。`scriptTrials` 两次检查各自应得到 12 和 45。`appReports` 提供组件和事件信息，`appCopies` 返回放置位置和成员映射。这里的示例只有两个内部元素。完整画板见[计价器和晨星](Component-Studio.md)。
+
+| `op` | 参数和行为 |
+| --- | --- |
+| `defineComponent` | `id,name`。主按钮关联新定义。`members` 是附加元素 ID 数组，`labels` 如 `{"step":"每次增加数量","price":"单价"}`，每个显示名最多 64 字符 |
+| `inspectComponents` | 省略 `name` 列名称和数量。指定名称查参数、显示名、代码库和最多 100 个可用关联 ID。只有指定名称后可加 `includeSource:true` |
+| `insertComponent` | `name,newId`，可选 `parameters`。省略 `x,y` 自动避让，指定时为主按钮左上角。`linked:true` 接收将来的脚本同步，默认独立 |
+| `inspectProgram` | `id` 查触发控件的 `owners`，主按钮另返回状态名、参数、事件及行号等。可按 `event` 取正文，需要整段源码才传 `includeSource:true` |
+| `setParameters` | `id,parameters`。仅覆盖本份已声明的同类型值，保留关联 |
+| `setEvent` | `id,event,body`。在主按钮增改一个事件。`body` 只写正文，空字符串删除。内容改变时该份独立，其他事件保留 |
+| `updateComponent` | `name,source`。完整主脚本一次同步到定义和关联成员，不改参数、位置和别名。任何一份不可编辑或不兼容均拒绝 |
+| `detachComponent` | `id`。保留本地脚本、参数、显示名与显式导入的模块，解除脚本同步 |
+| `removeComponent` | `name`。移除已无关联的定义，保留独立副本 |
+| `upgradePrograms` | 无参数。统一展开旧式按钮引用，保留命名代码库。整批预检，可一次撤销 |
+
+先用 `inspectProgram` 找到事件，再提交小范围修改。例如对示例中的第二单执行以下数组，第一单的逻辑保持不变。
+
+```json
+[
+  {"op":"setEvent","id":"orderB","event":"press","body":"set count = count + 2"},
+  {"op":"previewScript","id":"orderB","checksOnly":true,"steps":[{"event":"press","expect":{"state":{"count":2},"objects":{"@out":{"value":"30"}}}}]}
+]
+```
+
+## 复制应用和复用逻辑
 
 `{"op":"instantiateApp","id":"counter","newId":"second"}` 默认向右找空位。需要向下传 `direction:"down"`，可选 `gap`。明确指定坐标须同时提供 `x,y`，默认不避让，显式加 `avoid:true` 时才会调整位置。自动放置的回执含最终主按钮坐标和 `shifted`。
 
@@ -718,11 +756,11 @@ python -X utf8 "$examples/mgcanvas.py" --repo . new 多套验收台.mgcanvas --o
 
 `{"op":"instantiateApp","id":"counter","newId":"second","x":472,"y":88,"parameters":{"step":2}}` 以指定主按钮为起点，复制应用的本地对象、完整分组和内部连线。源按钮可位于分组内。新主按钮 ID 必须未占用，`x`、`y` 是它左上角的整数世界坐标。可用 `members` 指定附加对象 ID。整批最多复制 1000 个对象。原有组保留，副本只复制各自所需分组。隐藏、锁定或失效的成员会让整批失败。
 
-- `parameters` 只覆盖已有同类型参数。默认 `linked:true` 让副本复用代码，独立保存别名和参数。复制已有实例时仍引用原来源。设为 `false` 时展开为独立脚本。各自输入和状态都从初始值开始。
+- `parameters` 只覆盖已有同类型参数。默认生成独立脚本。显式 `linked:true` 会使用已有定义，缺失时自动创建。推荐先用 `defineComponent` 命名。各自输入和状态都从初始值开始。
 - 版本 2 按钮的 `label` 可写 `登记 {param.step} 件`。参数为 2 时按钮显示「登记 2 件」，预演中 `watch` 和 `expect.objects` 的 `text` 取替换后的显示标题。
 - `event`、`watch` 与 `expect.objects` 可以写 `@别名` 强制选择当前实例的绑定。若源对象 ID 恰好与副本的别名同名，`watch:["meter","@meter"]` 能分别返回原件和副本。响应保留请求中的键名。
 - 编辑结果的 `results` 含源 ID、`newId`、`linked`、对象 ID 对应表 `mapping`、新增的 `groupIds` 和可选的直接父组 `group`。建图校验报告与实时 `brief:true` 通过 `appCopies` 返回前 8 个复制结果，`copyCount` 为总数。单份超过 32 个成员或 32 个分组时，摘要给出 `mappingTruncated:true`、`memberCount`、`groupCount`，只保留主按钮映射和前 32 个组 ID。需要成员明细请用完整编辑回执。
 - 副本可直接在同批以 `newId` 预演。`previewScript` 可省略父组，提供时必须匹配，实际编辑组内成员仍要提供父组。
-- 自己创建布局时用 `instance(source)`，为新按钮配置指向原按钮的 `source`、各本地别名和参数。只复用函数与动作时紧跟 `app(...)` 写 `use common`。共享动作不能直接或间接调用 `save`。用 `inspectInteraction` 看 `dependencies` 和 `issues`。依赖限制及完整示例见[复用指南](../skills/mg-canvas-diagrams/references/interactions.md#复用整套应用或部分逻辑)。
+- 用 `layoutApps` 布局。只复用函数与动作时紧跟 `app(...)` 写 `use library("pricing")`。共享动作不能直接或间接调用 `save`。用 `inspectInteraction` 看 `dependencies` 和 `issues`。依赖限制及完整示例见[复用指南](../skills/mg-canvas-diagrams/references/interactions.md#复用整套应用或部分逻辑)。
 
 实际点击后用 `node scripts/mgcanvas.mjs runtime --session 会话描述文件 --id second --fields count --trace false` 只查计数。多个状态键以逗号分隔。去掉 `--trace false` 可看最近事件摘要，改为 `--trace true` 可定位赋值的来源与行号。敏感实例会标记 `redacted:true`，不提供状态值或事件明细。

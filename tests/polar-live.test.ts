@@ -26,7 +26,7 @@ test("the reviewed WebMCP export reopens with all parts, measured links and room
   assert.ok(Math.abs(links[2].y!-33.5)<.6);
   const copy=instantiateApp(doc,{id:owner,newId:"second",x:2000,y:572},available);
   assert.equal(copy.objects.length,doc.order.length);
-  assert.equal(copy.objects.find(o=>o.id==="second")?.interaction?.script,"instance(appSource)");
+  assert.equal(copy.objects.find(o=>o.id==="second")?.interaction?.script,doc.objects[owner].interaction!.script);
 });
 
 test("every 0.1s the cabin and canopy clear the header, the feet meet the deck and opening has a fallback",()=>{

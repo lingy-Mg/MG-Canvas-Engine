@@ -64,6 +64,16 @@ function keys(input: Record<string, unknown>, allowed: string[]) {
 }
 const interactionFields={
   control:["id","x","y","label","width","height","config"],
+  upgradePrograms:[],
+  defineComponent:["id","name","members","labels"],
+  updateComponent:["name","source"],
+  detachComponent:["id"],
+  removeComponent:["name"],
+  insertComponent:["name","newId","x","y","linked","parameters"],
+  inspectComponents:["name","includeSource"],
+  inspectProgram:["id","event","includeSource"],
+  setEvent:["id","event","body"],
+  setParameters:["id","parameters"],
   instantiateApp:["id","newId","x","y","members","parameters","linked","direction","gap","avoid"],
   layoutApps:["ids","layout","columns","gap","align","x","y","avoid"],
   inspectApp:["id","offset","limit","query"],
@@ -111,8 +121,8 @@ export function scriptTrials(results:readonly OperationResult[]=[]){
       ...(plannedWrites!==undefined?{plannedWrites}:{})})),trialCount:trials.length};
 }
 export function interactionSummary(results:readonly OperationResult[]=[]){
-  const copies=results.filter(r=>r.op==="instantiateApp");
-  const reports=results.filter(r=>r.op==="inspectApp"||r.op==="inspectLibrary"||r.op==="syncAppParameters"||
+  const copies=results.filter(r=>r.op==="instantiateApp"||r.op==="insertComponent");
+  const reports=results.filter(r=>r.op==="inspectProgram"||r.op==="inspectComponents"||r.op==="inspectApp"||r.op==="inspectLibrary"||r.op==="syncAppParameters"||
     r.op==="layoutApps"||r.op==="inspectAttachments"||r.op==="editAttachment");
   const summary={...scriptTrials(results),...(reports.length?{appReports:reports.slice(0,8),reportCount:reports.length}:{})};
   if(!copies.length)return summary;
@@ -344,6 +354,33 @@ function prepare(editor: EditorSession, input: unknown,detachEdgesOnRemove:boole
     const op = record(raw), name = string(op.op, "op") as keyof typeof operationFields;
     if (!Object.hasOwn(operationFields, name)) reject("INVALID", "Unknown operation: " + name);
     keys(op, ["op", ...operationFields[name]]);
+    if(name==="upgradePrograms"||name==="inspectProgram"||name==="inspectComponents"||name==="setEvent"||name==="setParameters"||
+       name==="defineComponent"||name==="updateComponent"||name==="removeComponent"||name==="detachComponent"){
+      if(!interactionCommands)reject("INVALID","Interaction tools have not loaded");
+      const tools=interactionCommands,current=stagedDocument(),hidden=editor.hiddenIdsFor(current);
+      const available=(key:string)=>!!objectById(current,key)&&!hidden.has(key)&&!editor.isLocked(key);
+      const base={index,op:name};
+      if(name==="inspectProgram"){
+        results.push({...base,...tools.inspectProgram(current,string(op.id,"component ID"),op,available)});
+        return;
+      }
+      if(name==="inspectComponents"){
+        results.push({...base,...tools.inspectComponents(current,op,available)});
+        return;
+      }
+      const id=op.id!==undefined?string(op.id,"component ID"):"";
+      const key=op.name!==undefined?string(op.name,"component name"):"";
+      const changes=name==="upgradePrograms"?tools.upgradeLegacyPrograms(current,available):name==="defineComponent"?tools.defineComponent(current,id,key,available,op.members,op.labels):
+        name==="updateComponent"?tools.updateComponent(current,key,string(op.source,"component source"),available):
+        name==="detachComponent"?tools.detachComponent(current,id,available):
+        name==="removeComponent"?tools.removeComponent(current,key):tools.editProgram(current,id,op,available);
+      for(const change of changes){
+        if(change.op==="putObject")put(change.value);
+        else patches.push(change);
+      }
+      results.push({...base,...(id?{id}:{}),...(key?{name:key}:{}),changed:changes.length});
+      return;
+    }
     if(name==="setModule"||name==="removeModule"||name==="inspectLibrary"||
        name==="layoutApps"||name==="inspectApp"||name==="syncAppParameters"||name==="inspectAttachments"||name==="editAttachment"){
       if(!interactionCommands)reject("INVALID","Interaction tools have not loaded");
@@ -394,9 +431,22 @@ function prepare(editor: EditorSession, input: unknown,detachEdgesOnRemove:boole
       }
       return;
     }
+    if(name==="insertComponent"){
+      if(!interactionCommands)reject("INVALID","Interaction tools have not loaded");
+      const current=stagedDocument(),hidden=editor.hiddenIdsFor(current);
+      const available=(key:string)=>!!objectById(current,key)&&!hidden.has(key)&&!editor.isLocked(key);
+      const {id,objects:added,mapping,groups,x,y}=interactionCommands.insertComponent(current,op,available);
+      if((copiedObjects+=added.length)>1000)reject("TOO_LARGE","A batch supports up to 1000 copied application objects");
+      const groupIds=Object.keys(groups),group=groupIds.find(key=>groups[key].includes(String(op.newId)));
+      for(const item of added)put(item);
+      if(groupIds.length)setGroups({...current.flowGroups?.members,...groups});
+      results.push({index,op:name,name:op.name,id,newId:op.newId,linked:op.linked===true,mapping,groupIds,...(group?{group}:{}),x,y});
+      return;
+    }
     if(name==="instantiateApp"){
       if(!interactionCommands)reject("INVALID","Interaction tools have not loaded");
-      const current=stagedDocument(),hidden=editor.hiddenIdsFor(current),existing=current.flowGroups?.members??{};
+      let current=stagedDocument();
+      const hidden=editor.hiddenIdsFor(current),existing=current.flowGroups?.members??{};
       const id=string(op.id,"application ID"),copy=string(op.newId,"new application ID");
       const available=(key:string)=>!!objectById(current,key)&&!hidden.has(key)&&!editor.isLocked(key);
       if(!isId(id)||!Object.hasOwn(current.objects,id))reject("NOT_FOUND","Unknown application ID: "+id);
@@ -407,13 +457,22 @@ function prepare(editor: EditorSession, input: unknown,detachEdgesOnRemove:boole
       const auto=op.x===undefined;
       if(auto&&op.avoid===false)reject("INVALID","Explicit x and y required for avoid:false");
       if(!auto&&!op.avoid&&(op.direction!==undefined||op.gap!==undefined))reject("INVALID","Set avoid:true for gap or direction with explicit coordinates");
+      // Legacy callers requested a live link to a button. Promote on explicit
+      // opt-in so even old batches now get a durable board-owned definition.
+      if(op.linked===true&&!current.objects[id].interaction?.definition){
+        let n=1;
+        while(current.componentDefinitions?.["组件"+n])n++;
+        const changes=interactionCommands.defineComponent(current,id,"组件"+n,available,op.members);
+        for(const change of changes)if(change.op==="putObject")put(change.value);else patches.push(change);
+        current=stagedDocument();
+      }
       const position=auto||op.avoid?interactionCommands.placeApp(current,op,available):undefined;
       const {objects:added,groups,mapping}=interactionCommands.instantiateApp(current,{...op,...position},available);
       if((copiedObjects+=added.length)>1000)reject("TOO_LARGE","A batch supports up to 1000 copied application objects");
       const groupIds=Object.keys(groups),group=groupIds.find(key=>groups[key].includes(copy));
       for(const item of added)put(item);
       if(groupIds.length)setGroups({...existing,...groups});
-      results.push({index,op:name,id,newId:copy,linked:op.linked!==false,mapping,groupIds,...(group?{group}:{}),...position});
+      results.push({index,op:name,id,newId:copy,linked:op.linked===true,...(op.linked?{definition:current.objects[id].interaction?.definition}:{}),mapping,groupIds,...(group?{group}:{}),...position});
       return;
     }
     if(Object.hasOwn(interactionFields,name)||["update","remove","topic","cell","fitTableRows","moveTopic"].includes(name)||Object.hasOwn(structureFields,name)){
@@ -659,6 +718,7 @@ function prepare(editor: EditorSession, input: unknown,detachEdgesOnRemove:boole
   }
   if (released.size) {
     for (const item of objects.values()){const asset=objectAssetId(item);if(asset)released.delete(asset);}
+    for(const def of Object.values(stagedDocument().componentDefinitions??{}))for(const id of Object.keys(def.members.assets))released.delete(id);
     for (const id of released) patches.push({op:"removeAsset",id});
   }
   return {patches, assets, results};

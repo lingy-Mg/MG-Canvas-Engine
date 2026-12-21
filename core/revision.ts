@@ -20,6 +20,7 @@ export type Revision=Readonly<{
   assets:readonly BoardAsset[];drop:readonly Id[];
   order?:readonly Id[];groups?:GroupMembers|null;locks?:readonly Id[]|null;theme?:string;
   scriptObjects?:BoardDocument["scriptObjects"]|null;
+  componentDefinitions?:BoardDocument["componentDefinitions"]|null;
   scriptLibrary?:BoardDocument["scriptLibrary"]|null;
 }>;
 
@@ -36,6 +37,7 @@ export function revisionBetween(before:BoardDocument,after:BoardDocument,change:
     ...(change.groupsChanged?{groups:after.flowGroups?.members??null}:{}),
     ...(change.locksChanged?{locks:after.layerLocks?.ids??null}:{}),
     ...(change.scriptObjectsChanged?{scriptObjects:after.scriptObjects??null}:{}),
+    ...(change.definitionsChanged?{componentDefinitions:after.componentDefinitions??null}:{}),
     ...(change.libraryChanged?{scriptLibrary:after.scriptLibrary??null}:{}),
     ...(change.themeChanged?{theme:after.theme}:{}),
   };
@@ -47,6 +49,7 @@ export function revisionKeys(revision:Revision):string[]{
     ...revision.assets.map(item=>"asset/"+item.id),...revision.drop.map(id=>"asset/"+id),
     ...(revision.locks!==undefined?["locks"]:[]),
     ...(revision.scriptObjects!==undefined?["scriptObjects"]:[]),
+    ...(revision.componentDefinitions!==undefined?["componentDefinitions"]:[]),
     ...(revision.scriptLibrary!==undefined?["scriptLibrary"]:[]),
     ...(revision.groups!==undefined?["groups"]:[]),...(revision.theme!==undefined?["theme"]:[]),
     ...(revision.order?["order"]:[]),
@@ -63,14 +66,14 @@ export function applyRevision(doc:BoardDocument,revision:Revision):ValidatedDocu
     order!==undefined&&!Array.isArray(order)||groups!==undefined&&groups!==null&&(!isRecord(groups)||!Object.keys(groups).length)||
     locks!==undefined&&locks!==null&&(!Array.isArray(locks)||!locks.length)||
     theme!==undefined&&typeof theme!=="string")invalid();
-  if(!put.length&&!remove.length&&!assets.length&&!drop.length&&order===undefined&&theme===undefined&&scriptObjects===undefined&&revision.scriptLibrary===undefined){
+  if(!put.length&&!remove.length&&!assets.length&&!drop.length&&order===undefined&&theme===undefined&&scriptObjects===undefined&&revision.componentDefinitions===undefined&&revision.scriptLibrary===undefined){
     const patch=groups!==undefined&&locks===undefined?{op:"setFlowGroups" as const,members:groups??{}}:
       locks!==undefined&&groups===undefined?{op:"setLocks" as const,ids:locks??[]}:undefined;
     const next=patch&&validatedOrganization(doc,patch);
     if(next)return next;
   }
   if(put.length&&(put.length<=128||doc.flowGroups)&&!remove.length&&!assets.length&&!drop.length&&
-    order===undefined&&groups===undefined&&locks===undefined&&theme===undefined&&scriptObjects===undefined&&revision.scriptLibrary===undefined&&put.every(item=>isRecord(item)&&isId(item.id))){
+    order===undefined&&groups===undefined&&locks===undefined&&theme===undefined&&scriptObjects===undefined&&revision.componentDefinitions===undefined&&revision.scriptLibrary===undefined&&put.every(item=>isRecord(item)&&isId(item.id))){
     const fast=validatedGeometry(doc,put.map(value=>({op:"putObject",value})));
     if(fast)return fast.doc;
   }
@@ -98,10 +101,12 @@ export function applyRevision(doc:BoardDocument,revision:Revision):ValidatedDocu
   const needed=contentVersion(Object.values(objects));
   const base=needed===1&&baseSchema(doc)===2?2:needed;
   const book=scriptObjects===undefined?doc.scriptObjects:scriptObjects;
+  const definitions=revision.componentDefinitions===undefined?doc.componentDefinitions:revision.componentDefinitions;
   const library=revision.scriptLibrary===undefined?doc.scriptLibrary:revision.scriptLibrary;
   const next:BoardDocument={
     id:doc.id,theme:theme??doc.theme,objects,assets:assets.length||drop.length?resources:doc.assets,
     ...(book!=null?{scriptObjects:book}:{}),
+    ...(definitions!=null?{componentDefinitions:definitions}:{}),
     ...(library!=null?{scriptLibrary:library}:{}),
     ...organization(base,objects,members??undefined,locks===undefined?doc.layerLocks?.ids:locks??undefined),
     order:order??(remove.length||added.length?[...doc.order.filter(id=>objects[id]),...added]:doc.order),
@@ -114,6 +119,7 @@ export function applyRevision(doc:BoardDocument,revision:Revision):ValidatedDocu
   if(next.layerLocks)freezeData(next.layerLocks);
   if(scriptObjects)freezeData(scriptObjects);
   if(library)freezeData(library);
+  if(definitions)freezeData(definitions);
   Object.freeze(next.objects);Object.freeze(next.order);Object.freeze(next.assets);
   return Object.freeze(next) as ValidatedDocument;
 }

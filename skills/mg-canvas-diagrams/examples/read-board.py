@@ -173,6 +173,7 @@ def main():
     parser.add_argument("file", type=Path)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--map", help="Map object ID or exact root title")
+    mode.add_argument("--components", action="store_true", help="List reusable component names, parameter labels and usage counts without source or state")
     mode.add_argument("--tables", action="store_true", help="JSON matrices of exact native table text in layer order. Page by table.")
     mode.add_argument("--assets", action="store_true", help="List media metadata and references")
     mode.add_argument("--layers", action="store_true", help="Direct group membership then layers bottom to top with saved locks")
@@ -206,6 +207,21 @@ def main():
             objects = document["objects"]
             if isinstance(objects, dict):
                 objects = [objects[key] for key in document["order"]]
+            if args.components:
+                definitions = document.get("componentDefinitions", {})
+                linked = Counter(item.get("interaction", {}).get("definition") for item in objects)
+                page = []
+                for name, entry in islice(definitions.items(), args.offset, args.offset + args.limit):
+                    members = entry["members"]
+                    owner = members["objects"][entry["owner"]]["interaction"]
+                    labels = entry.get("labels", {})
+                    page.append({"name": name, "memberCount": len(members["order"]), "linkedCount": linked[name],
+                                 "parameters": {key: labels.get(key, key) for key in owner.get("parameters", {})}})
+                end = args.offset + len(page)
+                print(json.dumps({"components": page, "total": len(definitions),
+                                  "nextOffset": end if end < len(definitions) else None},
+                                 ensure_ascii=False, separators=(",", ":")))
+                return
             if args.tables:
                 tables = [item for item in objects if item["kind"] == "table"]
                 page = tables[args.offset:args.offset + args.limit]

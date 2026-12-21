@@ -97,8 +97,10 @@ export function appLayoutTools(host:Host,ids:string[],hasDraft=()=>false,preview
     }catch(error){clear();message.classList.add("mc-layout-error");message.textContent=(error as Error).message;}
   }
   if(single){
-    options.append(el("summary","移动与避让"),body);
+    options.append(el("summary","自动放置"),body);
+    body.append(el("p","按左上角坐标整体移动。主按钮会连同成员一起移动。"));
     body.append(row(labelled("左边界 X",left),labelled("上边界 Y",top)),labelled("留白",gap));
+    options.onkeydown=e=>{if(e.key==="Escape"&&!e.isComposing){e.stopPropagation();options.open=false;clear();}};
     options.ontoggle=()=>{if(options.open)schedule();else clear();};
   }else{
     for(const key of ["row","column","grid"] as const){

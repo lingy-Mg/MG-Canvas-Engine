@@ -76,7 +76,12 @@
 
 只需要检查通过与否时，给应用或时间轴的 `previewScript` 指定 `steps` 和 `checksOnly:true`，省略 `watch`。成功只返回 `checkedSteps`、`plannedWrites` 等统计，单批最多 128 步。
 
-复用现有应用用 `instantiateApp`。最小写法为 `{"op":"instantiateApp","id":"counter","newId":"second","x":472,"y":88}`。位置指副本主按钮左上角。可加 `members` 指定附加对象、`parameters` 覆盖已声明的同类型参数。默认关联源代码，`linked:false` 展开为独立程序。单批复制合计最多 1000 个对象。组内主按钮可以直接复制和隔离预演，实际编辑仍要明确直接父组。回执的 `mapping` 记录对象 ID 对应关系，`groupIds` 只列新增分组。详见[复用指南](interactions.md#复用整套应用或部分逻辑)和[实例](../examples/reusable-app.json)。
+自定义组件和脚本操作在磁盘批次与实时 MCP 共用。
+
+- 用 `inspectProgram` 查数据、事件、来源和控制器。只看一段时传 event。`setEvent` 写单个事件正文，保存后这一份独立。`setParameters` 只更新当前参数。
+- 用 `defineComponent` 把应用和成员按名称存入画板，`members` 补充额外元素编号，`labels` 为已有参数命名。参见[自定义计价器](../examples/component-studio.json)。用 `inspectComponents` 列定义。`insertComponent` 默认独立放置。显式 `linked:true` 才接收 `updateComponent` 发布的整段脚本。用 `detachComponent` 解除关联，没有关联后可 `removeComponent`。旧版画板可用 `upgradePrograms` 一次转换旧式按钮依赖，保留命名库。
+
+复用现有应用用 `instantiateApp`。最小写法为 `{"op":"instantiateApp","id":"counter","newId":"second","x":472,"y":88}`。位置指副本主按钮左上角。可加 `members` 指定附加对象、`parameters` 覆盖已声明的同类型参数。默认独立，`linked:true` 跟随画板上的组件定义，缺失时自动保存定义。单批复制合计最多 1000 个对象。组内主按钮可以直接复制和隔离预演，实际编辑仍要明确直接父组。回执的 `mapping` 记录对象 ID 对应关系，`groupIds` 只列新增分组。详见[复用指南](interactions.md#复用整套应用或部分逻辑)和[实例](../examples/reusable-app.json)。
 
 磁盘批次和实时工具都能对已有对象操作。先 `inspectInteraction` 查询并校验一个入口，结果含 `slots`、`valid` 和 `issues`。旧主题入口仅供兼容检查，组内成员带 `group`。新建独立组件用 `control`，替换已有组件设置用 `configureInteraction` 和完整无脚本配置，如 `{"op":"configureInteraction","id":"box","config":{"version":1,"kind":"checkbox","target":{"id":"map","topicId":"task"},"field":"completed"}}`。
 

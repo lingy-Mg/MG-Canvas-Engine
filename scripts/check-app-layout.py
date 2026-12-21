@@ -60,6 +60,7 @@ def controls(browser):
     with board(browser, ops) as page:
         before = positions(page, ids)
         page.locator(".mc-widget[data-id=a] .mc-grip").click()
+        page.locator(".geometry-properties [data-custom=geometry] > summary").click()
         page.locator(".mc-layout-options summary").click()
         page.locator(".mc-layout-options input[aria-label='左边界 X']").fill("-40")
         expect(page.locator(".mc-layout-outline>div")).to_have_count(1)

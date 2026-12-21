@@ -42,7 +42,7 @@ frame.disabled(publish, count == 0)
 
 先写 `frame.pose` 或 `frame.group`，再写 `frame.attach(flag,body,0,-20,1,0,2,4)` 把子件局部点 (2,4) 接在主体局部点 (0,-20)。原点均取指定成员的 `at`。省掉最后两项时沿用原语义，主体点相对变换组的轴心，子件用原点。只需要原稿间距时用 `frame.follow`。每帧只对同一对象做一次几何变换。
 
-已有脚本先读 [挂点及多帧回执](review.md#检查运动画面)。条件分支、动态位置和关联副本只读。缩放和角度可以是表达式，调整挂点时保留。界面入口在主按钮 F2 → 运行状态 → 编辑挂点。
+已有脚本先读 [挂点及多帧回执](review.md#检查运动画面)。条件分支、动态位置和关联副本只读。缩放和角度可以是表达式，调整挂点时保留。界面入口在主按钮 F2 → 开发工作台 → 调试 → 编辑挂点。
 
 ## 画板代码库和组件布局
 
@@ -55,14 +55,23 @@ frame.disabled(publish, count == 0)
 
 ## 复用整套应用或部分逻辑
 
-需要多个功能相同的面板时，优先设计一个应用并验收一次。用 `tools --op instantiateApp` 和 `tools --script app` 确认当前引擎支持复用。实时只需一次 `canvas_read`，传 `{"detail":"status","script":"app","ops":["instantiateApp","previewScript"]}`。
+先查工具支持。实时用 `canvas_read` 的 `{"detail":"status","ops":["defineComponent","insertComponent","inspectProgram","setEvent","previewScript"]}`。磁盘用 `tools --op defineComponent`。旧版服务没有这些操作时，不向它写入新格式。开发仓库用 `--repo .` 的当前源码。
 
-| 已有内容 | 选择 |
+**从零创建**　按[双订单示例](../examples/component-studio.json)先建共享模块、显示和一个带 `app()` 的按钮。把参数放在 `parameters`，本次运行的私有值用 `state`，由 `on press` 和 `on 别名` 处理事件。普通元素作成员，只有交互组件触发。用 `defineComponent` 存整套定义，`members` 补装饰元素，`labels` 写用户看得懂的参数名。库里保存的是独立快照，删除画布上的第一份仍可使用。
+
+**在已有画板修改**　先问 `inspectComponents`，再按名称查参数与关联范围。对触发控件用 `inspectProgram` 查 `owners`，有需要才给主按钮传 `event` 取一段正文。默认不回传源码。按目标选择最小操作。
+
+| 目标 | 操作 |
 | --- | --- |
-| 一整套按钮、输入、展示和画面 | `instantiateApp` 自动复制本地引用、完整分组和内部连线。副本拥有自己的输入、状态和参数，默认共享源代码 |
-| 已经排好另一套控件 | 给新的独立主按钮配置 `script:"instance(source)"`，在它的 `aliases` 里把 `source` 指向原按钮，其他别名指向新控件。所需参数在副本中声明 |
-| 两套不同流程只共享计算或动作 | 在 `app(...)` 与状态声明间写 `use common`，别名 `common` 指向提供 `fn` 或 `action` 的独立应用按钮。导入的函数和动作使用调用方的状态、参数和别名。共享动作不能直接或间接调用 `save` |
-| 后续需要单独改写一份代码 | 复制时传 `linked:false`，把逻辑展开成独立脚本 |
+| 另一张订单 | `{"op":"insertComponent","name":"计价器","newId":"orderC","parameters":{"step":4,"price":15}}`，默认独立。要跟随定义的主脚本才加 `linked:true` |
+| 只改当前步长 | `{"op":"setParameters","id":"orderB","parameters":{"step":2}}`。不解除关联，不改变库中默认值 |
+| 单改一个事件 | `{"op":"setEvent","id":"orderB","event":"press","body":"set count = count + 2"}`。只传正文，空串删除事件。实际改写后此份独立 |
+| 全部关联订单一起改脚本 | `inspectComponents` 指定 `name,includeSource:true` 读定义，`updateComponent` 发完整 `source`。保留每份的参数、引用和几何。先用 `canvas_plan` 预演每种参数组合 |
+| 仅共享逻辑 | `setModule` 与 `use library("pricing")`。共享函数显式传入数据。独立脚本仍会使用它明确导入的模块 |
+| 直接复制现有控件组 | `instantiateApp` 默认独立。`layoutApps` 单独排版。`inspectApp` 用 `limit:0` 快速检查范围 |
+| 解除或删除 | `detachComponent` 传主按钮 `id`，无关联后才可 `removeComponent` 删除定义。旧式引用可用 `upgradePrograms` 显式整板转换 |
+
+只需改值时不要重发脚本。修改行为后用 `previewScript` 配 `checksOnly:true` 检查当前份和另一份。再以原修订与 `planId` 提交，实际操作后查 `runtime`。
 
 最少写入示例适用于[可复用计数器](../examples/reusable-app.json)中的源按钮。每次按下的增量由已声明的 `param.step` 决定。
 
@@ -79,11 +88,11 @@ frame.disabled(publish, count == 0)
 ]
 ```
 
-坐标是副本主按钮左上角。用 `members` 补上脚本没有引用的说明文字等。代码提供者继续作为引用，单批实际复制对象总数不超过 1000。修改关联副本的界面时，用回执中的 `mapping` 查新对象 ID、`group` 查主按钮的直接父组。无需猜测命名或展开整张画板。组内应用的 `previewScript` 可以不带 `group`。
+坐标是副本主按钮左上角。用 `members` 补上脚本没有引用的说明文字等。显式导入的画板代码库仍然共享，单批实际复制对象总数不超过 1000。修改关联副本的界面时，用回执中的 `mapping` 查新对象 ID、`group` 查主按钮的直接父组。无需猜测命名或展开整张画板。组内应用的 `previewScript` 可以不带 `group`。
 
 **跨实例复用预演时，优先写 `@别名`。** 在 `event`、`watch` 和 `expect.objects` 中加上 `@`，即便源对象 ID 与别名同名，也会命中当前实例的控件。例如 `{"event":"@qty","value":"3","expect":{"objects":{"@meter":{"value":60}}}}`。可用 `watch:["meter","@meter"]` 同时查看源对象和副本。结果保留请求键名。主按钮和复位事件仍用 `press` 和 `reset`。
 
-同一批用 `configureScript` 先定义来源，再创建实例。可在原组件上检查 `inspectInteraction` 的 `dependencies`、`slots` 与 `issues`。实例直接引用原应用，不能手写嵌套实例。复制已有实例时引擎自动指向原来源。依赖不能失效、锁定、隐藏、循环或重复，至多 16 个来源、深度 8。共享代码中的对象别名应明确命名，避免依靠生成顺序。
+旧式按钮依赖仅用于维护已有画板。可在原组件上检查 `inspectInteraction` 的 `dependencies`、`slots` 与 `issues`。实例直接引用原应用，不能手写嵌套实例。复制时展开按钮来源，新建组件不需要编写 `instance(appSource)`。依赖不能失效、锁定、隐藏、循环或重复，至多 16 个来源、深度 8。共享代码中的对象别名应明确命名，避免依靠生成顺序。
 
 实测时先查 `{"detail":"runtime","ids":["second"],"fields":["count"],"trace":false}`。不传 `trace` 时返回事件摘要。需要定位共享代码才传 `trace:true`，读取 `changes` 中的源按钮 ID 与行号、`saved` 中的目标字段位置或 `failure` 的原因，不会包含赋值前后的内容。标记 `redacted:true` 的实例已隐藏状态和历史，不能据此判定脚本未执行。
 

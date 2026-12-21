@@ -11,7 +11,8 @@ type NodeOp={op:"node";id:string;x:number;y:number;width?:number;height?:number;
 type EdgeOp={op:"edge";id:string;from:string;to:string;fromPort?:PortId;toPort?:PortId;label?:string;labelFontSize?:number;routing?:Connector["routing"];arrow?:Connector["arrow"];stroke?:string};
 export type CanvasEdit=NodeOp|EdgeOp|{op:"update";id:string;group?:string;fields:Record<string,unknown>}|{op:"remove";id:string;group?:string}|
   {op:"instantiateApp";id:string;newId:string;x?:number;y?:number;members?:string[];parameters?:Record<string,string|number|boolean>;linked?:boolean;direction?:"right"|"down";gap?:number;avoid?:boolean}|
-  {op:"layoutApps"|"setModule"|"removeModule"|"inspectLibrary";[field:string]:unknown}|
+  {op:"insertComponent";newId:string;name:string;[field:string]:unknown}|
+  {op:"upgradePrograms"|"inspectComponents"|"inspectProgram"|"setEvent"|"setParameters"|"defineComponent"|"updateComponent"|"removeComponent"|"detachComponent"|"layoutApps"|"setModule"|"removeModule"|"inspectLibrary";[field:string]:unknown}|
   {op:"inspectApp";id:string;offset?:number;limit?:number;query?:string}|
   {op:"inspectAttachments";id:string;child?:string;offset?:number;limit?:number}|
   {op:"editAttachment";id:string;child:string;parent?:string;line?:number;x?:number;y?:number;anchorX?:number;anchorY?:number;remove?:boolean}|
@@ -38,7 +39,7 @@ export function applyCanvasEdits(editor:EditorSession,vault:AssetVault,operation
   const doc:BoardDocument=editor.doc,planned=new Set<string>();
   for(const op of operations){
     if(op.op==="node"||op.op==="card"||op.op==="control")planned.add(op.id);
-    if(op.op==="instantiateApp")planned.add(op.newId);
+    if(op.op==="instantiateApp"||op.op==="insertComponent")planned.add(op.newId);
     if((op.op==="create"||op.op==="addImage")&&op.value.kind==="shape")planned.add(op.value.id);
   }
   const native=operations.map((op,index)=>{
