@@ -82,7 +82,7 @@ import {darkFlowPaint} from "../scene/flow-palette.ts";
 import {PointerFeedback,hitOutline,type HoverOutline} from "../renderers/canvas2d/pointer-feedback.ts";
 import {textFrame} from "../features/plain-text.ts";
 import type { DrawGroup,SceneHit } from "../scene/board.ts";
-import {buildScene,groupBounds} from "../scene/board.ts";
+import {buildScene,groupBounds,projectGeometry} from "../scene/board.ts";
 import {hitMatrix} from "../scene/matrix-picks.ts";
 import type {MatrixTarget} from "../scene/matrix-picks.ts";
 import {pickTimeline} from "../scene/timeline-picks.ts";
@@ -552,6 +552,7 @@ let pendingPreview:{id:number;point:Point;snap:boolean;bypass:boolean}|undefined
 let flushingPreview=false;
 let interactionMask:ReadonlySet<Id>|undefined;
 let nativeFaces:ReadonlySet<Id>=new Set();
+let scriptedFrame:import("../features/interaction-animation.ts").AnimationFrame|undefined;
 let priorPaint:{camera:Camera;doc:BoardDocument;patch:ReadonlyMap<Id,DrawGroup>;visibility:number;selection:readonly Id[];
   topics:typeof editor.selectedTopics;selectionFrame?:Rect;
   snapshot?:{pixels:OffscreenCanvas;camera:Camera;assets:Set<Id>};
@@ -1715,15 +1716,24 @@ function updateScene(){
   const windowed=editor.groupTransform&&preview&&preview.ids.length>=64&&!motion.active;
   if(windowed&&(previewWindow?.camera!==editor.camera||previewWindow.width!==width||previewWindow.height!==height))scenePatchDirty=true;
   if(changed||scenePatchDirty||scenePreview!==preview||lastSceneDraft!==mindDraft||lastRevealed!==revealed){
-    const objects=motion.objects.size?new Map([...motion.objects,...(preview?.objects??[])]):preview?.objects;
+    const playback=scriptedFrame&&!preview&&!editor.busy?scriptedFrame:undefined;
+    const objects=motion.objects.size||playback?new Map([...motion.objects,...(playback?.objects??[]),...(preview?.objects??[])]):preview?.objects;
     const moving=revealed&&objects?.get(revealed.id);
     const shown=mindDraft?mind.displayMap(mindDraft.map,mindDraft.topicId):moving?.kind==="mindmap"?mind.displayMap(moving):revealed;
     const override=shown?{objects:new Map(objects).set(shown.id,shown),extra:mindDraft&&!mindDraft.before?[shown.id]:[]}:
-      objects&&motion.objects.size?{...preview,objects}:preview;
+      objects&&(motion.objects.size||playback)?{...preview,objects}:preview;
     const previousPatch=scenePatch;
     previewWindow=windowed?{camera:editor.camera,width,height}:undefined;
     const region=windowed?rectBetween(screenToWorld({x:-32,y:-32},editor.camera),screenToWorld({x:width+32,y:height+32},editor.camera)):undefined;
     scenePatch=projector.overlay(motion.topics.active?{objects:override?.objects??new Map(),extra:override?.extra,topicLayouts:motion.topics.layouts}:override,region);
+    if(playback?.hidden.size){
+      const filtered=new Map(scenePatch);
+      for(const id of playback.hidden){
+        const group=filtered.get(id);
+        if(group)filtered.set(id,{...group,items:[],picks:[]});
+      }
+      scenePatch=filtered;
+    }
     if(editor.marquee&&(changed||previousPatch!==scenePatch))editor.invalidateMarqueeHits();
     scenePreview=preview;lastSceneDraft=mindDraft;lastRevealed=revealed;scenePatchDirty=false;
   }
@@ -3434,6 +3444,9 @@ function openInteractions(palette=false){
       nativeFaces:ids=>{
         if(ids.size===nativeFaces.size&&Array.from(ids).every(id=>nativeFaces.has(id)))return;
         nativeFaces=ids;priorPaint=undefined;invalidate();
+      },
+      animation:frame=>{
+        scriptedFrame=frame;scenePatchDirty=true;priorPaint=undefined;lastPick=undefined;invalidate();
       },
       covered:id=>interactionMask?.has(id)??false,
       componentGeometry:(enabled,locate)=>geometryProperties(editor,enabled,locate),
@@ -7499,7 +7512,19 @@ function currentLocalCommands(){
   return localCommands;
 }
 const canvasTools=createCanvasTools({editor,vault:()=>vault,scene:projector,focusedTopic:()=>mind.selected,
-  display:{canvas,animations,files:filesOnCanvas,transitioning:()=>motion.active||zoomMotion.active||cameraSettle!==undefined||sharpenNext},
+  display:{canvas,animations,files:filesOnCanvas,transitioning:()=>motion.active||zoomMotion.active||cameraSettle!==undefined||sharpenNext,
+    controls:(target,x,y,scale)=>{
+      if(!nativeFaces.size)return;
+      // HTML controls sit above the bitmap. Reuse the board's vector representation.
+      // No DOM capture, menus or uncommitted text from a focused input.
+      const preview=scriptedFrame?{objects:scriptedFrame.objects}:undefined;
+      const groups=projectGeometry(editor.doc,preview,[...nativeFaces],editor.hiddenIds);
+      const overlay=new CanvasView(target),{zoom,offset}=editor.camera;
+      overlay.size(target.width,target.height,1);
+      overlay.setTheme(activeTheme);
+      overlay.draw(groups,{zoom:zoom*scale,offset:{x:(offset.x-x)*scale,y:(offset.y-y)*scale}},
+        [],undefined,undefined,undefined,undefined,undefined,undefined,undefined,undefined,undefined,undefined,{append:true});
+    }},
   boardTitle:currentBoardTitle,
   size:action=>{
     // A tool can navigate immediately after a CSS resize, before ResizeObserver runs.

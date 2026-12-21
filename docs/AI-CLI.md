@@ -621,6 +621,7 @@ python -X utf8 $tool --repo . inspect 发布验收台.mgcanvas --kind binding --
 ```
 
 - `control` 新建控件。已有独立组件用 `configureScript` 写入并编译完整脚本配置。`previewScript` 按当前批次前序操作试算，不应用脚本结果。失败时整个批次不提交。
+- 原生动画用版本 2 的独立脚本按钮，查 `tools --script timeline` 和 `tools --script frame`。参考[脚本手册](Scripting.md#让画板动起来)及[工程生成器](../scripts/aurora-demo/native.mjs)。`previewScript` 报告开始、中间、结尾三次采样的对象数、隐藏数与进度值，写入数为零。播放和拖动在工作台操作。实时 `canvas_snapshot` 包含动画帧，可见控件采用画布矢量表示，未提交的输入、弹出菜单和原生控件外观请用工作台实测。
 - `mapRecords` 按单元格、列或行集合绑定任务、生成任务或节点。`action:"match"` 可用 `matchBy:"note"` 匹配工单号。`reviewRecords` 只列有差异的映射，传 `choices` 可逐项选择采用任务值或双向格值。在工作台打开工程后普通绑定会持续同步。`inspect --kind interaction` 查入口，`--kind binding` 查映射。
 - 源码 CLI 可用 `node scripts/mgcanvas.mjs capabilities --script index` 查看分类，再按命令名查询。实时调用见[桌面 MCP](Desktop-MCP.md#减少实时调用和传输量)。
 

@@ -63,6 +63,7 @@ export function drawFace(root:HTMLElement,item:Component,host:Host,actions:Compo
   if(field==="progress"&&kind==="range"&&!p?.unit)title.title="百分比";
   const submit=(next?:string,end?:string)=>{
     if(e.doc.objects[id]!==item||blocked||!host.ready())return;
+    if(actions.intercept?.(id,next))return;
     const before=e.doc;
     actions.run(id,next,end);
     // A validation failure or a pending confirmation leaves the document unchanged.

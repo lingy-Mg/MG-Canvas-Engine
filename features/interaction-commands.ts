@@ -1,4 +1,5 @@
 import type {BoardDocument,BoardObject} from "../core/document.ts";
+import {prepareTimeline} from "./interaction-animation.ts";
 import type {Interaction,Reference} from "../core/interactions.ts";
 import {validInteraction,mapReferences} from "../core/interactions.ts";
 import {isId} from "../core/id.ts";
@@ -65,7 +66,10 @@ export function interactionOperation(doc:BoardDocument,op:Record<string,unknown>
         JSON.stringify(next.target)!==JSON.stringify(c.target))throw new Error("请先在工作台确认是否清除旧脚本的创建结果");
       Object.assign(next,{outputs:c.outputs});
     }
-    if(config.script)checkProgram(next,get);
+    if(config.script){
+      const {program}=checkProgram(next,get);
+      if(program.timeline)prepareTimeline(doc,next,program,available).sample(0);
+    }
     return {...write(next),...(config.script?{compiled:true}:{})};
   }
   if(!c)throw new Error("未找到联动入口");

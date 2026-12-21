@@ -17,17 +17,23 @@ type Expr=
 export type CommandArg=Scalar|{ref:string};
 export type Runtime={
   at?:(line:number)=>void;
+  frame?:(method:FrameMethod,alias:string,args:Scalar[],parent?:string)=>void;
   call:(name:Operation,args:CommandArg[],out?:string)=>Scalar|Inputs[string]|undefined;
   write:(intent:Intent)=>void;
 };
 type Step={line:number}&(
+  |{op:"frame";method:FrameMethod;alias:string;args:Expr[];parent?:string}
   |{op:"command";name:Operation;out?:string;args:(string|Expr)[]}
   |{op:"if";test:Expr;yes:Step[];no:Step[]}
   |{op:"let";name:string;value:Expr}
   |{op:"require";test:Expr;msg:Expr}
   |{op:"write";alias:string;field:Field;name:string;value?:Expr}
 );
-export type Program={steps:Step[];outputs:{alias:string;field:Field}[];reads:{alias:string;key:string}[];cost:number};
+const frameArgs={move:[2,2],group:[2,4],pose:[2,4],follow:[0,4],visible:[1,1],text:[1,1],fill:[1,1],size:[2,2],value:[1,1]} as const;
+export type FrameMethod=keyof typeof frameArgs;
+export type Timeline={duration:number;seek?:string;reset?:string;rate?:string;loop?:string};
+export type Program={steps:Step[];outputs:{alias:string;field:Field}[];reads:{alias:string;key:string}[];cost:number;timeline?:Timeline};
+export const timelineFunctions=["sin","cos","ease","keys","fixed","clock","pick","mix"];
 const precedence:Record<string,number>={"||":1,"&&":2,"==":3,"!=":3,"<":4,"<=":4,">":4,">=":4,"+":5,"-":5,"*":6,"/":6,"%":6};
 const commands:Record<string,Field>={
   "task.complete":"completed","task.reopen":"completed","task.toggle":"completed","task.status":"status","task.progress":"progress",
@@ -49,6 +55,37 @@ function checked(v:Scalar){
 }
 function call(name:string,args:Scalar[]):Scalar{
   const [a,b,c]=args;
+  if(timelineFunctions.includes(name)){
+    const n=name==="fixed"?2:["sin","cos","clock"].includes(name)?1:3;
+    if(name!=="keys"&&args.length!==n)bad(name+" 参数数量有误");
+    if(name==="sin")return Math.sin(num(a));
+    if(name==="cos")return Math.cos(num(a));
+    if(name==="pick")return bool(a)?b:c;
+    if(name==="mix")return num(a)+(num(b)-num(a))*num(c);
+    if(name==="clock"){
+      const time=Math.round(num(a)*10),abs=Math.abs(time);
+      return (time<0?"−":"+")+String(Math.floor(abs/600)).padStart(2,"0")+":"+String(Math.floor(abs/10)%60).padStart(2,"0")+"."+abs%10;
+    }
+    if(name==="fixed"){
+      const places=num(b);
+      if(!Number.isInteger(places)||places<0||places>6)bad("小数位必须为 0 到 6");
+      return num(a).toFixed(places);
+    }
+    if(name==="ease"){
+      if(num(a)===num(b))bad("缓动的起止时间不能相同");
+      const x=Math.min(1,Math.max(0,(num(c)-num(a))/(num(b)-num(a))));
+      return x*x*(3-2*x);
+    }
+    if(args.length<5||args.length%2===0)bad("keys 需要时间和至少两对时间、数值");
+    const values=args.map(num),t=values[0];
+    let value=values[2];
+    for(let i=3;i<values.length;i+=2){
+      const start=values[i-2],end=values[i];
+      if(end<=start)bad("关键帧时间必须递增");
+      if(t>start)value=values[i-1]+(values[i+1]-values[i-1])*Math.min(1,(t-start)/(end-start));
+    }
+    return value;
+  }
   const arity=({number:1,trim:1,length:1,round:1,abs:1,contains:2,addDays:2,daysBetween:2,clamp:3} as Record<string,number>)[name];
   if(arity!==undefined&&args.length!==arity||!args.length)bad(name+" 参数数量有误");
   switch(name){
@@ -97,6 +134,26 @@ export function tokenize(source:string){
   return tokens;
 }
 
+/** The UI can discover a slider without compiling or executing a program on board load. */
+export function timelineHeader(tokens:ReturnType<typeof tokenize>,known:(name:string)=>boolean){
+  if(tokens[0]?.s!=="timeline"||tokens[1]?.s!=="(")return;
+  const duration=Number(tokens[2]?.s);
+  let pos=3;
+  const error=(message:string)=>bad("第 "+(tokens[pos]?.line??1)+" 行 · "+message);
+  if(!Number.isFinite(duration)||duration<.1||duration>3600)error("时间轴需要 0.1 到 3600 秒");
+  const timeline:Timeline={duration},used=new Set<string>();
+  while(tokens[pos]?.s===","){
+    const key=tokens[++pos]?.s as Exclude<keyof Timeline,"duration">;
+    if(!["seek","reset","rate","loop"].includes(key)||timeline[key])error("时间轴参数需为 seek、reset、rate 或 loop，不能重复");
+    if(tokens[++pos]?.s!=="=")error("请使用 参数名=控件 的写法");
+    const alias=tokens[++pos]?.s;
+    if(!alias||!known(alias)||["event","param","target"].includes(alias)||used.has(alias))error("时间轴控件缺失或重复");
+    timeline[key]=alias;used.add(alias);pos++;
+  }
+  if(tokens[pos]?.s!==")")error("缺少 )");
+  return {timeline,end:pos+1};
+}
+
 /** Only a local worker compiles source. The document can never supply executable instructions. */
 export function compileScript(source:string,inputs:Inputs,extended=false):Program{
   const tokens=tokenize(source),declared=new Set<string>(),reads:Program["reads"]=[],outputs:Program["outputs"]=[];
@@ -109,6 +166,12 @@ export function compileScript(source:string,inputs:Inputs,extended=false):Progra
   const ident=()=>/^[a-zA-Z]/.test(peek())?take():error("需要名称");
   const refs=new Set<string>(),scopes=new Map<string,ReturnType<typeof resultScope>>();
   const known=(name:string)=>refs.has(name)||Object.hasOwn(inputs,name)&&!Object.hasOwn(Object.prototype,name);
+  let frameCount=0;
+  const header=extended?timelineHeader(tokens,known):undefined,timeline=header?.timeline;
+  if(header){
+    pos=header.end;eat(";");
+    inputs={...inputs,event:{time:0,duration:header.timeline.duration,playing:false}};
+  }
   const record=(alias:string,key:string)=>{
     if(refs.has(alias))return;
     if(!known(alias)||!Object.hasOwn(inputs[alias],key))error("未知输入 "+alias+"."+key);
@@ -123,7 +186,7 @@ export function compileScript(source:string,inputs:Inputs,extended=false):Progra
     if(/^\d/.test(word))return {op:"literal",value:num(Number(word))};
     if(["true","false","null"].includes(word))return {op:"literal",value:word==="null"?null:word==="true"};
     if(eat("(")){
-      if(!pure.includes(word))error("不支持函数 "+word);
+      if(!pure.includes(word)&&!(timeline&&timelineFunctions.includes(word)))error("不支持函数 "+word);
       const params:Expr[]=[];
       if(!eat(")")){
         do{if(params.length>=32)error("参数过多");params.push(expr(1,depth+1));}while(eat(","));
@@ -149,7 +212,7 @@ export function compileScript(source:string,inputs:Inputs,extended=false):Progra
     }
     return left;
   }
-  const isCommand=()=>extended&&tokens[pos+1]?.s==="."&&tokens[pos+3]?.s==="("&&operation(peek()+"."+tokens[pos+2]?.s);
+  const isCommand=()=>extended&&!timeline&&tokens[pos+1]?.s==="."&&tokens[pos+3]?.s==="("&&operation(peek()+"."+tokens[pos+2]?.s);
   function command(line:number,out?:string):Step{
     const group=ident();need(".");
     const name=(group+"."+ident()) as Operation,def=operation(name)!;
@@ -201,6 +264,24 @@ export function compileScript(source:string,inputs:Inputs,extended=false):Progra
       need("(");const test=expr();need(",");const msg=expr();need(")");
       return {op:"require",line,test,msg};
     }
+    if(timeline){
+      if(group!=="frame")error("时间轴只允许 frame 画面命令，不能写入画板");
+      need(".");const method=ident() as FrameMethod;
+      if(!Object.hasOwn(frameArgs,method))error("未知画面命令 "+method);
+      need("(");const alias=ident();
+      if(!known(alias)||["event","param"].includes(alias))error("请指定画板对象");
+      let parent:string|undefined;
+      if(method==="follow"){
+        need(",");parent=ident();
+        if(!known(parent)||["event","param",alias].includes(parent))error("请指定另一个跟随目标");
+      }
+      const args:Expr[]=[],[min,max]=frameArgs[method];
+      while(eat(","))args.push(expr());
+      need(")");
+      if(args.length<min||args.length>max)error("frame."+method+" 参数数量有误");
+      if(++frameCount>64)error("每帧最多 64 条画面命令");
+      return {op:"frame",line,method,alias,args,parent};
+    }
     need(".");const name=group+"."+ident();need("(");const alias=ident();
     if(!known(alias)||alias==="event"||alias==="param")error("未知或只读目标 "+alias);
     const custom=name==="field.set"||name==="style.set";
@@ -230,11 +311,13 @@ export function compileScript(source:string,inputs:Inputs,extended=false):Progra
   }
   const steps=block(0);
   if(peek())error("多余的 }");
-  return {steps,outputs,reads,cost:tokens.length};
+  if(timeline&&!frameCount)error("时间轴至少需要一条 frame 命令");
+  return {steps,outputs,reads,cost:tokens.length,...(timeline&&{timeline})};
 }
 
 /** Bounded, pure data plan. No eval, host callbacks, timers, loops or dynamic names. */
 export function runProgram(program:Program,inputs:Inputs,runtime?:Runtime){
+  if(program.timeline&&!runtime?.frame)bad("请在画板中点击时间轴按钮");
   if(runtime)inputs=Object.assign(Object.create(null),inputs);
   const locals=new Map<string,Scalar>(),intents:Intent[]=[];
   let budget=4096,total=0,strings=0;
@@ -265,6 +348,7 @@ export function runProgram(program:Program,inputs:Inputs,runtime?:Runtime){
       tick();runtime?.at?.(step.line);
       try{
         switch(step.op){
+          case "frame":runtime!.frame!(step.method,step.alias,step.args.map(evalExpr),step.parent);break;
           case "command":{
             if(!runtime)throw new Error("结构命令需要工作台预演");
             const result=runtime.call(step.name,step.args.map(arg=>typeof arg==="string"?{ref:arg}:evalExpr(arg)),step.out);

@@ -3,6 +3,7 @@ import {objectDirectory} from "./component-code.ts";
 import {activateProgram} from "../features/interaction-programs.ts";
 import {componentSource} from "../features/component-code.ts";
 import {componentSurface} from "./component-surface.ts";
+import {timelineScript} from "../features/interaction-animation.ts";
 import {isComponent} from "../features/components.ts";
 import {entries,getEntry,ownerId,topicOf} from "../features/interaction-entries.ts";
 import {compileExtended} from "./interaction-runner.ts";
@@ -130,6 +131,10 @@ function mount(host:Host){
         return;
       }
       if(cmd==="script"){
+        if(timelineScript(c)){
+          await surface.playback.play(id,c,preview);
+          return;
+        }
         const d=dialog(host,"脚本预演");
         const locks=e.lockRevision,visibility=e.visibilityRevision,revision=e.history.revision;
         const code=el("details");code.append(el("summary","查看脚本"),el("pre",componentSource(doc,c)));

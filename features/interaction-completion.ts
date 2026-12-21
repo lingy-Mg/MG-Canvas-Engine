@@ -15,6 +15,8 @@ export function completions(source:string,cursor:number,inputs:()=>Inputs,manual
     if(results.length<8&&label.toLowerCase().startsWith(needle))results.push({label,summary,insert,extended});
   };
   const values=inputs(),bindings=Object.keys(values).filter(s=>s!=="param"&&s!=="event");
+  const inTimeline=/^(?:\s|\/\/[^\n]*\n)*timeline\s*\(/.test(head);
+  if(inTimeline)for(const field of ["time","duration","playing"])add("event."+field,"时间轴",undefined,true);
   const variable=token.split(".")[0];
   if(Object.hasOwn(values,variable)&&token.includes(".")){
     for(const [key,v] of Object.entries(values[variable]))add(variable+"."+key,v===null?"空值":typeof v==="boolean"?"开关":typeof v==="number"?"数值":"文字",
@@ -29,6 +31,7 @@ export function completions(source:string,cursor:number,inputs:()=>Inputs,manual
     if(!def.name.toLowerCase().startsWith(needle))continue;
     const expression=def.policy==="计算值"&&before.trimEnd().split("\n").at(-1)?.trim();
     let code=def.code.replace(/^let result = /,assignment||expression?"":"let "+out+" = ");
+    if(inTimeline&&def.name.startsWith("frame."))code=code.split("\n").at(-1)!;
     const target=bindings.find(k=>def.field?Object.hasOwn(values[k],def.field):
       def.usage.includes("@表格")?values[k].kind==="table":def.usage.includes("@主题")?values[k].kind==="mindmap":k==="target")??bindings[0];
     if(target)code=code.replace(/\btarget\b/,target);

@@ -33,7 +33,7 @@ export function scriptHelp(host:Host,insert?:(source:string,extended:boolean)=>v
     if(!manual.open||body.childElementCount)return;
     for(const section of __INTERACTION_HELP__.split(/^## /m))body.append(chapter(section));
   };
-  page.body.append(el("p","用 let 保存计算结果，if 选择分支，require 检查条件。引用由面板点选。"),
+  page.body.append(el("p",'用 let 保存计算结果，if 选择分支，require 检查条件。用 object("编号或名称") 引用画板对象。'),
     el("pre",'let review = shape.create("复核", 200, 160)\nstyle.set(review, "fill", "#D8EFE9")\nlink.create(target, review)'),
     el("p","行列从 1 开始。@ 表示引用，? 表示参数可省略。插入后请替换示例名称和参数。"),manual,search,list);
   function render(limit=24){

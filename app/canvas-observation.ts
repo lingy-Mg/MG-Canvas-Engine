@@ -6,7 +6,8 @@ import type {EditorSession} from "../session/editor.ts";
 import type {CanvasAnimations} from "./canvas-animations.ts";
 import type {FilePreviews} from "./file-previews.ts";
 
-export type CanvasDisplay={canvas:HTMLCanvasElement;transitioning?:()=>boolean;animations:Pick<CanvasAnimations,"status">;files:Pick<FilePreviews,"status">};
+export type CanvasDisplay={canvas:HTMLCanvasElement;transitioning?:()=>boolean;animations:Pick<CanvasAnimations,"status">;files:Pick<FilePreviews,"status">;
+  controls?:(target:HTMLCanvasElement,left:number,top:number,scale:number)=>void};
 export function mediaSummary(editor:EditorSession,vault:AssetVault,display?:CanvasDisplay,ids?:readonly Id[],offset=0,limit=40){
   const entries:Record<string,unknown>[]=[];
   let skipped=0;
@@ -32,7 +33,7 @@ export function mediaSummary(editor:EditorSession,vault:AssetVault,display?:Canv
 }
 
 /** Sample the workbench surface, never the desktop or any other WebView. */
-export async function captureCanvas({canvas,transitioning}:CanvasDisplay,args:Record<string,unknown>,check:()=>void){
+export async function captureCanvas({canvas,transitioning,controls}:CanvasDisplay,args:Record<string,unknown>,check:()=>void){
   if(document.hidden||!canvas.isConnected)reject("BUSY","Show the canvas before taking a snapshot");
   // Wait for object and camera transitions, independently of continuous GIF playback.
   await new Promise<void>((resolve,fail)=>{
@@ -58,6 +59,7 @@ export async function captureCanvas({canvas,transitioning}:CanvasDisplay,args:Re
   const ctx=target.getContext("2d");
   if(!ctx)reject("BUSY","Unable to allocate a canvas snapshot");
   ctx.drawImage(canvas,region.x*sx,region.y*sy,sw,sh,0,0,target.width,target.height);
+  controls?.(target,region.x,region.y,target.width/region.width);
   const base64=target.toDataURL("image/png").split(",")[1];
   if(!base64)reject("BUSY","No canvas pixels are available");
   return {mimeType:"image/png",width:target.width,height:target.height,region,base64};

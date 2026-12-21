@@ -47,6 +47,22 @@ export function signatures():readonly Signature[]{
     const [help,args]=functions[name]??[name,"1"],usage=name+"("+args+")";
     list.push({name,help,usage,code:"let result = "+usage,extended:false,policy:"计算值"});
   }
+  const motion=[
+    ["timeline","播放时间轴，可选 seek、reset、rate、loop 命名参数","frame.move(target, 40 * event.time, 0)"],
+    ["frame.move","沿画布平移","frame.move(target, 40 * event.time, 0)"],
+    ["frame.pose","单个对象位移、缩放、旋转","frame.pose(target, 0, -20, 1, 30)"],
+    ["frame.group","以成员为轴心变换所在组","frame.group(target, 0, -20, 1, 30)"],
+    ["frame.follow","跟随已变换的对象","frame.move(target, event.time, 0)\nframe.follow(other, target)"],
+    ["frame.visible","按条件显示对象或组","frame.visible(target, event.time > 1)"],
+    ["frame.text","更新文字","frame.text(target, clock(event.time))"],
+    ["frame.size","改变图形宽高","frame.size(target, 100, 50)"],
+    ["frame.fill","调整颜色",'frame.fill(target, "#FF7639")'],
+    ["frame.value","进度条百分比","frame.value(target, keys(event.time, 0, 0, 5, 100))"]
+  ];
+  for(const [name,help,body] of motion){
+    const code="timeline(5)\n"+body;
+    list.push({name,help,usage:name==="timeline"?"timeline(5)":body.split("\n").at(-1)!,code,extended:true,policy:"仅预览动画"});
+  }
   for(const name of Object.keys(catalog) as Operation[]){
     if(name==="board.request")continue;
     const {params,result,help}=catalog[name],args=params.filter(p=>!p.endsWith("?")).map((p,i)=>sample(name,p,i));

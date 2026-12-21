@@ -9,6 +9,7 @@ import { captureClipboard, decodeClipboard, encodeClipboard, pasteClipboard } fr
 import { FlowInput } from "../features/flow-input.ts";
 import { AssetVault } from "../features/image-assets.ts";
 import { decodeProject, encodeProject } from "../platform/project.ts";
+import { readProjectInput } from "../platform/project-archive.ts";
 import { EditorSession } from "../session/editor.ts";
 import { cornerPoint } from "../session/resize.ts";
 import { mixed } from "./fixtures/mixed.ts";
@@ -111,9 +112,9 @@ test("a sub-unit connector survives import and detachment at an odd-sized shape 
   assert.deepEqual([pasted.from,pasted.to],[{kind:"free",point:p(5,-5)},{kind:"free",point:p(6,-5)}]);
 });
 
-test("all shipped sample projects reopen with stable integer geometry on the second save", () => {
+test("all shipped sample projects reopen with stable integer geometry on the second save", async () => {
   for (const name of readdirSync(files).filter(name=>name.endsWith(".mgcanvas"))) {
-    const pkg=decodeProject(file(name)), bytes=encodeProject(pkg.document,new AssetVault(pkg.assets),pkg);
+    const pkg=await readProjectInput(readFileSync(new URL(name,files))), bytes=encodeProject(pkg.document,new AssetVault(pkg.assets),pkg);
     const again=decodeProject(bytes);
     assert.deepEqual(again,pkg,name); assert.equal(encodeProject(again.document,new AssetVault(again.assets),again),bytes,name);
   }

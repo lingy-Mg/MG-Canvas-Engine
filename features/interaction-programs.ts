@@ -52,6 +52,7 @@ export function resolveWrites(items:Intent[],bindings:Record<string,Reference>,i
   });
 }
 export function activateProgram(c:Interaction,program:Program){
+  if(program.timeline)throw new Error("时间轴只能由按钮手动播放");
   const bindings=bindingsOf(c);
   if(c.version===2&&c.trigger){
     function verify(steps:Program["steps"]){

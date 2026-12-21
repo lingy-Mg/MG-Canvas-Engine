@@ -814,7 +814,9 @@ export class CanvasView {
       else if(item.curved && p.length===4) c.bezierCurveTo(p[1].x,p[1].y,p[2].x,p[2].y,p[3].x,p[3].y);
       else for(let i=1;i<p.length;i++)c.lineTo(p[i].x,p[i].y);
       if(item.closed){c.closePath();if(item.fill){c.fillStyle=item.fill;c.fill("evenodd");}}
-      if(item.darkColor===undefined&&this.theme==="dark"&&this.ink(color).contrast<2.4){
+      // Solid vector artwork often uses adjoining paths of the same fill and stroke.
+      // Adding a contrast halo between them turns dark gradients into bright stripes.
+      if(!(item.closed&&item.fill===color)&&item.darkColor===undefined&&this.theme==="dark"&&this.ink(color).contrast<2.4){
         c.strokeStyle=palette.halo;c.lineWidth=item.width+2;c.stroke();
         c.strokeStyle=color;c.lineWidth=item.width;
       }

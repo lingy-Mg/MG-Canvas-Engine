@@ -11,6 +11,7 @@ import {codeSection} from "./component-code.ts";
 import {btn,choose,el,input,labelled,row,type Host} from "./interaction-ui.ts";
 
 export type ComponentActions={
+  intercept?:(id:string,value?:string)=>boolean;
   objects:()=>void;check:(item:Component,plan:Program)=>void;activate:(id:string,plan:Program)=>void;
   advanced:(id:string,seed?:Interaction)=>void;run:(id:string,value?:string,end?:string)=>void;
   table:()=>void;list:()=>void;gantt:()=>void;authorize:()=>void;revoke:()=>void;authorized:(id?:string)=>boolean;

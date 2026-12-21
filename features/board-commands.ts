@@ -96,8 +96,8 @@ type OperationResult = {index:number;op:StructureOperation|keyof typeof interact
 export function scriptTrials(results:readonly OperationResult[]=[]){
   const trials=results.filter(r=>r.op==="previewScript");
   if(!trials.length)return {};
-  return {scriptTrials:trials.slice(0,8).map(({id,topicId,added,updated,removed,writes,requiresConfirmation})=>
-    ({id,topicId,added,updated,removed,writes,requiresConfirmation})),trialCount:trials.length};
+  return {scriptTrials:trials.slice(0,8).map(({id,topicId,added,updated,removed,writes,requiresConfirmation,frames})=>
+    ({id,topicId,added,updated,removed,writes,requiresConfirmation,...(frames?{frames}:{})})),trialCount:trials.length};
 }
 function newId(value:unknown,prefix:string,exists:(id:string)=>boolean):string {
   if(value!==undefined){

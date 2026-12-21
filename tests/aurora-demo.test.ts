@@ -1,54 +1,83 @@
-import test from "node:test";
+import {test} from "node:test";
 import assert from "node:assert/strict";
-import {clock,mission,telemetry,phases,launch,split,landed,down,stop} from "../scripts/aurora-demo/timeline.mjs";
+import {readFile} from "node:fs/promises";
+import {readProjectInput,writeProjectArchive} from "../platform/project-archive.ts";
+import {prepareTimeline} from "../features/interaction-animation.ts";
+import {compileScript,runProgram} from "../features/interaction-script.ts";
+import {lookup} from "../features/interaction-edits.ts";
+import {activateProgram,contextFor} from "../features/interaction-programs.ts";
+import {componentCode,componentSource} from "../features/component-code.ts";
+import {scriptHelp} from "../features/interaction-ai.ts";
+import {scriptTrials} from "../features/board-commands.ts";
 
-test("exhibit uses a single clock for countdown, split, touchdown and replay",()=>{
-  assert.equal(clock(0,true),"T−00:06.0");
-  assert.equal(clock(launch),"T+00:00");
-  assert.equal(clock(stop),"T+00:42");
-  assert.equal(mission(-1).t,0);
-  assert.equal(mission(100).t,stop);
-  for(const [time,label] of phases)assert.equal(mission(time).title,label);
-  for(const t of [launch,9,split]){
-    const [a,b]=telemetry(t);
-    assert.equal(a.h,b.h);
-    assert.equal(a.v,b.v);
-  }
-  assert.ok(telemetry(split+1)[1].h>telemetry(split+1)[0].h);
-  assert.equal(mission(landed).stage,0);
-  assert.equal(mission(landed).focus.h,0);
-  assert.ok(mission(landed,"standard","1").focus.h>0);
-  assert.equal(mission(down).stage,1);
-  assert.deepEqual(telemetry(stop).map(p=>[p.h,p.v,p.fuel]),[[0,0,12],[0,0,15]]);
+const {document:doc,assets}=await readProjectInput(await readFile(new URL("../docs/fixtures/Native-Launch.mgcanvas",import.meta.url)));
+const button=doc.objects.run.interaction!,get=lookup(doc),inputs=contextFor(button,get);
+const compile=(source=button.script!)=>compileScript(source,inputs,true);
+function player(source=button.script!,available=(id:string)=>!!get(id)){
+  return prepareTimeline(doc,{...button,script:source},compile(source),available);
+}
+
+test("native launch is editable, self-contained and deterministic across seek, reset and save",async()=>{
+  assert.equal(assets.length,0);
+  assert.equal(doc.order.filter(id=>doc.objects[id].interaction).length,8);
+  assert.ok(doc.order.every(id=>["text","path","shape"].includes(doc.objects[id].kind)));
+  const before=JSON.stringify(doc),track=player(),first=track.sample(3),split=track.sample(23),last=track.sample(48);
+  assert.equal(first.objects.get("counter")?.text,"3");
+  assert.ok(!first.hidden.has("counter")&&split.hidden.has("counter"));
+  assert.equal(split.objects.get("phase")?.text,"两级分离");
+  assert.equal(last.objects.get("phase")?.text,"回收完成");
+  assert.equal(last.values.get("fuelA"),12);
+  assert.equal(last.values.get("fuelB"),15);
+  assert.equal(last.objects.get("fuelA")?.interaction?.value,"12");
+  assert.equal(last.objects.get("seek")?.interaction?.value,"48");
+  assert.equal(last.objects.get(button.aliases!.booster.id)?.at.x,632);
+  assert.equal(last.objects.get(button.aliases!.orbiter.id)?.at.x,1195);
+  assert.deepEqual(track.sample(23),split);
+  assert.equal(JSON.stringify(doc),before);
+  const restored=await readProjectInput(await writeProjectArchive(doc,new Map()));
+  assert.equal(restored.document.objects.fuelA.interaction?.value,"100");
+  const c=restored.document.objects.run.interaction!;
+  assert.equal(c.script,button.script);
+  assert.equal(componentCode(doc,"run",c,componentSource(doc,c)).script,c.script);
 });
 
-test("both stages stay in bounds and spend fuel monotonically in all three scenarios",()=>{
-  for(const scenario of ["standard","reserve","outage"]){
-    let prev=[100,100];
-    for(let k=0;k<=stop*50;k++){
-      const t=k/50;
-      const parts=telemetry(t,scenario);
-      for(const [idx,p] of parts.entries()){
-        assert.ok(p.fuel>0&&p.fuel<=prev[idx]);
-        assert.ok(p.h>=0&&p.thrust>=0&&p.thrust<=1);
-        if(t>=launch&&t<(idx?25:20))assert.ok(p.v>=0);
-        else assert.ok(p.v<=0);
-        if(t>=(idx?down:landed))assert.deepEqual([p.h,p.v,p.thrust],[0,0,0]);
+test("every stage stays inside the scene, shares the launch clock and consumes fuel monotonically",()=>{
+  for(const scenario of ["标准任务","低燃料返航","遥测中断"]){
+    const item=doc.objects.scenario;
+    const board={...doc,objects:{...doc.objects,scenario:{...item,interaction:{...item.interaction!,value:scenario}}}};
+    const track=prepareTimeline(board,button,compile(),()=>true);
+    let a=100,b=100;
+    for(let i=0;i<=480;i++){
+      const s=track.sample(i/10,true);
+      const next=s.values.get("fuelA")!,upper=s.values.get("fuelB")!;
+      assert.ok(next<=a+.0001&&upper<=b+.0001&&next>=0&&upper>=0);
+      a=next;b=upper;
+      if(i<=150)assert.equal(s.objects.get("baseData")?.text,s.objects.get("upperData")?.text);
+      if(i===220)assert.equal(s.objects.get("phase")?.text==="信号中断",scenario==="遥测中断");
+      if(i===240)assert.equal(s.objects.get("phase")?.text,"两级分离");
+      for(const [id,o] of s.objects)if(o.kind==="path"&&!s.hidden.has(id)){
+        assert.ok(o.vertices.every(p=>p.y+o.at.y>=78&&p.y+o.at.y<624&&p.x+o.at.x>=400&&p.x+o.at.x<=1408),id+" at "+i);
       }
-      prev=parts.map(p=>p.fuel);
     }
+    assert.equal(a,scenario==="低燃料返航"?2:12);
   }
-  assert.equal(mission(40,"reserve").parts[0].fuel,2);
-  assert.ok(mission(25,"reserve").focus.h<mission(25).focus.h);
 });
 
-test("an outage only affects data visibility, and seeking reconstructs both views",()=>{
-  const prior=mission(21,"outage");
-  assert.ok(prior.lost);
-  assert.equal(mission(24,"outage").lost,false);
-  assert.equal(mission(21).lost,false);
-  assert.deepEqual(mission(21,"outage","0").parts,prior.parts);
-  assert.deepEqual(mission(21,"outage"),prior);
-  assert.equal(mission(16,"standard","0").focus.status,"滑行");
-  assert.equal(mission(16,"standard","1").focus.status,"爬升");
+test("timeline helpers respect permissions, use named controls, and never dispatch writes",()=>{
+  assert.equal(player("timeline(1, loop=loop) frame.move(timer,0,0)").seek,undefined);
+  assert.throws(()=>compile("timeline(1, seek=seek, seek=seek) frame.move(timer,0,0)"),/重复/);
+  assert.throws(()=>compile("timeline(1) content.set(timer, 1)"),/不.*写入/);
+  assert.throws(()=>compile('timeline(1) board.request("save")'),/画面命令/);
+  assert.throws(()=>runProgram(compile(),inputs),/时间轴按钮/);
+  assert.throws(()=>activateProgram(button,compile()),/时间轴/);
+  assert.throws(()=>player(undefined,id=>id!==button.aliases!.booster.id).sample(0),/不可用/);
+  assert.throws(()=>player("timeline(1) frame.follow(legs, booster)").sample(0),/先变换/);
+  assert.throws(()=>player("timeline(1) frame.move(timer,0,0) frame.move(timer,0,0)").sample(0),/一次/);
+  assert.throws(()=>player("timeline(1) frame.value(fuelA,keys(0,2,1,2,1))").sample(0),/递增/);
+  assert.throws(()=>player("timeline(1) frame.move(timer, ease(2,2,0),0)").sample(0),/相同/);
+  const code=componentCode(doc,"run",{version:2,kind:"button"},'timeline(5) frame.text(object("任务时钟"),clock(event.time))');
+  assert.ok(compileScript(code.script!,contextFor(code,get),true).timeline);
+  assert.ok(scriptHelp("frame")["frame.follow"]);
+  const frames=[{time:0,values:{fuelA:100}}];
+  assert.deepEqual(scriptTrials([{op:"previewScript",index:0,id:"run",frames}]).scriptTrials![0].frames,frames);
 });

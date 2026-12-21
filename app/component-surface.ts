@@ -1,4 +1,5 @@
 import {screenToWorld,worldToScreen,localToWorld} from "../core/geometry.ts";
+import {componentPlayback} from "./component-playback.ts";
 import type {Point} from "../core/geometry.ts";
 import type {Reference} from "../core/interactions.ts";
 import {allocateId} from "../core/id.ts";
@@ -246,6 +247,16 @@ export function componentSurface(host:Host,actions:ComponentActions){
   canvas.addEventListener("pointerleave",()=>{ghost.hidden=true;},{signal});
   canvas.addEventListener("pointercancel",cancel,{signal});
   const cells=new Map<string,{node:HTMLElement;item:Component}>();
+  const controls=new Set(e.doc.order.filter(id=>isComponent(e.doc.objects[id])));
+  const playback=componentPlayback(host,id=>cells.get(id)?.node,()=>{dirty=true;schedule();},controls);
+  const faceActions={...actions,intercept:playback.intercept};
+  layer.addEventListener("input",event=>{
+    const field=event.target;
+    if(field instanceof HTMLInputElement&&field.type==="range"&&!field.disabled&&host.ready()){
+      const id=field.closest<HTMLElement>(".mc-widget")?.dataset.id;
+      if(id)playback.intercept(id,field.value);
+    }
+  },{signal});
   let generation=e.generation,doc=e.doc,frame=0,dirty=true,locks=e.lockRevision,visibility=e.visibilityRevision;
   // Compare against the last painted frame so a burst of edits never loses a dependency.
   let painted=e.doc,tasksChanged=false;
@@ -255,7 +266,6 @@ export function componentSurface(host:Host,actions:ComponentActions){
     const changed=({id}:Reference)=>painted.objects[id]!==e.doc.objects[id];
     return !!(c.target&&changed(c.target)||c.aliases&&Object.values(c.aliases).some(changed));
   }
-  const controls=new Set(doc.order.filter(id=>isComponent(doc.objects[id])));
   let moving:typeof e.dragTranslation,movers=new Set<string>();
   function sync(){
     frame=0;
@@ -288,18 +298,21 @@ export function componentSurface(host:Host,actions:ComponentActions){
       const node=cell.node;
       if(!node.childElementCount||item!==cell.item||dirty||sourceChanged(item)&&!node.querySelector("textarea:focus,input:focus:not([type=checkbox],[type=radio],[type=range],[role=combobox])")){
         const edit=()=>{if(!e.isLocked(id)){e.select(id);panel.show(item,true);}};
-        drawFace(node,item,host,actions,edit);cell.item=item;
+        drawFace(node,item,host,faceActions,edit);cell.item=item;
       }
       node.classList.toggle("selected",e.selectedIds.includes(id));
       Object.assign(node.style,{width:width+"px",height:height+"px",transform:"translate("+at.x+"px,"+at.y+"px) rotate("+rotation+"rad) scale("+z+")"});
     }
     for(const [id,{node}] of cells)if(!faces.has(id)){node.remove();cells.delete(id);}
     host.nativeFaces(faces);
+    playback.syncControls();
     if(!pending&&!e.busy&&shelf.hidden&&arrange?.hidden!==false)panel.sync();
     painted=e.doc;dirty=tasksChanged=false;
   }
   function schedule(){if(!frame)frame=requestAnimationFrame(sync);}
   const unsub=e.listen(change=>{
+    if(locks!==e.lockRevision||visibility!==e.visibilityRevision||generation!==e.generation)playback.clear();
+    else if(doc!==e.doc)playback.reconcile();
     if(generation!==e.generation||doc!==e.doc&&!change){
       dirty=true;generation=e.generation;controls.clear();hideShelf();panel.hide();
       for(const id of e.doc.order)if(isComponent(e.doc.objects[id]))controls.add(id);
@@ -318,5 +331,5 @@ export function componentSurface(host:Host,actions:ComponentActions){
     unsub();resize.disconnect();cancelAnimationFrame(frame);
     for(const node of [layer,panel.root,shelf,message,ghost])node.remove();
   },{once:true});
-  sync();return {toggle};
+  sync();return {toggle,playback};
 }

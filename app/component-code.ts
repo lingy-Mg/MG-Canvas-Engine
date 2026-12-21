@@ -1,4 +1,5 @@
 import {renameScriptObject,scriptObjects} from "../features/script-objects.ts";
+import {prepareTimeline,timelineScript} from "../features/interaction-animation.ts";
 import type {Reference} from "../core/interactions.ts";
 import {componentCode,expression,parseReference,componentEvent,componentSource} from "../features/component-code.ts";
 import {lookup} from "../features/interaction-edits.ts";
@@ -77,7 +78,9 @@ export function codeSection(host:Host,item:Component,actions:ComponentActions){
     c.kind==="form"||c.kind==="task"?'content.set(object("便签01"), "已更新")':'bind(object("便签01").text)';
   code.placeholder=sample;
   const save=btn("保存脚本",()=>void commit(),"mc-link");
-  const hint=el("p",["button","progress","display","gantt"].includes(c.kind)?"点击动作会先预演。":"值提交后运行，可用 event.old 和 event.value。");
+  const hint=el("p",timelineScript(c)?"点击播放或暂停，Esc 复位。动画仅改变画面。":
+    c.kind==="button"?"写入先预演。以 timeline(秒数) 开头可用 frame 命令播放动画。":
+    ["progress","display","gantt"].includes(c.kind)?"点击动作会先预演。":"值提交后运行，可用 event.old 和 event.value。");
   const intro=el("p","首行用 bind 共享一个字段。对象可写编号或名称。");
   let original="",ready=false;
   function refresh(){
@@ -97,6 +100,7 @@ export function codeSection(host:Host,item:Component,actions:ComponentActions){
     try{
       const next=componentCode(doc,id,c,text);
       const plan=next.script?await compileExtended(next,lookup(doc),host.signal):undefined;
+      if(plan?.timeline)prepareTimeline(doc,next,plan,key=>!e.isLocked(key)&&!e.isHidden(key)).sample(0);
       if(plan&&next.trigger)actions.check({...item,interaction:next} as Component,plan);
       if(doc!==e.doc||!box.isConnected||text!==code.value)throw new Error("内容已更新，请重新保存");
       if(!e.commitEdit({label:"编辑组件脚本",patches:[{op:"putObject",value:{...item,interaction:next}}]},e.generation,[id]))

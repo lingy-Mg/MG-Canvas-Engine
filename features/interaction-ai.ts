@@ -13,6 +13,7 @@ import {MAX_LABEL_LENGTH} from "./plain-text.ts";
 import {catalog} from "./interaction-catalog.ts";
 import {hostActions} from "./interaction-host.ts";
 import {compileScript,scriptBasics} from "./interaction-script.ts";
+import {prepareTimeline,timelineScript} from "./interaction-animation.ts";
 import {activateProgram,contextFor} from "./interaction-programs.ts";
 import {planCommands,type BoardPlanner} from "./interaction-planner.ts";
 import {entryKey} from "./interaction-entries.ts";
@@ -37,6 +38,17 @@ export function scriptDirectory(){
   output["object"]='("ID 或唯一名称") → 元素或主题，保存时固定对象';
   output["cell"]='("表格编号或名称",行,列) → 单元格，行列从 1 开始';
   output["bind"]='(object("主题01").completed) → 放在首行，共享一个字段';
+  output["timeline"]='按钮脚本首行 timeline(秒数, seek=滑块, reset=复位按钮, rate=倍速选择, loop=循环开关)，命名参数可省。只读 event.time、event.duration、event.playing。查 frame 了解画面命令。';
+  output["frame.follow"]="(@成员,@已变换对象,dx?,dy?,缩放?,角度?) 自身或所在组跟随目标，偏移使用目标局部坐标";
+  output["frame.visible"]="(@成员,条件) 显示或隐藏对象或所在组";
+  output["frame.group"]="(@成员,dx,dy,缩放?,角度?) 整组以成员左上角为原点，缩放 0 隐藏。仅时间轴内可用";
+  output["frame.pose"]="(@单个对象,dx,dy,缩放?,角度?) 位移量基于原始设计，角度单位为度";
+  output["frame.move"]="(@单个对象,dx,dy)";
+  output["frame.text"]="(@文字或图形,文字)";
+  output["frame.fill"]="(@文字或图形或路径,六位颜色)";
+  output["frame.value"]="(@进度条,0到100)";
+  output["frame.size"]="(@图形,宽,高)";
+  output["frame.functions"]="keys(t,t0,v0,t1,v1,...), ease(start,end,t), pick(bool,a,b), mix(a,b,u), fixed(n,digits), sin(x), cos(x), clock(t)";
   output["field.set"]="(@目标,字段名,值)";
   output["style.set"]="(@目标,样式名,值)";
   output["require"]='(条件,"说明")';
@@ -77,6 +89,7 @@ export function checkProgram(c:Interaction,get:Lookup){
   if(!c.script?.trim()||!c.trigger&&(c.command!=="script"||!["button","progress","display","gantt"].includes(c.kind)))
     throw new Error("点击脚本请使用 command:script，自动脚本请指定 trigger:change");
   const inputs=contextFor(c,get),program=compileScript(c.script,inputs,c.version===2);
+  if(program.timeline&&(!timelineScript(c)||c.trigger))bad("时间轴只用于独立按钮");
   if(c.trigger){
     activateProgram(c,program);
     const field=c.field??(c.target?"text":c.kind==="task"?"completed":"value"),old=c.target?inputs.target[field]:c.kind==="task"?!!c.task?.completed:c.value??"";
@@ -98,6 +111,15 @@ export function trialProgram(doc:BoardDocument,id:string,c:Interaction,op:Args,a
   validate:(tx:Transaction)=>Pick<ChangeSet,"added"|"updated"|"removed">){
   const get=lookup(doc);
   const {inputs,program}=checkProgram(c,get);
+  if(program.timeline){
+    const player=prepareTimeline(doc,c,program,available);
+    const frames=[0,player.duration/2,player.duration].map(time=>{
+      const shot=player.sample(time,true);
+      return {time,objects:shot.objects.size,hidden:shot.hidden.size,values:Object.fromEntries(shot.values)};
+    });
+    return {preview:true,applied:false,automatic:false,added:0,updated:0,removed:0,writes:0,changes:[],
+      details:["时间轴预演，不修改工程"],views:[],truncated:false,frames};
+  }
   const clicked=op.clicked===undefined?undefined:point(get,op.clicked,available);
   const selection=op.selection;
   const start=selection===undefined?undefined:point(get,selection,available);
