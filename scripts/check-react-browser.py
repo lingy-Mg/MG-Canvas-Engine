@@ -66,7 +66,10 @@ def verify_calendar(context, url):
     # Sunday first, February 29 falls on Thursday in row five.
     day = (x + round(cal["width"] * 4.5 / 7), y + cal["height"] - 56)
     page.mouse.click(*day)
-    field = page.locator("#calendar-editor textarea")
+    panel = page.locator("#calendar-editor")
+    field = panel.locator("textarea")
+    expect(panel.locator("[data-add-note]")).to_be_visible()
+    panel.locator('[data-mode="write"]').click()
     expect(field).to_be_focused()
     expect(page.locator("#calendar-edit-day")).to_contain_text("2月29日")
     field.fill("上午评审\n核对名单\n打印桌签")
@@ -79,12 +82,52 @@ def verify_calendar(context, url):
     page.mouse.click(x + cal["width"] - 20, y + 24)
     assert current()["month"] == "2024-03"
     page.mouse.click(x + cal["width"] - 60, y + 24)
-    page.mouse.click(*day)
+    # A visible strip edits only one note. Clicking a date shows the whole checklist.
+    strip = (day[0], y + cal["height"] - 68)
+    page.mouse.move(*strip)
+    expect(page.locator("#canvas")).to_have_attribute("title", "上午评审")
+    page.mouse.click(*strip)
+    quick = panel.locator(".day-quick input")
+    expect(quick).to_have_value("上午评审")
+    quick.fill("评审新稿")
+    quick.press("Enter")
+    expect(quick).to_be_focused()
+    expect(quick).to_have_value("")
+    assert current()["entries"] == {"2024-02-29":"评审新稿\n核对名单\n打印桌签"}
+    quick.fill("连续添加")
+    quick.press("Enter")
+    assert current()["entries"]["2024-02-29"].endswith("\n连续添加")
+    panel.locator("[data-undo-note]").click()
+    panel.locator("[data-save]").click()
+    page.keyboard.press("Control+z")
+    assert current()["entries"] == entries
+    page.mouse.dblclick(day[0], y + cal["height"] - 14)
+    expect(quick).to_be_focused()
+    quick.press("Escape")
+    panel.locator("[data-save]").click()
+    # Dragging a strip must not move the whole calendar, and a cancelled drag must be inert.
+    for cancel in (True, False):
+        page.mouse.move(*strip)
+        page.mouse.down()
+        page.mouse.move(strip[0]-120,strip[1], steps=5)
+        if cancel:
+            page.keyboard.press("Escape")
+        page.mouse.up()
+        assert current()["at"] == cal["at"]
+        if cancel:
+            assert current()["entries"] == entries
+        else:
+            assert current()["entries"] == {"2024-02-28":"上午评审","2024-02-29":"核对名单\n打印桌签"}
+            panel.locator("[data-undo-note]").click()
+            assert current()["entries"] == entries
+            panel.locator("[data-save]").click()
+    page.mouse.click(day[0],y + cal["height"] - 94)
+    expect(panel.locator(".day-list")).to_be_visible()
+    panel.locator('[data-mode="write"]').click()
     expect(field).to_have_value(entries["2024-02-29"])
     field.fill("取消编辑")
     page.locator("#calendar-editor [data-cancel]").click()
     assert current()["entries"] == entries
-    panel = page.locator("#calendar-editor")
     page.get_by_role("button", name="编辑日程", exact=True).click()
     expect(field).to_have_value(entries["2024-02-29"])
     panel.locator("[data-next]").click()
@@ -107,7 +150,12 @@ def verify_calendar(context, url):
     panel.locator('[data-mode="list"]').click()
     panel.locator('input[type=checkbox]').first.check()
     panel.locator("select").first.select_option("🔵")
-    panel.locator(".day-list button").first.click()
+    panel.locator(".day-reschedule").first.click()
+    expect(panel.locator("[data-save]")).to_be_hidden()
+    expect(panel.locator("[data-move]")).to_have_text("移至 3月1日")
+    page.mouse.click(day[0]-120,day[1])
+    expect(panel.locator("[data-move]")).to_have_text("移至 2月28日")
+    panel.locator('[data-offset="1"]').click()
     panel.locator("[data-move]").click()
     panel.locator("[data-save]").click()
     marked = "✓ 🔵 上午评审"
@@ -117,7 +165,7 @@ def verify_calendar(context, url):
     # Open the overflow caption and copy just one line.
     page.mouse.click(day[0], y + cal["height"] - 27)
     expect(panel.locator(".day-list")).to_be_visible()
-    panel.locator(".day-list button").last.click()
+    panel.locator(".day-reschedule").last.click()
     panel.locator("[data-copy]").click()
     panel.locator('[data-mode="search"]').click()
     panel.locator('input[type=search]').fill("打印")
@@ -125,6 +173,9 @@ def verify_calendar(context, url):
     panel.locator(".day-results button").first.click()
     expect(field).to_have_value(entries["2024-02-29"])
     assert field.evaluate("f=>f.value.slice(f.selectionStart,f.selectionEnd)") == "打印桌签"
+    panel.locator('[data-mode="search"]').click()
+    expect(panel.locator('input[type=search]')).to_have_value("打印")
+    panel.locator(".day-results button").first.click()
     panel.locator("#calendar-edit-day").click()
     panel.locator(".day-jump input").fill("2024-03-01")
     panel.locator("[data-go]").click()
@@ -133,9 +184,10 @@ def verify_calendar(context, url):
     panel.locator("[data-prev]").click()
     panel.locator("[data-save]").click()
     assert current()["entries"] == entries
-    page.mouse.click(*day)
+    page.mouse.click(day[0],y + cal["height"] - 94)
+    panel.locator('[data-mode="write"]').click()
     field.fill("现场复核")
-    page.mouse.click(1150, 510)
+    page.mouse.click(105, 510)
     before = current()
     assert before["entries"] == {"2024-02-29": "现场复核"}
     # The same spot opens the schedule until a date label has been entered.
@@ -143,7 +195,8 @@ def verify_calendar(context, url):
     page.mouse.click(*label_pos)
     holiday = panel.get_by_role("textbox", name="日期标注")
     clear_label = panel.locator("[data-reset-holiday]")
-    expect(field).to_be_focused()
+    expect(panel.locator("#calendar-holiday")).to_be_hidden()
+    panel.locator("[data-label]").click()
     expect(holiday).to_have_value("")
     expect(clear_label).to_be_disabled()
     holiday.fill("新春")
@@ -167,6 +220,7 @@ def verify_calendar(context, url):
     }""", cal["id"])
     assert updated["ok"], updated
     page.mouse.click(*day)
+    panel.locator("[data-label]").click()
     expect(holiday).to_have_value("纪念日")
     expect(field).to_have_value("现场复核")
     holiday.fill("取消的名称")
@@ -195,6 +249,7 @@ def verify_calendar(context, url):
     page.keyboard.press("F2")
     expect(field).to_be_focused()
     field.fill("尚未确认的日程")
+    panel.locator("[data-label]").click()
     holiday.fill("标注草稿")
     expect(page.locator("#status")).to_contain_text("日程草稿已暂存")
     page.reload()

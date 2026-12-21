@@ -30,7 +30,7 @@ function preview(grid:ReturnType<typeof calendarGrid>,zoom:number,lines:number){
   return {level,scale,pitch,visible};
 }
 
-/** Keep holiday and overflow taps in sync with the painted detail level. */
+/** Only the painted strips can initiate a note edit or drag. Return the original line index. */
 export function calendarDayView(item:CalendarObject,day:string,point:Point,zoom:number){
   const grid=calendarGrid(item),cell=grid.cells.find(c=>c.day===day);
   if(!cell)return "write";
@@ -39,6 +39,8 @@ export function calendarDayView(item:CalendarObject,day:string,point:Point,zoom:
   if(!level||x<0||x>=grid.cw||y<0||y>=grid.rh)return "write";
   if(calendarHoliday(day,item)&&x>=34*scale&&y<=31*scale)return "holiday";
   const total=item.entries[day]?.split("\n").length??0,shown=visible(total);
+  const row=Math.floor((y-32*scale)/pitch);
+  if(row>=0&&row<shown&&x>=6*scale&&x<grid.cw-6*scale&&y<30*scale+(row+1)*pitch)return row;
   return shown<total&&Math.abs(y-40*scale-shown*pitch)<=9*scale?"list":"write";
 }
 
@@ -66,9 +68,12 @@ export function calendarLayout(item:CalendarObject){
       items.push({kind:"text",text,at:pos(x,y),size:size*u,weight,align,color:light[tone],darkColor:dark[tone],maxWidth});
     }
     rect(0,0,w,h,"paper",12,true);
-    label(title,16*u,head/2,19,"ink",600,"left",start-24*u);
+    // Keep the compact month readable even at phone fit-to-content zoom. Use a
+    // bounded scale per grid, so the cached level never depends on exact zoom.
+    const compact=level?1:Math.min(1.55,Math.max(1,(start-24*u)/(150*u)));
+    label(title,16*u,head/2,19*compact,"ink",600,"left",start-24*u);
     rect(start+5*u,head/2-15*u,step*1.6-10*u,30*u,"paper",6,true);
-    label("今天",start+step*.8,head/2,13,"ink",500,"center");
+    label("今天",start+step*.8,head/2,13*compact,"ink",500,"center");
     for(const side of [-1,1]){
       const x=start+step*(2.6+.5*side),y=head/2;
       items.push({kind:"path",points:[pos(x-side*3*u,y-6*u),pos(x+side*3*u,y),pos(x-side*3*u,y+6*u)],
@@ -78,13 +83,13 @@ export function calendarLayout(item:CalendarObject){
       const dow=(i+weekStart)%7,x=i*cw;
       if(item.weekends&&(dow===0||dow===6))rect(x+u,top,cw-2*u,h-top-2*u,"weekend",3);
       if(i)rect(x-.5*u,top,u,h-top,"edge");
-      label("日一二三四五六"[dow],x+(level?18*scale:cw/2),(head+top)/2,13,"muted",500,"center");
+      label("日一二三四五六"[dow],x+(level?18*scale:cw/2),(head+top)/2,13*compact,"muted",500,"center");
     }
     for(let row=0;row<rows;row++)rect(0,top+rh*row,w,u,"edge");
     for(const {day,number,x,y} of cells){
-      const s=level?scale:u;
+      const s=level?scale:Math.min(2.6*u,cw/32,rh/35);
       const holiday=calendarHoliday(day,item);
-      const cx=x+(level?18*s:cw/2),cy=y+(level?17:14)*s;
+      const cx=x+(level?18*s:cw/2),cy=y+(level?17*s:rh/2-3*s);
       if(today===day)rect(cx-12*s,cy-12*s,24*s,24*s,"accent",12*s/u);
       label(String(number),cx,cy,14*s/u,today===day?"onAccent":"ink",today===day?700:500,"center");
       if(holiday&&level){
@@ -99,7 +104,7 @@ export function calendarLayout(item:CalendarObject){
         const count=Math.min(3,notes.length);
         for(let i=0;i<count;i++){
           const note=calendarNote(notes[i]);
-          rect(cx+((i-(count-1)/2)*8-2.5)*u,y+27*u,5*u,5*u,note.done?"muted":"accent",3,false,
+          rect(cx+((i-(count-1)/2)*8-2.5)*s,cy+13*s,5*s,5*s,note.done?"muted":"accent",3*s/u,false,
             !note.done&&"ink" in note.color?note.color.ink:undefined);
         }
         continue;

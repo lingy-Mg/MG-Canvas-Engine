@@ -1,14 +1,15 @@
 import type {BoardDocument} from "../core/document.ts";
 import {MAX_DAY_TEXT,MAX_HOLIDAY_NAME,type CalendarObject,validMonth,validHolidayName} from "../core/calendar.ts";
 import {calendarDate,calendarDay,offsetCalendarDate,MIN_CALENDAR_DATE,MAX_CALENDAR_DATE} from "../core/calendar-date.ts";
-import {calendarMonth,editDay,localDay} from "../features/calendar.ts";
+import {calendarCell,calendarGrid,calendarMonth,editDay,localDay,shiftMonth} from "../features/calendar.ts";
+import {boxBounds,worldToScreen} from "../core/geometry.ts";
 import type {EditorSession} from "../session/editor.ts";
 import {liveColor} from "./property-color.ts";
 import {propertySection} from "./property-choices.ts";
 import {liveProperties} from "./property-draft.ts";
 import {propertyWidget} from "./property-view.ts";
 import {calendarHoliday,editHolidays} from "../features/calendar-holidays.ts";
-import {calendarNote,markNote,noteColors,noteLines,searchCalendar,transferNote} from "../features/calendar-notes.ts";
+import {calendarNote,markNote,noteColors,noteLines,searchCalendar,transferNote,writeNote} from "../features/calendar-notes.ts";
 import type {TextDraft} from "../platform/workspace-store.ts";
 
 export function calendarProperties(editor:EditorSession,item:CalendarObject,enabled:()=>boolean){
@@ -48,7 +49,7 @@ export function calendarProperties(editor:EditorSession,item:CalendarObject,enab
 
 /** Keep the native multiline editor at screen scale. Only confirmed text enters history. */
 export function calendarEditor(editor:EditorSession,panel:HTMLElement,canvas:HTMLCanvasElement,signal:AbortSignal,
-  changed:()=>void,refresh:()=>void){
+  changed:()=>void,refresh:()=>void,pickDay:(event:PointerEvent,id:string)=>string|undefined){
   const find=<T extends HTMLElement=HTMLElement>(selector:string)=>panel.querySelector<T>(selector)!;
   const input=find<HTMLTextAreaElement>("textarea"),heading=find("#calendar-edit-day"),hint=find("output");
   const holiday=find<HTMLInputElement>("#calendar-holiday"),resetHoliday=find<HTMLButtonElement>("[data-reset-holiday]");
@@ -56,20 +57,42 @@ export function calendarEditor(editor:EditorSession,panel:HTMLElement,canvas:HTM
   const jump=find(".day-jump"),date=find<HTMLInputElement>(".day-jump input");
   const list=find(".day-list"),transfer=find(".day-transfer"),target=find<HTMLInputElement>(".day-transfer input");
   const search=find(".day-search"),keyword=find<HTMLInputElement>(".day-search input"),results=find(".day-results");
+  const quick=find(".day-quick"),lineField=find<HTMLInputElement>(".day-quick input"),submit=find<HTMLButtonElement>("[data-submit-note]");
+  const month=find(".day-month"),receipt=find(".day-receipt"),labelToggle=find("[data-label]");
+  const move=find<HTMLButtonElement>("[data-move]"),duplicate=find<HTMLButtonElement>("[data-copy]");
+  const compact=matchMedia("(max-width: 720px)");
   const modes=[...panel.querySelectorAll<HTMLButtonElement>("[data-mode]")];
   const selected=new Map<string,string>();
-  type Mode="write"|"list"|"search"|"transfer";
-  type Draft={id:string;day:string;before:string;beforeHoliday:string;generation:symbol;x:number;y:number};
+  type Mode="write"|"list"|"search"|"transfer"|"quick";
+  type Draft={id:string;day:string;before:string;beforeHoliday:string;generation:symbol};
   let draft:Draft|undefined,mode:Mode="write",moving=-1,composing=false;
   let accepted="",name="",start=0,end=0;
+  let editing:number|undefined,source="",previous="",labelOpen=false;
+  let lastChange:{history:EditorSession["history"];day:string}|undefined;
   function place(){
     if(!draft)return;
     const view=window.visualViewport,w=view?.width??innerWidth,h=view?.height??innerHeight;
     const left=view?.offsetLeft??0,top=view?.offsetTop??0;
-    panel.style.maxHeight=Math.max(110,h-16)+"px";
-    const x=draft.x+18+panel.offsetWidth<left+w?draft.x+18:draft.x-18-panel.offsetWidth;
-    panel.style.left=Math.max(left+8,Math.min(left+w-panel.offsetWidth-8,x))+"px";
-    panel.style.top=Math.max(top+8,Math.min(top+h-panel.offsetHeight-8,draft.y-36))+"px";
+    const bounds=canvas.getBoundingClientRect(),item=current();
+    const right=Math.min(left+w,bounds.right);
+    const y=compact.matches?top+8:Math.max(top+8,bounds.top+12);
+    panel.style.maxHeight=Math.max(110,top+h-y-10)+"px";
+    let x=left+6;
+    panel.style.width="";
+    if(compact.matches)x=left+(w-panel.offsetWidth)/2;
+    else if(item){
+      const box=boxBounds(item),min=worldToScreen(box.min,editor.camera).x+bounds.left;
+      const max=worldToScreen(box.max,editor.camera).x+bounds.left;
+      const cell=calendarCell(item,draft.day);
+      const before=min-bounds.left-16,after=right-max-16,gap=Math.floor(Math.max(before,after));
+      // Fit the free margin before overlapping the board, keeping the active cell clear.
+      if(gap>=232&&gap<356&&!matchMedia("(pointer:coarse)").matches)panel.style.width=gap+"px";
+      const end=right-panel.offsetWidth-8;
+      const atLeft=before>=panel.offsetWidth||cell&&worldToScreen(boxBounds(cell).max,editor.camera).x+bounds.left>end;
+      x=max+8>end&&atLeft?bounds.left+8:end;
+    }
+    panel.style.left=Math.max(left+6,Math.min(left+w-panel.offsetWidth-6,x))+"px";
+    panel.style.top=(compact.matches?Math.max(y,top+h-panel.offsetHeight-8):y)+"px";
   }
   function message(text=""){
     hint.textContent=text;hint.hidden=!text;
@@ -87,10 +110,16 @@ export function calendarEditor(editor:EditorSession,panel:HTMLElement,canvas:HTM
       start:composing?start:input.selectionStart,end:composing?end:input.selectionEnd};
   }
   function counts(){
-    const total=noteLines(accepted).length;
+    const rows=noteLines(accepted),total=rows.length,done=rows.filter(r=>calendarNote(r.line).done).length;
     find('[data-mode="list"]').textContent="清单"+(total?" · "+total:"");
     find(".day-footer span").textContent=mode==="write"?"每行一条 · "+accepted.length+"/"+MAX_DAY_TEXT:
-      mode==="search"?"点击结果前往":"切换日期自动保存";
+      mode==="search"?"点击结果前往":total?done+" / "+total+" 已完成":"暂无安排";
+    find("[data-cancel]").hidden=!recoverable();
+    find("[data-save]").textContent=recoverable()?"完成":"关闭";
+    receipt.hidden=!lastChange||lastChange.history!==editor.history||!!recoverable()||mode==="transfer"||mode==="search";
+    labelToggle.textContent=name?"标注 · "+name:labelOpen?"收起标注":"＋ 日期标注";
+    labelToggle.setAttribute("aria-expanded",String(labelOpen));
+    find(".day-holiday").hidden=labelToggle.hidden||!labelOpen;
   }
   // Oversized replacements (including IME commits) are rejected as a whole. Never
   // truncate the suffix, even when the inserted run matches the existing text.
@@ -115,7 +144,7 @@ export function calendarEditor(editor:EditorSession,panel:HTMLElement,canvas:HTM
       holiday.value=name;message("日期标注限 "+MAX_HOLIDAY_NAME+" 字且须为单行，已保留原文。");return;
     }
     if(name===next)return;
-    name=next;resetHoliday.disabled=!name;message();changed();
+    name=next;resetHoliday.disabled=!name;counts();message();changed();
   }
   holiday.addEventListener("compositionstart",()=>{composing=true;},{signal});
   holiday.addEventListener("compositionend",()=>{composing=false;acceptHoliday();},{signal});
@@ -147,6 +176,7 @@ export function calendarEditor(editor:EditorSession,panel:HTMLElement,canvas:HTM
   }
   function close(){
     draft=undefined;composing=false;panel.hidden=true;input.value=accepted=keyword.value=holiday.value=name="";
+    lastChange=undefined;source=previous=lineField.value="";month.replaceChildren();
     list.replaceChildren();results.replaceChildren();find(".day-transfer strong").textContent="";
   }
   function finish(save=true,focus=false){
@@ -161,11 +191,11 @@ export function calendarEditor(editor:EditorSession,panel:HTMLElement,canvas:HTM
   }
   function go(to?:string,copy?:boolean,line?:number){
     if(!draft||to===undefined)return;
-    const {x,y,day}=draft,dirty=!!recoverable();
+    const {day}=draft,dirty=!!recoverable();
     const item=apply(to,copy);
     if(!item)return;
     const rawIndex=line===undefined?undefined:day===to?noteLines(accepted).findIndex(row=>row.index===line):line;
-    show(item,to,x,y,copy===undefined?"write":"list");
+    show(item,to,rawIndex!==undefined||mode==="write"?"write":"list");
     if(dirty)changed();
     if(rawIndex!==undefined){
       const lines=accepted.split("\n");
@@ -173,8 +203,27 @@ export function calendarEditor(editor:EditorSession,panel:HTMLElement,canvas:HTM
       input.setSelectionRange(offset,offset+(lines[rawIndex]?.length??0));
       input.scrollTop=Math.max(0,rawIndex*parseFloat(getComputedStyle(input).lineHeight)-30);
     }
-    if(copy!==undefined)list.scrollTop=list.scrollHeight;
+    if(copy!==undefined){
+      list.scrollTop=list.scrollHeight;
+      confirmChange(day,(copy?"已复制到 ":"已移至 ")+shortDate(to));
+    }
   }
+  function shortDate(day:string){
+    return Number(day.slice(5,7))+"月"+Number(day.slice(8))+"日";
+  }
+  function confirmChange(day:string,text:string){
+    lastChange={history:editor.history,day};
+    find(".day-receipt span").textContent=text;
+    counts();place();
+  }
+  find("[data-undo-note]").addEventListener("click",()=>{
+    if(!lastChange||!draft||!current()||recoverable()||editor.busy||editor.history!==lastChange.history||!editor.canUndo)return;
+    const day=lastChange.day;
+    editor.undo();
+    const item=current();
+    if(item)show(item,day,"list");
+    else close();
+  },{signal});
   function toggleJump(visible:boolean){
     jump.hidden=!visible;heading.setAttribute("aria-expanded",String(visible));
     date.value=draft?.day??"";
@@ -183,19 +232,115 @@ export function calendarEditor(editor:EditorSession,panel:HTMLElement,canvas:HTM
   function button(text:string,run:()=>void){
     const b=document.createElement("button");b.type="button";b.textContent=text;b.onclick=run;return b;
   }
+  function editLine(index?:number){
+    source=accepted;editing=index;
+    previous=lineField.value=index===undefined?"":calendarNote(source.split("\n")[index].trim()).text;
+    find(".day-quick span").textContent=index===undefined?"添加日程":"编辑日程";
+    submit.disabled=true;submit.textContent="保存";
+    switchMode("quick");lineField.select();
+  }
+  function acceptLine(){
+    if(!draft||mode!=="quick"||composing)return;
+    try{
+      input.value=writeNote(source,editing,lineField.value);
+      previous=lineField.value;
+      submit.disabled=input.value===source;
+      submit.textContent=editing!==undefined&&!previous.trim()?"删除":"保存";
+      accept();
+    }catch(error){
+      lineField.value=previous;message((error as Error).message);
+    }
+  }
+  function saveLine(again=false){
+    if(!draft||composing||submit.disabled)return;
+    const day=draft.day,history=editor.history;
+    const item=apply();
+    if(!item)return;
+    const result=editing===undefined?"已添加日程":previous.trim()?"已保存修改":"已删除日程";
+    show(item,day,"list");changed();
+    if(again)editLine();
+    if(history!==editor.history)confirmChange(day,result);
+  }
+  function dismissLine(){
+    input.value=source;accept();switchMode("list");
+  }
+  lineField.addEventListener("compositionstart",()=>{composing=true;},{signal});
+  lineField.addEventListener("compositionend",()=>{composing=false;acceptLine();},{signal});
+  lineField.addEventListener("input",e=>{if(!(e as InputEvent).isComposing)acceptLine();},{signal});
+  find("[data-add-note]").addEventListener("click",()=>editLine(),{signal});
+  find("[data-dismiss-note]").addEventListener("click",dismissLine,{signal});
+  submit.addEventListener("click",()=>saveLine(),{signal});
+  function chooseTarget(day:string){
+    if(target.value!==day)target.value=day;
+    const valid=calendarDay(day)!==undefined;
+    move.disabled=duplicate.disabled=!valid||day===draft?.day;
+    move.textContent=valid?"移至 "+shortDate(day):"移至所选日期";
+    message(!valid?"请选择有效日期":day===draft?.day?"请选择其他日期":"");
+    renderMonth();place();refresh();
+  }
+  target.addEventListener("input",()=>chooseTarget(target.value),{signal});
+  for(const b of panel.querySelectorAll<HTMLButtonElement>("[data-offset]"))b.addEventListener("click",()=>{
+    const day=draft&&offsetCalendarDate(draft.day,Number(b.dataset.offset));
+    if(day)chooseTarget(day);
+  },{signal});
+  // A screen-sized month remains usable when the board itself is zoomed out on phones.
+  function renderMonth(){
+    const item=current();
+    month.hidden=!draft||!item||mode!=="transfer"&&!(mode==="list"&&compact.matches);
+    month.replaceChildren();
+    if(!item||!draft||month.hidden)return;
+    const active=mode==="transfer"&&calendarDay(target.value)!==undefined?target.value:draft.day;
+    const key=active.slice(0,7),grid=calendarGrid(calendarMonth(item,key)),today=localDay();
+    const select=(day:string)=>mode==="transfer"?chooseTarget(day):go(day);
+    const header=document.createElement("header");
+    for(const delta of [-1,0,1]){
+      const next=shiftMonth(key,delta);
+      const b=button(delta<0?"‹":delta>0?"›":grid.title,()=>select(delta?next+"-01":today));
+      b.disabled=!!delta&&next===key;
+      b.setAttribute("aria-label",delta<0?"上个月":delta>0?"下个月":grid.title+"，回到今天");
+      header.append(b);
+    }
+    month.append(header);
+    for(let i=0;i<7;i++){
+      const label=document.createElement("span");
+      label.textContent="日一二三四五六"[(item.weekStart+i)%7];month.append(label);
+    }
+    for(const {number,day} of grid.cells){
+      const b=button(String(number),()=>select(day));
+      if(number===1)b.style.gridColumnStart=String(grid.lead+1);
+      b.setAttribute("aria-label",shortDate(day)+(item.entries[day]?"，有日程":""));
+      b.setAttribute("aria-pressed",String(active===day));
+      if(day===today)b.setAttribute("aria-current","date");
+      if(item.entries[day])b.classList.add("has-notes");
+      month.append(b);
+    }
+  }
   function renderList(){
     const rows=noteLines(accepted);
     list.replaceChildren();
-    if(!rows.length)list.append(button("暂无安排，写一条日程",()=>switchMode("write")));
     for(const {line,index} of rows){
       const row=document.createElement("div"),label=document.createElement("label");
-      const check=document.createElement("input"),text=document.createElement("span"),color=document.createElement("select");
+      const check=document.createElement("input"),color=document.createElement("select");
       const note=calendarNote(line);
-      check.type="checkbox";check.checked=note.done;text.textContent=note.text;
-      label.append(check,text);
+      check.type="checkbox";check.checked=note.done;check.setAttribute("aria-label","完成 · "+note.text);
+      const text=button(note.text,()=>editLine(index));
+      text.className="day-subject";text.setAttribute("aria-label","编辑 · "+note.text);
+      const time=/^(\d{1,2}:\d{2})\s+(.+)$/.exec(note.text);
+      if(time){
+        const stamp=document.createElement("small");stamp.textContent=time[1];
+        text.replaceChildren(stamp,time[2]);
+      }
+      label.append(check);
       color.setAttribute("aria-label","标记颜色 · "+note.text);
       for(const c of noteColors)color.add(new Option(c.mark+" "+c.name,c.mark));
       color.value=note.color.mark;
+      const swatch=document.createElement("div");swatch.className="day-swatch";swatch.append(color);
+      const tint=()=>{
+        const c=noteColors[color.selectedIndex];
+        swatch.style.setProperty("--note-color","ink" in c?c.ink:"var(--brand)");
+        color.title="标记颜色 · "+c.name;
+      };
+      tint();
       const mark=()=>{
         try{
           input.value=markNote(accepted,index,{done:check.checked,mark:color.value});accept();
@@ -205,14 +350,16 @@ export function calendarEditor(editor:EditorSession,panel:HTMLElement,canvas:HTM
           message((error as Error).message);
         }
       };
-      check.onchange=color.onchange=mark;
+      check.onchange=mark;color.onchange=()=>{mark();tint();};
       const edit=button("改期",()=>{
-        moving=index;find(".day-transfer strong").textContent=accepted.split("\n")[index];
-        target.value=offsetCalendarDate(draft!.day,1)??offsetCalendarDate(draft!.day,-1)!;
+        moving=index;find(".day-transfer strong").textContent=note.text;
+        for(const b of panel.querySelectorAll<HTMLButtonElement>("[data-offset]"))
+          b.disabled=!offsetCalendarDate(draft!.day,Number(b.dataset.offset));
         switchMode("transfer");
+        chooseTarget(offsetCalendarDate(draft!.day,1)??offsetCalendarDate(draft!.day,-1)!);
       });
-      edit.title="移动或复制到其他日期";
-      row.append(label,color,edit);list.append(row);
+      edit.title="移动或复制到其他日期";edit.className="day-reschedule";
+      row.append(label,text,swatch,edit);list.append(row);
     }
   }
   function renderResults(){
@@ -236,38 +383,54 @@ export function calendarEditor(editor:EditorSession,panel:HTMLElement,canvas:HTM
     more();results.scrollTop=0;
   }
   function switchMode(value:Mode){
+    const leavingTransfer=mode==="transfer"&&value!=="transfer";
     mode=value;
     toggleJump(false);
-    for(const b of modes)b.setAttribute("aria-pressed",String(b.dataset.mode===(mode==="transfer"?"list":mode)));
+    for(const b of modes)b.setAttribute("aria-pressed",String(b.dataset.mode===(mode==="quick"?"list":mode)));
     list.hidden=mode!=="list";input.hidden=mode!=="write";
-    find(".day-holiday").hidden=mode!=="write";
+    quick.hidden=mode!=="quick";
+    panel.classList.toggle("rescheduling",mode==="transfer");
+    find(".day-modes").hidden=mode==="transfer";
+    find(".day-footer").hidden=mode==="transfer"||mode==="quick";
+    find("[data-add-note]").hidden=mode!=="list";
+    labelToggle.hidden=mode!=="write"&&mode!=="list";
+    prev.disabled=mode==="transfer"||draft?.day===MIN_CALENDAR_DATE;
+    next.disabled=mode==="transfer"||draft?.day===MAX_CALENDAR_DATE;
+    (heading as HTMLButtonElement).disabled=mode==="transfer";
     search.hidden=mode!=="search";transfer.hidden=mode!=="transfer";
+    renderMonth();
     if(mode==="list")renderList();
     if(mode==="search")renderResults();
     counts();message();panel.scrollTop=0;
-    const field=mode==="write"?input:mode==="transfer"?target:mode==="search"?keyword:find('[data-mode="list"]');
+    const field=mode==="quick"?lineField:mode==="write"?input:mode==="transfer"?find("[data-back]"):mode==="search"?keyword:find('[data-mode="list"]');
     field.focus({preventScroll:true});
+    if(leavingTransfer)refresh();
   }
-  function show(item:CalendarObject,day:string,x:number,y:number,view:Mode,restore?:TextDraft){
+  function show(item:CalendarObject,day:string,view:Mode,restore?:TextDraft){
     const before=item.entries[day]??"";
     const beforeHoliday=calendarHoliday(day,item);
-    draft={id:item.id,day,before,beforeHoliday,generation:editor.generation,x,y};
+    draft={id:item.id,day,before,beforeHoliday,generation:editor.generation};
+    lastChange=undefined;
+    labelOpen=restore?.target.kind==="calendar"&&restore.target.holiday!==undefined;
     holiday.value=name=restore?.target.kind==="calendar"?restore.target.holiday??beforeHoliday:beforeHoliday;
     resetHoliday.disabled=!name;
     selected.set(item.id,day);
     const weekday=calendarDate(calendarDay(day)!).getUTCDay();
     heading.textContent=Number(day.slice(0,4))+"年"+Number(day.slice(5,7))+"月"+Number(day.slice(8))+"日 周"+"日一二三四五六"[weekday];
     heading.setAttribute("aria-label",heading.textContent+"，跳转日期");
-    prev.disabled=day===MIN_CALENDAR_DATE;next.disabled=day===MAX_CALENDAR_DATE;
-    composing=false;keyword.value="";input.value=accepted=restore?.value??before;
+    composing=false;input.value=accepted=restore?.value??before;
     input.setSelectionRange(restore?.start??accepted.length,restore?.end??accepted.length);
     remember();panel.hidden=false;switchMode(view);refresh();
   }
-  function open(item:CalendarObject,day:string,x:number,y:number,view:"write"|"list"|"holiday"="write",restore?:TextDraft){
+  function open(item:CalendarObject,day:string,view:"write"|"list"|"holiday"|"quick"|number="list",restore?:TextDraft){
     if(!finish())return;
-    show(item,day,x,y,view==="list"?"list":"write",restore);
-    if(view==="holiday"){holiday.focus({preventScroll:true});holiday.select();}
+    show(item,day,view==="write"?"write":"list",restore);
+    if(view==="holiday"){labelOpen=true;counts();place();holiday.focus({preventScroll:true});holiday.select();}
+    if(typeof view==="number"||view==="quick")editLine(typeof view==="number"?view:undefined);
   }
+  labelToggle.addEventListener("click",()=>{
+    labelOpen=!labelOpen;counts();place();if(labelOpen)holiday.focus({preventScroll:true});
+  },{signal});
   for(const b of modes)b.addEventListener("click",()=>switchMode(b.dataset.mode as Mode),{signal});
   keyword.addEventListener("input",renderResults,{signal});
   heading.addEventListener("click",()=>toggleJump(jump.hidden),{signal});
@@ -283,30 +446,66 @@ export function calendarEditor(editor:EditorSession,panel:HTMLElement,canvas:HTM
   panel.addEventListener("keydown",e=>{
     e.stopPropagation();
     if(e.isComposing||composing||e.keyCode===229)return;
-    if(e.key==="Escape"||e.key==="Enter"&&(e.ctrlKey||e.metaKey)){
+    if(mode==="transfer"&&e.key==="Escape"){
+      e.preventDefault();switchMode("list");
+    }else if(mode==="transfer"&&e.key==="Enter"&&e.target===target){
+      e.preventDefault();if(!move.disabled)go(target.value,false);
+    }else if(mode==="quick"&&e.key==="Escape"){
+      e.preventDefault();dismissLine();
+    }else if(e.key==="Enter"&&e.target===lineField){
+      e.preventDefault();saveLine(!e.ctrlKey&&!e.metaKey);
+    }else if(e.key==="Escape"||e.key==="Enter"&&(e.ctrlKey||e.metaKey)&&mode!=="transfer"){
       e.preventDefault();finish(true,true);
     }else if(e.key==="Enter"&&e.target===holiday){
-      e.preventDefault();input.focus();
+      e.preventDefault();if(mode==="write")input.focus();else finish(true,true);
     }else if(e.key==="Enter"&&e.target===date){
       e.preventDefault();go(date.value);
-    }else if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="f"){
+    }else if(mode!=="transfer"&&(e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="f"){
       e.preventDefault();switchMode("search");keyword.select();
     }
   },{signal});
+  // Chromium can retarget a touch's compatibility click to the sheet opened on pointerup.
+  // A fresh pointerdown, including a rapid second tap, always starts a new gesture.
+  let openingTap:PointerEvent|undefined;
+  function guardTap(event:PointerEvent){
+    if(event.pointerType==="touch"||event.pointerType==="pen")openingTap=event;
+  }
+  function suppressRetargetedClick(e:MouseEvent){
+    const tap=openingTap;
+    if(!tap||!e.detail||e.timeStamp-tap.timeStamp>700||
+      Math.hypot(tap.clientX-e.clientX,tap.clientY-e.clientY)>12||!panel.contains(e.target as Node))return;
+    e.preventDefault();e.stopImmediatePropagation();
+    if(e.type==="click")openingTap=undefined;
+  }
+  window.addEventListener("mousedown",suppressRetargetedClick,{capture:true,signal});
+  window.addEventListener("click",suppressRetargetedClick,{capture:true,signal});
   document.addEventListener("pointerdown",e=>{
+    openingTap=undefined;
+    if(draft&&mode==="transfer"&&e.button===0&&e.target===canvas){
+      const day=pickDay(e,draft.id);
+      if(day){
+        e.preventDefault();e.stopPropagation();guardTap(e);chooseTarget(day);return;
+      }
+    }
     if(draft&&!panel.contains(e.target as Node)&&!finish()){
-      e.preventDefault();e.stopPropagation();input.focus();
+      e.preventDefault();e.stopPropagation();
     }
   },{capture:true,signal});
   panel.addEventListener("focusout",e=>{
     if(e.relatedTarget instanceof Node&&!panel.contains(e.relatedTarget))finish();
   },{signal});
   window.addEventListener("resize",place,{signal});
+  compact.addEventListener("change",()=>{if(draft){renderMonth();place();}},{signal});
   window.visualViewport?.addEventListener("resize",place,{signal});
-  return {open,finish,reset(){close();selected.clear();},
+  window.visualViewport?.addEventListener("scroll",place,{signal});
+  return {open,finish,guardTap,reset(){close();selected.clear();},
+    drop(item:CalendarObject,day:string,index:number,to:string){
+      if(!finish()||item!==editor.doc.objects[item.id])return;
+      show(item,day,"list");moving=index;go(to,false);
+    },
     today(id:string){selected.set(id,localDay());refresh();},
     selectedDay(item:CalendarObject){
-      const day=selected.get(item.id);
+      const day=draft?.id===item.id&&mode==="transfer"?target.value:selected.get(item.id);
       return day?.startsWith(item.month)?day:undefined;
     },
     get recoverable(){return recoverable();},get active(){return !!draft;}};

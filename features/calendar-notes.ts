@@ -22,6 +22,30 @@ export function noteLines(value:string){
   return value.split("\n").map((line,index)=>({line:line.trim(),index})).filter(row=>row.line);
 }
 
+/** A quick edit changes one physical line. Keep the prefix and any unsaved adjacent lines intact. */
+export function writeNote(value:string,index:number|undefined,text:string){
+  const lines=value.split("\n"),body=text.trim();
+  if(/[\r\n]/.test(body))throw new Error("多行日程请使用批量编辑");
+  if(index===undefined){
+    if(!body)return value;
+    if(!value)return checkedNote(body);
+    lines.push(body);
+  }else{
+    const line=lines[index]?.trim();
+    if(!line)throw new Error("未找到要编辑的日程");
+    const note=calendarNote(line);
+    if(note.text===body)return value;
+    if(!body)lines.splice(index,1);
+    else lines[index]=line.slice(0,line.length-note.text.length)+body;
+  }
+  return checkedNote(lines.join("\n"));
+}
+
+function checkedNote(text:string){
+  if(text.length>MAX_DAY_TEXT)throw new Error("本次输入超过 4000 字，已保留原文。请分到其他日期。");
+  return text;
+}
+
 export function markNote(value:string,index:number,change:{done?:boolean;mark?:string}){
   const lines=value.split("\n"),line=lines[index]?.trim();
   if(!line)throw new Error("请先输入日程内容");

@@ -272,10 +272,12 @@ export function ToolDock({phoneMenus=false}:{phoneMenus?:boolean}){
         <button type="button" data-today="">今天</button><button type="button" data-go="">前往</button>
       </div>
       <div className="day-modes" role="group" aria-label="日程视图">
-        <button type="button" data-mode="write">写日程</button>
         <button type="button" data-mode="list">清单</button>
+        <button type="button" data-mode="write">批量编辑</button>
         <button type="button" data-mode="search">搜索</button>
       </div>
+      <section className="day-month" aria-label="选择日期" hidden/>
+      <button type="button" data-label="" aria-expanded="false" hidden>＋ 日期标注</button>
       <div className="day-holiday">
         <label htmlFor="calendar-holiday">标注</label>
         <input id="calendar-holiday" type="text" aria-label="日期标注" placeholder="可选，显示在日期右侧" autoComplete="off"/>
@@ -283,9 +285,17 @@ export function ToolDock({phoneMenus=false}:{phoneMenus?:boolean}){
       </div>
       <textarea aria-label="当天日程" placeholder="写下当天安排，每行一条" rows={5}/>
       <section className="day-list" aria-label="当天清单" hidden/>
+      <button type="button" data-add-note="" hidden>＋ 添加日程</button>
+      <section className="day-quick" hidden>
+        <label><span/><input type="text" aria-label="单条日程" autoComplete="off" placeholder="输入时间或安排"/></label>
+        <div><small>Enter 保存并继续</small><button type="button" data-dismiss-note="">取消</button>
+          <button type="button" data-submit-note="">保存</button></div>
+      </section>
       <section className="day-transfer" hidden>
         <strong/><input type="date" min="0001-01-01" max="9999-12-31" aria-label="目标日期"/>
-        <div><button type="button" data-back="">返回</button><button type="button" data-copy="">复制到该日</button>
+        <div className="day-shortcuts"><button type="button" data-offset="1">次日</button>
+          <button type="button" data-offset="7">一周后</button></div>
+        <div><button type="button" data-back="">返回</button><button type="button" data-copy="">复制</button>
           <button type="button" data-move="">移到该日</button></div>
       </section>
       <section className="day-search" hidden>
@@ -293,6 +303,7 @@ export function ToolDock({phoneMenus=false}:{phoneMenus?:boolean}){
         <div className="day-results"/>
       </section>
       <output aria-live="polite"/>
+      <div className="day-receipt" hidden><span role="status"/><button type="button" data-undo-note="">撤销</button></div>
       <div className="day-footer"><span/><button type="button" data-cancel="">取消</button><button type="button" data-save="">完成</button></div>
     </div>
 </>

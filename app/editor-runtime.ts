@@ -66,6 +66,8 @@ import {shapeProperties} from "./shape-properties.ts";
 import {calendarEditor,calendarProperties} from "./calendar-editor.ts";
 import {calendarCell,calendarHit,calendarMonth,createCalendar,localDay} from "../features/calendar.ts";
 import {calendarDayView} from "../scene/calendar-layout.ts";
+import type {CalendarObject} from "../core/calendar.ts";
+import {calendarHoliday} from "../features/calendar-holidays.ts";
 import {gridTarget} from "../scene/canvas-grid.ts";
 import {sectionProperties} from "./section-properties.ts";
 import type {MovePlan} from "../session/transform.ts";
@@ -358,11 +360,15 @@ let tableArmed=false,calendarArmed=false;
 let sectionArmed=false;
 let cardArmed:CardKind|undefined;
 let textPointer:{ id:number; type:string; start:Point; current:Point; moved?:boolean }|undefined;
-let nodeTap:{id:number;start:Point;finish:(release:PointerEvent)=>void}|undefined;
+type NoteDrag={item:CalendarObject;day:string;index:number;dragging:boolean;target?:string};
+let nodeTap:{id:number;start:Point;note?:NoteDrag;finish:(release:PointerEvent)=>void}|undefined;
 let vault=new AssetVault();
 const dayEditor=calendarEditor(editor,required("calendar-editor"),canvas,lifetime.signal,
   ()=>{if(desktop)desktopEdited();else recovery?.changed();updateStatus();},
-  ()=>{updateStatus();invalidate();});
+  ()=>{updateStatus();invalidate();},(event,id)=>{
+    const item=editor.doc.objects[id],p=local(event);
+    if(item?.kind==="calendar"&&targetAt(p)===id)return calendarHit(item,screenToWorld(p,editor.camera))?.day;
+  });
 const textOverlay=new TextOverlay(viewport,copyCode,placeOverlay);
 const activeDraft=()=>dayEditor.recoverable??textOverlay.recoverable;
 const canvasCodeCopies=new CanvasCodeCopies(viewport,source=>canvasCodeCopiesActive()?copyCode(source):Promise.resolve(false));
@@ -1567,7 +1573,7 @@ function updateChrome() {
     cardArmed?"点画布放置"+cardName(cardArmed):
     calendarArmed?"点画布放置日历，或拖出日历大小"+keyHint("cancel","取消"):
     tableArmed?"点画布放置表格":
-    box?.kind==="calendar"?"点日期写日程 · 拖动日历移动 · 拖边柄或四角缩放":
+    box?.kind==="calendar"?"点日期看清单 · 双击空白添日程 · 拖日程改期 · 拖标题移动":
     box?.kind==="table"?(tables.range?"直接输入编辑 · Shift 点选范围 · 拖格线调行高列宽":"拖格线调行高列宽 · 拖表体移动 · 拖四角缩放"):
     box?.kind==="section"?"双击标题编辑"+keyHint("edit","编辑区域")+" · 拖边框移动 · 拖边柄或四角改大小":
     box?.kind==="text"?"直接输入或双击编辑 · 左右调行宽 · 上下固定高度":
@@ -2111,7 +2117,8 @@ function displayFrame(timestamp:number,firstFrame=false){
     const painted=nativeFaces.size?displayed.map(group=>nativeFaces.has(group.id)?{...group,items:[]}:group):displayed;
     const frame=view.draw(painted,camera,downstream.scope??outlined,editor.marquee,sampleBitmap,editing,passive?undefined:flowDecor,
       mindDecor,resize,ink.preview,paths.decor(),editor.alignmentGuides,motion.active?motion.paint:undefined,{content,objects,zooming,damage,selectionCamera,
-        calendarCell:calendar?.kind==="calendar"&&selectedDay?calendarCell(calendar,selectedDay):undefined,
+        calendarCell:nodeTap?.note?.target?calendarCell(nodeTap.note.item,nodeTap.note.target):
+          calendar?.kind==="calendar"&&selectedDay?calendarCell(calendar,selectedDay):undefined,
         outlineGroup:!resize&&!downstream.scope&&editor.doc.flowGroups?id=>editor.outlineGroup(id):undefined});
     const traceCanvas=debug?performance.now():0;
     if(partialAnimation){
@@ -2522,6 +2529,22 @@ function pickArea(screen:Point,touch:boolean){
 function targetAt(screen:Point,touch=false){
   return pickArea(screen,touch).hit?.group.id;
 }
+function calendarPreview(p:Point){
+  const item=editor.doc.objects[targetAt(p)??""];
+  if(item?.kind!=="calendar"||editor.groupAt(item.id))return;
+  const point=screenToWorld(p,editor.camera),hit=calendarHit(item,point);
+  if(!hit?.day)return;
+  const view=calendarDayView(item,hit.day,point,editor.camera.zoom);
+  const entries=item.entries[hit.day];
+  return view==="holiday"?calendarHoliday(hit.day,item):typeof view==="number"?entries.split("\n")[view]:entries;
+}
+function noteDestination(note:NoteDrag,p:Point,event:PointerEvent){
+  const {item,day}=note;
+  if(editor.doc.objects[item.id]!==item||editor.isLocked(item.id)||editor.isHidden(item.id)||editor.groupAt(item.id)||
+    document.elementFromPoint(event.clientX,event.clientY)!==canvas||targetAt(p)!==item.id)return;
+  const to=calendarHit(item,screenToWorld(p,editor.camera))?.day;
+  return to===day?undefined:to;
+}
 function noteLinkAt(screen:Point,id=targetAt(screen)){
   const item=id?(editor.preview?.objects.get(id)??motion.objects.get(id)??editor.doc.objects[id]):undefined;
   if(isCard(item)&&!editor.groupAt(item.id))return stickyLinkAt(item,worldToLocal(screenToWorld(screen,editor.camera),item));
@@ -2882,10 +2905,16 @@ function startCanvasPointer(event:PointerEvent,finishedText:boolean){
     if(item?.kind==="calendar"&&renameOnTap&&!mind.armed&&!flow.mode&&!editor.groupAt(item.id)&&!editor.isLocked(item.id)&&
       (editor.selectedIds.length<=1||!editor.selectedIds.includes(item.id))){
       const point=screenToWorld(p,editor.camera),action=calendarHit(item,point);
-      if(action)nodeTap={id:event.pointerId,start:p,finish:release=>{
+      const view=action?.day?calendarDayView(item,action.day,point,editor.camera.zoom):undefined;
+      const note=action?.day&&typeof view==="number"&&(!touch||editor.selection===item.id)?
+        {item,day:action.day,index:view,dragging:false}:undefined;
+      if(action)nodeTap={id:event.pointerId,start:p,note,finish:release=>{
         if(editor.doc.objects[item.id]!==item||editor.selection!==item.id||editor.busy||reopening)return;
         if(action.today)dayEditor.today(item.id);
-        if(action.day)dayEditor.open(item,action.day,release.clientX,release.clientY,calendarDayView(item,action.day,point,editor.camera.zoom));
+        if(action.day){
+          dayEditor.guardTap(release);
+          dayEditor.open(item,action.day,view==="write"?"list":view);
+        }
         else if(action.month&&action.month!==item.month)editor.commitEdit({label:"切换日历月份",
           patches:[{op:"putObject",value:calendarMonth(item,action.month)}]},editor.generation);
       }};
@@ -2959,7 +2988,20 @@ function moveOnCanvas(event:PointerEvent,p:Point,bounds:DOMRect){
     textPointer.current=p;
     if(placementDragged(textPointer.start,p))textPointer.moved=true;
   }
-  if(nodeTap?.id===event.pointerId&&Math.hypot(p.x-nodeTap.start.x,p.y-nodeTap.start.y)>=(event.pointerType==="touch"?8:3))nodeTap=undefined;
+  if(nodeTap?.id===event.pointerId){
+    const moved=Math.hypot(p.x-nodeTap.start.x,p.y-nodeTap.start.y)>=(event.pointerType==="touch"?8:3);
+    if(nodeTap.note){
+      const note=nodeTap.note;
+      if(moved||note.dragging){
+        if(!note.dragging&&editor.selection!==note.item.id)editor.select(note.item.id);
+        const to=noteDestination(note,p,event);
+        if(!note.dragging||note.target!==to)invalidate();
+        note.dragging=true;note.target=to;canvas.style.cursor=to?"grabbing":"not-allowed";
+      }
+      return;
+    }
+    if(moved)nodeTap=undefined;
+  }
   if(mind.move(event.pointerId,p)){
     const press=mind.pointer;
     if(press?.timeline&&press.map){
@@ -2991,11 +3033,12 @@ function moveOnCanvas(event:PointerEvent,p:Point,bounds:DOMRect){
       const link=canPoint&&noteLinkAt(p);
       const timeline=canEdit&&!link?timelineAt(p):undefined;
       const map=timeline&&getMap(editor,timeline.target.mapId);
-      const hint=link?"单击复制链接 · Ctrl + 单击打开链接\n"+link:"";
+      const preview=canEdit&&!link&&!timeline?calendarPreview(p):undefined;
+      const hint=link?"单击复制链接 · Ctrl + 单击打开链接\n"+link:preview??"";
       if(canvas.title!==hint)canvas.title=hint;
       canvas.style.cursor=handle?handleCursor(handle):flow.mode?"crosshair":link||canEdit&&fileScrollAt(p)?.track?"pointer":
         timeline&&map?timelineFeedback.track(timeline,map,p,editor.camera):
-        canEdit&&attachmentDownloadAt(p)?"pointer":canEdit&&matrixAt(p)?"text":"default";
+        preview||canEdit&&attachmentDownloadAt(p)?"pointer":canEdit&&matrixAt(p)?"text":"default";
     }
   }
   requestPointerFeedback();
@@ -3073,6 +3116,16 @@ listen(canvas,"pointerup",event=>{
   const tap=nodeTap?.id===event.pointerId?nodeTap:undefined;
   if(tap)nodeTap=undefined;
   const finishTap=tap&&Math.hypot(p.x-tap.start.x,p.y-tap.start.y)<(event.pointerType==="touch"?8:3)?tap.finish:undefined;
+  if(tap?.note&&(!finishTap||tap.note.dragging)){
+    const {item,day,index}=tap.note,to=noteDestination(tap.note,p,event);
+    const held=editor.pointers.has(event.pointerId);
+    editor.pointerCancelled(event.pointerId);
+    if(held&&to&&!editor.busy&&!reopening){
+      editor.select(item.id);dayEditor.guardTap(event);
+      dayEditor.drop(item,day,index,to);
+    }
+    updateChrome();invalidate();return;
+  }
   if(mind.pointer?.id===event.pointerId&&mind.pointer.timeline){
     canvas.style.cursor="default";
     if(document.elementFromPoint(event.clientX,event.clientY)!==canvas){mind.cancelPointer();refreshMind();return;}
@@ -3156,6 +3209,14 @@ listen(canvas,"dblclick",event=>{
   const item=editor.doc.objects[targetAt(point)??""];
   if(item&&(event.ctrlKey||event.metaKey)&&noteLinkAt(point,item.id)){event.preventDefault();return;}
   if(item&&editor.enterGroup(item.id)){event.preventDefault();return;}
+  if(item?.kind==="calendar"&&!editor.groupAt(item.id)&&!editor.isLocked(item.id)&&!flow.mode&&!space&&
+    !event.ctrlKey&&!event.metaKey&&!event.shiftKey&&!event.altKey){
+    const world=screenToWorld(point,editor.camera),day=calendarHit(item,world)?.day;
+    if(day&&calendarDayView(item,day,world,editor.camera.zoom)==="write"){
+      event.preventDefault();dayEditor.open(item,day,"quick");
+    }
+    return;
+  }
   if(item?.kind==="table"){
     const at=cellAt(item,screenToWorld(point,editor.camera));
     if(at&&!editor.isLocked(item.id)){event.preventDefault();editor.select(item.id);tables.startEdit(at);}
@@ -4497,8 +4558,7 @@ function openCalendarDay(id:Id){
   const item=editor.doc.objects[id];
   if(item?.kind!=="calendar"||editor.isLocked(id)||editor.isHidden(id))return;
   const today=localDay(),day=dayEditor.selectedDay(item)??(today.startsWith(item.month)?today:item.month+"-01");
-  const area=canvas.getBoundingClientRect();
-  dayEditor.open(item,day,area.left+unobstructedWidth()/2,area.top+area.height/2);
+  dayEditor.open(item,day,"write");
 }
 listen(tableOptions,"beforetoggle",()=>{
   const anchor=(android?required("tool-table"):tablePicker).getBoundingClientRect();
@@ -5669,7 +5729,7 @@ function restoreTextDraft(draft:TextDraft){
       (t.beforeHoliday===undefined||item.holidays?.[t.day]===undefined||item.holidays[t.day]===t.beforeHoliday)&&
       !editor.isLocked(t.id)&&!editor.isHidden(t.id)){
       editor.select(t.id);
-      dayEditor.open(item,t.day,unobstructedWidth()/2,innerHeight/2,"write",draft);
+      dayEditor.open(item,t.day,"write",draft);
     }
     return;
   }

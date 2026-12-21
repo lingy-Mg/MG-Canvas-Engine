@@ -15,7 +15,7 @@ import {encodeProjectArchive,readProjectArchive} from "../platform/project-archi
 import {buildScene} from "../scene/board.ts";
 import {EditorSession} from "../session/editor.ts";
 import {resizeObject} from "../session/resize.ts";
-import {calendarNote,markNote,noteLines,searchCalendar,transferNote} from "../features/calendar-notes.ts";
+import {calendarNote,markNote,noteLines,searchCalendar,transferNote,writeNote} from "../features/calendar-notes.ts";
 import {calendarHoliday,editHolidays} from "../features/calendar-holidays.ts";
 import {calendarLayout,calendarDayView} from "../scene/calendar-layout.ts";
 import {checkedHead} from "../platform/workspace-store.ts";
@@ -210,8 +210,23 @@ test("dates stay unlabelled across months and years, including schedules on form
   assert.doesNotMatch(markdown,/元旦/);
 });
 
+test("quick edits preserve line identity, completion and color, even with blank draft rows",()=>{
+  const value="同名\n\n✓ 🔵 同名\n同名";
+  assert.equal(writeNote(value,2," 调整 "),"同名\n\n✓ 🔵 调整\n同名");
+  assert.equal(writeNote(value,2,""),"同名\n\n同名");
+  assert.equal(writeNote(value,undefined,"下一条"),value+"\n下一条");
+  assert.equal(writeNote("",undefined,"  新增  "),"新增");
+  assert.equal(writeNote(value,undefined," "),value);
+  assert.throws(()=>writeNote(value,1,"改错行"));
+  assert.throws(()=>writeNote(value,0,"两\n行"));
+  assert.throws(()=>writeNote("甲".repeat(3999),undefined,"乙"),/4000/);
+  assert.throws(()=>writeNote(value,2,"乙".repeat(4000)),/4000/);
+});
+
 test("compact cells reveal legible text on zoom, overflow opens checklist and date labels are independent of weekends",()=>{
   const item=editDay(calendar(),leap,"开会\n审核\n归档\n提交");
+  const fitted=calendarLayout(item)(.35).find(p=>p.kind==="text"&&p.text==="29");
+  assert.ok(fitted?.kind==="text"&&fitted.size*.35>=11);
   for(const size of [{width:420,height:420},{width:294,height:276}]){
     const paint=calendarLayout({...item,...size});
     assert.ok(!paint(1).some(p=>p.kind==="text"&&p.text==="开会"));
@@ -220,7 +235,16 @@ test("compact cells reveal legible text on zoom, overflow opens checklist and da
   const overflow=calendarLayout(item)(1).find(p=>p.kind==="text"&&p.text==="另 2 条");
   assert.ok(overflow?.kind==="text");
   assert.equal(calendarDayView(item,leap,overflow.at,1),"list");
-  assert.equal(calendarDayView(item,leap,overflow.at,2),"write");
+  assert.equal(calendarDayView(item,leap,overflow.at,2),3);
+  for(const zoom of [1,2]){
+    const notes=calendarLayout(item)(zoom).filter(p=>p.kind==="text"&&item.entries[leap].split("\n").includes(p.text));
+    assert.equal(notes.length,zoom===1?2:4);
+    notes.forEach((p,index)=>{
+      assert.ok(p.kind==="text");
+      assert.equal(calendarDayView(item,leap,p.at,zoom),index);
+      assert.equal(calendarDayView(item,leap,p.at,.4),"write");
+    });
+  }
   const labels=(weekends:boolean)=>calendarLayout({...item,weekends})().flatMap(p=>p.kind==="text"?[p.text]:[]);
   assert.deepEqual(labels(true),labels(false));
   assert.deepEqual(labels(true).filter(s=>/春节|休|班/.test(s)),[]);

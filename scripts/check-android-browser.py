@@ -576,18 +576,32 @@ def check_phone_calendar(page):
     page.locator("#toggle-creation").tap()
     page.locator("#tool-calendar-compact").tap()
     page.touchscreen.tap(30, 130)
-    # Second week, well inside the month regardless of weekday alignment.
-    page.touchscreen.tap(210, 360)
     panel = page.locator("#calendar-editor")
+    # The compatibility click after a tap must never activate a newly revealed button.
+    lead = page.evaluate("() => {const d=new Date();d.setDate(1);return (d.getDay()+6)%7}")
+    for col, x in enumerate((45, 210, 350)):
+        if x >= page.viewport_size["width"]:
+            continue
+        page.touchscreen.tap(x, 360)
+        expect(panel.locator("#calendar-edit-day")).to_contain_text(f"月{8-lead+col}日")
+        expect(panel.locator(".day-jump")).to_be_hidden()
+        expect(panel.locator(".day-month")).to_be_visible()
+        assert panel.evaluate("e=>e.scrollWidth<=e.clientWidth")
+        panel.locator("[data-save]").tap()
+    page.touchscreen.tap(45, 360)
+    panel.locator('[data-mode="write"]').tap()
     field = panel.locator("textarea")
     field.fill("当天安排")
     holiday = panel.locator("#calendar-holiday")
+    panel.locator("[data-label]").tap()
     holiday.fill("纪念日")
     assert panel.evaluate("e=>e.scrollWidth<=e.clientWidth")
     panel.locator("[data-mode=list]").tap()
     panel.locator("input[type=checkbox]").tap()
     assert panel.evaluate("e=>e.scrollWidth<=e.clientWidth")
-    panel.locator(".day-list button").tap()
+    panel.locator(".day-reschedule").tap()
+    expect(panel.locator("[data-save]")).to_be_hidden()
+    assert panel.evaluate("e=>e.scrollWidth<=e.clientWidth")
     panel.locator("[data-copy]").tap()
     panel.locator("[data-mode=write]").tap()
     expect(field).to_have_value("✓ 当天安排")
@@ -1024,7 +1038,7 @@ if __name__ == "__main__":
                 check(browser, *viewport, pen_only=args.pen_only)
         if not args.pen_only:
             if not args.gestures_only:
-                for viewport in ((280, 650), (390, 844)):
+                for viewport in ((280, 650), (360, 800), (390, 844), (412, 915)):
                     check(browser, *viewport, calendar=True)
             for viewport in ((390, 844), (1024, 768)):
                 check(browser, *viewport, gestures=True)
