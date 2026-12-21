@@ -259,6 +259,7 @@ const segmentPicker=required<HTMLInputElement>("path-segment");
 const fitButton=required<HTMLButtonElement>("fit"),redoButton=required<HTMLButtonElement>("redo");
 const bridgePage=source.kind==="cli";
 const embeddedProject=source.kind==="local"?source.embeddedProject:undefined;
+const portable=source.kind==="local"?source.portable:undefined;
 const nativeWorkspace=usesNativeWorkspace(source);
 const desktop=nativeWorkspace&&usesWindowsProjectFiles();
 const desktopProperties=desktop?new DesktopProperties(required("desktop-property-scopes"),mindPanelFields):undefined;
@@ -276,8 +277,9 @@ const practiceTarget=root.querySelector<HTMLElement>("#practice-target");
 let centerPracticeOnOpen=Boolean(practice);
 const startingBoard=practice?.document??(desktop||newNativeWindow||android?emptyBoard():demo);
 ui.patch("project-new",{hidden:!desktop&&!android});
-ui.patch("file-recovery",{hidden:desktop});
+ui.patch("file-recovery",{hidden:desktop||!!portable});
 for(const id of ["desktop-open","desktop-save-as","desktop-legacy-open"])ui.patch(id,{hidden:!desktop});
+if(portable)ui.patch("desktop-save-as",{hidden:false});
 ui.patch("desktop-settings-open",{hidden:!nativeWorkspace});
 if(desktop)ui.patch("project-open",{caption:"导入为副本…",title:"导入为未命名画板", "aria-label":"导入为副本"});
 let liveCommands: Awaited<ReturnType<typeof attachBridge>>|undefined;
@@ -708,7 +710,7 @@ let importedVersion:BoardDocument["schemaVersion"]|undefined;
 let hasStorage=false, requireChoice=false, unreadableCopy=false;
 let recoveryChoices:CopySlot[]=[];
 let saveConflict=false;
-const localCopies=bridgePage||desktop?undefined:openLocalBoardCopies(window,lifetime.signal);
+const localCopies=bridgePage||desktop||portable?undefined:openLocalBoardCopies(window,lifetime.signal);
 
 async function inspectCopies(startup=false):Promise<Copies>{
   const result=await localCopies!.inspect(startup);
@@ -1333,6 +1335,7 @@ function updateStatus() {
     recovery?.state==="unavailable"?(manualLockHint??"现场存储不可用，可手动保存或导出工程。"):undefined) ??
     calendarStatus ?? (savedHint&&auto?savedHint+" · "+auto:savedHint) ?? manualLockHint ?? (
     bridgePage?(editor.dirty?"CLI 会话 · 磁盘有待保存的修改":"CLI 会话 · 已从磁盘同步"):
+    portable?(editor.dirty?"已修改 · 请另存为":"工程副本"):
     storageRead==="checking"?"正在检查本地画板…":
     !hasStorage?(android?"无法保存在此设备，请导出项目":"浏览器无法持久保存，请导出项目"):
     storageRead==="failed"?"本地画板读取失败，可重试打开或导出当前项目":
@@ -1366,9 +1369,9 @@ function updateStatus() {
   const notice=warning&&temporaryNotice?warning+" · "+temporaryNotice:warning??temporaryNotice;
   if(nativeWorkspace||android)ui.patch("canvas-notice",{hidden:!notice,caption:notice});
   ui.patch("save",{disabled:Boolean(reopening||ink.drawing||(bridgePage?!liveCommands:desktop?
-    storageRead==="checking"||saving||importBusy:android?choosingDesktopFile||importBusy:!canSaveLocally())),
+    storageRead==="checking"||saving||importBusy:portable?saving||importBusy:android?choosingDesktopFile||importBusy:!canSaveLocally())),
     ...(bridgePage||desktop?{title:"保存到工程文件","aria-label":"保存到工程文件"}:{})});
-  const switching=reopening||Boolean(desktop&&saving);
+  const switching=reopening||Boolean((desktop||portable)&&saving);
   const labeled=Boolean(alternates.length&&selected);
   ui.patch("open",{disabled:switching||storageRead==="checking"||!selected,caption:labeled?copyLabels[selected!]:"重开最近保存",
     title:labeled?"打开本地"+copyLabels[selected!]:"打开当前使用的本地画板"});
@@ -2394,6 +2397,10 @@ function unobstructedWidth(canvasWidth=width){
   return edge>canvasWidth/2&&edge<canvasWidth?edge:canvasWidth;
 }
 function canvasViewport(revealCanvas=false):CanvasViewport{
+  if(portable&&root.inert){
+    const w=viewport.clientWidth,h=viewport.clientHeight;
+    return {width:w,height:h,occlusions:[{id:"host",edge:"top",left:w-108,right:w,top:0,bottom:50}]};
+  }
   // The compact layer sheet can cover almost the entire board.
   if(revealCanvas&&compactPanels?.matches)dismissCanvasPanel();
   const w=viewport.clientWidth,h=viewport.clientHeight,rect=viewport.getBoundingClientRect();
@@ -5548,6 +5555,21 @@ async function preserveDesktopBeforeOpen():Promise<boolean>{
 }
 
 async function save(){
+  if(portable){
+    if(saving||reopening||importsBusy()||ink.drawing||textOverlay.active)return;
+    const {doc,generation}=editor,revision=editor.history.revision;
+    saving++;savedHint=undefined;updateStatus();
+    try{
+      const result=await portable.saveAs(currentBoardTitle(),name=>
+        projectDownload(doc,vault,{title:name,fileName:name+".mgcanvas"},"editable",lifetime.signal));
+      if(result&&generation===editor.generation&&!lifetime.signal.aborted){
+        if(result.saved)editor.markSaved(generation,revision);
+        savedHint=result.message+(revision===editor.history.revision?"":" · 仍有新修改");
+      }
+    }catch(error){savedHint="另存失败 · "+String(error);}
+    finally{saving--;if(!lifetime.signal.aborted)updateStatus();}
+    return;
+  }
   if(desktop)return saveToProjectFile();
   if(android)return exportProjectFile("archive");
   if(bridgePage){
@@ -5686,6 +5708,7 @@ function restoreTextDraft(draft:TextDraft){
   textOverlay.restoreDraft(draft);
 }
 async function startBrowserWorkspace(){
+  if(portable){storageRead="ready";return;}
   if(desktop){storageRead="ready";readDesktopCloseMode();textOverlay.onDraftChange=desktopEdited;return;}
   const generation=editor.generation;
   const path=window.location?.pathname;
@@ -6485,7 +6508,7 @@ listen(desktopSettings,"click",event=>{
 ui.on("desktop-settings-open","click",()=>openDesktopSettings());
 ui.on("desktop-drafts-open","click",()=>openDesktopSettings("save"));
 ui.on("desktop-legacy-open","click",()=>void openLegacyDesktop());
-ui.on("desktop-save-as","click",()=>void saveToProjectFile("choose"));
+ui.on("desktop-save-as","click",()=>{if(portable)void save();else void saveToProjectFile("choose");});
 ui.on("desktop-rename","keydown",()=>canvas.focus({preventScroll:true}));
 ui.on("desktop-rename","blur",event=>{
   if(!desktop||closingDesktop||reopening||!(event.target instanceof HTMLInputElement))return;
@@ -7343,7 +7366,10 @@ const canvasTools=createCanvasTools({editor,vault:()=>vault,scene:projector,focu
     if(bridgePage)return liveCommands??reject("BUSY","The authorized page has not finished opening");
     return currentLocalCommands();
   }});
-if(embeddedProject)adopt(decodeProject(embeddedProject),false);
+if(portable){
+  adopt(portable.initial,true);
+  portable.bind({fit,zoomAt:(p,factor)=>editor.zoomAt(p,factor),pan:delta=>editor.pan(delta)},lifetime.signal);
+}else if(embeddedProject)adopt(decodeProject(embeddedProject),false);
 if(!bridgePage){
   const ready=startBrowserWorkspace().finally(()=>{if(lifetime.signal.aborted)return;updateStatus();void exposeCanvasTools(window,document,canvasTools,lifetime.signal);});
   if(desktop){

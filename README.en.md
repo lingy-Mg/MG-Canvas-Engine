@@ -53,7 +53,7 @@ The source is publicly available under the **MG Canvas Engine Non-Commercial Sof
 
 ## Install the AI diagramming skill
 
-You can use the skill without the app source code. Unzip the full `mg-canvas-diagrams` folder into `~/.agents/skills/` and try “Use $mg-canvas-diagrams to draw an order fulfillment architecture.” With [Visualize](https://learn.chatgpt.com/docs/visualizations) available, Codex prioritizes inline editing for architecture diagrams, flowcharts, mind maps and mixed boards. Scroll to zoom, drag empty space to pan or search for a node. Choose **另存为** at the bottom and confirm the request to save a new project. An offline browser editor is available if the board exceeds the preview size budget or inline display is unavailable.
+You can use the skill without the source code. Unzip the full `mg-canvas-diagrams` directory into `~/.agents/skills/` and [register its local MCP App](docs/AI-CLI.md#在-codex-app-里画图和另存). In a compatible client, open a preview, choose **编辑** to expand the web workbench, and **另存为** to save a new project alongside the original. The self-contained offline page uses the same workbench and downloads the new file in a browser.
 
 To install with Node.js, run this command in the target project. Keep the `-a` options for the clients you use, or add `-g` for a personal installation.
 

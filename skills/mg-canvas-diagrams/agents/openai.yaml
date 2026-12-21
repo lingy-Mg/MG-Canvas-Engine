@@ -1,4 +1,4 @@
 interface:
   display_name: "图个明白 · 可编辑画板"
-  short_description: "在对话中缩放、编辑架构图、流程图和脑图，另存为图个明白工程"
-  default_prompt: "用 $mg-canvas-diagrams 将我的内容画成可编辑画板，优先在对话中展示，支持另存为 .mgcanvas。"
+  short_description: "在 Codex 预览画板，展开图个明白工作台编辑和另存工程"
+  default_prompt: "用 $mg-canvas-diagrams 将我的内容画成原生工程，在对话中预览，点编辑展开完整工作台，支持另存为 .mgcanvas。"

@@ -1,6 +1,6 @@
 # 从任务找到画板操作
 
-Codex App 的[对话画板](inline-board.md)使用 `inline-board.py render` 生成可缩放的画板，`save` 保存快照，`save --base` 将修改合并成新工程。这些入口独立于磁盘批次与实时 MCP，不修改已打开的窗口。
+[对话画板](inline-board.md)通过本地 MCP App 的 `show_board` 预览工程。工作台内的「另存为」新建副本。`inline-board.py render` 可导出带同一工作台的离线页面。两者都独立于磁盘批次和桌面实时 MCP，不会修改已打开的桌面窗口。
 
 先查所用构建。磁盘用 `mgcanvas.py tools --op 操作名` 查看 `details.required`、`optional`、`example` 和限制。旧构建可能只列字段。实时用 `tools/list` 查操作名与参数简表，`canvas_read {"detail":"status","ops":["table"]}` 按需查完整 Schema。下表列出当前源码的能力。操作不存在时，改用明确支持它的后端、独立副本或工作台入口。不要在原件上试写。
 

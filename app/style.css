@@ -67,6 +67,41 @@ button:disabled{cursor:default;opacity:.45}
   height:100vh;height:100dvh;isolation:isolate
 }
 #workspace.native-workspace{grid-template-areas:"viewport";grid-template-rows:minmax(0,1fr)}
+/* The embedded page uses the same mounted canvas in both modes. The host owns
+   the upper-right corner. Keep all preview controls below the picture. */
+html[data-board-mode=preview] #workspace{
+  grid-template-areas:"viewport";grid-template-rows:minmax(0,1fr);height:calc(100dvh - 54px)
+}
+html[data-board-mode=preview] :is(#workspace>.header,#workspace>#layers-panel,#viewport>:not(#canvas),#root>dialog){display:none!important}
+html[data-board-mode=preview] #root{pointer-events:none}
+.board-preview{position:fixed;inset:0;z-index:1000;display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) 54px}
+.board-surface{cursor:grab;touch-action:none;user-select:none}
+.board-surface[data-panning]{cursor:grabbing}
+.board-preview footer,.board-copy form>div{display:flex;align-items:center;gap:6px}
+.board-preview footer{padding:6px 12px;background:var(--surface);border-top:1px solid var(--line)}
+.board-preview strong{flex:1;min-width:0;text-overflow:ellipsis;overflow:hidden;white-space:nowrap}
+.board-preview .workspace-command,.board-copy .workspace-command{min-width:36px;height:36px;padding-inline:10px}
+.board-primary.workspace-command{background:var(--brand);color:var(--on-brand);font-weight:600;padding-inline:16px}
+.board-primary.workspace-command:hover{background:var(--brand-hover)}
+.board-copy{background:var(--surface);color:var(--text);padding:20px;width:min(368px,92vw);border:1px solid var(--line);border-radius:var(--radius-panel);margin:auto}
+.board-copy::backdrop{background:#0006}
+.board-copy form,.board-copy label{display:grid;gap:10px;min-width:0}
+.board-copy label{gap:4px}
+.board-copy input{background:var(--well);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:9px;min-width:0;width:100%}
+.board-copy small{overflow-wrap:anywhere;color:var(--secondary)}
+.board-copy form>div{justify-content:flex-end}
+html[data-board-host=app][data-board-mode=edit] #workspace{
+  padding:max(0px,var(--host-top,0px)) var(--host-right,0px) var(--host-bottom,0px) var(--host-left,0px)
+}
+html[data-board-host=app] #workspace>.header{padding-right:max(112px,var(--header-inset));flex-wrap:wrap;gap:6px}
+@media(max-width:820px){
+  html[data-board-host] #workspace>.header{flex-wrap:wrap;gap:4px}
+  html[data-board-host] .header-document{max-width:100%;gap:4px}
+  html[data-board-host=app] #workspace>.header{padding-right:var(--header-inset)}
+  html[data-board-host=app] .header-document{width:100%;padding-right:96px;min-height:44px}
+  html[data-board-host] .header-project{flex:1;overflow:hidden}
+  html[data-board-host] .header-canvas-actions{max-width:100%;flex-wrap:wrap}
+}
 #workspace.windows-workspace{grid-template-areas:"header" "viewport";grid-template-rows:var(--desktop-toolbar-height) minmax(0,1fr)}
 .practice-welcome,.practice-guide{background:var(--surface);color:var(--text)}
 #workspace:has(#desktop-file-center[open]) :is(.practice-welcome,.practice-guide){visibility:hidden}

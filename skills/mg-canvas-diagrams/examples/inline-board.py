@@ -1,245 +1,244 @@
-"""Render an editable v3 board or save a new copy. Python standard library only."""
+"""Portable Map It Out workbench. Standard-library MCP Apps server and offline export."""
 
 import argparse
 from base64 import b64decode, b64encode
-from hashlib import sha256
-from html import escape, unescape
+from collections import OrderedDict
+import gzip
 import json
 from pathlib import Path
 import re
+import secrets
 import sys
-import zlib
+from zipfile import BadZipFile
 
-from project_file import PROJECT_LIMIT, new_output
-
-
-TEMPLATE = Path(__file__).resolve().parents[1] / "assets" / "inline-board.html"
-ENGINE = TEMPLATE.with_suffix(".js")
-INLINE_BYTES = 1_000_000
+from project_file import PROJECT_LIMIT, asset_entry, new_output, open_package
 
 
-def require(ok, message):
-    if not ok:
+ENGINE = Path(__file__).resolve().parents[1] / "assets" / "workspace.html.gz"
+URI = "ui://mg-canvas/workspace.html"
+MIME = "text/html;profile=mcp-app"
+CHUNK = 192 * 1024
+ERRORS = (OSError, ValueError, KeyError, TypeError, RecursionError, BadZipFile)
+
+
+def require(condition, message):
+    if not condition:
         raise ValueError(message)
 
 
-def fields(row, required, optional=""):
-    require(isinstance(row, dict) and set(required.split()) <= row.keys()
-            and row.keys() <= set((required + " " + optional).split()),
-            "字段不属于对话画板，请用完整工具处理，保留原工程。")
+def encode(value):
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
 
 
-def identifier(value):
-    require(isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}", value)
-            and value not in {"constructor", "hasOwnProperty", "isPrototypeOf", "propertyIsEnumerable",
-                              "toLocaleString", "toString", "valueOf"}, "不支持的 ID。")
-    return value
-
-
-def point(value):
-    fields(value, "x y")
-    require(all(type(v) is int and abs(v) < 2**53 for v in value.values()), "需要整数世界坐标。")
-
-
-def check_topics(topics):
-    require(isinstance(topics, list) and topics, "脑图缺少主题。")
-    parents = {}
-    for topic in topics:
-        require(isinstance(topic, dict) and isinstance(topic.get("text"), str), "请检查主题文字。")
-        key = identifier(topic.get("id"))
-        require(key not in parents and "childIds" not in topic, "检查主题 ID 和 parentId。")
-        parent = topic.get("parentId")
-        parents[key] = identifier(parent) if parent is not None else None
-    require(list(parents.values()).count(None) == 1, "每棵脑图需要一个根主题。")
-    done = set()
-    for key in parents:
-        path = set()
-        while key is not None and key not in done:
-            require(key in parents and key not in path, "父主题不存在或形成循环。")
-            path.add(key)
-            key = parents[key]
-        done.update(path)
-    return parents
-
-
-def check_board(board):
-    # The bundled native decoder validates geometry and styles before editing. This portable
-    # entry point checks supported data, identity and references even with no runtime installed.
-    fields(board, "format version id objects", "title fileName theme baseVersion")
-    require(board["format"] == "mg-canvas.project" and type(board["version"]) is int
-            and board["version"] == 3, "需要易读工程 v3。")
-    identifier(board["id"])
-    require(all(isinstance(board.get(key, ""), str) for key in ("title", "fileName", "theme")), "名称需要文本。")
-    rows = board["objects"]
-    require(isinstance(rows, list) and rows, "画板缺少对象。")
-    objects, maps = {}, {}
-    for row in rows:
-        require(isinstance(row, dict) and identifier(row.get("id")) not in objects, "请检查对象和重复 ID。")
-        require("interaction" not in row and "assetId" not in row, "交互组件和资源请用完整工具处理。")
-        key, kind = row["id"], row.get("kind")
-        objects[key] = row
-        if kind == "mindmap":
-            point(row.get("origin"))
-            maps[key] = check_topics(row.get("topics"))
-        elif kind in ("shape", "text", "section"):
-            point(row.get("at"))
-            require(all(type(row.get(k, 1)) is int and row.get(k, 1) > 0 for k in ("width", "height")),
-                    "请检查节点尺寸。")
-        else:
-            require(kind == "connector", "请用完整工具保留未支持的对象。")
-        require(all(isinstance(row.get(k, ""), str) for k in ("label", "title", "text")), "请检查文字。")
-    for link in rows:
-        if link["kind"] != "connector":
-            continue
-        for end in (link.get("from"), link.get("to")):
-            if isinstance(end, str):
-                require(end in objects and objects[end]["kind"] == "shape", "连线端点无效。")
-            elif isinstance(end, dict) and end.get("kind") == "anchor":
-                target = identifier(end.get("objectId"))
-                require(target in objects and target != link["id"], "连线目标无效。")
-                if "topicId" in end:
-                    require(identifier(end["topicId"]) in maps.get(target, {}), "主题端点无效。")
-            else:
-                require(isinstance(end, dict) and end.get("kind") == "free", "连线端点无效。")
-                point(end.get("point"))
-
-
-def encode(board):
-    return json.dumps(board, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
-
-
-def revision(board):
-    return sha256(encode(board).encode()).hexdigest()
-
-
-def apply_edits(board, request):
-    fields(request, "format version id base title fileName changes")
-    require(type(request["version"]) is int and request["version"] == 1
-            and request["id"] == board["id"] and request["base"] == revision(board),
-            "初始画板与编辑请求不一致，请使用原对话对应的预览或原始易读工程。")
-    require(isinstance(request["changes"], list), "需要修改列表。")
-    objects = {obj["id"]: obj for obj in board["objects"]}
-    topics = {}
-    for edit in request["changes"]:
-        fields(edit, "id fields", "topicId")
-        obj = objects.get(identifier(edit["id"]))
-        require(obj is not None, "找不到修改对象。")
-        kind = obj["kind"]
-        if "topicId" in edit:
-            require(kind == "mindmap", "需要脑图。")
-            if obj["id"] not in topics:
-                topics[obj["id"]] = {t["id"]: t for t in obj["topics"]}
-            obj = topics[obj["id"]].get(identifier(edit["topicId"]))
-            require(obj is not None, "找不到修改主题。")
-            kind = "topic"
-        values = edit["fields"]
-        fields(values, "", {"shape": "at label fill stroke", "text": "at text", "section": "title",
-                            "mindmap": "origin", "topic": "text", "connector": "label"}[kind])
-        for key, value in values.items():
-            if key in ("at", "origin"):
-                point(value)
-            else:
-                require(isinstance(value, str), "修改值需要文本。")
-                if key in ("fill", "stroke"):
-                    require(re.fullmatch("#[a-fA-F0-9]{6}", value), "需要 #RRGGBB 颜色。")
-                if key == "title":
-                    require(value.strip() and not re.search(r"[\r\n]", value) and
-                            len(value.encode("utf-16-le")) <= 240, "请检查区域标题。")
-        obj.update(values)
-    return {**board, "title": request["title"], "fileName": request["fileName"]}
-
-
-def read_input(path):
-    if path == "-":
-        raw = sys.stdin.buffer.read(PROJECT_LIMIT+1)
+def check_project(board):
+    # The workbench decodes the full native schema. No duplicate list of editable
+    # fields, supported objects, topics or styles lives in the transport.
+    require(isinstance(board, dict) and board.get("format") == "mg-canvas.project"
+            and type(board.get("version")) is int, "请使用 .mgcanvas 工程。")
+    if board["version"] == 3:
+        require(isinstance(board.get("objects"), list) and isinstance(board.get("id"), str), "缺少画板对象。")
     else:
-        with Path(path).open("rb") as source:
-            raw = source.read(PROJECT_LIMIT+1)
-    require(len(raw) <= PROJECT_LIMIT, "输入超出工程读取范围。")
-    text = raw.decode("utf-8-sig")
-    if Path(path).suffix.lower() == ".html":
-        # Read only the original data node. Never execute the preview.
-        match = re.search(r'<div class="mg-data" hidden>([^<]*)</div>', text)
-        require(match, "找不到预览中的初始工程。")
-        text = unescape(match.group(1))
-        if text.startswith("zlib:"):
-            inflater = zlib.decompressobj()
-            raw = inflater.decompress(b64decode(text[5:], validate=True), PROJECT_LIMIT+1)
-            require(len(raw) <= PROJECT_LIMIT and inflater.eof and not inflater.unused_data, "预览数据损坏或过大。")
-            text = raw.decode()
-    return json.loads(text)
+        require(board["version"] == 1 and isinstance(board.get("document"), dict)
+                and isinstance(board.get("assets"), dict), "无法识别工程版本。")
 
 
-def render(board, output, offline):
-    require(output.suffix.lower() == ".html", "预览文件应使用 .html 扩展名。")
-    template = TEMPLATE.read_text(encoding="utf-8")
-    # The host reads a literal HTML fragment. Keep JSON string escapes inside the text node.
-    data = encode(board)
-    payload = escape(data, quote=False).replace("\\", "&#92;")
-    engine = ENGINE.read_text(encoding="utf-8")
-    template = (template.replace("/* mg-engine */", engine)
-                .replace("<!--board-revision-->", revision(board)))
-    if not offline and len(template.encode()) + len(payload.encode()) >= INLINE_BYTES:
-        # Preserve every object when a raw project would exceed the conversation budget.
-        payload = "zlib:" + b64encode(zlib.compress(data.encode())).decode("ascii")
-    fragment = template.replace("<!--board-data-->", payload)
-    if not offline:
-        require(len(fragment.encode()) < INLINE_BYTES, "超出对话预览容量，请加 --offline 保留完整画板。")
-    if offline:
-        fragment = ('<!doctype html><html lang="zh-CN"><meta charset="utf-8">'
-                    '<meta name="viewport" content="width=device-width,initial-scale=1">'
-                    '<meta name="color-scheme" content="light dark"><title>图个明白 · 画板编辑器</title>'
-                    '<body style="max-width:1024px;margin:4vh auto;padding:0 8px">'
-                    + fragment + '</body></html>')
+def load_board(path):
+    with open_package(path) as (board, archive):
+        if archive is not None:
+            # Rehydrate the v1 envelope for the same decoder used by the workbench.
+            board = {**board, "format": "mg-canvas.project", "version": 1, "assets": {
+                key: b64encode(archive.read(asset_entry(key))).decode("ascii")
+                for key in board["document"]["assets"]
+            }}
+        check_project(board)
+        data = encode(board).encode()
+        require(len(data) <= PROJECT_LIMIT, "解包后的画板超过工程读取上限。")
+        return data
+
+
+def workbench(data=None):
+    with gzip.open(ENGINE, "rt", encoding="utf-8") as source:
+        html = source.read()
+    marker = "<!-- mgcanvas-input -->"
+    require(html.count(marker) == 1, "请更新完整技能包。")
+    mode = " data-mcp" if data is None else ""
+    value = "" if data is None else data.decode().replace("<", "\\u003c")
+    return html.replace(marker, f'<script id="mgcanvas-embed" type="application/json"{mode}>{value}</script>')
+
+
+def render(source, output):
+    require(output.suffix.lower() == ".html", "请使用 .html 扩展名。")
+    html = workbench(load_board(source))
     with new_output(output) as tmp:
-        tmp.write_bytes(fragment.encode())
-    return output
+        tmp.write_bytes(html.encode())
+    return {"path": str(output.resolve())}
 
 
-def save(board, directory):
-    name = board.get("fileName", "")
-    require(name.endswith(".mgcanvas"), "需要 .mgcanvas 文件名。")
-    stem = name[:-9]
-    require(0 < len(stem) <= 80 and stem == stem.strip() and not stem.endswith(".")
-            and not re.search(r'[<>:"/\\|?*\x00-\x1f]', stem)
-            and not re.match(r"^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(\.|$)", stem, re.I),
-            "文件名不能含目录、保留名或特殊字符。")
-    for index in range(1, 1001):
-        output = directory / (stem + (f" ({index})" if index > 1 else "") + ".mgcanvas")
-        data = encode({**board, "fileName": output.name})
-        require(len(data.encode()) <= PROJECT_LIMIT, "超出工程文件大小。")
+def check_name(name):
+    require(isinstance(name, str) and 0 < len(name) <= 80 and name == name.strip()
+            and not name.endswith(".") and not re.search(r'[<>:"/\\|?*\x00-\x1f]', name)
+            and not re.match(r"^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(\.|$)", name, re.I),
+            "请输入有效的文件名，不含目录。")
+
+
+def save_copy(data, name, directory):
+    check_name(name)
+    board = json.loads(data)
+    check_project(board)
+    require(board["version"] == 3, "工作台应提供完整易读工程。")
+    for number in range(1, 1001):
+        path = directory / (name + (f" ({number})" if number > 1 else "") + ".mgcanvas")
+        output = encode({**board, "title": name, "fileName": path.name}).encode()
+        require(len(output) <= PROJECT_LIMIT, "工程过大。")
         try:
-            with new_output(output) as tmp:
-                tmp.write_text(data, encoding="utf-8")
-            return output
+            with new_output(path) as staged:
+                staged.write_bytes(output)
+                require(staged.read_bytes() == output, "副本回读失败。")
+            return {"path": str(path)}
         except FileExistsError:
             continue
     raise ValueError("同名文件太多，请换名。")
 
 
+def tool(name, description, properties, ui, read_only=True):
+    return {"name": name, "description": description,
+            "inputSchema": {"type": "object", "properties": properties,
+                            "required": list(properties), "additionalProperties": False},
+            "_meta": {"ui": ui}, "annotations": {"readOnlyHint": read_only, "destructiveHint": False,
+                                                  "openWorldHint": False}}
+
+
+STRING = {"type": "string"}
+NUMBER = {"type": "integer", "minimum": 0}
+APP = {"visibility": ["app"]}
+TOOLS = [
+    tool("show_board", "在对话中预览本机 .mgcanvas 工程，点编辑展开图个明白工作台。传入已生成工程的绝对路径。",
+         {"path": STRING}, {"resourceUri": URI}),
+    tool("board_read", "读取当前预览的一段工程数据。", {"ticket": STRING, "offset": NUMBER}, APP),
+    tool("board_save_copy", "用户点击另存为后，在原工程目录创建新副本，绝不覆盖。",
+         {"ticket": STRING, "upload": STRING, "name": STRING, "size": NUMBER, "offset": NUMBER, "data": STRING},
+         APP, False),
+]
+
+
+class Boards:
+    """Bounded local sessions. The view can only save beside its own source."""
+
+    def __init__(self):
+        self.sessions = OrderedDict()
+
+    def call(self, method, args):
+        spec = next((item for item in TOOLS if item["name"] == method), None)
+        require(spec and isinstance(args, dict) and set(args) == set(spec["inputSchema"]["required"]),
+                "请求字段不匹配。")
+        if method == "show_board":
+            path = Path(args["path"])
+            require(path.is_absolute() and path.suffix.lower() == ".mgcanvas" and path.is_file()
+                    and not path.is_symlink(), "需要已有 .mgcanvas 工程的绝对路径。")
+            path = path.resolve(strict=True)
+            data = load_board(path)
+            while self.sessions and (len(self.sessions) >= 32 or
+                                     sum(len(s["data"]) + len(s["parts"]) for s in self.sessions.values())
+                                     + len(data) > 2 * PROJECT_LIMIT):
+                self.sessions.popitem(last=False)
+            ticket = secrets.token_urlsafe(24)
+            self.sessions[ticket] = {"data": data, "directory": path.parent, "parts": bytearray()}
+            return {"ticket": ticket, "size": len(data), "directory": str(path.parent)}
+        ticket = args["ticket"]
+        require(ticket in self.sessions, "本次预览已过期，请重新打开工程。")
+        state = self.sessions[ticket]
+        self.sessions.move_to_end(ticket)
+        offset = args["offset"]
+        require(type(offset) is int and offset >= 0, "无效的分段位置。")
+        if method == "board_read":
+            require(offset < len(state["data"]), "读取范围无效。")
+            return {"data": b64encode(state["data"][offset:offset+CHUNK]).decode("ascii")}
+        check_name(args["name"])
+        size = args["size"]
+        require(type(size) is int and 0 < size <= PROJECT_LIMIT and isinstance(args["data"], str)
+                and len(args["data"]) <= CHUNK*4//3, "工程数据长度无效。")
+        chunk = b64decode(args["data"], validate=True)
+        require(0 < len(chunk) == min(size-offset, CHUNK), "工程数据不完整。")
+        identity = (args["upload"], args["name"], size)
+        if offset == 0:
+            state.update(upload=identity, parts=bytearray())
+        require(state.get("upload") == identity and offset == len(state["parts"]), "副本传输顺序不匹配。")
+        require(sum(len(s["parts"]) for s in self.sessions.values()) + len(chunk) <= 2*PROJECT_LIMIT,
+                "同时保存的工程过多，请重试。")
+        state["parts"].extend(chunk)
+        if len(state["parts"]) < size:
+            return {"received": len(state["parts"])}
+        data, state["parts"] = state["parts"], bytearray()
+        state.pop("upload")
+        return save_copy(data, args["name"], state["directory"])
+
+
+def respond(boards, method, params):
+    if method == "initialize":
+        requested = params.get("protocolVersion")
+        return {"protocolVersion": requested if requested in ("2024-11-05", "2025-03-26", "2025-06-18",
+                                                             "2025-11-25") else "2025-11-25",
+                "serverInfo": {"name": "mg-canvas", "version": "1.0.0"},
+                "capabilities": {"tools": {}, "resources": {}}}
+    if method == "ping":
+        return {}
+    if method == "tools/list":
+        return {"tools": TOOLS}
+    if method == "resources/templates/list":
+        return {"resourceTemplates": []}
+    resource = {"uri": URI, "name": "图个明白", "mimeType": MIME}
+    if method == "resources/list":
+        return {"resources": [resource]}
+    if method == "resources/read":
+        require(params.get("uri") == URI, "未知工作台。")
+        return {"contents": [{**resource, "text": workbench(), "_meta": {
+            "ui": {"prefersBorder": True, "csp": {"connectDomains": [], "resourceDomains": []}},
+            "openai/ui": {"availableDisplayModes": ["inline", "fullscreen"]}}}]}
+    if method == "tools/call":
+        try:
+            result = boards.call(params["name"], params.get("arguments"))
+            message = result.get("path") or ("画板可编辑。未显示时可生成离线工作台。" if "ticket" in result else "OK")
+            return {"content": [{"type": "text", "text": message}], "structuredContent": result}
+        except ERRORS as error:
+            return {"isError": True, "content": [{"type": "text", "text": str(error)}]}
+    raise NotImplementedError(method)
+
+
+def serve():
+    boards = Boards()
+    for line in sys.stdin.buffer:
+        request_id = None
+        try:
+            request = json.loads(line)
+            require(isinstance(request, dict) and request.get("jsonrpc") == "2.0"
+                    and isinstance(request.get("params", {}), dict), "无效的 JSON-RPC 请求。")
+            if "id" not in request:
+                continue
+            request_id = request["id"]
+            response = {"result": respond(boards, request["method"], request.get("params", {}))}
+        except NotImplementedError:
+            response = {"error": {"code": -32601, "message": "Method not found"}}
+        except ERRORS as error:
+            response = {"error": {"code": -32602, "message": str(error)}}
+        sys.stdout.buffer.write((encode({"jsonrpc": "2.0", "id": request_id, **response})+"\n").encode())
+        sys.stdout.buffer.flush()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="action", required=True)
-    preview = commands.add_parser("render")
-    preview.add_argument("input", help="v3 JSON file or - for stdin")
+    commands.add_parser("serve", help="Start the local MCP Apps server over stdio")
+    preview = commands.add_parser("render", help="Generate a standalone, offline workbench")
+    preview.add_argument("input", type=Path)
     preview.add_argument("--out", required=True, type=Path)
-    preview.add_argument("--offline", action="store_true", help="Wrap as a standalone browser editor")
-    copy = commands.add_parser("save")
-    copy.add_argument("input", help="v3 JSON file or - for stdin")
-    copy.add_argument("--base", type=Path, help="Original HTML fragment or v3 board for an edit request")
-    copy.add_argument("--dir", type=Path, default=Path.cwd())
+    preview.add_argument("--offline", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
     try:
-        board = read_input(args.input)
-        if isinstance(board, dict) and board.get("format") == "mg-canvas.inline-edits":
-            require(args.action == "save" and args.base, "增量另存需要 --base 指定初始预览或原始工程。")
-            original = read_input(args.base)
-            check_board(original)
-            board = apply_edits(original, board)
-        check_board(board)
-        output = render(board, args.out, args.offline) if args.action == "render" else save(board, args.dir)
-        print(json.dumps({"path": str(output.resolve()), "objects": len(board["objects"])}, ensure_ascii=False))
-    except (OSError, ValueError, RecursionError, zlib.error) as error:
+        if args.action == "serve":
+            serve()
+        else:
+            print(encode(render(args.input, args.out)))
+    except ERRORS as error:
         parser.error(str(error))
 
 

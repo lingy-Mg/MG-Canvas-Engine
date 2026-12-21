@@ -57,7 +57,7 @@ export function WorkspaceApp({source}:{source:WorkspaceSource}){
     <div id="workspace" className={desktop?"native-workspace windows-workspace":native?"native-workspace":android?"android-workspace":undefined}>
       {desktop&&<DesktopWorkspaceChrome/>}
       {desktop&&<DesktopOnboarding/>}
-      {!native&&<><WorkspaceHeader android={android}/><LayersPanel/></>}
+      {!native&&<><WorkspaceHeader android={android} onPreview={source.kind==="local"?source.portable?.preview:undefined}/><LayersPanel/></>}
       <CanvasViewport bind={bind}>
         {native&&<NativeCanvasControls floatingSettings={!desktop}/>}
         {desktop&&<DesktopAnnouncement/>}

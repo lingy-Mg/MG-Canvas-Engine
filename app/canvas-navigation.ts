@@ -30,7 +30,7 @@ export function wheelIntent(event:WheelSample,page:Point,mode:WheelMode){
 
 // WebKit trackpads can deliver cumulative GestureEvent scales instead of Ctrl+wheel.
 // Direct screen contacts belong to the pointer handler, including on iPad.
-export function webkitPinch(canvas:HTMLCanvasElement,busy:()=>boolean,zoom:(at:Point,factor:number)=>void,signal?:AbortSignal){
+export function webkitPinch(canvas:HTMLElement,busy:()=>boolean,zoom:(at:Point,factor:number)=>void,signal?:AbortSignal){
   let previous:number|undefined;
   const reset=()=>{previous=undefined;};
   const onGesture=(raw:Event)=>{

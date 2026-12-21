@@ -4,16 +4,18 @@
 
 ## 在 Codex App 里画图和另存
 
-使用独立技能包就能画图，无需克隆仓库、编译软件或配置 MCP。解压后，确认 Windows 上的文件位置是 `%USERPROFILE%\.agents\skills\mg-canvas-diagrams\SKILL.md`，同级保留 `agents`、`assets`、`examples`、`references` 和许可。也可只放进当前项目的 `.agents/skills/`。不要重复嵌套同名目录。[Codex 技能发现规则](https://learn.chatgpt.com/docs/build-skills#where-codex-loads-local-skills)
+独立技能已包含图个明白网页工作台。保留 `assets`、`examples`、`references` 和许可，无需源码、Node.js、Windows 安装版或云端服务。用 Python 3 和 Codex CLI 注册一次本机 MCP App。Windows PowerShell 的默认安装路径如下。
 
-1. 在 Codex App 打开用于保存画板的工作文件夹，新开对话，输入 `$mg-canvas-diagrams` 选中技能。没有出现时重启客户端。可直接说「分区画出电商的下单、支付与履约架构，标明服务依赖和事件流向」。
-2. 客户端支持 [Visualize](https://learn.chatgpt.com/docs/visualizations) 时，优先展示可编辑画板。滚轮围绕指针缩放，拖动空白处平移。点百分比回到原尺寸，点「全图」查看整体，搜索文字或 ID 定位节点。选中后改文字，可拖动流程框、文字或脑图根主题。分支保留层级，自动排版。
-3. 点底部「另存为」，输入新文件名，点「请 Codex 保存」并确认发送。小图发送工程，大图只发送修改，由助手核对初始画板后在工作区另存完整 `.mgcanvas`。重名自动编号，以回复中的文件链接为准。若按钮没有响应，点「查看保存指令」，把选中的内容复制回同一对话发送。请在离开前另存。
-4. 对话无法显示或整图无损压缩后仍超出预览容量时，请助手「给我可离线编辑的网页和画板工程」。用普通浏览器打开离线编辑器，点「另存为 → 下载工程」。对方可用图个明白打开工程，或把工程交给装有该技能的助手继续编辑。重新打开网页会从初始内容开始。
+```powershell
+codex mcp add mg_canvas -- python -B -X utf8 "$HOME/.agents/skills/mg-canvas-diagrams/examples/inline-board.py" serve
+```
 
-技能使用 Python 3 标准库和随包的画布引擎，无需安装 Node.js。对话与离线页复用工作台的工程解析、布局和绘制，支持易读 v3 的形状、文字、分区、连线、多棵脑图及混排。没有固定的节点或主题数量上限。对话片段须小于 1 MB，离线页不受此预览限制。ZIP 工程、含附件、分组、锁或脚本的画板和完整工作台操作请用配套软件。脚本可自动查找安装目录中的 `mgcanvas.exe`，也可用 `--cli` 指定。操作打开的窗口另用实时 MCP。[模板和另存命令](../skills/mg-canvas-diagrams/references/inline-board.md)
+1. 新开 Codex 对话，输入「用 $mg-canvas-diagrams 分区画出订单、支付、库存和消息队列的依赖关系」。助手创建工程后调用 `show_board`。没有发现工具时，重启客户端并核对 `codex mcp get mg_canvas`。
+2. 支持 [MCP Apps](https://modelcontextprotocol.io/extensions/apps/overview) 时，先看可平移缩放的只读预览，点底部「编辑」展开完整网页工作台。编辑和预览切换时共用同一画布、选区和历史。宿主不提供全屏时会请求增加内嵌高度。
+3. 点顶部「另存为」或按 Ctrl+S，输入新名称。工作台把当前工程分段交给本地服务，原文件保持不变。新副本写到同一目录，重名自动编号。以界面显示的实际路径为准。关闭前请另存。
+4. 客户端无法显示嵌入界面时，请助手「给我自带完整工作台的离线网页」。用浏览器打开，点「编辑」，再「另存为」下载工程。即便接收者没有安装技能也能使用。重新打开网页从原始数据开始。网页包含工程和附件，注意保存范围。
 
-维护技能包时，在仓库根目录执行 `node scripts/build-inline-board.mjs` 从 `app/inline-board.ts` 生成随包脚本。执行 `node scripts/build-inline-board.mjs --check` 核对当前源码，运行 `python -B -X utf8 scripts/inline_board_browser.py` 验证对话和离线交互。
+[技能调用、格式与离线命令](../skills/mg-canvas-diagrams/references/inline-board.md)。这是独立的本机 stdio 服务，操作已经打开的桌面窗口仍使用实时 MCP。维护者用 `node scripts/build-board-app.mjs` 构建并压缩正式网页工作台。用 `node scripts/build-board-app.mjs --check` 比对网页构建与技能包，运行 `python -B -X utf8 scripts/inline_board_browser.py` 验证预览、展开、另存和重开。
 
 ## 工具目录
 

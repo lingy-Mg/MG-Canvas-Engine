@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import {spawnSync} from "node:child_process";
-import {randomBytes} from "node:crypto";
 import {cpSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
@@ -181,119 +180,93 @@ function runPython(...args: string[]) {
   return result;
 }
 
-test("standalone skill renders and saves v3 snapshots without a repository or an installed engine", t => {
-  const folder=mkdtempSync(join(tmpdir(),"mg-inline-"));
+test("standalone skill uses the web workbench for offline, archive and mixed-project previews",async t=>{
+  const folder=mkdtempSync(join(tmpdir(),"mg-workspace-"));
   t.after(()=>rmSync(folder,{recursive:true,force:true}));
-  const skill=join(folder,"mg-canvas-diagrams"), input=join(folder,"board.json");
-  for(const file of ["examples/inline-board.py","examples/project_file.py","assets/inline-board.html","assets/inline-board.js"])
+  const skill=join(folder,"mg-canvas-diagrams");
+  for(const file of ["examples/inline-board.py","examples/project_file.py","assets/workspace.html.gz"])
     cpSync(join(examples,"..",file),join(skill,file));
   const invoke=(...args:string[])=>runPython(join(skill,"examples/inline-board.py"),...args);
-  const flow=JSON.parse(readFileSync(join(examples,"inline-flow.mgcanvas"),"utf8"));
-  const guide=readFileSync(join(examples,"../references/inline-board.md"),"utf8");
-  const tree=JSON.parse(guide.split("```json")[1].split("```")[0]);
-  flow.objects[1].label="新地点 </div><script>1</script> & 茶";
-  tree.objects[0].topics[2].text="集合改到北门";
-  for (const board of [flow,tree]) {
-    board.fileName="周末计划.mgcanvas";
-    const preview=join(folder,board.id+".html");
-    writeFileSync(input,JSON.stringify(board));
-    const render=invoke("render",input,"--out",preview);
-    assert.equal(render.status,0,render.stderr);
-    const html=readFileSync(preview,"utf8");
-    assert.ok(!html.includes("<script>1</script>")&&!html.includes("<!--board-data-->"));
-    assert.ok(Buffer.byteLength(html)<1_000_000);
-    const saved=invoke("save",input,"--dir",folder);
-    assert.equal(saved.status,0,saved.stderr);
-    const name=board===flow?"周末计划.mgcanvas":"周末计划 (2).mgcanvas";
-    const path=join(folder,name);
-    assert.equal(realpathSync.native(JSON.parse(saved.stdout).path),realpathSync.native(path));
-    const raw=readFileSync(path,"utf8");
-    assert.deepEqual(JSON.parse(raw),{...board,fileName:name});
-    const {document}=decodeProject(raw);
-    if(board===tree){
-      const mind=document.objects.plan;
-      assert.ok(mind.kind==="mindmap"&&mind.topics.pack.childIds[0]==="ticket"&&mind.topics.ticket.text==="集合改到北门");
-    }else{
-      const edge=document.objects.sail;
-      assert.ok(edge.kind==="connector"&&edge.to.kind==="anchor"&&edge.to.objectId==="tower");
-    }
-  }
-  assert.deepEqual(JSON.parse(readFileSync(join(folder,flow.fileName),"utf8")),flow);
-  for(const bad of [
-    {...flow,fileName:"../escape.mgcanvas"}, {...flow,fileName:"CON.mgcanvas"},
-    {...flow,lockedIds:["tower"]}, {...flow,assets:[{id:"hidden"}]},
-    {...flow,objects:[...flow.objects,{kind:"connector",id:"dangling",from:"boat",to:"missing"}]},
-    {...tree,objects:[{...tree.objects[0],topics:[{id:"main",text:"A"},{id:"other",parentId:"other",text:"B"}]}]},
-  ]){
-    writeFileSync(input,JSON.stringify(bad));
-    assert.notEqual(invoke("save",input,"--dir",folder).status,0);
-  }
-  assert.ok(!existsSync(join(folder,"周末计划 (3).mgcanvas")));
-});
-
-test("conversation edits preserve large mixed boards, explicit routes and native topic trees",t=>{
-  const folder=mkdtempSync(join(tmpdir(),"mg-architecture-"));
-  t.after(()=>rmSync(folder,{recursive:true,force:true}));
-  const board=JSON.parse(readFileSync(join(examples,"architecture.mgcanvas"),"utf8"));
-  const source=join(folder,"source.mgcanvas"),fragment=join(folder,"preview.html"),request=join(folder,"changes.json");
-  const invoke=(...args:string[])=>runPython(join(examples,"inline-board.py"),...args);
-  for(let i=0;i<1000;i++)board.objects.push({
+  const mixed=JSON.parse(readFileSync(join(examples,"architecture.mgcanvas"),"utf8"));
+  mixed.objects[6].label="</script><script>unexpected()</script>";
+  for(let i=0;i<1000;i++)mixed.objects.push({
     kind:"shape",id:"service-"+i,at:{x:i%40*200,y:600+Math.floor(i/40)*100},label:"服务 "+i,
   });
   for(const layout of ["right","balanced"]){
     const topics=[{id:"root",text:"系统依赖"},...Array.from({length:300},(_,i)=>({
       id:"t"+i,text:"依赖项 "+i,parentId:i<10?"root":"t"+(i%10),
     }))];
-    board.objects.push({id:layout,kind:"mindmap",origin:{x:8500,y:layout==="right"?0:15000},layout,topics});
+    mixed.objects.push({id:layout,kind:"mindmap",origin:{x:8500,y:layout==="right"?0:15000},layout,topics});
   }
-  writeFileSync(source,JSON.stringify(board));
-  const render=invoke("render",source,"--out",fragment);
-  assert.equal(render.status,0,render.stderr);
-  const html=readFileSync(fragment,"utf8");
-  const base=html.match(/data-revision="([a-f0-9]{64})"/)?.[1];
-  assert.ok(base&&Buffer.byteLength(html)<1_000_000);
-  const delta={format:"mg-canvas.inline-edits",version:1,id:board.id,base,title:"修改后",fileName:"修改后.mgcanvas",
-    changes:[{id:"service-999",fields:{label:"服务的新名称".repeat(12),at:{x:-10,y:10}}},
-      {id:"balanced",topicId:"t299",fields:{text:"新依赖"}},
-      {id:"reserve",fields:{label:"库存预留"}}]};
-  const save=(...args:string[])=>invoke("save",request,"--dir",folder,...args);
-  writeFileSync(request,JSON.stringify(delta));
-  assert.notEqual(save().status,0);
-  assert.notEqual(save("--base",join(examples,"architecture.mgcanvas")).status,0);
-  for(const edit of [{id:"unknown",fields:{label:"?"}},{id:"reserve",fields:{to:"shop"}},
-    {id:"shop",fields:{at:{x:1}}},{id:"right",topicId:"root",fields:{parentId:"t1"}}]){
-    writeFileSync(request,JSON.stringify({...delta,changes:[edit]}));
-    assert.notEqual(save("--base",fragment).status,0);
+  const data=await boardFiles();
+  for(const [id,bytes] of Object.entries({...data,mixed:Buffer.from(JSON.stringify(mixed))})){
+    const input=join(folder,id+".mgcanvas"),out=join(folder,id+".html");
+    writeFileSync(input,bytes);
+    const render=invoke("render",input,"--out",out);
+    assert.equal(render.status,0,render.stderr);
+    assert.equal(realpathSync.native(JSON.parse(render.stdout).path),realpathSync.native(out));
+    const html=readFileSync(out,"utf8");
+    assert.ok(html.includes("data-mgcanvas-editor")&&!html.includes("<script>unexpected()"));
+    const payload=html.match(/<script id="mgcanvas-embed" type="application\/json">([^<]+)<\/script>/)?.[1];
+    assert.ok(payload);
+    const decoded=decodeProject(payload);
+    if(id==="mixed")assert.deepEqual(JSON.parse(payload),mixed);
+    else{
+      assert.equal(decoded.assets.length,2);
+      assert.deepEqual(decoded.document.order,decodeProject(data.editable.toString()).document.order);
+    }
+    assert.notEqual(invoke("render",input,"--out",out).status,0);
+    assert.deepEqual(readFileSync(input),bytes);
   }
-  writeFileSync(request,JSON.stringify(delta));
-  const saved=save("--base",fragment);
-  assert.equal(saved.status,0,saved.stderr);
-  const raw=readFileSync(join(folder,delta.fileName),"utf8");
-  const {document}=decodeProject(raw);
-  assert.equal(document.order.length,board.objects.length);
-  assert.deepEqual(JSON.parse(readFileSync(source,"utf8")),board);
-  for(const edit of delta.changes){
-    const object=board.objects.find((o:{id:string})=>o.id===edit.id);
-    Object.assign(edit.topicId?object.topics.find((o:{id:string})=>o.id===edit.topicId):object,edit.fields);
-  }
-  assert.deepEqual(JSON.parse(raw),{...board,title:delta.title,fileName:delta.fileName});
+});
 
-  // Budget is based on actual UTF-8 presentation bytes, after lossless compression.
-  board.objects.push({id:"detail",kind:"text",at:{x:0,y:0},text:"系统架构".repeat(80000)});
-  writeFileSync(source,JSON.stringify(board));
-  const packed=join(folder,"packed.html");
-  assert.equal(invoke("render",source,"--out",packed).status,0);
-  const packedHtml=readFileSync(packed,"utf8");
-  assert.ok(packedHtml.includes("hidden>zlib:")&&Buffer.byteLength(packedHtml)<1_000_000);
-  writeFileSync(request,JSON.stringify({...delta,base:packedHtml.match(/data-revision="([a-f0-9]{64})"/)?.[1]}));
-  assert.equal(save("--base",packed).status,0);
-  assert.deepEqual(JSON.parse(readFileSync(join(folder,"修改后 (2).mgcanvas"),"utf8")).objects,board.objects);
-  board.objects.at(-1).text=randomBytes(900000).toString("base64");
-  writeFileSync(source,JSON.stringify(board));
-  const offline=join(folder,"offline.html");
-  const full=invoke("render",source,"--out",offline);
-  assert.ok(full.status!==0&&full.stderr.includes("--offline")&&!existsSync(offline));
-  assert.equal(invoke("render",source,"--out",offline,"--offline").status,0);
+test("MCP Apps streams a large board and restricts save as to a new sibling project",t=>{
+  const folder=mkdtempSync(join(tmpdir(),"mg-mcp-"));
+  t.after(()=>rmSync(folder,{recursive:true,force:true}));
+  const check=runPython("-c",`
+import sys, runpy, json
+from base64 import b64decode, b64encode
+from pathlib import Path
+sys.path.insert(0,sys.argv[1])
+mod=runpy.run_path(str(Path(sys.argv[1])/"inline-board.py"))
+boards=mod["Boards"]()
+def call(method,**args):
+    return mod["respond"](boards,"tools/call",{"name":method,"arguments":args})
+folder=Path(sys.argv[2])
+original=folder/"original.mgcanvas"
+board=json.loads((Path(sys.argv[1])/"architecture.mgcanvas").read_bytes())
+board["objects"] += [{"id":"service-"+str(i),"kind":"shape","label":"服务 "+str(i),"at":{"x":i,"y":0}} for i in range(6000)]
+data=mod["encode"](board).encode()
+original.write_bytes(data)
+assert call("show_board",path="relative.mgcanvas")["isError"]
+assert call("show_board",path=str(Path(sys.argv[1])/"project_file.py"))["isError"]
+ticket=call("show_board",path=str(original))["structuredContent"]["ticket"]
+assert call("board_read",ticket="unknown",offset=0)["isError"]
+part=mod["CHUNK"]
+assert len(data)>part*2
+actual=b"".join(b64decode(call("board_read",ticket=ticket,offset=i)["structuredContent"]["data"])
+    for i in range(0,len(data),part))
+assert data==actual
+board["objects"][-1]["label"]="改名"
+data=mod["encode"](board).encode()
+def send(i,name="original"):
+    return call("board_save_copy",ticket=ticket,name=name,size=len(data),offset=i,upload="copy",
+                data=b64encode(data[i:i+part]).decode())
+for name in ("../escape","CON","D:invalid","/tmp/test"):
+    assert send(0,name)["isError"]
+assert send(part)["isError"]
+assert "received" in send(0)["structuredContent"]
+assert send(part*2)["isError"]
+assert list(folder.iterdir())==[original]
+for i in range(0,len(data),part):
+    result=send(i)
+assert Path(result["structuredContent"]["path"]).name=="original (2).mgcanvas"
+assert original.read_bytes()==actual
+`,examples,folder);
+  assert.equal(check.status,0,check.stderr);
+  const output=decodeProject(readFileSync(join(folder,"original (2).mgcanvas"),"utf8"));
+  const last=output.document.objects["service-5999"];
+  assert.ok(last.kind==="shape"&&last.label==="改名");
 });
 
 test("report example round-trips exact table data, page boundaries and layout checks across disk engines",async t=>{

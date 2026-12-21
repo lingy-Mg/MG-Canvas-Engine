@@ -4,7 +4,8 @@ import {HeaderCanvasActions,HeaderGlyph} from "./HeaderCanvasActions.tsx";
 
 const localCopies=["other","legacy","fourth","fifth","sixth","seventh","eighth","ninth","tenth"] as const;
 
-export function WorkspaceHeader({android=false}:{android?:boolean}){
+export function WorkspaceHeader({android=false,onPreview}:{android?:boolean;onPreview?:()=>void}){
+  const saveLabel=onPreview?"另存为":android?"保存工程副本":"保存";
   return <header className="header">
     <div className="header-document" role="group" aria-label="文件">
       <Control as="details" id="file-history" className="header-disclosure" name="workspace-header">
@@ -37,8 +38,9 @@ export function WorkspaceHeader({android=false}:{android?:boolean}){
         <Control as="strong" id="project-title" dir="auto">画板</Control>
         <Control as="span" id="status" role="status" aria-live="polite">未保存</Control>
       </div>
-      <Control as="button" id="save" className="workspace-command header-save" type="button" aria-label={android?"保存工程副本":"保存"} title={android?"保存工程副本…":"保存"}>
-        <HeaderGlyph name="save"/><span className="header-command-label">{android?"保存副本":"保存"}</span>
+      {onPreview&&<button className="workspace-command" type="button" onClick={onPreview}>预览</button>}
+      <Control as="button" id="save" className="workspace-command header-save" type="button" aria-label={saveLabel} title={android?"保存工程副本…":saveLabel}>
+        <HeaderGlyph name="save"/><span className="header-command-label">{android?"保存副本":saveLabel}</span>
       </Control>
     </div>
     <HeaderCanvasActions android={android}/>
