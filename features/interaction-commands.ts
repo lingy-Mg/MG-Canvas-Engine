@@ -7,6 +7,7 @@ import {problems} from "./interaction-templates.ts";
 import {controlWrites,impacts,lookup,transactionFor,watchRules} from "./interaction-edits.ts";
 import type {Write} from "./interaction-edits.ts";
 import {controlField} from "./interaction-values.ts";
+import {componentCode,componentSource,usesObjectSyntax} from "./component-code.ts";
 import {isComponent} from "./components.ts";
 import {makeControl,checkProgram,trialProgram,mapTableRecords,reviewRecords} from "./interaction-ai.ts";
 import type {BoardPlanner} from "./interaction-planner.ts";
@@ -26,7 +27,8 @@ export function rebind(c:Interaction,slot:string,r:Reference){
 
 export function interactionOperation(doc:BoardDocument,op:Record<string,unknown>,put:(value:BoardObject)=>void,available:(id:string)=>boolean,
   native:BoardPlanner,validate:(tx:Transaction)=>{added:readonly string[];updated:readonly string[];removed:readonly string[]}){
-  const {id,topicId,config,target,input,end}=op;
+  const {id,topicId,target,input,end}=op;
+  let config=op.config;
   if(!isId(id)||topicId!==undefined&&!isId(topicId))throw new Error("无效的控件或主题编号");
   const get=lookup(doc),owner=op.op==="control"?makeControl(id,op):get(id);
   if(!owner||op.op!=="control"&&!available(id))throw new Error("控件缺失、锁定或隐藏 · "+id);
@@ -48,8 +50,11 @@ export function interactionOperation(doc:BoardDocument,op:Record<string,unknown>
   }
   if(op.op==="configureInteraction"||op.op==="configureScript"||op.op==="control"){
     if(!validInteraction(config)||config.kind==="hotspot"||config.sourceTopic||config.hotspots||config.outputs||config.links)throw new Error("请提供单项配置，映射和运行结果由引擎管理");
+    if(op.op!=="configureInteraction"&&config.script&&usesObjectSyntax(config.script)){
+      config=componentCode(doc,id,config,config.script);
+      if(!validInteraction(config))throw new Error("无效的对象脚本");
+    }else if(op.op==="configureScript"&&!config.script)throw new Error("缺少脚本正文");
     if(op.op==="configureInteraction"&&config.script!==undefined)throw new Error("含脚本请使用 configureScript");
-    if(op.op==="configureScript"&&!config.script)throw new Error("缺少脚本正文");
     if(!config.script&&(config.command==="script"||config.trigger))throw new Error("缺少脚本正文");
     if(c?.task&&config.kind!=="task")throw new Error("更改独立任务类型请先在工作台确认");
     mapReferences(config,r=>{if(r.lost||!available(r.id)||!get(r.id))throw new Error("目标不可用 · "+r.id);return r;});
@@ -72,7 +77,7 @@ export function interactionOperation(doc:BoardDocument,op:Record<string,unknown>
     c.effects?.forEach((a,i)=>slots["action."+(a.slot??i)]=a.target);
     const issues=problems(c,get);
     if(c.script)try{checkProgram(c,get);}catch(error){issues.push((error as Error).message);}
-    return {...basic,kind:c.kind,field:controlField(c),enabled:!c.disabled,script:!!c.script,slots,issues,valid:!issues.length};
+    return {...basic,kind:c.kind,field:controlField(c),enabled:!c.disabled,script:!!c.script,...(c.version===2&&!issues.length&&(c.target||c.script)?{source:componentSource(doc,c)}:{}),slots,issues,valid:!issues.length};
   }
   if(op.op==="setInteractionEnabled"){
     if(typeof op.enabled!=="boolean")throw new Error("enabled 应为布尔值");

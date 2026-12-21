@@ -1,7 +1,7 @@
 import type {Preferences} from "../core/interactions.ts";
 import {statusNames} from "../features/interaction-values.ts";
 import {el,input,row,labelled,choose} from "./interaction-ui.ts";
-export function preferences(p:Preferences={}){
+export function preferences(p:Preferences={},gantt=false){
   const box=el("details"),group=input(p.group),unit=input(p.unit),help=input(p.help),confirm=input(p.confirm);
   const guarded=input("","checkbox");guarded.checked=!!p.guardAuto||(!p.when&&!p.readOnly);
   const required=input("","checkbox"),readOnly=input("","checkbox"),hide=input("","checkbox");
@@ -24,8 +24,8 @@ export function preferences(p:Preferences={}){
     row(labelled("重置默认值",initial),labelled("要替换的原文",replace)),labelled("动态文本格式",format),
     el("p","条件默认读取绑定字段。添加别名 gate 后，改读该控件值、任务状态或文字。"),
     row(labelled("等于时可用",when),labelled("不匹配时隐藏",hide),labelled("匹配填充色",accent)),
-    labelled("自动联动也遵守可用与只读条件（旧规则未勾选时按原方式执行）",guarded),
-    labelled("甘特刻度",scale),style);
+    labelled("自动联动也遵守可用与只读条件（旧规则未勾选时按原方式执行）",guarded));
+  if(gantt)content.append(labelled("甘特刻度",scale),style);
   box.append(el("summary","表单、校验、条件显示与格式"),content);
   function read():Preferences{
     if(accent.value&&!/^#[0-9a-f]{6}$/i.test(accent.value))throw new Error("条件填充色应为 #RRGGBB");
@@ -33,6 +33,7 @@ export function preferences(p:Preferences={}){
     const statusLabels=labels.map((el,i)=>el.value.trim()||Object.values(statusNames)[i]),statusColors=colors.map(el=>el.value);
     if(new Set(statusLabels).size!==4)throw new Error("任务状态名称不能重复");
     return Object.fromEntries(Object.entries({
+      liveInput:p.liveInput,variant:p.variant,layout:p.layout,hideLabel:p.hideLabel,
       ...(selected.length?{columns:selected}:{}),
       ...(statusLabels.some((s,i)=>s!==Object.values(statusNames)[i])?{statusLabels}:{}),
       ...(statusColors.some((s,i)=>s!==palette[i])?{statusColors}:{}),

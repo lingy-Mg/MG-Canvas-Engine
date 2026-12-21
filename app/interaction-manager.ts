@@ -11,7 +11,7 @@ import type {Activity} from "../features/interaction-edits.ts";
 import {detach,problems} from "../features/interaction-templates.ts";
 import {btn,choose,dialog,el,input,kinds,labelled,names,row} from "./interaction-ui.ts";
 import type {Host} from "./interaction-ui.ts";
-import {targets,picker} from "./interaction-targets.ts";
+import {codeReference} from "./component-code.ts";
 import {templates} from "./interaction-library.ts";
 
 export function manage(host:Host,traces:ReadonlyMap<string,Activity>,edit:(id?:string,seed?:Interaction)=>void,run:(id:string)=>void){
@@ -83,7 +83,7 @@ export function manage(host:Host,traces:ReadonlyMap<string,Activity>,edit:(id?:s
     }
     if(!Object.keys(choices).length)return d.error("所选控件没有可修改的引用");
     const detail=dialog(host,rename?"批量重命名引用":"批量改绑"),which=choose(choices);
-    const target=rename?undefined:picker(targets(doc,e.hiddenIds),undefined,"新目标","请选择目标",host);
+    const target=rename?undefined:codeReference(host,undefined,"新目标");
     const name=input("","text","新的英文名称"),summary=el("div","","mi-block");
     detail.body.append(labelled("要修改的引用",which),target?.box??labelled("新名称",name),summary);
     detail.foot.append(btn("取消",detail.close),btn("预演更改",async()=>{

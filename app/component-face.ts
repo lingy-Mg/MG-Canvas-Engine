@@ -1,7 +1,10 @@
-import type {Component} from "../features/components.ts";
+import {standardFill,type Component} from "../features/components.ts";
+import {contrastInk,paintWithContrast} from "../platform/theme.ts";
+import {calendarDay} from "../core/calendar-date.ts";
+import {scopeOf,taskWindow} from "../features/task-view.ts";
 import {commandKind,controlField,controlLabel,controlSource,enabled,readField,statusNames} from "../features/interaction-values.ts";
 import {choices,lookup} from "../features/interaction-edits.ts";
-import {btn,el,input,type Host} from "./interaction-ui.ts";
+import {btn,el,input,kinds,type Host} from "./interaction-ui.ts";
 import type {ComponentActions} from "./component-panel.ts";
 
 export function drawFace(root:HTMLElement,item:Component,host:Host,actions:ComponentActions,edit:()=>void){
@@ -9,18 +12,35 @@ export function drawFace(root:HTMLElement,item:Component,host:Host,actions:Compo
   const source=controlSource(id,c),field=controlField(c),raw=readField(get,source,field),value=raw??"";
   const locked=(key:string)=>e.isLocked(key)||e.isHidden(key)||!get(key);
   const invalid=!!c.target&&(source.lost||locked(source.id)||raw===undefined&&c.command!=="locate"&&c.command!=="script");
-  const blocked=!!(locked(id)||invalid||p?.readOnly||c.disabled||!enabled(get,id,c));
-  const box=el("div","","mc-face"),title=el("span",label+(p?.required?" *":""),"mc-label");
+  const active=enabled(get,id,c);
+  const blocked=!!(locked(id)||invalid||p?.readOnly||c.disabled||!active);
+  const caption=label.trim()||kinds[kind],hideLabel=!!p?.hideLabel||!label.trim();
+  const box=el("div","","mc-face"),title=el("span",caption+(p?.required?" *":""),"mc-label");
+  title.hidden=hideLabel;
+  box.dataset.variant=p?.variant??"default";
+  if(kind==="radio"||kind==="multi")box.dataset.layout=p?.layout??"row";
   root.classList.toggle("mc-gantt",kind==="gantt");
+  root.classList.remove("mc-done");
   root.dataset.kind=kind;
   root.dataset.state=invalid?"invalid":c.disabled?"disabled":blocked?"readonly":"ready";
-  root.title=invalid?"目标不可用，选择组件重新绑定":p?.help??label;
-  root.style.borderRadius=item.cornerRadius+"px";
-  const plain=item.fill.toLowerCase()==="#ffffff"||item.fill.toLowerCase()==="#dee9fd"||item.fill.toLowerCase()==="#f6f9fe";
-  root.style.setProperty("--mc-fill",plain?"var(--surface)":item.fill);
-  root.style.setProperty("--mc-edge",plain?"var(--line)":item.stroke);
-  root.style.setProperty("--mc-accent",plain||item.stroke==="#FF6000"?"var(--brand)":item.stroke);
-  root.style.setProperty("--mc-ink",plain?"var(--text)":item.fill.toLowerCase()==="#292723"?"#ffffff":"#292723");
+  root.title=invalid?"目标不可用，请检查脚本中的对象":p?.help||caption;
+  root.style.borderRadius=(item.cornerRadius??10)+"px";
+  const accent=active&&p?.accent&&/^#[0-9a-f]{6}$/i.test(p.accent)?p.accent:undefined;
+  const fill=accent??item.fill;
+  const plain=!accent&&standardFill(fill);
+  root.classList.toggle("mc-tinted",!plain);
+  root.style.setProperty("--mc-fill",plain?"var(--surface)":fill);
+  root.style.setProperty("--mc-edge",plain?"var(--line)":accent??item.stroke);
+  const stroke=accent??item.stroke;
+  const track=kind==="range"||kind==="progress";
+  const colored=kind==="gantt"?paintWithContrast(stroke,fill):track?
+    "light-dark("+paintWithContrast(stroke,"#ffffff")+","+paintWithContrast(stroke,"#272727")+")":stroke;
+  root.style.setProperty("--mc-accent",plain?"var(--brand)":colored);
+  if(!plain&&(kind==="button"||kind==="form")){
+    root.style.setProperty("--mc-text-accent","light-dark("+paintWithContrast(stroke,"#ffffff")+","+paintWithContrast(stroke,"#272727")+")");
+  }else root.style.removeProperty("--mc-text-accent");
+  if(!plain&&!track&&p?.variant!=="line"&&kind!=="button"&&kind!=="form")box.style.colorScheme=contrastInk(fill)==="#000"?"light":"dark";
+  root.style.setProperty("--mc-ink",plain?"var(--text)":contrastInk(fill));
   if(field==="progress"&&kind==="range"&&!p?.unit)title.title="百分比";
   const submit=(next?:string,end?:string)=>{
     if(e.doc.objects[id]!==item||blocked||!host.ready())return;
@@ -29,22 +49,52 @@ export function drawFace(root:HTMLElement,item:Component,host:Host,actions:Compo
     // A validation failure or a pending confirmation leaves the document unchanged.
     if(next!==undefined&&e.doc===before)drawFace(root,item,host,actions,edit);
   };
-  function named<T extends HTMLElement>(field:T,name=label){
-    field.setAttribute("aria-label",name);return field;
+  function named<T extends HTMLElement>(field:T,name=caption){
+    field.setAttribute("aria-label",name);
+    if(p?.required&&field.matches("input,textarea,select,[role=radiogroup]"))field.setAttribute("aria-required","true");
+    return field;
   }
   if(kind==="button"||kind==="form"||kind==="gantt"){
     const button=btn(label,()=>submit(),"mc-action");
     if(kind==="button"&&commandKind(c)==="toggle")button.setAttribute("aria-pressed",String(value==="true"));
     if(kind==="gantt"){
       button.textContent="打开甘特图";
+      const header=el("div","","mc-schedule-head"),rows=el("div","","mc-schedule");
+      header.append(title,button);box.append(header,rows);
+      const {roots,fixed}=scopeOf(c);
+      const tasks=taskWindow(get,roots,fixed,24);
+      const days=tasks.flatMap(t=>t.date?[calendarDay(t.date)!,calendarDay(t.endDate??t.date)!]:[]);
+      const first=Math.min(...days),duration=Math.max(...days)-first+1;
+      for(const t of tasks){
+        const line=el("div","","mc-period"),track=el("div","","mc-track"),part=el("div");
+        const pct=Number(readField(get,t.ref,"progress"))||0;
+        const name=el("strong",t.name);name.style.paddingLeft=Math.min(24,t.depth*8)+"px";
+        const dates=t.date?t.date+(t.endDate?" 至 "+t.endDate:""):"未排期";
+        line.append(name,el("span",pct+"%"),track,el("small",dates));
+        if(t.date){
+          const start=calendarDay(t.date)!,end=calendarDay(t.endDate??t.date)!;
+          part.style.marginLeft=(start-first)*100/duration+"%";
+          part.style.width=(end-start+1)*100/duration+"%";
+          part.style.setProperty("--done",pct+"%");
+          track.append(part);
+        }
+        rows.append(line);
+      }
+      if(!tasks.length)rows.append(el("span",c.target?"请检查任务是否可用":"点铅笔选择要显示的任务"));
+    }else{
+      if(hideLabel){
+        named(button);
+        button.textContent=kind==="form"?"✎":"▶";
+      }
+      box.append(button);
     }
-    box.append(button);
   }else if(kind==="checkbox"||kind==="switch"||kind==="task"){
     const toggle=named(input("","checkbox"));
     toggle.checked=value==="true";
     const count=field==="completed"&&readField(get,source,"count");
     toggle.indeterminate=!!count&&!toggle.checked&&!count.startsWith("0/");
     if(kind==="switch")toggle.setAttribute("role","switch");
+    if(kind==="task"&&toggle.checked)root.classList.add("mc-done");
     toggle.onchange=()=>submit(kind==="task"?undefined:String(toggle.checked));
     const hit=el("label","","mc-toggle");
     hit.append(toggle,title);box.append(hit);
@@ -59,7 +109,12 @@ export function drawFace(root:HTMLElement,item:Component,host:Host,actions:Compo
     box.append(title);
     if(kind==="select"){
       const list=named(el("select"));
-      if(!p?.required||!options.includes(value))list.add(new Option(value&&!options.includes(value)?"选项已失效":"请选择",""));
+      const clearable=!p?.required&&field!=="status";
+      if(clearable||!options.includes(value)){
+        const placeholder=new Option(value&&!options.includes(value)?"选项已失效":value?"清空选择":"请选择","");
+        placeholder.disabled=!clearable;
+        list.add(placeholder);
+      }
       for(const key of options)list.add(new Option(caption(key),key));
       list.value=options.includes(value)?value:"";
       list.onchange=()=>submit(list.value);
@@ -78,15 +133,23 @@ export function drawFace(root:HTMLElement,item:Component,host:Host,actions:Compo
       box.append(group);
     }
   }else if(kind==="display"){
-    box.append(el("span",controlLabel(id,label,c,get),"mc-value"));
+    box.append(named(el("span",controlLabel(id,hideLabel?"":label,c,get),"mc-value")));
   }else if(kind==="progress"){
     const meter=named(el("progress"));meter.max=100;meter.value=Number(value)||0;
-    box.append(title,meter,el("span",Math.round(meter.value)+"%"));
+    const percent=Math.round(meter.value)+"%",amount=el("span","","mc-amount");
+    amount.append(el("span",percent));
+    box.append(title,meter);
+    if(p?.variant==="ring"){
+      amount.style.setProperty("--mc-ratio",percent);
+    }
+    box.append(amount);
   }else if(kind==="dates"){
     const [start,last]=value.split("/");
-    const a=named(input(start,"date"),label+"开始"),b=named(input(c.target?readField(get,source,"endDate")??"":last??"","date"),label+"结束");
+    const a=named(input(start,"date"),caption+"开始"),b=named(input(c.target?readField(get,source,"endDate")??"":last??"","date"),caption+"结束");
+    a.max=b.value;b.min=a.value;
     a.onchange=b.onchange=()=>submit(a.value,b.value);
-    box.append(title,a,el("span","–"),b);
+    const fields=el("div","","mc-date-pair");
+    fields.append(a,el("span","–"),b);box.append(title,fields);
   }else{
     const area=kind==="textarea",type=kind==="range"||kind==="number"||kind==="date"?kind:"text";
     const entry=named(area?el("textarea"):input(value,type));
@@ -100,31 +163,83 @@ export function drawFace(root:HTMLElement,item:Component,host:Host,actions:Compo
         const unit=p?.unit??(field==="progress"?"%":"");
         const output=el("output",entry.value+unit);
         entry.oninput=()=>output.textContent=entry.value+unit;
-        box.append(output);
+        if(p?.variant!=="compact")box.append(output);
+      }else if(p?.variant==="stepper"){
+        const step=(direction:number)=>{
+          const before=entry.value;
+          entry.stepUp(direction);
+          if(entry.value!==before)submit(entry.value);
+        };
+        const less=named(btn("−",()=>step(-1),"mc-step"),"减少"+caption);
+        const more=named(btn("+",()=>step(1),"mc-step"),"增加"+caption);
+        // Keep an uncommitted edit alive until the click has stepped it.
+        less.onmousedown=more.onmousedown=event=>event.preventDefault();
+        entry.before(less);entry.after(more);
       }
     }
     if(type!=="range"&&p?.unit)box.append(el("span",p.unit));
     entry.addEventListener("keydown",ev=>{
       const event=ev as KeyboardEvent;
       if(event.isComposing||event.keyCode===229)return;
-      if(event.key==="Escape"){entry.value=value;entry.blur();event.stopPropagation();}
-      if(event.key==="Enter"&&(!area||event.ctrlKey||event.metaKey)){event.preventDefault();entry.blur();}
+      if(event.key==="Escape"){entry.value=value;entry.blur();host.canvas.focus({preventScroll:true});event.stopPropagation();}
+      if(event.key==="Enter"&&(!area||event.ctrlKey||event.metaKey)){event.preventDefault();entry.blur();host.canvas.focus({preventScroll:true});}
     });
-    entry.onchange=()=>submit(entry.value);
+    let pending:number|undefined;
+    if(p?.liveInput&&!blocked&&!p.confirm){
+      const cancel=()=>clearTimeout(pending);
+      entry.addEventListener("compositionstart",cancel);
+      entry.addEventListener("input",ev=>{
+        cancel();
+        if((ev as InputEvent).isComposing)return;
+        pending=window.setTimeout(()=>{
+          if(entry.isConnected&&document.activeElement===entry&&entry.value!==value)submit(entry.value);
+        },320);
+      });
+      entry.addEventListener("blur",cancel);
+    }
+    entry.onchange=()=>{clearTimeout(pending);submit(entry.value);};
+  }
+  const clickable=(kind==="progress"||kind==="display")&&c.command==="script";
+  if(clickable){
+    box.setAttribute("role","button");
+    box.setAttribute("aria-label",kind==="progress"?caption+" "+box.querySelector(".mc-amount")?.textContent:box.textContent||caption);
+    box.setAttribute("aria-disabled",String(blocked));
+    if(!blocked){
+      box.tabIndex=0;
+      box.onclick=()=>submit();
+      box.setAttribute("aria-keyshortcuts","F2");
+    }
   }
   for(const child of box.querySelectorAll<HTMLInputElement>("input,select,textarea,button")){
-    child.disabled=blocked||root.dataset.state==="invalid";
+    if(p?.readOnly&&!c.disabled&&!invalid&&active&&!locked(id)&&child.matches("input[type=text],textarea")){
+      child.readOnly=true;
+    }else child.disabled=blocked||root.dataset.state==="invalid";
   }
-  if(blocked&&!locked(id))box.onclick=edit;
+  if(blocked&&!locked(id))box.onclick=event=>{if(!(event.target as Element).closest("[readonly]"))edit();};
   const grip=el("span","","mc-grip");grip.title="拖动移动，单击编辑";
   const gear=btn("",edit,"mc-edit");
   const icon=document.createElementNS("http://www.w3.org/2000/svg","svg");
   icon.setAttribute("viewBox","0 0 24 24");
   const path=document.createElementNS(icon.namespaceURI,"path");
   path.setAttribute("d","M4 16L17 3l4 4L8 20l-5 1z M14 6l4 4");icon.append(path);gear.append(icon);
-  gear.title="编辑组件";gear.setAttribute("aria-label","编辑"+label);
+  gear.title="编辑组件 (F2)";gear.setAttribute("aria-label","编辑"+caption);
   gear.hidden=locked(id);
-  const focused=root.contains(document.activeElement)?Array.from(root.querySelectorAll("button,input,select,textarea")).indexOf(document.activeElement!):-1;
+  gear.tabIndex=box.tabIndex===0||box.querySelector("input:enabled,button:enabled,select:enabled,textarea:enabled")?-1:0;
+  for(const field of box.querySelectorAll("input,select,textarea,button"))field.setAttribute("aria-keyshortcuts","F2");
+  box.onkeydown=event=>{
+    if(clickable&&!blocked&&!event.isComposing&&(event.key==="Enter"||event.key===" ")){
+      event.preventDefault();event.stopPropagation();if(!event.repeat)submit();return;
+    }
+    if(event.key==="F2"&&!event.isComposing&&!gear.hidden){event.preventDefault();event.stopPropagation();edit();}
+  };
+  const focusable='button,input,select,textarea,.mc-face[tabindex="0"]';
+  const focused=root.contains(document.activeElement)?Array.from(root.querySelectorAll(focusable)).indexOf(document.activeElement!):-1;
+  const activeField=document.activeElement;
+  const cursor=p?.liveInput&&focused>=0&&(activeField instanceof HTMLInputElement||activeField instanceof HTMLTextAreaElement)?
+    [activeField.selectionStart,activeField.selectionEnd,activeField.selectionDirection] as const:undefined;
   root.replaceChildren(grip,box,gear);
-  if(focused>=0)root.querySelectorAll<HTMLElement>("button,input,select,textarea")[focused]?.focus({preventScroll:true});
+  const replacement=focused>=0?root.querySelectorAll<HTMLElement>(focusable)[focused]:undefined;
+  replacement?.focus({preventScroll:true});
+  if(cursor&&(replacement instanceof HTMLInputElement||replacement instanceof HTMLTextAreaElement))
+    replacement.setSelectionRange(cursor[0],cursor[1],cursor[2]??undefined);
 }

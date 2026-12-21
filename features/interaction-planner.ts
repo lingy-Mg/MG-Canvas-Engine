@@ -172,7 +172,8 @@ export function planCommands(doc:BoardDocument,key:string,c:Interaction,program:
         if(item.kind!=="attachment")fail("请选择附件");
         request=hostRequest("attachment.save",id);details.push(request.caption+" · "+id);return;
       case "element.lock":
-        if(ref.row!==undefined||ref.topicId||flowGroupOf(doc,id))fail("请选择独立元素");
+        if(ref.row!==undefined||ref.topicId&&(item.kind!=="mindmap"||item.rootId!==ref.topicId)||flowGroupOf(doc,id))fail("请选择独立元素");
+        details.push("锁定 · "+(readField(get,ref,"text")||id).slice(0,60));
         (locks??=new Set(doc.layerLocks?.ids)).add(id);return;
       case "path.create":case "ink.create":return create(fromCoordinates(item,first,a,name==="ink.create",touch));
       case "control.bind":put(bindControl(item,a.handle(1).ref,a.str(2),get));return;

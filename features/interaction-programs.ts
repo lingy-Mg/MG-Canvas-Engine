@@ -39,7 +39,7 @@ export function scriptInputs(get:Lookup,bindings:Record<string,Reference>,extend
 }
 export function contextFor(c:Interaction,get:Lookup){
   const inputs=scriptInputs(get,bindingsOf(c),c.version===2);
-  if(c.trigger)inputs.event={old:null,value:null,field:c.field??"text"};
+  if(c.trigger)inputs.event={old:null,value:null,field:c.field??(c.target?"text":c.kind==="task"?"completed":"value")};
   if(c.parameters)inputs.param={...c.parameters};
   return inputs;
 }

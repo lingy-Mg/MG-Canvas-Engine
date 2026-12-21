@@ -24,7 +24,7 @@ export function editInputs(host:Host,id:string,c:Interaction,submit:(writes:Writ
     if(e.isHidden(ref.id)||e.isLocked(ref.id))throw new Error("选项来源已隐藏或锁定");
     dynamic.set(key,choices(get,a));
   }
-  const d=dialog(host,title(id),form?"":"mi-small");
+  const d=dialog(host,title(id),form?"mc-form":"mi-small");
   type InputReader=()=>Write[];
   const readers:InputReader[]=[];
   const values=new Map<string,()=>string>(),refreshers=new Map<string,(()=>void)[]>();
@@ -35,12 +35,14 @@ export function editInputs(host:Host,id:string,c:Interaction,submit:(writes:Writ
   function render(reset=false){
     values.clear();refreshers.clear();
     readers.length=0;d.body.replaceChildren();d.message.textContent="";
-    if(form)d.body.append(el("p","提交后一次更新填写过的内容。重置只修改本次草稿。"));
     for(const key of ids){
       const a=get(key)!.interaction!,field=controlField(a),ref=controlSource(key,a),p=a.settings;
       const value=reset?p?.defaultValue??"":readField(get,ref,field)??"";
       const label=(form?title(key):names[field])+(p?.unit?" · "+p.unit:"")+(p?.required?" *":"");
       const block=el("div","","mi-block");
+      block.dataset.kind=a.kind;
+      block.dataset.variant=p?.variant??"default";
+      if(a.kind==="radio"||a.kind==="multi")block.dataset.layout=p?.layout??"row";
       const gate=()=>form&&a.aliases?.gate&&!a.aliases.gate.lost&&!a.aliases.gate.topicId&&a.aliases.gate.row===undefined?
         values.get(a.aliases.gate.id)?.():undefined;
       const allowed=()=>gate()!==undefined&&p?.when?gate()===p.when:enabled(get,key,a);
@@ -66,6 +68,7 @@ export function editInputs(host:Host,id:string,c:Interaction,submit:(writes:Writ
       }else if(a.kind==="checkbox"||a.kind==="switch"){
         const check=input("","checkbox");check.checked=value==="true";
         if(!reset&&field==="completed"&&!check.checked){const count=readField(get,ref,"count");check.indeterminate=!!count&&!count.startsWith("0/");}
+        if(a.kind==="switch")check.setAttribute("role","switch");
         block.append(labelled(label,check));
         read=()=>String(check.checked);
       }else if(["radio","select","multi"].includes(a.kind)){
@@ -89,11 +92,15 @@ export function editInputs(host:Host,id:string,c:Interaction,submit:(writes:Writ
           search.oninput=filter;onGate(filter);
           block.append(labelled(label,select));read=()=>select.value;
         }else{
-          block.append(el("strong",label));
+          const heading=row(el("strong",label)),options=row();
+          heading.classList.add("mc-choice-head");options.classList.add("mc-choices");
+          options.setAttribute("role",a.kind==="radio"?"radiogroup":"group");
+          options.setAttribute("aria-label",label);
+          block.append(heading,options);
           const checks=entries.map(([v,text])=>{
             const check=input(v,a.kind==="radio"?"radio":"checkbox");check.name="choice-"+key;
             check.checked=a.kind==="radio"?value===v:value.split("、").includes(v);
-            const box=el("label");box.append(row(check,el("span",text)));block.append(box);
+            const box=el("label");box.append(check,el("span",text));options.append(box);
             return {check,box,text};
           });
           const filter=()=>{
@@ -104,12 +111,11 @@ export function editInputs(host:Host,id:string,c:Interaction,submit:(writes:Writ
             }
           };
           search.oninput=filter;onGate(filter);
-          if(a.kind==="multi")block.append(btn("全选",()=>{
-            const shown=new Set(choices(get,a,gate()));
-            for(const {check} of checks)check.checked=shown.has(check.value);
+          if(a.kind==="multi")heading.append(btn("全选",()=>{
+            for(const {check,box} of checks)if(!box.hidden&&!check.disabled)check.checked=true;
             touched=true;refresh(key);
           }));
-          block.append(btn("清空",()=>{checks.forEach(x=>x.check.checked=false);touched=true;refresh(key);}));
+          if(!p?.required||a.kind==="multi")heading.append(btn("清空",()=>{checks.forEach(x=>x.check.checked=false);touched=true;refresh(key);}));
           read=()=>checks.filter(x=>x.check.checked).map(x=>x.check.value).join("、");
         }
       }else{
@@ -159,6 +165,6 @@ export function editInputs(host:Host,id:string,c:Interaction,submit:(writes:Writ
     if(event.key==="Enter"&&!event.isComposing&&!event.repeat&&event.target instanceof HTMLInputElement){event.preventDefault();accept();}
   };
   render();
-  if(form)d.foot.append(btn("重置草稿",()=>render(true)));
+  if(form)d.foot.append(btn("重置草稿",()=>render(true),"mc-reset"));
   d.foot.append(btn("取消",d.close),btn(form?"提交表单":"确定",accept,"primary"));
 }

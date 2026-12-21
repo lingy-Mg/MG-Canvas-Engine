@@ -89,23 +89,22 @@ def check(browser, url, inline=False):
 
     x, y = round(bounds["x"]+bounds["width"]*.24), round(bounds["y"]+bounds["height"]*.36)
     widget = page.locator(".mc-widget").first
-    def config():
-        widget.hover()
-        widget.locator(".mc-edit").click()
-        page.locator(".mc-panel .mc-advanced").click()
-        expect(d).to_be_visible()
+    def config(index=0):
+        management(page,"组件列表")
+        d.get_by_role("button",name="配置",exact=True).nth(index).click()
+        expect(page.locator(".mc-advanced-panel")).to_be_visible()
 
     def place(kind):
         page.locator("#tool-interactions").click()
         page.locator(f'[data-component="{kind}"]').click()
         page.mouse.click(x, y)
-        page.locator(".mc-panel .mc-advanced").click()
-        expect(d).to_be_visible()
+        expect(page.locator(".mc-panel")).to_be_visible()
+        config(0 if kind=="checkbox" else 1)
 
     def bind():
-        picker = d.locator('select[aria-label="绑定目标"]')
-        index = picker.locator("option").all_text_contents()
-        picker.select_option(index=next(i for i, text in enumerate(index) if "现场验收" in text))
+        field=d.get_by_label("目标表达式")
+        field.fill("现场验收")
+        field.blur()
 
     def shot(name):
         if not inline:
@@ -191,8 +190,10 @@ def check(browser, url, inline=False):
         config()
         button("脚本与规则").click()
         d.get_by_text("字段变化时运行脚本").locator("..").locator("input").check()
-        aliases = d.get_by_label("脚本引用")
-        aliases.select_option(index=next(i for i, text in enumerate(aliases.locator("option").all_text_contents()) if "待验收" in text))
+        d.get_by_text("旧模板中的对象别名").click()
+        aliases=d.get_by_label("对象表达式")
+        aliases.fill("待验收")
+        aliases.blur()
         d.get_by_placeholder("例如 note").fill("note")
         button("添加引用").click()
         d.get_by_label("轻量脚本").fill('if event.old && !event.value { content.set(note, param.label) }')

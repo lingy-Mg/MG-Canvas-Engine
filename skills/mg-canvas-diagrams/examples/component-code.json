@@ -1,0 +1,21 @@
+[
+  {"op":"create","value":{"id":"title","kind":"text","at":{"x":0,"y":0},"width":540,"height":46,"text":"联动示例  /  同一份数据","fontSize":29,"fontWeight":700,"colorMode":"auto","color":"#193B56","align":"left","rotation":0}},
+  {"op":"create","value":{"id":"tip","kind":"text","at":{"x":552,"y":10},"width":500,"height":33,"text":"修改输入框后按 Enter，或直接修改脑图和表格。","fontSize":16,"fontWeight":500,"colorMode":"auto","color":"#193B56","align":"left","rotation":0}},
+  {"op":"create","value":{"id":"source","kind":"text","at":{"x":0,"y":82},"width":460,"height":35,"text":"01    脑图任务","fontSize":18,"fontWeight":700,"colorMode":"auto","color":"#193B56","align":"left","rotation":0}},
+  {"op":"create","value":{"id":"cells","kind":"text","at":{"x":552,"y":82},"width":460,"height":35,"text":"02    交付清单","fontSize":18,"fontWeight":700,"colorMode":"auto","color":"#193B56","align":"left","rotation":0}},
+  {"op":"mindmap","id":"map","rootId":"root","x":74,"y":192,"layout":"right","markdown":"# 发布"},
+  {"op":"addTopic","id":"map","topicId":"root","relation":"child","newId":"phone","text":"移动端验收"},
+  {"op":"addTopic","id":"map","topicId":"root","relation":"child","newId":"tv","text":"电视端验收"},
+  {"op":"table","id":"records","x":552,"y":132,"width":466,"minRowHeight":44,"headerStyle":{"background":"#275F62","color":"#FFFFFF","fontWeight":700},"cells":[["负责人","构建版本"],["林夏","v2.4"]]},
+  {"op":"control","id":"toggle","label":"移动端已完成","x":-16,"y":304,"width":250,"height":52,"config":{"version":2,"kind":"switch","settings":{"variant":"words"},"script":"bind(object(\"移动端验收\").completed)"}},
+  {"op":"control","id":"tick","label":"同步勾选","x":254,"y":304,"width":226,"height":52,"config":{"version":2,"kind":"checkbox","settings":{"variant":"circle"},"script":"bind(object(\"主题01\").completed)"}},
+  {"op":"control","id":"titleInput","label":"主题","x":-16,"y":384,"width":497,"height":52,"config":{"version":2,"kind":"text","script":"bind(object(\"移动端验收\").text)"}},
+  {"op":"control","id":"owner","label":"负责人","x":536,"y":304,"width":499,"height":52,"config":{"version":2,"kind":"text","script":"bind(cell(\"表格01\", 2, 1).text)"}},
+  {"op":"control","id":"version","label":"版本","x":536,"y":384,"width":499,"height":52,"config":{"version":2,"kind":"text","script":"bind(cell(\"表格01\", 2, 2).text)"}},
+  {"op":"create","value":{"id":"actions","kind":"text","at":{"x":0,"y":478},"width":530,"height":35,"text":"03    共享变量与按钮脚本","fontSize":18,"fontWeight":700,"colorMode":"auto","color":"#193B56","align":"left","rotation":0}},
+  {"op":"create","value":{"id":"description","kind":"text","at":{"x":0,"y":526},"width":1000,"height":32,"text":"变量与显示值同步。按钮会预演更新，确认后可一次撤销。","fontSize":15,"fontWeight":500,"colorMode":"auto","color":"#193B56","align":"left","rotation":0}},
+  {"op":"control","id":"build","label":"版本草稿","x":-16,"y":582,"width":326,"height":52,"config":{"version":2,"kind":"variable","value":"v2.5"}},
+  {"op":"control","id":"echo","label":"当前草稿","x":334,"y":582,"width":311,"height":52,"config":{"version":2,"kind":"display","settings":{"variant":"tag"},"script":"bind(object(\"版本草稿\").value)"}},
+  {"op":"control","id":"update","label":"写入表格并完成验收","x":668,"y":582,"width":368,"height":52,"config":{"version":2,"kind":"button","settings":{"variant":"raised"},"script":"cell.set(cell(\"表格01\", 2, 2), object(\"版本草稿\").value)\ntask.complete(object(\"移动端验收\"))"}},
+  {"op":"update","id":"update","fields":{"fill":"#FF6000","stroke":"#FF6000"}}
+]

@@ -19,18 +19,22 @@ export type Revision=Readonly<{
   put:readonly BoardObject[];remove:readonly Id[];
   assets:readonly BoardAsset[];drop:readonly Id[];
   order?:readonly Id[];groups?:GroupMembers|null;locks?:readonly Id[]|null;theme?:string;
+  scriptObjects?:BoardDocument["scriptObjects"]|null;
 }>;
 
 export function revisionBetween(before:BoardDocument,after:BoardDocument,change:ChangeSet):Revision{
   const deleted=new Set(change.removed);
   const natural=change.orderChanged?[...before.order.filter(id=>!deleted.has(id)),...change.added]:before.order;
   return {
-    put:[...change.updated,...change.added].map(id=>after.objects[id]),remove:change.removed,
+    // A script-name edit marks its owner as touched for locks and undo only.
+    // Do not serialize an unchanged table just to transmit a new name.
+    put:[...change.updated,...change.added].filter(id=>before.objects[id]!==after.objects[id]).map(id=>after.objects[id]),remove:change.removed,
     assets:change.assetsChanged.flatMap(id=>after.assets[id]??[]),
     drop:change.assetsChanged.filter(id=>!after.assets[id]),
     ...(natural!==after.order&&natural.some((id,i)=>id!==after.order[i])?{order:after.order}:{}),
     ...(change.groupsChanged?{groups:after.flowGroups?.members??null}:{}),
     ...(change.locksChanged?{locks:after.layerLocks?.ids??null}:{}),
+    ...(change.scriptObjectsChanged?{scriptObjects:after.scriptObjects??null}:{}),
     ...(change.themeChanged?{theme:after.theme}:{}),
   };
 }
@@ -40,6 +44,7 @@ export function revisionKeys(revision:Revision):string[]{
     ...revision.put.map(item=>"object/"+item.id),...revision.remove.map(id=>"object/"+id),
     ...revision.assets.map(item=>"asset/"+item.id),...revision.drop.map(id=>"asset/"+id),
     ...(revision.locks!==undefined?["locks"]:[]),
+    ...(revision.scriptObjects!==undefined?["scriptObjects"]:[]),
     ...(revision.groups!==undefined?["groups"]:[]),...(revision.theme!==undefined?["theme"]:[]),
     ...(revision.order?["order"]:[]),
   ];
@@ -50,19 +55,19 @@ function invalid():never{throw new Error("画板变更无效。");}
 /** Consume an owned, decoded revision. Validate the whole candidate before publishing it. */
 export function applyRevision(doc:BoardDocument,revision:Revision):ValidatedDocument{
   if(!isRecord(revision))invalid();
-  const {put,remove,assets,drop,theme,order,groups,locks}=revision;
+  const {put,remove,assets,drop,theme,order,groups,locks,scriptObjects}=revision;
   if(![put,remove,assets,drop].every(Array.isArray)||
     order!==undefined&&!Array.isArray(order)||groups!==undefined&&groups!==null&&(!isRecord(groups)||!Object.keys(groups).length)||
     locks!==undefined&&locks!==null&&(!Array.isArray(locks)||!locks.length)||
     theme!==undefined&&typeof theme!=="string")invalid();
-  if(!put.length&&!remove.length&&!assets.length&&!drop.length&&order===undefined&&theme===undefined){
+  if(!put.length&&!remove.length&&!assets.length&&!drop.length&&order===undefined&&theme===undefined&&scriptObjects===undefined){
     const patch=groups!==undefined&&locks===undefined?{op:"setFlowGroups" as const,members:groups??{}}:
       locks!==undefined&&groups===undefined?{op:"setLocks" as const,ids:locks??[]}:undefined;
     const next=patch&&validatedOrganization(doc,patch);
     if(next)return next;
   }
   if(put.length&&(put.length<=128||doc.flowGroups)&&!remove.length&&!assets.length&&!drop.length&&
-    order===undefined&&groups===undefined&&locks===undefined&&theme===undefined&&put.every(item=>isRecord(item)&&isId(item.id))){
+    order===undefined&&groups===undefined&&locks===undefined&&theme===undefined&&scriptObjects===undefined&&put.every(item=>isRecord(item)&&isId(item.id))){
     const fast=validatedGeometry(doc,put.map(value=>({op:"putObject",value})));
     if(fast)return fast.doc;
   }
@@ -89,8 +94,10 @@ export function applyRevision(doc:BoardDocument,revision:Revision):ValidatedDocu
   const members=groups===undefined?doc.flowGroups?.members:groups;
   const needed=contentVersion(Object.values(objects));
   const base=needed===1&&baseSchema(doc)===2?2:needed;
+  const book=scriptObjects===undefined?doc.scriptObjects:scriptObjects;
   const next:BoardDocument={
     id:doc.id,theme:theme??doc.theme,objects,assets:assets.length||drop.length?resources:doc.assets,
+    ...(book!=null?{scriptObjects:book}:{}),
     ...organization(base,objects,members??undefined,locks===undefined?doc.layerLocks?.ids:locks??undefined),
     order:order??(remove.length||added.length?[...doc.order.filter(id=>objects[id]),...added]:doc.order),
   };
@@ -100,6 +107,7 @@ export function applyRevision(doc:BoardDocument,revision:Revision):ValidatedDocu
   for(const asset of assets)freezeData(asset);
   if(next.flowGroups)freezeData(next.flowGroups);
   if(next.layerLocks)freezeData(next.layerLocks);
+  if(scriptObjects)freezeData(scriptObjects);
   Object.freeze(next.objects);Object.freeze(next.order);Object.freeze(next.assets);
   return Object.freeze(next) as ValidatedDocument;
 }

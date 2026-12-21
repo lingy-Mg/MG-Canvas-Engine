@@ -1,6 +1,7 @@
 import {incident,incidentConnectorIds,reuseConnections} from "./connection-index.ts";
 import {stabilize} from "./binding-keys.ts";
 import {taskEdit} from "./task-edits.ts";
+import {maintainScriptObjects,scriptType} from "./script-identities.ts";
 export {incidentConnectorIds} from "./connection-index.ts";
 import {pruneGroups,reuseGroupIndex} from "./flow-groups.ts";
 import { cloneForGeometry,assertDocument, DocumentValidationError,isRecord,contentVersion, freezeData, has, isBox,isPoint,objectById,readDocument,resolveEndpoint,organization,validateOrganization,baseSchema,validBoardTransform,validPathGeometry,validSectionBox,zeroLengthConnector } from "./document.ts";
@@ -17,6 +18,7 @@ export type Patch =
   | Readonly<{ op: "putObject"; value: BoardObject; automaticDetach?: true; automaticRoute?: true }>
   | Readonly<{ op: "removeObject"; id: Id }>
   | Readonly<{ op:"setLocks"; ids:readonly Id[] }>
+  | Readonly<{ op:"setScriptName"; key:string; name:string }>
   | Readonly<{ op:"setFlowGroups"; members:GroupMembers }>
   | Readonly<{ op: "setOrder"; ids: readonly Id[] }>
   | Readonly<{ op: "putAsset"; value: BoardAsset }>
@@ -26,7 +28,7 @@ export type Transaction = Readonly<{ label: string; patches: readonly Patch[] }>
 export type ChangeSet = Readonly<{
   added: readonly Id[]; updated: readonly Id[]; removed: readonly Id[];
   invalidatedMaps: readonly Id[]; invalidatedConnectors: readonly Id[];
-  assetsChanged: readonly Id[]; groupsChanged?:boolean; locksChanged?:boolean; orderChanged: boolean; themeChanged: boolean;
+  assetsChanged: readonly Id[]; groupsChanged?:boolean; locksChanged?:boolean; scriptObjectsChanged?:boolean; orderChanged: boolean; themeChanged: boolean;
 }>;
 export type ReplayChange=(source:BoardDocument,before:BoardDocument,after:BoardDocument,change:ChangeSet)=>ValidatedDocument;
 type Frame = Readonly<{label:string;forward:ChangeSet;assets:BoardDocument["assets"];tail?:{base:BoardDocument;replay:ReplayChange}}&(
@@ -147,6 +149,16 @@ function copyTable(previous:TableObject&BoardObject,value:TableObject&BoardObjec
 export function dispatch(state: History, transaction: Transaction): HistoryResult {
   if (!transaction.patches.length) return { state, changeSet: unchanged };
   const only=transaction.patches.length===1&&transaction.patches[0];
+  if(only&&only.op==="setScriptName"&&isValidatedHistoryDocument(state.doc)){
+    const doc=state.doc;
+    if((doc.scriptObjects?.names?.[only.key]??"")===only.name)return {state,changeSet:unchanged};
+    const next=Object.freeze(maintainScriptObjects(doc,doc,new Map([[only.key,only.name]])));
+    checkedDocuments.set(next,"published");
+    reuseConnections(doc,next);reuseGroupIndex(doc,next);
+    const changeSet=freezeData({...unchanged,updated:[only.key.split("/",1)[0]],scriptObjectsChanged:true});
+    const past=appendCapped(state.past,frame(transaction.label,doc,changeSet));
+    return {state:asState(next,state.revision+1,past,[]),changeSet};
+  }
   if(only&&only.op==="setOrder"&&isValidatedHistoryDocument(state.doc)&&Array.isArray(only.ids)){
     // A permutation cannot change object, binding or asset validity. Own the
     // array and leave malformed input to the full validator for diagnostics.
@@ -155,9 +167,10 @@ export function dispatch(state: History, transaction: Transaction): HistoryResul
       if(order.every((id,i)=>prior[i]===id))return {state,changeSet:unchanged};
       const ids=new Set(order);
       if(ids.size===prior.length&&prior.every(id=>ids.has(id))){
-        const next=Object.freeze({...state.doc,order:Object.freeze(order)});
+        const next=Object.freeze(maintainScriptObjects(state.doc,{...state.doc,order:Object.freeze(order)},new Map()));
         checkedDocuments.set(next,"published");
-        const changeSet=Object.freeze({...unchanged,orderChanged:true});
+        const changeSet=Object.freeze({...unchanged,orderChanged:true,
+          ...(next.scriptObjects!==state.doc.scriptObjects?{scriptObjectsChanged:true}:{})});
         const past=appendCapped(state.past,frame(transaction.label,state.doc,changeSet));
         return {state:asState(next,state.revision+1,past,[]),changeSet};
       }
@@ -183,6 +196,7 @@ export function dispatch(state: History, transaction: Transaction): HistoryResul
   const removedFromOrder = new Set<Id>();
   const appendedToOrder = new Set<Id>();
   let theme = doc.theme;
+  const renames=new Map<string,string>();
   let members=doc.flowGroups?.members,explicitGroups=false,removed=false;
   // Null-prototype staging cannot reinterpret a malformed key as a setter.
   const objectsForWrite = (): Record<Id, BoardObject> => objects ??= Object.assign(Object.create(null), doc.objects);
@@ -233,6 +247,8 @@ export function dispatch(state: History, transaction: Transaction): HistoryResul
         break;
       case "setLocks":
         throw new DocumentValidationError([{path:"layerLocks",message:"请单独提交锁定或解锁操作"}]);
+      case "setScriptName":
+        renames.set(patch.key,patch.name);break;
       case "setFlowGroups":
         if(!isRecord(patch.members))throw new DocumentValidationError([{path:"flowGroups.members",message:"分组成员表无效"}]);
         members=structuredClone(patch.members);explicitGroups=true;break;
@@ -259,7 +275,7 @@ export function dispatch(state: History, transaction: Transaction): HistoryResul
   const previous=baseSchema(doc);
   const required=objects?contentVersion(Object.values(finalObjects)):previous;
   const base=required===1&&previous===2?2:required;
-  const {flowGroups,layerLocks,...ordinary}=doc;
+  const {flowGroups,layerLocks,scriptObjects,...ordinary}=doc;
   const metadata=organization(base,finalObjects,members,layerLocks?.ids);
   if(metadata.flowGroups){
     if(members===flowGroups?.members&&base===previous)metadata.flowGroups=flowGroups!;
@@ -283,6 +299,15 @@ export function dispatch(state: History, transaction: Transaction): HistoryResul
       assertDocument(next);
     }
   }
+  // Only validated trees may be visited. Field and geometry edits retain the
+  // existing number table, including ordinary edits to very large tables.
+  if(renames.size||!equal(order,doc.order)||transaction.patches.some(p=>{
+    if(p.op!=="putObject")return false;
+    const old=doc.objects[p.value.id],item=next.objects[p.value.id];
+    return old&&item&&(scriptType(old)!==scriptType(item)||
+      item.kind==="mindmap"&&old.kind==="mindmap"&&item.topics!==old.topics);
+  }))next=maintainScriptObjects(doc,next,renames);
+  else if(scriptObjects)next={...next,scriptObjects};
   checkedDocuments.set(next,"published");
   const changeSet = diffDocuments(doc, next);
   if (!hasChanges(changeSet)) return { state, changeSet: unchanged };
@@ -333,7 +358,7 @@ function taskDispatch(state:History,transaction:Transaction):HistoryResult|undef
       const {task:_task,value:_value,...previous}=prior.interaction;
       if(!equal(definition,previous))return;
     }
-    if(!equal(copy.at,prior.at)||copy.rotation!==prior.rotation||copy.width!==prior.width||copy.height!==prior.height||
+    if(scriptType(copy)!==scriptType(prior)||!equal(copy.at,prior.at)||copy.rotation!==prior.rotation||copy.width!==prior.width||copy.height!==prior.height||
       copy.kind==="shape"&&prior.kind==="shape"&&(copy.shape!==prior.shape||copy.cornerRadius!==prior.cornerRadius)||
       Boolean(copy.interaction)!==Boolean(prior.interaction)||copy.interaction?.script!==prior.interaction?.script)return;
     assertDocument({id:doc.id,theme:doc.theme,assets:{},objects:{[id]:copy},order:[id],schemaVersion:copy.interaction?contentVersion([copy]):1});
@@ -358,6 +383,7 @@ function rebaseTop(stack:readonly Frame[],before:BoardDocument,after:BoardDocume
   const touched=new Set([...change.added,...change.updated,...change.removed]);
   const resources=new Set(change.assetsChanged);
   if(local.themeChanged&&change.themeChanged||local.groupsChanged&&change.groupsChanged||local.locksChanged&&change.locksChanged||
+    local.scriptObjectsChanged&&change.scriptObjectsChanged||
     local.assetsChanged.some(id=>resources.has(id))||
     [local.added,local.updated,local.removed].some(ids=>ids.some(id=>touched.has(id))))return [];
   const source=restoreFrame(before,entry);
@@ -562,7 +588,7 @@ export function validatedGeometry(doc:BoardDocument,patches:readonly Patch[]):{d
   return {doc:next as ValidatedDocument,changeSet};
 }
 function hasChanges(change: ChangeSet): boolean {
-  return Boolean(change.added.length || change.updated.length || change.removed.length || change.assetsChanged.length || change.orderChanged || change.themeChanged || change.groupsChanged || change.locksChanged);
+  return Boolean(change.added.length || change.updated.length || change.removed.length || change.assetsChanged.length || change.orderChanged || change.themeChanged || change.groupsChanged || change.locksChanged || change.scriptObjectsChanged);
 }
 /** JSON values only. Key order is not semantic, child-array order is semantic. */
 function equal(a: unknown, b: unknown): boolean {
@@ -607,6 +633,16 @@ export function diffDocuments(before: BoardDocument, after: BoardDocument): Chan
       if(invalidatedMaps.has(id)||old?.kind==="mindmap"&&next?.kind==="mindmap"&&(!equal(old.origin,next.origin)||!equal(old.boardTransform,next.boardTransform)))movedAnchors.add(id);
     }
   }
+  const names=after.scriptObjects?.names,oldNames=before.scriptObjects?.names;
+  if(names!==oldNames){
+    const touched=new Set(updated);
+    for(const key of [...Object.keys(names??{}),...Object.keys(oldNames??{})]){
+      const owner=key.split("/",1)[0];
+      if(names?.[key]!==oldNames?.[key]&&before.objects[owner]&&after.objects[owner]&&!touched.has(owner)){
+        updated.push(owner);touched.add(owner);
+      }
+    }
+  }
   if (movedAnchors.size||invalidatedConnectors.size) {
     for (const doc of [before, after]) {
       for(const id of movedAnchors)for(const line of incidentConnectorIds(doc,id))invalidatedConnectors.add(line);
@@ -619,6 +655,7 @@ export function diffDocuments(before: BoardDocument, after: BoardDocument): Chan
     added, updated, removed, invalidatedMaps: [...invalidatedMaps], invalidatedConnectors: [...invalidatedConnectors],
     ...(!equal(before.flowGroups?.members,after.flowGroups?.members)?{groupsChanged:true}:{}),
     ...(!equal(before.layerLocks?.ids,after.layerLocks?.ids)?{locksChanged:true}:{}),
+    ...(!equal(before.scriptObjects,after.scriptObjects)?{scriptObjectsChanged:true}:{}),
     assetsChanged, orderChanged: !equal(before.order, after.order), themeChanged: before.theme !== after.theme,
   });
 }

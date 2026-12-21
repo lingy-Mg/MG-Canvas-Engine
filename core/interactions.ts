@@ -8,12 +8,23 @@ export const fields=["completed","status","progress","date","endDate","duration"
 export const commands=["complete","reopen","toggle","set","append","add","shift","clear","script","locate","outline","focus","filter","gantt","milestone","cycle","reset","replace","child"] as const;
 export type Field=typeof fields[number];
 export type ControlKind=typeof controls[number];
+const actions=["outline","soft","text","raised"],choices=["pills","buttons","cards"];
+const toggles=["circle","button","card"],fieldsWithCaption=["line","filled","stacked"];
+/** Only the variant identifiers cross the project and clipboard boundaries. */
+export const componentVariants:Readonly<Record<ControlKind,readonly string[]>>={
+  button:actions,form:actions,checkbox:toggles,task:toggles,switch:["slim","square","words"],
+  radio:choices,multi:choices,select:fieldsWithCaption,text:fieldsWithCaption,textarea:fieldsWithCaption,
+  date:fieldsWithCaption,dates:fieldsWithCaption,variable:fieldsWithCaption,number:[...fieldsWithCaption,"stepper"],
+  range:["compact","stacked"],progress:["thin","segments","ring"],display:["tag","metric","notice"],
+  gantt:["compact"],hotspot:[]
+};
 export type Reference=Readonly<{id:Id;topicId?:Id;treeRoot?:Id;columnId?:Id;row?:number;col?:number;lost?:true}>;
 export type Work=Readonly<{stage?:"todo"|"active"|"blocked";progress?:number;owner?:string;priority?:string;tags?:string;
   after?:Reference;gap?:number}>;
 export type TaskRecord=Work&Readonly<{completed?:boolean;date?:string;endDate?:string}>;
 const comparisons=["eq","ne","contains","empty","gt","lt","ge","le","entered","left"] as const;
 export type Preferences=Readonly<{group?:string;unit?:string;help?:string;confirm?:string;required?:true;readOnly?:true;guardAuto?:true;
+  liveInput?:true;hideLabel?:true;variant?:string;layout?:"row"|"column"|"grid";
   limit?:number;order?:number;labels?:readonly string[];defaultValue?:string;format?:string;when?:string;hide?:true;
   branches?:readonly string[];columns?:readonly string[];statusLabels?:readonly string[];statusColors?:readonly string[];
   match?:readonly string[];replace?:string;accent?:string;scale?:string}>;
@@ -91,7 +102,10 @@ export function validInteraction(x:unknown):x is Interaction{
     const p=x.settings;
     if(!p||typeof p!=="object"||Array.isArray(p)||Object.entries(p).some(([key,v])=>{
       if(["group","unit","help","confirm","defaultValue","format","when","replace","accent","scale"].includes(key))return !string(v,2048);
-      if(["required","readOnly","hide","guardAuto"].includes(key))return v!==true;
+      if(["required","readOnly","hide","guardAuto","hideLabel"].includes(key))return v!==true;
+      if(key==="liveInput")return v!==true||!listed(["text","textarea","variable"],x.kind);
+      if(key==="layout")return !listed(["radio","multi"],x.kind)||!listed(["row","column","grid"],v);
+      if(key==="variant")return x.kind==="hotspot"||v!=="default"&&!listed(componentVariants[x.kind as ControlKind],v);
       if(["limit","order"].includes(key))return !Number.isSafeInteger(v)||v<1||v>12000;
       if(key==="branches")return !Array.isArray(v)||v.length>32||!v.every(s=>isId(s)&&!!x.aliases&&Object.hasOwn(x.aliases,s));
       if(key==="columns")return !Array.isArray(v)||v.length>3||!v.every(s=>["owner","priority","tags"].includes(s));
@@ -100,7 +114,7 @@ export function validInteraction(x:unknown):x is Interaction{
       return true;
     }))return false;
   }
-  if("trigger" in x&&(x.trigger!=="change"||!x.script||x.command==="script"||!x.target))return false;
+  if("trigger" in x&&(x.trigger!=="change"||!x.script||x.command==="script"||!x.target&&x.version!==2))return false;
   if("template" in x){
     const t=x.template;
     if(!row(t,["id","name","version"])||!isId(t.id)||!string(t.name,100)||!t.name||typeof t.version!=="number"||!Number.isSafeInteger(t.version)||t.version<1)return false;

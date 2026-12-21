@@ -82,7 +82,7 @@ function binary(op:string,a:Scalar,right:()=>Scalar):Scalar{
   return op==="+"?x+y:op==="-"?x-y:op==="*"?x*y:op==="/"?x/y:x%y;
 }
 
-function tokenize(source:string){
+export function tokenize(source:string){
   if(new TextEncoder().encode(source).length>16384)bad("脚本超过 16 KiB");
   const tokens:{s:string;line:number;column:number;offset:number}[]=[];
   const pattern=/\s+|\/\/[^\n]*|"(?:[^"\\\r\n]|\\[^\r\n])*"|[a-zA-Z][a-zA-Z0-9_]*|\d+(?:\.\d+)?|==|!=|>=|<=|&&|\|\||[.{}(),!=<>+*/%;-]/y;

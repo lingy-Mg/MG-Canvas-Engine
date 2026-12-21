@@ -8,6 +8,7 @@ import {calendarDay,validDateRange} from "./calendar-date.ts";
 import {isMindStructureData,isMindStructureOptions} from "./mind-structure.ts";
 import type {MindStructureData,MindStructureOptions} from "./mind-structure.ts";
 import {isId} from "./id.ts";
+import {validScriptIdentities,type ScriptIdentities} from "./script-identities.ts";
 import {stabilize,validAxisKeys} from "./binding-keys.ts";
 import {validWork,validInteraction} from "./interactions.ts";
 import type {Work,Interaction} from "./interactions.ts";
@@ -115,6 +116,7 @@ export type GroupMembers=Readonly<Record<Id,readonly Id[]>>;
 export type FlowGroups=Readonly<{baseVersion:ObjectVersion;members:GroupMembers}>;
 export type BoardDocument = Readonly<{
   schemaVersion:ObjectVersion|5|8; flowGroups?:FlowGroups;
+  scriptObjects?:ScriptIdentities;
   layerLocks?:Readonly<{baseVersion:ObjectVersion;ids:readonly Id[]}>; id: Id; theme: string; objects: Readonly<Record<Id, BoardObject>>;
   assets: Readonly<Record<Id, BoardAsset>>; order: readonly Id[];
 }>;
@@ -370,7 +372,7 @@ function validateStructure(input: unknown,owned=false): readonly ValidationIssue
   if (!isRecord(input)) return [{ path: "$", message: "expected document object" }];
   if (!inList(input.schemaVersion,DOCUMENT_SCHEMA_VERSIONS)) return [{ path: "schemaVersion", message: "unsupported format version" }];
   if (!isId(input.id)) add("id", "invalid id");
-  if (!allowedKeys(input, ["schemaVersion", "id", "theme", "objects", "assets", "order",...(input.schemaVersion>=5?["flowGroups"]:[]),...(input.schemaVersion>=8?["layerLocks"]:[])])) add("$", "unexpected document fields");
+  if (!allowedKeys(input, ["schemaVersion", "id", "theme", "objects", "assets", "order","scriptObjects",...(input.schemaVersion>=5?["flowGroups"]:[]),...(input.schemaVersion>=8?["layerLocks"]:[])])) add("$", "unexpected document fields");
   if (typeof input.theme !== "string") add("theme", "expected theme token");
   if (!isRecord(input.objects) || !isRecord(input.assets) || !Array.isArray(input.order)) {
     add("$", "expected objects, assets and order collections");
@@ -577,6 +579,8 @@ function validateStructure(input: unknown,owned=false): readonly ValidationIssue
     }
     if(lineParents.size)add("objects."+lineParents.keys().next().value,"cyclic connector binding");
   }
+  if(!errors.length&&"scriptObjects" in input&&!validScriptIdentities(input as BoardDocument))
+    add("scriptObjects","编程对象编号或名称无效");
   if(owned&&!errors.length&&keys.length>=1024&&keys.length===order.length&&keys.every((k,i)=>k===order[i]))
     geometryKeys.set(objects as BoardDocument["objects"],order);
   return errors;

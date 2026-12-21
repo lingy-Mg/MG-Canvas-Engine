@@ -8,7 +8,7 @@ import {cellLocation} from "../features/interaction-values.ts";
 import {columnOptions} from "../features/interaction-edits.ts";
 import {isComponent} from "../features/components.ts";
 import {replaceEntry} from "../features/interaction-entries.ts";
-import {targets,picker} from "./interaction-targets.ts";
+import {codeReference} from "./component-code.ts";
 import {allocateId} from "../core/id.ts";
 import {fields,validInteraction} from "../core/interactions.ts";
 import type {Interaction,Reference,ControlKind,Effect,Field} from "../core/interactions.ts";
@@ -33,7 +33,7 @@ export function configure(optionsIn:Options){
   const item=request.id?doc.objects[request.id]:undefined;
   if(request.id&&!isComponent(item)||seed?.kind==="hotspot")return host.notify("只能编辑独立组件",true);
   const savedConfig=item?.interaction,key=item?.id??"",existing=seed??savedConfig;
-  const d=dialog(host,newTask?"新增任务":"组件高级设置","mc-advanced-panel"),list=targets(doc,e.hiddenIds);
+  const d=dialog(host,newTask?"新增任务":"组件高级设置","mc-advanced-panel");
   const preset=existing?.kind??(newTask?"task":"button");
   if(existing?.template)d.body.append(el("small",existing.template.name+" · v"+existing.template.version));
   const control=choose(Object.fromEntries(Object.entries(kinds).filter(([k])=>k!=="hotspot")),preset);
@@ -41,10 +41,10 @@ export function configure(optionsIn:Options){
   const label=input(item?.kind==="shape"?item.label:newTask?"新任务":"确认完成");
   const labelRow=labelled("显示名称",label);
   const command=choose(commands,existing?commandKind(existing):"complete");
-  const target=picker(list,existing?.target,"绑定目标","不绑定，使用控件自身的值",host);
+  const target=codeReference(host,existing?.target,"目标表达式");
   const field=choose(names,existing?controlField(existing):"completed");
   const value=el("textarea");value.rows=2;value.value=existing?.value??"";
-  const prefs=preferences(existing?.settings);
+  const prefs=preferences(existing?.settings,preset==="gantt");
   const options=el("textarea");options.rows=3;options.value=existing?.options?.map((id,i)=>{
     const p=existing!.settings,match=p?.match?.[i],text=p?.labels?.[i];
     return id+(match||text?"|"+(text??""):"")+(match?"|"+match:"");
@@ -56,10 +56,9 @@ export function configure(optionsIn:Options){
   const disabled=input("","checkbox");disabled.checked=!!existing?.disabled;
   const settings=row(disabled,el("span","停用此控件"));
   const example=el("p","组件在画布上直接使用。拖动左边缘移动组件。");
-  const effects=el("details"),effectSummary=el("summary","值改变时联动其他元素"),effectRows=el("div","","mi-block");
+  const effects=el("details"),effectSummary=el("summary","旧版动作"),effectRows=el("div","","mi-block");
   const aliases=new Map(Object.entries(existing?.aliases??{}));
-  const sourceOptions=picker(list.filter(t=>t.ref.row!==undefined),existing?.version===2?aliases.get("optionsFrom"):undefined,
-    "选项来源 · 起始格至列末","使用上面的固定选项",host);
+  const sourceOptions=codeReference(host,existing?.version===2?aliases.get("optionsFrom"):undefined,"动态选项起始格");
   if(existing?.version===2&&["select","multi","radio"].includes(existing.kind))aliases.delete("optionsFrom");
   function references(){
     const values=Object.fromEntries(aliases),main=target.read();
@@ -76,7 +75,7 @@ export function configure(optionsIn:Options){
   const rows=new Map<Element,()=>Effect>();
   const addEffect=(action?:Effect)=>{
     const slot=action?.slot??allocateId("action");
-    const pick=picker(list,action?.target,"修改目标","请选择元素",host);
+    const pick=codeReference(host,action?.target,"修改对象");
     const key=choose(Object.fromEntries(Object.entries(names).filter(([k])=>k!=="count")),action?.field??"text");
     const refresh=()=>compatible(key,pick.read());
     pick.select.addEventListener("change",refresh);refresh();
@@ -113,7 +112,7 @@ export function configure(optionsIn:Options){
   const script=el("textarea");script.rows=6;script.spellcheck=false;
   script.value=existing?.script??'require(target.status != "blocked", "请先解除阻塞")\ntask.complete(target)';
   const scripting=el("div","","mi-block"),aliasRows=el("div","","mi-block");
-  const alias=input("","text","例如 note"),aliasPicker=picker(list,undefined,"脚本引用","选择引用元素",host);
+  const alias=input("","text","例如 note"),aliasPicker=codeReference(host,undefined,"对象表达式");
   const branches=new Set(existing?.settings?.branches);
   const renderAliases=()=>{
     aliasRows.replaceChildren();
@@ -121,7 +120,7 @@ export function configure(optionsIn:Options){
       const dynamic=input("","checkbox");dynamic.checked=branches.has(name);
       dynamic.onchange=()=>{if(dynamic.checked)branches.add(name);else branches.delete(name);};
       aliasRows.append(row(el("span",name+" → "+(ref.topicId??ref.id)+" "+(readField(lookup(doc),ref,"text")??"").slice(0,25),"mi-side"),
-      labelled("甘特图包含后代",dynamic),btn("移除",()=>{aliases.delete(name);branches.delete(name);renderAliases();})));
+      ...(existing?.kind==="gantt"?[labelled("包含子任务",dynamic)]:[]),btn("移除",()=>{aliases.delete(name);branches.delete(name);renderAliases();})));
     }
     aliasRows.hidden=!aliases.size;
   };
@@ -134,7 +133,7 @@ export function configure(optionsIn:Options){
     })));
 
   const refs=el("details");
-  refs.append(el("summary","命名引用 · 脚本、动态文本、条件和甘特范围"),aliasRows,aliasPicker.box,alias.parentElement!);
+  refs.append(el("summary","旧模板中的对象别名"),aliasRows,aliasPicker.box,alias.parentElement!);
   const trial=el("pre"),suggest=el("select");
   const retain=choose({"":"每次新建",reuse:"复用命名结果",stop:"已有结果时停止"},existing?.retain??"");
   const extended=input("","checkbox");extended.checked=existing?.version===2;
@@ -247,8 +246,8 @@ export function configure(optionsIn:Options){
     toggle(cmdLabel,button);toggle(fieldRow,!["task","dates","variable","form","gantt"].includes(k)&&(!button||!["complete","reopen","toggle","shift","script","focus","outline","filter","child","gantt","locate","reset","cycle","milestone"].includes(command.value)));
     toggle(range,k==="range"||k==="number");toggle(optionsRow,["select","radio","multi"].includes(k));toggle(sourceOptions.box,!optionsRow.hidden);
     toggle(valueRow,button?["set","append","add","shift","replace","filter"].includes(command.value):(!target.read()||k==="variable")&&!check&&!["display","progress","dates","form","gantt"].includes(k));
-    toggle(autoLine,!isScript&&!["task","form","variable","gantt"].includes(k));toggle(scripting,isScript||!autoLine.hidden&&automatic.checked);toggle(effects,!isScript&&k!=="gantt");
-    refs.open=isScript||automatic.checked||k==="display"||k==="gantt"||aliases.size>0;
+    toggle(autoLine,!isScript&&!["task","form","variable","gantt"].includes(k));toggle(scripting,isScript||!autoLine.hidden&&automatic.checked);toggle(effects,!isScript&&k!=="gantt"&&!!existing?.effects?.length);
+    refs.open=aliases.size>0;
     d.message.textContent="";
   }
   automatic.onchange=()=>{
@@ -305,7 +304,6 @@ export function configure(optionsIn:Options){
       if(!isScript&&cmd!=="locate"&&cmd!=="focus"&&ref&&readField(lookup(doc),ref,f)===undefined)throw new Error("该目标不支持所选字段，请检查绑定");
       if(check&&ref&&f!=="completed"&&f!=="value")throw new Error("复选框和开关需要绑定完成状态或开关值");
       if(f==="count"&&kind!=="display")throw new Error("完成数只能用于动态文本");
-      if(kind==="task"&&!label.value.trim())throw new Error("请填写任务名");
       if(item?.interaction?.task&&kind!=="task"&&!window.confirm("切换类型会移除这项独立任务的排期与进度，继续吗？"))return;
 
       const actions=isScript?[]:Array.from(effectRows.children,node=>rows.get(node)!());
@@ -325,7 +323,8 @@ export function configure(optionsIn:Options){
         ...(kind==="task"?{task:existing?.task??{}}:{}),
 
         ...(disabled.checked?{disabled:true}:{}),
-        ...(!valueRow.hidden?{value:value.value}:!ref&&check&&kind!=="task"?{value:existing?.value??"false"}:{}),
+        ...(!valueRow.hidden?{value:value.value}:!ref&&check&&kind!=="task"?{value:existing?.value??"false"}:
+          !ref&&existing?.value!==undefined&&["progress","display","dates","button"].includes(kind)?{value:existing.value}:{}),
         ...(!optionsRow.hidden?{options:entries.map(r=>r[0])}:{}),
         ...(Object.keys(prefsValue).length?{settings:prefsValue}:{}),...(aliases.size||liveOptions?{aliases:{...Object.fromEntries(aliases),...(liveOptions?{optionsFrom:liveOptions}:{})}}:{}),
         ...(!range.hidden?{min:Number(min.value),max:Number(max.value),step:Number(step.value)}:{}),

@@ -48,4 +48,4 @@ license: LicenseRef-MG-Canvas-NonCommercial-1.0
 
 ### 控件与任务联动
 
-使用[操作目录](references/operations.md)里的联动操作。先检查目标和预演，按原修订显式改绑或触发。旧工程已有联动时保留目标槽和稳定表格轴键。磁盘不执行脚本，脚本授权与表单输入留在工作台。
+优先参考[18 类组件](examples/components.json)和[对象脚本](examples/component-code.json)。需要双向同步时在组件脚本首行用 `bind` 共用字段。样式、布局和事件见[组件指南](references/interactions.md)。使用[操作目录](references/operations.md)里的联动操作。先检查目标和预演，按原修订显式改绑或触发。旧工程已有联动时保留目标槽和稳定表格轴键。磁盘不执行脚本，脚本授权与表单输入留在工作台。

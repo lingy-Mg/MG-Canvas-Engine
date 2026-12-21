@@ -82,6 +82,7 @@ export function packEditableBoard(doc:BoardDocument,bytes:Readonly<Record<Id,str
   return {id:doc.id,...(doc.theme!=="paper"?{theme:doc.theme}:{}),
     ...(base===2&&contentVersion(Object.values(doc.objects))===1?{baseVersion:2}:{}),
     objects:doc.order.map(id=>packObject(doc.objects[id])),
+    ...(doc.scriptObjects?{scriptObjects:doc.scriptObjects}:{}),
     ...(doc.flowGroups?{groups:doc.flowGroups.members}:{}),...(doc.layerLocks?{lockedIds:doc.layerLocks.ids}:{}),...(assets.length?{assets}:{})};
 }
 
@@ -169,7 +170,7 @@ function expandObject(item:Row,path:string):BoardObject{
 }
 
 export function readEditableBoard(data:Row){
-  for(const key of Object.keys(data))if(!["format","version","title","fileName","id","theme","baseVersion","objects","groups","lockedIds","assets"].includes(key))
+  for(const key of Object.keys(data))if(!["format","version","title","fileName","id","theme","baseVersion","objects","groups","lockedIds","assets","scriptObjects"].includes(key))
     invalid(key,"易读工程中没有这个字段。");
   const objects:Record<Id,BoardObject>={},order:Id[]=[];
   for(const [index,raw] of readRows(data.objects,"objects").entries()){
@@ -189,6 +190,7 @@ export function readEditableBoard(data:Row){
   if(data.groups!==undefined&&!isRecord(data.groups))invalid("groups","应为分组 ID 到成员 ID 列表的对象。");
   if(data.lockedIds!==undefined&&(!Array.isArray(data.lockedIds)||!data.lockedIds.length))invalid("lockedIds","应为非空对象 ID 列表。");
   const document={id:data.id,theme:data.theme===undefined?"paper":data.theme,objects,order,assets,
+    ...(data.scriptObjects!==undefined?{scriptObjects:data.scriptObjects}:{}),
     ...organization(baseVersion,objects,data.groups as Record<Id,Id[]>|undefined,data.lockedIds as Id[]|undefined)};
   assertDocument(document);
   const linked=document.schemaVersion>=9?stabilize(document.objects):document.objects;

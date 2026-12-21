@@ -6,6 +6,7 @@ import {isComponent,newComponent,presets,type ComponentKind,type Component} from
 import {btn,el,kinds,type Host} from "./interaction-ui.ts";
 import {componentPanel,type ComponentActions} from "./component-panel.ts";
 import {drawFace} from "./component-face.ts";
+import {componentGestures} from "./component-gestures.ts";
 
 const icons:Record<ComponentKind,string>={
   button:"M2 5h20v14H2z M7 12h10",checkbox:"M3 3h18v18H3z M7 12l3 3 7-7",
@@ -31,15 +32,14 @@ export function componentSurface(host:Host,actions:ComponentActions){
   shelf.setAttribute("role","toolbar");shelf.setAttribute("aria-label","插入组件");
   canvas.after(layer);
   view.append(shelf,ghost,message);shelf.hidden=ghost.hidden=message.hidden=true;
-  let pending:ComponentKind|undefined,picking:((ref:Reference)=>void)|undefined;
-  const panel=componentPanel(host,actions,done=>{
-    cancel();picking=done;tip("点击画布上的目标");layer.inert=true;
-  });
+  let pending:ComponentKind|undefined;
+  const panel=componentPanel(host,actions),arrange=document.getElementById("arrange-menu");
+  componentGestures(host,layer,item=>panel.show(item,true));
   function tip(text:string){
     message.replaceChildren(el("span",text),btn("取消",cancel));message.hidden=false;
   }
   function cancel(){
-    pending=undefined;picking=undefined;
+    pending=undefined;
     delete view.dataset.componentPick;
     ghost.hidden=message.hidden=true;
     layer.inert=!host.ready();
@@ -112,7 +112,7 @@ export function componentSurface(host:Host,actions:ComponentActions){
   more.append(el("summary","管理"),menu);
   function populate(){
     const run=(fn:()=>void)=>()=>{more.open=false;hideShelf();fn();};
-    menu.replaceChildren(btn("组件列表",run(actions.list)),btn("表格绑定",run(actions.table)),btn("任务甘特图",run(actions.gantt)),
+    menu.replaceChildren(btn("编程对象",run(actions.objects)),btn("组件列表",run(actions.list)),btn("表格绑定",run(actions.table)),btn("任务甘特图",run(actions.gantt)),
       actions.authorized()?btn("撤销脚本授权",run(actions.revoke)):btn("审核自动脚本",run(actions.authorize)));
   }
   more.ontoggle=populate;
@@ -125,11 +125,11 @@ export function componentSurface(host:Host,actions:ComponentActions){
   const opts={capture:true,signal};
   window.addEventListener("keydown",event=>{
     if(event.isComposing||event.keyCode===229||document.querySelector("dialog[open]"))return;
-    if(event.key==="Escape"&&(pending||picking||!shelf.hidden)){
+    if(event.key==="Escape"&&(pending||!shelf.hidden)){
       event.preventDefault();event.stopImmediatePropagation();hideShelf();canvas.focus();return;
     }
     if(pending&&event.key==="Enter"&&event.target===canvas){event.preventDefault();place({x:canvas.clientWidth/2,y:canvas.clientHeight/2});}
-    if(event.key==="Alt"||event.key==="Shift"||event.code==="Space"&&event.target===canvas)layer.inert=true;
+    if(event.target===canvas&&(event.key==="Alt"||event.key==="Shift"||event.code==="Space"))layer.inert=true;
   },opts);
   window.addEventListener("keyup",event=>{
     if(["Alt","Shift"," "].includes(event.key))schedule();
@@ -143,37 +143,49 @@ export function componentSurface(host:Host,actions:ComponentActions){
     const target=event.target as Element;
     if(!shelf.contains(target))more.open=false;
     if(shelf.contains(target)||opener?.contains(target)||message.contains(target))return;
-    if(target!==canvas||!pending&&!picking){
+    if(target!==canvas||!pending){
+      if(target.closest(".mc-face")&&!target.closest(".mc-widget.selected"))panel.hide();
       if(!shelf.hidden)hideShelf();
-      if(picking&&!panel.root.contains(target))cancel();
       return;
     }
     event.stopImmediatePropagation();event.preventDefault();
     if(event.button!==0||!event.isPrimary){cancel();return;}
-    if(picking){
-      const fn=picking,ref=host.hit(event);cancel();
-      if(ref)fn(ref);else host.notify("请选择画布上的对象",true);
-    }else place(local(event));
+    place(local(event));
   },opts);
   canvas.addEventListener("pointermove",ev=>preview(local(ev)),{signal});
   canvas.addEventListener("pointerleave",()=>{ghost.hidden=true;},{signal});
   canvas.addEventListener("pointercancel",cancel,{signal});
   const cells=new Map<string,{node:HTMLElement;item:Component}>();
   let generation=e.generation,doc=e.doc,frame=0,dirty=true,locks=e.lockRevision,visibility=e.visibilityRevision;
+  // Compare against the last painted frame so a burst of edits never loses a dependency.
+  let painted=e.doc;
+  function sourceChanged({interaction:c}:Component){
+    if(painted===e.doc)return false;
+    const changed=({id}:Reference)=>painted.objects[id]!==e.doc.objects[id];
+    return !!(c.target&&changed(c.target)||c.aliases&&Object.values(c.aliases).some(changed));
+  }
   const controls=new Set(doc.order.filter(id=>isComponent(doc.objects[id])));
+  let moving:typeof e.dragTranslation,movers=new Set<string>();
   function sync(){
     frame=0;
-    layer.inert=!!pending||!!picking||!host.ready();
+    layer.inert=!!pending||!host.ready();
+    // Follow the drag in DOM without materializing the large-selection preview.
+    const drag=e.dragTranslation;
+    if(drag?.plan!==moving?.plan)movers=new Set(drag?.plan.movers.map(item=>item.id));
+    moving=drag;
     const camera=e.camera,z=camera.zoom,w=canvas.clientWidth,h=canvas.clientHeight;
     const keep=new Set<string>(),faces=new Set<string>();
     if(z>=.35)for(const id of controls){
       const item=e.doc.objects[id];
-      if(!isComponent(item)||e.isHidden(id)||host.covered(id)||e.preview&&e.selectedIds.includes(id))continue;
-      const {width,height,rotation}=item,at=worldToScreen(localToWorld({x:0,y:0},item),camera);
+      if(!isComponent(item)||e.isHidden(id)||host.covered(id))continue;
+      const preview=drag?undefined:e.preview?.objects.get(id);
+      const box=isComponent(preview)?preview:item;
+      const {width,height,rotation}=box,origin=localToWorld({x:0,y:0},box);
+      const at=worldToScreen(drag&&movers.has(id)?{x:origin.x+drag.delta.x,y:origin.y+drag.delta.y}:origin,camera);
       const radius=rotation?Math.hypot(width,height)*z:0;
       if(at.x-radius>w||at.y-radius>h||at.x+width*z+radius<0||at.y+height*z+radius<0)continue;
       keep.add(id);
-      if(item.interaction.kind!=="gantt")faces.add(id);
+      faces.add(id);
       let cell=cells.get(id);
       if(!cell){
         const node=el("div","","mc-widget");
@@ -181,7 +193,7 @@ export function componentSurface(host:Host,actions:ComponentActions){
         layer.append(node);cell={node,item};cells.set(id,cell);
       }
       const node=cell.node;
-      if(!node.childElementCount||item!==cell.item||dirty&&!node.querySelector("textarea:focus,input[type=text]:focus")){
+      if(!node.childElementCount||item!==cell.item||dirty||sourceChanged(item)&&!node.querySelector("textarea:focus,input[type=text]:focus")){
         const edit=()=>{if(!e.isLocked(id)){e.select(id);panel.show(item,true);}};
         drawFace(node,item,host,actions,edit);cell.item=item;
       }
@@ -190,13 +202,13 @@ export function componentSurface(host:Host,actions:ComponentActions){
     }
     for(const [id,{node}] of cells)if(!keep.has(id)){node.remove();cells.delete(id);}
     host.nativeFaces(faces);
-    if(!pending&&!picking&&!e.busy&&shelf.hidden)panel.sync();
-    dirty=false;
+    if(!pending&&!e.busy&&shelf.hidden&&arrange?.hidden!==false)panel.sync();
+    painted=e.doc;dirty=false;
   }
   function schedule(){if(!frame)frame=requestAnimationFrame(sync);}
   const unsub=e.listen(change=>{
     if(generation!==e.generation||doc!==e.doc&&!change){
-      generation=e.generation;controls.clear();hideShelf();panel.hide();
+      dirty=true;generation=e.generation;controls.clear();hideShelf();panel.hide();
       for(const id of e.doc.order)if(isComponent(e.doc.objects[id]))controls.add(id);
     }else if(change){
       for(const id of change.removed)controls.delete(id);
@@ -204,7 +216,7 @@ export function componentSurface(host:Host,actions:ComponentActions){
         if(isComponent(e.doc.objects[id]))controls.add(id);else controls.delete(id);
       }
     }
-    dirty||=doc!==e.doc||locks!==e.lockRevision||visibility!==e.visibilityRevision;
+    dirty||=locks!==e.lockRevision||visibility!==e.visibilityRevision;
     locks=e.lockRevision;visibility=e.visibilityRevision;doc=e.doc;schedule();
   });
   const resize=new ResizeObserver(schedule);resize.observe(canvas);

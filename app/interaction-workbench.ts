@@ -1,4 +1,7 @@
 import {workbenchHost,type WorkbenchSource} from "./interaction-host.ts";
+import {objectDirectory} from "./component-code.ts";
+import {activateProgram} from "../features/interaction-programs.ts";
+import {componentSource} from "../features/component-code.ts";
 import {componentSurface} from "./component-surface.ts";
 import {isComponent} from "../features/components.ts";
 import {entries,getEntry,ownerId,topicOf} from "../features/interaction-entries.ts";
@@ -13,7 +16,7 @@ import type {Transaction} from "../core/history.ts";
 import type {Interaction,Reference} from "../core/interactions.ts";
 import {controlField,enabled,readField,commandKind} from "../features/interaction-values.ts";
 import {editInputs} from "./interaction-input.ts";
-import {impacts,transactionFor,controlWrites,lookup,watchRules} from "../features/interaction-edits.ts";
+import {impacts,transactionFor,controlWrites,lookup,signature,watchRules} from "../features/interaction-edits.ts";
 import type {Activity,Write} from "../features/interaction-edits.ts";
 import {manage} from "./interaction-manager.ts";
 import {tableLinks} from "./interaction-table-links.ts";
@@ -93,7 +96,7 @@ function mount(host:Host){
     const doc=e.doc,id=ownerId(key),c=getEntry(doc,key);
     try{
       if(!c||key!==id||!isComponent(doc.objects[id])||!available(id)||c.disabled)throw new Error("控件未启用、已锁定或隐藏");
-      if(["progress","display"].includes(c.kind))return;
+      if(["progress","display"].includes(c.kind)&&c.command!=="script")return;
       const get=lookup(doc);
       if(!enabled(get,id,c)||c.settings?.readOnly)throw new Error("控件只读或条件不满足");
       const cmd=commandKind(c),activation=e.prepareInteraction;
@@ -110,7 +113,7 @@ function mount(host:Host){
         }
         return;
       }
-      if(cmd==="locate"||cmd==="gantt"||c.kind==="gantt"||cmd==="child"){
+      if(cmd==="locate"||cmd==="gantt"||c.kind==="gantt"&&cmd!=="script"||cmd==="child"){
         if(preview){report("仅预演 · "+(cmd==="locate"?"定位":"child"===cmd?"新增子任务":"打开甘特图"));return;}
         if(c.target?.lost)throw new Error("目标已失效");
         if(cmd==="locate"&&c.target)host.locate(c.target);
@@ -128,7 +131,7 @@ function mount(host:Host){
       if(cmd==="script"){
         const d=dialog(host,"脚本预演");
         const locks=e.lockRevision,visibility=e.visibilityRevision,revision=e.history.revision;
-        const code=el("details");code.append(el("summary","查看脚本"),el("pre",c.script));
+        const code=el("details");code.append(el("summary","查看脚本"),el("pre",componentSource(doc,c)));
         d.body.append(code,el("p","只会在确认后应用本次改动。"));
         d.foot.append(btn("取消",d.close));
         try{
@@ -164,6 +167,7 @@ function mount(host:Host){
                 confirmed.commit();
                 if(staged.generated.length)rememberGenerated(doc,after,staged.generated);
                 d.close();
+                if(c.kind==="gantt")gantt(c);
                 if(staged.request){
                   const {action,attachment}=staged.request;
                   if(!host.request(action,attachment))report("工作台操作在当前平台不可用，或请先结束正在进行的编辑");
@@ -224,7 +228,10 @@ function mount(host:Host){
       };
       if(inline)send(controlWrites(get,id,inline.value,inline.end,undefined,c));
       else if(["checkbox","switch","task","button"].includes(c.kind))send(controlWrites(get,id,undefined,undefined,undefined,c));
-      else editInputs(host,id,c,send);
+      else editInputs(host,id,c,(writes,done)=>{
+        if(c.kind==="form"&&c.trigger)writes.push({target:{id},field:"value",value:String((Number(c.value)||0)+1)});
+        send(writes,done);
+      });
     }catch(error){report((error as Error).message);}
   };
   const gantt=(control?:Interaction)=>openGantt(host,apply,()=>{
@@ -252,7 +259,7 @@ function mount(host:Host){
           check.checked=chosen.has(id);check.setAttribute("aria-label","授权 "+id);
           check.onchange=()=>{if(check.checked)chosen.add(id);else chosen.delete(id);count();};
           detail.append(el("summary",(readField(lookup(doc),{id:ownerId(id),topicId:topicOf(id)},"text")||id).slice(0,48)+" · "+names[controlField(c)]),
-            el("pre",c.script),el("pre",JSON.stringify({target:c.target,...c.aliases,param:c.parameters,retain:c.retain,outputs:c.outputs},null,2)));
+            el("pre",componentSource(doc,c)),el("pre",JSON.stringify({param:c.parameters,retain:c.retain,outputs:c.outputs},null,2)));
           rows.append(row(check,detail));
         }
       }
@@ -331,7 +338,12 @@ function mount(host:Host){
         if(before===after)continue;
         if(before?.links!==after?.links||before?.effects!==after?.effects||before?.trigger!==after?.trigger||
           before?.disabled!==after?.disabled||before?.target!==after?.target||before?.field!==after?.field)rebuild=true;
-        if(authorization?.has(id)&&before?.script!==after?.script){authorization=undefined;rebuild=true;}
+        const active=authorization?.get(id);
+        if(active&&authorization&&active.config!==after){
+          if(!after||signature(active.config)!==signature(after)){
+            authorization.delete(id);rebuild=true;
+          }else authorization.set(id,{...active,config:after});
+        }
         if(before)register(id,before,true);
         if(after)register(id,after);
         affected.add(id);
@@ -341,9 +353,21 @@ function mount(host:Host){
     });
     signal.addEventListener("abort",unsub,{once:true});
     const surface=componentSurface(host,{
+      objects:()=>objectDirectory(host),
+      check:(item,plan)=>{
+        const programs=new Map(authorization);
+        programs.set(item.id,activateProgram(item.interaction,plan));
+        if(programs.size>128)throw new Error("本次最多启用 128 个自动脚本");
+        watchRules({...e.doc,objects:{...e.doc.objects,[item.id]:item}},programs);
+      },
+      activate:(id,plan)=>{
+        const programs=new Map(authorization);
+        programs.set(id,activateProgram(e.doc.objects[id].interaction!,plan));
+        install(e.doc,programs);
+      },
       run:(id,value,end)=>void run(id,false,value===undefined?undefined:{value,end}),
       advanced,list,table:()=>tableLinks(host,enable),gantt:()=>gantt(),
-      authorize:startRules,revoke:()=>install(e.doc),authorized:()=>!!authorization?.size
+      authorize:startRules,revoke:()=>install(e.doc),authorized:id=>id?!!authorization?.has(id):!!authorization?.size
     });
   function open(next:Request){
     request=next;

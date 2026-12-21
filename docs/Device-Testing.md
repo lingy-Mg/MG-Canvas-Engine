@@ -11,6 +11,8 @@ npm run preview -- --file "docs/fixtures/Interaction-Table.mgcanvas"
 
 打开终端显示的完整地址。该模式只监听本机，打开时读取指定工程，通过项目解码器校验后，把画板和资源嵌入本地编辑器。支持 ZIP 工程与可编辑 JSON。只读取已保存文件，不接管桌面窗口，也不回写原件。要传递桌面未保存的内容，先导出工程副本。普通 `npm run preview` 支持从界面打开另一个文件。
 
+要复测组件，构建后依次执行 `python -B -X utf8 scripts/check-components-browser.py`、`python -B -X utf8 scripts/check-component-gestures.py` 和 `python -B -X utf8 scripts/check-component-variants.py`。覆盖 18 类实际操作、整块右键和拖动、对象脚本、离线保存重开、72 项样式和选项排列。截图位于 `dist/qa/components/` 和 `dist/qa/gestures/`。用 `node scripts/component-variants.mjs` 输出变体批次，`node scripts/component-gallery.mjs` 输出状态对照，加 `--matrix` 输出 18 × 8 配色对照。
+
 修改前端后，在另一个终端运行 `npm run build`，刷新原地址即可。每次刷新都会重读磁盘工程和最新前端，先导出想保留的改动。用「文件」导出工程后重新打开，核对内容、附件与组件绑定。`Ctrl+C` 停止服务。`--file` 不与 `--lan` 混用。
 
 离线调试用 `node scripts/mgcanvas.mjs preview --file "画板.mgcanvas" --out "离线编辑器.html"`。输出文件名须未被使用。这个 HTML 包含可编辑画板与原始资源，按工程文件保护。它与界面导出的只读 HTML 用途不同。

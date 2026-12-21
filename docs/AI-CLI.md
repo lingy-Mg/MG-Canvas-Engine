@@ -586,6 +586,8 @@ python -B scripts/check-ai-browser.py --png --arrange --out (Join-Path $env:TEMP
 
 只在独立组件上触发动作。脑图主题、流程节点、表格等可作为 `target`。用 `control` 新建，`configureInteraction` 和 `configureScript` 仅编辑已有组件。见[原生控件示例](../skills/mg-canvas-diagrams/examples/components.json)。纯前端调试见[带工程预览](Device-Testing.md#纯前端与画板数据)。
 
+[双向同步示例](../skills/mg-canvas-diagrams/examples/component-code.json)展示了 `config.version:2` 的对象语法。`config.script` 可直接写 `bind(object("主题01").completed)` 或 `bind(cell("表格01", 2, 1).text)`。先创建被引用对象，名称重复时用编程编号。保存后立即解析为稳定内部引用。仅含 `bind` 时无需脚本授权，调用 `inspectInteraction` 查看 `source`。输入类组件的变化脚本可监听自身，按钮脚本只预演。可用 `tools --script object`、`tools --script bind`、`tools --script cell` 查询语法。
+
 完整写法见[交互画板指南](../skills/mg-canvas-diagrams/references/interactions.md)。在仓库根目录试用[发布验收台](../skills/mg-canvas-diagrams/examples/interactive-ops.json)，输出路径须未占用。
 
 ```powershell

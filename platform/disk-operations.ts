@@ -9,7 +9,7 @@ const details={
   ...contentOperationDetails,
   control:{required:["id","x","y","label","config"],optional:["width","height"],limits:"Create a control at top-left integer x,y. Use config version 1 for ordinary controls, 2 for extended scripts. Does not grant permissions.",
     example:{op:"control",id:"sign",label:"签收",x:720,y:100,config:{version:1,kind:"checkbox",target:{id:"map",topicId:"task"},field:"completed"}}},
-  configureScript:{required:["id","config"],optional:["group"],limits:"Compile and store one full native script configuration. No execution. Use an existing standalone control as owner. For automatic scripts use trigger:change, target and field instead of command:script.",
+  configureScript:{required:["id","config"],optional:["group"],limits:"Compile and store one full native script configuration. No execution. Use an existing standalone control as owner. For v2 use object(\"ID\"), cell(\"table\",1,1), or a leading bind(object(\"name\").field). Native trigger:change can watch the local value.",
     example:{op:"configureScript",id:"sign",config:{version:2,kind:"button",command:"script",target:{id:"map",topicId:"task"},script:"task.complete(target)"}}},
   previewScript:{required:["id"],optional:["group","clicked","selection"],limits:"Bounded simulation of a stored script without applying its writes, views or host requests. Optional clicked {id,row,col} and selection {id,row,col,endRow,endCol} use zero-based positions. Use full results.",
     example:{op:"previewScript",id:"sign"}},

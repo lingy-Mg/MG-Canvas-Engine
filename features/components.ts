@@ -10,6 +10,11 @@ export function isComponent(item?:BoardObject):item is Component{
   return !!item&&item.kind==="shape"&&!item.content&&!item.assetId&&!!item.interaction&&item.interaction.kind!=="hotspot"&&!item.interaction.sourceTopic;
 }
 
+// Older CLI and desktop presets use these light fills for the theme default.
+export function standardFill(fill:string):boolean{
+  return ["#ffffff","#dee9fd","#f6f9fe"].includes(fill.toLowerCase());
+}
+
 export const skins=[
   {name:"标准",fill:"#FFFFFF",stroke:"#ABA9A5"},
   {name:"强调",fill:"#FF6000",stroke:"#FF6000"},

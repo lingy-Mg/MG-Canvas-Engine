@@ -6,6 +6,7 @@ import { allocateId } from "../core/id.ts";
 import {scheduleRows} from "../features/mindmap-schedule.ts";
 import {MAX_MIND_DIMENSION_TITLE,validDimensionTitle} from "../core/mind-structure.ts";
 import {cellAt,createTable} from "../features/table.ts";
+import {isComponent} from "../features/components.ts";
 import {createSection,sectionAround,sectionContains,sectionContent} from "../features/sections.ts";
 import {DEFAULT_SECTION_TITLE,type SectionObject} from "../core/section.ts";
 import {hitTableDivider} from "../features/table-geometry.ts";
@@ -1550,6 +1551,7 @@ function updateChrome() {
     box?.kind==="section"?"双击标题编辑"+keyHint("edit","编辑区域")+" · 拖边框移动 · 拖边柄或四角改大小":
     box?.kind==="text"?"直接输入或双击编辑 · 左右调行宽 · 上下固定高度":
     box?.kind==="path"?"拖边柄调宽高 · 拖角点等比缩放 · 拖圆柄旋转":
+    isComponent(box)?(android?"点左侧握柄编辑 · 拖动握柄移动":"拖动左侧握柄移动 · 按住 "+(shortcuts().apple?"⌘":"Ctrl")+" 可从任意位置选中或拖动"):
     isCard(box)?"点文字编辑 · 拖边柄调宽高 · 拖角点缩放":box?.kind==="shape"?"直接输入改名"+keyHint("downstream","连接下一步")+" · 拖边柄调宽高":
     box?.kind==="image"?"拖边柄调宽高 · 拖角点缩放 · 拖圆柄旋转":
     selectedObject?.kind==="ink"?"拖动移动 · 右键复制或删除笔迹":selectedObject?.kind==="connector"?"右键编辑属性":box?"拖圆柄旋转 · Shift 每 15° 吸附":"");
@@ -2925,7 +2927,7 @@ function moveOnCanvas(event:PointerEvent,p:Point,bounds:DOMRect){
   }
   if(middleInkPan(event,"move",p))return;
   if(ink.owns(event.pointerId)){collectInkMotion(event,"move",bounds);return;}
-  if(inkArmed||ink.drawing||event.pointerType==="pen")return;
+  if(inkArmed||ink.drawing||event.pointerType==="pen"&&!editor.pointers.has(event.pointerId))return;
   hoverPoint=event.pointerType==="mouse"&&!event.buttons?p:undefined;
   if(paths.mode&&!editor.pointers.has(event.pointerId)){paths.move(event.pointerId,p,event.pointerType);invalidate();return;}
   if(textPointer?.id===event.pointerId){
@@ -2997,7 +2999,7 @@ listen(canvas,"pointerup",event=>{
   }
   if(middleInkPan(event,"up",p))return;
   if(ink.owns(event.pointerId)){applyInkActions(ink.up(event.pointerId,p,event.timeStamp));return;}
-  if(inkArmed||ink.drawing||event.pointerType==="pen")return;
+  if(inkArmed||ink.drawing||event.pointerType==="pen"&&!editor.pointers.has(event.pointerId))return;
   if(paths.mode){
     if(editor.pointers.has(event.pointerId))editor.up(event.pointerId,p);
     else paths.up(event.pointerId,p);
@@ -3334,6 +3336,7 @@ function openInteractions(palette=false){
         nativeFaces=ids;priorPaint=undefined;invalidate();
       },
       covered:id=>interactionMask?.has(id)??false,
+      componentMenu:(id,client)=>openArrange(id,client,canvas),
       blocked:()=>!!desktopMenuBlock()||reopening||closingDesktop,canExport:()=>!importsBusy()&&canUseMindMapFile(),
       command:runDesktopCanvasCommand,download:downloadAttachment,shortcut:selectionShortcut,locate:locateInteraction,
       text:()=>{placement.choose("transparent");armText(true,"sticky");},
@@ -3462,7 +3465,7 @@ function contextPropertyItems(id:Id,extra:MenuEntry[]):MenuEntry[]{
     {key:"edit-text",label:"编辑文字",run:run(()=>startText(item))},
     {key:"duplicate-text",label:"复制",run:run(()=>duplicateStandalone(editor))},
   );
-  if(item?.kind==="shape"&&!isCard(item))items.push({key:"downstream",label:"排列后续节点…",run:()=>{
+  if(item?.kind==="shape"&&!isCard(item)&&!isComponent(item))items.push({key:"downstream",label:"排列后续节点…",run:()=>{
     if(current())previewDownstream();else dismissArrange(true);
   }});
   return items;
@@ -3514,7 +3517,7 @@ function objectMenu(id:Id,pinIndex?:number):MenuEntry[]{
     if(target&&(!editor.isLocked(id)||target.note))items.push(noteMenuItem(ref,target.note));
   }
   if(!hidden&&item?.kind==="attachment")items.push({key:"download-attachment",label:"下载附件",run:end(()=>downloadAttachment(id))});
-  if(!hidden&&item?.kind==="shape"&&!isCard(item)&&editor.selectedIds.length===1){
+  if(!hidden&&item?.kind==="shape"&&!isCard(item)&&!isComponent(item)&&editor.selectedIds.length===1){
     const picture:MenuEntry={key:"node-image",label:item.assetId?"替换节点图片…":"添加节点图片…",disabled:editor.isLocked(id),
       run:()=>{dismissArrange(true);openPicturePicker({kind:"node",id});}};
     if(item.assetId)items.push({key:"node-image-options",label:"节点图片",disabled:editor.isLocked(id),children:[picture,
@@ -3568,7 +3571,7 @@ function objectMenu(id:Id,pinIndex?:number):MenuEntry[]{
   }
   layoutContext={history:editor.history,ids:editor.selectedIds,generation:editor.generation,locks:editor.lockRevision,visibility:editor.visibilityRevision};
   items.push({key:"layout",label:"按连接关系整理所选流程",flowLayout:"true",
-    hidden:hidden||editor.selectedIds.length<2||!editor.selectedIds.some(key=>{const obj=editor.doc.objects[key];return obj?.kind==="shape"&&!isCard(obj);}),run:applyMenuLayout},
+    hidden:hidden||editor.selectedIds.length<2||!editor.selectedIds.some(key=>{const obj=editor.doc.objects[key];return obj?.kind==="shape"&&!isCard(obj)&&!isComponent(obj);}),run:applyMenuLayout},
     {key:"feedback",status:true,hidden:true});
   return items;
 }

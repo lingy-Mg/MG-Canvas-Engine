@@ -46,7 +46,7 @@ export async function evaluateScript(c:Interaction,get:Lookup,available:(id:stri
   if(Object.values(bindings).some(r=>r.lost||!available(r.id)))throw new Error("脚本目标失效、隐藏或已锁定");
   const inputs=contextFor(c,get);
   if(c.trigger&&!checkOnly){
-    const f=c.field??"text",v=scalar(f,inputs.target[f]?.toString()??"");
+    const f=c.field??"text",v=scalar(f,inputs.target?.[f]?.toString()??"");
     inputs.event={field:f,old:v,value:typeof v==="boolean"?!v:v};
   }
   const {intents}=await request({source:c.script,inputs,checkOnly},signal);

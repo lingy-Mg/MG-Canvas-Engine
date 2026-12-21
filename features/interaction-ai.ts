@@ -31,6 +31,9 @@ export function scriptDirectory(){
     output[name]="("+def.params.join(",")+") → "+def.result+" · "+def.help;
   for(const [name,field] of Object.entries(writes))
     output[name]=(["task.complete","task.toggle","task.reopen"].includes(name)?"(@目标)":"(@目标,值)")+" · "+field;
+  output["object"]='("ID 或唯一名称") → 元素或主题，保存时固定对象';
+  output["cell"]='("表格编号或名称",行,列) → 单元格，行列从 1 开始';
+  output["bind"]='(object("主题01").completed) → 放在首行，共享一个字段';
   output["field.set"]="(@目标,字段名,值)";
   output["style.set"]="(@目标,样式名,值)";
   output["require"]='(条件,"说明")';
@@ -53,17 +56,17 @@ export function scriptHelp(query:string){
 export function makeControl(id:string,op:Args):BoardObject{
   const {x,y,label,width=192,height=52}=op;
   if(!integer(x)||!integer(y)||!integer(width)||!integer(height)||width<1||height<1||
-    typeof label!=="string"||!label.trim()||label.length>MAX_LABEL_LENGTH)throw new Error("检查控件名称、整数坐标和正整数尺寸");
+    typeof label!=="string"||label.length>MAX_LABEL_LENGTH)throw new Error("检查控件名称、整数坐标和正整数尺寸");
   return {...shapePreset("process",{x,y},id),at:{x,y},label,width,height};
 }
 
 export function checkProgram(c:Interaction,get:Lookup){
-  if(!c.script?.trim()||!c.trigger&&(c.command!=="script"||c.kind!=="button"))
-    throw new Error("点击脚本请使用 独立 button 和 command:script，自动脚本请指定 trigger:change");
+  if(!c.script?.trim()||!c.trigger&&(c.command!=="script"||!["button","progress","display","gantt"].includes(c.kind)))
+    throw new Error("点击脚本请使用 command:script，自动脚本请指定 trigger:change");
   const inputs=contextFor(c,get),program=compileScript(c.script,inputs,c.version===2);
   if(c.trigger){
     activateProgram(c,program);
-    const field=c.field??"text",old=inputs.target[field];
+    const field=c.field??(c.target?"text":c.kind==="task"?"completed":"value"),old=c.target?inputs.target[field]:c.kind==="task"?!!c.task?.completed:c.value??"";
     if(old===undefined)bad("自动脚本目标字段不可用");
     inputs.event={field,old,value:typeof old==="boolean"?!old:old};
   }

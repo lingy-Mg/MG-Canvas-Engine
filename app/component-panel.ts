@@ -1,38 +1,64 @@
-import {validInteraction,type Field,type Interaction,type Reference} from "../core/interactions.ts";
-import {bindCell} from "../core/binding-keys.ts";
-import {isComponent,skins,targetFields,type Component} from "../features/components.ts";
-import {controlField,readField,cellLocation,statusNames} from "../features/interaction-values.ts";
-import {lookup,validateValue} from "../features/interaction-edits.ts";
-import {btn,choose,el,input,kinds,labelled,names,row,type Host} from "./interaction-ui.ts";
+import {validInteraction,type Interaction} from "../core/interactions.ts";
+import {isComponent,skins,standardFill,type Component} from "../features/components.ts";
+import {variantsFor,layoutsFor,variantHeight} from "../features/component-variants.ts";
+import {validateValue} from "../features/interaction-edits.ts";
+import {scriptObjects} from "../features/script-objects.ts";
+import type {Program} from "../features/interaction-script.ts";
+import {codeSection} from "./component-code.ts";
+import {btn,choose,el,input,kinds,labelled,row,type Host} from "./interaction-ui.ts";
 
 export type ComponentActions={
+  objects:()=>void;check:(item:Component,plan:Program)=>void;activate:(id:string,plan:Program)=>void;
   advanced:(id:string,seed?:Interaction)=>void;run:(id:string,value?:string,end?:string)=>void;
-  table:()=>void;list:()=>void;gantt:()=>void;authorize:()=>void;revoke:()=>void;authorized:()=>boolean;
+  table:()=>void;list:()=>void;gantt:()=>void;authorize:()=>void;revoke:()=>void;authorized:(id?:string)=>boolean;
 };
 
-const labels={toggle:"切换开关",complete:"完成任务",reopen:"重新打开任务",add:"增加进度",set:"写入文字",locate:"定位到对象",gantt:"打开甘特图"};
 function compact<T extends object>(fields:T):T{
   return Object.fromEntries(Object.entries(fields).filter(([,v])=>v!==undefined)) as T;
 }
-export function componentPanel(host:Host,actions:ComponentActions,pick:(done:(ref:Reference)=>void)=>void){
+export function componentPanel(host:Host,actions:ComponentActions){
   const e=host.editor,root=el("aside","","mc-panel"),view=host.canvas.parentElement!;
   root.setAttribute("aria-label","组件属性");root.hidden=true;
   view.append(root);
   let current:Component|undefined,closed:string|undefined;
-  const hide=()=>{closed=current?.id;root.hidden=true;current=undefined;};
+  let geometry:ReturnType<NonNullable<Host["componentGeometry"]>>;
+  host.signal.addEventListener("abort",()=>geometry?.dispose(),{once:true});
+  let moved:{before:typeof e.camera;after:typeof e.camera}|undefined;
+  const hide=(restore=false)=>{
+    geometry?.dispose();geometry=undefined;
+    closed=current?.id;root.hidden=true;current=undefined;
+    if(restore&&moved&&e.camera===moved.after&&!e.busy)e.setCamera(moved.before);
+    moved=undefined;
+  };
   function show(item:Component,force=false){
     if(!force&&(current===item||item.id===closed))return;
     closed=undefined;
     const {id,label,interaction:c}=item,{kind,settings:p}=c,generation=e.generation;
+    const opening=current?.id!==id;
     current=item;
     const oldScroll=root.scrollTop;
     root.hidden=false;
-    const error=el("output"),body=el("div","","mc-fields"),close=btn("×",hide,"mc-close");
+    const error=el("output"),body=el("div","","mc-fields"),close=btn("×",()=>hide(true),"mc-close");
     close.setAttribute("aria-label","关闭组件属性");
     error.setAttribute("role","status");
     const head=el("header");
-    head.append(el("strong",kinds[kind]),el("small","组件属性"),close);
-    root.replaceChildren(head,body,error);
+    head.append(el("strong",kinds[kind]),el("small",scriptObjects(e.doc).identify({id})?.id??"组件属性"),close);
+    // The live position form retains focus while a number is being typed.
+    if(!opening&&geometry?.current()){
+      root.querySelector("header")!.replaceWith(head);
+      root.querySelector(".mc-fields")!.replaceWith(body);
+      root.lastElementChild!.replaceWith(error);
+    }else{
+      const expanded=!opening&&geometry?.form.querySelector("details")?.open;
+      geometry?.dispose();
+      geometry=e.selectedIds.length===1&&e.selection===id&&!e.selectionLocked?
+        host.componentGeometry?.(host.ready,()=>host.locate({id})):undefined;
+      root.replaceChildren(head,body,error);
+      if(geometry){
+        geometry.form.querySelector("details")!.open=!!expanded;
+        head.after(geometry.form);
+      }
+    }
     function put(next:Component){
       if(e.generation!==generation||e.doc.objects[id]!==item||e.isLocked(id)||e.isHidden(id))return warn("组件已变化，请重新选择");
       if(!validInteraction(next.interaction))return warn("请检查内容、选项和数值范围");
@@ -42,7 +68,11 @@ export function componentPanel(host:Host,actions:ComponentActions,pick:(done:(re
     function warn(text:string){error.textContent=text;}
     function update(patch:Partial<Interaction>){
       const interaction=compact({...c,...patch});
-      if(interaction.kind!=="hotspot")put({...item,interaction} as Component);
+      if(interaction.kind!=="hotspot"){
+        const fit=patch.options||p?.variant!==interaction.settings?.variant||p?.layout!==interaction.settings?.layout||p?.hideLabel!==interaction.settings?.hideLabel;
+        const baseline=variantHeight(c,item.width),height=variantHeight(interaction,item.width);
+        put({...item,interaction,...(fit?{height:item.height===baseline?height:Math.max(item.height,height)}:{})} as Component);
+      }
     }
     function setSettings(patch:Partial<Interaction["settings"]>){update({settings:compact({...p,...patch})});}
     function field(title:string,value:string,change:(v:string)=>void,type="text"){
@@ -52,12 +82,27 @@ export function componentPanel(host:Host,actions:ComponentActions,pick:(done:(re
       body.append(labelled(title,box));return box;
     }
     function section(title:string){body.append(el("h3",title));}
-    field("名称",label,v=>v.trim()?put({...item,label:v.trim()}):warn("请填写名称"));
+    const name=field("标题",label,v=>put({...item,label:v.trim()}));
+    name.placeholder="可留空";
+    if(!["button","form"].includes(kind)){
+      const title=input("","checkbox");
+      title.checked=!p?.hideLabel;title.onchange=()=>setSettings({hideLabel:title.checked?undefined:true});
+      body.append(labelled("显示标题",title));
+    }
+    const variants=variantsFor(kind),layouts=layoutsFor(kind);
+    const style=choose(variants,p?.variant??"default"),layout=choose(layouts,p?.layout??"row");
+    style.onchange=()=>setSettings({variant:style.value==="default"?undefined:style.value});
+    layout.onchange=()=>setSettings({layout:layout.value==="row"?undefined:layout.value as "grid"|"column"});
+    const preview=row(labelled("样式",style));
+    if(Object.keys(layouts).length)preview.append(labelled("排列",layout));
+    body.append(preview);
+    if(kind==="variable")body.append(el("p","在此输入一个值，其他组件可以用它的编号读写 .value。只想展示结果时请用动态文本。"));
+    if(force&&view.querySelector(".mc-widget:focus-within :focus-visible"))name.focus({preventScroll:true});
     if(["select","multi","radio"].includes(kind)){
       section("选项");
       if(c.aliases?.optionsFrom)body.append(el("p","来自表格列，内容随表格更新。"));
       else if(p?.match||c.field==="status"||c.target&&p?.labels){
-        body.append(el("p",(p?.labels??c.options??[]).join(" · ")+"　可在高级设置修改映射。"));
+        body.append(el("p",(p?.labels??c.options??[]).join(" · ")));
       }else{
         const values=c.options??[];
         function replace(i:number,text?:string){
@@ -107,79 +152,53 @@ export function componentPanel(host:Host,actions:ComponentActions,pick:(done:(re
         const details=el("details");details.append(el("summary","加入表单"),group.parentElement!);body.append(details);
       }
     }
-    if(!["task","form","variable"].includes(kind)){
-      section(kind==="button"?"点击后":"数据来源");
-      const get=lookup(e.doc),t=c.target;
-      const title=t&&!t.lost&&(cellLocation(get,t)||readField(get,t,"text")||get(t.id)?.kind);
-      const simple=!(c.trigger||c.script||c.outputs||c.effects?.length);
-      const targetName=title?title.slice(0,64):"目标已失效";
-      const bind=(hit:Reference,command?:Interaction["command"])=>{
-        const target=get(hit.id);
-        if(!target||hit.id===id||e.isLocked(hit.id)||e.isHidden(hit.id))return warn("请选择其他可用对象");
-        const ref=target.kind==="table"&&hit.row!==undefined&&hit.col!==undefined?bindCell(target,hit.row,hit.col):hit;
-        let value=c.value,f:Field|undefined;
-        if(kind==="button"){
-          f=command==="add"?"progress":command==="set"?"text":command==="toggle"?"value":command==="locate"?"text":command==="gantt"?"date":"completed";
-          if(command!=="locate"&&readField(get,ref,f)===undefined)return warn("所选对象不支持此操作，请重新选择");
-          value=command==="set"?"已完成":command==="add"?"10":undefined;
-        }else f=targetFields(get,kind,ref)[0];
-        if(!f)return warn("无法读取这个对象，请换一个目标");
-        update({target:ref,field:f,command,value,...(f==="status"&&kind!=="display"?{
-          options:Object.keys(statusNames),settings:{...p,labels:Object.values(statusNames)}}:{})});
-      };
-      const link=btn(t?"重新选择":"从画布选择",()=>pick(ref=>bind(ref,c.command??"toggle")));
-      if(kind==="button"&&simple){
-        const menu=choose({...labels,local:"切换自身状态"},t?c.command??"toggle":"local");
-        if(t&&c.command&&!Object.hasOwn(labels,c.command))menu.add(new Option("自定义动作",c.command,true,true));
-        menu.setAttribute("aria-label","点击后");
-        menu.onchange=()=>{
-          if(menu.value==="local")return update({target:undefined,field:undefined,command:undefined,value:"false"});
-          const cmd=menu.value as Interaction["command"];
-          link.hidden=false;link.textContent=cmd==="complete"||cmd==="reopen"||cmd==="add"?"选择哪项任务":"选择作用对象";
-          link.onclick=()=>pick(ref=>bind(ref,cmd));
-          link.click();
-        };
-        link.hidden=!t;body.append(menu);
-        if(t&&["set","add"].includes(c.command??""))field(c.command==="set"?"写入的文字":"增加量",c.value??"",v=>update({value:v}));
-      }
-      if(t){
-        body.append(el("p",targetName+" · "+names[controlField(c)],"mc-target"));
-        if(simple&&kind!=="button"){
-          const fields=targetFields(get,kind,t);
-          if(fields.length>1){
-            const choice=choose(Object.fromEntries(fields.map(k=>[k,names[k]])),controlField(c));
-            choice.onchange=()=>update({field:choice.value as Field});
-            body.append(labelled("读取内容",choice));
-          }
-        }
-      }
-      if(simple){
-        const remove=btn("解除",()=>update({target:undefined,command:undefined,field:undefined,value:kind==="button"?"false":readField(get,t!,controlField(c))??""}));
-        remove.hidden=!t;body.append(row(link,remove));
-      }else body.append(el("p",c.script?"已配置脚本，可在高级设置中编辑。":"已配置联动规则。"));
+    if(["text","textarea","variable","number"].includes(kind))
+      field("占位提示",p?.help??"",v=>setSettings({help:v||undefined}));
+    if(["text","textarea","variable"].includes(kind)){
+      const timing=choose({commit:"回车或移开焦点",live:"输入停顿时同步"},p?.liveInput?"live":"commit");
+      timing.onchange=()=>setSettings({liveInput:timing.value==="live"?true:undefined});
+      body.append(labelled("更新时机",timing));
     }
     section("外观");
     const swatches=el("div","","mc-swatches");
     for(const {name,fill,stroke} of skins){
       const b=btn("",()=>put({...item,fill,stroke}));
       b.style.backgroundColor=fill;b.style.borderColor=stroke;b.title=name;
-      b.setAttribute("aria-label",name);b.setAttribute("aria-pressed",String(item.fill===fill));
+      b.setAttribute("aria-label",name);b.setAttribute("aria-pressed",String(standardFill(item.fill)?fill===skins[0].fill:item.fill.toUpperCase()===fill));
       swatches.append(b);
     }
     body.append(swatches);
     const state=choose({normal:"可用",readOnly:"只读",disabled:"停用"},c.disabled?"disabled":p?.readOnly?"readOnly":"normal");
     state.onchange=()=>update({disabled:state.value==="disabled"?true:undefined,settings:compact({...p,readOnly:state.value==="readOnly"?true:undefined})});
-    const corners=choose({"0":"直角","10":"圆角","24":"胶囊"},String(item.cornerRadius));
-    corners.onchange=()=>put({...item,cornerRadius:+corners.value});
-    body.append(row(labelled("状态",state),labelled("形状",corners)));
-    const advanced=btn("高级设置",()=>actions.advanced(id),"mc-advanced");
-    body.append(advanced);
-    if(c.trigger)body.append(btn(actions.authorized()?"撤销自动脚本授权":"审核自动脚本",()=>actions.authorized()?actions.revoke():actions.authorize()));
-    root.scrollTop=force?0:oldScroll;
+    const appearance=row(labelled("状态",state));
+    if(!["radio","multi","checkbox","switch","range","task","progress","display"].includes(kind)){
+      const radius=item.cornerRadius??10;
+      const corners=choose({"0":"直角","10":"圆角","24":"胶囊"},String(radius));
+      if(![0,10,24].includes(radius))corners.add(new Option("圆角 "+radius,String(radius),true,true));
+      corners.onchange=()=>put({...item,cornerRadius:+corners.value});
+      appearance.append(labelled("形状",corners));
+    }
+    body.append(appearance);
+    body.append(codeSection(host,item,actions));
+    if(c.trigger)body.append(btn(actions.authorized(id)?"撤销本次自动脚本授权":"审核自动脚本",()=>actions.authorized(id)?actions.revoke():actions.authorize()));
+    root.scrollTop=force||opening?0:oldScroll;
+    // Keep the selection in sight. Moving the camera here never writes the board.
+    if(opening)requestAnimationFrame(()=>{
+      if(root.hidden||current?.id!==id||e.generation!==generation||e.busy)return;
+      const face=view.querySelector<HTMLElement>('.mc-widget[data-id="'+CSS.escape(id)+'"]');
+      if(!face)return;
+      const area=host.canvas.getBoundingClientRect(),obstacle=root.getBoundingClientRect(),rect=face.getBoundingClientRect();
+      if(rect.right<obstacle.left-16||rect.bottom<obstacle.top-16||rect.top>obstacle.bottom+16)return;
+      const before=moved&&e.camera===moved.after?moved.before:e.camera;
+      if(obstacle.width>area.width*.7){
+        e.pan({x:0,y:Math.min(0,Math.max(area.top+16-rect.top,obstacle.top-16-rect.bottom))});
+      }else e.pan({x:Math.min(0,Math.max(area.left+16-rect.left,obstacle.left-16-rect.right)),y:0});
+      moved={before,after:e.camera};
+    });
   }
   root.addEventListener("keydown",event=>{
     if(event.isComposing)return;
-    if(event.key==="Escape"){event.preventDefault();hide();host.canvas.focus();}
+    if(event.key==="Escape"){event.preventDefault();hide(true);host.canvas.focus();}
     event.stopPropagation();
   });
   function sync(){
