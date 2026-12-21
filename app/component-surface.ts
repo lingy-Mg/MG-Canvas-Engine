@@ -175,7 +175,10 @@ export function componentSurface(host:Host,actions:ComponentActions){
     moving=drag;
     const camera=e.camera,z=camera.zoom,w=canvas.clientWidth,h=canvas.clientHeight;
     const keep=new Set<string>(),faces=new Set<string>();
-    if(z>=.35)for(const id of controls){
+    // Keep actual faces in a fit-to-window overview of a form or style sheet.
+    // A dense dashboard still switches to the lighter canvas pass before zooming out.
+    const showFaces=z>=.35||(z>=.15&&controls.size<=192);
+    if(showFaces)for(const id of controls){
       const item=e.doc.objects[id];
       if(!isComponent(item)||e.isHidden(id)||host.covered(id))continue;
       const preview=drag?undefined:e.preview?.objects.get(id);

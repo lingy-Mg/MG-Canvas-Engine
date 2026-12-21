@@ -117,6 +117,18 @@ def check():
         page.on("pageerror",lambda error: errors.append(str(error)))
         page.set_default_timeout(4500)
         page.context.set_offline(True)
+        # A laptop-sized window fits the full board at about 28%. Verify that
+        # it still shows the actual widgets, including their current values.
+        overview=browser.new_page(viewport={"width":1280,"height":720})
+        overview.context.set_offline(True)
+        overview.on("pageerror",lambda error: errors.append(str(error)))
+        overview.goto(offline.as_uri())
+        expect(overview.locator(".mc-widget")).to_have_count(88,timeout=5000)
+        expect(overview.locator('#view-zoom')).to_contain_text(re.compile(r"(?:1[5-9]|2[0-9]|3[0-4])%"))
+        expect(overview.locator('.mc-widget[data-id="multicolumn1"]').get_by_label("图")).to_be_checked()
+        expect(overview.locator('.mc-widget[data-id="switch0"]').get_by_role("switch")).to_be_visible()
+        overview.screenshot(path=OUT/"variants-overview.png")
+        overview.close()
         page.goto(offline.as_uri())
         exercise(page,{op["id"]:op["config"] for op in ops if op["op"]=="control"})
         assert not errors, errors
