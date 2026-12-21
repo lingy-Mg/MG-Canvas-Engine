@@ -5,7 +5,7 @@ import {ConnectorSample} from "./ConnectorTools.tsx";
 import {HeaderGlyph} from "./HeaderCanvasActions.tsx";
 import {isMindLayout,type MindLayout} from "../../core/document.ts";
 import {textFamilies} from "../../core/text-style.ts";
-import {fontChoices} from "../../platform/text-metrics.ts";
+import {fontChoice,fontChoices} from "../../platform/text-metrics.ts";
 import {mindPalette} from "../../scene/mindmap-palette.ts";
 import {sectionColors} from "../../scene/section-layout.ts";
 
@@ -118,12 +118,29 @@ export const PropertyField=memo(function PropertyField({field:f}:{field:Property
         data-text-color={f.paint==="text"?color:undefined}
         title={f.prefix+label} aria-label={f.prefix+label}/>)}
     </div>;
-    case "font":return <details className="font-picker"><summary><span>字体</span><strong>{fontChoices[f.initial].label}</strong>
-      <span className="font-sample" style={{fontFamily:fontChoices[f.initial].stack}}>中文 Ag 09</span></summary><div className="font-options">
-        {[false,true].map(serif=><fieldset key={String(serif)}><legend>{serif?"衬线":"无衬线"}</legend>
-          {textFamilies.filter(f=>fontChoices[f].serif===serif).map(family=><label key={family}>
-            <input type="radio" name="textFamily" value={family} defaultChecked={family===f.initial}/><span>{fontChoices[family].label}</span>
-            <span aria-hidden="true" style={{fontFamily:fontChoices[family].stack}}>中文 Ag 09</span></label>)}</fieldset>)}</div></details>;
+    case "font":return <details className="font-picker" data-custom="family">
+      <summary><span>字体</span><strong>{fontChoice(f.initial).label}</strong></summary>
+      <div className="font-options">
+        <div className="font-quick" role="group" aria-label="常用字体">
+          {(["simhei","simsun","kaiti","yahei"] as const).map(family=>
+            <label key={family}><input type="radio" name="textFamily" value={family} defaultChecked={family===f.initial}/>
+              <span style={{fontFamily:fontChoices[family].stack}}>{family==="simsun"?"宋体":fontChoices[family].label}</span></label>)}
+        </div>
+        <div className="font-sample" aria-hidden="true">山高水长 Aa 123</div>
+        <select name="fontList" aria-label="全部字体" defaultValue={f.initial}>
+          <option value="" disabled>选择字体</option>
+          {[false,true].map(serif=><optgroup key={String(serif)} label={serif?"衬线":"无衬线"}>
+            {textFamilies.filter(f=>fontChoices[f].serif===serif).map(f=>
+              <option key={f} value={f} style={{fontFamily:fontChoices[f].stack}}>{fontChoices[f].label}</option>)}
+          </optgroup>)}
+          <optgroup label="本机字体" hidden/>
+        </select>
+        <div className="font-source"><button type="button" name="loadFonts">读取本机字体</button>
+          <span role="status"/></div>
+        <div className="font-manual" hidden><input name="localName" aria-label="本机字体名称" maxLength={128} placeholder="输入已安装的字体名称"/>
+          <button type="button">应用</button></div>
+      </div>
+    </details>;
     case "switch":return <label className="property-switch"><span>{f.caption}</span><input type="checkbox" name={f.name} aria-label={f.caption}/></label>;
     case "input":{
       const input=<input type={f.type??"text"} name={f.name} aria-label={f.label} placeholder={f.placeholder} className={f.className}

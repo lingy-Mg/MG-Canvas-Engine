@@ -23,13 +23,13 @@ export function textProperties(editor:EditorSession,item:TextObject,enabled:()=>
   const change=(d:BoardDocument,patch:Partial<Parameters<typeof planTextStyle>[1]>)=>{
     const s=text(d);return planTextStyle(s,{width:s.width,align:s.align,color:s.color,fontSize:s.fontSize,...patch});
   };
+  const family=fontPicker(form,item.fontFamily??"system",i=>live.write(i,"修改字体",d=>change(d,{fontFamily:family.value}),false));
   const top=propertySection(form,"文字样式");
   const fontSize=(d:BoardDocument)=>text(d).fontSize,resize=(d:BoardDocument,fontSize:number)=>change(d,{fontSize});
   if(desktop)numberPresets(top,live,editor,"字号",[12,16,20,24,32],fontSize,resize);
   const align=propertyChoice(top,"textAlign","文字对齐",[["left","居左"],["center","居中"],["right","居右"]],item.align,
     i=>live.write(i,"修改文字对齐",d=>change(d,{align:align.value}),false));
   const style=desktop?customFields(top,"text-type","自定义文字"):top;
-  const family=fontPicker(style,item.fontFamily??"system",i=>live.write(i,"修改字体",d=>change(d,{fontFamily:family.value}),false));
   live.number(style,"textSize","字号",fontSize,resize,6,160,false,desktop?1:undefined);
   const italic=propertyWidget(style,{kind:"switch",name:"textItalic",caption:"斜体"}).querySelector("input")!;
   italic.addEventListener("change",()=>live.write(italic,"修改斜体",d=>change(d,{italic:italic.checked}),false));

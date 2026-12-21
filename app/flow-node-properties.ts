@@ -14,13 +14,23 @@ import {fillPresets,liveColor,liveSwatches,strokePresets,textPaintControls} from
 import {liveProperties,type LiveProperties} from "./property-draft.ts";
 import {propertyWidget} from "./property-view.ts";
 
-export function objectAlignment(parent:HTMLElement,editor:EditorSession,enabled:()=>boolean,shortcutLabel:(id:string)=>string|undefined){
-  const grid=propertySection(parent,"对齐与分布"),hint=document.createElement("span");
-  hint.className="property-info";grid.previousElementSibling!.append(hint);
+export function objectAlignment(parent:HTMLElement,editor:EditorSession,enabled:()=>boolean,shortcutLabel:(id:string)=>string|undefined,compact=false){
+  const grid=compact?customFields(parent,"spacing","间距与对齐"):propertySection(parent,"对齐与分布"),hint=document.createElement("span");
+  hint.className=compact?"custom-value":"property-info";grid.previousElementSibling!.append(hint);
   const align=canArrange(editor,"left"),distribute=canArrange(editor,"distribute-x");
   const reference=align&&editor.selectedIds.map(id=>editor.doc.objects[id]).find(resizable);
   const dimensions=reference?reference.width+" × "+reference.height:"";
   hint.textContent=!align?"Shift 多选后对齐":dimensions?"基准 "+dimensions:!distribute?"3 个起可等距":"";
+  if(compact){
+    grid.className="component-spacing";
+    if(!align){
+      hint.textContent=editor.selectedIds.length>1?"同一组":"多选后可调";
+      const info=document.createElement("p");
+      info.textContent=editor.selectedIds.length>1?"请选择两个独立对象，组内对象会一起移动。":"按住 Shift 选择两个或更多对象，可设置水平或垂直间距。";
+      grid.append(info);return grid.parentElement!;
+    }
+    hint.textContent=dimensions?"基准 "+dimensions:"多选";
+  }
   for(const [i,commands] of geometryArrangeGroups.entries()){
     if(i>=2&&!reference)continue;
     const row=document.createElement("div");row.className=i?"node-distribution":"node-alignment";grid.append(row);
@@ -35,7 +45,8 @@ export function objectAlignment(parent:HTMLElement,editor:EditorSession,enabled:
     }
   }
   if(align){
-    const spacing=customFields(grid,"spacing","自定义间距");
+    const spacing=compact?document.createElement("div"):customFields(grid,"spacing","自定义间距");
+    if(compact){spacing.className="component-gap";grid.prepend(spacing);}
     const field=propertyWidget(spacing,{kind:"number",name:"arrangeGap",caption:"间距",value:24,min:0},parent).querySelector("input")!;
     field.required=true;field.step="1";field.inputMode="numeric";
     for(const [command,axis] of [["distribute-x","水平"],["distribute-y","垂直"]] as const){

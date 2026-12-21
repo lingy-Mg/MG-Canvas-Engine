@@ -1,11 +1,12 @@
-import React,{useLayoutEffect,useRef} from "react";
+import React,{useLayoutEffect,useRef,useState} from "react";
 import type {ButtonHTMLAttributes,CSSProperties,HTMLAttributes,ReactNode} from "react";
-import {textFamilies} from "../../core/text-style.ts";
+import {isLocalFontName,textFamilies} from "../../core/text-style.ts";
 import type {TextFamily} from "../../core/text-style.ts";
 import {isHexPaint} from "../../core/document.ts";
 import {defaultMarkdownFill,defaultStickyFill} from "../../features/card-content.ts";
 import type {MarkdownBlock} from "../../features/markdown-format.ts";
-import {fontChoices} from "../../platform/text-metrics.ts";
+import {cachedFonts,installedFamilies} from "../../platform/local-fonts.ts";
+import {fontChoice,fontChoices} from "../../platform/text-metrics.ts";
 import {quickPaperColors} from "../text-placement.ts";
 import {toggleFace,type FormatGesture} from "../text-format-bar.ts";
 import type {ToolbarModel} from "../object-editing-view.ts";
@@ -116,11 +117,40 @@ function QuickPaint({model,ink,children}:ModelProps&{ink:boolean;children?:React
     value={ink?values.color:values.background??"transparent"} selected={ink&&values.autoInk?"auto":undefined}
     choose={value=>paint(model,ink,value)}>{children}</QuickColors>;
 }
+/** The compact toolbar is also used when the desktop inspector is hidden. */
+function FontList({model,documentMode=false}:ModelProps&{documentMode?:boolean}){
+  const [installed,setInstalled]=useState(cachedFonts);
+  const [manual,setManual]=useState(false);
+  const family=model.target!.values.fontFamily;
+  const local=family.startsWith("local:");
+  const value=documentMode||local?family:"";
+  function choose(option:string){
+    if(option==="load"){
+      installedFamilies().then(setInstalled,()=>setManual(true));
+    }else if(option)model.apply({fontFamily:option as TextFamily});
+  }
+  return <div className="toolbar-font-list">
+    <select aria-label={documentMode?"整篇字体":"本机字体"} value={value} onChange={e=>choose(e.currentTarget.value)}>
+      {!documentMode&&<option value="" disabled>{installed?"选择本机字体":"本机字体"}</option>}
+      {documentMode&&textFamilies.map(f=><option key={f} value={f} style={{fontFamily:fontChoices[f].stack}}>{fontChoices[f].label}</option>)}
+      {local&&!installed?.includes(family.slice(6))&&<option value={family}>{fontChoice(family).label}</option>}
+      <option value="load">{installed?"刷新本机字体":"读取本机字体…"}</option>
+      {installed?.map(name=><option key={name} value={"local:"+name}>{name}</option>)}
+    </select>
+    {manual&&<input aria-label="手动输入本机字体" placeholder="输入字体名称，按回车应用" onKeyDown={e=>{
+      if(e.key!=="Enter"||e.nativeEvent.isComposing)return;
+      e.preventDefault();e.stopPropagation();
+      const name=e.currentTarget.value.trim();
+      if(isLocalFontName(name))choose("local:"+name);
+    }}/>}
+  </div>;
+}
 function Fonts({model}:ModelProps){
   return <>{[false,true].map(serif=><Group key={String(serif)} name={serif?"serif":"sans"} label={serif?"衬线":"无衬线"} caption={serif?"衬线":"无衬线"}>
     {textFamilies.filter(f=>fontChoices[f].serif===serif).map(f=>{
       const face=fontChoices[f];return <Choice key={f} label={face.label} style={{fontFamily:face.stack}}
         pressed={model.target!.values.fontFamily===f} onClick={()=>model.apply({fontFamily:f})}>{face.label}<small>中文 Ag 09</small></Choice>;})}</Group>)}
+    <FontList model={model}/>
     <Group name="weights" label="字重" caption="字重">{([[400,"常规"],[500,"中等"],[600,"半粗"],[700,"粗体"]] as const).map(([w,label])=>
       <Choice key={w} label={label+"字重"} pressed={model.target!.values.fontWeight===w} onClick={()=>model.apply({fontWeight:w})}>{label}</Choice>)}</Group></>;
 }
@@ -156,7 +186,7 @@ export function FormatControls({model}:ModelProps){
     {caps.includes("family")&&<Group name="family" label="字体" caption="字体"><Fonts model={model}/></Group>}
     {caps.includes("list")&&<Group name="list" label="列表" caption="列表">{([["bullet","项目符号"],["number","编号列表"],["plain","普通段落"]] as const).map(([list,label])=>
       <Choice key={list} label={label} onClick={()=>model.apply({list})}>{label}</Choice>)}</Group>}{caps.includes("link")&&<Group name="link" label="链接"><LinkForm model={model}/></Group>}</>;
-  const font=fontChoices[t.values.fontFamily],sticky=layout==="sticky",table=layout==="table";
+  const font=fontChoice(t.values.fontFamily),sticky=layout==="sticky",table=layout==="table";
   return <>{caps.includes("family")&&<Group name="family" label="字体"><Menu model={model} name="family" label="选择字体" style={{fontFamily:font.stack}}>{font.label}</Menu></Group>}
     <Faces model={model} keys={faces.filter(key=>caps.includes(key))}/><Align model={model}/><Sizes model={model}/>
     {caps.includes("ink")&&<QuickPaint model={model} ink>{(table||sticky)&&<Menu model={model} name="ink" label="更多字色">⋯</Menu>}</QuickPaint>}
@@ -173,8 +203,7 @@ export function FormatOptions({model}:ModelProps){
     case "link":return <LinkForm model={model}/>;
     case "paper":case "colors":{
       const doc=model.open==="paper";return <>{doc&&<><Faces model={model} keys={faces}/><Align model={model}/>
-        <Group name="family" label="字体" caption="字体"><select aria-label="整篇字体" value={model.target!.values.fontFamily}
-          onChange={e=>model.apply({fontFamily:e.target.value as TextFamily})}>{textFamilies.map(f=><option key={f} value={f} style={{fontFamily:fontChoices[f].stack}}>{fontChoices[f].label}</option>)}</select></Group></>}
+        <Group name="family" label="字体" caption="字体"><FontList model={model} documentMode/></Group></>}
         {[true,false].map(ink=>{const label=ink?(doc?"整篇字色":"文字颜色"):doc?"页面背景":"文字背景";return <Group key={label} name={ink?"ink":"background"} label={label} caption={label}><PaintOptions model={model} ink={ink}/></Group>;})}</>;
     }
     default:return null;

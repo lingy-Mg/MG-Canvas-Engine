@@ -24,7 +24,7 @@ export function controlLayout(id:Id,object:ShapeObject,action:Interaction,lookup
   if(action.kind==="gantt"&&object.rotation===0&&object.width>=200&&object.height>=70){
     const rows=scheduleRows(lookup,order,action,Math.min(24,Math.floor((object.height-36)/24)),hidden);
     const x=object.at.x,y=object.at.y,w=object.width;
-    const label=(text:string,dx:number,dy:number,maxWidth:number,weight=500)=>items.push({kind:"text",text,
+    const label=(text:string,dx:number,dy:number,maxWidth:number,weight=500)=>items.push({kind:"text",fontFamily:object.fontFamily,text,
       at:point(x+dx,y+dy),size:12,color:"#243751",darkColor:"#DCEBFF",align:"left",weight,maxWidth});
     label(caption+"  ↗",12,17,w-24,700);
     const days=rows.flatMap(t=>t.date?[calendarDay(t.date)!,calendarDay(t.endDate??t.date)!]:[]);

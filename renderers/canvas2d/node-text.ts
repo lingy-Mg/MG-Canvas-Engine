@@ -97,7 +97,7 @@ export class NodeLabelPainter{
   runs(c:CanvasRenderingContext2D,item:NodeLabel):readonly Run[]{
     const {box:b,fontSize,weight,text,maxLines,vertical}=item;
     if(b.width<=0||b.height<fontSize*.8)return [];
-    const font=nodeFont(fontSize,weight);
+    const font=nodeFont(fontSize,weight,item.fontFamily);
     c.font=font;c.textBaseline="alphabetic";c.textAlign="center";
     const key=JSON.stringify([font,item.rows??text,b.width,b.height,maxLines,vertical,item.align,item.verticalAlign]);
     let runs=this.cache.get(key);

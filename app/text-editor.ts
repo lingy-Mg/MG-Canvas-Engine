@@ -249,7 +249,7 @@ export class TextOverlay {
         vertical?Math.min(Math.max(1,width-16),Math.max(boxW,font*10)):Math.max(1,boxW);
       const maxHeight=constrained?Math.max(1,height-16):Math.max(boxH,font*lineHeight+4);
       style.width=fieldWidth+"px";style.maxHeight=maxHeight+"px";
-      style.font=nodeFont(font,current.node.weight);style.lineHeight=String(lineHeight);
+      style.font=nodeFont(font,current.node.weight,current.item.fontFamily);style.lineHeight=String(lineHeight);
       const fieldHeight=constrained?Math.min(maxHeight,current.frame.offsetHeight||Math.max(boxH,font*lineHeight+4)):maxHeight;
       const x=constrained||vertical?Math.max(left+8,Math.min(origin.x+(boxW-fieldWidth)/2,right-8-fieldWidth)):origin.x;
       const edge=current.node.kind==="label"?current.node.nodeStyle?.verticalAlign:undefined;

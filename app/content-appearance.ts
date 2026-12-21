@@ -70,6 +70,9 @@ export function contentAppearance(editor:EditorSession,item:CardObject|TableObje
     }
     return fittedCard(styledCard(value,patch));
   }
+  const doc=()=>editor.doc;
+  const family=fontPicker(live.form,read(doc()).fontFamily??"system",el=>live.write(el,"修改字体",d=>change(d,{fontFamily:family.value}),false));
+  live.watch(()=>family.set(mixed(doc(),"fontFamily")?undefined:read(doc()).fontFamily??"system"));
   const parts:HTMLElement[]=[];
   function section(title:string){
     const grid=propertySection(live.form,title);
@@ -77,7 +80,6 @@ export function contentAppearance(editor:EditorSession,item:CardObject|TableObje
     parts.push(grid.parentElement!);
     return grid;
   }
-  const doc=()=>editor.doc;
   function paper(){
     const colors=section(sticky?"便签纸色":table?"单元格背景":"页面背景");
     const readPaper=(d:BoardDocument)=>mixed(d,"background")?undefined:read(d).background??"transparent";
@@ -106,8 +108,6 @@ export function contentAppearance(editor:EditorSession,item:CardObject|TableObje
     el=>live.write(el,"修改文字对齐",d=>change(d,{align:align.value}),false));
   live.watch(()=>{align.value=mixed(doc(),"align")?undefined:read(doc()).align??"left";});
   const detail=customFields(grid,"content-type","自定义文字");
-  const family=fontPicker(detail,read(doc()).fontFamily??"system",el=>live.write(el,"修改字体",d=>change(d,{fontFamily:family.value}),false));
-  live.watch(()=>family.set(mixed(doc(),"fontFamily")?undefined:read(doc()).fontFamily??"system"));
   live.number(detail,"contentSize","字号",fontSize,resize,6,160,false,1).placeholder="不同值";
   const inkFields=sticky?document.createElement("div"):detail;
   if(sticky){

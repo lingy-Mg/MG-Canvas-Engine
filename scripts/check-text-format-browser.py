@@ -115,10 +115,8 @@ def compare_theme(page, output):
             return colors.size;
         }""")
         assert background_colors>1,(theme,background_colors)
-        if theme=="dark":
-            assert surfaces=={bg},(theme,surfaces)
-        else:
-            assert len(surfaces)==len(BRANCHES),(theme,surfaces)
+        # Spectrum uses a separate tinted surface for each branch in both palettes.
+        assert len(surfaces)==len(BRANCHES) and bg not in surfaces,(theme,surfaces)
         if output: page.screenshot(path=output/("board-"+theme+".png"))
     return board
 
@@ -168,9 +166,8 @@ def text_panel(page,board,output):
         expect(radio("textHeightMode","fit")).to_be_checked()
     full_text(page)
     form.locator(".font-picker summary").click()
-    expect(form.get_by_text("无衬线",exact=True)).to_be_visible()
-    expect(form.get_by_text("衬线",exact=True)).to_be_visible()
-    radio("textFamily","georgia").check()
+    expect(form.locator(".font-quick label")).to_have_text(["黑体","宋体","楷体","微软雅黑"])
+    form.get_by_label("全部字体",exact=True).select_option("georgia")
     if form.locator(".font-picker[open]").count(): form.locator(".font-picker summary").click()
     radio("textWeight","700").check()
     field("textItalic").check()
@@ -318,7 +315,12 @@ def other_panels(page):
         page.locator("#canvas").focus()
         page.keyboard.press("Control+a")
         expect(page.locator('#inspector [name="deltaX"]')).to_have_count(0)
-        expect(page.locator("#text-format-bar")).to_be_hidden()
+        group(page,"字体")
+        picker=page.locator("#inspector .font-picker")
+        picker.locator("summary").click()
+        picker.get_by_role("radio",name="黑体").check()
+        expect(picker.locator("select")).to_have_value("simhei")
+        page.locator("#canvas").press("Control+z")
 
 
 def shape_palette(page,project,output):

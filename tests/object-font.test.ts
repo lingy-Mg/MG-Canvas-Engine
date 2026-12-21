@@ -1,0 +1,101 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {demo} from "../app/demo.ts";
+import {assertDocument,isCard,validateDocument,type BoardDocument,type MindMap} from "../core/document.ts";
+import {isTextFamily} from "../core/text-style.ts";
+import {createCalendar} from "../features/calendar.ts";
+import {newCard} from "../features/card-content.ts";
+import {newComponent,presets,type InsertKind} from "../features/components.ts";
+import {AssetVault} from "../features/image-assets.ts";
+import {planSelectionFont,selectionFamily} from "../features/object-font.ts";
+import {createSection} from "../features/sections.ts";
+import {createTable,formatCells} from "../features/table.ts";
+import {encodeProject,decodeProject} from "../platform/project.ts";
+import {encodeProjectArchive,readProjectArchive} from "../platform/project-archive.ts";
+import {nodeFont,standaloneFont} from "../platform/text-metrics.ts";
+import {buildScene} from "../scene/board.ts";
+import {EditorSession} from "../session/editor.ts";
+import {inspectorGeometry,planInspectorGeometry} from "../session/inspector-geometry.ts";
+import {movePatches} from "../session/transform.ts";
+
+const at={x:50,y:30},local="local:测试字体 Extra Bold";
+const all=new Map<string,ReadonlySet<string>>();
+function roundTrip(doc:BoardDocument){
+  for(const encoding of ["legacy","editable"] as const){
+    const saved=encodeProject(doc,new AssetVault(),{encoding});
+    const restored=decodeProject(saved).document;
+    assert.deepEqual(structuredClone(restored),structuredClone(doc));
+  }
+}
+
+test("mixed selection changes all text surfaces together, including literal stickies and table overrides",async()=>{
+  const note=newCard("sticky",at,"# 标题 **原文**"),doc=newCard("markdown",at,"# 标题");
+  const table=formatCells(createTable(at),undefined,{fontFamily:"georgia"});
+  const extra=[note,doc,table,createSection({at,width:260,height:180}),createCalendar(at)];
+  const before:BoardDocument={...demo,schemaVersion:11,order:[...demo.order,...extra.map(o=>o.id)],
+    objects:{...demo.objects,...Object.fromEntries(extra.map(o=>[o.id,o]))}};
+  const e=new EditorSession(before),ids=before.order;
+  assert.equal(selectionFamily(before,ids,all),undefined);
+  const changes=planSelectionFont(before,ids,all,local)!;
+  assert.equal(changes.size,ids.length);
+  assert.ok(e.commitEdit({label:"修改字体",patches:movePatches(changes)},e.generation));
+  assert.equal(selectionFamily(e.doc,ids,all),local);
+  assert.equal(planSelectionFont(e.doc,ids,all,local)!.size,0);
+  const sticky=e.doc.objects[note.id];
+  assert.ok(isCard(sticky)&&sticky.content.kind==="sticky"&&sticky.label===note.label);
+  assertDocument(e.doc);
+  const scene=buildScene(e.doc);
+  for(const group of scene)for(const mark of group.items){
+    if(mark.kind==="nodeLabel"||mark.kind==="text"&&mark.text!=="+")assert.equal(mark.fontFamily,local,group.id);
+    if(mark.kind==="cardText")assert.ok(mark.layout.glyphs.some(g=>g.font.includes("测试字体")));
+  }
+  roundTrip(e.doc);
+  const archive=await encodeProjectArchive(e.doc,new AssetVault());
+  const restored=await readProjectArchive(archive);
+  assert.equal(selectionFamily(restored.document,ids,all),local);
+  e.undo();assert.deepEqual(e.doc,before);
+  e.redo();assert.equal(selectionFamily(e.doc,ids,all),local);
+});
+
+test("one branch has an independent font, resetting it removes the override, both old and editable projects reopen",()=>{
+  const map=demo.objects["mind-room"] as MindMap,ids=[map.id],topics=new Map([[map.id,new Set(["child-a"])]]);
+  const updated=planSelectionFont(demo,ids,topics,"kaiti")!.get(map.id) as MindMap;
+  const doc={...demo,objects:{...demo.objects,[map.id]:updated}};
+  assert.equal(updated.topics["child-a"].appearance?.fontFamily,"kaiti");
+  assert.equal(updated.topics["child-b"],map.topics["child-b"]);
+  assert.equal(selectionFamily(doc,ids,topics),"kaiti");
+  assert.equal(selectionFamily(doc,ids,all),undefined);
+  roundTrip(doc);
+  assert.deepEqual(planSelectionFont(doc,ids,topics,"system")!.get(map.id),map);
+  assert.equal(planSelectionFont(demo,ids,new Map([[map.id,new Set(["missing"])]]),local),undefined);
+});
+
+test("every control retains bindings, supports font, position and dimensions, and round-trips",()=>{
+  const controls=(Object.keys(presets) as InsertKind[]).map(kind=>newComponent(kind,"test-"+kind,at));
+  const doc:BoardDocument={...demo,schemaVersion:9,order:controls.map(c=>c.id),objects:Object.fromEntries(controls.map(c=>[c.id,c]))};
+  const changes=planSelectionFont(doc,doc.order,all,"simhei")!;
+  const styled={...doc,objects:Object.fromEntries(changes)};
+  for(const control of controls){
+    const id=control.id,frame=inspectorGeometry(styled,[id])!;
+    assert.equal(frame.width,control.width);
+    assert.equal(frame.height,control.height);
+    assert.equal(changes.get(id)?.interaction,control.interaction);
+    assert.equal(selectionFamily(styled,[id],all),"simhei");
+    for(const axis of ["width","height","x","y"] as const){
+      const result=planInspectorGeometry(styled,[id],axis,frame[axis]!+8)!;
+      assert.equal(inspectorGeometry({...styled,objects:{...styled.objects,[id]:result.get(id)!}},[id])?.[axis],frame[axis]!+8);
+    }
+  }
+  roundTrip(styled);
+});
+
+test("font names are single families, never arbitrary font declarations",()=>{
+  assert.match(standaloneFont(18,{fontFamily:local}),/18px "测试字体 Extra Bold", system-ui/);
+  assert.match(nodeFont(15,500,"kaiti"),/KaiTi/);
+  for(const bad of ["unknown","local:","local:@SimSun","local:a; color:red",'local:a"b',"local:a\\b","local: a","local:x\ny","local:"+"x".repeat(129)]){
+    assert.equal(isTextFamily(bad),false);
+    for(const id of ["flow-source","flow-arrow","mind-heading"]){
+      assert.ok(validateDocument({...demo,objects:{...demo.objects,[id]:{...demo.objects[id],fontFamily:bad}}}).length);
+    }
+  }
+});

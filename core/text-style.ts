@@ -1,6 +1,11 @@
 export const DEFAULT_TEXT_COLOR="#243854";
-export const textFamilies=["system","arial","roboto","yahei","pingfang","noto-sans","serif","georgia","times","songti","simsun","noto-serif"] as const;
-export type TextFamily=typeof textFamilies[number];
+export const textFamilies=["system","simhei","kaiti","arial","roboto","yahei","pingfang","noto-sans","serif","georgia","times","songti","simsun","noto-serif"] as const;
+export type BuiltinFamily=typeof textFamilies[number];
+export type TextFamily=BuiltinFamily|`local:${string}`;
+export const isLocalFontName=(name:string)=>name.length<=128&&name.trim()===name&&!!name&&
+  !/^@|[\x00-\x1f\x7f"\\;{}]/u.test(name);
+export const isTextFamily=(value:unknown):value is TextFamily=>typeof value==="string"&&
+  (value.startsWith("local:")?isLocalFontName(value.slice(6)):textFamilies.some(f=>f===value));
 export const textWeights=[400,500,600,700] as const;
 export type TextWeight=typeof textWeights[number];
 export const isTextWeight=(value:unknown):value is TextWeight=>textWeights.some(weight=>weight===value);

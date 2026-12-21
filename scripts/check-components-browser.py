@@ -1,5 +1,6 @@
 """Exercise the project-fed frontend, offline HTML and native form widgets without Tauri."""
 import json
+import re
 import os
 from pathlib import Path
 import subprocess
@@ -141,6 +142,29 @@ def exercise(browser, url, folder, offline=False):
     x_field.press("Control+z")
     expect(x_field).to_have_value(str(control["at"]["x"]))
     position.locator("summary").click()
+    font=panel.locator('[data-custom="family"]')
+    expect(font.locator("select")).to_be_hidden()
+    expect(panel.locator('[data-custom="spacing"] summary')).to_contain_text("多选后可调")
+    font.locator("summary").click()
+    expect(font.locator(".font-quick label")).to_have_text(["黑体","宋体","楷体","微软雅黑"])
+    font.get_by_role("radio",name="楷体").check()
+    expect(face(cid).locator("select")).to_have_css("font-family", re.compile("KaiTi"))
+    page.evaluate("""() => window.queryLocalFonts=async()=>[{family:'Consolas'}, {family:'Consolas'}, {family:'Georgia'}]""")
+    font.get_by_role("button",name="读取本机字体").click()
+    expect(font.locator('option[value="local:Consolas"]')).to_have_count(1)
+    font.locator("select").select_option("local:Consolas")
+    expect(face(cid).locator("select")).to_have_css("font-family", re.compile("Consolas"))
+    position.locator("summary").click()
+    expect(position.locator('[name="geometry-width"]')).to_have_value(str(control["width"]))
+    expect(position.locator('[name="geometry-height"]')).to_have_value(str(control["height"]))
+    assert panel.evaluate("p => p.scrollWidth <= p.clientWidth")
+    panel.screenshot(path=OUT/"font-panel.png")
+    position.locator("summary").click()
+    page.locator("#canvas").press("Control+z")
+    expect(font.locator("select")).to_have_value("kaiti")
+    page.locator("#canvas").press("Control+z")
+    expect(font.locator("select")).to_have_value("system")
+    font.locator("summary").click()
     assert not errors, errors
     field=panel.get_by_label("标题",exact=True)
     field.fill("审核状态")

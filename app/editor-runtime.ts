@@ -104,6 +104,7 @@ import { canvasThemes,diagramInk,labelSurface,parseTheme,resolveTheme,standalone
 import {automaticTextColor} from "../core/text-style.ts";
 import {TextFormatBar,standaloneCapabilities,formatSeries} from "./text-format-bar.ts";
 import {DesktopProperties,propertyIcon} from "./desktop-properties.ts";
+import {selectionFont} from "./font-picker.ts";
 import {geometryProperties} from "./geometry-properties.ts";
 import {componentSelection,type ComponentInspector} from "./component-selection.ts";
 import type {FormatChange,FormatGesture,ScreenArea} from "./text-format-bar.ts";
@@ -1219,6 +1220,22 @@ function updateSelectionControls(change?:ChangeSet) {
       b.dataset.groupAction=action;b.title=groupKey(action)??groupLabels[action];
     }
     add("group","分组",box);inside.append(box);
+  }
+  if(!editor.selectionLocked&&editor.selectedIds.length&&!(item&&(isCard(item)||item.kind==="text"||item.kind==="table"))){
+    const topic=item?.kind==="mindmap"&&!batchTopics?focusedMapTopic(item):undefined;
+    const live=liveProperties(editor,node("form",undefined,"font-properties"),()=>enabled()&&!lockControlsBusy()&&!mindDraft);
+    const section=!desktop&&item?.kind==="mindmap"?(sections.find(s=>s.key==="appearance")??sections[0]):undefined;
+    const parent=section?node("div"):live.form;
+    if(section)live.form.append(parent);
+    if(selectionFont(editor,live,topic?.topicId,parent)){
+      auxiliaryProperties.push(live.dispose);
+      if(desktop)inside.prepend(live.form);
+      else if(section)section.parts.unshift(parent);
+      else{
+        inside.append(live.form);
+        add("font","字体",live.form);
+      }
+    }else live.dispose();
   }
   const pages=sections.map(s=>{
     if(["ink","path"].includes(s.key)||s.key==="appearance"&&item?.kind!=="mindmap")return {...s,label:"外观"};
@@ -3534,9 +3551,9 @@ function openInteractions(palette=false){
       componentInspector:panel=>{componentInspector=panel;syncMindPanel();},
       componentGeometry:(enabled,locate)=>{
         const geometry=geometryProperties(editor,enabled,locate??centerPropertySelection);
-        if(geometry&&desktop&&editor.selectedIds.length>1){
-          const alignment=objectAlignment(geometry.form,editor,enabled,shortcutLabel);
-          geometry.form.append(alignment);
+        if(geometry){
+          selectionFont(editor,geometry);
+          objectAlignment(geometry.form,editor,enabled,shortcutLabel,true);
         }
         return geometry;
       },
@@ -4848,7 +4865,7 @@ function startFlowLabel(item:ShapeObject,screen?:Point,draft?:TextDraft){
   inspectorDraft?.reset();dismissCanvasPanel();editor.select(item.id);revealFlowNode(item);
   const generation=editor.generation;
   const darkFill=darkFlowPaint(item).fill,fill=activeTheme==="dark"?darkFill:item.fill;
-  const label:TextObject={...flowLabelBox(item),kind:"text",id:item.id,text:item.label,
+  const label:TextObject={...flowLabelBox(item),kind:"text",id:item.id,text:item.label,fontFamily:item.fontFamily,
     fontSize:item.labelFontSize??flowLabelDefaults.shape.size,color:item.nodeStyle?.textColor??diagramInk(labelSurface(fill,activeTheme),activeTheme),align:item.nodeStyle?.align??"center"};
   textOverlay.show(label,(text,_follow,outside)=>{
     if(text!==undefined&&editor.generation===generation&&objectById(editor.doc,item.id)===item){
@@ -5559,7 +5576,7 @@ function startTopic(draft:TopicDraft,fromTree=false){
   const paint=topicPaint(draft.map,topic,frame);
   const labelBox=topicLabelBox(frame,(draft.map.scale??1)*(draft.map.boardTransform?.scale??1));
   const item:TextObject={...labelBox,kind:"text",id:topic.id,
-    text:topic.text,fontSize:frame.fontSize,color:paint.textColor,align:paint.align};
+    text:topic.text,fontFamily:topic.appearance?.fontFamily,fontSize:frame.fontSize,color:paint.textColor,align:paint.align};
   function layout(value:string):Box{
     const map=withTopicInput(draft.map,draft.topicId,value,draft.newTopic);
     if(mindDraft&&motion.topics.liveRows(map.id))motion.topics.transition(mindDraft.map,mind.displayMap(map,draft.topicId),performance.now());

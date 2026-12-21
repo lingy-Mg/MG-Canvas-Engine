@@ -7,6 +7,8 @@ mod desktop_buffer;
 #[cfg(windows)]
 mod desktop_entry;
 #[cfg(windows)]
+mod desktop_fonts;
+#[cfg(windows)]
 mod desktop_login;
 #[cfg(windows)]
 mod desktop_clipboard;
@@ -255,6 +257,12 @@ mod workbench {
         );
         assert_eq!(desktop_link(project), None);
         assert_eq!(desktop_link("unknown"), None);
+    }
+
+    #[tauri::command]
+    fn desktop_fonts(webview: Webview) -> Result<Vec<String>, String> {
+        authorize(&webview)?;
+        super::desktop_fonts::families()
     }
 
     #[tauri::command]
@@ -1934,6 +1942,7 @@ mod workbench {
                 }
             })
             .invoke_handler(tauri::generate_handler![
+                desktop_fonts,
                 desktop_share,
                 desktop_open_link,
                 open_sticky_link,
@@ -1999,6 +2008,7 @@ fn main() {
     let builder = tauri::Builder::default();
     #[cfg(target_os = "macos")]
     let builder = builder.invoke_handler(tauri::generate_handler![
+        macos::desktop_fonts,
         macos::macos_clipboard,
         macos::macos_export,
         macos::open_sticky_link

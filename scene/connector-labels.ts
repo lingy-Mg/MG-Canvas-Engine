@@ -24,7 +24,7 @@ const union=(a:Rect,b:Rect):Rect=>({min:{x:Math.min(a.min.x,b.min.x),y:Math.min(
 function measure(text:Caption):Metrics{
   const c=topicMeasureContext();
   if(c){
-    c.save();c.font=nodeFont(text.size,text.weight);c.textAlign="left";c.textBaseline="middle";
+    c.save();c.font=nodeFont(text.size,text.weight,text.fontFamily);c.textAlign="left";c.textBaseline="middle";
     const m=c.measureText(text.text);c.restore();
     if([m.width,m.actualBoundingBoxLeft,m.actualBoundingBoxRight,m.actualBoundingBoxAscent,m.actualBoundingBoxDescent].every(Number.isFinite))
       return {advance:m.width,left:-m.actualBoundingBoxLeft,right:m.actualBoundingBoxRight,top:-m.actualBoundingBoxAscent,bottom:m.actualBoundingBoxDescent};

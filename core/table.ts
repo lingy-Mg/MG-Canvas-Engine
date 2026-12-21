@@ -1,5 +1,5 @@
 import type { Box } from "./geometry.ts";
-import { textFamilies } from "./text-style.ts";
+import { isTextFamily } from "./text-style.ts";
 import type { TextFace } from "./text-style.ts";
 
 export type CellStyle = TextFace & Readonly<{
@@ -33,7 +33,7 @@ const hex=(value:unknown)=>typeof value==="string"&&/^#[a-f0-9]{6}$/i.test(value
 export function validCellStyle(style:unknown):style is CellStyle{
   return record(style)&&Object.entries(style).every(([key,value])=>{
     switch(key){
-      case "fontFamily": return textFamilies.some(f=>f===value);
+      case "fontFamily": return isTextFamily(value);
       case "fontSize": return typeof value==="number"&&Number.isFinite(value)&&value>=6&&value<=160;
       case "fontWeight": return [400,500,600,700].some(w=>w===value);
       case "italic": case "strike": case "underline": return typeof value==="boolean";

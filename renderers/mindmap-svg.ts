@@ -1,7 +1,7 @@
 import {topicPlacement} from "../scene/topic-placement.ts";
 import {DEFAULT_SHAPE_STROKE} from "../core/document.ts";
 import type {Box,Point} from "../core/geometry.ts";
-import {textFallback,standaloneFont,topicMeasureContext} from "../platform/text-metrics.ts";
+import {fontChoice,textFallback,standaloneFont,topicMeasureContext} from "../platform/text-metrics.ts";
 import {canvasThemes,standaloneInk} from "../platform/theme.ts";
 import {cardInk} from "../features/card-content.ts";
 import {inkSegmentHull} from "../features/ink.ts";
@@ -19,6 +19,9 @@ const point=({x,y}:Point)=>`${coordinate(x)} ${coordinate(y)}`;
 // accepts external references, which must never be carried into the file.
 const paint=(value:string)=>/^(?:#[a-f\d]{3,8}|[a-z]+|(?:rgba?|hsla?|hwb)\([\d\s.,%+\-/a-z]+\))$/i.test(value.trim())?value.trim():"none";
 
+function svgFamily(family?:import("../core/text-style.ts").TextFamily){
+  return family?' font-family="'+svgText(fontChoice(family).stack)+'"':"";
+}
 function svgPath(item:Extract<Primitive,{kind:"path"}>){
   const color=paint(item.color),width=coordinate(item.width);
   const fill=item.closed&&item.fill?svgText(item.fill):"none";
@@ -162,10 +165,10 @@ export function renderSceneSvg(scene:Scene,title:string,x:number,y:number,width:
       const {box,fontSize,weight}=item,cx=box.at.x+box.width/2,cy=box.at.y+box.height/2;
       const runs=labels.runs(context,item);
       const lines=runs.map(run=>`<tspan x="${coordinate(cx+run.x)}" y="${coordinate(cy+run.baseline)}">${svgText(run.text)}</tspan>`);
-      markup.push(rotate(box,`<text fill="${svgText(item.color)}" font-size="${coordinate(fontSize)}" font-weight="${weight}">${lines.join("")}</text>`));
+      markup.push(rotate(box,`<text fill="${svgText(item.color)}" font-size="${coordinate(fontSize)}" font-weight="${weight}"${svgFamily(item.fontFamily)}>${lines.join("")}</text>`));
     }else if(item.kind==="text"){
       markup.push(`<text x="${coordinate(item.at.x)}" y="${coordinate(item.at.y)}" text-anchor="${anchor[item.align]}" dominant-baseline="central" `+
-        `fill="${svgText(item.color)}" font-size="${coordinate(item.size)}" font-weight="${item.weight}">${svgText(item.text)}</text>`);
+        `fill="${svgText(item.color)}" font-size="${coordinate(item.size)}" font-weight="${item.weight}"${svgFamily(item.fontFamily)}>${svgText(item.text)}</text>`);
     }else if(item.kind==="ink")markup.push(svgInk(item));
     else if(item.kind==="tableGrid")markup.push(svgGrid(item));
     else if(item.kind==="image"){

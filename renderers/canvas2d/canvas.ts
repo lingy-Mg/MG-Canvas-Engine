@@ -413,7 +413,7 @@ export class CanvasView {
         const label=compactSection(group,detailScale);
         if(!label)continue;
         const center=worldToScreen(label.center,camera),size=label.size*z;
-        c.font=nodeFont(size,700);c.lineWidth=size*.12;
+        c.font=nodeFont(size,700,label.fontFamily);c.lineWidth=size*.12;
         c.fillStyle=this.theme==="dark"?label.darkColor:label.color;
         c.globalAlpha=motion?.get(group.id)?.alpha??1;
         label.rows.forEach((row,i)=>{
@@ -651,7 +651,7 @@ export class CanvasView {
     } else if (item.kind==="text") {
       if(item.size*this.detailScale<readableText)return;
       const ink=this.theme==="dark"?item.darkColor??item.color:item.color;
-      c.font=nodeFont(item.size,item.weight); c.fillStyle=ink; c.textAlign=item.align; c.textBaseline="middle";
+      c.font=nodeFont(item.size,item.weight,item.fontFamily); c.fillStyle=ink; c.textAlign=item.align; c.textBaseline="middle";
       if (item.maxWidth && item.maxWidth>0) c.fillText(item.text,item.at.x,item.at.y,item.maxWidth);
       else c.fillText(item.text,item.at.x,item.at.y);
     } else if(item.kind==="tableGrid"){

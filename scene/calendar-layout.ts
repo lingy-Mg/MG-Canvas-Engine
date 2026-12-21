@@ -65,7 +65,7 @@ export function calendarLayout(item:CalendarObject){
         strokeWidth:border?u:0,decoration:true});
     }
     function label(text:string,x:number,y:number,size:number,tone:Paint="ink",weight=500,align:"left"|"center"="left",maxWidth?:number){
-      items.push({kind:"text",text,at:pos(x,y),size:size*u,weight,align,color:light[tone],darkColor:dark[tone],maxWidth});
+      items.push({kind:"text",text,fontFamily:item.fontFamily,at:pos(x,y),size:size*u,weight,align,color:light[tone],darkColor:dark[tone],maxWidth});
     }
     rect(0,0,w,h,"paper",12,true);
     // Keep the compact month readable even at phone fit-to-content zoom. Use a

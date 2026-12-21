@@ -12,7 +12,7 @@ import {editKey} from "../features/plain-text.ts";
 import {MarkdownField} from "./markdown-field.ts";
 import type {SourceRange} from "./markdown-field.ts";
 import type {CopyCode} from "./code-copy-button.ts";
-import {fontChoices} from "../platform/text-metrics.ts";
+import {fontChoice} from "../platform/text-metrics.ts";
 import {labelSurface} from "../platform/theme.ts";
 import type {WorkspaceTheme} from "../platform/theme.ts";
 import type {FormatCapability,FormatChange,FormatGesture,ScreenArea} from "./text-format-bar.ts";
@@ -304,7 +304,7 @@ export class CardEditor{
     if(item.rotation&&anchored)frame.style.transform+=" translate("+w/2+"px,"+h/2+"px) rotate("+item.rotation+"rad) translate("+(-w/2)+"px,"+(-h/2)+"px)";
     frame.style.color=cardInk(item,theme,backdrop);frame.style.backgroundColor=item.fill==="transparent"&&anchored?"transparent":labelSurface(item.fill,theme);
     frame.style.setProperty("--card-placeholder-ink",cardPlaceholderInk(item,theme,backdrop));
-    frame.style.fontFamily=fontChoices[item.content.fontFamily??"system"].stack;frame.style.fontStyle=item.content.italic?"italic":"normal";
+    frame.style.fontFamily=fontChoice(item.content.fontFamily).stack;frame.style.fontStyle=item.content.italic?"italic":"normal";
     frame.style.fontWeight=String(item.content.fontWeight??400);frame.style.fontSize=item.content.fontSize+"px";
     frame.style.textAlign=item.content.align??"left";sheet.style.textDecoration=[item.content.strike?"line-through":"",item.content.underline?"underline":""].filter(Boolean).join(" ");
     const padding=cardPadding(item.content.kind,w,item.content.fontSize);

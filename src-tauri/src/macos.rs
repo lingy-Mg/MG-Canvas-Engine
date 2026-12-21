@@ -11,6 +11,17 @@ use tauri::{
     Webview,
 };
 
+#[tauri::command]
+pub fn desktop_fonts(webview: Webview) -> Result<Vec<String>, String> {
+    authorize(&webview)?;
+    let mtm = MainThreadMarker::new().ok_or("请在主窗口读取字体")?;
+    let manager = objc2_app_kit::NSFontManager::sharedFontManager(mtm);
+    let families = manager.availableFontFamilies();
+    Ok((0..families.count())
+        .map(|i| families.objectAtIndex(i).to_string())
+        .collect())
+}
+
 const FORMATS: &[(&str, &str)] = &[
     ("text/plain", "public.utf8-plain-text"),
     ("text/html", "public.html"),

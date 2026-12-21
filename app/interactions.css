@@ -81,7 +81,7 @@
 :is(.mc-widget,.mc-panel,.mc-shelf,.mc-tip) button{display:flex;align-items:center;justify-content:center;gap:5px;cursor:pointer;border:none;background:transparent;padding:6px;border-radius:8px}
 :is(.mc-panel,.mc-shelf) [hidden],:is(.mc-panel,.mc-shelf,.mc-tip,.mc-ghost)[hidden],.mc-widget [hidden]{display:none!important}
 :is(.mc-panel,.mc-shelf,.mc-widget,.mc-tip) :focus-visible{outline:2px solid var(--brand);outline-offset:1px}
-.mc-widget{display:flex;align-items:center;color:var(--text);line-height:1.4;font-size:14px}
+.mc-widget{font-family:var(--component-font,var(--workspace-font,system-ui,sans-serif));display:flex;align-items:center;color:var(--text);line-height:1.4;font-size:14px}
 .mc-widget.selected,.mc-widget:focus-within{outline:1px solid var(--brand);outline-offset:1px}
 .mc-widget:hover:not(.selected){outline:1px dashed var(--accent-line)}
 .mc-widget .mc-grip{flex:0 0 16px;align-self:stretch;position:relative;pointer-events:auto;cursor:grab;touch-action:none;user-select:none}
@@ -162,9 +162,16 @@
 .mc-layer[inert] .mc-widget *{pointer-events:none}
 .mc-panel,.mc-shelf,.mc-tip,.mc-more>div{border:1px solid var(--line);background:var(--surface);border-radius:var(--radius-panel);box-shadow:var(--toolbar-shadow);position:absolute;z-index:8}
 .mc-panel,.mc-more>div{overflow:auto;overscroll-behavior:contain;scrollbar-width:thin}
-.mc-panel{top:60px;right:14px;width:min(294px,calc(100% - 28px));max-height:calc(100% - var(--dock-height,62px) - var(--dock-bottom,12px) - 78px)}
-.mc-panel header{display:flex;align-items:center;gap:9px;padding:11px 12px 10px 16px;border-bottom:1px solid var(--line)}
-.mc-panel header strong{font-size:15px}
+.mc-panel{top:60px;right:14px;width:min(320px,calc(100% - 28px));max-height:calc(100% - var(--dock-height,62px) - var(--dock-bottom,12px) - 78px)}
+.windows-workspace .mc-panel{
+  --panel-top:var(--below-second-row,var(--below-tools));top:var(--panel-top);right:var(--space);
+  width:min(320px,calc(100% - 2 * var(--space)));max-height:calc(100% - var(--panel-top) - var(--above-dock))
+}
+.mc-panel{scroll-padding-block:66px 14px;scrollbar-color:color-mix(in srgb,var(--muted) 45%,transparent) transparent}
+.mc-panel header{position:sticky;top:0;z-index:2;background:var(--surface);display:flex;align-items:center;gap:9px;padding:11px 12px 10px 16px;border-bottom:1px solid var(--line)}
+.mc-panel header strong{font-size:15px;color:var(--head);flex:none}
+.mc-panel header small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mc-panel header .mc-close{flex:none}
 .mc-panel header small,.mc-panel p,.mc-panel summary{color:var(--muted);font-size:12px;overflow-wrap:anywhere;margin:0}
 .mc-panel header .mc-close{margin-left:auto}
 .mc-fields{padding:14px 16px;display:grid;gap:10px;grid-template-columns:minmax(0,1fr)}
@@ -330,7 +337,7 @@
 :is(.mc-face,.mi-block)[data-variant=words] input[role=switch]::before{top:4px;left:4px}
 :is(.mc-face,.mi-block)[data-variant=words] input[role=switch]:checked{background:var(--brand)}
 :is(.mc-face,.mi-block)[data-variant=words] input[role=switch]:checked::before{transform:translateX(25px)}
-:is(.mc-face,.mi-block)[data-variant=words] input[role=switch]::after{content:"关";color:white;font:600 12px/23px system-ui;position:absolute;right:9px;top:0}
+:is(.mc-face,.mi-block)[data-variant=words] input[role=switch]::after{content:"关";color:white;font:600 12px/23px var(--component-font,system-ui);position:absolute;right:9px;top:0}
 :is(.mc-face,.mi-block)[data-variant=words] input[role=switch]:checked::after{content:"开";left:9px;right:auto;color:var(--on-brand)}
 .mc-widget.mc-tinted [data-variant=words] input[role=switch]:checked::after{color:var(--mc-fill)}
 .mc-face[data-variant=thin] progress{height:5px}
@@ -346,7 +353,7 @@
 .mc-face[data-variant=compact] .mc-period{padding-block:5px;gap:4px 8px}
 .mc-face[data-variant=compact] .mc-period small{display:none}
 @media(max-width:660px){
-  .mc-panel{top:auto;bottom:calc(var(--dock-height,62px) + var(--dock-bottom,12px) + 8px);right:7px;width:calc(100% - 14px);max-height:42%}
+  .mc-panel,.windows-workspace .mc-panel{top:auto;bottom:calc(var(--dock-height,62px) + var(--dock-bottom,12px) + 8px);right:7px;width:calc(100% - 14px);max-height:42%}
   .mc-shelf{max-width:calc(100% - 10px);padding:4px;gap:0}
   .mc-shelf .mc-arrow{width:20px}
 }

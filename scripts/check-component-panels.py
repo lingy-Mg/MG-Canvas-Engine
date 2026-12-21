@@ -29,6 +29,11 @@ def open_board(browser, url, data, errors, desktop=True, filename="pricing.mgcan
     context = browser.new_context(viewport={"width": 1440, "height": 850})
     if desktop:
         install_windows_bridge(context)
+        context.add_init_script("""addEventListener("DOMContentLoaded", () => {
+          const api = window.__TAURI_INTERNALS__, invoke = api.invoke
+          api.invoke = (cmd,...args) => cmd === 'desktop_fonts' ?
+            Promise.resolve(['Consolas','Microsoft YaHei','Arial','Georgia']) : invoke(cmd,...args)
+        })""")
     page = context.new_page()
     page.set_default_timeout(5000)
     page.on("pageerror", lambda error: errors.append(str(error)))
@@ -104,7 +109,32 @@ def verify_pricing(page):
     component_only(page, "按钮")
     page.keyboard.press("Control+a")
     component_only(page, "组件排列")
-    expect(panel.get_by_role("heading", name="对齐与分布")).to_be_visible()
+    spacing = panel.locator('[data-custom="spacing"]')
+    spacing.locator("summary").click()
+    expect(spacing.locator('[name="arrangeGap"]')).to_be_visible()
+    assert panel.evaluate("p => p.scrollWidth <= p.clientWidth")
+    def positions():
+        data = page.evaluate("() => window.desktopTest(['snapshot',{}])")
+        objects = project_payload(data["encoded"])["document"]["objects"]
+        return sorted((v["at"]["x"],v["width"]) for v in objects.values())
+    before = positions()
+    spacing.locator('[name="arrangeGap"]').fill("36")
+    spacing.get_by_role("button", name="水平应用").click()
+    moved = positions()
+    assert moved != before
+    assert all(abs(b - a - width - 36) <= 2 for (a,width),(b,_) in zip(moved,moved[1:])), moved
+    page.locator("#canvas").press("Control+z")
+    assert positions() == before
+    component_only(page, "组件排列")
+    expect(spacing.locator('[name="arrangeGap"]')).to_have_value("36")
+    font = panel.locator(".font-picker")
+    font.locator("summary").click()
+    expect(font.locator('option[value="local:Consolas"]')).to_have_count(1)
+    font.get_by_role("radio",name="黑体").check()
+    assert page.locator(".mc-widget").evaluate_all("els => els.every(e=>getComputedStyle(e).fontFamily.includes('SimHei'))")
+    panel.screenshot(path=OUTPUT/"multiple-fonts.png")
+    page.locator("#canvas").press("Control+z")
+    font.locator("summary").click()
     page.screenshot(path=OUTPUT / "layout.png")
     panel.get_by_role("button", name="竖排", exact=True).click()
     panel.get_by_role("button", name="应用排列", exact=True).click()
@@ -127,6 +157,12 @@ def verify_mixed(page):
     page.mouse.click(*node)
     canvas_only(page, "流程节点属性")
     expect(page.locator("#mind-quick-panel")).to_contain_text("节点文字")
+    font=page.locator("#mind-quick-panel .font-picker")
+    font.locator("summary").click()
+    font.get_by_role("radio",name="宋体").check()
+    expect(font.locator("select")).to_have_value("simsun")
+    page.locator("#canvas").press("Control+z")
+    expect(font.locator("select")).to_have_value("system")
     grip.click()
     component_only(page, "按钮")
     page.keyboard.down("Shift")

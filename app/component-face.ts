@@ -1,3 +1,4 @@
+import {fontChoice} from "../platform/text-metrics.ts";
 import {standardFill,type Component} from "../features/components.ts";
 import {contrastInk,paintWithContrast} from "../platform/theme.ts";
 import {calendarDay} from "../core/calendar-date.ts";
@@ -40,6 +41,8 @@ export function refreshReadout(root:HTMLElement,item:Component){
 }
 
 export function drawFace(root:HTMLElement,item:Component,host:Host,actions:ComponentActions,edit:()=>void){
+  if(item.fontFamily)root.style.setProperty("--component-font",fontChoice(item.fontFamily).stack);
+  else root.style.removeProperty("--component-font");
   const {editor:e}=host,{id}=item,projected=actions.runtime?.projection(id);
   const c=projected?.interaction??item.interaction,{kind,settings:p}=c,read=lookup(e.doc);
   const label=parameterLabel(item.label,c);

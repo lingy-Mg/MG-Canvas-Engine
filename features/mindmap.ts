@@ -433,7 +433,7 @@ export function withTopicAppearance(map:MindMap,id:Id,style?:TopicAppearance):Mi
   return withTopicAppearances(map,[id],()=>style);
 }
 export function withTopicAppearances(map:MindMap,ids:Iterable<Id>,update:(style:TopicAppearance|undefined)=>TopicAppearance|undefined):MindMap|undefined{
-  const keys=["width","strokeWidth","fill","textColor","align","stroke"] as const;
+  const keys=["width","strokeWidth","fill","textColor","align","stroke","fontFamily"] as const;
   let topics:Record<Id,Topic>|undefined;
   for(const id of ids){
     if(!Object.hasOwn(map.topics,id))return;

@@ -3,7 +3,7 @@ import type { InkGeometry } from "../features/ink.ts";
 import { localToWorld, PORT_IDS, portWorld } from "./geometry.ts";
 import type { Box, Point, PortId, ShapeKind } from "./geometry.ts";
 import { hasIntegerGeometry, migrateObjectGeometry, restoreConnectorSpan } from "./document-grid.ts";
-import {isTextWeight,textFamilies} from "./text-style.ts";
+import {isTextWeight,isTextFamily,type TextFamily} from "./text-style.ts";
 import {calendarDay,validDateRange} from "./calendar-date.ts";
 import {isMindStructureData,isMindStructureOptions} from "./mind-structure.ts";
 import type {MindStructureData,MindStructureOptions} from "./mind-structure.ts";
@@ -35,7 +35,7 @@ export type Anchor = PortAnchor | ObjectAnchor;
 export type Endpoint = Anchor | Readonly<{ kind: "free"; point: Point }>;
 export type FlowLabelDirection="horizontal"|"vertical";
 export const isFlowLabelDirection=(value:unknown):value is FlowLabelDirection=>value==="horizontal"||value==="vertical";
-type FlowLabelStyle=Readonly<{labelFontSize?:number;labelFontWeight?:TextWeight}>;
+type FlowLabelStyle=Readonly<{fontFamily?:TextFamily;labelFontSize?:number;labelFontWeight?:TextWeight}>;
 type ElementNote=Readonly<{note?:string}>;
 export const MAX_ELEMENT_NOTE=4000;
 export const validElementNote=(value:unknown):value is string=>
@@ -58,7 +58,7 @@ export const FILE_ASSET_MIME="application/octet-stream";
 export type FileAsset=Readonly<{id:Id;mime:typeof FILE_ASSET_MIME;byteLength:number}>;
 export type BoardAsset=ImageAsset|FileAsset;
 export const isImageAsset=(asset:BoardAsset|undefined):asset is ImageAsset=>Boolean(asset&&asset.mime!==FILE_ASSET_MIME);
-export type AttachmentObject=Box&Readonly<{kind:"attachment";id:Id;assetId:Id;name:string}>;
+export type AttachmentObject=Box&Readonly<{kind:"attachment";fontFamily?:TextFamily;id:Id;assetId:Id;name:string}>;
 export const MAX_ATTACHMENT_NAME=255;
 export const validAttachmentName=(name:unknown):name is string=>typeof name==="string"&&name.length<=MAX_ATTACHMENT_NAME&&
   Boolean(name.trim())&&name!=="."&&name!==".."&&!/[\\/\u0000-\u001f\u007f]/.test(name);
@@ -79,7 +79,7 @@ export type Connector = FlowLabelStyle & ElementNote & Readonly<{
 export const DEFAULT_CONNECTOR_STROKE=1.65;
 export const MAX_CONNECTOR_STROKE=64;
 export const MIN_TOPIC_WIDTH=52, MAX_TOPIC_WIDTH=196, MAX_TOPIC_STROKE=8;
-export type TopicAppearance = Readonly<{fill?:string;textColor?:string;align?:TextObject["align"];stroke?:string;strokeWidth?:number;width?:number}>;
+export type TopicAppearance = Readonly<{fontFamily?:TextFamily;fill?:string;textColor?:string;align?:TextObject["align"];stroke?:string;strokeWidth?:number;width?:number}>;
 export type Topic = ElementNote & Readonly<{ id: Id; text: string; childIds: readonly Id[]; collapsed: boolean; side?: "left" | "right"; appearance?:TopicAppearance; completed?:boolean; date?:string; endDate?:string; work?:Work; structureData?:MindStructureData; branchStructure?:MindBranchStructure }>;
 export type MindSkin="rounded"|"square"|"capsule";
 export const DIRECTIONAL_MIND_LAYOUTS=["left","right","balanced"] as const;
@@ -216,7 +216,8 @@ export function isFlowNodeStyle(value:unknown):value is FlowNodeStyle{
     (!("textColor" in value)||isHexPaint(value.textColor))&&(!("keepFill" in value)||value.keepFill===true);
 }
 export function isTopicAppearance(value:unknown):value is TopicAppearance{
-  return isRecord(value)&&allowedKeys(value,["fill","textColor","align","stroke","strokeWidth","width"])&&
+  return isRecord(value)&&allowedKeys(value,["fill","textColor","align","stroke","strokeWidth","width","fontFamily"])&&
+    (!("fontFamily" in value)||isTextFamily(value.fontFamily))&&
     ["fill","textColor","stroke"].every(k=>!(k in value)||isHexPaint(value[k]))&&
     (!("align" in value)||isTextAlign(value.align))&&
     (!("width" in value)||inRange(value.width,MIN_TOPIC_WIDTH,MAX_TOPIC_WIDTH))&&
@@ -280,7 +281,7 @@ function reportUnknownFields(row:RecordValue,keys:readonly string[],path:string,
 
 function validateShape(row:RecordValue,path:string,add:AddIssue,imageRef:(id:unknown)=>boolean){
   reportUnknownFields(row,["id","kind","at","width","height","rotation","shape","cornerRadius","fill","stroke","strokeWidth","label",
-    "labelFontSize","labelFontWeight","labelDirection","nodeStyle","content","assetId","note"],path,add);
+    "fontFamily","labelFontSize","labelFontWeight","labelDirection","nodeStyle","content","assetId","note"],path,add);
   const field=(key:string,valid:boolean,message:string)=>{if(!valid)add(path+"."+key,message);};
   const card="content" in row;
   field("at",isPoint(row.at),"expected a finite point");
@@ -293,6 +294,7 @@ function validateShape(row:RecordValue,path:string,add:AddIssue,imageRef:(id:unk
   if("strokeWidth" in row)field("strokeWidth",inRange(row.strokeWidth,0,MAX_SHAPE_STROKE),"invalid shape stroke width");
   if("assetId" in row)field("assetId",!card&&imageRef(row.assetId),"expected an image asset on a non-card shape");
   if("note" in row)field("note",!card&&validElementNote(row.note),"expected a non-empty element note of at most 4000 characters on a non-card shape");
+  if("fontFamily" in row)field("fontFamily",!card&&isTextFamily(row.fontFamily),"invalid label font");
   if("labelFontSize" in row)field("labelFontSize",!card&&validFlowLabelSize(row.labelFontSize),"invalid flow label size");
   if("labelFontWeight" in row)field("labelFontWeight",!card&&isTextWeight(row.labelFontWeight),"invalid flow label weight");
   if("labelDirection" in row)field("labelDirection",!card&&isFlowLabelDirection(row.labelDirection),"invalid flow label direction");
@@ -463,6 +465,8 @@ function validateStructure(input: unknown,owned=false): readonly ValidationIssue
       }
       interactions++;
     }
+    if((obj.kind==="calendar"||obj.kind==="section"||obj.kind==="attachment")&&
+        "fontFamily" in obj&&!isTextFamily(obj.fontFamily))add(path+".fontFamily","invalid font");
     if (obj.kind === "shape") {
       const count=errors.length;
       validateShape(obj,path,add,imageRef);
@@ -471,12 +475,12 @@ function validateStructure(input: unknown,owned=false): readonly ValidationIssue
       reportUnknownFields(obj,["id","kind","at","width","height","rotation","text","fontSize","color","align","heightMode","background","colorMode","fontFamily","fontWeight","italic"],path,add);
       if (!isBox(obj) || typeof obj.text!=="string" || !isPositive(obj.fontSize) || typeof obj.color!=="string" || !isTextAlign(obj.align) ||
           ("heightMode" in obj && obj.heightMode!=="fixed") || ("background" in obj && !isHexPaint(obj.background)) ||
-          ("colorMode" in obj && !inList(obj.colorMode,["auto","custom"])) || ("fontFamily" in obj && !inList(obj.fontFamily,textFamilies)) ||
+          ("colorMode" in obj && !inList(obj.colorMode,["auto","custom"])) || ("fontFamily" in obj && !isTextFamily(obj.fontFamily)) ||
           ("fontWeight" in obj && !isTextWeight(obj.fontWeight)) || ("italic" in obj && typeof obj.italic!=="boolean")) add(path,"invalid text object");
     } else if (obj.kind === "calendar") {
       hasCalendar=true;
       if("holidays" in obj)hasHolidayNames=true;
-      reportUnknownFields(obj,["kind","id","at","width","height","rotation","month","weekStart","weekends","lines","accent","background","color","entries","holidays"],path,add);
+      reportUnknownFields(obj,["kind","id","at","width","height","rotation","month","weekStart","weekends","lines","accent","background","color","entries","holidays","fontFamily"],path,add);
       if(!isBox(obj)||!validCalendar(obj))add(path,"日历尺寸、月份、日程、日期标注或外观无效");
     } else if (obj.kind === "table") {
       reportUnknownFields(obj,["kind","id","at","width","height","rotation","cells","style","rowWeights","columnWeights","bindingKeys"],path,add);
@@ -488,7 +492,7 @@ function validateStructure(input: unknown,owned=false): readonly ValidationIssue
         ("columnWeights" in obj&&!validTableWeights(obj.columnWeights,obj.cells[0].length))||
         ("style" in obj&&!validCellStyle(obj.style)))add(path,"表格尺寸、单元格、样式或工程版本无效");
     } else if (obj.kind === "section") {
-      reportUnknownFields(obj,["kind","id","at","width","height","rotation","title","description","color"],path,add);
+      reportUnknownFields(obj,["kind","id","at","width","height","rotation","title","description","color","fontFamily"],path,add);
       hasSection=true;
       if(input.schemaVersion<7||!validSectionBox(obj)||
         typeof obj.title!=="string"||obj.title.length>SECTION_TITLE_LIMIT||/[\r\n]/.test(obj.title)||
@@ -498,7 +502,7 @@ function validateStructure(input: unknown,owned=false): readonly ValidationIssue
       reportUnknownFields(obj,["id", "kind", "at", "width", "height", "rotation", "assetId", "lockAspect", "shadow"],path,add);
       if (!isBox(obj) || ("lockAspect" in obj && obj.lockAspect!==false) || ("shadow" in obj && obj.shadow!==false) || !imageRef(obj.assetId)) add(path, "invalid image geometry or missing asset");
     } else if(obj.kind==="attachment"){
-      reportUnknownFields(obj,["id","kind","at","width","height","rotation","assetId","name"],path,add);
+      reportUnknownFields(obj,["id","kind","at","width","height","rotation","assetId","name","fontFamily"],path,add);
       const file=isId(obj.assetId)&&has(assets,obj.assetId)&&assets[obj.assetId];
       if(!isBox(obj)||!validAttachmentName(obj.name)||!isRecord(file)||file.mime!==FILE_ASSET_MIME)add(path,"invalid attachment or missing file asset");
     } else if(obj.kind==="path"){
@@ -574,9 +578,10 @@ function validateStructure(input: unknown,owned=false): readonly ValidationIssue
     };
     const from = endpoint(link.from, "from");
     const to = endpoint(link.to, "to");
-    reportUnknownFields(link,["id", "kind", "from", "to", "routing", "waypoints", "label","labelFontSize","labelFontWeight", "arrow", "stroke", "strokeWidth", "linePattern", "arrowhead", "unedited","portCurve","autoPorts","note"],path,add);
+    reportUnknownFields(link,["id", "kind", "from", "to", "routing", "waypoints", "label","fontFamily","labelFontSize","labelFontWeight", "arrow", "stroke", "strokeWidth", "linePattern", "arrowhead", "unedited","portCurve","autoPorts","note"],path,add);
     if("note" in link&&!validElementNote(link.note))add(path+".note","invalid element note");
-    if (("labelFontSize" in link&&!validFlowLabelSize(link.labelFontSize)) ||
+    if (("fontFamily" in link&&!isTextFamily(link.fontFamily)) ||
+        ("labelFontSize" in link&&!validFlowLabelSize(link.labelFontSize)) ||
         ("labelFontWeight" in link&&!isTextWeight(link.labelFontWeight)) ||
         ("linePattern" in link&&!inList(link.linePattern,connectorPatterns)) ||
         ("arrowhead" in link&&!inList(link.arrowhead,connectorHeads)) ||

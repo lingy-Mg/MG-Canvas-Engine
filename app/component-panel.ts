@@ -37,6 +37,11 @@ export function componentPanel(host:Host,actions:ComponentActions){
   let current:Component|undefined,closed:string|undefined;
   let layout:ReturnType<typeof appLayoutTools>|undefined,multiple:string|undefined,closedMultiple:string|undefined;
   let debug:ReturnType<typeof runtimeInspector>|undefined;
+  let gap="24";
+  root.addEventListener("input",event=>{
+    const input=event.target;
+    if(input instanceof HTMLInputElement&&input.name==="arrangeGap"&&input.validity.valid)gap=input.value;
+  });
   let geometry:ReturnType<NonNullable<Host["componentGeometry"]>>;
   host.signal.addEventListener("abort",()=>{geometry?.dispose();layout?.dispose();},{once:true});
   let moved:{before:typeof e.camera;after:typeof e.camera}|undefined;
@@ -70,11 +75,13 @@ export function componentPanel(host:Host,actions:ComponentActions){
   };
   function refreshGeometry(id?:string,opening=false){
     if(!opening&&geometry?.current())return;
-    const expanded=!opening&&geometry?.form.querySelector("details")?.open;
+    const expanded=new Set(opening?[]:Array.from(geometry?.form.querySelectorAll<HTMLDetailsElement>("details[open]")??[],d=>d.dataset.custom));
     geometry?.dispose();geometry?.form.remove();
     geometry=host.componentGeometry?.(host.ready,id?()=>host.locate({id}):undefined);
     if(geometry){
-      geometry.form.querySelector("details")!.open=!!expanded;
+      for(const group of geometry.form.querySelectorAll<HTMLDetailsElement>("details"))group.open=expanded.has(group.dataset.custom);
+      const field=geometry.form.querySelector<HTMLInputElement>('[name="arrangeGap"]');
+      if(field)field.value=gap;
       root.firstElementChild!.after(geometry.form);
     }
   }
@@ -358,17 +365,18 @@ export function componentPanel(host:Host,actions:ComponentActions){
     if(isComponent(item)){show(item);return;}
     const selection=JSON.stringify([e.selectedIds,ids]);
     if(selection===closedMultiple)return;
-    if(selection!==multiple){
+    const selectionChanged=selection!==multiple;
+    if(selectionChanged){
       inspector.reset();multiple=selection;
       const head=el("header"),close=btn("×",()=>hide(true),"mc-close");
       close.setAttribute("aria-label","关闭组件排列");
       head.append(el("strong","组件排列"),el("small",ids.length+" 个组件"),close);
       const body=el("div","","mc-fields");
       layout=appLayoutTools(host,[...ids]);
-      body.append(layout.root);
+      body.append(el("strong","自动排列"),layout.root);
       root.replaceChildren(head,body);visible(true);root.scrollTop=0;
     }
-    refreshGeometry();
+    refreshGeometry(undefined,selectionChanged);
   }
   host.componentInspector?.(inspector);
   return {root,hide,show,sync,reveal,inspect:()=>debug?.refresh()};

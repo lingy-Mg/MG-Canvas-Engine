@@ -8,5 +8,5 @@ export const SECTION_DESCRIPTION_LIMIT=400;
 export const DEFAULT_SECTION_TITLE="未命名区域";
 
 export type SectionObject=Box&Readonly<{
-  kind:"section"; id:string; rotation:0; title:string; description:string; color:typeof SECTION_COLORS[number];
+  kind:"section";fontFamily?:import("./text-style.ts").TextFamily; id:string; rotation:0; title:string; description:string; color:typeof SECTION_COLORS[number];
 }>;

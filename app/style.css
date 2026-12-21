@@ -1766,8 +1766,8 @@ input.desktop-file-name{width:280px;user-select:text;background:var(--surface);b
 .object-properties .transform-fields :is(input[type=number],input[type=text]):disabled{color:var(--muted);cursor:default}
 .object-properties .transform-fields>label:has(input:disabled){background:transparent;border-color:var(--line);border-style:dashed}
 .object-properties .transform-fields>.flat-input,.object-properties .property-choice,.font-picker{grid-column:1/-1}
-.object-properties .property-choice,.font-options fieldset{min-width:0;margin:0;padding:0;border:0}
-.property-choice legend,.font-options legend{padding:0;margin:0 0 4px;color:var(--secondary);font-size:12px;font-weight:550}
+.object-properties .property-choice{min-width:0;margin:0;padding:0;border:0}
+.property-choice legend{padding:0;margin:0 0 4px;color:var(--secondary);font-size:12px;font-weight:550}
 .choice-strip{display:flex;gap:2px;padding:3px;border-radius:9px;background:var(--input-surface)}
 .object-properties .choice-strip label{display:block;position:relative;flex:1;min-width:0;min-height:0;padding:0;border:0;background:transparent;outline:0;cursor:pointer}
 .choice-strip input{position:absolute;inset:0;width:100%;height:100%;padding:0;margin:0;opacity:0;cursor:pointer}
@@ -1782,7 +1782,7 @@ input.desktop-file-name{width:280px;user-select:text;background:var(--surface);b
 .object-properties .choice-strip input:checked+span{
   color:var(--accent-ink);background:var(--soft);font-weight:600;box-shadow:inset 0 0 0 1px var(--accent-line)
 }
-.object-properties .choice-strip input:focus-visible+span,.font-options input:focus-visible~span:last-child{outline:2px solid var(--focus);outline-offset:1px}
+.object-properties .choice-strip input:focus-visible+span{outline:2px solid var(--focus);outline-offset:1px}
 .object-properties .appearance-paint{grid-column:1/-1;display:grid;grid-template-columns:minmax(50px,.85fr) 32px minmax(68px,1fr);align-items:center;gap:0;min-height:36px;isolation:isolate}
 .object-properties .appearance-paint::before{content:"";grid-area:1/2/2/4;align-self:stretch;background:var(--input-surface);border-radius:7px}
 .object-properties .appearance-paint>label:first-child{display:contents}
@@ -1815,23 +1815,38 @@ input.desktop-file-name{width:280px;user-select:text;background:var(--surface);b
 .object-properties [data-action=delete]{--action-icon:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='black' stroke-width='1.6' stroke-linejoin='round'%3E%3Cpath d='M2 5h16M7 5V3h6v2M4 5l1 12h10l1-12M8 8v6m4-6v6'/%3E%3C/svg%3E")}
 .object-properties [data-action=up],.object-properties [data-action=down]{--action-icon:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M10 16V4m-5 5 5-5 5 5'/%3E%3C/svg%3E")}
 .object-properties [data-action=down]::before{transform:rotate(180deg)}
-.font-picker{min-width:0}
-.font-picker summary{display:flex;align-items:center;gap:8px;min-height:37px;padding:5px 9px;background:var(--input-surface);border-radius:7px;list-style:none}
+/* The same compact, collapsed font control is mounted in every inspector. */
+.font-properties,.font-picker{min-width:0;margin:0}
+.font-picker{--font-row:34px;padding-bottom:12px;border-bottom:1px solid var(--line);grid-column:1/-1}
+details.font-picker>summary{
+  display:flex;align-items:center;gap:8px;min-height:28px;padding:0 2px;cursor:pointer;list-style:none;
+  color:var(--head);font-size:13px;font-weight:650;line-height:18px;border-radius:6px
+}
 .font-picker summary::-webkit-details-marker{display:none}
-.font-picker summary>span:first-child{color:var(--secondary);font-size:12px}
-.font-picker summary strong{min-width:0;color:var(--head);font-weight:600}
-.font-picker summary::after{content:"";width:6px;height:6px;margin:0 2px 3px 1px;border-right:1.5px solid var(--muted);border-bottom:1.5px solid var(--muted);transform:rotate(45deg)}
-.font-picker[open] summary::after{transform:rotate(225deg);margin-block:4px 0}
-.font-sample{margin-inline-start:auto;color:var(--secondary);font-size:13px;white-space:nowrap}
-.font-options{max-height:230px;overflow:auto;overscroll-behavior:contain;margin-top:4px;padding:8px;border:1px solid var(--line);border-radius:var(--radius-control)}
-.font-options fieldset+fieldset{margin-top:9px}
-.font-options legend{padding-inline:4px}
-.object-properties .font-options label{display:flex;position:relative;justify-content:space-between;min-height:30px;background:transparent;border-color:transparent;cursor:pointer;border-radius:5px}
-.object-properties .font-options input{position:absolute;inset:0;height:100%;min-height:0;margin:0;opacity:0;cursor:pointer}
-.object-properties .font-options label>span{color:var(--text)}
-.object-properties .font-options label>span:last-child{color:var(--secondary);font-size:14px}
-.font-options label:has(input:checked){background:var(--soft);font-weight:700}
-.font-options label:hover{background:var(--hover)}
+.font-picker summary>span:first-child{flex:none}
+.font-picker>summary strong{order:2;margin-left:auto;font-size:13px;font-weight:400;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted)}
+.font-picker summary::after{content:"";flex:none;width:6px;height:6px;margin:0 2px;color:var(--muted);border-right:1.5px solid;border-bottom:1.5px solid;transform:translateY(-2px) rotate(45deg)}
+.font-picker[open] summary::after{transform:translateY(2px) rotate(225deg)}
+.font-picker>summary:hover{color:var(--accent-ink)}
+.font-options{display:grid;gap:9px;margin-top:9px;grid-template-columns:minmax(0,1fr)}
+.font-quick{display:grid;grid-template-columns:1fr 1fr 1fr 1.4fr;gap:5px}
+.font-options .font-quick label{position:relative;display:grid;min-width:0;margin:0;padding:0;cursor:pointer}
+.font-options .font-quick input[type=radio]{position:absolute;inset:0;width:100%;height:100%;opacity:0;margin:0;cursor:pointer}
+.font-quick label>span{display:grid;place-items:center;height:var(--font-row);border-radius:8px;font-size:14px;color:var(--text);background:var(--well);white-space:nowrap}
+.font-quick label:hover span{background:var(--hover)}
+.font-quick input:checked+span{background:var(--soft);color:var(--accent-ink);box-shadow:inset 0 0 0 1px var(--brand)}
+.font-quick input:focus-visible+span{outline:2px solid var(--focus);outline-offset:1px}
+.font-options .font-sample{padding:12px 4px;border-block:1px solid var(--line);text-align:center;color:var(--head);font-size:21px;line-height:1.45;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.font-options select[name=fontList],.font-options input[name=localName]{
+  min-width:0;width:100%;height:var(--font-row);border-radius:8px;padding:0 9px;background:var(--well);
+  border:1px solid transparent;color:var(--head);font:inherit;font-size:13px
+}
+.font-source,.font-manual{display:flex;align-items:center;gap:8px;justify-content:space-between}
+.font-manual[hidden]{display:none}
+.font-source span{color:var(--muted);font-size:12px}
+.font-picker .font-options button{border:0;background:var(--soft);color:var(--accent-ink);font-size:12px;font-weight:550;min-height:29px;white-space:nowrap;padding:5px 10px;border-radius:7px;cursor:pointer}
+.font-options button:hover{background:var(--hover)}
+@media(pointer:coarse){.font-picker{--font-row:44px}.font-picker .font-options button,details.font-picker>summary{min-height:44px}}
 .object-properties .text-properties .property-section:last-of-type>.transform-fields{grid-template-columns:1fr}
 .text-properties .property-section:last-of-type .property-choice{display:flex;align-items:center;gap:8px}
 .text-properties .property-section:last-of-type .property-choice legend{float:left;min-width:70px;margin:auto auto auto 0}
@@ -1840,12 +1855,12 @@ input.desktop-file-name{width:280px;user-select:text;background:var(--surface);b
 .waypoint-row>label>span{display:block;color:var(--secondary);font-size:11px}
 .object-properties input[aria-invalid="true"]{outline:1px solid var(--warning);outline-offset:-1px}
 @media(max-width:760px){
-  .object-properties .choice-strip label>span,.object-properties .font-options label,.font-picker summary{min-height:40px}
+  .object-properties .choice-strip label>span{min-height:40px}
   .floating-panel .object-properties .property-switch input{min-height:0}
   .object-properties .object-utilities .button,.object-properties .endpoint-rows .button{min-height:40px}
 }
 @media(forced-colors:active){
-  .choice-strip input:checked+span,.font-options label:has(input:checked){outline:2px solid Highlight}
+  .choice-strip input:checked+span,.font-quick input:checked+span{outline:2px solid Highlight}
   .object-properties .property-switch input{appearance:auto;width:18px;height:18px}
 }
 #fold{width:100%}.inline-warning{color:var(--warning)!important}
@@ -1928,6 +1943,8 @@ input.desktop-file-name{width:280px;user-select:text;background:var(--surface);b
 #format-options button[aria-pressed=true]{background:var(--soft)}
 #format-options input,#format-options select{min-width:0;max-width:100%;padding:5px;border:1px solid var(--line);border-radius:var(--toolbar-control-radius);background:var(--well)}
 #format-options[data-options=family]{width:282px}
+.toolbar-font-list{display:grid;min-width:0;gap:5px;grid-column:1/-1}
+.toolbar-font-list :is(input,select){min-width:0;max-width:100%;width:100%;font:inherit}
 #format-options[data-options=family] .format-group{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:3px;padding:0;margin:0;border:0}
 #format-options[data-options=family] .format-caption{grid-column:1/-1;margin:4px;color:var(--secondary)}
 #format-options[data-options=family] button{display:grid;gap:1px}
@@ -2946,6 +2963,9 @@ input.desktop-file-name{width:280px;user-select:text;background:var(--surface);b
 }
 .property-info{float:right}
 .property-message{display:grid;gap:10px}
+.windows-workspace #mind-panel-fields .object-field-pages:has(>.object-utilities){gap:8px}
+.windows-workspace #mind-panel-fields .object-field-pages:has(>.object-utilities) .font-picker{border:0;padding-bottom:0}
+.windows-workspace #mind-panel-fields .object-field-pages:has(>.object-utilities) .geometry-properties{padding-bottom:8px}
 .windows-workspace #mind-panel-fields .object-utilities{padding:0;border:0;display:flex;gap:8px;align-items:center;justify-content:space-between}
 .windows-workspace #mind-panel-fields .button{
   min-width:0;min-height:var(--row);padding:5px 8px;border-radius:var(--radius-control);
@@ -2976,10 +2996,6 @@ input.desktop-file-name{width:280px;user-select:text;background:var(--surface);b
 .windows-workspace #mind-panel-fields .property-switch{min-height:var(--row);border:0;padding:0 9px;background:var(--well)}
 .windows-workspace #mind-panel-fields .property-switch:only-child,
 .windows-workspace #mind-panel-fields .property-switch:has(input[name=pathFilled]){grid-column:1/-1}
-.windows-workspace #mind-panel-fields .font-picker summary{padding-inline:0 10px;min-height:var(--row);background:var(--well)}
-.windows-workspace #mind-panel-fields .font-picker summary>span:first-child{margin-inline-start:10px}
-.windows-workspace #mind-panel-fields .font-picker summary strong{font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.windows-workspace #mind-panel-fields .font-sample{font-size:12px;color:var(--muted)}
 .windows-workspace #mind-panel-fields .choice-strip{gap:2px;padding:3px}
 .windows-workspace #mind-panel-fields .choice-strip label>span{min-height:calc(var(--row) - 6px);font-size:12px}
 .windows-workspace #mind-panel-fields .choice-strip label>span:has(.connector-sample){min-height:40px}
@@ -3062,7 +3078,17 @@ input.desktop-file-name{width:280px;user-select:text;background:var(--surface);b
 .custom-properties>.transform-fields{padding:10px;--label:66px}
 .custom-properties[data-custom=map-geometry]>.transform-fields{grid-template-columns:minmax(0,1fr)}
 .geometry-properties{--row:34px;min-width:0;padding-bottom:12px;border-bottom:1px solid var(--line);margin:0}
-.mc-panel>.geometry-properties{margin:10px 16px 0}
+.mc-panel>.geometry-properties{margin:12px 16px 0;display:grid;gap:12px;grid-template-columns:minmax(0,1fr)}
+.mc-panel .geometry-properties>details:not(:last-child){border-bottom:1px solid var(--line);padding-bottom:12px}
+.mc-panel .geometry-properties>details[open]>summary{margin:0}
+.mc-panel .component-spacing{display:grid;gap:7px;padding:10px 0 2px}
+.mc-panel .component-gap{display:grid;gap:6px;grid-template-columns:1.35fr 1fr 1fr;align-items:end}
+.mc-panel .component-gap label{display:flex;align-items:center;white-space:nowrap}
+.mc-panel .component-gap label>span{flex:none}
+.mc-panel .component-gap input{flex:1;width:0;padding:4px 6px;text-align:center}
+.mc-panel .component-spacing button{min-height:var(--row);font-size:12px;color:var(--text);background:var(--well);padding:2px;gap:4px}
+.mc-panel .component-spacing .component-gap button{color:var(--accent-ink);background:var(--soft)}
+.mc-panel .component-spacing button:hover{background:var(--hover)}
 .geometry-properties .custom-properties{border:0;border-radius:0;overflow:visible}
 .geometry-properties .custom-properties>summary{
   min-height:28px;padding:0 2px;color:var(--head);font-weight:650;border-radius:6px;

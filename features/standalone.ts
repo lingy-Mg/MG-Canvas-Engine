@@ -3,7 +3,7 @@ import type { InkBrush } from "./ink.ts";
 import { allocateId as draftId } from "../core/id.ts";
 import type { BoardObject, Id, ImageAsset, ImageObject, InkObject, ShapeObject, TextObject } from "../core/document.ts";
 import {isBox,isCard,isHexPaint,isPoint} from "../core/document.ts";
-import {automaticTextColor,DEFAULT_TEXT_COLOR,textFamilies} from "../core/text-style.ts";
+import {automaticTextColor,DEFAULT_TEXT_COLOR,isTextFamily} from "../core/text-style.ts";
 import type {TextFace} from "../core/text-style.ts";
 import {boxBounds,gridBox,gridPoint,gridSize} from "../core/geometry.ts";
 import type { Point } from "../core/geometry.ts";
@@ -51,7 +51,7 @@ export function planTextStyle(item:TextObject,values:TextStyleValues):TextObject
     auto?"auto":automaticTextColor({id:item.id,color})?"custom":undefined;
   const family=values.fontFamily??item.fontFamily??"system",weight=values.fontWeight??item.fontWeight??500,italic=values.italic??item.italic??false;
   const background=values.background==="transparent"?undefined:values.background??item.background;
-  if(!textFamilies.includes(family)||![400,500,600,700].includes(weight)||typeof italic!=="boolean"||background!==undefined&&!isHexPaint(background))return;
+  if(!isTextFamily(family)||![400,500,600,700].includes(weight)||typeof italic!=="boolean"||background!==undefined&&!isHexPaint(background))return;
   const faceChanged=family!==(item.fontFamily??"system")||weight!==(item.fontWeight??500)||italic!==Boolean(item.italic);
   const at=gridPoint({x:values.x??item.at.x,y:values.y??item.at.y}),rotation=values.rotation??item.rotation;
   const mode=values.heightMode??item.heightMode??"fit";

@@ -20,8 +20,9 @@ function overview(){
   title("palette","01    八套配色",0,74,340);
   skins.forEach(({name},i)=>sample("color"+i,"button",name,i*140-16,114,126,i));
   title("shape","02    按钮形状与状态",0,198,560);
+  sample("toggle3","switch","置顶",824,490,266,0,{value:"true"});
   ["直角","圆角","胶囊","置顶"].forEach((name,i)=>
-    sample("shape"+i,"button",name,280*i-16,238,266,1,{value:String(i===3)},[0,10,24,10][i]));
+    sample("shape"+i,"button",name,280*i-16,238,266,1,i===3?{target:{id:"toggle3"},field:"value",command:"toggle"}:{},[0,10,24,10][i]));
   title("inputs","03    输入与选择",0,322,560);
   const states=[{value:"林夏"},{value:"可选中复制",settings:{readOnly:true}},{value:"暂不可用",disabled:true},{settings:{required:true,help:"填写姓名"}}];
   ["可编辑","只读","停用","必填"].forEach((name,i)=>
@@ -30,7 +31,7 @@ function overview(){
   sample("selected","select","状态",264,426,266,3);
   sample("radio","radio","优先级",544,426,266,0);
   sample("multi","multi","范围",824,426,266,0,{options:["甲","乙","丙"],value:"甲、丙"});
-  ["保留副本","同步到日历","接收邮件","到期提醒"].forEach((name,i)=>
+  ["保留副本","同步到日历","接收邮件"].forEach((name,i)=>
     sample("toggle"+i,i<2?"checkbox":"switch",name,280*i-16,490,266,0,{value:String(i%2===1)}));
   title("feedback","04    进度反馈",0,574,540);
   ["未开始","进行中","待复核","已完成"].forEach((name,i)=>

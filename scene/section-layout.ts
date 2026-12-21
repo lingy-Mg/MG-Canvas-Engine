@@ -15,7 +15,7 @@ export const sectionColors={
 } as const;
 
 export type SectionOverview=Readonly<{
-  maxZoom:number; frame:readonly Primitive[]; picks:readonly ScenePick[];
+  fontFamily?:SectionObject["fontFamily"];maxZoom:number; frame:readonly Primitive[]; picks:readonly ScenePick[];
   center:Point; rows:readonly string[]; size:number; width:number; color:string; darkColor:string;
 }>;
 
@@ -42,7 +42,7 @@ export function projectSection(section:SectionObject):DrawGroup{
   for(const {text:caption,size,weight,y} of captions){
     if(!caption)continue;
     const [text]=textRows(caption,textWidth,size,{maxLines:1,flowLabel:true});
-    if(text)items.push({kind:"text",at:{x:x+16,y},text,size,weight,color,darkColor,align:"left",maxWidth:textWidth});
+    if(text)items.push({kind:"text",fontFamily:section.fontFamily,at:{x:x+16,y},text,size,weight,color,darkColor,align:"left",maxWidth:textWidth});
   }
   const border={points:[min,{x:max.x,y:min.y},max,{x:min.x,y:max.y},min],hitPad:1};
   const center={x:x+width/2,y:y+height/2},available=width*.88;
@@ -52,7 +52,7 @@ export function projectSection(section:SectionObject):DrawGroup{
   const titleWidth=Math.min(available,Math.max(...rows.map(row=>estimatedTextWidth(row,size))));
   const titleHeight=size*1.15*rows.length;
   const titleBox={at:{x:center.x-titleWidth/2,y:center.y-titleHeight/2},width:titleWidth,height:titleHeight,rotation:0};
-  const overview:SectionOverview={maxZoom:Math.min(220/width,160/height),frame:[frame],
+  const overview:SectionOverview={fontFamily:section.fontFamily,maxZoom:Math.min(220/width,160/height),frame:[frame],
     picks:[border,{box:titleBox,shape:"rect"}],center,rows,size,width:titleWidth,color,darkColor};
   return {id,section:overview,items,bounds,picks:[
     border,

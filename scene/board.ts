@@ -54,11 +54,11 @@ export type Primitive = Readonly<{topicAlpha?:number}>&(
   | Readonly<{kind:"cardText";box:CardObject;layout:CardLayout}>
   | Readonly<{kind:"tableGrid";box:Box;rowEdges:readonly number[];columnEdges:readonly number[];backgrounds:readonly {box:Box;color:string}[]}>
   | Readonly<{ kind:"box"; box:Box; shape:ShapeKind; radius:number; fill:string; darkFill?:string; stroke:string; darkStroke?:string; strokeWidth?:number; darkStrokeWidth?:number; underline?:Underline; decoration?:true }>
-  | Readonly<{ kind:"text"; at:Point; text:string; color:string; darkColor?:string; size:number; align:"left"|"center"|"right"; weight:number; maxWidth?:number }>
+  | Readonly<Pick<TextFace,"fontFamily">&{ kind:"text"; at:Point; text:string; color:string; darkColor?:string; size:number; align:"left"|"center"|"right"; weight:number; maxWidth?:number }>
   | Readonly<{ kind:"path"; points:readonly Point[]; color:string; darkColor?:string; width:number; segments?:readonly PathSegment[]; curved?:boolean; closed?:boolean; fill?:string; arrow?:Connector["arrow"]; arrowhead?:Connector["arrowhead"]; linePattern?:Connector["linePattern"]; arrows?:ConnectorArrows; junction?:UnderlineJunction }>
   | Readonly<{ kind:"image"; box:Box; assetId:Id;shadow?:false }>
   | Readonly<{ kind:"ink"; points:readonly InkPoint[]; color:string; highlighter?:true; subpixel?:true }>
-  | Readonly<{ kind:"nodeLabel"; box:Box; topicId?:Id; text:string; rows?:readonly string[]; align?:TopicAppearance["align"]; verticalAlign?:"top"|"middle"|"bottom"; fontSize:number; color:string; darkColor?:string; weight:number; maxLines:number; labelFill?:string; vertical?:true }>
+  | Readonly<Pick<TextFace,"fontFamily">&{ kind:"nodeLabel"; box:Box; topicId?:Id; text:string; rows?:readonly string[]; align?:TopicAppearance["align"]; verticalAlign?:"top"|"middle"|"bottom"; fontSize:number; color:string; darkColor?:string; weight:number; maxLines:number; labelFill?:string; vertical?:true }>
   | Readonly<TextFace & TextPaint & { kind:"textBlock"; box:Box; lines:readonly string[]; textAlign:"left"|"center"|"right"; fontSize:number;clip?:true;cell?:CellAddress;strike?:boolean;underline?:boolean }>);
 export type ScenePick = Readonly<{ shape:ShapeKind; box:Box; radius?:number } | { points:readonly Point[]; hitPad?:number } | {segments:readonly PathSegment[];hitPad:number;filled:boolean} | { ink:readonly InkPoint[] }>;
 type Pick=ScenePick;
@@ -233,7 +233,7 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
         const asset=object.assetId&&doc.assets[object.assetId];
         if(asset&&isImageAsset(asset))items.push({kind:"image",box:flowImageBox(object,asset),assetId:asset.id,shadow:false});
         const caption=action?controlLayout(id,object,action,lookup,items,line,doc.order,hidden):object.label;
-        if(caption)items.push({kind:"nodeLabel",box:flowLabelBox(object),text:caption,
+        if(caption)items.push({kind:"nodeLabel",box:flowLabelBox(object),fontFamily:object.fontFamily,text:caption,
           fontSize:object.labelFontSize??flowLabelDefaults.shape.size,weight:object.labelFontWeight??flowLabelDefaults.shape.weight,
           color:object.nodeStyle?.textColor??diagramInk(object.fill,"light"),
           ...(object.nodeStyle?.align&&{align:object.nodeStyle.align}),
@@ -255,7 +255,7 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
       line(path,object.stroke,width,object.arrow,false,true,width>DEFAULT_CONNECTOR_STROKE?width/2:0,
         {arrowhead:object.arrowhead,linePattern:object.linePattern});
       const size=object.labelFontSize??flowLabelDefaults.connector.size,anchor=object.label&&flowLabelAnchor(path,object.portCurve,size);
-      if(anchor)items.push({kind:"text",at:anchor.point,text:object.label,size,align:anchor.align,weight:object.labelFontWeight??flowLabelDefaults.connector.weight,
+      if(anchor)items.push({kind:"text",at:anchor.point,fontFamily:object.fontFamily,text:object.label,size,align:anchor.align,weight:object.labelFontWeight??flowLabelDefaults.connector.weight,
         color:canvasThemes.light.mutedInk,darkColor:canvasThemes.dark.mutedInk});
     } else if (object.kind === "mindmap") {
       const local:readonly PaintedTopic[]=preview?.topicLayouts?.get(id)??layoutMap(object),cached=topicGeometry.get(local);
@@ -300,18 +300,18 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
           if(timelinePoint)track?.marks.push({at:placed[0][along],topicId:timelinePoint});
         }
         for(const {box,lines,fontSize} of root?.matrixLayout?.labels??[]){
-          items.push({kind:"nodeLabel",box:shiftBox(box),rows:lines,text:lines.join("\n"),fontSize,weight:topicTier(2).weight,
+          items.push({kind:"nodeLabel",fontFamily:object.topics[object.rootId].appearance?.fontFamily,box:shiftBox(box),rows:lines,text:lines.join("\n"),fontSize,weight:topicTier(2).weight,
             color:canvasThemes.light.mutedInk,darkColor:canvasThemes.dark.mutedInk,maxLines:lines.length});
         }
         for(const {box,lines,fontSize,header} of root?.treeTableLayout?.labels??[]){
-          items.push({kind:"nodeLabel",box:shiftBox(box),rows:lines,text:lines.join("\n"),fontSize,weight:header?700:500,
+          items.push({kind:"nodeLabel",fontFamily:object.topics[object.rootId].appearance?.fontFamily,box:shiftBox(box),rows:lines,text:lines.join("\n"),fontSize,weight:header?700:500,
             color:canvasThemes.light.mutedInk,darkColor:canvasThemes.dark.mutedInk,maxLines:lines.length});
         }
         if(axis&&track){
           const edge=track.cross-offset[cross]+12*scale;
           function tickLabel(coordinate:number,text:string){
             const box=makeBox(shift(vertical?point(edge,coordinate-7.5*scale):point(coordinate-39*scale,edge)),78*scale,15*scale);
-            items.push({kind:"nodeLabel",box,text,rows:[text],fontSize:TIMELINE_TICK_FONT*scale,weight:560,maxLines:1,
+            items.push({kind:"nodeLabel",fontFamily:object.topics[object.rootId].appearance?.fontFamily,box,text,rows:[text],fontSize:TIMELINE_TICK_FONT*scale,weight:560,maxLines:1,
               color:canvasThemes.light.mutedInk,darkColor:canvasThemes.dark.mutedInk});
             bounds=mergeBounds(bounds,boxBounds(box));
             track!.ticks.push({at:coordinate+offset[along],box});
@@ -362,12 +362,12 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
         const scale=(node.retiring??object).scale??1,textBox=topicLabelBox(node,scale);
         const tone=paint.darkColor!==paint.textColor?{darkColor:paint.darkColor}:{};
         const cell=node.depth===2&&node.matrixAddress!==undefined;
-        items.push({kind:"nodeLabel",box:textBox,topicId:node.topic.id,text:cell?node.topic.text:node.topic.text||"未命名",rows:node.lines,fontSize:node.fontSize,
+        items.push({kind:"nodeLabel",box:textBox,fontFamily:node.topic.appearance?.fontFamily,topicId:node.topic.id,text:cell?node.topic.text:node.topic.text||"未命名",rows:node.lines,fontSize:node.fontSize,
           weight:topicTier(node.depth).weight,color:paint.textColor,maxLines:node.lines.length,align:paint.align,...tone});
         if(node.timelineDateHeight&&node.topic.date){
           const dateBox=makeBox(point(at.x+4*scale,at.y+node.box.height-node.timelineDateHeight-3*scale),node.box.width-8*scale,node.timelineDateHeight);
           const text=timelineCaption(node.topic);
-          items.push({kind:"nodeLabel",box:dateBox,text,rows:[text],fontSize:TIMELINE_TICK_FONT*scale,weight:600,
+          items.push({kind:"nodeLabel",box:dateBox,fontFamily:node.topic.appearance?.fontFamily,text,rows:[text],fontSize:TIMELINE_TICK_FONT*scale,weight:600,
             color:paint.textColor,maxLines:1,...tone});
           if(!node.retiring)dateBoxes.set(node.topic.id,dateBox);
         }
@@ -434,19 +434,19 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
       box(object,"rect",9,"#f1f6ff","#91a8c8",undefined,undefined,{fill:"#243247",stroke:"#56729a"});
       if(preview){
         items.push({kind:"box",box:makeBox(point(x+12,y+11),44,32),shape:"rect",radius:6,fill:preview.color,stroke:"transparent"},
-          {kind:"text",at:point(x+34,y+27),text:preview.label,color:"#ffffff",size:11,weight:700,align:"center"},
+          {kind:"text",fontFamily:object.fontFamily,at:point(x+34,y+27),text:preview.label,color:"#ffffff",size:11,weight:700,align:"center"},
           {kind:"box",box:preview.box,shape:"rect",radius:5,fill:"#e2eaf5",darkFill:"#192536",stroke:"transparent"},
-          {kind:"text",at:point(x+object.width/2,preview.box.at.y+preview.box.height/2),text:preview.label+" 附件",
+          {kind:"text",fontFamily:object.fontFamily,at:point(x+object.width/2,preview.box.at.y+preview.box.height/2),text:preview.label+" 附件",
             color:"#52677f",darkColor:"#b0c6e1",size:16,weight:500,align:"center"});
       }
       items.push({kind:"box",box:download,shape:"rect",radius:7,fill:"#dbe9fc",stroke:"transparent",darkFill:"#405976"});
       items.push({kind:"text",at:point(download.at.x+download.width/2,y+header/2),text:"↓",color:ink,darkColor:darkInk,
         size:Math.min(19,download.height*.62),weight:700,align:"center"});
       const limit=Math.max(1,Math.floor((download.at.x-left-8)/7)),short=graphemePrefix(object.name,limit);
-      items.push({kind:"text",at:point(left,y+header*.34),text:short===object.name?short:short+"…",color:ink,darkColor:darkInk,
+      items.push({kind:"text",fontFamily:object.fontFamily,at:point(left,y+header*.34),text:short===object.name?short:short+"…",color:ink,darkColor:darkInk,
         size:Math.min(14,header*.29),weight:700,align:"left",maxWidth:Math.max(1,download.at.x-left-8)});
       const asset=doc.assets[object.assetId];
-      if(!isImageAsset(asset))items.push({kind:"text",at:point(left,y+header*.69),text:attachmentSizeLabel(asset.byteLength),
+      if(!isImageAsset(asset))items.push({kind:"text",fontFamily:object.fontFamily,at:point(left,y+header*.69),text:attachmentSizeLabel(asset.byteLength),
         color:"#52677f",darkColor:"#b0c6e1",size:Math.min(11,header*.23),weight:500,align:"left"});
       if(preview&&bounds){
         const group={id,items,picks,bounds,filePreview:preview.box};

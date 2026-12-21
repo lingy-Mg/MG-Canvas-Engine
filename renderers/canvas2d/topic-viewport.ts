@@ -59,7 +59,7 @@ export class TopicViewport{
 
   private labelBounds(label:TopicLabel):Extent|undefined{
     if(!label.rows)return;
-    const font=nodeFont(label.fontSize,label.weight),cached=this.labels.get(label.rows);
+    const font=nodeFont(label.fontSize,label.weight,label.fontFamily),cached=this.labels.get(label.rows);
     const x=label.box.at.x+label.box.width/2,y=label.box.at.y+label.box.height/2;
     if(cached?.font===font&&cached.align===label.align&&cached.width===label.box.width)return translate(cached.bounds,x,y);
     const c=this.context,rows=label.rows,measured=new Map<string,TextMetrics>();
@@ -78,7 +78,7 @@ export class TopicViewport{
   private markerBounds(mark:Marker):Extent|undefined{
     if(mark.text!=="+"||mark.size!==10||mark.weight!==700||mark.align!=="center"||mark.maxWidth)return;
     if(!this.plus){
-      const c=this.context;c.font=nodeFont(mark.size,mark.weight);c.textAlign="center";c.textBaseline="middle";
+      const c=this.context;c.font=nodeFont(mark.size,mark.weight,mark.fontFamily);c.textAlign="center";c.textBaseline="middle";
       this.plus=ink(c.measureText("+"));
     }
     if(this.plus)return translate(this.plus,mark.at.x,mark.at.y);

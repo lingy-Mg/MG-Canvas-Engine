@@ -81,7 +81,7 @@ function size(topic:Topic,depth:number,completed:boolean,context?:CanvasRenderin
   const {fontSize,weight,minWidth,minHeight,padX,padY}=tier;
   const original=normalizeBreaks(topic.text||"未命名"),text=graphemePrefix(original,MAX_TOPIC_LENGTH);
   const display=text.length<original.length?text+"…":text;
-  if(context)context.font=nodeFont(fontSize,weight);
+  if(context)context.font=nodeFont(fontSize,weight,topic.appearance?.fontFamily);
   const measure=context?(s:string)=>inkWidth(context.measureText(s)):undefined;
   const fixed=topic.appearance?.width;
   const check=completed?TOPIC_CHECK_SPACE:0;
@@ -125,7 +125,7 @@ export function layoutMap(map:MindMap):readonly LocalTopic[]{
     const scaled=scale===1?display:{...display,width:base.width*scale,height:base.height*scale,fontSize:base.fontSize*scale};
     if(!dated)return scaled;
     const caption=timelineCaption(topic);
-    if(context)context.font=nodeFont(TIMELINE_TICK_FONT,600);
+    if(context)context.font=nodeFont(TIMELINE_TICK_FONT,600,topic.appearance?.fontFamily);
     const dateWidth=context?inkWidth(context.measureText(caption)):estimatedTextWidth(caption,TIMELINE_TICK_FONT);
     return {...scaled,width:Math.max(scaled.width,(Math.ceil(dateWidth)+30)*scale),height:scaled.height+TIMELINE_DATE_HEIGHT*scale,
       timelineDateHeight:TIMELINE_DATE_HEIGHT*scale};

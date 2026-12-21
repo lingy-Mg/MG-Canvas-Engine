@@ -80,6 +80,8 @@ Windows 磁盘路径可用 `cargo test --release --offline --locked --manifest-p
 | `attachment` | 写 `at`、`assetId` 和 `name`。`name` 是下载时使用的文件名。直接编写易读 JSON 时默认宽高为 `272 × 54`。支持预览的文件框至少需要 `228 × 174`，正文由工作台解码。磁盘批次 `addAttachmentFile` 可按扩展名自动选择[预览尺寸](../skills/mg-canvas-diagrams/references/media-groups.md#动图与文件框验收)。 |
 | `path`、`ink` | 沿用原生路径顶点、曲柄和笔压采样字段。可以先导出已有对象作为精确编写模板。 |
 
+文字、普通形状（含控件）、连线、区域框、附件标签和日历使用可选的 `fontFamily`。脑图主题写在 `appearance`，便签和文档写在 `content`，表格和单元格写在 `style`。省略沿用原有字体。黑体、宋体、楷体和微软雅黑分别为 `simhei`、`simsun`、`kaiti`、`yahei`。本机字体写成 `local:字体家族名`，工程不包含字体文件或设备字体列表。旧版可能无法识别新增字段或字体名。
+
 普通日历使用内部文档 v11。含 `holidays` 的日历使用 v12，分组、锁定和脚本可同时使用。移除最后一个日历后按剩余对象选择版本。日程按公历日期 `YYYY-MM-DD` 保存，年份范围 0001–9999，不作时区转换。`month` 为当前显示月份，`entries` 保存所有月份，空日省略。每个值最多 4000 个 UTF-16 代码单元，用 LF 分行，各行非空且无首尾空白。`weekStart` 为 1（默认周一）或 0（周日），`weekends` 默认 true，`lines` 为 1–6 的整数，默认 2。`accent` 默认 `#ff6000`，`background`、`color` 可省略，三者均用 `#RRGGBB`。
 
 行首可写完成标记 `✓ `，再写一个颜色标记 `🔵 `、`🟢 `、`🔴 ` 或 `🟣 `。两者都可省略，每个标记后留一个空格。例如 `✓ 🔵 核对名单`。标记占用当天的文本限额，原有同格式文字也按此显示。清单操作、跨日移动和复制直接修改 `entries`。选中日期、输入草稿和搜索结果均不写入工程。`weekends` 只控制周末底色。
