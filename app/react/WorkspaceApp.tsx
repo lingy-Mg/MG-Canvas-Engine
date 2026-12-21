@@ -8,6 +8,7 @@ import {Control,WorkspaceContext,useView,useWorkspace} from "./Controls.tsx";
 import {WorkspaceHeader} from "./WorkspaceHeader.tsx";
 import {LayersPanel} from "./LayersPanel.tsx";
 import {ToolDock} from "./ToolDock.tsx";
+import {DockDialog} from "./DockSettings.tsx";
 import {GlyphLibrary} from "./GlyphLibrary.tsx";
 import {ObjectEditingLayer} from "./ObjectEditingLayer.tsx";
 import {ShortcutDialog} from "./ShortcutSettings.tsx";
@@ -104,6 +105,7 @@ export function WorkspaceApp({source}:{source:WorkspaceSource}){
     <ElementNotes/>
     <PngExportDialog/>
     {android&&<PhoneCommandSheet/>}
+    <DockDialog/>
     <ShortcutDialog/>
     <PressureDialog/>
     <LatexDialog/>

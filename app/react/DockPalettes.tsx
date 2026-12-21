@@ -2,7 +2,8 @@ import {useLayoutEffect,useRef,useState} from "react";
 import type {ReactNode} from "react";
 import {inkColors} from "../ink-toolbar.ts";
 import {paperControlId,paperSwatches} from "../text-placement.ts";
-import {Control} from "./Controls.tsx";
+import {creationSections} from "../dock-preferences.ts";
+import {Control,useView,useWorkspace} from "./Controls.tsx";
 
 export function InkSwatches(){
   return inkColors.map(([name,hex])=><Control as="button" key={hex} id={"ink-swatch-"+hex.slice(1)} className="ink-swatch" type="button" title={name} aria-label={name}>
@@ -15,6 +16,8 @@ export function PaperSwatches(){
   </Control>);
 }
 export function DockRail({children}:{children:ReactNode}){
+  const hidden=useView(useWorkspace().dockPreferences);
+  const enabled=creationSections.flat().filter(tool=>!hidden.includes(tool.id)).length;
   const rail=useRef<HTMLDivElement>(null),hint=useRef<HTMLDivElement>(null);
   const [button,setButton]=useState<HTMLButtonElement|null>(null);
   useLayoutEffect(()=>{
@@ -37,6 +40,8 @@ export function DockRail({children}:{children:ReactNode}){
   },[button]);
   return <>
     <div id="main-tools" ref={rail} className="tool-strip main-tools" role="group" aria-label="画布工具"
+      data-icons-only={hidden.includes("labels")||undefined} data-no-keys={hidden.includes("keys")||undefined}
+      data-creation-count={enabled}
       onFocus={e=>setButton(e.target instanceof HTMLButtonElement&&e.target.matches(":focus-visible")&&!e.target.closest("[data-open]")?e.target:null)}
       onBlur={()=>setButton(null)} onPointerDown={()=>setButton(null)} onKeyDown={e=>{if(e.key==="Escape")setButton(null);}}>
       {children}

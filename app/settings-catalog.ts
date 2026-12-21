@@ -18,6 +18,7 @@ const catalog=[
       {id:"gridSnap",label:"网格对齐",terms:"网格吸附 对齐到网格 snap grid 格距",hint:"放置、移动和调整大小时，优先对齐可见网格。横线只对齐上下位置，空白时暂停。"},
     ]},
     {title:"画布操作",items:[
+      {id:"dock",label:"自定义底部工具栏",terms:"底栏 工具条 隐藏 显示工具 方案 精简 工具名称 快捷键提示 toolbar dock"},
       {id:"navigation",label:"显示选择和平移工具",terms:"底栏 导航 手指",only:["android"]},
       {id:"wheel",label:"滚动行为",terms:"鼠标 滚轮 触摸板 触控板 平移画布 缩放画布 捏合 zoom",hint:"捏合或按住 Ctrl 滚动始终缩放画布。"},
       {id:"smoothZoom",label:"平滑缩放",terms:"缩放 平滑 滚轮 捏合 缓动 zoom",hint:"滚轮、触摸板和缩放按钮逐渐改变倍率。减少动效时暂停。"},

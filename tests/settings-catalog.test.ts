@@ -15,6 +15,7 @@ test("settings expose only the controls available on the current surface",()=>{
     const ids=results(surface);
     assert.equal(new Set(ids).size,ids.length);
     assert.equal(ids.includes("navigation"),surface==="android");
+    assert.deepEqual(results(surface,"工具栏"),["dock"]);
     for(const id of ["theme","wheel","snap","placement","background","motion","performance","pressure","shortcuts","latex","styles","doubleClick","keepEmpty"])
       assert.ok(ids.includes(id),surface+" "+id);
     for(const term of ["点阵","显示画布点阵","无效果","空背景","空白背景","纯色","方格","十字","等距网格"])

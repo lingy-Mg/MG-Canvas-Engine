@@ -1322,7 +1322,8 @@ input.desktop-file-name{width:280px;user-select:text;background:var(--surface);b
 .dock-navigation{padding-inline-end:var(--toolbar-gap);border-inline-end:1px solid var(--line)}
 .dock-history{padding-inline-start:var(--toolbar-gap);border-inline-start:1px solid var(--line)}
 #toggle-creation{display:none}
-@media(max-width:800px){
+/* Touch adds a multi-select button and needs at least 44px per tool. Keep in sync with compactTools. */
+@media(max-width:800px),(max-width:900px) and (any-pointer:coarse){
   #workspace{--dock-height:58px}
   .tool-strip.main-tools{overflow:visible}
   .main-tools .tool{width:44px;height:48px}
@@ -1448,7 +1449,7 @@ input.desktop-file-name{width:280px;user-select:text;background:var(--surface);b
 #table-options .sample-bars{stroke:var(--brand);stroke-width:5}
 #table-options circle{fill:var(--brand);stroke:none}
 #table-options button:is(:hover,[aria-pressed=true],:focus-visible) svg{color:var(--accent-ink)}
-@media(max-width:800px){
+@media(max-width:800px),(max-width:900px) and (any-pointer:coarse){
   .table-tool-group{display:contents}
   #table-picker{display:none}
 }
@@ -2740,11 +2741,11 @@ input.desktop-file-name{width:280px;user-select:text;background:var(--surface);b
 #desktop-announcement-toggle[aria-expanded=true]{color:var(--accent-ink);background:var(--soft);border-color:var(--accent-line)}
 :root[data-workspace-theme=dark] #desktop-theme-toggle svg:last-child,
 :root:not([data-workspace-theme=dark]) #desktop-theme-toggle svg:first-child{display:none}
-@media(max-width:380px),(max-width:428px) and (any-pointer:coarse),(min-width:801px) and (max-width:876px){
+@media(max-width:380px),(max-width:428px) and (any-pointer:coarse),(min-width:801px) and (max-width:938px){
   .windows-workspace{--corner-bottom:calc(var(--dock-bottom) + var(--dock-height) + 8px);--corner-size:34px}
   .windows-workspace #frame-meter{inset-block-end:calc(var(--corner-bottom) + var(--corner-size) + 8px)}
 }
-@media(max-width:400px),(max-width:428px) and (any-pointer:coarse),(min-width:801px) and (max-width:876px){
+@media(max-width:400px),(max-width:428px) and (any-pointer:coarse),(min-width:801px) and (max-width:938px){
   .windows-workspace :is(#shape-palette,#sticky-palette,#connect-tools){max-width:calc(100% - 2 * (var(--space) + var(--corner-size) + 8px))}
 }
 #desktop-announcement{
@@ -2846,7 +2847,7 @@ input.desktop-file-name{width:280px;user-select:text;background:var(--surface);b
   border:1px solid var(--line);background:var(--well)
 }
 .windows-workspace .secondary-tools .tool[aria-pressed=true] .dock-key{border-color:var(--accent-line);background:var(--surface)}
-@media(max-width:800px){
+@media(max-width:800px),(max-width:900px) and (any-pointer:coarse){
   .windows-workspace #creation-tools .tool{width:auto;justify-content:start;padding:4px}
   .windows-workspace #creation-tools .tool>svg{width:18px;height:18px;margin-inline-end:0}
   .windows-workspace #creation-tools .dock-key{position:static}
@@ -3249,3 +3250,208 @@ input.desktop-file-name{width:280px;user-select:text;background:var(--surface);b
 :root:has(.windows-workspace) .workspace-dialog-heading h2{font-size:17px;font-weight:650}
 :root:has(.windows-workspace) .workspace-dialog-actions>.button{min-width:76px;min-height:35px;padding-inline:14px}
 :root:has(.windows-workspace) .arrange-menu{border-radius:var(--toolbar-radius);padding:6px;box-shadow:var(--toolbar-shadow)}
+
+/* Hidden commands remain bound. A shortcut can temporarily reveal the active tool. */
+#main-tools .tool[data-omitted]:not([aria-pressed=true],[aria-expanded=true]),
+#main-tools .table-tool-group:has(#tool-table[data-omitted]:not([aria-pressed=true],[aria-expanded=true])),
+#creation-tools:not([data-open]) #customize-compact-dock,
+#main-tools[data-no-keys] .dock-key{display:none}
+#main-tools #customize-dock{color:var(--secondary)}
+#main-tools:not([data-creation-count="0"]) #customize-dock::before{
+  content:"";position:absolute;inset-inline-start:-2px;top:12px;bottom:12px;width:1px;background:var(--line)
+}
+.android-workspace:not([data-phone]) #main-tools[data-creation-count="0"] #toggle-creation{display:flex}
+.android-workspace:not([data-phone]) #main-tools:not([data-creation-count="11"]){
+  width:max-content;max-width:calc(100% - 12px)
+}
+.android-workspace:not([data-phone]) #main-tools:not([data-creation-count="11"]) .tool{width:62px;flex-basis:62px}
+.android-workspace[data-phone] #main-tools[data-creation-count="0"]{width:204px}
+.android-workspace[data-phone] #main-tools[data-creation-count="1"]{width:244px}
+.android-workspace[data-phone] #main-tools[data-creation-count="2"]{width:294px}
+.android-workspace[data-phone] #main-tools[data-creation-count="3"]{width:352px}
+@media(max-width:380px){
+  #workspace:not(.windows-workspace,.android-workspace) #main-tools{
+    --toolbar-gap:0px;max-width:100%;padding-inline:2px
+  }
+  #workspace:not(.windows-workspace,.android-workspace) #main-tools .dock-group{gap:0}
+  #workspace:not(.windows-workspace,.android-workspace) #main-tools .tool:not(.dock-creation .tool){width:44px}
+  #workspace:not(.windows-workspace,.android-workspace) #toggle-creation>span{position:absolute;clip-path:inset(50%)}
+}
+@media(max-width:800px),(max-width:900px) and (any-pointer:coarse){
+  #main-tools #customize-dock{display:none}
+}
+@media(min-width:801px){
+  #workspace:not(.android-workspace) #main-tools[data-no-keys] .tool{grid-template-rows:22px 16px;gap:2px}
+  #main-tools[data-no-keys] .tool>svg{margin-inline-end:0}
+  #workspace:not(.native-workspace,.android-workspace) #main-tools[data-icons-only] .tool{grid-template-rows:26px 12px}
+}
+#workspace #main-tools[data-icons-only] .tool:not(#creation-tools[data-open] .tool)>span{
+  position:absolute;width:1px;height:1px;clip-path:inset(50%);overflow:hidden
+}
+#workspace:is(.windows-workspace,.android-workspace) #main-tools[data-icons-only] .tool:not(#creation-tools[data-open] .tool),
+#workspace #main-tools[data-icons-only][data-no-keys] .tool:not(#creation-tools[data-open] .tool){grid-template-rows:auto}
+#workspace #main-tools[data-icons-only] .tool:not(#creation-tools[data-open] .tool)>.dock-key{grid-row:2}
+#workspace #main-tools[data-icons-only] .tool:not(#creation-tools[data-open] .tool)>svg{width:22px;height:22px}
+@media(min-width:801px) and (max-width:960px) and (not (any-pointer:coarse)){
+  #workspace:not(.android-workspace) #main-tools .tool{width:clamp(40px,calc(5.55vw - 4px),48px)}
+  #workspace.windows-workspace #main-tools .tool{width:clamp(44px,5.5vw,49px)}
+  .windows-workspace #main-tools .dock-key{min-width:12px;padding-inline:0;inset-inline-end:1px}
+  #workspace:not(.android-workspace) #main-tools{gap:1px}
+  #workspace:not(.android-workspace) #main-tools .dock-creation{gap:1px}
+}
+@media(min-width:901px) and (max-width:1016px) and (any-pointer:coarse){
+  #workspace:not(.android-workspace) #main-tools .tool{width:44px}
+  #workspace:not(.android-workspace) #main-tools{max-width:calc(100% - 16px);gap:1px}
+  #workspace:not(.android-workspace) .dock-creation{gap:1px}
+  .windows-workspace #main-tools .dock-key{min-width:12px;padding-inline:0;inset-inline-end:1px}
+}
+
+/* Dock customization */
+.dock-entry>span{display:flex;align-items:center;gap:8px;color:var(--muted);font-size:13px}
+.dock-entry .ui-icon{width:15px;transform:rotate(-90deg)}
+#dock-settings{
+  --inset:24px;--dock-gutter:16px;
+  width:min(760px,calc(100vw - 24px));max-width:none;overflow:hidden;padding:0;
+  border-radius:20px;box-shadow:0 22px 72px var(--shadow-lg)
+}
+#dock-settings[open]{display:flex;flex-direction:column}
+#dock-settings::backdrop{background:rgb(12 11 10 / .46);backdrop-filter:blur(3px)}
+#dock-settings :is(header,footer),.dock-heading{display:flex;align-items:center;justify-content:space-between;gap:8px;flex:none}
+#dock-settings header{padding:20px var(--inset) 16px;align-items:start}
+#dock-settings :is(h2,h3){color:var(--head);line-height:1.4;font-weight:650;margin:0}
+#dock-title{font-size:21px}
+#dock-settings header p{margin:4px 0 0;color:var(--muted)}
+#dock-settings header button{flex:none;color:var(--secondary);width:32px;height:32px;margin-inline-end:-6px}
+.dock-body{
+  overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;min-height:0;padding:0 var(--inset) 14px;
+  container:dock / inline-size;scroll-padding-block:8px
+}
+.dock-preview{
+  display:grid;place-items:center;min-height:100px;padding:10px;
+  border:1px solid var(--line);border-radius:12px;
+  background:radial-gradient(circle,color-mix(in srgb,var(--muted) 24%,transparent) 1px,transparent 1.3px) center/14px 14px,var(--well)
+}
+.dock-sample{
+  display:flex;align-items:center;justify-content:center;flex-wrap:wrap;padding:5px;
+  border-radius:13px;border:1px solid var(--line);background:var(--surface);box-shadow:var(--toolbar-shadow)
+}
+.dock-sample>div{display:flex;align-items:center}
+.dock-sample>*+div::before{content:"";height:26px;width:1px;background:var(--line);margin:0 3px}
+.dock-sample [data-tool]{
+  position:relative;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:2px;
+  width:clamp(35px,5.25cqw,42px);height:46px;border-radius:8px;font-size:11px;line-height:14px;white-space:nowrap
+}
+.dock-sample kbd{
+  position:absolute;top:1px;right:1px;font:600 9px/11px var(--workspace-font,system-ui,sans-serif);
+  color:var(--muted);min-width:10px;text-align:center;background:var(--well);border-radius:3px
+}
+.dock-sample [data-tool=select]{background:var(--brand);color:var(--on-brand);font-weight:600}
+.dock-sample [data-tool=select] kbd{background:#ffffff5c;color:inherit}
+.dock-sample [data-tool=sticky] .glyph-surface{fill:color-mix(in srgb,#dfae48 37%,var(--surface))}
+.dock-sample:empty,.dock-preview[data-icons-only] [data-tool]>span,.dock-preview[data-no-keys] kbd{display:none}
+.dock-preview[data-icons-only] svg{width:21px;height:21px}
+.dock-body>.dock-heading{margin:18px 0 10px}
+.dock-heading h3{font-size:14px}
+.dock-heading [role=status],.dock-heading .flat{font-size:12px;font-weight:450;color:var(--muted);font-variant-numeric:tabular-nums}
+.dock-heading .flat{min-width:42px;height:32px}
+.dock-presets,.dock-columns,.dock-options{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:calc(2 * var(--dock-gutter))}
+.dock-presets{grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+.dock-presets button{
+  display:flex;align-items:center;gap:6px;position:relative;height:64px;padding:0 10px;
+  border:1px solid var(--line);border-radius:11px;background:var(--surface);color:var(--head);
+  font-size:14px;font-weight:600;white-space:nowrap
+}
+.dock-presets button[aria-pressed=true]{
+  border-color:var(--brand);box-shadow:inset 0 0 0 .5px var(--brand);background:color-mix(in srgb,var(--soft) 64%,transparent)
+}
+.dock-presets .ui-icon{
+  position:absolute;right:6px;top:6px;width:15px;height:15px;padding:2px;border-radius:50%;
+  color:var(--on-brand);background:var(--brand);stroke-width:3
+}
+.dock-art{width:55px;height:46px}
+.dock-columns{margin-top:15px}
+.dock-columns section{position:relative}
+.dock-columns section+section::before{
+  content:"";position:absolute;inset-block:6px 0;left:calc(-1 * var(--dock-gutter));width:1px;background:var(--line)
+}
+.dock-columns .dock-heading{padding-left:8px;margin-bottom:2px}
+.dock-body .view-snap{min-height:41px;gap:10px;padding:4px 8px;font-size:14px;font-weight:500}
+.dock-body .view-snap .ui-icon{width:18px;height:18px;color:var(--secondary)}
+.dock-body .view-snap[aria-checked=false],.dock-body .view-snap[aria-checked=false] .ui-icon{color:var(--muted)}
+.dock-body .view-snap small{font-size:11px;font-weight:400;color:var(--muted);margin-left:6px}
+.dock-body .view-switch{width:34px;height:20px}
+.dock-body .view-switch::after{width:14px;height:14px}
+.dock-options{margin-top:14px;padding-top:10px;border-top:1px solid var(--line)}
+.dock-options:has(>:nth-child(4)){grid-template-columns:repeat(4,1fr);gap:12px}
+.dock-options:has(>:nth-child(2):last-child){grid-template-columns:repeat(2,1fr)}
+.dock-options .view-snap{font-size:13px}
+#dock-settings [role=alert]{color:var(--danger);padding:4px var(--inset) 10px}
+#dock-settings footer{
+  padding:14px var(--inset);border-top:1px solid var(--line);
+  background:color-mix(in srgb,var(--well) 64%,transparent)
+}
+#dock-settings footer .flat{padding-inline:8px;margin-left:-6px;margin-right:auto;color:var(--secondary);min-height:36px}
+#dock-settings footer .button{min-width:84px;font-size:13px}
+@media(hover:hover){
+  .dock-presets button:hover{border-color:var(--focus)}
+  .dock-presets button[aria-pressed=false]:hover{background:var(--well)}
+  .dock-heading .flat:hover{color:var(--accent-ink);background:var(--soft)}
+}
+@media(prefers-reduced-motion:no-preference){
+  .dock-body .view-switch::after{transition:inset-inline-start .14s}
+  .dock-presets button{transition:background .14s,border-color .14s}
+}
+@media(any-pointer:coarse){
+  #dock-settings button{min-height:44px;min-width:44px}
+}
+@media(forced-colors:active){
+  .dock-presets button[aria-pressed=true]{outline:2px solid Highlight;outline-offset:-3px}
+  .dock-body .view-switch{border-color:ButtonText}
+}
+@container dock (max-width:665px){
+  .dock-columns,.dock-options{--dock-gutter:10px}
+  .dock-sample>div{display:contents}
+  .dock-sample>*+div::before{display:none}
+  .dock-sample [data-tool]{width:30px;font-size:10px}
+  .dock-presets button{gap:4px;font-size:13px;padding:0 6px}
+  .dock-art{width:40px}
+  .dock-body .view-snap{gap:6px}
+  .dock-body .view-snap small{display:block;margin:0}
+}
+@container dock (max-width:560px){
+  .dock-presets{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+  .dock-presets button{height:54px;gap:6px}
+  .dock-columns{display:block;margin-top:8px}
+  .dock-columns section,.dock-body .dock-options:has(>.view-snap){display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 10px}
+  .dock-columns section+section{border-top:1px solid var(--line);margin-top:6px;padding-top:6px}
+  .dock-columns section+section::before{display:none}
+  .dock-columns .dock-heading{grid-column:1/-1}
+  .dock-preview{padding:7px;min-height:106px}
+  .dock-sample{max-width:min(100%,306px)}
+  .dock-sample [data-tool]{width:32px;height:39px;font-size:10px}
+  .dock-sample .ui-icon{width:16px;height:16px}
+  .dock-sample kbd{font-size:8px;right:0}
+  .dock-body .view-snap{padding:4px;min-height:44px;font-size:13px}
+}
+@container dock (max-width:300px){
+  .dock-presets button{height:72px;flex-direction:column;justify-content:center;gap:0}
+  .dock-art{height:39px}
+  .dock-body .view-snap .ui-icon{display:none}
+  .dock-body .view-snap small{font-size:10px}
+}
+@media(max-width:620px) and (min-height:640px){
+  .dock-preview{position:sticky;z-index:1;top:0;box-shadow:0 6px 0 var(--surface)}
+  .dock-body{scroll-padding-top:150px}
+}
+@media(max-width:640px),(max-height:650px){
+  #dock-settings{--inset:14px;border-radius:16px}
+  #dock-settings header,#dock-settings footer{padding-block:10px}
+  #dock-title{font-size:18px}
+  #dock-settings header p{font-size:12px}
+  #dock-settings footer .button{min-width:58px}
+  .dock-body>.dock-heading{margin-top:12px}
+}
+@media(max-height:440px){
+  #dock-settings header p{display:none}
+  #dock-settings header,#dock-settings footer{padding-block:5px}
+}

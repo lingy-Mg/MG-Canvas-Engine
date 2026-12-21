@@ -1033,6 +1033,100 @@ def verify_sticky_placement(page):
     assert read()["board"]["objectCount"] == initial
 
 
+def verify_dock_customization(context, url):
+    page = context.new_page()
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.goto(url)
+    dock = page.locator("#main-tools")
+    opener = dock.locator("#customize-dock")
+    dialog = page.locator("#dock-settings")
+    shapes = dock.locator("#tool-shapes")
+    preview = dialog.locator(".dock-preview [data-tool=shapes]")
+    apply = dialog.get_by_role("button", name="应用", exact=True)
+
+    def option(name):
+        return dialog.locator(f"[role=switch][data-option={name}]")
+
+    # The draft updates the preview only. Esc restores keyboard focus to the dock.
+    opener.press("Enter")
+    expect(preview).to_be_visible()
+    option("shapes").press("Space")
+    expect(option("shapes")).not_to_be_checked()
+    expect(preview).to_be_hidden()
+    expect(shapes).to_be_visible()
+    page.keyboard.press("Escape")
+    expect(opener).to_be_focused()
+    opener.click()
+    expect(option("shapes")).to_be_checked()
+    dialog.locator("[data-preset=notes]").click()
+    expect(option("shapes")).not_to_be_checked()
+    expect(option("sticky")).to_be_checked()
+    dialog.get_by_role("button", name="取消", exact=True).click()
+
+    peer = context.new_page()
+    peer.goto(url)
+    page.bring_to_front()
+    opener.click()
+    for name in ("shapes", "table", "hand", "keys", "labels", "history"):
+        expect(option(name)).to_be_checked()
+        option(name).click()
+    expect(peer.locator("#tool-shapes")).to_be_visible()
+    apply.click()
+    expect(dialog).to_be_hidden()
+    expect(shapes).to_be_hidden()
+    expect(peer.locator("#tool-shapes")).to_be_hidden()
+    peer.close()
+    page.reload()
+    expect(dock.locator("#tool-select")).to_be_visible()
+    hidden = ("#tool-shapes", "#tool-table", "#table-picker", "#tool-hand", "#tool-select .dock-key", "#undo", "#redo")
+    for selector in hidden:
+        expect(dock.locator(selector)).to_be_hidden()
+
+    # A hidden command remains usable from the canvas until the tool exits.
+    canvas = page.locator("#canvas")
+    canvas.press("r")
+    expect(shapes).to_be_visible()
+    expect(shapes).to_have_attribute("aria-pressed", "true")
+    canvas.press("v")
+    expect(shapes).to_be_hidden()
+    page.set_viewport_size({"width": 390, "height": 740})
+    toggle = dock.locator("#toggle-creation")
+    toggle.press("Enter")
+    expect(dock.locator("#tool-connect")).to_be_focused()
+    page.keyboard.press("Escape")
+    expect(toggle).to_be_focused()
+
+    page.set_viewport_size({"width": 1280, "height": 760})
+    page.locator("#diagnostics-toggle").click()
+    page.locator("#view-settings").get_by_role("searchbox").fill("工具栏")
+    page.locator(".settings-field[data-setting=dock] button").click()
+    expect(option("labels")).not_to_be_checked()
+    dialog.get_by_role("button", name="恢复默认", exact=True).click()
+    expect(preview).to_be_visible()
+    apply.click()
+    for selector in hidden:
+        expect(dock.locator(selector)).to_be_visible()
+
+    page.evaluate("""() => {
+        const write = Storage.prototype.setItem;
+        Storage.prototype.setItem = function(key, value) {
+            if (key === 'mg-canvas:workspace-dock') throw new Error('blocked');
+            return write.call(this, key, value);
+        };
+    }""")
+    opener.click()
+    dialog.locator("[data-preset=notes]").click()
+    apply.click()
+    expect(dialog.get_by_role("alert")).to_be_visible()
+    dialog.get_by_role("button", name="仅本次应用").click()
+    expect(shapes).to_be_hidden()
+    page.reload()
+    expect(shapes).to_be_visible()
+    assert not errors, errors
+    page.close()
+
+
 def verify_creation_settings(context, url):
     page = context.new_page()
     page.goto(url)
@@ -1916,7 +2010,8 @@ def verify_native_shell(page):
         page.set_viewport_size({"width": width, "height": 420 if width <= 480 else window["height"]})
         verify_dock_keys(page, "main-tools", main_keys if width > 800 else ["V", "H"])
         if width > 800:
-            expect(page.locator("#main-tools .tool:visible")).to_have_count(14)
+            expect(page.locator("#main-tools .tool:visible")).to_have_count(15)
+            expect(page.locator("#customize-dock")).to_be_visible()
             expect(page.locator("#main-tools .dock-history")).to_be_hidden()
         board = canvas.bounding_box()
         nav = navigation.bounding_box()
@@ -4403,6 +4498,8 @@ def verify_web(browser):
         try:
             address = server.stdout.readline().strip().removeprefix("Local preview ")
             assert address.startswith("http://127.0.0.1:")
+            with browser.new_context(reduced_motion="reduce") as context:
+                verify_dock_customization(context, address)
             with browser.new_context(reduced_motion="reduce") as context:
                 verify_creation_settings(context, address)
             with browser.new_context(accept_downloads=True) as context:

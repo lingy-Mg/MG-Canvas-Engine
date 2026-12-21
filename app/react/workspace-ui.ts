@@ -3,6 +3,7 @@ import type {SettingsPage} from "../settings-catalog.ts";
 import type {CanvasBackground} from "../../platform/theme.ts";
 import {loadPressureSettings} from "../ink-pressure.ts";
 import {loadLatexSettings} from "../latex.ts";
+import {loadDockPreferences} from "../dock-preferences.ts";
 import type {ShortcutPlatform} from "../shortcut-commands.ts";
 import type {FrameMeterView} from "../frame-meter.ts";
 import type {CSSProperties,ReactNode} from "react";
@@ -44,6 +45,8 @@ export class WorkspaceUI {
   readonly canvasBackground=new ViewState<CanvasBackground>("dots");
   refreshSettings?:(resource:"project"|"drafts")=>void;
   readonly shortcutDialog=new ViewState(false);
+  readonly dockPreferences=new ViewState(loadDockPreferences());
+  readonly dockDialog=new ViewState(false);
   readonly inkPressure=new ViewState(loadPressureSettings());
   readonly pressureDialog=new ViewState(false);
   readonly latex=new ViewState(loadLatexSettings());

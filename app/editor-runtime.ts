@@ -36,6 +36,7 @@ import { eraserHitsInk } from "../features/ink.ts";
 import { inkToolbar } from "./ink-toolbar.ts";
 import {parsePressureSettings,pressureStorageKey,selectedCurve} from "./ink-pressure.ts";
 import {bindLatex,latexStorageKey,parseLatexSettings} from "./latex.ts";
+import {dockStorageKey,parseDockPreferences} from "./dock-preferences.ts";
 import {Shortcuts,shortcutStorageKey} from "./shortcuts.ts";
 import {scope as keyScope,type ShortcutScope} from "./shortcut-commands.ts";
 import type { InkAction,InkPointer } from "../features/ink-input.ts";
@@ -221,7 +222,7 @@ const desktopMenus=Array.from(root.querySelectorAll<HTMLDetailsElement>("[data-d
 const tableOptions=required("table-options"),tablePicker=required("table-picker");
 const mainDock=required("main-tools"),creationTools=required("creation-tools"),creationToggle=required("toggle-creation");
 const phoneView=isAndroidApp()?window.matchMedia("(max-width: 720px), (max-height: 500px)"):undefined;
-const compactTools=phoneView??window.matchMedia("(max-width: 800px)");
+const compactTools=phoneView??window.matchMedia("(max-width: 800px), (max-width: 900px) and (any-pointer: coarse)");
 const touchLayout=window.matchMedia("(any-pointer:coarse)");
 const compactProperties=window.matchMedia("(max-width: 760px), (max-height: 520px)");
 const topToolSelector=".windows-workspace :is(#mind-tools,#ink-tools,#path-tools)";
@@ -336,6 +337,7 @@ const ink=new InkInput();
 listen(window,"storage",event=>{
   if(event.key===pressureStorageKey||event.key===null)ui.inkPressure.set(parsePressureSettings(event.newValue));
   if(event.key===latexStorageKey||event.key===null)ui.latex.set(parseLatexSettings(event.newValue));
+  if(event.key===dockStorageKey||event.key===null)ui.dockPreferences.set(parseDockPreferences(event.newValue));
 });
 const paths=new PathInput(editor);
 let inkArmed=false,fingerInk=false,inkGeneration:symbol|undefined;
@@ -3910,7 +3912,7 @@ listen(root,"wheel",event=>{
 // File commands also work while editing. Keep unmodified keys and native text
 // shortcuts in the focused field, and never run commands behind a modal.
 listen(document,"keydown",event=>{
-  if(event.target===canvas||event.defaultPrevented||ui.shortcutDialog.read()||ui.latexDialog.read()||notesDialog.open||pngDialog.open||
+  if(event.target===canvas||event.defaultPrevented||ui.shortcutDialog.read()||ui.latexDialog.read()||ui.dockDialog.read()||notesDialog.open||pngDialog.open||
     timelineDialog.open||textOverlay.inComposition||event.isComposing||event.keyCode===229)return;
   if(!event.ctrlKey&&!event.metaKey&&!event.altKey&&!/^F\d+$/.test(event.key)&&
     !(outlineEditor.active&&event.target instanceof HTMLElement&&event.target.dataset.outlineTopic))return;
@@ -4273,7 +4275,7 @@ function selectionShortcut(action:string,event:KeyboardEvent){
 const nativeClipboardKeys:Record<string,string>={c:"copy",x:"cut",v:"paste"};
 let panCode="";
 listen(document,"keydown",event=>{
-  if(ui.shortcutDialog.read()||ui.latexDialog.read()||pngDialog.open||desktopFileCenter?.open||notesDialog.open)return;
+  if(ui.shortcutDialog.read()||ui.latexDialog.read()||ui.dockDialog.read()||pngDialog.open||desktopFileCenter?.open||notesDialog.open)return;
   if(event.defaultPrevented||textOverlay.active||!arrangeMenu.hidden)return;
   const onCanvas=event.target===canvas;
   if(onCanvas&&mind.pointer?.timeline){
@@ -5158,10 +5160,14 @@ function setCreationTools(open:boolean,restoreFocus=false){
 }
 function creationOpen(){return creationToggle.getAttribute("aria-expanded")==="true";}
 ui.on("toggle-creation","click",event=>{
+  if(creationToggle.getAttribute("aria-haspopup")==="dialog"){ui.dockDialog.set(true);return;}
   const open=!creationOpen();
   if(open)formatBar.close();
   setCreationTools(open);
-  if(open&&event.detail===0)creationTools.querySelector<HTMLElement>("button:enabled")?.focus({preventScroll:true});
+  if(open&&event.detail===0){
+    const first=[...creationTools.querySelectorAll<HTMLButtonElement>("button:enabled")].find(button=>button.getClientRects().length);
+    first?.focus();
+  }
 });
 ui.on("creation-tools","click",event=>{
   if(creationOpen()&&event.target instanceof Element&&event.target.closest("button")){

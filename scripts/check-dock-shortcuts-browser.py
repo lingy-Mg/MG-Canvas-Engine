@@ -106,12 +106,15 @@ def check(browser, preview, output, narrow=False, apple=False):
         redo=p.locator("#redo")
         groups=p.locator("#main-tools > .dock-group")
         expect(groups).to_have_count(3)
-        assert [len(group.locator("button").all()) for group in groups.all()]==[2,10,2]
+        assert [len(group.locator("button.tool").all()) for group in groups.all()]==[2,12,2]
+        expect(p.locator("#customize-dock")).to_be_visible(visible=not narrow)
+        expect(p.locator("#table-picker")).to_be_visible(visible=not narrow)
         expect(p.locator("#tool-sticky")).to_have_attribute("aria-keyshortcuts","T")
         expect(redo).to_have_attribute("aria-keyshortcuts","Meta+Shift+Z" if apple else "Control+Y Control+Shift+Z")
         expect(redo).to_have_attribute("title","重做（⇧⌘Z）" if apple else "重做（Ctrl+Y 或 Ctrl+Shift+Z）")
         if narrow:
             p.locator("#toggle-creation").click()
+            expect(p.locator("#customize-compact-dock")).to_be_visible()
         for id,name in (("tool-shapes","图形"),("tool-image","图片"),("redo","重做")):
             expect(p.locator("#"+id)).to_have_accessible_name(name)
         if narrow:
@@ -229,7 +232,7 @@ def check(browser, preview, output, narrow=False, apple=False):
             set_workspace_theme(p, theme)
             rects=p.locator("#main-tools").evaluate("""dock=>{
               const box=e=>{const b=e.getBoundingClientRect();return {x:b.x,y:b.y,w:b.width,h:b.height};};
-              const rows=Array.from(dock.querySelectorAll('button')).filter(b=>b.getClientRects().length).map(b=>{
+              const rows=Array.from(dock.querySelectorAll('button.tool')).filter(b=>b.getClientRects().length).map(b=>{
                 const hint=b.querySelector('kbd'), chip=b.querySelector('i');
                 const icon=b.querySelector('svg'), label=b.querySelector('span');
                 return {id:b.id,button:box(b),icon:box(icon),captionClip:getComputedStyle(label).clipPath,

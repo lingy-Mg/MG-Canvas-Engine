@@ -9,6 +9,7 @@ import {ISO_SLOPE} from "../../scene/canvas-grid.ts";
 import {Control,useView,useWorkspace} from "./Controls.tsx";
 import {HeaderGlyph} from "./GlyphLibrary.tsx";
 import {ShortcutEntry} from "./ShortcutSettings.tsx";
+import {DockEntry} from "./DockSettings.tsx";
 import {PressureEntry} from "./PressureSettings.tsx";
 import {LatexEntry} from "./LatexSettings.tsx";
 import {ShareName} from "./ShareName.tsx";
@@ -188,6 +189,7 @@ const FieldControl=memo(function FieldControl({item,surface}:FieldProps){
   const label=item.label;
   switch(item.id){
     case "theme":return <Appearance/>;
+    case "dock":return <DockEntry label={label}/>;
     case "background":return <BackgroundChoices label={label} hint={item.hint}/>;
     case "gridSnap":return <Toggle id="settings-grid-snap" label={label} hint={item.hint}/>;
     case "navigation":return <Toggle id="show-android-navigation" label={label}/>;

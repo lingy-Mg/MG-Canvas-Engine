@@ -1,4 +1,5 @@
-import {useLayoutEffect,useRef,useState} from "react";
+import {Fragment,useLayoutEffect,useRef,useState} from "react";
+import {creationSections} from "../dock-preferences.ts";
 import {Control,useView,useWorkspace} from "./Controls.tsx";
 import {ConnectorTools} from "./ConnectorTools.tsx";
 import {DockRail,InkSwatches,PaperSwatches} from "./DockPalettes.tsx";
@@ -36,21 +37,69 @@ function TableOptions(){
   </div>;
 }
 
-const phoneQuickTools=[
-  ["shapes","图形"],["sticky","便签"],["connect","连接"],["mind","脑图"],
-] as const;
+function CustomizeDock({compact=false}:{compact?:boolean}){
+  const ui=useWorkspace();
+  return <button type="button" className="tool" id={compact?"customize-compact-dock":"customize-dock"}
+    aria-haspopup="dialog" aria-label="自定义底部工具栏" title="自定义底部工具栏"
+    onClick={event=>{
+      // The compact menu closes when the dialog opens. Restore focus to its lasting trigger.
+      if(compact)event.currentTarget.closest("#main-tools")?.querySelector<HTMLElement>("#toggle-creation")?.focus({preventScroll:true});
+      ui.dockDialog.set(true);
+    }}>
+    <HeaderGlyph name="sliders"/><span>自定义</span>
+  </button>;
+}
 
-function PhoneQuickTool({tool,label}:{tool:typeof phoneQuickTools[number][0];label:string}){
-  const ui=useWorkspace(),command="tool-"+tool,state=useView(ui.control(command));
-  return <button id={"phone-"+tool} type="button" className="tool" title={label} disabled={state.disabled}
+function CreationButton({tool,omitted}:{tool:typeof creationSections[number][number];omitted:boolean}){
+  const {id,label,icon,title}=tool;
+  const button=<Control as="button" id={"tool-"+id} type="button" className="tool" title={title}
+    data-omitted={omitted||undefined} aria-controls={"controls" in tool?tool.controls:undefined}
+    aria-expanded={id==="shapes"?false:undefined} aria-pressed={id==="image"||id==="interactions"?undefined:false}>
+    {id==="ink"?<>
+      <svg aria-hidden="true" viewBox="0 0 24 24"><Control as="use" id="ink-main-icon" href="#glyph-ink-pen"/></svg>
+      <Control as="span" id="ink-main-label">手写</Control><Control as="i" id="ink-main-color" aria-hidden="true"/>
+    </>:<><HeaderGlyph name={icon}/><span>{label}</span></>}
+  </Control>;
+  if(id!=="table")return button;
+  return <div className="table-tool-group">
+    {button}
+    <button type="button" id="table-picker" popoverTarget="table-options" aria-label={title} title={title}>
+      <svg aria-hidden="true" viewBox="0 0 16 16"><path d="m4 10 4-4 4 4"/></svg>
+    </button>
+  </div>;
+}
+
+function CreationTools(){
+  const hidden=useView(useWorkspace().dockPreferences);
+  const visible=creationSections.map(section=>section.some(tool=>!hidden.includes(tool.id)));
+  return <Control as="div" id="creation-tools" className="dock-group dock-creation" role="group" aria-label="创作工具">
+    {creationSections.map((section,index)=><Fragment key={section[0].id}>
+      {visible[index]&&index>visible.indexOf(true)&&<div className="tool-sep" aria-hidden="true"/>}
+      {section.map(tool=><CreationButton key={tool.id} tool={tool} omitted={hidden.includes(tool.id)}/>)}
+    </Fragment>)}
+    <CustomizeDock compact/>
+  </Control>;
+}
+
+// Keep the familiar first four, then fill vacated slots with enabled creation tools.
+const phonePriority=["shapes","sticky","connect","mind"];
+const phoneQuickTools=creationSections.flat().sort((a,b)=>{
+  const rank=(id:string)=>phonePriority.includes(id)?phonePriority.indexOf(id):phonePriority.length;
+  return rank(a.id)-rank(b.id);
+});
+
+function PhoneQuickTool({tool}:{tool:typeof phoneQuickTools[number]}){
+  const ui=useWorkspace(),command="tool-"+tool.id,state=useView(ui.control(command));
+  return <button id={"phone-"+tool.id} type="button" className="tool" title={tool.label} disabled={state.disabled}
     aria-pressed={state.selected??state["aria-pressed"]} aria-expanded={state["aria-expanded"]}
-    aria-controls={tool==="shapes"?"shape-palette":undefined}
+    aria-controls={"controls" in tool?tool.controls:undefined}
     onClick={event=>ui.dispatch(command,"click",event.nativeEvent)}>
-    <HeaderGlyph name={tool}/><span>{label}</span>
+    <HeaderGlyph name={tool.icon}/><span>{tool.label}</span>
   </button>;
 }
 
 function PhoneQuickTools(){
+  const hidden=useView(useWorkspace().dockPreferences);
   const host=useRef<HTMLDivElement>(null);
   const [count,setCount]=useState(0);
   useLayoutEffect(()=>{
@@ -67,7 +116,7 @@ function PhoneQuickTools(){
       const gap=parseFloat(style.columnGap),minWidth=parseFloat(getComputedStyle(add).minWidth);
       const slots=Math.floor((usableWidth+gap)/(minWidth+gap));
       const occupied=reserved.filter(button=>button.getClientRects().length>0).length;
-      const next=Math.min(phoneQuickTools.length,Math.max(0,slots-occupied));
+      const next=Math.min(phonePriority.length,Math.max(0,slots-occupied));
       if([...group.children].slice(next).some(button=>button.contains(document.activeElement)))add.focus({preventScroll:true});
       setCount(next);
     };
@@ -79,7 +128,7 @@ function PhoneQuickTools(){
     return ()=>observer.disconnect();
   },[]);
   return <div ref={host} className="phone-quick-tools">
-    {phoneQuickTools.slice(0,count).map(([tool,label])=><PhoneQuickTool key={tool} tool={tool} label={label}/>)}
+    {phoneQuickTools.filter(tool=>!hidden.includes(tool.id)).slice(0,count).map(tool=><PhoneQuickTool key={tool.id} tool={tool}/>)}
   </div>;
 }
 
@@ -95,6 +144,7 @@ function PhoneCanvasCommand({command,label,icon=command,initiallyDisabled=false}
 
 function PhoneCanvasChrome(){
   const ui=useWorkspace(),zoom=useView(ui.control("zoom-read")).caption;
+  const hidden=useView(ui.dockPreferences);
   const title=useView(ui.control("project-title")).caption??"画板";
   const status=useView(ui.control("status"));
   return <>
@@ -118,7 +168,7 @@ function PhoneCanvasChrome(){
         <PhoneCanvasCommand command="fit" label="适合窗口"/>
       </div>
     </div>
-    <div id="phone-history" className="phone-canvas-controls" role="group" aria-label="编辑历史" data-canvas-bottom>
+    <div id="phone-history" className="phone-canvas-controls" role="group" aria-label="编辑历史" hidden={hidden.includes("history")} data-canvas-bottom>
       <PhoneCanvasCommand command="undo" label="撤销" initiallyDisabled/>
       <PhoneCanvasCommand command="redo" label="重做" initiallyDisabled/>
     </div>
@@ -126,6 +176,8 @@ function PhoneCanvasChrome(){
 }
 
 export function ToolDock({phoneMenus=false}:{phoneMenus?:boolean}){
+  const hidden=useView(useWorkspace().dockPreferences);
+  const empty=phoneQuickTools.every(tool=>hidden.includes(tool.id));
   return (
 <>
     {phoneMenus&&<PhoneCanvasChrome/>}
@@ -199,10 +251,10 @@ export function ToolDock({phoneMenus=false}:{phoneMenus?:boolean}){
     <DockRail>
       <div className="dock-group dock-navigation" role="group" aria-label="导航">
         <Control as="button" id="tool-select" className="tool selected" type="button" title="选择" aria-pressed="true">
-          <svg aria-hidden="true" viewBox="0 0 24 24"><path className="glyph-solid" strokeWidth="1.2" d="M5 3.5 20 12l-6.8 1.2 3.1 6-3 1.5-3.2-6.2-4.2 4.7Z"/></svg>
+          <HeaderGlyph name="pointer"/>
           <span>选择</span>
         </Control>
-        <Control as="button" id="tool-hand" className="tool" type="button" title="平移" aria-pressed="false">
+        <Control as="button" id="tool-hand" className="tool" type="button" title="平移" aria-pressed="false" data-omitted={!phoneMenus&&hidden.includes("hand")||undefined}>
           <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M8 13V6a1.5 1.5 0 0 1 3 0v4-5a1.5 1.5 0 0 1 3 0v5-3a1.5 1.5 0 0 1 3 0v4-2a1.5 1.5 0 0 1 3 0v5a6 6 0 0 1-6 6h-1a5 5 0 0 1-4-2l-3-4a1.5 1.5 0 0 1 2-2.1l2 1.4"/></svg>
           <span>平移</span>
         </Control>
@@ -211,69 +263,17 @@ export function ToolDock({phoneMenus=false}:{phoneMenus?:boolean}){
         <HeaderGlyph name="select"/><span>多选</span>
       </Control>
       {phoneMenus&&<PhoneQuickTools/>}
-      <Control as="button" id="toggle-creation" className="tool" type="button" aria-expanded="false"
-        aria-controls="creation-tools" title="创作工具">
-        {phoneMenus?<HeaderGlyph name="plus"/>:
+      <Control as="button" id="toggle-creation" className="tool" type="button" aria-expanded={empty?undefined:false}
+        aria-controls={empty?undefined:"creation-tools"} aria-haspopup={empty?"dialog":undefined} title={empty?"自定义底部工具栏":"创作工具"}>
+        {empty?<HeaderGlyph name="sliders"/>:phoneMenus?<HeaderGlyph name="plus"/>:
           <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.4"/><rect x="14" y="3" width="7" height="7" rx="1.4"/><rect x="3" y="14" width="7" height="7" rx="1.4"/><path d="M17.5 14v7m-3.5-3.5h7"/></svg>}
-        <span>{phoneMenus?"添加":"创作工具"}</span>
+        <span>{empty?"自定义":phoneMenus?"添加":"创作工具"}</span>
       </Control>
-      <Control as="div" id="creation-tools" className="dock-group dock-creation" role="group" aria-label="创作工具">
-        <Control as="button" id="tool-shapes" className="tool" type="button" title="图形" aria-controls="shape-palette" aria-expanded="false" aria-pressed="false">
-          <HeaderGlyph name="shapes"/>
-          <span>图形</span>
-        </Control>
-        <Control as="button" id="tool-connect" className="tool" type="button" aria-controls="connect-tools" title="连接与箭头" aria-pressed="false">
-          <HeaderGlyph name="connect"/>
-          <span>连接</span>
-        </Control>
-        <Control as="button" id="tool-mind" className="tool" type="button" aria-pressed="false" title="新建脑图">
-          <HeaderGlyph name="mind"/>
-          <span>脑图</span>
-        </Control>
-        <div className="tool-sep" aria-hidden="true"></div>
-        <Control as="button" id="tool-document" className="tool" type="button" title="放置 Markdown 文档" aria-pressed="false">
-          <HeaderGlyph name="document"/>
-          <span>文档</span>
-        </Control>
-        <Control as="button" id="tool-sticky" className="tool" type="button" title="单击放置浅黄便签，拖动指定大小，选「无底色」写文字" aria-controls="sticky-palette" aria-pressed="false">
-          <HeaderGlyph name="sticky"/>
-          <span>便签</span>
-        </Control>
-        <div className="table-tool-group">
-          <Control as="button" id="tool-table" className="tool" type="button" title="表格、甘特图与日历" aria-pressed="false" aria-controls="table-options">
-            <HeaderGlyph name="table"/>
-            <span>表格</span>
-          </Control>
-          <button type="button" id="table-picker" popoverTarget="table-options" aria-label="表格、甘特图与日历" title="表格、甘特图与日历">
-            <svg aria-hidden="true" viewBox="0 0 16 16"><path d="m4 10 4-4 4 4"/></svg>
-          </button>
-        </div>
-        <Control as="button" id="tool-interactions" className="tool" type="button" title="添加交互组件" aria-controls="component-shelf">
-          <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="12" rx="6"/><circle cx="15" cy="12" r="3" fill="currentColor"/></svg>
-          <span>组件</span>
-        </Control>
-        <Control as="button" id="tool-section" className="tool" type="button" title="绘制区域框" aria-pressed="false">
-          <HeaderGlyph name="section"/>
-          <span>区域框</span>
-        </Control>
-        <div className="tool-sep" aria-hidden="true"></div>
-        <Control as="button" id="tool-path" className="tool" type="button" title="逐点绘制矢量路径" aria-pressed="false">
-          <HeaderGlyph name="path"/>
-          <span>路径</span>
-        </Control>
-        <Control as="button" id="tool-ink" className="tool" type="button" title="手写" aria-controls="ink-tools" aria-pressed="false">
-          <svg aria-hidden="true" viewBox="0 0 24 24"><Control as="use" id="ink-main-icon" href="#glyph-ink-pen"/></svg>
-          <Control as="span" id="ink-main-label">手写</Control><Control as="i" id="ink-main-color" aria-hidden="true"></Control>
-        </Control>
-        <Control as="button" id="tool-image" className="tool" type="button" title="导入 PNG、JPEG 或静态 WebP">
-          <HeaderGlyph name="image"/>
-          <span>图片</span>
-        </Control>
-      </Control>
-      <Control as="button" id="tool-element-notes" className="tool" type="button" title="画板备注" aria-haspopup="dialog" aria-controls="element-notes">
+      <CreationTools/>
+      <Control as="button" id="tool-element-notes" className="tool" type="button" title="画板备注" aria-haspopup="dialog" aria-controls="element-notes" hidden={hidden.includes("element-notes")}>
         <HeaderGlyph name="note"/><span>备注</span>
       </Control>
-      <div className="dock-group dock-history" role="group" aria-label="编辑历史">
+      <div className="dock-group dock-history" role="group" aria-label="编辑历史" hidden={hidden.includes("history")}>
         <Control as="button" id="undo" className="tool" type="button" title="撤销" disabled>
           <HeaderGlyph name="undo"/>
           <span>撤销</span>
@@ -283,6 +283,7 @@ export function ToolDock({phoneMenus=false}:{phoneMenus?:boolean}){
           <span>重做</span>
         </Control>
       </div>
+      {!phoneMenus&&<CustomizeDock/>}
     </DockRail>
     <TableOptions/>
     <div id="calendar-editor" role="dialog" aria-labelledby="calendar-edit-day" hidden>
