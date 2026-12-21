@@ -39,8 +39,12 @@ def verify_inline_board(browser):
                                         + fragment.read_text(encoding="utf-8"))
         frame = page.frame_locator("iframe")
         board = frame.locator("#mg-inline-board")
-        middle = frame.get_by_role("button", name="10:30 灯塔漫步")
-        expect(middle).to_be_visible()
+        canvas = frame.locator("canvas")
+        expect(canvas).to_be_visible()
+        picker = frame.get_by_role("combobox", name="定位对象")
+        search = frame.get_by_role("searchbox", name="搜索画板")
+        zoom = frame.get_by_role("button", name="实际大小")
+        fit = frame.get_by_role("button", name="全图")
         for width in (320, 736, 1024):
             page.set_viewport_size({"width": width, "height": 1200})
             board.evaluate("() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
@@ -52,11 +56,32 @@ def verify_inline_board(browser):
                     return r.top>=box.top+56 || r.right<=box.right-100;
                 };
                 return root.scrollWidth<=root.clientWidth &&
-                    [...root.querySelectorAll("header strong, button, input, textarea")].every(safe);
+                    [...root.querySelectorAll("header strong, .mg-count, button, input, textarea, select")].every(safe);
             }""")
             board.screenshot(path=shots / f"flow-{width}.png")
-        bounds = middle.bounding_box()
-        x, y = bounds["x"]+22, bounds["y"]+24
+        bounds = canvas.bounding_box()
+        x, y = bounds["x"]+bounds["width"]/2, bounds["y"]+bounds["height"]/2
+        initial_zoom = zoom.inner_text()
+        page.mouse.move(x, y)
+        page.mouse.wheel(0, -120)
+        expect(zoom).not_to_have_text(initial_zoom)
+        assert int(zoom.inner_text()[:-1]) > int(initial_zoom[:-1])
+        zoom.click()
+        expect(zoom).to_have_text("100%")
+        fit.click()
+        expect(zoom).to_have_text(initial_zoom)
+
+        # Locate the tower and pan the whole diagram from empty space. Its new center must
+        # still hit the same node, and only the subsequent object drag should affect the file.
+        picker.select_option("tower")
+        zoom.click()
+        expect(zoom).to_have_text("100%")
+        page.mouse.move(bounds["x"]+18, bounds["y"]+20)
+        page.mouse.down()
+        page.mouse.move(bounds["x"]+138, bounds["y"]+20, steps=4)
+        page.mouse.up()
+        expect(frame.get_by_role("button", name="撤销")).to_be_disabled()
+        x += 120
         page.mouse.move(x, y)
         page.mouse.down()
         page.mouse.move(x+18, y+30, steps=5)
@@ -75,7 +100,7 @@ def verify_inline_board(browser):
         expect(command).to_be_visible()
         saved = json.loads(command.input_value().split("\n", 1)[1])
         node = saved["objects"][1]
-        assert node["at"]["x"] > 250 and node["at"]["y"] > 0 and node["fill"] == "#dbccfa"
+        assert node["at"] == {"x": 268, "y": 30} and node["fill"] == "#dbccfa"
         assert node["label"] == "10:45\n灯塔拍照" and saved["fileName"] == "海岛周末计划-新版.mgcanvas"
         assert saved["objects"][3:] == json.loads(flow.read_bytes())["objects"][3:]
         frame.get_by_role("button", name="撤销").click()
@@ -88,21 +113,93 @@ def verify_inline_board(browser):
         submit.click()
         assert board.evaluate("()=>window.mockRequest.prompt") == command.input_value()
 
+        # Edit a routed architecture without transmitting the base document in the prompt.
+        original = EXAMPLES / "architecture.mgcanvas"
+        architecture = render(original, temp / "architecture.html")
+        def load_architecture(content, count):
+            page.locator("iframe").evaluate("(el, contents) => el.srcdoc=contents",
+                                            '<meta name="color-scheme" content="light dark"><body style="margin:0">'
+                                            + content.read_text(encoding="utf-8"))
+            expect(board.locator("header strong")).to_have_text("电商平台 · 订单与履约架构")
+            expect(picker.locator("option")).to_have_count(count)
+
+        expected = json.loads(original.read_bytes())["objects"]
+        load_architecture(architecture, len(expected))
+        board.screenshot(path=shots / "architecture.png")
+        board.evaluate("""() => {
+            window.openai={sendFollowUpMessage:async args=>{window.mockRequest=args;},
+                setWidgetState:async state=>{window.lastState=state;}};
+        }""")
+        search.fill("支付服务")
+        expect(edit).to_have_value("支付服务")
+        edit.fill("支付与退款")
+        edit.press("Control+Enter")
+        picker.select_option("changes")
+        link = frame.get_by_role("textbox", name="连线文字")
+        link.fill("订阅")
+        link.blur()
+        frame.get_by_role("button", name="另存为…").click()
+        name.fill("交易系统")
+        submit.click()
+        payload = json.loads(board.evaluate("()=>window.mockRequest.prompt").split("\n", 1)[1])
+        assert payload["format"] == "mg-canvas.inline-edits" and len(payload["changes"]) == 2
+        state = board.evaluate("()=>window.lastState")
+        assert len(json.dumps(state).encode()) < 16384 and state["privateContent"]["changes"] == payload["changes"]
+        request = temp / "request.json"
+        request.write_text(json.dumps(payload), encoding="utf-8")
+        subprocess.run([sys.executable, "-B", "-X", "utf8", str(EXAMPLES / "inline-board.py"),
+                        "save", str(request), "--base", str(architecture), "--dir", folder], check=True, capture_output=True)
+        for obj in expected:
+            if obj["id"] == "pay":
+                obj["label"] = "支付与退款"
+            if obj["id"] == "changes":
+                obj["label"] = "订阅"
+        assert json.loads((temp / "交易系统.mgcanvas").read_bytes())["objects"] == expected
+        page.reload()
+        load_architecture(architecture, len(expected))
+        board.evaluate("""(_, state)=>window.dispatchEvent(new CustomEvent('openai:set_globals',
+            {detail:{globals:{widgetState:state}}}))""", state)
+        expect(link).to_have_value("订阅")
+        picker.select_option("pay")
+        expect(edit).to_have_value("支付与退款")
+
+        # A raw board larger than the host budget must still be searchable and editable.
+        large = json.loads(original.read_bytes())
+        seed = next(item for item in large["objects"] if item["id"] == "shop")
+        for i in range(4000):
+            large["objects"].append({**seed, "id": f"node-{i}", "label": f"外部服务 {i}",
+                                     "at": {"x": (i % 80)*180, "y": 600+(i // 80)*90}})
+        source = temp / "large.json"
+        source.write_text(json.dumps(large, ensure_ascii=False), encoding="utf-8")
+        packed = render(source, temp / "packed.html")
+        assert "hidden>zlib:" in packed.read_text(encoding="utf-8") and packed.stat().st_size < 1_000_000
+        page.reload()
+        load_architecture(packed, len(large["objects"]))
+        search.fill("外部服务 3999")
+        expect(edit).to_have_value("外部服务 3999")
+        edit.fill("外部服务已迁移")
+        frame.get_by_role("button", name="另存为…").click()
+        submit.click()
+        expect(command).to_be_visible()
+        assert json.loads(command.input_value().split("\n", 1)[1])["changes"] == [
+            {"id": "node-3999", "fields": {"label": "外部服务已迁移"}}]
+
         topics = [{"id": "root", "text": "周末野餐"}]
         for i, branch in enumerate(["集合", "午餐", "活动"]):
             topics.append({"id": f"p{i}", "parentId": "root", "text": branch})
-            for j in range(2):
-                topics.append({"id": f"leaf{i}{j}", "parentId": f"p{i}", "text": f"安排 {j+1}"})
+            for j in range(40):
+                topics.append({"id": f"leaf{i}-{j}", "parentId": f"p{i}", "text": f"安排 {j+1}"})
         tree = {"format": "mg-canvas.project", "version": 3, "id": "picnic", "title": "周末野餐",
-                "objects": [{"kind": "mindmap", "id": "tree", "origin": {"x": 0, "y": 0},
-                             "layout": "right", "topics": topics}]}
+                "objects": [{"kind": "mindmap", "id": "tree", "origin": {"x": 400, "y": -300},
+                             "layout": "balanced", "topics": topics}]}
         source = temp / "tree.json"
         source.write_text(json.dumps(tree), encoding="utf-8")
         page.emulate_media(color_scheme="light")
         page.goto(render(source, temp / "offline.html", "--offline").as_uri())
-        expect(page.locator(".mg-stage svg")).to_be_visible()
-        expect(page.locator(".mg-stage g path")).to_have_count(9)
-        page.get_by_role("button", name="集合").click()
+        expect(page.locator(".mg-stage canvas")).to_be_visible()
+        expect(page.locator("select option")).to_have_count(len(topics))
+        page.get_by_role("combobox").select_option("tree/p0")
+        expect(page.get_by_role("textbox", name="主题文字")).to_have_value("集合")
         page.get_by_role("textbox", name="主题文字").fill("北门集合")
         page.locator("#mg-inline-board").screenshot(path=shots / "mindmap.png")
         page.get_by_role("button", name="另存为…").click()

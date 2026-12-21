@@ -44,8 +44,8 @@ export function DesktopAiGuide(){
       <h2 id="desktop-ai-try">在 AI 对话中试用</h2>
       <p>在 Codex 可输入 <code>$mg-canvas-diagrams</code> 选用。Claude Code 可通过技能名调用。</p>
       <AiSnippet label="在 Codex App 里编辑和另存" copyLabel="复制对话画板提示词"
-        value="用 $mg-canvas-diagrams 画一张海岛周末计划流程图，依次是乘船出发、灯塔漫步、海边午餐。优先在对话里展示，让我能改文字、拖动节点并另存为 .mgcanvas。"/>
-      <p>支持 Visualize 时，小图可在对话中编辑。点画板底部「另存为」，确认发送后从回复打开工程。没有响应时，可复制「查看保存指令」中的内容发回对话。无法显示时，可请助手生成离线编辑器，用浏览器打开并下载工程。</p>
+        value="用 $mg-canvas-diagrams 画一张电商系统架构图，分区展示网关、下单、支付、库存、消息队列和存储，标明调用方向。优先在对话里展示完整画板，让我能缩放、平移、改文字、拖动节点并另存为 .mgcanvas。"/>
+      <p>支持 Visualize 时，可在对话中编辑架构图、流程图和脑图。滚轮缩放，拖动空白处平移，搜索可定位节点。点底部「另存为」，确认发送后从回复打开工程。没有响应时，可复制「查看保存指令」里的内容发回对话。无法显示时，可请助手生成离线编辑器。</p>
       <AiSnippet label="示例提示词" copyLabel="复制示例提示词"
         value="使用 mg-canvas-diagrams 读取技能自带的 examples/mixed-layout.mgcanvas，用 --tasks 展开「上线排期」分支，列出日期、已完成和待办事项。"/>
       <AiSnippet label="创建并检查画板" copyLabel="复制建图提示词"

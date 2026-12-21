@@ -4,9 +4,9 @@
   "id": "island-trip",
   "title": "海岛周末计划",
   "objects": [
-    {"kind":"shape","id":"boat","at":{"x":0,"y":102},"width":168,"height":84,"cornerRadius":12,"label":"09:00\n乘船出发","fill":"#b9dcff","stroke":"#77a8d6"},
-    {"kind":"shape","id":"tower","at":{"x":250,"y":0},"width":168,"height":84,"cornerRadius":12,"label":"10:30\n灯塔漫步","fill":"#abe9d7","stroke":"#62b69e"},
-    {"kind":"shape","id":"lunch","at":{"x":500,"y":102},"width":168,"height":84,"cornerRadius":12,"label":"12:00\n海边午餐","fill":"#ffd6b3","stroke":"#dfac7f"},
+    {"kind":"shape","id":"boat","at":{"x":0,"y":102},"width":168,"height":84,"cornerRadius":12,"nodeStyle":{"keepFill":true},"label":"09:00\n乘船出发","fill":"#b9dcff","stroke":"#77a8d6"},
+    {"kind":"shape","id":"tower","at":{"x":250,"y":0},"width":168,"height":84,"cornerRadius":12,"nodeStyle":{"keepFill":true},"label":"10:30\n灯塔漫步","fill":"#abe9d7","stroke":"#62b69e"},
+    {"kind":"shape","id":"lunch","at":{"x":500,"y":102},"width":168,"height":84,"cornerRadius":12,"nodeStyle":{"keepFill":true},"label":"12:00\n海边午餐","fill":"#ffd6b3","stroke":"#dfac7f"},
     {"kind":"connector","id":"sail","from":"boat","to":"tower"},
     {"kind":"connector","id":"walk","from":"tower","to":"lunch"}
   ]
