@@ -83,3 +83,10 @@
 - `previewInteraction` 计算普通控件影响，不写文档。可传字符串 `input`、日期范围的 `end` 及 `rules:true` 模拟普通自动动作。磁盘上使用临时副本或新输出文件。实时只读预演用 `canvas_plan`，保留完整结果。
 - `rebindInteraction` 的 `slot` 使用查询返回的 `primary`、`after`、`alias.名字` 或 `action.编号`。新 `target` 采用工程内稳定引用，表格轴键从已有绑定或 `bindingKeys` 读取。`setInteractionEnabled` 用布尔值 `enabled` 启停入口。
 - 需要实际触发普通控件时使用 `triggerInteraction`。磁盘仅写直接动作。实时写入用 `canvas_edit` 及原修订号、新操作编号，遵守当前会话的自动联动和权限。脚本只用 `previewScript` 试算。表单提交、实际触发脚本、授权和窗口切换在工作台进行。
+
+### 用应用搭建画面
+
+1. `setModule` 创建或更新画板自己的共享模块，`inspectLibrary` 查模块或调用者，`removeModule` 删除无引用的模块。只在确实需要源码时指定名称和 `includeSource:true`。
+2. `instantiateApp` 可只传 `id`、`newId`。省略坐标会从原件右侧避让，向下用 `direction:"down"`。指定坐标时默认精确放置，也可加 `avoid:true`。
+3. `layoutApps` 按主按钮或普通控件 ID 排整行、整列或网格，保留应用内部相对位置。用 `inspectApp` 配 `limit:0` 看范围和兼容性，按名称、别名或编号传 `query` 找成员。`syncAppParameters` 安全补齐已有关联副本缺失的默认参数。
+4. 先在 `canvas_plan` 预演，检查 `appReports` 和 `scriptTrials`。[完整操作数组](../examples/library-app.json)可直接用于空白画板。

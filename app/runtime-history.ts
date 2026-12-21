@@ -6,7 +6,7 @@ import type {Program} from "../features/interaction-script.ts";
 import {runtimeText,runtimeValue,type AppEvent,type AppState,type StateChange} from "../features/interaction-runtime.ts";
 import {programOrigin} from "../features/interaction-modules.ts";
 
-type Position={line:number;sourceId?:string};
+type Position={line:number;sourceId?:string;library?:string};
 type Target={id:string;field:string;alias:string;row?:number;col?:number;topicId?:string;jump?:Position};
 type Issue={message:string;reason:string;jump?:Position};
 type Entry={
@@ -23,13 +23,14 @@ type Details={
 
 function where(program:Program,line:number):Position{
   const origin=programOrigin(program,line);
-  return {line:origin.line,...(origin.id&&{sourceId:origin.id})};
+  return {line:origin.line,...(origin.id&&{sourceId:origin.id}),...(origin.library&&{library:origin.library})};
 }
 function problem(program:Program,error:unknown,reason:string):Issue{
   const message=runtimeText(error instanceof Error?error.message:String(error),320);
-  const origin=(error as {scriptOrigin?:{id?:string;line:number}})?.scriptOrigin;
+  const origin=(error as {scriptOrigin?:{id?:string;line:number;library?:string}})?.scriptOrigin;
   const number=Number(message.match(/第\s*(\d+)\s*行/)?.[1]);
-  const jump=origin?{line:origin.line,sourceId:origin.id}:number&&!program.dependencies?.length?where(program,number):undefined;
+  const jump=origin?{line:origin.line,sourceId:origin.id,library:origin.library}:
+    number&&!program.dependencies?.length&&!program.libraries?.length?where(program,number):undefined;
   return {message,reason,jump};
 }
 
@@ -68,8 +69,8 @@ export function appendHistory(rows:History,d:Details):History{
 export function traceMetadata(rows:History){
   return rows.slice(-8).map(({event,sourceId,source,time,changed,changes,saved,failure})=>({
     event,sourceId,source,time:Number(time.toFixed(3)),changed,
-    ...(changes.length&&{changes:changes.slice(0,8).map(({name,line,sourceId})=>({name,line,sourceId}))}),
+    ...(changes.length&&{changes:changes.slice(0,8).map(({name,line,sourceId,library})=>({name,line,sourceId,...(library&&{library})}))}),
     ...(saved.length&&{saved:saved.slice(0,8).map(({alias,jump,...target})=>target)}),
-    ...(failure&&{failure:{reason:failure.reason,line:failure.jump?.line,sourceId:failure.jump?.sourceId}})
+    ...(failure&&{failure:{reason:failure.reason,line:failure.jump?.line,sourceId:failure.jump?.sourceId,library:failure.jump?.library}})
   }));
 }

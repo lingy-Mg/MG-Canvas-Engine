@@ -36,8 +36,8 @@ const compiled=new WeakMap<Interaction,{shape:string;program:Program}>();
 export async function compileExtended(c:Interaction,get:Lookup,signal:AbortSignal,available?:(id:string)=>boolean){
   if(!c.script?.trim())throw new Error("请先填写脚本");
   signal.throwIfAborted();
-  const {source,dependencies,origins,providers}=resolveAppSource(c,get,available);
-  const link=dependencies.length?{dependencies,origins,providers}:undefined;
+  const {source,dependencies,origins,providers,libraries}=resolveAppSource(c,get,available);
+  const link=dependencies.length||libraries?.length?{dependencies,origins,providers,libraries}:undefined;
   const inputs=contextFor(c,get);
   for(const row of Object.values(inputs))for(const key of Object.keys(row))row[key]=null;
   signal.throwIfAborted();

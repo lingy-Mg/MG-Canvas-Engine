@@ -1,3 +1,5 @@
+import {failAt,tokenize,timelineHeader} from "./interaction-source.ts";
+export {programOrigin,tokenize,timelineHeader} from "./interaction-source.ts";
 import {calendarDay,offsetCalendarDate} from "../core/calendar-date.ts";
 import {operation,checkScope,resultScope} from "./interaction-catalog.ts";
 import type {Operation} from "./interaction-catalog.ts";
@@ -37,7 +39,7 @@ type Step={line:number}&(
   |{op:"require";test:Expr;msg:Expr}
   |{op:"write";alias:string;field:Field;name:string;value?:Expr}
 );
-const frameArgs={move:[2,2],group:[2,4],pose:[2,4],follow:[0,4],visible:[1,1],text:[1,1],fill:[1,1],size:[2,2],value:[1,1],disabled:[1,1]} as const;
+const frameArgs={move:[2,2],group:[2,4],pose:[2,4],follow:[0,4],attach:[2,4],visible:[1,1],text:[1,1],fill:[1,1],size:[2,2],value:[1,1],disabled:[1,1]} as const;
 export type FrameMethod=keyof typeof frameArgs;
 export type Timeline={duration:number;app?:true;seek?:string;reset?:string;rate?:string;loop?:string};
 type Routine<T>={line:number;params:string[];body:T};
@@ -48,23 +50,11 @@ type Application={
   actions:Map<string,Routine<Step[]>>;
   handlers:Map<string,Step[]>;
 };
-export type ScriptOrigin={start:number;line:number;column:number;id?:string};
-export type ScriptLink={dependencies:string[];origins:ScriptOrigin[];providers?:string[]};
+export type ScriptOrigin={start:number;line:number;column:number;id?:string;library?:string};
+export type ScriptLink={dependencies:string[];origins:ScriptOrigin[];providers?:string[];libraries?:string[]};
 export type Program={steps:Step[];outputs:{alias:string;field:Field}[];reads:{alias:string;key:string}[];cost:number;timeline?:Timeline;app?:Application;
-  dependencies?:string[];origins?:ScriptOrigin[];linkedSource?:string};
+  dependencies?:string[];origins?:ScriptOrigin[];linkedSource?:string;libraries?:string[]};
 
-/** Source locations are inert data so a worker plan can cross structuredClone. */
-export function programOrigin(program:Pick<Program,"origins">,line:number,column=1){
-  const part=program.origins?.findLast(p=>p.start<=line);
-  if(!part)return {line,column};
-  return {id:part.id,line:line-part.start+part.line,column:column+(line===part.start?part.column-1:0)};
-}
-function failAt(program:Pick<Program,"origins">|undefined,line:number,reason:unknown,column?:number):never{
-  const p=programOrigin(program??{},line,column);
-  const at=(p.id?"来源 "+p.id+" · ":"")+"第 "+p.line+" 行"+(column?"，第 "+p.column+" 列":"")+" · ";
-  const origin=reason instanceof Error&&"scriptOrigin" in reason?reason.scriptOrigin:p;
-  throw Object.assign(new Error(at+(reason instanceof Error?reason.message:String(reason))),{scriptOrigin:origin});
-}
 export const timelineFunctions=["sin","cos","ease","keys","fixed","clock","pick","mix"];
 const precedence:Record<string,number>={"||":1,"&&":2,"==":3,"!=":3,"<":4,"<=":4,">":4,">=":4,"+":5,"-":5,"*":6,"/":6,"%":6};
 const commands:Record<string,Field>={
@@ -151,45 +141,6 @@ function binary(op:string,a:Scalar,right:()=>Scalar):Scalar{
   return op==="+"?x+y:op==="-"?x-y:op==="*"?x*y:op==="/"?x/y:x%y;
 }
 
-export function tokenize(source:string){
-  if(new TextEncoder().encode(source).length>16384)bad("脚本超过 16 KiB");
-  const tokens:{s:string;line:number;column:number;offset:number}[]=[];
-  const pattern=/\s+|\/\/[^\n]*|"(?:[^"\\\r\n]|\\[^\r\n])*"|[a-zA-Z][a-zA-Z0-9_]*|\d+(?:\.\d+)?|==|!=|>=|<=|&&|\|\||[.{}(),!=<>+*/%;-]/y;
-  for(let i=0,line=1;i<source.length;){
-    pattern.lastIndex=i;
-    const s=pattern.exec(source)?.[0]??bad("第 "+line+" 行，第 "+(i-source.lastIndexOf("\n",i-1))+" 列 · 存在无法识别的字符");
-    i+=s.length;
-    if(/^\s/.test(s))line+=s.split("\n").length-1;
-    else if(!s.startsWith("//"))tokens.push({s,line,offset:i-s.length,column:i-s.length-source.lastIndexOf("\n",i-s.length-1)});
-    if(tokens.length>2048)bad("脚本过长，最多 2048 个词法单元");
-  }
-  return tokens;
-}
-
-/** The UI can discover a slider without compiling or executing a program on board load. */
-export function timelineHeader(tokens:ReturnType<typeof tokenize>,known:(name:string)=>boolean,origin?:Pick<Program,"origins">){
-  const app=tokens[0]?.s==="app";
-  if(!app&&tokens[0]?.s!=="timeline"||tokens[1]?.s!=="(")return;
-  const timed=!app||/^\d/.test(tokens[2]?.s);
-  const duration=timed?Number(tokens[2]?.s):0;
-  let pos=timed?3:2;
-  const error=(message:string)=>failAt(origin,tokens[pos]?.line??1,message);
-  if(timed&&(!Number.isFinite(duration)||duration<.1||duration>3600))error("时间轴需要 0.1 到 3600 秒");
-  const timeline:Timeline={duration,...(app&&{app:true as const})},used=new Set<string>();
-  while(tokens[pos]?.s!==")"){
-    if((timed||used.size)&&tokens[pos++]?.s!==",")error("缺少 , 或 )");
-    const key=tokens[pos]?.s as "seek"|"reset"|"rate"|"loop";
-    if(!["seek","reset","rate","loop"].includes(key)||timeline[key])error("时间轴参数需为 seek、reset、rate 或 loop，不能重复");
-    if(!timed&&key!=="reset")error("无时钟应用只能指定 reset");
-    if(tokens[++pos]?.s!=="=")error("请使用 参数名=控件 的写法");
-    const alias=tokens[++pos]?.s;
-    if(!alias||!known(alias)||["event","param","target"].includes(alias)||used.has(alias))error("时间轴控件缺失或重复");
-    if(app&&(key==="rate"||key==="loop")&&(alias==="press"||alias==="reset"))error("倍速、循环控件不能与内置事件同名");
-    timeline[key]=alias;used.add(alias);pos++;
-  }
-  return {timeline,end:pos+1};
-}
-
 /** Discover input routes without running a saved script or reading any user values. */
 export function runtimeSubscriptions(tokens:ReturnType<typeof tokenize>,known:(name:string)=>boolean){
   const result:string[]=[];
@@ -209,6 +160,14 @@ export function runtimeSubscriptions(tokens:ReturnType<typeof tokenize>,known:(n
 
 /** Only a local worker compiles source. The document can never supply executable instructions. */
 export function compileScript(source:string,inputs:Inputs,extended=false,link?:ScriptLink):Program{
+  return compile(source,inputs,extended,link,false);
+}
+/** A library cannot know the receiving app's data and state. Lint its syntax
+ * in isolation and discard the plan. Each caller compiles again with full checks. */
+export function checkLibrarySource(source:string,link:ScriptLink):void{
+  compile(source,{},true,link,true);
+}
+function compile(source:string,inputs:Inputs,extended:boolean,link:ScriptLink|undefined,lint:boolean):Program{
   const tokens=tokenize(source),declared=new Set<string>(),reads:Program["reads"]=[],outputs:Program["outputs"]=[];
   let pos=0;
   const peek=()=>tokens[pos]?.s??"";
@@ -227,13 +186,15 @@ export function compileScript(source:string,inputs:Inputs,extended=false,link?:S
   // A name may be resolved ahead of its declaration only inside a routine.
   if(app)for(const [i,t] of tokens.entries())if(t.s==="state"&&tokens[i+2]?.s==="=")routineStates.add(tokens[i+1].s);
   let inEvent=false,inRoutine=false;
-  const stateKnown=(name:string)=>states.has(name)||inRoutine&&routineStates.has(name);
+  const stateKnown=(name:string)=>states.has(name)||inRoutine&&(routineStates.has(name)||
+    lint&&/^[a-zA-Z]\w{0,47}$/.test(name)&&!Object.hasOwn(Object.prototype,name));
   if(header){
     pos=header.end;eat(";");
     inputs={...inputs,event:{time:0,duration:header.timeline.duration,playing:false,...(app&&{value:"",source:"",old:""})}};
   }
   const record=(alias:string,key:string)=>{
     if(refs.has(alias))return;
+    if(lint&&inRoutine&&alias!=="event"&&/^[a-zA-Z]\w{0,47}$/.test(alias)&&!Object.hasOwn(Object.prototype,alias))return;
     if(!known(alias)||!Object.hasOwn(inputs[alias],key))error("未知输入 "+alias+"."+key);
     reads.push({alias,key});
   };
@@ -369,7 +330,7 @@ export function compileScript(source:string,inputs:Inputs,extended=false,link?:S
       need("(");const alias=ident();
       if(!known(alias)||["event","param"].includes(alias))error("请指定画板对象");
       let parent:string|undefined;
-      if(method==="follow"){
+      if(method==="follow"||method==="attach"){
         need(",");parent=ident();
         if(!known(parent)||["event","param",alias].includes(parent))error("请指定另一个跟随目标");
       }
@@ -455,7 +416,7 @@ export function compileScript(source:string,inputs:Inputs,extended=false,link?:S
   if(timeline&&!frameCount&&!app?.handlers.size&&!app?.functions.size&&!app?.actions.size)
     error("时间轴至少需要一条 frame 命令或应用事件，模块需要 fn 或 action");
   return {steps,outputs,reads,cost:tokens.length,...(timeline&&{timeline}),...(app&&{app}),
-    ...(link?.dependencies.length&&{dependencies:link.dependencies,origins:link.origins,linkedSource:source})};
+    ...((link?.dependencies.length||link?.libraries?.length)&&{dependencies:link.dependencies,libraries:link.libraries,origins:link.origins,linkedSource:source})};
 }
 
 /** Bounded, pure data plan. No eval, host callbacks, timers, loops or dynamic names. */
@@ -575,7 +536,7 @@ export function renameScriptReference(source:string,from:string,to:string){
 
     const event=tokens[i-1]?.s==="on"&&tokens[i+1]?.s==="{"&&from!=="press"&&from!=="reset";
     const header=tokens[i-1]?.s==="="&&["seek","rate","loop","reset"].includes(tokens[i-2]?.s)&&[",",")"].includes(tokens[i+1]?.s);
-    const link=tokens[i-1]?.s==="use"||tokens[i-2]?.s==="instance"&&tokens[i-1]?.s==="(";
+    const link=tokens[i-1]?.s==="use"&&tokens[i+1]?.s!=="("||tokens[i-2]?.s==="instance"&&tokens[i-1]?.s==="(";
     if(!read&&!receiver&&!event&&!header&&!link)continue;
     out+=source.slice(cursor,offset)+to;cursor=offset+s.length;
   }

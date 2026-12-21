@@ -1,4 +1,3 @@
-import type {BoardDocument} from "../core/document.ts";
 import type {Patch} from "../core/history.ts";
 import type {Interaction} from "../core/interactions.ts";
 import {allocateId} from "../core/id.ts";
@@ -6,24 +5,12 @@ import {appMembers,changeParameter,detachApp,instantiateApp,portableApp,withAppP
 import {moduleLinks} from "../features/interaction-modules.ts";
 import {scriptObjects} from "../features/script-objects.ts";
 import type {Component} from "../features/components.ts";
-import {buildScene,groupBounds} from "../scene/board.ts";
+import {placeApp} from "../features/app-layout.ts";
+import {appUpdatePatches} from "../features/app-compatibility.ts";
+import {appCompatibility} from "./app-compatibility.ts";
+import {openLibrary} from "./code-library.ts";
+import {memberPreview} from "./app-members.ts";
 import {btn,choose,el,input,labelled,row,type Host} from "./interaction-ui.ts";
-
-/** A single click should place the next copy clear of the preceding one. */
-function nextPosition(doc:BoardDocument,item:Component,ids:string[],down:boolean){
-  const scene=buildScene(doc),bounds=groupBounds(scene,new Set(ids));
-  if(!bounds)throw new Error("没有可见的组件范围");
-  const left=down?"y":"x",cross=down?"x":"y",gap=36;
-  const start=bounds.min[left],length=bounds.max[left]-start;
-  let cursor=bounds.max[left]+gap;
-  const blockers=scene.map(s=>s.bounds).filter(b=>b.max[cross]>bounds.min[cross]&&b.min[cross]<bounds.max[cross])
-    .sort((a,b)=>a.min[left]-b.min[left]);
-  for(const b of blockers){
-    if(b.min[left]>=cursor+length+gap)break;
-    if(b.max[left]+gap>cursor)cursor=b.max[left]+gap;
-  }
-  return {...item.at,[left]:Math.round(item.at[left]+cursor-start)};
-}
 
 export function appPackageTools(host:Host,item:Component,goToLine:(line:number,sourceId?:string)=>void,hasDraft:()=>boolean){
   const root=el("details","","mc-package"),e=host.editor,{id,interaction:c}=item;
@@ -42,13 +29,15 @@ export function appPackageTools(host:Host,item:Component,goToLine:(line:number,s
     }catch(err){error.textContent=(err as Error).message;}
   };
   function update(interaction:Interaction,label:string){
-    const changes:Patch[]=[{op:"putObject",value:{...item,interaction}}];
+    const changes=appUpdatePatches(e.doc,id,interaction,usable);
     if(!e.commitEdit({label,patches:changes},generation,[id]))throw new Error("组件未更改");
     host.notify(label,true);
   }
   function render(){
     const doc=e.doc,links=moduleLinks(c);
     const ids=appMembers(doc,id,usable);
+    body.append(memberPreview(doc,id,ids,key=>act(()=>host.locate({id:key}))()),appCompatibility(host,item,act));
+    for(const name of links.libraries??[])body.append(btn("共享代码库 · "+name,act(()=>openLibrary(host,name)),"mc-module"));
     const options=el("div","","mc-package-options");
     const direction=el("select");
     direction.setAttribute("aria-label","放置位置");
@@ -81,7 +70,7 @@ export function appPackageTools(host:Host,item:Component,goToLine:(line:number,s
         body.append(used);
       }
     }
-    if(links.instance||links.uses.length){
+    if(links.instance||links.uses.length||links.libraries?.length){
       const index=scriptObjects(doc);
       for(const key of links.instance?[links.instance]:links.uses){
         const ref=c.aliases?.[key];
@@ -118,7 +107,7 @@ export function appPackageTools(host:Host,item:Component,goToLine:(line:number,s
         if(typeof value==="number"&&!Number.isFinite(value))throw new Error("请输入有效的数字初值");
         update(changeParameter(e.doc,id,key.value.trim(),value,usable),"已添加参数");
       }));
-      manage.append(el("summary","管理参数"),el("p","脚本中写 param.step，标题中写 {param.step}。新参数只添加到当前组件。"),
+      manage.append(el("summary","管理参数"),el("p","脚本中写 param.step，标题中写 {param.step}。新增参数会为关联副本补齐默认值，保留已有自定义值。"),
         labelled("参数名",key),row(labelled("类型",kind),labelled("初值",initial)),add);
       for(const name of params.keys())manage.append(btn("移除 "+name,act(()=>{
         update(changeParameter(e.doc,id,name,undefined,usable),"已移除参数");
@@ -126,9 +115,9 @@ export function appPackageTools(host:Host,item:Component,goToLine:(line:number,s
       body.append(manage);
     }
     const make=btn("创建副本",act(()=>{
-      const doc=e.doc,members=appMembers(doc,id,usable);
+      const doc=e.doc;
       const newId=allocateId("app");
-      const {objects,groups}=instantiateApp(doc,{id,newId,...nextPosition(doc,item,members,direction.value==="below"),
+      const {objects,groups}=instantiateApp(doc,{id,newId,...placeApp(doc,{id,direction:direction.value==="below"?"down":"right"},usable),
         ...(params.size?{parameters:values()}:{}),linked:linked.checked},usable);
       const patches:Patch[]=objects.map(value=>({op:"putObject",value}));
       if(Object.keys(groups).length)patches.push({op:"setFlowGroups",members:{...doc.flowGroups?.members,...groups}});

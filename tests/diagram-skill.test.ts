@@ -72,7 +72,15 @@ test("every advertised disk example runs against its prerequisite objects and su
     "moveTopic","topic","setBranchSide","setTopicCompletion","setMapLayout"]);
   await apply([{op:"control",id:"box",x:0,y:0,label:"勾选",config:{kind:"checkbox",version:1}},"configureInteraction","inspectInteraction","previewInteraction","rebindInteraction","triggerInteraction","setInteractionEnabled"],map);
   await apply(["table","control","mapRecords","reviewRecords","configureScript","previewScript"],map);
-  await apply([...JSON.parse(readFileSync(join(examples,"runtime-ops.json"),"utf8")),"instantiateApp"]);
+  await apply([...JSON.parse(readFileSync(join(examples,"runtime-ops.json"),"utf8")),"instantiateApp","layoutApps","inspectApp","syncAppParameters"]);
+  const withLibrary=await apply(["setModule","inspectLibrary"]);
+  assert.equal((await readProjectInput(withLibrary)).document.scriptLibrary?.pricing,"fn total(n) = n * 12");
+  const removed=await apply(["removeModule"],withLibrary);
+  assert.equal((await readProjectInput(removed)).document.scriptLibrary,undefined);
+  const noChange=await runDiskTool("apply",{arguments:{operationId:"noop",baseRevision:"rev",
+    operations:[operation("setModule"),operation("removeModule")]}},empty);
+  assert.equal(noChange.report.changed,false);
+  assert.equal(noChange.output,undefined);
   await apply(["deleteTopic"],map);
   await apply(["flowchart"]);
   await apply(["table","fitTableRows"]);

@@ -9,6 +9,7 @@ import {compileExtended} from "./interaction-runner.ts";
 import {scriptHelp} from "./interaction-help.ts";
 import type {ComponentActions} from "./component-panel.ts";
 import {attachRuntimeAuthoring} from "./runtime-authoring.ts";
+import {appUpdatePatches,completeAppParameters} from "../features/app-compatibility.ts";
 
 /** Text-only references for older templates. No canvas picking or eager cell list. */
 export function codeReference(host:Host,initial:Reference|undefined,label:string){
@@ -111,19 +112,22 @@ export function codeSection(host:Host,item:Component,actions:ComponentActions){
     if(text===original||doc.objects[id]!==item)return;
     save.disabled=true;
     try{
-      const next=componentCode(doc,id,c,text);
       const available=(key:string)=>!!doc.objects[key]&&!e.isLocked(key)&&!e.isHidden(key)&&!host.covered(key);
+      const next=completeAppParameters(doc,componentCode(doc,id,c,text),available,c);
       const plan=next.script?await compileExtended(next,lookup(doc),host.signal,available):undefined;
       if(plan?.timeline)prepareTimeline(doc,next,plan,available).sample(0);
       if(plan&&next.trigger)actions.check({...item,interaction:next} as Component,plan);
       if(doc!==e.doc||!box.isConnected||text!==code.value)throw new Error("内容已更新，请重新保存");
-      if(!e.commitEdit({label:"编辑组件脚本",patches:[{op:"putObject",value:{...item,interaction:next}}]},e.generation,[id]))
+      const patches=appUpdatePatches(doc,id,next,available);
+      if(!e.commitEdit({label:"编辑组件脚本",patches},e.generation,[id]))
         throw new Error("未能保存，请检查对象是否锁定");
       if(plan&&next.trigger)actions.activate(id,plan);
-      host.notify(next.trigger?"已保存并在本次打开期间启用":"已保存组件脚本");
+      host.notify(patches.length>1?"已保存，并为 "+(patches.length-1)+" 个副本补齐参数":
+        next.trigger?"已保存并在本次打开期间启用":"已保存组件脚本");
     }catch(error){
       status.textContent=(error as Error).message;refresh();
-      code.dispatchEvent(new CustomEvent('script-error',{detail:error}));
+      const origin=(error as {scriptOrigin?:{id?:string;library?:string}}).scriptOrigin;
+      if(!origin?.id&&!origin?.library)code.dispatchEvent(new CustomEvent('script-error',{detail:error}));
     }
   }
   code.oninput=refresh;

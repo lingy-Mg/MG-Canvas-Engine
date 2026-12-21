@@ -1,0 +1,10 @@
+[
+  {"op":"setModule","name":"pricing","source":"fn total(n) = n * 12"},
+  {"op":"control","id":"amount","label":"金额","x":0,"y":0,"width":200,"height":64,"config":{"version":2,"kind":"display","value":"0","settings":{"variant":"metric"}}},
+  {"op":"control","id":"counter","label":"加 {param.step} 件","x":0,"y":80,"width":200,"height":56,"config":{"version":2,"kind":"button","command":"script","aliases":{"out":{"id":"amount"}},"parameters":{"step":1},"script":"app()\nuse library(\"pricing\")\nstate count = 0\non press { set count = count + param.step }\nframe.value(out, total(count))"}},
+  {"op":"instantiateApp","id":"counter","newId":"second","parameters":{"step":3}},
+  {"op":"layoutApps","ids":["counter","second"],"layout":"row","gap":32,"x":20,"y":20},
+  {"op":"inspectLibrary","name":"pricing"},
+  {"op":"inspectApp","id":"counter","limit":0},
+  {"op":"previewScript","id":"second","checksOnly":true,"steps":[{"event":"press","expect":{"state":{"count":3},"objects":{"@out":{"value":"36"}}}}]}
+]

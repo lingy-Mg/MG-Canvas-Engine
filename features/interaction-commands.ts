@@ -13,8 +13,13 @@ import {isComponent} from "./components.ts";
 import {makeControl,checkProgram,trialProgram,mapTableRecords,reviewRecords} from "./interaction-ai.ts";
 import type {BoardPlanner} from "./interaction-planner.ts";
 import type {Transaction} from "../core/history.ts";
+import {appUpdatePatches,completeAppParameters} from "./app-compatibility.ts";
 export {scriptDirectory,scriptHelp} from "./interaction-ai.ts";
 export {instantiateApp} from "./app-package.ts";
+export {layoutApps,placeApp} from "./app-layout.ts";
+export {syncAppParameters,repairParameterTypes} from "./app-compatibility.ts";
+export {libraryPlan} from "./code-library.ts";
+export {inspectApp,inspectLibrary} from "./app-inspection.ts";
 
 export function rebind(c:Interaction,slot:string,r:Reference){
   if(slot==="primary"&&c.target)return {...c,target:r};
@@ -45,7 +50,7 @@ export function interactionOperation(doc:BoardDocument,op:Record<string,unknown>
     // Resolve the proposed owner too, so changing a source cannot introduce
     // a cycle through one of its existing instances.
     const proposed=replaceEntry(owner!,topicId as string|undefined,next);
-    const {program}=checkProgram(next,key=>key===id?proposed:get(key),available);
+    const {program}=checkProgram(next,Object.assign((key:string)=>key===id?proposed:get(key),get),available);
     if(program.timeline)prepareTimeline(doc,next,program,available).sample(0);
   }
   function write(next:Interaction){
@@ -54,7 +59,9 @@ export function interactionOperation(doc:BoardDocument,op:Record<string,unknown>
     const errors=problems(next,get,op.op==="rebindInteraction");
     if(errors.length&&!(next.disabled&&op.op==="setInteractionEnabled"))throw new Error(errors.join("、"));
     const item=replaceEntry(owner!,topicId as string|undefined,next);
-    put(item);
+    if(op.op!=="control"&&op.op!=="setInteractionEnabled"&&(timelineScript(next)||timelineScript(c))){
+      for(const patch of appUpdatePatches(doc,id,item.interaction!,available))put(patch.value);
+    }else put(item);
     return {...basic,kind:next.kind,enabled:!next.disabled};
   }
   if(op.op==="configureInteraction"||op.op==="configureScript"||op.op==="control"){
@@ -69,7 +76,7 @@ export function interactionOperation(doc:BoardDocument,op:Record<string,unknown>
     if(c?.task&&config.kind!=="task")throw new Error("更改独立任务类型请先在工作台确认");
     if(c&&op.op==="configureScript")config=pruneModuleAliases(c,config);
     mapReferences(config,r=>{if(r.lost||!available(r.id)||!get(r.id))throw new Error("目标不可用 · "+r.id);return r;});
-    const next={...config,...(c?.links?{version:2 as const,links:c.links}:{})};
+    const next=completeAppParameters(doc,{...config,...(c?.links?{version:2 as const,links:c.links}:{})},available,c);
     if(c?.outputs){
       if(!next.retain||next.script!==c.script||JSON.stringify(next.aliases)!==JSON.stringify(c.aliases)||
         JSON.stringify(next.target)!==JSON.stringify(c.target))throw new Error("请先在工作台确认是否清除旧脚本的创建结果");
@@ -106,7 +113,7 @@ export function interactionOperation(doc:BoardDocument,op:Record<string,unknown>
     if(typeof op.slot!=="string"||!validInteraction({version:1,kind:"display",target}))throw new Error("目标槽或引用无效");
     const ref=target as Reference;
     if(ref.lost||!get(ref.id)||!available(ref.id))throw new Error("目标不可用 · "+ref.id);
-    const next=rebind(c,op.slot,ref);
+    const next=completeAppParameters(doc,rebind(c,op.slot,ref),available,c);
     if(timelineScript(next))validateProgram(next);
     return {...write(next),slot:op.slot,target:ref};
   }

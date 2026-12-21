@@ -1,0 +1,6 @@
+// 逐星 07 的演示曲线。时间轴单位为秒，画面和采样卡共用同一套读数。
+fn stamp(s) = concat("T",clock(s - 5))
+fn firstFuel(s, low) = keys(s,0,100,5,100,14,43,28,43,31,27,37,27,41,16) - pick(low,13,0)
+fn lastFuel(s) = keys(s,0,100,15,100,24,29,32,29,38,18)
+fn reading(s, low) = concat(stamp(s),"     A  ",round(firstFuel(s,low)),"%     B  ",round(lastFuel(s)),"%")
+fn prompt(s) = pick(s < 5,"地面准备",pick(s < 14,"上升",pick(s < 25,"两级分离",pick(s < 41,"分段回收",pick(s < 49,"一级着陆","回收完成")))))

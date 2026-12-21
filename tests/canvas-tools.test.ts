@@ -120,6 +120,42 @@ if event.playing { frame.text(mark,"播放") } else { frame.text(mark,"暂停") 
 });
 
 const reusableExample=()=>JSON.parse(readFileSync(new URL("../skills/mg-canvas-diagrams/examples/reusable-app.json",import.meta.url),"utf8"));
+test("library, auto placement, member report and layout stage and undo as one live transaction",async()=>{
+  const b=board(),rev=b.revision();
+  const operations=JSON.parse(readFileSync(new URL("../skills/mg-canvas-diagrams/examples/library-app.json",import.meta.url),"utf8"));
+  const plan=await b.call("canvas_plan",{baseRevision:rev,retain:true,brief:true,operations});
+  assert.equal(b.editor.doc.scriptLibrary,undefined);
+  assert.equal(plan.scriptTrials[0].checkedSteps,1);
+  const [layout,library,check]=plan.appReports;
+  assert.equal(layout.columns,2);
+  assert.equal(library.modules[0].userCount,2);
+  assert.equal(library.modules[0].source,undefined);
+  assert.deepEqual(check.libraries,["pricing"]);
+  assert.equal(check.memberCount,2);
+  assert.deepEqual(check.members,[]);
+  assert.equal(check.compatibility.valid,true);
+  const saved=await b.call("canvas_edit",{baseRevision:rev,operationId:"lib",planId:plan.planId,brief:true});
+  assert.deepEqual(saved.appReports,plan.appReports);
+  const current=b.revision();
+  assert.equal(b.editor.doc.order.length,4);
+  const member=await b.call("canvas_plan",{baseRevision:current,operations:[{op:"inspectApp",id:"second",query:"out"},
+    {op:"inspectLibrary",name:"pricing",includeSource:true}]});
+  assert.equal(member.results[0].members[0].id,plan.appCopies[0].mapping.amount);
+  assert.equal(member.results[1].modules[0].source,"fn total(n) = n * 12");
+  const d=b.editor.doc,source=d.objects.second;
+  const legacy=board({document:{...d,objects:{...d.objects,second:{...source,
+    interaction:{...source.interaction!,parameters:{step:"手填",stepLocal:13}}}}},assets:[]});
+  const old=legacy.revision();
+  await legacy.call("canvas_edit",batch(old,"type-unsafe",[{op:"syncAppParameters",id:"second"}]),"INVALID");
+  const fixed=await legacy.call("canvas_edit",batch(old,"type-backup",[{op:"syncAppParameters",id:"second",repairTypes:true}]));
+  assert.equal(fixed.results[0].backups[0].backup,"stepLocal2");
+  assert.deepEqual(legacy.editor.doc.objects.second.interaction!.parameters,{step:1,stepLocal:13,stepLocal2:"手填"});
+  await b.call("canvas_edit",batch(current,"bad-module",[{op:"removeModule",name:"pricing"}]),"INVALID");
+  assert.equal(b.revision(),current);
+  await b.call("canvas_history",{action:"undo",baseRevision:current,operationId:"undo-lib"});
+  assert.equal(b.editor.doc.order.length,0);
+  assert.equal(b.editor.doc.scriptLibrary,undefined);
+});
 test("instantiateApp stages deterministic local groups, retains mapping and previews new members before one undo",async()=>{
   const b=board(),ops=reusableExample();
   const discovery=await b.call("canvas_read",{detail:"status",ops:["instantiateApp"],script:"app"});

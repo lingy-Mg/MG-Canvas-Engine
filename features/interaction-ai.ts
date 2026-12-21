@@ -45,6 +45,8 @@ export function scriptDirectory(){
   output["app.fn"]='fn total(n) = n * 12 定义纯函数。action add(n) { set count = count + n } 定义可在事件中调用的动作。先声明再使用。';
   output["app.use"]='在 app() 后、state 等声明前写 use common。common 是另一应用按钮的别名。只导入 fn 和 action，使用当前应用的状态和别名，不能在共享动作中 save。';
   output["app.instance"]='instance(source) 复用来源按钮整份逻辑，使用自己的别名、参数和状态。别名需指向正常可用的按钮，最多 16 个依赖、深度 8，禁止循环。';
+  output["app.library"]='先 setModule {name:"pricing",source:"fn cost(n)=12*n"}，再在 app() 下一行写 use library("pricing")。无须额外按钮。inspectLibrary 查看引用，removeModule 删除未使用模块。';
+  output["app.layout"]='instantiateApp 省略 x,y 时自动找空位。layoutApps {ids:["left","right"],layout:"row",gap:24} 整套排列，支持 column 或 grid。inspectApp {id:"left",limit:0} 查看范围和参数兼容性，syncAppParameters 仅补齐缺失默认值。';
   output["app.copy"]='用 {"op":"instantiateApp","id":"counter","newId":"second","x":960,"y":94} 复制整套应用。可选 parameters 覆盖同类型参数、members 加入额外对象、linked:false 展开为独立代码。用 mapping 找到新对象。';
   output["app.on"]='on press 响应主按钮，on reset 响应复位。on quantity { set count = number(event.value) } 使用别名绑定独立控件。event.value 为字符串，event.source 为来源别名。';
   output["app.save"]='仅按钮事件可用 save(record.text,total(count)) 规划持久写入。previewScript 只校验，返回 plannedWrites，不实际提交。';
@@ -53,7 +55,8 @@ export function scriptDirectory(){
   output["app.alias"]='副本的预演可在 event、watch 和 expect.objects 中写 @别名，固定指向当前实例绑定的对象，避免误读同名 ID。返回键名保留 @。';
   output["app.label"]='版本 2 按钮标题可写“登记 {param.step} 件”。检查副本时用 expect.objects 中相应按钮的 text 断言替换后的显示标题。';
   output["timeline"]='按钮脚本首行 timeline(秒数, seek=滑块, reset=复位按钮, rate=倍速选择, loop=循环开关)，命名参数可省。只读 event.time、event.duration、event.playing。查 frame 了解画面命令。';
-  output["frame.follow"]="(@成员,@已变换对象,dx?,dy?,缩放?,角度?) 自身或所在组跟随目标，偏移使用目标局部坐标";
+  output["frame.follow"]="(@成员,@已变换对象,dx?,dy?,缩放?,角度?) 保留原稿相对距离，再按目标局部坐标追加偏移。";
+  output["frame.attach"]="(@成员,@已变换对象,x,y,缩放?,角度?) 子件或整组原点固定在主体原点的局部坐标 (x,y)，随主体旋转和缩放，忽略原稿间距。";
   output["frame.visible"]="(@成员,条件) 显示或隐藏对象或所在组";
   output["frame.group"]="(@成员,dx,dy,缩放?,角度?) 整组以成员左上角为原点，缩放 0 隐藏。仅时间轴内可用";
   output["frame.pose"]="(@单个对象,dx,dy,缩放?,角度?) 位移量基于原始设计，角度单位为度";

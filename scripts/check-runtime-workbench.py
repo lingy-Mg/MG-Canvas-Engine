@@ -338,12 +338,80 @@ def check(browser, url):
     show("private")
     expect(panel).to_contain_text("公开输入")
     assert apps()["private"]["state"]["value"] == "公开输入"
+    legacy = linked_fixture()
+    legacy["id"] = "compatibility"
+    for item in legacy["objects"]:
+        if item["id"] in ["master", "copy"]:
+            item["interaction"]["parameters"] = {"limit": 3} if item["id"] == "master" else {"custom": True}
+    load(legacy)
+
+    def params():
+        result = read("full", ids=["master", "copy"])
+        return {r["object"]["id"]: r["object"]["interaction"]["parameters"] for r in result["objects"]}
+
+    def package(key):
+        button(key).press("F2")
+        section = page.locator(".mc-package")
+        section.locator(":scope > summary").click()
+        return section
+
+    initial = params()
+    section = package("copy")
+    section.locator(".mc-compat > summary").click()
+    section.get_by_role("button", name="补齐缺失参数").click()
+    assert params()["copy"] == {"custom": True, "limit": 3}
+    page.locator("#undo").click()
+    assert params() == initial
+    section = package("master")
+    section.get_by_text("管理参数", exact=True).click()
+    section.get_by_label("参数名", exact=True).fill("pace")
+    section.get_by_label("初值", exact=True).fill("7")
+    section.get_by_role("button", name="添加参数").click()
+    assert params() == {"master": {"limit": 3, "pace": 7}, "copy": {"custom": True, "limit": 3, "pace": 7}}
+    page.locator("#undo").click()
+    assert params() == initial
+    button("common").press("F2")
+    page.locator(".mc-code > summary").click()
+    original = code.input_value()
+    code.fill(original.replace("action bump()", "action bump(x)").replace("press{bump()}", "press{bump(1)}"))
+    rev = read("status")["revision"]
+    code.press("Control+Enter")
+    expect(page.locator(".mc-code output")).to_contain_text("参数数量")
+    assert read("status")["revision"] == rev
+    # A type mismatch cannot be repaired implicitly. If the local initial frame
+    # rejects the old value, show an explicit repair with a collision-free backup.
+    typed = linked_fixture()
+    typed["id"] = "typed"
+    master = next(o["interaction"] for o in typed["objects"] if o["id"] == "master")
+    copy = next(o["interaction"] for o in typed["objects"] if o["id"] == "copy")
+    master.update(script="app() state n=param.limit*2 frame.value(out,n)", parameters={"limit": 3})
+    copy.update(parameters={"limit": "十", "limitLocal": "已有", "custom": True})
+    load(typed)
+    section = package("copy")
+    section.get_by_role("button", name="转为独立脚本").click()
+    expect(section.locator(":scope > output")).to_contain_text("检查参数与关联脚本")
+    section.locator(".mc-compat > summary").click()
+    expect(section.locator(".mc-compat")).to_contain_text("limitLocal2")
+    section.get_by_role("button", name="按原件修复类型").click()
+    assert params()["copy"] == {"limit": 3, "limitLocal": "已有", "limitLocal2": "十", "custom": True}
+    page.locator("#undo").click()
+    assert params()["copy"] == copy["parameters"]
+    typed["id"] = "local"
+    master["script"] = "app() state n=number(param.limit) frame.value(out,n)"
+    copy["parameters"]["limit"] = "10"
+    load(typed)
+    section = package("copy")
+    section.get_by_role("button", name="转为独立脚本").click()
+    detached = read("full", ids=["copy"])["objects"][0]["object"]["interaction"]
+    assert detached["parameters"] == copy["parameters"] and "instance(" not in detached["script"]
+    button("copy").click()
+    expect(widget("outcopy")).to_contain_text("10")
     load({"format": "mg-canvas.project", "version": 3, "id": "empty", "objects": []})
     expect(page.locator(".mc-widget")).to_have_count(0)
     assert not apps()
     assert not errors, errors
     page.close()
-    print("OK two clocks, rollback, F2, conflict, slider, IME, live source edits, linked traces, redaction and project switch")
+    print("OK two clocks, rollback, F2, linked sources, redaction, parameter repair, typed backups, detach and undo")
 
 
 if __name__ == "__main__":

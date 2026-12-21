@@ -78,6 +78,13 @@ test("timeline helpers respect permissions, use named controls, and never dispat
   const code=componentCode(doc,"run",{version:2,kind:"button"},'timeline(5) frame.text(object("任务时钟"),clock(event.time))');
   assert.ok(compileScript(code.script!,contextFor(code,get),true).timeline);
   assert.ok(scriptHelp("frame")["frame.follow"]);
+  assert.ok(scriptHelp("frame")["frame.attach"]);
+  const mounted=player("timeline(1) frame.group(booster,20,30,2,90) frame.attach(legs,booster,0,12)").sample(0);
+  const base=mounted.objects.get(button.aliases!.booster.id)!,gear=mounted.objects.get(button.aliases!.legs.id)!;
+  assert.ok(base.kind==="path"&&gear.kind==="path");
+  assert.equal(gear.at.x,base.at.x-24);
+  assert.equal(gear.at.y,base.at.y);
+  assert.throws(()=>compile("timeline(1) frame.attach(legs,booster)"),/参数数量/);
   const frames=[{time:0,values:{fuelA:100}}];
   assert.deepEqual(scriptTrials([{op:"previewScript",index:0,id:"run",frames}]).scriptTrials![0].frames,frames);
 });

@@ -19,6 +19,10 @@ export async function runDiskBatch(document:BoardDocument,assets:readonly AssetP
 // Reopen the serialized artifact before publication. Keep original text and media out of tool output.
 export async function checkCreatedBoard(input:ProjectInput,expected:BoardDocument,vault:AssetVault,results?:Parameters<typeof interactionSummary>[0]){
   const {document,assets}=await readProjectInput(input);
+  const modules=Object.entries(expected.scriptLibrary??{});
+  if(modules.length!==Object.keys(document.scriptLibrary??{}).length||
+     modules.some(([key,value])=>document.scriptLibrary?.[key]!==value))
+    reject("INVALID","Script library changed during serialization");
   if(document.id!==expected.id||document.order.length!==expected.order.length||
     document.order.some((id,i)=>id!==expected.order[i]||document.objects[id].kind!==expected.objects[id].kind))
     reject("INVALID","Objects changed during serialization");

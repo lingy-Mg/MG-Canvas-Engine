@@ -139,7 +139,7 @@ export function prepareTimeline(doc:BoardDocument,c:Interaction,program:Program,
           objects.set(id,{...o,width,height});
         }else{
           let ids:readonly string[]=[id];
-          if(method==="group"||method==="follow"||method==="visible"){
+          if(method==="group"||method==="follow"||method==="attach"||method==="visible"){
             if(!groups.has(id)){
               const group=flowGroupOf(doc,id);
               if(!group&&method==="group")throw new Error("此对象没有所在的组");
@@ -163,10 +163,11 @@ export function prepareTimeline(doc:BoardDocument,c:Interaction,program:Program,
           if(parent){
             const key=item(parent).id,pose=poses.get(key);
             if(!pose)throw new Error("请先变换跟随目标 · "+parent);
-            // Inherit the parent's local axes. The child's authored displacement is preserved.
+            // follow adds to the original displacement. attach gives a fixed point
+            // on the parent even if the child was drawn or parked elsewhere.
             const x=o.at.x-pose.pivot.x,y=o.at.y-pose.pivot.y;
             const cos=Math.cos(pose.angle)*pose.scale,sin=Math.sin(pose.angle)*pose.scale;
-            const vx=x+dx,vy=y+dy;
+            const vx=method==="attach"?dx:x+dx,vy=method==="attach"?dy:y+dy;
             dx=finite(pose.dx+vx*cos-vy*sin-x);dy=finite(pose.dy+vx*sin+vy*cos-y);
             angle+=pose.angle;scale=hidden.has(key)?0:finite(scale*pose.scale,10);
           }

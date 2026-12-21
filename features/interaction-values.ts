@@ -3,7 +3,7 @@ import type {Field,Interaction,Reference,TaskRecord} from "../core/interactions.
 import {address} from "../core/binding-keys.ts";
 import {calendarDay} from "../core/calendar-date.ts";
 
-export type Lookup=(id:Id)=>BoardObject|undefined;
+export type Lookup=((id:Id)=>BoardObject|undefined)&{library?:import("../core/document.ts").BoardDocument["scriptLibrary"]};
 export const statusNames={todo:"待办",active:"进行中",blocked:"阻塞",done:"已完成"};
 export const controlField=(c:Interaction):Field=>c.field??(c.kind==="task"?"completed":c.target?"text":"value");
 export const controlSource=(id:Id,c:Interaction):Reference=>c.target??{id};

@@ -2,6 +2,7 @@ import { assertDocument, contentVersion, freezeData, objectAssetId, organization
 import {groupUnit,selectionGroupOf} from "../core/flow-groups.ts";
 import {mapReferences} from "../core/interactions.ts";
 import type {Reference} from "../core/interactions.ts";
+import {libraryReferences,moduleLinks,resolveAppSource} from "./interaction-linker.ts";
 import {getMap,planTopicPaste,selectedTopicTrees,withoutSelectedTopics} from "./mindmap.ts";
 import type {TopicRef} from "./mindmap.ts";
 import {detachEndpoints,missingTopic} from "./flow-ports.ts";
@@ -129,9 +130,42 @@ export function selectionDocument(doc:BoardDocument,selected:readonly Id[],hidde
     ...organization(baseVersion,objects,members),id:"clipboard-fragment",theme:doc.theme,order,objects,assets,
   };
 }
+/** Carry only the referenced sources. A normal paste into a different board
+ * must not install code or silently pick up another module with the same name. */
+function clipboardLibrary(doc:BoardDocument,fragment:BoardDocument){
+  if(!doc.scriptLibrary)return fragment;
+  const names=new Set<string>(),scriptLibrary:Record<string,string>={};
+  for(const id of fragment.order){
+    const c=fragment.objects[id].interaction;
+    if(c?.kind==="button")for(const name of moduleLinks(c).libraries??[])names.add(name);
+  }
+  for(const name of names){
+    const source=doc.scriptLibrary[name];
+    if(!source)continue;
+    scriptLibrary[name]=source;
+    for(const dependency of libraryReferences(source))names.add(dependency);
+  }
+  return Object.keys(scriptLibrary).length?{...fragment,scriptLibrary}:fragment;
+}
+function localizeClipboard(doc:BoardDocument,source:BoardDocument){
+  if(!source.scriptLibrary||Object.entries(source.scriptLibrary).every(([key,text])=>doc.scriptLibrary?.[key]===text))return source;
+  const objects={...source.objects};
+  const get=Object.assign((id:string)=>Object.hasOwn(source.objects,id)?source.objects[id]:undefined,{library:source.scriptLibrary});
+  for(const id of source.order){
+    const item=source.objects[id],c=item.interaction;
+    if(c?.kind!=="button")continue;
+    const links=moduleLinks(c);
+    if(!links.libraries?.length)continue;
+    const {source:script}=resolveAppSource(c,get);
+    const aliases=Object.fromEntries(Object.entries(c.aliases??{}).filter(([key])=>!links.uses.includes(key)));
+    objects[id]={...item,interaction:{...c,script,aliases}};
+  }
+  return {...source,objects};
+}
 export function captureClipboard(doc:BoardDocument,selected:readonly Id[],vault:AssetVault,hidden?:ReadonlySet<Id>,ranges?:ReadonlyMap<Id,ReadonlySet<Id>>):ClipboardFragment|undefined{
-  const source=selectionDocument(doc,selected,hidden,ranges);
-  if(!source)return;
+  const selectedDoc=selectionDocument(doc,selected,hidden,ranges);
+  if(!selectedDoc)return;
+  const source=clipboardLibrary(doc,selectedDoc);
   const payloads=Object.keys(source.assets).map(id=>{
     const payload=vault.get(id);if(!payload)throw new Error("找不到要复制的图片原始数据。");
     return payload;
@@ -291,7 +325,7 @@ function paste(editor:EditorSession,vault:AssetVault,fragment:ClipboardFragment,
         assetPatches.add(asset.id);patches.push({op:"putAsset",value:asset});
       }
     }
-    const copies=cloneFragment(before,fragment.document,assetIds,delta);
+    const copies=cloneFragment(before,localizeClipboard(before,fragment.document),assetIds,delta);
     if(!copies)return false;
     for(const patch of movePatches(copies.objects))patches.push(patch);
     if(copies.groupPatch)patches.push(copies.groupPatch);

@@ -15,7 +15,10 @@ import {isComponent} from "./components.ts";
 import {entries,entry,ownerId,topicOf} from "./interaction-entries.ts";
 import {Dependencies,referenceKey as keyOf} from "./interaction-dependencies.ts";
 const fail=(message:string):never=>{throw new Error(message);};
-export const lookup=(doc:BoardDocument):Lookup=>id=>Object.hasOwn(doc.objects,id)?doc.objects[id]:undefined;
+export const lookup=(doc:BoardDocument):Lookup=>{
+  const get=(id:string)=>Object.hasOwn(doc.objects,id)?doc.objects[id]:undefined;
+  return doc.scriptLibrary?Object.assign(get,{library:doc.scriptLibrary}):get;
+};
 const integer=(value:string,min:number,max:number)=>{
   if(!/^-?\d+$/.test(value)||Number(value)<min||Number(value)>max)fail("需要 "+min+" 至 "+max+" 的整数");
   return Number(value);

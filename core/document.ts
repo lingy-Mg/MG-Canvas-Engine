@@ -9,6 +9,7 @@ import {isMindStructureData,isMindStructureOptions} from "./mind-structure.ts";
 import type {MindStructureData,MindStructureOptions} from "./mind-structure.ts";
 import {isId} from "./id.ts";
 import {validScriptIdentities,type ScriptIdentities} from "./script-identities.ts";
+import {validScriptLibrary,type ScriptLibrary} from "./script-library.ts";
 import {stabilize,validAxisKeys} from "./binding-keys.ts";
 import {validWork,validInteraction} from "./interactions.ts";
 import type {Work,Interaction} from "./interactions.ts";
@@ -117,6 +118,7 @@ export type FlowGroups=Readonly<{baseVersion:ObjectVersion;members:GroupMembers}
 export type BoardDocument = Readonly<{
   schemaVersion:ObjectVersion|5|8; flowGroups?:FlowGroups;
   scriptObjects?:ScriptIdentities;
+  scriptLibrary?:ScriptLibrary;
   layerLocks?:Readonly<{baseVersion:ObjectVersion;ids:readonly Id[]}>; id: Id; theme: string; objects: Readonly<Record<Id, BoardObject>>;
   assets: Readonly<Record<Id, BoardAsset>>; order: readonly Id[];
 }>;
@@ -403,7 +405,8 @@ function validateStructure(input: unknown,owned=false): readonly ValidationIssue
   if (!isRecord(input)) return [{ path: "$", message: "expected document object" }];
   if (!inList(input.schemaVersion,DOCUMENT_SCHEMA_VERSIONS)) return [{ path: "schemaVersion", message: "unsupported format version" }];
   if (!isId(input.id)) add("id", "invalid id");
-  if (!allowedKeys(input, ["schemaVersion", "id", "theme", "objects", "assets", "order","scriptObjects",...(input.schemaVersion>=5?["flowGroups"]:[]),...(input.schemaVersion>=8?["layerLocks"]:[])])) add("$", "unexpected document fields");
+  if (!allowedKeys(input, ["schemaVersion", "id", "theme", "objects", "assets", "order","scriptObjects","scriptLibrary",...(input.schemaVersion>=5?["flowGroups"]:[]),...(input.schemaVersion>=8?["layerLocks"]:[])])) add("$", "unexpected document fields");
+  if("scriptLibrary" in input&&!validScriptLibrary(input.scriptLibrary))add("scriptLibrary","代码库名称或源码无效，最多 64 个模块，每个最多 16 KiB");
   if (typeof input.theme !== "string") add("theme", "expected theme token");
   if (!isRecord(input.objects) || !isRecord(input.assets) || !Array.isArray(input.order)) {
     add("$", "expected objects, assets and order collections");

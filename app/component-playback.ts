@@ -205,7 +205,8 @@ export function componentPlayback(host:Host,face:(id:string)=>HTMLElement|undefi
       if(!permissions&&p.doc===e.doc)continue;
       const groupChange=p.doc.flowGroups?.members!==e.doc.flowGroups?.members;
       const deps=p.program.dependencies??[];
-      const changedSource=deps.some(id=>!available(id)||p.doc.objects[id]?.interaction?.script!==e.doc.objects[id]?.interaction?.script);
+      const changedSource=deps.some(id=>!available(id)||p.doc.objects[id]?.interaction?.script!==e.doc.objects[id]?.interaction?.script)||
+        p.program.libraries?.some(name=>p.doc.scriptLibrary?.[name]!==e.doc.scriptLibrary?.[name]);
       const touched=permissions||groupChange||changedSource||deps.some(id=>p.doc.objects[id]!==e.doc.objects[id])||
         [...p.frame?.objects.keys()??[]].some(id=>p.doc.objects[id]!==e.doc.objects[id])||
         Object.values(p.config.aliases??{}).some(ref=>p.doc.objects[ref.id]!==e.doc.objects[ref.id]);

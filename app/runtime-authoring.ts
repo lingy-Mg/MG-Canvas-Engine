@@ -6,6 +6,7 @@ import {tokenize} from "../features/interaction-script.ts";
 import {contextFor} from "../features/interaction-programs.ts";
 import {lookup} from "../features/interaction-edits.ts";
 import {scriptSuggestions} from "./interaction-script-editor.ts";
+import {openLibrary,moduleSignatures,importLine} from "./code-library.ts";
 import {btn,el,input,type Host} from "./interaction-ui.ts";
 
 /** Enhance the existing editor without a second script format, modal or mode. */
@@ -37,7 +38,8 @@ export function attachRuntimeAuthoring(code:HTMLTextAreaElement,host:Host,item:C
     moduleNames.clear();
     library.hidden=!library.hidden&&modules===shared;
     modules=shared;
-    query.placeholder=shared?"搜索按钮、函数或动作名":"搜索引用名、编号或对象名称";
+    query.placeholder=shared?"搜索模块、按钮、函数或动作":"搜索引用名、编号或对象名称";
+    manage.hidden=!shared;
     query.value="";
     insert.setAttribute("aria-expanded",String(!library.hidden&&!shared));
     reuse.setAttribute("aria-expanded",String(!library.hidden&&shared));
@@ -45,8 +47,13 @@ export function attachRuntimeAuthoring(code:HTMLTextAreaElement,host:Host,item:C
     render();query.focus();
   }
   const insert=btn("插入引用",()=>toggle(false)),reuse=btn("共享函数",()=>toggle(true));
+  const manage=btn("管理代码库",()=>{
+    openLibrary(host);
+    document.querySelector("dialog.mc-script-library")?.addEventListener("close",()=>{moduleNames.clear();render();},{once:true});
+  });
+  manage.hidden=true;
   reuse.setAttribute("aria-expanded","false");
-  reuse.title="查找其他应用的函数与动作，插入共享代码引用";
+  reuse.title="查找代码库和其他应用中的函数与动作，插入共享代码引用";
   insert.setAttribute("aria-expanded","false");
   const change=()=>{
     const s=code.value.slice(0,code.selectionStart);
@@ -57,7 +64,7 @@ export function attachRuntimeAuthoring(code:HTMLTextAreaElement,host:Host,item:C
     library.hidden=true;insert.setAttribute("aria-expanded","false");reuse.setAttribute("aria-expanded","false");
     code.focus();code.dispatchEvent(new Event("input",{bubbles:true}));
   };
-  function useModule(key:string,ref:string){
+  function useModule(key:string,ref:string,named=false){
     try{
       const tokens=tokenize(code.value);
       let end=0;
@@ -69,8 +76,9 @@ export function attachRuntimeAuthoring(code:HTMLTextAreaElement,host:Host,item:C
           if(token.s===")"&&--depth===0){end=token.offset+1;break;}
         }
         if(!end)throw new Error("请补全 app 的右括号");
-        const config=componentCode(e.doc,item.id,c,code.value);
-        if(moduleLinks(config).uses.some(k=>config.aliases?.[k]?.id===key))throw new Error("已引用该按钮的共享代码");
+        if(tokens.find(t=>t.offset>=end)?.s===";")end=tokens.find(t=>t.offset>=end)!.offset+1;
+        const config=componentCode(e.doc,item.id,c,code.value),links=moduleLinks(config);
+        if(named?links.libraries?.includes(key):links.uses.some(k=>config.aliases?.[k]?.id===key))throw new Error("已引用该模块");
       }
       code.setSelectionRange(end,end);
       paste((end?"\n":(code.value?"\n":"")+"app()\n")+"use "+ref+"\n");
@@ -87,7 +95,15 @@ export function attachRuntimeAuthoring(code:HTMLTextAreaElement,host:Host,item:C
     }
     if(modules){
       const available=(id:string)=>!e.isHidden(id)&&!e.isLocked(id)&&!host.covered(id);
+      for(const [name,source] of Object.entries(doc.scriptLibrary??{})){
+        const names=moduleSignatures(source);
+        if(q&&!(name+" "+names.join(" ")).toLowerCase().includes(q))continue;
+        const option=btn(name,()=>useModule(name,importLine(name).slice(4),true));
+        option.append(el("small","代码库 · "+names.join(" · ")));option.title=importLine(name);rows.push(option);
+        if(rows.length>=24)break;
+      }
       for(const key of doc.order){
+        if(rows.length>=24)break;
         const target=doc.objects[key],definition=target.interaction;
         if(key===item.id||definition?.kind!=="button"||!definition.script||definition.disabled||definition.settings?.readOnly||
           !/^(?:\s|\/\/[^\n]*\n)*app\s*\(/.test(definition.script)||!available(key))continue;
@@ -109,7 +125,7 @@ export function attachRuntimeAuthoring(code:HTMLTextAreaElement,host:Host,item:C
           if(rows.length>=24)break;
         }catch{/* A malformed or unavailable provider cannot be offered. */}
       }
-      matches.replaceChildren(...(rows.length?rows:[el("p","可共享其他应用按钮里定义的 fn 函数和 action 动作。")]));
+      matches.replaceChildren(...(rows.length?rows:[el("p","可在代码库中新建模块，或引用其他应用里的 fn 函数和 action 动作。")]));
       return;
     }
     for(const [alias,ref] of Object.entries(c.aliases??{})){
@@ -127,7 +143,7 @@ export function attachRuntimeAuthoring(code:HTMLTextAreaElement,host:Host,item:C
     matches.replaceChildren(...(rows.length?rows:[el("p","未找到匹配的对象")]));
   }
   query.oninput=render;
-  library.append(query,matches);
+  library.append(query,manage,matches);
   for(const type of ["focus","input","keyup","pointerup","select"])code.addEventListener(type,change);
   code.addEventListener("script-error",event=>{assistant.error((event as CustomEvent).detail);change();});
   code.title="Ctrl + 空格补全，F1 查语法，Ctrl + Enter 保存";

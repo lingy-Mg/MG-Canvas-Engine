@@ -86,6 +86,12 @@
 
 只需状态时可传 `{"detail":"runtime","ids":["second"],"fields":["count"],"trace":false}`。过滤的键不存在时会省略。定位错误再传 `trace:true`，可查看赋值源按钮和行号 `changes`、保存目标位置 `saved`、错误摘要 `failure`。每个事件最多列出 8 个赋值和 8 个保存位置，不传旧值、新值或保存内容。标记 `redacted:true` 的敏感实例只返回基本运行信息。
 
+### 从空板搭建可复用应用
+
+用 `canvas_read` 的 `{"detail":"status","script":"app","ops":["setModule","inspectLibrary","inspectApp","instantiateApp","layoutApps"]}` 核对连接。用普通 `canvas_plan` 传[计价器数组](../skills/mg-canvas-diagrams/examples/library-app.json)和当前 `baseRevision`，设置 `retain:true,brief:true`。检查 `appReports` 的模块调用数、布局边界、参数兼容性，`scriptTrials` 的验算步数与排版审查。用同一修订和 `planId` 提交 `canvas_edit`，附新的 `operationId`。只查成员或模块时用普通 `canvas_plan`，无需提交。详见[操作字段](AI-CLI.md#独立代码库自动布局和参数检查)。
+
+模块编辑后，受影响的运行实例需重启。读取 `detail:"runtime",trace:true` 时变更位置可能包含 `library` 和模块中的行号。检查真实画面时先用 `canvas_view` 取景，再用 `canvas_snapshot` 对照，快照中的矢量控件与工作台控件可能有差异。完整的浏览器 WebMCP 建图流程见[逐星 07](../scripts/aurora-demo/README.md#从空白画板实时生成逐星-07)。
+
 ### 从已有应用创建副本
 
 用 `canvas_read` 一次查 `{"detail":"status","script":"app","ops":["instantiateApp","previewScript"]}`。以[可复用计数器](../skills/mg-canvas-diagrams/examples/reusable-app.json)为例，以下请求从原按钮再创建一个步长为 4 的副本。传给普通 `canvas_plan`，不能用仅接受预演的 `trialsOnly`。

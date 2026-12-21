@@ -90,7 +90,8 @@ function oldProviders(c:Interaction){
     return new Set<string>();
   }
 }
-const names=(tokens:Token[])=>new Set(tokens.filter((_,i)=>tokens[i-1]?.s!==".").map(t=>t.s));
+const names=(tokens:Token[])=>new Set(tokens.filter((t,i)=>tokens[i-1]?.s!=="."&&
+  !(t.s==="library"&&tokens[i-1]?.s==="use"&&tokens[i+1]?.s==="(")).map(t=>t.s));
 
 /** configureScript can pass back an old alias dictionary with a replacement
  * script. Release obsolete code-only slots before checking their availability. */
@@ -168,6 +169,6 @@ export function componentCode(doc:BoardDocument,id:string,c:Interaction,source:s
   if(!validInteraction(next))throw new Error("配置超出限制，请检查脚本和引用数量");
   // Resolve against the proposed owner. Its previous script must not make a
   // self-reference or a cycle look like a valid link while the editor saves.
-  if(linked&&get(id))resolveAppSource(next,key=>key===id?{...get(id)!,interaction:next}:get(key));
+  if(linked&&get(id))resolveAppSource(next,Object.assign((key:string)=>key===id?{...get(id)!,interaction:next}:get(key),get));
   return next;
 }

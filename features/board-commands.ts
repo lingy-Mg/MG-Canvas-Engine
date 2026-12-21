@@ -64,7 +64,13 @@ function keys(input: Record<string, unknown>, allowed: string[]) {
 }
 const interactionFields={
   control:["id","x","y","label","width","height","config"],
-  instantiateApp:["id","newId","x","y","members","parameters","linked"],
+  instantiateApp:["id","newId","x","y","members","parameters","linked","direction","gap","avoid"],
+  layoutApps:["ids","layout","columns","gap","align","x","y","avoid"],
+  inspectApp:["id","offset","limit","query"],
+  syncAppParameters:["id","repairTypes"],
+  setModule:["name","source"],
+  removeModule:["name"],
+  inspectLibrary:["name","includeSource"],
   configureScript:["id","config","group"],
   previewScript:["id","group","clicked","selection","steps","watch","checksOnly"],
   reviewRecords:["id","group","offset","limit","choices"],
@@ -104,7 +110,9 @@ export function scriptTrials(results:readonly OperationResult[]=[]){
 }
 export function interactionSummary(results:readonly OperationResult[]=[]){
   const copies=results.filter(r=>r.op==="instantiateApp");
-  if(!copies.length)return scriptTrials(results);
+  const reports=results.filter(r=>r.op==="inspectApp"||r.op==="inspectLibrary"||r.op==="syncAppParameters"||r.op==="layoutApps");
+  const summary={...scriptTrials(results),...(reports.length?{appReports:reports.slice(0,8),reportCount:reports.length}:{})};
+  if(!copies.length)return summary;
   const appCopies=copies.slice(0,8).map(copy=>{
     const {id,newId,mapping,groupIds}=copy;
     const memberCount=Object.keys(mapping as Record<string,string>).length;
@@ -113,7 +121,7 @@ export function interactionSummary(results:readonly OperationResult[]=[]){
     return {...copy,mapping:{[String(id)]:newId},memberCount,mappingTruncated:true,
       groupCount,groupIds:(groupIds as string[]).slice(0,32)};
   });
-  return {...scriptTrials(results),appCopies,copyCount:copies.length};
+  return {...summary,appCopies,copyCount:copies.length};
 }
 function newId(value:unknown,prefix:string,exists:(id:string)=>boolean):string {
   if(value!==undefined){
@@ -333,6 +341,41 @@ function prepare(editor: EditorSession, input: unknown,detachEdgesOnRemove:boole
     const op = record(raw), name = string(op.op, "op") as keyof typeof operationFields;
     if (!Object.hasOwn(operationFields, name)) reject("INVALID", "Unknown operation: " + name);
     keys(op, ["op", ...operationFields[name]]);
+    if(name==="setModule"||name==="removeModule"||name==="inspectLibrary"||
+       name==="layoutApps"||name==="inspectApp"||name==="syncAppParameters"){
+      if(!interactionCommands)reject("INVALID","Interaction tools have not loaded");
+      const current=stagedDocument(),hidden=editor.hiddenIdsFor(current);
+      const available=(key:string)=>!!objectById(current,key)&&!hidden.has(key)&&!editor.isLocked(key);
+      const base={index,op:name};
+      if(name==="setModule"||name==="removeModule"){
+        const key=string(op.name,"module name");
+        const source=name==="setModule"?string(op.source,"module source"):null;
+        const tx=interactionCommands.libraryPlan(current,key,source,available);
+        patches.push(...tx.patches);
+        results.push({...base,name:key,changed:!!tx.patches.length});
+      }else if(name==="inspectLibrary"){
+        results.push({...base,...interactionCommands.inspectLibrary(current,op,available)});
+      }else if(name==="layoutApps"){
+        const {objects:moved,frames:_,...plan}=interactionCommands.layoutApps(current,op,available);
+        for(const item of moved)put(item);
+        results.push({...base,...plan,moved:moved.length});
+      }else{
+        const id=string(op.id,"application ID");
+        if(!available(id))reject("CONFLICT","Expected an accessible application");
+        if(name==="inspectApp")results.push({...base,...interactionCommands.inspectApp(current,id,op,available)});
+        else{
+          if(op.repairTypes!==undefined&&typeof op.repairTypes!=="boolean")reject("INVALID","repairTypes must be boolean");
+          const repair=op.repairTypes?interactionCommands.repairParameterTypes(current,id,available):undefined;
+          const changes=repair?.patches??interactionCommands.syncAppParameters(current,id,available);
+          for(const change of changes){
+            if(change.op!=="putObject")reject("INVALID","Expected parameter changes only");
+            put(change.value);
+          }
+          results.push({...base,id,updated:changes.length,...(repair?{backups:repair.backups}:{})});
+        }
+      }
+      return;
+    }
     if(name==="instantiateApp"){
       if(!interactionCommands)reject("INVALID","Interaction tools have not loaded");
       const current=stagedDocument(),hidden=editor.hiddenIdsFor(current),existing=current.flowGroups?.members??{};
@@ -341,12 +384,18 @@ function prepare(editor: EditorSession, input: unknown,detachEdgesOnRemove:boole
       if(!isId(id)||!Object.hasOwn(current.objects,id))reject("NOT_FOUND","Unknown application ID: "+id);
       if(!available(id))reject("CONFLICT","Source application is locked or hidden");
       newId(copy,"application",key=>objects.has(key)||Object.hasOwn(current.assets,key)||Object.hasOwn(existing,key));
-      const {objects:added,groups,mapping}=interactionCommands.instantiateApp(current,op,available);
+      if((op.x===undefined)!==(op.y===undefined))reject("INVALID","Supply both x and y, or omit both for automatic placement");
+      if(op.avoid!==undefined&&typeof op.avoid!=="boolean")reject("INVALID","avoid must be boolean");
+      const auto=op.x===undefined;
+      if(auto&&op.avoid===false)reject("INVALID","Explicit x and y required for avoid:false");
+      if(!auto&&!op.avoid&&(op.direction!==undefined||op.gap!==undefined))reject("INVALID","Set avoid:true for gap or direction with explicit coordinates");
+      const position=auto||op.avoid?interactionCommands.placeApp(current,op,available):undefined;
+      const {objects:added,groups,mapping}=interactionCommands.instantiateApp(current,{...op,...position},available);
       if((copiedObjects+=added.length)>1000)reject("TOO_LARGE","A batch supports up to 1000 copied application objects");
       const groupIds=Object.keys(groups),group=groupIds.find(key=>groups[key].includes(copy));
       for(const item of added)put(item);
       if(groupIds.length)setGroups({...existing,...groups});
-      results.push({index,op:name,id,newId:copy,linked:op.linked!==false,mapping,groupIds,...(group?{group}:{})});
+      results.push({index,op:name,id,newId:copy,linked:op.linked!==false,mapping,groupIds,...(group?{group}:{}),...position});
       return;
     }
     if(Object.hasOwn(interactionFields,name)||["update","remove","topic","cell","fitTableRows","moveTopic"].includes(name)||Object.hasOwn(structureFields,name)){

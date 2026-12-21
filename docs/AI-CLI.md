@@ -660,7 +660,31 @@ node scripts/mgcanvas.mjs replay --file 验收计数.mgcanvas --ops "$examples/r
 
 源码会话已连接工作台时可用 `node scripts/mgcanvas.mjs runtime --session 会话描述文件 --id 主按钮ID` 查询实际状态。该命令只读，支持 `--rev`、`--limit` 和 `--offset`。桌面 MCP 用 [canvas_read 与 canvas_plan](Desktop-MCP.md#检查运行中的应用)。
 
+### 独立代码库、自动布局和参数检查
+
+[原生计价器操作数组](../skills/mg-canvas-diagrams/examples/library-app.json)从空白画板创建模块、显示和两套应用，自动排列并验算。运行以下命令前请给 `new` 选择新的输出路径。
+
+```powershell
+$cli = "skills/mg-canvas-diagrams/examples/mgcanvas.py"
+python -X utf8 $cli --repo . tools --op layoutApps
+python -X utf8 $cli --repo . tools --script app
+python -X utf8 $cli --repo . new "计价器.mgcanvas" --ops skills/mg-canvas-diagrams/examples/library-app.json --check
+```
+
+| 操作 | 用法 |
+| --- | --- |
+| `setModule` | 传 `name,source` 新建或更新工程级代码。示例为 `{"op":"setModule","name":"pricing","source":"fn total(n) = n * 12"}`。调用方在 `app()` 后另起一行写 `use library("pricing")`。语法、依赖和容量见[手册](Scripting.md#把共用计算放进代码库)。 |
+| `inspectLibrary` | 缺省列出模块名、源码长度和调用数。按 `name` 查询可用调用者、依赖此模块的库和诊断。仅在传名称时支持 `includeSource:true`。 |
+| `removeModule` | 传 `name` 删除无引用模块。在同批中先解除引用。 |
+| `inspectApp` | 按主按钮 `id` 查整体边界、成员角色、代码依赖及 `compatibility`。成员默认 12 条，`limit` 取 0–100，0 仅摘要。传 `query` 筛选名称、别名、编号或类型，按 `nextOffset` 继续。 |
+| `syncAppParameters` | 指定 `id` 补齐兼容的默认值。只有确认需要修复指定副本的类型冲突时，显式传 `repairTypes:true`。原值按 `backups` 中的名称另存，并使用原件的同名默认值。不足以存放备份时整批拒绝。 |
+| `layoutApps` | `{"op":"layoutApps","ids":["counter","second"],"layout":"row","gap":32}`。按 1–100 个控件或应用主按钮的顺序，横排、竖排或网格，`layout` 可取 `row,column,grid`，默认网格。网格可指定 `columns` 为 1–100，`align` 为 `start,center,end`，`gap` 为 0–2000 的整数，默认 24。可设整体边界左上角 `x,y`。默认避开其他内容，指定 `avoid:false` 可放在背景上。 |
+
+各操作使用同一事务内的最新草稿。建图校验和实时 `brief:true` 的 `appReports` 包含前 8 条布局、成员、库查询或参数同步结果，`reportCount` 是总数。布局看 `x,y,width,height,shifted,moved`，其中 `moved` 是变更对象数。完整回执见 `results`。预演用 `canvas_plan`，纯检查不提交。动画子件按主体局部坐标定位可用 `frame.attach`，原稿位置保留时用 `frame.follow`。
+
 ### 复制应用和复用逻辑
+
+`{"op":"instantiateApp","id":"counter","newId":"second"}` 默认向右找空位。需要向下传 `direction:"down"`，可选 `gap`。明确指定坐标须同时提供 `x,y`，默认不避让，显式加 `avoid:true` 时才会调整位置。自动放置的回执含最终主按钮坐标和 `shifted`。
 
 [三套验收计数器示例](../skills/mg-canvas-diagrams/examples/reusable-app.json)先定义通用规则，再创建一个步长为 1 的主按钮，最后复制出步长为 2、3 的两份面板。每个面板都有独立的显示组件与计数状态。修改通用规则后，第一份和第二份会采用新逻辑，第三份保留复制时的逻辑。
 

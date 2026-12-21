@@ -8,6 +8,7 @@ import {fromLibrary,type LibraryItem} from "../features/component-library.ts";
 import {families,matchFamily,componentName,type Family} from "../features/component-catalog.ts";
 import {isComponent,type InsertKind,type Component} from "../features/components.ts";
 import {btn,el,input,type Host} from "./interaction-ui.ts";
+import {openLibrary} from "./code-library.ts";
 import {componentPanel,type ComponentActions} from "./component-panel.ts";
 import {drawFace} from "./component-face.ts";
 import {componentGestures} from "./component-gestures.ts";
@@ -195,7 +196,7 @@ export function componentSurface(host:Host,actions:ComponentActions){
   more.append(el("summary","管理"),menu);
   function populate(){
     const run=(fn:()=>void)=>()=>{more.open=false;hideShelf();fn();};
-    menu.replaceChildren(btn("编程对象",run(actions.objects)),btn("组件列表",run(actions.list)),btn("表格绑定",run(actions.table)),btn("任务甘特图",run(actions.gantt)),
+    menu.replaceChildren(btn("编程对象",run(actions.objects)),btn("组件列表",run(actions.list)),btn("共享代码库",run(()=>openLibrary(host))),btn("表格绑定",run(actions.table)),btn("任务甘特图",run(actions.gantt)),
       actions.authorized()?btn("撤销脚本授权",run(actions.revoke)):btn("审核自动脚本",run(actions.authorize)));
   }
   more.ontoggle=populate;

@@ -11,6 +11,8 @@ import {codeSection} from "./component-code.ts";
 import {timelineScript} from "../features/interaction-animation.ts";
 import {runtimeInspector} from "./runtime-inspector.ts";
 import {appPackageTools} from "./app-package-tools.ts";
+import {appLayoutTools} from "./app-layout-tools.ts";
+import {openLibrary} from "./code-library.ts";
 import type {ComponentPlayback} from "./component-playback.ts";
 import {btn,choose,el,input,labelled,row,type Host} from "./interaction-ui.ts";
 
@@ -30,12 +32,15 @@ export function componentPanel(host:Host,actions:ComponentActions){
   root.setAttribute("aria-label","组件属性");root.hidden=true;
   view.append(root);
   let current:Component|undefined,closed:string|undefined;
+  let layout:ReturnType<typeof appLayoutTools>|undefined,multiple:string|undefined,closedMultiple:string|undefined;
   let debug:ReturnType<typeof runtimeInspector>|undefined;
   let geometry:ReturnType<NonNullable<Host["componentGeometry"]>>;
-  host.signal.addEventListener("abort",()=>geometry?.dispose(),{once:true});
+  host.signal.addEventListener("abort",()=>{geometry?.dispose();layout?.dispose();},{once:true});
   let moved:{before:typeof e.camera;after:typeof e.camera}|undefined;
   const hide=(restore=false)=>{
     debug=undefined;
+    if(multiple)closedMultiple=multiple;
+    multiple=undefined;layout?.dispose();layout=undefined;
     geometry?.dispose();geometry=undefined;
     closed=current?.id;root.hidden=true;current=undefined;
     if(restore&&moved&&e.camera===moved.after&&!e.busy)e.setCamera(moved.before);
@@ -43,6 +48,7 @@ export function componentPanel(host:Host,actions:ComponentActions){
   };
   function show(item:Component,force=false){
     if(!force&&(current===item||item.id===closed))return;
+    layout?.dispose();multiple=closedMultiple=undefined;
     closed=undefined;
     const {id,label,interaction:c}=item,{kind,settings:p}=c,generation=e.generation;
     const opening=current?.id!==id,owner=ownerOf(c),title=componentName(c);
@@ -105,7 +111,8 @@ export function componentPanel(host:Host,actions:ComponentActions){
     function section(title:string){body.append(el("h3",title));}
     const name=field("标题",label,v=>put({...item,label:v.trim()}));
     const source=codeSection(host,item,actions);
-    function goToLine(line:number,sourceId?:string){
+    function goToLine(line:number,sourceId?:string,library?:string){
+      if(library)return openLibrary(host,library,line);
       if(!sourceId||sourceId===id)return source.goToLine(line);
       if(source.hasDraft())return warn("当前脚本有未保存的修改，请先保存再查看引用的脚本");
       const target=e.doc.objects[sourceId];
@@ -116,6 +123,8 @@ export function componentPanel(host:Host,actions:ComponentActions){
     }
     debug=timelineScript(c)&&actions.runtime?runtimeInspector(item,actions.runtime,goToLine):undefined;
     if(debug)body.append(debug.root,appPackageTools(host,item,goToLine,source.hasDraft));
+    layout=appLayoutTools(host,[id],source.hasDraft);
+    body.append(layout.root);
     name.placeholder="可留空";
     if(!["button","form"].includes(kind)){
       const title=input("","checkbox");
@@ -299,9 +308,29 @@ export function componentPanel(host:Host,actions:ComponentActions){
     event.stopPropagation();
   });
   function sync(){
+    if(e.selectedIds.length>1&&e.selectedIds.length<=1000&&!e.selectionLocked){
+      const ids=e.selectedIds.filter(id=>isComponent(e.doc.objects[id]));
+      if(ids.length&&ids.length<=100){
+        const groups=new Set(ids.map(id=>e.groupAt(id)).filter(Boolean));
+        const selection=e.selectedIds.join("/");
+        if(selection===multiple||selection===closedMultiple)return;
+        // A group may also contain labels or lines. Keep ordinary multi-object
+        // selections on the existing inspector when there are unrelated objects.
+        if(e.selectedIds.every(id=>isComponent(e.doc.objects[id])||groups.has(e.groupAt(id)))){
+          hide();closed=closedMultiple=undefined;multiple=selection;
+          const head=el("header"),close=btn("×",()=>hide(true),"mc-close");
+          close.setAttribute("aria-label","关闭组件排列");
+          head.append(el("strong","组件排列"),el("small",ids.length+" 个组件"),close);
+          const body=el("div","","mc-fields");
+          layout=appLayoutTools(host,ids);
+          body.append(layout.root);
+          root.replaceChildren(head,body);root.hidden=false;root.scrollTop=0;return;
+        }
+      }
+    }
     const item=e.selectedIds.length===1?e.doc.objects[e.selectedIds[0]]:undefined;
     if(isComponent(item)&&!e.isHidden(item.id)&&!e.isLocked(item.id)){show(item);return;}
-    hide();closed=undefined;
+    hide();closed=closedMultiple=undefined;
   }
   return {root,hide,show,sync,inspect:()=>debug?.refresh()};
 }

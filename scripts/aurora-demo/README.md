@@ -1,5 +1,22 @@
 # 画板应用演示
 
+## 从空白画板实时生成逐星 07
+
+运行以下命令。需要本机 Chrome 和 Python Playwright。测试使用独立临时浏览器上下文，不接管用户正在编辑的画板。只创建一个空白文档壳，所有图形、控件、模块、组合和布局都通过工作台的 WebMCP 预演和提交。
+
+```powershell
+npm run build
+python -X utf8 scripts/aurora-demo/build-live.py
+node --test tests/live-lab.test.ts tests/app-layout.test.ts tests/app-compatibility.test.ts tests/module-library.test.ts
+python -X utf8 scripts/check-app-layout.py
+python -X utf8 scripts/check-code-library.py
+python -X utf8 scripts/check-runtime-workbench.py
+```
+
+[生成器](live-lab.mjs)仅准备操作参数和断言，使用[库源码](coast-library.mgs)和[主程序](coast-flight.mgs)。[浏览器脚本](build-live.py)检查空工作台，调用 `canvas_plan`、`canvas_edit`、`canvas_view`、`canvas_read`、`canvas_snapshot`，实际操作控件并用 `canvas_history` 撤销试写。出厂工程在试写前由工作台导出，重开后再次预演。回执、操作数组、工程与截图在 `dist/qa/launch-lab/`。提交的[工程副本](../../docs/fixtures/Stella-07.mgcanvas)可直接打开。曲线和参数仅作演示。
+
+## 旧版与兼容场景
+
 [凌霄一号](../../docs/fixtures/Launch-Console.mgcanvas)的塔架、两段弹体、尾焰、支腿、降落伞、场景和仪表均为可编辑的原生对象。时间、速度、燃料等数值为展演数据。选「手动开伞」，启动或拖到第 31 秒，点「手动开伞」。拖到第 36 秒，点「标记此刻」和「写入画板」。任务时钟在第 6 秒归零。选中「启动发射」按 F2 可看[完整脚本](launch.mgs)，从「运行状态」点事件行号查看赋值。
 
 [双店订货](../../docs/fixtures/Order-Workbench.mgcanvas)的两个「+ 1」主按钮使用[同一脚本](order.mgs)，每组有自己的控件和报价表。点商品、会员或数量就能试算，点「提交订单」只更新对应商品一行的三个单元格。切换另一家门店不会清空上一家的试算。

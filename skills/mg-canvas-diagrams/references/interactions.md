@@ -36,6 +36,15 @@ frame.disabled(publish, count == 0)
 - 先用 `expect.state`、`expect.objects`、`expect.plannedWrites` 核对必要字段。例 `{"event":"qty","value":"5","expect":{"state":{"count":5},"objects":{"meter":{"value":100}}}}`。失败会指出步骤下标和字段。定位偏差时才给操作加 `watch`，最多 8 个对象。`watch` 与 `expect.objects` 优先匹配真实 ID，也支持指向完整对象的脚本别名，响应保留请求中的键名。不可使用主题或单元格别名。可查文字、值、显隐、禁用、坐标、尺寸、旋转角度和填充，按对象类型提供。
 - 用户在工作台实际操作后，`canvas_read` 传 `{"detail":"runtime","ids":["counter"]}` 看主按钮的活动状态和最近 8 条事件。空列表表示当前没有匹配的活动实例。临时状态可变而文档修订不变。用 `canvas_snapshot` 确认画面，原生弹层和键盘输入在工作台里实测。
 
+## 画板代码库和组件布局
+
+从空板开始，先用 `canvas_read` 的 `detail:"status",script:"app",ops:["setModule","layoutApps","inspectApp","instantiateApp","previewScript"]` 核对能力。磁盘用 `tools --op setModule`。旧版缺少独立库时可用下节的按钮共享。新工程请用 0.2.69 或更新版本。
+
+1. 参考[两套计价器](../examples/library-app.json)。同一批先建 `setModule`，再建输入、显示、主按钮。代码库不占画面。在 `app(...)` 后直接写 `use library("pricing")`，模块只放 `fn`、`action`，可在顶部引用其他模块。共享动作不执行 `save`。找已有实现先 `inspectLibrary`，指定 `name` 查调用者，要源码才加 `includeSource:true`。删除无引用模块用 `removeModule`。
+2. `instantiateApp` 只传 `id,newId` 默认向右寻找空位。可选 `direction:"down"`、`gap` 或 `parameters`。已有坐标时成对传入，明确需要避让才加 `avoid:true`。用 `layoutApps` 传主按钮或普通组件的 `ids`，按顺序排 `row`、`column` 或 `grid`，可指定 `gap`、`align`、网格 `columns`。此处的 `x,y` 是布局范围左上角。背景装饰与仪表需叠放时才关避让。布局是一次编辑。
+3. 先 `inspectApp` 配 `limit:0`，需要定位再用 `query` 按编号、别名或名称过滤。简短回执查 `appReports`（最多 8 条），详细回执查 `results`。核对 `compatibility.valid`。缺省值可 `syncAppParameters`，保留本地值。类型冲突需先核对原件和副本，再对单个冲突副本显式传 `repairTypes:true`，旧值另存，核对 `backups`。
+4. `canvas_plan` 内用 `previewScript` 和 `@别名` 核对副本。取 `brief:true,retain:true`，确认排版、参数、预期写入后提交 `planId`。保存重开再跑 `trialsOnly`。动画需同时验证展开、分离和收拢的实际画面。若子件原点固定在主体局部坐标，用 `frame.attach(child,parent,x,y,scale,angle)`。若原稿已对齐，`frame.follow(child,parent)` 会保留间距，切勿再次加同一偏移。先变换主体。
+
 ## 复用整套应用或部分逻辑
 
 需要多个功能相同的面板时，优先设计一个应用并验收一次。用 `tools --op instantiateApp` 和 `tools --script app` 确认当前引擎支持复用。实时只需一次 `canvas_read`，传 `{"detail":"status","script":"app","ops":["instantiateApp","previewScript"]}`。

@@ -1,0 +1,81 @@
+app(50,seek=seek,rate=speed,loop=loop,reset=reset)
+use library("逐星读数")
+state mode = mission.value
+state pulled = -1
+state memo = ""
+state written = false
+fn low() = mode == "低余量"
+fn hand() = mode == "手动开伞"
+fn windowOpen(s) = hand() && s >= 31 && s < 37 && pulled < 0
+action snapshot(s) {
+  set memo = concat(mode,"   ",reading(s,low()))
+  set written = false
+}
+on press { set pulled = -1 }
+on mission { set mode = event.value set pulled = -1 set memo = "" set written = false }
+on canopy { require(windowOpen(event.time),"请在第 31 至 37 秒开伞") set pulled = event.time snapshot(event.time) }
+on pin { snapshot(event.time) }
+on store { require(memo != "","请先采样") save(journal.text,memo) set written = true }
+
+let s = event.time
+let opening = pick(hand(), pick(pulled < 0,37,pulled),33)
+let missed = mode == "信号丢失" && s >= 19 && s < 23
+let up = ease(5,16,s)
+let drop = ease(19,41,s)
+let fall = ease(25,49,s)
+let split = ease(14,26,s)
+let d = param.height * pick(low(),0.81,1)
+let ax = -339 * split
+let bx = 339 * ease(14,29,s)
+let ay = d * (drop-up)
+let by = -d*up - 49*split + (d+159)*fall
+let aa = -16*sin(3.14159*ease(14,31,s))
+let ba = 13*sin(3.14159*ease(14,30,s))
+frame.group(brace,-66*ease(1,4,s),0)
+frame.group(stageA,ax,ay,1,aa)
+frame.group(stageB,bx,by,1,ba)
+let flame = 7.5+sin(s*41)+0.6*sin(s*63)
+let ignition = ease(4.5,5.8,s)*(0.08+0.92*ease(6,11,s))*(1-ease(12.8,14,s))
+let brake = ease(28,30,s)*(1-ease(33,41,s))
+frame.attach(burnA,stageA,0,56,flame*(ignition+0.50*brake))
+frame.attach(burnB,stageB,0,44,flame*ease(15,18,s)*(1-ease(23,25,s)))
+frame.attach(gear,stageA,0,12,6*ease(33,37,s))
+// 给追踪站读数留出空间。提前开伞时随下降逐渐展开伞面。
+let span = clamp((353+by-140)/17,0,7.4)
+frame.attach(silk,stageB,0,-68,span*ease(opening,opening+1.5,s)*(1-ease(49,50,s)))
+frame.visible(flash,s >= 2 && s < 5)
+frame.text(flash,pick(s<3,"03",pick(s<4,"02","01")))
+frame.text(timer,stamp(s))
+frame.value(fuelOne,firstFuel(s,low()))
+frame.value(fuelTwo,lastFuel(s))
+frame.disabled(canopy,!windowOpen(s))
+frame.disabled(store,memo=="" || (written && journal.text==memo))
+frame.text(record,pick(memo=="","尚未采样",memo))
+let statusText = pick(missed,"信号丢失",pick(windowOpen(s),"等待开伞",pick(hand() && s >= opening && s < 41,pick(pulled < 0,"自动保护","手动开伞"),prompt(s))))
+frame.text(status,statusText)
+frame.fill(status,pick(missed || windowOpen(s),"#FFB36F","#60F4CF"))
+let gain = pick(low(),0.74,1)
+let a = keys(s,0,0,5,0,14,4210,19,6900,29,2540,36,82,41,0)
+let b = keys(s,0,0,5,0,14,4210,24,18600,30,9600,37,560,46,35,49,0)
+frame.text(altA,pick(missed,"—",concat(round(a*gain)," m")))
+frame.text(altB,pick(missed,"—",concat(round(b*gain)," m")))
+frame.text(volt,pick(missed,"遥测重连中",concat("电量 ",round(100-17*s/50),"%     舱温 ",round(keys(s,0,21,16,36,35,52,50,23))," °C")))
+if missed {
+  frame.text(message,"遥测中断，画面继续追踪。第 23 秒恢复。")
+} else if windowOpen(s) {
+  frame.text(message,"点「开伞」回收二级，超时将在第 37 秒自动开伞。")
+} else if s < 5 {
+  frame.text(message,pick(low(),"一级初始余量 87%，演示低空回收。","地面供电正常，支撑臂撤离，准备点火。"))
+} else if s < 14 {
+  frame.text(message,"点火成功，组合体正在升空。")
+} else if s < 25 {
+  frame.text(message,"一级转向西侧平台，二级继续爬升。")
+} else if s < opening {
+  frame.text(message,"二级转入下降，一级开始制动。")
+} else if s < 41 {
+  frame.text(message,pick(hand() && pulled < 0,"保护接管，二级自动开伞。","二级伞面已展开，一级即将着陆。"))
+} else if s < 49 {
+  frame.text(message,"西侧平台已回收一级，二级正在接近东侧平台。")
+} else {
+  frame.text(message,concat("两级均已回收    /    最高高度 ",fixed(18.6*gain,2)," km    /    飞行 44 秒"))
+}

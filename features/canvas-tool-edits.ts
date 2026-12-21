@@ -10,7 +10,10 @@ import type {AssetVault} from "./image-assets.ts";
 type NodeOp={op:"node";id:string;x:number;y:number;width?:number;height?:number;shape?:ShapeKind;label?:string;labelFontSize?:number;labelDirection?:FlowLabelDirection;fill?:string;stroke?:string};
 type EdgeOp={op:"edge";id:string;from:string;to:string;fromPort?:PortId;toPort?:PortId;label?:string;labelFontSize?:number;routing?:Connector["routing"];arrow?:Connector["arrow"];stroke?:string};
 export type CanvasEdit=NodeOp|EdgeOp|{op:"update";id:string;group?:string;fields:Record<string,unknown>}|{op:"remove";id:string;group?:string}|
-  {op:"instantiateApp";id:string;newId:string;x:number;y:number;members?:string[];parameters?:Record<string,string|number|boolean>;linked?:boolean}|
+  {op:"instantiateApp";id:string;newId:string;x?:number;y?:number;members?:string[];parameters?:Record<string,string|number|boolean>;linked?:boolean;direction?:"right"|"down";gap?:number;avoid?:boolean}|
+  {op:"layoutApps"|"setModule"|"removeModule"|"inspectLibrary";[field:string]:unknown}|
+  {op:"inspectApp";id:string;offset?:number;limit?:number;query?:string}|
+  {op:"syncAppParameters";id:string;repairTypes?:boolean}|
   {op:"create"|"addImage"|"addAttachment";value:{id:string;kind:string};[field:string]:unknown}|
   {op:"groups"|"groupObjects"|"ungroup"|"transformGroup"|"setGroupLocked"|"setLocked"|"arrange"|"layoutFlow"|"order"|"theme";[field:string]:unknown}|
   {op:"control"|"configureScript"|"previewScript"|"reviewRecords"|"mapRecords"|"configureInteraction"|"inspectInteraction"|"previewInteraction"|"rebindInteraction"|"triggerInteraction"|"setInteractionEnabled"|"table"|"fitTableRows"|"card"|"mindmap"|"addTopic"|"deleteTopic"|"moveTopic"|"setMapLayout"|"setBranchSide"|"setTopicCompletion"|"addDownstream";id:string;[field:string]:unknown}|

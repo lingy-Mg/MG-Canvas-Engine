@@ -4,7 +4,7 @@ import type {History} from "./runtime-history.ts";
 import {btn,choose,el,input,names,row} from "./interaction-ui.ts";
 
 type Entry=History[number];
-type Position={line:number;sourceId?:string};
+type Position={line:number;sourceId?:string;library?:string};
 
 function format(value:unknown){
   if(value===null)return "空值";
@@ -26,7 +26,7 @@ function destination(t:Entry["saved"][number]){
 
 /** Read-only historical snapshots never call dispatch, alter the active time,
  * or repeat writes. Clock buttons call a separate pure sampler. */
-export function runtimeInspector(item:Component,runtime:ComponentPlayback,goToLine:(line:number,sourceId?:string)=>void){
+export function runtimeInspector(item:Component,runtime:ComponentPlayback,goToLine:(line:number,sourceId?:string,library?:string)=>void){
   const {id,interaction:c}=item;
   const root=el("details","","mc-runtime"),header=el("summary","运行状态");
   const badge=el("span"),error=el("p","","mc-runtime-error"),state=el("dl"),events=el("ol");
@@ -70,8 +70,9 @@ export function runtimeInspector(item:Component,runtime:ComponentPlayback,goToLi
   function detail(text:string,position?:Position){
     const line=el("small");
     if(position?.line){
-      const jump=btn("第 "+position.line+" 行",()=>goToLine(position.line,position.sourceId));
-      jump.title=position.sourceId?"查看来源脚本 "+position.sourceId:"查看对应的脚本";
+      const jump=btn((position.library?position.library+" · ":"")+"第 "+position.line+" 行",
+        ()=>goToLine(position.line,position.sourceId,position.library));
+      jump.title=position.library?"查看代码库 "+position.library:position.sourceId?"查看来源脚本 "+position.sourceId:"查看对应的脚本";
       line.append(jump," · ");
     }
     line.append(text);

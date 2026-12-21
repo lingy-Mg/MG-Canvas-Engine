@@ -9,6 +9,7 @@ import {compileComponentScript,moduleLinks,resolveAppSource} from "./interaction
 import {prepareTimeline,timelineScript} from "./interaction-animation.ts";
 import {contextFor} from "./interaction-programs.ts";
 import {lookup} from "./interaction-edits.ts";
+import {completeAppParameters,parametersForDetach} from "./app-compatibility.ts";
 
 type Available=(id:string)=>boolean;
 type Args=Record<string,unknown>;
@@ -91,7 +92,7 @@ function validate(doc:BoardDocument,c:Interaction,available:Available){
 }
 
 export function withAppParameters(doc:BoardDocument,id:string,parameters:unknown,available:Available):Interaction{
-  const c=overrides(entry(doc,id,available).interaction,parameters);
+  const c=overrides(completeAppParameters(doc,entry(doc,id,available).interaction,available),parameters);
   validate(doc,c,available);
   return c;
 }
@@ -117,10 +118,15 @@ export function changeParameter(doc:BoardDocument,id:string,key:string,value:str
 
 /** Bake the validated code into the local component. All object bindings stay local. */
 export function detachApp(doc:BoardDocument,id:string,available:Available):Interaction{
-  const c=entry(doc,id,available).interaction;
+  const {interaction:c,incompatible}=parametersForDetach(doc,entry(doc,id,available).interaction,available);
   const {source}=resolveAppSource(c,lookup(doc),available);
   const local={...c,script:source,aliases:withoutCode(c)};
-  validate(doc,local,available);
+  try{validate(doc,local,available);}
+  catch(error){
+    if(!incompatible.length)throw error;
+    throw new Error((error as Error).message+"。无法直接转为独立脚本，本地值未更改。请在「检查参数与关联脚本」中按原件修复 "+
+      incompatible.join("、")+" 的类型，旧值会保留在副本中。");
+  }
   return local;
 }
 
@@ -174,7 +180,8 @@ export function instantiateApp(doc:BoardDocument,op:Args,available:Available){
   const objects:BoardObject[]=fragment.order.map(key=>{
     const next=copies.objects.get(mapping[key])!,c=doc.objects[key].interaction;
     if(!c||!app(c))return next;
-    const current=next.interaction!;
+    const hydrated=linked?completeAppParameters(doc,c,available):parametersForDetach(doc,c,available).interaction;
+    const current=hydrated===c?next.interaction!:{...next.interaction!,parameters:hydrated.parameters};
     let interaction:Interaction;
     if(linked&&key===owner.id){
       interaction=linkedCopy(key,c,current);

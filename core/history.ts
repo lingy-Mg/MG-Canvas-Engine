@@ -7,6 +7,7 @@ import {pruneGroups,reuseGroupIndex} from "./flow-groups.ts";
 import { cloneForGeometry,assertDocument, DocumentValidationError,isRecord,contentVersion, freezeData, has, isBox,isPoint,objectById,readDocument,resolveEndpoint,organization,validateOrganization,baseSchema,validBoardTransform,validPathGeometry,validSectionBox,zeroLengthConnector } from "./document.ts";
 import {MAX_CONNECTOR_STROKE,MAX_PATH_STROKE,MAX_SHAPE_STROKE,validFlowLabelSize} from "./document.ts";
 import {validCardStyle} from "./card.ts";
+import {moduleName} from "./script-library.ts";
 import {validCellStyle,validTableCells} from "./table.ts";
 import type {TableObject} from "./table.ts";
 import { hasIntegerGeometry } from "./document-grid.ts";
@@ -19,6 +20,7 @@ export type Patch =
   | Readonly<{ op: "removeObject"; id: Id }>
   | Readonly<{ op:"setLocks"; ids:readonly Id[] }>
   | Readonly<{ op:"setScriptName"; key:string; name:string }>
+  | Readonly<{ op:"setScriptModule"; name:string; source:string|null }>
   | Readonly<{ op:"setFlowGroups"; members:GroupMembers }>
   | Readonly<{ op: "setOrder"; ids: readonly Id[] }>
   | Readonly<{ op: "putAsset"; value: BoardAsset }>
@@ -26,6 +28,7 @@ export type Patch =
   | Readonly<{ op: "setTheme"; theme: string }>;
 export type Transaction = Readonly<{ label: string; patches: readonly Patch[] }>;
 export type ChangeSet = Readonly<{
+  libraryChanged?:boolean;
   added: readonly Id[]; updated: readonly Id[]; removed: readonly Id[];
   invalidatedMaps: readonly Id[]; invalidatedConnectors: readonly Id[];
   assetsChanged: readonly Id[]; groupsChanged?:boolean; locksChanged?:boolean; scriptObjectsChanged?:boolean; orderChanged: boolean; themeChanged: boolean;
@@ -196,6 +199,7 @@ export function dispatch(state: History, transaction: Transaction): HistoryResul
   const removedFromOrder = new Set<Id>();
   const appendedToOrder = new Set<Id>();
   let theme = doc.theme;
+  let library:Record<string,string>|undefined;
   const renames=new Map<string,string>();
   let members=doc.flowGroups?.members,explicitGroups=false,removed=false;
   // Null-prototype staging cannot reinterpret a malformed key as a setter.
@@ -249,6 +253,12 @@ export function dispatch(state: History, transaction: Transaction): HistoryResul
         throw new DocumentValidationError([{path:"layerLocks",message:"请单独提交锁定或解锁操作"}]);
       case "setScriptName":
         renames.set(patch.key,patch.name);break;
+      case "setScriptModule":
+        if(!moduleName(patch.name))throw new DocumentValidationError([{path:"scriptLibrary",message:"代码库模块名无效"}]);
+        library??={...doc.scriptLibrary};
+        if(patch.source===null)delete library[patch.name];
+        else library[patch.name]=patch.source;
+        break;
       case "setFlowGroups":
         if(!isRecord(patch.members))throw new DocumentValidationError([{path:"flowGroups.members",message:"分组成员表无效"}]);
         members=structuredClone(patch.members);explicitGroups=true;break;
@@ -275,7 +285,7 @@ export function dispatch(state: History, transaction: Transaction): HistoryResul
   const previous=baseSchema(doc);
   const required=objects?contentVersion(Object.values(finalObjects)):previous;
   const base=required===1&&previous===2?2:required;
-  const {flowGroups,layerLocks,scriptObjects,...ordinary}=doc;
+  const {flowGroups,layerLocks,scriptObjects,scriptLibrary,...ordinary}=doc;
   const metadata=organization(base,finalObjects,members,layerLocks?.ids);
   if(metadata.flowGroups){
     if(members===flowGroups?.members&&base===previous)metadata.flowGroups=flowGroups!;
@@ -284,6 +294,7 @@ export function dispatch(state: History, transaction: Transaction): HistoryResul
   if(metadata.layerLocks)metadata.layerLocks=base===previous?layerLocks!:Object.freeze(metadata.layerLocks);
   let next:BoardDocument = {
     ...ordinary,...metadata,
+    ...(library?Object.keys(library).length?{scriptLibrary:Object.freeze(library)}:{}:scriptLibrary?{scriptLibrary}:{}),
     objects: objects ? Object.freeze(objects) : doc.objects,
     assets: assets ? Object.freeze(assets) : doc.assets,
     order: Object.freeze(order),
@@ -384,6 +395,7 @@ function rebaseTop(stack:readonly Frame[],before:BoardDocument,after:BoardDocume
   const resources=new Set(change.assetsChanged);
   if(local.themeChanged&&change.themeChanged||local.groupsChanged&&change.groupsChanged||local.locksChanged&&change.locksChanged||
     local.scriptObjectsChanged&&change.scriptObjectsChanged||
+    local.libraryChanged&&change.libraryChanged||
     local.assetsChanged.some(id=>resources.has(id))||
     [local.added,local.updated,local.removed].some(ids=>ids.some(id=>touched.has(id))))return [];
   const source=restoreFrame(before,entry);
@@ -615,7 +627,7 @@ export function validatedGeometry(doc:BoardDocument,patches:readonly Patch[]):{d
   return {doc:next as ValidatedDocument,changeSet};
 }
 function hasChanges(change: ChangeSet): boolean {
-  return Boolean(change.added.length || change.updated.length || change.removed.length || change.assetsChanged.length || change.orderChanged || change.themeChanged || change.groupsChanged || change.locksChanged || change.scriptObjectsChanged);
+  return Boolean(change.added.length || change.updated.length || change.removed.length || change.assetsChanged.length || change.orderChanged || change.themeChanged || change.groupsChanged || change.locksChanged || change.scriptObjectsChanged || change.libraryChanged);
 }
 /** JSON values only. Key order is not semantic, child-array order is semantic. */
 function equal(a: unknown, b: unknown): boolean {
@@ -683,6 +695,7 @@ export function diffDocuments(before: BoardDocument, after: BoardDocument): Chan
     ...(!equal(before.flowGroups?.members,after.flowGroups?.members)?{groupsChanged:true}:{}),
     ...(!equal(before.layerLocks?.ids,after.layerLocks?.ids)?{locksChanged:true}:{}),
     ...(!equal(before.scriptObjects,after.scriptObjects)?{scriptObjectsChanged:true}:{}),
+    ...(!equal(before.scriptLibrary,after.scriptLibrary)?{libraryChanged:true}:{}),
     assetsChanged, orderChanged: !equal(before.order, after.order), themeChanged: before.theme !== after.theme,
   });
 }
