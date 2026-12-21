@@ -710,7 +710,7 @@ def check(browser, width, height, pen_only=False, gestures=False, calendar=False
             expect(panel).to_be_hidden()
 
         dock = page.locator("#main-tools")
-        default_tools, all_tools = {280: (5, 5), 320: (5, 6), 390: (5, 7), 844: (5, 7)}.get(width, (15, 16 if width < 810 else 17))
+        default_tools, all_tools = {280: (5, 5), 320: (5, 6), 390: (5, 7), 844: (5, 7)}.get(width, (16, 18) if width >= 860 else (15, 16 if width < 810 else 17))
 
         def check_dock(count):
             visible_tools = dock.locator("button.tool:visible")
@@ -731,11 +731,13 @@ def check(browser, width, height, pen_only=False, gestures=False, calendar=False
         if not phone:
             page.locator("#tool-table").tap()
             expect(page.locator("#tool-calendar")).to_be_in_viewport(ratio=1)
+            expect(page.locator("#place-gantt")).to_be_visible(visible=width < 860)
             page.locator("#tool-calendar").tap()
             expect(page.locator("#tool-calendar-compact")).to_have_attribute("aria-pressed", "true")
             page.locator("#tool-select").evaluate("el => el.click()")
             check_dock(default_tools)
         expect(dock.locator("#tool-element-notes")).to_be_visible(visible=not phone)
+        expect(dock.locator("#tool-gantt")).to_be_visible(visible=not phone and width >= 860)
         expect(page.locator("#tool-select")).to_be_hidden()
         expect(page.locator("#tool-hand")).to_be_hidden()
         if width == 390:
@@ -878,6 +880,7 @@ def check(browser, width, height, pen_only=False, gestures=False, calendar=False
             expect(page.locator("#tool-calendar-compact")).to_be_visible()
             expect(page.locator("#creation-tools #tool-image")).to_be_visible()
             expect(page.locator("#creation-tools #tool-ink")).to_be_visible()
+            expect(page.locator("#creation-tools #tool-gantt")).to_be_visible()
             expect(history).to_be_hidden()
             assert page.evaluate("() => window.__MGCANVAS_ANDROID_BACK__()")
             expect(page.locator("#creation-tools")).to_be_hidden()

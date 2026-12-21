@@ -113,9 +113,10 @@ export function MindOutlineWorkbench({desktop=false}:{desktop?:boolean}){
     onPointerMove={e=>commands?.moveDrag(e.nativeEvent)} onPointerUp={e=>commands?.endDrag(e.nativeEvent)}
     onPointerCancel={e=>commands?.cancelDrag(e.pointerId)} onLostPointerCapture={e=>commands?.cancelDrag(e.pointerId)}>
     {commands&&<div className="mind-workbench-bar" role="toolbar" aria-label={body?"大纲工具栏":"脑图视图切换"}>
-      <div className="format-strip mind-view-switch" role="group" aria-label="脑图与大纲视图">
+      <div className="format-strip mind-view-switch" role="group" aria-label="脑图、大纲与甘特图视图">
         <button type="button" aria-pressed={!body} onClick={()=>commands.close()}>脑图</button>
         <button type="button" aria-pressed={Boolean(body)} onClick={()=>commands.open()}>大纲</button>
+        <Control as="button" id="mind-gantt" type="button" aria-haspopup="dialog" disabled={!!body?.editing}>甘特图</Control>
         {body&&properties}
       </div>
       {!body&&dock&&createPortal(properties,dock)}

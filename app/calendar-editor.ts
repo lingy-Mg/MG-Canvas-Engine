@@ -12,6 +12,9 @@ import {calendarHoliday,editHolidays} from "../features/calendar-holidays.ts";
 import {calendarNote,markNote,noteColors,noteLines,searchCalendar,transferNote,writeNote} from "../features/calendar-notes.ts";
 import type {TextDraft} from "../platform/workspace-store.ts";
 
+import {appointments} from "../features/task-linking.ts";
+import type {taskInspector} from "./task-inspector.ts";
+
 export function calendarProperties(editor:EditorSession,item:CalendarObject,enabled:()=>boolean){
   const form=document.createElement("form");form.className="transform";
   const live=liveProperties(editor,form,enabled),read=(d:BoardDocument)=>d.objects[item.id] as CalendarObject;
@@ -49,7 +52,7 @@ export function calendarProperties(editor:EditorSession,item:CalendarObject,enab
 
 /** Keep the native multiline editor at screen scale. Only confirmed text enters history. */
 export function calendarEditor(editor:EditorSession,panel:HTMLElement,canvas:HTMLCanvasElement,signal:AbortSignal,
-  changed:()=>void,refresh:()=>void,pickDay:(event:PointerEvent,id:string)=>string|undefined){
+  changed:()=>void,refresh:()=>void,pickDay:(event:PointerEvent,id:string)=>string|undefined,links:ReturnType<typeof taskInspector>){
   const find=<T extends HTMLElement=HTMLElement>(selector:string)=>panel.querySelector<T>(selector)!;
   const input=find<HTMLTextAreaElement>("textarea"),heading=find("#calendar-edit-day"),hint=find("output");
   const holiday=find<HTMLInputElement>("#calendar-holiday"),resetHoliday=find<HTMLButtonElement>("[data-reset-holiday]");
@@ -110,7 +113,8 @@ export function calendarEditor(editor:EditorSession,panel:HTMLElement,canvas:HTM
       start:composing?start:input.selectionStart,end:composing?end:input.selectionEnd};
   }
   function counts(){
-    const rows=noteLines(accepted),total=rows.length,done=rows.filter(r=>calendarNote(r.line).done).length;
+    const tasks=draft&&current()?appointments(current()!,draft.day):[];
+    const rows=noteLines(accepted),total=rows.length+tasks.length,done=rows.filter(r=>calendarNote(r.line).done).length+tasks.filter(t=>t.progress===100).length;
     find('[data-mode="list"]').textContent="清单"+(total?" · "+total:"");
     find(".day-footer span").textContent=mode==="write"?"每行一条 · "+accepted.length+"/"+MAX_DAY_TEXT:
       mode==="search"?"点击结果前往":total?done+" / "+total+" 已完成":"暂无安排";
@@ -318,6 +322,28 @@ export function calendarEditor(editor:EditorSession,panel:HTMLElement,canvas:HTM
   function renderList(){
     const rows=noteLines(accepted);
     list.replaceChildren();
+    const o=current(),day=draft!.day;
+    if(!o)return;
+    for(const task of appointments(o,day)){
+      const ref={id:o.id,key:task.key},row=document.createElement("div"),label=document.createElement("label");
+      const check=document.createElement("input");
+      check.type="checkbox";check.checked=task.progress===100;check.setAttribute("aria-label","完成 · "+task.text);
+      label.append(check);
+      check.onchange=()=>{
+        if(!finish()){check.checked=!check.checked;return;}
+        links.toggle(ref);
+        const next=editor.doc.objects[o.id];if(next?.kind==="calendar")open(next,day);
+      };
+      const name=button(task.text!,()=>{if(finish())links.overview(ref);});
+      name.className="day-subject";
+      const meta=document.createElement("small");
+      meta.textContent=[task.owner,task.progress+"%",task.endDate?"至 "+task.endDate.slice(5):""].filter(Boolean).join(" · ");
+      name.append(meta);
+      const manage=button(task.group?"已绑定":"绑定",()=>{if(finish())links.overview(ref);});
+      manage.className="day-link";
+      const edit=button("编辑",()=>{if(finish())links.form(ref);});
+      row.className="day-task";row.append(label,name,manage,edit);list.append(row);
+    }
     for(const {line,index} of rows){
       const row=document.createElement("div"),label=document.createElement("label");
       const check=document.createElement("input"),color=document.createElement("select");
@@ -359,13 +385,21 @@ export function calendarEditor(editor:EditorSession,panel:HTMLElement,canvas:HTM
         chooseTarget(offsetCalendarDate(draft!.day,1)??offsetCalendarDate(draft!.day,-1)!);
       });
       edit.title="移动或复制到其他日期";edit.className="day-reschedule";
-      row.append(label,text,swatch,edit);list.append(row);
+      const link=button("绑定",()=>{if(finish())links.calendar(o.id,day,index);});
+      link.setAttribute("aria-label","绑定日程 · "+note.text);link.className="day-link";
+      row.className="day-note";row.append(label,text,swatch,edit,link);list.append(row);
     }
+    const bind=button("＋ 绑定已有任务",()=>{if(finish())links.calendar(o.id,day);});bind.className="day-bind";list.append(bind);
   }
   function renderResults(){
     const item=current();
     results.replaceChildren();
     if(!item||!draft)return;
+    for(const t of item.taskLinks??[]){
+      if(![t.text,t.date,t.owner].some(s=>s?.toLowerCase().includes(keyword.value.trim().toLowerCase())))continue;
+      const result=button(t.date+" · "+t.text,()=>{if(finish())links.overview({id:item.id,key:t.key});});
+      results.append(result);
+    }
     const matches=searchCalendar(item,keyword.value,draft.day,accepted);
     let hit=matches.next();
     function more(){

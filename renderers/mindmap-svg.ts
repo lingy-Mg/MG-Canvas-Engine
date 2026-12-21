@@ -156,6 +156,7 @@ export function renderSceneSvg(scene:Scene,title:string,x:number,y:number,width:
     const placement=topicPlacement(group),matrix=placement?.origin.transform?.matrix;
     if(matrix)markup.push(`<g transform="matrix(${matrix.join(" ")})">`);
     for(const item of matrix?placement!.local.items:group.items){
+    if(item.editorOnly)continue;
     if(item.kind==="box")markup.push(svgBox(item));
     else if(item.kind==="path")markup.push(svgPath(item));
     else if(item.kind==="nodeLabel"){

@@ -8,6 +8,7 @@ import type {Lookup} from "./interaction-values.ts";
 import {address} from "../core/binding-keys.ts";
 import type {TableCell} from "../core/table.ts";
 import {withTreeCell} from "./mindmap-table-data.ts";
+import {withTask} from "./topic-task.ts";
 import {withTopicCompletion} from "./mindmap-completion.ts";
 
 export type Write=Readonly<{target:Reference;field:Field;value:string}>;
@@ -111,7 +112,9 @@ function applyValues(item:BoardObject,r:Reference,v:Values,topics?:Record<Id,Top
     if(note!==undefined){if(note)row.note=note;else delete row.note;}
     if(color||stroke||fill||strokeWidth!==undefined)row.appearance={...topic.appearance,...width,...(color&&{textColor:color}),...(stroke&&{stroke}),...(fill&&{fill})};
     const table=next===item&&topics?topics:{...next.topics};
-    table[topic.id]=row;
+    // Existing controls and native views share the same topic fields, even with no rule configured.
+    table[topic.id]=row.task?withTask(row,{...row.task,owner:v.owner===undefined?row.task.owner:work.owner,
+      progress:completed||v.status==="todo"?undefined:v.progress===undefined?row.task.progress:work.progress}):row;
     return {...next,topics:table};
   }
   if(disabled!==undefined&&item.interaction){

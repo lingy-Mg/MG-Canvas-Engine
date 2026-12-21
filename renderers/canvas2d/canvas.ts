@@ -205,6 +205,7 @@ export class CanvasView {
   private labels=new NodeLabelPainter();
   private zooming=false;
   private readonly cardPlaceholders:boolean;
+  private readonly interactive:boolean;
   private readonly overviewDetail:boolean;
   private readonly dragOutlines=new WeakMap<Scene,{zoom:number;path:Path2D;bounds:Rect;origin:Point}>();
   private dragOutline(scene:Scene,zoom:number){
@@ -254,12 +255,13 @@ export class CanvasView {
   private height=1;
   private readonly transparentBackground:boolean;
   private readonly fileFrame?:FileFrameLookup;
-  constructor(canvas:HTMLCanvasElement|OffscreenCanvas,options:{cardPlaceholders?:boolean;overviewDetail?:boolean;motionPreview?:boolean;deferSectionTitles?:boolean;background?:CanvasBackground;transparentBackground?:boolean;fileFrame?:FileFrameLookup}={}) {
+  constructor(canvas:HTMLCanvasElement|OffscreenCanvas,options:{interactive?:boolean;cardPlaceholders?:boolean;overviewDetail?:boolean;motionPreview?:boolean;deferSectionTitles?:boolean;background?:CanvasBackground;transparentBackground?:boolean;fileFrame?:FileFrameLookup}={}) {
     this.motionPreview=Boolean(options.motionPreview);
     this.fileFrame=options.fileFrame;
     const ctx=canvas.getContext("2d") as CanvasRenderingContext2D|null;
     if (!ctx) throw new Error("Canvas 2D unavailable");
     this.canvas=canvas;this.ctx=ctx;this.topics=new TopicViewport(ctx);this.cardPlaceholders=Boolean(options.cardPlaceholders);
+    this.interactive=!!options.interactive;
     this.overviewDetail=Boolean(options.overviewDetail);this.background=options.background??"dots";
     this.deferSectionTitles=Boolean(options.deferSectionTitles);
     this.transparentBackground=Boolean(options.transparentBackground);
@@ -369,6 +371,7 @@ export class CanvasView {
       const effect=motion?.get(group.id);
       if(effect){c.save();c.globalAlpha=effect.alpha;}
       for(const source of items){
+        if(source.editorOnly&&!this.interactive)continue;
         if(place&&source.kind==="nodeLabel"&&source.fontSize*this.detailScale<readableText){
           if(this.zooming)this.drawItem(source,group.id,bitmap);
           continue;
@@ -538,7 +541,7 @@ export class CanvasView {
       else{
         c.fillStyle=palette.handle;
         for(const corner of corners){const p=worldToScreen(cornerPoint(resize,corner),camera);c.fillRect(p.x-4.5,p.y-4.5,9,9);c.strokeRect(p.x-4.5,p.y-4.5,9,9);}
-        if(resize.kind!=="table"&&resize.kind!=="calendar"&&resize.kind!=="section"&&resize.kind!=="attachment"){
+        if(resize.kind!=="table"&&resize.kind!=="calendar"&&resize.kind!=="gantt"&&resize.kind!=="section"&&resize.kind!=="attachment"){
           const {base,knob}=rotationHandle(resize,camera);
           c.beginPath();c.moveTo(base.x,base.y);c.lineTo(knob.x,knob.y);c.stroke();
           c.beginPath();c.arc(knob.x,knob.y,5.5,0,2*Math.PI);c.fill();c.stroke();

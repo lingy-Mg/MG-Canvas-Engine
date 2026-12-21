@@ -34,7 +34,7 @@ function advance(build:Build,bitmap:Bitmap,deadline:number){
  * caller can interrupt a settled pass between frames without publishing it. */
 export function sharpObjects(scene:Scene,camera:Camera,width:number,height:number,ratio:number,theme:WorkspaceTheme,bitmap:Bitmap){
   const canvas=new OffscreenCanvas(1,1);
-  const view=new CanvasView(canvas,{overviewDetail:true,cardPlaceholders:true,transparentBackground:true});
+  const view=new CanvasView(canvas,{interactive:true,overviewDetail:true,cardPlaceholders:true,transparentBackground:true});
   view.size(width,height,ratio);view.setTheme(theme);
   const build:Build={capture:{canvas,view,camera,width,height,ratio,theme,sections:[]},scene,next:0};
   return {canvas,step:(deadline:number)=>advance(build,bitmap,deadline)};
@@ -145,7 +145,7 @@ export class CameraRaster{
     const spare=pending?.capture??(this.captures.length===capacity?this.captures.pop():undefined);
     const canvas=spare?.canvas??new OffscreenCanvas(1,1);
     const transparent=this.mode==="translation"||this.mode==="foreground";
-    const view=spare?.view??new CanvasView(canvas,{overviewDetail:true,motionPreview:true,cardPlaceholders:true,deferSectionTitles:true,
+    const view=spare?.view??new CanvasView(canvas,{interactive:true,overviewDetail:true,motionPreview:true,cardPlaceholders:true,deferSectionTitles:true,
       background:this.background,transparentBackground:transparent,fileFrame:this.fileFrame});
     // An inward zoom can start from the last sharp, undecorated viewport.
     // Snapshot it once, then crop the original on every tick to avoid cumulative blur.

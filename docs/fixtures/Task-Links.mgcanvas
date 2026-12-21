@@ -1,0 +1,376 @@
+{
+  "format": "mg-canvas.project",
+  "version": 3,
+  "title": "冬日书市 · 任务联动",
+  "id": "studio",
+  "objects": [
+    {
+      "kind": "mindmap",
+      "id": "plan",
+      "layout": "right",
+      "theme": "indigo",
+      "origin": {
+        "x": 108,
+        "y": 160
+      },
+      "taskLinks": [
+        {
+          "key": "venue",
+          "group": "tasklink-9335fba0-9446-4a47-9201-a1433eb173e0"
+        },
+        {
+          "key": "design",
+          "group": "tasklink-ea65b451-2581-443c-ac45-95b2e0b93ca0"
+        },
+        {
+          "key": "print",
+          "group": "tasklink-425ec885-026f-4a77-bf27-fbfec8b9240b"
+        },
+        {
+          "key": "setup",
+          "group": "tasklink-a3597990-a0d8-449a-8cc3-6f4246edba04"
+        },
+        {
+          "key": "open",
+          "group": "tasklink-edc1a634-4a7d-4a57-91c7-8fe692b530a6"
+        }
+      ],
+      "topics": [
+        {
+          "id": "root",
+          "text": "冬日书市"
+        },
+        {
+          "id": "prep",
+          "text": "筹备",
+          "parentId": "root"
+        },
+        {
+          "id": "venue",
+          "text": "场地确认",
+          "date": "2026-12-08",
+          "endDate": "2026-12-09",
+          "completed": true,
+          "task": {
+            "owner": "嘉宁"
+          },
+          "parentId": "prep"
+        },
+        {
+          "id": "invite",
+          "text": "嘉宾邀请",
+          "parentId": "prep"
+        },
+        {
+          "id": "identity",
+          "text": "视觉",
+          "parentId": "root"
+        },
+        {
+          "id": "design",
+          "text": "主视觉定稿",
+          "date": "2026-12-15",
+          "endDate": "2026-12-17",
+          "task": {
+            "owner": "林溪",
+            "progress": 40
+          },
+          "parentId": "identity"
+        },
+        {
+          "id": "print",
+          "text": "物料印刷",
+          "date": "2026-12-18",
+          "endDate": "2026-12-21",
+          "task": {
+            "owner": "周然"
+          },
+          "parentId": "identity"
+        },
+        {
+          "id": "day",
+          "text": "活动日",
+          "parentId": "root"
+        },
+        {
+          "id": "setup",
+          "text": "现场搭建",
+          "date": "2026-12-22",
+          "endDate": "2026-12-24",
+          "task": {
+            "owner": "周然"
+          },
+          "parentId": "day"
+        },
+        {
+          "id": "open",
+          "text": "开幕分享会",
+          "date": "2026-12-25",
+          "task": {
+            "owner": "嘉宁"
+          },
+          "parentId": "day"
+        }
+      ]
+    },
+    {
+      "kind": "shape",
+      "label": "主视觉定稿",
+      "id": "design",
+      "at": {
+        "x": 687,
+        "y": 22
+      },
+      "width": 240,
+      "fill": "#dceafe",
+      "stroke": "#4476cf",
+      "cornerRadius": 14,
+      "taskLinks": [
+        {
+          "key": "node",
+          "date": "2026-12-15",
+          "endDate": "2026-12-17",
+          "owner": "林溪",
+          "progress": 40,
+          "group": "tasklink-ea65b451-2581-443c-ac45-95b2e0b93ca0"
+        }
+      ]
+    },
+    {
+      "kind": "shape",
+      "label": "物料印刷",
+      "id": "print",
+      "at": {
+        "x": 687,
+        "y": 134
+      },
+      "width": 240,
+      "fill": "#dcf6ed",
+      "stroke": "#259a81",
+      "cornerRadius": 14,
+      "taskLinks": [
+        {
+          "key": "node",
+          "date": "2026-12-18",
+          "endDate": "2026-12-21",
+          "owner": "周然",
+          "progress": 0,
+          "group": "tasklink-425ec885-026f-4a77-bf27-fbfec8b9240b"
+        }
+      ]
+    },
+    {
+      "kind": "shape",
+      "label": "现场搭建",
+      "id": "setup",
+      "at": {
+        "x": 687,
+        "y": 246
+      },
+      "width": 240,
+      "fill": "#f0e6fc",
+      "stroke": "#895ccc",
+      "cornerRadius": 14
+    },
+    {
+      "kind": "connector",
+      "id": "step0",
+      "routing": "straight",
+      "from": {
+        "kind": "anchor",
+        "objectId": "design",
+        "relative": {
+          "x": 0.5,
+          "y": 1
+        }
+      },
+      "to": {
+        "kind": "anchor",
+        "objectId": "print",
+        "relative": {
+          "x": 0.5,
+          "y": 0
+        }
+      }
+    },
+    {
+      "kind": "connector",
+      "id": "step1",
+      "routing": "straight",
+      "from": {
+        "kind": "anchor",
+        "objectId": "print",
+        "relative": {
+          "x": 0.5,
+          "y": 1
+        }
+      },
+      "to": {
+        "kind": "anchor",
+        "objectId": "setup",
+        "relative": {
+          "x": 0.5,
+          "y": 0
+        }
+      }
+    },
+    {
+      "kind": "gantt",
+      "id": "schedule",
+      "at": {
+        "x": 0,
+        "y": 368
+      },
+      "width": 1030,
+      "height": 380,
+      "title": "冬日书市 · 筹备进度",
+      "range": [
+        "2026-12-07",
+        "2026-12-27"
+      ],
+      "tasks": [
+        {
+          "id": "venue",
+          "text": "场地确认",
+          "date": "2026-12-08",
+          "endDate": "2026-12-09",
+          "owner": "嘉宁",
+          "progress": 100
+        },
+        {
+          "id": "invite",
+          "text": "嘉宾邀请",
+          "date": "2026-12-10",
+          "endDate": "2026-12-14",
+          "owner": "程欢",
+          "progress": 60
+        },
+        {
+          "id": "design",
+          "text": "主视觉定稿",
+          "date": "2026-12-15",
+          "endDate": "2026-12-17",
+          "owner": "林溪",
+          "progress": 40
+        },
+        {
+          "id": "print",
+          "text": "物料印刷",
+          "date": "2026-12-18",
+          "endDate": "2026-12-21",
+          "owner": "周然",
+          "progress": 0,
+          "predecessors": [
+            "design"
+          ]
+        },
+        {
+          "id": "setup",
+          "text": "现场搭建",
+          "date": "2026-12-22",
+          "endDate": "2026-12-24",
+          "owner": "周然",
+          "progress": 0,
+          "predecessors": [
+            "print"
+          ]
+        },
+        {
+          "id": "open",
+          "text": "开幕分享会",
+          "date": "2026-12-25",
+          "owner": "嘉宁",
+          "progress": 0,
+          "predecessors": [
+            "setup"
+          ]
+        }
+      ],
+      "taskLinks": [
+        {
+          "key": "venue",
+          "group": "tasklink-9335fba0-9446-4a47-9201-a1433eb173e0"
+        },
+        {
+          "key": "design",
+          "group": "tasklink-ea65b451-2581-443c-ac45-95b2e0b93ca0"
+        },
+        {
+          "key": "print",
+          "group": "tasklink-425ec885-026f-4a77-bf27-fbfec8b9240b"
+        },
+        {
+          "key": "setup",
+          "group": "tasklink-a3597990-a0d8-449a-8cc3-6f4246edba04"
+        },
+        {
+          "key": "open",
+          "group": "tasklink-edc1a634-4a7d-4a57-91c7-8fe692b530a6"
+        }
+      ]
+    },
+    {
+      "kind": "calendar",
+      "id": "month",
+      "at": {
+        "x": 1060,
+        "y": 0
+      },
+      "width": 882,
+      "height": 748,
+      "month": "2026-12",
+      "accent": "#386adc",
+      "entries": {
+        "2026-12-03": "场地踏勘",
+        "2026-12-12": "志愿者培训",
+        "2026-12-27": "项目复盘"
+      },
+      "taskLinks": [
+        {
+          "key": "entry-528e90cf-a619-4a80-a2b4-69db7cc1ae92",
+          "text": "场地确认",
+          "progress": 100,
+          "date": "2026-12-08",
+          "endDate": "2026-12-09",
+          "owner": "嘉宁",
+          "group": "tasklink-9335fba0-9446-4a47-9201-a1433eb173e0"
+        },
+        {
+          "key": "entry-2f6cdf74-3e62-437b-b3c0-c2e00ebcf99a",
+          "text": "主视觉定稿",
+          "progress": 40,
+          "date": "2026-12-15",
+          "endDate": "2026-12-17",
+          "owner": "林溪",
+          "group": "tasklink-ea65b451-2581-443c-ac45-95b2e0b93ca0"
+        },
+        {
+          "key": "entry-adbb26ac-de2e-46d2-96e8-5e3dd07d2f00",
+          "text": "物料印刷",
+          "progress": 0,
+          "date": "2026-12-18",
+          "endDate": "2026-12-21",
+          "owner": "周然",
+          "group": "tasklink-425ec885-026f-4a77-bf27-fbfec8b9240b"
+        },
+        {
+          "key": "entry-342f7bb6-0411-4d33-a61a-38af2ea28d93",
+          "text": "现场搭建",
+          "progress": 0,
+          "date": "2026-12-22",
+          "endDate": "2026-12-24",
+          "owner": "周然",
+          "group": "tasklink-a3597990-a0d8-449a-8cc3-6f4246edba04"
+        },
+        {
+          "key": "entry-95208234-f925-4099-8c3a-81f2ad0d6aeb",
+          "text": "开幕分享会",
+          "progress": 0,
+          "date": "2026-12-25",
+          "owner": "嘉宁",
+          "group": "tasklink-edc1a634-4a7d-4a57-91c7-8fe692b530a6"
+        }
+      ]
+    }
+  ]
+}

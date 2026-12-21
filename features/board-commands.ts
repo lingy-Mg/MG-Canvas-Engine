@@ -10,6 +10,11 @@ import { planFlowLayout } from "./flow-layout.ts";
 import { acceptsGap, arrangeCommands, isArrangeCommand, planArrange } from "./arrange.ts";
 import { newMindDraft, planTopicAddition, planTopicDeletion, planTopicMove, topSide, withBranchSide, withMindLayout, withTopicInput, withTopicRows } from "./mindmap.ts";
 import {markdownOutline} from "./mindmap-markdown.ts";
+import {bindTask,detachTask,requireTask,reviseTask} from "./task-linking.ts";
+import {memberOf,taskHost} from "../core/task-links.ts";
+import {datedTask} from "./gantt-chart.ts";
+import {resolveDependencies} from "./gantt.ts";
+import {withSchedule} from "./mindmap-schedule.ts";
 import {withTopicCompletion} from "./mindmap-completion.ts";
 import {editHolidays} from "./calendar-holidays.ts";
 import {minimumCardWidth,newCard} from "./card-content.ts";
@@ -88,6 +93,9 @@ export function loadInteractionCommands(raw:unknown){
 const structureFields = {
   addTopic:["id","topicId","relation","newId","text","group"], deleteTopic:["id","topicId","group"],
   setMapLayout:["id","layout","group"], setBranchSide:["id","topicId","side","group"],
+  taskLink:["id","key","action","targetId","targetKey","day","keep","completed"],
+  resolveGanttDependencies:["id","preview","group"],ganttTask:["id","taskId","fields","group"],
+  resolveTopicDependencies:["id","preview","group"],
   setTopicCompletion:["id","topicId","completed","group"],
   addDownstream:["id","nodeId","connectorId","group"],
 };
@@ -128,12 +136,79 @@ function planStructure(editor:EditorSession,doc:BoardDocument,name:StructureOper
     put(plan.node);put(plan.line);
     return {id,nodeId,connectorId,at:plan.node.at,from:plan.line.from,to:plan.line.to};
   }
+  if(name==="taskLink"){
+    const key=string(op.key,"key"),from={id,key},action=op.action;
+    if(!taskHost(item))reject("INVALID","Not a native task source");
+    const value=requireTask(item,key);
+    let edit:Transaction;
+    if(action==="detach"){
+      keys(op,["op","id","key","action"]);
+      if(!memberOf(item,key)?.group)reject("INVALID","Not a linked task");
+      edit=detachTask(doc,from);
+    }else if(action==="complete"){
+      keys(op,["op","id","key","action","completed"]);
+      if(typeof op.completed!=="boolean")reject("INVALID","Expected completed");
+      edit=reviseTask(doc,from,{...value,progress:op.completed?100:0});
+    }else{
+      const target=string(op.targetId,"targetId");
+      if(!objectById(doc,target))reject("NOT_FOUND","Unknown target");
+      if(flowGroupOf(doc,target)||hidden.has(target)||editor.isLocked(target))reject("CONFLICT","Target must be visible, unlocked and ungrouped");
+      const allowed=["op","id","key","action","targetId"];
+      if(action==="calendar"){
+        keys(op,[...allowed,"day"]);
+        edit=bindTask(doc,from,{kind:"calendar",id:target,day:string(op.day,"day")});
+      }else if(action==="gantt"){
+        keys(op,allowed);
+        edit=bindTask(doc,from,{kind:"gantt",id:target});
+      }else if(action==="bind"&&(op.keep==="source"||op.keep==="target")){
+        keys(op,[...allowed,"targetKey","keep"]);
+        edit=bindTask(doc,from,{kind:"existing",id:target,key:string(op.targetKey,"targetKey"),keep:op.keep});
+      }else reject("INVALID","Specify calendar, gantt, complete, detach or bind with keep:source|target");
+    }
+    for(const patch of edit.patches)if(patch.op==="putObject")put(patch.value);
+    return {id,key,action};
+  }
+  if(name==="ganttTask"||name==="resolveGanttDependencies"){
+    if(item.kind!=="gantt")reject("INVALID","Expected a canvas Gantt chart: "+id);
+    if(name==="ganttTask"){
+      const taskId=string(op.taskId,"taskId"),fields=record(op.fields),tasks=item.tasks.slice();
+      const i=tasks.findIndex(t=>t.id===taskId);
+      if(i<0)reject("NOT_FOUND","Unknown task in this chart: "+taskId);
+      keys(fields,["text","date","endDate","owner","progress","predecessors"]);
+      const next:Record<string,unknown>={...tasks[i],...fields};
+      for(const key of ["date","endDate","owner","progress","predecessors"])if(next[key]===null)delete next[key];
+      if(fields.date===null&&fields.endDate===undefined)delete next.endDate;
+      tasks[i]=next as typeof tasks[number];
+      put({...item,tasks});
+      return {id,taskId};
+    }
+    if(typeof op.preview!=="boolean")reject("INVALID","Expected preview to be true or false");
+    const dates=resolveDependencies(item),changes=[];
+    for(const {id:taskId,date,endDate} of item.tasks){
+      const after=dates.get(taskId);
+      if(after)changes.push({taskId,before:{date,endDate},after});
+      if(changes.length===100)break;
+    }
+    if(!op.preview&&dates.size)put({...item,tasks:item.tasks.map(t=>dates.has(t.id)?datedTask(t,dates.get(t.id)!):t)});
+    return {id,preview:op.preview,changed:!op.preview&&dates.size>0,count:dates.size,changes,truncated:dates.size>changes.length};
+  }
   if(item.kind!=="mindmap")reject("INVALID","Expected a mind map: " + id);
   if(name==="setMapLayout"){
     const next=withMindLayout(item,op.layout);
     if(!next)reject("INVALID","Expected a mind map layout: "+MIND_LAYOUTS.join(", "));
     if(next!==item)put(next);
     return {id,layout:next.layout,changed:next!==item};
+  }
+  if(name==="resolveTopicDependencies"){
+    if(typeof op.preview!=="boolean")reject("INVALID","Expected preview to be true or false");
+    const dates=resolveDependencies(item),changes=[];
+    for(const [topicId,after] of dates){
+      const {date,endDate}=item.topics[topicId];
+      changes.push({topicId,before:{date,endDate},after});
+      if(changes.length===100)break;
+    }
+    if(!op.preview&&dates.size)put(withSchedule(item,dates)!);
+    return {id,preview:op.preview,changed:!op.preview&&dates.size>0,count:dates.size,changes,truncated:dates.size>changes.length};
   }
   const topicId=string(op.topicId,"topicId");
   if(!Object.hasOwn(item.topics,topicId))reject("NOT_FOUND","Unknown topic in this map: " + topicId);
@@ -184,7 +259,7 @@ export const contentOperationDetails={
     example:{op:"transformGroup",groupId:"media",scale:1.25,degrees:15,dx:40,dy:0}},
   addImage:{required:["assetId","base64","value"],limits:"Raw Base64, no data URL. Use a complete image or regular shape with the same assetId. GIF, animated WebP and AVIF retain original bytes. Max 8 MiB and 24 MP per image, 48 MiB total assets."},
   addAttachment:{required:["assetId","base64","value"],limits:"Raw Base64. value requires id, kind:attachment, matching assetId, at and name including extension. Omit width, height and rotation for workbench defaults. Max 48 MiB total assets."},
-  topic:{required:["id","topicId","fields"],optional:["group"],limits:"Supply the immediate group of a grouped map. Use date YYYY-MM-DD and optional endDate >= date. Use endDate:null for a milestone or date:null to clear both. Use note:null to remove a note. Nested fields replace the entire previous field."},
+  topic:{required:["id","topicId","fields"],optional:["group"],limits:"Supply the immediate group of a grouped map. Use date YYYY-MM-DD and optional endDate >= date. Use endDate:null for a milestone or date:null to clear both. Use note:null to remove a note. task:{owner (1-64 characters),progress (1-99),predecessors (1-100 distinct IDs, same map, acyclic)} replaces task details. Keys optional, task:null clears details. Use setTopicCompletion for 100% or reopening. Nested fields replace the entire previous field."},
   setGroupLocked:{required:["groupId","locked"],limits:"Submit alone. Set saved locks on every current descendant object including implicit internal connectors. Unlock only with explicit authorization.",
     example:{op:"setGroupLocked",groupId:"media",locked:true}},
   setLocked:{required:["ids","locked"],limits:"One operation per batch. Explicit object IDs only. Saved in the project, independent of temporary session locks.",
@@ -200,6 +275,20 @@ export const contentOperationDetails={
   card:{required:["id","kind","x","y","text"],optional:["width","fill"],kind:["sticky","markdown"],
     limits:"Top-left integer world coordinates. Width >= 84 for sticky or 160 for markdown. Height fits content. Use #RRGGBB or transparent (sticky only).",
     example:{op:"card",id:"reference",kind:"sticky",x:0,y:0,fill:"transparent",text:"https://example.org"}},
+  taskLink:{required:["id","key","action"],optional:["targetId","targetKey","keep","day","completed"],
+    limits:"Native task sync, no script. Keys are topic ID, Gantt row ID, calendar entry key or node for a flow shape. Bind to an existing targetId/targetKey with keep:source|target. Calendar requires targetId and day, gantt appends a row, complete needs completed, detach retains all values. Use ungrouped objects.",
+    example:{op:"taskLink",id:"schedule",key:"shelves",action:"calendar",targetId:"month",day:"2026-12-19"}},
+  ganttTask:{required:["id","taskId","fields"],optional:["group"],
+    limits:"Patch one task by local ID on a standalone gantt. Fields: text, date, endDate, owner, progress (integer 0–100), predecessors (distinct local task IDs). Null clears an optional field. date:null clears the whole range. Create a chart with create, inspect --kind ganttTask for row IDs.",
+    example:{op:"ganttTask",id:"schedule",taskId:"shelves",fields:{date:"2026-12-21",endDate:"2026-12-27",progress:55}}},
+  resolveGanttDependencies:{required:["id","preview"],optional:["group"],
+    limits:"Standalone gantt only. True reports shifts without applying this operation. False delays dated unfinished tasks past their predecessors. Other batch edits still apply.",
+    result:"count and up to 100 taskId, before, after entries. Check truncated.",
+    example:{op:"resolveGanttDependencies",id:"schedule",preview:true}},
+  resolveTopicDependencies:{required:["id","preview"],optional:["group"],
+    limits:"Whole map, including folded branches. Delay unfinished dated tasks until after all dated predecessors finish, retaining inclusive durations. preview:true reports only this operation, preview:false applies. Other batch edits still apply.",
+    result:"count is all shifts. changes reports up to 100 topicId, before, after entries. Check truncated.",
+    example:{op:"resolveTopicDependencies",id:"map",preview:true}},
   setTopicCompletion:{required:["id","topicId","completed"],optional:["group"],
     limits:"Set a leaf, an entire branch including folded descendants, or the whole map at its root. Read effective completed via context.",
     example:{op:"setTopicCompletion",id:"map",topicId:"task",completed:true}},
@@ -451,6 +540,7 @@ function prepare(editor: EditorSession, input: unknown,detachEdgesOnRemove:boole
     }
     if (name === "create" || name === "addImage" || name === "addAttachment") {
       let value = record(op.value);
+      if(Object.hasOwn(value,"taskLinks"))reject("INVALID","Use taskLink to link native tasks");
       if(Object.hasOwn(value,"interaction"))reject("INVALID","Create standalone controls using control and bind tables with mapRecords");
       const id = string(value.id, "object ID");
       if (objects.has(id)) reject("INVALID", "Object already exists: " + id);
@@ -520,6 +610,7 @@ function prepare(editor: EditorSession, input: unknown,detachEdgesOnRemove:boole
       return;
     }
     const fields = record(op.fields);
+    if(Object.hasOwn(fields,"taskLinks"))reject("INVALID","Use taskLink to change native task bindings");
     if(Object.hasOwn(fields,"interaction"))reject("INVALID","Configure an existing control using configureInteraction or configureScript");
     if (Object.hasOwn(fields,"id") || Object.hasOwn(fields,"kind")) reject("INVALID", "Object identity is immutable");
     if (name === "topic") {
@@ -531,6 +622,7 @@ function prepare(editor: EditorSession, input: unknown,detachEdgesOnRemove:boole
         if(fields.endDate===undefined)delete topic.endDate;
       }
       if(fields.endDate===null)delete topic.endDate;
+      if(fields.task===null)delete topic.task;
       if(fields.note===null)delete topic.note;
       put({...current, topics:{...current.topics, [topicId]:topic as Topic}});
     } else {
@@ -546,7 +638,14 @@ function prepare(editor: EditorSession, input: unknown,detachEdgesOnRemove:boole
     }
   }
   for(const [index,raw] of input.entries()){
-    try{planOperation(raw,index);}catch(error){
+    try{
+      planOperation(raw,index);
+      if(isRecord(raw)&&raw.op==="taskLink"){
+        const linked=stagedDocument();
+        // A later operation in the same batch must see the reconciled peers.
+        for(const id of linked.order)if(linked.objects[id]!==doc.objects[id]&&(linked.objects[id].taskLinks||objects.get(id)?.taskLinks))objects.set(id,linked.objects[id]);
+      }
+    }catch(error){
       const source=error instanceof DocumentValidationError?issueOperation(error,input,index):-1;
       throw operationError(error,source<0?index:source);
     }
@@ -554,6 +653,10 @@ function prepare(editor: EditorSession, input: unknown,detachEdgesOnRemove:boole
   if (released.size) {
     for (const item of objects.values()){const asset=objectAssetId(item);if(asset)released.delete(asset);}
     for (const id of released) patches.push({op:"removeAsset",id});
+  }
+  if(input.some(o=>isRecord(o)&&o.op==="taskLink")){
+    const final=stagedDocument();
+    for(const id of final.order)if(final.objects[id]!==doc.objects[id]&&(final.objects[id].taskLinks||doc.objects[id]?.taskLinks))put(final.objects[id]);
   }
   return {patches, assets, results};
 }
@@ -563,7 +666,7 @@ export function readBoard(doc: BoardDocument, query: Record<string, unknown> = {
   if (Object.keys(query).length > 1) reject("INVALID", "Choose one inspect filter");
   if (query.id !== undefined) return objectById(doc, string(query.id,"id")) ?? reject("NOT_FOUND","Unknown object");
   if (query.kind !== undefined) {
-    if (!["shape","connector","mindmap","text","image","attachment","ink","path","table","calendar","section"].includes(string(query.kind,"kind"))) reject("INVALID","Unknown object kind");
+    if (!["shape","connector","mindmap","text","image","attachment","ink","path","table","calendar","gantt","section"].includes(string(query.kind,"kind"))) reject("INVALID","Unknown object kind");
     return doc.order.map(id => doc.objects[id]).filter(item => item.kind === query.kind);
   }
   if (query.map === undefined) return doc;

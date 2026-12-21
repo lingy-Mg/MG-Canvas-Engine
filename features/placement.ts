@@ -6,11 +6,12 @@ import {flowPresets,isFlowPreset} from "./flow.ts";
 import {initialMindMap} from "./mindmap.ts";
 import {layoutMap,topicCornerRadius,topicTier} from "./mindmap-layout.ts";
 import {initialCalendarBox,minimumCalendarBox} from "./calendar.ts";
+import {ganttMinimum,initialGanttBox} from "./gantt-chart.ts";
 import {initialTableBox} from "./table.ts";
 import {initialSectionBox} from "./sections.ts";
 import {SECTION_MAX_SIZE,SECTION_MIN} from "../core/section.ts";
 
-const initialBoxes={sticky:initialStickyBox,markdown:initialDocumentBox,text:initialPlainStickyBox,table:initialTableBox,calendar:initialCalendarBox,section:initialSectionBox,...flowPresets};
+const initialBoxes={sticky:initialStickyBox,markdown:initialDocumentBox,text:initialPlainStickyBox,table:initialTableBox,calendar:initialCalendarBox,gantt:initialGanttBox,section:initialSectionBox,...flowPresets};
 export type PlacementTool=keyof typeof initialBoxes|"mind";
 
 // Measure the same single root as a new draft, without allocating a document ID on hover.
@@ -35,12 +36,12 @@ export function placementBox(tool:PlacementTool,screen:Point,camera:Camera,dragS
   }
   const {width,height}=initialBoxes[tool];
   const flow=isFlowPreset(tool),sticky=tool==="sticky"||tool==="text";
-  if(!dragStart||!flow&&!sticky&&tool!=="section"&&tool!=="calendar"){
+  if(!dragStart||!flow&&!sticky&&tool!=="section"&&tool!=="calendar"&&tool!=="gantt"){
     const at=flow?{x:world.x-width/2,y:world.y-height/2}:world;
     return {at:gridTarget(at,grid),width,height};
   }
   const start=gridTarget(screenToWorld(dragStart,camera),grid);
-  const min=tool==="calendar"?minimumCalendarBox:tool==="section"?SECTION_MIN:sticky?{width:minimumCardWidth("sticky"),height:initialPlainStickyBox.height}:{width:8,height:8};
+  const min=tool==="gantt"?ganttMinimum:tool==="calendar"?minimumCalendarBox:tool==="section"?SECTION_MIN:sticky?{width:minimumCardWidth("sticky"),height:initialPlainStickyBox.height}:{width:8,height:8};
   const direction={x:screen.x<dragStart.x?-1:1,y:screen.y<dragStart.y?-1:1};
   const end=gridTarget(world,grid,{fixed:start,direction,minimum:min});
   const span=(n:number,minimum:number)=>Math.min(SECTION_MAX_SIZE,Math.max(minimum,Math.abs(n)));

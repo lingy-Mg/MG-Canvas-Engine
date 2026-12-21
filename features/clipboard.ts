@@ -1,4 +1,6 @@
 import { assertDocument, contentVersion, freezeData, objectAssetId, organization } from "../core/document.ts";
+import {pruneLinks,setMembers} from "../core/task-links.ts";
+import {remapPredecessors} from "./topic-task.ts";
 import {groupUnit,selectionGroupOf} from "../core/flow-groups.ts";
 import {mapReferences} from "../core/interactions.ts";
 import type {Reference} from "../core/interactions.ts";
@@ -124,6 +126,7 @@ function selectionDocument(doc:BoardDocument,selected:readonly Id[],hidden?:Read
       return host===r.id?r:{...r,id:host};
     });
   }
+  if(doc.schemaVersion===13)pruneLinks(objects);
   const baseVersion=contentVersion(Object.values(objects));
   return {
     ...organization(baseVersion,objects,members),id:"clipboard-fragment",theme:doc.theme,order,objects,assets,
@@ -197,7 +200,7 @@ function remapObject(item:BoardObject,id:Id,objects:ReadonlyMap<Id,Id>,assets:Re
     const topics:Record<Id,Topic>=Object.create(null);
     for(const topic of Object.values(item.topics)){
       const id=topicIds.get(topic.id)!;
-      topics[id]={...topic,id,childIds:topic.childIds.map(child=>topicIds.get(child)!)};
+      topics[id]={...remapPredecessors(topic,topicIds),id,childIds:topic.childIds.map(child=>topicIds.get(child)!)};
     }
     return {...item,id,origin:shift(item.origin,delta),rootId:topicIds.get(item.rootId)!,topics};
   }
@@ -218,8 +221,15 @@ function cloneFragment(before:BoardDocument,source:BoardDocument,assetIds:Readon
     const item=source.objects[old];
     if(item.kind==="mindmap")mapTopics.set(old,new Map(Object.keys(item.topics).map(topicId=>[topicId,allocateId("topic")])));
   }
+  const linkIds=new Map<string,string>();
   for(const [old,id] of ids){
-    const copy=remapObject(source.objects[old],id,ids,assetIds,mapTopics,delta);
+    let copy=remapObject(source.objects[old],id,ids,assetIds,mapTopics,delta);
+    if(copy.taskLinks)copy=setMembers(copy,copy.taskLinks.map(m=>{
+      const key=mapTopics.get(old)?.get(m.key)??m.key;
+      if(!m.group)return {...m,key};
+      if(!linkIds.has(m.group))linkIds.set(m.group,allocateId("link"));
+      return {...m,key,group:linkIds.get(m.group)!};
+    }));
     if(source.schemaVersion<9){objects.set(id,copy);continue;}
     const next=rewire(copy,r=>{
       const host=ids.get(r.id),topicId=r.topicId&&mapTopics.get(r.id)?.get(r.topicId);

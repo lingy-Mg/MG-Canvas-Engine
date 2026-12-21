@@ -31,7 +31,7 @@ const exits={USAGE:2,INVALID:2,NOT_FOUND:2,TOO_LARGE:2,STALE:3,CONFLICT:3,ID_CON
   IO:4,OFFLINE:4,FORBIDDEN:4,RENDER_DEPENDENCY:4,BROWSER_UNAVAILABLE:4,RENDER_FAILED:4,UNKNOWN_OUTCOME:5};
 const help={protocol:"mgcanvas-cli/1",usage:"node scripts/mgcanvas.mjs COMMAND --file PATH | --session DESCRIPTOR [options]",
   newWithOperations:"new --out PATH --ops FILE|- builds from one operations array, verifies the serialized project and audits layout. Does not overwrite.",
-  commands:flags,operations:diskOperations,read:canvasReadSchema,audit:diskAuditSchema,objectKinds:["shape","connector","mindmap","text","image","attachment","ink","path","table","calendar","section"],
+  commands:flags,operations:diskOperations,read:canvasReadSchema,audit:diskAuditSchema,objectKinds:["shape","connector","mindmap","text","image","attachment","ink","path","table","calendar","gantt","section"],
   outline:"Board directory by default. --map ID|TITLE reads one level; --branch ID|TITLE reads a subtree. --depth N|all, --ids true, --limit N, --offset N, --rev REV. Markdown is in the markdown field.",
   operationDetails:{
     ...diskOperationDetails,
@@ -39,7 +39,7 @@ const help={protocol:"mgcanvas-cli/1",usage:"node scripts/mgcanvas.mjs COMMAND -
     batching:"Operations use preceding staged edits. A successful batch is one session undo step. results entries for arrange and the structural commands carry their zero-based operation index; a live replay/receipt returns the original results.",
   },
   context:{format:CONTEXT_FORMAT,usage:"context --file PATH | --session DESCRIPTOR [--id OBJECT_ID] [--kind KIND] [--query TEXT] [--offset N] [--limit N] [--rev REVISION]",
-    entries:"Same compact entries as canvas_read detail:context. kind also accepts topic, cell, interaction, binding and group. Use nextOffset and the same revision (--rev) for the next page."},
+    entries:"Same compact entries as canvas_read detail:context. kind also accepts topic, ganttTask, taskLink, cell, interaction, binding and group. Use nextOffset and the same revision (--rev) for the next page."},
   editState:{read:"edit-state --session DESCRIPTOR [--id ID] returns selectedIds, focusedTopic, selectedTopics, busy, activeDraft, blockingReasons, locked/hidden layers, hiddenBy endpoint IDs and stateRevision. No field values or draft text.",
     write:"set-layer --session DESCRIPTOR --id ID --rev STATE_REVISION --locked true|false OR --visible true|false. One explicit layer, no document write or undo step. Returns affectedIds. Showing a bound line can show its endpoints, matching the UI; visibility never changes locks. Read state after a lost reply.",
     blockers:["INSPECTOR_DRAFT","INSPECTOR_FOCUS","TEXT_EDITOR","MIND_TOPIC_DRAFT","PROPERTY_PREVIEW","POINTER_GESTURE","INK_STROKE","FLOW_EDIT","PATH_DRAFT","PATH_TOOL","IMPORTING","REOPENING","SAVING","EDITOR_BUSY"]},

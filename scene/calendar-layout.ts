@@ -1,8 +1,9 @@
 import type {CalendarObject} from "../core/calendar.ts";
 import {calendarGrid,localDay} from "../features/calendar.ts";
 import {calendarHoliday} from "../features/calendar-holidays.ts";
+import {appointments} from "../features/task-linking.ts";
 import {calendarNote} from "../features/calendar-notes.ts";
-import {worldToLocal,type Point} from "../core/geometry.ts";
+import {worldToLocal,localToWorld,type Point} from "../core/geometry.ts";
 import {textRows} from "../features/text-layout.ts";
 import {contrastInk,mixHexColor,paintWithContrast} from "../platform/theme.ts";
 import type {Primitive} from "./board.ts";
@@ -30,6 +31,18 @@ function preview(grid:ReturnType<typeof calendarGrid>,zoom:number,lines:number){
   return {level,scale,pitch,visible};
 }
 
+export function calendarTaskBox(item:CalendarObject,key:string,zoom:number){
+  const day=item.taskLinks?.find(m=>m.key===key)?.date;
+  if(!day||!day.startsWith(item.month))return;
+  const grid=calendarGrid(item),cell=grid.cells.find(c=>c.day===day);
+  if(!cell)return;
+  const tasks=appointments(item,day),index=tasks.findIndex(t=>t.key===key);
+  const {scale,pitch,visible}=preview(grid,zoom,item.lines);
+  if(index<0||index>=visible(tasks.length+(item.entries[day]?.split("\n").length??0)))return;
+  return {at:localToWorld({x:cell.x+6*scale,y:cell.y+32*scale+index*pitch},item),
+    width:grid.cw-12*scale,height:pitch-2*scale,rotation:item.rotation};
+}
+
 /** Only the painted strips can initiate a note edit or drag. Return the original line index. */
 export function calendarDayView(item:CalendarObject,day:string,point:Point,zoom:number){
   const grid=calendarGrid(item),cell=grid.cells.find(c=>c.day===day);
@@ -38,9 +51,10 @@ export function calendarDayView(item:CalendarObject,day:string,point:Point,zoom:
   const local=worldToLocal(point,item),x=local.x-cell.x,y=local.y-cell.y;
   if(!level||x<0||x>=grid.cw||y<0||y>=grid.rh)return "write";
   if(calendarHoliday(day,item)&&x>=34*scale&&y<=31*scale)return "holiday";
-  const total=item.entries[day]?.split("\n").length??0,shown=visible(total);
+  const tasks=appointments(item,day),total=tasks.length+(item.entries[day]?.split("\n").length??0),shown=visible(total);
   const row=Math.floor((y-32*scale)/pitch);
-  if(row>=0&&row<shown&&x>=6*scale&&x<grid.cw-6*scale&&y<30*scale+(row+1)*pitch)return row;
+  if(row>=0&&row<shown&&x>=6*scale&&x<grid.cw-6*scale&&y<30*scale+(row+1)*pitch)
+    return row<tasks.length?{key:tasks[row].key,toggle:x<30*scale}:row-tasks.length;
   return shown<total&&Math.abs(y-40*scale-shown*pitch)<=9*scale?"list":"write";
 }
 
@@ -98,8 +112,9 @@ export function calendarLayout(item:CalendarObject){
         const labelWidth=Math.min(max,Array.from(text).length*11*s);
         label(text,x+cw-7*s-labelWidth/2,cy,11*s/u,"holiday",500,"center",labelWidth);
       }
-      const notes=item.entries[day]?.split("\n");
-      if(!notes)continue;
+      const tasks=appointments(item,day);
+      const notes=[...tasks.map(t=>(t.progress===100?"✓ ":"")+t.text),...(item.entries[day]?.split("\n")??[])];
+      if(!notes.length)continue;
       if(!level){
         const count=Math.min(3,notes.length);
         for(let i=0;i<count;i++){
@@ -112,14 +127,16 @@ export function calendarLayout(item:CalendarObject){
       const shown=visible(notes.length),size=(level===2?11:13)*s;
       for(let i=0;i<shown;i++){
         const row=y+32*s+i*pitch,note=calendarNote(notes[i]);
-        const ink="ink" in note.color?note.color.ink:undefined;
+        const task=tasks[i];
+        const ink=task?"#168778":"ink" in note.color?note.color.ink:undefined;
         const tint=note.done?undefined:ink;
         rect(x+6*s,row,cw-12*s,pitch-2*s,note.done?"weekend":"tag",3*s/u,false,
           tint&&mixHexColor(light.paper,tint,.12),tint&&mixHexColor(dark.paper,tint,.2));
         rect(x+6*s,row,3*s,pitch-2*s,note.done?"muted":"accent",s/u,false,ink);
-        const max=cw-23*s;
-        const [text]=textRows((note.done?"✓ ":"")+note.text,max,size,{maxLines:1});
-        label(text,x+13*s,row+pitch/2-s,size/u,note.done?"muted":tint?"ink":"label",400,"left",max);
+        const max=cw-(task?42:23)*s;
+        if(task)label(task.progress===100?"✓":"☐",x+20*s,row+pitch/2-s,14*s/u,"label",600,"center",16*s);
+        const [text]=textRows(task?task.text!.replace(/[\r\n]/g," "):(note.done?"✓ ":"")+note.text,max,size,{maxLines:1});
+        label(text,x+(task?31:13)*s,row+pitch/2-s,size/u,note.done?"muted":tint?"ink":"label",task?600:400,"left",max);
       }
       if(shown<notes.length)label("另 "+(notes.length-shown)+" 条",x+9*s,y+40*s+shown*pitch,11*s/u,"muted",500,"left",cw-16*s);
     }

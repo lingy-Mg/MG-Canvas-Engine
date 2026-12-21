@@ -1,4 +1,4 @@
-import type {BoardObject,Id,MindMap} from "../core/document.ts";
+import type {BoardObject,Id,MindMap,Topic} from "../core/document.ts";
 import type {Field,Interaction,Reference,TaskRecord} from "../core/interactions.ts";
 import {address} from "../core/binding-keys.ts";
 import {calendarDay} from "../core/calendar-date.ts";
@@ -14,10 +14,13 @@ let summaries:WeakMap<MindMap["topics"],Map<Id,Summary>>|undefined;
 function leaf(t:TaskRecord):Summary{
   return {done:t.completed?1:0,total:1,percent:t.completed?100:t.progress??0,blocked:!t.completed&&t.stage==="blocked"?1:0};
 }
+function topicLeaf(t:Topic){
+  return leaf({...t.work,completed:t.completed,progress:t.task?.progress??t.work?.progress});
+}
 /** Only task readers request summaries. Never traverse descendants for a leaf. */
 export function taskSummary(map:MindMap,id:Id):Summary{
   const topic=map.topics[id];
-  if(!topic.childIds.length)return leaf({...topic.work,completed:topic.completed});
+  if(!topic.childIds.length)return topicLeaf(topic);
   summaries??=new WeakMap();
   let cache=summaries.get(map.topics);
   if(!cache)summaries.set(map.topics,cache=new Map());
@@ -31,7 +34,7 @@ export function taskSummary(map:MindMap,id:Id):Summary{
     const row=map.topics[key];
     if(!row||!Array.isArray(row.childIds))throw new Error("无法汇总无效主题");
     if(!row.childIds.length){
-      cache.set(key,leaf({...row.work,completed:row.completed}));pending.pop();continue;
+      cache.set(key,topicLeaf(row));pending.pop();continue;
     }
     const start=pending.length;
     for(const child of row.childIds)if(!cache.has(child)){
@@ -88,13 +91,14 @@ export function readField(get:Lookup,ref:Reference,field:Field):string|undefined
   const work=topic?topic.work:item.interaction?.task;
   if(field==="date"||field==="endDate")return task[field]??"";
   if(field==="duration")return task.date&&task.endDate?String(calendarDay(task.endDate)!-calendarDay(task.date)!+1):"";
+  if(field==="owner"&&topic?.task?.owner)return topic.task.owner;
   if(field==="owner"||field==="priority"||field==="tags")return work?.[field]??"";
   const sum=topic&&item.kind==="mindmap"?taskSummary(item,topic.id):leaf(task);
   const done=sum.done===sum.total;
   if(field==="completed")return String(done);
   if(field==="progress")return String(done?100:Math.min(99,Math.floor(sum.percent/sum.total)));
   if(field==="count")return sum.done+"/"+sum.total;
-  if(field==="status")return done?"done":sum.blocked?"blocked":topic?.childIds.length?(sum.percent?"active":"todo"):work?.stage??"todo";
+  if(field==="status")return done?"done":sum.blocked?"blocked":topic?.childIds.length?(sum.percent?"active":"todo"):work?.stage??(sum.percent?"active":"todo");
 }
 
 export function controlLabel(id:Id,label:string,c:Interaction,get:Lookup){

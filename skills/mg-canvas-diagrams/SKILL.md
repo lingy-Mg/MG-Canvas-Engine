@@ -32,6 +32,7 @@ license: LicenseRef-MG-Canvas-NonCommercial-1.0
 
 | 用户意图 | 先做什么 | 按需展开 |
 | --- | --- | --- |
+| 跨图任务、日历日程双向绑定 | 用 `taskLink` 关联脑图主题、流程节点、画布甘特行和日历日程。按 `linkId` 回读，修改一处后检查其他位置。独立使用，无需配置脚本 | [任务绑定](references/gantt.md#任务绑定) |
 | 交互控件、脚本、任务表与甘特图 | 用 `interaction` 或 `binding` 查入口或映射。先建目标，再用 `control`、`mapRecords` 和 `previewScript` 同批建图验算 | [交互指南](references/interactions.md) · [可运行示例](examples/interactive-ops.json) |
 | 多张表、检测报告、截图证据 | 用 `table` 或本地 `tableFile` 创建可编辑表格。按 `canvas_view.cells` 放大局部 | [报告与验收示例](references/reports.md) |
 | 设计综合画板、验收或修正遮挡 | 先定阅读顺序和间距。用 `canvas_snapshot` 看当前画面，`canvas_media` 查播放和分页，`canvas_audit` 找问题，`canvas_plan` 预演 | [设计和复查](references/review.md) · [自动复查脚本](examples/review-live.py) |
@@ -40,7 +41,8 @@ license: LicenseRef-MG-Canvas-NonCommercial-1.0
 | 匹配尺寸、对齐、等距 | 用 `arrange`，基准框 ID 放在最前。`same-size` 统一宽高，`stack-y` 统一宽高并左对齐、等距排成一列。仅均分间距用 `distribute-y` | [排列操作](references/operations.md) |
 | 整理、编组、缩放、锁定 | 先查 `inspect 文件 --kind group`。局部编组用 `groupObjects`，整组变换用 `transformGroup`，整组用 `setGroupLocked`，单个用 `setLocked`，锁定须单独提交 | [分组与保护](references/media-groups.md#分组与保护) |
 | 便签、网址、公式或混合画板 | `new 文件 --ops 操作数组.json`。`card` 用 `sticky` 或 `markdown`，无底色便签加 `fill:"transparent"`。要生成主题树才用 `mindmap` | [混合画板](references/project.md#混合画板) · [示例](examples/review-ops.json) |
-| 树、排期、任务进度、矩阵 | `new 文件 --markdown 提纲.md` 建原生脑图。`read 文件 --map 图名 --tasks --ids` 查日期与完成状态。用 `setTopicCompletion` 完成或重开整支 | [脑图与混排](references/mindmap.md) |
+| 在画布放置甘特图、项目排期 | 默认用独立的 `gantt` 对象。用 `create` 写入任务，`inspect 文件 --kind ganttTask` 查排期，`ganttTask` 改单行，`resolveGanttDependencies` 预览和确认顺延 | [画布甘特图](references/gantt.md) |
+| 脑图、脑图甘特图、时间轴、矩阵 | `new 文件 --markdown 提纲.md` 建原生脑图。`read 文件 --map 图名 --tasks --ids` 查日期、负责人、前置任务与进度。用 `topic.fields.task` 设甘特图任务，`setTopicCompletion` 完成或重开整支，`resolveTopicDependencies` 预览或应用顺延 | [脑图与混排](references/mindmap.md) |
 | 流程、架构、网络或自由连线 | `new 文件 --mermaid 流程.mmd` 自动排流程，精确定位用原生节点和绑定线。区域框划分空间，分组控制整体操作 | [流程与拓扑](references/flow.md) |
 | 截图标注、自由画布、样式与交付 | 保留底图，独立放置可编辑标注。用 `png --region` 查局部，按用途另交原件或静态图 | [截图标注](references/screenshot-annotation.md) · [对象和交付速查](references/operations.md) |
 

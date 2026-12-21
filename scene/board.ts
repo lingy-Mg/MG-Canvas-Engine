@@ -43,6 +43,7 @@ import {registerMatrixPicks} from "./matrix-picks.ts";
 import type {MatrixLayout} from "../features/mindmap-matrix.ts";
 import {registerTimelinePicks} from "./timeline-picks.ts";
 import type {TimelineTrack} from "./timeline-picks.ts";
+import {ganttPrimitives} from "./gantt-layout.ts";
 import {compactSection,projectSection,type SectionOverview} from "./section-layout.ts";
 export { layoutMap } from "../features/mindmap-layout.ts";
 import type { Box, Camera, Point, Rect, ShapeKind } from "../core/geometry.ts";
@@ -50,7 +51,7 @@ import type { BoardDocument, BoardObject, Id, ImageAsset, MindMap, ShapeObject, 
 
 export type Bounds = Rect;
 type Underline="joined"|"left"|"right";
-export type Primitive = Readonly<{topicAlpha?:number}>&(
+export type Primitive = Readonly<{topicAlpha?:number;editorOnly?:true}>&(
   | Readonly<{kind:"cardText";box:CardObject;layout:CardLayout}>
   | Readonly<{kind:"tableGrid";box:Box;rowEdges:readonly number[];columnEdges:readonly number[];backgrounds:readonly {box:Box;color:string}[]}>
   | Readonly<{ kind:"box"; box:Box; shape:ShapeKind; radius:number; fill:string; darkFill?:string; stroke:string; darkStroke?:string; strokeWidth?:number; darkStrokeWidth?:number; underline?:Underline; decoration?:true }>
@@ -191,7 +192,7 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
     const source:BoardObject=visualObject;
     // Lay out cells and file controls once in their own axes. Preserve the
     // local geometry for rendering, and expose projected bounds for queries.
-    const oriented=(source.kind==="table"||source.kind==="calendar"||source.kind==="attachment")&&source.rotation!==0;
+    const oriented=(source.kind==="table"||source.kind==="calendar"||source.kind==="gantt"||source.kind==="attachment")&&source.rotation!==0;
     const object=oriented?{...source,rotation:0}:source;
     const items: Primitive[] = [], picks: Pick[] = [];
     let bounds: Bounds|undefined;
@@ -396,6 +397,10 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
       const group:DrawGroup={id,calendar,bounds:boxBounds(range),picks:[{box:range,shape:"rect"}],get items(){return calendar();}};
       groups.push(oriented?placeTopics(group,center(source),{rotation:source.rotation,scale:1},center(source)):group);
       continue;
+    } else if (object.kind === "gantt") {
+      const original=doc.objects[id];
+      for(const part of ganttPrimitives(object,original?.kind==="gantt"?original:undefined))items.push(part);
+      picks.push({box:object,shape:"rect"});bounds=boxBounds(object);
     } else if (object.kind === "table") {
       // Bounds and hit testing do not need cell text. Only materialize a complete
       // item list on demand, for example for SVG or full-board inspection.

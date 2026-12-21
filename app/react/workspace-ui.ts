@@ -7,6 +7,8 @@ import type {ShortcutPlatform} from "../shortcut-commands.ts";
 import type {FrameMeterView} from "../frame-meter.ts";
 import type {CSSProperties,ReactNode} from "react";
 import type {TopicTreeView} from "../topic-tree.ts";
+import type {GanttTaskProps} from "./GanttTaskDialog.tsx";
+import type {GanttView} from "./GanttDialog.tsx";
 import type {TimelineView} from "./TimelineDialog.tsx";
 import type {MindOutlineView} from "../mind-outline-editor.ts";
 import type {ElementNoteView} from "../element-note-view.ts";
@@ -55,6 +57,8 @@ export class WorkspaceUI {
   readonly layers=new ViewState<readonly LayerEntry[]>([]);
   readonly searchVersion=new ViewState(0);
   readonly topics=new ViewState<TopicTreeView|undefined>(undefined);
+  readonly chartTask=new ViewState<GanttTaskProps|undefined>(undefined);
+  readonly gantt=new ViewState<GanttView|undefined>(undefined);
   readonly timeline=new ViewState<TimelineView|undefined>(undefined);
   readonly mindOutline=new ViewState<MindOutlineView|undefined>(undefined);
   readonly elementNotes=new ViewState<ElementNoteView|undefined>(undefined);

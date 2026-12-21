@@ -21,6 +21,8 @@ import {resizeTextWidth,textWidthTravel} from "./text-width.ts";
 import type {TextEdge} from "./text-width.ts";
 import {resizeTableBand} from "../features/table-geometry.ts";
 import type {TableDivider} from "../features/table-geometry.ts";
+import type {GanttObject} from "../core/gantt.ts";
+import {previewSchedule,type GanttDrag} from "../features/gantt-geometry.ts";
 import type {TableObject} from "../core/table.ts";
 import { moveGridOrigin, moveObjects, movePatches, objectOrigin, planMapOrigin } from "./transform.ts";
 import {canvasGrid,gridTarget} from "../scene/canvas-grid.ts";
@@ -56,6 +58,7 @@ type Gesture = GroupTransform
   | { kind:"pathTransform"; id:number; item:VectorPath; frame:PathFrame; box:Box; pivot:Point; start:Point;
       axis?:Point; moved:boolean; rawAngle:number; angle:number; scale:number }
   | { kind:"textWidth"; id:number; item:TextObject; edge:TextEdge; start:Point; moved:boolean }
+  | { kind:"gantt"; id:number; item:GanttObject; range:GanttDrag; start:Point; moved:boolean; days?:number }
   | { kind:"tableBand"; id:number; item:TableObject; divider:TableDivider; start:Point; moved:boolean }
   | { kind: "blocked" };
 const sub = (a: Point, b: Point): Point => ({ x: a.x-b.x, y: a.y-b.y });
@@ -92,6 +95,7 @@ export class EditorSession {
   isHidden(id:Id):boolean{return this.hiddenIds.has(id);}
   isDirectlyHidden(id:Id):boolean{return this.visibility.isDirectlyHidden(id);}
   hasHiddenEndpoint(id:Id):boolean{return this.visibility.hasHiddenEndpoint(this.doc,id);}
+  onTaskLinkError?:(message:string)=>void;
   onHiddenEdit?:()=>void;
   confirmLostBindings?:(ids:readonly Id[])=>boolean;
   setLayerVisibility(ids:readonly Id[],visible:boolean):boolean{
@@ -491,6 +495,7 @@ export class EditorSession {
     }catch(error){
       // An invalid final overlap or numeric transform must not publish partial history.
       if(!(error instanceof Error && error.name==="DocumentValidationError"))throw error;
+      if(report&&error.message.startsWith("taskLinks: "))this.onTaskLinkError?.(error.message.slice(11));
     }
   }
   permitsEdit(transaction:Transaction):boolean{return !this.busy&&(!this.locked.size&&!this.hiddenIds.size||Boolean(this.proposal(transaction)));}
@@ -613,7 +618,7 @@ export class EditorSession {
     if(r)this.emit(r);
     return Boolean(r);
   }
-  down(id: number, type: string, screen: Point, hit: Id | undefined, hand: boolean, shift=false, intent?:BoxHandle|"copy"|"multi",paintedPath?:Box): void {
+  down(id: number, type: string, screen: Point, hit: Id | undefined, hand: boolean, shift=false, intent?:BoxHandle|{id:Id;range:GanttDrag}|"copy"|"multi",paintedPath?:Box): void {
     if (this.pointers.has(id)||type==="touch"&&this.gesture?.kind==="pinch") return;
     this.pointers.set(id, { point:screen, type });
     if (this.pointers.size > 1) {
@@ -644,6 +649,15 @@ export class EditorSession {
       this.gesture=gesture;this.emit();return;
     }
     const box=options&&!useHand&&!this.isLocked(options.id)&&this.picked.length===1&&this.selection===options.id?objectById(this.doc,options.id):undefined;
+    if(options&&"range" in options){
+      const item=hit?objectById(this.doc,hit):undefined;
+      if(!useHand&&hit===options.id&&item?.kind==="gantt"&&!this.groupAt(hit)&&!this.isLocked(hit)&&!this.isHidden(hit)&&
+        item.tasks[options.range.index]&&options.range.step>0){
+        this.keep([hit]);this.gesture={kind:"gantt",id,item,range:options.range,start:screen,moved:false};
+        this.emit();return;
+      }
+      this.gesture={kind:"blocked"};return;
+    }
     if(options&&"divider" in options){
       if(!useHand&&hit===options.id&&!this.groupAt(hit)&&this.selectedIds.length<=1&&!this.isLocked(hit)&&!this.isHidden(hit)){
         const item=objectById(this.doc,hit);
@@ -741,6 +755,18 @@ export class EditorSession {
       if(!g.moved&&dist(g.start,screen)<(old.type==="touch"?8:3))return;
       g.moved=true;
       if(g.update(screen,snap)){this.preview=g.preview;this.emit();}
+    } else if(g.kind==="gantt"&&g.id===id){
+      const travel=(screen.x-g.start.x)*Math.cos(g.item.rotation)+(screen.y-g.start.y)*Math.sin(g.item.rotation);
+      if(!g.moved&&Math.abs(travel)<(old.type==="touch"?8:3))return;
+      g.moved=true;
+      // New intervals include the release cell. Moving a bar snaps relative to the grab point.
+      const delta=travel/(this.camera.zoom*g.range.step);
+      const days=g.range.mode==="draw"?Math.floor(g.range.fraction+delta):Math.round(delta);
+      if(days===g.days)return;
+      g.days=days;
+      const next=previewSchedule(g.item,g.range,days);
+      this.preview=next===g.item?undefined:{ids:[g.item.id],objects:new Map([[g.item.id,next]])};
+      this.emit();
     } else if(g.kind==="tableBand"&&g.id===id){
       const dx=screen.x-g.start.x,dy=screen.y-g.start.y,c=Math.cos(g.item.rotation),s=Math.sin(g.item.rotation);
       const travel=g.divider.axis==="row"?dy*c-dx*s:dx*c+dy*s;
@@ -895,7 +921,7 @@ export class EditorSession {
     if (!this.pointers.has(id)) return;
     const g = this.gesture;
     // pointerup supplies a final position even if no final pointermove was delivered.
-    const editable=g?.kind==="groupTransform"||g?.kind==="pending"||g?.kind==="rotate"||g?.kind==="pathTransform"||g?.kind==="textWidth"||g?.kind==="tableBand";
+    const editable=g?.kind==="groupTransform"||g?.kind==="pending"||g?.kind==="rotate"||g?.kind==="pathTransform"||g?.kind==="textWidth"||g?.kind==="tableBand"||g?.kind==="gantt";
     if(editable||g?.kind==="pinch")this.move(id,screen,snap,bypass);
     this.pointers.delete(id);
     if(g?.kind==="pinch"){
@@ -913,7 +939,7 @@ export class EditorSession {
         if(change)this.keep(copies.ids);
       } else if (this.preview) {
         this.keep(this.preview.ids);
-        const label=g.kind==="groupTransform"?(g.scaling?"等比缩放分组":"旋转分组"):g.kind==="tableBand"?(g.divider.axis==="row"?"调整表格行高":"调整表格列宽"):
+        const label=g.kind==="gantt"?"调整甘特图排期":g.kind==="groupTransform"?(g.scaling?"等比缩放分组":"旋转分组"):g.kind==="tableBand"?(g.divider.axis==="row"?"调整表格行高":"调整表格列宽"):
           g.kind==="textWidth"?"调整文字行宽":g.kind==="pathTransform"?(g.axis?"等比缩放路径":"旋转路径"):g.kind==="rotate"?"旋转对象":g.action==="resize"?"调整对象尺寸":"移动对象";
         change=this.apply({label,patches:movePatches(this.preview.objects)},g.kind==="pending"?g.delta:undefined);
         if(change&&g.kind==="groupTransform")this.rememberFrame(g.group,g.box);

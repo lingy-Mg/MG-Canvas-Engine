@@ -60,6 +60,7 @@ def task_states(package, map_id, root, topics, children):
     # Legacy JSON stores dates and completion outside the topic objects.
     flags = package.get("topicCompletions", {}).get(map_id, {})
     dates = package.get("topicDates", {}).get(map_id, {})
+    tasks = package.get("topicTasks", {}).get(map_id, {})
     ends = package.get("topicEndDates", {}).get(map_id, {})
     states = {}
     # Resolve the whole branch before applying output depth or pagination.
@@ -69,7 +70,13 @@ def task_states(package, map_id, root, topics, children):
                 else topics[key].get("completed", flags.get(key)) is True)
         start = topics[key].get("date", dates.get(key))
         end = topics[key].get("endDate", ends.get(key))
-        states[key] = (done, f"{start} 至 {end}" if start and end else start)
+        task = topics[key].get("task", tasks.get(key, {}))
+        details = [f"{start} 至 {end}" if start and end else start, task.get("owner")]
+        if not child_ids and task.get("progress"):
+            details.append(str(task["progress"]) + "%")
+        if task.get("predecessors"):
+            details.append("前置 " + ", ".join(task["predecessors"]))
+        states[key] = (done, " · ".join(filter(None, details)))
     return states
 
 
@@ -97,6 +104,8 @@ def overview(objects, maps, show_ids):
             if len(branches) > 6:
                 labels.append(f"另 {len(branches) - 6} 支")
             yield "- " + short(topics[root]["text"]) + suffix + ((" · " + " / ".join(labels)) if labels else "")
+        elif item["kind"] == "gantt":
+            yield "- 甘特图 · " + short(item["title"]) + suffix + f" · {len(item['tasks'])} 行"
         elif item["kind"] == "section":
             yield "- 区域 · " + short(item.get("title", "未命名区域")) + suffix
     # Older free-form boards often draw headings as text rather than section objects.

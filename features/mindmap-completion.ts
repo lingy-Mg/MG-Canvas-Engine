@@ -1,4 +1,5 @@
 import type {Id,MindMap,Topic} from "../core/document.ts";
+import {withTask} from "./topic-task.ts";
 
 export type TopicProgress=Readonly<{done:number;total:number}>;
 const completedByTopics=new WeakMap<MindMap["topics"],{completed:ReadonlySet<Id>;progress:ReadonlyMap<Id,TopicProgress>}>();
@@ -50,11 +51,12 @@ export function withBranchesCompleted(map:MindMap,roots:readonly Id[],complete:b
   while(pending.length){
     const current=map.topics[pending.pop()!];
     for(const child of current.childIds)pending.push(child);
-    if(complete?current.childIds.length>0||current.completed===true:current.completed===undefined)continue;
+    if(complete?current.childIds.length>0||current.completed===true:current.completed===undefined&&!current.task?.progress)continue;
     topics??={...map.topics};
-    if(complete)topics[current.id]={...current,completed:true};
+    const cleared=current.task?.progress?withTask(current,{...current.task,progress:undefined}):current;
+    if(complete)topics[current.id]={...cleared,completed:true};
     else{
-      const {completed:_completed,...reopened}=current;
+      const {completed:_completed,...reopened}=cleared;
       topics[current.id]=reopened;
     }
   }

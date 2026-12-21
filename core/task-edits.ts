@@ -29,6 +29,7 @@ export function taskEdit(before:MindMap,input:MindMap,extended=false):MindMap|un
     if(!isRecord(next)||!sameExcept(old,next,k=>mutable.has(k)))return;
     const {completed,date,endDate,work}=next;
     if(old.work!==work&&(!extended||!validWork(work))||has(next,"work")&&work===undefined)return;
+    if(completed===true&&old.task?.progress!==undefined)return;
     if(has(next,"completed")&&typeof completed!=="boolean"||has(next,"date")&&calendarDay(date)===undefined||
        has(next,"endDate")&&(endDate===undefined||!validDateRange(date,endDate)))return;
     if(old.completed===completed&&old.date===date&&old.endDate===endDate&&old.work===work)continue;

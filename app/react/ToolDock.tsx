@@ -225,6 +225,10 @@ export function ToolDock({phoneMenus=false}:{phoneMenus?:boolean}){
           <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="12" rx="6"/><circle cx="15" cy="12" r="3" fill="currentColor"/></svg>
           <span>组件</span>
         </Control>
+        <Control as="button" id="tool-gantt" className="tool" type="button" title="放置甘特图" aria-pressed="false">
+          <HeaderGlyph name="gantt"/>
+          <span>甘特图</span>
+        </Control>
         <Control as="button" id="tool-section" className="tool" type="button" title="绘制区域框" aria-pressed="false">
           <HeaderGlyph name="section"/>
           <span>区域框</span>
@@ -259,6 +263,7 @@ export function ToolDock({phoneMenus=false}:{phoneMenus?:boolean}){
     </DockRail>
     <div id="table-options" popover="auto" role="group" aria-label="放置到画布">
       <Control as="button" id="place-table" type="button"><HeaderGlyph name="table"/>表格</Control>
+      <Control as="button" id="place-gantt" type="button"><HeaderGlyph name="gantt"/>甘特图</Control>
       <Control as="button" id="tool-calendar" type="button"><HeaderGlyph name="calendar"/>日历</Control>
     </div>
     <div id="calendar-editor" role="dialog" aria-labelledby="calendar-edit-day" hidden>

@@ -1,0 +1,44 @@
+{
+  "format": "mg-canvas.project",
+  "version": 3,
+  "id": "reading-room-plan",
+  "title": "冬日书房 · 施工与开馆",
+  "objects": [
+    {
+      "kind": "gantt",
+      "id": "schedule",
+      "title": "冬日书房 · 开馆计划",
+      "at": {"x": 0, "y": 0},
+      "width": 1260,
+      "height": 722,
+      "range": ["2026-12-09", "2027-01-05"],
+      "tasks": [
+        {"id":"design","text":"空间设计","owner":"林溪"},
+        {"id":"survey","text":"场地测绘","parentId":"design","date":"2026-12-10","endDate":"2026-12-13","owner":"周然","progress":100},
+        {"id":"route","text":"动线与照明方案","parentId":"design","date":"2026-12-14","endDate":"2026-12-17","owner":"林溪","predecessors":["survey"],"progress":100},
+        {"id":"approve","text":"设计定稿","parentId":"design","date":"2026-12-18","owner":"林溪","predecessors":["route"],"progress":100},
+        {"id":"space","text":"现场搭建","owner":"周然"},
+        {"id":"shelves","text":"书架制作与进场","parentId":"space","date":"2026-12-19","endDate":"2026-12-25","owner":"周然","progress":35,"predecessors":["approve"]},
+        {"id":"lights","text":"阅读灯安装","parentId":"space","date":"2026-12-19","endDate":"2026-12-22","owner":"罗言","progress":60},
+        {"id":"stock","text":"图书上架与索引","parentId":"space","date":"2026-12-26","endDate":"2026-12-29","owner":"纪晴","predecessors":["shelves","lights"]},
+        {"id":"ready","text":"现场验收","parentId":"space","date":"2026-12-30","owner":"周然","predecessors":["stock"]},
+        {"id":"launch","text":"开馆活动","owner":"纪晴"},
+        {"id":"posters","text":"海报与邀请函","parentId":"launch","date":"2026-12-16","endDate":"2026-12-23","owner":"陈夏","progress":75},
+        {"id":"signup","text":"读者预约","parentId":"launch","date":"2026-12-24","endDate":"2027-01-02","owner":"纪晴","predecessors":["posters"]},
+        {"id":"training","text":"志愿者培训","parentId":"launch","date":"2026-12-31","endDate":"2027-01-02","owner":"罗言","predecessors":["ready"]},
+        {"id":"open","text":"正式开馆","parentId":"launch","date":"2027-01-03","owner":"纪晴","predecessors":["signup","training"]},
+        {"id":"report","text":"读者反馈整理","parentId":"launch","owner":"陈夏","predecessors":["open"]}
+      ]
+    },
+    {
+      "kind": "shape", "id": "check", "at": {"x": 1320, "y": 240},
+      "width": 212, "height": 190, "content": {"kind":"sticky","fontSize":16},
+      "label": "进场前复核\n\n确认书架到货时间，预留电梯。\n\n阅读灯试亮后，通知纪晴开始上架。"
+    },
+    {
+      "kind": "connector", "id": "handoff", "arrow": "none", "routing": "straight",
+      "from": {"kind":"anchor","objectId":"schedule","relative":{"x":1,"y":0.465}},
+      "to": {"kind":"anchor","objectId":"check","relative":{"x":0,"y":0.5}}
+    }
+  ]
+}

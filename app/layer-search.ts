@@ -5,7 +5,7 @@ import {isCard} from "../core/document.ts";
 import {cardTitle} from "../features/card-content.ts";
 import {DEFAULT_SECTION_TITLE} from "../core/section.ts";
 
-export const kindNames:Record<BoardObject["kind"],string>={shape:"流程节点",connector:"连接线",mindmap:"标准脑图",text:"独立文字",image:"独立图片",attachment:"附件",ink:"手写笔迹",path:"矢量路径",table:"表格",calendar:"日历",section:"区域框"};
+export const kindNames:Record<BoardObject["kind"],string>={shape:"流程节点",connector:"连接线",mindmap:"标准脑图",text:"独立文字",image:"独立图片",attachment:"附件",ink:"手写笔迹",path:"矢量路径",table:"表格",gantt:"甘特图",calendar:"日历",section:"区域框"};
 export const LAYER_PAGE_SIZE=180;
 
 /** The first line is a text layer's name. Search the full line even when its caption is shortened. */
@@ -13,6 +13,7 @@ export function layerName(item:BoardObject):string{
   if(isCard(item))return cardTitle(item);
   if(item.kind==="section")return item.title.trim()||DEFAULT_SECTION_TITLE;
   if(item.kind==="calendar")return "日历 · "+item.month;
+  if(item.kind==="gantt")return "甘特图 · "+item.title;
   if(item.kind==="table")return "表格 · "+item.cells.length+" 行 × "+item.cells[0].length+" 列";
   if(item.kind==="shape"||item.kind==="connector")return item.label||kindNames[item.kind];
   if(item.kind==="mindmap")return item.topics[item.rootId].text||kindNames.mindmap;

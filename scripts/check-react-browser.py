@@ -1903,7 +1903,8 @@ def verify_native_shell(page):
         page.set_viewport_size({"width": width, "height": 420 if width <= 480 else window["height"]})
         verify_dock_keys(page, "main-tools", main_keys if width > 800 else ["V", "H"])
         if width > 800:
-            expect(page.locator("#main-tools .tool:visible")).to_have_count(14)
+            expect(page.locator("#main-tools .tool:visible")).to_have_count(15 if width >= 860 else 14)
+            expect(page.locator("#tool-gantt")).to_be_visible(visible=width >= 860)
             expect(page.locator("#main-tools .dock-history")).to_be_hidden()
         board = canvas.bounding_box()
         nav = navigation.bounding_box()

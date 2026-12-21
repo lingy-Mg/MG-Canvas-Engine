@@ -47,6 +47,7 @@ function frameContent(tool:PlacementTool,styles:CreationStyles,plain:boolean){
       fontSize:style?.content.fontSize??initialCardFontSizes[tool],weight:style?.content.fontWeight??400};
   }
   if(tool==="calendar")return {label:"日历",radius:12,fontSize:19,weight:600};
+  if(tool==="gantt")return {label:"甘特图",radius:12,fontSize:18,weight:700};
   if(tool==="section")return {label:DEFAULT_SECTION_TITLE,radius:9,fontSize:17,weight:700};
   return {label:"",radius:0,fontSize:initialCardFontSizes.sticky,weight:400};
 }
@@ -123,7 +124,7 @@ export class PlacementPreview{
     this.frame.toggleAttribute("data-plain",tool==="sticky"&&this.color==="transparent");
     style.color=tool==="sticky"&&this.color!=="transparent"||tool==="markdown"?canvasThemes.light.ink:palette.ink;
     style.backgroundColor=tool==="sticky"?this.color:tool==="markdown"?this.styles.markdown?.fill??defaultMarkdownFill:
-      tool==="table"||tool==="calendar"?palette.table:tool==="ink"?this.brush?.color??"":"";
+      tool==="table"||tool==="calendar"||tool==="gantt"?palette.table:tool==="ink"?this.brush?.color??"":"";
   }
   setTheme(theme:WorkspaceTheme){
     if(this.theme===theme)return;

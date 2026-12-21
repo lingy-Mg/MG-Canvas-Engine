@@ -1,0 +1,33 @@
+{
+  "format": "mg-canvas.project",
+  "version": 3,
+  "id": "winter-reading",
+  "title": "冬日书房 · 开馆计划",
+  "objects": [
+    {
+      "kind": "mindmap",
+      "id": "opening",
+      "layout": "right",
+      "origin": {"x": 0, "y": 0},
+      "theme": "indigo",
+      "topics": [
+        {"id":"project","text":"冬日书房 · 开馆计划"},
+        {"id":"design","parentId":"project","text":"空间设计","task":{"owner":"林溪"}},
+        {"id":"survey","parentId":"design","text":"场地测绘","date":"2026-12-10","endDate":"2026-12-13","completed":true,"task":{"owner":"周然"}},
+        {"id":"route","parentId":"design","text":"动线与照明方案","date":"2026-12-14","endDate":"2026-12-17","completed":true,"task":{"owner":"林溪","predecessors":["survey"]}},
+        {"id":"approve","parentId":"design","text":"设计定稿","date":"2026-12-18","completed":true,"task":{"owner":"林溪","predecessors":["route"]}},
+        {"id":"space","parentId":"project","text":"现场搭建","task":{"owner":"周然"}},
+        {"id":"shelves","parentId":"space","text":"书架制作与进场","date":"2026-12-19","endDate":"2026-12-25","task":{"owner":"周然","progress":35,"predecessors":["approve"]}},
+        {"id":"lights","parentId":"space","text":"阅读灯安装","date":"2026-12-19","endDate":"2026-12-22","task":{"owner":"罗言","progress":60}},
+        {"id":"stock","parentId":"space","text":"图书上架与索引","date":"2026-12-26","endDate":"2026-12-29","task":{"owner":"纪晴","predecessors":["shelves","lights"]}},
+        {"id":"ready","parentId":"space","text":"现场验收","date":"2026-12-30","task":{"owner":"周然","predecessors":["stock"]}},
+        {"id":"launch","parentId":"project","text":"开馆活动","task":{"owner":"纪晴"}},
+        {"id":"posters","parentId":"launch","text":"海报与邀请函","date":"2026-12-16","endDate":"2026-12-23","task":{"owner":"陈夏","progress":75}},
+        {"id":"signup","parentId":"launch","text":"读者预约","date":"2026-12-24","endDate":"2027-01-02","task":{"owner":"纪晴","predecessors":["posters"]}},
+        {"id":"training","parentId":"launch","text":"志愿者培训","date":"2026-12-31","endDate":"2027-01-02","task":{"owner":"罗言","predecessors":["ready"]}},
+        {"id":"open","parentId":"launch","text":"正式开馆","date":"2027-01-03","task":{"owner":"纪晴","predecessors":["signup","training"]}},
+        {"id":"report","parentId":"launch","text":"读者反馈整理","task":{"owner":"陈夏","predecessors":["open"]}}
+      ]
+    }
+  ]
+}
