@@ -53,7 +53,9 @@ The source is publicly available under the **MG Canvas Engine Non-Commercial Sof
 
 ## Install the AI diagramming skill
 
-With Codex or Claude Code, you can ask an assistant to create editable flowcharts and mind maps. Run this command in the target project. Keep the `-a` options for the clients you use, or add `-g` for a personal installation.
+You can use the skill without the app source code. Unzip the full `mg-canvas-diagrams` folder into `~/.agents/skills/` and try “Use $mg-canvas-diagrams to draw a weekend trip from the ferry to the lighthouse and then lunch.” With [Visualize](https://learn.chatgpt.com/docs/visualizations) available, Codex prioritizes inline editing for small flowcharts and right-facing mind maps. Choose **另存为** at the bottom and confirm the request to save a new project. An offline browser editor is available when inline display is unavailable.
+
+To install with Node.js, run this command in the target project. Keep the `-a` options for the clients you use, or add `-g` for a personal installation.
 
 ```sh
 npx skills add lingy-Mg/MG-Canvas-Engine --skill mg-canvas-diagrams -a codex -a claude-code --copy

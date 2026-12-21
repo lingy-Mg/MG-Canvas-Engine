@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import {spawnSync} from "node:child_process";
-import {existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from "node:fs";
+import {cpSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {test} from "node:test";
@@ -179,6 +179,56 @@ function runPython(...args: string[]) {
   if (result.error) throw result.error;
   return result;
 }
+
+test("standalone skill renders and saves v3 snapshots without a repository or an installed engine", t => {
+  const folder=mkdtempSync(join(tmpdir(),"mg-inline-"));
+  t.after(()=>rmSync(folder,{recursive:true,force:true}));
+  const skill=join(folder,"mg-canvas-diagrams"), input=join(folder,"board.json");
+  for(const file of ["examples/inline-board.py","examples/project_file.py","assets/inline-board.html"])
+    cpSync(join(examples,"..",file),join(skill,file));
+  const invoke=(...args:string[])=>runPython(join(skill,"examples/inline-board.py"),...args);
+  const flow=JSON.parse(readFileSync(join(examples,"inline-flow.mgcanvas"),"utf8"));
+  const guide=readFileSync(join(examples,"../references/inline-board.md"),"utf8");
+  const tree=JSON.parse(guide.split("```json")[1].split("```")[0]);
+  flow.objects[1].label="新地点 </div><script>1</script> & 茶";
+  tree.objects[0].topics[2].text="集合改到北门";
+  for (const board of [flow,tree]) {
+    board.fileName="周末计划.mgcanvas";
+    const preview=join(folder,board.id+".html");
+    writeFileSync(input,JSON.stringify(board));
+    const render=invoke("render",input,"--out",preview);
+    assert.equal(render.status,0,render.stderr);
+    const html=readFileSync(preview,"utf8");
+    assert.ok(!html.includes("<script>1</script>")&&!html.includes("<!--board-data-->"));
+    assert.ok(Buffer.byteLength(html)<1_000_000);
+    const saved=invoke("save",input,"--dir",folder);
+    assert.equal(saved.status,0,saved.stderr);
+    const name=board===flow?"周末计划.mgcanvas":"周末计划 (2).mgcanvas";
+    const path=join(folder,name);
+    assert.equal(realpathSync.native(JSON.parse(saved.stdout).path),realpathSync.native(path));
+    const raw=readFileSync(path,"utf8");
+    assert.deepEqual(JSON.parse(raw),{...board,fileName:name});
+    const {document}=decodeProject(raw);
+    if(board===tree){
+      const mind=document.objects.plan;
+      assert.ok(mind.kind==="mindmap"&&mind.topics.pack.childIds[0]==="ticket"&&mind.topics.ticket.text==="集合改到北门");
+    }else{
+      const edge=document.objects.sail;
+      assert.ok(edge.kind==="connector"&&edge.to.kind==="anchor"&&edge.to.objectId==="tower");
+    }
+  }
+  assert.deepEqual(JSON.parse(readFileSync(join(folder,flow.fileName),"utf8")),flow);
+  for(const bad of [
+    {...flow,fileName:"../escape.mgcanvas"}, {...flow,fileName:"CON.mgcanvas"},
+    {...flow,lockedIds:["tower"]}, {...flow,assets:[{id:"hidden"}]},
+    {...flow,objects:[...flow.objects,{kind:"connector",id:"dangling",from:"boat",to:"missing"}]},
+    {...tree,objects:[{...tree.objects[0],topics:[{id:"main",text:"A"},{id:"other",parentId:"other",text:"B"}]}]},
+  ]){
+    writeFileSync(input,JSON.stringify(bad));
+    assert.notEqual(invoke("save",input,"--dir",folder).status,0);
+  }
+  assert.ok(!existsSync(join(folder,"周末计划 (3).mgcanvas")));
+});
 
 test("report example round-trips exact table data, page boundaries and layout checks across disk engines",async t=>{
   const folder=mkdtempSync(join(tmpdir(),"mg-report-"));

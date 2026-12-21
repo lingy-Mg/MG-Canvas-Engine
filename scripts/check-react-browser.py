@@ -20,6 +20,7 @@ from project_test_utils import project_payload
 from markdown_math_browser import verify_latex_switches, verify_markdown_math
 from shared_workspace_browser import verify_shared_workbench
 from animated_images_browser import verify_desktop_animation, verify_startup_media, wait_media
+from inline_board_browser import verify_inline_board
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -2267,6 +2268,9 @@ def verify_windows_file_center(page):
     content = center.locator("#desktop-file-content")
     assert content.evaluate("el => el.scrollWidth === el.clientWidth")
     expect(center.get_by_role("button", name="复制示例提示词")).to_be_enabled()
+    center.get_by_role("button", name="复制对话画板提示词").click()
+    prompt = page.evaluate("navigator.clipboard.readText()")
+    assert "$mg-canvas-diagrams" in prompt and "另存为 .mgcanvas" in prompt
     center.get_by_role("button", name="复制建图提示词").click()
     assert "examples/review-ops.json" in page.evaluate("navigator.clipboard.readText()")
     center.get_by_role("button", name="复制素材提示词").click()
@@ -4320,6 +4324,7 @@ def verify_desktop(browser):
 
 
 def verify_web(browser):
+    verify_inline_board(browser)
     with subprocess.Popen(["node", "scripts/serve.mjs"], cwd=ROOT, text=True,
                           stdout=subprocess.PIPE, env={**os.environ, "PORT": "0"}) as server:
         try:

@@ -55,6 +55,12 @@
 
 ## 安装 AI 绘图技能
 
+**没有源码也可以画。** 拿到技能包后，将解压出的整个 `mg-canvas-diagrams` 文件夹放进 `~/.agents/skills/`。在 Codex App 新对话里选择 `$mg-canvas-diagrams`，试试这句话。
+
+> 用 $mg-canvas-diagrams 画一张周末出游流程图，依次是乘船、登岛、午餐。
+
+支持 [Visualize](https://learn.chatgpt.com/docs/visualizations) 时，技能会优先在对话中展示小型流程图和右向脑图。选中节点改文字，点底部「另存为」并确认发送，从回复中打开新工程。没看到预览时可让助手生成离线编辑器，用浏览器打开并下载工程。[无源码使用与另存](docs/AI-CLI.md#在-codex-app-里画图和另存)
+
 使用 Codex 或 Claude Code 时，可以让助手制作可编辑的流程图、脑图和混合画板。新版技能还可整理分组、锁定对象、保留 GIF 原件和添加带预览的附件。连接工作台后，AI 能查看当前画布和媒体状态，检查排版并预演修正。[实时验收示例](skills/mg-canvas-diagrams/references/review.md) · [按任务查操作](skills/mg-canvas-diagrams/references/operations.md) · [动图、附件与分组示例](skills/mg-canvas-diagrams/references/media-groups.md)
 
 在目标项目目录运行下面的命令，按需保留对应的 `-a` 参数。加 `-g` 可安装到个人目录。

@@ -2,6 +2,19 @@
 
 在 Windows 工作台中，点顶部「文件」，再点左侧「AI」，可查看技能安装、试用提示词和本机 MCP 说明，并复制命令或指南链接。
 
+## 在 Codex App 里画图和另存
+
+使用独立技能包就能画小图，无需克隆仓库、编译软件或配置 MCP。解压后，确认 Windows 上的文件位置是 `%USERPROFILE%\.agents\skills\mg-canvas-diagrams\SKILL.md`，同级保留 `agents`、`assets`、`examples`、`references` 和许可。也可只放进当前项目的 `.agents/skills/`。不要重复嵌套同名目录。[Codex 技能发现规则](https://learn.chatgpt.com/docs/build-skills#where-codex-loads-local-skills)
+
+1. 在 Codex App 打开用于保存画板的工作文件夹，新开对话，输入 `$mg-canvas-diagrams` 选中技能。没有出现时重启客户端。可直接说「帮我画一个申请、审核、发放的流程图」。
+2. 客户端支持 [Visualize](https://learn.chatgpt.com/docs/visualizations) 时，默认优先在对话里展示可编辑的小图。点节点改文字，流程框还可拖动和换色。右向脑图保留主题层级，自动排版。画面太窄时会显示带来源或上级的列表，展开后再调整位置。
+3. 点底部「另存为」，输入新文件名，点「请 Codex 保存」并确认发送。当前画板会进入本对话，助手在工作区新建 `.mgcanvas`，重名自动编号。以回复中的文件链接为准。若按钮没有响应，点「查看保存指令」，把选中的内容复制回对话发送。只想在本机保存时可使用离线编辑器。
+4. 没有对话预览时，请助手「给我可离线编辑的网页和画板工程」。用普通浏览器打开轻量编辑器，点「另存为 → 下载工程」。对方可用图个明白打开工程，或把轻量工程交给装有该技能的助手继续编辑。只有网页时，重新打开会从初始内容开始。
+
+轻量助手脚本只使用 Python 3 标准库。手动安装技能包无需 Node.js。支持普通矩形和绑定线（最多 12 个节点）或单棵右向脑图（最多 16 个主题）。它只检查这个范围内的结构。完整校验、ZIP 工程编辑、含附件的画板和软件渲染请安装配套 Windows 工作台。脚本可自动查找安装目录中的 `mgcanvas.exe`，也可用 `--cli` 指定。操作打开的窗口另用实时 MCP。[模板和另存命令](../skills/mg-canvas-diagrams/references/inline-board.md)
+
+## 工具目录
+
 优先用[任务与操作速查](../skills/mg-canvas-diagrams/references/operations.md)选择对象和入口。当前源码的 `mgcanvas.py tools` 返回磁盘后端路径、支持的操作、可读类型 `inspectKinds`、图片与附件导入方式。`tools --op 操作名` 给出必填、可选字段和 `details.example` 示例。旧后端可能缺少这些能力。个人安装的技能可[指定本机源码](../skills/mg-canvas-diagrams/references/project.md#默认工作流)作为磁盘后端。Windows 实时工具以 `mgcanvas.exe tools` 或 MCP 的 `tools/list` 为准。
 
 ## 批量建图与校验

@@ -33,7 +33,7 @@ export function DesktopAiGuide(){
 
     <section className="desktop-file-section" aria-labelledby="desktop-ai-install">
       <h2 id="desktop-ai-install">安装绘图技能</h2>
-      <p>安装 Node.js 和 Python 3。在 AI 客户端所用的项目目录打开终端，运行对应的命令。</p>
+      <p>无需下载软件源码。安装 Node.js 后，在 AI 客户端使用的项目目录打开终端，运行对应的命令。也可以把完整的 mg-canvas-diagrams 技能文件夹放到个人目录下的 <code>.agents/skills/</code>。配套脚本使用 Python 3。</p>
       <div className="desktop-ai-snippets">
         <AiSnippet label="Codex" value={installSkill+" -a codex --copy"} copyLabel="复制 Codex 安装命令"/>
         <AiSnippet label="Claude Code" value={installSkill+" -a claude-code --copy"} copyLabel="复制 Claude Code 安装命令"/>
@@ -43,6 +43,9 @@ export function DesktopAiGuide(){
     <section className="desktop-file-section" aria-labelledby="desktop-ai-try">
       <h2 id="desktop-ai-try">在 AI 对话中试用</h2>
       <p>在 Codex 可输入 <code>$mg-canvas-diagrams</code> 选用。Claude Code 可通过技能名调用。</p>
+      <AiSnippet label="在 Codex App 里编辑和另存" copyLabel="复制对话画板提示词"
+        value="用 $mg-canvas-diagrams 画一张海岛周末计划流程图，依次是乘船出发、灯塔漫步、海边午餐。优先在对话里展示，让我能改文字、拖动节点并另存为 .mgcanvas。"/>
+      <p>支持 Visualize 时，小图可在对话中编辑。点画板底部「另存为」，确认发送后从回复打开工程。没有响应时，可复制「查看保存指令」中的内容发回对话。无法显示时，可请助手生成离线编辑器，用浏览器打开并下载工程。</p>
       <AiSnippet label="示例提示词" copyLabel="复制示例提示词"
         value="使用 mg-canvas-diagrams 读取技能自带的 examples/mixed-layout.mgcanvas，用 --tasks 展开「上线排期」分支，列出日期、已完成和待办事项。"/>
       <AiSnippet label="创建并检查画板" copyLabel="复制建图提示词"

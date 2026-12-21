@@ -2,9 +2,11 @@
 
 ## 默认工作流
 
+只需在对话里画小型流程图或右向脑图、另存一份轻量工程时，可用[独立模板和脚本](inline-board.md)。无需先查完整后端。下面的命令用于完整工程。
+
 `tools` 返回 `newCheck:true` 时，新建可加 `--check` 一次写入并检查。`verified` 表示写出前已重新解析序列化结果，核对对象顺序和类型、表格文字、资源字节。`checkedCells` 是最终表格中的总格数。`audit` 只列前五个问题，有遗漏按修订分页。仍需核对用户数据、关键局部和交付目标的兼容性。需要逐项高度或生成的 ID 时用普通 `new` 再 `verify`。旧构建不支持时也这样做。
 
-使用技能目录 `examples/mgcanvas.py`。从桌面 0.2.20 起，安装目录的 `ai-tools` 也附带磁盘工具。轻量读取和按需取附件只用 Python 3 标准库。写入由软件校验并执行事务。`mgcanvas.py png` 使用 Windows `mgcanvas.exe` 的 WebView2 渲染器。安装目录的脚本使用配套 CLI。独立技能通常使用自带的 CLI，自带版本没有原生区域渲染时优先使用支持该能力和磁盘编辑的安装版。在子命令前加 `--cli <mgcanvas.exe>` 或设置 `MGCANVAS_CLI` 可指定 CLI。在子命令前加 `--repo <源码目录>` 或设置 `MGCANVAS_REPO` 可强制 `inspect`、`apply`、`new`、`verify` 和 `tools` 走已安装依赖的 Node 源码 CLI。一次读改使用同一后端，交付时另按目标构建校验。
+使用技能目录 `examples/mgcanvas.py`。从桌面 0.2.20 起，安装目录的 `ai-tools` 也附带磁盘工具。轻量读取和按需取附件只用 Python 3 标准库。写入由软件校验并执行事务。`mgcanvas.py png` 使用 Windows `mgcanvas.exe` 的 WebView2 渲染器。安装目录的脚本使用配套 CLI。独立技能不一定带有 CLI。脚本会查找 Windows 安装版。如果技能自带 CLI 但缺少原生区域渲染，优先使用支持该能力和磁盘编辑的安装版。在子命令前加 `--cli <mgcanvas.exe>` 或设置 `MGCANVAS_CLI` 可指定 CLI。在子命令前加 `--repo <源码目录>` 或设置 `MGCANVAS_REPO` 可强制 `inspect`、`apply`、`new`、`verify` 和 `tools` 走已安装依赖的 Node 源码 CLI。一次读改使用同一后端，交付时另按目标构建校验。
 
 个人复制的技能可在 `SKILL.md` 同级放一个本机专用的 `local-repo.txt`，内容为已安装依赖的可信源码根目录绝对路径。这样即使安装版较旧，默认磁盘编辑也用指定源码。只在未指定 CLI 或源码参数及对应环境变量时读取。保留安装版兼容校验和桌面 PNG 渲染。移走该文件可恢复自动选择。不要把个人路径加入仓库或分发包。
 
