@@ -1,5 +1,6 @@
 import type {Id} from "../core/document.ts";
 import type {Point,Rect} from "../core/geometry.ts";
+import type {CanvasGrid} from "../scene/canvas-grid.ts";
 import {resizable,resizeObject,type Resizable,type ResizeHandle} from "./resize.ts";
 
 type Dimension="width"|"height";
@@ -19,7 +20,7 @@ export class ResizeAlignment {
   constructor(view:Rect,zoom:number,query:(area:Rect)=>readonly Resizable[]){
     this.view=view;this.zoom=zoom;this.query=query;
   }
-  resolve(item:Resizable,corner:ResizeHandle,delta:Point,bypass:boolean){
+  resolve(item:Resizable,corner:ResizeHandle,delta:Point,bypass:boolean,grid?:CanvasGrid){
     const previous=this.guides;
     this.guides=[];
     const raw=resizeObject(item,corner,delta,false);
@@ -38,6 +39,7 @@ export class ResizeAlignment {
         if(!sign[dim])continue;
         const axis=dim==="width"?"x":"y",held=previous.find(g=>g.axis===axis)?.targetId;
         const error=Math.abs(raw[dim]-target[dim])*this.zoom;
+        if(grid&&(axis==="y"||grid.pattern!=="lines")&&error)continue;
         if(error>(held===target.id?RELEASE:ACQUIRE)||!delta[axis]&&error)continue;
         const prior=best[dim];
         if(!prior||held===target.id||held!==prior.item.id&&

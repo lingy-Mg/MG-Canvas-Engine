@@ -1,5 +1,6 @@
 import {gridPoint,gridSize,localToWorld,worldToScreen} from "../core/geometry.ts";
 import type {Box,Camera,Point} from "../core/geometry.ts";
+import {gridTarget,type CanvasGrid} from "../scene/canvas-grid.ts";
 import {isCard,type BoardObject,type Id,type TextObject,type VectorPath} from "../core/document.ts";
 import {minimumCalendarBox} from "../features/calendar.ts";
 import {SECTION_MIN} from "../core/section.ts";
@@ -111,14 +112,26 @@ export function resizeAroundOpposite(box:Box,corner:ResizeHandle,delta:Point,loc
   return {at:gridPoint({x:fixed.x+x*c-y*s-width/2,y:fixed.y+x*s+y*c-height/2}),width,height,rotation:box.rotation};
 }
 
+function minimumSize(item:Resizable){
+  return item.kind==="calendar"?minimumCalendarBox:item.kind==="attachment"?PREVIEW_MIN:item.kind==="section"?SECTION_MIN:item.kind==="table"?{width:item.cells[0].length*32,height:item.cells.length*24}:
+    isCard(item)?{width:minimumCardWidth(item.content.kind),height:48}:{width:8,height:8};
+}
+
+export function gridResizeDelta(item:Resizable,corner:ResizeHandle,delta:Point,grid:CanvasGrid){
+  const direction=signs(corner);
+  if(!(direction.x&&delta.x||direction.y&&delta.y))return delta;
+  const start=cornerPoint(item,corner),fixed=cornerPoint(item,corner,true);
+  const end=gridTarget({x:start.x+delta.x,y:start.y+delta.y},grid,{fixed,direction,minimum:minimumSize(item)});
+  return {x:direction.x?end.x-start.x:0,y:direction.y?end.y-start.y:0};
+}
+
 export function resizeObject(item:Resizable|VectorPath|TextObject,corner:ResizeHandle,delta:Point,lockRatio:boolean):BoardObject|undefined{
   if(item.kind==="path")return stretchPath(item,corner==="e"||corner==="w",corner==="e"||corner==="s",delta);
   if(item.kind==="text"){
     const frame=textFrame(item),box=resizeAroundOpposite(frame,corner,delta,false,{width:1,height:1});
     return box===frame?item:{...item,...box,heightMode:"fixed"};
   }
-  const minimum=item.kind==="calendar"?minimumCalendarBox:item.kind==="attachment"?PREVIEW_MIN:item.kind==="section"?SECTION_MIN:item.kind==="table"?{width:item.cells[0].length*32,height:item.cells.length*24}:
-    isCard(item)?{width:minimumCardWidth(item.content.kind),height:48}:{width:8,height:8};
+  const minimum=minimumSize(item);
   let geometry=resizeAroundOpposite(item,corner,delta,lockRatio,minimum);
   if(isCard(item)&&geometry!==item){
     const height=cardLayout({...item,width:geometry.width}).height;

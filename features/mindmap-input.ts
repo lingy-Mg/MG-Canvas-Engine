@@ -1,4 +1,5 @@
 import { screenToWorld } from "../core/geometry.ts";
+import {gridTarget} from "../scene/canvas-grid.ts";
 import {isDirectionalMindLayout} from "../core/document.ts";
 import type { Box,Point } from "../core/geometry.ts";
 import type { Id,MindMap } from "../core/document.ts";
@@ -318,7 +319,7 @@ export class MindMapInput {
     if(!p.ref){
       if(!p.moving){
         this.armed=false;
-        const draft=newMindDraft(this.editor,screenToWorld(screen,this.editor.camera));
+        const draft=newMindDraft(this.editor,gridTarget(screenToWorld(screen,this.editor.camera),this.editor.activeGrid));
         this.draft({...draft,map:{...draft.map,...this.editor.creationStyles.mindmap}});
       }
     }else if(!p.moving){

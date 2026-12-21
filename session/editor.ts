@@ -15,14 +15,16 @@ import { completeInsertion,createHistory,createValidatedHistory, dispatch, group
 import { gridPoint, localToWorld, moveZoomAnchor, panBy, rectBetween, screenToWorld, worldToScreen, zoomAt } from "../core/geometry.ts";
 import {pathFrame,pathHandleBox,transformPath} from "../core/path-transform.ts";
 import type {PathFrame} from "../core/path-transform.ts";
-import { constrainRotation,cornerPoint,dragRotation,isResizeSide,resizable,resizeObject,rotatable } from "./resize.ts";
+import { constrainRotation,cornerPoint,dragRotation,gridResizeDelta,isResizeSide,resizable,resizeObject,rotatable } from "./resize.ts";
 import type { BoxHandle,Resizable,ResizeOptions } from "./resize.ts";
 import {resizeTextWidth,textWidthTravel} from "./text-width.ts";
 import type {TextEdge} from "./text-width.ts";
 import {resizeTableBand} from "../features/table-geometry.ts";
 import type {TableDivider} from "../features/table-geometry.ts";
 import type {TableObject} from "../core/table.ts";
-import { moveObjects, movePatches, objectOrigin, planMapOrigin } from "./transform.ts";
+import { moveGridOrigin, moveObjects, movePatches, objectOrigin, planMapOrigin } from "./transform.ts";
+import {canvasGrid,gridTarget} from "../scene/canvas-grid.ts";
+import type {CanvasBackground} from "../platform/theme.ts";
 import {planBoardMove} from "../scene/section-move.ts";
 import type {DragAlignment} from "./drag-alignment.ts";
 import type {ResizeAlignment} from "./resize-alignment.ts";
@@ -48,7 +50,7 @@ type Active = Readonly<{ point: Point; type: string }>;
 type Gesture = GroupTransform
   | { kind: "pending"; id: number; start: Point; target?: Id; action: "drag" | "pan" | "marquee" | "tap" | "resize";
       shift:boolean; tapSelect:boolean; moved:boolean; copy?:boolean; bypass?:boolean; centersOnly?:boolean;
-      dragIds?:readonly Id[]; drag?:DragSetup; delta?:Point; resize?:ResizeOptions&{item:Resizable|TextObject|VectorPath;alignment?:ResizeAlignment} }
+      dragIds?:readonly Id[]; drag?:DragSetup; delta?:Point; gridOrigin?:Point; resize?:ResizeOptions&{item:Resizable|TextObject|VectorPath;alignment?:ResizeAlignment} }
   | { kind: "pinch"; ids: [number, number] }
   | { kind: "rotate"; id:number; item:Extract<Resizable,{kind:"shape"|"image"}>; pivot:Point; start:Point; rawAngle:number; moved:boolean }
   | { kind:"pathTransform"; id:number; item:VectorPath; frame:PathFrame; box:Box; pivot:Point; start:Point;
@@ -182,6 +184,8 @@ export class EditorSession {
 
   private prepareDrag?:PrepareDrag;
   private prepareResize?:PrepareResize;
+  private snapObjects=true;
+  private gridPattern:CanvasBackground="none";
   constructor(doc: BoardDocument, camera: Camera,prepareDrag?:PrepareDrag,prepareResize?:PrepareResize) {
     this.state=createHistory(doc);this.camera=camera;this.prepareDrag=prepareDrag;this.prepareResize=prepareResize;
   }
@@ -694,6 +698,21 @@ export class EditorSession {
       if(pointer)this.move(g.id,pointer.point,snap);
     }
   }
+  get activeGrid(){return canvasGrid(this.gridPattern,this.camera.zoom);}
+  get gestureGrid(){
+    const g=this.gesture;
+    if(g?.kind!=="pending")return;
+    if(g.resize&&(g.resize.lockRatio||!resizable(g.resize.item)||g.resize.item.rotation!==0))return;
+    return this.activeGrid;
+  }
+  setSnapping(objects:boolean,pattern:CanvasBackground):void{
+    if(objects===this.snapObjects&&pattern===this.gridPattern)return;
+    this.snapObjects=objects;this.gridPattern=pattern;
+    const bypass=this.alignmentBypassed;
+    // A background change can arrive from another window with the pointer still.
+    if(this.gesture?.kind==="pending")this.gesture.bypass=undefined;
+    this.refreshMoveSnap(this.alignmentCentersOnly,bypass);
+  }
   setMoveBypass(bypass:boolean):void{
     this.refreshMoveSnap(this.alignmentCentersOnly,bypass);
   }
@@ -779,10 +798,12 @@ export class EditorSession {
       g.moved=true;
       if(g.action==="resize"&&g.resize){
         const {id,item,corner,lockRatio}=g.resize;
-        const delta=sub(screenToWorld(screen,this.camera),screenToWorld(g.start,this.camera));
+        const raw=sub(screenToWorld(screen,this.camera),screenToWorld(g.start,this.camera));
         g.bypass=bypass;
-        if(!bypass&&!lockRatio&&resizable(item)&&item.rotation===0)g.resize.alignment??=this.prepareResize?.(id,this.camera);
-        const next=g.resize.alignment&&resizable(item)?g.resize.alignment.resolve(item,corner,delta,bypass):resizeObject(item,corner,delta,lockRatio);
+        const grid=bypass?undefined:this.gestureGrid,skip=bypass||!this.snapObjects;
+        const delta=grid&&resizable(item)?gridResizeDelta(item,corner,raw,grid):raw;
+        if(!skip&&!lockRatio&&resizable(item)&&item.rotation===0)g.resize.alignment??=this.prepareResize?.(id,this.camera);
+        const next=g.resize.alignment&&resizable(item)?g.resize.alignment.resolve(item,corner,delta,skip,grid):resizeObject(item,corner,delta,lockRatio);
         this.preview=next&&next!==item?{ids:[id],objects:new Map([[id,next]])}:undefined;
         this.emit();return;
       }
@@ -801,7 +822,13 @@ export class EditorSession {
       const raw=sub(screenToWorld(screen,this.camera),screenToWorld(g.start,this.camera));
       const priorGuides=alignment?.guides,modified=g.bypass!==bypass||g.centersOnly!==snap;
       g.bypass=bypass;g.centersOnly=snap;
-      const delta=gridPoint(alignment?.resolve(raw,bypass,snap)??raw);
+      const grid=bypass?undefined:this.activeGrid;
+      let travel=raw;
+      if(grid&&(raw.x||raw.y)){
+        const origin=g.gridOrigin??=moveGridOrigin(plan);
+        if(origin)travel=sub(gridTarget({x:origin.x+raw.x,y:origin.y+raw.y},grid),origin);
+      }
+      const delta=gridPoint(alignment?.resolve(travel,bypass||!this.snapObjects,snap,grid)??travel);
       if(!modified&&g.delta?.x===delta.x&&g.delta.y===delta.y&&priorGuides===alignment?.guides)return;
       g.delta=delta;
       // A cached drag only needs the displacement. Materialize the immutable

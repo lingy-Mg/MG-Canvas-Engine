@@ -14,7 +14,8 @@ const catalog=[
     ]},
     {title:"画布背景",items:[
       {id:"background",label:"画布背景",terms:backgrounds.flat().join(" ")+" 无效果 空背景 空白背景 无背景 无图案 纯色 显示画布点阵 点格 格点 网点 方格纸 横格 线条 十字架 三角 等轴测 背景图案",
-        hint:"仅影响编辑视图，不影响吸附和导出。"},
+        hint:"背景图案仅在编辑时显示，不随画板导出。"},
+      {id:"gridSnap",label:"网格对齐",terms:"网格吸附 对齐到网格 snap grid 格距",hint:"放置、移动和调整大小时，优先对齐可见网格。横线只对齐上下位置，空白时暂停。"},
     ]},
     {title:"画布操作",items:[
       {id:"navigation",label:"显示选择和平移工具",terms:"底栏 导航 手指",only:["android"]},

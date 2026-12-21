@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import {test} from "node:test";
 import {BackgroundPainter} from "../renderers/canvas2d/background.ts";
+import {canvasGrid,gridTarget} from "../scene/canvas-grid.ts";
+import {worldToScreen} from "../core/geometry.ts";
 
 type Dot={x:number;y:number;r:number};
 class RecordingPath {
@@ -159,14 +161,14 @@ test("background strokes ignore round connector caps and joins left by a previou
   }
 });
 
-test("dense high-DPI grids stay at one device pixel and bound the isometric density",()=>{
+test("dense high-DPI grids stay at one device pixel with identical column spacing",()=>{
   for(const pattern of ["grid","isometric"] as const)for(const dpr of [1,1.25,1.5,2,3]){
     const output=new Drawing();
     output.setTransform(dpr,0,0,dpr,0,0);
     painter(false).draw(output as unknown as CanvasRenderingContext2D,1920,1080,dpr,.64,{x:0,y:0},pattern,"#aaa");
     assert.deepEqual(output.strokeWidths,[1]);
     const verticals=output.lines.filter(([x,,x2])=>x===x2);
-    assert.equal(verticals.length,Math.ceil(1920/(22*.64*(pattern==="isometric"?2:1))));
+    assert.equal(verticals.length,Math.ceil(1920/(22*.64)));
   }
 });
 
@@ -186,11 +188,45 @@ test("square and isometric grids follow the camera through one batched stroke",(
       assert.deepEqual(other, [9.25,31.25,53.25,75.25].map(y=>[0,y,100,y]));
     }else{
       for(const sign of [-1,1]){
-        const slope=sign/Math.sqrt(3);
+        const slope=sign*13/22;
         const family=other.filter(([,y,,y2])=>Math.abs((y2-y)/100-slope)<1e-10);
         assert.ok(family.some(([,y])=>Math.abs(y+17.5*slope-9.25)<1e-10));
-        assert.ok(Math.abs(family[1][1]-family[0][1]-44/Math.sqrt(3))<1e-10);
+        assert.ok(Math.abs(family[1][1]-family[0][1]-26)<1e-10);
       }
     }
   }
+});
+
+test("every snap projects onto painted marks across density changes, fractional pan and negative coordinates",()=>{
+  assert.equal(canvasGrid("none",1),undefined);
+  for(const z of [NaN,Infinity,0,-1])assert.equal(canvasGrid("grid",z),undefined);
+  const near=(a:number,b:number)=>Math.abs(a-b)<1e-6;
+  for(const [zoom,step] of [[.05,352],[.5,44],[.63,44],[.64,22],[1,22],[1.7,22],[16,22]]){
+    const offset={x:731.625+1317*zoom,y:430.375-2178*zoom},camera={zoom,offset};
+    for(const pattern of ["grid","dots","cross","lines","isometric"] as const){
+      const grid=canvasGrid(pattern,zoom)!;
+      assert.equal(grid.step,step);
+      const point=gridTarget({x:-1317.3,y:2178.4},grid);
+      if(pattern==="lines")assert.equal(point.x,-1317);
+      const {x,y}=worldToScreen(point,camera);
+      const lines:number[][]=[],dots:number[][]=[],rows:number[]=[];
+      let start:number[]=[],dx=0,dy=0;
+      const ctx={save(){},restore(){},beginPath(){},stroke(){},fill(){},
+        setTransform(a:number,_b:number,_c:number,d:number,e:number,f:number){dx=e/a;dy=f/d;},
+        moveTo(a:number,b:number){start=[dx+a,dy+b];},
+        lineTo(a:number,b:number){lines.push([...start,dx+a,dy+b]);},
+        arc(a:number,b:number){dots.push([dx+a,dy+b]);},
+        rect(_x:number,top:number,_w:number,h:number){rows.push(top+h/2);}};
+      painter(false).draw(ctx as unknown as CanvasRenderingContext2D,1400,900,2.5,zoom,offset,pattern,"#aaa");
+      if(pattern==="lines")assert(rows.some(row=>near(y,row)));
+      else if(pattern==="dots")assert(dots.some(([a,b])=>near(x,a)&&near(y,b)));
+      else if(pattern==="cross"){
+        assert.equal(lines.filter(([a,b,c,d])=>near(x,(a+c)/2)&&near(y,(b+d)/2)).length,2);
+      }else{
+        assert.equal(lines.filter(([a,b,c,d])=>a===c?near(x,a):near(y,b+(x-a)*(d-b)/(c-a))).length,
+          pattern==="grid"?2:3,pattern+" at "+zoom);
+      }
+    }
+  }
+  assert.deepEqual(gridTarget({x:-10,y:13},canvasGrid("isometric",1)),{x:-22,y:13});
 });

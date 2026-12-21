@@ -1,5 +1,6 @@
 import type {Point} from "../../core/geometry.ts";
 import type {CanvasBackground} from "../../platform/theme.ts";
+import {canvasGrid,ISO_SLOPE} from "../../scene/canvas-grid.ts";
 
 const SIDE=8;
 const RADIUS=.85;
@@ -29,8 +30,8 @@ function strokeGrid(ctx:CanvasRenderingContext2D,w:number,h:number,step:number,o
     ctx.moveTo(x,0);ctx.lineTo(x,h);
   }
   if(pattern==="isometric"){
-    const period=2*step/Math.sqrt(3),left=phase(offset.x,2*step),top=phase(offset.y,period);
-    for(const slope of [1/Math.sqrt(3),-1/Math.sqrt(3)]){
+    const period=2*step*ISO_SLOPE,left=phase(offset.x,2*step),top=phase(offset.y,period);
+    for(const slope of [ISO_SLOPE,-ISO_SLOPE]){
       const rise=slope*w,min=Math.min(0,-rise),max=h+Math.max(0,-rise);
       for(let y=min+phase(top-slope*left-min,period);y<max;y+=period){
         ctx.moveTo(0,y);ctx.lineTo(w,y+rise);
@@ -64,12 +65,10 @@ export class BackgroundPainter {
   /** The caller sets the CSS-to-device transform and resets it before drawing objects. */
   draw(ctx:CanvasRenderingContext2D,width:number,height:number,ratio:number,zoom:number,offset:Point,
     pattern:CanvasBackground,color:string){
-    if(pattern==="none")return;
-    let step=22*zoom;
+    const grid=canvasGrid(pattern,zoom);
+    if(!grid||pattern==="none")return;
+    const step=grid.step*zoom;
     if(!Number.isFinite(step)||step<=0)return;
-    // The three crossing directions need more space than a square grid at low zoom.
-    const minStep=pattern==="isometric"?20:14;
-    while(step<minStep)step*=2;
     if(pattern==="dots"){
       ctx.fillStyle=color;
       this.marks(ctx,width,height,ratio,step,offset,false);

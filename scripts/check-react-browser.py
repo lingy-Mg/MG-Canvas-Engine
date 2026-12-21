@@ -1430,6 +1430,90 @@ def verify_object_snap(context, url):
     page.close()
 
 
+def verify_grid_snap(context, url):
+    page = context.new_page()
+    page.set_viewport_size({"width": 1280, "height": 900})
+    page.goto(url)
+    shots = ROOT / "dist/qa/grid"
+    shots.mkdir(parents=True, exist_ok=True)
+    settings, close = page.locator("#diagnostics-toggle"), page.locator("#view-settings-close")
+    toggle = page.get_by_role("switch", name="网格对齐")
+    settings.click()
+    expect(toggle).not_to_be_checked()
+    toggle.click()
+    expect(toggle).to_be_checked()
+    expect(page.locator("#settings-drag-snap")).not_to_be_checked()
+    page.screenshot(path=shots / "settings.png")
+    page.reload()
+    settings.click()
+    expect(toggle).to_be_checked()
+    close.click()
+    fixture = {"format": "mg-canvas.project", "version": 3, "id": "grid-snap-qa", "objects": [
+        {"id": "a", "kind": "shape", "at": {"x": 3, "y": 5}, "width": 220, "height": 110, "label": "流程步骤"}]}
+    page.locator("#project-picker").set_input_files({"name": "grid.mgcanvas", "mimeType": "application/json",
+                                                    "buffer": json.dumps(fixture).encode()})
+    expect(page.locator("#status")).to_contain_text("项目已打开")
+    page.locator("#fit").click()
+    canvas, hint = page.locator("#canvas"), page.locator("#flow-help")
+    bounds = canvas.bounding_box()
+
+    def read():
+        return page.evaluate("""async ()=>(await mgCanvasTools.callTool('canvas_read',{detail:'full'})).structuredContent""")
+
+    def geometry():
+        obj = read()["objects"][-1]["object"]
+        return (obj["at"]["x"], obj["at"]["y"], obj["width"], obj["height"])
+
+    def xy(x, y):
+        return tuple(bounds[k]+view["offset"][k]+n*view["zoom"] for k, n in (("x", x), ("y", y)))
+
+    view = read()["viewport"]
+    assert view["zoom"] >= 1
+    for pattern, expected in (("dots", (66, 44)), ("cross", (66, 44)), ("isometric", (66, 39)),
+                              ("lines", (63, 44)), ("none", (63, 35)), ("grid", (66, 44))):
+        settings.click()
+        page.locator("#background-"+pattern).check()
+        expect(toggle).to_be_checked()
+        close.click()
+        page.mouse.move(*xy(100, 60))
+        page.mouse.down()
+        page.mouse.move(*xy(160, 90))
+        if pattern != "none":
+            expect(hint).to_contain_text("格距 22")
+        if pattern == "grid":
+            page.keyboard.down("Alt")
+            expect(hint).to_contain_text("吸附已暂停")
+            page.keyboard.up("Alt")
+            expect(hint).to_contain_text("网格对齐")
+        if pattern in ("isometric", "grid"):
+            page.screenshot(path=shots / (pattern+".png"))
+        page.mouse.up()
+        assert geometry() == (*expected, 220, 110), (pattern, geometry())
+        if pattern != "grid":
+            canvas.press("Control+z")
+            assert geometry() == (3, 5, 220, 110)
+    page.mouse.move(*xy(286, 154))
+    page.mouse.down()
+    page.mouse.move(*xy(323, 181))
+    expect(hint).to_contain_text("宽 264 · 高 132")
+    page.mouse.up()
+    assert geometry() == (66, 44, 264, 132)
+    for _ in range(12):
+        if view["zoom"] < .63:
+            break
+        page.locator("#zoom-out").click()
+        view = read()["viewport"]
+    assert .5 <= view["zoom"] < .63
+    page.locator("#tool-shapes").click()
+    page.mouse.move(*xy(-170, -80))
+    page.mouse.down()
+    page.mouse.move(*xy(53, 55))
+    page.mouse.up()
+    assert geometry() == (-176, -88, 220, 132), geometry()
+    page.close()
+    print("Verified independent grid snapping, six backgrounds, Alt, resizing and zoomed placement.")
+
+
 def verify_layout_guides(context, url):
     page = context.new_page()
     page.set_viewport_size({"width": 1280, "height": 900})
@@ -4238,6 +4322,8 @@ def verify_web(browser):
             with browser.new_context(reduced_motion="reduce") as context:
                 verify_object_snap(context, address)
                 verify_layout_guides(context, address)
+            with browser.new_context(reduced_motion="reduce", device_scale_factor=1.5) as context:
+                verify_grid_snap(context, address)
             with browser.new_context(accept_downloads=True, reduced_motion="reduce") as context:
                 verify_element_notes(context, address)
             with browser.new_context(accept_downloads=True, reduced_motion="reduce") as context:

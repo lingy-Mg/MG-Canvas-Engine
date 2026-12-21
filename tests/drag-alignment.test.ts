@@ -30,6 +30,53 @@ function setup(doc=one,camera:Camera=cam){
     (id,c)=>index.prepareResize(id,view,c.zoom));
   e.listen(change=>{if(change)index.update(e.doc,change);});return e;
 }
+test("grid drag uses an absolute selection origin, keeps offsets and re-evaluates a stationary pointer",()=>{
+  const a=shape("a",-8,13,61,40),b=shape("b",83,17,48,45);
+  const e=setup(board([a,b]),{zoom:.5,offset:p(109.25,-71.5)}),doc=e.doc;
+  const start=p(120,-60),end=p(153.5,-42);
+  const pose=()=>[a,b].map(item=>(e.preview!.objects.get(item.id) as ShapeObject).at);
+  e.select("b");e.select("a",true);e.down(1,"mouse",start,"a",false);
+  e.setSnapping(false,"none");e.move(1,end);
+  assert.deepEqual(pose(),[p(59,49),p(150,53)]);
+  e.setSnapping(false,"grid");assert.deepEqual(pose(),[p(44,44),p(135,48)]);
+  e.setSnapping(false,"lines");assert.deepEqual(pose(),[p(59,44),p(150,48)]);
+  e.setSnapping(false,"cross");e.setMoveBypass(true);assert.deepEqual(pose(),[p(59,49),p(150,53)]);
+  e.setMoveBypass(false);assert.deepEqual(pose(),[p(44,44),p(135,48)]);
+  e.up(1,end);assert.equal(e.history.past.length,1);
+  assert.deepEqual((e.doc.objects.a as ShapeObject).at,p(44,44));
+  assert.deepEqual((e.doc.objects.b as ShapeObject).at,p(135,48));
+  e.undo();assert.equal(e.doc,doc);
+  e.down(2,"mouse",start,"a",false);e.up(2,start);assert.equal(e.doc,doc);
+});
+test("grid takes precedence over off-grid neighbors but preserves coincident guides and unrestricted axes",()=>{
+  const a=shape("a",3,5,60,50),b=shape("b",93,132,60,50);
+  const e=setup(board([a,b])),end=p(98,146);
+  e.setSnapping(true,"dots");e.down(1,"mouse",p(13,15),"a",false);e.move(1,end);
+  const pose=()=>(e.preview!.objects.get("a") as ShapeObject).at;
+  assert.deepEqual(pose(),p(88,132));
+  assert.deepEqual(e.alignmentGuides?.map(g=>g.axis),["y"]);
+  e.setSnapping(true,"lines");assert.deepEqual(pose(),p(93,132));
+  e.setSnapping(false,"lines");assert.deepEqual(pose(),p(88,132));
+  e.pointerCancelled(1);assert(!e.preview&&!e.history.past.length);
+});
+test("grid resize respects the opposite edge, side handles, minimum width, aspect locks and exact size guides",()=>{
+  const a=shape("a",0,-200,115,66),b=shape("b",22,22,80,50);
+  const e=setup(board([a,b]));
+  e.select("b");e.setSnapping(true,"grid");
+  const start=p(102,72),end=p(136,90),preview=()=>e.preview!.objects.get("b") as ShapeObject;
+  e.down(1,"mouse",start,"b",false,false,{id:"b",corner:"se",lockRatio:false});
+  e.move(1,end);assert.deepEqual(preview(),{...b,width:110,height:66});
+  assert.deepEqual(e.alignmentGuides?.map(g=>g.axis),["y"]);
+  e.setMoveBypass(true);assert.deepEqual(preview(),{...b,width:114,height:68});
+  e.setMoveBypass(false);e.up(1,end);assert.deepEqual(e.doc.objects.b,{...b,width:110,height:66});
+  e.undo();e.setSnapping(false,"grid");
+  e.down(2,"mouse",start,"b",false,false,{id:"b",corner:"e",lockRatio:false});
+  e.move(2,p(23,191));assert.deepEqual(preview(),{...b,width:22});
+  e.pointerCancelled(2);
+  e.down(3,"mouse",start,"b",false,false,{id:"b",corner:"se",lockRatio:true});
+  e.move(3,p(142,97));assert.deepEqual(preview(),{...b,width:120,height:75});
+  assert.equal(e.gestureGrid,undefined);e.pointerCancelled(3);
+});
 test("a column highlights every visible left edge and every equal gap, even for equal width nodes",()=>{
   const items=[shape("a",140,10,120,56),shape("b",140,96,120,56),shape("c",140,182,120,56),
     shape("moving",0,0,120,56),shape("hidden",140,380,90,70)];

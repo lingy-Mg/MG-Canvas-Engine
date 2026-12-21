@@ -11,6 +11,7 @@ import {mindPlacement,placementBox} from "../features/placement.ts";
 import type {PlacementTool} from "../features/placement.ts";
 import {SECTION_HEADER_HEIGHT} from "../features/sections.ts";
 import {mindPalette} from "../scene/mindmap-palette.ts";
+import type {CanvasGrid} from "../scene/canvas-grid.ts";
 import {canvasThemes,type WorkspaceTheme} from "../platform/theme.ts";
 import {darkFlowPaint} from "../scene/flow-palette.ts";
 export {placementBox} from "../features/placement.ts";
@@ -164,7 +165,7 @@ export class PlacementPreview{
     if(tool==="section")style.setProperty("--section-preview-header",px(SECTION_HEADER_HEIGHT));
     this.frame.toggleAttribute("data-compact",font*zoom<7||isFlowPreset(tool)&&(width<flowPresets[tool].width*.8||height<font*2));
   }
-  paint(camera:Camera,suspended=false,gesture?:{current:Point;start:Point;dragged:boolean}){
+  paint(camera:Camera,suspended=false,gesture?:{current:Point;start:Point;dragged:boolean},grid?:CanvasGrid){
     const point=gesture?.current??this.hover,tool=this.tool;
     if(!tool||!point||suspended||!this.enabled&&!gesture?.dragged){
       if(!this.frame.hidden)this.frame.hidden=true;
@@ -179,7 +180,7 @@ export class PlacementPreview{
       style.borderRadius=tool==="path"?"1px":"50%";
       x=center.x-size/2;y=center.y-size/2;
     }else{
-      const box=placementBox(tool==="sticky"?this.stickyTool:tool,point,camera,gesture?.dragged?gesture.start:undefined);
+      const box=placementBox(tool==="sticky"?this.stickyTool:tool,point,camera,gesture?.dragged?gesture.start:undefined,grid);
       this.size(tool,box.width,box.height,camera.zoom);
       ({x,y}=worldToScreen(box.at,camera));
     }

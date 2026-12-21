@@ -1,4 +1,5 @@
-import {gridPoint,screenToWorld} from "../core/geometry.ts";
+import {screenToWorld} from "../core/geometry.ts";
+import {gridTarget,type CanvasGrid} from "../scene/canvas-grid.ts";
 import type {Camera,Point} from "../core/geometry.ts";
 import {initialDocumentBox,initialPlainStickyBox,initialStickyBox,minimumCardWidth} from "./card-content.ts";
 import {flowPresets,isFlowPreset} from "./flow.ts";
@@ -26,20 +27,22 @@ export const mindPlacement=()=>mindRoot??=measureMindRoot();
 export const placementDragged=(start:Point,end:Point)=>Math.hypot(end.x-start.x,end.y-start.y)>=12;
 
 /** A mind map snaps its origin (root center). Content frames snap their upper left corner. */
-export function placementBox(tool:PlacementTool,screen:Point,camera:Camera,dragStart?:Point){
+export function placementBox(tool:PlacementTool,screen:Point,camera:Camera,dragStart?:Point,grid?:CanvasGrid){
   const world=screenToWorld(screen,camera);
   if(tool==="mind"){
-    const origin=gridPoint(world),{at,width,height}=mindPlacement().box;
+    const origin=gridTarget(world,grid),{at,width,height}=mindPlacement().box;
     return {at:{x:origin.x+at.x,y:origin.y+at.y},width,height};
   }
   const {width,height}=initialBoxes[tool];
   const flow=isFlowPreset(tool),sticky=tool==="sticky"||tool==="text";
   if(!dragStart||!flow&&!sticky&&tool!=="section"&&tool!=="calendar"){
     const at=flow?{x:world.x-width/2,y:world.y-height/2}:world;
-    return {at:gridPoint(at),width,height};
+    return {at:gridTarget(at,grid),width,height};
   }
-  const start=gridPoint(screenToWorld(dragStart,camera)),end=gridPoint(world);
+  const start=gridTarget(screenToWorld(dragStart,camera),grid);
   const min=tool==="calendar"?minimumCalendarBox:tool==="section"?SECTION_MIN:sticky?{width:minimumCardWidth("sticky"),height:initialPlainStickyBox.height}:{width:8,height:8};
+  const direction={x:screen.x<dragStart.x?-1:1,y:screen.y<dragStart.y?-1:1};
+  const end=gridTarget(world,grid,{fixed:start,direction,minimum:min});
   const span=(n:number,minimum:number)=>Math.min(SECTION_MAX_SIZE,Math.max(minimum,Math.abs(n)));
   const w=span(end.x-start.x,min.width),h=span(end.y-start.y,min.height);
   return {at:{x:end.x<start.x?start.x-w:start.x,y:end.y<start.y?start.y-h:start.y},width:w,height:h};

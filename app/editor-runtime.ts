@@ -65,6 +65,7 @@ import {shapeProperties} from "./shape-properties.ts";
 import {calendarEditor,calendarProperties} from "./calendar-editor.ts";
 import {calendarCell,calendarHit,calendarMonth,createCalendar,localDay} from "../features/calendar.ts";
 import {calendarDayView} from "../scene/calendar-layout.ts";
+import {gridTarget} from "../scene/canvas-grid.ts";
 import {sectionProperties} from "./section-properties.ts";
 import type {MovePlan} from "../session/transform.ts";
 import {mindProperties} from "./topic-properties.ts";
@@ -546,14 +547,20 @@ let priorPaint:{camera:Camera;doc:BoardDocument;patch:ReadonlyMap<Id,DrawGroup>;
 let cameraSettle:ReturnType<typeof setTimeout>|undefined;
 let movingFiles=false;
 let sharpenNext=false;
+let space=false,snapMoves=false,snapGrid=false;
+function syncSnapping(){
+  if(mounted)flushPointerPreview();
+  editor.setSnapping(snapMoves,snapGrid?ui.canvasBackground.read():"none");
+  if(mounted){updateChrome();paintPlacement();}
+}
 bindCanvasBackground(ui,lifetime.signal,pattern=>{
   view.setBackground(pattern);
   cameraRaster.setBackground(pattern);
   stationaryRaster.setBackground(pattern);
+  syncSnapping();
   priorPaint=undefined;
   if(mounted)invalidate();
 });
-let space=false,snapMoves=false;
 type RightPress={id:number;start:Point;lastPanPoint?:Point};
 let rightPress:RightPress|undefined;
 let rightContextPointer:number|undefined;
@@ -1370,16 +1377,23 @@ function updateStatus() {
   }
 }
 function setPressed(id:string,pressed:boolean){ui.patch(id,{selected:pressed});}
+function gridHint(){
+  const grid=editor.gestureGrid;
+  if(!grid)return "";
+  return (grid.pattern==="lines"?"横线对齐":grid.pattern==="isometric"?"等距网格对齐":"网格对齐")+" · 格距 "+grid.step;
+}
 function resizeHint(box:{width:number;height:number}){
   const matched=(axis:"x"|"y")=>editor.alignmentGuides?.some(g=>g.kind==="size"&&g.axis===axis);
   const size=(matched("x")?"等宽 ":"宽 ")+box.width+" · "+(matched("y")?"等高 ":"高 ")+box.height;
-  const mode=!snapMoves?"":editor.alignmentBypassed?" · 吸附已暂停":" · Alt / Option 暂停吸附";
+  const grid=gridHint();
+  const mode=!snapMoves&&!grid?"":editor.alignmentBypassed?" · 吸附已暂停":(grid?" · "+grid:"")+" · Alt / Option 暂停吸附";
   return size+mode+keyHint("cancel","取消");
 }
 function dragSnapHint():string{
-  if(!snapMoves)return editor.draggingCopies?"拖动副本 · 松手放置"+keyHint("cancel","取消"):"自由拖动"+keyHint("cancel","取消");
+  const grid=gridHint();
+  if(!snapMoves&&!grid)return editor.draggingCopies?"拖动副本 · 松手放置"+keyHint("cancel","取消"):"自由拖动"+keyHint("cancel","取消");
   if(editor.alignmentBypassed)return "吸附已暂停 · 松开 Alt / Option 恢复"+keyHint("cancel","取消");
-  const labels:string[]=[];
+  const labels:string[]=grid?[grid]:[];
   for(const axis of ["x","y"] as const){
     const guide=editor.alignmentGuides?.find(g=>g.axis===axis);
     if(!guide)continue;
@@ -1394,7 +1408,7 @@ function dragSnapHint():string{
   const alignment=labels.join(" · ")||"未吸附";
   const mode=editor.alignmentCentersOnly?"仅吸附中心线":"Shift 中心线";
   const tips=editor.draggingCopies?"拖动副本 · "+alignment:alignment+" · Alt / Option 暂停";
-  return tips+" · "+mode+keyHint("cancel","取消");
+  return tips+(snapMoves&&!grid?" · "+mode:"")+keyHint("cancel","取消");
 }
 function contextPropertiesObject(item:BoardObject|undefined){
   return item?.kind==="image"||item?.kind==="connector"||item?.kind==="shape"||item?.kind==="text";
@@ -1698,7 +1712,7 @@ function dragAlt(event:MouseEvent|KeyboardEvent){
   return event.altKey&&!event.ctrlKey&&!event.metaKey&&!event.getModifierState?.("AltGraph");
 }
 function bypassAlignment(event:MouseEvent|KeyboardEvent){
-  return !snapMoves||!editor.draggingCopies&&dragAlt(event);
+  return !editor.draggingCopies&&dragAlt(event);
 }
 function flowCandidates(bounds:Rect){
   updateScene();
@@ -2997,7 +3011,7 @@ listen(canvas,"pointerup",event=>{
     if(sectionArmed||calendarArmed||cardArmed==="sticky"){
       if(!reopening&&event.button===0&&document.elementFromPoint(event.clientX,event.clientY)===canvas){
         const dragged=pending.moved||placementDragged(pending.start,p);
-        const box=placementBox(sectionArmed?"section":calendarArmed?"calendar":placement.stickyTool,p,editor.camera,dragged?pending.start:undefined);
+        const box=placementBox(sectionArmed?"section":calendarArmed?"calendar":placement.stickyTool,p,editor.camera,dragged?pending.start:undefined,editor.activeGrid);
         if(calendarArmed){
           placeCalendar(box);
         }else if(sectionArmed)placeSection(box);
@@ -3008,7 +3022,7 @@ listen(canvas,"pointerup",event=>{
     if(!pending.moved&&p.x>=0&&p.y>=0&&p.x<width&&p.y<height&&!placementDragged(pending.start,p)){
       if(tableArmed){
         if(reopening)return;
-        const table=createTable(placementBox("table",p,editor.camera).at);
+        const table=createTable(placementBox("table",p,editor.camera,undefined,editor.activeGrid).at);
         const style=editor.creationStyles.table;
         activateSelectionTool();
         editor.commitEdit({label:"插入表格",patches:[{op:"putObject",value:style?{...table,style}:table}]},editor.generation,[table.id]);
@@ -3387,11 +3401,11 @@ function openArrange(id:Id|undefined,client:Point,source:HTMLElement,pinIndex?:n
     const item=(key:string,label:string,action:()=>void,disabled=false):MenuEntry=>({key,label,disabled,
       run:()=>{if(canvasMenuWorld!==point)return;dismissArrange(true);if(!lockControlsBusy())action();}});
     showArrange(source,[
-      item("node","添加流程节点",()=>{activateSelectionTool();createFlowNode(editor,"process",point);}),
+      item("node","添加流程节点",()=>{activateSelectionTool();placeProcess(point);}),
       item("picture-node","添加图片流程节点…",()=>{activateSelectionTool();openPicturePicker({kind:"new-node",at:point});}),
-      item("calendar","添加日历",()=>placeCalendar({at:point})),
+      item("calendar","添加日历",()=>placeCalendar({at:gridTarget(point,editor.activeGrid)})),
       item("text","添加文字",()=>{activateSelectionTool();placeCard("sticky",point,"transparent");}),
-      item("section","添加区域框",()=>{const size=placementBox("section",worldToScreen(point,editor.camera),editor.camera);placeSection(size);}),
+      item("section","添加区域框",()=>placeSection(placementBox("section",worldToScreen(point,editor.camera),editor.camera,undefined,editor.activeGrid))),
       item("all","全选可见对象",selectBoardObjects,!editor.doc.order.some(key=>!editor.isHidden(key))),
       item("copy-board-markdown","复制整张画布为 Markdown",copyBoardMarkdown,!editor.doc.order.length),
       item("board-notes","画板备注…",()=>openElementNotes()),
@@ -3947,10 +3961,10 @@ function selectionShortcut(action:string,event:KeyboardEvent){
       const screen=pastePointer?.generation===editor.generation?pastePointer.point:{x:unobstructedWidth()/2,y:height/2};
       const point=screenToWorld(screen,editor.camera);
       activateSelectionTool();
-      if(action==="add-node")createFlowNode(editor,"process",point);
+      if(action==="add-node")placeProcess(point);
       else if(action==="picture-node")openPicturePicker({kind:"new-node",at:point});
       else if(action==="add-text")placeCard("sticky",point,"transparent");
-      else placeSection(placementBox("section",screen,editor.camera));
+      else placeSection(placementBox("section",screen,editor.camera,undefined,editor.activeGrid));
       return;
     }
     case "settings":
@@ -4367,7 +4381,7 @@ listen(window,"keydown",event=>{
 });
 listen(document,"keyup",event=>{
   if(space&&(event.code||event.key)===panCode)releaseSpace();
-  if(event.key==="Alt"&&(editor.draggingObjects||editor.resizingObject)){flushPointerPreview();editor.setMoveBypass(!snapMoves);}
+  if(event.key==="Alt"&&(editor.draggingObjects||editor.resizingObject)){flushPointerPreview();editor.setMoveBypass(false);}
   if(event.key==="Shift"){
     if(editor.draggingObjects){flushPointerPreview();editor.setMoveCenterSnap(false);}
     else if(editor.transforming)editor.setRotationSnap(false);
@@ -4440,6 +4454,10 @@ function attachComponents(change?:{added:readonly Id[];updated:readonly Id[]}){
 }
 cleanups.push(editor.listen(attachComponents));
 attachComponents();
+function placeProcess(point:Point){
+  const box=placementBox("process",worldToScreen(point,editor.camera),editor.camera,undefined,editor.activeGrid);
+  createFlowNode(editor,"process",point,{...box,rotation:0});
+}
 function placeCalendar({at,...size}:{at:Point;width?:number;height?:number}){
   const value={...createCalendar(at),...size};
   activateSelectionTool();
@@ -4480,7 +4498,7 @@ function armText(active:boolean,kind?:"table"|"calendar"|"section"|CardKind){
 function placeCard(kind:CardKind,at:Point,fill?:string,size?:Pick<CardObject,"width"|"height">){
   if(reopening)return;
   const style=editor.creationStyles[kind==="sticky"&&fill==="transparent"?"text":kind];
-  const card=newCard(kind,at,"",fill??style?.fill);
+  const card=newCard(kind,size?at:gridTarget(at,editor.activeGrid),"",fill??style?.fill);
   const draft=fittedCard({...card,...style,fill:card.fill,width:size?.width??card.width,height:size?.height??card.height});
   if(kind==="sticky"&&!creation.keepEmpty){
     startCard(draft,undefined,undefined,true);
@@ -4614,13 +4632,14 @@ function changeHistory(redo:boolean){
 ui.on("undo","click",()=>outlineEditor.active?outlineEditor.history(false):changeHistory(false));
 ui.on("redo","click",()=>outlineEditor.active?outlineEditor.history(true):changeHistory(true));
 ui.on("fit","click",fit);
-const toggleSnap=bindCanvasSwitch(ui,lifetime.signal,"settings-drag-snap",(enabled,event)=>{
-  if(mounted)flushPointerPreview();
+bindCanvasSwitch(ui,lifetime.signal,"settings-grid-snap",enabled=>{
+  snapGrid=enabled;
+  syncSnapping();
+});
+const toggleSnap=bindCanvasSwitch(ui,lifetime.signal,"settings-drag-snap",enabled=>{
   snapMoves=enabled;
   ui.patch("drag-snap",{"aria-pressed":enabled});
-  if(!mounted)return;
-  editor.setMoveBypass(event?bypassAlignment(event):!snapMoves);
-  updateChrome();
+  syncSnapping();
 });
 ui.on("drag-snap","click",event=>{
   toggleSnap(event);
@@ -6157,7 +6176,7 @@ function paintPlacement(portFeedback=false){
   const pointer=sectionArmed||calendarArmed||cardArmed==="sticky"?textPointer:undefined;
   const suspended=portFeedback||space||editor.busy||reopening||ink.drawing||!!rightPress||textOverlay.active||
     !!paths.pointer||!!mind.pointer?.moving||(!pointer&&!!textPointer?.moved);
-  placement.paint(editor.camera,suspended,pointer?{...pointer,dragged:Boolean(pointer.moved)}:flow.shapePointer);
+  placement.paint(editor.camera,suspended,pointer?{...pointer,dragged:Boolean(pointer.moved)}:flow.shapePointer,editor.activeGrid);
 }
 function rememberPastePointer(event:PointerEvent|WheelEvent,point:Point){
   pastePointer=!("pointerType" in event&&event.pointerType==="touch")&&point.x>=0&&point.y>=0&&point.x<width&&point.y<height?{point,generation:editor.generation}:undefined;

@@ -15,6 +15,19 @@ export function objectOrigin(object:BoardObject):Point|undefined {
   return object.kind==="connector"?undefined:object.kind==="mindmap"?object.origin:object.at;
 }
 
+/** Translate the entire selection once, using editable origins rather than stroke extents. */
+export function moveGridOrigin(plan:MovePlan):Point|undefined{
+  let anchor:Point|undefined;
+  for(const item of plan.movers){
+    const p=objectOrigin(item);
+    if(p)anchor=anchor?{x:Math.min(anchor.x,p.x),y:Math.min(anchor.y,p.y)}:p;
+  }
+  if(anchor)return anchor;
+  const line=plan.connectors[0];
+  if(line?.from.kind==="free")return line.from.point;
+  if(line?.to.kind==="free")return line.to.point;
+}
+
 /** An indexed caller supplies its incident and explicitly selected connectors.
  * Other callers use the same eligibility rules against the document. */
 export function planMove(document:BoardDocument,selected:Iterable<Id>,related?:Iterable<Connector>,hidden?:ReadonlySet<Id>,

@@ -1,6 +1,7 @@
 import type {Id} from "../core/document.ts";
 import {gridPoint,roundWorld} from "../core/geometry.ts";
 import type {Point,Rect} from "../core/geometry.ts";
+import type {CanvasGrid} from "../scene/canvas-grid.ts";
 
 type Axis="x"|"y";
 type Anchor=0|1|2;
@@ -197,10 +198,12 @@ export class DragAlignment{
   constructor(source:Rect,viewport:Rect,zoom:number,query:Query){
     this.source=source;this.viewport=viewport;this.zoom=zoom;this.query=query;
   }
-  private choose(axis:Axis,box:Rect,raw:Point,targets:readonly Target[],centersOnly:boolean):Match|undefined{
+  private choose(axis:Axis,box:Rect,raw:Point,targets:readonly Target[],centersOnly:boolean,grid?:CanvasGrid):Match|undefined{
     const prior=this.held[axis],across=other(axis),view=this.viewport,z=this.zoom;
     let best:Match|undefined,latched=false;
     const consider=(match:Match)=>{
+      // Keep coincident guides, but never pull a snapped axis off the visible grid.
+      if(grid&&(axis==="y"||grid.pattern!=="lines")&&match.delta!==0)return;
       const held=sameMatch(match,prior),sameAnchor=match.kind==="alignment"&&match.source===match.edge;
       const acquire=sameAnchor?ALIGN_ACQUIRE:PRECISE_ACQUIRE,release=sameAnchor?ALIGN_RELEASE:PRECISE_RELEASE;
       const distance=Math.abs(match.delta)*z;
@@ -235,7 +238,7 @@ export class DragAlignment{
     }
     return {min:Math.max(view.min[axis],min),max:Math.min(view.max[axis],max)};
   }
-  resolve(raw:Point,bypass=false,centersOnly=false):Point{
+  resolve(raw:Point,bypass=false,centersOnly=false,grid?:CanvasGrid):Point{
     this.guides=[];
     const box=shifted(this.source,raw),view=this.viewport;
     if(bypass||(!raw.x&&!raw.y)||!Number.isFinite(raw.x)||!Number.isFinite(raw.y)||
@@ -248,7 +251,7 @@ export class DragAlignment{
     const row={min:{x:view.min.x,y:region.min.y},max:{x:view.max.x,y:region.max.y}};
     const column={min:{x:region.min.x,y:view.min.y},max:{x:region.max.x,y:view.max.y}};
     const targets=this.query(region,[row,column]);
-    this.held={x:this.choose("x",box,raw,targets,centersOnly),y:this.choose("y",box,raw,targets,centersOnly)};
+    this.held={x:this.choose("x",box,raw,targets,centersOnly,grid),y:this.choose("y",box,raw,targets,centersOnly,grid)};
     // Subtract from the original anchor to avoid drift at a snap boundary.
     const {x,y}=this.held;
     const delta={x:x?x.at-value(this.source,"x",x.source):raw.x,y:y?y.at-value(this.source,"y",y.source):raw.y};

@@ -121,6 +121,24 @@ test("armed presets draft and commit the dragged mouse or touch bounds, includin
   assert(!flow.decor().draft&&!flow.up(4,end));assert.strictEqual(editor.doc,before);
 });
 
+test("grid placement commits the displayed vertices for a reverse drag and preserves click preset sizes",()=>{
+  const {editor,flow,screen}=fixture();
+  editor.setSnapping(false,"cross");
+  const start=screen(p(173,116)),end=screen(p(-43,15));
+  flow.setMode("process");flow.down(1,"mouse",start);flow.move(1,end);
+  const expected={at:p(-44,22),width:220,height:88};
+  assert.deepEqual(placementBox("process",end,editor.camera,start,editor.activeGrid),expected);
+  assert.deepEqual(flow.decor().draft,[p(-44,22),p(176,22),p(176,110),p(-44,110),p(-44,22)]);
+  flow.up(1,end);
+  const item=editor.doc.objects[editor.selection!];assert(item.kind==="shape");
+  assert.deepEqual({at:item.at,width:item.width,height:item.height},expected);editor.undo();
+  const click=screen(p(173,116));
+  flow.setMode("process");flow.down(2,"mouse",click);flow.up(2,click);
+  const single=editor.doc.objects[editor.selection!];assert(single.kind==="shape");
+  assert.deepEqual([single.at,single.width,single.height],[p(110,88),136,62]);
+  assert.deepEqual(placementBox("sticky",screen(p(6,4)),editor.camera,screen(p(1,1)),editor.activeGrid),
+    {at:p(0,0),width:88,height:66});
+});
 test("flow placement uses the displayed box through jitter, pointerup-only drags and a drag returning to its origin",()=>{
   const {editor,flow}=fixture();
   const start=p(220,161),near=p(227,165),far=p(177,136);

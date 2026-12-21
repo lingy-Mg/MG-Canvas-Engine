@@ -5,6 +5,7 @@ import {frameRates} from "../frame-pace.ts";
 import {placementLevels} from "../text-placement.ts";
 import {backgrounds,themes,type Setting,type SettingsSurface} from "../settings-catalog.ts";
 import type {CanvasBackground} from "../../platform/theme.ts";
+import {ISO_SLOPE} from "../../scene/canvas-grid.ts";
 import {Control,useView,useWorkspace} from "./Controls.tsx";
 import {HeaderGlyph} from "./GlyphLibrary.tsx";
 import {ShortcutEntry} from "./ShortcutSettings.tsx";
@@ -41,18 +42,19 @@ function Appearance(){
   </div>;
 }
 
+const isoHeight=24*ISO_SLOPE;
 const sampleLines={
   grid:"M0 6.5H12M6.5 0V12",
   lines:"M0 6.5H12",
   cross:"M3.5 6.5H9.5M6.5 3.5V9.5",
-  isometric:"M.5 0V12M10.9 0V12M0 0L20.785 12M0 12L20.785 0",
+  isometric:`M0 0V${isoHeight}M12 0V${isoHeight}M24 0V${isoHeight}M0 0L24 ${isoHeight}M0 ${isoHeight}L24 0`,
 };
 const BackgroundPattern=memo(function BackgroundPattern({mode}:{mode:CanvasBackground}){
   const tile=useId();
   if(mode==="none")return null;
   return <svg className="background-pattern" width="100%" height="100%">
     <defs>
-      <pattern id={tile} width={mode==="isometric"?20.785:12} height="12" patternUnits="userSpaceOnUse">
+      <pattern id={tile} width={mode==="isometric"?24:12} height={mode==="isometric"?isoHeight:12} patternUnits="userSpaceOnUse">
         {mode==="dots"?<circle cx="6" cy="6" r="1.15" fill="currentColor"/>:
           <path stroke="currentColor" fill="none" d={sampleLines[mode]}/>}
       </pattern>
@@ -187,6 +189,7 @@ const FieldControl=memo(function FieldControl({item,surface}:FieldProps){
   switch(item.id){
     case "theme":return <Appearance/>;
     case "background":return <BackgroundChoices label={label} hint={item.hint}/>;
+    case "gridSnap":return <Toggle id="settings-grid-snap" label={label} hint={item.hint}/>;
     case "navigation":return <Toggle id="show-android-navigation" label={label}/>;
     case "wheel":return <Choice id="wheel-mode" label={label} hint={surface==="native"?item.hint.replace("Ctrl","⌘"):item.hint}>
       <option value="pan">平移画布</option><option value="zoom">缩放画布</option>

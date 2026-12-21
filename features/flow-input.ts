@@ -280,7 +280,7 @@ export class FlowInput {
     if(action.generation!==this.editor.generation){this.cancel(true);return true;}
     if(action.kind==="shape"){
       const dragged=pointer.dragged||placementDragged(start,screen);
-      const bounds=placementBox(action.preset,screen,this.editor.camera,dragged?start:undefined);
+      const bounds=placementBox(action.preset,screen,this.editor.camera,dragged?start:undefined,this.editor.activeGrid);
       createFlowNode(this.editor,action.preset,world,{...bounds,rotation:0});
       this.setMode();return true;
     }
@@ -379,7 +379,7 @@ export class FlowInput {
     if(a.kind==="shape"){
       const p=this.pointer;
       if(!p?.dragged)return;
-      return shapeOutline(placementBox(a.preset,screen,this.editor.camera,p.start),a.preset);
+      return shapeOutline(placementBox(a.preset,screen,this.editor.camera,p.start,this.editor.activeGrid),a.preset);
     }
     const lookup=(id:Id)=>id===target?.node?.id?target.node:objectById(this.editor.doc,id);
     if(a.kind==="new"){
