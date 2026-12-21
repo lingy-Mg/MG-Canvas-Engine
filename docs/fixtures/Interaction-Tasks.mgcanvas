@@ -5,7 +5,7 @@
   "title": "任务联动 · 门禁交付",
   "objects": [
     {"id":"heading","kind":"text","at":{"x":0,"y":0},"width":910,"height":52,"text":"门禁交付  /  现场验收","fontSize":32,"fontWeight":700,"colorMode":"auto"},
-    {"id":"guide","kind":"text","at":{"x":0,"y":54},"width":930,"height":36,"text":"右键空白处 → 控件与联动 → 勾选「本次启用画板自动联动」→ 进入交互","fontSize":16,"colorMode":"auto"},
+    {"id":"guide","kind":"text","at":{"x":0,"y":54},"width":930,"height":36,"text":"直接勾选任务或选择状态。点签收按钮核对脚本结果，Ctrl+Z 撤销。","fontSize":16,"colorMode":"auto"},
     {"id":"project","kind":"mindmap","origin":{"x":100,"y":234},"layout":"right","topics":[
       {"id":"root","text":"门禁交付"},
       {"id":"cable","parentId":"root","text":"布线检查","date":"2026-12-14","endDate":"2026-12-15","completed":true},

@@ -5,7 +5,7 @@
   "title": "展览开幕 · 表单与甘特联动",
   "objects": [
     {"id":"heading","kind":"text","at":{"x":0,"y":0},"width":940,"height":48,"text":"展览开幕  /  志愿者排班","fontSize":32,"fontWeight":700,"colorMode":"auto"},
-    {"id":"intro","kind":"text","at":{"x":0,"y":53},"width":960,"height":36,"text":"点「控件」→ 勾选自动联动 → 进入交互。审核脚本后试试填写排班表，再勾选培训任务。","fontSize":16,"colorMode":"auto"},
+    {"id":"intro","kind":"text","at":{"x":0,"y":53},"width":960,"height":36,"text":"直接填写排班表。要让培训任务自动更新便签，请从「组件 → 管理 → 审核自动脚本」授权。","fontSize":16,"colorMode":"auto"},
     {"id":"plan","kind":"mindmap","origin":{"x":83,"y":196},"layout":"right","topics":[
       {"id":"root","text":"开幕筹备"},
       {"id":"recruit","parentId":"root","text":"志愿者招募","completed":true,"date":"2027-03-01","endDate":"2027-03-05"},

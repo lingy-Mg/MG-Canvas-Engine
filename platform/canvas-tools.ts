@@ -56,7 +56,7 @@ const nativeObject:ToolSchema={type:"object",required:["id","kind"],properties:{
   kind:choice("shape","connector","text","mindmap","ink","image","attachment","path","table","calendar","section")},
   description:"Complete native object. Inspect a similar object with detail:full. Supply a fresh id and preserve required geometry and references."};
 const configFields:ToolSchema={type:"object",required:["version","kind"],
-  description:"Native Interaction. v1 basic, v2 extended scripts. Click: kind button/hotspot, command script. Change: trigger change, target, field. aliases maps script names to stable references. Use canvas_read detail:status script:index."};
+  description:"Native Interaction. v1 basic, v2 extended scripts. Standalone components only. Click: kind button, command script. Change: trigger change, target, field. aliases maps script names to stable references. Use canvas_read detail:status script:index."};
 const recordTarget=schemaObject({id:stableId,topicId:stableId},["id"]);
 const cellPoint={id:stableId,row:index,col:index};
 const assetFields={assetId:stableId,base64:{type:"string",description:"Original Base64 without data URL prefix. Desktop arguments are limited to 1 MiB. Use disk file operations for large inputs."}};
@@ -108,8 +108,8 @@ const editOperation:ToolSchema={oneOf:[
   op("setMapLayout",{id:stableId,group,layout:choice(...MIND_LAYOUTS)},["id","layout"]),
   op("setBranchSide",{id:stableId,topicId:stableId,group,side:choice("left","right")},["id","topicId","side"]),
   op("control",{id:stableId,x:integer,y:integer,width:size,height:size,label,config:configFields},["id","x","y","label","config"]),
-  op("configureScript",{id:stableId,topicId:stableId,group,config:{...configFields,required:["version","kind","script"]}},["id","config"]),
-  op("previewScript",{id:stableId,topicId:stableId,group,clicked:schemaObject(cellPoint,["id","row","col"]),
+  op("configureScript",{id:stableId,group,config:{...configFields,required:["version","kind","script"]}},["id","config"]),
+  op("previewScript",{id:stableId,group,clicked:schemaObject(cellPoint,["id","row","col"]),
     selection:schemaObject({...cellPoint,endRow:index,endCol:index},["id","row","col","endRow","endCol"])},["id"]),
   op("reviewRecords",{id:stableId,group,offset:index,limit:{type:"integer",minimum:1,maximum:100},
     choices:{type:"array",minItems:1,maxItems:256,description:"Omit to list differences. Reuse stable cell references at the same revision. use=task refreshes the cell, use=cell updates a task from a two-way cell.",
@@ -120,12 +120,12 @@ const editOperation:ToolSchema={oneOf:[
     task:recordTarget,template:recordTarget,keyCol:index,end:index,x:integer,y:integer,
     labels:{type:"array",items:text(80),minItems:2,maxItems:4},
     field:choice("text","completed","status","progress","owner","priority","tags","date","endDate","duration")},["id","action"]),
-  op("configureInteraction",{id:stableId,topicId:stableId,group,config:{type:"object",required:["version","kind"]}},["id","config"]),
+  op("configureInteraction",{id:stableId,group,config:{type:"object",required:["version","kind"]}},["id","config"]),
   op("inspectInteraction",{id:stableId,topicId:stableId,group},["id"]),
-  op("previewInteraction",{id:stableId,topicId:stableId,group,input:text(12000),end:text(10),rules:{type:"boolean"}},["id"]),
-  op("triggerInteraction",{id:stableId,topicId:stableId,group,input:text(12000),end:text(10)},["id"]),
-  op("setInteractionEnabled",{id:stableId,topicId:stableId,group,enabled:{type:"boolean"}},["id","enabled"]),
-  op("rebindInteraction",{id:stableId,topicId:stableId,group,slot:text(140),target:schemaObject({
+  op("previewInteraction",{id:stableId,group,input:text(12000),end:text(10),rules:{type:"boolean"}},["id"]),
+  op("triggerInteraction",{id:stableId,group,input:text(12000),end:text(10)},["id"]),
+  op("setInteractionEnabled",{id:stableId,group,enabled:{type:"boolean"}},["id","enabled"]),
+  op("rebindInteraction",{id:stableId,group,slot:text(140),target:schemaObject({
     id:stableId,topicId:stableId,row:index,col:index,treeRoot:stableId,columnId:stableId},["id"])},["id","slot","target"]),
   op("setTopicCompletion",{id:stableId,topicId:stableId,group,completed:{type:"boolean",
     description:"Complete (true) or reopen (false) the entire branch including folded descendants. Root affects the whole map."}},["id","topicId","completed"]),

@@ -221,9 +221,9 @@ export function ToolDock({phoneMenus=false}:{phoneMenus?:boolean}){
         <Control as="button" id="tool-calendar-compact" className="tool" type="button" title="放置日历" aria-pressed="false">
           <HeaderGlyph name="calendar"/><span>日历</span>
         </Control>
-        <Control as="button" id="tool-interactions" className="tool" type="button" title="控件与联动" aria-haspopup="dialog">
+        <Control as="button" id="tool-interactions" className="tool" type="button" title="添加交互组件" aria-controls="component-shelf">
           <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="12" rx="6"/><circle cx="15" cy="12" r="3" fill="currentColor"/></svg>
-          <span>控件</span>
+          <span>组件</span>
         </Control>
         <Control as="button" id="tool-section" className="tool" type="button" title="绘制区域框" aria-pressed="false">
           <HeaderGlyph name="section"/>

@@ -7,6 +7,7 @@ import {problems} from "./interaction-templates.ts";
 import {controlWrites,impacts,lookup,transactionFor,watchRules} from "./interaction-edits.ts";
 import type {Write} from "./interaction-edits.ts";
 import {controlField} from "./interaction-values.ts";
+import {isComponent} from "./components.ts";
 import {makeControl,checkProgram,trialProgram,mapTableRecords,reviewRecords} from "./interaction-ai.ts";
 import type {BoardPlanner} from "./interaction-planner.ts";
 import type {Transaction} from "../core/history.ts";
@@ -32,6 +33,8 @@ export function interactionOperation(doc:BoardDocument,op:Record<string,unknown>
   if(topicId&&(owner.kind!=="mindmap"||!owner.topics[topicId]))throw new Error("主题不存在");
   if(op.op==="reviewRecords")return reviewRecords(doc,owner,op,put,available);
   if(op.op==="mapRecords")return mapTableRecords(doc,owner,op,put,available);
+  if(op.op!=="control"&&op.op!=="inspectInteraction"&&(!isComponent(owner)||topicId!==undefined))
+    throw new Error("仅独立组件可设置或触发动作。请用 control 新建组件，将画板对象作为目标");
   const raw=entry(owner.interaction,topicId),c=raw&&single(raw);
   const basic={id,...(topicId?{topicId}:{})};
   function write(next:Interaction){
@@ -44,7 +47,7 @@ export function interactionOperation(doc:BoardDocument,op:Record<string,unknown>
     return {...basic,kind:next.kind,enabled:!next.disabled};
   }
   if(op.op==="configureInteraction"||op.op==="configureScript"||op.op==="control"){
-    if(!validInteraction(config)||config.hotspots||config.outputs||config.links)throw new Error("请提供单项配置，映射和运行结果由引擎管理");
+    if(!validInteraction(config)||config.kind==="hotspot"||config.sourceTopic||config.hotspots||config.outputs||config.links)throw new Error("请提供单项配置，映射和运行结果由引擎管理");
     if(op.op==="configureInteraction"&&config.script!==undefined)throw new Error("含脚本请使用 configureScript");
     if(op.op==="configureScript"&&!config.script)throw new Error("缺少脚本正文");
     if(!config.script&&(config.command==="script"||config.trigger))throw new Error("缺少脚本正文");

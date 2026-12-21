@@ -11,6 +11,7 @@ import {withTreeCell} from "./mindmap-table-data.ts";
 import {withTopicCompletion} from "./mindmap-completion.ts";
 
 export type Write=Readonly<{target:Reference;field:Field;value:string}>;
+import {isComponent} from "./components.ts";
 import {entries,entry,ownerId,topicOf} from "./interaction-entries.ts";
 import {Dependencies,referenceKey as keyOf} from "./interaction-dependencies.ts";
 const fail=(message:string):never=>{throw new Error(message);};
@@ -276,6 +277,7 @@ function primaryWrites(get:Lookup,id:Id,input?:string,end?:string,gate?:string,c
   let value=input??c.value??"";
   if(c.kind==="dates"){
     if(!validDateRange(value||undefined,end||undefined)||!value&&c.settings?.required)fail("请选择有效的起止日");
+    if(!c.target)return [{target,field:"value",value:end?value+"/"+end:value}];
     return [{target,field:"date",value},{target,field:"endDate",value:end??""}];
   }
   switch(command){
@@ -384,6 +386,7 @@ export function watchRules(doc:BoardDocument,programs?:ReadonlyMap<Id,Activation
     const id=ownerId(key),program=programs?.get(key);
     if(!c||c.disabled)continue;
     if(c.links)(links??=new TaskLinks()).add(c);
+    if(key!==id||!isComponent(doc.objects[id]))continue;
     const effects=c.effects?.filter(a=>!a.click);
     if(!effects?.length&&!program)continue;
     if(program&&(program.config!==c||c.trigger!=="change"))fail("脚本配置已更新，请重新启用");

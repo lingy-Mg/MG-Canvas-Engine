@@ -1,3 +1,4 @@
+import {isComponent} from "../features/components.ts";
 import type {Interaction} from "../core/interactions.ts";
 import {controlField,enabled,controlSource,readField,statusNames} from "../features/interaction-values.ts";
 import {controlWrites,lookup,choices,transactionFor,validateValue} from "../features/interaction-edits.ts";
@@ -11,7 +12,7 @@ export function editInputs(host:Host,id:string,c:Interaction,submit:(writes:Writ
   const title=(key:string)=>readField(get,{id:key},"text")||kinds[doc.objects[key].interaction!.kind];
   const ids=form?doc.order.filter(key=>{
     const a=doc.objects[key].interaction;
-    return a&&a.settings?.group===c.settings?.group&&!!a.settings?.group&&!a.disabled&&!a.settings.readOnly&&
+    return isComponent(doc.objects[key])&&a&&a.settings?.group===c.settings?.group&&!!a.settings?.group&&!a.disabled&&!a.settings.readOnly&&
       !["form","display","progress","task","gantt","button","hotspot"].includes(a.kind);
   }).sort((a,b)=>(get(a)?.interaction?.settings?.order??Infinity)-(get(b)?.interaction?.settings?.order??Infinity)):[id];
   if(!ids.length||ids.length>128)throw new Error("请为表单指定同组的 1 至 128 个输入控件");
@@ -34,7 +35,7 @@ export function editInputs(host:Host,id:string,c:Interaction,submit:(writes:Writ
   function render(reset=false){
     values.clear();refreshers.clear();
     readers.length=0;d.body.replaceChildren();d.message.textContent="";
-    if(form)d.body.append(el("p","修改只在确认后一起写入。重置只修改本次草稿。"));
+    if(form)d.body.append(el("p","提交后一次更新填写过的内容。重置只修改本次草稿。"));
     for(const key of ids){
       const a=get(key)!.interaction!,field=controlField(a),ref=controlSource(key,a),p=a.settings;
       const value=reset?p?.defaultValue??"":readField(get,ref,field)??"";
@@ -58,7 +59,8 @@ export function editInputs(host:Host,id:string,c:Interaction,submit:(writes:Writ
       if(p?.help)block.append(el("p",p.help));
       let read:()=>string,last:(()=>string)|undefined;
       if(a.kind==="dates"){
-        const start=input(value,"date"),end=input(reset?"":readField(get,ref,"endDate"),"date");
+        const [first,lastDate]=value.split("/");
+        const start=input(first,"date"),end=input(reset?"":a.target?readField(get,ref,"endDate"):lastDate,"date");
         block.append(row(labelled(label+" · 开始日",start),labelled("结束日",end)),btn("设为里程碑",()=>{end.value="";touched=true;refresh(key);}));
         read=()=>start.value;last=()=>end.value;
       }else if(a.kind==="checkbox"||a.kind==="switch"){

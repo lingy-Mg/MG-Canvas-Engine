@@ -22,7 +22,7 @@ def exercise(browser, url, cycles, changes, warmup):
     page.goto(url)
     ordinary = json.dumps(bench["board"](False, 4)).encode()
     linked = (ROOT / "docs/fixtures/Interaction-Table.mgcanvas").read_bytes()
-    panel, bar = page.locator(".mi-panel[open]").last, page.locator(".mi-bar")
+    toggle = page.locator('.mc-widget[data-id="done"] input')
 
     def load(data, name):
         page.locator("#project-picker").set_input_files({
@@ -39,23 +39,15 @@ def exercise(browser, url, cycles, changes, warmup):
     diagnostics = page.context.new_cdp_session(page)
     for cycle in range(1-warmup, cycles+1):
         load(linked, "linked")
-        page.locator("#tool-interactions").click()
-        panel.get_by_role("checkbox").last.check()
-        panel.get_by_role("button", name="进入交互", exact=True).click()
-        expect(bar).to_contain_text("暂停自动联动")
-        state, bounds = read(), page.locator("#canvas").bounding_box()
-        view = state["viewport"]
-        item = next(v["object"] for v in state["objects"] if v["object"]["id"] == "done")
-        x = bounds["x"] + view["offset"]["x"] + (item["at"]["x"] + item["width"]/2)*view["zoom"]
-        y = bounds["y"] + view["offset"]["y"] + (item["at"]["y"] + item["height"]/2)*view["zoom"]
+        expect(toggle).to_be_visible()
         for i in range(changes):
-            page.mouse.click(x, y)
+            toggle.click()
             current = {v["object"]["id"]: v["object"] for v in read()["objects"]}
             completed = i % 2 == 0
             assert bool(current["release"]["topics"]["integration"].get("completed")) == completed
             assert (current["checklist"]["cells"][2][2]["text"] == "已完成") == completed
         load(ordinary, "ordinary")
-        expect(bar).to_have_count(0)
+        expect(page.locator(".mc-widget")).to_have_count(0)
         expect(page.locator(".mi-panel")).to_have_count(0)
         if cycle >= 0 and (cycle % 10 == 0 or cycle == cycles):
             page.wait_for_timeout(250)

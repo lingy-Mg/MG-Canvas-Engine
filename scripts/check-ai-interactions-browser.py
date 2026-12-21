@@ -39,12 +39,11 @@ def check(page, project, out):
     def snapshot(name):
         png = call("canvas_snapshot", maxEdge=1800)
         (out/name).write_bytes(base64.b64decode(png["base64"], validate=True))
+        page.screenshot(path=out/("native-"+name))
 
     assert len(call("canvas_read", detail="context", kind="binding")["entries"]) == 12
-    page.locator("#tool-interactions").click()
-    panel.get_by_role("button", name="进入交互", exact=True).click()
-    page.locator(".mi-bar").get_by_role("button", name="开启自动联动").click()
-    expect(page.locator(".mi-bar")).to_contain_text("暂停自动联动")
+    expect(page.locator('.mc-widget[data-id="done"] input')).to_be_visible()
+    expect(page.locator("dialog.mi-panel[open]")).to_have_count(0)
     click("done")
     assert read()[0]["report"]["cells"][1][2]["text"] == "100"
     page.keyboard.press("Control+z")

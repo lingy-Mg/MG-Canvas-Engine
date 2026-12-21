@@ -1,6 +1,6 @@
 [
   {"op":"create","value":{"id":"title","kind":"text","at":{"x":0,"y":0},"width":1000,"height":46,"text":"发布验收台  /  移动端与电视端","fontSize":30,"fontWeight":700,"colorMode":"auto","color":"#193B56","align":"left","rotation":0}},
-  {"op":"create","value":{"id":"hint","kind":"text","at":{"x":0,"y":56},"width":1040,"height":30,"text":"进入交互后可直接修改移动端任务。开启自动联动后，表格与任务双向同步。","fontSize":17,"colorMode":"auto","color":"#335574","align":"left","rotation":0}},
+  {"op":"create","value":{"id":"hint","kind":"text","at":{"x":0,"y":56},"width":1040,"height":30,"text":"直接修改下方组件或表格，任务会同步更新。签收按钮可预览并生成复核单。","fontSize":17,"colorMode":"auto","color":"#335574","align":"left","rotation":0}},
   {"op":"mindmap","id":"release","rootId":"root","x":74,"y":212,"layout":"right","markdown":"# 版本发布"},
   {"op":"addTopic","id":"release","topicId":"root","relation":"child","newId":"mobile","text":"移动端验收"},
   {"op":"addTopic","id":"release","topicId":"root","relation":"child","newId":"tv","text":"电视端验收"},

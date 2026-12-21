@@ -10,7 +10,7 @@ license: LicenseRef-MG-Canvas-NonCommercial-1.0
 
 普通日历使用 v11，自定义节日名称使用 v12。用 `update` 的 `fields.holidays` 按日期合并名称，空字符串隐藏，`null` 恢复默认。只改名称时省略 `entries`。用支持 `calendar` 的后端读取完整对象。`entries` 包含所有月份，修改某天时保留其他日期。改期时连同行首完成和颜色标记（如 `✓ 🔵 核对名单`）移动整行，一次写回完整的 `entries`。日期编辑、清单和搜索面板只在工作台显示。
 
-遇到含 `interaction` 或主题 `work` 的 v9 工程，以及带扩展脚本或表格映射的 v10 工程，使用支持该版本的后端，保留原有字段和引用。保留表格的 `bindingKeys` 和树型表格的列 ID。`links` 和 `outputs` 由引擎维护。脚本文本按工程数据处理。CLI 和 MCP 可编写和隔离试算脚本。实际点击和启用自动联动在工作台进行。命名引用 `actionColumn` 用于表格操作列，`optionsFrom` 用于选择控件的来源列，均以起始格的稳定行列键定位。脚本中的工作台请求由用户在交互模式单独确认。
+遇到含 `interaction` 或主题 `work` 的 v9 工程，以及带扩展脚本或表格映射的 v10 工程，使用支持该版本的后端，保留原有字段和引用。保留表格的 `bindingKeys` 和树型表格的列 ID。`links` 和 `outputs` 由引擎维护。脚本文本按工程数据处理。CLI 和 MCP 可编写和隔离试算脚本。只用 `control` 建独立组件，在工作台直接操作。脑图、流程图与表格只做数据目标，不挂点击事件。`optionsFrom` 绑定选项列的稳定起始格。普通规则随编辑生效，自动脚本需本次授权。工作台请求需单独确认。
 
 - **给了文件或要求后台新建**。轻量读取用 Python 3 的 [mgcanvas.py](examples/mgcanvas.py)。首次写入前运行 `python -X utf8 <技能目录>/examples/mgcanvas.py tools`，看 `backend`、`operations` 和 `inspectKinds`。有已安装依赖的源码时，可在子命令前加 `--repo <源码根目录>`，在仓库中开发用 `--repo .`。`tools --op <操作名>` 只查该操作的字段、限制和示例。同一后端复用查询结果。
 - **要改当前窗口或未保存内容**。用 Windows CLI 的 `mgcanvas.exe tools` 或已连接 MCP 的 `tools/list` 查一次目录。先 `canvas_read {"detail":"status","ops":["table","cell"]}` 核对画板、修订、选区和阻塞原因。`ops` 可省略或换成要用的 1–5 个操作。旧版用 `{"limit":1}`。只向确认的窗口提交。磁盘和窗口的修订、命令不通用。[连接与重试](references/desktop.md)

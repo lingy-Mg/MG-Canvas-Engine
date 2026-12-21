@@ -32,6 +32,12 @@ def serve():
             thread.join()
 
 
+def management(page, title):
+    page.locator("#tool-interactions").click()
+    page.locator(".mc-more summary").click()
+    page.locator(".mc-more").get_by_role("button", name=title, exact=True).click()
+
+
 def check(browser, url, inline=False):
     page = browser.new_page(viewport={"width": 1400, "height": 900})
     page.set_default_timeout(4200)
@@ -60,8 +66,8 @@ def check(browser, url, inline=False):
           const rev=(await mgCanvasTools.callTool('canvas_read',{detail:'status'})).structuredContent.revision;
           const draft={version:1,kind:'checkbox',target:{id:'map',topicId:'test'},field:'completed'};
           return (await mgCanvasTools.callTool('canvas_plan',{baseRevision:rev,operations:[
-            {op:'configureInteraction',id:'note',config:draft},
-            {op:'inspectInteraction',id:'note'},{op:'previewInteraction',id:'note'}
+            {op:'control',id:'probe',x:450,y:10,label:'测试',config:draft},
+            {op:'inspectInteraction',id:'probe'},{op:'previewInteraction',id:'probe'}
           ]})).structuredContent;
         }""")
         assert plan.get("ok") and plan["results"][2]["changes"][0]["to"] == "true", plan
@@ -82,9 +88,18 @@ def check(browser, url, inline=False):
         return objects()["map"]["topics"]["test"]
 
     x, y = round(bounds["x"]+bounds["width"]*.24), round(bounds["y"]+bounds["height"]*.36)
+    widget = page.locator(".mc-widget").first
     def config():
-        page.mouse.click(x, y, button="right")
-        menu.get_by_role("menuitem", name="控件与联动…").click()
+        widget.hover()
+        widget.locator(".mc-edit").click()
+        page.locator(".mc-panel .mc-advanced").click()
+        expect(d).to_be_visible()
+
+    def place(kind):
+        page.locator("#tool-interactions").click()
+        page.locator(f'[data-component="{kind}"]').click()
+        page.mouse.click(x, y)
+        page.locator(".mc-panel .mc-advanced").click()
         expect(d).to_be_visible()
 
     def bind():
@@ -99,30 +114,26 @@ def check(browser, url, inline=False):
             page.screenshot(path=out / (name + ".png"))
 
     try:
-        page.locator("#tool-interactions").click()
-        expect(d).to_be_visible()
-        d.get_by_role("button", name="画布点选").first.click()
-        v = read()["viewport"]
-        note = objects()["note"]
-        page.mouse.click(bounds["x"]+v["offset"]["x"]+(note["at"]["x"]+note["width"]/2)*v["zoom"],
-                         bounds["y"]+v["offset"]["y"]+(note["at"]["y"]+note["height"]/2)*v["zoom"])
-        expect(d.locator('select[aria-label="绑定目标"] option:checked')).to_contain_text("待验收")
-        d.get_by_role("button", name="关闭", exact=True).click()
-        config()
-        d.get_by_label("控件类型").select_option("checkbox")
+        page.mouse.click(x, y, button="right")
+        expect(menu).to_be_visible()
+        expect(menu).not_to_contain_text("联动")
+        page.keyboard.press("Escape")
+        place("checkbox")
         bind()
         shot("configuration")
-        button("保存并交互").click()
-        expect(page.locator(".mi-bar")).to_be_visible()
+        button("保存").click()
+        expect(d).not_to_be_visible()
         assert len(requests) == (0 if inline else 1)
+        box = widget.bounding_box()
+        x,y = box["x"] + 6,box["y"] + box["height"]/2
         page.mouse.move(x, y)
         page.mouse.down()
-        page.mouse.move(x+30, y)
+        page.mouse.move(x+30, y, steps=4)
         page.mouse.up()
         assert not task().get("completed")
-        page.mouse.click(x, y)
+        widget.get_by_role("checkbox").check()
         assert task()["completed"]
-        button("甘特图").click()
+        management(page, "任务甘特图")
         expect(d.get_by_label("现场验收 · 完成")).to_be_checked()
         d.get_by_label("现场验收 · 进度").fill("60")
         d.get_by_label("现场验收 · 进度").press("Enter")
@@ -140,10 +151,10 @@ def check(browser, url, inline=False):
         assert task()["endDate"] == "2028-03-01"
         shot("gantt")
         d.get_by_role("button", name="关闭", exact=True).last.click()
-        button("退出交互").click()
         assert len(workers) == cold_workers, "ordinary controls started a worker"
-        config()
-        d.get_by_label("控件类型").select_option("button")
+        x, y = x+360, y+120
+        place("button")
+        bind()
         d.get_by_label("点击时").select_option("script")
         editor = d.get_by_label("轻量脚本")
         if not inline and "/desktop/" not in url:
@@ -169,18 +180,16 @@ def check(browser, url, inline=False):
             expect(editor).to_have_value("task.complete(target)")
             assert not task().get("completed")
         editor.fill('task.complete(target)')
-        button("保存并交互").click()
-        expect(page.locator(".mi-bar")).to_be_visible()
-        page.mouse.click(x, y)
+        button("保存").click()
+        page.locator('.mc-widget[data-kind="button"] .mc-action').click()
         expect(button("确认应用")).to_be_visible()
         assert not task().get("completed")
         shot("script")
         button("确认应用").click()
         assert task()["completed"]
         assert len(workers) >= cold_workers+2
-        button("退出交互").click()
         config()
-        d.get_by_label("控件类型").select_option("checkbox")
+        button("脚本与规则").click()
         d.get_by_text("字段变化时运行脚本").locator("..").locator("input").check()
         aliases = d.get_by_label("脚本引用")
         aliases.select_option(index=next(i for i, text in enumerate(aliases.locator("option").all_text_contents()) if "待验收" in text))
@@ -191,24 +200,22 @@ def check(browser, url, inline=False):
         button("试算草稿").click()
         expect(d.locator("pre").last).to_contain_text("已重开")
         assert objects()["note"]["label"] == "待验收"
-        d.get_by_role("checkbox").last.check()
-        button("保存并交互").click()
-        button("取消").click()
-        page.mouse.click(x, y)
+        button("保存").click()
+        widget.get_by_role("checkbox").uncheck()
         assert objects()["note"]["label"] == "待验收"
-        page.mouse.click(x, y)
-        button("开启自动联动").click()
+        widget.get_by_role("checkbox").check()
+        management(page, "审核自动脚本")
         button("授权本次自动脚本").click()
-        expect(button("暂停自动联动")).to_be_visible()
-        page.mouse.click(x, y)
+        widget.get_by_role("checkbox").uncheck()
         assert objects()["note"]["label"] == "已重开" and not task().get("completed")
         page.keyboard.press("Control+z")
         assert objects()["note"]["label"] == "待验收" and task()["completed"], (objects()["note"], task(), page.evaluate("document.activeElement.tagName"))
         if not inline:
-            button("控件列表").click()
+            management(page,"组件列表")
             d.locator("summary").first.click()
             expect(d).to_contain_text("最近计算")
-            button("配置").click()
+            page.get_by_role("button",name="配置",exact=True).first.click()
+            button("其他设置").click()
             button("模板库").click()
             d.get_by_label("模板名称").fill("验收联动")
             button("存为新模板").click()
@@ -217,6 +224,7 @@ def check(browser, url, inline=False):
             button("保存").click()
             expect(d).not_to_be_visible()
             config()
+            button("其他设置").click()
             button("模板库").click()
             button("发布下一版").click()
             button("预览升级或回退").click()
@@ -228,7 +236,9 @@ def check(browser, url, inline=False):
             expect(d).not_to_be_visible()
             config()
             expect(d).to_contain_text("验收联动 · v2")
-            button("管理联动").click()
+            button("取消").click()
+            management(page,"组件列表")
+            d.get_by_role("searchbox").fill("验收联动")
             button("选择筛选结果").click()
             button("重命名引用").click()
             d.get_by_label("新名称").fill("receipt")
@@ -237,10 +247,13 @@ def check(browser, url, inline=False):
             expect(d).not_to_be_visible()
             config()
             expect(d.get_by_label("轻量脚本")).to_have_value("if event.old && !event.value { content.set(receipt, param.label) }")
-            button("管理联动").click()
+            button("取消").click()
+            management(page,"组件列表")
+            d.get_by_role("searchbox").fill("验收联动")
             button("选择筛选结果").click()
             button("停用").click()
             config()
+            button("其他设置").click()
             expect(d.get_by_text("停用此控件").locator("..").locator("input")).to_be_checked()
         assert not errors, errors
         print("OK", "standalone" if inline else "desktop CSP" if "/desktop/" in url else "HTTP",
@@ -265,46 +278,34 @@ def launch_example(browser, url):
     page.locator("#project-picker").set_input_files(ROOT / "docs/fixtures/Interaction-Launch.mgcanvas")
     expect(page.locator("#status")).to_contain_text("项目已打开")
     panel = page.locator(".mi-panel[open]").last
-    bar = page.locator(".mi-bar")
-    bounds = page.locator("#canvas").bounding_box()
 
     def read():
         data = page.evaluate("""async () => (await mgCanvasTools.callTool('canvas_read',
             {detail:'full',ids:['plan','complete','lane','memo','send']})).structuredContent""")
         return {r["object"]["id"]: r["object"] for r in data["objects"]}, data["viewport"]
 
-    def tap(key):
-        objs, v = read()
-        item = objs[key]
-        page.touchscreen.tap(bounds["x"]+v["offset"]["x"]+(item["at"]["x"]+item["width"]/2)*v["zoom"],
-                             bounds["y"]+v["offset"]["y"]+(item["at"]["y"]+item["height"]/2)*v["zoom"])
-
     initial = len(workers)
-    page.locator("#tool-interactions").tap()
-    panel.get_by_role("checkbox").last.check()
-    panel.get_by_role("button", name="进入交互").tap()
+    management(page, "审核自动脚本")
     expect(panel.get_by_label("授权 complete")).to_be_checked()
     assert len(workers) == initial
     panel.get_by_role("button", name="授权本次自动脚本").tap()
-    expect(bar.get_by_role("button", name="暂停自动联动")).to_be_visible()
+    expect(panel).not_to_be_visible()
     page.screenshot(path=ROOT / "dist/qa/interactions/launch.png")
-    tap("complete")
+    page.locator('.mc-widget[data-id="complete"] input').tap()
     assert read()[0]["memo"]["label"] == "已培训，可以上岗"
-    tap("lane")
+    page.locator('.mc-widget[data-id="lane"] .mc-action').tap()
     expect(panel.get_by_label("展厅培训 · 完成")).to_be_checked()
     panel.get_by_label("展厅培训 · 完成").uncheck()
     assert read()[0]["memo"]["label"] == "等待培训"
     panel.get_by_role("button", name="关闭", exact=True).last.click()
-    bar.get_by_role("button", name="退出交互").click()
     page.set_viewport_size({"width": 390, "height": 800})
     page.locator("#toggle-creation").tap()
     page.locator("#tool-interactions").tap()
-    expect(panel).to_be_visible()
-    assert panel.evaluate("p => p.scrollWidth <= p.clientWidth + 1")
-    panel.get_by_role("button", name="进入交互").tap()
-    expect(bar).to_have_count(1)
-    bar.get_by_role("button", name="退出交互").tap()
-    expect(bar).to_have_count(0)
+    shelf = page.locator("#component-shelf")
+    expect(shelf).to_be_visible()
+    assert shelf.evaluate("p => p.scrollWidth <= p.clientWidth + 1")
+    shelf.locator(".mc-close").tap()
+    expect(shelf).to_be_hidden()
     assert not errors, errors
     page.close()
     print("OK embedded Gantt, explicit authorization, touch, narrow layout and scope cleanup")
@@ -329,19 +330,11 @@ def forms(browser, url):
         "name": "form.mgcanvas", "mimeType": "application/json", "buffer": json.dumps(seed).encode()})
     expect(page.locator("#status")).to_contain_text("项目已打开")
     bounds, d = page.locator("#canvas").bounding_box(), page.locator(".mi-panel[open]").last
-    page.mouse.click(bounds["x"]+55, bounds["y"]+166, button="right")
-    page.locator("#arrange-menu").get_by_role("menuitem", name="控件与联动…").click()
-    d.get_by_role("button", name="进入交互").click()
-
     def read():
         data = page.evaluate("""async () => (await mgCanvasTools.callTool('canvas_read',
             {detail:'full',ids:['note','task','send']})).structuredContent""")
         return {r["object"]["id"]: r["object"] for r in data["objects"]}, data["viewport"]
-
-    items, v = read()
-    obj = items["send"]
-    page.mouse.click(bounds["x"]+v["offset"]["x"]+(obj["at"]["x"]+obj["width"]/2)*v["zoom"],
-                     bounds["y"]+v["offset"]["y"]+(obj["at"]["y"]+obj["height"]/2)*v["zoom"])
+    page.locator('.mc-widget[data-id="send"] .mc-action').click()
     d.get_by_label("title *").fill("")
     d.get_by_role("button", name="提交表单").click()
     expect(d.locator("output")).to_contain_text("必填")
@@ -349,11 +342,6 @@ def forms(browser, url):
     d.get_by_label("开始日").fill("2028-02-28")
     d.get_by_label("结束日").fill("2028-02-29")
     d.get_by_role("button", name="提交表单").click()
-    assert read()[0]["note"]["label"] == "note"
-    d.get_by_role("button", name="取消").click()
-    expect(d.get_by_label("title *")).to_have_value("已交付")
-    d.get_by_role("button", name="提交表单").click()
-    d.get_by_role("button", name="确认应用").click()
     items, _ = read()
     assert items["note"]["label"] == "已交付" and items["task"]["interaction"]["task"]["endDate"] == "2028-02-29"
     page.keyboard.press("Control+z")
@@ -390,21 +378,14 @@ def form_drafts(browser, url):
             {detail:'full',ids:['map','send','city']})).structuredContent""")
         return {r["object"]["id"]:r["object"] for r in data["objects"]}, data["viewport"]
 
-    page.locator("#tool-interactions").click()
     d = page.locator(".mi-panel[open]").last
-    d.get_by_role("button", name="进入交互").click()
-    items, v = read()
-    bounds, obj = page.locator("#canvas").bounding_box(), items["send"]
-    page.mouse.click(bounds["x"]+v["offset"]["x"]+(obj["at"]["x"]+obj["width"]/2)*v["zoom"],
-                     bounds["y"]+v["offset"]["y"]+(obj["at"]["y"]+obj["height"]/2)*v["zoom"])
+    page.locator('.mc-widget[data-id="send"] .mc-action').click()
     assert d.get_by_label("branch").evaluate("n=>n.indeterminate")
     d.get_by_label("region").select_option("B")
     d.get_by_role("button", name="提交表单").click()
     expect(d.locator("output")).to_contain_text("选项")
     d.get_by_label("city").select_option("B1")
     d.get_by_role("button", name="提交表单").click()
-    expect(d).not_to_contain_text("false → false")
-    d.get_by_role("button", name="确认应用").click()
     items, _ = read()
     assert items["map"]["topics"]["first"]["completed"] and items["city"]["interaction"]["value"] == "B1"
     page.keyboard.press("Control+z")
@@ -431,35 +412,25 @@ def demo(browser, url):
         return {r["object"]["id"]: r["object"] for r in read()["objects"]}
 
     def click(name):
-        item, camera = objects()[name], read()["viewport"]
-        page.mouse.click(bounds["x"]+camera["offset"]["x"]+(item["at"]["x"]+item["width"]/2)*camera["zoom"],
-                         bounds["y"]+camera["offset"]["y"]+(item["at"]["y"]+item["height"]/2)*camera["zoom"])
+        page.locator(f'.mc-widget[data-id="{name}"] .mc-face :is(input,button)').click()
 
-    page.mouse.click(bounds["x"]+55, bounds["y"]+176, button="right")
-    page.locator("#arrange-menu").get_by_role("menuitem", name="控件与联动…").click()
-    panel.get_by_role("checkbox").last.check()
-    panel.get_by_role("button", name="进入交互", exact=True).click()
-    expect(page.locator(".mi-bar")).to_be_visible()
+    expect(page.locator('.mc-widget[data-id="accept"]')).to_be_visible()
     page.screenshot(path=ROOT / "dist/qa/interactions/demo.png")
     click("accept")
     assert objects()["result"]["label"] == "可以交付"
-    click("status")
-    panel.locator("select").select_option("blocked")
-    panel.get_by_role("button", name="确定").click()
+    page.locator('.mc-widget[data-id="status"] select').select_option("blocked")
     assert objects()["result"]["label"] == "等待验收"
     click("handover")
     expect(panel.locator("output")).to_contain_text("解除阻塞")
     panel.get_by_role("button", name="取消").click()
-    click("status")
-    panel.locator("select").select_option("active")
-    panel.get_by_role("button", name="确定").click()
+    page.locator('.mc-widget[data-id="status"] select').select_option("active")
     click("handover")
     panel.get_by_role("button", name="确认应用").click()
     assert objects()["report"]["cells"][0][1]["text"] == "已签收"
     page.keyboard.press("Control+z")
     assert objects()["report"]["cells"][0][1]["text"] == "尚未签收"
     assert objects()["result"]["label"] == "等待验收"
-    page.locator(".mi-bar").get_by_role("button", name="甘特图").click()
+    management(page, "任务甘特图")
     panel.get_by_label("设备联调 · 结束日").fill("2026-12-20")
     assert objects()["project"]["topics"]["acceptance"]["date"] == "2026-12-19"
     panel.get_by_role("button", name="检查依赖").click()
@@ -498,25 +469,10 @@ def independent_topics(browser, url):
             value:topicId,settings:{order:i+1}}}));
        return (await mgCanvasTools.callTool("canvas_edit",{operationId:"install",baseRevision,operations})).structuredContent;
     }""")
-    assert result.get("ok"), result
-    panel = page.locator(".mi-panel[open]").last
-    page.locator("#tool-interactions").click()
-    panel.get_by_role("button", name="进入交互").click()
-    page.locator("#canvas").focus()
-    def note():
-        return page.evaluate("""async () => (await mgCanvasTools.callTool("canvas_read",
-          {detail:"full",ids:["note"]})).structuredContent.objects[0].object.label""")
-    for topic in ["root", "a", "b"]:
-        page.keyboard.press("Tab")
-        page.keyboard.press("Enter")
-        assert note() == topic, (topic, note())
-    page.locator(".mi-bar").get_by_role("button",name="控件列表").click()
-    panel.get_by_role("button",name="点击现有元素 · 任务甲").click()
-    assert note() == "a"
-    page.keyboard.press("Control+z")
-    assert note() == "b"
+    assert not result.get("ok"), result
+    expect(page.locator(".mc-widget")).to_have_count(0)
     page.close()
-    print("OK three independent topic actions via keyboard and manager, one-step undo")
+    print("OK topic click actions are rejected")
 
 
 def large_gantt(browser, url):
@@ -535,9 +491,8 @@ def large_gantt(browser, url):
         "name": "many.mgcanvas", "mimeType": "application/json", "buffer": json.dumps(seed).encode(),
     })
     expect(page.locator("#status")).to_contain_text("项目已打开", timeout=15000)
-    page.locator("#tool-interactions").click()
     panel = page.locator(".mi-panel[open]").last
-    panel.get_by_role("button", name="甘特图", exact=True).click()
+    management(page, "任务甘特图")
     expect(panel).to_contain_text("10000 项")
     rows = panel.locator(".mi-gantt .mi-task")
     expect(rows).to_have_count(36)
@@ -595,7 +550,6 @@ def table_example(browser, url, unlink=False):
     seed = json.loads((ROOT / "docs/fixtures/Interaction-Table.mgcanvas").read_text("utf8"))
     if unlink:
         table = next(x for x in seed["objects"] if x["id"] == "checklist")
-        table["interaction"]["aliases"]["actionColumn"] = dict(id="checklist",row=1,col=2)
         review = next(x for x in seed["objects"] if x["id"] == "review")
         review["interaction"] = dict(version=2,kind="button",command="script",aliases={"grid":{"id":"checklist"}},
                                      script="let cell = table.cell(grid, 3, 3)\ntable.unbind(cell)")
@@ -611,16 +565,11 @@ def table_example(browser, url, unlink=False):
     def item(name):
         return next(r["object"] for r in read()["objects"] if r["object"]["id"] == name)
 
-    def click(name, height=.5):
-        bounds, obj, camera = canvas.bounding_box(), item(name), read()["viewport"]
-        page.mouse.click(bounds["x"]+camera["offset"]["x"]+(obj["at"]["x"]+obj["width"]/2)*camera["zoom"],
-                         bounds["y"]+camera["offset"]["y"]+(obj["at"]["y"]+obj["height"]*height)*camera["zoom"])
+    def click(name):
+        page.locator(f'.mc-widget[data-id="{name}"] .mc-action').click()
         panel.get_by_role("button", name="确认应用").click()
 
-    page.locator("#tool-interactions").click()
-    panel.get_by_role("checkbox").last.check()
-    panel.get_by_role("button", name="进入交互", exact=True).click()
-    expect(page.locator(".mi-bar")).to_contain_text("暂停自动联动")
+    expect(page.locator('.mc-widget[data-id="done"]')).to_be_visible()
     if unlink:
         bounds, table, camera = canvas.bounding_box(), item("checklist"), read()["viewport"]
         page.mouse.dblclick(bounds["x"]+camera["offset"]["x"]+(table["at"]["x"]+table["width"]*.31)*camera["zoom"],
@@ -633,7 +582,7 @@ def table_example(browser, url, unlink=False):
         for key, count in [("z", 15), ("y", 14), ("z", 15)]:
             page.keyboard.press("Control+" + key)
             assert len(item("checklist")["interaction"]["links"]) == count
-    click("checklist", .625)
+    page.locator('.mc-widget[data-id="done"] input').check()
     assert item("release")["topics"]["integration"]["completed"]
     assert item("checklist")["cells"][2][3]["text"] == "100"
     assert item("checklist")["cells"][2][2]["text"] == "已完成"
@@ -656,7 +605,7 @@ def table_example(browser, url, unlink=False):
     assert "lost" not in item("remove")["interaction"]["aliases"]["note"]
     assert not errors, errors
     page.close()
-    print("OK task table example, clicked row, undo, creation, re-use and removal")
+    print("OK task table example, independent checkbox, undo, creation, reuse and removal")
 
 
 def reconcile_table(browser, url):
@@ -671,14 +620,13 @@ def reconcile_table(browser, url):
         "name": "manual.mgcanvas", "mimeType": "application/json", "buffer": json.dumps(seed).encode()})
     expect(page.locator("#status")).to_contain_text("项目已打开")
     panel = page.locator(".mi-panel[open]").last
-    page.locator("#tool-interactions").click()
-    panel.get_by_role("button", name="表格绑定", exact=True).click()
+    management(page, "表格绑定")
     panel.get_by_role("button", name="核对表格与任务差异").click()
     expect(panel).to_contain_text("1 个差异")
     panel.get_by_role("button", name="本页双向格采用表格值").click()
     panel.get_by_role("button", name="预演核对结果").click()
     expect(panel).to_contain_text("active → blocked")
-    panel.get_by_role("button", name="确认应用").click()
+    panel.get_by_role("button", name="应用绑定").click()
     def stage():
         return page.evaluate("""async () => (await mgCanvasTools.callTool('canvas_read',
             {detail:'full',ids:['release']})).structuredContent.objects[0].object.topics.integration.work.stage""")
@@ -731,25 +679,18 @@ def table_bindings(browser, url, cleanup=False, native_edit=False):
         return next(r["object"] for r in read()["objects"] if r["object"]["id"] == name)
 
     def click(name):
-        bounds = page.locator("#canvas").bounding_box()
-        obj, camera = item(name), read()["viewport"]
-        page.mouse.click(bounds["x"]+camera["offset"]["x"]+(obj["at"]["x"]+obj["width"]/2)*camera["zoom"],
-                         bounds["y"]+camera["offset"]["y"]+(obj["at"]["y"]+obj["height"]/2)*camera["zoom"])
+        page.locator(f'.mc-widget[data-id="{name}"] .mc-face :is(input,button)').click()
 
     def value():
         return item("report")["cells"][0][1]["text"]
 
     cold = len(workers)
-    page.locator("#tool-interactions").click()
     if cleanup:
-        panel.get_by_role("button", name="进入交互", exact=True).click()
         for entry in ("handover", "again"):
             click(entry)
             panel.get_by_role("button", name="确认应用").click()
         assert item("report")["interaction"]["links"][0]["cell"]["lost"]
-        page.locator(".mi-bar").get_by_role("button", name="退出交互").click()
-        page.locator("#tool-interactions").click()
-        panel.get_by_role("button", name="表格绑定", exact=True).click()
+        management(page, "表格绑定")
         panel.get_by_role("button", name="清理失效绑定").click()
         option = panel.get_by_role("checkbox", name="同时移除", exact=False)
         expect(option).not_to_be_checked()
@@ -763,20 +704,14 @@ def table_bindings(browser, url, cleanup=False, native_edit=False):
         page.close()
         print("OK explicit generated node cleanup and undo")
         return
-    panel.get_by_role("button", name="脚本手册", exact=True).click()
-    panel.get_by_text("阅读完整离线手册").click()
-    expect(panel.locator(".mi-manual")).to_contain_text("扩展脚本")
-    panel.get_by_role("button", name="返回编辑").click()
-    panel.get_by_role("button", name="表格绑定", exact=True).click()
+    management(page, "表格绑定")
     panel.get_by_role("spinbutton", name="列", exact=True).fill("2")
     tasks = panel.get_by_label("任务、父主题或标题来源")
     tasks.select_option(index=next(i for i, t in enumerate(tasks.locator("option").all_text_contents()) if "acceptance" in t))
     panel.get_by_role("button", name="预演绑定").click()
     expect(panel).to_contain_text("尚未签收 → 进行中")
     assert value() == "尚未签收"
-    panel.get_by_role("button", name="应用并开启自动联动").click()
-    panel.get_by_role("button", name="仅启用普通动作").click()
-    expect(page.locator(".mi-bar")).to_contain_text("暂停自动联动")
+    panel.get_by_role("button", name="应用绑定").click()
     if native_edit:
         click("handover")
         panel.get_by_role("button", name="确认应用").click()
@@ -828,7 +763,7 @@ def table_bindings(browser, url, cleanup=False, native_edit=False):
     click("handover")
     expect(panel).to_contain_text("复用")
     panel.get_by_role("button", name="取消").click()
-    page.locator(".mi-bar").get_by_role("button", name="甘特图").click()
+    management(page, "任务甘特图")
     panel.get_by_label("现场验收 · 完成").uncheck()
     assert value() != "已完成"
     panel.get_by_role("button", name="撤销").click()
@@ -836,11 +771,9 @@ def table_bindings(browser, url, cleanup=False, native_edit=False):
     assert item("handover")["interaction"]["outputs"]["node"]["id"] == created
     assert "outputs" not in item("count")["interaction"]
     panel.get_by_role("button", name="关闭", exact=True).first.click()
-    bar = page.locator(".mi-bar")
-    bar.get_by_role("button", name="暂停自动联动").click()
-    bar.get_by_role("button", name="开启自动联动").click()
+    management(page, "审核自动脚本")
     panel.get_by_role("button", name="授权本次自动脚本").click()
-    expect(bar).to_contain_text("暂停自动联动")
+    expect(panel).not_to_be_visible()
     click("accept")
     badge = item("count")["interaction"]["outputs"]["badge"]
     click("accept")

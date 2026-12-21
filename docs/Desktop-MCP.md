@@ -35,6 +35,8 @@
 
 ## 减少实时调用和传输量
 
+动作入口只用 `control` 独立组件。其他对象可作 `target`。画板在工作台中打开即可操作，普通联动随编辑生效，自动脚本按会话授权。独立浏览器的 `mgCanvasTools` 只操作网页内的副本，不能据此判断桌面 MCP 已连接。
+
 制作[交互画板](../skills/mg-canvas-diagrams/references/interactions.md)时，一次 `canvas_read` 传 `{"detail":"status","script":"task","ops":["control","configureScript","mapRecords","previewScript"]}`。`script` 也可用 `index` 或具体命令名。另用 `detail:"context"` 配合 `kind:"interaction"` 或 `kind:"binding"` 分页读取已有入口或映射。核对差异用 `canvas_plan` 传 `reviewRecords`，不带 `choices` 时只读。把 `previewScript` 放在 `canvas_plan` 的批次末尾，`brief:true` 返回 `scriptTrials` 摘要，完整模式看 `results`。`canvas_edit` 提交配置和显式编辑，不应用试算结果，也不能授予脚本权限。
 
 同一工作台复用连接和 `tools/list`。目录中 `canvas_edit` 列出操作名与签名，`?` 是可选字段。宿主逐项校验完整 Schema。初次核对画板时，可顺便查 1–5 个操作的完整字段。只查状态可以省略 `ops`，不能与对象过滤或分页参数混用。旧版缺少 `status` 时用 `{"limit":1}`。

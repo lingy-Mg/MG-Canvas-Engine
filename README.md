@@ -8,7 +8,7 @@
 
 左上角的橙色笑脸可以打开最近画板。工作台默认使用炭黑画布，亮橙色标出当前工具，橙色轮廓标出画布选区。Windows 版点画布右下角的太阳或月亮切换明暗，也可以在右上角「设置 → 画布 → 外观」选择「跟随系统」。
 
-当前源码支持[控件与联动](docs/Interaction-Guide.md)。打开[版本发布示例](docs/fixtures/Interaction-Table.mgcanvas?raw=true)可试用表格、脑图和甘特图双向联动，也可从「控件与联动 → 表格绑定」按记录生成节点。扩展脚本与表格映射会把文档升级为 v10，请保留旧工程副本。[画板脚本使用手册](docs/Scripting.md)提供可以在示例工程里运行的按钮、表格和自动联动脚本。打开[展览排班示例](docs/fixtures/Interaction-Launch.mgcanvas?raw=true)，点工具栏的「控件」进入交互，可用表单修改排班，或从甘特图和脑图勾选同一项任务。自动动作和脚本需本次开启。
+点底部「组件」放置[按钮、输入框、下拉框等](docs/Interaction-Guide.md)，在画布上直接操作，选中后在右侧编辑。打开[版本发布示例](docs/fixtures/Interaction-Table.mgcanvas?raw=true)可试用表格、脑图和甘特图双向同步。从「组件 → 管理 → 表格绑定」按记录生成节点。[展览排班示例](docs/fixtures/Interaction-Launch.mgcanvas?raw=true)包含表单、甘特窗口和自动脚本。普通规则随画板生效，自动脚本需单独授权。扩展脚本与表格映射使用 v10，请保留旧工程副本。详见[画板脚本使用手册](docs/Scripting.md)。
 
 ## 用一张图筹备社区换书日
 
@@ -77,13 +77,15 @@ npx skills add lingy-Mg/MG-Canvas-Engine --skill mg-canvas-diagrams -a codex -a 
 
 Windows 版支持[多人实时协作](docs/Collaboration.md)。在「共享 → 发起共享」核对画板，点「共享此窗口」生成邀请，或到「加入共享」粘贴链接。邀请包含真实 IP 和临时密钥，只发给信任的人。默认使用 TCP 45870，多开或占用时依次尝试至 45889。开始网络共享时默认尝试自动映射路由器端口，可提前关闭或选「frp 端口转发 → 手动设置」。不同窗口分别管理共享，停止后原链接失效。只想本机多开时，在「防火墙与端口」将连接范围选为「仅此电脑」，共享后点「在本机添加成员」。
 
-日常使用和人工验收请启动 Windows 桌面程序 `mg-canvas-desktop.exe`。调试网页入口需要 Node.js 24.3 或更高版本。在源码根目录运行以下命令，再打开终端给出的本机地址。
+纯前端改动直接使用浏览器开发与验收，无需反复编译 Tauri。调试网页入口需要 Node.js 24.3 或更高版本。在源码根目录运行以下命令，再打开终端给出的本机地址。
 
 ```sh
 npm ci
 npm run build
 npm run preview
 ```
+
+用 `npm run preview -- --file "画板.mgcanvas"` 可以在浏览器里直接载入已有画板和资源。每次改动只需重新构建前端并刷新网址。网页不会覆盖磁盘原件，保留修改请导出工程。[传递画板数据与离线调试](docs/Device-Testing.md#纯前端与画板数据)
 
 React 入口为 `app/main.tsx`。浏览器、CLI 导出和 Tauri 桌面前端共用本地构建。离线调试可打开 `dist/Canvas-M5BE-Preview.html`。在 Windows x64 构建机执行 `npm run desktop:build` 生成 NSIS 安装包。[M5AS 冻结预览](preview/Canvas-M5AS-Preview.html) · [M5BD 冻结预览](preview/Canvas-M5BD-Preview.html) · [Windows 构建与验收](docs/Device-Testing.md#桌面前端与安装包)
 

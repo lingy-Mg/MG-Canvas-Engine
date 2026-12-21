@@ -13,7 +13,8 @@
 
 ## 本地验证
 
-- 日常启动、试用、演示和人工验收直接运行 Windows 桌面程序 `mg-canvas-desktop.exe`。网页版本仅用于开发调试，包括本机预览、局域网预览、静态 HTML 和冻结预览。
+- 纯前端改动（React、HTML、CSS、画布交互、渲染和组件）优先在脱离 Tauri 的浏览器中开发、调试和验收。不要为每次改动编译 Rust、重新打包或要求安装桌面版。`npm run build` 后运行 `npm run preview -- --file "画板.mgcanvas"`，打开终端输出的网址。改完前端仅重新运行 `npm run build` 并刷新页面。也可用 `node scripts/mgcanvas.mjs preview --file "画板.mgcanvas" --out "带数据的编辑器.html"` 交付自带数据的离线编辑器。保存改动请导出工程再用原生格式重开。见 [纯前端与画板数据](docs/Device-Testing.md#纯前端与画板数据)。
+- 涉及 Tauri 命令、系统集成、WebView2 兼容性、真实设备或 Windows 打包时才按需编译并实测对应原生入口。日常桌面使用仍可直接启动现有 `mg-canvas-desktop.exe`。
 - 需要 Node.js 24.3 或更新版本。首次运行 `npm ci` 安装锁定依赖。调试网页入口时先运行 `npm run build`，再运行 `npm run preview`，打开终端显示的本地地址。React 入口为 `app/main.tsx`，构建导出本地 bundle，浏览器加载不依赖 CDN。
 - `npm run verify` 依次执行语法检查、Node 回归、构建、打包一致性检查和界面冒烟。界面冒烟使用 Python Playwright 和 Chrome。按改动补充保存恢复、剪贴板或真实设备回归。
 - Windows 后台截图和安装版自检分别使用 `mgcanvas.exe png` 和 `mgcanvas.exe self-test`，直接查看生成的图片文件。网页专项回归使用无头浏览器。人工验收、真实设备或需要可见窗口的原生行为按对应流程验证。

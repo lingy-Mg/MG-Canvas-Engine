@@ -1,5 +1,7 @@
 import {workbenchHost,type WorkbenchSource} from "./interaction-host.ts";
-import {entries,entryKey,entry,getEntry,topicOf,ownerId} from "../features/interaction-entries.ts";
+import {componentSurface} from "./component-surface.ts";
+import {isComponent} from "../features/components.ts";
+import {entries,getEntry,ownerId,topicOf} from "../features/interaction-entries.ts";
 import {compileExtended} from "./interaction-runner.ts";
 import {planCommands} from "../features/interaction-planner.ts";
 import {cellLocation} from "../features/interaction-values.ts";
@@ -38,18 +40,18 @@ export function openWorkbench(source:WorkbenchSource,request:Request){
 }
 
 function mount(host:Host){
-  const {editor:e,canvas,signal}=host;
+  const {editor:e,signal}=host;
   const report=(message:string)=>host.notify(message,true);
   const available=(id:string)=>!!e.doc.objects[id]&&!e.isHidden(id)&&!e.isLocked(id);
-  let active:AbortController|undefined,request:Request,reason="";
+  let request:Request,reason="";
   const traces=new Map<string,Activity>();
   let liveLinks:TaskLinks|undefined;
-  const stop=()=>{
-    liveLinks=undefined;
-    traces.clear();host.mask();
-    active?.abort();active=undefined;e.prepareInteraction=undefined;
-  };
-  signal.addEventListener("abort",stop,{once:true});
+  let authorization:Awaited<ReturnType<typeof authorizeScripts>>|undefined;
+  function reset(){
+    liveLinks=undefined;authorization=undefined;
+    traces.clear();host.mask();e.prepareInteraction=undefined;
+  }
+  signal.addEventListener("abort",reset,{once:true});
   const apply:Apply=(writes,label)=>{
     if(writes.some(w=>!available(w.target.id)))throw new Error("目标已删除、锁定或隐藏");
     const tx=transactionFor(lookup(e.doc),writes,label);
@@ -87,11 +89,10 @@ function mount(host:Host){
       body.append(line);
     }
   }
-  const run=async(key:string,preview=false,clicked?:Reference)=>{
+  const run=async(key:string,preview=false,inline?:{value:string;end?:string})=>{
     const doc=e.doc,id=ownerId(key),c=getEntry(doc,key);
     try{
-      if(!c||!available(id)||c.disabled)throw new Error("控件未启用、已锁定或隐藏");
-      if(c.links&&!c.command){stop();tableLinks(host,enable,c.links[0]?.cell);return;}
+      if(!c||key!==id||!isComponent(doc.objects[id])||!available(id)||c.disabled)throw new Error("控件未启用、已锁定或隐藏");
       if(["progress","display"].includes(c.kind))return;
       const get=lookup(doc);
       if(!enabled(get,id,c)||c.settings?.readOnly)throw new Error("控件只读或条件不满足");
@@ -136,7 +137,7 @@ function mount(host:Host){
             if(!d.panel.open)return;
             if(doc!==e.doc||activation!==e.prepareInteraction||locks!==e.lockRevision||visibility!==e.visibilityRevision)
               throw new Error("画板或权限已变化，请重新预演");
-            const staged=planCommands(doc,key,c,program,available,host.native,{linkReader:liveLinks,selection:host.selection,clicked});
+            const staged=planCommands(doc,key,c,program,available,host.native,{linkReader:liveLinks,selection:host.selection});
             // Yield between native planning and history validation on large boards.
             if(doc.order.length>=10000&&staged.tx.patches.length){
               await new Promise(resolve=>setTimeout(resolve,0));
@@ -165,8 +166,6 @@ function mount(host:Host){
                 d.close();
                 if(staged.request){
                   const {action,attachment}=staged.request;
-                  // Native text entry stays in the current session so the edit and its bindings undo together.
-                  if(action!=="edit")stop();
                   if(!host.request(action,attachment))report("工作台操作在当前平台不可用，或请先结束正在进行的编辑");
                   return;
                 }
@@ -207,7 +206,7 @@ function mount(host:Host){
           if(!available(id)||doc!==e.doc)throw new Error("画板已变化，请重试");
           if(!apply(writes,"操作"+kinds[c.kind]))report("当前值没有变化");
         };
-        if(!preview&&!c.settings?.confirm&&c.kind!=="form"){commit();done?.();return;}
+        if(!preview&&!c.settings?.confirm){commit();done?.();return;}
         const locks=e.lockRevision,visibility=e.visibilityRevision,revision=e.history.revision;
         const {plan,other}=predict(transactionFor(get,writes),preview);
         const d=dialog(host,preview?"联动预演":"确认修改");
@@ -223,30 +222,24 @@ function mount(host:Host){
           }catch(error){d.error(error);}
         },"primary"));
       };
-      if(["checkbox","switch","task","hotspot","button"].includes(c.kind))send(controlWrites(get,id,undefined,undefined,undefined,c));
+      if(inline)send(controlWrites(get,id,inline.value,inline.end,undefined,c));
+      else if(["checkbox","switch","task","button"].includes(c.kind))send(controlWrites(get,id,undefined,undefined,undefined,c));
       else editInputs(host,id,c,send);
     }catch(error){report((error as Error).message);}
   };
   const gantt=(control?:Interaction)=>openGantt(host,apply,()=>{
-    stop();configure({host,request:{point:request.point},enable,gantt,run,list,newTask:true});
-  },control?.target??(request.id?{id:request.id,topicId:request.topicId}:undefined),control);
-  const list=()=>manage(host,traces,(id,seed)=>{
-    stop();configure({host,request:{point:request.point,...(id?{id:ownerId(id),topicId:topicOf(id),hotspot:!!topicOf(id)}:{})},enable,gantt,run,newTask:false,seed,list});
-  },id=>void run(id));
-
-  function enable(auto:boolean){
-    stop();
-    const scope=active=new AbortController(),generation=e.generation;
-    const opts={capture:true,signal:scope.signal};
-    const bar=el("div","","mi-bar");
-    const rules=btn("开启自动联动",()=>{
-      if(e.prepareInteraction){e.prepareInteraction=undefined;liveLinks=undefined;rules.textContent="开启自动联动";}
-      else startRules();
-    });
+    configure({host,request:{point:request.point},run,newTask:true});
+  },control?.target,control);
+  const advanced=(id?:string,seed?:Interaction)=>{
+    if(id&&!isComponent(e.doc.objects[id]))return report("请先选择独立组件");
+    configure({host,request:{point:request.point,id},run,seed});
+  };
+  const list=()=>manage(host,traces,advanced,id=>void run(id));
+  function enable(){install(e.doc);}
     function startRules(){
       const doc=e.doc,items:[string,Interaction][]=[];
-      for(const [key,c] of entries(doc))if(c.trigger&&!c.disabled)items.push([key,c]);
-      if(!items.length){install(doc);return;}
+      for(const [key,c] of entries(doc))if(c.trigger&&!c.disabled&&isComponent(doc.objects[key]))items.push([key,c]);
+      if(!items.length){report("没有需要授权的自动脚本");return;}
       const d=dialog(host,"审核自动脚本");
       const pageSize=24,chosen=new Set(items.length<=128?items.map(([id])=>id):[]),rows=el("div","","mi-block"),total=el("span");
       let page=0;
@@ -264,7 +257,7 @@ function mount(host:Host){
         }
       }
       show();
-      d.body.append(el("p","仅授权勾选项。每次最多 128 项，在本次交互中响应字段变化，退出或暂停后失效。"),
+      d.body.append(el("p","仅授权勾选项。每次最多 128 项，在当前画板响应字段变化，关闭画板或撤销授权后失效。"),
         row(total,back,next,btn("清空选择",()=>{chosen.clear();show();})),rows);
       const accept=btn("授权本次自动脚本",async()=>{
         try{
@@ -274,7 +267,7 @@ function mount(host:Host){
           accept.disabled=true;
           const programs=await authorizeScripts(selected,lookup(doc),d.signal);
           if(selected.length!==chosen.size||selected.some(([id])=>!chosen.has(id)))throw new Error("勾选已变化，请重新授权");
-          if(scope.signal.aborted||!d.panel.open)return;
+          if(signal.aborted||!d.panel.open)return;
           if(doc!==e.doc)throw new Error("画板已更新，请重新审核");
           d.close();install(doc,programs);
         }catch(err){d.error(err);accept.disabled=false;}
@@ -282,27 +275,26 @@ function mount(host:Host){
       d.foot.append(btn("取消",d.close),btn("仅启用普通动作",()=>{d.close();install(doc);}),accept);
     }
     function install(doc:typeof e.doc,programs?:Awaited<ReturnType<typeof authorizeScripts>>){
-      if(doc!==e.doc||scope.signal.aborted)return;
+      if(doc!==e.doc||signal.aborted)return;
+      authorization=programs;
+      e.prepareInteraction=undefined;liveLinks=undefined;
       try{
         const nextLinks=new TaskLinks(),plan=watchRules(doc,programs,nextLinks);
-        if(!plan){report("当前画板没有启用的自动动作");return;}
+        if(!plan)return;
         liveLinks=nextLinks;
         e.prepareInteraction=tx=>{
           try{
             return plan(e.doc,tx,available,collect);
           }
-          catch(error){reason=(error as Error).message;report(reason+"，可暂停自动联动后重试");}
+          catch(error){reason=(error as Error).message;report(reason);}
         };
-        rules.textContent="暂停自动联动";
       }catch(err){report((err as Error).message);}
     }
-    if(auto)startRules();
-    bar.append(el("strong","交互中"),btn("控件列表",list),btn("甘特图",gantt),rules,btn("退出交互",stop,"primary"));
-    document.body.append(bar);
+    install(e.doc);
     const gates=new Dependencies<string>(),masked=new Set<string>();
-    let doc=e.doc,visibility=e.visibilityRevision,locks=e.lockRevision,keys:string[]|undefined;
+    let doc=e.doc,visibility=e.visibilityRevision,generation=e.generation;
     function register(id:string,c:Interaction,remove=false){
-      if(c.hotspots)for(const extra of c.hotspots)register(id,extra,remove);
+      if(c.kind==="hotspot")return;
       if(!c.settings?.when)return;
       const gate=c.aliases?.gate;
       gates.track(id,gate??c.target??{id},gate?"gate":controlField(c),remove);
@@ -311,7 +303,7 @@ function mount(host:Host){
       let dirty=force;
       const get=lookup(doc);
       for(const id of ids){
-        const c=get(id)?.interaction,hide=!c?.sourceTopic&&!!c?.settings?.hide&&!enabled(get,id,c);
+        const c=get(id)?.interaction,hide=isComponent(get(id))&&!!c?.settings?.hide&&!enabled(get,id,c);
         if(hide===masked.has(id))continue;
         if(hide)masked.add(id);else masked.delete(id);
         dirty=true;
@@ -324,117 +316,38 @@ function mount(host:Host){
     }
     if(gates.size)refresh(doc.order);
     const unsub=e.listen(change=>{
-      if(e.generation!==generation||e.doc.schemaVersion<9)return stop();
+      const switched=e.generation!==generation;
+      if(switched){generation=e.generation;reset();masked.clear();}
       const visible=visibility!==e.visibilityRevision;
-      if(visible||locks!==e.lockRevision){keys=undefined;visibility=e.visibilityRevision;locks=e.lockRevision;}
+      visibility=e.visibilityRevision;
       if(doc===e.doc){if(visible&&masked.size)refresh([],true);return;}
       const prev=doc,base=lookup(prev),get=lookup(doc=e.doc),affected=new Set<string>();
-      if(!change||change.orderChanged)keys=undefined;
-      const changed=change?[...change.added,...change.updated,...change.removed]:new Set([...prev.order,...doc.order]);
+      let rebuild=switched;
+
+      const changed=!switched&&change?[...change.added,...change.updated,...change.removed]:new Set([...prev.order,...doc.order]);
       for(const id of changed){
         gates.changes(id,base,get,key=>affected.add(key));
         const before=base(id)?.interaction,after=get(id)?.interaction;
         if(before===after)continue;
-        if(liveLinks&&(before?.links!==after?.links||before?.disabled!==after?.disabled))liveLinks.refresh(id,after);
+        if(before?.links!==after?.links||before?.effects!==after?.effects||before?.trigger!==after?.trigger||
+          before?.disabled!==after?.disabled||before?.target!==after?.target||before?.field!==after?.field)rebuild=true;
+        if(authorization?.has(id)&&before?.script!==after?.script){authorization=undefined;rebuild=true;}
         if(before)register(id,before,true);
         if(after)register(id,after);
         affected.add(id);
       }
-      if(affected.size)keys=undefined;
+      if(rebuild)install(doc,authorization);
       refresh(affected,visible&&!!masked.size);
     });
-    const previous=canvas.style.cursor;canvas.style.cursor="pointer";
-    let press:{ref:Reference;pointer:number;time:number;x:number;y:number;doc:typeof e.doc;cancelled:boolean}|undefined;
-    function cancel(){
-      if(press&&canvas.hasPointerCapture(press.pointer))canvas.releasePointerCapture(press.pointer);
-      press=undefined;
-    }
-    scope.signal.addEventListener("abort",()=>{unsub();cancel();bar.remove();canvas.style.cursor=previous;},{once:true});
-    let focused="";
-    window.addEventListener("keydown",event=>{
-      if(event.isComposing||event.keyCode===229||document.querySelector("dialog[open]")||event.target instanceof HTMLInputElement||event.target instanceof HTMLTextAreaElement)return;
-      if(event.key==="Tab"&&(event.target===canvas||event.target===document.body)){
-        keys??=Array.from(entries(e.doc)).filter(([key,c])=>!c.disabled&&!c.settings?.readOnly&&
-          available(ownerId(key))&&enabled(lookup(e.doc),ownerId(key),c))
-          .sort(([,a],[,b])=>(a.settings?.order??Infinity)-(b.settings?.order??Infinity)).map(([key])=>key);
-        if(!keys.length)return;
-        const index=keys.indexOf(focused);
-        if(index>=0&&(event.shiftKey?index===0:index===keys.length-1)){focused="";rules.focus();event.preventDefault();return;}
-        focused=keys[index<0?(event.shiftKey?keys.length-1:0):index+(event.shiftKey?-1:1)];
-        event.stopImmediatePropagation();event.preventDefault();
-        const ref={id:ownerId(focused),topicId:topicOf(focused)};
-        host.locate(ref);canvas.focus({preventScroll:true});
-        report(readField(lookup(e.doc),ref,"text")||focused);return;
-      }
-      if(focused&&event.target===canvas&&(event.key==="Enter"||event.key===" ")){
-        event.stopImmediatePropagation();event.preventDefault();
-        if(!event.repeat){
-          const id=ownerId(focused),cell=host.selection(id)?.focus;
-          const ref={id,...cell};
-          if(e.doc.objects[id]?.kind==="table"&&!clicked(ref))report("请先选中操作列的数据格");
-          else void run(focused,false,cell?ref:undefined);
-        }
-        return;
-      }
-      if(event.key==="Escape"&&!event.isComposing&&!document.querySelector("dialog[open]")){
-        event.stopImmediatePropagation();event.preventDefault();stop();
-      }
-    },opts);
-    window.addEventListener("blur",cancel,opts);
-    window.addEventListener("pointerdown",event=>{
-      focused="";
-      if(press&&press.pointer!==event.pointerId)press.cancelled=true;
-    },opts);
-    function clicked(ref:Reference){
-      const c=e.doc.objects[ref.id]?.interaction;
-      const found=entry(c,ref.topicId)??entry(c);
-      const origin=found?.version===2&&found.command==="script"&&found.aliases?.actionColumn;
-      if(origin){
-        const table=e.doc.objects[ref.id];
-        const pos=table?.kind==="table"&&origin.id===table.id&&address(table,origin);
-        if(!pos||ref.col!==pos.col||ref.row===undefined||ref.row<pos.row)return;
-      }
-      // A binding by itself must leave native table and topic editing available.
-      return found?.links&&!found.command?undefined:found;
-    }
-    canvas.addEventListener("pointerdown",event=>{
-      if(press){press.cancelled=true;event.stopImmediatePropagation();return;}
-      if(event.button!==0||!event.isPrimary||e.busy||event.altKey||event.ctrlKey||event.metaKey)return;
-      const ref=host.hit(event);
-      if(!ref||!clicked(ref))return;
-      event.stopImmediatePropagation();event.preventDefault();
-      canvas.focus({preventScroll:true});
-      press={ref,time:event.timeStamp,pointer:event.pointerId,x:event.clientX,y:event.clientY,doc:e.doc,cancelled:false};
-      canvas.setPointerCapture(event.pointerId);
-    },opts);
-    canvas.addEventListener("pointermove",event=>{
-      if(!press||press.pointer!==event.pointerId)return;
-      event.stopImmediatePropagation();
-      if(Math.hypot(event.clientX-press.x,event.clientY-press.y)>7)press.cancelled=true;
-    },opts);
-    canvas.addEventListener("pointerup",event=>{
-      if(!press||event.pointerId!==press.pointer)return;
-      event.stopImmediatePropagation();event.preventDefault();
-      const start=press;cancel();
-      if(start.cancelled||event.timeStamp-start.time>550||start.doc!==e.doc||Math.hypot(event.clientX-start.x,event.clientY-start.y)>7)return;
-      const end=host.hit(event);
-      if(end?.id===start.ref.id&&end.topicId===start.ref.topicId&&end.row===start.ref.row&&end.col===start.ref.col)
-        void run(entryKey(end.id,clicked(end)?.sourceTopic),false,end);
-    },opts);
-    for(const type of ["pointercancel","lostpointercapture"] as const)canvas.addEventListener(type,event=>{
-      if(event.pointerId===press?.pointer)cancel();
-    },opts);
-    canvas.addEventListener("dblclick",event=>{
-      const ref=host.hit(event as PointerEvent);
-      if(ref&&clicked(ref)){
-        event.preventDefault();event.stopImmediatePropagation();
-      }
-    },opts);
-  }
+    signal.addEventListener("abort",unsub,{once:true});
+    const surface=componentSurface(host,{
+      run:(id,value,end)=>void run(id,false,value===undefined?undefined:{value,end}),
+      advanced,list,table:()=>tableLinks(host,enable),gantt:()=>gantt(),
+      authorize:startRules,revoke:()=>install(e.doc),authorized:()=>!!authorization?.size
+    });
   function open(next:Request){
     request=next;
-    if(request.gantt)gantt();
-    else {stop();configure({host,request,enable,gantt,run,list});}
+    if(request.palette)surface.toggle();
   }
   return {open};
 }

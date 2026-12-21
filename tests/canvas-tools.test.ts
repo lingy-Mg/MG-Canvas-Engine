@@ -818,19 +818,22 @@ test("script trials validate the staged board and cannot grant privileges or byp
   assert.equal(b.editor.doc,initial);
 });
 
-test("topic script trials use explicit click and selection positions without touching the table",async()=>{
+test("only standalone components can own actions and trial scripts with explicit cell selections",async()=>{
   const b=board();
   const script='let hit = table.clicked(grid)\nlet area = table.selection(grid)\nlet n = range.count(area)\ncell.set(hit, n)';
-  const entry={id:"map",topicId:"root"};
-  const config={version:2,kind:"hotspot",sourceTopic:"root",command:"script",aliases:{grid:{id:"grid"}},script};
+  const entry={id:"counter"};
+  const config={version:2,kind:"button",command:"script",aliases:{grid:{id:"grid"}},script};
   await b.call("canvas_edit",batch(b.revision(),"create-entry",[
     {op:"table",id:"grid",x:0,y:180,width:400,cells:[["甲","乙"],["丙","丁"]]},
     {op:"mindmap",id:"map",rootId:"root",x:0,y:0,markdown:"# 清点"},
-    {op:"configureScript",...entry,config}
+    node("flow"),{op:"control",...entry,x:20,y:50,label:"清点",config}
   ]));
   const doc=b.editor.doc,baseRevision=b.revision(),trial={op:"previewScript",...entry};
   const clicked={id:"grid",row:1,col:0},selection={id:"grid",row:0,col:0,endRow:0,endCol:1};
-  for(const op of [trial,{...trial,clicked,selection:{...selection,endRow:5}}])
+  for(const op of [trial,{...trial,clicked,selection:{...selection,endRow:5}},
+    {op:"configureScript",id:"map",topicId:"root",config:{...config,kind:"hotspot",sourceTopic:"root"}},
+    {op:"configureScript",id:"flow",config},{op:"configureInteraction",id:"flow",config:{version:1,kind:"checkbox"}},
+    {op:"control",id:"spot",x:1,y:2,label:"热点",config:{...config,kind:"hotspot"}}])
     await b.call("canvas_plan",{baseRevision,operations:[op]},"INVALID");
   const plan=await b.call("canvas_plan",{baseRevision,operations:[{...trial,clicked,selection}]});
   assert.ok(Array.isArray(plan.results)&&plan.results[0].changes[0].to==="2");
@@ -903,7 +906,7 @@ test("record generation, push and restore preserve the source and reject a broke
 test("interaction tools query, preview and rebind stable slots in an atomic replayable batch",async()=>{
   const b=board(),start=b.revision(),id="box";
   const config={version:1,kind:"button",command:"set",field:"text",value:"完成",target:{id:"a"}};
-  await b.call("canvas_edit",batch(start,"create",[node("a"),node("b",250),node(id,500),{op:"configureInteraction",id,config}]));
+  await b.call("canvas_edit",batch(start,"create",[node("a"),node("b",250),{op:"control",id,x:500,y:0,label:"测试",config:{version:1,kind:"button"}},{op:"configureInteraction",id,config}]));
   const baseRevision=b.revision(),before=b.editor.doc;
   const info=await b.call("canvas_plan",{baseRevision,operations:[{op:"inspectInteraction",id},{op:"previewInteraction",id}]});
   assert(Array.isArray(info.results)&&info.results.length===2);

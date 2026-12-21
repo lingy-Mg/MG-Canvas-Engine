@@ -40,7 +40,7 @@ function selectionGuard(source:WorkbenchSource,action:string){
 /** Only the deferred workbench can translate an approved request into a native UI action. */
 export function workbenchHost(source:WorkbenchSource):Host{
   const {editor,ui,tables,canvas,signal,notify,outlineEditor,hit,mask,native}=source;
-  return {editor,canvas,signal,notify,hit,mask,native,
+  return {editor,canvas,signal,notify,hit,mask,native,ready:source.ready,nativeFaces:source.nativeFaces,covered:source.covered,
     guard:action=>selectionGuard(source,action),
     outline(ref,query){
       if(!ref.topicId)return;

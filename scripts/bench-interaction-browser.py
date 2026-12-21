@@ -1,4 +1,4 @@
-"""Compare ordinary, inactive and active workbenches on identical artwork in Chrome.
+"""Compare ordinary boards, live controls and switched boards on identical artwork in Chrome.
 Run after npm run build. Stores only aggregate timings in dist/qa/interactions.
 """
 import argparse
@@ -35,7 +35,7 @@ def board(active, count):
     for i in range(count):
         obj = {"kind": "shape", "id": "a"+str(i), "at": {"x": 70+i%25*200, "y": 270+i//25*120}, "label": str(i)}
         if active:
-            obj["interaction"] = {"version": 1, "kind": "hotspot", "command": "set", "field": "text",
+            obj["interaction"] = {"version": 1, "kind": "button", "command": "set", "field": "text",
                                   "target": {"id": "source"}, "value": "x",
                                   "effects": [{"target": {"id": "memo"}, "field": "text", "value": "changed"}]*10}
         rows.append(obj)
@@ -66,15 +66,11 @@ def load(browser, url, mode, count):
     # The normal project decoder may use a worker for input over 256 KiB.
     stats["openingWorkers"],stats["workers"] = stats["workers"],0
     if mode in ("enabled", "switched"):
-        page.locator("#tool-interactions").click()
-        panel = page.locator(".mi-panel[open]").last
-        panel.get_by_role("checkbox").last.check()
-        panel.get_by_role("button", name="进入交互").click()
-        expect(page.locator(".mi-bar")).to_contain_text("暂停自动联动")
+        expect(page.locator(".mc-layer")).to_have_count(1)
     if mode == "switched":
         page.on("dialog", lambda d: d.accept())
         open_board(False)
-        expect(page.locator(".mi-bar")).to_have_count(0)
+        expect(page.locator(".mc-widget")).to_have_count(0)
     return page, stats
 
 
@@ -125,7 +121,7 @@ def measure(page, stats, mode, idle):
                 slowPct=round(100*sum(x > 25 for x in durations)/len(durations), 2),
                 drag=after["drag"]["at"] != item["at"])
     assert data["drag"], (mode, a, b, bounds, item, after["drag"])
-    assert stats["imports"] == (0 if mode in ("plain", "inactive") else 1), (mode, stats)
+    assert stats["imports"] == (0 if mode == "plain" else 1), (mode, stats)
     assert not idle["requests"] and not idle["messages"], (mode, idle)
     assert not stats["workers"] and not data["messages"], (mode,stats,data)
     return {"mode": mode, **stats, "idle":idle, "input":data}
@@ -146,21 +142,16 @@ def latency(browser, url):
     page.locator("#project-picker").set_input_files({"name":"response.mgcanvas","mimeType":"application/json",
         "buffer":json.dumps(content).encode()})
     expect(page.locator("#status")).to_contain_text("项目已打开")
-    page.locator("#tool-interactions").click()
-    page.locator(".mi-panel[open]").last.get_by_role("button",name="进入交互").click()
-    view=page.evaluate("""async()=> (await mgCanvasTools.callTool("canvas_read",
-      {detail:"full",ids:["box25"]})).structuredContent""")
-    v,obj=view["viewport"],view["objects"][0]["object"]
-    bounds=page.locator("#canvas").bounding_box()
-    x=bounds["x"]+v["offset"]["x"]+v["zoom"]*(obj["at"]["x"]+obj["width"]/2)
-    y=bounds["y"]+v["offset"]["y"]+v["zoom"]*(obj["at"]["y"]+obj["height"]/2)
+    page.evaluate("""async()=>await mgCanvasTools.callTool("canvas_view",{action:"fit",ids:["box25"]})""")
+    toggle=page.locator('.mc-widget[data-id="box25"] input')
+    expect(toggle).to_be_visible()
     results=[]
     for n in range(35):
         page.evaluate("""()=>{window.lag=new Promise(done=>window.addEventListener("pointerup",()=>{
           const a=performance.now();
           requestAnimationFrame(()=>requestAnimationFrame(()=>done(performance.now()-a)));
         },{capture:true,once:true}))}""")
-        page.mouse.click(x,y)
+        toggle.click()
         results.append(page.evaluate("lag"))
     assert page.evaluate("""async()=> (await mgCanvasTools.callTool("canvas_read",
        {detail:"full",ids:["map"]})).structuredContent.objects[0].object.topics.t25.completed""")
@@ -174,7 +165,7 @@ if __name__ == "__main__":
     p.add_argument("--count", type=int, default=1000)
     args = p.parse_args()
     with sync_playwright() as pw, pw.chromium.launch(channel="chrome",args=["--enable-precise-memory-info"]) as browser, serve() as url:
-        cases = {mode:load(browser,url,mode,args.count) for mode in ("plain","inactive","enabled","switched")}
+        cases = {mode:load(browser,url,mode,args.count) for mode in ("plain","enabled","switched")}
         cases["plain"][0].wait_for_timeout(2000)
         for page, _ in cases.values():
             page.evaluate("measure.start(false)")

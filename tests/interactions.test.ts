@@ -568,7 +568,7 @@ test("Gantt combines dynamic roots on several maps, deduplicates fixed members a
   assert.deepEqual(scopeOf(decodeProject(encodeProject(e.doc,new AssetVault())).document.objects.box.interaction),{roots,fixed});
 });
 
-test("independent topic actions share a map, remap copies and allow individual removal and automatic consent",()=>{
+test("legacy topic actions remap on copy and removal without registering live rules",()=>{
   const make=(sourceTopic:string):Interaction=>({kind:"hotspot",version:1,sourceTopic,field:"completed",target:{id:parent.id,topicId:sourceTopic},
     command:"toggle",effects:[write("text",sourceTopic,note)]});
   let map=objects[parent.id];
@@ -577,10 +577,11 @@ test("independent topic actions share a map, remap copies and allow individual r
   const e=editor(decodeProject(encodeProject(doc,new AssetVault())).document);
   const list=Array.from(entries(e.doc)).filter(([key])=>key.startsWith("map-a/"));
   assert.equal(list.length,3);
-  const plan=watchRules(e.doc)!;
-  e.prepareInteraction=tx=>plan(e.doc,tx);
-  const click=(id:string)=>send(e,...controlWrites(lookup(e.doc),parent.id,undefined,undefined,undefined,entry(e.doc.objects[parent.id].interaction,id)));
-  assert(click("child-b"));assert.equal(read(e,"text",note),"child-b");assert.equal(read(e,"completed"),"false");
+  const before=read(e,"text",note);
+  const plan=watchRules(e.doc);
+  if(plan)e.prepareInteraction=tx=>plan(e.doc,tx);
+  assert(send(e,write("completed","true",{id:parent.id,topicId:"child-b"})));
+  assert.equal(read(e,"text",note),before);
   e.prepareInteraction=undefined;
   const vault=new AssetVault(),copy=captureClipboard(e.doc,[parent.id,note.id],vault)!;
   assert(pasteClipboard(e,vault,decodeClipboard(encodeClipboard(copy))!));
@@ -593,7 +594,7 @@ test("independent topic actions share a map, remap copies and allow individual r
   assert.equal(patches.length,1);
   assert(e.commitEdit({label:"移除",patches},e.generation));
   assert.equal(e.doc.objects[parent.id].interaction?.sourceTopic,"child-a");
-  assert(click("child-a"));assert.equal(read(e,"completed"),"true");
+  assert(send(e,write("completed","true",{id:parent.id,topicId:"child-a"})));assert.equal(read(e,"completed"),"true");
   assert(validateDocument({...doc,objects:{...doc.objects,[parent.id]:{...map,interaction:{...make("root-a"),hotspots:[make("root-a")]}}}}).length);
 });
 

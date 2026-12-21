@@ -3,13 +3,13 @@ import type {EditorSession} from "../session/editor.ts";
 import type {Reference,ControlKind,Field} from "../core/interactions.ts";
 import type {Write} from "../features/interaction-edits.ts";
 export type NativePlan=(tx:import("../core/history.ts").Transaction,ops:readonly unknown[])=>import("../core/history.ts").Transaction;
-export type Host={native:NativePlan;
+export type Host={native:NativePlan;ready:()=>boolean;nativeFaces:(ids:ReadonlySet<string>)=>void;covered:(id:string)=>boolean;
   guard:(action:string)=>{summary:string;check:()=>void}|undefined;
   request:(action:string,attachment?:string)=>boolean;
   selection:(id:string)=>import("../features/table.ts").CellRange|undefined;editor:EditorSession;canvas:HTMLCanvasElement;signal:AbortSignal;
   outline:(ref:Reference,query?:string)=>void;child:(ref:Reference,name:string,date:string,end:string)=>boolean;mask:(hidden?:ReadonlySet<string>)=>void;
   locate:(ref:Reference,range?:import("../features/table.ts").CellRange)=>void;hit:(event:PointerEvent)=>Reference|undefined;notify:(message:string,announce?:boolean)=>void};
-export type Request={point:Point;id?:string;topicId?:string;gantt?:boolean;hotspot?:boolean};
+export type Request={point:Point;palette?:boolean;id?:string};
 export type Apply=(writes:Write[],label?:string)=>boolean;
 export const kinds:Record<ControlKind,string>={
   button:"按钮",checkbox:"复选框",switch:"开关",select:"下拉框",radio:"单选组",multi:"多选组",

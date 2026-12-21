@@ -53,7 +53,7 @@ export function tableLinks(host:Host,enable:(auto:boolean)=>void,origin?:Referen
   selectedRows.onchange=update;action.onchange=update;field.onchange=()=>{labels.value="";update();};update();
   d.body.append(el("p","行列从 1 开始。生成操作用起始列作标题，跳过已有记录。绑定会将工程升级为 v10，请保留旧副本。"),
     method,cell.box,row(key,end),keys,row(useSelection,skipHeader),task.box,template.box,row(fieldRow,direction),custom,
-    el("small","开启自动联动后，任务、脑图和甘特图共用同一份数据。状态标签按待办、进行中、阻塞、已完成排序。退出交互后暂停。"));
+    el("small","绑定后自动同步。状态标签依次为待办、进行中、阻塞、已完成。"));
   const saved=doc.order.flatMap(id=>e.isHidden(id)?[]:get(id)?.interaction?.links??[]);
   const rows=el("div","","mi-block"),counter=el("span");
   let page=0;
@@ -174,15 +174,15 @@ export function tableLinks(host:Host,enable:(auto:boolean)=>void,origin?:Referen
       show();
       const detail="reused" in result&&(result.reused||result.empty)?" · 复用 "+result.reused+" · 值不同 "+result.changed+" · 跳过空行 "+result.empty:"";
       p.body.append(el("p",result.changes.length+" 个单元格 · 新增 "+result.units+" 项"+detail),items,row(prev,more));
-      const confirm=(start:boolean)=>{
+      const confirm=()=>{
         try{
           prepared.commit();
           if("generated" in result&&result.generated.length)rememberGenerated(doc,prepared.after,result.generated);
-          p.close();close?.();d.close();if(start)enable(true);else host.notify("已应用表格绑定");
+          p.close();close?.();d.close();host.notify("已应用表格绑定");
         }
         catch(error){p.error(error);}
       };
-      p.foot.append(btn("返回",p.close),btn("确认应用",()=>confirm(false)),btn("应用并开启自动联动",()=>confirm(true),"primary"));
+      p.foot.append(btn("返回",p.close),btn("应用绑定",confirm,"primary"));
   }
   d.foot.append(btn("关闭",d.close),btn("预演绑定",()=>{
     const ref=cell.read(),generate=direction.hidden;

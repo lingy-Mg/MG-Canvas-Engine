@@ -35,7 +35,7 @@ export function scriptDirectory(){
   output["style.set"]="(@目标,样式名,值)";
   output["require"]='(条件,"说明")';
   output.functions=functions.join(", ");
-  output.controls=controls.join(", ");
+  output.controls=controls.filter(k=>k!=="hotspot").join(", ");
   output.commands=commands.join(", ");
   output.fields=fields.join(", ");
   for(const [name,[,caption]] of Object.entries(hostActions))output["request."+name]=caption+" · 需工作台单独确认";
@@ -58,8 +58,8 @@ export function makeControl(id:string,op:Args):BoardObject{
 }
 
 export function checkProgram(c:Interaction,get:Lookup){
-  if(!c.script?.trim()||!c.trigger&&(c.command!=="script"||!["button","hotspot"].includes(c.kind)))
-    throw new Error("点击脚本请使用 button 或 hotspot 和 command:script，自动脚本请指定 trigger:change");
+  if(!c.script?.trim()||!c.trigger&&(c.command!=="script"||c.kind!=="button"))
+    throw new Error("点击脚本请使用 独立 button 和 command:script，自动脚本请指定 trigger:change");
   const inputs=contextFor(c,get),program=compileScript(c.script,inputs,c.version===2);
   if(c.trigger){
     activateProgram(c,program);

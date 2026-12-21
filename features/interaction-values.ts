@@ -103,6 +103,7 @@ export function controlLabel(id:Id,label:string,c:Interaction,get:Lookup){
   const value=readField(get,ref,field);
   const prefix=c.disabled?"⏸ ":c.target&&(value===undefined||c.target.lost)?"⚠ ":"";
   if(c.kind==="button"||c.kind==="form"||c.kind==="gantt")return prefix+label;
+  if(c.kind==="dates"&&!c.target)return prefix+label+" "+(value?.replace("/"," — ")||"请选择");
   if(c.kind==="dates")return prefix+label+" "+(value||"未排期")+(value?" — "+(readField(get,ref,"endDate")||"里程碑"):"");
   if(c.kind==="display"&&c.settings?.format){
     let budget=2048;

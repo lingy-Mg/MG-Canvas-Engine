@@ -1,3 +1,4 @@
+import {isComponent} from "../features/components.ts";
 import {entries,getEntry,ownerId,topicOf,patchesFor,single} from "../features/interaction-entries.ts";
 import {repairReference,repairSlots,renameAlias} from "../features/interaction-repair.ts";
 import {referenceKey} from "../features/interaction-dependencies.ts";
@@ -15,12 +16,12 @@ import {templates} from "./interaction-library.ts";
 
 export function manage(host:Host,traces:ReadonlyMap<string,Activity>,edit:(id?:string,seed?:Interaction)=>void,run:(id:string)=>void){
   const e=host.editor,doc=e.doc,get=lookup(doc),generation=e.generation;
-  const d=dialog(host,"管理联动"),selected=new Set<string>(),incoming=new Map<string,Set<string>>();
+  const d=dialog(host,"组件列表"),selected=new Set<string>(),incoming=new Map<string,Set<string>>();
   const query=input("","search","搜索名称、目标、别名、模板或编号"),items=el("div","","mi-block");
   const filter=choose({all:"全部状态",active:"已启用",disabled:"已停用",broken:"引用失效",auto:"自动动作",templates:"模板实例"});
   const rows=Array.from(entries(doc)).flatMap(([id,config])=>{
     const c=single(config),owner=ownerId(id);
-    if(e.isHidden(owner))return [];
+    if(e.isHidden(owner)||owner!==id||!isComponent(get(owner)))return [];
     const refs:Reference[]=[];
     // Many cells can point into one map. Show each mapping in the paginated
     // binding panel, retaining just the destination objects in this graph.

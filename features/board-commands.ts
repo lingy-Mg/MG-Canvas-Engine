@@ -64,16 +64,16 @@ function keys(input: Record<string, unknown>, allowed: string[]) {
 }
 const interactionFields={
   control:["id","x","y","label","width","height","config"],
-  configureScript:["id","config","topicId","group"],
-  previewScript:["id","topicId","group","clicked","selection"],
+  configureScript:["id","config","group"],
+  previewScript:["id","group","clicked","selection"],
   reviewRecords:["id","group","offset","limit","choices"],
   mapRecords:["id","action","matchBy","row","col","rows","topicId","treeRoot","columnId","task","field","mode","end","keyCol","x","y","template","labels","group","taskGroup"],
-  configureInteraction:["id","config","topicId","group"],
+  configureInteraction:["id","config","group"],
   inspectInteraction:["id","topicId","group"],
-  previewInteraction:["id","input","end","rules","topicId","group"],
-  rebindInteraction:["id","slot","target","topicId","group"],
-  triggerInteraction:["id","input","end","topicId","group"],
-  setInteractionEnabled:["id","enabled","topicId","group"],
+  previewInteraction:["id","input","end","rules","group"],
+  rebindInteraction:["id","slot","target","group"],
+  triggerInteraction:["id","input","end","group"],
+  setInteractionEnabled:["id","enabled","group"],
 };
 let interactionPlan:typeof import("./interaction-commands.ts").interactionOperation|undefined;
 /** Only tool calls using the interaction directory need the deferred module. */
@@ -451,6 +451,7 @@ function prepare(editor: EditorSession, input: unknown,detachEdgesOnRemove:boole
     }
     if (name === "create" || name === "addImage" || name === "addAttachment") {
       let value = record(op.value);
+      if(Object.hasOwn(value,"interaction"))reject("INVALID","Create standalone controls using control and bind tables with mapRecords");
       const id = string(value.id, "object ID");
       if (objects.has(id)) reject("INVALID", "Object already exists: " + id);
       if (name !== "create") {
@@ -519,6 +520,7 @@ function prepare(editor: EditorSession, input: unknown,detachEdgesOnRemove:boole
       return;
     }
     const fields = record(op.fields);
+    if(Object.hasOwn(fields,"interaction"))reject("INVALID","Configure an existing control using configureInteraction or configureScript");
     if (Object.hasOwn(fields,"id") || Object.hasOwn(fields,"kind")) reject("INVALID", "Object identity is immutable");
     if (name === "topic") {
       const topicId = string(op.topicId, "topicId");
