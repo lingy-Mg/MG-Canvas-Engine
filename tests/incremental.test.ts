@@ -2,7 +2,8 @@ import {test} from "node:test";
 import assert from "node:assert/strict";
 import {createHistory,diffDocuments,dispatch,redo,undo} from "../core/history.ts";
 import type {History,HistoryResult,Patch} from "../core/history.ts";
-import {assertDocument,DocumentValidationError,resolveEndpoint} from "../core/document.ts";
+import {assertDocument,DocumentValidationError,resolveEndpoint,prepareGeometryCopy,discardGeometryCopy} from "../core/document.ts";
+import {prepareConnections,incident} from "../core/connection-index.ts";
 import type {BoardObject,Connector,MindMap,ShapeObject} from "../core/document.ts";
 import {rectBetween} from "../core/geometry.ts";
 import {buildScene,hitTest,marqueeHit} from "../scene/board.ts";
@@ -12,8 +13,53 @@ import {withTopicCompletion} from "../features/mindmap-completion.ts";
 import {withTopicDate} from "../features/mindmap.ts";
 import {largeBoard} from "./fixtures/large-board.ts";
 import {mixed} from "./fixtures/mixed.ts";
+import {viewportBoard} from "./fixtures/viewport-access.ts";
 
 const p=(x:number,y:number)=>({x,y});
+test("a complete projection can certify an empty edge index without masking later links",()=>{
+  const sample=viewportBoard(10010);
+  const items=Object.values(sample.objects).filter(o=>o.kind!=="connector");
+  assert(items.length>=10000);
+  const h=createHistory({...sample,order:items.map(o=>o.id),objects:Object.fromEntries(items.map(o=>[o.id,o]))});
+  const idx=new SceneProjection(h.doc);
+  assert(prepareConnections(h.doc).next().done);
+  assert.equal(incident(h.doc).size,0);
+  const edge=sample.objects.edge;
+  assert(edge.kind==="connector");
+  const result=dispatch(h,{label:"link",patches:[{op:"putObject",value:edge}]});
+  idx.update(result.state.doc,result.changeSet);
+  assert.deepEqual(incident(result.state.doc).get("glass"),["edge"]);
+  assert.equal(incident(h.doc).size,0);
+});
+test("large geometry batches use a single immutable snapshot even on interrupted preparation",()=>{
+  const sample=largeBoard(2200).document;
+  const h=createHistory({...sample,order:[...sample.order].reverse()});
+  const patches=Object.values(h.doc.objects).filter(o=>o.kind==="shape").slice(0,513)
+    .map(value=>({op:"putObject" as const,value:{...value,at:p(value.at.x+18,value.at.y)}}));
+  const ref=dispatch(h,{label:"full",patches:[...patches,{op:"setOrder",ids:h.doc.order}]});
+  const edges=prepareConnections(h.doc);edges.next();
+  const links=incident(h.doc);
+  for(const _ of edges){}
+  assert.equal(links,incident(h.doc));
+  for(const mode of ["ready","interrupted","discard"]){
+    const draft=prepareGeometryCopy(h.doc);
+    assert(!draft.next().done);
+    if(mode==="ready")for(const _ of draft){}
+    if(mode==="discard")discardGeometryCopy(h.doc);
+    const result=dispatch(h,{label:"move",patches});
+    assert(draft.next().done);
+    assert.equal(result.state.past.at(-1)?.kind,"geometry");
+    assert.deepEqual(result.state.doc,ref.state.doc);
+    assert.deepEqual(Object.keys(result.state.doc.objects),Object.keys(h.doc.objects));
+    assert(Object.isFrozen(result.state.doc.objects));
+    const back=undo(result.state);
+    assert.equal(back.state.doc,h.doc);
+    assert.deepEqual(redo(back.state).state.doc,result.state.doc);
+  }
+  const last=patches.at(-1)!.value;
+  assert.throws(()=>dispatch(h,{label:"bad",patches:[...patches.slice(0,-1),
+    {op:"putObject",value:{...last,width:-1}}]}),DocumentValidationError);
+});
 const apply=(h:History,...patches:Patch[])=>dispatch(h,{label:"test",patches});
 const shape=(o:BoardObject):ShapeObject=>{assert(o.kind==="shape");return o;};
 const line=(o:BoardObject):Connector=>{assert(o.kind==="connector");return o;};

@@ -1,4 +1,4 @@
-import {assertDocument,freezeData} from "../core/document.ts";
+import {assertDocument,freezeData,objectKeys,rememberMatchingOrder} from "../core/document.ts";
 import type {BoardDocument,BoardObject,Id,ValidatedDocument} from "../core/document.ts";
 import {isValidatedHistoryDocument} from "../core/history.ts";
 import type {AssetVault} from "../features/image-assets.ts";
@@ -7,6 +7,7 @@ import type {ProjectNames} from "../platform/project.ts";
 import {isProjectArchiveWire,projectArchiveWire,readStartupArchive,readValidatedProjectInput,writeProjectArchive,writeProjectManifest} from "../platform/project-archive.ts";
 import type {ProjectInput,ValidatedProjectPackage} from "../platform/project-archive.ts";
 import type {ProjectFileEncoding,ProjectReply,ProjectWork} from "../platform/project-worker.ts";
+import type {BackgroundWrite} from "../platform/workspace-store.ts";
 
 declare const __PROJECT_WORKER_SOURCE__:string;
 const WORKER_MIN_CHARS=256*1024;
@@ -78,6 +79,32 @@ async function exchange<T>(signal:AbortSignal,read:(reply:ProjectReply,resume:(w
   }
 }
 
+/** Large, object-only checkpoints reuse the same token-checked IndexedDB
+ * transaction. Keep the accepted write alive even if the viewport unmounts. */
+export const writeCheckpoint:BackgroundWrite=async(entry,base,head,doc)=>{
+  if(!base||!isValidatedHistoryDocument(doc))return;
+  const {objects,order,...header}=doc;
+  try{
+    return await exchange<boolean>(new AbortController().signal,r=>r.kind==="saved"?r.matched:undefined,async(worker,active)=>{
+      let start=performance.now();
+      for(let i=0;i<order.length&&active();i+=512){
+        const items=order.slice(i,i+512).map(id=>objects[id]);
+        worker.postMessage({kind:"rows",items} satisfies ProjectWork);
+        // scheduler.yield continuations can outrank the next paint for the
+        // entire transfer. A timer gives input and rendering a turn too.
+        if(performance.now()-start>=1.5){
+          await new Promise(resolve=>setTimeout(resolve,0));start=performance.now();
+        }
+      }
+      if(active())worker.postMessage({kind:"checkpoint",entry,base,head,header} satisfies ProjectWork);
+    });
+  }catch{
+    // Some hosts disallow IndexedDB in workers. The original transaction
+    // rechecks the same parent token, including after a failed transfer.
+    return;
+  }
+};
+
 type StartupArchive={prefixSize:number;readPrefix:(offset:number)=>Promise<Blob|ArrayBuffer>;preview:(doc:ValidatedDocument)=>void;originalsChecked?:boolean};
 export async function readProjectForOpen(encoded:ProjectInput,signal:AbortSignal,startup?:StartupArchive):Promise<OpenProjectPackage>{
   // A small compressed file can expand to a large manifest.
@@ -94,6 +121,7 @@ export async function readProjectForOpen(encoded:ProjectInput,signal:AbortSignal
         // Only the private codec worker can supply these converted, validated objects.
         // Structured clone drops frozen state, so freeze each batch before publishing.
         doc=Object.freeze({...freezeData(reply.header),objects:Object.freeze(objects)}) as ValidatedDocument;
+        if(reply.ordered)rememberMatchingOrder(doc);
         startup?.preview(doc);
       }else if(reply.kind==="read-end"&&doc){
         return {...reply.names,encoding:reply.encoding,document:doc,assets:reply.assets};
@@ -145,7 +173,7 @@ function writeWithWorker(doc:ValidatedDocument,names:ProjectNames,encoding:Proje
     await yieldToEditor();
     if(!active())return;
     let slice=performance.now();
-    const ids=Object.keys(objects);
+    const ids=objectKeys(doc);
     for(let start=0;start<ids.length;start+=WRITE_BATCH){
       if(!active())return;
       const entries=ids.slice(start,start+WRITE_BATCH).map(id=>[id,objects[id]] as const);

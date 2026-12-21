@@ -7,7 +7,7 @@ import {MindLayoutMotion} from "./mindmap-motion.ts";
 import {reflowDuration,easeMovement} from "./motion-timing.ts";
 
 type Sample={alpha:number;reveal:number;object?:BoardObject};
-type Track={start:number;duration:number;from:Sample;to:Sample;current:Sample;ghost?:DrawGroup;rank:number};
+type Track={start:number;duration:number;from:Sample;to:Sample;current:Sample;ghost?:DrawGroup;rank:number;resize?:boolean};
 export type MotionCapture={group?:DrawGroup;rank:number};
 export type MotionPaint=Readonly<{alpha:number;reveal:number}>;
 const mix=(a:number,b:number,t:number)=>a+(b-a)*t;
@@ -18,12 +18,13 @@ function interpolateLine(a:Connector,b:Connector,t:number):Connector{
   return {...b,from:endpoint(a.from,b.from),to:endpoint(a.to,b.to),
     waypoints:a.waypoints.length===b.waypoints.length?b.waypoints.map((p,i)=>point(a.waypoints[i],p,t)):b.waypoints};
 }
-function pose(a:BoardObject|undefined,b:BoardObject|undefined,t:number){
+function pose(a:BoardObject|undefined,b:BoardObject|undefined,t:number,resize=false){
   if(!a||!b||a===b||a.kind!==b.kind)return b;
   if(a.kind==="connector"&&b.kind==="connector")return interpolateLine(a,b,t);
   const from=objectOrigin(a),to=objectOrigin(b);
   if(!from||!to)return b;
   const at=point(from,to,t);
+  if(resize&&"width" in a&&"width" in b)return {...b,at,width:mix(a.width,b.width,t),height:mix(a.height,b.height,t)};
   return b.kind==="mindmap"?{...b,origin:at}:{...b,at};
 }
 function moved(a:BoardObject,b:BoardObject){
@@ -59,7 +60,7 @@ export class SceneMotion{
   }
   transition(before:BoardDocument,after:BoardDocument,change:ChangeSet,old:ReadonlyMap<Id,MotionCapture>,
     group:(id:Id)=>DrawGroup|undefined,region:Rect,now:number,direct:boolean,liveInk:boolean,presentedMap?:Extract<BoardObject,{kind:"mindmap"}>,
-    displayed?:ReadonlyMap<Id,BoardObject>){
+    displayed?:ReadonlyMap<Id,BoardObject>,avoidance=false){
     const removed=[...change.removed].sort((a,b)=>(old.get(a)?.rank??0)-(old.get(b)?.rank??0));
     const retire=(id:Id)=>{this.tracks.delete(id);this.objects.delete(id);this.paint.delete(id);};
     for(const [i,id] of removed.entries()){
@@ -71,17 +72,24 @@ export class SceneMotion{
       const from=previous?.current??{alpha:1,reveal:1,object:before.objects[id]};
       this.tracks.set(id,{start:now,duration:150,from,to:{alpha:0,reveal:0},current:from,ghost:image.group,rank:image.rank-i});
     }
-    for(const id of [...change.added,...change.updated]){
+    const arriving=[...change.added,...change.updated];
+    // The last pointer sample may release pressure before its neighbors
+    // finish returning. They have no document change but still need a track.
+    if(avoidance&&displayed&&displayed.size<=512){
+      for(const id of displayed.keys())if(after.objects[id]&&before.objects[id]===after.objects[id])arriving.push(id);
+    }
+    for(const id of arriving){
       const item=after.objects[id],base=before.objects[id],prior=this.tracks.get(id),next=group(id),prev=old.get(id)?.group;
       if(!next||!overlaps(next.bounds,region)&&(!prev||!overlaps(prev.bounds,region))){retire(id);continue;}
       if(base?.kind==="mindmap"&&item.kind==="mindmap"&&base.topics!==item.topics)this.topics.transition(presentedMap?.id===id?presentedMap:base,item,now);
       if(direct||(liveInk&&item.kind==="ink")){retire(id);continue;}
       const start=displayed?.get(id)??prior?.current.object??base;
-      const moving=Boolean(start&&moved(start,item));
+      const resize=!!(avoidance&&change.updated.length>1&&start&&"width" in start&&"width" in item&&(start.width!==item.width||start.height!==item.height));
+      const moving=resize||Boolean(start&&moved(start,item));
       if(base&&!moving&&!prior)continue;
       const from={alpha:prior?.current.alpha??(base?1:0),reveal:prior?.current.reveal??(base?1:0),object:moving?start:item};
       const to={alpha:1,reveal:1,object:item};
-      this.tracks.set(id,{start:now,duration:moving?reflowDuration:170,from,to,current:from,rank:0});
+      this.tracks.set(id,{start:now,duration:moving?reflowDuration:170,from,to,current:from,rank:0,resize});
     }
     this.exits=Array.from(this.tracks).filter(([,t])=>t.ghost).sort((a,b)=>a[1].rank-b[1].rank);
     this.tick(now);
@@ -96,7 +104,7 @@ export class SceneMotion{
       // Soft deceleration for arrivals and reflow. Departures gather speed as they recede.
       const t=track.ghost?time*time:easeMovement(time);
       const alpha=mix(track.from.alpha,track.to.alpha,t),reveal=mix(track.from.reveal,track.to.reveal,t);
-      const object=track.ghost?track.from.object:pose(track.from.object,track.to.object,t);
+      const object=track.ghost?track.from.object:pose(track.from.object,track.to.object,t,track.resize);
       track.current={alpha,reveal,object};
       this.paint.set(id,track.current);
       if(object&&!track.ghost&&object!==track.to.object)this.objects.set(id,object);

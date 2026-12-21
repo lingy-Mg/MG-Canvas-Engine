@@ -354,15 +354,46 @@ export function validateOrganization(input:RecordValue,base:ObjectVersion,add:Ad
 // Geometry revisions retain dictionary enumeration order, which can differ
 // from stacking order. Only reuse a verified match from an owned snapshot.
 const geometryKeys=new WeakMap<BoardDocument["objects"],readonly Id[]>();
+/** Restore the result of the decoder's enumeration check after structured
+ * cloning the private worker's validated snapshot. */
+export function rememberMatchingOrder(doc:ValidatedDocument){
+  geometryKeys.set(doc.objects,doc.order);
+}
+export function objectKeys(doc:BoardDocument){
+  return geometryKeys.get(doc.objects)??Object.keys(doc.objects);
+}
+type GeometryDraft={copy:Record<Id,BoardObject>;offset:number};
+const drafts=new WeakMap<BoardDocument["objects"],GeometryDraft>();
+/** One consumable table per immutable source. No mutable table escapes, even
+ * if a different edit publishes the draft while preparation is suspended. */
+export function* prepareGeometryCopy(doc:ValidatedDocument){
+  const source=doc.objects;
+  if(drafts.has(source)||!geometryKeys.has(source)&&!Object.isFrozen(source))return;
+  const keys=objectKeys(doc);
+  geometryKeys.set(source,keys);
+  const draft:GeometryDraft={copy:Object.create(null),offset:0};
+  drafts.set(source,draft);
+  while(draft.offset<keys.length&&drafts.get(source)===draft){
+    const end=Math.min(draft.offset+512,keys.length);
+    while(draft.offset<end){
+      const id=keys[draft.offset++];
+      draft.copy[id]=source[id];
+    }
+    yield;
+  }
+}
+export function discardGeometryCopy(doc:BoardDocument){drafts.delete(doc.objects);}
 export function cloneForGeometry(doc:BoardDocument,updates:Iterable<BoardObject>){
-  const source=doc.objects,keys=geometryKeys.get(source)??Object.keys(source);
-  const copy:Record<Id,BoardObject>=Object.create(null);
-  for(let i=0;i<keys.length;i++){const key=keys[i];copy[key]=source[key];}
+  const source=doc.objects,keys=objectKeys(doc);
+  const draft=drafts.get(source);
+  if(draft)drafts.delete(source);
+  const copy:Record<Id,BoardObject>=draft?.copy??Object.create(null);
+  for(let i=draft?.offset??0;i<keys.length;i++){const key=keys[i];copy[key]=source[key];}
   for(const item of updates){
     if(!Object.hasOwn(copy,item.id))throw new Error("Geometry cannot insert objects");
     copy[item.id]=item;
   }
-  if(Object.isFrozen(source))geometryKeys.set(source,keys);
+  if(!geometryKeys.has(source)&&Object.isFrozen(source))geometryKeys.set(source,keys);
   geometryKeys.set(copy,keys);
   return Object.freeze(copy);
 }

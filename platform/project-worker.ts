@@ -1,5 +1,8 @@
 import type {BoardDocument,BoardObject,Id,ValidatedDocument} from "../core/document.ts";
+import {objectKeys} from "../core/document.ts";
 import type {AssetPayload} from "../features/image-assets.ts";
+import {AssetVault} from "../features/image-assets.ts";
+import {indexedWorkspace,type WorkspaceHead} from "./workspace-store.ts";
 import {encodeValidatedProject} from "./project.ts";
 import type {ProjectEncoding,ProjectNames,ProjectPackage} from "./project.ts";
 import {readStartupArchive,readValidatedProjectInput,writeProjectArchive,writeProjectManifest} from "./project-archive.ts";
@@ -10,6 +13,8 @@ type ObjectBatch=readonly (readonly [Id,BoardObject])[];
 export type ProjectFileEncoding=ProjectEncoding|"archive";
 type WriteSnapshot={assets:ReadonlyMap<Id,Uint8Array>;names:ProjectNames;encoding:ProjectFileEncoding|"manifest"};
 export type ProjectWork=
+  | {kind:"checkpoint";entry:string;base:string;head:WorkspaceHead;header:Omit<DocumentHeader,"order">}
+  | {kind:"rows";items:readonly BoardObject[]}
   | {kind:"read";encoded:ProjectInput;prefixSize?:number;originalsChecked?:boolean}
   | {kind:"prefix";offset:number;data:Blob|ArrayBuffer}
   | ({kind:"write";doc:ValidatedDocument}&WriteSnapshot)
@@ -17,7 +22,8 @@ export type ProjectWork=
   | {kind:"objects";entries:ObjectBatch}
   | {kind:"write-end"};
 export type ProjectReply=
-  | {kind:"manifest";header:DocumentHeader}
+  | {kind:"saved";matched:boolean}
+  | {kind:"manifest";header:DocumentHeader;ordered:boolean}
   | {kind:"prefix";offset:number}
   | {kind:"objects";entries:ObjectBatch}
   | {kind:"read-end";assets:AssetPayload[];names:ProjectNames;encoding?:ProjectPackage["encoding"]}
@@ -32,6 +38,7 @@ const port=self as unknown as {
 let writing:Extract<ProjectWork,{kind:"write-start"}>|undefined;
 const prefixReads=new Map<number,(data:Blob|ArrayBuffer)=>void>();
 const objects:Record<Id,BoardObject>=Object.create(null);
+const order:Id[]=[];
 
 function requestPrefix(offset:number){
   return new Promise<Blob|ArrayBuffer>(resolve=>{
@@ -39,13 +46,14 @@ function requestPrefix(offset:number){
     port.postMessage({kind:"prefix",offset});
   });
 }
-function sendManifest({objects,...header}:ValidatedDocument){
-  const ids=Object.keys(objects);
+function sendManifest(doc:ValidatedDocument){
+  const {objects,...header}=doc;
+  const ids=objectKeys(doc);
   for(let start=0;start<ids.length;start+=PROJECT_OBJECT_BATCH){
     const entries=ids.slice(start,start+PROJECT_OBJECT_BATCH).map(id=>[id,objects[id]] as const);
     port.postMessage({kind:"objects",entries});
   }
-  port.postMessage({kind:"manifest",header});
+  port.postMessage({kind:"manifest",header,ordered:ids===header.order});
 }
 
 /** Only the editor's private transport supplies validated history snapshots. */
@@ -78,6 +86,19 @@ port.onmessage=async ({data})=>{
       case "objects":
         for(const [id,item] of data.entries)objects[id]=item;
         break;
+      case "rows":
+        for(const item of data.items){objects[item.id]=item;order.push(item.id);}
+        break;
+      case "checkpoint":{
+        const store=await indexedWorkspace(indexedDB,data.entry);
+        try{
+          const doc={...data.header,objects,order};
+          const matched=await store.write(data.base,data.head,{doc,vault:new AssetVault(),camera:data.head.camera},
+            {document:true,assets:false});
+          port.postMessage({kind:"saved",matched});
+        }finally{store.close?.();}
+        break;
+      }
       case "write-end":{
         if(!writing)throw new Error("未收到工程数据。");
         await writeProject({...writing.header,objects} as ValidatedDocument,writing);

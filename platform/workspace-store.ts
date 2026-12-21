@@ -82,7 +82,8 @@ function imageRows(frame:WorkspaceFrame):AssetPayload[] {
     const row=frame.vault.get(id);if(!row)throw new Error("缺少图片原始数据。");return row;
   });
 }
-export function indexedWorkspace(factory:IDBFactory,entry:string):Promise<WorkspaceStore> {
+export type BackgroundWrite=(entry:string,base:string|null,head:WorkspaceHead,doc:BoardDocument)=>Promise<boolean|undefined>;
+export function indexedWorkspace(factory:IDBFactory,entry:string,background?:BackgroundWrite):Promise<WorkspaceStore> {
   return new Promise((resolve,reject)=>{
     const open=factory.open("mg-canvas-workspaces",1);
     open.onupgradeneeded=()=>open.result.createObjectStore("sessions");
@@ -101,17 +102,23 @@ export function indexedWorkspace(factory:IDBFactory,entry:string):Promise<Worksp
             done({head:checkedHead(head.result),project:checkedProject(doc.result,assets.result)});
           }catch(error){fail(error);}};
         }),
-        write:(base,head,frame,changes)=>new Promise((done,fail)=>{
-          const tx=db.transaction("sessions","readwrite",{durability:"strict"}),s=tx.objectStore("sessions"),prior=s.get(key("head"));
-          let matched=false;
-          prior.onsuccess=()=>{try{
-            if((prior.result===undefined?null:checkedHead(prior.result).token)!==base)return;
-            if(changes.document)s.put(frame.doc,key("document"));
-            if(changes.assets)s.put(imageRows(frame),key("assets"));
-            s.put(head,key("head"));matched=true;
-          }catch(error){tx.abort();fail(error);}};
-          tx.onabort=()=>fail(tx.error??new Error("现场写入中止。"));tx.oncomplete=()=>done(matched);
-        }),
+        async write(base,head,frame,changes){
+          if(background&&changes.document&&!changes.assets&&frame.doc.order.length>=10000){
+            const saved=await background(entry,base,head,frame.doc);
+            if(saved!==undefined)return saved;
+          }
+          return new Promise<boolean>((done,fail)=>{
+            const tx=db.transaction("sessions","readwrite",{durability:"strict"}),s=tx.objectStore("sessions"),prior=s.get(key("head"));
+            let matched=false;
+            prior.onsuccess=()=>{try{
+              if((prior.result===undefined?null:checkedHead(prior.result).token)!==base)return;
+              if(changes.document)s.put(frame.doc,key("document"));
+              if(changes.assets)s.put(imageRows(frame),key("assets"));
+              s.put(head,key("head"));matched=true;
+            }catch(error){tx.abort();fail(error);}};
+            tx.onabort=()=>fail(tx.error??new Error("现场写入中止。"));tx.oncomplete=()=>done(matched);
+          });
+        },
       });
     };
   });
@@ -177,7 +184,7 @@ export function localWorkspace(storage:Storage,locks:LockManager,entry:string):W
   };
 }
 
-export function workspaceBackend(host:Window,entry:string):Promise<WorkspaceStore> {
+export function workspaceBackend(host:Window,entry:string,background?:BackgroundWrite):Promise<WorkspaceStore> {
   const local=()=>{try{return host.localStorage;}catch{return undefined;}};const storage=local();
   const marker="mg-canvas:workspace-backend:"+entry;
   let preferred:string|null=null;try{preferred=storage?.getItem(marker)??null;}catch{}
@@ -185,7 +192,7 @@ export function workspaceBackend(host:Window,entry:string):Promise<WorkspaceStor
   if(preferred==="local")return storage&&locks?Promise.resolve(localWorkspace(storage,locks,entry)):
     Promise.reject(new Error("上次使用的本地现场暂时不可用。"));
   const remember=(kind:string)=>{try{storage?.setItem(marker,kind);}catch{}};
-  return Promise.resolve().then(()=>indexedWorkspace(host.indexedDB,entry)).then(store=>{
+  return Promise.resolve().then(()=>indexedWorkspace(host.indexedDB,entry,background)).then(store=>{
     remember("indexed");return store;
   },error=>{
     if(!storage||!locks||preferred==="indexed")throw error;

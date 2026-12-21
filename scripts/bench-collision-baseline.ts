@@ -2,12 +2,15 @@ import assert from "node:assert/strict";
 import {cpus} from "node:os";
 import {performance} from "node:perf_hooks";
 import type {BoardDocument} from "../core/document.ts";
-import {createHistory,dispatch,undo} from "../core/history.ts";
+import {prepareGeometryCopy} from "../core/document.ts";
+import {prepareConnections} from "../core/connection-index.ts";
+import {createHistory,dispatch,undo,isValidatedHistoryDocument} from "../core/history.ts";
 import {SceneProjection} from "../scene/projector.ts";
+import {displacement} from "../scene/avoidance.ts";
 import type {GridQueryWork} from "../scene/spatial-grid.ts";
 import {box} from "../tests/fixtures/viewport-access.ts";
 
-// Before adding collision handling, isolate two costs already paid by the editor.
+// Isolate ordinary scene and transaction costs from collision handling.
 // Use the same query and vary only the number of nearby or distant rectangles.
 function board(count:number,near:number):BoardDocument{
   const rows=Array.from({length:count},(_,i)=>i<near
@@ -23,7 +26,7 @@ function stats(times:number[]){
 }
 const area={min:{x:32,y:32},max:{x:160,y:128}};
 function query(count:number,near:number){
-  const scene=new SceneProjection(board(count,near));
+  const doc=board(count,near),scene=new SceneProjection(doc);
   let work:GridQueryWork|undefined;
   const hits=scene.query(area,undefined,undefined,w=>{work=w;});
   assert.deepEqual(hits.map(g=>g.id),Array.from({length:near},(_,i)=>"s"+i));
@@ -37,10 +40,23 @@ function query(count:number,near:number){
     assert.equal(n,near*batch);
     if(i>=0)times.push(elapsed/batch);
   }
-  return {count,near,mode:work.mode,batch,queryMs:stats(times)};
+  const rejection:number[]=[];
+  if(near>1024){
+    const proposed=new Map([["new",box("new",48,48)]]);
+    const context={doc,scene,protected:()=>false};
+    for(let i=-10;i<60;i++){
+      const start=performance.now();
+      const result=displacement(context,proposed,{x:0,y:0});
+      const elapsed=performance.now()-start;
+      assert.equal(result,"dense");
+      if(i>=0)rejection.push(elapsed);
+    }
+  }
+  return {count,near,mode:work.mode,batch,queryMs:stats(times),denseRejectionMs:rejection.length?stats(rejection):undefined};
 }
-function commits(count:number){
+function commits(count:number,prepared=false){
   const base=createHistory(board(count,1)),scene=new SceneProjection(base.doc);
+  assert(isValidatedHistoryDocument(base.doc));
   return [1,128,129].map(moved=>{
     const patches=base.doc.order.slice(0,moved).map(id=>{
       const item=base.doc.objects[id];
@@ -48,8 +64,13 @@ function commits(count:number){
       return {op:"putObject" as const,value:{...item,at:{...item.at,x:item.at.x+12}}};
     });
     const transaction={label:"平移",patches};
-    const history:number[]=[],projection:number[]=[];
+    const history:number[]=[],projection:number[]=[],prepare:number[]=[];
     for(let i=-3;i<20;i++){
+      const start=performance.now();
+      if(prepared){
+        for(const _ of prepareConnections(base.doc)){}
+        for(const _ of prepareGeometryCopy(base.doc)){}
+      }
       const t0=performance.now();
       const result=dispatch(base,transaction);
       const t1=performance.now();
@@ -60,13 +81,13 @@ function commits(count:number){
       // Replay the inverse change outside the timed region.
       const restored=undo(result.state);
       scene.update(restored.state.doc,restored.changeSet);
-      if(i>=0){history.push(t1-t0);projection.push(t2-t1);}
+      if(i>=0){prepare.push(t0-start);history.push(t1-t0);projection.push(t2-t1);}
     }
-    return {count,moved,dispatchMs:stats(history),projectionMs:stats(projection)};
+    return {count,moved,...(prepared?{preparationMs:stats(prepare)}:{}),dispatchMs:stats(history),projectionMs:stats(projection)};
   });
 }
 const queries=[[10000,8],[100000,8],[100000,4096],[100000,40000]].map(([n,k])=>query(n,k));
-const edits=[10000,100000].flatMap(commits);
+const edits=[...commits(10000),...commits(100000),...commits(100000,true)];
 console.log(JSON.stringify({node:process.version,platform:process.platform,cpu:cpus()[0]?.model,
-  method:"Wall ms. 60 warm query batches, 20 warm edits per case. No solver, rendering, UI or IO.",
+  method:"Wall ms. 60 warm query batches or dense rejections, 20 warm edits per case. No rendering, UI or IO.",
   area,queries,edits},null,2));

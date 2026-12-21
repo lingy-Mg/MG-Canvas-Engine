@@ -2,6 +2,8 @@
 
 在 Windows 工作台中，点顶部「文件」，再点左侧「AI」，可查看技能安装、试用提示词和本机 MCP 说明，并复制命令或指南链接。
 
+「对象自动避让」是本机工作台的交互选项，默认关闭。「分开已有重叠」需在界面确认。磁盘批次和实时 MCP 继续使用明确给出的坐标。生成画板时预留间距，用排版检查核对遮挡。详见[画布操作](Editing.md)。
+
 ## 在 Codex App 里画图和另存
 
 独立技能已包含图个明白网页工作台。保留 `assets`、`examples`、`references` 和许可，无需源码、Node.js、Windows 安装版或云端服务。用 Python 3 和 Codex CLI 注册一次本机 MCP App。Windows PowerShell 的默认安装路径如下。

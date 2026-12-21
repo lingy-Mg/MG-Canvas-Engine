@@ -1,4 +1,5 @@
 import type { BoardDocument,BoardObject,Connector,Id } from "../core/document.ts";
+import {rememberEmptyConnections} from "../core/connection-index.ts";
 import {Dependencies} from "../features/interaction-dependencies.ts";
 import {formulaRevision} from "../platform/formulas.ts";
 import type { Rect } from "../core/geometry.ts";
@@ -93,6 +94,7 @@ export class SceneProjection {
       });
       if(offset+ids.length<doc.order.length)yield;
     }
+    if(!this.adjacency.size&&doc.order.length>=10000)rememberEmptyConnections(doc);
     this.trimControls();
     if(this.visibleLabels){
       const near=(area:Rect)=>this.labelNeighbors(area);
@@ -287,6 +289,14 @@ export class SceneProjection {
   }
   group(id:Id,patch:ReadonlyMap<Id,DrawGroup>=EMPTY){
     if(!this.hidden.has(id))return patch.get(id)??this.identity.get(id);
+  }
+  /** Editing queries may defer work. Never convert a rejected local probe
+   * into the full paint-order traversal needed by query(). */
+  nearby(rect:Rect,out:Set<Id>,budget:{probes:number;memberships:number}){
+    return this.grid.collect(rect,this.identity.size,out,work=>{
+      budget.probes-=work.tiles+work.fineProbes;
+      budget.memberships-=work.memberships;
+    },budget);
   }
   selectedBounds(ids:readonly Id[],patch:ReadonlyMap<Id,DrawGroup>=EMPTY){
     let result:Rect|undefined;

@@ -46,6 +46,7 @@ export class TextOverlay {
   private copyCode:CopyCode;
   constructor(mount:HTMLElement,copyCode:CopyCode,reflow?:()=>void){this.mount=mount;this.copyCode=copyCode;this.reflow=reflow;}
   onDraftChange?:()=>void;
+  onSubmitting?:(draft:TextDraft|undefined)=>void;
   private editDraft(){this.edited=true;this.onDraftChange?.();}
   private clearDraft(){
     if(this.edited){this.edited=false;this.onDraftChange?.();}
@@ -80,6 +81,7 @@ export class TextOverlay {
     this.close();
     const end=(save:boolean,outside:boolean)=>{
       const card=this.card;if(!card)return;
+      if(save)this.onSubmitting?.(this.recoverable);
       this.card=undefined;this.lastCardItem=undefined;this.endCard=undefined;card.dispose();
       // Merely opening a document with different local LaTeX settings must
       // not write the projected height back to the project.
@@ -306,6 +308,7 @@ export class TextOverlay {
     if(this.card){this.endCard?.(text!==undefined,outside);return;}
     const current=this.session;
     if(!current)return;
+    if(text!==undefined)this.onSubmitting?.(this.recoverable);
     this.session=undefined;this.composing=false;
     current.unmount();this.clearDraft();current.finish(text,follow,outside);
   }

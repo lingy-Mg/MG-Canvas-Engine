@@ -495,6 +495,13 @@ export class EditorSession {
   }
   permitsEdit(transaction:Transaction):boolean{return !this.busy&&(!this.locked.size&&!this.hiddenIds.size||Boolean(this.proposal(transaction)));}
   private apply(transaction:Transaction,translation?:Point):ChangeSet|undefined{
+    if(this.prepareAvoidance){
+      const planned=this.prepareAvoidance(transaction);
+      if(!planned)return;
+      // A constrained drag can end short of the requested translation.
+      if(planned!==transaction)translation=undefined;
+      transaction=planned;
+    }
     const result=this.proposal(transaction,true);if(!result)return;
     if(result.lostBindings&&this.confirmLostBindings&&!this.confirmLostBindings(result.lostBindings))return;
     const before=this.frames.get(this.doc),next=result.state.doc;
@@ -513,6 +520,9 @@ export class EditorSession {
   }
   /** Installed only for explicitly enabled, board-local change rules. Never called on history replay. */
   prepareInteraction?:(transaction:Transaction)=>Transaction|undefined;
+  /** Local workspace edits only. History, remote revisions and explicit tool
+   * batches must reproduce their original coordinates. */
+  prepareAvoidance?:(transaction:Transaction)=>Transaction|undefined;
   commitEdit(transaction:Transaction, generation: symbol, selected?: readonly Id[],placement?:History,series?:{start:History;head:History}):boolean {
     if(this.busy||this.generation!==generation||series&&series.head!==this.state)return false;
     if(this.prepareInteraction&&!series){

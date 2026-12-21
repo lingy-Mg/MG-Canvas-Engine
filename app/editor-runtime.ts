@@ -116,7 +116,7 @@ import type {WorkspaceRecovery} from "../platform/workspace-recovery.ts";
 import type {DraftTarget,TextDraft,WorkspaceData} from "../platform/workspace-store.ts";
 import { decodeProject, encodeProject,MAX_PROJECT_CHARS,readProjectNames } from "../platform/project.ts";
 import type { ProjectEncoding,ProjectNames,ProjectPackage } from "../platform/project.ts";
-import {desktopProjectWire,projectDownload,projectManifestDownload,readProjectForOpen,yieldToEditor} from "./project-transfer.ts";
+import {desktopProjectWire,projectDownload,projectManifestDownload,readProjectForOpen,yieldToEditor,writeCheckpoint} from "./project-transfer.ts";
 import {isProjectArchive,type ProjectInput} from "../platform/project-archive.ts";
 import {withBoardThumbnail} from "./board-thumbnail.ts";
 import type {OpenProjectPackage} from "./project-transfer.ts";
@@ -578,6 +578,7 @@ let penCanvasPress=false;
 let multiSelect=false;
 let touchMenuPress:{id:number;point:Point;time:number}|undefined;
 const projector = new SceneProjection(editor.doc);
+let avoidance:import("../session/object-avoidance.ts").ObjectAvoidance|undefined;
 const downstream=new DownstreamAction(editor,projector,()=>{updateChrome();invalidate();});
 let scenePatchDirty=false;
 let scenePatch:ReadonlyMap<string,DrawGroup>=new Map();
@@ -1655,10 +1656,13 @@ cleanups.push(editor.listen(change=>{
     }
     if(old&&change){
       const region=rectBetween(screenToWorld({x:-32,y:-32},editor.camera),screenToWorld({x:width+32,y:height+32},editor.camera));
-      motion.transition(previousDoc,editor.doc,change,old,id=>projector.group(id),region,performance.now(),previousDrag,writingInk,committingTopic,paintedLayout);
+      motion.transition(previousDoc,editor.doc,change,old,id=>projector.group(id),region,performance.now(),
+        previousDrag&&!avoidance?.displayed,writingInk,committingTopic,avoidance?.displayed??paintedLayout,
+        !!avoidance);
     }else motion.clear();
     scenePatchDirty=true;
   }
+  if(avoidance&&(!editor.preview||previousDoc!==editor.doc))avoidance.reset();
   previousDrag=Boolean(editor.preview||paths.preview);
   if(previousDoc!==editor.doc||previousSelection!==editor.selectedIds||previousLocks!==editor.lockRevision||
     previousVisibility!==editor.visibilityRevision||!wholePathMode()||editor.busy)downstream.cancel();
@@ -1696,7 +1700,8 @@ function updateScene(){
   const changed=sceneDoc!==editor.doc;
   if(changed){projector.update(editor.doc);sceneDoc=editor.doc;}
   projector.setHidden(interactionMask??editor.hiddenIds);
-  const preview=paths.preview??editor.preview;
+  const raw=paths.preview??editor.preview;
+  const preview=avoidance&&raw&&raw===editor.preview?avoidance.preview(raw,performance.now(),!!motionAllowed()):raw;
   const revealed=mind.revealed;
   const windowed=editor.groupTransform&&preview&&preview.ids.length>=64&&!motion.active;
   if(windowed&&(previewWindow?.camera!==editor.camera||previewWindow.width!==width||previewWindow.height!==height))scenePatchDirty=true;
@@ -1934,7 +1939,7 @@ function displayFrame(timestamp:number,firstFrame=false){
     if(!translation)translationCandidates=undefined;
     // Hit tests and commits still use live geometry. Rigid layers can instead
     // draw their committed geometry and selection outline at a shared offset.
-    const layer=translation&&editor.preview?.ids.length===translation.plan.movers.length&&!motion.active&&!paths.mode&&!mindDraft&&!mind.revealed&&!mind.pointer&&
+    const layer=translation&&(!avoidance||editor.preview?.ids.length===editor.doc.order.length)&&editor.preview?.ids.length===translation.plan.movers.length&&!motion.active&&!paths.mode&&!mindDraft&&!mind.revealed&&!mind.pointer&&
       !ink.drawing&&!textOverlay.active&&!flow.mode&&!downstream.patch&&!scenePatch.size&&
       !editor.selectedTopics.size&&!vault.hasAnimations&&priorPaint?.camera===editor.camera&&
       typeof OffscreenCanvas!=="undefined"?movingLayer(translation.plan):undefined;
@@ -2116,7 +2121,7 @@ function displayFrame(timestamp:number,firstFrame=false){
     // The editor uses real form elements. Keep the original geometry for selection, exports and snapshots.
     const painted=nativeFaces.size?displayed.map(group=>nativeFaces.has(group.id)?{...group,items:[]}:group):displayed;
     const frame=view.draw(painted,camera,downstream.scope??outlined,editor.marquee,sampleBitmap,editing,passive?undefined:flowDecor,
-      mindDecor,resize,ink.preview,paths.decor(),editor.alignmentGuides,motion.active?motion.paint:undefined,{content,objects,zooming,damage,selectionCamera,
+      mindDecor,resize,ink.preview,paths.decor(),avoidance?.constrainedDrop?undefined:editor.alignmentGuides,motion.active?motion.paint:undefined,{content,objects,zooming,damage,selectionCamera,
         calendarCell:nodeTap?.note?.target?calendarCell(nodeTap.note.item,nodeTap.note.target):
           calendar?.kind==="calendar"&&selectedDay?calendarCell(calendar,selectedDay):undefined,
         outlineGroup:!resize&&!downstream.scope&&editor.doc.flowGroups?id=>editor.outlineGroup(id):undefined});
@@ -2181,7 +2186,7 @@ function displayFrame(timestamp:number,firstFrame=false){
     debug?.meter.rendered(timestamp,frameRequest,debug.pace.expectedGap());
     if(!content&&!damage&&simpleContent&&!scenePatch.size&&selected===editor.selectedIds&&
       !editor.busy&&!moving&&!vault.hasAnimations&&!ranges.size&&!editor.selectionLocked)prepareSelectedLayer(selected);
-    if(motion.active)invalidate();
+    if(motion.active||avoidance?.animating)invalidate();
 }
 function canvasSafeInsets(rect:DOMRect):CanvasInsets|undefined{
   const safe=phoneSafeArea?.getClientRects()[0];
@@ -3476,6 +3481,9 @@ function openTopicMenu(ref:TopicRef,client:Point):boolean{
   showArrange(canvas,items,"脑图节点操作",client);
   return true;
 }
+function separateObjects(){
+  if(!lockControlsBusy())void avoidance?.separate(message=>window.confirm(message),yieldToEditor);
+}
 function openArrange(id:Id|undefined,client:Point,source:HTMLElement,pinIndex?:number){
   dismissArrange();
   if(lockControlsBusy())return false;
@@ -3499,6 +3507,7 @@ function openArrange(id:Id|undefined,client:Point,source:HTMLElement,pinIndex?:n
       item("all","全选可见对象",selectBoardObjects,!editor.doc.order.some(key=>!editor.isHidden(key))),
       item("copy-board-markdown","复制整张画布为 Markdown",copyBoardMarkdown,!editor.doc.order.length),
       item("board-notes","画板备注…",()=>openElementNotes()),
+      ...(avoidance?[item("separate","分开已有重叠…",separateObjects)]:[]),
       ...(editor.lockCount?[item("unlock-all","解锁全部对象",()=>changeObjectLocks(false,true))]:[]),
       item("fit","查看整板",fit)
     ],"画布操作",client);
@@ -3656,6 +3665,7 @@ function objectMenu(id:Id,pinIndex?:number):MenuEntry[]{
     if(geometry.length)items.push({key:"geometry-actions",label:"对齐与分布",children:geometry});
     items.push({key:"object-actions",label:"更多操作",children:[...extra,removeSelection]});
   }
+  if(avoidance&&!hidden)items.push({key:"separate",label:"分开已有重叠…",run:()=>{dismissArrange(true);separateObjects();}});
   layoutContext={history:editor.history,ids:editor.selectedIds,generation:editor.generation,locks:editor.lockRevision,visibility:editor.visibilityRevision};
   items.push({key:"layout",label:"按连接关系整理所选流程",flowLayout:"true",
     hidden:hidden||editor.selectedIds.length<2||!editor.selectedIds.some(key=>{const obj=editor.doc.objects[key];return obj?.kind==="shape"&&!isCard(obj)&&!isComponent(obj);}),run:applyMenuLayout},
@@ -4725,6 +4735,34 @@ bindCanvasSwitch(ui,lifetime.signal,"settings-grid-snap",enabled=>{
   snapGrid=enabled;
   syncSnapping();
 });
+let avoidanceToken=0;
+bindCanvasSwitch(ui,lifetime.signal,"object-avoidance",enabled=>{
+  const token=++avoidanceToken;
+  if(!enabled){
+    if(avoidance){
+      avoidance.reset();avoidance=undefined;editor.prepareAvoidance=undefined;textOverlay.onSubmitting=undefined;
+      scenePatchDirty=true;invalidate();
+    }
+    return;
+  }
+  void import("../session/object-avoidance.ts").then(({ObjectAvoidance})=>{
+    if(token!==avoidanceToken||lifetime.signal.aborted)return;
+    const controller=avoidance=new ObjectAvoidance(editor,projector,message=>clipboardStatus(message,true));
+    editor.prepareAvoidance=avoidance.plan;
+    // Text fields close before their transaction runs. Restore their original
+    // editing mode and selection if a fixed obstacle prevented publication.
+    textOverlay.onSubmitting=draft=>{
+      if(!draft)return;
+      controller.rejected=false;
+      const doc=editor.doc;
+      queueMicrotask(()=>{
+        if(controller.rejected&&avoidance===controller&&doc===editor.doc&&!textOverlay.active&&!lifetime.signal.aborted)
+          restoreTextDraft(draft);
+      });
+    };
+  });
+});
+cleanups.push(()=>{avoidance?.reset();editor.prepareAvoidance=undefined;textOverlay.onSubmitting=undefined;});
 const toggleSnap=bindCanvasSwitch(ui,lifetime.signal,"settings-drag-snap",enabled=>{
   snapMoves=enabled;
   ui.patch("drag-snap",{"aria-pressed":enabled});
@@ -4890,6 +4928,7 @@ function refreshDesktopMenu(){
 function runDesktopCanvasCommand(command:DesktopMenuCommand){
   if(isArrangeCommand(command)){arrangeSelection(editor,command);return;}
   switch(command){
+    case "separate":separateObjects();return;
     case "topic-align-left":case "topic-align-center":case "topic-align-right":
       alignDesktopTopics(editor,singleTopicSelection(),command);return;
     case "cut":case "copy":case "paste":void desktopClipboard(command);return;
@@ -5778,7 +5817,7 @@ async function startBrowserWorkspace(){
     const prepared=prepareBrowserRecovery(window,entry,()=>({
       doc:editor.doc,vault,camera:editor.camera,draft:activeDraft(),names:projectNames,
       lineage:importedVersion??copyVersion(activeCopy),
-    }),updateStatus,()=>ink.drawing||editor.draggingObjects||editor.transforming||Boolean(paths.pointer||flow.pointer||mind.pointer));
+    }),updateStatus,()=>ink.drawing||editor.draggingObjects||editor.transforming||Boolean(paths.pointer||flow.pointer||mind.pointer),writeCheckpoint);
     recovery=prepared.recovery;
     textOverlay.onDraftChange=()=>recovery?.changed();
     readyRecovery=prepared.ready.catch(()=>undefined);

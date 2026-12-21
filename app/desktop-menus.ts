@@ -19,7 +19,7 @@ export const geometryArrangeGroups=[
 
 const topicAlignments=topicAlignmentChoices.map(([align,label])=>({align,label,command:`topic-align-${align}` as const}));
 type TopicAlignCommand=typeof topicAlignments[number]["command"];
-export type DesktopMenuCommand=ArrangeCommand|TopicAlignCommand|"cut"|"copy"|"paste"|"duplicate"|"delete"|"select-all"|"copy-board-markdown"|"group"|"ungroup"|"enter"|"leave"|"lock"|"unlock"|"unlock-all"|"wrap-section";
+export type DesktopMenuCommand=ArrangeCommand|TopicAlignCommand|"cut"|"copy"|"paste"|"duplicate"|"delete"|"select-all"|"copy-board-markdown"|"group"|"ungroup"|"enter"|"leave"|"lock"|"unlock"|"unlock-all"|"wrap-section"|"separate";
 type Item={command:DesktopMenuCommand;label:string;disabled:boolean;pressed?:boolean};
 type Section={title?:string;hint?:string;layout?:"layers"|"align";items:Item[]};
 export type DesktopMenuKind="edit"|"arrange";
@@ -72,6 +72,7 @@ export function desktopMenuSections(kind:DesktopMenuKind,editor:EditorSession,co
   for(const command of ["group","ungroup","enter","leave"] as const)if(groups.includes(command))
     grouping.push({command,label:labels[command],disabled:!geometry});
   if(!grouping.length)grouping.push({command:"group",label:labels.group,disabled:true});
+  if(editor.prepareAvoidance)grouping.push({command:"separate",label:"分开已有重叠…",disabled:placing});
   const locks:Item[]=[];
   const all=selected&&editor.lockedSelectionCount===editor.selectedIds.length;
   locks.push({command:"lock",label:all?"解锁所选对象":"锁定所选对象",disabled:!objects||!!editor.selectedTopics.size});

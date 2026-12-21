@@ -1496,6 +1496,10 @@ def verify_grid_snap(context, url):
     toggle = page.get_by_role("switch", name="网格对齐")
     settings.click()
     expect(toggle).not_to_be_checked()
+    avoidance = page.get_by_role("switch", name="对象自动避让")
+    expect(avoidance).not_to_be_checked()
+    avoidance.click()
+    expect(avoidance).to_be_checked()
     toggle.click()
     expect(toggle).to_be_checked()
     expect(page.locator("#settings-drag-snap")).not_to_be_checked()
@@ -1503,6 +1507,9 @@ def verify_grid_snap(context, url):
     page.reload()
     settings.click()
     expect(toggle).to_be_checked()
+    expect(avoidance).to_be_checked()
+    avoidance.click()
+    expect(avoidance).not_to_be_checked()
     close.click()
     fixture = {"format": "mg-canvas.project", "version": 3, "id": "grid-snap-qa", "objects": [
         {"id": "a", "kind": "shape", "at": {"x": 3, "y": 5}, "width": 220, "height": 110, "label": "流程步骤"}]}

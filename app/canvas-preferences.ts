@@ -5,6 +5,7 @@ import {backgrounds} from "./settings-catalog.ts";
 // Keep the existing snap and Android navigation encodings for installed workspaces.
 const switches={
   "smooth-zoom":{key:"mg-canvas:workspace-smooth-zoom",initial:false,on:"on",off:"off"},
+  "object-avoidance":{key:"mg-canvas:workspace-object-avoidance",initial:false,on:"on",off:"off"},
   "reduce-motion":{key:"mg-canvas:workspace-reduce-motion",initial:false,on:"on",off:"off"},
   "settings-drag-snap":{key:"mg-canvas:workspace-drag-snap",initial:false,on:"on",off:"off"},
   "settings-grid-snap":{key:"mg-canvas:workspace-grid-snap",initial:false,on:"on",off:"off"},

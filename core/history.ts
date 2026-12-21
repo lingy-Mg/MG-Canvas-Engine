@@ -492,7 +492,7 @@ function geometryDispatch(state:History,transaction:Transaction):HistoryResult|u
  * and all affected bound connectors are checked against the final draft. Identity,
  * assets, ordering, bindings, tree internals and structural edits use the full validator. */
 export function validatedGeometry(doc:BoardDocument,patches:readonly Patch[]):{doc:ValidatedDocument;changeSet:ChangeSet}|undefined{
-  if(!isValidatedHistoryDocument(doc)||patches.length>128&&!doc.flowGroups)return;
+  if(!isValidatedHistoryDocument(doc))return;
   const seen=new Set<Id>(), updates=new Map<Id,BoardObject>();
   for(const patch of patches){
     if(patch.op!=="putObject"||!patch.value||typeof patch.value!=="object")return;
