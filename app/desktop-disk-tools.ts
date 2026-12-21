@@ -37,15 +37,16 @@ export async function runDiskTool(command:string,options:Record<string,unknown>,
   const args=options.arguments??{};
   if(!isRecord(args))reject("INVALID","Expected an argument object");
   if(command==="tools")return {report:{operations:diskOperations,newWithOperations:true,read:diskReadSchema,audit:diskAuditSchema,
+    scriptCommands:(await import("../features/interaction-commands.ts")).scriptDirectory(),
     operationDetails:diskOperationDetails,project:projectCapabilities,png:{region:true}}};
   if(command==="new"){
     const id=args.id??"board-"+crypto.randomUUID();
     if(!isId(id))reject("INVALID","Invalid board ID");
     const document:BoardDocument={schemaVersion:1,id,theme:"paper",order:[],objects:{},assets:{}};
     if(args.operations===undefined)return {report:{documentId:id},output:await encodeProjectArchive(document,new AssetVault())};
-    const {editor,vault}=await runDiskBatch(document,[],args.operations,readAssetFile,"Create board");
+    const {editor,vault,results}=await runDiskBatch(document,[],args.operations,readAssetFile,"Create board");
     const output=await encodeProjectArchive(editor.doc,vault);
-    return {report:await checkCreatedBoard(output,editor.doc,vault),output};
+    return {report:await checkCreatedBoard(output,editor.doc,vault,results),output};
   }
   if(command==="read"){
     validateToolInput(args.detail==="audit"?diskAuditSchema:diskReadSchema,args);

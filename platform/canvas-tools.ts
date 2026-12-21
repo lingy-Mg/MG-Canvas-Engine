@@ -52,6 +52,10 @@ const group={...stableId,description:"Immediate parent group ID from context. Re
 const nativeObject:ToolSchema={type:"object",required:["id","kind"],properties:{id:stableId,
   kind:choice("shape","connector","text","mindmap","ink","image","attachment","path","table","calendar","section")},
   description:"Complete native object. Inspect a similar object with detail:full. Supply a fresh id and preserve required geometry and references."};
+const configFields:ToolSchema={type:"object",required:["version","kind"],
+  description:"Native Interaction. v1 basic, v2 extended scripts. Click: kind button/hotspot, command script. Change: trigger change, target, field. aliases maps script names to stable references. Use canvas_read detail:status script:index."};
+const recordTarget=schemaObject({id:stableId,topicId:stableId},["id"]);
+const cellPoint={id:stableId,row:index,col:index};
 const assetFields={assetId:stableId,base64:{type:"string",description:"Original Base64 without data URL prefix. Desktop arguments are limited to 1 MiB. Use disk file operations for large inputs."}};
 const objectIds:ToolSchema={type:"array",items:stableId,minItems:1,uniqueItems:true};
 const cellStyle=schemaObject({
@@ -100,6 +104,19 @@ const editOperation:ToolSchema={oneOf:[
   op("moveTopic",{id:stableId,topicId:stableId,group,targetId:stableId,place:choice("child","before","after"),side:choice("left","right")},["id","topicId","targetId","place"]),
   op("setMapLayout",{id:stableId,group,layout:choice(...MIND_LAYOUTS)},["id","layout"]),
   op("setBranchSide",{id:stableId,topicId:stableId,group,side:choice("left","right")},["id","topicId","side"]),
+  op("control",{id:stableId,x:integer,y:integer,width:size,height:size,label,config:configFields},["id","x","y","label","config"]),
+  op("configureScript",{id:stableId,topicId:stableId,group,config:{...configFields,required:["version","kind","script"]}},["id","config"]),
+  op("previewScript",{id:stableId,topicId:stableId,group,clicked:schemaObject(cellPoint,["id","row","col"]),
+    selection:schemaObject({...cellPoint,endRow:index,endCol:index},["id","row","col","endRow","endCol"])},["id"]),
+  op("reviewRecords",{id:stableId,group,offset:index,limit:{type:"integer",minimum:1,maximum:100},
+    choices:{type:"array",minItems:1,maxItems:256,description:"Omit to list differences. Reuse stable cell references at the same revision. use=task refreshes the cell, use=cell updates a task from a two-way cell.",
+      items:schemaObject({cell:{type:"object",required:["id"]},use:choice("task","cell"),taskGroup:group},["cell","use"])}},["id"]),
+  op("mapRecords",{id:stableId,group,taskGroup:group,matchBy:choice("text","id","note","tags"),row:index,col:index,rows:{type:"array",items:index,minItems:1,maxItems:256,uniqueItems:true},topicId:stableId,treeRoot:stableId,columnId:stableId,
+    action:choice("bind","tasks","records","nodes","match","column","tree","unlink","restore","refresh"),
+    mode:{...choice("both","read","push","import","export"),description:"both: task first, bidirectional. push: cell first, bidirectional. read: task to cell. import/export: one-time cell to task/task to cell."},
+    task:recordTarget,template:recordTarget,keyCol:index,end:index,x:integer,y:integer,
+    labels:{type:"array",items:text(80),minItems:2,maxItems:4},
+    field:choice("text","completed","status","progress","owner","priority","tags","date","endDate","duration")},["id","action"]),
   op("configureInteraction",{id:stableId,topicId:stableId,group,config:{type:"object",required:["version","kind"]}},["id","config"]),
   op("inspectInteraction",{id:stableId,topicId:stableId,group},["id"]),
   op("previewInteraction",{id:stableId,topicId:stableId,group,input:text(12000),end:text(10),rules:{type:"boolean"}},["id"]),
@@ -127,7 +144,7 @@ const graph=schemaObject({
 },["nodes","edges"]);
 export const outlineFields={map:text(MAX_TOPIC_LENGTH),branch:text(MAX_TOPIC_LENGTH),depth:index,includeIds:{type:"boolean"}};
 export const canvasReadSchema=schemaObject({scope:choice("board","selection","viewport"),ids,...outlineFields,
-  kind:{...choice("shape","connector","text","mindmap","ink","image","attachment","path","table","calendar","section","topic","cell","group"),description:"topic, cell and group require detail:context. Read group at board scope for direct members, expanded objectIds and saved lockedIds. Attachment previewFrame checks format and geometry only."},
+  kind:{...choice("shape","connector","text","mindmap","ink","image","attachment","path","table","calendar","section","topic","cell","group","interaction","binding"),description:"topic, cell, binding, interaction and group require detail:context. Read group at board scope for direct members, expanded objectIds and saved lockedIds. Attachment previewFrame checks format and geometry only."},
   query:text(256),detail:choice("summary","full","context","outline"),offset:index,limit:{type:"integer",minimum:1,maximum:100},
   baseRevision:{...write.baseRevision,description:"Optional exact document revision from the previous page. A changed document returns STALE."},
 });
@@ -145,6 +162,7 @@ const operations={type:"array",minItems:1,maxItems:1000,items:editOperation} sat
 const brief={type:"boolean",description:"Return counts and concise findings instead of bounds and repeated hints."} satisfies ToolSchema;
 const statusReadSchema=schemaObject({...canvasReadSchema.properties,
   detail:choice("summary","full","context","outline","status"),
+  script:{...text(64),description:"With status, look up script signatures by family or name (index, controls, table, task.complete)."},
   ops:{type:"array",items:stableId,minItems:1,maxItems:5,uniqueItems:true,
     description:"With detail:status request full schemas for 1–5 edit operations, e.g. ['table','cell']."},
 });
@@ -156,7 +174,7 @@ export const canvasToolDefinitions=[
   {name:"canvas_read",description:"Start with detail:status for board identity, revision, blockers, selection and optional ops schemas without reading objects. Use detail:outline for a board directory or Markdown tree. Set map and optional branch by exact title or ID, depth relative to that root, includeIds for editing. Default map depth is one, branch depth is unlimited. Page using nextOffset and baseRevision. Use detail:context to search topics (effective completed, date, hasNote), endpoints or cells; full returns up to ten native objects.",
     inputSchema:statusReadSchema,
     annotations:{readOnlyHint:true}},
-  {name:"canvas_edit",description:"Atomically edit by stable ID. Create cards, nodes, edges, maps and native objects. Import small images and attachments by Base64. Edit topics, dates, notes, cells and layouts. Arrange, group or lock objects. Supply the immediate group for member edits. Submit setLocked or setGroupLocked alone. One successful batch is one undo step.",
+  {name:"canvas_edit",description:"Atomically edit by stable ID. Create interactive controls, bind records or compile scripts. previewScript only simulates. Create cards, nodes, edges, maps and native objects. Import small images and attachments by Base64. Edit topics, dates, notes, cells and layouts. Arrange, group or lock objects. Supply the immediate group for member edits. Submit setLocked or setGroupLocked alone. One successful batch is one undo step.",
     inputSchema:schemaObject({...write,label:text(160),operations,
       brief:{type:"boolean",description:"Only return counts and receipt. Omit when generated IDs or per-operation results are needed."},
       planId:{...stableId,description:"Instead of operations, commit an explicitly retained canvas_plan batch at its original revision."}},["baseRevision","operationId"])},

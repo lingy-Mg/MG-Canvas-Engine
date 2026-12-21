@@ -32,7 +32,20 @@ export async function startBridge(projectPath,descriptorPath,port=0) {
   if(!Number.isInteger(port)||port<0||port>65535)reject("INVALID","Expected a port from 0 to 65535");
   const project=await realpath(projectPath);
   await openProject(project);
-  const html=(await template()).replace(inputMarker,'<meta id="mgcanvas-bridge" name="mgcanvas-bridge" content="1">');
+  // The offline build embeds deferred modules as data URLs. Serve only these build-time
+  // bytes from this origin so session pages can keep data: out of script-src.
+  const modules=new Map();
+  const html=(await template()).replace(inputMarker,'<meta id="mgcanvas-bridge" name="mgcanvas-bridge" content="1">')
+    .replace(/<script type="importmap">([^<]+)<\/script>/,(_,json)=>{
+      const map=JSON.parse(json),prefix="data:text/javascript;base64,";
+      for(const [key,url] of Object.entries(map.imports)){
+        if(!url.startsWith(prefix))continue;
+        const path="/modules/"+modules.size+".js";
+        modules.set(path,Buffer.from(url.slice(prefix.length),"base64"));
+        map.imports[key]=path;
+      }
+      return '<script type="importmap">'+JSON.stringify(map)+'</script>';
+    });
   const pageKey=token(), cliKey=token(), epoch=randomUUID();
   let claimed=false, diskRevision, poll, pending, host, origin, descriptor, closing;
   function deliver() {
@@ -62,8 +75,12 @@ export async function startBridge(projectPath,descriptorPath,port=0) {
     try {
       if(req.headers.host!==host || req.headers.origin!==undefined && req.headers.origin!==origin)
         reject("FORBIDDEN","Host or Origin rejected");
+      if(req.method==="GET"&&modules.has(req.url)){
+        res.writeHead(200,{"Content-Type":"text/javascript; charset=utf-8","Cross-Origin-Resource-Policy":"same-origin"});
+        res.end(modules.get(req.url));return;
+      }
       if(req.method==="GET"&&req.url==="/"){
-        res.writeHead(200,{"Content-Type":"text/html; charset=utf-8","Content-Security-Policy":"default-src 'none'; script-src 'unsafe-inline' blob:; style-src 'unsafe-inline'; img-src blob: data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"});
+        res.writeHead(200,{"Content-Type":"text/html; charset=utf-8","Content-Security-Policy":"default-src 'none'; script-src 'self' 'unsafe-inline' blob:; style-src 'unsafe-inline'; img-src blob: data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"});
         res.end(html);return;
       }
       const path=req.url;

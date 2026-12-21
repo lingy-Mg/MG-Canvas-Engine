@@ -71,6 +71,7 @@ test("every advertised disk example runs against its prerequisite objects and su
   const map=await apply(["mindmap","addTopic",{...details.addTopic.example,newId:"prep",text:"准备"},
     "moveTopic","topic","setBranchSide","setTopicCompletion","setMapLayout"]);
   await apply([{op:"create",value:shapePreset("process",{x:0,y:0},"box")},"configureInteraction","inspectInteraction","previewInteraction","rebindInteraction","triggerInteraction","setInteractionEnabled"],map);
+  await apply(["table","control","mapRecords","reviewRecords","configureScript","previewScript"],map);
   await apply(["deleteTopic"],map);
   await apply(["flowchart"]);
   await apply(["table","fitTableRows"]);
@@ -230,6 +231,33 @@ test("Windows disk new --ops reopens the new archive with verified cell text and
   assert.deepEqual(created.report.animatedAssetIds,["gif"]);
   assert.deepEqual(Buffer.from((await readProjectInput(created.output!)).assets[0].bytes),bytes);
   await assert.rejects(runDiskTool("new",{arguments:{operations:[]}},new Uint8Array()),/1–1000/);
+});
+
+test("the interactive skill example reopens with all bindings, reports simulated writes and discovers only the requested commands",async t=>{
+  const folder=mkdtempSync(join(tmpdir(),"mg-linked-"));
+  t.after(()=>rmSync(folder,{recursive:true,force:true}));
+  const path=join(folder,"验收.mgcanvas");
+  const invoke=(...args:string[])=>{
+    const result=run("mgcanvas.py","--repo",join(examples,"../../.."),...args);
+    assert.equal(result.status,0,result.stderr);return JSON.parse(result.stdout);
+  };
+  const help=invoke("tools","--script","task");
+  assert.ok(help.script["task.complete"]&&help.script["task.create"]&&!help.script["shape.create"]);
+  const created=invoke("new",path,"--ops",join(examples,"interactive-ops.json"),"--check");
+  assert.deepEqual(created.interactions,{controls:7,scripts:1,links:12});
+  assert.equal(created.scriptTrials[0].added,3);assert.equal(created.audit.total,0);
+  const doc=(await readProjectInput(readFileSync(path))).document;
+  assert.equal(doc.objects.report.interaction?.links?.length,12);
+  assert.equal(doc.objects.sign.interaction?.retain,"reuse");
+  assert.equal(doc.order.length,10);
+  const found=invoke("inspect",path,"--kind","interaction","--query","签收","--rev",created.revision);
+  assert.deepEqual(found.entries.map((r:{id:string})=>r.id),["sign"]);
+  const trial=join(folder,"preview.json");
+  writeFileSync(trial,JSON.stringify([{op:"previewScript",id:"sign"}]));
+  const before=readFileSync(path);
+  const result=invoke("apply",path,"--rev",created.revision,"--ops",trial);
+  assert.equal(result.changed,false);assert.equal(result.results[0].applied,false);
+  assert.deepEqual(readFileSync(path),before);
 });
 
 test("checked creation expands CSV/TSV once, preserves literal text, and rejects ambiguous or ragged input",async t=>{

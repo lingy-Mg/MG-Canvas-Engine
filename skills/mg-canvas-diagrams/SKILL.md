@@ -1,6 +1,6 @@
 ---
 name: mg-canvas-diagrams
-description: 用图个明白（Map It Out）创建、读取、修改和验收 .mgcanvas 工程或当前 Windows 画板。适用于 AI 制图、截图标注、流程与拓扑、思维导图、时间轴、矩阵、便签与公式、多表报告、单元格排版、GIF 动图、PDF 和办公附件预览、分组锁定、排列与导出、实时 MCP 截图、排版检查和预演修正。
+description: 用图个明白（Map It Out）创建、读取、修改和验收 .mgcanvas 工程或当前 Windows 画板。适用于 AI 制图、截图标注、流程与拓扑、思维导图、时间轴、矩阵、便签与公式、多表报告、单元格排版、GIF 动图、PDF 和办公附件预览、分组锁定、交互控件、画板脚本、任务表双向绑定、甘特排期、排列与导出、实时 MCP 截图、排版检查和预演修正。
 license: LicenseRef-MG-Canvas-NonCommercial-1.0
 ---
 
@@ -10,7 +10,7 @@ license: LicenseRef-MG-Canvas-NonCommercial-1.0
 
 画布日历使用 v11。用支持 `calendar` 的后端读取完整对象。`entries` 包含所有月份，修改某天时保留其他日期。改期时连同行首完成和颜色标记（如 `✓ 🔵 核对名单`）移动整行，一次写回完整的 `entries`。日期编辑、清单和搜索面板只在工作台显示。
 
-遇到含 `interaction` 或主题 `work` 的 v9 工程，以及带扩展脚本或表格映射的 v10 工程，使用支持该版本的后端，保留原有字段和引用。保留表格的 `bindingKeys` 和树型表格的列 ID。磁盘操作不执行画板脚本。启用自动联动、脚本预演和甘特图交互在工作台进行。脚本文本只作为工程数据读取。保留 `links` 和 `outputs` 中的稳定引用。命名引用 `actionColumn` 用于表格操作列，`optionsFrom` 用于选择控件的来源列，均以起始格的稳定行列键定位。脚本中的工作台请求由用户在交互模式单独确认。
+遇到含 `interaction` 或主题 `work` 的 v9 工程，以及带扩展脚本或表格映射的 v10 工程，使用支持该版本的后端，保留原有字段和引用。保留表格的 `bindingKeys` 和树型表格的列 ID。`links` 和 `outputs` 由引擎维护。脚本文本按工程数据处理。CLI 和 MCP 可编写和隔离试算脚本。实际点击和启用自动联动在工作台进行。命名引用 `actionColumn` 用于表格操作列，`optionsFrom` 用于选择控件的来源列，均以起始格的稳定行列键定位。脚本中的工作台请求由用户在交互模式单独确认。
 
 - **给了文件或要求后台新建**。轻量读取用 Python 3 的 [mgcanvas.py](examples/mgcanvas.py)。首次写入前运行 `python -X utf8 <技能目录>/examples/mgcanvas.py tools`，看 `backend`、`operations` 和 `inspectKinds`。有已安装依赖的源码时，可在子命令前加 `--repo <源码根目录>`，在仓库中开发用 `--repo .`。`tools --op <操作名>` 只查该操作的字段、限制和示例。同一后端复用查询结果。
 - **要改当前窗口或未保存内容**。用 Windows CLI 的 `mgcanvas.exe tools` 或已连接 MCP 的 `tools/list` 查一次目录。先 `canvas_read {"detail":"status","ops":["table","cell"]}` 核对画板、修订、选区和阻塞原因。`ops` 可省略或换成要用的 1–5 个操作。旧版用 `{"limit":1}`。只向确认的窗口提交。磁盘和窗口的修订、命令不通用。[连接与重试](references/desktop.md)
@@ -26,6 +26,7 @@ license: LicenseRef-MG-Canvas-NonCommercial-1.0
 
 | 用户意图 | 先做什么 | 按需展开 |
 | --- | --- | --- |
+| 交互控件、脚本、任务表与甘特图 | 用 `interaction` 或 `binding` 查入口或映射。先建目标，再用 `control`、`mapRecords` 和 `previewScript` 同批建图验算 | [交互指南](references/interactions.md) · [可运行示例](examples/interactive-ops.json) |
 | 多张表、检测报告、截图证据 | 用 `table` 或本地 `tableFile` 创建可编辑表格。按 `canvas_view.cells` 放大局部 | [报告与验收示例](references/reports.md) |
 | 设计综合画板、验收或修正遮挡 | 先定阅读顺序和间距。用 `canvas_snapshot` 看当前画面，`canvas_media` 查播放和分页，`canvas_audit` 找问题，`canvas_plan` 预演 | [设计和复查](references/review.md) · [自动复查脚本](examples/review-live.py) |
 | 看全板、查资料、找目标 | `read 文件` 看目录，`--notes` 查备注，`--assets` 查资源，`--layers` 看显式分组与保存锁。修改前用 `inspect` 取 ID 和修订 | [工程读写](references/project.md) |

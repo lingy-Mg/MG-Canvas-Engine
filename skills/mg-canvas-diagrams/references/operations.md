@@ -67,8 +67,10 @@
 
 ### 联动与任务控件
 
+[交互画板](interactions.md)可用 `control` 新建控件，`configureScript` 编译并保存脚本，`previewScript` 隔离试算，`mapRecords` 批量绑定或生成表格记录，`reviewRecords` 查差异并按选择核对。用 `inspect 文件 --kind interaction` 查入口。
+
 磁盘批次和实时工具都能对已有对象操作。先 `inspectInteraction` 查询并校验一个入口，结果含 `slots`、`valid` 和 `issues`。主题入口同时提供 `id` 与 `topicId`，组内成员带 `group`。新建或替换普通控件使用 `configureInteraction` 和完整无脚本配置，如 `{"op":"configureInteraction","id":"box","config":{"version":1,"kind":"checkbox","target":{"id":"map","topicId":"task"},"field":"completed"}}`。
 
 - `previewInteraction` 计算普通控件影响，不写文档。可传字符串 `input`、日期范围的 `end` 及 `rules:true` 模拟普通自动动作。磁盘上使用临时副本或新输出文件。实时只读预演用 `canvas_plan`，保留完整结果。
 - `rebindInteraction` 的 `slot` 使用查询返回的 `primary`、`after`、`alias.名字` 或 `action.编号`。新 `target` 采用工程内稳定引用，表格轴键从已有绑定或 `bindingKeys` 读取。`setInteractionEnabled` 用布尔值 `enabled` 启停入口。
-- 需要实际触发普通控件时使用 `triggerInteraction`。磁盘仅写直接动作。实时写入用 `canvas_edit` 及原修订号、新操作编号，遵守当前会话的自动联动和权限。磁盘不执行脚本，实时工具不能授予脚本权限。表单、脚本试算和窗口切换使用界面。
+- 需要实际触发普通控件时使用 `triggerInteraction`。磁盘仅写直接动作。实时写入用 `canvas_edit` 及原修订号、新操作编号，遵守当前会话的自动联动和权限。脚本只用 `previewScript` 试算。表单提交、实际触发脚本、授权和窗口切换在工作台进行。

@@ -1,5 +1,5 @@
 import type {BoardDocument} from "../core/document.ts";
-import {executeBatch,reject,loadInteractionCommands} from "../features/board-commands.ts";
+import {executeBatch,reject,loadInteractionCommands,scriptTrials} from "../features/board-commands.ts";
 import {auditDocument,briefReview} from "../features/canvas-audit.ts";
 import {animatedAssetIds,AssetVault,type AssetPayload} from "../features/image-assets.ts";
 import {EditorSession} from "../session/editor.ts";
@@ -17,16 +17,23 @@ export async function runDiskBatch(document:BoardDocument,assets:readonly AssetP
 }
 
 // Reopen the serialized artifact before publication. Keep original text and media out of tool output.
-export async function checkCreatedBoard(input:ProjectInput,expected:BoardDocument,vault:AssetVault){
+export async function checkCreatedBoard(input:ProjectInput,expected:BoardDocument,vault:AssetVault,results?:Parameters<typeof scriptTrials>[0]){
   const {document,assets}=await readProjectInput(input);
   if(document.id!==expected.id||document.order.length!==expected.order.length||
     document.order.some((id,i)=>id!==expected.order[i]||document.objects[id].kind!==expected.objects[id].kind))
     reject("INVALID","Objects changed during serialization");
-  let checkedCells=0;
+  let checkedCells=0,controls=0,scripts=0,links=0;
   for(const id of document.order){
     const item=document.objects[id];
-    if(item.kind!=="table")continue;
     const original=expected.objects[id];
+    if(original.interaction||item.interaction){
+      if(JSON.stringify(original.interaction)!==JSON.stringify(item.interaction))
+        reject("INVALID","Interaction changed during serialization: "+id);
+      if(item.interaction)for(const c of [item.interaction,...item.interaction.hotspots??[]]){
+        controls++;if(c.script)scripts++;links+=c.links?.length??0;
+      }
+    }
+    if(item.kind!=="table")continue;
     if(original.kind!=="table"||item.cells.length!==original.cells.length||
       item.cells.some((row,r)=>row.length!==original.cells[r].length||row.some((cell,c)=>cell.text!==original.cells[r][c].text)))
       reject("INVALID","Cell text changed during serialization: "+id);
@@ -41,5 +48,5 @@ export async function checkCreatedBoard(input:ProjectInput,expected:BoardDocumen
   }
   const audit=briefReview(auditDocument(document,{limit:5}));
   return {verified:true,documentId:document.id,objectCount:document.order.length,assetCount:assets.length,
-    animatedAssetIds:animatedAssetIds(assets),checkedCells,audit};
+    animatedAssetIds:animatedAssetIds(assets),checkedCells,audit,...(controls?{interactions:{controls,scripts,links}}:{}),...scriptTrials(results)};
 }

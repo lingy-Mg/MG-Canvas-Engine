@@ -305,7 +305,9 @@ def main():
     parser.add_argument("--repo", default=os.environ.get("MGCANVAS_REPO"), help="Software source directory for the Node file CLI")
     sub = parser.add_subparsers(dest="command", required=True)
     tools = sub.add_parser("tools", help="Discover available disk edit operations")
-    tools.add_argument("--op", help="Show fields for one operation")
+    search = tools.add_mutually_exclusive_group()
+    search.add_argument("--op", help="Show fields for one operation")
+    search.add_argument("--script", metavar="NAME", help="Look up script signatures by index, family or exact name")
     read = sub.add_parser("read", add_help=False, help="Board directory, Markdown branch, element notes, or assets")
     read.add_argument("options", nargs=argparse.REMAINDER)
     new = sub.add_parser("new", help="Create a native project from Markdown, Mermaid or a batch of operations")
@@ -332,7 +334,7 @@ def main():
     lookup.add_argument("--map")
     lookup.add_argument("--id", help="Read a complete native object")
     lookup.add_argument("--query", help="Search topics, labels, cells and endpoints")
-    inspect.add_argument("--kind", help="Filter context rows, e.g. group, image, attachment, topic, shape or cell. May combine with --query.")
+    inspect.add_argument("--kind", help="Filter context rows, e.g. interaction, group, image, attachment, topic, shape or cell. May combine with --query.")
     inspect.add_argument("--branch")
     inspect.add_argument("--offset", type=int, default=0)
     inspect.add_argument("--limit", type=int, default=80)
@@ -384,7 +386,22 @@ def main():
     else:
         repo = args.repo or (None if args.cli else preferred_source())
         engine, native = file_engine(cli, repo)
-        if args.command == "tools":
+        if args.command == "tools" and args.script is not None:
+            if native:
+                catalog = capabilities(engine, native).get("scriptCommands")
+                if not catalog:
+                    parser.error("This CLI lacks script discovery. Use current source via --repo.")
+                if args.script in ("index", ""):
+                    selected = {"families": sorted({key.split(".")[0] for key in catalog})}
+                else:
+                    prefix = args.script.rstrip(".") + "."
+                    selected = {k: v for k, v in catalog.items() if k == args.script or k.startswith(prefix)}
+                    if not selected:
+                        parser.error("Unknown script command. Use --script index.")
+                report = {"ok": True, "script": selected}
+            else:
+                report = invoke([*engine, "capabilities", "--script", args.script])
+        elif args.command == "tools":
             info = capabilities(engine, native)
             catalog = info["operations"]
             image_import = "path" if "addImageFile" in catalog else "base64" if "addImage" in catalog else None

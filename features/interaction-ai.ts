@@ -1,0 +1,178 @@
+import type {BoardDocument,BoardObject} from "../core/document.ts";
+import {isId,isRecord} from "../core/document.ts";
+import {flowGroupOf} from "../core/flow-groups.ts";
+import {bindCell} from "../core/binding-keys.ts";
+import type {CellLink,Interaction,Reference} from "../core/interactions.ts";
+import {controls,fields,commands,validInteraction} from "../core/interactions.ts";
+import type {Transaction,ChangeSet} from "../core/history.ts";
+import {shapePreset} from "./flow.ts";
+import {MAX_LABEL_LENGTH} from "./plain-text.ts";
+import {catalog} from "./interaction-catalog.ts";
+import {hostActions} from "./interaction-host.ts";
+import {compileScript,scriptBasics} from "./interaction-script.ts";
+import {activateProgram,contextFor} from "./interaction-programs.ts";
+import {planCommands,type BoardPlanner} from "./interaction-planner.ts";
+import {entryKey} from "./interaction-entries.ts";
+import {lookup,impacts} from "./interaction-edits.ts";
+import {readField,type Lookup} from "./interaction-values.ts";
+import {differences,reconcile,planRecords,type RecordRequest,type Choice} from "./interaction-records.ts";
+import {referenceKey} from "./interaction-dependencies.ts";
+import {display,linkField} from "./interaction-links.ts";
+
+type Args=Record<string,unknown>;
+type Available=(id:string)=>boolean;
+const bad=(message:string):never=>{throw new Error(message);};
+const integer=(v:unknown):v is number=>typeof v==="number"&&Number.isSafeInteger(v);
+
+export function scriptDirectory(){
+  const {writes,functions}=scriptBasics();
+  const output:Record<string,string>={};
+  for(const [name,def] of Object.entries(catalog))
+    output[name]="("+def.params.join(",")+") → "+def.result+" · "+def.help;
+  for(const [name,field] of Object.entries(writes))
+    output[name]=(["task.complete","task.toggle","task.reopen"].includes(name)?"(@目标)":"(@目标,值)")+" · "+field;
+  output["field.set"]="(@目标,字段名,值)";
+  output["style.set"]="(@目标,样式名,值)";
+  output["require"]='(条件,"说明")';
+  output.functions=functions.join(", ");
+  output.controls=controls.join(", ");
+  output.commands=commands.join(", ");
+  output.fields=fields.join(", ");
+  for(const [name,[,caption]] of Object.entries(hostActions))output["request."+name]=caption+" · 需工作台单独确认";
+  return output;
+}
+export function scriptHelp(query:string){
+  const index=scriptDirectory();
+  if(!query||query==="index")return {families:[...new Set(Object.keys(index).map(name=>name.split(".")[0]))]};
+  const prefix=query.endsWith(".")?query:query+".";
+  const matches=Object.fromEntries(Object.entries(index).filter(([name])=>name===query||name.startsWith(prefix)));
+  if(!Object.keys(matches).length)bad("未知脚本命令，请用 index 查询分类");
+  return matches;
+}
+
+export function makeControl(id:string,op:Args):BoardObject{
+  const {x,y,label,width=192,height=52}=op;
+  if(!integer(x)||!integer(y)||!integer(width)||!integer(height)||width<1||height<1||
+    typeof label!=="string"||!label.trim()||label.length>MAX_LABEL_LENGTH)throw new Error("检查控件名称、整数坐标和正整数尺寸");
+  return {...shapePreset("process",{x,y},id),at:{x,y},label,width,height};
+}
+
+export function checkProgram(c:Interaction,get:Lookup){
+  if(!c.script?.trim()||!c.trigger&&(c.command!=="script"||!["button","hotspot"].includes(c.kind)))
+    throw new Error("点击脚本请使用 button 或 hotspot 和 command:script，自动脚本请指定 trigger:change");
+  const inputs=contextFor(c,get),program=compileScript(c.script,inputs,c.version===2);
+  if(c.trigger){
+    activateProgram(c,program);
+    const field=c.field??"text",old=inputs.target[field];
+    if(old===undefined)bad("自动脚本目标字段不可用");
+    inputs.event={field,old,value:typeof old==="boolean"?!old:old};
+  }
+  return {inputs,program};
+}
+
+function point(get:Lookup,raw:unknown,available:Available){
+  if(!isRecord(raw)||!isId(raw.id)||!integer(raw.row)||!integer(raw.col)||!available(raw.id))throw new Error("请指定可用表格和零基行列");
+  const item=get(raw.id);
+  if(item?.kind!=="table"||!item.cells[raw.row]?.[raw.col])bad("指定单元格不存在");
+  return {id:raw.id,row:raw.row,col:raw.col};
+}
+
+/** A trial never dispatches effects to the real editor, views or the host. */
+export function trialProgram(doc:BoardDocument,id:string,c:Interaction,op:Args,available:Available,native:BoardPlanner,
+  validate:(tx:Transaction)=>Pick<ChangeSet,"added"|"updated"|"removed">){
+  const get=lookup(doc);
+  const {inputs,program}=checkProgram(c,get);
+  const clicked=op.clicked===undefined?undefined:point(get,op.clicked,available);
+  const selection=op.selection;
+  const start=selection===undefined?undefined:point(get,selection,available);
+  const end=start&&isRecord(selection)?point(get,{id:start.id,row:selection.endRow,col:selection.endCol},available):undefined;
+  const plan=planCommands(doc,entryKey(id,c.sourceTopic),c,program,available,native,{
+    inputs,automatic:!!c.trigger,clicked,selection:key=>start&&end&&key===start.id?{anchor:start,focus:end}:undefined,
+  });
+  const change=validate(plan.tx),changes=impacts(get,plan.tx,plan.writes);
+  return {preview:true,applied:false,automatic:!!c.trigger,added:change.added.length,updated:change.updated.length,removed:change.removed.length,
+    writes:plan.writes.length,changes:changes.slice(0,10).map(v=>({...v,from:v.from.slice(0,160),to:v.to.slice(0,160)})),
+    truncated:changes.length>10||changes.some(v=>v.from.length>160||v.to.length>160)||plan.details.length>10||plan.details.some(line=>line.length>240)||plan.views.length>10,
+    details:plan.details.slice(0,10).map(line=>line.slice(0,240)),views:plan.views.slice(0,10).map(v=>v.name),...(plan.request?{requiresConfirmation:plan.request.caption}:{})};
+}
+
+function targetRef(raw:unknown,get:Lookup,available:Available):Reference|undefined{
+  if(raw===undefined)return;
+  if(!isRecord(raw)||!isId(raw.id)||Object.keys(raw).some(k=>k!=="id"&&k!=="topicId")||!available(raw.id))
+    throw new Error("对象不可用或引用无效");
+  const item=get(raw.id),topicId=raw.topicId;
+  if(topicId===undefined)return {id:raw.id};
+  if(!isId(topicId)||item?.kind!=="mindmap"||!Object.hasOwn(item.topics,topicId))throw new Error("目标主题不存在");
+  return {id:raw.id,topicId};
+}
+
+/** Review one page or reconcile an explicit subset using stable cell keys from the same revision. */
+export function reviewRecords(doc:BoardDocument,owner:BoardObject,op:Args,put:(item:BoardObject)=>void,available:Available){
+  const {choices,offset=0,limit=20}=op;
+  if(!integer(offset)||offset<0||!integer(limit)||limit<1||limit>100)throw new Error("请指定有效分页，最多 100 条");
+  const get=lookup(doc),links=owner.interaction?.links;
+  if(!links)throw new Error("没有表格绑定");
+  const conflicts=differences(get,links);
+  if(choices===undefined){
+    const items=conflicts.slice(offset,offset+limit).map(link=>{
+      const {cell,task,field,both}=link;
+      const current=readField(get,cell,"text")!,expected=display(link,readField(get,task,field)!);
+      return {cell,task,field,both:!!both,taskGroup:flowGroupOf(doc,task.id),current:current.slice(0,160),expected:expected.slice(0,160),
+        truncated:current.length>160||expected.length>160};
+    });
+    return {id:owner.id,total:conflicts.length,items,nextOffset:offset+limit<conflicts.length?offset+limit:null};
+  }
+  if(!Array.isArray(choices)||!choices.length||choices.length>256||op.offset!==undefined||op.limit!==undefined)
+    throw new Error("请明确选择 1 至 256 项差异，提交时不要传分页");
+  const byKey=new Map(conflicts.map(link=>[referenceKey(link.cell),link]));
+  const selected=new Map<CellLink,Choice>();
+  for(const choice of choices){
+    if(!isRecord(choice)||Object.keys(choice).some(k=>!["cell","use","taskGroup"].includes(k))||
+       !validInteraction({version:1,kind:"display",target:choice.cell})||!isRecord(choice.cell)||choice.cell.lost||
+       choice.use!=="task"&&choice.use!=="cell")throw new Error("请提供稳定单元格引用和采用方向 task 或 cell");
+    const link=byKey.get(referenceKey(choice.cell as Reference));
+    if(!link||selected.has(link))throw new Error("差异已变化或重复选择，请重新核对");
+    if(choice.taskGroup!==flowGroupOf(doc,link.task.id))bad("请提供任务的直接父组 taskGroup");
+    selected.set(link,choice.use);
+  }
+  const result=reconcile(get,available,selected);
+  for(const value of result.staged.values())put(value);
+  return {id:owner.id,resolved:selected.size};
+}
+
+export function mapTableRecords(doc:BoardDocument,owner:BoardObject,op:Args,put:(item:BoardObject)=>void,available:Available){
+  const get=lookup(doc),{action,mode="both",row,col,rows,topicId,treeRoot,columnId,end,keyCol,x,y,labels,matchBy}=op;
+  if(typeof action!=="string"||!["bind","tasks","records","nodes","match","column","tree","unlink","restore","refresh"].includes(action)||
+    typeof mode!=="string"||!["both","push","read","import","export"].includes(mode))throw new Error("未知表格绑定动作或方向");
+  if([end,keyCol,x,y].some(v=>v!==undefined&&!integer(v))||labels!==undefined&&(!Array.isArray(labels)||labels.some(v=>typeof v!=="string")))
+    bad("请检查行列、坐标和状态名称");
+  let cell:Reference;
+  if(owner.kind==="table"&&integer(row)&&integer(col)&&topicId===undefined&&treeRoot===undefined&&columnId===undefined){
+    cell=bindCell(owner,row,col);
+    if(cell.lost||action==="tree"||keyCol!==undefined&&(!integer(keyCol)||!owner.cells[0][keyCol]))bad("表格行列越界或动作不适用");
+  }else if(owner.kind==="mindmap"&&isId(topicId)&&isId(treeRoot)&&isId(columnId)&&row===undefined&&col===undefined&&
+      Object.hasOwn(owner.topics,treeRoot)&&Object.hasOwn(owner.topics,topicId)&&["tree","bind","unlink","restore","refresh"].includes(action)){
+    cell={id:owner.id,topicId,treeRoot,columnId};
+  }else throw new Error("请选择普通表格的零基行列或树型单元格");
+  const task=targetRef(op.task,get,available),template=targetRef(op.template,get,available);
+  if(["bind","tasks","records","match"].includes(action)!==!!task)bad("请检查此动作是否需要 task 引用");
+  if(task&&op.taskGroup!==flowGroupOf(doc,task.id))bad("请提供目标的直接父组 taskGroup");
+  if(["tasks","nodes","records"].includes(action)&&!["read","both"].includes(mode))bad("生成记录请选择 read 或 both");
+  if(["bind","tree","column","match"].includes(action)&&typeof op.field!=="string")bad("请指定映射字段 field");
+  if(op.field!==undefined&&typeof op.field!=="string")bad("无效的绑定字段");
+  if(template&&action!=="nodes"||action!=="nodes"&&(x!==undefined||y!==undefined))bad("仅 nodes 接受样板和位置");
+  if(rows!==undefined&&(end!==undefined||!["match","column","tasks","nodes"].includes(action)||
+      !Array.isArray(rows)||!rows.length||rows.length>256||new Set(rows).size!==rows.length||
+      rows.some(r=>!integer(r)||owner.kind!=="table"||!owner.cells[r])))bad("rows 应为不重复的零基行号，不能与 end 混用");
+  if(end!==undefined&&!["match","column","nodes","tasks"].includes(action))bad("该动作不支持截止行");
+  if(keyCol!==undefined&&!["match","column"].includes(action))bad("该动作不支持标题列");
+  if(matchBy!==undefined&&(action!=="match"||typeof matchBy!=="string"||!["text","id","note","tags"].includes(matchBy)))
+    bad("matchBy 仅用于 match，请指定 text、id、note 或 tags");
+  const field=linkField(typeof op.field==="string"?op.field:"text");
+  const result=planRecords(get,available,{action,mode,cell,task,template,rows,end,keyCol,x,y,labels,field,matchBy} as RecordRequest);
+  for(const [key,item] of result.staged){
+    if(key!==owner.id&&get(key)&&flowGroupOf(doc,key)!==op.taskGroup)bad("请提供目标的直接父组 taskGroup");
+    put(item);
+  }
+  return {id:owner.id,action,mode,mapped:result.changes.length,writes:result.writes.length,created:result.created};
+}

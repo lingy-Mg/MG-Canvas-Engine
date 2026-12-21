@@ -16,7 +16,7 @@
 ]
 ```
 
-带控件、任务扩展或基础脚本的工程使用文档版本 9。扩展脚本和表格映射使用版本 10。保留 `outputs` 和 `links` 内的稳定引用。先用当前源码或支持该版本的后端回读。交互模式、表格绑定面板、甘特图操作、本机模板库、授权自动动作、脚本预演和 `board.request` 都是工作台功能。磁盘与实时工具未增加运行脚本的入口。表格绑定中的行列编号由 `bindingKeys` 维护，树型表格引用使用主题、所属根主题和列 ID。修改内容时保留这些字段。磁盘批次只修改数据，不运行画板脚本。实时编辑要留意当前窗口是否已启用自动联动。复制控件、目标和命名引用时应整体复制，避免引用失效。见[控件与联动](Interaction-Guide.md)。
+带控件、任务扩展或基础脚本的工程使用文档版本 9。扩展脚本和表格映射使用版本 10。保留 `outputs` 和 `links` 内的稳定引用。先用当前源码或支持该版本的后端回读。CLI 与实时 MCP 可以编写脚本、试算影响和批量绑定任务表。交互模式、甘特图操作、本机模板库、自动脚本授权和 `board.request` 的实际确认由工作台提供。表格绑定中的行列编号由 `bindingKeys` 维护，树型表格引用使用主题、所属根主题和列 ID。修改内容时保留这些字段。磁盘批次仅保存配置和显式数据变更，不应用脚本试算结果。实时编辑要留意当前窗口是否已启用自动联动。复制控件、目标和命名引用时应整体复制，避免引用失效。见[控件与联动](Interaction-Guide.md)。
 
 用 `python -X utf8 examples/mgcanvas.py tools` 查询当前技能后端。`newCheck:true` 时可在技能目录运行下面的命令，`ops.json` 是 1–1000 项的操作数组。已有 CSV 或 TSV 时可直接使用 [tableFile 示例](../skills/mg-canvas-diagrams/references/reports.md#已有-csv-或-tsv)。
 
@@ -580,10 +580,23 @@ python -B scripts/check-ai-browser.py --png --arrange --out (Join-Path $env:TEMP
 
 ### 联动与任务控件
 
-新版工作台脚本可在 v10 中使用命名引用 `actionColumn` 限制表格的点击列，选择控件的 `optionsFrom` 指向选项起始格。两者都使用稳定单元格键。差异核对、动态选项和脚本执行由工作台处理。磁盘批次只保存配置。
+完整写法见[交互画板指南](../skills/mg-canvas-diagrams/references/interactions.md)。在仓库根目录试用[发布验收台](../skills/mg-canvas-diagrams/examples/interactive-ops.json)，输出路径须未占用。
+
+```powershell
+$tool = "skills/mg-canvas-diagrams/examples/mgcanvas.py"
+python -X utf8 $tool --repo . tools --script table.bind
+python -X utf8 $tool --repo . new 发布验收台.mgcanvas --ops skills/mg-canvas-diagrams/examples/interactive-ops.json --check
+python -X utf8 $tool --repo . inspect 发布验收台.mgcanvas --kind binding --query owner
+```
+
+- `control` 新建控件。已有对象或主题用 `configureScript` 写入并编译完整脚本配置。`previewScript` 按当前批次前序操作试算，不应用脚本结果。失败时整个批次不提交。
+- `mapRecords` 按单元格、列或行集合绑定任务、生成任务或节点。`action:"match"` 可用 `matchBy:"note"` 匹配工单号。`reviewRecords` 只列有差异的映射，传 `choices` 可逐项选择采用任务值或双向格值。需要持续同步时在工作台开启自动联动。`inspect --kind interaction` 查入口，`--kind binding` 查映射。
+- 源码 CLI 可用 `node scripts/mgcanvas.mjs capabilities --script index` 查看分类，再按命令名查询。实时调用见[桌面 MCP](Desktop-MCP.md#减少实时调用和传输量)。
+
+新版工作台脚本可在 v10 中使用命名引用 `actionColumn` 限制表格的点击列，选择控件的 `optionsFrom` 指向选项起始格。两者都使用稳定单元格键。工作台按需读取动态选项并执行脚本。CLI 和实时 MCP 可以核对表格差异及保存明确指定的修正。
 
 磁盘批次和实时工具都能对已有对象操作。先 `inspectInteraction` 查询并校验一个入口，结果含 `slots`、`valid` 和 `issues`。主题入口同时提供 `id` 与 `topicId`，组内成员带 `group`。新建或替换普通控件使用 `configureInteraction` 和完整无脚本配置，如 `{"op":"configureInteraction","id":"box","config":{"version":1,"kind":"checkbox","target":{"id":"map","topicId":"task"},"field":"completed"}}`。
 
 - `previewInteraction` 计算普通控件影响，不写文档。可传字符串 `input`、日期范围的 `end` 及 `rules:true` 模拟普通自动动作。磁盘上使用临时副本或新输出文件。实时只读预演用 `canvas_plan`，保留完整结果。
 - `rebindInteraction` 的 `slot` 使用查询返回的 `primary`、`after`、`alias.名字` 或 `action.编号`。新 `target` 采用工程内稳定引用，表格轴键从已有绑定或 `bindingKeys` 读取。`setInteractionEnabled` 用布尔值 `enabled` 启停入口。
-- 需要实际触发普通控件时使用 `triggerInteraction`。磁盘仅写直接动作。实时写入用 `canvas_edit` 及原修订号、新操作编号，遵守当前会话的自动联动和权限。磁盘不执行脚本，实时工具不能授予脚本权限。表单、脚本试算和窗口切换使用界面。
+- 需要实际触发普通控件时使用 `triggerInteraction`。磁盘仅写直接动作。实时写入用 `canvas_edit` 及原修订号、新操作编号，遵守当前会话的自动联动和权限。脚本只用 `previewScript` 试算。表单提交、实际触发脚本、授权和窗口切换在工作台进行。

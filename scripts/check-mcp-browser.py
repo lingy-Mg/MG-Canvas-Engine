@@ -131,6 +131,21 @@ async def verify(session, page):
     immediate = await capture()
     await asyncio.sleep(0.4)
     assert immediate == await capture(), "Captured a transient layout instead of the final edit"
+    help_page = await call("canvas_read", {"detail": "status", "script": "table.bind", "ops": ["configureScript"]})
+    assert help_page["script"]["table.bind"] and help_page["schemas"]["configureScript"]
+    operations = [
+        {"op": "control", "id": "send", "x": 10800, "y": 250, "label": "Submit",
+         "config": {"version": 2, "kind": "button", "command": "script", "aliases": {"grid": {"id": "report"}},
+                    "script": 'let mark = table.cell(grid, 2, 1)\ncell.set(mark, "ok")'}},
+        {"op": "previewScript", "id": "send"},
+    ]
+    trial = await call("canvas_plan", {"baseRevision": moved["revision"], "operations": operations, "retain": True})
+    assert trial["results"][1]["changes"][0]["to"] == "ok"
+    installed = await call("canvas_edit", {"baseRevision": moved["revision"], "operationId": "configure", "planId": trial["planId"]})
+    directory = await call("canvas_read", {"detail": "context", "kind": "interaction", "ids": ["send"]})
+    assert directory["entries"][0]["script"] and directory["revision"] == installed["revision"]
+    cells = await call("canvas_read", {"detail": "context", "kind": "cell", "ids": ["report"]})
+    assert cells["entries"][2]["text"] == "M01"
     return {"protocol": initialized.model_dump(by_alias=True)["protocolVersion"], "tools": len(catalog), "calls": calls,
             "passed": calls - 1, "expectedErrors": 1, "staleCode": stale["code"],
             "drawnNodes": len(node_ids), "drawnEdges": len(edge_ids),

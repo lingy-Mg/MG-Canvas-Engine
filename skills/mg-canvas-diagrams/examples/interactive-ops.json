@@ -1,0 +1,20 @@
+[
+  {"op":"create","value":{"id":"title","kind":"text","at":{"x":0,"y":0},"width":1000,"height":46,"text":"发布验收台  /  移动端与电视端","fontSize":30,"fontWeight":700,"colorMode":"auto","color":"#193B56","align":"left","rotation":0}},
+  {"op":"create","value":{"id":"hint","kind":"text","at":{"x":0,"y":56},"width":1040,"height":30,"text":"进入交互后可直接修改移动端任务。开启自动联动后，表格与任务双向同步。","fontSize":17,"colorMode":"auto","color":"#335574","align":"left","rotation":0}},
+  {"op":"mindmap","id":"release","rootId":"root","x":74,"y":212,"layout":"right","markdown":"# 版本发布"},
+  {"op":"addTopic","id":"release","topicId":"root","relation":"child","newId":"mobile","text":"移动端验收"},
+  {"op":"addTopic","id":"release","topicId":"root","relation":"child","newId":"tv","text":"电视端验收"},
+  {"op":"addTopic","id":"release","topicId":"root","relation":"child","newId":"ship","text":"发布归档"},
+  {"op":"table","id":"report","x":402,"y":116,"width":638,"minRowHeight":46,"columnWeights":[3,2,2,3],"headerStyle":{"background":"#165653","color":"#FFFFFF","fontWeight":700},"cells":[["验收任务","负责人","进度","计划日期"],["移动端验收","林清","30","2027-01-11"],["电视端验收","陈嘉","0","2027-01-12"],["发布归档","林清","0","2027-01-13"]]},
+  {"op":"mapRecords","id":"report","action":"match","row":1,"col":0,"task":{"id":"release","topicId":"root"},"keyCol":0,"field":"text","mode":"both"},
+  {"op":"mapRecords","id":"report","action":"column","row":1,"col":1,"keyCol":0,"field":"owner","mode":"push"},
+  {"op":"mapRecords","id":"report","action":"column","row":1,"col":2,"keyCol":0,"field":"progress","mode":"push"},
+  {"op":"mapRecords","id":"report","action":"column","row":1,"col":3,"keyCol":0,"field":"date","mode":"push"},
+  {"op":"control","id":"done","x":0,"y":350,"width":180,"label":"移动端完成","config":{"version":1,"kind":"checkbox","target":{"id":"release","topicId":"mobile"},"field":"completed"}},
+  {"op":"control","id":"stage","x":196,"y":350,"width":196,"label":"状态","config":{"version":1,"kind":"select","target":{"id":"release","topicId":"mobile"},"field":"status","options":["todo","active","blocked","done"],"settings":{"labels":["待办","进行中","阻塞","已完成"]}}},
+  {"op":"control","id":"progress","x":408,"y":350,"width":200,"label":"进度","config":{"version":1,"kind":"range","min":0,"max":100,"step":5,"target":{"id":"release","topicId":"mobile"},"field":"progress"}},
+  {"op":"control","id":"summary","x":624,"y":350,"width":200,"label":"已完成","config":{"version":1,"kind":"display","target":{"id":"release","topicId":"root"},"field":"count"}},
+  {"op":"control","id":"schedule","x":840,"y":350,"width":200,"label":"打开甘特图","config":{"version":1,"kind":"button","command":"gantt","target":{"id":"release","topicId":"root"},"field":"date"}},
+  {"op":"control","id":"sign","x":0,"y":446,"width":230,"label":"签收并生成复核单","config":{"version":2,"kind":"button","command":"script","retain":"reuse","target":{"id":"release","topicId":"mobile"},"aliases":{"nextJob":{"id":"release","topicId":"tv"}},"parameters":{"caption":"移动端已签收"},"script":"require(target.status != \"blocked\", \"请先解除阻塞\")\ntask.complete(target)\nif (nextJob.status == \"todo\") { task.status(nextJob, \"active\") }\nlet receipt = shape.create(param.caption, 296, 442)\nstyle.set(receipt, \"fill\", \"#BCE8D8\")\nlet review = shape.create(\"电视端复核\", 590, 442)\nlet route = link.create(receipt, review, \"交接\")"}},
+  {"op":"previewScript","id":"sign"}
+]

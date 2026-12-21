@@ -761,6 +761,145 @@ test("a replaced viewport cancels old page calls and in-flight edits and release
   newLife.abort();assert.equal(host.mgCanvasTools,undefined);
 });
 
+test("AI authors a linked report, rehearses a script without running it and commits only configuration",async()=>{
+  const b=board(),baseRevision=b.revision(),initial=b.editor.doc;
+  const operations=JSON.parse(readFileSync("skills/mg-canvas-diagrams/examples/interactive-ops.json","utf8"));
+  const help=await b.call("canvas_read",{detail:"status",script:"table.bind",ops:["control","configureScript","mapRecords"]});
+  assert.deepEqual(Object.keys(help.script as object),["table.bind"]);
+  await b.call("canvas_read",{detail:"status",script:"bad.command"},"INVALID");
+  await b.call("canvas_read",{detail:"full",script:"table"},"INVALID");
+  const draft=await b.call("canvas_plan",{baseRevision,operations,brief:true,retain:true});
+  assert.equal(b.editor.doc,initial);
+  assert.deepEqual(draft.scriptTrials,[{id:"sign",added:3,updated:2,removed:0,writes:3}]);
+  const write={baseRevision,operationId:"interactive",planId:draft.planId};
+  await b.call("canvas_edit",write);
+  assert.equal((await b.call("canvas_edit",write)).replayed,true);
+  const doc=b.editor.doc;
+  assert.equal(doc.schemaVersion,10);assert.equal(doc.order.length,10);
+  const map=doc.objects.release;
+  assert.ok(map.kind==="mindmap");
+  assert.equal(map.topics.mobile.work?.progress,30);
+  assert.equal(map.topics.mobile.work?.owner,"林清");
+  assert.equal(map.topics.mobile.date,"2027-01-11");
+  assert.ok(!map.topics.mobile.completed);
+  assert.equal(doc.objects.report.interaction?.links?.length,12);
+  assert.equal(doc.objects.sign.interaction?.outputs,undefined);
+  const page=await b.call("canvas_read",{detail:"context",kind:"interaction",limit:2});
+  assert.equal(page.nextOffset,2);
+  const bindings=await b.call("canvas_read",{detail:"context",kind:"binding",query:"owner",limit:1});
+  assert.equal(bindings.nextOffset,1);
+  assert.ok(Array.isArray(bindings.entries)&&bindings.entries[0].both&&bindings.entries[0].task.topicId==="mobile");
+  assert.equal(bindings.entries[0].row,1);assert.equal(bindings.entries[0].col,1);
+  const find=await b.call("canvas_read",{detail:"context",kind:"interaction",query:"签收"});
+  assert.equal((find.entries as {script:boolean}[])[0].script,true);
+  assert.ok(!JSON.stringify(find).includes("shape.create"));
+  const info=await b.call("canvas_plan",{baseRevision:b.revision(),operations:[{op:"previewScript",id:"sign"}]});
+  assert.ok(Array.isArray(info.results)&&info.results[0].applied===false&&info.results[0].changes[0].to==="true");
+  await b.call("canvas_edit",batch(b.revision(),"forbidden",[{op:"triggerInteraction",id:"sign"}]),"INVALID");
+  assert.equal(doc,b.editor.doc);b.editor.undo();assert.equal(b.editor.doc,initial);
+});
+
+test("script trials validate the staged board and cannot grant privileges or bypass a protected layer",async()=>{
+  const b=board(),start=b.revision();
+  const control={op:"control",id:"btn",x:400,y:20,label:"送审",config:{kind:"button",command:"script",version:2,
+    aliases:{source:{id:"source"}},script:'let step = shape.create("复核", 20, 240)\nlet edge = link.create(source, step, "送审")'}};
+  const trial={op:"previewScript",id:"btn"};
+  const run=await b.call("canvas_edit",batch(start,"create",[node("source"),control,trial]));
+  assert.ok(Array.isArray(run.results)&&run.results.at(-1).added===2);
+  assert.deepEqual(b.editor.doc.order,["source","btn"]);
+  const config=(script:string)=>({op:"configureScript",id:"btn",config:{...control.config,script}});
+  const baseRevision=b.revision(),initial=b.editor.doc;
+  await b.call("canvas_edit",batch(baseRevision,"invalid",[node("before"),config("task.complete(missing)")]),"INVALID");
+  const confirm=await b.call("canvas_plan",{baseRevision,operations:[config('board.request("export.png")'),trial]});
+  assert.ok(Array.isArray(confirm.results)&&confirm.results.at(-1).requiresConfirmation);
+  await b.call("canvas_edit",batch(baseRevision,"failed",[config('require(false, "条件不符")'),trial]),"INVALID");
+  b.editor.setLayerLocks(["source"],true);
+  await b.call("canvas_plan",{baseRevision,operations:[trial]},"INVALID");
+  assert.equal(b.editor.doc,initial);
+});
+
+test("topic script trials use explicit click and selection positions without touching the table",async()=>{
+  const b=board();
+  const script='let hit = table.clicked(grid)\nlet area = table.selection(grid)\nlet n = range.count(area)\ncell.set(hit, n)';
+  const entry={id:"map",topicId:"root"};
+  const config={version:2,kind:"hotspot",sourceTopic:"root",command:"script",aliases:{grid:{id:"grid"}},script};
+  await b.call("canvas_edit",batch(b.revision(),"create-entry",[
+    {op:"table",id:"grid",x:0,y:180,width:400,cells:[["甲","乙"],["丙","丁"]]},
+    {op:"mindmap",id:"map",rootId:"root",x:0,y:0,markdown:"# 清点"},
+    {op:"configureScript",...entry,config}
+  ]));
+  const doc=b.editor.doc,baseRevision=b.revision(),trial={op:"previewScript",...entry};
+  const clicked={id:"grid",row:1,col:0},selection={id:"grid",row:0,col:0,endRow:0,endCol:1};
+  for(const op of [trial,{...trial,clicked,selection:{...selection,endRow:5}}])
+    await b.call("canvas_plan",{baseRevision,operations:[op]},"INVALID");
+  const plan=await b.call("canvas_plan",{baseRevision,operations:[{...trial,clicked,selection}]});
+  assert.ok(Array.isArray(plan.results)&&plan.results[0].changes[0].to==="2");
+  assert.equal(b.editor.doc,doc);
+});
+
+test("automatic script rehearsals use simulated changes without authorizing future events",async()=>{
+  const b=board(),baseRevision=b.revision();
+  const actions=[node("memo"),{op:"control",id:"task",label:"交付",x:0,y:100,config:{kind:"task",version:1,task:{}}},
+    {op:"control",id:"monitor",label:"完成",x:0,y:200,config:{version:2,kind:"checkbox",field:"completed",target:{id:"task"},
+      trigger:"change",aliases:{msg:{id:"memo"}},parameters:{ready:"完成"},script:'if event.value { content.set(msg, param.ready) }'}},
+    {op:"previewScript",id:"monitor"}];
+  const result=await b.call("canvas_edit",batch(baseRevision,"seed",actions));
+  assert.ok(Array.isArray(result.results)&&result.results.at(-1).changes[0].to==="完成");
+  assert.equal(Reflect.get(b.editor.doc.objects.memo,"label"),"memo");
+  assert.equal(b.editor.doc.objects.task.interaction?.task?.completed,undefined);
+});
+
+test("ticket matching and selective review use stable keys, reject lost choices and preserve other differences",async()=>{
+  const b=board(),id="grid",review={op:"reviewRecords",id};
+  const items=async()=>{
+    const result=await b.call("canvas_plan",{baseRevision:b.revision(),operations:[review]});
+    assert.ok(Array.isArray(result.results));return result.results[0].items;
+  };
+  const check={op:"mapRecords",id,action:"match",task:{id:"map",topicId:"root"},row:1,col:1,field:"text",keyCol:0,matchBy:"note"};
+  await b.call("canvas_edit",batch(b.revision(),"tickets",[
+    {op:"mindmap",id:"map",rootId:"root",x:800,y:0,markdown:"# 项目"},
+    ...["a","b"].flatMap((topicId,index)=>[
+      {op:"addTopic",id:"map",topicId:"root",relation:"child",newId:topicId,text:"回归"},
+      {op:"topic",id:"map",topicId,fields:{note:"00"+(index+1)}}]),
+    {op:"table",id,x:0,y:200,width:400,cells:[["工单","任务"],["002",""],["001",""]]},check,
+    {op:"cell",id,row:1,col:1,text:"验收"},{op:"cell",id,row:2,col:1,text:"上线"}
+  ]));
+  const before=b.editor.doc,prior=await items();
+  assert.equal(prior.length,2);
+  assert.equal(prior[0].task.topicId,"b");assert.equal(prior[0].expected,"回归");
+  const choice={cell:prior[0].cell,use:"cell"};
+  await b.call("canvas_edit",batch(b.revision(),"duplicate",[{...review,choices:[choice,choice]}]),"INVALID");
+  assert.equal(b.editor.doc,before);
+  await b.call("canvas_edit",batch(b.revision(),"fix-one",[{...review,choices:[choice]}]));
+  const map=b.editor.doc.objects.map;
+  assert.ok(map.kind==="mindmap"&&map.topics.b.text==="验收");
+  assert.equal((await items()).length,1);
+  await b.call("canvas_edit",batch(b.revision(),"resolved",[{...review,choices:[choice]}]),"INVALID");
+  await b.call("canvas_edit",batch(b.revision(),"fix-two",[{...review,choices:[{cell:prior[1].cell,use:"task"}]}]));
+  assert.equal((await items()).length,0);
+  b.editor.undo();b.editor.undo();assert.equal(b.editor.doc,before);
+});
+
+test("record generation, push and restore preserve the source and reject a broken column atomically",async()=>{
+  const b=board();
+  const table={op:"table",id:"grid",x:0,y:200,width:400,cells:[["名称","执行人"],["验收","甲"],["交付","乙"]]};
+  const mapping={op:"mapRecords",id:"grid",row:1,col:0,rows:[1,2],action:"tasks",task:{id:"map",topicId:"root"}};
+  const owner={op:"mapRecords",id:"grid",action:"column",row:1,col:1,keyCol:0,field:"owner",mode:"push"};
+  const result=await b.call("canvas_edit",batch(b.revision(),"seed",[
+    {op:"mindmap",id:"map",rootId:"root",x:800,y:0,markdown:"# 项目"},table,mapping,owner]));
+  const doc=b.editor.doc;
+  assert.ok(Array.isArray(result.results)&&result.results.at(-2).created.length===2);
+  assert.equal(doc.objects.grid.interaction?.links?.length,4);
+  const map=doc.objects.map;assert.ok(map.kind==="mindmap");
+  assert.deepEqual(map.topics.root.childIds.map(id=>map.topics[id].work?.owner),["甲","乙"]);
+  await b.call("canvas_edit",batch(b.revision(),"duplicate",[{...mapping,rows:[1,1]}]),"INVALID");
+  await b.call("canvas_edit",batch(b.revision(),"bad",[node("extra"),{...owner,keyCol:9}]),"INVALID");
+  assert.equal(b.editor.doc,doc);
+  await b.call("canvas_edit",batch(b.revision(),"restore",[{op:"mapRecords",id:"grid",row:1,col:1,action:"restore"}]));
+  assert.equal(b.editor.doc.objects.grid.interaction?.links?.length,3);
+  b.editor.undo();assert.equal(b.editor.doc,doc);
+});
+
 test("interaction tools query, preview and rebind stable slots in an atomic replayable batch",async()=>{
   const b=board(),start=b.revision(),id="box";
   const config={version:1,kind:"button",command:"set",field:"text",value:"完成",target:{id:"a"}};

@@ -7,6 +7,10 @@ import {problems} from "./interaction-templates.ts";
 import {controlWrites,impacts,lookup,transactionFor,watchRules} from "./interaction-edits.ts";
 import type {Write} from "./interaction-edits.ts";
 import {controlField} from "./interaction-values.ts";
+import {makeControl,checkProgram,trialProgram,mapTableRecords,reviewRecords} from "./interaction-ai.ts";
+import type {BoardPlanner} from "./interaction-planner.ts";
+import type {Transaction} from "../core/history.ts";
+export {scriptDirectory,scriptHelp} from "./interaction-ai.ts";
 
 export function rebind(c:Interaction,slot:string,r:Reference){
   if(slot==="primary"&&c.target)return {...c,target:r};
@@ -19,12 +23,15 @@ export function rebind(c:Interaction,slot:string,r:Reference){
   throw new Error("找不到目标槽 · "+slot);
 }
 
-export function interactionOperation(doc:BoardDocument,op:Record<string,unknown>,put:(value:BoardObject)=>void,available:(id:string)=>boolean){
+export function interactionOperation(doc:BoardDocument,op:Record<string,unknown>,put:(value:BoardObject)=>void,available:(id:string)=>boolean,
+  native:BoardPlanner,validate:(tx:Transaction)=>{added:readonly string[];updated:readonly string[];removed:readonly string[]}){
   const {id,topicId,config,target,input,end}=op;
   if(!isId(id)||topicId!==undefined&&!isId(topicId))throw new Error("无效的控件或主题编号");
-  const get=lookup(doc),owner=get(id);
-  if(!owner||!available(id))throw new Error("控件缺失、锁定或隐藏 · "+id);
+  const get=lookup(doc),owner=op.op==="control"?makeControl(id,op):get(id);
+  if(!owner||op.op!=="control"&&!available(id))throw new Error("控件缺失、锁定或隐藏 · "+id);
   if(topicId&&(owner.kind!=="mindmap"||!owner.topics[topicId]))throw new Error("主题不存在");
+  if(op.op==="reviewRecords")return reviewRecords(doc,owner,op,put,available);
+  if(op.op==="mapRecords")return mapTableRecords(doc,owner,op,put,available);
   const raw=entry(owner.interaction,topicId),c=raw&&single(raw);
   const basic={id,...(topicId?{topicId}:{})};
   function write(next:Interaction){
@@ -36,12 +43,24 @@ export function interactionOperation(doc:BoardDocument,op:Record<string,unknown>
     put(item);
     return {...basic,kind:next.kind,enabled:!next.disabled};
   }
-  if(op.op==="configureInteraction"){
-    if(!validInteraction(config)||config.script||config.hotspots)throw new Error("需要无脚本的单项配置");
+  if(op.op==="configureInteraction"||op.op==="configureScript"||op.op==="control"){
+    if(!validInteraction(config)||config.hotspots||config.outputs||config.links)throw new Error("请提供单项配置，映射和运行结果由引擎管理");
+    if(op.op==="configureInteraction"&&config.script!==undefined)throw new Error("含脚本请使用 configureScript");
+    if(op.op==="configureScript"&&!config.script)throw new Error("缺少脚本正文");
+    if(!config.script&&(config.command==="script"||config.trigger))throw new Error("缺少脚本正文");
+    if(c?.task&&config.kind!=="task")throw new Error("更改独立任务类型请先在工作台确认");
     mapReferences(config,r=>{if(r.lost||!available(r.id)||!get(r.id))throw new Error("目标不可用 · "+r.id);return r;});
-    return write(config);
+    const next={...config,...(c?.links?{version:2 as const,links:c.links}:{})};
+    if(c?.outputs){
+      if(!next.retain||next.script!==c.script||JSON.stringify(next.aliases)!==JSON.stringify(c.aliases)||
+        JSON.stringify(next.target)!==JSON.stringify(c.target))throw new Error("请先在工作台确认是否清除旧脚本的创建结果");
+      Object.assign(next,{outputs:c.outputs});
+    }
+    if(config.script)checkProgram(next,get);
+    return {...write(next),...(config.script?{compiled:true}:{})};
   }
   if(!c)throw new Error("未找到联动入口");
+  if(op.op==="previewScript")return {...basic,...trialProgram(doc,id,c,op,available,native,validate)};
   if(op.op==="inspectInteraction"){
     const slots:Record<string,Reference>={};
     if(c.target)slots.primary=c.target;
@@ -49,6 +68,7 @@ export function interactionOperation(doc:BoardDocument,op:Record<string,unknown>
     for(const [name,r] of Object.entries(c.aliases??{}))slots["alias."+name]=r;
     c.effects?.forEach((a,i)=>slots["action."+(a.slot??i)]=a.target);
     const issues=problems(c,get);
+    if(c.script)try{checkProgram(c,get);}catch(error){issues.push((error as Error).message);}
     return {...basic,kind:c.kind,field:controlField(c),enabled:!c.disabled,script:!!c.script,slots,issues,valid:!issues.length};
   }
   if(op.op==="setInteractionEnabled"){

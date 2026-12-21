@@ -1,4 +1,4 @@
-import {loadInteractionCommands} from "../features/board-commands.ts";
+import {loadInteractionCommands,scriptHelpForTools,scriptTrials} from "../features/board-commands.ts";
 import {isRecord,objectById} from "../core/document.ts";
 import type {BoardObject} from "../core/document.ts";
 import {flowGroupOf} from "../core/flow-groups.ts";
@@ -66,7 +66,7 @@ function read(h:Hooks,args:Args,live:Live){
   const {editor:e,scene}=h,doc=e.doc,selected=e.selectedIds,status=live.status();
   if(args.baseRevision!==undefined&&args.baseRevision!==status.revision)reject("STALE","Document changed. Read the first page again.");
   if(args.detail==="status"){
-    if(Object.keys(args).some(k=>!["detail","ops","baseRevision"].includes(k)))reject("INVALID","status takes only ops and baseRevision");
+    if(Object.keys(args).some(k=>!["detail","ops","script","baseRevision"].includes(k)))reject("INVALID","status takes only ops, script and baseRevision");
     const ops=args.ops as string[]|undefined;
     const schemas=ops&&Object.fromEntries(ops.map(name=>{
       const schema=operationSchema(name);
@@ -77,7 +77,7 @@ function read(h:Hooks,args:Args,live:Live){
       selection:{count:selected.length,ids:selected.slice(0,10),focusedTopic:h.focusedTopic?.()??null},
       zoom:e.camera.zoom,...(schemas?{schemas}:{})};
   }
-  if(args.ops)reject("INVALID","ops requires detail:status");
+  if(args.ops||args.script!==undefined)reject("INVALID","ops and script require detail:status");
   if(args.detail==="outline"){
     if(args.kind||args.query!==undefined||args.ids||args.scope&&args.scope!=="board")reject("INVALID","Use map and branch to filter an outline");
     return {...status,...readBoardOutline(doc,args,h.boardTitle?.())};
@@ -97,7 +97,7 @@ function read(h:Hooks,args:Args,live:Live){
     }
     return {...status,blockingReasons:live.blockers(),...page};
   }
-  if(args.kind==="topic"||args.kind==="cell"||args.kind==="group")reject("INVALID","Use detail:context to read topics, cells or groups");
+  if(args.kind==="topic"||args.kind==="cell"||args.kind==="group"||args.kind==="interaction"||args.kind==="binding")reject("INVALID","Use detail:context to read topics, cells, groups, bindings or interactions");
   pool??=doc.order;
   if(args.ids!==undefined)for(const id of pool)if(!objectById(doc,id))reject("NOT_FOUND","Unknown object ID: "+id);
   view??=viewport(h);
@@ -171,7 +171,7 @@ function audit(h:Hooks,args:Args){
     ...(args.includeGroups?{groups:readBoardContext(h.editor.doc,{kind:"group",limit:40})}:{})};
 }
 function editCounts(edit:ReturnType<typeof applyCanvasEdits>){
-  return {changed:edit.changed,added:edit.addedIds.length,updated:edit.updatedIds.length,removed:edit.removedIds.length};
+  return {...scriptTrials(edit.results),changed:edit.changed,added:edit.addedIds.length,updated:edit.updatedIds.length,removed:edit.removedIds.length};
 }
 function plan(h:Hooks,args:Args,retain:(ops:readonly CanvasEdit[])=>string){
   const supplied=args.operations as CanvasEdit[]|undefined,repairIds=args.repairIds as string[]|undefined;
@@ -238,7 +238,14 @@ export function createCanvasTools(h:Hooks):CanvasTools{
         if(!isRecord(args))reject("INVALID","Expected an object");
         if(name==="canvas_edit"||name==="canvas_plan")await loadInteractionCommands(args.operations);
         let data:Record<string,unknown>;
-        if(name==="canvas_read")data=read(h,args,live);
+        if(name==="canvas_read"){
+          if(args.detail==="status"&&typeof args.script==="string"){
+            const script=await scriptHelpForTools(args.script);
+            if(signal?.aborted)reject("CANCELLED","The tool call was cancelled");
+            if(h.live()!==live)reject("STALE","Workbench changed. Read the board again.");
+            data={...read(h,args,live),script};
+          }else data=read(h,args,live);
+        }
         else if(name==="canvas_view"||name==="canvas_snapshot"||name==="canvas_media"||name==="canvas_audit"||name==="canvas_plan"){
           const {revision}=live.status(),boardId=h.editor.doc.id;
           const check=()=>{

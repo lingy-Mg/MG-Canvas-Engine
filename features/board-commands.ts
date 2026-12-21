@@ -62,6 +62,11 @@ function keys(input: Record<string, unknown>, allowed: string[]) {
   for (const key of Object.keys(input)) if (!allowed.includes(key)) reject("INVALID", "Unexpected field: " + key);
 }
 const interactionFields={
+  control:["id","x","y","label","width","height","config"],
+  configureScript:["id","config","topicId","group"],
+  previewScript:["id","topicId","group","clicked","selection"],
+  reviewRecords:["id","group","offset","limit","choices"],
+  mapRecords:["id","action","matchBy","row","col","rows","topicId","treeRoot","columnId","task","field","mode","end","keyCol","x","y","template","labels","group","taskGroup"],
   configureInteraction:["id","config","topicId","group"],
   inspectInteraction:["id","topicId","group"],
   previewInteraction:["id","input","end","rules","topicId","group"],
@@ -71,6 +76,10 @@ const interactionFields={
 };
 let interactionPlan:typeof import("./interaction-commands.ts").interactionOperation|undefined;
 /** Only tool calls using the interaction directory need the deferred module. */
+export async function scriptHelpForTools(query:string){
+  const {scriptHelp}=await import("./interaction-commands.ts");
+  try{return scriptHelp(query);}catch(error){reject("INVALID",(error as Error).message);}
+}
 export function loadInteractionCommands(raw:unknown){
   if(interactionPlan||!Array.isArray(raw)||!raw.some(x=>typeof x?.op==="string"&&Object.hasOwn(interactionFields,x.op)))return;
   return import("./interaction-commands.ts").then(api=>{interactionPlan=api.interactionOperation;});
@@ -83,6 +92,12 @@ const structureFields = {
 };
 type StructureOperation = keyof typeof structureFields;
 type OperationResult = {index:number;op:StructureOperation|keyof typeof interactionFields|"arrange"|"mindmap"|"flowchart"|"card"|"table"|"fitTableRows"|"transformGroup"} & Record<string,unknown>;
+export function scriptTrials(results:readonly OperationResult[]=[]){
+  const trials=results.filter(r=>r.op==="previewScript");
+  if(!trials.length)return {};
+  return {scriptTrials:trials.slice(0,8).map(({id,topicId,added,updated,removed,writes,requiresConfirmation})=>
+    ({id,topicId,added,updated,removed,writes,requiresConfirmation})),trialCount:trials.length};
+}
 function newId(value:unknown,prefix:string,exists:(id:string)=>boolean):string {
   if(value!==undefined){
     if(!isId(value))reject("INVALID","Invalid new " + prefix + " ID");
@@ -250,9 +265,9 @@ function planSelectedFlow(editor:EditorSession, doc:BoardDocument, op:Record<str
 }
 /** Native planning for a script only accepts operations constructed by the host.
  * Staged changes are private until the caller confirms the complete transaction. */
-export function planBoardOperations(editor:EditorSession,prior:Transaction,operations:readonly unknown[]):Transaction{
+export function planBoardOperations(editor:EditorSession,prior:Transaction,operations:readonly unknown[],base=editor.history):Transaction{
   if(!operations.length)return prior;
-  const seed=prior.patches.length?dispatch(editor.history,prior).state:editor.history;
+  const seed=prior.patches.length?dispatch(base,prior).state:base;
   const {patches,assets}=prepare(editor,operations,true,undefined,seed);
   if(assets.length)throw new Error("资源导入需要单独确认");
   return {...prior,patches:[...prior.patches,...patches]};
@@ -308,7 +323,9 @@ function prepare(editor: EditorSession, input: unknown,detachEdgesOnRemove:boole
     if(Object.hasOwn(interactionFields,name)){
       if(!interactionPlan)reject("INVALID","Interaction tools have not loaded");
       const current=stagedDocument(),hidden=editor.hiddenIdsFor(current);
-      const result=interactionPlan(current,op,put,id=>!!objectById(current,id)&&!hidden.has(id)&&!editor.isLocked(id));
+      if(name==="control")newId(string(op.id,"id"),"control",key=>objects.has(key)||Object.hasOwn(current.assets,key)||Object.hasOwn(current.flowGroups?.members??{},key));
+      const result=interactionPlan(current,op,put,id=>!!objectById(current,id)&&!hidden.has(id)&&!editor.isLocked(id),
+        (prior,ops)=>planBoardOperations(editor,prior,ops,staged),tx=>dispatch(staged,tx).changeSet);
       results.push({index,op:name as keyof typeof interactionFields,...result});
       return;
     }

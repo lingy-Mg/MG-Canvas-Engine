@@ -1,6 +1,7 @@
 import {isImageAsset,objectById} from "../core/document.ts";
 import type {BoardDocument,BoardObject,Id} from "../core/document.ts";
 import {flowGroupOf,groupUnit} from "../core/flow-groups.ts";
+import {address} from "../core/binding-keys.ts";
 import {filePreview,previewFormat} from "./file-preview.ts";
 import {walkTopics} from "../core/topic-tree.ts";
 import {completedTopicIds} from "./mindmap-completion.ts";
@@ -10,7 +11,7 @@ import {DEFAULT_SECTION_TITLE} from "../core/section.ts";
 
 export const CONTEXT_FORMAT="mgcanvas-context/1";
 const TEXT_LIMIT=512;
-export type ContextKind=BoardObject["kind"]|"topic"|"cell"|"group";
+export type ContextKind=BoardObject["kind"]|"topic"|"cell"|"group"|"interaction"|"binding";
 export type ContextQuery={ids?:readonly Id[];kind?:ContextKind;query?:string;offset?:number;limit?:number};
 type Entry={kind:ContextKind;id:Id;topicId?:Id;text?:string}&Record<string,unknown>;
 
@@ -50,18 +51,38 @@ function* contextEntries(doc:BoardDocument,ids:readonly Id[],kind:ContextKind|un
   }
   for(const id of ids){
     const item=doc.objects[id];
+    if(kind==="binding"){
+      for(const link of item.interaction?.links??[]){
+        const {cell,task,field,both}=link;
+        yield {kind,id,cell,task,field,both:!!both,text:[id,task.id,task.topicId,field].filter(Boolean).join(" · ")};
+      }
+      continue;
+    }
+    if(kind==="interaction"){
+      const c=item.interaction;
+      if(!c)continue;
+      const label=(objectEntry(doc,item) as Entry).text??id;
+      for(const config of [c,...c.hotspots??[]]){
+        const topicId=config.sourceTopic;
+        const title=topicId&&item.kind==="mindmap"?item.topics[topicId]?.text:label;
+        yield {kind,id,topicId,text:[title,config.kind,config.command].filter(Boolean).join(" · "),control:config.kind,
+          version:config.version,enabled:!config.disabled,script:!!config.script,trigger:config.trigger,
+          target:config.target,field:config.field,actions:config.effects?.length,links:config.links?.length};
+      }
+      continue;
+    }
     if(!kind||kind===item.kind)yield objectEntry(doc,item);
     if(item.kind==="mindmap"&&(!kind||kind==="topic")){
       const completed=completedTopicIds(item);
       for(const {topic,parentId,depth,position} of walkTopics(item)){
         yield {kind:"topic",id,topicId:topic.id,parentId,depth,position,collapsed:topic.collapsed,
           completed:completed.has(topic.id),...(topic.date?{date:topic.date}:{}),...(topic.endDate?{endDate:topic.endDate}:{}),...(topic.note?{hasNote:true}:{}),
-          childCount:topic.childIds.length,text:topic.text};
+          ...(topic.work?{work:topic.work}:{}),childCount:topic.childIds.length,text:topic.text};
       }
     }
     if(item.kind==="table"&&(!kind||kind==="cell")){
       for(const [row,cells] of item.cells.entries())for(const [col,cell] of cells.entries()){
-        yield {kind:"cell",id,row,col,text:cell.text};
+        yield {kind:"cell",id,row,col,text:cell.text,...(item.bindingKeys?{rowKey:item.bindingKeys.rows[row],colKey:item.bindingKeys.cols[col]}:{})};
       }
     }
   }
@@ -83,6 +104,11 @@ export function readBoardContext(doc:BoardDocument,{ids,kind,query,offset=0,limi
     if(pattern&&!match&&!pattern.test(entry.topicId??entry.id))continue;
     if(skipped<offset){skipped++;continue;}
     if(entries.length===limit){nextOffset=offset+entries.length;break;}
+    // Resolve stable keys only for returned rows, after filtering and paging.
+    if(entry.kind==="binding"){
+      const table=doc.objects[entry.id];
+      if(table.kind==="table")Object.assign(entry,address(table,entry.cell as import("../core/interactions.ts").Reference));
+    }
     if(entry.text!==undefined&&entry.text.length>TEXT_LIMIT){
       const start=graphemePrefix(source,Math.max(0,(match?.index??0)-80)).length;
       entries.push({...entry,text:graphemePrefix(source.slice(start),TEXT_LIMIT),textTruncated:true});
@@ -93,7 +119,7 @@ export function readBoardContext(doc:BoardDocument,{ids,kind,query,offset=0,limi
     for(const entry of entries)if(locked.has(entry.id))entry.savedLock=true;
   }
   if(doc.flowGroups)for(const entry of entries){
-    if(entry.kind!=="topic"&&entry.kind!=="cell")continue;
+    if(entry.kind!=="topic"&&entry.kind!=="cell"&&entry.kind!=="interaction"&&entry.kind!=="binding")continue;
     const group=flowGroupOf(doc,entry.id);
     if(group)entry.group=group;
   }

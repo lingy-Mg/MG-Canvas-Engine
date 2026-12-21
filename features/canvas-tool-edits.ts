@@ -12,7 +12,7 @@ type EdgeOp={op:"edge";id:string;from:string;to:string;fromPort?:PortId;toPort?:
 export type CanvasEdit=NodeOp|EdgeOp|{op:"update";id:string;group?:string;fields:Record<string,unknown>}|{op:"remove";id:string;group?:string}|
   {op:"create"|"addImage"|"addAttachment";value:{id:string;kind:string};[field:string]:unknown}|
   {op:"groups"|"groupObjects"|"ungroup"|"transformGroup"|"setGroupLocked"|"setLocked"|"arrange"|"layoutFlow"|"order"|"theme";[field:string]:unknown}|
-  {op:"configureInteraction"|"inspectInteraction"|"previewInteraction"|"rebindInteraction"|"triggerInteraction"|"setInteractionEnabled"|"table"|"fitTableRows"|"card"|"mindmap"|"addTopic"|"deleteTopic"|"moveTopic"|"setMapLayout"|"setBranchSide"|"setTopicCompletion"|"addDownstream";id:string;[field:string]:unknown}|
+  {op:"control"|"configureScript"|"previewScript"|"reviewRecords"|"mapRecords"|"configureInteraction"|"inspectInteraction"|"previewInteraction"|"rebindInteraction"|"triggerInteraction"|"setInteractionEnabled"|"table"|"fitTableRows"|"card"|"mindmap"|"addTopic"|"deleteTopic"|"moveTopic"|"setMapLayout"|"setBranchSide"|"setTopicCompletion"|"addDownstream";id:string;[field:string]:unknown}|
   {op:"topic";id:string;group?:string;topicId:string;fields:Record<string,unknown>}|{op:"cell";id:string;group?:string;row:number;col:number;text:string};
 function fail(index:number,id:string,message:string,code="INVALID"):never{
   const error=new CommandError(code,message+" ("+id+")");error.operationIndex=index;error.path="arguments.operations["+index+"]";throw error;
@@ -31,7 +31,7 @@ function edge(op:EdgeOp):Connector{
 export function applyCanvasEdits(editor:EditorSession,vault:AssetVault,operations:readonly CanvasEdit[],label="AI 画布编辑"){
   const doc:BoardDocument=editor.doc,planned=new Set<string>();
   for(const op of operations){
-    if(op.op==="node"||op.op==="card")planned.add(op.id);
+    if(op.op==="node"||op.op==="card"||op.op==="control")planned.add(op.id);
     if((op.op==="create"||op.op==="addImage")&&op.value.kind==="shape")planned.add(op.value.id);
   }
   const native=operations.map((op,index)=>{

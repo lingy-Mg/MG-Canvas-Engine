@@ -35,6 +35,8 @@ const commands:Record<string,Field>={
   "content.set":"text","content.append":"text","note.set":"note","cell.set":"text","value.set":"value"
 };
 const pure=["number","concat","trim","contains","length","round","min","max","clamp","abs","coalesce","addDays","daysBetween"];
+/** Names used by the on-demand AI directory, derived from the parser. */
+export function scriptBasics(){return {writes:{...commands},functions:[...pure]};}
 export {commands as basicWrites,pure as pureFunctions};
 const bad=(message:string):never=>{throw new Error(message);};
 const bool=(v:Scalar)=>typeof v==="boolean"?v:bad("条件必须是布尔值");

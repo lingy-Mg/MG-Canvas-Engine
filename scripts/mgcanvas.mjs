@@ -18,7 +18,7 @@ import { pack, verifyArchive } from "./ai/archive.mjs";
 import { renderPng } from "./ai/png.mjs";
 
 const flags={
-  help:[], capabilities:[], new:["out","id","format","ops"], serve:["file","session","port"],
+  help:[], capabilities:["script"], new:["out","id","format","ops"], serve:["file","session","port"],
   audit:["file","session","id","gap","min-font-px","zoom","offset","limit","rev"],
   inspect:["file","session","id","map","kind"], context:["file","session","id","kind","query","offset","limit","rev"], status:["file","session"],
   outline:["file","session","map","branch","depth","ids","offset","limit","rev"],
@@ -39,7 +39,7 @@ const help={protocol:"mgcanvas-cli/1",usage:"node scripts/mgcanvas.mjs COMMAND -
     batching:"Operations use preceding staged edits. A successful batch is one session undo step. results entries for arrange and the structural commands carry their zero-based operation index; a live replay/receipt returns the original results.",
   },
   context:{format:CONTEXT_FORMAT,usage:"context --file PATH | --session DESCRIPTOR [--id OBJECT_ID] [--kind KIND] [--query TEXT] [--offset N] [--limit N] [--rev REVISION]",
-    entries:"Same compact entries as canvas_read detail:context. kind also accepts topic, cell and group. Use nextOffset and the same revision (--rev) for the next page."},
+    entries:"Same compact entries as canvas_read detail:context. kind also accepts topic, cell, interaction, binding and group. Use nextOffset and the same revision (--rev) for the next page."},
   editState:{read:"edit-state --session DESCRIPTOR [--id ID] returns selectedIds, focusedTopic, selectedTopics, busy, activeDraft, blockingReasons, locked/hidden layers, hiddenBy endpoint IDs and stateRevision. No field values or draft text.",
     write:"set-layer --session DESCRIPTOR --id ID --rev STATE_REVISION --locked true|false OR --visible true|false. One explicit layer, no document write or undo step. Returns affectedIds. Showing a bound line can show its endpoints, matching the UI; visibility never changes locks. Read state after a lost reply.",
     blockers:["INSPECTOR_DRAFT","INSPECTOR_FOCUS","TEXT_EDITOR","MIND_TOPIC_DRAFT","PROPERTY_PREVIEW","POINTER_GESTURE","INK_STROKE","FLOW_EDIT","PATH_DRAFT","PATH_TOOL","IMPORTING","REOPENING","SAVING","EDITOR_BUSY"]},
@@ -113,6 +113,10 @@ async function main() {
   const {command,opts}=parse(process.argv.slice(2));
   const format=opts.format;
   if(format!==undefined&&!["legacy","editable","archive"].includes(format))reject("USAGE","Expected --format archive, editable or legacy");
+  if(command==="capabilities"&&opts.script!==undefined){
+    const {scriptHelpForTools}=await import("../features/board-commands.ts");
+    print({script:await scriptHelpForTools(opts.script)});return;
+  }
   if(command==="help"||command==="capabilities"){print(help);return;}
   if(command==="new"){
     const document={schemaVersion:1,id:opts.id??"board-"+randomUUID(),theme:"paper",order:[],objects:{},assets:{}};
@@ -121,7 +125,7 @@ async function main() {
     const doc=initial?.editor.doc??document,vault=initial?.vault??new AssetVault();
     const encoded=format===undefined||format==="archive"?await archiveBytes(doc,vault):
       encodeProject(doc,vault,undefined,format);
-    const review=initial?await checkCreatedBoard(encoded,doc,vault):{};
+    const review=initial?await checkCreatedBoard(encoded,doc,vault,initial.results):{};
     const output=await newOutput(path,encoded);
     print({source:"disk",...output,revision:(await openOutline(path)).revision,...review});return;
   }
