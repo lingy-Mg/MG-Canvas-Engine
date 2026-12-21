@@ -64,7 +64,8 @@ import {textProperties} from "./text-properties.ts";
 import {shapeProperties} from "./shape-properties.ts";
 import {calendarEditor,calendarProperties} from "./calendar-editor.ts";
 import {calendarCell,calendarHit,calendarMonth,createCalendar,localDay} from "../features/calendar.ts";
-import {calendarOverflow} from "../scene/calendar-layout.ts";
+import {calendarDayView} from "../scene/calendar-layout.ts";
+import {calendarHoliday} from "../features/calendar-holidays.ts";
 import {sectionProperties} from "./section-properties.ts";
 import type {MovePlan} from "../session/transform.ts";
 import {mindProperties} from "./topic-properties.ts";
@@ -691,7 +692,7 @@ editor.onHiddenEdit=()=>{savedHint="本次操作会修改隐藏图层，先显�
 editor.onLockedEdit=()=>{savedHint="本次操作涉及锁定对象，请先选中并解锁。";updateStatus();};
 let storageRead:"checking"|"ready"|"failed"="checking";
 let unopenedLocalBoard=false;
-const copyLabels={calendar:"日历副本",scripted:"脚本与表格映射副本",interactions:"联动副本",objects:"分组与锁定副本",section:"区域框副本",table:"表格副本",group:"流程组副本",curve:"曲线副本",path:"路径副本",ink:"手写副本",protected:"当前副本",indexed:"旧主副本",fallback:"旧备用"};
+const copyLabels={holidays:"自定义节日副本",calendar:"日历副本",scripted:"脚本与表格映射副本",interactions:"联动副本",objects:"分组与锁定副本",section:"区域框副本",table:"表格副本",group:"流程组副本",curve:"曲线副本",path:"路径副本",ink:"手写副本",protected:"当前副本",indexed:"旧主副本",fallback:"旧备用"};
 let activeCopy:CopySlot|undefined, defaultCopy:CopySlot|undefined;
 let importedVersion:BoardDocument["schemaVersion"]|undefined;
 let hasStorage=false, requireChoice=false, unreadableCopy=false;
@@ -1312,7 +1313,7 @@ function updateStatus() {
     auto?auto:
     unopenedLocalBoard?"已有本地画板，覆盖前会询问":
     (editor.doc.schemaVersion>=9||(importedVersion??0)>=9)&&!localCopies?.hasIndexed()?"浏览器不能保存联动副本，请导出项目":
-    activeCopy&&target==="calendar"&&activeCopy!==target?(localCopies!.vacant(target)?"首次保存会另建日历副本，保留原件":"日历副本已有数据或无法核对，请重开或导出"):
+    activeCopy&&(target==="calendar"||target==="holidays")&&activeCopy!==target?(localCopies!.vacant(target)?"首次保存会另建日历副本，保留原件":"日历副本已有数据或无法核对，请重开或导出"):
     activeCopy&&(target==="interactions"||target==="scripted")&&activeCopy!==target?(localCopies!.vacant(target)?"首次保存会另建联动副本，保留原件":"联动副本已有数据或无法核对，请重开或导出"):
     (editor.doc.schemaVersion===8||importedVersion===8)&&!localCopies?.hasIndexed()?"浏览器不能保存分组与锁定副本，请导出项目":
     activeCopy&&target==="objects"&&activeCopy!==target?(localCopies!.vacant("objects")?"首次保存会另建分组与锁定副本，保留原件":"分组与锁定副本已有数据或无法核对，请重开或导出"):
@@ -2828,7 +2829,7 @@ function startCanvasPointer(event:PointerEvent,finishedText:boolean){
       if(action)nodeTap={id:event.pointerId,start:p,finish:release=>{
         if(editor.doc.objects[item.id]!==item||editor.selection!==item.id||editor.busy||reopening)return;
         if(action.today)dayEditor.today(item.id);
-        if(action.day)dayEditor.open(item,action.day,release.clientX,release.clientY,calendarOverflow(item,action.day,point,editor.camera.zoom));
+        if(action.day)dayEditor.open(item,action.day,release.clientX,release.clientY,calendarDayView(item,action.day,point,editor.camera.zoom));
         else if(action.month&&action.month!==item.month)editor.commitEdit({label:"切换日历月份",
           patches:[{op:"putObject",value:calendarMonth(item,action.month)}]},editor.generation);
       }};
@@ -5490,7 +5491,7 @@ async function save(){
   if(reopening||textOverlay.active||ink.drawing||!canSaveLocally())return;
   const target=writeSlot();if(!target)return;
   const seed=target!=="fallback"&&activeCopy!==target;
-  const seedMessage=target==="calendar"?"另建日历副本？原有画板会保留。":target==="objects"?"另建分组与锁定副本？原有画板会保留。":target==="section"?"另建区域框副本？原有画板会保留。":target==="table"?"另建表格副本？原有画板会保留。":target==="group"?"另建流程组副本？原有画板会保留。":target==="curve"?"另建曲线副本？直线路径、手写和普通画板会保留。":target==="path"?"另建路径副本？旧版画板和手写副本将保留。":target==="ink"?"另建手写副本？旧版画板将保留。":"从旧副本另建当前副本？原来的旧副本会保留。";
+  const seedMessage=target==="calendar"||target==="holidays"?"另建日历副本？原有画板会保留。":target==="objects"?"另建分组与锁定副本？原有画板会保留。":target==="section"?"另建区域框副本？原有画板会保留。":target==="table"?"另建表格副本？原有画板会保留。":target==="group"?"另建流程组副本？原有画板会保留。":target==="curve"?"另建曲线副本？直线路径、手写和普通画板会保留。":target==="path"?"另建路径副本？旧版画板和手写副本将保留。":target==="ink"?"另建手写副本？旧版画板将保留。":"从旧副本另建当前副本？原来的旧副本会保留。";
   if(seed&&(saving||!window.confirm(seedMessage)))return;
   if(!seed&&unopenedLocalBoard&&(saving||!window.confirm("保存当前画板会覆盖尚未打开的本地画板。仍要覆盖吗？")))return;
   saving++;savedHint=undefined;updateStatus();
@@ -5571,9 +5572,10 @@ function restoreTextDraft(draft:TextDraft){
   if(t.kind==="calendar"){
     const item=objectById(editor.doc,t.id);
     if(item?.kind==="calendar"&&item.month===t.day.slice(0,7)&&(item.entries[t.day]??"")===t.before&&
+      (t.beforeHoliday===undefined||calendarHoliday(t.day,item)===t.beforeHoliday)&&
       !editor.isLocked(t.id)&&!editor.isHidden(t.id)){
       editor.select(t.id);
-      dayEditor.open(item,t.day,unobstructedWidth()/2,innerHeight/2,false,draft);
+      dayEditor.open(item,t.day,unobstructedWidth()/2,innerHeight/2,"write",draft);
     }
     return;
   }

@@ -43,7 +43,7 @@ const help={protocol:"mgcanvas-cli/1",usage:"node scripts/mgcanvas.mjs COMMAND -
   editState:{read:"edit-state --session DESCRIPTOR [--id ID] returns selectedIds, focusedTopic, selectedTopics, busy, activeDraft, blockingReasons, locked/hidden layers, hiddenBy endpoint IDs and stateRevision. No field values or draft text.",
     write:"set-layer --session DESCRIPTOR --id ID --rev STATE_REVISION --locked true|false OR --visible true|false. One explicit layer, no document write or undo step. Returns affectedIds. Showing a bound line can show its endpoints, matching the UI; visibility never changes locks. Read state after a lost reply.",
     blockers:["INSPECTOR_DRAFT","INSPECTOR_FOCUS","TEXT_EDITOR","MIND_TOPIC_DRAFT","PROPERTY_PREVIEW","POINTER_GESTURE","INK_STROKE","FLOW_EDIT","PATH_DRAFT","PATH_TOOL","IMPORTING","REOPENING","SAVING","EDITOR_BUSY"]},
-  geometry:"Integer world coordinates and sizes; rotations in radians. Nested fields replace one whole field.",
+  geometry:"Integer world coordinates and sizes; rotations in radians. Nested fields replace one whole field except calendar holidays, merged by date.",
   targets:{disk:"apply checks the file revision and saves atomically",session:"apply is one undo step in the open page; save writes the attached file"},
   png:{scope:"Whole committed board by default; --id renders that object alone, resolving bound endpoints against the board. Includes locally hidden layers. Drafts and selection overlays are excluded.",
     scale:`auto (default) fits in 1600x1200 at up to 1 px/world unit; explicit 0.05–8. Light grid on ${canvasThemes.light.bg}, DPR 1, 24px padding, max 4096px/side and 8388608 pixels. Empty board 256x192.`,

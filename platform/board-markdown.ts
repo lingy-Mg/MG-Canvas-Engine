@@ -6,6 +6,7 @@ import {walkTopics} from "../core/topic-tree.ts";
 import {completedTopicIds} from "../features/mindmap-completion.ts";
 import {escapeMarkdownLine} from "../features/mindmap-markdown.ts";
 import {normalizeBreaks} from "../features/text-layout.ts";
+import {calendarHoliday} from "../features/calendar-holidays.ts";
 import {encodeBase64} from "./project.ts";
 import {DEFAULT_SECTION_TITLE} from "../core/section.ts";
 
@@ -152,8 +153,14 @@ export function encodeBoardMarkdown(doc:BoardDocument,title:string,media?:Markdo
     if(item.content.kind==="sticky")return ["### 便签\n\n"+(plainMarkdown(item.label)||"（空白）")];
     return ["### Markdown 文档\n\n"+(item.label.trim()?quoteMarkdown(item.label):"（空白）")];
   }));
-  section("日历",positioned.filter(item=>item.kind==="calendar").map(({month,entries})=>
-    ["### "+month,...Object.keys(entries).sort().map(day=>"- "+day+"  "+entries[day].split("\n").map(inline).join("、"))].join("\n")));
+  section("日历",positioned.filter(item=>item.kind==="calendar").map(item=>{
+    const days=new Set(Object.keys(item.entries));
+    for(const [day,name] of Object.entries(item.holidays??{}))if(name)days.add(day);
+    return ["### "+item.month,...[...days].sort().map(day=>{
+      const holiday=calendarHoliday(day,item),notes=item.entries[day];
+      return "- "+day+(holiday?" 【"+inline(holiday)+"】":"")+(notes?"  "+notes.split("\n").map(inline).join("、"):"");
+    })].join("\n");
+  }));
   section("表格",positioned.filter(item=>item.kind==="table").map(({cells})=>{
     const [header,...body]=cells.map(row=>"| "+row.map(cell=>inline(cell.text)).join(" | ")+" |");
     return [header,"| "+cells[0].map(()=>"---").join(" | ")+" |",...body].join("\n");

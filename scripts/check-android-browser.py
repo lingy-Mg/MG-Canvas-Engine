@@ -575,6 +575,9 @@ def check_phone_calendar(page):
     panel = page.locator("#calendar-editor")
     field = panel.locator("textarea")
     field.fill("当天安排")
+    holiday = panel.locator("#calendar-holiday")
+    holiday.fill("纪念日")
+    assert panel.evaluate("e=>e.scrollWidth<=e.clientWidth")
     panel.locator("[data-mode=list]").tap()
     panel.locator("input[type=checkbox]").tap()
     assert panel.evaluate("e=>e.scrollWidth<=e.clientWidth")
@@ -582,6 +585,9 @@ def check_phone_calendar(page):
     panel.locator("[data-copy]").tap()
     panel.locator("[data-mode=write]").tap()
     expect(field).to_have_value("✓ 当天安排")
+    assert holiday.input_value() != "纪念日"
+    panel.locator("[data-prev]").tap()
+    expect(holiday).to_have_value("纪念日")
     assert page.evaluate("() => window.__MGCANVAS_ANDROID_BACK__()")
     expect(panel).to_be_hidden()
 

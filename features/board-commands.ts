@@ -11,6 +11,7 @@ import { arrangeCommands, isArrangeCommand, planArrange } from "./arrange.ts";
 import { newMindDraft, planTopicAddition, planTopicDeletion, planTopicMove, topSide, withBranchSide, withMindLayout, withTopicInput, withTopicRows } from "./mindmap.ts";
 import {markdownOutline} from "./mindmap-markdown.ts";
 import {withTopicCompletion} from "./mindmap-completion.ts";
+import {editHolidays} from "./calendar-holidays.ts";
 import {minimumCardWidth,newCard} from "./card-content.ts";
 import {planCanvasFlow} from "./canvas-flow-plan.ts";
 import {CommandError} from "./command-error.ts";
@@ -531,6 +532,12 @@ function prepare(editor: EditorSession, input: unknown,detachEdgesOnRemove:boole
       if(fields.note===null)delete topic.note;
       put({...current, topics:{...current.topics, [topicId]:topic as Topic}});
     } else {
+      if(current.kind==="calendar"&&Object.hasOwn(fields,"holidays")){
+        const {holidays,...other}=fields;
+        const calendar=editHolidays(current,record(holidays));
+        put({...calendar,...other} as BoardObject);
+        return;
+      }
       const next={...current,...fields};
       if(fields.note===null&&(next.kind==="shape"||next.kind==="connector"))delete next.note;
       put(next as BoardObject);

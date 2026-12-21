@@ -33,7 +33,8 @@ export class LayerSearch {
   private matches(item:BoardObject,query:string):boolean{
     let name=this.names.get(item);
     if(name===undefined){
-      const notes=item.kind==="calendar"?Object.entries(item.entries).map(([day,value])=>"\n"+day+"\n"+value).join(""):"";
+      const notes=item.kind==="calendar"?[...Object.entries(item.entries),...Object.entries(item.holidays??{}).filter(([,name])=>name)]
+        .map(([day,value])=>"\n"+day+"\n"+value).join(""):"";
       name=layerQuery(layerName(item)+notes);
       this.names.set(item,name);
     }

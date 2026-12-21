@@ -1423,6 +1423,10 @@ input.desktop-file-name{width:280px;user-select:text;background:var(--surface);b
 #calendar-editor .day-modes{background:var(--well);border-radius:8px;padding:3px;margin:8px 0 10px}
 #calendar-editor .day-modes button{flex:1;padding:6px 2px;color:var(--muted);font-weight:500}
 #calendar-editor .day-modes button[aria-pressed=true]{color:var(--accent-ink);background:var(--surface);box-shadow:0 1px 4px #0002}
+#calendar-editor .day-holiday{margin:0 0 8px;gap:8px;color:var(--muted)}
+.day-holiday label{flex:none}
+#calendar-editor #calendar-holiday{padding:5px 8px;font-size:14px}
+#calendar-editor .day-holiday button{padding:4px;font-size:12px;color:var(--accent-ink)}
 #calendar-editor .day-list,.day-results{max-height:min(310px,40vh);overflow:auto;overscroll-behavior:contain}
 .day-list>div{display:grid;grid-template-columns:minmax(0,1fr) 77px auto;align-items:center;gap:4px;padding:5px 0}
 .day-list>div+div,.day-results button+button{border-top:1px solid var(--line)}

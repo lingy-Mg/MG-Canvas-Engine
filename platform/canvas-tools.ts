@@ -2,6 +2,7 @@ import {MAX_CELL_TEXT,MAX_TABLE_AXIS} from "../core/table.ts";
 import {textFamilies} from "../core/text-style.ts";
 import {MIND_LAYOUTS,MAX_ELEMENT_NOTE} from "../core/document.ts";
 import {MAX_CARD_TEXT} from "../core/card.ts";
+import {MAX_HOLIDAY_NAME} from "../core/calendar.ts";
 import {drawingShapes,flowDirections} from "../features/flow-drawing-model.ts";
 import {MAX_LABEL_LENGTH,MAX_TOPIC_LENGTH} from "../features/plain-text.ts";
 import {arrangeCommands} from "../features/arrange.ts";
@@ -46,7 +47,9 @@ const endpoint:ToolSchema={oneOf:[
   schemaObject({kind:{const:"free"},point},["kind","point"]),
 ]};
 const note:ToolSchema={type:["string","null"],maxLength:MAX_ELEMENT_NOTE,minLength:1,description:"Nonblank note or null to clear."};
-const updateFields:ToolSchema={type:"object",properties:{at:point,origin:point,width:size,height:size,labelFontSize,labelDirection,from:endpoint,to:endpoint,note},
+const holidays:ToolSchema={type:"object",additionalProperties:{type:["string","null"],maxLength:MAX_HOLIDAY_NAME},
+  description:"Calendar only. Merge YYYY-MM-DD keys independently of schedules. Set a single-line label, empty string to hide, or null to restore that date's default."};
+const updateFields:ToolSchema={type:"object",properties:{at:point,origin:point,width:size,height:size,labelFontSize,labelDirection,from:endpoint,to:endpoint,note,holidays},
   description:"Changed native fields only, e.g. {label}, {at:{x,y}} or {text}. To rewire a connector, set from or to to {kind:'anchor',objectId,portId}. For a mind-map port, use the map as objectId, add topicId, and choose east or west. Use canvas_read detail full to inspect other fields."};
 const group={...stableId,description:"Immediate parent group ID from context. Required for a grouped object."};
 const nativeObject:ToolSchema={type:"object",required:["id","kind"],properties:{id:stableId,

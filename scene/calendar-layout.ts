@@ -12,7 +12,7 @@ function palette(item:CalendarObject,dark:boolean){
   const ink=item.color??mixHexColor(paper,base,.88);
   const tag=mixHexColor(paper,item.accent,dark ? .2 : .12);
   return {paper,ink,tag,accent:item.accent,onAccent:contrastInk(item.accent),
-    rest:paintWithContrast("#168455",paper),work:paintWithContrast("#b96423",paper),
+    holiday:paintWithContrast("#168455",paper),
     edge:mixHexColor(paper,base,.15),weekend:mixHexColor(paper,base,.04),
     muted:paintWithContrast(mixHexColor(paper,base,.54),paper),
     label:item.color??paintWithContrast(mixHexColor(ink,item.accent,.35),tag)};
@@ -30,15 +30,16 @@ function preview(grid:ReturnType<typeof calendarGrid>,zoom:number,lines:number){
   return {level,scale,pitch,visible};
 }
 
-/** Only a tap on the overflow caption switches directly to the complete checklist. */
-export function calendarOverflow(item:CalendarObject,day:string,point:Point,zoom:number){
+/** Keep holiday and overflow taps in sync with the painted detail level. */
+export function calendarDayView(item:CalendarObject,day:string,point:Point,zoom:number){
   const grid=calendarGrid(item),cell=grid.cells.find(c=>c.day===day);
-  if(!cell||!item.entries[day])return false;
-  const total=item.entries[day].split("\n").length;
-  const {level,scale,pitch,visible}=preview(grid,zoom,item.lines),shown=visible(total);
-  const local=worldToLocal(point,item);
-  return level!==0&&shown<total&&local.x>=cell.x&&local.x<cell.x+grid.cw&&
-    Math.abs(local.y-cell.y-40*scale-shown*pitch)<=9*scale;
+  if(!cell)return "write";
+  const {level,scale,pitch,visible}=preview(grid,zoom,item.lines);
+  const local=worldToLocal(point,item),x=local.x-cell.x,y=local.y-cell.y;
+  if(!level||x<0||x>=grid.cw||y<0||y>=grid.rh)return "write";
+  if(calendarHoliday(day,item)&&x>=34*scale&&y<=31*scale)return "holiday";
+  const total=item.entries[day]?.split("\n").length??0,shown=visible(total);
+  return shown<total&&Math.abs(y-40*scale-shown*pitch)<=9*scale?"list":"write";
 }
 
 /** Keep only the visible month in exported primitives. Zoom never changes the document or hit boxes. */
@@ -82,13 +83,15 @@ export function calendarLayout(item:CalendarObject){
     for(let row=0;row<rows;row++)rect(0,top+rh*row,w,u,"edge");
     for(const {day,number,x,y} of cells){
       const s=level?scale:u;
-      const holiday=item.weekends?calendarHoliday(day):undefined;
+      const holiday=calendarHoliday(day,item);
       const cx=x+(level?18*s:cw/2),cy=y+(level?17:14)*s;
       if(today===day)rect(cx-12*s,cy-12*s,24*s,24*s,"accent",12*s/u);
-      label(String(number),cx,cy,14*s/u,today===day?"onAccent":holiday?holiday.work?"work":"rest":"ink",today===day?700:500,"center");
+      label(String(number),cx,cy,14*s/u,today===day?"onAccent":"ink",today===day?700:500,"center");
       if(holiday&&level){
-        const text=holiday.work?"班":cw>=100*s?holiday.name+" 休":"休";
-        label(text,x+cw-((text.length*5)+8)*s,cy,11*s/u,holiday.work?"work":"rest",500,"center",cw-38*s);
+        const max=cw-40*s;
+        const [text]=textRows(holiday,max,11*s,{maxLines:1});
+        const labelWidth=Math.min(max,Array.from(text).length*11*s);
+        label(text,x+cw-7*s-labelWidth/2,cy,11*s/u,"holiday",500,"center",labelWidth);
       }
       const notes=item.entries[day]?.split("\n");
       if(!notes)continue;

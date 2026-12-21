@@ -28,7 +28,7 @@ const details={
   mindmap:{required:["x","y","markdown"],optional:["id","rootId","layout"],layout:MIND_LAYOUTS,limits:"Integer world coordinates for the root. Supply id and rootId when adding topics in the same batch."},
   flowchart:{required:[],optional:["mermaid","graph","origin"],limits:"Exactly one of mermaid or graph. Specify origin on a nonempty board. Use the returned nodeIdMap and edgeIdMap."},
   create:{required:["value"],limits:"Complete native object with unused ID. Reuse an existing asset by its assetId. Use inspect --id to see full fields."},
-  update:{required:["id","fields"],optional:["group"],limits:"Supply only changed native fields. Nested fields replace the whole old field. Use note:null to remove a note. Grouped objects need the immediate group ID."},
+  update:{required:["id","fields"],optional:["group"],limits:"Supply only changed native fields. Nested fields replace the whole old field except calendar holidays, which merge by YYYY-MM-DD (single-line name up to 32 UTF-16 units, empty string hides, null restores). Use note:null to remove a note. Grouped objects need the immediate group ID."},
   remove:{required:["id"],optional:["group"],limits:"Supply the direct parent group ID for members. On disk, explicitly remove or rebind incident connectors in the same batch."},
   cell:{required:["id","row","col","text"],optional:["group"],limits:"Zero-based row and column of a native table. Keeps the cell style. Supply the direct group ID for a grouped table."},
   order:{required:["ids"],limits:"All board object IDs exactly once, bottom to top. Prefer arrange for local changes."},

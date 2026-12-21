@@ -137,6 +137,37 @@ def verify_calendar(context, url):
     page.mouse.click(1150, 510)
     before = current()
     assert before["entries"] == {"2024-02-29": "现场复核"}
+    # Sunday-first February 10 is in column seven, row two. Click the label itself.
+    festival = (x + cal["width"] - 21, y + 200)
+    page.mouse.click(*festival)
+    holiday = panel.locator("#calendar-holiday")
+    expect(holiday).to_be_focused()
+    expect(holiday).to_have_value("春节")
+    holiday.fill("新春")
+    panel.locator("[data-save]").click()
+    assert current()["holidays"] == {"2024-02-10":"新春"}
+    page.mouse.click(*festival)
+    panel.locator("[data-reset-holiday]").click()
+    expect(holiday).to_have_value("春节")
+    holiday.fill("")
+    panel.locator("[data-save]").click()
+    assert current()["holidays"] == {"2024-02-10":""}
+    page.keyboard.press("Control+z")
+    assert current()["holidays"] == {"2024-02-10":"新春"}
+    updated = page.evaluate("""async id => {
+        const baseRevision=(await mgCanvasTools.callTool("canvas_read",{detail:"status"})).structuredContent.revision;
+        return (await mgCanvasTools.callTool("canvas_edit",{baseRevision,operationId:"holiday-label",
+            operations:[{op:"update",id,fields:{holidays:{"2024-02-29":"纪念日"}}}]})).structuredContent;
+    }""", cal["id"])
+    assert updated["ok"], updated
+    page.mouse.click(*day)
+    expect(holiday).to_have_value("纪念日")
+    expect(field).to_have_value("现场复核")
+    holiday.fill("取消的名称")
+    panel.locator("[data-cancel]").click()
+    assert current()["entries"] == before["entries"]
+    before = current()
+    assert before["holidays"] == {"2024-02-10":"新春","2024-02-29":"纪念日"}
     open_header_disclosure(page, "file-history")
     with page.expect_download() as exported:
         page.locator("#project-export").click()
@@ -158,14 +189,17 @@ def verify_calendar(context, url):
     page.keyboard.press("F2")
     expect(field).to_be_focused()
     field.fill("尚未确认的日程")
+    holiday.fill("节日草稿")
     expect(page.locator("#status")).to_contain_text("日程草稿已暂存")
     page.reload()
     expect(field).to_have_value("尚未确认的日程")
+    expect(holiday).to_have_value("节日草稿")
     assert panel.evaluate("e=>e.scrollWidth<=e.clientWidth")
     field.press("Control+End")
     page.keyboard.insert_text("，立即刷新")
     page.reload()
     expect(field).to_have_value("尚未确认的日程，立即刷新")
+    expect(holiday).to_have_value("节日草稿")
     panel.locator("[data-cancel]").click()
     page.reload()
     expect(page.locator("#status")).to_have_attribute("data-workspace", "saved")

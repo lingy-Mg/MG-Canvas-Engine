@@ -8,7 +8,7 @@
 | --- | --- | --- |
 | 查目录、分支、原生对象 | `read` 只读、`inspect` 带修订 | `canvas_read` 的 `outline`、`context`、`full`。默认摘要还给出选区、视口、锁定和隐藏状态 |
 | 新建和改动 | `new --ops … --check` 或 `apply --rev … --ops …` 接收数组。Python 可用 `tableFile` 读 CSV/TSV | `canvas_edit` 传 `baseRevision`、`operationId`、`operations` 数组或预演返回的 `planId`。一次成功修改可撤销一次 |
-| 画布日历 | `inspect 文件 --kind calendar` 找 ID，`inspect 文件 --id 对象ID` 读全文，用 `create` 或 `update` 写 v11 对象 | `canvas_read` 用 `detail:"full"` 和 `kind:"calendar"`，再用 `canvas_edit`。只翻月改 `month`，日程按 `YYYY-MM-DD` 合并后写回完整 `entries` |
+| 画布日历 | `inspect 文件 --kind calendar` 找 ID，`inspect 文件 --id 对象ID` 读全文，用 `create` 或 `update` 写日历。自定义节日名称使用 v12，两端都能用 `fields.holidays` 按日期合并，空字符串隐藏，`null` 恢复默认 | `canvas_read` 用 `detail:"full"` 和 `kind:"calendar"`，再用 `canvas_edit`。只翻月改 `month`，日程按 `YYYY-MM-DD` 合并后写回完整 `entries` |
 | 排流程 | `flowchart` 传 `mermaid` 或 `graph`，非空画板指定 `origin` | `canvas_draw_flow`，省略原点时自动选空位。手工建图可用 `node`、`edge` |
 | 导入资源 | `addImageFile`、`addAttachmentFile` 读取本地路径 | 只接收 `addImage`、`addAttachment` 的原始 Base64。桌面参数总计最多 1 MiB。大文件用磁盘副本或工作台拖放 |
 | 预演与验收 | `audit` 检查排版，`read --tables` 逐表取文字，静态图看局部，`verify` 校验工程 | `canvas_audit` 检查排版，`canvas_plan` 预演并比较问题，`canvas_media` 返回播放或分页状态，`canvas_snapshot` 获取实际画布像素。详见[设计和复查](review.md) |
@@ -20,7 +20,7 @@
 
 | 目标 | 操作与常见误区 |
 | --- | --- |
-| 单个对象 | `create` 的 `value` 用完整原生字段。`update` 的 `fields` 只传改动项，嵌套字段整体替换。`remove` 删除前查关联线，磁盘同批解除或改绑端点，实时工具会自动处理脱离。改组内对象、主题、单元格时传直接父组 `group`。先完成成员编辑再改组，或改组后重读 |
+| 单个对象 | `create` 的 `value` 用完整原生字段。`update` 的 `fields` 只传改动项，嵌套字段整体替换，日历 `holidays` 按日期合并。`remove` 删除前查关联线，磁盘同批解除或改绑端点，实时工具会自动处理脱离。改组内对象、主题、单元格时传直接父组 `group`。先完成成员编辑再改组，或改组后重读 |
 | 标题、便签、网址、Markdown、公式 | `card` 按内容计算高度。`sticky` 放明文网址，可单击复制、Ctrl 单击打开。`markdown` 用 `$…$` 或独立两行 `$$` 包围公式。改正文用 `fields.label`。独立 `text` 对象用 `fields.text`。查看[示例与公式设置](project.md#混合画板) |
 | 流程与连线 | `addDownstream` 自动找空位创建下一节点和线。`layoutFlow` 重排相连节点并保留手动折点。实时 `edge` 接两个形状 ID。连接脑图主题、普通对象或自由点用原生 `connector`。参见[端点和样式](flow.md#端点和样式) |
 | 脑图与时间轴 | `mindmap` 从 Markdown 建树。`addTopic` 创建子项或同级，`moveTopic` 在同一棵树移动，`deleteTopic` 删除非根分支。`topic` 改文字、折叠、外观、日期、备注或子树结构。`setMapLayout` 改整图，`setBranchSide` 改一级分支左右侧。`setTopicCompletion` 影响整支，含折叠后代。[结构、日期与进度](mindmap.md) |

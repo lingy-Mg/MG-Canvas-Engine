@@ -16,8 +16,8 @@ import {buildScene} from "../scene/board.ts";
 import {EditorSession} from "../session/editor.ts";
 import {resizeObject} from "../session/resize.ts";
 import {calendarNote,markNote,noteLines,searchCalendar,transferNote} from "../features/calendar-notes.ts";
-import {calendarHoliday} from "../features/calendar-holidays.ts";
-import {calendarLayout,calendarOverflow} from "../scene/calendar-layout.ts";
+import {calendarHoliday,editHolidays} from "../features/calendar-holidays.ts";
+import {calendarLayout,calendarDayView} from "../scene/calendar-layout.ts";
 import {checkedHead} from "../platform/workspace-store.ts";
 import {LayerSearch} from "../app/layer-search.ts";
 
@@ -196,7 +196,7 @@ test("calendar and layer searches include other months and only the current vers
   assert.deepEqual(layers.list(board(cal),"2027-01-01"),[cal.id]);
 });
 
-test("compact cells reveal legible text on zoom, overflow opens checklist and holiday labels follow the weekend switch",()=>{
+test("compact cells reveal legible text on zoom, overflow opens checklist and holiday names are independent of weekends",()=>{
   const item=editDay(calendar(),leap,"开会\n审核\n归档\n提交");
   for(const size of [{width:420,height:420},{width:294,height:276}]){
     const paint=calendarLayout({...item,...size});
@@ -205,17 +205,59 @@ test("compact cells reveal legible text on zoom, overflow opens checklist and ho
   }
   const overflow=calendarLayout(item)(1).find(p=>p.kind==="text"&&p.text==="另 2 条");
   assert.ok(overflow?.kind==="text");
-  assert.ok(calendarOverflow(item,leap,overflow.at,1));
-  assert.ok(!calendarOverflow(item,leap,overflow.at,2));
-  assert.equal(calendarHoliday("2024-02-18")?.work,true);
-  assert.equal(calendarHoliday("2025-02-04")?.name,"春节");
-  assert.equal(calendarHoliday("2025-02-05"),undefined);
-  assert.equal(calendarHoliday("2026-02-14")?.work,true);
-  assert.equal(calendarHoliday("2026-10-01")?.name,"国庆");
-  assert.equal(calendarHoliday("2027-02-13")?.name,"春节");
-  assert.equal(calendarHoliday("2027-02-14")?.work,true);
-  assert.equal(calendarHoliday("2028-02-14"),undefined);
+  assert.equal(calendarDayView(item,leap,overflow.at,1),"list");
+  assert.equal(calendarDayView(item,leap,overflow.at,2),"write");
+  for(const day of ["2024-02-18","2024-02-11","2025-02-04","2026-02-14","2026-10-02","2027-02-13","2027-02-14"])
+    assert.equal(calendarHoliday(day),"");
+  assert.equal(calendarHoliday("2025-10-06"),"中秋节");
+  assert.equal(calendarHoliday("2026-02-17"),"春节");
+  assert.equal(calendarHoliday("2026-04-05"),"清明节");
+  assert.equal(calendarHoliday("2027-06-09"),"端午节");
+  assert.equal(calendarHoliday("2028-01-26"),"春节");
+  assert.equal(calendarHoliday("2032-10-01"),"国庆节");
   const labels=(weekends:boolean)=>calendarLayout({...item,weekends})().flatMap(p=>p.kind==="text"?[p.text]:[]);
-  assert.ok(labels(true).includes("春节 休")&&labels(true).includes("班"));
-  assert.ok(!labels(false).includes("春节 休")&&!labels(false).includes("班"));
+  assert.deepEqual(labels(true),labels(false));
+  assert.deepEqual(labels(true).filter(s=>/春节|休|班/.test(s)),["春节"]);
+  const label=calendarLayout(item)().find(p=>p.kind==="text"&&p.text==="春节");
+  assert.ok(label?.kind==="text");
+  assert.equal(calendarDayView(item,"2024-02-10",label.at,1),"holiday");
+});
+
+test("holiday overrides never edit schedules, can hide or reset a festival and round-trip as v12",async()=>{
+  const day="2024-02-10",cal=editDay(calendar(),day,"✓ 🔵 见朋友\n取件");
+  const e=new EditorSession(board(cal),camera),vault=new AssetVault();
+  const current=()=>e.doc.objects[cal.id] as CalendarObject;
+  const patch=(holidays:unknown)=>executeBatch(e,vault,[{op:"update",id:cal.id,fields:{holidays}}]);
+  assert.equal(editHolidays(cal,{[day]:"春节"}),cal);
+  patch({[day]:"新年", [leap]:"纪念日"});
+  assert.equal(e.doc.schemaVersion,12);
+  assert.equal(contentVersion([cal,current()]),12);
+  assert.equal(contentVersion([current(),cal]),12);
+  assert.deepEqual(current().entries,cal.entries);
+  assert.equal(calendarHoliday(day,current()),"新年");
+  assert.ok(new LayerSearch().list(e.doc,"纪念日").includes(cal.id));
+  assert.match(encodeBoardMarkdown(e.doc,"日历"),/新年.*见朋友.*取件[\s\S]*纪念日/);
+  assert.throws(()=>assertDocument({...e.doc,schemaVersion:11}));
+  assert.throws(()=>assertDocument({...board(cal),schemaVersion:12}));
+  for(const holiday of [null,[],{"2023-02-29":"无效"},{[day]:1},{[day]:" a"},{[day]:"a\nb"},{[day]:"甲".repeat(33)}]){
+    const before=e.doc;
+    assert.throws(()=>patch(holiday));assert.equal(e.doc,before);
+    assert.throws(()=>assertDocument({...e.doc,objects:{[cal.id]:{...current(),holidays:holiday}}}));
+  }
+  patch({[day]:""});
+  assert.equal(calendarHoliday(day,current()),"");
+  assert.equal(calendarHoliday(leap,current()),"纪念日");
+  assert.deepEqual(current().entries,cal.entries);
+  for(const encoding of ["editable","legacy"] as const)
+    assert.deepEqual(decodeProject(encodeProject(e.doc,vault,{encoding})).document,structuredClone(e.doc));
+  assert.deepEqual((await readProjectArchive(await encodeProjectArchive(e.doc,vault))).document,structuredClone(e.doc));
+  const clip=captureClipboard(e.doc,[cal.id],vault)!;
+  assert.ok(pasteClipboard(e,vault,decodeClipboard(encodeClipboard(clip))!));
+  assert.deepEqual((e.doc.objects[e.selection!] as CalendarObject).holidays,current().holidays);
+  e.undo();
+  patch({[day]:null,[leap]:null});
+  assert.equal(e.doc.schemaVersion,11);
+  assert.deepEqual(current(),cal);
+  e.undo();assert.equal(calendarHoliday(day,current()),"");
+  e.redo();assert.equal(calendarHoliday(day,current()),"春节");
 });

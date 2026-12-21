@@ -109,7 +109,7 @@ export type BoardObject = (ShapeObject | TextObject | ImageObject | AttachmentOb
 export function objectAssetId(item:BoardObject|undefined):Id|undefined{
   return item?.kind==="shape"||item?.kind==="image"||item?.kind==="attachment"?item.assetId:undefined;
 }
-export const DOCUMENT_SCHEMA_VERSIONS=[1,2,3,4,5,6,7,8,9,10,11] as const;
+export const DOCUMENT_SCHEMA_VERSIONS=[1,2,3,4,5,6,7,8,9,10,11,12] as const;
 export type ObjectVersion=Exclude<typeof DOCUMENT_SCHEMA_VERSIONS[number],5|8>;
 export type GroupMembers=Readonly<Record<Id,readonly Id[]>>;
 export type FlowGroups=Readonly<{baseVersion:ObjectVersion;members:GroupMembers}>;
@@ -132,8 +132,11 @@ function hasWork(topics:MindMap["topics"]){
 export function contentVersion(objects:Iterable<BoardObject>):ObjectVersion{
   let version:ObjectVersion=1;
   for(const item of objects){
-    if(item.kind==="calendar")return 11;
-    if(version===10)continue;
+    if(item.kind==="calendar"){
+      if(item.holidays!==undefined)return 12;
+      version=11;continue;
+    }
+    if(version>=10)continue;
     if(item.interaction){
       if(item.interaction.version===2||Array.isArray(item.interaction.hotspots)&&item.interaction.hotspots.some(c=>c?.version===2)){version=10;continue;}
       version=9;
@@ -344,7 +347,7 @@ export function validateOrganization(input:RecordValue,base:ObjectVersion,add:Ad
       }
     }
   }
-  if(schemaVersion!==9&&schemaVersion!==10&&schemaVersion!==11&&extended!==(schemaVersion===8))add("schemaVersion","混合分组、嵌套分组和工程锁定使用版本 8");
+  if(typeof schemaVersion==="number"&&schemaVersion<9&&extended!==(schemaVersion===8))add("schemaVersion","混合分组、嵌套分组和工程锁定使用版本 8");
 }
 // Geometry revisions retain dictionary enumeration order, which can differ
 // from stacking order. Only reuse a verified match from an owned snapshot.
@@ -395,7 +398,7 @@ function validateStructure(input: unknown,owned=false): readonly ValidationIssue
   }
   let inkSamples=0,pathVertices=0,hasCurves=false,hasTable=false,hasSection=false;
   const linked=input.schemaVersion>=9;
-  let extendedScripts=false,hasCalendar=false;
+  let extendedScripts=false,hasCalendar=false,hasHolidayNames=false;
   let interactions=0,scriptBytes=0,work=false;
   const keys=Object.keys(objects);
   for (const id of keys) {
@@ -436,8 +439,9 @@ function validateStructure(input: unknown,owned=false): readonly ValidationIssue
           ("fontWeight" in obj && !isTextWeight(obj.fontWeight)) || ("italic" in obj && typeof obj.italic!=="boolean")) add(path,"invalid text object");
     } else if (obj.kind === "calendar") {
       hasCalendar=true;
-      reportUnknownFields(obj,["kind","id","at","width","height","rotation","month","weekStart","weekends","lines","accent","background","color","entries"],path,add);
-      if(!isBox(obj)||!validCalendar(obj))add(path,"日历尺寸、月份、日程或外观无效");
+      if("holidays" in obj)hasHolidayNames=true;
+      reportUnknownFields(obj,["kind","id","at","width","height","rotation","month","weekStart","weekends","lines","accent","background","color","entries","holidays"],path,add);
+      if(!isBox(obj)||!validCalendar(obj))add(path,"日历尺寸、月份、日程、节日名称或外观无效");
     } else if (obj.kind === "table") {
       reportUnknownFields(obj,["kind","id","at","width","height","rotation","cells","style","rowWeights","columnWeights","bindingKeys"],path,add);
       if("bindingKeys" in obj)work=true;
@@ -488,10 +492,11 @@ function validateStructure(input: unknown,owned=false): readonly ValidationIssue
   }
   if(input.schemaVersion===6&&!hasTable)add("schemaVersion","版本 6 需要包含表格");
   if(input.schemaVersion===7&&!hasSection)add("schemaVersion","版本 7 需要包含区域框");
-  if(hasCalendar!==(input.schemaVersion===11))add("schemaVersion","含日历的画板使用版本 11");
+  if(hasCalendar!==(input.schemaVersion>=11)||hasHolidayNames!==(input.schemaVersion===12))
+    add("schemaVersion","日历使用版本 11，自定义节日名称使用版本 12");
   if((!hasCalendar&&((work||Boolean(interactions))!==linked||extendedScripts!==(input.schemaVersion===10)))||interactions>10000||scriptBytes>2*1024*1024)
     add("schemaVersion","联动使用版本 9，扩展脚本与表格映射使用版本 10，每板最多一万个控件和 2 MiB 脚本");
-  if(input.schemaVersion>=5)validateOrganization(input,hasCalendar?11:extendedScripts?10:work||interactions?9:hasSection?7:hasTable?6:hasCurves?4:pathVertices?3:inkSamples?2:1,add);
+  if(input.schemaVersion>=5)validateOrganization(input,hasHolidayNames?12:hasCalendar?11:extendedScripts?10:work||interactions?9:hasSection?7:hasTable?6:hasCurves?4:pathVertices?3:inkSamples?2:1,add);
   if(input.schemaVersion===4&&!hasCurves)add("schemaVersion","版本 4 必须含有三次贝塞尔段");
   if(input.schemaVersion===3&&pathVertices===0)add("schemaVersion","version 3 requires a vector path");
   if(pathVertices>MAX_BOARD_PATH_VERTICES)add("objects","path vertex budget exceeded");
