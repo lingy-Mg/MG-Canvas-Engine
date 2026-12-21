@@ -46,7 +46,7 @@ export function componentSurface(host:Host,actions:ComponentActions){
   const {editor:e,canvas,signal}=host,view=canvas.parentElement!;
   const layer=el("div","","mc-layer"),shelf=el("div","","mc-shelf"),strip=el("div","","mc-strip");
   const message=el("div","","mc-tip"),ghost=el("div","","mc-ghost");
-  const opener=document.getElementById("tool-interactions");
+  const openers="#tool-interactions,#phone-interactions";
   layer.setAttribute("aria-label","画布组件");shelf.id="component-shelf";
   shelf.setAttribute("role","toolbar");shelf.setAttribute("aria-label","插入组件");
   canvas.after(layer);
@@ -73,12 +73,16 @@ export function componentSurface(host:Host,actions:ComponentActions){
     layer.inert=!host.ready();
     for(const b of strip.querySelectorAll("button"))b.setAttribute("aria-pressed","false");
   }
+  function showShelf(visible:boolean){
+    shelf.hidden=!visible;
+    for(const button of document.querySelectorAll(openers))button.setAttribute("aria-expanded",String(visible));
+  }
   function hideShelf(){
-    cancel();shelf.hidden=true;more.open=false;opener?.setAttribute("aria-expanded","false");
+    cancel();showShelf(false);more.open=false;
   }
   function toggle(){
     if(!shelf.hidden){hideShelf();return;}
-    panel.hide();shelf.hidden=false;opener?.setAttribute("aria-expanded","true");
+    panel.hide();showShelf(true);
     if(!cards.length)buildStrip();
     filter("常用");strip.querySelector<HTMLButtonElement>("button:not([hidden])")?.focus({preventScroll:true});
   }
@@ -243,7 +247,7 @@ export function componentSurface(host:Host,actions:ComponentActions){
   window.addEventListener("pointerdown",event=>{
     const target=event.target as Element;
     if(!shelf.contains(target))more.open=false;
-    if(shelf.contains(target)||opener?.contains(target)||message.contains(target))return;
+    if(shelf.contains(target)||target.closest(openers)||message.contains(target))return;
     if(target!==canvas||!pending){
       if(target.closest(".mc-face")&&!target.closest(".mc-widget.selected"))panel.hide();
       if(!shelf.hidden)hideShelf();

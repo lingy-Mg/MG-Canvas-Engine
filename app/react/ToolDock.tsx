@@ -1,5 +1,5 @@
-import {Fragment,useLayoutEffect,useRef,useState} from "react";
-import {creationSections} from "../dock-preferences.ts";
+import {useLayoutEffect,useRef,useState} from "react";
+import {creationSections,orderedTools,phoneTools} from "../dock-preferences.ts";
 import {Control,useView,useWorkspace} from "./Controls.tsx";
 import {ConnectorTools} from "./ConnectorTools.tsx";
 import {DockRail,InkSwatches,PaperSwatches} from "./DockPalettes.tsx";
@@ -70,25 +70,22 @@ function CreationButton({tool,omitted}:{tool:typeof creationSections[number][num
 }
 
 function CreationTools(){
-  const hidden=useView(useWorkspace().dockPreferences);
-  const visible=creationSections.map(section=>section.some(tool=>!hidden.includes(tool.id)));
+  const {hidden,order}=useView(useWorkspace().dockPreferences);
+  const sections=order.length?[orderedTools(order)]:creationSections;
+  const visible=sections.map(section=>section.some(tool=>!hidden.includes(tool.id)));
+  // Keep one keyed list across section boundaries. The editor holds DOM references to the picker and component opener.
+  const buttons=sections.flatMap((section,index)=>{
+    const tools=section.map(tool=><CreationButton key={tool.id} tool={tool} omitted={hidden.includes(tool.id)}/>);
+    if(visible[index]&&index>visible.indexOf(true))tools.unshift(<div key={"separator-"+index} className="tool-sep" aria-hidden="true"/>);
+    return tools;
+  });
   return <Control as="div" id="creation-tools" className="dock-group dock-creation" role="group" aria-label="创作工具">
-    {creationSections.map((section,index)=><Fragment key={section[0].id}>
-      {visible[index]&&index>visible.indexOf(true)&&<div className="tool-sep" aria-hidden="true"/>}
-      {section.map(tool=><CreationButton key={tool.id} tool={tool} omitted={hidden.includes(tool.id)}/>)}
-    </Fragment>)}
+    {buttons}
     <CustomizeDock compact/>
   </Control>;
 }
 
-// Keep the familiar first four, then fill vacated slots with enabled creation tools.
-const phonePriority=["shapes","sticky","connect","mind"];
-const phoneQuickTools=creationSections.flat().sort((a,b)=>{
-  const rank=(id:string)=>phonePriority.includes(id)?phonePriority.indexOf(id):phonePriority.length;
-  return rank(a.id)-rank(b.id);
-});
-
-function PhoneQuickTool({tool}:{tool:typeof phoneQuickTools[number]}){
+function PhoneQuickTool({tool}:{tool:typeof creationSections[number][number]}){
   const ui=useWorkspace(),command="tool-"+tool.id,state=useView(ui.control(command));
   return <button id={"phone-"+tool.id} type="button" className="tool" title={tool.label} disabled={state.disabled}
     aria-pressed={state.selected??state["aria-pressed"]} aria-expanded={state["aria-expanded"]}
@@ -99,7 +96,7 @@ function PhoneQuickTool({tool}:{tool:typeof phoneQuickTools[number]}){
 }
 
 function PhoneQuickTools(){
-  const hidden=useView(useWorkspace().dockPreferences);
+  const tools=phoneTools(useView(useWorkspace().dockPreferences));
   const host=useRef<HTMLDivElement>(null);
   const [count,setCount]=useState(0);
   useLayoutEffect(()=>{
@@ -116,7 +113,7 @@ function PhoneQuickTools(){
       const gap=parseFloat(style.columnGap),minWidth=parseFloat(getComputedStyle(add).minWidth);
       const slots=Math.floor((usableWidth+gap)/(minWidth+gap));
       const occupied=reserved.filter(button=>button.getClientRects().length>0).length;
-      const next=Math.min(phonePriority.length,Math.max(0,slots-occupied));
+      const next=Math.max(0,slots-occupied);
       if([...group.children].slice(next).some(button=>button.contains(document.activeElement)))add.focus({preventScroll:true});
       setCount(next);
     };
@@ -128,7 +125,7 @@ function PhoneQuickTools(){
     return ()=>observer.disconnect();
   },[]);
   return <div ref={host} className="phone-quick-tools">
-    {phoneQuickTools.filter(tool=>!hidden.includes(tool.id)).slice(0,count).map(tool=><PhoneQuickTool key={tool.id} tool={tool}/>)}
+    {tools.slice(0,count).map(tool=><PhoneQuickTool key={tool.id} tool={tool}/>)}
   </div>;
 }
 
@@ -144,7 +141,7 @@ function PhoneCanvasCommand({command,label,icon=command,initiallyDisabled=false}
 
 function PhoneCanvasChrome(){
   const ui=useWorkspace(),zoom=useView(ui.control("zoom-read")).caption;
-  const hidden=useView(ui.dockPreferences);
+  const {hidden}=useView(ui.dockPreferences);
   const title=useView(ui.control("project-title")).caption??"画板";
   const status=useView(ui.control("status"));
   return <>
@@ -176,8 +173,8 @@ function PhoneCanvasChrome(){
 }
 
 export function ToolDock({phoneMenus=false}:{phoneMenus?:boolean}){
-  const hidden=useView(useWorkspace().dockPreferences);
-  const empty=phoneQuickTools.every(tool=>hidden.includes(tool.id));
+  const {hidden}=useView(useWorkspace().dockPreferences);
+  const empty=creationSections.flat().every(tool=>hidden.includes(tool.id));
   return (
 <>
     {phoneMenus&&<PhoneCanvasChrome/>}

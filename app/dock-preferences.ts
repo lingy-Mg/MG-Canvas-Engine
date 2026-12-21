@@ -16,8 +16,11 @@ export const creationSections=[
     {id:"image",label:"图片",icon:"image",title:"导入 PNG、JPEG 或静态 WebP"},
   ],
 ] as const;
+const creationTools=creationSections.flat();
+const creationById=new Map(creationTools.map(tool=>[tool.id,tool]));
+export type CreationId=typeof creationTools[number]["id"];
 export const dockTools=[
-  ...creationSections.flat(),
+  ...creationTools,
   {id:"element-notes",label:"备注",icon:"note"},
 ] as const;
 
@@ -26,8 +29,12 @@ const options=["hand","history","labels","keys"] as const;
 const dockKeys=[...toolIds,...options];
 export type DockTool=typeof dockTools[number]["id"];
 export type DockKey=typeof dockKeys[number];
-/** Only hidden items are stored. New tools start visible on existing installations. */
+/** New tools start visible on existing installations. */
 export type DockPreferences=readonly DockKey[];
+/** Empty order keeps the original phone shortcuts. Explicit ordering also sets their priority. */
+export type DockLayout={hidden:DockPreferences;order:readonly CreationId[]};
+export type SavedDockLayout=DockLayout&{name:string};
+export type DockSettings=DockLayout&{layouts:readonly SavedDockLayout[]};
 
 export const dockGroups:readonly {label:string;tools:readonly DockTool[]}[]=[
   {label:"图示与结构",tools:["shapes","connect","mind","section"]},
@@ -49,20 +56,71 @@ export function applyDockPreset(hidden:DockPreferences,visible:readonly DockTool
   return [...toolIds.filter(id=>!visible.includes(id)),...options.filter(key=>hidden.includes(key))];
 }
 
+function parseOrder(value:unknown):CreationId[]{
+  if(!Array.isArray(value))return [];
+  const ids=new Set<CreationId>();
+  for(const id of value)if(creationById.has(id))ids.add(id);
+  if(!ids.size)return [];
+  for(const id of creationById.keys())ids.add(id);
+  return [...ids];
+}
+
+export function orderedTools(order:readonly CreationId[]){
+  const ids=parseOrder(order);
+  return ids.length?ids.map(id=>creationById.get(id)!):creationTools.slice();
+}
+
+const phonePriority:readonly CreationId[]=["shapes","sticky","connect","mind"];
+export function phoneTools({hidden,order}:DockLayout){
+  // Fill vacated shortcuts with the next enabled tool, without changing the default creation menu.
+  return orderedTools(order.length?order:phonePriority).filter(tool=>!hidden.includes(tool.id)).slice(0,phonePriority.length);
+}
+
+export function moveDockTool(layout:DockLayout,from:CreationId,to:CreationId):readonly CreationId[]{
+  const ids=orderedTools(layout.order).map(tool=>tool.id);
+  const visible=ids.filter(id=>!layout.hidden.includes(id));
+  const start=visible.indexOf(from),end=visible.indexOf(to);
+  if(start===end||start<0||end<0)return layout.order;
+  visible.splice(start,1);
+  visible.splice(end,0,from);
+  // Fill the visible slots in their new order, keeping hidden tools at their old indices.
+  let next=0;
+  return ids.map(id=>layout.hidden.includes(id)?id:visible[next++]);
+}
+
+export function sameDockLayout(a:DockLayout,b:DockLayout):boolean{
+  return a.order.length===b.order.length&&a.order.every((id,i)=>id===b.order[i])&&
+    dockKeys.every(key=>a.hidden.includes(key)===b.hidden.includes(key));
+}
+
+function isRecord(value:unknown):value is Record<string,unknown>{
+  return value!==null&&typeof value==="object"&&!Array.isArray(value);
+}
+function parseLayout({hidden,order}:Record<string,unknown>):DockLayout{
+  return {hidden:Array.isArray(hidden)?dockKeys.filter(key=>hidden.includes(key)):[],order:parseOrder(order)};
+}
+
 export const dockStorageKey="mg-canvas:workspace-dock";
-export function parseDockPreferences(raw:string|null):DockPreferences{
-  if(!raw)return [];
-  try{
-    const hidden:unknown=JSON.parse(raw);
-    if(Array.isArray(hidden))return dockKeys.filter(key=>hidden.includes(key));
-  }catch{/* Unreadable preferences fall back to the full dock. */}
-  return [];
+export function parseDockPreferences(raw:string|null):DockSettings{
+  let value:unknown;
+  try{if(raw)value=JSON.parse(raw);}catch{/* Unreadable preferences fall back to the full dock. */}
+  // Earlier versions stored just the array of hidden keys.
+  const data:Record<string,unknown>=isRecord(value)?value:{hidden:value};
+  const layouts:SavedDockLayout[]=[],names=new Set<string>();
+  if(Array.isArray(data.layouts))for(const item of data.layouts){
+    if(!isRecord(item)||typeof item.name!=="string")continue;
+    const name=item.name.trim();
+    if(!name||names.has(name))continue;
+    names.add(name);
+    layouts.push({name,...parseLayout(item)});
+  }
+  return {...parseLayout(data),layouts};
 }
-export function loadDockPreferences():DockPreferences{
+export function loadDockPreferences():DockSettings{
   try{return parseDockPreferences(window.localStorage.getItem(dockStorageKey));}
-  catch{return [];}
+  catch{return parseDockPreferences(null);}
 }
-export function saveDockPreferences(hidden:DockPreferences):boolean{
-  try{window.localStorage.setItem(dockStorageKey,JSON.stringify(hidden));return true;}
+export function saveDockPreferences(settings:DockSettings):boolean{
+  try{window.localStorage.setItem(dockStorageKey,JSON.stringify(settings));return true;}
   catch{return false;}
 }

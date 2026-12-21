@@ -1,11 +1,14 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {
-  applyDockPreset,dockGroups,dockPresets,dockStorageKey,dockTools,loadDockPreferences,
-  parseDockPreferences,saveDockPreferences,setDockVisible,
+  applyDockPreset,creationSections,dockGroups,dockPresets,dockStorageKey,dockTools,loadDockPreferences,
+  moveDockTool,orderedTools,parseDockPreferences,phoneTools,sameDockLayout,saveDockPreferences,setDockVisible,
+  type CreationId,type DockSettings,
 } from "../app/dock-preferences.ts";
 
 const tools=dockTools.map(tool=>tool.id);
+const creation=creationSections.flat(),ids=creation.map(tool=>tool.id);
+const defaults:DockSettings={hidden:[],order:[],layouts:[]};
 
 test("dock groups cover each tool once and presets retain independent display options",()=>{
   assert.deepEqual(dockGroups.flatMap(group=>group.tools).sort(),[...tools].sort());
@@ -32,10 +35,83 @@ test("switches hide single tools, whole groups or every optional control without
   assert.deepEqual(applyDockPreset([],[]),tools);
 });
 
-test("dock storage ignores duplicates, unknown tools and attempts to hide fixed controls",()=>{
-  for(const raw of [null,"","null","false","bad","{}",'{"hidden":["ink"]}','"ink"'])
-    assert.deepEqual(parseDockPreferences(raw),[]);
-  assert.deepEqual(parseDockPreferences('["keys","select","customize","ink","ink",null,5,["mind"],"__proto__","tool-image"]'),["ink","keys"]);
+test("old hidden arrays migrate without changing the default phone shortcuts",()=>{
+  for(const raw of [null,"","null","false","bad","{}",'{"hidden":"ink","order":"mind","layouts":{}}','"ink"'])
+    assert.deepEqual(parseDockPreferences(raw),defaults);
+  const legacy='["keys","select","customize","ink","ink",null,5,["mind"],"__proto__","tool-image"]';
+  assert.deepEqual(parseDockPreferences(legacy),{...defaults,hidden:["ink","keys"]});
+  assert.deepEqual(parseDockPreferences('{"hidden":["ink"]}'),{...defaults,hidden:["ink"]});
+});
+
+test("phone shortcuts use enabled tools in default or manual order, limited to four",()=>{
+  const phone=(hidden:DockSettings["hidden"],order:readonly CreationId[]=[])=>phoneTools({hidden,order}).map(t=>t.id);
+  assert.deepEqual(phone([]),["shapes","sticky","connect","mind"]);
+  assert.deepEqual(phone(["shapes","connect"]),["sticky","mind","document","table"]);
+  assert.deepEqual(phone([],ids),ids.slice(0,4));
+  assert.deepEqual(phone(["image","section"],ids.toReversed()),["ink","path","interactions","table"]);
+  assert.deepEqual(phone(ids),[]);
+});
+
+test("manual order contains every creation tool once and preserves explicit default priority",()=>{
+  assert.equal(ids.length,11);
+  assert.deepEqual(orderedTools([]),creation);
+  assert.deepEqual(parseDockPreferences(JSON.stringify({order:ids})).order,ids);
+  assert.deepEqual(parseDockPreferences('{"order":["element-notes","hand","unknown"]}').order,[]);
+  const settings=parseDockPreferences(JSON.stringify({
+    hidden:["path","history","bad","path"],order:["image","element-notes","path",4,"image","constructor","keys",null],
+  }));
+  const expected=["image","path",...ids.filter(id=>id!=="path"&&id!=="image")];
+  assert.deepEqual(settings,{hidden:["path","history"],order:expected,layouts:[]});
+  assert.deepEqual(orderedTools(settings.order).map(tool=>tool.id),expected);
+  assert.deepEqual(orderedTools(["image","path","image"]).map(tool=>tool.id),expected);
+  assert.deepEqual(orderedTools([]),creation);
+});
+
+test("reordering in both directions moves only visible tools, including across hidden slots",()=>{
+  const hidden=["connect","sticky","table","ink","labels","element-notes"] as const;
+  for(const order of [[],ids.toReversed()]){
+    const layout={hidden,order:Object.freeze(order)};
+    const original=order.length?order:ids;
+    const visible=original.filter(id=>!layout.hidden.some(key=>key===id));
+    for(const from of original)for(const to of original){
+      const moved=moveDockTool(layout,from,to);
+      if(from===to||!visible.includes(from)||!visible.includes(to)){
+        assert.equal(moved,order);
+        continue;
+      }
+      assert.equal(moved.length,original.length);
+      const next=moved.filter(id=>visible.includes(id));
+      assert.equal(next.indexOf(from),visible.indexOf(to));
+      assert.deepEqual(next.filter(id=>id!==from),visible.filter(id=>id!==from));
+      original.forEach((id,index)=>{if(!visible.includes(id))assert.equal(moved[index],id);});
+    }
+  }
+  assert.equal(moveDockTool(defaults,"element-notes" as CreationId,"path"),defaults.order);
+  assert.equal(moveDockTool({...defaults,hidden:ids},"path","ink"),defaults.order);
+  const order=moveDockTool(defaults,"shapes","image");
+  assert.deepEqual(moveDockTool({hidden:[],order},"image","shapes"),[...ids.slice(1,-1),"shapes","image"]);
+  assert.deepEqual(moveDockTool({hidden:[],order},"shapes","connect"),ids);
+});
+
+test("personal layouts trim names, keep the first duplicate and independently repair incomplete layouts",()=>{
+  const longName="自定义".repeat(10);
+  const settings=parseDockPreferences(JSON.stringify({layouts:[
+    null,{},[],{name:"  "},{name:12},
+    {name:"  笔记 ",hidden:["element-notes","unknown","connect"],order:["image","image","history"]},
+    {name:"笔记",hidden:["ink"]},{name:longName,order:ids},{name:"速写",hidden:false,layouts:[{name:"nested"}]},
+  ]}));
+  assert.deepEqual(settings.layouts,[
+    {name:"笔记",hidden:["connect","element-notes"],order:["image",...ids.slice(0,-1)]},
+    {name:longName,hidden:[],order:ids},
+    {name:"速写",hidden:[],order:[]},
+  ]);
+  assert.ok(sameDockLayout(settings,settings.layouts[2]));
+  assert.ok(!sameDockLayout(settings,settings.layouts[1]));
+  const notes=settings.layouts[0],copy={...notes,name:"复本",hidden:notes.hidden.toReversed()};
+  assert.ok(sameDockLayout(notes,copy));
+  assert.ok(!sameDockLayout(notes,{...copy,hidden:[]}));
+  assert.ok(!sameDockLayout(notes,{...copy,order:ids}));
+  assert.deepEqual(parseDockPreferences(JSON.stringify(settings)),settings);
 });
 
 test("dock preferences survive reopening and degrade safely when browser storage is blocked",()=>{
@@ -43,16 +119,16 @@ test("dock preferences survive reopening and degrade safely when browser storage
   const localStorage={getItem:(key:string)=>store.get(key)??null,setItem:(key:string,value:string)=>store.set(key,value)};
   Object.defineProperty(globalThis,"window",{configurable:true,value:{localStorage}});
   try{
-    const hidden=["table","ink","hand","keys"] as const;
-    assert.deepEqual(loadDockPreferences(),[]);
-    assert.equal(saveDockPreferences(hidden),true);
-    assert.equal(store.get(dockStorageKey),JSON.stringify(hidden));
-    assert.deepEqual(loadDockPreferences(),hidden);
-    assert.equal(saveDockPreferences([]),true);
-    assert.deepEqual(loadDockPreferences(),[]);
+    const settings:DockSettings={hidden:["table","ink","hand","keys"],order:ids,layouts:[{name:"画图",hidden:["history"],order:[]}]};
+    assert.deepEqual(loadDockPreferences(),defaults);
+    assert.equal(saveDockPreferences(settings),true);
+    assert.equal(store.get(dockStorageKey),JSON.stringify(settings));
+    assert.deepEqual(loadDockPreferences(),settings);
+    assert.equal(saveDockPreferences(defaults),true);
+    assert.deepEqual(loadDockPreferences(),defaults);
     Object.defineProperty(window,"localStorage",{get(){throw Error("blocked");}});
-    assert.deepEqual(loadDockPreferences(),[]);
-    assert.equal(saveDockPreferences(hidden),false);
+    assert.deepEqual(loadDockPreferences(),defaults);
+    assert.equal(saveDockPreferences(settings),false);
   }finally{
     Reflect.deleteProperty(globalThis,"window");
   }

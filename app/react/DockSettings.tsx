@@ -1,9 +1,11 @@
-import {useLayoutEffect,useRef,useState} from "react";
+import {useLayoutEffect,useRef,useState,type KeyboardEvent} from "react";
 import {
-  applyDockPreset,creationSections,dockGroups,dockPresets,dockTools,saveDockPreferences,setDockVisible,
-  type DockKey,type DockPreferences,
+  applyDockPreset,sameDockLayout,dockGroups,dockPresets,dockTools,saveDockPreferences,setDockVisible,
+  type DockKey,type DockPreferences,type DockSettings,type SavedDockLayout,
 } from "../dock-preferences.ts";
-import {useShortcut,useView,useWorkspace} from "./Controls.tsx";
+import {DockPreview} from "./DockPreview.tsx";
+import {DockLayouts,LayoutForm} from "./DockLayouts.tsx";
+import {useView,useWorkspace} from "./Controls.tsx";
 import {HeaderGlyph} from "./GlyphLibrary.tsx";
 
 function currentPreset(hidden:DockPreferences){
@@ -11,14 +13,16 @@ function currentPreset(hidden:DockPreferences){
 }
 
 export function DockEntry({label}:{label:string}){
-  const ui=useWorkspace(),hidden=useView(ui.dockPreferences);
+  const ui=useWorkspace(),settings=useView(ui.dockPreferences);
+  const name=settings.layouts.find(layout=>sameDockLayout(layout,settings))?.name??
+    (!settings.order.length&&currentPreset(settings.hidden)?.label||"自定义");
   return <button type="button" className="settings-row dock-entry" aria-haspopup="dialog" aria-label={label}
     onClick={event=>{
       const menu=event.currentTarget.closest<HTMLDetailsElement>("#diagnostics");
       if(menu){menu.open=false;menu.querySelector("summary")?.focus({preventScroll:true});}
       ui.dockDialog.set(true);
     }}>
-    {label}<span>{currentPreset(hidden)?.label??"自定义"}<HeaderGlyph name="chevron"/></span>
+    {label}<span><b>{name}</b><HeaderGlyph name="chevron"/></span>
   </button>;
 }
 
@@ -32,38 +36,6 @@ function PresetArt({id}:{id:PresetId}){
   </svg>;
 }
 
-function PreviewTool({id,label,icon}:{id:string;label:string;icon:string}){
-  const shortcut=useShortcut(id==="undo"||id==="redo"?id:"tool-"+id);
-  return <span data-tool={id} title={label}>
-    <HeaderGlyph name={icon}/><span>{label}</span>
-    {shortcut&&shortcut.keycap.length<=2&&<kbd>{shortcut.keycap}</kbd>}
-  </span>;
-}
-
-function DockPreview({hidden}:{hidden:DockPreferences}){
-  const ui=useWorkspace(),platform=ui.shortcuts.read().platform,android=platform==="android";
-  const navigation=useView(ui.control("show-android-navigation"))["aria-checked"];
-  const showNav=!android||navigation;
-  const sections=creationSections.map(section=>section.filter(tool=>!hidden.includes(tool.id))).filter(section=>section.length);
-  return <div className="dock-preview" aria-hidden="true"
-    data-icons-only={hidden.includes("labels")||undefined} data-no-keys={android||hidden.includes("keys")||undefined}>
-    <div className="dock-sample">
-      {showNav&&<div>
-        <PreviewTool id="select" label="选择" icon="pointer"/>
-        {(android||!hidden.includes("hand"))&&<PreviewTool id="hand" label="平移" icon="hand"/>}
-      </div>}
-      {sections.map(section=><div key={section[0].id}>
-        {section.map(tool=><PreviewTool key={tool.id} {...tool}/>)}
-      </div>)}
-      {!hidden.includes("element-notes")&&<PreviewTool id="element-notes" label="备注" icon="note"/>}
-      {platform!=="desktop"&&!hidden.includes("history")&&<div>
-        <PreviewTool id="undo" label="撤销" icon="undo"/><PreviewTool id="redo" label="重做" icon="redo"/>
-      </div>}
-      {(!android||!sections.length)&&<div><PreviewTool id="customize" label="自定义" icon="sliders"/></div>}
-    </div>
-  </div>;
-}
-
 export function DockDialog(){
   return useView(useWorkspace().dockDialog)?<DockEditor/>:null;
 }
@@ -72,9 +44,14 @@ function DockEditor(){
   const ui=useWorkspace(),dialog=useRef<HTMLDialogElement>(null);
   const platform=ui.shortcuts.read().platform,android=platform==="android";
   const saved=useView(ui.dockPreferences);
-  const [draft,setDraft]=useState<DockPreferences>();
+  const [history,setHistory]=useState<{steps:DockSettings[];at:number}>();
+  const {steps,at}=history??{steps:[saved],at:0};
+  const draft=steps[at],{hidden,layouts}=draft,selected=currentPreset(hidden);
+  const [personal,setPersonal]=useState(false);
+  const [editor,setEditor]=useState<SavedDockLayout|null>();
+  const editing=editor!==undefined;
   const [failed,setFailed]=useState(false);
-  const hidden=draft??saved,selected=currentPreset(hidden);
+  const conflict=steps[0]!==saved;
   const count=dockTools.filter(tool=>!hidden.includes(tool.id)).length;
   useLayoutEffect(()=>{
     const el=dialog.current!;
@@ -82,14 +59,44 @@ function DockEditor(){
     return ()=>el.close();
   },[]);
   function apply(){
-    if(!failed&&!saveDockPreferences(hidden)){setFailed(true);return;}
-    ui.dockPreferences.set(hidden);
+    if(!failed&&!saveDockPreferences(draft)){setFailed(true);return;}
+    ui.dockPreferences.set(draft);
     dialog.current?.close();
+  }
+  function change(update:Partial<DockSettings>){
+    const next={...draft,...update};
+    if(next.layouts===layouts&&sameDockLayout(draft,next))return;
+    setHistory({steps:[...steps.slice(0,at+1),next],at:at+1});
+  }
+  function step(delta:number){
+    if(steps[at+delta])setHistory({steps,at:at+delta});
+  }
+  function key(e:KeyboardEvent){
+    e.stopPropagation();
+    if(editing||e.nativeEvent.isComposing||e.keyCode===229||!(e.ctrlKey||e.metaKey)||e.altKey)return;
+    const key=e.key.toLowerCase();
+    if(key==="z"||key==="y"){
+      e.preventDefault();
+      step(key==="y"||e.shiftKey?1:-1);
+    }
+  }
+  function openEditor(original:SavedDockLayout|null){
+    // Keep the snapshot stable while the name field has focus, even if a peer window applies changes.
+    setHistory({steps,at});
+    setEditor(original);
+  }
+  function finish(next?:readonly SavedDockLayout[]){
+    if(next){
+      change({layouts:next});
+      setPersonal(true);
+    }
+    setEditor(undefined);
+    requestAnimationFrame(()=>dialog.current?.querySelector<HTMLButtonElement>(next||personal?"[data-library=personal]":"[data-save-layout]")?.focus());
   }
   function option(id:DockKey,label:string,icon:string){
     const visible=!hidden.includes(id);
     return <button key={id} type="button" className="view-snap" role="switch" aria-checked={visible}
-      data-option={id} onClick={()=>setDraft(setDockVisible(hidden,[id],!visible))}>
+      data-option={id} onClick={()=>change({hidden:setDockVisible(hidden,[id],!visible)})}>
       <HeaderGlyph name={icon}/><span>{label}
         {id==="table"&&<small>含甘特图、日历</small>}
         {android&&id==="element-notes"&&<small>仅平板底栏</small>}
@@ -98,36 +105,47 @@ function DockEditor(){
     </button>;
   }
   return <dialog id="dock-settings" className="workspace-dialog workspace-overlay" ref={dialog}
-    aria-labelledby="dock-title" onClose={()=>ui.dockDialog.set(false)} onKeyDown={e=>e.stopPropagation()}>
+    aria-labelledby="dock-title" onClose={()=>ui.dockDialog.set(false)} onKeyDown={key}
+    onCancel={e=>{if(editing){e.preventDefault();finish();}}}>
     <header>
-      <div><h2 id="dock-title">自定义底部工具栏</h2>
-        <p>{android?"同时设置手机「添加」菜单和平板底栏。":"选择常用工具。隐藏按钮不会更改快捷键或画板内容。"}</p>
+      <div><h2 id="dock-title"><span>自定义</span>底部工具栏</h2>
+        <p>{android?"拖动调整顺序，点按可移动或隐藏。":"隐藏按钮不影响快捷键，也不会改变画板内容。"}</p>
       </div>
-      <button type="button" className="icon-button" aria-label="关闭工具栏设置" onClick={()=>dialog.current?.close()}>
-        <HeaderGlyph name="close"/>
-      </button>
+      <div className="dock-edit-history">
+        <button type="button" className="icon-button" aria-label="撤销调整" title="撤销调整" disabled={editing||!at} onClick={()=>step(-1)}><HeaderGlyph name="undo"/></button>
+        <button type="button" className="icon-button" aria-label="重做调整" title="重做调整" disabled={editing||at===steps.length-1} onClick={()=>step(1)}><HeaderGlyph name="redo"/></button>
+        <button type="button" className="icon-button" aria-label="关闭工具栏设置" onClick={()=>dialog.current?.close()}><HeaderGlyph name="close"/></button>
+      </div>
     </header>
-    <div className="dock-body">
-      <DockPreview hidden={hidden}/>
-      <div className="dock-heading">
-        <h3 id="dock-presets-label">工具方案</h3>
-        <span role="status">{!selected&&"自定义 · "}已选 {count} / {dockTools.length} 项</span>
+    <div className="dock-body" data-editing={editing||undefined}>
+      <div className="dock-stage" inert={editing}><DockPreview layout={draft} change={change}/></div>
+      <div className="dock-heading" inert={editing}>
+        <div className="dock-library" role="group" aria-label="工具方案">
+          <button type="button" className="flat" data-library="builtin" aria-pressed={!personal} onClick={()=>setPersonal(false)}>内置方案</button>
+          <button type="button" className="flat" data-library="personal" aria-pressed={personal} onClick={()=>setPersonal(true)}>
+            我的方案{!!layouts.length&&<small>{layouts.length}</small>}
+          </button>
+        </div>
+        <button type="button" className="flat" data-save-layout="" onClick={()=>openEditor(null)}><HeaderGlyph name="plus"/>保存方案</button>
+        <span role="status">已选 {count} / {dockTools.length} 项</span>
       </div>
-      <div className="dock-presets" role="group" aria-labelledby="dock-presets-label">
-        {dockPresets.map(preset=><button key={preset.id} type="button" data-preset={preset.id}
-          aria-pressed={selected===preset} onClick={()=>setDraft(applyDockPreset(hidden,preset.tools))}>
-          <PresetArt id={preset.id}/>{preset.label}
-          {selected===preset&&<HeaderGlyph name="check"/>}
-        </button>)}
-      </div>
-      <div className="dock-columns">
+      {editing?<LayoutForm settings={draft} original={editor} finish={finish}/>:
+        personal?<DockLayouts settings={draft} edit={openEditor} load={({hidden,order})=>change({hidden,order})}/>:
+        <div className="dock-presets" role="group" aria-label="内置方案">
+          {dockPresets.map(preset=><button key={preset.id} type="button" data-preset={preset.id}
+            aria-pressed={selected===preset} onClick={()=>change({hidden:applyDockPreset(hidden,preset.tools)})}>
+            <PresetArt id={preset.id}/>{preset.label}
+            {selected===preset&&<HeaderGlyph name="check"/>}
+          </button>)}
+        </div>}
+      <div className="dock-columns" inert={editing}>
         {dockGroups.map(group=>{
           const all=group.tools.every(id=>!hidden.includes(id)),action=all?"全关":"全开";
           return <section key={group.label} aria-label={group.label}>
             <div className="dock-heading">
               <h3>{group.label}</h3>
               <button type="button" className="flat" aria-label={group.label+action}
-                onClick={()=>setDraft(setDockVisible(hidden,group.tools,!all))}>{action}</button>
+                onClick={()=>change({hidden:setDockVisible(hidden,group.tools,!all)})}>{action}</button>
             </div>
             {group.tools.map(id=>{
               const tool=dockTools.find(tool=>tool.id===id)!;
@@ -136,18 +154,21 @@ function DockEditor(){
           </section>;
         })}
       </div>
-      <div className="dock-options" role="group" aria-label="底栏显示">
+      <div className="dock-options" inert={editing} role="group" aria-label="底栏显示">
         {!android&&option("hand","平移","hand")}
         {platform!=="desktop"&&option("history","撤销与重做","undo")}
         {option("labels","工具名称","text")}
         {!android&&option("keys","快捷键提示","keyboard")}
       </div>
     </div>
-    {failed&&<div role="alert">无法保存到本机。可选择仅在当前窗口应用。</div>}
+    {conflict?<div role="alert">另一窗口已更改工具栏。
+      <button className="flat" type="button" onClick={()=>{setHistory(undefined);setEditor(undefined);}}>载入最新设置</button>
+      <button className="flat" type="button" onClick={()=>setHistory({steps:[saved,draft],at:1})}>保留当前草稿</button>
+    </div>:failed&&<div role="alert">无法保存到本机。可选择仅在当前窗口应用。</div>}
     <footer>
-      <button type="button" className="flat" onClick={()=>setDraft([])}><HeaderGlyph name="history"/>恢复默认</button>
+      <button type="button" className="flat" disabled={editing} onClick={()=>change({hidden:[],order:[]})}><HeaderGlyph name="history"/>恢复默认</button>
       <button type="button" className="button" onClick={()=>dialog.current?.close()}>取消</button>
-      <button type="button" className="button primary" onClick={apply}>{failed?"仅本次应用":"应用"}</button>
+      <button type="button" className="button primary" disabled={editing||conflict} onClick={apply}>{failed?"仅本次应用":"应用"}</button>
     </footer>
   </dialog>;
 }

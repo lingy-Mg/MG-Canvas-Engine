@@ -3308,26 +3308,29 @@ input.desktop-file-name{width:280px;user-select:text;background:var(--surface);b
 
 /* Dock customization */
 .dock-entry>span{display:flex;align-items:center;gap:8px;color:var(--muted);font-size:13px}
+.dock-entry b{max-width:10em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:500}
 .dock-entry .ui-icon{width:15px;transform:rotate(-90deg)}
 #dock-settings{
   --inset:24px;--dock-gutter:16px;
-  width:min(760px,calc(100vw - 24px));max-width:none;overflow:hidden;padding:0;
+  width:min(808px,calc(100vw - 24px));max-width:none;overflow:hidden;padding:0;
   border-radius:20px;box-shadow:0 22px 72px var(--shadow-lg)
 }
 #dock-settings[open]{display:flex;flex-direction:column}
 #dock-settings::backdrop{background:rgb(12 11 10 / .46);backdrop-filter:blur(3px)}
 #dock-settings :is(header,footer),.dock-heading{display:flex;align-items:center;justify-content:space-between;gap:8px;flex:none}
-#dock-settings header{padding:20px var(--inset) 16px;align-items:start}
+#dock-settings header{padding:20px var(--inset) 16px}
 #dock-settings :is(h2,h3){color:var(--head);line-height:1.4;font-weight:650;margin:0}
 #dock-title{font-size:21px}
 #dock-settings header p{margin:4px 0 0;color:var(--muted)}
-#dock-settings header button{flex:none;color:var(--secondary);width:32px;height:32px;margin-inline-end:-6px}
+.dock-edit-history{display:flex;align-items:center;gap:6px;flex:none;margin-inline-end:-6px}
+.dock-edit-history button:last-child{position:relative;margin-left:12px}
+.dock-edit-history button:last-child::before{content:"";position:absolute;left:-10px;block-size:16px;border-left:1px solid var(--line)}
 .dock-body{
   overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;min-height:0;padding:0 var(--inset) 14px;
   container:dock / inline-size;scroll-padding-block:8px
 }
 .dock-preview{
-  display:grid;place-items:center;min-height:100px;padding:10px;
+  display:grid;place-items:center;align-content:center;gap:6px;padding:16px 9px 6px;
   border:1px solid var(--line);border-radius:12px;
   background:radial-gradient(circle,color-mix(in srgb,var(--muted) 24%,transparent) 1px,transparent 1.3px) center/14px 14px,var(--well)
 }
@@ -3336,11 +3339,32 @@ input.desktop-file-name{width:280px;user-select:text;background:var(--surface);b
   border-radius:13px;border:1px solid var(--line);background:var(--surface);box-shadow:var(--toolbar-shadow)
 }
 .dock-sample>div{display:flex;align-items:center}
-.dock-sample>*+div::before{content:"";height:26px;width:1px;background:var(--line);margin:0 3px}
+.dock-sample>*+div::before,.dock-sample>div+button::before,.dock-sample [data-divider]::before{
+  content:"";height:26px;width:1px;background:var(--line);margin:0 3px
+}
+.dock-sample>div+button,.dock-sample [data-divider]{margin-left:7px}
+.dock-sample>div+button::before,.dock-sample [data-divider]::before{position:absolute;left:-7px}
 .dock-sample [data-tool]{
   position:relative;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:2px;
-  width:clamp(35px,5.25cqw,42px);height:46px;border-radius:8px;font-size:11px;line-height:14px;white-space:nowrap
+  width:clamp(35px,5.28cqw,40px);height:48px;border-radius:8px;font-size:11px;line-height:14px;white-space:nowrap
 }
+.dock-sample:not(:has(>button:nth-of-type(10))) [data-tool]{width:min(6cqw,46px)}
+#workspace[data-phone]~#dock-settings .dock-sample:has(button)>:not(button){display:none}
+.dock-sample button[data-priority] i{position:absolute;right:3px;top:3px;width:5px;height:5px;background:var(--brand);border-radius:50%}
+.dock-sample button>i{display:none}
+.dock-sample button[data-priority]>i{display:block}
+.dock-sample button{
+  background:transparent;cursor:grab;touch-action:none;user-select:none;-webkit-touch-callout:none;border:0;padding:0
+}
+.dock-sample button:hover,.dock-sample button[aria-pressed=true],.dock-sample button[data-drop]{
+  background:var(--soft);color:var(--accent-ink)
+}
+.dock-sample button[aria-pressed=true]{box-shadow:inset 0 0 0 1.5px var(--focus)}
+.dock-sample button[data-source]{opacity:.55;cursor:grabbing;box-shadow:inset 0 0 0 1.5px var(--brand)}
+.dock-sample button[data-drop]::after{
+  content:"";position:absolute;inset-block:0;left:-2px;width:3px;background:var(--brand);border-radius:2px
+}
+.dock-sample button[data-drop=after]::after{left:auto;right:-2px}
 .dock-sample kbd{
   position:absolute;top:1px;right:1px;font:600 9px/11px var(--workspace-font,system-ui,sans-serif);
   color:var(--muted);min-width:10px;text-align:center;background:var(--well);border-radius:3px
@@ -3349,11 +3373,55 @@ input.desktop-file-name{width:280px;user-select:text;background:var(--surface);b
 .dock-sample [data-tool=select] kbd{background:#ffffff5c;color:inherit}
 .dock-sample [data-tool=sticky] .glyph-surface{fill:color-mix(in srgb,#dfae48 37%,var(--surface))}
 .dock-sample:empty,.dock-preview[data-icons-only] [data-tool]>span,.dock-preview[data-no-keys] kbd{display:none}
-.dock-preview[data-icons-only] svg{width:21px;height:21px}
-.dock-body>.dock-heading{margin:18px 0 10px}
+.dock-preview[data-icons-only] .dock-sample svg{width:21px;height:21px}
+.dock-moves{
+  display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:0 4px;min-height:32px;
+  font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums
+}
+.dock-moves strong{color:var(--accent-ink);margin-right:6px}
+.dock-moves button{gap:4px;padding-inline:8px;color:var(--text)}
+.dock-moves button .ui-icon{width:15px;height:15px}
+.dock-moves [data-move=prev] svg{transform:rotate(90deg)}
+.dock-moves [data-move=next] svg{transform:rotate(-90deg)}
+.dock-moves .dock-reset-order{margin-left:10px;color:var(--secondary)}
+.dock-body>.dock-heading{margin:14px 0 10px}
 .dock-heading h3{font-size:14px}
 .dock-heading [role=status],.dock-heading .flat{font-size:12px;font-weight:450;color:var(--muted);font-variant-numeric:tabular-nums}
 .dock-heading .flat{min-width:42px;height:32px}
+.dock-library{display:flex;padding:3px;gap:2px;border-radius:10px;background:var(--well);margin-right:auto}
+.dock-library .flat{padding:0 12px;font-size:13px;height:30px;gap:5px}
+.dock-library .flat[aria-pressed=true]{background:var(--surface);color:var(--head);font-weight:650;box-shadow:0 1px 4px #0002}
+.dock-library small{padding:1px 4px;min-width:16px;border-radius:4px;background:var(--hover)}
+.dock-heading .flat[data-save-layout]{color:var(--accent-ink);font-size:13px;gap:4px;font-weight:600;padding-inline:8px}
+.dock-heading [role=status]{padding-left:14px;border-left:1px solid var(--line)}
+.dock-saved{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;max-height:214px;overflow:auto;scrollbar-width:thin}
+.dock-saved>div,.dock-empty,.dock-layout-form{
+  display:flex;gap:6px;align-items:center;min-height:64px;border:1px solid var(--line);border-radius:11px
+}
+.dock-empty{justify-content:center;color:var(--muted);font-size:13px;padding:8px;border-style:dashed;background:var(--well)}
+.dock-saved>div{padding-right:4px;gap:0}
+.dock-saved [data-current]{border-color:var(--brand);background:var(--soft)}
+.dock-saved button[data-layout]{
+  display:grid;gap:5px;flex:1;min-width:0;background:none;border:none;padding:10px 4px 10px 12px;border-radius:10px;
+  text-align:start;font-size:14px;color:var(--head)
+}
+.dock-saved button[data-layout]:focus-visible{outline-offset:-3px}
+.dock-saved :is(small,strong){display:flex;align-items:center;gap:5px;min-width:0}
+.dock-saved strong{color:var(--head);font-weight:600}
+.dock-saved strong span{white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.dock-saved small{color:var(--muted);font-size:12px;white-space:nowrap}
+.dock-saved small .ui-icon:first-child{color:var(--accent-ink)}
+.dock-saved .ui-icon{width:15px;height:15px;flex:none}
+.dock-saved strong .ui-icon{color:var(--accent-ink);stroke-width:3}
+.dock-layout-form{flex-direction:column;align-items:stretch;padding:10px 12px;gap:8px;background:var(--well)}
+.dock-layout-form>div{display:flex;align-items:center;gap:8px}
+.dock-layout-form .flat-input{background:var(--surface);font-size:14px;user-select:text}
+.dock-layout-form [data-delete-layout]{color:var(--danger)}
+.dock-layout-form button[type=submit]{padding-inline:18px;background:var(--soft);border-color:var(--focus);color:var(--accent-ink)}
+.dock-layout-form :is(small,label){display:flex;align-items:center;font-size:12px;color:var(--secondary);gap:5px}
+.dock-layout-form label{cursor:pointer}
+.dock-layout-form input[type=checkbox]{margin:0;accent-color:var(--brand)}
+.dock-body[data-editing] :is(.dock-columns,.dock-options,.dock-heading[inert]){opacity:.56}
 .dock-presets,.dock-columns,.dock-options{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:calc(2 * var(--dock-gutter))}
 .dock-presets{grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
 .dock-presets button{
@@ -3385,7 +3453,8 @@ input.desktop-file-name{width:280px;user-select:text;background:var(--surface);b
 .dock-options:has(>:nth-child(4)){grid-template-columns:repeat(4,1fr);gap:12px}
 .dock-options:has(>:nth-child(2):last-child){grid-template-columns:repeat(2,1fr)}
 .dock-options .view-snap{font-size:13px}
-#dock-settings [role=alert]{color:var(--danger);padding:4px var(--inset) 10px}
+#dock-settings [role=alert]{color:var(--danger)}
+#dock-settings>[role=alert]{padding:4px var(--inset) 10px}
 #dock-settings footer{
   padding:14px var(--inset);border-top:1px solid var(--line);
   background:color-mix(in srgb,var(--well) 64%,transparent)
@@ -3393,7 +3462,7 @@ input.desktop-file-name{width:280px;user-select:text;background:var(--surface);b
 #dock-settings footer .flat{padding-inline:8px;margin-left:-6px;margin-right:auto;color:var(--secondary);min-height:36px}
 #dock-settings footer .button{min-width:84px;font-size:13px}
 @media(hover:hover){
-  .dock-presets button:hover{border-color:var(--focus)}
+  .dock-presets button:hover,.dock-saved>div:hover{border-color:var(--focus)}
   .dock-presets button[aria-pressed=false]:hover{background:var(--well)}
   .dock-heading .flat:hover{color:var(--accent-ink);background:var(--soft)}
 }
@@ -3403,6 +3472,8 @@ input.desktop-file-name{width:280px;user-select:text;background:var(--surface);b
 }
 @media(any-pointer:coarse){
   #dock-settings button{min-height:44px;min-width:44px}
+  .dock-moves{min-height:44px}
+  .dock-layout-form .flat-input{min-height:44px}
 }
 @media(forced-colors:active){
   .dock-presets button[aria-pressed=true]{outline:2px solid Highlight;outline-offset:-3px}
@@ -3411,45 +3482,74 @@ input.desktop-file-name{width:280px;user-select:text;background:var(--surface);b
 @container dock (max-width:665px){
   .dock-columns,.dock-options{--dock-gutter:10px}
   .dock-sample>div{display:contents}
-  .dock-sample>*+div::before{display:none}
-  .dock-sample [data-tool]{width:30px;font-size:10px}
+  .dock-sample>*::before{display:none}
+  .dock-sample>div+button,.dock-sample [data-divider]{margin-left:0}
+  .dock-sample [data-tool]{font-size:10px}
+  .dock-saved{grid-template-columns:repeat(3,minmax(0,1fr))}
   .dock-presets button{gap:4px;font-size:13px;padding:0 6px}
   .dock-art{width:40px}
   .dock-body .view-snap{gap:6px}
   .dock-body .view-snap small{display:block;margin:0}
 }
 @container dock (max-width:560px){
-  .dock-presets{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+  .dock-presets,.dock-saved{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+  .dock-heading [role=status],.dock-moves .dock-reset-order:not(:only-of-type){display:none}
+  .dock-library .flat{padding:0 8px;font-size:12px}
+  .dock-heading .flat[data-save-layout]{font-size:12px}
+  .dock-moves{gap:0 2px}
+  .dock-moves button{padding-inline:4px}
+  .dock-moves strong{margin-right:0}
+  .dock-moves button[data-move] .ui-icon{display:none}
+  .dock-layout-form{padding:8px}
+  .dock-layout-form>div{gap:4px}
+  .dock-layout-form button[type=submit]{padding-inline:8px}
   .dock-presets button{height:54px;gap:6px}
   .dock-columns{display:block;margin-top:8px}
   .dock-columns section,.dock-body .dock-options:has(>.view-snap){display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 10px}
   .dock-columns section+section{border-top:1px solid var(--line);margin-top:6px;padding-top:6px}
   .dock-columns section+section::before{display:none}
   .dock-columns .dock-heading{grid-column:1/-1}
-  .dock-preview{padding:7px;min-height:106px}
-  .dock-sample{max-width:min(100%,306px)}
-  .dock-sample [data-tool]{width:32px;height:39px;font-size:10px}
+  .dock-preview{padding:8px 6px 2px;gap:3px}
+  .dock-sample{max-width:100%;row-gap:2px}
+  .dock-preview .dock-sample [data-tool]{width:clamp(34px,13.2cqw,46px);height:42px;font-size:10px}
   .dock-sample .ui-icon{width:16px;height:16px}
   .dock-sample kbd{font-size:8px;right:0}
   .dock-body .view-snap{padding:4px;min-height:44px;font-size:13px}
 }
 @container dock (max-width:300px){
+  .dock-library .flat,.dock-heading .flat[data-save-layout]{padding-inline:5px}
+  .dock-library small,.dock-heading .flat[data-save-layout] svg{display:none}
+  .dock-saved{grid-template-columns:1fr}
   .dock-presets button{height:72px;flex-direction:column;justify-content:center;gap:0}
   .dock-art{height:39px}
   .dock-body .view-snap .ui-icon{display:none}
   .dock-body .view-snap small{font-size:10px}
 }
-@media(max-width:620px) and (min-height:640px){
-  .dock-preview{position:sticky;z-index:1;top:0;box-shadow:0 6px 0 var(--surface)}
-  .dock-body{scroll-padding-top:150px}
+@media(max-width:620px) and (min-height:675px){
+  .dock-body:not([data-editing]) .dock-stage{position:sticky;z-index:1;top:0;box-shadow:0 6px 0 var(--surface)}
+  .dock-body:not([data-editing]){scroll-padding-top:220px}
 }
 @media(max-width:640px),(max-height:650px){
   #dock-settings{--inset:14px;border-radius:16px}
   #dock-settings header,#dock-settings footer{padding-block:10px}
   #dock-title{font-size:18px}
+  .dock-edit-history{gap:0}
+  .dock-edit-history button:last-child{margin-left:4px}
+  .dock-edit-history button:last-child::before{left:-3px}
   #dock-settings header p{font-size:12px}
   #dock-settings footer .button{min-width:58px}
   .dock-body>.dock-heading{margin-top:12px}
+}
+@media(max-width:470px){
+  #dock-settings header p{display:none}
+  #dock-title{font-size:16px}
+}
+@media(max-width:344px){
+  #dock-settings{--inset:10px}
+  #dock-title{font-size:15px}
+}
+@media(max-width:317px){
+  #dock-title span{display:none}
 }
 @media(max-height:440px){
   #dock-settings header p{display:none}

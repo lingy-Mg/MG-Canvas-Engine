@@ -16,7 +16,7 @@ export function PaperSwatches(){
   </Control>);
 }
 export function DockRail({children}:{children:ReactNode}){
-  const hidden=useView(useWorkspace().dockPreferences);
+  const {hidden}=useView(useWorkspace().dockPreferences);
   const enabled=creationSections.flat().filter(tool=>!hidden.includes(tool.id)).length;
   const rail=useRef<HTMLDivElement>(null),hint=useRef<HTMLDivElement>(null);
   const [button,setButton]=useState<HTMLButtonElement|null>(null);

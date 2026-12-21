@@ -1033,6 +1033,99 @@ def verify_sticky_placement(page):
     assert read()["board"]["objectCount"] == initial
 
 
+def verify_dock_layouts(page):
+    dock = page.locator("#main-tools")
+    opener = dock.locator("#customize-dock")
+    dialog = page.locator("#dock-settings")
+    preview = dialog.locator(".dock-preview button[data-tool]")
+    image = dialog.locator(".dock-preview button[data-tool=image]")
+    document = dialog.locator(".dock-preview button[data-tool=document]")
+    personal = dialog.locator("[data-library=personal]")
+    layout = dialog.locator('[data-layout="图片速记"]')
+    apply = dialog.get_by_role("button", name="应用", exact=True)
+    tools = dock.locator("#creation-tools button[id^=tool-]:visible > span")
+    original = dock.locator("#table-picker, #tool-interactions").element_handles()
+    assert len(original) == 2
+
+    def move_to(target):
+        box = target.bounding_box()
+        page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+
+    def image_at(index):
+        expect(preview.nth(index)).to_have_attribute("data-tool", "image")
+
+    opener.click()
+    dialog.locator("[data-preset=notes]").click()
+    image_at(4)
+    for cancel in (True, False):
+        move_to(image)
+        page.mouse.down()
+        move_to(document)
+        expect(document).to_have_attribute("data-drop", "before")
+        if cancel:
+            move_to(dialog.locator("#dock-title"))
+        page.mouse.up()
+        image_at(4 if cancel else 0)
+    for key, index in (("Control+z", 4), ("Control+Shift+z", 0), ("End", 4),
+                       ("ArrowLeft", 3), ("ArrowRight", 4), ("Home", 0)):
+        image.press(key)
+        image_at(index)
+
+    dialog.locator("[data-save-layout]").click()
+    name = dialog.locator('input[aria-label="方案名称"]')
+    name.fill("  图片速记  ")
+    name.dispatch_event("keydown", {"key": "Enter", "keyCode": 229, "isComposing": True})
+    expect(name).to_be_visible()
+    name.press("Enter")
+    expect(layout).to_be_visible()
+    dialog.locator("[data-save-layout]").click()
+    name.fill("图片速记")
+    expect(dialog.get_by_role("alert")).to_be_visible()
+    expect(dialog.get_by_role("button", name="保存", exact=True)).to_be_disabled()
+    name.press("Escape")
+    expect(layout).to_be_visible()
+    apply.click()
+    ordered = ["图片", "文档", "便签", "表格", "手写"]
+    expect(tools).to_have_text(ordered)
+    assert all(button.evaluate("el => el.isConnected") for button in original)
+    page.reload()
+    expect(tools).to_have_text(ordered)
+
+    opener.click()
+    dialog.locator("[data-preset=flow]").click()
+    expect(dialog.locator("[data-option=shapes]")).to_be_checked()
+    personal.click()
+    layout.click()
+    expect(dialog.locator("[data-option=shapes]")).not_to_be_checked()
+    image_at(0)
+    keys = dialog.locator("[data-option=keys]")
+    keys.click()
+    dialog.locator('[data-edit-layout="图片速记"]').click()
+    name.fill("素材整理")
+    dialog.get_by_role("checkbox").check()
+    name.press("Enter")
+    updated = dialog.locator('[data-layout="素材整理"]')
+    expect(updated).to_have_attribute("aria-pressed", "true")
+    dialog.get_by_role("button", name="恢复默认", exact=True).click()
+    expect(keys).to_be_checked()
+    updated.click()
+    image_at(0)
+    expect(keys).not_to_be_checked()
+    dialog.locator('[data-edit-layout="素材整理"]').click()
+    dialog.locator("[data-delete-layout]").click()
+    expect(updated).to_be_hidden()
+    personal.press("Control+z")
+    expect(updated).to_be_visible()
+    personal.press("Control+Shift+z")
+    expect(updated).to_be_hidden()
+    dialog.locator("[data-library=builtin]").click()
+    dialog.get_by_role("button", name="恢复默认", exact=True).click()
+    apply.click()
+    expect(tools.first).to_have_text("图形")
+    expect(tools).to_have_count(11)
+    assert not page.evaluate("JSON.parse(localStorage.getItem('mg-canvas:workspace-dock'))?.layouts?.length")
+
+
 def verify_dock_customization(context, url):
     page = context.new_page()
     errors = []
@@ -1066,6 +1159,8 @@ def verify_dock_customization(context, url):
 
     peer = context.new_page()
     peer.goto(url)
+    peer.locator("#customize-dock").click()
+    peer.locator("#dock-settings [data-option=ink]").click()
     page.bring_to_front()
     opener.click()
     for name in ("shapes", "table", "hand", "keys", "labels", "history"):
@@ -1076,6 +1171,13 @@ def verify_dock_customization(context, url):
     expect(dialog).to_be_hidden()
     expect(shapes).to_be_hidden()
     expect(peer.locator("#tool-shapes")).to_be_hidden()
+    # An open draft must not silently replace the other window's changes.
+    peer_dialog = peer.locator("#dock-settings")
+    expect(peer_dialog.get_by_role("alert")).to_be_visible()
+    expect(peer_dialog.get_by_role("button", name="应用", exact=True)).to_be_disabled()
+    peer_dialog.get_by_role("button", name="载入最新设置").click()
+    expect(peer_dialog.locator("[data-option=ink]")).to_be_checked()
+    expect(peer_dialog.locator("[data-option=shapes]")).not_to_be_checked()
     peer.close()
     page.reload()
     expect(dock.locator("#tool-select")).to_be_visible()
@@ -1091,6 +1193,8 @@ def verify_dock_customization(context, url):
     canvas.press("v")
     expect(shapes).to_be_hidden()
     page.set_viewport_size({"width": 390, "height": 740})
+    # The breakpoint change closes any open creation popover. Let it run before sending Enter.
+    page.evaluate("() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
     toggle = dock.locator("#toggle-creation")
     toggle.press("Enter")
     expect(dock.locator("#tool-connect")).to_be_focused()
@@ -1107,6 +1211,8 @@ def verify_dock_customization(context, url):
     apply.click()
     for selector in hidden:
         expect(dock.locator(selector)).to_be_visible()
+
+    verify_dock_layouts(page)
 
     page.evaluate("""() => {
         const write = Storage.prototype.setItem;
