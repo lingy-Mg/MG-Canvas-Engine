@@ -60,6 +60,21 @@ test("compact discovery still exposes exact targeted schemas and enforces them b
   assert.equal(b.revision(),baseRevision);
 });
 
+test("a live stack uses the first frame, a fixed gap and staged geometry without changing the selection",async()=>{
+  const b=board();
+  await b.call("canvas_edit",batch(b.revision(),"seed",[node("a",40,0),node("b",10,100),node("c",90,300)]));
+  b.editor.select("c");
+  const before=b.editor.doc,baseRevision=b.revision();
+  const operations=[update("b",{width:200,height:80}),{op:"arrange",command:"stack-y",ids:["b","c","a"],gap:32}];
+  const preview=await b.call("canvas_plan",{baseRevision,operations,retain:true});
+  assert.equal(b.editor.doc,before);
+  await b.call("canvas_edit",{baseRevision,operationId:"stack",planId:preview.planId});
+  const boxes=["a","b","c"].map(id=>b.editor.doc.objects[id]);
+  for(const box of boxes){assert.ok(box.kind==="shape");assert.equal(box.width,200);assert.equal(box.height,80);}
+  assert.deepEqual(boxes.map(o=>o.kind==="shape"&&o.at),[{x:10,y:0},{x:10,y:112},{x:10,y:224}]);
+  assert.equal(b.editor.selection,"c");b.editor.undo();assert.equal(b.editor.doc,before);
+});
+
 test("retained preview is isolated, committed once with a compact receipt and safe to replay after undo",async()=>{
   const b=board(),baseRevision=b.revision(),operations=[node("a"),node("b",50)];
   const preview=await b.call("canvas_plan",{baseRevision,operations,brief:true,retain:true});

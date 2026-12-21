@@ -9,7 +9,7 @@ type Span=Readonly<{min:number;max:number}>;
 /** axis is the translation axis. Alignment lines cross it; spacing rulers run along it. */
 type GuideSpan=Readonly<{axis:Axis;at:number;from:number;to:number;targetId:Id}>;
 type SpacingGuide=GuideSpan & {kind:"spacing";label:string;lane:Span};
-export type AlignmentGuide=SpacingGuide | (GuideSpan & {kind:"alignment";source:Anchor;edge:Anchor;runs:readonly Span[]});
+export type AlignmentGuide=SpacingGuide | (GuideSpan & {kind:"alignment";source:Anchor;edge:Anchor;runs:readonly Span[];count:number});
 type Pose={source:Anchor;at:number;delta:number};
 type AnchorMatch=Pose & {kind:"alignment";target:Target;edge:Anchor;acrossGap:number};
 type Slot="before"|"between"|"after";
@@ -97,6 +97,45 @@ function alignmentRuns(axis:Axis,at:number,from:number,to:number,source:Rect,tar
   }
   if(start<to)runs.push({min:start,max:to});
   return runs;
+}
+
+/** Keep the chosen translation. If several anchors coincide (e.g. identical
+ * cards), show the shared leading edge of the whole row/column. */
+function sharedAnchor(axis:Axis,match:AnchorMatch,box:Rect,targets:readonly Target[],centersOnly:boolean,view:Rect){
+  let {source,edge,at}=match;
+  const aligned=(i:Anchor,n:number)=>targets.filter(t=>Math.abs(value(t.bounds,axis,i)-n)<1e-7);
+  let peers=aligned(edge,at);
+  if(!centersOnly&&source===edge){
+    for(const i of anchors){
+      const n=value(box,axis,i);
+      if(n<view.min[axis]||n>view.max[axis])continue;
+      const group=aligned(i,n);
+      if(group.length>=2&&(group.length>peers.length||group.length===peers.length&&i<source)){
+        source=edge=i;at=n;peers=group;
+      }
+    }
+  }
+  return {source,edge,at,peers};
+}
+
+/** Follow a repeated gap only along the actual ruler, stopping at a blocker. */
+function repeatedGaps(rulers:SpacingGuide[],start:Rect,end:Rect,targets:readonly Target[],view:Rect){
+  const first=rulers[0],{axis,at}=first,across=other(axis),gap=first.to-first.from;
+  const row=targets.filter(({bounds:b})=>b.min[across]<=at&&at<=b.max[across]);
+  for(const side of ["min","max"] as const){
+    const before=side==="min",facing=before?"max":"min";
+    let cursor=before?start.min[axis]:end.max[axis],lane=first.lane;
+    const candidates=row.filter(t=>before?t.bounds.min[axis]<cursor:t.bounds.max[axis]>cursor);
+    candidates.sort((a,b)=>(before?-1:1)*(a.bounds[facing][axis]-b.bounds[facing][axis]));
+    for(const {id,bounds} of candidates){
+      const next=bounds[facing][axis],from=before?next:cursor,to=before?cursor:next;
+      if(from<view.min[axis]||to>view.max[axis]||Math.abs(to-from-gap)>1e-7)break;
+      lane={min:Math.max(lane.min,bounds.min[across]),max:Math.min(lane.max,bounds.max[across])};
+      const ruler={...first,from,to,targetId:id,lane};
+      if(before)rulers.unshift(ruler);else rulers.push(ruler);
+      cursor=bounds[side][axis];
+    }
+  }
 }
 
 /** Sweep the cross-axis edges of the visible neighbors. In each band, the
@@ -229,17 +268,22 @@ export class DragAlignment{
       const placement=rulerPlacement(across,match,final,view,this.zoom,this.held[across]);
       const [start,middle,end]=match.slot==="before"?[final,a,b]:match.slot==="between"?[a,final,b]:[a,b,final];
       const label=String(Number(match.gap.toFixed(2)));
-      rulers.push({kind:"spacing",axis,...placement,from:start.max[axis],to:middle.min[axis],targetId:match.first.id,label},
-        {kind:"spacing",axis,...placement,from:middle.max[axis],to:end.min[axis],targetId:match.second.id,label});
+      const row:SpacingGuide[]=[{kind:"spacing",axis,...placement,from:start.max[axis],to:middle.min[axis],targetId:match.first.id,label},
+        {kind:"spacing",axis,...placement,from:middle.max[axis],to:end.min[axis],targetId:match.second.id,label}];
+      repeatedGaps(row,start,end,targets,view);
+      rulers.push(...row);
     }
     const guides:AlignmentGuide[]=[];
     for(const axis of axes){
       const match=this.held[axis];if(match?.kind!=="alignment")continue;
-      const across=other(axis),target=match.target.bounds,margin=4/this.zoom;
-      const from=Math.max(view.min[across],Math.min(final.min[across],target.min[across])-margin);
-      const to=Math.min(view.max[across],Math.max(final.max[across],target.max[across])+margin);
-      if(from<=to)guides.push({kind:"alignment",axis,at:match.at,from,to,targetId:match.target.id,source:match.source,edge:match.edge,
-        runs:alignmentRuns(axis,match.at,from,to,final,targets,rulers,this.zoom)});
+      const across=other(axis),margin=4/this.zoom;
+      const thin=(final.max[axis]-final.min[axis])*this.zoom<24;
+      const {source,edge,at,peers}=sharedAnchor(axis,match,final,targets,centersOnly||thin,view);
+      let from=final.min[across],to=final.max[across];
+      for(const {bounds} of peers){from=Math.min(from,bounds.min[across]);to=Math.max(to,bounds.max[across]);}
+      from=Math.max(view.min[across],from-margin);to=Math.min(view.max[across],to+margin);
+      if(from<=to)guides.push({kind:"alignment",axis,at,from,to,targetId:peers.find(t=>t.id===match.target.id)?.id??peers[0].id,
+        source,edge,count:peers.length+1,runs:alignmentRuns(axis,at,from,to,final,targets,rulers,this.zoom)});
     }
     this.guides=[...guides,...rulers];return delta;
   }

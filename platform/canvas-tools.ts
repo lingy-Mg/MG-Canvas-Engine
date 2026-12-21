@@ -82,7 +82,7 @@ const editOperation:ToolSchema={oneOf:[
   op("setGroupLocked",{groupId:stableId,locked:{type:"boolean",description:"Submit alone. Set saved locks on all descendants and internal connectors. Unlock only on explicit request."}},["groupId","locked"]),
   op("setLocked",{ids:{...objectIds,description:"Explicit object IDs. Use group.objectIds to include nested members and internal connectors."},
     locked:{type:"boolean",description:"Save or remove project locks. Must be the only operation in the batch."}},["ids","locked"]),
-  op("arrange",{ids:objectIds,command:choice(...arrangeCommands),group:stableId,gap:{...index,description:"Fixed gap for distribute-x or distribute-y, anchors the first unit."}},["ids","command"]),
+  op("arrange",{ids:objectIds,command:choice(...arrangeCommands),group:stableId,gap:{...index,description:"Fixed gap for distribute-x/y or stack-x/y. Size and stack commands use the first selected frame as the size reference."}},["ids","command"]),
   op("layoutFlow",{ids:objectIds,group:stableId},["ids"]),
   op("addDownstream",{id:stableId,nodeId:stableId,connectorId:stableId,group},["id"]),
   op("order",{ids:{type:"array",items:stableId,uniqueItems:true,description:"All object IDs in bottom-to-top order."}},["ids"]),

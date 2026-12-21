@@ -5,17 +5,20 @@ import type { Point, Rect } from "../core/geometry.ts";
 import { roundWorld } from "../core/geometry.ts";
 import { alignmentBounds,buildScene,mergeBounds } from "../scene/board.ts";
 import type { EditorSession } from "../session/editor.ts";
+import {resizable,resizeObject,type Resizable} from "../session/resize.ts";
 import { moveObjects, movePatches } from "../session/transform.ts";
 
 type LayerCommand="front"|"back"|"forward"|"backward";
 type AlignCommand="left"|"center"|"right"|"top"|"middle"|"bottom";
 type DistributeCommand="distribute-x"|"distribute-y";
-export type ArrangeCommand=LayerCommand|AlignCommand|DistributeCommand;
+type SizeCommand="same-width"|"same-height"|"same-size"|"stack-x"|"stack-y";
+export type ArrangeCommand=LayerCommand|AlignCommand|DistributeCommand|SizeCommand;
 
 const label:Record<ArrangeCommand,string>={
   front:"置于顶层",back:"置于底层",forward:"上移一层",backward:"下移一层",
   left:"左对齐",center:"水平居中",right:"右对齐",top:"上对齐",middle:"垂直居中",bottom:"下对齐",
   "distribute-x":"水平等距","distribute-y":"垂直等距",
+  "same-width":"等宽","same-height":"等高","same-size":"等宽高","stack-x":"排成一行","stack-y":"排成一列",
 };
 export const arrangeCommands=Object.keys(label) as ArrangeCommand[];
 export const isArrangeCommand=(value:unknown):value is ArrangeCommand=>typeof value==="string"&&Object.hasOwn(label,value);
@@ -23,6 +26,9 @@ const layer=(command:ArrangeCommand):command is LayerCommand=>
   command==="front"||command==="back"||command==="forward"||command==="backward";
 const distribute=(command:ArrangeCommand):command is DistributeCommand=>
   command==="distribute-x"||command==="distribute-y";
+export const matchesSize=(command:ArrangeCommand):command is SizeCommand=>
+  command==="same-width"||command==="same-height"||command==="same-size"||command==="stack-x"||command==="stack-y";
+export const acceptsGap=(command:ArrangeCommand)=>distribute(command)||command==="stack-x"||command==="stack-y";
 
 export function arrangeLayerOrder(order:readonly Id[],selected:readonly Id[],command:LayerCommand):readonly Id[]{
   const ids=new Set(selected);
@@ -74,11 +80,11 @@ function selectedMovers(doc:BoardDocument,selected:readonly Id[]):BoardObject[]{
   });
 }
 type Measure={item:BoardObject;bounds:Rect;rank:number};
-function measures(doc:BoardDocument,items:readonly BoardObject[]):Measure[]{
+function measures(doc:BoardDocument,items:readonly BoardObject[],resized?:ReadonlyMap<Id,BoardObject>):Measure[]{
   const indexed=new Map(items.map(item=>[item.id,item]));
   const ranks=new Map(doc.order.map((id,index)=>[id,index]));
-  return buildScene(doc,undefined,items.map(item=>item.id)).flatMap(group=>{
-    const item=indexed.get(group.id);
+  return buildScene(doc,resized?{objects:resized}:undefined,items.map(item=>item.id)).flatMap(group=>{
+    const item=resized?.get(group.id)??indexed.get(group.id);
     if(!item)return [];
     return [{item,bounds:alignmentBounds(item,group.bounds),rank:ranks.get(item.id)??0}];
   });
@@ -143,8 +149,46 @@ type ArrangePlan=Inactive|OrderPlan|{kind:"move";objects:ReadonlyMap<Id,BoardObj
 function arrangeUnit(editor:ArrangeSelection,id:Id):Id{
   return selectionGroupOf(editor.doc,id,editor.editingGroup)??id;
 }
-function candidates(editor:ArrangeSelection,command:ArrangeCommand,gap?:number):Inactive|OrderPlan|{kind:"geometry";command:AlignCommand|DistributeCommand;movers:BoardObject[]}{
-  if(gap!==undefined&&(!distribute(command)||!Number.isSafeInteger(gap)||gap<0))return {kind:"refused",message:"Invalid gap"};
+// The first selected frame supplies the dimensions, even if it is not the first
+// in drawing order. Reuse the handle limits and reject the entire set on a clamp.
+function matchFrames(editor:ArrangeSelection,movers:BoardObject[],command:SizeCommand){
+  const resized=new Map<Id,BoardObject>();
+  let reference:Resizable|undefined;
+  for(const item of movers){
+    if(!resizable(item)||item.rotation!==0||arrangeUnit(editor,item.id)!==item.id)return;
+    reference??=item;
+    const width=command==="same-height"?item.width:reference.width;
+    const height=command==="same-width"?item.height:reference.height;
+    if(width===item.width&&height===item.height)continue;
+    if(item.kind==="image"&&item.lockAspect!==false&&width*item.height!==height*item.width)return;
+    const corner=command==="same-height"?"s":command==="same-width"?"e":"se";
+    const next=resizeObject(item,corner,{x:width-item.width,y:height-item.height},false);
+    if(!resizable(next)||next.width!==width||next.height!==height)return;
+    resized.set(item.id,{...next,at:item.at});
+  }
+  return resized;
+}
+function stackDelta(items:readonly Measure[],axis:Axis,gap?:number):Delta{
+  const aligned=alignDelta(items,axis==="x"?"top":"left");
+  if(gap===undefined){
+    // Retain the overall span when possible, rounding the gap once so every
+    // interval is identical. Crowded piles open up using the inspector default.
+    const sorted=[...items].sort((a,b)=>a.bounds.min[axis]-b.bounds.min[axis]||a.rank-b.rank);
+    const span=sorted.at(-1)!.bounds.max[axis]-sorted[0].bounds.min[axis];
+    const used=items.reduce((sum,i)=>sum+i.bounds.max[axis]-i.bounds.min[axis],0);
+    const available=roundWorld((span-used)/(items.length-1));
+    gap=available>0?available:24;
+  }
+  const spaced=distributeDelta(items,axis,gap),deltas=new Map<Id,Point>();
+  for(const [id,offset] of aligned){
+    const along=spaced.get(id)??unchanged;
+    deltas.set(id,{x:offset.x+along.x,y:offset.y+along.y});
+  }
+  return deltas;
+}
+type Geometry={kind:"geometry";command:AlignCommand|DistributeCommand|SizeCommand;movers:BoardObject[];resized?:Map<Id,BoardObject>};
+function candidates(editor:ArrangeSelection,command:ArrangeCommand,gap?:number):Inactive|OrderPlan|Geometry{
+  if(gap!==undefined&&(!acceptsGap(command)||!Number.isSafeInteger(gap)||gap<0))return {kind:"refused",message:"Invalid gap"};
   if(editor.busy||!editor.selectedIds.length||editor.selectionLocked)
     return {kind:"refused",message:"The selection is empty, locked or busy"};
   if(layer(command)){
@@ -155,6 +199,10 @@ function candidates(editor:ArrangeSelection,command:ArrangeCommand,gap?:number):
   const movers=selectedMovers(editor.doc,editor.selectedIds);
   const count=editor.doc.flowGroups?new Set(movers.map(item=>arrangeUnit(editor,item.id))).size:movers.length;
   if(count<(distribute(command)&&gap===undefined?3:2))return {kind:"refused",message:"Too few movable units"};
+  if(matchesSize(command)){
+    const resized=matchFrames(editor,movers,command);
+    return resized?{kind:"geometry",command,movers,resized}:{kind:"refused",message:"Cannot match the selected frames without breaking size, rotation, aspect or group constraints"};
+  }
   return {kind:"geometry",command,movers};
 }
 export function canArrange(editor:EditorSession,command:ArrangeCommand):boolean{
@@ -164,7 +212,17 @@ export function canArrange(editor:EditorSession,command:ArrangeCommand):boolean{
 export function planArrange(editor:ArrangeSelection,action:ArrangeCommand,gap?:number):ArrangePlan{
   const chosen=candidates(editor,action,gap);
   if(chosen.kind!=="geometry")return chosen;
-  const {command,movers}=chosen,doc=editor.doc;
+  const {command,movers,resized}=chosen,doc=editor.doc;
+  if(matchesSize(command)){
+    const objects=resized!;
+    if(command==="stack-x"||command==="stack-y"){
+      const items=measures(doc,movers,objects);
+      if(items.length!==movers.length)return {kind:"refused",message:"Cannot measure all selected frames"};
+      const deltas=stackDelta(items,command==="stack-x"?"x":"y",gap);
+      for(const [id,item] of movedObjects(doc,items,deltas,editor.hiddenIds))objects.set(id,item);
+    }
+    return objects.size?{kind:"move",objects}:{kind:"unchanged"};
+  }
   const items=measures(doc,movers),units=new Map<Id,Measure>();
   for(const entry of items){
     const id=arrangeUnit(editor,entry.item.id),previous=units.get(id);

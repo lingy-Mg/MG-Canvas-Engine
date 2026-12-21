@@ -12,7 +12,7 @@ export function HeaderCanvasActions({android}:{android:boolean}){
       </Control>
       <Control as="button" id="zoom-in" className="workspace-command" aria-label="放大" title="放大" type="button"><HeaderGlyph name="plus"/></Control>
     </div>
-    <Control as="button" id="drag-snap" className="workspace-command" type="button" aria-label="拖动对齐与等距吸附" aria-pressed="false" title="拖动时按 Shift 吸附中心线，按 Alt / Option 暂停吸附">
+    <Control as="button" id="drag-snap" className="workspace-command" type="button" aria-label="拖动对齐与等距吸附" aria-pressed="false" title="移动时对齐或等距，拖边柄和角点时匹配宽高。移动时按 Shift 吸附中心线，按 Alt / Option 暂停吸附">
       <HeaderGlyph name="snap"/><span className="header-command-label">吸附</span>
     </Control>
     <Control as="button" id="toggle-layers" className="workspace-command" type="button" aria-label="图层" title="图层" aria-controls="layers-panel" aria-expanded="false">

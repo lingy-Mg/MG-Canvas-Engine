@@ -275,6 +275,7 @@ group.create(a, b, c)
 ```
 
 - `group.create`、`layout.arrange` 支持 2 至 8 个元素，`distribute-x`、`distribute-y` 至少需要三个。用 `element.order(a, "forward")` 上移一层，`backward` 下移。用 `element.duplicate(check, 0, 60, true)` 保留简单控件绑定。省略末项只复制外观。脚本、组合动作和复杂映射不能这样复制。
+- `layout.arrange(a, b, "stack-y", c)` 以 a 的宽高为准，把三个独立流程框左对齐、等距排成一列。改用 `stack-x` 可顶对齐排成一行。只调整尺寸时选 `same-width`、`same-height` 或 `same-size`。
 - `line.create(0, 0, 120, 60, "end")` 创建自由箭头。用 `link.bind(edge, "from", a, "south")`、`link.free(edge, "to", 240, 80)` 或 `link.detach(edge, "from")` 连接、定位或原地分离端点。流程节点使用 north、east、south、west，脑图主题使用 east、west。切换线路保留拐点，`link.unpin(edge, 1)` 去掉第一个，省略编号清空。线型有 solid、dashed、dotted、dashDot，箭头外形有 triangle、open、stealth、diamond。
 - `topic.create(a, "验收", "after")` 添加后一个同级主题，前一个用 before。用 `topic.parent(a)`、`topic.sibling(a, 1)`（下一个同级，上一项用 -1）、`topic.child(root, 1)`、`topic.find(root, "工单号", "note")` 取引用。查找默认精确匹配分支内的标题，找不到或不唯一会停止。用 `branch.layout(a, "right")` 改分支布局，inherit 恢复继承。用 `topic.align(a, "center")` 对齐，`map.theme(root, "mint")`、`map.skin(root, "capsule")`、`map.spacing(root, 24, 1)` 设置整图。
 - `node.image(a, pic)` 使用现有图片，省略图片移除配图。用 `image.restore(pic, 0.5)` 恢复原图一半尺寸、`image.ratio(pic, true)` 锁定比例、`image.shadow(pic, false)` 隐藏阴影。

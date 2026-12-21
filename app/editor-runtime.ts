@@ -297,7 +297,8 @@ function syncMotion(){
 }
 listen(motionPreference,"change",syncMotion);
 bindCanvasSwitch(ui,lifetime.signal,"reduce-motion",enabled=>{reduceMotion=enabled;syncMotion();});
-const editor = new EditorSession(startingBoard,{ offset:{ x:0,y:0 },zoom:1 },prepareObjectDrag);
+const editor = new EditorSession(startingBoard,{ offset:{ x:0,y:0 },zoom:1 },prepareObjectDrag,
+  (id,camera)=>projector.prepareResize(id,visibleWorld(camera),camera.zoom));
 let projectNames:ProjectNames=practice?{title:"换书日练习"}:{};
 let projectEncoding:ProjectEncoding="legacy";
 let desktopFileId:string|undefined;
@@ -1369,6 +1370,12 @@ function updateStatus() {
   }
 }
 function setPressed(id:string,pressed:boolean){ui.patch(id,{selected:pressed});}
+function resizeHint(box:{width:number;height:number}){
+  const matched=(axis:"x"|"y")=>editor.alignmentGuides?.some(g=>g.kind==="size"&&g.axis===axis);
+  const size=(matched("x")?"等宽 ":"宽 ")+box.width+" · "+(matched("y")?"等高 ":"高 ")+box.height;
+  const mode=!snapMoves?"":editor.alignmentBypassed?" · 吸附已暂停":" · Alt / Option 暂停吸附";
+  return size+mode+keyHint("cancel","取消");
+}
 function dragSnapHint():string{
   if(!snapMoves)return editor.draggingCopies?"拖动副本 · 松手放置"+keyHint("cancel","取消"):"自由拖动"+keyHint("cancel","取消");
   if(editor.alignmentBypassed)return "吸附已暂停 · 松开 Alt / Option 恢复"+keyHint("cancel","取消");
@@ -1377,9 +1384,11 @@ function dragSnapHint():string{
     const guide=editor.alignmentGuides?.find(g=>g.axis===axis);
     if(!guide)continue;
     if(guide.kind==="spacing")labels.push((axis==="x"?"水平间距 ":"垂直间距 ")+guide.label);
-    else{
+    else if(guide.kind==="alignment"){
       const anchors=axis==="x"?["左边","竖直中线","右边"]:["顶边","水平中线","底边"];
-      labels.push(guide.source===guide.edge?anchors[guide.source]+"对齐":anchors[guide.source]+"贴"+anchors[guide.edge]);
+      const count=guide.count>2?guide.count+" 个元素":"";
+      const aligned=guide.source===1?anchors[guide.source]:anchors[guide.source][0];
+      labels.push(guide.source===guide.edge?count+aligned+"对齐":anchors[guide.source]+"贴"+anchors[guide.edge]);
     }
   }
   const alignment=labels.join(" · ")||"未吸附";
@@ -1482,6 +1491,7 @@ function updateChrome() {
     paths.inserting?"点线上位置插入，避开端点"+keyHint("path-finish","取选中段中点")+keyHint("path-cancel","取消"):
     editingAnchors?"点线选段 · 方点移动顶点，圆点调整曲线"+keyHint("path-insert","插入顶点"):
     editor.draggingObjects&&editor.preview?dragSnapHint():
+    editor.resizingObject&&box&&box.kind!=="path"&&box.kind!=="text"?resizeHint(box):
     editor.resizingText&&box?.kind==="text"?`行宽 ${Number(box.width.toFixed(2))} · 松手应用 · Esc 取消`:
     editor.groupTransform?(editor.groupTransform.scaling?
       "等比缩放分组 "+Math.round(editor.groupTransform.scale*100)+"% · Esc 取消":
@@ -1661,8 +1671,11 @@ function updateScene(){
     scenePreview=preview;lastSceneDraft=mindDraft;lastRevealed=revealed;scenePatchDirty=false;
   }
 }
+function visibleWorld(camera:Camera){
+  return {min:screenToWorld({x:0,y:0},camera),max:screenToWorld({x:width,y:height},camera)};
+}
 function prepareObjectDrag(ids:readonly Id[],camera:Camera,copy:boolean):DragSetup|undefined{
-  const region={min:screenToWorld({x:0,y:0},camera),max:screenToWorld({x:width,y:height},camera)};
+  const region=visibleWorld(camera);
   if(copy){
     try{
       const copies=prepareDragCopies(editor,ids,vault);
@@ -4109,9 +4122,9 @@ listen(document,"keydown",event=>{
       return;
     }
   }
-  if(editor.draggingObjects&&onCanvas){
+  if((editor.draggingObjects||editor.resizingObject)&&onCanvas){
     if(event.key==="Alt"&&!cmd){flushPointerPreview();editor.setMoveBypass(bypassAlignment(event));event.preventDefault();return;}
-    if(event.key==="Shift"&&!cmd){flushPointerPreview();editor.setMoveCenterSnap(true);event.preventDefault();return;}
+    if(event.key==="Shift"&&!cmd&&editor.draggingObjects){flushPointerPreview();editor.setMoveCenterSnap(true);event.preventDefault();return;}
     if(cancel){
       nodeTap=undefined;const ids=[...editor.pointers.keys()];
       mind.cancelPointer();editor.cancel();for(const id of ids)releasePathPointer(id);
@@ -4354,7 +4367,7 @@ listen(window,"keydown",event=>{
 });
 listen(document,"keyup",event=>{
   if(space&&(event.code||event.key)===panCode)releaseSpace();
-  if(event.key==="Alt"&&editor.draggingObjects){flushPointerPreview();editor.setMoveBypass(!snapMoves);}
+  if(event.key==="Alt"&&(editor.draggingObjects||editor.resizingObject)){flushPointerPreview();editor.setMoveBypass(!snapMoves);}
   if(event.key==="Shift"){
     if(editor.draggingObjects){flushPointerPreview();editor.setMoveCenterSnap(false);}
     else if(editor.transforming)editor.setRotationSnap(false);

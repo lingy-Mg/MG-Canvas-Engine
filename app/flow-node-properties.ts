@@ -6,6 +6,7 @@ import {canArrange,arrangeSelection} from "../features/arrange.ts";
 import {diagramInk,type WorkspaceTheme} from "../platform/theme.ts";
 import {darkFlowPaint} from "../scene/flow-palette.ts";
 import type {EditorSession} from "../session/editor.ts";
+import {resizable} from "../session/resize.ts";
 import {planShapeTransform} from "../session/shape-properties.ts";
 import {geometryArrangeGroups} from "./desktop-menus.ts";
 import {nodePresets} from "./node-presets.ts";
@@ -18,14 +19,20 @@ export function objectAlignment(parent:HTMLElement,editor:EditorSession,enabled:
   const grid=propertySection(parent,"对齐与分布"),hint=document.createElement("span");
   hint.className="property-info";grid.previousElementSibling!.append(hint);
   const align=canArrange(editor,"left"),distribute=canArrange(editor,"distribute-x");
-  hint.textContent=!align?"Shift 多选后对齐":!distribute?"3 个起可等距":"";
+  const reference=align&&editor.selectedIds.map(id=>editor.doc.objects[id]).find(resizable);
+  const dimensions=reference?reference.width+" × "+reference.height:"";
+  hint.textContent=!align?"Shift 多选后对齐":dimensions?"基准 "+dimensions:!distribute?"3 个起可等距":"";
   for(const [i,commands] of geometryArrangeGroups.entries()){
+    if(i>=2&&!reference)continue;
     const row=document.createElement("div");row.className=i?"node-distribution":"node-alignment";grid.append(row);
     for(const [command,label] of commands){
+      const disabled=i===0?!align:i===1?!distribute:!canArrange(editor,command);
+      const detail=i<2?label:disabled?"请选可调整尺寸的独立对象，检查旋转、最小尺寸和图片比例锁定":
+        (command==="stack-y"?"统一宽高、左对齐、垂直等距":command==="stack-x"?"统一宽高、顶对齐、水平等距":label)+" · 以先选对象为准 "+dimensions;
       const b=propertyWidget(row,{kind:"action",label:i?label.replace("分布",""):"",glyph:command,
-        title:label,disabled:!(i?distribute:align),className:"arrange-object",
+        title:label,disabled,className:"arrange-object",
         run:()=>{if(enabled()&&canArrange(editor,command))arrangeSelection(editor,command);}},parent);
-      const key=shortcutLabel(command);b.dataset.arrange=command;b.title=key?label+" · "+key:label;
+      const key=shortcutLabel(command);b.dataset.arrange=command;b.title=key?detail+" · "+key:detail;
     }
   }
   if(align){

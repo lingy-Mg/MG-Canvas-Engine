@@ -1430,6 +1430,78 @@ def verify_object_snap(context, url):
     page.close()
 
 
+def verify_layout_guides(context, url):
+    page = context.new_page()
+    page.set_viewport_size({"width": 1280, "height": 900})
+    page.goto(url)
+    shots = ROOT / "dist/qa/align"
+    shots.mkdir(parents=True, exist_ok=True)
+    shape = dict(kind="shape", shape="rect", width=300, height=100, rotation=0,
+                 cornerRadius=10, fill="#dee9fd", stroke="#627ba8")
+    nodes = [dict(shape, id="a", label="提交申请", at={"x": 0, "y": 0}),
+             dict(shape, id="b", label="复核资料", at={"x": 0, "y": 144}),
+             dict(shape, id="c", label="通知结果", at={"x": 80, "y": 346}, width=252, height=74)]
+    fixture = dict(format="mg-canvas.project", version=1, assets={}, document=dict(
+        id="alignment-qa", schemaVersion=1, theme="paper", assets={}, order=list("abc"),
+        objects={obj["id"]: obj for obj in nodes}))
+    page.locator("#project-picker").set_input_files({"name": "align.mgcanvas", "mimeType": "application/json",
+                                                    "buffer": json.dumps(fixture).encode()})
+    expect(page.locator("#status")).to_contain_text("项目已打开")
+    page.locator("#fit").click()
+    snap = page.locator("#drag-snap")
+    if snap.get_attribute("aria-pressed") != "true":
+        snap.click()
+    canvas, hint = page.locator("#canvas"), page.locator("#flow-help")
+
+    def read():
+        return page.evaluate("""async ()=>(await mgCanvasTools.callTool('canvas_read',{detail:'full'})).structuredContent""")
+
+    def geometry():
+        return [(o["at"]["x"], o["at"]["y"], o["width"], o["height"])
+                for o in sorted([r["object"] for r in read()["objects"]], key=lambda o: o["id"])]
+
+    view, bounds = read()["viewport"], canvas.bounding_box()
+    zoom = view["zoom"]
+
+    def xy(x, y):
+        return tuple(bounds[k] + view["offset"][k] + n * zoom for k, n in (("x", x), ("y", y)))
+
+    original = geometry()
+    page.mouse.click(*xy(155, 380))
+    page.mouse.move(*xy(332, 420))
+    page.mouse.down()
+    page.mouse.move(*xy(380-4/zoom, 446-4/zoom))
+    expect(hint).to_contain_text("等宽 300 · 等高 100")
+    page.screenshot(path=shots / "sizes.png")
+    page.keyboard.down("Alt")
+    expect(hint).to_contain_text("吸附已暂停")
+    page.keyboard.up("Alt")
+    expect(hint).to_contain_text("等宽 300 · 等高 100")
+    page.mouse.up()
+    assert geometry()[-1] == (80, 346, 300, 100)
+    page.mouse.move(*xy(155, 380))
+    page.mouse.down()
+    page.mouse.move(*xy(75+3/zoom, 322+2/zoom))
+    expect(hint).to_contain_text("3 个元素左对齐")
+    expect(hint).to_contain_text("垂直间距 44")
+    page.screenshot(path=shots / "column.png")
+    page.mouse.up()
+    assert geometry()[-1] == (0, 288, 300, 100)
+    canvas.press("Control+z")
+    canvas.press("Control+z")
+    assert geometry() == original
+    canvas.press("Control+a")
+    menu = open_object_menu(page)
+    menu.get_by_role("menuitem", name="对齐与分布", exact=True).click()
+    submenu = page.locator("#arrange-submenu")
+    submenu.locator('[data-arrange="stack-y"]').click()
+    assert geometry() == [(0, 0, 300, 100), (0, 173, 300, 100), (0, 346, 300, 100)]
+    canvas.press("Control+z")
+    assert geometry() == original
+    page.close()
+    print("Verified matching dimensions, Alt bypass, three shared edges, equal gaps and one-step column layout.")
+
+
 def verify_topic_wrapping(context, url):
     page = context.new_page()
     page.set_viewport_size({"width": 1000, "height": 800})
@@ -2203,6 +2275,8 @@ def verify_windows_canvas_menus(page, invoke):
     for key in ("zoom-in", "zoom-out", "zoom-reset", "fit"):
         expect(command(key)).to_have_count(0)
     expect(command("distribute-x")).to_be_enabled()
+    expect(command("same-size")).to_be_enabled()
+    expect(command("stack-y")).to_be_enabled()
     command("middle").hover()
     page.screenshot(path=shots / "arrange.png")
     command("middle").click()
@@ -2994,6 +3068,18 @@ def verify_flow_properties(page, invoke):
     width = panel.locator('[name="node-width"]')
     width.fill("166")
     assert read()["a"]["width"] == 166
+    panel.locator('[name="node-height"]').fill("88")
+    click(1)
+    for action, size in (("same-width", (166, 64)), ("same-height", (136, 88)), ("same-size", (166, 88))):
+        panel.locator(f'[data-arrange="{action}"]').click()
+        b = read()["b"]
+        assert (b["width"], b["height"]) == size and b["at"] == objects[1]["at"]
+        canvas.press("Control+z")
+    click(0)
+    if not width.is_visible():
+        panel.locator('[data-custom="node-geometry"] summary').click()
+    canvas.press("Control+z")
+    expect(width).to_have_value("166")
     width.press("Control+z")
     expect(width).to_have_value("136")
     expect(width).to_be_visible()
@@ -3013,6 +3099,14 @@ def verify_flow_properties(page, invoke):
     expect(panel.locator('[data-arrange="distribute-x"]')).to_be_disabled()
     click(2)
     expect(panel.locator('[data-arrange="distribute-x"]')).to_be_enabled()
+    page.screenshot(path=ROOT / "dist/qa/align/panel.png")
+    before = read()
+    panel.locator('[data-arrange="stack-y"]').click()
+    stacked = read()
+    assert max(s["at"]["x"] for s in stacked.values()) - min(s["at"]["x"] for s in stacked.values()) <= 1
+    assert abs(stacked["b"]["at"]["y"] - 125) <= 1
+    canvas.press("Control+z")
+    assert read() == before
     panel.locator('[data-custom="spacing"] summary').click()
     gap = panel.locator('[name="arrangeGap"]')
     gap.fill("40")
@@ -3059,7 +3153,7 @@ def verify_flow_properties(page, invoke):
     if not panel.is_visible():
         page.locator("#toggle-mind-properties").click()
     assert panel.locator("#mind-panel-fields").evaluate("e => e.scrollWidth <= e.clientWidth")
-    print("Verified node presets, precision edits, multi-selection, text alignment and all eight arrangement actions.")
+    print("Verified node presets, precision edits, multi-selection, text alignment, size matching and distribution.")
 
 
 def check_tool_spacing(page):
@@ -4143,6 +4237,7 @@ def verify_web(browser):
                 verify_topic_connect(context, address)
             with browser.new_context(reduced_motion="reduce") as context:
                 verify_object_snap(context, address)
+                verify_layout_guides(context, address)
             with browser.new_context(accept_downloads=True, reduced_motion="reduce") as context:
                 verify_element_notes(context, address)
             with browser.new_context(accept_downloads=True, reduced_motion="reduce") as context:

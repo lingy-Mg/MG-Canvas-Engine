@@ -25,6 +25,7 @@ import type {TableObject} from "../core/table.ts";
 import { moveObjects, movePatches, objectOrigin, planMapOrigin } from "./transform.ts";
 import {planBoardMove} from "../scene/section-move.ts";
 import type {DragAlignment} from "./drag-alignment.ts";
+import type {ResizeAlignment} from "./resize-alignment.ts";
 import type { MovePlan, MovePreview, ObjectCopies } from "./transform.ts";
 import type { BoardDocument,Id,TextObject,VectorPath } from "../core/document.ts";
 import type { ValidatedDocument } from "../core/document.ts";
@@ -34,6 +35,7 @@ import type { ChangeSet, History, HistoryResult, ReplayChange, Transaction } fro
 export type Tool = "select" | "hand";
 export type DragSetup={plan:MovePlan;alignment?:DragAlignment;copies?:ObjectCopies};
 type PrepareDrag=(ids:readonly Id[],camera:Camera,copy:boolean)=>DragSetup|undefined;
+type PrepareResize=(id:Id,camera:Camera)=>ResizeAlignment;
 type MarqueeHit=(world:Rect,topics:Map<Id,Set<Id>>)=>readonly Id[];
 type MarqueeSelection=Readonly<{ids:readonly Id[];topics:ReadonlyMap<Id,ReadonlySet<Id>>;count:number}>;
 const emptyMarquee:MarqueeHit=()=>[];
@@ -46,7 +48,7 @@ type Active = Readonly<{ point: Point; type: string }>;
 type Gesture = GroupTransform
   | { kind: "pending"; id: number; start: Point; target?: Id; action: "drag" | "pan" | "marquee" | "tap" | "resize";
       shift:boolean; tapSelect:boolean; moved:boolean; copy?:boolean; bypass?:boolean; centersOnly?:boolean;
-      dragIds?:readonly Id[]; drag?:DragSetup; delta?:Point; resize?:ResizeOptions&{item:Resizable|TextObject|VectorPath} }
+      dragIds?:readonly Id[]; drag?:DragSetup; delta?:Point; resize?:ResizeOptions&{item:Resizable|TextObject|VectorPath;alignment?:ResizeAlignment} }
   | { kind: "pinch"; ids: [number, number] }
   | { kind: "rotate"; id:number; item:Extract<Resizable,{kind:"shape"|"image"}>; pivot:Point; start:Point; rawAngle:number; moved:boolean }
   | { kind:"pathTransform"; id:number; item:VectorPath; frame:PathFrame; box:Box; pivot:Point; start:Point;
@@ -179,8 +181,9 @@ export class EditorSession {
   private listeners = new Set<(change?: ChangeSet) => void>();
 
   private prepareDrag?:PrepareDrag;
-  constructor(doc: BoardDocument, camera: Camera,prepareDrag?:PrepareDrag) {
-    this.state=createHistory(doc);this.camera=camera;this.prepareDrag=prepareDrag;
+  private prepareResize?:PrepareResize;
+  constructor(doc: BoardDocument, camera: Camera,prepareDrag?:PrepareDrag,prepareResize?:PrepareResize) {
+    this.state=createHistory(doc);this.camera=camera;this.prepareDrag=prepareDrag;this.prepareResize=prepareResize;
   }
   /** Isolated edit preview with the same direct visibility and temporary protections. */
   forkForPlan(){
@@ -215,7 +218,11 @@ export class EditorSession {
     const g=this.gesture;
     if(g?.kind==="pending"&&g.drag&&!g.copy&&g.delta&&(g.delta.x||g.delta.y)&&this.preview)return {plan:g.drag.plan,delta:g.delta};
   }
-  get alignmentGuides(){return this.gesture?.kind==="pending"?this.gesture.drag?.alignment?.guides:undefined;}
+  get resizingObject(){return this.gesture?.kind==="pending"&&this.gesture.action==="resize";}
+  get alignmentGuides(){
+    const g=this.gesture;
+    if(g?.kind==="pending")return g.drag?.alignment?.guides??g.resize?.alignment?.guides;
+  }
   get alignmentBypassed(){return this.gesture?.kind==="pending"&&this.gesture.bypass===true;}
   get alignmentCentersOnly(){return this.gesture?.kind==="pending"&&this.gesture.centersOnly===true;}
   get rotating(): boolean { return this.gesture?.kind==="rotate"; }
@@ -695,7 +702,7 @@ export class EditorSession {
   }
   private refreshMoveSnap(centersOnly:boolean,bypass:boolean):void{
     const g=this.gesture;
-    if(g?.kind!=="pending"||g.action!=="drag"||!g.moved)return;
+    if(g?.kind!=="pending"||g.action!=="drag"&&g.action!=="resize"||!g.moved)return;
     const held=this.pointers.get(g.id);if(held)this.move(g.id,held.point,centersOnly,bypass);
   }
   move(id: number, screen: Point, snap=false,bypass=false): void {
@@ -773,7 +780,9 @@ export class EditorSession {
       if(g.action==="resize"&&g.resize){
         const {id,item,corner,lockRatio}=g.resize;
         const delta=sub(screenToWorld(screen,this.camera),screenToWorld(g.start,this.camera));
-        const next=resizeObject(item,corner,delta,lockRatio);
+        g.bypass=bypass;
+        if(!bypass&&!lockRatio&&resizable(item)&&item.rotation===0)g.resize.alignment??=this.prepareResize?.(id,this.camera);
+        const next=g.resize.alignment&&resizable(item)?g.resize.alignment.resolve(item,corner,delta,bypass):resizeObject(item,corner,delta,lockRatio);
         this.preview=next&&next!==item?{ids:[id],objects:new Map([[id,next]])}:undefined;
         this.emit();return;
       }

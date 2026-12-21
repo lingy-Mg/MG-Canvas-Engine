@@ -7,7 +7,7 @@ import {GroupGeometry} from "../session/group-transform.ts";
 import {moveObjects,planMove} from "../session/transform.ts";
 import { SceneProjection } from "../scene/projector.ts";
 import { planFlowLayout } from "./flow-layout.ts";
-import { arrangeCommands, isArrangeCommand, planArrange } from "./arrange.ts";
+import { acceptsGap, arrangeCommands, isArrangeCommand, planArrange } from "./arrange.ts";
 import { newMindDraft, planTopicAddition, planTopicDeletion, planTopicMove, topSide, withBranchSide, withMindLayout, withTopicInput, withTopicRows } from "./mindmap.ts";
 import {markdownOutline} from "./mindmap-markdown.ts";
 import {withTopicCompletion} from "./mindmap-completion.ts";
@@ -233,8 +233,8 @@ function selectedObjectIds(doc:BoardDocument,op:Record<string,unknown>) {
 function planIdArrangement(editor:EditorSession,doc:BoardDocument,op:Record<string,unknown>) {
   const command=op.command;
   if(!isArrangeCommand(command))reject("INVALID","Unknown arrange command; see capabilities");
-  if(op.gap!==undefined&&(!command.startsWith("distribute-")||typeof op.gap!=="number"||!Number.isSafeInteger(op.gap)||op.gap<0))
-    reject("INVALID","Expected a nonnegative integer gap with distribute-x or distribute-y");
+  if(op.gap!==undefined&&(!acceptsGap(command)||typeof op.gap!=="number"||!Number.isSafeInteger(op.gap)||op.gap<0))
+    reject("INVALID","Expected a nonnegative integer gap with distribute-x, distribute-y, stack-x or stack-y");
   const {ids,group}=selectedObjectIds(doc,op);
   const hiddenIds=editor.hiddenIdsFor(doc);
   for(const id of ids)if(hiddenIds.has(id))reject("CONFLICT","Cannot select a hidden layer: "+id);

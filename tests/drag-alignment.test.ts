@@ -26,9 +26,62 @@ const board=(rows:BoardObject[]):BoardDocument=>({...one,objects:Object.fromEntr
 const encode=(d:BoardDocument)=>encodeProject(d,new AssetVault());
 const near=(a:number,b:number)=>assert(Math.abs(a-b)<1e-8,`${a} != ${b}`);
 function setup(doc=one,camera:Camera=cam){
-  const index=new SceneProjection(doc),e=new EditorSession(doc,camera,(ids,c)=>index.prepareDrag(ids,view,c.zoom));
+  const index=new SceneProjection(doc),e=new EditorSession(doc,camera,(ids,c)=>index.prepareDrag(ids,view,c.zoom),
+    (id,c)=>index.prepareResize(id,view,c.zoom));
   e.listen(change=>{if(change)index.update(e.doc,change);});return e;
 }
+test("a column highlights every visible left edge and every equal gap, even for equal width nodes",()=>{
+  const items=[shape("a",140,10,120,56),shape("b",140,96,120,56),shape("c",140,182,120,56),
+    shape("moving",0,0,120,56),shape("hidden",140,380,90,70)];
+  const scene=new SceneProjection(board(items));scene.setHidden(new Set(["hidden"]));
+  const drag=scene.prepareDrag(["moving"],view,1).alignment!;
+  assert.deepEqual(drag.resolve(p(137,270)),p(140,268));
+  const guide=drag.guides[0];assert(guide.kind==="alignment");
+  assert.deepEqual([guide.source,guide.edge,guide.at,guide.count,guide.from,guide.to],[0,0,140,4,6,328]);
+  assert.deepEqual(drag.guides.filter(g=>g.kind==="spacing").map(g=>g.label),["30","30","30"]);
+  drag.resolve(p(138,270),false,true);
+  assert.deepEqual(drag.guides.map(g=>g.kind==="alignment"&&[g.source,g.edge,g.count]),[[1,1,4]]);
+  const uneven=helper([target("first",50,10,50,40),target("second",50,80,40,40),target("off",51,170,60,55)]);
+  uneven.resolve(p(50,250));
+  const shared=uneven.guides[0];assert(shared.kind==="alignment");
+  assert.deepEqual([shared.at,shared.count,shared.from],[50,3,6]);
+});
+test("resize matches editable dimensions with the opposite corner fixed, Alt bypass, undo and cancellation",()=>{
+  const a=shape("a",80,15,160,90),b=shape("b",100,160,120,70);
+  const e=setup(board([{...a,strokeWidth:5},b])),original=e.doc;
+  e.select("b");
+  const start=p(100,160),end=p(64,144);
+  const down=()=>e.down(1,"mouse",start,"b",false,false,{id:"b",corner:"nw",lockRatio:false});
+  const preview=()=>e.preview!.objects.get("b") as ShapeObject;
+  down();e.move(1,end);
+  assert.deepEqual(preview(),{...b,at:p(60,140),width:160,height:90});
+  assert.deepEqual(e.alignmentGuides?.map(g=>g.kind==="size"&&[g.axis,g.size,g.targetId]),[["x",160,"a"],["y",90,"a"]]);
+  assert.equal(e.doc,original);e.setMoveBypass(true);
+  assert.deepEqual(preview(),{...b,at:end,width:156,height:86});assert.deepEqual(e.alignmentGuides,[]);
+  e.setMoveBypass(false);assert.equal(preview().width,160);
+  e.pointerCancelled(1);assert(!e.preview&&!e.alignmentGuides);assert.equal(e.doc,original);
+  down();e.up(1,end);assert.equal(e.history.past.length,1);assert(!e.alignmentGuides);
+  assert.deepEqual(e.doc.objects.b,{...b,at:p(60,140),width:160,height:90});
+  e.undo();assert.equal(e.doc,original);e.redo();assert.equal((e.doc.objects.b as ShapeObject).height,90);
+});
+test("resize side matches only its dimension, honors CSS bands, hidden and distant frames and ratio lock",()=>{
+  const a=shape("a",60,0,160,90),b=shape("b",80,150,120,85);
+  const index=new SceneProjection(board([a,b,shape("hidden",0,150,156,80),shape("far",740,150,156,80)]));
+  index.setHidden(new Set(["hidden"]));
+  for(const z of [.5,1,2]){
+    const snap=index.prepareResize("b",view,z);
+    for(const [pixels,locked] of [[10,false],[8,true],[14,true],[16,false]] as const){
+      const out=snap.resolve(b,"e",p(40+pixels/z,3),false) as ShapeObject;
+      assert.equal(out.width,locked?160:160+pixels/z);assert.equal(out.height,85);
+      assert.deepEqual(snap.guides.map(g=>g.axis),locked?["x"]:[]);
+    }
+  }
+  const e=setup(board([a,b]));
+  e.select("b");e.down(1,"mouse",p(200,235),"b",false,false,{id:"b",corner:"se",lockRatio:true});
+  e.move(1,p(239,264));assert(!e.alignmentGuides);e.cancel();
+  const different=index.prepareResize("b",view,1).resolve(b,"e",p(36,0),false) as ShapeObject;
+  assert.equal(different.width,160);
+});
 test("same anchors use wider CSS acquisition and release bands at every zoom",()=>{
   for(const z of [.05,1,16]){
     const t=1024/z,span=64/z,viewport=rect(-100/z,-100/z,2000/z,2000/z);
@@ -103,7 +156,7 @@ test("spacing uses screen acquisition and release distances, including reversal 
 });
 test("a fourth element continues the existing edge gap at either end of a run",()=>{
   const row=[target("a",100,0,40,10),target("b",160,0,100,10),target("c",280,0,80,10)];
-  for(const [pointer,left,gaps] of [[57,60,[[80,100],[140,160]]],[378,380,[[260,280],[360,380]]]] as const){
+  for(const [pointer,left,gaps] of [[57,60,[[80,100],[140,160],[260,280]]],[378,380,[[140,160],[260,280],[360,380]]]] as const){
     const drag=helper(row);assert.equal(drag.resolve(p(pointer,0)).x,left);
     assert.deepEqual(drag.guides.filter(g=>g.kind==="spacing").map(g=>[g.from,g.to]),gaps);
   }
@@ -155,7 +208,8 @@ test("center alignment leaves node interiors clear and both equal gaps readable,
     assert.deepEqual(drag.resolve(oriented(axis,524,96)),oriented(axis,526,97));
     const alignment=drag.guides.find(g=>g.kind==="alignment")!;
     assert.equal(alignment.at,142);assert.equal(alignment.source,1);assert.equal(alignment.edge,1);
-    assert.deepEqual(alignment.runs,[{min:294,max:296},{min:458,max:524},{min:672,max:674}]);
+    assert.equal(alignment.count,3);
+    assert.deepEqual(alignment.runs,[{min:66,max:68},{min:230,max:296},{min:458,max:524},{min:672,max:674}]);
     const rulers=drag.guides.filter(g=>g.kind==="spacing");
     assert.deepEqual(rulers.map(g=>[g.from,g.to,g.at,g.label]),[[228,298,179,"70"],[456,526,179,"70"]]);
     drag.resolve(oriented(axis,527,99));

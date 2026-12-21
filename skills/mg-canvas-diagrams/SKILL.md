@@ -31,6 +31,7 @@ license: LicenseRef-MG-Canvas-NonCommercial-1.0
 | 设计综合画板、验收或修正遮挡 | 先定阅读顺序和间距。用 `canvas_snapshot` 看当前画面，`canvas_media` 查播放和分页，`canvas_audit` 找问题，`canvas_plan` 预演 | [设计和复查](references/review.md) · [自动复查脚本](examples/review-live.py) |
 | 看全板、查资料、找目标 | `read 文件` 看目录，`--notes` 查备注，`--assets` 查资源，`--layers` 看显式分组与保存锁。修改前用 `inspect` 取 ID 和修订 | [工程读写](references/project.md) |
 | 放 GIF、PDF、设计稿或办公文件 | 动图原件用 `addImageFile`，文件框用 `addAttachmentFile`。需要可编辑数据用 `table`。不要用截图代替原件 | [素材导入和验收](references/media-groups.md) · [示例](examples/media-ops.json) |
+| 匹配尺寸、对齐、等距 | 用 `arrange`，基准框 ID 放在最前。`same-size` 统一宽高，`stack-y` 统一宽高并左对齐、等距排成一列。仅均分间距用 `distribute-y` | [排列操作](references/operations.md) |
 | 整理、编组、缩放、锁定 | 先查 `inspect 文件 --kind group`。局部编组用 `groupObjects`，整组变换用 `transformGroup`，整组用 `setGroupLocked`，单个用 `setLocked`，锁定须单独提交 | [分组与保护](references/media-groups.md#分组与保护) |
 | 便签、网址、公式或混合画板 | `new 文件 --ops 操作数组.json`。`card` 用 `sticky` 或 `markdown`，无底色便签加 `fill:"transparent"`。要生成主题树才用 `mindmap` | [混合画板](references/project.md#混合画板) · [示例](examples/review-ops.json) |
 | 树、排期、任务进度、矩阵 | `new 文件 --markdown 提纲.md` 建原生脑图。`read 文件 --map 图名 --tasks --ids` 查日期与完成状态。用 `setTopicCompletion` 完成或重开整支 | [脑图与混排](references/mindmap.md) |

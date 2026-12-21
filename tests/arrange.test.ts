@@ -56,6 +56,59 @@ test("an explicit gap pins the leading edge and works for two unequal objects wi
   editor.undo();assert.equal(editor.doc,before);
 });
 
+test("same dimensions follow selection order, leave origins, ports and bends intact and undo together",()=>{
+  for(const command of ["same-width","same-height","same-size"] as const){
+    const editor=e(),before=editor.doc;
+    select(editor,["shape-choice","link-main","shape-start"]);
+    assert(canArrange(editor,command));assert(arrangeSelection(editor,command));
+    const a=editor.doc.objects["shape-start"] as ShapeObject;
+    assert.deepEqual(a,{...mixed.objects["shape-start"],width:command==="same-height"?120:90,height:command==="same-width"?56:90});
+    assert.equal(editor.doc.objects["shape-choice"],before.objects["shape-choice"]);
+    assert.equal(editor.doc.objects["link-main"],before.objects["link-main"]);
+    checkInside(editor.doc,editor.doc.objects["link-main"] as Connector,p(a.at.x+a.width,a.at.y+a.height/2));
+    assert(!arrangeSelection(editor,command));assert.equal(editor.history.past.length,1);
+    editor.undo();assert.equal(editor.doc,before);editor.redo();assert.deepEqual(editor.doc.objects[a.id],a);
+  }
+});
+
+test("one step makes a left-aligned column or top-aligned row in spatial order, using the first pick for size",()=>{
+  const editor=e(doc([shape("a",10,0,140,50),shape("b",120,91,100,60),shape("c",360,221,80,42)]));
+  select(editor,["b","c","a"]);
+  const before=editor.doc;
+  const geometry=()=>["a","b","c"].map(id=>{
+    const {at,width,height}=editor.doc.objects[id] as ShapeObject;
+    return [at.x,at.y,width,height];
+  });
+  assert(arrangeSelection(editor,"stack-y"));
+  assert.deepEqual(geometry(),[[10,0,100,60],[10,111,100,60],[10,222,100,60]]);
+  assert(!arrangeSelection(editor,"stack-y"));assert.equal(editor.history.past.length,1);
+  editor.undo();assert.equal(editor.doc,before);
+  assert(arrangeSelection(editor,"stack-x",32));
+  assert.deepEqual(geometry(),[[10,0,100,60],[142,0,100,60],[274,0,100,60]]);
+  editor.undo();assert.equal(editor.doc,before);
+  assert(!arrangeSelection(editor,"stack-y",-1));assert(!arrangeSelection(editor,"same-width",1));
+  const pile=e(doc([shape("a",10,40,140,50),shape("b",12,41,100,60)]));
+  select(pile,["a","b"]);assert(arrangeSelection(pile,"stack-y"));
+  assert.deepEqual((pile.doc.objects.b as ShapeObject).at,p(10,114));
+});
+
+test("matching is atomic across unsupported, aspect locked, rotated, grouped or protected selections",()=>{
+  const editor=e(),before=editor.doc;
+  for(const other of ["map-a","picture","note","free-line"]){
+    select(editor,["shape-start","shape-choice",other]);
+    assert(!canArrange(editor,"same-size"));assert(!arrangeSelection(editor,"stack-y"));assert.equal(editor.doc,before);
+  }
+  select(editor,["shape-start","shape-choice"]);
+  editor.setLayerLocks(["shape-choice"],true);
+  assert(!arrangeSelection(editor,"same-height"));assert.equal(editor.doc,before);
+  const set=e(doc([shape("a",0,0,140,50),shape("b",20,50,100,60),shape("c",20,120,80,40),
+    {...shape("d",300,140,150,65),rotation:Math.PI/3}]));
+  select(set,["a","b","d"]);assert(!arrangeSelection(set,"same-size"));
+  select(set,["a","b"]);assert(set.groupSelection());
+  set.select("c",true);assert(canArrange(set,"left"));assert(!canArrange(set,"same-size"));
+  assert(!arrangeSelection(set,"stack-y"));
+});
+
 test("six alignments use shared axes, preserve the perpendicular coordinates, and undo once",()=>{
   const cases:readonly [ArrangeCommand,"x"|"y","min"|"max"|"middle"][]=[
     ["left","x","min"],["center","x","middle"],["right","x","max"],

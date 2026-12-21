@@ -7,6 +7,8 @@ import type { ChangeSet } from "../core/history.ts";
 import { alignmentBounds,mergeBounds,projectGeometry,sectionsBehind } from "./board.ts";
 import {connectorLabelPlacements,hasConnectorLabel,labelIndexBounds,placeConnectorLabels} from "./connector-labels.ts";
 import {DragAlignment} from "../session/drag-alignment.ts";
+import {ResizeAlignment} from "../session/resize-alignment.ts";
+import {resizable} from "../session/resize.ts";
 import {planBoardMove} from "./section-move.ts";
 import type {MovePlan,ObjectCopies} from "../session/transform.ts";
 import type { DrawGroup,Scene } from "./board.ts";
@@ -334,6 +336,13 @@ export class SceneProjection {
     if(!source||!finite(source)||!finite(viewport)||zoom<=0||!Number.isFinite(zoom))return;
     const doc=this.doc;
     return new DragAlignment(source,viewport,zoom,(near,strips)=>this.doc===doc?this.alignmentTargets(near,strips,excluded,audit):[]);
+  }
+  prepareResize(id:Id,viewport:Rect,zoom:number){
+    const doc=this.doc,excluded=new Set([id]);
+    return new ResizeAlignment(viewport,zoom,area=>{
+      if(this.doc!==doc)return [];
+      return this.alignmentTargets(area,[],excluded).map(t=>doc.objects[t.id]).filter(resizable);
+    });
   }
   /** Split a contiguous run of freely moving objects from its static surroundings.
    * Backdrop-dependent drawing and connector routing still use the live projection. */

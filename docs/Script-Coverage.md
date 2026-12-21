@@ -14,12 +14,12 @@
 
 | 分类 | 桌面命令 ID | 四种配置去重后的 ID | 判断依据 |
 | --- | ---: | ---: | --- |
-| 脚本 | 168 | 171 | 给定明确目标、参数和权限，已有对应的领域操作。批量规模和字段按手册限制 |
+| 脚本 | 173 | 176 | 给定明确目标、参数和权限，已有对应的领域操作。批量规模和字段按手册限制 |
 | 工作台 | 60 | 62 | 脚本可以发起独立请求，平台处理实际操作，用户仍可取消 |
 | 部分 | 3 | 3 | 能实现部分效果，目标类型、批量、选区或参数存在差距 |
 | 待补 | 0 | 0 | 尚无直接等价操作，按使用场景决定补领域命令或工作台请求 |
 | 手动 | 57 | 61 | 保留人工控制，含导航、工具会话、保护和窗口操作 |
-| 合计 | 288 | 297 | `desktop` 288、`web` 283、`native` 275、`android` 283 个 ID |
+| 合计 | 293 | 302 | `desktop` 293、`web` 288、`native` 280、`android` 288 个 ID |
 
 同一个动作在不同平台可以有不同 ID，多个预设也可共用一条脚本命令。表中数量仅用于定位和检查遗漏，不能当成功能完成率或自动化通过率。这里核对了源码注册项。属性面板、菜单专有操作、手势和平台文件对话框还需单独核对。建议先检查表格编辑、连线、脑图属性、甘特图和资源管理，再覆盖其他面板。
 
@@ -45,6 +45,7 @@
 | 脚本 | `front back ungroup` | `element.order` 支持顶层和底层。用 `group.release` 解组。 |
 | 脚本 | `group lock left center right top middle bottom layout` | `group.create`、`layout.arrange`、`layout.flow` 操作 2 至 8 个对象。用 `element.lock` 单独锁定。 |
 | 脚本 | `forward backward distribute-x distribute-y` | `element.order` 上移或下移一层。`layout.arrange` 支持 3 至 8 个元素等距分布。 |
+| 脚本 | `same-width same-height same-size stack-x stack-y` | `layout.arrange` 以首个框的尺寸为准，统一宽高或等距排成一行、一列。 |
 | 工作台 | `layout-downstream` | `layout.downstream` 打开后续节点排列预览。 |
 | 手动 | `unlock-all enter` | 解除保护、进入组内编辑保留人工控制。 |
 | 脚本 | `connect-routing-straight connect-routing-orthogonal connect-routing-curve connect-arrow-*` | `link.route` 指定路线并保留拐点，`link.unpin` 清除拐点，`link.arrow` 修改箭头方向。 |

@@ -415,6 +415,8 @@ node scripts/mgcanvas.mjs verify --file (Join-Path $work 'board.zip')
 | --- | --- |
 | `left`、`center`、`right` | 至少两个可移动单元。左边、水平中心或右边对齐到选区边界或中心 |
 | `top`、`middle`、`bottom` | 至少两个可移动单元。顶边、垂直中心或底边对齐，另一轴坐标保持原值 |
+| `same-width`、`same-height`、`same-size` | 以 `ids` 中首个可调整大小的框为基准，依次表示等宽、等高、等宽高。保持左上角位置。至少两个未旋转的独立框。整组、无法调整尺寸的对象、违反最小尺寸或图片比例锁定的操作会被拒绝 |
+| `stack-x`、`stack-y` | 按 `same-size` 统一尺寸，再按空间顺序顶对齐成行或左对齐成列。可用非负整数 `gap` 指定间距，省略时按可用空间均分取整，放不下正间距时用 24。例如 `{"op":"arrange","command":"stack-y","ids":["start","review","finish"],"gap":32}` |
 | `distribute-x`、`distribute-y` | 指定非负整数 `gap` 时至少两个单元，固定第一个，按世界单位留出指定间距。省略 `gap` 时至少三个可移动单元。固定轴上的首尾对象，将中间对象按边到边的间隔分布，再按整数坐标取整。可以保留重叠。若等距会颠倒原空间次序，则保持原状 |
 | `front`、`back`、`forward`、`backward` | 一个或多个对象。前两项置顶、置底，后两项将每段连续选层相对邻层上移、下移一步。所选对象内部顺序保留。跨越锁定或隐藏图层会被拒绝 |
 
@@ -552,7 +554,7 @@ node scripts/mgcanvas.mjs set-layer --session $session --id flow-submit --rev $l
 | --- | --- | --- |
 | 直接 CLI | 创建、读写、预览、保存和导出工程；编辑图层、图片、文字、自由形状、采样笔迹、矢量路径、流程节点和连接线 | `new/inspect/apply/save/export/preview/png/pack/verify`；`create/update/remove/addImage/addAttachment/order/groupObjects/ungroup/transformGroup/groups/setLocked/setGroupLocked/theme` 接受模型字段。端点、线型、拐点、顶点、笔压和曲柄均可读写。会话有 `undo/redo` |
 | 直接 CLI | 增删、移动、折叠或完成脑图主题，调整文字、外观、整图方向与分支侧别，添加下游流程节点和整理流程 | `addTopic/deleteTopic/moveTopic/topic/setTopicCompletion/setMapLayout/setBranchSide`、`addDownstream/layoutFlow`。节点、连接和主题产生于同一文档事务 |
-| 直接 CLI | 六向对齐、横纵等距分布、置顶置底和升降一层 | `arrange` 按 ID 复用页面几何和选层规则。可在一个批次中排列多组对象 |
+| 直接 CLI | 六向对齐、匹配宽高、排成行列、横纵等距分布、置顶置底和升降一层 | `arrange` 按 ID 复用页面几何和选层规则。可在一个批次中排列多组对象 |
 | 组合 CLI | 复制粘贴后的文档结果、跨画板复制、连同图片复制对象或分支、移动多选、删除节点时保留相连线 | 用 `inspect` 或 `export` 读取对象、树及原资源，分配新 ID 并重映射引用，按需组合创建、图片导入、分组、重绑或脱离端点和整数几何更新 |
 | 直接 CLI | 查看选择和阻塞原因，显式锁定、解锁、隐藏或显示指定层；按文档或对象输出静态图 | `edit-state/set-layer` 和 `png`。状态只含已提交数据或会话元信息，PNG 提供世界到像素的映射 |
 | 页面工具 | 读取当前选区、按 ID 定位或者适配视口并取得 CSS 字号 | `canvas_read`、`canvas_view` 配合 `canvas_snapshot`、`canvas_media`、`canvas_audit`、`canvas_plan` 进行页面验收和预演 |

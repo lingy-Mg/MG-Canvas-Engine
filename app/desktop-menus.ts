@@ -7,12 +7,14 @@ import {movePatches} from "../session/transform.ts";
 import {topicAlignmentChoices} from "./property-choices.ts";
 
 // Keep the canvas context menu, keyboard bindings and Windows menu in sync.
-export type ArrangeMenuCommand=readonly [ArrangeCommand,string,string];
+export type ArrangeMenuCommand=readonly [ArrangeCommand,string,string?];
 export const layerArrangeGroup=[["front","置于顶层","Shift+]"],["forward","上移一层","]"],["backward","下移一层","["],["back","置于底层","Shift+["]] as const;
 export const geometryArrangeGroups=[
   [["left","左对齐","Alt+A"],["center","水平居中","Alt+H"],["right","右对齐","Alt+D"],
     ["top","顶对齐","Alt+W"],["middle","垂直居中","Alt+V"],["bottom","底对齐","Alt+S"]],
   [["distribute-x","水平等距分布","Alt+Shift+H"],["distribute-y","垂直等距分布","Alt+Shift+V"]],
+  [["same-width","等宽"],["same-height","等高"],["same-size","等宽高"]],
+  [["stack-x","排成一行"],["stack-y","排成一列"]],
 ] as const satisfies readonly (readonly ArrangeMenuCommand[])[];
 
 const topicAlignments=topicAlignmentChoices.map(([align,label])=>({align,label,command:`topic-align-${align}` as const}));
@@ -86,13 +88,15 @@ export function desktopMenuSections(kind:DesktopMenuKind,editor:EditorSession,co
       items:topicAlignments.map(({command,label,align})=>({command,label,pressed:current===align,disabled:locked||editor.busy}))},
       {items:[{...locks[0],label:"锁定整张脑图",disabled:!objects||editor.selectedIds.length!==1},wrap]}];
   }
-  const [align,distribute]=geometryArrangeGroups.map(commands=>actions(commands,geometry));
+  const [align,distribute,size,stack]=geometryArrangeGroups.map(commands=>actions(commands,geometry));
   const hint=locked?"选区已锁定":cells?"请先选中整张表格":!geometry||align[0].disabled?"按住 Shift 多选":
     distribute[0].disabled?"至少 3 个对象可等距":undefined;
   return [
     layers,
     {title:"对齐与分布",hint,layout:"align",items:align},
     {items:distribute},
+    {title:"匹配尺寸",hint:"以首选对象为准",layout:"align",items:size},
+    {layout:"layers",items:stack},
     {items:[...grouping,...locks,wrap]},
   ];
 }

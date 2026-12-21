@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { AssetVault } from "../features/image-assets.ts";
 import { commitBatch, executeBatch } from "../features/board-commands.ts";
-import { arrangeCommands, arrangeSelection } from "../features/arrange.ts";
+import { arrangeCommands, arrangeSelection, matchesSize } from "../features/arrange.ts";
 import { decodeProject, encodeProject } from "../platform/project.ts";
 import {readProjectInput} from "../platform/project-archive.ts";
 import {projectDownload,readProjectForOpen} from "../app/project-transfer.ts";
@@ -435,26 +435,29 @@ test("derived operations use staged obstacles and preceding tree changes and pub
 
 const arrange=(command:string,ids:string[],group?:string)=>({op:"arrange",command,ids,...(group?{group}:{})});
 const camera={offset:{x:0,y:0},zoom:1};
-test("all twelve native disk arrangements match the page command and retain image bytes on reopen",t=>{
+test("all native disk arrangements match the page command and retain image bytes on reopen",t=>{
   const caps=run(["capabilities"]),schema=caps.operationDetails.arrange.inputSchema;
   assert.deepEqual(caps.operations.arrange,["command","ids","group","gap"]);
   assert.deepEqual(schema.required,["op","command","ids"]);assert.equal(schema.additionalProperties,false);
-  assert.deepEqual(new Set(schema.properties.command.enum),new Set(["left","center","right","top","middle","bottom","distribute-x","distribute-y","front","back","forward","backward"]));
+  assert.deepEqual(new Set(schema.properties.command.enum),new Set(["left","center","right","top","middle","bottom","distribute-x","distribute-y","front","back","forward","backward",
+    "same-width","same-height","same-size","stack-x","stack-y"]));
   const source=fixture("M5AG-Layer-Locks"),project=decodeProject(source),file=join(temp(t),"arrange.mgcanvas");
   const ids=["qa-picture","open-path","sample-ink","standalone"];
   for(const command of arrangeCommands){
+    const selected=matchesSize(command)?["qa-picture","standalone"]:ids;
     const ui=new EditorSession(project.document,camera);
-    ids.forEach((id,i)=>ui.select(id,i>0));
+    selected.forEach((id,i)=>ui.select(id,i>0));
     const changed=arrangeSelection(ui,command);
     writeFileSync(file,source);
     const captured=run(["status","--file",file]);
-    const result=run(["apply","--file",file,"--batch","-"],0,batch(captured.revision,[arrange(command,ids)]));
+    const result=run(["apply","--file",file,"--batch","-"],0,batch(captured.revision,[arrange(command,selected)]));
     assert.equal(result.changed,changed,command);
     assert.equal(result.results[0].changed,changed);assert.deepEqual(result.results[0].selectedIds,[...ui.selectedIds]);
     const reopened=decodeProject(readFileSync(file,"utf8"));
     assert.deepEqual(JSON.parse(readFileSync(file,"utf8")),JSON.parse(encodeProject(ui.doc,new AssetVault(project.assets))),command);
     assert.deepEqual(reopened.assets,project.assets);
   }
+  writeFileSync(file,source);
   let current=run(["status","--file",file]).revision;
   const layerToFront=arrange("front",["qa-picture"]);
   current=run(["apply","--file",file,"--batch","-"],0,batch(current,[layerToFront])).revision;
@@ -467,6 +470,7 @@ test("all twelve native disk arrangements match the page command and retain imag
     [arrange("diagonal",ids),"INVALID",2],[arrange("top",[]),"INVALID",2],[arrange("left",["a","a"]),"INVALID",2],
     [arrange("left",["absent","a"]),"NOT_FOUND",2],[arrange("distribute-x",["a","b"]),"CONFLICT",3],
     [arrange("top",["a","outside"],"group-intake"),"CONFLICT",3],
+    [arrange("same-width",ids),"CONFLICT",3],[{...arrange("same-size",ids),gap:4},"INVALID",2],
     [{...arrange("front",ids),all:true},"INVALID",2],
   ] as const){
     const reply=run(["apply","--file",file,"--batch","-"],exit,batch(rev,[{op:"update",id:"standalone",fields:{label:"rollback"}},bad]));

@@ -22,6 +22,8 @@ import type {MotionPaint} from "../../scene/motion.ts";
 import { mergeBounds } from "../../scene/board.ts";
 import type {PathSegment} from "../../core/path-geometry.ts";
 import type {AlignmentGuide} from "../../session/drag-alignment.ts";
+import type {SizeGuide} from "../../session/resize-alignment.ts";
+type SnapGuide=AlignmentGuide|SizeGuide;
 import type {PathDecor} from "../../features/path-input.ts";
 import { TEXT_EDGES,textWidthGrip } from "../../session/text-width.ts";
 import { cornerPoint,rotationHandle,sideGrips } from "../../session/resize.ts";
@@ -124,10 +126,35 @@ function drawTextWidthGrips(c:CanvasRenderingContext2D,box:Box,camera:Camera,vie
   c.restore();
 }
 
-function drawSnapGuides(c:CanvasRenderingContext2D,guides:readonly AlignmentGuide[],camera:Camera,theme:WorkspaceTheme,width:number,height:number){
+function drawSizeGuide(c:CanvasRenderingContext2D,guide:SizeGuide,camera:Camera,theme:WorkspaceTheme,width:number,height:number){
+  const palette=canvasThemes[theme],vertical=guide.axis==="y",cross=vertical?"x":"y";
+  c.strokeStyle=palette.guide;c.lineWidth=1.2;c.setLineDash([]);
+  for(const box of [guide.reference,guide.box]){
+    const min=worldToScreen(box.min,camera),max=worldToScreen(box.max,camera);
+    const start=min[guide.axis],end=max[guide.axis],mid=(start+end)/2;
+    const label=(box===guide.box?(vertical?"等高 ":"等宽 "):"")+guide.size;
+    const half=Math.ceil(c.measureText(label).width/2)+5;
+    const shift=vertical?half+10:17,limit=vertical?width:height;
+    const other=box===guide.box?guide.reference:guide.box;
+    const before=box.max[cross]<=other.min[cross];
+    const at=(before||max[cross]+shift*2>limit)&&min[cross]>=shift*2?min[cross]-shift:max[cross]+shift;
+    const point=(along:number,across:number)=>vertical?[across,along] as const:[along,across] as const;
+    c.beginPath();
+    c.moveTo(...point(start,at));c.lineTo(...point(end,at));
+    for(const p of [start,end]){c.moveTo(...point(p,at-4));c.lineTo(...point(p,at+4));}
+    c.stroke();
+    if(end-start<(vertical?30:half*2+12))continue;
+    const [x,y]=point(mid,at);
+    if(x-half<0||x+half>width||y<10||y+10>height)continue;
+    c.fillStyle=palette.guide;c.beginPath();c.roundRect(x-half,y-9,half*2,18,4);c.fill();
+    c.fillStyle=palette.bg;c.fillText(label,x,y);
+  }
+}
+function drawSnapGuides(c:CanvasRenderingContext2D,guides:readonly SnapGuide[],camera:Camera,theme:WorkspaceTheme,width:number,height:number){
   const palette=canvasThemes[theme],z=camera.zoom;
   c.save();c.lineCap="butt";c.font=nodeFont(11,650);c.textAlign="center";c.textBaseline="middle";
   for(const guide of guides){
+    if(guide.kind==="size"){drawSizeGuide(c,guide,camera,theme,width,height);continue;}
     const vertical=guide.kind==="alignment"?guide.axis==="x":guide.axis==="y";
     const along=vertical?"y":"x",across=vertical?"x":"y",offset=camera.offset[along];
     const at=camera.offset[across]+guide.at*z;
@@ -140,7 +167,17 @@ function drawSnapGuides(c:CanvasRenderingContext2D,guides:readonly AlignmentGuid
       if(!guide.runs.length)continue;
       c.strokeStyle=palette.guide;c.lineWidth=1;c.setLineDash([4,3]);
       for(const run of guide.runs)segment(offset+run.min*z,offset+run.max*z);
-      c.stroke();continue;
+      c.stroke();
+      if(guide.count>2){
+        c.setLineDash([]);c.beginPath();
+        for(const run of guide.runs)if((run.max-run.min)*z>=6)for(const end of [run.min,run.max]){
+          const p=offset+end*z;
+          if(vertical){c.moveTo(at-3,p);c.lineTo(at+3,p);}
+          else{c.moveTo(p,at-3);c.lineTo(p,at+3);}
+        }
+        c.stroke();
+      }
+      continue;
     }
     c.strokeStyle=palette.spacing;c.fillStyle=palette.spacing;c.lineWidth=1.4;c.setLineDash([]);
     const from=offset+guide.from*z,to=offset+guide.to*z,mid=(from+to)/2;
@@ -247,7 +284,7 @@ export class CanvasView {
     if (this.canvas.width!==w) this.canvas.width=w;
     if (this.canvas.height!==h) this.canvas.height=h;
   }
-  draw(scene:Scene,camera:Camera,selected:readonly string[]=[],marquee?:Rect,bitmap?:BitmapLookup,editing?:{objectId:string;topicId?:string;cell?:CellAddress;card?:boolean},flow?:FlowDecor,mind?:MindDecor,resize?:Box & {kind?:string;outline?:Box},draft?:InkGeometry|readonly InkGeometry[],vector?:PathDecor,guides?:readonly AlignmentGuide[],motion?:ReadonlyMap<string,MotionPaint>,reuse?:{calendarCell?:Box;damage?:Rect;append?:boolean;objects?:OffscreenCanvas;zooming?:boolean;selectionCamera?:Camera;outlineGroup?:(id:string)=>string|undefined;content?:(context:CanvasRenderingContext2D)=>Scene}) {
+  draw(scene:Scene,camera:Camera,selected:readonly string[]=[],marquee?:Rect,bitmap?:BitmapLookup,editing?:{objectId:string;topicId?:string;cell?:CellAddress;card?:boolean},flow?:FlowDecor,mind?:MindDecor,resize?:Box & {kind?:string;outline?:Box},draft?:InkGeometry|readonly InkGeometry[],vector?:PathDecor,guides?:readonly SnapGuide[],motion?:ReadonlyMap<string,MotionPaint>,reuse?:{calendarCell?:Box;damage?:Rect;append?:boolean;objects?:OffscreenCanvas;zooming?:boolean;selectionCamera?:Camera;outlineGroup?:(id:string)=>string|undefined;content?:(context:CanvasRenderingContext2D)=>Scene}) {
     const c=this.ctx,r=this.ratio,w=this.width,h=this.height,z=camera.zoom,o=camera.offset,palette=canvasThemes[this.theme];
     this.pixelsPerUnit=z*r;this.pixelOriginX=o.x*r;this.pixelOriginY=o.y*r;
     this.zooming=Boolean(reuse?.zooming);

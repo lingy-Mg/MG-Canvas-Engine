@@ -86,6 +86,11 @@ export function GlyphLibrary(){
   <symbol id="glyph-bottom" viewBox="0 0 24 24"><path d="M3 20h18M5 4h5v12H5zM14 8h5v8h-5z"/></symbol>
   <symbol id="glyph-distribute-x" viewBox="0 0 24 24"><path d="M3 4v16m18-16v16M10 5h4v14h-4zM6 12h1m10 0h1"/></symbol>
   <symbol id="glyph-distribute-y" viewBox="0 0 24 24"><path d="M4 3h16M4 21h16M5 10h14v4H5zM12 6v1m0 10v1"/></symbol>
+  <symbol id="glyph-same-width" viewBox="0 0 24 24"><path d="M4 3v18M20 3v18M7 6h10v4H7zM7 14h10v4H7z"/></symbol>
+  <symbol id="glyph-same-height" viewBox="0 0 24 24"><path d="M3 4h18M3 20h18M6 7h4v10H6zM14 7h4v10h-4z"/></symbol>
+  <symbol id="glyph-same-size" viewBox="0 0 24 24"><path d="M3 3h12v5H8v7H3zM9 9h12v12H9zM12 13h6m-6 4h6"/></symbol>
+  <symbol id="glyph-stack-x" viewBox="0 0 24 24"><path d="M2 4h20M2 8h4v11H2zM10 8h4v11h-4zM18 8h4v11h-4z"/></symbol>
+  <symbol id="glyph-stack-y" viewBox="0 0 24 24"><path d="M4 2v20M8 2h11v4H8zM8 10h11v4H8zM8 18h11v4H8z"/></symbol>
   <symbol id="glyph-lock" viewBox="0 0 24 24"><rect x="4.5" y="10" width="15" height="11" rx="2.5"/><path d="M8 10V7a4 4 0 1 1 8 0v3m-4 5v2"/></symbol>
   <symbol id="glyph-unlock" viewBox="0 0 24 24"><rect x="4.5" y="10" width="15" height="11" rx="2.5"/><path d="M8 10V7a4 4 0 0 1 8-1m-4 9v2"/></symbol>
   <symbol id="glyph-unlock-all" viewBox="0 0 24 24"><use href="#glyph-unlock"/></symbol>
