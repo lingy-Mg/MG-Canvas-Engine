@@ -39,6 +39,10 @@
       "../skills/mg-canvas-diagrams/examples/review-ops.json": "ai-tools/review-ops.json",
       "../skills/mg-canvas-diagrams/examples/review-live.py": "ai-tools/review-live.py",
       "../skills/mg-canvas-diagrams/examples/media-ops.json": "ai-tools/media-ops.json",
+      "../skills/mg-canvas-diagrams/examples/attachment-ops.json": "ai-tools/attachment-ops.json",
+      "../skills/mg-canvas-diagrams/examples/attachment-frames.json": "ai-tools/attachment-frames.json",
+      "../skills/mg-canvas-diagrams/examples/native-scene.mjs": "ai-tools/native-scene.mjs",
+      "../skills/mg-canvas-diagrams/examples/sheet-probe.py": "ai-tools/sheet-probe.py",
       "../LICENSE": "LICENSE",
       "../THIRD-PARTY-NOTICES.md": "THIRD-PARTY-NOTICES.md",
       "../THIRD-PARTY-RUST.txt": "THIRD-PARTY-RUST.txt"

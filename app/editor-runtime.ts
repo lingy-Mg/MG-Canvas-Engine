@@ -104,6 +104,7 @@ import {automaticTextColor} from "../core/text-style.ts";
 import {TextFormatBar,standaloneCapabilities,formatSeries} from "./text-format-bar.ts";
 import {DesktopProperties,propertyIcon} from "./desktop-properties.ts";
 import {geometryProperties} from "./geometry-properties.ts";
+import {componentSelection,type ComponentInspector} from "./component-selection.ts";
 import type {FormatChange,FormatGesture,ScreenArea} from "./text-format-bar.ts";
 import {placeSelectionCount} from "./selection-count.ts";
 import type { WorkspaceTheme } from "../platform/theme.ts";
@@ -173,6 +174,7 @@ import type {MindMapExportFormat} from "./mindmap-export.ts";
 import {DESKTOP_CLOSE_SETTING,DesktopAutosave,desktopFileStem,desktopNamingNode,untitledClose} from "./desktop-autosave.ts";
 import {watchDesktopProject} from "./desktop-project-watch.ts";
 import {createCanvasTools} from "./canvas-tool-host.ts";
+import {renderAppSheet} from "./app-snapshot.ts";
 import type {CanvasToolPayload} from "../platform/canvas-tools.ts";
 import {fitCanvas} from "./canvas-fit.ts";
 import type {CanvasControl,CanvasInsets,CanvasViewport} from "./canvas-fit.ts";
@@ -244,6 +246,7 @@ let quickAddTarget:TopicRef|undefined;
 const timelineDialog=required<HTMLDialogElement>("mind-timeline-dialog");
 const compactMindPanel=window.matchMedia("(max-width: 880px)");
 let mindPanelAvailable=false,selectionToolsPaused=false,compactTextEditing=false;
+let componentOwned=false,componentInspector:ComponentInspector|undefined;
 const mindPanelPreference:{canvas?:boolean;outline?:boolean}={};
 const alternateButtons=["open-other","open-legacy","open-fourth","open-fifth","open-sixth","open-seventh","open-eighth","open-ninth","open-tenth"];
 const desktopFileKeys=new Set(["project-new","desktop-open","desktop-save-as","window-close"]);
@@ -957,6 +960,7 @@ function syncMindPanel(){
   // Keep the user's panel preference while making room for the on-canvas input.
   compactTextEditing=desktop&&compactMindPanel.matches&&textOverlay.active;
   const available=mindPanelAvailable&&!selectionToolsPaused&&!compactTextEditing;
+  const componentAvailable=componentOwned&&!!componentInspector&&!selectionToolsPaused&&!compactTextEditing;
   const open=available&&(mindPanelPreference[view]??(view==="canvas"&&!compactMindPanel.matches));
   if(open&&outlinePropertiesPending){updateSelectionControls();return;}
   if(mindPanel.hidden===open){
@@ -965,10 +969,15 @@ function syncMindPanel(){
   }
   present(()=>{
     ui.patch("mind-quick-panel",{hidden:!open});
-    ui.patch("toggle-mind-properties",{hidden:!desktop&&!available,disabled:!available,"aria-expanded":open});
+    ui.patch("toggle-mind-properties",{hidden:!desktop&&!available,disabled:!available&&!componentAvailable,
+      "aria-controls":componentOwned&&componentInspector?componentInspector.root.id:"mind-quick-panel",
+      "aria-expanded":open||!!(componentAvailable&&componentInspector?.visible())});
   });
 }
 function openMindPanel(){
+  if(componentOwned&&componentInspector&&!selectionToolsPaused&&!compactTextEditing){
+    componentInspector.open();return true;
+  }
   if(!mindPanelAvailable||selectionToolsPaused||compactTextEditing)return false;
   mindPanelPreference[mindPanelView()]=true;syncMindPanel();
   if(desktopProperties)desktopProperties.focus();
@@ -976,6 +985,11 @@ function openMindPanel(){
   return true;
 }
 function closeMindPanel(restoreFocus=true){
+  if(componentOwned&&componentInspector?.visible()){
+    componentInspector.close();
+    if(restoreFocus)(desktop?required("toggle-mind-properties"):canvas).focus({preventScroll:true});
+    return true;
+  }
   if(mindPanel.hidden)return false;
   mindPanelPreference[mindPanelView()]=false;syncMindPanel();
   if(restoreFocus){
@@ -983,7 +997,7 @@ function closeMindPanel(restoreFocus=true){
   }
   return true;
 }
-ui.on("toggle-mind-properties","click",()=>{if(mindPanel.hidden)openMindPanel();else closeMindPanel();});
+ui.on("toggle-mind-properties","click",()=>{if(!closeMindPanel())openMindPanel();});
 ui.on("close-mind-properties","click",()=>closeMindPanel());
 if(desktop)ui.on("property-lock","click",()=>changeObjectLocks(!editor.selectionLocked));
 listen(compactMindPanel,"change",syncMindPanel);
@@ -1011,7 +1025,7 @@ function showMindPanel(form:HTMLElement,sections:readonly {key:string;label:stri
 function syncPropertyHeading(){
   const item=editor.selectedIds.length===1&&editor.selection?editor.doc.objects[editor.selection]:undefined;
   const batch=editor.selectedElementCount>1,topics=batch&&editor.selectedIds.every(id=>editor.doc.objects[id].kind==="mindmap");
-  const kind=!item||batch?"选区":item.kind==="mindmap"?"脑图":isCard(item)?item.content.kind==="sticky"?"便签":"文档":names[item.kind];
+  const kind=!item||batch?"选区":isComponent(item)?"组件":item.kind==="mindmap"?"脑图":isCard(item)?item.content.kind==="sticky"?"便签":"文档":names[item.kind];
   const caption=batch?editor.selectedElementCount+(topics?" 个主题":" 个元素"):
     item?.kind==="mindmap"?item.topics[focusedMapTopic(item)?.topicId??item.rootId].text:
     item?.kind==="table"?tableScope(item,tables.range):
@@ -1022,12 +1036,31 @@ function syncPropertyHeading(){
   ui.patch("mind-panel-title",{caption:kind+"属性"});
   ui.patch("mind-panel-topic",{caption,title:caption,hidden:!caption||caption===kind});
 }
+function centerPropertySelection(){
+  const bounds=projector.selectedBounds(editor.selectedIds,displayPatch());
+  if(!bounds||editor.busy)return;
+  const a=worldToScreen(bounds.min,editor.camera),b=worldToScreen(bounds.max,editor.camera);
+  editor.pan({x:(unobstructedWidth()-a.x-b.x)/2,y:(height-76-a.y-b.y)/2});
+}
 function updateSelectionControls(change?:ChangeSet) {
   outlinePropertiesPending=false;
   creation.syncSelection();
   releaseProperties();resetPropertyPanel(editor);
   imageOptions=undefined;
   updateLayers(change);
+  // Controls are stored as shapes, but their editor owns both single and
+  // layout selections. Never create a second set of live property bindings.
+  const hadComponents=componentOwned;
+  componentOwned=!!componentSelection(editor);
+  if(componentOwned){
+    mindPanelAvailable=false;
+    desktopProperties?.clear();
+    mindPanelFields.replaceChildren();delete mindPanelFields.dataset.context;
+    propertyContent.replaceChildren();
+    formatBar.configure(JSON.stringify(editor.selectedIds),[],[],false);
+    syncMindPanel();return;
+  }
+  if(hadComponents){componentInspector?.reset();syncMindPanel();}
   const item = editor.selectedIds.length===1 && editor.selection ? objectById(editor.doc,editor.selection) : undefined;
   const sections:{key:string;label:string;parts:HTMLElement[]}[]=[],direct:HTMLElement[]=[];
   const inside=node("div",undefined,"object-field-pages");
@@ -1050,7 +1083,7 @@ function updateSelectionControls(change?:ChangeSet) {
     new Map(editor.selectedIds.map(id=>[id,[...(editor.selectedTopics.get(id)??Object.keys((editor.doc.objects[id] as MindMap).topics))]])):undefined;
   // Marquee selections often include the connecting lines. Label edits still target only the nodes.
   const nodeIds=desktop&&!editor.selectionLocked&&editor.selectedIds.every(id=>{
-    const value=editor.doc.objects[id];return value.kind==="connector"||value.kind==="shape"&&!isCard(value);
+    const value=editor.doc.objects[id];return value.kind==="connector"||value.kind==="shape"&&!isCard(value)&&!isComponent(value);
   })?editor.selectedIds.filter(id=>editor.doc.objects[id].kind==="shape"):[];
   if(nodeIds.length){
     const mixed=nodeIds.length!==editor.selectedIds.length;
@@ -1206,12 +1239,7 @@ function updateSelectionControls(change?:ChangeSet) {
     ui.patch("property-lock",{hidden:!whole||!!tables.range,title:lockLabel,"aria-label":lockLabel,"aria-pressed":locked});
     ui.patch("property-lock-icon",{href:locked?"#glyph-lock":"#glyph-unlock"});
     if(whole&&!editor.selectionLocked){
-      const geometry=geometryProperties(editor,()=>enabled()&&!lockControlsBusy()&&!mindDraft,()=>{
-        const bounds=projector.selectedBounds(editor.selectedIds,displayPatch());
-        if(!bounds||editor.busy)return;
-        const a=worldToScreen(bounds.min,editor.camera),b=worldToScreen(bounds.max,editor.camera);
-        editor.pan({x:(unobstructedWidth()-a.x-b.x)/2,y:(height-76-a.y-b.y)/2});
-      },imageOptions?.toggleRatio);
+      const geometry=geometryProperties(editor,()=>enabled()&&!lockControlsBusy()&&!mindDraft,centerPropertySelection,imageOptions?.toggleRatio);
       if(geometry){
         auxiliaryProperties.push(geometry.dispose);
         inside.prepend(geometry.form);
@@ -2325,7 +2353,7 @@ function placeTopicQuickAdds(){
 }
 function placeFormattingOverlay(previewingConnection=false){
   if(multiSelect&&!textOverlay.active){tables.hide();formatBar.hide();return;}
-  if(outlineEditor.active||selectionToolsPaused){formatBar.hide();return;}
+  if(outlineEditor.active||selectionToolsPaused||componentOwned&&!textOverlay.active){formatBar.hide();return;}
   if(previewingConnection||editor.marquee||mind.pointer?.moving||editor.draggingObjects&&translationCandidates?.layer){formatBar.hide();return;}
   if(formatBar.inspectorOpen)inspectorDraft?.syncDraft?.(textFormatDraft??textOverlay.card?.item);
   const external=formatBar.activeTarget();
@@ -2442,7 +2470,8 @@ function placeFormattingOverlay(previewingConnection=false){
 listen(window.visualViewport,"resize",()=>placeOverlay());
 listen(window.visualViewport,"scroll",()=>placeOverlay());
 function unobstructedWidth(canvasWidth=width){
-  const overlay=!mindPanel.hidden&&!compactMindPanel.matches?mindPanel:panel&&!compactPanels?.matches?required(panel+"-panel"):undefined;
+  const overlay=componentOwned&&componentInspector?.visible()&&!selectionToolsPaused?componentInspector.root:
+    !mindPanel.hidden&&!compactMindPanel.matches?mindPanel:panel&&!compactPanels?.matches?required(panel+"-panel"):undefined;
   if(!overlay)return canvasWidth;
   const edge=overlay.getBoundingClientRect().left-viewport.getBoundingClientRect().left;
   return edge>canvasWidth/2&&edge<canvasWidth?edge:canvasWidth;
@@ -3468,13 +3497,47 @@ function openInteractions(palette=false){
         priorPaint=undefined;invalidate();
       },
       animation:presentScriptedFrame,
+      componentBitmap:(image,owner)=>animations.frame(owner,image)??imageCache.get(image),
       covered:id=>interactionMask?.has(id)??false,
+      async sampleFrames(args,signal){
+        const {doc,hiddenIds,lockRevision,visibilityRevision}=editor;
+        const check=()=>{
+          if(signal.aborted||lifetime.signal.aborted)throw new Error("已取消预览");
+          if(doc!==editor.doc||lockRevision!==editor.lockRevision||visibilityRevision!==editor.visibilityRevision)
+            throw new Error("画板内容已变化，请重新生成预览");
+        };
+        const {png,metadata}=await renderAppSheet(doc,id=>vault.get(id),args,{signal,check,hidden:hiddenIds,theme:activeTheme,
+          available:id=>!editor.isLocked(id)&&!editor.isHidden(id)});
+        const title=exportFileStem(currentBoardTitle())+"-画面预览",key="sheet:"+performance.now();
+        return {png,metadata,async save(){
+          check();
+          if(choosingDesktopFile||importsBusy())throw new Error("请稍候再保存");
+          choosingDesktopFile=true;
+          try{
+            if(!desktop)return await boardDownloads.download(doc,key,"image/png",title+".png",()=>png);
+            const bytes=new Uint8Array(await png.arrayBuffer());
+            check();
+            return await saveDesktopExport(bytes,"png",title);
+          }finally{
+            choosingDesktopFile=false;
+            if(!lifetime.signal.aborted)updateStatus();
+          }
+        }};
+      },
       async copyPackage(doc){
         const fragment=captureClipboard(doc,doc.order,vault);
         if(!fragment)throw new Error("组件没有可复制的成员");
         await writeCanvasClipboard(canvasClipboardContents(fragment));
       },
-      componentGeometry:(enabled,locate)=>geometryProperties(editor,enabled,locate),
+      componentInspector:panel=>{componentInspector=panel;syncMindPanel();},
+      componentGeometry:(enabled,locate)=>{
+        const geometry=geometryProperties(editor,enabled,locate??centerPropertySelection);
+        if(geometry&&desktop&&editor.selectedIds.length>1){
+          const alignment=objectAlignment(geometry.form,editor,enabled,shortcutLabel);
+          geometry.form.append(alignment);
+        }
+        return geometry;
+      },
       componentMenu:(id,client)=>openArrange(id,client,canvas),
       blocked:()=>!!desktopMenuBlock()||reopening||closingDesktop,canExport:()=>!importsBusy()&&canUseMindMapFile(),
       command:runDesktopCanvasCommand,download:downloadAttachment,shortcut:selectionShortcut,locate:locateInteraction,
@@ -4068,6 +4131,7 @@ function typeIntoSelection(first?:string){
     paths.mode||inkArmed||textArmed||mind.armed||mind.pointer||flow.working||flow.mode&&flow.mode!=="connect"||
     editor.selectedIds.length!==1||!editor.selection||editor.selectionLocked||editor.isHidden(editor.selection))return false;
   const item=editor.doc.objects[editor.selection];
+  if(isComponent(item))return false;
   if(item.kind==="table"){if(!tables.startEdit())return false;}
   else if(item.kind==="shape")startFlowLabel(item);
   else if(item.kind==="mindmap"){
@@ -4085,7 +4149,7 @@ function keyboardScope():ShortcutScope{
   if(tables.range)return keyScope.cells;
   if(editor.selectedIds.length>1||editor.selectedGroup)return keyScope.multiple;
   const item=editor.selection&&editor.doc.objects[editor.selection];
-  if(item&&item.kind==="shape"&&!isCard(item))return keyScope.shape;
+  if(item&&item.kind==="shape"&&!isCard(item)&&!isComponent(item))return keyScope.shape;
   if(item&&item.kind==="attachment")return keyScope.attachment;
   return keyScope.canvas;
 }
@@ -4463,7 +4527,7 @@ listen(document,"keydown",event=>{
         editCaption(item);
         return;
       }
-      if(item?.kind==="shape"&&action==="downstream"&&!isCard(item)){
+      if(item?.kind==="shape"&&action==="downstream"&&!isCard(item)&&!isComponent(item)){
         if(event.repeat){event.preventDefault();return;}
         updateScene();
         const pointer=pastePointer?.generation===editor.generation?pastePointer.point:undefined;
@@ -4778,6 +4842,7 @@ function startCard(item:CardObject,screen?:Point,placed?:History,deferPlacement=
 function startFlowLabel(item:ShapeObject,screen?:Point,draft?:TextDraft){
   if(isCard(item)){startCard(item,screen);return;}
   if(reopening||editor.busy||textOverlay.active||editor.isLocked(item.id)||editor.isHidden(item.id))return;
+  if(isComponent(item)){editor.select(item.id);componentInspector?.open(true);return;}
   inspectorDraft?.reset();dismissCanvasPanel();editor.select(item.id);revealFlowNode(item);
   const generation=editor.generation;
   const darkFill=darkFlowPaint(item).fill,fill=activeTheme==="dark"?darkFill:item.fill;
@@ -7538,7 +7603,7 @@ function currentLocalCommands(){
 }
 const canvasTools=createCanvasTools({editor,vault:()=>vault,scene:projector,focusedTopic:()=>mind.selected,
   runtime:ids=>readRuntime?.(ids)??[],
-  display:{canvas,animations,files:filesOnCanvas,transitioning:()=>motion.active||zoomMotion.active||cameraSettle!==undefined||sharpenNext,
+  display:{canvas,animations,files:filesOnCanvas,theme:()=>activeTheme,transitioning:()=>motion.active||zoomMotion.active||cameraSettle!==undefined||sharpenNext,
     controls:(target,x,y,scale)=>{
       if(!nativeFaces.size)return;
       // HTML controls sit above the bitmap. Reuse the board's vector representation.

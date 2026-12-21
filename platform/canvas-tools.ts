@@ -61,6 +61,18 @@ const recordTarget=schemaObject({id:stableId,topicId:stableId},["id"]);
 const cellPoint={id:stableId,row:index,col:index};
 const scalar:ToolSchema={type:["string","number","boolean","null"],maxLength:16384};
 const trialKey:ToolSchema={type:"string",pattern:"^(?:[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}|@[a-zA-Z][a-zA-Z0-9_]{0,47})$"};
+const sheetTime:ToolSchema={type:"number",minimum:0,maximum:3600};
+export const appSnapshotSchema=schemaObject({
+  owner:{...stableId,description:"ID of a saved app, instance or timeline button."},
+  times:{type:"array",minItems:1,maxItems:12,items:sheetTime,description:"Seconds, in output order. Use [0] for an app without a clock."},
+  columns:{type:"integer",minimum:1,maximum:4,description:"Contact sheet columns. Omit to fit the common world bounds."},
+  maxEdge:{type:"integer",minimum:128,maximum:2048,description:"Maximum width or height in pixels for the entire PNG."},
+  world:{...schemaObject({x:integer,y:integer,width:size,height:size},["x","y","width","height"]),
+    description:"Optional fixed world rectangle for all tiles. Default fits visible content across samples."},
+  playing:{type:"boolean",description:"Sample as playing (default for clocked apps) or paused."},
+  events:{type:"array",maxItems:16,description:"App only. Isolated inputs, applied at or before each sample. Absolute seconds, default zero. No persisted writes.",
+    items:schemaObject({event:{...trialKey,description:"press, reset, subscribed ID or @alias."},value:text(12000),time:sheetTime},["event"])}
+},["owner","times"]);
 const assertions=schemaObject({
   state:{type:"object",additionalProperties:scalar,description:"Subset of the current application's state, compared after the event."},
   objects:{type:"object",additionalProperties:{type:"object",additionalProperties:scalar},
@@ -125,6 +137,13 @@ const editOperation:ToolSchema={oneOf:[
   op("inspectLibrary",{name:text(48),includeSource:{type:"boolean",description:"Only for a named module. Omit to read usage without code."}},[]),
   op("inspectApp",{id:stableId,query:text(160),offset:{type:"integer",minimum:0,maximum:1000},
     limit:{type:"integer",minimum:0,maximum:100,description:"Default 12. Use 0 for bounds and compatibility only."}},["id"]),
+  op("inspectAttachments",{id:stableId,child:stableId,offset:{type:"integer",minimum:0},
+    limit:{type:"integer",minimum:1,maximum:100,description:"Return frame.attach links with line numbers. Default 16."}},["id"]),
+  op("editAttachment",{id:stableId,child:{...stableId,description:"Child member object ID, not alias."},parent:stableId,
+    line:{type:"integer",minimum:1,description:"Guard existing frame.attach by its source line."},
+    x:{type:"number",minimum:-100000,maximum:100000},y:{type:"number",minimum:-100000,maximum:100000},
+    anchorX:{type:"number",minimum:-100000,maximum:100000},anchorY:{type:"number",minimum:-100000,maximum:100000},
+    remove:{type:"boolean",description:"Detach with id,child and optional line only. New link requires parent,x,y."}},["id","child"]),
   op("syncAppParameters",{id:stableId,repairTypes:{type:"boolean",description:"Explicit type repair for one conflicting instance only. Back up old values as nameLocal, use the original defaults. Omit to only fill missing defaults."}},["id"]),
   op("layoutApps",{ids,layout:choice("row","column","grid"),columns:{type:"integer",minimum:1,maximum:100},
     gap:{type:"integer",minimum:0,maximum:2000},align:choice("start","center","end"),x:integer,y:integer,
@@ -222,8 +241,8 @@ export const canvasToolDefinitions=[
     inputSchema:schemaObject({...revision,action:choice("fit","locate"),ids,measureIds:ids,
       cells:{...schemaObject({row:index,col:index,endRow:index,endCol:index},["row","col"]),
         description:"Use with ids:[tableId] and no measureIds. Zero-based inclusive corners. Omit endRow/endCol for a single cell. No selection change."}},["action"])},
-  {name:"canvas_snapshot",description:"Capture the painted viewport including animation, file pages and vector views of controls. No desktop, menus or DOM capture. Overview zoom can omit small text. Use canvas_view with ids and optional cells before inspecting tables. MCP returns an image block.",
-    inputSchema:schemaObject({...revision,maxEdge:{type:"integer",minimum:128,maximum:2048},
+  {name:"canvas_snapshot",description:"Capture the painted viewport including animation, file pages and vector controls. Or pass owner + times for an isolated app/timeline contact sheet, optionally with world and events. No live playback, edits or camera changes in this mode. Returns one PNG image block. No desktop, menus or DOM capture.",
+    inputSchema:schemaObject({...revision,...appSnapshotSchema.properties,
       region:{...schemaObject({x:index,y:index,width:size,height:size},["x","y","width","height"]),description:"Optional rectangle inside the current canvas in CSS pixels."}}),annotations:{readOnlyHint:true}},
   {name:"canvas_media",description:"Read live animation frame, playback state, file decoder status and current page. Does not activate readers or change playback. Page with nextOffset and baseRevision.",
     inputSchema:schemaObject({...revision,ids,offset:index,limit:{type:"integer",minimum:1,maximum:100}}),annotations:{readOnlyHint:true}},

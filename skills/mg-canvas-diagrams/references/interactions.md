@@ -36,6 +36,14 @@ frame.disabled(publish, count == 0)
 - 先用 `expect.state`、`expect.objects`、`expect.plannedWrites` 核对必要字段。例 `{"event":"qty","value":"5","expect":{"state":{"count":5},"objects":{"meter":{"value":100}}}}`。失败会指出步骤下标和字段。定位偏差时才给操作加 `watch`，最多 8 个对象。`watch` 与 `expect.objects` 优先匹配真实 ID，也支持指向完整对象的脚本别名，响应保留请求中的键名。不可使用主题或单元格别名。可查文字、值、显隐、禁用、坐标、尺寸、旋转角度和填充，按对象类型提供。
 - 用户在工作台实际操作后，`canvas_read` 传 `{"detail":"runtime","ids":["counter"]}` 看主按钮的活动状态和最近 8 条事件。空列表表示当前没有匹配的活动实例。临时状态可变而文档修订不变。用 `canvas_snapshot` 确认画面，原生弹层和键盘输入在工作台里实测。
 
+## 装配会运动的部件
+
+可在本地导入 [sceneBuilder](../examples/native-scene.mjs)。用 `part("body",100,80,()=>box(-10,-20,20,40,"#87D8FF"))` 按局部坐标画部件，首条路径的 ID 即部件 ID，多条路径自动成组。先建部件，再以 `aliases("body","flag")` 作为控制器的引用。只把 `operations` 交给工作台。每个控制器最多 32 个别名，需要关联副本时预留一个给原件。用一条组引用代替逐条路径引用。
+
+先写 `frame.pose` 或 `frame.group`，再写 `frame.attach(flag,body,0,-20,1,0,2,4)` 把子件局部点 (2,4) 接在主体局部点 (0,-20)。原点均取指定成员的 `at`。省掉最后两项时沿用原语义，主体点相对变换组的轴心，子件用原点。只需要原稿间距时用 `frame.follow`。每帧只对同一对象做一次几何变换。
+
+已有脚本先读 [挂点及多帧回执](review.md#检查运动画面)。条件分支、动态位置和关联副本只读。缩放和角度可以是表达式，调整挂点时保留。界面入口在主按钮 F2 → 运行状态 → 编辑挂点。
+
 ## 画板代码库和组件布局
 
 从空板开始，先用 `canvas_read` 的 `detail:"status",script:"app",ops:["setModule","layoutApps","inspectApp","instantiateApp","previewScript"]` 核对能力。磁盘用 `tools --op setModule`。旧版缺少独立库时可用下节的按钮共享。新工程请用 0.2.69 或更新版本。

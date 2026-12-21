@@ -265,7 +265,10 @@ fn decode_result(mut body: Vec<u8>) -> RenderResult {
     match fields.remove("ok").and_then(|ok| ok.as_bool()) {
         Some(false) if delimiter + 1 == body.len() => {
             let code = match fields.get("code").and_then(Value::as_str) {
-                Some(code @ ("INVALID" | "NOT_FOUND" | "TOO_LARGE")) => code,
+                Some(
+                    code @ ("INVALID" | "NOT_FOUND" | "TOO_LARGE" | "CONFLICT" | "BUSY"
+                    | "CANCELLED"),
+                ) => code,
                 _ => "RENDER_FAILED",
             };
             let message = fields

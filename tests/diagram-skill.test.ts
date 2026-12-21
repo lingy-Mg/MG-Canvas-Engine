@@ -73,6 +73,16 @@ test("every advertised disk example runs against its prerequisite objects and su
   await apply([{op:"control",id:"box",x:0,y:0,label:"勾选",config:{kind:"checkbox",version:1}},"configureInteraction","inspectInteraction","previewInteraction","rebindInteraction","triggerInteraction","setInteractionEnabled"],map);
   await apply(["table","control","mapRecords","reviewRecords","configureScript","previewScript"],map);
   await apply([...JSON.parse(readFileSync(join(examples,"runtime-ops.json"),"utf8")),"instantiateApp","layoutApps","inspectApp","syncAppParameters"]);
+  const anchored=JSON.parse(readFileSync(join(examples,"attachment-ops.json"),"utf8"));
+  assert.deepEqual(anchored.slice(-2),[operation("editAttachment"),operation("inspectAttachments")]);
+  const bytes=await apply(anchored);
+  const inspection=await runDiskTool("apply",{arguments:{operationId:"inspect",baseRevision:"rev",
+    operations:[details.inspectAttachments.example]}},bytes);
+  assert.equal(inspection.report.changed,false);
+  assert.equal(inspection.output,undefined);
+  assert.equal(inspection.report.results[0].attachments[0].anchorY,4);
+  const request=JSON.parse(readFileSync(join(examples,"attachment-frames.json"),"utf8"));
+  validateToolInput(canvasToolDefinitions.find(t=>t.name==="canvas_snapshot")!.inputSchema,request);
   const withLibrary=await apply(["setModule","inspectLibrary"]);
   assert.equal((await readProjectInput(withLibrary)).document.scriptLibrary?.pricing,"fn total(n) = n * 12");
   const removed=await apply(["removeModule"],withLibrary);

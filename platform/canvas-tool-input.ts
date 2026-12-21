@@ -1,5 +1,5 @@
 import {isRecord} from "../core/document.ts";
-import {CommandError} from "../features/board-commands.ts";
+import {CommandError} from "../features/command-error.ts";
 import type {ToolSchema} from "./canvas-tools.ts";
 
 function invalid(path:string,message:string):never{

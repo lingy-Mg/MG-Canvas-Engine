@@ -24,7 +24,7 @@ export function boardPngFrame(bounds:PngFrame["bounds"],scale:BoardPngScale){
   return {width,height,scale,offset,bounds};
 }
 
-class RenderFailure extends Error {
+export class RenderFailure extends Error {
   code:string;
   constructor(code:string,message:string){super(message);this.code=code;}
 }

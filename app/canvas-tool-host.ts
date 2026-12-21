@@ -17,6 +17,7 @@ import {fitCanvas} from "./canvas-fit.ts";
 import type {CanvasViewport} from "./canvas-fit.ts";
 import {auditCanvas,briefReview,proposeRepairs,type ReviewOptions} from "../features/canvas-audit.ts";
 import {captureCanvas,mediaSummary,type CanvasDisplay} from "./canvas-observation.ts";
+import {captureAppSheet} from "./app-snapshot.ts";
 import {SceneProjection} from "../scene/projector.ts";
 import type {EditorSession} from "../session/editor.ts";
 import {canvasToolDefinitions,canvasToolDirectory,operationSchema} from "../platform/canvas-tools.ts";
@@ -297,8 +298,21 @@ export function createCanvasTools(h:Hooks):CanvasTools{
           if(name==="canvas_view")data=view(h,args,live);
           else if(name==="canvas_snapshot"){
             if(!h.display)reject("UNSUPPORTED","No live canvas surface");
-            const image=await captureCanvas(h.display,args,check);
-            data={...image,viewport:viewport(h)};
+            const {baseRevision,region,...sheet}=args;
+            if(Object.keys(sheet).some(key=>key!=="maxEdge")){
+              if(region!==undefined)reject("INVALID","多帧预演请用 world 指定画板范围，不能混用视口 region");
+              const editor=h.editor,doc=editor.doc,stamp=state(live),vault=h.vault();
+              const guard=()=>{
+                check();
+                if(editor.doc!==doc||stamp!==state(live!))reject("STALE","Document or visibility changed during preview");
+              };
+              data=await captureAppSheet(doc,id=>vault.get(id),sheet,{check:guard,signal,theme:h.display.theme?.(),
+                hidden:editor.hiddenIds,available:id=>!editor.isLocked(id)&&!editor.isHidden(id)});
+              guard();
+            }else{
+              const image=await captureCanvas(h.display,args,check);
+              data={...image,viewport:viewport(h)};
+            }
           }else if(name==="canvas_media")data=mediaSummary(h.editor,h.vault(),h.display,args.ids as string[]|undefined,
             args.offset as number|undefined,args.limit as number|undefined);
           else if(name==="canvas_audit")data=audit(h,args);

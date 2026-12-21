@@ -26,7 +26,7 @@ function destination(t:Entry["saved"][number]){
 
 /** Read-only historical snapshots never call dispatch, alter the active time,
  * or repeat writes. Clock buttons call a separate pure sampler. */
-export function runtimeInspector(item:Component,runtime:ComponentPlayback,goToLine:(line:number,sourceId?:string,library?:string)=>void){
+export function runtimeInspector(item:Component,runtime:ComponentPlayback,goToLine:(line:number,sourceId?:string,library?:string)=>void,graphics:HTMLElement){
   const {id,interaction:c}=item;
   const root=el("details","","mc-runtime"),header=el("summary","运行状态");
   const badge=el("span"),error=el("p","","mc-runtime-error"),state=el("dl"),events=el("ol");
@@ -58,7 +58,8 @@ export function runtimeInspector(item:Component,runtime:ComponentPlayback,goToLi
   const tools=row(filter,category),empty=el("p","没有符合条件的记录");
   tools.classList.add("mc-runtime-filter");
   header.append(badge);
-  root.append(header,error,row(play,reset,stop),clock,snapshot,state,tools,events,empty,note);
+  graphics.classList.add("mc-runtime-graphics");
+  root.append(header,error,row(play,reset,stop),graphics,clock,snapshot,state,tools,events,empty,note);
   let prior:unknown,previous:History|undefined,selected:Entry|undefined;
   function live(action:()=>void){
     selected=undefined;

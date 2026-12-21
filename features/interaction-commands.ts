@@ -20,6 +20,7 @@ export {layoutApps,placeApp} from "./app-layout.ts";
 export {syncAppParameters,repairParameterTypes} from "./app-compatibility.ts";
 export {libraryPlan} from "./code-library.ts";
 export {inspectApp,inspectLibrary} from "./app-inspection.ts";
+export {inspectAttachments,editAttachment} from "./app-attachments.ts";
 
 export function rebind(c:Interaction,slot:string,r:Reference){
   if(slot==="primary"&&c.target)return {...c,target:r};

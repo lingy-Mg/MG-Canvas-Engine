@@ -10,7 +10,10 @@ import type {Program} from "../features/interaction-script.ts";
 import {codeSection} from "./component-code.ts";
 import {timelineScript} from "../features/interaction-animation.ts";
 import {runtimeInspector} from "./runtime-inspector.ts";
+import {openSheet} from "./runtime-sheet.ts";
 import {appPackageTools} from "./app-package-tools.ts";
+import {attachmentTools} from "./app-attachment-tools.ts";
+import {componentSelection,type ComponentInspector} from "./component-selection.ts";
 import {appLayoutTools} from "./app-layout-tools.ts";
 import {openLibrary} from "./code-library.ts";
 import type {ComponentPlayback} from "./component-playback.ts";
@@ -29,7 +32,7 @@ function compact<T extends object>(fields:T):T{
 }
 export function componentPanel(host:Host,actions:ComponentActions){
   const e=host.editor,root=el("aside","","mc-panel"),view=host.canvas.parentElement!;
-  root.setAttribute("aria-label","组件属性");root.hidden=true;
+  root.id="component-properties";root.setAttribute("aria-label","组件属性");root.hidden=true;
   view.append(root);
   let current:Component|undefined,closed:string|undefined;
   let layout:ReturnType<typeof appLayoutTools>|undefined,multiple:string|undefined,closedMultiple:string|undefined;
@@ -37,45 +40,71 @@ export function componentPanel(host:Host,actions:ComponentActions){
   let geometry:ReturnType<NonNullable<Host["componentGeometry"]>>;
   host.signal.addEventListener("abort",()=>{geometry?.dispose();layout?.dispose();},{once:true});
   let moved:{before:typeof e.camera;after:typeof e.camera}|undefined;
+  const inspector:ComponentInspector={
+    root,
+    visible:()=>!root.hidden,
+    open(focusTitle){
+      closed=closedMultiple=undefined;
+      sync();
+      if(root.hidden)return;
+      const title=focusTitle&&current?root.querySelector<HTMLInputElement>(".mc-fields input[data-title]"):null;
+      (title??root.querySelector<HTMLElement>("summary, .mc-fields input, .mc-fields button"))?.focus({preventScroll:true});
+      title?.select();
+    },
+    close:()=>hide(true),
+    reset(){hide();closed=closedMultiple=undefined;}
+  };
+  function visible(show:boolean){
+    if(root.hidden!==show)return;
+    root.hidden=!show;
+    host.componentInspector?.(inspector);
+  }
   const hide=(restore=false)=>{
     debug=undefined;
     if(multiple)closedMultiple=multiple;
     multiple=undefined;layout?.dispose();layout=undefined;
     geometry?.dispose();geometry=undefined;
-    closed=current?.id;root.hidden=true;current=undefined;
+    closed=current?.id;current=undefined;visible(false);
     if(restore&&moved&&e.camera===moved.after&&!e.busy)e.setCamera(moved.before);
     moved=undefined;
   };
+  function refreshGeometry(id?:string,opening=false){
+    if(!opening&&geometry?.current())return;
+    const expanded=!opening&&geometry?.form.querySelector("details")?.open;
+    geometry?.dispose();geometry?.form.remove();
+    geometry=host.componentGeometry?.(host.ready,id?()=>host.locate({id}):undefined);
+    if(geometry){
+      geometry.form.querySelector("details")!.open=!!expanded;
+      root.firstElementChild!.after(geometry.form);
+    }
+  }
   function show(item:Component,force=false){
-    if(!force&&(current===item||item.id===closed))return;
+    // F2 and the edit affordance may select the entire group.
+    if(e.selectedIds.length!==1||e.selection!==item.id||e.selectionLocked||e.isHidden(item.id)){
+      if(force)inspector.open();
+      return;
+    }
+    if(!force&&item.id===closed)return;
+    if(!force&&current===item){refreshGeometry(item.id);return;}
     layout?.dispose();multiple=closedMultiple=undefined;
     closed=undefined;
     const {id,label,interaction:c}=item,{kind,settings:p}=c,generation=e.generation;
     const opening=current?.id!==id,owner=ownerOf(c),title=componentName(c);
     current=item;
     const oldScroll=root.scrollTop;
-    root.hidden=false;
+    visible(true);
     const error=el("output"),body=el("div","","mc-fields"),close=btn("×",()=>hide(true),"mc-close");
     close.setAttribute("aria-label","关闭组件属性");
     error.setAttribute("role","status");
     const head=el("header");
     head.append(el("strong",title),el("small",scriptObjects(e.doc).identify({id})?.id??"组件属性"),close);
     // The live position form retains focus while a number is being typed.
-    if(!opening&&geometry?.current()){
+    if(!opening){
       root.querySelector("header")!.replaceWith(head);
       root.querySelector(".mc-fields")!.replaceWith(body);
       root.lastElementChild!.replaceWith(error);
-    }else{
-      const expanded=!opening&&geometry?.form.querySelector("details")?.open;
-      geometry?.dispose();
-      geometry=e.selectedIds.length===1&&e.selection===id&&!e.selectionLocked?
-        host.componentGeometry?.(host.ready,()=>host.locate({id})):undefined;
-      root.replaceChildren(head,body,error);
-      if(geometry){
-        geometry.form.querySelector("details")!.open=!!expanded;
-        head.after(geometry.form);
-      }
-    }
+    }else root.replaceChildren(head,body,error);
+    refreshGeometry(id,opening);
     function put(next:Component){
       if(e.generation!==generation||e.doc.objects[id]!==item||e.isLocked(id)||e.isHidden(id))return warn("组件已变化，请重新选择");
       if(!validInteraction(next.interaction))return warn("请检查内容、选项和数值范围");
@@ -110,6 +139,7 @@ export function componentPanel(host:Host,actions:ComponentActions){
     }
     function section(title:string){body.append(el("h3",title));}
     const name=field("标题",label,v=>put({...item,label:v.trim()}));
+    name.dataset.title="";
     const source=codeSection(host,item,actions);
     function goToLine(line:number,sourceId?:string,library?:string){
       if(library)return openLibrary(host,library,line);
@@ -121,8 +151,17 @@ export function componentPanel(host:Host,actions:ComponentActions){
       host.locate({id:sourceId});show(target,true);
       root.querySelector<typeof source>(".mc-code")?.goToLine(line);
     }
-    debug=timelineScript(c)&&actions.runtime?runtimeInspector(item,actions.runtime,goToLine):undefined;
-    if(debug)body.append(debug.root,appPackageTools(host,item,goToLine,source.hasDraft));
+    function previewSheet(){
+      if(source.hasDraft())return warn("请先保存脚本再预览");
+      try{openSheet(host,item);}catch(error){warn((error as Error).message);}
+    }
+    debug=undefined;
+    if(timelineScript(c)&&actions.runtime){
+      const graphics=row(attachmentTools(host,item,source.hasDraft));
+      if(host.sampleFrames)graphics.append(btn("画面预览",previewSheet,"mc-sheet-open"));
+      debug=runtimeInspector(item,actions.runtime,goToLine,graphics);
+      body.append(debug.root,appPackageTools(host,item,goToLine,source.hasDraft));
+    }
     layout=appLayoutTools(host,[id],source.hasDraft);
     body.append(layout.root);
     name.placeholder="可留空";
@@ -286,9 +325,14 @@ export function componentPanel(host:Host,actions:ComponentActions){
     body.append(source);
     if(c.trigger)body.append(btn(actions.authorized(id)?"撤销本次自动脚本授权":"审核自动脚本",()=>actions.authorized(id)?actions.revoke():actions.authorize()));
     root.scrollTop=force||opening?0:oldScroll;
+    if(opening)reveal();
+  }
+  function reveal(){
+    if(!current||root.hidden)return;
+    const {id,interaction:{kind}}=current,generation=e.generation;
     // Keep the selection in sight. Moving the camera here never writes the board.
-    if(opening)requestAnimationFrame(()=>{
-      if(root.hidden||current?.id!==id||e.generation!==generation||e.busy)return;
+    requestAnimationFrame(()=>{
+      if(root.hidden||current?.id!==id||e.generation!==generation||e.busy||host.signal.aborted)return;
       const face=view.querySelector<HTMLElement>('.mc-widget[data-id="'+CSS.escape(id)+'"]');
       if(!face)return;
       const area=host.canvas.getBoundingClientRect(),obstacle=root.getBoundingClientRect(),rect=face.getBoundingClientRect();
@@ -308,29 +352,24 @@ export function componentPanel(host:Host,actions:ComponentActions){
     event.stopPropagation();
   });
   function sync(){
-    if(e.selectedIds.length>1&&e.selectedIds.length<=1000&&!e.selectionLocked){
-      const ids=e.selectedIds.filter(id=>isComponent(e.doc.objects[id]));
-      if(ids.length&&ids.length<=100){
-        const groups=new Set(ids.map(id=>e.groupAt(id)).filter(Boolean));
-        const selection=e.selectedIds.join("/");
-        if(selection===multiple||selection===closedMultiple)return;
-        // A group may also contain labels or lines. Keep ordinary multi-object
-        // selections on the existing inspector when there are unrelated objects.
-        if(e.selectedIds.every(id=>isComponent(e.doc.objects[id])||groups.has(e.groupAt(id)))){
-          hide();closed=closedMultiple=undefined;multiple=selection;
-          const head=el("header"),close=btn("×",()=>hide(true),"mc-close");
-          close.setAttribute("aria-label","关闭组件排列");
-          head.append(el("strong","组件排列"),el("small",ids.length+" 个组件"),close);
-          const body=el("div","","mc-fields");
-          layout=appLayoutTools(host,ids);
-          body.append(layout.root);
-          root.replaceChildren(head,body);root.hidden=false;root.scrollTop=0;return;
-        }
-      }
+    const ids=componentSelection(e);
+    if(!ids){inspector.reset();return;}
+    const item=e.selectedIds.length===1?e.doc.objects[ids[0]]:undefined;
+    if(isComponent(item)){show(item);return;}
+    const selection=JSON.stringify([e.selectedIds,ids]);
+    if(selection===closedMultiple)return;
+    if(selection!==multiple){
+      inspector.reset();multiple=selection;
+      const head=el("header"),close=btn("×",()=>hide(true),"mc-close");
+      close.setAttribute("aria-label","关闭组件排列");
+      head.append(el("strong","组件排列"),el("small",ids.length+" 个组件"),close);
+      const body=el("div","","mc-fields");
+      layout=appLayoutTools(host,[...ids]);
+      body.append(layout.root);
+      root.replaceChildren(head,body);visible(true);root.scrollTop=0;
     }
-    const item=e.selectedIds.length===1?e.doc.objects[e.selectedIds[0]]:undefined;
-    if(isComponent(item)&&!e.isHidden(item.id)&&!e.isLocked(item.id)){show(item);return;}
-    hide();closed=closedMultiple=undefined;
+    refreshGeometry();
   }
-  return {root,hide,show,sync,inspect:()=>debug?.refresh()};
+  host.componentInspector?.(inspector);
+  return {root,hide,show,sync,reveal,inspect:()=>debug?.refresh()};
 }

@@ -36,6 +36,7 @@ license: LicenseRef-MG-Canvas-NonCommercial-1.0
 | --- | --- | --- |
 | 交互控件、脚本、任务表与甘特图 | 用 `interaction` 或 `binding` 查入口或映射。先建目标，再用 `control`、`mapRecords` 和 `previewScript` 同批建图验算 | [交互指南](references/interactions.md) · [可运行示例](examples/interactive-ops.json) |
 | 多控件应用、状态与动画 | 先查 `tools --script app`。只随时间变化用 `timeline`，需记忆输入或响应多个控件用 `app`。用 `replay` 或 `canvas_plan` 的 `trialsOnly` 一次验证一串操作。实际状态从 `canvas_read` 的 `runtime` 读取 | [应用指南](references/interactions.md#多控件应用与回放) · [创建](examples/runtime-ops.json) · [回放](examples/runtime-replay.json) |
+| 挂点、运动中遮挡或错位 | 先验状态，再用 `canvas_snapshot` 的 `owner,times` 或 `png --frames` 看多帧拼图。`inspectAttachments` 定位，用 `editAttachment` 改局部坐标，同一取景复拍 | [拍摄和修正](references/review.md#检查运动画面) · [原生部件生成器](examples/native-scene.mjs) |
 | 重复控件组、共享代码与自动布局 | `setModule` 存共用函数，先验算一套。用 `instantiateApp` 覆盖参数，省略坐标自动找空位。用 `layoutApps` 排整套应用，`inspectApp` 配 `limit:0` 看范围和兼容性。 | [搭建指南](references/interactions.md#画板代码库和组件布局) · [可运行操作](examples/library-app.json) |
 | 多张表、检测报告、截图证据 | 用 `table` 或本地 `tableFile` 创建可编辑表格。按 `canvas_view.cells` 放大局部 | [报告与验收示例](references/reports.md) |
 | 设计综合画板、验收或修正遮挡 | 先定阅读顺序和间距。用 `canvas_snapshot` 看当前画面，`canvas_media` 查播放和分页，`canvas_audit` 找问题，`canvas_plan` 预演 | [设计和复查](references/review.md) · [自动复查脚本](examples/review-live.py) |

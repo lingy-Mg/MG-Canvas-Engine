@@ -19,6 +19,10 @@ const empty=Object.freeze({});
 const MAX_STATE=32000;
 const MAX_ASSIGNMENTS=48;
 const confidential=/密码|口令|口令码|验证码|密钥|令牌|私钥|password|passwd|secret|api[_-]?key|token|^pin$|^otp$/i;
+export function privateInput(item:ReturnType<Lookup>){
+  return item?.interaction?.settings?.variant==="otp"||
+    item?.kind==="shape"&&!!item.interaction&&confidential.test(item.label);
+}
 /** A formula can derive an arbitrary value from a private input. Mask the
  * entire instance rather than trying to guess which expressions use it. */
 export function privateRuntime(c:Interaction,get:Lookup,program?:Program){
@@ -26,8 +30,7 @@ export function privateRuntime(c:Interaction,get:Lookup,program?:Program){
     program?.app?.initial.some(step=>step.op==="set"&&confidential.test(step.name)))return true;
   for(const [name,ref] of Object.entries(c.aliases??{})){
     const item=get(ref.id);
-    if(confidential.test(name)||item?.interaction?.settings?.variant==="otp"||
-       item?.kind==="shape"&&item.interaction&&confidential.test(item.label))return true;
+    if(confidential.test(name)||privateInput(item))return true;
   }
   return false;
 }

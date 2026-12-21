@@ -117,7 +117,7 @@ const deferInteractions={name:"defer-interactions",setup({onResolve}){
   onResolve({filter:/object-avoidance\.ts$/},({kind})=>{
     if(kind==="dynamic-import")return {path:avoidanceEntry,external:true};
   });
-  onResolve({filter:/^\.\/interaction-(workbench|commands)\.ts$/},({kind})=>{
+  onResolve({filter:/^(?:\.\/interaction-(?:workbench|commands)|\.\.\/features\/interaction-snapshot)\.ts$/},({kind})=>{
     if(kind==="dynamic-import")return {path:interactionEntry,external:true};
   });
 }};
@@ -180,7 +180,7 @@ if(process.argv.includes("--desktop")){
     name:"desktop-export-modules",
     setup({onResolve}){
       onResolve({filter:/.*/},({kind,path})=>{
-        if(kind==="dynamic-import"&&(path==="./interaction-workbench.ts"||path==="./interaction-commands.ts"))return {path:interactionEntry,external:true};
+        if(kind==="dynamic-import"&&(path==="./interaction-workbench.ts"||path==="./interaction-commands.ts"||path==="../features/interaction-snapshot.ts"))return {path:interactionEntry,external:true};
         if(kind==="dynamic-import"&&path==="../session/object-avoidance.ts")return {path:avoidanceEntry,external:true};
         if(kind==="dynamic-import"&&Object.hasOwn(exportModules,path))return {path:`./${exportModules[path].file}`,external:true};
       });

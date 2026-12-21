@@ -9,10 +9,18 @@
 ## 在当前窗口闭环
 
 1. `tools/list` 查能力，`canvas_read` 确认 `board.id`、`revision`、目标、选区和阻塞原因。画板切换或 `STALE` 时从头确认。预演和写入使用同一修订。旧版缺工具时退回[静态验收](desktop.md#交付与复查工作台快照)，标明未验证的状态。
-2. 若任务允许改变视口，先 `canvas_view {"action":"fit"}` 查全图，再用 `ids` 适配重点区域。`canvas_snapshot` 只取当前画布。看真实图片，按阅读顺序核对层级、裁字、指向、间距、框内页码和整体平衡。浮栏遮挡另看 `occlusions`。不能从 JSON 尺寸推断画面已经通过。
+2. 若任务允许改变视口，先 `canvas_view {"action":"fit"}` 查全图，再用 `ids` 适配重点区域。`canvas_snapshot` 默认取当前画布。看真实图片，按阅读顺序核对层级、裁字、指向、间距、框内页码和整体平衡。浮栏遮挡另看 `occlusions`。不能从 JSON 尺寸推断画面已经通过。
 3. `canvas_audit` 的 `minGap` 用世界单位，`minFontPx` 用目标倍率下的 CSS 像素。省略 `zoom` 检查当前视图。大图另在目标阅读倍率检查，避免为消除全图缩小导致的 `SMALL_TEXT` 放大所有正文。`OVERLAP`、`TIGHT_GAP` 是包围框提示，允许有意叠放。`TEXT_OVERFLOW` 查换行和高度，`COMPACT_PREVIEW` 查附件是否需要展开。装饰底板、连线穿字、色彩对比和内容逻辑仍需看图判断。
 4. 只选可移动的冲突一方。将 ID 交给 `canvas_plan` 的 `repairIds`，检查 `skipped` 与 `operations`。表格裁字可预演 `fitTableRows` 并[定位单元格](reports.md#修改和逐格验收)。它可平移、增高或放大预览框，跳过隐藏、锁定、编组、已绑定等目标。无合适位置时重排整个区域，保留内容、连接和字号。不要自动解锁、删字或移出分区。
 5. 把候选 `operations` 原样交给 `canvas_plan` 再预演一次，省略 `ids` 复查整板。核对 `before` 和 `after` 中的问题类型、对象和单元格。`canvas_audit` 优先返回裁字与相交。按 `nextOffset` 和原修订续页，`truncated` 或 `incomplete` 时分区复核，不能据此自动提交。确认改善、没有新问题且符合任务后，`canvas_edit` 用新 `operationId` 一次提交。重新读取、检查和看图。若没有改善，保留现场并说明原因，不循环移动或自动回滚别人的修改。
+
+## 检查运动画面
+
+1. 用 `tools` 查 `pngFrames` 或核对实时 `canvas_snapshot` 是否含 `times`。用 [操作数组](../examples/attachment-ops.json) 新建示例，磁盘执行 `mgcanvas.py png 示例.mgcanvas --frames attachment-frames.json --out 拼图.png`，参数在[这里](../examples/attachment-frames.json)。实时将同一 JSON 和当前 `baseRevision` 传给 `canvas_snapshot`。
+2. 先用 `previewScript` 的 `checksOnly:true` 批量核对状态。取关键动作开始前、进行中和结束后的秒数，例 `{"owner":"run","times":[0,2,4],"columns":3,"maxEdge":1200}`。一次 1–12 帧，默认同一取景。局部加 `world:{"x":80,"y":60,"width":350,"height":235}`，不要混用 CSS 像素的 `region`。只看可疑区域，避免在文本中传回 base64。
+3. 从原稿初态复现分支时传 `events:[{"event":"@mode","value":"手动"},{"event":"@release","time":2}]`，至多 16 项。同秒按数组顺序先执行事件，再采样。时间轴没有按钮事件。只预演可能的保存，`plannedWrites` 是计划写入数。当前工作台状态、动图与附件当前页用普通快照另查。真实控件与弹窗用工作台验收。
+4. 先看拼图。若子件错位，将 `{"op":"inspectAttachments","id":"run","child":"flag"}` 交给 `canvas_plan`，从 `appReports` 看 `editable`、`line`、`x,y` 和 `anchorX,anchorY`。用 `{"op":"editAttachment","id":"run","child":"flag","line":3,"anchorX":4}` 只改一个值，行号以回执为准。新建还需 `parent,x,y`。移除只带 `id,child,remove:true` 和可选行号。对象均用实际 ID。保留锁定和程序分支。
+5. 预演确认后按原修订提交，原参数复拍。已知标记颜色独一时可用 `python sheet-probe.py 拼图.png 回执.json FF8032` 计算各帧色块的世界坐标（需 Pillow）。[脚本](../examples/sheet-probe.py)仅读取原 PNG 和一次截图的 JSON 元数据。空结果可能是遮挡、隐藏、裁剪或颜色变化。不能据此擅自删除图形，也不能将颜色检测当成通用视觉验收。
 
 ### 批量预演和复用
 

@@ -38,7 +38,7 @@ export async function runDiskTool(command:string,options:Record<string,unknown>,
   if(!isRecord(args))reject("INVALID","Expected an argument object");
   if(command==="tools")return {report:{operations:diskOperations,newWithOperations:true,read:diskReadSchema,audit:diskAuditSchema,
     scriptCommands:(await import("../features/interaction-commands.ts")).scriptDirectory(),
-    operationDetails:diskOperationDetails,project:projectCapabilities,png:{region:true}}};
+    operationDetails:diskOperationDetails,project:projectCapabilities,png:{region:true,frames:true}}};
   if(command==="new"){
     const id=args.id??"board-"+crypto.randomUUID();
     if(!isId(id))reject("INVALID","Invalid board ID");

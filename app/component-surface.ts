@@ -333,7 +333,7 @@ export function componentSurface(host:Host,actions:ComponentActions){
     dirty||=locks!==e.lockRevision||visibility!==e.visibilityRevision;
     locks=e.lockRevision;visibility=e.visibilityRevision;doc=e.doc;schedule();
   });
-  const resize=new ResizeObserver(schedule);resize.observe(canvas);
+  const resize=new ResizeObserver(()=>{schedule();panel.reveal();});resize.observe(canvas);
   signal.addEventListener("abort",()=>{
     unsub();resize.disconnect();cancelAnimationFrame(frame);
     for(const node of [layer,panel.root,shelf,message,ghost])node.remove();

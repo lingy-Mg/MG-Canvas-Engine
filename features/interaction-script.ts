@@ -39,7 +39,7 @@ type Step={line:number}&(
   |{op:"require";test:Expr;msg:Expr}
   |{op:"write";alias:string;field:Field;name:string;value?:Expr}
 );
-const frameArgs={move:[2,2],group:[2,4],pose:[2,4],follow:[0,4],attach:[2,4],visible:[1,1],text:[1,1],fill:[1,1],size:[2,2],value:[1,1],disabled:[1,1]} as const;
+const frameArgs={move:[2,2],group:[2,4],pose:[2,4],follow:[0,4],attach:[2,6],visible:[1,1],text:[1,1],fill:[1,1],size:[2,2],value:[1,1],disabled:[1,1]} as const;
 export type FrameMethod=keyof typeof frameArgs;
 export type Timeline={duration:number;app?:true;seek?:string;reset?:string;rate?:string;loop?:string};
 type Routine<T>={line:number;params:string[];body:T};
@@ -338,6 +338,7 @@ function compile(source:string,inputs:Inputs,extended:boolean,link:ScriptLink|un
       while(eat(","))args.push(expr());
       need(")");
       if(args.length<min||args.length>max)error("frame."+method+" 参数数量有误");
+      if(method==="attach"&&args.length===5)error("子件锚点需要同时填写 X 和 Y");
       if(++frameCount>64)error("每帧最多 64 条画面命令");
       return {op:"frame",line,method,alias,args,parent};
     }

@@ -1,0 +1,7 @@
+[
+  {"op":"create","value":{"kind":"shape","shape":"rect","id":"body","at":{"x":150,"y":130},"width":124,"height":44,"rotation":0,"cornerRadius":6,"label":"主体","fill":"#B5F9E4","stroke":"#158977"}},
+  {"op":"create","value":{"kind":"shape","shape":"rect","id":"flag","at":{"x":148,"y":118},"width":40,"height":10,"rotation":0,"cornerRadius":4,"label":"","fill":"#FF8032","stroke":"#FF8032"}},
+  {"op":"control","id":"run","label":"播放旋转","x":2,"y":350,"width":150,"height":52,"config":{"version":2,"kind":"button","command":"script","aliases":{"body":{"id":"body"},"flag":{"id":"flag"}},"script":"app(4)\nframe.pose(body,120*ease(0,4,event.time),0,1,90*ease(0,4,event.time))"}},
+  {"op":"editAttachment","id":"run","child":"flag","parent":"body","x":0,"y":-8,"anchorX":2,"anchorY":4},
+  {"op":"inspectAttachments","id":"run"}
+]

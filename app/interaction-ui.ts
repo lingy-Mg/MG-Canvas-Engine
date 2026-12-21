@@ -5,8 +5,13 @@ import type {Write} from "../features/interaction-edits.ts";
 export type NativePlan=(tx:import("../core/history.ts").Transaction,ops:readonly unknown[])=>import("../core/history.ts").Transaction;
 export type Host={native:NativePlan;ready:()=>boolean;nativeFaces:(ids:ReadonlySet<string>)=>void;covered:(id:string)=>boolean;
   copyPackage?:(doc:import("../core/document.ts").BoardDocument)=>Promise<void>;
+  componentBitmap?:(image:string,owner:string)=>CanvasImageSource|undefined;
+  sampleFrames?:(args:Record<string,unknown>,signal:AbortSignal)=>Promise<{
+    png:Blob;metadata:{width:number;height:number;plannedWrites:number};save:()=>Promise<string|null>;
+  }>;
   animation:(frame?:import("../features/interaction-animation.ts").AnimationFrame)=>void;
-  componentGeometry?:(enabled:()=>boolean,locate:()=>void)=>{form:HTMLFormElement;current:()=>boolean;dispose:()=>void}|undefined;
+  componentGeometry?:(enabled:()=>boolean,locate?:()=>void)=>{form:HTMLFormElement;current:()=>boolean;dispose:()=>void}|undefined;
+  componentInspector?:(panel:import("./component-selection.ts").ComponentInspector)=>void;
   componentMenu:(id:string,client:Point)=>void;
   guard:(action:string)=>{summary:string;check:()=>void}|undefined;
   request:(action:string,attachment?:string)=>boolean;

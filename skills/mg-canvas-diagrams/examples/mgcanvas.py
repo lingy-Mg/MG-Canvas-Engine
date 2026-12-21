@@ -355,6 +355,7 @@ def main():
     scope = png.add_mutually_exclusive_group()
     scope.add_argument("--id")
     scope.add_argument("--region", help="World rectangle as X,Y,WIDTH,HEIGHT (use --region=… for negative X)")
+    scope.add_argument("--frames", help="JSON file or - with owner, times and optional world, columns, events, playing, maxEdge")
     png.add_argument("--scale")
     args, extra = parser.parse_known_args()
     if args.command == "read":
@@ -365,7 +366,22 @@ def main():
     if extra:
         parser.error("Unknown arguments: " + " ".join(extra))
     cli = args.cli or installed_cli()
-    if args.command == "png":
+    if args.command == "png" and args.frames is not None:
+        if args.scale is not None:
+            parser.error("Use maxEdge in --frames instead of --scale")
+        frames = json.loads(markdown_text(args.frames))
+        if not isinstance(frames, dict) or not {"owner", "times"}.issubset(frames):
+            parser.error("--frames expects an object with owner and times")
+        repo = args.repo or (None if args.cli else preferred_source())
+        if not repo and not args.cli and (not cli or "--frames " not in png_usage(cli)):
+            source = source_cli(None)
+            if source:
+                repo = Path(source[-1]).parents[1]
+        engine, native = file_engine(cli, repo)
+        if native and "--frames " not in png_usage(cli):
+            parser.error("This CLI lacks --frames. Specify a newer --cli or use current source via --repo.")
+        report = invoke([*engine, "png", "--file", args.file, "--out", args.out, "--frames", "-"], frames)
+    elif args.command == "png":
         cli = renderer_for(args.file, cli, args.cli, args.repo)
         region = read_region(args.region) if args.region is not None else None
         mode = region_mode(cli) if region else None
@@ -422,6 +438,7 @@ def main():
                 report["audit"] = "audit" in info
                 report["newCheck"] = bool(info.get("newWithOperations"))
                 report["replay"] = "steps" in catalog.get("previewScript", [])
+                report["pngFrames"] = bool(info.get("png", {}).get("frames"))
                 report["inspectKinds"] = info.get("read", {}).get("properties", {}).get("kind", {}).get("enum")
             if args.op == "tableFile":
                 meta = info.get("operationDetails", {}).get("table", {})

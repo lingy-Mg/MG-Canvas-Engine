@@ -1,0 +1,9 @@
+// 演示数据。轨迹图和左侧读数使用同一对高度函数。
+fn stamp(s) = concat("T",clock(s-6))
+fn canopyScale(head) = 7.5
+fn phase(s) = pick(s<6,"发射准备",pick(s<17,"点火升空",pick(s<31,"两级分离",pick(s<49,"分段回收",pick(s<58,"一级着陆","任务完成")))))
+fn fuelA(s,low) = keys(s,0,100,6,100,17,46,33,46,42,24,48,16)-pick(low,14,0)
+fn fuelB(s) = keys(s,0,100,18,100,30,34,35,34,40,26)
+fn altA(s) = keys(s,0,0,6,0,12,2700,17,7800,22,9900,27,9000,34,5700,44,600,49,0)
+fn altB(s) = keys(s,0,0,6,0,12,2700,17,7800,24,15300,30,18000,35,15600,40,9000,45,3600,58,0)
+fn readout(h,lost) = pick(lost,"—",concat(round(h)," m"))

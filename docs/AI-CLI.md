@@ -289,7 +289,7 @@ WebMCP 和本地 MCP 共用页面工具目录、当前工程和撤销历史。�
 | `canvas_draw_flow` | 传入 `mermaid` 源码，或含 `nodes`、`edges` 和可选 `direction`、`groups` 的 `graph`。可用 `origin:{x,y}` 指定位置。省略时结合当前视口和已有空位选择摆放位置，并返回实际 `origin`。Mermaid 名字在每张图内有效，通过 `nodeIdMap`、`edgeIdMap` 取得文档 ID。单层 `subgraph` 成为原生流程组，返回的 `groups` 含实际组 ID、标题 ID 和成员节点 ID。 |
 | `canvas_history` | 用 `action:"undo"` 或 `"redo"` 操作页面的共享历史。一个批次或一张新图对应一次撤销。 |
 | `canvas_view` | `action:"fit"` 适配全图或指定 `ids`；`action:"locate"` 保持倍率并居中指定对象。用 `measureIds` 可以适配整张图并只测量关键标签。 |
-| `canvas_snapshot` | 用 `maxEdge` 或 CSS 像素 `region` 采集可见画布，包括当前动图帧和已绘出的附件页面。 |
+| `canvas_snapshot` | 默认采集可见画布，包括当前动图帧和已绘出的附件页面，`region` 用 CSS 像素。另传 `owner,times` 可隔离渲染[多时刻截图](#多时刻截图)，裁剪用画板坐标 `world`。 |
 | `canvas_media` | 按对象 `ids` 查播放状态和页码。无操作副作用。 |
 | `canvas_audit` | 按 `zoom`、`minGap` 和 `minFontPx` 复查可见对象。可附 `includeGroups`、`includeMedia`。 |
 | `canvas_plan` | 带 `baseRevision`，传 `operations` 预演或传 `repairIds` 取建议。确认结果后另行提交。 |
@@ -677,10 +677,32 @@ python -X utf8 $cli --repo . new "计价器.mgcanvas" --ops skills/mg-canvas-dia
 | `inspectLibrary` | 缺省列出模块名、源码长度和调用数。按 `name` 查询可用调用者、依赖此模块的库和诊断。仅在传名称时支持 `includeSource:true`。 |
 | `removeModule` | 传 `name` 删除无引用模块。在同批中先解除引用。 |
 | `inspectApp` | 按主按钮 `id` 查整体边界、成员角色、代码依赖及 `compatibility`。成员默认 12 条，`limit` 取 0–100，0 仅摘要。传 `query` 筛选名称、别名、编号或类型，按 `nextOffset` 继续。 |
+| `inspectAttachments` | 传主按钮 `id`，可选子件对象 `child`。按 `offset,limit` 分页，默认 16，最大 100。查 `attachments` 的主体、子件、局部坐标、行号和可编辑性。关联实例按 `sourceId` 找原件。 |
+| `editAttachment` | 传主按钮 `id` 和子件 `child`，新建需 `parent,x,y`，可加 `anchorX,anchorY`。均使用实际对象 ID。已有挂点只需传改动坐标，建议加原 `line`。移除只传 `id,child,remove:true` 和可选 `line`。 |
 | `syncAppParameters` | 指定 `id` 补齐兼容的默认值。只有确认需要修复指定副本的类型冲突时，显式传 `repairTypes:true`。原值按 `backups` 中的名称另存，并使用原件的同名默认值。不足以存放备份时整批拒绝。 |
 | `layoutApps` | `{"op":"layoutApps","ids":["counter","second"],"layout":"row","gap":32}`。按 1–100 个控件或应用主按钮的顺序，横排、竖排或网格，`layout` 可取 `row,column,grid`，默认网格。网格可指定 `columns` 为 1–100，`align` 为 `start,center,end`，`gap` 为 0–2000 的整数，默认 24。可设整体边界左上角 `x,y`。默认避开其他内容，指定 `avoid:false` 可放在背景上。 |
 
 各操作使用同一事务内的最新草稿。建图校验和实时 `brief:true` 的 `appReports` 包含前 8 条布局、成员、库查询或参数同步结果，`reportCount` 是总数。布局看 `x,y,width,height,shifted,moved`，其中 `moved` 是变更对象数。完整回执见 `results`。预演用 `canvas_plan`，纯检查不提交。动画子件按主体局部坐标定位可用 `frame.attach`，原稿位置保留时用 `frame.follow`。
+
+## 多时刻截图
+
+0.2.71 起，磁盘和实时工具共用一套隔离渲染器。下列命令从[极光 08](fixtures/Polaris-08.mgcanvas)原稿重演「手动回收」，输出一张含时间标记的 PNG。输入 JSON 是普通数据，输出使用新路径。Windows 也支持 `mgcanvas.exe png --active --frames 帧.json --out 新图.png`，按当前窗口已提交的文档重算。
+
+```powershell
+$frames = '{"owner":"launch","times":[17,30,38,40,49,58],"columns":2,"maxEdge":1800,"world":{"x":394,"y":86,"width":1170,"height":653},"events":[{"event":"scenario","value":"手动回收"},{"event":"release","time":38}]}'
+[IO.File]::WriteAllText((Join-Path $PWD '帧.json'), $frames)
+python -X utf8 skills/mg-canvas-diagrams/examples/mgcanvas.py --repo . png docs/fixtures/Polaris-08.mgcanvas --frames 帧.json --out 对照.png
+```
+
+源码版先运行 `npm run build`，需要本机 Python Playwright 和 Chrome。也可用 `node scripts/mgcanvas.mjs png --file 工程.mgcanvas --frames 帧.json --out 新图.png`。Windows 原生 CLI 通过 WebView2 运行。将文件名换成 `-` 可从标准输入读 JSON。不要与 `--region`、`--id` 或 `--scale` 混用。Python 用 `tools` 核对 `pngFrames`。
+
+实时 `canvas_snapshot` 接受同一参数对象，另可携带 `baseRevision`。使用 `owner` 指定 app、instance 或 timeline 的主按钮 ID。时间以脚本开始为零，`times` 为 1–12 个秒数，结果保留输入顺序。无时钟应用取 `[0]`。`columns` 为 1–4 且不能超过帧数，省略自动排版。`maxEdge` 约束整张拼图，范围 128–2048，默认 1280。所有帧共用世界坐标的 `world`，省略则按全部采样的可见范围取景。
+
+应用最多接收 16 个 `events`，每项有 `event` 和可选的字符串 `value`、绝对秒数 `time`（默认 0）。支持 `press`、`reset`、已订阅的控件 ID 或 `@别名`，按时间排序，同秒按输入顺序处理后拍图。时间轴不能传事件。时钟应用默认按播放状态计算，可传 `playing:false`。不会更改活动实例、视口、撤销栈或文档。检验 `plannedWrites`，实际不会写入。
+
+回执中 `frames` 提供每帧在拼图内的像素矩形，另有 `scale` 和公共 `world`。多帧预演使用画布矢量控件和静态媒体。要检查当前 GIF 或正在翻阅的附件，省略 `owner,times` 用普通快照。隐藏、锁定或含敏感输入的目标应用不可预演。绘制失败时检查秒数、图像预算与取景范围。
+
+调整时将 `{"op":"inspectAttachments","id":"launch","child":"feet"}` 放入 `canvas_plan`，在 `appReports` 中找原行和 `editable`。例如 `{"op":"editAttachment","id":"launch","child":"feet","line":33,"y":33.7}`。行号必须以实际回执为准，偏移允许 ±100000 以内的小数。关联副本查看原件，条件和动态坐标在源码里处理。校验后用 `planId` 提交，原取景复拍。[可运行示例和读图步骤](../skills/mg-canvas-diagrams/references/review.md#检查运动画面)。
 
 ### 复制应用和复用逻辑
 

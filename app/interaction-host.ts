@@ -41,7 +41,8 @@ function selectionGuard(source:WorkbenchSource,action:string){
 export function workbenchHost(source:WorkbenchSource):Host{
   const {editor,ui,tables,canvas,signal,notify,outlineEditor,hit,mask,native}=source;
   return {editor,canvas,signal,notify,hit,mask,native,ready:source.ready,nativeFaces:source.nativeFaces,covered:source.covered,
-    componentGeometry:source.componentGeometry,animation:source.animation,copyPackage:source.copyPackage,
+    componentGeometry:source.componentGeometry,componentInspector:source.componentInspector,componentBitmap:source.componentBitmap,
+    animation:source.animation,copyPackage:source.copyPackage,sampleFrames:source.sampleFrames,
     componentMenu:source.componentMenu,guard:action=>selectionGuard(source,action),
     outline(ref,query){
       if(!ref.topicId)return;

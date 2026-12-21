@@ -67,6 +67,8 @@ const interactionFields={
   instantiateApp:["id","newId","x","y","members","parameters","linked","direction","gap","avoid"],
   layoutApps:["ids","layout","columns","gap","align","x","y","avoid"],
   inspectApp:["id","offset","limit","query"],
+  inspectAttachments:["id","child","limit","offset"],
+  editAttachment:["id","child","parent","line","x","y","anchorX","anchorY","remove"],
   syncAppParameters:["id","repairTypes"],
   setModule:["name","source"],
   removeModule:["name"],
@@ -110,7 +112,8 @@ export function scriptTrials(results:readonly OperationResult[]=[]){
 }
 export function interactionSummary(results:readonly OperationResult[]=[]){
   const copies=results.filter(r=>r.op==="instantiateApp");
-  const reports=results.filter(r=>r.op==="inspectApp"||r.op==="inspectLibrary"||r.op==="syncAppParameters"||r.op==="layoutApps");
+  const reports=results.filter(r=>r.op==="inspectApp"||r.op==="inspectLibrary"||r.op==="syncAppParameters"||
+    r.op==="layoutApps"||r.op==="inspectAttachments"||r.op==="editAttachment");
   const summary={...scriptTrials(results),...(reports.length?{appReports:reports.slice(0,8),reportCount:reports.length}:{})};
   if(!copies.length)return summary;
   const appCopies=copies.slice(0,8).map(copy=>{
@@ -342,7 +345,7 @@ function prepare(editor: EditorSession, input: unknown,detachEdgesOnRemove:boole
     if (!Object.hasOwn(operationFields, name)) reject("INVALID", "Unknown operation: " + name);
     keys(op, ["op", ...operationFields[name]]);
     if(name==="setModule"||name==="removeModule"||name==="inspectLibrary"||
-       name==="layoutApps"||name==="inspectApp"||name==="syncAppParameters"){
+       name==="layoutApps"||name==="inspectApp"||name==="syncAppParameters"||name==="inspectAttachments"||name==="editAttachment"){
       if(!interactionCommands)reject("INVALID","Interaction tools have not loaded");
       const current=stagedDocument(),hidden=editor.hiddenIdsFor(current);
       const available=(key:string)=>!!objectById(current,key)&&!hidden.has(key)&&!editor.isLocked(key);
@@ -363,7 +366,22 @@ function prepare(editor: EditorSession, input: unknown,detachEdgesOnRemove:boole
         const id=string(op.id,"application ID");
         if(!available(id))reject("CONFLICT","Expected an accessible application");
         if(name==="inspectApp")results.push({...base,...interactionCommands.inspectApp(current,id,op,available)});
-        else{
+        else if(name==="inspectAttachments"){
+          const {attachments,members,linked,sourceId}=interactionCommands.inspectAttachments(current,id,available);
+          const child=op.child===undefined?undefined:string(op.child,"child ID");
+          if(child!==undefined&&!isId(child))reject("INVALID","Expected a child object ID");
+          const {offset=0,limit=16}=op;
+          if(typeof offset!=="number"||!Number.isSafeInteger(offset)||offset<0||
+            typeof limit!=="number"||!Number.isSafeInteger(limit)||limit<1||limit>100)
+            reject("INVALID","Expected a nonnegative offset and a limit of 1–100");
+          const rows=child===undefined?attachments:attachments.filter(row=>row.child===child);
+          results.push({...base,id,linked,...(linked?{sourceId}:{}),memberCount:members.length,matches:rows.length,
+            attachments:rows.slice(offset,offset+limit),...(offset+limit<rows.length?{nextOffset:offset+limit}:{})});
+        }else if(name==="editAttachment"){
+          const {patches:changes,line,child,parent}=interactionCommands.editAttachment(current,op,available);
+          for(const change of changes)put(change.value);
+          results.push({...base,id,child,parent,line,updated:changes.length});
+        }else{
           if(op.repairTypes!==undefined&&typeof op.repairTypes!=="boolean")reject("INVALID","repairTypes must be boolean");
           const repair=op.repairTypes?interactionCommands.repairParameterTypes(current,id,available):undefined;
           const changes=repair?.patches??interactionCommands.syncAppParameters(current,id,available);

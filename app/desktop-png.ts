@@ -1,6 +1,7 @@
 import { renderSelfTest } from "./desktop-self-test.ts";
 import "../platform/cli-formulas.ts";
-import { renderPng, renderPngFailure } from "./png-render.ts";
+import { renderPngFailure } from "./png-render.ts";
+import { renderCliPng } from "./cli-png.ts";
 import {runDiskTool} from "./desktop-disk-tools.ts";
 import {CommandError} from "../features/board-commands.ts";
 import {DocumentValidationError} from "../core/document.ts";
@@ -33,7 +34,7 @@ async function render() {
       const canvas=document.getElementById("png-canvas") as HTMLCanvasElement;
       const {png,metadata}=options?.selfTest===true
         ? await renderSelfTest(canvas)
-        : await renderPng(canvas,await readInput("/project"),options);
+        : await renderCliPng(canvas,await readInput("/project"),options);
       body=new Blob([JSON.stringify({ok:true,...metadata,networkRequests:0}),"\n",png],{type:"application/octet-stream"});
     }
   }catch(error){

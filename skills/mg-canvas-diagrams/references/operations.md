@@ -90,3 +90,5 @@
 2. `instantiateApp` 可只传 `id`、`newId`。省略坐标会从原件右侧避让，向下用 `direction:"down"`。指定坐标时默认精确放置，也可加 `avoid:true`。
 3. `layoutApps` 按主按钮或普通控件 ID 排整行、整列或网格，保留应用内部相对位置。用 `inspectApp` 配 `limit:0` 看范围和兼容性，按名称、别名或编号传 `query` 找成员。`syncAppParameters` 安全补齐已有关联副本缺失的默认参数。
 4. 先在 `canvas_plan` 预演，检查 `appReports` 和 `scriptTrials`。[完整操作数组](../examples/library-app.json)可直接用于空白画板。
+
+检查动画时，`inspectAttachments` 按主按钮 ID 查挂点，可加 `child` 过滤。`editAttachment` 新建、局部修改或解除跟随。预演与提交使用同一条操作。磁盘用 `png --frames`，实时用 `canvas_snapshot` 传 `owner,times` 对比关键帧。见[步骤和示例](review.md#检查运动画面)。

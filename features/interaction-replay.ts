@@ -50,7 +50,8 @@ function assertFields(actual:Readonly<Fields>,expected:unknown,name:string){
 /** Replay in a fresh per-operation instance. Validate save intents on the private draft
  * without forwarding them to the editor or feeding them into later event inputs. */
 export function replayFrames(doc:BoardDocument,c:Interaction,player:Player,op:Record<string,unknown>,
-                             available:(id:string)=>boolean,validate:(tx:Transaction)=>unknown){
+                             available:(id:string)=>boolean,validate:(tx:Transaction)=>unknown,
+                             onSample?:(index:number,frame:Frame)=>void){
   if(op.checksOnly!==undefined&&typeof op.checksOnly!=="boolean")return fail("checksOnly 必须为布尔值");
   if(op.checksOnly&&(op.steps===undefined||op.watch!==undefined))
     return fail("checksOnly 需要显式 steps，且不能与 watch 同时使用");
@@ -114,6 +115,7 @@ export function replayFrames(doc:BoardDocument,c:Interaction,player:Player,op:Re
         if(!op.checksOnly)trace={event:result.event,changed:result.changes.map(r=>r.name)};
       }
       const shot=player.sample(time,playing);
+      onSample?.(index,shot);
       const observed=Object.fromEntries(items.map(({key,item})=>[key,inspect(item,shot,player)]));
       if(step.expect!==undefined){
         const test=row(step.expect,["state","objects","plannedWrites"],"expect");

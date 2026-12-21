@@ -10,7 +10,7 @@
 
 点底部「组件」放置[按钮、输入框、下拉框等](docs/Interaction-Guide.md)，在画布上直接操作，选中后在右侧编辑。打开[版本发布示例](docs/fixtures/Interaction-Table.mgcanvas?raw=true)可试用表格、脑图和甘特图双向同步。从「组件 → 管理 → 表格绑定」按记录生成节点。[展览排班示例](docs/fixtures/Interaction-Launch.mgcanvas?raw=true)包含表单、甘特窗口和自动脚本。普通规则随画板生效，自动脚本需单独授权。扩展脚本与表格映射使用 v10，请保留旧工程副本。详见[画板脚本使用手册](docs/Scripting.md)。
 
-想试试可编程组件，打开[逐星 07 · 海上发射与双级回收](docs/fixtures/Stella-07.mgcanvas)。点击「启动发射」，拖动时间轴或选择「手动开伞」。主场景和两张独立采样卡共用画板代码库。[操作与复用](docs/Interaction-Guide.md#试用画板应用) · [用实时 WebMCP 从空板生成](scripts/aurora-demo/README.md#从空白画板实时生成逐星-07)
+试试[极光 08 · 冰湾发射与分段回收](docs/fixtures/Polaris-08.mgcanvas)。选择「手动回收」，点「启动发射」，把顶部时间轴拖到第 38 秒后点「开伞」。选中发射按钮按 F2，展开「运行状态」，可以拖动挂点或一次预览多个时刻。[操作与复用](docs/Interaction-Guide.md#试用画板应用) · [用实时 WebMCP 从空板生成并检查画面](scripts/aurora-demo/README.md#极光-08)
 
 ## 用一张图筹备社区换书日
 

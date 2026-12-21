@@ -13,6 +13,8 @@ export type CanvasEdit=NodeOp|EdgeOp|{op:"update";id:string;group?:string;fields
   {op:"instantiateApp";id:string;newId:string;x?:number;y?:number;members?:string[];parameters?:Record<string,string|number|boolean>;linked?:boolean;direction?:"right"|"down";gap?:number;avoid?:boolean}|
   {op:"layoutApps"|"setModule"|"removeModule"|"inspectLibrary";[field:string]:unknown}|
   {op:"inspectApp";id:string;offset?:number;limit?:number;query?:string}|
+  {op:"inspectAttachments";id:string;child?:string;offset?:number;limit?:number}|
+  {op:"editAttachment";id:string;child:string;parent?:string;line?:number;x?:number;y?:number;anchorX?:number;anchorY?:number;remove?:boolean}|
   {op:"syncAppParameters";id:string;repairTypes?:boolean}|
   {op:"create"|"addImage"|"addAttachment";value:{id:string;kind:string};[field:string]:unknown}|
   {op:"groups"|"groupObjects"|"ungroup"|"transformGroup"|"setGroupLocked"|"setLocked"|"arrange"|"layoutFlow"|"order"|"theme";[field:string]:unknown}|

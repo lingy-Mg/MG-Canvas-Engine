@@ -56,7 +56,8 @@ export function scriptDirectory(){
   output["app.label"]='版本 2 按钮标题可写“登记 {param.step} 件”。检查副本时用 expect.objects 中相应按钮的 text 断言替换后的显示标题。';
   output["timeline"]='按钮脚本首行 timeline(秒数, seek=滑块, reset=复位按钮, rate=倍速选择, loop=循环开关)，命名参数可省。只读 event.time、event.duration、event.playing。查 frame 了解画面命令。';
   output["frame.follow"]="(@成员,@已变换对象,dx?,dy?,缩放?,角度?) 保留原稿相对距离，再按目标局部坐标追加偏移。";
-  output["frame.attach"]="(@成员,@已变换对象,x,y,缩放?,角度?) 子件或整组原点固定在主体原点的局部坐标 (x,y)，随主体旋转和缩放，忽略原稿间距。";
+  output["frame.attach"]="(@成员,@已变换对象,x,y,缩放?,角度?,anchorX?,anchorY?) 子件局部点 (anchorX,anchorY) 默认 (0,0)，固定到主体局部点 (x,y)，随主体变换。inspectAttachments 查挂点及行号，editAttachment 用实际对象 ID 修改单个挂点。";
+  output["app.snapshot"]='实时 canvas_snapshot 或磁盘 png --frames 传 {"owner":"run","times":[0,2,5],"columns":3} 查看同一取景的真实渲染。events 可模拟操作，world 可裁局部。先用 previewScript 检查状态，再用拼图看遮挡和脱离。';
   output["frame.visible"]="(@成员,条件) 显示或隐藏对象或所在组";
   output["frame.group"]="(@成员,dx,dy,缩放?,角度?) 整组以成员左上角为原点，缩放 0 隐藏。仅时间轴内可用";
   output["frame.pose"]="(@单个对象,dx,dy,缩放?,角度?) 位移量基于原始设计，角度单位为度";

@@ -36,7 +36,7 @@ mod cli {
         "mgcanvas call canvas_TOOL [--args-file PATH | --stdin]",
         "mgcanvas open PATH",
         "mgcanvas export --out PATH",
-        "mgcanvas png (--file PATH | --active) --out PATH [--id ID | --region X,Y,WIDTH,HEIGHT] [--scale auto|NUMBER]",
+        "mgcanvas png (--file PATH | --active) --out PATH [--id ID | --region X,Y,WIDTH,HEIGHT] [--scale auto|NUMBER] | --frames FILE|- (owner,times,columns?,world?,maxEdge?,events?,playing?)",
         "mgcanvas self-test [--out PATH]",
         "mgcanvas mcp [--stdio]",
     ];
@@ -288,7 +288,7 @@ mod cli {
             "png" => {
                 let mut flags = flags(
                     args,
-                    &["--file", "--out", "--id", "--region", "--scale"],
+                    &["--file", "--out", "--id", "--region", "--scale", "--frames"],
                     &["--active"],
                 )?;
                 let input = match (flags.remove("--file"), flags.contains_key("--active")) {
@@ -298,6 +298,18 @@ mod cli {
                 };
                 let output = absolute(required_path(&mut flags, "--out")?)?;
                 let mut options = Map::new();
+                if let Some(path) = flags.remove("--frames") {
+                    if ["--id", "--region", "--scale"]
+                        .iter()
+                        .any(|k| flags.contains_key(*k))
+                    {
+                        return Err(invalid("Use --frames without --id, --region or --scale"));
+                    }
+                    options.insert(
+                        "frames".into(),
+                        tool_args(BTreeMap::from([("--args-file".into(), path)]))?,
+                    );
+                }
                 if let Some(region) = flags.get("--region") {
                     if flags.contains_key("--id") {
                         return Err(invalid("Use --id or --region"));
@@ -606,6 +618,9 @@ mod cli {
                 "INVALID" => "INVALID",
                 "NOT_FOUND" => "NOT_FOUND",
                 "TOO_LARGE" => "TOO_LARGE",
+                "CONFLICT" => "CONFLICT",
+                "BUSY" => "BUSY",
+                "CANCELLED" => "CANCELLED",
                 "RENDER_DEPENDENCY" => "RENDER_DEPENDENCY",
                 "RENDER_TIMEOUT" => "RENDER_TIMEOUT",
                 _ => "RENDER_FAILED",
@@ -627,7 +642,7 @@ mod cli {
             "UNKNOWN_OUTCOME" => 5,
             "IO" | "NO_WINDOW" | "NOT_READY" | "ACCESS_DENIED" | "RENDER_FAILED"
             | "RENDER_DEPENDENCY" | "RENDER_TIMEOUT" => 4,
-            "BUSY" | "STALE" | "ID_CONFLICT" | "EXISTS" | "CANCELLED" => 3,
+            "BUSY" | "STALE" | "ID_CONFLICT" | "CONFLICT" | "EXISTS" | "CANCELLED" => 3,
             _ => 2,
         }
     }
@@ -734,6 +749,22 @@ mod cli {
         }
 
         #[test]
+        fn png_frame_sheet_reads_json_without_interpreting_it_as_renderer_options() {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("frames.json");
+            let frames = json!({"owner":"run","times":[1,3,5]});
+            std::fs::write(&path, frames.to_string()).unwrap();
+            let args = "png --active --out result.png --frames"
+                .split_whitespace()
+                .map(OsString::from)
+                .chain([path.into_os_string()]);
+            let Command::Png { options, .. } = parse(args).unwrap_or_else(|e| panic!("{e}")) else {
+                panic!("Expected PNG command")
+            };
+            assert_eq!(options, json!({"frames":frames}));
+        }
+
+        #[test]
         fn png_validates_input_and_scale() {
             let parse_png = |args: &str| parse(args.split_whitespace().map(OsString::from));
             let Command::Png { options, input, .. } =
@@ -763,6 +794,8 @@ mod cli {
                 "png --active --out result.png --region 0,0,0,80",
                 "png --active --out result.png --region Inf,0,50,80",
                 "png --active --out result.png --region 0,0,50,80 --id node",
+                "png --active --out result.png --frames frames.json --scale auto",
+                "png --active --out result.png --frames frames.json --region 0,0,50,80",
             ] {
                 assert!(parse_png(args).is_err());
             }

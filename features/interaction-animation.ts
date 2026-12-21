@@ -60,7 +60,8 @@ function transformed(o:BoardObject,pivot:Point,dx:number,dy:number,scale:number,
 }
 
 /** Compile once per revision. Every sample starts from the immutable design, never the last frame. */
-export function prepareTimeline(doc:BoardDocument,c:Interaction,program:Program,available:(id:string)=>boolean){
+export function prepareTimeline(doc:BoardDocument,c:Interaction,program:Program,available:(id:string)=>boolean,
+                                onAttach?:(id:string,point:Point)=>void){
   const spec=program.timeline;
   if(!spec||!timelineScript(c)||c.trigger||c.effects?.length||c.target||c.retain||c.outputs)
     throw new Error("时间轴只用于独立按钮，不可混合绑定、动作或自动脚本");
@@ -100,7 +101,7 @@ export function prepareTimeline(doc:BoardDocument,c:Interaction,program:Program,
       app:program.app?{phase:"render",state}:undefined,
       call(){throw new Error("时间轴不支持结构操作");},
       write(){throw new Error("时间轴不写入文档");},
-      frame(method,alias,[a,b,s=1,r=0],parent){
+      frame(method,alias,[a,b,s=1,r=0,anchorX,anchorY],parent){
         const source=item(alias),{id}=source;
         const o=objects.get(id)??source;
         if(method==="value"){
@@ -167,7 +168,21 @@ export function prepareTimeline(doc:BoardDocument,c:Interaction,program:Program,
             // on the parent even if the child was drawn or parked elsewhere.
             const x=o.at.x-pose.pivot.x,y=o.at.y-pose.pivot.y;
             const cos=Math.cos(pose.angle)*pose.scale,sin=Math.sin(pose.angle)*pose.scale;
-            const vx=method==="attach"?dx:x+dx,vy=method==="attach"?dy:y+dy;
+            let vx=method==="attach"?dx:x+dx,vy=method==="attach"?dy:y+dy;
+            if(method==="attach"){
+              // The original short form is relative to the group's transform
+              // pivot. With an explicit anchor use the named member's origin.
+              if(anchorX!==undefined){
+                const body=item(parent);
+                if(!("at" in body))throw new Error("主体没有挂点坐标");
+                vx+=body.at.x-pose.pivot.x;vy+=body.at.y-pose.pivot.y;
+              }
+              onAttach?.(id,{x:pose.pivot.x+pose.dx+vx*cos-vy*sin,y:pose.pivot.y+pose.dy+vx*sin+vy*cos});
+              if(anchorX!==undefined){
+                const ax=finite(anchorX),ay=finite(anchorY!),u=Math.cos(angle)*scale,v=Math.sin(angle)*scale;
+                vx-=ax*u-ay*v;vy-=ax*v+ay*u;
+              }
+            }
             dx=finite(pose.dx+vx*cos-vy*sin-x);dy=finite(pose.dy+vx*sin+vy*cos-y);
             angle+=pose.angle;scale=hidden.has(key)?0:finite(scale*pose.scale,10);
           }

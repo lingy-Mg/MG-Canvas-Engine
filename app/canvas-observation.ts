@@ -7,6 +7,7 @@ import type {CanvasAnimations} from "./canvas-animations.ts";
 import type {FilePreviews} from "./file-previews.ts";
 
 export type CanvasDisplay={canvas:HTMLCanvasElement;transitioning?:()=>boolean;animations:Pick<CanvasAnimations,"status">;files:Pick<FilePreviews,"status">;
+  theme?:()=>"light"|"dark";
   controls?:(target:HTMLCanvasElement,left:number,top:number,scale:number)=>void};
 export function mediaSummary(editor:EditorSession,vault:AssetVault,display?:CanvasDisplay,ids?:readonly Id[],offset=0,limit=40){
   const entries:Record<string,unknown>[]=[];

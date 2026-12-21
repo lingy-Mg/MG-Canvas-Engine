@@ -11,7 +11,7 @@ import { inputMarker, newOutput } from "./files.mjs";
 const run=promisify(execFile);
 const worker=fileURLToPath(new URL("./render_png.py",import.meta.url));
 const pngSignature=Buffer.from("89504e470d0a1a0a","hex");
-export async function renderPng(path,project,{id,scale:rawScale}){
+export async function renderPng(path,project,{id,scale:rawScale,frames}){
   if(id!==undefined&&!isId(id))reject("INVALID","Expected a valid board object ID");
   const scale=rawScale===undefined||rawScale==="auto"?undefined:Number(rawScale);
   if(scale!==undefined&&(!Number.isFinite(scale)||scale<0.05||scale>8))
@@ -24,7 +24,7 @@ export async function renderPng(path,project,{id,scale:rawScale}){
     !template.includes('<a id="png-download"')||!template.includes('<script type="module">'))
     reject("RENDER_DEPENDENCY","Rebuild the PNG renderer with npm run build");
   const tag=(key,json)=>'<script type="application/json" id="'+key+'">'+json.replaceAll("<","\\u003c")+'</script>';
-  const html=template.replace(inputMarker,()=>tag("mgcanvas-project",project)+tag("png-options",JSON.stringify({id,scale})));
+  const html=template.replace(inputMarker,()=>tag("mgcanvas-project",project)+tag("png-options",JSON.stringify({id,scale,frames})));
   const dir=await mkdtemp(join(tmpdir(),"mgcanvas-png-")),page=join(dir,"render.html"),file=join(dir,"image.png");
   try{
     await writeFile(page,html,{mode:0o600});

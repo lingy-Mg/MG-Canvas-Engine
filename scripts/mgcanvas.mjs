@@ -26,7 +26,7 @@ const flags={
   "edit-state":["session","id"], "set-layer":["session","id","rev","locked","visible"],
   apply:["file","session","batch"], save:["session","rev"], undo:["session","rev"], redo:["session","rev"],
   receipt:["session","id"], export:["file","session","out","format"], preview:["file","session","out"],
-  png:["file","session","out","id","scale"], pack:["file","session","out"], verify:["file"],
+  png:["file","session","out","id","scale","frames"], pack:["file","session","out"], verify:["file"],
 };
 const exits={USAGE:2,INVALID:2,NOT_FOUND:2,TOO_LARGE:2,STALE:3,CONFLICT:3,ID_CONFLICT:3,BUSY:3,EXISTS:3,
   IO:4,OFFLINE:4,FORBIDDEN:4,RENDER_DEPENDENCY:4,BROWSER_UNAVAILABLE:4,RENDER_FAILED:4,UNKNOWN_OUTCOME:5};
@@ -48,6 +48,7 @@ const help={protocol:"mgcanvas-cli/1",usage:"node scripts/mgcanvas.mjs COMMAND -
   geometry:"Integer world coordinates and sizes. Rotations in radians. Nested fields replace one whole field except calendar date labels (holidays), merged by date.",
   targets:{disk:"apply checks the file revision and saves atomically",session:"apply is one undo step in the open page; save writes the attached file"},
   png:{scope:"Whole committed board by default; --id renders that object alone, resolving bound endpoints against the board. Includes locally hidden layers. Drafts and selection overlays are excluded.",
+    frames:"--frames FILE|- instead of --id/--scale: JSON {owner,times,columns?,maxEdge?,world?,events?,playing?} like canvas_snapshot. One PNG sheet, isolated from current playback.",
     scale:`auto (default) fits in 1600x1200 at up to 1 px/world unit; explicit 0.05–8. Light grid on ${canvasThemes.light.bg}, DPR 1, 24px padding, max 4096px/side and 8388608 pixels. Empty board 256x192.`,
     output:"PNG plus width, height, scale, world bounds, offset, revision and SHA-256. Requires a new --out path."},
   outputs:"new, export, preview, png and pack require a new --out path. Batch accepts a UTF-8 JSON file or - for stdin.",
@@ -212,7 +213,13 @@ async function main() {
     ?{revision,project:exportArchive?undefined:encodeProject(project.document,new AssetVault(project.assets),project,jsonFormat??project.encoding)}
     :await call("snapshot",jsonFormat===undefined?{}:{format:jsonFormat});
   let artifact;
-  if(command==="png")artifact=await renderPng(path,snap.project,opts);
+  if(command==="png"){
+    if(opts.frames!==undefined){
+      if(opts.scale!==undefined||opts.id!==undefined)reject("INVALID","Use --frames without --id or --scale");
+      opts.frames=await jsonInput(opts.frames);
+    }
+    artifact=await renderPng(path,snap.project,opts);
+  }
   else if(command==="pack")artifact=await pack(path,snap.project);
   else if(exportArchive){
     const opened=project??await readProjectInput(snap.project);

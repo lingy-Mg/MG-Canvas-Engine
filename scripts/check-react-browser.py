@@ -2614,7 +2614,7 @@ def verify_desktop_onboarding(page, url, invoke_on):
     later.close()
 
 
-def verify_desktop_bridge(context, url):
+def install_windows_bridge(context):
     # Exercise the official Tauri JS wrapper against a queue in this isolated context.
     context.add_init_script("""{
       const state = {next: null, serial: 0, jobs: [], replies: new Map(), recovery: new Map(),
@@ -2774,6 +2774,10 @@ def verify_desktop_bridge(context, url):
         } else state.jobs.push(job);
       });
     }""")
+
+
+def verify_desktop_bridge(context, url):
+    install_windows_bridge(context)
     page = context.new_page()
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))

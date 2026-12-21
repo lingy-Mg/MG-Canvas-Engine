@@ -44,6 +44,28 @@ const update=(id:string,fields:Record<string,unknown>)=>({op:"update",id,fields}
 const batch=(baseRevision:string,operationId:string,operations:unknown[])=>({baseRevision,operationId,operations});
 
 const runtimeExample=(name:string)=>JSON.parse(readFileSync(new URL("../skills/mg-canvas-diagrams/examples/runtime-"+name+".json",import.meta.url),"utf8"));
+test("a short MCP patch changes one anchor, preserves the source and is guarded by line, revision and undo",async()=>{
+  const b=board();
+  const ops=JSON.parse(readFileSync(new URL("../skills/mg-canvas-diagrams/examples/attachment-ops.json",import.meta.url),"utf8"));
+  await b.call("canvas_edit",batch(b.revision(),"setup",ops));
+  const baseRevision=b.revision(),script=b.editor.doc.objects.run.interaction!.script;
+  const inspect={op:"inspectAttachments",id:"run",child:"flag"};
+  const query=await b.call("canvas_plan",{baseRevision,operations:[inspect],brief:true});
+  const link=query.appReports[0].attachments[0];
+  assert.ok(link.editable&&link.line>0);
+  assert.equal(link.anchorX,2);
+  const edit={op:"editAttachment",id:"run",child:"flag",line:link.line,anchorX:7};
+  const plan=await b.call("canvas_plan",{baseRevision,operations:[edit,inspect],brief:true,retain:true});
+  assert.equal(plan.appReports[1].attachments[0].anchorX,7);
+  assert.equal(b.editor.doc.objects.run.interaction!.script,script);
+  for(const op of [{...edit,line:link.line+1},{...edit,anchorX:100001},{...edit,remove:true},{...edit,child:"run"}])
+    await b.call("canvas_plan",{baseRevision,operations:[op]},"INVALID");
+  await b.call("canvas_edit",{baseRevision,operationId:"align",planId:plan.planId});
+  assert.notEqual(b.editor.doc.objects.run.interaction!.script,script);
+  await b.call("canvas_edit",batch(baseRevision,"stale",[edit]),"STALE");
+  await b.call("canvas_history",{baseRevision:b.revision(),operationId:"undo-align",action:"undo"});
+  assert.equal(b.editor.doc.objects.run.interaction!.script,script);
+});
 test("app trials replay native controls and validate saves without writing, activating or retaining anything",async()=>{
   const b=board();
   const discovered=await b.call("canvas_read",{detail:"status",ops:["previewScript"],script:"app"});

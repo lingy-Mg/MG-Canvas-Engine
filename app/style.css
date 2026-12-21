@@ -2857,7 +2857,7 @@ input.desktop-file-name{width:280px;user-select:text;background:var(--surface);b
   .windows-workspace #shape-palette{width:330px;flex-wrap:wrap;justify-content:center}
   .windows-workspace #shape-palette .tool{font-size:12px;padding-inline:5px;column-gap:3px}
 }
-.windows-workspace #viewport[data-placing] :is(.table-controls,#mind-workbench:not([data-open]),#topic-quick-add){visibility:hidden}
+.windows-workspace #viewport[data-placing] :is(.table-controls,.mc-panel,#mind-workbench:not([data-open]),#topic-quick-add){visibility:hidden}
 .windows-workspace :is(#path-tools,#ink-tools,#text-format-bar){
   top:var(--space);bottom:auto;left:var(--space);transform:none;
   max-width:calc(100% - 2 * var(--space) - var(--navigation-reserve))

@@ -68,7 +68,7 @@ export function signatures():readonly Signature[]{
     ["frame.pose","单个对象位移、缩放、旋转","frame.pose(target, 0, -20, 1, 30)"],
     ["frame.group","以成员为轴心变换所在组","frame.group(target, 0, -20, 1, 30)"],
     ["frame.follow","跟随已变换的对象","frame.move(target, event.time, 0)\nframe.follow(other, target)"],
-    ["frame.attach","挂到主体的固定位置，忽略原稿间距","frame.move(target, event.time, 0)\nframe.attach(other, target, 0, 24)"],
+    ["frame.attach","把子件锚点对准主体挂点。缩放与角度后可附加一对子件锚点 X、Y","frame.move(target, event.time, 0)\nframe.attach(other, target, 0, 24, 1, 0, 12, 8)"],
     ["frame.visible","按条件显示对象或组","frame.visible(target, event.time > 1)"],
     ["frame.text","更新文字","frame.text(target, clock(event.time))"],
     ["frame.size","改变图形宽高","frame.size(target, 100, 50)"],

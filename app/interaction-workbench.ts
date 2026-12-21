@@ -31,6 +31,7 @@ import type {Apply,Host,Request} from "./interaction-ui.ts";
 // The web bundler resolves the lazy commands import to this same entry.
 // Keep every command available in the browser as well as the disk CLI.
 export * from "../features/interaction-commands.ts";
+export {sampleAppSheet} from "../features/interaction-snapshot.ts";
 declare const __INTERACTION_STYLES__:string;
 let installed=false;
 const workbenches=new WeakMap<Host["editor"],ReturnType<typeof mount>>();

@@ -1,0 +1,71 @@
+app(60,seek=scrub,reset=restart,rate=ratePick,loop=repeat)
+use library("极光遥测")
+state task = scenario.value
+state deployed = -1
+fn manual() = task == "手动回收"
+fn waiting(t) = manual() && deployed < 0 && t >= 38 && t < 46
+fn light() = task == "低燃料"
+on press { set deployed = -1 }
+on scenario { set task = event.value set deployed = -1 }
+on release { require(waiting(event.time),"请在第 38 至 46 秒之间开伞") set deployed = event.time }
+on savePoint {
+  save(logLine.text,concat(task,"   ",stamp(event.time),"   A ",round(fuelA(event.time,light())),"%   B ",round(fuelB(event.time)),"%"))
+}
+
+let t = event.time
+let start = pick(manual(),pick(deployed<0,46,deployed),40)
+let blackout = task == "遥测中断" && t >= 22 && t < 27
+let gain = pick(light(),0.8,1)
+let rise = ease(6,19,t)
+let arc = ease(17,29,t)
+let leftY = -param.lift * gain * (rise-ease(24,49,t))-6*ease(42,49,t)
+let rightY = -(param.lift * rise+34*arc)*gain + (128+(param.lift+34)*gain)*ease(31,58,t)
+let bank = sin(3.14159265*ease(17,35,t))
+let current = pick(blackout,"正在重连",pick(waiting(t),"等待开伞",phase(t)))
+frame.group(tower,-91*ease(1,5,t),0)
+frame.group(core,-362*ease(17,36,t),leftY,1,-23*bank)
+frame.group(pod,362*ease(17,39,t),rightY,1,19*bank)
+let pulse = 6.6+sin(t*36)+0.5*sin(t*49)
+let fire = ease(5.7,10,t)*(1-ease(15.8,17,t))
+let returnFire = ease(33,36,t)*(1-ease(42,48,t))
+frame.attach(plume,core,0,65,min(max(0,-leftY)/19,pulse*(fire+0.58*returnFire)),0,0,-4)
+frame.attach(jet,pod,0,60,pulse*ease(21,23,t)*(1-ease(28,30,t)),0,0,-4)
+frame.attach(feet,core,0,32,5*ease(39,44,t),0,0,0)
+let span = canopyScale(372+rightY)*ease(start,start+2,t)*(1-ease(56,58,t))
+frame.attach(chute,pod,0,-90,span,0,0,9)
+frame.group(smoke,0,-10*ease(6,12,t),5.8*ease(5,8,t)*(1-ease(9,13,t)))
+frame.visible(countdown,t>=3 && t<6)
+frame.text(countdown,pick(t<4,"3",pick(t<5,"2","1")))
+frame.value(firstTank,fuelA(t,light()))
+frame.value(lastTank,fuelB(t))
+frame.text(timecode,stamp(t))
+frame.text(phaseName,current)
+frame.fill(phaseName,pick(blackout || waiting(t),"#FFAD63","#8BF7CD"))
+frame.disabled(release,!waiting(t))
+frame.text(heightA,readout(altA(t)*gain,blackout))
+frame.text(heightB,readout(altB(t)*gain,blackout))
+frame.text(aux,pick(blackout,"等待信号恢复",concat("电量  ",round(100-19*t/60),"%      舱温  ",round(keys(t,0,21,21,34,30,25,40,41,58,17))," °C")))
+frame.visible(normalPlot,!light())
+frame.visible(lowPlot,light())
+frame.move(cursor,1020*t/60,0)
+frame.move(markerA,1020*t/60,-altA(t)*gain/300)
+frame.move(markerB,1020*t/60,-altB(t)*gain/300)
+if blackout {
+  frame.text(notice,"遥测暂时中断，第 27 秒恢复。")
+} else if waiting(t) {
+  frame.text(notice,"点击「开伞」。第 46 秒将自动接管。")
+} else if t < 6 {
+  frame.text(notice,pick(light(),"低余量演练，最高高度降低 20%。","撤离塔臂，开始发射倒计时。"))
+} else if t < 17 {
+  frame.text(notice,"组合体升空，一级发动机工作中。")
+} else if t < 31 {
+  frame.text(notice,"两级分离，返回舱继续爬升。")
+} else if t < start {
+  frame.text(notice,"一级向西侧着陆场下降，准备回收。")
+} else if t < 49 {
+  frame.text(notice,pick(manual() && deployed<0,"自动保护已开伞，一级即将着陆。","返回舱已开伞，一级即将着陆。"))
+} else if t < 58 {
+  frame.text(notice,"一级着陆。东侧回收船正在待命。")
+} else {
+  frame.text(notice,concat("两级安全返回。最高 ",fixed(18*gain,1)," km。"))
+}
