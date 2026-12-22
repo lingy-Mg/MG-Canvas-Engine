@@ -82,28 +82,27 @@ export async function copyToLocal(host:Host,doc:BoardDocument,name:string,def:Co
 
 /** Commit insertion or import as one transaction, including deduplicated media.
  * A catalogue entry never links back to the device that supplied it. */
-export async function useLocal(host:Host,name:string,saveToProject:boolean,position?:Point){
+export async function useLocal(host:Host,name:string,position:Point){
   const {editor:e}=host,doc=e.doc,revision=e.generation,vault=resourceVault(host);
-  if(saveToProject&&doc.componentDefinitions?.[name])throw new Error("项目中已有同名组件，请先重命名");
   const entry=await readLocalComponent(name);
   if(host.signal.aborted||doc!==e.doc||revision!==e.generation||vault!==resourceVault(host))
     throw new Error("画板已变化，请重新放置组件");
   const newId=allocateId("element");
   const ok=stageComponent(doc,name,entry,vault,(def,patches)=>{
-    if(saveToProject){
-      patches.push({op:"setComponentDefinition",name,value:def});
-      return e.commitEdit({label:"存入项目组件库",patches},revision);
-    }
     const copy=insertFragment(doc,def,{...position,name,newId});
     patches.push(...componentPatches(doc,copy));
     return e.commitEdit({label:"放置"+name,patches},revision,copy.objects.map(o=>o.id));
   },()=>e.doc);
   if(!ok)throw new Error("未能保存，请重新打开组件库");
-  return newId;
+}
+
+/** A panel over the canvas is not a valid drop site. */
+export function canvasDropTarget(canvas:HTMLCanvasElement,target:Element|null){
+  return target===canvas||target?.closest(".mc-layer")?.parentElement===canvas.parentElement;
 }
 
 /** Pointer capture keeps the drag alive beyond the non-modal sidebar. */
-export function dragFromCatalogue(host:Host,dialog:HTMLElement,thumb:HTMLButtonElement,
+export function dragFromCatalogue(host:Host,dialog:HTMLElement,thumb:HTMLElement,
                                   size:()=>{width:number;height:number},drop:(position:Point)=>void){
   let start:Point|undefined,pointer:number|undefined,ghost:HTMLImageElement|undefined;
   function clear(){
@@ -134,10 +133,9 @@ export function dragFromCatalogue(host:Host,dialog:HTMLElement,thumb:HTMLButtonE
   thumb.onpointerup=evt=>{
     if(evt.pointerId!==pointer)return;
     const dragging=!!ghost;
+    const target=document.elementFromPoint(evt.clientX,evt.clientY);
     clear();
-    if(!dragging||!dialog.isConnected)return;
-    thumb.addEventListener("click",ev=>ev.stopImmediatePropagation(),{capture:true,once:true,signal:AbortSignal.timeout(200)});
-    if(dialog.contains(document.elementFromPoint(evt.clientX,evt.clientY)))return;
+    if(!dragging||!dialog.isConnected||!canvasDropTarget(host.canvas,target))return;
     const rect=host.canvas.getBoundingClientRect();
     if(evt.clientX<rect.left||evt.clientY<rect.top||evt.clientX>=rect.right||evt.clientY>=rect.bottom)return;
     const p=screenToWorld({x:evt.clientX-rect.left,y:evt.clientY-rect.top},host.editor.camera);

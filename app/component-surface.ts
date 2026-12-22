@@ -6,8 +6,10 @@ import {allocateId} from "../core/id.ts";
 import {boardSchedule,isTaskSource} from "../features/task-view.ts";
 import {fromLibrary,type LibraryItem} from "../features/component-library.ts";
 import {families,matchFamily,componentName,type Family} from "../features/component-catalog.ts";
-import {isComponent,type InsertKind,type Component} from "../features/components.ts";
+import {controlGlyph,panelSearch} from "./component-glyphs.ts";
+import {isComponent,type Component} from "../features/components.ts";
 import {btn,el,input,type Host} from "./interaction-ui.ts";
+import {canvasDropTarget} from "./component-catalog-ui.ts";
 import {openComponents} from "./component-drawer.ts";
 import {openAppTemplates} from "./my-components.ts";
 import {openLibrary} from "./code-library.ts";
@@ -15,35 +17,6 @@ import {componentPanel,type ComponentActions} from "./component-panel.ts";
 import {drawFace} from "./component-face.ts";
 import {componentGestures} from "./component-gestures.ts";
 
-const icons:Record<InsertKind,string>={
-  button:"M2 5h20v14H2z M7 12h10",checkbox:"M3 3h18v18H3z M7 12l3 3 7-7",
-  switch:"M8 6h8a6 6 0 0 1 0 12H8A6 6 0 1 1 8 6M15 9a3 3 0 1 1 0 6 3 3 0 1 1 0-6",
-  select:"M2 5h20v14H2z M6 12h5 M15 11l2 2 2-2",
-  radio:"M12 3a9 9 0 1 0 0 18 9 9 0 1 0 0-18M12 9a3 3 0 1 0 0 6 3 3 0 1 0 0-6",
-  multi:"M2 6l2 2 4-4 M2 16l2 2 4-4 M12 7h10 M12 17h10",
-  text:"M4 7V4h16v3 M12 4v16 M8 20h8",textarea:"M3 5h18M3 10h14M3 15h18M3 20h11",
-  number:"M10 3L6 21M18 3l-4 18M4 9h17M3 15h17",
-  range:"M2 12h10M18 12h4M15 9a3 3 0 1 0 0 6 3 3 0 1 0 0-6",
-  date:"M3 5h18v16H3zM3 10h18M8 3v4M16 3v4M8 15h2",dates:"M2 5h20v16H2zM2 10h20M7 3v4M17 3v4M7 15h10M15 13l2 2-2 2",
-  task:"M7 5H4v16h16V5h-3M8 3h8v4H8zM8 14l3 3 5-6",
-  progress:"M3 8h18v8H3zM6 11v2M9 11v2M12 11v2",display:"M2 4h20v13H2zM8 21h8M12 17v4M7 10h10",
-  form:"M5 3h14v18H5zM8 7h8M8 11h8M8 16h4",gantt:"M3 3v18h18M7 6h7v2H7zM10 12h10v2H10zM7 17h5"
-};
-const styleIcon:Record<string,string>={
-  rating:"m12 2 3 7 7 1-5 5 1 7-6-4-6 4 1-7-5-5 7-1Z",
-  color:"M12 2Q4 11 4 14a8 8 0 0 0 16 0Q20 11 12 2ZM8 14q0 3 3 4",
-  time:"M21 12a9 9 0 1 0-18 0 9 9 0 1 0 18 0M12 6v6l4 2",datetime:"M3 5h18v8M3 5v16h9M3 10h12M8 3v4M16 3v4M22 17a5 5 0 1 0-10 0 5 5 0 0 0 10 0M17 14v3l2 1",
-  month:"M3 5h18v16H3zM3 10h18M8 3v4M16 3v4M7 14h2m3 0h2m3 0h1M7 17h2m3 0h2",
-  week:"M3 5h18v16H3zM3 10h18M8 3v4M16 3v4M6 14h12v3H6z",
-  otp:"M2 7h5v10H2ZM10 7h4v10h-4ZM17 7h5v10h-5Z",tags:"M3 3h9l9 9-9 9-9-9ZM8 7v1",
-  tree:"M4 4h5v5H4ZM14 10h6v4h-6Zm0 8h6v4h-6ZM6 9v11h8M6 12h8",
-  transfer:"M2 4h5v16H2ZM17 4h5v16h-5ZM9 9h6l-2-2m2 8H9l2 2",
-  tabs:"M3 18h18M4 14V6h7v8m3 0V8h6v6",breadcrumb:"m3 9 3 3-3 3M10 9l3 3-3 3m7-6 3 3-3 3",
-  steps:"M7 12a2.5 2.5 0 1 0-5 0 2.5 2.5 0 1 0 5 0Zm10 0a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0ZM7 12h10",
-  pagination:"m6 9-3 3 3 3M18 9l3 3-3 3M9 7h6v10H9Z",collapse:"M3 4h18v16H3zM3 12h18M6 8h5M15 7l2 2 2-2M6 16h10",
-  timeline:"M5 4v16M3 6h4M3 12h4M3 18h4M11 6h9m-9 6h6m-6 6h9",
-  spinner:"M12 3a9 9 0 1 0 9 9",divider:"M2 12h6m8 0h6m-10-5v10"
-};
 export function componentSurface(host:Host,actions:ComponentActions){
   const {editor:e,canvas,signal}=host,view=canvas.parentElement!;
   const layer=el("div","","mc-layer"),shelf=el("div","","mc-shelf"),strip=el("div","","mc-strip");
@@ -91,12 +64,12 @@ export function componentSurface(host:Host,actions:ComponentActions){
     if(!cards.length)buildStrip();
     filter("常用");strip.querySelector<HTMLButtonElement>("button:not([hidden])")?.focus({preventScroll:true});
   }
-  function arm(entry:LibraryItem,b:HTMLButtonElement){
+  function arm(entry:LibraryItem,b:HTMLElement){
     cancel();panel.hide();
     pending=entry;view.dataset.componentPick=entry.kind;
     previewItem=fromLibrary(entry,"preview",{x:0,y:0});
     b.setAttribute("aria-pressed","true");
-    layer.inert=true;tip("在画布上放置"+b.title);
+    layer.inert=true;if(shelf.contains(b))tip("在画布上放置"+b.title);
     ghost.textContent=b.title;
   }
   const local=(event:PointerEvent)=>{
@@ -173,9 +146,7 @@ export function componentSurface(host:Host,actions:ComponentActions){
       // The table picker owns insertion. Keep the family for existing boards, scripts and the inspector.
       if(k==="gantt")continue;
       const b=btn("",()=>{arm(card.entry,b);canvas.focus({preventScroll:true});});
-      const svg=document.createElementNS("http://www.w3.org/2000/svg","svg");
-      const path=document.createElementNS(svg.namespaceURI,"path");path.setAttribute("d",styleIcon[variant]??icons[k]);
-      svg.setAttribute("viewBox","0 0 24 24");svg.setAttribute("aria-hidden","true");svg.append(path);
+      const svg=controlGlyph(k,variant);
       const hint=el("small");
       const card:Card={family,entry,button:b,hint};
       b.append(svg,el("span",label),hint);b.setAttribute("aria-pressed","false");
@@ -186,27 +157,35 @@ export function componentSurface(host:Host,actions:ComponentActions){
       enableDrag(b,()=>arm(card.entry,b));
     }
   }
-  function enableDrag(b:HTMLButtonElement,begin:()=>void){
+  function enableDrag(b:HTMLElement,begin:()=>void,drawer?:{root:HTMLElement;close:()=>void}){
       let drag:{id:number;at:Point;live:boolean}|undefined;
       b.onpointerdown=event=>{
-        if(event.button||event.pointerType==="touch")return;
+        if(event.button||!event.isPrimary||(!drawer&&event.pointerType==="touch"))return;
         drag={id:event.pointerId,at:local(event),live:false};b.setPointerCapture(event.pointerId);
       };
       b.onpointermove=event=>{
         if(drag?.id!==event.pointerId)return;
         const p=local(event);
-        if(!drag.live&&Math.hypot(p.x-drag.at.x,p.y-drag.at.y)>6){drag.live=true;begin();}
+        if(!drag.live&&Math.hypot(p.x-drag.at.x,p.y-drag.at.y)>6){drag.live=true;drawer?.root.classList.add("mc-dragging");begin();}
         if(drag.live)preview(p);
       };
       b.onpointerup=event=>{
-        if(drag?.live){
-          const p=local(event);const target=document.elementFromPoint(event.clientX,event.clientY);
-          if(inside(p)&&!target?.closest("#component-drawer,.mc-shelf,.mc-panel,#toolbar"))place(p);else cancel();
+        if(drag?.id!==event.pointerId)return;
+        if(drag.live){
+          const p=local(event),target=document.elementFromPoint(event.clientX,event.clientY);
+          drawer?.root.classList.remove("mc-dragging");
+          if(pending&&inside(p)&&canvasDropTarget(canvas,target)){
+            place(p);
+            if(drawer&&window.innerWidth<=720)drawer.close();
+          }else cancel();
           b.addEventListener("click",ev=>ev.stopImmediatePropagation(),{capture:true,once:true,signal:AbortSignal.timeout(150)});
         }
         drag=undefined;
       };
-      b.onpointercancel=()=>{drag=undefined;cancel();};
+      b.onpointercancel=b.onlostpointercapture=()=>{
+        if(!drag)return;
+        drawer?.root.classList.remove("mc-dragging");drag=undefined;cancel();
+      };
   }
   // The quick strip and the sidebar share one entry per family and the
   // same placement path. Style variants stay in the inspector.
@@ -226,14 +205,11 @@ export function componentSurface(host:Host,actions:ComponentActions){
       }
       let entry=family.entry;
       const begin=()=>arm(entry,b);
-      const b=btn("",()=>{
-        if(window.innerWidth<720)close();
-        begin();canvas.focus({preventScroll:true});
-      },"mc-control-entry");
+      const b=el("div","","mc-control-entry");
       b.append(card.button.querySelector("svg")!.cloneNode(true),el("span",family.label));
       b.dataset.family=family.label;b.title=family.label;
       b.setAttribute("aria-pressed","false");
-      section.append(b);enableDrag(b,begin);
+      section.append(b);enableDrag(b,begin,{root:container.parentElement!,close});
       return (q:string)=>{
         const match=q?matchFamily(family,q):family.entry;
         b.hidden=!match;
@@ -243,15 +219,12 @@ export function componentSurface(host:Host,actions:ComponentActions){
     find.oninput=()=>{
       cancel();
       for(const filter of entries)filter(find.value.trim().toLowerCase());
-      for(const s of sections.values())s.hidden=!s.querySelector("button:not([hidden])");
-      none.hidden=!!result.querySelector("button:not([hidden])");
+      for(const s of sections.values())s.hidden=!s.querySelector(".mc-control-entry:not([hidden])");
+      none.hidden=!!result.querySelector(".mc-control-entry:not([hidden])");
       result.scrollTop=0;
     };
-    find.onkeydown=ev=>{
-      if(ev.key==="Enter"&&!ev.isComposing)result.querySelector<HTMLButtonElement>("button:not([hidden])")?.click();
-    };
     none.hidden=true;result.append(none);
-    container.append(find,result,el("small","拖到画布，或点选后放置。样式在右侧调整。"));
+    container.append(panelSearch(find),result,el("small","将控件拖到画布"));
     scope.addEventListener("abort",cancel,{once:true});
   };
   const more=el("details","","mc-more"),menu=el("div");

@@ -77,7 +77,10 @@ def check(browser, url):
         button(dialog,"保存到项目").click()
         expect(dialog).to_contain_text("1 个对象")
         assert dialog.bounding_box()["x"] < 24
-        button(dialog,"放置").click()
+        thumb = dialog.locator(".mc-catalog-thumb")
+        thumb.click()
+        assert status()["board"]["objectCount"] == 1
+        thumb.drag_to(canvas,target_position={"x":720,"y":285},steps=8)
         assert status()["board"]["objectCount"] == 2
         expect(dialog).to_be_visible()
         button(dialog,"关闭").click()
@@ -94,7 +97,10 @@ def check(browser, url):
         dialog.get_by_label("保存名称").fill("整张脑图")
         button(dialog,"保存到项目").click()
         expect(dialog).to_contain_text("1 个对象")
-        button(dialog,"放置").click()
+        thumb = dialog.locator(".mc-catalog-thumb")
+        thumb.click()
+        assert status()["board"]["objectCount"] == 1
+        thumb.drag_to(canvas,target_position={"x":720,"y":285},steps=8)
         assert status()["board"]["objectCount"] == 2
         maps=page.evaluate("""async () => (await mgCanvasTools.callTool('canvas_read',
             {detail:'full',kind:'mindmap'})).structuredContent.objects""")
@@ -108,8 +114,27 @@ def check(browser, url):
         expect(dialog.locator(".mc-control-entry").first).to_be_visible()
         snapshot_controls = OUT / "control-library.png"
         dialog.screenshot(path=snapshot_controls)
+        # Every family must drag from the same compact drawer to its own inspector.
+        entries = dialog.locator(".mc-control-entry")
+        expect(entries).to_have_count(34)
+        inspector = page.locator("#component-properties")
+        for entry in entries.all():
+            name = entry.get_attribute("data-family")
+            entry.drag_to(canvas, target_position={"x":700,"y":205}, steps=8)
+            expect(inspector.locator("header strong").first).to_have_text(name)
+            assert inspector.evaluate("p=>p.scrollWidth<=p.clientWidth+1"), name
+            if name == "多选组":
+                inspector.screenshot(path=OUT/"multi-properties.png")
+                inspector.get_by_label("排列", exact=True).select_option("column")
+                expect(inspector.get_by_label("排列", exact=True)).to_have_value("column")
+                page.locator("#undo").click()
+            page.locator("#undo").click()
+            expect(page.locator(".mc-widget")).to_have_count(0)
         dialog.get_by_label("搜索控件或属性").fill("开关")
         control = dialog.locator(".mc-control-entry:visible").first
+        control.click()
+        expect(page.locator("#viewport")).not_to_have_attribute("data-component-pick","switch")
+        expect(page.locator(".mc-widget")).to_have_count(0)
         control.drag_to(canvas,target_position={"x":640,"y":290},steps=8)
         expect(page.locator(".mc-widget")).to_have_count(1)
         button(dialog,"素材库").click()
@@ -124,13 +149,16 @@ def check(browser, url):
         button(dialog, "保存到项目").click()
         expect(dialog).to_contain_text("2 个对象")
         snapshot("project")
-        button(dialog, "存入全局").click()
-        expect(dialog).to_contain_text("已复制")
+        expect(dialog.get_by_text(re.compile("^(存入全局|管理|放置|重命名)$"))).to_have_count(0)
+        button(dialog, "删除 01 · 媒体组合").click()
+        expect(dialog.locator(".mc-tile")).to_have_count(0)
+        assert status()["board"]["objectCount"] == 2
+        button(dialog, "全局组件").click()
+        button(dialog, "保存为组件").click()
+        dialog.get_by_label("保存名称").fill("演示素材")
+        button(dialog, "保存到全局").click()
+        expect(dialog).to_contain_text("已保存")
         snapshot("global")
-        dialog.locator(".mc-tile-more > summary").click()
-        dialog.get_by_label("新组件名").fill("演示素材")
-        button(dialog, "重命名").click()
-        expect(dialog).to_contain_text("演示素材")
         button(dialog, "关闭").click()
 
         board("second", {"objects": []})
@@ -149,17 +177,20 @@ def check(browser, url):
         page.locator("#redo").click()
         assert status()["board"]["objectCount"] == 2
         expect(dialog).to_be_visible()
-        button(dialog, "存入项目").click()
-        expect(dialog).to_contain_text("已复制")
-        expect(dialog).to_contain_text("演示素材")
-        button(dialog, "全局组件").click()
-        dialog.locator(".mc-tile-more > summary").click()
-        button(dialog, "移除全局组件").click()
-        expect(dialog).to_contain_text("已从全局库移除")
+        button(dialog, "删除 演示素材").click()
+        expect(dialog).to_contain_text("已从全局库删除")
+        button(dialog, "撤销删除").click()
+        expect(dialog.locator('[data-global="演示素材"]')).to_be_visible()
+        button(dialog, "删除 演示素材").click()
+        expect(dialog).to_contain_text("已从全局库删除")
         button(dialog, "项目组件").click()
+        canvas.press("Control+a")
+        button(dialog, "保存为组件").click()
+        dialog.get_by_label("保存名称").fill("演示素材")
+        button(dialog, "保存到项目").click()
         page.set_viewport_size({"width":390, "height":740})
         snapshot("narrow")
-        button(dialog, "放置").click()
+        dialog.locator(".mc-catalog-thumb").drag_to(canvas,target_position={"x":216,"y":280},steps=8)
         assert status()["board"]["objectCount"] == 4
         page.set_viewport_size({"width":1420,"height":940})
         path = OUT / "reused.mgcanvas"

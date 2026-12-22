@@ -1,11 +1,12 @@
+import {panelGlyph,panelSearch} from "./component-glyphs.ts";
 import {allocateId} from "../core/id.ts";
 import type {ComponentDefinition} from "../core/document.ts";
 import type {Point} from "../core/geometry.ts";
 import {boundsOf,copyToLocal,tile,useLocal,dragFromCatalogue} from "./component-catalog-ui.ts";
 import {componentName} from "../core/script-library.ts";
-import {localComponents,renameLocalComponent,deleteLocalComponent,readLocalComponent,addLocalComponent,type LocalComponentLabel} from "../platform/component-catalog.ts";
-import {componentPatches,insertComponent,removeComponent,selectionDefinition,renameComponent} from "../features/component-definitions.ts";
-import {btn,el,input,row,type Host} from "./interaction-ui.ts";
+import {localComponents,deleteLocalComponent,readLocalComponent,addLocalComponent,type LocalComponentLabel} from "../platform/component-catalog.ts";
+import {componentPatches,insertComponent,removeComponent,selectionDefinition} from "../features/component-definitions.ts";
+import {btn,el,input,type Host} from "./interaction-ui.ts";
 
 /** One modeless sidebar per canvas. Closing or switching documents releases
  * all observers and pending placements. No selection is held by the sidebar. */
@@ -22,8 +23,9 @@ function drawer(host:Host){
       canvas.focus({preventScroll:true});
   };
   const generation=e.generation;
-  const x=btn("×",close,"mi-close");x.setAttribute("aria-label","关闭");
-  header.append(el("h2",host.browseControls?"组件面板":"素材库"),x);
+  const x=btn("",close,"mi-close");x.setAttribute("aria-label","关闭");x.append(panelGlyph("close"));
+  if(!host.browseControls)header.append(panelGlyph("assets"),el("h2","素材库"));
+  header.append(x);
   message.setAttribute("role","status");
   panel.append(header,body,message,foot);
   if(host.browseControls){
@@ -34,7 +36,8 @@ function drawer(host:Host){
       if(show&&!controls.childElementCount)host.browseControls?.(controls,close,signal);
     }
     const materials=btn("素材库",()=>switchPage(false)),builtins=btn("可编程控件",()=>switchPage(true));
-    modes.append(materials,builtins);header.after(modes);panel.append(controls);switchPage(false);
+    materials.prepend(panelGlyph("assets"));builtins.prepend(panelGlyph("controls"));
+    modes.append(materials,builtins);header.prepend(modes);panel.append(controls);switchPage(false);
   }
   canvas.parentElement!.append(panel);drawers.set(canvas,close);
   host.reserveDrawer?.(panel,signal);
@@ -81,22 +84,34 @@ export function openComponents(host:Host,saveSelection=false){
     while(local?rows.some(row=>row.name===proposed):e.doc.componentDefinitions?.[proposed])proposed=base+" "+(++suffix);
     field.value=proposed;
   }
-  const captureButton=btn("＋ 保存为组件",()=>{
+  const captureButton=btn("保存",()=>{
     capture.hidden=!capture.hidden;
+    captureButton.setAttribute("aria-expanded",String(!capture.hidden));
     if(!capture.hidden){suggest();field.focus();field.select();}
   },"mc-catalog-capture");
+  captureButton.prepend(panelGlyph("add"));
+  captureButton.title="将选区保存为组件";
+  captureButton.setAttribute("aria-label","保存为组件");
   captureButton.hidden=!selection.length;
   let rows:LocalComponentLabel[]=[],local:boolean|undefined,request=0;
-  const allTab=btn("全部",()=>switchTo()),projectTab=btn("项目组件",()=>switchTo(false)),localTab=btn("全局组件",()=>switchTo(true));
+  const allTab=btn("全部",()=>switchTo()),projectTab=btn("项目",()=>switchTo(false)),localTab=btn("全局",()=>switchTo(true));
   const heading=el("div","","mc-catalog-tabs");
+  projectTab.setAttribute("aria-label","项目组件");
+  localTab.setAttribute("aria-label","全局组件");
   heading.append(allTab,projectTab,localTab);
-  tools.append(heading,captureButton,search);
-  const note=el("small"),undo=btn("撤销移除",()=>{});
+  tools.append(panelSearch(search),heading,captureButton);
+  const note=el("small"),undo=btn("撤销删除",()=>{});
   undo.hidden=true;undo.onclick=null;
+  let notice=0;
   function success(text:string){
+    window.clearTimeout(notice);
     d.message.classList.add("mc-success");
     d.error(text);
+    notice=window.setTimeout(()=>{
+      if(d.message.classList.contains("mc-success"))d.error("");
+    },2600);
   }
+  d.signal.addEventListener("abort",()=>window.clearTimeout(notice),{once:true});
   const safe=(fn:()=>void|Promise<void>)=>async()=>{
     d.message.classList.remove("mc-success");
     try{d.error("");await fn();}
@@ -126,7 +141,7 @@ export function openComponents(host:Host,saveSelection=false){
     if(local)await copyToLocal(host,doc,name,def);
     else if(!e.commitEdit({label:"保存选区为组件",patches:[{op:"setComponentDefinition",name,value:def}]},e.generation,selection))
       throw new Error("未能保存，请重新选择组件");
-    capture.hidden=true;field.value=search.value="";
+    capture.hidden=true;captureButton.setAttribute("aria-expanded","false");field.value=search.value="";
     if(local)await reload();else render();
     success("已保存「"+name+"」");
   });
@@ -134,85 +149,61 @@ export function openComponents(host:Host,saveSelection=false){
   const summary=el("strong","已选 "+selection.length+" 项");
   capture.append(summary,field,saveButton);
   capture.hidden=!selection.length||!saveSelection;
+  captureButton.setAttribute("aria-expanded",String(!capture.hidden));
   capture.onsubmit=event=>{event.preventDefault();void save();};
-  function actions(name:string,def?:ComponentDefinition,record?:LocalComponentLabel){
-    const title=input(name,"text");
-    title.maxLength=48;
-    title.setAttribute("aria-label","新组件名");
-    const rename=btn("重命名",safe(async()=>{
-      const doc=e.doc,revision=e.generation;
-      if(def&&doc.componentDefinitions?.[name]!==def)return;
-      const next=title.value.trim();
-      if(next===name)return;
-      if(def){
-        const patches=renameComponent(doc,name,next,available);
-        if(!e.commitEdit({label:"重命名组件",patches},revision))throw new Error("未能重命名组件");
-      }else await renameLocalComponent(name,next);
-      search.value="";
-      if(record)await reload();else render();
-    }));
-    const toggle=el("details","","mc-tile-more");
-    toggle.append(el("summary","管理"),row(title,rename));
-    if(record)toggle.append(btn("移除全局组件",safe(async()=>{
-      const stored=await readLocalComponent(name);
-      await deleteLocalComponent(name);
-      undo.hidden=false;
-      undo.onclick=safe(async()=>{
-        await addLocalComponent(record,stored);
-        undo.hidden=true;undo.onclick=null;
-        await reload();
-      });
-      await reload();
-      success("已从全局库移除「"+name+"」");
-    })));
-    return toggle;
-  }
-  function transfer(name:string,def?:ComponentDefinition){
-    return btn(def?"存入全局":"存入项目",safe(async()=>{
-      const doc=e.doc;
-      if(def&&doc.componentDefinitions?.[name]!==def)return;
-      if(def)await copyToLocal(host,doc,name,def);
-      else await useLocal(host,name,true);
-      switchTo(!!def);
-      success("已复制「"+name+"」");
-    }));
-  }
   function card(name:string,def?:ComponentDefinition,record?:LocalComponentLabel){
     const count=def?.members.order.length??record!.count;
     const group=el("section","","mc-tile");
-    const place=(position?:Point)=>safe(async()=>{
+    const drop=(position:Point)=>safe(async()=>{
       const doc=e.doc,revision=e.generation;
       if(!d.panel.isConnected||def&&doc.componentDefinitions?.[name]!==def)return;
-      const newId=allocateId("element");
       if(!def){
-        const target=await useLocal(host,name,false,position);
-        if(window.innerWidth<720)d.close();if(!position)host.locate({id:target});return;
+        await useLocal(host,name,position);
+        if(window.innerWidth<=720)d.close();
+        return;
       }
       // Legacy templates position their controller relative to the group centre.
       const anchor=def.members.objects[def.owner];
-      if(position&&def.kind!=="fragment"&&anchor&&"at" in anchor){
+      if(def.kind!=="fragment"&&anchor&&"at" in anchor){
         const {bounds}=boundsOf(def.members);
         position={x:Math.round(position.x+anchor.at.x-bounds.min.x),y:Math.round(position.y+anchor.at.y-bounds.min.y)};
       }
+      const newId=allocateId("element");
       const copy=insertComponent(doc,{name,newId,...position},available);
       if(!e.commitEdit({label:"放置"+name,patches:componentPatches(doc,copy)},revision,def.kind==="fragment"?copy.objects.map(o=>o.id):[newId]))
         throw new Error("未能放置组件");
-      if(window.innerWidth<720)d.close();if(!position)host.locate({id:newId});
+      if(window.innerWidth<=720)d.close();
     });
-    const put=place(),thumb=btn("",put,"mc-catalog-thumb");
-    thumb.title="点击放置或拖到画布 · "+name;
-    thumb.append(tile(host,name,def??record!.preview));
-    dragFromCatalogue(host,d.panel,thumb,()=>def?boundsOf(def.members):record!,point=>void place(point)());
-    const more=actions(name,def,record);
-    if(def)more.append(btn("移除项目组件",safe(()=>{
-      const doc=e.doc,revision=e.generation;
-      if(doc.componentDefinitions?.[name]!==def)return;
-      if(!e.commitEdit({label:"移除组件",patches:removeComponent(doc,name)},revision))throw new Error("未能移除组件");
-      render();success("已移除「"+name+"」，可撤销");
-    })));
+    const thumb=el("div","","mc-catalog-thumb");
+    thumb.title="拖到画布 · "+name;
+    const meta=(local===undefined?(def?"项目 · ":"全局 · "):"")+count+" 个对象";
+    const caption=el("span","","mc-tile-caption");
+    caption.append(el("strong",name),el("small",meta));
+    thumb.append(tile(host,name,def??record!.preview),caption);
+    dragFromCatalogue(host,d.panel,thumb,()=>def?boundsOf(def.members):record!,point=>void drop(point)());
+    const remove=btn("",safe(async()=>{
+      if(def){
+        const doc=e.doc,revision=e.generation;
+        if(doc.componentDefinitions?.[name]!==def)return;
+        if(!e.commitEdit({label:"删除项目组件",patches:removeComponent(doc,name)},revision))throw new Error("未能删除组件");
+        render();success("已删除，可撤销");
+      }else if(record){
+        const stored=await readLocalComponent(name);
+        await deleteLocalComponent(name);
+        undo.hidden=false;
+        undo.onclick=safe(async()=>{
+          await addLocalComponent(record,stored);
+          undo.hidden=true;undo.onclick=null;
+          await reload();success("已恢复");
+        });
+        await reload();success("已从全局库删除");
+      }
+    }),"mc-tile-delete");
+    remove.append(panelGlyph("trash"));
+    remove.setAttribute("aria-label","删除 "+name);
+    remove.title="删除 · "+name;
     if(def)thumb.dataset.definition=name;else thumb.dataset.global=name;
-    group.append(thumb,row(el("strong",name),el("small",(local===undefined?(def?"项目 · ":"全局 · "):"")+count+" 个对象","mi-side")),
-      row(btn("放置",put,"primary"),transfer(name,def),more));
+    group.append(thumb,remove);
     return group;
   }
   function render(){
@@ -221,7 +212,7 @@ export function openComponents(host:Host,saveSelection=false){
     allTab.setAttribute("aria-pressed",String(local===undefined));
     projectTab.setAttribute("aria-pressed",String(local===false));
     localTab.setAttribute("aria-pressed",String(local===true));
-    note.textContent=local===undefined?"点击放置，或把素材拖到画布。新素材默认存入项目。":local?"全局组件保存在本机当前应用或浏览器站点，可跨项目使用。":"项目组件随画板保存。点击缩略图自动放置，或直接拖到画布。";
+    note.textContent="将素材拖到画布";
     const doc=e.doc;
     list.replaceChildren();
     const tiles=el("div","","mc-catalog-grid");
@@ -231,8 +222,8 @@ export function openComponents(host:Host,saveSelection=false){
     }
     if(local!==false)for(const entry of rows)if(matches(entry.name))tiles.append(card(entry.name,undefined,entry));
     list.append(tiles.childElementCount?tiles:el("p",search.value?"没有匹配的素材":local?
-        "暂无全局组件。选中素材后保存到全局，或从项目组件中点「存入全局」。":
-        "选中一张图片、一张脑图或多个元素，点「保存为组件」加入素材库。","mc-empty-catalog"));
+        "选中素材后保存到全局，即可跨画板复用。":
+        "选中画布上的元素，点「＋ 保存」加入素材库。","mc-empty-catalog"));
   }
   search.oninput=render;
   d.body.append(tools,capture,list);d.foot.append(note,undo);
@@ -245,7 +236,7 @@ export function openComponents(host:Host,saveSelection=false){
         const changed=selection.length!==e.selectedIds.length||selection.some((key,i)=>key!==e.selectedIds[i]);
         selection=e.selectedIds;topics=e.selectedTopics;
         captureButton.hidden=!selection.length;
-        if(changed){capture.hidden=true;summary.textContent="已选 "+selection.length+" 项";d.error("");}
+        if(changed){capture.hidden=true;captureButton.setAttribute("aria-expanded","false");summary.textContent="已选 "+selection.length+" 项";d.error("");}
       }
       if(definitions!==e.doc.componentDefinitions){definitions=e.doc.componentDefinitions;if(!local)render();}
     });

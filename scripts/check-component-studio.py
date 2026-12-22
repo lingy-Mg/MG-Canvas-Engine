@@ -204,6 +204,9 @@ def check(browser, url):
             drawer.get_by_role("button",name="关闭").click()
             expect(shelf).to_be_hidden()
             board = status()
+            if not drag:
+                assert board["board"]["objectCount"] == count
+                continue
             assert board["board"]["objectCount"] == count + 3
             key, = board["selection"]["ids"]
             independent = current([key])[key]
@@ -244,7 +247,7 @@ def check(browser, url):
         expect(param).to_have_value("单件数量")
         modal.get_by_role("button", name="关闭").click()
         assert not errors, errors
-        print("OK clean panel, legacy source, draft, local edits, events, labels, structure, define, place, publish, detach, shelf click/drag, selection and undo")
+        print("OK clean panel, legacy source, draft, local edits, events, labels, structure, define, place, publish, detach, drawer ignores clicks, drag to insert, selection and undo")
     except Exception:
         page.screenshot(path=OUT / "failure.png")
         print(errors, panel.inner_text()[:700] if panel.is_visible() else "")

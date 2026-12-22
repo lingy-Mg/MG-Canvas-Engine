@@ -9,6 +9,7 @@ import {layoutsFor,variantHeight,footprint} from "../features/component-variants
 import {lookup,validateValue} from "../features/interaction-edits.ts";
 import {scriptObjects} from "../features/script-objects.ts";
 import type {Program} from "../features/interaction-script.ts";
+import {controlGlyph,panelGlyph} from "./component-glyphs.ts";
 import {componentStudio} from "./component-studio.ts";
 import type {CodeDraft} from "./component-code.ts";
 import {componentSelection,type ComponentInspector} from "./component-selection.ts";
@@ -116,7 +117,8 @@ export function componentPanel(host:Host,actions:ComponentActions){
     close.setAttribute("aria-label","关闭组件属性");
     error.setAttribute("role","status");
     const head=el("header");
-    head.append(el("strong",title),el("small",scriptObjects(e.doc).identify({id})?.id??"组件属性"),close);
+    close.replaceChildren(panelGlyph("close"));
+    head.append(controlGlyph(kind,p?.variant),el("strong",title),el("small",scriptObjects(e.doc).identify({id})?.id??"组件属性"),close);
     // The live position form retains focus while a number is being typed.
     if(!opening){
       root.querySelector("header")!.replaceWith(head);
@@ -156,7 +158,7 @@ export function componentPanel(host:Host,actions:ComponentActions){
       box.onkeydown=event=>{if(event.key==="Enter"&&!event.isComposing)box.blur();};
       body.append(labelled(title,box));return box;
     }
-    function section(title:string){body.append(el("h3",title));}
+    function section(title:string){const heading=el("h3",title);body.append(heading);return heading;}
     const caption=parameterLabel(label,c),dynamic=caption!==label;
     const name=field("标题",caption,v=>put({...item,label:v.trim()}));
     name.dataset.title="";
@@ -183,14 +185,15 @@ export function componentPanel(host:Host,actions:ComponentActions){
       mountLayout();
     }else body.append(layout.root);
     name.placeholder="可留空";
+    const flags=el("div","","mc-flags");
     if(!["button","form"].includes(kind)){
       const title=input("","checkbox");
       title.checked=!p?.hideLabel;title.onchange=()=>setSettings({hideLabel:title.checked?undefined:true});
-      body.append(labelled("显示标题",title));
+      flags.append(labelled("显示标题",title));
     }
     const {styles,value:styleKey}=appearance(c);
     const layouts=layoutsFor(kind,p?.variant);
-    const preview=row();
+    const preview=row();preview.classList.add("mc-appearance");
     if(owner&&owner.family.modes.length>1){
       const modes=Object.fromEntries(owner.family.modes.map(m=>[m.entries[0].variant,m.name]));
       const currentMode=owner.mode.entries[0].variant;
@@ -225,8 +228,9 @@ export function componentPanel(host:Host,actions:ComponentActions){
     if(["text","textarea","variable","number","select","radio","multi","dates","date","checkbox","switch"].includes(kind)){
       const required=input("","checkbox");required.checked=!!p?.required;
       required.onchange=()=>setSettings({required:required.checked||undefined});
-      body.append(labelled(kind==="switch"||kind==="checkbox"?"必须勾选":"必填",required));
+      flags.append(labelled(kind==="switch"||kind==="checkbox"?"必须勾选":"必填",required));
     }
+    if(flags.childElementCount)body.append(flags);
     if(kind==="checkbox"&&!c.target){
       const checked=choose({false:"未选中",true:"选中",mixed:"部分选中"},c.value??"false");
       checked.onchange=()=>update({value:checked.value});
@@ -236,7 +240,7 @@ export function componentPanel(host:Host,actions:ComponentActions){
     if(p?.variant==="otp")body.append(el("p","演示码会随画板保存，请勿填写真实验证码。"));
     if(force&&view.querySelector(".mc-widget:focus-within :focus-visible"))name.focus({preventScroll:true});
     if(["select","multi","radio"].includes(kind)){
-      section("选项");
+      const options=section("选项");
       if(c.aliases?.optionsFrom)body.append(el("p","来自表格列，内容随表格更新。"));
       else if(p?.match||c.field==="status"||c.target&&p?.labels){
         body.append(el("p",(p?.labels??c.options??[]).join(" · ")));
@@ -257,7 +261,8 @@ export function componentPanel(host:Host,actions:ComponentActions){
           edit.onkeydown=ev=>{if(ev.key==="Enter"&&!ev.isComposing)edit.blur();};
           body.append(row(edit,remove));
         }
-        body.append(btn("＋ 添加选项",()=>{let n=values.length+1;while(values.includes("选项 "+n))n++;replace(values.length,"选项 "+n);},"mc-link"));
+        const add=btn("添加选项",()=>{let n=values.length+1;while(values.includes("选项 "+n))n++;replace(values.length,"选项 "+n);},"mc-add-option");
+        add.prepend(panelGlyph("add"));options.append(add);
       }
     }
     if(kind==="range"||kind==="number"){
@@ -340,6 +345,7 @@ export function componentPanel(host:Host,actions:ComponentActions){
       hint.placeholder=feedbackLabels[p.feedback];hint.maxLength=160;
       if(p.feedback==="loading")body.append(el("p","加载中暂停操作。完成后将反馈改回“无”。"));
     }
+    studio.entry.prepend(panelGlyph("code"));
     body.append(studio.entry,studio.space);
     if(c.trigger)body.append(btn(actions.authorized(id)?"撤销本次自动脚本授权":"审核自动脚本",()=>actions.authorized(id)?actions.revoke():actions.authorize()));
     root.scrollTop=force||opening?0:oldScroll;
@@ -399,7 +405,8 @@ export function componentPanel(host:Host,actions:ComponentActions){
       inspector.reset();multiple=selection;
       const head=el("header"),close=btn("×",()=>hide(true),"mc-close");
       close.setAttribute("aria-label","关闭组件排列");
-      head.append(el("strong","组件排列"),el("small",ids.length+" 个组件"),close);
+      close.replaceChildren(panelGlyph("close"));
+      head.append(panelGlyph("controls"),el("strong","组件排列"),el("small",ids.length+" 个组件"),close);
       const body=el("div","","mc-fields");
       layout=appLayoutTools(host,[...ids]);
       body.append(el("strong","自动排列"),layout.root);
