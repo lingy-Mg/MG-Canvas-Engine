@@ -135,7 +135,7 @@ def shelf(page):
     expect(placed.locator(".mc-face")).to_have_attribute("data-variant","rating")
     expect(placed.get_by_role("radio")).to_have_count(5)
     panel=page.locator(".mc-panel")
-    expect(panel.locator("header strong")).to_have_text("评分")
+    expect(panel.locator(":scope > header strong")).to_have_text("评分")
     style=panel.get_by_label("样式",exact=True)
     assert style.locator("option").all_text_contents()==["星级评分","爱心评分"]
     style.select_option("hearts")
@@ -147,7 +147,7 @@ def shelf(page):
     query.fill("分页")
     query.press("Enter")
     page.keyboard.press("Enter")
-    expect(panel.locator("header strong")).to_have_text("分页")
+    expect(panel.locator(":scope > header strong")).to_have_text("分页")
     expect(placed.locator(".mc-face")).to_have_attribute("data-variant","pagination")
     expect(placed.get_by_role("button",name="第 3 页")).to_have_attribute("aria-current","page")
     style.select_option("pager")
@@ -270,6 +270,11 @@ def check():
     OUT.mkdir(parents=True,exist_ok=True)
     with tempfile.TemporaryDirectory() as folder, sync_playwright() as pw:
         ops=run("node","scripts/component-library.mjs")
+        # Pressed state belongs to a toggle with a target. Exercise the five
+        # button skins against a real switch while keeping the gallery unchanged.
+        for op in ops:
+            if op.get("op")=="control" and op["config"]["kind"]=="button":
+                op["config"].update(target={"id":"stateoff"},field="value",command="toggle")
         project=Path(folder)/"library.mgcanvas"
         batch=project.with_suffix(".json")
         batch.write_text(json.dumps(ops,ensure_ascii=False),encoding="utf8")

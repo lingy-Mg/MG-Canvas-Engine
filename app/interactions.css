@@ -410,18 +410,10 @@
 .mc-definition-details details{margin-left:6px;padding-left:12px;border-left:2px solid var(--line)}
 .mc-definition-details pre,.mc-definition-details ul{font-size:12px;max-height:200px;overflow:auto;line-height:1.7;margin:4px 0 10px;padding:10px 12px;list-style:none;white-space:pre-wrap;background:var(--hover);border-radius:8px}
 
-/* The library accepts arbitrary canvas selections, alongside legacy parameterized apps. */
-.mc-shelf .mc-library-open{font-weight:600;white-space:nowrap;background:var(--soft);color:var(--accent-ink);padding:6px 12px}
-.mc-strip button:is([data-definition],[data-global]) img{height:27px;width:58px;object-fit:contain;pointer-events:none}
-.mc-strip button:is([data-definition],[data-global]) span{overflow:hidden;white-space:nowrap;text-overflow:ellipsis;max-width:100%}
 .mc-my-components{width:min(790px,96vw)}
-@media(max-width:680px){
-  .mc-shelf .mc-library-open{grid-column:3;grid-row:1}
-  .mc-shelf .mc-families{grid-column:1/-1}
-}
 
 /* A shared, quiet frame. Leave space for the selection tools and the dock. */
-:is(#component-drawer,#component-properties:not(.mc-developing)){
+:is(#component-drawer,#component-shelf,#component-properties:not(.mc-developing)){
   --panel-rule:color-mix(in srgb,var(--line) 72%,transparent);
   --panel-field:color-mix(in srgb,var(--well) 85%,var(--surface));
   --panel-gutter:14px;
@@ -442,43 +434,43 @@
   }
   #workspace:not(.native-workspace) #viewport:has(#component-drawer) #component-properties:not(.mc-developing){top:14px;max-height:calc(100% - var(--dock-height,62px) - var(--dock-bottom,12px) - 28px)}
 }
-#component-drawer *{box-sizing:border-box}
-#component-drawer svg,#component-properties:not(.mc-developing)>header svg,.mc-open-studio svg{
+:is(#component-drawer,#component-shelf) *{box-sizing:border-box}
+:is(#component-drawer,#component-shelf) svg:not(.mc-strip *),#component-properties:not(.mc-developing)>header svg,.mc-open-studio svg{
   width:16px;height:16px;stroke:currentColor;stroke-width:1.7;fill:none;stroke-linejoin:round;stroke-linecap:round;flex:none
 }
-#component-drawer button{display:flex;align-items:center;justify-content:center;gap:5px;border:0;background:none;color:var(--muted);padding:0 7px;border-radius:6px;min-height:26px;font-size:12px}
-#component-drawer button:hover{background:var(--hover);color:var(--head)}
-#component-drawer button:focus-visible{outline:2px solid var(--brand);outline-offset:-2px}
+:is(#component-drawer,#component-shelf) button:not(.mc-shelf *){display:flex;align-items:center;justify-content:center;gap:5px;border:0;background:none;color:var(--muted);padding:0 7px;border-radius:6px;min-height:26px;font-size:12px}
+:is(#component-drawer,#component-shelf) button:hover{background:var(--hover);color:var(--head)}
+:is(#component-drawer,#component-shelf) button:focus-visible{outline:2px solid var(--brand);outline-offset:-2px}
 #component-drawer header,#component-properties:not(.mc-developing)>header{
   flex:none;display:flex;align-items:center;flex-wrap:nowrap;gap:8px;min-height:44px;padding:0 9px 0 var(--panel-gutter);border-bottom:1px solid var(--panel-rule)
 }
 #component-drawer header h2,#component-properties:not(.mc-developing)>header strong{font-size:14px;font-weight:600}
-#component-drawer .mi-close,#component-properties:not(.mc-developing)>header .mc-close{margin-left:auto;width:28px;height:28px;padding:0;color:var(--muted)}
+:is(#component-drawer,#component-shelf) .mi-close,#component-properties:not(.mc-developing)>header .mc-close{margin-left:auto;width:28px;height:28px;padding:0;color:var(--muted)}
 #component-drawer .mi-close:hover,#component-properties:not(.mc-developing)>header .mc-close:hover{color:var(--head);background:var(--hover)}
 .mc-drawer-modes{display:flex;align-items:center;gap:18px}
-#component-drawer .mc-drawer-modes button{position:relative;padding:0;gap:6px;font-size:13px;min-height:44px;background:none}
-#component-drawer .mc-drawer-modes button[aria-pressed=true]{color:var(--head);font-weight:600}
+:is(#component-drawer,#component-shelf) .mc-drawer-modes button{position:relative;padding:0;gap:6px;font-size:13px;min-height:44px;background:none}
+:is(#component-drawer,#component-shelf) .mc-drawer-modes button[aria-pressed=true]{color:var(--head);font-weight:600}
 .mc-drawer-modes [aria-pressed=true]::after{content:"";position:absolute;bottom:-1px;inset-inline:0;height:2px;border-radius:2px;background:var(--brand)}
 #component-drawer .mi-body,.mc-drawer-controls{display:flex;flex-direction:column;min-height:0;padding:12px 0 0;gap:8px;overflow:hidden}
-#component-drawer .mc-catalog-tools{display:flex;align-items:center;flex-wrap:wrap;gap:8px;justify-content:space-between}
+:is(#component-drawer,#component-shelf) .mc-catalog-tools{display:flex;align-items:center;flex-wrap:wrap;gap:8px;justify-content:space-between}
 .mc-panel-search{
   display:flex;align-items:center;gap:7px;margin:0 12px;padding:0 9px;flex:none;
   height:32px;width:calc(100% - 24px);background:var(--panel-field);border-radius:7px;color:var(--muted)
 }
 .mc-panel-search:focus-within{box-shadow:inset 0 0 0 1px var(--brand)}
-#component-drawer input[type=search]{min-width:0;background:none;padding:0;outline:0;border:0;height:100%;min-height:0;font-size:13px;color:var(--text)}
-#component-drawer input::placeholder{color:var(--muted)}
+:is(#component-drawer,#component-shelf) .mc-panel-search input[type=search]{min-width:0;background:none;padding:0;outline:0;border:0;height:100%;min-height:0;font-size:13px;color:var(--text)}
+:is(#component-drawer,#component-shelf) input::placeholder{color:var(--muted)}
 .mc-catalog-tabs{display:flex;gap:3px;margin-left:12px}
-#component-drawer .mc-catalog-tabs button{padding:0 10px}
-#component-drawer .mc-catalog-tabs button[aria-pressed=true]{color:var(--accent-ink);background:var(--soft);font-weight:600}
-#component-drawer .mc-catalog-capture{margin-right:10px;gap:2px;color:var(--text)}
-#component-drawer .mc-catalog-capture[aria-expanded=true]{color:var(--accent-ink)}
-#component-drawer .mc-capture{margin:0 12px;display:grid;align-items:center;grid-template-columns:minmax(0,1fr) auto;gap:6px}
-#component-drawer .mc-capture strong{grid-column:1/-1;font-size:12px;color:var(--muted);font-weight:500}
-#component-drawer .mc-capture input{height:30px;padding:4px 8px}
-#component-drawer .mc-capture button.primary{height:30px;background:var(--brand);color:var(--on-brand);font-weight:600}
-#component-drawer .mc-saved-list,.mc-drawer-results{min-height:0;overflow:auto;scrollbar-width:thin;overscroll-behavior:contain;padding:0 7px 8px}
-#component-drawer .mc-empty-catalog{margin:14px 12px 18px;line-height:1.7;text-align:center}
+:is(#component-drawer,#component-shelf) .mc-catalog-tabs button{padding:0 10px}
+:is(#component-drawer,#component-shelf) .mc-catalog-tabs button[aria-pressed=true]{color:var(--accent-ink);background:var(--soft);font-weight:600}
+:is(#component-drawer,#component-shelf) .mc-catalog-capture{margin-right:10px;gap:2px;color:var(--text)}
+:is(#component-drawer,#component-shelf) .mc-catalog-capture[aria-expanded=true]{color:var(--accent-ink)}
+:is(#component-drawer,#component-shelf) .mc-capture{margin:0 12px;display:grid;align-items:center;grid-template-columns:minmax(0,1fr) auto;gap:6px}
+:is(#component-drawer,#component-shelf) .mc-capture strong{grid-column:1/-1;font-size:12px;color:var(--muted);font-weight:500}
+:is(#component-drawer,#component-shelf) .mc-capture input{height:30px;padding:4px 8px}
+:is(#component-drawer,#component-shelf) .mc-capture button.primary{height:30px;background:var(--brand);color:var(--on-brand);font-weight:600}
+:is(#component-drawer,#component-shelf) .mc-saved-list,.mc-drawer-results{min-height:0;overflow:auto;scrollbar-width:thin;overscroll-behavior:contain;padding:0 7px 8px}
+:is(#component-drawer,#component-shelf) .mc-empty-catalog{margin:14px 12px 18px;line-height:1.7;text-align:center}
 .mc-catalog-grid{display:grid;gap:2px}
 .mc-tile{border-radius:8px;padding:0 4px 0 6px;display:flex;align-items:center;min-width:0}
 .mc-tile:hover,.mc-tile:focus-within,.mc-control-entry:hover{background:var(--hover)}
@@ -486,19 +478,19 @@
 .mc-catalog-thumb img{width:64px;height:46px;padding:3px;background:#f5f5f6;border-radius:6px;object-fit:contain;flex:none;pointer-events:none}
 .mc-tile-caption{display:grid;min-width:0;gap:3px}
 .mc-tile-caption strong{font-size:13px;font-weight:550;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-#component-drawer .mc-tile-delete{width:28px;height:28px;padding:0}
-#component-drawer .mc-tile-delete:hover{background:color-mix(in srgb,var(--danger) 10%,transparent);color:var(--danger)}
-#component-drawer .mc-tile-delete svg{width:15px;height:15px}
+:is(#component-drawer,#component-shelf) .mc-tile-delete{width:28px;height:28px;padding:0}
+:is(#component-drawer,#component-shelf) .mc-tile-delete:hover{background:color-mix(in srgb,var(--danger) 10%,transparent);color:var(--danger)}
+:is(#component-drawer,#component-shelf) .mc-tile-delete svg{width:15px;height:15px}
 @media(hover:hover) and (pointer:fine){
   .mc-tile:not(:hover,:focus-within) .mc-tile-delete{opacity:0}
 }
 .mc-catalog-drag{position:fixed;transform:translate(-50%,-50%);opacity:.8;outline:1.5px solid var(--brand);border-radius:5px;pointer-events:none}
-#component-drawer.mc-dragging .mc-catalog-thumb,.mc-control-entry:active{cursor:grabbing}
-#component-drawer footer,.mc-drawer-controls>small{padding:8px var(--panel-gutter);font-size:12px;color:var(--muted);border-top:1px solid var(--panel-rule);justify-content:flex-start}
-#component-drawer output{padding:4px var(--panel-gutter);font-size:12px}
-#component-drawer output.mc-success{color:var(--secondary)}
-#component-drawer footer:has(button:not([hidden])) small{display:none}
-#component-drawer footer button{color:var(--accent-ink)}
+:is(#component-drawer,#component-shelf).mc-dragging .mc-catalog-thumb,.mc-control-entry:active{cursor:grabbing}
+:is(#component-drawer,#component-shelf) footer,.mc-drawer-controls>small{padding:8px var(--panel-gutter);font-size:12px;color:var(--muted);border-top:1px solid var(--panel-rule);justify-content:flex-start}
+:is(#component-drawer,#component-shelf) output{padding:4px var(--panel-gutter);font-size:12px}
+:is(#component-drawer,#component-shelf) output.mc-success{color:var(--secondary)}
+:is(#component-drawer,#component-shelf) footer:has(button:not([hidden])) small{display:none}
+:is(#component-drawer,#component-shelf) footer button{color:var(--accent-ink)}
 .mc-control-category{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:4px}
 #component-drawer .mc-control-category h3{grid-column:1/-1;color:var(--muted);font-weight:500;font-size:12px;padding:4px 8px}
 .mc-control-category+.mc-control-category{margin-top:6px;padding-top:6px;border-top:1px solid var(--panel-rule)}
@@ -506,12 +498,72 @@
 .mc-control-entry svg{color:var(--secondary)}
 .mc-control-entry:is(:hover,[aria-pressed=true]) svg{color:var(--accent-ink)}
 .mc-control-entry[aria-pressed=true]{background:var(--soft);color:var(--accent-ink)}
-.mc-shelf .mc-library-open{flex:none}
 @media(max-width:720px){
-  #component-drawer{left:8px;top:8px;width:min(288px,calc(100% - 24px));max-height:calc(100% - var(--dock-height,62px) - var(--dock-bottom,12px) - 16px)}
+  #component-drawer{left:8px;top:8px;width:min(288px,calc(100% - 24px));max-height:min(64%,calc(100% - var(--dock-height,62px) - var(--dock-bottom,12px) - 16px))}
   /* Keep the captured pointer alive while exposing the canvas under the drawer. */
-  #component-drawer.mc-dragging{background:none;border-color:transparent;box-shadow:none;pointer-events:none}
-  #component-drawer.mc-dragging>:not(.mc-catalog-drag){visibility:hidden}
+  .mc-drawer.mc-dragging{background:none;border-color:transparent;box-shadow:none;pointer-events:none}
+  .mc-drawer.mc-dragging>:not(.mc-catalog-drag){visibility:hidden}
+}
+
+/* One dock, two orientations. Only the left edge reserves canvas space. */
+.mc-drawer>header .mc-drawer-modes{flex:1;gap:12px}
+.mc-drawer>header button.mc-dock-toggle,.mc-drawer>header .mc-more summary{
+  width:28px;height:28px;display:grid;place-items:center;flex:none;padding:0;color:var(--muted)
+}
+.mc-drawer>header .mc-more{border:0;padding:0}
+.mc-drawer>header .mc-more summary svg path{stroke-width:3.3}
+.mc-drawer>header .mc-more summary:hover,.mc-drawer>header .mc-more[open] summary{background:var(--hover);color:var(--head)}
+.mc-drawer>header .mc-more>div{display:grid;gap:2px;z-index:10;max-height:min(310px,55vh)}
+.mc-drawer>header .mc-more>div button{justify-content:flex-start!important;min-height:30px!important;width:100%}
+#component-drawer>header{gap:2px;padding-left:12px;padding-right:7px}
+#component-drawer .mc-more>div{top:40px;bottom:auto;max-height:calc(100% - 48px)}
+#component-drawer:has(.mc-more[open]){min-height:min(290px,60vh)}
+#component-drawer .mi-close{margin-left:0}
+#component-drawer>header>h2{flex:1}
+#component-shelf{
+  display:grid;grid-template-columns:auto minmax(0,1fr) auto auto auto;align-items:center;
+  position:absolute;bottom:calc(var(--dock-height,62px) + var(--dock-bottom,12px) + 10px);left:0;right:0;
+  width:min(1120px,calc(100% - 24px));max-width:none;margin:auto;gap:4px;
+  padding:0 9px 6px;overflow:visible;z-index:9;box-shadow:var(--toolbar-shadow)
+}
+#component-shelf :is(header,.mc-drawer-controls,.mc-shelf,.mi-body){display:contents}
+#component-shelf .mc-drawer-modes,#component-shelf h2{grid-row:1;grid-column:1;margin:0 10px 0 6px;font-size:13px}
+#component-shelf header>svg{display:none}
+#component-shelf .mc-more{grid-column:3;grid-row:1}
+#component-shelf .mc-dock-toggle{grid-column:4;grid-row:1}
+#component-shelf .mi-close{grid-column:5;grid-row:1}
+#component-shelf .mc-filters,#component-shelf .mc-catalog-tools{grid-row:1;grid-column:2;border:0;padding:0 6px;gap:6px;flex-wrap:nowrap;min-width:0}
+#component-shelf .mc-families button{padding:4px 8px;font-size:12px}
+#component-shelf .mc-catalog-tabs{order:-1;margin-left:0}
+#component-shelf .mc-panel-search{flex:1;max-width:248px;margin-left:auto;height:30px;margin-right:0}
+#component-shelf .mc-tray,#component-shelf .mc-saved-list{
+  grid-column:1/-1;min-width:0;border-top:1px solid var(--panel-rule);padding:5px 0 0
+}
+#component-shelf .mc-tray{margin:0;gap:3px}
+#component-shelf .mc-capture{grid-column:1/-1;grid-template-columns:auto minmax(110px,260px) auto;justify-content:start;margin:0 5px 4px}
+#component-shelf .mc-capture strong{grid-column:auto}
+#component-shelf .mc-catalog-grid{display:flex;gap:6px}
+#component-shelf .mc-saved-list{overflow-x:auto;overflow-y:hidden;scrollbar-width:thin}
+#component-shelf .mc-tile{flex:0 0 258px}
+#component-shelf .mc-catalog-thumb{gap:9px;height:56px;touch-action:pan-x}
+#component-shelf .mc-catalog-thumb img{width:56px;height:40px}
+#component-shelf .mc-empty-catalog{margin:12px}
+#component-shelf output,#component-shelf footer{grid-column:1/-1;padding:3px 7px;border:none}
+#component-shelf footer:has(button[hidden]){display:none}
+@media(max-width:960px){
+  #component-shelf{width:calc(100% - 14px)}
+  #component-shelf .mc-filters,#component-shelf .mc-catalog-tools{grid-column:1/-1;grid-row:2;padding:0 2px 3px}
+  #component-shelf .mc-filters{display:flex}
+}
+@media(max-width:620px){
+  #component-shelf .mc-tile{flex-basis:196px}
+  #component-shelf .mc-filters{display:grid;grid-template-columns:minmax(0,1fr) auto}
+  #component-shelf .mc-families{grid-column:1/-1}
+  #component-shelf .mc-catalog-tabs button{padding:0 6px}
+  #component-shelf .mc-catalog-capture{margin:0}
+  #component-shelf .mc-panel-search{min-width:0}
+  #component-shelf .mc-capture{margin:0;grid-template-columns:minmax(0,1fr) auto}
+  #component-shelf .mc-capture strong{display:none}
 }
 /* Use inline label/value pairs in the inspector. The script workbench
    and the live controls on the board keep their independent sizing. */
@@ -574,6 +626,16 @@
 #component-properties:not(.mc-developing) .mc-fields>:last-child:not([hidden]):not(.mc-open-studio){margin-bottom:12px}
 @media(max-width:720px){
   #component-properties:not(.mc-developing){width:calc(100% - 14px)}
+  /* A pinned library must leave the bottom inspector and its close button reachable. */
+  #viewport:has(#component-drawer) #component-properties:not(.mc-developing){
+    top:auto;bottom:calc(var(--dock-height,62px) + var(--dock-bottom,12px) + 8px);max-height:42%
+  }
+  #viewport:has(#component-properties:not([hidden],.mc-developing)) #component-drawer{
+    min-height:0;max-height:calc(58% - var(--dock-height,62px) - var(--dock-bottom,12px) - 24px)
+  }
+  #viewport:has(#component-properties:not([hidden],.mc-developing)) #component-drawer :is(.mc-drawer-controls>small,footer:not(:has(button:not([hidden])))){
+    display:none
+  }
 }
 @media(pointer:coarse){
   #component-properties:not(.mc-developing) .mc-fields>:is(label,.mi-row) :is(input:not([type=checkbox]),select),#component-properties:not(.mc-developing) .mc-flags label,#component-properties:not(.mc-developing) .mc-add-option,#component-properties:not(.mc-developing) .geometry-properties .custom-properties>summary{min-height:44px}

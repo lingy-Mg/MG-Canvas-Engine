@@ -11,11 +11,11 @@
 
 ## 素材与实例
 
-素材可单独使用。右键一张图片或脑图可直接保存为组件。底栏「组件 → 组件面板」在左侧打开素材库，切换到「可编程控件」才能浏览标准控件，左侧素材与控件只支持拖入画布，单击不插入。保存时选项目或全局，素材行仅保留删除。同一控件的变体在右侧切换。应用参数模板独立放在「组件 → 管理 → 应用模板」。
+素材可单独使用。右键一张图片或脑图可直接保存为组件。点底栏「组件」后选「素材库」或「可编程控件」。右上角的布局图标可在底部横条和常驻左侧面板之间切换，点 × 收起。左侧素材与控件只支持拖入画布，单击不插入。布局保存在本机，CLI 和 MCP 无需打开面板。保存时选项目或全局，素材行仅保留删除。同一控件的变体在右侧切换。应用参数模板独立放在「组件 → 可编程控件 → … → 应用模板」。
 
 实时先读 `canvas_read` 的 `detail:"status"`。若 `programmingEnabled:false`，工作台已关闭可编程控件，底栏「组件」直接打开素材库。可继续保存或插入普通素材，禁止代用户开启编程、执行程序或改用磁盘绕开。已有程序和数据保留。需要交互功能时说明「设置 → 创作与输入 → 高级功能」入口。旧版本可能没有这个状态字段。
 
-`defineComponent` 传 `{"op":"defineComponent","name":"图例","id":"card","members":["icon","caption"],"generic":true}`，`id` 是选区内一个对象，`members` 是其余对象。单张图可省略 `members`，不需要主按钮。`insertComponent` 传 `{"op":"insertComponent","name":"图例","newId":"card2","x":600,"y":40}`，取回新的对象映射，勿拼接副本 ID。`inspectComponents` 列定义，`renameComponent` 传 `name,newName`，`removeComponent` 移除模板。CLI 和实时批次只操作项目库。全局库通过工作台「组件 → 组件面板 → 素材库」管理，存于同一应用来源。旧 `app()` 需要保留参数和跟随更新时，按[旧式交互指南](interactions.md)操作。
+`defineComponent` 传 `{"op":"defineComponent","name":"图例","id":"card","members":["icon","caption"],"generic":true}`，`id` 是选区内一个对象，`members` 是其余对象。单张图可省略 `members`，不需要主按钮。`insertComponent` 传 `{"op":"insertComponent","name":"图例","newId":"card2","x":600,"y":40}`，取回新的对象映射，勿拼接副本 ID。`inspectComponents` 列定义，`renameComponent` 传 `name,newName`，`removeComponent` 移除模板。CLI 和实时批次只操作项目库。全局库通过工作台「组件 → 素材库」管理，存于同一应用来源。旧 `app()` 需要保留参数和跟随更新时，按[旧式交互指南](interactions.md)操作。
 
 ## 从零建立两张订单
 

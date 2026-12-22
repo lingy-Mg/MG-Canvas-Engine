@@ -56,8 +56,12 @@ def check(browser, url):
 
     def library():
         page.locator("#tool-interactions").click()
-        button(shelf, "组件面板").click()
         expect(dialog).to_be_visible()
+        if shelf.is_visible():
+            button(shelf, "切换到左侧面板").click()
+        expect(page.locator("#component-drawer")).to_be_visible()
+        expect(shelf).to_have_count(0)
+        button(dialog,"素材库").click()
 
     def snapshot(name):
         expect(dialog.locator(".mc-catalog-thumb img").first).to_be_visible()
@@ -66,9 +70,28 @@ def check(browser, url):
 
     try:
         expect(dialog).to_have_count(0)
+        opener = page.locator("#tool-interactions")
+        opener.click()
+        expect(shelf).to_be_visible()
+        button(shelf, "切换到左侧面板").click()
+        expect(shelf).to_have_count(0)
+        expect(dialog).to_have_count(1)
+        expect(opener).to_have_attribute("aria-expanded","true")
+        button(dialog,"素材库").click()
+        page.reload()
+        expect(page.locator("#component-drawer")).to_be_visible()
+        expect(button(dialog,"素材库")).to_have_attribute("aria-pressed","true")
+        expect(opener).to_have_attribute("aria-expanded","true")
+        page.locator("#tool-hand").click()
+        page.locator("#canvas").click()
+        expect(page.locator("#component-drawer")).to_be_visible()
+        page.locator("#tool-select").click()
         # A single photograph, followed by an actual right click on a mind-map topic.
         single = source()
         board("one-image", dict(objects=single["objects"][:1],assets=single["assets"][:1]))
+        expect(page.locator("#component-drawer")).to_be_visible()
+        button(dialog,"关闭").click()
+        expect(opener).to_have_attribute("aria-expanded","false")
         page.locator("#fit").click()
         canvas = page.locator("#canvas")
         canvas.click(button="right")
@@ -83,10 +106,24 @@ def check(browser, url):
         thumb.drag_to(canvas,target_position={"x":720,"y":285},steps=8)
         assert status()["board"]["objectCount"] == 2
         expect(dialog).to_be_visible()
-        button(dialog,"关闭").click()
+        dialog.get_by_label("搜索素材").fill("单图")
+        button(dialog,"切换到底部横条").click()
+        expect(page.locator("#component-drawer")).to_have_count(0)
+        expect(shelf.get_by_label("搜索素材")).to_have_value("单图")
+        expect(shelf.locator(".mc-tile")).to_have_count(1)
+        button(shelf,"切换到左侧面板").click()
+        dialog.get_by_label("搜索素材").fill("")
+        page.keyboard.press("Escape")
+        expect(page.locator("#component-drawer")).to_be_visible()
+        canvas.press("Escape")
+        expect(page.locator("#component-drawer")).to_be_visible()
+        opener.click()
+        expect(page.locator("#component-drawer")).to_be_visible()
         board("one-map",dict(objects=[{"id":"map","kind":"mindmap","origin":{"x":100,"y":200},"layout":"right",
               "topics":[{"id":"project","text":"交付"},{"id":"test","text":"现场验收","parentId":"project"}]}]))
         page.locator("#fit").click()
+        expect(page.locator("#component-drawer")).to_be_visible()
+        expect(dialog.locator(".mc-tile")).to_have_count(0)
         box = canvas.bounding_box()
         view = page.evaluate("""async revision=>(await mgCanvasTools.callTool("canvas_view",
             {action:"fit",baseRevision:revision})).structuredContent.viewport""",status()["revision"])
@@ -131,12 +168,27 @@ def check(browser, url):
             page.locator("#undo").click()
             expect(page.locator(".mc-widget")).to_have_count(0)
         dialog.get_by_label("搜索控件或属性").fill("开关")
+        button(dialog,"切换到底部横条").click()
+        expect(shelf.get_by_role("searchbox")).to_have_value("开关")
+        expect(shelf.locator(".mc-strip button:visible")).to_have_count(1)
+        button(shelf,"切换到左侧面板").click()
+        expect(dialog.get_by_label("搜索控件或属性")).to_have_value("开关")
         control = dialog.locator(".mc-control-entry:visible").first
         control.click()
         expect(page.locator("#viewport")).not_to_have_attribute("data-component-pick","switch")
         expect(page.locator(".mc-widget")).to_have_count(0)
-        control.drag_to(canvas,target_position={"x":640,"y":290},steps=8)
+        page.set_viewport_size({"width":390,"height":740})
+        control.drag_to(canvas,target_position={"x":340,"y":230},steps=8)
         expect(page.locator(".mc-widget")).to_have_count(1)
+        expect(inspector).to_be_visible()
+        for width in (390, 690):
+            page.set_viewport_size({"width":width,"height":740})
+            expect(dialog).to_be_visible()
+            rect=dialog.bounding_box()
+            assert rect["y"]+rect["height"] <= inspector.bounding_box()["y"], width
+        button(inspector,"关闭组件属性").click()
+        expect(dialog).to_be_visible()
+        page.set_viewport_size({"width":1420,"height":940})
         button(dialog,"素材库").click()
         expect(dialog).to_contain_text("整张脑图")
         button(dialog,"关闭").click()
@@ -192,6 +244,7 @@ def check(browser, url):
         snapshot("narrow")
         dialog.locator(".mc-catalog-thumb").drag_to(canvas,target_position={"x":216,"y":280},steps=8)
         assert status()["board"]["objectCount"] == 4
+        expect(page.locator("#component-drawer")).to_be_visible()
         page.set_viewport_size({"width":1420,"height":940})
         path = OUT / "reused.mgcanvas"
         save_as(path)
@@ -200,6 +253,7 @@ def check(browser, url):
             assert payloads.count(base64.b64decode(GIF)) == 1 and payloads.count(FILE) == 1
         picker.set_input_files(path)
         expect(page.locator("#status")).to_contain_text("项目已打开")
+        expect(page.locator("#component-drawer")).to_be_visible()
         library()
         tile = dialog.locator(".mc-catalog-thumb").bounding_box()
         page.mouse.move(tile["x"]+tile["width"]/2, tile["y"]+tile["height"]/2)
@@ -223,11 +277,14 @@ def check(browser, url):
         picker.set_input_files(ROOT/"docs/fixtures/Counter-10.mgcanvas")
         add=page.locator(".mc-widget[data-id=counter] .mc-action")
         expect(add).to_be_visible()
+        expect(dialog).to_have_count(0)
         initial=add.bounding_box()
         library()
-        assert add.bounding_box()["x"] > initial["x"]
+        page.wait_for_function("""x => document.querySelector('.mc-widget[data-id=counter] .mc-action')
+            .getBoundingClientRect().x > x""", arg=initial["x"])
         button(dialog,"关闭").click()
-        assert abs(add.bounding_box()["x"]-initial["x"])<1
+        page.wait_for_function("""x => Math.abs(document.querySelector('.mc-widget[data-id=counter] .mc-action')
+            .getBoundingClientRect().x - x) < 1""", arg=initial["x"])
         library()
         page.mouse.move(880,280)
         page.mouse.wheel(0,120)
@@ -242,7 +299,11 @@ def check(browser, url):
               {detail:"full",ids:["due"]})).structuredContent.objects[0].object.text""")
         page.wait_for_function("""async () => (await mgCanvasTools.callTool("canvas_read",
               {detail:"full",ids:["due"]})).structuredContent.objects[0].object.text==="¥ 12.00" """)
+        library()
+        button(dialog, "可编程控件").click()
         switch(False)
+        expect(page.locator("#component-drawer")).to_be_visible()
+        expect(dialog).to_have_count(1)
         assert status()["programmingEnabled"] is False
         expect(add).to_have_count(0)
         page.keyboard.press("F4")
@@ -262,6 +323,7 @@ def check(browser, url):
         picker.set_input_files(saved)
         expect(page.locator("#status")).to_contain_text("项目已打开")
         expect(add).to_have_count(0)
+        expect(dialog).to_have_count(0)
         assert due()=="¥ 12.00"
         switch(True)
         assert status()["programmingEnabled"] is True

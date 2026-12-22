@@ -8,7 +8,7 @@ export const creationSections=[
     {id:"document",label:"文档",icon:"document",title:"放置 Markdown 文档"},
     {id:"sticky",label:"便签",icon:"sticky",title:"单击放置浅黄便签，拖动指定大小，选「无底色」写文字",controls:"sticky-palette"},
     {id:"table",label:"表格",icon:"table",title:"表格、甘特图与日历",controls:"table-options"},
-    {id:"interactions",label:"组件",icon:"interactions",title:"添加交互组件",controls:"component-shelf"},
+    {id:"interactions",label:"组件",icon:"interactions",title:"组件库",controls:"component-shelf"},
     {id:"section",label:"区域框",icon:"section",title:"绘制区域框"},
   ],[
     {id:"path",label:"路径",icon:"path",title:"逐点绘制矢量路径"},

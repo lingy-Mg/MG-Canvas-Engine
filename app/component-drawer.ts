@@ -1,3 +1,4 @@
+import {rememberDock} from "./component-dock.ts";
 import {panelGlyph,panelSearch} from "./component-glyphs.ts";
 import {allocateId} from "../core/id.ts";
 import type {ComponentDefinition} from "../core/document.ts";
@@ -8,41 +9,78 @@ import {localComponents,deleteLocalComponent,readLocalComponent,addLocalComponen
 import {componentPatches,insertComponent,removeComponent,selectionDefinition} from "../features/component-definitions.ts";
 import {btn,el,input,type Host} from "./interaction-ui.ts";
 
-/** One modeless sidebar per canvas. Closing or switching documents releases
- * all observers and pending placements. No selection is held by the sidebar. */
-const drawers=new WeakMap<HTMLCanvasElement,()=>void>();
-function drawer(host:Host){
-  const {canvas,editor:e}=host,life=new AbortController(),signal=life.signal;
+// Both orientations share the same tabs, material list, selection and lifetime.
+type Panel={close:()=>void;save:()=>void;focus:()=>void};
+const drawers=new WeakMap<HTMLCanvasElement,Panel>();
+const openers="#tool-interactions,#phone-interactions";
+export function dismissShelf(host:Host){
+  if(host.componentDock.dock==="bottom")drawers.get(host.canvas)?.close();
+}
+
+function drawer(host:Host,saveSelection:boolean){
+  const {canvas}=host,life=new AbortController(),signal=life.signal;
+  const state=host.componentDock;
   const panel=el("aside","","mi-panel mc-my-components mc-drawer");
-  panel.id="component-drawer";panel.setAttribute("aria-label","组件面板");
+  panel.setAttribute("aria-label","组件面板");
   const header=el("header"),body=el("div","","mi-body"),foot=el("footer"),message=el("output");
-  const close=()=>{
-    if(signal.aborted)return;
-    life.abort();panel.remove();drawers.delete(canvas);
-    if(!host.signal.aborted&&generation===e.generation&&document.activeElement===document.body)
-      canvas.focus({preventScroll:true});
-  };
-  const generation=e.generation;
-  const x=btn("",close,"mi-close");x.setAttribute("aria-label","关闭");x.append(panelGlyph("close"));
-  if(!host.browseControls)header.append(panelGlyph("assets"),el("h2","素材库"));
-  header.append(x);
-  message.setAttribute("role","status");
-  panel.append(header,body,message,foot);
-  if(host.browseControls){
-    const modes=el("div","","mc-drawer-modes"),controls=el("div","","mc-drawer-controls");
-    function switchPage(show:boolean){
-      body.hidden=foot.hidden=message.hidden=show;controls.hidden=!show;
-      materials.setAttribute("aria-pressed",String(!show));builtins.setAttribute("aria-pressed",String(show));
-      if(show&&!controls.childElementCount)host.browseControls?.(controls,close,signal);
+  const modes=el("div","","mc-drawer-modes"),controls=el("div","","mc-drawer-controls");
+  const materials=btn("素材库",()=>switchPage(false)),builtins=btn("可编程控件",()=>switchPage(true));
+  const orient=btn("",()=>{
+    state.dock=state.dock==="left"?"bottom":"left";
+    layout();
+  },"mc-dock-toggle");
+  let reservation:AbortController|undefined;
+  panel.append(header,body,message,foot,controls);
+  const browser=host.browseControls?.(controls,signal);
+  const expanded=(value:boolean)=>{
+    for(const b of document.querySelectorAll(openers)){
+      b.setAttribute("aria-expanded",String(value));b.setAttribute("aria-controls",panel.id);
     }
-    const materials=btn("素材库",()=>switchPage(false)),builtins=btn("可编程控件",()=>switchPage(true));
-    materials.prepend(panelGlyph("assets"));builtins.prepend(panelGlyph("controls"));
-    modes.append(materials,builtins);header.prepend(modes);panel.append(controls);switchPage(false);
+  };
+  function destroy(){
+    if(signal.aborted)return;
+    drawers.delete(canvas);life.abort();panel.remove();reservation?.abort();expanded(false);
+    if(!host.signal.aborted&&document.activeElement===document.body)canvas.focus({preventScroll:true});
   }
-  canvas.parentElement!.append(panel);drawers.set(canvas,close);
-  host.reserveDrawer?.(panel,signal);
-  host.signal.addEventListener("abort",close,{once:true});
-  signal.addEventListener("abort",()=>host.signal.removeEventListener("abort",close),{once:true});
+  function close(){rememberDock(state,false);destroy();}
+  const x=btn("",close,"mi-close mc-close");x.setAttribute("aria-label","关闭");x.append(panelGlyph("close"));
+  materials.prepend(panelGlyph("assets"));builtins.prepend(panelGlyph("controls"));
+  if(browser){modes.append(materials,builtins);header.append(modes,browser.menu);}
+  else header.append(panelGlyph("assets"),el("h2","素材库"));
+  header.append(orient,x);
+  message.setAttribute("role","status");
+  function switchPage(show:boolean){
+    browser?.cancel();
+    show=!!browser&&show;
+    if(browser){
+      state.page=show?"controls":"assets";
+      browser.menu.open=false;
+      browser.menu.hidden=!show;
+    }
+    body.hidden=foot.hidden=message.hidden=show;controls.hidden=!show;
+    materials.setAttribute("aria-pressed",String(!show));builtins.setAttribute("aria-pressed",String(show));
+    panel.dataset.page=show?"controls":"assets";
+    rememberDock(state,true);
+  }
+  function layout(){
+    const left=state.dock==="left";
+    panel.id=left?"component-drawer":"component-shelf";
+    panel.dataset.dock=state.dock;
+    orient.title=left?"切换到底部横条":"切换到左侧面板";
+    orient.setAttribute("aria-label",orient.title);
+    orient.replaceChildren(panelGlyph(left?"bottom":"left"));
+    browser?.layout(left);
+    reservation?.abort();reservation=undefined;
+    if(left){
+      reservation=new AbortController();
+      host.reserveDrawer?.(panel,reservation.signal);
+    }
+    rememberDock(state,true);expanded(true);
+  }
+  canvas.parentElement!.append(panel);
+  switchPage(!saveSelection&&state.page==="controls");layout();
+  host.signal.addEventListener("abort",destroy,{once:true});
+  signal.addEventListener("abort",()=>host.signal.removeEventListener("abort",destroy),{once:true});
   panel.addEventListener("keydown",event=>{
     if(event.key!=="Escape"||event.isComposing)event.stopPropagation();
   });
@@ -50,24 +88,45 @@ function drawer(host:Host){
     if(event.key!=="Escape"||event.isComposing||event.defaultPrevented||document.querySelector("dialog[open]"))return;
     const target=event.target as HTMLElement;
     if(!panel.contains(target)&&target!==canvas&&target!==document.body)return;
+    if(!panel.contains(target)&&state.dock==="left"&&!browser?.menu.open)return;
     event.preventDefault();event.stopImmediatePropagation();
     if(target instanceof HTMLInputElement&&target.type==="search"&&target.value){
       target.value="";target.dispatchEvent(new Event("input"));return;
     }
-    close();
+    if(browser?.menu.open){browser.menu.open=false;return;}
+    if(state.dock==="bottom")close();else canvas.focus({preventScroll:true});
+  },{capture:true,signal});
+  window.addEventListener("pointerdown",event=>{
+    const target=event.target as Element;
+    if(browser&&!browser.menu.contains(target))browser.menu.open=false;
+    if(state.dock==="bottom"&&!panel.contains(target)&&!target.closest(openers)&&
+        !canvas.parentElement?.hasAttribute("data-component-pick"))close();
   },{capture:true,signal});
   const error=(value:unknown)=>{message.textContent=value instanceof Error?value.message:String(value);};
-  return {panel,header,body,foot,message,close,signal,error};
+  function focus(){
+    panel.querySelector<HTMLInputElement>('input[type=search]:not([hidden] *)')?.focus({preventScroll:true});
+  }
+  return {panel,header,body,foot,message,close,focus,switchPage,signal,error};
 }
 
-export function openComponents(host:Host,saveSelection=false){
+export function openComponents(host:Host,saveSelection=false,restore=false){
   const e=host.editor,existing=drawers.get(host.canvas);
-  if(existing){existing();if(!saveSelection)return;}
-  const d=drawer(host);
+  if(existing){
+    if(saveSelection)existing.save();
+    else if(!restore){
+      if(host.componentDock.dock==="bottom")existing.close();else existing.focus();
+    }
+    return;
+  }
+  const d=drawer(host,saveSelection);
   const available=(id:string)=>!!e.doc.objects[id]&&!e.isHidden(id)&&!e.isLocked(id)&&!host.covered(id);
   const search=input("","search","搜索素材");
   search.setAttribute("aria-label",search.placeholder);
   const list=el("div","","mc-saved-list"),tools=el("div","","mc-catalog-tools");
+  list.addEventListener("wheel",ev=>{
+    if(host.componentDock.dock!=="bottom"||ev.ctrlKey||!ev.deltaY||list.scrollWidth<=list.clientWidth)return;
+    list.scrollLeft+=ev.deltaY;ev.preventDefault();
+  },{passive:false});
   const capture=el("form","","mc-capture");
   const field=input("","text","填写组件名");
   field.maxLength=48;field.setAttribute("aria-label","保存名称");
@@ -159,7 +218,7 @@ export function openComponents(host:Host,saveSelection=false){
       if(!d.panel.isConnected||def&&doc.componentDefinitions?.[name]!==def)return;
       if(!def){
         await useLocal(host,name,position);
-        if(window.innerWidth<=720)d.close();
+        dismissShelf(host);
         return;
       }
       // Legacy templates position their controller relative to the group centre.
@@ -172,7 +231,7 @@ export function openComponents(host:Host,saveSelection=false){
       const copy=insertComponent(doc,{name,newId,...position},available);
       if(!e.commitEdit({label:"放置"+name,patches:componentPatches(doc,copy)},revision,def.kind==="fragment"?copy.objects.map(o=>o.id):[newId]))
         throw new Error("未能放置组件");
-      if(window.innerWidth<=720)d.close();
+      dismissShelf(host);
     });
     const thumb=el("div","","mc-catalog-thumb");
     thumb.title="拖到画布 · "+name;
@@ -229,9 +288,14 @@ export function openComponents(host:Host,saveSelection=false){
   d.body.append(tools,capture,list);d.foot.append(note,undo);
   {
     let definitions=e.doc.componentDefinitions;
-    const generation=e.generation;
+    let generation=e.generation;
     const unlisten=e.listen(()=>{
-      if(e.generation!==generation){d.close();return;}
+      if(e.generation!==generation){
+        if(host.componentDock.dock==="bottom"){d.close();return;}
+        generation=e.generation;definitions=e.doc.componentDefinitions;
+        field.value="";capture.hidden=true;captureButton.setAttribute("aria-expanded","false");
+        d.error("");render();void reload();
+      }
       if(selection!==e.selectedIds||topics!==e.selectedTopics){
         const changed=selection.length!==e.selectedIds.length||selection.some((key,i)=>key!==e.selectedIds[i]);
         selection=e.selectedIds;topics=e.selectedTopics;
@@ -242,7 +306,12 @@ export function openComponents(host:Host,saveSelection=false){
     });
     d.signal.addEventListener("abort",unlisten,{once:true});
   }
+  function saveSelectionHere(){
+    d.switchPage(false);capture.hidden=false;captureButton.setAttribute("aria-expanded","true");
+    suggest();field.focus();field.select();
+  }
+  drawers.set(host.canvas,{close:d.close,save:saveSelectionHere,focus:d.focus});
   render();
   void reload();
-  if(!capture.hidden){suggest();field.focus();field.select();}
+  if(!capture.hidden)saveSelectionHere();
 }

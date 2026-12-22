@@ -14,6 +14,8 @@ export function drawInputs(ctx:FaceContext):boolean{
     const area=named(el("textarea"));
     area.value=value;area.placeholder=c.settings?.help||(variant==="code"?"输入代码":"请输入");
     if(variant==="code"){
+      // Let the code style use its monospace fallback unless the author chose a font.
+      if(!ctx.item.fontFamily||ctx.item.fontFamily==="system")area.style.setProperty("--component-font","initial");
       area.wrap="off";area.spellcheck=false;area.autocapitalize="off";
       area.setAttribute("autocorrect","off");
       box.append(title,area);

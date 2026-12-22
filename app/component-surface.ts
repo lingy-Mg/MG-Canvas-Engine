@@ -6,11 +6,11 @@ import {allocateId} from "../core/id.ts";
 import {boardSchedule,isTaskSource} from "../features/task-view.ts";
 import {fromLibrary,type LibraryItem} from "../features/component-library.ts";
 import {families,matchFamily,componentName,type Family} from "../features/component-catalog.ts";
-import {controlGlyph,panelSearch} from "./component-glyphs.ts";
+import {controlGlyph,panelGlyph,panelSearch} from "./component-glyphs.ts";
 import {isComponent,type Component} from "../features/components.ts";
 import {btn,el,input,type Host} from "./interaction-ui.ts";
 import {canvasDropTarget} from "./component-catalog-ui.ts";
-import {openComponents} from "./component-drawer.ts";
+import {openComponents,dismissShelf} from "./component-drawer.ts";
 import {openAppTemplates} from "./my-components.ts";
 import {openLibrary} from "./code-library.ts";
 import {componentPanel,type ComponentActions} from "./component-panel.ts";
@@ -22,10 +22,10 @@ export function componentSurface(host:Host,actions:ComponentActions){
   const layer=el("div","","mc-layer"),shelf=el("div","","mc-shelf"),strip=el("div","","mc-strip");
   const message=el("div","","mc-tip"),ghost=el("div","","mc-ghost");
   const openers="#tool-interactions,#phone-interactions";
-  layer.setAttribute("aria-label","画布组件");shelf.id="component-shelf";
+  layer.setAttribute("aria-label","画布组件");
   shelf.setAttribute("role","toolbar");shelf.setAttribute("aria-label","插入组件");
   canvas.after(layer);
-  view.append(shelf,ghost,message);shelf.hidden=ghost.hidden=message.hidden=true;
+  view.append(ghost,message);ghost.hidden=message.hidden=true;
   let pending:LibraryItem|undefined,previewItem:{width:number;height:number}|undefined;
   const enabled=e.programmingEnabled;
   const active=(id:string)=>isComponent(e.doc.objects[id])&&(enabled||e.doc.objects[id].interaction?.kind==="gantt");
@@ -50,22 +50,12 @@ export function componentSurface(host:Host,actions:ComponentActions){
     layer.inert=!host.ready();
     for(const b of view.querySelectorAll(".mc-strip button,.mc-control-entry"))b.setAttribute("aria-pressed","false");
   }
-  function showShelf(visible:boolean){
-    shelf.hidden=!visible;
-    for(const button of document.querySelectorAll(openers))button.setAttribute("aria-expanded",String(visible));
-  }
   function hideShelf(){
-    cancel();showShelf(false);more.open=false;
+    cancel();more.open=false;dismissShelf(host);
   }
-  function toggle(){
-    if(!shelf.hidden){hideShelf();return;}
-    view.querySelector<HTMLButtonElement>("#component-drawer .mi-close")?.click();
-    panel.hide();showShelf(true);
-    if(!cards.length)buildStrip();
-    filter("常用");strip.querySelector<HTMLButtonElement>("button:not([hidden])")?.focus({preventScroll:true});
-  }
+  function toggle(){openComponents(host);}
   function arm(entry:LibraryItem,b:HTMLElement){
-    cancel();panel.hide();
+    cancel();host.prepareComponentDrag?.();panel.hide();
     pending=entry;view.dataset.componentPick=entry.kind;
     previewItem=fromLibrary(entry,"preview",{x:0,y:0});
     b.setAttribute("aria-pressed","true");
@@ -84,7 +74,8 @@ export function componentSurface(host:Host,actions:ComponentActions){
     Object.assign(ghost.style,{width:w+"px",height:h+"px",transform:"translate("+(p.x-w*z/2)+"px,"+(p.y-h*z/2)+"px) scale("+z+")"});
   }
   function place(p:Point){
-    if(!pending||!inside(p)||!host.ready())return;
+    if(!pending||!inside(p))return;
+    if(!host.ready()){cancel();return;}
     const {width:w,height:h}=previewItem!,pos=screenToWorld(p,e.camera);
     const item=fromLibrary(pending,allocateId("control"),{x:Math.round(pos.x-w/2),y:Math.round(pos.y-h/2)});
     const purpose=componentName(item.interaction);
@@ -136,10 +127,7 @@ export function componentSurface(host:Host,actions:ComponentActions){
       if(first){arm(first.entry,first.button);canvas.focus({preventScroll:true});}
     }
   };
-  const library=btn("组件面板",()=>{hideShelf();openComponents(host);},"mc-library-open");
-  library.title="打开左侧组件面板 · 素材库与可编程控件";
-  library.setAttribute("aria-controls","component-drawer");
-  bar.append(library,tabs,search,counter);
+  bar.append(tabs,search,counter);
   function buildStrip(){
     for(const family of families){
       const {entry,label}=family,{kind:k,variant}=entry;
@@ -157,7 +145,7 @@ export function componentSurface(host:Host,actions:ComponentActions){
       enableDrag(b,()=>arm(card.entry,b));
     }
   }
-  function enableDrag(b:HTMLElement,begin:()=>void,drawer?:{root:HTMLElement;close:()=>void}){
+  function enableDrag(b:HTMLElement,begin:()=>void,drawer?:HTMLElement){
       let drag:{id:number;at:Point;live:boolean}|undefined;
       b.onpointerdown=event=>{
         if(event.button||!event.isPrimary||(!drawer&&event.pointerType==="touch"))return;
@@ -166,17 +154,16 @@ export function componentSurface(host:Host,actions:ComponentActions){
       b.onpointermove=event=>{
         if(drag?.id!==event.pointerId)return;
         const p=local(event);
-        if(!drag.live&&Math.hypot(p.x-drag.at.x,p.y-drag.at.y)>6){drag.live=true;drawer?.root.classList.add("mc-dragging");begin();}
+        if(!drag.live&&Math.hypot(p.x-drag.at.x,p.y-drag.at.y)>6){drag.live=true;drawer?.classList.add("mc-dragging");begin();}
         if(drag.live)preview(p);
       };
       b.onpointerup=event=>{
         if(drag?.id!==event.pointerId)return;
         if(drag.live){
           const p=local(event),target=document.elementFromPoint(event.clientX,event.clientY);
-          drawer?.root.classList.remove("mc-dragging");
+          drawer?.classList.remove("mc-dragging");
           if(pending&&inside(p)&&canvasDropTarget(canvas,target)){
             place(p);
-            if(drawer&&window.innerWidth<=720)drawer.close();
           }else cancel();
           b.addEventListener("click",ev=>ev.stopImmediatePropagation(),{capture:true,once:true,signal:AbortSignal.timeout(150)});
         }
@@ -184,14 +171,15 @@ export function componentSurface(host:Host,actions:ComponentActions){
       };
       b.onpointercancel=b.onlostpointercapture=()=>{
         if(!drag)return;
-        drawer?.root.classList.remove("mc-dragging");drag=undefined;cancel();
+        drawer?.classList.remove("mc-dragging");drag=undefined;cancel();
       };
   }
   // The quick strip and the sidebar share one entry per family and the
   // same placement path. Style variants stay in the inspector.
-  if(enabled)host.browseControls=(container,close,scope)=>{
+  if(enabled)host.browseControls=(container,scope)=>{
     if(!cards.length)buildStrip();
     const find=input("","search","搜索控件或属性");
+    const field=panelSearch(find),hint=el("small","将控件拖到画布");
     find.setAttribute("aria-label","搜索控件或属性");
     const result=el("div","","mc-drawer-results"),none=el("p","没有匹配的控件","mc-empty-catalog");
     const sections=new Map<string,HTMLElement>();
@@ -209,26 +197,43 @@ export function componentSurface(host:Host,actions:ComponentActions){
       b.append(card.button.querySelector("svg")!.cloneNode(true),el("span",family.label));
       b.dataset.family=family.label;b.title=family.label;
       b.setAttribute("aria-pressed","false");
-      section.append(b);enableDrag(b,begin,{root:container.parentElement!,close});
+      section.append(b);enableDrag(b,begin,container.parentElement!);
       return (q:string)=>{
         const match=q?matchFamily(family,q):family.entry;
         b.hidden=!match;
         if(match){entry=match;b.title=family.label+(match!==family.entry?" · "+match.label:"");}
       };
     });
-    find.oninput=()=>{
+    function filterLeft(){
       cancel();
       for(const filter of entries)filter(find.value.trim().toLowerCase());
       for(const s of sections.values())s.hidden=!s.querySelector(".mc-control-entry:not([hidden])");
       none.hidden=!!result.querySelector(".mc-control-entry:not([hidden])");
       result.scrollTop=0;
     };
+    find.oninput=filterLeft;
     none.hidden=true;result.append(none);
-    container.append(panelSearch(find),result,el("small","将控件拖到画布"));
-    scope.addEventListener("abort",cancel,{once:true});
+    container.append(field,result,hint,shelf);
+    filter("常用");
+    scope.addEventListener("abort",()=>{
+      cancel();more.open=false;more.remove();shelf.remove();
+    },{once:true});
+    return {menu:more,cancel,layout(left:boolean){
+      cancel();more.open=false;
+      if(left){
+        find.value=search.value;
+        filterLeft();
+      }else{
+        search.value=find.value;
+        filter(currentCategory,search.value);
+      }
+      shelf.hidden=left;field.hidden=result.hidden=hint.hidden=!left;
+    }};
   };
   const more=el("details","","mc-more"),menu=el("div");
-  more.append(el("summary","管理"),menu);
+  const tools=el("summary");
+  tools.title="管理";tools.setAttribute("aria-label","管理");tools.append(panelGlyph("more"));
+  more.append(tools,menu);
   function populate(){
     const run=(fn:()=>void)=>()=>{more.open=false;hideShelf();fn();};
     menu.replaceChildren(btn("应用模板",run(()=>openAppTemplates(host))),btn("编程对象",run(actions.objects)),btn("组件列表",run(actions.list)),btn("共享代码库",run(()=>openLibrary(host))),btn("表格绑定",run(actions.table)),btn("任务甘特图",run(actions.gantt)),
@@ -239,8 +244,7 @@ export function componentSurface(host:Host,actions:ComponentActions){
     const b=btn(direction===1?"›":"‹",()=>strip.scrollBy({left:direction*strip.clientWidth*.65,behavior:"smooth"}),"mc-arrow");
     b.setAttribute("aria-label",direction===1?"更多组件":"前面的组件");return b;
   }
-  const tray=el("div","","mc-tray"),close=btn("×",hideShelf,"mc-close");
-  close.setAttribute("aria-label","关闭组件栏");
+  const tray=el("div","","mc-tray");
   strip.append(empty);
   const prev=scroll(-1),next=scroll(1);
   function updateArrows(){
@@ -252,7 +256,7 @@ export function componentSurface(host:Host,actions:ComponentActions){
   const overflow=new ResizeObserver(updateArrows);
   overflow.observe(strip);
   signal.addEventListener("abort",()=>overflow.disconnect(),{once:true});
-  tray.append(prev,strip,next,more,close);
+  tray.append(prev,strip,next);
   shelf.append(bar,tray);filter("常用");
   strip.onwheel=ev=>{if(ev.deltaY&&!ev.ctrlKey){strip.scrollLeft+=ev.deltaY;ev.preventDefault();}};
   const opts={capture:true,signal};
@@ -261,7 +265,7 @@ export function componentSurface(host:Host,actions:ComponentActions){
     if(event.key==="Escape"&&event.target===search&&search.value){
       event.preventDefault();event.stopImmediatePropagation();filter(currentCategory);return;
     }
-    if(event.key==="Escape"&&(pending||!shelf.hidden)){
+    if(event.key==="Escape"&&pending){
       event.preventDefault();event.stopImmediatePropagation();hideShelf();canvas.focus();return;
     }
     if(pending&&event.key==="Enter"&&event.target===canvas){event.preventDefault();place({x:canvas.clientWidth/2,y:canvas.clientHeight/2});}
@@ -277,16 +281,13 @@ export function componentSurface(host:Host,actions:ComponentActions){
   window.addEventListener("blur",()=>{cancel();schedule();},{signal});
   window.addEventListener("pointerdown",event=>{
     const target=event.target as Element;
-    if(!shelf.contains(target))more.open=false;
-    if(target.closest("#component-drawer")){
+    if(target.closest(".mc-drawer")){
       if(pending)cancel();
-      if(!shelf.hidden)hideShelf();
       return;
     }
-    if(shelf.contains(target)||target.closest(openers)||message.contains(target))return;
+    if(target.closest(openers)||message.contains(target))return;
     if(target!==canvas||!pending){
       if(target.closest(".mc-face")&&!target.closest(".mc-widget.selected"))panel.hide();
-      if(!shelf.hidden)hideShelf();
       return;
     }
     event.stopImmediatePropagation();event.preventDefault();
@@ -352,7 +353,7 @@ export function componentSurface(host:Host,actions:ComponentActions){
     for(const [id,{node}] of cells)if(!faces.has(id)){node.remove();cells.delete(id);}
     host.nativeFaces(faces);
     if(enabled)playback.syncControls();
-    if(enabled&&!pending&&!e.busy&&shelf.hidden&&arrange?.hidden!==false)panel.sync();
+    if(enabled&&!pending&&!e.busy&&!view.querySelector("#component-shelf")&&arrange?.hidden!==false)panel.sync();
     painted=e.doc;dirty=tasksChanged=false;
   }
   function schedule(){if(!frame)frame=requestAnimationFrame(sync);}
@@ -361,7 +362,7 @@ export function componentSurface(host:Host,actions:ComponentActions){
     else if(doc!==e.doc||locks!==e.lockRevision||visibility!==e.visibilityRevision)
       playback.reconcile(locks!==e.lockRevision||visibility!==e.visibilityRevision);
     if(generation!==e.generation||doc!==e.doc&&!change){
-      dirty=true;generation=e.generation;controls.clear();hideShelf();panel.hide();
+      dirty=true;generation=e.generation;controls.clear();cancel();panel.hide();
       for(const id of e.doc.order)if(active(id))controls.add(id);
     }else if(change){
       tasksChanged||=change.orderChanged||change.updated.some(id=>isTaskSource(doc.objects[id])||isTaskSource(e.doc.objects[id]));
@@ -375,7 +376,7 @@ export function componentSurface(host:Host,actions:ComponentActions){
   });
   const resize=new ResizeObserver(()=>{schedule();panel.reveal();});resize.observe(canvas);
   signal.addEventListener("abort",()=>{
-    unsub();resize.disconnect();cancelAnimationFrame(frame);hideShelf();host.nativeFaces(new Set());
+    unsub();resize.disconnect();cancelAnimationFrame(frame);cancel();host.nativeFaces(new Set());
     for(const node of [layer,panel.root,shelf,message,ghost])node.remove();
   },{once:true});
   sync();return {toggle,playback};

@@ -49,7 +49,7 @@ export function openWorkbench(source:WorkbenchSource,request:Request){
   // The material library works independently, including when programming
   // is switched off. Do not mount control surfaces or a program session.
   if(!source.editor.programmingEnabled&&(request.palette||request.kind)){
-    if(request.kind!=="automation")openComponents(workbenchHost(source),request.kind==="components");
+    if(request.kind!=="automation")openComponents(workbenchHost(source),request.kind==="components",request.kind==="restore");
     return workbench?.read;
   }
   if(!workbench){
@@ -406,6 +406,7 @@ function mount(host:Host){
     if(!e.programmingEnabled)return;
     if(request.kind==="automation")openProgramStudio(host,automation,next.id);
     else if(request.kind==="components")openComponents(host,true);
+    else if(request.kind==="restore")openComponents(host,false,true);
     else if(request.palette)surface.toggle();
   }
   return {open,read:(ids?:readonly string[])=>[...surface.playback.read(ids),...automation.read(ids)]};

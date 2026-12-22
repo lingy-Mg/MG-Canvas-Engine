@@ -23,6 +23,7 @@ import {cardCapabilities,stickyCapabilities,cardEditPan,styledCard} from "./card
 import {CanvasCodeCopies} from "./canvas-code-copies.ts";
 import {placementBox,stickyColors,PlacementPreview} from "./text-placement.ts";
 import {bindCreationPreferences} from "./creation-preferences.ts";
+import {readComponentDock} from "./component-dock.ts";
 import {bindCanvasBackground,bindCanvasSwitch} from "./canvas-preferences.ts";
 import {themes} from "./settings-catalog.ts";
 import {drawingTheme,drawingThemes} from "../renderers/drawing-theme.ts";
@@ -3657,11 +3658,12 @@ function copySelectionItem(label:string):MenuEntry{
       void copyCanvasSelection();
   }};
 }
-function openInteractions(palette=false,kind?:"components"|"automation",target?:string){
+function openInteractions(palette=false,kind?:"components"|"automation"|"restore",target?:string){
   if(kind==="automation"&&!editor.programmingEnabled)return;
   const generation=editor.generation,signal=componentLifetime.signal;
   void import("./interaction-workbench.ts").then(({openWorkbench})=>{
     if(signal.aborted||lifetime.signal.aborted||generation!==editor.generation||palette&&lockControlsBusy())return;
+    if(kind==="restore"&&!componentDock.pinned)return;
     if(palette)activateSelectionTool();
     readRuntime=openWorkbench({editor,canvas,tables,ui,desktop,sharing:__DESKTOP_SHARING__,
       ready:()=>!multiSelect&&!space&&!inkArmed&&!textArmed&&!mind.armed&&!paths.mode&&!flow.mode&&!tableTool&&!sectionArmed&&
@@ -3673,7 +3675,7 @@ function openInteractions(palette=false,kind?:"components"|"automation",target?:
         priorPaint=undefined;invalidate();
       },
       animation:presentScriptedFrame,
-      reserveDrawer,componentVault:()=>vault,
+      reserveDrawer,componentDock,prepareComponentDrag:activateSelectionTool,componentVault:()=>vault,
       componentBitmap:(image,owner)=>animations.frame(owner,image)??imageCache.get(image),
       covered:id=>interactionMask?.has(id)??false,
       async sampleFrames(args,signal){
@@ -4915,9 +4917,15 @@ window.addEventListener("keydown",event=>{
   const id=editor.selection;
   openInteractions(false,"automation",id&&selectionGroupOf(editor.doc,id)||id);
 },{signal:lifetime.signal});
-// Load the component layer only for boards that contain controls or table links.
+// Keep the dock preference across boards and workbench reloads.
+const componentDock=readComponentDock();
+let dockSession:symbol|undefined;
 let componentSession:symbol|undefined,checkedBoard:typeof editor.doc|undefined;
 function attachComponents(change?:{added:readonly Id[];updated:readonly Id[]}){
+  if(dockSession!==editor.generation){
+    dockSession=editor.generation;
+    if(componentDock.pinned)openInteractions(false,"restore");
+  }
   if(componentSession===editor.generation||editor.doc.schemaVersion<9||checkedBoard===editor.doc)return;
   checkedBoard=editor.doc;
   const has=(id:Id)=>{
@@ -4936,7 +4944,7 @@ bindCanvasSwitch(ui,lifetime.signal,"programmable-controls",enabled=>{
   componentLifetime=new AbortController();
   editor.programmingEnabled=enabled;
   readRuntime=undefined;componentInspector=undefined;
-  checkedBoard=componentSession=undefined;
+  dockSession=checkedBoard=componentSession=undefined;
   nativeFaces=new Set();priorPaint=undefined;
   attachComponents();syncMindPanel();invalidate();
 });

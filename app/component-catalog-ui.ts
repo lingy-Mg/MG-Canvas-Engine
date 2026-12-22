@@ -119,6 +119,7 @@ export function dragFromCatalogue(host:Host,dialog:HTMLElement,thumb:HTMLElement
     if(evt.pointerId!==pointer||!start)return;
     if(!ghost){
       if(Math.hypot(evt.clientX-start.x,evt.clientY-start.y)<7)return;
+      host.prepareComponentDrag?.();
       const {width,height}=size(),zoom=host.editor.camera.zoom;
       ghost=thumb.querySelector("img")!.cloneNode() as HTMLImageElement;
       ghost.className="mc-catalog-drag";

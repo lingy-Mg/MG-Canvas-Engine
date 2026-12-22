@@ -188,8 +188,10 @@ def check(browser, url):
         shelf = page.locator("#component-shelf")
         for drag in (False, True):
             page.locator("#tool-interactions").click()
-            shelf.get_by_role("button", name="组件面板", exact=True).click()
+            if not drag:
+                shelf.get_by_role("button", name="切换到左侧面板", exact=True).click()
             drawer = page.locator("#component-drawer")
+            drawer.get_by_role("button", name="素材库", exact=True).click()
             entry = drawer.locator("[data-definition=计价器]")
             expect(entry).to_be_visible()
             if drag:
@@ -214,6 +216,10 @@ def check(browser, url):
             assert independent["aliases"]["out"]["id"] not in copies
             page.locator("#undo").click()
             assert status()["board"]["objectCount"] == count
+        page.locator("#tool-interactions").click()
+        drawer.get_by_role("button",name="可编程控件").click()
+        drawer.get_by_role("button",name="切换到底部横条").click()
+        shelf.get_by_role("button",name="关闭",exact=True).click()
         selection_dialog("gift")
         modal.get_by_label("组件名称", exact=True).fill("赠品计价器")
         modal.get_by_text("参数显示名（可选）").click()

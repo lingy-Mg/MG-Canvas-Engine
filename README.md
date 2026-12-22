@@ -1,6 +1,6 @@
 **简体中文** · [English](README.en.md)
 
-试用[通用组件库与画板编程](docs/Programming.md)。点底部「组件 → 组件面板」打开左侧素材库或可编程控件。单张图片、脑图也能右键存为组件。可在「设置 → 创作与输入」关闭编程功能。开启后按 F4 编辑 JavaScript、TypeScript 和对象变量。用[双台计价器](docs/fixtures/Counter-10.mgcanvas)测试复制和解组，在[晨星 10](docs/fixtures/Dawn-10.mgcanvas)里试播分离与回收。请用当前源码构建的工作台打开。旧式应用见[组件工作台](docs/Component-Studio.md)。
+试用[通用组件库与画板编程](docs/Programming.md)。点底部「组件」打开素材库或可编程控件。右上角的布局图标可切换为常驻左侧面板，点 × 收起。单张图片、脑图也能右键存为组件。可在「设置 → 创作与输入」关闭编程功能。开启后按 F4 编辑 JavaScript、TypeScript 和对象变量。用[双台计价器](docs/fixtures/Counter-10.mgcanvas)测试复制和解组，在[晨星 10](docs/fixtures/Dawn-10.mgcanvas)里试播分离与回收。请用当前源码构建的工作台打开。旧式应用见[组件工作台](docs/Component-Studio.md)。
 
 # ![图个明白 · Map It Out](docs/images/map-it-out.png)
 
@@ -10,7 +10,7 @@
 
 左上角的橙色笑脸可以打开最近画板。工作台默认使用炭黑画布，亮橙色标出当前工具，橙色轮廓标出画布选区。Windows 版点画布右下角的太阳或月亮切换明暗，也可以在右上角「设置 → 画布 → 外观」选择「跟随系统」。
 
-点底部「组件」放置[按钮、输入框、下拉框等](docs/Interaction-Guide.md)，在画布上直接操作，选中后在右侧编辑。打开[版本发布示例](docs/fixtures/Interaction-Table.mgcanvas?raw=true)可试用表格、脑图和甘特图双向同步。从「组件 → 管理 → 表格绑定」按记录生成节点。[展览排班示例](docs/fixtures/Interaction-Launch.mgcanvas?raw=true)包含表单、甘特窗口和自动脚本。普通规则随画板生效，自动脚本需单独授权。扩展脚本与表格映射使用 v10，请保留旧工程副本。详见[画板脚本使用手册](docs/Scripting.md)。
+点底部「组件」放置[按钮、输入框、下拉框等](docs/Interaction-Guide.md)，在画布上直接操作，选中后在右侧编辑。打开[版本发布示例](docs/fixtures/Interaction-Table.mgcanvas?raw=true)可试用表格、脑图和甘特图双向同步。从「组件 → 可编程控件 → … → 表格绑定」按记录生成节点。[展览排班示例](docs/fixtures/Interaction-Launch.mgcanvas?raw=true)包含表单、甘特窗口和自动脚本。普通规则随画板生效，自动脚本需单独授权。扩展脚本与表格映射使用 v10，请保留旧工程副本。详见[画板脚本使用手册](docs/Scripting.md)。
 
 试试[极光 08 · 冰湾发射与分段回收](docs/fixtures/Polaris-08.mgcanvas)。选择「手动回收」，点「启动发射」，把顶部时间轴拖到第 38 秒后点「开伞」。选中发射按钮按 F2，打开「开发工作台 → 调试」，可以拖动挂点或一次预览多个时刻。[操作与复用](docs/Interaction-Guide.md#试用画板应用) · [用实时 WebMCP 从空板生成并检查画面](scripts/aurora-demo/README.md#极光-08)
 
