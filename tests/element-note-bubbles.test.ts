@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import {test} from "node:test";
-import {noteAnchor,noteBubbleSize,noteEditorPosition,noteOverlapsMindBranches,placeNoteBubble} from "../app/element-note-bubbles.ts";
+import {noteAnchor,noteBubbleSize,noteEditorPosition,noteOverlapsMindBranches,notePreviewPosition,placeNoteBubble} from "../app/element-note-bubbles.ts";
 import type {DrawGroup} from "../scene/board.ts";
 import {placeTopics} from "../scene/topic-placement.ts";
 
@@ -15,6 +15,30 @@ test("bubble previews display short notes and shorten long notes at a grapheme b
   assert(summary.text.includes(family));
   assert(summary.text.endsWith("…"));
   assert(!summary.text.includes("签字"));
+});
+
+test("one-line notes stay below the node, with an ellipsis for a second line or a long word",()=>{
+  const size=noteBubbleSize("确认收件\r\n三天内回复",168,1,measure);
+  assert.equal(size.text,"确认收件…");
+  assert.equal(noteBubbleSize("确认收件",168,1,measure).text,"确认收件");
+  assert.equal(noteBubbleSize("abcdefghijklmnop",108,1,measure).text,"abcdef…");
+  const anchor={left:80,top:80,right:230,bottom:136};
+  const placed=placeNoteBubble(anchor,viewport,[size],()=>false,"summary")!;
+  assert.equal(placed.tail,"top");
+  assert.equal(placed.area.left,anchor.left);
+  assert(placed.area.top>anchor.bottom);
+  assert.equal(placeNoteBubble(anchor,viewport,[size],area=>area.top>=anchor.bottom,"summary")?.tail,"left");
+});
+
+test("expanded notes cover the original hit area and stay clear of the dock at the viewport edge",()=>{
+  const area={left:245,right:352,top:171,bottom:197},dock={left:15,right:345,top:204,bottom:236};
+  const pos=notePreviewPosition(area,viewport,"top",204,150,[dock]);
+  assert.equal(pos.left+area.left+204,viewport.right);
+  assert.equal(pos.top+area.top+150,dock.top-2);
+  const tight=notePreviewPosition(area,viewport,"right",204,150,[dock,{...dock,top:0,bottom:123}]);
+  assert.equal(tight.left+area.left+204,area.right);
+  assert.equal(tight.maxHeight,77);
+  assert(tight.top<=0&&tight.top+tight.maxHeight>=area.bottom-area.top);
 });
 
 test("bubble placement changes sides to avoid a neighbor and remains in the viewport",()=>{
@@ -36,7 +60,8 @@ test("inline editing follows a translated topic and uses clear space before cove
   const spot=noteEditorPosition(anchor,viewport,192,90,area=>area.left>140);
   assert.equal(spot.tail,"top");
   assert(spot.top>anchor.bottom&&spot.top+90<=viewport.bottom);
-  assert.equal(noteEditorPosition(anchor,viewport,192,90,()=>true).tail,"left");
+  assert.equal(noteEditorPosition(anchor,viewport,192,90,area=>area.top>anchor.bottom).tail,"left");
+  assert.equal(noteEditorPosition(anchor,viewport,192,90,()=>true).tail,"top");
 });
 
 test("the editor stays reachable when its owner fills or leaves the viewport",()=>{

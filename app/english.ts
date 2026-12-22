@@ -2770,7 +2770,7 @@ export const english={
   "关闭组件栏":"Close component bar",
   "脑图主题":"Topic",
   "画布元素备注":"Canvas notes",
-  "单击选择 · Ctrl 或 Shift 多选 · 双击查看备注":"Click to select · Ctrl or Shift for multiple · Double-click for notes",
+  "单击编辑 · Ctrl 或 Shift 多选":"Click to edit · Ctrl or Shift to select multiple notes",
   "，查看备注":", view note",
   "图层已隐藏":"Layer hidden",
   "图层已锁定":"Layer locked",

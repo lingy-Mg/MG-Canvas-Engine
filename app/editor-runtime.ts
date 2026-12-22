@@ -2426,7 +2426,6 @@ function placeNoteEditor(){
   });
   noteEditor.style.transform="translate("+spot.left+"px,"+spot.top+"px)";
   if(spot.tail)noteEditor.dataset.tail=spot.tail;else delete noteEditor.dataset.tail;
-  noteEditor.style.setProperty("--note-tail-offset",spot.offset+"px");
 }
 const noteSize=new ResizeObserver(()=>{if(activeNote()){placeNoteEditor();invalidate();}});
 noteSize.observe(noteEditor);

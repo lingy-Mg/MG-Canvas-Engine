@@ -79,6 +79,7 @@ export function InlineElementNote(){
 function NoteEditor({view}:{view:Extract<ElementNoteView,{mode:"edit"}>}){
   const {entry,finish}=view,ui=useWorkspace(),composing=useRef(false);
   const [length,setLength]=useState(entry.note?.length??0);
+  const [more,setMore]=useState(false);
   return <div className="element-note-body" onKeyDown={event=>{
     event.stopPropagation();
     if(event.nativeEvent.isComposing||composing.current||event.keyCode===229)return;
@@ -87,12 +88,9 @@ function NoteEditor({view}:{view:Extract<ElementNoteView,{mode:"edit"}>}){
       finish(event.key==="Escape"?"cancel":"save");
     }
   }}>
-    <div className="element-note-heading">
-      <HeaderGlyph name="note"/>
+    <div className="element-note-heading" hidden={!more&&!entry.readOnly&&length<MAX_ELEMENT_NOTE-100}>
       <strong id="element-note-target" dir="auto" title={entry.context}>{entry.name}</strong>
       {entry.readOnly?<span>{entry.readOnly} · {tr("只读")}</span>:length>=MAX_ELEMENT_NOTE-100&&<span>{length}/{MAX_ELEMENT_NOTE}</span>}
-      <button type="button" aria-label={tr("关闭备注")} title={entry.readOnly?tr("关闭备注"):tr("取消修改（Esc）")}
-        onClick={()=>finish("cancel")}><HeaderGlyph name="close"/></button>
     </div>
     <textarea id="element-note-text" aria-label={tr("备注内容")} aria-describedby="element-note-status"
       placeholder={tr("写下备注，点别处保存…")} dir="auto" rows={2} readOnly={Boolean(entry.readOnly)}
@@ -101,13 +99,19 @@ function NoteEditor({view}:{view:Extract<ElementNoteView,{mode:"edit"}>}){
       onChange={event=>{setLength(event.currentTarget.value.length);ui.patch("element-note-status",{caption:""});}}/>
     <Control id="element-note-status" role="status"/>
     <div className="element-note-actions">
+      <button type="button" className="element-note-cancel" title={entry.readOnly?tr("关闭备注"):tr("取消修改（Esc）")}
+        onClick={()=>finish("cancel")}>{entry.readOnly?tr("关闭备注"):tr("取消")}</button>
+      <button type="button" className="element-note-more" aria-label={tr("更多")} title={tr("更多")} aria-expanded={more}
+        aria-controls="element-note-options" onClick={()=>setMore(!more)}><HeaderGlyph name="more"/></button>
+      {!entry.readOnly&&<button type="button" className="element-note-save" aria-label={tr("保存备注")} title={tr("保存备注（Ctrl / ⌘ + Enter）")}
+        onClick={()=>finish("save")}><HeaderGlyph name="check"/></button>}
+    </div>
+    <div id="element-note-options" className="element-note-actions" hidden={!more}>
       <button type="button" onClick={()=>finish("list")}><HeaderGlyph name="menu"/>{tr("全部备注")}</button>
       {entry.canLocate&&<button type="button" aria-label={tr("定位元素")} title={tr("定位元素")}
         onClick={()=>finish("locate")}><HeaderGlyph name="locate"/></button>}
       {!entry.readOnly&&entry.note&&<button type="button" className="element-note-delete" aria-label={tr("删除备注")} title={tr("删除备注")}
         onClick={()=>finish("delete")}><HeaderGlyph name="delete"/></button>}
-      {!entry.readOnly&&<button type="button" className="element-note-save" aria-label={tr("保存备注")} title={tr("保存备注（Ctrl / ⌘ + Enter）")}
-        onClick={()=>finish("save")}><HeaderGlyph name="check"/>{tr("保存")}</button>}
     </div>
   </div>;
 }

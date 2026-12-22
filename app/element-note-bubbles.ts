@@ -18,7 +18,7 @@ const noteText=localized(()=>({
   topic:tr("脑图主题"),
   flow:tr("流程节点"),
   connector:tr("连接线"),
-  edit:tr("单击选择 · Ctrl 或 Shift 多选 · 双击查看备注"),
+  edit:tr("单击编辑 · Ctrl 或 Shift 多选"),
   view:tr("查看备注"),
   hint:tr("，查看备注"),
 }));
@@ -26,11 +26,12 @@ const noteText=localized(()=>({
 type BubbleSize={width:number;height:number;text:string};
 type BubbleTarget={ref:ElementNoteRef;name:string;note:string;area:ScreenArea};
 const bubbleSides=[["right","left"],["top","bottom"],["left","right"],["bottom","top"]] as const;
+// Notes prefer the space below their owner. The onboarding guide still starts at the right.
+const noteSides=[bubbleSides[3],...bubbleSides.slice(0,3)];
 type TailSide=typeof bubbleSides[number][1];
 type BubblePlacement={area:ScreenArea;from:Point;to:Point;tail:TailSide;size:BubbleSize};
-const padding=8,lineHeight=16,fontSize=12;
-const textInset=padding*2+2+16+6;
-const normalWidth=196,compactWidth=122;
+const lineHeight=20,fontSize=13,textInset=14;
+const normalWidth=168,compactWidth=108;
 const pin:BubbleSize={width:28,height:28,text:""};
 const svgNS="http://www.w3.org/2000/svg";
 const notedTopics=new WeakMap<Readonly<Record<Id,Topic>>,readonly Topic[]>();
@@ -68,14 +69,15 @@ export function noteOverlapsMindBranches(group:DrawGroup,region:Rect,curvesOnly=
 }
 
 export function noteBubbleSize(note:string,width:number,maxLines:number,measure:(text:string)=>number):BubbleSize{
-  const full=note.trim().replace(/\s+/gu," "),prefix=graphemePrefix(full,240);
+  const full=note.trim(),prefix=graphemePrefix(full,240);
   const rows=textRows(prefix,width-textInset,fontSize,{measure,maxLines,wordWrap:true,truncated:prefix!==full});
   return {width:Math.min(width,Math.ceil(Math.max(0,...rows.map(measure)))+textInset),
-    height:12+rows.length*lineHeight,text:rows.join("\n")};
+    height:6+rows.length*lineHeight,text:rows.join("\n")};
 }
 
 export function placeNoteBubble(anchor:ScreenArea,viewport:ScreenArea,sizes:readonly BubbleSize[],
-  blocked:(area:ScreenArea,leader:ScreenArea)=>boolean,inline=false):BubblePlacement|undefined{
+  blocked:(area:ScreenArea,leader:ScreenArea)=>boolean,mode:"guide"|"summary"|"editor"="guide"):BubblePlacement|undefined{
+  const inline=mode==="editor";
   const x=(anchor.left+anchor.right)/2,y=(anchor.top+anchor.bottom)/2;
   for(const size of sizes){
     const {width,height}=size;
@@ -84,10 +86,11 @@ export function placeNoteBubble(anchor:ScreenArea,viewport:ScreenArea,sizes:read
     if(inline)shifts.push(-height/2,height/2,-width/2,width/2);
     for(const gap of inline?[11]:[11,25,46]){
       for(const shift of shifts){
-        for(const [side,tail] of bubbleSides){
+        for(const [side,tail] of mode==="guide"?bubbleSides:noteSides){
           const vertical=side==="top"||side==="bottom";
           if(inline&&Math.abs(shift)>(vertical?width:height)/2)continue;
-          const left=vertical?clamp(x-width/2+shift,viewport.left,viewport.right-width):
+          const origin=mode==="summary"&&size.text&&width<=anchor.right-anchor.left?anchor.left:x-width/2;
+          const left=vertical?clamp(origin+shift,viewport.left,viewport.right-width):
             side==="right"?anchor.right+gap:anchor.left-gap-width;
           const top=vertical?(side==="bottom"?anchor.bottom+gap:anchor.top-gap-height):
             clamp(y-height/2+shift,viewport.top,viewport.bottom-height);
@@ -158,16 +161,27 @@ export function noteEditorPosition(anchor:ScreenArea|undefined,frame:ScreenArea,
   // Keep the draft accessible even when zooming past its owner or viewing a hidden layer.
   if(anchor&&overlaps(anchor,frame)){
     const sizes=[{width,height,text:""}];
-    const spot=placeNoteBubble(anchor,frame,sizes,blocked,true)??placeNoteBubble(anchor,frame,sizes,()=>false,true);
-    if(spot){
-      const {area,tail,to}=spot;
-      const offset=tail==="top"||tail==="bottom"?to.x-area.left:to.y-area.top;
-      return {left:area.left,top:area.top,tail,offset};
-    }
+    const spot=placeNoteBubble(anchor,frame,sizes,blocked,"editor")??placeNoteBubble(anchor,frame,sizes,()=>false,"editor");
+    if(spot)return {left:spot.area.left,top:spot.area.top,tail:spot.tail};
   }
   const left=clamp(anchor?anchor.right-width:frame.left,frame.left,frame.right-width);
   const top=clamp(anchor?anchor.top:frame.top,frame.top,frame.bottom-height);
-  return {left,top,tail:undefined,offset:0};
+  return {left,top,tail:undefined};
+}
+
+/** Keep the whole trigger under the preview so entering the card never loses hover. */
+export function notePreviewPosition(area:ScreenArea,frame:ScreenArea,tail:TailSide,width:number,height:number,
+  obstacles:readonly ScreenArea[]){
+  const left=clamp(tail==="right"?area.right-width:area.left,frame.left,frame.right-width);
+  let top=frame.top,bottom=frame.bottom;
+  for(const box of obstacles){
+    if(box.right<=left||box.left>=left+width)continue;
+    if(box.bottom<=area.top)top=Math.max(top,Math.min(area.top,box.bottom+2));
+    if(box.top>=area.bottom)bottom=Math.min(bottom,Math.max(area.bottom,box.top-2));
+  }
+  const maxHeight=bottom-top;
+  const h=Math.min(maxHeight,height);
+  return {left:left-area.left,top:clamp(tail==="bottom"?area.bottom-h:area.top,top,bottom-h)-area.top,maxHeight};
 }
 
 function targets(doc:BoardDocument,groups:Scene,camera:Camera,viewport:ScreenArea):BubbleTarget[]{
@@ -199,10 +213,18 @@ type NoteBubbleActions={
   focusCanvas:()=>void;
 };
 
+type NoteControl={
+  button:HTMLButtonElement;icon:SVGSVGElement;text:HTMLSpanElement;leader:SVGLineElement;target:BubbleTarget;spot:BubblePlacement;
+};
+
 export class ElementNoteBubbles{
   private layer=document.createElement("div");
   private lines=document.createElementNS(svgNS,"svg");
-  private controls=new Map<string,{button:HTMLButtonElement;text:HTMLSpanElement;leader:SVGLineElement;target:BubbleTarget}>();
+  private controls=new Map<string,NoteControl>();
+  private preview=document.createElement("span");
+  private previewText=document.createElement("span");
+  private frame?:ScreenArea;
+  private occupied:readonly ScreenArea[]=[];
   private selected=new Map<string,ElementNoteSnapshot>();
   private measure=document.createElement("canvas").getContext("2d");
   private summaries=new Map<string,readonly BubbleSize[]>();
@@ -217,6 +239,12 @@ export class ElementNoteBubbles{
     this.refreshLabels();
     this.lines.setAttribute("aria-hidden","true");
     this.layer.append(this.lines);viewport.append(this.layer);
+    this.preview.className="element-note-peek";
+    this.preview.setAttribute("aria-hidden","true");
+    this.previewText.dir="auto";
+    this.preview.addEventListener("wheel",event=>{
+      if(!event.ctrlKey&&!event.metaKey&&this.preview.scrollHeight>this.preview.clientHeight)event.stopPropagation();
+    },{passive:true});
     this.layer.addEventListener("focusout",event=>{
       if(!this.owns(event.relatedTarget))this.clearSelection();
     });
@@ -235,6 +263,7 @@ export class ElementNoteBubbles{
     }
   }
   private select(key:string,entry:BubbleTarget,additive:boolean){
+    this.preview.remove();
     if(!additive)this.selected.clear();
     if(additive&&this.selected.has(key))this.selected.delete(key);
     else this.selected.set(key,{ref:entry.ref,note:entry.note});
@@ -270,7 +299,7 @@ export class ElementNoteBubbles{
     let sizes=this.summaries.get(note);
     if(!sizes){
       const measure=(text:string)=>this.measure?.measureText(text).width??text.length*fontSize;
-      const full=noteBubbleSize(note,normalWidth,2,measure),compact=noteBubbleSize(note,compactWidth,1,measure);
+      const full=noteBubbleSize(note,normalWidth,1,measure),compact=noteBubbleSize(note,compactWidth,1,measure);
       sizes=full.text===compact.text?[full,pin]:[full,compact,pin];
       if(this.summaries.size>=256)this.summaries.clear();
       this.summaries.set(note,sizes);
@@ -280,7 +309,8 @@ export class ElementNoteBubbles{
   place(doc:BoardDocument,groups:Scene,camera:Camera,viewport:ScreenArea,occupied:readonly ScreenArea[],
     selected:ElementNoteRef|undefined,blocked:(area:ScreenArea,leader:ScreenArea)=>boolean,editing?:ElementNoteRef){
     const frame={left:viewport.left+4,top:viewport.top+4,right:viewport.right-4,bottom:viewport.bottom-4};
-    const font=`500 ${fontSize}px ${getComputedStyle(this.layer).fontFamily}`;
+    this.frame=frame;this.occupied=occupied;
+    const font=`400 ${fontSize}px ${getComputedStyle(this.layer).fontFamily}`;
     if(this.measure&&this.font!==font){this.font=font;this.measure.font=font;this.summaries.clear();}
     const candidates=targets(doc,groups,camera,frame);
     candidates.sort((a,b)=>Number(sameTarget(b.ref,selected))-Number(sameTarget(a.ref,selected)));
@@ -288,17 +318,35 @@ export class ElementNoteBubbles{
     for(const entry of candidates){
       const {ref,area,note}=entry,highlight=sameTarget(ref,selected);
       if(sameTarget(ref,editing))continue;
-      const spot=placeNoteBubble(area,frame,this.sizes(note),(box,leader)=>placed.some(other=>overlaps(box,other,3))||blocked(box,leader));
+      const spot=placeNoteBubble(area,frame,this.sizes(note),(box,leader)=>placed.some(other=>overlaps(box,other,3))||blocked(box,leader),"summary");
       if(!spot)continue;
       const key=elementNoteKey(ref);
       next.add(key);placed.push(spot.area);this.draw(key,entry,spot,highlight);
     }
     for(const [key,entry] of this.controls)if(!next.has(key)){
+      if(this.preview.parentElement===entry.button)this.preview.remove();
       entry.button.remove();entry.leader.remove();this.controls.delete(key);
       this.selected.delete(key);
     }
   }
-  private draw(key:string,target:BubbleTarget,{area,from,to,tail,size}:BubblePlacement,highlight:boolean){
+  private showPreview({button,icon,target,spot}:NoteControl){
+    const frame=this.frame;
+    if(!frame)return;
+    const {preview,previewText}=this;
+    if(preview.parentElement!==button){
+      preview.replaceChildren(icon.cloneNode(true),previewText);
+      button.append(preview);
+      preview.scrollTop=0;
+    }
+    if(previewText.textContent!==target.note)previewText.textContent=target.note;
+    preview.style.maxWidth=Math.min(204,frame.right-frame.left)+"px";
+    const {left,top,maxHeight}=notePreviewPosition(spot.area,frame,spot.tail,preview.offsetWidth,
+      Math.min(150,preview.scrollHeight),this.occupied);
+    preview.style.left=left+"px";preview.style.top=top+"px";
+    preview.style.maxHeight=Math.min(150,maxHeight)+"px";
+  }
+  private draw(key:string,target:BubbleTarget,spot:BubblePlacement,highlight:boolean){
+    const {area,from,to,tail,size}=spot;
     const {ref,name,note}=target,editable=this.actions.editable(ref);
     let entry=this.controls.get(key);
     if(!entry){
@@ -308,39 +356,43 @@ export class ElementNoteBubbles{
       icon.setAttribute("aria-hidden","true");
       use.setAttribute("href","#glyph-note");icon.append(use);
       button.type="button";button.className="element-note-bubble";button.setAttribute("aria-controls","element-note-editor");
-      const control={button,text,leader,target};
+      const control={button,icon,text,leader,target,spot};
+      const dismiss=()=>{if(this.preview.parentElement===button)this.preview.remove();};
+      button.addEventListener("pointerenter",event=>{
+        if(event.pointerType!=="touch"&&!event.buttons&&!event.shiftKey&&!event.ctrlKey&&!event.metaKey)this.showPreview(control);
+      });
+      button.addEventListener("pointerleave",dismiss);
+      button.addEventListener("focus",()=>{if(button.matches(":focus-visible"))this.showPreview(control);});
+      button.addEventListener("blur",dismiss);
       button.addEventListener("click",event=>{
-        if(event.detail===0||event instanceof PointerEvent&&event.pointerType==="touch"||!this.actions.editable(ref)){
-          this.actions.open(ref);return;
-        }
-        const additive=event.shiftKey||event.ctrlKey||event.metaKey;
-        if(!additive&&event.detail>1)this.actions.open(ref);
-        else this.select(key,control.target,additive);
+        if((event.shiftKey||event.ctrlKey||event.metaKey)&&this.actions.editable(ref))this.select(key,control.target,true);
+        else this.actions.open(ref);
       });
       button.addEventListener("keydown",event=>this.noteKeydown(event,key,control.target));
       text.dir="auto";button.append(icon,text);this.layer.append(button);this.lines.append(leader);
       entry=control;this.controls.set(key,entry);
     }
-    entry.target=target;
+    entry.target=target;entry.spot=spot;
     const {button,text,leader}=entry;
     button.style.transform=`translate(${area.left}px,${area.top}px)`;
     button.style.width=size.width+"px";button.style.height=size.height+"px";
     button.dataset.tail=tail;
-    const tailOffset=tail==="top"||tail==="bottom"?to.x-area.left:to.y-area.top;
-    button.style.setProperty("--note-tail-offset",tailOffset+"px");
     if(!editable||this.selected.get(key)?.note!==note)this.selected.delete(key);
     const selected=this.selected.has(key);
     button.toggleAttribute("data-pin",!size.text);
     button.toggleAttribute("data-anchor-selected",highlight);button.toggleAttribute("data-selected",selected);
     if(editable)button.setAttribute("aria-pressed",String(selected));else button.removeAttribute("aria-pressed");
-    button.title=editable?noteText.edit:noteText.view;
+    button.setAttribute("aria-description",editable?noteText.edit:noteText.view);
     if(text.textContent!==size.text)text.textContent=size.text;
-    button.setAttribute("aria-label",`${name}${noteText.hint}${size.text?" · "+size.text:""}`);
+    button.setAttribute("aria-label",`${name}${noteText.hint} · ${note}`);
+    if(this.preview.parentElement===button)this.showPreview(entry);
+    leader.style.display=Math.hypot(to.x-from.x,to.y-from.y)>18?"":"none";
     leader.setAttribute("x1",String(from.x));leader.setAttribute("y1",String(from.y));
     leader.setAttribute("x2",String(to.x));leader.setAttribute("y2",String(to.y));
   }
   clear(){
     this.selected.clear();
+    this.preview.remove();this.occupied=[];
     if(!this.controls.size)return;
     this.controls.clear();this.lines.replaceChildren();this.layer.replaceChildren(this.lines);
   }
