@@ -1,3 +1,4 @@
+import {tr} from "../i18n.ts";
 import {connectionMenus} from "../connector-options.ts";
 import {Control,useView,useWorkspace} from "./Controls.tsx";
 
@@ -33,11 +34,11 @@ function ConnectionMenu({menu:[key,title,options]}:{menu:typeof connectionMenus[
   </label>;
 }
 export function ConnectorTools(){
-  return <Control id="connect-tools" className="tool-strip secondary-tools" role="group" aria-label="连线与箭头" hidden>
-    <Control as="button" id="connect-snap" type="button" title="吸附到对象或节点端口，靠近边框优先贴边" aria-pressed="true">
+  return <Control id="connect-tools" className="tool-strip secondary-tools" role="group" aria-label={tr("连线与箭头")} hidden>
+    <Control as="button" id="connect-snap" type="button" title={tr("吸附到对象或节点端口，靠近边框优先贴边")} aria-pressed="true">
       <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round">
         <path d="M5 4h5v9a2 2 0 0 0 4 0V4h5v9a7 7 0 0 1-14 0ZM5 8h5m4 0h5"/>
-      </svg><span>吸附</span>
+      </svg><span>{tr("吸附")}</span>
     </Control>
     <span className="tool-sep" aria-hidden="true"/>
     {connectionMenus.map(menu=><ConnectionMenu key={menu[0]} menu={menu}/>)}

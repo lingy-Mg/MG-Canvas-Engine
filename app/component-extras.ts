@@ -1,3 +1,4 @@
+import {tr} from "./i18n.ts";
 import {offsetCalendarDate} from "../core/calendar-date.ts";
 import {btn,el} from "./interaction-ui.ts";
 import type {FaceContext} from "./component-face.ts";
@@ -30,7 +31,7 @@ export function drawSummary({box,c,title,caption,named}:FaceContext,text:string)
       const list=named(el("ol","","mc-timeline"));
       const items=text.split(/\r?\n|、/).filter(Boolean);
       for(const value of items.slice(0,100))list.append(el("li",value));
-      if(items.length>100)list.append(el("li","另有 "+(items.length-100)+" 项"));
+      if(items.length>100)list.append(el("li",tr("另有 ")+(items.length-100)+tr(" 项")));
       box.append(title,list);return true;
     }
     default:return false;
@@ -42,10 +43,10 @@ export function dateShortcuts({box,c,submit}:FaceContext){
     return [String(d.getFullYear()).padStart(4,"0"),String(d.getMonth()+1).padStart(2,"0"),String(d.getDate()).padStart(2,"0")].join("-");
   };
   const row=el("div","","mc-relative-dates");
-  if(c.kind==="date")row.append(btn("今天",()=>submit(today())));
-  else for(const n of [7,14,30])row.append(btn("近 "+n+" 天",()=>{
+  if(c.kind==="date")row.append(btn(tr("今天"),()=>submit(today())));
+  else for(const n of [7,14,30])row.append(btn(tr("近 ")+n+tr(" 天"),()=>{
     const end=today();submit(offsetCalendarDate(end,1-n),end);
   }));
-  if(!c.settings?.required)row.append(btn("清空",()=>submit("","")));
+  if(!c.settings?.required)row.append(btn(tr("清空"),()=>submit("","")));
   box.append(row);
 }

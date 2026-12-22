@@ -1,3 +1,4 @@
+import {tr} from "./i18n.ts";
 import {btn,el,input} from "./interaction-ui.ts";
 import type {FaceContext} from "./component-face.ts";
 
@@ -32,7 +33,7 @@ export function drawChoices(ctx:FaceContext,options:readonly string[],optionLabe
 function listbox({box,named,value,options,label,clearable,change}:Choices){
   const list=named(el("select","","mc-listbox"));
   list.size=Math.min(8,Math.max(2,options.length));
-  if(clearable)list.add(new Option("清空选择",""));
+  if(clearable)list.add(new Option(tr("清空选择"),""));
   for(const key of options)list.add(new Option(label(key),key));
   list.value=value;
   list.onchange=()=>change(list.value);
@@ -83,7 +84,7 @@ function navigation({box,named,options,selected,value,label,change}:Choices,vari
     group.append(button);
     return button;
   });
-  if(!items.length)group.append(el("span","暂无选项","mc-choice-empty"));
+  if(!items.length)group.append(el("span",tr("暂无选项"),"mc-choice-empty"));
   box.append(group);
 }
 
@@ -92,8 +93,8 @@ function transfer({box,named,options,c,selected,label,change}:Choices){
   group.setAttribute("role","group");
   for(const toSource of [false,true]){
     const keys=options.filter(key=>selected.has(key)===toSource);
-    const name=toSource?"已选":"待选",side=named(el("section"),name),items=el("div");
-    const action=toSource?"移出":"移入";
+    const name=toSource?tr("已选"):tr("待选"),side=named(el("section"),name),items=el("div");
+    const action=toSource?tr("移出"):tr("移入");
     side.append(el("strong",name+" · "+keys.length),items);
     for(const key of keys){
       const button=named(btn("",()=>change(key)),action+label(key));
@@ -103,7 +104,7 @@ function transfer({box,named,options,c,selected,label,change}:Choices){
       button.disabled=!!(toSource&&keys.length===1&&c.settings?.required);
       items.append(button);
     }
-    if(!keys.length)items.append(el("span","暂无选项","mc-choice-empty"));
+    if(!keys.length)items.append(el("span",tr("暂无选项"),"mc-choice-empty"));
     group.append(side);
   }
   box.append(group);
@@ -134,7 +135,7 @@ function hierarchy(state:Choices,tree:boolean){
     if(key===value)current=leaf;
   }
   if(!root.children.length){
-    box.append(named(el("span","暂无选项","mc-choice-empty")));return;
+    box.append(named(el("span",tr("暂无选项"),"mc-choice-empty")));return;
   }
   const path:Branch[]=[];
   for(let node=current;node?.parent;node=node.parent)path.unshift(node);
@@ -147,8 +148,8 @@ function cascader({caption,box,named,clearable,change}:Choices,root:Branch,path:
   group.setAttribute("role","group");box.append(group);
   function level(parent:Branch){
     const depth=parent.depth,canClear=!depth&&clearable&&path.length>0;
-    const select=named(el("select"),caption+" 第"+(depth+1)+"级");
-    const empty=new Option(canClear?"清空选择":"请选择","");
+    const select=named(el("select"),caption+tr(" 第{n}级").replace("{n}",String(depth+1)));
+    const empty=new Option(canClear?tr("清空选择"):tr("请选择"),"");
     empty.disabled=!canClear;select.add(empty);
     parent.children.forEach((node,i)=>select.add(new Option(node.name,String(i))));
     const pos=parent.children.indexOf(path[depth]);
@@ -175,7 +176,7 @@ function treeChoices({box,named,change,clearable,value}:Choices,root:Branch,path
   const tree=named(el("div","","mc-tree"));
   tree.setAttribute("role","tree");box.append(tree);
   const expanded=new Set(path.slice(0,-1));
-  if(clearable&&value)root.children.unshift({name:"清空选择",key:"",children:[],parent:root,depth:1});
+  if(clearable&&value)root.children.unshift({name:tr("清空选择"),key:"",children:[],parent:root,depth:1});
   function render(focus?:Branch){
     const visible:Branch[]=[];
     const visit=(node:Branch)=>{
@@ -223,9 +224,9 @@ function treeChoices({box,named,change,clearable,value}:Choices,root:Branch,path
 let serial=0;
 function searchChoices({box,named,root,value,options,c,selected,label,change,blocked,clearable}:Choices){
   const multiple=c.kind==="multi",menuId="mc-picker-"+(++serial);
-  const initial=multiple||!value?"":options.includes(value)?label(value):"选项已失效";
+  const initial=multiple||!value?"":options.includes(value)?label(value):tr("选项已失效");
   const frame=el("div","","mc-picker"),field=named(input(initial,"search"));
-  field.placeholder=c.settings?.help||(multiple&&value?"搜索":"搜索选项");
+  field.placeholder=c.settings?.help||(multiple&&value?tr("搜索"):tr("搜索选项"));
   field.setAttribute("role","combobox");field.setAttribute("aria-autocomplete","list");
   field.setAttribute("aria-controls",menuId);field.setAttribute("aria-expanded","false");
   const menu=named(el("div","","mc-pick-list"));
@@ -297,7 +298,7 @@ function searchChoices({box,named,root,value,options,c,selected,label,change,blo
       row.id=menuId+"-"+i;content.append(row);
     }
     if(!visible.length){
-      const empty=el("span","没有匹配的选项","mc-choice-empty");
+      const empty=el("span",tr("没有匹配的选项"),"mc-choice-empty");
       empty.setAttribute("role","status");content.append(empty);
     }
     menu.replaceChildren(content);placement="";
@@ -332,18 +333,18 @@ function searchChoices({box,named,root,value,options,c,selected,label,change,blo
   if(multiple&&value){
     const tags=el("div","","mc-picker-tags");
     for(const key of selected){
-      const remove=named(btn("",()=>{close();field.focus({preventScroll:true});change(key);}),"移除"+label(key));
+      const remove=named(btn("",()=>{close();field.focus({preventScroll:true});change(key);}),tr("移除")+label(key));
       remove.append(el("span",label(key)),el("span","×"));
       remove.disabled=!!(c.settings?.required&&selected.size===1);tags.append(remove);
     }
     frame.append(tags);
   }else if(!multiple&&value&&clearable){
-    const clear=named(btn("×",()=>pick(""),"mc-picker-clear"),"清空选择");
+    const clear=named(btn("×",()=>pick(""),"mc-picker-clear"),tr("清空选择"));
     clear.onmousedown=event=>event.preventDefault();frame.append(clear);
   }
   const expand=named(btn("",()=>{
     if(open)close();else field.click();
-  },"mc-expand"),"展开选项");
+  },"mc-expand"),tr("展开选项"));
   expand.tabIndex=-1;expand.onmousedown=event=>event.preventDefault();
   frame.append(expand);box.append(frame,menu);
 }

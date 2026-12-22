@@ -1,10 +1,11 @@
+import {localized,tr} from "./i18n.ts";
 import type {FaceContext} from "./component-face.ts";
 import {btn,el,input} from "./interaction-ui.ts";
 
-const nativeFields:Record<string,string>={
-  search:"搜索",email:"name@example.com",url:"https://example.com",tel:"电话号码",
-  time:"时间",datetime:"日期和时间",month:"月份",week:"周"
-};
+const nativeFields:Record<string,string>=localized(()=>({
+  search:tr("搜索"),email:"name@example.com",url:"https://example.com",tel:tr("电话号码"),
+  time:tr("时间"),datetime:tr("日期和时间"),month:tr("月份"),week:tr("周")
+}));
 
 /** Keep the real browser editor and its keyboard, validity and picker behavior. */
 export function drawInputs(ctx:FaceContext):boolean{
@@ -12,7 +13,7 @@ export function drawInputs(ctx:FaceContext):boolean{
   if(!variant)return false;
   if(c.kind==="textarea"&&(variant==="count"||variant==="code")){
     const area=named(el("textarea"));
-    area.value=value;area.placeholder=c.settings?.help||(variant==="code"?"输入代码":"请输入");
+    area.value=value;area.placeholder=c.settings?.help||(variant==="code"?tr("输入代码"):tr("请输入"));
     if(variant==="code"){
       // Let the code style use its monospace fallback unless the author chose a font.
       if(!ctx.item.fontFamily||ctx.item.fontFamily==="system")area.style.setProperty("--component-font","initial");
@@ -24,8 +25,8 @@ export function drawInputs(ctx:FaceContext):boolean{
       const refresh=()=>{
         // Match validateValue's code point count, including supplementary characters.
         const n=Array.from(area.value).length;
-        counter.textContent=limit?n+" / "+limit:n+" 字";
-        area.setCustomValidity(limit&&n>limit?"最多输入 "+limit+" 字":"");
+        counter.textContent=limit?n+" / "+limit:n+tr(" 字");
+        area.setCustomValidity(limit&&n>limit?tr("最多输入 ")+limit+tr(" 字"):"");
       };
       area.addEventListener("input",refresh);refresh();
       wrap.append(area,counter);box.append(title,wrap);
@@ -45,7 +46,7 @@ export function drawInputs(ctx:FaceContext):boolean{
         if(value)ctx.submit("");
       },"mc-clear");
       const refresh=()=>{clear.hidden=ctx.blocked||!field.value;};
-      named(clear,"清空"+ctx.caption);
+      named(clear,tr("清空")+ctx.caption);
       clear.onmousedown=event=>event.preventDefault();
       field.enterKeyHint="search";
       field.addEventListener("input",refresh);
@@ -63,10 +64,10 @@ function colorInput({box,title,c,caption,named,value,bindInput,submit}:FaceConte
     if(!/^(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(code))return "";
     return "#"+(code.length===3?code.replace(/./g,"$&$&"):code).toUpperCase();
   };
-  const swatch=named(input(normalize(value)||"#ff6000","color"),"选择"+caption);
+  const swatch=named(input(normalize(value)||"#ff6000","color"),tr("选择")+caption);
   const hex=named(input(value,"text",c.settings?.help||"#RRGGBB"));
   hex.spellcheck=false;hex.pattern="#[0-9A-Fa-f]{6}";
-  hex.title="输入十六进制颜色，例如 #FF6000";
+  hex.title=tr("输入十六进制颜色，例如 #FF6000");
   swatch.oninput=()=>{hex.value=swatch.value.toUpperCase();};
   swatch.onchange=()=>submit(swatch.value.toUpperCase());
   hex.addEventListener("input",()=>{
@@ -92,11 +93,11 @@ function digitInput({box,title,c,caption,named,value,blocked,submit,host}:FaceCo
   const limit=c.settings?.limit??6,count=limit>=4&&limit<=8?limit:6;
   const group=el("div","","mc-digits");
   group.setAttribute("role","group");group.setAttribute("aria-label",caption);
-  group.title="仅供演示，请勿输入真实验证码";
+  group.title=tr("仅供演示，请勿输入真实验证码");
   const digits=(s:string)=>s.normalize("NFKC").replace(/\D/g,"").slice(0,count);
   const saved=digits(value);
   const fields=Array.from({length:count},(_,i)=>{
-    const field=named(input(saved[i]??""),caption+" 第 "+(i+1)+" 位");
+    const field=named(input(saved[i]??""),caption+tr(" 第 {n} 位").replace("{n}",String(i+1)));
     field.inputMode="numeric";field.size=1;field.tabIndex=i? -1:0;
     field.setAttribute("aria-description",group.title);
     return field;
@@ -171,12 +172,12 @@ function tagInput({box,title,c,caption,named,value,blocked,submit,bindInput,host
   const tags=split(value);
   // Bound DOM cost for bulk data. Keep the entire list editable as plain text.
   if(tags.length>128||blocked){
-    const field=named(input(value,"text",c.settings?.help||"用顿号分隔标签"));
+    const field=named(input(value,"text",c.settings?.help||tr("用顿号分隔标签")));
     bindInput(field);box.append(title,field);return;
   }
-  const frame=el("div","","mc-tags"),draft=named(input("","text",c.settings?.help||"添加标签"));
+  const frame=el("div","","mc-tags"),draft=named(input("","text",c.settings?.help||tr("添加标签")));
   draft.enterKeyHint="done";
-  draft.title="输入后按回车添加，空白时按退格删除末项";
+  draft.title=tr("输入后按回车添加，空白时按退格删除末项");
   function save(list:string[]){
     const next=[...new Set(list)].join("、");
     draft.value="";
@@ -193,7 +194,7 @@ function tagInput({box,title,c,caption,named,value,blocked,submit,bindInput,host
     const remove=named(btn("×",()=>{
       draft.focus({preventScroll:true});
       save([...tags.filter((_,j)=>i!==j),...split(draft.value)]);
-    }),"移除"+caption+"中的 "+tag);
+    }),tr("移除")+caption+tr("中的 ")+tag);
     // One tab stop for the whole field. Traverse chips with the arrow keys.
     removers.push(remove);remove.tabIndex=-1;
     remove.onmousedown=event=>event.preventDefault();

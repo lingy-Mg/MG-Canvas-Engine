@@ -1,8 +1,9 @@
+import {localized,tr} from "./i18n.ts";
 import {propertyWidget} from "./property-view.ts";
 import type {LiveProperties,PropertyResult} from "./property-draft.ts";
 import type {BoardDocument} from "../core/document.ts";
 import type {EditorSession} from "../session/editor.ts";
-export const topicAlignmentChoices=[["left","左对齐"],["center","居中"],["right","右对齐"]] as const;
+export const topicAlignmentChoices=localized(()=>([["left",tr("左对齐")],["center",tr("居中")],["right",tr("右对齐")]] as const));
 export function customFields(parent:HTMLElement,key:string,label:string){
   const details=document.createElement("details"),summary=document.createElement("summary"),grid=document.createElement("div");
   details.dataset.custom=key;details.className="custom-properties";
@@ -17,7 +18,7 @@ export function describeCustom(grid:HTMLElement,live:LiveProperties,read:()=>str
 export function numberPresets(grid:HTMLElement,live:LiveProperties,editor:EditorSession,label:string,values:readonly number[],
     read:(doc:BoardDocument)=>number|undefined,change:(doc:BoardDocument,value:number)=>PropertyResult,suffix=""){
   const row=document.createElement("div");row.className="number-presets";row.setAttribute("role","group");
-  row.setAttribute("aria-label",label+"预设");grid.append(row);
+  row.setAttribute("aria-label",label+tr("预设"));grid.append(row);
   const caption=document.createElement("span");caption.textContent=label;row.append(caption);
   const buttons=values.map(value=>{
     const b=propertyWidget(row,{kind:"action",className:"preset-value",label:value+suffix,title:label+" "+value+suffix,

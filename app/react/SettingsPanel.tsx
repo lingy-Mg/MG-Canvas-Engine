@@ -1,3 +1,4 @@
+import {language,tr} from "../i18n.ts";
 import {memo,useEffect,useLayoutEffect,useMemo,useRef,useState,type KeyboardEvent} from "react";
 import {settingsFor,visibleSettings,type SettingsPage,type SettingsSurface} from "../settings-catalog.ts";
 import {BrandMark} from "./BrandMark.tsx";
@@ -10,7 +11,7 @@ const SettingsProject=memo(function SettingsProject(){
   return <div className="settings-project" title={[title.caption,status.caption].join("\n")}>
     <HeaderGlyph name="document"/>
     <div>
-      <Control as="strong" id="project-title" dir="auto">画板</Control>
+      <Control as="strong" id="project-title" dir="auto">{tr("画板")}</Control>
       <Control as="span" id="status" role="status" aria-live="polite"/>
     </div>
   </div>;
@@ -107,37 +108,37 @@ export function SettingsPanel({surface}:{surface:SettingsSurface}){
   }
 
   return <div className="settings-layout" data-surface={surface} onKeyDownCapture={keyDown}>
-    <h2 id={titleId} className="settings-title">{native&&<BrandMark/>}{web?"视图设置":"设置"}</h2>
+    <h2 id={titleId} className="settings-title">{native&&<BrandMark/>}{web?tr("视图设置"):tr("设置")}</h2>
     {native&&<form className="settings-close" method="dialog">
-      <button className="icon-button" aria-label="关闭设置"><HeaderGlyph name="close"/></button>
+      <button className="icon-button" aria-label={tr("关闭设置")}><HeaderGlyph name="close"/></button>
     </form>}
-    {web&&<Control as="button" id="view-settings-close" className="icon-button settings-close" type="button" aria-label="关闭视图设置"><HeaderGlyph name="close"/></Control>}
+    {web&&<Control as="button" id="view-settings-close" className="icon-button settings-close" type="button" aria-label={tr("关闭视图设置")}><HeaderGlyph name="close"/></Control>}
     <div className="settings-search">
       <HeaderGlyph name="search"/>
-      <input ref={search} type="search" aria-label="搜索设置" aria-keyshortcuts="Control+f Meta+f" placeholder="搜索设置"
+      <input ref={search} type="search" aria-label={tr("搜索设置")} aria-keyshortcuts="Control+f Meta+f" placeholder={tr("搜索设置")}
         value={value} autoComplete="off" spellCheck={false} onChange={event=>setValue(event.currentTarget.value)}/>
-      {value?<button type="button" className="icon-button" aria-label="清空搜索" onClick={clear}><HeaderGlyph name="close"/></button>:
+      {value?<button type="button" className="icon-button" aria-label={tr("清空搜索")} onClick={clear}><HeaderGlyph name="close"/></button>:
         surface==="windows"&&<kbd aria-hidden="true">Ctrl F</kbd>}
     </div>
-    <nav className="settings-nav" aria-label="设置分类" onKeyDown={navigate}>
+    <nav className="settings-nav" aria-label={tr("设置分类")} onKeyDown={navigate}>
       {pages.map(page=><button type="button" key={page.id} data-settings-page={page.id}
         aria-current={!query&&page===selected?"page":undefined}
         onClick={()=>show(page.id)}>
-        <HeaderGlyph name={page.icon}/><span>{page.title.slice(0,2)}<span>{page.title.slice(2)}</span></span>
+        <HeaderGlyph name={page.icon}/><span>{language()==="en"?page.title:<>{page.title.slice(0,2)}<span>{page.title.slice(2)}</span></>}</span>
       </button>)}
     </nav>
     {native&&<SettingsProject/>}
     <div className="settings-heading" role="status">
-      {query?<>搜索结果 <span>{visible.items.size} 项</span></>:selected.title}
+      {query?<>{tr("搜索结果 ")}<span>{visible.items.size}{tr(" 项")}</span></>:selected.title}
     </div>
     <div className="settings-content" ref={body}>
       {ready&&!visible.items.size&&<div className="settings-empty">
-        <HeaderGlyph name="search"/><strong>没有找到匹配的设置</strong>
-        <button type="button" className="button" onClick={clear}>返回「{selected.title}」</button>
+        <HeaderGlyph name="search"/><strong>{tr("没有找到匹配的设置")}</strong>
+        <button type="button" className="button" onClick={clear}>{tr("返回「")}{selected.title}{tr("」")}</button>
       </div>}
       {ready&&pages.map(page=><section key={page.id} aria-label={page.title} className="settings-page"
         hidden={!visible.pages.has(page.id)}>
-        {page.groups.map(group=><div className="settings-group" key={group.title} hidden={!visible.groups.has(group)}>
+        {page.groups.map(group=><div className="settings-group" key={group.items[0]?.id} hidden={!visible.groups.has(group)}>
           <h3>{query&&<span>{page.title}<HeaderGlyph name="chevron"/></span>}{group.title}</h3>
           <div className="settings-fields">
             {group.items.map(item=><SettingsField key={item.id} visible={visible.items.has(item.id)} item={item} surface={surface}/>)}

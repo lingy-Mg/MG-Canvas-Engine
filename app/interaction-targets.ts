@@ -1,3 +1,4 @@
+import {tr} from "./i18n.ts";
 import {bindCell,address} from "../core/binding-keys.ts";
 import type {Reference} from "../core/interactions.ts";
 import type {BoardDocument} from "../core/document.ts";
@@ -17,36 +18,36 @@ export function targets(doc:BoardDocument,hidden:ReadonlySet<string>){
       while(stack.length){
         const entry=stack.pop()!,t=item.topics[entry.key],columns=t.structureData?.columns;
         const tree=columns?.length?{id:t.id,columns}:entry.tree;
-        list.push({ref:{id,topicId:t.id},tree,name:(tree?"树型表格":"任务")+" · "+mapName+" / "+t.text.slice(0,48)});
+        list.push({ref:{id,topicId:t.id},tree,name:(tree?tr("树型表格"):tr("任务"))+" · "+mapName+" / "+t.text.slice(0,48)});
         for(let i=t.childIds.length-1;i>=0;i--)stack.push({key:t.childIds[i],tree});
       }
     }else if(item.kind==="table"){
-      list.push({table:item,ref:bindCell(item,0,0),name:"表格 · "+(item.cells[0][0].text||id)});
-      list.push({table:item,ref:{id},name:"整张表格 · "+(item.cells[0][0].text||id)});
+      list.push({table:item,ref:bindCell(item,0,0),name:tr("表格 · ")+(item.cells[0][0].text||id)});
+      list.push({table:item,ref:{id},name:tr("整张表格 · ")+(item.cells[0][0].text||id)});
     }else if(["text","shape","connector","section","path"].includes(item.kind)){
-      const title=item.kind==="text"?item.text:item.kind==="section"?item.title:"label" in item?item.label:"路径";
-      const type=item.interaction?componentName(item.interaction):item.kind==="text"?"文字":item.kind==="section"?"区域":"元素";
+      const title=item.kind==="text"?item.text:item.kind==="section"?item.title:"label" in item?item.label:tr("路径");
+      const type=item.interaction?componentName(item.interaction):item.kind==="text"?tr("文字"):item.kind==="section"?tr("区域"):tr("元素");
       list.push({ref:{id},name:type+" · "+(title||id).slice(0,65)});
-    }else list.push({ref:{id},name:"定位 · "+item.kind+" · "+id});
+    }else list.push({ref:{id},name:tr("定位 · ")+item.kind+" · "+id});
   }
   return list;
 }
 export function picker(list:Target[],initial:Reference|undefined,label:string,empty:string,host?:Host){
-  const search=input("","search","输入名称或 ID 查找目标"),select=el("select"),cell=row();
+  const search=input("","search",tr("输入名称或 ID 查找目标")),select=el("select"),cell=row();
   const r=input(String((initial?.row??0)+1),"number"),c=input(String((initial?.col??0)+1),"number");
-  r.min=c.min="1";r.max=c.max="256";cell.append(labelled("行",r),labelled("列",c));
+  r.min=c.min="1";r.max=c.max="256";cell.append(labelled(tr("行"),r),labelled(tr("列"),c));
   let current=initial;
   if(initial?.row!==undefined){
     const table=list.find(t=>t.ref.id===initial.id)?.table,pos=table&&address(table,initial);
     if(pos){r.value=String(pos.row+1);c.value=String(pos.col+1);}
     else current={...initial,lost:true};
   }
-  const column=el("select"),colRow=labelled("树型表格列",column);
+  const column=el("select"),colRow=labelled(tr("树型表格列"),column);
   function showColumns(){
     const tree=current?.topicId&&list.find(t=>t.ref.id===current!.id&&t.ref.topicId===current!.topicId)?.tree;
     colRow.hidden=!tree;
     if(!tree)return;
-    column.replaceChildren(new Option("主题本身",""),...tree.columns.map(c=>new Option(c.title,c.id)));
+    column.replaceChildren(new Option(tr("主题本身"),""),...tree.columns.map(c=>new Option(c.title,c.id)));
     column.value=current?.columnId??"";
   }
   column.onchange=()=>{
@@ -62,7 +63,7 @@ export function picker(list:Target[],initial:Reference|undefined,label:string,em
     if(current){
       const index=list.findIndex(t=>!current?.lost&&t.ref.id===current?.id&&t.ref.topicId===current?.topicId&&(t.ref.row===undefined)===(current?.row===undefined));
       selected=String(index);
-      options.push(new Option(index<0?"⚠ 已失效 · "+current.id:list[index].name+" · "+(current.topicId??current.id),selected));
+      options.push(new Option(index<0?tr("⚠ 已失效 · ")+current.id:list[index].name+" · "+(current.topicId??current.id),selected));
     }
     for(let i=0;options.length<102&&i<list.length;i++){
       const t=list[i];
@@ -71,7 +72,7 @@ export function picker(list:Target[],initial:Reference|undefined,label:string,em
     }
     select.replaceChildren(...options);select.value=selected;cell.hidden=current?.row===undefined;
   }
-  if(host)box.append(btn("画布点选",()=>{
+  if(host)box.append(btn(tr("画布点选"),()=>{
     const panel=box.closest("dialog");
     if(!panel)return;
     const scope=new AbortController(),opts={signal:scope.signal,capture:true};

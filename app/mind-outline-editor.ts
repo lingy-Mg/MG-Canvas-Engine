@@ -1,3 +1,4 @@
+import {tr} from "./i18n.ts";
 import {scope} from "./shortcut-commands.ts";
 import type {Shortcuts} from "./shortcuts.ts";
 import type {Id,MindMap} from "../core/document.ts";
@@ -383,7 +384,7 @@ export class MindOutlineEditor{
     try{
       return this.editor.commitEdit({label,patches:[{op:"putObject",value:next}]},this.editor.generation,[map.id]);
     }catch(error){
-      this.actions.notice(error instanceof Error?error.message:"无法更改所选分支");return false;
+      this.actions.notice(error instanceof Error?error.message:tr("无法更改所选分支"));return false;
     }
   }
   destination(order:BranchOrder){
@@ -424,7 +425,7 @@ export class MindOutlineEditor{
       rows.slice(0,position).reverse().find(row=>!plan.all.has(row.topic.id));
     const next=adjacent?.topic.id??parentIndex(map).get(plan.roots[0])??map.rootId;
     if(plan.commit()){this.select(next);return true;}
-    this.sync(true);this.focus();this.actions.notice("画板或锁定状态已变化，未删除主题。");return false;
+    this.sync(true);this.focus();this.actions.notice(tr("画板或锁定状态已变化，未删除主题。"));return false;
   }
   async clipboard(action:"cut"|"copy"|"paste",contents?:ClipboardContents){
     const body=this.view?.body,map=this.currentMap();
@@ -443,13 +444,13 @@ export class MindOutlineEditor{
       if(!group)return;
       await this.actions.write(map,group.all,cut);
       if(!current()){
-        if(cut&&this.shows(map))this.actions.notice("选区已变化，保留原分支。");
+        if(cut&&this.shows(map))this.actions.notice(tr("选区已变化，保留原分支。"));
         return;
       }
       if(plan&&!this.applyRemoval(plan))return;
-      this.actions.notice((cut?"已剪切":"已复制")+" "+group.all.size+" 个主题");
+      this.actions.notice((cut?tr("已剪切"):tr("已复制"))+" "+group.all.size+tr(" 个主题"));
     }catch(error){
-      if(current())this.actions.notice((action==="cut"?"剪切失败，保留原分支。":action==="copy"?"复制失败。":"粘贴失败。")+
+      if(current())this.actions.notice((action==="cut"?tr("剪切失败，保留原分支。"):action==="copy"?tr("复制失败。"):tr("粘贴失败。"))+
         (error instanceof Error?error.message:""));
     }
   }
@@ -475,7 +476,7 @@ export class MindOutlineEditor{
     if(!roots)return;
     const complete=roots.some(root=>!body.completed.has(root));
     const changed=withBranchesCompleted(map,roots,complete);
-    if(this.commit(map,changed,complete?"完成脑图任务":"重开脑图任务")&&this.unfinished){
+    if(this.commit(map,changed,complete?tr("完成脑图任务"):tr("重开脑图任务"))&&this.unfinished){
       const next=this.view!.body!;
       this.select(next.rows[Math.min(body.position,next.rows.length-1)].topic.id);
     }else this.focus();
@@ -606,7 +607,7 @@ export class MindOutlineEditor{
     const drop={target:id,place};
     if(!branchMove(map,drag.roots,drop))return;
     drag.target=row;drag.drop=drop;row.dataset.outlineDrop=place;
-    row.dataset.dropLabel=place==="before"?"放到上方":place==="after"?"放到下方":"移入「"+this.index!.byId.get(id)!.caption+"」";
+    row.dataset.dropLabel=place==="before"?tr("放到上方"):place==="after"?tr("放到下方"):tr("移入「")+this.index!.byId.get(id)!.caption+"」";
     if(place==="child"&&row.getAttribute("aria-expanded")==="false"){
       drag.timer=setTimeout(()=>{
         if(this.drag!==drag||drag.target!==row||!row.isConnected)return;

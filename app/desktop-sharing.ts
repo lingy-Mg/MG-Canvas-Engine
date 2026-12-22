@@ -1,3 +1,4 @@
+import {tr} from "./i18n.ts";
 import {invoke} from "@tauri-apps/api/core";
 import {getDesktopVersion} from "./desktop-bridge.ts";
 import {allocateId} from "../core/id.ts";
@@ -54,8 +55,6 @@ type Room={
   inbox:EditInbox<Message>;outgoing:Map<number,string>;lastPointer?:string;
 };
 const command=<T=void>(kind:string,args:object={})=>invoke<T>("desktop_share",{action:{kind,...args}});
-const disconnected="连接已断开，当前窗口保留本地副本。";
-const unavailable="无法加入。请检查邀请是否有效、网络是否互通，以及防火墙是否允许连接。";
 
 export function attachSharing(hooks:Hooks){
   const {ui,editor,signal,canvas}=hooks;
@@ -107,12 +106,12 @@ export function attachSharing(hooks:Hooks){
   }
   function fail(r:Room){
     if(room!==r)return;
-    stop(r.host?"共享连接已关闭。":r.guest?disconnected:unavailable);
+    stop(r.host?tr("共享连接已关闭。"):r.guest?tr("连接已断开，当前窗口保留本地副本。"):tr("无法加入。请检查邀请是否有效、网络是否互通，以及防火墙是否允许连接。"));
   }
   function local(){
     const r=room;
     if(!r||applying)return;
-    if(r.generation!==editor.generation){stop("已切换画板，共享已结束。");return;}
+    if(r.generation!==editor.generation){stop(tr("已切换画板，共享已结束。"));return;}
     try{
       if(r.host){
         const before=r.host.document,decision=r.host.local();
@@ -120,7 +119,7 @@ export function attachSharing(hooks:Hooks){
       }
       const edit=r.guest?.local();
       if(edit)r.streams.get(0)?.send(edit);
-    }catch{stop("无法同步这次修改。已停止共享并保留当前画板。");}
+    }catch{stop(tr("无法同步这次修改。已停止共享并保留当前画板。"));}
   }
   function changed(){
     if(applying)return;
@@ -145,7 +144,7 @@ export function attachSharing(hooks:Hooks){
     }else display({people});
     r.views.update(me!,people);
     if(leader!==undefined&&previous.find(p=>p.id===me)?.following!==leader)
-      notify("正在跟随"+memberLabel(leader,people)+"，平移、缩放或按 Esc 退出。",true);
+      notify(tr("正在跟随")+memberLabel(leader,people)+tr("，平移、缩放或按 Esc 退出。"),true);
     for(const id of r.pointers.keys())if(!people.some(p=>p.id===id))r.pointers.delete(id);
     paint();
   }
@@ -187,7 +186,7 @@ export function attachSharing(hooks:Hooks){
       stream.send({kind:"welcome",me:peer,people:[0,...r.streams.keys()],version:r.version,
         views:realtime?1:undefined,names:realtime?1:undefined,fileScroll:realtime?1:undefined,
         filePositions:realtime?hooks.files.snapshot(r.host.document):undefined,snapshot:r.host.snapshot()});
-      const warning=realtime?undefined:versionWarning(r.version,undefined,"成员 "+peer);
+      const warning=realtime?undefined:versionWarning(r.version,undefined,tr("成员 ")+peer);
       roster(r,[...view.read().people,{id:peer,ip,views:false,versionWarning:warning}]);
       if(warning&&!dialog.open)notify(warning);
       if(!realtime){
@@ -212,7 +211,7 @@ export function attachSharing(hooks:Hooks){
         else publish(r,before,decision,proposal.ticket);
       }else if(r.guest){
         const {conflict,next}=r.guest.receive(message as Decision|Ack);
-        if(conflict)notify("同一内容已有新修改，未能合并这次操作。已显示主持人确认的版本。");
+        if(conflict)notify(tr("同一内容已有新修改，未能合并这次操作。已显示主持人确认的版本。"));
         if(next)r.streams.get(0)?.send(next);
       }
     }finally{applying=false;}
@@ -223,7 +222,7 @@ export function attachSharing(hooks:Hooks){
       if(!isImageAsset(meta))continue;
       const image=await decodeBrowserImage(bytes,{mime:meta.mime,width:meta.pixelWidth,height:meta.pixelHeight},{signal:r.events.signal});
       releaseBitmap(image.handle);
-      if(image.width!==meta.pixelWidth||image.height!==meta.pixelHeight)throw Error("图片尺寸不一致。");
+      if(image.width!==meta.pixelWidth||image.height!==meta.pixelHeight)throw Error(tr("图片尺寸不一致。"));
     }
   }
   async function receive(r:Room,peer:number,message:Message,stream:ShareStream,size=stream.receivedLength){
@@ -241,7 +240,7 @@ export function attachSharing(hooks:Hooks){
       const project=openSnapshot(snapshot);
       await checkImages(r,project.assets);
       if(room!==r)return;
-      if(!hooks.blank()||hooks.blocked()||editor.generation!==r.generation)return stop("当前窗口已有修改，未替换画板。请重新打开邀请。");
+      if(!hooks.blank()||hooks.blocked()||editor.generation!==r.generation)return stop(tr("当前窗口已有修改，未替换画板。请重新打开邀请。"));
       const people=readMembers(message.people,undefined,message.me,r.ip,r.localIp);
       r.offered=stream.realtime&&message.views===1;
       applying=true;
@@ -258,7 +257,7 @@ export function attachSharing(hooks:Hooks){
       }
       if(stream.realtime)stream.send({kind:"ready",views:r.offered?1:undefined,version:r.version,fileScroll:r.files.enabled(peer)?1:undefined,
         name:r.offered&&message.names===1?r.name:undefined});
-      dialog.close();canvas.focus({preventScroll:true});notify("已加入共享画板。");
+      dialog.close();canvas.focus({preventScroll:true});notify(tr("已加入共享画板。"));
       return;
     }
     if(message.kind==="ready"&&r.host&&stream.realtime){
@@ -267,7 +266,7 @@ export function attachSharing(hooks:Hooks){
       await command("ready",{id:r.id,peer});
       if(room!==r||!r.streams.has(peer))return;
       if(message.fileScroll===1)r.files.enable(peer,stream,r.host.document);
-      const warning=versionWarning(r.version,message.version,"成员 "+peer);
+      const warning=versionWarning(r.version,message.version,tr("成员 ")+peer);
       const views=message.views===1,name=views?shareName(message.name):undefined;
       roster(r,view.read().people.map(p=>p.id===peer?{...p,views,name,versionWarning:warning}:p));
       if(warning&&!dialog.open)notify(warning);
@@ -336,7 +335,7 @@ export function attachSharing(hooks:Hooks){
       if(room===r&&view.read().manual===pending)display({manual:{address:applied.forward.address,applied}});
     }catch(error){
       if(room===r&&view.read().manual===pending)display({manual:{address:pending.address,
-        error:typeof error==="string"?error:"无法更新外网邀请，请检查地址和端口。"}});
+        error:typeof error==="string"?error:tr("无法更新外网邀请，请检查地址和端口。")}});
     }
   }
   async function mapPort(r:Room,enabled:boolean,manual?:ShareView["manual"]){
@@ -345,14 +344,14 @@ export function attachSharing(hooks:Hooks){
     display({autoMap:enabled,manual,mapping:{state:enabled?"starting":"stopping"},message:undefined});
     try{await command("mapping",{id:r.id,enabled});}
     catch{
-      if(room===r)display({autoMap:!enabled,manual:previous.manual,mapping:previous.mapping,message:"更改映射失败，请重试。"});
+      if(room===r)display({autoMap:!enabled,manual:previous.manual,mapping:previous.mapping,message:tr("更改映射失败，请重试。")});
     }
   }
   function mapped(report:Report){
     const previous=view.read().mapping;
     if(previous?.state==="stopping"&&report.state!=="off")return;
     const changed=report.state==="active"&&previous?.state==="active"&&previous.link!==report.link;
-    const message=changed?"外网地址或端口已更改，请重新复制邀请。":undefined;
+    const message=changed?tr("外网地址或端口已更改，请重新复制邀请。"):undefined;
     display({mapping:report,autoMap:report.state==="active",message});
     if(!dialog.open){
       const text=message??(report.state==="failed"?report.message:report.state==="off"?report.warning:undefined);
@@ -402,7 +401,7 @@ export function attachSharing(hooks:Hooks){
                 if(message.kind==="pointer")continue; // Legacy previews also travel on this channel.
                 const size=stream.receivedLength;
                 if(!withinInboxLimit(r.review.queued.length+1,r.review.size+size))
-                  return stop("等待确认期间画板修改过多，请重新打开邀请。");
+                  return stop(tr("等待确认期间画板修改过多，请重新打开邀请。"));
                 r.review.size+=size;
                 r.review.queued.push({message,size});
               }else await receive(r,peer,message,stream);
@@ -415,12 +414,12 @@ export function attachSharing(hooks:Hooks){
   async function start(invitation?:Invitation){
     if(room||signal.aborted)return;
     const name=invitation?shareName(dialog.querySelector<HTMLInputElement>("#share-name")?.value):undefined;
-    if(invitation&&!name)return display({message:"请输入加入共享时使用的名称。"});
-    if(hooks.blocked())return display({message:"请先完成当前编辑或文件操作。"});
-    if(invitation&&(!hooks.blank()||editor.generation!==pendingGeneration))return stop("画板已更改，请重新打开邀请。");
+    if(invitation&&!name)return display({message:tr("请输入加入共享时使用的名称。")});
+    if(hooks.blocked())return display({message:tr("请先完成当前编辑或文件操作。")});
+    if(invitation&&(!hooks.blank()||editor.generation!==pendingGeneration))return stop(tr("画板已更改，请重新打开邀请。"));
     const draft=view.read(),localOnly=!invitation&&!!draft.localOnly;
     const manual=localOnly||invitation?undefined:draft.manual;
-    if(manual&&!manual.address.trim())return display({manual:{...manual,error:"请填写服务器地址和外部端口。"}});
+    if(manual&&!manual.address.trim())return display({manual:{...manual,error:tr("请填写服务器地址和外部端口。")}});
     const id=allocateId("share");
     const events=new AbortController();
     const r:Room={id,events,name,generation:editor.generation,streams:new Map(),pointers:new Map(),outgoing:new Map(),
@@ -454,7 +453,7 @@ export function attachSharing(hooks:Hooks){
       void poll(r);
     }catch(error){
       if(room!==r)return;
-      const message=typeof error==="string"?error:"无法启动共享。";
+      const message=typeof error==="string"?error:tr("无法启动共享。");
       stop(message);
       // A retry must not silently turn an explicitly disabled mapping back on.
       if(!invitation)view.set({...draft,message});
@@ -564,7 +563,7 @@ export function attachSharing(hooks:Hooks){
       if(room===r)dialog.close();
     }catch{
       if(room!==r)return;
-      const message="无法打开成员窗口，请重试。";
+      const message=tr("无法打开成员窗口，请重试。");
       if(dialog.open)display({message});else notify(message);
     }
   });
@@ -573,13 +572,13 @@ export function attachSharing(hooks:Hooks){
   ui.on("share-stop","click",()=>{
     const pending=room?.guest?.waiting;
     stop();dialog.close();
-    if(pending)notify("离开时仍有修改未确认同步，请保留本地副本。");
+    if(pending)notify(tr("离开时仍有修改未确认同步，请保留本地副本。"));
   });
   ui.on("share-open","click",()=>{
     const input=dialog.querySelector<HTMLInputElement>("#share-input");
     if(!input?.value.trim())return;
     void command("open",{link:input.value.trim()}).then(()=>{if(input.isConnected)dialog.close();},
-      ()=>{if(input.isConnected)display({message:"无法打开邀请，请检查链接是否完整。"});});
+      ()=>{if(input.isConnected)display({message:tr("无法打开邀请，请检查链接是否完整。")});});
   });
   ui.on("share-copy","click",async()=>{
     const link=invitationLink(view.read());
@@ -594,7 +593,7 @@ export function attachSharing(hooks:Hooks){
       if(invitationLink(view.read())!==link)return;
       show();
       dialog.querySelector<HTMLInputElement>("#share-link")?.select();
-      display({copiedLink:undefined,message:"请按 Ctrl+C 复制选中的链接。"});
+      display({copiedLink:undefined,message:tr("请按 Ctrl+C 复制选中的链接。")});
     }
   });
   signal.addEventListener("abort",()=>{clearTimeout(noticeTimer);stop();dispose();},{once:true});

@@ -1,3 +1,4 @@
+import {localized,tr} from "./i18n.ts";
 import type {MindMap} from "../core/document.ts";
 import {screenToWorld,worldToScreen,type Camera,type Point} from "../core/geometry.ts";
 import {similarity} from "../core/similarity.ts";
@@ -6,8 +7,20 @@ import {mapLocalPoint} from "../features/mindmap-layout.ts";
 import {beginTimelineDrag,previewTimelineDrag,type TimelineGrip,type TimelinePreview} from "../features/timeline-drag.ts";
 import type {TimelinePick} from "../scene/timeline-picks.ts";
 
+const timelineText=localized(()=>({
+  create:tr("新增时间点"),
+  untitled:tr("未命名主题"),
+  later:tr("推后 "),
+  earlier:tr("提前 "),
+  days:tr(" 天"),
+  original:tr("原日期"),
+  period:tr("拖出时间段"),
+  drag:tr("拖动改期"),
+  to:tr(" 至 "),
+}));
+
 type Feedback={map:MindMap;topicId:string;point:Point;camera:Camera;grip:TimelineGrip;preview:TimelinePreview};
-const labels={move:"移动",start:"调整开始",end:"调整结束",create:"新增时间段"};
+const labels=localized(()=>({move:tr("移动"),start:tr("调整开始"),end:tr("调整结束"),create:tr("新增时间段")}));
 
 export function timelineCursor(map:MindMap,grip:TimelineGrip,moving=false){
   if(grip.mode==="create")return "crosshair";
@@ -61,10 +74,10 @@ export class TimelineFeedback{
     this.guide.style.width=length+"px";
     this.guide.style.transform="translate("+a.x+"px,"+a.y+"px) rotate("+Math.atan2(b.y-a.y,b.x-a.x)+"rad)";
     this.guide.dataset.ends=String(length>0&&(moving||grip.resizable));
-    const name=mode==="create"?"新增时间点":map.topics[topicId].text||"未命名主题";
-    const change=delta>0?"推后 "+delta+" 天":delta<0?"提前 "+-delta+" 天":"原日期";
-    const action=moving?(mode==="move"?change:labels[mode]):mode==="create"?"拖出时间段":mode==="move"?"拖动改期":labels[mode];
-    const dates=endDate?date+" 至 "+endDate+" · "+days+" 天":date;
+    const name=mode==="create"?timelineText.create:map.topics[topicId].text||timelineText.untitled;
+    const change=delta>0?timelineText.later+delta+timelineText.days:delta<0?timelineText.earlier+-delta+timelineText.days:timelineText.original;
+    const action=moving?(mode==="move"?change:labels[mode]):mode==="create"?timelineText.period:mode==="move"?timelineText.drag:labels[mode];
+    const dates=endDate?date+timelineText.to+endDate+" · "+days+timelineText.days:date;
     if(this.title.textContent!==name)this.title.textContent=name;
     if(this.action.textContent!==action)this.action.textContent=action;
     if(this.dates.textContent!==dates)this.dates.textContent=dates;

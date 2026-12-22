@@ -1,3 +1,4 @@
+import {localized,tr} from "./i18n.ts";
 import {canArrange} from "../features/arrange.ts";
 import type {ArrangeCommand} from "../features/arrange.ts";
 import {commonTopicAlignment,getMap,planTopicAlignment} from "../features/mindmap.ts";
@@ -8,16 +9,16 @@ import {topicAlignmentChoices} from "./property-choices.ts";
 
 // Keep the canvas context menu, keyboard bindings and Windows menu in sync.
 export type ArrangeMenuCommand=readonly [ArrangeCommand,string,string?];
-export const layerArrangeGroup=[["front","置于顶层","Shift+]"],["forward","上移一层","]"],["backward","下移一层","["],["back","置于底层","Shift+["]] as const;
-export const geometryArrangeGroups=[
-  [["left","左对齐","Alt+A"],["center","水平居中","Alt+H"],["right","右对齐","Alt+D"],
-    ["top","顶对齐","Alt+W"],["middle","垂直居中","Alt+V"],["bottom","底对齐","Alt+S"]],
-  [["distribute-x","水平等距分布","Alt+Shift+H"],["distribute-y","垂直等距分布","Alt+Shift+V"]],
-  [["same-width","等宽"],["same-height","等高"],["same-size","等宽高"]],
-  [["stack-x","排成一行"],["stack-y","排成一列"]],
-] as const satisfies readonly (readonly ArrangeMenuCommand[])[];
+export const layerArrangeGroup=localized(()=>([["front",tr("置于顶层"),"Shift+]"],["forward",tr("上移一层"),"]"],["backward",tr("下移一层"),"["],["back",tr("置于底层"),"Shift+["]] as const));
+export const geometryArrangeGroups=localized(()=>([
+  [["left",tr("左对齐"),"Alt+A"],["center",tr("水平居中"),"Alt+H"],["right",tr("右对齐"),"Alt+D"],
+    ["top",tr("顶对齐"),"Alt+W"],["middle",tr("垂直居中"),"Alt+V"],["bottom",tr("底对齐"),"Alt+S"]],
+  [["distribute-x",tr("水平等距分布"),"Alt+Shift+H"],["distribute-y",tr("垂直等距分布"),"Alt+Shift+V"]],
+  [["same-width",tr("等宽")],["same-height",tr("等高")],["same-size",tr("等宽高")]],
+  [["stack-x",tr("排成一行")],["stack-y",tr("排成一列")]],
+] as const satisfies readonly (readonly ArrangeMenuCommand[])[]));
 
-const topicAlignments=topicAlignmentChoices.map(([align,label])=>({align,label,command:`topic-align-${align}` as const}));
+const topicAlignments=localized(()=>(topicAlignmentChoices.map(([align,label])=>({align,label,command:`topic-align-${align}` as const}))));
 type TopicAlignCommand=typeof topicAlignments[number]["command"];
 export type DesktopMenuCommand=ArrangeCommand|TopicAlignCommand|"cut"|"copy"|"paste"|"duplicate"|"delete"|"select-all"|"copy-board-markdown"|"group"|"ungroup"|"enter"|"leave"|"lock"|"unlock"|"unlock-all"|"wrap-section"|"separate";
 type Item={command:DesktopMenuCommand;label:string;disabled:boolean;pressed?:boolean};
@@ -46,20 +47,20 @@ export function desktopMenuSections(kind:DesktopMenuKind,editor:EditorSession,co
   const selected=!placing&&editor.selectedIds.length>0,locked=editor.selectionLocked;
   if(kind==="edit"){
     const canWrite=selected&&!locked,root=topic&&getMap(editor,topic.mapId)?.rootId===topic.topicId;
-    const remove=cells?"清空单元格":waypoint?"删除拐点":root?"删除整张脑图":topic?"删除分支":"删除";
+    const remove=cells?tr("清空单元格"):waypoint?tr("删除拐点"):root?tr("删除整张脑图"):topic?tr("删除分支"):tr("删除");
     return [
       {items:[
-        {command:"cut",label:"剪切",disabled:!canWrite||!!root},
-        {command:"copy",label:"复制",disabled:!selected},
-        {command:"paste",label:"粘贴",disabled:placing||cells&&locked},
+        {command:"cut",label:tr("剪切"),disabled:!canWrite||!!root},
+        {command:"copy",label:tr("复制"),disabled:!selected},
+        {command:"paste",label:tr("粘贴"),disabled:placing||cells&&locked},
       ]},
       {items:[
-        {command:"duplicate",label:"创建副本",disabled:!selected||cells||!!topic},
+        {command:"duplicate",label:tr("创建副本"),disabled:!selected||cells||!!topic},
         {command:"delete",label:remove,disabled:!canWrite},
       ]},
       {items:[
-        {command:"select-all",label:cells?"选择整张表格":"全选可见对象",disabled:!editor.doc.order.some(id=>!editor.isHidden(id))},
-        {command:"copy-board-markdown",label:"复制整板为 Markdown",disabled:!editor.doc.order.length},
+        {command:"select-all",label:cells?tr("选择整张表格"):tr("全选可见对象"),disabled:!editor.doc.order.some(id=>!editor.isHidden(id))},
+        {command:"copy-board-markdown",label:tr("复制整板为 Markdown"),disabled:!editor.doc.order.length},
       ]},
     ];
   }
@@ -68,35 +69,35 @@ export function desktopMenuSections(kind:DesktopMenuKind,editor:EditorSession,co
     command,label,disabled:!enabled||!canArrange(editor,command),
   }));
   const grouping:Item[]=[];
-  const labels={group:"创建分组",ungroup:"取消分组",enter:"编辑组成员",leave:"退出组内编辑"};
+  const labels={group:tr("创建分组"),ungroup:tr("取消分组"),enter:tr("编辑组成员"),leave:tr("退出组内编辑")};
   for(const command of ["group","ungroup","enter","leave"] as const)if(groups.includes(command))
     grouping.push({command,label:labels[command],disabled:!geometry});
   if(!grouping.length)grouping.push({command:"group",label:labels.group,disabled:true});
-  if(editor.prepareAvoidance)grouping.push({command:"separate",label:"分开已有重叠…",disabled:placing});
+  if(editor.prepareAvoidance)grouping.push({command:"separate",label:tr("分开已有重叠…"),disabled:placing});
   const locks:Item[]=[];
   const all=selected&&editor.lockedSelectionCount===editor.selectedIds.length;
-  locks.push({command:"lock",label:all?"解锁所选对象":"锁定所选对象",disabled:!objects||!!editor.selectedTopics.size});
-  if(locked&&!all)locks.push({command:"unlock",label:"解锁所选对象",disabled:!objects});
-  if(editor.lockCount)locks.push({command:"unlock-all",label:"解锁全部对象",disabled:placing});
+  locks.push({command:"lock",label:all?tr("解锁所选对象"):tr("锁定所选对象"),disabled:!objects||!!editor.selectedTopics.size});
+  if(locked&&!all)locks.push({command:"unlock",label:tr("解锁所选对象"),disabled:!objects});
+  if(editor.lockCount)locks.push({command:"unlock-all",label:tr("解锁全部对象"),disabled:placing});
   const [front,forward,backward,back]=actions(layerArrangeGroup,objects);
   const targets=objects?topicTargets(editor,topic):undefined;
-  const layers:Section={title:targets?"整张脑图的图层顺序":"图层顺序",hint:!selected?"请先选择对象":undefined,
+  const layers:Section={title:targets?tr("整张脑图的图层顺序"):tr("图层顺序"),hint:!selected?tr("请先选择对象"):undefined,
     layout:"layers",items:[front,back,forward,backward]};
-  const wrap:Item={command:"wrap-section",label:"为选区创建区域框",disabled:!objects||!editor.selectedIds.some(id=>editor.doc.objects[id]?.kind!=="section")};
+  const wrap:Item={command:"wrap-section",label:tr("为选区创建区域框"),disabled:!objects||!editor.selectedIds.some(id=>editor.doc.objects[id]?.kind!=="section")};
   if(targets){
     const current=commonTopicAlignment(editor.doc,targets);
-    return [layers,{title:"节点文字对齐",hint:locked?"选区已锁定":current?undefined:"多种对齐方式",layout:"align",
+    return [layers,{title:tr("节点文字对齐"),hint:locked?tr("选区已锁定"):current?undefined:tr("多种对齐方式"),layout:"align",
       items:topicAlignments.map(({command,label,align})=>({command,label,pressed:current===align,disabled:locked||editor.busy}))},
-      {items:[{...locks[0],label:"锁定整张脑图",disabled:!objects||editor.selectedIds.length!==1},wrap]}];
+      {items:[{...locks[0],label:tr("锁定整张脑图"),disabled:!objects||editor.selectedIds.length!==1},wrap]}];
   }
   const [align,distribute,size,stack]=geometryArrangeGroups.map(commands=>actions(commands,geometry));
-  const hint=locked?"选区已锁定":cells?"请先选中整张表格":!geometry||align[0].disabled?"按住 Shift 多选":
-    distribute[0].disabled?"至少 3 个对象可等距":undefined;
+  const hint=locked?tr("选区已锁定"):cells?tr("请先选中整张表格"):!geometry||align[0].disabled?tr("按住 Shift 多选"):
+    distribute[0].disabled?tr("至少 3 个对象可等距"):undefined;
   return [
     layers,
-    {title:"对齐与分布",hint,layout:"align",items:align},
+    {title:tr("对齐与分布"),hint,layout:"align",items:align},
     {items:distribute},
-    {title:"匹配尺寸",hint:"以首选对象为准",layout:"align",items:size},
+    {title:tr("匹配尺寸"),hint:tr("以首选对象为准"),layout:"align",items:size},
     {layout:"layers",items:stack},
     {items:[...grouping,...locks,wrap]},
   ];

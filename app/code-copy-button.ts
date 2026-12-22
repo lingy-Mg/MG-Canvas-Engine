@@ -1,3 +1,4 @@
+import {tr} from "./i18n.ts";
 export type CopyCode=(source:string)=>Promise<boolean>;
 
 export const codeCopyInset=4;
@@ -7,7 +8,7 @@ export function codeCopyButton(copy:()=>Promise<boolean>){
   const button=document.createElement("button");
   button.type="button";
   button.className="code-copy";
-  button.title="复制代码";
+  button.title=tr("复制代码");
   button.setAttribute("aria-label",button.title);
   const svg=document.createElementNS("http://www.w3.org/2000/svg","svg");
   svg.setAttribute("viewBox","0 0 24 24");
@@ -20,12 +21,12 @@ export function codeCopyButton(copy:()=>Promise<boolean>){
   button.addEventListener("click",async ()=>{
     if(!await copy()||!button.isConnected)return;
     icon.setAttribute("href","#glyph-check");
-    button.title="已复制";
+    button.title=tr("已复制");
     button.dataset.copied="";
     clearTimeout(reset);
     reset=setTimeout(()=>{
       icon.setAttribute("href","#glyph-copy");
-      button.title="复制代码";
+      button.title=tr("复制代码");
       delete button.dataset.copied;
     },1600);
   });

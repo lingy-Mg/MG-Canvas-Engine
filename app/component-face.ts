@@ -1,3 +1,4 @@
+import {tr} from "./i18n.ts";
 import {fontChoice} from "../platform/text-metrics.ts";
 import {standardFill,type Component} from "../features/components.ts";
 import {contrastInk,paintWithContrast} from "../platform/theme.ts";
@@ -66,8 +67,8 @@ export function drawFace(root:HTMLElement,item:Component,host:Host,actions:Compo
   root.dataset.size=p?.size??"default";
   root.dataset.feedback=p?.feedback??"";
   box.setAttribute("aria-busy",String(loading));
-  root.title=invalid?"目标不可用，请检查脚本中的对象":c.disabled&&!item.interaction.disabled?
-    caption+" · 当前条件下不可用":p?.help||caption;
+  root.title=invalid?tr("目标不可用，请检查脚本中的对象"):c.disabled&&!item.interaction.disabled?
+    caption+tr(" · 当前条件下不可用"):p?.help||caption;
   root.style.borderRadius=(item.cornerRadius??10)+"px";
   const accent=active&&p?.accent&&/^#[0-9a-f]{6}$/i.test(p.accent)?p.accent:undefined;
   const fill=accent??item.fill;
@@ -85,7 +86,7 @@ export function drawFace(root:HTMLElement,item:Component,host:Host,actions:Compo
   }else root.style.removeProperty("--mc-text-accent");
   if(!plain&&!track&&box.dataset.fieldStyle!=="line"&&kind!=="button"&&kind!=="form")box.style.colorScheme=contrastInk(fill)==="#000"?"light":"dark";
   root.style.setProperty("--mc-ink",plain?"var(--text)":contrastInk(fill));
-  if(field==="progress"&&kind==="range"&&!p?.unit)title.title="百分比";
+  if(field==="progress"&&kind==="range"&&!p?.unit)title.title=tr("百分比");
   const submit=(next?:string,end?:string)=>{
     if(e.doc.objects[id]!==item||blocked||!host.ready())return;
     if(actions.intercept?.(id,next))return;
@@ -144,7 +145,7 @@ export function drawFace(root:HTMLElement,item:Component,host:Host,actions:Compo
     const button=btn(label,()=>submit(),"mc-action");
     if(kind==="button"&&commandKind(c)==="toggle"&&c.target)button.setAttribute("aria-pressed",String(value==="true"));
     if(kind==="gantt"){
-      button.textContent="打开甘特图";
+      button.textContent=tr("打开甘特图");
       const header=el("div","","mc-schedule-head"),rows=el("div","","mc-schedule");
       header.append(title,button);box.append(header,rows);
       const tasks=scheduleRows(get,e.doc.order,c,24,e.hiddenIds);
@@ -154,7 +155,7 @@ export function drawFace(root:HTMLElement,item:Component,host:Host,actions:Compo
         const line=el("div","","mc-period"),track=el("div","","mc-track"),part=el("div");
         const pct=Number(readField(get,t.ref,"progress"))||0;
         const name=el("strong",t.name);name.style.paddingLeft=Math.min(24,t.depth*8)+"px";
-        const dates=t.date?t.date+(t.endDate?" 至 "+t.endDate:""):"未排期";
+        const dates=t.date?t.date+(t.endDate?tr(" 至 ")+t.endDate:""):tr("未排期");
         line.append(name,el("span",pct+"%"),track,el("small",dates));
         if(t.date){
           const start=calendarDay(t.date)!,end=calendarDay(t.endDate??t.date)!;
@@ -165,7 +166,7 @@ export function drawFace(root:HTMLElement,item:Component,host:Host,actions:Compo
         }
         rows.append(line);
       }
-      if(!tasks.length)rows.append(el("span",boardSchedule(c)?"暂无任务，打开后可添加":"请检查任务是否可用"));
+      if(!tasks.length)rows.append(el("span",boardSchedule(c)?tr("暂无任务，打开后可添加"):tr("请检查任务是否可用")));
     }else{
       if(hideLabel){
         named(button);
@@ -191,7 +192,7 @@ export function drawFace(root:HTMLElement,item:Component,host:Host,actions:Compo
     const ref=c.aliases?.optionsFrom;
     let options:readonly string[]=[];
     try{
-      if(ref&&locked(ref.id))throw new Error("选项来源不可用");
+      if(ref&&locked(ref.id))throw new Error(tr("选项来源不可用"));
       options=choices(get,c);
     }catch(err){root.title=(err as Error).message;root.dataset.state="invalid";}
     const optionName=(v:string)=>p?.labels?.[c.options?.indexOf(v)??-1]||(field==="status"?statusNames[v as keyof typeof statusNames]:undefined)||v;
@@ -201,7 +202,7 @@ export function drawFace(root:HTMLElement,item:Component,host:Host,actions:Compo
       if(kind==="select"){
         const list=named(el("select"));
         if(clearable||!options.includes(value)){
-          const placeholder=new Option(value&&!options.includes(value)?"选项已失效":value?"清空选择":"请选择","");
+          const placeholder=new Option(value&&!options.includes(value)?tr("选项已失效"):value?tr("清空选择"):tr("请选择"),"");
           placeholder.disabled=!clearable;
           list.add(placeholder);
         }
@@ -236,7 +237,7 @@ export function drawFace(root:HTMLElement,item:Component,host:Host,actions:Compo
     box.append(amount);
   }else if(kind==="dates"){
     const [start,last]=value.split("/");
-    const a=named(input(start,"date"),caption+"开始"),b=named(input(c.target?readField(get,source,"endDate")??"":last??"","date"),caption+"结束");
+    const a=named(input(start,"date"),caption+tr("开始")),b=named(input(c.target?readField(get,source,"endDate")??"":last??"","date"),caption+tr("结束"));
     a.max=b.value;b.min=a.value;
     a.onchange=b.onchange=()=>submit(a.value,b.value);
     const fields=el("div","","mc-date-pair");
@@ -244,7 +245,7 @@ export function drawFace(root:HTMLElement,item:Component,host:Host,actions:Compo
   }else{
     const area=kind==="textarea",type=kind==="range"||kind==="number"||kind==="date"?kind:"text";
     const entry=named(area?el("textarea"):input(value,type));
-    entry.value=value;entry.placeholder=p?.help||"请输入";
+    entry.value=value;entry.placeholder=p?.help||tr("请输入");
     box.append(title,entry);
     if(entry instanceof HTMLInputElement&&(type==="number"||type==="range")){
       if(c.min!==undefined)entry.min=String(c.min);
@@ -261,8 +262,8 @@ export function drawFace(root:HTMLElement,item:Component,host:Host,actions:Compo
           entry.stepUp(direction);
           if(entry.value!==before)submit(entry.value);
         };
-        const less=named(btn("−",()=>step(-1),"mc-step"),"减少"+caption);
-        const more=named(btn("+",()=>step(1),"mc-step"),"增加"+caption);
+        const less=named(btn("−",()=>step(-1),"mc-step"),tr("减少")+caption);
+        const more=named(btn("+",()=>step(1),"mc-step"),tr("增加")+caption);
         // Keep an uncommitted edit alive until the click has stepped it.
         less.onmousedown=more.onmousedown=event=>event.preventDefault();
         entry.before(less);entry.after(more);
@@ -290,13 +291,13 @@ export function drawFace(root:HTMLElement,item:Component,host:Host,actions:Compo
     }else child.disabled||=blocked||root.dataset.state==="invalid";
   }
   if(blocked&&!locked(id))box.onclick=event=>{if(!(event.target as Element).closest("[readonly]"))edit();};
-  const grip=el("span","","mc-grip");grip.title="拖动移动，单击编辑";
+  const grip=el("span","","mc-grip");grip.title=tr("拖动移动，单击编辑");
   const gear=btn("",edit,"mc-edit");
   const icon=document.createElementNS("http://www.w3.org/2000/svg","svg");
   icon.setAttribute("viewBox","0 0 24 24");
   const path=document.createElementNS(icon.namespaceURI,"path");
   path.setAttribute("d","M4 16L17 3l4 4L8 20l-5 1z M14 6l4 4");icon.append(path);gear.append(icon);
-  gear.title="编辑组件 (F2)";gear.setAttribute("aria-label","编辑"+caption);
+  gear.title=tr("编辑组件 (F2)");gear.setAttribute("aria-label",tr("编辑")+caption);
   gear.hidden=locked(id)||!e.programmingEnabled;
   gear.tabIndex=box.tabIndex===0||box.querySelector("input:enabled,button:enabled,select:enabled,textarea:enabled")?-1:0;
   if(!gear.hidden)for(const field of box.querySelectorAll("input,select,textarea,button"))field.setAttribute("aria-keyshortcuts","F2");

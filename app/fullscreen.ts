@@ -1,3 +1,4 @@
+import {tr} from "./i18n.ts";
 import {desktopFullscreen,setDesktopFullscreen} from "./desktop-bridge.ts";
 import type {WorkspaceUI} from "./react/workspace-ui.ts";
 
@@ -36,7 +37,7 @@ export function bindFullscreen(ui:WorkspaceUI,signal:AbortSignal,native:boolean,
       }else if(document.fullscreenElement===root)await document.exitFullscreen();
       else await root.requestFullscreen();
     }catch{
-      if(!signal.aborted)failed(active?"退出全屏失败，请重试。":"无法进入全屏，请检查窗口或浏览器的全屏权限。");
+      if(!signal.aborted)failed(active?tr("退出全屏失败，请重试。"):tr("无法进入全屏，请检查窗口或浏览器的全屏权限。"));
     }finally{
       pending=false;
       if(!signal.aborted)sync();

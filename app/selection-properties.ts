@@ -1,3 +1,4 @@
+import {tr} from "./i18n.ts";
 import type {BoardDocument,Id} from "../core/document.ts";
 import {SelectionProperties} from "../features/selection-appearance.ts";
 import type {EditorSession} from "../session/editor.ts";
@@ -19,20 +20,20 @@ export function selectionProperties(editor:EditorSession,enabled:()=>boolean,top
   }
   if(topics){
     form.classList.add("mind-style");
-    const section=propertySection(form,"节点外观");section.className="topic-section-body";
+    const section=propertySection(form,tr("节点外观"));section.className="topic-section-body";
     topicAppearanceControls(editor,topics,live,section,undefined,desktop);
     return live;
   }
   const original=model(editor.doc);
   if(!original.fields.length)return live;
-  const grid=propertySection(form,"共同外观");
+  const grid=propertySection(form,tr("共同外观"));
   for(const field of original.fields){
     const read=(d:BoardDocument)=>model(d).fields.find(f=>f.key===field.key)?.value;
     const change=(d:BoardDocument,value:string|number)=>model(d).plan(new Map([[field.key,value]]));
     if(field.numeric){
       const step=field.key==="lineWidth"?0.25:1;
       const input=live.number(grid,field.key,field.label,d=>read(d) as number|undefined,change,field.min,field.max,false,desktop?step:undefined);
-      live.watch(()=>{input.placeholder=read(editor.doc)===undefined?"不同值":"";});
+      live.watch(()=>{input.placeholder=read(editor.doc)===undefined?tr("不同值"):"";});
     }else if(field.key==="textColor"){
       function ink(d:BoardDocument){
         const value=read(d) as string|undefined;
@@ -48,10 +49,10 @@ export function selectionProperties(editor:EditorSession,enabled:()=>boolean,top
         return common;
       }
       if(desktop)textPaintControls(live,()=>editor.doc,grid,field.key,ink,d=>read(d)==="auto",(d,color)=>change(d,color??"auto"));
-      else liveColor(live,()=>editor.doc,grid,field.key,field.label,ink,change,{placeholder:"不同值"});
+      else liveColor(live,()=>editor.doc,grid,field.key,field.label,ink,change,{placeholder:tr("不同值")});
     }else{
       const fill=field.key==="fill",color=(d:BoardDocument)=>read(d) as string|undefined;
-      liveColor(live,()=>editor.doc,grid,field.key,field.label,color,change,{placeholder:"不同值",allowTransparent:fill});
+      liveColor(live,()=>editor.doc,grid,field.key,field.label,color,change,{placeholder:tr("不同值"),allowTransparent:fill});
       if(desktop)liveSwatches(live,grid,fill?"fill":"stroke",field.label,fill?fillPresets:strokePresets,()=>color(editor.doc),change);
     }
   }

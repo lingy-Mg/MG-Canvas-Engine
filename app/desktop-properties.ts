@@ -1,3 +1,4 @@
+import {language,tr} from "./i18n.ts";
 import type {ObjectSection} from "./text-format-bar.ts";
 import type {BoardObject} from "../core/document.ts";
 
@@ -16,7 +17,7 @@ export type PropertyScope={key:string;label:string;sections:string[]};
 /** Keep a topic selected while editing its parent map. Never infer scope from the translated label. */
 export function propertyScopes(sections:readonly Pick<ObjectSection,"key"|"label">[],mind:boolean){
   const groups:PropertyScope[]=[];
-  const labels:Record<string,string>={appearance:"主题",structure:"分支",map:"整图"};
+  const labels:Record<string,string>={appearance:language()==="en"?"Topic":"主题",structure:tr("分支"),map:tr("整图")};
   for(const section of sections){
     const key=mind&&["layout","theme"].includes(section.key)?"map":section.key;
     const previous=groups.find(group=>group.key===key);

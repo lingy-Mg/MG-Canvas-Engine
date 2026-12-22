@@ -1,3 +1,4 @@
+import {tr} from "./i18n.ts";
 import type {Camera} from "../core/geometry.ts";
 import {ZOOM} from "../core/geometry.ts";
 import type {EditorSession} from "../session/editor.ts";
@@ -11,11 +12,11 @@ export type Screens=ReadonlyMap<number,Sight>;
 export const validMember=(v:unknown):v is number=>typeof v==="number"&&Number.isSafeInteger(v)&&v>=0&&v<=0xffffffff;
 
 export const shareVersion=(value:unknown)=>typeof value==="string"&&/^\d{1,5}\.\d{1,5}\.\d{1,5}$/.test(value)?value:undefined;
-export function versionWarning(local:string|undefined,remote:unknown,peer="主持人"){
+export function versionWarning(local:string|undefined,remote:unknown,peer=tr("主持人")){
   const other=shareVersion(remote);
   if(local&&local===other)return;
-  const issue=local&&other?"版本不同":"无法核对版本";
-  return issue+"（本机 "+(local??"未知")+"，"+peer+" "+(other??"未知")+"）。部分内容可能显示异常或无法同步，建议双方使用相同版本。";
+  const issue=local&&other?tr("版本不同"):tr("无法核对版本");
+  return issue+tr("（本机 ")+(local??tr("未知"))+"，"+peer+" "+(other??tr("未知"))+tr("）。部分内容可能显示异常或无法同步，建议双方使用相同版本。");
 }
 
 export function sight(camera:Camera,width:number,height:number):Sight{
@@ -45,7 +46,7 @@ export function readViews(batch:unknown,peer:number):[number,Sight][]{
 // Only the host builds the roster. Old clients never get other guests' IPs.
 export function readMembers(ids:unknown,details:unknown,me:number,ip?:string,localIp?:string):Member[]{
   if(!Array.isArray(ids)||ids.length>17||!ids.every(validMember)||!ids.includes(me)||
-    ids[0]!==0||new Set(ids).size!==ids.length)throw Error("共享成员无效。");
+    ids[0]!==0||new Set(ids).size!==ids.length)throw Error(tr("共享成员无效。"));
   const people:Member[]=ids.map((id,i)=>{
     const item=Array.isArray(details)?details[i]:undefined;
     const known=item?.id===id&&item.views===true;

@@ -1,3 +1,4 @@
+import {language,optionLabel,tr} from "./i18n.ts";
 import type {BoardDocument} from "../core/document.ts";
 import {MAX_DAY_TEXT,MAX_HOLIDAY_NAME,type CalendarObject,validMonth,validHolidayName} from "../core/calendar.ts";
 import {calendarDate,calendarDay,offsetCalendarDate,MIN_CALENDAR_DATE,MAX_CALENDAR_DATE} from "../core/calendar-date.ts";
@@ -15,32 +16,32 @@ import type {TextDraft} from "../platform/workspace-store.ts";
 export function calendarProperties(editor:EditorSession,item:CalendarObject,enabled:()=>boolean){
   const form=document.createElement("form");form.className="transform";
   const live=liveProperties(editor,form,enabled),read=(d:BoardDocument)=>d.objects[item.id] as CalendarObject;
-  const grid=propertySection(form,"日历设置");
+  const grid=propertySection(form,tr("日历设置"));
   grid.classList.add("appearance-fields");
-  const month=propertyWidget(grid,{kind:"input",type:"month",name:"calendar-month",caption:"显示年月",
-    label:"显示年月",min:"0001-01",max:"9999-12"},form).querySelector("input")!;
+  const month=propertyWidget(grid,{kind:"input",type:"month",name:"calendar-month",caption:tr("显示年月"),
+    label:tr("显示年月"),min:"0001-01",max:"9999-12"},form).querySelector("input")!;
   month.addEventListener("change",()=>{
-    if(validMonth(month.value))live.write(month,"切换月份",d=>calendarMonth(read(d),month.value),false);
+    if(validMonth(month.value))live.write(month,tr("切换月份"),d=>calendarMonth(read(d),month.value),false);
     else month.value=read(editor.doc).month;
   });
-  const start=propertyWidget(grid,{kind:"select",caption:"每周开始于",name:"calendar-week-start",
-    values:[["1","周一"],["0","周日"]]},form).querySelector("select")!;
+  const start=propertyWidget(grid,{kind:"select",caption:tr("每周开始于"),name:"calendar-week-start",
+    values:[["1",tr("周一")],["0",tr("周日")]]},form).querySelector("select")!;
   start.addEventListener("change",()=>live.write(start,"修改每周起始日",d=>({...read(d),weekStart:start.value==="0"?0:1}),false));
-  const weekends=propertyWidget(grid,{kind:"switch",caption:"周末底色",name:"calendar-weekends"},form).querySelector("input")!;
-  weekends.addEventListener("change",()=>live.write(weekends,"设置周末底色",d=>({...read(d),weekends:weekends.checked}),false));
+  const weekends=propertyWidget(grid,{kind:"switch",caption:tr("周末底色"),name:"calendar-weekends"},form).querySelector("input")!;
+  weekends.addEventListener("change",()=>live.write(weekends,tr("设置周末底色"),d=>({...read(d),weekends:weekends.checked}),false));
   live.watch(()=>{
     const current=read(editor.doc);
     month.value=current.month;start.value=String(current.weekStart);weekends.checked=current.weekends;
   });
-  live.number(grid,"calendar-lines","常规显示条数",d=>read(d).lines,
+  live.number(grid,"calendar-lines",tr("常规显示条数"),d=>read(d).lines,
     (d,n)=>Number.isInteger(n)?{...read(d),lines:n}:undefined,1,6,true);
-  const colors=propertySection(form,"日历颜色");
+  const colors=propertySection(form,tr("日历颜色"));
   colors.classList.add("appearance-fields");
-  for(const [key,label] of [["accent","日程强调色"],["background","背景色"],["color","文字颜色"]] as const){
+  for(const [key,label] of [["accent",tr("日程强调色")],["background",tr("背景色")],["color",tr("文字颜色")]] as const){
     liveColor(live,()=>editor.doc,colors,"calendar-"+key,label,d=>read(d)[key],
-      (d,value)=>/^#[0-9a-f]{6}$/i.test(value)?{...read(d),[key]:value}:undefined,{placeholder:"自动"});
+      (d,value)=>/^#[0-9a-f]{6}$/i.test(value)?{...read(d),[key]:value}:undefined,{placeholder:tr("自动")});
   }
-  const reset=propertyWidget(colors,{kind:"action",label:"恢复默认颜色",run:()=>live.write(reset,"恢复日历颜色",d=>{
+  const reset=propertyWidget(colors,{kind:"action",label:tr("恢复默认颜色"),run:()=>live.write(reset,"恢复日历颜色",d=>{
     const {color,background,...current}=read(d);
     return {...current,accent:"#ff6000"};
   },false)},form);
@@ -111,13 +112,13 @@ export function calendarEditor(editor:EditorSession,panel:HTMLElement,canvas:HTM
   }
   function counts(){
     const rows=noteLines(accepted),total=rows.length,done=rows.filter(r=>calendarNote(r.line).done).length;
-    find('[data-mode="list"]').textContent="清单"+(total?" · "+total:"");
-    find(".day-footer span").textContent=mode==="write"?"每行一条 · "+accepted.length+"/"+MAX_DAY_TEXT:
-      mode==="search"?"点击结果前往":total?done+" / "+total+" 已完成":"暂无安排";
+    find('[data-mode="list"]').textContent=tr("清单")+(total?" · "+total:"");
+    find(".day-footer span").textContent=mode==="write"?tr("每行一条 · ")+accepted.length+"/"+MAX_DAY_TEXT:
+      mode==="search"?tr("点击结果前往"):total?done+" / "+total+tr(" 已完成"):tr("暂无安排");
     find("[data-cancel]").hidden=!recoverable();
-    find("[data-save]").textContent=recoverable()?"完成":"关闭";
+    find("[data-save]").textContent=recoverable()?tr("完成"):tr("关闭");
     receipt.hidden=!lastChange||lastChange.history!==editor.history||!!recoverable()||mode==="transfer"||mode==="search";
-    labelToggle.textContent=name?"标注 · "+name:labelOpen?"收起标注":"＋ 日期标注";
+    labelToggle.textContent=name?tr("标注 · ")+name:labelOpen?tr("收起标注"):tr("＋ 日期标注");
     labelToggle.setAttribute("aria-expanded",String(labelOpen));
     find(".day-holiday").hidden=labelToggle.hidden||!labelOpen;
   }
@@ -128,7 +129,7 @@ export function calendarEditor(editor:EditorSession,panel:HTMLElement,canvas:HTM
     if(!draft||composing)return;
     if(input.value.length>MAX_DAY_TEXT){
       input.value=accepted;input.setSelectionRange(start,end);
-      message("本次输入超过 4000 字，已保留原文。请分到其他日期。");return;
+      message(tr("本次输入超过 4000 字，已保留原文。请分到其他日期。"));return;
     }
     if(input.value===accepted)return;
     accepted=input.value;remember();counts();message();changed();
@@ -141,7 +142,7 @@ export function calendarEditor(editor:EditorSession,panel:HTMLElement,canvas:HTM
     if(!draft||composing)return;
     const next=holiday.value.trim();
     if(!validHolidayName(next)){
-      holiday.value=name;message("日期标注限 "+MAX_HOLIDAY_NAME+" 字且须为单行，已保留原文。");return;
+      holiday.value=name;message(tr("日期标注限 ")+MAX_HOLIDAY_NAME+tr(" 字且须为单行，已保留原文。"));return;
     }
     if(name===next)return;
     name=next;resetHoliday.disabled=!name;counts();message();changed();
@@ -158,21 +159,21 @@ export function calendarEditor(editor:EditorSession,panel:HTMLElement,canvas:HTM
     if(!draft)return;
     const {day,before,beforeHoliday,generation}=draft,currentItem=current();
     if(!currentItem||(currentItem.entries[day]??"")!==before||calendarHoliday(day,currentItem)!==beforeHoliday){
-      message("日程已变化或不可编辑，请复制内容后取消。");return;
+      message(tr("日程已变化或不可编辑，请复制内容后取消。"));return;
     }
-    if(composing){message("请先完成输入法选字。");return;}
-    if(to!==undefined&&calendarDay(to)===undefined){message("请选择有效日期。");return;}
+    if(composing){message(tr("请先完成输入法选字。"));return;}
+    if(to!==undefined&&calendarDay(to)===undefined){message(tr("请选择有效日期。"));return;}
     try{
       const item=name===beforeHoliday?currentItem:editHolidays(currentItem,{[day]:name});
       const value=copy!==undefined?transferNote(item,day,accepted,moving,to!,copy):
         calendarMonth(editDay(item,day,accepted),to?.slice(0,7)??item.month);
-      const label=copy!==undefined?(copy?"复制日程":"移动日程"):accepted!==before?"修改 "+day+" 日程":
-        name!==beforeHoliday?"修改 "+day+" 日期标注":"切换日历月份";
+      const label=copy!==undefined?(copy?tr("复制日程"):tr("移动日程")):accepted!==before?tr("修改 ")+day+tr(" 日程"):
+        name!==beforeHoliday?tr("修改 ")+day+tr(" 日期标注"):"切换日历月份";
       if(value!==currentItem&&!editor.commitEdit({label,patches:[{op:"putObject",value}]},generation)){
-        message("未能保存，请复制内容后取消。");return;
+        message(tr("未能保存，请复制内容后取消。"));return;
       }
       return value;
-    }catch(error){message(error instanceof Error?error.message:"未能保存日程");}
+    }catch(error){message(error instanceof Error?error.message:tr("未能保存日程"));}
   }
   function close(){
     draft=undefined;composing=false;panel.hidden=true;input.value=accepted=keyword.value=holiday.value=name="";
@@ -205,10 +206,12 @@ export function calendarEditor(editor:EditorSession,panel:HTMLElement,canvas:HTM
     }
     if(copy!==undefined){
       list.scrollTop=list.scrollHeight;
-      confirmChange(day,(copy?"已复制到 ":"已移至 ")+shortDate(to));
+      confirmChange(day,(copy?tr("已复制到 "):tr("已移至 "))+shortDate(to));
     }
   }
+  const weekdays=["Sun","Mon","Tue","Wed","Thu","Fri","Sat"];
   function shortDate(day:string){
+    if(language()==="en")return day.slice(5);
     return Number(day.slice(5,7))+"月"+Number(day.slice(8))+"日";
   }
   function confirmChange(day:string,text:string){
@@ -235,8 +238,8 @@ export function calendarEditor(editor:EditorSession,panel:HTMLElement,canvas:HTM
   function editLine(index?:number){
     source=accepted;editing=index;
     previous=lineField.value=index===undefined?"":calendarNote(source.split("\n")[index].trim()).text;
-    find(".day-quick span").textContent=index===undefined?"添加日程":"编辑日程";
-    submit.disabled=true;submit.textContent="保存";
+    find(".day-quick span").textContent=index===undefined?tr("添加日程"):tr("编辑日程");
+    submit.disabled=true;submit.textContent=tr("保存");
     switchMode("quick");lineField.select();
   }
   function acceptLine(){
@@ -245,7 +248,7 @@ export function calendarEditor(editor:EditorSession,panel:HTMLElement,canvas:HTM
       input.value=writeNote(source,editing,lineField.value);
       previous=lineField.value;
       submit.disabled=input.value===source;
-      submit.textContent=editing!==undefined&&!previous.trim()?"删除":"保存";
+      submit.textContent=editing!==undefined&&!previous.trim()?tr("删除"):tr("保存");
       accept();
     }catch(error){
       lineField.value=previous;message((error as Error).message);
@@ -256,7 +259,7 @@ export function calendarEditor(editor:EditorSession,panel:HTMLElement,canvas:HTM
     const day=draft.day,history=editor.history;
     const item=apply();
     if(!item)return;
-    const result=editing===undefined?"已添加日程":previous.trim()?"已保存修改":"已删除日程";
+    const result=editing===undefined?tr("已添加日程"):previous.trim()?tr("已保存修改"):tr("已删除日程");
     show(item,day,"list");changed();
     if(again)editLine();
     if(history!==editor.history)confirmChange(day,result);
@@ -274,8 +277,8 @@ export function calendarEditor(editor:EditorSession,panel:HTMLElement,canvas:HTM
     if(target.value!==day)target.value=day;
     const valid=calendarDay(day)!==undefined;
     move.disabled=duplicate.disabled=!valid||day===draft?.day;
-    move.textContent=valid?"移至 "+shortDate(day):"移至所选日期";
-    message(!valid?"请选择有效日期":day===draft?.day?"请选择其他日期":"");
+    move.textContent=valid?tr("移至 ")+shortDate(day):tr("移至所选日期");
+    message(!valid?tr("请选择有效日期"):day===draft?.day?tr("请选择其他日期"):"");
     renderMonth();place();refresh();
   }
   target.addEventListener("input",()=>chooseTarget(target.value),{signal});
@@ -295,20 +298,21 @@ export function calendarEditor(editor:EditorSession,panel:HTMLElement,canvas:HTM
     const header=document.createElement("header");
     for(const delta of [-1,0,1]){
       const next=shiftMonth(key,delta);
-      const b=button(delta<0?"‹":delta>0?"›":grid.title,()=>select(delta?next+"-01":today));
+      const title=language()==="en"?key:grid.title;
+      const b=button(delta<0?"‹":delta>0?"›":title,()=>select(delta?next+"-01":today));
       b.disabled=!!delta&&next===key;
-      b.setAttribute("aria-label",delta<0?"上个月":delta>0?"下个月":grid.title+"，回到今天");
+      b.setAttribute("aria-label",delta<0?tr("上个月"):delta>0?tr("下个月"):title+tr("，回到今天"));
       header.append(b);
     }
     month.append(header);
     for(let i=0;i<7;i++){
       const label=document.createElement("span");
-      label.textContent="日一二三四五六"[(item.weekStart+i)%7];month.append(label);
+      label.textContent=(language()==="en"?weekdays:"日一二三四五六")[(item.weekStart+i)%7];month.append(label);
     }
     for(const {number,day} of grid.cells){
       const b=button(String(number),()=>select(day));
       if(number===1)b.style.gridColumnStart=String(grid.lead+1);
-      b.setAttribute("aria-label",shortDate(day)+(item.entries[day]?"，有日程":""));
+      b.setAttribute("aria-label",shortDate(day)+(item.entries[day]?tr("，有日程"):""));
       b.setAttribute("aria-pressed",String(active===day));
       if(day===today)b.setAttribute("aria-current","date");
       if(item.entries[day])b.classList.add("has-notes");
@@ -322,23 +326,23 @@ export function calendarEditor(editor:EditorSession,panel:HTMLElement,canvas:HTM
       const row=document.createElement("div"),label=document.createElement("label");
       const check=document.createElement("input"),color=document.createElement("select");
       const note=calendarNote(line);
-      check.type="checkbox";check.checked=note.done;check.setAttribute("aria-label","完成 · "+note.text);
+      check.type="checkbox";check.checked=note.done;check.setAttribute("aria-label",tr("完成 · ")+note.text);
       const text=button(note.text,()=>editLine(index));
-      text.className="day-subject";text.setAttribute("aria-label","编辑 · "+note.text);
+      text.className="day-subject";text.setAttribute("aria-label",tr("编辑 · ")+note.text);
       const time=/^(\d{1,2}:\d{2})\s+(.+)$/.exec(note.text);
       if(time){
         const stamp=document.createElement("small");stamp.textContent=time[1];
         text.replaceChildren(stamp,time[2]);
       }
       label.append(check);
-      color.setAttribute("aria-label","标记颜色 · "+note.text);
+      color.setAttribute("aria-label",tr("标记颜色 · ")+note.text);
       for(const c of noteColors)color.add(new Option(c.mark+" "+c.name,c.mark));
       color.value=note.color.mark;
       const swatch=document.createElement("div");swatch.className="day-swatch";swatch.append(color);
       const tint=()=>{
         const c=noteColors[color.selectedIndex];
         swatch.style.setProperty("--note-color","ink" in c?c.ink:"var(--brand)");
-        color.title="标记颜色 · "+c.name;
+        color.title=tr("标记颜色 · ")+optionLabel(c.name);
       };
       tint();
       const mark=()=>{
@@ -351,14 +355,14 @@ export function calendarEditor(editor:EditorSession,panel:HTMLElement,canvas:HTM
         }
       };
       check.onchange=mark;color.onchange=()=>{mark();tint();};
-      const edit=button("改期",()=>{
+      const edit=button(tr("改期"),()=>{
         moving=index;find(".day-transfer strong").textContent=note.text;
         for(const b of panel.querySelectorAll<HTMLButtonElement>("[data-offset]"))
           b.disabled=!offsetCalendarDate(draft!.day,Number(b.dataset.offset));
         switchMode("transfer");
         chooseTarget(offsetCalendarDate(draft!.day,1)??offsetCalendarDate(draft!.day,-1)!);
       });
-      edit.title="移动或复制到其他日期";edit.className="day-reschedule";
+      edit.title=tr("移动或复制到其他日期");edit.className="day-reschedule";
       row.append(label,text,swatch,edit);list.append(row);
     }
   }
@@ -375,9 +379,9 @@ export function calendarEditor(editor:EditorSession,panel:HTMLElement,canvas:HTM
         stamp.textContent=date;b.prepend(stamp);results.append(b);
         hit=matches.next();
       }
-      if(!results.childElementCount)results.textContent="未找到日程";
+      if(!results.childElementCount)results.textContent=tr("未找到日程");
       if(hit.done)return;
-      const load=button("更多结果",()=>{load.remove();more();});
+      const load=button(tr("更多结果"),()=>{load.remove();more();});
       results.append(load);
     }
     more();results.scrollTop=0;
@@ -416,8 +420,8 @@ export function calendarEditor(editor:EditorSession,panel:HTMLElement,canvas:HTM
     resetHoliday.disabled=!name;
     selected.set(item.id,day);
     const weekday=calendarDate(calendarDay(day)!).getUTCDay();
-    heading.textContent=Number(day.slice(0,4))+"年"+Number(day.slice(5,7))+"月"+Number(day.slice(8))+"日 周"+"日一二三四五六"[weekday];
-    heading.setAttribute("aria-label",heading.textContent+"，跳转日期");
+    heading.textContent=language()==="en"?weekdays[weekday]+" · "+day:Number(day.slice(0,4))+"年"+Number(day.slice(5,7))+"月"+Number(day.slice(8))+"日 周"+"日一二三四五六"[weekday];
+    heading.setAttribute("aria-label",heading.textContent+tr("，跳转日期"));
     composing=false;input.value=accepted=restore?.value??before;
     input.setSelectionRange(restore?.start??accepted.length,restore?.end??accepted.length);
     remember();panel.hidden=false;switchMode(view);refresh();

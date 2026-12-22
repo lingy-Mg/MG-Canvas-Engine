@@ -1,3 +1,4 @@
+import {tr} from "../i18n.ts";
 import {loadShortcuts} from "../shortcuts.ts";
 import type {SettingsPage} from "../settings-catalog.ts";
 import type {CanvasBackground} from "../../platform/theme.ts";
@@ -54,7 +55,7 @@ export class WorkspaceUI {
   readonly latexDialog=new ViewState(false);
   readonly latexStatus=new ViewState<"off"|"loading"|"ready"|"failed">("off");
   constructor(platform:ShortcutPlatform="web"){this.shortcuts=new ViewState(loadShortcuts(platform));}
-  readonly shareButton=new ViewState<{caption:string;active?:boolean;panel?:ReactNode}>({caption:"共享"});
+  readonly shareButton=new ViewState<{caption:string;active?:boolean;panel?:ReactNode}>({caption:tr("共享")});
   readonly frameMeter=new ViewState<FrameMeterView|undefined>(undefined);
   readonly layers=new ViewState<readonly LayerEntry[]>([]);
   readonly searchVersion=new ViewState(0);

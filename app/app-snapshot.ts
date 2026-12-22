@@ -1,3 +1,4 @@
+import {tr} from "./i18n.ts";
 import {isImageAsset,type BoardDocument} from "../core/document.ts";
 import {incident} from "../core/connection-index.ts";
 import type {Rect} from "../core/geometry.ts";
@@ -14,7 +15,7 @@ type Asset=(id:string)=>AssetPayload|undefined;
 
 function limit(message:string):never{throw new CommandError("TOO_LARGE",message);}
 function worldBounds(bounds?:Rect):SheetWorld{
-  if(!bounds)throw new CommandError("INVALID","没有可见画面，请指定 world 范围");
+  if(!bounds)throw new CommandError("INVALID",tr("没有可见画面，请指定 world 范围"));
   const x=Math.floor(bounds.min.x)-16,y=Math.floor(bounds.min.y)-16;
   return {x,y,width:Math.ceil(bounds.max.x)+16-x,height:Math.ceil(bounds.max.y)+16-y};
 }
@@ -42,7 +43,7 @@ export function sheetLayout(world:SheetWorld,count:number,edge:number,requested?
     if(candidate&&(!best||candidate.scale>best.scale))best=candidate;
   }
   if(!best||!Number.isFinite(best.scale)||best.scale<=0||!Number.isFinite(best.offset.x+best.offset.y))
-    return limit("无法排下所有采样，请增加 maxEdge 或减少帧数");
+    return limit(tr("无法排下所有采样，请增加 maxEdge 或减少帧数"));
   return best;
 }
 
@@ -70,12 +71,12 @@ async function loadImages(scene:Scene,asset:Asset,bitmaps:Map<string,Bitmap>,sig
   for(const group of scene)for(const primitive of group.items){
     if(primitive.kind!=="image"||bitmaps.has(primitive.assetId))continue;
     const id=primitive.assetId,source=asset(id);
-    if(!source||!isImageAsset(source.meta))throw new CommandError("INVALID","找不到图片 · "+id);
+    if(!source||!isImageAsset(source.meta))throw new CommandError("INVALID",tr("找不到图片 · ")+id);
     const {meta,bytes}=source;
-    if((pixels+=meta.pixelWidth*meta.pixelHeight)>MAX_CACHE_PIXELS)limit("图片过多，请缩小 world 范围");
+    if((pixels+=meta.pixelWidth*meta.pixelHeight)>MAX_CACHE_PIXELS)limit(tr("图片过多，请缩小 world 范围"));
     const decoded=await decodeBrowserImage(bytes,{mime:meta.mime,width:meta.pixelWidth,height:meta.pixelHeight},{exportRaster:true,signal});
     bitmaps.set(id,decoded.handle);
-    if(decoded.width!==meta.pixelWidth||decoded.height!==meta.pixelHeight)throw new CommandError("INVALID","图片尺寸不一致 · "+id);
+    if(decoded.width!==meta.pixelWidth||decoded.height!==meta.pixelHeight)throw new CommandError("INVALID",tr("图片尺寸不一致 · ")+id);
   }
 }
 
@@ -83,7 +84,7 @@ async function loadImages(scene:Scene,asset:Asset,bitmaps:Map<string,Bitmap>,sig
  * the user's viewport, preview layer, script instance, undo history or media player. */
 export async function renderAppSheet(doc:BoardDocument,asset:Asset,args:Record<string,unknown>,options:Options={}){
   const check=()=>{
-    if(options.signal?.aborted)throw new CommandError("CANCELLED","截图已取消");
+    if(options.signal?.aborted)throw new CommandError("CANCELLED",tr("截图已取消"));
     options.check?.();
   };
   check();
@@ -99,7 +100,7 @@ export async function renderAppSheet(doc:BoardDocument,asset:Asset,args:Record<s
         if("path" in error&&typeof error.path==="string")reported.path=error.path;
         throw reported;
       }
-      throw new CommandError("INVALID",error instanceof Error?error.message:"无法执行预演");
+      throw new CommandError("INVALID",error instanceof Error?error.message:tr("无法执行预演"));
     }
   })();
   const {owner,times,duration,playing,samples,plannedWrites}=result;
@@ -122,13 +123,13 @@ export async function renderAppSheet(doc:BoardDocument,asset:Asset,args:Record<s
   }
   const world=requested??worldBounds(bounds);
   if(!Number.isSafeInteger(world.x+world.width)||!Number.isSafeInteger(world.y+world.height))
-    throw new CommandError("INVALID","world 超出安全坐标范围");
+    throw new CommandError("INVALID",tr("world 超出安全坐标范围"));
   const layout=sheetLayout(world,times.length,Number(args.maxEdge??1280),args.columns as number|undefined);
   const {width,height,columns,rows,scale,tileWidth,tileHeight,header,gap,offset}=layout;
   const theme=options.theme??"light",sheet=document.createElement("canvas"),tile=document.createElement("canvas");
   sheet.width=width;sheet.height=height;
   const ctx=sheet.getContext("2d");
-  if(!ctx)throw new CommandError("BUSY","无法创建预演画布");
+  if(!ctx)throw new CommandError("BUSY",tr("无法创建预演画布"));
   ctx.fillStyle=theme==="dark"?"#08090b":"#e0e2e6";ctx.fillRect(0,0,width,height);
   ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality="high";
   const view=new CanvasView(tile);
@@ -156,7 +157,7 @@ export async function renderAppSheet(doc:BoardDocument,asset:Asset,args:Record<s
     check();
     const png=await new Promise<Blob|null>(resolve=>sheet.toBlob(resolve,"image/png"));
     check();
-    if(!png)throw new CommandError("BUSY","未生成预演图片");
+    if(!png)throw new CommandError("BUSY",tr("未生成预演图片"));
     return {png,metadata:{mimeType:"image/png",width,height,owner,times,duration,playing,columns,rows,world,scale,plannedWrites,frames}};
   }finally{
     for(const bitmap of bitmaps.values())releaseBitmap(bitmap);
@@ -169,7 +170,7 @@ export async function captureAppSheet(doc:BoardDocument,asset:Asset,args:Record<
   const {png,metadata}=await renderAppSheet(doc,asset,args,options);
   const base64=await new Promise<string>((resolve,reject)=>{
     const reader=new FileReader();
-    reader.onerror=()=>reject(new CommandError("BUSY","无法读取预演图片"));
+    reader.onerror=()=>reject(new CommandError("BUSY",tr("无法读取预演图片")));
     reader.onload=()=>resolve(String(reader.result).split(",")[1]);
     reader.readAsDataURL(png);
   });

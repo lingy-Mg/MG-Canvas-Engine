@@ -1,3 +1,4 @@
+import {tr} from "./i18n.ts";
 import {legacyIds,upgradeLegacyPrograms} from "../features/legacy-programs.ts";
 import {allocateId} from "../core/id.ts";
 import type {BoardDocument} from "../core/document.ts";
@@ -17,9 +18,9 @@ export function parameterNames(doc:BoardDocument,id:string){
   const c=doc.objects[id].interaction!;
   const existing=parameterLabels(doc,c);
   const root=el("details","","mc-param-names"),fields=new Map<string,HTMLInputElement>();
-  root.append(el("summary","参数显示名（可选）"),el("p","给参数起一个容易理解的名字。脚本仍使用原来的参数名。"));
+  root.append(el("summary",tr("参数显示名（可选）")),el("p",tr("给参数起一个容易理解的名字。脚本仍使用原来的参数名。")));
   for(const key of Object.keys(c.parameters??{})){
-    const field=input(existing?.[key]??"","text",key==="step"?"例如 每次增加数量":"留空使用 "+key);
+    const field=input(existing?.[key]??"","text",key==="step"?tr("例如 每次增加数量"):tr("留空使用 ")+key);
     field.maxLength=64;
     fields.set(key,field);
     root.append(labelled("param."+key,field));
@@ -35,7 +36,7 @@ export function parameterNames(doc:BoardDocument,id:string){
  * its old canvas ID, which may now belong to an unrelated object. */
 function structure(members:BoardDocument,owner:string){
   const root=el("details","","mc-definition-details");
-  root.append(el("summary","组件结构"));
+  root.append(el("summary",tr("组件结构")));
   root.ontoggle=()=>{
     if(!root.open||root.childElementCount>1)return;
     try{
@@ -55,18 +56,18 @@ function structure(members:BoardDocument,owner:string){
         if(item?.kind==="shape"&&item.interaction)return parameterLabel(item.label,item.interaction);
         return byId.get(id)?.name||id;
       };
-      section("内部元素",elements.map(m=>[label(m.id),m.number,m.aliases?.join(" / ")].filter(Boolean).join(" · ")));
+      section(tr("内部元素"),elements.map(m=>[label(m.id),m.number,m.aliases?.join(" / ")].filter(Boolean).join(" · ")));
       if("events" in info){
-        section("内部变量",info.state);
-        const events=info.events.map(h=>(h.target?label(h.target):h.event)+" · 第 "+h.line+" 行");
+        section(tr("内部变量"),info.state);
+        const events=info.events.map(h=>(h.target?label(h.target):h.event)+" · "+tr("第 {n} 行").replace("{n}",String(h.line)));
         const reset=info.clock?.reset;
         if(reset&&!info.events.some(h=>h.event==="reset")&&members.objects[owner].interaction?.aliases?.[reset])
-          events.push(label(members.objects[owner].interaction!.aliases![reset].id)+" · 复位");
-        section("事件",events);
-        if(info.libraries.length)section("共享代码库",info.libraries);
+          events.push(label(members.objects[owner].interaction!.aliases![reset].id)+tr(" · 复位"));
+        section(tr("事件"),events);
+        if(info.libraries.length)section(tr("共享代码库"),info.libraries);
       }
       const code=el("details");
-      code.append(el("summary","脚本"),el("pre",info.source??""));
+      code.append(el("summary",tr("脚本")),el("pre",info.source??""));
       root.append(code);
     }catch(error){root.append(el("p",(error as Error).message));}
   };
@@ -78,10 +79,10 @@ function structure(members:BoardDocument,owner:string){
 export function openAppTemplates(host:Host){
   const e=host.editor;
   if(!e.programmingEnabled)return;
-  const d=dialog(host,"应用模板","mc-my-components");
+  const d=dialog(host,tr("应用模板"),"mc-my-components");
   const available=(id:string)=>!!e.doc.objects[id]&&!e.isHidden(id)&&!e.isLocked(id)&&!host.covered(id);
-  const search=input("","search","搜索应用模板"),list=el("div","","mc-saved-list");
-  search.setAttribute("aria-label","搜索应用模板");
+  const search=input("","search",tr("搜索应用模板")),list=el("div","","mc-saved-list");
+  search.setAttribute("aria-label",tr("搜索应用模板"));
   const selection=e.selectedIds;
   function render(){
     const doc=e.doc,revision=e.generation;
@@ -95,7 +96,7 @@ export function openAppTemplates(host:Host){
     if(selection.length>1&&!search.value){
       const apps=selection.filter(id=>app(doc.objects[id]?.interaction)&&available(id));
       if(apps.length){
-        const create=el("details"),name=input("","text","例如 计价器"),owner=el("select");
+        const create=el("details"),name=input("","text",tr("例如 计价器")),owner=el("select");
         name.maxLength=48;
         for(const id of apps){
           const button=doc.objects[id];
@@ -109,13 +110,13 @@ export function openAppTemplates(host:Host){
           names.root.replaceWith(next.root);
           drafts.set(owner.value,next);names=next;
         };
-        create.append(el("summary","将选中的 "+selection.length+" 个元素封装为组件"),
-          labelled("主按钮",owner),labelled("组件名称",name),names.root,btn("保存选区",()=>{
+        create.append(el("summary",tr("将选中的 ")+selection.length+tr(" 个元素封装为组件")),
+          labelled(tr("主按钮"),owner),labelled(tr("组件名称"),name),names.root,btn(tr("保存选区"),()=>{
             try{
-              if(e.doc!==doc)throw new Error("画板已变化，请重新打开应用模板");
+              if(e.doc!==doc)throw new Error(tr("画板已变化，请重新打开应用模板"));
               const changes=defineComponent(doc,owner.value,name.value.trim(),available,selection,names.read());
-              if(!e.commitEdit({label:"保存选区为组件",patches:changes},revision,[owner.value]))throw new Error("无法保存组件");
-              d.error("已保存到应用模板");render();
+              if(!e.commitEdit({label:tr("保存选区为组件"),patches:changes},revision,[owner.value]))throw new Error(tr("无法保存组件"));
+              d.error(tr("已保存到应用模板"));render();
             }catch(error){d.error(error);}
           },"primary"));
         list.append(create);
@@ -124,13 +125,13 @@ export function openAppTemplates(host:Host){
     const legacy=legacyIds(doc).length;
     if(legacy){
       const note=el("section");
-      note.append(el("strong","旧版脚本引用 · "+legacy+" 个"),
-        el("p","转为独立脚本后，按钮不再依赖其他按钮提供代码。保留每份参数和共享代码库，可一次撤销。"),
-        btn("全部转为独立脚本",()=>{
+      note.append(el("strong",tr("旧版脚本引用 · ")+legacy+tr(" 个")),
+        el("p",tr("转为独立脚本后，按钮不再依赖其他按钮提供代码。保留每份参数和共享代码库，可一次撤销。")),
+        btn(tr("全部转为独立脚本"),()=>{
           try{
-            if(e.doc!==doc)throw new Error("画板已变化，请重新打开应用模板");
-            if(e.commitEdit({label:"升级旧版脚本",patches:upgradeLegacyPrograms(doc,available)},revision)){
-              d.error("已升级 "+legacy+" 个脚本，可撤销");render();
+            if(e.doc!==doc)throw new Error(tr("画板已变化，请重新打开应用模板"));
+            if(e.commitEdit({label:tr("升级旧版脚本"),patches:upgradeLegacyPrograms(doc,available)},revision)){
+              d.error(tr("已升级 ")+legacy+tr(" 个脚本，可撤销"));render();
             }
           }catch(error){d.error(error);}
         }));
@@ -142,28 +143,28 @@ export function openAppTemplates(host:Host){
       const group=el("section"),title=el("strong",name),count=counts.get(name)??0;
       const fields=new Map<string,HTMLInputElement>();
       const linked=input("","checkbox"),link=el("label");
-      link.append(linked," 跟随组件脚本更新");
-      linked.setAttribute("aria-label","跟随组件脚本更新");
-      const place=btn("放置",()=>{
+      link.append(linked,tr(" 跟随组件脚本更新"));
+      linked.setAttribute("aria-label",tr("跟随组件脚本更新"));
+      const place=btn(tr("放置"),()=>{
         try{
-          if(doc!==e.doc)throw new Error("画板已变化，请重新打开应用模板");
+          if(doc!==e.doc)throw new Error(tr("画板已变化，请重新打开应用模板"));
           const parameters=Object.fromEntries([...fields].map(([k,f])=>[k,f.type==="checkbox"?f.checked:f.type==="number"?f.valueAsNumber:f.value]));
           const newId=allocateId("control");
           const result=insertComponent(doc,{name,newId,parameters,linked:linked.checked},available);
-          if(!e.commitEdit({label:"放置"+name,patches:componentPatches(doc,result)},revision,[newId]))throw new Error("放置失败，画板已变化");
+          if(!e.commitEdit({label:tr("放置")+name,patches:componentPatches(doc,result)},revision,[newId]))throw new Error(tr("放置失败，画板已变化"));
           d.close();host.locate({id:newId});
         }catch(error){d.error(error);}
       },"primary");
-      const remove=btn("移除定义",()=>{
+      const remove=btn(tr("移除定义"),()=>{
         try{
-          if(doc!==e.doc)throw new Error("画板已变化，请重新打开应用模板");
-          if(!e.commitEdit({label:"移除组件定义",patches:removeComponent(doc,name)},revision))throw new Error("无法移除该定义");
-          d.error("已移除 "+name+"，可撤销");render();
+          if(doc!==e.doc)throw new Error(tr("画板已变化，请重新打开应用模板"));
+          if(!e.commitEdit({label:tr("移除组件定义"),patches:removeComponent(doc,name)},revision))throw new Error(tr("无法移除该定义"));
+          d.error(tr("已移除 ")+name+tr("，可撤销"));render();
         }catch(error){d.error(error);}
       });
       remove.disabled=!!count;
-      if(count)remove.title="请先解除所有关联";
-      group.append(row(title,el("small",members.order.length+" 个对象 · "+count+" 份关联","mi-side")));
+      if(count)remove.title=tr("请先解除所有关联");
+      group.append(row(title,el("small",members.order.length+tr(" 个对象 · ")+count+tr(" 份关联"),"mi-side")));
       const params=el("div","","mc-definition-params");
       for(const [k,v] of Object.entries(members.objects[owner].interaction?.parameters??{})){
         const f=input(String(v),typeof v==="number"?"number":typeof v==="boolean"?"checkbox":"text");
@@ -175,11 +176,11 @@ export function openAppTemplates(host:Host){
       if(fields.size)group.append(params);
       group.append(structure(members,owner),row(link,remove,place));list.append(group);
     }
-    if(!list.childElementCount)list.append(el("p",search.value?"没有匹配的组件":
-      "在开发工作台中保存可配置的应用模板。","mc-empty-catalog"));
+    if(!list.childElementCount)list.append(el("p",search.value?tr("没有匹配的组件"):
+      tr("在开发工作台中保存可配置的应用模板。"),"mc-empty-catalog"));
   }
   search.oninput=render;
   d.body.append(search,list);
-  d.foot.append(el("small","应用模板带有参数和事件。普通素材请使用组件面板。"));
+  d.foot.append(el("small",tr("应用模板带有参数和事件。普通素材请使用组件面板。")));
   render();
 }

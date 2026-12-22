@@ -1,3 +1,4 @@
+import {tr} from "./i18n.ts";
 import {componentName} from "../features/component-catalog.ts";
 import {isComponent} from "../features/components.ts";
 import type {Interaction} from "../core/interactions.ts";
@@ -16,13 +17,13 @@ export function editInputs(host:Host,id:string,c:Interaction,submit:(writes:Writ
     return isComponent(doc.objects[key])&&a&&a.settings?.group===c.settings?.group&&!!a.settings?.group&&!a.disabled&&!a.settings.readOnly&&a.settings.feedback!=="loading"&&
       !["form","display","progress","task","gantt","button","hotspot"].includes(a.kind);
   }).sort((a,b)=>(get(a)?.interaction?.settings?.order??Infinity)-(get(b)?.interaction?.settings?.order??Infinity)):[id];
-  if(!ids.length||ids.length>128)throw new Error("请为表单指定同组的 1 至 128 个输入控件");
-  if(ids.some(key=>e.isHidden(key)||e.isLocked(key)))throw new Error("表单含隐藏或锁定的控件");
+  if(!ids.length||ids.length>128)throw new Error(tr("请为表单指定同组的 1 至 128 个输入控件"));
+  if(ids.some(key=>e.isHidden(key)||e.isLocked(key)))throw new Error(tr("表单含隐藏或锁定的控件"));
   const dynamic=new Map<string,string[]>();
   for(const key of ids){
     const a=get(key)!.interaction!,ref=a.aliases?.optionsFrom;
     if(a.version!==2||!ref||!["radio","select","multi"].includes(a.kind))continue;
-    if(e.isHidden(ref.id)||e.isLocked(ref.id))throw new Error("选项来源已隐藏或锁定");
+    if(e.isHidden(ref.id)||e.isLocked(ref.id))throw new Error(tr("选项来源已隐藏或锁定"));
     dynamic.set(key,choices(get,a));
   }
   const d=dialog(host,title(id),form?"mc-form":"mi-small");
@@ -64,7 +65,7 @@ export function editInputs(host:Host,id:string,c:Interaction,submit:(writes:Writ
       if(a.kind==="dates"){
         const [first,lastDate]=value.split("/");
         const start=input(first,"date"),end=input(reset?"":a.target?readField(get,ref,"endDate"):lastDate,"date");
-        block.append(row(labelled(label+" · 开始日",start),labelled("结束日",end)),btn("设为里程碑",()=>{end.value="";touched=true;refresh(key);}));
+        block.append(row(labelled(label+tr(" · 开始日"),start),labelled(tr("结束日"),end)),btn(tr("设为里程碑"),()=>{end.value="";touched=true;refresh(key);}));
         read=()=>start.value;last=()=>end.value;
       }else if(a.kind==="checkbox"||a.kind==="switch"){
         const check=input("","checkbox");check.checked=value==="true";
@@ -76,11 +77,11 @@ export function editInputs(host:Host,id:string,c:Interaction,submit:(writes:Writ
       }else if(["radio","select","multi"].includes(a.kind)){
         const list=dynamic.get(key)??a.options??[];
         const entries=list.map((k,i)=>[k,p?.labels?.[i]||(field==="status"?statusNames[k as keyof typeof statusNames]:undefined)||k]);
-        const search=input("","search","查找选项");
+        const search=input("","search",tr("查找选项"));
         if(list.length>6)block.append(search);
         if(a.kind==="select"){
           const select=choose(Object.fromEntries(entries),value);
-          if(!p?.required&&field!=="status")select.add(new Option("清空",""),0);
+          if(!p?.required&&field!=="status")select.add(new Option(tr("清空"),""),0);
           if(!list.includes(value)&&value)select.add(new Option("⚠ "+value,value),0);
           select.value=value;
           const filter=()=>{
@@ -113,11 +114,11 @@ export function editInputs(host:Host,id:string,c:Interaction,submit:(writes:Writ
             }
           };
           search.oninput=filter;onGate(filter);
-          if(a.kind==="multi")heading.append(btn("全选",()=>{
+          if(a.kind==="multi")heading.append(btn(tr("全选"),()=>{
             for(const {check,box} of checks)if(!box.hidden&&!check.disabled)check.checked=true;
             touched=true;refresh(key);
           }));
-          if(!p?.required||a.kind==="multi")heading.append(btn("清空",()=>{checks.forEach(x=>x.check.checked=false);touched=true;refresh(key);}));
+          if(!p?.required||a.kind==="multi")heading.append(btn(tr("清空"),()=>{checks.forEach(x=>x.check.checked=false);touched=true;refresh(key);}));
           read=()=>checks.filter(x=>x.check.checked).map(x=>x.check.value).join("、");
         }
       }else{
@@ -125,7 +126,7 @@ export function editInputs(host:Host,id:string,c:Interaction,submit:(writes:Writ
         const type=a.kind==="text"&&["search","tel","url","email","time","week","month","datetime"].includes(variant)?
           variant==="datetime"?"datetime-local":variant:a.kind==="variable"?"text":a.kind;
         const edit=a.kind==="textarea"?el("textarea"):input("",type);
-        if(variant==="otp"){edit.inputMode="numeric";edit.placeholder="仅填写演示数字";}
+        if(variant==="otp"){edit.inputMode="numeric";edit.placeholder=tr("仅填写演示数字");}
         if(edit instanceof HTMLInputElement&&(a.kind==="number"||a.kind==="range")){
           edit.min=String(a.min??0);edit.max=String(a.max??100);edit.step=String(a.step??1);
         }
@@ -144,7 +145,7 @@ export function editInputs(host:Host,id:string,c:Interaction,submit:(writes:Writ
           const v=read();
           if(form&&!touched){
             if(a.kind==="dates"){
-              if(p?.required&&!v)throw new Error("请选择有效的起止日");
+              if(p?.required&&!v)throw new Error(tr("请选择有效的起止日"));
             }else validateValue(a,v,choices(get,a,gate()),true);
             return [];
           }
@@ -160,7 +161,7 @@ export function editInputs(host:Host,id:string,c:Interaction,submit:(writes:Writ
   }
   const accept=()=>{
     try{
-      if(e.doc!==doc||ids.some(key=>e.isLocked(key)||e.isHidden(key)))throw new Error("画板或权限已更新，请重新输入");
+      if(e.doc!==doc||ids.some(key=>e.isLocked(key)||e.isHidden(key)))throw new Error(tr("画板或权限已更新，请重新输入"));
       const writes=readers.flatMap(read=>read());
       if(form)writes.push(...controlWrites(get,id));
       transactionFor(get,writes);
@@ -171,6 +172,6 @@ export function editInputs(host:Host,id:string,c:Interaction,submit:(writes:Writ
     if(event.key==="Enter"&&!event.isComposing&&!event.repeat&&event.target instanceof HTMLInputElement){event.preventDefault();accept();}
   };
   render();
-  if(form)d.foot.append(btn("重置草稿",()=>render(true),"mc-reset"));
-  d.foot.append(btn("取消",d.close),btn(form?"提交表单":"确定",accept,"primary"));
+  if(form)d.foot.append(btn(tr("重置草稿"),()=>render(true),"mc-reset"));
+  d.foot.append(btn(tr("取消"),d.close),btn(form?tr("提交表单"):tr("确定"),accept,"primary"));
 }

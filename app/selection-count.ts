@@ -1,12 +1,15 @@
+import {localized,tr} from "./i18n.ts";
 import type {Rect} from "../core/geometry.ts";
 import type {ScreenArea} from "./text-format-bar.ts";
+
+const countText=localized(()=>({prefix:tr("已选 "),suffix:tr(" 个元素")}));
 
 /** Use the painted frame in CSS pixels, including its screen-space padding. */
 export function placeSelectionCount(label:HTMLElement,frame:Rect,count:number,viewport:ScreenArea,origin:DOMRect,controls:readonly (HTMLElement|null)[],actions?:HTMLElement,knob?:{x:number;y:number}){
   if(count<2&&!actions||frame.max.x<viewport.left||frame.min.x>viewport.right||frame.max.y<viewport.top||frame.min.y>viewport.bottom){
     label.hidden=true;if(actions)actions.hidden=true;return;
   }
-  const text=`已选 ${count} 个元素`;
+  const text=`${countText.prefix}${count}${countText.suffix}`;
   if(label.textContent!==text)label.textContent=text;
   label.hidden=count<2;
   const w=label.offsetWidth,h=label.offsetHeight,gap=3;

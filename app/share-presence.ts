@@ -1,3 +1,4 @@
+import {tr} from "./i18n.ts";
 import {isRecord} from "../core/document.ts";
 import {worldToScreen} from "../core/geometry.ts";
 import type {Camera,Point,Rect} from "../core/geometry.ts";
@@ -8,9 +9,9 @@ export type Presence={at:Point;action:"select"|"move"|"draw"|"write"|"press";box
 export type PointerView=Presence&{member:number};
 const actions=["select","move","draw","write","press"] as const;
 export function memberLabel(member:number,people:readonly Member[]){
-  if(member===0)return "主持人";
+  if(member===0)return tr("主持人");
   const name=people.find(p=>p.id===member)?.name;
-  return name?name+" #"+member:"成员 "+member;
+  return name?name+" #"+member:tr("成员 ")+member;
 }
 const colors=["#127365","#3457c5","#a32d6c","#7b43bb","#b64c12","#06719c","#537524","#b5303c",
   "#126480","#8d553b","#384094","#8c2f9e","#175c45","#c22c54","#476695","#90651a","#6952ae"];
@@ -34,7 +35,7 @@ export function readPresence(value:unknown):Presence|null{
     !Array.isArray(value.boxes)||value.boxes.length>16||
     !value.boxes.every(r=>isRecord(r)&&point(r.min)&&point(r.max))||
     !Array.isArray(value.stroke)||value.stroke.length>192||!value.stroke.every(point))
-    throw new Error("指针数据无效。");
+    throw new Error(tr("指针数据无效。"));
   const copy=({x,y}:Point)=>({x,y});
   return {at:copy(value.at),action:value.action as Presence["action"],
     boxes:value.boxes.map(({min,max})=>({min:copy(min),max:copy(max)})),stroke:value.stroke.map(copy)};
@@ -57,7 +58,7 @@ export function encodePointer(member:number,p:Presence|null):string{
 }
 
 export function decodePointers(data:string):{member:number;presence:Presence|null}[]{
-  const invalid=():never=>{throw Error("指针数据无效。");};
+  const invalid=():never=>{throw Error(tr("指针数据无效。"));};
   const samples:unknown=JSON.parse(data);
   if(!Array.isArray(samples)||!samples.length||samples.length>17)return invalid();
   return samples.map(sample=>{

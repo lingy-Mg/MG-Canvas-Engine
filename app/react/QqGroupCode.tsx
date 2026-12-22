@@ -1,6 +1,7 @@
+import {tr} from "../i18n.ts";
 // QR version 3-Q for https://qm.qq.com/q/Wc251S4LOa, including the four-module quiet zone.
 export function QqGroupCode(){
-  return <svg className="announcement-qr" role="img" aria-label="软件交流群 QQ 加群二维码"
+  return <svg className="announcement-qr" role="img" aria-label={tr("软件交流群 QQ 加群二维码")}
     viewBox="0 0 37 37" width="148" height="148" shapeRendering="crispEdges">
     <rect width="37" height="37" fill="white"/>
     <path stroke="black" transform="translate(0 .5)" d="

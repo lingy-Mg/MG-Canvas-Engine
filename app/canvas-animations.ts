@@ -1,3 +1,4 @@
+import {tr} from "./i18n.ts";
 import {objectAssetId,type BoardDocument,type Id} from "../core/document.ts";
 import {boxBounds,boxIntersectsRect,localToWorld,screenToWorld,worldToScreen,type Box,type Camera,type Point,type Rect} from "../core/geometry.ts";
 import type {Scene} from "../scene/board.ts";
@@ -47,7 +48,7 @@ export class CanvasAnimations {
   }
   private sync(entry:Entry){
     const {player,button}=entry;
-    const title=player.failed?"当前环境无法播放动图":player.playing?"暂停动图":"播放动图";
+    const title=player.failed?tr("当前环境无法播放动图"):player.playing?tr("暂停动图"):tr("播放动图");
     if(button){
       button.title=title;
       button.setAttribute("aria-label",title);
@@ -66,12 +67,12 @@ export class CanvasAnimations {
   releasePanel(){this.panel=undefined;}
   properties(form:HTMLElement,id:Id,asset:Id|undefined,vault:AssetVault){
     if(!asset||!vault.isAnimated(asset)||typeof ImageDecoder==="undefined")return;
-    const entry=this.entry(id,asset),fields=propertySection(form,"动图播放");
+    const entry=this.entry(id,asset),fields=propertySection(form,tr("动图播放"));
     form.prepend(fields.parentElement!);
     const toggle=document.createElement("button"),restart=document.createElement("button");
     toggle.type=restart.type="button";toggle.className=restart.className="button";
     toggle.onclick=()=>this.toggle(entry);
-    restart.textContent="从头播放";restart.onclick=()=>this.toggle(entry,true);
+    restart.textContent=tr("从头播放");restart.onclick=()=>this.toggle(entry,true);
     fields.append(toggle,restart);this.panel={entry,toggle,restart};
     this.sync(entry);
   }

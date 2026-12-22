@@ -1,3 +1,4 @@
+import {tr} from "./i18n.ts";
 import type {Interaction} from "../core/interactions.ts";
 import type {Inputs,Intent,Program,ScriptLink} from "../features/interaction-script.ts";
 import {resolveAppSource} from "../features/interaction-modules.ts";
@@ -15,14 +16,14 @@ async function request(payload:{programs:Job[]}|Job&{checkOnly:boolean},signal:A
   try{
     worker=new Worker(url);
     return await new Promise<{intents:Intent[];plans:Program[]}>((resolve,reject)=>{
-      abort=()=>reject(new Error("脚本已取消"));
+      abort=()=>reject(new Error(tr("脚本已取消")));
       signal.addEventListener("abort",abort,{once:true});
-      timer=window.setTimeout(()=>reject(new Error("脚本运行超时")),1000);
+      timer=window.setTimeout(()=>reject(new Error(tr("脚本运行超时"))),1000);
       worker!.onmessage=({data})=>{
         if(data.error)reject(Object.assign(new Error(data.error),{scriptOrigin:data.scriptOrigin}));
         else resolve(data);
       };
-      worker!.onerror=()=>reject(new Error("脚本工作线程不可用"));
+      worker!.onerror=()=>reject(new Error(tr("脚本工作线程不可用")));
       worker!.postMessage(payload);
     });
   }finally{
@@ -34,7 +35,7 @@ async function request(payload:{programs:Job[]}|Job&{checkOnly:boolean},signal:A
 // a program with its configuration. Runtime values always come from a new snapshot.
 const compiled=new WeakMap<Interaction,{shape:string;program:Program}>();
 export async function compileExtended(c:Interaction,get:Lookup,signal:AbortSignal,available?:(id:string)=>boolean){
-  if(!c.script?.trim())throw new Error("请先填写脚本");
+  if(!c.script?.trim())throw new Error(tr("请先填写脚本"));
   signal.throwIfAborted();
   const {source,dependencies,origins,providers,libraries}=resolveAppSource(c,get,available);
   const link=dependencies.length||libraries?.length?{dependencies,origins,providers,libraries}:undefined;
@@ -50,9 +51,9 @@ export async function compileExtended(c:Interaction,get:Lookup,signal:AbortSigna
   return plans[0];
 }
 export async function evaluateScript(c:Interaction,get:Lookup,available:(id:string)=>boolean,signal:AbortSignal,checkOnly=false):Promise<Write[]>{
-  if(!c.script?.trim())throw new Error("请先填写脚本");
+  if(!c.script?.trim())throw new Error(tr("请先填写脚本"));
   const bindings=bindingsOf(c);
-  if(Object.values(bindings).some(r=>r.lost||!available(r.id)))throw new Error("脚本目标失效、隐藏或已锁定");
+  if(Object.values(bindings).some(r=>r.lost||!available(r.id)))throw new Error(tr("脚本目标失效、隐藏或已锁定"));
   const inputs=contextFor(c,get);
   if(c.trigger&&!checkOnly){
     const f=c.field??"text",v=scalar(f,inputs.target?.[f]?.toString()??"");
@@ -73,6 +74,6 @@ export async function authorizeScripts(items:[string,Interaction][],get:Lookup,s
     return indices.get(key)!;
   });
   const {plans}=await request({programs:jobs},signal);
-  if(!Array.isArray(plans)||plans.length!==jobs.length)throw new Error("自动脚本编译结果不完整");
+  if(!Array.isArray(plans)||plans.length!==jobs.length)throw new Error(tr("自动脚本编译结果不完整"));
   return new Map(items.map(([id,c],i)=>[id,activateProgram(c,plans[slots[i]])]));
 }

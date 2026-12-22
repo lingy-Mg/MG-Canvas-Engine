@@ -1,3 +1,4 @@
+import {tr} from "./i18n.ts";
 import type {Interaction} from "../core/interactions.ts";
 import {prepareTimeline,timelineRoutes,timelineScript,type AnimationFrame} from "../features/interaction-animation.ts";
 import {lookup} from "../features/interaction-edits.ts";
@@ -21,7 +22,7 @@ type Action={key:string;kind:"press"|"reset"|"seek"|"event";value?:string};
 type Route={id:string;kind:Action["kind"]};
 type Opening={doc:Instance["doc"];queue:Action[]};
 const MAX_ACTIVE=32;
-const caption=(p:Instance)=>p.playing?"暂停":p.time>=p.track.duration?"重新播放":"继续";
+const caption=(p:Instance)=>p.playing?tr("暂停"):p.time>=p.track.duration?tr("重新播放"):tr("继续");
 const errorText=(err:unknown)=>err instanceof Error?err.message:String(err);
 
 /** An instance is owned by the primary button's stable id. Only a deliberate save
@@ -41,7 +42,7 @@ export function componentPlayback(host:Host,face:(id:string)=>HTMLElement|undefi
   };
   function fail(id:string,err:unknown,history?:History,redacted=active.get(id)?.track.redacted){
     const config=e.doc.objects[id]?.interaction;
-    const message=redacted||config&&privateRuntime(config,lookup(e.doc))?"含敏感输入的应用执行失败，详细值已隐藏":runtimeText(errorText(err),320);
+    const message=redacted||config&&privateRuntime(config,lookup(e.doc))?tr("含敏感输入的应用执行失败，详细值已隐藏"):runtimeText(errorText(err),320);
     if(errors.size>=MAX_ACTIVE)errors.delete(errors.keys().next().value!);
     errors.set(id,{message,history});
     host.notify(title(id)+" · "+message,true);inspect();
@@ -52,7 +53,7 @@ export function componentPlayback(host:Host,face:(id:string)=>HTMLElement|undefi
     const before=p.track.inputs[alias]??e.doc.objects[a.key]?.interaction?.value??"";
     p.history=appendHistory(p.history,{
       doc:e.doc,config:p.config,program:p.program,time,sourceId:a.key,event:alias,
-      state:p.track.state,receipt,error,reason:a.kind==="seek"?"画面计算失败":"事件执行失败",
+      state:p.track.state,receipt,error,reason:a.kind==="seek"?tr("画面计算失败"):tr("事件执行失败"),
       input:error!==undefined&&a.value!==undefined?{from:runtimeText(before),to:runtimeText(a.value)}:undefined
     });
   }
@@ -84,7 +85,7 @@ export function componentPlayback(host:Host,face:(id:string)=>HTMLElement|undefi
     for(const other of active.values()){
       if(other===p||!other.frame)continue;
       for(const key of frame.objects.keys())if(other.frame.objects.has(key)){
-        throw new Error("「"+title(other.id)+"」正在使用 "+title(key)+"，请先结束它或改用独立对象");
+        throw new Error("「"+title(other.id)+tr("」正在使用 ")+title(key)+tr("，请先结束它或改用独立对象"));
       }
     }
     return frame;
@@ -213,9 +214,9 @@ export function componentPlayback(host:Host,face:(id:string)=>HTMLElement|undefi
       p.doc=e.doc;
       if(!touched)continue;
       try{
-        if(changedSource)throw new Error("引用的脚本已修改或不可用，应用已停止，请重新运行");
+        if(changedSource)throw new Error(tr("引用的脚本已修改或不可用，应用已停止，请重新运行"));
         const next=prepareTimeline(e.doc,p.config,p.program,available);
-        if(next.redacted!==p.track.redacted)throw new Error("输入的隐私设置已变化，应用已停止，请重新运行");
+        if(next.redacted!==p.track.redacted)throw new Error(tr("输入的隐私设置已变化，应用已停止，请重新运行"));
         if(next.app)next.restore(p.track.state,p.track.trace,p.track.inputs);
         p.track=next;p.frame=sample(p);
       }catch(err){active.delete(p.id);fail(p.id,err);}
@@ -239,7 +240,7 @@ export function componentPlayback(host:Host,face:(id:string)=>HTMLElement|undefi
   }
   function submit(p:Instance,a:Action){
     const {id,track}=p,control=e.doc.objects[a.key]?.interaction;
-    if(!usable(id,p.config)||!usable(a.key,control)||p.frame?.disabled.has(a.key))throw new Error("控件暂不可用");
+    if(!usable(id,p.config)||!usable(a.key,control)||p.frame?.disabled.has(a.key))throw new Error(tr("控件暂不可用"));
     // No script runs on file open. A first click may reveal an initially
     // disabled control. Publish that frame without running its event handler.
     if(a.kind==="event"&&!p.frame&&p.program.app?.hasDisabled){
@@ -247,7 +248,7 @@ export function componentPlayback(host:Host,face:(id:string)=>HTMLElement|undefi
       if(initial.disabled.has(a.key)){
         p.frame=initial;recent=id;errors.delete(id);
         publish();
-        host.notify("「"+title(a.key)+"」当前不可用，请先满足应用设置的条件",true);
+        host.notify("「"+title(a.key)+tr("」当前不可用，请先满足应用设置的条件"),true);
         return;
       }
     }
@@ -257,9 +258,9 @@ export function componentPlayback(host:Host,face:(id:string)=>HTMLElement|undefi
     let intents:readonly Intent[]=[];
     try{
       if(a.kind==="seek"){
-        if(track.seek!==a.key)throw new Error("请检查时间轴滑块");
+        if(track.seek!==a.key)throw new Error(tr("请检查时间轴滑块"));
         const min=control?.min??0,max=control?.max??100;
-        if(!(max>min)||!Number.isFinite(Number(a.value)))throw new Error("时间轴范围无效");
+        if(!(max>min)||!Number.isFinite(Number(a.value)))throw new Error(tr("时间轴范围无效"));
         p.time=Math.min(1,Math.max(0,(Number(a.value)-min)/(max-min)))*track.duration;
         p.playing=false;p.started=true;
       }else if(a.kind==="reset"){
@@ -271,14 +272,14 @@ export function componentPlayback(host:Host,face:(id:string)=>HTMLElement|undefi
         if(track.duration){p.started=true;p.playing=!p.playing;p.last=performance.now();}
       }else{
         const alias=track.events.get(a.key);
-        if(!alias)throw new Error("事件入口已变化");
+        if(!alias)throw new Error(tr("事件入口已变化"));
         intents=track.dispatch(alias,a.value??"",p.time,p.playing).writes??[];
       }
       p.frame=sample(p);
       if(intents.length){
-        if(a.kind==="seek"||a.kind==="reset"||control?.kind!=="button")throw new Error("仅按钮可保存数据");
+        if(a.kind==="seek"||a.kind==="reset"||control?.kind!=="button")throw new Error(tr("仅按钮可保存数据"));
         const tx=runtimeCommit(e.doc,p.config,intents,available);
-        if(tx&&!e.commitEdit(tx,p.generation))throw new Error("未能保存数据，请检查当前编辑、锁定或隐藏状态");
+        if(tx&&!e.commitEdit(tx,p.generation))throw new Error(tr("未能保存数据，请检查当前编辑、锁定或隐藏状态"));
       }
       if(active.get(id)===p){
         if(track.trace!==prior.trace)record(p,a,track.trace.at(-1));
@@ -309,16 +310,16 @@ export function componentPlayback(host:Host,face:(id:string)=>HTMLElement|undefi
     if(prev&&prev.doc===e.doc){
       // Preserve discrete taps, coalesce a slider drag during worker startup.
       if(a.kind==="seek"&&prev.queue.at(-1)?.kind==="seek")prev.queue.pop();
-      if(prev.queue.length>=64){reject("操作过快，请稍候重试");return;}
+      if(prev.queue.length>=64){reject(tr("操作过快，请稍候重试"));return;}
       prev.queue.push(a);return;
     }
     if(a.kind==="reset")return;
-    if(active.size+opening.size>=MAX_ACTIVE){reject("当前应用较多，请先结束部分应用");return;}
+    if(active.size+opening.size>=MAX_ACTIVE){reject(tr("当前应用较多，请先结束部分应用"));return;}
     const doc=e.doc,generation=e.generation,request={doc,queue:[a]};
     opening.set(id,request);
     void compileExtended(c,lookup(doc),signal,available).then(program=>{
       if(opening.get(id)!==request||signal.aborted||generation!==e.generation)return;
-      if(doc!==e.doc||!usable(id,c))throw new Error("画板已更新，请重试");
+      if(doc!==e.doc||!usable(id,c))throw new Error(tr("画板已更新，请重试"));
       const track=prepareTimeline(doc,c,program,available);
       const p:Instance={id,config:c,program,track,time:0,playing:false,started:false,last:performance.now(),generation,doc,history:[]};
       active.set(id,p);
@@ -337,20 +338,20 @@ export function componentPlayback(host:Host,face:(id:string)=>HTMLElement|undefi
     const control=e.doc.objects[a.key]?.interaction;
     const confirm=control?.kind==="button"&&a.kind!=="reset"&&(control.settings?.confirm||e.doc.objects[id]?.interaction?.settings?.confirm);
     if(!confirm){invoke(id,a);return;}
-    const d=dialog(host,"确认操作"),doc=e.doc,generation=e.generation;
-    d.body.append(el("p",confirm));d.foot.append(btn("取消",d.close),btn("确定",()=>{
-      if(doc!==e.doc||generation!==e.generation)return d.error("画板已更新，请重试");
+    const d=dialog(host,tr("确认操作")),doc=e.doc,generation=e.generation;
+    d.body.append(el("p",confirm));d.foot.append(btn(tr("取消"),d.close),btn(tr("确定"),()=>{
+      if(doc!==e.doc||generation!==e.generation)return d.error(tr("画板已更新，请重试"));
       d.close();invoke(id,a);
     },"primary"));
   }
   async function play(id:string,c:Interaction,preview:boolean){
-    if(!timelineScript(c)||!usable(id,c))throw new Error("应用按钮不可用");
+    if(!timelineScript(c)||!usable(id,c))throw new Error(tr("应用按钮不可用"));
     if(!preview){request(id,{key:id,kind:"press"});return;}
     const doc=e.doc,program=await compileExtended(c,lookup(doc),signal,available);
     if(doc!==e.doc||signal.aborted)return;
     const track=prepareTimeline(doc,c,program,available);
     track.sample(0);if(track.duration)track.sample(track.duration);
-    host.notify(track.duration?"已检查 "+track.duration+" 秒的动画，点击画布按钮播放":"已检查应用初始画面，点击画布组件运行",true);
+    host.notify(track.duration?tr("已检查 ")+track.duration+tr(" 秒的动画，点击画布按钮播放"):tr("已检查应用初始画面，点击画布组件运行"),true);
   }
   function index(){
     // Index declared routes on first use. Opening a board never executes an app.
@@ -388,7 +389,7 @@ export function componentPlayback(host:Host,face:(id:string)=>HTMLElement|undefi
     const running=found.filter(r=>active.has(r.id));
     const candidates=running.length?running:found.filter(r=>usable(r.id,e.doc.objects[r.id]?.interaction));
     if(candidates.length!==1){
-      host.notify(candidates.length?"此控件关联多个应用，请先运行其中一个或改用独立控件":"关联应用不可用",true);
+      host.notify(candidates.length?tr("此控件关联多个应用，请先运行其中一个或改用独立控件"):tr("关联应用不可用"),true);
       redraw(key);return true;
     }
     const {id,kind}=candidates[0];

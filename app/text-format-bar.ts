@@ -1,3 +1,4 @@
+import {localized,tr} from "./i18n.ts";
 import type {Shortcuts} from "./shortcuts.ts";
 import type {MarkdownAction,MarkdownState,MarkdownBlock} from "../features/markdown-format.ts";
 import type {History} from "../core/history.ts";
@@ -6,6 +7,14 @@ import {objectEditingView} from "./object-editing-view.ts";
 import type {ObjectEditingView} from "./object-editing-view.ts";
 import {bindPropertyEditor} from "./property-view.ts";
 import type {EditorSession} from "../session/editor.ts";
+
+const barText=localized(()=>({
+  object:tr("所选对象工具"),
+  markdown:tr("Markdown 文档格式"),
+  sticky:tr("便签格式"),
+  table:tr("表格文字格式"),
+  text:tr("文字格式"),
+}));
 
 export type FormatCapability="ink"|"background"|"family"|"size"|"bold"|"italic"|"underline"|"strike"|"align"|"list"|"link";
 export const standaloneCapabilities:readonly FormatCapability[]=["ink","background","family","size","bold","italic","align"];
@@ -306,7 +315,7 @@ export class TextFormatBar{
   showObject(anchor:ScreenArea,viewport:ScreenArea,handles:readonly {x:number;y:number}[]=[],overlapsTopic?:(area:ScreenArea)=>boolean){
     if(!this.object)this.close();this.target=undefined;this.handles=handles;this.object=true;
     this.overlapsTopic=overlapsTopic;
-    this.present("object","所选对象工具",anchor,viewport);
+    this.present("object",barText.object,anchor,viewport);
   }
   show(target:FormatTarget,anchor:ScreenArea,viewport:ScreenArea){
     if(this.target?.id!==target.id||this.target?.layout!==target.layout||Boolean(this.target?.markdown)!==Boolean(target.markdown)){
@@ -314,9 +323,9 @@ export class TextFormatBar{
     }
     this.object=false;this.target=target;this.handles=[];this.overlapsTopic=undefined;
     if(this.panelOpen&&!target.markdown){
-      this.present("object","所选对象工具",anchor,viewport);return;
+      this.present("object",barText.object,anchor,viewport);return;
     }
-    const label=target.layout==="markdown"?"Markdown 文档格式":target.layout==="sticky"?"便签格式":target.layout==="table"?"表格文字格式":"文字格式";
+    const label=target.layout==="markdown"?barText.markdown:target.layout==="sticky"?barText.sticky:target.layout==="table"?barText.table:barText.text;
     this.present(target.layout??"generic",label,anchor,viewport);
   }
   private present(layout:string,label:string,anchor:ScreenArea,viewport:ScreenArea){

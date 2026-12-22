@@ -1,3 +1,4 @@
+import {localized,tr} from "../i18n.ts";
 import {memo,useEffect,useState} from "react";
 import {getDesktopVersion} from "../desktop-bridge.ts";
 import type {DesktopMenuKind} from "../desktop-menus.ts";
@@ -7,12 +8,12 @@ import {DesktopAiGuide} from "./DesktopAiGuide.tsx";
 import {FullscreenButton,HeaderGlyph,ZenButton} from "./HeaderCanvasActions.tsx";
 import type {DesktopFilePage} from "./workspace-ui.ts";
 
-const pages:Record<DesktopFilePage,{label:string;title:string;glyph:string}>={
-  start:{label:"最近打开",title:"最近打开",glyph:"history"},
-  recover:{label:"恢复",title:"恢复画板",glyph:"layers"},
-  export:{label:"导出",title:"导出画板",glyph:"upload"},
-  ai:{label:"AI 使用指南",title:"如何使用 AI",glyph:"sparkles"},
-};
+const pages:Record<DesktopFilePage,{label:string;title:string;glyph:string}>=localized(()=>({
+  start:{label:tr("最近打开"),title:tr("最近打开"),glyph:"history"},
+  recover:{label:tr("恢复"),title:tr("恢复画板"),glyph:"layers"},
+  export:{label:tr("导出"),title:tr("导出画板"),glyph:"upload"},
+  ai:{label:tr("AI 使用指南"),title:tr("如何使用 AI"),glyph:"sparkles"},
+}));
 
 function DesktopAction({command,label,glyph,description,icon=false,primary=false}:{
   command:string;label:string;glyph:string;description?:string;icon?:boolean;primary?:boolean;
@@ -30,9 +31,9 @@ function DesktopAction({command,label,glyph,description,icon=false,primary=false
 }
 
 export function DesktopHistory(){
-  return <div id="desktop-history" role="group" aria-label="撤销与重做" data-canvas-bottom>
-    <DesktopAction command="undo" label="撤销" glyph="undo" icon/>
-    <DesktopAction command="redo" label="重做" glyph="redo" icon/>
+  return <div id="desktop-history" role="group" aria-label={tr("撤销与重做")} data-canvas-bottom>
+    <DesktopAction command="undo" label={tr("撤销")} glyph="undo" icon/>
+    <DesktopAction command="redo" label={tr("重做")} glyph="redo" icon/>
   </div>;
 }
 
@@ -50,7 +51,7 @@ function DesktopCanvasMenu({kind,label}:{kind:DesktopMenuKind;label:string}){
             return <button type="button" className="desktop-menu-item" key={command} data-workbench-command={command}
               disabled={disabled||!!menu.blocked} aria-keyshortcuts={binding?.keys}
               aria-pressed={pressed} title={layout==="align"&&shortcut?`${label}（${shortcut}）`:undefined} onClick={()=>menu.run(command)}>
-              <span className="desktop-action-glyph"><HeaderGlyph name={command==="lock"&&label.startsWith("解锁")?"unlock":command}/></span>
+              <span className="desktop-action-glyph"><HeaderGlyph name={command==="lock"&&label.startsWith(tr("解锁"))?"unlock":command}/></span>
               <span>{label}</span>
               {layout!=="align"&&shortcut&&<kbd aria-hidden="true">{shortcut}</kbd>}
             </button>;
@@ -63,7 +64,7 @@ function DesktopCanvasMenu({kind,label}:{kind:DesktopMenuKind;label:string}){
 function RecentProjects(){
   const ui=useWorkspace(),recent=useView(ui.desktopRecent),opening=useView(ui.control("desktop-open")).disabled;
   return <section className="desktop-file-section desktop-projects" aria-labelledby="desktop-file-title">
-    {recent?.length?<><div className="desktop-project-columns" aria-hidden="true"><span>画板名称</span><span>所在位置</span></div>
+    {recent?.length?<><div className="desktop-project-columns" aria-hidden="true"><span>{tr("画板名称")}</span><span>{tr("所在位置")}</span></div>
     <ul className="desktop-recent-list">
       {recent.map(path=>{
         const display=path.startsWith("\\\\?\\UNC\\")?"\\\\"+path.slice(8):path.startsWith("\\\\?\\")?path.slice(4):path;
@@ -78,7 +79,7 @@ function RecentProjects(){
         </button></li>;
       })}
     </ul></>:<div className="desktop-file-empty">
-      {recent?<><BrandDiagram/><span>新建画板或打开本地工程后，就能在这里继续编辑。</span></>:"正在读取最近工程…"}
+      {recent?<><BrandDiagram/><span>{tr("新建画板或打开本地工程后，就能在这里继续编辑。")}</span></>:tr("正在读取最近工程…")}
     </div>}
   </section>;
 }
@@ -87,18 +88,18 @@ function RecoverProjects(){
   const ui=useWorkspace(),drafts=useView(ui.desktopDrafts);
   return <>
     <section className="desktop-file-section" aria-labelledby="desktop-drafts-title">
-      <h2 id="desktop-drafts-title">未命名画板</h2>
+      <h2 id="desktop-drafts-title">{tr("未命名画板")}</h2>
       {drafts?.length?<ul className="desktop-recent-list">
         {drafts.map(draft=><li key={draft.id}><button type="button" className="desktop-recent-row" onClick={event=>{
           event.currentTarget.closest("dialog")?.close();
           draft.restore();
         }}><span className="desktop-action-glyph"><HeaderGlyph name="history"/></span>
-          <span><strong>恢复未命名画板</strong><small>{new Date(draft.modified).toLocaleString()}</small></span>
+          <span><strong>{tr("恢复未命名画板")}</strong><small>{new Date(draft.modified).toLocaleString()}</small></span>
         </button></li>)}
-      </ul>:<p className="desktop-file-empty">{drafts?"没有可恢复的未命名画板。":"正在读取恢复文件…"}</p>}
+      </ul>:<p className="desktop-file-empty">{drafts?tr("没有可恢复的未命名画板。"):tr("正在读取恢复文件…")}</p>}
     </section>
     <div className="desktop-file-cards">
-      <DesktopAction command="desktop-legacy-open" label="打开旧版现场" glyph="history" description="读取此设备上的旧版保存记录"/>
+      <DesktopAction command="desktop-legacy-open" label={tr("打开旧版现场")} glyph="history" description={tr("读取此设备上的旧版保存记录")}/>
     </div>
   </>;
 }
@@ -106,14 +107,14 @@ function RecoverProjects(){
 function ExportProjects(){
   return <>
     <div className="desktop-file-cards">
-      <DesktopAction command="project-export" label="导出工程文件" glyph="file" description="含画板、图片和附件的 .mgcanvas 工程副本" primary/>
-      <DesktopAction command="project-export-editable" label="导出易读工程" glyph="file" description="可用文本编辑器查看的 .mgcanvas 工程"/>
-      <DesktopAction command="project-export-markdown" label="导出为 Markdown" glyph="upload" description="将整板内容写入 Markdown 文档"/>
-      <DesktopAction command="project-export-png" label="导出画板为 PNG" glyph="upload" description="选择倍率，保存整板图像"/>
-      <DesktopAction command="project-export-html" label="导出画板为 HTML" glyph="upload" description="离线打开，可缩放的只读画板"/>
+      <DesktopAction command="project-export" label={tr("导出工程文件")} glyph="file" description={tr("含画板、图片和附件的 .mgcanvas 工程副本")} primary/>
+      <DesktopAction command="project-export-editable" label={tr("导出易读工程")} glyph="file" description={tr("可用文本编辑器查看的 .mgcanvas 工程")}/>
+      <DesktopAction command="project-export-markdown" label={tr("导出为 Markdown")} glyph="upload" description={tr("将整板内容写入 Markdown 文档")}/>
+      <DesktopAction command="project-export-png" label={tr("导出画板为 PNG")} glyph="upload" description={tr("选择倍率，保存整板图像")}/>
+      <DesktopAction command="project-export-html" label={tr("导出画板为 HTML")} glyph="upload" description={tr("离线打开，可缩放的只读画板")}/>
     </div>
     <section className="desktop-file-section" aria-labelledby="desktop-mind-export-title">
-      <h2 id="desktop-mind-export-title">导出脑图</h2>
+      <h2 id="desktop-mind-export-title">{tr("导出脑图")}</h2>
       <div className="desktop-export-formats">
         <DesktopAction command="mind-export-pdf" label="PDF" glyph="upload"/>
         <DesktopAction command="mind-export-svg" label="SVG" glyph="upload"/>
@@ -139,32 +140,32 @@ function FileCenterContent({page}:{page:DesktopFilePage}){
     <span className="desktop-action-glyph"><HeaderGlyph name={pages[id].glyph}/></span><span>{pages[id].label}</span>
   </button>;
   useEffect(()=>{
-    void getDesktopVersion().then(setVersion,()=>setVersion("未知"));
+    void getDesktopVersion().then(setVersion,()=>setVersion(tr("未知")));
   },[]);
   return (
     <div className="desktop-file-layout">
-      <nav className="desktop-file-sidebar" aria-label="文件操作">
+      <nav className="desktop-file-sidebar" aria-label={tr("文件操作")}>
         <form method="dialog">
-          <button id="desktop-file-return" className="desktop-file-return" aria-label="返回画板" title={title}>
-            <HeaderGlyph name="chevron"/><span>返回画板</span><kbd aria-hidden="true">Esc</kbd>
+          <button id="desktop-file-return" className="desktop-file-return" aria-label={tr("返回画板")} title={title}>
+            <HeaderGlyph name="chevron"/><span>{tr("返回画板")}</span><kbd aria-hidden="true">Esc</kbd>
           </button>
         </form>
         <div className="desktop-file-links">
           {link("start")}{link("recover")}
         </div>
         <div className="desktop-file-secondary">
-          <span className="desktop-file-label">当前画板</span>
-          <DesktopAction command="save" label="保存" glyph="save"/>
-          <DesktopAction command="desktop-save-as" label="另存为…" glyph="file"/>
-          <DesktopAction command="mind-import-file" label="导入脑图…" glyph="mind"/>
+          <span className="desktop-file-label">{tr("当前画板")}</span>
+          <DesktopAction command="save" label={tr("保存")} glyph="save"/>
+          <DesktopAction command="desktop-save-as" label={tr("另存为…")} glyph="file"/>
+          <DesktopAction command="mind-import-file" label={tr("导入脑图…")} glyph="mind"/>
           {link("export")}
         </div>
         <div className="desktop-file-secondary desktop-file-help">
-          <DesktopAction command="practice-start" label="入门练习" glyph="layers"/>
+          <DesktopAction command="practice-start" label={tr("入门练习")} glyph="layers"/>
           {link("ai")}
-          <DesktopAction command="desktop-settings-open" label="设置" glyph="settings"/>
-          <DesktopAction command="window-close" label="关闭窗口" glyph="close"/>
-          {version&&<p className="desktop-app-version">版本 {version}</p>}
+          <DesktopAction command="desktop-settings-open" label={tr("设置")} glyph="settings"/>
+          <DesktopAction command="window-close" label={tr("关闭窗口")} glyph="close"/>
+          {version&&<p className="desktop-app-version">{tr("版本 ")}{version}</p>}
         </div>
       </nav>
       <div id="desktop-file-content" className="desktop-file-content">
@@ -172,9 +173,9 @@ function FileCenterContent({page}:{page:DesktopFilePage}){
           <header className="desktop-file-heading">
             <h1 id="desktop-file-title">{pages[page].title}</h1>
             {page==="start"&&<div className="desktop-file-actions">
-              <DesktopAction command="project-open" label="导入为副本" glyph="import"/>
-              <DesktopAction command="open-project" label="打开文件" glyph="file"/>
-              <DesktopAction command="project-new" label="新建画板" glyph="plus"/>
+              <DesktopAction command="project-open" label={tr("导入为副本")} glyph="import"/>
+              <DesktopAction command="open-project" label={tr("打开文件")} glyph="file"/>
+              <DesktopAction command="project-new" label={tr("新建画板")} glyph="plus"/>
             </div>}
           </header>
           {page==="start"&&<RecentProjects/>}
@@ -190,15 +191,15 @@ function FileCenterContent({page}:{page:DesktopFilePage}){
 function DesktopWindowControls(){
   const ui=useWorkspace();
   const maximized=useView(ui.control("desktop-maximize"))["data-maximized"]==="true";
-  const maximizeLabel=maximized?"还原窗口":"最大化";
-  return <div className="desktop-window-controls" role="group" aria-label="窗口控制">
-    <Control as="button" id="desktop-minimize" className="desktop-window-button" type="button" title="最小化" aria-label="最小化">
+  const maximizeLabel=maximized?tr("还原窗口"):tr("最大化");
+  return <div className="desktop-window-controls" role="group" aria-label={tr("窗口控制")}>
+    <Control as="button" id="desktop-minimize" className="desktop-window-button" type="button" title={tr("最小化")} aria-label={tr("最小化")}>
       <HeaderGlyph name="minus"/>
     </Control>
     <Control as="button" id="desktop-maximize" className="desktop-window-button" type="button" title={maximizeLabel} aria-label={maximizeLabel}>
       <HeaderGlyph name={maximized?"window-restore":"window-maximize"}/>
     </Control>
-    <Control as="button" id="desktop-close" className="desktop-window-button desktop-window-close" type="button" title="关闭窗口" aria-label="关闭窗口">
+    <Control as="button" id="desktop-close" className="desktop-window-button desktop-window-close" type="button" title={tr("关闭窗口")} aria-label={tr("关闭窗口")}>
       <HeaderGlyph name="close"/>
     </Control>
   </div>;
@@ -207,7 +208,7 @@ function DesktopWindowControls(){
 const ShareButton=memo(function ShareButton(){
   const {caption,active,panel}=useView(useWorkspace().shareButton);
   return <><Control as="button" type="button" id="desktop-share" className="workspace-command desktop-icon"
-    aria-haspopup="dialog" aria-controls="desktop-share-panel" aria-label={active?"共享 · "+caption:"共享"} title={active?caption+" · 管理共享":"共享画板"}
+    aria-haspopup="dialog" aria-controls="desktop-share-panel" aria-label={active?tr("共享 · ")+caption:tr("共享")} title={active?caption+tr(" · 管理共享"):tr("共享画板")}
     data-active={active?"true":undefined}>
     <HeaderGlyph name="people"/>
     <span>{caption}</span>
@@ -215,12 +216,12 @@ const ShareButton=memo(function ShareButton(){
 });
 
 function DesktopFileName(){
-  const ui=useWorkspace(),{caption="画板",disabled}=useView(ui.control("desktop-rename"));
+  const ui=useWorkspace(),{caption=tr("画板"),disabled}=useView(ui.control("desktop-rename"));
   const [original,edit]=useState<string>();
   if(original===undefined)return <button type="button" className="desktop-file-name" dir="auto"
-    disabled={disabled} title={caption+" · 点击重命名"} aria-label={"重命名文件，"+caption}
+    disabled={disabled} title={caption+tr(" · 点击重命名")} aria-label={tr("重命名文件，")+caption}
     onClick={()=>edit(caption)}>{caption}</button>;
-  return <input id="desktop-filename" className="desktop-file-name" aria-label="文件名" dir="auto"
+  return <input id="desktop-filename" className="desktop-file-name" aria-label={tr("文件名")} dir="auto"
     defaultValue={original} autoFocus autoComplete="off" spellCheck={false}
     onFocus={event=>event.currentTarget.select()}
     onKeyDown={event=>{
@@ -241,31 +242,31 @@ export function DesktopWorkspaceChrome(){
   const ui=useWorkspace(),status=useView(ui.control("status"));
   const fullscreen=useView(ui.control("fullscreen"))["aria-pressed"]===true;
   return <>
-    <header className="desktop-toolbar" aria-label="工作台菜单">
-      <Control as="button" id="desktop-start" className="workspace-command desktop-brand" type="button" title="查看最近画板"
-        aria-label="图个明白，查看最近画板" aria-haspopup="dialog" aria-controls="desktop-file-center">
+    <header className="desktop-toolbar" aria-label={tr("工作台菜单")}>
+      <Control as="button" id="desktop-start" className="workspace-command desktop-brand" type="button" title={tr("查看最近画板")}
+        aria-label={tr("图个明白，查看最近画板")} aria-haspopup="dialog" aria-controls="desktop-file-center">
         <BrandMark/><BrandWordmark/>
       </Control>
-      <nav className="desktop-toolbar-nav" aria-label="主菜单">
-        <Control as="button" id="desktop-file" className="workspace-command" type="button" aria-haspopup="dialog" aria-controls="desktop-file-center">文件</Control>
-        <DesktopCanvasMenu kind="edit" label="编辑"/>
-        <DesktopCanvasMenu kind="arrange" label="排列"/>
+      <nav className="desktop-toolbar-nav" aria-label={tr("主菜单")}>
+        <Control as="button" id="desktop-file" className="workspace-command" type="button" aria-haspopup="dialog" aria-controls="desktop-file-center">{tr("文件")}</Control>
+        <DesktopCanvasMenu kind="edit" label={tr("编辑")}/>
+        <DesktopCanvasMenu kind="arrange" label={tr("排列")}/>
       </nav>
-      <div className="desktop-toolbar-tools" role="group" aria-label="快捷操作">
-        <DesktopAction command="save" label="保存到工程文件" glyph="save" icon/>
+      <div className="desktop-toolbar-tools" role="group" aria-label={tr("快捷操作")}>
+        <DesktopAction command="save" label={tr("保存到工程文件")} glyph="save" icon/>
         <Control as="button" id="desktop-export" className="workspace-command desktop-icon" type="button"
-          title="导出" aria-label="导出" aria-haspopup="dialog" aria-controls="desktop-file-center"><HeaderGlyph name="upload"/></Control>
+          title={tr("导出")} aria-label={tr("导出")} aria-haspopup="dialog" aria-controls="desktop-file-center"><HeaderGlyph name="upload"/></Control>
       </div>
       <div className="desktop-toolbar-project" data-tauri-drag-region={fullscreen?undefined:""} title={status.caption}>
         <DesktopFileName/>
         <span className="desktop-save-state" data-tauri-drag-region={fullscreen?undefined:""}>{status["data-save-label"]}</span>
       </div>
-      <div className="desktop-toolbar-settings" role="group" aria-label="工作台设置">
+      <div className="desktop-toolbar-settings" role="group" aria-label={tr("工作台设置")}>
         <ShareButton/>
         <ZenButton/>
         <FullscreenButton/>
         <Control as="button" id="desktop-settings-open" type="button" className="workspace-command desktop-icon"
-          aria-label="设置" title="设置" aria-haspopup="dialog" aria-controls="desktop-settings"><HeaderGlyph name="settings"/></Control>
+          aria-label={tr("设置")} title={tr("设置")} aria-haspopup="dialog" aria-controls="desktop-settings"><HeaderGlyph name="settings"/></Control>
       </div>
       {!fullscreen&&<DesktopWindowControls/>}
     </header>

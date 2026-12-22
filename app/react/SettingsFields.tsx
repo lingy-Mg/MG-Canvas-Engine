@@ -1,3 +1,5 @@
+import {language,optionLabel,tr} from "../i18n.ts";
+import {chooseLanguage} from "../workspace-language.ts";
 import {memo,useId,useLayoutEffect,useRef,useState,type ReactNode} from "react";
 import {DefaultFontSetting} from "./DefaultFontSetting.tsx";
 import {styleKeys,styleNames} from "../../features/creation-styles.ts";
@@ -37,9 +39,35 @@ function ThemePreview({mode,background}:{mode:string;background:CanvasBackground
   </span>;
 }
 
+function LanguageChoice({label}:{label:string}){
+  const [notice,setNotice]=useState("");
+  const [loading,setLoading]=useState(false);
+  async function change(value:string){
+    if(value!=="zh-CN"&&value!=="en")return;
+    setLoading(true);
+    try{
+      const saved=await chooseLanguage(value);
+      setNotice(saved?"":tr("无法保存到本机，设置仅在当前窗口有效。"));
+    }catch{
+      setNotice(tr("无法加载英文界面，请重试。"));
+    }finally{setLoading(false);}
+  }
+  return <label className="settings-row">
+    <span>{label}{notice&&<small role="status">{notice}</small>}</span>
+    <span className="settings-select">
+      <select id="workspace-language" aria-label={label} value={language()} disabled={loading}
+        onChange={event=>void change(event.currentTarget.value)}>
+        <option value="zh-CN" lang="zh-CN">简体中文</option>
+        <option value="en" lang="en">English</option>
+      </select>
+      <HeaderGlyph name="chevron"/>
+    </span>
+  </label>;
+}
+
 function Appearance(){
   const background=useView(useWorkspace().canvasBackground);
-  return <div className="settings-themes" id="workspace-theme" role="radiogroup" aria-label="外观">
+  return <div className="settings-themes" id="workspace-theme" role="radiogroup" aria-label={tr("外观")}>
     {themes.map(([mode,label,icon])=><label key={mode}>
       <Control as="input" id={"theme-"+mode} type="radio" name="appearance" value={mode} defaultChecked={mode==="dark"}/>
       <ThemePreview mode={mode} background={background}/><span className="theme-label"><HeaderGlyph name={icon}/>{label}</span>
@@ -70,7 +98,7 @@ function DrawingChoices({label,hint}:{label:string;hint:string}){
     <div className="settings-themes drawing-themes" role="radiogroup" aria-label={label} aria-describedby="drawing-theme-hint">
       {drawingThemes.map(({id,label})=><label key={id}>
         <Control as="input" id={"drawing-theme-"+id} type="radio" name="drawing-theme" value={id}/>
-        <DrawingPreview token={id}/><span className="theme-label">{label}</span>
+        <DrawingPreview token={id}/><span className="theme-label">{optionLabel(label)}</span>
       </label>)}
     </div>
     <small id="drawing-theme-hint">{hint}</small>
@@ -141,8 +169,8 @@ function Performance({label,hint}:{label:string;hint:string}){
   },[enabled]);
   return <div ref={row}>
     <Toggle id="frame-debug" label={label} hint={hint}/>
-    {enabled&&<Choice id="frame-rate" label="最大帧率">
-      {frameRates.map(rate=><option key={rate} value={rate}>{rate==="unlimited"?"无限制":rate+" FPS"}</option>)}
+    {enabled&&<Choice id="frame-rate" label={tr("最大帧率")}>
+      {frameRates.map(rate=><option key={rate} value={rate}>{rate==="unlimited"?tr("无限制"):rate+" FPS"}</option>)}
     </Choice>}
   </div>;
 }
@@ -152,11 +180,11 @@ function DefaultStyles({label}:{label:string}){
     if(event.currentTarget.open)event.currentTarget.querySelector("button")?.scrollIntoView({block:"nearest"});
   }}>
     <summary className="settings-row">{label}<HeaderGlyph name="chevron"/></summary>
-    <p>先选中一个元素，再保存它的样式。所有画板中新建的同类元素都会沿用，已有元素保持原样。</p>
-    <Control as="button" id="save-creation-style" type="button" className="button" disabled>使用所选元素的样式</Control>
+    <p>{tr("先选中一个元素，再保存它的样式。所有画板中新建的同类元素都会沿用，已有元素保持原样。")}</p>
+    <Control as="button" id="save-creation-style" type="button" className="button" disabled>{tr("使用所选元素的样式")}</Control>
     {styleKeys.map(key=><Control as="button" key={key} id={"reset-style-"+key} type="button" className="settings-row"
-      aria-label={"恢复"+styleNames[key]+"的内置样式"} hidden>
-      <span>{styleNames[key]}</span><span>恢复内置样式</span>
+      aria-label={tr("恢复")+optionLabel(styleNames[key])+tr("的内置样式")} hidden>
+      <span>{optionLabel(styleNames[key])}</span><span>{tr("恢复内置样式")}</span>
     </Control>)}
   </details>;
 }
@@ -166,29 +194,29 @@ function FileIcons({label}:{label:string}){
   return <fieldset className="settings-options">
     <legend>{label}</legend>
     <div className="file-icons">
-      {([["face","品牌笑脸"],["branch","橙色分支"],["tag","MG 文件签"]] as const).map(([style,title])=>
+      {([["face",tr("品牌笑脸")],["branch",tr("橙色分支")],["tag",tr("MG 文件签")]] as const).map(([style,title])=>
         <label key={style}>
           <Control as="input" id={"file-icon-"+style} type="radio" name="file-icon" value={style} checked={style==="branch"} disabled/>
           <img src={"./board-"+style+".ico"} width="48" height="48" alt=""/>
           <span>{title}</span><HeaderGlyph name="check"/>
         </label>)}
     </div>
-    {disabled&&<p className="settings-icon-hint">请在 Windows 安装版中更改文件显示方式。</p>}
+    {disabled&&<p className="settings-icon-hint">{tr("请在 Windows 安装版中更改文件显示方式。")}</p>}
   </fieldset>;
 }
 
 function SaveMode({label}:{label:string}){
   return <div id="desktop-save-settings">
-    <p>已有保存位置的画板，停止编辑 {DESKTOP_IDLE_SAVE_MS/1000} 秒后自动写回原文件。未确认的文字保留在恢复文件中。</p>
+    <p>{tr("已有保存位置的画板，停止编辑 ")}{DESKTOP_IDLE_SAVE_MS/1000}{tr(" 秒后自动写回原文件。未确认的文字保留在恢复文件中。")}</p>
     <fieldset className="settings-options">
       <legend>{label}</legend>
       <div className="save-option-list">
         <label><Control as="input" id="close-to-desktop" type="radio" name="untitled-close" value="desktop" defaultChecked aria-labelledby="close-to-desktop-label" aria-describedby="close-to-desktop-hint"/>
-          <span><strong id="close-to-desktop-label">自动保存到桌面</strong><small id="close-to-desktop-hint">确认首节点名称后保存，文件名随节点更新。</small></span>
+          <span><strong id="close-to-desktop-label">{tr("自动保存到桌面")}</strong><small id="close-to-desktop-hint">{tr("确认首节点名称后保存，文件名随节点更新。")}</small></span>
           <HeaderGlyph name="check"/>
         </label>
         <label><Control as="input" id="close-choose-path" type="radio" name="untitled-close" value="choose" aria-labelledby="close-choose-path-label" aria-describedby="close-choose-path-hint"/>
-          <span><strong id="close-choose-path-label">询问保存位置</strong><small id="close-choose-path-hint">关闭未命名画板时先确认是否保存。</small></span>
+          <span><strong id="close-choose-path-label">{tr("询问保存位置")}</strong><small id="close-choose-path-hint">{tr("关闭未命名画板时先确认是否保存。")}</small></span>
           <HeaderGlyph name="check"/>
         </label>
       </div>
@@ -198,10 +226,10 @@ function SaveMode({label}:{label:string}){
 
 function Drafts(){
   const drafts=useView(useWorkspace().desktopDrafts);
-  if(!drafts?.length)return <p className="settings-no-drafts"><HeaderGlyph name="history"/>{drafts?"暂无可恢复的草稿":"正在读取草稿…"}</p>;
+  if(!drafts?.length)return <p className="settings-no-drafts"><HeaderGlyph name="history"/>{drafts?tr("暂无可恢复的草稿"):tr("正在读取草稿…")}</p>;
   return <ul className="draft-list">{drafts.map(draft=><li key={draft.id} className="settings-row">
-    <span>未命名画板<small>{new Date(draft.modified).toLocaleString()}</small></span>
-    <button className="button" type="button" onClick={draft.restore}>恢复</button>
+    <span>{tr("未命名画板")}<small>{new Date(draft.modified).toLocaleString()}</small></span>
+    <button className="button" type="button" onClick={draft.restore}>{tr("恢复")}</button>
   </li>)}</ul>;
 }
 
@@ -224,12 +252,13 @@ const FieldControl=memo(function FieldControl({item,surface}:FieldProps){
   switch(item.id){
     case "theme":return <Appearance/>;
     case "drawingTheme":return <DrawingChoices label={label} hint={item.hint}/>;
+    case "language":return <LanguageChoice label={label}/>;
     case "dock":return <DockEntry label={label}/>;
     case "background":return <BackgroundChoices label={label} hint={item.hint}/>;
     case "gridSnap":return <Toggle id="settings-grid-snap" label={label} hint={item.hint}/>;
     case "navigation":return <Toggle id="show-android-navigation" label={label}/>;
     case "wheel":return <Choice id="wheel-mode" label={label} hint={surface==="native"?item.hint.replace("Ctrl","⌘"):item.hint}>
-      <option value="pan">平移画布</option><option value="zoom">缩放画布</option>
+      <option value="pan">{tr("平移画布")}</option><option value="zoom">{tr("缩放画布")}</option>
     </Choice>;
     case "smoothZoom":return <Toggle id="smooth-zoom" label={label} hint={item.hint}/>;
     case "programming":return <Toggle id="programmable-controls" label={label} hint={item.hint}/>;
@@ -241,7 +270,7 @@ const FieldControl=memo(function FieldControl({item,surface}:FieldProps){
     case "motion":return <Toggle id="reduce-motion" label={label} hint={item.hint}/>;
     case "performance":return <Performance label={label} hint={item.hint}/>;
     case "doubleClick":return <Choice id="canvas-double-click" label={label} hint={item.hint}>
-      <option value="text">创建文本</option><option value="sticky">创建便签</option>
+      <option value="text">{tr("创建文本")}</option><option value="sticky">{tr("创建便签")}</option>
     </Choice>;
     case "keepEmpty":return <Toggle id="keep-empty-text" label={label} hint={item.hint}/>;
     case "defaultFont":return <DefaultFontSetting label={label}/>;
@@ -250,10 +279,10 @@ const FieldControl=memo(function FieldControl({item,surface}:FieldProps){
     case "pressure":return <PressureEntry/>;
     case "latex":return <LatexEntry/>;
     case "startup":return <Choice id="desktop-startup" label={label}>
-      <option value="blank">新建空白画板</option><option value="lastProject">打开上次使用的工程</option>
+      <option value="blank">{tr("新建空白画板")}</option><option value="lastProject">{tr("打开上次使用的工程")}</option>
     </Choice>;
     case "openMode":return <Choice id="desktop-open-mode" label={label}>
-      <option value="newWindow">在新窗口打开</option><option value="reuseWindow">复用当前窗口</option>
+      <option value="newWindow">{tr("在新窗口打开")}</option><option value="reuseWindow">{tr("复用当前窗口")}</option>
     </Choice>;
     case "prewarm":return <Control as="button" id="desktop-prewarm" className="settings-row view-snap" type="button"
       role="switch" aria-checked={false} disabled aria-label={label} aria-describedby="desktop-prewarm-hint">
@@ -267,7 +296,7 @@ const FieldControl=memo(function FieldControl({item,surface}:FieldProps){
     </Control>;
     case "watchExternalChanges":return <Control as="button" id="desktop-watch-external" className="settings-row view-snap" type="button"
       role="switch" aria-checked={true} disabled aria-label={label} aria-describedby="desktop-watch-external-hint">
-      <span>{label}<small id="desktop-watch-external-hint">画板没有待保存的编辑时，自动载入其他程序的修改。关闭后，保存时仍会检查冲突。</small></span>
+      <span>{label}<small id="desktop-watch-external-hint">{tr("画板没有待保存的编辑时，自动载入其他程序的修改。关闭后，保存时仍会检查冲突。")}</small></span>
       <span className="view-switch" aria-hidden="true"/>
     </Control>;
     case "icons":return <FileIcons label={label}/>;

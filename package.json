@@ -16,7 +16,7 @@
     "preview": "node scripts/serve.mjs",
     "check:bundle": "node scripts/check-bundle.mjs",
     "bench": "node --expose-gc scripts/bench.ts",
-    "check:ui-smoke": "python scripts/check-react-browser.py && python scripts/check-react-clipboard.py",
+    "check:ui-smoke": "python scripts/check-react-browser.py && python scripts/check-react-clipboard.py && python scripts/check-language.py",
     "check:clipboard-smoke": "python scripts/check-react-clipboard.py",
     "check:storage-smoke": "python scripts/check-react-browser.py --storage",
     "bench:commit": "node --expose-gc scripts/bench-commit.ts",

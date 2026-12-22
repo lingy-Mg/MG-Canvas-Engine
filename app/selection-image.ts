@@ -1,3 +1,4 @@
+import {tr} from "./i18n.ts";
 import {isImageAsset} from "../core/document.ts";
 import type {Id} from "../core/document.ts";
 import type {AssetPayload} from "../features/image-assets.ts";
@@ -20,7 +21,7 @@ export function clipboardPngFrame(frame:Frame){
 export function selectionSvg(scene:Scene,title:string,{width,height,offset,drawingTheme}:Frame,asset:AssetReader){
   return renderSceneSvg(scene,title,-offset.x,-offset.y,width,height,id=>{
     const source=asset(id);
-    if(!source||!isImageAsset(source.meta))throw new Error("找不到所选图片的原始数据。");
+    if(!source||!isImageAsset(source.meta))throw new Error(tr("找不到所选图片的原始数据。"));
     return `data:${source.meta.mime};base64,${encodeBase64(source.bytes)}`;
   },drawingTheme);
 }
@@ -38,22 +39,22 @@ export async function copySelectionImage(format:"png"|"svg",render:()=>Promise<B
   if(native){
     const blob=await render();
     await native(format==="png"?{"image/png":blob}:{"image/svg+xml":blob,"text/plain":blob});
-    return "已将选区复制为 "+format.toUpperCase();
+    return tr("已将选区复制为 ")+format.toUpperCase();
   }
   const clipboard=navigator.clipboard;
   const writable=typeof clipboard?.write==="function"&&typeof ClipboardItem==="function";
   if(format==="png"){
-    if(!writable)throw new Error("当前环境无法复制 PNG，请用「复制与导出 → 导出为 PNG」保存图片。");
+    if(!writable)throw new Error(tr("当前环境无法复制 PNG，请用「复制与导出 → 导出为 PNG」保存图片。"));
     // Start the write in the click handler, before fonts and image decoding complete.
     await clipboard.write([new ClipboardItem({"image/png":render()})]);
-    return "已将选区复制为 PNG";
+    return tr("已将选区复制为 PNG");
   }
   const svg=render();
   if(writable&&ClipboardItem.supports?.("image/svg+xml")){
     const text=svg.then(blob=>new Blob([blob],{type:"text/plain"}));
     await clipboard.write([new ClipboardItem({"image/svg+xml":svg,"text/plain":text})]);
-    return "已将选区复制为 SVG";
+    return tr("已将选区复制为 SVG");
   }
   await writeText(await (await svg).text());
-  return "已复制选区的 SVG 源码";
+  return tr("已复制选区的 SVG 源码");
 }

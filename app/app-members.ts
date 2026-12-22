@@ -1,17 +1,18 @@
+import {localized,tr} from "./i18n.ts";
 import type {BoardDocument} from "../core/document.ts";
 import {describeMembers} from "../features/app-inspection.ts";
 import {CanvasView} from "../renderers/canvas2d/canvas.ts";
 import {buildScene,groupBounds,hitTest} from "../scene/board.ts";
 import {btn,choose,el,input,row} from "./interaction-ui.ts";
 
-const roles={owner:"主按钮",control:"控件",target:"数据与显示",connector:"连线",member:"组内其他对象"};
+const roles=localized(()=>({owner:tr("主按钮"),control:tr("控件"),target:tr("数据与显示"),connector:tr("连线"),member:tr("组内其他对象")}));
 type Role=keyof typeof roles;
 
 /** Project only the package, once per open. Selection highlights use a separate overlay.
  * No live DOM controls or scripts are mounted inside a preview. */
 export function memberPreview(doc:BoardDocument,id:string,ids:string[],locate:(id:string)=>void){
   const box=el("details","","mc-members");
-  const title=el("summary","成员预览 · "+ids.length+" 个对象");
+  const title=el("summary",tr("成员预览 · ")+ids.length+tr(" 个对象"));
   box.append(title);
   let built=false;
   box.ontoggle=()=>{
@@ -19,7 +20,7 @@ export function memberPreview(doc:BoardDocument,id:string,ids:string[],locate:(i
     built=true;
     try{
       const keys=new Set(ids),scene=buildScene(doc,undefined,doc.order.filter(key=>keys.has(key))),bounds=groupBounds(scene);
-      if(!bounds)throw new Error("没有可见成员");
+      if(!bounds)throw new Error(tr("没有可见成员"));
       const members=describeMembers(doc,id,ids),byId=new Map(members.map(m=>[m.id,m]));
       const geometry=new Map(scene.map(g=>[g.id,g.bounds]));
       const stage=el("div","","mc-member-stage"),canvas=el("canvas"),outline=el("div");
@@ -27,14 +28,14 @@ export function memberPreview(doc:BoardDocument,id:string,ids:string[],locate:(i
       const offset={x:(w-zoom*(bounds.max.x+bounds.min.x))/2,y:(h-zoom*(bounds.max.y+bounds.min.y))/2};
       const view=new CanvasView(canvas,{background:"none",cardPlaceholders:true,overviewDetail:true});
       view.size(w,h,1);view.draw(scene,{zoom,offset});
-      canvas.setAttribute("aria-label","整套组件静态预览，可点选成员");
+      canvas.setAttribute("aria-label",tr("整套组件静态预览，可点选成员"));
       const list=el("div","","mc-member-list"),note=el("p"),total=el("span");
-      const query=input("","search","搜名称、编号或别名");
-      query.setAttribute("aria-label","搜索组件成员");
-      const filters=choose({all:"全部",...Object.fromEntries(Object.entries(roles).filter(([key])=>members.some(m=>m.role===key)))},"all");
-      filters.setAttribute("aria-label","成员分类");
+      const query=input("","search",tr("搜名称、编号或别名"));
+      query.setAttribute("aria-label",tr("搜索组件成员"));
+      const filters=choose({all:tr("全部"),...Object.fromEntries(Object.entries(roles).filter(([key])=>members.some(m=>m.role===key)))},"all");
+      filters.setAttribute("aria-label",tr("成员分类"));
       let selected=id,limit=24;
-      const jump=btn("画布定位",()=>locate(selected));
+      const jump=btn(tr("画布定位"),()=>locate(selected));
       const items=new Map<string,HTMLButtonElement>();
       function focus(key:string){
         const m=byId.get(key),b=geometry.get(key);
@@ -59,8 +60,8 @@ export function memberPreview(doc:BoardDocument,id:string,ids:string[],locate:(i
           node.append(el("span",m.name),el("small",roles[m.role as Role]));
           node.setAttribute("aria-pressed",String(m.id===selected));items.set(m.id,node);list.append(node);
         }
-        if(limit<results.length)list.append(btn("再看 24 项",()=>{limit+=24;populate(false);}));
-        if(!results.length)list.append(el("p","没有匹配的成员"));
+        if(limit<results.length)list.append(btn(tr("再看 24 项"),()=>{limit+=24;populate(false);}));
+        if(!results.length)list.append(el("p",tr("没有匹配的成员")));
         if(reset&&results.length)focus(results[0].id);
       }
       query.oninput=()=>populate();filters.onchange=()=>populate();

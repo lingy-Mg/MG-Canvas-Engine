@@ -1,3 +1,4 @@
+import {language,tr} from "./i18n.ts";
 import {hasFont,planSelectionFont,selectionFamily} from "../features/object-font.ts";
 import type {EditorSession} from "../session/editor.ts";
 import {syncPropertyInputs,type LiveProperties} from "./property-draft.ts";
@@ -17,7 +18,7 @@ export function refreshFontPickers(root:HTMLElement){
 export function fontPicker(parent:HTMLElement,initial:TextFamily,onChange:(input:HTMLElement)=>void,scope?:string){
   const details=propertyWidget(parent,{kind:"font",initial}) as HTMLDetailsElement;
   const summary=details.querySelector("summary")!,name=summary.querySelector("strong")!;
-  if(scope)summary.querySelector("span")!.textContent=scope+"字体";
+  if(scope)summary.querySelector("span")!.textContent=scope+tr("字体");
   const sample=details.querySelector<HTMLElement>(".font-sample")!;
   const quick=details.querySelector<HTMLElement>(".font-quick")!;
   const follow=details.querySelector<HTMLButtonElement>(".font-default")!;
@@ -40,16 +41,16 @@ export function fontPicker(parent:HTMLElement,initial:TextFamily,onChange:(input
     follow.setAttribute("aria-pressed",String(bound));
     follow.querySelector("strong")!.textContent=label;
     follow.querySelector("strong")!.style.fontFamily=fontChoice(global).stack;
-    follow.querySelector("small")!.textContent=bound?"✓ 跟随中":"跟随全局";
-    follow.setAttribute("aria-label","默认字体，"+label+"，跟随全局");
-    inherited.textContent="默认 · "+label;
+    follow.querySelector("small")!.textContent=bound?tr("✓ 跟随中"):tr("跟随全局");
+    follow.setAttribute("aria-label",tr("默认字体，")+label+tr("，跟随全局"));
+    inherited.textContent=tr("默认 · ")+label;
     inherited.style.fontFamily=fontChoice(global).stack;
-    name.textContent=draft?"编辑常用字体":bound?"默认 · "+label:selected?
-      (matchesDefaultFont(selected)?"独立 · ":"")+quickFontName(selected):"不同字体";
+    name.textContent=draft?tr("编辑常用字体"):bound?tr("默认 · ")+label:selected?
+      (matchesDefaultFont(selected)?tr("独立 · "):"")+quickFontName(selected):tr("不同字体");
     name.style.fontFamily=!draft&&selected?fontChoice(selected).stack:"";
     summary.setAttribute("aria-label",summary.firstElementChild!.textContent+"，"+name.textContent);
     sample.style.fontFamily=family?fontChoice(family).stack:"";
-    sample.textContent=family?"山高水长 Aa 123":"选择后统一字体";
+    sample.textContent=family?tr("山高水长 Aa 123"):tr("选择后统一字体");
     inputs.forEach((input,i)=>{input.checked=draft?i===draft.slot:shortcuts[i]===family;});
     list.value=family??"";
     if(family?.startsWith("local:")&&!list.value){
@@ -62,11 +63,11 @@ export function fontPicker(parent:HTMLElement,initial:TextFamily,onChange:(input
     actions.hidden=help.hidden=!draft;
     follow.hidden=inherited.hidden=!!draft;
     quick.classList.toggle("font-three",!draft&&fonts.some(matchesDefaultFont));
-    help.textContent=draft?"先选一个位置，再从下拉列表中选择字体。":"";
-    customize.textContent=draft?"取消":"自定义";
-    customize.title=draft?"取消编辑常用字体":"自定义常用字体";
-    list.setAttribute("aria-label",draft?"替换快捷字体":"全部字体");
-    manual.querySelector("button")!.textContent=draft?"替换":"应用";
+    help.textContent=draft?tr("先选一个位置，再从下拉列表中选择字体。"):"";
+    customize.textContent=draft?tr("取消"):tr("自定义");
+    customize.title=draft?tr("取消编辑常用字体"):tr("自定义常用字体");
+    list.setAttribute("aria-label",draft?tr("替换快捷字体"):tr("全部字体"));
+    manual.querySelector("button")!.textContent=draft?tr("替换"):tr("应用");
     quick.classList.toggle("font-wide",fonts.some((font,i)=>{
       const units=quickFontName(font).replace(/[^\x00-\x7f]/g,"xx").length;
       return units>(i===3?8:6);
@@ -75,7 +76,7 @@ export function fontPicker(parent:HTMLElement,initial:TextFamily,onChange:(input
       const font=fonts[i],label=quickFontName(font),caption=input.nextElementSibling as HTMLElement;
       input.parentElement!.hidden=!draft&&matchesDefaultFont(font);
       input.value=font;input.title=label;
-      input.setAttribute("aria-label",draft?"第 "+(i+1)+" 个快捷字体，"+label:label);
+      input.setAttribute("aria-label",draft?(language()==="en"?"Favorite "+(i+1)+", ":"第 "+(i+1)+" 个快捷字体，")+label:label);
       caption.textContent=label;caption.style.fontFamily=fontChoice(font).stack;
     });
     showChoice();
@@ -107,7 +108,7 @@ export function fontPicker(parent:HTMLElement,initial:TextFamily,onChange:(input
   };
   actions.querySelector<HTMLButtonElement>('[name="saveFonts"]')!.onclick=()=>{
     if(!draft)return;
-    if(!saveQuickFonts(draft.fonts)){help.textContent="无法保存，请检查本机存储权限。";return;}
+    if(!saveQuickFonts(draft.fonts)){help.textContent=tr("无法保存，请检查本机存储权限。");return;}
     shortcuts=draft.fonts;finish();
   };
   details.addEventListener("keydown",event=>{
@@ -133,14 +134,14 @@ export function fontPicker(parent:HTMLElement,initial:TextFamily,onChange:(input
   list.onchange=()=>choose(list,list.value);
   function apply(){
     const value=field.value.trim();
-    if(!isLocalFontName(value)){status.textContent="请检查字体名称";return;}
+    if(!isLocalFontName(value)){status.textContent=tr("请检查字体名称");return;}
     choose(field,"local:"+value);
   }
   manual.querySelector("button")!.onclick=apply;
   field.onkeydown=e=>{if(e.key==="Enter"&&!e.isComposing){e.preventDefault();e.stopPropagation();apply();}};
   async function populate(cache?:readonly string[]){
     if(load.disabled)return;
-    load.disabled=true;status.textContent="读取中…";
+    load.disabled=true;status.textContent=tr("读取中…");
     try{
       const names=cache??await installedFamilies();
       if(!details.isConnected)return;
@@ -148,9 +149,9 @@ export function fontPicker(parent:HTMLElement,initial:TextFamily,onChange:(input
         const option=new Option(f,"local:"+f);option.style.fontFamily=fontChoice("local:"+f).stack;return option;
       }));
       loaded=true;local.hidden=false;manual.hidden=true;
-      status.textContent=names.length+" 个本机字体";load.textContent="刷新列表";set(selected);
+      status.textContent=names.length+tr(" 个本机字体");load.textContent=tr("刷新列表");set(selected);
     }catch{
-      status.textContent="未能读取，可手动输入";manual.hidden=false;
+      status.textContent=tr("未能读取，可手动输入");manual.hidden=false;
     }finally{load.disabled=false;}
   }
   load.onclick=()=>void populate();
@@ -169,7 +170,7 @@ export function selectionFont(editor:EditorSession,live:LiveProperties,topicId?:
   if(!ids.length)return false;
   const topics=topicId?new Map([[ids[0],new Set([topicId])]]):editor.selectedTopics;
   const read=()=>selectionFamily(editor.doc,ids,topics);
-  const scope=ids.length===1&&editor.doc.objects[ids[0]].kind==="mindmap"?(topics.size?"主题":"整图"):"";
+  const scope=ids.length===1&&editor.doc.objects[ids[0]].kind==="mindmap"?(topics.size?language()==="en"?"Topic":"主题":tr("整图")):"";
   const picker=fontPicker(parent,read()??"system",el=>live.write(el,"修改字体",
     doc=>planSelectionFont(doc,ids,topics,picker.value),false),scope);
   live.watch(()=>picker.set(read()));

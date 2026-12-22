@@ -1,3 +1,5 @@
+import {chromeText} from "./chrome-text.ts";
+import {tr} from "./i18n.ts";
 import {objectById} from "../core/document.ts";
 import type {Endpoint,Id,MindMap,Topic} from "../core/document.ts";
 import {walkTopics} from "../core/topic-tree.ts";
@@ -20,26 +22,26 @@ export function noteToolState(editor:EditorSession,ref?:ElementNoteRef,editing?:
   const locked=ref&&editor.isLocked(ref.objectId);
   const disabled=!target||!!locked&&!target.note;
   const expanded=!!ref&&editing?.objectId===ref.objectId&&editing.topicId===ref.topicId;
-  const title=!target?"请先单选一个脑图主题、流程节点或连线，再添加备注":
-    expanded?locked?"收起备注":"保存并收起备注":
-    locked?target.note?"查看备注（已锁定，只读）":"请先解锁元素再添加备注":
-    target.note?"在画布上编辑备注":"在画布上添加备注";
+  const title=!target?chromeText.noteSelect:
+    expanded?locked?chromeText.noteDismiss:chromeText.noteCommit:
+    locked?target.note?chromeText.noteLocked:chromeText.noteUnlock:
+    target.note?chromeText.noteEdit:chromeText.noteAdd;
   return {disabled,"data-dock-hint":title,"aria-label":title,"aria-expanded":expanded,"data-has-note":target?.note?"true":undefined};
 }
 
 function layerNoteAccess(editor:EditorSession,id:Id,topic=false){
   const hidden=editor.isHidden(id),locked=editor.isLocked(id);
   return {
-    readOnly:hidden?"图层已隐藏":locked?"图层已锁定":undefined,
+    readOnly:hidden?tr("图层已隐藏"):locked?tr("图层已锁定"):undefined,
     canLocate:!hidden&&(!topic||!locked),
   };
 }
 
-const topicName=(topic:Topic)=>topic.text.trim()||"未命名主题";
+const topicName=(topic:Topic)=>topic.text.trim()||tr("未命名主题");
 function topicNoteEntry(editor:EditorSession,map:MindMap,topic:Topic,parent:Id|null|undefined):NoteEntry{
   const root=topicName(map.topics[map.rootId]);
   const context=parent?
-    ["脑图",root,...(parent===map.rootId?[]:[topicName(map.topics[parent])])].join(" / "):"脑图根主题";
+    [tr("脑图"),root,...(parent===map.rootId?[]:[topicName(map.topics[parent])])].join(" / "):tr("脑图根主题");
   return {ref:{objectId:map.id,topicId:topic.id},name:topicName(topic),context,note:topic.note,...layerNoteAccess(editor,map.id,true)};
 }
 
@@ -49,14 +51,14 @@ export function noteEntry(editor:EditorSession,ref:ElementNoteRef):NoteEntry|und
   if(item.kind==="mindmap"&&!("kind" in target))return topicNoteEntry(editor,item,target,parentIndex(item).get(target.id));
   if(!("kind" in target))return;
   const endpointName=(end:Endpoint)=>{
-    if(end.kind==="free")return "自由端";
+    if(end.kind==="free")return tr("自由端");
     const node=objectById(editor.doc,end.objectId);
     if(node?.kind==="mindmap"&&end.topicId)return topicName(node.topics[end.topicId]);
-    return node?layerName(node):"端点";
+    return node?layerName(node):tr("端点");
   };
   const route=target.kind==="connector"?endpointName(target.from)+" → "+endpointName(target.to):undefined;
-  const context=route?"连接线 · "+route:"流程节点";
-  return {ref,name:target.label.trim()||route||"未命名流程节点",context,note:target.note,...layerNoteAccess(editor,target.id)};
+  const context=route?tr("连接线 · ")+route:tr("流程节点");
+  return {ref,name:target.label.trim()||route||tr("未命名流程节点"),context,note:target.note,...layerNoteAccess(editor,target.id)};
 }
 
 export function boardNoteEntries(editor:EditorSession):NoteEntry[]{

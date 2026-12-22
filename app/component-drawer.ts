@@ -1,4 +1,5 @@
 import {rememberDock} from "./component-dock.ts";
+import {subscribeLanguage,tr} from "./i18n.ts";
 import {panelGlyph,panelSearch} from "./component-glyphs.ts";
 import {allocateId} from "../core/id.ts";
 import type {ComponentDefinition} from "../core/document.ts";
@@ -21,10 +22,10 @@ function drawer(host:Host,saveSelection:boolean){
   const {canvas}=host,life=new AbortController(),signal=life.signal;
   const state=host.componentDock;
   const panel=el("aside","","mi-panel mc-my-components mc-drawer");
-  panel.setAttribute("aria-label","组件面板");
+  panel.setAttribute("aria-label",tr("组件面板"));
   const header=el("header"),body=el("div","","mi-body"),foot=el("footer"),message=el("output");
   const modes=el("div","","mc-drawer-modes"),controls=el("div","","mc-drawer-controls");
-  const materials=btn("素材库",()=>switchPage(false)),builtins=btn("可编程控件",()=>switchPage(true));
+  const materials=btn(tr("素材库"),()=>switchPage(false)),builtins=btn(tr("可编程控件"),()=>switchPage(true));
   const orient=btn("",()=>{
     state.dock=state.dock==="left"?"bottom":"left";
     layout();
@@ -43,11 +44,21 @@ function drawer(host:Host,saveSelection:boolean){
     if(!host.signal.aborted&&document.activeElement===document.body)canvas.focus({preventScroll:true});
   }
   function close(){rememberDock(state,false);destroy();}
-  const x=btn("",close,"mi-close mc-close");x.setAttribute("aria-label","关闭");x.append(panelGlyph("close"));
+  const x=btn("",close,"mi-close mc-close");x.setAttribute("aria-label",tr("关闭"));x.append(panelGlyph("close"));
   materials.prepend(panelGlyph("assets"));builtins.prepend(panelGlyph("controls"));
   if(browser){modes.append(materials,builtins);header.append(modes,browser.menu);}
-  else header.append(panelGlyph("assets"),el("h2","素材库"));
+  else header.append(panelGlyph("assets"),el("h2",tr("素材库")));
   header.append(orient,x);
+  const refresh=subscribeLanguage(()=>{
+    panel.setAttribute("aria-label",tr("组件面板"));
+    x.setAttribute("aria-label",tr("关闭"));
+    materials.replaceChildren(panelGlyph("assets"),tr("素材库"));
+    builtins.replaceChildren(panelGlyph("controls"),tr("可编程控件"));
+    if(!browser)header.querySelector("h2")!.textContent=tr("素材库");
+    orient.title=state.dock==="left"?tr("切换到底部横条"):tr("切换到左侧面板");
+    orient.setAttribute("aria-label",orient.title);
+  });
+  signal.addEventListener("abort",refresh,{once:true});
   message.setAttribute("role","status");
   function switchPage(show:boolean){
     browser?.cancel();
@@ -66,7 +77,7 @@ function drawer(host:Host,saveSelection:boolean){
     const left=state.dock==="left";
     panel.id=left?"component-drawer":"component-shelf";
     panel.dataset.dock=state.dock;
-    orient.title=left?"切换到底部横条":"切换到左侧面板";
+    orient.title=left?tr("切换到底部横条"):tr("切换到左侧面板");
     orient.setAttribute("aria-label",orient.title);
     orient.replaceChildren(panelGlyph(left?"bottom":"left"));
     browser?.layout(left);
@@ -120,7 +131,7 @@ export function openComponents(host:Host,saveSelection=false,restore=false){
   }
   const d=drawer(host,saveSelection);
   const available=(id:string)=>!!e.doc.objects[id]&&!e.isHidden(id)&&!e.isLocked(id)&&!host.covered(id);
-  const search=input("","search","搜索素材");
+  const search=input("","search",tr("搜索素材"));
   search.setAttribute("aria-label",search.placeholder);
   const list=el("div","","mc-saved-list"),tools=el("div","","mc-catalog-tools");
   list.addEventListener("wheel",ev=>{
@@ -128,8 +139,8 @@ export function openComponents(host:Host,saveSelection=false,restore=false){
     list.scrollLeft+=ev.deltaY;ev.preventDefault();
   },{passive:false});
   const capture=el("form","","mc-capture");
-  const field=input("","text","填写组件名");
-  field.maxLength=48;field.setAttribute("aria-label","保存名称");
+  const field=input("","text",tr("填写组件名"));
+  field.maxLength=48;field.setAttribute("aria-label",tr("保存名称"));
   let selection=e.selectedIds,topics=e.selectedTopics;
   function suggest(){
     const item=e.doc.objects[selection[0]];
@@ -143,23 +154,23 @@ export function openComponents(host:Host,saveSelection=false,restore=false){
     while(local?rows.some(row=>row.name===proposed):e.doc.componentDefinitions?.[proposed])proposed=base+" "+(++suffix);
     field.value=proposed;
   }
-  const captureButton=btn("保存",()=>{
+  const captureButton=btn(tr("保存"),()=>{
     capture.hidden=!capture.hidden;
     captureButton.setAttribute("aria-expanded",String(!capture.hidden));
     if(!capture.hidden){suggest();field.focus();field.select();}
   },"mc-catalog-capture");
   captureButton.prepend(panelGlyph("add"));
-  captureButton.title="将选区保存为组件";
-  captureButton.setAttribute("aria-label","保存为组件");
+  captureButton.title=tr("将选区保存为组件");
+  captureButton.setAttribute("aria-label",tr("保存为组件"));
   captureButton.hidden=!selection.length;
   let rows:LocalComponentLabel[]=[],local:boolean|undefined,request=0;
-  const allTab=btn("全部",()=>switchTo()),projectTab=btn("项目",()=>switchTo(false)),localTab=btn("全局",()=>switchTo(true));
+  const allTab=btn(tr("全部"),()=>switchTo()),projectTab=btn(tr("项目"),()=>switchTo(false)),localTab=btn(tr("全局"),()=>switchTo(true));
   const heading=el("div","","mc-catalog-tabs");
-  projectTab.setAttribute("aria-label","项目组件");
-  localTab.setAttribute("aria-label","全局组件");
+  projectTab.setAttribute("aria-label",tr("项目组件"));
+  localTab.setAttribute("aria-label",tr("全局组件"));
   heading.append(allTab,projectTab,localTab);
   tools.append(panelSearch(search),heading,captureButton);
-  const note=el("small"),undo=btn("撤销删除",()=>{});
+  const note=el("small"),undo=btn(tr("撤销删除"),()=>{});
   undo.hidden=true;undo.onclick=null;
   let notice=0;
   function success(text:string){
@@ -194,18 +205,18 @@ export function openComponents(host:Host,saveSelection=false,restore=false){
   }
   const save=safe(async()=>{
     const name=field.value.trim(),doc=e.doc;
-    if(!componentName(name))throw new Error("请填写 1 到 48 字的组件名");
-    if(!local&&doc.componentDefinitions?.[name])throw new Error("项目中已有同名组件");
+    if(!componentName(name))throw new Error(tr("请填写 1 到 48 字的组件名"));
+    if(!local&&doc.componentDefinitions?.[name])throw new Error(tr("项目中已有同名组件"));
     const def=selectionDefinition(doc,selection,available,topics);
     if(local)await copyToLocal(host,doc,name,def);
-    else if(!e.commitEdit({label:"保存选区为组件",patches:[{op:"setComponentDefinition",name,value:def}]},e.generation,selection))
-      throw new Error("未能保存，请重新选择组件");
+    else if(!e.commitEdit({label:tr("保存选区为组件"),patches:[{op:"setComponentDefinition",name,value:def}]},e.generation,selection))
+      throw new Error(tr("未能保存，请重新选择组件"));
     capture.hidden=true;captureButton.setAttribute("aria-expanded","false");field.value=search.value="";
     if(local)await reload();else render();
-    success("已保存「"+name+"」");
+    success(tr("已保存「")+name+"」");
   });
-  const saveButton=btn("保存到项目",save,"primary");
-  const summary=el("strong","已选 "+selection.length+" 项");
+  const saveButton=btn(tr("保存到项目"),save,"primary");
+  const summary=el("strong",tr("已选 ")+selection.length+tr(" 项"));
   capture.append(summary,field,saveButton);
   capture.hidden=!selection.length||!saveSelection;
   captureButton.setAttribute("aria-expanded",String(!capture.hidden));
@@ -229,13 +240,13 @@ export function openComponents(host:Host,saveSelection=false,restore=false){
       }
       const newId=allocateId("element");
       const copy=insertComponent(doc,{name,newId,...position},available);
-      if(!e.commitEdit({label:"放置"+name,patches:componentPatches(doc,copy)},revision,def.kind==="fragment"?copy.objects.map(o=>o.id):[newId]))
-        throw new Error("未能放置组件");
+      if(!e.commitEdit({label:tr("放置")+name,patches:componentPatches(doc,copy)},revision,def.kind==="fragment"?copy.objects.map(o=>o.id):[newId]))
+        throw new Error(tr("未能放置组件"));
       dismissShelf(host);
     });
     const thumb=el("div","","mc-catalog-thumb");
-    thumb.title="拖到画布 · "+name;
-    const meta=(local===undefined?(def?"项目 · ":"全局 · "):"")+count+" 个对象";
+    thumb.title=tr("拖到画布 · ")+name;
+    const meta=(local===undefined?(def?tr("项目 · "):tr("全局 · ")):"")+count+tr(" 个对象");
     const caption=el("span","","mc-tile-caption");
     caption.append(el("strong",name),el("small",meta));
     thumb.append(tile(host,name,def??record!.preview),caption);
@@ -244,8 +255,8 @@ export function openComponents(host:Host,saveSelection=false,restore=false){
       if(def){
         const doc=e.doc,revision=e.generation;
         if(doc.componentDefinitions?.[name]!==def)return;
-        if(!e.commitEdit({label:"删除项目组件",patches:removeComponent(doc,name)},revision))throw new Error("未能删除组件");
-        render();success("已删除，可撤销");
+        if(!e.commitEdit({label:tr("删除项目组件"),patches:removeComponent(doc,name)},revision))throw new Error(tr("未能删除组件"));
+        render();success(tr("已删除，可撤销"));
       }else if(record){
         const stored=await readLocalComponent(name);
         await deleteLocalComponent(name);
@@ -253,25 +264,25 @@ export function openComponents(host:Host,saveSelection=false,restore=false){
         undo.onclick=safe(async()=>{
           await addLocalComponent(record,stored);
           undo.hidden=true;undo.onclick=null;
-          await reload();success("已恢复");
+          await reload();success(tr("已恢复"));
         });
-        await reload();success("已从全局库删除");
+        await reload();success(tr("已从全局库删除"));
       }
     }),"mc-tile-delete");
     remove.append(panelGlyph("trash"));
-    remove.setAttribute("aria-label","删除 "+name);
-    remove.title="删除 · "+name;
+    remove.setAttribute("aria-label",tr("删除 ")+name);
+    remove.title=tr("删除 · ")+name;
     if(def)thumb.dataset.definition=name;else thumb.dataset.global=name;
     group.append(thumb,remove);
     return group;
   }
   function render(){
     undo.hidden=local===false||!undo.onclick;
-    saveButton.textContent=local?"保存到全局":"保存到项目";
+    saveButton.textContent=local?tr("保存到全局"):tr("保存到项目");
     allTab.setAttribute("aria-pressed",String(local===undefined));
     projectTab.setAttribute("aria-pressed",String(local===false));
     localTab.setAttribute("aria-pressed",String(local===true));
-    note.textContent="将素材拖到画布";
+    note.textContent=tr("将素材拖到画布");
     const doc=e.doc;
     list.replaceChildren();
     const tiles=el("div","","mc-catalog-grid");
@@ -280,9 +291,9 @@ export function openComponents(host:Host,saveSelection=false,restore=false){
       if(matches(name))tiles.append(card(name,def));
     }
     if(local!==false)for(const entry of rows)if(matches(entry.name))tiles.append(card(entry.name,undefined,entry));
-    list.append(tiles.childElementCount?tiles:el("p",search.value?"没有匹配的素材":local?
-        "选中素材后保存到全局，即可跨画板复用。":
-        "选中画布上的元素，点「＋ 保存」加入素材库。","mc-empty-catalog"));
+    list.append(tiles.childElementCount?tiles:el("p",search.value?tr("没有匹配的素材"):local?
+        tr("选中素材后保存到全局，即可跨画板复用。"):
+        tr("选中画布上的元素，点「＋ 保存」加入素材库。"),"mc-empty-catalog"));
   }
   search.oninput=render;
   d.body.append(tools,capture,list);d.foot.append(note,undo);
@@ -300,7 +311,7 @@ export function openComponents(host:Host,saveSelection=false,restore=false){
         const changed=selection.length!==e.selectedIds.length||selection.some((key,i)=>key!==e.selectedIds[i]);
         selection=e.selectedIds;topics=e.selectedTopics;
         captureButton.hidden=!selection.length;
-        if(changed){capture.hidden=true;captureButton.setAttribute("aria-expanded","false");summary.textContent="已选 "+selection.length+" 项";d.error("");}
+        if(changed){capture.hidden=true;captureButton.setAttribute("aria-expanded","false");summary.textContent=tr("已选 ")+selection.length+tr(" 项");d.error("");}
       }
       if(definitions!==e.doc.componentDefinitions){definitions=e.doc.componentDefinitions;if(!local)render();}
     });
@@ -310,6 +321,18 @@ export function openComponents(host:Host,saveSelection=false,restore=false){
     d.switchPage(false);capture.hidden=false;captureButton.setAttribute("aria-expanded","true");
     suggest();field.focus();field.select();
   }
+  const refresh=subscribeLanguage(()=>{
+    search.placeholder=tr("搜索素材");search.setAttribute("aria-label",search.placeholder);
+    field.placeholder=tr("填写组件名");field.setAttribute("aria-label",tr("保存名称"));
+    captureButton.replaceChildren(panelGlyph("add"),tr("保存"));
+    captureButton.title=tr("将选区保存为组件");captureButton.setAttribute("aria-label",tr("保存为组件"));
+    allTab.textContent=tr("全部");projectTab.textContent=tr("项目");localTab.textContent=tr("全局");
+    projectTab.setAttribute("aria-label",tr("项目组件"));localTab.setAttribute("aria-label",tr("全局组件"));
+    summary.textContent=tr("已选 ")+selection.length+tr(" 项");
+    undo.textContent=tr("撤销删除");
+    render();
+  });
+  d.signal.addEventListener("abort",refresh,{once:true});
   drawers.set(host.canvas,{close:d.close,save:saveSelectionHere,focus:d.focus});
   render();
   void reload();

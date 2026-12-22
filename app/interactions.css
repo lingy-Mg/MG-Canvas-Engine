@@ -336,8 +336,8 @@
 :is(.mc-face,.mi-block)[data-variant=words] input[role=switch]::before{top:4px;left:4px}
 :is(.mc-face,.mi-block)[data-variant=words] input[role=switch]:checked{background:var(--brand)}
 :is(.mc-face,.mi-block)[data-variant=words] input[role=switch]:checked::before{transform:translateX(25px)}
-:is(.mc-face,.mi-block)[data-variant=words] input[role=switch]::after{content:"关";color:white;font:600 12px/23px var(--component-font,system-ui);position:absolute;right:9px;top:0}
-:is(.mc-face,.mi-block)[data-variant=words] input[role=switch]:checked::after{content:"开";left:9px;right:auto;color:var(--on-brand)}
+:is(.mc-face,.mi-block)[data-variant=words] input[role=switch]::after{content:var(--label-off,"关");color:white;font:600 12px/23px var(--component-font,system-ui);position:absolute;right:9px;top:0}
+:is(.mc-face,.mi-block)[data-variant=words] input[role=switch]:checked::after{content:var(--label-on,"开");left:9px;right:auto;color:var(--on-brand)}
 .mc-widget.mc-tinted [data-variant=words] input[role=switch]:checked::after{color:var(--mc-fill)}
 .mc-face[data-variant=thin] progress{height:5px}
 .mc-face[data-variant=segments] progress{height:13px;mask:repeating-linear-gradient(90deg,#000 0 calc(10% - 2px),transparent calc(10% - 2px) 10%)}
@@ -642,3 +642,5 @@
   #component-drawer button,#component-drawer .mi-close,#component-drawer .mc-tile-delete,.mc-control-entry,.mc-panel-search{min-height:44px}
   #component-drawer .mi-close,#component-drawer .mc-tile-delete{width:44px}
 }
+
+:root:lang(en){--label-off:"Off";--label-on:"On"}

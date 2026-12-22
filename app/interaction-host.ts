@@ -1,3 +1,4 @@
+import {tr} from "./i18n.ts";
 import {finishTimelineDraft,finishTopicDraft,topicDraft} from "../features/mindmap.ts";
 import type {BoardObject} from "../core/document.ts";
 import {isCard} from "../core/document.ts";
@@ -28,12 +29,12 @@ function selectionGuard(source:WorkbenchSource,action:string){
   if(!selectionActions.has(action))return;
   const {editor,tables}=source,ids=editor.selectedIds,topics=editor.selectedTopics,range=tables.range,topic=source.selectedTopic();
   const cells=range?" · R"+(range.anchor.row+1)+"C"+(range.anchor.col+1)+" → R"+(range.focus.row+1)+"C"+(range.focus.col+1):"";
-  const target=topic?" · 主题 "+topic.topicId:cells;
-  const summary="当前选择 "+ids.length+" 项 · "+ids.slice(0,6).join("、")+(ids.length>6?"…":"")+target;
+  const target=topic?tr(" · 主题 ")+topic.topicId:cells;
+  const summary=tr("当前选择 ")+ids.length+tr(" 项 · ")+ids.slice(0,6).join("、")+(ids.length>6?"…":"")+target;
   return {summary,check(){
     const latest=source.selectedTopic();
     if(editor.selectedIds!==ids||editor.selectedTopics!==topics||tables.range!==range||
-      latest?.mapId!==topic?.mapId||latest?.topicId!==topic?.topicId)throw new Error("选区已变化，请重新预演");
+      latest?.mapId!==topic?.mapId||latest?.topicId!==topic?.topicId)throw new Error(tr("选区已变化，请重新预演"));
   }};
 }
 

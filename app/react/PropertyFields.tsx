@@ -1,3 +1,4 @@
+import {optionLabel,tr} from "../i18n.ts";
 import React,{memo} from "react";
 import type {CSSProperties} from "react";
 import type {PropertyWidget} from "../property-view.ts";
@@ -90,13 +91,13 @@ export const PropertyField=memo(function PropertyField({field:f}:{field:Property
       if(!f.increment)return <label><span>{f.caption}</span>{input}</label>;
       return <div className="property-number"><label htmlFor={"field-"+f.name}>{f.caption}</label>
         <div className="number-controls">
-          <button className="number-adjust" type="button" aria-label={"减小"+f.caption}><HeaderGlyph name="minus"/></button>
+          <button className="number-adjust" type="button" aria-label={tr("减小")+f.caption}><HeaderGlyph name="minus"/></button>
           {input}
-          <button className="number-adjust" type="button" aria-label={"增大"+f.caption}><HeaderGlyph name="plus"/></button>
+          <button className="number-adjust" type="button" aria-label={tr("增大")+f.caption}><HeaderGlyph name="plus"/></button>
         </div></div>;
     }
-    case "faces":return <div className="property-faces" role="group" aria-label="字形">
-      {([["Bold","粗体","B"],["Italic","斜体","I"],["Underline","下划线","U"],["Strike","删除线","S"]] as const)
+    case "faces":return <div className="property-faces" role="group" aria-label={tr("字形")}>
+      {([["Bold",tr("粗体"),"B"],["Italic",tr("斜体"),"I"],["Underline",tr("下划线"),"U"],["Strike",tr("删除线"),"S"]] as const)
         .map(([key,label,letter])=><label key={key} title={label}>
           <input type="checkbox" name={"content"+key} aria-label={label}/><span aria-hidden="true">{letter}</span>
         </label>)}
@@ -110,24 +111,24 @@ export const PropertyField=memo(function PropertyField({field:f}:{field:Property
           {f.name==="section-color"&&<SectionColor color={value as keyof typeof sectionColors}/>}
           {title}</span></label>)}</div></fieldset>;
     case "color":return <div className="appearance-paint"><label><span>{f.caption}</span><input type="text" name={f.name} spellCheck={false}
-      autoComplete="off" placeholder={f.placeholder??"#RRGGBB"} title={f.allowTransparent?"输入六位十六进制颜色或 transparent，或使用选色器":"输入六位十六进制颜色，或使用选色器"}
-      aria-label={f.caption}/></label><label className="paint-choice" title={"选择"+f.caption}><span className="paint-chip" aria-hidden="true"/>
-        <input type="color" name={f.name+"Picker"} aria-label={"选择"+f.caption}/></label></div>;
-    case "paint-presets":return <div className="format-stroke-presets" role="group" aria-label={f.caption+"预设"}>
+      autoComplete="off" placeholder={f.placeholder??"#RRGGBB"} title={f.allowTransparent?tr("输入六位十六进制颜色或 transparent，或使用选色器"):tr("输入六位十六进制颜色，或使用选色器")}
+      aria-label={f.caption}/></label><label className="paint-choice" title={tr("选择")+f.caption}><span className="paint-chip" aria-hidden="true"/>
+        <input type="color" name={f.name+"Picker"} aria-label={tr("选择")+f.caption}/></label></div>;
+    case "paint-presets":return <div className="format-stroke-presets" role="group" aria-label={f.caption+tr("预设")}>
       {f.colors.map(([label,color])=><button type="button" key={color} className="format-swatch" style={{"--swatch":color} as CSSProperties}
         data-shape-stroke={f.paint==="stroke"?color:undefined} data-paint-value={f.paint==="fill"?color:undefined}
         data-text-color={f.paint==="text"?color:undefined}
         title={f.prefix+label} aria-label={f.prefix+label}/>)}
     </div>;
     case "font":return <details className="font-picker" data-custom="family">
-      <summary><span>字体</span><strong>{quickFontName(f.initial)}</strong>
-        <button type="button" className="font-customize" title="自定义常用字体">自定义</button>
+      <summary><span>{tr("字体")}</span><strong>{quickFontName(f.initial)}</strong>
+        <button type="button" className="font-customize" title={tr("自定义常用字体")}>{tr("自定义")}</button>
       </summary>
       <div className="font-options">
         <div className="font-preset-help" role="status" hidden/>
-        <div className="font-favorites" role="group" aria-label="常用字体">
-          <button type="button" className="font-default" value="system" title="跟随全局默认字体">
-            <span>默认</span><strong/><small/>
+        <div className="font-favorites" role="group" aria-label={tr("常用字体")}>
+          <button type="button" className="font-default" value="system" title={tr("跟随全局默认字体")}>
+            <span>{tr("默认")}</span><strong/><small/>
           </button>
           <div className="font-quick">
             {defaultQuickFonts.map(family=>
@@ -135,22 +136,22 @@ export const PropertyField=memo(function PropertyField({field:f}:{field:Property
                 <span style={{fontFamily:fontChoices[family].stack}}>{quickFontName(family)}</span></label>)}
           </div>
         </div>
-        <div className="font-sample" aria-hidden="true">山高水长 Aa 123</div>
-        <select name="fontList" aria-label="全部字体" defaultValue={f.initial}>
-          <option value="" disabled>选择字体</option>
-          {[false,true].map(serif=><optgroup key={String(serif)} label={serif?"衬线":"无衬线"}>
+        <div className="font-sample" aria-hidden="true">{tr("山高水长 Aa 123")}</div>
+        <select name="fontList" aria-label={tr("全部字体")} defaultValue={f.initial}>
+          <option value="" disabled>{tr("选择字体")}</option>
+          {[false,true].map(serif=><optgroup key={String(serif)} label={serif?tr("衬线"):tr("无衬线")}>
             {textFamilies.filter(f=>fontChoices[f].serif===serif).map(f=>
-              <option key={f} value={f} style={{fontFamily:fontChoices[f].stack}}>{fontChoices[f].label}</option>)}
+              <option key={f} value={f} style={{fontFamily:fontChoices[f].stack}}>{optionLabel(fontChoices[f].label)}</option>)}
           </optgroup>)}
-          <optgroup label="本机字体" hidden/>
+          <optgroup label={tr("本机字体")} hidden/>
         </select>
-        <div className="font-source"><button type="button" name="loadFonts">读取本机字体</button>
+        <div className="font-source"><button type="button" name="loadFonts">{tr("读取本机字体")}</button>
           <span role="status"/></div>
-        <div className="font-manual" hidden><input name="localName" aria-label="本机字体名称" maxLength={128} placeholder="输入已安装的字体名称"/>
-          <button type="button">应用</button></div>
+        <div className="font-manual" hidden><input name="localName" aria-label={tr("本机字体名称")} maxLength={128} placeholder={tr("输入已安装的字体名称")}/>
+          <button type="button">{tr("应用")}</button></div>
         <div className="font-preset-actions" hidden>
-          <button type="button" name="resetFonts">恢复默认</button>
-          <button type="button" name="saveFonts">保存预设</button>
+          <button type="button" name="resetFonts">{tr("恢复默认")}</button>
+          <button type="button" name="saveFonts">{tr("保存预设")}</button>
         </div>
       </div>
     </details>;
@@ -166,8 +167,8 @@ export const PropertyField=memo(function PropertyField({field:f}:{field:Property
     case "textarea":return <label className="mind-cell-input"><span>{f.caption}</span>
       <textarea name={f.name} maxLength={f.maxLength} aria-label={f.caption} rows={2}/></label>;
     case "stepper":return <div className="mind-number"><label htmlFor={"field-"+f.name}>{f.caption}</label><div className="mind-stepper">
-      <button type="button" aria-label={"减小"+f.caption}>−</button><input id={"field-"+f.name} name={f.name} type="number" required aria-label={f.caption}
-        min={f.min} max={f.max} step="1" inputMode="numeric"/><button type="button" aria-label={"增大"+f.caption}>+</button></div></div>;
+      <button type="button" aria-label={tr("减小")+f.caption}>−</button><input id={"field-"+f.name} name={f.name} type="number" required aria-label={f.caption}
+        min={f.min} max={f.max} step="1" inputMode="numeric"/><button type="button" aria-label={tr("增大")+f.caption}>+</button></div></div>;
     case "mind-choice":return <fieldset className="mind-choice"><legend>{f.caption}</legend><div className="mind-choice-grid">
       {Object.entries(f.values).map(([v,title])=><label key={v}><input type="radio" name={f.name} value={v}/><span className="mind-choice-card">
         {f.setting==="theme"?<MindSwatches theme={v}/>:f.setting==="layout"?<MindLayoutGlyph layout={v}/>:

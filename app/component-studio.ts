@@ -1,3 +1,4 @@
+import {tr} from "./i18n.ts";
 import type {ComponentActions} from "./component-panel.ts";
 import {componentEvent} from "../features/component-code.ts";
 import {timelineScript} from "../features/interaction-animation.ts";
@@ -27,22 +28,22 @@ export function componentStudio(host:Host,item:Component,actions:ComponentAction
   const js=()=>host.canvas.dispatchEvent(new CustomEvent("mg-open-program",{detail:id}));
   const current=e.doc.automation?.nodes?.[id]?.program;
   const entry=btn("",()=>current?js():open("script"),"mc-open-studio");
-  const title=el("span","开发工作台"),badge=el("small");
+  const title=el("span",tr("开发工作台")),badge=el("small");
   function mark(){
-    badge.textContent=current?current.language.toUpperCase():drafts.has(id)?"草稿":c.definition?"关联组件":c.script||c.target?"已设置":"";
+    badge.textContent=current?current.language.toUpperCase():drafts.has(id)?tr("草稿"):c.definition?tr("关联组件"):c.script||c.target?tr("已设置"):"";
   }
   mark();
   entry.append(el("strong",event),badge,title,el("span","›"));
   space.hidden=true;
-  space.setAttribute("aria-label","开发工作台");
-  nav.setAttribute("aria-label","开发工作台功能");
+  space.setAttribute("aria-label",tr("开发工作台"));
+  nav.setAttribute("aria-label",tr("开发工作台功能"));
   const header=el("header"),back=btn("‹",close,"mc-studio-back");
-  back.setAttribute("aria-label","返回组件属性");
-  back.title="返回组件属性  Esc";
+  back.setAttribute("aria-label",tr("返回组件属性"));
+  back.title=tr("返回组件属性  Esc");
   const name=parameterLabel(item.label,c);
   const label=el("small",name);
   label.title=name;
-  header.append(back,el("strong","开发工作台"),label,btn("JS / TS",js,"mc-studio-library"),btn("代码库",()=>openLibrary(host),"mc-studio-library"));
+  header.append(back,el("strong",tr("开发工作台")),label,btn("JS / TS",js,"mc-studio-library"),btn(tr("代码库"),()=>openLibrary(host),"mc-studio-library"));
   const tabs=el("div","","mc-studio-heading");
   tabs.append(header,nav);
   const error=el("output");error.setAttribute("role","status");
@@ -54,28 +55,28 @@ export function componentStudio(host:Host,item:Component,actions:ComponentAction
     const link=btn(name,()=>open(key));
     link.dataset.page=key;links.set(key,link);nav.append(link);
   }
-  tab("script","事件脚本");
-  if(canDebug)tab("debug","调试");
-  if(canReuse)tab("reuse","组件与参数");
-  if(!canReuse)nav.append(btn("应用模板",()=>openAppTemplates(host)));
+  tab("script",tr("事件脚本"));
+  if(canDebug)tab("debug",tr("调试"));
+  if(canReuse)tab("reuse",tr("组件与参数"));
+  if(!canReuse)nav.append(btn(tr("应用模板"),()=>openAppTemplates(host)));
   function goToLine(line:number,sourceId?:string,library?:string){
     if(library)return openLibrary(host,library,line);
     if(!sourceId||sourceId===id)return open("script",line);
     const target=e.doc.objects[sourceId];
     if(!isComponent(target)||e.isLocked(sourceId)||e.isHidden(sourceId)||host.covered(sourceId)){
-      error.textContent="引用的脚本已移除、隐藏或锁定";return;
+      error.textContent=tr("引用的脚本已移除、隐藏或锁定");return;
     }
     jump(target,line);
   }
   function preview(){
-    if(hasDraft()){error.textContent="请先保存或还原事件脚本再预览";return;}
+    if(hasDraft()){error.textContent=tr("请先保存或还原事件脚本再预览");return;}
     try{openSheet(host,item);}catch(err){error.textContent=(err as Error).message;}
   }
   function create(key:Page){
     if(key==="debug"){
       const graphics=el("div","","mi-row");
       graphics.append(attachmentTools(host,item,hasDraft));
-      if(host.sampleFrames)graphics.append(btn("画面预览",preview,"mc-sheet-open"));
+      if(host.sampleFrames)graphics.append(btn(tr("画面预览"),preview,"mc-sheet-open"));
       debug=runtimeInspector(item,actions.runtime!,goToLine,graphics);
       return debug.root;
     }
@@ -109,7 +110,7 @@ export function componentStudio(host:Host,item:Component,actions:ComponentAction
     if(space.hidden)return false;
     dispose();panel.scrollTop=top;
     entry.focus({preventScroll:true});
-    if(hasDraft())host.notify("脚本草稿保留在本次画板会话中，重新打开开发工作台可继续编辑");
+    if(hasDraft())host.notify(tr("脚本草稿保留在本次画板会话中，重新打开开发工作台可继续编辑"));
     return true;
   }
   return {space,entry,open,close,dispose,hasDraft,canReuse,inspect(){if(!space.hidden)debug?.refresh();}};

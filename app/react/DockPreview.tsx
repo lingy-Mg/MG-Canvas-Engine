@@ -1,3 +1,4 @@
+import {tr} from "../i18n.ts";
 import {useLayoutEffect,useRef,useState,type KeyboardEvent,type PointerEvent} from "react";
 import {
   creationSections,moveDockTool,orderedTools,phoneTools,setDockVisible,type CreationId,type DockLayout,
@@ -15,7 +16,7 @@ function Face({id,label,icon}:Tool){
 }
 
 function FixedTool(tool:Tool){
-  return <span data-tool={tool.id} aria-hidden="true" title={tool.label+" · 固定位置"}><Face {...tool}/></span>;
+  return <span data-tool={tool.id} aria-hidden="true" title={tool.label+tr(" · 固定位置")}><Face {...tool}/></span>;
 }
 
 type Drag={id:CreationId;pointer:number;x:number;y:number;moved:boolean};
@@ -115,17 +116,17 @@ export function DockPreview({layout,change}:{layout:DockLayout;change:(patch:Par
   }
   const sourceIndex=tools.findIndex(tool=>tool.id===drop?.from);
   const section=(id:CreationId)=>creationSections.findIndex(group=>group.some(tool=>tool.id===id));
-  const hint=tools.length<2?(tools.length?"点按工具可隐藏":"在下方打开需要的创作工具"):
-    android?"拖动排序，橙点标记手机优先项":"拖动排序，或点选工具调整位置";
+  const hint=tools.length<2?(tools.length?tr("点按工具可隐藏"):tr("在下方打开需要的创作工具")):
+    android?tr("拖动排序，橙点标记手机优先项"):tr("拖动排序，或点选工具调整位置");
   return <div className="dock-preview" data-icons-only={hidden.includes("labels")||undefined}
     data-no-keys={android||hidden.includes("keys")||undefined}>
-    <div className="dock-sample" ref={rail} role="group" aria-label="底栏预览，方向键调整创作工具顺序">
+    <div className="dock-sample" ref={rail} role="group" aria-label={tr("底栏预览，方向键调整创作工具顺序")}>
       {(!android||navigation)&&<div>
-        <FixedTool id="select" label="选择" icon="pointer"/>
-        {(android||!hidden.includes("hand"))&&<FixedTool id="hand" label="平移" icon="hand"/>}
+        <FixedTool id="select" label={tr("选择")} icon="pointer"/>
+        {(android||!hidden.includes("hand"))&&<FixedTool id="hand" label={tr("平移")} icon="hand"/>}
       </div>}
       {tools.map((tool,i)=><button key={tool.id} data-tool={tool.id} type="button" aria-pressed={index===i}
-        aria-label={tool.label+"，第 "+(i+1)+" 位"} title={tool.label+" · 拖动或按左右键排序"}
+        aria-label={tool.label+tr("，第 {n} 位").replace("{n}",String(i+1))} title={tool.label+tr(" · 拖动或按左右键排序")}
         data-divider={!order.length&&!!i&&section(tool.id)!==section(tools[i-1].id)||undefined}
         data-source={drop?.from===tool.id||undefined}
         data-priority={priority.some(item=>item.id===tool.id)||undefined}
@@ -135,30 +136,26 @@ export function DockPreview({layout,change}:{layout:DockLayout;change:(patch:Par
         onClick={e=>{if(!skipClick.current||!e.detail)select(index===i?undefined:tool.id);}}>
         <Face {...tool}/>{android&&<i aria-hidden="true"/>}
       </button>)}
-      {!hidden.includes("element-notes")&&<FixedTool id="element-notes" label="备注" icon="note"/>}
+      {!hidden.includes("element-notes")&&<FixedTool id="element-notes" label={tr("备注")} icon="note"/>}
       {platform!=="desktop"&&!hidden.includes("history")&&<div>
-        <FixedTool id="undo" label="撤销" icon="undo"/><FixedTool id="redo" label="重做" icon="redo"/>
+        <FixedTool id="undo" label={tr("撤销")} icon="undo"/><FixedTool id="redo" label={tr("重做")} icon="redo"/>
       </div>}
-      {(!android||!tools.length)&&<div><FixedTool id="customize" label="自定义" icon="sliders"/></div>}
+      {(!android||!tools.length)&&<div><FixedTool id="customize" label={tr("自定义")} icon="sliders"/></div>}
     </div>
     <div className="dock-moves">
       {drop?<span>{drop.to&&drop.to!==drop.from?
-        "松开将「"+tools[sourceIndex]?.label+"」移到第 "+(tools.findIndex(tool=>tool.id===drop.to)+1)+" 位":"拖到其他创作工具上，移出可取消"}</span>:
+        tr("松开将「")+tools[sourceIndex]?.label+tr("」移到第 {n} 位").replace("{n}",String(tools.findIndex(tool=>tool.id===drop.to)+1)):tr("拖到其他创作工具上，移出可取消")}</span>:
         current?<><strong role="status">{current.label} {index+1}/{tools.length}</strong>
           <button type="button" className="flat" data-move="first" disabled={!index} onClick={()=>move(current.id,tools[0].id)}>
-            <svg viewBox="0 0 24 24" className="ui-icon" aria-hidden="true"><path d="M5 5v14m10-13-6 6 6 6m-6-6h12"/></svg>置顶
-          </button>
+            <svg viewBox="0 0 24 24" className="ui-icon" aria-hidden="true"><path d="M5 5v14m10-13-6 6 6 6m-6-6h12"/></svg>{tr("置顶")}</button>
           <button type="button" className="flat" data-move="prev" disabled={!index} onClick={()=>move(current.id,tools[index-1].id)}>
-            <HeaderGlyph name="chevron"/>前移
-          </button>
+            <HeaderGlyph name="chevron"/>{tr("前移")}</button>
           <button type="button" className="flat" data-move="next" disabled={index===tools.length-1} onClick={()=>move(current.id,tools[index+1].id)}>
-            <HeaderGlyph name="chevron"/>后移
-          </button>
-          <button type="button" className="flat" data-move="hide" onClick={()=>hide(current.id)}><HeaderGlyph name="minus"/>隐藏</button>
+            <HeaderGlyph name="chevron"/>{tr("后移")}</button>
+          <button type="button" className="flat" data-move="hide" onClick={()=>hide(current.id)}><HeaderGlyph name="minus"/>{tr("隐藏")}</button>
         </>:<span>{hint}</span>}
       {!!order.length&&!drop&&<button type="button" className="flat dock-reset-order" onClick={()=>change({order:[]})}>
-        <HeaderGlyph name="history"/>重置顺序
-      </button>}
+        <HeaderGlyph name="history"/>{tr("重置顺序")}</button>}
     </div>
   </div>;
 }

@@ -1,3 +1,4 @@
+import {tr} from "./i18n.ts";
 import {blockSize,cardBlocks,codeBlockOutset,formulaFor,formulaGap,formulaRange,listSpacing} from "../features/card-content.ts";
 import type {CardBlock,InlineMark} from "../features/card-content.ts";
 import type {CardStyle} from "../core/card.ts";
@@ -100,13 +101,13 @@ export class MarkdownField{
           const display=block.kind==="math",formula=formulaFor(run.text,display);
           const math=document.createElement("span");parent.append(math);
           if(formula){
-            math.className="markdown-math";math.title="点击编辑 LaTeX 公式";
+            math.className="markdown-math";math.title=tr("点击编辑 LaTeX 公式");
             const {start,end}=formulaRange(run.text);
             this.formulas.push({el:math,start:at+start,end:at+end});
             parent=document.createElement("span");parent.className="math-source";
             math.append(preview(formula,display),parent);
           }else{
-            math.className="math-error";math.title="无法排版公式，请检查 LaTeX 扩展包、语法或长度";parent=math;
+            math.className="math-error";math.title=tr("无法排版公式，请检查 LaTeX 扩展包、语法或长度");parent=math;
           }
         }
         parent.append(text);this.offsets.set(text,at);

@@ -1,3 +1,4 @@
+import {tr} from "./i18n.ts";
 import type {BoardDocument,Id} from "../core/document.ts";
 import {canvasThemes} from "../platform/theme.ts";
 import {CanvasView} from "../renderers/canvas2d/canvas.ts";
@@ -14,14 +15,14 @@ export function mindMapExportId(doc:BoardDocument,selected:readonly Id[],hidden:
   if(picked.length===1)return picked[0];
   const visible=doc.order.filter(isMindMap);
   if(visible.length===1)return visible[0];
-  throw new Error(visible.length?"请选中一张要导出的脑图。":"当前画板没有可导出的脑图。");
+  throw new Error(visible.length?tr("请选中一张要导出的脑图。"):tr("当前画板没有可导出的脑图。"));
 }
 
 async function pdfMindMap(canvas:HTMLCanvasElement,title:string,width:number,height:number){
   const {PDFDocument}=await import("pdf-lib"),pdf=await PDFDocument.create();
   pdf.setTitle(title);pdf.setCreator("图个明白 · Map It Out");
   const png=await new Promise<Blob|null>(resolve=>canvas.toBlob(resolve,"image/png"));
-  if(!png)throw new Error("无法生成脑图图像。");
+  if(!png)throw new Error(tr("无法生成脑图图像。"));
   const image=await pdf.embedPng(await png.arrayBuffer());
   const scale=Math.min(.75,1440/Math.max(width,height)),w=width*scale,h=height*scale;
   const page=pdf.addPage([w,h]);
@@ -38,17 +39,17 @@ async function powerPointMindMap(canvas:HTMLCanvasElement,title:string){
   const w=canvas.width*scale,h=canvas.height*scale;
   slide.addImage({data:canvas.toDataURL("image/png"),x:(width-w)/2,y:(height-h)/2,w,h,altText:title});
   const binary=await pptx.write({outputType:"arraybuffer"});
-  if(!(binary instanceof ArrayBuffer))throw new Error("无法生成 PowerPoint 文件。");
+  if(!(binary instanceof ArrayBuffer))throw new Error(tr("无法生成 PowerPoint 文件。"));
   return new Uint8Array(binary);
 }
 
 export async function renderMindMapExport(doc:BoardDocument,id:Id,format:MindMapExportFormat){
   const map=doc.objects[id];
-  if(map?.kind!=="mindmap")throw new Error("找不到要导出的脑图。");
+  if(map?.kind!=="mindmap")throw new Error(tr("找不到要导出的脑图。"));
   await document.fonts.ready;
   const [worldGroup]=buildScene(doc,undefined,[id]);
   const group=topicPlacement(worldGroup)?.local??worldGroup;
-  const title=map.topics[map.rootId].text.toWellFormed().replace(/[\u0000-\u001f\ufffe\uffff]/g," ").trim()||"脑图";
+  const title=map.topics[map.rootId].text.toWellFormed().replace(/[\u0000-\u001f\ufffe\uffff]/g," ").trim()||tr("脑图");
   const {min,max}=group.bounds,x=Math.floor(min.x)-PADDING,y=Math.floor(min.y)-PADDING;
   const width=Math.ceil(max.x)+PADDING-x,height=Math.ceil(max.y)+PADDING-y;
   if(format==="svg")return {title,bytes:new TextEncoder().encode(renderMindMapSvg(group,title,x,y,width,height,doc.theme))};

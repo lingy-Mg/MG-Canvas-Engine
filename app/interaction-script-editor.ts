@@ -1,3 +1,4 @@
+import {tr} from "./i18n.ts";
 import {completions,errorSelection} from "../features/interaction-completion.ts";
 import type {Inputs} from "../features/interaction-script.ts";
 import {btn,el,row} from "./interaction-ui.ts";
@@ -9,7 +10,7 @@ const sessions=new WeakMap<Host["editor"],{generation:symbol;byKey:Map<string,Dr
 /** Exists only while editing a script. No global keyboard, document or timer hooks. */
 export function scriptSuggestions(script:HTMLTextAreaElement,context:()=>Inputs,extended?:HTMLInputElement){
   const menu=el("div","","mi-completions");
-  menu.hidden=true;menu.setAttribute("role","listbox");menu.setAttribute("aria-label","脚本补全");
+  menu.hidden=true;menu.setAttribute("role","listbox");menu.setAttribute("aria-label",tr("脚本补全"));
   script.setAttribute("aria-autocomplete","list");
   let active=0,composing=false,model:ReturnType<typeof completions>,cached:Inputs|undefined;
   const close=()=>{menu.hidden=true;model=undefined;script.removeAttribute("aria-activedescendant");};
@@ -90,21 +91,21 @@ export function scriptEditor(host:Host,key:string,script:HTMLTextAreaElement,par
     session={generation:e.generation,byKey:new Map()};sessions.set(e,session);
   }
   const drafts=session.byKey;
-  const restore=btn("恢复草稿",()=>{
+  const restore=btn(tr("恢复草稿"),()=>{
     const draft=drafts.get(key);
     if(!draft)return;
     const prior={source:script.value,parameters:params.value};
     script.value=draft.source;params.value=draft.parameters;
     drafts.set(key,prior);script.focus();
     script.dispatchEvent(new Event("input",{bubbles:true}));close();
-    notice("已恢复脚本和参数。再按一次可换回，引用和授权保持不变。");
+    notice(tr("已恢复脚本和参数。再按一次可换回，引用和授权保持不变。"));
   });
   restore.disabled=!drafts.has(key);
-  const save=btn("暂存草稿",()=>{
-    if(script.value.length>16384||params.value.length>16384)return notice("脚本或参数过长，未暂存");
+  const save=btn(tr("暂存草稿"),()=>{
+    if(script.value.length>16384||params.value.length>16384)return notice(tr("脚本或参数过长，未暂存"));
     drafts.delete(key);drafts.set(key,{source:script.value,parameters:params.value});
     if(drafts.size>8)drafts.delete(drafts.keys().next().value!);
-    restore.disabled=false;notice("脚本和参数已暂存在当前画板窗口，关闭或切换工程后清除。");
+    restore.disabled=false;notice(tr("脚本和参数已暂存在当前画板窗口，关闭或切换工程后清除。"));
   });
   return {menu,tools:row(save,restore),error};
 }

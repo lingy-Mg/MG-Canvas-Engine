@@ -1,3 +1,4 @@
+import {tr} from "./i18n.ts";
 import {boxIntersectsRect,worldToLocal} from "../core/geometry.ts";
 import type {BoardDocument,Id} from "../core/document.ts";
 import type {Box,Point,Rect} from "../core/geometry.ts";
@@ -32,8 +33,8 @@ function discardPages(entry:Entry){
   entry.pages.clear();
 }
 
-const failure=(format:PreviewFormat)=>format==="ai"?"无法预览，请用 AI 另存为 PDF 兼容文件":
-  format==="psd"?"无法读取 PSD 合成图，可下载原件":"无法预览此文件，可下载原件";
+const failure=(format:PreviewFormat)=>format==="ai"?tr("无法预览，请用 AI 另存为 PDF 兼容文件"):
+  format==="psd"?tr("无法读取 PSD 合成图，可下载原件"):tr("无法预览此文件，可下载原件");
 
 async function readFile(entry:Entry,vault:AssetVault){
   const {format,controller:{signal}}=entry;

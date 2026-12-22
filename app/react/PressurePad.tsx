@@ -1,3 +1,4 @@
+import {tr} from "../i18n.ts";
 import {useLayoutEffect,useRef,useState,type PointerEvent} from "react";
 import {InkAccumulator,inkRadius,type InkGeometry,MAX_INK_SAMPLES} from "../../features/ink.ts";
 import {mapInkPressure,type InkPressureCurve} from "../../features/ink-pressure.ts";
@@ -59,12 +60,12 @@ export function PressurePad({curve,onReading}:{curve:InkPressureCurve;onReading:
   function release(e:PointerEvent<HTMLCanvasElement>){if(writer.current?.id===e.pointerId)cancel();}
   return <div className="pressure-pad">
     <div className="pressure-row">
-      <strong>试写</strong>
-      <span>{!last?"用笔试写 · 示例由轻到重":last.pressure?
-        "笔压 "+Math.round(input*100)+"% → "+Math.round(mapInkPressure(curve,input)*100)+"%":"未检测到压感 · 等宽"}</span>
-      <button type="button" disabled={!last} onClick={()=>{cancel();setLines([]);}}>清空</button>
+      <strong>{tr("试写")}</strong>
+      <span>{!last?tr("用笔试写 · 示例由轻到重"):last.pressure?
+        tr("笔压 ")+Math.round(input*100)+"% → "+Math.round(mapInkPressure(curve,input)*100)+"%":tr("未检测到压感 · 等宽")}</span>
+      <button type="button" disabled={!last} onClick={()=>{cancel();setLines([]);}}>{tr("清空")}</button>
     </div>
-    <canvas ref={canvas} aria-label="压感试写区" onContextMenu={e=>e.preventDefault()}
+    <canvas ref={canvas} aria-label={tr("压感试写区")} onContextMenu={e=>e.preventDefault()}
       onPointerDown={e=>{
         if(e.button!==0||writer.current&&e.pointerType!=="pen")return;
         e.preventDefault();

@@ -1,3 +1,4 @@
+import {language,tr} from "./i18n.ts";
 import {isCard,isHexPaint} from "../core/document.ts";
 import type {BoardDocument,BoardObject,CardObject} from "../core/document.ts";
 import type {CellStyle,TableObject} from "../core/table.ts";
@@ -21,8 +22,8 @@ import {paperSwatches} from "./text-placement.ts";
 
 export function tableScope(table:TableObject,range?:CellRange){
   const {top,bottom,left,right}=rangeEdges(table,range);
-  if(range&&top===bottom&&left===right)return `第 ${top+1} 行 · 第 ${left+1} 列`;
-  return (range?"选区":"整表")+` · ${bottom-top+1} 行 × ${right-left+1} 列`;
+  if(range&&top===bottom&&left===right)return language()==="en"?`Row ${top+1} · Column ${left+1}`:`第 ${top+1} 行 · 第 ${left+1} 列`;
+  return (range?tr("选区"):tr("整表"))+` · ${bottom-top+1}${tr(" 行 × ")}${right-left+1}${tr(" 列")}`;
 }
 
 export function tableStructure(table:TableObject,live:LiveProperties,tables:CanvasTables){
@@ -81,18 +82,18 @@ export function contentAppearance(editor:EditorSession,item:CardObject|TableObje
     return grid;
   }
   function paper(){
-    const colors=section(sticky?"便签纸色":table?"单元格背景":"页面背景");
+    const colors=section(sticky?tr("便签纸色"):table?tr("单元格背景"):tr("页面背景"));
     const readPaper=(d:BoardDocument)=>mixed(d,"background")?undefined:read(d).background??"transparent";
-    liveSwatches(live,colors,"fill",sticky?"便签纸色":"底色",sticky?paperSwatches:fillPresets,()=>readPaper(doc()),(d,background)=>change(d,{background}));
-    liveColor(live,doc,customFields(colors,"paper",sticky?"自定义纸色":"自定义背景"),"contentBackground",sticky?"纸色":"底色",readPaper,
+    liveSwatches(live,colors,"fill",sticky?tr("便签纸色"):tr("底色"),sticky?paperSwatches:fillPresets,()=>readPaper(doc()),(d,background)=>change(d,{background}));
+    liveColor(live,doc,customFields(colors,"paper",sticky?tr("自定义纸色"):tr("自定义背景")),"contentBackground",sticky?tr("纸色"):tr("底色"),readPaper,
       (d,background)=>isHexPaint(background)||background==="transparent"?change(d,{background}):undefined,
-      {allowTransparent:true,placeholder:"不同值"});
+      {allowTransparent:true,placeholder:tr("不同值")});
   }
   if(sticky)paper();
-  const grid=section(sticky?"便签文字":table?"单元格文字":"整篇文字");
+  const grid=section(sticky?tr("便签文字"):table?tr("单元格文字"):tr("整篇文字"));
   const fontSize=(d:BoardDocument)=>mixed(d,"fontSize")?undefined:read(d).fontSize;
   const resize=(d:BoardDocument,fontSize:number)=>change(d,{fontSize});
-  numberPresets(grid,live,editor,"字号",[12,16,20,24,32],fontSize,resize);
+  numberPresets(grid,live,editor,tr("字号"),[12,16,20,24,32],fontSize,resize);
   const faces=propertyWidget(grid,{kind:"faces"});
   for(const key of ["fontWeight","italic","underline","strike"] as const){
     const name=key==="fontWeight"?"Bold":key[0].toUpperCase()+key.slice(1);
@@ -104,11 +105,11 @@ export function contentAppearance(editor:EditorSession,item:CardObject|TableObje
       input.checked=!input.indeterminate&&(key==="fontWeight"?(face.fontWeight??400)>=600:Boolean(face[key]));
     });
   }
-  const align=propertyChoice(grid,"contentAlign","文字对齐",[["left","居左"],["center","居中"],["right","居右"]],read(doc()).align??"left",
+  const align=propertyChoice(grid,"contentAlign",tr("文字对齐"),[["left",tr("居左")],["center",tr("居中")],["right",tr("居右")]],read(doc()).align??"left",
     el=>live.write(el,"修改文字对齐",d=>change(d,{align:align.value}),false));
   live.watch(()=>{align.value=mixed(doc(),"align")?undefined:read(doc()).align??"left";});
-  const detail=customFields(grid,"content-type","自定义文字");
-  live.number(detail,"contentSize","字号",fontSize,resize,6,160,false,1).placeholder="不同值";
+  const detail=customFields(grid,"content-type",tr("自定义文字"));
+  live.number(detail,"contentSize",tr("字号"),fontSize,resize,6,160,false,1).placeholder=tr("不同值");
   const inkFields=sticky?document.createElement("div"):detail;
   if(sticky){
     inkFields.style.display="contents";detail.append(inkFields);

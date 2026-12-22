@@ -1,15 +1,16 @@
+import {localized,tr} from "../i18n.ts";
 import {useRef} from "react";
 import {creationSections} from "../dock-preferences.ts";
 import {useShortcut,useView,useWorkspace} from "./Controls.tsx";
 import {HeaderGlyph} from "./GlyphLibrary.tsx";
 
-const tools=[
-  {id:"select",label:"选择",icon:"pointer"},
-  {id:"hand",label:"平移",icon:"hand"},
-  {id:"multi",label:"多选",icon:"select"},
-  {id:"text",label:"文字",icon:"text"},
+const tools=localized(()=>([
+  {id:"select",label:tr("选择"),icon:"pointer"},
+  {id:"hand",label:tr("平移"),icon:"hand"},
+  {id:"multi",label:tr("多选"),icon:"select"},
+  {id:"text",label:tr("文字"),icon:"text"},
   ...creationSections.flat().filter(tool=>tool.id!=="interactions"),
-];
+]));
 
 function Action({command,label,icon,menu=false,active,busy=false}:{
   command:string;label:string;icon:string;menu?:boolean;active?:boolean;busy?:boolean;
@@ -32,9 +33,9 @@ function Action({command,label,icon,menu=false,active,busy=false}:{
 
 function ZenActions({menu=false,saving=false}:{menu?:boolean;saving?:boolean}){
   return <div className="zen-actions">
-    <Action command="undo" label="撤销" icon="undo" menu={menu}/>
-    <Action command="redo" label="重做" icon="redo" menu={menu}/>
-    {menu&&<Action command="save" label="保存" icon="save" menu busy={saving}/>}
+    <Action command="undo" label={tr("撤销")} icon="undo" menu={menu}/>
+    <Action command="redo" label={tr("重做")} icon="redo" menu={menu}/>
+    {menu&&<Action command="save" label={tr("保存")} icon="save" menu busy={saving}/>}
   </div>;
 }
 
@@ -45,12 +46,12 @@ function Toolbar({desktop}:{desktop:boolean}){
   const current=useView(ui.control("zen-tools")).value;
   const tool=tools.find(t=>t.id===current)??tools[0];
   const key=useShortcut("tool-"+tool.id);
-  return <header id="zen-toolbar" aria-label="禅模式">
+  return <header id="zen-toolbar" aria-label={tr("禅模式")}>
     <button id="zen-tool-picker" type="button" className="workspace-command" popoverTarget="zen-tools"
-      aria-label={"选择工具，当前为"+tool.label} data-hint={key?tool.label+"（"+key.label+"）":tool.label}>
+      aria-label={tr("选择工具，当前为")+tool.label} data-hint={key?tool.label+"（"+key.label+"）":tool.label}>
       <HeaderGlyph name={tool.icon}/><HeaderGlyph name="chevron"/>
     </button>
-    <div id="zen-tools" ref={menu} popover="auto" role="group" aria-label="禅模式工具"
+    <div id="zen-tools" ref={menu} popover="auto" role="group" aria-label={tr("禅模式工具")}
       onToggle={event=>{
         if(event.newState==="open")menu.current?.querySelector<HTMLButtonElement>("[aria-pressed=true]")?.focus();
       }}
@@ -71,9 +72,9 @@ function Toolbar({desktop}:{desktop:boolean}){
     </div>
     <ZenActions/>
     <div className="zen-space" data-tauri-drag-region={desktop&&!fullscreen?"":undefined}/>
-    <Action command="save" label="保存" icon="save" busy={saving["aria-busy"]===true}/>
-    <Action command="fullscreen" label={fullscreen?"退出全屏":"进入全屏"} icon={fullscreen?"exit-fullscreen":"fullscreen"}/>
-    <Action command="zen-mode" label="退出禅模式" icon="zen" active/>
+    <Action command="save" label={tr("保存")} icon="save" busy={saving["aria-busy"]===true}/>
+    <Action command="fullscreen" label={fullscreen?tr("退出全屏"):tr("进入全屏")} icon={fullscreen?"exit-fullscreen":"fullscreen"}/>
+    <Action command="zen-mode" label={tr("退出禅模式")} icon="zen" active/>
     {saving.caption&&<output role="alert">{saving.caption}</output>}
   </header>;
 }

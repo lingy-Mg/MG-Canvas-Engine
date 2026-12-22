@@ -1,4 +1,5 @@
-import {useCallback,useState} from "react";
+import {language,subscribeLanguage,tr} from "../i18n.ts";
+import {useCallback,useState,useSyncExternalStore} from "react";
 import {CanvasViewport} from "./CanvasViewport.tsx";
 import type {BindCanvasViewport} from "./CanvasViewport.tsx";
 import {startEditor} from "../editor-runtime.ts";
@@ -33,7 +34,7 @@ function ContextMenu({submenu=false}:{submenu?:boolean}){
   const ui=useWorkspace(),items=useView(submenu?ui.submenu:ui.menu);
   const quick=items.filter(item=>item.quick).length;
   // A late contextmenu can land on the menu that pointerup just opened under the cursor.
-  return <Control as="div" id={submenu?"arrange-submenu":"arrange-menu"} className="arrange-menu" role="menu" aria-label="画布操作" tabIndex={-1} hidden
+  return <Control as="div" id={submenu?"arrange-submenu":"arrange-menu"} className="arrange-menu" role="menu" aria-label={tr("画布操作")} tabIndex={-1} hidden
     style={quick?{gridTemplateColumns:`repeat(${quick},minmax(0,1fr))`}:undefined}
     onContextMenuCapture={event=>event.preventDefault()}>
     {items.map(item=>item.separator?<div key={item.key} role="separator" hidden={item.hidden} aria-label={item.label}>{item.label}</div>:
@@ -55,6 +56,8 @@ function ContextMenu({submenu=false}:{submenu?:boolean}){
   </Control>;
 }
 export function WorkspaceApp({source}:{source:WorkspaceSource}){
+  // Refresh labels without remounting the viewport, editor or text inputs.
+  useSyncExternalStore(subscribeLanguage,language);
   const native=usesNativeWorkspace(source);
   const desktop=native&&usesWindowsProjectFiles();
   const android=isAndroidApp();
@@ -70,30 +73,30 @@ export function WorkspaceApp({source}:{source:WorkspaceSource}){
       <CanvasViewport bind={bind}>
         {native&&<NativeCanvasControls floatingSettings={!desktop}/>}
         {desktop&&<><DesktopAnnouncement/><DesktopHistory/></>}
-        {desktop&&<Control as="button" id="desktop-theme-toggle" className="workspace-command" type="button" aria-label="切换明暗模式">
+        {desktop&&<Control as="button" id="desktop-theme-toggle" className="workspace-command" type="button" aria-label={tr("切换明暗模式")}>
           <HeaderGlyph name="sun"/><HeaderGlyph name="moon"/>
         </Control>}
         {android&&<Control as="output" id="canvas-notice" role="status" hidden/>}
         <FrameMeterDisplay/>
         <span id="selection-count" role="status" aria-atomic="true" hidden></span>
-        <div id="selection-actions" role="group" aria-label="分组与锁定" hidden>
+        <div id="selection-actions" role="group" aria-label={tr("分组与锁定")} hidden>
           {["leave","group","ungroup","enter","lock","unlock"].map(key=>
             <Control as="button" id={"selection-"+key} key={key} type="button" hidden>
               <HeaderGlyph name={key}/>
             </Control>)}
         </div>
         {desktop&&<span id="practice-target" aria-hidden="true" hidden/>}
-        <div id="topic-quick-add" role="group" aria-label="脑图快捷添加" hidden>
+        <div id="topic-quick-add" role="group" aria-label={tr("脑图快捷添加")} hidden>
           <Control as="button" id="topic-quick-child" className="topic-quick-add" type="button"
-            aria-label="添加子主题" title="添加子主题" hidden>
+            aria-label={tr("添加子主题")} title={tr("添加子主题")} hidden>
             <svg className="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#glyph-plus"/></svg>
           </Control>
           <Control as="button" id="topic-quick-sibling" className="topic-quick-add" type="button"
-            aria-label="在下方添加同级主题" title="在下方添加同级主题" hidden>
+            aria-label={tr("在下方添加同级主题")} title={tr("在下方添加同级主题")} hidden>
             <svg className="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#glyph-plus"/></svg>
           </Control>
           <Control as="button" id="topic-quick-sibling-before" className="topic-quick-add" type="button"
-            aria-label="在上方添加同级主题" title="在上方添加同级主题" hidden>
+            aria-label={tr("在上方添加同级主题")} title={tr("在上方添加同级主题")} hidden>
             <svg className="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#glyph-plus"/></svg>
           </Control>
         </div>

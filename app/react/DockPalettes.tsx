@@ -1,3 +1,4 @@
+import {tr} from "../i18n.ts";
 import {useLayoutEffect,useRef,useState} from "react";
 import type {ReactNode} from "react";
 import {inkColors} from "../ink-toolbar.ts";
@@ -40,7 +41,7 @@ export function DockRail({children}:{children:ReactNode}){
     return ()=>{button.removeAttribute("aria-describedby");lifetime.abort();};
   },[button]);
   return <>
-    <div id="main-tools" ref={rail} className="tool-strip main-tools" role="group" aria-label="画布工具"
+    <div id="main-tools" ref={rail} className="tool-strip main-tools" role="group" aria-label={tr("画布工具")}
       data-icons-only={hidden.includes("labels")||undefined} data-no-keys={hidden.includes("keys")||undefined}
       data-creation-count={enabled}
       onPointerOver={e=>{

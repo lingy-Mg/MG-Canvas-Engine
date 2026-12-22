@@ -1,3 +1,4 @@
+import {language,optionLabel,tr} from "./i18n.ts";
 import {captureStyle,readStyles,styleKey,styleKeys,styleNames,type CreationStyles} from "../features/creation-styles.ts";
 import type {EditorSession} from "../session/editor.ts";
 import type {WorkspaceUI} from "./react/workspace-ui.ts";
@@ -38,7 +39,7 @@ export function bindCreationPreferences(ui:WorkspaceUI,editor:EditorSession,sign
   const selected=()=>editor.selectedIds.length===1?editor.doc.objects[editor.selectedIds[0]]:undefined;
   function syncSelection(){
     const item=selected(),key=item&&styleKey(item);
-    ui.patch("save-creation-style",{disabled:!key,caption:key?"将所选"+styleNames[key]+"设为默认样式":"请先选中一个可设置样式的元素"});
+    ui.patch("save-creation-style",{disabled:!key,caption:key?tr("将所选")+optionLabel(styleNames[key])+tr("设为默认样式"):tr("请先选中一个可设置样式的元素")});
   }
   function sync(message=""){
     const previous=editor.creationStyles;
@@ -54,11 +55,11 @@ export function bindCreationPreferences(ui:WorkspaceUI,editor:EditorSession,sign
     const serialized=JSON.stringify(next);
     const checked=parse(serialized);
     if(Object.keys(checked.styles).length!==Object.keys(next.styles).length){
-      ui.patch("creation-status",{caption:"此样式无法用作新元素的默认样式。",hidden:false});return;
+      ui.patch("creation-status",{caption:tr("此样式无法用作新元素的默认样式。"),hidden:false});return;
     }
     current=checked;
     try{window.localStorage.setItem(storageKey,serialized);}
-    catch{message="无法保存到本机，本次设置仅在当前窗口有效。";}
+    catch{message=tr("无法保存到本机，本次设置仅在当前窗口有效。");}
     sync(message);
   }
   ui.on("canvas-double-click","change",e=>change({...current,doubleClick:(e.target as HTMLSelectElement).value==="sticky"?"sticky":"text"}));
@@ -66,11 +67,11 @@ export function bindCreationPreferences(ui:WorkspaceUI,editor:EditorSession,sign
   ui.on("save-creation-style","click",()=>{
     const item=selected(),key=item&&styleKey(item);
     if(!item||!key)return;
-    change({...current,styles:{...current.styles,...captureStyle(item,cell())}},"已保存"+styleNames[key]+"的默认样式");
+    change({...current,styles:{...current.styles,...captureStyle(item,cell())}},tr("已保存")+(language()==="en"?" ":"")+optionLabel(styleNames[key])+tr("的默认样式"));
   });
   for(const key of styleKeys)ui.on("reset-style-"+key,"click",()=>{
     const styles={...current.styles};delete styles[key];
-    change({...current,styles},"已恢复"+styleNames[key]+"的内置样式");
+    change({...current,styles},tr("已恢复")+optionLabel(styleNames[key])+tr("的内置样式"));
   });
   window.addEventListener("storage",event=>{
     if(event.key===storageKey||event.key===null){current=parse(event.newValue);sync();}

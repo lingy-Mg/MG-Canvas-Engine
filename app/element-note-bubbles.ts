@@ -1,3 +1,4 @@
+import {localized,tr} from "./i18n.ts";
 import type {Shortcuts} from "./shortcuts.ts";
 import {boxBounds,worldToScreen} from "../core/geometry.ts";
 import type {Camera,Point,Rect} from "../core/geometry.ts";
@@ -12,6 +13,15 @@ import type {DrawGroup,Scene} from "../scene/board.ts";
 import {localRect,topicPlacement} from "../scene/topic-placement.ts";
 import {topicBranchProfile} from "../renderers/topic-branch.ts";
 import type {ScreenArea} from "./text-format-bar.ts";
+
+const noteText=localized(()=>({
+  topic:tr("脑图主题"),
+  flow:tr("流程节点"),
+  connector:tr("连接线"),
+  edit:tr("单击选择 · Ctrl 或 Shift 多选 · 双击查看备注"),
+  view:tr("查看备注"),
+  hint:tr("，查看备注"),
+}));
 
 type BubbleSize={width:number;height:number;text:string};
 type BubbleTarget={ref:ElementNoteRef;name:string;note:string;area:ScreenArea};
@@ -169,12 +179,12 @@ function targets(doc:BoardDocument,groups:Scene,camera:Camera,viewport:ScreenAre
       if(!topics.length)continue;
       for(const {id,text,note} of topics){
         const area=noteAnchor(group,camera,item.kind,id);
-        if(area&&note&&overlaps(area,viewport))result.push({ref:{objectId:group.id,topicId:id},name:text||"脑图主题",note,area});
+        if(area&&note&&overlaps(area,viewport))result.push({ref:{objectId:group.id,topicId:id},name:text||noteText.topic,note,area});
       }
     }else if((item?.kind==="shape"||item?.kind==="connector")&&item.note){
       const area=noteAnchor(group,camera,item.kind);
       if(area&&overlaps(area,viewport))result.push({ref:{objectId:item.id},name:item.label||
-        (item.kind==="shape"?"流程节点":"连接线"),note:item.note,area});
+        (item.kind==="shape"?noteText.flow:noteText.connector),note:item.note,area});
     }
   }
   return result;
@@ -204,13 +214,14 @@ export class ElementNoteBubbles{
     this.actions=actions;
     this.layer.className="element-note-bubbles";
     this.layer.setAttribute("role","group");
-    this.layer.setAttribute("aria-label","画布元素备注");
+    this.refreshLabels();
     this.lines.setAttribute("aria-hidden","true");
     this.layer.append(this.lines);viewport.append(this.layer);
     this.layer.addEventListener("focusout",event=>{
       if(!this.owns(event.relatedTarget))this.clearSelection();
     });
   }
+  refreshLabels(){this.layer.setAttribute("aria-label",tr("画布元素备注"));}
   owns(target:EventTarget|null){return target instanceof Node&&this.layer.contains(target);}
   clearSelection(){
     if(!this.selected.size)return;
@@ -322,9 +333,9 @@ export class ElementNoteBubbles{
     button.toggleAttribute("data-pin",!size.text);
     button.toggleAttribute("data-anchor-selected",highlight);button.toggleAttribute("data-selected",selected);
     if(editable)button.setAttribute("aria-pressed",String(selected));else button.removeAttribute("aria-pressed");
-    button.title=editable?"单击选择 · Ctrl 或 Shift 多选 · 双击查看备注":"查看备注";
+    button.title=editable?noteText.edit:noteText.view;
     if(text.textContent!==size.text)text.textContent=size.text;
-    button.setAttribute("aria-label",`${name}，查看备注${size.text?" · "+size.text:""}`);
+    button.setAttribute("aria-label",`${name}${noteText.hint}${size.text?" · "+size.text:""}`);
     leader.setAttribute("x1",String(from.x));leader.setAttribute("y1",String(from.y));
     leader.setAttribute("x2",String(to.x));leader.setAttribute("y2",String(to.y));
   }

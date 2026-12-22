@@ -1,3 +1,4 @@
+import {tr} from "./i18n.ts";
 import type {BoardDocument} from "../core/document.ts";
 import type {NativeWrite} from "./native-clipboard.ts";
 import type {ClipboardFragment} from "../features/clipboard.ts";
@@ -42,7 +43,7 @@ function prepareCopy(source:CopySource,fragment:ClipboardFragment,signal:AbortSi
     await document.fonts.ready;
     signal.throwIfAborted();
     const scene=source.scene(),bounds=groupBounds(scene);
-    if(!bounds)throw new Error("选区没有可绘制内容。");
+    if(!bounds)throw new Error(tr("选区没有可绘制内容。"));
     const frame=boardPngFrame(bounds,1,source.doc.theme);
     const assets=new Map(fragment.assets.map(item=>[item.meta.id,item]));
     const read=(id:string)=>assets.get(id);

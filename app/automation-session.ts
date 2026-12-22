@@ -1,3 +1,4 @@
+import {tr} from "./i18n.ts";
 import {automationNode,type Program} from "../core/automation.ts";
 import {type BoardDocument,type BoardObject} from "../core/document.ts";
 import {automationCommand} from "../features/automation-commands.ts";
@@ -49,8 +50,8 @@ export function automationSession(host:Host){
       // Only derived geometry is displayed. A frame can never append history,
       // install a new object, change stored variables or run another event.
       for(const [id,value] of sample.fields){
-        if(!doc.objects[id]||value.interaction)throw Error("动画帧仅可修改已有的非控件对象 · "+id);
-        if(objects.has(id))throw Error("多个时间轴修改了同一元素 · "+id);
+        if(!doc.objects[id]||value.interaction)throw Error(tr("动画帧仅可修改已有的非控件对象 · ")+id);
+        if(objects.has(id))throw Error(tr("多个时间轴修改了同一元素 · ")+id);
       }
       for(const [id,value] of sample.fields)objects.set(id,value);
       for(const id of sample.hidden)hidden.add(id);
@@ -88,13 +89,13 @@ export function automationSession(host:Host){
       await initJSEngine();
       if(host.signal.aborted||e.generation!==requested)return;
       const doc=e.doc,p=automationNode(doc,id).program;
-      if(p!==source)throw Error("程序已改变，请重新操作");
-      if(id&&doc.objects[id]?.interaction?.disabled)throw Error("控件已停用");
+      if(p!==source)throw Error(tr("程序已改变，请重新操作"));
+      if(id&&doc.objects[id]?.interaction?.disabled)throw Error(tr("控件已停用"));
       const key=id?parentScope(doc,id)??null:null,track=tracks.get(key);
       const current=states.get(id)??{};
       const result=automationCommand(doc,{op:"runAutomation",id,event,value,time:track?.time??0,playing:track?.playing??false},available,current);
-      if(result.changes.length&&!e.commitEdit({label:"运行程序",patches:result.changes},requested))
-        throw Error("无法应用程序结果，请检查锁定或隐藏的对象");
+      if(result.changes.length&&!e.commitEdit({label:tr("运行程序"),patches:result.changes},requested))
+        throw Error(tr("无法应用程序结果，请检查锁定或隐藏的对象"));
       const state=result.state??{};
       states.set(id,state);
       if(track?.owner===id)track.state=state;

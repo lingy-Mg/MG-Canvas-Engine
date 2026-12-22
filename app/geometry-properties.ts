@@ -1,3 +1,4 @@
+import {tr} from "./i18n.ts";
 import type {BoardDocument} from "../core/document.ts";
 import type {EditorSession} from "../session/editor.ts";
 import {inspectorGeometry,planInspectorGeometry,type GeometryAxis} from "../session/inspector-geometry.ts";
@@ -22,7 +23,7 @@ export function geometryProperties(editor:EditorSession,enabled:()=>boolean,loca
   form.className="geometry-properties";
   const live=liveProperties(editor,form,enabled);
   const multi=ids.length>1,dimensions=frame.width!==undefined,uniform=frame.uniform;
-  const title=dimensions?(multi?"选区位置与尺寸":"位置与尺寸"):"位置";
+  const title=dimensions?(multi?tr("选区位置与尺寸"):tr("位置与尺寸")):tr("位置");
   const grid=customFields(form,"geometry",title);
   grid.className="geometry-fields";
   const summary=grid.previousElementSibling!;
@@ -43,16 +44,16 @@ export function geometryProperties(editor:EditorSession,enabled:()=>boolean,loca
   function action(parent:HTMLElement,glyph:string,title:string,label:string,run:()=>void){
     return propertyWidget(parent,{kind:"action",title,glyph,label,className:"geometry-action",run},form);
   }
-  field("x","X","位置 X");field("y","Y","位置 Y");
-  action(grid,"locate","定位选区","",locate);
+  field("x","X",tr("位置 X"));field("y","Y",tr("位置 Y"));
+  action(grid,"locate",tr("定位选区"),"",locate);
   if(frame.bound){
     const hint=document.createElement("span");
-    hint.className="property-info";hint.textContent="两端已绑定。可在「端点与拐点」重绑或解绑。";
+    hint.className="property-info";hint.textContent=tr("两端已绑定。可在「端点与拐点」重绑或解绑。");
     grid.append(hint);
   }
   if(dimensions){
-    field("width","宽","宽度");field("height","高","高度");
-    const ratio=action(grid,"proportion",uniform?"仅支持等比缩放":"锁定比例","",()=>{
+    field("width",tr("宽"),tr("宽度"));field("height",tr("高"),tr("高度"));
+    const ratio=action(grid,"proportion",uniform?tr("仅支持等比缩放"):tr("锁定比例"),"",()=>{
       if(toggleImageRatio)toggleImageRatio();
       else {linked=!linked;ratio.setAttribute("aria-pressed",String(linked));}
     });
@@ -64,10 +65,10 @@ export function geometryProperties(editor:EditorSession,enabled:()=>boolean,loca
     });
   }
   if(frame.rotation!==undefined){
-    field("rotation","∠","旋转角度 °");
+    field("rotation","∠",tr("旋转角度 °"));
     const turns=document.createElement("div");turns.className="geometry-turns";grid.append(turns);
     for(const sign of [-1,1]){
-      const name=(sign<0?"逆":"顺")+"时针旋转 90°";
+      const name=(sign<0?tr("逆"):tr("顺"))+tr("时针旋转 90°");
       const button=action(turns,"rotate",name,"90°",()=>live.write(button,name,d=>{
         const f=read(d);
         if(f?.rotation!==undefined)return planInspectorGeometry(d,ids,"rotation",(f.rotation+90*sign)%360,editor.hiddenIds,false,f);

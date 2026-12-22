@@ -1,0 +1,113 @@
+"""Exercise the built editor in Chrome, both over HTTP and as an offline file."""
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from threading import Thread
+from urllib.parse import urlsplit
+
+from playwright.sync_api import expect, sync_playwright
+
+
+class LocalFiles(SimpleHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+
+def read(page):
+    return page.evaluate("""async () =>
+        (await mgCanvasTools.callTool("canvas_read", {detail:"full"})).structuredContent""")
+
+
+def settings(page):
+    page.locator("#diagnostics-toggle").click()
+    select = page.locator("#workspace-language")
+    expect(select).to_be_visible()
+    assert select.locator("option").all_text_contents() == ["简体中文", "English"]
+    return select
+
+
+def switch(page, language):
+    settings(page).select_option(language)
+    expect(page.locator("html")).to_have_attribute("lang", language)
+    expect(page.locator("#workspace-language")).to_have_value(language)
+    page.locator("#view-settings-close").click()
+
+
+def check(browser, url, http):
+    with browser.new_context(viewport={"width": 1440, "height": 900}) as context:
+        page = context.new_page()
+        errors, requests = [], []
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        page.on("request", lambda req: requests.append(urlsplit(req.url).path))
+        page.goto(url)
+        expect(page.locator("#tool-shapes")).to_contain_text("图形")
+        initial = read(page)
+        title = page.locator("#project-title").inner_text()
+        # Modify one demo shape so that losing the active editor would be observable.
+        page.mouse.move(267, 500)
+        page.mouse.down()
+        page.mouse.move(342, 525, steps=8)
+        page.mouse.up()
+        moved = read(page)
+        assert moved["canUndo"] and moved["selection"]["ids"] and moved["objects"] != initial["objects"]
+        assert "/english.js" not in requests
+        switch(page, "en")
+        expect(page.locator("#tool-shapes")).to_contain_text("Shapes")
+        expect(page.locator("#tool-mind")).to_contain_text("Mind map")
+        expect(page.locator("#project-title")).to_have_text(title)
+        after = read(page)
+        for key in ["revision", "objects", "selection", "canUndo", "canRedo"]:
+            assert after[key] == moved[key], key
+        # Toolbar occlusions can grow with longer labels. The camera must stay put.
+        for key in ["bounds", "offset", "zoom"]:
+            assert after["viewport"][key] == moved["viewport"][key], key
+        page.locator("#undo").click()
+        assert read(page)["objects"] == initial["objects"]
+        page.locator("#redo").click()
+        assert read(page)["objects"] == moved["objects"]
+        page.locator("#undo").click()
+        page.keyboard.press("Escape")
+        page.locator("#tool-interactions").click()
+        expect(page.locator("#component-shelf")).to_contain_text("Checkbox")
+        page.locator("#component-shelf .mc-dock-toggle").click()
+        drawer = page.locator("#component-drawer")
+        search = drawer.locator("input[type=search]:visible")
+        search.fill("checkbox")
+        expect(drawer.locator(".mc-control-entry:visible").first).to_be_visible()
+        switch(page, "zh-CN")
+        expect(page.locator("#tool-mind")).to_contain_text("脑图")
+        expect(drawer).to_be_visible()
+        expect(search).to_have_value("checkbox")
+        expect(drawer).to_contain_text("复选")
+        expect(drawer.locator(".mc-dock-toggle")).to_have_attribute("aria-label", "切换到底部横条")
+        switch(page, "en")
+        expect(drawer.locator(".mc-dock-toggle")).to_have_attribute("aria-label", "Dock at bottom")
+        drawer.locator(".mc-close").click()
+        assert requests.count("/english.js") == int(http)
+        page.reload()
+        expect(page.locator("#tool-shapes")).to_contain_text("Shapes")
+        page.set_viewport_size({"width": 390, "height": 800})
+        select = settings(page)
+        expect(select).to_have_value("en")
+        assert page.locator(".settings-content").evaluate("el => el.scrollWidth <= el.clientWidth + 1")
+        select.select_option("zh-CN")
+        expect(page.locator("html")).to_have_attribute("lang", "zh-CN")
+        assert not errors, errors
+
+
+def main():
+    dist = Path(__file__).resolve().parents[1] / "dist"
+    handler = partial(LocalFiles, directory=str(dist / "app"))
+    with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
+        Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            with sync_playwright() as pw, pw.chromium.launch(channel="chrome", headless=True) as browser:
+                check(browser, f"http://127.0.0.1:{server.server_port}/", True)
+                check(browser, (dist / "Canvas-M5BE-Preview.html").as_uri(), False)
+        finally:
+            server.shutdown()
+    print("Chrome verified lazy English loading, live switching, history and narrow settings over HTTP and offline.")
+
+
+if __name__ == "__main__":
+    main()

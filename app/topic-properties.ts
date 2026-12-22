@@ -1,3 +1,4 @@
+import {tr} from "./i18n.ts";
 import {propertyWidget} from "./property-view.ts";
 import {customFields,numberPresets,topicAlignmentChoices} from "./property-choices.ts";
 import {commonTopicAlignment,planTopicAlignment} from "../features/mindmap.ts";
@@ -22,7 +23,7 @@ import {mindTableProperties} from "./mind-table-properties.ts";
 import {mindLayoutLabels,structureOptionControls} from "./mind-structure-options.ts";
 
 function mapStyleControls(editor:EditorSession,map:MindMap,live:LiveProperties,section:(key:string,title:string)=>HTMLElement,desktop=false){
-  const layout=section("layout","整图布局"),theme=section("theme","主题与配色");
+  const layout=section("layout",tr("整图布局")),theme=section("theme",tr("主题与配色"));
   const grid=document.createElement("div");grid.className="mind-numbers";layout.append(grid);
   const get=(d:BoardDocument)=>d.objects[map.id] as MindMap;
   function number(key:"spacing"|"scale",name:string,title:string,min:number,max:number,increment:number){
@@ -41,11 +42,11 @@ function mapStyleControls(editor:EditorSession,map:MindMap,live:LiveProperties,s
       b.addEventListener("click",()=>live.write(b,"修改"+title,d=>plan(d,Math.max(min,Math.min(max,read(d)+sign*increment))),false));
     }
     if(key==="scale"){
-      const slider=propertyWidget(grid,{kind:"input",type:"range",name:"mindScaleSlider",className:"mind-scale-slider",min,max,label:"整图大小滑块"}) as HTMLInputElement;
+      const slider=propertyWidget(grid,{kind:"input",type:"range",name:"mindScaleSlider",className:"mind-scale-slider",min,max,label:tr("整图大小滑块")}) as HTMLInputElement;
       live.input(slider,"修改整图大小",read,d=>plan(d,numericInput(slider)));
     }
   }
-  number("spacing","mindSpacing","节点间距",4,80,1);number("scale","mindScale","整图大小（%）",50,200,5);
+  number("spacing","mindSpacing",tr("节点间距"),4,80,1);number("scale","mindScale",tr("整图大小（%）"),50,200,5);
   function choice(key:"layout"|"skin"|"theme",name:string,caption:string,options:Record<string,string>){
     const group=propertyWidget(key==="layout"?layout:theme,{kind:"mind-choice",setting:key,name,caption,values:options});
     for(const input of group.querySelectorAll("input")){
@@ -66,16 +67,16 @@ function mapStyleControls(editor:EditorSession,map:MindMap,live:LiveProperties,s
       });
     }
   }
-  choice("layout","mindLayout","排列方式",mindLayoutLabels);
+  choice("layout","mindLayout",tr("排列方式"),mindLayoutLabels);
   structureOptionControls(editor,live,layout,get,(d,key,value)=>key==="fishboneDirection"?withFishboneDirection(get(d),value??"left"):
     withMindStructureOption(get(d),key,value));
-  const size=desktop?customFields(layout,"map-geometry","自定义间距与大小"):layout;
+  const size=desktop?customFields(layout,"map-geometry",tr("自定义间距与大小")):layout;
   size.append(grid);
-  choice("skin","mindSkin","主题皮肤",{rounded:"圆角",square:"方角",capsule:"胶囊"});
-  choice("theme","mindPalette","分支色板",{spectrum:"缤纷",indigo:"靛蓝",mint:"薄荷",warm:"暖橙"});
+  choice("skin","mindSkin",tr("主题皮肤"),{rounded:tr("圆角"),square:tr("方角"),capsule:tr("胶囊")});
+  choice("theme","mindPalette",tr("分支色板"),{spectrum:tr("缤纷"),indigo:tr("靛蓝"),mint:tr("薄荷"),warm:tr("暖橙")});
   if(desktop)return layout;
   const origin=document.createElement("fieldset"),legend=document.createElement("legend"),position=document.createElement("div");
-  origin.className="mind-choice";legend.textContent="整图原点";position.className="transform-fields";
+  origin.className="mind-choice";legend.textContent=tr("整图原点");position.className="transform-fields";
   for(const key of ["x","y"] as const)live.number(position,key,key.toUpperCase(),d=>get(d).origin[key],(d,n)=>{
     const m=get(d),at={...m.origin,[key]:n};return planMapOrigin(m,at.x,at.y);
   },undefined,undefined,true);
@@ -98,15 +99,15 @@ function topicDateControl(editor:EditorSession,live:LiveProperties,body:HTMLElem
   const row=document.createElement("div"),field=document.createElement("div");
   row.className="topic-field-row";field.className="transform-fields appearance-fields";
   row.append(field);body.append(row);
-  const input=propertyWidget(field,{kind:"input",type:"date",name:"topicDate",caption:"主题日期",label:"主题日期",
+  const input=propertyWidget(field,{kind:"input",type:"date",name:"topicDate",caption:tr("主题日期"),label:tr("主题日期"),
     min:MIN_CALENDAR_DATE,max:MAX_CALENDAR_DATE}).querySelector("input")!;
-  const end=propertyWidget(field,{kind:"input",type:"date",name:"topicEndDate",caption:"结束日期",label:"结束日期",
+  const end=propertyWidget(field,{kind:"input",type:"date",name:"topicEndDate",caption:tr("结束日期"),label:tr("结束日期"),
     min:MIN_CALENDAR_DATE,max:MAX_CALENDAR_DATE}).querySelector("input")!;
   const get=(doc:BoardDocument)=>doc.objects[mapId] as MindMap;
   function write(control:HTMLElement,value:string|undefined,finish?:string){
-    if(live.write(control,value?"设置主题日期":"清除主题日期",d=>withTopicDate(get(d),topicId,value,finish),false))reveal({mapId,topicId});
+    if(live.write(control,value?tr("设置主题日期"):tr("清除主题日期"),d=>withTopicDate(get(d),topicId,value,finish),false))reveal({mapId,topicId});
   }
-  const clear=propertyWidget(row,{kind:"action",label:"清除日期",className:"topic-field-reset",
+  const clear=propertyWidget(row,{kind:"action",label:tr("清除日期"),className:"topic-field-reset",
     run:()=>write(input,undefined)}) as HTMLButtonElement;
   live.watch(()=>{
     const map=get(editor.doc),{date,endDate}=map.topics[topicId];
@@ -128,8 +129,8 @@ function branchStructureControls(editor:EditorSession,live:LiveProperties,body:H
   section.className="branch-structure-options";field.className="transform-fields appearance-fields";
   section.append(field);body.append(section);
   const get=(doc:BoardDocument)=>doc.objects[mapId] as MindMap;
-  const layouts=Object.entries(mindLayoutLabels).map(([value,label])=>[value,value==="left"||value==="right"||value==="balanced"?"思维导图 · "+label:label] as const);
-  const input=propertyWidget(field,{kind:"select",name:"branchStructure",caption:"子分支结构",values:[["","继承上层"],...layouts]}).querySelector("select")!;
+  const layouts=Object.entries(mindLayoutLabels).map(([value,label])=>[value,value==="left"||value==="right"||value==="balanced"?tr("思维导图 · ")+label:label] as const);
+  const input=propertyWidget(field,{kind:"select",name:"branchStructure",caption:tr("子分支结构"),values:[["",tr("继承上层")],...layouts]}).querySelector("select")!;
   live.watch(()=>{input.value=get(editor.doc).topics[topicId].branchStructure?.layout??"";});
   input.addEventListener("change",()=>{
     if(!live.current())return;
@@ -155,18 +156,18 @@ export function mindProperties(editor:EditorSession,map:MindMap,ref:TopicRef|und
   const root=!ref||ref.topicId===map.rootId;
   const layout=root||actions.desktopScopes?mapStyleControls(editor,map,live,section,actions.desktopScopes):undefined;
   if(ref){
-    const appearance=section("appearance",root?"根节点外观":"节点外观");
+    const appearance=section("appearance",root?tr("根节点外观"):tr("节点外观"));
     topicAppearanceControls(editor,new Map([[map.id,[ref.topicId]]]),live,appearance,{ref,row,theme:()=>workspace},actions.desktopScopes);
   }
-  const structure=section("structure",root?"脑图操作":"分支操作");
+  const structure=section("structure",root?tr("脑图操作"):tr("分支操作"));
   const target=ref??{mapId:map.id,topicId:map.rootId},topic=map.topics[target.topicId];
   topicDateControl(editor,live,structure,target,actions.reveal);
   if(!root)branchStructureControls(editor,live,structure,target);
   mindTableProperties(editor,map,target,live,root&&layout?layout:structure,structure);
   if(map.topics[map.rootId].childIds.includes(topic.id)){
     const get=(d:BoardDocument)=>d.objects[map.id] as MindMap;
-    const group=propertyWidget(structure,{kind:"radio",name:"topicSide",caption:"主分支位置",
-      values:[["auto","自动"],["left","左侧"],["right","右侧"]],initial:topic.side??"auto",
+    const group=propertyWidget(structure,{kind:"radio",name:"topicSide",caption:tr("主分支位置"),
+      values:[["auto",tr("自动")],["left",tr("左侧")],["right",tr("右侧")]],initial:topic.side??"auto",
       change:input=>{if(input.checked&&live.write(input,"修改主分支位置",d=>withTopicSide(get(d),topic.id,
         input.value==="left"||input.value==="right"?input.value:undefined),false))actions.reveal(target);}});
     live.watch(()=>{
@@ -176,34 +177,34 @@ export function mindProperties(editor:EditorSession,map:MindMap,ref:TopicRef|und
   }
   if(root){
     const count=document.createElement("span");count.className="topic-count";
-    count.textContent=Object.keys(map.topics).length+" 个主题";structure.append(count);
+    count.textContent=Object.keys(map.topics).length+tr(" 个主题");structure.append(count);
   }
   function command(label:string,fn:()=>void,disabled=false){
     return propertyWidget(structure,{kind:"action",label,disabled,run:()=>{if(live.current())fn();}});
   }
   if(!actions.hasTopicActions){
-    if(!ref)command("编辑脑图",()=>actions.focus(target));
-    else command("编辑节点文字",()=>actions.rename(target));
-    command("新增子主题",()=>actions.add(target,"child"));
-    if(!root)command("新增同级主题",()=>actions.add(target,"sibling"));
+    if(!ref)command(tr("编辑脑图"),()=>actions.focus(target));
+    else command(tr("编辑节点文字"),()=>actions.rename(target));
+    command(tr("新增子主题"),()=>actions.add(target,"child"));
+    if(!root)command(tr("新增同级主题"),()=>actions.add(target,"sibling"));
   }
   const completion=topicCompletionAction(map,topic);
   const completionButton=command(completion.label,()=>actions.complete(target,completion.complete));
   completionButton.dataset.topicAction="completion";
-  command("粘贴导入",()=>actions.pasteOutline(target));
-  command("复制为 Markdown",()=>actions.copyMarkdown(target));
-  if(root)command("转换为 Markdown 文档",()=>actions.toMarkdown(map.id));
-  if(ref&&actions.selectMap)command("选择整张脑图",()=>actions.selectMap?.(ref)).dataset.topicAction="select-map";
+  command(tr("粘贴导入"),()=>actions.pasteOutline(target));
+  command(tr("复制为 Markdown"),()=>actions.copyMarkdown(target));
+  if(root)command(tr("转换为 Markdown 文档"),()=>actions.toMarkdown(map.id));
+  if(ref&&actions.selectMap)command(tr("选择整张脑图"),()=>actions.selectMap?.(ref)).dataset.topicAction="select-map";
   if(!actions.hasTopicActions){
-    const name=root?"脑图":"分支";
-    const fold=command((topic.collapsed?"展开":"折叠")+name,()=>foldTopic(editor,target),!topic.childIds.length);
+    const name=root?tr("脑图"):tr("分支");
+    const fold=command((topic.collapsed?tr("展开"):tr("折叠"))+name,()=>foldTopic(editor,target),!topic.childIds.length);
     if(root)fold.id="fold";
   }
   if(!root){
     const parent=map.topics[parentIndex(map).get(topic.id)??""],index=parent?.childIds.indexOf(topic.id)??-1;
-    command("上移",()=>reorderTopic(editor,target,-1),!!actions.outlineMode||index<=0);
-    command("下移",()=>reorderTopic(editor,target,1),!!actions.outlineMode||!parent||index<0||index>=parent.childIds.length-1);
-    command("删除此分支",()=>actions.remove(target),actions.outlineMode==="multiple").dataset.topicAction="delete";
+    command(tr("上移"),()=>reorderTopic(editor,target,-1),!!actions.outlineMode||index<=0);
+    command(tr("下移"),()=>reorderTopic(editor,target,1),!!actions.outlineMode||!parent||index<0||index>=parent.childIds.length-1);
+    command(tr("删除此分支"),()=>actions.remove(target),actions.outlineMode==="multiple").dataset.topicAction="delete";
   }
   return {...live,sections,syncTheme(theme:WorkspaceTheme){workspace=theme;live.sync();}};
 }
@@ -257,13 +258,13 @@ export function topicAppearanceControls(editor:EditorSession,targets:ReadonlyMap
     return {value:mixed?undefined:value,overridden,mixed};
   }
   if(desktop){
-    const key=fills.size?"fill":"stroke",caption=fills.size?"节点填充":"下划线颜色";
+    const key=fills.size?"fill":"stroke",caption=fills.size?tr("节点填充"):tr("下划线颜色");
     const title=document.createElement("h3");title.textContent=caption;section.append(title);
     liveSwatches(live,section,key,caption,fills.size?fillPresets.slice(1):strokePresets,
       ()=>fieldValue(editor.doc,key).value as string|undefined,(d,v)=>appearance(d,key,v));
-    numberPresets(section,live,editor,"宽度",[80,112,144,176],d=>fieldValue(d,"width").value as number|undefined,(d,v)=>appearance(d,"width",v));
+    numberPresets(section,live,editor,tr("宽度"),[80,112,144,176],d=>fieldValue(d,"width").value as number|undefined,(d,v)=>appearance(d,"width",v));
   }
-  const grid=desktop?customFields(section,"topic","自定义节点"):document.createElement("div");
+  const grid=desktop?customFields(section,"topic",tr("自定义节点")):document.createElement("div");
   if(!desktop){grid.className="transform-fields";section.append(grid);}
   function fieldRow(key:keyof TopicAppearance,title:string){
     const row=document.createElement("div"),control=document.createElement("div");
@@ -275,35 +276,35 @@ export function topicAppearanceControls(editor:EditorSession,targets:ReadonlyMap
     return control;
   }
   const underline=!hasFrame;
-  for(const [key,name,title] of [["fill","topicFill","填充"],["textColor","topicInk","文字"],["stroke","topicStroke",underline?"下划线颜色":"描边颜色"]] as const){
+  for(const [key,name,title] of [["fill","topicFill",tr("填充")],["textColor","topicInk",tr("文字")],["stroke","topicStroke",underline?tr("下划线颜色"):tr("描边颜色")]] as const){
     if(key==="fill"&&!fills.size)continue;
-    const caption=key==="textColor"?"自动":"继承";
-    const field=fieldRow(key,key==="textColor"?"恢复自动字色":"恢复继承的"+title);
+    const caption=key==="textColor"?tr("自动"):tr("继承");
+    const field=fieldRow(key,key==="textColor"?tr("恢复自动字色"):tr("恢复继承的")+title);
     const color=liveColor(live,()=>editor.doc,field,name,title,d=>fieldValue(d,key).value as string|undefined,(d,v)=>appearance(d,key,v||undefined),
       {placeholder:caption},effective&&((d)=>effective(d)[key]));
-    live.watch(()=>{color.input.placeholder=fieldValue(editor.doc,key).mixed?"不同值":caption;});
+    live.watch(()=>{color.input.placeholder=fieldValue(editor.doc,key).mixed?tr("不同值"):caption;});
   }
-  for(const [key,name,title,min,max] of [["width","topicWidth","节点宽度",MIN_TOPIC_WIDTH,MAX_TOPIC_WIDTH],["strokeWidth","topicStrokeWidth",underline?"下划线粗细":"描边粗细",0,MAX_TOPIC_STROKE]] as const){
-    const control=fieldRow(key,key==="width"?"恢复自动宽度":"恢复继承的"+title);
+  for(const [key,name,title,min,max] of [["width","topicWidth",tr("节点宽度"),MIN_TOPIC_WIDTH,MAX_TOPIC_WIDTH],["strokeWidth","topicStrokeWidth",underline?tr("下划线粗细"):tr("描边粗细"),0,MAX_TOPIC_STROKE]] as const){
+    const control=fieldRow(key,key==="width"?tr("恢复自动宽度"):tr("恢复继承的")+title);
     const read=(d:BoardDocument)=>fieldValue(d,key).value as number|undefined;
     const field=draftNumber(control,name,title,read(editor.doc),min,max);
     if(key==="width")integerFields(field);
     field.required=false;
-    live.watch(()=>{field.placeholder=fieldValue(editor.doc,key).mixed?"不同值":key==="width"?"自动":"继承";});
+    live.watch(()=>{field.placeholder=fieldValue(editor.doc,key).mixed?tr("不同值"):key==="width"?tr("自动"):tr("继承");});
     live.input(field,"修改"+title,read,d=>{
       const n=numericInput(field);if(n===undefined||!Number.isFinite(n)||n<min||n>max)return;
       return appearance(d,key,n);
     },d=>appearance(d,key,undefined));
   }
-  const align=propertyWidget(section,{kind:"radio",name:"topicAlign",caption:"文字对齐",initial:"center",values:topicAlignmentChoices,
+  const align=propertyWidget(section,{kind:"radio",name:"topicAlign",caption:tr("文字对齐"),initial:"center",values:topicAlignmentChoices,
     change:input=>{if(input.checked)live.write(input,"修改节点文字对齐",d=>planTopicAlignment(d,targets,input.value),false);}});
   live.watch(()=>{
     const value=commonTopicAlignment(editor.doc,targets);
     align.toggleAttribute("data-mixed",value===undefined);
     for(const input of align.querySelectorAll("input"))input.checked=input.value===value;
   });
-  const inherit=propertyWidget(section,{kind:"action",className:"button topic-inherit",label:"继承脑图样式",
-    run:()=>live.write(inherit,"继承脑图样式",d=>appearance(d),false)}) as HTMLButtonElement;
+  const inherit=propertyWidget(section,{kind:"action",className:"button topic-inherit",label:tr("继承脑图样式"),
+    run:()=>live.write(inherit,tr("继承脑图样式"),d=>appearance(d),false)}) as HTMLButtonElement;
   live.watch(()=>{inherit.disabled=![...targets].some(([mapId,ids])=>{
     const map=editor.doc.objects[mapId] as MindMap;return ids.some(id=>map.topics[id].appearance);
   });});

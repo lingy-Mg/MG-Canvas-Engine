@@ -1,3 +1,4 @@
+import {tr} from "./i18n.ts";
 import {btn,el,input} from "./interaction-ui.ts";
 import type {FaceContext} from "./component-face.ts";
 
@@ -31,7 +32,7 @@ function rating({box,title,caption,item,c,value,named,submit}:FaceContext,heart:
   const min=c.min??0,max=c.max??5,step=c.step??1;
   const start=min===0?step:min;
   const steps=Math.floor((max-start)/step+1e-8);
-  if(!Number.isFinite(steps)||steps<0){box.append(title,el("span","请检查评分范围"));return;}
+  if(!Number.isFinite(steps)||steps<0){box.append(title,el("span",tr("请检查评分范围")));return;}
   const count=Math.min(steps+1,5);
   const group=el("div","","mc-rating");
   group.setAttribute("role","radiogroup");named(group);
@@ -39,7 +40,7 @@ function rating({box,title,caption,item,c,value,named,submit}:FaceContext,heart:
     "M12 2l3 6.4 7 .9-5 5 .95 7L12 18l-6 3.3 1-7-5-5 7-.9Z";
   for(let i=1;i<=count;i++){
     const score=round(start+(Math.round((steps+1)*i/count)-1)*step);
-    const radio=named(input(String(score),"radio"),score+(c.settings?.unit||" 分"));
+    const radio=named(input(String(score),"radio"),score+(c.settings?.unit||tr(" 分")));
     radio.name="mc-rating-"+item.id;
     radio.checked=value!==""&&Number(value)===score;
     const slot=el("label");
@@ -58,7 +59,7 @@ function pagination({box,title,caption,item,c,value,named,submit,root,blocked}:F
   const first=min<1?min+Math.ceil((1-min)/step)*step:min;
   const last=first+Math.floor((limit-first)/step)*step;
   if(![step,first,last].every(Number.isSafeInteger)||last<first){
-    box.append(title,el("span","页码范围和步长需为正整数"));return;
+    box.append(title,el("span",tr("页码范围和步长需为正整数")));return;
   }
   const current=clamp(first+Math.round(((Number(value)||first)-first)/step)*step,first,last);
   const nav=named(el("nav","","mc-pagination"),caption);
@@ -78,10 +79,10 @@ function pagination({box,title,caption,item,c,value,named,submit,root,blocked}:F
     if(page===current)button.setAttribute("aria-current","page");
     nav.append(button);return button;
   }
-  pageButton(current-step,"上一页","").append(icon("m15 5-7 7 7 7"));
+  pageButton(current-step,tr("上一页"),"").append(icon("m15 5-7 7 7 7"));
   const room=item.width-(title.hidden?31:98);
   if(simple||room<158){
-    const jump=named(input(String(current),"number"),"当前页");
+    const jump=named(input(String(current),"number"),tr("当前页"));
     jump.min=String(first);jump.max=String(last);jump.step=String(step);
     jump.onchange=()=>{
       if(jump.value&&jump.validity.valid)change(jump.valueAsNumber);
@@ -98,10 +99,10 @@ function pagination({box,title,caption,item,c,value,named,submit,root,blocked}:F
     const start=Math.max(first,Math.min(current-Math.floor(span/2)*step,last-(span-1)*step));
     for(let i=0;i<span&&start+i*step<=last;i++){
       const page=start+i*step;
-      pageButton(page,"第 "+page+" 页",String(page));
+      pageButton(page,tr("第 {n} 页").replace("{n}",String(page)),String(page));
     }
   }
-  pageButton(current+step,"下一页","").append(icon("m9 5 7 7-7 7"));
+  pageButton(current+step,tr("下一页"),"").append(icon("m9 5 7 7-7 7"));
   nav.onkeydown=event=>{
     if(event.isComposing||event.ctrlKey||event.metaKey||event.altKey||event.target instanceof HTMLInputElement)return;
     const page=({Home:first,End:last,ArrowLeft:current-step,ArrowRight:current+step} as Record<string,number>)[event.key];
@@ -128,7 +129,7 @@ function slider({box,title,c,value,named,submit}:FaceContext,vertical:boolean){
     // Align marks with valid step positions even for a nondivisible range.
     if(Number.isFinite(steps)&&count>0)for(let i=0;i<=count;i++){
       const val=round(min+Math.round(i*steps/count)*step);
-      const mark=named(btn(String(val),()=>submit(String(val))),"设为 "+val+unit);
+      const mark=named(btn(String(val),()=>submit(String(val))),tr("设为 ")+val+unit);
       mark.style.left=((val-min)/(max-min)*100)+"%";
       mark.tabIndex=-1;scale.append(mark);
     }

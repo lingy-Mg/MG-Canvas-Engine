@@ -1,3 +1,4 @@
+import {tr} from "./i18n.ts";
 import {scope} from "./shortcut-commands.ts";
 import type {Shortcuts} from "./shortcuts.ts";
 import type {Id,MindMap} from "../core/document.ts";
@@ -162,7 +163,7 @@ export class TopicTree{
     const previous=this.focusedId();
     this.publish({mapId,epoch,title,opened:this.opened,page:this.page,pages,cursor:this.cursor,active:this.active,
       current:this.active&&!this.listed.has(this.active)?this.outline.byId.get(this.active)?.caption:undefined,
-      status:(this.locked?"已锁定 · 仅浏览 · ":"")+(this.term?"此脑图匹配 "+this.rows.length+" 个主题":"此脑图共 "+this.outline.rows.length+" 个主题"),
+      status:(this.locked?tr("已锁定 · 仅浏览 · "):"")+(this.term?tr("此脑图匹配 ")+this.rows.length+tr(" 个主题"):tr("此脑图共 ")+this.outline.rows.length+tr(" 个主题")),
       rows:slice.map((row,i)=>({id:row.topic.id,caption:row.caption,context:this.outline!.context(row,Boolean(this.term)),
         level:this.term?1:row.depth+1,size:this.term?this.rows.length:row.siblings,position:this.term?start+i+1:row.position,
         indent:6+(this.term?0:Math.min(6,row.depth)*10),expanded:!this.term&&row.topic.childIds.length?(this.expanded.get(row.topic.id)??!row.topic.collapsed):undefined})),

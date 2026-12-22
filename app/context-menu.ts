@@ -1,3 +1,4 @@
+import {tr} from "./i18n.ts";
 import type {MenuEntry} from "./react/workspace-ui.ts";
 
 type Section=readonly (MenuEntry|undefined)[];
@@ -39,13 +40,13 @@ export function selectionMenu(menu:SelectionMenu):MenuEntry[]{
     [quick(menu.copy,"copy"),quick(menu.cut,"cut"),quick(menu.paste,"paste"),quick(menu.duplicate,"duplicate")],
     menu.output??[],
     [
-      menuBranch("layer-order-actions","图层","layers",menu.layers??[],[menu.visibility]),
-      menuBranch("geometry-actions","对齐与分布","left",align,distribute),
-      menuBranch("size-actions","尺寸与排布","same-size",size,stack,menu.layout??[]),
-      menuBranch("group-actions","分组与区域","group",menu.groups??[],menu.regions??[]),
+      menuBranch("layer-order-actions",tr("图层"),"layers",menu.layers??[],[menu.visibility]),
+      menuBranch("geometry-actions",tr("对齐与分布"),"left",align,distribute),
+      menuBranch("size-actions",tr("尺寸与排布"),"same-size",size,stack,menu.layout??[]),
+      menuBranch("group-actions",tr("分组与区域"),"group",menu.groups??[],menu.regions??[]),
       ...(menu.structure??[]),
     ],
-    [menuBranch("object-actions","编辑与属性","sliders",...(menu.editing??[])),...(menu.details??[])],
+    [menuBranch("object-actions",tr("编辑与属性"),"sliders",...(menu.editing??[])),...(menu.details??[])],
     [...(menu.locks??[]),menu.remove&&{...menu.remove,glyph:"delete",danger:true}],
   );
 }

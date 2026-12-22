@@ -1,3 +1,4 @@
+import {tr} from "./i18n.ts";
 import {invoke,isTauri} from "@tauri-apps/api/core";
 import {encodeBase64} from "../platform/project.ts";
 import type {ClipboardContents} from "../platform/canvas-clipboard.ts";
@@ -16,7 +17,7 @@ const CHUNK_BYTES=256*1024;
 let exporting=false;
 
 export async function saveAndroidFile(file:Blob,name:string,signal:AbortSignal,parts?:[string,number][]):Promise<string|null>{
-  if(exporting)throw new Error("正在传输文件，请稍后重试。");
+  if(exporting)throw new Error(tr("正在传输文件，请稍后重试。"));
   signal.throwIfAborted();
   exporting=true;
   const send=(request:Record<string,unknown>)=>invoke<string|null>("android_export",{request});

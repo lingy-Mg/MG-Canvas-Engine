@@ -1,3 +1,4 @@
+import {tr} from "./i18n.ts";
 import type {Id,MindMap,Topic} from "../core/document.ts";
 import {graphemePrefix} from "../features/text-layout.ts";
 import {layerQuery} from "./layer-search.ts";
@@ -12,7 +13,7 @@ export class TopicOutline {
   constructor(map:MindMap){
     const pending:{id:Id;depth:number;parent?:Id;position:number;siblings:number}[]=[{id:map.rootId,depth:0,position:1,siblings:1}];
     while(pending.length){
-      const slot=pending.pop()!,topic=map.topics[slot.id],text=topic.text||"未命名主题";
+      const slot=pending.pop()!,topic=map.topics[slot.id],text=topic.text||tr("未命名主题");
       const name=layerQuery(text),occurrence=(this.counts.get(name)??0)+1;
       const row={...slot,topic,caption:graphemePrefix(text,96),name,occurrence,start:this.rows.length,end:this.rows.length+1};
       this.counts.set(name,occurrence);this.byId.set(topic.id,row);this.rows.push(row);
@@ -57,7 +58,7 @@ export class TopicOutline {
       const next=this.byId.get(parent)!;path.unshift(next.caption);parent=next.parent;
     }
     if(parent)path.unshift("…");
-    if(count>1)path.push("同名 "+row.occurrence+"/"+count);
+    if(count>1)path.push(tr("同名 ")+row.occurrence+"/"+count);
     return path.join(" › ");
   }
 }

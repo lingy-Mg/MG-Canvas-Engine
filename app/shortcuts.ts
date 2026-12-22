@@ -1,3 +1,4 @@
+import {tr} from "./i18n.ts";
 import {scope,shortcutCommands,type ShortcutCommand,type ShortcutPlatform,type ShortcutScope} from "./shortcut-commands.ts";
 
 export const shortcutStorageKey="mg-canvas:shortcuts:v1";
@@ -69,7 +70,7 @@ export class Shortcuts{
       const shown=apple&&id==="redo"&&!custom?keys.filter(k=>k!=="Ctrl+Y"):keys;
       if(shown.length)this.bindings.set(id,{
         id,keys:shown.map(k=>k.replace("Ctrl+",apple?"Meta+":"Control+")).join(" "),
-        keycap:legend(shown[0],apple),label:shown.map(k=>legend(k,apple)).join(" 或 "),
+        keycap:legend(shown[0],apple),label:shown.map(k=>legend(k,apple)).join(tr(" 或 ")),
       });
     }
   }
@@ -91,7 +92,7 @@ export class Shortcuts{
   }
   withKeys(id:string,keys:string[],conflicts=this.conflicts(id,keys)){
     const command=this.byId.get(id);
-    if(!command||keys.length>2||!keys.every(recordable))throw new Error("无效的快捷键");
+    if(!command||keys.length>2||!keys.every(recordable))throw new Error(tr("无效的快捷键"));
     const next={...this.overrides,[id]:keys};
     for(const other of conflicts)next[other.id]=this.keys(other.id).filter(k=>!keys.includes(k));
     return new Shortcuts(this.platform,this.apple,JSON.stringify(next));

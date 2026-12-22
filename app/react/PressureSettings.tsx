@@ -1,29 +1,29 @@
+import {language,localized,tr} from "../i18n.ts";
 import {useLayoutEffect,useMemo,useRef,useState,type PointerEvent} from "react";
 import {mapInkPressure,movePressurePoint,type InkPressureCurve} from "../../features/ink-pressure.ts";
 import {selectedCurve,savePressureSettings,type PressureMode,type PressureSettings} from "../ink-pressure.ts";
 import {useView,useWorkspace} from "./Controls.tsx";
 import {PressurePad} from "./PressurePad.tsx";
 
-const modes:Record<PressureMode,[string,string]>={
-  linear:["默认","线宽随笔压均匀变化。"],
-  soft:["轻压","轻轻用力就能写出较粗的线条。"],
-  firm:["重压","轻写时保持细线，用力时才明显变粗。"],
-  contrast:["S 形","放大中段变化，让轻笔和重笔的对比更明显。"],
-  fixed:["等宽","忽略笔压，始终使用选定的笔宽。"],
-  custom:["自定义","切换预设后，仍可回到这条自定义曲线。"],
-};
+const modes:Record<PressureMode,[string,string]>=localized(()=>({
+  linear:[tr("默认"),tr("线宽随笔压均匀变化。")],
+  soft:[tr("轻压"),tr("轻轻用力就能写出较粗的线条。")],
+  firm:[tr("重压"),tr("轻写时保持细线，用力时才明显变粗。")],
+  contrast:[tr("S 形"),tr("放大中段变化，让轻笔和重笔的对比更明显。")],
+  fixed:[language()==="en"?"Fixed width":"等宽",tr("忽略笔压，始终使用选定的笔宽。")],
+  custom:[tr("自定义"),tr("切换预设后，仍可回到这条自定义曲线。")],
+}));
 const percent=(value:number)=>Math.round(value*100)+"%";
 
 export function PressureEntry(){
   const ui=useWorkspace(),settings=useView(ui.inkPressure);
-  return <button type="button" className="pressure-entry" aria-haspopup="dialog" aria-label="手写压感曲线"
+  return <button type="button" className="pressure-entry" aria-haspopup="dialog" aria-label={tr("手写压感曲线")}
     onClick={e=>{
       const menu=e.currentTarget.closest<HTMLDetailsElement>("#diagnostics");
       if(menu){menu.open=false;menu.querySelector("summary")?.focus({preventScroll:true});}
       ui.pressureDialog.set(true);
     }}>
-    <svg className="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#glyph-ink-pen"/></svg>
-    手写压感曲线<span>{modes[settings.mode][0]}</span>
+    <svg className="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#glyph-ink-pen"/></svg>{tr("手写压感曲线")}<span>{modes[settings.mode][0]}</span>
   </button>;
 }
 
@@ -70,22 +70,22 @@ function PressureEditor(){
     aria-labelledby="pressure-title" onClose={()=>ui.pressureDialog.set(false)}
     onKeyDown={e=>e.stopPropagation()} onCancel={e=>{if(drag.current){e.preventDefault();cancelDrag();}}}>
     <div className="overlay-heading">
-      <h2 id="pressure-title">手写压感曲线</h2>
-      <button type="button" className="icon-button overlay-close" aria-label="关闭压感设置" onClick={()=>dialog.current?.close()}>
+      <h2 id="pressure-title">{tr("手写压感曲线")}</h2>
+      <button type="button" className="icon-button overlay-close" aria-label={tr("关闭压感设置")} onClick={()=>dialog.current?.close()}>
         <svg className="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#glyph-close"/></svg>
       </button>
     </div>
-    <div className="pressure-modes" role="group" aria-label="压感曲线">
+    <div className="pressure-modes" role="group" aria-label={tr("压感曲线")}>
       {(Object.keys(modes) as PressureMode[]).map(key=><button key={key} type="button"
         aria-pressed={mode===key} onClick={()=>apply({...settings,mode:key})}>{modes[key][0]}</button>)}
     </div>
     <p className="pressure-description">{modes[mode][1]}</p>
     <div className="pressure-chart">
       <div className="pressure-row">
-        <strong>输入 {percent(input)} → 输出 {percent(output)}</strong>
-        <span>上下拖动圆点自定义</span>
+        <strong>{tr("输入 ")}{percent(input)}{tr(" → 输出 ")}{percent(output)}</strong>
+        <span>{tr("上下拖动圆点自定义")}</span>
       </div>
-      <div className="pressure-plot" role="group" aria-label="横轴为设备笔压，纵轴为输出笔压">
+      <div className="pressure-plot" role="group" aria-label={tr("横轴为设备笔压，纵轴为输出笔压")}>
         <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
           <path d="M0 0H100V100H0Z M0 25H100 M0 50H100 M0 75H100 M25 0V100 M50 0V100 M75 0V100"/>
           <path d="M0 100L100 0" strokeDasharray="4 5"/>
@@ -93,7 +93,7 @@ function PressureEditor(){
         </svg>
         {[0,50,100].map(y=><span className="pressure-y" aria-hidden="true" key={y} style={{bottom:y+"%"}}>{y}%</span>)}
         {curve.map((_,i)=><span className="pressure-x" aria-hidden="true" key={i} style={{left:i*25+"%"}}>{i*25}%</span>)}
-        {curve.map((p,i)=><button type="button" role="slider" aria-orientation="vertical" aria-label={"输入 "+i*25+"% 时的输出笔压"}
+        {curve.map((p,i)=><button type="button" role="slider" aria-orientation="vertical" aria-label={tr("输入 ")+i*25+tr("% 时的输出笔压")}
           aria-valuenow={Math.round(p*100)} aria-valuetext={percent(p)} key={i} data-active={reading===undefined&&active===i}
           style={{left:i*25+"%",bottom:p*100+"%"}} onFocus={()=>highlight(i)}
           onPointerEnter={()=>{if(!drag.current)highlight(i);}}
@@ -118,8 +118,8 @@ function PressureEditor(){
     </div>
     <PressurePad curve={curve} onReading={setReading}/>
     <div className="pressure-row pressure-footer">
-      <span role="status">{saved?"自动保存到本机，只影响新笔迹。":"无法保存到本机，本次设置仅在当前窗口有效。"}</span>
-      <button type="button" className="button" disabled={mode==="linear"} onClick={()=>apply({...settings,mode:"linear"})}>恢复默认</button>
+      <span role="status">{saved?tr("自动保存到本机，只影响新笔迹。"):tr("无法保存到本机，本次设置仅在当前窗口有效。")}</span>
+      <button type="button" className="button" disabled={mode==="linear"} onClick={()=>apply({...settings,mode:"linear"})}>{tr("恢复默认")}</button>
     </div>
   </dialog>;
 }

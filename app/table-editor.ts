@@ -1,3 +1,4 @@
+import {language,localized,tr} from "./i18n.ts";
 import {objectEditingView} from "./object-editing-view.ts";
 import type {ObjectEditingView,TableAction,TableMenuChoice} from "./object-editing-view.ts";
 import type { TextObject } from "../core/document.ts";
@@ -15,6 +16,16 @@ import type { EditorSession } from "../session/editor.ts";
 import type { TextOverlay } from "./text-editor.ts";
 import { formatSeries } from "./text-format-bar.ts";
 import type { FormatCapability, FormatChange, FormatGesture, FormatTarget, ScreenArea } from "./text-format-bar.ts";
+
+const tableText=localized(()=>({
+  whole:tr("整表"),
+  cell:tr("单元格，第 "),
+  cells:tr("单元格区域，第 "),
+  column:tr(" 行第 "),
+  to:tr(" 列至第 "),
+  end:language()==="en"?"":" 列",
+  label:tr("表格操作，"),
+}));
 
 export function tableStyleChange(change:FormatChange):CellStyle{
   const {colorMode,...patch}=change;
@@ -120,7 +131,7 @@ export class CanvasTables{
     const table=this.table;if(!table||this.editor.busy||this.editor.isLocked(table.id))return;
     const next=editTableAxis(table,axis,index,remove,count);if(!next)return;
     const focused=this.range;
-    if(!this.commit(next,(remove?"删除":"插入")+"表格"+(axis==="row"?"行":"列")))return;
+    if(!this.commit(next,(remove?tr("删除"):tr("插入"))+tr("表格")+(axis==="row"?tr("行"):tr("列"))))return;
     if(focused){
       const last=(axis==="row"?next.cells.length:next.cells[0].length)-1;
       const shift=(p:CellAddress)=>({...p,[axis]:Math.min(last,p[axis]<index?p[axis]:
@@ -153,38 +164,42 @@ export class CanvasTables{
   }
   axisCommands(table:TableObject,axis:TableAxis):TableMenuChoice[]{
     const range=this.range,active=range??cellRange(firstCell),{rows,cols}=tableLimits(table);
-    const row=axis==="row",name=row?"行":"列",size=row?"行高":"列宽",length=row?rows:cols;
+    const row=axis==="row",name=row?tr("行"):tr("列"),size=row?tr("行高"):tr("列宽"),length=row?rows:cols;
     const {first,last,count}=tableBands(table,axis,active),sized=tableBands(table,axis,range);
-    const heading="第 "+(first+1)+(count>1?"–"+(last+1):"")+" "+name;
+    const en=language()==="en",unit=row?"row":"column";
+    const indices=String(first+1)+(count>1?"–"+(last+1):"");
+    const heading=en?name+(count>1?"s ":" ")+indices:"第 "+indices+" "+name;
+    const bands=count>1?count+" "+unit+"s":unit;
     const choose=()=>{
       const index=active.focus[axis];
       this.select(row?cellRange({row:index,col:cols-1},{row:index,col:0}):cellRange({row:rows-1,col:index},{row:0,col:index}));
       this.focusCanvas();
     };
     const insert=(after:boolean)=>({id:after?"after":"before",
-      label:(row?(after?"在下方":"在上方"):(after?"在右侧":"在左侧"))+"插入"+(count>1?count:"")+name,
+      label:en?"Insert "+bands+(row?(after?" below":" above"):(after?" right":" left")):
+        (row?(after?"在下方":"在上方"):(after?"在右侧":"在左侧"))+"插入"+(count>1?count:"")+name,
       disabled:!fitsTable(rows+(row?count:0),cols+(row?0:count)),run:()=>this.changeAxis(axis,after?last+1:first,false,count)});
     const move=(step:-1|1)=>{
-      const label=(row?(step<0?"上移":"下移"):(step<0?"左移":"右移"))+"一"+name;
+      const label=row?(step<0?tr("上移一行"):tr("下移一行")):(step<0?tr("左移一列"):tr("右移一列"));
       const shift=(p:CellAddress)=>({...p,[axis]:p[axis]+step});
       return {id:step<0?"back":"forward",label,disabled:step<0?first===0:last===length-1,
         run:this.operation(table,label,t=>moveTableBands(t,axis,active,step),cellRange(shift(active.focus),shift(active.anchor)))};
     };
     const commands:TableMenuChoice[]=[
-      {id:"select",heading,label:"选择整"+name,run:choose},
-      {id:"delete",label:"删除"+(count>1?"所选"+count:"此")+name,destructive:true,disabled:count>=length,
+      {id:"select",heading,label:tr("选择整")+name,run:choose},
+      {id:"delete",label:en?"Delete "+bands:"删除"+(count>1?"所选"+count:"此")+name,destructive:true,disabled:count>=length,
         run:()=>this.changeAxis(axis,first,true,count)},
       insert(false),insert(true),move(-1),move(1),
-      {id:"fit",label:"适应"+size,run:this.operation(table,"按内容调整"+size,t=>fitTableBands(t,axis,range))},
-      {id:"even",label:"均分"+size,disabled:sized.count<2,run:this.operation(table,"均分"+size,
+      {id:"fit",label:tr("适应")+size,run:this.operation(table,tr("按内容调整")+size,t=>fitTableBands(t,axis,range))},
+      {id:"even",label:tr("均分")+size,disabled:sized.count<2,run:this.operation(table,tr("均分")+size,
         t=>sizeTableBands(t,axis,sized.first,sized.last))},
     ];
     if(!row){
       const col=active.focus.col;
       for(const keep of [true,false])for(const direction of ["asc","desc"] as const){
-        const label=(direction==="asc"?"升序":"降序")+" · "+(keep?"保留首行":"全部行");
+        const label=(direction==="asc"?tr("升序"):tr("降序"))+" · "+(keep?tr("保留首行"):tr("全部行"));
         commands.push({id:direction+(keep?"":"-all"),label,disabled:rows-Number(keep)<2,
-          heading:keep&&direction==="asc"?"按第 "+(col+1)+" 列排序":undefined,
+          heading:keep&&direction==="asc"?(en?"Sort by column "+(col+1):"按第 "+(col+1)+" 列排序"):undefined,
           run:this.operation(table,label,t=>sortTableRows(t,col,direction,keep))});
       }
     }
@@ -193,14 +208,14 @@ export class CanvasTables{
   rangeCommands(table:TableObject):TableMenuChoice[]{
     const range=this.range,{top,bottom,left,right}=rangeEdges(table,range);
     const commands:TableMenuChoice[]=[
-      {id:"fit-both",heading:range?"选区 · "+(bottom-top+1)+" 行 × "+(right-left+1)+" 列":"整表",
-        label:range?"适应选区内容":"适应整表内容",
-        run:this.operation(table,"按内容调整表格",t=>fitTableBands(fitTableBands(t,"col",range),"row",range))},
-      {id:"reset",label:range?"清除格式":"清除整表格式",run:this.operation(table,"清除表格格式",t=>clearTableFormatting(t,range))},
+      {id:"fit-both",heading:range?tr("选区 · ")+(bottom-top+1)+tr(" 行 × ")+(right-left+1)+tr(" 列"):tr("整表"),
+        label:range?tr("适应选区内容"):tr("适应整表内容"),
+        run:this.operation(table,tr("按内容调整表格"),t=>fitTableBands(fitTableBands(t,"col",range),"row",range))},
+      {id:"reset",label:range?tr("清除格式"):tr("清除整表格式"),run:this.operation(table,tr("清除表格格式"),t=>clearTableFormatting(t,range))},
     ];
     if(range&&(top!==bottom||left!==right))commands.push(
-      {id:"fill-down",label:"向下填充",disabled:top===bottom,run:this.operation(table,"向下填充",t=>fillTableRange(t,range,"row"))},
-      {id:"fill-right",label:"向右填充",disabled:left===right,run:this.operation(table,"向右填充",t=>fillTableRange(t,range,"col"))});
+      {id:"fill-down",label:tr("向下填充"),disabled:top===bottom,run:this.operation(table,tr("向下填充"),t=>fillTableRange(t,range,"row"))},
+      {id:"fill-right",label:tr("向右填充"),disabled:left===right,run:this.operation(table,tr("向右填充"),t=>fillTableRange(t,range,"col"))});
     return commands;
   }
   private textFor(table:TableObject,at:CellAddress,patch:CellStyle={}):TextObject & CellStyle{
@@ -259,16 +274,16 @@ export class CanvasTables{
   }
   clearCells(){
     const table=this.table,range=this.range;
-    if(table&&range&&!this.editor.isLocked(table.id))this.commit(changeCells(table,range,cell=>cell.text?{...cell,text:""}:cell),"清空单元格");
+    if(table&&range&&!this.editor.isLocked(table.id))this.commit(changeCells(table,range,cell=>cell.text?{...cell,text:""}:cell),tr("清空单元格"));
   }
   copy(event:ClipboardEvent,cut=false):boolean{
     const table=this.table,range=this.range,data=event.clipboardData;
     if(!table||!range)return false;
     event.preventDefault();
     if(this.nativeWrite){void this.writeCells(cut);return true;}
-    if(!data){this.report("未获得可写的剪贴板");return true;}
+    if(!data){this.report(tr("未获得可写的剪贴板"));return true;}
     const selection=copyCells(table,range);
-    try{data.setData("text/plain",selection.plain);}catch{this.report("无法复制所选单元格");return true;}
+    try{data.setData("text/plain",selection.plain);}catch{this.report(tr("无法复制所选单元格"));return true;}
     try{data.setData(CELL_CLIPBOARD,selection.formatted);}catch{/* Plain TSV also works in spreadsheets. */}
     if(cut&&!this.editor.isLocked(table.id))void this.writeCells(true,selection);
     return true;
@@ -279,17 +294,17 @@ export class CanvasTables{
     try{
       const clipboard=window.navigator?.clipboard;
       if(!this.nativeWrite&&(!clipboard?.write||typeof ClipboardItem==="undefined")){
-        this.report(selection?"已复制单元格，此环境无法确认剪切":"请使用键盘快捷键复制单元格");return;
+        this.report(selection?tr("已复制单元格，此环境无法确认剪切"):tr("请使用键盘快捷键复制单元格"));return;
       }
       const formats=clipboardTable(selection??copyCells(table,range));
       if(this.nativeWrite)await this.nativeWrite(formats);
       else await clipboard.write([new ClipboardItem(formats)]);
-      if(!cut){this.report("已复制单元格");return;}
+      if(!cut){this.report(tr("已复制单元格"));return;}
       if(this.editor.history===history&&this.table===table&&this.range===range&&!this.overlay.active&&
         !this.editor.busy&&!this.editor.isLocked(table.id)){
-        this.clearCells();this.report("已剪切单元格");
-      }else this.report("画布状态已变化，已保留原单元格");
-    }catch{this.report("剪贴板写入失败，单元格内容已保留");}
+        this.clearCells();this.report(tr("已剪切单元格"));
+      }else this.report(tr("画布状态已变化，已保留原单元格"));
+    }catch{this.report(tr("剪贴板写入失败，单元格内容已保留"));}
   }
   paste(plain:string,data:DataTransfer,canvasObject:boolean):boolean{
     const table=this.table,range=this.range;if(!table||!range)return false;
@@ -303,7 +318,7 @@ export class CanvasTables{
     if(this.editor.isLocked(table.id))return true;
     const {top,left}=rangeEdges(table,range);
     const next=pasteCells(table,{row:top,col:left},plain,formatted);
-    if(next)this.commit(next,"粘贴表格单元格");else this.report("粘贴的内容超出表格容量");
+    if(next)this.commit(next,"粘贴表格单元格");else this.report(tr("粘贴的内容超出表格容量"));
     return true;
   }
   hide(){if(!this.root.hidden){this.root.hidden=true;this.closeMenu();this.formatSnapshot=undefined;}}
@@ -315,13 +330,13 @@ export class CanvasTables{
     const bounds=boxBounds(table),min=worldToScreen(bounds.min,camera),max=worldToScreen(bounds.max,camera);
     if(max.x<area.left||max.y<area.top||min.x>area.right||min.y>area.bottom){this.hide();return;}
     this.root.hidden=false;
-    let scope="整表";
+    let scope=tableText.whole;
     if(range){
       const {top,bottom,left,right}=rangeEdges(table,range);
-      scope=top===bottom&&left===right?`单元格，第 ${top+1} 行第 ${left+1} 列`:
-        `单元格区域，第 ${top+1} 行第 ${left+1} 列至第 ${bottom+1} 行第 ${right+1} 列`;
+      scope=top===bottom&&left===right?`${tableText.cell}${top+1}${tableText.column}${left+1}${tableText.end}`:
+        `${tableText.cells}${top+1}${tableText.column}${left+1}${tableText.to}${bottom+1}${tableText.column}${right+1}${tableText.end}`;
     }
-    const label="表格操作，"+scope;
+    const label=tableText.label+scope;
     if(this.root.getAttribute("aria-label")!==label){
       this.root.setAttribute("aria-label",label);
       this.controls.whole.setAttribute("aria-pressed",String(!range));

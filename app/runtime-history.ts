@@ -1,3 +1,4 @@
+import {tr} from "./i18n.ts";
 import {address} from "../core/binding-keys.ts";
 import {parameterLabel} from "../features/interaction-values.ts";
 import type {BoardDocument} from "../core/document.ts";
@@ -54,7 +55,7 @@ export function appendHistory(rows:History,d:Details):History{
   const entry:Entry={
     event,sourceId,source,time:d.time,at:Date.now(),state,changes,saved,size:0,
     input:receipt?.input??d.input,changed:receipt?.changes.map(r=>r.name)??[],
-    failure:d.error===undefined?undefined:problem(program,d.error,d.reason??"事件失败"),
+    failure:d.error===undefined?undefined:problem(program,d.error,d.reason??tr("事件失败")),
     truncated:receipt?.truncated||(receipt?.writes.length??0)>saved.length
   };
   // 20 entries or 64 KiB in UTF-8 per app, whichever comes first.

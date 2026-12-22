@@ -1,3 +1,4 @@
+import {localized,tr} from "./i18n.ts";
 import type {Point} from "../core/geometry.ts";
 import type {EditorSession} from "../session/editor.ts";
 import type {Reference,Field} from "../core/interactions.ts";
@@ -26,11 +27,11 @@ export type Host={
   locate:(ref:Reference,range?:import("../features/table.ts").CellRange)=>void;hit:(event:PointerEvent)=>Reference|undefined;notify:(message:string,announce?:boolean)=>void};
 export type Request={point:Point;kind?:"components"|"automation"|"restore";palette?:boolean;id?:string};
 export type Apply=(writes:Write[],label?:string)=>boolean;
-export const names:Record<Field,string>={
-  completed:"完成状态",status:"工作状态",progress:"进度 %",date:"开始日",endDate:"结束日",duration:"工期（天）",
-  count:"完成数 / 总数",owner:"负责人",priority:"优先级",tags:"标签",text:"标题或正文",note:"备注",
-  description:"区域说明",strokeWidth:"线宽",strike:"删除线",disabled:"停用控件",fill:"填充色",stroke:"线条色",color:"文字色",value:"控件值"
-};
+export const names:Record<Field,string>=localized(()=>({
+  completed:tr("完成状态"),status:tr("工作状态"),progress:tr("进度 %"),date:tr("开始日"),endDate:tr("结束日"),duration:tr("工期（天）"),
+  count:tr("完成数 / 总数"),owner:tr("负责人"),priority:tr("优先级"),tags:tr("标签"),text:tr("标题或正文"),note:tr("备注"),
+  description:tr("区域说明"),strokeWidth:tr("线宽"),strike:tr("删除线"),disabled:tr("停用控件"),fill:tr("填充色"),stroke:tr("线条色"),color:tr("文字色"),value:tr("控件值")
+}));
 export function el<K extends keyof HTMLElementTagNameMap>(tag:K,text="",className=""){
   const node=document.createElement(tag);
   if(text)node.textContent=text;
@@ -66,7 +67,7 @@ export function dialog(host:Host,title:string,kind=""){
       host.canvas.focus({preventScroll:true});
   };
   const header=el("header");
-  const x=btn("×",close,"mi-close");x.setAttribute("aria-label","关闭");
+  const x=btn("×",close,"mi-close");x.setAttribute("aria-label",tr("关闭"));
   header.append(el("h2",title),x);
   message.setAttribute("role","status");panel.setAttribute("aria-label",title);
   panel.append(header,body,message,foot);

@@ -1,3 +1,4 @@
+import {tr} from "../i18n.ts";
 import {useMemo,useRef,useState} from "react";
 import {MAX_ELEMENT_NOTE} from "../../core/document.ts";
 import {elementNoteKey} from "../../features/element-notes.ts";
@@ -13,8 +14,8 @@ export function ElementNotes(){
   const view=useView(useWorkspace().elementNotes);
   return <dialog id="element-notes" className="workspace-dialog element-notes" aria-labelledby="element-notes-title">
     <div className="workspace-dialog-heading">
-      <h2 id="element-notes-title">画板备注</h2>
-      <form method="dialog"><button className="icon-button overlay-close" type="submit" aria-label="关闭备注"><HeaderGlyph name="close"/></button></form>
+      <h2 id="element-notes-title">{tr("画板备注")}</h2>
+      <form method="dialog"><button className="icon-button overlay-close" type="submit" aria-label={tr("关闭备注")}><HeaderGlyph name="close"/></button></form>
     </div>
     {view&&<NoteContents view={view}/>}
   </dialog>;
@@ -38,23 +39,23 @@ function NoteContents({view}:{view:ElementNoteView}){
     setSelected(next);setError(false);
   };
   return <>
-    <input id="element-note-search" className="element-note-search" type="search" aria-label="搜索备注" placeholder="搜索元素名称或备注内容"
+    <input id="element-note-search" className="element-note-search" type="search" aria-label={tr("搜索备注")} placeholder={tr("搜索元素名称或备注内容")}
       value={search} onChange={event=>{setSearch(event.currentTarget.value);setLimit(pageSize);clearSelection();}}/>
     {matches.length>0&&<div className="element-note-selection">
       <label><input type="checkbox" checked={all} disabled={!editable.length}
         ref={input=>{if(input)input.indeterminate=checked.length>0&&!all;}}
-        onChange={()=>{setSelected(new Set(all?[]:editable.map(({key})=>key)));setError(false);}}/>全选结果</label>
+        onChange={()=>{setSelected(new Set(all?[]:editable.map(({key})=>key)));setError(false);}}/>{tr("全选结果")}</label>
       <button className="button" type="button" disabled={!checked.length} onClick={()=>{
         if(view.remove(checked.map(({row})=>row)))clearSelection();else setError(true);
-      }}>{checked.length?`删除所选备注（${checked.length}）`:"删除所选备注"}</button>
+      }}>{checked.length?`${tr("删除所选备注（")}${checked.length}）`:tr("删除所选备注")}</button>
     </div>}
-    {error&&<p className="element-note-error" role="alert">所选备注或图层状态已变更。请重新打开备注列表后重试。</p>}
+    {error&&<p className="element-note-error" role="alert">{tr("所选备注或图层状态已变更。请重新打开备注列表后重试。")}</p>}
     <div className="element-note-results">
-      {matches.length?<ul className="element-note-list" aria-label="备注列表">
+      {matches.length?<ul className="element-note-list" aria-label={tr("备注列表")}>
         {matches.slice(0,limit).map(({row,key})=><li key={key}>
           <label className="element-note-check">
             <input type="checkbox" checked={!row.readOnly&&selected.has(key)} disabled={Boolean(row.readOnly)}
-              aria-label={`选择备注 ${row.name} · ${graphemePrefix(row.note??"",40)}`} onChange={()=>toggle(key)}/>
+              aria-label={`${tr("选择备注 ")}${row.name} · ${graphemePrefix(row.note??"",40)}`} onChange={()=>toggle(key)}/>
           </label>
           <button type="button" className="element-note-row" onClick={()=>view.open(row.ref)}>
             <strong dir="auto">{row.name}</strong>
@@ -62,8 +63,8 @@ function NoteContents({view}:{view:ElementNoteView}){
             <span className="element-note-preview" dir="auto">{graphemePrefix(row.note??"",220)}</span>
           </button>
         </li>)}
-      </ul>:<p className="element-note-empty" role="status">{view.entries.length?"没有匹配的备注。":"选中脑图主题、流程节点或连线，即可添加备注。"}</p>}
-      {matches.length>limit&&<button className="button" type="button" onClick={()=>setLimit(limit+pageSize)}>再显示 {Math.min(matches.length-limit,pageSize)} 条</button>}
+      </ul>:<p className="element-note-empty" role="status">{view.entries.length?tr("没有匹配的备注。"):tr("选中脑图主题、流程节点或连线，即可添加备注。")}</p>}
+      {matches.length>limit&&<button className="button" type="button" onClick={()=>setLimit(limit+pageSize)}>{tr("再显示 ")}{Math.min(matches.length-limit,pageSize)}{tr(" 条")}</button>}
     </div>
   </>;
 }
@@ -89,24 +90,24 @@ function NoteEditor({view}:{view:Extract<ElementNoteView,{mode:"edit"}>}){
     <div className="element-note-heading">
       <HeaderGlyph name="note"/>
       <strong id="element-note-target" dir="auto" title={entry.context}>{entry.name}</strong>
-      {entry.readOnly?<span>{entry.readOnly} · 只读</span>:length>=MAX_ELEMENT_NOTE-100&&<span>{length}/{MAX_ELEMENT_NOTE}</span>}
-      <button type="button" aria-label="关闭备注" title={entry.readOnly?"关闭备注":"取消修改（Esc）"}
+      {entry.readOnly?<span>{entry.readOnly} · {tr("只读")}</span>:length>=MAX_ELEMENT_NOTE-100&&<span>{length}/{MAX_ELEMENT_NOTE}</span>}
+      <button type="button" aria-label={tr("关闭备注")} title={entry.readOnly?tr("关闭备注"):tr("取消修改（Esc）")}
         onClick={()=>finish("cancel")}><HeaderGlyph name="close"/></button>
     </div>
-    <textarea id="element-note-text" aria-label="备注内容" aria-describedby="element-note-status"
-      placeholder="写下备注，点别处保存…" dir="auto" rows={2} readOnly={Boolean(entry.readOnly)}
+    <textarea id="element-note-text" aria-label={tr("备注内容")} aria-describedby="element-note-status"
+      placeholder={tr("写下备注，点别处保存…")} dir="auto" rows={2} readOnly={Boolean(entry.readOnly)}
       maxLength={MAX_ELEMENT_NOTE} defaultValue={entry.note}
       onCompositionStart={()=>{composing.current=true;}} onCompositionEnd={()=>{composing.current=false;}}
       onChange={event=>{setLength(event.currentTarget.value.length);ui.patch("element-note-status",{caption:""});}}/>
     <Control id="element-note-status" role="status"/>
     <div className="element-note-actions">
-      <button type="button" onClick={()=>finish("list")}><HeaderGlyph name="menu"/>全部备注</button>
-      {entry.canLocate&&<button type="button" aria-label="定位元素" title="定位元素"
+      <button type="button" onClick={()=>finish("list")}><HeaderGlyph name="menu"/>{tr("全部备注")}</button>
+      {entry.canLocate&&<button type="button" aria-label={tr("定位元素")} title={tr("定位元素")}
         onClick={()=>finish("locate")}><HeaderGlyph name="locate"/></button>}
-      {!entry.readOnly&&entry.note&&<button type="button" className="element-note-delete" aria-label="删除备注" title="删除备注"
+      {!entry.readOnly&&entry.note&&<button type="button" className="element-note-delete" aria-label={tr("删除备注")} title={tr("删除备注")}
         onClick={()=>finish("delete")}><HeaderGlyph name="delete"/></button>}
-      {!entry.readOnly&&<button type="button" className="element-note-save" aria-label="保存备注" title="保存备注（Ctrl / ⌘ + Enter）"
-        onClick={()=>finish("save")}><HeaderGlyph name="check"/>保存</button>}
+      {!entry.readOnly&&<button type="button" className="element-note-save" aria-label={tr("保存备注")} title={tr("保存备注（Ctrl / ⌘ + Enter）")}
+        onClick={()=>finish("save")}><HeaderGlyph name="check"/>{tr("保存")}</button>}
     </div>
   </div>;
 }

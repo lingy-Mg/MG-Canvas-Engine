@@ -1,3 +1,4 @@
+import {tr} from "./i18n.ts";
 import {applyDownstreamLayout,planDownstreamLayout} from "../features/downstream-layout.ts";
 import type {DownstreamPlan} from "../features/downstream-layout.ts";
 import type {EditorSession} from "../session/editor.ts";
@@ -11,7 +12,7 @@ export class DownstreamAction{
   get scope(){return this.plan?.scope;}
   get poses(){return this.plan?.state==="planned"?[...this.plan.nodes,...this.plan.lines]:undefined;}
   get hint(){
-    if(this.plan?.state==="planned")return "预览 "+this.plan.scope.length+" 个后续节点 · 起点固定 · 点按应用 · Esc 取消";
+    if(this.plan?.state==="planned")return tr("预览 ")+this.plan.scope.length+tr(" 个后续节点 · 起点固定 · 点按应用 · Esc 取消");
     return this.plan?.message;
   }
   constructor(private editor:EditorSession,private scene:SceneProjection,private refresh:()=>void){}

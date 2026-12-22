@@ -6,6 +6,8 @@
 
 [Download for Windows x64](https://github.com/lingy-Mg/MG-Canvas-Engine/releases) · [Build for Android phones and tablets](docs/Android.md) · [Download the bilingual sample board](docs/fixtures/Book-Swap.mgcanvas?raw=true) · [Read the license](LICENSE)
 
+To switch from Simplified Chinese to English, open **设置 → 画布 → 外观 → 界面语言** (Settings → Canvas → Appearance → Language) and choose **English**. In the browser, start from **视图** (View) at the top right. This preference stays on the device. Your board text and undo history stay intact.
+
 Click the orange smile in the upper left to see recent boards. The charcoal workspace uses solid orange for the active tool and an orange outline for selected objects. On Windows, click the sun or moon in the lower-right corner to switch between light and dark. To match your system theme, choose 跟随系统 under Settings → Canvas → Appearance (设置 → 画布 → 外观).
 
 ## Plan a community book swap

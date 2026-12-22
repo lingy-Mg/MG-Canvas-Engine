@@ -1,3 +1,4 @@
+import {tr} from "./i18n.ts";
 import type {Host} from "./interaction-ui.ts";
 import {allocateId} from "../core/id.ts";
 import {isImageAsset,type ComponentDefinition,type BoardDocument} from "../core/document.ts";
@@ -10,14 +11,14 @@ import {screenToWorld,type Point} from "../core/geometry.ts";
 
 export function boundsOf(members:BoardDocument){
   const scene=buildScene(members),bounds=groupBounds(scene);
-  if(!bounds)throw new Error("组件没有可见内容");
+  if(!bounds)throw new Error(tr("组件没有可见内容"));
   const width=Math.ceil(bounds.max.x)-Math.floor(bounds.min.x),height=Math.ceil(bounds.max.y)-Math.floor(bounds.min.y);
   return {scene,bounds,width,height};
 }
 
 function resourceVault(host:Host){
   const vault=host.componentVault?.();
-  if(!vault)throw new Error("当前工作台无法访问资源库");
+  if(!vault)throw new Error(tr("当前工作台无法访问资源库"));
   return vault;
 }
 
@@ -66,7 +67,7 @@ export function tile(host:Host,name:string,source:ComponentDefinition|string){
     const observer=new IntersectionObserver(entries=>{
       if(entries.some(entry=>entry.isIntersecting)){
         observer.disconnect();
-        void previewOf(host,source).then(url=>image.src=url).catch(()=>{image.alt="暂无预览";});
+        void previewOf(host,source).then(url=>image.src=url).catch(()=>{image.alt=tr("暂无预览");});
       }else if(!image.isConnected)observer.disconnect();
     });
     observer.observe(image);
@@ -76,7 +77,7 @@ export function tile(host:Host,name:string,source:ComponentDefinition|string){
 
 export async function copyToLocal(host:Host,doc:BoardDocument,name:string,def:ComponentDefinition){
   const {width,height}=boundsOf(def.members),preview=await previewOf(host,def);
-  if(host.editor.doc!==doc||host.signal.aborted)throw new Error("画板已变化，请重新选择组件");
+  if(host.editor.doc!==doc||host.signal.aborted)throw new Error(tr("画板已变化，请重新选择组件"));
   await addLocalComponent({name,width,height,count:def.members.order.length,preview},portableComponent(doc,def,resourceVault(host)));
 }
 
@@ -86,14 +87,14 @@ export async function useLocal(host:Host,name:string,position:Point){
   const {editor:e}=host,doc=e.doc,revision=e.generation,vault=resourceVault(host);
   const entry=await readLocalComponent(name);
   if(host.signal.aborted||doc!==e.doc||revision!==e.generation||vault!==resourceVault(host))
-    throw new Error("画板已变化，请重新放置组件");
+    throw new Error(tr("画板已变化，请重新放置组件"));
   const newId=allocateId("element");
   const ok=stageComponent(doc,name,entry,vault,(def,patches)=>{
     const copy=insertFragment(doc,def,{...position,name,newId});
     patches.push(...componentPatches(doc,copy));
-    return e.commitEdit({label:"放置"+name,patches},revision,copy.objects.map(o=>o.id));
+    return e.commitEdit({label:tr("放置")+name,patches},revision,copy.objects.map(o=>o.id));
   },()=>e.doc);
-  if(!ok)throw new Error("未能保存，请重新打开组件库");
+  if(!ok)throw new Error(tr("未能保存，请重新打开组件库"));
 }
 
 /** A panel over the canvas is not a valid drop site. */

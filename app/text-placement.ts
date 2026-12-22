@@ -1,3 +1,4 @@
+import {language,localized,tr} from "./i18n.ts";
 import type {WorkspaceUI} from "./react/workspace-ui.ts";
 import {flowLabelDefaults} from "../core/document.ts";
 import {DEFAULT_SECTION_TITLE} from "../core/section.ts";
@@ -16,20 +17,20 @@ import {canvasThemes,type WorkspaceTheme} from "../platform/theme.ts";
 import {darkFlowPaint} from "../scene/flow-palette.ts";
 export {placementBox} from "../features/placement.ts";
 export type {PlacementTool} from "../features/placement.ts";
-export const paperColors=[
-  ["纸白","#ffffff"],["雾灰","#e4e5ee"],["珊瑚红","#f5b9ad"],["杏橙","#ffceaa"],["浅黄",defaultStickyFill],
-  ["草绿","#bfe5b9"],["薄荷","#c2ebd9"],["天蓝","#cde5fd"],["淡紫","#ded5fa"],["粉红","#fac9d8"],
-] as const;
-export const paperSwatches=[["无底色","transparent"],...paperColors] as const;
+export const paperColors=localized(()=>([
+  [tr("纸白"),"#ffffff"],[tr("雾灰"),"#e4e5ee"],[tr("珊瑚红"),"#f5b9ad"],[tr("杏橙"),"#ffceaa"],[tr("浅黄"),defaultStickyFill],
+  [tr("草绿"),"#bfe5b9"],[tr("薄荷"),"#c2ebd9"],[tr("天蓝"),"#cde5fd"],[tr("淡紫"),"#ded5fa"],[tr("粉红"),"#fac9d8"],
+] as const));
+export const paperSwatches=localized(()=>([[tr("无底色"),"transparent"],...paperColors] as const));
 export const paperControlId=(color:string)=>"paper-"+color.replace(/^#/,"");
-export const quickPaperColors=paperSwatches.filter(([name])=>["无底色","浅黄","薄荷","天蓝","粉红"].includes(name));
+export const quickPaperColors=localized(()=>(paperSwatches.filter(([name])=>[tr("无底色"),tr("浅黄"),tr("薄荷"),tr("天蓝"),tr("粉红")].includes(name))));
 export const stickyColors=[...paperColors.map(([,color])=>color),"#14785a","#34445c"];
-export const placementLevels=[
-  {value:"soft",label:"浅淡",opacity:.44},
-  {value:"standard",label:"标准",opacity:.68},
-  {value:"strong",label:"清晰",opacity:.86},
-  {value:"off",label:"关闭",opacity:0},
-] as const;
+export const placementLevels=localized(()=>([
+  {value:"soft",label:tr("浅淡"),opacity:.44},
+  {value:"standard",label:tr("标准"),opacity:.68},
+  {value:"strong",label:tr("清晰"),opacity:.86},
+  {value:"off",label:language()==="en"?"Off":"关闭",opacity:0},
+] as const));
 const standardLevel=placementLevels[1];
 const levelKey="mg-canvas:workspace-placement-preview";
 type PreviewTool=PlacementTool|"connector"|"path"|"ink";
@@ -46,8 +47,8 @@ function frameContent(tool:PlacementTool,styles:CreationStyles,plain:boolean){
     return {label:cardPlaceholders[tool],radius:style?.cornerRadius??(tool==="sticky"?3:5),
       fontSize:style?.content.fontSize??initialCardFontSizes[tool],weight:style?.content.fontWeight??400};
   }
-  if(tool==="calendar")return {label:"日历",radius:12,fontSize:19,weight:600};
-  if(tool==="gantt")return {label:"甘特图",radius:10,fontSize:17,weight:600};
+  if(tool==="calendar")return {label:tr("日历"),radius:12,fontSize:19,weight:600};
+  if(tool==="gantt")return {label:tr("甘特图"),radius:10,fontSize:17,weight:600};
   if(tool==="section")return {label:DEFAULT_SECTION_TITLE,radius:9,fontSize:17,weight:700};
   return {label:"",radius:0,fontSize:initialCardFontSizes.sticky,weight:400};
 }

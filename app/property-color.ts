@@ -1,11 +1,12 @@
+import {localized,tr} from "./i18n.ts";
 import {propertyWidget} from "./property-view.ts";
 import type {BoardDocument} from "../core/document.ts";
 import type {LiveProperties,PropertyResult} from "./property-draft.ts";
 import {isHexPaint} from "../core/document.ts";
 
-export const strokePresets=[["墨灰","#35445c"],["蓝色","#457ada"],["绿色","#23836c"],["橙色","#b96826"],["红色","#bd4054"],["紫色","#8158ad"]] as const;
-export const fillPresets=[["无填充","transparent"],["白色","#ffffff"],["浅蓝","#dbeafe"],["薄荷绿","#cceee1"],["浅黄","#ffedb8"],["淡紫","#e6dcff"],["浅红","#ffd8d8"]] as const;
-const textPresets=[["墨蓝","#243854"],["白色","#ffffff"],["蓝色","#3567bd"],["绿色","#14785a"],["橙色","#b7601b"],["红色","#be384c"],["紫色","#8054b4"]] as const;
+export const strokePresets=localized(()=>([[tr("墨灰"),"#35445c"],[tr("蓝色"),"#457ada"],[tr("绿色"),"#23836c"],[tr("橙色"),"#b96826"],[tr("红色"),"#bd4054"],[tr("紫色"),"#8158ad"]] as const));
+export const fillPresets=localized(()=>([[tr("无填充"),"transparent"],[tr("白色"),"#ffffff"],[tr("浅蓝"),"#dbeafe"],[tr("薄荷绿"),"#cceee1"],[tr("浅黄"),"#ffedb8"],[tr("淡紫"),"#e6dcff"],[tr("浅红"),"#ffd8d8"]] as const));
+const textPresets=localized(()=>([[tr("墨蓝"),"#243854"],[tr("白色"),"#ffffff"],[tr("蓝色"),"#3567bd"],[tr("绿色"),"#14785a"],[tr("橙色"),"#b7601b"],[tr("红色"),"#be384c"],[tr("紫色"),"#8054b4"]] as const));
 
 /** A preset and its custom color field use the same transaction and selection. */
 export function liveSwatches(live:LiveProperties,grid:HTMLElement,paint:"fill"|"stroke"|"text",caption:string,
@@ -77,7 +78,7 @@ export function bindPropertyColor(input:HTMLInputElement,picker:HTMLInputElement
     chip.style.backgroundColor=valid||transparent?value!:effective||"transparent";
     chip.closest?.(".appearance-paint")?.toggleAttribute("data-transparent",(value??effective)==="transparent");
     lastPicker=valid?value.toLowerCase():seed;picker.value=lastPicker;
-    input.setCustomValidity?.(value===undefined||valid||transparent?"":"请输入六位十六进制颜色，例如 #000000。");
+    input.setCustomValidity?.(value===undefined||valid||transparent?"":tr("请输入六位十六进制颜色，例如 #000000。"));
   }
   function update(source:HTMLInputElement){const value=read();show(value);options.onInput?.(value,source);}
   function reset(){input.value=shownInitial;show(undefined);}
@@ -127,10 +128,10 @@ export function textPaintControls(live:LiveProperties,doc:()=>BoardDocument,grid
   read:(d:BoardDocument)=>string|undefined,automatic:(d:BoardDocument)=>boolean,
   apply:(d:BoardDocument,color?:string)=>PropertyResult){
   const row=document.createElement("div");row.className="text-ink-row";grid.append(row);
-  const color=liveColor(live,doc,row,name,"字色",read,(d,v)=>isHexPaint(v)?apply(d,v):undefined,{placeholder:"不同值"});
-  const auto=propertyWidget(row,{kind:"action",label:"自动",title:"自动字色",
-    run:()=>live.write(auto,"恢复自动字色",d=>apply(d),false)});
+  const color=liveColor(live,doc,row,name,tr("字色"),read,(d,v)=>isHexPaint(v)?apply(d,v):undefined,{placeholder:tr("不同值")});
+  const auto=propertyWidget(row,{kind:"action",label:tr("自动"),title:tr("自动字色"),
+    run:()=>live.write(auto,tr("恢复自动字色"),d=>apply(d),false)});
   live.watch(()=>auto.setAttribute("aria-pressed",String(automatic(doc()))));
-  liveSwatches(live,grid,"text","字色",textPresets,()=>automatic(doc())?undefined:read(doc()),apply);
+  liveSwatches(live,grid,"text",tr("字色"),textPresets,()=>automatic(doc())?undefined:read(doc()),apply);
   return color;
 }

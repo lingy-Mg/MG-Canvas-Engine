@@ -1,3 +1,4 @@
+import {tr} from "./i18n.ts";
 import {objectById} from "../core/document.ts";
 import type {BoardDocument,BoardObject,Id} from "../core/document.ts";
 import {flowPresets} from "../features/flow.ts";
@@ -99,7 +100,7 @@ export class DesktopAutosave {
       return true;
     },error=>{
       if(epoch===this.epoch&&revision===this.revision){
-        this.fallback="写回工程失败 · "+(error instanceof Error?error.message:String(error));
+        this.fallback=tr("写回工程失败 · ")+(error instanceof Error?error.message:String(error));
         this.idleAt=Date.now()+RETRY_DELAY;
       }
       // A flush only requires the recovery checkpoint, which is already durable.

@@ -1,3 +1,4 @@
+import {tr} from "./i18n.ts";
 import type {BoardDocument} from "../core/document.ts";
 import type {Point} from "../core/geometry.ts";
 import type {Component} from "../features/components.ts";
@@ -51,7 +52,7 @@ function picker(title:string,doc:BoardDocument,changed:()=>void,update:()=>void,
     field.oninput=()=>{update();plot.mark(point());};
     field.onchange=()=>draw();
   }
-  const plot=stage(title,bitmap),origin=btn("原点",()=>set(0,0)),middle=btn("居中",()=>{move(plot.center());draw();});
+  const plot=stage(title,bitmap),origin=btn(tr("原点"),()=>set(0,0)),middle=btn(tr("居中"),()=>{move(plot.center());draw();});
   let at:Point={x:0,y:0},drag:{id:number;x:string;y:string}|undefined;
   const value=()=>({x:x.valueAsNumber,y:y.valueAsNumber});
   const point=()=>Number.isFinite(x.valueAsNumber)&&Number.isFinite(y.valueAsNumber)?
@@ -95,26 +96,26 @@ function picker(title:string,doc:BoardDocument,changed:()=>void,update:()=>void,
 
 function open(host:Host,item:Component,hasDraft:()=>boolean,available:(key:string)=>boolean,report:Report){
   const e=host.editor,doc=e.doc,generation=e.generation,{id}=item;
-  const {body,message,foot,close,signal,panel,error}=dialog(host,"编辑挂点","mc-attachments");
+  const {body,message,foot,close,signal,panel,error}=dialog(host,tr("编辑挂点"),"mc-attachments");
   const {attachments,linked,members}=report;
   const canAttach=newAttachmentFilter(doc,id,available);
-  const list=el("select"),all=input("","checkbox"),filter=input("","search","名称、编号或别名");
+  const list=el("select"),all=input("","checkbox"),filter=input("","search",tr("名称、编号或别名"));
   const note=el("p"),current=el("small"),time=input("0","range"),status=el("p");
   const geometry=(key:string)=>attachmentGroup(doc,key).filter(k=>mountable(doc.objects[k])&&available(k));
-  const parent=picker("主体挂点",doc,chooseMember,update,geometry,host.componentBitmap);
-  const child=picker("子件锚点",doc,chooseMember,update,geometry,host.componentBitmap);
-  const combined=stage("组合效果",host.componentBitmap),preview=el("section","","mc-attach-result");
-  time.min="0";time.step="any";time.setAttribute("aria-label","预览时间");
+  const parent=picker(tr("主体挂点"),doc,chooseMember,update,geometry,host.componentBitmap);
+  const child=picker(tr("子件锚点"),doc,chooseMember,update,geometry,host.componentBitmap);
+  const combined=stage(tr("组合效果"),host.componentBitmap),preview=el("section","","mc-attach-result");
+  time.min="0";time.step="any";time.setAttribute("aria-label",tr("预览时间"));
   const slider=row(time,current);
-  preview.append(el("h3","组合效果"),combined.root,slider,status);
+  preview.append(el("h3",tr("组合效果")),combined.root,slider,status);
   const grid=el("div","","mc-attach-grid");
   grid.append(parent.panel,child.panel,preview);
-  const create=btn("新建挂点",()=>select(-1)),remove=btn("移除挂点",()=>commit(true),"mc-attach-remove");
-  const save=btn("保存挂点",()=>commit(false),"primary");
-  const scope=el("label","","mc-attach-scope");scope.append(all,"全部图形");
-  filter.setAttribute("aria-label","搜索可用图形");
-  body.append(row(labelled("挂点",list),create),row(filter,scope),grid,note);
-  foot.append(remove,btn("取消",close),save);
+  const create=btn(tr("新建挂点"),()=>select(-1)),remove=btn(tr("移除挂点"),()=>commit(true),"mc-attach-remove");
+  const save=btn(tr("保存挂点"),()=>commit(false),"primary");
+  const scope=el("label","","mc-attach-scope");scope.append(all,tr("全部图形"));
+  filter.setAttribute("aria-label",tr("搜索可用图形"));
+  body.append(row(labelled(tr("挂点"),list),create),row(filter,scope),grid,note);
+  foot.append(remove,btn(tr("取消"),close),save);
   let active:Attachment|undefined,choices=members,raf=0,player:ReturnType<typeof attachmentPreview>|undefined;
   let index:ReturnType<typeof describeMembers>=[],names=new Map<string,string>();
   const name=(key:string)=>names.get(key)??key;
@@ -129,13 +130,13 @@ function open(host:Host,item:Component,hasDraft:()=>boolean,available:(key:strin
     }
     const term=filter.value.trim().toLowerCase();
     const candidates=index.filter(m=>!term||[name(m.id),m.id].some(s=>s.toLowerCase().includes(term)));
-    filter.title="匹配 "+candidates.length+" 个，最多列出前 150 项";
+    filter.title=tr("匹配 ")+candidates.length+tr(" 个，最多列出前 150 项");
     for(const [picker,key] of [[parent,p],[child,c]] as const){
       const allowed=(k:string)=>picker!==child||!!active||canAttach(k);
       const values=new Set(candidates.filter(m=>allowed(m.id)).slice(0,150).map(m=>m.id));
       if(key&&names.has(key)&&allowed(key))values.add(key);
       picker.select.replaceChildren(...Array.from(values,k=>new Option(name(k),k)));
-      if(!values.size)picker.select.add(new Option("暂无可用图形",""));
+      if(!values.size)picker.select.add(new Option(tr("暂无可用图形"),""));
       if(values.has(key))picker.select.value=key;
     }
   }
@@ -145,11 +146,11 @@ function open(host:Host,item:Component,hasDraft:()=>boolean,available:(key:strin
   }
   function commit(deleting:boolean){
     try{
-      if(generation!==e.generation||doc!==e.doc||hasDraft()||e.busy)throw new Error("画板或脚本已更改，请重新打开挂点编辑器");
+      if(generation!==e.generation||doc!==e.doc||hasDraft()||e.busy)throw new Error(tr("画板或脚本已更改，请重新打开挂点编辑器"));
       const {patches}=editAttachment(doc,deleting?{id,child:active?.child,line:active?.line,remove:true}:op(),available);
-      const label=deleting?"移除挂点":active?"编辑挂点":"新建挂点";
-      if(patches.length&&!e.commitEdit({label,patches},generation,[id]))throw new Error("未能保存挂点，请重新打开");
-      close();if(patches.length)host.notify(label+"成功",true);
+      const label=deleting?tr("移除挂点"):active?tr("编辑挂点"):tr("新建挂点");
+      if(patches.length&&!e.commitEdit({label,patches},generation,[id]))throw new Error(tr("未能保存挂点，请重新打开"));
+      close();if(patches.length)host.notify(label+tr("成功"),true);
     }catch(err){error(err);}
   }
   function sample(){
@@ -160,7 +161,7 @@ function open(host:Host,item:Component,hasDraft:()=>boolean,available:(key:strin
       const {frame,point}=player.sample(t);
       const visible=projectionIds.filter(k=>!frame.hidden.has(k));
       combined.draw(buildScene(doc,{objects:frame.objects},visible),point);
-      status.textContent=!point?"当前时刻未触发此挂点。":frame.hidden.has(child.select.value)?"此时子件已隐藏。":"两点在这里重合。";
+      status.textContent=!point?tr("当前时刻未触发此挂点。"):frame.hidden.has(child.select.value)?tr("此时子件已隐藏。"):tr("两点在这里重合。");
       message.textContent="";
     }catch(err){combined.draw([]);status.textContent="";error(err);save.disabled=true;}
   }
@@ -172,7 +173,7 @@ function open(host:Host,item:Component,hasDraft:()=>boolean,available:(key:strin
       if(!panel.open)return;
       try{
         player=undefined;
-        if(!child.select.value||!parent.select.value)throw new Error(all.checked?"需要两个可编辑图形，子件不能已有变换。":"请选择「全部图形」寻找还未设置变换的子件。");
+        if(!child.select.value||!parent.select.value)throw new Error(all.checked?tr("需要两个可编辑图形，子件不能已有变换。"):tr("请选择「全部图形」寻找还未设置变换的子件。"));
         const readonly=linked||active&&!active.editable;
         const ids=new Set([parent,child].flatMap(o=>geometry(o.select.value)));
         projectionIds=doc.order.filter(k=>ids.has(k));
@@ -199,20 +200,20 @@ function open(host:Host,item:Component,hasDraft:()=>boolean,available:(key:strin
     child.set(active?active.anchorX:0,active?active.anchorY:0);
     remove.hidden=!active;remove.disabled=readonly;
     create.hidden=linked||!attachments.length;
-    note.textContent=active?.reason??(linked?"请在原件上编辑，或先转为独立脚本。":
-      "在左右两幅原图上点选或拖动标记。坐标从各自原点算起，向右、向下为正。"+
-      (active&&(active.angle===null||active.scale===null)?" 保留脚本中的动态缩放和旋转。":""));
+    note.textContent=active?.reason??(linked?tr("请在原件上编辑，或先转为独立脚本。"):
+      tr("在左右两幅原图上点选或拖动标记。坐标从各自原点算起，向右、向下为正。")+
+      (active&&(active.angle===null||active.scale===null)?tr(" 保留脚本中的动态缩放和旋转。"):""));
   }
   all.checked=members.length<2;
   populate();
-  for(const [i,a] of attachments.entries())list.add(new Option(name(a.child)+" → "+name(a.parent)+" · 第 "+a.line+" 行",String(i)));
-  if(!linked||!attachments.length)list.add(new Option(linked?"暂无挂点":"新建挂点","-1"));
+  for(const [i,a] of attachments.entries())list.add(new Option(name(a.child)+" → "+name(a.parent)+" · "+tr("第 {n} 行").replace("{n}",String(a.line)),String(i)));
+  if(!linked||!attachments.length)list.add(new Option(linked?tr("暂无挂点"):tr("新建挂点"),"-1"));
   list.onchange=()=>select(Number(list.value));
   filter.oninput=()=>populate();
   all.onchange=()=>{
     filter.value="";
     if(!all.checked&&[parent,child].some(view=>view.select.value&&!members.includes(view.select.value))){
-      all.checked=true;error(new Error("当前所选图形不在应用中，请先选择应用成员。"));return;
+      all.checked=true;error(new Error(tr("当前所选图形不在应用中，请先选择应用成员。")));return;
     }
     populate();chooseMember();
   };
@@ -223,10 +224,10 @@ function open(host:Host,item:Component,hasDraft:()=>boolean,available:(key:strin
 
 export function attachmentTools(host:Host,item:Component,hasDraft:()=>boolean){
   const e=host.editor,available=(id:string)=>!!e.doc.objects[id]&&!e.isLocked(id)&&!e.isHidden(id)&&!host.covered(id);
-  return btn("编辑挂点",()=>{
+  return btn(tr("编辑挂点"),()=>{
     try{
-      if(hasDraft())throw new Error("请先保存正在编辑的脚本");
-      if(e.busy||e.doc.objects[item.id]!==item)throw new Error("组件已变更，请重新选择");
+      if(hasDraft())throw new Error(tr("请先保存正在编辑的脚本"));
+      if(e.busy||e.doc.objects[item.id]!==item)throw new Error(tr("组件已变更，请重新选择"));
       open(host,item,hasDraft,available,inspectAttachments(e.doc,item.id,available));
     }catch(err){host.notify((err as Error).message,true);}
   },"mc-attach-open");

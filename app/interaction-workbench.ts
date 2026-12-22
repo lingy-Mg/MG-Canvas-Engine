@@ -1,3 +1,4 @@
+import {tr} from "./i18n.ts";
 import {workbenchHost,type WorkbenchSource} from "./interaction-host.ts";
 import {objectDirectory} from "./component-code.ts";
 import {activateProgram} from "../features/interaction-programs.ts";
@@ -34,6 +35,7 @@ import type {Apply,Host,Request} from "./interaction-ui.ts";
 // The web bundler resolves the lazy commands import to this same entry.
 // Keep every command available in the browser as well as the disk CLI.
 export * from "../features/interaction-commands.ts";
+export {applyLanguage} from "./i18n.ts";
 export {sampleAppSheet} from "../features/interaction-snapshot.ts";
 declare const __INTERACTION_STYLES__:string;
 let installed=false;
@@ -75,11 +77,11 @@ function mount(host:Host){
   }
   signal.addEventListener("abort",reset,{once:true});
   const apply:Apply=(writes,label)=>{
-    if(writes.some(w=>!available(w.target.id)))throw new Error("目标已删除、锁定或隐藏");
+    if(writes.some(w=>!available(w.target.id)))throw new Error(tr("目标已删除、锁定或隐藏"));
     const tx=transactionFor(lookup(e.doc),writes,label);
     if(!tx.patches.length)return false;
     reason="";
-    if(!e.commitEdit(tx,e.generation))throw new Error(reason||"画板未更新，请检查输入、锁定或隐藏状态");
+    if(!e.commitEdit(tx,e.generation))throw new Error(reason||tr("画板未更新，请检查输入、锁定或隐藏状态"));
     return true;
   };
   let capture:Write[]|undefined;
@@ -92,7 +94,7 @@ function mount(host:Host){
     capture=other;
     try{
       const plan=e.prepareInteraction?e.prepareInteraction(tx):preview?watchRules(e.doc)?.(e.doc,tx,available,collect)??tx:tx;
-      if(!plan||plan.patches.length&&!e.permitsEdit(plan))throw new Error(reason||"包含锁定或隐藏目标");
+      if(!plan||plan.patches.length&&!e.permitsEdit(plan))throw new Error(reason||tr("包含锁定或隐藏目标"));
       return {plan,other};
     }finally{capture=undefined;}
   }
@@ -100,11 +102,11 @@ function mount(host:Host){
     const doc=e.doc,get=lookup(doc);
     for(const entries of [direct,other])for(const {target,field,from,to,leaves} of impacts(get,plan,entries)){
       const name=cellLocation(get,target)||readField(get,target,"text")?.slice(0,40)||target.topicId||target.id;
-      const line=el("div",(entries===other?"自动联动 · ":"")+name+" · "+names[field]+"　"+
-        (from||"（空）")+" → "+(to||"（空）")+(leaves?" · 影响 "+leaves+" 个末级任务":""),"mi-block");
+      const line=el("div",(entries===other?tr("自动联动 · "):"")+name+" · "+names[field]+"　"+
+        (from||tr("（空）"))+" → "+(to||tr("（空）"))+(leaves?tr(" · 影响 ")+leaves+tr(" 个末级任务"):""),"mi-block");
       const item=doc.objects[target.id],cell=item?.kind==="table"&&target.row!==undefined?address(item,target):undefined;
-      if(available(target.id)&&(target.row===undefined||cell))line.append(btn("定位",()=>{
-        if(e.doc!==doc||!available(target.id))return report("画板已变化，请重新预演");
+      if(available(target.id)&&(target.row===undefined||cell))line.append(btn(tr("定位"),()=>{
+        if(e.doc!==doc||!available(target.id))return report(tr("画板已变化，请重新预演"));
         body.closest("dialog")?.close();
         host.locate(target,cell?{anchor:cell,focus:cell}:undefined);
       }));
@@ -119,35 +121,35 @@ function mount(host:Host){
       return;
     }
     try{
-      if(!c||key!==id||!isComponent(doc.objects[id])||!available(id)||c.disabled)throw new Error("控件未启用、已锁定或隐藏");
+      if(!c||key!==id||!isComponent(doc.objects[id])||!available(id)||c.disabled)throw new Error(tr("控件未启用、已锁定或隐藏"));
       if(["progress","display"].includes(c.kind)&&c.command!=="script")return;
       const get=lookup(doc);
-      if(!enabled(get,id,c)||c.settings?.readOnly||c.settings?.feedback==="loading")throw new Error("控件只读或条件不满足");
+      if(!enabled(get,id,c)||c.settings?.readOnly||c.settings?.feedback==="loading")throw new Error(tr("控件只读或条件不满足"));
       if(!preview&&automation.handle(id,inline?.value))return;
       const cmd=commandKind(c),activation=e.prepareInteraction;
       if(cmd==="outline"||cmd==="focus"||cmd==="filter"){
-        if(!c.target||c.target.lost||!available(c.target.id))throw new Error("目标已失效、锁定或隐藏");
-        if(preview){report("仅预演 · "+({outline:"打开主题大纲",focus:"打开输入控件",filter:"筛选甘特图"})[cmd]);return;}
+        if(!c.target||c.target.lost||!available(c.target.id))throw new Error(tr("目标已失效、锁定或隐藏"));
+        if(preview){report(tr("仅预演 · ")+({outline:tr("打开主题大纲"),focus:tr("打开输入控件"),filter:tr("筛选甘特图")})[cmd]);return;}
         if(cmd==="outline")host.outline(c.target);
         else if(cmd==="filter")gantt(c);
         else{
           const destination=get(c.target.id)?.interaction;
           if(!destination||destination.command&&destination.command!=="set"||!["form","select","radio","multi","text","textarea","number","range","date","dates","variable"].includes(destination.kind))
-            throw new Error("请选择有效的输入控件");
+            throw new Error(tr("请选择有效的输入控件"));
           host.locate(c.target);await run(c.target.id);
         }
         return;
       }
       if(cmd==="locate"||cmd==="gantt"||c.kind==="gantt"&&cmd!=="script"||cmd==="child"){
-        if(preview){report("仅预演 · "+(cmd==="locate"?"定位":"child"===cmd?"新增子任务":"打开甘特图"));return;}
-        if(c.target?.lost)throw new Error("目标已失效");
+        if(preview){report(tr("仅预演 · ")+(cmd==="locate"?tr("定位"):"child"===cmd?tr("新增子任务"):tr("打开甘特图")));return;}
+        if(c.target?.lost)throw new Error(tr("目标已失效"));
         if(cmd==="locate"&&c.target)host.locate(c.target);
         else if(cmd==="child"){
-          if(!c.target?.topicId||c.target.columnId)throw new Error("请选择父主题");
-          const ref=c.target,d=dialog(host,"新增子任务","mi-small"),name=input(""),date=input("","date"),end=input("","date");
-          d.body.append(el("p","父项 · "+readField(get,ref,"text")),labelled("任务名",name),row(labelled("开始日",date),labelled("结束日",end)));
-          d.foot.append(btn("取消",d.close),btn("确认创建",()=>{
-            if(!name.value.trim()||doc!==e.doc||!available(ref.id)||!host.child(ref,name.value,date.value,end.value))return d.error("请检查名称、日期、父项及画板状态");
+          if(!c.target?.topicId||c.target.columnId)throw new Error(tr("请选择父主题"));
+          const ref=c.target,d=dialog(host,tr("新增子任务"),"mi-small"),name=input(""),date=input("","date"),end=input("","date");
+          d.body.append(el("p",tr("父项 · ")+readField(get,ref,"text")),labelled(tr("任务名"),name),row(labelled(tr("开始日"),date),labelled(tr("结束日"),end)));
+          d.foot.append(btn(tr("取消"),d.close),btn(tr("确认创建"),()=>{
+            if(!name.value.trim()||doc!==e.doc||!available(ref.id)||!host.child(ref,name.value,date.value,end.value))return d.error(tr("请检查名称、日期、父项及画板状态"));
             d.close();
           },"primary"));name.focus();
         }else gantt(c);
@@ -158,35 +160,35 @@ function mount(host:Host){
           await surface.playback.play(id,c,preview);
           return;
         }
-        const d=dialog(host,"脚本预演");
+        const d=dialog(host,tr("脚本预演"));
         const locks=e.lockRevision,visibility=e.visibilityRevision,revision=e.history.revision;
-        const code=el("details");code.append(el("summary","查看脚本"),el("pre",componentSource(doc,c)));
-        d.body.append(code,el("p","只会在确认后应用本次改动。"));
-        d.foot.append(btn("取消",d.close));
+        const code=el("details");code.append(el("summary",tr("查看脚本")),el("pre",componentSource(doc,c)));
+        d.body.append(code,el("p",tr("只会在确认后应用本次改动。")));
+        d.foot.append(btn(tr("取消"),d.close));
         try{
           if(c.version===2){
             const program=await compileExtended(c,get,d.signal);
             if(!d.panel.open)return;
             if(doc!==e.doc||activation!==e.prepareInteraction||locks!==e.lockRevision||visibility!==e.visibilityRevision)
-              throw new Error("画板或权限已变化，请重新预演");
+              throw new Error(tr("画板或权限已变化，请重新预演"));
             const staged=planCommands(doc,key,c,program,available,host.native,{linkReader:liveLinks,selection:host.selection});
             // Yield between native planning and history validation on large boards.
             if(doc.order.length>=10000&&staged.tx.patches.length){
               await new Promise(resolve=>setTimeout(resolve,0));
               if(!d.panel.open||d.signal.aborted)return;
               if(doc!==e.doc||activation!==e.prepareInteraction||locks!==e.lockRevision||visibility!==e.visibilityRevision||revision!==e.history.revision)
-                throw new Error("画板或权限已变化，请重新预演");
+                throw new Error(tr("画板或权限已变化，请重新预演"));
             }
             const {plan,other}=predict(staged.tx,preview),confirmed=e.prepareConfirmation(plan);
             const {change,after,losses}=confirmed;
             const guard=staged.request&&host.guard(staged.request.action);
             if(guard)d.body.append(el("p",guard.summary));
-            d.body.append(el("p","新增 "+change.added.length+" · 修改 "+change.updated.length+" · 移除 "+change.removed.length));
+            d.body.append(el("p",tr("新增 ")+change.added.length+tr(" · 修改 ")+change.updated.length+tr(" · 移除 ")+change.removed.length));
             for(const line of staged.details)d.body.append(el("div",line,"mi-block"));
-            for(const [desc,ids] of [["新增",change.added],["移除",change.removed],["失效引用",losses??[]]] as const)
-              for(const key of ids)d.body.append(el("div",desc+" · "+(readField(lookup(desc==="移除"?doc:after),{id:key},"text")||key)));
+            for(const [desc,ids] of [[tr("新增"),change.added],[tr("移除"),change.removed],[tr("失效引用"),losses??[]]] as const)
+              for(const key of ids)d.body.append(el("div",desc+" · "+(readField(lookup(desc===tr("移除")?doc:after),{id:key},"text")||key)));
             show(d.body,plan,[...staged.writes,...staged.rangeWrites],other);
-            if(!preview)d.foot.append(btn(staged.request?"确认"+staged.request.caption:"确认应用",()=>{
+            if(!preview)d.foot.append(btn(staged.request?tr("确认")+staged.request.caption:tr("确认应用"),()=>{
               try{
                 guard?.check();
                 if(liveLinks)for(const id of [...change.added,...change.updated,...change.removed]){
@@ -199,7 +201,7 @@ function mount(host:Host){
                 if(c.kind==="gantt")gantt(c);
                 if(staged.request){
                   const {action,attachment}=staged.request;
-                  if(!host.request(action,attachment))report("工作台操作在当前平台不可用，或请先结束正在进行的编辑");
+                  if(!host.request(action,attachment))report(tr("工作台操作在当前平台不可用，或请先结束正在进行的编辑"));
                   return;
                 }
                 for(const {name,ref,range,ids,query} of staged.views){
@@ -217,40 +219,40 @@ function mount(host:Host){
           }
           const writes=await evaluateScript(c,get,available,d.signal);
           if(!d.panel.open)return;
-          const tx=transactionFor(get,writes,"脚本联动");
-          if(e.doc!==doc||activation!==e.prepareInteraction)throw new Error("画板或授权已变化，请重新预演");
+          const tx=transactionFor(get,writes,tr("脚本联动"));
+          if(e.doc!==doc||activation!==e.prepareInteraction)throw new Error(tr("画板或授权已变化，请重新预演"));
           const {plan:planned,other}=predict(tx,preview);
-          if(!tx.patches.length){d.error("没有变化");return;}
+          if(!tx.patches.length){d.error(tr("没有变化"));return;}
           show(d.body,planned,writes,other);
-          d.body.append(el("p","含已启用的自动联动，共更新 "+planned.patches.length+" 个对象。"));
-          if(!preview)d.foot.append(btn("确认应用",()=>{
+          d.body.append(el("p",tr("含已启用的自动联动，共更新 ")+planned.patches.length+tr(" 个对象。")));
+          if(!preview)d.foot.append(btn(tr("确认应用"),()=>{
             try{
               if(doc!==e.doc||activation!==e.prepareInteraction||!available(id)||locks!==e.lockRevision||visibility!==e.visibilityRevision||revision!==e.history.revision)
-                throw new Error("画板或权限已变化，请重新预演");
-              apply(writes,"执行控件脚本");d.close();
+                throw new Error(tr("画板或权限已变化，请重新预演"));
+              apply(writes,tr("执行控件脚本"));d.close();
             }catch(err){d.error(err);}
           },"primary"));
         }catch(err){d.error(err);}
         return;
       }
       const send=(writes:Write[],done?:()=>void)=>{
-        if(!available(id)||doc!==e.doc)throw new Error("画板已变化，请重试");
+        if(!available(id)||doc!==e.doc)throw new Error(tr("画板已变化，请重试"));
         const commit=()=>{
-          if(!available(id)||doc!==e.doc)throw new Error("画板已变化，请重试");
-          if(!apply(writes,"操作"+componentName(c)))report("当前值没有变化");
+          if(!available(id)||doc!==e.doc)throw new Error(tr("画板已变化，请重试"));
+          if(!apply(writes,tr("操作")+componentName(c)))report(tr("当前值没有变化"));
         };
         if(!preview&&!c.settings?.confirm){commit();done?.();return;}
         const locks=e.lockRevision,visibility=e.visibilityRevision,revision=e.history.revision;
         const {plan,other}=predict(transactionFor(get,writes),preview);
-        const d=dialog(host,preview?"联动预演":"确认修改");
-        d.body.append(el("p",c.settings?.confirm||"预计修改 "+plan.patches.length+" 个对象"));
+        const d=dialog(host,preview?tr("联动预演"):tr("确认修改"));
+        d.body.append(el("p",c.settings?.confirm||tr("预计修改 ")+plan.patches.length+tr(" 个对象")));
         show(d.body,plan,writes,other);
-        if(preview)d.body.append(el("p","试算包含普通动作和本次已授权的自动脚本。"));
-        d.foot.append(btn("取消",d.close));
-        if(!preview)d.foot.append(btn("确认应用",()=>{
+        if(preview)d.body.append(el("p",tr("试算包含普通动作和本次已授权的自动脚本。")));
+        d.foot.append(btn(tr("取消"),d.close));
+        if(!preview)d.foot.append(btn(tr("确认应用"),()=>{
           try{
             if(activation!==e.prepareInteraction||locks!==e.lockRevision||visibility!==e.visibilityRevision||revision!==e.history.revision)
-              throw new Error("画板或权限已更新，请返回检查输入");
+              throw new Error(tr("画板或权限已更新，请返回检查输入"));
             commit();d.close();done?.();
           }catch(error){d.error(error);}
         },"primary"));
@@ -267,7 +269,7 @@ function mount(host:Host){
     configure({host,request:{point:request.point},run,newTask:true});
   },control?.target,control);
   const advanced=(id?:string,seed?:Interaction)=>{
-    if(id&&!isComponent(e.doc.objects[id]))return report("请先选择独立组件");
+    if(id&&!isComponent(e.doc.objects[id]))return report(tr("请先选择独立组件"));
     configure({host,request:{point:request.point,id},run,seed});
   };
   const list=()=>manage(host,traces,advanced,id=>void run(id));
@@ -275,17 +277,17 @@ function mount(host:Host){
     function startRules(){
       const doc=e.doc,items:[string,Interaction][]=[];
       for(const [key,c] of entries(doc))if(c.trigger&&!c.disabled&&isComponent(doc.objects[key]))items.push([key,c]);
-      if(!items.length){report("没有需要授权的自动脚本");return;}
-      const d=dialog(host,"审核自动脚本");
+      if(!items.length){report(tr("没有需要授权的自动脚本"));return;}
+      const d=dialog(host,tr("审核自动脚本"));
       const pageSize=24,chosen=new Set(items.length<=128?items.map(([id])=>id):[]),rows=el("div","","mi-block"),total=el("span");
       let page=0;
-      const back=btn("上一页",()=>{page--;show();}),next=btn("下一页",()=>{page++;show();});
-      const count=()=>total.textContent="已选 "+chosen.size+" / "+items.length+" · 第 "+(page+1)+" 页";
+      const back=btn(tr("上一页"),()=>{page--;show();}),next=btn(tr("下一页"),()=>{page++;show();});
+      const count=()=>total.textContent=tr("已选 ")+chosen.size+" / "+items.length+" · "+tr("第 {n} 页").replace("{n}",String(page+1));
       function show(){
         rows.replaceChildren();back.disabled=!page;next.disabled=(page+1)*pageSize>=items.length;count();
         for(const [id,c] of items.slice(page*pageSize,(page+1)*pageSize)){
           const detail=el("details"),check=input("","checkbox");
-          check.checked=chosen.has(id);check.setAttribute("aria-label","授权 "+id);
+          check.checked=chosen.has(id);check.setAttribute("aria-label",tr("授权 ")+id);
           check.onchange=()=>{if(check.checked)chosen.add(id);else chosen.delete(id);count();};
           detail.append(el("summary",(readField(lookup(doc),{id:ownerId(id),topicId:topicOf(id)},"text")||id).slice(0,48)+" · "+names[controlField(c)]),
             el("pre",componentSource(doc,c)),el("pre",JSON.stringify({param:c.parameters,retain:c.retain,outputs:c.outputs},null,2)));
@@ -293,22 +295,22 @@ function mount(host:Host){
         }
       }
       show();
-      d.body.append(el("p","仅授权勾选项。每次最多 128 项，在当前画板响应字段变化，关闭画板或撤销授权后失效。"),
-        row(total,back,next,btn("清空选择",()=>{chosen.clear();show();})),rows);
-      const accept=btn("授权本次自动脚本",async()=>{
+      d.body.append(el("p",tr("仅授权勾选项。每次最多 128 项，在当前画板响应字段变化，关闭画板或撤销授权后失效。")),
+        row(total,back,next,btn(tr("清空选择"),()=>{chosen.clear();show();})),rows);
+      const accept=btn(tr("授权本次自动脚本"),async()=>{
         try{
-          if(!chosen.size||chosen.size>128)throw new Error("一次请选择 1 至 128 个脚本");
+          if(!chosen.size||chosen.size>128)throw new Error(tr("一次请选择 1 至 128 个脚本"));
           const selected=items.filter(([id])=>chosen.has(id));
-          if(selected.some(([id])=>!available(ownerId(id))))throw new Error("勾选了已锁定或隐藏的脚本");
+          if(selected.some(([id])=>!available(ownerId(id))))throw new Error(tr("勾选了已锁定或隐藏的脚本"));
           accept.disabled=true;
           const programs=await authorizeScripts(selected,lookup(doc),d.signal);
-          if(selected.length!==chosen.size||selected.some(([id])=>!chosen.has(id)))throw new Error("勾选已变化，请重新授权");
+          if(selected.length!==chosen.size||selected.some(([id])=>!chosen.has(id)))throw new Error(tr("勾选已变化，请重新授权"));
           if(signal.aborted||!d.panel.open)return;
-          if(doc!==e.doc)throw new Error("画板已更新，请重新审核");
+          if(doc!==e.doc)throw new Error(tr("画板已更新，请重新审核"));
           d.close();install(doc,programs);
         }catch(err){d.error(err);accept.disabled=false;}
       },"primary");
-      d.foot.append(btn("取消",d.close),btn("仅启用普通动作",()=>{d.close();install(doc);}),accept);
+      d.foot.append(btn(tr("取消"),d.close),btn(tr("仅启用普通动作"),()=>{d.close();install(doc);}),accept);
     }
     function install(doc:typeof e.doc,programs?:Awaited<ReturnType<typeof authorizeScripts>>){
       if(doc!==e.doc||signal.aborted||!e.programmingEnabled)return;
@@ -387,7 +389,7 @@ function mount(host:Host){
       check:(item,plan)=>{
         const programs=new Map(authorization);
         programs.set(item.id,activateProgram(item.interaction,plan));
-        if(programs.size>128)throw new Error("本次最多启用 128 个自动脚本");
+        if(programs.size>128)throw new Error(tr("本次最多启用 128 个自动脚本"));
         watchRules({...e.doc,objects:{...e.doc.objects,[item.id]:item}},programs);
       },
       activate:(id,plan)=>{

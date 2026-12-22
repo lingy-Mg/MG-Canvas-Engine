@@ -1,3 +1,4 @@
+import {language,optionLabel,subscribeLanguage,tr} from "./i18n.ts";
 import {screenToWorld,worldToScreen,localToWorld} from "../core/geometry.ts";
 import {componentPlayback} from "./component-playback.ts";
 import type {Point} from "../core/geometry.ts";
@@ -17,13 +18,23 @@ import {componentPanel,type ComponentActions} from "./component-panel.ts";
 import {drawFace} from "./component-face.ts";
 import {componentGestures} from "./component-gestures.ts";
 
+function findControl(family:Family,needle:string){
+  const match=matchFamily(family,needle);
+  if(match||language()!=="en")return match;
+  if([family.label,family.entry.category].some(key=>optionLabel(key).toLowerCase().includes(needle)))return family.entry;
+  for(const mode of family.modes){
+    const entry=mode.entries.find(item=>optionLabel(item.label).toLowerCase().includes(needle));
+    if(entry)return entry;
+  }
+}
+
 export function componentSurface(host:Host,actions:ComponentActions){
   const {editor:e,canvas,signal}=host,view=canvas.parentElement!;
   const layer=el("div","","mc-layer"),shelf=el("div","","mc-shelf"),strip=el("div","","mc-strip");
   const message=el("div","","mc-tip"),ghost=el("div","","mc-ghost");
   const openers="#tool-interactions,#phone-interactions";
-  layer.setAttribute("aria-label","画布组件");
-  shelf.setAttribute("role","toolbar");shelf.setAttribute("aria-label","插入组件");
+  layer.setAttribute("aria-label",tr("画布组件"));
+  shelf.setAttribute("role","toolbar");shelf.setAttribute("aria-label",tr("插入组件"));
   canvas.after(layer);
   view.append(ghost,message);ghost.hidden=message.hidden=true;
   let pending:LibraryItem|undefined,previewItem:{width:number;height:number}|undefined;
@@ -41,7 +52,7 @@ export function componentSurface(host:Host,actions:ComponentActions){
   }
   componentGestures(host,layer,item=>{if(enabled)panel.show(item,true);});
   function tip(text:string){
-    message.replaceChildren(el("span",text),btn("取消",cancel));message.hidden=false;
+    message.replaceChildren(el("span",text),btn(tr("取消"),cancel));message.hidden=false;
   }
   function cancel(){
     pending=undefined;previewItem=undefined;
@@ -59,7 +70,7 @@ export function componentSurface(host:Host,actions:ComponentActions){
     pending=entry;view.dataset.componentPick=entry.kind;
     previewItem=fromLibrary(entry,"preview",{x:0,y:0});
     b.setAttribute("aria-pressed","true");
-    layer.inert=true;if(shelf.contains(b))tip("在画布上放置"+b.title);
+    layer.inert=true;if(shelf.contains(b))tip(tr("在画布上放置")+b.title);
     ghost.textContent=b.title;
   }
   const local=(event:PointerEvent)=>{
@@ -82,41 +93,42 @@ export function componentSurface(host:Host,actions:ComponentActions){
     // New labels describe the purpose even after a switch from stars to hearts.
     const placed=pending.variant==="default"||pending.label!==item.label?item:{...item,label:purpose};
     hideShelf();
-    if(e.commitEdit({label:"添加"+purpose,patches:[{op:"putObject",value:placed}]},e.generation,[placed.id])){
+    if(e.commitEdit({label:tr("添加")+purpose,patches:[{op:"putObject",value:placed}]},e.generation,[placed.id])){
       panel.show(placed,true);canvas.focus({preventScroll:true});
-    }else host.notify("未能放置组件",true);
+    }else host.notify(tr("未能放置组件"),true);
   }
   const bar=el("div","","mc-filters"),tabs=el("div","","mc-families");
-  const search=input("","search","搜索组件或属性"),counter=el("span","","mc-found");
-  search.setAttribute("aria-label","搜索组件或属性");
+  const search=input("","search",tr("搜索组件或属性")),counter=el("span","","mc-found");
+  search.setAttribute("aria-label",tr("搜索组件或属性"));
   counter.setAttribute("role","status");
   type Card={family:Family;entry:LibraryItem;button:HTMLButtonElement;hint:HTMLElement};
   const cards:Card[]=[];
   let currentCategory="常用";
-  const empty=el("span","未找到组件，试试“下拉”或“评分”","mc-none");
+  const empty=el("span",tr("未找到组件，试试“下拉”或“评分”"),"mc-none");
   function filter(group:string,query=""){
     if(pending)cancel();
     if(!query)search.value="";
     const needle=query.trim().toLowerCase();
     currentCategory=group;
-    for(const node of tabs.querySelectorAll("button"))node.setAttribute("aria-pressed",String(!needle&&node.textContent===group));
+    for(const node of tabs.querySelectorAll("button"))node.setAttribute("aria-pressed",String(!needle&&node.dataset.category===group));
     let count=0;
     for(const card of cards){
       const {button,family,hint}=card;
-      const match=needle?matchFamily(family,needle):
+      const match=needle?findControl(family,needle):
         (group==="常用"?family.common:family.entry.category===group)?family.entry:undefined;
       button.hidden=!match;
       if(!match)continue;
       count++;card.entry=match;
-      const detail=match!==family.entry?match.label:"";
+      const detail=match!==family.entry?optionLabel(match.label):"";
       hint.textContent=detail;hint.hidden=!detail;
-      button.title=family.label+(detail?" · "+detail:"");
+      button.title=optionLabel(family.label)+(detail?" · "+detail:"");
     }
-    counter.textContent=count+" 项";empty.hidden=!!count;strip.scrollLeft=0;
+    counter.textContent=count+tr(" 项");empty.hidden=!!count;strip.scrollLeft=0;
     updateArrows();
   }
   for(const family of ["常用","输入","选择","日期时间","数值","操作","导航","展示"]){
-    tabs.append(btn(family,()=>filter(family)));
+    const tab=btn(optionLabel(family),()=>filter(family));
+    tab.dataset.category=family;tabs.append(tab);
   }
   search.oninput=()=>filter(currentCategory,search.value);
   search.onkeydown=ev=>{
@@ -137,7 +149,7 @@ export function componentSurface(host:Host,actions:ComponentActions){
       const svg=controlGlyph(k,variant);
       const hint=el("small");
       const card:Card={family,entry,button:b,hint};
-      b.append(svg,el("span",label),hint);b.setAttribute("aria-pressed","false");
+      b.append(svg,el("span",optionLabel(label)),hint);b.setAttribute("aria-pressed","false");
       if(variant==="default")b.dataset.component=k;
       else b.dataset.preset=k+"."+variant;
       cards.push(card);
@@ -178,30 +190,30 @@ export function componentSurface(host:Host,actions:ComponentActions){
   // same placement path. Style variants stay in the inspector.
   if(enabled)host.browseControls=(container,scope)=>{
     if(!cards.length)buildStrip();
-    const find=input("","search","搜索控件或属性");
-    const field=panelSearch(find),hint=el("small","将控件拖到画布");
-    find.setAttribute("aria-label","搜索控件或属性");
-    const result=el("div","","mc-drawer-results"),none=el("p","没有匹配的控件","mc-empty-catalog");
+    const find=input("","search",tr("搜索控件或属性"));
+    const field=panelSearch(find),hint=el("small",tr("将控件拖到画布"));
+    find.setAttribute("aria-label",tr("搜索控件或属性"));
+    const result=el("div","","mc-drawer-results"),none=el("p",tr("没有匹配的控件"),"mc-empty-catalog");
     const sections=new Map<string,HTMLElement>();
     const entries=cards.map(card=>{
       const {family}=card;
       let section=sections.get(family.entry.category);
       if(!section){
         section=el("section","","mc-control-category");
-        section.append(el("h3",family.entry.category));
+        section.append(el("h3",optionLabel(family.entry.category)));
         sections.set(family.entry.category,section);result.append(section);
       }
       let entry=family.entry;
       const begin=()=>arm(entry,b);
       const b=el("div","","mc-control-entry");
-      b.append(card.button.querySelector("svg")!.cloneNode(true),el("span",family.label));
-      b.dataset.family=family.label;b.title=family.label;
+      b.append(card.button.querySelector("svg")!.cloneNode(true),el("span",optionLabel(family.label)));
+      b.dataset.family=family.label;b.title=optionLabel(family.label);
       b.setAttribute("aria-pressed","false");
       section.append(b);enableDrag(b,begin,container.parentElement!);
       return (q:string)=>{
-        const match=q?matchFamily(family,q):family.entry;
+        const match=q?findControl(family,q):family.entry;
         b.hidden=!match;
-        if(match){entry=match;b.title=family.label+(match!==family.entry?" · "+match.label:"");}
+        if(match){entry=match;b.title=optionLabel(family.label)+(match!==family.entry?" · "+optionLabel(match.label):"");}
       };
     });
     function filterLeft(){
@@ -212,6 +224,16 @@ export function componentSurface(host:Host,actions:ComponentActions){
       result.scrollTop=0;
     };
     find.oninput=filterLeft;
+    const refresh=subscribeLanguage(()=>{
+      find.placeholder=tr("搜索控件或属性");find.setAttribute("aria-label",find.placeholder);
+      hint.textContent=tr("将控件拖到画布");none.textContent=tr("没有匹配的控件");
+      for(const [key,section] of sections)section.querySelector("h3")!.textContent=optionLabel(key);
+      for(const entry of result.querySelectorAll<HTMLElement>(".mc-control-entry")){
+        entry.querySelector("span")!.textContent=optionLabel(entry.dataset.family!);
+      }
+      if(!field.hidden)filterLeft();
+    });
+    scope.addEventListener("abort",refresh,{once:true});
     none.hidden=true;result.append(none);
     container.append(field,result,hint,shelf);
     filter("常用");
@@ -232,17 +254,17 @@ export function componentSurface(host:Host,actions:ComponentActions){
   };
   const more=el("details","","mc-more"),menu=el("div");
   const tools=el("summary");
-  tools.title="管理";tools.setAttribute("aria-label","管理");tools.append(panelGlyph("more"));
+  tools.title=tr("管理");tools.setAttribute("aria-label",tr("管理"));tools.append(panelGlyph("more"));
   more.append(tools,menu);
   function populate(){
     const run=(fn:()=>void)=>()=>{more.open=false;hideShelf();fn();};
-    menu.replaceChildren(btn("应用模板",run(()=>openAppTemplates(host))),btn("编程对象",run(actions.objects)),btn("组件列表",run(actions.list)),btn("共享代码库",run(()=>openLibrary(host))),btn("表格绑定",run(actions.table)),btn("任务甘特图",run(actions.gantt)),
-      actions.authorized()?btn("撤销脚本授权",run(actions.revoke)):btn("审核自动脚本",run(actions.authorize)));
+    menu.replaceChildren(btn(tr("应用模板"),run(()=>openAppTemplates(host))),btn(tr("编程对象"),run(actions.objects)),btn(tr("组件列表"),run(actions.list)),btn(tr("共享代码库"),run(()=>openLibrary(host))),btn(tr("表格绑定"),run(actions.table)),btn(tr("任务甘特图"),run(actions.gantt)),
+      actions.authorized()?btn(tr("撤销脚本授权"),run(actions.revoke)):btn(tr("审核自动脚本"),run(actions.authorize)));
   }
   more.ontoggle=populate;
   function scroll(direction:number){
     const b=btn(direction===1?"›":"‹",()=>strip.scrollBy({left:direction*strip.clientWidth*.65,behavior:"smooth"}),"mc-arrow");
-    b.setAttribute("aria-label",direction===1?"更多组件":"前面的组件");return b;
+    b.setAttribute("aria-label",direction===1?tr("更多组件"):tr("前面的组件"));return b;
   }
   const tray=el("div","","mc-tray");
   strip.append(empty);
@@ -258,6 +280,19 @@ export function componentSurface(host:Host,actions:ComponentActions){
   signal.addEventListener("abort",()=>overflow.disconnect(),{once:true});
   tray.append(prev,strip,next);
   shelf.append(bar,tray);filter("常用");
+  const stopLanguage=subscribeLanguage(()=>{
+    layer.setAttribute("aria-label",tr("画布组件"));
+    shelf.setAttribute("aria-label",tr("插入组件"));
+    search.placeholder=tr("搜索组件或属性");search.setAttribute("aria-label",search.placeholder);
+    empty.textContent=tr("未找到组件，试试“下拉”或“评分”");
+    tools.title=tr("管理");tools.setAttribute("aria-label",tools.title);
+    prev.setAttribute("aria-label",tr("前面的组件"));next.setAttribute("aria-label",tr("更多组件"));
+    for(const tab of tabs.querySelectorAll("button"))tab.textContent=optionLabel(tab.dataset.category!);
+    for(const card of cards)card.button.querySelector("span")!.textContent=optionLabel(card.family.label);
+    filter(currentCategory,search.value);
+    panel.refreshLabels();
+  });
+  signal.addEventListener("abort",stopLanguage,{once:true});
   strip.onwheel=ev=>{if(ev.deltaY&&!ev.ctrlKey){strip.scrollLeft+=ev.deltaY;ev.preventDefault();}};
   const opts={capture:true,signal};
   window.addEventListener("keydown",event=>{

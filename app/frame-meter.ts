@@ -1,7 +1,15 @@
+import {localized,tr} from "./i18n.ts";
 const idleDelay=650;
 const reportInterval=120;
 export const frameWindow=6000;
 const chartWidth=148,chartHeight=24;
+
+const meterText=localized(()=>({
+  cap:tr(" 上限"),
+  idle:tr("空闲"),
+  live:tr("实时"),
+  background:tr("后台暂停"),
+}));
 
 type Frame=Readonly<{at:number;interval:number}>;
 type FrameColumn=Readonly<{x:number;interval:number}>;
@@ -23,7 +31,7 @@ export function frameColumns(frames:readonly Frame[],end:number,width:number){
 }
 
 export type FrameMeterView={state:string;minimum:string;line:string;marker?:{x:string;y:string;late:boolean};budget?:string};
-const initialMeter:FrameMeterView={state:"空闲",minimum:"—",line:""};
+const initialMeter:FrameMeterView=localized(()=>({state:meterText.idle,minimum:"—",line:""}));
 
 /** Collect timing samples independently of React, publishing only at the reporting cadence. */
 export class FrameMeter {
@@ -49,10 +57,10 @@ export class FrameMeter {
 
   setCap(rate:string){
     this.stopTimers();
-    this.cap=rate==="unlimited"?"":rate+" 上限";
+    this.cap=rate==="unlimited"?"":rate+meterText.cap;
     this.frames.length=0;
     this.requested=this.lastFrame=this.lastCompleted=undefined;
-    this.show({...initialMeter,state:this.paused?"后台暂停":this.cap||"空闲"});
+    this.show({...initialMeter,state:this.paused?meterText.background:this.cap||meterText.idle});
   }
 
   request(){
@@ -78,7 +86,7 @@ export class FrameMeter {
     this.lastFrame=at;this.lastCompleted=completed;
     this.plotTimer??=setTimeout(()=>{
       this.plotTimer=undefined;
-      this.paint("实时");
+      this.paint(meterText.live);
     },reportInterval);
     this.idleTimer??=setTimeout(()=>this.checkIdle(),idleDelay);
   }
@@ -87,9 +95,9 @@ export class FrameMeter {
     this.paused=paused;
     if(paused){
       this.stopTimers();
-      this.paint("后台暂停");
+      this.paint(meterText.background);
       this.requested=this.lastFrame=this.lastCompleted=undefined;
-    }else this.show({...this.view,state:"空闲"});
+    }else this.show({...this.view,state:meterText.idle});
   }
 
   private checkIdle(){
@@ -104,12 +112,12 @@ export class FrameMeter {
       this.idleTimer=setTimeout(()=>this.checkIdle(),Math.ceil(idleDelay-elapsed));
       return;
     }
-    this.paint("空闲");
+    this.paint(meterText.idle);
     this.lastCompleted=undefined;
   }
 
   private paint(state:string){
-    const caption=state==="实时"&&this.cap?this.cap:state;
+    const caption=state===meterText.live&&this.cap?this.cap:state;
     if(this.lastFrame===undefined){this.show({...this.view,state:caption});return;}
     const start=this.lastFrame-frameWindow;
     const first=this.frames.findIndex(frame=>frame.at>=start);

@@ -1,9 +1,10 @@
+import {optionLabel,tr} from "./i18n.ts";
 import {isTextFamily,type TextFamily} from "../core/text-style.ts";
 import {fontChoice} from "../platform/text-metrics.ts";
 
 const key="mgcanvas.quick-fonts.v1";
 export const defaultQuickFonts=["simhei","simsun","kaiti","yahei"] as const;
-export const quickFontName=(family:TextFamily)=>family==="simsun"?"宋体":fontChoice(family).label;
+export const quickFontName=(family:TextFamily)=>family==="simsun"?tr("宋体"):family.startsWith("local:")?fontChoice(family).label:optionLabel(fontChoice(family).label);
 
 // An installed font may also appear among the built-in choices, e.g. Arial.
 const shortcutKey=(family:TextFamily)=>quickFontName(family).toLowerCase();
