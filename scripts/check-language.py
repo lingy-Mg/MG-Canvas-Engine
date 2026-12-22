@@ -82,6 +82,7 @@ def check(browser, url, http):
         expect(drawer.locator(".mc-dock-toggle")).to_have_attribute("aria-label", "切换到底部横条")
         switch(page, "en")
         expect(drawer.locator(".mc-dock-toggle")).to_have_attribute("aria-label", "Dock at bottom")
+        assert drawer.locator("header").evaluate("el => el.scrollWidth <= el.clientWidth + 1")
         drawer.locator(".mc-close").click()
         assert requests.count("/english.js") == int(http)
         page.reload()

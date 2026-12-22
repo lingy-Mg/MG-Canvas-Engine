@@ -16,4 +16,9 @@
 
 1. 运行 `node --test tests/language.test.ts` 检查语言白名单、存储失败、异步切换、词条、搜索缓存和快捷键。
 2. 运行 `npm run build` 和 `python scripts/check-language.py`。Chrome 同时验证网页与离线入口、按需请求、切换前后画板和历史、组件工具栏、刷新恢复和窄屏。该检查已纳入 `npm run verify`。
-3. 做性能对照时先保存修改前的单文件预览，用相同的 Chrome 环境、视口和画板运行 `python scripts/bench-zoom-cycle.py docs/fixtures/Book-Swap.mgcanvas <原预览> dist/Canvas-M5BE-Preview.html --cycles 3 --runs 2 --trace dist/qa/language/zoom.jsonl`。比较每帧工作时间和帧间隔的中位数与 P95。另行记录初始脚本和独立词表字节数，区分首次切换与连续编辑的开销。
+3. 做性能对照时先保存修改前的单文件预览。在相同的 Chrome 环境中，用同一画板比较以下两次运行的单帧工作时间中位数 `workMedian`、第 95 百分位 `workP95` 和帧间隔的第 95 百分位 `p95`。时间单位为毫秒。另行记录初始脚本和独立词表字节数，区分首次切换与连续编辑的开销。
+
+```sh
+python scripts/bench-zoom-cycle.py docs/fixtures/Book-Swap.mgcanvas before.html dist/Canvas-M5BE-Preview.html --cycles 3 --runs 2
+python scripts/bench-zoom-cycle.py docs/fixtures/Book-Swap.mgcanvas dist/Canvas-M5BE-Preview.html --language en --cycles 3 --runs 2
+```

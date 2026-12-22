@@ -2,6 +2,7 @@
 import argparse
 import json
 from pathlib import Path
+from statistics import median
 
 from playwright.sync_api import expect, sync_playwright
 
@@ -104,7 +105,9 @@ def summarize(rows):
                          before=round(p["submit"]-p["start"], 1),
                          gap=round(rows[i+1]["at"]-p["at"], 1) if i+1 < len(rows) else 0))
     gaps = sorted(p["gap"] for p in data[:-1])
+    work = sorted(p["work"] for p in data)
     return dict(frames=len(rows), bitmaps=sum(p["paint"] == "bitmap" for p in data),
+                workMedian=median(work), workP95=work[(len(work)*95+99)//100-1],
                 over16=sum(g > 16.7 for g in gaps), over25=sum(g > 25 for g in gaps),
                 p95=gaps[(len(gaps)*95+99)//100-1], longest=max(gaps),
                 peak=max(data, key=lambda p:p["work"]),
@@ -119,6 +122,7 @@ def main():
     ap.add_argument("--runs", type=int, default=1)
     ap.add_argument("--dpr", type=float, default=1)
     ap.add_argument("--theme", choices=("light", "dark"), default="dark")
+    ap.add_argument("--language", choices=("zh-CN", "en"), default="zh-CN")
     ap.add_argument("--width", type=int, default=1600)
     ap.add_argument("--height", type=int, default=900)
     ap.add_argument("--x", type=float, default=.5)
@@ -143,13 +147,16 @@ def main():
                                          device_scale_factor=args.dpr, reduced_motion="no-preference") as context:
                     page = context.new_page()
                     page.add_init_script("("+TRACE+")("+json.dumps(args.theme)+")")
+                    page.add_init_script("localStorage.setItem('mg-canvas:workspace-language'," + json.dumps(args.language) + ")")
                     page.goto(preview.resolve().as_uri())
+                    expect(page.locator("html")).to_have_attribute("lang", args.language)
                     expect(page.locator("#layers .layer").first).to_be_attached()
                     page.locator("#diagnostics-toggle").click()
                     expect(page.locator("#smooth-zoom")).to_be_checked()
                     page.locator("#view-settings-close").click()
                     page.locator("#project-picker").set_input_files(project)
-                    expect(page.locator("#status")).to_contain_text("项目已打开", timeout=30000)
+                    opened = "Project opened" if args.language == "en" else "项目已打开"
+                    expect(page.locator("#status")).to_contain_text(opened, timeout=30000)
                     page.locator("#fit").click()
                     page.wait_for_timeout(500)
                     page.evaluate(SWEEP, dict(x=.5, y=.5, init=True, delta=500, spacing=1))
@@ -162,7 +169,7 @@ def main():
                             assert result["zoom"] == target and len(rows) > 2, (direction, result["zoom"], len(rows))
                             values = [r["zoom"] for r in rows]
                             assert values == sorted(values, reverse=dy > 0), direction
-                            info = dict(build=preview.name, run=run+1, cycle=cycle+1, direction=direction)
+                            info = dict(build=preview.name, language=args.language, run=run+1, cycle=cycle+1, direction=direction)
                             print(json.dumps(dict(info, **summarize(rows))), flush=True)
                             if args.trace:
                                 with args.trace.open("a", encoding="utf8") as output:
