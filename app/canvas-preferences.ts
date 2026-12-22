@@ -4,6 +4,7 @@ import {backgrounds} from "./settings-catalog.ts";
 
 // Keep the existing snap and Android navigation encodings for installed workspaces.
 const switches={
+  "programmable-controls":{key:"mg-canvas:programmable-controls",initial:true,on:"on",off:"off"},
   "smooth-zoom":{key:"mg-canvas:workspace-smooth-zoom",initial:false,on:"on",off:"off"},
   "object-avoidance":{key:"mg-canvas:workspace-object-avoidance",initial:false,on:"on",off:"off"},
   "reduce-motion":{key:"mg-canvas:workspace-reduce-motion",initial:false,on:"on",off:"off"},

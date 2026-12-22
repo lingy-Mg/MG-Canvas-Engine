@@ -4,7 +4,7 @@ import {activateProgram} from "../features/interaction-programs.ts";
 import {componentSource} from "../features/component-code.ts";
 import {automationSession} from "./automation-session.ts";
 import {openProgramStudio} from "./program-studio.ts";
-import {openComponents} from "./my-components.ts";
+import {openComponents} from "./component-drawer.ts";
 import {componentSurface} from "./component-surface.ts";
 import {timelineScript} from "../features/interaction-animation.ts";
 import {isComponent} from "../features/components.ts";
@@ -46,7 +46,16 @@ export function openWorkbench(source:WorkbenchSource,request:Request){
     installed=true;
   }
   let workbench=workbenches.get(source.editor);
-  if(!workbench)workbenches.set(source.editor,workbench=mount(workbenchHost(source)));
+  // The material library works independently, including when programming
+  // is switched off. Do not mount control surfaces or a program session.
+  if(!source.editor.programmingEnabled&&(request.palette||request.kind)){
+    if(request.kind!=="automation")openComponents(workbenchHost(source),request.kind==="components");
+    return workbench?.read;
+  }
+  if(!workbench){
+    workbenches.set(source.editor,workbench=mount(workbenchHost(source)));
+    source.signal.addEventListener("abort",()=>workbenches.delete(source.editor),{once:true});
+  }
   workbench.open(request);
   return workbench.read;
 }
@@ -104,6 +113,11 @@ function mount(host:Host){
   }
   const run=async(key:string,preview=false,inline?:{value:string;end?:string})=>{
     const doc=e.doc,id=ownerId(key),c=getEntry(doc,key);
+    if(signal.aborted)return;
+    if(!e.programmingEnabled){
+      if(c?.kind==="gantt"&&available(id))gantt(c);
+      return;
+    }
     try{
       if(!c||key!==id||!isComponent(doc.objects[id])||!available(id)||c.disabled)throw new Error("控件未启用、已锁定或隐藏");
       if(["progress","display"].includes(c.kind)&&c.command!=="script")return;
@@ -297,7 +311,7 @@ function mount(host:Host){
       d.foot.append(btn("取消",d.close),btn("仅启用普通动作",()=>{d.close();install(doc);}),accept);
     }
     function install(doc:typeof e.doc,programs?:Awaited<ReturnType<typeof authorizeScripts>>){
-      if(doc!==e.doc||signal.aborted)return;
+      if(doc!==e.doc||signal.aborted||!e.programmingEnabled)return;
       authorization=programs;
       e.prepareInteraction=undefined;liveLinks=undefined;
       try{
@@ -316,7 +330,7 @@ function mount(host:Host){
     const gates=new Dependencies<string>(),masked=new Set<string>();
     let doc=e.doc,visibility=e.visibilityRevision,generation=e.generation;
     function register(id:string,c:Interaction,remove=false){
-      if(c.kind==="hotspot")return;
+      if(!e.programmingEnabled||c.kind==="hotspot")return;
       if(!c.settings?.when)return;
       const gate=c.aliases?.gate;
       gates.track(id,gate??c.target??{id},gate?"gate":controlField(c),remove);
@@ -386,9 +400,10 @@ function mount(host:Host){
       authorize:startRules,revoke:()=>install(e.doc),authorized:id=>id?!!authorization?.has(id):!!authorization?.size
     });
   host.canvas.addEventListener("mg-open-components",()=>openComponents(host,true),{signal});
-  host.canvas.addEventListener("mg-open-program",evt=>openProgramStudio(host,automation,(evt as CustomEvent).detail),{signal});
+  if(e.programmingEnabled)host.canvas.addEventListener("mg-open-program",evt=>openProgramStudio(host,automation,(evt as CustomEvent).detail),{signal});
   function open(next:Request){
     request=next;
+    if(!e.programmingEnabled)return;
     if(request.kind==="automation")openProgramStudio(host,automation,next.id);
     else if(request.kind==="components")openComponents(host,true);
     else if(request.palette)surface.toggle();

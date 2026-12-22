@@ -38,6 +38,9 @@ const catalog=[
       {id:"defaultFont",label:"全局默认字体",terms:"常用字体 黑体 宋体 楷体 微软雅黑 系统字体 本机字体 组件 跟随 font"},
       {id:"styles",label:"全局默认样式",terms:"默认值 样式恢复 恢复内置样式 保存所选元素 形状 文字 便签 文档 表格 连线 脑图 画笔"},
     ]},
+    {title:"高级功能",items:[
+      {id:"programming",label:"可编程控件",terms:"编程 高级 组件 控件 开发工作台 脚本 JS TS 变量",hint:"启用控件、脚本和数据联动。关闭后保留画板内容，素材库仍可使用。"},
+    ]},
     {title:"输入工具",items:[
       {id:"shortcuts",label:"快捷键",terms:"自定义 键盘 热键 按键 shortcut"},
       {id:"pressure",label:"手写压感曲线",terms:"笔压 压力 手写笔 压感笔 触控笔 笔迹 试写 等宽 轻压 重压"},

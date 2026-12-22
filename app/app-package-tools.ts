@@ -10,7 +10,7 @@ import {appUpdatePatches} from "../features/app-compatibility.ts";
 import {appCompatibility} from "./app-compatibility.ts";
 import {openLibrary} from "./code-library.ts";
 import {defineComponent,detachComponent} from "../features/component-definitions.ts";
-import {openComponents,parameterLabels,parameterNames} from "./my-components.ts";
+import {openAppTemplates,parameterLabels,parameterNames} from "./my-components.ts";
 import {parameterLabel} from "../features/interaction-values.ts";
 import {memberPreview} from "./app-members.ts";
 import {btn,choose,el,input,labelled,row,type Host} from "./interaction-ui.ts";
@@ -40,7 +40,7 @@ export function appPackageTools(host:Host,item:Component,goToLine:(line:number,s
   function render(){
     const doc=e.doc,links=moduleLinks(c);
     const labels=parameterLabels(doc,c);
-    const library=btn("我的组件",act(()=>openComponents(host)),"mc-module");
+    const library=btn("应用模板",act(()=>openAppTemplates(host)),"mc-module");
     const caption=el("strong",c.definition?"已关联 · "+c.definition:"自定义组件");
     body.append(row(caption,library));
     if(c.definition){
@@ -53,7 +53,7 @@ export function appPackageTools(host:Host,item:Component,goToLine:(line:number,s
       const names=parameterNames(doc,id);
       body.append(el("p","把这套控件和脚本存入画板。之后可以重复放置，各自保留参数和数据。"),names.root);
       const save=btn("保存为自定义组件",act(()=>{
-        apply(defineComponent(e.doc,id,name.value.trim(),usable,[],names.read()),"已保存到我的组件");
+        apply(defineComponent(e.doc,id,name.value.trim(),usable,[],names.read()),"已保存到应用模板");
       }),"mc-link");
       body.append(row(name,save));
     }

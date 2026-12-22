@@ -16,6 +16,7 @@ test("settings expose only the controls available on the current surface",()=>{
     assert.equal(new Set(ids).size,ids.length);
     assert.equal(ids.includes("navigation"),surface==="android");
     assert.deepEqual(results(surface,"默认字体"),["defaultFont"]);
+    assert.deepEqual(results(surface,"可编程控件"),["programming"]);
     assert.deepEqual(results(surface,"工具栏"),["dock"]);
     for(const id of ["theme","wheel","snap","placement","background","motion","performance","pressure","shortcuts","latex","styles","doubleClick","keepEmpty"])
       assert.ok(ids.includes(id),surface+" "+id);
@@ -76,6 +77,12 @@ test("canvas preferences restore legacy values, sync without echo and tolerate u
     assert.deepEqual(zoom,[false,true,false]);
     bindCanvasBackground(ui,lifetime.signal,pattern=>patterns.push(pattern));
     const grid:boolean[]=[];
+    const programming:boolean[]=[];
+    bindCanvasSwitch(ui,lifetime.signal,"programmable-controls",enabled=>programming.push(enabled));
+    assert.deepEqual(programming,[true]);
+    ui.dispatch("programmable-controls","click",new Event("click"));
+    assert.deepEqual(programming,[true,false]);
+    assert.equal(ui.control("programmable-controls").read()["aria-checked"],false);
     bindCanvasSwitch(ui,lifetime.signal,"settings-grid-snap",enabled=>grid.push(enabled));
     assert.equal(ui.control("settings-grid-snap").read()["aria-checked"],false);
     ui.dispatch("settings-grid-snap","click",new Event("click"));
@@ -100,7 +107,7 @@ test("canvas preferences restore legacy values, sync without echo and tolerate u
     lifetime.abort();
     storage("mg-canvas:workspace-grid","off");
     assert.deepEqual(patterns,["dots","none","dots","isometric","lines","none","dots"]);
-    assert.deepEqual(writes,["mg-canvas:workspace-smooth-zoom=on","mg-canvas:workspace-grid-snap=on","mg-canvas:workspace-drag-snap=off",
+    assert.deepEqual(writes,["mg-canvas:workspace-smooth-zoom=on","mg-canvas:programmable-controls=off","mg-canvas:workspace-grid-snap=on","mg-canvas:workspace-drag-snap=off",
       "mgcanvas.android.showNavigation=false","mg-canvas:workspace-grid=off","mg-canvas:workspace-grid=isometric"]);
   }finally{
     lifetime.abort();

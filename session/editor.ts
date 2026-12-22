@@ -190,8 +190,11 @@ export class EditorSession {
     this.state=createHistory(doc);this.camera=camera;this.prepareDrag=prepareDrag;this.prepareResize=prepareResize;
   }
   /** Isolated edit preview with the same direct visibility and temporary protections. */
+  // Local capability, never serialized or copied into a board.
+  programmingEnabled=true;
   forkForPlan(){
     const fork=new EditorSession(this.doc,this.camera);
+    fork.programmingEnabled=this.programmingEnabled;
     fork.temporaryLocks=new Set(this.temporaryLocks);
     fork.visibility.set(this.doc,[...this.hiddenIds].filter(id=>this.isDirectlyHidden(id)),false);
     return fork;
@@ -488,7 +491,7 @@ export class EditorSession {
   }
   private proposal(transaction:Transaction,report=false){
     try{
-      const result=dispatch(this.history,transaction);
+      const result=dispatch(this.history,transaction,this.programmingEnabled);
       if(result.state!==this.state&&this.accepts(result,report))return result;
     }catch(error){
       // An invalid final overlap or numeric transform must not publish partial history.
@@ -553,7 +556,7 @@ export class EditorSession {
   /** Confirm a fully planned preview without running its automatic rules twice. */
   prepareConfirmation(transaction:Transaction){
     const base=this.state,generation=this.generation,locks=this.lockRevision,visibility=this.visibilityRevision,rule=this.prepareInteraction;
-    const result=dispatch(base,transaction);
+    const result=dispatch(base,transaction,this.programmingEnabled);
     if(!this.accepts(result,false))throw new Error("受保护的目标不能修改");
     let used=false;
     return {change:result.changeSet,after:result.state.doc,losses:result.lostBindings,commit:()=>{
@@ -574,7 +577,7 @@ export class EditorSession {
       const planned=this.prepareInteraction(transaction);if(!planned)return "conflict";
       transaction=planned;
     }
-    const result=dispatch(previous,transaction);
+    const result=dispatch(previous,transaction,this.programmingEnabled);
     if(result.state===previous)return "unchanged";
     if(this.busy||this.generation!==generation||!this.accepts(result,true))return "conflict";
     const locks=this.lockRevision,visibility=this.visibilityRevision;

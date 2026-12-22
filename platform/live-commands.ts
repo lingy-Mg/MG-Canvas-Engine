@@ -139,7 +139,7 @@ export function createLiveCommands({editor,vault,epoch,busy,focusedTopic,save,na
       case "apply": {
         if (Object.keys(args).some(k=>!["operationId","baseRevision","operations","label"].includes(k)) ||
           args.label!==undefined && typeof args.label!=="string") reject("INVALID","Invalid batch fields");
-        await loadInteractionCommands(args.operations);
+        await loadInteractionCommands(args.operations,editor.programmingEnabled);
         return mutate("apply",args,()=>executeBatch(editor,vault,args.operations,args.label as string|undefined),signal);
       }
       case "undo": case "redo": {

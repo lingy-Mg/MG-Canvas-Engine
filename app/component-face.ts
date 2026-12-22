@@ -297,9 +297,9 @@ export function drawFace(root:HTMLElement,item:Component,host:Host,actions:Compo
   const path=document.createElementNS(icon.namespaceURI,"path");
   path.setAttribute("d","M4 16L17 3l4 4L8 20l-5 1z M14 6l4 4");icon.append(path);gear.append(icon);
   gear.title="编辑组件 (F2)";gear.setAttribute("aria-label","编辑"+caption);
-  gear.hidden=locked(id);
+  gear.hidden=locked(id)||!e.programmingEnabled;
   gear.tabIndex=box.tabIndex===0||box.querySelector("input:enabled,button:enabled,select:enabled,textarea:enabled")?-1:0;
-  for(const field of box.querySelectorAll("input,select,textarea,button"))field.setAttribute("aria-keyshortcuts","F2");
+  if(!gear.hidden)for(const field of box.querySelectorAll("input,select,textarea,button"))field.setAttribute("aria-keyshortcuts","F2");
   box.onkeydown=event=>{
     if(clickable&&!blocked&&!event.isComposing&&(event.key==="Enter"||event.key===" ")){
       event.preventDefault();event.stopPropagation();if(!event.repeat)submit();return;

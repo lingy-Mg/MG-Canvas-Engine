@@ -198,6 +198,7 @@ const FieldControl=memo(function FieldControl({item,surface}:FieldProps){
       <option value="pan">平移画布</option><option value="zoom">缩放画布</option>
     </Choice>;
     case "smoothZoom":return <Toggle id="smooth-zoom" label={label} hint={item.hint}/>;
+    case "programming":return <Toggle id="programmable-controls" label={label} hint={item.hint}/>;
     case "avoidance":return <Toggle id="object-avoidance" label={label} hint={item.hint}/>;
     case "snap":return <Toggle id="settings-drag-snap" label={label} hint={surface==="android"?undefined:surface==="native"?item.hint.replace("Alt","Option"):item.hint}/>;
     case "placement":return <Choice id="placement-level" label={label} hint={item.hint}>

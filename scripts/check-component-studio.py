@@ -83,7 +83,7 @@ def check(browser, url):
         assert set(status()["selection"]["ids"]) == {"one", second}
         page.locator("#tool-interactions").click()
         shelf.locator(".mc-more summary").click()
-        shelf.locator(".mc-more").get_by_role("button", name="我的组件").click()
+        shelf.locator(".mc-more").get_by_role("button", name="应用模板").click()
         modal.get_by_text("将选中的 2 个元素封装为组件").click()
 
     try:
@@ -129,8 +129,8 @@ def check(browser, url):
         assert current()["three"]["definition"] == "计价器"
         open_studio("three", True)
         expect(studio.get_by_label("每次增加数量", exact=True)).to_have_value("3")
-        studio.get_by_role("button", name="我的组件").click()
-        modal = page.get_by_role("dialog", name="我的组件")
+        studio.get_by_role("button", name="应用模板").click()
+        modal = page.get_by_role("dialog", name="应用模板")
         opt = modal.get_by_label("跟随组件脚本更新")
         expect(opt).not_to_be_checked()
         opt.check()
@@ -188,8 +188,9 @@ def check(browser, url):
         shelf = page.locator("#component-shelf")
         for drag in (False, True):
             page.locator("#tool-interactions").click()
-            shelf.get_by_role("button", name="项目", exact=True).click()
-            entry = shelf.locator(".mc-strip [data-definition=计价器]")
+            shelf.get_by_role("button", name="组件面板", exact=True).click()
+            drawer = page.locator("#component-drawer")
+            entry = drawer.locator("[data-definition=计价器]")
             expect(entry).to_be_visible()
             if drag:
                 box = entry.bounding_box()
@@ -199,7 +200,8 @@ def check(browser, url):
                 page.mouse.up()
             else:
                 entry.click()
-                page.mouse.click(440, 280)
+            expect(drawer).to_be_visible()
+            drawer.get_by_role("button",name="关闭").click()
             expect(shelf).to_be_hidden()
             board = status()
             assert board["board"]["objectCount"] == count + 3
@@ -217,7 +219,7 @@ def check(browser, url):
         modal.get_by_role("button", name="保存选区").click()
         expect(modal).to_contain_text("4 个对象")
         assert current()["one"]["definition"] == "赠品计价器"
-        modal.get_by_label("搜索我的组件").fill("赠品计价器")
+        modal.get_by_label("搜索应用模板").fill("赠品计价器")
         expect(modal.get_by_label("赠送数量")).to_have_value("1")
         modal.get_by_role("button", name="放置", exact=True).click()
         expect(modal).to_be_hidden()

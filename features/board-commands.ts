@@ -107,9 +107,10 @@ export async function scriptHelpForTools(query:string){
   const {scriptHelp}=await import("./interaction-commands.ts");
   try{return scriptHelp(query);}catch(error){reject("INVALID",(error as Error).message);}
 }
-export function loadInteractionCommands(raw:unknown){
+export function loadInteractionCommands(raw:unknown,programmingEnabled=true){
   if(!Array.isArray(raw)||!raw.some(x=>typeof x?.op==="string"&&Object.hasOwn(interactionFields,x.op)))return;
   const execute=raw.some(x=>x?.op==="previewAutomation"||x?.op==="runAutomation");
+  if(execute&&!programmingEnabled)reject("UNSUPPORTED","已关闭可编程控件，请在设置 → 创作与输入中开启");
   if(interactionCommands)return execute?interactionCommands.initJSEngine():undefined;
   return import("./interaction-commands.ts").then(async api=>{
     interactionCommands=api;
@@ -317,7 +318,7 @@ function planSelectedFlow(editor:EditorSession, doc:BoardDocument, op:Record<str
  * Staged changes are private until the caller confirms the complete transaction. */
 export function planBoardOperations(editor:EditorSession,prior:Transaction,operations:readonly unknown[],base=editor.history):Transaction{
   if(!operations.length)return prior;
-  const seed=prior.patches.length?dispatch(base,prior).state:base;
+  const seed=prior.patches.length?dispatch(base,prior,editor.programmingEnabled).state:base;
   const {patches,assets}=prepare(editor,operations,true,undefined,seed);
   if(assets.length)throw new Error("资源导入需要单独确认");
   return {...prior,patches:[...prior.patches,...patches]};
@@ -351,7 +352,7 @@ function prepare(editor: EditorSession, input: unknown,detachEdgesOnRemove:boole
   }
   function stagedDocument() {
     if (stagedCount < patches.length) {
-      staged = dispatch(staged,{label:"CLI",patches:patches.slice(stagedCount)}).state;
+      staged = dispatch(staged,{label:"CLI",patches:patches.slice(stagedCount)},editor.programmingEnabled).state;
       stagedCount = patches.length;
       pendingGroups=false;
     }
@@ -366,6 +367,14 @@ function prepare(editor: EditorSession, input: unknown,detachEdgesOnRemove:boole
     const op = record(raw), name = string(op.op, "op") as keyof typeof operationFields;
     if (!Object.hasOwn(operationFields, name)) reject("INVALID", "Unknown operation: " + name);
     keys(op, ["op", ...operationFields[name]]);
+    if(!editor.programmingEnabled){
+      const library=["defineComponent","renameComponent","removeComponent","inspectComponents","insertComponent"].includes(name);
+      const gantt=name==="control"&&isRecord(op.config)&&op.config.kind==="gantt";
+      if(Object.hasOwn(interactionFields,name)&&!library&&!gantt||
+          name==="create"&&isRecord(op.value)&&isRecord(op.value.interaction)&&op.value.interaction.kind!=="gantt"||
+          name==="update"&&isRecord(op.fields)&&"interaction" in op.fields)
+        reject("UNSUPPORTED","已关闭可编程控件，请在设置 → 创作与输入中开启");
+    }
     if(["setVariables","setProgram","setJSModule","inspectAutomation","previewAutomation","runAutomation"].includes(name)){
       if(!interactionCommands)reject("INVALID","Interaction tools have not loaded");
       const current=stagedDocument(),hidden=editor.hiddenIdsFor(current);

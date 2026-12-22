@@ -313,6 +313,7 @@ test("compact discovery still exposes exact targeted schemas and enforces them b
   }
   const info=await b.call("canvas_read",{detail:"status",ops:["table","cell"]});
   assert.equal(info.revision,baseRevision);assert.ok(!("objects" in info));
+  assert.equal(info.programmingEnabled,true);
   assert.deepEqual(info.schemas,Object.fromEntries(["table","cell"].map(op=>[op,strict.find(s=>s.properties!.op.const===op)])));
   for(const args of [{ops:["table"]},{detail:"status",ids:["x"]},{detail:"status",ops:["tableFile"]},
     {detail:"status",ops:["a","b","c","d","e","f"]}])await b.call("canvas_read",args,"INVALID");

@@ -2,6 +2,8 @@
 
 ## 通用素材、变量和 JS / TS
 
+单张图片或完整脑图可直接使用 `{"op":"defineComponent","id":"map","name":"需求脑图","generic":true}`。不需要先分组或添加控件。项目素材可在「组件 → 组件面板 → 素材库」复用。工作台「可编程控件」开关只影响当前应用及其实时工具，离线 CLI 独立运行。
+
 先用 `tools --script js` 或 `tools --op setProgram` 检查支持。项目库的 `defineComponent` 传 `generic:true` 可以保存任意素材，`insertComponent` 放置独立副本。`setVariables`、`setJSModule`、`setProgram` 依次准备数据、共享函数和程序。`inspectAutomation` 默认省略值和源码，`previewAutomation` 试算，`runAutomation` 显式执行一次。省略 `id` 操作画板。全局素材库只在工作台管理。
 
 [最小计价器](../skills/mg-canvas-diagrams/examples/scope-orders.json) · [操作格式与复制规则](../skills/mg-canvas-diagrams/references/programs.md) · [多时刻 PNG 示例](JS-Engine.md) · [工作台操作](Programming.md)。既有 `app()` 组件仍支持下面的参数、关联与事件编辑。

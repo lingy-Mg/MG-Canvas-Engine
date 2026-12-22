@@ -8,11 +8,8 @@ import {fromLibrary,type LibraryItem} from "../features/component-library.ts";
 import {families,matchFamily,componentName,type Family} from "../features/component-catalog.ts";
 import {isComponent,type InsertKind,type Component} from "../features/components.ts";
 import {btn,el,input,type Host} from "./interaction-ui.ts";
-import {groupBounds,buildScene} from "../scene/board.ts";
-import {componentPatches,insertComponent} from "../features/component-definitions.ts";
-import {localComponents,type LocalComponentLabel} from "../platform/component-catalog.ts";
-import {tile,useLocal} from "./component-catalog-ui.ts";
-import {openComponents} from "./my-components.ts";
+import {openComponents} from "./component-drawer.ts";
+import {openAppTemplates} from "./my-components.ts";
 import {openLibrary} from "./code-library.ts";
 import {componentPanel,type ComponentActions} from "./component-panel.ts";
 import {drawFace} from "./component-face.ts";
@@ -56,19 +53,20 @@ export function componentSurface(host:Host,actions:ComponentActions){
   shelf.setAttribute("role","toolbar");shelf.setAttribute("aria-label","插入组件");
   canvas.after(layer);
   view.append(shelf,ghost,message);shelf.hidden=ghost.hidden=message.hidden=true;
-  type Custom={name:string;dx:number;dy:number;global?:boolean};
-  let pending:LibraryItem|Custom|undefined,previewItem:{width:number;height:number}|undefined;
+  let pending:LibraryItem|undefined,previewItem:{width:number;height:number}|undefined;
+  const enabled=e.programmingEnabled;
+  const active=(id:string)=>isComponent(e.doc.objects[id])&&(enabled||e.doc.objects[id].interaction?.kind==="gantt");
   const cells=new Map<string,{node:HTMLElement;item:Component}>();
-  const controls=new Set(e.doc.order.filter(id=>isComponent(e.doc.objects[id])));
+  const controls=new Set(e.doc.order.filter(active));
   const playback=componentPlayback(host,id=>cells.get(id)?.node,redraw,controls,()=>panel.inspect());
-  const faceActions={...actions,intercept:playback.intercept,runtime:playback};
+  const faceActions=enabled?{...actions,intercept:playback.intercept,runtime:playback}:actions;
   const panel=componentPanel(host,faceActions),arrange=document.getElementById("arrange-menu");
   function redraw(id:string){
     const cell=cells.get(id),item=e.doc.objects[id];
     if(!cell||!isComponent(item)||cell.item!==item)return;
-    drawFace(cell.node,item,host,faceActions,()=>{if(!e.isLocked(id)){e.select(id);panel.show(item,true);}});
+    drawFace(cell.node,item,host,faceActions,()=>{if(enabled&&!e.isLocked(id)){e.select(id);panel.show(item,true);}});
   }
-  componentGestures(host,layer,item=>panel.show(item,true));
+  componentGestures(host,layer,item=>{if(enabled)panel.show(item,true);});
   function tip(text:string){
     message.replaceChildren(el("span",text),btn("取消",cancel));message.hidden=false;
   }
@@ -77,7 +75,7 @@ export function componentSurface(host:Host,actions:ComponentActions){
     delete view.dataset.componentPick;
     ghost.hidden=message.hidden=true;
     layer.inert=!host.ready();
-    for(const b of strip.querySelectorAll("button"))b.setAttribute("aria-pressed","false");
+    for(const b of view.querySelectorAll(".mc-strip button,.mc-control-entry"))b.setAttribute("aria-pressed","false");
   }
   function showShelf(visible:boolean){
     shelf.hidden=!visible;
@@ -88,9 +86,9 @@ export function componentSurface(host:Host,actions:ComponentActions){
   }
   function toggle(){
     if(!shelf.hidden){hideShelf();return;}
+    view.querySelector<HTMLButtonElement>("#component-drawer .mi-close")?.click();
     panel.hide();showShelf(true);
     if(!cards.length)buildStrip();
-    refreshCustom();
     filter("常用");strip.querySelector<HTMLButtonElement>("button:not([hidden])")?.focus({preventScroll:true});
   }
   function arm(entry:LibraryItem,b:HTMLButtonElement){
@@ -100,30 +98,6 @@ export function componentSurface(host:Host,actions:ComponentActions){
     b.setAttribute("aria-pressed","true");
     layer.inert=true;tip("在画布上放置"+b.title);
     ghost.textContent=b.title;
-  }
-  function armCustom(name:string,b:HTMLButtonElement,local?:LocalComponentLabel){
-    if(local){
-      cancel();panel.hide();
-      pending={name,dx:0,dy:0,global:true};
-      previewItem={width:local.width,height:local.height};
-      view.dataset.componentPick="custom";
-      b.setAttribute("aria-pressed","true");
-      layer.inert=true;tip("放置全局组件「"+name+"」");ghost.textContent=name;
-      return;
-    }
-    const def=e.doc.componentDefinitions?.[name];
-    if(!def)return;
-    const {owner,members}=def,main=members.objects[owner];
-    if(def.kind!=="fragment"&&!isComponent(main))return;
-    const box=groupBounds(buildScene(members),new Set(members.order));
-    if(!box)return;
-    cancel();panel.hide();
-    pending=def.kind==="fragment"||!isComponent(main)?{name,dx:0,dy:0}:
-      {name,dx:main.at.x-box.min.x,dy:main.at.y-box.min.y};
-    view.dataset.componentPick="custom";
-    previewItem={width:box.max.x-box.min.x,height:box.max.y-box.min.y};
-    b.setAttribute("aria-pressed","true");
-    layer.inert=true;tip("放置「"+name+"」 · 独立副本");ghost.textContent=name;
   }
   const local=(event:PointerEvent)=>{
     const box=canvas.getBoundingClientRect();
@@ -139,25 +113,6 @@ export function componentSurface(host:Host,actions:ComponentActions){
   function place(p:Point){
     if(!pending||!inside(p)||!host.ready())return;
     const {width:w,height:h}=previewItem!,pos=screenToWorld(p,e.camera);
-    if("dx" in pending){
-      const {name,dx,dy}=pending,newId=allocateId("control");
-      if(pending.global){
-        hideShelf();
-        void useLocal(host,name,false,{x:Math.round(pos.x-w/2),y:Math.round(pos.y-h/2)}).then(()=>{
-          panel.sync();canvas.focus({preventScroll:true});
-        }).catch(error=>host.notify(error.message,true));
-        return;
-      }
-      try{
-        const doc=e.doc,copy=insertComponent(doc,{name,newId,x:Math.round(pos.x-w/2+dx),y:Math.round(pos.y-h/2+dy)},
-          key=>!!doc.objects[key]&&!e.isLocked(key)&&!e.isHidden(key)&&!host.covered(key));
-        hideShelf();
-        const selection=doc.componentDefinitions?.[name]?.kind==="fragment"?copy.objects.map(item=>item.id):[newId];
-        if(!e.commitEdit({label:"放置"+name,patches:componentPatches(doc,copy)},e.generation,selection))throw new Error("未能放置组件");
-        panel.sync();canvas.focus({preventScroll:true});
-      }catch(error){cancel();host.notify((error as Error).message,true);}
-      return;
-    }
     const item=fromLibrary(pending,allocateId("control"),{x:Math.round(pos.x-w/2),y:Math.round(pos.y-h/2)});
     const purpose=componentName(item.interaction);
     // New labels describe the purpose even after a switch from stars to hearts.
@@ -173,37 +128,6 @@ export function componentSurface(host:Host,actions:ComponentActions){
   counter.setAttribute("role","status");
   type Card={family:Family;entry:LibraryItem;button:HTMLButtonElement;hint:HTMLElement};
   const cards:Card[]=[];
-  const custom=new Map<string,HTMLButtonElement>();
-  const mine=btn("项目",()=>filter("项目"));
-  const globalTab=btn("全局",()=>filter("全局"));
-  let shelfGeneration=0;
-  function refreshCustom(){
-    const token=++shelfGeneration;
-    for(const b of custom.values())b.remove();
-    custom.clear();
-    for(const name of Object.keys(e.doc.componentDefinitions??{})){
-      const b=btn("",()=>{armCustom(name,b);canvas.focus({preventScroll:true});});
-      b.dataset.definition=name;b.title=name;
-      b.append(tile(host,name,e.doc.componentDefinitions![name]),el("span",name));
-      enableDrag(b,()=>armCustom(name,b));
-      custom.set(name,b);strip.append(b);
-    }
-    mine.hidden=!custom.size;
-    globalTab.hidden=true;
-    void localComponents().then(rows=>{
-      if(signal.aborted||token!==shelfGeneration||!rows.length)return;
-      globalTab.hidden=false;
-      for(const entry of rows){
-        const {name}=entry;
-        const b=btn("",()=>{armCustom(name,b,entry);canvas.focus({preventScroll:true});});
-        b.dataset.global=name;b.title=name+" · 全局";b.hidden=true;
-        b.append(tile(host,name,entry.preview),el("span",name));
-        enableDrag(b,()=>armCustom(name,b,entry));
-        custom.set("global\n"+name,b);strip.append(b);
-      }
-      if(!pending&&search.value)filter(currentCategory,search.value);
-    }).catch(()=>{ /* The project shelf stays usable when local storage is unavailable. */ });
-  }
   let currentCategory="常用";
   const empty=el("span","未找到组件，试试“下拉”或“评分”","mc-none");
   function filter(group:string,query=""){
@@ -224,18 +148,12 @@ export function componentSurface(host:Host,actions:ComponentActions){
       hint.textContent=detail;hint.hidden=!detail;
       button.title=family.label+(detail?" · "+detail:"");
     }
-    for(const [name,b] of custom){
-      const label=b.dataset.global??name;
-      b.hidden=needle?!label.toLowerCase().includes(needle):group!==(b.dataset.global?"全局":"项目");
-      if(!b.hidden)count++;
-    }
     counter.textContent=count+" 项";empty.hidden=!!count;strip.scrollLeft=0;
     updateArrows();
   }
   for(const family of ["常用","输入","选择","日期时间","数值","操作","导航","展示"]){
     tabs.append(btn(family,()=>filter(family)));
   }
-  tabs.append(mine,globalTab);
   search.oninput=()=>filter(currentCategory,search.value);
   search.onkeydown=ev=>{
     if(ev.isComposing||ev.keyCode===229)return;
@@ -243,11 +161,12 @@ export function componentSurface(host:Host,actions:ComponentActions){
       ev.preventDefault();
       const first=cards.find(x=>!x.button.hidden);
       if(first){arm(first.entry,first.button);canvas.focus({preventScroll:true});}
-      else strip.querySelector<HTMLButtonElement>("button[data-definition]:not([hidden]),button[data-global]:not([hidden])")?.click();
     }
   };
-  const library=btn("组件库",()=>{hideShelf();openComponents(host);},"mc-library-open");
-  bar.append(tabs,search,counter,library);
+  const library=btn("组件面板",()=>{hideShelf();openComponents(host);},"mc-library-open");
+  library.title="打开左侧组件面板 · 素材库与可编程控件";
+  library.setAttribute("aria-controls","component-drawer");
+  bar.append(library,tabs,search,counter);
   function buildStrip(){
     for(const family of families){
       const {entry,label}=family,{kind:k,variant}=entry;
@@ -281,18 +200,65 @@ export function componentSurface(host:Host,actions:ComponentActions){
       };
       b.onpointerup=event=>{
         if(drag?.live){
-          const p=local(event);if(inside(p)&&p.y<shelf.offsetTop)place(p);else cancel();
+          const p=local(event);const target=document.elementFromPoint(event.clientX,event.clientY);
+          if(inside(p)&&!target?.closest("#component-drawer,.mc-shelf,.mc-panel,#toolbar"))place(p);else cancel();
           b.addEventListener("click",ev=>ev.stopImmediatePropagation(),{capture:true,once:true,signal:AbortSignal.timeout(150)});
         }
         drag=undefined;
       };
       b.onpointercancel=()=>{drag=undefined;cancel();};
   }
+  // The quick strip and the sidebar share one entry per family and the
+  // same placement path. Style variants stay in the inspector.
+  if(enabled)host.browseControls=(container,close,scope)=>{
+    if(!cards.length)buildStrip();
+    const find=input("","search","搜索控件或属性");
+    find.setAttribute("aria-label","搜索控件或属性");
+    const result=el("div","","mc-drawer-results"),none=el("p","没有匹配的控件","mc-empty-catalog");
+    const sections=new Map<string,HTMLElement>();
+    const entries=cards.map(card=>{
+      const {family}=card;
+      let section=sections.get(family.entry.category);
+      if(!section){
+        section=el("section","","mc-control-category");
+        section.append(el("h3",family.entry.category));
+        sections.set(family.entry.category,section);result.append(section);
+      }
+      let entry=family.entry;
+      const begin=()=>arm(entry,b);
+      const b=btn("",()=>{
+        if(window.innerWidth<720)close();
+        begin();canvas.focus({preventScroll:true});
+      },"mc-control-entry");
+      b.append(card.button.querySelector("svg")!.cloneNode(true),el("span",family.label));
+      b.dataset.family=family.label;b.title=family.label;
+      b.setAttribute("aria-pressed","false");
+      section.append(b);enableDrag(b,begin);
+      return (q:string)=>{
+        const match=q?matchFamily(family,q):family.entry;
+        b.hidden=!match;
+        if(match){entry=match;b.title=family.label+(match!==family.entry?" · "+match.label:"");}
+      };
+    });
+    find.oninput=()=>{
+      cancel();
+      for(const filter of entries)filter(find.value.trim().toLowerCase());
+      for(const s of sections.values())s.hidden=!s.querySelector("button:not([hidden])");
+      none.hidden=!!result.querySelector("button:not([hidden])");
+      result.scrollTop=0;
+    };
+    find.onkeydown=ev=>{
+      if(ev.key==="Enter"&&!ev.isComposing)result.querySelector<HTMLButtonElement>("button:not([hidden])")?.click();
+    };
+    none.hidden=true;result.append(none);
+    container.append(find,result,el("small","拖到画布，或点选后放置。样式在右侧调整。"));
+    scope.addEventListener("abort",cancel,{once:true});
+  };
   const more=el("details","","mc-more"),menu=el("div");
   more.append(el("summary","管理"),menu);
   function populate(){
     const run=(fn:()=>void)=>()=>{more.open=false;hideShelf();fn();};
-    menu.replaceChildren(btn("我的组件",run(()=>openComponents(host))),btn("编程对象",run(actions.objects)),btn("组件列表",run(actions.list)),btn("共享代码库",run(()=>openLibrary(host))),btn("表格绑定",run(actions.table)),btn("任务甘特图",run(actions.gantt)),
+    menu.replaceChildren(btn("应用模板",run(()=>openAppTemplates(host))),btn("编程对象",run(actions.objects)),btn("组件列表",run(actions.list)),btn("共享代码库",run(()=>openLibrary(host))),btn("表格绑定",run(actions.table)),btn("任务甘特图",run(actions.gantt)),
       actions.authorized()?btn("撤销脚本授权",run(actions.revoke)):btn("审核自动脚本",run(actions.authorize)));
   }
   more.ontoggle=populate;
@@ -339,6 +305,11 @@ export function componentSurface(host:Host,actions:ComponentActions){
   window.addEventListener("pointerdown",event=>{
     const target=event.target as Element;
     if(!shelf.contains(target))more.open=false;
+    if(target.closest("#component-drawer")){
+      if(pending)cancel();
+      if(!shelf.hidden)hideShelf();
+      return;
+    }
     if(shelf.contains(target)||target.closest(openers)||message.contains(target))return;
     if(target!==canvas||!pending){
       if(target.closest(".mc-face")&&!target.closest(".mc-widget.selected"))panel.hide();
@@ -356,7 +327,7 @@ export function componentSurface(host:Host,actions:ComponentActions){
     const field=event.target;
     if(field instanceof HTMLInputElement&&field.type==="range"&&!field.disabled&&host.ready()){
       const id=field.closest<HTMLElement>(".mc-widget")?.dataset.id;
-      if(id)playback.intercept(id,field.value,true);
+      if(enabled&&id)playback.intercept(id,field.value,true);
     }
   },{signal});
   let generation=e.generation,doc=e.doc,frame=0,dirty=true,locks=e.lockRevision,visibility=e.visibilityRevision;
@@ -399,7 +370,7 @@ export function componentSurface(host:Host,actions:ComponentActions){
       }
       const node=cell.node;
       if(!node.childElementCount||item!==cell.item||dirty||sourceChanged(item)&&!node.querySelector("textarea:focus,input:focus:not([type=checkbox],[type=radio],[type=range],[role=combobox])")){
-        const edit=()=>{if(!e.isLocked(id)){e.select(id);panel.show(item,true);}};
+        const edit=()=>{if(enabled&&!e.isLocked(id)){e.select(id);panel.show(item,true);}};
         drawFace(node,item,host,faceActions,edit);cell.item=item;
       }
       node.classList.toggle("selected",e.selectedIds.includes(id));
@@ -407,8 +378,8 @@ export function componentSurface(host:Host,actions:ComponentActions){
     }
     for(const [id,{node}] of cells)if(!faces.has(id)){node.remove();cells.delete(id);}
     host.nativeFaces(faces);
-    playback.syncControls();
-    if(!pending&&!e.busy&&shelf.hidden&&arrange?.hidden!==false)panel.sync();
+    if(enabled)playback.syncControls();
+    if(enabled&&!pending&&!e.busy&&shelf.hidden&&arrange?.hidden!==false)panel.sync();
     painted=e.doc;dirty=tasksChanged=false;
   }
   function schedule(){if(!frame)frame=requestAnimationFrame(sync);}
@@ -418,12 +389,12 @@ export function componentSurface(host:Host,actions:ComponentActions){
       playback.reconcile(locks!==e.lockRevision||visibility!==e.visibilityRevision);
     if(generation!==e.generation||doc!==e.doc&&!change){
       dirty=true;generation=e.generation;controls.clear();hideShelf();panel.hide();
-      for(const id of e.doc.order)if(isComponent(e.doc.objects[id]))controls.add(id);
+      for(const id of e.doc.order)if(active(id))controls.add(id);
     }else if(change){
       tasksChanged||=change.orderChanged||change.updated.some(id=>isTaskSource(doc.objects[id])||isTaskSource(e.doc.objects[id]));
       for(const id of change.removed)controls.delete(id);
       for(const id of [...change.added,...change.updated]){
-        if(isComponent(e.doc.objects[id]))controls.add(id);else controls.delete(id);
+        if(active(id))controls.add(id);else controls.delete(id);
       }
     }
     dirty||=locks!==e.lockRevision||visibility!==e.visibilityRevision;
@@ -431,7 +402,7 @@ export function componentSurface(host:Host,actions:ComponentActions){
   });
   const resize=new ResizeObserver(()=>{schedule();panel.reveal();});resize.observe(canvas);
   signal.addEventListener("abort",()=>{
-    unsub();resize.disconnect();cancelAnimationFrame(frame);
+    unsub();resize.disconnect();cancelAnimationFrame(frame);hideShelf();host.nativeFaces(new Set());
     for(const node of [layer,panel.root,shelf,message,ghost])node.remove();
   },{once:true});
   sync();return {toggle,playback};

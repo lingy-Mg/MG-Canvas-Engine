@@ -193,3 +193,21 @@ test("a two-way manual edit updates its group and all mirrors in one undo step, 
   assert.equal(node(e.doc,"cart").data?.count,9);
   assert.equal(e.commitEdit({label:"无效",patches:[{op:"putObject",value:{...a,label:"oops"}}]},e.generation),false);
 });
+
+test("the local programming switch pauses two-way propagation without altering the board's saved data",()=>{
+  const e=new EditorSession(doc,camera);
+  const update=(label:string)=>e.commitEdit({label:"手工修改",patches:[{op:"putObject",value:{...a,label}}]},e.generation);
+  e.programmingEnabled=false;
+  assert.equal(e.forkForPlan().programmingEnabled,false);
+  assert.ok(update("18"));
+  assert.equal(node(e.doc,"cart").data?.count,9);
+  assert.equal((e.doc.objects.b as typeof b).label,b.label);
+  assert.deepEqual(e.doc.automation,doc.automation);
+  e.programmingEnabled=true;
+  assert.ok(update("21"));
+  assert.equal(node(e.doc,"cart").data?.count,21);
+  assert.equal((e.doc.objects.b as typeof b).label,"21");
+  e.undo();
+  assert.equal(node(e.doc,"cart").data?.count,9);
+  assert.equal((e.doc.objects.a as typeof a).label,"18");
+});

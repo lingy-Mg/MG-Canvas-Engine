@@ -156,9 +156,9 @@ function copyTable(previous:TableObject&BoardObject,value:TableObject&BoardObjec
   return Object.freeze({...freezeData(structuredClone(fields)),cells:rows});
 }
 
-export function dispatch(state: History, transaction: Transaction): HistoryResult {
+export function dispatch(state: History, transaction: Transaction, syncBindings=true): HistoryResult {
   if (!transaction.patches.length) return { state, changeSet: unchanged };
-  if(state.doc.automation?.nodes){
+  if(syncBindings&&state.doc.automation?.nodes){
     try{transaction=syncManualBindings(state.doc,transaction);}
     catch(err){throw new DocumentValidationError([{path:"automation",message:err instanceof Error?err.message:"属性绑定无效"}]);}
   }

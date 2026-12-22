@@ -86,7 +86,7 @@ function read(h:Hooks,args:Args,live:Live){
     }));
     return {...status,board:{id:doc.id,title:h.boardTitle?.(),objectCount:doc.order.length},blockingReasons:live.blockers(),
       selection:{count:selected.length,ids:selected.slice(0,10),focusedTopic:h.focusedTopic?.()??null},
-      zoom:e.camera.zoom,...(schemas?{schemas}:{})};
+      zoom:e.camera.zoom,programmingEnabled:e.programmingEnabled,...(schemas?{schemas}:{})};
   }
   if(args.ops||args.script!==undefined)reject("INVALID","ops and script require detail:status");
   if(args.detail!=="runtime"&&(args.fields!==undefined||args.trace!==undefined))
@@ -249,7 +249,7 @@ export function createCanvasTools(h:Hooks):CanvasTools{
   // Retain only validated inputs, never a fork or uncommitted assets. Applying still
   // goes through the original revision/lock checks, transaction and receipt log.
   const plans=new WeakMap<Live,Map<string,{state:string;expires:number;json:string}>>();
-  const state=(live:Live)=>[live.status().revision,h.editor.lockRevision,h.editor.visibilityRevision].join("/");
+  const state=(live:Live)=>[live.status().revision,h.editor.lockRevision,h.editor.visibilityRevision,h.editor.programmingEnabled].join("/");
   function retained(live:Live){
     let entries=plans.get(live);
     if(!entries){entries=new Map();plans.set(live,entries);}
@@ -276,7 +276,7 @@ export function createCanvasTools(h:Hooks):CanvasTools{
         const args=structuredClone(raw);
         validateToolInput(tool.inputSchema,args);
         if(!isRecord(args))reject("INVALID","Expected an object");
-        if(name==="canvas_edit"||name==="canvas_plan")await loadInteractionCommands(args.operations);
+        if(name==="canvas_edit"||name==="canvas_plan")await loadInteractionCommands(args.operations,h.editor.programmingEnabled);
         let data:Record<string,unknown>;
         if(name==="canvas_read"){
           if(args.detail==="status"&&typeof args.script==="string"){
@@ -300,6 +300,7 @@ export function createCanvasTools(h:Hooks):CanvasTools{
             if(!h.display)reject("UNSUPPORTED","No live canvas surface");
             const {baseRevision,region,...sheet}=args;
             if(Object.keys(sheet).some(key=>key!=="maxEdge")){
+              if(!h.editor.programmingEnabled)reject("UNSUPPORTED","已关闭可编程控件，不能执行动画程序");
               if(region!==undefined)reject("INVALID","多帧预演请用 world 指定画板范围，不能混用视口 region");
               const editor=h.editor,doc=editor.doc,stamp=state(live),vault=h.vault();
               const guard=()=>{

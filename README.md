@@ -1,6 +1,6 @@
 **简体中文** · [English](README.en.md)
 
-试用[通用组件库与画板编程](docs/Programming.md)。选中素材右键存为组件，按 F4 编辑 JavaScript、TypeScript 和对象变量。用[双台计价器](docs/fixtures/Counter-10.mgcanvas)测试复制和解组，在[晨星 10](docs/fixtures/Dawn-10.mgcanvas)里试播分离与回收。请用当前源码构建的工作台打开。旧式应用见[组件工作台](docs/Component-Studio.md)。
+试用[通用组件库与画板编程](docs/Programming.md)。点底部「组件 → 组件面板」打开左侧素材库或可编程控件。单张图片、脑图也能右键存为组件。可在「设置 → 创作与输入」关闭编程功能。开启后按 F4 编辑 JavaScript、TypeScript 和对象变量。用[双台计价器](docs/fixtures/Counter-10.mgcanvas)测试复制和解组，在[晨星 10](docs/fixtures/Dawn-10.mgcanvas)里试播分离与回收。请用当前源码构建的工作台打开。旧式应用见[组件工作台](docs/Component-Studio.md)。
 
 # ![图个明白 · Map It Out](docs/images/map-it-out.png)
 

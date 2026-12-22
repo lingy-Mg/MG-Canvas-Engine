@@ -3,7 +3,10 @@ import type {EditorSession} from "../session/editor.ts";
 import type {Reference,Field} from "../core/interactions.ts";
 import type {Write} from "../features/interaction-edits.ts";
 export type NativePlan=(tx:import("../core/history.ts").Transaction,ops:readonly unknown[])=>import("../core/history.ts").Transaction;
-export type Host={native:NativePlan;ready:()=>boolean;nativeFaces:(ids:ReadonlySet<string>)=>void;covered:(id:string)=>boolean;
+export type Host={
+  reserveDrawer?:(panel:HTMLElement,signal:AbortSignal)=>void;
+  browseControls?:(container:HTMLElement,close:()=>void,signal:AbortSignal)=>void;
+  native:NativePlan;ready:()=>boolean;nativeFaces:(ids:ReadonlySet<string>)=>void;covered:(id:string)=>boolean;
   copyPackage?:(doc:import("../core/document.ts").BoardDocument)=>Promise<void>;
   componentVault?:()=>import("../features/image-assets.ts").AssetVault;
   componentBitmap?:(image:string,owner:string)=>CanvasImageSource|undefined;

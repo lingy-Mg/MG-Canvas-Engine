@@ -2,6 +2,8 @@
 
 ## 画板程序与通用素材
 
+`canvas_read` 的 `detail:"status"` 返回本机工作台开关 `programmingEnabled`。为 `false` 时，素材的项目库管理、静态插入和普通画布编辑继续可用。实时程序编辑、执行、联动和动画采样会返回 `UNSUPPORTED`。请尊重该设置，不要自动开启或切换到磁盘执行。旧后端可能缺少此字段。
+
 使用支持 [JS / TS 与通用组件](Programming.md) 的工作台。`canvas_read` 用 `{"detail":"status","script":"js","ops":["defineComponent","setVariables","setJSModule","setProgram","previewAutomation"]}` 确认已连接版本。`canvas_plan` 可将 `inspectAutomation`、`previewAutomation` 放在编辑批次末尾，按需指定 `watch`，完整返回查看 `results`。`canvas_edit` 提交 `runAutomation` 时只写入一次事件的结果。库操作限定项目库。运行用户提供的代码前应先检查意图和源码。
 
 `canvas_snapshot` 使用 `{"owner":"launch","times":[12,17,41,60],"columns":2,"maxEdge":2048}` 逐帧投影「晨星 10」，不重放点击，不改变实时进度。见[操作字段与限制](../skills/mg-canvas-diagrams/references/programs.md)和[帧检查](JS-Engine.md)。

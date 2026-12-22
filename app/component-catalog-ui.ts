@@ -38,7 +38,7 @@ async function renderThumbnail(host:Host,def:ComponentDefinition){
   const w=260,h=144,zoom=Math.min((w-16)/Math.max(width,1),(h-16)/Math.max(height,1));
   const offset={x:(w-zoom*(bounds.max.x+bounds.min.x))/2,y:(h-zoom*(bounds.max.y+bounds.min.y))/2};
   const canvas=document.createElement("canvas"),images=new Map<string,ImageBitmap>(),vault=host.componentVault?.();
-  const view=new CanvasView(canvas,{background:"none",cardPlaceholders:true,overviewDetail:true});
+  const view=new CanvasView(canvas,{background:"none",cardPlaceholders:true,deferSectionTitles:true});
   try{
     for(const meta of Object.values(members.assets)){
       if(!isImageAsset(meta)||!vault)continue;
@@ -102,10 +102,8 @@ export async function useLocal(host:Host,name:string,saveToProject:boolean,posit
   return newId;
 }
 
-/** The modal retains pointer capture while the board is visible underneath.
- * Only release inside the canvas creates a transaction. Clicking a thumbnail
- * still uses the same automatic placement as the adjacent keyboard button. */
-export function dragFromCatalogue(host:Host,dialog:HTMLDialogElement,thumb:HTMLButtonElement,
+/** Pointer capture keeps the drag alive beyond the non-modal sidebar. */
+export function dragFromCatalogue(host:Host,dialog:HTMLElement,thumb:HTMLButtonElement,
                                   size:()=>{width:number;height:number},drop:(position:Point)=>void){
   let start:Point|undefined,pointer:number|undefined,ghost:HTMLImageElement|undefined;
   function clear(){
@@ -137,8 +135,9 @@ export function dragFromCatalogue(host:Host,dialog:HTMLDialogElement,thumb:HTMLB
     if(evt.pointerId!==pointer)return;
     const dragging=!!ghost;
     clear();
-    if(!dragging||!dialog.open)return;
+    if(!dragging||!dialog.isConnected)return;
     thumb.addEventListener("click",ev=>ev.stopImmediatePropagation(),{capture:true,once:true,signal:AbortSignal.timeout(200)});
+    if(dialog.contains(document.elementFromPoint(evt.clientX,evt.clientY)))return;
     const rect=host.canvas.getBoundingClientRect();
     if(evt.clientX<rect.left||evt.clientY<rect.top||evt.clientX>=rect.right||evt.clientY>=rect.bottom)return;
     const p=screenToWorld({x:evt.clientX-rect.left,y:evt.clientY-rect.top},host.editor.camera);

@@ -11,7 +11,7 @@ import {runtimeInspector} from "./runtime-inspector.ts";
 import {attachmentTools} from "./app-attachment-tools.ts";
 import {openSheet} from "./runtime-sheet.ts";
 import {openLibrary} from "./code-library.ts";
-import {openComponents} from "./my-components.ts";
+import {openAppTemplates} from "./my-components.ts";
 
 type Page="script"|"debug"|"reuse";
 
@@ -57,7 +57,7 @@ export function componentStudio(host:Host,item:Component,actions:ComponentAction
   tab("script","事件脚本");
   if(canDebug)tab("debug","调试");
   if(canReuse)tab("reuse","组件与参数");
-  if(!canReuse)nav.append(btn("我的组件",()=>openComponents(host)));
+  if(!canReuse)nav.append(btn("应用模板",()=>openAppTemplates(host)));
   function goToLine(line:number,sourceId?:string,library?:string){
     if(library)return openLibrary(host,library,line);
     if(!sourceId||sourceId===id)return open("script",line);

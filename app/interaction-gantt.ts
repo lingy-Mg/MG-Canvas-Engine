@@ -198,7 +198,7 @@ export function openGantt(host:Host,apply:Apply,create:()=>void,focus?:Reference
       }catch(error){confirm.error(error);}
     },"primary"));
   }
-  d.body.append(row(search,filter,sort,range,scale,selectedCount,btn("批量调整",batch),btn("清空选择",()=>{selected.clear();draw();}),btn("检查依赖",()=>reviewSchedule(host,apply)),btn("新增独立任务",()=>{d.close();create();})),
+  d.body.append(row(search,filter,sort,range,scale,selectedCount,btn("批量调整",batch),btn("清空选择",()=>{selected.clear();draw();}),btn("检查依赖",()=>reviewSchedule(host,apply)),...(e.programmingEnabled?[btn("新增独立任务",()=>{d.close();create();})]:[])),
     more,el("p","点击名称编辑负责人和标签。拖动条形改期，拖两端调整起止日。仅有开始日表示里程碑。"),grid);
   d.foot.append(count,prev,next,btn("撤销",()=>e.undo()),btn("重做",()=>e.redo()),btn("关闭",d.close,"primary"));
   const update=(writes:Write[])=>{

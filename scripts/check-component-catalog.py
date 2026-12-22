@@ -56,7 +56,7 @@ def check(browser, url):
 
     def library():
         page.locator("#tool-interactions").click()
-        button(shelf, "组件库").click()
+        button(shelf, "组件面板").click()
         expect(dialog).to_be_visible()
 
     def snapshot(name):
@@ -65,6 +65,56 @@ def check(browser, url):
         dialog.screenshot(path=OUT / (name+".png"))
 
     try:
+        expect(dialog).to_have_count(0)
+        # A single photograph, followed by an actual right click on a mind-map topic.
+        single = source()
+        board("one-image", dict(objects=single["objects"][:1],assets=single["assets"][:1]))
+        page.locator("#fit").click()
+        canvas = page.locator("#canvas")
+        canvas.click(button="right")
+        page.get_by_text("保存为组件…",exact=True).click()
+        dialog.get_by_label("保存名称").fill("单图")
+        button(dialog,"保存到项目").click()
+        expect(dialog).to_contain_text("1 个对象")
+        assert dialog.bounding_box()["x"] < 24
+        button(dialog,"放置").click()
+        assert status()["board"]["objectCount"] == 2
+        expect(dialog).to_be_visible()
+        button(dialog,"关闭").click()
+        board("one-map",dict(objects=[{"id":"map","kind":"mindmap","origin":{"x":100,"y":200},"layout":"right",
+              "topics":[{"id":"project","text":"交付"},{"id":"test","text":"现场验收","parentId":"project"}]}]))
+        page.locator("#fit").click()
+        box = canvas.bounding_box()
+        view = page.evaluate("""async revision=>(await mgCanvasTools.callTool("canvas_view",
+            {action:"fit",baseRevision:revision})).structuredContent.viewport""",status()["revision"])
+        x = box["x"]+view["offset"]["x"]+100*view["zoom"]
+        y = box["y"]+view["offset"]["y"]+200*view["zoom"]
+        page.mouse.click(x,y,button="right")
+        page.get_by_text("保存为组件…",exact=True).click()
+        dialog.get_by_label("保存名称").fill("整张脑图")
+        button(dialog,"保存到项目").click()
+        expect(dialog).to_contain_text("1 个对象")
+        button(dialog,"放置").click()
+        assert status()["board"]["objectCount"] == 2
+        maps=page.evaluate("""async () => (await mgCanvasTools.callTool('canvas_read',
+            {detail:'full',kind:'mindmap'})).structuredContent.objects""")
+        assert all(len(m["object"]["topics"])==2 for m in maps) and len(maps)==2
+        snapshot("single-mindmap")
+        button(dialog,"关闭").click()
+        library()
+        expect(shelf.locator("[data-definition],[data-global]")).to_have_count(0)
+        button(dialog,"可编程控件").click()
+        expect(dialog.locator(".mc-tile")).to_be_hidden()
+        expect(dialog.locator(".mc-control-entry").first).to_be_visible()
+        snapshot_controls = OUT / "control-library.png"
+        dialog.screenshot(path=snapshot_controls)
+        dialog.get_by_label("搜索控件或属性").fill("开关")
+        control = dialog.locator(".mc-control-entry:visible").first
+        control.drag_to(canvas,target_position={"x":640,"y":290},steps=8)
+        expect(page.locator(".mc-widget")).to_have_count(1)
+        button(dialog,"素材库").click()
+        expect(dialog).to_contain_text("整张脑图")
+        button(dialog,"关闭").click()
         board("original", source())
         page.locator("#fit").click()
         bounds = page.locator("#canvas").bounding_box()
@@ -85,9 +135,9 @@ def check(browser, url):
 
         board("second", {"objects": []})
         assert status()["board"]["objectCount"] == 0
-        page.locator("#tool-interactions").click()
-        button(shelf, "全局").click()
-        tile = shelf.locator('[data-global="演示素材"]')
+        library()
+        button(dialog, "全局组件").click()
+        tile = dialog.locator('[data-global="演示素材"]')
         expect(tile).to_be_visible()
         tile.drag_to(page.locator("#canvas"), target_position={"x": 420, "y": 270}, steps=6)
         expect(shelf).to_be_hidden()
@@ -98,8 +148,7 @@ def check(browser, url):
         assert status()["board"]["objectCount"] == 0
         page.locator("#redo").click()
         assert status()["board"]["objectCount"] == 2
-        library()
-        button(dialog, "全局组件").click()
+        expect(dialog).to_be_visible()
         button(dialog, "存入项目").click()
         expect(dialog).to_contain_text("已复制")
         expect(dialog).to_contain_text("演示素材")
@@ -127,10 +176,83 @@ def check(browser, url):
         page.mouse.move(960, 270, steps=6)
         expect(dialog.locator(".mc-catalog-drag")).to_be_visible()
         page.mouse.up()
-        expect(dialog).to_be_hidden()
+        expect(dialog).to_be_visible()
+        button(dialog,"关闭").click()
         assert status()["board"]["objectCount"] == 6
+        # A local switch must actually stop the runtime, not only conceal the menu.
+        def switch(enabled):
+            page.locator("#diagnostics-toggle").click()
+            settings=page.locator("#view-settings")
+            button(settings,"创作与输入").click()
+            toggle=settings.locator("#programmable-controls")
+            toggle.click()
+            expect(toggle).to_have_attribute("aria-checked",str(enabled).lower())
+            page.locator("#view-settings-close").click()
+
+        picker.set_input_files(ROOT/"docs/fixtures/Counter-10.mgcanvas")
+        add=page.locator(".mc-widget[data-id=counter] .mc-action")
+        expect(add).to_be_visible()
+        initial=add.bounding_box()
+        library()
+        assert add.bounding_box()["x"] > initial["x"]
+        button(dialog,"关闭").click()
+        assert abs(add.bounding_box()["x"]-initial["x"])<1
+        library()
+        page.mouse.move(880,280)
+        page.mouse.wheel(0,120)
+        page.wait_for_timeout(350)
+        adjusted=add.bounding_box()
+        button(dialog,"关闭").click()
+        assert abs(add.bounding_box()["y"]-adjusted["y"])<1
+        page.locator("#fit").click()
+        add.click()
+        def due():
+            return page.evaluate("""async () => (await mgCanvasTools.callTool("canvas_read",
+              {detail:"full",ids:["due"]})).structuredContent.objects[0].object.text""")
+        page.wait_for_function("""async () => (await mgCanvasTools.callTool("canvas_read",
+              {detail:"full",ids:["due"]})).structuredContent.objects[0].object.text==="¥ 12.00" """)
+        switch(False)
+        assert status()["programmingEnabled"] is False
+        expect(add).to_have_count(0)
+        page.keyboard.press("F4")
+        expect(page.locator(".mg-js-studio")).to_have_count(0)
+        page.locator("#tool-interactions").click()
+        expect(dialog).to_be_visible()
+        expect(dialog.get_by_text("可编程控件", exact=True)).to_have_count(0)
+        expect(dialog).to_contain_text("打包计价器")
+        button(dialog,"关闭").click()
+        result=page.evaluate("""async revision=>(await mgCanvasTools.callTool('canvas_plan',
+            {baseRevision:revision,operations:[{op:"runAutomation",id:"counter"}]})).structuredContent""",status()["revision"])
+        assert not result["ok"] and "关闭" in result["message"], result
+        assert due()=="¥ 12.00"
+        saved = OUT/"feature-off.mgcanvas"
+        save_as(saved)
+        page.reload()
+        picker.set_input_files(saved)
+        expect(page.locator("#status")).to_contain_text("项目已打开")
+        expect(add).to_have_count(0)
+        assert due()=="¥ 12.00"
+        switch(True)
+        assert status()["programmingEnabled"] is True
+        expect(add).to_have_count(1)
+        add.click()
+        page.wait_for_function("""async () => (await mgCanvasTools.callTool("canvas_read",
+              {detail:"full",ids:["due"]})).structuredContent.objects[0].object.text==="¥ 24.00" """)
+        picker.set_input_files(ROOT/"docs/fixtures/Dawn-10.mgcanvas")
+        launch=page.locator(".mc-widget[data-id=launch] .mc-action")
+        launch.click()
+        page.wait_for_function("""async () => (await mgCanvasTools.callTool("canvas_read",
+          {detail:"runtime",ids:["launch"]})).structuredContent.instances.some(t=>t.playing)""")
+        switch(False)
+        expect(launch).to_have_count(0)
+        assert not page.evaluate("""async () => (await mgCanvasTools.callTool("canvas_read",
+          {detail:"runtime",ids:["launch"]})).structuredContent.instances""")
+        switch(True)
+        expect(launch).to_have_count(1)
+        assert not page.evaluate("""async () => (await mgCanvasTools.callTool("canvas_read",
+          {detail:"runtime",ids:["launch"]})).structuredContent.instances""")
         assert not errors, errors
-        print("OK plain selection, project/global components, GIF, CSV bytes, native drag, undo, redo, cross-board and reopen")
+        print("OK timeline stopped, single image and map, control browser, disabled runtime and recovery, plain selection, project/global components, GIF, CSV bytes, native drag, undo, redo, cross-board and reopen")
     except Exception:
         print(errors, page.locator("#status").inner_text(), dialog.inner_text() if dialog.is_visible() else "")
         page.screenshot(path=OUT / "failure.png")

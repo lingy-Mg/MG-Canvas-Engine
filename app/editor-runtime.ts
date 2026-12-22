@@ -2311,13 +2311,41 @@ function displayFrame(timestamp:number,firstFrame=false){
       !editor.busy&&!moving&&!vault.hasAnimations&&!ranges.size&&!editor.selectionLocked)prepareSelectedLayer(selected);
     if(motion.active||avoidance?.animating)invalidate();
 }
+let componentDrawer:HTMLElement|undefined;
 function canvasSafeInsets(rect:DOMRect):CanvasInsets|undefined{
   const safe=phoneSafeArea?.getClientRects()[0];
-  if(!safe)return;
+  const dock=rect.width>=720?componentDrawer?.getClientRects()[0]:undefined;
+  if(!safe&&!dock)return;
   return {
-    left:Math.max(0,safe.left-rect.left),right:Math.max(0,rect.right-safe.right),
-    top:Math.max(0,safe.top-rect.top),bottom:Math.max(0,rect.bottom-safe.bottom),
+    left:Math.max(0,(safe?.left??rect.left)-rect.left,dock?dock.right-rect.left+12:0),
+    right:safe?Math.max(0,rect.right-safe.right):0,
+    top:safe?Math.max(0,safe.top-rect.top):0,bottom:safe?Math.max(0,rect.bottom-safe.bottom):0,
   };
+}
+// Keep a fitted board in view without losing the user's zoomed-in workspace.
+// Closing restores the original view only if the user hasn't moved since.
+function reserveDrawer(drawer:HTMLElement,signal:AbortSignal){
+  componentDrawer=drawer;
+  const before=editor.camera,generation=editor.generation;
+  let fitted:Camera|undefined;
+  signal.addEventListener("abort",()=>{
+    if(componentDrawer!==drawer)return;
+    componentDrawer=undefined;
+    if(fitted&&editor.camera===fitted&&editor.generation===generation&&!editor.busy&&!lifetime.signal.aborted)
+      editor.setCamera(before);
+  },{once:true});
+  if(width<720||editor.busy||!editor.doc.order.length)return;
+  updateScene();
+  const groups=projector.all(scenePatch),bounds=groupBounds(groups);
+  if(!bounds)return;
+  const start=worldToScreen(bounds.min,before),end=worldToScreen(bounds.max,before);
+  const area=canvasViewport(),left=area.safeInsets?.left??0;
+  if(start.x>=left||start.x<0||start.y<0||end.x>width||end.y>height||(area.usableWidth??width)-left<310)return;
+  zoomMotion.cancel();
+  const target=fitCanvas(groups,area);
+  if(target.zoom>before.zoom)editor.pan({x:left-start.x+8,y:0});
+  else editor.setCamera(target);
+  fitted=editor.camera;
 }
 function overlayViewport(rect:DOMRect):ScreenArea{
   const visual=window.visualViewport;
@@ -3575,9 +3603,10 @@ function copySelectionItem(label:string):MenuEntry{
   }};
 }
 function openInteractions(palette=false,kind?:"components"|"automation",target?:string){
-  const generation=editor.generation;
+  if(kind==="automation"&&!editor.programmingEnabled)return;
+  const generation=editor.generation,signal=componentLifetime.signal;
   void import("./interaction-workbench.ts").then(({openWorkbench})=>{
-    if(lifetime.signal.aborted||generation!==editor.generation||palette&&lockControlsBusy())return;
+    if(signal.aborted||lifetime.signal.aborted||generation!==editor.generation||palette&&lockControlsBusy())return;
     if(palette)activateSelectionTool();
     readRuntime=openWorkbench({editor,canvas,tables,ui,desktop,sharing:__DESKTOP_SHARING__,
       ready:()=>!multiSelect&&!space&&!inkArmed&&!textArmed&&!mind.armed&&!paths.mode&&!flow.mode&&!tableTool&&!sectionArmed&&
@@ -3589,7 +3618,7 @@ function openInteractions(palette=false,kind?:"components"|"automation",target?:
         priorPaint=undefined;invalidate();
       },
       animation:presentScriptedFrame,
-      componentVault:()=>vault,
+      reserveDrawer,componentVault:()=>vault,
       componentBitmap:(image,owner)=>animations.frame(owner,image)??imageCache.get(image),
       covered:id=>interactionMask?.has(id)??false,
       async sampleFrames(args,signal){
@@ -3622,7 +3651,7 @@ function openInteractions(palette=false,kind?:"components"|"automation",target?:
         if(!fragment)throw new Error("组件没有可复制的成员");
         await writeCanvasClipboard(canvasClipboardContents(fragment));
       },
-      componentInspector:panel=>{componentInspector=panel;syncMindPanel();},
+      componentInspector:panel=>{if(editor.programmingEnabled){componentInspector=panel;syncMindPanel();}},
       componentGeometry:(enabled,locate)=>{
         const geometry=geometryProperties(editor,enabled,locate??centerPropertySelection);
         if(geometry){
@@ -3635,7 +3664,7 @@ function openInteractions(palette=false,kind?:"components"|"automation",target?:
       blocked:()=>!!desktopMenuBlock()||reopening||closingDesktop,canExport:()=>!importsBusy()&&canUseMindMapFile(),
       command:runDesktopCanvasCommand,download:downloadAttachment,shortcut:selectionShortcut,locate:locateInteraction,
       text:()=>{placement.choose("transparent");armText(true,"sticky");},
-      native:(tx,ops)=>planBoardOperations(editor,tx,ops),signal:lifetime.signal,notify:clipboardStatus,
+      native:(tx,ops)=>planBoardOperations(editor,tx,ops),signal,notify:clipboardStatus,
       outlineEditor,focusOutlineTopic,selectedTopic:singleTopicSelection,editCaption,
       mask:hidden=>{
         if(interactionMask===hidden)return;
@@ -3676,7 +3705,13 @@ function openTopicMenu(ref:TopicRef,client:Point,anchor:"pointer"|"control"="poi
   const markdown={key:"copy-markdown",glyph:"copy-board-markdown",label:"复制为 Markdown",run:runOnTopic(()=>void copyAsMarkdown(ref.mapId,ref.topicId))};
   const items=selectionMenu({
     copy:copyRange?copySelectionItem("复制所选节点"):copy,cut:clipboard("cut","剪切节点"),paste:clipboard("paste","粘贴为子节点"),
-    output:[selectionOutput(...(copyRange?[copy,markdown]:[markdown]))],
+    output:[selectionOutput(...(copyRange?[copy,markdown]:[markdown])),
+      {key:"save-component",glyph:"component",label:"保存为组件…",run:()=>{
+        dismissArrange(true);
+        if(generation!==editor.generation||map!==getMap(editor,ref.mapId))return;
+        if(!copyRange)editor.select(ref.mapId);
+        openInteractions(false,"components",ref.mapId);
+      }}],
     layers:[{key:"layer-scope",separator:true,label:copyRange?"所选脑图的图层顺序":"整张脑图的图层顺序"},...arrangeItems(layerArrangeGroup)],
     editing:[[
       {key:"edit-topic",glyph:"edit",label:"编辑文字",shortcut:shortcutLabel("mind-edit"),run:runOnTopic(()=>requestTopic())},
@@ -3726,7 +3761,7 @@ function openArrange(id:Id|undefined,client:Point,source:HTMLElement,pinIndex?:n
     ],[
       editor.doc.order.length?item("copy-board-markdown","复制整张画布为 Markdown","copy-board-markdown",copyBoardMarkdown):undefined,
       item("board-notes","画板备注…","note",()=>openElementNotes()),
-      item("board-program","开发工作台…","code",()=>openInteractions(false,"automation")),
+      editor.programmingEnabled?item("board-program","开发工作台…","code",()=>openInteractions(false,"automation")):undefined,
     ],[
       visible&&avoidance?item("separate","分开已有重叠…","distribute-x",separateObjects):undefined,
       editor.lockCount?item("unlock-all","解锁全部对象","unlock-all",()=>changeObjectLocks(false,true)):undefined,
@@ -4803,7 +4838,7 @@ ui.on("tool-sticky","click",()=>{
 });
 ui.on("tool-interactions","click",()=>openInteractions(true));
 window.addEventListener("keydown",event=>{
-  if(event.key!=="F4"||event.altKey||event.metaKey||event.ctrlKey||event.isComposing||
+  if(!editor.programmingEnabled||zen||event.key!=="F4"||event.altKey||event.metaKey||event.ctrlKey||event.isComposing||
      event.defaultPrevented||document.querySelector("dialog[open]")||lockControlsBusy())return;
   event.preventDefault();
   const id=editor.selection;
@@ -4814,11 +4849,26 @@ let componentSession:symbol|undefined,checkedBoard:typeof editor.doc|undefined;
 function attachComponents(change?:{added:readonly Id[];updated:readonly Id[]}){
   if(componentSession===editor.generation||editor.doc.schemaVersion<9||checkedBoard===editor.doc)return;
   checkedBoard=editor.doc;
-  const has=(id:Id)=>!!editor.doc.objects[id]?.interaction;
+  const has=(id:Id)=>{
+    const c=editor.doc.objects[id]?.interaction;
+    return !!c&&(editor.programmingEnabled||c.kind==="gantt");
+  };
   if(change?!change.added.some(has)&&!change.updated.some(has):!editor.doc.order.some(has))return;
   componentSession=editor.generation;
   openInteractions();
 }
+let componentLifetime=new AbortController();
+lifetime.signal.addEventListener("abort",()=>componentLifetime.abort(),{once:true});
+bindCanvasSwitch(ui,lifetime.signal,"programmable-controls",enabled=>{
+  if(editor.programmingEnabled===enabled)return;
+  componentLifetime.abort();
+  componentLifetime=new AbortController();
+  editor.programmingEnabled=enabled;
+  readRuntime=undefined;componentInspector=undefined;
+  checkedBoard=componentSession=undefined;
+  nativeFaces=new Set();priorPaint=undefined;
+  attachComponents();syncMindPanel();invalidate();
+});
 cleanups.push(editor.listen(attachComponents));
 attachComponents();
 function placeProcess(point:Point){
