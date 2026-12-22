@@ -791,6 +791,63 @@ def verify_fullscreen(page, native=False):
     canvas.press("0")
 
 
+def verify_zen(page, native=False):
+    canvas, enter = page.locator("#canvas"), page.locator("#zen-mode")
+    bar, menu = page.locator("#zen-toolbar"), page.locator("#zen-tools")
+    exit_zen = bar.get_by_role("button", name="退出禅模式")
+    fullscreen = page.locator("#fullscreen")
+    window = page.viewport_size
+    expect(enter).to_have_attribute("aria-keyshortcuts", "Shift+F11")
+    canvas.dispatch_event("keydown", {"key": "F11", "shiftKey": True, "isComposing": True})
+    expect(bar).to_be_hidden()
+    if native:
+        page.locator("#desktop-announcement-toggle").click()
+        expect(page.locator("#desktop-announcement")).to_be_visible()
+    else:
+        page.locator("#toggle-layers").click()
+        expect(page.locator("#layers-panel")).to_be_visible()
+    canvas.press("Control+0")
+    canvas.press("Control+=")
+    canvas.press("Shift+F11")
+    expect(bar).to_be_visible()
+    expect(canvas).to_be_focused()
+    expect(page.locator("#zoom-read")).to_have_text("125%")
+    for selector in (".header", ".desktop-toolbar", "#desktop-announcement", "#layers-panel", "#main-tools",
+                     "#canvas-controls", "#desktop-history", "#desktop-theme-toggle", "#frame-meter", "#flow-help"):
+        expect(page.locator(selector)).to_be_hidden()
+    assert bar.bounding_box()["height"] == 37
+    expect(bar.get_by_role("button")).to_have_count(6)
+    canvas.dispatch_event("keydown", {"key": "F11", "shiftKey": True, "repeat": True})
+    expect(bar).to_be_visible()
+    canvas.press("F11")
+    expect(fullscreen).to_have_attribute("aria-pressed", "true")
+    exit_zen.click()
+    expect(fullscreen).to_have_attribute("aria-pressed", "true")
+    if native:
+        expect(page.locator("#desktop-announcement")).to_be_hidden()
+    else:
+        expect(page.locator("#layers-panel")).to_be_visible()
+        page.locator("#toggle-layers").click()
+    enter.click()
+    canvas.press("Escape")
+    expect(fullscreen).to_have_attribute("aria-pressed", "false")
+    expect(bar).to_be_visible()
+    page.set_viewport_size({"width": 320, "height": 400})
+    expect(bar.get_by_role("button")).to_have_count(3)
+    page.locator("#zen-tool-picker").click()
+    for name in ("选择", "平移", "文字", "撤销", "重做", "保存"):
+        expect(menu.get_by_role("button", name=name, exact=True)).to_be_visible()
+    page.keyboard.press("Escape")
+    expect(menu).to_be_hidden()
+    expect(bar).to_be_visible()
+    expect(canvas).to_be_focused()
+    page.set_viewport_size(window)
+    canvas.press("Escape")
+    expect(enter).to_be_visible()
+    expect(page.locator("#zoom-read")).to_have_text("125%")
+    canvas.press("0")
+
+
 def verify_shape_default(page):
     tool = page.locator("#tool-shapes")
     palette = page.locator("#shape-palette")
@@ -1487,6 +1544,7 @@ def verify(context, url):
     expect(page.locator("#project-open")).to_be_enabled()
     verify_canvas_focus(page)
     verify_fullscreen(page)
+    verify_zen(page)
     verify_right_pan(page)
     page.locator("#project-picker").set_input_files(FIXTURE)
     expect(page.locator("#status")).to_contain_text("项目已打开")
@@ -2161,6 +2219,7 @@ def verify_native_shell(page):
     expect(page.get_by_role("banner", name="工作台菜单")).to_be_visible()
     verify_canvas_focus(page)
     verify_fullscreen(page, native=True)
+    verify_zen(page, native=True)
     window = page.viewport_size
     canvas = page.locator("#canvas")
     navigation = page.locator("#canvas-navigation")
@@ -2532,8 +2591,57 @@ def verify_windows_toolbar_commands(context, url, invoke_on, encoded):
     assert project_payload(save["encoded"])["document"]["objects"]["flow-submit"]["label"] == label
     page.evaluate("fileName => desktopTestFiles.finish({fileId: 'toolbar-file', fileName})", FIXTURE.name)
     expect(page.locator("#status")).to_have_text("已保存到工程文件")
+    verify_zen_editing(page, read, label)
     page.close()
     print("Windows toolbar verified layouts, settings focus, save, and canvas and text history.")
+
+
+def verify_zen_editing(page, read, label):
+    bar, canvas = page.locator("#zen-toolbar"), page.locator("#canvas")
+    panel = page.locator("#mind-quick-panel")
+    expect(panel).to_be_visible()
+    before = read()
+    page.locator("#zen-mode").click()
+    expect(panel).to_be_hidden()
+    assert read()["revision"] == before["revision"]
+    canvas.press("F2")
+    field = page.locator(".node-editor textarea")
+    expect(field).to_be_focused()
+    field.dispatch_event("compositionstart")
+    field.press("Shift+F11")
+    expect(bar).to_be_visible()
+    field.dispatch_event("compositionend")
+    field.fill("沉浸编辑")
+    canvas.click(position={"x": 30, "y": 50})
+    expect(page.locator("#text-format-bar")).to_be_hidden()
+    assert read()["objects"][0]["label"] == "沉浸编辑"
+    bar.get_by_role("button", name="撤销").click()
+    assert read()["objects"][0]["label"] == label
+    bar.get_by_role("button", name="重做").click()
+    assert read()["objects"][0]["label"] == "沉浸编辑"
+    bar.get_by_role("button", name="保存").click()
+    page.wait_for_function("() => desktopTestFiles.saves.length === 2")
+    saved = page.evaluate("desktopTestFiles.saves.at(-1).encoded")
+    assert project_payload(saved)["document"]["objects"]["flow-submit"]["label"] == "沉浸编辑"
+    page.evaluate("fileName => desktopTestFiles.finish({fileId: 'toolbar-file', fileName})", FIXTURE.name)
+    expect(page.locator("#status")).to_have_text("已保存到工程文件")
+    page.locator("#zen-tool-picker").click()
+    page.locator("#zen-tools").get_by_role("button", name="图形", exact=True).click()
+    expect(page.locator("#shape-palette")).to_be_hidden()
+    expect(page.locator("#zen-tool-picker")).to_have_accessible_name("选择工具，当前为图形")
+    box = canvas.bounding_box()
+    page.mouse.move(box["width"] / 2, box["y"] + box["height"] - 34)
+    page.mouse.down()
+    page.keyboard.press("Shift+F11")
+    expect(bar).to_be_visible()
+    page.mouse.up()
+    expect(panel).to_be_hidden()
+    canvas.press("Shift+F11")
+    expect(panel).to_be_visible()
+    page.locator("#toggle-mind-properties").click()
+    canvas.press("Shift+F11")
+    canvas.press("Shift+F11")
+    expect(panel).to_be_hidden()
 
 
 def verify_windows_file_center(page):
@@ -4637,6 +4745,9 @@ def verify_windows_touch_controls(context, url):
     page = context.new_page()
     page.goto(url)
     page.get_by_role("button", name="直接使用空白画板").click()
+    page.locator("#zen-mode").tap()
+    assert page.locator("#zen-toolbar").bounding_box()["height"] == 49
+    page.get_by_role("button", name="退出禅模式").tap()
     page.locator("#tool-mind").click()
     page.locator("#canvas").click(position={"x": 480, "y": 320})
     topic = page.get_by_role("textbox", name="脑图主题内容")

@@ -72,7 +72,7 @@ button:disabled{cursor:default;opacity:.45}
 html[data-board-mode=preview] #workspace{
   grid-template-areas:"viewport";grid-template-rows:minmax(0,1fr);height:calc(100dvh - 54px)
 }
-html[data-board-mode=preview] :is(#workspace>.header,#workspace>#layers-panel,#viewport>:not(#canvas),#root>dialog){display:none!important}
+html[data-board-mode=preview] :is(#workspace>.header,#zen-toolbar,#workspace>#layers-panel,#viewport>:not(#canvas),#root>dialog){display:none!important}
 html[data-board-mode=preview] #root{pointer-events:none}
 .board-preview{position:fixed;inset:0;z-index:1000;display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) 54px}
 .board-surface{cursor:grab;touch-action:none;user-select:none}
@@ -2780,8 +2780,8 @@ details.font-picker>summary{
 .desktop-toolbar-project{justify-content:center;gap:3px}
 @media(min-width:1080px){
   /* Balance the wider file menu against the controls on the right. */
-  .desktop-toolbar-project{padding-inline-end:144px}
-  .desktop-toolbar:has(#fullscreen[aria-pressed=true]) .desktop-toolbar-project{padding-inline-end:276px}
+  .desktop-toolbar-project{padding-inline-end:110px}
+  .desktop-toolbar:has(#fullscreen[aria-pressed=true]) .desktop-toolbar-project{padding-inline-end:242px}
 }
 .desktop-save-state{font-size:12px;color:var(--muted);max-width:42%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:none}
 .desktop-toolbar #desktop-share{gap:6px;margin-inline-end:4px;color:var(--accent-ink);background:var(--soft)}
@@ -3655,4 +3655,70 @@ details.font-picker>summary{
 @media(max-height:440px){
   #dock-settings header p{display:none}
   #dock-settings header,#dock-settings footer{padding-block:5px}
+}
+
+/* Keep the canvas and its editing surfaces mounted when switching views. */
+html:not([data-board-mode=preview]) #workspace[data-zen]{
+  --zen-hit:30px;--zen-height:37px;
+  grid-template-areas:"header" "viewport";grid-template-rows:var(--zen-height) minmax(0,1fr)
+}
+#workspace[data-zen]>:not(#zen-toolbar,#viewport,dialog),
+#workspace[data-zen] #viewport>:not(#canvas,#pointer-feedback,#placement-preview,.mc-layer,.mc-ghost,
+  [data-object-editing-layer],#mind-quick-panel,dialog),
+#workspace[data-zen] #text-format-bar,
+#workspace[data-zen] #placement-preview::before{display:none!important}
+#workspace[data-zen] #mind-quick-panel{--mind-panel-top:var(--space);--mind-panel-bottom:var(--space)}
+#zen-toolbar{
+  grid-area:header;position:relative;z-index:8;display:flex;align-items:center;gap:2px;padding:0 7px;
+  background:var(--surface);border-bottom:1px solid var(--line);user-select:none;
+  --command-width:var(--zen-hit)
+}
+#zen-toolbar .zen-space{flex:1;align-self:stretch}
+#zen-toolbar .zen-space[data-tauri-drag-region]{app-region:drag}
+#zen-toolbar .workspace-command{position:relative;height:var(--zen-hit);padding:0 5px;border-radius:7px;font-weight:500}
+#zen-toolbar .ui-icon{width:17px;height:17px;stroke-width:1.75;flex:none}
+#zen-toolbar .zen-actions{display:flex;gap:2px}
+#zen-tool-picker{gap:3px;color:var(--head)}
+#zen-tool-picker .ui-icon+svg{width:11px;color:var(--muted)}
+#zen-toolbar:has(:popover-open) #zen-tool-picker{background:var(--soft);color:var(--accent-ink)}
+#zen-toolbar [data-zen-command=zen-mode]{margin-inline-start:4px}
+#zen-toolbar [data-zen-command=zen-mode] .ui-icon{width:19px;height:19px}
+#zen-toolbar [data-zen-command=save][aria-busy=true] .ui-icon{color:var(--accent-ink)}
+#zen-toolbar [data-zen-command=save][aria-busy=true]::before{
+  content:"";position:absolute;top:4px;right:4px;width:6px;height:6px;border-radius:50%;background:var(--brand)
+}
+#zen-toolbar output{
+  position:absolute;right:8px;top:calc(100% + 6px);max-width:min(460px,95vw);overflow-wrap:anywhere;
+  padding:7px 11px;border:1px solid var(--line);border-radius:9px;background:var(--surface);color:var(--danger);box-shadow:var(--toolbar-shadow)
+}
+#zen-toolbar:not(:has(:popover-open)) [data-hint]:is(:hover,:focus-visible)::after{
+  content:attr(data-hint);position:absolute;top:calc(100% + 8px);left:var(--hint-start,0);z-index:1;
+  padding:4px 8px;border-radius:6px;background:var(--head);color:var(--surface);font-size:12px;pointer-events:none
+}
+#zen-toolbar .zen-space~[data-hint]{--hint-start:auto}
+#zen-toolbar .zen-space~[data-hint]::after{right:0}
+#zen-tools{
+  margin:0;inset:calc(var(--zen-height) + 5px) auto auto 7px;
+  width:min(304px,calc(100vw - 14px));max-height:calc(100dvh - var(--zen-height) - 12px);
+  color:var(--text);background:var(--surface);border:1px solid var(--line);border-radius:13px;
+  padding:6px;box-shadow:var(--toolbar-shadow);overflow:auto;overscroll-behavior:contain
+}
+#zen-tools:popover-open{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:3px}
+#zen-toolbar #zen-tools button{justify-content:flex-start;gap:8px;padding:0 9px;height:max(36px,var(--zen-hit))}
+#zen-tools kbd{margin-inline-start:auto;font:inherit;font-size:12px;color:var(--muted);overflow:hidden;text-overflow:ellipsis}
+#zen-toolbar #zen-tools .zen-actions{display:none}
+@media(max-width:480px){
+  #zen-toolbar>.zen-actions,#zen-toolbar>[data-zen-command=save]{display:none}
+  #zen-toolbar #zen-tools .zen-actions{display:contents}
+}
+@media(any-pointer:coarse){
+  html:not([data-board-mode=preview]) #workspace[data-zen]{--zen-hit:44px;--zen-height:49px}
+}
+@media(max-width:360px){
+  .desktop-toolbar{--command-width:21px}
+  .desktop-toolbar-settings{gap:0}
+  #workspace:not(.android-workspace)>.header{flex-wrap:wrap}
+  #workspace:not(.android-workspace) .header-document{flex:1 0 100%}
+  #workspace:not(.android-workspace) .header-project{flex:1}
+  #workspace:not(.android-workspace) .header-canvas-actions{width:100%;justify-content:space-between}
 }

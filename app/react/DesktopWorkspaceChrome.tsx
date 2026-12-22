@@ -4,7 +4,7 @@ import type {DesktopMenuKind} from "../desktop-menus.ts";
 import {BrandDiagram,BrandMark,BrandWordmark} from "./BrandMark.tsx";
 import {Control,useShortcut,useView,useWorkspace} from "./Controls.tsx";
 import {DesktopAiGuide} from "./DesktopAiGuide.tsx";
-import {FullscreenButton,HeaderGlyph} from "./HeaderCanvasActions.tsx";
+import {FullscreenButton,HeaderGlyph,ZenButton} from "./HeaderCanvasActions.tsx";
 import type {DesktopFilePage} from "./workspace-ui.ts";
 
 const pages:Record<DesktopFilePage,{label:string;title:string;glyph:string}>={
@@ -262,6 +262,7 @@ export function DesktopWorkspaceChrome(){
       </div>
       <div className="desktop-toolbar-settings" role="group" aria-label="工作台设置">
         <ShareButton/>
+        <ZenButton/>
         <FullscreenButton/>
         <Control as="button" id="desktop-settings-open" type="button" className="workspace-command desktop-icon"
           aria-label="设置" title="设置" aria-haspopup="dialog" aria-controls="desktop-settings"><HeaderGlyph name="settings"/></Control>

@@ -62,7 +62,9 @@ export function shortcutCommands(platform:ShortcutPlatform){
     ["theme-toggle","切换明暗模式"],["theme-system","外观跟随系统"],["frame-debug","帧率调试"],
     ["settings","打开设置"],["shortcut-settings","自定义快捷键","Ctrl+/",all],
   ]);
-  if(platform!=="android")add("视图",[["fullscreen","切换全屏","F11",all]]);
+  if(platform!=="android")add("视图",[
+    ["fullscreen","切换全屏","F11",all],["zen-mode","切换禅模式","Shift+F11",all],
+  ]);
   if(layers)add("图层",[
     ["toggle-layers","图层面板"],["layer-hide","隐藏选中图层"],["layer-show-all","显示全部图层"],
     ["layer-lock","临时锁定图层"],["layer-unlock","解锁图层"],["layer-locate","定位到选区"],

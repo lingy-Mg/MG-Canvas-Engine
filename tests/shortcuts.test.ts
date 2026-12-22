@@ -43,10 +43,16 @@ test("window shortcuts work across tools without taking over saved bindings or t
     const keys=new Shortcuts(platform);
     for(const context of Object.values(scope)){
       assert.equal(keys.match(key("F11"),context),"fullscreen");
+      assert.equal(keys.match(key("F11",{shiftKey:true}),context),"zen-mode");
+      assert.equal(keys.match(key("F11",{shiftKey:true,isComposing:true}),context),undefined);
       assert.equal(keys.match(key("/",{ctrlKey:true}),context),"shortcut-settings");
       assert.equal(keys.match(key("F11",{isComposing:true}),context),undefined);
     }
-    assert.equal(keys.match(key("F11",{shiftKey:true})),undefined);
+    const custom=keys.withKeys("zen-mode",["F8"]);
+    assert.equal(new Shortcuts(platform,false,custom.serialize()).lookup("F8"),"zen-mode");
+    const existing=new Shortcuts(platform,false,'{"tool-table":["Shift+F11"]}');
+    assert.equal(existing.lookup("Shift+F11"),"tool-table");
+    assert.equal(existing.binding("zen-mode"),undefined);
     assert.equal(keys.match(key("+",{ctrlKey:true,shiftKey:true})),"zoom-in");
     assert.equal(keys.match(key("+",{ctrlKey:true,code:"NumpadAdd"})),"zoom-in");
     assert.equal(keys.match(key("=",{metaKey:true})),"zoom-in");
@@ -62,6 +68,7 @@ test("window shortcuts work across tools without taking over saved bindings or t
     assert.equal(new Shortcuts(platform,false,changed.serialize()).lookup("F8",scope.outline),"fullscreen");
   }
   assert.equal(new Shortcuts("android").lookup("F11"),undefined);
+  assert.equal(new Shortcuts("android").lookup("Shift+F11"),undefined);
 });
 test("T belongs to the sticky tool while paperless notes remain independently assignable",()=>{
   for(const platform of ["desktop","web","native","android"] as const){

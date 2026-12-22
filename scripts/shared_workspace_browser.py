@@ -8,6 +8,10 @@ from project_test_utils import project_payload
 
 def verify_roster_placement(page):
     page.set_viewport_size({"width": 1728, "height": 1036})
+    page.locator("#zen-mode").click()
+    expect(page.locator("#shared-roster")).to_be_hidden()
+    page.get_by_role("button", name="退出禅模式").click()
+    expect(page.locator("#shared-roster")).to_be_visible()
     page.locator("#zoom-reset").click()
     page.locator("#canvas").evaluate("""canvas => {
       const files=new DataTransfer();
@@ -316,7 +320,7 @@ def verify_shared_workbench(context, url, invoke, encoded):
     assert not idle["calls"] and not idle["resources"], idle
     host.locator("#desktop-share").click()
     expect(host.locator("#share-host")).to_be_visible()
-    host.wait_for_function("shareActivity().resources.length === 2")
+    host.wait_for_function("() => shareActivity().resources.length === 2")
     opened = host.evaluate("shareActivity()")
     assert opened["listeners"] == idle["listeners"] and not opened["calls"], opened
     toggle = host.locator("#share-map")
@@ -567,7 +571,7 @@ def verify_shared_workbench(context, url, invoke, encoded):
     # arrive even if the presenter stops moving before the stall clears.
     host.evaluate("window.holdViews=true")
     wheel(host)
-    host.wait_for_function("!!window.resumeView")
+    host.wait_for_function("() => !!window.resumeView")
     for _ in range(6):
         wheel(host)
     host.evaluate("window.holdViews=false;window.resumeView()")

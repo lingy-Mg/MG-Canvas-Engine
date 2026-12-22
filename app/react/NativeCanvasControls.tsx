@@ -1,5 +1,5 @@
 import {Control,useView,useWorkspace} from "./Controls.tsx";
-import {FullscreenButton,HeaderGlyph} from "./HeaderCanvasActions.tsx";
+import {FullscreenButton,HeaderGlyph,ZenButton} from "./HeaderCanvasActions.tsx";
 
 function CanvasPanelToggle(){
   // The outline owns this command while it covers the canvas.
@@ -25,6 +25,7 @@ export function NativeCanvasControls({floatingSettings=true}:{floatingSettings?:
       </div>
     </div>
     {floatingSettings&&<div id="canvas-utilities" data-canvas-top role="group" aria-label="画布设置">
+      <ZenButton/>
       <FullscreenButton/>
       <Control as="button" id="desktop-settings-open" type="button" className="workspace-command" aria-label="设置" title="设置" aria-haspopup="dialog" aria-controls="desktop-settings">
         <HeaderGlyph name="settings"/>

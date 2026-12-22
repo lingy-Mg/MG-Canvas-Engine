@@ -20,6 +20,7 @@ import {NativeCanvasControls} from "./NativeCanvasControls.tsx";
 import {FrameMeterDisplay,HeaderGlyph} from "./HeaderCanvasActions.tsx";
 import {DesktopHistory,DesktopWorkspaceChrome} from "./DesktopWorkspaceChrome.tsx";
 import {DesktopAnnouncement} from "./DesktopAnnouncement.tsx";
+import {ZenToolbar} from "./ZenToolbar.tsx";
 import {DesktopOnboarding} from "./DesktopOnboarding.tsx";
 import {MindOutlineWorkbench} from "./MindOutlineWorkbench.tsx";
 import {MindQuickPanel} from "./MindQuickPanel.tsx";
@@ -57,6 +58,7 @@ export function WorkspaceApp({source}:{source:WorkspaceSource}){
     <GlyphLibrary/>
     <div id="workspace" className={desktop?"native-workspace windows-workspace":native?"native-workspace":android?"android-workspace":undefined}>
       {desktop&&<DesktopWorkspaceChrome/>}
+      {!android&&<ZenToolbar desktop={desktop}/>}
       {desktop&&<DesktopOnboarding/>}
       {!native&&<><WorkspaceHeader android={android} onPreview={source.kind==="local"?source.portable?.preview:undefined}/><LayersPanel/></>}
       <CanvasViewport bind={bind}>

@@ -223,6 +223,8 @@ const required = <T extends HTMLElement>(id:string):T => {
   return el as T;
 };
 const {canvas,viewport}=hosts;
+const workspaceRoot=required("workspace");
+let zen=false,zenProperties=false;
 const headerPopovers=root.querySelectorAll<HTMLElement>(".header-popover");
 const desktopMenus=Array.from(root.querySelectorAll<HTMLDetailsElement>("[data-desktop-menu]"));
 const tableOptions=required("table-options"),tablePicker=required("table-picker");
@@ -969,7 +971,7 @@ function syncMindPanel(){
   compactTextEditing=desktop&&compactMindPanel.matches&&textOverlay.active;
   const available=mindPanelAvailable&&!selectionToolsPaused&&!compactTextEditing;
   const componentAvailable=componentOwned&&!!componentInspector&&!selectionToolsPaused&&!compactTextEditing;
-  const open=available&&(mindPanelPreference[view]??(view==="canvas"&&!compactMindPanel.matches));
+  const open=available&&(zen?zenProperties:mindPanelPreference[view]??(view==="canvas"&&!compactMindPanel.matches));
   if(open&&outlinePropertiesPending){updateSelectionControls();return;}
   if(mindPanel.hidden===open){
     if(desktop)formatBar.inspectorOpen=open;
@@ -983,16 +985,25 @@ function syncMindPanel(){
   });
 }
 function openMindPanel(){
+  if(zen&&componentOwned)return false;
   if(componentOwned&&componentInspector&&!selectionToolsPaused&&!compactTextEditing){
     componentInspector.open();return true;
   }
   if(!mindPanelAvailable||selectionToolsPaused||compactTextEditing)return false;
-  mindPanelPreference[mindPanelView()]=true;syncMindPanel();
+  if(zen)zenProperties=true;
+  else mindPanelPreference[mindPanelView()]=true;
+  syncMindPanel();
   if(desktopProperties)desktopProperties.focus();
   else (mindPanelFields.querySelector<HTMLElement>("summary")??required("close-mind-properties")).focus({preventScroll:true});
   return true;
 }
 function closeMindPanel(restoreFocus=true){
+  if(zen){
+    if(!zenProperties)return false;
+    zenProperties=false;syncMindPanel();
+    if(restoreFocus)canvas.focus({preventScroll:true});
+    return true;
+  }
   if(componentOwned&&componentInspector?.visible()){
     componentInspector.close();
     if(restoreFocus)(desktop?required("toggle-mind-properties"):canvas).focus({preventScroll:true});
@@ -1446,6 +1457,12 @@ function updateStatus() {
   const warning=diskNotice??desktopSaveError??desktopRenameHint??(journal?.error?"自动保存失败 · "+journal.error:journal?.fallback?"已保存在恢复副本 · "+journal.fallback:
     savedHint?.includes("失败")?savedHint:undefined);
   const notice=warning&&temporaryNotice?warning+" · "+temporaryNotice:warning??temporaryNotice;
+  if(zen){
+    const failure=saveConflict||["conflict","startup-edited","quota","failed"].includes(recovery?.state??"");
+    ui.patch("zen-save",{"aria-busy":Boolean(saving||journal?.writing||journal?.pending||recovery?.state==="pending"),
+      caption:diskNotice??desktopSaveError??(journal?.error?"自动保存失败 · "+journal.error:
+        failure||savedHint?.includes("保存失败")||savedHint?.includes("另存失败")?caption:undefined)});
+  }
   if(nativeWorkspace||android)ui.patch("canvas-notice",{hidden:!notice,caption:notice});
   ui.patch("save",{disabled:Boolean(reopening||ink.drawing||(bridgePage?!liveCommands:desktop?
     storageRead==="checking"||saving||importBusy:portable?saving||importBusy:android?choosingDesktopFile||importBusy:!canSaveLocally())),
@@ -1671,6 +1688,11 @@ function updateChrome() {
   setPressed("tool-gantt",tableTool==="gantt");
   setPressed("tool-calendar",tableTool==="calendar");
   setPressed("tool-section",sectionArmed);
+  if(zen){
+    const tool=["multi","hand","path","ink","connect","shapes","mind","table","section","document","sticky"]
+      .find(id=>ui.control("tool-"+id).read().selected)??"select";
+    ui.patch("zen-tools",{value:tool==="sticky"&&placement.color==="transparent"?"text":tool});
+  }
   ui.patch("layers-panel",{inert:ink.drawing});
   const tableAxis=editor.resizingTableAxis;
   canvas.style.cursor=tableAxis?(tableAxis==="row"?"row-resize":"col-resize"):rightPress?.lastPanPoint||ink.panning?"grabbing":editor.draggingCopies?"copy":paths.mode?(paths.pointer&&editingAnchors&&!paths.inserting?"grabbing":"crosshair"):editor.resizingText&&box?.kind==="text"?textWidthCursor(box.rotation):editor.transforming?"grabbing":inkArmed?inkTools.cursor:sectionArmed||tableTool?"crosshair":textArmed?"text":mind.armed||flow.mode||flow.pointer?"crosshair":editor.preview?"move":editor.tool==="hand"||space?"grab":"default";
@@ -2401,7 +2423,8 @@ function placeFormattingOverlay(previewingConnection=false){
   // Keep the editor clear of the dock and leave room for the floating formatting bar.
   const card=textOverlay.card?.item;
   let editArea=(touch||card)&&barSpace.bottom>available.top+100?barSpace:available;
-  if(desktop&&textOverlay.active&&(textOverlay.card||textFormatDraft||tables.editing)){
+  if(zen)editArea=available;
+  else if(desktop&&textOverlay.active&&(textOverlay.card||textFormatDraft||tables.editing)){
     // The toolbar can wrap onto a second row. Measure the actual controls, including the editing hint.
     const top=Math.max(available.top,...[formatBar.root,required("canvas-navigation"),required("flow-help")]
       .map(el=>el.hidden?0:el.getBoundingClientRect().bottom-rect.top+6));
@@ -2515,7 +2538,7 @@ function canvasViewport(revealCanvas=false):CanvasViewport{
     return {width:w,height:h,occlusions:[{id:"host",edge:"top",left:w-108,right:w,top:0,bottom:50}]};
   }
   // The compact layer sheet can cover almost the entire board.
-  if(revealCanvas&&compactPanels?.matches)dismissCanvasPanel();
+  if(!zen&&revealCanvas&&compactPanels?.matches)dismissCanvasPanel();
   const w=viewport.clientWidth,h=viewport.clientHeight,rect=viewport.getBoundingClientRect();
   const usableWidth=unobstructedWidth(w),occlusions:CanvasControl[]=[];
   function measure(elements:Iterable<HTMLElement>,edge:CanvasControl["edge"]){
@@ -3873,6 +3896,11 @@ function matchingControl(host:HTMLElement,control:HTMLElement){
     control.getAttribute("aria-label")?el.getAttribute("aria-label")===control.getAttribute("aria-label"):el.textContent===control.textContent);
 }
 function finishForControl(event:Event){
+  if(event.target instanceof Element&&event.target.closest("#zen-mode,[data-zen-command=zen-mode]")){
+    if(textOverlay.inComposition||composingLayerSearch){event.preventDefault();event.stopPropagation();return;}
+    if(textOverlay.active&&event.type==="pointerdown")event.preventDefault();
+    return;
+  }
   if(event.target instanceof Node&&(formatBar.root.contains(event.target)||inspector.contains(event.target)))return;
   if(!textOverlay.active||desktop&&reopening)return;
   if(event.target instanceof Node&&(fitButton.contains(event.target)||redoButton.contains(event.target)||
@@ -3911,6 +3939,7 @@ function finishForControl(event:Event){
   }
 }
 listen(document,"pointerdown",event=>{
+  if(zenProperties&&event.target instanceof Node&&!mindPanel.contains(event.target))closeMindPanel(false);
   if(!elementNoteBubbles.owns(event.target))elementNoteBubbles.clearSelection();
   if(event.target!==canvas)finishForControl(event);
   if(!arrangeMenu.hidden&&event.target instanceof Node&&!arrangeMenu.contains(event.target)&&
@@ -4331,16 +4360,27 @@ listen(document,"keydown",event=>{
   if(!onCanvas&&ignoreShortcut(event.target))return;
   const inOutline=outlineEditor.active&&event.target instanceof Node&&outlineEditor.root.contains(event.target);
   const action=shortcuts().match(event,onCanvas?keyboardScope():inOutline?keyScope.outline:keyScope.canvas);
-  if(action==="fullscreen"||action==="shortcut-settings"){
+  if(action==="fullscreen"||action==="zen-mode"||action==="shortcut-settings"){
     // A toolbar button still owns Enter and Space. Allow function keys and
     // modified shortcuts there without stealing text, menu or dialog input.
     if(!onCanvas&&!inOutline&&!(event.ctrlKey||event.metaKey||event.altKey||/^F\d+$/.test(event.key)))return;
-    if(document.querySelector("dialog[open]")||openHeaderPopover()||action==="fullscreen"&&!toggleFullscreen)return;
+    if(document.querySelector("dialog[open]")||action!=="zen-mode"&&openHeaderPopover()||action==="fullscreen"&&!toggleFullscreen)return;
     event.preventDefault();
     if(event.repeat||lockControlsBusy()||closingDesktop)return;
-    if(action==="fullscreen")controlShortcut(action,event);
-    else ui.shortcutDialog.set(true);
+    if(action==="shortcut-settings")ui.shortcutDialog.set(true);
+    else controlShortcut(action,event);
     return;
+  }
+  if(zen&&event.key==="Escape"&&!event.ctrlKey&&!event.metaKey&&!event.altKey&&!event.shiftKey){
+    if(zenProperties){event.preventDefault();closeMindPanel();return;}
+    if(event.target instanceof Element&&event.target.closest("#zen-toolbar")){
+      event.preventDefault();
+      if(!event.repeat)leaveZenView();
+      return;
+    }
+  }
+  if(zen&&(action==="outline-toggle"||action==="toggle-layers"||action==="settings"||action==="tool-interactions")){
+    event.preventDefault();return;
   }
   if(event.key==="Escape"&&!event.ctrlKey&&!event.metaKey&&!event.altKey&&event.target instanceof Element&&
     resetInspectorForCanvas()){event.preventDefault();return;}
@@ -4607,8 +4647,8 @@ listen(document,"keydown",event=>{
     else if(mind.armed||mind.active)exitMind();
     else if(flow.mode||flow.working)setFlowMode();
     else if(editor.busy)editor.cancel();
-    else if(onCanvas&&event.key==="Escape"&&ui.control("fullscreen").read()["aria-pressed"]){
-      if(!event.repeat)void toggleFullscreen?.();
+    else if(onCanvas&&event.key==="Escape"&&(zen||ui.control("fullscreen").read()["aria-pressed"])){
+      if(!event.repeat)leaveZenView();
       return;
     }else editor.select();
     dismissCanvasPanel();return;
@@ -4626,7 +4666,7 @@ listen(document,"keydown",event=>{
   }
   event.preventDefault();
   if(event.repeat||lockControlsBusy()||closingDesktop)return;
-  if(action==="tool-text"){placement.choose("transparent");armText(true,"sticky");return;}
+  if(action==="tool-text"){controlShortcut(action,event);return;}
   if(action==="mind-child"||action==="mind-sibling"||action==="mind-edit"||action==="edit")return;
   if(tool||!flow.working)selectionShortcut(action,event);
 });
@@ -4699,6 +4739,7 @@ function setFlowMode(mode?:FlowMode){
   updateChrome();invalidate();
 }
 ui.on("tool-document","click",()=>{armText(cardArmed!=="markdown","markdown");canvas.focus({preventScroll:true});});
+ui.on("tool-text","click",()=>{placement.choose("transparent");armText(true,"sticky");});
 ui.on("tool-sticky","click",()=>{
   const fill=editor.creationStyles.sticky?.fill??defaultStickyFill;
   const active=cardArmed!=="sticky"||placement.color!==fill;
@@ -4986,6 +5027,42 @@ ui.on("zoom-in","click",()=>zoomBy(1.25));
 ui.on("zoom-out","click",()=>zoomBy(.8));
 ui.on("zoom-reset","click",()=>zoomBy(1,true));
 const toggleFullscreen=android?undefined:bindFullscreen(ui,lifetime.signal,nativeWorkspace,message=>clipboardStatus(message,true));
+function leaveZenView(){
+  if(ui.control("fullscreen").read()["aria-pressed"])void toggleFullscreen?.();
+  else if(zen)toggleZen();
+}
+function toggleZen(){
+  if(android||closingDesktop||reopening||hasContact()||textOverlay.inComposition||composingLayerSearch||
+    document.querySelector("dialog[open]")||root.inert)return;
+  if(outlineEditor.active){
+    outlineEditor.close();
+    if(outlineEditor.active)return;
+  }
+  dismissArrange();
+  formatBar.close();
+  if(creationOpen())setCreationTools(false);
+  for(const menu of root.querySelectorAll<HTMLDetailsElement>(".header-disclosure[open]"))menu.open=false;
+  for(const popup of root.querySelectorAll<HTMLElement>(":popover-open"))popup.hidePopover();
+  zen=!zen;
+  zenProperties=false;
+  workspaceRoot.toggleAttribute("data-zen",zen);
+  present(()=>ui.patch("zen-mode",{selected:zen}));
+  syncMindPanel();
+  updateChrome();
+  size();
+  invalidate();
+  if(!textOverlay.active)canvas.focus({preventScroll:true});
+}
+ui.on("zen-mode","click",toggleZen);
+ui.on("zen-focus","click",()=>canvas.focus({preventScroll:true}));
+ui.on("zen-action","click",event=>{
+  const command=event.target instanceof Element?event.target.closest<HTMLElement>("[data-zen-command]")?.dataset.zenCommand:undefined;
+  if(!command||!zen||lockControlsBusy()||closingDesktop||ui.control(command).read().disabled)return;
+  if(command==="zen-mode"){toggleZen();return;}
+  if(command.startsWith("tool-")&&paths.mode){paths.cancel();refreshPath();}
+  ui.dispatch(command,"click",event);
+  if(!textOverlay.active&&!document.querySelector("dialog[open]"))canvas.focus({preventScroll:true});
+});
 if(toggleFullscreen)ui.on("fullscreen","click",()=>{
   if(lockControlsBusy()||closingDesktop)return;
   void toggleFullscreen();
@@ -5090,7 +5167,7 @@ function setPanel(open:WorkspacePanel|undefined) {
   invalidate();
 }
 function dismissCanvasPanel(){
-  if(panel)setPanel(undefined);
+  if(!zen&&panel)setPanel(undefined);
 }
 if(layerPanel){
   const toggle=required("toggle-layers"),sheet=layerPanel;

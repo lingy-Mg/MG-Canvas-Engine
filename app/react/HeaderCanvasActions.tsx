@@ -3,6 +3,11 @@ import {HeaderGlyph} from "./GlyphLibrary.tsx";
 import {SettingsPanel} from "./SettingsPanel.tsx";
 export {HeaderGlyph} from "./GlyphLibrary.tsx";
 
+export function ZenButton(){
+  return <Control as="button" id="zen-mode" className="workspace-command desktop-icon" type="button"
+    aria-label="进入禅模式" title="进入禅模式"><HeaderGlyph name="zen"/></Control>;
+}
+
 export function FullscreenButton(){
   const active=useView(useWorkspace().control("fullscreen"))["aria-pressed"]===true;
   const label=active?"退出全屏":"进入全屏";
@@ -33,7 +38,7 @@ export function HeaderCanvasActions({android}:{android:boolean}){
     {android?<Control as="button" id="diagnostics-toggle" className="workspace-command" type="button"
       title="设置" aria-label="设置" aria-haspopup="dialog" aria-controls="phone-menu">
       <HeaderGlyph name="settings"/><span className="header-command-label">设置</span>
-    </Control>:<><FullscreenButton/><WorkspaceViewMenu/></>}
+    </Control>:<><ZenButton/><FullscreenButton/><WorkspaceViewMenu/></>}
   </div>;
 }
 
