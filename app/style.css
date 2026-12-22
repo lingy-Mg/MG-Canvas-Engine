@@ -1825,6 +1825,11 @@ details.font-picker>summary{
 .font-picker summary::-webkit-details-marker{display:none}
 .font-picker summary>span:first-child{flex:none}
 .font-picker>summary strong{order:2;margin-left:auto;font-size:13px;font-weight:400;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted)}
+.font-picker summary button.font-customize{
+  order:3;flex:none;border:0;background:transparent;color:var(--accent-ink);font-size:12px;font-weight:500;
+  line-height:20px;padding:4px 5px;border-radius:6px;cursor:pointer
+}
+.font-picker summary button.font-customize:hover{background:var(--soft)}
 .font-picker summary::after{content:"";flex:none;width:6px;height:6px;margin:0 2px;color:var(--muted);border-right:1.5px solid;border-bottom:1.5px solid;transform:translateY(-2px) rotate(45deg)}
 .font-picker[open] summary::after{transform:translateY(2px) rotate(225deg)}
 .font-picker>summary:hover{color:var(--accent-ink)}
@@ -1832,7 +1837,25 @@ details.font-picker>summary{
 .font-quick{display:grid;grid-template-columns:1fr 1fr 1fr 1.4fr;gap:5px}
 .font-options .font-quick label{position:relative;display:grid;min-width:0;margin:0;padding:0;cursor:pointer}
 .font-options .font-quick input[type=radio]{position:absolute;inset:0;width:100%;height:100%;opacity:0;margin:0;cursor:pointer}
-.font-quick label>span{display:grid;place-items:center;height:var(--font-row);border-radius:8px;font-size:14px;color:var(--text);background:var(--well);white-space:nowrap}
+.font-quick label>span{
+  display:block;min-width:0;padding-inline:4px;overflow:hidden;text-overflow:ellipsis;text-align:center;
+  line-height:var(--font-row);height:var(--font-row);border-radius:8px;font-size:14px;color:var(--text);background:var(--well);white-space:nowrap}
+.font-quick.font-wide,.font-picker[data-customizing] .font-quick{
+  grid-template-columns:repeat(2,minmax(0,1fr));counter-reset:font-slot
+}
+.font-picker[data-customizing] .font-quick label{counter-increment:font-slot}
+.font-picker[data-customizing] .font-quick label::before{
+  content:counter(font-slot);position:absolute;left:7px;top:50%;transform:translateY(-50%);
+  color:var(--muted);font:500 11px/18px system-ui;text-align:center;min-width:18px;
+  border-radius:5px;background:var(--surface);pointer-events:none
+}
+.font-picker[data-customizing] .font-quick label>span{text-align:left;padding-inline:32px 8px}
+.font-picker[data-customizing] .font-quick label:has(:checked)::before{color:var(--accent-ink)}
+.font-preset-help{color:var(--muted);font-size:12px;line-height:1.5}
+.font-preset-actions:not([hidden]){display:flex;align-items:center;justify-content:space-between;gap:8px}
+.font-picker .font-preset-actions button[name=saveFonts]{background:var(--brand);color:var(--on-brand);min-height:var(--font-row);padding-inline:20px;font-weight:600}
+.font-picker .font-preset-actions button[name=resetFonts]{background:transparent;color:var(--secondary)}
+.font-picker .font-preset-actions button:hover{filter:brightness(1.1)}
 .font-quick label:hover span{background:var(--hover)}
 .font-quick input:checked+span{background:var(--soft);color:var(--accent-ink);box-shadow:inset 0 0 0 1px var(--brand)}
 .font-quick input:focus-visible+span{outline:2px solid var(--focus);outline-offset:1px}
@@ -1846,7 +1869,7 @@ details.font-picker>summary{
 .font-source span{color:var(--muted);font-size:12px}
 .font-picker .font-options button{border:0;background:var(--soft);color:var(--accent-ink);font-size:12px;font-weight:550;min-height:29px;white-space:nowrap;padding:5px 10px;border-radius:7px;cursor:pointer}
 .font-options button:hover{background:var(--hover)}
-@media(pointer:coarse){.font-picker{--font-row:44px}.font-picker .font-options button,details.font-picker>summary{min-height:44px}}
+@media(pointer:coarse){.font-picker{--font-row:44px}.font-picker .font-options button,.font-picker summary button.font-customize,details.font-picker>summary{min-height:44px}}
 .object-properties .text-properties .property-section:last-of-type>.transform-fields{grid-template-columns:1fr}
 .text-properties .property-section:last-of-type .property-choice{display:flex;align-items:center;gap:8px}
 .text-properties .property-section:last-of-type .property-choice legend{float:left;min-width:70px;margin:auto auto auto 0}

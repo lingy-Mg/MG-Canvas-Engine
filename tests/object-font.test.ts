@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import {defaultQuickFonts,replaceQuickFont,validQuickFonts} from "../app/font-presets.ts";
 import {demo} from "../app/demo.ts";
 import {assertDocument,isCard,validateDocument,type BoardDocument,type MindMap} from "../core/document.ts";
 import {isTextFamily} from "../core/text-style.ts";
@@ -27,6 +28,20 @@ function roundTrip(doc:BoardDocument){
     assert.deepEqual(structuredClone(restored),structuredClone(doc));
   }
 }
+
+test("font shortcuts are personal, unique and reorder without mutating the defaults",()=>{
+  const custom=replaceQuickFont(defaultQuickFonts,2,local);
+  assert.ok(validQuickFonts(custom));
+  assert.deepEqual(replaceQuickFont(custom,0,local),[local,"simsun","simhei","yahei"]);
+  assert.deepEqual(custom,["simhei","simsun",local,"yahei"]);
+  assert.deepEqual(defaultQuickFonts,["simhei","simsun","kaiti","yahei"]);
+  const builtin=replaceQuickFont(custom,2,"arial");
+  assert.deepEqual(replaceQuickFont(builtin,1,"local:Arial"),["simhei","local:Arial","simsun","yahei"]);
+  for(const damaged of [null,[],["arial","local:ARIAL","simsun","kaiti"],
+      ["simhei","simsun","kaiti","local:bad;name"],[1,"simsun","kaiti","yahei"]]){
+    assert.equal(validQuickFonts(damaged),false);
+  }
+});
 
 test("mixed selection changes all text surfaces together, including literal stickies and table overrides",async()=>{
   const note=newCard("sticky",at,"# 标题 **原文**"),doc=newCard("markdown",at,"# 标题");

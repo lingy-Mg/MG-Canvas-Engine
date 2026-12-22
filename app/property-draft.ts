@@ -19,6 +19,11 @@ export function propertyInputValue(el:Element):string {
   }
   return "value" in el?String(el.value):el.textContent??"";
 }
+export function syncPropertyInputs(root:HTMLElement){
+  for(const field of root.querySelectorAll(propertyInputSelector)){
+    synchronizedValues.set(field,propertyInputValue(field));
+  }
+}
 export function synchronizedPropertyValue(el:Element){return synchronizedValues.get(el);}
 export function resetPropertyPanel(editor:EditorSession){
   const old=panels.get(editor);if(old){old.gesture=undefined;old.sync.clear();}
@@ -50,9 +55,7 @@ export function liveProperties(editor:EditorSession,form:HTMLFormElement,enabled
   const sync=(skip?:Field)=>{
     for(const watch of watchers)watch(skip);
     // A full refresh restores every field from the document and ends its draft.
-    if(!skip&&!composing)for(const field of form.querySelectorAll(propertyInputSelector)){
-      synchronizedValues.set(field,propertyInputValue(field));
-    }
+    if(!skip&&!composing)syncPropertyInputs(form);
   };
   panel.sync.add(sync);
   const current=()=>active&&panels.get(editor)===panel&&editor.generation===generation&&editor.selectedIds===selection&&!editor.busy&&!editor.selectionLocked&&enabled();

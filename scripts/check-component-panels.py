@@ -152,11 +152,37 @@ def verify_pricing(page):
     page.context.close()
 
 
+def verify_font_presets(page):
+    def document():
+        data = page.evaluate("() => window.desktopTest(['snapshot',{}])")
+        return project_payload(data["encoded"])["document"]
+
+    before = document()
+    panel = page.locator(".mc-panel")
+    font = panel.locator(".font-picker")
+    expect(font.locator("select")).to_be_hidden()
+    font.get_by_role("button", name="自定义", exact=True).click()
+    choices = font.get_by_role("combobox", name="替换快捷字体")
+    choices.select_option("local:Consolas")
+    font.locator(".font-quick input").nth(1).check()
+    choices.select_option("kaiti")
+    expect(font.locator(".font-quick span")).to_have_text(["Consolas", "楷体", "宋体", "微软雅黑"])
+    panel.screenshot(path=OUTPUT / "custom-fonts.png")
+    font.get_by_role("button", name="保存预设").click()
+    expect(font.locator("select")).to_have_value("system")
+    font.locator(".font-customize").click()
+    font.get_by_role("button", name="恢复默认").click()
+    font.locator("select").press("Escape")
+    expect(font.locator(".font-quick span").first).to_have_text("Consolas")
+    assert document() == before
+
+
 def verify_mixed(page):
     widget = page.locator(".mc-widget[data-id=second]")
     grip = widget.locator(".mc-grip")
     grip.click()
     component_only(page, "按钮")
+    verify_font_presets(page)
     box = widget.bounding_box()
     zoom = box["width"] / 200
     node = box["x"] - 132 * zoom, box["y"] + 132 * zoom
@@ -165,6 +191,15 @@ def verify_mixed(page):
     expect(page.locator("#mind-quick-panel")).to_contain_text("节点文字")
     font=page.locator("#mind-quick-panel .font-picker")
     font.locator("summary").click()
+    expect(font.locator(".font-quick span")).to_have_text(["Consolas", "楷体", "宋体", "微软雅黑"])
+    font.get_by_role("radio", name="Consolas").check()
+    expect(font.locator("select")).to_have_value("local:Consolas")
+    page.locator("#canvas").press("Control+z")
+    expect(font.locator("select")).to_have_value("system")
+    font.locator(".font-customize").click()
+    font.get_by_role("button", name="恢复默认").click()
+    font.get_by_role("button", name="保存预设").click()
+    expect(font.locator(".font-quick span")).to_have_text(["黑体", "宋体", "楷体", "微软雅黑"])
     font.get_by_role("radio",name="宋体").check()
     expect(font.locator("select")).to_have_value("simsun")
     page.locator("#canvas").press("Control+z")

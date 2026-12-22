@@ -5,7 +5,8 @@ import {ConnectorSample} from "./ConnectorTools.tsx";
 import {HeaderGlyph} from "./HeaderCanvasActions.tsx";
 import {isMindLayout,type MindLayout} from "../../core/document.ts";
 import {textFamilies} from "../../core/text-style.ts";
-import {fontChoice,fontChoices} from "../../platform/text-metrics.ts";
+import {defaultQuickFonts,quickFontName} from "../font-presets.ts";
+import {fontChoices} from "../../platform/text-metrics.ts";
 import {mindPalette} from "../../scene/mindmap-palette.ts";
 import {sectionColors} from "../../scene/section-layout.ts";
 
@@ -119,12 +120,15 @@ export const PropertyField=memo(function PropertyField({field:f}:{field:Property
         title={f.prefix+label} aria-label={f.prefix+label}/>)}
     </div>;
     case "font":return <details className="font-picker" data-custom="family">
-      <summary><span>字体</span><strong>{fontChoice(f.initial).label}</strong></summary>
+      <summary><span>字体</span><strong>{quickFontName(f.initial)}</strong>
+        <button type="button" className="font-customize" title="自定义常用字体">自定义</button>
+      </summary>
       <div className="font-options">
+        <div className="font-preset-help" role="status" hidden/>
         <div className="font-quick" role="group" aria-label="常用字体">
-          {(["simhei","simsun","kaiti","yahei"] as const).map(family=>
-            <label key={family}><input type="radio" name="textFamily" value={family} defaultChecked={family===f.initial}/>
-              <span style={{fontFamily:fontChoices[family].stack}}>{family==="simsun"?"宋体":fontChoices[family].label}</span></label>)}
+          {defaultQuickFonts.map(family=>
+            <label key={family}><input type="radio" name="textFamily"/>
+              <span style={{fontFamily:fontChoices[family].stack}}>{quickFontName(family)}</span></label>)}
         </div>
         <div className="font-sample" aria-hidden="true">山高水长 Aa 123</div>
         <select name="fontList" aria-label="全部字体" defaultValue={f.initial}>
@@ -139,6 +143,10 @@ export const PropertyField=memo(function PropertyField({field:f}:{field:Property
           <span role="status"/></div>
         <div className="font-manual" hidden><input name="localName" aria-label="本机字体名称" maxLength={128} placeholder="输入已安装的字体名称"/>
           <button type="button">应用</button></div>
+        <div className="font-preset-actions" hidden>
+          <button type="button" name="resetFonts">恢复默认</button>
+          <button type="button" name="saveFonts">保存预设</button>
+        </div>
       </div>
     </details>;
     case "switch":return <label className="property-switch"><span>{f.caption}</span><input type="checkbox" name={f.name} aria-label={f.caption}/></label>;

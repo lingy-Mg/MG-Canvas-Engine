@@ -1,10 +1,11 @@
 import {hasFont,planSelectionFont,selectionFamily} from "../features/object-font.ts";
 import type {EditorSession} from "../session/editor.ts";
-import type {LiveProperties} from "./property-draft.ts";
+import {syncPropertyInputs,type LiveProperties} from "./property-draft.ts";
 import {propertyWidget} from "./property-view.ts";
 import {isLocalFontName,isTextFamily,type TextFamily} from "../core/text-style.ts";
 import {fontChoice} from "../platform/text-metrics.ts";
 import {cachedFonts,installedFamilies} from "../platform/local-fonts.ts";
+import {defaultQuickFonts,quickFontName,readQuickFonts,replaceQuickFont,saveQuickFonts} from "./font-presets.ts";
 import {isTauri} from "@tauri-apps/api/core";
 
 export function fontPicker(parent:HTMLElement,initial:TextFamily,onChange:(input:HTMLElement)=>void,scope?:string){
@@ -12,29 +13,99 @@ export function fontPicker(parent:HTMLElement,initial:TextFamily,onChange:(input
   const summary=details.querySelector("summary")!,name=summary.querySelector("strong")!;
   if(scope)summary.querySelector("span")!.textContent=scope+"字体";
   const sample=details.querySelector<HTMLElement>(".font-sample")!;
-  const inputs=details.querySelectorAll<HTMLInputElement>(".font-quick input");
+  const quick=details.querySelector<HTMLElement>(".font-quick")!;
+  const inputs=Array.from(quick.querySelectorAll("input"));
+  const customize=details.querySelector<HTMLButtonElement>(".font-customize")!;
+  const actions=details.querySelector<HTMLElement>(".font-preset-actions")!;
+  const help=details.querySelector<HTMLElement>(".font-preset-help")!;
   const list=details.querySelector("select")!,local=list.querySelector("optgroup:last-child") as HTMLOptGroupElement;
-  const load=details.querySelector<HTMLButtonElement>('[name="loadFonts"]')!,status=details.querySelector<HTMLElement>('[role="status"]')!;
+  const load=details.querySelector<HTMLButtonElement>('[name="loadFonts"]')!,status=details.querySelector<HTMLElement>('.font-source [role="status"]')!;
   const manual=details.querySelector<HTMLElement>(".font-manual")!,field=manual.querySelector("input")!;
   let selected:TextFamily|undefined=initial,loaded=false;
-  function set(family?:TextFamily){
-    selected=family;
-    const face=family&&fontChoice(family);
-    name.textContent=family==="simsun"?"宋体":face?.label??"不同字体";
+  let shortcuts=readQuickFonts();
+  // A draft only changes the shortcut preview. Never publish it as an object edit.
+  let draft:{slot:number;fonts:readonly TextFamily[]}|undefined;
+  function showChoice(){
+    const family=draft?draft.fonts[draft.slot]:selected;
+    name.textContent=draft?"编辑常用字体":selected?quickFontName(selected):"不同字体";
+    name.style.fontFamily=!draft&&selected?fontChoice(selected).stack:"";
     summary.setAttribute("aria-label",summary.firstElementChild!.textContent+"，"+name.textContent);
-    sample.style.fontFamily=name.style.fontFamily=face?.stack??"";
-    sample.textContent=face?"山高水长 Aa 123":"选择后统一字体";
-    for(const input of inputs)input.checked=input.value===family;
+    sample.style.fontFamily=family?fontChoice(family).stack:"";
+    sample.textContent=family?"山高水长 Aa 123":"选择后统一字体";
+    inputs.forEach((input,i)=>{input.checked=draft?i===draft.slot:shortcuts[i]===family;});
     list.value=family??"";
     if(family?.startsWith("local:")&&!list.value){
-      local.hidden=false;local.append(new Option(face!.label,family));list.value=family;
+      local.hidden=false;local.append(new Option(fontChoice(family).label,family));list.value=family;
     }
   }
-  function choose(el:HTMLElement,value:string){
-    if(!isTextFamily(value)||selected===value)return;
-    set(value);onChange(el);
+  function renderShortcuts(){
+    const fonts=draft?.fonts??shortcuts;
+    details.toggleAttribute("data-customizing",!!draft);
+    actions.hidden=help.hidden=!draft;
+    help.textContent=draft?"先选一个位置，再从下拉列表中选择字体。":"";
+    customize.textContent=draft?"取消":"自定义";
+    customize.title=draft?"取消编辑常用字体":"自定义常用字体";
+    list.setAttribute("aria-label",draft?"替换快捷字体":"全部字体");
+    manual.querySelector("button")!.textContent=draft?"替换":"应用";
+    quick.classList.toggle("font-wide",fonts.some((font,i)=>{
+      const units=quickFontName(font).replace(/[^\x00-\x7f]/g,"xx").length;
+      return units>(i===3?8:6);
+    }));
+    inputs.forEach((input,i)=>{
+      const font=fonts[i],label=quickFontName(font),caption=input.nextElementSibling as HTMLElement;
+      input.value=font;input.title=label;
+      input.setAttribute("aria-label",draft?"第 "+(i+1)+" 个快捷字体，"+label:label);
+      caption.textContent=label;caption.style.fontFamily=fontChoice(font).stack;
+    });
+    showChoice();
   }
-  for(const input of inputs)input.onchange=()=>choose(input,input.value);
+  function set(family?:TextFamily){
+    selected=family;
+    showChoice();
+  }
+  function finish(){
+    draft=undefined;field.value="";
+    renderShortcuts();
+    // Remapped radio positions are a preference, not an unfinished inspector edit.
+    syncPropertyInputs(details);
+    if(details.open)customize.focus({preventScroll:true});
+  }
+  customize.onclick=e=>{
+    e.preventDefault();e.stopPropagation();
+    if(draft){finish();return;}
+    shortcuts=readQuickFonts();
+    draft={slot:0,fonts:shortcuts};
+    details.open=true;field.value="";
+    renderShortcuts();
+    inputs[0].focus({preventScroll:true});
+  };
+  actions.querySelector<HTMLButtonElement>('[name="resetFonts"]')!.onclick=()=>{
+    if(!draft)return;
+    draft={slot:0,fonts:defaultQuickFonts};
+    renderShortcuts();
+  };
+  actions.querySelector<HTMLButtonElement>('[name="saveFonts"]')!.onclick=()=>{
+    if(!draft)return;
+    if(!saveQuickFonts(draft.fonts)){help.textContent="无法保存，请检查本机存储权限。";return;}
+    shortcuts=draft.fonts;finish();
+  };
+  details.addEventListener("keydown",event=>{
+    if(!draft||event.isComposing)return;
+    if(event.key==="Escape"){event.preventDefault();event.stopPropagation();finish();}
+    if((event.ctrlKey||event.metaKey)&&/^[zy]$/i.test(event.key))event.stopPropagation();
+  });
+  function choose(el:HTMLElement,value:string){
+    if(!isTextFamily(value))return;
+    if(draft){
+      draft.fonts=replaceQuickFont(draft.fonts,draft.slot,value);
+      renderShortcuts();return;
+    }
+    if(selected!==value){set(value);onChange(el);}
+  }
+  inputs.forEach((input,i)=>input.onchange=()=>{
+    if(draft){draft.slot=i;field.value="";showChoice();}
+    else choose(input,shortcuts[i]);
+  });
   list.onchange=()=>choose(list,list.value);
   function apply(){
     const value=field.value.trim();
@@ -60,9 +131,11 @@ export function fontPicker(parent:HTMLElement,initial:TextFamily,onChange:(input
   }
   load.onclick=()=>void populate();
   details.ontoggle=()=>{
-    if(details.open&&!loaded&&(isTauri()||cachedFonts()))void populate(cachedFonts());
+    if(!details.open){if(draft)finish();return;}
+    if(!draft){shortcuts=readQuickFonts();renderShortcuts();}
+    if(!loaded&&(isTauri()||cachedFonts()))void populate(cachedFonts());
   };
-  set(initial);
+  renderShortcuts();
   return {get value(){return selected??initial;},set,reset(){set(initial);details.open=false;}};
 }
 
