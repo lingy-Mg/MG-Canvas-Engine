@@ -13,6 +13,7 @@ import type {DrawGroup,Scene} from "../scene/board.ts";
 import {localRect,topicPlacement} from "../scene/topic-placement.ts";
 import {topicBranchProfile} from "../renderers/topic-branch.ts";
 import type {ScreenArea} from "./text-format-bar.ts";
+import type {NoteStyle} from "./settings-catalog.ts";
 
 const noteText=localized(()=>({
   topic:tr("脑图主题"),
@@ -30,8 +31,12 @@ const bubbleSides=[["right","left"],["top","bottom"],["left","right"],["bottom",
 const noteSides=[bubbleSides[3],...bubbleSides.slice(0,3)];
 type TailSide=typeof bubbleSides[number][1];
 type BubblePlacement={area:ScreenArea;from:Point;to:Point;tail:TailSide;size:BubbleSize};
-const lineHeight=20,fontSize=13,textInset=14;
-const normalWidth=168,compactWidth=108;
+const lineHeight=20,fontSize=13;
+// Keep the available text column constant when adding the card icon and padding.
+const noteMetrics={
+  margin:{inset:14,vertical:6,previewWidth:168},
+  card:{inset:40,vertical:12,previewWidth:204},
+};
 const pin:BubbleSize={width:28,height:28,text:""};
 const svgNS="http://www.w3.org/2000/svg";
 const notedTopics=new WeakMap<Readonly<Record<Id,Topic>>,readonly Topic[]>();
@@ -68,11 +73,12 @@ export function noteOverlapsMindBranches(group:DrawGroup,region:Rect,curvesOnly=
     segments.some(segment=>segmentDistance(segment,bounds,radius)<=radius));
 }
 
-export function noteBubbleSize(note:string,width:number,maxLines:number,measure:(text:string)=>number):BubbleSize{
+export function noteBubbleSize(note:string,width:number,maxLines:number,measure:(text:string)=>number,style:NoteStyle="margin"):BubbleSize{
+  const {inset:textInset,vertical}=noteMetrics[style];
   const full=note.trim(),prefix=graphemePrefix(full,240);
   const rows=textRows(prefix,width-textInset,fontSize,{measure,maxLines,wordWrap:true,truncated:prefix!==full});
   return {width:Math.min(width,Math.ceil(Math.max(0,...rows.map(measure)))+textInset),
-    height:6+rows.length*lineHeight,text:rows.join("\n")};
+    height:vertical+rows.length*lineHeight,text:rows.join("\n")};
 }
 
 export function placeNoteBubble(anchor:ScreenArea,viewport:ScreenArea,sizes:readonly BubbleSize[],
@@ -89,7 +95,7 @@ export function placeNoteBubble(anchor:ScreenArea,viewport:ScreenArea,sizes:read
         for(const [side,tail] of mode==="guide"?bubbleSides:noteSides){
           const vertical=side==="top"||side==="bottom";
           if(inline&&Math.abs(shift)>(vertical?width:height)/2)continue;
-          const origin=mode==="summary"&&size.text&&width<=anchor.right-anchor.left?anchor.left:x-width/2;
+          const origin=inline||mode==="summary"&&size.text?anchor.left:x-width/2;
           const left=vertical?clamp(origin+shift,viewport.left,viewport.right-width):
             side==="right"?anchor.right+gap:anchor.left-gap-width;
           const top=vertical?(side==="bottom"?anchor.bottom+gap:anchor.top-gap-height):
@@ -156,10 +162,23 @@ export function noteAnchor(group:DrawGroup,camera:Camera,kind:BoardObject["kind"
   return kind==="connector"?connectorArea(group,camera):screenArea(group.bounds,camera);
 }
 
+type NoteOrigin={anchor:ScreenArea;area:ScreenArea;tail:TailSide};
+
 export function noteEditorPosition(anchor:ScreenArea|undefined,frame:ScreenArea,width:number,height:number,
-  blocked:(area:ScreenArea)=>boolean){
+  blocked:(area:ScreenArea)=>boolean,origin?:NoteOrigin){
   // Keep the draft accessible even when zooming past its owner or viewing a hidden layer.
   if(anchor&&overlaps(anchor,frame)){
+    // Grow the chosen note in place. Track the owner's facing edge during pan and zoom.
+    if(origin){
+      const {area,tail,anchor:before}=origin;
+      const x=tail==="right"?anchor.left-before.left+area.right-width:
+        tail==="left"?anchor.right-before.right+area.left:anchor.left-before.left+area.left;
+      const y=tail==="bottom"?anchor.top-before.top+area.bottom-height:
+        tail==="top"?anchor.bottom-before.bottom+area.top:anchor.top-before.top+area.top;
+      const left=clamp(x,frame.left,frame.right-width),top=clamp(y,frame.top,frame.bottom-height);
+      const next={left,top,right:left+width,bottom:top+height};
+      if(!overlaps(next,anchor)&&!blocked(next))return {left,top,tail};
+    }
     const sizes=[{width,height,text:""}];
     const spot=placeNoteBubble(anchor,frame,sizes,blocked,"editor")??placeNoteBubble(anchor,frame,sizes,()=>false,"editor");
     if(spot)return {left:spot.area.left,top:spot.area.top,tail:spot.tail};
@@ -218,6 +237,7 @@ type NoteControl={
 };
 
 export class ElementNoteBubbles{
+  private style:NoteStyle="margin";
   private layer=document.createElement("div");
   private lines=document.createElementNS(svgNS,"svg");
   private controls=new Map<string,NoteControl>();
@@ -250,6 +270,19 @@ export class ElementNoteBubbles{
     });
   }
   refreshLabels(){this.layer.setAttribute("aria-label",tr("画布元素备注"));}
+  setStyle(style:NoteStyle){
+    if(this.style===style)return;
+    this.style=style;this.summaries.clear();this.preview.remove();
+  }
+  editOrigin(ref:ElementNoteRef):NoteOrigin|undefined{
+    const control=this.controls.get(elementNoteKey(ref));
+    if(!control)return;
+    const {spot,button,target}=control;
+    const element=this.preview.parentElement===button?this.preview:button;
+    const frame=this.layer.getBoundingClientRect(),box=element.getBoundingClientRect();
+    const area={left:box.left-frame.left,right:box.right-frame.left,top:box.top-frame.top,bottom:box.bottom-frame.top};
+    return {area,anchor:target.area,tail:spot.tail};
+  }
   owns(target:EventTarget|null){return target instanceof Node&&this.layer.contains(target);}
   clearSelection(){
     if(!this.selected.size)return;
@@ -299,7 +332,8 @@ export class ElementNoteBubbles{
     let sizes=this.summaries.get(note);
     if(!sizes){
       const measure=(text:string)=>this.measure?.measureText(text).width??text.length*fontSize;
-      const full=noteBubbleSize(note,normalWidth,1,measure),compact=noteBubbleSize(note,compactWidth,1,measure);
+      const {inset}=noteMetrics[this.style];
+      const full=noteBubbleSize(note,154+inset,1,measure,this.style),compact=noteBubbleSize(note,94+inset,1,measure,this.style);
       sizes=full.text===compact.text?[full,pin]:[full,compact,pin];
       if(this.summaries.size>=256)this.summaries.clear();
       this.summaries.set(note,sizes);
@@ -339,7 +373,7 @@ export class ElementNoteBubbles{
       preview.scrollTop=0;
     }
     if(previewText.textContent!==target.note)previewText.textContent=target.note;
-    preview.style.maxWidth=Math.min(204,frame.right-frame.left)+"px";
+    preview.style.maxWidth=Math.min(noteMetrics[this.style].previewWidth,frame.right-frame.left)+"px";
     const {left,top,maxHeight}=notePreviewPosition(spot.area,frame,spot.tail,preview.offsetWidth,
       Math.min(150,preview.scrollHeight),this.occupied);
     preview.style.left=left+"px";preview.style.top=top+"px";

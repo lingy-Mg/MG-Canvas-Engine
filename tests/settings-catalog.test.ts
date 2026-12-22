@@ -1,7 +1,7 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {visibleSettings,settingsFor,type SettingsSurface} from "../app/settings-catalog.ts";
-import {bindCanvasBackground,bindCanvasSwitch} from "../app/canvas-preferences.ts";
+import {bindCanvasBackground,bindCanvasSwitch,bindNoteStyle} from "../app/canvas-preferences.ts";
 import {WorkspaceUI} from "../app/react/workspace-ui.ts";
 
 function results(surface:SettingsSurface,query=""):string[]{
@@ -16,6 +16,8 @@ test("settings expose only the controls available on the current surface",()=>{
     assert.equal(new Set(ids).size,ids.length);
     assert.equal(ids.includes("navigation"),surface==="android");
     assert.deepEqual(results(surface,"默认字体"),["defaultFont"]);
+    for(const word of ["备注样式","无框旁注","悬浮卡片","floating card"])
+      assert.deepEqual(results(surface,word),["noteStyle"]);
     assert.deepEqual(results(surface,"手绘"),["drawingTheme"]);
     assert.deepEqual(results(surface,"excalidraw"),["drawingTheme"]);
     assert.deepEqual(results(surface,"可编程控件"),["programming"]);
@@ -78,6 +80,16 @@ test("canvas preferences restore legacy values, sync without echo and tolerate u
     storage("mg-canvas:workspace-smooth-zoom","off");
     assert.deepEqual(zoom,[false,true,false]);
     bindCanvasBackground(ui,lifetime.signal,pattern=>patterns.push(pattern));
+    const styles:string[]=[];
+    const noteKey="mg-canvas:workspace-note-style";
+    saved.set(noteKey,"card");
+    bindNoteStyle(ui,lifetime.signal,mode=>styles.push(mode));
+    assert.equal(ui.control("note-style-card").read().checked,true);
+    storage(noteKey,"obsolete");
+    assert.equal(ui.control("note-style-margin").read().checked,true);
+    ui.dispatch("note-style-card","change",new Event("change"));
+    assert.equal(ui.control("note-style-margin").read().checked,false);
+    assert.equal(writes.pop(),noteKey+"=card");
     const grid:boolean[]=[];
     const programming:boolean[]=[];
     bindCanvasSwitch(ui,lifetime.signal,"programmable-controls",enabled=>programming.push(enabled));
@@ -107,6 +119,8 @@ test("canvas preferences restore legacy values, sync without echo and tolerate u
     assert.deepEqual(grid,[false,true,false]);
     assert.equal(ui.canvasBackground.read(),"dots");
     lifetime.abort();
+    storage(noteKey,"card");
+    assert.deepEqual(styles,["card","margin","card","margin"]);
     storage("mg-canvas:workspace-grid","off");
     assert.deepEqual(patterns,["dots","none","dots","isometric","lines","none","dots"]);
     assert.deepEqual(writes,["mg-canvas:workspace-smooth-zoom=on","mg-canvas:programmable-controls=off","mg-canvas:workspace-grid-snap=on","mg-canvas:workspace-drag-snap=off",

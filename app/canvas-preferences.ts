@@ -1,6 +1,6 @@
 import type {WorkspaceUI} from "./react/workspace-ui.ts";
 import type {CanvasBackground} from "../platform/theme.ts";
-import {backgrounds} from "./settings-catalog.ts";
+import {backgrounds,noteStyles,type NoteStyle} from "./settings-catalog.ts";
 
 // Keep the existing snap and Android navigation encodings for installed workspaces.
 const switches={
@@ -48,6 +48,15 @@ export function bindCanvasSwitch(ui:WorkspaceUI,signal:AbortSignal,id:keyof type
   const toggle=(event?:MouseEvent)=>pref.set(!pref.value,event);
   ui.on(id,"click",toggle);
   return toggle;
+}
+
+export function bindNoteStyle(ui:WorkspaceUI,signal:AbortSignal,apply:(style:NoteStyle)=>void){
+  const pref=preference<NoteStyle>(signal,"mg-canvas:workspace-note-style",
+    raw=>raw==="card"?"card":"margin",style=>style,style=>{
+      for(const [mode] of noteStyles)ui.patch("note-style-"+mode,{checked:mode===style});
+      apply(style);
+    });
+  for(const [mode] of noteStyles)ui.on("note-style-"+mode,"change",()=>pref.set(mode));
 }
 
 export function bindCanvasBackground(ui:WorkspaceUI,signal:AbortSignal,apply:(pattern:CanvasBackground)=>void){

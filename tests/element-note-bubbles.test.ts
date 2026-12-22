@@ -30,6 +30,27 @@ test("one-line notes stay below the node, with an ellipsis for a second line or 
   assert.equal(placeNoteBubble(anchor,viewport,[size],area=>area.top>=anchor.bottom,"summary")?.tail,"left");
 });
 
+test("the card reserves space for its icon while both styles keep the same text column",()=>{
+  const plain=noteBubbleSize("领券时请填写日期",168,1,measure,"margin");
+  const card=noteBubbleSize("领券时请填写日期",194,1,measure,"card");
+  assert.equal(plain.text,card.text);
+  assert.equal(card.width-plain.width,26);
+  assert.equal(card.height-plain.height,6);
+});
+
+test("editing keeps the preview origin as the owner moves and repositions only if blocked",()=>{
+  const anchor={left:40,top:40,right:180,bottom:96};
+  const area={left:40,top:107,right:165,bottom:153};
+  const origin={anchor,area,tail:"top" as const};
+  for(const width of [160,204,248]){
+    const moved={left:52,top:30,right:192,bottom:86};
+    assert.deepEqual(noteEditorPosition(moved,viewport,width,80,()=>false,origin),{left:52,top:97,tail:"top"});
+  }
+  const other=noteEditorPosition(anchor,viewport,160,80,box=>box.top>=anchor.bottom,origin);
+  assert.equal(other.tail,"left");
+  assert(other.left>anchor.right);
+});
+
 test("expanded notes cover the original hit area and stay clear of the dock at the viewport edge",()=>{
   const area={left:245,right:352,top:171,bottom:197},dock={left:15,right:345,top:204,bottom:236};
   const pos=notePreviewPosition(area,viewport,"top",204,150,[dock]);

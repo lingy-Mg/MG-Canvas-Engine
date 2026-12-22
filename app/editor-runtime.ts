@@ -26,7 +26,7 @@ import {CanvasCodeCopies} from "./canvas-code-copies.ts";
 import {placementBox,stickyColors,PlacementPreview} from "./text-placement.ts";
 import {bindCreationPreferences} from "./creation-preferences.ts";
 import {readComponentDock} from "./component-dock.ts";
-import {bindCanvasBackground,bindCanvasSwitch} from "./canvas-preferences.ts";
+import {bindCanvasBackground,bindCanvasSwitch,bindNoteStyle} from "./canvas-preferences.ts";
 import {themes} from "./settings-catalog.ts";
 import {drawingTheme,drawingThemes} from "../renderers/drawing-theme.ts";
 import {placementDragged} from "../features/placement.ts";
@@ -608,6 +608,11 @@ function syncSnapping(){
   editor.setSnapping(snapMoves,snapGrid?ui.canvasBackground.read():"none");
   if(mounted){updateChrome();paintPlacement();}
 }
+bindNoteStyle(ui,lifetime.signal,style=>{
+  viewport.dataset.noteStyle=style;
+  elementNoteBubbles.setStyle(style);
+  if(mounted){placeNoteEditor();invalidate();}
+});
 bindCanvasBackground(ui,lifetime.signal,pattern=>{
   view.setBackground(pattern);
   cameraRaster.setBackground(pattern);
@@ -2397,6 +2402,7 @@ function centerPracticeParent(){
   const {at,width:topicWidth,height:topicHeight}=row.box;
   editor.setCamera({zoom:1,offset:{x:(width-topicWidth)/2-at.x,y:(height-topicHeight)/2-at.y}});
 }
+let noteOrigin:ReturnType<ElementNoteBubbles["editOrigin"]>;
 function placeNoteEditor(){
   const view=activeNote();
   if(!view||noteEditor.hidden)return;
@@ -2425,7 +2431,7 @@ function placeNoteEditor(){
     const region={min:screenToWorld({x:area.left-4,y:area.top-4},editor.camera),
       max:screenToWorld({x:area.right+4,y:area.bottom+4},editor.camera)};
     return marqueeHit(projector.query(region,scenePatch),region,new Map()).length>0;
-  });
+  },noteOrigin);
   noteEditor.style.transform="translate("+spot.left+"px,"+spot.top+"px)";
   if(spot.tail)noteEditor.dataset.tail=spot.tail;else delete noteEditor.dataset.tail;
 }
@@ -5831,6 +5837,9 @@ function openElementNotes(ref:ElementNoteRef){
   if(notesBlocked()||activeNote())return;
   const generation=editor.generation,entry=noteEntry(editor,ref);
   if(!entry||entry.readOnly&&!entry.note)return;
+  noteOrigin=outlineEditor.active||notesDialog.open?undefined:elementNoteBubbles.editOrigin(ref);
+  const width=noteOrigin?noteOrigin.area.right-noteOrigin.area.left:204;
+  noteEditor.style.setProperty("--note-card-width",Math.max(160,Math.min(204,width))+"px");
   dismissArrange();formatBar.close();
   if(notesDialog.open){
     notesDialog.close();

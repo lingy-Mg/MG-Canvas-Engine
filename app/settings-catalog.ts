@@ -5,6 +5,8 @@ import {drawingThemes} from "../renderers/drawing-theme.ts";
 export type SettingsSurface="windows"|"native"|"web"|"android";
 
 export const themes=localized(()=>([["light",tr("浅色"),"sun"],["dark",tr("深色"),"moon"],["system",tr("跟随系统"),"display"]] as const));
+export const noteStyles=localized(()=>([["margin",tr("无框旁注")],["card",tr("悬浮卡片")]] as const));
+export type NoteStyle=typeof noteStyles[number][0];
 export const backgrounds=localized(()=>([
   ["none",tr("空白")],["dots",tr("点阵")],["grid",tr("方格")],["lines",tr("横线")],["cross",tr("十字")],["isometric",tr("等距网格")],
 ] as const satisfies readonly (readonly [CanvasBackground,string])[]));
@@ -14,6 +16,9 @@ const catalog=localized(()=>([
     {title:tr("外观"),items:[
       {id:"theme",label:tr("主题"),terms:"浅色 深色 跟随系统 外观跟随系统 明暗 亮色 暗色 夜间 颜色 配色 light dark system theme"},
       {id:"language",label:tr("界面语言"),terms:"界面语言 简体中文 英语 英文 中英 language english chinese"},
+    ]},
+    {title:tr("备注样式"),items:[
+      {id:"noteStyle",label:tr("备注样式"),terms:"无框旁注 悬浮卡片 备注显示 行内编辑 note style inline floating card"},
     ]},
     {title:tr("绘图风格"),items:[
       {id:"drawingTheme",label:tr("绘图风格"),terms:"画板主题 手绘风格 线条 排线 草图 Excalidraw "+drawingThemes.map(t=>t.label+" "+t.id).join(" "),

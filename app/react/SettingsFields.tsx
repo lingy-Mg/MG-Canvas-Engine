@@ -5,7 +5,7 @@ import {styleKeys,styleNames} from "../../features/creation-styles.ts";
 import {DESKTOP_IDLE_SAVE_MS} from "../desktop-autosave.ts";
 import {frameRates} from "../frame-pace.ts";
 import {placementLevels} from "../text-placement.ts";
-import {backgrounds,themes,type Setting,type SettingsSurface} from "../settings-catalog.ts";
+import {backgrounds,noteStyles,themes,type Setting,type SettingsSurface} from "../settings-catalog.ts";
 import type {CanvasBackground} from "../../platform/theme.ts";
 import {drawingThemes} from "../../renderers/drawing-theme.ts";
 import {CanvasView} from "../../renderers/canvas2d/canvas.ts";
@@ -54,6 +54,19 @@ function LanguageChoice({label}:{label:string}){
       <HeaderGlyph name="chevron"/>
     </span>
   </label>;
+}
+
+function NoteStyleChoices({label}:{label:string}){
+  return <div className="settings-themes note-styles" role="radiogroup" aria-label={label}>
+    {noteStyles.map(([mode,title])=><label key={mode}>
+      <Control as="input" id={"note-style-"+mode} type="radio" name="note-style" value={mode}/>
+      <span className="note-style-preview" data-note-style={mode} aria-hidden="true">
+        <span className="note-style-sample"><HeaderGlyph name="note"/>{tr("备注内容")}</span>
+        <span className="theme-check"><HeaderGlyph name="check"/></span>
+      </span>
+      <span className="theme-label">{title}</span>
+    </label>)}
+  </div>;
 }
 
 function Appearance(){
@@ -242,6 +255,7 @@ const FieldControl=memo(function FieldControl({item,surface}:FieldProps){
   const label=item.label;
   switch(item.id){
     case "theme":return <Appearance/>;
+    case "noteStyle":return <NoteStyleChoices label={label}/>;
     case "drawingTheme":return <DrawingChoices label={label} hint={item.hint}/>;
     case "language":return <LanguageChoice label={label}/>;
     case "dock":return <DockEntry label={label}/>;

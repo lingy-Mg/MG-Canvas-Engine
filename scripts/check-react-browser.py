@@ -337,7 +337,9 @@ def verify_element_notes(context, url):
     expect(field).to_be_focused()
     expect(tool).to_have_attribute("aria-expanded", "true")
     expect(page.locator("#flow-help")).to_contain_text("Esc 取消")
-    assert inline.bounding_box()["width"] <= 220
+    expect(page.locator("#viewport")).to_have_attribute("data-note-style", "margin")
+    expect(inline.locator(".element-note-entry > svg")).to_be_hidden()
+    assert inline.evaluate("el => getComputedStyle(el).boxShadow === 'none'")
     expect(more).to_have_attribute("aria-expanded", "false")
     expect(inline.locator("#element-note-options")).to_be_hidden()
     assert inline.get_attribute("data-tail") in {"left", "right", "top", "bottom"}
@@ -381,6 +383,8 @@ def verify_element_notes(context, url):
     peek = canvas_notes.locator(".element-note-peek")
     short_bubble.hover()
     expect(peek).to_have_text("补充凭据\n三天内回传")
+    expect(peek.locator("svg")).to_be_hidden()
+    assert peek.evaluate("el => getComputedStyle(el).boxShadow === 'none'")
     expect(inline).to_be_hidden()
     assert peek.bounding_box()["width"] <= 204
     peek.hover()
@@ -526,6 +530,37 @@ def verify_element_notes(context, url):
     page.set_viewport_size({"width": 1200, "height": 800})
     page.locator("#undo").click()
     assert objects() == reopened
+    # Switching the workspace preference keeps both the note and its position through editing.
+    reopen(json.dumps({"format": "mg-canvas.project", "version": 3, "id": "note-styles", "objects": [
+        {"id": "send", "kind": "shape", "at": {"x": 0, "y": 0}, "label": "提交", "note": "补充凭据\n三天内回传"}
+    ]}).encode())
+    for style in ("card", "margin"):
+        open_header_disclosure(page, "diagnostics")
+        choices = page.get_by_role("radiogroup", name="备注样式")
+        expect(choices.get_by_role("radio", name="无框旁注")).to_be_checked(checked=style == "card")
+        choices.get_by_role("radio", name="悬浮卡片" if style == "card" else "无框旁注").check()
+        page.locator("#view-settings-close").click()
+        expect(page.locator("#viewport")).to_have_attribute("data-note-style", style)
+        assert page.evaluate("localStorage.getItem('mg-canvas:workspace-note-style')") == style
+        expect(short_bubble.locator("svg")).to_be_visible(visible=style == "card")
+        assert short_bubble.evaluate("el => getComputedStyle(el).boxShadow !== 'none'") == (style == "card")
+        start = short_bubble.locator(":scope > span").bounding_box()
+        short_bubble.hover()
+        expect(peek.locator("svg")).to_be_visible(visible=style == "card")
+        expanded = peek.locator("span").bounding_box()
+        peek.click()
+        expect(field).to_have_value("补充凭据\n三天内回传")
+        expect(inline.locator(".element-note-entry > svg")).to_be_visible(visible=style == "card")
+        assert inline.evaluate("el => getComputedStyle(el).boxShadow !== 'none'") == (style == "card")
+        if style == "card":
+            assert inline.bounding_box()["width"] <= 204
+        for box in (expanded, field.bounding_box()):
+            assert all(abs(box[axis] - start[axis]) < 1.5 for axis in ("x", "y")), (style, start, box)
+        field.fill("试写")
+        field.press("Escape")
+        page.mouse.move(5, 5)
+        expect(short_bubble).to_have_text("补充凭据…")
+        expect(page.locator("#undo")).to_be_disabled()
     assert not errors, errors
     page.close()
 

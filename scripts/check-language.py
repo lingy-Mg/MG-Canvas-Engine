@@ -30,6 +30,9 @@ def switch(page, language):
     settings(page).select_option(language)
     expect(page.locator("html")).to_have_attribute("lang", language)
     expect(page.locator("#workspace-language")).to_have_value(language)
+    labels = ("Inline note", "Floating card") if language == "en" else ("无框旁注", "悬浮卡片")
+    for mode, label in zip(("margin", "card"), labels):
+        expect(page.locator("#note-style-" + mode)).to_have_accessible_name(label)
     page.locator("#view-settings-close").click()
 
 
@@ -57,6 +60,7 @@ def check(browser, url):
         }""")
         page.goto(url)
         expect(page.locator("#tool-shapes")).to_contain_text("图形")
+        page.wait_for_function("typeof window.mgCanvasTools?.callTool === 'function'")
         initial = read(page)
         title = page.locator("#project-title").inner_text()
         # Modify one demo shape so that losing the active editor would be observable.

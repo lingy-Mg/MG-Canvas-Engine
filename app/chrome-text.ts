@@ -4,7 +4,7 @@ import {localized,tr} from "./i18n.ts";
 // at startup or when the user switches the workspace language.
 export const chromeText=localized(()=>({
   noteReadOnly:tr("只读备注 · 点别处收起"),
-  noteTouch:tr("点别处保存备注 · 点 × 取消"),
+  noteTouch:tr("点 ✓ 或点别处保存备注"),
   noteLine:tr("Enter 换行 · "),
   noteSave:tr("+Enter 或点别处保存 · Esc 取消"),
   noteSelect:tr("请先单选一个脑图主题、流程节点或连线，再添加备注"),
