@@ -74,6 +74,7 @@ function Toolbar({desktop}:{desktop:boolean}){
     <div className="zen-space" data-tauri-drag-region={desktop&&!fullscreen?"":undefined}/>
     <Action command="save" label={tr("保存")} icon="save" busy={saving["aria-busy"]===true}/>
     <Action command="fullscreen" label={fullscreen?tr("退出全屏"):tr("进入全屏")} icon={fullscreen?"exit-fullscreen":"fullscreen"}/>
+    {desktop&&<Action command="desktop-settings-open" label={tr("设置")} icon="settings"/>}
     <Action command="zen-mode" label={tr("退出禅模式")} icon="zen" active/>
     {saving.caption&&<output role="alert">{saving.caption}</output>}
   </header>;

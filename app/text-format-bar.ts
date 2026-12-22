@@ -246,12 +246,13 @@ export class TextFormatBar{
   }
   configure(owner:string,sections:ObjectSection[],actions:HTMLElement[]=[],mindDock=false){
     const newOwner=owner!==this.owner||mindDock!==this.dockProperties;
+    const resetScroll=newOwner&&this.owner!=="";
     const previous=!newOwner&&this.open?.fields?this.open:undefined;
     if(newOwner||this.open?.fields&&!previous?.context)this.close();
     this.owner=owner;this.dockProperties=mindDock;
     this.sections=sections;
     this.actions=actions;this.renderControls(true);
-    if(newOwner)this.strip.scrollLeft=0;
+    if(resetScroll)this.strip.scrollLeft=0;
     if(previous?.context){
       const section=this.objectSections.find(s=>s.key===previous.key);
       if(section)this.openFields(section.key,section.label);else this.close();

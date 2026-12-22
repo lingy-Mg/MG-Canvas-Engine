@@ -54,6 +54,7 @@ export function componentPanel(host:Host,actions:ComponentActions){
     root,
     visible:()=>!root.hidden,
     open(focusTitle){
+      host.componentDock.desktop?.select("properties");
       closed=closedMultiple=undefined;
       sync();
       if(root.hidden)return;
@@ -76,6 +77,7 @@ export function componentPanel(host:Host,actions:ComponentActions){
     multiple=undefined;layout?.dispose();layout=undefined;
     geometry?.dispose();geometry=undefined;
     closed=current?.id;current=undefined;visible(false);
+    if(restore)host.componentDock.desktop?.close("properties");
     if(restore&&moved&&e.camera===moved.after&&!e.busy)e.setCamera(moved.before);
     moved=undefined;
   };
@@ -102,12 +104,13 @@ export function componentPanel(host:Host,actions:ComponentActions){
   function mountLayout(){
     if(layout&&geometry)geometry.position.append(layout.root);
   }
-  function show(item:Component,force=false){
+  function show(item:Component,force=false,revealTab=force){
     // F2 and the edit affordance may select the entire group.
     if(e.selectedIds.length!==1||e.selection!==item.id||e.selectionLocked||e.isHidden(item.id)){
       if(force)inspector.open();
       return;
     }
+    if(revealTab)host.componentDock.desktop?.select("properties");
     if(!force&&item.id===closed)return;
     if(!force&&current===item){refreshGeometry(item.id);return;}
     studio?.dispose();studio=undefined;
@@ -361,12 +364,16 @@ export function componentPanel(host:Host,actions:ComponentActions){
     const {id,interaction:{kind}}=current,generation=e.generation;
     // Keep the selection in sight. Moving the camera here never writes the board.
     requestAnimationFrame(()=>{
-      if(root.hidden||current?.id!==id||e.generation!==generation||e.busy||host.signal.aborted)return;
+      if(root.hidden||root.hasAttribute("data-panel-covered")||current?.id!==id||e.generation!==generation||e.busy||host.signal.aborted)return;
       const face=view.querySelector<HTMLElement>('.mc-widget[data-id="'+CSS.escape(id)+'"]');
       if(!face)return;
       const area=host.canvas.getBoundingClientRect(),obstacle=root.getBoundingClientRect();
       let rect=face.getBoundingClientRect();
-      const bottomSheet=obstacle.width>area.width*.7;
+      if(!obstacle.width)return;
+      const desktop=host.componentDock.desktop,bottomSheet=!desktop&&obstacle.width>area.width*.7;
+      const occupied=desktop?.insets(area.width);
+      const leftEdge=area.left+(occupied?.left??0),rightEdge=occupied?area.right-occupied.right:obstacle.left;
+      if(desktop&&rightEdge-leftEdge===area.width)return;
       // A price or readout often sits to the right of its button. Include the
       // app's visible outputs only if the whole span fits at the user's zoom.
       if(!bottomSheet&&studio?.canReuse&&current.interaction.aliases){
@@ -377,15 +384,17 @@ export function componentPanel(host:Host,actions:ComponentActions){
           const a=worldToScreen(box.min,e.camera),b=worldToScreen(box.max,e.camera);
           const x=Math.min(rect.left,area.left+a.x),right=Math.max(rect.right,area.left+b.x);
           const y=Math.min(rect.top,area.top+a.y),bottom=Math.max(rect.bottom,area.top+b.y);
-          if(right-x<=obstacle.left-area.left-32)rect=new DOMRect(x,y,right-x,bottom-y);
+          if(right-x<=rightEdge-leftEdge-32)rect=new DOMRect(x,y,right-x,bottom-y);
         }
       }
       const left=bottomSheet&&kind==="gantt"?Math.min(0,Math.max(area.left+12-rect.left,area.right-12-rect.right)):0;
-      if(!left&&(rect.right<obstacle.left-16||rect.bottom<obstacle.top-16||rect.top>obstacle.bottom+16))return;
+      if(!left&&(rect.right<obstacle.left-16||rect.left>obstacle.right+16||rect.bottom<obstacle.top-16||rect.top>obstacle.bottom+16))return;
       const before=moved&&e.camera===moved.after?moved.before:e.camera;
       if(bottomSheet){
         e.pan({x:left,y:Math.min(0,Math.max(area.top+16-rect.top,obstacle.top-16-rect.bottom))});
-      }else e.pan({x:Math.min(0,Math.max(area.left+16-rect.left,obstacle.left-16-rect.right)),y:0});
+      }else if(desktop&&root.dataset.panelSide==="left"){
+        e.pan({x:Math.max(0,Math.min(leftEdge+16-rect.left,rightEdge-16-rect.right)),y:0});
+      }else e.pan({x:Math.min(0,Math.max(leftEdge+16-rect.left,rightEdge-16-rect.right)),y:0});
       moved={before,after:e.camera};
     });
   }
@@ -423,7 +432,7 @@ export function componentPanel(host:Host,actions:ComponentActions){
   function refreshLabels(){
     root.setAttribute("aria-label",tr("组件属性"));
     if(!root.hidden){
-      if(current)show(current,true);
+      if(current)show(current,true,false);
       else{multiple=undefined;sync();}
     }
   }

@@ -66,7 +66,9 @@ export function componentSurface(host:Host,actions:ComponentActions){
   }
   function toggle(){openComponents(host);}
   function arm(entry:LibraryItem,b:HTMLElement){
-    cancel();host.prepareComponentDrag?.();panel.hide();
+    cancel();host.prepareComponentDrag?.();
+    // Keep a covered inspector mounted so a new drag does not shift the shared tabs.
+    if(host.componentDock.desktop?.visible("properties")!==false)panel.hide();
     pending=entry;view.dataset.componentPick=entry.kind;
     previewItem=fromLibrary(entry,"preview",{x:0,y:0});
     b.setAttribute("aria-pressed","true");
@@ -94,7 +96,8 @@ export function componentSurface(host:Host,actions:ComponentActions){
     const placed=pending.variant==="default"||pending.label!==item.label?item:{...item,label:purpose};
     hideShelf();
     if(e.commitEdit({label:tr("添加")+purpose,patches:[{op:"putObject",value:placed}]},e.generation,[placed.id])){
-      panel.show(placed,true);canvas.focus({preventScroll:true});
+      // A placement updates the inspector without stealing the library tab.
+      panel.show(placed,!host.componentDock.desktop);canvas.focus({preventScroll:true});
     }else host.notify(tr("未能放置组件"),true);
   }
   const bar=el("div","","mc-filters"),tabs=el("div","","mc-families");

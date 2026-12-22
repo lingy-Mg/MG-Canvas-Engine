@@ -31,7 +31,7 @@ const shared={
 
 export async function buildDesktopEntry(outdir,options,exportPlugin,deferred){
   const {entryPoints,define,...base}=options;
-  const common={...base,define:{...define,__DESKTOP_SHARING__:"true"}};
+  const common={...base,define:{...define,__DESKTOP_SHARING__:"true",__DESKTOP_LAYOUT__:"true"}};
   const api=Object.entries(shared).map(([path,names])=>'export {'+names+'} from '+JSON.stringify(path)).join(";\n");
   const main=await build({...common,outfile:outdir+"/main.js",
     stdin:{contents:'import "./'+entryPoints[0]+'";\n'+api,resolveDir:process.cwd()},
@@ -61,7 +61,7 @@ export async function buildDesktopEntry(outdir,options,exportPlugin,deferred){
   const inputs=Object.keys(main.metafile.inputs);
   checkEditorInputs(inputs);
   const lazy=Object.keys(sharing.metafile.inputs).filter(file=>!file.startsWith("editor-api:"));
-  if([...inputs,...lazy].some(file=>file.startsWith("tests/")||file==="app/english.ts")||
+  if([...inputs,...lazy].some(file=>file.startsWith("tests/")||file==="app/english.ts"||file==="app/layout-editor.ts")||
      lazy.some(file=>inputs.includes(file))||!lazy.includes("core/revision.ts")||
      !["react","react-dom"].every(name=>inputs.some(path=>path.startsWith("node_modules/"+name+"/")))){
     throw new Error("Expected separate desktop and collaboration modules with one copy of editor dependencies");

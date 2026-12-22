@@ -50,7 +50,8 @@ function drawer(host:Host,saveSelection:boolean){
   materials.prepend(panelGlyph("assets"));builtins.prepend(panelGlyph("controls"));
   if(browser){modes.append(materials,builtins);header.append(modes,browser.menu);}
   else header.append(panelGlyph("assets"),el("h2",tr("素材库")));
-  header.append(orient,x);
+  if(!state.desktop)header.append(orient);
+  header.append(x);
   const refresh=subscribeLanguage(()=>{
     panel.setAttribute("aria-label",tr("组件面板"));
     x.setAttribute("aria-label",tr("关闭"));
@@ -124,6 +125,7 @@ function drawer(host:Host,saveSelection:boolean){
 
 export function openComponents(host:Host,saveSelection=false,restore=false){
   const e=host.editor,existing=drawers.get(host.canvas);
+  if(!restore)host.componentDock.desktop?.select("components");
   if(existing){
     if(saveSelection)existing.save();
     else if(!restore){

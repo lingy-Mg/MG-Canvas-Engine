@@ -1,0 +1,71 @@
+/* A pane keeps its DOM and scroll position while its sibling owns the tab. */
+.windows-workspace #viewport>[data-panel-covered]{display:none!important}
+.windows-workspace #viewport{
+  --panel-edge-top:var(--below-second-row,var(--below-tools));
+  --panel-edge-bottom:var(--above-dock);
+  --panel-tab-height:38px;
+  --desktop-side-width:min(320px,calc(100% - 2 * var(--space)));
+}
+#workspace.windows-workspace #viewport>:is(#mind-quick-panel,#component-drawer,#component-properties:not(.mc-developing))[data-panel-side]{
+  --panel-offset:var(--panel-edge-top);
+  top:var(--panel-offset);bottom:auto;
+  width:var(--desktop-side-width);
+  max-height:calc(100% - var(--panel-offset) - var(--panel-edge-bottom));
+}
+#workspace.windows-workspace #viewport>#component-drawer[data-panel-side]:not([data-panel-tabbed]){
+  width:min(284px,calc(100% - 2 * var(--space)))
+}
+#workspace.windows-workspace #viewport>:is(#mind-quick-panel,#component-drawer,#component-properties:not(.mc-developing))[data-panel-tabbed]{
+  --panel-offset:calc(var(--panel-edge-top) + var(--panel-tab-height));
+  border-top-left-radius:0;border-top-right-radius:0
+}
+#workspace.windows-workspace #viewport>:is(#mind-quick-panel,#component-drawer,#component-properties,.desktop-panel-tabs)[data-panel-side=left]:not(.mc-developing){left:var(--space);right:auto}
+#workspace.windows-workspace #viewport>:is(#mind-quick-panel,#component-drawer,#component-properties,.desktop-panel-tabs)[data-panel-side=right]:not(.mc-developing){right:var(--space);left:auto}
+.windows-workspace #viewport>.desktop-panel-tabs{
+  position:absolute;z-index:10;display:flex;align-items:stretch;gap:3px;
+  width:var(--desktop-side-width);height:var(--panel-tab-height);top:var(--panel-edge-top);
+  box-sizing:border-box;padding:3px 4px;background:var(--surface);border:1px solid var(--line);
+  border-bottom:0;border-radius:var(--radius-panel) var(--radius-panel) 0 0;
+}
+.desktop-panel-tabs>button{
+  display:flex;gap:6px;justify-content:center;align-items:center;flex:1;min-width:0;
+  color:var(--secondary);font:500 13px var(--workspace-font,system-ui);border:0;
+  background:transparent;border-radius:var(--radius-control);white-space:nowrap
+}
+.desktop-panel-tabs>button:hover{background:var(--hover);color:var(--head)}
+.desktop-panel-tabs>button[aria-selected=true]{background:var(--soft);color:var(--accent-ink)}
+.desktop-panel-tabs>button:focus-visible{outline:2px solid var(--brand);outline-offset:-2px}
+.windows-workspace #viewport[data-panel-editing]>.desktop-panel-tabs{
+  border:1px solid var(--accent-line);border-radius:var(--radius-panel);box-shadow:var(--toolbar-shadow)
+}
+.desktop-panel-tabs>[data-layout-panel]{touch-action:none;cursor:grab;user-select:none}
+.desktop-panel-tabs>[data-layout-panel]:active{cursor:grabbing}
+.desktop-panel-tabs>[data-layout-panel]::before{
+  content:"";width:9px;height:16px;background:radial-gradient(currentColor 1px,transparent 1.5px) 0 0/4.5px 5px
+}
+.desktop-panel-tabs>[data-panel-off]{color:var(--muted)}
+.windows-workspace[data-zen] #viewport,
+.windows-workspace #viewport:has(#mind-workbench[data-open]){
+  --panel-edge-top:var(--space);--panel-edge-bottom:var(--space)
+}
+@media(min-width:881px){
+  .windows-workspace #viewport:has(#mind-quick-panel:not([hidden])) #mind-workbench[data-open]{
+    padding-inline-start:var(--layout-panel-left,0px);padding-inline-end:var(--layout-panel-right,0px)
+  }
+}
+@media(max-width:880px){
+  .windows-workspace #viewport[data-panel-editing]>.desktop-panel-tabs{
+    max-width:calc(50% - var(--space) - 4px)
+  }
+  .windows-workspace #viewport[data-panel-editing]>.desktop-panel-tabs:has(button+button){
+    max-width:var(--desktop-side-width)
+  }
+  .windows-workspace #viewport:has(#component-drawer.mc-dragging)>.desktop-panel-tabs,
+  .windows-workspace #viewport:has(#component-drawer.mc-dragging) #component-drawer>:not(.mc-catalog-drag){visibility:hidden}
+  .windows-workspace #viewport>#component-drawer.mc-dragging{
+    background:none;border-color:transparent;box-shadow:none;pointer-events:none
+  }
+}
+@media(any-pointer:coarse){
+  .windows-workspace #viewport{--panel-tab-height:50px}
+}

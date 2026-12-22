@@ -144,7 +144,7 @@ assert.deepEqual(await readFile(resolve(staged, "brand-icon.png")), await readFi
 const appAssets=await readdir(resolve(staged, "app"));
 assert(appAssets.includes("latex"));
 assert.deepEqual(appAssets.filter(name=>name!=="latex").sort(),
-  ["announcements.js", "avoidance.js", "board-html.js", "design-preview.js", "desktop-png.js", "handwriting.js", "interactions.js", "main.js", "mindmap-pdf.js", "mindmap-pptx.js", "share.css", "sharing.js", "style.css"]);
+  ["announcements.js", "avoidance.js", "board-html.js", "design-preview.js", "desktop-png.js", "handwriting.js", "interactions.js", "layout-editor.css", "layout-editor.js", "main.js", "mindmap-pdf.js", "mindmap-pptx.js", "share.css", "sharing.js", "style.css"]);
 for (const [path, references] of [
   ["index.html", ["./brand-icon.png", "./app/style.css", "./app/main.js"]],
   ["png-render.html", ["./app/desktop-png.js"]],
@@ -155,9 +155,14 @@ for (const [path, references] of [
   assert.deepEqual([...html.matchAll(/\b(?:src|href)\s*=\s*["']([^"']+)["']/gi)]
     .map((match) => match[1]).filter(ref=>!(/^#glyph-[a-z0-9-]+$/.test(ref)&&html.includes('id="'+ref.slice(1)+'"'))), references);
 }
-assert.deepEqual(await readFile(resolve(staged, "app/style.css")),
-  await readFile(resolve(root, "dist/app/style.css")));
+assert.equal(await read(resolve(staged, "app/style.css")),
+  (await Promise.all(["dist/app/style.css","app/desktop-layout.css","app/desktop-panels.css"].map(file=>read(resolve(root,file))))).join("\n"));
+assert.equal(await read(resolve(staged,"app/layout-editor.css")),await read(resolve(root,"app/layout-editor.css")));
 const nativeEditor = await readFile(resolve(staged, "app/main.js"));
+assert(nativeEditor.includes('import("./layout-editor.js")'));
+assert(!nativeEditor.includes("layout-editor-search"));
+assert(!/layout-editor-search|desktop-layout-presets/.test(await read(resolve(root,"dist/app/main.js"))));
+assert((await read(resolve(staged,"app/layout-editor.js"))).includes("openLayoutEditor"));
 assert(nativeEditor.includes('import("./latex/latex.js")'));
 assert(nativeEditor.includes('import("./interactions.js")'));
 assert(nativeEditor.includes('import("./avoidance.js")'));

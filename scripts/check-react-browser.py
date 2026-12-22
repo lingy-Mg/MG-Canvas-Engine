@@ -971,7 +971,7 @@ def verify_zen(page, native=False):
                      "#canvas-controls", "#desktop-history", "#desktop-theme-toggle", "#frame-meter", "#flow-help"):
         expect(page.locator(selector)).to_be_hidden()
     assert bar.bounding_box()["height"] == 37
-    expect(bar.get_by_role("button")).to_have_count(6)
+    expect(bar.get_by_role("button")).to_have_count(7 if native else 6)
     canvas.dispatch_event("keydown", {"key": "F11", "shiftKey": True, "repeat": True})
     expect(bar).to_be_visible()
     canvas.press("F11")
@@ -988,7 +988,9 @@ def verify_zen(page, native=False):
     expect(fullscreen).to_have_attribute("aria-pressed", "false")
     expect(bar).to_be_visible()
     page.set_viewport_size({"width": 320, "height": 400})
-    expect(bar.get_by_role("button")).to_have_count(3)
+    expect(bar.get_by_role("button")).to_have_count(4 if native else 3)
+    if native:
+        expect(bar.get_by_role("button", name="设置", exact=True)).to_be_visible()
     page.locator("#zen-tool-picker").click()
     for name in ("选择", "平移", "文字", "撤销", "重做", "保存"):
         expect(menu.get_by_role("button", name=name, exact=True)).to_be_visible()
@@ -5087,7 +5089,7 @@ def verify_windows_touch_controls(context, url):
     page.close()
 
 
-def verify_desktop(browser):
+def desktop_route():
     config = json.loads((ROOT / "src-tauri/tauri.conf.json").read_bytes())
     csp = config["app"]["security"]["csp"]
     assets = ROOT / "dist/desktop"
@@ -5101,6 +5103,7 @@ def verify_desktop(browser):
         "/app/announcements.js": "text/javascript", "/app/design-preview.js": "text/javascript", "/app/interactions.js": "text/javascript",
         "/app/avoidance.js": "text/javascript", "/app/handwriting.js": "text/javascript",
         "/app/sharing.js": "text/javascript", "/app/share.css": "text/css",
+        "/app/layout-editor.js": "text/javascript", "/app/layout-editor.css": "text/css",
     }
 
     def request(route):
@@ -5111,24 +5114,29 @@ def verify_desktop(browser):
         else:
             route.abort()
 
+    return request, f"{origin}/index.html"
+
+
+def verify_desktop(browser):
+    request, url = desktop_route()
     with browser.new_context(accept_downloads=True) as context:
         context.route("**/*", request)
-        verify(context, f"{origin}/index.html")
+        verify(context, url)
     with browser.new_context(accept_downloads=True) as context:
         context.route("**/*", request)
-        verify_latex_switches(context, f"{origin}/index.html")
+        verify_latex_switches(context, url)
     with browser.new_context(accept_downloads=True) as context:
         context.route("**/*", request)
-        verify_project_worker(context, f"{origin}/index.html")
+        verify_project_worker(context, url)
     with browser.new_context(accept_downloads=True) as context:
         context.route("**/*", request)
-        verify_desktop_bridge(context, f"{origin}/index.html")
+        verify_desktop_bridge(context, url)
     with browser.new_context(has_touch=True, reduced_motion="reduce") as context:
         context.route("**/*", request)
-        verify_windows_touch_controls(context, f"{origin}/index.html")
+        verify_windows_touch_controls(context, url)
     with browser.new_context(user_agent="Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)") as context:
         context.route("**/*", request)
-        verify_macos_frontend(context, f"{origin}/index.html")
+        verify_macos_frontend(context, url)
     print("React desktop assets verified canvas controls, menu actions, separate workbenches, saves and round-trip in Chrome with the Tauri CSP.")
 
 

@@ -1,6 +1,8 @@
 **简体中文** · [English](README.en.md)
 
-试用[通用组件库与画板编程](docs/Programming.md)。点底部「组件」打开素材库或可编程控件。右上角的布局图标可切换为常驻左侧面板，点 × 收起。单张图片、脑图也能右键存为组件。可在「设置 → 创作与输入」关闭编程功能。开启后按 F4 编辑 JavaScript、TypeScript 和对象变量。用[双台计价器](docs/fixtures/Counter-10.mgcanvas)测试复制和解组，在[晨星 10](docs/fixtures/Dawn-10.mgcanvas)里试播分离与回收。请用当前源码构建的工作台打开。旧式应用见[组件工作台](docs/Component-Studio.md)。
+Windows 版可以从[设置里的「自定义界面」](docs/Editing.md#windows-自定义界面)调整按钮、菜单和面板。把常用命令拖到画布四角，或把工具栏移到顶部。应用后，本机打开的工作台窗口一起切换。
+
+试用[通用组件库与画板编程](docs/Programming.md)。点「组件」打开素材库或可编程控件。Windows 版默认在左侧打开，点 × 收起。单张图片、脑图也能右键存为组件。可在「设置 → 创作与输入」关闭编程功能。开启后按 F4 编辑 JavaScript、TypeScript 和对象变量。用[双台计价器](docs/fixtures/Counter-10.mgcanvas)测试复制和解组，在[晨星 10](docs/fixtures/Dawn-10.mgcanvas)里试播分离与回收。请用当前源码构建的工作台打开。旧式应用见[组件工作台](docs/Component-Studio.md)。
 
 # ![图个明白 · Map It Out](docs/images/map-it-out.png)
 

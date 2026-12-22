@@ -83,6 +83,19 @@ pwsh -File scripts/check-installed-desktop.ps1 -Installer "安装包路径.exe" 
 - 在 Windows 测试账户中验证「系统托盘」。两项默认都关闭。开启后台预热后确认已有窗口和后台共用一个托盘图标，左击唤回、右击查看状态。用两张画板验证退出遇到未保存内容可取消。开启开机自动预热，退出并重新登录账户，确认只出现托盘图标，打开时才读取工程。验证任务栏重启后图标恢复、单独取消开机预热、关闭两项、原地更新与卸载清理。自动回归使用隔离的非启动注册表项并模拟登录参数。
 - 将「启动时」设为「新建空白画板」。从含中文及空格的路径打开工程，编辑后在工程旁核对同名 `.mgcanvas-recovery`。连续编辑时确认恢复文件保持更新，停止编辑 5 秒后检查原工程包含最新内容且恢复文件已清理。再输入文字，暂不确认，等待超过 5 秒，核对恢复文件仍在且原工程未变。结束桌面进程，再启动并检查空白画板。重新打开原工程时选择恢复，核对最新已写入的内容、图片和文字草稿。正常关闭后确认工程可直接重开并核对恢复文件清理。用副本模拟主文件已由外部修改，检查能否单独恢复草稿。
 
+### Windows 界面布局与首屏
+
+`npm run check:desktop` 包含 Chrome 中的双窗口布局、旧偏好迁移和面板回归。也可以单独执行 `python -X utf8 scripts/check-desktop-layout.py` 和 `python -X utf8 scripts/check-desktop-panels.py`。检查默认启动、保存后重开时都没有请求布局编辑器的脚本和样式，进入编辑模式才加载。
+
+保留改动前的桌面资源目录和同配置构建的对照程序。下面的第一条命令使用 Chrome 和模拟桌面接口。第二条使用 Windows WebView2，在临时配置中打开工作台，检查草稿隔离、跨窗口同步和重启恢复。只传入新版程序路径时可单独做功能回归。
+
+```powershell
+python -X utf8 scripts/bench-desktop-layout.py "对照版/dist/desktop" --runs 24
+python -X utf8 scripts/check-desktop-layout-windows.py "新版/mg-canvas-desktop.exe" --baseline "对照版/mg-canvas-desktop.exe" --samples 20
+```
+
+结果默认保存在 `dist/qa/desktop-layout/`。Windows 对照可用 `--reverse` 交换两版次序、用 `--out` 分开保存每轮数据。分别看首帧、画布就绪和首次平移的中位数与 P90。重载样本从页面导航开始计时，进程启动到首次内容绘制的单次时间另在终端输出。安装包、冷启动、后台预热和大型工程打开时间需要分别验证。
+
 ## 手机浏览器调试
 
 调试触控和窄屏适配时，在测试机运行 `npm run desktop:assets`，再运行 `npm run preview -- --lan 192.168.1.20`。将示例地址换成测试机当前的局域网 IPv4，在同一局域网的手机上打开终端给出的网址，结束后用 Ctrl+C 关闭服务。

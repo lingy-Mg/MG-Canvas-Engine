@@ -238,6 +238,13 @@ function DesktopFileName(){
     }}/>;
 }
 
+function OutlineSettings(){
+  const ui=useWorkspace();
+  if(!useView(ui.mindOutline)?.body)return null;
+  return <button type="button" className="workspace-command layout-outline-settings" title={tr("设置")} aria-label={tr("设置")}
+    onClick={e=>ui.dispatch("desktop-settings-open","click",e.nativeEvent)}><HeaderGlyph name="settings"/></button>;
+}
+
 export function DesktopWorkspaceChrome(){
   const ui=useWorkspace(),status=useView(ui.control("status"));
   const fullscreen=useView(ui.control("fullscreen"))["aria-pressed"]===true;
@@ -258,7 +265,7 @@ export function DesktopWorkspaceChrome(){
           title={tr("导出")} aria-label={tr("导出")} aria-haspopup="dialog" aria-controls="desktop-file-center"><HeaderGlyph name="upload"/></Control>
       </div>
       <div className="desktop-toolbar-project" data-tauri-drag-region={fullscreen?undefined:""} title={status.caption}>
-        <DesktopFileName/>
+        <span className="desktop-name-anchor" style={{display:"contents"}}><DesktopFileName/></span>
         <span className="desktop-save-state" data-tauri-drag-region={fullscreen?undefined:""}>{status["data-save-label"]}</span>
       </div>
       <div className="desktop-toolbar-settings" role="group" aria-label={tr("工作台设置")}>
@@ -268,6 +275,7 @@ export function DesktopWorkspaceChrome(){
         <Control as="button" id="desktop-settings-open" type="button" className="workspace-command desktop-icon"
           aria-label={tr("设置")} title={tr("设置")} aria-haspopup="dialog" aria-controls="desktop-settings"><HeaderGlyph name="settings"/></Control>
       </div>
+      <OutlineSettings/>
       {!fullscreen&&<DesktopWindowControls/>}
     </header>
     <DesktopFileCenter/>
