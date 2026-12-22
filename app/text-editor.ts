@@ -2,6 +2,7 @@ import {objectEditingView} from "./object-editing-view.ts";
 import type {MountedTextField} from "./object-editing-view.ts";
 import { canvasThemes,diagramInk,labelSurface,standaloneInk } from "../platform/theme.ts";
 import type { WorkspaceTheme } from "../platform/theme.ts";
+import {textBackground,type DrawingPalette} from "../renderers/drawing-palette.ts";
 import { nodeFont, standaloneFont } from "../platform/text-metrics.ts";
 import { boxBounds,worldToScreen } from "../core/geometry.ts";
 import type { Box,Camera } from "../core/geometry.ts";
@@ -214,8 +215,9 @@ export class TextOverlay {
     if(this.session===current)this.close(this.composing?this.beforeComposition.value:current.input.value,undefined,true);
     return true;
   }
-  place(camera:Camera,visible:Readonly<{left:number;top:number;right:number;bottom:number}>,theme:WorkspaceTheme="light",backdrop?:string,touch=false){
-    if(this.card){this.card.place(camera,visible,theme,backdrop);return;}
+  place(camera:Camera,visible:Readonly<{left:number;top:number;right:number;bottom:number}>,theme:WorkspaceTheme="light",backdrop?:string,touch=false,
+    colors?:{palette:DrawingPalette;ink?:string}){
+    if(this.card){this.card.place(camera,visible,theme,backdrop,colors?.palette);return;}
     const current=this.session;
     if(!current||current.inline)return;
     const {left,top,right,bottom}=visible;
@@ -267,7 +269,7 @@ export class TextOverlay {
       const fill=theme==="dark"?current.node.darkFill??current.node.fill:current.node.fill;
       const surface=(current.node.kind==="label"&&current.node.backdrop?.())||labelSurface(fill,theme);
       style.backgroundColor=fits?"transparent":surface;
-      style.color=current.node.kind==="label"?current.node.nodeStyle?.textColor??diagramInk(surface,theme):theme==="dark"?current.node.darkColor:current.item.color;
+      style.color=fits&&colors?.ink?colors.ink:current.node.kind==="label"?current.node.nodeStyle?.textColor??diagramInk(surface,theme):theme==="dark"?current.node.darkColor:current.item.color;
       return;
     }
     const boxWidth=freshText&&!touch?boxW:Math.min(Math.max(1,width-18),Math.max(font*1.2,boxW));
@@ -297,8 +299,8 @@ export class TextOverlay {
     current.actions!.style.left=Math.max(left+8-x,Math.min(boxWidth-actionsWidth,right-8-x-actionsWidth))+"px";
     current.actions!.style.marginTop=actionOffset+"px";
     input.height=targetHeight+"px";input.overflowY=item.heightMode==="fixed"||contentHeight>maxHeight?"auto":"hidden";
-    input.color=standaloneInk(item,theme);input.textAlign=item.align;
-    input.backgroundColor=item.background??"transparent";
+    input.color=colors?.palette.ink??standaloneInk(item,theme);input.textAlign=item.align;
+    input.backgroundColor=textBackground(colors?.palette,item.background)??"transparent";
   }
   private submit(follow?:Follow){
     if(!this.session||this.composing)return;

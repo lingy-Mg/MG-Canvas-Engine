@@ -3,7 +3,7 @@ import {localPoint,localRect,placeTopics,topicPlacement} from "./topic-placement
 import {SceneGrid} from "./spatial-grid.ts";
 import {connectorArrows} from "./connector-arrows.ts";
 import {layoutSceneLabels,registerConnectorLabel} from "./connector-labels.ts";
-import {isCard,isImageAsset} from "../core/document.ts";
+import {isCard,isDirectionalMindLayout,isImageAsset} from "../core/document.ts";
 import {controlLayout} from "./control-layout.ts";
 import {isComponent} from "../features/components.ts";
 import {enabled} from "../features/interaction-values.ts";
@@ -51,15 +51,17 @@ import type { BoardDocument, BoardObject, Id, ImageAsset, MindMap, ShapeObject, 
 
 export type Bounds = Rect;
 type Underline="joined"|"left"|"right";
-export type Primitive = Readonly<{topicAlpha?:number}>&(
+// Preserve semantic roles when geometry is flattened for drawing and HTML.
+// No palette or typography decisions are stored on the board.
+export type Primitive = Readonly<{topicAlpha?:number;topicDepth?:number;branch?:number;calendarTone?:import("./calendar-layout.ts").CalendarTone}>&(
   | Readonly<{kind:"cardText";box:CardObject;layout:CardLayout}>
   | Readonly<{kind:"tableGrid";box:Box;rowEdges:readonly number[];columnEdges:readonly number[];backgrounds:readonly {box:Box;color:string}[]}>
-  | Readonly<{ kind:"box"; box:Box; shape:ShapeKind; radius:number; fill:string; darkFill?:string; stroke:string; darkStroke?:string; strokeWidth?:number; darkStrokeWidth?:number; underline?:Underline; decoration?:true; rule?:true; topicId?:Id }>
+  | Readonly<{ kind:"box"; box:Box; shape:ShapeKind; radius:number; fill:string; darkFill?:string; stroke:string; darkStroke?:string; strokeWidth?:number; darkStrokeWidth?:number; underline?:Underline; decoration?:true; rule?:true; topicId?:Id; topicSide?:"left"|"right"; calendarHeader?:number }>
   | Readonly<Pick<TextFace,"fontFamily">&{ kind:"text"; at:Point; text:string; color:string; darkColor?:string; size:number; align:"left"|"center"|"right"; weight:number; maxWidth?:number }>
   | Readonly<{ kind:"path"; points:readonly Point[]; color:string; darkColor?:string; width:number; segments?:readonly PathSegment[]; curved?:boolean; sampled?:true; closed?:boolean; fill?:string; arrow?:Connector["arrow"]; arrowhead?:Connector["arrowhead"]; linePattern?:Connector["linePattern"]; arrows?:ConnectorArrows; junction?:UnderlineJunction }>
   | Readonly<{ kind:"image"; box:Box; assetId:Id;shadow?:false }>
   | Readonly<{ kind:"ink"; points:readonly InkPoint[]; color:string; highlighter?:true; subpixel?:true }>
-  | Readonly<Pick<TextFace,"fontFamily">&{ kind:"nodeLabel"; box:Box; topicId?:Id; text:string; rows?:readonly string[]; align?:TopicAppearance["align"]; verticalAlign?:"top"|"middle"|"bottom"; fontSize:number; color:string; darkColor?:string; weight:number; maxLines:number; labelFill?:string; vertical?:true }>
+  | Readonly<Pick<TextFace,"fontFamily">&{ kind:"nodeLabel"; box:Box; topicId?:Id; text:string; rows?:readonly string[]; align?:TopicAppearance["align"]; verticalAlign?:"top"|"middle"|"bottom"; fontSize:number; color:string; darkColor?:string; weight:number; maxLines:number; labelFill?:string; shapeFill?:string; vertical?:true }>
   | Readonly<TextFace & TextPaint & { kind:"textBlock"; box:Box; lines:readonly string[]; textAlign:"left"|"center"|"right"; fontSize:number;clip?:true;cell?:CellAddress;strike?:boolean;underline?:boolean }>);
 export type ScenePick = Readonly<{ shape:ShapeKind; box:Box; radius?:number } | { points:readonly Point[]; hitPad?:number } | {segments:readonly PathSegment[];hitPad:number;filled:boolean} | { ink:readonly InkPoint[] }>;
 type Pick=ScenePick;
@@ -67,7 +69,7 @@ const outlineRadii=new WeakMap<Box,number>();
 export function outlineRadius(box:Box){return outlineRadii.get(box)??0;}
 // Opt in by visual role before discarding executable data. A control can
 // consist entirely of boxes and paths, just like a drawing.
-export type DrawingRole="shape"|"card"|"text"|"connector"|"path"|"mindmap"|"section"|"calendar";
+export type DrawingRole="shape"|"card"|"sticky"|"text"|"connector"|"path"|"mindmap"|"section"|"calendar";
 export type DrawGroup = Readonly<{ id:Id; drawing?:DrawingRole; items:readonly Primitive[]; picks:readonly Pick[]; bounds:Bounds; table?:TableObject; calendar?:ReturnType<typeof calendarLayout>; filePreview?:Box; section?:SectionOverview; topicCount?:number; topicIds?:readonly Id[] }>;
 export type Scene = readonly DrawGroup[];
 export function sectionsBehind(scene:Scene):Scene{
@@ -138,10 +140,14 @@ function topicColors(theme:string|undefined,workspace:WorkspaceTheme,slot:number
   const textColor=style?.textColor??(style?.fill||depth===0?diagramInk(fill,workspace):inheritedInk);
   return {fill,stroke:style?.stroke??frame?.stroke??branch.line,textColor,branch:branch.line};
 }
+function branchSlot(map:MindMap,row?:LocalTopic){
+  const index=Math.max(0,row?.branch??0);
+  return row?.scopeRoot&&row.scopeRoot!==map.rootId?index:map.branchColors?.[index]??index;
+}
 export function topicPaint(map:MindMap,topic:Topic,placement:LocalTopic|"left"|"right",workspace:WorkspaceTheme="light"){
   const row=typeof placement==="string"?layoutIndex(layoutMap(map)).get(topic.id):placement;
   const depth=row?.depth??(topic.id===map.rootId?0:1),style=topic.appearance;
-  const index=Math.max(0,row?.branch??0),slot=row?.scopeRoot&&row.scopeRoot!==map.rootId?index:map.branchColors?.[index]??index;
+  const slot=branchSlot(map,row);
   const layout=row?.scopeLayout??map.layout,underline=topicUnderlined(layout,depth);
   const plain=layout==="bracket"&&depth>=2||layout==="matrix"&&depth===2||
     (layout==="tree"||layout==="logic")&&depth>=3;
@@ -200,16 +206,16 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
     const items: Primitive[] = [], picks: Pick[] = [];
     let bounds: Bounds|undefined;
     const box = (range:Box, shape:ShapeKind, radius:number, fill:string, stroke:string, strokeWidth?:number,underline?:Underline,
-      dark?:{fill:string;stroke:string;strokeWidth?:number},topicId?:Id) => {
+      dark?:{fill:string;stroke:string;strokeWidth?:number},topic?:{topicId:Id;topicDepth:number;branch:number;topicSide?:"left"|"right"}) => {
       items.push({ kind:"box",box:range,shape,radius,fill,stroke,...(strokeWidth===undefined?{}:{strokeWidth}),...(underline?{underline}:{}),
         ...(dark&&dark.fill!==fill?{darkFill:dark.fill}:{}),...(dark&&dark.stroke!==stroke?{darkStroke:dark.stroke}:{}),
-        ...(dark?.strokeWidth!==undefined?{darkStrokeWidth:dark.strokeWidth}:{}),...(topicId?{topicId}:{}) });
+        ...(dark?.strokeWidth!==undefined?{darkStrokeWidth:dark.strokeWidth}:{}),...topic });
       picks.push({ box:range,shape });outlineRadii.set(range,radius);
       const b=boxBounds(range), pad=strokeWidth!==undefined&&strokeWidth>DEFAULT_SHAPE_STROKE?strokeWidth/2:0;
       bounds = mergeBounds(bounds,pad?{min:point(b.min.x-pad,b.min.y-pad),max:point(b.max.x+pad,b.max.y+pad)}:b);
     };
     const line = (points:readonly Point[], color:string, width:number, arrow?:Connector["arrow"], curved=false, pick=true, pad=0,
-      branch?:{darkColor?:string;junction?:UnderlineJunction;segments?:readonly PathSegment[];sampled?:true;arrowhead?:Connector["arrowhead"];linePattern?:Connector["linePattern"]}) => {
+      branch?:{branch?:number;topicDepth?:number;darkColor?:string;junction?:UnderlineJunction;segments?:readonly PathSegment[];sampled?:true;arrowhead?:Connector["arrowhead"];linePattern?:Connector["linePattern"]}) => {
       const arrows=arrow&&connectorArrows(points,width,arrow,branch?.arrowhead);
       items.push({ kind:"path",points,color,width,arrow,curved,...(arrows?{arrows}:{}),...branch });
       if (pick) picks.push({ points:arrows?.shaft??points,...(pad?{hitPad:pad}:{}) });
@@ -243,7 +249,7 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
           ...(object.nodeStyle?.align&&{align:object.nodeStyle.align}),
           ...(object.nodeStyle?.verticalAlign&&{verticalAlign:object.nodeStyle.verticalAlign}),
           ...(object.labelDirection==="vertical"?{vertical:true as const}:{}),
-          ...(!object.nodeStyle?.textColor&&{labelFill:object.fill}),
+          ...(object.nodeStyle?.textColor?{shapeFill:object.fill}:{labelFill:object.fill}),
           ...(dark&&dark.fill!=="transparent"&&!object.nodeStyle?.keepFill&&!object.nodeStyle?.textColor&&{darkColor:canvasThemes.dark.ink}),
           maxLines:object.shape==="diamond"?1:3});
       }
@@ -298,7 +304,7 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
           const curves=segments&&(shifted?segments.map(segment=>mapSegment(segment,shift)):segments);
           line(placed,color,width,undefined,curved,false,
             junction?Math.max(width,junction.end)/2:curved&&!segments?0:width/2,
-            {darkColor,...(junction?{junction}:{}),...(curves?{segments:curves}:{})});
+            {branch:slot,darkColor,...(junction?{junction}:{}),...(curves?{segments:curves}:{})});
           if(alpha!==undefined&&alpha<1)items[items.length-1]={...items[items.length-1],topicAlpha:alpha};
           if(timelineRail)track?.rails.push({start:placed[0][along],end:placed[1][along]});
           if(timelinePoint)track?.marks.push({at:placed[0][along],topicId:timelinePoint});
@@ -331,6 +337,7 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
         }
       }
       const topicIds:Id[]=[];
+      const directional=isDirectionalMindLayout(object.layout);
       const branchCount=items.length,branchBounds=bounds;
       let topicCount=0,previousIndex=branchCount;
       for (const node of local) {
@@ -352,7 +359,10 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
         const first=items.length,paint=topicPaint(node.retiring??object,node.topic,node);
         const radius=topicCornerRadius(object,node);
         const underline=paint.underline?(node.topic.collapsed||!node.topic.childIds.length?node.side:"joined"):undefined;
-        box(node.box,"rect",radius,paint.fill,paint.stroke,paint.strokeWidth,underline,{fill:paint.darkFill,stroke:paint.darkStroke},node.topic.id);
+        const topicDepth=node.depth,branch=branchSlot(object,node);
+        const side=(node.scopeLayout?isDirectionalMindLayout(node.scopeLayout):directional)?node.side:undefined;
+        box(node.box,"rect",radius,paint.fill,paint.stroke,paint.strokeWidth,underline,{fill:paint.darkFill,stroke:paint.darkStroke},
+          {topicId:node.topic.id,topicDepth,branch,topicSide:side});
         if(node.retiring)picks.pop();
         else{
           topicIds.push(node.topic.id);topicCount++;
@@ -366,12 +376,13 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
         const scale=(node.retiring??object).scale??1,textBox=topicLabelBox(node,scale);
         const tone=paint.darkColor!==paint.textColor?{darkColor:paint.darkColor}:{};
         const cell=node.depth===2&&node.matrixAddress!==undefined;
-        items.push({kind:"nodeLabel",box:textBox,fontFamily:node.topic.appearance?.fontFamily,topicId:node.topic.id,text:cell?node.topic.text:node.topic.text||"未命名",rows:node.lines,fontSize:node.fontSize,
-          weight:topicTier(node.depth).weight,color:paint.textColor,maxLines:node.lines.length,align:paint.align,...tone});
+        items.push({kind:"nodeLabel",topicDepth,branch,box:textBox,fontFamily:node.topic.appearance?.fontFamily,topicId:node.topic.id,text:cell?node.topic.text:node.topic.text||"未命名",rows:node.lines,fontSize:node.fontSize,
+          weight:topicTier(node.depth).weight,color:paint.textColor,maxLines:node.lines.length,align:paint.align,...tone,
+          ...(topicDepth===0&&paint.fill==="transparent"?{shapeFill:paint.fill}:{})});
         if(node.timelineDateHeight&&node.topic.date){
           const dateBox=makeBox(point(at.x+4*scale,at.y+node.box.height-node.timelineDateHeight-3*scale),node.box.width-8*scale,node.timelineDateHeight);
           const text=timelineCaption(node.topic);
-          items.push({kind:"nodeLabel",box:dateBox,fontFamily:node.topic.appearance?.fontFamily,text,rows:[text],fontSize:TIMELINE_TICK_FONT*scale,weight:600,
+          items.push({kind:"nodeLabel",topicDepth,branch,box:dateBox,fontFamily:node.topic.appearance?.fontFamily,text,rows:[text],fontSize:TIMELINE_TICK_FONT*scale,weight:600,
             color:paint.textColor,maxLines:1,...tone});
           if(!node.retiring)dateBoxes.set(node.topic.id,dateBox);
         }
@@ -379,11 +390,11 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
           const offset=paint.align==="left"?0:paint.align==="right"?1:.5;
           const x=textBox.at.x+(textBox.width-node.checkLabelWidth*scale)*offset,y=textBox.at.y+textBox.height/2;
           line([point(x-15*scale,y),point(x-12*scale,y+3*scale),point(x-6*scale,y-3*scale)],
-            paint.textColor,1.8*scale,undefined,false,false,.9*scale,{darkColor:paint.darkColor});
+            paint.textColor,1.8*scale,undefined,false,false,.9*scale,{topicDepth,branch,darkColor:paint.darkColor});
         }
         if(node.topic.collapsed&&node.topic.childIds.length){
           const x=at.x+(left?5:node.box.width-5),y=at.y+7;
-          items.push({kind:"text",at:point(x,y),text:"+",size:10,color:paint.textColor,align:"center",weight:700,...tone});
+          items.push({kind:"text",topicDepth,branch,at:point(x,y),text:"+",size:10,color:paint.textColor,align:"center",weight:700,...tone});
         }
         if(node.alpha!==undefined&&node.alpha<1)for(let i=first;i<items.length;i++)items[i]={...items[i],topicAlpha:node.alpha};
       }
@@ -464,7 +475,7 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
       bounds=mergeBounds(bounds,boxBounds(range));
     }
     if(bounds){
-      const drawing=object.kind==="shape"&&!isComponent(raw)?isCard(object)?"card":"shape":
+      const drawing=object.kind==="shape"&&!isComponent(raw)?isCard(object)?object.content.kind==="sticky"?"sticky":"card":"shape":
         object.kind==="connector"||object.kind==="path"||object.kind==="text"?object.kind:undefined;
       const group:DrawGroup={id,drawing,items,picks,bounds};
       if(object.kind==="connector"&&items[0]?.kind==="path"&&items[1]?.kind==="text")

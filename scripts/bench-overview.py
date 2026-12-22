@@ -20,7 +20,7 @@ import {decodeProject,encodeProject} from "./platform/project.ts";
 const {document:board}=largeBoard(1920);
 const fixture=decodeProject(readFileSync("docs/fixtures/Meeting-Room-Mobile-QA.mgcanvas","utf8"));
 const asset=fixture.assets[0];
-board.schemaVersion=6;
+board.schemaVersion=9;
 board.assets={[asset.meta.id]:asset.meta};
 const samples=Array.from({length:640},(_,i)=>[Math.round(i/2),Math.round(22*Math.sin(i/19)),.5+.25*Math.sin(i/17)]);
 const note="# 会议安排\n- **审批**和访客权限\n- 查看时间表与设备\n\n> 同步到门口屏幕\n\n\x60\x60\x60js\nconst ok = true;\n\x60\x60\x60";
@@ -35,9 +35,10 @@ for(let i=0;i<192;i++){
   put({id:"image-"+i,kind:"image",assetId:asset.meta.id,at:at(120,72),width:210,height:145,rotation:0});
   put({id:"ink-"+i,kind:"ink",at:at(33,185),baseWidth:4,color:"#263655",brushVersion:1,samples});
 }
+// Non-executable button controls retain the probe colors in every drawing style.
 for(const [index,fill] of ["#d40ad4","#a60eb8"].entries()){
   put({id:"drag-probe-"+index,kind:"shape",shape:"rect",at:{x:-1850+830*index,y:-300},width:710,height:550,
-    rotation:0,cornerRadius:4,fill,stroke:fill,label:""});
+    rotation:0,cornerRadius:4,fill,stroke:fill,label:"",interaction:{version:1,kind:"button",value:"false"}});
 }
 console.log(encodeProject(board,new AssetVault([asset])));
 """
@@ -46,7 +47,7 @@ MIXED_FIXTURE = r"""
 import {cachePNG,cacheWidth,cacheHeight} from "./tests/fixtures/cache-images.ts";
 import {AssetVault} from "./features/image-assets.ts";
 import {encodeProject} from "./platform/project.ts";
-const board={id:"motion-bench",theme:"paper",schemaVersion:2,objects:{},order:[],assets:{}};
+const board={id:"motion-bench",theme:"paper",schemaVersion:9,objects:{},order:[],assets:{}};
 const vault=new AssetVault();
 for(let i=0;i<8;i++){
   const id="asset-"+i;
@@ -65,7 +66,7 @@ for(let i=0;i<2048;i++){
 }
 for(const [index,fill] of ["#d40ad4","#a60eb8"].entries()){
   put({id:"drag-probe-"+index,kind:"shape",shape:"rect",at:{x:-1850+830*index,y:4200},width:710,height:550,
-    rotation:0,cornerRadius:4,fill,stroke:fill,label:""});
+    rotation:0,cornerRadius:4,fill,stroke:fill,label:"",interaction:{version:1,kind:"button",value:"false"}});
 }
 console.log(encodeProject(board,vault));
 """
@@ -532,7 +533,7 @@ def main():
     parser.add_argument("previews", type=Path, nargs="+")
     parser.add_argument("--frames", type=int, default=96)
     parser.add_argument("--runs", type=int, default=2)
-    parser.add_argument("--drawing-theme", choices=["paper", "sketch"], default="paper")
+    parser.add_argument("--drawing-theme", choices=["paper", "sketch", "press", "mist", "blueprint", "ink", "marker"], default="paper")
     parser.add_argument("--detail", action="store_true", help="Also measure pan and zoom at 100%% with full drawing detail")
     parser.add_argument("--profile", action="store_true")
     parser.add_argument("--hide-meter", action="store_true")

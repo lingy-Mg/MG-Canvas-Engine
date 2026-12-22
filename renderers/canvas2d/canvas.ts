@@ -15,8 +15,9 @@ import {topicPlacement} from "../../scene/topic-placement.ts";
 import {tablePrimitives} from "../../scene/table-layout.ts";
 import {topicBranchProfile,traceBranchTaper} from "../topic-branch.ts";
 import {paintConnector} from "./connector.ts";
-import {canvasPen,type CanvasPen} from "./drawing-pen.ts";
-import {letteredFont,lettering} from "../drawing-theme.ts";
+import {canvasPen,paintMark,type CanvasPen} from "./drawing-pen.ts";
+import {drawingTheme,letteredFont,lettering} from "../drawing-theme.ts";
+import {paintedItem,type DrawingPalette,type PaintedItem} from "../drawing-palette.ts";
 import {paintFlowDraft,paintFlowMarkers} from "./flow-decor.ts";
 import {traceShape} from "./shape-outline.ts";
 import {revealPrimitive} from "./reveal.ts";
@@ -243,11 +244,15 @@ export class CanvasView {
   }
   private textBaselines=new Map<string,number>();
   private editingSurface?:{id:string;color:string};
+  private editingInk?:string;
+  get editorColors(){return this.paper&&{palette:this.paper,ink:this.editingInk};}
+  get backgroundColor(){return this.paper?.paper??canvasThemes[this.theme].bg;}
   labelBackdrop(id:string){return this.editingSurface?.id===id?this.editingSurface.color:undefined;}
   private topics:TopicViewport;
   private backdrop=new BackgroundPainter();
   private theme:WorkspaceTheme="light";
   private pen?:CanvasPen;
+  private paper?:DrawingPalette;
   private inks=new Map<string,ReturnType<typeof canvasStroke>>();
   private ratio=1;
   private pixelsPerUnit=1;
@@ -268,7 +273,10 @@ export class CanvasView {
     this.transparentBackground=Boolean(options.transparentBackground);
   }
   setBackground(pattern:CanvasBackground){this.background=pattern;}
-  setDrawingTheme(token:string){this.pen=canvasPen(token);}
+  setDrawingTheme(token:string){
+    this.pen=canvasPen(token);
+    this.paper=drawingTheme(token).palette;
+  }
   setTheme(theme:WorkspaceTheme){
     if(this.theme!==theme){this.theme=theme;this.inks.clear();}
   }
@@ -290,6 +298,7 @@ export class CanvasView {
   }
   draw(scene:Scene,camera:Camera,selected:readonly string[]=[],marquee?:Rect,bitmap?:BitmapLookup,editing?:{objectId:string;topicId?:string;cell?:CellAddress;card?:boolean},flow?:FlowDecor,mind?:MindDecor,resize?:Box & {kind?:string;outline?:Box},draft?:InkGeometry|readonly InkGeometry[],vector?:PathDecor,guides?:readonly SnapGuide[],motion?:ReadonlyMap<string,MotionPaint>,reuse?:{calendarCell?:Box;damage?:Rect;append?:boolean;objects?:OffscreenCanvas;zooming?:boolean;selectionCamera?:Camera;outlineGroup?:(id:string)=>string|undefined;content?:(context:CanvasRenderingContext2D)=>Scene}) {
     const c=this.ctx,r=this.ratio,w=this.width,h=this.height,z=camera.zoom,o=camera.offset,palette=canvasThemes[this.theme];
+    const paper=this.paper,bg=this.backgroundColor;
     this.pixelsPerUnit=z*r;this.pixelOriginX=o.x*r;this.pixelOriginY=o.y*r;
     this.zooming=Boolean(reuse?.zooming);
     if(this.zooming)this.labels.beginZoomFrame();
@@ -307,8 +316,11 @@ export class CanvasView {
       const area=damage??{min:{x:0,y:0},max:{x:w,y:h}};
       const width=area.max.x-area.min.x,height=area.max.y-area.min.y;
       if(this.transparentBackground)c.clearRect(area.min.x,area.min.y,width,height);
-      else{c.fillStyle=palette.bg;c.fillRect(area.min.x,area.min.y,width,height);}
-      if(!this.transparentBackground)this.backdrop.draw(c,w,h,r,z,o,this.background,palette.grid);
+      else{
+        c.fillStyle=bg;c.fillRect(area.min.x,area.min.y,width,height);
+        const pattern=this.background==="dots"?paper?.dots??this.background:this.background;
+        this.backdrop.draw(c,w,h,r,z,o,pattern,paper?.grid??palette.grid);
+      }
       if(reuse?.objects){
         c.setTransform(1,0,0,1,0,0);
         c.drawImage(reuse.objects,0,0);
@@ -319,6 +331,7 @@ export class CanvasView {
     const trackPainted=detailScale>=.25||Boolean(editing)||resize?.kind==="text";
     let paintedLeft=Infinity,paintedTop=Infinity,paintedRight=-Infinity,paintedBottom=-Infinity;
     this.editingSurface=undefined;
+    this.editingInk=undefined;
     const compactGroups:DrawGroup[]=[];
     for (const group of reuse?.content||reuse?.objects?[]:scene) {
       const resizingText=resize?.kind==="text"&&selected.length===1&&group.id===selected[0];
@@ -375,16 +388,22 @@ export class CanvasView {
       // Below a quarter pixel per world unit the stroke variation is
       // subpixel. Keep the regular fast overview paths and skip textures.
       const pen=group.drawing&&this.detailScale>=.25?this.pen:undefined;
+      const colors=group.drawing?paper:undefined;
       for(const source of items){
         if(place&&source.kind==="nodeLabel"&&source.fontSize*this.detailScale<readableText){
           if(this.zooming)this.drawItem(source,group.id,bitmap);
           continue;
         }
-        const item=place?.worldItem(source)??source;
-        if(item.kind==="box"&&!item.underline&&!group.topicCount&&
+        const original=place?.worldItem(source)??source;
+        const item=colors?paintedItem(colors,group.drawing!,original):original;
+        // An empty shape has no label primitive until the first keystroke.
+        if(colors&&editing?.objectId===group.id&&group.drawing==="shape"&&item.kind==="box"){
+          this.editingInk=item.fill===colors.root?colors.onRoot:colors.ink;
+        }
+        if(item.kind==="box"&&!item.underline&&!group.topicCount&&(!colors||editing?.objectId===group.id)&&
           (editingCard||(this.theme==="dark"?item.darkFill??item.fill:item.fill)==="transparent")){
           const center=worldToScreen({x:item.box.at.x+item.box.width/2,y:item.box.at.y+item.box.height/2},camera);
-          backdrop=palette.bg;
+          backdrop=bg;
           // Only read the already-painted layer when geometry could be underneath this transparent frame.
           if((this.detailScale>=.25||editing?.objectId===group.id)&&center.x>=paintedLeft&&center.x<=paintedRight&&center.y>=paintedTop&&center.y<=paintedBottom&&center.x>=0&&center.x<w&&center.y<h){
             const data=c.getImageData?.(Math.floor(center.x*r),Math.floor(center.y*r),1,1)?.data;
@@ -394,10 +413,13 @@ export class CanvasView {
           if(editingCard)continue; // The native card owns its editable paper, including transparent paper.
         }
         if(editing?.objectId===group.id&&(item.kind==="cardText"||item.kind==="textBlock"&&(!item.cell||item.cell.row===editing.cell?.row&&item.cell.col===editing.cell.col)||
-          (item.kind==="nodeLabel"&&item.topicId===editing.topicId)))continue;
+          (item.kind==="nodeLabel"&&item.topicId===editing.topicId))){
+          if(colors&&item.kind!=="cardText")this.editingInk=item.color;
+          continue;
+        }
         const faded=item.topicAlpha!==undefined&&item.topicAlpha<1;
         if(faded){c.save();c.globalAlpha*=item.topicAlpha!;}
-        this.drawItem(effect&&effect.reveal<1?revealPrimitive(item,effect.reveal):item,group.id,bitmap,backdrop,pen,group.drawing);
+        this.drawItem(effect&&effect.reveal<1?revealPrimitive(item,effect.reveal):item,group.id,bitmap,backdrop,pen,group.drawing,colors);
         if(faded)c.restore();
       }
       if(group.filePreview&&this.fileFrame){
@@ -415,13 +437,13 @@ export class CanvasView {
     const sections=cachedSections??compactGroups;
     if(sections.length){
       c.save();c.setTransform(r,0,0,r,0,0);
-      c.textAlign="center";c.textBaseline="middle";c.lineJoin="round";c.strokeStyle=palette.bg;
+      c.textAlign="center";c.textBaseline="middle";c.lineJoin="round";c.strokeStyle=bg;
       for(const group of sections){
         const label=compactSection(group,detailScale);
         if(!label)continue;
         const center=worldToScreen(label.center,camera),size=label.size*z;
         c.font=letteredFont(nodeFont(size,700,label.fontFamily),lettering(this.pen?.style,label.fontFamily));c.lineWidth=size*.12;
-        c.fillStyle=this.theme==="dark"?label.darkColor:label.color;
+        c.fillStyle=paper?.ink??(this.theme==="dark"?label.darkColor:label.color);
         c.globalAlpha=motion?.get(group.id)?.alpha??1;
         label.rows.forEach((row,i)=>{
           const y=center.y+(i-(label.rows.length-1)/2)*size*1.15;
@@ -612,13 +634,13 @@ export class CanvasView {
     if(xEnd!==x2){c.beginPath();traceBranchTaper(c,xEnd,x2,b.y,width,end);c.fill();}
     c.restore();
   }
-  private drawItem(item:Primitive,owner:string,bitmap?:BitmapLookup,backdrop?:string,pen?:CanvasPen,role?:DrawGroup["drawing"]) {
+  private drawItem(item:PaintedItem,owner:string,bitmap?:BitmapLookup,backdrop?:string,pen?:CanvasPen,role?:DrawGroup["drawing"],colors?:DrawingPalette) {
     const c=this.ctx,palette=canvasThemes[this.theme];
     if(item.kind==="cardText"){
       const b=item.box,w=b.width,h=b.height;
       if(!b.label&&!this.cardPlaceholders)return;
       if(b.content.fontSize*2*this.detailScale<readableText)return;
-      const layout=b.label?item.layout:cardDisplayLayout(b),ink=b.label?cardInk(b,this.theme,backdrop):cardPlaceholderInk(b,this.theme,backdrop);
+      const layout=b.label?item.layout:cardDisplayLayout(b),ink=b.label?colors?.ink??cardInk(b,this.theme,backdrop):colors?.muted??cardPlaceholderInk(b,this.theme,backdrop);
       c.save();
       // The native editor snaps its origin in screen CSS pixels and each line before the zoom transform.
       if(this.overviewDetail){
@@ -735,7 +757,8 @@ export class CanvasView {
           c.restore();return;
         }
         const {fontSize,textAlign}=item, x=textAlign==="right"?w:textAlign==="center"?w/2:0;
-        const font=letteredFont(standaloneFont(fontSize,item),lettering(pen?.style,item.fontFamily));
+        if(item.mark)paintMark(c,item.mark);
+        const font=letteredFont(standaloneFont(fontSize,item),lettering(pen?.style,item.fontFamily,item.face));
         c.font=font;c.fillStyle=standaloneInk(item,this.theme);c.textAlign=textAlign;c.textBaseline="alphabetic";
         const lineHeight=fontSize*1.4;
         let baseline=this.textBaselines.get(font);
@@ -778,7 +801,7 @@ export class CanvasView {
       }
       // Most overview attachment controls have subpixel corners. Avoid a path,
       // save/restore and a transparent outline for each of their rectangles.
-      if(!pen&&this.motionPreview&&s==="rect"&&!b.rotation&&!item.underline&&!backdrop&&item.radius*this.detailScale<=1.25){
+      if(!pen&&!item.mark&&this.motionPreview&&s==="rect"&&!b.rotation&&!item.underline&&!backdrop&&item.radius*this.detailScale<=1.25){
         if(fill!=="transparent"){c.fillStyle=fill;c.fillRect(b.at.x,b.at.y,w,h);}
         if(outline>0&&stroke!=="transparent"){
           c.lineWidth=outline;c.strokeStyle=stroke;c.strokeRect(b.at.x,b.at.y,w,h);
@@ -812,8 +835,10 @@ export class CanvasView {
         this.overviewBoxPath(item):undefined;
       if(!path){c.beginPath();traceShape(c,s,w,h,item.radius);}
       if(fill!=="transparent"){if(path)c.fill(path);else c.fill();}
+      if(item.mark)paintMark(c,item.mark);
       if(pen&&path&&this.detailScale>=.45)pen.shade(c,path,item,role!,fill,stroke);
       if(outline>0){
+        if(item.dashed&&this.detailScale>=.25)c.setLineDash([6,5]);
         if(backdrop&&(contrastRatio(stroke,backdrop)??Infinity)<3){
           c.save();c.strokeStyle=contrastInk(backdrop);c.globalAlpha*=.3;
           c.lineWidth=outline+1.5*this.ratio/this.pixelsPerUnit;
@@ -831,7 +856,7 @@ export class CanvasView {
       if(item.junction){this.drawTopicBranch(item,color,path);return;}
       c.strokeStyle=color;
       if(item.arrow!==undefined){
-        if(this.theme==="dark")c.strokeStyle=this.ink(c.strokeStyle).connector;
+        if(!colors&&this.theme==="dark")c.strokeStyle=this.ink(c.strokeStyle).connector;
         return paintConnector(c,p,item.width,item.arrows,item.linePattern,path);
       }
       c.fillStyle=c.strokeStyle;c.lineWidth=item.width;c.lineCap="round";c.lineJoin="round";

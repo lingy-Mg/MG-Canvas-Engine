@@ -1,6 +1,5 @@
 import {tr} from "./i18n.ts";
 import type {BoardDocument,Id} from "../core/document.ts";
-import {canvasThemes} from "../platform/theme.ts";
 import {CanvasView} from "../renderers/canvas2d/canvas.ts";
 import {renderMindMapSvg} from "../renderers/mindmap-svg.ts";
 import {buildScene} from "../scene/board.ts";
@@ -30,11 +29,11 @@ async function pdfMindMap(canvas:HTMLCanvasElement,title:string,width:number,hei
   return pdf.save();
 }
 
-async function powerPointMindMap(canvas:HTMLCanvasElement,title:string){
+async function powerPointMindMap(canvas:HTMLCanvasElement,title:string,background:string){
   const {default:PptxGenJS}=await import("pptxgenjs"),pptx=new PptxGenJS();
   const width=40/3,height=7.5,margin=.2;
   pptx.layout="LAYOUT_WIDE";pptx.title=title;pptx.author="图个明白 · Map It Out";
-  const slide=pptx.addSlide();slide.background={color:canvasThemes.light.bg.slice(1)};
+  const slide=pptx.addSlide();slide.background={color:background.slice(1)};
   const scale=Math.min((width-2*margin)/canvas.width,(height-2*margin)/canvas.height);
   const w=canvas.width*scale,h=canvas.height*scale;
   slide.addImage({data:canvas.toDataURL("image/png"),x:(width-w)/2,y:(height-h)/2,w,h,altText:title});
@@ -61,7 +60,7 @@ export async function renderMindMapExport(doc:BoardDocument,id:Id,format:MindMap
     view.setDrawingTheme(doc.theme);
     view.size(Math.ceil(width*scale),Math.ceil(height*scale),1);
     view.draw([group],{zoom:scale,offset:{x:-x*scale,y:-y*scale}});
-    const bytes=format==="pdf"?await pdfMindMap(canvas,title,width,height):await powerPointMindMap(canvas,title);
+    const bytes=format==="pdf"?await pdfMindMap(canvas,title,width,height):await powerPointMindMap(canvas,title,view.backgroundColor);
     return {title,bytes};
   }finally{canvas.width=canvas.height=1;}
 }

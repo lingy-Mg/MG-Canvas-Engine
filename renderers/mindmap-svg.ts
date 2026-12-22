@@ -11,6 +11,7 @@ import {dashLengths} from "./canvas2d/connector.ts";
 import {topicBranchProfile,traceBranchTaper} from "./topic-branch.ts";
 import {drawingTheme,hatchOpacity,letteredFont,lettering,penVariant,type DrawingPen,type Frame,type PenPath} from "./drawing-theme.ts";
 import type {DrawingRole} from "../scene/board.ts";
+import {paintedItem,type AccentMark,type PaintedItem} from "./drawing-palette.ts";
 
 const entities:Record<string,string>={"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"};
 export const svgText=(text:string)=>text.toWellFormed().replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/g,"\ufffd")
@@ -75,7 +76,10 @@ function rotate(box:Box,content:string){
   const center={x:box.at.x+box.width/2,y:box.at.y+box.height/2};
   return `<g transform="rotate(${coordinate(box.rotation*180/Math.PI)} ${point(center)})">${content}</g>`;
 }
-function svgBox(item:Extract<Primitive,{kind:"box"}>){
+function svgMark(mark?:AccentMark){
+  return mark?`<path d="${mark.path}" fill="${paint(mark.fill)}"/>`:"";
+}
+function svgBox(item:Extract<PaintedItem,{kind:"box"}>){
   const {at,width,height}=item.box,{underline}=item;
   const weight=item.strokeWidth??DEFAULT_SHAPE_STROKE,stroke=paint(item.stroke);
   const radius=Math.min(item.radius,width/2,height/2);
@@ -94,7 +98,8 @@ function svgBox(item:Extract<Primitive,{kind:"box"}>){
     return fill+`<path d="M ${x1} ${y} H ${x2}" stroke="${stroke}" stroke-width="${coordinate(weight)}"/>`+
       (underline==="joined"?"":`<path d="M ${side} ${y-r} A ${r} ${r} 0 0 ${sweep} ${side} ${y+r} Z" fill="${stroke}"/>`);
   }
-  return rotate(item.box,frame+` stroke="${stroke}" stroke-width="${coordinate(weight)}"/>`);
+  const mark=item.mark?`<g transform="translate(${point(at)})">${svgMark(item.mark)}</g>`:"";
+  return rotate(item.box,frame+` stroke="${stroke}" stroke-width="${coordinate(weight)}"/>`+mark);
 }
 
 const anchor={left:"start",center:"middle",right:"end"};
@@ -112,7 +117,7 @@ function svgInk({points,color,highlighter}:Extract<Primitive,{kind:"ink"}>){
   return `<path d="${contours.join(" ")}" fill="${svgText(color)}" opacity="${highlighter?.4:1}"/>`;
 }
 
-function svgCard({box,layout}:Extract<Primitive,{kind:"cardText"}>,context:CanvasRenderingContext2D,pen?:DrawingPen){
+function svgCard({box,layout}:Extract<Primitive,{kind:"cardText"}>,context:CanvasRenderingContext2D,pen?:DrawingPen,ink?:string){
   const parts:string[]=[];
   const stack=lettering(pen,box.content.fontFamily);
   for(const b of layout.bands)parts.push(rect(b.x,b.y,b.width,b.height,b.kind==="code"?'rx="8" opacity=".08"':'opacity=".42"'));
@@ -142,12 +147,12 @@ function svgCard({box,layout}:Extract<Primitive,{kind:"cardText"}>,context:Canva
     if(link||underline)parts.push(rect(x,y+thickness,width,thickness));
     if(strike)parts.push(rect(x,y-size*.32,width,thickness));
   }
-  return `<g color="${svgText(cardInk(box,"light"))}" fill="currentColor" text-anchor="start">${parts.join("")}</g>`;
+  return `<g color="${svgText(ink??cardInk(box,"light"))}" fill="currentColor" text-anchor="start">${parts.join("")}</g>`;
 }
 
-function svgTextBlock(item:Extract<Primitive,{kind:"textBlock"}>,context:CanvasRenderingContext2D,pen?:DrawingPen){
+function svgTextBlock(item:Extract<PaintedItem,{kind:"textBlock"}>,context:CanvasRenderingContext2D,pen?:DrawingPen){
   const {box:{width,height},textAlign,fontSize,lines,background,clip}=item;
-  const font=letteredFont(standaloneFont(fontSize,item),lettering(pen,item.fontFamily)),x=textAlign==="right"?width:textAlign==="center"?width/2:0;
+  const font=letteredFont(standaloneFont(fontSize,item),lettering(pen,item.fontFamily,item.face)),x=textAlign==="right"?width:textAlign==="center"?width/2:0;
   context.font=font;
   const metrics=context.measureText("国Mg"),step=fontSize*1.4;
   const baseline=(step+(metrics.fontBoundingBoxAscent??fontSize*.8)-(metrics.fontBoundingBoxDescent??fontSize*.2))/2;
@@ -158,7 +163,7 @@ function svgTextBlock(item:Extract<Primitive,{kind:"textBlock"}>,context:CanvasR
     const fit=width>=fontSize&&context.measureText(text).width>width?` textLength="${width}" lengthAdjust="spacingAndGlyphs"`:"";
     runs.push(`<tspan x="${x}" y="${i*step+baseline}"${fit}>${svgText(text)}</tspan>`);
   }
-  return (background?rect(0,0,width,height,`fill="${svgText(background)}"`):"")+
+  return (background?rect(0,0,width,height,`fill="${svgText(background)}"`):"")+svgMark(item.mark)+
     `<text text-anchor="${anchor[textAlign]}" fill="${paint(standaloneInk(item,"light"))}" style="font:${svgText(font)}" text-decoration="${decoration}">${runs.join("")}</text>`;
 }
 
@@ -173,12 +178,13 @@ function svgGrid(item:Extract<Primitive,{kind:"tableGrid"}>){
 
 function penFrames(pen:DrawingPen,defs:string[]){
   const tiles=new Map<string,string>();
-  return (item:Frame,role:DrawingRole,owner:string)=>{
+  return (item:Frame&PaintedItem,role:DrawingRole,owner:string)=>{
     const {box,fill}=item,weight=item.strokeWidth??DEFAULT_SHAPE_STROKE;
     const ink=paint(pen.outline(fill,item.stroke));
     const d=pathData(path=>pen.frame(path,item,penVariant(item.topicId??owner)));
     const width=item.rule?Math.min(box.width,box.height):weight;
-    const contour=`<path d="${d}" fill="none" stroke="${item.rule?paint(fill):ink}" stroke-width="${coordinate(width)}" stroke-linecap="round" stroke-linejoin="round"/>`;
+    const dash=item.dashed?' stroke-dasharray="6 5"':"";
+    const contour=`<path d="${d}" fill="none" stroke="${item.rule?paint(fill):ink}" stroke-width="${coordinate(width)}"${dash} stroke-linecap="round" stroke-linejoin="round"/>`;
     let paper="";
     if(!item.rule&&fill!=="transparent"){
       paper=item.underline?rect(0,0,box.width,box.height,`rx="${item.radius}" fill="${paint(fill)}"`):
@@ -193,7 +199,7 @@ function penFrames(pen:DrawingPen,defs:string[]){
         paper+=`<path d="${d}" fill="url(#${id})" opacity="${opacity}"/>`;
       }
     }
-    return rotate(box,`<g transform="translate(${point(box.at)})">${paper}${width?contour:""}</g>`);
+    return rotate(box,`<g transform="translate(${point(box.at)})">${paper}${svgMark(item.mark)}${width?contour:""}</g>`);
   };
 }
 
@@ -201,12 +207,16 @@ export function renderSceneSvg(scene:Scene,title:string,x:number,y:number,width:
   const context=topicMeasureContext();
   if(!context)throw new Error("无法测量文字。");
   const markup:string[]=[],defs:string[]=[],labels=new NodeLabelPainter(),images=new Map<string,string>();
-  const pen=drawingTheme(token).pen,frame=pen&&penFrames(pen,defs);
+  const {pen,palette}=drawingTheme(token),frame=pen&&penFrames(pen,defs);
+  let paper:string=canvasThemes.light.bg;
   for(const group of scene){
     const style=group.drawing?pen:undefined;
+    const colors=group.drawing?palette:undefined;
+    if(colors)paper=colors.paper;
     const placement=topicPlacement(group),matrix=placement?.origin.transform?.matrix;
     if(matrix)markup.push(`<g transform="matrix(${matrix.join(" ")})">`);
-    for(const item of matrix?placement!.local.items:group.items){
+    for(const source of matrix?placement!.local.items:group.items){
+    const item:PaintedItem=colors?paintedItem(colors,group.drawing!,source):source;
     if(item.kind==="box")markup.push(frame&&group.drawing?frame(item,group.drawing,group.id):svgBox(item));
     else if(item.kind==="path")markup.push(svgPath(item,pen&&group.drawing?pathData(p=>pen.line(p,item,penVariant(group.id))):undefined));
     else if(item.kind==="nodeLabel"){
@@ -231,7 +241,7 @@ export function renderSceneSvg(scene:Scene,title:string,x:number,y:number,width:
     }else{
       const {box}=item,id="clip-"+defs.length,clip=item.kind==="cardText"||item.clip;
       if(clip)defs.push(`<clipPath id="${id}">${rect(0,0,box.width,box.height)}</clipPath>`);
-      const content=item.kind==="cardText"?svgCard(item,context,style):svgTextBlock(item,context,style);
+      const content=item.kind==="cardText"?svgCard(item,context,style,colors?.ink):svgTextBlock(item,context,style);
       markup.push(rotate(box,`<g transform="translate(${point(box.at)})"${clip?` clip-path="url(#${id})"`:""}>${content}</g>`));
     }
     }
@@ -240,7 +250,7 @@ export function renderSceneSvg(scene:Scene,title:string,x:number,y:number,width:
   return `<?xml version="1.0" encoding="UTF-8"?>\n<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" `+
     `viewBox="${coordinate(x)} ${coordinate(y)} ${width} ${height}">\n<title>${svgText(title)}</title>\n`+
     (defs.length?`<defs>${defs.join("")}</defs>\n`:"")+
-    `<rect x="${coordinate(x)}" y="${coordinate(y)}" width="${width}" height="${height}" fill="${canvasThemes.light.bg}"/>\n`+
+    `<rect x="${coordinate(x)}" y="${coordinate(y)}" width="${width}" height="${height}" fill="${paper}"/>\n`+
     `<g font-family="${svgText(fontChoice().stack)}" text-anchor="middle" xml:space="preserve">${markup.join("")}</g>\n</svg>\n`;
 }
 

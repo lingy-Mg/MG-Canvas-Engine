@@ -15,6 +15,7 @@ import type {CopyCode} from "./code-copy-button.ts";
 import {fontChoice} from "../platform/text-metrics.ts";
 import {labelSurface} from "../platform/theme.ts";
 import type {WorkspaceTheme} from "../platform/theme.ts";
+import type {DrawingPalette} from "../renderers/drawing-palette.ts";
 import type {FormatCapability,FormatChange,FormatGesture,ScreenArea} from "./text-format-bar.ts";
 
 export const cardCapabilities:readonly FormatCapability[]=["background","ink","family","size","bold","italic","strike","underline","align","list","link"];
@@ -282,7 +283,7 @@ export class CardEditor{
     this.record(next,pos,gesture);this.render(pos.start,pos.end,!gesture);this.changed();
   }
   dispose(){document.removeEventListener("selectionchange",this.rememberSelection);this.view.close();}
-  place(camera:Camera,area:ScreenArea,theme:WorkspaceTheme,backdrop?:string){
+  place(camera:Camera,area:ScreenArea,theme:WorkspaceTheme,backdrop?:string,palette?:DrawingPalette){
     const item=fittedCard(this.item),{frame,sheet}=this,p=worldToScreen(item.at,camera),z=camera.zoom;
     const readable=Math.min(1,14/item.content.fontSize);
     // Only a paper wider than the whole viewport needs the compact editor. Keep its wrap width if legible.
@@ -302,8 +303,10 @@ export class CardEditor{
     frame.style.left=x+"px";frame.style.top=y+"px";frame.style.width=w+"px";frame.style.height=visibleH+"px";
     frame.style.transform="scale("+scale+")";
     if(item.rotation&&anchored)frame.style.transform+=" translate("+w/2+"px,"+h/2+"px) rotate("+item.rotation+"rad) translate("+(-w/2)+"px,"+(-h/2)+"px)";
-    frame.style.color=cardInk(item,theme,backdrop);frame.style.backgroundColor=item.fill==="transparent"&&anchored?"transparent":labelSurface(item.fill,theme);
-    frame.style.setProperty("--card-placeholder-ink",cardPlaceholderInk(item,theme,backdrop));
+    const fill=palette?(item.content.kind==="sticky"?palette.note:palette.card):labelSurface(item.fill,theme);
+    frame.style.color=palette?.ink??cardInk(item,theme,backdrop);
+    frame.style.backgroundColor=item.fill==="transparent"&&anchored?"transparent":fill;
+    frame.style.setProperty("--card-placeholder-ink",palette?.muted??cardPlaceholderInk(item,theme,backdrop));
     frame.style.fontFamily=fontChoice(item.content.fontFamily).stack;frame.style.fontStyle=item.content.italic?"italic":"normal";
     frame.style.fontWeight=String(item.content.fontWeight??400);frame.style.fontSize=item.content.fontSize+"px";
     frame.style.textAlign=item.content.align??"left";sheet.style.textDecoration=[item.content.strike?"line-through":"",item.content.underline?"underline":""].filter(Boolean).join(" ");

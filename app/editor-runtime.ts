@@ -2528,7 +2528,7 @@ function placeFormattingOverlay(previewingConnection=false){
     const delta=cardEditPan(card,editor.camera,editArea);
     if(delta)editor.pan(delta);
   }
-  textOverlay.place(editor.camera,editArea,activeTheme,card?view.labelBackdrop(card.id):undefined,touch);
+  if(textOverlay.active)textOverlay.place(editor.camera,editArea,activeTheme,card?view.labelBackdrop(card.id):undefined,touch,view.editorColors);
   formatBar.docked=Boolean(panel&&compactPanels?.matches);
   formatBar.sheet=compactProperties.matches;
   formatBar.occupied=[...topControls,openHeaderPopover(),outlineEditor.root].flatMap(control=>{

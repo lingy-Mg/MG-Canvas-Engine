@@ -1,7 +1,8 @@
 import type {DrawingRole,Primitive} from "../scene/board.ts";
 import type {TextFamily} from "../core/text-style.ts";
 import {defaultFont,textFallback} from "../platform/text-metrics.ts";
-import {sketchPen} from "./sketch-pen.ts";
+import {blueprintPen,inkPen,markerPen,sketchPen} from "./sketch-pen.ts";
+import {blueprint,ink,marker,mist,press,type DrawingPalette} from "./drawing-palette.ts";
 
 export type Frame=Extract<Primitive,{kind:"box"}>;
 export type Line=Extract<Primitive,{kind:"path"}>;
@@ -13,15 +14,21 @@ export type DrawingPen=Readonly<{
   line:(path:PenPath,item:Line,variant:number)=>void;
   outline:(fill:string,stroke:string)=>string;
   lettering?:string;
+  uniform?:boolean;
   hatch?:Readonly<{size:number;path:string;width:number;opacity:Partial<Record<DrawingRole,number>>}>;
 }>;
-export type DrawingTheme=Readonly<{id:string;label:string;pen?:DrawingPen}>;
+export type DrawingTheme=Readonly<{id:string;label:string;pen?:DrawingPen;palette?:DrawingPalette}>;
 
 /** Stable document tokens. An unrecognized token is displayed using the
  * default, but remains intact until an explicit change by the author. */
 export const drawingThemes:readonly DrawingTheme[]=[
   {id:"paper",label:"默认"},
   {id:"sketch",label:"手绘",pen:sketchPen},
+  {id:press.id,label:"黑白印刷",palette:press},
+  {id:mist.id,label:"柔雾彩色",palette:mist},
+  {id:blueprint.id,label:"工程蓝图",palette:blueprint,pen:blueprintPen},
+  {id:ink.id,label:"钢笔淡彩",palette:ink,pen:inkPen},
+  {id:marker.id,label:"荧光手账",palette:marker,pen:markerPen},
 ];
 export function drawingTheme(token?:string){
   return drawingThemes.find(theme=>theme.id===token)??drawingThemes[0];
@@ -29,8 +36,8 @@ export function drawingTheme(token?:string){
 
 /** Preserve explicit fonts and custom workspace defaults. Code, formulas and
  * editing surfaces keep their own fonts and measured advances. */
-export function lettering(pen:DrawingPen|undefined,family?:TextFamily){
-  return pen?.lettering&&(!family||family==="system")&&defaultFont()==="system-sans"?pen.lettering:undefined;
+export function lettering(pen:DrawingPen|undefined,family?:TextFamily,face=pen?.lettering){
+  return face&&(!family||family==="system")&&defaultFont()==="system-sans"?face:undefined;
 }
 export function letteredFont(font:string,stack?:string){
   return stack&&font.endsWith(textFallback)?font.slice(0,-textFallback.length)+stack:font;

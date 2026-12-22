@@ -2,7 +2,6 @@ import { isId,isImageAsset,isRecord,objectById } from "../core/document.ts";
 import type {BoardDocument,Id} from "../core/document.ts";
 import type {AssetPayload} from "../features/image-assets.ts";
 import {readProjectInput} from "../platform/project-archive.ts";
-import { canvasThemes } from "../platform/theme.ts";
 import { buildScene, groupBounds } from "../scene/board.ts";
 import type {Scene} from "../scene/board.ts";
 import { CanvasView } from "../renderers/canvas2d/canvas.ts";
@@ -77,7 +76,7 @@ export async function renderBoardPng(canvas:HTMLCanvasElement,doc:BoardDocument,
 export async function paintBoardPng(canvas:HTMLCanvasElement,scene:Scene,
   asset:(id:Id)=>AssetPayload|undefined,{width,height,scale,offset,bounds,drawingTheme}:PngFrame,ratio=1,backgroundGrid=true,signal?:AbortSignal){
   const view=new CanvasView(canvas,{background:backgroundGrid?"dots":"none"});
-  view.setDrawingTheme(drawingTheme);
+  if(backgroundGrid||scene.some(group=>group.drawing))view.setDrawingTheme(drawingTheme);
   const needed=new Set<string>();
   for(const group of scene)for(const item of group.items)if(item.kind==="image")needed.add(item.assetId);
   const images=[...needed].map(id=>{
@@ -100,7 +99,7 @@ export async function paintBoardPng(canvas:HTMLCanvasElement,scene:Scene,
     view.draw(scene,{zoom:scale/ratio,offset:{x:offset.x/ratio,y:offset.y/ratio}},[],undefined,id=>bitmaps.get(id));
     const png=await new Promise<Blob|null>(resolve=>canvas.toBlob(resolve,"image/png"));
     if(!png)throw new Error("Canvas PNG encoding failed");
-    return {png,metadata:{width,height,scale,offset,bounds:bounds??null,background:canvasThemes.light.bg,
+    return {png,metadata:{width,height,scale,offset,bounds:bounds??null,background:view.backgroundColor,
       objectCount:scene.length,imageCount:bitmaps.size}};
   }finally{for(const bitmap of bitmaps.values())releaseBitmap(bitmap);}
 }

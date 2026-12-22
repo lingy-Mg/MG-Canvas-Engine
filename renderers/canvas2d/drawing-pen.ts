@@ -1,9 +1,17 @@
 import type {DrawingRole} from "../../scene/board.ts";
+import type {AccentMark} from "../drawing-palette.ts";
 import {drawingTheme,hatchOpacity,penVariant,type DrawingPen,type Frame,type Line} from "../drawing-theme.ts";
 
 // Views for the live canvas, drag layers and export can share immutable
 // geometry. Weak keys release deleted items, including transient previews.
 const pens=new WeakMap<DrawingPen,CanvasPen>();
+const marks=new WeakMap<AccentMark,Path2D>();
+export function paintMark(c:CanvasRenderingContext2D,mark:AccentMark){
+  if(typeof Path2D==="undefined")return;
+  let path=marks.get(mark);
+  if(!path){path=new Path2D(mark.path);marks.set(mark,path);}
+  c.fillStyle=mark.fill;c.fill(path);
+}
 export function canvasPen(token?:string){
   const pen=drawingTheme(token).pen;
   if(!pen||typeof Path2D==="undefined")return;
@@ -31,8 +39,8 @@ export class CanvasPen{
   frame(item:Frame,owner:string){
     const hit=this.paths.get(item);
     if(hit)return hit;
-    const variant=penVariant(item.topicId??owner),{width,height}=item.box;
-    const key=[variant,item.shape,width,height,item.radius,item.underline,item.rule].join("/");
+    const variant=this.style.uniform?0:penVariant(item.topicId??owner),{width,height}=item.box;
+    const key=[variant,item.shape,width,height,item.radius,item.underline,item.rule,item.decoration,item.calendarTone].join("/");
     let path=this.frames.get(key);
     if(!path){
       path=new Path2D();
@@ -44,6 +52,7 @@ export class CanvasPen{
     return path;
   }
   outline(fill:string,stroke:string){
+    if(fill!==stroke)return stroke;
     const key=fill+"/"+stroke;
     let ink=this.colors.get(key);
     if(ink===undefined){

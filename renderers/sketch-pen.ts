@@ -5,18 +5,18 @@ import type {DrawingPen,Frame,Line,PenPath} from "./drawing-theme.ts";
 
 // One low-frequency bend per edge. The cost of a 100,000-unit frame is
 // identical to that of a small node, even at high export resolutions.
-function pencil(path:PenPath,variant:number){
+function pencil(path:PenPath,variant:number,strength:number){
   let state=(variant+1)*7919,x=0,y=0;
   function jitter(amplitude:number){
     state=(Math.imul(1664525,state)+1013904223)>>>0;
-    return (state/2147483648-1)*amplitude;
+    return (state/2147483648-1)*amplitude*strength;
   }
   function move(a:number,b:number){
     x=a;y=b;path.moveTo(a,b);
   }
   function edge(a:number,b:number){
     const dx=a-x,dy=b-y,length=Math.sqrt(dx*dx+dy*dy);
-    if(length<7)path.lineTo(a,b);
+    if(!strength||length<7)path.lineTo(a,b);
     else{
       const sway=Math.min(3.6,length*.045)/length;
       const k=jitter(sway),l=jitter(sway);
@@ -31,20 +31,25 @@ function pencil(path:PenPath,variant:number){
   return {move,edge,curve,jitter};
 }
 
-function frame(path:PenPath,item:Frame,variant:number){
+function frame(path:PenPath,item:Frame,variant:number,strength:number,repeat=false){
   const {width:w,height:h}=item.box;
-  const {move,edge,curve,jitter}=pencil(path,variant);
+  const {move,edge,curve,jitter}=pencil(path,variant,strength);
   if(item.rule){
     if(w>h){move(0,h/2);edge(w,h/2);}
     else{move(w/2,0);edge(w/2,h);}
     return;
   }
   if(item.underline){
-    move(0,h);edge(w,h);move(0,h);edge(w,h);
+    move(0,h);edge(w,h);
     return;
   }
-  const size=Math.min(w,h),r=Math.min(item.radius,size/2);
-  const passes=size<12?1:2;
+  const size=Math.min(w,h),r=Math.min(item.calendarTone==="weekend"?14:item.radius,size/2);
+  if(!strength&&item.shape==="rect"&&size>=18&&r<size*.45&&(!item.decoration||item.calendarHeader)){
+    const k=Math.min(10,size*.18);
+    move(k,0);edge(w,0);edge(w,h-k);edge(w-k,h);edge(0,h);edge(0,k);path.closePath();
+    return;
+  }
+  const passes=repeat&&size>=28&&!item.decoration?2:1;
   for(let i=0;i<passes;i++){
     const amount=Math.min(i?2.1:1.25,size*.049);
     const n=()=>jitter(amount);
@@ -72,12 +77,12 @@ function frame(path:PenPath,item:Frame,variant:number){
   }
 }
 
-function line(path:PenPath,item:Line,variant:number){
+function line(path:PenPath,item:Line,variant:number,strength:number,repeat=false){
   const points=item.arrows?.shaft??item.points;
   if(points.length<2)return;
-  const {move,edge,curve,jitter}=pencil(path,variant);
+  const {move,edge,curve,jitter}=pencil(path,variant,strength);
   // Never double an even-odd fill or offset the phase of a dashed route.
-  const passes=item.closed||item.linePattern&&item.linePattern!=="solid"||points.length>64?1:2;
+  const passes=!repeat||item.closed||item.linePattern&&item.linePattern!=="solid"||points.length>64?1:2;
   for(let pass=0;pass<passes;pass++){
     const first=points[0],last=points[points.length-1];
     if(item.junction){
@@ -108,12 +113,25 @@ function line(path:PenPath,item:Line,variant:number){
   }
 }
 
-// A seamless tile, with three slightly different diagonals. The renderer
-// paints this over the authored paper without generating per-object stripes.
+const handwritten='"Segoe Print", "Chalkboard SE", KaiTi, STKaiti, "Kaiti SC", '+textFallback;
+function createPen(strength:number,repeat=false):DrawingPen{
+  return {
+    frame:(path,item,variant)=>frame(path,item,variant,strength,repeat),
+    line:(path,item,variant)=>line(path,item,variant,strength,repeat),
+    lettering:strength?handwritten:undefined,
+    outline:(_,stroke)=>stroke,
+    uniform:strength===0,
+  };
+}
+export const inkPen=createPen(.38);
+export const markerPen=createPen(.64);
+export const blueprintPen=createPen(0);
+
+// Keep the authored colors of older sketches, with a much quieter second
+// contour and more space between pencil strokes. Leave text-heavy cards clean.
 export const sketchPen:DrawingPen={
-  frame,line,
-  lettering:'"Comic Sans MS", "Chalkboard SE", KaiTi, STKaiti, "Kaiti SC", '+textFallback,
+  ...createPen(.55,true),
   outline:(fill,stroke)=>fill===stroke&&fill!=="transparent"?mixHexColor(stroke,contrastInk(fill),.36):stroke,
-  hatch:{size:27,width:1.3,opacity:{shape:.24,mindmap:.17,card:.09},
-    path:"M-1 1L1 -1 M-1 10Q4 4 10 -1 M-1 19Q9 10 19 -1 M-1 28Q14 12 28 -1 M8 28Q18 19 28 8 M17 28Q22 21 28 17 M26 28L28 26"},
+  hatch:{size:32,width:1,opacity:{shape:.13,mindmap:.08},
+    path:"M-1 1L1 -1 M-1 17Q8 7 17 -1 M-1 33Q14 16 33 -1 M15 33Q24 25 33 15 M31 33L33 31"},
 };

@@ -83,11 +83,12 @@ function Appearance(){
 function DrawingPreview({token}:{token:string}){
   const ref=useRef<HTMLCanvasElement>(null);
   useLayoutEffect(()=>{
-    const view=new CanvasView(ref.current!,{background:"none",transparentBackground:true});
+    const view=new CanvasView(ref.current!,{background:"dots"});
     view.size(172,64,2);view.setDrawingTheme(token);
     const points=[{x:65,y:32},{x:108,y:32}];
     view.draw([{id:"preview",drawing:"shape",bounds:{min:{x:0,y:0},max:{x:172,y:64}},picks:[],items:[
       {kind:"box",shape:"rect",box:{at:{x:9,y:15},width:54,height:34,rotation:0},radius:6,fill:"#ffdfbf",stroke:"#bf581e",strokeWidth:1.8},
+      {kind:"nodeLabel",box:{at:{x:9,y:15},width:54,height:34,rotation:0},text:"Aa",fontSize:20,weight:600,color:"#4c3525",maxLines:1},
       {kind:"path",points,width:2,color:"#55596a",arrow:"end",arrows:connectorArrows(points,2,"end","open")},
       {kind:"box",shape:"diamond",box:{at:{x:110,y:8},width:52,height:48,rotation:0},radius:0,fill:"#d4e4ff",stroke:"#3c64ad",strokeWidth:1.8},
     ]}],{zoom:1,offset:{x:0,y:0}});

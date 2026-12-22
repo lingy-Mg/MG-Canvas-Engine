@@ -1088,9 +1088,12 @@ input.desktop-file-name{width:280px;user-select:text;background:var(--surface);b
 }
 .note-style-sample{max-width:calc(100% - 8px);white-space:nowrap;overflow:hidden}
 .settings-layout .note-styles .theme-label{padding-inline:3px;text-align:center}
-.settings-themes.drawing-themes{grid-template-columns:repeat(auto-fit,minmax(min(118px,47%),1fr))}
-.drawing-preview{position:relative;display:grid;place-items:center;border-radius:9px 9px 0 0;background:#faf9f7;padding:4px 8px}
-.drawing-preview canvas{display:block;width:100%;max-width:172px;min-width:0;aspect-ratio:172/64}
+.settings-themes.drawing-themes{grid-template-columns:repeat(auto-fit,minmax(min(105px,47%),1fr));gap:8px}
+.drawing-preview{position:relative;display:grid;place-items:center;border-radius:9px 9px 0 0;overflow:hidden}
+.drawing-preview canvas{display:block;width:100%;min-width:0;aspect-ratio:172/64}
+.drawing-themes .theme-label{padding:5px 2px;font-size:13px;overflow-wrap:anywhere}
+.drawing-themes .theme-check{top:2px;right:2px;width:14px;height:14px}
+.drawing-themes .theme-check .ui-icon{width:14px;height:14px}
 .settings-layout #drawing-theme-hint{margin-top:7px}
 .settings-themes.settings-backgrounds{grid-template-columns:repeat(6,minmax(0,1fr));gap:8px}
 .background-preview{

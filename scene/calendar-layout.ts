@@ -18,6 +18,7 @@ function palette(item:CalendarObject,dark:boolean){
     label:item.color??paintWithContrast(mixHexColor(ink,item.accent,.35),tag)};
 }
 type Paint=keyof ReturnType<typeof palette>;
+export type CalendarTone=Paint|"sheet"|"heading"|"navigation"|"done";
 
 function preview(grid:ReturnType<typeof calendarGrid>,zoom:number,lines:number){
   const {cw,rh,unit}=grid;
@@ -59,24 +60,26 @@ export function calendarLayout(item:CalendarObject){
     if(prior)return prior;
     const items:Primitive[]=[];
     const pos=(x:number,y:number)=>({x:at.x+x,y:at.y+y});
-    function rect(x:number,y:number,width:number,height:number,tone:Paint,radius=0,border=false,ink?:string,darkInk=ink){
-      items.push({kind:"box",box:{at:pos(x,y),width,height,rotation:0},shape:"rect",radius:radius*u,
+    function rect(x:number,y:number,width:number,height:number,calendarTone:Paint|"sheet"|"done",radius=0,border=false,ink?:string,darkInk=ink){
+      const tone=calendarTone==="sheet"?"paper":calendarTone==="done"?"weekend":calendarTone;
+      items.push({kind:"box",calendarTone,...(calendarTone==="sheet"?{calendarHeader:head}:{}),box:{at:pos(x,y),width,height,rotation:0},shape:"rect",radius:radius*u,
         fill:ink??light[tone],darkFill:darkInk??dark[tone],stroke:border?light.edge:"transparent",darkStroke:border?dark.edge:"transparent",
         strokeWidth:border?u:0,decoration:true,...(tone==="edge"?{rule:true as const}:{})});
     }
-    function label(text:string,x:number,y:number,size:number,tone:Paint="ink",weight=500,align:"left"|"center"="left",maxWidth?:number){
-      items.push({kind:"text",text,fontFamily:item.fontFamily,at:pos(x,y),size:size*u,weight,align,color:light[tone],darkColor:dark[tone],maxWidth});
+    function label(text:string,x:number,y:number,size:number,calendarTone:Paint|"heading"="ink",weight=500,align:"left"|"center"="left",maxWidth?:number){
+      const tone=calendarTone==="heading"?"ink":calendarTone;
+      items.push({kind:"text",calendarTone,text,fontFamily:item.fontFamily,at:pos(x,y),size:size*u,weight,align,color:light[tone],darkColor:dark[tone],maxWidth});
     }
-    rect(0,0,w,h,"paper",12,true);
+    rect(0,0,w,h,"sheet",12,true);
     // Keep the compact month readable even at phone fit-to-content zoom. Use a
     // bounded scale per grid, so the cached level never depends on exact zoom.
     const compact=level?1:Math.min(1.55,Math.max(1,(start-24*u)/(150*u)));
-    label(title,16*u,head/2,19*compact,"ink",600,"left",start-24*u);
+    label(title,16*u,head/2,19*compact,"heading",600,"left",start-24*u);
     rect(start+5*u,head/2-15*u,step*1.6-10*u,30*u,"paper",6,true);
     label("今天",start+step*.8,head/2,13*compact,"ink",500,"center");
     for(const side of [-1,1]){
       const x=start+step*(2.6+.5*side),y=head/2;
-      items.push({kind:"path",points:[pos(x-side*3*u,y-6*u),pos(x+side*3*u,y),pos(x-side*3*u,y+6*u)],
+      items.push({kind:"path",calendarTone:"navigation",points:[pos(x-side*3*u,y-6*u),pos(x+side*3*u,y),pos(x-side*3*u,y+6*u)],
         color:light.ink,darkColor:dark.ink,width:1.8*u});
     }
     for(let i=0;i<7;i++){
@@ -114,7 +117,7 @@ export function calendarLayout(item:CalendarObject){
         const row=y+32*s+i*pitch,note=calendarNote(notes[i]);
         const ink="ink" in note.color?note.color.ink:undefined;
         const tint=note.done?undefined:ink;
-        rect(x+6*s,row,cw-12*s,pitch-2*s,note.done?"weekend":"tag",3*s/u,false,
+        rect(x+6*s,row,cw-12*s,pitch-2*s,note.done?"done":"tag",3*s/u,false,
           tint&&mixHexColor(light.paper,tint,.12),tint&&mixHexColor(dark.paper,tint,.2));
         rect(x+6*s,row,3*s,pitch-2*s,note.done?"muted":"accent",s/u,false,ink);
         const max=cw-23*s;

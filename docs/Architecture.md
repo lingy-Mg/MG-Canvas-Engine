@@ -70,7 +70,9 @@ Windows 后台预热按主进程管理。[驻留状态](../src-tauri/src/workben
 
 在 [绘图风格目录](../renderers/drawing-theme.ts) 注册稳定的 `id`、显示名称和绘制策略。设置和预览直接读取该目录。文档只保存已有的 `theme` 字符串，单独切换时复用对象、布局和空间索引。工作区明暗与脑图配色分别处理。场景按对象标记 `drawing`，表格和编程控件（含甘特图）不参与换肤。新增类型需在场景明确指定适用的绘图类别。
 
-[手绘笔触](../renderers/sketch-pen.ts) 按对象或主题 ID 选择稳定变体，Canvas 2D 与 SVG 共用路径命令。矩形和多边形用局部坐标，连接线保留端点、箭头和虚线。排线由小块纹理平铺。[Canvas 缓存](../renderers/canvas2d/drawing-pen.ts) 以不可变图元为弱键，另限量复用 512 个局部轮廓与 48 块纹理。交互视图在 45% 以下省去排线，25% 以下使用普通轮廓。切换只清除旧风格的画面缓存。
+可分别注册配色和笔触。场景保留脑图层级、分支和日历文字、网格、日程等用途。[配色器](../renderers/drawing-palette.ts) 在可见性筛选后按用途计算底色、边框、文字、路径和局部装饰。每个不可变图元仅弱引用缓存最近一次配色结果，Canvas 和 SVG 共享。默认和手绘直接使用原图元。新增配色时同步更新设置搜索词、翻译、CLI 说明及性能脚本的可选值。
+
+[手绘笔触](../renderers/sketch-pen.ts) 按对象或主题 ID 选择稳定变体，Canvas 2D 与 SVG 共用路径命令。矩形和多边形用局部坐标，连接线保留端点、箭头和虚线。排线由小块纹理平铺。[Canvas 缓存](../renderers/canvas2d/drawing-pen.ts) 以不可变图元为弱键，每种笔触另限量复用 512 个局部轮廓与 48 块纹理。交互视图在 45% 以下省去排线，25% 以下使用普通轮廓。切换只清除旧风格的画面缓存。
 
 运行 `python scripts/bench-overview.py dist/Canvas-M5BE-Preview.html --drawing-theme sketch --drag --sweep --detail` 测量缩略、拖动和 100% 下的相机更新。用相同参数和 `--drawing-theme paper` 对照。
 

@@ -3706,4 +3706,9 @@ export const english={
   "写下备注，点别处保存…":"Write a note and click elsewhere to save…",
   "保存备注（Ctrl / ⌘ + Enter）":"Save note (Ctrl / ⌘ + Enter)",
   "手绘":"Sketch",
+  "黑白印刷":"Monochrome",
+  "柔雾彩色":"Soft Pastels",
+  "工程蓝图":"Blueprint",
+  "钢笔淡彩":"Pen & Wash",
+  "荧光手账":"Highlighter",
 };

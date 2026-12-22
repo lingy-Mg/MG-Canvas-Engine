@@ -15,6 +15,7 @@ import {createTable} from "../features/table.ts";
 import {encodeProjectArchive,readProjectArchive} from "../platform/project-archive.ts";
 import {setDefaultFont} from "../platform/text-metrics.ts";
 import {CanvasView} from "../renderers/canvas2d/canvas.ts";
+import {paintedItem} from "../renderers/drawing-palette.ts";
 import {drawingTheme,drawingThemes,letteredFont,lettering,penVariant,type Frame,type PenPath} from "../renderers/drawing-theme.ts";
 import {buildScene,groupBounds} from "../scene/board.ts";
 import {topicPlacement} from "../scene/topic-placement.ts";
@@ -31,7 +32,7 @@ function record(trace:(path:PenPath)=>void){
 test("drawing style is a single reversible and shareable metadata edit and survives an archive round trip",async()=>{
   const original=createHistory({...demo,theme:"legacy-unknown"});
   assert.equal(drawingTheme(original.doc.theme).id,"paper");
-  assert.equal(new Set(drawingThemes.map(t=>t.id)).size,drawingThemes.length);
+  assert.deepEqual(drawingThemes.map(t=>t.id),["paper","sketch","press","mist","blueprint","ink","marker"]);
   const edit={label:"手绘",patches:[{op:"setTheme",theme:"sketch"}]} as const;
   const {state,changeSet}=dispatch(original,edit);
   assert.equal(state.past.length,1);
@@ -46,8 +47,13 @@ test("drawing style is a single reversible and shareable metadata edit and survi
   const back=undo(state).state;
   assert.equal(back.doc.theme,"legacy-unknown");
   assert.equal(redo(back).state.doc.theme,"sketch");
-  const archive=await encodeProjectArchive(state.doc,new AssetVault());
-  assert.deepEqual((await readProjectArchive(archive)).document,state.doc);
+  for(const {id} of drawingThemes){
+    const {doc}=dispatch(state,{label:id,patches:[{op:"setTheme",theme:id}]}).state;
+    assert.strictEqual(doc.objects,original.doc.objects);
+    assert.equal(doc.theme,id);
+    const archive=await encodeProjectArchive(doc,new AssetVault());
+    assert.deepEqual((await readProjectArchive(archive)).document,doc);
+  }
 });
 
 test("ordinary drawings opt in, all programmable controls including Gantt and tables retain identical SVG",t=>{
@@ -65,8 +71,13 @@ test("ordinary drawings opt in, all programmable controls including Gantt and ta
   const fixed=new Set([...controls.map(c=>c.id),table.id]);
   for(const group of scene){
     const svg=(token:string)=>selectionSvg([group],"drawing",boardPngFrame(group.bounds,1,token),()=>undefined);
-    assert.equal(svg("paper"),svg("unknown"),group.id);
-    assert.equal(svg("sketch")===svg("paper"),fixed.has(group.id),group.id);
+    const original=svg("paper");
+    assert.equal(original,svg("unknown"),group.id);
+    for(const {id} of drawingThemes.slice(1)){
+      const output=svg(id);
+      assert.equal(output===original,fixed.has(group.id),id+"/"+group.id);
+      assert.doesNotMatch(output,/NaN|Infinity|undefined/);
+    }
     assert.equal(!!group.drawing,!fixed.has(group.id));
     if(group.drawing==="mindmap"||group.drawing==="calendar"){
       assert.equal(topicPlacement(group)?.local.drawing,group.drawing);
@@ -77,6 +88,43 @@ test("ordinary drawings opt in, all programmable controls including Gantt and ta
   assert.match(svg,/<pattern id="hatch-/);
   assert.match(svg,/KaiTi/);
   assert.doesNotMatch(svg,/NaN|Infinity|undefined/);
+});
+
+test("palette styles share visible primitives, preserve source colors and keep their own visual hierarchy",()=>{
+  const frame:Frame={kind:"box",shape:"rect",radius:8,box:{at,width:120,height:60,rotation:0},
+    fill:"#f0d2c0",stroke:"#c87058",topicId:"topic",topicDepth:1,branch:1};
+  const paint=(id:string,source=frame)=>{
+    const palette=drawingTheme(id).palette!;
+    const item=paintedItem(palette,"mindmap",source);
+    assert.strictEqual(paintedItem(palette,"mindmap",source),item);
+    assert.equal(item.kind,"box");
+    assert.strictEqual(item.box,source.box);
+    return item;
+  };
+  assert.equal(paint("press",{...frame,topicDepth:0}).fill,"#141414");
+  assert.equal(paint("press").fill,"#ffffff");
+  const mist=paint("mist");
+  assert.equal(mist.radius,30);
+  assert.equal(mist.strokeWidth,0);
+  assert.notEqual(mist.fill,paint("mist",{...frame,branch:0}).fill);
+  const blueprint=drawingTheme("blueprint").pen!;
+  const corners=record(path=>blueprint.frame(path,paint("blueprint"),5));
+  assert.deepEqual(corners[0],["M",10,0]);
+  assert.deepEqual(corners,record(path=>blueprint.frame(path,paint("blueprint"),19)));
+  const leaf={...frame,topicDepth:2,topicSide:"left" as const};
+  assert.ok(paint("ink",leaf).mark);
+  assert.ok(paint("marker").mark);
+  assert.equal(paint("marker",{...frame,fill:"transparent"}).mark,undefined);
+  assert.equal(paint("marker",{...frame,strokeWidth:0}).strokeWidth,0);
+  assert.equal(frame.fill,"#f0d2c0");
+  assert.equal(frame.radius,8);
+  for(const id of ["ink","marker"]){
+    const style=drawingTheme(id).pen!;
+    assert.equal(record(path=>style.frame(path,frame,1)).filter(([op])=>op==="Z").length,1);
+    assert.equal(style.hatch,undefined);
+  }
+  assert.equal(pen.hatch?.opacity.sticky,undefined);
+  assert.equal(pen.hatch?.opacity.card,undefined);
 });
 
 test("stroke commands have bounded complexity, retain joins and never depend on the camera or position",()=>{
@@ -139,4 +187,13 @@ test("camera moves reuse paths across canvas views and the overview bypasses the
   const other=view();other.setDrawingTheme("sketch");
   for(let i=0;i<20;i++)other.draw(scene,{zoom:1+i*.01,offset:{x:430+i,y:300-i}});
   assert.equal(created,first);
+  for(const {id,palette} of drawingThemes){
+    v.setDrawingTheme(id);
+    if(palette)assert.equal(v.backgroundColor,palette.paper);
+    v.draw(scene,{zoom:1,offset:{x:420,y:300}});
+    const count=created;
+    other.setDrawingTheme(id);
+    other.draw(scene,{zoom:1.1,offset:{x:430,y:290}});
+    assert.equal(created,count,id);
+  }
 });

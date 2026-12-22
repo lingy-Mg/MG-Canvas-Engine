@@ -652,6 +652,7 @@ def verify_html_export(browser, url):
         expect(page.locator("#status")).to_contain_text("项目已打开")
         page.locator("#diagnostics-toggle").click()
         choices = page.get_by_role("radiogroup", name="绘图风格")
+        expect(choices.get_by_role("radio")).to_have_count(7)
         expect(choices.get_by_role("radio", name="默认")).to_be_checked()
         choices.get_by_role("radio", name="手绘").check()
         expect(page.locator("#theme-dark")).to_be_checked()
@@ -660,7 +661,14 @@ def verify_html_export(browser, url):
         expect(page.locator("#drawing-theme-paper")).to_be_checked()
         page.locator("#redo").click()
         expect(page.locator("#drawing-theme-sketch")).to_be_checked()
-        doc["theme"] = "sketch"
+        page.locator("#diagnostics-toggle").click()
+        for style in ["黑白印刷", "柔雾彩色", "钢笔淡彩", "荧光手账", "工程蓝图"]:
+            option = choices.get_by_role("radio", name=style)
+            option.check()
+            expect(option).to_be_checked()
+        expect(page.locator("#theme-dark")).to_be_checked()
+        page.keyboard.press("Escape")
+        doc["theme"] = "blueprint"
         with page.expect_download() as result:
             open_header_disclosure(page, "file-history")
             page.locator("#project-export").click()
