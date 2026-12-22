@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import {test} from "node:test";
+import {noteToolState} from "../app/element-note-view.ts";
 import {MAX_ELEMENT_NOTE,readDocument} from "../core/document.ts";
 import {captureClipboard,captureTopicClipboard,decodeClipboard,encodeClipboard,pasteClipboard,pasteTopicClipboard} from "../features/clipboard.ts";
 import {deleteElementNotes,elementNoteTarget,saveElementNote} from "../features/element-notes.ts";
@@ -18,6 +19,22 @@ const node={objectId:"shape-start"},line={objectId:"link-main"},topic={objectId:
 const refs=[node,line,topic];
 const vault=new AssetVault();
 const read=(editor:EditorSession,ref:typeof refs[number])=>elementNoteTarget(editor.doc,ref)?.note;
+
+test("the note tool needs a supported, visible owner and offers locked notes for reading only",()=>{
+  const editor=session();
+  assert(noteToolState(editor).disabled);
+  assert(noteToolState(editor,{objectId:"note"}).disabled);
+  for(const ref of refs)assert(!noteToolState(editor,ref).disabled);
+  assert(saveElementNote(editor,node,"结束后回访",editor.generation));
+  editor.setLayerLocks([node.objectId,line.objectId],true);
+  assert(noteToolState(editor,line).disabled);
+  const state=noteToolState(editor,node);
+  assert(!state.disabled);
+  assert.match(state["aria-label"],/只读/);
+  assert.equal(state["data-has-note"],"true");
+  editor.setLayerVisibility([topic.objectId],false);
+  assert(noteToolState(editor,topic).disabled);
+});
 
 test("notes follow each element without changing layouts, ports, or titles and undo as one edit",()=>{
   const editor=session();

@@ -65,14 +65,18 @@ export function noteBubbleSize(note:string,width:number,maxLines:number,measure:
 }
 
 export function placeNoteBubble(anchor:ScreenArea,viewport:ScreenArea,sizes:readonly BubbleSize[],
-  blocked:(area:ScreenArea,leader:ScreenArea)=>boolean):BubblePlacement|undefined{
+  blocked:(area:ScreenArea,leader:ScreenArea)=>boolean,inline=false):BubblePlacement|undefined{
   const x=(anchor.left+anchor.right)/2,y=(anchor.top+anchor.bottom)/2;
   for(const size of sizes){
     const {width,height}=size;
-    for(const gap of [11,25,46]){
-      for(const shift of [0,-22,22,-46,46]){
+    const shifts=[0,-22,22,-46,46];
+    // A full editor can also tuck into the empty corner between two nodes.
+    if(inline)shifts.push(-height/2,height/2,-width/2,width/2);
+    for(const gap of inline?[11]:[11,25,46]){
+      for(const shift of shifts){
         for(const [side,tail] of bubbleSides){
           const vertical=side==="top"||side==="bottom";
+          if(inline&&Math.abs(shift)>(vertical?width:height)/2)continue;
           const left=vertical?clamp(x-width/2+shift,viewport.left,viewport.right-width):
             side==="right"?anchor.right+gap:anchor.left-gap-width;
           const top=vertical?(side==="bottom"?anchor.bottom+gap:anchor.top-gap-height):
@@ -130,6 +134,32 @@ function connectorArea(group:DrawGroup,camera:Camera):ScreenArea|undefined{
     return {left:x-2,top:y-2,right:x+2,bottom:y+2};
   }
 }
+/** New notes have no summary yet. Use the same painted anchor for both states. */
+export function noteAnchor(group:DrawGroup,camera:Camera,kind:BoardObject["kind"],topicId?:Id){
+  if(kind==="mindmap"&&topicId!==undefined){
+    const pose=topicPlacement(group),pick=topicPicks(pose?.local??group).get(topicId);
+    return pick&&screenArea(pick,camera,pose?.origin);
+  }
+  return kind==="connector"?connectorArea(group,camera):screenArea(group.bounds,camera);
+}
+
+export function noteEditorPosition(anchor:ScreenArea|undefined,frame:ScreenArea,width:number,height:number,
+  blocked:(area:ScreenArea)=>boolean){
+  // Keep the draft accessible even when zooming past its owner or viewing a hidden layer.
+  if(anchor&&overlaps(anchor,frame)){
+    const sizes=[{width,height,text:""}];
+    const spot=placeNoteBubble(anchor,frame,sizes,blocked,true)??placeNoteBubble(anchor,frame,sizes,()=>false,true);
+    if(spot){
+      const {area,tail,to}=spot;
+      const offset=tail==="top"||tail==="bottom"?to.x-area.left:to.y-area.top;
+      return {left:area.left,top:area.top,tail,offset};
+    }
+  }
+  const left=clamp(anchor?anchor.right-width:frame.left,frame.left,frame.right-width);
+  const top=clamp(anchor?anchor.top:frame.top,frame.top,frame.bottom-height);
+  return {left,top,tail:undefined,offset:0};
+}
+
 function targets(doc:BoardDocument,groups:Scene,camera:Camera,viewport:ScreenArea):BubbleTarget[]{
   const result:BubbleTarget[]=[];
   for(const group of groups){
@@ -137,15 +167,12 @@ function targets(doc:BoardDocument,groups:Scene,camera:Camera,viewport:ScreenAre
     if(item?.kind==="mindmap"){
       const topics=notesOnMap(item);
       if(!topics.length)continue;
-      const pose=topicPlacement(group),picks=topicPicks(pose?.local??group);
       for(const {id,text,note} of topics){
-        const pick=picks.get(id);
-        if(!pick||!note)continue;
-        const area=screenArea(pick,camera,pose?.origin);
-        if(overlaps(area,viewport))result.push({ref:{objectId:group.id,topicId:id},name:text||"脑图主题",note,area});
+        const area=noteAnchor(group,camera,item.kind,id);
+        if(area&&note&&overlaps(area,viewport))result.push({ref:{objectId:group.id,topicId:id},name:text||"脑图主题",note,area});
       }
     }else if((item?.kind==="shape"||item?.kind==="connector")&&item.note){
-      const area=item.kind==="shape"?screenArea(group.bounds,camera):connectorArea(group,camera);
+      const area=noteAnchor(group,camera,item.kind);
       if(area&&overlaps(area,viewport))result.push({ref:{objectId:item.id},name:item.label||
         (item.kind==="shape"?"流程节点":"连接线"),note:item.note,area});
     }
@@ -156,7 +183,7 @@ const sameTarget=(ref:ElementNoteRef,selected?:ElementNoteRef)=>ref.objectId===s
 
 type NoteBubbleActions={
   shortcuts:()=>Shortcuts;
-  open:(ref:ElementNoteRef,source:HTMLElement)=>void;
+  open:(ref:ElementNoteRef)=>void;
   editable:(ref:ElementNoteRef)=>boolean;
   remove:(notes:readonly ElementNoteSnapshot[])=>boolean;
   focusCanvas:()=>void;
@@ -240,7 +267,7 @@ export class ElementNoteBubbles{
     return sizes;
   }
   place(doc:BoardDocument,groups:Scene,camera:Camera,viewport:ScreenArea,occupied:readonly ScreenArea[],
-    selected:ElementNoteRef|undefined,blocked:(area:ScreenArea,leader:ScreenArea)=>boolean){
+    selected:ElementNoteRef|undefined,blocked:(area:ScreenArea,leader:ScreenArea)=>boolean,editing?:ElementNoteRef){
     const frame={left:viewport.left+4,top:viewport.top+4,right:viewport.right-4,bottom:viewport.bottom-4};
     const font=`500 ${fontSize}px ${getComputedStyle(this.layer).fontFamily}`;
     if(this.measure&&this.font!==font){this.font=font;this.measure.font=font;this.summaries.clear();}
@@ -249,6 +276,7 @@ export class ElementNoteBubbles{
     const placed=[...occupied],next=new Set<string>();
     for(const entry of candidates){
       const {ref,area,note}=entry,highlight=sameTarget(ref,selected);
+      if(sameTarget(ref,editing))continue;
       const spot=placeNoteBubble(area,frame,this.sizes(note),(box,leader)=>placed.some(other=>overlaps(box,other,3))||blocked(box,leader));
       if(!spot)continue;
       const key=elementNoteKey(ref);
@@ -268,14 +296,14 @@ export class ElementNoteBubbles{
       icon.setAttribute("viewBox","0 0 24 24");icon.setAttribute("class","ui-icon");
       icon.setAttribute("aria-hidden","true");
       use.setAttribute("href","#glyph-note");icon.append(use);
-      button.type="button";button.className="element-note-bubble";button.setAttribute("aria-haspopup","dialog");
+      button.type="button";button.className="element-note-bubble";button.setAttribute("aria-controls","element-note-editor");
       const control={button,text,leader,target};
       button.addEventListener("click",event=>{
         if(event.detail===0||event instanceof PointerEvent&&event.pointerType==="touch"||!this.actions.editable(ref)){
-          this.actions.open(ref,button);return;
+          this.actions.open(ref);return;
         }
         const additive=event.shiftKey||event.ctrlKey||event.metaKey;
-        if(!additive&&event.detail>1)this.actions.open(ref,button);
+        if(!additive&&event.detail>1)this.actions.open(ref);
         else this.select(key,control.target,additive);
       });
       button.addEventListener("keydown",event=>this.noteKeydown(event,key,control.target));

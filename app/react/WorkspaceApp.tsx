@@ -27,7 +27,7 @@ import {MindQuickPanel} from "./MindQuickPanel.tsx";
 import {usesNativeWorkspace,usesWindowsProjectFiles} from "../desktop-bridge.ts";
 import {isAndroidApp} from "../android-files.ts";
 import {PhoneCommandSheet} from "./PhoneCommandSheet.tsx";
-import {ElementNotes} from "./ElementNotes.tsx";
+import {ElementNotes,InlineElementNote} from "./ElementNotes.tsx";
 
 function ContextMenu({submenu=false}:{submenu?:boolean}){
   const ui=useWorkspace(),items=useView(submenu?ui.submenu:ui.menu);
@@ -101,6 +101,7 @@ export function WorkspaceApp({source}:{source:WorkspaceSource}){
         <ToolDock phoneMenus={android}/>
         <ObjectEditingLayer/>
         <MindOutlineWorkbench desktop={desktop}/>
+        <InlineElementNote/>
         <MindQuickPanel desktop={desktop}/>
       </CanvasViewport>
     </div>

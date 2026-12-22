@@ -1,4 +1,4 @@
-import {useMemo,useState} from "react";
+import {useMemo,useRef,useState} from "react";
 import {MAX_ELEMENT_NOTE} from "../../core/document.ts";
 import {elementNoteKey} from "../../features/element-notes.ts";
 import {graphemePrefix} from "../../features/text-layout.ts";
@@ -13,7 +13,7 @@ export function ElementNotes(){
   const view=useView(useWorkspace().elementNotes);
   return <dialog id="element-notes" className="workspace-dialog element-notes" aria-labelledby="element-notes-title">
     <div className="workspace-dialog-heading">
-      <h2 id="element-notes-title">{view?.mode==="edit"?"元素备注":"画板备注"}</h2>
+      <h2 id="element-notes-title">画板备注</h2>
       <form method="dialog"><button className="icon-button overlay-close" type="submit" aria-label="关闭备注"><HeaderGlyph name="close"/></button></form>
     </div>
     {view&&<NoteContents view={view}/>}
@@ -27,7 +27,8 @@ function NoteContents({view}:{view:ElementNoteView}){
   const matches=useMemo(()=>entries?.filter(row=>!query||[row.name,row.context,row.note].some(text=>text&&layerQuery(text).includes(query)))
     .map(row=>({row,key:elementNoteKey(row.ref)}))??[],[entries,query]);
   const editable=useMemo(()=>matches.filter(({row})=>!row.readOnly),[matches]);
-  if(view.mode==="edit")return <NoteEditor view={view}/>;
+  // Keep the query and result limit when following a result onto the canvas.
+  if(view.mode==="edit")return null;
   const checked=editable.filter(({key})=>selected.has(key));
   const all=Boolean(editable.length&&checked.length===editable.length);
   const clearSelection=()=>{setSelected(new Set());setError(false);};
@@ -67,26 +68,45 @@ function NoteContents({view}:{view:ElementNoteView}){
   </>;
 }
 
+export function InlineElementNote(){
+  const view=useView(useWorkspace().elementNotes);
+  return <div id="element-note-editor" className="element-note-inline" role="group" aria-labelledby="element-note-target" hidden={view?.mode!=="edit"}>
+    {view?.mode==="edit"&&<NoteEditor view={view} key={elementNoteKey(view.entry.ref)}/>}
+  </div>;
+}
+
 function NoteEditor({view}:{view:Extract<ElementNoteView,{mode:"edit"}>}){
-  const {entry}=view,initial=entry.note??"";
-  const [text,setText]=useState(initial),[error,setError]=useState(false);
-  const dirty=text!==initial;
-  const save=(text:string)=>{if(!view.save(text))setError(true);};
-  return <form onSubmit={event=>{event.preventDefault();save(text);}}>
-    <div className="element-note-target">
-      <strong dir="auto">{entry.name}</strong>
-      <span className="element-note-context" dir="auto">{entry.context}{entry.readOnly?" · "+entry.readOnly:""}</span>
+  const {entry,finish}=view,ui=useWorkspace(),composing=useRef(false);
+  const [length,setLength]=useState(entry.note?.length??0);
+  return <div className="element-note-body" onKeyDown={event=>{
+    event.stopPropagation();
+    if(event.nativeEvent.isComposing||composing.current||event.keyCode===229)return;
+    if(event.key==="Escape"||event.key==="Enter"&&(event.ctrlKey||event.metaKey)){
+      event.preventDefault();
+      finish(event.key==="Escape"?"cancel":"save");
+    }
+  }}>
+    <div className="element-note-heading">
+      <HeaderGlyph name="note"/>
+      <strong id="element-note-target" dir="auto" title={entry.context}>{entry.name}</strong>
+      {entry.readOnly?<span>{entry.readOnly} · 只读</span>:length>=MAX_ELEMENT_NOTE-100&&<span>{length}/{MAX_ELEMENT_NOTE}</span>}
+      <button type="button" aria-label="关闭备注" title={entry.readOnly?"关闭备注":"取消修改（Esc）"}
+        onClick={()=>finish("cancel")}><HeaderGlyph name="close"/></button>
     </div>
-    <textarea id="element-note-text" aria-label="备注内容" placeholder="写下需要补充的信息…" dir="auto" rows={6}
-      readOnly={Boolean(entry.readOnly)} maxLength={MAX_ELEMENT_NOTE} value={text}
-      onChange={event=>{setText(event.currentTarget.value);setError(false);}}/>
+    <textarea id="element-note-text" aria-label="备注内容" aria-describedby="element-note-status"
+      placeholder="写下备注，点别处保存…" dir="auto" rows={2} readOnly={Boolean(entry.readOnly)}
+      maxLength={MAX_ELEMENT_NOTE} defaultValue={entry.note}
+      onCompositionStart={()=>{composing.current=true;}} onCompositionEnd={()=>{composing.current=false;}}
+      onChange={event=>{setLength(event.currentTarget.value.length);ui.patch("element-note-status",{caption:""});}}/>
     <Control id="element-note-status" role="status"/>
-    {error&&<p className="element-note-error" role="alert">目标或备注已变更。请重新打开该元素的备注后再保存。</p>}
-    <div className="workspace-dialog-actions element-note-actions">
-      <button className="button element-note-back" type="button" disabled={dirty} onClick={view.back}>全部备注</button>
-      {entry.canLocate&&<button className="button" type="button" disabled={dirty} onClick={view.locate}>定位元素</button>}
-      {!entry.readOnly&&entry.note&&<button className="button" type="button" onClick={()=>save("")}>删除备注</button>}
-      {!entry.readOnly&&<button className="button primary" type="submit" disabled={!dirty||(!entry.note&&!text.trim())}>保存备注</button>}
+    <div className="element-note-actions">
+      <button type="button" onClick={()=>finish("list")}><HeaderGlyph name="menu"/>全部备注</button>
+      {entry.canLocate&&<button type="button" aria-label="定位元素" title="定位元素"
+        onClick={()=>finish("locate")}><HeaderGlyph name="locate"/></button>}
+      {!entry.readOnly&&entry.note&&<button type="button" className="element-note-delete" aria-label="删除备注" title="删除备注"
+        onClick={()=>finish("delete")}><HeaderGlyph name="delete"/></button>}
+      {!entry.readOnly&&<button type="button" className="element-note-save" aria-label="保存备注" title="保存备注（Ctrl / ⌘ + Enter）"
+        onClick={()=>finish("save")}><HeaderGlyph name="check"/>保存</button>}
     </div>
-  </form>;
+  </div>;
 }

@@ -162,8 +162,9 @@ import {mindMapMarkdown} from "../features/mindmap-markdown.ts";
 import {topicCompletionAction} from "../features/mindmap-completion.ts";
 import {deleteElementNotes,elementNoteTarget,saveElementNote} from "../features/element-notes.ts";
 import type {ElementNoteRef} from "../features/element-notes.ts";
-import {boardNoteEntries,noteEntry} from "./element-note-view.ts";
-import {ElementNoteBubbles,noteOverlapsMindBranches} from "./element-note-bubbles.ts";
+import {boardNoteEntries,noteEntry,noteToolState} from "./element-note-view.ts";
+import type {NoteAction} from "./element-note-view.ts";
+import {ElementNoteBubbles,noteAnchor,noteEditorPosition,noteOverlapsMindBranches} from "./element-note-bubbles.ts";
 import { layoutGroups,layoutMap,topicBox,topicStructureView,topicTier } from "../features/mindmap-layout.ts";
 import { demo,demoTitle } from "./demo.ts";
 import {createBookSwapPractice,practiceParent,welcomeHiddenKey,welcomeSeen,welcomeSeenKey} from "./book-swap-practice.ts";
@@ -242,7 +243,7 @@ const layers=root.querySelector<HTMLElement>("#layers");
 const inspector=required("inspector"),propertyContent=inspector.querySelector<HTMLElement>("[data-property-content]")!;
 const pngDialog=required<HTMLDialogElement>("png-export-dialog");
 const notesDialog=required<HTMLDialogElement>("element-notes");
-let notesReturnFocus:HTMLElement|undefined;
+const noteEditor=required("element-note-editor");
 const desktopFileCenter=root.querySelector<HTMLDialogElement>("#desktop-file-center");
 const mindPanel=required("mind-quick-panel"),mindPanelFields=required("mind-panel-fields");
 const quickAddGroup=required("topic-quick-add");
@@ -390,7 +391,7 @@ const activeDraft=()=>dayEditor.recoverable??textOverlay.recoverable;
 const canvasCodeCopies=new CanvasCodeCopies(viewport,source=>canvasCodeCopiesActive()?copyCode(source):Promise.resolve(false));
 const elementNoteBubbles=new ElementNoteBubbles(viewport,{
   shortcuts,
-  open:(ref,source)=>openElementNotes(ref,source),
+  open:openElementNotes,
   editable:({objectId})=>!editor.isLocked(objectId)&&!editor.isHidden(objectId),
   remove:notes=>!lockControlsBusy()&&deleteElementNotes(editor,notes,editor.generation),
   focusCanvas:()=>canvas.focus({preventScroll:true}),
@@ -697,7 +698,7 @@ const outlineEditor=new MindOutlineEditor(editor,required("mind-workbench"),mode
   finish:()=>{if(textOverlay.finishOutside(null))outlineEditor.focus();},
   shortcuts,history:changeHistory,menu:openOutlineMenu,
   nativeClipboard:!!nativeWrite,
-  note:(ref,source)=>openElementNotes({objectId:ref.mapId,topicId:ref.topicId},source),
+  note:ref=>openElementNotes({objectId:ref.mapId,topicId:ref.topicId}),
   notice:message=>clipboardStatus(message),
   write:async(map,ids,cut)=>{
     const fragment=captureClipboard(editor.doc,[map.id],vault,editor.hiddenIds,new Map([[map.id,ids]]));
@@ -969,7 +970,7 @@ let outlinePropertiesPending=false;
 function syncMindPanel(){
   const view=mindPanelView();
   // Keep the user's panel preference while making room for the on-canvas input.
-  compactTextEditing=desktop&&compactMindPanel.matches&&textOverlay.active;
+  compactTextEditing=desktop&&compactMindPanel.matches&&(textOverlay.active||!!activeNote());
   const available=mindPanelAvailable&&!selectionToolsPaused&&!compactTextEditing;
   const componentAvailable=componentOwned&&!!componentInspector&&!selectionToolsPaused&&!compactTextEditing;
   const open=available&&(zen?zenProperties:mindPanelPreference[view]??(view==="canvas"&&!compactMindPanel.matches));
@@ -1554,7 +1555,7 @@ function updateChrome() {
   const drawing=paths.mode==="draw",editingAnchors=paths.mode==="anchors";
   // Keep the selection for Escape, but do not offer commands against the old object while placing a new one.
   const pause=desktop&&!textOverlay.active&&(drawing||inkArmed||textArmed||mind.armed||Boolean(flow.mode)||editor.tool==="hand");
-  if(selectionToolsPaused!==pause||desktop&&compactMindPanel.matches&&compactTextEditing!==textOverlay.active){
+  if(selectionToolsPaused!==pause||desktop&&compactMindPanel.matches&&compactTextEditing!==(textOverlay.active||!!activeNote())){
     selectionToolsPaused=pause;
     viewport.toggleAttribute("data-placing",pause);
     syncMindPanel();
@@ -1616,10 +1617,11 @@ function updateChrome() {
   const box=selectionBox();
   const selectedPin=flow.selectedWaypoint;
   const selectedObject=editor.selectedIds.length===1&&editor.selection?editor.doc.objects[editor.selection]:undefined;
-  const noteRef=selectedNoteRef(),noteTarget=noteRef&&elementNoteTarget(editor.doc,noteRef);
-  const notesTitle=noteTarget?.note?"查看所选元素的备注":noteRef&&noteTarget&&!editor.isLocked(noteRef.objectId)?"给所选元素添加备注":"画板备注";
-  ui.patch("tool-element-notes",{"aria-label":notesTitle,title:notesTitle,"data-has-note":noteTarget?.note?"true":undefined});
-  const guidance=multiSelect?"点按增减选区 · 在空白处拖动框选 · 双指移动或缩放":hand||space?"拖动画布平移":downstream.hint??(textOverlay.active?"按 Esc 或点其他位置完成编辑":
+  const editingNote=activeNote()?.entry;
+  ui.patch("tool-element-notes",noteToolState(editor,selectedNoteRef(),editingNote?.ref));
+  const guidance=editingNote?editingNote.readOnly?"只读备注 · 点别处收起":touchLayout.matches?"点别处保存备注 · 点 × 取消":
+    "Enter 换行 · "+(shortcuts().apple?"⌘":"Ctrl")+"+Enter 或点别处保存 · Esc 取消":
+    multiSelect?"点按增减选区 · 在空白处拖动框选 · 双指移动或缩放":hand||space?"拖动画布平移":downstream.hint??(textOverlay.active?"按 Esc 或点其他位置完成编辑":
     drawing?(paths.points.length===MAX_PATH_VERTICES?"已达到顶点上限，请完成路径":"逐点放置"+keyHint("path-finish","完成开放路径")+" · 点起点闭合"+keyHint("path-cancel","取消")):
     paths.inserting?"点线上位置插入，避开端点"+keyHint("path-finish","取选中段中点")+keyHint("path-cancel","取消"):
     editingAnchors?"点线选段 · 方点移动顶点，圆点调整曲线"+keyHint("path-insert","插入顶点"):
@@ -1677,7 +1679,7 @@ function updateChrome() {
 
   // Passive selection hints belong in the property header. Keep live drawing and drag feedback on canvas.
   updateSelectionActions();
-  const passive=desktop&&!!selectedObject&&!editor.selectionLocked&&!hand&&!space&&!inkArmed&&!textArmed&&!mind.armed&&!paths.mode&&
+  const passive=desktop&&!editingNote&&!!selectedObject&&!editor.selectionLocked&&!hand&&!space&&!inkArmed&&!textArmed&&!mind.armed&&!paths.mode&&
     !flow.working&&!flow.mode&&!editor.busy&&!textOverlay.active&&!downstream.hint&&!selectedPin&&!editor.editingGroup;
   ui.patch("flow-help",{hidden:!guidance||passive,caption:guidance});
   if(desktop)ui.patch("mind-panel-title",{title:passive?guidance:undefined});
@@ -2363,6 +2365,7 @@ function openHeaderPopover(){
 function placeOverlay(previewingConnection=false){
   placeFormattingOverlay(previewingConnection);
   placeTopicQuickAdds();
+  placeNoteEditor();
   if(practiceTarget){
     const row=ui.onboarding.read()==="select"&&!outlineEditor.active&&practiceParentRow();
     practiceTarget.hidden=!row;
@@ -2383,6 +2386,43 @@ function centerPracticeParent(){
   const {at,width:topicWidth,height:topicHeight}=row.box;
   editor.setCamera({zoom:1,offset:{x:(width-topicWidth)/2-at.x,y:(height-topicHeight)/2-at.y}});
 }
+function placeNoteEditor(){
+  const view=activeNote();
+  if(!view||noteEditor.hidden)return;
+  const {objectId,topicId}=view.entry.ref;
+  const rect=viewport.getBoundingClientRect(),available=overlayViewport(rect);
+  let anchor:ScreenArea|undefined,top=available.top,bottom=available.bottom;
+  if(outlineEditor.active){
+    const row=outlineEditor.root.querySelector<HTMLElement>('[data-outline-topic="'+CSS.escape(topicId??"")+'"]')?.getBoundingClientRect();
+    if(row)anchor={left:row.left-rect.left,top:row.top-rect.top,right:row.right-rect.left,bottom:row.bottom-rect.top};
+    const scroll=outlineEditor.root.querySelector(".mind-outline-scroll")?.getBoundingClientRect();
+    if(scroll)top=Math.max(top,scroll.top-rect.top);
+  }else{
+    const item=editor.doc.objects[objectId],group=projector.group(objectId,scenePatch);
+    if(item&&group&&!editor.isHidden(objectId))anchor=noteAnchor(group,editor.camera,item.kind,topicId);
+    for(const control of canvasViewport().occlusions??[]){
+      if(control.edge==="top")top=Math.max(top,control.bottom);
+      else bottom=Math.min(bottom,control.top);
+    }
+  }
+  if(bottom-top<170){top=available.top;bottom=available.bottom;}
+  const frame={left:available.left+10,right:available.right-10,top:top+10,bottom:bottom-10};
+  noteEditor.style.maxWidth=Math.max(0,frame.right-frame.left)+"px";
+  noteEditor.style.maxHeight=Math.max(0,frame.bottom-frame.top)+"px";
+  const spot=noteEditorPosition(anchor,frame,noteEditor.offsetWidth,noteEditor.offsetHeight,area=>{
+    if(outlineEditor.active)return false;
+    const region={min:screenToWorld({x:area.left-4,y:area.top-4},editor.camera),
+      max:screenToWorld({x:area.right+4,y:area.bottom+4},editor.camera)};
+    return marqueeHit(projector.query(region,scenePatch),region,new Map()).length>0;
+  });
+  noteEditor.style.transform="translate("+spot.left+"px,"+spot.top+"px)";
+  if(spot.tail)noteEditor.dataset.tail=spot.tail;else delete noteEditor.dataset.tail;
+  noteEditor.style.setProperty("--note-tail-offset",spot.offset+"px");
+}
+const noteSize=new ResizeObserver(()=>{if(activeNote()){placeNoteEditor();invalidate();}});
+noteSize.observe(noteEditor);
+cleanups.push(()=>noteSize.disconnect());
+listen(outlineEditor.root,"scroll",placeNoteEditor,true);
 function placeCanvasNotes(groups?:readonly DrawGroup[]){
   if(reopening||outlineEditor.active||textOverlay.active||lockControlsBusy()||inkArmed||textArmed||paths.mode||
     mind.armed||flow.mode||flow.working||space||editor.tool!=="select"||!elementNoteBubbles.hasNotes(editor.doc)){
@@ -2390,7 +2430,7 @@ function placeCanvasNotes(groups?:readonly DrawGroup[]){
   }
   const rect=viewport.getBoundingClientRect(),camera=editor.camera,topics=new Map<Id,Set<Id>>();
   const occupied=[...topControls,...bottomControls,...selectionObstacles,...Object.values(quickAddButtons),
-    outlineEditor.root,mindPanel,selectionBadge,selectionActions,openHeaderPopover()].flatMap(control=>{
+    outlineEditor.root,mindPanel,selectionBadge,selectionActions,noteEditor,openHeaderPopover()].flatMap(control=>{
     if(!control?.getClientRects().length)return [];
     const box=control.getBoundingClientRect();
     return [{left:box.left-rect.left,top:box.top-rect.top,right:box.right-rect.left,bottom:box.bottom-rect.top}];
@@ -2404,10 +2444,10 @@ function placeCanvasNotes(groups?:readonly DrawGroup[]){
     if(marqueeHit(nearby,region,topics).length>0||nearby.some(group=>noteOverlapsMindBranches(group,region)))return true;
     const leaderRegion=worldArea(leader,1);
     return projector.query(leaderRegion,scenePatch).some(group=>noteOverlapsMindBranches(group,leaderRegion,true));
-  });
+  },activeNote()?.entry.ref);
 }
 function quickTopicSelection():TopicRef|undefined{
-  if(multiSelect||lockControlsBusy()||textOverlay.active||outlineEditor.active||!arrangeMenu.hidden||editor.tool!=="select"||
+  if(multiSelect||lockControlsBusy()||textOverlay.active||activeNote()||outlineEditor.active||!arrangeMenu.hidden||editor.tool!=="select"||
     editor.selectionLocked||space||textArmed||inkArmed||paths.mode||mind.armed||flow.mode||flow.working||downstream.scope)return;
   const ref=singleTopicSelection();
   if(ref&&!editor.isHidden(ref.mapId)&&(editor.selectedTopics.get(ref.mapId)?.size??0)<=1)return ref;
@@ -2437,7 +2477,7 @@ function placeTopicQuickAdds(){
 }
 function placeFormattingOverlay(previewingConnection=false){
   if(multiSelect&&!textOverlay.active){tables.hide();formatBar.hide();return;}
-  if(outlineEditor.active||selectionToolsPaused||componentOwned&&!textOverlay.active){formatBar.hide();return;}
+  if(outlineEditor.active||activeNote()||selectionToolsPaused||componentOwned&&!textOverlay.active){formatBar.hide();return;}
   if(previewingConnection||editor.marquee||mind.pointer?.moving||editor.draggingObjects&&translationCandidates?.layer){formatBar.hide();return;}
   if(formatBar.inspectorOpen)inspectorDraft?.syncDraft?.(textFormatDraft??textOverlay.card?.item);
   const external=formatBar.activeTarget();
@@ -3760,7 +3800,7 @@ function openArrange(id:Id|undefined,client:Point,source:HTMLElement,pinIndex?:n
       visible?item("all","全选可见对象","select-all",selectBoardObjects,"select-all"):undefined,
     ],[
       editor.doc.order.length?item("copy-board-markdown","复制整张画布为 Markdown","copy-board-markdown",copyBoardMarkdown):undefined,
-      item("board-notes","画板备注…","note",()=>openElementNotes()),
+      item("board-notes","画板备注…","note",openBoardNotes),
       editor.programmingEnabled?item("board-program","开发工作台…","code",()=>openInteractions(false,"automation")):undefined,
     ],[
       visible&&avoidance?item("separate","分开已有重叠…","distribute-x",separateObjects):undefined,
@@ -4028,7 +4068,16 @@ function finishForControl(event:Event){
     },options);
   }
 }
+// Finish against the original reference before the same click can select another object.
+function finishOutsideNote(event:Event){
+  const view=activeNote(),target=event.target;
+  if(!view||closingDesktop||!(target instanceof Element)||noteEditor.contains(target)||
+    target.closest('#tool-element-notes[aria-expanded="true"],dialog[open]'))return true;
+  if(view.finish("save",false))return true;
+  event.preventDefault();event.stopPropagation();return false;
+}
 listen(document,"pointerdown",event=>{
+  if(!finishOutsideNote(event))return;
   if(zenProperties&&event.target instanceof Node&&!mindPanel.contains(event.target))closeMindPanel(false);
   if(!elementNoteBubbles.owns(event.target))elementNoteBubbles.clearSelection();
   if(event.target!==canvas)finishForControl(event);
@@ -4036,11 +4085,12 @@ listen(document,"pointerdown",event=>{
     !arrangeSubmenu.contains(event.target))dismissArrange();
 },true);
 listen(document,"focusin",event=>{
+  if(!finishOutsideNote(event))return;
   if(menuDrop&&event.target instanceof Node&&!arrangeMenu.contains(event.target))dismissArrange();
   finishForControl(event);
 },true);
 // Keyboard and accessibility activation can click a control without a pointerdown.
-listen(document,"click",event=>{if(event.detail===0)finishForControl(event);},true);
+listen(document,"click",event=>{if(event.detail===0&&finishOutsideNote(event))finishForControl(event);},true);
 listen(document,"wheel",event=>{
   if(event.target===canvas||textOverlay.inComposition)return;
   if(outlineEditor.active&&event.target instanceof Node&&outlineEditor.root.contains(event.target))return;
@@ -4073,6 +4123,12 @@ listen(document,"keydown",event=>{
     !(outlineEditor.active&&event.target instanceof HTMLElement&&event.target.dataset.outlineTopic))return;
   const command=shortcuts().match(event);
   if(!command)return;
+  const note=activeNote();
+  if(note&&command==="save"){
+    event.preventDefault();event.stopPropagation();
+    if(!event.repeat&&note.finish("save"))void save();
+    return;
+  }
   if(command.startsWith("format-")&&textOverlay.active&&
     (event.target===textOverlay.field||event.target instanceof Node&&textOverlay.card?.frame.contains(event.target))){
     if(formatBar.formatShortcut(command)){event.preventDefault();event.stopPropagation();}
@@ -4323,7 +4379,7 @@ function editCaption(item:BoardObject){
 function selectionShortcut(action:string,event:KeyboardEvent){
   const item=editor.selectedIds.length===1&&editor.selection?editor.doc.objects[editor.selection]:undefined;
   switch(action){
-    case "board-notes":openElementNotes();return;
+    case "board-notes":openBoardNotes();return;
     case "layout-downstream":if(!editor.selectionLocked)previewDownstream(canvas);return;
     case "add-node":case "picture-node":case "add-text":case "add-section":{
       const screen=pastePointer?.generation===editor.generation?pastePointer.point:{x:unobstructedWidth()/2,y:height/2};
@@ -5549,7 +5605,6 @@ function protectDialogDraft(dialog:HTMLDialogElement|null,status:string,hint:str
   listen(dialog,"submit",clearHint);
   listen(dialog,"close",clearHint);
 }
-protectDialogDraft(notesDialog,"element-note-status","备注尚未保存。请点「保存备注」，或点右上角关闭并放弃修改。",()=>Boolean(elementNoteDirty()));
 protectDialogDraft(outlineDialog,"mind-outline-status","大纲尚未导入。请点「导入」或「取消」。",()=>outlineText.value!=="");
 protectDialogDraft(timelineDialog,"mind-timeline-status","输入尚未确认。请点「确定」或「取消」。",
   ()=>!!timelineDialog.querySelector('[data-dirty="true"]'));
@@ -5682,50 +5737,77 @@ function selectedNoteRef():ElementNoteRef|undefined{
 function noteMenuItem(ref:ElementNoteRef,note?:string):MenuEntry{
   const generation=editor.generation;
   return {key:"element-note",glyph:"note",label:note?"查看备注…":"添加备注…",disabled:!note&&editor.isLocked(ref.objectId),run:()=>{
-    if(editor.generation===generation)openElementNotes(ref,arrangeSource);
+    if(editor.generation===generation)openElementNotes(ref);
     else dismissArrange(true);
   }};
 }
-function elementNoteDirty(){
+function activeNote(){
   const view=ui.elementNotes.read();
-  const field=notesDialog.querySelector<HTMLTextAreaElement>("#element-note-text");
-  return notesDialog.open&&view?.mode==="edit"&&field&&field.value!==(view.entry.note??"");
+  return view?.mode==="edit"?view:undefined;
 }
-function openElementNotes(ref?:ElementNoteRef,source?:HTMLElement,fromList=false){
-  if(lockControlsBusy()||closingDesktop||textOverlay.active||flow.working||paths.mode||
-    !notesDialog.open&&root.querySelector("dialog[open]"))return;
-  const generation=editor.generation,entry=ref&&noteEntry(editor,ref);
-  if(ref&&(!entry||entry.readOnly&&!entry.note))return;
-  if(!notesDialog.open){
-    notesReturnFocus=source??canvas;
-    dismissArrange();formatBar.close();
-  }
-  const browse=()=>openElementNotes();
-  if(entry){
-    present(()=>ui.elementNotes.set({mode:"edit",entry,back:browse,
-      save:text=>{
-        if(!saveElementNote(editor,entry.ref,text,generation,entry.note))return false;
-        if(fromList)browse();else notesDialog.close();
-        return true;
-      },
-      locate:()=>locateNotedElement(entry.ref,generation),
-    }));
-  }else{
-    present(()=>ui.elementNotes.set({mode:"list",entries:boardNoteEntries(editor),
-      open:target=>{if(editor.generation===generation)openElementNotes(target,undefined,true);},
-      remove:notes=>{
-        if(lockControlsBusy()||!deleteElementNotes(editor,notes,generation))return false;
-        browse();return true;
-      },
-    }));
-  }
+function elementNoteDirty(){
+  const view=activeNote();
+  return view&&!view.entry.readOnly&&required<HTMLTextAreaElement>("element-note-text").value!==(view.entry.note??"");
+}
+function focusAfterNote(){
+  if(outlineEditor.active)outlineEditor.focus();
+  else canvas.focus({preventScroll:true});
+}
+function notesBlocked(){
+  return lockControlsBusy()||closingDesktop||textOverlay.active||flow.working||paths.mode||
+    !notesDialog.open&&root.querySelector("dialog[open]");
+}
+function openBoardNotes(){
+  if(notesBlocked())return;
+  const generation=editor.generation;
+  dismissArrange();formatBar.close();
+  present(()=>ui.elementNotes.set({mode:"list",entries:boardNoteEntries(editor),
+    open:target=>{if(editor.generation===generation)openElementNotes(target);},
+    remove:notes=>{
+      if(lockControlsBusy()||!deleteElementNotes(editor,notes,generation))return false;
+      openBoardNotes();return true;
+    },
+  }));
   if(!notesDialog.open)notesDialog.showModal();
   notesDialog.scrollTop=0;
-  required(entry?"element-note-text":"element-note-search").focus({preventScroll:true});
+  required("element-note-search").focus({preventScroll:true});
+}
+function openElementNotes(ref:ElementNoteRef){
+  if(notesBlocked()||activeNote())return;
+  const generation=editor.generation,entry=noteEntry(editor,ref);
+  if(!entry||entry.readOnly&&!entry.note)return;
+  dismissArrange();formatBar.close();
+  if(notesDialog.open){
+    notesDialog.close();
+    if(entry.canLocate)locateNotedElement(ref,generation);
+  }else if(compactPanels?.matches)dismissCanvasPanel();
+  const finish=(action:NoteAction,focus=true)=>{
+    const text=action==="delete"?"":field.value;
+    if(action!=="cancel"&&!entry.readOnly&&text!==(entry.note??"")&&
+      !saveElementNote(editor,ref,text,generation,entry.note)){
+      ui.patch("element-note-status",{caption:"备注未保存。请复制内容，检查元素和锁定状态后再试。"});
+      field.focus({preventScroll:true});return false;
+    }
+    if(action==="list")openBoardNotes();
+    else{
+      present(()=>ui.elementNotes.set(undefined));
+      if(action==="locate")locateNotedElement(ref,generation);
+      if(focus)focusAfterNote();
+    }
+    updateChrome();invalidate();
+    return true;
+  };
+  present(()=>{
+    ui.patch("element-note-status",{caption:""});
+    ui.elementNotes.set({mode:"edit",entry,finish});
+  });
+  const field=required<HTMLTextAreaElement>("element-note-text");
+  updateChrome();updateScene();placeOverlay();invalidate();
+  field.focus({preventScroll:true});
+  if(!entry.readOnly)field.setSelectionRange(field.value.length,field.value.length);
 }
 function locateNotedElement(ref:ElementNoteRef,generation:symbol){
   if(generation!==editor.generation||!noteEntry(editor,ref)?.canLocate)return;
-  notesReturnFocus=canvas;notesDialog.close();
   outlineEditor.close();dismissCanvasPanel();activateSelectionTool();
   locateInteraction(ref.objectId,ref.topicId);
 }
@@ -5745,16 +5827,16 @@ function locateInteraction(objectId:Id,topicId?:Id){
   if(bounds)editor.setCamera(fitCanvas([],canvasViewport(true),bounds));
 }
 listen(notesDialog,"close",()=>{
-  if(notesDialog.open)return;
+  if(notesDialog.open||activeNote())return;
   ui.elementNotes.set(undefined);
-  if(outlineEditor.active)outlineEditor.focus();
-  else (notesReturnFocus?.getClientRects().length?notesReturnFocus:canvas).focus({preventScroll:true});
-  notesReturnFocus=undefined;
+  focusAfterNote();
 });
-ui.on("tool-element-notes","click",event=>{
-  const ref=selectedNoteRef(),target=ref&&elementNoteTarget(editor.doc,ref);
-  const source=event.target instanceof Element?event.target.closest<HTMLElement>("button"):undefined;
-  openElementNotes(ref&&target&&(!editor.isLocked(ref.objectId)||target.note)?ref:undefined,source??undefined);
+ui.on("tool-element-notes","click",()=>{
+  const ref=selectedNoteRef();
+  if(!ref||noteToolState(editor,ref).disabled)return;
+  const note=activeNote();
+  if(note)note.finish("save");
+  else openElementNotes(ref);
 });
 function requestTopic(relation?:TopicRelation,rootRename=false,fromTree=false,focused=mind.selected){
   const map=focused&&getMap(editor,focused.mapId);
@@ -6254,7 +6336,7 @@ async function startBrowserWorkspace(){
 }
 
 function canReplace(message:string):boolean {
-  return (!(editor.dirty&&editor.history.revision>0)&&!textOverlay.active&&!dayEditor.recoverable)||window.confirm(message);
+  return (!(editor.dirty&&editor.history.revision>0)&&!textOverlay.active&&!dayEditor.recoverable&&!elementNoteDirty())||window.confirm(message);
 }
 function adopt(project:ProjectPackage,saved:boolean,names:ProjectNames=project,draft?:TextDraft,fileId?:string,draftId?:string,
     install?:(saved:boolean)=>void,refreshAssets?:AssetVault){
@@ -6265,6 +6347,7 @@ function adopt(project:ProjectPackage,saved:boolean,names:ProjectNames=project,d
   chooseFirstPath=false;practice=undefined;centerPracticeOnOpen=false;ui.onboarding.set(undefined);
   const selection=refreshAssets&&editor.doc.id===project.document.id?editor.selectedIds:undefined;
   pictureImports.cancel();pictureBackpressure=false;
+  activeNote()?.finish("cancel",false);
   elementNoteBubbles.clearSelection();
   dismissArrange();
   timelineDialog.close();
@@ -7058,6 +7141,7 @@ async function requestDesktopClose(fromTray=false){
     desktopFileCenter?.close();
     if(!dayEditor.finish())return;
     if(elementNoteDirty()&&await chooseDialog(required<HTMLDialogElement>("desktop-close-note"),lifetime.signal)!=="discard")return;
+    activeNote()?.finish("cancel",false);
     if(notesDialog.open)notesDialog.close();
     if(root.querySelector<HTMLDialogElement>("#mind-timeline-dialog")?.open&&
       await chooseDialog(required<HTMLDialogElement>("desktop-close-timeline"),lifetime.signal)!=="discard")return;
@@ -7679,6 +7763,8 @@ if(phoneView){
       if(arrangeSubmenuTrigger)dismissArrangeSubmenu(true);else dismissArrange(true);
       return true;
     }
+    const note=activeNote();
+    if(note){note.finish("save");return true;}
     if(dayEditor.active){dayEditor.finish(true,true);return true;}
     if(tableOptions.matches(":popover-open")){tableOptions.hidePopover();return true;}
     if(creationOpen()){setCreationTools(false,true);return true;}
@@ -7770,7 +7856,7 @@ const inspectorBlocker=watchInspector(inspector,lifetime.signal);
 const mindPanelBlocker=watchInspector(mindPanelFields,lifetime.signal);
 function canvasBlockers(){
   const reasons:BlockReason[]=[];
-  if(notesDialog.open)reasons.push("ELEMENT_NOTE_DIALOG");
+  if(notesDialog.open||activeNote())reasons.push("ELEMENT_NOTE_DIALOG");
   if(reopening)reasons.push("REOPENING");
   if(saving||closingDesktop)reasons.push("SAVING");
   if(importsBusy())reasons.push("IMPORTING");

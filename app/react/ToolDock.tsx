@@ -267,7 +267,7 @@ export function ToolDock({phoneMenus=false}:{phoneMenus?:boolean}){
         <span>{empty?"自定义":phoneMenus?"添加":"创作工具"}</span>
       </Control>
       <CreationTools/>
-      <Control as="button" id="tool-element-notes" className="tool" type="button" title="画板备注" aria-haspopup="dialog" aria-controls="element-notes" hidden={hidden.includes("element-notes")}>
+      <Control as="button" id="tool-element-notes" className="tool" type="button" disabled aria-controls="element-note-editor" hidden={hidden.includes("element-notes")}>
         <HeaderGlyph name="note"/><span>备注</span>
       </Control>
       <div className="dock-group dock-history" role="group" aria-label="编辑历史" hidden={hidden.includes("history")}>

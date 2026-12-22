@@ -8,11 +8,24 @@ import type {EditorSession} from "../session/editor.ts";
 import {layerName} from "./layer-search.ts";
 
 export type NoteEntry=Readonly<{ref:ElementNoteRef;name:string;context:string;note?:string;readOnly?:string;canLocate:boolean}>;
+export type NoteAction="save"|"cancel"|"delete"|"locate"|"list";
 export type ElementNoteView=Readonly<{
   mode:"list";entries:readonly NoteEntry[];open:(ref:ElementNoteRef)=>void;remove:(notes:readonly ElementNoteSnapshot[])=>boolean;
 }|{
-  mode:"edit";entry:NoteEntry;back:()=>void;save:(text:string)=>boolean;locate:()=>void;
+  mode:"edit";entry:NoteEntry;finish:(action:NoteAction,focus?:boolean)=>boolean;
 }>;
+
+export function noteToolState(editor:EditorSession,ref?:ElementNoteRef,editing?:ElementNoteRef){
+  const target=ref&&!editor.isHidden(ref.objectId)?elementNoteTarget(editor.doc,ref):undefined;
+  const locked=ref&&editor.isLocked(ref.objectId);
+  const disabled=!target||!!locked&&!target.note;
+  const expanded=!!ref&&editing?.objectId===ref.objectId&&editing.topicId===ref.topicId;
+  const title=!target?"请先单选一个脑图主题、流程节点或连线，再添加备注":
+    expanded?locked?"收起备注":"保存并收起备注":
+    locked?target.note?"查看备注（已锁定，只读）":"请先解锁元素再添加备注":
+    target.note?"在画布上编辑备注":"在画布上添加备注";
+  return {disabled,"data-dock-hint":title,"aria-label":title,"aria-expanded":expanded,"data-has-note":target?.note?"true":undefined};
+}
 
 function layerNoteAccess(editor:EditorSession,id:Id,topic=false){
   const hidden=editor.isHidden(id),locked=editor.isLocked(id);

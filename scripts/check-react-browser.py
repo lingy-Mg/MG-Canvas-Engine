@@ -273,6 +273,8 @@ def verify_calendar(context, url):
 
 def verify_element_notes(context, url):
     page = context.new_page()
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
     page.on("dialog", lambda dialog: dialog.accept())
     page.goto(url)
     topics = [{"id": "root", "text": "交付总览"}, {"id": "fold", "parentId": "root", "text": "复核组",
@@ -296,20 +298,73 @@ def verify_element_notes(context, url):
     reopen(json.dumps(project).encode())
     before = objects()
     notes = page.locator("#element-notes")
-    field = notes.get_by_role("textbox", name="备注内容")
+    inline = page.locator("#viewport #element-note-editor")
+    field = inline.get_by_role("textbox", name="备注内容")
     tool = page.locator("#tool-element-notes")
-    confirm = notes.get_by_role("button", name="保存备注")
-    close = notes.get_by_role("button", name="关闭备注")
+    confirm = inline.get_by_role("button", name="保存备注")
+    close = inline.get_by_role("button", name="关闭备注")
+    expect(tool).to_be_disabled()
+    tool.hover()
+    hint = page.locator("#dock-hint")
+    expect(hint).to_be_visible()
+    expect(hint).to_contain_text("请先单选")
+    tool.evaluate("button => button.click()")
+    expect(notes).to_be_hidden()
+    expect(inline).to_be_hidden()
     send = page.locator('#layers [data-id="send"]')
+    wire = page.locator('#layers [data-id="wire"]')
+    canvas = page.locator("#canvas")
+    camera = page.evaluate("async () => (await mgCanvasTools.callTool('canvas_read')).structuredContent.viewport")
+    canvas.click(position={"x": camera["offset"]["x"] + before["send"]["width"] * camera["zoom"] / 2,
+                           "y": camera["offset"]["y"] + before["send"]["height"] * camera["zoom"] / 2})
+    expect(tool).to_be_enabled()
     if not send.is_visible():
         page.locator("#toggle-layers").click()
+    wire.click(modifiers=["Shift"])
+    expect(tool).to_be_disabled()
+    send.click()
+    page.locator("#layer-lock").click()
+    expect(tool).to_be_disabled()
+    page.locator("#layer-unlock").click()
+    expect(tool).to_be_enabled()
+    tool.hover()
+    expect(hint).to_be_visible()
+    expect(hint).to_have_text("在画布上添加备注")
+    tool.click()
+    expect(hint).to_be_hidden()
+    expect(notes).to_be_hidden()
+    expect(field).to_be_focused()
+    expect(tool).to_have_attribute("aria-expanded", "true")
+    expect(page.locator("#flow-help")).to_contain_text("Esc 取消")
+    assert inline.get_attribute("data-tail") in {"left", "right", "top", "bottom"}
+    field.fill("准备复核")
+    field.press("Enter")
+    page.keyboard.insert_text("第二行")
+    expect(field).to_have_value("准备复核\n第二行")
+    field.dispatch_event("compositionstart")
+    field.press("Escape")
+    field.press("Control+Enter")
+    expect(field).to_be_focused()
+    field.dispatch_event("compositionend")
+    wire.click()
+    expect(inline).to_be_hidden()
+    assert objects()["send"]["note"] == "准备复核\n第二行" and objects()["wire"] == before["wire"]
+    page.locator("#undo").click()
+    assert objects() == before
     menu = open_object_menu(page, source=send)
     menu.get_by_role("menuitem", name="添加备注…").click()
     expect(field).to_be_focused()
     field.fill("补充凭据\n三天内回传")
     confirm.click()
-    expect(notes).to_be_hidden()
+    expect(inline).to_be_hidden()
     expect(tool).to_have_attribute("data-has-note", "true")
+    expect(tool).to_have_accessible_name("在画布上编辑备注")
+    page.locator("#layer-lock").click()
+    tool.click()
+    expect(field).to_have_attribute("readonly", "")
+    expect(confirm).to_have_count(0)
+    field.press("Escape")
+    page.locator("#layer-unlock").click()
     assert objects()["send"] == {**before["send"], "note": "补充凭据\n三天内回传"}
     canvas_notes = page.get_by_role("group", name="画布元素备注")
     short_bubble = canvas_notes.get_by_role("button", name="提交，查看备注 · 补充凭据 三天内回传")
@@ -322,6 +377,8 @@ def verify_element_notes(context, url):
     expect(notes).to_be_hidden()
     short_bubble.press("Enter")
     expect(field).to_have_value("补充凭据\n三天内回传")
+    expect(short_bubble).to_be_hidden()
+    expect(notes).to_be_hidden()
     close.click()
     page.locator("#undo").click()
     assert objects()["send"] == before["send"]
@@ -329,11 +386,11 @@ def verify_element_notes(context, url):
     page.locator("#redo").click()
     assert objects()["send"]["note"] == "补充凭据\n三天内回传"
 
-    wire = page.locator('#layers [data-id="wire"]')
     open_object_menu(page, source=wire).get_by_role("menuitem", name="添加备注…").click()
     wire_note = "超时走人工审批。请复核发出的通知、提交的文件及各项检查结果，并在下周工作排期前补齐记录。"
     field.fill(wire_note)
-    confirm.click()
+    field.press("Control+Enter")
+    expect(page.locator("#canvas")).to_be_focused()
     assert objects()["wire"] == {**before["wire"], "note": wire_note}
     long_bubble = canvas_notes.get_by_role("button", name="连接线，查看备注", exact=False)
     expect(long_bubble).to_contain_text("…")
@@ -353,20 +410,22 @@ def verify_element_notes(context, url):
     assert objects()["wire"]["note"] == wire_note
     long_bubble.dblclick()
     expect(field).to_have_value(wire_note)
-    close.click()
+    tool.click()
+    expect(inline).to_be_hidden()
+    expect(tool).to_have_attribute("aria-expanded", "false")
     tool.click()
     field.fill("草稿")
     field.press("Escape")
-    expect(field).to_be_focused()
-    expect(field).to_have_value("草稿")
-    expect(notes.get_by_role("status")).to_contain_text("尚未保存")
-    close.click()
+    expect(inline).to_be_hidden()
+    expect(page.locator("#canvas")).to_be_focused()
     expect(notes).to_be_hidden()
     assert objects()["wire"]["note"] == wire_note
 
     page.set_viewport_size({"width": 360, "height": 640})
     tool.click()
-    notes.get_by_role("button", name="全部备注").click()
+    expect(field).to_have_value(wire_note)
+    assert inline.evaluate("el => el.scrollWidth <= el.clientWidth + 1 && el.getBoundingClientRect().right <= innerWidth")
+    inline.get_by_role("button", name="全部备注").click()
     search = notes.get_by_role("searchbox", name="搜索备注")
     expect(search).to_be_focused()
     expect(notes.get_by_role("button", name="再显示 14 条")).to_be_visible()
@@ -375,12 +434,13 @@ def verify_element_notes(context, url):
     expect(row).to_have_count(1)
     row.get_by_role("button").click()
     expect(field).to_have_value("材料记录 71")
-    notes.get_by_role("button", name="全部备注").click()
-    expect(search).to_have_value("材料记录 71")
-    row.get_by_role("button").click()
-    assert notes.evaluate("el => el.scrollWidth <= el.clientWidth + 1 && el.getBoundingClientRect().right <= innerWidth")
-    notes.get_by_role("button", name="定位元素").click()
     expect(notes).to_be_hidden()
+    inline.get_by_role("button", name="全部备注").click()
+    expect(search).to_have_value("材料记录 71")
+    assert notes.evaluate("el => el.scrollWidth <= el.clientWidth + 1 && el.getBoundingClientRect().right <= innerWidth")
+    row.get_by_role("button").click()
+    inline.get_by_role("button", name="定位元素").click()
+    expect(inline).to_be_hidden()
     state = page.evaluate("""async () => (await mgCanvasTools.callTool('canvas_read', {})).structuredContent""")
     assert state["selection"]["focusedTopic"] == {"mapId": "map", "topicId": "review-71"}
     assert objects()["map"] == before["map"], "Finding a hidden topic should not change its saved layout or folds"
@@ -395,8 +455,8 @@ def verify_element_notes(context, url):
     expect(outline.locator('[data-outline-topic="review-71"]')).to_have_attribute("aria-label", "复核 · 有备注")
     outline.locator('[data-outline-topic="review-71"] .mind-outline-note').click()
     expect(field).to_have_value("材料记录 71")
-    notes.get_by_role("button", name="删除备注").click()
-    expect(notes).to_be_hidden()
+    inline.get_by_role("button", name="删除备注").click()
+    expect(inline).to_be_hidden()
     assert "note" not in objects()["map"]["topics"]["review-71"]
     outline.get_by_role("button", name="撤销", exact=True).click()
     outline.locator('[data-outline-topic="review-71"] .mind-outline-note').click()
@@ -414,7 +474,8 @@ def verify_element_notes(context, url):
     assert reopened["wire"]["note"] == wire_note
 
     page.set_viewport_size({"width": 360, "height": 640})
-    tool.click()
+    expect(tool).to_be_disabled()
+    open_object_menu(page).get_by_role("menuitem", name="画板备注…").click()
     expect(search).to_be_focused()
     search.fill("材料记录")
     expect(notes.get_by_role("listitem")).to_have_count(60)
@@ -432,10 +493,11 @@ def verify_element_notes(context, url):
         topic_id: topic if topic_id == "review-0" else {k: v for k, v in topic.items() if k != "note"}
         for topic_id, topic in reopened["map"]["topics"].items()
     }
-    close.click()
+    notes.get_by_role("button", name="关闭备注").click()
     page.set_viewport_size({"width": 1200, "height": 800})
     page.locator("#undo").click()
     assert objects() == reopened
+    assert not errors, errors
     page.close()
 
 

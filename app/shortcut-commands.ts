@@ -25,7 +25,7 @@ export function shortcutCommands(platform:ShortcutPlatform){
     ["shape-line","自由直线","L"],["shape-arrow","箭头"],["tool-connect","连接","C"],["tool-mind","脑图","M"],
     ["tool-document","Markdown 文档"],["tool-sticky","便签","T"],["tool-text","无底色便签（文字）"],["tool-table","表格"],
     ["tool-section","区域框"],["tool-path","路径"],["tool-ink","手写","P"],["tool-image","导入图片"],
-    ["tool-element-notes","元素或画板备注",undefined,board|outline],
+    ["tool-element-notes","所选元素的备注",undefined,board|outline],
   ],tools);
   add("编辑",[
     ["undo","撤销","Ctrl+Z",all],["redo","重做","Ctrl+Y Ctrl+Shift+Z",all],

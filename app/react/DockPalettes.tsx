@@ -25,7 +25,8 @@ export function DockRail({children}:{children:ReactNode}){
     const node=hint.current,strip=rail.current;
     function place(){
       const face=button!.getBoundingClientRect(),bar=strip.getBoundingClientRect();
-      node.hidden=face.right<=bar.left||face.left>=bar.right||button!==document.activeElement;
+      node.hidden=face.right<=bar.left||face.left>=bar.right||
+        button!==document.activeElement&&!button!.matches("[data-dock-hint]:hover");
       if(node.hidden)return;
       const left=Math.max(8,Math.min(window.innerWidth-node.offsetWidth-8,face.left+(face.width-node.offsetWidth)/2));
       const secondary=strip.parentElement?.querySelector(".secondary-tools:not([hidden])")?.getBoundingClientRect();
@@ -42,10 +43,18 @@ export function DockRail({children}:{children:ReactNode}){
     <div id="main-tools" ref={rail} className="tool-strip main-tools" role="group" aria-label="画布工具"
       data-icons-only={hidden.includes("labels")||undefined} data-no-keys={hidden.includes("keys")||undefined}
       data-creation-count={enabled}
+      onPointerOver={e=>{
+        if(e.pointerType!=="mouse"||!(e.target instanceof Element))return;
+        const target=e.target.closest<HTMLButtonElement>("button[data-dock-hint]");
+        if(target&&!target.title)setButton(target);
+      }}
+      onPointerOut={e=>{
+        if(button?.dataset.dockHint&&!(e.relatedTarget instanceof Node&&button.contains(e.relatedTarget)))setButton(null);
+      }}
       onFocus={e=>setButton(e.target instanceof HTMLButtonElement&&e.target.matches(":focus-visible")&&!e.target.closest("[data-open]")?e.target:null)}
       onBlur={()=>setButton(null)} onPointerDown={()=>setButton(null)} onKeyDown={e=>{if(e.key==="Escape")setButton(null);}}>
       {children}
     </div>
-    <div id="dock-hint" ref={hint} role="tooltip" hidden={!button}>{button?.title}</div>
+    <div id="dock-hint" ref={hint} role="tooltip" hidden={!button}>{button?.title||button?.dataset.dockHint}</div>
   </>;
 }

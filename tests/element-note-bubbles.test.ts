@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import {test} from "node:test";
-import {noteBubbleSize,noteOverlapsMindBranches,placeNoteBubble} from "../app/element-note-bubbles.ts";
+import {noteAnchor,noteBubbleSize,noteEditorPosition,noteOverlapsMindBranches,placeNoteBubble} from "../app/element-note-bubbles.ts";
 import type {DrawGroup} from "../scene/board.ts";
 import {placeTopics} from "../scene/topic-placement.ts";
 
@@ -25,6 +25,28 @@ test("bubble placement changes sides to avoid a neighbor and remains in the view
   assert.equal(result.tail,"right");
   assert.equal(result.from.x,anchor.left);
   assert.equal(result.to.x,result.area.right);
+});
+
+test("inline editing follows a translated topic and uses clear space before covering a neighbor",()=>{
+  const box={at:{x:20,y:10},width:60,height:28,rotation:0};
+  const group=placeTopics({id:"map",topicCount:1,topicIds:["topic"],picks:[{shape:"rect",box}],items:[],
+    bounds:{min:box.at,max:{x:80,y:38}}},{x:40,y:20});
+  const anchor=noteAnchor(group,{zoom:2,offset:{x:-100,y:20}},"mindmap","topic");
+  assert.deepEqual(anchor,{left:20,top:80,right:140,bottom:136});
+  const spot=noteEditorPosition(anchor,viewport,192,90,area=>area.left>140);
+  assert.equal(spot.tail,"top");
+  assert(spot.top>anchor.bottom&&spot.top+90<=viewport.bottom);
+  assert.equal(noteEditorPosition(anchor,viewport,192,90,()=>true).tail,"left");
+});
+
+test("the editor stays reachable when its owner fills or leaves the viewport",()=>{
+  const frame={left:12,top:30,right:316,bottom:250};
+  for(const anchor of [undefined,{left:-500,top:-50,right:700,bottom:340},{left:500,top:800,right:900,bottom:950}]){
+    const pos=noteEditorPosition(anchor,frame,304,170,()=>false);
+    assert.equal(pos.left,12);
+    assert(pos.top>=30&&pos.top+170<=250);
+    assert.equal(pos.tail,undefined);
+  }
 });
 
 test("dense layout can fall back to a pin without crossing an occupied area",()=>{
