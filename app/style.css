@@ -191,7 +191,7 @@ html[data-board-host=app] #workspace>.header{padding-right:max(112px,var(--heade
 }
 .desktop-toolbar summary .ui-icon{width:11px;height:11px;color:var(--muted)}
 .desktop-toolbar .desktop-icon{padding:0 7px}
-.desktop-toolbar .desktop-action-glyph{display:grid;place-items:center}
+.desktop-icon .desktop-action-glyph{display:grid;place-items:center}
 .desktop-toolbar-tools{padding-inline-start:8px;border-inline-start:1px solid var(--line)}
 .desktop-toolbar-project{
   flex:1;align-self:stretch;display:flex;align-items:center;min-width:28px;padding-inline:8px;
@@ -2765,20 +2765,25 @@ details.font-picker>summary{
 /* Windows workspace. Keep the document, selection commands and creation tools in stable regions. */
 :root:has(.windows-workspace){--toolbar-control-height:32px}
 .windows-workspace{
-  --navigation-reserve:184px;
+  --corner-size:38px;--corner-gap:8px;--corner-padding:3px;
+  --corner-bottom:var(--dock-bottom);
+  --navigation-reserve:214px;
   --tool-row:calc(var(--toolbar-control-height) + 2 * var(--toolbar-padding) + 2px);
   --below-tools:calc(var(--space) + var(--tool-row) + var(--canvas-popup-gap));
   --above-dock:max(calc(var(--dock-bottom) + var(--dock-height) + 8px),calc(var(--corner-bottom) + var(--corner-size) + 8px))
 }
 /* A mouse can be the primary pointer on a touchscreen laptop. Navigation still has 44 px targets. */
 @media(any-pointer:coarse){
-  .windows-workspace{--navigation-reserve:212px;--tool-row:calc(44px + 2 * var(--toolbar-padding) + 2px)}
+  .windows-workspace{--navigation-reserve:250px;--tool-row:calc(44px + 2 * var(--toolbar-padding) + 2px)}
 }
 .windows-workspace .desktop-toolbar .workspace-command{font-weight:500}
 .desktop-toolbar-project{justify-content:center;gap:3px}
+@media(min-width:1080px){
+  /* Balance the wider file menu against the controls on the right. */
+  .desktop-toolbar-project{padding-inline-end:144px}
+  .desktop-toolbar:has(#fullscreen[aria-pressed=true]) .desktop-toolbar-project{padding-inline-end:276px}
+}
 .desktop-save-state{font-size:12px;color:var(--muted);max-width:42%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:none}
-.desktop-toolbar #toggle-mind-properties[aria-expanded=true]{background:var(--soft);border-color:transparent;color:var(--accent-ink)}
-.desktop-toolbar #desktop-export{gap:6px;margin-inline-end:6px}
 .desktop-toolbar #desktop-share{gap:6px;margin-inline-end:4px;color:var(--accent-ink);background:var(--soft)}
 .desktop-toolbar #desktop-share:hover{box-shadow:inset 0 0 0 1px var(--accent-line)}
 .desktop-toolbar #desktop-share[data-active]{background:var(--brand);color:var(--on-brand)}
@@ -2786,40 +2791,52 @@ details.font-picker>summary{
   .desktop-toolbar #desktop-share span{display:none}
   .desktop-toolbar #desktop-share{margin:0}
 }
-@media(max-width:399px){
-  .desktop-toolbar-tools [data-workbench-command=save]{display:none}
-}
-@media(min-width:1080px){
-  .desktop-toolbar-project{padding-inline-end:92px}
-}
-@media(max-width:920px){
-  .desktop-toolbar #desktop-export,.desktop-save-state{display:none}
-}
-@media(max-width:760px){
-  .desktop-toolbar #toggle-mind-properties{position:absolute;right:var(--space);top:calc(100% + var(--below-tools));background:var(--surface);border:1px solid var(--line);box-shadow:var(--toolbar-shadow)}
-  .desktop-toolbar #toggle-mind-properties:is(:disabled,[aria-expanded=true]),.windows-workspace:has(#desktop-file-center[open]) #toggle-mind-properties{display:none}
-}
+@media(max-width:920px){.desktop-save-state{display:none}}
 .windows-workspace #main-tools{border-radius:var(--radius-panel);gap:2px;box-shadow:var(--toolbar-shadow)}
-.windows-workspace{--corner-bottom:var(--dock-bottom);--corner-size:38px}
 #desktop-theme-toggle{inset-inline-end:var(--space)}
 #desktop-announcement-toggle{inset-inline-start:var(--space)}
-:is(#desktop-theme-toggle,#desktop-announcement-toggle){
-  position:absolute;bottom:var(--corner-bottom);z-index:4;
+#desktop-history{inset-inline-start:calc(var(--space) + var(--corner-size) + var(--corner-gap))}
+:is(#desktop-theme-toggle,#desktop-announcement-toggle,#desktop-history){position:absolute;bottom:var(--corner-bottom);z-index:4}
+.windows-workspace :is(#desktop-theme-toggle,#desktop-announcement-toggle,.canvas-panel-toggle>button){
   display:grid;place-items:center;width:var(--corner-size);height:var(--corner-size);padding:0;border-radius:var(--toolbar-radius);
   background:var(--surface);border:1px solid var(--line);box-shadow:var(--toolbar-shadow);color:var(--secondary)
 }
-:is(#desktop-theme-toggle,#desktop-announcement-toggle) .ui-icon{width:18px;height:18px;stroke-width:1.75}
-#desktop-announcement-toggle .ui-icon{width:20px;height:20px}
-:is(#desktop-theme-toggle,#desktop-announcement-toggle):is(:hover,:focus-visible){background:var(--well);color:var(--head)}
-#desktop-announcement-toggle[aria-expanded=true]{color:var(--accent-ink);background:var(--soft);border-color:var(--accent-line)}
+.windows-workspace #canvas-controls{gap:var(--corner-gap)}
+.canvas-panel-toggle{display:flex;flex:none}
+.windows-workspace .canvas-panel-toggle>button{min-width:var(--corner-size)}
+.windows-workspace :is(#desktop-history,#canvas-navigation){
+  display:flex;align-items:center;height:var(--corner-size);padding:var(--corner-padding);gap:2px;
+  border-radius:var(--toolbar-radius);background:var(--surface);
+  box-shadow:inset 0 0 0 1px var(--line),var(--toolbar-shadow)
+}
+.windows-workspace :is(#desktop-history,#canvas-navigation) :is(.workspace-command,.canvas-zoom){
+  height:100%;min-height:0;border:0;border-radius:calc(var(--toolbar-radius) - var(--corner-padding));box-shadow:none
+}
+.windows-workspace :is(#desktop-history,#canvas-navigation) .workspace-command{
+  min-width:calc(var(--corner-size) - 2 * var(--corner-padding));padding-inline:5px
+}
+.windows-workspace :is(#desktop-history,#canvas-navigation) .workspace-command:enabled:hover{background:var(--hover);color:var(--head)}
+.windows-workspace :is(#desktop-history,#canvas-navigation) .workspace-command:disabled{background:transparent;color:var(--secondary);cursor:default}
+.windows-workspace :is(#desktop-theme-toggle,#desktop-announcement-toggle,#desktop-history,.canvas-panel-toggle) .ui-icon{width:18px;height:18px;stroke-width:1.75}
+.windows-workspace #desktop-announcement-toggle .ui-icon{width:20px;height:20px}
+.windows-workspace :is(#desktop-theme-toggle,#desktop-announcement-toggle,.canvas-panel-toggle>button):enabled:is(:hover,:focus-visible){background:var(--well);color:var(--head)}
+.windows-workspace :is(#desktop-announcement-toggle,.canvas-panel-toggle>button)[aria-expanded=true]{color:var(--accent-ink);background:var(--soft);border-color:var(--accent-line)}
 :root[data-workspace-theme=dark] #desktop-theme-toggle svg:last-child,
 :root:not([data-workspace-theme=dark]) #desktop-theme-toggle svg:first-child{display:none}
-@media(max-width:380px),(max-width:428px) and (any-pointer:coarse),(min-width:801px) and (max-width:938px){
-  .windows-workspace{--corner-bottom:calc(var(--dock-bottom) + var(--dock-height) + 8px);--corner-size:34px}
-  .windows-workspace #frame-meter{inset-block-end:calc(var(--corner-bottom) + var(--corner-size) + 8px)}
+/* Make a separate row when the left controls would run into the centered dock. */
+@media(max-width:560px),(max-width:630px) and (any-pointer:coarse),
+      (min-width:801px) and (max-width:1120px),(min-width:901px) and (max-width:1220px) and (any-pointer:coarse){
+  .windows-workspace{--corner-bottom:calc(var(--dock-bottom) + var(--dock-height) + var(--corner-gap));--corner-size:34px}
+  .windows-workspace #frame-meter{inset-block-end:var(--above-dock)}
+  .windows-workspace :is(#shape-palette,#sticky-palette,#connect-tools,#document-tools){bottom:var(--above-dock)}
+  .windows-workspace .main-tools .dock-creation[data-open]{
+    bottom:calc(100% + 6px + var(--corner-size) + var(--corner-gap));
+    max-height:min(236px,calc(100dvh - 174px - var(--corner-size) - var(--corner-gap)))
+  }
 }
-@media(max-width:400px),(max-width:428px) and (any-pointer:coarse),(min-width:801px) and (max-width:938px){
-  .windows-workspace :is(#shape-palette,#sticky-palette,#connect-tools){max-width:calc(100% - 2 * (var(--space) + var(--corner-size) + 8px))}
+@media(any-pointer:coarse){
+  .windows-workspace{--corner-size:44px;--corner-padding:0px}
+  .windows-workspace #canvas-navigation{opacity:1}
 }
 #desktop-announcement{
   --panel-bottom:var(--above-dock);
@@ -2878,7 +2895,6 @@ details.font-picker>summary{
   .announcement-log h3{margin-block:6px 0}
 }
 @media(pointer:coarse){
-  .windows-workspace{--corner-size:44px}
   #desktop-announcement :is(.button,.icon-button,.flat,summary){min-width:44px;min-height:44px}
 }
 .windows-workspace #main-tools .dock-history{display:none}
@@ -2945,18 +2961,9 @@ details.font-picker>summary{
 .windows-workspace #text-format-bar .format-strip :is(button,input):focus-visible{outline:2px solid var(--focus);outline-offset:-2px}
 .windows-workspace #text-format-bar .format-strip input[aria-invalid=true]{outline:2px solid var(--danger);outline-offset:-2px}
 .windows-workspace #text-format-bar .format-strip [data-format-group=size] input{background:var(--well);color:var(--head);border:0;border-radius:6px}
-.windows-workspace #canvas-navigation{border:1px solid var(--line);border-radius:var(--toolbar-radius);background:var(--surface);box-shadow:var(--toolbar-shadow);padding:3px;gap:2px}
-.windows-workspace #canvas-navigation :is(.workspace-command,.canvas-zoom){height:32px;min-height:32px;box-shadow:none;border:0;border-radius:7px}
-.windows-workspace #canvas-navigation .workspace-command{min-width:32px;padding-inline:6px}
-.windows-workspace #canvas-navigation .workspace-command:hover{background:var(--hover)}
-@media(any-pointer:coarse){
-  .windows-workspace #canvas-navigation :is(.workspace-command,.canvas-zoom){height:44px;min-height:44px}
-  .windows-workspace #canvas-navigation .workspace-command{min-width:44px}
-  .windows-workspace #canvas-navigation{opacity:1}
-}
 .windows-workspace #canvas-controls>#canvas-notice{position:absolute;inset-inline-start:0;top:calc(var(--below-second-row,var(--below-tools)) - var(--space));max-width:min(520px,100%);box-shadow:var(--toolbar-shadow)}
 .windows-workspace #mind-workbench:not([data-open]){inset-inline-start:var(--space);transform:none}
-.windows-workspace .mind-view-switch{width:116px;justify-content:space-between}
+.windows-workspace #mind-workbench:not([data-open]) .mind-view-switch{width:116px;justify-content:space-between}
 .windows-workspace #text-format-bar .button:has(.ui-icon){display:inline-flex;align-items:center;gap:5px;padding-inline:8px}
 .windows-workspace #text-format-bar .button .ui-icon,.windows-workspace .mind-workbench-bar .ui-icon{width:16px;height:16px}
 .windows-workspace #mind-tools{
@@ -3273,15 +3280,12 @@ details.font-picker>summary{
 }
 @media(max-width:760px){
   .windows-workspace :is(#mind-tools,#path-tools,#ink-tools,#text-format-bar){
-    top:var(--below-tools);left:var(--space);max-width:calc(100% - 2 * var(--space) - 52px)
+    top:var(--below-tools);left:var(--space);max-width:calc(100% - 2 * var(--space))
   }
   .windows-workspace #viewport:not(:has(#mind-workbench[data-open])):has(:is(#mind-tools,#path-tools,#ink-tools,#text-format-bar):not([hidden])){
     --below-second-row:calc(var(--below-tools) + var(--tool-row) + var(--canvas-popup-gap))
   }
   .windows-workspace #viewport .flow-help{top:var(--below-second-row,var(--below-tools))}
-  .windows-workspace #viewport:has(#mind-quick-panel:not([hidden])) :is(#mind-tools,#path-tools,#text-format-bar){
-    max-width:calc(100% - 2 * var(--space))
-  }
   .windows-workspace #mind-quick-panel{--mind-panel-top:var(--below-second-row,var(--below-tools))}
   .windows-workspace #mind-panel-fields{padding-inline:12px}
 }
@@ -3314,6 +3318,15 @@ details.font-picker>summary{
 @media(max-width:350px){
   .windows-workspace #mind-workbench:not([data-open]) .mind-view-switch{width:92px;padding-inline:2px;gap:0}
   .windows-workspace .mind-view-switch button{min-width:44px;padding-inline:0}
+}
+@media(max-width:390px) and (any-pointer:coarse){
+  .windows-workspace #mind-workbench:not([data-open]){top:var(--below-tools)}
+  .windows-workspace #viewport:has(#mind-workbench:not([hidden],[data-open])){
+    --below-second-row:calc(var(--below-tools) + var(--tool-row) + var(--canvas-popup-gap))
+  }
+  .windows-workspace #mind-tools{
+    left:calc(var(--space) + var(--switch-width));max-width:calc(100% - 2 * var(--space) - var(--switch-width))
+  }
 }
 @media(pointer:coarse){
   .windows-workspace .secondary-tools:not(.ink-tools) .tool,#desktop-property-scopes button{min-height:44px}

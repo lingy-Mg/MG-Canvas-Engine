@@ -101,9 +101,10 @@ export function MindOutlineWorkbench({desktop=false}:{desktop?:boolean}){
   const view=useView(useWorkspace().mindOutline),body=view?.body,commands=view?.commands;
   const workbench=useRef<HTMLElement>(null);
   const dock=workbench.current?.parentElement?.querySelector("#mind-panel-toggle-slot");
-  const properties=!desktop&&<Control as="button" id="toggle-mind-properties" type="button" aria-label="脑图属性" aria-controls="mind-quick-panel"
-    className={body?undefined:"mind-dock-opener"} title="脑图属性" hidden>
-    {body?<HeaderGlyph name="sliders"/>:<>整图属性<HeaderGlyph name="chevron"/></>}
+  const panelLabel=desktop?"属性面板":"脑图属性";
+  const properties=(!desktop||body)&&<Control as="button" id="toggle-mind-properties" type="button" aria-label={panelLabel} aria-controls="mind-quick-panel"
+    className={body?undefined:"mind-dock-opener"} title={panelLabel} hidden>
+    {body?<HeaderGlyph name={desktop?"properties":"sliders"}/>:<>整图属性<HeaderGlyph name="chevron"/></>}
   </Control>;
   const id=body?.cursor;
   const batch=!!body&&(body.multi||(body.selected?.size??0)>1)&&!body.search;
@@ -127,10 +128,8 @@ export function MindOutlineWorkbench({desktop=false}:{desktop?:boolean}){
             disabled={body.locked||batch||id===body.map.rootId} onClick={()=>commands.edit(id,"sibling")}><HeaderGlyph name="sibling"/><span>同级主题</span></button>
         </div>
         <div className="format-group" role="group" aria-label="大纲操作">
-          {!desktop&&<>
-            <button className="outline-secondary" type="button" aria-label="撤销" title={hint("undo","撤销")} disabled={!body.canUndo} onClick={()=>commands.history(false)}><HeaderGlyph name="undo"/></button>
-            <button className="outline-secondary" type="button" aria-label="重做" title={hint("redo","重做")} disabled={!body.canRedo} onClick={()=>commands.history(true)}><HeaderGlyph name="redo"/></button>
-          </>}
+          <button className="outline-secondary" type="button" aria-label="撤销" title={hint("undo","撤销")} disabled={!body.canUndo} onClick={()=>commands.history(false)}><HeaderGlyph name="undo"/></button>
+          <button className="outline-secondary" type="button" aria-label="重做" title={hint("redo","重做")} disabled={!body.canRedo} onClick={()=>commands.history(true)}><HeaderGlyph name="redo"/></button>
           <button className="outline-secondary" type="button" disabled={batch} aria-haspopup="menu" onClick={e=>commands.menu(e.currentTarget,id,"markdown")}>Markdown<HeaderGlyph name="chevron"/></button>
           <button type="button" aria-label="查找" title={hint("outline-find","查找主题和备注")} aria-pressed={!!body.search}
             onClick={()=>body.search?commands.endSearch():commands.find()}><HeaderGlyph name="search"/><span>查找</span></button>

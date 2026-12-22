@@ -1,9 +1,17 @@
-import {Control} from "./Controls.tsx";
+import {Control,useView,useWorkspace} from "./Controls.tsx";
 import {FullscreenButton,HeaderGlyph} from "./HeaderCanvasActions.tsx";
+
+function CanvasPanelToggle(){
+  // The outline owns this command while it covers the canvas.
+  if(useView(useWorkspace().mindOutline)?.body)return null;
+  return <Control as="button" id="toggle-mind-properties" type="button" className="workspace-command"
+    title="属性面板" aria-label="属性面板" aria-controls="mind-quick-panel" disabled><HeaderGlyph name="properties"/></Control>;
+}
 
 export function NativeCanvasControls({floatingSettings=true}:{floatingSettings?:boolean}){
   return <div id="canvas-controls">
     <Control as="output" id="canvas-notice" role="status" hidden/>
+    {!floatingSettings&&<div data-canvas-top className="canvas-panel-toggle"><CanvasPanelToggle/></div>}
     <div id="canvas-navigation" data-canvas-top role="group" aria-label="画布导航">
       <Control as="button" id="fit" className="workspace-command" aria-label="适配画布" title="适配画布" type="button">
         <HeaderGlyph name="fit"/>

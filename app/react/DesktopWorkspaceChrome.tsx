@@ -29,6 +29,13 @@ function DesktopAction({command,label,glyph,description,icon=false,primary=false
   </button>;
 }
 
+export function DesktopHistory(){
+  return <div id="desktop-history" role="group" aria-label="撤销与重做" data-canvas-bottom>
+    <DesktopAction command="undo" label="撤销" glyph="undo" icon/>
+    <DesktopAction command="redo" label="重做" glyph="redo" icon/>
+  </div>;
+}
+
 function DesktopCanvasMenu({kind,label}:{kind:DesktopMenuKind;label:string}){
   const ui=useWorkspace(),menu=useView(ui.desktopMenu),shortcuts=useView(ui.shortcuts);
   return <details className="header-disclosure" name="workspace-header" data-desktop-menu={kind}>
@@ -246,8 +253,8 @@ export function DesktopWorkspaceChrome(){
       </nav>
       <div className="desktop-toolbar-tools" role="group" aria-label="快捷操作">
         <DesktopAction command="save" label="保存到工程文件" glyph="save" icon/>
-        <DesktopAction command="undo" label="撤销" glyph="undo" icon/>
-        <DesktopAction command="redo" label="重做" glyph="redo" icon/>
+        <Control as="button" id="desktop-export" className="workspace-command desktop-icon" type="button"
+          title="导出" aria-label="导出" aria-haspopup="dialog" aria-controls="desktop-file-center"><HeaderGlyph name="upload"/></Control>
       </div>
       <div className="desktop-toolbar-project" data-tauri-drag-region={fullscreen?undefined:""} title={status.caption}>
         <DesktopFileName/>
@@ -255,11 +262,6 @@ export function DesktopWorkspaceChrome(){
       </div>
       <div className="desktop-toolbar-settings" role="group" aria-label="工作台设置">
         <ShareButton/>
-        <Control as="button" id="desktop-export" className="workspace-command" type="button" aria-haspopup="dialog" aria-controls="desktop-file-center">
-          <HeaderGlyph name="upload"/>导出
-        </Control>
-        <Control as="button" id="toggle-mind-properties" type="button" className="workspace-command desktop-icon"
-          title="属性面板" aria-label="属性面板" aria-controls="mind-quick-panel" disabled><HeaderGlyph name="properties"/></Control>
         <FullscreenButton/>
         <Control as="button" id="desktop-settings-open" type="button" className="workspace-command desktop-icon"
           aria-label="设置" title="设置" aria-haspopup="dialog" aria-controls="desktop-settings"><HeaderGlyph name="settings"/></Control>

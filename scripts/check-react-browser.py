@@ -975,7 +975,9 @@ def verify_card_edges(page):
     field = page.get_by_role("textbox", name="便签内容", exact=True)
     text = "确认会议室时间，通知参会人\n发送日程"
     canvas.press("t")
-    canvas.click(position={"x": 108, "y": canvas.bounding_box()["height"] - 35})
+    # Start in the bottom gutter between the history buttons and the drawing tools.
+    x = 174 if page.locator("#desktop-history").count() else 108
+    canvas.click(position={"x": x, "y": canvas.bounding_box()["height"] - 35})
     expect(field).to_be_focused()
     field.fill(text)
     assert frame.evaluate("e => e.offsetWidth === 216 && e.offsetHeight === 188")
@@ -2383,14 +2385,20 @@ def verify_native_shell(page):
     expect(meter).to_have_count(0)
     settings.get_by_role("button", name="关闭设置").click()
     tools = page.get_by_role("group", name="快捷操作")
-    for button, (label, key) in zip(tools.get_by_role("button").all(), (
+    save, export = tools.get_by_role("button").all()
+    expect(export).to_have_accessible_name("导出")
+    expect(export).to_have_attribute("title", "导出")
+    expect(export).to_have_text("")
+    history = page.locator("#desktop-history")
+    for button, (label, key) in zip([save, *history.get_by_role("button").all()], (
         ("保存到工程文件", "S"), ("撤销", "Z"), ("重做", "Y"),
     ), strict=True):
         expect(button).to_have_accessible_name(label)
         expect(button).to_have_attribute("title", f"{label}（Ctrl+{key}）")
         expect(button).to_have_attribute("aria-keyshortcuts", f"Control+{key}")
     brand = page.locator("#desktop-start")
-    for size in (window, {"width": 761, "height": 420}, {"width": 760, "height": 420},
+    for size in (window, {"width": 1121, "height": 720}, {"width": 960, "height": 600},
+                 {"width": 761, "height": 420}, {"width": 760, "height": 420},
                  {"width": 561, "height": 420}, {"width": 521, "height": 420}, {"width": 520, "height": 420},
                  {"width": 441, "height": 420},
                  {"width": 400, "height": 420}, {"width": 320, "height": 400}):
@@ -2409,8 +2417,13 @@ def verify_native_shell(page):
         toggle_box, dock = theme.bounding_box(), page.locator("#main-tools").bounding_box()
         announcement = page.locator("#desktop-announcement-toggle")
         corner = announcement.bounding_box()
-        assert corner["x"] >= 0 and corner["y"] == toggle_box["y"]
-        assert corner["x"] + corner["width"] <= dock["x"] or corner["y"] + corner["height"] <= dock["y"], (size, corner, dock)
+        past = history.bounding_box()
+        side, navigation_box = page.locator("#toggle-mind-properties").bounding_box(), navigation.bounding_box()
+        assert corner["height"] == toggle_box["height"] == past["height"] == side["height"] == navigation_box["height"]
+        assert side["y"] == navigation_box["y"] and side["x"] + side["width"] + 8 == navigation_box["x"]
+        assert corner["x"] >= 0 and corner["y"] == toggle_box["y"] == past["y"]
+        assert corner["x"] + corner["width"] + 8 == past["x"]
+        assert past["x"] + past["width"] + 4 <= dock["x"] or past["y"] + past["height"] + 4 <= dock["y"], (size, past, dock)
         if size["width"] <= 400:
             announcement.click()
             panel = page.locator("#desktop-announcement")
@@ -2431,7 +2444,7 @@ def verify_native_shell(page):
                 page.locator("#toggle-creation").click()
                 page.locator("#tool-" + mode).click()
                 palette = page.locator(".secondary-tools:visible").bounding_box()
-                assert palette["x"] + palette["width"] <= toggle_box["x"], (size, palette, toggle_box)
+                assert palette["y"] + palette["height"] + 4 <= past["y"], (size, palette, past)
                 canvas.press("Escape")
         settings_toggle.click()
         expect(settings).to_be_visible()
@@ -2463,8 +2476,9 @@ def verify_windows_toolbar_commands(context, url, invoke_on, encoded):
         return invoke_on(page, "call", name="canvas_read", arguments={"ids": ["flow-submit"]})
 
     tools = page.get_by_role("group", name="快捷操作")
-    undo = tools.get_by_role("button", name="撤销", exact=True)
-    redo = tools.get_by_role("button", name="重做", exact=True)
+    history = page.locator("#desktop-history")
+    undo = history.get_by_role("button", name="撤销", exact=True)
+    redo = history.get_by_role("button", name="重做", exact=True)
     expect(undo).to_be_disabled()
     expect(redo).to_be_disabled()
     initial = read()
@@ -3582,7 +3596,7 @@ def check_tool_spacing(page):
     page.evaluate("new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
     boxes = page.evaluate("""() => [...document.querySelectorAll(
         '#canvas-navigation,#mind-workbench:not([data-open]),#text-format-bar,#mind-tools,#ink-tools,#path-tools,' +
-        '#mind-quick-panel,#main-tools,#desktop-theme-toggle,#desktop-announcement-toggle,#toggle-mind-properties,' +
+        '#mind-quick-panel,#main-tools,#desktop-theme-toggle,#desktop-announcement-toggle,#desktop-history,#toggle-mind-properties,' +
         '#flow-help,.card-editor'
     )].filter(e => e.checkVisibility()).map(e => {
         const {left,top,right,bottom} = e.getBoundingClientRect();
@@ -4097,6 +4111,8 @@ def verify_mindmap_completion(page, invoke):
     expect(page.locator('[data-outline-topic="leaf"]')).to_have_attribute("aria-selected", "true")
     expect(panel.locator('[data-scope="map"]')).to_have_attribute("aria-pressed", "true")
     outline = page.locator("#mind-workbench")
+    for label in ("属性面板", "撤销", "重做"):
+        expect(outline.get_by_role("button", name=label, exact=True)).to_be_visible()
     for selector in (".mind-workbench-bar", ".mind-outline-nav", ".mind-outline-document"):
         bounds = outline.locator(selector).bounding_box()
         assert bounds["x"] + bounds["width"] < panel.bounding_box()["x"]
@@ -4616,6 +4632,26 @@ def verify_project_worker(context, url, worker=True):
     page.close()
 
 
+def verify_windows_touch_controls(context, url):
+    install_windows_bridge(context)
+    page = context.new_page()
+    page.goto(url)
+    page.get_by_role("button", name="直接使用空白画板").click()
+    page.locator("#tool-mind").click()
+    page.locator("#canvas").click(position={"x": 480, "y": 320})
+    topic = page.get_by_role("textbox", name="脑图主题内容")
+    topic.fill("触控布局")
+    topic.press("Enter")
+    expect(page.locator(".mind-view-switch")).to_be_visible()
+    for width in (1280, 1221, 1121, 901, 800, 631, 560, 400, 360, 320):
+        page.set_viewport_size({"width": width, "height": 720})
+        check_tool_spacing(page)
+        for selector in ("#canvas-navigation", "#toggle-mind-properties", "#desktop-announcement-toggle",
+                         "#desktop-theme-toggle", "#desktop-history"):
+            assert page.locator(selector).bounding_box()["height"] == 44, (width, selector)
+    page.close()
+
+
 def verify_desktop(browser):
     config = json.loads((ROOT / "src-tauri/tauri.conf.json").read_bytes())
     csp = config["app"]["security"]["csp"]
@@ -4652,6 +4688,9 @@ def verify_desktop(browser):
     with browser.new_context(accept_downloads=True) as context:
         context.route("**/*", request)
         verify_desktop_bridge(context, f"{origin}/index.html")
+    with browser.new_context(has_touch=True, reduced_motion="reduce") as context:
+        context.route("**/*", request)
+        verify_windows_touch_controls(context, f"{origin}/index.html")
     with browser.new_context(user_agent="Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)") as context:
         context.route("**/*", request)
         verify_macos_frontend(context, f"{origin}/index.html")

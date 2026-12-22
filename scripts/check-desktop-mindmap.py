@@ -230,9 +230,9 @@ def verify(cli, gui, work, attachments_only=False):
                 item = next(entry["object"] for entry in state["objects"] if entry["id"] == selected[0])
                 assert tree(item) == expected, (path.name, tree(item))
                 if count == 1:
-                    page.locator('.desktop-toolbar-tools [data-workbench-command="undo"]').click()
+                    page.locator('#desktop-history [data-workbench-command="undo"]').click()
                     maps(0)
-                    page.locator('.desktop-toolbar-tools [data-workbench-command="redo"]').click()
+                    page.locator('#desktop-history [data-workbench-command="redo"]').click()
                     assert maps(1)["objects"][0]["object"] == item
 
             file_command(page, "mind-import-file")
