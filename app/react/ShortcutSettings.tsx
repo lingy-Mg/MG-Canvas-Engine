@@ -1,14 +1,14 @@
 import {useLayoutEffect,useMemo,useRef,useState} from "react";
 import {legend,recordable,shortcutChord,type Shortcuts} from "../shortcuts.ts";
 import type {ShortcutCommand} from "../shortcut-commands.ts";
-import {useView,useWorkspace} from "./Controls.tsx";
+import {useShortcut,useView,useWorkspace} from "./Controls.tsx";
 
 export function ShortcutEntry(){
-  const ui=useWorkspace();
-  return <button type="button" className="shortcut-entry" aria-label="自定义快捷键" aria-haspopup="dialog" onClick={()=>ui.shortcutDialog.set(true)}>
+  const ui=useWorkspace(),binding=useShortcut("shortcut-settings");
+  return <button type="button" className="shortcut-entry" aria-label="自定义快捷键" aria-keyshortcuts={binding?.keys} aria-haspopup="dialog" onClick={()=>ui.shortcutDialog.set(true)}>
     <svg className="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="3"/>
       <path d="M6 9h.1M10 9h.1M14 9h.1M18 9h.1M6 12h.1M10 12h.1M14 12h.1M18 12h.1M8 15h8"/></svg>
-    快捷键<span>自定义</span>
+    快捷键<span>{binding?.keycap??"自定义"}</span>
   </button>;
 }
 
@@ -32,7 +32,8 @@ function ShortcutEditor(){
   },[]);
   useLayoutEffect(()=>{list.current!.scrollTop=0;},[search,category]);
   useLayoutEffect(()=>{confirm(undefined);record("");},[bindings]);
-  const commands=useMemo(()=>bindings.commands.filter(c=>c.id!=="mind-add-time"||ui.hasAction(c.id,"click")),[ui,bindings]);
+  const commands=useMemo(()=>bindings.commands.filter(({id})=>
+    (id!=="mind-add-time"&&id!=="fullscreen")||ui.hasAction(id,"click")),[ui,bindings]);
   const groups=[...new Set(commands.map(c=>c.group))];
   const query=search.trim().toLowerCase().replaceAll(" ","");
   const visible=commands.filter(({id,label,group})=>

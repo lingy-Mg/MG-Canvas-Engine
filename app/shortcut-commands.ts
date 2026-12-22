@@ -57,11 +57,12 @@ export function shortcutCommands(platform:ShortcutPlatform){
   else add("文件",[["open","重开最近保存"]]);
   if(platform==="android")add("文件",[["project-new","新建画板"]]);
   add("视图",[
-    ["fit","适配画布","0"],["zoom-in","放大"],["zoom-out","缩小"],["zoom-reset","实际大小 100%"],
+    ["fit","适配画布","0"],["zoom-in","放大","Ctrl+= Ctrl+Shift+="],["zoom-out","缩小","Ctrl+-"],["zoom-reset","实际大小 100%","Ctrl+0"],
     ["pan","按住临时平移","Space"],["drag-snap","拖动吸附"],["toggle-mind-properties","进入属性面板","Alt+F10"],
     ["theme-toggle","切换明暗模式"],["theme-system","外观跟随系统"],["frame-debug","帧率调试"],
-    ["settings","打开设置"],["shortcut-settings","自定义快捷键"],
+    ["settings","打开设置"],["shortcut-settings","自定义快捷键","Ctrl+/",all],
   ]);
+  if(platform!=="android")add("视图",[["fullscreen","切换全屏","F11",all]]);
   if(layers)add("图层",[
     ["toggle-layers","图层面板"],["layer-hide","隐藏选中图层"],["layer-show-all","显示全部图层"],
     ["layer-lock","临时锁定图层"],["layer-unlock","解锁图层"],["layer-locate","定位到选区"],

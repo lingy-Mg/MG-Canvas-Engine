@@ -38,6 +38,31 @@ test("each command has a stable ID, unambiguous defaults and can be rebound in e
     }
   }
 });
+test("window shortcuts work across tools without taking over saved bindings or text input",()=>{
+  for(const platform of ["desktop","native","web"] as const){
+    const keys=new Shortcuts(platform);
+    for(const context of Object.values(scope)){
+      assert.equal(keys.match(key("F11"),context),"fullscreen");
+      assert.equal(keys.match(key("/",{ctrlKey:true}),context),"shortcut-settings");
+      assert.equal(keys.match(key("F11",{isComposing:true}),context),undefined);
+    }
+    assert.equal(keys.match(key("F11",{shiftKey:true})),undefined);
+    assert.equal(keys.match(key("+",{ctrlKey:true,shiftKey:true})),"zoom-in");
+    assert.equal(keys.match(key("+",{ctrlKey:true,code:"NumpadAdd"})),"zoom-in");
+    assert.equal(keys.match(key("=",{metaKey:true})),"zoom-in");
+    assert.equal(keys.match(key("-",{ctrlKey:true})),"zoom-out");
+    assert.equal(keys.match(key("0",{ctrlKey:true})),"zoom-reset");
+    assert.equal(keys.match(key("0")),"fit");
+    const previous=new Shortcuts(platform,false,'{"tool-table":["F11"],"undo":["Ctrl+/"],"fit":["Ctrl+0"]}');
+    assert.equal(previous.lookup("F11"),"tool-table");
+    assert.equal(previous.lookup("Ctrl+/"),"undo");
+    assert.equal(previous.lookup("Ctrl+0"),"fit");
+    assert.equal(previous.binding("fullscreen"),undefined);
+    const changed=previous.withKeys("fullscreen",["F8"]);
+    assert.equal(new Shortcuts(platform,false,changed.serialize()).lookup("F8",scope.outline),"fullscreen");
+  }
+  assert.equal(new Shortcuts("android").lookup("F11"),undefined);
+});
 test("T belongs to the sticky tool while paperless notes remain independently assignable",()=>{
   for(const platform of ["desktop","web","native","android"] as const){
     const keys=new Shortcuts(platform);

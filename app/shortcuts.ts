@@ -11,6 +11,7 @@ export function shortcutChord(event:ShortcutEvent){
   if(event.isComposing||event.keyCode===229||event.ctrlKey&&event.metaKey||event.getModifierState?.("AltGraph"))return "";
   let key=event.key;
   if(key===" ")key="Space";
+  else if(key==="+"&&!event.shiftKey&&(event.ctrlKey||event.metaKey))key="=";
   else if(key.length===1){
     if(event.altKey&&event.code?.startsWith("Key"))key=event.code.slice(3);
     else if(event.shiftKey&&shifted.includes(key))key=unshifted[shifted.indexOf(key)];

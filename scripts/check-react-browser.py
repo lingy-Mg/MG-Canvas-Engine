@@ -737,6 +737,60 @@ def verify_canvas_focus(page):
     expect(page.locator("#tool-select")).to_have_attribute("aria-pressed", "true")
 
 
+def verify_fullscreen(page, native=False):
+    canvas, button = page.locator("#canvas"), page.locator("#fullscreen")
+    zoom, keys = page.locator("#zoom-read"), page.locator("#shortcut-settings")
+    expect(button).to_have_accessible_name("进入全屏")
+    expect(button).to_have_attribute("aria-keyshortcuts", "F11")
+    canvas.press("Control+0")
+    canvas.press("Control+=")
+    expect(zoom).to_have_text("125%")
+    canvas.dispatch_event("keydown", {"key": "F11", "isComposing": True})
+    expect(button).to_have_attribute("aria-pressed", "false")
+    canvas.press("F11")
+    expect(button).to_have_accessible_name("退出全屏")
+    canvas.dispatch_event("keydown", {"key": "F11", "repeat": True})
+    expect(button).to_have_attribute("aria-pressed", "true")
+    expect(zoom).to_have_text("125%")
+    expect(page.locator("#main-tools")).to_be_visible()
+    if native:
+        expect(page.locator(".desktop-window-controls")).to_be_hidden()
+        assert page.evaluate("desktopTestFiles.fullscreen && !desktopTestFiles.maximized")
+        page.evaluate("() => {desktopTestFiles.fullscreen=false; window.dispatchEvent(new Event('resize'))}")
+    else:
+        assert page.evaluate("document.fullscreenElement === document.documentElement")
+        page.evaluate("document.exitFullscreen()")
+    expect(button).to_have_attribute("aria-pressed", "false")
+    button.click()
+    expect(button).to_have_attribute("aria-pressed", "true")
+    expect(canvas).to_be_focused()
+    canvas.press("Escape")
+    expect(button).to_have_attribute("aria-pressed", "false")
+    canvas.press("Control+-")
+    expect(zoom).to_have_text("100%")
+    canvas.press("Control+/")
+    expect(keys.get_by_role("searchbox")).to_be_focused()
+    page.keyboard.press("F11")
+    expect(button).to_have_attribute("aria-pressed", "false")
+    keys.get_by_role("searchbox").fill("全屏")
+    row = keys.locator('[data-action="fullscreen"]')
+    row.locator(".shortcut-key").click()
+    page.keyboard.press("F8")
+    expect(button).to_have_attribute("title", "进入全屏（F8）")
+    page.keyboard.press("Escape")
+    expect(canvas).to_be_focused()
+    canvas.press("F8")
+    expect(button).to_have_attribute("aria-pressed", "true")
+    button.click()
+    expect(button).to_have_attribute("aria-pressed", "false")
+    canvas.press("Control+/")
+    row.get_by_role("button", name="恢复切换全屏默认快捷键").click()
+    page.keyboard.press("Escape")
+    expect(button).to_have_attribute("aria-keyshortcuts", "F11")
+    expect(canvas).to_be_focused()
+    canvas.press("0")
+
+
 def verify_shape_default(page):
     tool = page.locator("#tool-shapes")
     palette = page.locator("#shape-palette")
@@ -1430,6 +1484,7 @@ def verify(context, url):
     expect(page.locator("#root #canvas")).to_be_visible()
     expect(page.locator("#project-open")).to_be_enabled()
     verify_canvas_focus(page)
+    verify_fullscreen(page)
     verify_right_pan(page)
     page.locator("#project-picker").set_input_files(FIXTURE)
     expect(page.locator("#status")).to_contain_text("项目已打开")
@@ -2103,7 +2158,7 @@ def verify_native_shell(page):
     expect(page.locator(".header, #layers-panel, #toggle-layers, #save")).to_have_count(0)
     expect(page.get_by_role("banner", name="工作台菜单")).to_be_visible()
     verify_canvas_focus(page)
-    expect(page.locator('#fullscreen, [data-workbench-command="fullscreen"]')).to_have_count(0)
+    verify_fullscreen(page, native=True)
     window = page.viewport_size
     canvas = page.locator("#canvas")
     navigation = page.locator("#canvas-navigation")
@@ -2336,14 +2391,15 @@ def verify_native_shell(page):
         expect(button).to_have_attribute("aria-keyshortcuts", f"Control+{key}")
     brand = page.locator("#desktop-start")
     for size in (window, {"width": 761, "height": 420}, {"width": 760, "height": 420},
-                 {"width": 521, "height": 420}, {"width": 520, "height": 420},
+                 {"width": 561, "height": 420}, {"width": 521, "height": 420}, {"width": 520, "height": 420},
+                 {"width": 441, "height": 420},
                  {"width": 400, "height": 420}, {"width": 320, "height": 400}):
         page.set_viewport_size(size)
         caption = page.get_by_role("group", name="窗口控制")
         expect(brand.locator(".brand-mark")).to_be_visible()
         expect(brand.locator(".brand-wordmark")).to_be_visible(visible=size["width"] > 760)
         order = [brand, page.get_by_role("navigation", name="主菜单"), *tools.get_by_role("button").all(),
-                 page.locator(".desktop-toolbar-project"), settings_toggle, caption]
+                 page.locator(".desktop-toolbar-project"), page.locator("#fullscreen"), settings_toggle, caption]
         boxes = [item.bounding_box() for item in order]
         assert all(boxes), (size, boxes)
         assert all(left["x"] + left["width"] <= right["x"] for left, right in zip(boxes, boxes[1:])), (size, boxes)
@@ -2824,7 +2880,7 @@ def install_windows_bridge(context):
       const currentView = () => ({label: new URLSearchParams(location.search).get("window") || "main"});
       const files = window.desktopTestFiles = {
         saves: [], checkpoints: [], bindings: [], draftReads: [], settingsReads: 0, versionReads: 0, exports: {}, themes: [], openCalls: [], closeRequests: 0,
-        maximized: false, minimizeRequests: 0,
+        maximized: false, fullscreen: false, minimizeRequests: 0,
         finish(result, error) {
           const save = state.save;
           state.save = undefined;
@@ -2863,6 +2919,11 @@ def install_windows_bridge(context):
           return Promise.resolve("98.76.54");
         }
         if (command === "plugin:window|is_maximized") return Promise.resolve(files.maximized);
+        if (command === "plugin:window|is_fullscreen") return Promise.resolve(files.fullscreen);
+        if (command === "plugin:window|set_fullscreen") {
+          files.fullscreen = args.value;
+          return Promise.resolve();
+        }
         if (command === "plugin:window|minimize") {
           files.minimizeRequests++;
           return Promise.resolve();

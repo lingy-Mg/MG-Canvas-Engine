@@ -375,12 +375,16 @@ input.desktop-file-name{width:280px;user-select:text;background:var(--surface);b
   .desktop-file-layout{grid-template-columns:158px minmax(0,1fr)}
   .desktop-file-sidebar{padding-inline:8px}
 }
-@media(max-width:560px){
+@media(max-width:850px){
+  .desktop-toolbar-nav .workspace-command{padding-inline:5px}
+}
+@media(max-width:640px){
   body{--desktop-toolbar-inset:7px}
   .desktop-toolbar{--command-width:28px;gap:3px}
   .desktop-toolbar-nav .workspace-command{padding-inline:3px}
   .desktop-toolbar-nav summary .ui-icon{display:none}
   .desktop-toolbar-project{min-width:20px;padding-inline:3px}
+  button.desktop-file-name{font-size:12px;padding-inline:0;border:0}
   .desktop-toolbar-tools{padding-inline-start:4px}
   .desktop-toolbar .desktop-icon{padding-inline:5px}
   .desktop-window-button{width:31px}
@@ -392,7 +396,7 @@ input.desktop-file-name{width:280px;user-select:text;background:var(--surface);b
   .desktop-file-inner{padding:18px 12px}
   .desktop-file-card{padding:11px;gap:8px}
 }
-@media(max-width:440px){
+@media(max-width:480px){
   .desktop-toolbar{--command-width:24px;gap:2px}
   .desktop-toolbar-nav,.desktop-toolbar-tools{gap:1px}
   .desktop-toolbar .desktop-brand,.desktop-toolbar .desktop-icon{padding-inline:2px}
@@ -401,12 +405,18 @@ input.desktop-file-name{width:280px;user-select:text;background:var(--surface);b
   .desktop-toolbar-project{min-width:12px}
   .desktop-window-button{width:24px}
 }
-@media(max-width:380px){
+@media(max-width:399px){
   body{--desktop-toolbar-inset:4px}
   .desktop-toolbar{gap:1px}
   .desktop-toolbar-nav .workspace-command,.desktop-toolbar-project{padding-inline:0}
   .desktop-toolbar-project{min-width:8px}
   .desktop-toolbar-tools{padding-inline-start:0}
+}
+@media(max-width:360px){
+  body{--desktop-toolbar-inset:2px}
+  .desktop-toolbar .desktop-brand{min-width:0;padding-inline:0}
+  .desktop-brand .brand-mark{width:22px;height:22px}
+  .desktop-toolbar-project{min-width:1px;overflow:hidden}
 }
 #mind-quick-panel{
   --mind-panel-top:calc(var(--space) + max(var(--canvas-utility-size),var(--toolbar-control-height) + 2 * var(--toolbar-padding) + 2px) + var(--canvas-popup-gap));
@@ -2753,7 +2763,7 @@ details.font-picker>summary{
   .desktop-toolbar #desktop-share span{display:none}
   .desktop-toolbar #desktop-share{margin:0}
 }
-@media(max-width:380px){
+@media(max-width:399px){
   .desktop-toolbar-tools [data-workbench-command=save]{display:none}
 }
 @media(min-width:1080px){

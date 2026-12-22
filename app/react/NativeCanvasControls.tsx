@@ -1,5 +1,5 @@
 import {Control} from "./Controls.tsx";
-import {HeaderGlyph} from "./GlyphLibrary.tsx";
+import {FullscreenButton,HeaderGlyph} from "./HeaderCanvasActions.tsx";
 
 export function NativeCanvasControls({floatingSettings=true}:{floatingSettings?:boolean}){
   return <div id="canvas-controls">
@@ -17,6 +17,7 @@ export function NativeCanvasControls({floatingSettings=true}:{floatingSettings?:
       </div>
     </div>
     {floatingSettings&&<div id="canvas-utilities" data-canvas-top role="group" aria-label="画布设置">
+      <FullscreenButton/>
       <Control as="button" id="desktop-settings-open" type="button" className="workspace-command" aria-label="设置" title="设置" aria-haspopup="dialog" aria-controls="desktop-settings">
         <HeaderGlyph name="settings"/>
       </Control>

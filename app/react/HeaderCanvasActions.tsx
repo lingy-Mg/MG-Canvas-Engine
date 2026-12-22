@@ -3,6 +3,15 @@ import {HeaderGlyph} from "./GlyphLibrary.tsx";
 import {SettingsPanel} from "./SettingsPanel.tsx";
 export {HeaderGlyph} from "./GlyphLibrary.tsx";
 
+export function FullscreenButton(){
+  const active=useView(useWorkspace().control("fullscreen"))["aria-pressed"]===true;
+  const label=active?"退出全屏":"进入全屏";
+  return <Control as="button" id="fullscreen" className="workspace-command desktop-icon" type="button"
+    aria-label={label} title={label} aria-pressed={active}>
+    <HeaderGlyph name={active?"exit-fullscreen":"fullscreen"}/>
+  </Control>;
+}
+
 export function HeaderCanvasActions({android}:{android:boolean}){
   return <div className="header-canvas-actions" role="group" aria-label="画布">
     <div id="view-zoom" className="header-zoom" role="group" aria-label="缩放">
@@ -24,7 +33,7 @@ export function HeaderCanvasActions({android}:{android:boolean}){
     {android?<Control as="button" id="diagnostics-toggle" className="workspace-command" type="button"
       title="设置" aria-label="设置" aria-haspopup="dialog" aria-controls="phone-menu">
       <HeaderGlyph name="settings"/><span className="header-command-label">设置</span>
-    </Control>:<WorkspaceViewMenu/>}
+    </Control>:<><FullscreenButton/><WorkspaceViewMenu/></>}
   </div>;
 }
 

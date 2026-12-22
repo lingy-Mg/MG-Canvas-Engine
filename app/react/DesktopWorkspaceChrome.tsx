@@ -4,7 +4,7 @@ import type {DesktopMenuKind} from "../desktop-menus.ts";
 import {BrandDiagram,BrandMark,BrandWordmark} from "./BrandMark.tsx";
 import {Control,useShortcut,useView,useWorkspace} from "./Controls.tsx";
 import {DesktopAiGuide} from "./DesktopAiGuide.tsx";
-import {HeaderGlyph} from "./HeaderCanvasActions.tsx";
+import {FullscreenButton,HeaderGlyph} from "./HeaderCanvasActions.tsx";
 import type {DesktopFilePage} from "./workspace-ui.ts";
 
 const pages:Record<DesktopFilePage,{label:string;title:string;glyph:string}>={
@@ -232,6 +232,7 @@ function DesktopFileName(){
 
 export function DesktopWorkspaceChrome(){
   const ui=useWorkspace(),status=useView(ui.control("status"));
+  const fullscreen=useView(ui.control("fullscreen"))["aria-pressed"]===true;
   return <>
     <header className="desktop-toolbar" aria-label="工作台菜单">
       <Control as="button" id="desktop-start" className="workspace-command desktop-brand" type="button" title="查看最近画板"
@@ -248,9 +249,9 @@ export function DesktopWorkspaceChrome(){
         <DesktopAction command="undo" label="撤销" glyph="undo" icon/>
         <DesktopAction command="redo" label="重做" glyph="redo" icon/>
       </div>
-      <div className="desktop-toolbar-project" data-tauri-drag-region="" title={status.caption}>
+      <div className="desktop-toolbar-project" data-tauri-drag-region={fullscreen?undefined:""} title={status.caption}>
         <DesktopFileName/>
-        <span className="desktop-save-state" data-tauri-drag-region="">{status["data-save-label"]}</span>
+        <span className="desktop-save-state" data-tauri-drag-region={fullscreen?undefined:""}>{status["data-save-label"]}</span>
       </div>
       <div className="desktop-toolbar-settings" role="group" aria-label="工作台设置">
         <ShareButton/>
@@ -259,10 +260,11 @@ export function DesktopWorkspaceChrome(){
         </Control>
         <Control as="button" id="toggle-mind-properties" type="button" className="workspace-command desktop-icon"
           title="属性面板" aria-label="属性面板" aria-controls="mind-quick-panel" disabled><HeaderGlyph name="properties"/></Control>
+        <FullscreenButton/>
         <Control as="button" id="desktop-settings-open" type="button" className="workspace-command desktop-icon"
           aria-label="设置" title="设置" aria-haspopup="dialog" aria-controls="desktop-settings"><HeaderGlyph name="settings"/></Control>
       </div>
-      <DesktopWindowControls/>
+      {!fullscreen&&<DesktopWindowControls/>}
     </header>
     <DesktopFileCenter/>
   </>;

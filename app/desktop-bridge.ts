@@ -209,6 +209,8 @@ export const isPracticeWindow=()=>getCurrentWindow().label.startsWith("project-p
 export const minimizeDesktopWindow=()=>getCurrentWindow().minimize();
 export const desktopMaximized=()=>getCurrentWindow().isMaximized();
 export const toggleDesktopMaximized=()=>getCurrentWindow().toggleMaximize();
+export const desktopFullscreen=()=>getCurrentWindow().isFullscreen();
+export const setDesktopFullscreen=(active:boolean)=>getCurrentWindow().setFullscreen(active);
 export const setDesktopTheme=(theme:"light"|"dark"|null)=>getCurrentWindow().setTheme(theme);
 export const attachDesktopBridge=createDesktopBridge(invoke);
 export const newDesktopProject=(practice=false)=>invoke<void>("desktop_new_project",{practice});

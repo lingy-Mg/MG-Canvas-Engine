@@ -38,6 +38,7 @@ import {parsePressureSettings,pressureStorageKey,selectedCurve} from "./ink-pres
 import {bindLatex,latexStorageKey,parseLatexSettings} from "./latex.ts";
 import {dockStorageKey,parseDockPreferences} from "./dock-preferences.ts";
 import {Shortcuts,shortcutStorageKey} from "./shortcuts.ts";
+import {bindFullscreen} from "./fullscreen.ts";
 import {scope as keyScope,type ShortcutScope} from "./shortcut-commands.ts";
 import type { InkAction,InkPointer } from "../features/ink-input.ts";
 import { arrangeSelection, canArrange, isArrangeCommand } from "../features/arrange.ts";
@@ -4202,7 +4203,6 @@ function selectionShortcut(action:string,event:KeyboardEvent){
       else if(android)controlShortcut("tablet-settings-open",event);
       else{required<HTMLDetailsElement>("diagnostics").open=true;required("diagnostics-toggle").focus({preventScroll:true});}
       return;
-    case "shortcut-settings":ui.shortcutDialog.set(true);return;
     case "theme-toggle":chooseTheme(activeTheme==="dark"?"light":"dark");return;
     case "theme-system":chooseTheme(themePreference==="system"?activeTheme:"system");return;
     case "outline-toggle":outlineEditor.open();return;
@@ -4311,6 +4311,19 @@ listen(document,"keydown",event=>{
     return;
   }
   if(!onCanvas&&ignoreShortcut(event.target))return;
+  const inOutline=outlineEditor.active&&event.target instanceof Node&&outlineEditor.root.contains(event.target);
+  const action=shortcuts().match(event,onCanvas?keyboardScope():inOutline?keyScope.outline:keyScope.canvas);
+  if(action==="fullscreen"||action==="shortcut-settings"){
+    // A toolbar button still owns Enter and Space. Allow function keys and
+    // modified shortcuts there without stealing text, menu or dialog input.
+    if(!onCanvas&&!inOutline&&!(event.ctrlKey||event.metaKey||event.altKey||/^F\d+$/.test(event.key)))return;
+    if(document.querySelector("dialog[open]")||openHeaderPopover()||action==="fullscreen"&&!toggleFullscreen)return;
+    event.preventDefault();
+    if(event.repeat||lockControlsBusy()||closingDesktop)return;
+    if(action==="fullscreen")controlShortcut(action,event);
+    else ui.shortcutDialog.set(true);
+    return;
+  }
   if(event.key==="Escape"&&!event.ctrlKey&&!event.metaKey&&!event.altKey&&event.target instanceof Element&&
     resetInspectorForCanvas()){event.preventDefault();return;}
   const row=onCanvas?undefined:keyboardLayer(event.target);
@@ -4321,7 +4334,6 @@ listen(document,"keydown",event=>{
     }
     return;
   }
-  const action=shortcuts().match(event,onCanvas?keyboardScope():keyScope.canvas);
   const cmd=event.ctrlKey||event.metaKey,plainCommand=cmd&&!event.altKey&&!event.shiftKey;
   const native=plainCommand&&event.key.length===1?nativeClipboardKeys[event.key.toLowerCase()]:undefined;
   // A reassigned Ctrl+C/X/V must not also dispatch a trusted clipboard event.
@@ -4576,7 +4588,11 @@ listen(document,"keydown",event=>{
     else if(mind.pointer){mind.cancelPointer();refreshMind();}
     else if(mind.armed||mind.active)exitMind();
     else if(flow.mode||flow.working)setFlowMode();
-    else if(editor.busy)editor.cancel();else editor.select();
+    else if(editor.busy)editor.cancel();
+    else if(onCanvas&&event.key==="Escape"&&ui.control("fullscreen").read()["aria-pressed"]){
+      if(!event.repeat)void toggleFullscreen?.();
+      return;
+    }else editor.select();
     dismissCanvasPanel();return;
   }
   if(action==="delete"){
@@ -4944,6 +4960,13 @@ function zoomBy(factor:number,reset=false){
 ui.on("zoom-in","click",()=>zoomBy(1.25));
 ui.on("zoom-out","click",()=>zoomBy(.8));
 ui.on("zoom-reset","click",()=>zoomBy(1,true));
+const toggleFullscreen=android?undefined:bindFullscreen(ui,lifetime.signal,nativeWorkspace,message=>clipboardStatus(message,true));
+if(toggleFullscreen)ui.on("fullscreen","click",()=>{
+  if(lockControlsBusy()||closingDesktop)return;
+  void toggleFullscreen();
+  if(desktopFileCenter?.open||document.activeElement===canvas)return;
+  if(outlineEditor.active)outlineEditor.focus();else canvas.focus({preventScroll:true});
+});
 if(desktop){
   function syncMaximized(){
     void desktopMaximized().then(maximized=>{
@@ -4959,6 +4982,7 @@ if(desktop){
   syncMaximized();
   ui.on("desktop-minimize","click",()=>runWindowAction(minimizeDesktopWindow));
   ui.on("desktop-maximize","click",()=>runWindowAction(async()=>{
+    if(ui.control("fullscreen").read()["aria-pressed"])return;
     await toggleDesktopMaximized();
     syncMaximized();
   }));
