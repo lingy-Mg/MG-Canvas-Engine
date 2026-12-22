@@ -98,7 +98,7 @@ const designData={
 };
 const editorOptions={
   ...browserModuleOptions,entryPoints:["app/main.tsx"],jsx:"automatic",supported:{"inline-script":true},
-  define:{"process.env.NODE_ENV":'"production"',__DESKTOP_SHARING__:"false",__PROJECT_WORKER_SOURCE__:JSON.stringify(projectWorker.outputFiles[0].text),
+  define:{"process.env.NODE_ENV":'"production"',__DESKTOP_SHARING__:"false",__DESKTOP_LAYOUT__:"false",__PROJECT_WORKER_SOURCE__:JSON.stringify(projectWorker.outputFiles[0].text),
     __BOARD_HTML_TEMPLATE__:JSON.stringify(boardViewerTemplate)},
 };
 async function buildEditor(outfile,plugins=[],deferredImports=[]){
@@ -199,6 +199,7 @@ if(process.argv.includes("--desktop")){
   const target="dist/desktop";
   // Keep the single-file web preview self-contained and defer the native export libraries.
   const exportModules={
+    "./layout-editor.ts":{file:"layout-editor.js",exportName:"openLayoutEditor"},
     "../announcements.json":{file:"announcements.js",exportName:"default"},
     "../platform/design-preview.ts":{file:"design-preview.js",exportName:"openDesignPreview"},
     "pdf-lib":{file:"mindmap-pdf.js",exportName:"PDFDocument"},
@@ -244,7 +245,8 @@ if(process.argv.includes("--desktop")){
   await writeFile(target+"/app/interactions.js",interactions);
   await writeFile(target+"/app/handwriting.js",handModule);
   await writeFile(target+"/app/avoidance.js",avoidance);
-  await copyFile("dist/app/style.css",target+"/app/style.css");
+  await writeFile(target+"/app/style.css",inlineCss+"\n"+await readFile("app/desktop-layout.css","utf8")+"\n"+await readFile("app/desktop-panels.css","utf8"));
+  await copyFile("app/layout-editor.css",target+"/app/layout-editor.css");
   await copyFile("app/share.css",target+"/app/share.css");
   for(const asset of [...nativeEditor,...exportAssets])await writeFile(asset.path,asset.contents);
   await copyFile("app/png-render.html",target+"/png-render.html");

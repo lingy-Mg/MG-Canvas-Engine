@@ -263,6 +263,14 @@ export const SettingsField=memo(function SettingsField({visible,...props}:FieldP
   </div>;
 });
 
+function ManageSharing(){
+  const ui=useWorkspace();
+  return <button type="button" className="settings-row" onClick={event=>{
+    event.currentTarget.closest("dialog")?.close();
+    ui.dispatch("desktop-share","click",event.nativeEvent);
+  }}>{tr("管理共享")}<HeaderGlyph name="people"/></button>;
+}
+
 const FieldControl=memo(function FieldControl({item,surface}:FieldProps){
   const label=item.label;
   switch(item.id){
@@ -323,6 +331,6 @@ const FieldControl=memo(function FieldControl({item,surface}:FieldProps){
     </Control>;
     case "saveMode":return <SaveMode label={label}/>;
     case "drafts":return <Drafts/>;
-    case "name":return <ShareName/>;
+    case "name":return <><ShareName/>{surface==="windows"&&<ManageSharing/>}</>;
   }
 });

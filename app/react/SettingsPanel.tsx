@@ -20,8 +20,9 @@ const SettingsProject=memo(function SettingsProject(){
 export function SettingsPanel({surface}:{surface:SettingsSurface}){
   const native=surface==="windows"||surface==="native",web=surface==="web";
   const ui=useWorkspace(),active=useView(ui.settingsPage);
-  const pages=settingsFor(surface);
   const ready=active!==undefined||surface==="android";
+  const deferred=surface==="windows"&&!ready;
+  const pages=deferred?[]:settingsFor(surface);
   const loaded=useRef(new Set<string>());
   const search=useRef<HTMLInputElement>(null),body=useRef<HTMLDivElement>(null);
   const [value,setValue]=useState(""),query=value.trim();
@@ -47,9 +48,10 @@ export function SettingsPanel({surface}:{surface:SettingsSurface}){
     search.current?.focus({preventScroll:true});
   }
   useLayoutEffect(()=>{
-    body.current!.scrollTop=0;
-  },[active,query]);
+    if(ready)body.current!.scrollTop=0;
+  },[active,query,ready]);
   useLayoutEffect(()=>{
+    if(deferred)return;
     const host=search.current!.closest<HTMLElement>(web?"details":"dialog")!;
     const focusSearch=(event:globalThis.KeyboardEvent)=>{
       if(!host.hasAttribute("open")||event.isComposing||event.keyCode===229||event.defaultPrevented)return;
@@ -75,7 +77,7 @@ export function SettingsPanel({surface}:{surface:SettingsSurface}){
       host.removeEventListener(event,sync);
       host.removeEventListener("keydown",focusSearch,true);
     };
-  },[web,ui]);
+  },[web,ui,deferred]);
   useLayoutEffect(()=>{
     if(!value||web)return;
     const dialog=search.current!.closest("dialog")!;
@@ -107,6 +109,8 @@ export function SettingsPanel({surface}:{surface:SettingsSurface}){
     target.focus();target.click();
   }
 
+  // The workspace exposes these live outputs before the first settings visit.
+  if(deferred)return <div className="settings-layout" data-surface={surface}><SettingsProject key="project"/></div>;
   return <div className="settings-layout" data-surface={surface} onKeyDownCapture={keyDown}>
     <h2 id={titleId} className="settings-title">{native&&<BrandMark/>}{web?tr("视图设置"):tr("设置")}</h2>
     {native&&<form className="settings-close" method="dialog">
@@ -127,7 +131,7 @@ export function SettingsPanel({surface}:{surface:SettingsSurface}){
         <HeaderGlyph name={page.icon}/><span>{language()==="en"?page.title:<>{page.title.slice(0,2)}<span>{page.title.slice(2)}</span></>}</span>
       </button>)}
     </nav>
-    {native&&<SettingsProject/>}
+    {native&&<SettingsProject key="project"/>}
     <div className="settings-heading" role="status">
       {query?<>{tr("搜索结果 ")}<span>{visible.items.size}{tr(" 项")}</span></>:selected.title}
     </div>

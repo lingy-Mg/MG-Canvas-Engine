@@ -26,6 +26,9 @@ import {CanvasCodeCopies} from "./canvas-code-copies.ts";
 import {placementBox,stickyColors,PlacementPreview} from "./text-placement.ts";
 import {bindCreationPreferences} from "./creation-preferences.ts";
 import {readComponentDock} from "./component-dock.ts";
+import {desktopPanelSession} from "./desktop-panels.ts";
+import {readLayout} from "./desktop-layout.ts";
+import {desktopLayoutController} from "./desktop-layout-controller.ts";
 import {bindCanvasBackground,bindCanvasSwitch,bindNoteStyle} from "./canvas-preferences.ts";
 import {themes} from "./settings-catalog.ts";
 import {drawingTheme,drawingThemes} from "../renderers/drawing-theme.ts";
@@ -214,6 +217,7 @@ import type {WorkspaceUI,LayerEntry,MenuEntry} from "./react/workspace-ui.ts";
 import type {WorkspaceSource} from "./workspace-source.ts";
 
 declare const __DESKTOP_SHARING__:boolean;
+declare const __DESKTOP_LAYOUT__:boolean;
 type GroupAction="group"|"ungroup"|"enter"|"leave";
 const copyLabels=localized(()=>({holidays:tr("日期标注副本"),calendar:tr("日历副本"),scripted:tr("脚本与表格映射副本"),interactions:tr("联动副本"),objects:tr("分组与锁定副本"),section:tr("区域框副本"),table:tr("表格副本"),group:tr("流程组副本"),curve:tr("曲线副本"),path:tr("路径副本"),ink:tr("手写副本"),protected:tr("当前副本"),indexed:tr("旧主副本"),fallback:tr("旧备用")}));
 const groupLabels:Record<GroupAction,string>=localized(()=>({group:tr("创建分组"),ungroup:tr("取消分组"),enter:tr("编辑组成员"),leave:tr("退出组内编辑")}));
@@ -242,6 +246,8 @@ const required = <T extends HTMLElement>(id:string):T => {
 const {canvas,viewport}=hosts;
 const workspaceRoot=required("workspace");
 let zen=false,zenProperties=false;
+let layoutController:ReturnType<typeof desktopLayoutController>|undefined;
+let layoutContext:unknown[]=[];
 const headerPopovers=root.querySelectorAll<HTMLElement>(".header-popover");
 const desktopMenus=Array.from(root.querySelectorAll<HTMLDetailsElement>("[data-desktop-menu]"));
 const tableOptions=required("table-options"),tablePicker=required("table-picker");
@@ -251,8 +257,10 @@ const compactTools=phoneView??window.matchMedia("(max-width: 800px), (max-width:
 const touchLayout=window.matchMedia("(any-pointer:coarse)");
 const compactProperties=window.matchMedia("(max-width: 760px), (max-height: 520px)");
 const topToolSelector=".windows-workspace :is(#mind-tools,#ink-tools,#path-tools)";
-const bottomControls=root.querySelectorAll<HTMLElement>(".tool-strip:not("+topToolSelector+"),[data-canvas-bottom]");
-const topControls=root.querySelectorAll<HTMLElement>("[data-canvas-top],"+topToolSelector+",.windows-workspace #mind-workbench");
+const bottomSelector=".tool-strip:not("+topToolSelector+"),[data-canvas-bottom]:not([data-layout-id])";
+const topSelector="[data-canvas-top]:not([data-layout-id]),"+topToolSelector+",.windows-workspace #mind-workbench";
+let bottomControls=root.querySelectorAll<HTMLElement>(bottomSelector);
+let topControls=root.querySelectorAll<HTMLElement>(topSelector);
 const phoneSafeArea=root.querySelector<HTMLElement>("#phone-canvas-safe-area");
 const layers=root.querySelector<HTMLElement>("#layers");
 const inspector=required("inspector"),propertyContent=inspector.querySelector<HTMLElement>("[data-property-content]")!;
@@ -294,6 +302,7 @@ const embeddedProject=source.kind==="local"?source.embeddedProject:undefined;
 const portable=source.kind==="local"?source.portable:undefined;
 const nativeWorkspace=usesNativeWorkspace(source);
 const desktop=nativeWorkspace&&usesWindowsProjectFiles();
+const panelUI=__DESKTOP_LAYOUT__&&desktop?desktopPanelSession(workspaceRoot,lifetime.signal):undefined;
 const desktopProperties=desktop?new DesktopProperties(required("desktop-property-scopes"),mindPanelFields,required("property-geometry-slot")):undefined;
 const propertyHost=desktop?mindPanelFields:inspector;
 const android=isAndroidApp();
@@ -363,7 +372,7 @@ const ink=new InkInput();
 listen(window,"storage",event=>{
   if(event.key===pressureStorageKey||event.key===null)ui.inkPressure.set(parsePressureSettings(event.newValue));
   if(event.key===latexStorageKey||event.key===null)ui.latex.set(parseLatexSettings(event.newValue));
-  if(event.key===dockStorageKey||event.key===null)ui.dockPreferences.set(parseDockPreferences(event.newValue));
+  if(!desktop&&(event.key===dockStorageKey||event.key===null))ui.dockPreferences.set(parseDockPreferences(event.newValue));
 });
 const paths=new PathInput(editor);
 let inkArmed=false,fingerInk=false,inkGeneration:symbol|undefined;
@@ -459,7 +468,7 @@ formatBar.register(()=>{
     tables.hide();return;
   }
   const preview=editor.preview?.objects.get(table.id);
-  return tables.place(preview?.kind==="table"?preview:table,{left:0,top:0,right:unobstructedWidth(),bottom:height},activeTheme);
+  return tables.place(preview?.kind==="table"?preview:table,{left:unobstructedLeft(),top:0,right:unobstructedWidth(),bottom:height},activeTheme);
 });
 let textFormatDraft:TextObject|undefined;
 const creation=bindCreationPreferences(ui,editor,lifetime.signal,()=>tables.range?.focus,(styles,previous)=>{
@@ -989,6 +998,16 @@ function releaseProperties(){
 }
 function mindPanelView(){return !desktop&&ui.mindOutline.read()?.body?"outline":"canvas";}
 let outlinePropertiesPending=false;
+if(panelUI){
+  viewport.addEventListener("desktop-panels-change",()=>{
+    const expanded=panelUI.visible("properties");
+    formatBar.inspectorOpen=expanded&&!componentOwned;
+    ui.patch("toggle-mind-properties",{"aria-expanded":expanded});
+    ui.patch("tool-interactions",{"aria-expanded":panelUI.visible("components")});
+    invalidate();
+  },{signal:lifetime.signal});
+  panelUI.observe();
+}
 function syncMindPanel(){
   const view=mindPanelView();
   // Keep the user's panel preference while making room for the on-canvas input.
@@ -998,15 +1017,19 @@ function syncMindPanel(){
   const open=available&&(zen?zenProperties:mindPanelPreference[view]??(view==="canvas"&&!compactMindPanel.matches));
   if(open&&outlinePropertiesPending){updateSelectionControls();return;}
   if(mindPanel.hidden===open){
-    if(desktop)formatBar.inspectorOpen=open;
+    if(desktop)formatBar.inspectorOpen=open&&(!panelUI||panelUI.visible("properties"));
     invalidate();
   }
   present(()=>{
     ui.patch("mind-quick-panel",{hidden:!open});
     ui.patch("toggle-mind-properties",{hidden:!desktop&&!available,disabled:!available&&!componentAvailable,
       "aria-controls":componentOwned&&componentInspector?componentInspector.root.id:"mind-quick-panel",
-      "aria-expanded":open||!!(componentAvailable&&componentInspector?.visible())});
+      "aria-expanded":panelUI?panelUI.visible("properties"):open||!!(componentAvailable&&componentInspector?.visible())});
   });
+  if(panelUI){
+    panelUI.control(componentAvailable&&componentInspector?.visible()?componentInspector.root:undefined);
+    panelUI.sync();
+  }
 }
 function openMindPanel(){
   if(zen&&componentOwned)return false;
@@ -1014,6 +1037,7 @@ function openMindPanel(){
     componentInspector.open();return true;
   }
   if(!mindPanelAvailable||selectionToolsPaused||compactTextEditing)return false;
+  panelUI?.select("properties");
   if(zen)zenProperties=true;
   else mindPanelPreference[mindPanelView()]=true;
   syncMindPanel();
@@ -1021,7 +1045,14 @@ function openMindPanel(){
   else (mindPanelFields.querySelector<HTMLElement>("summary")??required("close-mind-properties")).focus({preventScroll:true});
   return true;
 }
+function restorePanelFocus(){
+  if(outlineEditor.active){outlineEditor.focus();return;}
+  const toggle=root.querySelector<HTMLElement>("#toggle-mind-properties");
+  (toggle?.getClientRects().length?toggle:canvas).focus({preventScroll:true});
+}
 function closeMindPanel(restoreFocus=true){
+  if(panelUI&&!panelUI.visible("properties"))return false;
+  panelUI?.close("properties");
   if(zen){
     if(!zenProperties)return false;
     zenProperties=false;syncMindPanel();
@@ -1030,14 +1061,12 @@ function closeMindPanel(restoreFocus=true){
   }
   if(componentOwned&&componentInspector?.visible()){
     componentInspector.close();
-    if(restoreFocus)(desktop?required("toggle-mind-properties"):canvas).focus({preventScroll:true});
+    if(restoreFocus)restorePanelFocus();
     return true;
   }
   if(mindPanel.hidden)return false;
   mindPanelPreference[mindPanelView()]=false;syncMindPanel();
-  if(restoreFocus){
-    if(outlineEditor.active)outlineEditor.focus();else required("toggle-mind-properties").focus({preventScroll:true});
-  }
+  if(restoreFocus)restorePanelFocus();
   return true;
 }
 ui.on("toggle-mind-properties","click",()=>{if(!closeMindPanel())openMindPanel();});
@@ -1083,7 +1112,7 @@ function centerPropertySelection(){
   const bounds=projector.selectedBounds(editor.selectedIds,displayPatch());
   if(!bounds||editor.busy)return;
   const a=worldToScreen(bounds.min,editor.camera),b=worldToScreen(bounds.max,editor.camera);
-  editor.pan({x:(unobstructedWidth()-a.x-b.x)/2,y:(height-76-a.y-b.y)/2});
+  editor.pan({x:unobstructedCenter()-(a.x+b.x)/2,y:(height-76-a.y-b.y)/2});
 }
 function updateSelectionControls(change?:ChangeSet) {
   outlinePropertiesPending=false;
@@ -1744,6 +1773,7 @@ function updateChrome() {
   ui.patch("zoom-read",{caption:editor.camera.zoom<.01?"<1%":Math.round(editor.camera.zoom*100)+"%"});
   outlineEditor.sync();
   if(desktop&&ui.desktopMenu.read())refreshDesktopMenu();
+  if(layoutController?.hasCommands())syncLayoutCommands();
   updateStatus();
 }
 let previousDoc=editor.doc;
@@ -2368,6 +2398,10 @@ function displayFrame(timestamp:number,firstFrame=false){
 }
 let componentDrawer:HTMLElement|undefined;
 function canvasSafeInsets(rect:DOMRect):CanvasInsets|undefined{
+  if(panelUI){
+    const {left,right}=panelUI.insets(rect.width);
+    return left||right?{left,right,top:0,bottom:0}:undefined;
+  }
   const safe=phoneSafeArea?.getClientRects()[0];
   const dock=rect.width>=720?componentDrawer?.getClientRects()[0]:undefined;
   if(!safe&&!dock)return;
@@ -2380,12 +2414,12 @@ function canvasSafeInsets(rect:DOMRect):CanvasInsets|undefined{
 // Keep a fitted board in view without losing the user's zoomed-in workspace.
 // Closing restores the original view only if the user hasn't moved since.
 function reserveDrawer(drawer:HTMLElement,signal:AbortSignal){
-  componentDrawer=drawer;
+  componentDrawer=drawer;panelUI?.drawer(drawer);
   const before=editor.camera,generation=editor.generation;
   let fitted:Camera|undefined;
   signal.addEventListener("abort",()=>{
     if(componentDrawer!==drawer)return;
-    componentDrawer=undefined;
+    componentDrawer=undefined;panelUI?.drawer();
     if(fitted&&editor.camera===fitted&&editor.generation===generation&&!editor.busy&&!lifetime.signal.aborted)
       editor.setCamera(before);
   },{once:true});
@@ -2395,10 +2429,11 @@ function reserveDrawer(drawer:HTMLElement,signal:AbortSignal){
   if(!bounds)return;
   const start=worldToScreen(bounds.min,before),end=worldToScreen(bounds.max,before);
   const area=canvasViewport(),left=area.safeInsets?.left??0;
-  if(start.x>=left||start.x<0||start.y<0||end.x>width||end.y>height||(area.usableWidth??width)-left<310)return;
+  const right=area.usableWidth??width;
+  if((start.x>=left&&end.x<=right)||start.x<0||start.y<0||end.x>width||end.y>height||right-left<310)return;
   zoomMotion.cancel();
   const target=fitCanvas(groups,area);
-  if(target.zoom>before.zoom)editor.pan({x:left-start.x+8,y:0});
+  if(target.zoom>before.zoom)editor.pan({x:start.x<left?left-start.x+8:right-end.x-8,y:0});
   else editor.setCamera(target);
   fitted=editor.camera;
 }
@@ -2548,9 +2583,9 @@ function placeFormattingOverlay(previewingConnection=false){
   if(zen)editArea=available;
   else if(desktop&&textOverlay.active&&(textOverlay.card||textFormatDraft||tables.editing)){
     // The toolbar can wrap onto a second row. Measure the actual controls, including the editing hint.
-    const top=Math.max(available.top,...[formatBar.root,required("canvas-navigation"),required("flow-help")]
-      .map(el=>el.hidden?0:el.getBoundingClientRect().bottom-rect.top+6));
-    const bottom=Math.min(barSpace.bottom,required("desktop-theme-toggle").getBoundingClientRect().top-rect.top-6);
+    const top=Math.max(available.top,...[formatBar.root,...topControls,required("flow-help")]
+      .map(el=>el.getClientRects().length?el.getBoundingClientRect().bottom-rect.top+6:0));
+    const bottom=barSpace.bottom;
     if(bottom>top+48)editArea={...barSpace,top,bottom};
   }else if(card){
     // Floating phone menus and zoom occupy the first row. If the format bar
@@ -2647,7 +2682,10 @@ function placeFormattingOverlay(previewingConnection=false){
 }
 listen(window.visualViewport,"resize",()=>placeOverlay());
 listen(window.visualViewport,"scroll",()=>placeOverlay());
+function unobstructedLeft(canvasWidth=width){return panelUI?.insets(canvasWidth).left??0;}
+function unobstructedCenter(canvasWidth=width){return (unobstructedLeft(canvasWidth)+unobstructedWidth(canvasWidth))/2;}
 function unobstructedWidth(canvasWidth=width){
+  if(panelUI)return canvasWidth-panelUI.insets(canvasWidth).right;
   const overlay=componentOwned&&componentInspector?.visible()&&!selectionToolsPaused?componentInspector.root:
     !mindPanel.hidden&&!compactMindPanel.matches?mindPanel:panel&&!compactPanels?.matches?required(panel+"-panel"):undefined;
   if(!overlay)return canvasWidth;
@@ -2684,8 +2722,8 @@ function fit(){
   fitPending=true;
   size();
 }
-function size(){
-  const w=viewport.clientWidth,h=viewport.clientHeight,dpr=window.devicePixelRatio || 1;
+function size(initial?:{width:number;height:number}){
+  const w=initial?.width??viewport.clientWidth,h=initial?.height??viewport.clientHeight,dpr=window.devicePixelRatio || 1;
   if(!w||!h)return;
   const resized=w!==width||h!==height;
   if(resized||ratio!==dpr){
@@ -2703,7 +2741,12 @@ function size(){
     fitPending=false;
     updateScene();
     const draft=textOverlay.worldBox;
-    const fitted=fitCanvas(projector.all(scenePatch),canvasViewport(true),draft&&boxBounds(draft));
+    // A blank Windows canvas has no objects that can intersect a floating
+    // control. Its center only needs the already known panel insets.
+    const groups=projector.all(scenePatch);
+    const area=panelUI&&!groups.length&&!draft
+      ?{width:w,height:h,safeInsets:{...panelUI.insets(w),top:0,bottom:0}}:canvasViewport(true);
+    const fitted=fitCanvas(groups,area,draft&&boxBounds(draft));
     if(centerPracticeOnOpen&&fitted.zoom<.85)centerPracticeParent();
     else editor.setCamera(fitted);
     centerPracticeOnOpen=false;
@@ -2791,9 +2834,45 @@ cleanups.push(subscribeLanguage(()=>{
   updateChrome();
 }));
 
-observeViewportSize(viewport,size,lifetime.signal);
 setPanel(undefined);
-size();updateSelectionControls();updateChrome();invalidate();
+// Project the saved layout before the first canvas measurement. Connect the
+// commands later, after the workbench has registered the native handlers.
+if(__DESKTOP_LAYOUT__&&panelUI&&!bridgePage){
+  layoutController=desktopLayoutController({
+    workspace:workspaceRoot,ui,signal:lifetime.signal,initial:readLayout(),panels:panelUI.apply,
+    busy:()=>hasContact()||textOverlay.inComposition||composingLayerSearch||
+      !!workspaceRoot.querySelector(".mc-drawer.mc-dragging")||
+      !!document.activeElement?.matches("#desktop-filename,:is(#mind-quick-panel,#component-properties,#component-drawer) :is(input,textarea,[contenteditable=true])"),
+    prepare(){
+      if(hasContact()||textOverlay.inComposition||closingDesktop||reopening||root.querySelector("dialog[open]"))return false;
+      textOverlay.finishOutside(null);
+      if(textOverlay.active)return false;
+      if(zen)toggleZen();
+      if(outlineEditor.active)outlineEditor.close();
+      if(zen||outlineEditor.active)return false;
+      if(creationOpen())setCreationTools(false);
+      for(const disclosure of desktopMenus)disclosure.open=false;
+      for(const popover of root.querySelectorAll<HTMLElement>(":popover-open"))popover.hidePopover();
+      dismissArrange(false);
+      return true;
+    },
+    notice:message=>showCanvasNotice(message),
+    changed(){
+      topControls=root.querySelectorAll<HTMLElement>(topSelector);
+      bottomControls=root.querySelectorAll<HTMLElement>(bottomSelector);
+      layoutContext=[];
+      if(layoutController)invalidate();
+    },
+    menu(kind,only){
+      if(desktopMenuBlock())return [];
+      return currentDesktopSections(kind,only).flatMap(section=>section.items);
+    },
+    execute(command){canvas.focus({preventScroll:true});runDesktopCanvasCommand(command);},
+  });
+  listen(document,"close",()=>layoutController?.update(),true);
+}
+observeViewportSize(viewport,size,lifetime.signal);
+size(layoutController?.initialSize);updateSelectionControls();updateChrome();invalidate();
 
 function local(event:PointerEvent|WheelEvent,bounds=canvas.getBoundingClientRect()):Point {
   return clientToScreen({x:event.clientX,y:event.clientY},{x:bounds.left,y:bounds.top});
@@ -3757,7 +3836,7 @@ function openInteractions(palette=false,kind?:"components"|"automation"|"restore
   const generation=editor.generation,signal=componentLifetime.signal;
   void import("./interaction-workbench.ts").then(({openWorkbench,applyLanguage})=>{
     if(signal.aborted||lifetime.signal.aborted||generation!==editor.generation||palette&&lockControlsBusy())return;
-    if(kind==="restore"&&!componentDock.pinned)return;
+    if(kind==="restore"&&(!componentDock.pinned||panelUI?.hidden("components")))return;
     if(!setWorkbenchLanguage){
       setWorkbenchLanguage=applyLanguage;
       setWorkbenchLanguage(language());
@@ -3831,7 +3910,7 @@ function openInteractions(palette=false,kind?:"components"|"automation"|"restore
           if(item?.kind==="table")return {id,...cellAt(item,screenToWorld(local(event),editor.camera))};
           return hit.topicId?{id,topicId:hit.topicId}:{id};
         }}},
-      {palette,kind,id:target,point:screenToWorld({x:unobstructedWidth(viewport.clientWidth)/2,y:viewport.clientHeight/2},editor.camera)});
+      {palette,kind,id:target,point:screenToWorld({x:unobstructedCenter(viewport.clientWidth),y:viewport.clientHeight/2},editor.camera)});
   }).catch(error=>clipboardStatus(tr("未能加载组件 · ")+error.message,true));
 }
 function openTopicMenu(ref:TopicRef,client:Point,anchor:"pointer"|"control"="pointer"):boolean{
@@ -4526,7 +4605,7 @@ function selectionShortcut(action:string,event:KeyboardEvent){
     case "board-notes":openBoardNotes();return;
     case "layout-downstream":if(!editor.selectionLocked)previewDownstream(canvas);return;
     case "add-node":case "picture-node":case "add-text":case "add-section":{
-      const screen=pastePointer?.generation===editor.generation?pastePointer.point:{x:unobstructedWidth()/2,y:height/2};
+      const screen=pastePointer?.generation===editor.generation?pastePointer.point:{x:unobstructedCenter(),y:height/2};
       const point=screenToWorld(screen,editor.camera);
       activateSelectionTool();
       if(action==="add-node")placeProcess(point);
@@ -4669,7 +4748,7 @@ listen(document,"keydown",event=>{
       return;
     }
   }
-  if(zen&&(action==="outline-toggle"||action==="toggle-layers"||action==="settings"||action==="tool-interactions")){
+  if(zen&&(action==="outline-toggle"||action==="toggle-layers"||action==="settings"&&!desktop||action==="tool-interactions")){
     event.preventDefault();return;
   }
   if(event.key==="Escape"&&!event.ctrlKey&&!event.metaKey&&!event.altKey&&event.target instanceof Element&&
@@ -5045,13 +5124,22 @@ window.addEventListener("keydown",event=>{
   openInteractions(false,"automation",id&&selectionGroupOf(editor.doc,id)||id);
 },{signal:lifetime.signal});
 // Keep the dock preference across boards and workbench reloads.
-const componentDock=readComponentDock();
+const componentDock=readComponentDock(panelUI);
+if(panelUI){
+  let hidden=panelUI.hidden("components");
+  viewport.addEventListener("desktop-panels-change",()=>{
+    if(viewport.hasAttribute("data-panel-editing"))return;
+    const next=panelUI.hidden("components");
+    if(hidden&&!next&&componentDock.pinned&&!componentDrawer)openInteractions(false,"restore");
+    hidden=next;
+  },{signal:lifetime.signal});
+}
 let dockSession:symbol|undefined;
 let componentSession:symbol|undefined,checkedBoard:typeof editor.doc|undefined;
 function attachComponents(change?:{added:readonly Id[];updated:readonly Id[]}){
   if(dockSession!==editor.generation){
     dockSession=editor.generation;
-    if(componentDock.pinned)openInteractions(false,"restore");
+    if(componentDock.pinned&&!panelUI?.hidden("components"))openInteractions(false,"restore");
   }
   if(componentSession===editor.generation||editor.doc.schemaVersion<9||checkedBoard===editor.doc)return;
   checkedBoard=editor.doc;
@@ -5070,7 +5158,7 @@ bindCanvasSwitch(ui,lifetime.signal,"programmable-controls",enabled=>{
   componentLifetime.abort();
   componentLifetime=new AbortController();
   editor.programmingEnabled=enabled;
-  readRuntime=undefined;componentInspector=undefined;
+  readRuntime=undefined;componentInspector=undefined;panelUI?.control();
   dockSession=checkedBoard=componentSession=undefined;
   nativeFaces=new Set();priorPaint=undefined;
   attachComponents();syncMindPanel();invalidate();
@@ -5099,6 +5187,19 @@ function openCalendarDay(id:Id){
   dayEditor.open(item,day,"write");
 }
 function positionTableOptions(){
+  if(workspaceRoot.hasAttribute("data-layout-active")){
+    const target=tablePicker.getClientRects().length?tablePicker:required("tool-table");
+    const rect=target.getBoundingClientRect(),up=rect.top>innerHeight/2;
+    const top=rect.height?rect.bottom+8:innerHeight/2;
+    tableOptions.style.setProperty("--table-anchor",(rect.width?rect.left+rect.width/2:innerWidth/2)+"px");
+    tableOptions.style.top=up?"auto":top+"px";
+    tableOptions.style.bottom=up?innerHeight-rect.top+8+"px":"auto";
+    tableOptions.style.maxHeight=Math.max(90,(up?rect.top:innerHeight-top)-16)+"px";
+    return;
+  }
+  tableOptions.style.removeProperty("top");
+  tableOptions.style.removeProperty("bottom");
+  tableOptions.style.removeProperty("max-height");
   // In compact mode the creation sheet closes before the picker opens.
   const dock=mainDock.getBoundingClientRect();
   const anchor=compactTools.matches?dock:(android?required("tool-table"):tablePicker).getBoundingClientRect();
@@ -5225,7 +5326,8 @@ function startText(item:TextObject,initial=false,placed?:History){
 function revealFlowNode(item:ShapeObject){
   const bounds=boxBounds(item),a=worldToScreen(bounds.min,editor.camera),b=worldToScreen(bounds.max,editor.camera);
   const usable=unobstructedWidth(),margin=24,right=usable-margin,bottom=height-86;
-  const x=b.x-a.x>right-margin?(usable-a.x-b.x)/2:a.x<margin?margin-a.x:b.x>right?right-b.x:0;
+  const left=unobstructedLeft()+margin;
+  const x=b.x-a.x>right-left?(left+right-a.x-b.x)/2:a.x<left?left-a.x:b.x>right?right-b.x:0;
   const y=b.y-a.y>bottom-margin?(height-a.y-b.y)/2:a.y<margin?margin-a.y:b.y>bottom?bottom-b.y:0;
   if(x||y)editor.pan({x,y});
 }
@@ -5357,6 +5459,7 @@ function toggleZen(){
   zen=!zen;
   zenProperties=false;
   workspaceRoot.toggleAttribute("data-zen",zen);
+  layoutController?.schedule();
   present(()=>ui.patch("zen-mode",{selected:zen}));
   syncMindPanel();
   updateChrome();
@@ -5456,8 +5559,9 @@ function revealLayerObject(id:Id){
   const bounds=projector.selectedBounds([id],displayPatch());if(!bounds)return;
   const a=worldToScreen(bounds.min,editor.camera),b=worldToScreen(bounds.max,editor.camera);
   const right=unobstructedWidth(),bottom=Math.max(1,height-76);
-  if(b.x<0||a.x>right||b.y<0||a.y>bottom){
-    editor.pan({x:(right-a.x-b.x)/2,y:(bottom-a.y-b.y)/2});
+  const left=unobstructedLeft();
+  if(b.x<left||a.x>right||b.y<0||a.y>bottom){
+    editor.pan({x:(left+right-a.x-b.x)/2,y:(bottom-a.y-b.y)/2});
   }
 }
 ui.on("layers","click",event=>{
@@ -5508,12 +5612,20 @@ function desktopMenuBlock(){
   if(textOverlay.active||textOverlay.inComposition)return tr("请先完成文字编辑");
   if(paths.mode||flow.working||lockControlsBusy()||closingDesktop||root.querySelector("dialog[open]"))return tr("请先完成当前操作");
 }
-function currentDesktopSections(kind:DesktopMenuKind){
+function currentDesktopSections(kind:DesktopMenuKind,only?:ReadonlySet<string>){
   return desktopMenuSections(kind,editor,{
     topic:singleTopicSelection(),
     cells:!!tables.range,waypoint:!!flow.selectedWaypoint,placing:selectionToolsPaused,
-    groups:kind==="arrange"?availableGroupActions():[],
-  });
+    groups:kind==="arrange"&&(!only||["group","ungroup","enter","leave"].some(id=>only.has(id)))?availableGroupActions():[],
+  },only);
+}
+// Updating the camera alone must not trigger menu eligibility checks.
+function syncLayoutCommands(){
+  const state=[editor.doc,editor.selectedIds,editor.selectedTopics,editor.busy,editor.lockedSelectionCount,
+    tables.range,flow.selectedWaypoint,selectionToolsPaused,mind.selected,desktopMenuBlock(),language()];
+  if(state.every((value,i)=>layoutContext[i]===value))return;
+  layoutContext=state;
+  layoutController?.update();
 }
 // Layer eligibility scans the order. Only derive it while the menu is visible.
 function refreshDesktopMenu(){
@@ -5553,7 +5665,7 @@ function runDesktopCanvasCommand(command:DesktopMenuCommand){
     case "wrap-section":wrapSelectionInSection();return;
   }
 }
-for(const [index,menu] of desktopMenus.entries()){
+for(const menu of desktopMenus){
   listen(menu,"toggle",()=>{
     if(menu.open){
       desktopFileCenter?.close();
@@ -5566,7 +5678,10 @@ for(const [index,menu] of desktopMenus.entries()){
     const {key}=event;
     if(menu.open&&(key==="ArrowLeft"||key==="ArrowRight")){
       event.preventDefault();
-      const next=desktopMenus[(index+(key==="ArrowRight"?1:-1)+desktopMenus.length)%desktopMenus.length];
+      const visible=Array.from(workspaceRoot.querySelectorAll<HTMLDetailsElement>("[data-desktop-menu]"))
+        .filter(el=>el.getClientRects().length);
+      if(!visible.length)return;
+      const next=visible[(visible.indexOf(menu)+(key==="ArrowRight"?1:-1)+visible.length)%visible.length];
       next.querySelector("summary")!.focus({preventScroll:true});next.open=true;
       return;
     }
@@ -5614,7 +5729,7 @@ function setCreationTools(open:boolean,restoreFocus=false){
 }
 function creationOpen(){return creationToggle.getAttribute("aria-expanded")==="true";}
 ui.on("toggle-creation","click",event=>{
-  if(creationToggle.getAttribute("aria-haspopup")==="dialog"){ui.dockDialog.set(true);return;}
+  if(creationToggle.getAttribute("aria-haspopup")==="dialog"){ui.customizeInterface();return;}
   const open=!creationOpen();
   if(open)formatBar.close();
   setCreationTools(open);
@@ -5629,9 +5744,10 @@ ui.on("creation-tools","click",event=>{
   }
 });
 // Pointer users can immediately use the displayed shortcuts. Keyboard users keep their place in the dock.
-listen(mainDock,"click",event=>{
+listen(workspaceRoot,"click",event=>{
+  if(!(event.target instanceof Element)||!event.target.closest("#main-tools,[data-layout-zone] .tool"))return;
   const selector=desktop?"button[aria-pressed]":"#tool-mind,#tool-connect";
-  if(event.detail>0&&event.target instanceof Element&&event.target.closest(selector))canvas.focus({preventScroll:true});
+  if(event.detail>0&&event.target.closest(selector))canvas.focus({preventScroll:true});
 });
 listen(mainDock,"keydown",event=>{
   if(event.key==="Escape"&&creationOpen()){
@@ -5800,7 +5916,7 @@ listen(required("mind-outline-form"),"submit",event=>{
     ui.patch("mind-outline-status",{caption:tr("脑图已变化，请重新选择粘贴位置。")});return;
   }
   try{
-    const imported=importTopicOutline(editor,outlineText.value,screenToWorld({x:unobstructedWidth()/2,y:height/2},editor.camera),ref);
+    const imported=importTopicOutline(editor,outlineText.value,screenToWorld({x:unobstructedCenter(),y:height/2},editor.camera),ref);
     if(!imported){ui.patch("mind-outline-status",{caption:tr("当前节点无法导入主题。")});return;}
     outlineDialog.close();
     if(!ref)fit();
@@ -6089,11 +6205,11 @@ function keepTopicVisible(box:Box){
   const zoom=editor.camera.zoom, padding=24, bottom=height-151;
   const right=unobstructedWidth()-padding;
   // A growing topic can exceed the viewport. Let its editor scroll without alternating between edges.
-  const shift=(start:number,size:number,limit:number)=>{
+  const shift=(start:number,size:number,limit:number,near=padding)=>{
     const far=limit-size*zoom;
-    return Math.max(Math.min(padding,far),Math.min(start,Math.max(padding,far)))-start;
+    return Math.max(Math.min(near,far),Math.min(start,Math.max(near,far)))-start;
   };
-  const x=shift(position.x,box.width,right),y=shift(position.y,box.height,bottom);
+  const x=shift(position.x,box.width,right,unobstructedLeft()+padding),y=shift(position.y,box.height,bottom);
   if(x||y)editor.pan({x,y});
 }
 function changeTopicCompletion(ref:TopicRef,complete:boolean){
@@ -6542,7 +6658,7 @@ const mindFilePicker=required<HTMLInputElement>("mind-file-picker");
 const markdownFile=(file:File)=>/\.(md|markdown)$/i.test(file.name)||file.type==="text/markdown";
 const pictureFile=(file:File)=>!previewFormat(file.name)&&(IMAGE_MIMES.some(mime=>mime===file.type)||/\.(png|jpe?g|webp|avifs?|gif|bmp|svg)$/i.test(file.name));
 ui.on("import-markdown","click",()=>markdownPicker.click());
-function markdownOrigin(){return screenToWorld({x:Math.max(20,unobstructedWidth()/2-235*editor.camera.zoom),y:Math.max(20,height/2-130*editor.camera.zoom)},editor.camera);}
+function markdownOrigin(){return screenToWorld({x:Math.max(unobstructedLeft()+20,unobstructedCenter()-235*editor.camera.zoom),y:Math.max(20,height/2-130*editor.camera.zoom)},editor.camera);}
 ui.on("markdown-picker","change",()=>{
   const file=markdownPicker.files?.[0];markdownPicker.value="";
   if(file)void importMarkdown(file,markdownOrigin());
@@ -6578,7 +6694,7 @@ ui.on("mind-file-picker","change",()=>{
 async function importMindMapFile(read:()=>File|undefined|Promise<File|undefined>){
   if(importsBusy()||!canUseMindMapFile())return;
   const generation=editor.generation;
-  const origin=screenToWorld({x:unobstructedWidth()/2,y:height/2},editor.camera);
+  const origin=screenToWorld({x:unobstructedCenter(),y:height/2},editor.camera);
   const isCurrent=()=>!lifetime.signal.aborted&&generation===editor.generation;
   importing++;savedHint=undefined;updateStatus();
   try{
@@ -8165,6 +8281,7 @@ if(portable){
   portable.bind({fit,zoomAt:(p,factor)=>editor.zoomAt(p,factor),pan:delta=>editor.pan(delta)},lifetime.signal);
 }else if(embeddedProject)adopt(decodeProject(embeddedProject),false);
 if(!bridgePage){
+  layoutController?.connect();
   const ready=startBrowserWorkspace().finally(()=>{if(lifetime.signal.aborted)return;updateStatus();void exposeCanvasTools(window,document,canvasTools,lifetime.signal);});
   if(desktop){
     type OpenPanel=(invited:boolean)=>Promise<void>;

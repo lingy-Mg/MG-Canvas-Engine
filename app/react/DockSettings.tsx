@@ -15,6 +15,8 @@ function currentPreset(hidden:DockPreferences){
 
 export function DockEntry({label}:{label:string}){
   const ui=useWorkspace(),settings=useView(ui.dockPreferences);
+  if(ui.desktop)return <button type="button" className="settings-row dock-entry" id="customize-interface"
+    onClick={()=>ui.customizeInterface()}>{label}<span><HeaderGlyph name="sliders"/></span></button>;
   const name=settings.layouts.find(layout=>sameDockLayout(layout,settings))?.name??
     (!settings.order.length&&currentPreset(settings.hidden)?.label||tr("自定义"));
   return <button type="button" className="settings-row dock-entry" aria-haspopup="dialog" aria-label={label}

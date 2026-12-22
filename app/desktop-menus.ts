@@ -42,7 +42,7 @@ export function alignDesktopTopics(editor:EditorSession,topic:TopicRef|undefined
   return !!changes?.size&&editor.commitEdit({label:"修改节点文字对齐",patches:movePatches(changes)},editor.generation);
 }
 
-export function desktopMenuSections(kind:DesktopMenuKind,editor:EditorSession,context:Context):Section[]{
+export function desktopMenuSections(kind:DesktopMenuKind,editor:EditorSession,context:Context,only?:ReadonlySet<string>):Section[]{
   const {cells,topic,waypoint,placing,groups}=context;
   const selected=!placing&&editor.selectedIds.length>0,locked=editor.selectionLocked;
   if(kind==="edit"){
@@ -59,14 +59,14 @@ export function desktopMenuSections(kind:DesktopMenuKind,editor:EditorSession,co
         {command:"delete",label:remove,disabled:!canWrite},
       ]},
       {items:[
-        {command:"select-all",label:cells?tr("选择整张表格"):tr("全选可见对象"),disabled:!editor.doc.order.some(id=>!editor.isHidden(id))},
+        {command:"select-all",label:cells?tr("选择整张表格"):tr("全选可见对象"),disabled:!!only&&!only.has("select-all")||!editor.doc.order.some(id=>!editor.isHidden(id))},
         {command:"copy-board-markdown",label:tr("复制整板为 Markdown"),disabled:!editor.doc.order.length},
       ]},
     ];
   }
   const objects=selected&&!cells&&!waypoint,geometry=objects&&!topic&&!editor.selectedTopics.size;
   const actions=(commands:readonly ArrangeMenuCommand[],enabled:boolean)=>commands.map(([command,label])=>({
-    command,label,disabled:!enabled||!canArrange(editor,command),
+    command,label,disabled:!enabled||!!only&&!only.has(command)||!canArrange(editor,command),
   }));
   const grouping:Item[]=[];
   const labels={group:tr("创建分组"),ungroup:tr("取消分组"),enter:tr("编辑组成员"),leave:tr("退出组内编辑")};

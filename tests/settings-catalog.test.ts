@@ -22,6 +22,11 @@ test("settings expose only the controls available on the current surface",()=>{
     assert.deepEqual(results(surface,"excalidraw"),["drawingTheme"]);
     assert.deepEqual(results(surface,"可编程控件"),["programming"]);
     assert.deepEqual(results(surface,"工具栏"),["dock"]);
+    assert.deepEqual(results(surface,"自定义界面"),surface==="windows"?["dock"]:[]);
+    if(surface==="windows"){
+      assert.equal(ids[0],"dock");
+      assert.deepEqual(results(surface,"菜单 布局"),["dock"]);
+    }
     for(const id of ["theme","wheel","snap","placement","background","motion","performance","pressure","shortcuts","latex","styles","doubleClick","keepEmpty"])
       assert.ok(ids.includes(id),surface+" "+id);
     for(const term of ["点阵","显示画布点阵","无效果","空背景","空白背景","纯色","方格","十字","等距网格"])

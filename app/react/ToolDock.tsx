@@ -40,12 +40,13 @@ function TableOptions(){
 
 function CustomizeDock({compact=false}:{compact?:boolean}){
   const ui=useWorkspace();
+  const label=ui.desktop?tr("自定义界面"):tr("自定义底部工具栏");
   return <button type="button" className="tool" id={compact?"customize-compact-dock":"customize-dock"}
-    aria-haspopup="dialog" aria-label={tr("自定义底部工具栏")} title={tr("自定义底部工具栏")}
+    aria-haspopup={ui.desktop?undefined:"dialog"} aria-label={label} title={label}
     onClick={event=>{
       // The compact menu closes when the dialog opens. Restore focus to its lasting trigger.
       if(compact)event.currentTarget.closest("#main-tools")?.querySelector<HTMLElement>("#toggle-creation")?.focus({preventScroll:true});
-      ui.dockDialog.set(true);
+      ui.customizeInterface();
     }}>
     <HeaderGlyph name="sliders"/><span>{tr("自定义")}</span>
   </button>;
@@ -174,7 +175,8 @@ function PhoneCanvasChrome(){
 }
 
 export function ToolDock({phoneMenus=false}:{phoneMenus?:boolean}){
-  const {hidden}=useView(useWorkspace().dockPreferences);
+  const ui=useWorkspace(),{hidden}=useView(ui.dockPreferences);
+  const creationLabel=ui.desktop?tr("更多"):tr("创作工具");
   const empty=creationSections.flat().every(tool=>hidden.includes(tool.id));
   return (
 <>
@@ -262,10 +264,10 @@ export function ToolDock({phoneMenus=false}:{phoneMenus?:boolean}){
       </Control>
       {phoneMenus&&<PhoneQuickTools/>}
       <Control as="button" id="toggle-creation" className="tool" type="button" aria-expanded={empty?undefined:false}
-        aria-controls={empty?undefined:"creation-tools"} aria-haspopup={empty?"dialog":undefined} title={empty?tr("自定义底部工具栏"):tr("创作工具")}>
+        aria-controls={empty?undefined:"creation-tools"} aria-haspopup={empty?"dialog":undefined} title={empty?tr("自定义底部工具栏"):creationLabel}>
         {empty?<HeaderGlyph name="sliders"/>:phoneMenus?<HeaderGlyph name="plus"/>:
           <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.4"/><rect x="14" y="3" width="7" height="7" rx="1.4"/><rect x="3" y="14" width="7" height="7" rx="1.4"/><path d="M17.5 14v7m-3.5-3.5h7"/></svg>}
-        <span>{empty?tr("自定义"):phoneMenus?tr("添加"):tr("创作工具")}</span>
+        <span>{empty?tr("自定义"):phoneMenus?tr("添加"):creationLabel}</span>
       </Control>
       <CreationTools/>
       <Control as="button" id="tool-element-notes" className="tool" type="button" disabled aria-controls="element-note-editor" hidden={hidden.includes("element-notes")}>

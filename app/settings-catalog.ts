@@ -14,6 +14,7 @@ export const backgrounds=localized(()=>([
 const catalog=localized(()=>([
   {id:"canvas",title:tr("画布"),icon:"display",groups:[
     {title:tr("外观"),items:[
+      {id:"dock",label:tr("自定义界面"),terms:"底栏 工具栏 工具条 隐藏 显示工具 方案 精简 工具名称 快捷键提示 布局 菜单 面板 toolbar dock layout interface",only:["windows"]},
       {id:"theme",label:tr("主题"),terms:"浅色 深色 跟随系统 外观跟随系统 明暗 亮色 暗色 夜间 颜色 配色 light dark system theme"},
       {id:"language",label:tr("界面语言"),terms:"界面语言 简体中文 英语 英文 中英 language english chinese"},
     ]},
@@ -30,7 +31,7 @@ const catalog=localized(()=>([
       {id:"gridSnap",label:tr("网格对齐"),terms:"网格吸附 对齐到网格 snap grid 格距",hint:tr("放置、移动和调整大小时，优先对齐可见网格。横线只对齐上下位置，空白时暂停。")},
     ]},
     {title:tr("画布操作"),items:[
-      {id:"dock",label:tr("自定义底部工具栏"),terms:"底栏 工具条 隐藏 显示工具 方案 精简 工具名称 快捷键提示 toolbar dock"},
+      {id:"dock",label:tr("自定义底部工具栏"),terms:"底栏 工具条 隐藏 显示工具 方案 精简 工具名称 快捷键提示 toolbar dock",only:["web","android","native"]},
       {id:"navigation",label:tr("显示选择和平移工具"),terms:"底栏 导航 手指",only:["android"]},
       {id:"wheel",label:tr("滚动行为"),terms:"鼠标 滚轮 触摸板 触控板 平移画布 缩放画布 捏合 zoom",hint:tr("捏合或按住 Ctrl 滚动始终缩放画布。")},
       {id:"smoothZoom",label:tr("平滑缩放"),terms:"缩放 平滑 滚轮 捏合 缓动 zoom",hint:tr("滚轮、触摸板和缩放按钮逐渐改变倍率。减少动效时暂停。")},

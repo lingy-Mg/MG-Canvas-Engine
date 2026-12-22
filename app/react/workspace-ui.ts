@@ -4,7 +4,7 @@ import type {SettingsPage} from "../settings-catalog.ts";
 import type {CanvasBackground} from "../../platform/theme.ts";
 import {loadPressureSettings} from "../ink-pressure.ts";
 import {loadLatexSettings} from "../latex.ts";
-import {loadDockPreferences} from "../dock-preferences.ts";
+import {loadDockPreferences,type DockSettings} from "../dock-preferences.ts";
 import type {ShortcutPlatform} from "../shortcut-commands.ts";
 import type {FrameMeterView} from "../frame-meter.ts";
 import type {CSSProperties,ReactNode,SyntheticEvent} from "react";
@@ -52,6 +52,8 @@ function controlEvents(ui:WorkspaceUI){
   };
 }
 
+declare const __DESKTOP_LAYOUT__:boolean;
+
 export class WorkspaceUI {
   readonly controlEvents=controlEvents(this);
   readonly shortcuts:ViewState<ReturnType<typeof loadShortcuts>>;
@@ -59,14 +61,24 @@ export class WorkspaceUI {
   readonly canvasBackground=new ViewState<CanvasBackground>("dots");
   refreshSettings?:(resource:"project"|"drafts")=>void;
   readonly shortcutDialog=new ViewState(false);
-  readonly dockPreferences=new ViewState(loadDockPreferences());
+  readonly dockPreferences:ViewState<DockSettings>;
+  readonly desktop:boolean;
+  customizeInterface(){
+    if(this.desktop)this.dispatch("customize-interface","click",new Event("click"));
+    else this.dockDialog.set(true);
+  }
   readonly dockDialog=new ViewState(false);
   readonly inkPressure=new ViewState(loadPressureSettings());
   readonly pressureDialog=new ViewState(false);
   readonly latex=new ViewState(loadLatexSettings());
   readonly latexDialog=new ViewState(false);
   readonly latexStatus=new ViewState<"off"|"loading"|"ready"|"failed">("off");
-  constructor(platform:ShortcutPlatform="web"){this.shortcuts=new ViewState(loadShortcuts(platform));}
+  constructor(platform:ShortcutPlatform="web"){
+    this.shortcuts=new ViewState(loadShortcuts(platform));
+    this.desktop=platform==="desktop"&&typeof __DESKTOP_LAYOUT__!=="undefined"&&__DESKTOP_LAYOUT__;
+    // Windows loads the active workspace snapshot separately from the preset library.
+    this.dockPreferences=new ViewState<DockSettings>(this.desktop?{hidden:[],order:[],layouts:[]}:loadDockPreferences());
+  }
   readonly shareButton=new ViewState<{caption:string;active?:boolean;panel?:ReactNode}>({caption:tr("共享")});
   readonly frameMeter=new ViewState<FrameMeterView|undefined>(undefined);
   readonly layers=new ViewState<readonly LayerEntry[]>([]);
