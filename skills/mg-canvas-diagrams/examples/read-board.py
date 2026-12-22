@@ -173,6 +173,7 @@ def main():
     parser.add_argument("file", type=Path)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--map", help="Map object ID or exact root title")
+    mode.add_argument("--automation", action="store_true", help="Page through program owners, variable names and bindings without values or code")
     mode.add_argument("--components", action="store_true", help="List reusable component names, parameter labels and usage counts without source or state")
     mode.add_argument("--tables", action="store_true", help="JSON matrices of exact native table text in layer order. Page by table.")
     mode.add_argument("--assets", action="store_true", help="List media metadata and references")
@@ -207,13 +208,27 @@ def main():
             objects = document["objects"]
             if isinstance(objects, dict):
                 objects = [objects[key] for key in document["order"]]
+            if args.automation:
+                automation = document.get("automation", {})
+                nodes = automation.get("nodes", {})
+                page = []
+                for key, node in islice(nodes.items(), args.offset, args.offset + args.limit):
+                    program = node.get("program", {})
+                    page.append({"id": key, "keys": list(node.get("data", {})),
+                                 "bindings": list(node.get("bindings", {})),
+                                 **{k: program[k] for k in ("language", "event") if k in program}})
+                end = args.offset + len(page)
+                print(json.dumps({"globals": list(automation.get("globals", {})), "modules": list(automation.get("modules", {})),
+                                  "boardProgram": "program" in automation, "nodes": page, "total": len(nodes),
+                                  "nextOffset": end if end < len(nodes) else None}, ensure_ascii=False, separators=(",", ":")))
+                return
             if args.components:
                 definitions = document.get("componentDefinitions", {})
                 linked = Counter(item.get("interaction", {}).get("definition") for item in objects)
                 page = []
                 for name, entry in islice(definitions.items(), args.offset, args.offset + args.limit):
                     members = entry["members"]
-                    owner = members["objects"][entry["owner"]]["interaction"]
+                    owner = members["objects"][entry["owner"]].get("interaction", {})
                     labels = entry.get("labels", {})
                     page.append({"name": name, "memberCount": len(members["order"]), "linkedCount": linked[name],
                                  "parameters": {key: labels.get(key, key) for key in owner.get("parameters", {})}})

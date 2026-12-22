@@ -135,10 +135,11 @@ export function appPackageTools(host:Host,item:Component,goToLine:(line:number,s
     const make=btn("创建副本",act(()=>{
       const doc=e.doc;
       const newId=allocateId("app");
-      const {objects,groups}=instantiateApp(doc,{id,newId,...placeApp(doc,{id,direction:direction.value==="below"?"down":"right"},usable),
+      const {objects,groups,automationPatches}=instantiateApp(doc,{id,newId,...placeApp(doc,{id,direction:direction.value==="below"?"down":"right"},usable),
         ...(params.size?{parameters:values()}:{}),linked:false},usable);
       const patches:Patch[]=objects.map(value=>({op:"putObject",value}));
       if(Object.keys(groups).length)patches.push({op:"setFlowGroups",members:{...doc.flowGroups?.members,...groups}});
+      patches.push(...automationPatches??[]);
       if(!e.commitEdit({label:"创建应用副本",patches},generation,[newId]))throw new Error("未能放置，请检查可编辑范围");
       host.locate({id:newId});host.notify("已复制 "+objects.length+" 个对象，可一次撤销",true);
     }),"mc-link");

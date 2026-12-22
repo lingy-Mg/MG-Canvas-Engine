@@ -10,6 +10,8 @@ import {isComponent,type InsertKind,type Component} from "../features/components
 import {btn,el,input,type Host} from "./interaction-ui.ts";
 import {groupBounds,buildScene} from "../scene/board.ts";
 import {componentPatches,insertComponent} from "../features/component-definitions.ts";
+import {localComponents,type LocalComponentLabel} from "../platform/component-catalog.ts";
+import {tile,useLocal} from "./component-catalog-ui.ts";
 import {openComponents} from "./my-components.ts";
 import {openLibrary} from "./code-library.ts";
 import {componentPanel,type ComponentActions} from "./component-panel.ts";
@@ -54,7 +56,7 @@ export function componentSurface(host:Host,actions:ComponentActions){
   shelf.setAttribute("role","toolbar");shelf.setAttribute("aria-label","插入组件");
   canvas.after(layer);
   view.append(shelf,ghost,message);shelf.hidden=ghost.hidden=message.hidden=true;
-  type Custom={name:string;dx:number;dy:number};
+  type Custom={name:string;dx:number;dy:number;global?:boolean};
   let pending:LibraryItem|Custom|undefined,previewItem:{width:number;height:number}|undefined;
   const cells=new Map<string,{node:HTMLElement;item:Component}>();
   const controls=new Set(e.doc.order.filter(id=>isComponent(e.doc.objects[id])));
@@ -99,15 +101,25 @@ export function componentSurface(host:Host,actions:ComponentActions){
     layer.inert=true;tip("在画布上放置"+b.title);
     ghost.textContent=b.title;
   }
-  function armCustom(name:string,b:HTMLButtonElement){
+  function armCustom(name:string,b:HTMLButtonElement,local?:LocalComponentLabel){
+    if(local){
+      cancel();panel.hide();
+      pending={name,dx:0,dy:0,global:true};
+      previewItem={width:local.width,height:local.height};
+      view.dataset.componentPick="custom";
+      b.setAttribute("aria-pressed","true");
+      layer.inert=true;tip("放置全局组件「"+name+"」");ghost.textContent=name;
+      return;
+    }
     const def=e.doc.componentDefinitions?.[name];
     if(!def)return;
     const {owner,members}=def,main=members.objects[owner];
-    if(!isComponent(main))return;
+    if(def.kind!=="fragment"&&!isComponent(main))return;
     const box=groupBounds(buildScene(members),new Set(members.order));
     if(!box)return;
     cancel();panel.hide();
-    pending={name,dx:main.at.x-box.min.x,dy:main.at.y-box.min.y};
+    pending=def.kind==="fragment"||!isComponent(main)?{name,dx:0,dy:0}:
+      {name,dx:main.at.x-box.min.x,dy:main.at.y-box.min.y};
     view.dataset.componentPick="custom";
     previewItem={width:box.max.x-box.min.x,height:box.max.y-box.min.y};
     b.setAttribute("aria-pressed","true");
@@ -129,11 +141,19 @@ export function componentSurface(host:Host,actions:ComponentActions){
     const {width:w,height:h}=previewItem!,pos=screenToWorld(p,e.camera);
     if("dx" in pending){
       const {name,dx,dy}=pending,newId=allocateId("control");
+      if(pending.global){
+        hideShelf();
+        void useLocal(host,name,false,{x:Math.round(pos.x-w/2),y:Math.round(pos.y-h/2)}).then(()=>{
+          panel.sync();canvas.focus({preventScroll:true});
+        }).catch(error=>host.notify(error.message,true));
+        return;
+      }
       try{
         const doc=e.doc,copy=insertComponent(doc,{name,newId,x:Math.round(pos.x-w/2+dx),y:Math.round(pos.y-h/2+dy)},
           key=>!!doc.objects[key]&&!e.isLocked(key)&&!e.isHidden(key)&&!host.covered(key));
         hideShelf();
-        if(!e.commitEdit({label:"放置"+name,patches:componentPatches(doc,copy)},e.generation,[newId]))throw new Error("未能放置组件");
+        const selection=doc.componentDefinitions?.[name]?.kind==="fragment"?copy.objects.map(item=>item.id):[newId];
+        if(!e.commitEdit({label:"放置"+name,patches:componentPatches(doc,copy)},e.generation,selection))throw new Error("未能放置组件");
         panel.sync();canvas.focus({preventScroll:true});
       }catch(error){cancel();host.notify((error as Error).message,true);}
       return;
@@ -154,18 +174,35 @@ export function componentSurface(host:Host,actions:ComponentActions){
   type Card={family:Family;entry:LibraryItem;button:HTMLButtonElement;hint:HTMLElement};
   const cards:Card[]=[];
   const custom=new Map<string,HTMLButtonElement>();
-  const mine=btn("我的",()=>filter("我的"));
+  const mine=btn("项目",()=>filter("项目"));
+  const globalTab=btn("全局",()=>filter("全局"));
+  let shelfGeneration=0;
   function refreshCustom(){
+    const token=++shelfGeneration;
     for(const b of custom.values())b.remove();
     custom.clear();
     for(const name of Object.keys(e.doc.componentDefinitions??{})){
       const b=btn("",()=>{armCustom(name,b);canvas.focus({preventScroll:true});});
       b.dataset.definition=name;b.title=name;
-      b.append(el("span","▦","mc-definition-icon"),el("span",name));
+      b.append(tile(host,name,e.doc.componentDefinitions![name]),el("span",name));
       enableDrag(b,()=>armCustom(name,b));
       custom.set(name,b);strip.append(b);
     }
     mine.hidden=!custom.size;
+    globalTab.hidden=true;
+    void localComponents().then(rows=>{
+      if(signal.aborted||token!==shelfGeneration||!rows.length)return;
+      globalTab.hidden=false;
+      for(const entry of rows){
+        const {name}=entry;
+        const b=btn("",()=>{armCustom(name,b,entry);canvas.focus({preventScroll:true});});
+        b.dataset.global=name;b.title=name+" · 全局";b.hidden=true;
+        b.append(tile(host,name,entry.preview),el("span",name));
+        enableDrag(b,()=>armCustom(name,b,entry));
+        custom.set("global\n"+name,b);strip.append(b);
+      }
+      if(!pending&&search.value)filter(currentCategory,search.value);
+    }).catch(()=>{ /* The project shelf stays usable when local storage is unavailable. */ });
   }
   let currentCategory="常用";
   const empty=el("span","未找到组件，试试“下拉”或“评分”","mc-none");
@@ -188,7 +225,8 @@ export function componentSurface(host:Host,actions:ComponentActions){
       button.title=family.label+(detail?" · "+detail:"");
     }
     for(const [name,b] of custom){
-      b.hidden=needle?!name.toLowerCase().includes(needle):group!=="我的";
+      const label=b.dataset.global??name;
+      b.hidden=needle?!label.toLowerCase().includes(needle):group!==(b.dataset.global?"全局":"项目");
       if(!b.hidden)count++;
     }
     counter.textContent=count+" 项";empty.hidden=!!count;strip.scrollLeft=0;
@@ -197,7 +235,7 @@ export function componentSurface(host:Host,actions:ComponentActions){
   for(const family of ["常用","输入","选择","日期时间","数值","操作","导航","展示"]){
     tabs.append(btn(family,()=>filter(family)));
   }
-  tabs.append(mine);
+  tabs.append(mine,globalTab);
   search.oninput=()=>filter(currentCategory,search.value);
   search.onkeydown=ev=>{
     if(ev.isComposing||ev.keyCode===229)return;
@@ -205,10 +243,11 @@ export function componentSurface(host:Host,actions:ComponentActions){
       ev.preventDefault();
       const first=cards.find(x=>!x.button.hidden);
       if(first){arm(first.entry,first.button);canvas.focus({preventScroll:true});}
-      else strip.querySelector<HTMLButtonElement>("button[data-definition]:not([hidden])")?.click();
+      else strip.querySelector<HTMLButtonElement>("button[data-definition]:not([hidden]),button[data-global]:not([hidden])")?.click();
     }
   };
-  bar.append(tabs,search,counter);
+  const library=btn("组件库",()=>{hideShelf();openComponents(host);},"mc-library-open");
+  bar.append(tabs,search,counter,library);
   function buildStrip(){
     for(const family of families){
       const {entry,label}=family,{kind:k,variant}=entry;

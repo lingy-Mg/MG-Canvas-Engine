@@ -1,4 +1,4 @@
-import {flowGroupOf} from "../core/flow-groups.ts";
+import {flowGroupOf,groupUnit} from "../core/flow-groups.ts";
 import {objectAssetId} from "../core/document.ts";
 import type {BoardDocument,Id} from "../core/document.ts";
 import type {ChangeSet} from "../core/history.ts";
@@ -27,6 +27,20 @@ export function preservesLockedOrder(before:readonly Id[],after:readonly Id[],lo
 export function preservesLayerLocks(before:BoardDocument,after:BoardDocument,change:ChangeSet,locks:ReadonlySet<Id>):boolean{
   if(!locks.size)return true;
   for(const ids of [change.updated,change.removed,change.added])if(ids.some(id=>locks.has(id)))return false;
+  if(change.automationChanged){
+    const prior=before.automation?.nodes,next=after.automation?.nodes;
+    for(const id of new Set([...Object.keys(prior??{}),...Object.keys(next??{})])){
+      if(before.objects[id]||after.objects[id]||prior?.[id]===next?.[id])continue;
+      const scope=new Set([...groupUnit(before,id),...groupUnit(after,id),
+        ...prior?.[id]?.members??[],...next?.[id]?.members??[]]);
+      for(const member of scope){
+        if(locks.has(member))return false;
+        if(before.objects[member]||after.objects[member])continue;
+        for(const child of before.flowGroups?.members[member]??after.flowGroups?.members[member]??
+          prior?.[member]?.members??next?.[member]?.members??[])scope.add(child);
+      }
+    }
+  }
   if(change.groupsChanged||change.assetsChanged.length){
     const assets=new Set(change.assetsChanged),checkedGroups=new Set<Id>();
     for(const id of locks){

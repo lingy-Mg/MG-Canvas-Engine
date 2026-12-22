@@ -8,8 +8,9 @@ import {calendarDay,validDateRange} from "./calendar-date.ts";
 import {isMindStructureData,isMindStructureOptions} from "./mind-structure.ts";
 import type {MindStructureData,MindStructureOptions} from "./mind-structure.ts";
 import {isId} from "./id.ts";
+import {validAutomation,markAutomationChecked,type Automation} from "./automation.ts";
 import {validScriptIdentities,type ScriptIdentities} from "./script-identities.ts";
-import {moduleName,validScriptLibrary,type ScriptLibrary} from "./script-library.ts";
+import {componentName,moduleName,validScriptLibrary,type ScriptLibrary} from "./script-library.ts";
 import {stabilize,validAxisKeys} from "./binding-keys.ts";
 import {validWork,validInteraction} from "./interactions.ts";
 import type {Work,Interaction} from "./interactions.ts";
@@ -116,11 +117,12 @@ export type ObjectVersion=Exclude<typeof DOCUMENT_SCHEMA_VERSIONS[number],5|8>;
 export type GroupMembers=Readonly<Record<Id,readonly Id[]>>;
 export type FlowGroups=Readonly<{baseVersion:ObjectVersion;members:GroupMembers}>;
 /** A reusable, inert board fragment. Attachments are metadata only; bytes stay in the enclosing vault. */
-export type ComponentDefinition=Readonly<{owner:Id;members:BoardDocument;labels?:Readonly<Record<string,string>>}>;
+export type ComponentDefinition=Readonly<{kind?:"fragment";owner:Id;members:BoardDocument;labels?:Readonly<Record<string,string>>}>;
 export type BoardDocument = Readonly<{
   schemaVersion:ObjectVersion|5|8; flowGroups?:FlowGroups;
   scriptObjects?:ScriptIdentities;
   scriptLibrary?:ScriptLibrary;
+  automation?:Automation;
   componentDefinitions?:Readonly<Record<string,ComponentDefinition>>;
   layerLocks?:Readonly<{baseVersion:ObjectVersion;ids:readonly Id[]}>; id: Id; theme: string; objects: Readonly<Record<Id, BoardObject>>;
   assets: Readonly<Record<Id, BoardAsset>>; order: readonly Id[];
@@ -412,20 +414,24 @@ function validateComponents(value:unknown,assets:Record<string,unknown>,add:(pat
   if(!isRecord(value)||!Object.keys(value).length||Object.keys(value).length>64)return add(path,"每板可存 1 到 64 个自定义组件");
   let count=0;
   for(const [name,def] of Object.entries(value)){
-    if(!moduleName(name)||!isRecord(def)||!allowedKeys(def,["owner","members","labels"])||!isId(def.owner)||
+    if(!isRecord(def)||!(def.kind==="fragment"?componentName(name)&&allowedKeys(def,["kind","owner","members"]):
+        moduleName(name)&&allowedKeys(def,["owner","members","labels"]))||!isId(def.owner)||
        !isRecord(def.members)||"componentDefinitions" in def.members||"scriptLibrary" in def.members||
        !Array.isArray(def.members.order)||def.members.order.length>1000||(count+=def.members.order.length)>10000)
       return add(path,"自定义组件名称或成员无效，单套最多 1000 个对象，全板定义最多 10000 个对象");
     const d=def as ComponentDefinition;
     if(!knownDefinitions.has(d)){
-      if(validateDocument(d.members).length||d.members.objects[d.owner]?.interaction?.kind!=="button"||
-          !d.members.objects[d.owner].interaction?.script||d.members.order.some(id=>d.members.objects[id].interaction?.definition))
-        return add(path+"."+name,"组件定义需要独立的主按钮和有效成员");
-      const c=d.members.objects[d.owner].interaction!;
-      if(!/^(?:\s|\/\/[^\n]*\n)*app(?:\s|\/\/[^\n]*\n)*\(/.test(c.script!))return add(path+"."+name,"组件需要独立应用脚本");
-      if("labels" in def&&(!isRecord(def.labels)||Object.entries(def.labels).some(([k,v])=>
-          !Object.hasOwn(c.parameters??{},k)||typeof v!=="string"||!v.trim()||v.length>64)))
-        return add(path+"."+name,"参数显示名需要对应现有参数，最多 64 字");
+      if(validateDocument(d.members).length||!Object.hasOwn(d.members.objects,d.owner)||
+          d.members.order.some(id=>d.members.objects[id].interaction?.definition))
+        return add(path+"."+name,"组件定义需要完整的成员和有效的对象引用");
+      if(d.kind!=="fragment"){
+        const c=d.members.objects[d.owner].interaction;
+        if(c?.kind!=="button"||!c.script)return add(path+"."+name,"应用组件需要独立主按钮");
+        if(!/^(?:\s|\/\/[^\n]*\n)*app(?:\s|\/\/[^\n]*\n)*\(/.test(c.script!))return add(path+"."+name,"组件需要独立应用脚本");
+        if("labels" in def&&(!isRecord(def.labels)||Object.entries(def.labels).some(([k,v])=>
+            !Object.hasOwn(c.parameters??{},k)||typeof v!=="string"||!v.trim()||v.length>64)))
+          return add(path+"."+name,"参数显示名需要对应现有参数，最多 64 字");
+      }
     }
     for(const [id,meta] of Object.entries(d.members.assets)){
       if(!Object.hasOwn(assets,id)||JSON.stringify(meta)!==JSON.stringify(assets[id]))return add(path+"."+name,"组件资源不可用");
@@ -438,7 +444,7 @@ function validateStructure(input: unknown,owned=false): readonly ValidationIssue
   if (!isRecord(input)) return [{ path: "$", message: "expected document object" }];
   if (!inList(input.schemaVersion,DOCUMENT_SCHEMA_VERSIONS)) return [{ path: "schemaVersion", message: "unsupported format version" }];
   if (!isId(input.id)) add("id", "invalid id");
-  if (!allowedKeys(input, ["schemaVersion", "id", "theme", "objects", "assets", "order","scriptObjects","scriptLibrary","componentDefinitions",...(input.schemaVersion>=5?["flowGroups"]:[]),...(input.schemaVersion>=8?["layerLocks"]:[])])) add("$", "unexpected document fields");
+  if (!allowedKeys(input, ["schemaVersion", "id", "theme", "objects", "assets", "order","scriptObjects","scriptLibrary","automation","componentDefinitions",...(input.schemaVersion>=5?["flowGroups"]:[]),...(input.schemaVersion>=8?["layerLocks"]:[])])) add("$", "unexpected document fields");
   if("scriptLibrary" in input&&!validScriptLibrary(input.scriptLibrary))add("scriptLibrary","代码库名称或源码无效，最多 64 个模块，每个最多 16 KiB");
   if (typeof input.theme !== "string") add("theme", "expected theme token");
   if (!isRecord(input.objects) || !isRecord(input.assets) || !Array.isArray(input.order)) {
@@ -524,9 +530,9 @@ function validateStructure(input: unknown,owned=false): readonly ValidationIssue
         ("columnWeights" in obj&&!validTableWeights(obj.columnWeights,obj.cells[0].length))||
         ("style" in obj&&!validCellStyle(obj.style)))add(path,"表格尺寸、单元格、样式或工程版本无效");
     } else if (obj.kind === "section") {
-      reportUnknownFields(obj,["kind","id","at","width","height","rotation","title","description","color","fontFamily"],path,add);
+      reportUnknownFields(obj,["kind","id","at","width","height","rotation","title","description","color","fontFamily","transparent"],path,add);
       hasSection=true;
-      if(input.schemaVersion<7||!validSectionBox(obj)||
+      if(input.schemaVersion<7||!validSectionBox(obj)||"transparent" in obj&&typeof obj.transparent!=="boolean"||
         typeof obj.title!=="string"||obj.title.length>SECTION_TITLE_LIMIT||/[\r\n]/.test(obj.title)||
         typeof obj.description!=="string"||obj.description.length>SECTION_DESCRIPTION_LIMIT||!inList(obj.color,SECTION_COLORS))
         add(path,"区域框尺寸、标题、说明、颜色或工程版本无效");
@@ -650,6 +656,8 @@ function validateStructure(input: unknown,owned=false): readonly ValidationIssue
     }
     if(lineParents.size)add("objects."+lineParents.keys().next().value,"cyclic connector binding");
   }
+  if(!errors.length&&"automation" in input&&!validAutomation(input as BoardDocument))
+    add("automation","变量、程序或作用域成员无效");
   if(!errors.length&&"scriptObjects" in input&&!validScriptIdentities(input as BoardDocument))
     add("scriptObjects","编程对象编号或名称无效");
   if(owned&&!errors.length&&keys.length>=1024&&keys.length===order.length&&keys.every((k,i)=>k===order[i]))
@@ -764,7 +772,11 @@ export function readDocument(input: unknown): ValidatedDocument {
     const linked=stabilize(objects??doc.objects);
     if(linked!==doc.objects)objects=linked;
   }
-  if (!objects) return freezeData(doc) as ValidatedDocument;
+  if (!objects){
+    freezeData(doc);markAutomationChecked(doc);
+    for(const def of Object.values(doc.componentDefinitions??{}))knownDefinitions.add(def);
+    return doc as ValidatedDocument;
+  }
   const next = { ...doc, objects };
   for (const id of doc.order) {
     const item=objects[id];
@@ -776,7 +788,7 @@ export function readDocument(input: unknown): ValidatedDocument {
     }
   }
   assertDocument(next);
-  freezeData(next);
+  freezeData(next);markAutomationChecked(next);
   for(const def of Object.values(next.componentDefinitions??{}))knownDefinitions.add(def);
   return next as ValidatedDocument;
 }

@@ -1,4 +1,6 @@
 import {incident,incidentConnectorIds,reuseConnections} from "./connection-index.ts";
+import {syncManualBindings} from "./automation-bindings.ts";
+import {maintainAutomation,markAutomationChecked,type AutomationPatch} from "./automation.ts";
 import {stabilize} from "./binding-keys.ts";
 import {taskEdit} from "./task-edits.ts";
 import {maintainScriptObjects,scriptType} from "./script-identities.ts";
@@ -7,7 +9,7 @@ import {pruneGroups,reuseGroupIndex} from "./flow-groups.ts";
 import { cloneForGeometry,assertDocument, DocumentValidationError,isRecord,contentVersion, freezeData, has, isBox,isPoint,objectById,readDocument,resolveEndpoint,organization,validateOrganization,baseSchema,validBoardTransform,validPathGeometry,validSectionBox,zeroLengthConnector } from "./document.ts";
 import {MAX_CONNECTOR_STROKE,MAX_PATH_STROKE,MAX_SHAPE_STROKE,validFlowLabelSize} from "./document.ts";
 import {validCardStyle} from "./card.ts";
-import {moduleName} from "./script-library.ts";
+import {componentName,moduleName} from "./script-library.ts";
 import {validCellStyle,validTableCells} from "./table.ts";
 import type {TableObject} from "./table.ts";
 import { hasIntegerGeometry } from "./document-grid.ts";
@@ -16,6 +18,7 @@ import { validInkGeometry } from "../features/ink.ts";
 import type { BoardAsset,BoardDocument,BoardObject,ComponentDefinition,GroupMembers,Id,ValidatedDocument } from "./document.ts";
 
 export type Patch =
+  | AutomationPatch
   | Readonly<{ op: "putObject"; value: BoardObject; automaticDetach?: true; automaticRoute?: true }>
   | Readonly<{ op: "removeObject"; id: Id }>
   | Readonly<{ op:"setLocks"; ids:readonly Id[] }>
@@ -31,6 +34,7 @@ export type Transaction = Readonly<{ label: string; patches: readonly Patch[] }>
 export type ChangeSet = Readonly<{
   libraryChanged?:boolean;
   definitionsChanged?:boolean;
+  automationChanged?:boolean;
   added: readonly Id[]; updated: readonly Id[]; removed: readonly Id[];
   invalidatedMaps: readonly Id[]; invalidatedConnectors: readonly Id[];
   assetsChanged: readonly Id[]; groupsChanged?:boolean; locksChanged?:boolean; scriptObjectsChanged?:boolean; orderChanged: boolean; themeChanged: boolean;
@@ -117,6 +121,7 @@ export function groupEdits(start:History,edited:History,label:string):History {
  * same immutable object table. Neither needs a second pass over the geometry. */
 export function validatedOrganization(doc:BoardDocument,patch:Extract<Patch,{op:"setFlowGroups"|"setLocks"}>):ValidatedDocument|undefined{
   if(!isValidatedHistoryDocument(doc))return;
+  if(doc.automation&&patch.op==="setFlowGroups")return;
   const base=baseSchema(doc);
   if(patch.op==="setFlowGroups"?!isRecord(patch.members):!Array.isArray(patch.ids))
     throw new DocumentValidationError([{path:patch.op,message:"分组或锁定数据无效"}]);
@@ -153,6 +158,10 @@ function copyTable(previous:TableObject&BoardObject,value:TableObject&BoardObjec
 
 export function dispatch(state: History, transaction: Transaction): HistoryResult {
   if (!transaction.patches.length) return { state, changeSet: unchanged };
+  if(state.doc.automation?.nodes){
+    try{transaction=syncManualBindings(state.doc,transaction);}
+    catch(err){throw new DocumentValidationError([{path:"automation",message:err instanceof Error?err.message:"属性绑定无效"}]);}
+  }
   const only=transaction.patches.length===1&&transaction.patches[0];
   if(only&&only.op==="setScriptName"&&isValidatedHistoryDocument(state.doc)){
     const doc=state.doc;
@@ -204,6 +213,7 @@ export function dispatch(state: History, transaction: Transaction): HistoryResul
   let definitions:Record<string,ComponentDefinition>|undefined;
   let library:Record<string,string>|undefined;
   const renames=new Map<string,string>();
+  const programs:AutomationPatch[]=[];
   let members=doc.flowGroups?.members,explicitGroups=false,removed=false;
   // Null-prototype staging cannot reinterpret a malformed key as a setter.
   const objectsForWrite = (): Record<Id, BoardObject> => objects ??= Object.assign(Object.create(null), doc.objects);
@@ -254,10 +264,12 @@ export function dispatch(state: History, transaction: Transaction): HistoryResul
         break;
       case "setLocks":
         throw new DocumentValidationError([{path:"layerLocks",message:"请单独提交锁定或解锁操作"}]);
+      case "setAutomation":
+        programs.push(patch);break;
       case "setScriptName":
         renames.set(patch.key,patch.name);break;
       case "setComponentDefinition":
-        if(!moduleName(patch.name))throw new DocumentValidationError([{path:"componentDefinitions",message:"组件名无效"}]);
+        if(!componentName(patch.name))throw new DocumentValidationError([{path:"componentDefinitions",message:"组件名无效"}]);
         definitions??={...doc.componentDefinitions};
         if(patch.value===null)delete definitions[patch.name];
         else definitions[patch.name]=freezeData(structuredClone(patch.value));
@@ -310,6 +322,7 @@ export function dispatch(state: History, transaction: Transaction): HistoryResul
     order: Object.freeze(order),
     theme,
   };
+  if(programs.length||removed||explicitGroups)next=maintainAutomation(doc,next,programs,freezeData);
   assertDocument(next); // Preserve atomicity: publish nothing until the entire result validates.
   let losses:Set<Id>|undefined;
   if(objects&&next.schemaVersion>=9){
@@ -322,13 +335,14 @@ export function dispatch(state: History, transaction: Transaction): HistoryResul
   }
   // Only validated trees may be visited. Field and geometry edits retain the
   // existing number table, including ordinary edits to very large tables.
-  if(renames.size||!equal(order,doc.order)||transaction.patches.some(p=>{
+  if(renames.size||programs.length&&!doc.scriptObjects||!equal(order,doc.order)||transaction.patches.some(p=>{
     if(p.op!=="putObject")return false;
     const old=doc.objects[p.value.id],item=next.objects[p.value.id];
     return old&&item&&(scriptType(old)!==scriptType(item)||
       item.kind==="mindmap"&&old.kind==="mindmap"&&item.topics!==old.topics);
   }))next=maintainScriptObjects(doc,next,renames);
   else if(scriptObjects)next={...next,scriptObjects};
+  if(next.automation!==doc.automation)markAutomationChecked(next);
   checkedDocuments.set(next,"published");
   const changeSet = diffDocuments(doc, next);
   if (!hasChanges(changeSet)) return { state, changeSet: unchanged };
@@ -406,6 +420,7 @@ function rebaseTop(stack:readonly Frame[],before:BoardDocument,after:BoardDocume
   if(local.themeChanged&&change.themeChanged||local.groupsChanged&&change.groupsChanged||local.locksChanged&&change.locksChanged||
     local.scriptObjectsChanged&&change.scriptObjectsChanged||
     local.definitionsChanged&&change.definitionsChanged||
+    local.automationChanged&&change.automationChanged||
     local.libraryChanged&&change.libraryChanged||
     local.assetsChanged.some(id=>resources.has(id))||
     [local.added,local.updated,local.removed].some(ids=>ids.some(id=>touched.has(id))))return [];
@@ -638,7 +653,7 @@ export function validatedGeometry(doc:BoardDocument,patches:readonly Patch[]):{d
   return {doc:next as ValidatedDocument,changeSet};
 }
 function hasChanges(change: ChangeSet): boolean {
-  return Boolean(change.added.length || change.updated.length || change.removed.length || change.assetsChanged.length || change.orderChanged || change.themeChanged || change.groupsChanged || change.locksChanged || change.scriptObjectsChanged || change.libraryChanged || change.definitionsChanged);
+  return Boolean(change.added.length || change.updated.length || change.removed.length || change.assetsChanged.length || change.orderChanged || change.themeChanged || change.groupsChanged || change.locksChanged || change.scriptObjectsChanged || change.libraryChanged || change.definitionsChanged || change.automationChanged);
 }
 /** JSON values only. Key order is not semantic, child-array order is semantic. */
 function equal(a: unknown, b: unknown): boolean {
@@ -683,6 +698,14 @@ export function diffDocuments(before: BoardDocument, after: BoardDocument): Chan
       if(invalidatedMaps.has(id)||old?.kind==="mindmap"&&next?.kind==="mindmap"&&(!equal(old.origin,next.origin)||!equal(old.boardTransform,next.boardTransform)))movedAnchors.add(id);
     }
   }
+  if(before.automation?.nodes!==after.automation?.nodes){
+    const a=before.automation?.nodes,b=after.automation?.nodes,touched=new Set(updated);
+    for(const id of [...Object.keys(a??{}),...Object.keys(b??{})]){
+      if(!touched.has(id)&&before.objects[id]&&after.objects[id]&&!equal(a?.[id],b?.[id])){
+        updated.push(id);touched.add(id);
+      }
+    }
+  }
   const names=after.scriptObjects?.names,oldNames=before.scriptObjects?.names;
   if(names!==oldNames){
     const touched=new Set(updated);
@@ -706,6 +729,7 @@ export function diffDocuments(before: BoardDocument, after: BoardDocument): Chan
     ...(!equal(before.flowGroups?.members,after.flowGroups?.members)?{groupsChanged:true}:{}),
     ...(!equal(before.layerLocks?.ids,after.layerLocks?.ids)?{locksChanged:true}:{}),
     ...(!equal(before.scriptObjects,after.scriptObjects)?{scriptObjectsChanged:true}:{}),
+    ...(!equal(before.automation,after.automation)?{automationChanged:true}:{}),
     ...(!equal(before.componentDefinitions,after.componentDefinitions)?{definitionsChanged:true}:{}),
     ...(!equal(before.scriptLibrary,after.scriptLibrary)?{libraryChanged:true}:{}),
     assetsChanged, orderChanged: !equal(before.order, after.order), themeChanged: before.theme !== after.theme,

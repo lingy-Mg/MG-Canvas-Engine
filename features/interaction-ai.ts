@@ -47,6 +47,11 @@ export function scriptDirectory(){
   output["app.instance"]='旧文件兼容：instance(source) 复用来源按钮整份逻辑，使用自己的别名、参数和状态。别名需指向正常可用的按钮，最多 16 个依赖、深度 8，禁止循环。';
   output["app.library"]='先 setModule {name:"pricing",source:"fn cost(n)=12*n"}，再在 app() 下一行写 use library("pricing")。无须额外按钮。inspectLibrary 查看引用，removeModule 删除未使用模块。';
   output["app.layout"]='instantiateApp 省略 x,y 时自动找空位。layoutApps {ids:["left","right"],layout:"row",gap:24} 整套排列，支持 column 或 grid。inspectApp {id:"left",limit:0} 查看范围和参数兼容性，syncAppParameters 仅补齐缺失默认值。';
+  output["js.program"]='setProgram {id?,language:"ts"|"js",event:"press"|"change"|"manual",source}。省略 id 是画板程序。函数体支持 import {total} from "./pricing"，setJSModule {name,source} 定义模块。同步运行，无 DOM、文件和网络。';
+  output["js.data"]='setVariables {id?,defaults?,data?,reset?,bindings?}。对象、组和区域框持久化，省略 id 更新共享 globals。self.data、parent.data、state（本次会话）与 let（事件内）。控件值改变时读 event.value。';
+  output["js.refs"]='canvas.get("对象编号") 保存时静态绑定，复制改写 refs。scope.get("名称") 仅查直接成员，同名需编号。可读写 text、value、x、y、width、height、fill。表格用 .cell(1,1).value。输入框用 self.bind("value",parent,"count",{twoWay:true})。';
+  output["js.trial"]='inspectAutomation {id?,includeSource?,includeValues?}。previewAutomation {id?,event?,value?,time?,watch?} 仅试算。runAutomation 同字段执行一次事务。timeline.play(60) 后以 event.type==="frame" 和 event.time 更新临时图形，逐帧只可预演。';
+  output["js.library"]='defineComponent {id,name,members?,generic:true} 保存任意画板选区，insertComponent {name,newId,x?,y?} 放置普通可编辑分组。renameComponent {name,newName} 改库中名称。';
   output["app.component"]='defineComponent {id,name,labels?} 将整套组件保存到画板，labels 例如 {step:"每次增加数量",price:"单价"}，insertComponent {name,newId,parameters?,linked?} 默认独立。updateComponent {name,source} 发布到所有关联项。inspectComponents 查看定义，detachComponent 解除关联。';
   output["app.events"]='inspectProgram {id,event?} 查看事件、数据、代码来源。用 setEvent {id,event,body} 单改一个事件并独立保存。setParameters {id,parameters} 只改本份参数。';
   output["app.copy"]='用 {"op":"instantiateApp","id":"counter","newId":"second","x":960,"y":94} 复制整套应用。可选 parameters 覆盖同类型参数、members 加入额外对象、默认独立，linked:true 关联画板定义，没有时自动创建。用 mapping 找到新对象。';

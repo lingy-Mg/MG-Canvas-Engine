@@ -98,7 +98,7 @@ export function numberScriptObjects(doc:BoardDocument,previous?:ScriptIdentities
 
 export function maintainScriptObjects(before:BoardDocument,after:BoardDocument,renames:ReadonlyMap<string,string>):BoardDocument{
   let book=before.scriptObjects;
-  if(!book&&!renames.size&&![before,after].some(doc=>doc.schemaVersion>=9&&doc.order.some(id=>{
+  if(!book&&!renames.size&&!after.automation&&![before,after].some(doc=>doc.schemaVersion>=9&&doc.order.some(id=>{
     const c=doc.objects[id].interaction;
     return c&&c.kind!=="hotspot";
   })))return after;

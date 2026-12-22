@@ -83,6 +83,7 @@ export function packEditableBoard(doc:BoardDocument,bytes:Readonly<Record<Id,str
     ...(base===2&&contentVersion(Object.values(doc.objects))===1?{baseVersion:2}:{}),
     objects:doc.order.map(id=>packObject(doc.objects[id])),
     ...(doc.scriptObjects?{scriptObjects:doc.scriptObjects}:{}),
+    ...(doc.automation?{automation:doc.automation}:{}),
     ...(doc.componentDefinitions?{componentDefinitions:doc.componentDefinitions}:{}),
     ...(doc.scriptLibrary?{scriptLibrary:doc.scriptLibrary}:{}),
     ...(doc.flowGroups?{groups:doc.flowGroups.members}:{}),...(doc.layerLocks?{lockedIds:doc.layerLocks.ids}:{}),...(assets.length?{assets}:{})};
@@ -172,7 +173,7 @@ function expandObject(item:Row,path:string):BoardObject{
 }
 
 export function readEditableBoard(data:Row){
-  for(const key of Object.keys(data))if(!["format","version","title","fileName","id","theme","baseVersion","objects","groups","lockedIds","assets","scriptObjects","scriptLibrary","componentDefinitions"].includes(key))
+  for(const key of Object.keys(data))if(!["format","version","title","fileName","id","theme","baseVersion","objects","groups","lockedIds","assets","scriptObjects","scriptLibrary","automation","componentDefinitions"].includes(key))
     invalid(key,"易读工程中没有这个字段。");
   const objects:Record<Id,BoardObject>={},order:Id[]=[];
   for(const [index,raw] of readRows(data.objects,"objects").entries()){
@@ -193,6 +194,7 @@ export function readEditableBoard(data:Row){
   if(data.lockedIds!==undefined&&(!Array.isArray(data.lockedIds)||!data.lockedIds.length))invalid("lockedIds","应为非空对象 ID 列表。");
   const document={id:data.id,theme:data.theme===undefined?"paper":data.theme,objects,order,assets,
     ...(data.scriptObjects!==undefined?{scriptObjects:data.scriptObjects}:{}),
+    ...(data.automation!==undefined?{automation:data.automation}:{}),
     ...(data.componentDefinitions!==undefined?{componentDefinitions:data.componentDefinitions}:{}),
     ...(data.scriptLibrary!==undefined?{scriptLibrary:data.scriptLibrary}:{}),
     ...organization(baseVersion,objects,data.groups as Record<Id,Id[]>|undefined,data.lockedIds as Id[]|undefined)};

@@ -6,6 +6,9 @@
 | --- | --- | --- |
 | [React、React DOM、Scheduler](https://github.com/facebook/react/blob/main/LICENSE) | MIT | 现代浏览器版、Windows 桌面前端及 `docs/fixtures/` 中两个独立 HTML 示例 |
 | [Tauri JavaScript API](https://github.com/tauri-apps/tauri/tree/dev/packages/api) | MIT 或 Apache-2.0 | 桌面前端，随本产品按 MIT 分发 |
+| [QuickJS](https://bellard.org/quickjs/) 与 [quickjs-emscripten](https://github.com/justjake/quickjs-emscripten) | MIT | 离线 JavaScript 解释器，含单文件 WASM 和绑定 |
+| [Sucrase](https://github.com/alangpierce/sucrase)、[Acorn](https://github.com/acornjs/acorn)、lines-and-columns 和 @jridgewell 的映射工具 | MIT | TypeScript 转换、语法分析及模块解析 |
+| [ts-interface-checker](https://github.com/gristlabs/ts-interface-checker) | Apache-2.0 | Sucrase 选项校验 |
 | [Marked](https://github.com/markedjs/marked) | MIT，附 Markdown 的 BSD-3-Clause 声明 | 本地前端的 Markdown 脑图导入 |
 | [MathJax](https://github.com/mathjax/MathJax-src) 和 [MathJax 字体](https://github.com/mathjax/MathJax-fonts) | Apache-2.0 | Markdown 公式的离线排版、New Computer Modern 和 mhchem、bbm、bboldx、dsfont 的 SVG 字形 |
 | [mhchemParser](https://github.com/mhchem/mhchemParser) | Apache-2.0 | 化学公式和物理单位解析 |
@@ -50,6 +53,16 @@ Copyright (c) 2019 - 2022 Tauri Programme within The Commons Conservancy
 - JSZip — Copyright (c) 2009-2016 Stuart Knightley, David Duponchel, Franz Buchinger, António Afonso.
 - ag-psd — Copyright (c) 2016 Agamnentzar.
 - base64-js — Copyright (c) 2014 Jameson Little.
+
+## 离线脚本引擎的 MIT 组件
+
+- QuickJS — Copyright (c) 2017-2021 Fabrice Bellard. Copyright (c) 2017-2021 Charlie Gordon.
+- quickjs-emscripten — Copyright (c) 2019-2024 Jake Teton-Landis.
+- Sucrase — Copyright (c) 2012-2018 various contributors (see AUTHORS).
+- Acorn — Copyright (C) 2012-2022 by various contributors (see AUTHORS).
+- lines-and-columns — Copyright (c) 2015 Brian Donovan.
+- @jridgewell/resolve-uri — Copyright 2019 Justin Ridgewell <jridgewell@google.com>.
+- @jridgewell/gen-mapping, @jridgewell/trace-mapping, @jridgewell/sourcemap-codec — Copyright 2024 Justin Ridgewell <justin@ridgewell.name>.
 
 ## MIT 条款
 
@@ -113,7 +126,7 @@ Copyright (c) Microsoft Corporation.
 >
 > THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
-## MathJax、MathJax 字体、mhchemParser 和 PDF.js
+## MathJax、MathJax 字体、mhchemParser、PDF.js 和 ts-interface-checker
 
 Copyright (c) 2017-2026 The MathJax Consortium
 

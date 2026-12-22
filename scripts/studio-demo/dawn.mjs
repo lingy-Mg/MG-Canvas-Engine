@@ -11,8 +11,8 @@ const blend=(from,to,k)=>"#"+[1,3,5].map(i=>{
 
 // Coordinates of the altitude chart and the functions in 晨星遥测 share one data set.
 // All heights and fuel values describe a fictional, 60-second animation.
-const altitudeA=[0,0,6,0,12,2700,17,7800,22,9900,27,9000,34,5700,44,600,49,0,60,0];
-const altitudeB=[0,0,6,0,12,2700,17,7800,24,15300,30,18000,35,15600,40,9000,45,3600,58,0,60,0];
+export const altitudeA=[0,0,6,0,12,2700,17,7800,22,9900,27,9000,34,5700,44,600,49,0,60,0];
+export const altitudeB=[0,0,6,0,12,2700,17,7800,24,15300,30,18000,35,15600,40,9000,45,3600,58,0,60,0];
 const telemetry=[
   "fn altitudeA(t) = keys(t,"+altitudeA.join(",")+")",
   "fn altitudeB(t) = keys(t,"+altitudeB.join(",")+")",
@@ -186,11 +186,16 @@ function chart({part,path,box,line,ellipse}){
   part("markerA",489,872,()=>ellipse(0,0,4,4,apricot));
 }
 
+// Shared native scenery, independent of either demo's script engine.
+export function buildDawnScenery(scene){
+  controls(scene);craft(scene);chart(scene);
+}
+
 export async function dawn(){
   const scene=sceneBuilder(),{operations,label,control,aliases}=scene;
   operations.push({op:"setModule",name:"晨星遥测",source:telemetry},
     {op:"setModule",name:"回收提示",source:await source("messages")});
-  controls(scene);craft(scene);chart(scene);
+  buildDawnScenery(scene);
   label("countdown",1062,305,167,"",75,white,700,"center");
   label("phaseLabel",196,103,161,"发射准备",20,mint,600,"right");
   label("clockFace",38,146,320,"T−00:06.0",34,white,700);

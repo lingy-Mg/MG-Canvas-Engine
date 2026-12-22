@@ -76,7 +76,12 @@
 
 只需要检查通过与否时，给应用或时间轴的 `previewScript` 指定 `steps` 和 `checksOnly:true`，省略 `watch`。成功只返回 `checkedSteps`、`plannedWrites` 等统计，单批最多 128 步。
 
-自定义组件和脚本操作在磁盘批次与实时 MCP 共用。
+通用组件和 JS/TS 程序操作在磁盘批次与实时 MCP 共用。先读 [JS/TS 与作用域](programs.md)。
+
+- `defineComponent` 传 `id,name,generic:true` 保存任何对象或组。`members` 可补充其他选中对象。`renameComponent` 只改库中名称。`insertComponent` 独立放置，返回 `mapping` 和 `groupIds`。
+- `setVariables` 改当前值、默认值和字段绑定，`setProgram` 保存程序，`setJSModule` 定义画板模块。`inspectAutomation` 默认只给摘要，按需取值和代码。`previewAutomation` 隔离试算，`runAutomation` 明确执行一次。先用 `tools --script js` 读取当前版本支持的接口。
+
+旧版 `app()` 专用操作继续用于兼容。
 
 - 用 `inspectProgram` 查数据、事件、来源和控制器。只看一段时传 event。`setEvent` 写单个事件正文，保存后这一份独立。`setParameters` 只更新当前参数。
 - 用 `defineComponent` 把应用和成员按名称存入画板，`members` 补充额外元素编号，`labels` 为已有参数命名。参见[自定义计价器](../examples/component-studio.json)。用 `inspectComponents` 列定义。`insertComponent` 默认独立放置。显式 `linked:true` 才接收 `updateComponent` 发布的整段脚本。用 `detachComponent` 解除关联，没有关联后可 `removeComponent`。旧版画板可用 `upgradePrograms` 一次转换旧式按钮依赖，保留命名库。

@@ -930,6 +930,7 @@ export class EditorSession {
       if(this.preview&&g.kind==="pending"&&g.drag?.copies){
         const {copies}=g.drag,patches=[...movePatches(this.preview.objects)];
         if(copies.groupPatch)patches.push(copies.groupPatch);
+        if(copies.automationPatches)patches.push(...copies.automationPatches);
         change=this.apply({label:"拖动复制所选对象",patches});
         if(change)this.keep(copies.ids);
       } else if (this.preview) {

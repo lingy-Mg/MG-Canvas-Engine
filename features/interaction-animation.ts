@@ -38,7 +38,7 @@ function finite(value:Scalar,limit=100000){
   return value;
 }
 type Point={x:number;y:number};
-function transformed(o:BoardObject,pivot:Point,dx:number,dy:number,scale:number,angle:number):BoardObject{
+export function transformed(o:BoardObject,pivot:Point,dx:number,dy:number,scale:number,angle:number):BoardObject{
   if(o.interaction||!(o.kind==="shape"||o.kind==="text"||o.kind==="path"||o.kind==="image"))
     throw new Error("动画变换仅支持形状、文字、路径和图片");
   if(!angle&&scale===1)return {...o,at:{x:o.at.x+dx,y:o.at.y+dy}};

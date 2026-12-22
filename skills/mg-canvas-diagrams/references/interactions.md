@@ -1,5 +1,7 @@
 # 交互画板与任务联动
 
+通用素材、对象变量、JS / TS 编程与按时间采样，请先读[程序与作用域](programs.md)。以下为已有控件和旧式脚本体系。
+
 原生动画用 `control` 新建 `version:2, kind:"button", command:"script"` 的独立按钮。先查 `tools --script timeline` 和 `tools --script frame`。例如给已有文字设置 `timeline(5)\nframe.move(object("文字01"), 300 * ease(0,5,event.time), 0)`。复杂物体先分组，`frame.group` 操作整体，`frame.follow` 让子件跟随。另用 `seek=滑块, reset=按钮, rate=数字选择, loop=开关` 按需指定时间轴命名参数。每帧从原稿计算，不写历史。避免将变动对象烘焙成动图。先用 `previewScript` 查三帧，再到工作台测试点击、拖动、暂停、复位和保存重开。实时 `canvas_snapshot` 的控件用矢量表示，不能用来核对下拉框弹层或控件的像素外观。
 
 先确认后端有 `control`、`configureScript`、`previewScript`、`mapRecords` 和 `reviewRecords`。基本控件与任务需要支持 v9 工程，扩展脚本和表格映射需要 v10 或更新的后端。配置内的 `version` 是控件版本，与工程版本分开。

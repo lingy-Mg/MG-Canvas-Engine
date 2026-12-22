@@ -97,6 +97,29 @@ export function portableApp(doc:BoardDocument,id:string,available:Available):Boa
   return {...fragment,objects};
 }
 
+/** Shared identity allocation for ordinary material and older scripted apps.
+ * All object, connector, DOM control and data references use one remapping. */
+export function clonePackage(doc:BoardDocument,fragment:BoardDocument,anchor:string,newId:string,
+                             delta:{x:number;y:number},defaults:boolean){
+  const mapping:Record<string,string>={},groups:Record<string,string[]>={};
+  const taken=new Set([newId,...doc.order,...Object.keys(doc.flowGroups?.members??{}),...Object.keys(doc.assets),...Object.keys(fragment.assets),...Object.keys(doc.automation?.nodes??{})]);
+  let n=0;
+  function allocate(kind:string,old?:string){
+    if(old===anchor)return mapping[old]=newId;
+    let key:string;
+    do{key=newId.slice(0,100)+"."+kind+"."+(++n);}while(taken.has(key));
+    taken.add(key);
+    if(old)mapping[old]=key;
+    return key;
+  }
+  const media=new Map(Object.keys(fragment.assets).map(id=>[id,id] as const));
+  const copies=cloneFragment(doc,fragment,media,delta,allocate,{defaults});
+  if(!copies)fail("无法分配副本编号");
+  if(copies.groupPatch)for(const [id,members] of Object.entries(copies.groupPatch.members))
+    if(!Object.hasOwn(doc.flowGroups?.members??{},id))groups[id]=[...members];
+  return {copies,mapping,groups};
+}
+
 /** Build an atomic, replayable insertion. Deterministic IDs let later ops in a
  * retained MCP plan refer to its children. Only the editor commits the result. */
 export function instantiateApp(doc:BoardDocument,op:Args,available:Available,template?:BoardDocument){
@@ -112,22 +135,7 @@ export function instantiateApp(doc:BoardDocument,op:Args,available:Available,tem
     return fail("x 和 y 需要整数坐标，linked 需要布尔值");
   const ids=template?.order??appMembers(doc,owner.id,available,op.members);
   const fragment=template??selectionDocument(doc,ids)!;
-  const mapping:Record<string,string>={},groups:Record<string,string[]>={};
-  const taken=new Set([newId,...doc.order,...Object.keys(doc.flowGroups?.members??{}),...Object.keys(doc.assets)]);
-  let n=0;
-  function allocate(kind:string,old?:string){
-    if(old===owner.id)return mapping[old]=newId;
-    let key:string;
-    do{key=newId.slice(0,100)+"."+kind+"."+(++n);}while(taken.has(key));
-    taken.add(key);
-    if(old)mapping[old]=key;
-    return key;
-  }
-  const media=new Map(Object.keys(fragment.assets).map(id=>[id,id] as const));
-  const copies=cloneFragment(doc,fragment,media,{x:x-owner.at.x,y:y-owner.at.y},allocate);
-  if(!copies)fail("无法分配副本编号");
-  if(copies.groupPatch)for(const [id,members] of Object.entries(copies.groupPatch.members))
-    if(!Object.hasOwn(doc.flowGroups?.members??{},id))groups[id]=[...members];
+  const {copies,mapping,groups}=clonePackage(doc,fragment,owner.id,newId,{x:x-owner.at.x,y:y-owner.at.y},!!template);
   const objects:BoardObject[]=fragment.order.map(key=>{
     const next=copies.objects.get(mapping[key])!,c=source.objects[key].interaction;
     if(!c||!app(c))return next;
@@ -146,8 +154,8 @@ export function instantiateApp(doc:BoardDocument,op:Args,available:Available,tem
     return {...next,interaction};
   });
   const after={...doc,objects:{...doc.objects,...Object.fromEntries(objects.map(item=>[item.id,item]))},
-    order:[...doc.order,...copies.ids],...(copies.groupPatch?{flowGroups:{baseVersion:doc.flowGroups!.baseVersion,members:copies.groupPatch.members}}:{})};
+    order:[...doc.order,...copies.ids],...(copies.groupPatch?{flowGroups:{baseVersion:doc.flowGroups?.baseVersion??fragment.flowGroups!.baseVersion,members:copies.groupPatch.members}}:{})};
   const allowed=(id:string)=>copies.objects.has(id)||available(id);
   for(const item of objects)if(item.interaction&&app(item.interaction))validateApp(after,item.interaction,allowed);
-  return {objects,groups,mapping};
+  return {objects,groups,mapping,automationPatches:copies.automationPatches};
 }

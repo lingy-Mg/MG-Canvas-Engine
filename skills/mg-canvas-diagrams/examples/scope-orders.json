@@ -1,0 +1,13 @@
+[
+  {"op":"control","id":"add","x":48,"y":112,"label":"加购","width":200,"height":52,"config":{"version":2,"kind":"button"}},
+  {"op":"control","id":"amount","x":48,"y":32,"label":"金额","width":200,"height":64,"config":{"version":2,"kind":"display","value":"0"}},
+  {"op":"groupObjects","groupId":"order","members":["add","amount"]},
+  {"op":"setVariables","id":"order","defaults":{"count":0,"step":3,"price":12}},
+  {"op":"setVariables","data":{"currency":"¥"}},
+  {"op":"setJSModule","name":"price.ts","source":"export function amount(count: number, price: number) { return (count * price).toFixed(2) }"},
+  {"op":"setProgram","id":"add","language":"ts","event":"press","source":"import { amount } from './price'\nconst order = parent.data\norder.count += order.step\ncanvas.get('amount').value = globals.currency + amount(order.count, order.price)"},
+  {"op":"defineComponent","name":"订单","id":"add","members":["amount"],"generic":true},
+  {"op":"insertComponent","name":"订单","newId":"addB","x":282,"y":32},
+  {"op":"inspectAutomation","id":"addB"},
+  {"op":"previewAutomation","id":"addB","watch":["order","amount"]}
+]

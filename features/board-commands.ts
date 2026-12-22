@@ -65,7 +65,14 @@ function keys(input: Record<string, unknown>, allowed: string[]) {
 const interactionFields={
   control:["id","x","y","label","width","height","config"],
   upgradePrograms:[],
-  defineComponent:["id","name","members","labels"],
+  defineComponent:["id","name","members","labels","generic"],
+  renameComponent:["name","newName"],
+  setVariables:["id","data","defaults","bindings","reset"],
+  setProgram:["id","source","language","event","modules","refs"],
+  setJSModule:["name","source"],
+  inspectAutomation:["id","includeSource","includeValues"],
+  previewAutomation:["id","event","value","time","watch"],
+  runAutomation:["id","event","value","time","watch"],
   updateComponent:["name","source"],
   detachComponent:["id"],
   removeComponent:["name"],
@@ -101,8 +108,13 @@ export async function scriptHelpForTools(query:string){
   try{return scriptHelp(query);}catch(error){reject("INVALID",(error as Error).message);}
 }
 export function loadInteractionCommands(raw:unknown){
-  if(interactionCommands||!Array.isArray(raw)||!raw.some(x=>typeof x?.op==="string"&&Object.hasOwn(interactionFields,x.op)))return;
-  return import("./interaction-commands.ts").then(api=>{interactionCommands=api;});
+  if(!Array.isArray(raw)||!raw.some(x=>typeof x?.op==="string"&&Object.hasOwn(interactionFields,x.op)))return;
+  const execute=raw.some(x=>x?.op==="previewAutomation"||x?.op==="runAutomation");
+  if(interactionCommands)return execute?interactionCommands.initJSEngine():undefined;
+  return import("./interaction-commands.ts").then(async api=>{
+    interactionCommands=api;
+    if(execute)await api.initJSEngine();
+  });
 }
 const structureFields = {
   addTopic:["id","topicId","relation","newId","text","group"], deleteTopic:["id","topicId","group"],
@@ -122,7 +134,7 @@ export function scriptTrials(results:readonly OperationResult[]=[]){
 }
 export function interactionSummary(results:readonly OperationResult[]=[]){
   const copies=results.filter(r=>r.op==="instantiateApp"||r.op==="insertComponent");
-  const reports=results.filter(r=>r.op==="inspectProgram"||r.op==="inspectComponents"||r.op==="inspectApp"||r.op==="inspectLibrary"||r.op==="syncAppParameters"||
+  const reports=results.filter(r=>r.op==="inspectAutomation"||r.op==="previewAutomation"||r.op==="runAutomation"||r.op==="inspectProgram"||r.op==="inspectComponents"||r.op==="inspectApp"||r.op==="inspectLibrary"||r.op==="syncAppParameters"||
     r.op==="layoutApps"||r.op==="inspectAttachments"||r.op==="editAttachment");
   const summary={...scriptTrials(results),...(reports.length?{appReports:reports.slice(0,8),reportCount:reports.length}:{})};
   if(!copies.length)return summary;
@@ -354,7 +366,15 @@ function prepare(editor: EditorSession, input: unknown,detachEdgesOnRemove:boole
     const op = record(raw), name = string(op.op, "op") as keyof typeof operationFields;
     if (!Object.hasOwn(operationFields, name)) reject("INVALID", "Unknown operation: " + name);
     keys(op, ["op", ...operationFields[name]]);
-    if(name==="upgradePrograms"||name==="inspectProgram"||name==="inspectComponents"||name==="setEvent"||name==="setParameters"||
+    if(["setVariables","setProgram","setJSModule","inspectAutomation","previewAutomation","runAutomation"].includes(name)){
+      if(!interactionCommands)reject("INVALID","Interaction tools have not loaded");
+      const current=stagedDocument(),hidden=editor.hiddenIdsFor(current);
+      const {changes,report}=interactionCommands.automationCommand(current,op,id=>!hidden.has(id)&&!editor.isLocked(id));
+      for(const patch of changes)if(patch.op==="putObject")put(patch.value);else patches.push(patch);
+      results.push({index,op:name,...report});
+      return;
+    }
+    if(name==="renameComponent"||name==="upgradePrograms"||name==="inspectProgram"||name==="inspectComponents"||name==="setEvent"||name==="setParameters"||
        name==="defineComponent"||name==="updateComponent"||name==="removeComponent"||name==="detachComponent"){
       if(!interactionCommands)reject("INVALID","Interaction tools have not loaded");
       const tools=interactionCommands,current=stagedDocument(),hidden=editor.hiddenIdsFor(current);
@@ -370,7 +390,8 @@ function prepare(editor: EditorSession, input: unknown,detachEdgesOnRemove:boole
       }
       const id=op.id!==undefined?string(op.id,"component ID"):"";
       const key=op.name!==undefined?string(op.name,"component name"):"";
-      const changes=name==="upgradePrograms"?tools.upgradeLegacyPrograms(current,available):name==="defineComponent"?tools.defineComponent(current,id,key,available,op.members,op.labels):
+      const changes=name==="upgradePrograms"?tools.upgradeLegacyPrograms(current,available):name==="defineComponent"?tools.defineComponent(current,id,key,available,op.members,op.labels,op.generic):
+        name==="renameComponent"?tools.renameComponent(current,key,string(op.newName,"new component name"),available):
         name==="updateComponent"?tools.updateComponent(current,key,string(op.source,"component source"),available):
         name==="detachComponent"?tools.detachComponent(current,id,available):
         name==="removeComponent"?tools.removeComponent(current,key):tools.editProgram(current,id,op,available);
@@ -435,11 +456,12 @@ function prepare(editor: EditorSession, input: unknown,detachEdgesOnRemove:boole
       if(!interactionCommands)reject("INVALID","Interaction tools have not loaded");
       const current=stagedDocument(),hidden=editor.hiddenIdsFor(current);
       const available=(key:string)=>!!objectById(current,key)&&!hidden.has(key)&&!editor.isLocked(key);
-      const {id,objects:added,mapping,groups,x,y}=interactionCommands.insertComponent(current,op,available);
+      const {id,objects:added,mapping,groups,x,y,automationPatches}=interactionCommands.insertComponent(current,op,available);
       if((copiedObjects+=added.length)>1000)reject("TOO_LARGE","A batch supports up to 1000 copied application objects");
       const groupIds=Object.keys(groups),group=groupIds.find(key=>groups[key].includes(String(op.newId)));
       for(const item of added)put(item);
       if(groupIds.length)setGroups({...current.flowGroups?.members,...groups});
+      patches.push(...automationPatches??[]);
       results.push({index,op:name,name:op.name,id,newId:op.newId,linked:op.linked===true,mapping,groupIds,...(group?{group}:{}),x,y});
       return;
     }
@@ -467,11 +489,12 @@ function prepare(editor: EditorSession, input: unknown,detachEdgesOnRemove:boole
         current=stagedDocument();
       }
       const position=auto||op.avoid?interactionCommands.placeApp(current,op,available):undefined;
-      const {objects:added,groups,mapping}=interactionCommands.instantiateApp(current,{...op,...position},available);
+      const {objects:added,groups,mapping,automationPatches}=interactionCommands.instantiateApp(current,{...op,...position},available);
       if((copiedObjects+=added.length)>1000)reject("TOO_LARGE","A batch supports up to 1000 copied application objects");
       const groupIds=Object.keys(groups),group=groupIds.find(key=>groups[key].includes(copy));
       for(const item of added)put(item);
       if(groupIds.length)setGroups({...existing,...groups});
+      patches.push(...automationPatches??[]);
       results.push({index,op:name,id,newId:copy,linked:op.linked===true,...(op.linked?{definition:current.objects[id].interaction?.definition}:{}),mapping,groupIds,...(group?{group}:{}),...position});
       return;
     }

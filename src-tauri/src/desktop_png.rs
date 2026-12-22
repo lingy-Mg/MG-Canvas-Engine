@@ -20,7 +20,7 @@ const SCHEME: &str = "mgcanvas-render";
 const PAGE: &str = "/png-render.html";
 const SCRIPT: &str = "/app/desktop-png.js";
 const WEBVIEW: &str = "png-render";
-const CSP: &str = "default-src 'none'; script-src 'self'; img-src blob:; connect-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'";
+const CSP: &str = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; img-src blob:; connect-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'";
 const TIMEOUT: Duration = Duration::from_secs(60);
 const MAX_METADATA_BYTES: usize = 16 * 1024;
 // A maximum-area RGBA canvas contains 32 MiB before PNG encoding.

@@ -2,6 +2,9 @@ import {workbenchHost,type WorkbenchSource} from "./interaction-host.ts";
 import {objectDirectory} from "./component-code.ts";
 import {activateProgram} from "../features/interaction-programs.ts";
 import {componentSource} from "../features/component-code.ts";
+import {automationSession} from "./automation-session.ts";
+import {openProgramStudio} from "./program-studio.ts";
+import {openComponents} from "./my-components.ts";
 import {componentSurface} from "./component-surface.ts";
 import {timelineScript} from "../features/interaction-animation.ts";
 import {isComponent} from "../features/components.ts";
@@ -51,6 +54,7 @@ export function openWorkbench(source:WorkbenchSource,request:Request){
 function mount(host:Host){
   const {editor:e,signal}=host;
   const report=(message:string)=>host.notify(message,true);
+  const automation=automationSession(host);
   const available=(id:string)=>!!e.doc.objects[id]&&!e.isHidden(id)&&!e.isLocked(id);
   let request:Request,reason="";
   const traces=new Map<string,Activity>();
@@ -105,6 +109,7 @@ function mount(host:Host){
       if(["progress","display"].includes(c.kind)&&c.command!=="script")return;
       const get=lookup(doc);
       if(!enabled(get,id,c)||c.settings?.readOnly||c.settings?.feedback==="loading")throw new Error("控件只读或条件不满足");
+      if(!preview&&automation.handle(id,inline?.value))return;
       const cmd=commandKind(c),activation=e.prepareInteraction;
       if(cmd==="outline"||cmd==="focus"||cmd==="filter"){
         if(!c.target||c.target.lost||!available(c.target.id))throw new Error("目标已失效、锁定或隐藏");
@@ -380,9 +385,13 @@ function mount(host:Host){
       advanced,list,table:()=>tableLinks(host,enable),gantt:()=>gantt(),
       authorize:startRules,revoke:()=>install(e.doc),authorized:id=>id?!!authorization?.has(id):!!authorization?.size
     });
+  host.canvas.addEventListener("mg-open-components",()=>openComponents(host,true),{signal});
+  host.canvas.addEventListener("mg-open-program",evt=>openProgramStudio(host,automation,(evt as CustomEvent).detail),{signal});
   function open(next:Request){
     request=next;
-    if(request.palette)surface.toggle();
+    if(request.kind==="automation")openProgramStudio(host,automation,next.id);
+    else if(request.kind==="components")openComponents(host,true);
+    else if(request.palette)surface.toggle();
   }
-  return {open,read:surface.playback.read};
+  return {open,read:(ids?:readonly string[])=>[...surface.playback.read(ids),...automation.read(ids)]};
 }

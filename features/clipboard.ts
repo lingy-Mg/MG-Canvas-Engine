@@ -3,6 +3,8 @@ import {groupUnit,selectionGroupOf} from "../core/flow-groups.ts";
 import {mapReferences} from "../core/interactions.ts";
 import type {Reference} from "../core/interactions.ts";
 import {libraryReferences,moduleLinks,resolveAppSource} from "./interaction-linker.ts";
+import {portableAutomation,copyAutomation,initializeCopy} from "./automation-copy.ts";
+import {scopeContents} from "./automation-scopes.ts";
 import {app,appMembers,independentInteraction} from "./app-members.ts";
 import {getMap,planTopicPaste,selectedTopicTrees,withoutSelectedTopics} from "./mindmap.ts";
 import type {TopicRef} from "./mindmap.ts";
@@ -127,9 +129,9 @@ export function selectionDocument(doc:BoardDocument,selected:readonly Id[],hidde
     });
   }
   const baseVersion=contentVersion(Object.values(objects));
-  return {
+  return portableAutomation(doc,{
     ...organization(baseVersion,objects,members),id:"clipboard-fragment",theme:doc.theme,order,objects,assets,
-  };
+  });
 }
 /** Resolve legacy links before the fragment loses access to source buttons.
  * All local data members are present in full, so their IDs are still valid. */
@@ -150,6 +152,14 @@ function copyDocument(doc:BoardDocument,selected:readonly Id[],hidden?:ReadonlyS
   const available=(id:Id)=>Object.hasOwn(doc.objects,id)&&!hidden?.has(id);
   const members=new Set<Id>();
   for(const id of selected){
+    if(doc.objects[id]?.kind==="section"&&available(id)&&doc.automation?.nodes){
+      const contents=scopeContents(doc,id);
+      if(doc.automation.nodes[id]||contents.some(key=>doc.automation!.nodes![key]||
+        doc.automation!.nodes![selectionGroupOf(doc,key)??""])){
+        if(contents.some(key=>!available(key)))throw new Error("区域内有隐藏的程序成员，无法完整复制");
+        for(const key of contents)members.add(key);
+      }
+    }
     if(members.has(id)||!available(id)||!app(doc.objects[id].interaction))continue;
     for(const key of appMembers(doc,id,available)){
       const range=ranges?.get(key),item=doc.objects[key];
@@ -165,7 +175,7 @@ function copyDocument(doc:BoardDocument,selected:readonly Id[],hidden?:ReadonlyS
 
 /** Carry only the referenced sources. A normal paste into a different board
  * must not install code or silently pick up another module with the same name. */
-function clipboardLibrary(doc:BoardDocument,fragment:BoardDocument){
+export function clipboardLibrary(doc:BoardDocument,fragment:BoardDocument){
   const names=new Set<string>(),scriptLibrary:Record<string,string>={};
   for(const id of fragment.order){
     const c=fragment.objects[id].interaction;
@@ -179,7 +189,7 @@ function clipboardLibrary(doc:BoardDocument,fragment:BoardDocument){
   }
   return Object.keys(scriptLibrary).length?{...fragment,scriptLibrary}:fragment;
 }
-function localizeClipboard(doc:BoardDocument,source:BoardDocument){
+export function localizeClipboard(doc:BoardDocument,source:BoardDocument){
   // A complete fragment from an older editor can still contain instance().
   // Never use names or objects in the destination to repair an incomplete one.
   source=clipboardLibrary(source,independentApps(source,source,id=>Object.hasOwn(source.objects,id)));
@@ -277,9 +287,10 @@ function remapObject(item:BoardObject,id:Id,objects:ReadonlyMap<Id,Id>,assets:Re
 /** Allocate identities once, in source paint order. An in-board drag can then
  * translate the same copies for every frame without staging image data. */
 export function cloneFragment(before:BoardDocument,source:BoardDocument,assetIds:ReadonlyMap<Id,Id>,delta:Point,
-                              allocate:(kind:string,oldId?:Id)=>Id=allocateId):ObjectCopies|undefined{
+                              allocate:(kind:string,oldId?:Id)=>Id=allocateId,options:{defaults?:boolean}={}):ObjectCopies|undefined{
   const ids=new Map<Id,Id>(),objects=new Map<Id,BoardObject>(),mapTopics=new Map<Id,ReadonlyMap<Id,Id>>();
   const occupied=new Set([...before.order,...Object.keys(before.flowGroups?.members??{}),...Object.keys(before.assets),...assetIds.values()]);
+  for(const id of Object.keys(before.automation?.nodes??{}))occupied.add(id);
   for(const old of source.order){
     const id=allocate(source.objects[old].kind,old);if(occupied.has(id))return;
     occupied.add(id);ids.set(old,id);
@@ -289,7 +300,8 @@ export function cloneFragment(before:BoardDocument,source:BoardDocument,assetIds
     if(item.kind==="mindmap")mapTopics.set(old,new Map(Object.keys(item.topics).map(topicId=>[topicId,allocate("topic")])));
   }
   for(const [old,id] of ids){
-    const copy=remapObject(source.objects[old],id,ids,assetIds,mapTopics,delta);
+    const original=source.objects[old];
+    const copy=remapObject(options.defaults?initializeCopy(source,original):original,id,ids,assetIds,mapTopics,delta);
     if(source.schemaVersion<9){objects.set(id,copy);continue;}
     const next=rewire(copy,r=>{
       const host=ids.get(r.id),topicId=r.topicId&&mapTopics.get(r.id)?.get(r.topicId);
@@ -310,15 +322,24 @@ export function cloneFragment(before:BoardDocument,source:BoardDocument,assetIds
     objects.set(id,{...next,interaction:{...remapSource(interaction),...(interaction.hotspots?{hotspots:interaction.hotspots.map(remapSource)}:{})}});
   }
   const copies={objects,ids:[...ids.values()]};
-  if(!source.flowGroups)return copies;
   const members={...before.flowGroups?.members};
   const groupIds=new Map<Id,Id>();
-  for(const old of Object.keys(source.flowGroups.members)){
+  for(const old of Object.keys(source.flowGroups?.members??{})){
     const group=allocate("group");if(occupied.has(group))return;
     occupied.add(group);groupIds.set(old,group);
   }
-  for(const [old,group] of groupIds)members[group]=source.flowGroups.members[old].map(id=>groupIds.get(id)??ids.get(id)!);
-  return {...copies,groupPatch:{op:"setFlowGroups",members}};
+  for(const [old,group] of groupIds){
+    members[group]=source.flowGroups!.members[old].map(id=>groupIds.get(id)??ids.get(id)!);
+    ids.set(old,group);
+  }
+  for(const [old,node] of Object.entries(source.automation?.nodes??{})){
+    if(!node.members)continue;
+    const id=allocate("scope");if(occupied.has(id))return;
+    occupied.add(id);ids.set(old,id);
+  }
+  const automationPatches=copyAutomation(before,source,ids,mapTopics,!!options.defaults);
+  return {...copies,...(automationPatches.length?{automationPatches}:{}),
+    ...(source.flowGroups?{groupPatch:{op:"setFlowGroups" as const,members}}:{})};
 }
 
 export function prepareDragCopies(editor:EditorSession,ids:readonly Id[],vault:AssetVault):ObjectCopies|undefined{
@@ -364,6 +385,7 @@ function paste(editor:EditorSession,vault:AssetVault,fragment:ClipboardFragment,
     if(!copies)return false;
     for(const patch of movePatches(copies.objects))patches.push(patch);
     if(copies.groupPatch)patches.push(copies.groupPatch);
+    if(copies.automationPatches)patches.push(...copies.automationPatches);
     return editor.commitEdit({label,patches},expected,copies.ids);
   }finally{
     // If the edit never committed, roll back only the assets we staged.

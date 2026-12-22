@@ -1,5 +1,11 @@
 # 连接 Windows 工作台的 MCP 客户端
 
+## 画板程序与通用素材
+
+使用支持 [JS / TS 与通用组件](Programming.md) 的工作台。`canvas_read` 用 `{"detail":"status","script":"js","ops":["defineComponent","setVariables","setJSModule","setProgram","previewAutomation"]}` 确认已连接版本。`canvas_plan` 可将 `inspectAutomation`、`previewAutomation` 放在编辑批次末尾，按需指定 `watch`，完整返回查看 `results`。`canvas_edit` 提交 `runAutomation` 时只写入一次事件的结果。库操作限定项目库。运行用户提供的代码前应先检查意图和源码。
+
+`canvas_snapshot` 使用 `{"owner":"launch","times":[12,17,41,60],"columns":2,"maxEdge":2048}` 逐帧投影「晨星 10」，不重放点击，不改变实时进度。见[操作字段与限制](../skills/mg-canvas-diagrams/references/programs.md)和[帧检查](JS-Engine.md)。
+
 安装图个明白后，打开工作台并载入要编辑的画板。在支持本地 MCP stdio 的客户端中加入以下配置，将 `command` 换成实际安装目录中 `mgcanvas.exe` 的绝对路径。示例使用全新安装的默认目录，从 MG Canvas 升级的用户可继续使用原来的 CLI 路径。
 
 ```json

@@ -19,6 +19,8 @@ export async function runDiskBatch(document:BoardDocument,assets:readonly AssetP
 // Reopen the serialized artifact before publication. Keep original text and media out of tool output.
 export async function checkCreatedBoard(input:ProjectInput,expected:BoardDocument,vault:AssetVault,results?:Parameters<typeof interactionSummary>[0]){
   const {document,assets}=await readProjectInput(input);
+  if(JSON.stringify(document.automation)!==JSON.stringify(expected.automation))
+    reject("INVALID","Programs or variables changed during serialization");
   if(JSON.stringify(document.componentDefinitions)!==JSON.stringify(expected.componentDefinitions))
     reject("INVALID","Component definitions changed during serialization");
   const modules=Object.entries(expected.scriptLibrary??{});

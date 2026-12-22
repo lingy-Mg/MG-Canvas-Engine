@@ -10,6 +10,9 @@ import {checkProgram} from "./interaction-ai.ts";
 import {replayFrames} from "./interaction-replay.ts";
 import {prepareTimeline,timelineScript,type AnimationFrame} from "./interaction-animation.ts";
 import {isComponent} from "./components.ts";
+import type {Program} from "../core/automation.ts";
+import {editable,executeJS,owns,scriptInput,type Access} from "./automation-runtime.ts";
+export {initJSEngine} from "./js-engine.ts";
 
 type TimedEvent={event:string;time?:number;value?:string};
 export type SampleOptions={hidden?:ReadonlySet<string>;available?:(id:string)=>boolean};
@@ -20,15 +23,46 @@ function fail(path:string,message:string,code="INVALID"):never{
   throw error;
 }
 
+/** Only the explicitly requested frame runs. Read persisted values from the
+ * original board for every tile, never start a clock or replay an event. */
+function jsFrames(doc:BoardDocument,owner:string,program:Program,times:number[],playing:boolean,available:Access){
+  const access=(id:string)=>available(id)&&!privateInput(doc.objects[id]);
+  try{editable(doc,owner,access);}
+  catch{return fail("owner","程序或其成员不可用、已锁定或包含敏感输入","CONFLICT");}
+  const input=scriptInput(doc,program,access);
+  return times.map((time,i):AnimationFrame=>{
+    try{
+      const result=executeJS(doc,owner,program,access,{type:"frame",time,playing},{},input);
+      if(result.data.size||result.clock||Object.keys(result.bindings).length)
+        throw Error("截图时只能变更临时画面，请把数据、绑定和播放操作放到其他事件");
+      return {objects:result.fields,hidden:result.hidden,values:new Map(),displays:new Map(),disabled:new Set()};
+    }catch(error){
+      return fail("times["+i+"]",time+" 秒 · "+(error as Error).message);
+    }
+  });
+}
+
 /** Sample in chronological order on an isolated player. Restore the caller's
  * order in the result. At a shared timestamp, events precede all samples. */
 export function sampleAppSheet(doc:BoardDocument,args:Record<string,unknown>,options:SampleOptions={}){
   validateToolInput(appSnapshotSchema,args);
   const owner=args.owner as string,times=args.times as number[],events=(args.events??[]) as TimedEvent[];
   if(doc.order.length*times.length>120000)fail("times","画板对象与采样数量过多，请减少采样点","TOO_LARGE");
-  if(!isId(owner)||!Object.hasOwn(doc.objects,owner))return fail("owner","找不到应用或时间轴主按钮","NOT_FOUND");
+  if(!isId(owner)||!owns(doc,owner))return fail("owner","找不到应用或程序对象","NOT_FOUND");
+  if(args.columns!==undefined&&(args.columns as number)>times.length)return fail("columns","列数不能超过画面数");
   const locked=new Set(doc.layerLocks?.ids);
-  const available=(id:string)=>Object.hasOwn(doc.objects,id)&&!options.hidden?.has(id)&&!locked.has(id)&&(options.available?.(id)??true);
+  const permitted=(id:string)=>!options.hidden?.has(id)&&!locked.has(id)&&(options.available?.(id)??true);
+  const js=doc.automation?.nodes?.[owner]?.program;
+  if(js){
+    if(events.length)return fail("events","JS/TS 截图仅读取独立动画帧，不回放事件");
+    const playing=(args.playing??true) as boolean;
+    const samples=jsFrames(doc,owner,js,times,playing,id=>owns(doc,id)&&permitted(id));
+    applyVisibility(doc,samples);
+    // No press event means there is no running clock. The progress indicator
+    // spans the requested window, independent of any active editor timeline.
+    return {owner,times,duration:Math.max(...times),playing,samples,plannedWrites:0};
+  }
+  const available=(id:string)=>Object.hasOwn(doc.objects,id)&&permitted(id);
   if(!available(owner))return fail("owner","主按钮已隐藏或锁定","CONFLICT");
   const button=doc.objects[owner];
   if(!isComponent(button)||!timelineScript(button.interaction))return fail("owner","请选择 app、instance 或 timeline 主按钮");
@@ -45,7 +79,6 @@ export function sampleAppSheet(doc:BoardDocument,args:Record<string,unknown>,opt
   const {duration}=player,playing=(args.playing??duration>0) as boolean;
   if(!duration&&playing)return fail("playing","无时钟的应用不能播放");
   if(!player.app&&events.length)return fail("events","普通时间轴仅允许指定采样时间");
-  if(args.columns!==undefined&&(args.columns as number)>times.length)return fail("columns","列数不能超过画面数");
   const latest=Math.max(...times);
   const jobs=times.map((time,index)=>{
     if(time>duration)fail("times["+index+"]","采样时间 "+time+" 秒超出 0 至 "+duration+" 秒的范围");
@@ -74,6 +107,12 @@ export function sampleAppSheet(doc:BoardDocument,args:Record<string,unknown>,opt
     const job=jobs[Number(match[1])];
     fail((job.event?"events":"times")+"["+job.index+"]",job.time+" 秒 · "+match[2]);
   }
+  applyVisibility(doc,samples);
+  return {owner,times,duration,playing,samples,plannedWrites};
+}
+
+function applyVisibility(doc:BoardDocument,samples:AnimationFrame[]){
+  const get=lookup(doc);
   // The workbench hides conditional controls in a separate visibility mask.
   // Build it from the sampled inputs, independent of the live editor.
   const gated=doc.order.filter(id=>doc.objects[id]?.interaction?.settings?.hide&&isComponent(doc.objects[id]));
@@ -88,5 +127,4 @@ export function sampleAppSheet(doc:BoardDocument,args:Record<string,unknown>,opt
       objects.set(id,{...target,interaction:{version:2,kind:"text",value:"••••"}});
     }
   }
-  return {owner,times,duration,playing,samples,plannedWrites};
 }

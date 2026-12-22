@@ -1,5 +1,11 @@
 # 在画板里开发应用，难在哪
 
+## 通用素材与画板程序
+
+[新工作台指南](Programming.md) · [解释器](JS-Engine.md)。构建后运行 `python -X utf8 scripts/check-component-catalog.py`、`python -X utf8 scripts/check-program-studio.py`。再分别运行 `python -X utf8 scripts/studio-js/check-counter.py` 和 `python -X utf8 scripts/studio-js/check-dawn.py`。两者通过 Chrome WebMCP 从空白板创建，保存、重新载入、操作真实控件，并将截图与工程写入 `dist/qa/studio-js/`。仅在有意更新工程样例时加 `--fixtures`。
+
+计价器覆盖多份实例、复制与解组、跨板同名模块、不同货币、数值与开关回写。晨星覆盖跳转、手动开伞、异常情景、状态保存、CLI 与 WebMCP 重复帧一致性。按钮以外的画板程序和模板放置初始值另见 `tests/automation-program.test.ts`、`tests/automation-scopes.test.ts`。
+
 ## 自定义组件和工作台复查
 
 [计价器和晨星 09](Component-Studio.md)分别测试重复放置和多阶段交互。从空板用浏览器实时工具创建后，通过点击、预演、逐帧对照和重开工程复核。

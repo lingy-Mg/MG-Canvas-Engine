@@ -1,5 +1,7 @@
 # 自定义组件与开发工作台
 
+新建素材、设置对象变量或编写 JavaScript / TypeScript，请先看[通用组件库与画板编程](Programming.md)。以下保留既有交互功能与脚本的操作说明。
+
 [计价器画板](fixtures/Counter-09.mgcanvas) · [晨星 09](fixtures/Dawn-09.mgcanvas) · [最小可运行示例](../skills/mg-canvas-diagrams/examples/component-studio.json) · [CLI 操作](AI-CLI.md#自定义组件和局部编辑)
 
 ## 用同一套计价器开三张订单

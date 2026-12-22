@@ -37,8 +37,9 @@ license: LicenseRef-MG-Canvas-NonCommercial-1.0
 | 交互控件、脚本、任务表与甘特图 | 用 `interaction` 或 `binding` 查入口或映射。先建目标，再用 `control`、`mapRecords` 和 `previewScript` 同批建图验算 | [交互指南](references/interactions.md) · [可运行示例](examples/interactive-ops.json) |
 | 多控件应用、状态与动画 | 先查 `tools --script app`。只随时间变化用 `timeline`，需记忆输入或响应多个控件用 `app`。用 `replay` 或 `canvas_plan` 的 `trialsOnly` 一次验证一串操作。实际状态从 `canvas_read` 的 `runtime` 读取 | [应用指南](references/interactions.md#多控件应用与回放) · [创建](examples/runtime-ops.json) · [回放](examples/runtime-replay.json) |
 | 挂点、运动中遮挡或错位 | 先验状态，再用 `canvas_snapshot` 的 `owner,times` 或 `png --frames` 看多帧拼图。`inspectAttachments` 定位，用 `editAttachment` 改局部坐标，同一取景复拍 | [拍摄和修正](references/review.md#检查运动画面) · [原生部件生成器](examples/native-scene.mjs) |
-| 多个元素封成一个组件 | 先用 `read 文件 --components` 查已有定义。新建时验算一套，`defineComponent` 保存入口、成员和参数显示名，`insertComponent` 按名称放置并覆盖参数。默认独立，需要同步脚本才用 `linked:true`。 | [计价器操作](examples/component-studio.json) · [复用方式](references/interactions.md#复用整套应用或部分逻辑) |
-| 修改数值、事件或布局 | `inspectProgram` 找事件所属按钮，`setParameters` 只改本份，`setEvent` 只改一个事件并独立。`setModule` 共用函数，`layoutApps` 单独排列。 | [搭建指南](references/interactions.md#画板代码库和组件布局) · [操作目录](references/operations.md) |
+| 多个元素封成一个组件 | `read 文件 --components` 查定义。`defineComponent` 传 `generic:true` 保存任意选区，`insertComponent` 按名称放置。单个素材无需脚本。 | [通用组件](references/programs.md) |
+| JS / TS、变量、区域框隔离 | `read 文件 --automation` 查目录，`tools --script js` 查能力。先 `setVariables`，再 `setJSModule` 和 `setProgram`。`previewAutomation` 检查本份与另一份。 | [指南](references/programs.md) · [操作示例](examples/scope-orders.json) |
+| 维护旧版 app() 或调整布局 | `inspectProgram` 找事件所属按钮，`setParameters` 只改本份，`setEvent` 只改一个事件并独立。`setModule` 共用函数，`layoutApps` 单独排列。 | [搭建指南](references/interactions.md#画板代码库和组件布局) · [操作目录](references/operations.md) |
 | 多张表、检测报告、截图证据 | 用 `table` 或本地 `tableFile` 创建可编辑表格。按 `canvas_view.cells` 放大局部 | [报告与验收示例](references/reports.md) |
 | 设计综合画板、验收或修正遮挡 | 先定阅读顺序和间距。用 `canvas_snapshot` 看当前画面，`canvas_media` 查播放和分页，`canvas_audit` 找问题，`canvas_plan` 预演 | [设计和复查](references/review.md) · [自动复查脚本](examples/review-live.py) |
 | 看全板、查资料、找目标 | `read 文件` 看目录，`--notes` 查备注，`--assets` 查资源，`--layers` 看显式分组与保存锁。修改前用 `inspect` 取 ID 和修订 | [工程读写](references/project.md) |

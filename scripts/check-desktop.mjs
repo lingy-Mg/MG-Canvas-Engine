@@ -47,7 +47,7 @@ function checkCsp(csp, expected) {
 }
 
 checkCsp(app.security.csp, [
-  "default-src 'none'", "script-src 'self'", "worker-src blob:", "style-src 'self'", "img-src 'self' blob:",
+  "default-src 'none'", "script-src 'self' 'wasm-unsafe-eval'", "worker-src blob:", "style-src 'self'", "img-src 'self' blob:",
   "font-src 'self'", "connect-src ipc: http://ipc.localhost", "form-action 'none'",
   "object-src 'none'", "base-uri 'none'", "frame-src 'none'",
 ]);
@@ -65,7 +65,7 @@ assert.match(renderer, /\.visible\(false\)\s*\.focused\(false\)\s*\.focusable\(f
 const renderCsp = renderer.match(/const CSP: &str = "([^"]+)";/)?.[1];
 assert(renderCsp, "missing PNG renderer CSP");
 checkCsp(renderCsp, [
-  "default-src 'none'", "script-src 'self'", "img-src blob:", "connect-src 'self'",
+  "default-src 'none'", "script-src 'self' 'wasm-unsafe-eval'", "img-src blob:", "connect-src 'self'",
   "form-action 'none'", "base-uri 'none'", "frame-ancestors 'none'",
 ]);
 assert.doesNotMatch(renderer, /\.invoke_handler\s*\(/);

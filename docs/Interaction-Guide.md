@@ -1,5 +1,7 @@
 # 控件、任务甘特图与轻量脚本
 
+新建素材、设置对象变量或编写 JavaScript / TypeScript，请先看[通用组件库与画板编程](Programming.md)。以下保留既有交互功能与脚本的操作说明。
+
 [脚本使用手册](Scripting.md) · [联动复查与性能验证](Interaction-Review.md) · [脚本与人工操作对照](Script-Coverage.md)
 
 ## 试用画板应用

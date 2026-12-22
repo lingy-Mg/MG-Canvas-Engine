@@ -3515,7 +3515,7 @@ function copySelectionItem(label:string):MenuEntry{
       void copyCanvasSelection();
   }};
 }
-function openInteractions(palette=false){
+function openInteractions(palette=false,kind?:"components"|"automation",target?:string){
   const generation=editor.generation;
   void import("./interaction-workbench.ts").then(({openWorkbench})=>{
     if(lifetime.signal.aborted||generation!==editor.generation||palette&&lockControlsBusy())return;
@@ -3530,6 +3530,7 @@ function openInteractions(palette=false){
         priorPaint=undefined;invalidate();
       },
       animation:presentScriptedFrame,
+      componentVault:()=>vault,
       componentBitmap:(image,owner)=>animations.frame(owner,image)??imageCache.get(image),
       covered:id=>interactionMask?.has(id)??false,
       async sampleFrames(args,signal){
@@ -3587,7 +3588,7 @@ function openInteractions(palette=false){
           if(item?.kind==="table")return {id,...cellAt(item,screenToWorld(local(event),editor.camera))};
           return hit.topicId?{id,topicId:hit.topicId}:{id};
         }}},
-      {palette,point:screenToWorld({x:unobstructedWidth(viewport.clientWidth)/2,y:viewport.clientHeight/2},editor.camera)});
+      {palette,kind,id:target,point:screenToWorld({x:unobstructedWidth(viewport.clientWidth)/2,y:viewport.clientHeight/2},editor.camera)});
   }).catch(error=>clipboardStatus("未能加载组件 · "+error.message,true));
 }
 function openTopicMenu(ref:TopicRef,client:Point):boolean{
@@ -3650,6 +3651,7 @@ function openArrange(id:Id|undefined,client:Point,source:HTMLElement,pinIndex?:n
       item("all","全选可见对象",selectBoardObjects,!editor.doc.order.some(key=>!editor.isHidden(key))),
       item("copy-board-markdown","复制整张画布为 Markdown",copyBoardMarkdown,!editor.doc.order.length),
       item("board-notes","画板备注…",()=>openElementNotes()),
+      item("board-program","开发工作台…",()=>openInteractions(false,"automation")),
       ...(avoidance?[item("separate","分开已有重叠…",separateObjects)]:[]),
       ...(editor.lockCount?[item("unlock-all","解锁全部对象",()=>changeObjectLocks(false,true))]:[]),
       item("fit","查看整板",fit)
@@ -3746,6 +3748,9 @@ function objectMenu(id:Id,pinIndex?:number):MenuEntry[]{
     else items.push(...selectionImageMenu());
   }
   const item=objectById(editor.doc,id);
+  if(!hidden&&item){
+    items.push({key:"save-component",label:"保存为组件…",run:end(()=>openInteractions(false,"components",id))});
+  }
   const pen=!hidden&&item?.kind==="ink"&&selectedIds.length===1;
   if(pen)items.push({key:"duplicate-ink",label:"复制笔迹",disabled:editor.selectionLocked,
     run:end(()=>{if(!lockControlsBusy()&&editor.generation===generation&&editor.selectedIds===selectedIds)duplicateStandalone(editor);})});
@@ -4701,6 +4706,13 @@ ui.on("tool-sticky","click",()=>{
   armText(active,"sticky");canvas.focus({preventScroll:true});
 });
 ui.on("tool-interactions","click",()=>openInteractions(true));
+window.addEventListener("keydown",event=>{
+  if(event.key!=="F4"||event.altKey||event.metaKey||event.ctrlKey||event.isComposing||
+     event.defaultPrevented||document.querySelector("dialog[open]")||lockControlsBusy())return;
+  event.preventDefault();
+  const id=editor.selection;
+  openInteractions(false,"automation",id&&selectionGroupOf(editor.doc,id)||id);
+},{signal:lifetime.signal});
 // Load the component layer only for boards that contain controls or table links.
 let componentSession:symbol|undefined,checkedBoard:typeof editor.doc|undefined;
 function attachComponents(change?:{added:readonly Id[];updated:readonly Id[]}){

@@ -14,9 +14,11 @@ import {makeControl,checkProgram,trialProgram,mapTableRecords,reviewRecords} fro
 import type {BoardPlanner} from "./interaction-planner.ts";
 import type {Transaction} from "../core/history.ts";
 import {appUpdatePatches,completeAppParameters} from "./app-compatibility.ts";
+export {initJSEngine} from "./js-engine.ts";
+export {automationCommand} from "./automation-commands.ts";
 export {scriptDirectory,scriptHelp} from "./interaction-ai.ts";
 export {upgradeLegacyPrograms} from "./legacy-programs.ts";
-export {defineComponent,updateComponent,detachComponent,insertComponent,removeComponent,inspectComponents} from "./component-definitions.ts";
+export {defineComponent,renameComponent,updateComponent,detachComponent,insertComponent,removeComponent,inspectComponents} from "./component-definitions.ts";
 export {inspectProgram,editProgram} from "./program-inspection.ts";
 export {instantiateApp} from "./app-package.ts";
 export {layoutApps,placeApp} from "./app-layout.ts";

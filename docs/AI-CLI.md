@@ -1,5 +1,11 @@
 # AI 画板 CLI
 
+## 通用素材、变量和 JS / TS
+
+先用 `tools --script js` 或 `tools --op setProgram` 检查支持。项目库的 `defineComponent` 传 `generic:true` 可以保存任意素材，`insertComponent` 放置独立副本。`setVariables`、`setJSModule`、`setProgram` 依次准备数据、共享函数和程序。`inspectAutomation` 默认省略值和源码，`previewAutomation` 试算，`runAutomation` 显式执行一次。省略 `id` 操作画板。全局素材库只在工作台管理。
+
+[最小计价器](../skills/mg-canvas-diagrams/examples/scope-orders.json) · [操作格式与复制规则](../skills/mg-canvas-diagrams/references/programs.md) · [多时刻 PNG 示例](JS-Engine.md) · [工作台操作](Programming.md)。既有 `app()` 组件仍支持下面的参数、关联与事件编辑。
+
 在 Windows 工作台中，点顶部「文件」，再点左侧「AI」，可查看技能安装、试用提示词和本机 MCP 说明，并复制命令或指南链接。
 
 「对象自动避让」是本机工作台的交互选项，默认关闭。「分开已有重叠」需在界面确认。磁盘批次和实时 MCP 继续使用明确给出的坐标。生成画板时预留间距，用排版检查核对遮挡。详见[画布操作](Editing.md)。

@@ -63,7 +63,7 @@ const scalar:ToolSchema={type:["string","number","boolean","null"],maxLength:163
 const trialKey:ToolSchema={type:"string",pattern:"^(?:[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}|@[a-zA-Z][a-zA-Z0-9_]{0,47})$"};
 const sheetTime:ToolSchema={type:"number",minimum:0,maximum:3600};
 export const appSnapshotSchema=schemaObject({
-  owner:{...stableId,description:"ID of a saved app, instance or timeline button."},
+  owner:{...stableId,description:"ID of a saved app, instance, timeline button or JS/TS program owner. JS/TS runs independent frame events only."},
   times:{type:"array",minItems:1,maxItems:12,items:sheetTime,description:"Seconds, in output order. Use [0] for an app without a clock."},
   columns:{type:"integer",minimum:1,maximum:4,description:"Contact sheet columns. Omit to fit the common world bounds."},
   maxEdge:{type:"integer",minimum:128,maximum:2048,description:"Maximum width or height in pixels for the entire PNG."},
@@ -133,7 +133,13 @@ const editOperation:ToolSchema={oneOf:[
   op("setBranchSide",{id:stableId,topicId:stableId,group,side:choice("left","right")},["id","topicId","side"]),
   op("control",{id:stableId,x:integer,y:integer,width:size,height:size,label,config:configFields},["id","x","y","label","config"]),
   op("upgradePrograms",{},[]),
-  op("defineComponent",{id:stableId,name:text(48),labels:{type:"object",additionalProperties:text(64)},members:{...ids,minItems:0,maxItems:1000}},["id","name"]),
+  op("setVariables",{id:stableId,data:{type:"object"},defaults:{type:"object"},bindings:{type:"object"},reset:{type:"boolean"}},[]),
+  op("setJSModule",{name:text(80),source:text(65536)},["name","source"]),
+  op("setProgram",{id:stableId,refs:{type:"object",additionalProperties:stableId},language:choice("js","ts"),event:text(64),source:text(65536),modules:{type:"object",additionalProperties:text(65536)}},["source"]),
+  op("inspectAutomation",{id:stableId,includeSource:{type:"boolean"},includeValues:{type:"boolean"}},[]),
+  ...["previewAutomation","runAutomation"].map(name=>op(name,{id:stableId,event:text(64),value:{},time:{type:"number",minimum:0},watch:{...ids,maxItems:32}},[])),
+  op("renameComponent",{name:text(48),newName:text(48)},["name","newName"]),
+  op("defineComponent",{id:stableId,name:text(48),generic:{type:"boolean"},labels:{type:"object",additionalProperties:text(64)},members:{...ids,minItems:0,maxItems:1000}},["id","name"]),
   op("updateComponent",{name:text(48),source:text(16384)},["name","source"]),
   op("detachComponent",{id:stableId},["id"]),
   op("removeComponent",{name:text(48)},["name"]),
@@ -253,7 +259,7 @@ export const canvasToolDefinitions=[
     inputSchema:schemaObject({...revision,action:choice("fit","locate"),ids,measureIds:ids,
       cells:{...schemaObject({row:index,col:index,endRow:index,endCol:index},["row","col"]),
         description:"Use with ids:[tableId] and no measureIds. Zero-based inclusive corners. Omit endRow/endCol for a single cell. No selection change."}},["action"])},
-  {name:"canvas_snapshot",description:"Capture the painted viewport including animation, file pages and vector controls. Or pass owner + times for an isolated app/timeline contact sheet, optionally with world and events. No live playback, edits or camera changes in this mode. Returns one PNG image block. No desktop, menus or DOM capture.",
+  {name:"canvas_snapshot",description:"Capture the painted viewport including animation, file pages and vector controls. Or pass owner + times for an isolated app/timeline or JS/TS frame sheet. Optional world. Events only for saved apps. No live playback, edits or camera changes in this mode. Returns one PNG image block. No desktop, menus or DOM capture.",
     inputSchema:schemaObject({...revision,...appSnapshotSchema.properties,
       region:{...schemaObject({x:index,y:index,width:size,height:size},["x","y","width","height"]),description:"Optional rectangle inside the current canvas in CSS pixels."}}),annotations:{readOnlyHint:true}},
   {name:"canvas_media",description:"Read live animation frame, playback state, file decoder status and current page. Does not activate readers or change playback. Page with nextOffset and baseRevision.",

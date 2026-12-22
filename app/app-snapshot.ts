@@ -87,7 +87,8 @@ export async function renderAppSheet(doc:BoardDocument,asset:Asset,args:Record<s
     options.check?.();
   };
   check();
-  const {sampleAppSheet}=await import("../features/interaction-snapshot.ts");
+  const {sampleAppSheet,initJSEngine}=await import("../features/interaction-snapshot.ts");
+  if(typeof args.owner==="string"&&doc.automation?.nodes?.[args.owner]?.program)await initJSEngine();
   check();
   const result=(()=>{
     try{return sampleAppSheet(doc,args,options);}

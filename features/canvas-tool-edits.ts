@@ -12,7 +12,7 @@ type EdgeOp={op:"edge";id:string;from:string;to:string;fromPort?:PortId;toPort?:
 export type CanvasEdit=NodeOp|EdgeOp|{op:"update";id:string;group?:string;fields:Record<string,unknown>}|{op:"remove";id:string;group?:string}|
   {op:"instantiateApp";id:string;newId:string;x?:number;y?:number;members?:string[];parameters?:Record<string,string|number|boolean>;linked?:boolean;direction?:"right"|"down";gap?:number;avoid?:boolean}|
   {op:"insertComponent";newId:string;name:string;[field:string]:unknown}|
-  {op:"upgradePrograms"|"inspectComponents"|"inspectProgram"|"setEvent"|"setParameters"|"defineComponent"|"updateComponent"|"removeComponent"|"detachComponent"|"layoutApps"|"setModule"|"removeModule"|"inspectLibrary";[field:string]:unknown}|
+  {op:"setVariables"|"setProgram"|"setJSModule"|"inspectAutomation"|"runAutomation"|"previewAutomation"|"renameComponent"|"upgradePrograms"|"inspectComponents"|"inspectProgram"|"setEvent"|"setParameters"|"defineComponent"|"updateComponent"|"removeComponent"|"detachComponent"|"layoutApps"|"setModule"|"removeModule"|"inspectLibrary";[field:string]:unknown}|
   {op:"inspectApp";id:string;offset?:number;limit?:number;query?:string}|
   {op:"inspectAttachments";id:string;child?:string;offset?:number;limit?:number}|
   {op:"editAttachment";id:string;child:string;parent?:string;line?:number;x?:number;y?:number;anchorX?:number;anchorY?:number;remove?:boolean}|

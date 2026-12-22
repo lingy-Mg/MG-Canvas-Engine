@@ -5,6 +5,7 @@ import type {Write} from "../features/interaction-edits.ts";
 export type NativePlan=(tx:import("../core/history.ts").Transaction,ops:readonly unknown[])=>import("../core/history.ts").Transaction;
 export type Host={native:NativePlan;ready:()=>boolean;nativeFaces:(ids:ReadonlySet<string>)=>void;covered:(id:string)=>boolean;
   copyPackage?:(doc:import("../core/document.ts").BoardDocument)=>Promise<void>;
+  componentVault?:()=>import("../features/image-assets.ts").AssetVault;
   componentBitmap?:(image:string,owner:string)=>CanvasImageSource|undefined;
   sampleFrames?:(args:Record<string,unknown>,signal:AbortSignal)=>Promise<{
     png:Blob;metadata:{width:number;height:number;plannedWrites:number};save:()=>Promise<string|null>;
@@ -18,7 +19,7 @@ export type Host={native:NativePlan;ready:()=>boolean;nativeFaces:(ids:ReadonlyS
   selection:(id:string)=>import("../features/table.ts").CellRange|undefined;editor:EditorSession;canvas:HTMLCanvasElement;signal:AbortSignal;
   outline:(ref:Reference,query?:string)=>void;child:(ref:Reference,name:string,date:string,end:string)=>boolean;mask:(hidden?:ReadonlySet<string>)=>void;
   locate:(ref:Reference,range?:import("../features/table.ts").CellRange)=>void;hit:(event:PointerEvent)=>Reference|undefined;notify:(message:string,announce?:boolean)=>void};
-export type Request={point:Point;palette?:boolean;id?:string};
+export type Request={point:Point;kind?:"components"|"automation";palette?:boolean;id?:string};
 export type Apply=(writes:Write[],label?:string)=>boolean;
 export const names:Record<Field,string>={
   completed:"完成状态",status:"工作状态",progress:"进度 %",date:"开始日",endDate:"结束日",duration:"工期（天）",

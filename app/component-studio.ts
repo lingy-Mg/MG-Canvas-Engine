@@ -24,10 +24,12 @@ export function componentStudio(host:Host,item:Component,actions:ComponentAction
   const canDebug=!!actions.runtime&&!!timelineScript(c);
   const canReuse=canDebug&&app(c);
   const space=el("section","","mc-studio"),nav=el("nav","","mc-studio-nav");
-  const entry=btn("",()=>open("script"),"mc-open-studio");
+  const js=()=>host.canvas.dispatchEvent(new CustomEvent("mg-open-program",{detail:id}));
+  const current=e.doc.automation?.nodes?.[id]?.program;
+  const entry=btn("",()=>current?js():open("script"),"mc-open-studio");
   const title=el("span","开发工作台"),badge=el("small");
   function mark(){
-    badge.textContent=drafts.has(id)?"草稿":c.definition?"关联组件":c.script||c.target?"已设置":"";
+    badge.textContent=current?current.language.toUpperCase():drafts.has(id)?"草稿":c.definition?"关联组件":c.script||c.target?"已设置":"";
   }
   mark();
   entry.append(el("strong",event),badge,title,el("span","›"));
@@ -40,7 +42,7 @@ export function componentStudio(host:Host,item:Component,actions:ComponentAction
   const name=parameterLabel(item.label,c);
   const label=el("small",name);
   label.title=name;
-  header.append(back,el("strong","开发工作台"),label,btn("代码库",()=>openLibrary(host),"mc-studio-library"));
+  header.append(back,el("strong","开发工作台"),label,btn("JS / TS",js,"mc-studio-library"),btn("代码库",()=>openLibrary(host),"mc-studio-library"));
   const tabs=el("div","","mc-studio-heading");
   tabs.append(header,nav);
   const error=el("output");error.setAttribute("role","status");

@@ -60,6 +60,13 @@ function clearSpace(doc:BoardDocument,scene:Scene,skip:Set<string>,box:Box,gap:n
   return {x,y,shifted:x!==box.x||y!==box.y};
 }
 
+/** Templates made of plain objects use their visual bounds as an anchor. */
+export function fragmentPosition(doc:BoardDocument,members:BoardDocument,point?:{x:number;y:number}){
+  const measured=measure(buildScene(members))(members.order);
+  const target=point??clearSpace(doc,buildScene(doc),new Set(),measured,24);
+  return {x:target.x,y:target.y,delta:{x:target.x-measured.x,y:target.y-measured.y}};
+}
+
 /** Find a position for an app copy. The public coordinate is the owner
  * button's origin, even when another member extends above or to its left. */
 export function placeApp(doc:BoardDocument,op:Args,available:Available,template?:BoardDocument){

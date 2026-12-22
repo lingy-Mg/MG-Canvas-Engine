@@ -2,7 +2,7 @@ import type {BoardDocument} from "../core/document.ts";
 import {DEFAULT_SECTION_TITLE,SECTION_DESCRIPTION_LIMIT,SECTION_TITLE_LIMIT} from "../core/section.ts";
 import type {SectionObject} from "../core/section.ts";
 import type {EditorSession} from "../session/editor.ts";
-import {propertySection} from "./property-choices.ts";
+import {propertyChoice,propertySection} from "./property-choices.ts";
 import {liveProperties} from "./property-draft.ts";
 import {propertyWidget} from "./property-view.ts";
 import {limitTextInput} from "./text-editor.ts";
@@ -27,5 +27,11 @@ export function sectionProperties(editor:EditorSession,item:SectionObject,enable
   }},form);
   live.watch(()=>{for(const field of form.querySelectorAll<HTMLInputElement>('input[name="section-color"]'))
     field.checked=field.value===section(editor.doc).color;});
+  const bg=propertyChoice(content,"section-background","区域背景",[["tint","淡色"],["transparent","无背景"]],
+    item.transparent?"transparent":"tint",field=>live.write(field,"修改区域背景",d=>{
+      const {transparent,...rest}=section(d);
+      return field.value==="transparent"?{...rest,transparent:true}:rest;
+    },false));
+  live.watch(()=>{bg.value=section(editor.doc).transparent?"transparent":"tint";});
   return live;
 }

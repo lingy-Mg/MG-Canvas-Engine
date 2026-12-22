@@ -30,7 +30,7 @@ export function projectSection(section:SectionObject):DrawGroup{
   const bounds=boxBounds(section),{min,max}=bounds;
   const divider=[{x,y:y+header},{x:x+width,y:y+header}];
   const frame:Primitive={kind:"box",box:section,shape:"rect",radius:9,stroke,darkStroke,strokeWidth:1.4,
-    fill:stroke+"10",darkFill:darkStroke+"18"};
+    fill:section.transparent?"transparent":stroke+"10",darkFill:section.transparent?"transparent":darkStroke+"18"};
   const items:Primitive[]=[frame,
     {kind:"path",points:divider,width:1,color:stroke+"55",darkColor:darkStroke+"61"},
   ];

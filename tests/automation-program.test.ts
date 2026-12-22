@@ -1,0 +1,89 @@
+import {test} from "node:test";
+import assert from "node:assert/strict";
+import {readFile} from "node:fs/promises";
+import {runDiskTool} from "../app/desktop-disk-tools.ts";
+import {readProjectInput} from "../platform/project-archive.ts";
+import {initJSEngine} from "../features/js-engine.ts";
+import {automationCommand} from "../features/automation-commands.ts";
+import {automationNode} from "../core/automation.ts";
+import {EditorSession} from "../session/editor.ts";
+import {objectFields} from "../core/automation-fields.ts";
+
+await initJSEngine();
+const operations=JSON.parse(await readFile(new URL("../skills/mg-canvas-diagrams/examples/scope-orders.json",import.meta.url),"utf8"));
+const file=await runDiskTool("new",{arguments:{operations}},new Uint8Array());
+const {document:doc}=await readProjectInput(await file.output!.bytes());
+function setup(){
+  const session=new EditorSession(doc,{offset:{x:0,y:0},zoom:1});
+  function apply(op:string,settings:Record<string,unknown>={}){
+    const {changes,report}=automationCommand(session.doc,{op,...settings},()=>true);
+    if(changes.length)assert.ok(session.commitEdit({label:op,patches:changes},session.generation));
+    return report;
+  }
+  return {session,apply};
+}
+
+test("the skill order runs in isolation, and preview and rejected edits leave the document intact",()=>{
+  const {session,apply}=setup(),before=session.doc;
+  const trial=apply("previewAutomation",{id:"add",watch:["amount","order"]});
+  assert.equal(trial.watch.amount.value,"¥36.00");
+  assert.equal(trial.watch.order.data.count,3);
+  assert.equal(session.doc,before);
+  apply("runAutomation",{id:"add"});
+  assert.equal(objectFields(session.doc.objects.amount).value,"¥36.00");
+  const after=session.doc;
+  assert.throws(()=>apply("setJSModule",{name:"price.ts",source:""}));
+  assert.equal(session.doc,after);
+  apply("setJSModule",{name:"price.ts",source:"export const amount = (n: number) => n * 2"});
+  assert.equal(apply("previewAutomation",{id:"add",watch:["amount"]}).watch.amount.value,"¥12");
+});
+
+test("literal references follow their saved identity, dynamic lookups stay dynamic and comments are never rewritten",()=>{
+  const {session,apply}=setup();
+  const target=automationNode(doc,"addB").program!.refs!.amount!;
+  const source=`// canvas.get("absent")
+    const key = "amount"
+    canvas.get(key).value = "dynamic"
+    canvas.get((("amount"))).value = "bound"`;
+  apply("setProgram",{id:"add",source,refs:{amount:target}});
+  assert.equal(automationNode(session.doc,"add").program!.source,source);
+  const {watch}=apply("previewAutomation",{id:"add",watch:["amount",target]});
+  assert.equal(watch.amount.value,"dynamic");
+  assert.equal(watch[target].value,"bound");
+});
+
+test("script-created bindings can be removed and reset with a new set of defaults",()=>{
+  const {session,apply}=setup();
+  const run=(source:string)=>{
+    apply("setProgram",{id:"add",source});
+    apply("runAutomation",{id:"add"});
+  };
+  run("canvas.get('amount').bind('value',parent,'step',{twoWay:true})");
+  assert.equal(objectFields(session.doc.objects.amount).value,"3");
+  assert.equal(automationNode(session.doc,"amount").bindings!.value.twoWay,true);
+  apply("setVariables",{id:"order",data:{step:4}});
+  assert.equal(objectFields(session.doc.objects.amount).value,"4");
+  const before=session.doc;
+  assert.throws(()=>apply("runAutomation",{id:"amount",event:"change",value:""}),/数字/);
+  assert.throws(()=>apply("setVariables",{id:"order",reset:true,defaults:{qty:2}}));
+  assert.equal(session.doc,before);
+  run("canvas.get('amount').unbind('value')");
+  apply("setVariables",{id:"order",reset:true,defaults:{qty:2}});
+  assert.deepEqual({...automationNode(session.doc,"order").defaults},{qty:2});
+  assert.deepEqual({...automationNode(session.doc,"order").data},{qty:2});
+  assert.equal(objectFields(session.doc.objects.amount).value,"4");
+});
+
+test("fractional geometry remains transient and frame programs cannot be committed",()=>{
+  const {session,apply}=setup();
+  apply("setProgram",{source:"canvas.create('tile',{x:52,y:5,width:32,height:48})"});
+  apply("runAutomation");
+  apply("setProgram",{source:"canvas.get('tile').move(event.time, 0)"});
+  const before=session.doc;
+  const sample={event:"frame",time:0.375,watch:["tile"]};
+  assert.equal(apply("previewAutomation",sample).watch.tile.x,52.375);
+  assert.throws(()=>apply("runAutomation",sample));
+  assert.equal(session.doc,before);
+  apply("setProgram",{source:"globals.count=42"});
+  assert.throws(()=>apply("previewAutomation",sample),/临时画面/);
+});

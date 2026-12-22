@@ -188,7 +188,7 @@ def check(browser, url):
         shelf = page.locator("#component-shelf")
         for drag in (False, True):
             page.locator("#tool-interactions").click()
-            shelf.get_by_role("button", name="我的", exact=True).click()
+            shelf.get_by_role("button", name="项目", exact=True).click()
             entry = shelf.locator(".mc-strip [data-definition=计价器]")
             expect(entry).to_be_visible()
             if drag:

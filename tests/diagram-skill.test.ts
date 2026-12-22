@@ -91,6 +91,8 @@ test("every advertised disk example runs against its prerequisite objects and su
   assert.equal(board.componentDefinitions?.["计价器"].labels?.price,"单价");
   assert.equal(board.objects.orderB.interaction?.parameters?.price,15);
   assert.equal(board.objects.counter.interaction?.parameters?.price,12);
+  await apply([...counter,"defineComponent","renameComponent"]);
+  await apply([...counter,"setVariables","setJSModule","setProgram","inspectAutomation","previewAutomation","runAutomation"]);
   const withLibrary=await apply(["setModule","inspectLibrary"]);
   assert.equal((await readProjectInput(withLibrary)).document.scriptLibrary?.pricing,"fn total(n) = n * 12");
   const removed=await apply(["removeModule"],withLibrary);

@@ -1,23 +1,31 @@
 import type {BoardDocument,BoardObject,ComponentDefinition} from "../core/document.ts";
-import {isId,objectAssetId,isRecord} from "../core/document.ts";
+import {isId,objectAssetId,isRecord,contentVersion,organization} from "../core/document.ts";
 import type {Patch} from "../core/history.ts";
-import {moduleName} from "../core/script-library.ts";
+import {componentName,moduleName} from "../core/script-library.ts";
 import {app,entry,appMembers,independentInteraction} from "./app-members.ts";
-import {validateApp,instantiateApp} from "./app-package.ts";
+import {validateApp,instantiateApp,clonePackage} from "./app-package.ts";
 import {moduleLinks} from "./interaction-linker.ts";
 import {selectionDocument} from "./clipboard.ts";
-import {placeApp} from "./app-layout.ts";
+import {incident} from "../core/connection-index.ts";
+import {groupableNodes,groupedMembers,groupUnit} from "../core/flow-groups.ts";
+import {scopeContents} from "./automation-scopes.ts";
+import {placeApp,fragmentPosition} from "./app-layout.ts";
 import {appUpdatePatches,verifyPlacements} from "./app-compatibility.ts";
 
 type Available=(id:string)=>boolean;
 type Args=Record<string,unknown>;
 
 function key(name:unknown){
+  if(!componentName(name))throw new Error("组件名称限 1 到 48 字，首尾不要留空格");
+  return name;
+}
+function appKey(name:unknown){
   if(!moduleName(name))throw new Error("组件名以汉字或字母开头，最多 48 字，可含数字、点、横线和下划线");
   return name;
 }
 function find(doc:BoardDocument,name:string):ComponentDefinition{
-  const def=doc.componentDefinitions?.[key(name)];
+  key(name);
+  const def=doc.componentDefinitions?.[name];
   if(!def)throw new Error("找不到自定义组件 · "+name);
   return def;
 }
@@ -36,10 +44,92 @@ function validateMembers(doc:BoardDocument,members:BoardDocument){
   }
 }
 
+/** A fragment has an anchor for deterministic IDs, not a controller. Normal
+ * grouping semantics survive, including nested groups and internal wiring.
+ * Section boundaries cannot be group children, so retain their native scope. */
+export function selectionDefinition(doc:BoardDocument,selection:readonly string[],available:Available,
+                                    ranges?:ReadonlyMap<string,ReadonlySet<string>>):ComponentDefinition{
+  if(!selection.length||!selection.every(isId))throw new Error("请选择要保存的画布元素");
+  const ids=new Set<string>();
+  function add(id:string){
+    if(ids.has(id))return;
+    if(!Object.hasOwn(doc.objects,id)||!available(id))throw new Error("组件成员不存在、被锁定或隐藏 · "+id);
+    if(ids.size>=1000)throw new Error("每份组件最多 1000 个对象");
+    ids.add(id);
+  }
+  for(const id of selection){
+    if(Object.hasOwn(doc.flowGroups?.members??{},id))for(const child of groupUnit(doc,id))add(child);
+    else add(id);
+  }
+  const lines=incident(doc);
+  for(const id of ids){
+    const item=doc.objects[id];
+    if(item.kind==="section")for(const child of scopeContents(doc,id))add(child);
+    if(app(item.interaction))for(const child of appMembers(doc,id,available))add(child);
+    for(const key of lines.get(id)??[]){
+      const line=doc.objects[key];
+      if(line.kind==="connector"&&line.from.kind==="anchor"&&line.to.kind==="anchor"&&
+         ids.has(line.from.objectId)&&ids.has(line.to.objectId))add(key);
+    }
+  }
+  const fragment=selectionDocument(doc,[...ids],undefined,ranges);
+  if(!fragment)throw new Error("没有可以保存的画布元素");
+  const objects={...fragment.objects};
+  for(const key of fragment.order){
+    const item=objects[key];
+    if(app(item.interaction))objects[key]={...item,interaction:independentInteraction(doc,key,available)};
+  }
+  const members={...fragment,objects};
+  const roots=groupableNodes(members,members.order);
+  if(roots){
+    let n=1;
+    while(objects["fragment"+n]||members.assets["fragment"+n]||members.flowGroups?.members["fragment"+n]||members.automation?.nodes?.["fragment"+n])n++;
+    const groups=groupedMembers(members,"fragment"+n,roots);
+    Object.assign(members,organization(contentVersion(Object.values(objects)),objects,groups));
+  }
+  const owner=Object.hasOwn(objects,selection[0])?selection[0]:fragment.order[0];
+  return {kind:"fragment",owner,members};
+}
+
+export function renameComponent(doc:BoardDocument,name:string,newName:string,available:Available):Patch[]{
+  const def=find(doc,name);
+  if(name===newName)return [];
+  if(def.kind!=="fragment")appKey(newName);
+  if(doc.componentDefinitions?.[key(newName)])throw new Error("已有同名组件 · "+newName);
+  const patches:Patch[]=[{op:"setComponentDefinition",name,value:null},{op:"setComponentDefinition",name:newName,value:def}];
+  for(const id of linkedIds(doc,name)){
+    const item=entry(doc,id,available);
+    patches.push({op:"putObject",value:{...item,interaction:{...item.interaction,definition:newName}}});
+  }
+  return patches;
+}
+
+export function insertFragment(doc:BoardDocument,def:ComponentDefinition,args:Args){
+  const {owner:id,members}=def,name=key(args.name),{x,y,newId}=args;
+  if(def.kind!=="fragment"||args.linked!==undefined&&args.linked!==false||args.parameters!==undefined)
+    throw new Error("普通组件按独立选区放置，无需关联或应用参数");
+  if(!isId(newId)||doc.objects[newId]||doc.assets[newId]||doc.flowGroups?.members[newId]||members.assets[newId]||doc.automation?.nodes?.[newId])throw new Error("请为首个元素填写未占用的编号");
+  if(x!==undefined||y!==undefined){
+    if(!Number.isSafeInteger(x)||!Number.isSafeInteger(y))throw new Error("请同时提供整数坐标 x、y 或一起省略");
+  }
+  const position=fragmentPosition(doc,members,x===undefined?undefined:{x:x as number,y:y as number});
+  const {copies:copy,mapping,groups}=clonePackage(doc,members,id,newId,position.delta,true);
+  return {name,id,x:position.x,y:position.y,mapping,groups,objects:[...copy.objects.values()],automationPatches:copy.automationPatches};
+}
+
 /** The library owns its own snapshot, never an ID into the live canvas.
  * Users can remove every placement. Runtime only sees concrete local scripts,
  * parameters and references, with no library lookup on the animation path. */
-export function defineComponent(doc:BoardDocument,id:string,name:string,available:Available,extra:unknown=[],labels?:unknown):Patch[]{
+export function defineComponent(doc:BoardDocument,id:string,name:string,available:Available,extra:unknown=[],labels?:unknown,generic?:unknown):Patch[]{
+  if(generic!==undefined&&typeof generic!=="boolean")throw new Error("generic 需要布尔值");
+  if(generic||!app(doc.objects[id]?.interaction)){
+    if(labels!==undefined)throw new Error("普通组件无需设置应用参数名");
+    key(name);
+    if(doc.componentDefinitions?.[name])throw new Error("已有同名组件 · "+name);
+    if(!Array.isArray(extra))throw new Error("members 需要对象编号数组");
+    return [{op:"setComponentDefinition",name,value:selectionDefinition(doc,[id,...extra],available)}];
+  }
+  appKey(name);
   const owner=entry(doc,id,available);
   if(doc.componentDefinitions?.[key(name)])throw new Error("已有同名组件 · "+name);
   const fragment=selectionDocument(doc,appMembers(doc,id,available,extra))!;
@@ -71,6 +161,7 @@ export function defineComponent(doc:BoardDocument,id:string,name:string,availabl
  * the whole transaction before any write. */
 export function updateComponent(doc:BoardDocument,name:string,source:string,available:Available):Patch[]{
   const definition=find(doc,name),{owner,members}=definition;
+  if(definition.kind==="fragment")throw new Error("普通组件独立放置，没有要同步的主脚本");
   const original=members.objects[owner],c=original.interaction!;
   if(typeof source!=="string"||!app({...c,script:source}))throw new Error("组件需要完整的 app() 脚本");
   if(c.script===source)return [];
@@ -111,7 +202,8 @@ export function removeComponent(doc:BoardDocument,name:string):Patch[]{
 }
 
 export function insertComponent(doc:BoardDocument,args:Args,available:Available){
-  const name=key(args.name),{owner:id,members}=find(doc,name);
+  const name=key(args.name),definition=find(doc,name),{owner:id,members}=definition;
+  if(definition.kind==="fragment")return insertFragment(doc,definition,args);
   if(!isId(args.newId))throw new Error("请提供新组件的编号");
   if((args.x===undefined)!==(args.y===undefined))throw new Error("需同时提供 x 和 y 或一起省略");
   const position=args.x===undefined?placeApp(doc,{id},available,members):{x:args.x,y:args.y};
@@ -122,6 +214,7 @@ export function insertComponent(doc:BoardDocument,args:Args,available:Available)
 export function componentPatches(doc:BoardDocument,copy:ReturnType<typeof insertComponent>):Patch[]{
   const patches:Patch[]=copy.objects.map((value:BoardObject)=>({op:"putObject",value}));
   if(Object.keys(copy.groups).length)patches.push({op:"setFlowGroups",members:{...doc.flowGroups?.members,...copy.groups}});
+  patches.push(...copy.automationPatches??[]);
   return patches;
 }
 export function inspectComponents(doc:BoardDocument,args:Args,available:Available){
@@ -137,7 +230,9 @@ export function inspectComponents(doc:BoardDocument,args:Args,available:Availabl
     }
   }
   const components=names.map(name=>{
-    const {owner,members,labels}=find(doc,name),c=members.objects[owner].interaction!,ids=placements.get(name)??[];
+    const {owner,members,labels,kind}=find(doc,name),c=members.objects[owner].interaction!,ids=placements.get(name)??[];
+    if(kind==="fragment")return {name,kind,memberCount:members.order.length,linkedCount:0,
+      assetCount:Object.keys(members.assets).length,...(args.name===undefined?{}:{owner,types:[...new Set(members.order.map(id=>members.objects[id].kind))]})};
     return {name,memberCount:members.order.length,linkedCount:ids.length,
       ...(args.name===undefined?{}:{ids:ids.slice(0,100),...(labels?{labels}:{}),parameters:c.parameters??{},libraries:moduleLinks(c).libraries??[]}),
       ...(args.includeSource?{source:c.script}:{})};

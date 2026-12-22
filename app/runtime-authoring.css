@@ -122,3 +122,27 @@
   .mc-module-list{grid-column:1/-1;max-height:104px}
   .mc-script-library footer{padding:9px}
 }
+
+.mi-panel.mg-js-studio{width:min(1040px,96vw);height:min(710px,90dvh);min-height:0}
+.mg-js-studio .mi-body{display:grid;grid-template-columns:minmax(180px,26%) minmax(0,1fr);padding:0;gap:0;flex:1;overflow:hidden}
+.mg-js-studio :is(aside,main){min-height:0;min-width:0;display:flex;flex-direction:column;gap:12px;padding:16px}
+.mg-js-studio aside{border-right:1px solid var(--line);background:color-mix(in srgb,var(--text) 3%,var(--surface))}
+.mg-js-list{display:flex;min-height:0;flex-direction:column;gap:3px;overflow:auto;padding-right:4px}
+.mg-js-list small{padding:10px 8px 3px}
+.mg-js-studio .mg-js-list button{white-space:nowrap;text-overflow:ellipsis;overflow:hidden;text-align:left;display:block;flex-shrink:0;border-color:transparent;background:transparent;padding:7px 9px}
+.mg-js-studio .mg-js-list button:hover,.mg-js-studio .mg-js-bar button:hover{background:color-mix(in srgb,var(--text) 8%,var(--surface))}
+.mg-js-studio :is(.mg-js-list,.mg-js-bar) button.chosen{background:color-mix(in srgb,#ff7000 15%,var(--surface));color:light-dark(#a94700,#ffad70)}
+.mg-js-bar,.mg-js-title{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.mg-js-title{justify-content:space-between}
+.mg-js-title>*{max-width:100%;text-overflow:ellipsis;overflow:hidden;white-space:nowrap}
+.mg-js-studio .mg-js-bar select{width:auto}
+.mg-js-studio .mg-js-bar select:first-of-type{margin-left:auto}
+.mg-js-source,.mg-js-data{flex:1;min-height:0;overflow:auto}
+.mg-js-studio .mg-js-code{resize:none;padding:14px;width:100%;height:100%;font:14px/1.7 Consolas,"Microsoft YaHei",monospace;tab-size:2;white-space:pre;overflow:auto;border:1px solid var(--line);border-radius:10px;box-sizing:border-box}
+.mg-js-data .mg-js-field:has(>:nth-child(4)){grid-template-columns:repeat(3,minmax(0,1fr)) 28px}
+.mg-js-data .mg-js-field>button{padding:0}
+.mg-js-data .mg-js-field{display:grid;grid-template-columns:repeat(2,minmax(0,1fr)) 28px;gap:8px;margin-top:9px}
+.mg-js-console{border-top:1px solid var(--line);padding-top:10px}
+.mg-js-studio .mg-js-status{overflow:auto;max-height:98px;white-space:pre-wrap;overflow-wrap:anywhere;margin:0;color:var(--muted);font:12px/1.65 var(--workspace-font)}
+.mg-js-studio footer small{margin-right:auto}
+@media(max-width:650px){.mg-js-studio .mi-body{grid-template-columns:1fr;grid-template-rows:100px minmax(0,1fr)}.mg-js-studio aside{padding:6px 14px}.mg-js-list{flex-direction:row}.mg-js-list small,.mg-js-studio footer small{display:none}.mg-js-studio .mg-js-code{font-size:13px}}
