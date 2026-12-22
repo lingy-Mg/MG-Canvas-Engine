@@ -41,16 +41,17 @@ function ContextMenu({submenu=false}:{submenu?:boolean}){
       <button key={item.key} type="button" role={item.checked===undefined?"menuitem":"menuitemcheckbox"} aria-checked={item.checked}
         tabIndex={-1} hidden={item.hidden} disabled={item.disabled}
         data-menu-key={item.key} data-quick={item.quick} data-danger={item.danger}
-        title={item.quick&&item.shortcut?item.label+"（"+item.shortcut+"）":undefined}
         aria-haspopup={item.children?"menu":undefined} aria-expanded={item.children?false:undefined} aria-controls={item.children?"arrange-submenu":undefined}
         data-arrange={item.arrange} data-group-action={item.group} data-visibility-action={item.key==="visibility"?"toggle":undefined} data-flow-layout={item.flowLayout} data-drop-node={item.dropNode}
         aria-label={item.label} aria-keyshortcuts={item.shortcut} aria-describedby={item.description} onClick={item.run}>
         {item.key==="submenu-return"&&<span className="menu-chevron back" aria-hidden="true"/>}
-        {item.glyph&&<HeaderGlyph name={item.glyph}/>}
-        <span className="menu-label">{item.label}</span>{item.shortcut&&!item.quick&&<kbd>{item.shortcut}</kbd>}
+        {item.quick?<><HeaderGlyph name={item.quick}/>
+          <span className="quick-hint" aria-hidden="true">{item.label}{item.shortcut&&" · "+item.shortcut}</span>
+        </>:<><span className="menu-label">{item.label}</span>{item.shortcut&&<kbd>{item.shortcut}</kbd>}</>}
+        {item.swatch&&<span className="menu-swatch" aria-hidden="true" style={{background:item.swatch.fill,borderColor:item.swatch.stroke}}/>}
         {item.pageTitle&&<span className="menu-page-title" aria-hidden="true">{item.pageTitle}</span>}
         {item.children&&<span className="menu-chevron" aria-hidden="true"/>}
-        {item.checked&&<span aria-hidden="true">✓</span>}
+        {item.checked!==undefined&&<span className="menu-switch" aria-hidden="true"/>}
       </button>)}
   </Control>;
 }

@@ -67,7 +67,9 @@ import {pathFrame,pathHandleBox,pathStrokeBox} from "../core/path-transform.ts";
 import {pathInspector} from "./path-inspector.ts";
 import {contentAppearance,tableScope,tableStructure} from "./content-appearance.ts";
 import { selectionProperties } from "./selection-properties.ts";
+import {bindTouchMenu} from "./touch-menu.ts";
 import {imageProperties} from "./image-properties.ts";
+import {imageCompanion} from "../session/image-properties.ts";
 import {inkProperties} from "./ink-properties.ts";
 import {textProperties} from "./text-properties.ts";
 import {shapeProperties} from "./shape-properties.ts";
@@ -1264,7 +1266,8 @@ function updateSelectionControls(change?:ChangeSet) {
   if(!editor.selectionLocked&&editor.selectedIds.length&&!(item&&(isCard(item)||item.kind==="text"||item.kind==="table"))){
     const topic=item?.kind==="mindmap"&&!batchTopics?focusedMapTopic(item):undefined;
     const live=liveProperties(editor,node("form",undefined,"font-properties"),()=>enabled()&&!lockControlsBusy()&&!mindDraft);
-    const section=!desktop&&item?.kind==="mindmap"?(sections.find(s=>s.key==="appearance")??sections[0]):undefined;
+    const section=desktop?undefined:item?.kind==="mindmap"?
+      sections.find(s=>s.key==="appearance")??sections[0]:sections.find(s=>s.key==="label");
     const parent=section?node("div"):live.form;
     if(section)live.form.append(parent);
     font=selectionFont(editor,live,topic?.topicId,parent,nodeIds.length?nodeIds:editor.selectedIds);
@@ -3118,6 +3121,7 @@ function startCanvasPointer(event:PointerEvent,finishedText:boolean){
   }
   nodeTap=undefined;
   if(multiSelect&&!space&&event.button===0&&!editor.busy){
+    if(touch&&!finishedText)touchMenuPress={id:event.pointerId,point:p,time:event.timeStamp};
     const topic=mind.at(p,touch);
     if(topic){
       nodeTap={id:event.pointerId,start:p,finish:()=>editor.toggleTopic(topic.mapId,topic.topicId)};
@@ -3136,6 +3140,9 @@ function startCanvasPointer(event:PointerEvent,finishedText:boolean){
   const renameOnTap=mindPress&&!finishedText&&!event.shiftKey&&!event.altKey&&!event.ctrlKey&&!event.metaKey;
   const attachment=renameOnTap&&!handle&&!mind.armed&&!flow.mode?attachmentActionAt(p):undefined;
   const scroll=renameOnTap&&!handle&&!mind.armed&&!flow.mode?fileScrollAt(p):undefined;
+  if(touch&&renameOnTap&&!handle&&!mind.armed&&!flow.mode){
+    touchMenuPress={id:event.pointerId,point:p,time:event.timeStamp};
+  }
   if(scroll&&(scroll.track||touch)){
     filesOnCanvas.begin(scroll,event.pointerId,event.pointerType,p,editor.camera.zoom);
     captureCanvas(event);return;
@@ -3149,9 +3156,6 @@ function startCanvasPointer(event:PointerEvent,finishedText:boolean){
   const timelineTap=dateTarget?{id:event.pointerId,start:p,finish:()=>{
     if(generation===editor.generation)openTimelineEditor(dateTarget);
   }}:undefined;
-  if(touch&&renameOnTap&&!handle&&!mind.armed&&!flow.mode&&targetAt(p,true)){
-    touchMenuPress={id:event.pointerId,point:p,time:event.timeStamp};
-  }
   if(handle){
     if("rotate" in handle||"textEdge" in handle||"divider" in handle||isResizeSide(handle.corner)){flow.clearHover();canvas.focus({preventScroll:true});}
     editor.down(event.pointerId,event.pointerType,p,handle.id,false,false,handle);
@@ -3341,11 +3345,12 @@ listen(canvas,"pointerleave",()=>{
   if(paths.mode||!passiveFlow())invalidate();else requestPointerFeedback();
 });
 listen(canvas,"pointerup",event=>{
-  if(filesOnCanvas.move(event.pointerId,local(event))){filesOnCanvas.drag=undefined;return;}
   if(pendingPreview?.id===event.pointerId)pendingPreview=undefined;
   const p=local(event);
   const press=touchMenuPress?.id===event.pointerId?touchMenuPress:undefined;
   if(press)touchMenuPress=undefined;
+  const held=press&&event.timeStamp-press.time>=500&&Math.hypot(p.x-press.point.x,p.y-press.point.y)<8;
+  if(filesOnCanvas.move(event.pointerId,p)){filesOnCanvas.drag=undefined;if(!held)return;}
   const overCanvas=event.pointerType==="mouse"&&!event.buttons&&document.elementFromPoint(event.clientX,event.clientY)===canvas;
   if(overCanvas){
     hoverPoint=p;placement.track(p);requestPointerFeedback();
@@ -3395,8 +3400,7 @@ listen(canvas,"pointerup",event=>{
     }else if(overCanvas)paintPlacement();
     return;
   }
-  if(press&&event.timeStamp-press.time>=500&&Math.hypot(p.x-press.point.x,p.y-press.point.y)<8&&
-    document.elementFromPoint(event.clientX,event.clientY)===canvas){
+  if(held&&document.elementFromPoint(event.clientX,event.clientY)===canvas){
     // End the press without also opening an editor, following a link or creating a line.
     cancelPointer(event);
     const client={x:event.clientX,y:event.clientY},generation=editor.generation,selection=editor.selectedIds;
@@ -3585,6 +3589,11 @@ function placeArrange(){
   arrangeMenu.style.left=Math.max(left+8,Math.min(left+w-width-8,x))+"px";
   arrangeMenu.style.top=Math.max(top+8,Math.min(top+h-height-8,y))+"px";
   placeArrangeSubmenu();
+  // Fixed hints stay outside the scrollable menu, clear of the first command.
+  const menu=arrangeMenu.getBoundingClientRect();
+  const inset=Math.min(128,w/2);
+  arrangeMenu.style.setProperty("--hint-left",Math.max(left+inset,Math.min(left+w-inset,menu.left+menu.width/2))+"px");
+  arrangeMenu.style.setProperty("--hint-top",(menu.top>=top+36?menu.top-4:Math.min(top+h-4,menu.bottom+32))+"px");
 }
 function placeArrangeSubmenu(){
   const trigger=arrangeSubmenuTrigger;if(!trigger)return;
@@ -3671,7 +3680,7 @@ function showArrange(source:HTMLElement,items:MenuEntry[],label:string,client?:P
 }
 function arrangeItems(commands:readonly ArrangeMenuCommand[]):MenuEntry[]{
   const {doc,generation,selectedIds}=editor;
-  return commands.map(([command,label])=>({key:command,arrange:command,glyph:command,label,shortcut:shortcutLabel(command),disabled:!canArrange(editor,command),
+  return commands.map(([command,label])=>({key:command,arrange:command,label,shortcut:shortcutLabel(command),disabled:!canArrange(editor,command),
     run:()=>{
       dismissArrange(true);
       if(!lockControlsBusy()&&!textOverlay.active&&editor.generation===generation&&editor.doc===doc&&editor.selectedIds===selectedIds)
@@ -3692,35 +3701,37 @@ function openOutlineMenu(source:HTMLElement,ref:TopicRef,kind:"row"|"more"|"mark
   const protectedRoot=root||body.selected?.has(map.rootId),expanded=body.rows[body.position+1]?.parent===topic.id;
   const anchor=point??{x:bounds.left,y:bounds.bottom+4};
   const markdown=menuGroups([
-    {key:"outline-copy-map",glyph:"copy-board-markdown",label:tr("复制整张脑图为 Markdown"),run:run(()=>void copyAsMarkdown(map.id))},
-    {key:"outline-copy-branch",glyph:"copy-board-markdown",label:tr("复制此分支为 Markdown"),hidden:root,run:run(()=>void copyAsMarkdown(map.id,ref.topicId))},
-  ],[{key:"outline-convert",glyph:"document",label:tr("转换为 Markdown 文档"),hidden:locked,run:run(()=>convertMarkdownObject(map.id,"markdown"))}]);
+    {key:"outline-copy-map",label:tr("复制整张脑图为 Markdown"),run:run(()=>void copyAsMarkdown(map.id))},
+    {key:"outline-copy-branch",label:tr("复制此分支为 Markdown"),hidden:root,run:run(()=>void copyAsMarkdown(map.id,ref.topicId))},
+  ],[{key:"outline-convert",label:tr("转换为 Markdown 文档"),hidden:locked,run:run(()=>convertMarkdownObject(map.id,"markdown"))}]);
   if(kind==="markdown"&&!batch){showArrange(source,markdown,tr("大纲 Markdown 操作"),anchor);return;}
-  const order=locked||protectedRoot||body.unfinished?undefined:menuBranch("outline-order",tr("调整层级与顺序"),"layers",([
-    ["up",tr("上移"),"mind-up","forward"],["down",tr("下移"),"mind-down","backward"],
-    ["indent",tr("降级为子主题"),"outline-indent","enter"],["outdent",tr("提升一级"),"outline-outdent","leave"]
-  ] as const).map(([order,label,shortcut,glyph])=>({key:"outline-"+order,label,glyph,shortcut:shortcutLabel(shortcut),
+  const order=locked||protectedRoot||body.unfinished?undefined:menuBranch("outline-order",tr("调整层级与顺序"),([
+    ["up",tr("上移"),"mind-up"],["down",tr("下移"),"mind-down"],
+    ["indent",tr("降级为子主题"),"outline-indent"],["outdent",tr("提升一级"),"outline-outdent"]
+  ] as const).map(([order,label,shortcut])=>({key:"outline-"+order,label,shortcut:shortcutLabel(shortcut),
     disabled:!outlineEditor.destination(order),run:run(()=>outlineEditor.order(order))})));
-  const history=kind==="more"&&!desktop?menuBranch("outline-history",tr("撤销与重做"),"history",[
-    {key:"outline-undo",glyph:"undo",label:tr("撤销"),disabled:!body.canUndo,run:run(()=>outlineEditor.history(false))},
-    {key:"outline-redo",glyph:"redo",label:tr("重做"),disabled:!body.canRedo,run:run(()=>outlineEditor.history(true))},
+  const history=kind==="more"&&!desktop?menuBranch("outline-history",tr("撤销与重做"),[
+    {key:"outline-undo",label:tr("撤销"),disabled:!body.canUndo,run:run(()=>outlineEditor.history(false))},
+    {key:"outline-redo",label:tr("重做"),disabled:!body.canRedo,run:run(()=>outlineEditor.history(true))},
   ]):undefined;
   const items=selectionMenu({
     copy:{key:"outline-copy",label:batch?tr("复制所选分支"):tr("复制分支"),shortcut:shortcutLabel("copy"),run:run(()=>void outlineEditor.clipboard("copy"))},
     cut:{key:"outline-cut",label:batch?tr("剪切所选分支"):tr("剪切分支"),disabled:locked||protectedRoot,shortcut:shortcutLabel("cut"),run:run(()=>void outlineEditor.clipboard("cut"))},
     paste:{key:"outline-paste",label:tr("粘贴为子主题"),disabled:locked||batch,shortcut:shortcutLabel("paste"),run:run(()=>void outlineEditor.clipboard("paste"))},
-    output:batch?[]:[{key:"outline-markdown",glyph:"copy-board-markdown",label:"Markdown",children:markdown}],
-    structure:[order,{key:"outline-multi",glyph:"select",label:body.multi||batch?tr("结束多选"):tr("多选主题"),run:run(()=>outlineEditor.toggleMulti())}],
-    editing:batch||locked?[]:[[
-      {key:"outline-edit",glyph:"edit",label:tr("编辑文字"),shortcut:shortcutLabel("mind-edit"),run:run(()=>outlineEditor.edit(topic.id))},
-      {key:"outline-child",glyph:"child",label:tr("新增子主题"),shortcut:shortcutLabel("mind-child"),run:run(()=>outlineEditor.edit(topic.id,"child"))},
-      {key:"outline-sibling",glyph:"sibling",label:tr("新增同级主题"),hidden:root,shortcut:shortcutLabel("mind-sibling"),run:run(()=>outlineEditor.edit(topic.id,"sibling"))},
-    ]],
-    details:batch?[history]:[
-      !locked||topic.note?noteMenuItem({objectId:ref.mapId,topicId:topic.id},topic.note):undefined,
-      {key:"outline-fold",glyph:"fold",label:expanded?tr("折叠分支"):tr("展开分支"),hidden:!topic.childIds.length,run:run(()=>outlineEditor.fold(topic.id))},
-      {key:"outline-focus",glyph:"fit",label:tr("聚焦分支"),hidden:!topic.childIds.length||root||body.branch===topic.id,run:run(()=>outlineEditor.focusBranch(topic.id))},
-      {key:"outline-locate",glyph:"locate",label:tr("定位到脑图"),run:run(()=>outlineEditor.close(true))},history,
+    output:batch?undefined:menuBranch("outline-markdown","Markdown",markdown),
+    structure:[order,history],
+    actions:[
+      ...(!batch&&!locked?[
+        {key:"outline-child",label:tr("新增子主题"),shortcut:shortcutLabel("mind-child"),run:run(()=>outlineEditor.edit(topic.id,"child"))},
+        {key:"outline-sibling",label:tr("新增同级主题"),hidden:root,shortcut:shortcutLabel("mind-sibling"),run:run(()=>outlineEditor.edit(topic.id,"sibling"))},
+      ]:[]),
+      {key:"outline-multi",label:body.multi||batch?tr("结束多选"):tr("多选主题"),run:run(()=>outlineEditor.toggleMulti())},
+      ...(!batch?[
+        !locked||topic.note?noteMenuItem({objectId:ref.mapId,topicId:topic.id},topic.note):undefined,
+        {key:"outline-fold",label:expanded?tr("折叠分支"):tr("展开分支"),hidden:!topic.childIds.length,run:run(()=>outlineEditor.fold(topic.id))},
+        {key:"outline-focus",label:tr("聚焦分支"),hidden:!topic.childIds.length||root||body.branch===topic.id,run:run(()=>outlineEditor.focusBranch(topic.id))},
+        {key:"outline-locate",label:tr("定位到脑图"),run:run(()=>outlineEditor.close(true))},
+      ]:[]),
     ],
     remove:locked||protectedRoot?undefined:{key:"outline-delete",label:batch?tr("删除所选分支"):tr("删除分支"),shortcut:shortcutLabel("delete"),run:run(()=>outlineEditor.remove())},
   });
@@ -3842,31 +3853,30 @@ function openTopicMenu(ref:TopicRef,client:Point,anchor:"pointer"|"control"="poi
     run();
   };
   const clipboard=(action:"cut"|"copy"|"paste",label:string):MenuEntry=>({
-    key:action,label,glyph:action,shortcut:copyRange?undefined:shortcutLabel(action),disabled:action==="cut"&&root,
+    key:action,label,shortcut:copyRange?undefined:shortcutLabel(action),disabled:action==="cut"&&root,
     run:runOnTopic(()=>void topicClipboardAction(action,ref)),
   });
   const copy=clipboard("copy",tr("复制节点"));
-  const markdown={key:"copy-markdown",glyph:"copy-board-markdown",label:tr("复制为 Markdown"),run:runOnTopic(()=>void copyAsMarkdown(ref.mapId,ref.topicId))};
+  const markdown={key:"copy-markdown",label:tr("复制为 Markdown"),run:runOnTopic(()=>void copyAsMarkdown(ref.mapId,ref.topicId))};
   const items=selectionMenu({
     copy:copyRange?copySelectionItem(tr("复制所选节点")):copy,cut:clipboard("cut",tr("剪切节点")),paste:clipboard("paste",tr("粘贴为子节点")),
-    output:[selectionOutput(...(copyRange?[copy,markdown]:[markdown])),
-      {key:"save-component",glyph:"component",label:tr("保存为组件…"),run:()=>{
-        dismissArrange(true);
-        if(generation!==editor.generation||map!==getMap(editor,ref.mapId))return;
-        if(!copyRange)editor.select(ref.mapId);
-        openInteractions(false,"components",ref.mapId);
-      }}],
-    layers:[{key:"layer-scope",separator:true,label:copyRange?tr("所选脑图的图层顺序"):tr("整张脑图的图层顺序")},...arrangeItems(layerArrangeGroup)],
-    editing:[[
-      {key:"edit-topic",glyph:"edit",label:tr("编辑文字"),shortcut:shortcutLabel("mind-edit"),run:runOnTopic(()=>requestTopic())},
-      {key:"child-topic",glyph:"child",label:tr("新增子主题"),shortcut:shortcutLabel("mind-child"),run:runOnTopic(()=>requestTopic("child"))},
-      {key:"sibling-topic",glyph:"sibling",label:tr("新增同级主题"),hidden:root,shortcut:shortcutLabel("mind-sibling"),run:runOnTopic(()=>requestTopic("sibling"))},
-    ],[{key:"to-markdown",glyph:"document",label:tr("转换为 Markdown 文档"),hidden:!root,run:runOnTopic(()=>convertMarkdownObject(ref.mapId,"markdown"))}]],
-    details:[
+    output:selectionOutput({key:"save-component",label:tr("保存为组件…"),run:()=>{
+      dismissArrange(true);
+      if(generation!==editor.generation||map!==getMap(editor,ref.mapId))return;
+      if(!copyRange)editor.select(ref.mapId);
+      openInteractions(false,"components",ref.mapId);
+    }},...(copyRange?[copy,markdown]:[markdown])),
+    layerLabel:copyRange?tr("所选脑图的图层"):tr("整张脑图的图层"),layers:arrangeItems(layerArrangeGroup),
+    visibility:layers&&!copyRange?{key:"visibility",label:tr("隐藏整张脑图"),shortcut:shortcutLabel("layer-hide"),
+      run:runOnTopic(()=>changeVisibility([ref.mapId],false))}:undefined,
+    actions:[
+      {key:"child-topic",label:tr("新增子主题"),shortcut:shortcutLabel("mind-child"),run:runOnTopic(()=>requestTopic("child"))},
+      {key:"sibling-topic",label:tr("新增同级主题"),hidden:root,shortcut:shortcutLabel("mind-sibling"),run:runOnTopic(()=>requestTopic("sibling"))},
       noteMenuItem({objectId:ref.mapId,topicId:ref.topicId},topic.note),
-      {key:"completion",glyph:"check",label:completion.label,shortcut:shortcutLabel("mind-complete"),run:runOnTopic(()=>changeTopicCompletion(ref,completion.complete))},
+      {key:"completion",label:completion.label,shortcut:shortcutLabel("mind-complete"),run:runOnTopic(()=>changeTopicCompletion(ref,completion.complete))},
+      {key:"to-markdown",label:tr("转换为 Markdown 文档"),hidden:!root,run:runOnTopic(()=>convertMarkdownObject(ref.mapId,"markdown"))},
     ],
-    locks:copyRange?[]:[{key:"lock",glyph:"lock",label:tr("锁定整张脑图"),shortcut:shortcutLabel("lock"),run:runOnTopic(()=>changeObjectLocks(true))}],
+    locks:copyRange?[]:[{key:"lock",label:tr("锁定整张脑图"),shortcut:shortcutLabel("lock"),run:runOnTopic(()=>changeObjectLocks(true))}],
     remove:{key:"delete-topic",label:root?tr("删除整张脑图"):tr("删除此分支"),shortcut:android?undefined:shortcutLabel("delete"),run:runOnTopic(()=>deleteFocusedTopic(ref))},
   });
   showArrange(canvas,items,tr("脑图节点操作"),client);
@@ -3879,6 +3889,7 @@ function openArrange(id:Id|undefined,client:Point,source:HTMLElement,pinIndex?:n
   dismissArrange();
   if(lockControlsBusy())return false;
   formatBar.close();
+  if(avoidance)updateScene();
   const rect=canvas.getBoundingClientRect();
   const point=screenToWorld(clientToScreen(client,{x:rect.left,y:rect.top}),editor.camera);
   if(id!==undefined){
@@ -3887,29 +3898,30 @@ function openArrange(id:Id|undefined,client:Point,source:HTMLElement,pinIndex?:n
   }else{
     if(source!==canvas)return false;
     canvasMenuWorld=point;
-    const item=(key:string,label:string,glyph:string,action:()=>void,shortcut=key):MenuEntry=>({
-      key,label,glyph,shortcut:shortcutLabel(shortcut),
+    const item=(key:string,label:string,action:()=>void,shortcut=key):MenuEntry=>({
+      key,label,shortcut:shortcutLabel(shortcut),
       run:()=>{if(canvasMenuWorld!==point)return;dismissArrange(true);if(!lockControlsBusy())action();}
     });
-    const insert=menuBranch("insert",tr("在此添加"),"plus",[
-      item("node",tr("添加流程节点"),"shapes",()=>{activateSelectionTool();placeProcess(point);},"add-node"),
-      item("picture-node",tr("添加图片流程节点…"),"image",()=>{activateSelectionTool();openPicturePicker({kind:"new-node",at:point});}),
-      item("calendar",tr("添加日历"),"calendar",()=>placeSchedule("calendar",{at:gridTarget(point,editor.activeGrid)})),
-      item("text",tr("添加文字"),"text",()=>{activateSelectionTool();placeCard("sticky",point,"transparent");},"add-text"),
-      item("section",tr("添加区域框"),"section",()=>placeSection(placementBox("section",worldToScreen(point,editor.camera),editor.camera,undefined,editor.activeGrid)),"add-section"),
+    const insert=menuBranch("insert",tr("在此添加"),[
+      item("node",tr("添加流程节点"),()=>{activateSelectionTool();placeProcess(point);},"add-node"),
+      item("picture-node",tr("添加图片流程节点…"),()=>{activateSelectionTool();openPicturePicker({kind:"new-node",at:point});}),
+      item("calendar",tr("添加日历"),()=>placeSchedule("calendar",{at:gridTarget(point,editor.activeGrid)})),
+      item("text",tr("添加文字"),()=>{activateSelectionTool();placeCard("sticky",point,"transparent");},"add-text"),
     ]);
     const visible=editor.doc.order.some(key=>!editor.isHidden(key));
+    const board=menuGroups([
+      editor.doc.order.length?item("copy-board-markdown",tr("复制整张画布为 Markdown"),copyBoardMarkdown):undefined,
+      item("board-notes",tr("画板备注…"),openBoardNotes),
+      editor.programmingEnabled?item("board-program",tr("开发工作台…"),()=>openInteractions(false,"automation")):undefined,
+    ]);
+    const separate=visible&&avoidance?.hasOverlap()?item("separate",tr("分开已有重叠…"),separateObjects):undefined;
     showArrange(source,menuGroups([
-      item("paste",tr("粘贴到此处"),"paste",()=>void desktopClipboard("paste",point)),insert,
-      visible?item("all",tr("全选可见对象"),"select-all",selectBoardObjects,"select-all"):undefined,
-    ],[
-      editor.doc.order.length?item("copy-board-markdown",tr("复制整张画布为 Markdown"),"copy-board-markdown",copyBoardMarkdown):undefined,
-      item("board-notes",tr("画板备注…"),"note",openBoardNotes),
-      editor.programmingEnabled?item("board-program",tr("开发工作台…"),"code",()=>openInteractions(false,"automation")):undefined,
-    ],[
-      visible&&avoidance?item("separate",tr("分开已有重叠…"),"distribute-x",separateObjects):undefined,
-      editor.lockCount?item("unlock-all",tr("解锁全部对象"),"unlock-all",()=>changeObjectLocks(false,true)):undefined,
-      item("fit",tr("查看整板"),"fit",fit),
+      item("paste",tr("粘贴到此处"),()=>void desktopClipboard("paste",point)),insert,
+      visible?item("all",tr("全选可见对象"),selectBoardObjects,"select-all"):undefined,
+    ],separate&&editor.lockCount&&board.length===3?[menuBranch("board",tr("画板操作"),board)]:board,[
+      separate,
+      editor.lockCount?item("unlock-all",tr("解锁全部对象"),()=>changeObjectLocks(false,true)):undefined,
+      item("fit",tr("查看整板"),fit),
     ]),tr("画布操作"),client);
   }
   return true;
@@ -3919,23 +3931,27 @@ function previewDownstream(source=arrangeSource){
   updateScene();
   const plan=downstream.preview();
   const items:MenuEntry[]=plan.state==="planned"?[
-    {key:"apply-downstream",glyph:"check",label:tr("应用排列"),run:()=>{
+    {key:"apply-downstream",label:tr("应用排列"),run:()=>{
       if(!lockControlsBusy()){
         const message=downstream.apply();
         if(message)savedHint=message;
       }
       dismissArrange(true);updateStatus();
     }},
-    {key:"cancel-downstream",glyph:"close",label:tr("取消预览"),run:()=>dismissArrange(true)},
+    {key:"cancel-downstream",label:tr("取消预览"),run:()=>dismissArrange(true)},
   ]:[
     {key:"feedback",status:true,label:plan.message},
-    {key:"cancel-downstream",glyph:"close",label:tr("关闭"),run:()=>dismissArrange(true)},
+    {key:"cancel-downstream",label:tr("关闭"),run:()=>dismissArrange(true)},
   ];
   showArrange(source,items,tr("排列后续节点"),arrangePoint);
 }
-function propertyMenuItems(current:()=>boolean):MenuEntry[]{
+function propertyMenuItems(current:()=>boolean,single?:BoardObject):MenuEntry[]{
+  const flow=single?.kind==="shape"&&!isCard(single)&&!isComponent(single)?single:undefined;
+  const swatch=flow&&(activeTheme==="dark"?darkFlowPaint(flow):{fill:flow.fill,stroke:flow.stroke});
   return formatBar.objectSections.filter(section=>section.key!=="group"&&section.key!=="alignment").map(section=>({
-    key:"properties-"+section.key,glyph:section.key==="label"?"text":"properties",label:section.label+"…",run:()=>{
+    key:"properties-"+section.key,swatch:section.key==="outline"?swatch:undefined,
+    label:section.key==="outline"&&flow?tr("节点外观…"):section.key==="label"&&single?.kind!=="connector"?tr("文字样式…"):
+      section.key==="font"&&!single?tr("统一字体…"):section.label+"…",run:()=>{
       const origin=viewport.getBoundingClientRect(),point=arrangePoint;
       dismissArrange(true);
       if(!point||!current())return;
@@ -3944,25 +3960,42 @@ function propertyMenuItems(current:()=>boolean):MenuEntry[]{
     },
   }));
 }
-function selectionOutput(...additional:MenuEntry[]):MenuEntry{
+function selectionOutput(save?:MenuEntry,...additional:MenuEntry[]):MenuEntry{
   const {generation,selectedIds,selectedTopics,doc}=editor;
   const run=(action:"copy"|"export",format:"png"|"svg")=>()=>{
     dismissArrange(true);
     if(generation!==editor.generation||doc!==editor.doc||selectedIds!==editor.selectedIds||selectedTopics!==editor.selectedTopics)return;
     void selectionImage(action,format);
   };
-  return menuBranch("export-selection",tr("复制与导出"),"upload",[
+  return menuBranch("export-selection",tr("复制与导出"),[
+    {key:"copy-selection-png",label:tr("复制为 PNG"),run:run("copy","png")},
+    {key:"copy-selection-svg",label:tr("复制为 SVG"),run:run("copy","svg")},
     ...additional,
-    {key:"copy-selection-png",glyph:"copy",label:tr("复制为 PNG"),run:run("copy","png")},
-    {key:"copy-selection-svg",glyph:"copy",label:tr("复制为 SVG"),run:run("copy","svg")},
   ],[
-    {key:"export-selection-png",glyph:"upload",label:tr("导出为 PNG…"),run:run("export","png")},
-    {key:"export-selection-svg",glyph:"upload",label:tr("导出为 SVG…"),run:run("export","svg")},
-  ]);
+    {key:"export-selection-png",label:tr("导出为 PNG…"),run:run("export","png")},
+    {key:"export-selection-svg",label:tr("导出为 SVG…"),run:run("export","svg")},
+  ],[save]);
+}
+function objectDeleteLabel(item:BoardObject):string{
+  if(isComponent(item))return tr("删除组件");
+  if(isCard(item))return item.content.kind==="markdown"?tr("删除文档"):tr("删除便签");
+  switch(item.kind){
+    case "shape":return tr("删除节点");
+    case "connector":return tr("删除连线");
+    case "image":return tr("删除图片");
+    case "attachment":return tr("删除附件");
+    case "section":return tr("删除区域框");
+    case "calendar":return tr("删除日历");
+    case "ink":return tr("删除笔迹");
+    case "path":return tr("删除路径");
+    case "table":return tr("删除表格");
+    case "text":return tr("删除文字");
+    case "mindmap":return tr("删除整张脑图");
+  }
 }
 function objectMenu(id:Id,pasteAt?:Point,pinIndex?:number):MenuEntry[]{
   activateSelectionTool();
-  if(editor.isHidden(id))return [{key:"visibility",glyph:"visibility",label:restoreCaption(id),run:()=>{
+  if(editor.isHidden(id))return [{key:"visibility",label:restoreCaption(id),run:()=>{
     dismissArrange(true);if(editor.isHidden(id))changeVisibility([id],true);
   }}];
   if(!editor.selectedIds.includes(id))editor.select(id);
@@ -3974,8 +4007,8 @@ function objectMenu(id:Id,pasteAt?:Point,pinIndex?:number):MenuEntry[]{
     selectedIds===editor.selectedIds&&selectedTopics===editor.selectedTopics&&range===tables.range&&
     lockRevision===editor.lockRevision&&visibilityRevision===editor.visibilityRevision;
   const run=(action:()=>void)=>()=>{dismissArrange(true);if(current())action();};
-  const command=(key:string,label:string,glyph:string,action:()=>void,shortcut=key):MenuEntry=>
-    ({key,label,glyph,shortcut:shortcutLabel(shortcut),run:run(action)});
+  const command=(key:string,label:string,action:()=>void,shortcut=key):MenuEntry=>
+    ({key,label,shortcut:shortcutLabel(shortcut),run:run(action)});
   const clipboard=(key:"copy"|"cut"|"paste",label:string,disabled=false):MenuEntry=>({
     key,label,disabled,shortcut:shortcutLabel(key),run:run(()=>{
       canvas.focus({preventScroll:true});
@@ -3985,87 +4018,91 @@ function objectMenu(id:Id,pasteAt?:Point,pinIndex?:number):MenuEntry[]{
   const properties:MenuEntry[]=[];
   if(!locked){
     if(componentOwned){
-      if(componentInspector&&!zen)properties.push(command("component-properties",tr("组件属性…"),"properties",openMindPanel,"toggle-mind-properties"));
+      if(componentInspector&&!zen)properties.push(command("component-properties",tr("组件属性…"),openMindPanel,"toggle-mind-properties"));
     }else if(mindDockSelection()){
-      if(mindPanelAvailable)properties.push(command("map-properties",tr("脑图属性…"),"properties",openMindPanel,"toggle-mind-properties"));
-    }else if(single?.kind!=="attachment")properties.push(...propertyMenuItems(current));
+      if(mindPanelAvailable)properties.push(command("map-properties",tr("脑图属性…"),openMindPanel,"toggle-mind-properties"));
+    }else if(single?.kind!=="attachment")properties.push(...propertyMenuItems(current,single));
   }
-  const edit:MenuEntry[]=[],options:MenuEntry[]=[],output:MenuEntry[]=[],layout:MenuEntry[]=[],regions:MenuEntry[]=[],locks:MenuEntry[]=[];
+  const edit:MenuEntry[]=[],options:MenuEntry[]=[],output:MenuEntry[]=[],layout:MenuEntry[]=[],structure:MenuEntry[]=[],locks:MenuEntry[]=[];
   let note:MenuEntry|undefined;
   // Commands that would operate on just one hit member do not belong to the group.
   if(single){
     const ref={objectId:id,...(single.kind==="mindmap"?{topicId:single.rootId}:{})};
     const target=elementNoteTarget(doc,ref);
     if(target&&(!locked||target.note))note=noteMenuItem(ref,target.note);
-    if(single.kind==="attachment")edit.push(command("download-attachment",tr("下载附件"),"import",()=>downloadAttachment(id)));
+    if(single.kind==="attachment")edit.push(command("download-attachment",tr("下载附件"),()=>downloadAttachment(id)));
     if(single.kind==="mindmap"||isCard(single)&&single.content.kind==="markdown"){
       const map=single.kind==="mindmap";
-      output.push(command("copy-markdown",tr("复制为 Markdown"),"copy-board-markdown",()=>void copyAsMarkdown(id)));
-      if(!locked)options.push(command("convert-markdown",map?tr("转换为 Markdown 文档"):tr("转换为脑图"),map?"document":"mind",
+      output.push(command("copy-markdown",tr("复制为 Markdown"),()=>void copyAsMarkdown(id)));
+      if(!locked)options.push(command("convert-markdown",map?tr("转换为 Markdown 文档"):tr("转换为脑图"),
         ()=>convertMarkdownObject(id,map?"markdown":"mindmap")));
     }
-    if(single.kind==="section")regions.push(command("select-section-contents",tr("选择区域内对象"),"select-all",()=>selectSectionContents(single)));
+    if(single.kind==="section")edit.push(command("select-section-contents",tr("选择区域内对象"),()=>selectSectionContents(single)));
     if(!locked){
-      if(single.kind==="text"||single.kind==="calendar"||single.kind==="section"||single.kind==="shape"&&!isComponent(single)){
-        const label=single.kind==="calendar"?tr("编辑日程"):single.kind==="section"?tr("编辑区域信息"):
-          isCard(single)?single.content.kind==="markdown"?tr("编辑文档"):tr("编辑便签"):tr("编辑文字");
-        edit.push(command("edit",label,"edit",()=>editCaption(single)));
-      }
+      if(single.kind==="calendar"||single.kind==="section")
+        edit.unshift(command("edit",single.kind==="calendar"?tr("编辑日程"):tr("编辑区域信息"),()=>editCaption(single)));
+      if(single.kind==="path")edit.push(command("path-edit",tr("编辑顶点"),()=>beginPathMode(single)));
       if(single.kind==="table"){
-        edit.push(command("edit",tr("编辑单元格"),"edit",()=>tables.startEdit()));
-        if(range)edit.push(command("select-all",tr("选择整张表格"),"table",()=>tables.select()));
+        edit.push(command("edit",tr("编辑单元格"),()=>tables.startEdit()));
+        if(range)edit.push(command("select-all",tr("选择整张表格"),()=>tables.select()));
       }
       const conversion=textConversionTarget(single);
-      if(conversion)options.push(command("convert-text",textConversionLabels[conversion],"sticky",()=>convertTextObject(id,conversion)));
+      if(conversion)options.push(command("convert-text",textConversionLabels[conversion],()=>convertTextObject(id,conversion)));
       if(single.kind==="image"&&imageOptions){
-        options.push(
-          {...command("image-ratio",tr("锁定比例"),"ratio",imageOptions.toggleRatio),checked:single.lockAspect!==false},
-          command("image-restore",tr("恢复原始比例"),"undo",imageOptions.restoreRatio),
-          {...command("image-shadow",tr("图片阴影"),"shadow",imageOptions.toggleShadow),checked:single.shadow!==false},
-        );
+        const asset=doc.assets[single.assetId];
+        edit.push({...command("image-ratio",tr("锁定比例"),imageOptions.toggleRatio),checked:single.lockAspect!==false});
+        if(isImageAsset(asset)&&imageCompanion(single,asset,"width",single.width,true)!==single.height)
+          edit.push(command("image-restore",tr("恢复原始比例"),imageOptions.restoreRatio));
+        edit.push({...command("image-shadow",tr("图片阴影"),imageOptions.toggleShadow),checked:single.shadow!==false});
       }
       if(single.kind==="shape"&&!isCard(single)&&!isComponent(single)){
-        options.push(command("node-image",single.assetId?tr("替换节点图片…"):tr("添加节点图片…"),"image",()=>openPicturePicker({kind:"node",id})));
-        if(single.assetId)options.push(command("remove-node-image",tr("移除节点图片"),"minus",()=>removeNodePicture(id)));
-        layout.push({key:"downstream",label:tr("排列后续节点…"),glyph:"connect",shortcut:shortcutLabel("layout-downstream"),run:()=>{
+        const label=properties.findIndex(item=>item.key==="properties-label");
+        structure.push(menuBranch("node-content",tr("文字与图片"),[
+          label<0?undefined:properties.splice(label,1)[0],
+          command("node-image",single.assetId?tr("替换节点图片…"):tr("添加节点图片…"),()=>openPicturePicker({kind:"node",id})),
+          single.assetId?command("remove-node-image",tr("移除节点图片"),()=>removeNodePicture(id)):undefined,
+        ]));
+        layout.push({key:"downstream",label:tr("排列后续节点…"),shortcut:shortcutLabel("layout-downstream"),run:()=>{
           if(current())previewDownstream();else dismissArrange(true);
         }});
       }
     }
   }
-  if(selectedIds.some(key=>doc.objects[key]?.kind!=="section"))
-    regions.push(command("wrap-section",tr("为所选对象创建区域框"),"wrap-section",wrapSelectionInSection));
-  const groups=availableGroupActions().map(action=>({
-    key:"group-"+action,glyph:action,group:action,label:groupLabel(action),shortcut:groupKey(action),
-    run:run(()=>invokeGroup(action,action==="enter"?id:undefined)),
+  const groups=availableGroupActions().filter(action=>action!=="enter").map(action=>({
+    key:"group-"+action,group:action,label:groupLabel(action),shortcut:groupKey(action),
+    run:run(()=>invokeGroup(action)),
   }));
   if(!pin&&!selectedTopics.size&&!range){
     const all=editor.lockedSelectionCount===selectedIds.length;
-    if(!all)locks.push(command("lock",tr("锁定所选对象"),"lock",()=>changeObjectLocks(true)));
-    if(locked)locks.push(command("unlock",tr("解锁所选对象"),"unlock",()=>changeObjectLocks(false),all?"lock":""));
+    if(!all)locks.push(command("lock",tr("锁定所选对象"),()=>changeObjectLocks(true)));
+    if(locked)locks.push(command("unlock",tr("解锁所选对象"),()=>changeObjectLocks(false),all?"lock":""));
   }
   const multiple=selectedIds.length>1;
-  if(!locked&&multiple&&selectedIds.every(key=>{
+  if(!locked&&multiple&&!editor.selectedGroup&&selectedIds.every(key=>{
     const obj=doc.objects[key];
     return obj.kind==="connector"||obj.kind==="shape"&&!isCard(obj)&&!isComponent(obj);
   })&&selectedIds.filter(key=>doc.objects[key].kind==="shape").length>=2){
     const history=editor.history;
-    layout.push({key:"layout",label:tr("按连接关系整理所选流程"),glyph:"connect",shortcut:shortcutLabel("layout"),flowLayout:"true",
+    layout.push({key:"layout",label:tr("按连接关系整理所选流程"),shortcut:shortcutLabel("layout"),flowLayout:"true",
       run:()=>applyMenuLayout(current()&&history===editor.history)});
   }
-  if(avoidance&&!locked)layout.push(command("separate",tr("分开已有重叠…"),"distribute-x",separateObjects));
+  if(!locked&&avoidance?.hasOverlap())layout.push(command("separate",tr("分开已有重叠…"),separateObjects));
+  const group=editor.selectedGroup;
+  const remove=group?tr("删除整个分组"):single?objectDeleteLabel(single):tr("删除 ")+editor.selectedElementCount+tr(" 个对象");
   return selectionMenu({
     copy:clipboard("copy",range?tr("复制单元格"):single?.kind==="image"?tr("复制原图"):tr("复制")),
     cut:clipboard("cut",range?tr("剪切单元格"):tr("剪切"),locked),paste:clipboard("paste",tr("粘贴"),!!range&&locked),
-    duplicate:range?undefined:command("duplicate",tr("创建副本"),"duplicate",duplicateSelection),
-    output:[selectionOutput(...output),command("save-component",tr("保存为组件…"),"component",()=>openInteractions(false,"components",id))],
-    layers:arrangeItems(layerArrangeGroup),
-    visibility:layers?command("visibility",multiple?tr("隐藏所选图层"):tr("隐藏此层"),"visibility",()=>changeVisibility(selectedIds,false),"layer-hide"):undefined,
+    duplicate:range?undefined:command("duplicate",tr("创建副本"),duplicateSelection),
+    output:selectionOutput(command("save-component",tr("保存为组件…"),()=>openInteractions(false,"components",id)),...output),
+    actions:[...groups,...edit,...properties,...options,note],moreLabel:multiple?tr("文字与外观"):undefined,
+    structure,layers:arrangeItems(layerArrangeGroup),
+    layerTools:single||group?layout:undefined,layerLabel:(single||group)&&layout.length?tr("图层与排列"):undefined,
+    visibility:layers?command("visibility",multiple?tr("隐藏所选图层"):tr("隐藏此层"),()=>changeVisibility(selectedIds,false),"layer-hide"):undefined,
     geometry:multiple&&!editor.selectedGroup&&!locked&&!selectedTopics.size?geometryArrangeGroups.map(group=>arrangeItems(group)):undefined,
-    layout,groups,regions,editing:[edit,properties,options],details:[note],locks,
-    remove:locked?undefined:pin?command("pin",tr("删除此拐点"),"delete",()=>flow.removeSelectedWaypoint(),"delete"):
-      range?command("clear-cells",tr("清空单元格"),"delete",()=>tables.clearCells(),"delete"):
-      command("delete-selection",tr("删除所选对象"),"delete",()=>deleteBoardSelection(editor),"delete"),
+    layout:multiple&&!group?layout:undefined,locks,
+    remove:locked?undefined:pin?command("pin",tr("删除此拐点"),()=>flow.removeSelectedWaypoint(),"delete"):
+      range?command("clear-cells",tr("清空单元格"),()=>tables.clearCells(),"delete"):
+      command("delete-selection",remove,()=>deleteBoardSelection(editor),"delete"),
   });
 }
 function enabledMenuItems(menu:HTMLElement){
@@ -4077,13 +4114,13 @@ function focusArrange(menu:HTMLElement){
   (first??menu).focus({preventScroll:true});first?.scrollIntoView({block:"nearest"});
 }
 function applyMenuLayout(current:boolean){
-  if(arrangeSubmenu.hidden)return;
+  const menu=arrangeSubmenu.hidden?ui.menu:ui.submenu;
   if(!current){
     dismissArrange(true);savedHint=tr("选区或画板已变化，请重新打开菜单。");updateStatus();return;
   }
   updateScene();const result=layoutSelectedFlow(editor,projector);
   if(result.state==="refused"){
-    present(()=>ui.submenu.set(ui.submenu.read().flatMap(item=>item.status?[]:
+    present(()=>menu.set(menu.read().flatMap(item=>item.status?[]:
       item.flowLayout?[{...item,description:"flow-layout-feedback"},{key:"feedback",status:true,label:result.message}]:[item])));
     placeArrange();required("flow-layout-feedback").scrollIntoView({block:"nearest"});return;
   }
@@ -4314,6 +4351,7 @@ function insideSelectionFrame(point:Point){
     point.x>=frame.min.x&&point.x<=frame.max.x&&point.y>=frame.min.y&&point.y<=frame.max.y;
 }
 function openCanvasContextMenu(point:Point,client:Point,touch=false){
+  if(multiSelect){activateSelectionTool();updateChrome();}
   const topic=editor.tool==="select"&&!space&&!inkArmed&&!textArmed&&!paths.mode&&!mind.armed&&!flow.working&&(!flow.mode||flow.mode==="connect")?
     mind.at(point,touch):undefined;
   if(topic&&openTopicMenu(topic,client))return;
@@ -4327,11 +4365,13 @@ function openCanvasContextMenu(point:Point,client:Point,touch=false){
     if(lockControlsBusy())return;
     formatBar.close();
     const topicsOnly=editor.selectedIds.every(key=>editor.selectedTopics.has(key));
-    showArrange(canvas,[{...copySelectionItem(topicsOnly?tr("复制所选节点"):tr("复制所选对象")),glyph:"copy"},selectionOutput()],tr("选区操作"),client);
+    showArrange(canvas,selectionMenu({copy:copySelectionItem(topicsOnly?tr("复制所选节点"):tr("复制所选对象")),output:selectionOutput()}),tr("选区操作"),client);
     return;
   }
   openArrange(id,client,canvas,pin?.index);
 }
+if(layers)bindTouchMenu(layers,".layer",lifetime.signal);
+bindTouchMenu(outlineEditor.root,"[data-outline-topic]",lifetime.signal);
 ui.on("layers","contextmenu",event=>{
   const row=keyboardLayer(event.target);
   if(!row)return;
@@ -5846,7 +5886,7 @@ function selectedNoteRef():ElementNoteRef|undefined{
 }
 function noteMenuItem(ref:ElementNoteRef,note?:string):MenuEntry{
   const generation=editor.generation;
-  return {key:"element-note",glyph:"note",label:note?tr("查看备注…"):tr("添加备注…"),disabled:!note&&editor.isLocked(ref.objectId),run:()=>{
+  return {key:"element-note",label:note?tr("查看备注…"):tr("添加备注…"),disabled:!note&&editor.isLocked(ref.objectId),run:()=>{
     if(editor.generation===generation)openElementNotes(ref);
     else dismissArrange(true);
   }};

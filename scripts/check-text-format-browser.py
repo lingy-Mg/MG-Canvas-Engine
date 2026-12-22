@@ -5,7 +5,7 @@ from pathlib import Path
 
 from project_test_utils import project_payload
 from playwright.sync_api import expect, sync_playwright
-from workspace_browser_controls import open_header_disclosure, open_mind_section, open_object_actions, open_object_menu, open_object_section, set_workspace_theme
+from workspace_browser_controls import open_header_disclosure, open_mind_section, open_object_menu, open_object_section, set_workspace_theme
 
 
 FIXTURES = Path(__file__).resolve().parents[1] / "docs/fixtures"
@@ -205,7 +205,7 @@ def toolbar(page,original,output):
     control=lambda key: bar.locator(f'.format-strip [data-format="{key}"]')
     expect(bar).to_be_visible()
     expect(control("strike")).to_be_hidden()
-    open_object_actions(page).get_by_role("menuitem",name="编辑文字",exact=True).click()
+    page.locator("#canvas").press("F2")
     edit=page.locator("textarea.inline-text")
     text="文字 Ag 0123456789\n第二行中文 Mixed 09"
     edit.fill(text)
@@ -235,12 +235,12 @@ def toolbar(page,original,output):
     page.locator("#undo").click()
     assert export_board(page)["document"]["objects"]["digits"]==original
     select(page,"digits")
-    open_object_actions(page).get_by_role("menuitem",name="编辑文字",exact=True).click()
+    page.locator("#canvas").press("F2")
     edit.fill("主动取消这次修改")
     page.locator(".inline-actions").get_by_role("button",name="取消").click()
     assert export_board(page)["document"]["objects"]["digits"]==original
     select(page,"digits")
-    open_object_actions(page).get_by_role("menuitem",name="编辑文字",exact=True).click()
+    page.locator("#canvas").press("F2")
     edit.fill(text)
     group(page,"选择字体")
     bar.get_by_role("button",name="思源宋体",exact=True).click()
@@ -301,8 +301,6 @@ def other_panels(page):
             elif name!="imageAspectLock":group(page,{"radius":"外观","strokeWidth":"外观","connectorRoute":"连线样式","selectedInkWidth":"笔迹样式"}.get(name,"路径样式"))
             if name=="imageAspectLock":
                 shell=open_object_menu(page)
-                shell.get_by_role("menuitem",name="编辑与属性").click()
-                shell=page.locator("#arrange-submenu")
                 field=shell.get_by_role("menuitemcheckbox",name="锁定比例")
             else:
                 shell=page.locator("#inspector")

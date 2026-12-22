@@ -99,7 +99,7 @@ def check(page, preview, shots):
         frame()
 
     menu = page.locator("#arrange-menu")
-    layout = menu.get_by_role("menuitem", name="尺寸与排布", exact=True)
+    layout = menu.get_by_role("menuitem", name="图层与排列", exact=True)
     preview_action = page.locator("#arrange-submenu").get_by_role("menuitem", name="排列后续节点…", exact=True)
     apply = menu.get_by_role("menuitem", name="应用排列", exact=True)
     close = menu.get_by_role("menuitem", name="关闭", exact=True)

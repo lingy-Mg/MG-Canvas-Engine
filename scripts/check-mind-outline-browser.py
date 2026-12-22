@@ -242,7 +242,7 @@ def check(page, preview, shots):
     locked_note.press("Escape")
     expect(row("calendar")).to_be_focused()
     row("calendar").click(button="right")
-    expect(page.get_by_role("menuitem", name="编辑与属性")).to_have_count(0)
+    expect(page.get_by_role("menuitem", name="新增子主题")).to_have_count(0)
     expect(page.get_by_role("menuitem", name="剪切分支")).to_be_disabled()
     open_menu_group(page, "Markdown")
     page.get_by_role("menuitem", name="复制此分支为 Markdown").click()
@@ -378,7 +378,7 @@ def check(page, preview, shots):
     expect(row("calendar")).to_have_count(0)
     expect(row("archive")).to_have_attribute("aria-expanded", "false")
     button("更多").click()
-    page.get_by_role("menuitem", name="定位到脑图").click()
+    open_menu_group(page, "更多操作").get_by_role("menuitem", name="定位到脑图").click()
     expect(canvas).to_be_focused()
     assert page.evaluate("""async()=> (await mgCanvasTools.callTool('canvas_read',{scope:'selection'}))
       .structuredContent.selection.focusedTopic""") == {"mapId": map_id, "topicId": "archive"}
@@ -439,7 +439,12 @@ def check(page, preview, shots):
     assert commands.evaluate("e => e.scrollLeft == 0")
     assert button("脑图").evaluate("b => document.elementFromPoint(b.getBoundingClientRect().x + 5, b.getBoundingClientRect().y + 5) === b")
     button("更多").click()
+    more = page.get_by_role("menuitem", name="更多操作")
+    if more.is_visible():
+        more.click()
     expect(page.get_by_role("menuitem", name="定位到脑图")).to_be_visible()
+    if page.locator("#arrange-submenu").is_visible():
+        page.keyboard.press("Escape")
     if workbench.locator('button[aria-label="撤销"]:enabled,button[aria-label="重做"]:enabled').count():
         expect(open_menu_group(page, "撤销与重做").get_by_role("menuitem", name="撤销", exact=True)).to_be_visible()
         page.keyboard.press("Escape")
@@ -456,7 +461,14 @@ def check(page, preview, shots):
           return !box.width || box.width>=44 && box.height>=44 && box.left>=0 && box.right<=innerWidth;
         })"""), width
     screenshot("outline-touch")
-    row("archive").locator(".mind-outline-more").click()
+    caption = row("archive").locator(".mind-outline-caption")
+    caption.scroll_into_view_if_needed()
+    box = caption.bounding_box()
+    touch.send("Input.dispatchTouchEvent", {"type":"touchStart", "touchPoints":[{"x":box["x"]+6, "y":box["y"]+6}]})
+    page.wait_for_timeout(550)
+    touch.send("Input.dispatchTouchEvent", {"type":"touchEnd", "touchPoints":[]})
+    expect(page.locator("#arrange-menu [data-quick]")).to_have_count(3)
+    expect(page.get_by_role("menuitem", name="编辑文字")).to_have_count(0)
     page.get_by_role("menuitem", name="多选主题").click()
     row("booking").click()
     expect(tree.locator('[aria-selected="true"]')).to_have_count(2)

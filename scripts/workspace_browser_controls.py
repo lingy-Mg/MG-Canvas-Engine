@@ -45,13 +45,19 @@ def open_object_section(page, name):
     if trigger.is_visible():
         trigger.click()
     else:
-        open_object_actions(page).get_by_role("menuitem", name=name+"…", exact=True).click()
+        menu = open_object_menu(page)
+        if menu.locator('[data-menu-key="object-actions"]').count() and not menu.get_by_role("menuitem", name=name+"…", exact=True).count():
+            menu = open_menu_group(page, "文字与外观")
+        if name == "节点文字" and menu.locator('[data-menu-key="node-content"]').count():
+            menu = open_menu_group(page, "文字与图片")
+            name = "文字样式"
+        elif name == "外观" and menu.locator(".menu-swatch").count():
+            name = "节点外观"
+        elif name == "字体" and menu.locator('[data-menu-key="properties-font"]').count():
+            menu.locator('[data-menu-key="properties-font"]').click()
+            return fields
+        menu.get_by_role("menuitem", name=name+"…", exact=True).click()
     return fields
-
-
-def open_object_actions(page):
-    open_object_menu(page)
-    return open_menu_group(page, "编辑与属性")
 
 
 def open_mind_section(page, name):

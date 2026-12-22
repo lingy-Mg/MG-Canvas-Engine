@@ -7,7 +7,7 @@ from project_test_utils import project_payload
 from playwright.sync_api import expect, sync_playwright
 
 from ai.render_png import local_browser
-from workspace_browser_controls import open_header_disclosure, open_menu_group, set_workspace_theme
+from workspace_browser_controls import open_header_disclosure, set_workspace_theme
 
 
 def check(page, context, preview, screenshots):
@@ -101,7 +101,7 @@ def check(page, context, preview, screenshots):
     table = next(item for item in doc["objects"].values() if item["kind"] == "table")
     assert doc["schemaVersion"] == 7
     page.mouse.click(left + 43, top + 22, button="right")
-    open_menu_group(page, "分组与区域").get_by_role("menuitem", name="选择区域内对象", exact=True).click()
+    page.locator("#arrange-menu").get_by_role("menuitem", name="选择区域内对象", exact=True).click()
     expect(page.locator(".table-controls")).to_be_visible()
     page.mouse.click(left + 115, top + 115)
     expect(page.locator(".table-controls")).to_be_visible()
@@ -139,7 +139,17 @@ def check(page, context, preview, screenshots):
     assert export_board() == doc
 
     page.mouse.click(left + 120, top + 125, button="right")
-    open_menu_group(page, "分组与区域").get_by_role("menuitem", name="为所选对象创建区域框", exact=True).click()
+    expect(page.locator('#arrange-menu [data-menu-key="wrap-section"]')).to_have_count(0)
+    page.keyboard.press("Escape")
+    open_header_disclosure(page, "diagnostics")
+    page.get_by_role("button", name="创作与输入", exact=True).click()
+    page.locator(".shortcut-entry:visible").click()
+    shortcuts = page.locator("#shortcut-settings")
+    shortcuts.locator('[data-action="wrap-section"] .shortcut-key').click()
+    page.keyboard.press("F9")
+    shortcuts.get_by_label("关闭快捷键设置").click()
+    page.keyboard.press("Escape")
+    canvas.press("F9")
     expect(title).to_be_visible()
     wrapped = [obj for obj in export_board()["objects"].values() if obj["id"] not in doc["objects"]]
     assert len(wrapped) == 1 and wrapped[0]["kind"] == "section"

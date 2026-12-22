@@ -7,7 +7,7 @@ from subprocess import check_output
 
 from project_test_utils import project_payload
 from playwright.sync_api import expect, sync_playwright
-from workspace_browser_controls import open_menu_group, open_mind_section, open_object_actions, open_object_menu, set_workspace_theme
+from workspace_browser_controls import open_menu_group, open_mind_section, open_object_menu, set_workspace_theme
 
 
 def check(page, preview, shots, quick_add_only=False):
@@ -559,7 +559,7 @@ def check(page, preview, shots, quick_add_only=False):
     open_object_menu(page)
     open_menu_group(page, "复制与导出").get_by_role("menuitem", name="复制为 Markdown", exact=True).click()
     assert page.evaluate("navigator.clipboard.readText()") == card["label"]
-    open_object_actions(page).get_by_role("menuitem", name="转换为脑图", exact=True).click()
+    open_object_menu(page).get_by_role("menuitem", name="转换为脑图", exact=True).click()
     expect(page.locator("#status")).to_contain_text("已转换为脑图")
 
     def outline(tree, key):
@@ -571,7 +571,6 @@ def check(page, preview, shots, quick_add_only=False):
     page.locator("#undo").click()
     assert current() == card
     page.locator("#canvas").press("Shift+F10")
-    open_menu_group(page, "编辑与属性")
     page.get_by_role("menuitem", name="转换为脑图", exact=True).click()
     expect(page.locator("#status")).to_contain_text("已转换为脑图")
     assert outline(current(), current()["rootId"]) == outline(original, original["rootId"])

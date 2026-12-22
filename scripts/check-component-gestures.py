@@ -92,6 +92,18 @@ def exercise(browser, uri):
 
     # Touch can move an unselected component, or cancel without committing.
     cdp = page.context.new_cdp_session(page)
+    for key, control in (("notify", "input"), ("finish", ".mc-action"), ("name", ".mc-grip")):
+        x, y = center(widget(key).locator(control).first)
+        cdp.send("Input.dispatchTouchEvent", {"type":"touchStart", "touchPoints":[{"x":x,"y":y}]})
+        page.wait_for_timeout(550)
+        cdp.send("Input.dispatchTouchEvent", {"type":"touchEnd", "touchPoints":[]})
+        expect(menu).to_be_visible()
+        expect(menu.locator("[data-quick]")).to_have_count(4)
+        expect(menu.get_by_role("menuitem", name="删除组件")).to_be_visible()
+        expect(widget("notify").locator("input")).to_be_checked()
+        expect(widget("stage").locator("select")).to_have_value("active")
+        page.keyboard.press("Escape")
+
     for end in ("touchCancel", "touchEnd"):
         page.mouse.click(40, 150)
         old = position("note")

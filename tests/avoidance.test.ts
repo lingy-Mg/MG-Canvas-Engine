@@ -289,3 +289,21 @@ test("growth, return and release share the display clock even when the returning
   assert(objectOrigin(c)!.x>260&&objectOrigin(c)!.x<320);
   motion.tick(240);assert(!motion.active);assert(!motion.objects.size);
 });
+
+
+test("overlap command ignores clearance, hidden objects, group interiors and unrelated selections",()=>{
+  const {e,solver}=setup([rect("a",0),rect("b",80),rect("c",185)]);
+  assert(solver.hasOverlap());
+  e.select("c");
+  assert(!solver.hasOverlap());
+  e.select("a");
+  assert(solver.hasOverlap());
+  e.setLayerVisibility(["b"],false);
+  assert(!solver.hasOverlap());
+  e.setLayerVisibility(["b"],true);
+  e.selectObjects(["a","b"]);
+  assert(e.groupSelection());
+  assert(!solver.hasOverlap());
+  assert(e.enterGroup("a"));
+  assert(solver.hasOverlap());
+});

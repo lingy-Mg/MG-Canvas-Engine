@@ -7,7 +7,7 @@ import subprocess
 from tempfile import TemporaryDirectory
 
 from playwright.sync_api import expect, sync_playwright
-from workspace_browser_controls import open_menu_group, open_mind_section, open_object_actions, open_object_menu, open_object_section, set_workspace_theme
+from workspace_browser_controls import open_mind_section, open_object_menu, open_object_section, set_workspace_theme
 from project_test_utils import project_payload
 
 
@@ -108,10 +108,10 @@ def run(page,preview,shots):
             expect(bar.get_by_role("button", name=label, exact=True)).to_be_hidden()
         menu=open_object_menu(p)
         command={"text":"转换为便签","sticky":"设为无底色","markdown":"转换为脑图"}[kind]
-        expect(open_menu_group(p,"编辑与属性").get_by_role("menuitem",name=command,exact=True)).to_be_enabled()
-        p.keyboard.press("Escape")
+        expect(menu.get_by_role("menuitem",name=command,exact=True)).to_be_enabled()
+        expect(menu.get_by_role("menuitem",name="编辑文字")).to_have_count(0)
         if shots:p.screenshot(path=shots/f"context-menu-{kind}.png")
-        menu.get_by_role("menuitem",name="图层",exact=True).press("ArrowRight")
+        menu.get_by_role("menuitem",name="图层顺序",exact=True).press("ArrowRight")
         expect(p.locator("#arrange-submenu").get_by_role("menuitem",name="置于顶层")).to_be_visible()
         p.keyboard.press("Escape")
         expect(menu.get_by_text("变换…",exact=True)).to_have_count(0)
@@ -289,9 +289,10 @@ def migrated(p,shots):
         p.locator("#undo").click();assert state(id)==before,(field,"undo")
         p.locator("#redo").click();assert state(id)==after,(field,"redo")
     choose(p,"qa-picture");menu=open_object_menu(p);submenu=p.locator("#arrange-submenu")
-    shadow=submenu.get_by_role("menuitemcheckbox",name="图片阴影");lock=submenu.get_by_role("menuitemcheckbox",name="锁定比例")
-    picture_options=menu.get_by_role("menuitem",name="编辑与属性",exact=True)
+    shadow=menu.get_by_role("menuitemcheckbox",name="图片阴影");lock=menu.get_by_role("menuitemcheckbox",name="锁定比例")
+    picture_options=menu.get_by_role("menuitem",name="复制与导出",exact=True)
     expect(menu.get_by_text("变换…",exact=True)).to_have_count(0)
+    expect(menu.get_by_role("menuitem",name="恢复原始比例")).to_have_count(0)
     expect(bar).to_be_hidden()
     if shots:p.screenshot(path=shots/"image-context-menu.png")
     picture_options.click()
@@ -302,20 +303,24 @@ def migrated(p,shots):
     if shots:p.screenshot(path=shots/"image-context-submenu.png")
     p.keyboard.press("ArrowLeft")
     expect(picture_options).to_be_focused()
-    picture_options.click()
     expect(shadow).to_be_checked();shadow.click()
     projected=export(p);image=projected["document"]["objects"]["qa-picture"]
     assert image.get("shadow") is False or "qa-picture" in projected.get("shadowlessImages",[])
     assert projected["assets"]==board["assets"]
-    p.locator("#undo").click();open_object_menu(p);picture_options.click();expect(shadow).to_be_checked()
-    p.locator("#redo").click();open_object_menu(p);picture_options.click();expect(shadow).not_to_be_checked()
+    p.locator("#undo").click();open_object_menu(p);expect(shadow).to_be_checked()
+    p.locator("#redo").click();open_object_menu(p);expect(shadow).not_to_be_checked()
     expect(lock).to_be_checked();lock.click();assert state("qa-picture")["lockAspect"] is False
-    open_object_menu(p);picture_options.click()
-    submenu.get_by_role("menuitem",name="恢复原始比例").click()
+    distorted=export(p)
+    distorted["document"]["objects"]["qa-picture"]["height"]+=42
+    load(p,distorted);choose(p,"qa-picture");open_object_menu(p)
+    menu.get_by_role("menuitem",name="恢复原始比例").click()
+    open_object_menu(p)
+    expect(menu.get_by_role("menuitem",name="恢复原始比例")).to_have_count(0)
+    p.keyboard.press("Escape")
     img=state("qa-picture");asset=board["document"]["assets"][img["assetId"]]
     assert abs(img["width"]/img["height"]-asset["pixelWidth"]/asset["pixelHeight"])<.022
     saved=export(p,disk=True);load(p,saved);choose(p,"qa-picture")
-    open_object_menu(p);picture_options.click();expect(shadow).not_to_be_checked();expect(lock).not_to_be_checked()
+    open_object_menu(p);expect(shadow).not_to_be_checked();expect(lock).not_to_be_checked()
     p.keyboard.press("Escape");p.keyboard.press("Escape")
     for id,group,marker in [("flow-first","端点与折点","端点"),("flow-submit","节点文字","节点文字"),("closed-path","路径样式","填充")]:
         choose(p,id);open_group(group);expect(options).to_contain_text(marker)
@@ -376,10 +381,10 @@ def migrated(p,shots):
     align.click();expect(submenu.get_by_role("menuitem",name="水平居中")).to_be_enabled()
     expect(submenu.get_by_role("menuitem",name="水平等距分布")).to_have_count(0)
     p.keyboard.press("ArrowLeft");expect(align).to_be_focused()
-    open_menu_group(p,"分组与区域").get_by_role("menuitem",name="创建分组").click()
+    menu.get_by_role("menuitem",name="创建分组").click()
     assert export(p)["document"]["flowGroups"]["members"]
     open_object_menu(p)
-    open_menu_group(p,"分组与区域").get_by_role("menuitem",name="取消分组").click()
+    menu.get_by_role("menuitem",name="取消分组").click()
     for id,group in [("flow-submit","外观"),("flow-first","端点与折点"),("open-path","路径样式"),("sample-ink","笔迹样式")]:
         p.set_viewport_size({"width":320,"height":640});p.locator("#fit").click();choose(p,id)
         open_group(group)
@@ -413,7 +418,7 @@ def remounted(browser):
         p.goto(origin);p.evaluate("mountEditor()");ready(p);choose(p,"mind-heading")
         bar=p.locator("#text-format-bar")
         old_button=bar.get_by_role("button",name="24 像素",exact=True).element_handle()
-        open_object_actions(p).get_by_role("menuitem",name="编辑文字",exact=True).click()
+        p.locator("#canvas").press("F2")
         field=p.get_by_role("textbox",name="独立文字内容")
         expect(field).to_be_focused();field.fill("重挂后保留的输入");old_input=field.element_handle()
         p.evaluate("unmountEditor();mountEditor()");ready(p)

@@ -95,6 +95,7 @@ def check(browser, url):
         page.locator("#fit").click()
         canvas = page.locator("#canvas")
         canvas.click(button="right")
+        page.get_by_role("menuitem", name="复制与导出").click()
         page.get_by_text("保存为组件…",exact=True).click()
         dialog.get_by_label("保存名称").fill("单图")
         button(dialog,"保存到项目").click()
@@ -130,6 +131,7 @@ def check(browser, url):
         x = box["x"]+view["offset"]["x"]+100*view["zoom"]
         y = box["y"]+view["offset"]["y"]+200*view["zoom"]
         page.mouse.click(x,y,button="right")
+        page.get_by_role("menuitem", name="复制与导出").click()
         page.get_by_text("保存为组件…",exact=True).click()
         dialog.get_by_label("保存名称").fill("整张脑图")
         button(dialog,"保存到项目").click()
@@ -196,6 +198,7 @@ def check(browser, url):
         page.locator("#fit").click()
         bounds = page.locator("#canvas").bounding_box()
         page.mouse.click(bounds["x"]+bounds["width"]*.42, bounds["y"]+bounds["height"]*.47, button="right")
+        page.get_by_role("menuitem", name="复制与导出").click()
         page.get_by_text("保存为组件…", exact=True).click()
         dialog.get_by_label("保存名称").fill("01 · 媒体组合")
         button(dialog, "保存到项目").click()

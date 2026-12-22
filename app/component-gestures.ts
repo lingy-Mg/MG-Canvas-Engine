@@ -1,4 +1,5 @@
 import {isComponent,type Component} from "../features/components.ts";
+import {bindTouchMenu} from "./touch-menu.ts";
 import type {Host} from "./interaction-ui.ts";
 
 /** Buttons activate on release. Defer dragging until the pointer has travelled,
@@ -8,7 +9,9 @@ export function componentGestures(host:Host,layer:HTMLElement,edit:(item:Compone
   let press:{id:number;key:string;x:number;y:number;shift:boolean;select:boolean;generation:number}|undefined;
   const reset=()=>{press=undefined;};
   const widget=(event:Event)=>(event.target as Element).closest<HTMLElement>(".mc-widget");
+  bindTouchMenu(layer,".mc-widget",signal);
   layer.addEventListener("contextmenu",event=>{
+    if(event.pointerType==="touch"&&(event.target as Element).closest("textarea,select,input:not([type=checkbox],[type=radio])"))return;
     const id=widget(event)?.dataset.id;
     if(!id)return;
     event.preventDefault();reset();

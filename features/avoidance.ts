@@ -14,7 +14,7 @@ type Axis=typeof axes[number];
 type Direction={axis:Axis;sign:number};
 type Body=Obstacle&{offset:Point;direction?:Direction};
 
-function separated(points:readonly Point[],a:Footprint,b:Footprint,d:Point){
+function separated(points:readonly Point[],a:Footprint,b:Footprint,d:Point,gap:number){
   for(let i=0;i<points.length;i++){
     const p=points[i],q=points[(i+1)%points.length],x=q.y-p.y,y=p.x-q.x;
     if(!x||!y)continue; // World axes were checked by the broad phase.
@@ -28,19 +28,19 @@ function separated(points:readonly Point[],a:Footprint,b:Footprint,d:Point){
       return [lo,hi];
     };
     const [l,r]=interval(a),[u,v]=interval(b),t=x*d.x+y*d.y;
-    const margin=(objectGap+(a.stroke??0)+(b.stroke??0))*Math.hypot(x,y);
+    const margin=(gap+(a.stroke??0)+(b.stroke??0))*Math.hypot(x,y);
     if(l+t>=v+margin||u>=r+t+margin)return true;
   }
   return false;
 }
-export function touches(a:Footprint,da:Point,b:Footprint,db:Point){
+export function touches(a:Footprint,da:Point,b:Footprint,db:Point,gap=objectGap){
   for(const k of axes){
     const d=da[k]-db[k];
-    if(a.min[k]+d>=b.max[k]+objectGap||b.min[k]>=a.max[k]+d+objectGap)return false;
+    if(a.min[k]+d>=b.max[k]+gap||b.min[k]>=a.max[k]+d+gap)return false;
   }
   if(!a.outline&&!b.outline)return true;
   const d={x:da.x-db.x,y:da.y-db.y};
-  return !(a.outline&&separated(a.outline,a,b,d)||b.outline&&separated(b.outline,a,b,d));
+  return !(a.outline&&separated(a.outline,a,b,d,gap)||b.outline&&separated(b.outline,a,b,d,gap));
 }
 
 /** Propagate only unmet separation along a contact chain. Bodies in the

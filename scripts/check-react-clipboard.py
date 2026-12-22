@@ -359,13 +359,13 @@ def verify(page):
     assert item["at"] == world(view, {"x": view["width"] / 2, "y": view["height"] / 2})
 
     canvas.press("Shift+F10")
-    open_menu_group(page, "编辑与属性").get_by_role("menuitem", name="设为无底色", exact=True).click()
+    page.locator("#arrange-menu").get_by_role("menuitem", name="设为无底色", exact=True).click()
     expect(status).to_contain_text("已设为无底色")
     expect(canvas).to_be_focused()
     converted = new_item()
     assert converted == dict(item, fill="transparent", strokeWidth=0)
     canvas.press("Shift+F10")
-    open_menu_group(page, "编辑与属性").get_by_role("menuitem", name="恢复浅黄纸色", exact=True).click()
+    page.locator("#arrange-menu").get_by_role("menuitem", name="恢复浅黄纸色", exact=True).click()
     expect(status).to_contain_text("已恢复浅黄纸色")
     restored = new_item()
     assert restored == item

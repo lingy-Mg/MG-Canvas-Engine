@@ -2,7 +2,8 @@ import type {BoardDocument,BoardObject,Id} from "../core/document.ts";
 import type {AvoidanceHost} from "./avoidance-host.ts";
 import type {History,Transaction} from "../core/history.ts";
 import type {Point,Rect} from "../core/geometry.ts";
-import {displacement,geometryChanged,separateOverlaps,selectionCorridor,type Displacement,type Footprints} from "../scene/avoidance.ts";
+import {touches} from "../features/avoidance.ts";
+import {displacement,footprint,solid,geometryChanged,separateOverlaps,selectionCorridor,type Displacement,type Footprints} from "../scene/avoidance.ts";
 import type {SceneProjection} from "../scene/projector.ts";
 import {ContactRow} from "../scene/avoidance-row.ts";
 import type {EditorSession} from "./editor.ts";
@@ -192,6 +193,28 @@ export class ObjectAvoidance{
     }
     yield* this.host.prepare(doc);
     return yield* this.stageMoves(base,label,moves());
+  }
+  /** Menu availability uses actual intersections, without the solver's extra clearance. */
+  hasOverlap(){
+    const e=this.editor,{doc,selectedIds,editingGroup}=e;
+    const owner=(id:Id)=>this.host.selectionGroupOf(doc,id,editingGroup)??id;
+    const fixed=new Map<Id,boolean>();
+    for(const id of selectedIds.length?selectedIds:doc.order){
+      const item=doc.objects[id],group=this.scene.group(id);
+      if(!group||!solid(item)||e.isHidden(id)||e.isLocked(id))continue;
+      const unit=owner(id);
+      if(unit!==id){
+        if(!fixed.has(unit))fixed.set(unit,this.host.groupUnit(doc,unit).some(key=>e.isHidden(key)||e.isLocked(key)));
+        if(fixed.get(unit))continue;
+      }
+      for(const other of this.scene.query(group.bounds)){
+        const peer=doc.objects[other.id];
+        if(id===other.id||!solid(peer)||owner(other.id)===unit)continue;
+        const a=footprint(item,group,this.host,this.cache),b=footprint(peer,other,this.host,this.cache);
+        if(a.some(left=>b.some(right=>touches(left,origin,right,origin,0))))return true;
+      }
+    }
+    return false;
   }
   async separate(confirm:(message:string)=>boolean,checkpoint=this.checkpoint){
     if(this.arranging)return;

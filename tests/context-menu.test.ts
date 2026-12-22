@@ -13,11 +13,11 @@ const keys=(items:MenuEntry[])=>items.filter(row=>!row.separator).map(row=>row.k
 test("selection menus keep the same slots when individual editing commands change",()=>{
   for(const edit of ["text","image","table","ink","topic","component"]){
     const run=()=>{};
-    const items=selectionMenu({...clipboard,output:[menuBranch("output","复制与导出","upload",[{key:"png"}])],
-      layers:[{key:"front"}],regions:[{key:"wrap-section"}],editing:[[{key:edit,run}]],locks:[{key:"lock"}],remove:{key:"delete"}});
-    assert.deepEqual(keys(items),["copy","cut","paste","duplicate","output","layer-order-actions","group-actions","object-actions","lock","delete"]);
-    assert.deepEqual(items.filter(item=>item.quick).map(item=>item.glyph),["copy","cut","paste","duplicate"]);
-    assert.equal(items.find(item=>item.key==="object-actions")?.children?.[0].run,run);
+    const items=selectionMenu({...clipboard,output:menuBranch("output","复制与导出",[{key:"png"},{key:"svg"}]),
+      layers:[{key:"front"},{key:"back"}],actions:[{key:edit,run}],locks:[{key:"lock"}],remove:{key:"delete"}});
+    assert.deepEqual(keys(items),["copy","cut","paste","lock",edit,"duplicate","layer-order-actions","output","delete"]);
+    assert.deepEqual(items.filter(item=>item.quick).map(item=>item.quick),["copy","cut","paste","lock"]);
+    assert.equal(items.find(item=>item.key===edit)?.run,run);
     assert.equal(items.at(-1)?.danger,true);
     assert(!items.some(row=>row.children?.some(child=>child.children)));
   }
@@ -25,11 +25,12 @@ test("selection menus keep the same slots when individual editing commands chang
 
 test("empty categories, disabled sets and their separators vanish while a valid peer keeps its position",()=>{
   const off={key:"front",disabled:true},back={key:"back"};
-  const items=menuGroups([undefined],[{key:"a"}],[menuBranch("none","空","more",[off])],
+  const items=menuGroups([undefined],[{key:"a"}],[menuBranch("none","空",[off])],
     [{key:"hidden",hidden:true}],[off,back],[{key:"disabled",disabled:true}]);
   assert.deepEqual(items,[{key:"a"},{key:"before-front",separator:true},off,back]);
   assert.deepEqual(keys(selectionMenu({copy:clipboard.copy,cut:{...clipboard.cut,disabled:true},
-    layers:[off],groups:[{key:"group",hidden:true}],editing:[[]],locks:[{key:"unlock"}]})),["copy","cut","unlock"]);
+    layers:[off],actions:[{key:"group",hidden:true}],locks:[{key:"unlock"}]})),["copy","cut","unlock"]);
+  assert.equal(selectionMenu({...clipboard,locks:[{key:"unlock"}]})[3].quick,"unlock");
 });
 
 test("all legal layer, alignment, distribution and size operations remain reachable in one submenu",()=>{
@@ -50,4 +51,21 @@ test("all legal layer, alignment, distribution and size operations remain reacha
   assert(!inspect().some(row=>row.key==="geometry-actions"||row.key==="size-actions"));
   editor.setLayerLocks(editor.selectedIds,true);
   assert.deepEqual(keys(inspect()),Object.keys(clipboard));
+});
+
+test("reserve categories and promote leaf commands within the eight-row limit, without losing an action",()=>{
+  const pair=[{key:"a"},{key:"b"}];
+  for(let n=1;n<=12;n++){
+    const actions=Array.from({length:n},(_,index)=>({key:"action-"+index}));
+    const items=selectionMenu({...clipboard,actions,layers:pair,geometry:[pair,pair,pair,pair],
+      output:{key:"export"},remove:{key:"delete"},locks:[{key:"lock"},{key:"unlock"}]});
+    const text=items.filter(row=>!row.separator&&!row.quick);
+    assert.equal(text.length,8);
+    assert.equal(text[0].key,"action-0");
+    assert.equal(text[1].key,n===1?"unlock":"duplicate");
+    const leaves=text.flatMap(row=>row.children??[row]);
+    assert.deepEqual(keys(leaves).filter(key=>key.startsWith("action-")||key==="unlock"),[...keys(actions),"unlock"]);
+    assert(!leaves.some(row=>row.children));
+  }
+  assert.deepEqual(keys(selectionMenu({copy:clipboard.copy,layers:[{key:"front",disabled:true}],visibility:{key:"hide"}})),["copy","hide"]);
 });

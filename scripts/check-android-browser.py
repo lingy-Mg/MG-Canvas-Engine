@@ -226,7 +226,11 @@ def check_layer_order(page, phone):
     cdp.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
     cdp.detach()
     menu = page.locator("#arrange-menu")
-    menu.get_by_role("menuitem", name="图层", exact=True).tap()
+    expect(menu.locator("[data-quick]")).to_have_count(4)
+    assert menu.locator("button:not([data-quick])").count() <= 8
+    assert menu.locator("button").evaluate_all("buttons=>buttons.every(b=>b.offsetHeight>=44)")
+    expect(menu.get_by_role("menuitem", name="节点外观…")).to_be_visible()
+    menu.get_by_role("menuitem", name="图层与排列", exact=True).tap()
     submenu = page.locator("#arrange-submenu")
     expect(submenu.get_by_role("menuitem", name="返回", exact=True)).to_have_count(1 if phone else 0)
     expect(submenu.get_by_role("menuitem", name="置于顶层")).to_be_disabled()
@@ -476,6 +480,12 @@ def check_gestures(page, phone):
     zoom_gesture()
     assert canvas_tool(page)["selection"]["ids"] == ["touch-multi"]
     assert canvas_tool(page)["revision"] == initial
+    touch("touchStart", (0, 0))
+    page.wait_for_timeout(550)
+    touch("touchEnd")
+    expect(page.locator("#arrange-menu [data-quick]")).to_have_count(4)
+    expect(page.get_by_role("menuitem", name="删除节点", exact=True)).to_be_visible()
+    assert canvas_tool(page)["selection"]["ids"] == ["touch-multi"]
     back()
     expect(multi).to_have_attribute("aria-pressed", "false")
 
@@ -1090,16 +1100,14 @@ def check(browser, width, height, pen_only=False, gestures=False, calendar=False
             edit_action("phone-object-actions")
             menu = page.locator("#arrange-menu")
             submenu = page.locator("#arrange-submenu")
-            menu.get_by_role("menuitem", name="编辑与属性", exact=True).tap()
-            expect(submenu.get_by_role("menuitem", name="设为无底色", exact=True)).to_be_visible()
-            submenu.get_by_role("menuitem", name="返回", exact=True).tap()
-            trigger = menu.get_by_role("menuitem", name="图层", exact=True)
+            expect(menu.get_by_role("menuitem", name="设为无底色", exact=True)).to_be_visible()
+            trigger = menu.get_by_role("menuitem", name="图层顺序", exact=True)
             trigger.evaluate("el=>{el.dataset.activations=0; el.addEventListener('click',()=>el.dataset.activations++)}")
             trigger.tap()
             expect(submenu.locator("[data-arrange]:visible")).to_have_count(4)
             expect(menu.locator("[data-activations]")).to_have_attribute("data-activations", "1")
             submenu.get_by_role("menuitem", name="返回", exact=True).tap()
-            menu.get_by_role("menuitem", name="删除所选对象").tap()
+            menu.get_by_role("menuitem", name="删除便签").tap()
             page.wait_for_function("""async () => !JSON.stringify(
                 (await mgCanvasTools.callTool("canvas_read", {detail:"full",limit:50})).structuredContent
             ).includes("Android clipboard check")""")
