@@ -6,7 +6,11 @@ import type {InkMetrics} from "../../platform/text-metrics.ts";
 type NodeLabel=Extract<Primitive,{kind:"nodeLabel"}>;
 type Metric=InkMetrics;
 type Measure=(text:string)=>Metric;
-type Run=Readonly<{text:string;x:number;baseline:number}>;
+type Run=Readonly<{text:string;x:number;baseline:number;fit?:number}>;
+function paintRun(c:CanvasRenderingContext2D|OffscreenCanvasRenderingContext2D,run:Run,x=0,y=0){
+  if(run.fit)c.fillText(run.text,x+run.x,y+run.baseline,run.fit);
+  else c.fillText(run.text,x+run.x,y+run.baseline);
+}
 type Tile={canvas:OffscreenCanvas;color:string;scale:number;frame:number};
 const TILE_PIXELS=4_000_000,MAX_TILES=256;
 /** Flow labels retain measured advances, overhang, safe bounds and their line cap. */
@@ -78,7 +82,7 @@ export class NodeLabelPainter{
     if(!ctx)return;
     ctx.setTransform(scale,0,0,scale,w/2,h/2);
     ctx.font=c.font;ctx.fillStyle=color;ctx.textAlign="center";ctx.textBaseline="alphabetic";
-    for(const run of runs)ctx.fillText(run.text,run.x,run.baseline);
+    for(const run of runs)paintRun(ctx,run);
     const tile={canvas,scale,color,frame:this.frame};
     this.tiles.set(runs,tile);this.pixels+=w*h;
     return tile;
@@ -88,20 +92,23 @@ export class NodeLabelPainter{
     tile.canvas.width=0;
   }
   // Use spare time before the label crosses the readability threshold.
-  warm(c:CanvasRenderingContext2D,item:NodeLabel,color:string){
+  warm(c:CanvasRenderingContext2D,item:NodeLabel,color:string,stack?:string){
     if(typeof OffscreenCanvas!=="undefined"&&!item.box.rotation&&!this.prepared.has(item)&&performance.now()<this.until){
       this.prepared.add(item);
-      this.tile(c,item,this.runs(c,item),color);
+      this.tile(c,item,this.runs(c,item,stack),color);
     }
   }
-  runs(c:CanvasRenderingContext2D,item:NodeLabel):readonly Run[]{
+  runs(c:CanvasRenderingContext2D,item:NodeLabel,stack?:string):readonly Run[]{
     const {box:b,fontSize,weight,text,maxLines,vertical}=item;
     if(b.width<=0||b.height<fontSize*.8)return [];
-    const font=nodeFont(fontSize,weight,item.fontFamily);
+    const font=stack?weight+" "+fontSize+"px "+stack:nodeFont(fontSize,weight,item.fontFamily);
     c.font=font;c.textBaseline="alphabetic";c.textAlign="center";
     const key=JSON.stringify([font,item.rows??text,b.width,b.height,maxLines,vertical,item.align,item.verticalAlign]);
     let runs=this.cache.get(key);
     if(!runs){
+      // Preserve authored row breaks, alignment and line capacity. Only the
+      // ink changes. Keep tile and run caches separate for each typeface.
+      if(stack)c.font=nodeFont(fontSize,weight,item.fontFamily);
       const measure=(s:string)=>c.measureText(s)??{width:estimatedTextWidth(s,fontSize),actualBoundingBoxAscent:0,actualBoundingBoxDescent:0,actualBoundingBoxLeft:0,actualBoundingBoxRight:0};
       if(item.rows){
         runs=nodeTextRuns(item.rows,fontSize,fontSize*1.35,measure,item);
@@ -116,13 +123,20 @@ export class NodeLabelPainter{
           if(--cap<1)runs=[];
         }while(cap>0);
       }
+      if(stack){
+        c.font=font;
+        runs=runs.map(run=>{
+          const fit=Math.max(1,b.width-2*Math.abs(run.x));
+          return measure(run.text).width>fit?{...run,fit}:run;
+        });
+      }
       if(this.cache.size>=1024)this.cache.delete(this.cache.keys().next().value!);
       this.cache.set(key,runs);
     }
     return runs;
   }
-  draw(c:CanvasRenderingContext2D,item:NodeLabel,color=item.color,zooming=false){
-    const runs=this.runs(c,item),b=item.box;
+  draw(c:CanvasRenderingContext2D,item:NodeLabel,color=item.color,zooming=false,stack?:string){
+    const runs=this.runs(c,item,stack),b=item.box;
     c.fillStyle=color;
     const cx=b.at.x+b.width/2,cy=b.at.y+b.height/2;
     if(zooming&&!b.rotation){
@@ -134,8 +148,8 @@ export class NodeLabelPainter{
     }
     if(b.rotation){
       c.save();c.translate(cx,cy);c.rotate(b.rotation);
-      for(const run of runs)c.fillText(run.text,run.x,run.baseline);
+      for(const run of runs)paintRun(c,run);
       c.restore();
-    }else for(const run of runs)c.fillText(run.text,cx+run.x,cy+run.baseline);
+    }else for(const run of runs)paintRun(c,run,cx,cy);
   }
 }

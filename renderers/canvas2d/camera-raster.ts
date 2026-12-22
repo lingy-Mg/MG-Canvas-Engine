@@ -32,10 +32,10 @@ function advance(build:Build,bitmap:Bitmap,deadline:number){
 
 /** Full-resolution object pixels, without grid or selection decorations. The
  * caller can interrupt a settled pass between frames without publishing it. */
-export function sharpObjects(scene:Scene,camera:Camera,width:number,height:number,ratio:number,theme:WorkspaceTheme,bitmap:Bitmap){
+export function sharpObjects(scene:Scene,camera:Camera,width:number,height:number,ratio:number,theme:WorkspaceTheme,bitmap:Bitmap,drawingTheme="paper"){
   const canvas=new OffscreenCanvas(1,1);
   const view=new CanvasView(canvas,{overviewDetail:true,cardPlaceholders:true,transparentBackground:true});
-  view.size(width,height,ratio);view.setTheme(theme);
+  view.size(width,height,ratio);view.setTheme(theme);view.setDrawingTheme(drawingTheme);
   const build:Build={capture:{canvas,view,camera,width,height,ratio,theme,sections:[]},scene,next:0};
   return {canvas,step:(deadline:number)=>advance(build,bitmap,deadline)};
 }
@@ -60,6 +60,7 @@ export class CameraRaster{
   private captures:Capture[]=[];
   private pending?:Build;
   private background:CanvasBackground="dots";
+  private drawingTheme="paper";
   work:"none"|"reuse"|"extend"|"rebuild"="none";
   queriedGroups=0;
   private readonly mode:"camera"|"stationary"|"translation"|"foreground";
@@ -69,6 +70,12 @@ export class CameraRaster{
   setBackground(pattern:CanvasBackground){
     if(this.background===pattern)return;
     this.background=pattern;
+    this.clear();
+  }
+
+  setDrawingTheme(token:string){
+    if(this.drawingTheme===token)return;
+    this.drawingTheme=token;
     this.clear();
   }
 
@@ -147,6 +154,7 @@ export class CameraRaster{
     const transparent=this.mode==="translation"||this.mode==="foreground";
     const view=spare?.view??new CanvasView(canvas,{overviewDetail:true,motionPreview:true,cardPlaceholders:true,deferSectionTitles:true,
       background:this.background,transparentBackground:transparent,fileFrame:this.fileFrame});
+    if(!spare)view.setDrawingTheme(this.drawingTheme);
     // An inward zoom can start from the last sharp, undecorated viewport.
     // Snapshot it once, then crop the original on every tick to avoid cumulative blur.
     const initial=clean&&crop(clean.camera,camera,w,h,w,h,maxScale);

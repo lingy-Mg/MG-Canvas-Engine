@@ -25,6 +25,7 @@ import {placementBox,stickyColors,PlacementPreview} from "./text-placement.ts";
 import {bindCreationPreferences} from "./creation-preferences.ts";
 import {bindCanvasBackground,bindCanvasSwitch} from "./canvas-preferences.ts";
 import {themes} from "./settings-catalog.ts";
+import {drawingTheme,drawingThemes} from "../renderers/drawing-theme.ts";
 import {placementDragged} from "../features/placement.ts";
 import type {History} from "../core/history.ts";
 import {worldToLocal} from "../core/geometry.ts";
@@ -623,7 +624,7 @@ let inspectorDraft:{form:HTMLElement;reset():boolean;dispose():void;syncMode?():
 let imageOptions:ReturnType<typeof imageProperties>["options"]|undefined;
 let sceneDoc = editor.doc;
 let openingProjection:SceneProjection|undefined;
-let startupPreview:SceneProjection|undefined;
+let startupPreview:{projection:SceneProjection;theme:string}|undefined;
 let scenePreview = editor.preview;
 let previewWindow:{camera:Camera;width:number;height:number}|undefined;
 let lastSceneDraft:TopicDraft|undefined;
@@ -1752,6 +1753,7 @@ cleanups.push(ui.shortcuts.subscribe(()=>{
 }));
 cleanups.push(editor.listen(change=>{
   if(previousDoc!==editor.doc){
+    if(previousDoc.theme!==editor.doc.theme)syncDrawingTheme();
     // Large aligned runs retain only visible poses. Animate those tracks
     // while publishing the complete change to history and persistence.
     const visible=avoidance?.displayed;
@@ -2006,8 +2008,10 @@ function flushPointerPreview(){
 function displayFrame(timestamp:number,firstFrame=false){
     if(startupPreview){
       // Read-only while the worker verifies the originals. Keep the live document intact.
-      const groups=startupPreview.all();
-      view.draw(groups,fitCanvas(groups,canvasViewport()));
+      const groups=startupPreview.projection.all();
+      view.setDrawingTheme(startupPreview.theme);
+      try{view.draw(groups,fitCanvas(groups,canvasViewport()));}
+      finally{view.setDrawingTheme(editor.doc.theme);}
       return;
     }
     const debug=frameDebug;
@@ -2217,7 +2221,7 @@ function displayFrame(timestamp:number,firstFrame=false){
           min.x*camera.zoom+camera.offset.x>=16&&min.y*camera.zoom+camera.offset.y>=16&&
           max.x*camera.zoom+camera.offset.x<=width-16&&max.y*camera.zoom+camera.offset.y<=height-16;
       })){
-      const job=sharpObjects(displayed,camera,width,height,ratio,activeTheme,sampleBitmap);
+      const job=sharpObjects(displayed,camera,width,height,ratio,activeTheme,sampleBitmap,editor.doc.theme);
       if(!job.step(sharpen&&old?performance.now()+5:Infinity)&&old){
         // Keep the last complete preview on screen until every pen sample
         // has been redrawn. New input supersedes this pass immediately.
@@ -2701,6 +2705,17 @@ listen(window,"storage",event=>{
   themePreference=parseTheme(event.newValue);
   updateTheme();
 });
+function syncDrawingTheme(){
+  const active=drawingTheme(editor.doc.theme);
+  view.setDrawingTheme(active.id);
+  for(const raster of [cameraRaster,stationaryRaster,dragRaster,foregroundRaster])raster.setDrawingTheme(active.id);
+  for(const theme of drawingThemes)ui.patch("drawing-theme-"+theme.id,{checked:theme===active});
+}
+for(const {id,label} of drawingThemes)ui.on("drawing-theme-"+id,"change",event=>{
+  if(!(event.target as HTMLInputElement).checked||lockControlsBusy()||textOverlay.active||closingDesktop)return;
+  editor.commitEdit({label:"切换绘图风格为"+label,patches:[{op:"setTheme",theme:id}]},editor.generation);
+});
+syncDrawingTheme();
 updateTheme();
 observeViewportSize(viewport,size,lifetime.signal);
 setPanel(undefined);
@@ -7308,7 +7323,7 @@ async function importProject(fileName:string,read:()=>ProjectInput|undefined|Pro
       if(previewDoc!==doc||!stillCurrent())return;
       size();
       if(width&&height){
-        startupPreview=projection;
+        startupPreview={projection,theme:doc.theme};
         displayFrame(performance.now(),true);
         void showDesktopOpeningProject().catch(()=>{}); // Normal completion also reveals the window.
       }
@@ -7488,7 +7503,7 @@ async function selectionImage(action:"copy"|"export",format:"png"|"svg"){
     return scene;
   };
   const render=async()=>{
-    const scene=await prepare(),frame=boardPngFrame(groupBounds(scene),1);
+    const scene=await prepare(),frame=boardPngFrame(groupBounds(scene),1,doc.theme);
     if(format==="png")return scenePng(scene,frame,id=>vault.get(id),false);
     return new Blob([selectionSvg(scene,title,frame,id=>vault.get(id))],{type:"image/svg+xml"});
   };
@@ -7520,7 +7535,7 @@ async function selectionImage(action:"copy"|"export",format:"png"|"svg"){
 }
 function selectedPngFrame(){
   const scale=BOARD_PNG_SCALES.find(scale=>String(scale)===pngScale.value);
-  return scale&&pngPlan?boardPngFrame(pngPlan.bounds,scale):undefined;
+  return scale&&pngPlan?boardPngFrame(pngPlan.bounds,scale,pngPlan.doc.theme):undefined;
 }
 function pngExportStatus(caption=""){ui.patch("png-export-status",{caption,hidden:!caption});}
 function showPngSize(){
@@ -7611,7 +7626,7 @@ async function exportBoardHtmlFile(){
     if(!isCurrent())return;
     const {doc,hiddenIds}=editor,title=currentBoardTitle(),theme=activeTheme;
     const file=(exportFileStem(title)||"画板")+".html",key=JSON.stringify(["html",title,theme,...hiddenIds]);
-    const content=()=>renderBoardHtml(projector.all(),id=>vault.get(id),title,theme);
+    const content=()=>renderBoardHtml(projector.all(),id=>vault.get(id),title,theme,doc.theme);
     let name:string|null;
     if(desktop){
       const bytes=new Uint8Array(await content().arrayBuffer());
@@ -7953,6 +7968,7 @@ const canvasTools=createCanvasTools({editor,vault:()=>vault,scene:projector,focu
       const overlay=new CanvasView(target),{zoom,offset}=editor.camera;
       overlay.size(target.width,target.height,1);
       overlay.setTheme(activeTheme);
+      overlay.setDrawingTheme(editor.doc.theme);
       overlay.draw(groups,{zoom:zoom*scale,offset:{x:(offset.x-x)*scale,y:(offset.y-y)*scale}},
         [],undefined,undefined,undefined,undefined,undefined,undefined,undefined,undefined,undefined,undefined,{append:true});
     }},

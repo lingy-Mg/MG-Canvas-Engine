@@ -110,7 +110,7 @@ const editOperation:ToolSchema={oneOf:[
   op("layoutFlow",{ids:objectIds,group:stableId},["ids"]),
   op("addDownstream",{id:stableId,nodeId:stableId,connectorId:stableId,group},["id"]),
   op("order",{ids:{type:"array",items:stableId,uniqueItems:true,description:"All object IDs in bottom-to-top order."}},["ids"]),
-  op("theme",{theme:{type:"string",minLength:1}},["theme"]),
+  op("theme",{theme:{type:"string",minLength:1,description:"Board drawing style, paper (default) or sketch (hand-drawn). Tables, Gantt and programmable controls stay unchanged."}},["theme"]),
   op("table",{id:stableId,x:integer,y:integer,width:size,
     cells:{type:"array",minItems:1,maxItems:MAX_TABLE_AXIS,description:"Native table. Equal row lengths, 10000 cells total. Rows grow to fit.",
       items:{type:"array",minItems:1,maxItems:MAX_TABLE_AXIS,items:tableCell}},

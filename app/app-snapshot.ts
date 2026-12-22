@@ -133,6 +133,7 @@ export async function renderAppSheet(doc:BoardDocument,asset:Asset,args:Record<s
   ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality="high";
   const view=new CanvasView(tile);
   view.setTheme(theme);
+  view.setDrawingTheme(doc.theme);
   view.size(tileWidth,tileHeight,tileWidth*tileHeight<=1500000?2:1);
   const bitmaps=new Map<string,Bitmap>(),frames=[];
   const right=world.x+world.width,bottom=world.y+world.height;

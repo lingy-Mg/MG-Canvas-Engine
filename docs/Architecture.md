@@ -66,6 +66,16 @@ Windows 后台预热按主进程管理。[驻留状态](../src-tauri/src/workben
 
 ## 核心渲染引擎
 
+### 画板绘图风格
+
+在 [绘图风格目录](../renderers/drawing-theme.ts) 注册稳定的 `id`、显示名称和绘制策略。设置和预览直接读取该目录。文档只保存已有的 `theme` 字符串，单独切换时复用对象、布局和空间索引。工作区明暗与脑图配色分别处理。场景按对象标记 `drawing`，表格和编程控件（含甘特图）不参与换肤。新增类型需在场景明确指定适用的绘图类别。
+
+[手绘笔触](../renderers/sketch-pen.ts) 按对象或主题 ID 选择稳定变体，Canvas 2D 与 SVG 共用路径命令。矩形和多边形用局部坐标，连接线保留端点、箭头和虚线。排线由小块纹理平铺。[Canvas 缓存](../renderers/canvas2d/drawing-pen.ts) 以不可变图元为弱键，另限量复用 512 个局部轮廓与 48 块纹理。交互视图在 45% 以下省去排线，25% 以下使用普通轮廓。切换只清除旧风格的画面缓存。
+
+运行 `python scripts/bench-overview.py dist/Canvas-M5BE-Preview.html --drawing-theme sketch --drag --sweep --detail` 测量缩略、拖动和 100% 下的相机更新。用相同参数和 `--drawing-theme paper` 对照。
+
+### 视口更新与缓存
+
 每个挂载的视口只保留一个待执行的动画帧，`FramePace` 按设定的帧率放行。单纯悬停可只调用指针反馈层。主层更新后同步指针反馈。挂载的中止信号释放待执行帧、尺寸观察和原生监听；文档订阅、场景动画和位图也随卸载清理。[视口生命周期](../app/viewport-lifecycle.ts) · [帧率控制](../app/frame-pace.ts) · [运行时](../app/editor-runtime.ts)
 
 `SceneProjection` 用提交后的变更集更新场景，也能在既有图元上叠加拖动预览及相连的线。相机平移和缩放沿用场景几何。视口查询保留绘制顺序，大板在满足条件时可使用离屏位图或只重绘拖动影响的区域。[场景投影](../scene/projector.ts) · [空间索引](../scene/spatial-grid.ts) · [相机位图](../renderers/canvas2d/camera-raster.ts) · [Canvas 2D](../renderers/canvas2d/canvas.ts)

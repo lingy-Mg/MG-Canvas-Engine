@@ -177,10 +177,12 @@ test("map origin keeps local layout cache; local edit reprojects same map only",
   assert.strictEqual(idx.all().find(g=>g.id==="map-b"),neighbor);assert.strictEqual(idx.all().find(g=>g.id==="link-main"),flow);
   assert.equal(layoutMap(map(r.state.doc.objects[m.id])).length,1);equivalent(idx,r);
 });
-test("missing deltas, new board, global theme, broad edit deliberately use full rebuild",()=>{
+test("a drawing theme reuses geometry, missing deltas, new boards and broad edits rebuild",()=>{
   const state=createHistory(largeBoard(1500).document),idx=new SceneProjection(state.doc);
-  const theme=apply(state,{op:"setTheme",theme:"dark"});
-  assert.equal(idx.update(theme.state.doc,theme.changeSet).mode,"full");
+  const original=idx.all(),theme=apply(state,{op:"setTheme",theme:"sketch"});
+  assert.strictEqual(state.doc.objects,theme.state.doc.objects);
+  assert.deepEqual(idx.update(theme.state.doc,theme.changeSet),{mode:"none",projected:0});
+  assert.strictEqual(idx.all(),original);
   assert.equal(idx.update(theme.state.doc).mode,"none");
   const wide=apply(theme.state,...Object.values(theme.state.doc.objects).filter(o=>o.kind==="shape").slice(0,600).map(o=>({op:"putObject" as const,value:{...o,label:"更新"}})));
   assert.equal(idx.update(wide.state.doc,wide.changeSet).mode,"full");equivalent(idx,wide);

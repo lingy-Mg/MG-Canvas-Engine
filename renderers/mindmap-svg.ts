@@ -9,6 +9,8 @@ import type {DrawGroup,Primitive,Scene} from "../scene/board.ts";
 import {NodeLabelPainter} from "./canvas2d/node-text.ts";
 import {dashLengths} from "./canvas2d/connector.ts";
 import {topicBranchProfile,traceBranchTaper} from "./topic-branch.ts";
+import {drawingTheme,hatchOpacity,letteredFont,lettering,penVariant,type DrawingPen,type Frame,type PenPath} from "./drawing-theme.ts";
+import type {DrawingRole} from "../scene/board.ts";
 
 const entities:Record<string,string>={"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"};
 export const svgText=(text:string)=>text.toWellFormed().replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/g,"\ufffd")
@@ -19,19 +21,32 @@ const point=({x,y}:Point)=>`${coordinate(x)} ${coordinate(y)}`;
 // accepts external references, which must never be carried into the file.
 const paint=(value:string)=>/^(?:#[a-f\d]{3,8}|[a-z]+|(?:rgba?|hsla?|hwb)\([\d\s.,%+\-/a-z]+\))$/i.test(value.trim())?value.trim():"none";
 
-function svgFamily(family?:import("../core/text-style.ts").TextFamily){
-  return family?' font-family="'+svgText(fontChoice(family).stack)+'"':"";
+function svgFamily(family?:import("../core/text-style.ts").TextFamily,stack?:string){
+  return stack||family?' font-family="'+svgText(stack??fontChoice(family).stack)+'"':"";
 }
-function svgPath(item:Extract<Primitive,{kind:"path"}>){
+function pathData(trace:(path:PenPath)=>void){
+  const commands:string[]=[];
+  const xy=(x:number,y:number)=>coordinate(x)+" "+coordinate(y);
+  trace({
+    moveTo:(x,y)=>commands.push("M "+xy(x,y)),
+    lineTo:(x,y)=>commands.push("L "+xy(x,y)),
+    bezierCurveTo:(a,b,c,d,x,y)=>commands.push("C "+xy(a,b)+" "+xy(c,d)+" "+xy(x,y)),
+    closePath:()=>commands.push("Z"),
+  });
+  return commands.join(" ");
+}
+function svgPath(item:Extract<Primitive,{kind:"path"}>,route?:string){
   const color=paint(item.color),width=coordinate(item.width);
   const fill=item.closed&&item.fill?svgText(item.fill):"none";
   const style=`fill="${fill}" stroke="${color}" stroke-width="${width}"`;
   if(item.arrow!==undefined){
     const shaft=item.arrows?.shaft??item.points,dash=dashLengths(shaft,item.width,item.linePattern);
     const pattern=dash?` stroke-dasharray="${dash.map(coordinate).join(" ")}"`:"";
-    return `<polyline points="${shaft.map(point).join(" ")}" ${style}${pattern} stroke-linecap="${item.arrows&&!dash?"butt":"round"}" stroke-linejoin="round"/>`+
+    const start=route?`<path d="${route}"`:`<polyline points="${shaft.map(point).join(" ")}"`;
+    return `${start} ${style}${pattern} stroke-linecap="${item.arrows&&!dash?"butt":"round"}" stroke-linejoin="round"/>`+
       (item.arrows?.heads??[]).map(head=>`<polygon points="${head.map(point).join(" ")}" fill="${color}"/>`).join("");
   }
+  if(route&&!item.junction)return `<path d="${route}" ${style} fill-rule="evenodd" stroke-linecap="round" stroke-linejoin="round"/>`;
   if(item.segments?.length){
     const commands=item.segments.map(({to,controls})=>controls?`C ${point(controls.c1)} ${point(controls.c2)} ${point(to)}`:`L ${point(to)}`);
     return `<path d="M ${point(item.segments[0].from)} ${commands.join(" ")}${item.closed?" Z":""}" ${style} fill-rule="evenodd" stroke-linecap="round" stroke-linejoin="round"/>`;
@@ -41,7 +56,8 @@ function svgPath(item:Extract<Primitive,{kind:"path"}>){
   if(!item.junction)return `<path d="M ${point(a)} C ${point(b)} ${point(c)} ${point(d)}" ${style} stroke-linecap="round"/>`;
   const {x1,xStart,mid,xEnd,x2}=topicBranchProfile(item),{start,end}=item.junction;
   const xy=(x:number,y:number)=>point({x,y});
-  const curve=`<path d="M ${xy(xStart,a.y)} C ${xy(mid,a.y)} ${xy(mid,d.y)} ${xy(xEnd,d.y)}" ${style}/>`;
+  const curve=route?`<path d="${route}" ${style} stroke-linecap="round"/>`:
+    `<path d="M ${xy(xStart,a.y)} C ${xy(mid,a.y)} ${xy(mid,d.y)} ${xy(xEnd,d.y)}" ${style}/>`;
   let path="";
   const writer:Parameters<typeof traceBranchTaper>[0]={
     moveTo:(x,y)=>path+=`M ${xy(x,y)} `,
@@ -96,8 +112,9 @@ function svgInk({points,color,highlighter}:Extract<Primitive,{kind:"ink"}>){
   return `<path d="${contours.join(" ")}" fill="${svgText(color)}" opacity="${highlighter?.4:1}"/>`;
 }
 
-function svgCard({box,layout}:Extract<Primitive,{kind:"cardText"}>){
+function svgCard({box,layout}:Extract<Primitive,{kind:"cardText"}>,context:CanvasRenderingContext2D,pen?:DrawingPen){
   const parts:string[]=[];
+  const stack=lettering(pen,box.content.fontFamily);
   for(const b of layout.bands)parts.push(rect(b.x,b.y,b.width,b.height,b.kind==="code"?'rx="8" opacity=".08"':'opacity=".42"'));
   for(const {formula,font,text,x,baseline:y,width,size,link,underline,strike} of layout.glyphs){
     if(formula){
@@ -117,7 +134,10 @@ function svgCard({box,layout}:Extract<Primitive,{kind:"cardText"}>){
       parts.push("</g>");
       continue;
     }
-    parts.push(`<text x="${x}" y="${y}" style="font:${svgText(font)}">${svgText(text)}</text>`);
+    const face=letteredFont(font,stack);
+    if(face!==font)context.font=face;
+    const fit=face!==font&&context.measureText(text).width>width?` textLength="${width}" lengthAdjust="spacingAndGlyphs"`:"";
+    parts.push(`<text x="${x}" y="${y}" style="font:${svgText(face)}"${fit}>${svgText(text)}</text>`);
     const thickness=Math.max(1,size/16);
     if(link||underline)parts.push(rect(x,y+thickness,width,thickness));
     if(strike)parts.push(rect(x,y-size*.32,width,thickness));
@@ -125,9 +145,9 @@ function svgCard({box,layout}:Extract<Primitive,{kind:"cardText"}>){
   return `<g color="${svgText(cardInk(box,"light"))}" fill="currentColor" text-anchor="start">${parts.join("")}</g>`;
 }
 
-function svgTextBlock(item:Extract<Primitive,{kind:"textBlock"}>,context:CanvasRenderingContext2D){
+function svgTextBlock(item:Extract<Primitive,{kind:"textBlock"}>,context:CanvasRenderingContext2D,pen?:DrawingPen){
   const {box:{width,height},textAlign,fontSize,lines,background,clip}=item;
-  const font=standaloneFont(fontSize,item),x=textAlign==="right"?width:textAlign==="center"?width/2:0;
+  const font=letteredFont(standaloneFont(fontSize,item),lettering(pen,item.fontFamily)),x=textAlign==="right"?width:textAlign==="center"?width/2:0;
   context.font=font;
   const metrics=context.measureText("国Mg"),step=fontSize*1.4;
   const baseline=(step+(metrics.fontBoundingBoxAscent??fontSize*.8)-(metrics.fontBoundingBoxDescent??fontSize*.2))/2;
@@ -151,24 +171,52 @@ function svgGrid(item:Extract<Primitive,{kind:"tableGrid"}>){
     `<path fill="none" stroke="${canvasThemes.light.tableGrid}" d="M ${x} ${y} h ${width} v ${height} h ${-width} Z ${rows.join(" ")} ${columns.join(" ")}"/>`;
 }
 
-export function renderSceneSvg(scene:Scene,title:string,x:number,y:number,width:number,height:number,imageUrl?:(id:string)=>string):string{
+function penFrames(pen:DrawingPen,defs:string[]){
+  const tiles=new Map<string,string>();
+  return (item:Frame,role:DrawingRole,owner:string)=>{
+    const {box,fill}=item,weight=item.strokeWidth??DEFAULT_SHAPE_STROKE;
+    const ink=paint(pen.outline(fill,item.stroke));
+    const d=pathData(path=>pen.frame(path,item,penVariant(item.topicId??owner)));
+    const width=item.rule?Math.min(box.width,box.height):weight;
+    const contour=`<path d="${d}" fill="none" stroke="${item.rule?paint(fill):ink}" stroke-width="${coordinate(width)}" stroke-linecap="round" stroke-linejoin="round"/>`;
+    let paper="";
+    if(!item.rule&&fill!=="transparent"){
+      paper=item.underline?rect(0,0,box.width,box.height,`rx="${item.radius}" fill="${paint(fill)}"`):
+        `<path d="${d}" fill="${paint(fill)}"/>`;
+      const opacity=hatchOpacity(pen,role,item,fill),hatch=pen.hatch;
+      if(opacity&&hatch&&ink!=="transparent"&&ink!=="none"){
+        let id=tiles.get(ink);
+        if(!id){
+          id="hatch-"+tiles.size;tiles.set(ink,id);
+          defs.push(`<pattern id="${id}" width="${hatch.size}" height="${hatch.size}" patternUnits="userSpaceOnUse"><path d="${hatch.path}" stroke="${ink}" stroke-width="${hatch.width}" fill="none"/></pattern>`);
+        }
+        paper+=`<path d="${d}" fill="url(#${id})" opacity="${opacity}"/>`;
+      }
+    }
+    return rotate(box,`<g transform="translate(${point(box.at)})">${paper}${width?contour:""}</g>`);
+  };
+}
+
+export function renderSceneSvg(scene:Scene,title:string,x:number,y:number,width:number,height:number,imageUrl?:(id:string)=>string,token="paper"):string{
   const context=topicMeasureContext();
   if(!context)throw new Error("无法测量文字。");
   const markup:string[]=[],defs:string[]=[],labels=new NodeLabelPainter(),images=new Map<string,string>();
+  const pen=drawingTheme(token).pen,frame=pen&&penFrames(pen,defs);
   for(const group of scene){
+    const style=group.drawing?pen:undefined;
     const placement=topicPlacement(group),matrix=placement?.origin.transform?.matrix;
     if(matrix)markup.push(`<g transform="matrix(${matrix.join(" ")})">`);
     for(const item of matrix?placement!.local.items:group.items){
-    if(item.kind==="box")markup.push(svgBox(item));
-    else if(item.kind==="path")markup.push(svgPath(item));
+    if(item.kind==="box")markup.push(frame&&group.drawing?frame(item,group.drawing,group.id):svgBox(item));
+    else if(item.kind==="path")markup.push(svgPath(item,pen&&group.drawing?pathData(p=>pen.line(p,item,penVariant(group.id))):undefined));
     else if(item.kind==="nodeLabel"){
       const {box,fontSize,weight}=item,cx=box.at.x+box.width/2,cy=box.at.y+box.height/2;
-      const runs=labels.runs(context,item);
-      const lines=runs.map(run=>`<tspan x="${coordinate(cx+run.x)}" y="${coordinate(cy+run.baseline)}">${svgText(run.text)}</tspan>`);
-      markup.push(rotate(box,`<text fill="${svgText(item.color)}" font-size="${coordinate(fontSize)}" font-weight="${weight}"${svgFamily(item.fontFamily)}>${lines.join("")}</text>`));
+      const stack=lettering(style,item.fontFamily),runs=labels.runs(context,item,stack);
+      const lines=runs.map(run=>`<tspan x="${coordinate(cx+run.x)}" y="${coordinate(cy+run.baseline)}"${run.fit?` textLength="${coordinate(run.fit)}" lengthAdjust="spacingAndGlyphs"`:""}>${svgText(run.text)}</tspan>`);
+      markup.push(rotate(box,`<text fill="${svgText(item.color)}" font-size="${coordinate(fontSize)}" font-weight="${weight}"${svgFamily(item.fontFamily,stack)}>${lines.join("")}</text>`));
     }else if(item.kind==="text"){
       markup.push(`<text x="${coordinate(item.at.x)}" y="${coordinate(item.at.y)}" text-anchor="${anchor[item.align]}" dominant-baseline="central" `+
-        `fill="${svgText(item.color)}" font-size="${coordinate(item.size)}" font-weight="${item.weight}"${svgFamily(item.fontFamily)}>${svgText(item.text)}</text>`);
+        `fill="${svgText(item.color)}" font-size="${coordinate(item.size)}" font-weight="${item.weight}"${svgFamily(item.fontFamily,lettering(style,item.fontFamily))}>${svgText(item.text)}</text>`);
     }else if(item.kind==="ink")markup.push(svgInk(item));
     else if(item.kind==="tableGrid")markup.push(svgGrid(item));
     else if(item.kind==="image"){
@@ -183,7 +231,7 @@ export function renderSceneSvg(scene:Scene,title:string,x:number,y:number,width:
     }else{
       const {box}=item,id="clip-"+defs.length,clip=item.kind==="cardText"||item.clip;
       if(clip)defs.push(`<clipPath id="${id}">${rect(0,0,box.width,box.height)}</clipPath>`);
-      const content=item.kind==="cardText"?svgCard(item):svgTextBlock(item,context);
+      const content=item.kind==="cardText"?svgCard(item,context,style):svgTextBlock(item,context,style);
       markup.push(rotate(box,`<g transform="translate(${point(box.at)})"${clip?` clip-path="url(#${id})"`:""}>${content}</g>`));
     }
     }
@@ -196,6 +244,6 @@ export function renderSceneSvg(scene:Scene,title:string,x:number,y:number,width:
     `<g font-family="${svgText(fontChoice().stack)}" text-anchor="middle" xml:space="preserve">${markup.join("")}</g>\n</svg>\n`;
 }
 
-export function renderMindMapSvg(group:DrawGroup,title:string,x:number,y:number,width:number,height:number){
-  return renderSceneSvg([group],title,x,y,width,height);
+export function renderMindMapSvg(group:DrawGroup,title:string,x:number,y:number,width:number,height:number,token="paper"){
+  return renderSceneSvg([group],title,x,y,width,height,undefined,token);
 }

@@ -51,12 +51,13 @@ export async function renderMindMapExport(doc:BoardDocument,id:Id,format:MindMap
   const title=map.topics[map.rootId].text.toWellFormed().replace(/[\u0000-\u001f\ufffe\uffff]/g," ").trim()||"脑图";
   const {min,max}=group.bounds,x=Math.floor(min.x)-PADDING,y=Math.floor(min.y)-PADDING;
   const width=Math.ceil(max.x)+PADDING-x,height=Math.ceil(max.y)+PADDING-y;
-  if(format==="svg")return {title,bytes:new TextEncoder().encode(renderMindMapSvg(group,title,x,y,width,height))};
+  if(format==="svg")return {title,bytes:new TextEncoder().encode(renderMindMapSvg(group,title,x,y,width,height,doc.theme))};
 
   const scale=Math.min(3,4096/Math.max(width,height),Math.sqrt(8_000_000/(width*height)));
   const canvas=document.createElement("canvas");
   try{
     const view=new CanvasView(canvas,{background:"none"});
+    view.setDrawingTheme(doc.theme);
     view.size(Math.ceil(width*scale),Math.ceil(height*scale),1);
     view.draw([group],{zoom:scale,offset:{x:-x*scale,y:-y*scale}});
     const bytes=format==="pdf"?await pdfMindMap(canvas,title,width,height):await powerPointMindMap(canvas,title);

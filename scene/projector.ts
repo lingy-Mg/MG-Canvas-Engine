@@ -267,7 +267,8 @@ export class SceneProjection {
   }
 
   /** Accept exactly the authoritative ChangeSet for this preceding document. A
-   * new board/missing delta/global style/broad edit deliberately falls back. */
+   * new board/missing delta/broad edit deliberately falls back. Painting
+   * styles are resolved after projection and never change hit geometry. */
   update(doc:BoardDocument,change?:ChangeSet):ProjectionUpdate{
     if(doc===this.doc)return {mode:"none",projected:0};
     const previous=this.previous;
@@ -284,10 +285,10 @@ export class SceneProjection {
       this.previous=this.snapshot();
       return this.reset(doc);
     }
-    if(doc.objects===this.doc.objects&&doc.order===this.doc.order&&doc.assets===this.doc.assets&&!change.themeChanged){
+    if(doc.objects===this.doc.objects&&doc.order===this.doc.order&&doc.assets===this.doc.assets){
       this.doc=doc;return {mode:"none",projected:0};
     }
-    if(doc.schemaVersion!==this.doc.schemaVersion||change.themeChanged)return this.reset(doc);
+    if(doc.schemaVersion!==this.doc.schemaVersion)return this.reset(doc);
     const direct=new Set([...change.added,...change.updated,...change.removed]);
     const dirty=new Set([...direct,...change.invalidatedMaps,...change.invalidatedConnectors]);
     if(doc.schemaVersion>=9&&(this.controls||change.added.some(id=>doc.objects[id]?.interaction)||

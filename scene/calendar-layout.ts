@@ -62,7 +62,7 @@ export function calendarLayout(item:CalendarObject){
     function rect(x:number,y:number,width:number,height:number,tone:Paint,radius=0,border=false,ink?:string,darkInk=ink){
       items.push({kind:"box",box:{at:pos(x,y),width,height,rotation:0},shape:"rect",radius:radius*u,
         fill:ink??light[tone],darkFill:darkInk??dark[tone],stroke:border?light.edge:"transparent",darkStroke:border?dark.edge:"transparent",
-        strokeWidth:border?u:0,decoration:true});
+        strokeWidth:border?u:0,decoration:true,...(tone==="edge"?{rule:true as const}:{})});
     }
     function label(text:string,x:number,y:number,size:number,tone:Paint="ink",weight=500,align:"left"|"center"="left",maxWidth?:number){
       items.push({kind:"text",text,fontFamily:item.fontFamily,at:pos(x,y),size:size*u,weight,align,color:light[tone],darkColor:dark[tone],maxWidth});

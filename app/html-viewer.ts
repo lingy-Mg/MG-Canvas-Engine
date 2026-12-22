@@ -29,11 +29,12 @@ const fitButton=document.querySelector<HTMLButtonElement>("#fit")!;
 const source=document.getElementById("board-data")!;
 
 async function openBoard(){
-  const {title,theme,scene,images}=JSON.parse(source.textContent!) as ViewerBoard;
+  const {title,theme,drawingTheme,scene,images}=JSON.parse(source.textContent!) as ViewerBoard;
   document.title=title;
   document.documentElement.dataset.workspaceTheme=theme;
   const view=new CanvasView(canvas,{cardPlaceholders:true,overviewDetail:true});
   view.setTheme(theme);
+  view.setDrawingTheme(drawingTheme);
   const bounds=groupBounds(scene),bitmaps=new Map<string,Bitmap>();
   for(const {id,header,base64} of images){
     const {handle}=await decodeBrowserImage(decodeBase64(base64,MAX_IMAGE_BYTES),header);

@@ -16,15 +16,18 @@ export function dashLengths(points:readonly Point[],width:number,pattern:Connect
 }
 
 export function paintConnector(c:CanvasRenderingContext2D,points:readonly Point[],width:number,
-  arrows:ConnectorArrows|undefined,pattern:Connector["linePattern"]){
+  arrows:ConnectorArrows|undefined,pattern:Connector["linePattern"],route?:Path2D){
   const shaft=arrows?.shaft??points;
   if(shaft.length<2)return;
   const dash=dashLengths(shaft,width,pattern);
   c.lineWidth=width;c.lineJoin="round";c.lineCap=arrows&&!dash?"butt":"round";
   if(dash)c.setLineDash(dash);
-  c.beginPath();c.moveTo(shaft[0].x,shaft[0].y);
-  for(let i=1;i<shaft.length;i++)c.lineTo(shaft[i].x,shaft[i].y);
-  c.stroke();
+  if(route)c.stroke(route);
+  else{
+    c.beginPath();c.moveTo(shaft[0].x,shaft[0].y);
+    for(let i=1;i<shaft.length;i++)c.lineTo(shaft[i].x,shaft[i].y);
+    c.stroke();
+  }
   if(dash)c.setLineDash([]);
   if(!arrows)return;
   c.fillStyle=c.strokeStyle;

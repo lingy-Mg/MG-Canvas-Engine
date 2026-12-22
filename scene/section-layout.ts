@@ -54,7 +54,7 @@ export function projectSection(section:SectionObject):DrawGroup{
   const titleBox={at:{x:center.x-titleWidth/2,y:center.y-titleHeight/2},width:titleWidth,height:titleHeight,rotation:0};
   const overview:SectionOverview={fontFamily:section.fontFamily,maxZoom:Math.min(220/width,160/height),frame:[frame],
     picks:[border,{box:titleBox,shape:"rect"}],center,rows,size,width:titleWidth,color,darkColor};
-  return {id,section:overview,items,bounds,picks:[
+  return {id,drawing:"section",section:overview,items,bounds,picks:[
     border,
     {box:{at:section.at,width,height:header,rotation:0},shape:"rect"},
   ]};

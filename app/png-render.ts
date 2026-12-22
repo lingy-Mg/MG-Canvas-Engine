@@ -13,15 +13,15 @@ const padding=24;
 export const BOARD_PNG_SCALES=[1,2,3,4] as const;
 export type BoardPngScale=(typeof BOARD_PNG_SCALES)[number];
 type PngFrame={
-  width:number;height:number;scale:number;offset:{x:number;y:number};bounds:ReturnType<typeof groupBounds>;
+  width:number;height:number;scale:number;offset:{x:number;y:number};bounds:ReturnType<typeof groupBounds>;drawingTheme:string;
 };
 
-export function boardPngFrame(bounds:PngFrame["bounds"],scale:BoardPngScale){
+export function boardPngFrame(bounds:PngFrame["bounds"],scale:BoardPngScale,drawingTheme="paper"){
   const baseWidth=bounds?Math.max(1,Math.ceil(bounds.max.x-bounds.min.x))+2*padding:256;
   const baseHeight=bounds?Math.max(1,Math.ceil(bounds.max.y-bounds.min.y))+2*padding:192;
   const width=baseWidth*scale,height=baseHeight*scale;
   const offset=bounds?{x:(padding-bounds.min.x)*scale,y:(padding-bounds.min.y)*scale}:{x:width/2,y:height/2};
-  return {width,height,scale,offset,bounds};
+  return {width,height,scale,offset,bounds,drawingTheme};
 }
 
 export class RenderFailure extends Error {
@@ -71,12 +71,13 @@ export async function renderBoardPng(canvas:HTMLCanvasElement,doc:BoardDocument,
   const offset=bounds?{x:pad-bounds.min.x*scale,y:pad-bounds.min.y*scale}:{x:width/2,y:height/2};
   if(!Number.isFinite(offset.x)||!Number.isFinite(offset.y))throw new RenderFailure("INVALID","PNG coordinates exceed the supported scale");
   const byId=new Map(assets.map(asset=>[asset.meta.id,asset]));
-  return paintBoardPng(canvas,scene,id=>byId.get(id),{width,height,scale,offset,bounds});
+  return paintBoardPng(canvas,scene,id=>byId.get(id),{width,height,scale,offset,bounds,drawingTheme:doc.theme});
 }
 
 export async function paintBoardPng(canvas:HTMLCanvasElement,scene:Scene,
-  asset:(id:Id)=>AssetPayload|undefined,{width,height,scale,offset,bounds}:PngFrame,ratio=1,backgroundGrid=true,signal?:AbortSignal){
+  asset:(id:Id)=>AssetPayload|undefined,{width,height,scale,offset,bounds,drawingTheme}:PngFrame,ratio=1,backgroundGrid=true,signal?:AbortSignal){
   const view=new CanvasView(canvas,{background:backgroundGrid?"dots":"none"});
+  view.setDrawingTheme(drawingTheme);
   const needed=new Set<string>();
   for(const group of scene)for(const item of group.items)if(item.kind==="image")needed.add(item.assetId);
   const images=[...needed].map(id=>{

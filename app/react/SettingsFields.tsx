@@ -6,6 +6,9 @@ import {frameRates} from "../frame-pace.ts";
 import {placementLevels} from "../text-placement.ts";
 import {backgrounds,themes,type Setting,type SettingsSurface} from "../settings-catalog.ts";
 import type {CanvasBackground} from "../../platform/theme.ts";
+import {drawingThemes} from "../../renderers/drawing-theme.ts";
+import {CanvasView} from "../../renderers/canvas2d/canvas.ts";
+import {connectorArrows} from "../../scene/connector-arrows.ts";
 import {ISO_SLOPE} from "../../scene/canvas-grid.ts";
 import {Control,useView,useWorkspace} from "./Controls.tsx";
 import {HeaderGlyph} from "./GlyphLibrary.tsx";
@@ -42,6 +45,36 @@ function Appearance(){
       <ThemePreview mode={mode} background={background}/><span className="theme-label"><HeaderGlyph name={icon}/>{label}</span>
     </label>)}
   </div>;
+}
+
+// Use the real pens so a new theme automatically gets a matching sample.
+function DrawingPreview({token}:{token:string}){
+  const ref=useRef<HTMLCanvasElement>(null);
+  useLayoutEffect(()=>{
+    const view=new CanvasView(ref.current!,{background:"none",transparentBackground:true});
+    view.size(172,64,2);view.setDrawingTheme(token);
+    const points=[{x:65,y:32},{x:108,y:32}];
+    view.draw([{id:"preview",drawing:"shape",bounds:{min:{x:0,y:0},max:{x:172,y:64}},picks:[],items:[
+      {kind:"box",shape:"rect",box:{at:{x:9,y:15},width:54,height:34,rotation:0},radius:6,fill:"#ffdfbf",stroke:"#bf581e",strokeWidth:1.8},
+      {kind:"path",points,width:2,color:"#55596a",arrow:"end",arrows:connectorArrows(points,2,"end","open")},
+      {kind:"box",shape:"diamond",box:{at:{x:110,y:8},width:52,height:48,rotation:0},radius:0,fill:"#d4e4ff",stroke:"#3c64ad",strokeWidth:1.8},
+    ]}],{zoom:1,offset:{x:0,y:0}});
+  },[token]);
+  return <span className="drawing-preview" aria-hidden="true">
+    <canvas ref={ref}/><span className="theme-check"><HeaderGlyph name="check"/></span>
+  </span>;
+}
+
+function DrawingChoices({label,hint}:{label:string;hint:string}){
+  return <>
+    <div className="settings-themes drawing-themes" role="radiogroup" aria-label={label} aria-describedby="drawing-theme-hint">
+      {drawingThemes.map(({id,label})=><label key={id}>
+        <Control as="input" id={"drawing-theme-"+id} type="radio" name="drawing-theme" value={id}/>
+        <DrawingPreview token={id}/><span className="theme-label">{label}</span>
+      </label>)}
+    </div>
+    <small id="drawing-theme-hint">{hint}</small>
+  </>;
 }
 
 const isoHeight=24*ISO_SLOPE;
@@ -190,6 +223,7 @@ const FieldControl=memo(function FieldControl({item,surface}:FieldProps){
   const label=item.label;
   switch(item.id){
     case "theme":return <Appearance/>;
+    case "drawingTheme":return <DrawingChoices label={label} hint={item.hint}/>;
     case "dock":return <DockEntry label={label}/>;
     case "background":return <BackgroundChoices label={label} hint={item.hint}/>;
     case "gridSnap":return <Toggle id="settings-grid-snap" label={label} hint={item.hint}/>;

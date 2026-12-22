@@ -532,6 +532,8 @@ def main():
     parser.add_argument("previews", type=Path, nargs="+")
     parser.add_argument("--frames", type=int, default=96)
     parser.add_argument("--runs", type=int, default=2)
+    parser.add_argument("--drawing-theme", choices=["paper", "sketch"], default="paper")
+    parser.add_argument("--detail", action="store_true", help="Also measure pan and zoom at 100%% with full drawing detail")
     parser.add_argument("--profile", action="store_true")
     parser.add_argument("--hide-meter", action="store_true")
     parser.add_argument("--check-stall", action="store_true")
@@ -555,8 +557,11 @@ def main():
         parser.error("--pen and --check-layer require --mixed")
     board = subprocess.check_output(["node", "--input-type=module", "-e", MIXED_FIXTURE if args.mixed else FIXTURE,
                                      *(["pen"] if args.pen else [])], cwd=root)
-    document = json.loads(board)["document"]
-    print(json.dumps({"objects": len(document["order"]), "viewport": [1280, 800], "dpr": args.dpr,
+    project = json.loads(board)
+    document = project["document"]
+    document["theme"] = args.drawing_theme
+    board = json.dumps(project, ensure_ascii=False).encode()
+    print(json.dumps({"objects": len(document["order"]), "drawing_theme": args.drawing_theme, "viewport": [1280, 800], "dpr": args.dpr,
                       "subpixel_pen": args.pen, "quick_drag": args.quick_drag}), flush=True)
     launch_args = ["--window-position=60,70", "--window-size=1450,990"] if args.headed else []
     with sync_playwright() as pw, pw.chromium.launch(channel="chrome", headless=not args.headed, args=launch_args) as browser:
@@ -607,6 +612,13 @@ def main():
                     for kind in gestures:
                         print(json.dumps({"run": run + 1, "meter_hidden": args.hide_meter,
                                           **measure(page, preview.name, kind, args.frames, args.quick_drag)}), flush=True)
+                    if args.detail:
+                        page.locator("#canvas").press("Control+0")
+                        expect(page.locator("#zoom-read")).to_have_text("100%")
+                        page.wait_for_timeout(250)
+                        for kind in ["pan", "zoom", "pan-sweep"]:
+                            print(json.dumps({"run": run + 1, "zoom": "100%",
+                                              **measure(page, preview.name, kind, args.frames)}), flush=True)
                     if profiler:
                         profile = profiler.send("Profiler.stop")["profile"]
                         frames = sorted(profile["nodes"], key=lambda n: n.get("hitCount", 0), reverse=True)

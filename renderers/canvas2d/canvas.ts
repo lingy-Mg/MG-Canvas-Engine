@@ -15,6 +15,8 @@ import {topicPlacement} from "../../scene/topic-placement.ts";
 import {tablePrimitives} from "../../scene/table-layout.ts";
 import {topicBranchProfile,traceBranchTaper} from "../topic-branch.ts";
 import {paintConnector} from "./connector.ts";
+import {canvasPen,type CanvasPen} from "./drawing-pen.ts";
+import {letteredFont,lettering} from "../drawing-theme.ts";
 import {paintFlowDraft,paintFlowMarkers} from "./flow-decor.ts";
 import {traceShape} from "./shape-outline.ts";
 import {revealPrimitive} from "./reveal.ts";
@@ -245,6 +247,7 @@ export class CanvasView {
   private topics:TopicViewport;
   private backdrop=new BackgroundPainter();
   private theme:WorkspaceTheme="light";
+  private pen?:CanvasPen;
   private inks=new Map<string,ReturnType<typeof canvasStroke>>();
   private ratio=1;
   private pixelsPerUnit=1;
@@ -265,6 +268,7 @@ export class CanvasView {
     this.transparentBackground=Boolean(options.transparentBackground);
   }
   setBackground(pattern:CanvasBackground){this.background=pattern;}
+  setDrawingTheme(token:string){this.pen=canvasPen(token);}
   setTheme(theme:WorkspaceTheme){
     if(this.theme!==theme){this.theme=theme;this.inks.clear();}
   }
@@ -368,6 +372,9 @@ export class CanvasView {
       const editingCard=editing?.objectId===group.id&&editing.card;
       const effect=motion?.get(group.id);
       if(effect){c.save();c.globalAlpha=effect.alpha;}
+      // Below a quarter pixel per world unit the stroke variation is
+      // subpixel. Keep the regular fast overview paths and skip textures.
+      const pen=group.drawing&&this.detailScale>=.25?this.pen:undefined;
       for(const source of items){
         if(place&&source.kind==="nodeLabel"&&source.fontSize*this.detailScale<readableText){
           if(this.zooming)this.drawItem(source,group.id,bitmap);
@@ -390,7 +397,7 @@ export class CanvasView {
           (item.kind==="nodeLabel"&&item.topicId===editing.topicId)))continue;
         const faded=item.topicAlpha!==undefined&&item.topicAlpha<1;
         if(faded){c.save();c.globalAlpha*=item.topicAlpha!;}
-        this.drawItem(effect&&effect.reveal<1?revealPrimitive(item,effect.reveal):item,group.id,bitmap,backdrop);
+        this.drawItem(effect&&effect.reveal<1?revealPrimitive(item,effect.reveal):item,group.id,bitmap,backdrop,pen,group.drawing);
         if(faded)c.restore();
       }
       if(group.filePreview&&this.fileFrame){
@@ -413,7 +420,7 @@ export class CanvasView {
         const label=compactSection(group,detailScale);
         if(!label)continue;
         const center=worldToScreen(label.center,camera),size=label.size*z;
-        c.font=nodeFont(size,700,label.fontFamily);c.lineWidth=size*.12;
+        c.font=letteredFont(nodeFont(size,700,label.fontFamily),lettering(this.pen?.style,label.fontFamily));c.lineWidth=size*.12;
         c.fillStyle=this.theme==="dark"?label.darkColor:label.color;
         c.globalAlpha=motion?.get(group.id)?.alpha??1;
         label.rows.forEach((row,i)=>{
@@ -595,16 +602,17 @@ export class CanvasView {
   // Both adjoining strokes end at the same device-pixel boundary. Two abutting
   // antialiased caps at a fractional column would leave a translucent seam.
   private joinX=(x:number)=>(Math.round(x*this.pixelsPerUnit+this.pixelOriginX)-this.pixelOriginX)/this.pixelsPerUnit;
-  private drawTopicBranch(item:Extract<Primitive,{kind:"path"}>,color:string){
+  private drawTopicBranch(item:Extract<Primitive,{kind:"path"}>,color:string,path?:Path2D){
     const c=this.ctx,[a,,,b]=item.points,{start,end}=item.junction!,width=item.width;
-    const {x1,xStart,mid,xEnd,x2}=topicBranchProfile(item,this.joinX);
+    const {x1,xStart,mid,xEnd,x2}=topicBranchProfile(item,path?undefined:this.joinX);
     c.save();c.fillStyle=c.strokeStyle=color;c.lineWidth=width;c.lineCap="butt";
-    c.beginPath();c.moveTo(xStart,a.y);c.bezierCurveTo(mid,a.y,mid,b.y,xEnd,b.y);c.stroke();
+    if(path){c.lineCap="round";c.stroke(path);}
+    else{c.beginPath();c.moveTo(xStart,a.y);c.bezierCurveTo(mid,a.y,mid,b.y,xEnd,b.y);c.stroke();}
     if(start!==undefined&&x1!==xStart){c.beginPath();traceBranchTaper(c,x1,xStart,a.y,start,width);c.fill();}
     if(xEnd!==x2){c.beginPath();traceBranchTaper(c,xEnd,x2,b.y,width,end);c.fill();}
     c.restore();
   }
-  private drawItem(item:Primitive,owner:string,bitmap?:BitmapLookup,backdrop?:string) {
+  private drawItem(item:Primitive,owner:string,bitmap?:BitmapLookup,backdrop?:string,pen?:CanvasPen,role?:DrawGroup["drawing"]) {
     const c=this.ctx,palette=canvasThemes[this.theme];
     if(item.kind==="cardText"){
       const b=item.box,w=b.width,h=b.height;
@@ -631,11 +639,15 @@ export class CanvasView {
         c.restore();
       }
       c.textAlign="left";c.textBaseline="alphabetic";
+      const stack=lettering(pen?.style,b.content.fontFamily);
       for(const run of layout.glyphs){
         if(run.size*this.detailScale<readableText)continue;
         if(run.formula){drawFormula(c,run.formula,run.x,run.baseline,run.width);continue;}
         const baseline=this.overviewDetail?Math.round(run.baseline):run.baseline;
-        c.font=run.font;c.fillText(run.text,run.x,baseline);
+        const font=letteredFont(run.font,stack);
+        c.font=font;
+        if(font!==run.font)c.fillText(run.text,run.x,baseline,run.width);
+        else c.fillText(run.text,run.x,baseline);
         const thickness=Math.max(1,run.size/16);
         if(run.link||run.underline)c.fillRect(run.x,baseline+thickness,run.width,thickness);
         if(run.strike)c.fillRect(run.x,baseline-run.size*.32,run.width,thickness);
@@ -646,12 +658,14 @@ export class CanvasView {
       if(hidden&&!this.zooming)return;
       const darkInk=this.theme==="dark"?item.darkColor:undefined;
       const ink=darkInk??(item.labelFill!==undefined?diagramInk(backdrop??labelSurface(item.labelFill,this.theme),this.theme):item.color);
-      if(hidden)this.labels.warm(c,item,ink);
-      else this.labels.draw(c,item,ink,this.zooming&&item.fontSize*this.detailScale*this.ratio<=42);
+      const stack=lettering(pen?.style,item.fontFamily);
+      if(hidden)this.labels.warm(c,item,ink,stack);
+      else this.labels.draw(c,item,ink,this.zooming&&item.fontSize*this.detailScale*this.ratio<=42,stack);
     } else if (item.kind==="text") {
       if(item.size*this.detailScale<readableText)return;
       const ink=this.theme==="dark"?item.darkColor??item.color:item.color;
-      c.font=nodeFont(item.size,item.weight,item.fontFamily); c.fillStyle=ink; c.textAlign=item.align; c.textBaseline="middle";
+      c.font=letteredFont(nodeFont(item.size,item.weight,item.fontFamily),lettering(pen?.style,item.fontFamily));
+      c.fillStyle=ink; c.textAlign=item.align; c.textBaseline="middle";
       if (item.maxWidth && item.maxWidth>0) c.fillText(item.text,item.at.x,item.at.y,item.maxWidth);
       else c.fillText(item.text,item.at.x,item.at.y);
     } else if(item.kind==="tableGrid"){
@@ -721,7 +735,7 @@ export class CanvasView {
           c.restore();return;
         }
         const {fontSize,textAlign}=item, x=textAlign==="right"?w:textAlign==="center"?w/2:0;
-        const font=standaloneFont(fontSize,item);
+        const font=letteredFont(standaloneFont(fontSize,item),lettering(pen?.style,item.fontFamily));
         c.font=font;c.fillStyle=standaloneInk(item,this.theme);c.textAlign=textAlign;c.textBaseline="alphabetic";
         const lineHeight=fontSize*1.4;
         let baseline=this.textBaselines.get(font);
@@ -756,10 +770,15 @@ export class CanvasView {
       const strokeWidth=this.theme==="dark"?item.darkStrokeWidth??item.strokeWidth:item.strokeWidth;
       const outline=strokeWidth??DEFAULT_SHAPE_STROKE;
       const fill=this.theme==="dark"?item.darkFill??item.fill:item.fill;
-      const stroke=this.theme==="dark"?item.darkStroke??item.stroke:item.stroke;
+      const sourceStroke=this.theme==="dark"?item.darkStroke??item.stroke:item.stroke;
+      const stroke=pen?pen.outline(fill,sourceStroke):sourceStroke;
+      if(pen&&item.rule){
+        c.save();c.translate(b.at.x,b.at.y);c.lineWidth=Math.min(w,h);c.strokeStyle=fill;
+        c.stroke(pen.frame(item,owner));c.restore();return;
+      }
       // Most overview attachment controls have subpixel corners. Avoid a path,
       // save/restore and a transparent outline for each of their rectangles.
-      if(this.motionPreview&&s==="rect"&&!b.rotation&&!item.underline&&!backdrop&&item.radius*this.detailScale<=1.25){
+      if(!pen&&this.motionPreview&&s==="rect"&&!b.rotation&&!item.underline&&!backdrop&&item.radius*this.detailScale<=1.25){
         if(fill!=="transparent"){c.fillStyle=fill;c.fillRect(b.at.x,b.at.y,w,h);}
         if(outline>0&&stroke!=="transparent"){
           c.lineWidth=outline;c.strokeStyle=stroke;c.strokeRect(b.at.x,b.at.y,w,h);
@@ -772,6 +791,10 @@ export class CanvasView {
           c.beginPath();traceShape(c,s,w,h,item.radius);c.fill();c.restore();
         }
         if(outline===0)return;
+        if(pen){
+          c.save();c.translate(b.at.x,b.at.y);c.strokeStyle=stroke;c.lineWidth=outline;c.lineCap="round";
+          c.stroke(pen.frame(item,owner));c.restore();return;
+        }
         const x1=this.joinX(b.at.x),x2=this.joinX(b.at.x+w),y=b.at.y+h;
         c.save();c.strokeStyle=c.fillStyle=stroke;c.lineWidth=outline;c.lineCap="butt";
         c.beginPath();c.moveTo(x1,y);c.lineTo(x2,y);c.stroke();
@@ -785,10 +808,11 @@ export class CanvasView {
       c.fillStyle=fill;c.strokeStyle=stroke;
       // Rounded stroke joins keep the visual bounds within a half-stroke of the shape path.
       if(outline>0){c.lineWidth=outline;c.lineJoin="round";}
-      const path=this.detailScale<.25&&b.rotation===0&&this.cacheOverviewPaths?
+      const path=pen?pen.frame(item,owner):this.detailScale<.25&&b.rotation===0&&this.cacheOverviewPaths?
         this.overviewBoxPath(item):undefined;
       if(!path){c.beginPath();traceShape(c,s,w,h,item.radius);}
       if(fill!=="transparent"){if(path)c.fill(path);else c.fill();}
+      if(pen&&path&&this.detailScale>=.45)pen.shade(c,path,item,role!,fill,stroke);
       if(outline>0){
         if(backdrop&&(contrastRatio(stroke,backdrop)??Infinity)<3){
           c.save();c.strokeStyle=contrastInk(backdrop);c.globalAlpha*=.3;
@@ -801,26 +825,31 @@ export class CanvasView {
       c.restore();
     } else {
       const color=this.theme==="dark"?item.darkColor??item.color:item.color;
-      if(item.junction){this.drawTopicBranch(item,color);return;}
       const p=item.points;
       if(p.length<2)return;
+      const path=pen?.line(item,owner);
+      if(item.junction){this.drawTopicBranch(item,color,path);return;}
       c.strokeStyle=color;
       if(item.arrow!==undefined){
         if(this.theme==="dark")c.strokeStyle=this.ink(c.strokeStyle).connector;
-        return paintConnector(c,p,item.width,item.arrows,item.linePattern);
+        return paintConnector(c,p,item.width,item.arrows,item.linePattern,path);
       }
-      c.fillStyle=c.strokeStyle;c.lineWidth=item.width;c.lineCap="round";c.lineJoin="round";c.beginPath();c.moveTo(p[0].x,p[0].y);
-      if(item.segments)for(const segment of item.segments)traceSegment(c,segment);
-      else if(item.curved && p.length===4) c.bezierCurveTo(p[1].x,p[1].y,p[2].x,p[2].y,p[3].x,p[3].y);
-      else for(let i=1;i<p.length;i++)c.lineTo(p[i].x,p[i].y);
-      if(item.closed){c.closePath();if(item.fill){c.fillStyle=item.fill;c.fill("evenodd");}}
+      c.fillStyle=c.strokeStyle;c.lineWidth=item.width;c.lineCap="round";c.lineJoin="round";
+      if(!path){
+        c.beginPath();c.moveTo(p[0].x,p[0].y);
+        if(item.segments)for(const segment of item.segments)traceSegment(c,segment);
+        else if(item.curved && p.length===4) c.bezierCurveTo(p[1].x,p[1].y,p[2].x,p[2].y,p[3].x,p[3].y);
+        else for(let i=1;i<p.length;i++)c.lineTo(p[i].x,p[i].y);
+        if(item.closed)c.closePath();
+      }
+      if(item.closed&&item.fill){c.fillStyle=item.fill;if(path)c.fill(path,"evenodd");else c.fill("evenodd");}
       // Solid vector artwork often uses adjoining paths of the same fill and stroke.
       // Adding a contrast halo between them turns dark gradients into bright stripes.
       if(!(item.closed&&item.fill===color)&&item.darkColor===undefined&&this.theme==="dark"&&this.ink(color).contrast<2.4){
-        c.strokeStyle=palette.halo;c.lineWidth=item.width+2;c.stroke();
+        c.strokeStyle=palette.halo;c.lineWidth=item.width+2;if(path)c.stroke(path);else c.stroke();
         c.strokeStyle=color;c.lineWidth=item.width;
       }
-      c.stroke();
+      if(path)c.stroke(path);else c.stroke();
     }
   }
   private inkOverview(points:readonly InkPoint[]):OverviewInk|undefined{

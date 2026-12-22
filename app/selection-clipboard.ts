@@ -43,7 +43,7 @@ function prepareCopy(source:CopySource,fragment:ClipboardFragment,signal:AbortSi
     signal.throwIfAborted();
     const scene=source.scene(),bounds=groupBounds(scene);
     if(!bounds)throw new Error("选区没有可绘制内容。");
-    const frame=boardPngFrame(bounds,1);
+    const frame=boardPngFrame(bounds,1,source.doc.theme);
     const assets=new Map(fragment.assets.map(item=>[item.meta.id,item]));
     const read=(id:string)=>assets.get(id);
     const png=await scenePng(scene,clipboardPngFrame(frame),read,false,signal);

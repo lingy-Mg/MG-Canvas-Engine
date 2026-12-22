@@ -1,4 +1,5 @@
 import type {CanvasBackground} from "../platform/theme.ts";
+import {drawingThemes} from "../renderers/drawing-theme.ts";
 
 export type SettingsSurface="windows"|"native"|"web"|"android";
 
@@ -11,6 +12,10 @@ const catalog=[
   {id:"canvas",title:"画布",icon:"display",groups:[
     {title:"外观",items:[
       {id:"theme",label:"主题",terms:"浅色 深色 跟随系统 外观跟随系统 明暗 亮色 暗色 夜间 颜色 配色 light dark system theme"},
+    ]},
+    {title:"绘图风格",items:[
+      {id:"drawingTheme",label:"绘图风格",terms:"画板主题 手绘风格 线条 排线 草图 Excalidraw "+drawingThemes.map(t=>t.label+" "+t.id).join(" "),
+        hint:"风格随当前画板保存。表格、甘特图和编程控件保持原样。"},
     ]},
     {title:"画布背景",items:[
       {id:"background",label:"画布背景",terms:backgrounds.flat().join(" ")+" 无效果 空背景 空白背景 无背景 无图案 纯色 显示画布点阵 点格 格点 网点 方格纸 横格 线条 十字架 三角 等轴测 背景图案",

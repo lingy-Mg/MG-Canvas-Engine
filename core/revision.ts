@@ -2,7 +2,7 @@ import {stabilize} from "./binding-keys.ts";
 import {assertDocument,contentVersion,freezeData,isId,isRecord,baseSchema,organization} from "./document.ts";
 import type {BoardAsset,BoardDocument,BoardObject,GroupMembers,Id,ValidatedDocument} from "./document.ts";
 import type {ChangeSet,ReplayChange} from "./history.ts";
-import {validatedGeometry,validatedOrganization} from "./history.ts";
+import {validatedGeometry,validatedOrganization,validatedTheme} from "./history.ts";
 
 // The snapshot preceding a local append has no slot for that object.
 export const replayRevision:ReplayChange=(source,before,after,change)=>{
@@ -69,11 +69,18 @@ export function applyRevision(doc:BoardDocument,revision:Revision):ValidatedDocu
     order!==undefined&&!Array.isArray(order)||groups!==undefined&&groups!==null&&(!isRecord(groups)||!Object.keys(groups).length)||
     locks!==undefined&&locks!==null&&(!Array.isArray(locks)||!locks.length)||
     theme!==undefined&&typeof theme!=="string")invalid();
-  if(!put.length&&!remove.length&&!assets.length&&!drop.length&&order===undefined&&theme===undefined&&scriptObjects===undefined&&revision.automation===undefined&&revision.componentDefinitions===undefined&&revision.scriptLibrary===undefined){
-    const patch=groups!==undefined&&locks===undefined?{op:"setFlowGroups" as const,members:groups??{}}:
-      locks!==undefined&&groups===undefined?{op:"setLocks" as const,ids:locks??[]}:undefined;
-    const next=patch&&validatedOrganization(doc,patch);
-    if(next)return next;
+  if(!put.length&&!remove.length&&!assets.length&&!drop.length&&order===undefined&&scriptObjects===undefined&&revision.automation===undefined&&revision.componentDefinitions===undefined&&revision.scriptLibrary===undefined){
+    if(theme!==undefined){
+      if(groups===undefined&&locks===undefined){
+        const next=validatedTheme(doc,theme);
+        if(next)return next;
+      }
+    }else{
+      const patch=groups!==undefined&&locks===undefined?{op:"setFlowGroups" as const,members:groups??{}}:
+        locks!==undefined&&groups===undefined?{op:"setLocks" as const,ids:locks??[]}:undefined;
+      const next=patch&&validatedOrganization(doc,patch);
+      if(next)return next;
+    }
   }
   if(put.length&&(put.length<=128||doc.flowGroups)&&!remove.length&&!assets.length&&!drop.length&&
     order===undefined&&groups===undefined&&locks===undefined&&theme===undefined&&scriptObjects===undefined&&revision.automation===undefined&&revision.componentDefinitions===undefined&&revision.scriptLibrary===undefined&&put.every(item=>isRecord(item)&&isId(item.id))){

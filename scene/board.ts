@@ -5,6 +5,7 @@ import {connectorArrows} from "./connector-arrows.ts";
 import {layoutSceneLabels,registerConnectorLabel} from "./connector-labels.ts";
 import {isCard,isImageAsset} from "../core/document.ts";
 import {controlLayout} from "./control-layout.ts";
+import {isComponent} from "../features/components.ts";
 import {enabled} from "../features/interaction-values.ts";
 import type {AttachmentObject,CardObject,Connector} from "../core/document.ts";
 import {FILE_HEADER,filePreview} from "../features/file-preview.ts";
@@ -53,9 +54,9 @@ type Underline="joined"|"left"|"right";
 export type Primitive = Readonly<{topicAlpha?:number}>&(
   | Readonly<{kind:"cardText";box:CardObject;layout:CardLayout}>
   | Readonly<{kind:"tableGrid";box:Box;rowEdges:readonly number[];columnEdges:readonly number[];backgrounds:readonly {box:Box;color:string}[]}>
-  | Readonly<{ kind:"box"; box:Box; shape:ShapeKind; radius:number; fill:string; darkFill?:string; stroke:string; darkStroke?:string; strokeWidth?:number; darkStrokeWidth?:number; underline?:Underline; decoration?:true }>
+  | Readonly<{ kind:"box"; box:Box; shape:ShapeKind; radius:number; fill:string; darkFill?:string; stroke:string; darkStroke?:string; strokeWidth?:number; darkStrokeWidth?:number; underline?:Underline; decoration?:true; rule?:true; topicId?:Id }>
   | Readonly<Pick<TextFace,"fontFamily">&{ kind:"text"; at:Point; text:string; color:string; darkColor?:string; size:number; align:"left"|"center"|"right"; weight:number; maxWidth?:number }>
-  | Readonly<{ kind:"path"; points:readonly Point[]; color:string; darkColor?:string; width:number; segments?:readonly PathSegment[]; curved?:boolean; closed?:boolean; fill?:string; arrow?:Connector["arrow"]; arrowhead?:Connector["arrowhead"]; linePattern?:Connector["linePattern"]; arrows?:ConnectorArrows; junction?:UnderlineJunction }>
+  | Readonly<{ kind:"path"; points:readonly Point[]; color:string; darkColor?:string; width:number; segments?:readonly PathSegment[]; curved?:boolean; sampled?:true; closed?:boolean; fill?:string; arrow?:Connector["arrow"]; arrowhead?:Connector["arrowhead"]; linePattern?:Connector["linePattern"]; arrows?:ConnectorArrows; junction?:UnderlineJunction }>
   | Readonly<{ kind:"image"; box:Box; assetId:Id;shadow?:false }>
   | Readonly<{ kind:"ink"; points:readonly InkPoint[]; color:string; highlighter?:true; subpixel?:true }>
   | Readonly<Pick<TextFace,"fontFamily">&{ kind:"nodeLabel"; box:Box; topicId?:Id; text:string; rows?:readonly string[]; align?:TopicAppearance["align"]; verticalAlign?:"top"|"middle"|"bottom"; fontSize:number; color:string; darkColor?:string; weight:number; maxLines:number; labelFill?:string; vertical?:true }>
@@ -64,7 +65,10 @@ export type ScenePick = Readonly<{ shape:ShapeKind; box:Box; radius?:number } | 
 type Pick=ScenePick;
 const outlineRadii=new WeakMap<Box,number>();
 export function outlineRadius(box:Box){return outlineRadii.get(box)??0;}
-export type DrawGroup = Readonly<{ id:Id; items:readonly Primitive[]; picks:readonly Pick[]; bounds:Bounds; table?:TableObject; calendar?:ReturnType<typeof calendarLayout>; filePreview?:Box; section?:SectionOverview; topicCount?:number; topicIds?:readonly Id[] }>;
+// Opt in by visual role before discarding executable data. A control can
+// consist entirely of boxes and paths, just like a drawing.
+export type DrawingRole="shape"|"card"|"text"|"connector"|"path"|"mindmap"|"section"|"calendar";
+export type DrawGroup = Readonly<{ id:Id; drawing?:DrawingRole; items:readonly Primitive[]; picks:readonly Pick[]; bounds:Bounds; table?:TableObject; calendar?:ReturnType<typeof calendarLayout>; filePreview?:Box; section?:SectionOverview; topicCount?:number; topicIds?:readonly Id[] }>;
 export type Scene = readonly DrawGroup[];
 export function sectionsBehind(scene:Scene):Scene{
   if(!scene.some(group=>group.section))return scene;
@@ -196,16 +200,16 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
     const items: Primitive[] = [], picks: Pick[] = [];
     let bounds: Bounds|undefined;
     const box = (range:Box, shape:ShapeKind, radius:number, fill:string, stroke:string, strokeWidth?:number,underline?:Underline,
-      dark?:{fill:string;stroke:string;strokeWidth?:number}) => {
+      dark?:{fill:string;stroke:string;strokeWidth?:number},topicId?:Id) => {
       items.push({ kind:"box",box:range,shape,radius,fill,stroke,...(strokeWidth===undefined?{}:{strokeWidth}),...(underline?{underline}:{}),
         ...(dark&&dark.fill!==fill?{darkFill:dark.fill}:{}),...(dark&&dark.stroke!==stroke?{darkStroke:dark.stroke}:{}),
-        ...(dark?.strokeWidth!==undefined?{darkStrokeWidth:dark.strokeWidth}:{}) });
+        ...(dark?.strokeWidth!==undefined?{darkStrokeWidth:dark.strokeWidth}:{}),...(topicId?{topicId}:{}) });
       picks.push({ box:range,shape });outlineRadii.set(range,radius);
       const b=boxBounds(range), pad=strokeWidth!==undefined&&strokeWidth>DEFAULT_SHAPE_STROKE?strokeWidth/2:0;
       bounds = mergeBounds(bounds,pad?{min:point(b.min.x-pad,b.min.y-pad),max:point(b.max.x+pad,b.max.y+pad)}:b);
     };
     const line = (points:readonly Point[], color:string, width:number, arrow?:Connector["arrow"], curved=false, pick=true, pad=0,
-      branch?:{darkColor?:string;junction?:UnderlineJunction;segments?:readonly PathSegment[];arrowhead?:Connector["arrowhead"];linePattern?:Connector["linePattern"]}) => {
+      branch?:{darkColor?:string;junction?:UnderlineJunction;segments?:readonly PathSegment[];sampled?:true;arrowhead?:Connector["arrowhead"];linePattern?:Connector["linePattern"]}) => {
       const arrows=arrow&&connectorArrows(points,width,arrow,branch?.arrowhead);
       items.push({ kind:"path",points,color,width,arrow,curved,...(arrows?{arrows}:{}),...branch });
       if (pick) picks.push({ points:arrows?.shaft??points,...(pad?{hitPad:pad}:{}) });
@@ -253,7 +257,7 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
       }
       const width=object.strokeWidth??DEFAULT_CONNECTOR_STROKE;
       line(path,object.stroke,width,object.arrow,false,true,width>DEFAULT_CONNECTOR_STROKE?width/2:0,
-        {arrowhead:object.arrowhead,linePattern:object.linePattern});
+        {arrowhead:object.arrowhead,linePattern:object.linePattern,...(object.routing==="curve"?{sampled:true as const}:{})});
       const size=object.labelFontSize??flowLabelDefaults.connector.size,anchor=object.label&&flowLabelAnchor(path,object.portCurve,size);
       if(anchor)items.push({kind:"text",at:anchor.point,fontFamily:object.fontFamily,text:object.label,size,align:anchor.align,weight:object.labelFontWeight??flowLabelDefaults.connector.weight,
         color:canvasThemes.light.mutedInk,darkColor:canvasThemes.dark.mutedInk});
@@ -348,7 +352,7 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
         const first=items.length,paint=topicPaint(node.retiring??object,node.topic,node);
         const radius=topicCornerRadius(object,node);
         const underline=paint.underline?(node.topic.collapsed||!node.topic.childIds.length?node.side:"joined"):undefined;
-        box(node.box,"rect",radius,paint.fill,paint.stroke,paint.strokeWidth,underline,{fill:paint.darkFill,stroke:paint.darkStroke});
+        box(node.box,"rect",radius,paint.fill,paint.stroke,paint.strokeWidth,underline,{fill:paint.darkFill,stroke:paint.darkStroke},node.topic.id);
         if(node.retiring)picks.pop();
         else{
           topicIds.push(node.topic.id);topicCount++;
@@ -384,7 +388,7 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
         if(node.alpha!==undefined&&node.alpha<1)for(let i=first;i<items.length;i++)items[i]={...items[i],topicAlpha:node.alpha};
       }
       if(bounds){
-        const group={id,items,picks,bounds,topicCount,topicIds};
+        const group:DrawGroup={id,drawing:"mindmap",items,picks,bounds,topicCount,topicIds};
         if(matrixScopes.length)registerMatrixPicks(group,matrixScopes);
         if(tracks.length)registerTimelinePicks(group,tracks,dateBoxes);
         topicGeometry.set(local,{id,theme:object.theme,skin:object.skin,colors:object.branchColors,group,branchCount,branchBounds});groups.push(placeTopics(group,object.origin,object.boardTransform));
@@ -393,7 +397,7 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
     } else if (object.kind === "calendar") {
       const calendar=calendarLayout(object);
       const range=makeBox(object.at,object.width,object.height);
-      const group:DrawGroup={id,calendar,bounds:boxBounds(range),picks:[{box:range,shape:"rect"}],get items(){return calendar();}};
+      const group:DrawGroup={id,drawing:"calendar",calendar,bounds:boxBounds(range),picks:[{box:range,shape:"rect"}],get items(){return calendar();}};
       groups.push(oriented?placeTopics(group,center(source),{rotation:source.rotation,scale:1},center(source)):group);
       continue;
     } else if (object.kind === "table") {
@@ -460,7 +464,9 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
       bounds=mergeBounds(bounds,boxBounds(range));
     }
     if(bounds){
-      const group={id,items,picks,bounds};
+      const drawing=object.kind==="shape"&&!isComponent(raw)?isCard(object)?"card":"shape":
+        object.kind==="connector"||object.kind==="path"||object.kind==="text"?object.kind:undefined;
+      const group:DrawGroup={id,drawing,items,picks,bounds};
       if(object.kind==="connector"&&items[0]?.kind==="path"&&items[1]?.kind==="text")
         registerConnectorLabel(group,items[0],items[1]);
       groups.push(oriented?placeTopics(group,center(source),{rotation:source.rotation,scale:1},center(source)):group);

@@ -117,6 +117,16 @@ export function groupEdits(start:History,edited:History,label:string):History {
   return asState(edited.doc,edited.revision,appendCapped(start.past,frame(label,start.doc,changes)),[]);
 }
 
+/** A theme token has no dependencies on object data, order or schema version. */
+export function validatedTheme(doc:BoardDocument,theme:string):ValidatedDocument|undefined{
+  if(!isValidatedHistoryDocument(doc)||typeof theme!=="string")return;
+  if(theme===doc.theme)return doc;
+  const next=Object.freeze({...doc,theme});
+  checkedDocuments.set(next,"published");
+  reuseGroupIndex(doc,next);reuseConnections(doc,next);
+  return next as ValidatedDocument;
+}
+
 /** Local and remote metadata edits validate membership and lock IDs against the
  * same immutable object table. Neither needs a second pass over the geometry. */
 export function validatedOrganization(doc:BoardDocument,patch:Extract<Patch,{op:"setFlowGroups"|"setLocks"}>):ValidatedDocument|undefined{
@@ -163,6 +173,15 @@ export function dispatch(state: History, transaction: Transaction, syncBindings=
     catch(err){throw new DocumentValidationError([{path:"automation",message:err instanceof Error?err.message:"属性绑定无效"}]);}
   }
   const only=transaction.patches.length===1&&transaction.patches[0];
+  if(only&&only.op==="setTheme"){
+    const next=validatedTheme(state.doc,only.theme);
+    if(next===state.doc)return {state,changeSet:unchanged};
+    if(next){
+      const changeSet=Object.freeze({...unchanged,themeChanged:true});
+      const past=appendCapped(state.past,frame(transaction.label,state.doc,changeSet));
+      return {state:asState(next,state.revision+1,past,[]),changeSet};
+    }
+  }
   if(only&&only.op==="setScriptName"&&isValidatedHistoryDocument(state.doc)){
     const doc=state.doc;
     if((doc.scriptObjects?.names?.[only.key]??"")===only.name)return {state,changeSet:unchanged};

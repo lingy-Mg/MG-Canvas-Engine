@@ -586,6 +586,22 @@ def verify_html_export(browser, url):
             "buffer": json.dumps(fixture).encode(),
         })
         expect(page.locator("#status")).to_contain_text("项目已打开")
+        page.locator("#diagnostics-toggle").click()
+        choices = page.get_by_role("radiogroup", name="绘图风格")
+        expect(choices.get_by_role("radio", name="默认")).to_be_checked()
+        choices.get_by_role("radio", name="手绘").check()
+        expect(page.locator("#theme-dark")).to_be_checked()
+        page.keyboard.press("Escape")
+        page.locator("#undo").click()
+        expect(page.locator("#drawing-theme-paper")).to_be_checked()
+        page.locator("#redo").click()
+        expect(page.locator("#drawing-theme-sketch")).to_be_checked()
+        doc["theme"] = "sketch"
+        with page.expect_download() as result:
+            open_header_disclosure(page, "file-history")
+            page.locator("#project-export").click()
+        saved = project_payload(result.value.path().read_bytes())
+        assert saved["document"] == doc
         layer = page.locator('#layers [data-id="hidden"]')
         if not layer.is_visible():
             page.locator("#toggle-layers").click()
@@ -640,6 +656,7 @@ def verify_html_export(browser, url):
                 const canvas = document.createElement('canvas');
                 const view = new CanvasView(canvas,{cardPlaceholders:true,overviewDetail:true});
                 view.setTheme('dark');
+                view.setDrawingTheme(doc.theme);
                 view.size(width,height,devicePixelRatio);
                 const bitmaps = new Map();
                 for (const [id,data] of Object.entries(assets)) {

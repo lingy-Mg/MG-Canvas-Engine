@@ -972,7 +972,7 @@ input.desktop-file-name{width:280px;user-select:text;background:var(--surface);b
 .settings-group h3 span{display:inline-flex;align-items:center;color:var(--muted);font-weight:500}
 .settings-group h3 .ui-icon{transform:rotate(-90deg);width:13px;margin:0 5px}
 .settings-fields{border:1px solid var(--line);border-radius:12px}
-.settings-fields:has([data-setting=theme],[data-setting=background]){border:0}
+.settings-fields:has([data-setting=theme],[data-setting=drawingTheme],[data-setting=background]){border:0}
 .settings-field:not([hidden])~.settings-field:not([hidden]){border-top:1px solid var(--line)}
 .settings-layout .settings-row,.settings-layout :is(.pressure-entry,.shortcut-entry,.latex-entry){
   display:flex;align-items:center;gap:12px;width:100%;min-height:54px;padding:11px var(--row-inset);
@@ -1053,6 +1053,10 @@ input.desktop-file-name{width:280px;user-select:text;background:var(--surface);b
 }
 .theme-check .ui-icon,.file-icons label>.ui-icon{width:17px;height:17px;padding:2px;stroke-width:2.5}
 .settings-themes input:checked+span .theme-check,.file-icons label:has(:checked)>.ui-icon{display:flex}
+.settings-themes.drawing-themes{grid-template-columns:repeat(auto-fit,minmax(min(118px,47%),1fr))}
+.drawing-preview{position:relative;display:grid;place-items:center;border-radius:9px 9px 0 0;background:#faf9f7;padding:4px 8px}
+.drawing-preview canvas{display:block;width:100%;max-width:172px;min-width:0;aspect-ratio:172/64}
+.settings-layout #drawing-theme-hint{margin-top:7px}
 .settings-themes.settings-backgrounds{grid-template-columns:repeat(6,minmax(0,1fr));gap:8px}
 .background-preview{
   display:block;position:relative;overflow:hidden;height:46px;border-radius:9px 9px 0 0;

@@ -1,0 +1,142 @@
+import assert from "node:assert/strict";
+import {test} from "node:test";
+import {demo} from "../app/demo.ts";
+import {boardPngFrame} from "../app/png-render.ts";
+import {selectionSvg} from "../app/selection-image.ts";
+import {DocumentValidationError,type BoardObject} from "../core/document.ts";
+import {createHistory,dispatch,redo,undo} from "../core/history.ts";
+import {applyRevision,revisionBetween} from "../core/revision.ts";
+import {createCalendar} from "../features/calendar.ts";
+import {newCard} from "../features/card-content.ts";
+import {newComponent,presets,type InsertKind} from "../features/components.ts";
+import {AssetVault} from "../features/image-assets.ts";
+import {createSection} from "../features/sections.ts";
+import {createTable} from "../features/table.ts";
+import {encodeProjectArchive,readProjectArchive} from "../platform/project-archive.ts";
+import {setDefaultFont} from "../platform/text-metrics.ts";
+import {CanvasView} from "../renderers/canvas2d/canvas.ts";
+import {drawingTheme,drawingThemes,letteredFont,lettering,penVariant,type Frame,type PenPath} from "../renderers/drawing-theme.ts";
+import {buildScene,groupBounds} from "../scene/board.ts";
+import {topicPlacement} from "../scene/topic-placement.ts";
+
+const at={x:20,y:25};
+const pen=drawingTheme("sketch").pen!;
+function record(trace:(path:PenPath)=>void){
+  const commands:(string|number)[][]=[];
+  trace({moveTo:(...v)=>commands.push(["M",...v]),lineTo:(...v)=>commands.push(["L",...v]),
+    bezierCurveTo:(...v)=>commands.push(["C",...v]),closePath:()=>commands.push(["Z"])});
+  return commands;
+}
+
+test("drawing style is a single reversible and shareable metadata edit and survives an archive round trip",async()=>{
+  const original=createHistory({...demo,theme:"legacy-unknown"});
+  assert.equal(drawingTheme(original.doc.theme).id,"paper");
+  assert.equal(new Set(drawingThemes.map(t=>t.id)).size,drawingThemes.length);
+  const edit={label:"手绘",patches:[{op:"setTheme",theme:"sketch"}]} as const;
+  const {state,changeSet}=dispatch(original,edit);
+  assert.equal(state.past.length,1);
+  assert.strictEqual(state.doc.objects,original.doc.objects);
+  assert.strictEqual(dispatch(state,edit).state,state);
+  const delta=revisionBetween(original.doc,state.doc,changeSet);
+  assert.deepEqual(delta,{put:[],remove:[],assets:[],drop:[],theme:"sketch"});
+  const shared=applyRevision(original.doc,delta);
+  assert.strictEqual(shared.objects,original.doc.objects);
+  assert.equal(shared.theme,"sketch");
+  assert.throws(()=>dispatch(state,{label:"bad",patches:[{op:"setTheme",theme:42 as never}]}),DocumentValidationError);
+  const back=undo(state).state;
+  assert.equal(back.doc.theme,"legacy-unknown");
+  assert.equal(redo(back).state.doc.theme,"sketch");
+  const archive=await encodeProjectArchive(state.doc,new AssetVault());
+  assert.deepEqual((await readProjectArchive(archive)).document,state.doc);
+});
+
+test("ordinary drawings opt in, all programmable controls including Gantt and tables retain identical SVG",t=>{
+  const context={save(){},restore(){},measureText:(s:string)=>({width:s.length*8})};
+  Object.defineProperty(globalThis,"document",{configurable:true,value:{createElement:()=>({getContext:()=>context})}});
+  t.after(()=>{Reflect.deleteProperty(globalThis,"document");});
+  const controls=Object.keys(presets).map(k=>newComponent(k as InsertKind,"ctl-"+k,at));
+  const table=createTable(at);
+  const calendar={...createCalendar(at,"2025-05"),rotation:.2};
+  const objects:BoardObject[]=[...Object.values(demo.objects),newCard("sticky",at,"便签"),newCard("markdown",at,"# 文档"),
+    createSection({at,width:900,height:350}),calendar,
+    {kind:"path",id:"vector",at,vertices:[{x:0,y:0},{x:150,y:50}],stroke:"#123456",strokeWidth:2,closed:false},
+    table,...controls];
+  const scene=buildScene({...demo,schemaVersion:11,objects:Object.fromEntries(objects.map(o=>[o.id,o])),order:objects.map(o=>o.id)});
+  const fixed=new Set([...controls.map(c=>c.id),table.id]);
+  for(const group of scene){
+    const svg=(token:string)=>selectionSvg([group],"drawing",boardPngFrame(group.bounds,1,token),()=>undefined);
+    assert.equal(svg("paper"),svg("unknown"),group.id);
+    assert.equal(svg("sketch")===svg("paper"),fixed.has(group.id),group.id);
+    assert.equal(!!group.drawing,!fixed.has(group.id));
+    if(group.drawing==="mindmap"||group.drawing==="calendar"){
+      assert.equal(topicPlacement(group)?.local.drawing,group.drawing);
+    }
+    if(group.drawing==="calendar")assert.ok(group.items.some(i=>i.kind==="box"&&i.rule));
+  }
+  const svg=selectionSvg(scene,"drawing",boardPngFrame(groupBounds(scene),1,"sketch"),()=>undefined);
+  assert.match(svg,/<pattern id="hatch-/);
+  assert.match(svg,/KaiTi/);
+  assert.doesNotMatch(svg,/NaN|Infinity|undefined/);
+});
+
+test("stroke commands have bounded complexity, retain joins and never depend on the camera or position",()=>{
+  const frame:Frame={kind:"box",shape:"rect",radius:12,box:{at,width:120,height:60,rotation:0},fill:"#ffeedd",stroke:"#d47338"};
+  const draw=(item:Frame,id="same")=>record(path=>pen.frame(path,item,penVariant(id)));
+  for(const shape of ["rect","diamond","triangle"] as const){
+    const item={...frame,shape},commands=draw(item);
+    assert.deepEqual(draw({...item,box:{...frame.box,at:{x:-430,y:765},rotation:1.4}}),commands);
+    assert.notDeepEqual(draw(item,"other"),commands);
+    assert.equal(draw({...item,box:{...item.box,width:100000}}).length,commands.length);
+    assert.equal(commands.filter(([op])=>op==="Z").length,2);
+  }
+  const points=[{x:0,y:0},{x:50,y:0},{x:50,y:130}];
+  const line={kind:"path",points,width:2,color:"#222222",arrow:"end"} as const;
+  const commands=record(path=>pen.line(path,line,1));
+  assert.deepEqual(commands[0],["M",0,0]);
+  assert.deepEqual(commands[1].slice(-2),[50,0]);
+  assert.deepEqual(commands.at(-1)?.slice(-2),[50,130]);
+  const dashed=record(path=>pen.line(path,{...line,linePattern:"dashed"},1));
+  assert.equal(dashed.length,commands.length/2);
+  const route=Array.from({length:9},(_,i)=>({x:50*Math.floor(i/2),y:30*Math.ceil(i/2)}));
+  const turns=record(path=>pen.line(path,{...line,points:route},1));
+  assert.deepEqual(turns.slice(0,route.length).map(cmd=>cmd.slice(-2)),route.map(p=>[p.x,p.y]));
+  const curve=record(path=>pen.line(path,{...line,points:route,sampled:true},1));
+  assert.deepEqual(curve.at(-1)?.slice(-2),[200,120]);
+  assert.notDeepEqual(curve[1].slice(-2),[0,30]);
+});
+
+test("hand lettering respects fixed faces, code and custom workspace defaults",()=>{
+  assert.ok(lettering(pen));
+  assert.equal(lettering(pen,"system-sans"),undefined);
+  assert.equal(lettering(pen,"arial"),undefined);
+  const code="400 16px Consolas, monospace";
+  assert.equal(letteredFont(code,lettering(pen)),code);
+  setDefaultFont("kaiti");
+  try{assert.equal(lettering(pen),undefined);}finally{setDefaultFont("system-sans");}
+});
+
+test("camera moves reuse paths across canvas views and the overview bypasses the pen",t=>{
+  let created=0;
+  class TestPath{
+    constructor(){created++;}
+    closePath(){} moveTo(){} lineTo(){} bezierCurveTo(){}
+  }
+  Object.defineProperty(globalThis,"Path2D",{configurable:true,value:TestPath});
+  t.after(()=>{Reflect.deleteProperty(globalThis,"Path2D");});
+  const ctx=new Proxy({createPattern:null,measureText:()=>({width:16})},{get:(obj,key)=>key in obj?Reflect.get(obj,key):()=>{}});
+  function view(){
+    const v=new CanvasView({getContext:()=>ctx} as unknown as HTMLCanvasElement,{background:"none",overviewDetail:true});
+    v.size(1400,900,1);return v;
+  }
+  const scene=buildScene(demo),v=view();
+  v.draw(scene,{zoom:1,offset:{x:420,y:300}});
+  v.setDrawingTheme("sketch");
+  v.draw(scene,{zoom:.1,offset:at});
+  assert.equal(created,0);
+  v.draw(scene,{zoom:1,offset:{x:420,y:300}});
+  const first=created;
+  assert.ok(first>3);
+  const other=view();other.setDrawingTheme("sketch");
+  for(let i=0;i<20;i++)other.draw(scene,{zoom:1+i*.01,offset:{x:430+i,y:300-i}});
+  assert.equal(created,first);
+});

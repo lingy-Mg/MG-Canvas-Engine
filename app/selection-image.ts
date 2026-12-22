@@ -17,12 +17,12 @@ export function clipboardPngFrame(frame:Frame){
   return {...frame,width:Math.max(1,Math.floor(width*scale)),height:Math.max(1,Math.floor(height*scale)),
     scale,offset:{x:offset.x*scale,y:offset.y*scale}};
 }
-export function selectionSvg(scene:Scene,title:string,{width,height,offset}:Frame,asset:AssetReader){
+export function selectionSvg(scene:Scene,title:string,{width,height,offset,drawingTheme}:Frame,asset:AssetReader){
   return renderSceneSvg(scene,title,-offset.x,-offset.y,width,height,id=>{
     const source=asset(id);
     if(!source||!isImageAsset(source.meta))throw new Error("找不到所选图片的原始数据。");
     return `data:${source.meta.mime};base64,${encodeBase64(source.bytes)}`;
-  });
+  },drawingTheme);
 }
 
 export async function scenePng(scene:Scene,frame:Frame,asset:AssetReader,backgroundGrid:boolean,signal?:AbortSignal){
