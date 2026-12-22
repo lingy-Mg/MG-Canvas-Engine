@@ -228,6 +228,7 @@ export class EditorSession {
     if(g?.kind==="pending"&&g.drag&&!g.copy&&g.delta&&(g.delta.x||g.delta.y)&&this.preview)return {plan:g.drag.plan,delta:g.delta};
   }
   get resizingObject(){return this.gesture?.kind==="pending"&&this.gesture.action==="resize";}
+  get activeResizeHandle(){return this.gesture?.kind==="pending"?this.gesture.resize?.corner:undefined;}
   get alignmentGuides(){
     const g=this.gesture;
     if(g?.kind==="pending")return g.drag?.alignment?.guides??g.resize?.alignment?.guides;

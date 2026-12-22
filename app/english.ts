@@ -1271,7 +1271,7 @@ export const english={
   "点文字编辑 · 拖边柄调宽高 · 拖角点缩放":"Click text to edit · Drag sides to resize or corners to scale",
   "直接输入改名":"Type to rename",
   "连接下一步":"Connect next step",
-  " · 拖边柄调宽高":" · Drag sides to resize",
+  " · 拖边或角缩放 · 拖外侧圆点连线 · 右上角外旋转":" · Drag edges or corners to resize, outer dots to connect, or the top-right arrow to rotate",
   "拖边柄调宽高 · 拖角点缩放 · 拖圆柄旋转":"Drag sides to resize, corners to scale or the circle to rotate",
   "拖动移动 · 右键复制或删除笔迹":"Drag to move · Right-click to copy or delete ink",
   "右键编辑属性":"Right-click to edit properties",

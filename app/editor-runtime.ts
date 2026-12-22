@@ -99,6 +99,7 @@ import type {TimelineTarget} from "../scene/timeline-picks.ts";
 import { SceneProjection } from "../scene/projector.ts";
 import {SceneMotion} from "../scene/motion.ts";
 import { cornerPoint,hitResizeHandle,hitResizeSide,hitRotationHandle,isResizeSide,resizable,rotationHandle } from "../session/resize.ts";
+import {isNodeBox,nodeProbe,type NodeFeedback} from "../session/node-handles.ts";
 import type { BoxHandle } from "../session/resize.ts";
 import {hitTextWidthGrip,textWidthCursor} from "../session/text-width.ts";
 import { CanvasView } from "../renderers/canvas2d/canvas.ts";
@@ -1940,14 +1941,14 @@ function selectionBox(){
   if(ids.length!==1||editor.isLocked(ids[0])||editor.selectedGroup)return;
   const id=ids[0];
   const item=editor.preview?.objects.get(id)??motion.objects.get(id)??objectById(editor.doc,id);
-  if(resizable(item))return item;
+  if(resizable(item))return isNodeBox(item)?view.selectionNode(item):item;
   if(item?.kind==="text"&&!flow.mode)return {...item,...textFrame(item)};
   if(item?.kind==="path"){
     const frame=pathFrame(item);
     return {id,kind:item.kind,...(editor.pathGestureBox??pathHandleBox(frame,editor.camera)),outline:pathStrokeBox(frame,item.strokeWidth),contour:frame};
   }
 }
-function boxHandleAt(screen:Point,touch=false,shift=false,allowDivider=true):BoxHandle|undefined{
+function boxHandleAt(screen:Point,touch=false,shift=false,allowDivider=true,pen=false):BoxHandle|undefined{
   if(flow.working)return;
   const item=selectionBox();
   if(flow.mode==="connect"&&(item?.kind!=="shape"||isCard(item)))return;
@@ -1956,7 +1957,11 @@ function boxHandleAt(screen:Point,touch=false,shift=false,allowDivider=true):Box
     const corner=hitResizeHandle(item,editor.camera,screen,touch);
     return corner?{id:item.id,corner,lockRatio:true,groupBox:item}:undefined;
   }
-  if(item?.kind==="text"){
+  if(item&&isNodeBox(item)){
+    const {control}=nodeProbe(item,editor.camera,screen,touch||pen);
+    if(control==="rotate")return {id:item.id,rotate:true};
+    if(control)return {id:item.id,corner:control,lockRatio:shift&&!isResizeSide(control)};
+  }else if(item?.kind==="text"){
     const textEdge=hitTextWidthGrip(item,editor.camera,screen,touch,{width,height});
     if(textEdge)return {id:item.id,textEdge};
   }else if(item){
@@ -1964,7 +1969,7 @@ function boxHandleAt(screen:Point,touch=false,shift=false,allowDivider=true):Box
     const corner=hitResizeHandle(item,editor.camera,screen,touch);
     if(corner)return {id:item.id,corner,lockRatio:shift||(item.kind==="image"&&item.lockAspect!==false)};
   }
-  if(item){
+  if(item&&!isNodeBox(item)){
     const side=hitResizeSide(item,editor.camera,screen,touch);
     if(side)return {id:item.id,corner:side,lockRatio:false};
   }
@@ -1986,16 +1991,30 @@ function handleCursor(handle:BoxHandle):string{
   const box=selectionBox();
   if("textEdge" in handle)return textWidthCursor(box?.rotation??0);
   if(isResizeSide(handle.corner))return textWidthCursor((box?.rotation??0)+("ns".includes(handle.corner)?Math.PI/2:0));
+  if(box&&isNodeBox(box))return textWidthCursor(box.rotation+(handle.corner==="nw"||handle.corner==="se"?1:-1)*Math.PI/4);
   if(box?.kind!=="path"&&box?.kind!=="group")return handle.corner==="nw"||handle.corner==="se"?"nwse-resize":"nesw-resize";
   const corner=cornerPoint(box,handle.corner);
   const angle=Math.atan2(corner.y-box.at.y-box.height/2,corner.x-box.at.x-box.width/2);
   return ["ew-resize","nwse-resize","ns-resize","nesw-resize"][(Math.round(angle/(Math.PI/4))+4)%4];
+}
+function nodeFeedback():NodeFeedback|undefined{
+  if(downstream.scope||editor.marquee||editor.selectedIds.length!==1||editor.busy&&!editor.resizingObject)return;
+  const box=selectionBox();
+  if(!box||!isNodeBox(box))return;
+  const touch=flow.touchControls;
+  if(editor.resizingObject)return {box,touch,hot:editor.activeResizeHandle,turn:false,resizing:true};
+  const near=hoverPoint&&nodeProbe(box,editor.camera,hoverPoint,touch);
+  return {box,touch,hot:near?.control,turn:touch||!!near?.turn,resizing:false};
 }
 function pointerOutline():HoverOutline|undefined{
   if(!hoverPoint||editor.busy||editor.tool!=="select"||space||reopening||inkArmed||textArmed||textOverlay.active||
     paths.mode||mind.armed||mind.pointer||flow.working||flow.mode&&flow.mode!=="connect"||downstream.scope)return;
   const hit=pickArea(hoverPoint,false).hit;
   if(!hit)return;
+  if(editor.selection===hit.group.id&&editor.selectedIds.length===1){
+    const selected=selectionBox();
+    if(selected&&isNodeBox(selected))return;
+  }
   const id=editor.groupAt(hit.group.id),visibility=editor.visibilityRevision;
   if(id&&id!==editor.editingGroup){
     const members=groupUnit(editor.doc,id);
@@ -2010,7 +2029,7 @@ function pointerOutline():HoverOutline|undefined{
   return {owner:hit.group,topic:hit.topicId,visibility,parts:()=>[hitOutline(hit,editor.camera.zoom)]};
 }
 function flowFeedback(){
-  return multiSelect||flow.shapeTool||downstream.scope||editor.marquee||paths.mode||inkArmed||textArmed||textOverlay.active||editor.preview||motion.objects.size&&!flow.working||space||editor.tool==="hand"||mind.active||mind.armed?
+  return multiSelect||flow.shapeTool||downstream.scope||editor.marquee||paths.mode||inkArmed||textArmed||textOverlay.active||editor.preview||editor.draggingObjects||editor.resizingObject||editor.rotating||motion.objects.size&&!flow.working||space||editor.tool==="hand"||mind.active||mind.armed?
     undefined:flow.decor({width,height});
 }
 function passiveFlow(){return !flow.mode&&!flow.working;}
@@ -2079,7 +2098,7 @@ function displayFrame(timestamp:number,firstFrame=false){
     animationDamage=undefined;
     if(!repaintMain&&!frameDamage){
       const decor=passiveFlow()?flowFeedback():undefined;
-      const updated=pointerFeedback.draw(pointerOutline(),decor,editor.camera,activeTheme,width,height,ratio);
+      const updated=pointerFeedback.draw(pointerOutline(),decor,editor.camera,activeTheme,width,height,ratio,nodeFeedback());
       const preview=Boolean(decor?.draft&&decor.arrow);
       if(passiveFlow()&&hoveringConnection!==preview){hoveringConnection=preview;placeOverlay(preview);}
       if(updated)debug?.meter.rendered(timestamp,frameRequest,debug.pace.expectedGap());
@@ -2112,7 +2131,8 @@ function displayFrame(timestamp:number,firstFrame=false){
     const flowDecor=flowFeedback(),passive=passiveFlow();
     // Endpoint rings already indicate a single editable connector, even on a diagonal.
     const endpoints=!marquee&&selected.length===1&&flowDecor?.markers.some(mark=>mark.kind==="endpoint");
-    const outlined=endpoints?[]:ranges.size?selected.filter(id=>!ranges.has(id)):selected;
+    const connecting=flow.working&&selected.length===1&&editor.doc.objects[selected[0]]?.kind==="shape";
+    const outlined=endpoints||connecting?[]:ranges.size?selected.filter(id=>!ranges.has(id)):selected;
     const mindDecor=textOverlay.active||copying||inkArmed||ink.drawing?undefined:mind.decor(marquee?.topics);
     const resize=downstream.scope||editor.marquee||ink.drawing?undefined:selectionBox();
     const camera=editor.camera,old=priorPaint;
@@ -2282,7 +2302,7 @@ function displayFrame(timestamp:number,firstFrame=false){
         outlineGroup:!resize&&!downstream.scope&&editor.doc.flowGroups?id=>editor.outlineGroup(id):undefined});
     const traceCanvas=debug?performance.now():0;
     if(partialAnimation){
-      pointerFeedback.draw(pointerOutline(),passive?flowDecor:undefined,editor.camera,activeTheme,width,height,ratio);
+      pointerFeedback.draw(pointerOutline(),passive?flowDecor:undefined,editor.camera,activeTheme,width,height,ratio,nodeFeedback());
       debug?.meter.rendered(timestamp,frameRequest,debug.pace.expectedGap());
       return;
     }
@@ -2307,7 +2327,7 @@ function displayFrame(timestamp:number,firstFrame=false){
     // At a snap target the port or its suggested connection already marks the start.
     const portFeedback=flow.mode==="connect"&&!flow.freeDrawing&&(!!outline||!!flowDecor?.markers.some(mark=>mark.active));
     paintPlacement(portFeedback);
-    pointerFeedback.draw(outline,passive?flowDecor:undefined,editor.camera,activeTheme,width,height,ratio);
+    pointerFeedback.draw(outline,passive?flowDecor:undefined,editor.camera,activeTheme,width,height,ratio,nodeFeedback());
     hoveringConnection=Boolean(flowDecor?.draft&&flowDecor.arrow);
     placeOverlay(hoveringConnection);
     if(!content&&canvasCodeCopiesActive())canvasCodeCopies.place(displayed,camera,width,height,activeTheme,
@@ -3105,7 +3125,7 @@ function startCanvasPointer(event:PointerEvent,finishedText:boolean){
     }else editor.down(event.pointerId,event.pointerType,p,targetAt(p,touch),false,false,"multi");
     captureCanvas(event);return;
   }
-  const handle=!first&&!editor.busy&&!space&&event.button===0?boxHandleAt(p,touch,event.shiftKey,!event.altKey&&!event.ctrlKey&&!event.metaKey):undefined;
+  const handle=!first&&!editor.busy&&!space&&event.button===0?boxHandleAt(p,touch,event.shiftKey,!event.altKey&&!event.ctrlKey&&!event.metaKey,event.pointerType==="pen"):undefined;
   const mindPress=!first&&!editor.busy&&!space&&event.button===0&&(!event.shiftKey||!mind.armed)&&editor.tool==="select"&&
     (!flow.mode||flow.mode==="connect")&&!flow.working;
   const flowPress=!mind.armed&&!mind.active&&!editor.busy&&!space&&event.button===0&&(!event.shiftKey||flow.mode)&&editor.tool==="select";
@@ -3295,7 +3315,9 @@ function moveOnCanvas(event:PointerEvent,p:Point,bounds:DOMRect){
   if(!mind.armed&&!textArmed&&!textOverlay.active&&editor.tool==="select"&&!space){
     const handle=boxHandleAt(p,event.pointerType==="touch",event.shiftKey,!event.altKey&&!event.ctrlKey&&!event.metaKey);
     if(!mind.active){
-      if(handle&&!flow.pointer)flow.clearHover();else flow.move(event.pointerId,p,event.pointerType==="touch");
+      const owner=handle&&editor.doc.objects[handle.id];
+      if(handle&&!flow.pointer&&!(owner?.kind==="shape"&&isNodeBox(owner)))flow.clearHover();
+      else flow.move(event.pointerId,p,event.pointerType==="touch",!!handle);
       if(!passiveFlow())invalidate();
     }
     if(!flow.pointer){
@@ -3307,7 +3329,7 @@ function moveOnCanvas(event:PointerEvent,p:Point,bounds:DOMRect){
       const preview=canEdit&&!link&&!timeline?calendarPreview(p):undefined;
       const hint=link?tr("单击复制链接 · Ctrl + 单击打开链接\n")+link:preview??"";
       if(canvas.title!==hint)canvas.title=hint;
-      canvas.style.cursor=handle?handleCursor(handle):flow.mode?"crosshair":link||canEdit&&fileScrollAt(p)?.track?"pointer":
+      canvas.style.cursor=handle?handleCursor(handle):flow.mode||flow.overButton?"crosshair":link||canEdit&&fileScrollAt(p)?.track?"pointer":
         timeline&&map?timelineFeedback.track(timeline,map,p,editor.camera):
         preview||canEdit&&attachmentActionAt(p)?"pointer":canEdit&&matrixAt(p)?"text":"default";
     }

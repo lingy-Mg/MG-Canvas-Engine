@@ -4,6 +4,7 @@ import type { Connector, Endpoint, Id, ShapeObject } from "../core/document.ts";
 import type { Box, Point, Rect } from "../core/geometry.ts";
 import {flowGroupOf} from "../core/flow-groups.ts";
 import type { EditorSession } from "../session/editor.ts";
+import {isNodeBox,nodeButton,nodeProbe} from "../session/node-handles.ts";
 import { DEFAULT_FLOW_ROUTE,addWaypoint, anchoredFlowPath, connectDroppedNode, connectFlow, connectToNewNode, createFlowNode, flowHandles, free, connectorOrange, isFlowPreset, pickFlowHandle, planConnectedNode, removeWaypoint, setConnectorEnd, setWaypoint } from "./flow.ts";
 import {hasShapePorts,pickPort,portSearchArea,portSurfaces,resolveFlowEndpoint,shapePorts,surfacePorts} from "./flow-ports.ts";
 import type {Port,TopicRows} from "./flow-ports.ts";
@@ -27,7 +28,7 @@ type Pointer={id:number;type:string;start:Point;current:Point;action:Action;cont
 type LinkAction=Extract<Action,{kind:"new"|"rebind"}>;
 type Destination={end:Endpoint;point:Point;node?:ShapeObject;autoTarget?:boolean};
 export type ConnectionDrop=Readonly<{from:Port["end"];point:Point;style:NewLineStyle;history:EditorSession["history"];generation:symbol}>;
-export type FlowMarker=Readonly<{kind:"output"|"input"|"origin"|"endpoint"|"waypoint";point:Point;active?:boolean;selected?:boolean}>;
+export type FlowMarker=Readonly<{kind:"output"|"input"|"origin"|"endpoint"|"waypoint";point:Point;active?:boolean;selected?:boolean;floating?:boolean}>;
 export type FlowDecor=Readonly<{markers:readonly FlowMarker[];draft?:readonly Point[];suggestion?:boolean}> & Partial<ConnectorPaint>;
 /** Connectable object IDs overlapping the rectangle, in bottom-to-top order. */
 type PortCandidates=(world:Rect)=>readonly Id[];
@@ -62,8 +63,11 @@ export class FlowInput {
   private released?:ConnectionDrop;
   private focusedPin?:{line:Connector;index:number;selection:readonly Id[];generation:symbol};
   private screen?:Point;
+  private overGrip=false;
   private hovered?:Id;
   private touch=false;
+  private pen=false;
+  get touchControls(){return this.touch||this.pen;}
   private editor:EditorSession;
   private hit:ObjectQuery;
   private candidates?:PortCandidates;
@@ -100,7 +104,7 @@ export class FlowInput {
   cancelPointer(){
     this.pointer=undefined;this.focusedPin=undefined;this.clearHover();
   }
-  cancel(clearMode=false){this.pointer=undefined;this.pending=undefined;this.released=undefined;this.focusedPin=undefined;this.screen=undefined;this.hovered=undefined;this.touch=false;if(clearMode)this.mode=undefined;}
+  cancel(clearMode=false){this.pointer=undefined;this.pending=undefined;this.released=undefined;this.focusedPin=undefined;this.screen=undefined;this.hovered=undefined;this.touch=this.pen=this.overGrip=false;if(clearMode)this.mode=undefined;}
   clearHover(){if(!this.pointer){this.screen=undefined;this.hovered=undefined;}}
   get drop():ConnectionDrop|undefined{
     const drop=this.released;
@@ -147,13 +151,39 @@ export class FlowInput {
     const ids=this.candidates?.(portSearchArea(point,r))??this.editor.doc.order;
     return this.editor.hiddenIds.size?ids.filter(id=>!this.editor.isHidden(id)):ids;
   }
+  /** A floating button starts an ordinary port gesture, not a free line at
+   * the displaced screen point. Explicit Connect still uses real anchors. */
+  private buttonPort(screen:Point,touch:boolean,allowed:ReadonlySet<Id>){
+    for(const id of allowed){
+      const item=objectById(this.editor.doc,id);
+      if(!hasShapePorts(item)||!isNodeBox(item))continue;
+      if(touch?id!==this.single():this.hovered&&this.hovered!==id)continue;
+      const hit=nodeProbe(item,this.editor.camera,screen,touch);
+      if(hit.onPort)return shapePorts(item).find(p=>p.end.portId===hit.port);
+    }
+  }
+  get overButton(){
+    if(!this.screen||this.touchControls||this.mode||this.working)return false;
+    return !!this.buttonPort(this.screen,false,this.sourceIds()!);
+  }
   private port(screen:Point,touch:boolean,allow?:ReadonlySet<Id>,press=false):Port|undefined{
     if(allow?.size===0)return undefined;
+    if(allow){
+      const button=this.buttonPort(screen,touch||this.pen,allow);
+      if(button)return button;
+    }
     const point=screenToWorld(screen,this.editor.camera);
     const body=press&&!this.mode?objectById(this.editor.doc,this.hit(screen,touch)??""):undefined;
     const radius=hasShapePorts(body)?(touch?6:5):(touch?PORT_TOUCH_RADIUS:PORT_MOUSE_RADIUS);
     const r=radius/this.editor.camera.zoom;
-    return pickPort(this.editor.doc,point,r,allow,this.nearby(point,r),this.mode==="connect",this.topicRows);
+    const port=pickPort(this.editor.doc,point,r,allow,this.nearby(point,r),this.mode==="connect",this.topicRows);
+    // At overview zoom even the centre can be within the old port tolerance.
+    // Keep a movable interior, including when a node is shorter than the hit area.
+    if(port&&hasShapePorts(body)&&body.id===port.end.objectId&&isNodeBox(body)){
+      const local=nodeProbe(body,this.editor.camera,screen,touch);
+      if(!local.port&&!local.control&&distance(point,port.point)*this.editor.camera.zoom>1e-6)return;
+    }
+    return port;
   }
   private objectStart(screen:Point,touch:boolean){
     if(this.mode!=="connect"||this.freeDrawing)return;
@@ -190,6 +220,13 @@ export class FlowInput {
         return target&&{...target,autoTarget:true};
       }
       return;
+    }
+    if(!this.mode&&action.kind==="new"&&pointer?.dragged&&!pointer.continuation&&fixed.kind==="anchor"&&fixed.portId){
+      const box=objectById(doc,fixed.objectId);
+      if(hasShapePorts(box)&&isNodeBox(box)){
+        const back=nodeProbe(box,camera,screen,this.touchControls);
+        if(back.onPort&&back.port===fixed.portId&&nodeProbe(box,camera,pointer.start,this.touchControls).onPort)return;
+      }
     }
     const pins=line?.kind==="connector"&&line.routing!=="straight"?line.waypoints:[];
     const approach=action.kind==="rebind"?(action.field==="from"?pins[0]:pins.at(-1))??origin:origin;
@@ -235,6 +272,7 @@ export class FlowInput {
     if(this.pointer||this.drop)return false;
     this.focusedPin=undefined;
     const generation=this.editor.generation,touch=type==="touch";
+    this.touch=touch;this.pen=type==="pen";this.overGrip=false;
     const world=screenToWorld(screen,this.editor.camera);
     const continuation=Boolean(this.pending);
     let action=this.pending;
@@ -258,9 +296,10 @@ export class FlowInput {
     this.pointer={id,type,start:screen,current:screen,action,continuation,dragged:false};
     return true;
   }
-  move(id:number,screen:Point,touch=false){
+  move(id:number,screen:Point,touch=false,overGrip=false){
     if(this.drop||this.pointer&&this.pointer.id!==id)return;
-    this.screen=screen;this.touch=touch;
+    this.screen=screen;this.touch=touch;this.overGrip=overGrip;
+    if(!this.pointer)this.pen=false;
     if(this.pointer){
       this.pointer.current=screen;
       this.pointer.dragged||=this.pointer.action.kind==="shape"?placementDragged(this.pointer.start,screen):dragMoved(this.pointer.start,screen,this.pointer.type);
@@ -269,7 +308,10 @@ export class FlowInput {
     if(this.mode)return;
     const idAt=this.hit(screen,touch), shape=idAt?objectById(this.editor.doc,idAt):undefined;
     if(hasShapePorts(shape))this.hovered=shape.id;
-    else if(!this.hovered||!this.port(screen,touch,new Set([this.hovered])))this.hovered=undefined;
+    else if(this.hovered){
+      const previous=objectById(this.editor.doc,this.hovered);
+      if(!hasShapePorts(previous)||!nodeProbe(previous,this.editor.camera,screen,touch).port)this.hovered=undefined;
+    }
   }
   up(id:number,screen:Point):boolean {
     const pointer=this.pointer;
@@ -322,7 +364,7 @@ export class FlowInput {
     const screen=this.screen;
     let action=this.pointer?.action??this.pending;
     const allowed=this.sourceIds(),touch=this.pointer?this.pointer.type==="touch":this.touch;
-    const hover=screen&&!action&&!this.freeDrawing?this.port(screen,touch,allowed,!this.mode):undefined;
+    const hover=screen&&!action&&!this.overGrip&&!this.freeDrawing?this.port(screen,touch,allowed,!this.mode):undefined;
     let target:Destination|undefined;
     if(screen&&action&&(action.kind==="new"||action.kind==="rebind"))target=this.destination(action,screen,touch,this.pointer);
     else if(hover&&!touch&&(this.mode==="connect"||!this.handle(screen!,false))){
@@ -336,17 +378,36 @@ export class FlowInput {
     const pad=PORT_TOUCH_RADIUS, camera=this.editor.camera;
     const bounds=viewport?rectBetween(screenToWorld({x:-pad,y:-pad},camera),
       screenToWorld({x:viewport.width+pad,y:viewport.height+pad},camera)):undefined;
-    const ids=allowed&&target?.end.kind==="anchor"?new Set([...allowed,target.end.objectId]):allowed??(bounds&&this.candidates?.(bounds))??doc.order;
+    // During a passive drag only the source and snapped destination need marks.
+    const ids=!this.mode&&action?new Set([source,target?.end].flatMap(end=>end?.kind==="anchor"?[end.objectId]:[])):
+      allowed??(bounds&&this.candidates?.(bounds))??doc.order;
     for(const id of ids){
       if(this.editor.isHidden(id))continue;
       const item=objectById(doc,id);
       if(!hasShapePorts(item)&&item?.kind!=="mindmap")continue;
+      if(allowed&&hasShapePorts(item)&&isNodeBox(item)&&(!action||source?.kind==="anchor"&&source.objectId===id)){
+        // Passive selection shows just the approached side. A touch selection
+        // has no hover phase, so all four buttons remain available after a tap.
+        const focused=hover?.end.objectId===id?hover.end.portId:undefined;
+        const buttons=this.touchControls;
+        const near=screen&&nodeProbe(item,camera,screen,buttons);
+        const side=focused??near?.port;
+        if(buttons?id!==this.single():!side||!focused&&this.hovered&&this.hovered!==id)continue;
+        for(const p of shapePorts(item)){
+          const key=p.end.portId;
+          if(!buttons&&key!==side)continue;
+          const point=screenToWorld(nodeButton(item,camera,key,buttons),camera);
+          markers.push({point,kind:"output",active:key===focused,floating:true});
+        }
+        continue;
+      }
       for(const surface of portSurfaces(item,bounds,this.topicRows?.(id))){
         if(allowed&&surface.topicId!==undefined&&
           (target?.end.kind!=="anchor"||target.end.objectId!==id||target.end.topicId!==surface.topicId))continue;
         for(const p of surfacePorts(surface)){
           if(bounds&&(p.point.x<bounds.min.x||p.point.x>bounds.max.x||p.point.y<bounds.min.y||p.point.y>bounds.max.y))continue;
           const origin=sameAnchor(source,p.end);
+          if(!this.mode&&action&&!origin&&!sameAnchor(target?.end,p.end))continue;
           markers.push({point:p.point,kind:origin?"origin":action?"input":"output",active:sameAnchor(action?target?.end:hover?.end,p.end)});
         }
       }

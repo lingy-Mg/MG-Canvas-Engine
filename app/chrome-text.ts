@@ -216,7 +216,7 @@ export const chromeText=localized(()=>({
   card:tr("点文字编辑 · 拖边柄调宽高 · 拖角点缩放"),
   rename:tr("直接输入改名"),
   downstream:tr("连接下一步"),
-  sizeShape:tr(" · 拖边柄调宽高"),
+  sizeShape:tr(" · 拖边或角缩放 · 拖外侧圆点连线 · 右上角外旋转"),
   image:tr("拖边柄调宽高 · 拖角点缩放 · 拖圆柄旋转"),
   ink:tr("拖动移动 · 右键复制或删除笔迹"),
   properties:tr("右键编辑属性"),

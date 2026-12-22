@@ -36,6 +36,9 @@ export function paintFlowMarkers(c:CanvasRenderingContext2D,flow:FlowDecor,camer
         c.lineWidth=mark.active?2.4:1.5;c.stroke();c.lineWidth=1.6;continue;
       }
       const solid=mark.active||mark.kind==="origin";
+      if(mark.floating){
+        c.fillStyle=palette.accentFill;c.beginPath();c.arc(p.x,p.y,solid?10:9,0,2*Math.PI);c.fill();
+      }
       c.fillStyle=solid?palette.accent:palette.handle;c.strokeStyle=palette.accent;c.beginPath();
       if(mark.kind==="waypoint"){
         const size=mark.selected?10:8;c.rect(p.x-size/2,p.y-size/2,size,size);

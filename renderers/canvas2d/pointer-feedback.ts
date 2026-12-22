@@ -5,6 +5,8 @@ import {mergeBounds,outlineRadius,type DrawGroup,type SceneHit,type ScenePick} f
 import {compactSection} from "../../scene/section-layout.ts";
 import {paintFlowDraft,paintFlowMarkers} from "./flow-decor.ts";
 import {traceShape} from "./shape-outline.ts";
+import {paintNodeControls} from "./node-selection.ts";
+import type {NodeFeedback} from "../../session/node-handles.ts";
 
 type Part=Pick<DrawGroup,"bounds"|"picks">;
 export type HoverOutline={owner:object;topic?:string;visibility:number;parts:()=>readonly Part[]};
@@ -24,7 +26,7 @@ function sameFlow(a?:FlowDecor,b?:FlowDecor){
   return a?.arrow===b?.arrow&&a?.stroke===b?.stroke&&a?.strokeWidth===b?.strokeWidth&&a?.suggestion===b?.suggestion&&
     a?.linePattern===b?.linePattern&&a?.arrowhead===b?.arrowhead&&points.length===other.length&&marks.length===rest.length&&
     points.every((p,i)=>samePoint(p,other[i]))&&marks.every((m,i)=>m.kind===rest[i].kind&&m.active===rest[i].active&&
-      m.selected===rest[i].selected&&samePoint(m.point,rest[i].point));
+      m.selected===rest[i].selected&&m.floating===rest[i].floating&&samePoint(m.point,rest[i].point));
 }
 
 function tracePick(c:CanvasRenderingContext2D,pick:ScenePick,camera:Camera){
@@ -62,24 +64,27 @@ export class PointerFeedback{
   private ctx?:CanvasRenderingContext2D;
   private previous?:HoverOutline;
   private flow?:FlowDecor;
+  private node?:NodeFeedback;
   private camera?:Camera;
   private theme?:WorkspaceTheme;
   private ratio=0;
   private damage?:Rect;
   constructor(canvas:HTMLCanvasElement){this.canvas=canvas;}
-  draw(target:HoverOutline|undefined,flow:FlowDecor|undefined,camera:Camera,theme:WorkspaceTheme,w:number,h:number,r:number){
-    if(!target&&!flow?.markers.length&&!flow?.draft?.length&&!this.damage)return false;
+  draw(target:HoverOutline|undefined,flow:FlowDecor|undefined,camera:Camera,theme:WorkspaceTheme,w:number,h:number,r:number,node?:NodeFeedback){
+    if(!target&&!node&&!flow?.markers.length&&!flow?.draft?.length&&!this.damage)return false;
     const width=Math.max(1,Math.round(w*r)),height=Math.max(1,Math.round(h*r));
     const resized=this.canvas.width!==width||this.canvas.height!==height;
     if(!resized&&this.ratio===r&&this.camera===camera&&this.theme===theme&&this.previous?.owner===target?.owner&&
-      this.previous?.topic===target?.topic&&this.previous?.visibility===target?.visibility&&sameFlow(this.flow,flow))return false;
+      this.previous?.topic===target?.topic&&this.previous?.visibility===target?.visibility&&sameFlow(this.flow,flow)&&
+      this.node?.box===node?.box&&this.node?.hot===node?.hot&&this.node?.touch===node?.touch&&
+      this.node?.turn===node?.turn&&this.node?.resizing===node?.resizing)return false;
     const c=this.ctx??=this.canvas.getContext("2d")!;
     if(resized){this.canvas.width=width;this.canvas.height=height;}
     c.setTransform(r,0,0,r,0,0);
     if(!resized&&this.damage){
       const {min,max}=this.damage;c.clearRect(min.x,min.y,max.x-min.x,max.y-min.y);
     }
-    this.previous=target;this.flow=flow;this.camera=camera;this.theme=theme;this.ratio=r;
+    this.previous=target;this.flow=flow;this.node=node;this.camera=camera;this.theme=theme;this.ratio=r;
     let damage:Rect|undefined;
     const palette=canvasThemes[theme];
     if(target){
@@ -94,6 +99,7 @@ export class PointerFeedback{
       c.globalAlpha=.85;c.strokeStyle=palette.bg;c.lineWidth=4;c.stroke();
       c.globalAlpha=1;c.strokeStyle=palette.hover;c.lineWidth=2;c.stroke();
     }
+    if(node)damage=mergeBounds(damage,paintNodeControls(c,node,camera,palette));
     if(flow){
       paintFlowDraft(c,flow,camera,r,palette);paintFlowMarkers(c,flow,camera,r,palette,w,h);
       const include=(point:Point)=>{const p=worldToScreen(point,camera);damage=mergeBounds(damage,{min:p,max:p});};

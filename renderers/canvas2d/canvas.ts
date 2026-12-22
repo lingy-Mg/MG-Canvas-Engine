@@ -1,6 +1,6 @@
 import { canvasStroke,canvasThemes,contrastInk,contrastRatio,diagramInk,labelSurface,standaloneInk } from "../../platform/theme.ts";
 import type { CanvasBackground,WorkspaceTheme } from "../../platform/theme.ts";
-import { DEFAULT_SHAPE_STROKE } from "../../core/document.ts";
+import { DEFAULT_SHAPE_STROKE,type ShapeObject } from "../../core/document.ts";
 import { HIGHLIGHTER_BRUSH_VERSION,inkPoints,inkSegmentHull } from "../../features/ink.ts";
 import type { InkGeometry,InkPoint } from "../../features/ink.ts";
 import { boxBounds,worldToScreen } from "../../core/geometry.ts";
@@ -20,6 +20,8 @@ import {drawingTheme,letteredFont,lettering} from "../drawing-theme.ts";
 import {paintedItem,type DrawingPalette,type PaintedItem} from "../drawing-palette.ts";
 import {paintFlowDraft,paintFlowMarkers} from "./flow-decor.ts";
 import {traceShape} from "./shape-outline.ts";
+import {paintNodeOutline} from "./node-selection.ts";
+import {isNodeBox} from "../../session/node-handles.ts";
 import {revealPrimitive} from "./reveal.ts";
 import type {MotionPaint} from "../../scene/motion.ts";
 import { mergeBounds } from "../../scene/board.ts";
@@ -253,6 +255,17 @@ export class CanvasView {
   private theme:WorkspaceTheme="light";
   private pen?:CanvasPen;
   private paper?:DrawingPalette;
+  private nodeFrame?:{item:ShapeObject;paper:DrawingPalette;box:ShapeObject};
+  /** Mirror the active drawing style without changing the document radius. */
+  selectionNode(item:ShapeObject):ShapeObject{
+    const paper=this.paper;
+    if(!paper||item.shape!=="rect")return item;
+    if(this.nodeFrame?.item===item&&this.nodeFrame.paper===paper)return this.nodeFrame.box;
+    const painted=paintedItem(paper,"shape",{kind:"box",box:item,shape:item.shape,radius:item.cornerRadius,fill:item.fill,stroke:item.stroke});
+    const box=painted.kind==="box"&&painted.radius!==item.cornerRadius?{...item,cornerRadius:painted.radius}:item;
+    this.nodeFrame={item,paper,box};
+    return box;
+  }
   private inks=new Map<string,ReturnType<typeof canvasStroke>>();
   private ratio=1;
   private pixelsPerUnit=1;
@@ -550,7 +563,10 @@ export class CanvasView {
         }
       }
     }
-    if(resize){
+    if(resize&&isNodeBox(resize)){
+      c.setTransform(r,0,0,r,0,0);c.setLineDash([]);
+      paintNodeOutline(c,resize,camera,palette);
+    }else if(resize){
       if(resize.kind==="group"){
         const bounds=boxBounds(resize);
         selectionFrame={min:worldToScreen(bounds.min,camera),max:worldToScreen(bounds.max,camera)};
@@ -573,8 +589,6 @@ export class CanvasView {
           c.beginPath();c.arc(knob.x,knob.y,5.5,0,2*Math.PI);c.fill();c.stroke();
         }
       }
-    }
-    if(resize){
       c.save();c.lineCap="round";
       for(const {center,horizontal} of sideGrips(resize,camera)){
         const angle=resize.rotation+(horizontal?Math.PI/2:0),dx=5*Math.cos(angle),dy=5*Math.sin(angle);
