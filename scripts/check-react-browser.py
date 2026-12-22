@@ -3674,7 +3674,7 @@ def verify_layer_order(page, invoke):
     panel.get_by_role("button", name="原图比例 100%").click()
     expect(ratio).to_have_attribute("aria-pressed", "true")
     canvas.press("Control+z")
-    panel.locator('[data-custom="geometry"] summary').click()
+    panel.locator("#property-geometry").click()
     expect(ratio).to_have_attribute("aria-pressed", "true")
     width.fill("420")
     expect(height).to_have_value("310")
@@ -3724,6 +3724,70 @@ def verify_layer_order(page, invoke):
     assert check_order("picture", "memo", "guide")["document"] == after["document"]
 
 
+def verify_inspector_steps(page, panel, read):
+    toggle = panel.locator("header #property-geometry")
+    fields = panel.locator("#property-geometry-fields")
+    font = panel.locator(".font-picker")
+    x, y, width, height, angle = [fields.locator(f"[name=geometry-{key}]")
+                                  for key in ("x", "y", "width", "height", "rotation")]
+    expect(toggle).to_have_attribute("aria-expanded", "false")
+    expect(fields).to_be_hidden()
+    expect(font).to_be_hidden()
+    panel.locator('[data-scope="label"]').click()
+    expect(font).to_be_visible()
+    toggle.click()
+    expect(fields).to_be_visible()
+    expect(toggle).to_have_attribute("aria-expanded", "true")
+    expect(panel.locator('[data-scope="label"]')).to_have_attribute("aria-pressed", "true")
+    # A wheel burst over an unfocused input changes one field and undoes once.
+    width.hover()
+    page.mouse.wheel(0, -100)
+    page.mouse.wheel(0, -100)
+    expect(width).to_have_value("138")
+    assert read()["a"]["width"] == 138
+    width.press("Control+z")
+    expect(width).to_have_value("136")
+    expect(width).to_be_focused()
+    y.press("Shift+ArrowDown")
+    expect(y).to_have_value("-10")
+    y.press("Control+z")
+
+    def snap(enabled):
+        page.locator("#desktop-settings-open").click()
+        settings = page.get_by_role("dialog", name="设置")
+        settings.get_by_role("navigation", name="设置分类").get_by_role("button", name="画布", exact=True).click()
+        switch = settings.get_by_role("switch", name="网格对齐")
+        if switch.is_checked() != enabled:
+            switch.click()
+        page.keyboard.press("Escape")
+
+    snap(True)
+    x.press("ArrowDown")
+    expect(x).to_have_value("-22")
+    x.press("Alt+ArrowUp")
+    expect(x).to_have_value("-21")
+    x.press("ArrowUp")
+    expect(x).to_have_value("0")
+    width.focus()
+    width.hover()
+    page.mouse.wheel(0, 100)
+    expect(width).to_have_value("132")
+    height.press("ArrowUp")
+    expect(height).to_have_value("66")
+    angle.press("ArrowUp")
+    expect(angle).to_have_value("1")
+    assert read()["a"]["height"] == 66
+    for _ in range(6):
+        angle.press("Control+z")
+    assert (x.input_value(), width.input_value(), height.input_value(), angle.input_value()) == ("0", "136", "64", "0")
+    snap(False)
+    toggle.click()
+    expect(fields).to_be_hidden()
+    expect(font).to_be_visible()
+    panel.locator('[data-scope="outline"]').click()
+    expect(font).to_be_hidden()
+
+
 def verify_flow_properties(page, invoke):
     page.set_viewport_size({"width": 1360, "height": 840})
     canvas, panel = page.locator("#canvas"), page.locator("#mind-quick-panel")
@@ -3754,6 +3818,7 @@ def verify_flow_properties(page, invoke):
         panel.locator('[data-scope="' + key + '"]').click()
 
     click(0)
+    verify_inspector_steps(page, panel, read)
     expect(panel.locator('[data-arrange="left"]')).to_be_disabled()
     expect(panel.locator('[name="radius"]')).to_be_hidden()
     panel.get_by_role("button", name="薄荷", exact=True).click()
@@ -3763,7 +3828,7 @@ def verify_flow_properties(page, invoke):
     panel.locator(".save-paint").click()
     expect(panel.locator(".node-preset")).to_have_count(7)
     panel.locator('[data-custom="node-paint"] summary').click()
-    panel.locator('[data-custom="geometry"] summary').click()
+    panel.locator("#property-geometry").click()
     width = panel.locator('[name="geometry-width"]')
     width.fill("166")
     assert read()["a"]["width"] == 166
@@ -3776,7 +3841,7 @@ def verify_flow_properties(page, invoke):
         canvas.press("Control+z")
     click(0)
     if not width.is_visible():
-        panel.locator('[data-custom="geometry"] summary').click()
+        panel.locator("#property-geometry").click()
     canvas.press("Control+z")
     expect(width).to_have_value("166")
     width.press("Control+z")
@@ -3843,7 +3908,15 @@ def verify_flow_properties(page, invoke):
     canvas.press("Control+a")
     expect(panel.locator('[data-arrange="top"]')).to_be_enabled()
     expect(panel.locator('[data-scope="common"]')).to_be_visible()
+    tab("common")
+    expect(panel.locator(".font-picker")).to_be_hidden()
     tab("label")
+    picker = panel.locator(".font-picker")
+    picker.locator("summary").click()
+    picker.get_by_role("radio", name="楷体").check()
+    assert all(s["fontFamily"] == "kaiti" for s in read().values())
+    canvas.press("Control+z")
+    assert read() == before
     panel.locator('[name="nodeVerticalAlign"][value="top"]').check()
     assert all(s["nodeStyle"]["verticalAlign"] == "top" for s in read().values())
     canvas.press("Control+z")
@@ -3919,7 +3992,7 @@ def verify_mixed_tools(page, invoke):
     geometry = panel.locator('[data-custom="geometry"]')
     gx, gy = geometry.locator('[name="geometry-x"]'), geometry.locator('[name="geometry-y"]')
     expect(gx).to_be_hidden()
-    geometry.locator("summary").click()
+    panel.locator("#property-geometry").click()
     expect(gx).to_have_value("397")
     expect(gy).to_have_value("250")
     gx.fill("-16")
@@ -3928,7 +4001,7 @@ def verify_mixed_tools(page, invoke):
     gx.press("Control+z")
     expect(gx).to_have_value("397")
     expect(gx).to_be_visible()
-    geometry.locator("summary").click()
+    panel.locator("#property-geometry").click()
     page.set_viewport_size({"width": 860, "height": 737})
     expect(panel).to_be_hidden()
     page.locator("#fit").click()
@@ -3954,12 +4027,12 @@ def verify_mixed_tools(page, invoke):
     page.locator("#fit").click()
     select(90, 110, "文档")
     expect(gy).to_be_hidden()
-    geometry.locator("summary").click()
+    panel.locator("#property-geometry").click()
     gy.fill("67")
     assert item("doc")["at"] == {"x": 10, "y": 67}
     gy.press("Control+z")
     expect(gy).to_have_value("40")
-    geometry.locator("summary").click()
+    panel.locator("#property-geometry").click()
     page.locator("#fit").click()
     actions_only("编辑文档")
     expect(bar.locator('[data-format-group="block"]')).to_have_count(0)
@@ -4004,7 +4077,7 @@ def verify_mixed_tools(page, invoke):
     bar.get_by_role("button", name="编辑文档").click()
     page.keyboard.press("End")
     page.keyboard.insert_text("确认")
-    panel.locator("h3").first.click()
+    panel.get_by_role("heading", name="整篇文字").click()
     expect(page.locator(".markdown-field")).to_be_hidden()
     assert "确认" in item("doc")["label"]
     canvas.press("Control+z")
@@ -4051,6 +4124,7 @@ def verify_mixed_tools(page, invoke):
     assert pasted[1][0]["text"] == "小张" and cells[1][0]["style"].items() <= pasted[1][0]["style"].items(), pasted
     assert pasted[0] == cells[0] and pasted[2] == cells[2] and pasted[1][1] == cells[1][1]
     panel.locator('[data-scope="structure"]').click()
+    expect(panel.locator(".font-picker")).to_be_hidden()
     expect(panel.get_by_role("heading", name="按第 1 列排序")).to_be_visible()
     assert panel.locator("#mind-panel-fields").evaluate("e => e.scrollWidth <= e.clientWidth")
     panel.get_by_role("button", name="升序 · 保留首行").click()
@@ -4115,7 +4189,7 @@ def verify_mixed_tools(page, invoke):
     expect(panel.locator('[name="contentSize"]')).to_have_count(0)
     expect(geometry.locator('[name="geometry-height"]')).to_be_hidden()
     panel.locator('[name="textHeightMode"][value="fixed"]').check()
-    geometry.locator("summary").click()
+    panel.locator("#property-geometry").click()
     geometry.locator('[name="geometry-height"]').fill("84")
     assert item("title")["height"] == 84
     canvas.press("Control+z")
@@ -4138,6 +4212,10 @@ def verify_mixed_tools(page, invoke):
     page.keyboard.press("Escape")
     select(480, 435, "连接线")
     actions_only("编辑标签")
+    expect(panel.locator(".font-picker")).to_be_hidden()
+    panel.locator('[data-scope="label"]').click()
+    expect(panel.locator(".font-picker")).to_be_visible()
+    panel.locator('[data-scope="line"]').click()
     panel.locator('[data-custom="line"] summary').click()
     for name, value, key in (("connectorPattern", "dashDot", "linePattern"), ("connectorArrow", "both", "arrow"),
                              ("connectorHead", "stealth", "arrowhead")):
@@ -4155,6 +4233,7 @@ def verify_mixed_tools(page, invoke):
     point.click()
     assert len(item("wire")["waypoints"]) == 1
     panel.locator('[data-scope="ends"]').click()
+    expect(panel.locator(".font-picker")).to_be_hidden()
     expect(panel.get_by_role("button", name="添加拐点")).to_have_count(0)
     expect(panel.get_by_role("heading", name="手动拐点")).to_be_visible()
     panel.locator('[data-scope="line"]').click()

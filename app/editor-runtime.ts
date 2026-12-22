@@ -288,7 +288,7 @@ const embeddedProject=source.kind==="local"?source.embeddedProject:undefined;
 const portable=source.kind==="local"?source.portable:undefined;
 const nativeWorkspace=usesNativeWorkspace(source);
 const desktop=nativeWorkspace&&usesWindowsProjectFiles();
-const desktopProperties=desktop?new DesktopProperties(required("desktop-property-scopes"),mindPanelFields):undefined;
+const desktopProperties=desktop?new DesktopProperties(required("desktop-property-scopes"),mindPanelFields,required("property-geometry-slot")):undefined;
 const propertyHost=desktop?mindPanelFields:inspector;
 const android=isAndroidApp();
 const mac=nativeWorkspace&&isMacApp();
@@ -1257,11 +1257,19 @@ function updateSelectionControls(change?:ChangeSet) {
     const section=!desktop&&item?.kind==="mindmap"?(sections.find(s=>s.key==="appearance")??sections[0]):undefined;
     const parent=section?node("div"):live.form;
     if(section)live.form.append(parent);
-    font=selectionFont(editor,live,topic?.topicId,parent);
+    font=selectionFont(editor,live,topic?.topicId,parent,nodeIds.length?nodeIds:editor.selectedIds);
     if(font){
       auxiliaryProperties.push(live.dispose);
-      if(desktop)inside.prepend(live.form);
-      else if(section)section.parts.unshift(parent);
+      if(desktop){
+        inside.prepend(live.form);
+        // Node and connector fonts belong to their labels. Keep the same
+        // picker alive as tabs switch, without exposing it on style pages.
+        if(item?.kind!=="mindmap"){
+          const target=sections.find(s=>s.key==="label")??sections.find(s=>s.key!=="group"&&s.key!=="alignment");
+          if(target)target.parts.unshift(live.form);
+          else add("font",tr("字体"),live.form);
+        }
+      }else if(section)section.parts.unshift(parent);
       else{
         inside.append(live.form);
         add("font",tr("字体"),live.form);
@@ -1288,16 +1296,12 @@ function updateSelectionControls(change?:ChangeSet) {
     const locked=editor.selectionLocked,lockLabel=locked?tr("解锁选区"):tr("锁定选区");
     ui.patch("property-lock",{hidden:!whole||!!tables.range,title:lockLabel,"aria-label":lockLabel,"aria-pressed":locked});
     ui.patch("property-lock-icon",{href:locked?"#glyph-lock":"#glyph-unlock"});
-    if(whole&&!editor.selectionLocked){
-      const geometry=geometryProperties(editor,()=>enabled()&&!lockControlsBusy()&&!mindDraft,centerPropertySelection,imageOptions?.toggleRatio);
-      if(geometry){
-        auxiliaryProperties.push(geometry.dispose);
-        inside.prepend(geometry.form);
-      }
-    }
+    const geometry=whole&&!locked?
+      geometryProperties(editor,()=>enabled()&&!lockControlsBusy()&&!mindDraft,centerPropertySelection,"property",imageOptions?.toggleRatio):undefined;
+    if(geometry)auxiliaryProperties.push(geometry.dispose);
     const retainedScope=map&&outlineEditor.active?desktopProperties.mindScope:undefined;
     const defaultScope=retainedScope??(map&&(!topic||topic.topicId===map.rootId)?"map":undefined);
-    desktopProperties.mount(owner,inside,pages,Boolean(map),defaultScope,map?font?.setScope:undefined);
+    desktopProperties.mount(owner,inside,pages,{mind:!!map,initial:defaultScope,onScopeChange:map?font?.setScope:undefined,geometry});
     syncPropertyHeading();
     mindPanelAvailable=true;syncMindPanel();
     if(focused)matchingControl(mindPanel,focused)?.focus({preventScroll:true});
@@ -3748,7 +3752,7 @@ function openInteractions(palette=false,kind?:"components"|"automation"|"restore
       },
       componentInspector:panel=>{if(editor.programmingEnabled){componentInspector=panel;syncMindPanel();}},
       componentGeometry:(enabled,locate)=>{
-        const geometry=geometryProperties(editor,enabled,locate??centerPropertySelection);
+        const geometry=geometryProperties(editor,enabled,locate??centerPropertySelection,"component");
         if(geometry){
           selectionFont(editor,geometry);
           if(editor.selectedIds.length>1)objectAlignment(geometry.form,editor,enabled,shortcutLabel,true);

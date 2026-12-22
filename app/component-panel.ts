@@ -59,7 +59,7 @@ export function componentPanel(host:Host,actions:ComponentActions){
       if(root.hidden)return;
       studio?.close();
       const title=focusTitle&&current?root.querySelector<HTMLInputElement>(".mc-fields input[data-title]"):null;
-      (title??root.querySelector<HTMLElement>("summary, .mc-fields input, .mc-fields button"))?.focus({preventScroll:true});
+      (title??root.querySelector<HTMLElement>(".font-picker summary, .mc-fields input, .mc-fields button"))?.focus({preventScroll:true});
       title?.select();
     },
     close:()=>hide(true),
@@ -80,26 +80,27 @@ export function componentPanel(host:Host,actions:ComponentActions){
     moved=undefined;
   };
   function refreshGeometry(id?:string,opening=false){
-    if(!opening&&geometry?.current())return;
+    const close=root.querySelector<HTMLElement>(":scope > header .mc-close")!;
+    if(!opening&&geometry?.current()){
+      if(!root.contains(geometry.trigger))close.before(geometry.trigger);
+      return;
+    }
     const expanded=new Set(opening?[]:Array.from(geometry?.form.querySelectorAll<HTMLDetailsElement>("details[open]")??[],d=>d.dataset.custom));
-    geometry?.dispose();geometry?.form.remove();
+    const showPosition=!opening&&geometry?.position.hidden===false;
+    geometry?.dispose();geometry?.form.remove();geometry?.trigger.remove();
     geometry=host.componentGeometry?.(host.ready,id?()=>host.locate({id}):undefined);
     if(geometry){
+      close.before(geometry.trigger);
+      geometry.setExpanded(showPosition);
       for(const group of geometry.form.querySelectorAll<HTMLDetailsElement>("details"))group.open=expanded.has(group.dataset.custom);
       const field=geometry.form.querySelector<HTMLInputElement>('[name="arrangeGap"]');
       if(field)field.value=gap;
       root.firstElementChild!.after(geometry.form);
-      const position=geometry.form.querySelector("details[data-custom=geometry]");
-      position?.addEventListener("toggle",()=>{
-        if(!position.hasAttribute("open")&&layout?.root instanceof HTMLDetailsElement)layout.root.open=false;
-      });
       if(id&&layout)mountLayout();
     }
   }
   function mountLayout(){
-    const position=geometry?.form.querySelector("details[data-custom=geometry]");
-    if(!layout||!position)return;
-    position.append(layout.root);
+    if(layout&&geometry)geometry.position.append(layout.root);
   }
   function show(item:Component,force=false){
     // F2 and the edit affordance may select the entire group.

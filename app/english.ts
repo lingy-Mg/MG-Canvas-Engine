@@ -1637,6 +1637,7 @@ export const english={
   "默认 · 系统无衬线":"Default · System sans",
   "选区位置与尺寸":"Selection bounds",
   "位置与尺寸":"Position & size",
+  " · 滚轮或 ↑↓ 微调，Shift 加速":" · Wheel or ↑↓ to adjust, Shift for larger steps",
   "位置":"Position",
   "位置 X":"X position",
   "位置 Y":"Y position",

@@ -17,6 +17,32 @@ export function canvasGrid(pattern:CanvasBackground,zoom:number):CanvasGrid|unde
 
 type Limit={fixed:Point;direction:Point;minimum:{width:number;height:number}};
 
+/** Move to the next visible mark in the requested direction, even from an
+ * off-grid value. A single coordinate never changes the other coordinate. */
+export function stepGridAxis(point:Point,axis:"x"|"y",steps:number,grid?:CanvasGrid,side?:{min:number;max:number}){
+  const value=point[axis];
+  if(!grid||axis==="x"&&grid.pattern==="lines"||!steps)return value+steps;
+  let period=grid.step,offset=0;
+  if(grid.pattern==="isometric"){
+    const rise=roundWorld(grid.step*ISO_SLOPE);
+    if(axis==="y")period=rise;
+    // Side handles use projected grid lines. Positions stay on the same
+    // row/column of the staggered lattice, skipping the alternate vertices.
+    if(!side){
+      const lane=axis==="x"?point.y/rise:point.x/grid.step;
+      if(Math.round(lane)%2)offset=period;
+      period*=2;
+    }
+  }
+  const index=(value-offset)/period;
+  const next=(steps>0?Math.floor(index):Math.ceil(index))+steps;
+  if(!side)return offset+next*period;
+  // A large step may run into the size limits. Stop on the last legal mark,
+  // never reverse direction or leave the grid to reach the numeric bound.
+  return steps>0?Math.max(value,Math.min(next,Math.floor(side.max/period))*period)
+    :Math.min(value,Math.max(next,Math.ceil(side.min/period))*period);
+}
+
 /** A side grip can only change one axis. Corners must land on an actual vertex,
  * including when the closest one would collapse a frame below its minimum size. */
 export function gridTarget(point:Point,grid?:CanvasGrid,limit?:Limit):Point{

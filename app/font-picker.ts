@@ -164,11 +164,11 @@ export function fontPicker(parent:HTMLElement,initial:TextFamily,onChange:(input
   };
   pickers.set(details,renderShortcuts);
   renderShortcuts();
-  return {get value(){return selected??initial;},set,reset(){set(initial);details.open=false;}};
+  return {details,get value(){return selected??initial;},set,reset(){set(initial);details.open=false;}};
 }
 
-export function selectionFont(editor:EditorSession,live:LiveProperties,topicId?:string,parent:HTMLElement=live.form){
-  const ids=editor.selectedIds.filter(id=>hasFont(editor.doc.objects[id]));
+export function selectionFont(editor:EditorSession,live:LiveProperties,topicId?:string,parent:HTMLElement=live.form,targets=editor.selectedIds){
+  const ids=targets.filter(id=>hasFont(editor.doc.objects[id]));
   if(!ids.length)return;
   const mind=ids.length===1&&editor.doc.objects[ids[0]].kind==="mindmap";
   let scope:MindFontScope=topicId||editor.selectedTopics.size?"topic":"map";

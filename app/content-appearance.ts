@@ -74,7 +74,8 @@ export function contentAppearance(editor:EditorSession,item:CardObject|TableObje
   const doc=()=>editor.doc;
   const family=fontPicker(live.form,read(doc()).fontFamily??"system",el=>live.write(el,"修改字体",d=>change(d,{fontFamily:family.value}),false));
   live.watch(()=>family.set(mixed(doc(),"fontFamily")?undefined:read(doc()).fontFamily??"system"));
-  const parts:HTMLElement[]=[];
+  // Cell typography is part of Appearance, never the row/column commands.
+  const parts:HTMLElement[]=[family.details];
   function section(title:string){
     const grid=propertySection(live.form,title);
     grid.classList.add("content-appearance");

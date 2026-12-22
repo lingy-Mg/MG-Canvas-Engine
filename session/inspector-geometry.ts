@@ -7,6 +7,7 @@ import {resolveFlowEndpoint} from "../features/flow-ports.ts";
 import {textFrame} from "../features/plain-text.ts";
 import {planTextStyle} from "../features/standalone.ts";
 import {projectGeometry,groupBounds} from "../scene/board.ts";
+import {stepGridAxis,type CanvasGrid} from "../scene/canvas-grid.ts";
 import {planBoardMove} from "../scene/section-move.ts";
 import {GroupGeometry} from "./group-transform.ts";
 import {planImageTransform} from "./image-properties.ts";
@@ -19,6 +20,20 @@ export type InspectorGeometry=Point&Readonly<{
   width?:number;height?:number;rotation?:number;uniform?:boolean;reference?:string;bound?:boolean;
 }>;
 const degrees=(angle:number)=>Number((angle*180/Math.PI).toFixed(4));
+
+/** Numeric nudges follow the visible grid. Explicit typed values stay exact. */
+export function stepInspectorGeometry(frame:InspectorGeometry,axis:GeometryAxis,steps:number,grid?:CanvasGrid){
+  const current=frame[axis];
+  if(current===undefined)return;
+  if(axis==="rotation")return Number((current+steps).toFixed(4));
+  if(axis==="x"||axis==="y")return stepGridAxis(frame,axis,steps,grid);
+  const direction=axis==="width"?"x":"y";
+  // Like dragging a side, snap the moving edge, leaving the origin alone.
+  // Rotated boxes have local dimensions instead of axis-aligned edges.
+  const fixed=frame.rotation?0:frame[direction];
+  const edge={...frame,[direction]:fixed+current};
+  return stepGridAxis(edge,direction,steps,grid,{min:fixed+1,max:fixed+1_000_000})-fixed;
+}
 
 /** Boxes use their stored top left, paths and strokes their editing origin.
  * A mixed selection has one world frame, independent of layer order. */

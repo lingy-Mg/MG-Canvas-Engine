@@ -44,10 +44,10 @@ def verify_roster_placement(page):
     page.screenshot(path="dist/qa/sharing/roster-attachment-list.png")
     page.mouse.move(10, 10)
     # Changing the inspector's height also moves the roster without a viewport resize.
-    panel.locator('[data-custom="geometry"] summary').click()
+    panel.locator("#property-geometry").click()
     page.wait_for_function("""() => document.querySelector("#shared-roster").getBoundingClientRect().right <
         document.querySelector("#mind-quick-panel").getBoundingClientRect().left""", timeout=3000)
-    panel.locator('[data-custom="geometry"] summary').click()
+    panel.locator("#property-geometry").click()
     page.wait_for_function(at_edge, timeout=3000)
     page.set_viewport_size({"width": 1100, "height": 560})
     page.wait_for_function("""() => document.querySelector("#shared-roster").getBoundingClientRect().right <

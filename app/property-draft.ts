@@ -6,6 +6,7 @@ import {bindPropertyForm,propertyWidget} from "./property-view.ts";
 
 export type PropertyResult=BoardObject|ReadonlyMap<Id,BoardObject>|undefined;
 type Plan=(doc:BoardDocument)=>PropertyResult;
+type NumberStep=(steps:number,bypass:boolean)=>number|undefined;
 type Field=HTMLElement;
 type Gesture={field:Field;start:History;head:History;affected:Set<Id>};
 type Panel={sync:Set<(skip?:Field)=>void>;gesture?:Gesture;publishing:boolean};
@@ -51,6 +52,10 @@ export function liveProperties(editor:EditorSession,form:HTMLFormElement,enabled
   const release=bindPropertyForm(editor,form);
   const watchers=new Set<(skip?:Field)=>void>();
   let active=true,composing=false;
+  let wheelEnd:ReturnType<typeof setTimeout>|undefined;
+  function stopWheel(){
+    clearTimeout(wheelEnd);wheelEnd=undefined;
+  }
   form.noValidate=true;
   const sync=(skip?:Field)=>{
     for(const watch of watchers)watch(skip);
@@ -62,6 +67,7 @@ export function liveProperties(editor:EditorSession,form:HTMLFormElement,enabled
   function finish(field?:Field){
     const gesture=panel.gesture;
     if(!gesture||field&&gesture.field!==field)return false;
+    stopWheel();
     panel.gesture=undefined;gesture.field.setAttribute("aria-invalid","false");
     for(const update of panel.sync)update();
     return true;
@@ -112,8 +118,8 @@ export function liveProperties(editor:EditorSession,form:HTMLFormElement,enabled
     }
   }
   function number(grid:HTMLElement,name:string,caption:string,read:(doc:BoardDocument)=>number|undefined,
-    plan:(doc:BoardDocument,value:number)=>PropertyResult,min?:number,max?:number,integer=false,increment?:number,symbol?:string){
-    const row=propertyWidget(grid,{kind:"number",name,caption,value:read(editor.doc),min,max,increment,symbol},form);
+    plan:(doc:BoardDocument,value:number)=>PropertyResult,min?:number,max?:number,integer=false,increment?:number|NumberStep,symbol?:string){
+    const row=propertyWidget(grid,{kind:"number",name,caption,value:read(editor.doc),min,max,increment:typeof increment==="number"?increment:undefined,symbol},form);
     const field=row.querySelector("input")!;
     if(integer)integerFields(field);
     input(field,"修改"+caption,read,d=>{
@@ -122,14 +128,19 @@ export function liveProperties(editor:EditorSession,form:HTMLFormElement,enabled
       return plan(d,n);
     });
     if(increment){
-      const adjust=(source:HTMLElement,direction:number,large:boolean)=>{
+      const adjust=(source:HTMLElement,direction:number,large:boolean,bypass=false)=>{
         // Repeated keys advance from the last good value but share the original undo step.
         const value=read(editor.doc);
         if(value===undefined)return;
-        const next=Number((value+direction*increment*(large?10:1)).toFixed(6));
+        const steps=direction*(large?10:1);
+        const next=typeof increment==="number"?Number((value+steps*increment).toFixed(6)):increment(steps,bypass);
+        if(next===undefined)return;
         const bounded=Math.max(min??-Infinity,Math.min(max??Infinity,next));
         write(source,"修改"+caption,d=>plan(d,bounded),source===field);
-        if(source===field)field.value=String(read(editor.doc)??"");
+        if(source===field){
+          field.value=String(read(editor.doc)??"");
+          field.setAttribute("aria-invalid","false");
+        }
       };
       for(const [i,button] of Array.from(row.querySelectorAll("button")).entries()){
         const direction=i===0?-1:1;
@@ -140,14 +151,37 @@ export function liveProperties(editor:EditorSession,form:HTMLFormElement,enabled
         button.addEventListener("click",event=>adjust(button,direction,event.shiftKey));
       }
       field.addEventListener("keydown",event=>{
-        if(composing||event.isComposing||event.keyCode===229||event.ctrlKey||event.metaKey||event.altKey)return;
+        if(composing||event.isComposing||event.keyCode===229||event.ctrlKey||event.metaKey||event.altKey&&typeof increment==="number")return;
         if(event.key!=="ArrowUp"&&event.key!=="ArrowDown")return;
         event.preventDefault();event.stopPropagation();
-        adjust(field,event.key==="ArrowUp"?1:-1,event.shiftKey);
+        if(wheelEnd)finish();
+        adjust(field,event.key==="ArrowUp"?1:-1,event.shiftKey,event.altKey);
       });
       field.addEventListener("keyup",event=>{
         if(event.key==="ArrowUp"||event.key==="ArrowDown")finish(field);
       });
+      if(typeof increment==="function"){
+        let lastDirection=0,pixels=0;
+        row.addEventListener("wheel",event=>{
+          if(!current()||field.disabled||composing||event.ctrlKey||event.metaKey||event.defaultPrevented)return;
+          const delta=event.deltaY||(event.shiftKey?event.deltaX:0);
+          if(!delta||!event.shiftKey&&Math.abs(event.deltaX)>Math.abs(delta))return;
+          event.preventDefault();event.stopPropagation();
+          const direction=-Math.sign(delta);
+          const repeat=wheelEnd!==undefined&&panel.gesture?.field===field;
+          if(!repeat)finish();
+          // Keep a wheel burst in one undo step. Accumulate sub-tick trackpad
+          // deltas so a smooth scroll cannot move a whole grid cell per pixel.
+          const fine=repeat&&direction===lastDirection&&event.deltaMode===0;
+          pixels=fine?pixels+Math.abs(delta):0;
+          if(!fine||pixels>=40){
+            adjust(field,direction,event.shiftKey,event.altKey);
+            pixels=0;lastDirection=direction;
+          }
+          stopWheel();
+          wheelEnd=setTimeout(()=>{wheelEnd=undefined;finish(field);},250);
+        },{passive:false});
+      }
     }
     return field;
   }
@@ -169,6 +203,6 @@ export function liveProperties(editor:EditorSession,form:HTMLFormElement,enabled
       event.preventDefault();event.stopPropagation();finish();
     }
   });
-  return {form,write,input,number,watch,sync,current,finish,reset:()=>finish(),dispose(){active=false;panel.sync.delete(sync);release();}};
+  return {form,write,input,number,watch,sync,current,finish,reset:()=>finish(),dispose(){active=false;stopWheel();panel.sync.delete(sync);release();}};
 }
 export type LiveProperties=ReturnType<typeof liveProperties>;

@@ -17,7 +17,7 @@ export type Host={
     png:Blob;metadata:{width:number;height:number;plannedWrites:number};save:()=>Promise<string|null>;
   }>;
   animation:(frame?:import("../features/interaction-animation.ts").AnimationFrame)=>void;
-  componentGeometry?:(enabled:()=>boolean,locate?:()=>void)=>{form:HTMLFormElement;current:()=>boolean;dispose:()=>void}|undefined;
+  componentGeometry?:(enabled:()=>boolean,locate?:()=>void)=>import("./geometry-properties.ts").GeometryProperties|undefined;
   componentInspector?:(panel:import("./component-selection.ts").ComponentInspector)=>void;
   componentMenu:(id:string,client:Point)=>void;
   guard:(action:string)=>{summary:string;check:()=>void}|undefined;

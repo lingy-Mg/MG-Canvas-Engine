@@ -1,5 +1,6 @@
 import {language,tr} from "./i18n.ts";
 import type {ObjectSection} from "./text-format-bar.ts";
+import type {GeometryProperties} from "./geometry-properties.ts";
 import type {BoardObject} from "../core/document.ts";
 
 const icons:Record<BoardObject["kind"],string>={
@@ -33,6 +34,8 @@ export function propertyScopes(sections:readonly Pick<ObjectSection,"key"|"label
 export class DesktopProperties{
   private buttons:HTMLElement;
   private fields:HTMLElement;
+  private geometrySlot:HTMLElement;
+  private geometry?:GeometryProperties;
   private sections:readonly ObjectSection[]=[];
   private all:readonly ObjectSection[]=[];
   private mind=false;
@@ -43,8 +46,8 @@ export class DesktopProperties{
   private gap="24";
   private scroll=new Map<string,number>();
   get mindScope(){return this.mind?this.active:undefined;}
-  constructor(buttons:HTMLElement,fields:HTMLElement){
-    this.buttons=buttons;this.fields=fields;
+  constructor(buttons:HTMLElement,fields:HTMLElement,geometrySlot:HTMLElement){
+    this.buttons=buttons;this.fields=fields;this.geometrySlot=geometrySlot;
     fields.addEventListener("input",event=>{
       const field=event.target;
       if(field instanceof HTMLInputElement&&field.name==="arrangeGap"&&field.validity.valid)this.gap=field.value;
@@ -64,10 +67,14 @@ export class DesktopProperties{
   clear(){
     this.all=[];this.sections=[];this.scopes=[];this.owner="";this.active="";
     this.onScopeChange=undefined;
+    this.geometry=undefined;this.geometrySlot.replaceChildren();
     this.scroll.clear();
     this.buttons.replaceChildren();this.fields.replaceChildren();
   }
-  mount(owner:string,content:HTMLElement,sections:ObjectSection[],mind:boolean,initial?:string,onScopeChange?:(scope:PropertyScope)=>void){
+  mount(owner:string,content:HTMLElement,sections:ObjectSection[],options:{
+    mind:boolean;initial?:string;onScopeChange?:(scope:PropertyScope)=>void;geometry?:GeometryProperties;
+  }){
+    const {mind,initial,onScopeChange,geometry}=options;
     const same=this.owner===owner;
     if(same){
       this.scroll.set(this.active,this.fields.scrollTop);
@@ -81,7 +88,16 @@ export class DesktopProperties{
     this.onScopeChange=onScopeChange;
     this.owner=owner;
     this.all=sections;this.mind=mind;
+    // Geometry is shared by all tabs. Only a refresh of the same selection
+    // (including undo) should keep it expanded.
+    geometry?.setExpanded(same&&this.geometry?.position.hidden===false);
+    this.geometry=geometry;
+    this.geometrySlot.replaceChildren();
     this.fields.replaceChildren(content);
+    if(geometry){
+      this.geometrySlot.append(geometry.trigger);
+      this.fields.prepend(geometry.form);
+    }
     this.syncVisibility(true,selected);
   }
   syncVisibility(force=false,remembered?:string){

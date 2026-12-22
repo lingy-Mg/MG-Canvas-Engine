@@ -69,6 +69,8 @@ def canvas_only(page, heading):
 
 def check_collapsed_group(panel, rows):
     group = panel.locator(".geometry-properties")
+    expect(panel.locator("header #component-geometry")).to_have_attribute("aria-expanded", "false")
+    expect(group.locator("[data-custom=geometry]")).to_be_hidden()
     expect(group.locator(":scope > details:not([open])")).to_have_count(rows)
     # The group owns the single divider above the remaining object settings.
     expect(group).to_have_css("border-bottom-width", "1px")
@@ -81,8 +83,8 @@ def verify_pricing(page):
     panel = page.locator(".mc-panel")
     grip.click()
     component_only(page, "按钮")
-    check_collapsed_group(panel, 2)
-    panel.locator(".geometry-properties summary").first.click()
+    check_collapsed_group(panel, 1)
+    panel.locator("#component-geometry").click()
     expect(panel.locator("[name=geometry-x]")).to_have_value("252")
     title = panel.locator("input[data-title]")
     expect(title).to_have_value("加 3 件")
@@ -125,7 +127,7 @@ def verify_pricing(page):
     component_only(page, "按钮")
     page.keyboard.press("Control+a")
     component_only(page, "组件排列")
-    check_collapsed_group(panel, 3)
+    check_collapsed_group(panel, 2)
     spacing = panel.locator('[data-custom="spacing"]')
     spacing.locator("summary").click()
     expect(spacing.locator('[name="arrangeGap"]')).to_be_visible()
@@ -268,8 +270,11 @@ def verify_mixed(page):
     page.mouse.click(*node)
     canvas_only(page, "流程节点属性")
     expect(page.locator("#mind-quick-panel")).to_contain_text("节点文字")
-    expect(page.locator("#mind-quick-panel .geometry-properties")).to_have_css("border-bottom-width", "0px")
+    expect(page.locator("#mind-quick-panel .geometry-properties")).to_be_hidden()
     font=page.locator("#mind-quick-panel .font-picker")
+    expect(font).to_be_hidden()
+    page.locator("#mind-quick-panel [data-scope=label]").click()
+    expect(font).to_be_visible()
     font.locator("summary").click()
     expect(font.locator(".font-quick span")).to_have_text(["Consolas", "楷体", "宋体", "微软雅黑"])
     font.get_by_role("radio", name="Consolas").check()
@@ -339,7 +344,7 @@ def main():
             const face = document.querySelector(".mc-widget[data-id=second]").getBoundingClientRect()
             return face.left >= 0 && face.right < panel.left
         }""")
-        check_collapsed_group(web.locator(".mc-panel"), 2)
+        check_collapsed_group(web.locator(".mc-panel"), 1)
         web.screenshot(path=OUTPUT / "narrow-web.png")
         web.context.close()
     assert not errors, errors

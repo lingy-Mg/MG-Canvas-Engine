@@ -570,13 +570,17 @@
 #component-properties:not(.mc-developing){width:min(294px,calc(100% - 28px));scroll-padding-block:50px}
 #component-properties:not(.mc-developing)>header>svg{color:var(--accent-ink);width:18px;height:18px}
 #component-properties:not(.mc-developing)>header small{font-variant-numeric:tabular-nums;font-size:12px}
+#component-properties>header #component-geometry{flex:none;margin-left:auto;width:30px;height:30px;min-width:30px}
+#component-properties>header .geometry-trigger+.mc-close{margin-left:0}
+#component-properties>header #component-geometry[aria-expanded=true]{color:var(--accent-ink);background:var(--soft)}
 #component-properties:not(.mc-developing)>.geometry-properties{
   --row:30px;margin:6px var(--panel-gutter) 0;padding:0 0 6px;gap:2px;border-color:var(--panel-rule)
 }
 #component-properties:not(.mc-developing) .geometry-properties .custom-properties>summary{font-weight:550;padding:0;min-height:30px}
 #component-properties:not(.mc-developing) .geometry-properties .mc-layout-options{padding:4px 0 0;border:none;border-radius:0}
 #component-properties:not(.mc-developing) .geometry-properties .mc-layout-options>summary{padding:4px 0;font-weight:500}
-#component-properties:not(.mc-developing) .geometry-fields{gap:6px;padding-top:4px}
+#component-properties:not(.mc-developing) .geometry-fields{gap:6px;padding-top:6px}
+#component-properties:not(.mc-developing) [data-custom=geometry]>h3{padding-top:6px;font-weight:550}
 #component-properties:not(.mc-developing)>.mc-fields{padding:12px var(--panel-gutter) 0;gap:8px}
 #component-properties:not(.mc-developing) .mc-fields>h3{display:flex;align-items:center;justify-content:space-between;border-color:var(--panel-rule);font-size:12px;line-height:18px;padding-top:8px;margin:2px 0 0;font-weight:600}
 #component-properties:not(.mc-developing) .mc-add-option{color:var(--secondary);font-size:12px;font-weight:500;gap:2px;padding:3px 5px}

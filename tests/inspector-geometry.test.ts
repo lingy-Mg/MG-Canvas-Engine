@@ -6,7 +6,8 @@ import {createCalendar} from "../features/calendar.ts";
 import {createSection} from "../features/sections.ts";
 import {createTable} from "../features/table.ts";
 import {EditorSession} from "../session/editor.ts";
-import {inspectorGeometry,planInspectorGeometry} from "../session/inspector-geometry.ts";
+import {inspectorGeometry,planInspectorGeometry,stepInspectorGeometry} from "../session/inspector-geometry.ts";
+import {canvasGrid,gridTarget} from "../scene/canvas-grid.ts";
 import {movePatches} from "../session/transform.ts";
 import {mixed} from "./fixtures/mixed.ts";
 
@@ -14,6 +15,42 @@ const p=(x:number,y:number)=>({x,y});
 const board=(...items:BoardObject[]):BoardDocument=>({...mixed,schemaVersion:11,assets:{},
   objects:Object.fromEntries(items.map(item=>[item.id,item])),order:items.map(item=>item.id)});
 const session=(doc:BoardDocument)=>new EditorSession(doc,{zoom:1,offset:p(0,0)});
+
+test("inspector nudges advance to the next visible mark in either direction and snap the moving edge",()=>{
+  const frame={x:-153,y:-88,width:136,height:60,rotation:2.25};
+  assert.equal(stepInspectorGeometry(frame,"x",-1),-154);
+  assert.equal(stepInspectorGeometry(frame,"height",10),70);
+  for(const pattern of ["grid","dots","cross"] as const){
+    const grid=canvasGrid(pattern,1);
+    assert.equal(stepInspectorGeometry(frame,"x",-1,grid),-154);
+    assert.equal(stepInspectorGeometry(frame,"x",1,grid),-132);
+    assert.equal(stepInspectorGeometry(frame,"y",10,grid),132);
+    assert.equal(stepInspectorGeometry(frame,"height",-1,grid),44);
+    assert.equal(stepInspectorGeometry(frame,"rotation",1,grid),3.25);
+    const box={...frame,rotation:0};
+    assert.equal(stepInspectorGeometry(box,"width",-1,grid),131);
+    assert.equal(stepInspectorGeometry(box,"width",1,grid),153);
+    assert.equal(stepInspectorGeometry(box,"height",1,grid),66);
+    assert.equal(stepInspectorGeometry(box,"height",1,canvasGrid(pattern,.5)),88);
+    assert.equal(stepInspectorGeometry(box,"height",-10,grid),22);
+    assert.equal(stepInspectorGeometry({...box,height:22},"height",-1,grid),22);
+    assert.equal(stepInspectorGeometry({...box,height:10},"height",-1,grid),10);
+  }
+});
+
+test("ruled backgrounds snap only the vertical axis and isometric positions preserve the other coordinate",()=>{
+  const frame={x:-22,y:13,width:118,height:50},lines=canvasGrid("lines",1),iso=canvasGrid("isometric",1);
+  assert.equal(stepInspectorGeometry(frame,"x",1,lines),-21);
+  assert.equal(stepInspectorGeometry(frame,"width",-1,lines),117);
+  assert.equal(stepInspectorGeometry(frame,"y",-1,lines),0);
+  assert.equal(stepInspectorGeometry(frame,"height",1,lines),53);
+  for(const axis of ["x","y"] as const)for(const steps of [-10,-1,1,10]){
+    const point={x:frame.x,y:frame.y,[axis]:stepInspectorGeometry(frame,axis,steps,iso)!};
+    assert.deepEqual(gridTarget(point,iso),point);
+    assert.equal(stepInspectorGeometry(point,axis,-steps,iso),frame[axis]);
+  }
+  assert.equal(stepInspectorGeometry(frame,"height",1,iso),52);
+});
 
 test("the same inspector position moves all box types, maps, strokes, paths and attachments on the world grid",()=>{
   const at=p(42,48);
