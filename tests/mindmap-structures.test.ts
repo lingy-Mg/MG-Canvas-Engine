@@ -263,6 +263,31 @@ test("tree uses pre-order indentation and a continuous run to each direct child"
   assert.deepEqual(paths[5].points[0],paths[4].points[1]);
 });
 
+test("default topic boxes use whole grid cells and parent-to-child clearances use half cells",()=>{
+  const topics={root:topic("root",["a"],{text:"中心主题"}),a:topic("a",["b","c"],{text:"第一分支"}),
+    b:topic("b",["d"],{text:"第二层"}),c:topic("c",[],{text:"多行\n主题"}),
+    d:topic("d",[],{text:"继续展开并验证长标题".repeat(5)})};
+  for(const layout of MIND_LAYOUTS){
+    const rows=layoutMap({...source,layout,topics,spacing:undefined,scale:undefined});
+    const index=layoutIndex(rows);
+    for(const {box,parent,depth,side} of rows){
+      assert.equal(box.width%22,0,layout);assert.equal(box.height%22,0,layout);
+      if(!parent)continue;
+      const prior=index.get(parent)!.box;
+      const gap=layout==="org"||layout==="grid"?box.at.y-prior.at.y-prior.height:
+        side==="left"?prior.at.x-box.at.x-box.width:box.at.x-prior.at.x-prior.width;
+      if(DIRECTIONAL_MIND_LAYOUTS.some(mode=>mode===layout))assert.equal(gap,depth===1?110:44);
+      if(["logic","bracket","org","grid"].includes(layout))assert(gap>0&&gap%11===0,layout+" "+gap);
+    }
+  }
+  const fixed=layoutMap({...source,layout:"left",scale:1,spacing:13,topics:{...topics,
+    a:{...topics.a,appearance:{width:137}},b:{...topics.b,collapsed:true}}});
+  assert.equal(layoutIndex(fixed).get("a")!.box.width,137);
+  const [root,branch,first,second]=fixed.map(row=>row.box);
+  assert.equal(root.at.x-branch.at.x-branch.width,110);
+  assert.equal(branch.at.x-first.at.x-first.width,44);
+  assert(Math.abs(second.at.y-first.at.y-first.height-13*.8*.55)<1e-6);
+});
 test("logic shares a single rail per sibling group in the center of a level gutter",()=>{
   const map={...source,layout:"logic"} as const,rows=layoutMap(map),index=layoutIndex(rows);
   const column=(depth:number)=>rows.filter(row=>row.depth===depth);
@@ -329,7 +354,7 @@ test("curly braces group the visible direct children without individual wires, i
   const braces=incoming(group);
   const parents=rows.filter(row=>!row.topic.collapsed&&row.topic.childIds.length);
   assert.equal(braces.length,parents.length);
-  const gap=(30+map.spacing!)*map.scale!;
+  const gap=66; // Nearest half-cell to (30 + 22) × 1.25.
   for(const [i,parent] of parents.entries()){
     const brace=braces[i],[top,shoulder,,tip,,,bottom]=brace.points;
     const box=topicBox(map,parent.topic.id)!.box,right=box.at.x+box.width;

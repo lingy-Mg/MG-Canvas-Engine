@@ -63,7 +63,7 @@ test("section drag carries contents and internal routes once, stretches crossing
     for(const id of [outside.id,overlap.id,through.id])assert(!preview.objects.has(id));
     const route=projection.overlay(preview).get(crossing.id)?.items[0];
     assert(route?.kind==="path");
-    assert.deepEqual(route.points[0],p(238,136));
+    assert.deepEqual(route.points[0],p(236,136));
     assert.deepEqual(route.points.at(-1),resolveFlowEndpoint(doc,crossing.to));
     editor.up(1,p(90,50),undefined,false,true);
     const moved=editor.doc.objects;
@@ -75,7 +75,7 @@ test("section drag carries contents and internal routes once, stretches crossing
     assert.deepEqual(moved.half,{...half,to:free(p(240,200)),waypoints:one});
     assert.deepEqual(moved.split,{...split,from:free(p(160,140)),waypoints:one});
     assert.deepEqual(moved.through,through);
-    assert.deepEqual(resolveFlowEndpoint(editor.doc,crossing.from),p(238,136));
+    assert.deepEqual(resolveFlowEndpoint(editor.doc,crossing.from),route.points[0]);
     assert.deepEqual(resolveFlowEndpoint(editor.doc,crossing.to),resolveFlowEndpoint(doc,crossing.to));
     const saved=encodeProject(editor.doc,vault);
     editor.undo();assert.deepEqual(editor.doc,doc);

@@ -1,5 +1,6 @@
 import type {AttachmentObject} from "../core/document.ts";
 import type {Box} from "../core/geometry.ts";
+import {gridCeiling} from "../core/grid-metrics.ts";
 
 // The extension selects a reader. The reader still has to validate the bytes.
 const formats={
@@ -24,7 +25,7 @@ export const PREVIEW_MIN={width:228,height:174};
 export function fileFrame(name:string,bytes:number){
   const format=bytes&&previewFormat(name);
   const {width,height}=format?formats[format]:{width:272,height:FILE_HEADER};
-  return {width,height,rotation:0} as const;
+  return {width:gridCeiling(width),height:gridCeiling(height),rotation:0} as const;
 }
 
 /** Existing compact attachments retain their original geometry until resized. */

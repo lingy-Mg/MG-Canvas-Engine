@@ -5,7 +5,7 @@
   {"op":"addTopic","id":"release","topicId":"root","relation":"child","newId":"mobile","text":"移动端验收"},
   {"op":"addTopic","id":"release","topicId":"root","relation":"child","newId":"tv","text":"电视端验收"},
   {"op":"addTopic","id":"release","topicId":"root","relation":"child","newId":"ship","text":"发布归档"},
-  {"op":"table","id":"report","x":402,"y":116,"width":638,"minRowHeight":46,"columnWeights":[3,2,2,3],"headerStyle":{"background":"#165653","color":"#FFFFFF","fontWeight":700},"cells":[["验收任务","负责人","进度","计划日期"],["移动端验收","林清","30","2027-01-11"],["电视端验收","陈嘉","0","2027-01-12"],["发布归档","林清","0","2027-01-13"]]},
+  {"op":"table","id":"report","x":424,"y":116,"width":616,"minRowHeight":46,"columnWeights":[3,2,2,3],"headerStyle":{"background":"#165653","color":"#FFFFFF","fontWeight":700},"cells":[["验收任务","负责人","进度","计划日期"],["移动端验收","林清","30","2027-01-11"],["电视端验收","陈嘉","0","2027-01-12"],["发布归档","林清","0","2027-01-13"]]},
   {"op":"mapRecords","id":"report","action":"match","row":1,"col":0,"task":{"id":"release","topicId":"root"},"keyCol":0,"field":"text","mode":"both"},
   {"op":"mapRecords","id":"report","action":"column","row":1,"col":1,"keyCol":0,"field":"owner","mode":"push"},
   {"op":"mapRecords","id":"report","action":"column","row":1,"col":2,"keyCol":0,"field":"progress","mode":"push"},

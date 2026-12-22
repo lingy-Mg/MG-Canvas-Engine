@@ -131,7 +131,7 @@ test("skill creates a grouped GIF and CSV, locks the expanded group, checks fram
   assert.deepEqual(group.members,["illustration","notes"]);
   assert.deepEqual(group.objectIds,["caption","demo","notes"]);
   const row=invoke("inspect",board,"--kind","attachment").entries[0];
-  assert.deepEqual([row.text,row.group,row.width,row.height,row.previewFormat,row.previewFrame],["清单.csv","materials",520,410,"csv",true]);
+  assert.deepEqual([row.text,row.group,row.width,row.height,row.previewFormat,row.previewFrame],["清单.csv","materials",528,418,"csv",true]);
   writeFileSync(batch,JSON.stringify([{op:"setLocked",ids:group.objectIds,locked:true}]));
   const locked=invoke("apply",board,"--rev",created.revision,"--ops",batch);
   const layers=tool("read",board,"--layers");

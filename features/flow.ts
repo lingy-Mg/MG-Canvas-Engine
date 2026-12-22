@@ -4,6 +4,7 @@ import {withoutSelectedTopics} from "./mindmap.ts";
 import {boundedTextEdit,normalizeBreaks} from "./text-layout.ts";
 import { allocateId } from "../core/id.ts";
 import { gridBox, gridPoint } from "../core/geometry.ts";
+import {gridDimensions} from "../core/grid-metrics.ts";
 import { gridEndpoint } from "../core/document-grid.ts";
 import type { BoardDocument, Connector, Endpoint, Id, MindMap, ShapeObject } from "../core/document.ts";
 import type { Box, Point } from "../core/geometry.ts";
@@ -24,9 +25,9 @@ export type ConnectorPaint=Pick<Connector,"arrow"|"stroke"|"strokeWidth"|"linePa
 export type NewLineStyle=ConnectorPaint & Pick<Connector,"routing"|"labelFontSize"|"labelFontWeight">;
 export type Preset=DropNode|"triangle";
 export const flowPresets={
-  process:{shape:"rect",width:136,height:62,cornerRadius:9,fill:"#dee9fd",stroke:"#627ba8",label:"流程步骤"},
-  decision:{shape:"diamond",width:112,height:90,cornerRadius:0,fill:"#f6e7cf",stroke:"#a27842",label:"需要判断？"},
-  triangle:{shape:"triangle",width:100,height:82,cornerRadius:0,fill:"#d8efe9",stroke:"#37877c",label:""},
+  process:{shape:"rect",...gridDimensions(6,3),cornerRadius:9,fill:"#dee9fd",stroke:"#627ba8",label:"流程步骤"},
+  decision:{shape:"diamond",...gridDimensions(5,4),cornerRadius:0,fill:"#f6e7cf",stroke:"#a27842",label:"需要判断？"},
+  triangle:{shape:"triangle",...gridDimensions(5,4),cornerRadius:0,fill:"#d8efe9",stroke:"#37877c",label:""},
 } as const;
 export const isFlowPreset=(tool?:string):tool is Preset=>tool==="process"||tool==="decision"||tool==="triangle";
 export type FlowHandle = Readonly<{kind:"endpoint";id:Id;field:"from"|"to";point:Point}|{kind:"waypoint";id:Id;index:number;point:Point}>;

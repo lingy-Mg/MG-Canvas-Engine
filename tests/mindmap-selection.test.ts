@@ -263,7 +263,8 @@ test("five underlined children stay close to their own parent with level tangent
     const get=(id:string)=>topicBox(map,id)!.box,near=(n:number,m:number)=>assert(Math.abs(n-m)<1e-6);
     const inner=(id:string)=>get(id).at.x+(side==="right"?0:get(id).width);
     const outer=(id:string)=>get(id).at.x+(side==="left"?0:get(id).width);
-    const gap=(30+spacing*.65)*scale,scene=buildScene({...mixed,order:[map.id],objects:{[map.id]:map}})[0];
+    const halfGrid=(n:number)=>Math.round(n*scale/11)*11;
+    const gap=halfGrid(30+spacing*.65),scene=buildScene({...mixed,order:[map.id],objects:{[map.id]:map}})[0];
     for(const id of [...ids,"g"]){
       const parent=id==="g"?"u":"b",b=get(id),p=get(parent);near(Math.abs(inner(id)-outer(parent)),gap);
       const edge=scene.items.find(i=>i.kind==="path"&&Math.abs(i.points[3].x-inner(id))<1e-7&&Math.abs(i.points[3].y-b.at.y-b.height)<1e-7);
@@ -274,7 +275,7 @@ test("five underlined children stay close to their own parent with level tangent
       near(edge.width,1.8*scale);if(parent==="u")near(edge.junction.start!,edge.width);
     }
     for(let i=1;i<ids.length;i++){const prev=get(ids[i-1]);near(get(ids[i]).at.y-prev.at.y-prev.height,spacing*.65*scale*.55);}
-    near(Math.abs(inner("a")-outer("r")),(94+spacing)*scale);
-    near(Math.abs(inner("b")-outer("a")),(32+spacing*.8)*scale);
+    near(Math.abs(inner("a")-outer("r")),halfGrid(94+spacing));
+    near(Math.abs(inner("b")-outer("a")),halfGrid(32+spacing*.8));
   }
 });

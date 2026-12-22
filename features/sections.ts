@@ -1,9 +1,10 @@
 import type {Rect} from "../core/geometry.ts";
 import {allocateId} from "../core/id.ts";
+import {gridDimensions} from "../core/grid-metrics.ts";
 import {DEFAULT_SECTION_TITLE,SECTION_MAX_SIZE,SECTION_MIN} from "../core/section.ts";
 import type {SectionObject} from "../core/section.ts";
 
-export const initialSectionBox={width:360,height:240};
+export const initialSectionBox=gridDimensions(16,11);
 export const SECTION_HEADER_HEIGHT=36;
 const expandedHeaderHeight=54;
 type SectionGeometry=Pick<SectionObject,"at"|"width"|"height">;

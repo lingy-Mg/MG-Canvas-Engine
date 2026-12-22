@@ -18,6 +18,11 @@ import {cardEditPan} from "../app/card-editor.ts";
 import {shapePreset} from "../features/flow.ts";
 import {createSection} from "../features/sections.ts";
 import {placementBox} from "../app/text-placement.ts";
+import {canvasGrid} from "../scene/canvas-grid.ts";
+import {createTable} from "../features/table.ts";
+import {createCalendar} from "../features/calendar.ts";
+import {initialTextBox} from "../features/standalone.ts";
+import {newComponent} from "../features/components.ts";
 import {topicBox,topicTier} from "../features/mindmap-layout.ts";
 
 function recorded(scene:Scene,editing?:{objectId:string;topicId?:string},theme:"light"|"dark"="light",cardPlaceholders=false,overviewZoom?:number){
@@ -144,6 +149,28 @@ test("committed subpixel ink keeps its exact centerline and small pressure chang
     else assert.equal(overview.arcs.get(ink.color),samples.length);
   }
 });
+test("default frames use whole base cells regardless of snapping, pattern, pan or zoom",()=>{
+  const at={x:17,y:31},camera={zoom:1,offset:{x:0,y:0}};
+  const sizes={
+    process:shapePreset("process",at),decision:shapePreset("decision",at),triangle:shapePreset("triangle",at),
+    sticky:newCard("sticky",at),text:newCard("sticky",at,"","transparent"),markdown:newCard("markdown",at),
+    calendar:createCalendar(at),table:createTable(at),section:placementBox("section",at,camera),mind:placementBox("mind",at,camera),
+  };
+  for(const item of [...Object.values(sizes),initialTextBox]){
+    assert.equal(item.width%22,0);assert.equal(item.height%22,0);
+  }
+  assert.deepEqual([sizes.table.width/2,sizes.table.height/2],[154,44]);
+  for(const tool of Object.keys(sizes) as (keyof typeof sizes)[]){
+    const expected=sizes[tool];
+    for(const zoom of [.05,.64,1,2.5])for(const pattern of ["none","dots","grid","lines","cross","isometric"] as const){
+      const {width,height}=placementBox(tool,at,{zoom,offset:{x:-9.8,y:7.5}},undefined,canvasGrid(pattern,zoom));
+      assert.deepEqual([width,height],[expected.width,expected.height],tool);
+    }
+  }
+  assert.deepEqual(placementBox("process",{x:117,y:82},camera,at),{at,width:100,height:51});
+  const button=newComponent("button","action",at);
+  assert.deepEqual([button.width,button.height],[164,48]);
+});
 test("gantt placement shares the preset size, supports reverse drags and keeps the task header usable",()=>{
   const camera={zoom:2,offset:{x:31,y:-17}},start={x:51,y:23},end={x:951,y:523};
   const at={x:10,y:20};
@@ -163,8 +190,8 @@ test("dragged colored and plain stickies use the same box in either direction an
     assert.deepEqual(placementBox(tool,{x:49,y:43},camera,start),{at:{x:-74,y:20},width:84,height:63});
     assert.deepEqual(placementBox(tool,{x:5,y:10},{zoom:.5,offset:{x:0,y:0}},{x:155,y:70}),box);
   }
-  assert.deepEqual(placementBox("sticky",start,camera),{at:box.at,width:216,height:188});
-  assert.deepEqual(placementBox("text",start,camera),{at:box.at,width:360,height:63});
+  assert.deepEqual(placementBox("sticky",start,camera),{at:box.at,width:220,height:198});
+  assert.deepEqual(placementBox("text",start,camera),{at:box.at,width:352,height:66});
   for(const tool of ["table","markdown"] as const)
     assert.deepEqual(placementBox(tool,end,camera,start),placementBox(tool,end,camera));
 });
@@ -249,7 +276,8 @@ test("third-level topics keep their underline, explicit fill and hit area in bot
   const ids=[map.rootId,"child-a","secondary","leaf"],rows=ids.map(id=>topicBox(map,id)!);
   for(let i=1;i<rows.length;i++){
     assert(rows[i].fontSize<rows[i-1].fontSize);assert(topicTier(i).weight<topicTier(i-1).weight);
-    assert(rows[i].box.height<rows[i-1].box.height);
+    assert.equal(rows[i].box.height,44);
+    assert(rows[i].box.height<=rows[i-1].box.height);
     assert(topicTier(i).padX<topicTier(i-1).padX&&topicTier(i).padY<topicTier(i-1).padY);
   }
   assert(rows[1].fontSize>=rows[2].fontSize*1.25);

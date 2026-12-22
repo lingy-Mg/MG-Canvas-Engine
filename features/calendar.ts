@@ -2,8 +2,9 @@ import {calendarDate,calendarDay} from "../core/calendar-date.ts";
 import {MAX_DAY_TEXT,validMonth,type CalendarObject} from "../core/calendar.ts";
 import {gridPoint,worldToLocal,localToWorld,type Point} from "../core/geometry.ts";
 import {allocateId} from "../core/id.ts";
+import {gridDimensions} from "../core/grid-metrics.ts";
 
-export const initialCalendarBox={width:840,height:620};
+export const initialCalendarBox=gridDimensions(38,28);
 export const minimumCalendarBox={width:294,height:276};
 const pad=(d:number)=>String(d).padStart(2,"0");
 export const localDay=(now=new Date())=>String(now.getFullYear()).padStart(4,"0")+"-"+pad(now.getMonth()+1)+"-"+pad(now.getDate());

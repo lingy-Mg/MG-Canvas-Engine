@@ -1,7 +1,7 @@
 import {screenToWorld} from "../core/geometry.ts";
 import {gridTarget,type CanvasGrid} from "../scene/canvas-grid.ts";
 import type {Camera,Point} from "../core/geometry.ts";
-import {initialDocumentBox,initialPlainStickyBox,initialStickyBox,minimumCardWidth} from "./card-content.ts";
+import {initialDocumentBox,initialPlainStickyBox,initialStickyBox,minimumCardWidth,minimumStickyHeight} from "./card-content.ts";
 import {flowPresets,isFlowPreset} from "./flow.ts";
 import {initialMindMap} from "./mindmap.ts";
 import {layoutMap,topicCornerRadius,topicTier} from "./mindmap-layout.ts";
@@ -48,7 +48,7 @@ export function placementBox(tool:PlacementTool,screen:Point,camera:Camera,dragS
   }
   const start=gridTarget(screenToWorld(dragStart,camera),grid);
   const min=tool==="calendar"?minimumCalendarBox:tool==="gantt"?{width:260,height:120}:
-    tool==="section"?SECTION_MIN:sticky?{width:minimumCardWidth("sticky"),height:initialPlainStickyBox.height}:{width:8,height:8};
+    tool==="section"?SECTION_MIN:sticky?{width:minimumCardWidth("sticky"),height:minimumStickyHeight}:{width:8,height:8};
   const direction={x:screen.x<dragStart.x?-1:1,y:screen.y<dragStart.y?-1:1};
   const end=gridTarget(world,grid,{fixed:start,direction,minimum:min});
   const span=(n:number,minimum:number)=>Math.min(SECTION_MAX_SIZE,Math.max(minimum,Math.abs(n)));

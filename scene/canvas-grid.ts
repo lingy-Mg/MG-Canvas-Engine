@@ -1,16 +1,16 @@
 import {gridPoint,roundWorld,type Point} from "../core/geometry.ts";
+import {GRID_STEP} from "../core/grid-metrics.ts";
 import type {CanvasBackground} from "../platform/theme.ts";
 
-const BASE_STEP=22;
 // A document can only store whole world units. Use the closest integral rise
 // to 30° and double both axes together so every coarse vertex is a fine one.
-export const ISO_SLOPE=Math.round(BASE_STEP/Math.sqrt(3))/BASE_STEP;
+export const ISO_SLOPE=Math.round(GRID_STEP/Math.sqrt(3))/GRID_STEP;
 export type CanvasGrid=Readonly<{pattern:Exclude<CanvasBackground,"none">;step:number}>;
 
 /** Visible spacing in world units. Camera translation and DPR never change the lattice. */
 export function canvasGrid(pattern:CanvasBackground,zoom:number):CanvasGrid|undefined{
   if(pattern==="none"||!Number.isFinite(zoom)||zoom<=0)return;
-  let step=BASE_STEP;
+  let step=GRID_STEP;
   while(step*zoom<14)step*=2;
   return {pattern,step};
 }

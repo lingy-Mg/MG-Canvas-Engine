@@ -214,6 +214,16 @@ test("sticky text preserves literal Markdown and empty rows, with ink chosen fro
   assert.notEqual(cardInk({...legacy,fill:"#242424"},"light"),cardInk({...legacy,fill:"#fafafa"},"dark"));
 });
 
+test("new content grows by whole grid cells without rounding an explicitly supplied width",()=>{
+  const at={x:7,y:9},text="需要保留的文字\n".repeat(20);
+  for(const kind of ["sticky","markdown"] as const){
+    const card=newCard(kind,at,text);
+    assert.deepEqual(card.at,at);
+    assert.equal(card.height,Math.ceil(cardLayout(card).height/22)*22);
+    const exact=newCard(kind,at,text,undefined,317);
+    assert.equal(exact.width,317);assert.equal(exact.height,cardLayout(exact).height);
+  }
+});
 test("a text-fitted sticky sizes to the widest row and soft-wraps only above its width limit",()=>{
   const at={x:40,y:60},first="  # 备忘  ",middle="甲A 乙，".repeat(7),last="最后一行";
   const label=[first,"",middle,last,""].join("\n");
@@ -222,13 +232,14 @@ test("a text-fitted sticky sizes to the widest row and soft-wraps only above its
   assert(note.width>newFittedSticky(at,first).width&&note.width<640);
   const line=note.content.fontSize*1.5;
   assert.deepEqual(layout.blocks.map(b=>Math.round((b.bottom-b.top)/line)),[1,1,1,1,1]);
-  assert.equal(note.height,layout.height);
+  assert.equal(note.width%22,0);
+  assert.equal(note.height,Math.ceil(layout.height/22)*22);
   const long="字".repeat(100),wide=newFittedSticky(at,[first,long,last].join("\n")),wrapped=cardLayout(wide);
   const rows=wrapped.blocks.map(b=>Math.round((b.bottom-b.top)/line));
-  assert.equal(wide.width,640);
+  assert.equal(wide.width,638);
   assert.equal(rows[0],1);assert(rows[1]>1);assert.equal(rows[2],1);
   assert.equal(wrapped.glyphs.map(g=>g.text).join(""),first+long+last);
-  assert.equal(wide.height,wrapped.height);
+  assert.equal(wide.height,Math.ceil(wrapped.height/22)*22);
 });
 
 test("legacy text can become a sticky and switch paper without replacing the layer or reflowing",()=>{
@@ -288,7 +299,7 @@ test("paperless notes keep their custom text color and copy as borderless editab
   const editor=new EditorSession(demo),vault=new AssetVault();
   const note=newCard("sticky",{x:90,y:112},"中文\n**原样**","transparent");
   const plain={...note,content:{...note.content,color:"#3567bd",italic:true}};
-  assert.equal(plain.strokeWidth,0);assert.equal(plain.width,360);
+  assert.equal(plain.strokeWidth,0);assert.equal(plain.width,352);
   assert.equal(cardInk(plain,"dark"),plain.content.color);
   assert.strictEqual(withCardPaper(plain,"transparent"),plain);
   const paper=withCardPaper(plain,"#c2ebd9");

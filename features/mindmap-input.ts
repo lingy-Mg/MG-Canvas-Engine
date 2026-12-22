@@ -48,7 +48,9 @@ function peerTopic(from:LocalTopic,rows:readonly LocalTopic[],direction:-1|1,coo
     const outer=row.scopeRoot!==from.scopeRoot;
     if((outer?row.outerDepth:row.depth)!==depth||from.depth&&(outer?row.outerSide:row.side)!==from.side)continue;
     const gap=(coordinate(row)-here)*direction;
-    if(gap>0&&gap<best){best=gap;nearest=row;}
+    // Opposite branches can now share a row exactly before fractional map scaling.
+    // Break numerical ties in the same visible order as the unscaled map.
+    if(gap>1e-8&&gap<best-1e-8){best=gap;nearest=row;}
   }
   return nearest;
 }

@@ -1,5 +1,6 @@
 import {calendarDate,calendarDay,dayFromCalendarDate,MAX_CALENDAR_DATE,MIN_CALENDAR_DATE} from "../core/calendar-date.ts";
 import type {Id,Topic} from "../core/document.ts";
+import {halfGridGap} from "../core/grid-metrics.ts";
 import {durationDays} from "./mindmap-schedule.ts";
 import type {MindStructureOptions} from "../core/mind-structure.ts";
 import type {MeasuredTopic} from "./mindmap-structures.ts";
@@ -176,7 +177,7 @@ function rangeTracks(rows:MeasuredTopic[],xAt:(day:number)=>number,scale:number)
 
 export function placeTimeline(rows:MeasuredTopic[],scale:number,spacing:number,options:MindStructureOptions={}){
   const {timelineFlow:flow,timelineScale,timelineTicks}=options;
-  const root=rows[0],dated=timelineDates(rows),heights:number[]=[],gap=(14+spacing)*scale,cardGap=(24+spacing)*scale;
+  const root=rows[0],dated=timelineDates(rows),heights:number[]=[],gap=halfGridGap((14+spacing)*scale),cardGap=halfGridGap((24+spacing)*scale);
   for(const {depth,size} of rows)heights[depth]=Math.max(heights[depth]??0,size.height);
   root.x=-root.size.width/2;root.y=-root.size.height/2;
   if(!dated){
@@ -220,7 +221,7 @@ export function placeTimeline(rows:MeasuredTopic[],scale:number,spacing:number,o
   for(const row of rows.slice(1)){
     const side=timelineSide(flow,row.branch),depth=row.depth;
     const margin=dated?(side>0&&flow==="vertical"?110:56):36;
-    const base=(margin+spacing)*scale+(side<0?root.timelineAxis?.rangeHeight??0:0);
+    const base=halfGridGap((margin+spacing)*scale)+(side<0?root.timelineAxis?.rangeHeight??0:0);
     row.y=side*(base+offsets[depth])-row.size.height/2;
     if(depth>1)row.timelineRail=side*(base+offsets[depth-1]+heights[depth-1]/2+gap/2);
   }

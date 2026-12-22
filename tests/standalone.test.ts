@@ -47,7 +47,7 @@ test("legacy text keeps its width for short, multiline and wrapped input, then r
   const e=newEditor(),item=createText(point(121,142));
   assert(e.commitEdit({label:"放置文字",patches:[{op:"putObject",value:item}]},e.generation,[item.id]));
   assert(saveText(e,e.generation,item,"中文短句",false,true,e.history));
-  const short=e.doc.objects[item.id];assert(short.kind==="text");assert.equal(short.width,360);
+  const short=e.doc.objects[item.id];assert(short.kind==="text");assert.equal(short.width,352);
   const first="这是一段正常宽度的中文文本",second="English words with spaces ".repeat(6),value=first+"\n"+second;
   assert(saveText(e,e.generation,short,value));
   const long=e.doc.objects[item.id];assert(long.kind==="text");assert.equal(long.width,item.width);

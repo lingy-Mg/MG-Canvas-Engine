@@ -1,5 +1,6 @@
 import type {Id,MindMap} from "../core/document.ts";
 import type {Box} from "../core/geometry.ts";
+import {gridCeiling,halfGridGap} from "../core/grid-metrics.ts";
 import type {MeasuredTopic} from "./mindmap-structures.ts";
 import {estimatedTextWidth,textRows} from "./text-layout.ts";
 import {matrixBands} from "./mindmap-table-data.ts";
@@ -9,7 +10,7 @@ type MatrixLabel=Readonly<{box:Box;title:string;lines:readonly string[];fontSize
 export type MatrixLayout=Readonly<{columns:readonly number[];rows:readonly number[];labels:readonly MatrixLabel[];
   columnIds:readonly Id[];editableColumns:ReadonlySet<Id>;emptyTopics:ReadonlySet<Id>;rowSlots:readonly number[]}>;
 
-export const matrixIndent=(scale:number,spacing:number)=>(22+spacing/4)*scale;
+export const matrixIndent=(scale:number,spacing:number)=>halfGridGap((22+spacing/4)*scale);
 
 function edges(start:number,sizes:readonly number[],padding:number){
   const result=[start];
@@ -18,7 +19,7 @@ function edges(start:number,sizes:readonly number[],padding:number){
 }
 
 export function placeMatrix(topics:readonly MeasuredTopic[],source:MindMap,scale:number,spacing:number):MatrixLayout{
-  const root=topics[0],pad=(10+spacing/5)*scale,gap=(5+spacing/3)*scale,indent=matrixIndent(scale,spacing);
+  const root=topics[0],pad=halfGridGap((10+spacing/5)*scale),gap=halfGridGap((5+spacing/3)*scale),indent=matrixIndent(scale,spacing);
   const {bands,byTopic}=matrixBands(source,root.topic.id);
   const headers=topics.filter(row=>row.depth===1).map(row=>row.topic),columnIds=[root.topic.id,...headers.map(topic=>topic.id)];
   const editableColumns=new Set(headers.filter(topic=>!topic.branchStructure).map(topic=>topic.id));
@@ -52,6 +53,9 @@ export function placeMatrix(topics:readonly MeasuredTopic[],source:MindMap,scale
     heights[cell.row]=Math.max(heights[cell.row],topic.y+size.height);
   }
 
+  // Centering a header in a whole-cell column can only add a half-cell offset.
+  for(let i=0;i<widths.length;i++)widths[i]=gridCeiling(widths[i]/scale)*scale;
+  for(let i=0;i<heights.length;i++)heights[i]=gridCeiling(heights[i]/scale)*scale;
   const columns=edges(-root.size.width/2-pad,widths,pad),rows=edges(-heights[0]/2-pad,heights,pad);
   for(const topic of topics){
     const {column,row}=topic.matrixAddress!,{size}=topic;

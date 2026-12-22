@@ -1,4 +1,5 @@
 import {similarity} from "../core/similarity.ts";
+import {GRID_STEP,gridCeiling,halfGridGap} from "../core/grid-metrics.ts";
 import {previousTaskTopics} from "../core/task-edits.ts";
 import {MAX_TOPIC_LENGTH} from "./plain-text.ts";
 import {estimatedTextWidth,graphemePrefix,normalizeBreaks,textRows} from "./text-layout.ts";
@@ -32,12 +33,12 @@ const measurements=new WeakMap<Topic,{context?:CanvasRenderingContext2D;tiers:To
 export const DEFAULT_TOPIC_GAP=17;
 export const TOPIC_CHECK_SPACE=16;
 // Outer width before map scaling.
-export const MAX_AUTO_TOPIC_WIDTH=300;
+export const MAX_AUTO_TOPIC_WIDTH=14*GRID_STEP;
 // Many CJK fonts resolve both 600 and 700 to bold. Keep supporting text in
 // the regular range and stop shrinking after the fourth branch level.
 const tiers=[
   {fontSize:24,weight:800,minWidth:132,minHeight:60,padX:22,padY:13,gap:1},
-  {fontSize:18,weight:700,minWidth:84,minHeight:46,padX:15,padY:10,gap:1},
+  {fontSize:18,weight:700,minWidth:84,minHeight:44,padX:15,padY:9,gap:1},
   {fontSize:14,weight:450,minWidth:64,minHeight:32,padX:6,padY:6,gap:.8},
   {fontSize:13,weight:400,minWidth:60,minHeight:28,padX:5,padY:5,gap:.65},
   {fontSize:12,weight:400,minWidth:52,minHeight:25,padX:4,padY:4,gap:.65},
@@ -89,7 +90,7 @@ function size(topic:Topic,depth:number,completed:boolean,context?:CanvasRenderin
   const longest=(rows:readonly string[])=>Math.max(...rows.map(lineWidth));
   const paragraphs=display.split("\n");
   const natural=fixed===undefined?longest(paragraphs):0;
-  const width=fixed??Math.min(MAX_AUTO_TOPIC_WIDTH,Math.max(minWidth,Math.ceil(natural)+2*padX+2+check));
+  const width=fixed??Math.min(MAX_AUTO_TOPIC_WIDTH,gridCeiling(Math.max(minWidth,Math.ceil(natural)+2*padX+2+check)));
   const available=width-2*topicHorizontalPadding(fixed,depth,completed)-check;
   const lines=fixed===undefined&&natural<=available?paragraphs:paragraphs.flatMap(paragraph=>{
     const wrap=(limit:number)=>textRows(paragraph,limit,fontSize,{measure,wordWrap:fixed===undefined});
@@ -102,7 +103,7 @@ function size(topic:Topic,depth:number,completed:boolean,context?:CanvasRenderin
     const balanced=wrap(Math.min(available,lineWidth(paragraph)/rows.length+fontSize));
     return balanced.length===rows.length&&lineWidth(balanced.at(-1)!)>last?balanced:rows;
   });
-  const height=Math.max(minHeight,Math.ceil(lines.length*fontSize*1.35)+2*padY);
+  const height=gridCeiling(Math.max(minHeight,Math.ceil(lines.length*fontSize*1.35)+2*padY));
   const checkLabelWidth=completed?Math.min(available,lines===paragraphs?natural:longest(lines)):undefined;
   return cached.tiers[key]={width,height,lines,fontSize,checkLabelWidth};
 }
@@ -127,7 +128,7 @@ export function layoutMap(map:MindMap):readonly LocalTopic[]{
     const caption=timelineCaption(topic);
     if(context)context.font=nodeFont(TIMELINE_TICK_FONT,600,topic.appearance?.fontFamily);
     const dateWidth=context?inkWidth(context.measureText(caption)):estimatedTextWidth(caption,TIMELINE_TICK_FONT);
-    return {...scaled,width:Math.max(scaled.width,(Math.ceil(dateWidth)+30)*scale),height:scaled.height+TIMELINE_DATE_HEIGHT*scale,
+    return {...scaled,width:Math.max(scaled.width,gridCeiling(dateWidth+30)*scale),height:scaled.height+gridCeiling(TIMELINE_DATE_HEIGHT)*scale,
       timelineDateHeight:TIMELINE_DATE_HEIGHT*scale};
   }
   function place(view:MindMap,proxySize?:(topic:Topic)=>TopicSize|undefined){
@@ -240,7 +241,8 @@ function directionalLayout(map:MindMap,layout:DirectionalMindLayout,measure:(top
       const r=rows[i],topic=map.topics[r.id],d=dimensions.get(r.id)!;
       const sign=r.side==="left"?-1:1;
       // Keep the root's wider fan. Siblings share the edge facing their own parent and grow outwards.
-      const gap=(r.depth===1?94:r.depth===2?32:30)*scale+levelGap(r.depth);
+      // Only quantize the clear distance between frames. Keep the compact sibling stack.
+      const gap=halfGridGap((r.depth===1?94:r.depth===2?32:30)*scale+levelGap(r.depth));
       const entry=r.parentEdge+sign*gap;
       const x=r.side==="left"?entry-d.width:entry;
       output.push({topic,box:box(point(x,r.y-d.height/2),d.width,d.height),depth:r.depth,branch:r.branch,side:r.side,parent:r.parent,

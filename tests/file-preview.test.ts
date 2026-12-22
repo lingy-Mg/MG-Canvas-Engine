@@ -28,14 +28,15 @@ test("file frames keep original bytes and stack as one undoable import, includin
   for(const [i,id] of selectedIds.entries()){
     const item=doc.objects[id];assert(item.kind==="attachment");
     assert.equal(item.name,names[i]);assert.equal(item.at.y,y);
-    assert.equal(item.height>54,i<9);
+    assert.equal(item.width%22,0);assert.equal(item.height%22,0);
+    assert.equal(item.height>66,i<9);
     assert.equal(Boolean(filePreview(item)),i<9);
     assert.equal(resizable(item),i<9);
     assert.deepEqual(vault.get(item.assetId)?.bytes,files[i].bytes);
     const [group]=buildScene(doc,undefined,[id]);
     assert.deepEqual(group.filePreview,filePreview(item)?.box);
     const arrow=attachmentDownloadBox(item);
-    assert.equal(arrow.at.y+arrow.height/2,y+27);
+    assert.equal(arrow.at.y+arrow.height/2,y+(i<9?27:33));
     assert.equal(hitTest([group],{x:50,y:y+item.height-8},0),id);
     y+=item.height+12;
   }
@@ -56,7 +57,7 @@ test("old compact PDF attachments only expand on explicit resize and never rotat
   assert.deepEqual([small.width,small.height],[PREVIEW_MIN.width,PREVIEW_MIN.height]);
   assert.equal(previewFormat("名字.pdf.exe"),undefined);
   assert.equal(previewFormat("fake.constructor"),undefined);
-  assert.equal(fileFrame("空.txt",0).height,54);
+  assert.equal(fileFrame("空.txt",0).height,66);
 });
 
 test("scrolling is bounded, page windows are constant-size and a single page fits",()=>{

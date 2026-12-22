@@ -1103,7 +1103,7 @@ def verify_card_edges(page):
     canvas.click(position={"x": x, "y": canvas.bounding_box()["height"] - 35})
     expect(field).to_be_focused()
     field.fill(text)
-    assert frame.evaluate("e => e.offsetWidth === 216 && e.offsetHeight === 188")
+    assert frame.evaluate("e => e.offsetWidth === 220 && e.offsetHeight === 198")
     assert field.evaluate("e => e.scrollHeight <= e.clientHeight + 1 && e.scrollTop === 0")
     paper = frame.bounding_box()
     assert paper["y"] + paper["height"] <= page.locator("#main-tools").bounding_box()["y"]
@@ -1135,7 +1135,7 @@ def verify_card_edges(page):
     doc = page.locator('.card-editor[data-kind="markdown"]')
     expect(rich).to_be_focused()
     page.keyboard.insert_text("会议记录")
-    assert doc.evaluate("e=>e.offsetWidth===470 && e.offsetHeight===240")
+    assert doc.evaluate("e=>e.offsetWidth===462 && e.offsetHeight===242")
     paper = doc.bounding_box()
     assert paper["x"] + paper["width"] <= view["x"] + view["width"]
     assert paper["y"] + paper["height"] <= page.locator("#main-tools").bounding_box()["y"]
@@ -1206,7 +1206,7 @@ def verify_sticky_placement(page):
     assert read()["board"]["objectCount"] == initial
     field.fill("默认大小")
     item = read()["objects"][0]["object"]
-    assert (item["fill"], item["width"], item["height"]) == ("#f9e7a6", 216, 188)
+    assert (item["fill"], item["width"], item["height"]) == ("#f9e7a6", 220, 198)
     field.press("Escape")
     canvas.press("Control+z")
     assert read()["board"]["objectCount"] == initial
@@ -2115,7 +2115,8 @@ def verify_topic_connect(context, url):
         page.mouse.up()
 
     # Fixed topic widths plus the three parent-to-child gaps give the outer underline tip.
-    leaf = local(63 + 111 + 84 + 45.6 + 74 + 41.05 + 110, 13.5)
+    branch_left = 63 + 5 * 22
+    leaf = local(branch_left + 84 + 2 * 22 + 74 + 2 * 22 + 110, 22)
     marker = """(point) => {
         const canvas = document.querySelector('#canvas'), r = canvas.width / canvas.clientWidth;
         const [x, y] = point;
@@ -2136,7 +2137,7 @@ def verify_topic_connect(context, url):
     topic_anchor = {"kind": "anchor", "objectId": "map", "topicId": "leaf", "portId": "east"}
     step_anchor = {"kind": "anchor", "objectId": "step", "portId": "west"}
     assert first["from"] == topic_anchor and first["to"] == step_anchor
-    drag(step, local(174, 0))
+    drag(step, local(branch_left, 0))
     first, second = page.evaluate(read, "connector")["objects"]
     assert second["from"] == step_anchor
     assert second["to"] == {**topic_anchor, "topicId": "branch", "portId": "west"}

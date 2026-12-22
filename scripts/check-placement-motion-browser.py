@@ -165,7 +165,7 @@ def check(page, preview):
     page.mouse.move(485,341)
     b=ghost.bounding_box()
     assert abs(b["x"]-start["x"]-63)<1 and abs(b["y"]-start["y"]-40)<1,(start,b)
-    assert abs(b["width"]-142*cam["k"])<.06 and abs(b["height"]-60*cam["k"])<.06,b
+    assert abs(b["width"]-154*cam["k"])<.06 and abs(b["height"]-66*cam["k"])<.06,b
     assert abs(b["x"]+b["width"]/2-485)<1 and abs(b["y"]+b["height"]/2-341)<1,b
     page.keyboard.down("Space")
     expect(ghost).to_be_hidden()
@@ -191,7 +191,7 @@ def check(page, preview):
     expect(ghost.locator(".diamond")).to_be_visible()
     page.mouse.move(485,341)
     b=ghost.bounding_box()
-    assert abs(b["x"]+b["width"]/2-485)<1 and abs(b["width"]-112*cam["k"])<.06,b
+    assert abs(b["x"]+b["width"]/2-485)<1 and abs(b["width"]-110*cam["k"])<.06,b
     page.keyboard.press("Escape")
     expect(ghost).to_be_hidden()
     expect(undo).to_be_disabled()
@@ -255,7 +255,7 @@ def check(page, preview):
                     width=obj["width"]*cam["k"],height=obj["height"]*cam["k"])
         assert max(abs(actual[k]-bounds[k]) for k in actual)<.06,(actual,bounds)
         if not drag:
-            assert (obj["width"],obj["height"])==(136,62)
+            assert (obj["width"],obj["height"])==(132,66)
         undo.click()
         expect(undo).to_be_disabled()
         assert not export()["document"]["order"]

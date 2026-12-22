@@ -305,7 +305,7 @@ def verify(page):
     expect(status).to_contain_text("已粘贴便签")
     short = new_item()
     assert short["content"] == {"kind": "sticky", "fontSize": 19} and short["label"] == "短"
-    assert (short["width"], short["height"]) == (160, 96)
+    assert (short["width"], short["height"]) == (176, 110)
     copied = page.evaluate("qaCopy()")
     assert copied["text"] == "短" and 'data-mgcanvas-clipboard=' in copied["html"]
     page.evaluate("() => { window.qaRejectWrite = true; qaCut(); }")
@@ -353,9 +353,9 @@ def verify(page):
     item = new_item()
     assert item["content"]["kind"] == "sticky" and item["label"] == exact
     size, width = item["content"]["fontSize"], item["width"]
-    assert 216 < width < 640
+    assert 220 < width < 638 and width % 22 == 0
     padding = min(width * .14, max(12, size * .9))
-    assert item["height"] == math.ceil(4 * size * 1.5 + 2 * padding)
+    assert item["height"] == math.ceil((4 * size * 1.5 + 2 * padding) / 22) * 22
     assert item["at"] == world(view, {"x": view["width"] / 2, "y": view["height"] / 2})
 
     canvas.press("Shift+F10")
@@ -378,7 +378,8 @@ def verify(page):
     long = "开头\n" + "这一行很长" * 40 + "\n结尾"
     assert paste(long)
     wrapped = new_item()
-    assert wrapped["label"] == long and wrapped["width"] == 640 and wrapped["height"] > item["height"]
+    assert wrapped["label"] == long and wrapped["width"] == 638 and wrapped["height"] > item["height"]
+    assert wrapped["height"] % 22 == 0
     undo()
 
     first_code = '  print("中文")  \n\n    缩进'

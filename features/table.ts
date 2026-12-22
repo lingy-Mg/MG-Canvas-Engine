@@ -1,5 +1,6 @@
 import {orientChild} from "../core/similarity.ts";
 import { gridPoint,worldToLocal } from "../core/geometry.ts";
+import {gridDimensions} from "../core/grid-metrics.ts";
 import type { Box, Point } from "../core/geometry.ts";
 import { allocateId } from "../core/id.ts";
 import { fitsTable, MAX_CELL_TEXT, validCellStyle, validTableCells } from "../core/table.ts";
@@ -18,7 +19,8 @@ const blank=():TableCell=>({text:""});
 export const defaultCellFontSize=16;
 const defaults:Required<CellStyle>={fontFamily:"system",fontSize:defaultCellFontSize,fontWeight:400,italic:false,strike:false,underline:false,
   align:"left",color:"auto",background:"transparent"};
-export const initialTableBox=Object.freeze({width:288,height:96});
+// The two rows and columns also start on whole cells.
+export const initialTableBox=gridDimensions(14,4);
 export function createTable(at:Point):TableObject{
   return {kind:"table",id:allocateId("table"),at:gridPoint(at),rotation:0,...initialTableBox,
     cells:[[blank(),blank()],[blank(),blank()]]};

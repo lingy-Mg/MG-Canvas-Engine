@@ -1,4 +1,5 @@
 import type {Box} from "../core/geometry.ts";
+import {gridCeiling} from "../core/grid-metrics.ts";
 import type {MeasuredTopic} from "./mindmap-structures.ts";
 import {estimatedTextWidth,normalizeBreaks,textRows} from "./text-layout.ts";
 
@@ -24,7 +25,7 @@ export function measureTreeTable(rows:readonly MeasuredTopic[],scale:number){
     const values=columns.map((col,i)=>{
       const text=row.topic.structureData?.cells?.[col.id];return text?wrap(text,i):[];
     });
-    const height=Math.max(row.size.height,...values.map(heights));
+    const height=Math.max(row.size.height,gridCeiling(Math.max(...values.map(heights))/scale)*scale);
     if(height!==row.size.height)row.size={...row.size,height};
     return {row,values};
   });

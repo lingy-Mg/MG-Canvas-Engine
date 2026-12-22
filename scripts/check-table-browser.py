@@ -87,7 +87,7 @@ def check_placement(page, canvas, controls, export, empty, shots):
     expect(ghost).to_be_visible()
     expect(ghost).to_have_attribute("data-kind", "table")
     first = ghost.bounding_box()
-    assert (first["width"], first["height"]) == (288, 96)
+    assert (first["width"], first["height"]) == (308, 88)
     x, y = x + 85, y + 40
     page.mouse.move(x, y)
     followed = ghost.bounding_box()
@@ -140,7 +140,7 @@ def check_placement(page, canvas, controls, export, empty, shots):
     assert all(abs(actual[key] - expected[key]) < .1 for key in expected), (expected, actual)
     objects = list(export()["document"]["objects"].values())
     assert len(objects) == 1 and objects[0]["kind"] == "table"
-    assert (objects[0]["width"], objects[0]["height"]) == (288, 96)
+    assert (objects[0]["width"], objects[0]["height"]) == (308, 88)
     expect(page.locator("#status")).to_have_attribute("data-workspace", "saved")
     assert page.evaluate("tablePlacementWrites") > 0
     undo.click()

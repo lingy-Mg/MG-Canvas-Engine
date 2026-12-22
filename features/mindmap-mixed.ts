@@ -1,5 +1,6 @@
 import type {Id,MindMap,Topic} from "../core/document.ts";
 import type {Box,Point,Rect} from "../core/geometry.ts";
+import {halfGridGap} from "../core/grid-metrics.ts";
 import type {LocalTopic,TopicSize} from "./mindmap-layout.ts";
 import {structureAxes,treeTableStep} from "./mindmap-structures.ts";
 
@@ -84,7 +85,7 @@ export function mixedLayout(map:MindMap,place:(view:MindMap,proxySize:(topic:Top
       return {width:max.x-min.x,height:max.y-min.y,lines:row.lines,fontSize:row.fontSize,
         branchCenterY:row.box.at.y+row.box.height/2-min.y};
     });
-    scope.envelope=envelope(scope.view,scope.rows,18*(map.scale??1));
+    scope.envelope=envelope(scope.view,scope.rows,halfGridGap(18*(map.scale??1)));
   }
   for(const scope of scopes)for(const row of scope.rows){
     const child=scope.children.get(row.topic.id);

@@ -73,7 +73,7 @@ test("flow node presets place process, diamond and triangle and can change label
   const at=screen(p(480,-240));assert(flow.down(1,"mouse",at));flow.up(1,at);
   const id=editor.selection!,diamond=editor.doc.objects[id];
   assert(diamond.kind==="shape");assert.equal(diamond.shape,"diamond");
-  assert.deepEqual(diamond.at,p(424,-285));
+  assert.deepEqual(diamond.at,p(425,-284));
   assert(!flow.mode);assert(setFlowNodeLabel(editor,id,"次序\n正确？"));
   assert.equal((editor.doc.objects[id] as typeof diamond).label,"次序 正确？");
   assert.equal(createFlowNode(editor,"process",p(580,-240))?.shape,"rect");
@@ -135,7 +135,7 @@ test("grid placement commits the displayed vertices for a reverse drag and prese
   const click=screen(p(173,116));
   flow.setMode("process");flow.down(2,"mouse",click);flow.up(2,click);
   const single=editor.doc.objects[editor.selection!];assert(single.kind==="shape");
-  assert.deepEqual([single.at,single.width,single.height],[p(110,88),136,62]);
+  assert.deepEqual([single.at,single.width,single.height],[p(110,88),132,66]);
   assert.deepEqual(placementBox("sticky",screen(p(6,4)),editor.camera,screen(p(1,1)),editor.activeGrid),
     {at:p(0,0),width:88,height:66});
 });

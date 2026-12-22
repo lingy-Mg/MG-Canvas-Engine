@@ -6,6 +6,7 @@ import {isBox,isCard,isHexPaint,isPoint} from "../core/document.ts";
 import {automaticTextColor,DEFAULT_TEXT_COLOR,isTextFamily} from "../core/text-style.ts";
 import type {TextFace} from "../core/text-style.ts";
 import {boxBounds,gridBox,gridPoint,gridSize} from "../core/geometry.ts";
+import {GRID_STEP,gridCeiling} from "../core/grid-metrics.ts";
 import type { Point } from "../core/geometry.ts";
 import type {History,Patch} from "../core/history.ts";
 import type { EditorSession } from "../session/editor.ts";
@@ -15,8 +16,8 @@ import {removedEndpointPatches,shapePreset} from "./flow.ts";
 import {boundedTextEdit,normalizeBreaks} from "./text-layout.ts";
 import { MAX_TEXT_LENGTH,MAX_TEXT_WIDTH,MIN_TEXT_WIDTH,plainTextWidth,textBoxWithSize,textHeight } from "./plain-text.ts";
 
-const writingWidth=360;
-export const initialTextBox=Object.freeze({width:writingWidth,height:textHeight("",writingWidth,18),fontSize:18});
+const writingWidth=16*GRID_STEP;
+export const initialTextBox=Object.freeze({width:writingWidth,height:gridCeiling(textHeight("",writingWidth,18)),fontSize:18});
 export function createText(at:Point):TextObject {
   return {kind:"text",id:draftId("text"),at:gridPoint(at),...initialTextBox,rotation:0,text:"",color:DEFAULT_TEXT_COLOR,align:"left"};
 }
@@ -155,7 +156,7 @@ export function importFlowImage<T>(options:ImageImport<T>,id?:Id){
       const node=editableImageNode(editor,id)!;
       return node.assetId===asset.id?node:{...node,assetId:asset.id};
     }
-    const size=imagePlacement(asset),width=Math.max(72,size.width+24),height=Math.max(52,size.height+24);
+    const size=imagePlacement(asset),width=gridCeiling(Math.max(72,size.width+24)),height=gridCeiling(Math.max(52,size.height+24));
     const box=gridBox({at:{x:at.x-width/2,y:at.y-height/2},width,height,rotation:0});
     return {...shapePreset("process",at),...editor.creationStyles.rect,...box,assetId:asset.id,label:""};
   });

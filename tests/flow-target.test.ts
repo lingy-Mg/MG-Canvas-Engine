@@ -149,10 +149,10 @@ test("two taps on one object, rebinding and free drops preserve pins without cre
   const table=createTable(p(0,0)),{flow,editor,pos,line}=setup([table]);
   flow.setMode("connect");flow.configure({routing:"orthogonal",arrow:"none"});
   const tap=(id:number,at:Point)=>{assert(flow.down(id,"touch",pos(at)));assert(flow.up(id,pos(at)));};
-  tap(1,p(34,34));assert(flow.pending);tap(2,p(151,91));
-  const wire=line();assert.deepEqual(wire.from,relative(table.id,34/288,34/96));assert.deepEqual(wire.to,relative(table.id,151/288,1));
+  tap(1,p(34,34));assert(flow.pending);tap(2,p(151,table.height-5));
+  const wire=line();assert.deepEqual(wire.from,relative(table.id,34/table.width,34/table.height));assert.deepEqual(wire.to,relative(table.id,151/table.width,1));
   assert(addWaypoint(editor,wire.id,p(320,166)));assert(flow.beginRebind(wire.id,"to"));
-  tap(3,p(8,42));assert.deepEqual(line(wire.id).to,relative(table.id,0,42/96));
+  tap(3,p(8,42));assert.deepEqual(line(wire.id).to,relative(table.id,0,42/table.height));
   assert.deepEqual(line(wire.id).waypoints,[p(320,166)]);
   flow.setMode();assert(flow.down(4,"mouse",pos(p(0,42))));assert(flow.up(4,pos(p(-70,42))));
   assert.deepEqual(line(wire.id).to,free(p(-70,42)));editor.undo();
@@ -276,9 +276,9 @@ test("a two-tap new node uses the same nearly horizontal port segment in the gho
   const from=anchor("a","east"),start=pos(point(from)),center=pos(p(312,34));
   flow.setMode("connect");assert(flow.down(1,"mouse",start));assert(flow.up(1,start));
   flow.move(1,center);const draft=flow.decor().draft;
-  checkShallowCurve(draft,point(from),p(244,34));
+  checkShallowCurve(draft,point(from),p(246,34));
   assert(flow.down(2,"mouse",center));assert(flow.up(2,center));
-  const edge=line(editor.doc.order.at(-1));assert.deepEqual(point(edge.to),p(244,34));
+  const edge=line(editor.doc.order.at(-1));assert.deepEqual(point(edge.to),p(246,34));
   assert.deepEqual(buildScene(editor.doc,undefined,[edge.id])[0].items.find(q=>q.kind==="path")?.points,draft);
   assert.equal(editor.history.past.length,1);editor.undo();assert.equal(editor.doc,before);
 });
@@ -394,7 +394,7 @@ test("all four source ports can create either node at the release point with a f
 });
 
 test("short high-zoom drops keep the connected side at the drop instead of covering the starting port",()=>{
-  for(const [preset,dx] of [["decision",6],["process",68]] as const){
+  for(const [preset,dx] of [["decision",6],["process",66]] as const){
     const {editor,flow,pos,point,line}=setup([box("a",0,0)],16);
     const from=anchor("a","east"),at=p(100+dx,32);editor.select("a");
     assert(flow.down(1,"pen",pos(point(from))));assert(flow.up(1,pos(at)));

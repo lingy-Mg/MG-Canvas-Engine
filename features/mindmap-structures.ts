@@ -1,5 +1,6 @@
 import type {Id,MindMap,StructuredMindLayout,Topic} from "../core/document.ts";
 import type {Box,Point} from "../core/geometry.ts";
+import {halfGridGap} from "../core/grid-metrics.ts";
 import type {MindStructureOptions} from "../core/mind-structure.ts";
 import type {LocalTopic,TopicSize} from "./mindmap-layout.ts";
 import {placeMatrix} from "./mindmap-matrix.ts";
@@ -30,12 +31,12 @@ function visibleTree(map:MindMap,measure:Measure):MeasuredTopic[]{
   return rows;
 }
 
-export const treeIndent=(scale:number,spacing:number)=>(27+spacing/3)*scale;
+export const treeIndent=(scale:number,spacing:number)=>halfGridGap((27+spacing/3)*scale);
 export const treeTableStep=(scale:number,spacing:number)=>(16+spacing/5)*scale;
-export const gridLevelGap=(scale:number,spacing:number)=>(30+spacing)*scale;
-export const fishboneRun=(scale:number,spacing:number)=>(58+spacing*.85)*scale;
-export const fishboneIndent=(scale:number,spacing:number)=>(28+spacing/4)*scale;
-export const logicLevelGap=(scale:number,spacing:number)=>(36+spacing)*scale;
+export const gridLevelGap=(scale:number,spacing:number)=>halfGridGap((30+spacing)*scale);
+export const fishboneRun=(scale:number,spacing:number)=>halfGridGap((58+spacing*.85)*scale);
+export const fishboneIndent=(scale:number,spacing:number)=>halfGridGap((28+spacing/4)*scale);
+export const logicLevelGap=(scale:number,spacing:number)=>halfGridGap((36+spacing)*scale);
 
 type StructureAxes="normal"|"reverse-x"|"reverse-y"|"vertical";
 export function structureAxes(map:MindMap):StructureAxes{
@@ -66,7 +67,7 @@ function placeRows(rows:readonly MeasuredTopic[],indent:number,gap:number){
   for(const row of rows){
     row.x=left+row.depth*indent;
     row.y=top;
-    top+=row.size.height+gap;
+    top+=row.size.height+(row.children.length?halfGridGap(gap):gap);
   }
 }
 
@@ -113,7 +114,7 @@ function placeLevels(rows:readonly MeasuredTopic[],vertical:boolean,levelGap:num
 
 function placeBrackets(rows:readonly MeasuredTopic[],scale:number,spacing:number){
   placeSubtrees(rows,"y",spacing*scale,"ends");
-  const root=rows[0],gap=(30+spacing)*scale;
+  const root=rows[0],gap=gridLevelGap(scale,spacing);
   root.x=-root.size.width/2;
   for(const row of rows)for(const child of row.children)child.x=row.x+row.size.width+gap;
 }
@@ -166,7 +167,7 @@ function placeGrid(rows:readonly MeasuredTopic[],scale:number,spacing:number,set
 
 function placeFishbone(rows:readonly MeasuredTopic[],scale:number,spacing:number){
   const root=rows[0],run=fishboneRun(scale,spacing),indent=fishboneIndent(scale,spacing);
-  const gap=(36+spacing)*scale,lift=(46+spacing*.75)*scale;
+  const gap=halfGridGap((36+spacing)*scale),lift=halfGridGap((46+spacing*.75)*scale);
   root.x=-root.size.width/2;root.y=-root.size.height/2;
   let axis=root.x-gap,out=lift,branch=0,extent=0;
   for(let i=1;i<rows.length;i++){
@@ -176,7 +177,7 @@ function placeFishbone(rows:readonly MeasuredTopic[],scale:number,spacing:number
     }
     row.x=axis-run-inset-width;
     row.y=branchLane(branch)<0?-out-height:out;
-    out+=height+spacing*scale;
+    out+=height+(row.children.length?halfGridGap(spacing*scale):spacing*scale);
     extent=Math.max(extent,inset+width);
   }
 }
@@ -191,7 +192,7 @@ export function structuredLayout(map:MindMap,layout:StructuredMindLayout,measure
   switch(layout){
     case "tree":placeRows(rows,treeIndent(scale,spacing),spacing*scale);break;
     case "logic":placeLevels(rows,false,logicLevelGap(scale,spacing),spacing*scale,true);break;
-    case "org":placeLevels(rows,true,(26+spacing)*scale,spacing*scale);break;
+    case "org":placeLevels(rows,true,halfGridGap((26+spacing)*scale),spacing*scale);break;
     case "bracket":placeBrackets(rows,scale,spacing);break;
     case "tree-table":placeRows(rows,0,(18+spacing/2)*scale);break;
     case "grid":placeGrid(rows,scale,spacing,map.structureOptions);break;

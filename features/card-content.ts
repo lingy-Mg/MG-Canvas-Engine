@@ -2,6 +2,7 @@ import {MAX_CARD_TEXT} from "../core/card.ts";
 import type {CardKind,CardStyle} from "../core/card.ts";
 import type {CardObject} from "../core/document.ts";
 import {gridPoint} from "../core/geometry.ts";
+import {gridCeiling,gridDimensions,GRID_STEP} from "../core/grid-metrics.ts";
 import type {Point} from "../core/geometry.ts";
 import {allocateId} from "../core/id.ts";
 import {autoLabelInk,canvasThemes,contrastInk,diagramInk,labelSurface} from "../platform/theme.ts";
@@ -373,13 +374,14 @@ export function cardOffsetAt(item:CardObject,point:Point,inkOnly=false):number|u
 }
 const cardGraphemes=new Intl.Segmenter(undefined,{granularity:"grapheme"});
 export const minimumCardWidth=(kind:CardKind)=>kind==="markdown"?160:84;
-export const initialStickyBox=Object.freeze({width:216,height:188});
-export const initialDocumentBox=Object.freeze({width:470,height:240});
+export const initialStickyBox=gridDimensions(10,9);
+export const initialDocumentBox=gridDimensions(21,11);
 export const initialCardFontSizes={sticky:19,markdown:16} as const;
 export const defaultStickyFill="#f9e7a6",defaultMarkdownFill="#fcfdff";
 // A new text note starts one line tall. Changing paper later keeps the user's box.
-const plainWidth=360,plainSize=initialCardFontSizes.sticky;
-export const initialPlainStickyBox=Object.freeze({width:plainWidth,height:Math.ceil(2*cardPadding("sticky",plainWidth,plainSize)+plainSize*cardLineHeight)});
+const plainWidth=16*GRID_STEP,plainSize=initialCardFontSizes.sticky;
+export const minimumStickyHeight=Math.ceil(2*cardPadding("sticky",plainWidth,plainSize)+plainSize*cardLineHeight);
+export const initialPlainStickyBox=Object.freeze({width:plainWidth,height:gridCeiling(minimumStickyHeight)});
 export function isPlainSticky(item:CardObject){
   return item.content.kind==="sticky"&&item.fill==="transparent"&&item.strokeWidth===0;
 }
@@ -393,6 +395,11 @@ export function withCardPaper(item:CardObject,fill:string):CardObject{
 export function fittedCard(item:CardObject):CardObject{
   const height=Math.max(item.height,cardLayout(item).height);return height===item.height?item:{...item,height};
 }
+// Only round a new frame. Reflow of an existing or explicitly sized card keeps its own bounds.
+function fitNewCard(item:CardObject):CardObject{
+  const fitted=fittedCard(item),height=gridCeiling(fitted.height);
+  return height===fitted.height?fitted:{...fitted,height};
+}
 function cardDraft(kind:CardKind,at:Point,label:string,fill:string):CardObject{
   if(label.length>MAX_CARD_TEXT)throw new Error("内容超过 256 Ki 个字符");
   const note=kind==="sticky",plain=note&&fill==="transparent";
@@ -402,10 +409,10 @@ function cardDraft(kind:CardKind,at:Point,label:string,fill:string):CardObject{
 }
 export function newCard(kind:CardKind,at:Point,source="",fill=kind==="sticky"?defaultStickyFill:defaultMarkdownFill,width?:number):CardObject{
   const draft=cardDraft(kind,at,normalizeBreaks(source.replace(/^\uFEFF/,"")),fill);
-  return fittedCard(width===undefined?draft:{...draft,width});
+  return width===undefined?fitNewCard(draft):fittedCard({...draft,width});
 }
-const maxFittedStickyWidth=640;
-const pastedStickyMinimum={width:160,height:96};
+const maxFittedStickyWidth=29*GRID_STEP;
+const pastedStickyMinimum=gridDimensions(8,5);
 export function newPastedSticky(at:Point,source:string):CardObject{
   return newFittedSticky(at,source,{minimum:pastedStickyMinimum});
 }
@@ -423,6 +430,6 @@ export function newFittedSticky(at:Point,source:string,options:{
     widest=Math.max(widest,measure(row));
     if(widest+padding>=maxFittedStickyWidth)break;
   }
-  const width=Math.min(maxFittedStickyWidth,Math.max(minimum.width,Math.ceil(widest+padding)+1));
-  return fittedCard({...item,content,width,height:minimum.height});
+  const width=Math.min(maxFittedStickyWidth,gridCeiling(Math.max(minimum.width,Math.ceil(widest+padding)+1)));
+  return fitNewCard({...item,content,width,height:minimum.height});
 }

@@ -87,7 +87,7 @@ test("auto-fit follows wrapped text, explicit lines and inherited fonts, holding
   const source=pasteCells(fresh(),a,'列名\t备注\n"第一行\n第二行"\t'+"长".repeat(48))!;
   const table={...formatCells(source,cellRange(b),{fontSize:30}),rotation:Math.PI/3};
   const wider=fitTableBands(table,"col",cellRange(b));
-  assert.deepEqual(wider.columnWeights,[144,640]);
+  assert.deepEqual(wider.columnWeights,[154,640]);
   assert.equal(wider.cells,table.cells);assert.equal(fitTableBands(wider,"col",cellRange(b)),wider);
   const fitted=fitTableBands(wider,"row");
   assert.equal(fitted.rowWeights![0],32);
@@ -99,7 +99,7 @@ test("auto-fit follows wrapped text, explicit lines and inherited fonts, holding
     assertDocument(native(next));
   }
   const inherited=fitTableBands({...source,style:{fontSize:20}},"row",cellRange(a));
-  assert.deepEqual(inherited.rowWeights,[36,48]);
+  assert.deepEqual(inherited.rowWeights,[36,44]);
   const fractional=fitTableBands({...source,width:289},"col",cellRange(a));
   assert.equal(fractional.columnWeights![1],144.5);
   assert.equal(fitTableBands(fractional,"col",cellRange(a)),fractional);
@@ -251,14 +251,14 @@ test("inserting and deleting grid bands preserves cell contents, styling and phy
   const table=formatCells(base,cellRange(b),{italic:true,fontSize:22,align:"right"});
   const rows=editTableAxis(table,"row",0)!,cols=editTableAxis(rows,"col",1)!;
   assert.deepEqual(cols.cells.map(row=>row.map(c=>c.text)),[["","",""],["项目","","日期"],["复核\n意见","","完成"]]);
-  assert.equal(cols.cells[2][2],table.cells[1][1]);assert.deepEqual([cols.width,cols.height],[432,144]);
+  assert.equal(cols.cells[2][2],table.cells[1][1]);assert.deepEqual([cols.width,cols.height],[462,132]);
   const restored=editTableAxis(editTableAxis(cols,"row",0,true)!,"col",1,true);
   assert.deepEqual(restored,table);
   const single=editTableAxis(editTableAxis(table,"row",1,true)!,"col",1,true)!;
   assert.equal(editTableAxis(single,"row",0,true),undefined);assert.equal(editTableAxis(single,"col",0,true),undefined);
   assert.deepEqual(table.at,{x:10,y:21});assert.deepEqual(cellAt(table,{x:200,y:90}),b);
-  assert.deepEqual(rangeBox(table,cellRange(b)).at,{x:154,y:69});
-  const scene=buildScene(native(table));assert.equal(hitTest(scene,{x:299,y:100},0),undefined);
+  assert.deepEqual(rangeBox(table,cellRange(b)).at,{x:164,y:65});
+  const scene=buildScene(native(table));assert.equal(hitTest(scene,{x:319,y:100},0),undefined);
   assert.equal(hitTest(scene,{x:200,y:90},0),table.id);
 });
 
@@ -318,7 +318,7 @@ test("table drags, opposite-corner resize, cancellation, locking and validation 
   e.down(2,"mouse",se,t.id,false,false,handle);e.move(2,to);e.pointerCancelled(2);
   assert.equal(asTable(e,t.id),moved);
   e.down(3,"mouse",se,t.id,false,false,handle);e.move(3,to);e.up(3,to);
-  assert.equal(asTable(e,t.id).width,352);e.undo();assert.equal(asTable(e,t.id),moved);e.redo();
+  assert.equal(asTable(e,t.id).width,372);e.undo();assert.equal(asTable(e,t.id),moved);e.redo();
   e.setLayerLocks([t.id],true);assert.equal(put(e,formatCells(t,undefined,{fontSize:28})),false);e.setLayerLocks([t.id],false);
   const current=asTable(e,t.id);assert.equal(put(e,{...current,rotation:Infinity}),false);assert.equal(asTable(e,t.id),current);
   for(const cells of [[],[[]],[[{text:"好"}],[]],[[{text:"",style:{bogus:1}}]],[[{text:"",style:{fontSize:Infinity}}]]]){

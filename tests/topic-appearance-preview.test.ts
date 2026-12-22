@@ -118,6 +118,6 @@ test("cached topic measurements follow root type, metric surface, text and width
     assert.equal(promoted.fontSize,topicTier(0).fontSize);assert(promoted.fontSize>row.fontSize);
     assert(measure()>warm);const other=surface(27),remeasured=topicBox(wide,"t1")!;
     assert(other()>500);assert(remeasured.box.width>84);const before=other();
-    const rename={...wide,topics:{...topics,t1:{...topics.t1,text:"新"}}};assert.equal(topicBox(rename,"t1")!.box.width,84);assert(other()-before<10);
+    const rename={...wide,topics:{...topics,t1:{...topics.t1,text:"新"}}};assert.equal(topicBox(rename,"t1")!.box.width,88);assert(other()-before<10);
   }finally{if(saved)Object.defineProperty(globalThis,"document",saved);else Reflect.deleteProperty(globalThis,"document");}
 });
