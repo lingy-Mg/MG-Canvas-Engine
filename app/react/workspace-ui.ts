@@ -7,7 +7,7 @@ import {loadLatexSettings} from "../latex.ts";
 import {loadDockPreferences} from "../dock-preferences.ts";
 import type {ShortcutPlatform} from "../shortcut-commands.ts";
 import type {FrameMeterView} from "../frame-meter.ts";
-import type {CSSProperties,ReactNode} from "react";
+import type {CSSProperties,ReactNode,SyntheticEvent} from "react";
 import type {TopicTreeView} from "../topic-tree.ts";
 import type {TimelineView} from "./TimelineDialog.tsx";
 import type {MindOutlineView} from "../mind-outline-editor.ts";
@@ -41,7 +41,19 @@ export type MenuEntry={key:string;label?:string;shortcut?:string;disabled?:boole
   children?:MenuEntry[];run?:()=>void};
 export type DesktopFilePage="start"|"recover"|"export"|"ai";
 type AndroidMenuPage="menu"|"settings"|"tablet-settings";
+// Keep one set of handlers per workspace. Changing labels must not allocate
+// new functions for every toolbar, menu and form control.
+function controlEvents(ui:WorkspaceUI){
+  const dispatch=(name:string)=>(e:SyntheticEvent)=>ui.dispatch(e.currentTarget.id,name,e.nativeEvent);
+  return {
+    onClick:dispatch("click"),onKeyDown:dispatch("keydown"),onInput:dispatch("input"),
+    onChange:dispatch("change"),onCompositionStart:dispatch("compositionstart"),onCompositionEnd:dispatch("compositionend"),
+    onContextMenu:dispatch("contextmenu"),onPointerLeave:dispatch("pointerleave"),onBlur:dispatch("focusout"),
+  };
+}
+
 export class WorkspaceUI {
+  readonly controlEvents=controlEvents(this);
   readonly shortcuts:ViewState<ReturnType<typeof loadShortcuts>>;
   readonly settingsPage=new ViewState<SettingsPage|undefined>(undefined);
   readonly canvasBackground=new ViewState<CanvasBackground>("dots");

@@ -33,12 +33,28 @@ def switch(page, language):
     page.locator("#view-settings-close").click()
 
 
-def check(browser, url, http):
+def check(browser, url):
     with browser.new_context(viewport={"width": 1440, "height": 900}) as context:
         page = context.new_page()
         errors, requests = [], []
         page.on("pageerror", lambda error: errors.append(str(error)))
         page.on("request", lambda req: requests.append(urlsplit(req.url).path))
+        page.add_init_script("""{
+          const read = Storage.prototype.getItem;
+          window.langReads = 0;
+          Storage.prototype.getItem = function(key) {
+            if (key === "mg-canvas:workspace-language") window.langReads++;
+            return read.call(this, key);
+          };
+          const first = new MutationObserver(() => {
+            const button = document.querySelector("#tool-shapes");
+            if (button) {
+              window.firstTool = button.textContent;
+              first.disconnect();
+            }
+          });
+          first.observe(document, {childList: true, subtree: true});
+        }""")
         page.goto(url)
         expect(page.locator("#tool-shapes")).to_contain_text("图形")
         initial = read(page)
@@ -84,9 +100,30 @@ def check(browser, url, http):
         expect(drawer.locator(".mc-dock-toggle")).to_have_attribute("aria-label", "Dock at bottom")
         assert drawer.locator("header").evaluate("el => el.scrollWidth <= el.clientWidth + 1")
         drawer.locator(".mc-close").click()
-        assert requests.count("/english.js") == int(http)
+        assert "/english.js" not in requests
+        assert page.evaluate("window.langReads") == 1
         page.reload()
         expect(page.locator("#tool-shapes")).to_contain_text("Shapes")
+        assert "Shapes" in page.evaluate("window.firstTool")
+        assert page.evaluate("window.langReads") == 1
+        assert not any(url.endswith("/english.js") for url in requests)
+        # The three strips keep their anchors, then mount once in the live locale.
+        expect(page.locator("#ink-pen, #connect-snap, #paper-transparent")).to_have_count(0)
+        page.locator("#tool-ink").click()
+        width = page.locator("#ink-width")
+        expect(width).to_have_accessible_name("Stroke width")
+        width.press("ArrowRight")
+        expect(width).to_have_value("5")
+        page.locator("#tool-connect").click()
+        expect(page.locator("#connect-snap")).to_contain_text("Snap")
+        page.locator("#tool-sticky").click()
+        expect(page.locator("#paper-transparent")).to_have_accessible_name("No fill")
+        switch(page, "zh-CN")
+        expect(page.locator("#paper-transparent")).to_have_attribute("title", "无底色")
+        page.locator("#tool-ink").click()
+        expect(width).to_have_accessible_name("笔触粗细")
+        expect(width).to_have_value("5")
+        switch(page, "en")
         page.set_viewport_size({"width": 390, "height": 800})
         select = settings(page)
         expect(select).to_have_value("en")
@@ -103,11 +140,11 @@ def main():
         Thread(target=server.serve_forever, daemon=True).start()
         try:
             with sync_playwright() as pw, pw.chromium.launch(channel="chrome", headless=True) as browser:
-                check(browser, f"http://127.0.0.1:{server.server_port}/", True)
-                check(browser, (dist / "Canvas-M5BE-Preview.html").as_uri(), False)
+                check(browser, f"http://127.0.0.1:{server.server_port}/")
+                check(browser, (dist / "Canvas-M5BE-Preview.html").as_uri())
         finally:
             server.shutdown()
-    print("Chrome verified lazy English loading, live switching, history and narrow settings over HTTP and offline.")
+    print("Chrome verified single-pass bilingual startup, live switching, history and narrow settings over HTTP and offline.")
 
 
 if __name__ == "__main__":

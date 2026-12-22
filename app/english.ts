@@ -1633,6 +1633,8 @@ export const english={
   " 个本机字体":" local fonts",
   "未能读取，可手动输入":"Can’t read fonts. Enter a name manually.",
   "宋体":"SimSun",
+  "宋体（中易）":"SimSun",
+  "默认 · 系统无衬线":"Default · System sans",
   "选区位置与尺寸":"Selection bounds",
   "位置与尺寸":"Position & size",
   "位置":"Position",
@@ -3553,7 +3555,6 @@ export const english={
   "已复制选区的 SVG 源码":"SVG source copied",
   // Other built-in labels
   "界面语言":"Interface language",
-  "无法加载英文界面，请重试。":"Couldn’t load English. Please try again.",
   "」":"”",
   "无底色文字":"Plain text",
   "矩形":"Rectangle",

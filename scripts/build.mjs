@@ -4,6 +4,7 @@ import { stripTypeScriptTypes } from "node:module";
 import { dirname, posix } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
+import {compileLanguage} from "./build-language.mjs";
 import { buildDesktopEntry } from "./build-desktop-entry.mjs";
 import {buildLatex,checkEditorInputs,deferLatex,latexEntry} from "./build-latex.mjs";
 import { previewFile,previewVersion } from "./release.mjs";
@@ -33,12 +34,15 @@ async function compile(path){
   visiting.delete(path);built.add(path);
 }
 for(const path of sources)await compile(path);
-const template=await readFile("app/index.html","utf8");
+// The static symbols do not depend on locale, React state or board content.
+// Let the HTML parser build them once, outside the root that refreshes labels.
+const symbols=await readFile("app/glyphs.svg","utf8");
+const template=(await readFile("app/index.html","utf8")).replace("<!-- mgcanvas-glyphs -->",()=>symbols);
 const brandMark=await readFile("app/brand-icon.png");
 const iconHref='href="./brand-icon.png"';
 const entryScript='<script type="module" src="./main.js"></script>';
 const cssLink='<link rel="stylesheet" href="./style.css">';
-if(template.split(entryScript).length!==2||!template.includes(cssLink)||!template.includes("<!-- mgcanvas-input -->")||
+if(!template.includes(symbols)||template.split(entryScript).length!==2||!template.includes(cssLink)||!template.includes("<!-- mgcanvas-input -->")||
   !template.includes('id="root"')||template.split("__PREVIEW_VERSION__").length!==2){
   throw new Error("Expected the React mount, version, editor module, stylesheet and project input marker in app/index.html");
 }
@@ -89,7 +93,7 @@ const editorOptions={
     __BOARD_HTML_TEMPLATE__:JSON.stringify(boardViewerTemplate)},
 };
 async function buildEditor(outfile,plugins=[],deferredImports=[]){
-  const editor=await build({...editorOptions,outfile,plugins,define:{...editorOptions.define,...designData}});
+  const editor=await build({...editorOptions,outfile,plugins:[compileLanguage(),...plugins],define:{...editorOptions.define,...designData}});
   const inputs=Object.keys(editor.metafile.inputs);
   checkEditorInputs(inputs);
   if(inputs.includes("app/english.ts"))throw new Error("English must stay outside the initial bundle");
@@ -108,9 +112,6 @@ const latex=await buildLatex(browserModuleOptions);
 await latex.write("dist/app/latex");
 const interactionEntry="./interactions.js";
 const avoidanceEntry="./avoidance.js";
-const englishEntry="./english.js";
-const english=(await build({...browserModuleOptions,entryPoints:["app/english.ts"]})).outputFiles[0].contents;
-await writeFile("dist/app/english.js",english);
 const avoidanceBuild=await build({...browserModuleOptions,entryPoints:["session/object-avoidance.ts"]});
 if(avoidanceBuild.outputFiles.length!==1||Object.values(avoidanceBuild.metafile.outputs).some(entry=>entry.imports.length)||
   Object.keys(avoidanceBuild.metafile.inputs).some(file=>file.startsWith("core/")||file==="scene/board.ts"||file==="session/editor.ts"))
@@ -118,9 +119,6 @@ if(avoidanceBuild.outputFiles.length!==1||Object.values(avoidanceBuild.metafile.
 const avoidance=avoidanceBuild.outputFiles[0].contents;
 await writeFile("dist/app/avoidance.js",avoidance);
 const deferInteractions={name:"defer-interactions",setup({onResolve}){
-  onResolve({filter:/^\.\/english\.ts$/},({kind})=>{
-    if(kind==="dynamic-import")return {path:englishEntry,external:true};
-  });
   onResolve({filter:/object-avoidance\.ts$/},({kind})=>{
     if(kind==="dynamic-import")return {path:avoidanceEntry,external:true};
   });
@@ -129,8 +127,8 @@ const deferInteractions={name:"defer-interactions",setup({onResolve}){
   });
 }};
 const interpreter=await build({...browserModuleOptions,entryPoints:["app/interaction-worker.ts"],format:"iife"});
-const workbench=await build({...browserModuleOptions,entryPoints:["app/interaction-workbench.ts"],
-  define:{__INTERACTION_WORKER__:JSON.stringify(interpreter.outputFiles[0].text),
+const workbench=await build({...browserModuleOptions,entryPoints:["app/interaction-workbench.ts"],supported:{"inline-script":true},
+  plugins:[compileLanguage(true)],define:{__INHERIT_LANGUAGE__:"true",__INTERACTION_WORKER__:JSON.stringify(interpreter.outputFiles[0].text),
     __INTERACTION_HELP__:JSON.stringify(await readFile("docs/Scripting.md","utf8")),
     __INTERACTION_STYLES__:JSON.stringify((await Promise.all(
       ["interactions","component-library","component-inputs","component-choices","component-indicators","runtime-authoring"].map(name=>readFile("app/"+name+".css","utf8"))
@@ -142,10 +140,22 @@ for(const part of [interpreter,workbench]){
 }
 const interactions=workbench.outputFiles[0].contents;
 await writeFile("dist/app/interactions.js",interactions);
-const embedded=[[interactionEntry,interactions],[avoidanceEntry,avoidance],[englishEntry,english]].map(([key,bytes])=>
+// Keep the large, self-contained workbench out of the import map. An offline
+// preview only creates its module URL when the editor first requests it.
+const workbenchSource=workbench.outputFiles[0].text;
+const exports=Object.values(workbench.metafile.outputs)[0].exports;
+if(/<\/script/i.test(workbenchSource)||!exports.length||exports.some(name=>!/^[$A-Z_a-z][$\w]*$/.test(name)||name==="default"))
+  throw new Error("Expected an inline-safe workbench with named exports");
+const inlineWorkbench='<script type="application/octet-stream" id="mgcanvas-interactions">\n'+workbenchSource+'\n</script>';
+const loadWorkbench=`const source=document.getElementById("mgcanvas-interactions");
+const url=URL.createObjectURL(new Blob([source.textContent],{type:"text/javascript"}));
+let api;
+try { api=await import(url); } finally { URL.revokeObjectURL(url); }
+export const {${exports.join(",")}}=api;`;
+const embedded=[[interactionEntry,loadWorkbench],[avoidanceEntry,avoidance]].map(([key,bytes])=>
   JSON.stringify(key)+':"data:text/javascript;base64,'+Buffer.from(bytes).toString("base64")+'",').join("");
 const inlineModules=latex.importMap.replace('{"imports":{','{"imports":{'+embedded);
-const output=await buildEditor("dist/app/main.js",[deferLatex,deferInteractions],[latexEntry,interactionEntry,avoidanceEntry,englishEntry]);
+const output=await buildEditor("dist/app/main.js",[deferLatex,deferInteractions],[latexEntry,interactionEntry,avoidanceEntry]);
 if(/<\/script/i.test(output.text))throw new Error("The inline editor bundle contains an HTML script end tag");
 await writeFile(output.path,output.text);
 await writeFile("dist/app/index.html",index);
@@ -155,7 +165,7 @@ await writeFile("dist/app/style.css",inlineCss);
 const html=index
   .replace(iconHref,()=>`href="data:image/png;base64,${brandMark.toString("base64")}"`)
   .replace(cssLink,()=>"<style>\n"+inlineCss+"\n</style>")
-  .replace(entryScript,()=>inlineModules+'\n<script type="module" data-mgcanvas-editor>\n'+output.text+'</script>');
+  .replace(entryScript,()=>inlineModules+'\n<script type="module" data-mgcanvas-editor>\n'+output.text+'</script>\n'+inlineWorkbench);
 await writeFile("dist/"+previewFile,html);
 const pngDownload=await build({entryPoints:["app/png-download.ts"],bundle:true,write:false,platform:"browser",format:"esm",
   target:"es2022",minify:true,metafile:true,supported:{"inline-script":true},legalComments:"eof",charset:"utf8"});
@@ -189,13 +199,12 @@ if(process.argv.includes("--desktop")){
       onResolve({filter:/.*/},({kind,path})=>{
         if(kind==="dynamic-import"&&(path==="./interaction-workbench.ts"||path==="./interaction-commands.ts"||path==="../features/interaction-snapshot.ts"))return {path:interactionEntry,external:true};
         if(kind==="dynamic-import"&&path==="../session/object-avoidance.ts")return {path:avoidanceEntry,external:true};
-        if(kind==="dynamic-import"&&path==="./english.ts")return {path:englishEntry,external:true};
         if(kind==="dynamic-import"&&Object.hasOwn(exportModules,path))return {path:`./${exportModules[path].file}`,external:true};
       });
     },
   };
   const nativeEditor=await buildDesktopEntry(target+"/app",editorOptions,exportPlugin,
-    [interactionEntry,avoidanceEntry,englishEntry,...Object.values(exportModules).map(({file})=>`./${file}`)]);
+    [interactionEntry,avoidanceEntry,...Object.values(exportModules).map(({file})=>`./${file}`)]);
   const exportAssets=await Promise.all(Object.entries(exportModules).map(async ([library,{file,exportName}])=>{
     const module=await build({
       ...browserModuleOptions,outfile:`${target}/app/${file}`,define:library==="../platform/design-preview.ts"?designData:editorOptions.define,
@@ -220,7 +229,6 @@ if(process.argv.includes("--desktop")){
   await mkdir(target+"/app",{recursive:true});
   await latex.write(target+"/app/latex");
   await writeFile(target+"/app/interactions.js",interactions);
-  await writeFile(target+"/app/english.js",english);
   await writeFile(target+"/app/avoidance.js",avoidance);
   await copyFile("dist/app/style.css",target+"/app/style.css");
   await copyFile("app/share.css",target+"/app/share.css");

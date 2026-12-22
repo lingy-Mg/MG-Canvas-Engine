@@ -94,12 +94,7 @@ function buildCatalog(surface:SettingsSurface){
   return pages.map(page=>{
     const groups=page.groups.map(group=>{
       const available=group.items.filter(item=>!("only" in item)||item.only.some(mode=>mode===surface));
-      const items=available.map(item=>{
-        const hint="hint" in item?item.hint:"";
-        const index=normalize([page.title,group.title,item.label,item.terms,hint].join(" ")).replace(/\s/g,"");
-        return {...item,index};
-      });
-      return {...group,items};
+      return {...group,items:available};
     });
     return {...page,groups};
   });
@@ -107,6 +102,9 @@ function buildCatalog(surface:SettingsSurface){
 
 type Catalog=ReturnType<typeof buildCatalog>;
 const indexes=new Map<SettingsSurface,Catalog>();
+// UI items are replaced on language changes. No string normalization or
+// search index allocation is needed until the user enters a query.
+const searchText=new WeakMap<Setting,string>();
 subscribeLanguage(()=>indexes.clear());
 
 /** Android can reopen the sheet frequently. Reuse the same searchable items and stable props. */
@@ -122,7 +120,15 @@ export function visibleSettings(catalog:Catalog,active:SettingsPage|undefined,qu
   for(const page of catalog){
     if(!words.length&&page.id!==active)continue;
     for(const group of page.groups)for(const item of group.items){
-      if(words.length&&!words.every(word=>item.index.includes(word)))continue;
+      if(words.length){
+        let index=searchText.get(item);
+        if(index===undefined){
+          const hint="hint" in item?item.hint:"";
+          index=normalize([page.title,group.title,item.label,item.terms,hint].join(" ")).replace(/\s/g,"");
+          searchText.set(item,index);
+        }
+        if(!words.every(word=>index.includes(word)))continue;
+      }
       items.add(item.id);
       groups.add(group);
       pages.add(page.id);

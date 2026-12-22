@@ -1,5 +1,7 @@
 import {relative,resolve,sep} from "node:path";
 import {build} from "esbuild";
+import {parse} from "acorn";
+import {compileLanguage} from "./build-language.mjs";
 import {checkEditorInputs,deferLatex,latexEntry} from "./build-latex.mjs";
 
 // The optional module reuses these exact editor instances. In particular a
@@ -10,7 +12,7 @@ const shared={
   "react/jsx-runtime":"jsx,jsxs,Fragment",
   "@tauri-apps/api/core":"invoke",
   "./app/desktop-bridge.ts":"getDesktopVersion",
-  "./app/i18n.ts":"localized,subscribeLanguage,tr",
+  "./app/i18n.ts":"englishMode,localized,subscribeLanguage",
   "./app/share-name.ts":"shareName",
   "./app/react/ShareName.tsx":"ShareName",
   "./app/react/Controls.tsx":"Control,useView,useWorkspace",
@@ -33,13 +35,13 @@ export async function buildDesktopEntry(outdir,options,exportPlugin,deferred){
   const api=Object.entries(shared).map(([path,names])=>'export {'+names+'} from '+JSON.stringify(path)).join(";\n");
   const main=await build({...common,outfile:outdir+"/main.js",
     stdin:{contents:'import "./'+entryPoints[0]+'";\n'+api,resolveDir:process.cwd()},
-    plugins:[deferLatex,exportPlugin,{name:"defer-sharing",setup({onResolve}){
+    plugins:[compileLanguage(),deferLatex,exportPlugin,{name:"defer-sharing",setup({onResolve}){
       onResolve({filter:/^\.\/desktop-sharing\.ts$/},({kind})=>{
         if(kind==="dynamic-import")return {path:"./sharing.js",external:true};
       });
     }}]});
   const sharing=await build({...common,outfile:outdir+"/sharing.js",entryPoints:["app/desktop-sharing.ts"],
-    plugins:[{name:"reuse-editor",setup({onResolve,onLoad}){
+    plugins:[compileLanguage(),{name:"reuse-editor",setup({onResolve,onLoad}){
       onResolve({filter:/.*/},({path,resolveDir,namespace})=>{
         if(namespace==="editor-api")return {path:"./main.js",external:true};
         const key=path.startsWith(".")?"./"+relative(process.cwd(),resolve(resolveDir,path)).split(sep).join("/"):path;
@@ -47,10 +49,19 @@ export async function buildDesktopEntry(outdir,options,exportPlugin,deferred){
       });
       onLoad({filter:/.*/,namespace:"editor-api"},({path})=>({contents:'export {'+shared[path]+'} from "./main.js"'}));
     }}]});
+  // A build plugin must never recompile the virtual editor-api modules as
+  // source files. Check the actual deferred import contract before shipping.
+  const exported=new Set(Object.values(main.metafile.outputs)[0].exports);
+  const module=parse(sharing.outputFiles[0].text,{sourceType:"module",ecmaVersion:"latest"});
+  for(const node of module.body){
+    if(node.type!=="ImportDeclaration"||node.source.value!=="./main.js")continue;
+    for(const spec of node.specifiers)if(!exported.has(spec.imported?.name))
+      throw new Error("Desktop sharing requires a missing editor export: "+spec.imported?.name);
+  }
   const inputs=Object.keys(main.metafile.inputs);
   checkEditorInputs(inputs);
   const lazy=Object.keys(sharing.metafile.inputs).filter(file=>!file.startsWith("editor-api:"));
-  if([...inputs,...lazy].some(file=>file.startsWith("tests/"))||
+  if([...inputs,...lazy].some(file=>file.startsWith("tests/")||file==="app/english.ts")||
      lazy.some(file=>inputs.includes(file))||!lazy.includes("core/revision.ts")||
      !["react","react-dom"].every(name=>inputs.some(path=>path.startsWith("node_modules/"+name+"/")))){
     throw new Error("Expected separate desktop and collaboration modules with one copy of editor dependencies");

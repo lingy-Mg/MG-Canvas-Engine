@@ -1,4 +1,4 @@
-import {languagePack,localized,subscribeLanguage,tr} from "./i18n.ts";
+import {language,localized,subscribeLanguage,tr} from "./i18n.ts";
 import {chromeText} from "./chrome-text.ts";
 import { captureClipboard, captureTopicClipboard, prepareClipboardCut, prepareDragCopies, decodeClipboard, duplicateClipboardSelection, pasteClipboard, pasteTopicClipboard } from "../features/clipboard.ts";
 import type {ClipboardFragment} from "../features/clipboard.ts";
@@ -2725,7 +2725,7 @@ for(const {id,label} of drawingThemes)ui.on("drawing-theme-"+id,"change",event=>
 syncDrawingTheme();
 updateTheme();
 cleanups.push(subscribeLanguage(()=>{
-  setWorkbenchLanguage?.(languagePack());
+  setWorkbenchLanguage?.(language());
   elementNoteBubbles.refreshLabels();
   localPlace=android?tr("此设备"):tr("此浏览器");
   pictureQueueMessage=tr("图片导入队列已满。请稍后重试。");
@@ -3691,10 +3691,9 @@ function openInteractions(palette=false,kind?:"components"|"automation"|"restore
   void import("./interaction-workbench.ts").then(({openWorkbench,applyLanguage})=>{
     if(signal.aborted||lifetime.signal.aborted||generation!==editor.generation||palette&&lockControlsBusy())return;
     if(kind==="restore"&&!componentDock.pinned)return;
-    // The self-contained optional bundle shares the already loaded language pack.
     if(!setWorkbenchLanguage){
       setWorkbenchLanguage=applyLanguage;
-      setWorkbenchLanguage(languagePack());
+      setWorkbenchLanguage(language());
     }
     if(palette)activateSelectionTool();
     readRuntime=openWorkbench({editor,canvas,tables,ui,desktop,sharing:__DESKTOP_SHARING__,

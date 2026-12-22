@@ -1,5 +1,5 @@
-import {Children,cloneElement,createContext,createElement,isValidElement,useContext,useSyncExternalStore} from "react";
-import type {ElementType,ReactElement,ReactNode,SyntheticEvent,HTMLAttributes} from "react";
+import {Children,cloneElement,createContext,createElement,isValidElement,useContext,useState,useSyncExternalStore} from "react";
+import type {ElementType,ReactElement,ReactNode,HTMLAttributes} from "react";
 import type {WorkspaceUI,ViewState} from "./workspace-ui.ts";
 
 export const WorkspaceContext=createContext<WorkspaceUI|null>(null);
@@ -21,16 +21,19 @@ export function useShortcut(id:string,enabled=true){
   const get=()=>keys.read().binding(aliases[id]??id)??(id==="tool-shapes"?keys.read().binding("shape-process"):undefined);
   return useSyncExternalStore(enabled?keys.subscribe:noSubscription,enabled?get:noBinding,noBinding);
 }
-type Props=HTMLAttributes<HTMLElement>&{as?:ElementType;id:string;children?:ReactNode;[name:string]:unknown};
+// A hidden tool strip needs its anchor for layout, but its controls can
+// subscribe on first use. Keep them mounted thereafter, including on a switch.
+function StripContents({hidden,children}:{hidden:boolean;children:ReactNode}){
+  const [mounted,setMounted]=useState(!hidden);
+  if(!mounted&&!hidden)setMounted(true);
+  return mounted?children:null;
+}
+type Props=HTMLAttributes<HTMLElement>&{as?:ElementType;id:string;children?:ReactNode;deferChildren?:boolean;[name:string]:unknown};
 /** Session commands run from React events. Each control subscribes only to its own presentation. */
-export function Control({as:Tag="div",id,children,className,...initial}:Props){
+export function Control({as:Tag="div",id,children,className,deferChildren,...initial}:Props){
   const ui=useWorkspace(),{caption,selected,shortcut,...state}=useView(ui.control(id));
   const binding=useShortcut(id,Tag==="button"&&shortcut!==false);
-  const dispatch=(event:string)=>(e:SyntheticEvent)=>ui.dispatch(id,event,e.nativeEvent);
-  const props:Record<string,unknown>={...initial,...state,id,className,
-    onClick:dispatch("click"),onKeyDown:dispatch("keydown"),onInput:dispatch("input"),
-    onChange:dispatch("change"),onCompositionStart:dispatch("compositionstart"),onCompositionEnd:dispatch("compositionend"),
-    onContextMenu:dispatch("contextmenu"),onPointerLeave:dispatch("pointerleave"),onBlur:dispatch("focusout")};
+  const props:Record<string,unknown>={...initial,...state,id,className,...ui.controlEvents};
   if(selected!==undefined){
     props.className=[className?.split(" ").filter(c=>c!=="selected").join(" "),selected?"selected":""].filter(Boolean).join(" ");
     props["aria-pressed"]=selected;
@@ -51,5 +54,5 @@ export function Control({as:Tag="div",id,children,className,...initial}:Props){
     if(isTool&&(binding.keycap.length<=5||!ui.shortcuts.read().changed(binding.id)))
       content=<>{content}<kbd className="dock-key" aria-hidden="true">{binding.keycap}</kbd></>;
   }
-  return createElement(Tag,props,content);
+  return createElement(Tag,props,deferChildren?<StripContents hidden={!!props.hidden}>{content}</StripContents>:content);
 }

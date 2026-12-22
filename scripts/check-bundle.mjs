@@ -12,10 +12,14 @@ const map=JSON.parse(html.match(/<script type="importmap">([^<]+)<\/script>/)[1]
 assert(map.imports["./latex/latex.js"].startsWith("data:text/javascript;base64,"));
 assert(bundle.includes('import("./interactions.js")'));
 assert(bundle.includes('import("./avoidance.js")'));
-assert(bundle.includes('import("./english.js")'));
-assert.equal(map.imports["./english.js"],"data:text/javascript;base64,"+readFileSync("dist/app/english.js").toString("base64"));
+assert(!bundle.includes('import("./english.js")'));
+assert(!Object.hasOwn(map.imports,"./english.js"));
 assert.equal(map.imports["./avoidance.js"],"data:text/javascript;base64,"+readFileSync("dist/app/avoidance.js").toString("base64"));
-assert.equal(map.imports["./interactions.js"],"data:text/javascript;base64,"+readFileSync("dist/app/interactions.js").toString("base64"));
+const interactionLoader=map.imports["./interactions.js"];
+assert(interactionLoader.startsWith("data:text/javascript;base64,")&&interactionLoader.length<4096);
+assert.match(Buffer.from(interactionLoader.split(",")[1],"base64").toString(),/URL\.revokeObjectURL/);
+assert.equal(html.match(/<script type="application\/octet-stream" id="mgcanvas-interactions">\n([\s\S]*?)\n<\/script>/)?.[1],
+  readFileSync("dist/app/interactions.js","utf8"));
 assert.equal(html.match(/<script type="module" data-mgcanvas-editor>\n([\s\S]*?)<\/script>/)?.[1],bundle);
 assert.equal(html.match(/<style>\n([\s\S]*?)\n<\/style>/)?.[1],css);
 assert(html.includes("<!-- mgcanvas-input -->"));
@@ -27,6 +31,9 @@ const inlineIcon=`<link rel="icon" type="image/png" href="data:image/png;base64,
 assert(html.includes(inlineIcon));
 assert.doesNotMatch(html.replace(inlineIcon,""),/<script\b[^>]*\bsrc=|<link\b[^>]*\bhref=/i);
 const index=readFileSync("dist/app/index.html","utf8");
+const glyphs=readFileSync("app/glyphs.svg","utf8");
+assert(index.includes(glyphs)&&html.includes(glyphs));
+assert(!bundle.includes('<symbol id="glyph-'));
 assert(index.includes('<link rel="icon" type="image/png" href="./brand-icon.png">'));
 assert.match(index,/<script type="module" src="\.\/main\.js"><\/script>/);
 assert.match(index,/<link rel="stylesheet" href="\.\/style\.css">/);

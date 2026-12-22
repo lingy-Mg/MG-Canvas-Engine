@@ -144,7 +144,7 @@ assert.deepEqual(await readFile(resolve(staged, "brand-icon.png")), await readFi
 const appAssets=await readdir(resolve(staged, "app"));
 assert(appAssets.includes("latex"));
 assert.deepEqual(appAssets.filter(name=>name!=="latex").sort(),
-  ["announcements.js", "avoidance.js", "board-html.js", "design-preview.js", "desktop-png.js", "english.js", "interactions.js", "main.js", "mindmap-pdf.js", "mindmap-pptx.js", "share.css", "sharing.js", "style.css"]);
+  ["announcements.js", "avoidance.js", "board-html.js", "design-preview.js", "desktop-png.js", "interactions.js", "main.js", "mindmap-pdf.js", "mindmap-pptx.js", "share.css", "sharing.js", "style.css"]);
 for (const [path, references] of [
   ["index.html", ["./brand-icon.png", "./app/style.css", "./app/main.js"]],
   ["png-render.html", ["./app/desktop-png.js"]],
@@ -153,7 +153,7 @@ for (const [path, references] of [
   if (path === "index.html") assert(html.includes(`<title>${app.windows[0].title}</title>`));
   assert.doesNotMatch(html, /<script\b[^>]*>\s*[^<\s]/i);
   assert.deepEqual([...html.matchAll(/\b(?:src|href)\s*=\s*["']([^"']+)["']/gi)]
-    .map((match) => match[1]), references);
+    .map((match) => match[1]).filter(ref=>!(/^#glyph-[a-z0-9-]+$/.test(ref)&&html.includes('id="'+ref.slice(1)+'"'))), references);
 }
 assert.deepEqual(await readFile(resolve(staged, "app/style.css")),
   await readFile(resolve(root, "dist/app/style.css")));
@@ -161,7 +161,7 @@ const nativeEditor = await readFile(resolve(staged, "app/main.js"));
 assert(nativeEditor.includes('import("./latex/latex.js")'));
 assert(nativeEditor.includes('import("./interactions.js")'));
 assert(nativeEditor.includes('import("./avoidance.js")'));
-assert(nativeEditor.includes('import("./english.js")'));
+assert(!nativeEditor.includes('import("./english.js")'));
 const formulas=await readdir(resolve(staged,"app/latex"));
 assert(formulas.includes("latex.js")&&formulas.every(name=>/^[\w-]+\.js$/.test(name)));
 assert(formulas.some(name=>name.startsWith("MhchemConfiguration-")));

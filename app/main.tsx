@@ -3,18 +3,14 @@ import {WorkspaceApp} from "./react/WorkspaceApp.tsx";
 import {readWorkspaceSource} from "./workspace-source.ts";
 import {openEmbeddedWorkspace} from "./embedded-workspace.ts";
 import {attachDesktopBridge,usesNativeWorkspace,usesWindowsProjectFiles} from "./desktop-bridge.ts";
-import {chooseLanguage,readLanguage} from "./workspace-language.ts";
-import {tr} from "./i18n.ts";
+import {englishMode,tr} from "./i18n.ts";
 
 const host=document.getElementById("root");
 if(!host)throw new Error("缺少编辑器挂载点");
 const source=readWorkspaceSource(document);
 if(usesNativeWorkspace(source)&&usesWindowsProjectFiles())attachDesktopBridge.prime();
 const marker=document.getElementById("mgcanvas-embed");
-if(readLanguage()==="en"){
-  try{await chooseLanguage("en",false);}
-  catch(error){console.warn("Could not load English UI",error);}
-}
+if(englishMode)document.documentElement.lang="en";
 if(marker){
   void openEmbeddedWorkspace(host,marker).then(portable=>{
     createRoot(host).render(<WorkspaceApp source={{kind:"local",portable}}/>);

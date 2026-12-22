@@ -1,5 +1,4 @@
-import {language,optionLabel,tr} from "../i18n.ts";
-import {chooseLanguage} from "../workspace-language.ts";
+import {chooseLanguage,language,optionLabel,tr} from "../i18n.ts";
 import {memo,useId,useLayoutEffect,useRef,useState,type ReactNode} from "react";
 import {DefaultFontSetting} from "./DefaultFontSetting.tsx";
 import {styleKeys,styleNames} from "../../features/creation-styles.ts";
@@ -41,22 +40,14 @@ function ThemePreview({mode,background}:{mode:string;background:CanvasBackground
 
 function LanguageChoice({label}:{label:string}){
   const [notice,setNotice]=useState("");
-  const [loading,setLoading]=useState(false);
-  async function change(value:string){
-    if(value!=="zh-CN"&&value!=="en")return;
-    setLoading(true);
-    try{
-      const saved=await chooseLanguage(value);
-      setNotice(saved?"":tr("无法保存到本机，设置仅在当前窗口有效。"));
-    }catch{
-      setNotice(tr("无法加载英文界面，请重试。"));
-    }finally{setLoading(false);}
+  function change(value:string){
+    setNotice(chooseLanguage(value)?"":tr("无法保存到本机，设置仅在当前窗口有效。"));
   }
   return <label className="settings-row">
     <span>{label}{notice&&<small role="status">{notice}</small>}</span>
     <span className="settings-select">
-      <select id="workspace-language" aria-label={label} value={language()} disabled={loading}
-        onChange={event=>void change(event.currentTarget.value)}>
+      <select id="workspace-language" aria-label={label} value={language()}
+        onChange={event=>change(event.currentTarget.value)}>
         <option value="zh-CN" lang="zh-CN">简体中文</option>
         <option value="en" lang="en">English</option>
       </select>

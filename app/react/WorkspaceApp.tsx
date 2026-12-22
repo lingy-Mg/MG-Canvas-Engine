@@ -10,7 +10,6 @@ import {WorkspaceHeader} from "./WorkspaceHeader.tsx";
 import {LayersPanel} from "./LayersPanel.tsx";
 import {ToolDock} from "./ToolDock.tsx";
 import {DockDialog} from "./DockSettings.tsx";
-import {GlyphLibrary} from "./GlyphLibrary.tsx";
 import {ObjectEditingLayer} from "./ObjectEditingLayer.tsx";
 import {ShortcutDialog} from "./ShortcutSettings.tsx";
 import {PressureDialog} from "./PressureSettings.tsx";
@@ -64,7 +63,6 @@ export function WorkspaceApp({source}:{source:WorkspaceSource}){
   const [ui]=useState(()=>new WorkspaceUI(desktop?"desktop":native?"native":android?"android":"web"));
   const bind=useCallback<BindCanvasViewport>(hosts=>startEditor(hosts,ui,source),[ui,source]);
   return <WorkspaceContext.Provider value={ui}>
-    <GlyphLibrary/>
     <div id="workspace" className={desktop?"native-workspace windows-workspace":native?"native-workspace":android?"android-workspace":undefined}>
       {desktop&&<DesktopWorkspaceChrome/>}
       {!android&&<ZenToolbar desktop={desktop}/>}
