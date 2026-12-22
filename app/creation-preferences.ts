@@ -6,6 +6,23 @@ import type {CellAddress} from "../features/table.ts";
 const storageKey="mg-canvas:creation-preferences:v1";
 type Preferences={doubleClick:"text"|"sticky";keepEmpty:boolean;styles:CreationStyles};
 
+/** A per-kind creation preset may specify size, weight and color, but new text
+ * always starts linked to the global family. Keep the stored preset intact. */
+export function inheritCreationFont(styles:CreationStyles):CreationStyles{
+  const next={...styles};
+  for(const key of ["text","sticky","markdown"] as const){
+    const card=styles[key];
+    if(!card?.content.fontFamily)continue;
+    const {fontFamily,...content}=card.content;
+    next[key]={...card,content};
+  }
+  if(styles.table?.fontFamily){
+    const {fontFamily,...table}=styles.table;
+    next.table=table;
+  }
+  return next;
+}
+
 function parse(raw:string|null):Preferences{
   let value;
   try{value=JSON.parse(raw??"null");}catch{/* Ignore damaged preferences. */}
@@ -25,8 +42,8 @@ export function bindCreationPreferences(ui:WorkspaceUI,editor:EditorSession,sign
   }
   function sync(message=""){
     const previous=editor.creationStyles;
-    editor.creationStyles=current.styles;
-    applyStyles(current.styles,previous);
+    editor.creationStyles=inheritCreationFont(current.styles);
+    applyStyles(editor.creationStyles,previous);
     ui.patch("canvas-double-click",{value:current.doubleClick});
     ui.patch("keep-empty-text",{"aria-checked":current.keepEmpty});
     for(const key of styleKeys)ui.patch("reset-style-"+key,{hidden:!current.styles[key]});

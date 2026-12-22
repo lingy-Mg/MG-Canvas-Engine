@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {defaultQuickFonts,replaceQuickFont,validQuickFonts} from "../app/font-presets.ts";
+import {chosenFont} from "../app/default-font.ts";
+import {inheritCreationFont} from "../app/creation-preferences.ts";
+import {captureStyle} from "../features/creation-styles.ts";
 import {demo} from "../app/demo.ts";
 import {assertDocument,isCard,validateDocument,type BoardDocument,type MindMap} from "../core/document.ts";
 import {isTextFamily} from "../core/text-style.ts";
@@ -13,7 +16,7 @@ import {createSection} from "../features/sections.ts";
 import {createTable,formatCells} from "../features/table.ts";
 import {encodeProject,decodeProject} from "../platform/project.ts";
 import {encodeProjectArchive,readProjectArchive} from "../platform/project-archive.ts";
-import {nodeFont,standaloneFont} from "../platform/text-metrics.ts";
+import {nodeFont,standaloneFont,defaultFont,resolvedFont,setDefaultFont} from "../platform/text-metrics.ts";
 import {buildScene} from "../scene/board.ts";
 import {EditorSession} from "../session/editor.ts";
 import {inspectorGeometry,planInspectorGeometry} from "../session/inspector-geometry.ts";
@@ -28,6 +31,47 @@ function roundTrip(doc:BoardDocument){
     assert.deepEqual(structuredClone(restored),structuredClone(doc));
   }
 }
+
+test("the default follows the workspace across project formats, independent faces survive coincident defaults",async t=>{
+  const previous=defaultFont();
+  t.after(()=>setDefaultFont(previous));
+  setDefaultFont("simhei");
+  assert.match(nodeFont(14,400),/SimHei/);
+  assert.equal(chosenFont("simhei"),"system");
+  assert.equal(chosenFont("simsun"),"simsun");
+  const controls=(Object.keys(presets) as InsertKind[]).map(kind=>newComponent(kind,"font-"+kind,at));
+  const doc:BoardDocument={...demo,schemaVersion:9,order:controls.map(c=>c.id),objects:Object.fromEntries(controls.map(c=>[c.id,c]))};
+  assert.equal(selectionFamily(doc,doc.order,all),"system");
+  const ids=doc.order.slice(0,1);
+  const changes=planSelectionFont(doc,ids,all,"simsun")!;
+  const fixed={...doc,objects:{...doc.objects,...Object.fromEntries(changes)}};
+  setDefaultFont("simsun");
+  assert.equal(selectionFamily(fixed,doc.order,all),undefined);
+  const restored=(await readProjectArchive(await encodeProjectArchive(fixed,new AssetVault()))).document;
+  setDefaultFont(local);
+  assert.equal(resolvedFont(selectionFamily(restored,ids,all)),"simsun");
+  assert.equal(resolvedFont(selectionFamily(restored,doc.order.slice(1),all)),local);
+  assert.equal(chosenFont(local),"system");
+  const linked=planSelectionFont(restored,ids,all,chosenFont(local))!;
+  assert.deepEqual(linked.get(ids[0]),doc.objects[ids[0]]);
+  const sans=planSelectionFont(doc,ids,all,"system-sans")!;
+  roundTrip({...doc,objects:{...doc.objects,...Object.fromEntries(sans)}});
+  assert.match(standaloneFont(16,{fontFamily:"system-sans"}),/16px system-ui/);
+  assert.match(standaloneFont(16),/测试字体/);
+  roundTrip(fixed);
+});
+
+test("per-kind presets keep sizes and weights while new objects inherit their family",()=>{
+  const card=newCard("sticky",at,"内容");
+  const original={...captureStyle({...card,content:{...card.content,fontFamily:"simsun",fontWeight:700}}),
+    table:{fontFamily:"kaiti",fontSize:24}} as const;
+  const styles=inheritCreationFont(original);
+  assert.equal(styles.sticky?.content.fontFamily,undefined);
+  assert.equal(styles.sticky?.content.fontWeight,700);
+  assert.equal(styles.table?.fontFamily,undefined);
+  assert.equal(styles.table?.fontSize,24);
+  assert.equal(original.sticky?.content.fontFamily,"simsun");
+});
 
 test("font shortcuts are personal, unique and reorder without mutating the defaults",()=>{
   const custom=replaceQuickFont(defaultQuickFonts,2,local);

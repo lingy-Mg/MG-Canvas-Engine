@@ -105,7 +105,9 @@ import { canvasThemes,diagramInk,labelSurface,parseTheme,resolveTheme,standalone
 import {automaticTextColor} from "../core/text-style.ts";
 import {TextFormatBar,standaloneCapabilities,formatSeries} from "./text-format-bar.ts";
 import {DesktopProperties,propertyIcon} from "./desktop-properties.ts";
-import {selectionFont} from "./font-picker.ts";
+import {refreshFontPickers,selectionFont} from "./font-picker.ts";
+import {bindDefaultFont,subscribeDefaultFont} from "./default-font.ts";
+import {fontChoice} from "../platform/text-metrics.ts";
 import {geometryProperties} from "./geometry-properties.ts";
 import {componentSelection,type ComponentInspector} from "./component-selection.ts";
 import type {FormatChange,FormatGesture,ScreenArea} from "./text-format-bar.ts";
@@ -203,6 +205,8 @@ declare const __DESKTOP_SHARING__:boolean;
 export function startEditor(hosts:{viewport:HTMLElement;canvas:HTMLCanvasElement;feedback:HTMLCanvasElement},ui:WorkspaceUI,source:WorkspaceSource){
 const root=hosts.viewport.closest<HTMLElement>("#workspace")!.parentElement!;
 const lifetime=new AbortController();
+bindDefaultFont(lifetime.signal);
+root.style.setProperty("--component-font",fontChoice().stack);
 type NativeEvents=HTMLElementEventMap&WindowEventMap&DocumentEventMap&{pointerrawupdate:PointerEvent;"mgcanvas-close-request":Event;"mgcanvas-quit-request":Event;"mgcanvas-session-ending":Event;"mgcanvas-menu":CustomEvent<string>;"mgcanvas-project-settings-changed":Event};
 function listen<K extends keyof NativeEvents>(target:EventTarget|undefined|null,type:K,callback:(event:NativeEvents[K])=>void,options:boolean|AddEventListenerOptions={}){
   if(!target)return;
@@ -1694,6 +1698,15 @@ let paintedLayout:ReadonlyMap<Id,BoardObject>|undefined;
 let previousTopics:typeof editor.selectedTopics|undefined;
 let previousSelection:readonly string[]|undefined,previousLocks=-1,previousVisibility=-1;
 cleanups.push(ui.inkPressure.subscribe(()=>{if(inkArmed)updateChrome();}));
+cleanups.push(subscribeDefaultFont(()=>{
+  root.style.setProperty("--component-font",fontChoice().stack);
+  refreshFontPickers(root);
+  motion.clear();
+  projector.refreshFonts();
+  editor.invalidateMarqueeHits();
+  lastPick=undefined;scenePatchDirty=true;
+  assetPaintChanged();
+}));
 cleanups.push(bindLatex(ui,()=>{
   projector.refreshMarkdown();
   lastPick=undefined;scenePatchDirty=true;

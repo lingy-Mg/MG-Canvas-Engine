@@ -41,7 +41,7 @@ export function refreshReadout(root:HTMLElement,item:Component){
 }
 
 export function drawFace(root:HTMLElement,item:Component,host:Host,actions:ComponentActions,edit:()=>void){
-  if(item.fontFamily)root.style.setProperty("--component-font",fontChoice(item.fontFamily).stack);
+  if(item.fontFamily&&item.fontFamily!=="system")root.style.setProperty("--component-font",fontChoice(item.fontFamily).stack);
   else root.style.removeProperty("--component-font");
   const {editor:e}=host,{id}=item,projected=actions.runtime?.projection(id);
   const c=projected?.interaction??item.interaction,{kind,settings:p}=c,read=lookup(e.doc);

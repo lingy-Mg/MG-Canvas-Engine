@@ -1,4 +1,4 @@
-import React,{useLayoutEffect,useRef,useState} from "react";
+import React,{useLayoutEffect,useRef,useState,useSyncExternalStore} from "react";
 import type {ButtonHTMLAttributes,CSSProperties,HTMLAttributes,ReactNode} from "react";
 import {isLocalFontName,textFamilies} from "../../core/text-style.ts";
 import type {TextFamily} from "../../core/text-style.ts";
@@ -6,7 +6,8 @@ import {isHexPaint} from "../../core/document.ts";
 import {defaultMarkdownFill,defaultStickyFill} from "../../features/card-content.ts";
 import type {MarkdownBlock} from "../../features/markdown-format.ts";
 import {cachedFonts,installedFamilies} from "../../platform/local-fonts.ts";
-import {fontChoice,fontChoices} from "../../platform/text-metrics.ts";
+import {chosenFont,subscribeDefaultFont} from "../default-font.ts";
+import {defaultFont,fontChoice,fontChoices} from "../../platform/text-metrics.ts";
 import {quickPaperColors} from "../text-placement.ts";
 import {toggleFace,type FormatGesture} from "../text-format-bar.ts";
 import type {ToolbarModel} from "../object-editing-view.ts";
@@ -127,7 +128,7 @@ function FontList({model,documentMode=false}:ModelProps&{documentMode?:boolean})
   function choose(option:string){
     if(option==="load"){
       installedFamilies().then(setInstalled,()=>setManual(true));
-    }else if(option)model.apply({fontFamily:option as TextFamily});
+    }else if(option)model.apply({fontFamily:chosenFont(option as TextFamily)});
   }
   return <div className="toolbar-font-list">
     <select aria-label={documentMode?"整篇字体":"本机字体"} value={value} onChange={e=>choose(e.currentTarget.value)}>
@@ -149,7 +150,7 @@ function Fonts({model}:ModelProps){
   return <>{[false,true].map(serif=><Group key={String(serif)} name={serif?"serif":"sans"} label={serif?"衬线":"无衬线"} caption={serif?"衬线":"无衬线"}>
     {textFamilies.filter(f=>fontChoices[f].serif===serif).map(f=>{
       const face=fontChoices[f];return <Choice key={f} label={face.label} style={{fontFamily:face.stack}}
-        pressed={model.target!.values.fontFamily===f} onClick={()=>model.apply({fontFamily:f})}>{face.label}<small>中文 Ag 09</small></Choice>;})}</Group>)}
+        pressed={model.target!.values.fontFamily===f} onClick={()=>model.apply({fontFamily:chosenFont(f)})}>{face.label}<small>中文 Ag 09</small></Choice>;})}</Group>)}
     <FontList model={model}/>
     <Group name="weights" label="字重" caption="字重">{([[400,"常规"],[500,"中等"],[600,"半粗"],[700,"粗体"]] as const).map(([w,label])=>
       <Choice key={w} label={label+"字重"} pressed={model.target!.values.fontWeight===w} onClick={()=>model.apply({fontWeight:w})}>{label}</Choice>)}</Group></>;
@@ -177,6 +178,7 @@ function MarkdownControls({model}:ModelProps){
       <Group name="paper" label="整篇外观"><Menu model={model} name="paper" label="整篇文档外观">外观</Menu></Group></>}</>;
 }
 export function FormatControls({model}:ModelProps){
+  useSyncExternalStore(subscribeDefaultFont,defaultFont);
   const t=model.target;if(!t)return null;
   const {layout,capabilities:caps}=t;
   if(layout==="markdown"&&t.markdown)return <MarkdownControls model={model}/>;
@@ -194,6 +196,7 @@ export function FormatControls({model}:ModelProps){
       <Menu model={model} name="colors" label="更多颜色">⋯</Menu>}</QuickPaint>}</>;
 }
 export function FormatOptions({model}:ModelProps){
+  useSyncExternalStore(subscribeDefaultFont,defaultFont);
   switch(model.open){
     case "size":return <ExactSize model={model}/>;
     case "family":return <Fonts model={model}/>;

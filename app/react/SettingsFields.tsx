@@ -1,4 +1,5 @@
 import {memo,useId,useLayoutEffect,useRef,useState,type ReactNode} from "react";
+import {DefaultFontSetting} from "./DefaultFontSetting.tsx";
 import {styleKeys,styleNames} from "../../features/creation-styles.ts";
 import {DESKTOP_IDLE_SAVE_MS} from "../desktop-autosave.ts";
 import {frameRates} from "../frame-pace.ts";
@@ -208,6 +209,7 @@ const FieldControl=memo(function FieldControl({item,surface}:FieldProps){
       <option value="text">创建文本</option><option value="sticky">创建便签</option>
     </Choice>;
     case "keepEmpty":return <Toggle id="keep-empty-text" label={label} hint={item.hint}/>;
+    case "defaultFont":return <DefaultFontSetting label={label}/>;
     case "styles":return <DefaultStyles label={label}/>;
     case "shortcuts":return <ShortcutEntry/>;
     case "pressure":return <PressureEntry/>;

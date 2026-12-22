@@ -14,7 +14,8 @@ export function validQuickFonts(list:unknown):list is TextFamily[]{
 
 export function readQuickFonts():readonly TextFamily[]{
   try{
-    const list:unknown=JSON.parse(localStorage.getItem(key)??"null");
+    const saved:unknown=JSON.parse(localStorage.getItem(key)??"null");
+    const list=Array.isArray(saved)?saved.map(f=>f==="system"?"system-sans":f):null;
     if(validQuickFonts(list))return list;
   }catch{/* A blocked or damaged preference must not prevent opening the inspector. */}
   return defaultQuickFonts;

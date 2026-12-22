@@ -125,10 +125,15 @@ export const PropertyField=memo(function PropertyField({field:f}:{field:Property
       </summary>
       <div className="font-options">
         <div className="font-preset-help" role="status" hidden/>
-        <div className="font-quick" role="group" aria-label="常用字体">
-          {defaultQuickFonts.map(family=>
-            <label key={family}><input type="radio" name="textFamily"/>
-              <span style={{fontFamily:fontChoices[family].stack}}>{quickFontName(family)}</span></label>)}
+        <div className="font-favorites" role="group" aria-label="常用字体">
+          <button type="button" className="font-default" value="system" title="跟随全局默认字体">
+            <span>默认</span><strong/><small/>
+          </button>
+          <div className="font-quick">
+            {defaultQuickFonts.map(family=>
+              <label key={family}><input type="radio" name="textFamily"/>
+                <span style={{fontFamily:fontChoices[family].stack}}>{quickFontName(family)}</span></label>)}
+          </div>
         </div>
         <div className="font-sample" aria-hidden="true">山高水长 Aa 123</div>
         <select name="fontList" aria-label="全部字体" defaultValue={f.initial}>

@@ -15,6 +15,7 @@ test("settings expose only the controls available on the current surface",()=>{
     const ids=results(surface);
     assert.equal(new Set(ids).size,ids.length);
     assert.equal(ids.includes("navigation"),surface==="android");
+    assert.deepEqual(results(surface,"默认字体"),["defaultFont"]);
     assert.deepEqual(results(surface,"工具栏"),["dock"]);
     for(const id of ["theme","wheel","snap","placement","background","motion","performance","pressure","shortcuts","latex","styles","doubleClick","keepEmpty"])
       assert.ok(ids.includes(id),surface+" "+id);
@@ -32,7 +33,7 @@ test("settings expose only the controls available on the current surface",()=>{
 
 test("search matches labels, aliases, option names and combined terms across categories",()=>{
   for(const [query,expected] of [
-    ["默认",["styles","name"]],[" 共享  默认 ",["name"]],["触控板",["wheel"]],["笔压",["pressure"]],
+    ["默认",["defaultFont","styles","name"]],[" 共享  默认 ",["name"]],["触控板",["wheel"]],["笔压",["pressure"]],
     [" LaTeX  公式 ",["latex"]],["Ｆｐｓ",["performance"]],["跟随系统",["theme","motion"]],["桌面 保存",["saveMode"]],
     ["后台 预热",["prewarm"]],["快速启动",["prewarm"]],["橙色分支",["icons"]],["没有这个选项",[]],
     ["监听 外部",["watchExternalChanges"]],["文件变化",["watchExternalChanges"]],

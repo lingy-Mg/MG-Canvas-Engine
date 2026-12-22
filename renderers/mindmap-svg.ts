@@ -1,7 +1,7 @@
 import {topicPlacement} from "../scene/topic-placement.ts";
 import {DEFAULT_SHAPE_STROKE} from "../core/document.ts";
 import type {Box,Point} from "../core/geometry.ts";
-import {fontChoice,textFallback,standaloneFont,topicMeasureContext} from "../platform/text-metrics.ts";
+import {fontChoice,standaloneFont,topicMeasureContext} from "../platform/text-metrics.ts";
 import {canvasThemes,standaloneInk} from "../platform/theme.ts";
 import {cardInk} from "../features/card-content.ts";
 import {inkSegmentHull} from "../features/ink.ts";
@@ -193,7 +193,7 @@ export function renderSceneSvg(scene:Scene,title:string,x:number,y:number,width:
     `viewBox="${coordinate(x)} ${coordinate(y)} ${width} ${height}">\n<title>${svgText(title)}</title>\n`+
     (defs.length?`<defs>${defs.join("")}</defs>\n`:"")+
     `<rect x="${coordinate(x)}" y="${coordinate(y)}" width="${width}" height="${height}" fill="${canvasThemes.light.bg}"/>\n`+
-    `<g font-family="${svgText(textFallback)}" text-anchor="middle" xml:space="preserve">${markup.join("")}</g>\n</svg>\n`;
+    `<g font-family="${svgText(fontChoice().stack)}" text-anchor="middle" xml:space="preserve">${markup.join("")}</g>\n</svg>\n`;
 }
 
 export function renderMindMapSvg(group:DrawGroup,title:string,x:number,y:number,width:number,height:number){

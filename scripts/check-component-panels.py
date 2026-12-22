@@ -163,6 +163,74 @@ def verify_pricing(page):
     page.context.close()
 
 
+def verify_global_font(page):
+    widget = page.locator(".mc-widget[data-id=second]")
+    widget.locator(".mc-grip").click()
+    panel = page.locator(".mc-panel")
+    picker = panel.locator(".font-picker")
+    follow = picker.locator(".font-default")
+    settings = page.locator("#desktop-settings")
+    def choose(value):
+        page.locator("#desktop-settings-open").click()
+        settings.locator('[data-settings-page="creation"]').click()
+        setting = settings.get_by_role("combobox", name="全局默认字体")
+        setting.select_option(value)
+        if value == "simhei":
+            settings.screenshot(path=OUTPUT / "global-font.png")
+        page.keyboard.press("Escape")
+        expect(settings).to_be_hidden()
+
+    def document():
+        data = page.evaluate("() => window.desktopTest(['snapshot',{}])")
+        return project_payload(data["encoded"])["document"]
+
+    before = document()
+    choose("simhei")
+    expect(picker.locator("summary strong")).to_have_text("默认 · 黑体")
+    picker.locator("summary").click()
+    expect(follow).to_have_attribute("aria-pressed", "true")
+    expect(picker.locator(".font-quick label:visible")).to_have_count(3)
+    assert "SimHei" in widget.evaluate("el => getComputedStyle(el).fontFamily")
+    assert before == document()
+    panel.screenshot(path=OUTPUT / "following.png")
+    picker.get_by_role("radio", name="宋体").check()
+    expect(follow).to_have_attribute("aria-pressed", "false")
+    assert "SimSun" in widget.evaluate("el => getComputedStyle(el).fontFamily")
+    fixed = document()
+    # Reopen a saved board in the same user's second window, then change the first window.
+    snapshot = page.evaluate("() => window.desktopTest(['snapshot',{}])")
+    other = page.context.new_page()
+    other.goto(page.url)
+    result = other.evaluate("request => window.desktopTest(request)", [
+        "open", {"fileName": "reopen.mgcanvas", "fileId": "reopen", "encoded": snapshot["encoded"]}])
+    assert result["ok"], result
+    independent = other.locator(".mc-widget[data-id=second]")
+    inherited = other.locator(".mc-widget:not([data-id=second])").first
+    expect(independent).to_be_visible()
+    assert "SimSun" in independent.evaluate("el => getComputedStyle(el).fontFamily")
+    assert "SimHei" in inherited.evaluate("el => getComputedStyle(el).fontFamily")
+    choose("simsun")
+    expect(picker.locator("summary strong")).to_have_text("独立 · 宋体")
+    choose("local:Consolas")
+    assert "SimSun" in widget.evaluate("el => getComputedStyle(el).fontFamily")
+    other.wait_for_function("""() => getComputedStyle(document.querySelector('.mc-widget:not([data-id=second])')).fontFamily.includes("Consolas")""")
+    assert "SimSun" in independent.evaluate("el => getComputedStyle(el).fontFamily")
+    other.close()
+    assert fixed == document()
+    expect(follow.locator("strong")).to_have_text("Consolas")
+    panel.screenshot(path=OUTPUT / "independent.png")
+    follow.click()
+    expect(follow).to_have_attribute("aria-pressed", "true")
+    assert "Consolas" in widget.evaluate("el => getComputedStyle(el).fontFamily")
+    choose("kaiti")
+    assert "KaiTi" in widget.evaluate("el => getComputedStyle(el).fontFamily")
+    page.locator("#canvas").press("Control+z")
+    assert "SimSun" in widget.evaluate("el => getComputedStyle(el).fontFamily")
+    page.locator("#canvas").press("Control+y")
+    assert "KaiTi" in widget.evaluate("el => getComputedStyle(el).fontFamily")
+    page.context.close()
+
+
 def verify_font_presets(page):
     def document():
         data = page.evaluate("() => window.desktopTest(['snapshot',{}])")
@@ -258,6 +326,7 @@ def main():
     OUTPUT.mkdir(parents=True, exist_ok=True)
     errors = []
     with sync_playwright() as pw, pw.chromium.launch(channel="chrome") as browser, serve() as url:
+        verify_global_font(open_board(browser, url, data, errors, filename=filename))
         verify_pricing(open_board(browser, url, data, errors, filename=filename))
         verify_mixed(open_board(browser, url, json.dumps(mixed).encode(), errors))
         web = open_board(browser, url, data, errors, desktop=False, filename=filename)

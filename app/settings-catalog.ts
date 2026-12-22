@@ -35,6 +35,7 @@ const catalog=[
     {title:"新建元素",items:[
       {id:"doubleClick",label:"双击画布空白处",terms:"双击空白 创建文本 创建便签 文字",hint:"在选择模式下，双击后直接输入。"},
       {id:"keepEmpty",label:"保留空白文本框",terms:"便签 空框 空白文字",hint:"新建文字或便签后，即使没有输入也保留空框。"},
+      {id:"defaultFont",label:"全局默认字体",terms:"常用字体 黑体 宋体 楷体 微软雅黑 系统字体 本机字体 组件 跟随 font"},
       {id:"styles",label:"全局默认样式",terms:"默认值 样式恢复 恢复内置样式 保存所选元素 形状 文字 便签 文档 表格 连线 脑图 画笔"},
     ]},
     {title:"输入工具",items:[

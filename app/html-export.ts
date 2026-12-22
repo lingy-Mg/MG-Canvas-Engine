@@ -1,3 +1,4 @@
+import {resolvedFont} from "../platform/text-metrics.ts";
 import {isImageAsset} from "../core/document.ts";
 import type {Id} from "../core/document.ts";
 import type {Box} from "../core/geometry.ts";
@@ -14,6 +15,10 @@ export type ViewerBoard=Readonly<{title:string;theme:WorkspaceTheme;scene:Scene;
 const geometry=({at:{x,y},width,height,rotation}:Box):Box=>({at:{x,y},width,height,rotation});
 
 function paintItem(item:Primitive):Primitive{
+  // The standalone viewer has no access to the editor's local preferences.
+  if(item.kind==="text"||item.kind==="textBlock"||item.kind==="nodeLabel"){
+    item={...item,fontFamily:resolvedFont(item.fontFamily)};
+  }
   if(item.kind==="cardText"){
     const {box:{id,kind,shape,cornerRadius,stroke,content,fill,label}}=item;
     // Cards already have their laid-out runs. The painter only checks whether the label is empty.
@@ -24,7 +29,7 @@ function paintItem(item:Primitive):Primitive{
 
 function paintGroup({id,bounds,items,topicCount,section}:DrawGroup):DrawGroup{
   return {id,bounds,items:items.map(paintItem),picks:[],topicCount,
-    ...(section?{section:{...section,frame:section.frame.map(paintItem),picks:[]}}:{})};
+    ...(section?{section:{...section,fontFamily:resolvedFont(section.fontFamily),frame:section.frame.map(paintItem),picks:[]}}:{})};
 }
 
 export function renderBoardHtml(scene:Scene, asset:(id:Id)=>AssetPayload|undefined, title:string,theme:WorkspaceTheme):Blob{

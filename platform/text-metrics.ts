@@ -2,8 +2,23 @@ import type {TextFace,TextFamily,BuiltinFamily} from "../core/text-style.ts";
 
 export const textFallback='system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC", "Noto Sans SC", "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif';
 const serifFallback='Georgia, "Times New Roman", "Songti SC", SimSun, "Noto Serif CJK SC", "Noto Serif SC", "Droid Serif", serif';
+export type FixedFamily=Exclude<TextFamily,"system">;
+let defaultFamily:FixedFamily="system-sans";
+export const defaultFont=()=>defaultFamily;
+export const resolvedFont=(family?:TextFamily)=>!family||family==="system"?defaultFamily:family;
+export function setDefaultFont(family:FixedFamily){
+  if(family===defaultFamily)return false;
+  defaultFamily=family;
+  // Card and mind map layout caches use the measurement context as a key.
+  if(typeof document!=="undefined")surfaces.delete(document);
+  return true;
+}
 export const fontChoices:Record<BuiltinFamily,Readonly<{label:string;serif:boolean;stack:string}>>={
-  system:{label:"系统无衬线",serif:false,stack:textFallback},
+  get system(){
+    const face=fontChoice(defaultFamily);
+    return {label:"默认 · "+face.label,serif:false,stack:face.stack};
+  },
+  "system-sans":{label:"系统无衬线",serif:false,stack:textFallback},
   simhei:{label:"黑体",serif:false,stack:'SimHei, "黑体", "Heiti SC", '+textFallback},
   kaiti:{label:"楷体",serif:true,stack:'KaiTi, "楷体", STKaiti, "Kaiti SC", '+serifFallback},
   arial:{label:"Arial",serif:false,stack:"Arial, "+textFallback},

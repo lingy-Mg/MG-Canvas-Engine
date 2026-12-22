@@ -17,6 +17,7 @@ import type { DrawGroup,Scene } from "./board.ts";
 import type {PaintedTopic} from "./mindmap-motion.ts";
 import {SceneGrid} from "./spatial-grid.ts";
 import type {GridQueryWork} from "./spatial-grid.ts";
+import {defaultFont} from "../platform/text-metrics.ts";
 
 export type SceneOverride=Readonly<{objects:ReadonlyMap<Id,BoardObject>;extra?:readonly Id[];topicLayouts?:ReadonlyMap<Id,readonly PaintedTopic[]>}>;
 export type AlignmentQueryWork=Readonly<{cells:number;memberships:number;objects:number;returned:number;limited:boolean}>;
@@ -44,6 +45,7 @@ export class SceneProjection {
   private rank=new Map<Id,number>();
   private previous?:ReturnType<SceneProjection["snapshot"]>|{doc:BoardDocument;hidden:ReadonlySet<Id>;swap:()=>void};
   private markdownRevision=formulaRevision;
+  private family=defaultFont();
   constructor(doc:BoardDocument, empty=false){this.doc=doc;if(!empty)this.reset(doc);}
   private snapshot(){
     const {doc,identity,ordered,adjacency,hidden,grid,visibleLabels,rank}=this;
@@ -58,11 +60,19 @@ export class SceneProjection {
   usePrepared(prepared:SceneProjection,doc:BoardDocument):void{
     if(prepared.doc!==doc)throw new Error("Prepared projection is for a different document");
     this.previous=undefined;
+    if(prepared.family!==defaultFont()){this.reset(doc);return;}
+    this.family=prepared.family;
     this.restore(prepared.snapshot());
     this.markdownRevision=prepared.markdownRevision;
     this.refreshMarkdown();
   }
+  refreshFonts(){
+    this.previous=undefined;
+    this.forgetPreparedMoves();
+    this.reset(this.doc);
+  }
   private reset(doc:BoardDocument):ProjectionUpdate{
+    this.family=defaultFont();
     this.doc=doc;this.identity=new Map();this.adjacency=new Map();this.grid=new SceneGrid();
     this.visibleLabels=0;this.rank=new Map();this.ordered=undefined;
     const steps=this.build();

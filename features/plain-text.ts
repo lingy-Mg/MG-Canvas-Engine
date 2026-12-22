@@ -1,5 +1,5 @@
 import {estimatedTextWidth,graphemePrefix,normalizeBreaks,textRows} from "./text-layout.ts";
-import {inkWidth,standaloneFont,topicMeasureContext} from "../platform/text-metrics.ts";
+import {resolvedFont,inkWidth,standaloneFont,topicMeasureContext} from "../platform/text-metrics.ts";
 import {localToWorld} from "../core/geometry.ts";
 import type {Box} from "../core/geometry.ts";
 import type {TextObject} from "../core/document.ts";
@@ -32,12 +32,13 @@ export function textBoxWithSize(box:Box,width:number,height:number,offset=0):Box
   const center=localToWorld({x:offset+width/2,y:height/2},box);
   return {at:{x:center.x-width/2,y:center.y-height/2},rotation:box.rotation,width,height};
 }
-const fittedFrames=new WeakMap<TextObject,Box>();
+const fittedFrames=new WeakMap<TextObject,{family:string;box:Box}>();
 export function textFrame(item:TextObject,lines?:readonly string[]):Box{
   if(item.heightMode==="fixed")return item;
-  const cached=fittedFrames.get(item);if(cached)return cached;
+  const family=resolvedFont(item.fontFamily),cached=fittedFrames.get(item);
+  if(cached?.family===family)return cached.box;
   const height=lines?Math.ceil(lines.length*item.fontSize*1.4):textHeight(item.text,item.width,item.fontSize,item);
-  const frame=textBoxWithSize(item,item.width,height);fittedFrames.set(item,frame);return frame;
+  const frame=textBoxWithSize(item,item.width,height);fittedFrames.set(item,{family,box:frame});return frame;
 }
 export function editKey(action:{ key:string;ctrlKey:boolean;metaKey:boolean;isComposing:boolean;keyCode?:number }, composing:boolean, justEnded:boolean):"commit"|undefined {
   if(composing||justEnded||action.isComposing||action.keyCode===229)return;

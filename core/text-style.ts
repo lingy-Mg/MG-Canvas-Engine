@@ -1,5 +1,6 @@
 export const DEFAULT_TEXT_COLOR="#243854";
-export const textFamilies=["system","simhei","kaiti","arial","roboto","yahei","pingfang","noto-sans","serif","georgia","times","songti","simsun","noto-serif"] as const;
+// Missing and "system" follow the workspace preference. "system-sans" stays fixed.
+export const textFamilies=["system","system-sans","simhei","kaiti","arial","roboto","yahei","pingfang","noto-sans","serif","georgia","times","songti","simsun","noto-serif"] as const;
 export type BuiltinFamily=typeof textFamilies[number];
 export type TextFamily=BuiltinFamily|`local:${string}`;
 export const isLocalFontName=(name:string)=>name.length<=128&&name.trim()===name&&!!name&&
