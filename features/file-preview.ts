@@ -4,6 +4,7 @@ import {gridCeiling} from "../core/grid-metrics.ts";
 
 // The extension selects a reader. The reader still has to validate the bytes.
 const formats={
+  mgcanvas:{label:"MGC",color:"#c54809",width:528,height:374},
   pdf:{label:"PDF",color:"#c5443b",width:404,height:514},
   ai:{label:"AI",color:"#aa5709",width:432,height:404},
   psd:{label:"PSD",color:"#1566ba",width:432,height:404},
@@ -34,7 +35,13 @@ export function filePreview(item:AttachmentObject){
   if(!format||item.height<PREVIEW_MIN.height||item.width<PREVIEW_MIN.width)return;
   const box:Box={at:{x:item.at.x+6,y:item.at.y+FILE_HEADER},rotation:0,width:item.width-12,height:item.height-FILE_HEADER-6};
   const {label,color}=formats[format];
-  return {box,label,color};
+  return {box,label,color,format};
+}
+
+/** Relative to the preview area, in the header just before the download button. */
+export function projectPreviewButton(box:Box){
+  const width=box.width>=284?96:34;
+  return {x:box.width-46-width,y:-44,width,height:34};
 }
 
 export type PageInfo=Readonly<{count:number;aspect:number}>;

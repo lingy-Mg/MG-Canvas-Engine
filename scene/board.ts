@@ -8,7 +8,7 @@ import {controlLayout} from "./control-layout.ts";
 import {isComponent} from "../features/components.ts";
 import {enabled} from "../features/interaction-values.ts";
 import type {AttachmentObject,CardObject,Connector} from "../core/document.ts";
-import {FILE_HEADER,filePreview} from "../features/file-preview.ts";
+import {FILE_HEADER,filePreview,projectPreviewButton} from "../features/file-preview.ts";
 import {attachmentSizeLabel} from "../features/attachments.ts";
 import {graphemePrefix} from "../features/text-layout.ts";
 import {cardLayout} from "../features/card-content.ts";
@@ -457,9 +457,10 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
       items.push({kind:"box",box:download,shape:"rect",radius:7,fill:"#dbe9fc",stroke:"transparent",darkFill:"#405976"});
       items.push({kind:"text",at:point(download.at.x+download.width/2,y+header/2),text:"↓",color:ink,darkColor:darkInk,
         size:Math.min(19,download.height*.62),weight:700,align:"center"});
-      const limit=Math.max(1,Math.floor((download.at.x-left-8)/7)),short=graphemePrefix(object.name,limit);
+      const right=preview?.format==="mgcanvas"?preview.box.at.x+projectPreviewButton(preview.box).x:download.at.x;
+      const limit=Math.max(1,Math.floor((right-left-8)/7)),short=graphemePrefix(object.name,limit);
       items.push({kind:"text",fontFamily:object.fontFamily,at:point(left,y+header*.34),text:short===object.name?short:short+"…",color:ink,darkColor:darkInk,
-        size:Math.min(14,header*.29),weight:700,align:"left",maxWidth:Math.max(1,download.at.x-left-8)});
+        size:Math.min(14,header*.29),weight:700,align:"left",maxWidth:Math.max(1,right-left-8)});
       const asset=doc.assets[object.assetId];
       if(!isImageAsset(asset))items.push({kind:"text",fontFamily:object.fontFamily,at:point(left,y+header*.69),text:attachmentSizeLabel(asset.byteLength),
         color:"#52677f",darkColor:"#b0c6e1",size:Math.min(11,header*.23),weight:500,align:"left"});

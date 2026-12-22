@@ -191,9 +191,12 @@ def check(page, desktop):
     color(214, 66, 31)
     assert len(workers) == len(page.workers) == 1
     assert state()["viewport"] == before["viewport"]
-    canvas.hover(position=at(391, 406))
+    # New attachments round up to grid units. Aim at the actual scroll track and resize grip.
+    pdf_frame = state()["objects"][0]["object"]
+    pdf_width, pdf_height = pdf_frame["width"], pdf_frame["height"]
+    canvas.hover(position=at(pdf_width - 13, 406))
     page.mouse.down()
-    canvas.hover(position=at(391, 75))
+    canvas.hover(position=at(pdf_width - 13, 75))
     page.mouse.up()
     color(31, 92, 207)
     assert state()["revision"] == before["revision"]
@@ -210,7 +213,7 @@ def check(page, desktop):
     page.mouse.wheel(0, -3000)
     color(31, 92, 207)
     with page.expect_download() as download:
-        canvas.click(position=at(377, 27))
+        canvas.click(position=at(pdf_width - 27, 27))
     assert download.value.path().read_bytes() == pdf
     undo()
     page.locator("#redo").click()
@@ -221,9 +224,9 @@ def check(page, desktop):
     load(download.value.path().read_bytes())
     color(31, 92, 207)
     canvas.click(position=at(100, 30))
-    canvas.hover(position=at(404, 257))
+    canvas.hover(position=at(pdf_width, pdf_height / 2))
     page.mouse.down()
-    canvas.hover(position=at(464, 257))
+    canvas.hover(position=at(pdf_width + 60, pdf_height / 2))
     page.mouse.up()
     assert state()["objects"][0]["object"]["width"] > 450
     color(31, 92, 207)
@@ -246,9 +249,104 @@ def check(page, desktop):
             wait("()=>drawn.has('二、交付计划')")
         if name.endswith(".pdf"):
             with page.expect_download() as download:
-                canvas.click(position=at(377, 27))
+                canvas.click(position=at(pdf_width - 27, 27))
             assert download.value.path().read_bytes() == data
         undo()
+    # Embed an editable JSON board in another, then use the exported ZIP as a third attachment.
+    # Deliberately reuse object and board IDs across layers.
+    def board_bytes(objects, assets=()):
+        return json.dumps({"format": "mg-canvas.project", "version": 3, "id": "file-qa",
+                           "objects": objects, "assets": list(assets)}, ensure_ascii=False).encode()
+
+    leaf = board_bytes([{"kind": "shape", "id": "nested", "at": {"x": -70, "y": 50}, "label": "第三层画板",
+                         "width": 320, "height": 180, "fill": "#185abc"}])
+    embedded = board_bytes([{"kind": "attachment", "id": "nested", "at": {"x": 250, "y": -300},
+                             "name": "明细.MGCANVAS", "assetId": "original", "width": 528, "height": 374}],
+                           [{"id": "original", "mime": "application/octet-stream", "byteLength": len(leaf),
+                             "base64": base64.b64encode(leaf).decode()}])
+    drop("分区.mgcanvas", embedded)
+    wait("()=>drawn.has('第三层画板')")
+    with page.expect_download() as project:
+        open_header_disclosure(page, "file-history")
+        page.locator("#project-export").click()
+    package = project.value.path().read_bytes()
+    assert package.startswith(b"PK")
+    undo()
+    drop("总图.mgcanvas", package)
+    wait("()=>drawn.has('第三层画板')")
+    color(24, 90, 188)
+    entry = media()[0]
+    assert entry["previewFormat"] == "mgcanvas" and entry["state"] == "ready", entry
+    before = state()
+    assert len(before["objects"]) == 1
+    canvas.click(position=at(428, 27))
+    viewer = page.locator("dialog.project-viewer")
+    surface, title = viewer.locator("canvas"), viewer.locator("strong")
+    expect(viewer).to_be_visible()
+    expect(title).to_have_text("总图.mgcanvas")
+    expect(viewer.locator("select")).to_be_visible()
+    surface.hover()
+    page.mouse.down()
+    page.mouse.move(790, 480, steps=6)
+    page.mouse.up()
+    expect(title).to_have_text("总图.mgcanvas")
+    surface.click()
+    expect(title).to_have_text("分区.mgcanvas")
+    expect(viewer.locator("select")).to_be_visible()
+    zoom = viewer.locator("output")
+    expect(zoom).not_to_have_text("—")
+    initial_zoom = zoom.text_content()
+    surface.press("+")
+    expect(zoom).not_to_have_text(initial_zoom)
+    parent_zoom = zoom.text_content()
+    viewer.locator("select").select_option(label="明细.MGCANVAS")
+    expect(title).to_have_text("明细.MGCANVAS")
+    expect(viewer.locator("[role=status]")).to_be_empty()
+    expect(viewer.locator("select")).to_be_hidden()
+    surface.dblclick()
+    for key in ["Delete", "Control+z", "Control+v", "F4", "ArrowRight"]:
+        surface.press(key)
+    surface.evaluate("""c=>{
+        const dt=new DataTransfer();
+        dt.items.add(new File(['other'],'nested.txt'));
+        if(c.dispatchEvent(new DragEvent('drop',{dataTransfer:dt,bubbles:true,cancelable:true})))throw Error('drop escaped');
+    }""")
+    surface.press("Escape")
+    expect(title).to_have_text("分区.mgcanvas")
+    expect(zoom).to_have_text(parent_zoom)
+    surface.press("Escape")
+    expect(title).to_have_text("总图.mgcanvas")
+    expect(viewer.locator("select")).to_be_visible()
+    surface.tap()
+    expect(title).to_have_text("分区.mgcanvas")
+    viewer.get_by_role("button", name="返回上一级").click()
+    expect(title).to_have_text("总图.mgcanvas")
+    viewer.get_by_role("button", name="关闭", exact=True).click()
+    expect(viewer).to_have_count(0)
+    after = state()
+    for key in ["revision", "objects", "viewport"]:
+        assert before[key] == after[key], key
+    with page.expect_download() as original:
+        canvas.click(position=at(501, 27))
+    assert original.value.path().read_bytes() == package
+    with page.expect_download() as saved:
+        open_header_disclosure(page, "file-history")
+        page.locator("#project-export").click()
+    page.evaluate("drawn.clear()")
+    load(saved.value.path().read_bytes())
+    wait("()=>drawn.has('第三层画板')")
+    canvas.dblclick(position=at(224, 155))
+    expect(title).to_have_text("总图.mgcanvas")
+    surface.press("Escape")
+    expect(viewer).to_have_count(0)
+    load(board_bytes([]))
+    drop("无法读取.mgcanvas", b"not a board")
+    wait("()=>drawn.has('无法预览此文件，可下载原件')")
+    canvas.click(position=at(428, 27))
+    expect(viewer.locator("[role=status]")).to_have_text("无法预览此画板")
+    surface.press("Escape")
+    expect(viewer).to_have_count(0)
+    undo()
     # Reopen the actual skill output. File metadata and a static PNG cannot prove decoding.
     examples = ROOT / "skills/mg-canvas-diagrams/examples"
     with TemporaryDirectory() as folder:
@@ -291,4 +389,4 @@ if __name__ == "__main__":
             raise
         finally:
             browser.close()
-    print("File previews, scrolling, offscreen disposal, worker restart, undo, download and reopening verified.")
+    print("File previews, nested read-only boards, scrolling, disposal, undo, download and reopening verified.")

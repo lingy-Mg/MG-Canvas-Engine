@@ -135,8 +135,9 @@ import {avoidanceHost} from "../session/avoidance-host.ts";
 import {encodeBoardMarkdown} from "../platform/board-markdown.ts";
 import { AssetCapacityError,AssetVault,inspectImage,MAX_FILE_BYTES,MAX_IMAGE_BYTES } from "../features/image-assets.ts";
 import {attachmentSizeLabel,commitCanvasFiles} from "../features/attachments.ts";
-import {previewFormat} from "../features/file-preview.ts";
+import {previewFormat,projectPreviewButton} from "../features/file-preview.ts";
 import {FilePreviews} from "./file-previews.ts";
+import {showProjectViewer} from "./project-viewer.ts";
 import type {ImportedFile} from "../features/attachments.ts";
 import {graphemePrefix,isTextKey,normalizeBreaks} from "../features/text-layout.ts";
 import {TopicTree} from "./topic-tree.ts";
@@ -1191,6 +1192,7 @@ function updateSelectionControls(change?:ChangeSet) {
     }else if(item.kind==="attachment"){
       const actions=node("div",undefined,"object-utilities"),asset=editor.doc.assets[item.assetId];
       if(!isImageAsset(asset))actions.append(node("span",attachmentSizeLabel(asset.byteLength)));
+      if(previewFormat(item.name)==="mgcanvas")actionButton(actions,inside,tr("只读预览"),()=>previewProject(item.id));
       actionButton(actions,inside,tr("下载附件"),()=>downloadAttachment(item.id));
       add("attachment",tr("附件"),actions);inside.append(actions);
     }else if(item.kind==="connector"){
@@ -2811,9 +2813,16 @@ function overAttachmentDownload(item:Extract<BoardObject,{kind:"attachment"}>,sc
   const box=attachmentDownloadBox(item),{x,y}=worldToLocal(screenToWorld(screen,editor.camera),box);
   return x>=0&&x<=box.width&&y>=0&&y<=box.height;
 }
-function attachmentDownloadAt(screen:Point){
-  const id=targetAt(screen),item=id&&editor.doc.objects[id];
-  if(item&&item.kind==="attachment"&&!editor.groupAt(item.id)&&overAttachmentDownload(item,screen))return item;
+function attachmentActionAt(screen:Point){
+  const {hit,point}=pickArea(screen,false);
+  if(!hit)return;
+  const {id,filePreview:box}=hit.group,item=editor.doc.objects[id];
+  if(item?.kind!=="attachment"||editor.groupAt(id))return;
+  if(overAttachmentDownload(item,screen))return {id,run:downloadAttachment};
+  if(box&&previewFormat(item.name)==="mgcanvas"){
+    const {x,y}=worldToLocal(point,box),button=projectPreviewButton(box);
+    if(x>=button.x&&x<=button.x+button.width&&y>=button.y&&y<=button.y+button.height)return {id,run:previewProject};
+  }
 }
 function fileScrollAt(screen:Point){
   if(!filesOnCanvas.hasFrames)return;
@@ -3101,7 +3110,7 @@ function startCanvasPointer(event:PointerEvent,finishedText:boolean){
   const topic=mindPress&&!mind.armed?mind.at(p,touch):undefined;
   const root=topic&&getMap(editor,topic.mapId)?.rootId===topic.topicId?topic:undefined;
   const renameOnTap=mindPress&&!finishedText&&!event.shiftKey&&!event.altKey&&!event.ctrlKey&&!event.metaKey;
-  const attachment=renameOnTap&&!handle&&!mind.armed&&!flow.mode?attachmentDownloadAt(p):undefined;
+  const attachment=renameOnTap&&!handle&&!mind.armed&&!flow.mode?attachmentActionAt(p):undefined;
   const scroll=renameOnTap&&!handle&&!mind.armed&&!flow.mode?fileScrollAt(p):undefined;
   if(scroll&&(scroll.track||touch)){
     filesOnCanvas.begin(scroll,event.pointerId,event.pointerType,p,editor.camera.zoom);
@@ -3128,7 +3137,7 @@ function startCanvasPointer(event:PointerEvent,finishedText:boolean){
     updateChrome();invalidate();
   }else if(attachment){
     const expected=editor.generation;
-    nodeTap={id:event.pointerId,start:p,finish:()=>{if(expected===editor.generation)downloadAttachment(attachment.id);}};
+    nodeTap={id:event.pointerId,start:p,finish:()=>{if(expected===editor.generation)attachment.run(attachment.id);}};
     editor.down(event.pointerId,event.pointerType,p,attachment.id,false);
   }else if(matrixTarget&&matrixSource){
     nodeTap={id:event.pointerId,start:p,finish:()=>{
@@ -3296,7 +3305,7 @@ function moveOnCanvas(event:PointerEvent,p:Point,bounds:DOMRect){
       if(canvas.title!==hint)canvas.title=hint;
       canvas.style.cursor=handle?handleCursor(handle):flow.mode?"crosshair":link||canEdit&&fileScrollAt(p)?.track?"pointer":
         timeline&&map?timelineFeedback.track(timeline,map,p,editor.camera):
-        preview||canEdit&&attachmentDownloadAt(p)?"pointer":canEdit&&matrixAt(p)?"text":"default";
+        preview||canEdit&&attachmentActionAt(p)?"pointer":canEdit&&matrixAt(p)?"text":"default";
     }
   }
   requestPointerFeedback();
@@ -3467,6 +3476,9 @@ listen(canvas,"dblclick",event=>{
   const item=editor.doc.objects[targetAt(point)??""];
   if(item&&(event.ctrlKey||event.metaKey)&&noteLinkAt(point,item.id)){event.preventDefault();return;}
   if(item&&editor.enterGroup(item.id)){event.preventDefault();return;}
+  if(item?.kind==="attachment"&&previewFormat(item.name)==="mgcanvas"&&!overAttachmentDownload(item,point)&&!flow.mode&&!space){
+    event.preventDefault();previewProject(item.id);return;
+  }
   if(item?.kind==="calendar"&&!editor.groupAt(item.id)&&!editor.isLocked(item.id)&&!flow.mode&&!space&&
     !event.ctrlKey&&!event.metaKey&&!event.shiftKey&&!event.altKey){
     const world=screenToWorld(point,editor.camera),day=calendarHit(item,world)?.day;
@@ -6434,6 +6446,7 @@ function adopt(project:ProjectPackage,saved:boolean,names:ProjectNames=project,d
   elementNoteBubbles.clearSelection();
   dismissArrange();
   timelineDialog.close();
+  root.querySelector<HTMLDialogElement>(".project-viewer[open]")?.close();
   applyInkActions(ink.interrupt(true));setInkMode(false);
   dayEditor.reset();textOverlay.close();armText(false);setFlowMode();exitMind();animations.retain();animationDamage=undefined;imageCache.reset();
   filesOnCanvas.clear();
@@ -7491,6 +7504,14 @@ async function importProject(fileName:string,read:()=>ProjectInput|undefined|Pro
 }
 const boardDownloads=new BoardDownloads(android?(file,name)=>saveAndroidFile(file,name,lifetime.signal):
   mac?(file,name)=>saveMacFile(file,name,lifetime.signal):undefined);
+function previewProject(id:Id){
+  const item=objectById(editor.doc,id);
+  if(reopening||closingDesktop||editor.busy||root.querySelector("dialog[open]")||item?.kind!=="attachment"||
+    previewFormat(item.name)!=="mgcanvas"||editor.isHidden(id))return;
+  const file=vault.get(item.assetId);
+  if(!file||file.meta.mime!==FILE_ASSET_MIME){clipboardStatus(tr("附件数据缺失。"),true);return;}
+  showProjectViewer(root,item,file.bytes,activeTheme,lifetime.signal);
+}
 async function downloadAttachment(id:Id){
   const {doc}=editor,item=objectById(doc,id);
   const nativePicker=desktop||android||mac;

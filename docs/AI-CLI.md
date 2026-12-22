@@ -129,6 +129,8 @@ PDF、PSD、AI 和办公文件使用 `attachment` 保留原件。`addImageFile` 
 
 ### 动图和文件框
 
+用 `addAttachmentFile` 嵌入 `.mgcanvas` 工程时保留扩展名。工作台把它当作只读预览，支持逐层浏览子画板。外层只记录一个附件对象和原文件字节，`canvas_read` 不展开内部对象，`canvas_media` 报告外层文件框的 `previewFormat:"mgcanvas"` 和加载状态。需要查看子工程结构时可用 `read --asset` 提取原件后单独读取。
+
 `addImageFile` 直接读 GIF、动态 WebP 或动态 AVIF 的原始文件。`verify` 的 `animatedAssetIds` 根据资源内容返回多帧资源 ID，单帧 GIF 不在列表中。实时 `canvas_read` 的 `detail:"context"` 可通过带图对象的 `animated` 查询。播放、暂停、从头播放属于工作台会话，PNG 仅显示首帧。
 
 磁盘 `addAttachmentFile` 直接读文件，`value` 写对象 ID、`kind:"attachment"`、同一个 `assetId` 和位置。缺省 `name` 使用路径的文件名。默认按原扩展名与内容是否为空选尺寸，自定义时可显式给出 `width,height,rotation`。图片与附件共享 48 MiB 限额。实时 `canvas_edit` 和授权网页不接收本地路径，可用 `addImage` 或 `addAttachment`，用不带前缀的 `base64` 替换 `path`，附件须给出 `value.name`。Windows 参数上限 1 MiB 包含编码后的数据和其余参数。

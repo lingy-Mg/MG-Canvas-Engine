@@ -1,5 +1,5 @@
 import type {Box} from "../../core/geometry.ts";
-import {pageLayout,type PageInfo} from "../../features/file-preview.ts";
+import {pageLayout,projectPreviewButton,type PageInfo} from "../../features/file-preview.ts";
 import type {PageBitmap} from "../../platform/preview-source.ts";
 
 export type FileFrame=Readonly<{
@@ -7,6 +7,7 @@ export type FileFrame=Readonly<{
   position:number;
   pages:ReadonlyMap<number,PageBitmap|null>;
   error?:string;
+  projectLabel?:string;
 }>;
 export type FileFrameLookup=(owner:string)=>FileFrame|undefined;
 
@@ -16,6 +17,14 @@ export function drawFileFrame(c:CanvasRenderingContext2D,box:Box,frame:FileFrame
   const {width,height}=box;
   const layout=frame.source&&pageLayout(box,frame.source,frame.position);
   c.textBaseline="middle";c.font='500 11px "Microsoft YaHei", sans-serif';
+  if(frame.projectLabel){
+    const button=projectPreviewButton(box);
+    c.fillStyle=dark?"#405976":"#dbe9fc";
+    c.beginPath();c.roundRect(button.x,button.y,button.width,button.height,7);c.fill();
+    c.fillStyle=dark?"#e7efff":"#203653";c.textAlign="center";
+    c.font='600 13px "Microsoft YaHei", sans-serif';
+    c.fillText(button.width>34?frame.projectLabel+" ↗":"↗",button.x+button.width/2,button.y+17,button.width-12);
+  }
   if(layout?.track&&frame.source){
     c.textAlign="right";c.fillStyle=dark?"#b0c6e1":"#52677f";
     const page=layout.current;

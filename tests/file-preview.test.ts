@@ -2,10 +2,11 @@ import assert from "node:assert/strict";
 import {test} from "node:test";
 import {demo} from "../app/demo.ts";
 import {FilePreviews} from "../app/file-previews.ts";
+import {openProjectPreview,readPreviewBoard} from "../app/project-preview.ts";
 import {ShareFileScroll} from "../app/share-file-scroll.ts";
 import {EditInbox,ShareStream} from "../platform/share-stream.ts";
 import {commitCanvasFiles} from "../features/attachments.ts";
-import {fileFrame,filePreview,pageLayout,previewFormat,PREVIEW_MIN} from "../features/file-preview.ts";
+import {fileFrame,filePreview,pageLayout,previewFormat,PREVIEW_MIN,projectPreviewButton} from "../features/file-preview.ts";
 import {AssetVault} from "../features/image-assets.ts";
 import {delimitedRows,officePages} from "../platform/office-preview.ts";
 import {previewScale} from "../platform/preview-source.ts";
@@ -45,6 +46,58 @@ test("file frames keep original bytes and stack as one undoable import, includin
   const reopened=await readProjectInput(await encodeProjectArchive(editor.doc,vault));
   assert.deepEqual(reopened.assets.map(asset=>asset.bytes),files.map(file=>file.bytes));
   assert.deepEqual(reopened.document,JSON.parse(JSON.stringify(doc)));
+});
+
+test("nested boards stay isolated attachments through undo and ZIP round trips, even for repeated document IDs",async()=>{
+  const {signal}=new AbortController();
+  const pack=async(editor:EditorSession,vault:AssetVault)=>new Uint8Array(await (await encodeProjectArchive(editor.doc,vault)).arrayBuffer());
+  const inner=encode(JSON.stringify({format:"mg-canvas.project",version:3,id:demo.id,
+    objects:[{id:"flow-source",kind:"shape",at:{x:17,y:28},label:"inner"}]}));
+  const parent=new EditorSession(demo,camera),assets=new AssetVault();
+  assert(commitCanvasFiles(parent,assets,[{name:"子画板.MgCanvas",bytes:inner}],{x:10,y:20},parent.generation));
+  const bytes=await pack(parent,assets);
+  const editor=new EditorSession(demo,camera),vault=new AssetVault();
+  assert(commitCanvasFiles(editor,vault,[{name:"父画板.mgcanvas",bytes}],{x:15,y:35},editor.generation));
+  const doc=editor.doc,item=doc.objects[editor.selectedIds[0]];
+  assert(item.kind==="attachment"&&resizable(item)&&!rotatable(item));
+  assert.equal(doc.order.length,demo.order.length+1);
+  const preview=filePreview(item)!;
+  assert.equal(preview.format,"mgcanvas");
+  const button=projectPreviewButton(preview.box);
+  assert(preview.box.at.x+button.x+button.width<attachmentDownloadBox(item).at.x);
+  const source=await openProjectPreview(vault,item.assetId,signal);
+  assert.equal(source.count,1);
+  const saved=await readPreviewBoard(await pack(editor,vault),signal);
+  const middle=await readPreviewBoard(saved.vault.get(item.assetId)!.bytes,signal);
+  const child=middle.children.get(parent.selectedIds[0])!;
+  assert.equal(child.name,"子画板.MgCanvas");
+  const raw=middle.vault.get(child.assetId)!.bytes;
+  assert.deepEqual(raw,inner);
+  const leaf=await readPreviewBoard(raw,signal);
+  assert.equal(leaf.children.size,0);
+  assert.deepEqual(leaf.document.order,["flow-source"]);
+  const node=leaf.document.objects["flow-source"];
+  assert(node.kind==="shape"&&node.label==="inner");
+  assert.deepEqual(node.at,{x:17,y:28});
+  assert.deepEqual(vault.get(item.assetId)!.bytes,bytes);
+  assert.equal(editor.doc,doc);assert.equal(editor.history.revision,1);
+  editor.undo();assert.deepEqual(editor.doc,demo);
+  editor.redo();assert.deepEqual(editor.doc,doc);
+});
+
+test("invalid and cancelled nested boards leave the original available and legacy frames compact",async()=>{
+  const item={kind:"attachment",id:"old",assetId:"data",name:"old.mgcanvas",at:{x:0,y:0},width:272,height:54,rotation:0} as const;
+  assert(!filePreview(item));assert(resizable(item));assert(!rotatable(item));
+  assert.equal(previewFormat("old.mgcanvas.exe"),undefined);
+  assert.equal(fileFrame("empty.mgcanvas",0).height,66);
+  const controller=new AbortController();
+  const bytes=encode("broken"),editor=new EditorSession(demo,camera),vault=new AssetVault();
+  assert(commitCanvasFiles(editor,vault,[{name:item.name,bytes}],item.at,editor.generation));
+  const [id]=vault.assetIds();
+  await assert.rejects(openProjectPreview(vault,id,controller.signal));
+  controller.abort();
+  await assert.rejects(openProjectPreview(vault,id,controller.signal),{name:"AbortError"});
+  assert.deepEqual(vault.get(id)?.bytes,bytes);
 });
 
 test("old compact PDF attachments only expand on explicit resize and never rotate",()=>{

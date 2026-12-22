@@ -6,12 +6,13 @@ import {clampScroll,pageLayout,previewFormat,type PreviewFormat} from "../featur
 import type {AssetVault} from "../features/image-assets.ts";
 import type {PageBitmap,PreviewSource} from "../platform/preview-source.ts";
 import {openOfficePreview} from "../platform/office-preview.ts";
+import {openProjectPreview} from "./project-preview.ts";
 import type {DrawGroup,Scene} from "../scene/board.ts";
 
 export type FilePosition=Readonly<{id:Id;assetId:Id;position:number}>;
 type Entry={
   id:Id;assetId:Id;format:PreviewFormat;box:Box;position:number;controller:AbortController;
-  source?:PreviewSource;pages:Map<number,PageBitmap|null>;width:number;busy?:boolean;error?:string;
+  source?:PreviewSource;pages:Map<number,PageBitmap|null>;width:number;busy?:boolean;error?:string;projectLabel?:string;
 };
 type Hit={entry:Entry;layout:ReturnType<typeof pageLayout>;track:boolean;y:number};
 type Drag={id:number;type:string;current:Point;entry:Entry;start:Point;factor:number;position:number};
@@ -38,6 +39,7 @@ const failure=(format:PreviewFormat)=>format==="ai"?tr("无法预览，请用 AI
 
 async function readFile(entry:Entry,vault:AssetVault){
   const {format,controller:{signal}}=entry;
+  if(format==="mgcanvas")return openProjectPreview(vault,entry.assetId,signal);
   const design=format==="ai"||format==="pdf"||format==="psd";
   const reader=design?await import("../platform/design-preview.ts"):undefined;
   signal.throwIfAborted();
@@ -140,6 +142,7 @@ export class FilePreviews{
         this.active.set(id,entry);
       }
       entry.box=box;
+      if(format==="mgcanvas")entry.projectLabel=tr("只读预览");
       if(width>entry.width&&format!=="psd"&&!entry.busy){
         entry.width=width;discardPages(entry);
       }

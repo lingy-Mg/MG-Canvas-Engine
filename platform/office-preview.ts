@@ -7,7 +7,7 @@ import {paragraphText,wordPart} from "./word-outline.ts";
 import {drawOfficePage} from "../renderers/canvas2d/office-page.ts";
 import type {PreviewSource} from "./preview-source.ts";
 
-type OfficeFormat=Exclude<PreviewFormat,"pdf"|"ai"|"psd">;
+type OfficeFormat=Exclude<PreviewFormat,"pdf"|"ai"|"psd"|"mgcanvas">;
 type Row={number:number;cells:string[]};
 export type OfficePage=
   | {kind:"paper";lines:string[];headings?:ReadonlySet<string>}
