@@ -29,6 +29,7 @@ import {readComponentDock} from "./component-dock.ts";
 import {bindCanvasBackground,bindCanvasSwitch,bindNoteStyle} from "./canvas-preferences.ts";
 import {themes} from "./settings-catalog.ts";
 import {drawingTheme,drawingThemes} from "../renderers/drawing-theme.ts";
+import {prepareWriting} from "./handwriting.ts";
 import {placementDragged} from "../features/placement.ts";
 import type {History} from "../core/history.ts";
 import {worldToLocal} from "../core/geometry.ts";
@@ -2736,6 +2737,9 @@ function syncDrawingTheme(){
   const active=drawingTheme(editor.doc.theme);
   view.setDrawingTheme(active.id);
   for(const raster of [cameraRaster,stationaryRaster,dragRaster,foregroundRaster])raster.setDrawingTheme(active.id);
+  prepareWriting(active.id)?.then(font=>{
+    if(font&&!lifetime.signal.aborted&&editor.doc.theme===active.id)assetPaintChanged();
+  });
   for(const theme of drawingThemes)ui.patch("drawing-theme-"+theme.id,{checked:theme===active});
 }
 for(const {id,label} of drawingThemes)ui.on("drawing-theme-"+id,"change",event=>{
@@ -7592,7 +7596,7 @@ async function selectionImage(action:"copy"|"export",format:"png"|"svg"){
   const title=currentBoardTitle()+"-选区";
   const current=()=>!lifetime.signal.aborted&&generation===editor.generation;
   const prepare=async()=>{
-    await document.fonts.ready;
+    await Promise.all([document.fonts.ready,prepareWriting(doc.theme)]);
     if(!current()||doc!==editor.doc||hiddenIds!==editor.hiddenIds)throw new Error(tr("画板已更新，请重新选择。"));
     const scene=selectionScene(doc,selectedIds,hiddenIds,ranges,projector);
     if(!scene.length)throw new Error(tr("请先选中可见对象。"));
@@ -7722,7 +7726,9 @@ async function exportBoardHtmlFile(){
     if(!isCurrent())return;
     const {doc,hiddenIds}=editor,title=currentBoardTitle(),theme=activeTheme;
     const file=(exportFileStem(title)||tr("画板"))+".html",key=JSON.stringify(["html",title,theme,...hiddenIds]);
-    const content=()=>renderBoardHtml(projector.all(),id=>vault.get(id),title,theme,doc.theme);
+    const writing=await prepareWriting(doc.theme);
+    if(!isCurrent()||editor.doc!==doc)return;
+    const content=()=>renderBoardHtml(projector.all(),id=>vault.get(id),title,theme,doc.theme,writing);
     let name:string|null;
     if(desktop){
       const bytes=new Uint8Array(await content().arrayBuffer());

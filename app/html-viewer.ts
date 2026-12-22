@@ -9,6 +9,7 @@ import {fitBounds,groupBounds} from "../scene/board.ts";
 import {decodeBrowserImage} from "./image-cache.ts";
 import type {Bitmap} from "./image-cache.ts";
 import type {ViewerBoard} from "./html-export.ts";
+import {installWriting} from "../platform/handwriting.ts";
 
 // The offline viewer allows local image blobs only. Keep the tab icon inside that policy.
 declare const __BRAND_PNG__:string;
@@ -29,7 +30,8 @@ const fitButton=document.querySelector<HTMLButtonElement>("#fit")!;
 const source=document.getElementById("board-data")!;
 
 async function openBoard(){
-  const {title,theme,drawingTheme,scene,images}=JSON.parse(source.textContent!) as ViewerBoard;
+  const {title,theme,drawingTheme,scene,images,writing}=JSON.parse(source.textContent!) as ViewerBoard;
+  if(writing)await installWriting(writing);
   document.title=title;
   document.documentElement.dataset.workspaceTheme=theme;
   const view=new CanvasView(canvas,{cardPlaceholders:true,overviewDetail:true});

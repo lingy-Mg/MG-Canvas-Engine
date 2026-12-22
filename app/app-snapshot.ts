@@ -1,4 +1,5 @@
 import {tr} from "./i18n.ts";
+import {prepareWriting} from "./handwriting.ts";
 import {isImageAsset,type BoardDocument} from "../core/document.ts";
 import {incident} from "../core/connection-index.ts";
 import type {Rect} from "../core/geometry.ts";
@@ -104,7 +105,7 @@ export async function renderAppSheet(doc:BoardDocument,asset:Asset,args:Record<s
     }
   })();
   const {owner,times,duration,playing,samples,plannedWrites}=result;
-  await document.fonts.ready;
+  await Promise.all([document.fonts.ready,prepareWriting(doc.theme)]);
   check();
   const links=incident(doc);
   function sceneAt(i:number){

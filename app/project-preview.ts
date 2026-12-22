@@ -6,6 +6,7 @@ import {CanvasView} from "../renderers/canvas2d/canvas.ts";
 import type {FileFrame} from "../renderers/canvas2d/file-frame.ts";
 import {buildScene,groupBounds} from "../scene/board.ts";
 import {tr} from "./i18n.ts";
+import {prepareWriting} from "./handwriting.ts";
 import {decodeBrowserImage,MAX_CACHE_PIXELS,releaseBitmap,type Bitmap} from "./image-cache.ts";
 import {readProjectForOpen} from "./project-transfer.ts";
 
@@ -14,6 +15,8 @@ import {readProjectForOpen} from "./project-transfer.ts";
 export async function readPreviewBoard(bytes:Uint8Array,signal:AbortSignal){
   const {document,assets}=await readProjectForOpen(bytes,signal);
   signal.throwIfAborted();
+  const writing=prepareWriting(document.theme);
+  if(writing){await writing;signal.throwIfAborted();}
   const vault=AssetVault.takeProjectAssets(assets),scene=buildScene(document);
   const children=new Map<Id,AttachmentObject>();
   for(const id of document.order){

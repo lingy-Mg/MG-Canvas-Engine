@@ -5,6 +5,7 @@ import {readProjectInput} from "../platform/project-archive.ts";
 import { buildScene, groupBounds } from "../scene/board.ts";
 import type {Scene} from "../scene/board.ts";
 import { CanvasView } from "../renderers/canvas2d/canvas.ts";
+import {prepareWriting} from "./handwriting.ts";
 import { decodeBrowserImage, MAX_CACHE_PIXELS, releaseBitmap } from "./image-cache.ts";
 import type { Bitmap } from "./image-cache.ts";
 
@@ -76,7 +77,11 @@ export async function renderBoardPng(canvas:HTMLCanvasElement,doc:BoardDocument,
 export async function paintBoardPng(canvas:HTMLCanvasElement,scene:Scene,
   asset:(id:Id)=>AssetPayload|undefined,{width,height,scale,offset,bounds,drawingTheme}:PngFrame,ratio=1,backgroundGrid=true,signal?:AbortSignal){
   const view=new CanvasView(canvas,{background:backgroundGrid?"dots":"none"});
-  if(backgroundGrid||scene.some(group=>group.drawing))view.setDrawingTheme(drawingTheme);
+  if(backgroundGrid||scene.some(group=>group.drawing)){
+    const writing=prepareWriting(drawingTheme);
+    if(writing)await writing;
+    view.setDrawingTheme(drawingTheme);
+  }
   const needed=new Set<string>();
   for(const group of scene)for(const item of group.items)if(item.kind==="image")needed.add(item.assetId);
   const images=[...needed].map(id=>{

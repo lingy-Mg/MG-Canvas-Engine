@@ -11,7 +11,8 @@ export type DrawingPalette=Readonly<{
   id:string;paper:string;grid:string;dots?:"none"|"grid";card:string;ink:string;muted:string;rule:string;
   root:string;onRoot:string;note:string;accent:string;onAccent:string;branches:readonly Branch[];
   // Mix treatments independently of the token and of the path-generating pen.
-  outline:"standard"|"flat"|"tinted"|"fine"|"bold";corners?:"tight"|"soft";
+  outline:"standard"|"flat"|"tinted"|"fine"|"bold";corners?:"tight"|"soft"|"square";
+  solidBranchInk?:string;cardStripe?:boolean;
   elbows?:boolean;leaves?:"plain"|"underline";highlighter?:boolean;
   heading?:string;headingRule?:string;tape?:string;noteBorder?:string;
   section:{fill:string;stroke?:string;dashed?:boolean};
@@ -25,6 +26,14 @@ export const press:DrawingPalette={
   outline:"standard",corners:"tight",elbows:true,leaves:"plain",
   section:{fill:"#00000006"},calendar:{band:true,weekend:"#f6f6f6"},
   heading:'STZhongsong, "Songti SC", SimSun, '+textFallback,
+};
+export const block:DrawingPalette={
+  id:"block",paper:"#f6f8fc",grid:"#d8e1ee",card:"#ffffff",ink:"#1e2c48",muted:"#526079",rule:"#c5d2e4",
+  root:"#244592",onRoot:"#ffffff",note:"#fff3cf",accent:"#b94919",onAccent:"#ffffff",
+  outline:"tinted",corners:"square",elbows:true,solidBranchInk:"#ffffff",cardStripe:true,
+  section:{fill:"#e9eff98c",stroke:"#7795cc"},calendar:{band:true,weekend:"#f0f4fa"},
+  branches:[["#08786e","#c6eee6","#eefaf8"],["#b74922","#ffe2ce","#fff5ec"],
+    ["#325fc2","#d9e7ff","#eef4ff"],["#7450ae","#e7ddfa","#f6f2ff"]],
 };
 export const mist:DrawingPalette={
   id:"mist",paper:"#f6f7fa",grid:"#dce2ec",card:"#ffffff",ink:"#25364d",muted:"#53667d",rule:"#dce4ef",
@@ -64,11 +73,12 @@ export type PaintedItem=Primitive&Readonly<{mark?:AccentMark;dashed?:boolean;fac
 
 function swash(x:number,y:number,w:number,h:number,fill:string):AccentMark{
   const r=x+w,b=y+h,k=Math.min(5,w*.06,h*.45);
-  return {fill,path:`M${x+k} ${y+1} Q${x+w*.49} ${y+2} ${r} ${y-1} L${r-k} ${b-1} Q${x+w*.6} ${b-2} ${x} ${b+1}Z`};
+  const a=Math.min(2,h*.2);
+  return {fill,path:`M${x+k} ${y+a} Q${x+w*.39} ${y-a} ${r} ${y-a*.65} l${-k} ${h*.55} l${k*.66} ${-a} L${r-k} ${b-a*.5} Q${x+w*.68} ${b-a*1.5} ${x} ${b+a} l${k} ${-h*.36} h${-k*.8}Z`};
 }
 function tape(width:number,fill:string):AccentMark{
   const x=width*.37,r=width-x;
-  return {fill,path:`M${x} 2L${r} 0L${r-2} 10L${x+1} 12Z`};
+  return {fill,path:`M${x} 4L${r} 0l-2 3 1 2 -2 3 1 3L${x-2} 15l2-3 -2-2 3-3Z`};
 }
 function leafMark(item:Frame,fill:string,underline:boolean):AccentMark|undefined{
   const {width:w,height:h}=item.box;
@@ -117,7 +127,7 @@ function frame(p:DrawingPalette,role:DrawingRole,item:Frame):PaintedItem{
     if(item.calendarTone==="weekend")radius=Math.min(14,small/2);
     if(item.calendarHeader){
       const head=item.calendarHeader;
-      if(p.calendar?.band)mark={fill:p.root,path:`M0 4Q0 0 4 0H${w-4}Q${w} 0 ${w} 4V${head}H0Z`};
+      if(p.calendar?.band)mark={fill:p.root,path:p.corners==="square"?`M0 0H${w}V${head}H0Z`:`M0 4Q0 0 4 0H${w-4}Q${w} 0 ${w} 4V${head}H0Z`};
       else if(p.highlighter)mark=swash(13,head*.61,Math.min(125,w*.4),head*.21,p.accent);
     }
     if(!weight)stroke="transparent";
@@ -130,8 +140,9 @@ function frame(p:DrawingPalette,role:DrawingRole,item:Frame):PaintedItem{
     fill=sticky?p.note:p.card;
     stroke=sticky?p.noteBorder??(tinted?p.accent:border):border;
     if(!clear&&sticky&&w>62&&h>42&&p.tape)mark=tape(w,p.tape);
+    if(p.cardStripe&&w>30&&h>30)mark={fill:stroke,path:`M0 0H${w}V4H0Z`};
   }else if(role==="mindmap"&&depth!==undefined){
-    fill=depth===0?p.root:depth===1?primary:secondary;
+    fill=depth===0?p.root:depth===1?p.solidBranchInk?tone:primary:secondary;
     stroke=depth===0?(tinted?p.root:p.ink):tone;
     if(flat&&!clear&&!item.underline){
       weight=0;
@@ -143,9 +154,9 @@ function frame(p:DrawingPalette,role:DrawingRole,item:Frame):PaintedItem{
       stroke=p.ink;fill=p.card;
       if(!clear&&!item.underline){
         if(depth>0)weight=0;
-        const top=depth===0 ? .45 : depth===1 ? .16 : .54;
-        const span=depth===0 ? .29 : depth===1 ? .68 : .2;
-        mark=swash(4,h*top,w-8,h*span,depth?primary:p.root);
+        const top=depth===0 ? .45 : depth===1 ? .16 : .5;
+        const span=depth===0 ? .29 : depth===1 ? .68 : .24;
+        mark=swash(3,h*top,w-6,h*span,depth?primary:p.root);
       }
     }
   }else if(role==="shape"){
@@ -160,6 +171,7 @@ function frame(p:DrawingPalette,role:DrawingRole,item:Frame):PaintedItem{
   }else{
     fill=primary;stroke=tone;
   }
+  if(p.corners==="square"&&item.calendarTone!=="accent")radius=0;
   if(clear){fill="transparent";mark=undefined;}
   if(weight&&p.outline==="bold")weight=Math.max(weight,Math.min(2.35,small*.13));
   if(weight&&p.outline==="fine")weight*=.84;
@@ -190,7 +202,9 @@ function applyPalette(p:DrawingPalette,role:DrawingRole,item:Primitive):PaintedI
   if(item.kind==="text"||item.kind==="nodeLabel"){
     let color=role==="calendar"?calendarColor(p,item.calendarTone):role==="section"&&p.outline==="tinted"?p.root:p.ink;
     if(role==="mindmap"){
-      if(item.topicDepth===0)color=item.kind==="nodeLabel"&&item.shapeFill==="transparent"?p.ink:p.onRoot;
+      if(item.kind==="nodeLabel"&&item.shapeFill==="transparent")color=p.ink;
+      else if(item.topicDepth===0)color=p.onRoot;
+      else if(item.topicDepth===1&&p.solidBranchInk)color=p.solidBranchInk;
       else if(item.topicDepth&&((p.outline==="flat"&&item.topicDepth>=2)||(p.outline==="tinted"&&item.topicDepth===1)))color=groupColor(p,item)[0];
     }
     if(item.kind==="nodeLabel"){

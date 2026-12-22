@@ -21,7 +21,7 @@ const catalog=localized(()=>([
       {id:"noteStyle",label:tr("备注样式"),terms:"无框旁注 悬浮卡片 备注显示 行内编辑 note style inline floating card"},
     ]},
     {title:tr("绘图风格"),items:[
-      {id:"drawingTheme",label:tr("绘图风格"),terms:"画板主题 手绘风格 线条 排线 草图 Excalidraw Monochrome Soft Pastels Pen Wash Highlighter "+drawingThemes.map(t=>t.label+" "+t.id).join(" "),
+      {id:"drawingTheme",label:tr("绘图风格"),terms:"画板主题 手绘风格 手写字 方角 商务 线条 排线 草图 Excalidraw Monochrome Color Blocks Soft Pastels Pen Wash Highlighter "+drawingThemes.map(t=>t.label+" "+t.id).join(" "),
         hint:tr("风格随当前画板保存。表格、甘特图和编程控件保持原样。")},
     ]},
     {title:tr("画布背景"),items:[

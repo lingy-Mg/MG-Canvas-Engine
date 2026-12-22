@@ -6,12 +6,13 @@ import type {Box} from "../core/geometry.ts";
 import type {AssetPayload,ImageHeader} from "../features/image-assets.ts";
 import {encodeBase64} from "../platform/project.ts";
 import type {WorkspaceTheme} from "../platform/theme.ts";
+import type {Handwriting} from "../platform/handwriting.ts";
 import type {DrawGroup,Primitive,Scene} from "../scene/board.ts";
 
 declare const __BOARD_HTML_TEMPLATE__:string;
 
 type ViewerImage=Readonly<{id:Id;header:ImageHeader;base64:string}>;
-export type ViewerBoard=Readonly<{title:string;theme:WorkspaceTheme;drawingTheme:string;scene:Scene;images:readonly ViewerImage[]}>;
+export type ViewerBoard=Readonly<{title:string;theme:WorkspaceTheme;drawingTheme:string;scene:Scene;images:readonly ViewerImage[];writing?:Handwriting}>;
 
 const geometry=({at:{x,y},width,height,rotation}:Box):Box=>({at:{x,y},width,height,rotation});
 
@@ -40,7 +41,7 @@ function paintGroup({id,bounds,items,topicCount,section,drawing}:DrawGroup):Draw
     ...(section?{section:{...section,fontFamily:viewerFont(section.fontFamily),frame:section.frame.map(paintItem),picks:[]}}:{})};
 }
 
-export function renderBoardHtml(scene:Scene, asset:(id:Id)=>AssetPayload|undefined, title:string,theme:WorkspaceTheme,drawingTheme="paper"):Blob{
+export function renderBoardHtml(scene:Scene, asset:(id:Id)=>AssetPayload|undefined, title:string,theme:WorkspaceTheme,drawingTheme="paper",writing?:Handwriting):Blob{
   const needed=new Set<Id>();
   for(const group of scene)for(const item of group.items)if(item.kind==="image")needed.add(item.assetId);
   const images=[...needed].map(id=>{
@@ -49,7 +50,7 @@ export function renderBoardHtml(scene:Scene, asset:(id:Id)=>AssetPayload|undefin
     const {mime,pixelWidth:width,pixelHeight:height}=source.meta;
     return {id,header:{mime,width,height},base64:encodeBase64(source.bytes)};
   });
-  const data:ViewerBoard={title,theme,drawingTheme,scene:scene.map(paintGroup),images};
+  const data:ViewerBoard={title,theme,drawingTheme,scene:scene.map(paintGroup),images,writing};
   // A script data block is raw HTML text, even when its contents are JSON.
   const json=JSON.stringify(data).replace(/</g,"\\u003c");
   const [before,after]=__BOARD_HTML_TEMPLATE__.split("<!-- mgcanvas-viewer-data -->");

@@ -378,7 +378,7 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
         const cell=node.depth===2&&node.matrixAddress!==undefined;
         items.push({kind:"nodeLabel",topicDepth,branch,box:textBox,fontFamily:node.topic.appearance?.fontFamily,topicId:node.topic.id,text:cell?node.topic.text:node.topic.text||"未命名",rows:node.lines,fontSize:node.fontSize,
           weight:topicTier(node.depth).weight,color:paint.textColor,maxLines:node.lines.length,align:paint.align,...tone,
-          ...(topicDepth===0&&paint.fill==="transparent"?{shapeFill:paint.fill}:{})});
+          ...(topicDepth<=1&&paint.fill==="transparent"?{shapeFill:paint.fill}:{})});
         if(node.timelineDateHeight&&node.topic.date){
           const dateBox=makeBox(point(at.x+4*scale,at.y+node.box.height-node.timelineDateHeight-3*scale),node.box.width-8*scale,node.timelineDateHeight);
           const text=timelineCaption(node.topic);

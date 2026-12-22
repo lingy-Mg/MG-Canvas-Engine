@@ -69,6 +69,15 @@ if(boardViewer.outputFiles.length!==1||Object.keys(boardViewer.metafile.inputs).
   throw new Error("The HTML board viewer must be a self-contained inline script");
 }
 const workspaceCss=await readFile("app/style.css","utf8");
+const handwriting=JSON.stringify(Object.fromEntries(await Promise.all(
+  [["draft","Draft.woff2"],["journal","Journal.woff2"],["chinese","Notes.woff2"],["license","OFL.txt"]]
+    .map(async([key,file])=>[key,await readFile("assets/handwriting/"+file,key==="license"?"utf8":"base64")])
+))).replace(/</g,"\\u003c");
+const handEntry="./handwriting.js",handModule="export default "+handwriting+";";
+const deferHandwriting={name:"defer-handwriting",setup({onResolve}){
+  onResolve({filter:/handwriting-data\.ts$/},({kind})=>kind==="dynamic-import"?{path:handEntry,external:true}:undefined);
+}};
+await writeFile("dist/app/handwriting.js",handModule);
 const workspaceFont=":root{--workspace-font:"+textFallback+"}\n";
 const viewerCss=workspaceFont+[...workspaceCss.matchAll(/\/\* html-viewer:start \*\/([\s\S]*?)\/\* html-viewer:end \*\//g)]
   .map(([,css])=>css).join("\n");
@@ -152,10 +161,12 @@ const url=URL.createObjectURL(new Blob([source.textContent],{type:"text/javascri
 let api;
 try { api=await import(url); } finally { URL.revokeObjectURL(url); }
 export const {${exports.join(",")}}=api;`;
-const embedded=[[interactionEntry,loadWorkbench],[avoidanceEntry,avoidance]].map(([key,bytes])=>
+const inlineWriting='<script type="application/json" id="mgcanvas-handwriting">'+handwriting+'</script>';
+const loadWriting='export default JSON.parse(document.getElementById("mgcanvas-handwriting").textContent)';
+const embedded=[[interactionEntry,loadWorkbench],[avoidanceEntry,avoidance],[handEntry,loadWriting]].map(([key,bytes])=>
   JSON.stringify(key)+':"data:text/javascript;base64,'+Buffer.from(bytes).toString("base64")+'",').join("");
 const inlineModules=latex.importMap.replace('{"imports":{','{"imports":{'+embedded);
-const output=await buildEditor("dist/app/main.js",[deferLatex,deferInteractions],[latexEntry,interactionEntry,avoidanceEntry]);
+const output=await buildEditor("dist/app/main.js",[deferLatex,deferInteractions,deferHandwriting],[latexEntry,interactionEntry,avoidanceEntry,handEntry]);
 if(/<\/script/i.test(output.text))throw new Error("The inline editor bundle contains an HTML script end tag");
 await writeFile(output.path,output.text);
 await writeFile("dist/app/index.html",index);
@@ -165,9 +176,10 @@ await writeFile("dist/app/style.css",inlineCss);
 const html=index
   .replace(iconHref,()=>`href="data:image/png;base64,${brandMark.toString("base64")}"`)
   .replace(cssLink,()=>"<style>\n"+inlineCss+"\n</style>")
-  .replace(entryScript,()=>inlineModules+'\n<script type="module" data-mgcanvas-editor>\n'+output.text+'</script>\n'+inlineWorkbench);
+  .replace(entryScript,()=>inlineModules+'\n<script type="module" data-mgcanvas-editor>\n'+output.text+'</script>\n'+inlineWorkbench+inlineWriting);
 await writeFile("dist/"+previewFile,html);
 const pngDownload=await build({entryPoints:["app/png-download.ts"],bundle:true,write:false,platform:"browser",format:"esm",
+  define:{__HANDWRITING__:handwriting},
   target:"es2022",minify:true,metafile:true,supported:{"inline-script":true},legalComments:"eof",charset:"utf8"});
 const pngBoot=pngDownload.outputFiles[0].text;
 if(pngDownload.outputFiles.length!==1||Object.keys(pngDownload.metafile.inputs).some(path=>path.startsWith("tests/"))||
@@ -196,6 +208,7 @@ if(process.argv.includes("--desktop")){
   const exportPlugin={
     name:"desktop-export-modules",
     setup({onResolve}){
+      deferHandwriting.setup({onResolve});
       onResolve({filter:/.*/},({kind,path})=>{
         if(kind==="dynamic-import"&&(path==="./interaction-workbench.ts"||path==="./interaction-commands.ts"||path==="../features/interaction-snapshot.ts"))return {path:interactionEntry,external:true};
         if(kind==="dynamic-import"&&path==="../session/object-avoidance.ts")return {path:avoidanceEntry,external:true};
@@ -204,7 +217,7 @@ if(process.argv.includes("--desktop")){
     },
   };
   const nativeEditor=await buildDesktopEntry(target+"/app",editorOptions,exportPlugin,
-    [interactionEntry,avoidanceEntry,...Object.values(exportModules).map(({file})=>`./${file}`)]);
+    [interactionEntry,avoidanceEntry,handEntry,...Object.values(exportModules).map(({file})=>`./${file}`)]);
   const exportAssets=await Promise.all(Object.entries(exportModules).map(async ([library,{file,exportName}])=>{
     const module=await build({
       ...browserModuleOptions,outfile:`${target}/app/${file}`,define:library==="../platform/design-preview.ts"?designData:editorOptions.define,
@@ -229,6 +242,7 @@ if(process.argv.includes("--desktop")){
   await mkdir(target+"/app",{recursive:true});
   await latex.write(target+"/app/latex");
   await writeFile(target+"/app/interactions.js",interactions);
+  await writeFile(target+"/app/handwriting.js",handModule);
   await writeFile(target+"/app/avoidance.js",avoidance);
   await copyFile("dist/app/style.css",target+"/app/style.css");
   await copyFile("app/share.css",target+"/app/share.css");
@@ -236,6 +250,7 @@ if(process.argv.includes("--desktop")){
   await copyFile("app/png-render.html",target+"/png-render.html");
   const png=await build({
     entryPoints:["app/desktop-png.ts"],outfile:target+"/app/desktop-png.js",write:false,
+    define:{__HANDWRITING__:handwriting},
     bundle:true,platform:"browser",format:"esm",target:"es2022",minify:true,metafile:true,
     legalComments:"eof",charset:"utf8",
   });

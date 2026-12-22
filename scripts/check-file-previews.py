@@ -83,6 +83,7 @@ def check(page, desktop):
       };
       const fill = CanvasRenderingContext2D.prototype.fillText;
       CanvasRenderingContext2D.prototype.fillText = function(text,...rest) {
+        if (text === "第三层画板") window.leafFont = this.font;
         drawn.add(String(text)); return fill.call(this,text,...rest);
       };""")
     if desktop:
@@ -91,7 +92,7 @@ def check(page, desktop):
 
         def serve(route):
             path = route.request.url.removeprefix(origin)
-            if path not in ("index.html", "brand-icon.png", "app/style.css", "app/main.js", "app/design-preview.js"):
+            if path not in ("index.html", "brand-icon.png", "app/style.css", "app/main.js", "app/design-preview.js", "app/handwriting.js"):
                 return route.abort()
             route.fulfill(path=ROOT / "dist/desktop" / path, headers={"Content-Security-Policy": csp})
         page.route("**/*", serve)
@@ -254,18 +255,19 @@ def check(page, desktop):
         undo()
     # Embed an editable JSON board in another, then use the exported ZIP as a third attachment.
     # Deliberately reuse object and board IDs across layers.
-    def board_bytes(objects, assets=()):
+    def board_bytes(objects, assets=(), theme="paper"):
         return json.dumps({"format": "mg-canvas.project", "version": 3, "id": "file-qa",
-                           "objects": objects, "assets": list(assets)}, ensure_ascii=False).encode()
+                           "theme": theme, "objects": objects, "assets": list(assets)}, ensure_ascii=False).encode()
 
     leaf = board_bytes([{"kind": "shape", "id": "nested", "at": {"x": -70, "y": 50}, "label": "第三层画板",
-                         "width": 320, "height": 180, "fill": "#185abc"}])
+                         "width": 320, "height": 180, "fill": "#185abc"}], theme="sketch")
     embedded = board_bytes([{"kind": "attachment", "id": "nested", "at": {"x": 250, "y": -300},
                              "name": "明细.MGCANVAS", "assetId": "original", "width": 528, "height": 374}],
                            [{"id": "original", "mime": "application/octet-stream", "byteLength": len(leaf),
                              "base64": base64.b64encode(leaf).decode()}])
     drop("分区.mgcanvas", embedded)
     wait("()=>drawn.has('第三层画板')")
+    assert "MG Notes" in page.evaluate("window.leafFont")
     with page.expect_download() as project:
         open_header_disclosure(page, "file-history")
         page.locator("#project-export").click()

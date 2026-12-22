@@ -23,6 +23,7 @@ export function canvasPen(token?:string){
 export class CanvasPen{
   readonly style:DrawingPen;
   private readonly paths=new WeakMap<Frame|Line,Path2D>();
+  private readonly arrows=new WeakMap<Line,Path2D>();
   private readonly frames=new Map<string,Path2D>();
   private readonly colors=new Map<string,string>();
   private readonly tiles=new Map<string,CanvasPattern>();
@@ -34,6 +35,16 @@ export class CanvasPen{
     const path=new Path2D();
     this.style.line(path,item,penVariant(owner));
     this.paths.set(item,path);
+    return path;
+  }
+  heads(item:Line,owner:string){
+    if(!item.arrows||!this.style.heads)return;
+    let path=this.arrows.get(item);
+    if(!path){
+      path=new Path2D();
+      this.style.heads(path,item,penVariant(owner));
+      this.arrows.set(item,path);
+    }
     return path;
   }
   frame(item:Frame,owner:string){
@@ -52,7 +63,7 @@ export class CanvasPen{
     return path;
   }
   outline(fill:string,stroke:string){
-    if(fill!==stroke)return stroke;
+    if(!this.style.outline)return stroke;
     const key=fill+"/"+stroke;
     let ink=this.colors.get(key);
     if(ink===undefined){

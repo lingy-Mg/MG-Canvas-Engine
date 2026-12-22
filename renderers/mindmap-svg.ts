@@ -12,6 +12,7 @@ import {topicBranchProfile,traceBranchTaper} from "./topic-branch.ts";
 import {drawingTheme,hatchOpacity,letteredFont,lettering,penVariant,type DrawingPen,type Frame,type PenPath} from "./drawing-theme.ts";
 import type {DrawingRole} from "../scene/board.ts";
 import {paintedItem,type AccentMark,type PaintedItem} from "./drawing-palette.ts";
+import {handFamilies,installedWriting} from "../platform/handwriting.ts";
 
 const entities:Record<string,string>={"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"};
 export const svgText=(text:string)=>text.toWellFormed().replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/g,"\ufffd")
@@ -36,7 +37,7 @@ function pathData(trace:(path:PenPath)=>void){
   });
   return commands.join(" ");
 }
-function svgPath(item:Extract<Primitive,{kind:"path"}>,route?:string){
+function svgPath(item:Extract<Primitive,{kind:"path"}>,route?:string,heads?:string){
   const color=paint(item.color),width=coordinate(item.width);
   const fill=item.closed&&item.fill?svgText(item.fill):"none";
   const style=`fill="${fill}" stroke="${color}" stroke-width="${width}"`;
@@ -45,7 +46,7 @@ function svgPath(item:Extract<Primitive,{kind:"path"}>,route?:string){
     const pattern=dash?` stroke-dasharray="${dash.map(coordinate).join(" ")}"`:"";
     const start=route?`<path d="${route}"`:`<polyline points="${shaft.map(point).join(" ")}"`;
     return `${start} ${style}${pattern} stroke-linecap="${item.arrows&&!dash?"butt":"round"}" stroke-linejoin="round"/>`+
-      (item.arrows?.heads??[]).map(head=>`<polygon points="${head.map(point).join(" ")}" fill="${color}"/>`).join("");
+      (heads?`<path d="${heads}" fill="${color}"/>`:(item.arrows?.heads??[]).map(head=>`<polygon points="${head.map(point).join(" ")}" fill="${color}"/>`).join(""));
   }
   if(route&&!item.junction)return `<path d="${route}" ${style} fill-rule="evenodd" stroke-linecap="round" stroke-linejoin="round"/>`;
   if(item.segments?.length){
@@ -180,7 +181,7 @@ function penFrames(pen:DrawingPen,defs:string[]){
   const tiles=new Map<string,string>();
   return (item:Frame&PaintedItem,role:DrawingRole,owner:string)=>{
     const {box,fill}=item,weight=item.strokeWidth??DEFAULT_SHAPE_STROKE;
-    const ink=paint(pen.outline(fill,item.stroke));
+    const ink=paint(pen.outline?.(fill,item.stroke)??item.stroke);
     const d=pathData(path=>pen.frame(path,item,penVariant(item.topicId??owner)));
     const width=item.rule?Math.min(box.width,box.height):weight;
     const dash=item.dashed?' stroke-dasharray="6 5"':"";
@@ -218,7 +219,12 @@ export function renderSceneSvg(scene:Scene,title:string,x:number,y:number,width:
     for(const source of matrix?placement!.local.items:group.items){
     const item:PaintedItem=colors?paintedItem(colors,group.drawing!,source):source;
     if(item.kind==="box")markup.push(frame&&group.drawing?frame(item,group.drawing,group.id):svgBox(item));
-    else if(item.kind==="path")markup.push(svgPath(item,pen&&group.drawing?pathData(p=>pen.line(p,item,penVariant(group.id))):undefined));
+    else if(item.kind==="path"){
+      const variant=style?penVariant(group.id):0;
+      const heads=style?.heads;
+      markup.push(svgPath(item,style?pathData(p=>style.line(p,item,variant)):undefined,
+        heads&&item.arrows?pathData(p=>heads(p,item,variant)):undefined));
+    }
     else if(item.kind==="nodeLabel"){
       const {box,fontSize,weight}=item,cx=box.at.x+box.width/2,cy=box.at.y+box.height/2;
       const stack=lettering(style,item.fontFamily),runs=labels.runs(context,item,stack);
@@ -246,6 +252,13 @@ export function renderSceneSvg(scene:Scene,title:string,x:number,y:number,width:
     }
     }
     if(matrix)markup.push("</g>");
+  }
+  const writing=installedWriting(pen?.handwriting);
+  if(writing&&markup.some(part=>part.includes(handFamilies[writing.hand]))){
+    const font=(name:string,data:string)=>`@font-face{font-family:"${name}";src:url(data:font/woff2;base64,${data}) format("woff2")}`;
+    const han=markup.some(part=>/[\u3000-\u303f\u4e00-\u9fff\uff00-\uffef]/.test(part));
+    defs.push(`<metadata>${svgText(writing.license)}</metadata><style>${font(handFamilies[writing.hand],writing.latin)}`+
+      (han?font(handFamilies.chinese,writing.chinese):"")+"</style>");
   }
   return `<?xml version="1.0" encoding="UTF-8"?>\n<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" `+
     `viewBox="${coordinate(x)} ${coordinate(y)} ${width} ${height}">\n<title>${svgText(title)}</title>\n`+

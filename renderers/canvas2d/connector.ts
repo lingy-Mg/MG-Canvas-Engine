@@ -16,7 +16,7 @@ export function dashLengths(points:readonly Point[],width:number,pattern:Connect
 }
 
 export function paintConnector(c:CanvasRenderingContext2D,points:readonly Point[],width:number,
-  arrows:ConnectorArrows|undefined,pattern:Connector["linePattern"],route?:Path2D){
+  arrows:ConnectorArrows|undefined,pattern:Connector["linePattern"],route?:Path2D,heads?:Path2D){
   const shaft=arrows?.shaft??points;
   if(shaft.length<2)return;
   const dash=dashLengths(shaft,width,pattern);
@@ -31,6 +31,7 @@ export function paintConnector(c:CanvasRenderingContext2D,points:readonly Point[
   if(dash)c.setLineDash([]);
   if(!arrows)return;
   c.fillStyle=c.strokeStyle;
+  if(heads){c.fill(heads);return;}
   for(const head of arrows.heads){
     c.beginPath();c.moveTo(head[0].x,head[0].y);
     for(let i=1;i<head.length;i++)c.lineTo(head[i].x,head[i].y);

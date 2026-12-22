@@ -74,6 +74,8 @@ Windows 后台预热按主进程管理。[驻留状态](../src-tauri/src/workben
 
 [手绘笔触](../renderers/sketch-pen.ts) 按对象或主题 ID 选择稳定变体，Canvas 2D 与 SVG 共用路径命令。矩形和多边形用局部坐标，连接线保留端点、箭头和虚线。排线由小块纹理平铺。[Canvas 缓存](../renderers/canvas2d/drawing-pen.ts) 以不可变图元为弱键，每种笔触另限量复用 512 个局部轮廓与 48 块纹理。交互视图在 45% 以下省去排线，25% 以下使用普通轮廓。切换只清除旧风格的画面缓存。
 
+手绘和荧光手账通过[字体加载器](../app/handwriting.ts)在首次使用或预览可见时加载离线字体。两款共用中文字体，英文和数字各用一款。字体就绪后刷新绘制缓存，保留原有文字布局、用户指定的字体和代码字体。独立 HTML 内嵌字体数据，HTTP 和桌面入口按需读取独立模块。导出前等待字体就绪，SVG 随使用的内置字体嵌入许可声明。字体源文件的取用和子集生成见[字体脚本](../scripts/subset-handwriting.py)。
+
 运行 `python scripts/bench-overview.py dist/Canvas-M5BE-Preview.html --drawing-theme sketch --drag --sweep --detail` 测量缩略、拖动和 100% 下的相机更新。用相同参数和 `--drawing-theme paper` 对照。
 
 ### 视口更新与缓存

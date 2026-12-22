@@ -857,7 +857,7 @@ export class CanvasView {
       c.strokeStyle=color;
       if(item.arrow!==undefined){
         if(!colors&&this.theme==="dark")c.strokeStyle=this.ink(c.strokeStyle).connector;
-        return paintConnector(c,p,item.width,item.arrows,item.linePattern,path);
+        return paintConnector(c,p,item.width,item.arrows,item.linePattern,path,pen?.heads(item,owner));
       }
       c.fillStyle=c.strokeStyle;c.lineWidth=item.width;c.lineCap="round";c.lineJoin="round";
       if(!path){

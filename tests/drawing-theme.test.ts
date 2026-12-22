@@ -18,6 +18,7 @@ import {CanvasView} from "../renderers/canvas2d/canvas.ts";
 import {paintedItem} from "../renderers/drawing-palette.ts";
 import {drawingTheme,drawingThemes,letteredFont,lettering,penVariant,type Frame,type PenPath} from "../renderers/drawing-theme.ts";
 import {buildScene,groupBounds} from "../scene/board.ts";
+import {connectorArrows} from "../scene/connector-arrows.ts";
 import {topicPlacement} from "../scene/topic-placement.ts";
 
 const at={x:20,y:25};
@@ -32,7 +33,7 @@ function record(trace:(path:PenPath)=>void){
 test("drawing style is a single reversible and shareable metadata edit and survives an archive round trip",async()=>{
   const original=createHistory({...demo,theme:"legacy-unknown"});
   assert.equal(drawingTheme(original.doc.theme).id,"paper");
-  assert.deepEqual(drawingThemes.map(t=>t.id),["paper","sketch","press","mist","blueprint","ink","marker"]);
+  assert.deepEqual(drawingThemes.map(t=>t.id),["paper","sketch","press","block","mist","blueprint","ink","marker"]);
   const edit={label:"手绘",patches:[{op:"setTheme",theme:"sketch"}]} as const;
   const {state,changeSet}=dispatch(original,edit);
   assert.equal(state.past.length,1);
@@ -103,6 +104,21 @@ test("palette styles share visible primitives, preserve source colors and keep t
   };
   assert.equal(paint("press",{...frame,topicDepth:0}).fill,"#141414");
   assert.equal(paint("press").fill,"#ffffff");
+  const block=paint("block");
+  assert.equal(block.radius,0);
+  assert.notEqual(block.fill,paint("block",{...frame,branch:0}).fill);
+  const square=drawingTheme("block").palette!;
+  for(const role of ["shape","calendar","sticky","card","section"] as const){
+    const item=paintedItem(square,role,{...frame,radius:30});
+    assert.ok(item.kind==="box"&&item.radius===0,role);
+  }
+  const points=[at,{x:50,y:25},{x:60,y:50},{x:120,y:50}];
+  const branch={kind:"path",curved:true,points,width:2,color:"#444"} as const;
+  const elbow=paintedItem(square,"mindmap",branch);
+  assert.ok(elbow.kind==="path"&&!elbow.curved);
+  assert.deepEqual(elbow.points,[at,{x:70,y:25},{x:70,y:50},points[3]]);
+  const route=paintedItem(square,"connector",branch);
+  assert.ok(route.kind==="path"&&route.curved&&route.points===points);
   const mist=paint("mist");
   assert.equal(mist.radius,30);
   assert.equal(mist.strokeWidth,0);
@@ -161,6 +177,22 @@ test("hand lettering respects fixed faces, code and custom workspace defaults",(
   assert.equal(letteredFont(code,lettering(pen)),code);
   setDefaultFont("kaiti");
   try{assert.equal(lettering(pen),undefined);}finally{setDefaultFont("system-sans");}
+});
+
+test("both handwritten styles draw restrained arrow sides with fixed tips and distinct lettering",()=>{
+  const points=[at,{x:130,y:25}],arrows=connectorArrows(points,2,"both")!;
+  const line={kind:"path",points,arrows,width:2,color:"#222222",arrow:"both"} as const;
+  for(const [id,hand] of [["sketch","draft"],["marker","journal"]]){
+    const style=drawingTheme(id).pen!;
+    assert.equal(style.handwriting,hand);
+    const trace=()=>record(p=>style.heads!(p,line,12));
+    const heads=trace();
+    assert.deepEqual(heads,trace());
+    assert.deepEqual(heads.filter(([op])=>op==="M"),points.map(({x,y})=>["M",x,y]));
+    assert.equal(heads.filter(([op])=>op==="C").length,6);
+    assert.equal(heads.filter(([op])=>op==="Z").length,2);
+  }
+  assert.equal(drawingTheme("ink").pen?.handwriting,undefined);
 });
 
 test("camera moves reuse paths across canvas views and the overview bypasses the pen",t=>{

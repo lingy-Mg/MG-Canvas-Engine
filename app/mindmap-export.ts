@@ -1,6 +1,7 @@
 import {tr} from "./i18n.ts";
 import type {BoardDocument,Id} from "../core/document.ts";
 import {CanvasView} from "../renderers/canvas2d/canvas.ts";
+import {prepareWriting} from "./handwriting.ts";
 import {renderMindMapSvg} from "../renderers/mindmap-svg.ts";
 import {buildScene} from "../scene/board.ts";
 import {topicPlacement} from "../scene/topic-placement.ts";
@@ -45,7 +46,7 @@ async function powerPointMindMap(canvas:HTMLCanvasElement,title:string,backgroun
 export async function renderMindMapExport(doc:BoardDocument,id:Id,format:MindMapExportFormat){
   const map=doc.objects[id];
   if(map?.kind!=="mindmap")throw new Error(tr("找不到要导出的脑图。"));
-  await document.fonts.ready;
+  await Promise.all([document.fonts.ready,prepareWriting(doc.theme)]);
   const [worldGroup]=buildScene(doc,undefined,[id]);
   const group=topicPlacement(worldGroup)?.local??worldGroup;
   const title=map.topics[map.rootId].text.toWellFormed().replace(/[\u0000-\u001f\ufffe\uffff]/g," ").trim()||tr("脑图");

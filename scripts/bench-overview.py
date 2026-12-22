@@ -533,7 +533,7 @@ def main():
     parser.add_argument("previews", type=Path, nargs="+")
     parser.add_argument("--frames", type=int, default=96)
     parser.add_argument("--runs", type=int, default=2)
-    parser.add_argument("--drawing-theme", choices=["paper", "sketch", "press", "mist", "blueprint", "ink", "marker"], default="paper")
+    parser.add_argument("--drawing-theme", choices=["paper", "sketch", "press", "block", "mist", "blueprint", "ink", "marker"], default="paper")
     parser.add_argument("--detail", action="store_true", help="Also measure pan and zoom at 100%% with full drawing detail")
     parser.add_argument("--profile", action="store_true")
     parser.add_argument("--hide-meter", action="store_true")
