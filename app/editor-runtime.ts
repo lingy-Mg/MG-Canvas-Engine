@@ -1245,13 +1245,15 @@ function updateSelectionControls(change?:ChangeSet) {
     }
     add("group",tr("分组"),box);inside.append(box);
   }
+  let font:ReturnType<typeof selectionFont>;
   if(!editor.selectionLocked&&editor.selectedIds.length&&!(item&&(isCard(item)||item.kind==="text"||item.kind==="table"))){
     const topic=item?.kind==="mindmap"&&!batchTopics?focusedMapTopic(item):undefined;
     const live=liveProperties(editor,node("form",undefined,"font-properties"),()=>enabled()&&!lockControlsBusy()&&!mindDraft);
     const section=!desktop&&item?.kind==="mindmap"?(sections.find(s=>s.key==="appearance")??sections[0]):undefined;
     const parent=section?node("div"):live.form;
     if(section)live.form.append(parent);
-    if(selectionFont(editor,live,topic?.topicId,parent)){
+    font=selectionFont(editor,live,topic?.topicId,parent);
+    if(font){
       auxiliaryProperties.push(live.dispose);
       if(desktop)inside.prepend(live.form);
       else if(section)section.parts.unshift(parent);
@@ -1290,7 +1292,7 @@ function updateSelectionControls(change?:ChangeSet) {
     }
     const retainedScope=map&&outlineEditor.active?desktopProperties.mindScope:undefined;
     const defaultScope=retainedScope??(map&&(!topic||topic.topicId===map.rootId)?"map":undefined);
-    desktopProperties.mount(owner,inside,pages,Boolean(map),defaultScope);
+    desktopProperties.mount(owner,inside,pages,Boolean(map),defaultScope,map?font?.setScope:undefined);
     syncPropertyHeading();
     mindPanelAvailable=true;syncMindPanel();
     if(focused)matchingControl(mindPanel,focused)?.focus({preventScroll:true});

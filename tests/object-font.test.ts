@@ -11,7 +11,7 @@ import {createCalendar} from "../features/calendar.ts";
 import {newCard} from "../features/card-content.ts";
 import {newComponent,presets,type InsertKind} from "../features/components.ts";
 import {AssetVault} from "../features/image-assets.ts";
-import {planSelectionFont,selectionFamily} from "../features/object-font.ts";
+import {mindFontTopics,planSelectionFont,selectionFamily} from "../features/object-font.ts";
 import {createSection} from "../features/sections.ts";
 import {createTable,formatCells} from "../features/table.ts";
 import {encodeProject,decodeProject} from "../platform/project.ts";
@@ -116,7 +116,7 @@ test("mixed selection changes all text surfaces together, including literal stic
   e.redo();assert.equal(selectionFamily(e.doc,ids,all),local);
 });
 
-test("one branch has an independent font, resetting it removes the override, both old and editable projects reopen",()=>{
+test("one topic has an independent font, resetting it removes the override, both old and editable projects reopen",()=>{
   const map=demo.objects["mind-room"] as MindMap,ids=[map.id],topics=new Map([[map.id,new Set(["child-a"])]]);
   const updated=planSelectionFont(demo,ids,topics,"kaiti")!.get(map.id) as MindMap;
   const doc={...demo,objects:{...demo.objects,[map.id]:updated}};
@@ -127,6 +127,36 @@ test("one branch has an independent font, resetting it removes the override, bot
   roundTrip(doc);
   assert.deepEqual(planSelectionFont(doc,ids,topics,"system")!.get(map.id),map);
   assert.equal(planSelectionFont(demo,ids,new Map([[map.id,new Set(["missing"])]]),local),undefined);
+});
+
+test("mind font scopes read and update the same topics through nested folds",()=>{
+  const base=demo.objects["mind-room"] as MindMap,ids=[base.id];
+  const map:MindMap={...base,topics:{...base.topics,
+    "child-a":{...base.topics["child-a"],childIds:["nested"],collapsed:true},
+    nested:{id:"nested",text:"二级",childIds:["deep"],collapsed:true},
+    deep:{id:"deep",text:"三级",childIds:[],collapsed:false,appearance:{fill:"#abcdef",fontFamily:"kaiti"}},
+  }};
+  const doc={...demo,objects:{...demo.objects,[map.id]:map}};
+  const single=mindFontTopics(map,"child-a","topic"),branch=mindFontTopics(map,"child-a","branch");
+  const whole=mindFontTopics(map,"child-a","map");
+  assert.equal(selectionFamily(doc,ids,single),"system");
+  assert.equal(selectionFamily(doc,ids,branch),undefined);
+  const updated=planSelectionFont(doc,ids,branch,"simhei")!.get(map.id) as MindMap;
+  const styled={...doc,objects:{...doc.objects,[map.id]:updated}};
+  assert.equal(updated.topics["child-a"].collapsed,true);
+  assert.equal(updated.topics.nested.collapsed,true);
+  assert.equal(updated.topics["child-a"].appearance?.fontFamily,"simhei");
+  assert.equal(updated.topics.nested.appearance?.fontFamily,"simhei");
+  assert.deepEqual(updated.topics.deep.appearance,{fill:"#abcdef",fontFamily:"simhei"});
+  assert.equal(updated.topics["child-b"],map.topics["child-b"]);
+  assert.equal(updated.topics[map.rootId],map.topics[map.rootId]);
+  assert.equal(selectionFamily(styled,ids,branch),"simhei");
+  assert.equal(selectionFamily(styled,ids,whole),undefined);
+  assert.equal(planSelectionFont(styled,ids,branch,"simhei")!.size,0);
+  roundTrip(styled);
+  const unified=planSelectionFont(styled,ids,whole,"simsun")!.get(map.id) as MindMap;
+  for(const topic of Object.values(unified.topics))assert.equal(topic.appearance?.fontFamily,"simsun");
+  assert.deepEqual(planSelectionFont(styled,ids,mindFontTopics(updated,map.rootId,"branch"),"simsun")!.get(map.id),unified);
 });
 
 test("every control retains bindings, supports font, position and dimensions, and round-trips",()=>{

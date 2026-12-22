@@ -4192,6 +4192,60 @@ def verify_mixed_tools(page, invoke):
     page.keyboard.press("Escape")
 
 
+def verify_mindmap_fonts(page, invoke, click_topic):
+    panel = page.locator("#mind-quick-panel")
+    picker = panel.locator(".font-picker:visible")
+    summary = picker.locator("summary")
+    canvas = page.locator("#canvas")
+
+    def check_fonts(root, branch, first, second, leaf):
+        objects = project_payload(invoke("snapshot")["encoded"])["document"]["objects"]
+        topics = objects["map"]["topics"]
+        assert topics["branch"]["collapsed"] and "fontFamily" not in objects["note"]
+        actual = {key: topic.get("appearance", {}).get("fontFamily") for key, topic in topics.items()}
+        assert actual == dict(root=root, branch=branch, first=first, second=second, leaf=leaf), actual
+
+    def choose(family):
+        summary.click()
+        if family:
+            picker.locator(f'.font-quick input[value="{family}"]').check()
+        else:
+            picker.locator(".font-default").click()
+        summary.click()
+
+    click_topic(0, 0)
+    expect(panel.locator('[data-scope="map"]')).to_have_attribute("aria-pressed", "true")
+    expect(summary.locator("span").first).to_have_text("整图字体")
+    choose("simhei")
+    check_fonts(*(["simhei"] * 5))
+    click_topic(216, -28.5)
+    tab = panel.get_by_role("button", name="主题", exact=True)
+    tab.click()
+    expect(summary.locator("span").first).to_have_text("主题字体")
+    choose("kaiti")
+    check_fonts("simhei", "kaiti", "simhei", "simhei", "simhei")
+    tab.press("ArrowRight")
+    expect(summary.locator("span").first).to_have_text("分支字体")
+    expect(summary.locator("strong")).to_have_text("不同字体")
+    choose("kaiti")  # The parent already uses this family, its hidden children do not.
+    check_fonts("simhei", "kaiti", "kaiti", "kaiti", "simhei")
+    canvas.press("Control+z")
+    check_fonts("simhei", "kaiti", "simhei", "simhei", "simhei")
+    expect(summary.locator("strong")).to_have_text("不同字体")
+    canvas.press("Control+y")
+    expect(summary.locator("strong")).to_have_text("楷体")
+    panel.get_by_role("button", name="整图", exact=True).click()
+    expect(summary.locator("strong")).to_have_text("不同字体")
+    choose("simsun")
+    check_fonts(*(["simsun"] * 5))
+    panel.get_by_role("button", name="分支", exact=True).click()
+    choose(None)
+    check_fonts("simsun", None, None, None, "simsun")
+    for _ in range(5):
+        canvas.press("Control+z")
+    check_fonts(*([None] * 5))
+
+
 def verify_mindmap_completion(page, invoke):
     def loaded_export_modules():
         return page.evaluate("""() => performance.getEntriesByType('resource')
@@ -4250,6 +4304,7 @@ def verify_mindmap_completion(page, invoke):
         item.click()
         expect(canvas).to_be_focused()
 
+    verify_mindmap_fonts(page, invoke, click_topic)
     click_topic(216, 28.5, button="right")
     open_menu_group(page, "图层")
     expect(page.get_by_role("separator", name="整张脑图的图层顺序")).to_be_visible()

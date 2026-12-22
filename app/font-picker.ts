@@ -1,5 +1,7 @@
 import {language,tr} from "./i18n.ts";
-import {hasFont,planSelectionFont,selectionFamily} from "../features/object-font.ts";
+import {hasFont,mindFontTopics,planSelectionFont,selectionFamily,type MindFontScope} from "../features/object-font.ts";
+import type {BoardDocument} from "../core/document.ts";
+import type {PropertyScope} from "./desktop-properties.ts";
 import type {EditorSession} from "../session/editor.ts";
 import {syncPropertyInputs,type LiveProperties} from "./property-draft.ts";
 import {propertyWidget} from "./property-view.ts";
@@ -15,10 +17,9 @@ export function refreshFontPickers(root:HTMLElement){
   for(const el of root.querySelectorAll(".font-picker"))pickers.get(el)?.();
 }
 
-export function fontPicker(parent:HTMLElement,initial:TextFamily,onChange:(input:HTMLElement)=>void,scope?:string){
+export function fontPicker(parent:HTMLElement,initial:TextFamily,onChange:(input:HTMLElement)=>void){
   const details=propertyWidget(parent,{kind:"font",initial}) as HTMLDetailsElement;
   const summary=details.querySelector("summary")!,name=summary.querySelector("strong")!;
-  if(scope)summary.querySelector("span")!.textContent=scope+tr("字体");
   const sample=details.querySelector<HTMLElement>(".font-sample")!;
   const quick=details.querySelector<HTMLElement>(".font-quick")!;
   const follow=details.querySelector<HTMLButtonElement>(".font-default")!;
@@ -81,7 +82,8 @@ export function fontPicker(parent:HTMLElement,initial:TextFamily,onChange:(input
     });
     showChoice();
   }
-  function set(family?:TextFamily){
+  function set(family?:TextFamily,scope?:string){
+    if(scope)summary.querySelector("span")!.textContent=scope+(language()==="en"?" ":"")+tr("字体");
     selected=family;
     showChoice();
   }
@@ -167,12 +169,21 @@ export function fontPicker(parent:HTMLElement,initial:TextFamily,onChange:(input
 
 export function selectionFont(editor:EditorSession,live:LiveProperties,topicId?:string,parent:HTMLElement=live.form){
   const ids=editor.selectedIds.filter(id=>hasFont(editor.doc.objects[id]));
-  if(!ids.length)return false;
-  const topics=topicId?new Map([[ids[0],new Set([topicId])]]):editor.selectedTopics;
-  const read=()=>selectionFamily(editor.doc,ids,topics);
-  const scope=ids.length===1&&editor.doc.objects[ids[0]].kind==="mindmap"?(topics.size?language()==="en"?"Topic":"主题":tr("整图")):"";
+  if(!ids.length)return;
+  const mind=ids.length===1&&editor.doc.objects[ids[0]].kind==="mindmap";
+  let scope:MindFontScope=topicId||editor.selectedTopics.size?"topic":"map";
+  let label=mind?(scope==="map"?tr("整图"):language()==="en"?"Topic":"主题"):"";
+  function topics(doc:BoardDocument){
+    const item=doc.objects[ids[0]];
+    return topicId&&item.kind==="mindmap"?mindFontTopics(item,topicId,scope):editor.selectedTopics;
+  }
+  const read=()=>selectionFamily(editor.doc,ids,topics(editor.doc));
   const picker=fontPicker(parent,read()??"system",el=>live.write(el,"修改字体",
-    doc=>planSelectionFont(doc,ids,topics,picker.value),false),scope);
-  live.watch(()=>picker.set(read()));
-  return true;
+    doc=>planSelectionFont(doc,ids,topics(doc),picker.value),false));
+  live.watch(()=>picker.set(read(),label));
+  return {setScope(page:PropertyScope){
+    scope=page.key==="map"?"map":page.key==="structure"?"branch":"topic";
+    label=page.label;
+    live.sync();
+  }};
 }

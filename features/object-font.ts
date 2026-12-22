@@ -1,11 +1,21 @@
-import {isCard,type BoardDocument,type BoardObject,type Id} from "../core/document.ts";
+import {isCard,type BoardDocument,type BoardObject,type Id,type MindMap} from "../core/document.ts";
 import {isTextFamily,type TextFamily} from "../core/text-style.ts";
 import {withTopicAppearances} from "./mindmap.ts";
+import {branchSelection} from "./mindmap-branches.ts";
 import {fittedCard} from "./card-content.ts";
 import {planTextStyle} from "./standalone.ts";
 import {formatCells,rangeFormatting} from "./table.ts";
 
 type TopicSelection=ReadonlyMap<Id,ReadonlySet<Id>>;
+export type MindFontScope="topic"|"branch"|"map";
+
+export function mindFontTopics(map:MindMap,topicId:Id,scope:MindFontScope):TopicSelection{
+  if(scope==="map")return new Map();
+  const selected=new Set([topicId]);
+  const ids=scope==="branch"?branchSelection(map,selected)?.all:selected;
+  return new Map([[map.id,ids??new Set<Id>()]]);
+}
+
 export function hasFont(item:BoardObject){
   return item.kind!=="image"&&item.kind!=="ink"&&item.kind!=="path";
 }

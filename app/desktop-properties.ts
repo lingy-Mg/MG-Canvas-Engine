@@ -39,6 +39,7 @@ export class DesktopProperties{
   private scopes:PropertyScope[]=[];
   private owner="";
   private active="";
+  private onScopeChange?:(scope:PropertyScope)=>void;
   private gap="24";
   private scroll=new Map<string,number>();
   get mindScope(){return this.mind?this.active:undefined;}
@@ -62,10 +63,11 @@ export class DesktopProperties{
   }
   clear(){
     this.all=[];this.sections=[];this.scopes=[];this.owner="";this.active="";
+    this.onScopeChange=undefined;
     this.scroll.clear();
     this.buttons.replaceChildren();this.fields.replaceChildren();
   }
-  mount(owner:string,content:HTMLElement,sections:ObjectSection[],mind:boolean,initial?:string){
+  mount(owner:string,content:HTMLElement,sections:ObjectSection[],mind:boolean,initial?:string,onScopeChange?:(scope:PropertyScope)=>void){
     const same=this.owner===owner;
     if(same){
       this.scroll.set(this.active,this.fields.scrollTop);
@@ -76,6 +78,7 @@ export class DesktopProperties{
     if(gap)gap.value=this.gap;
     const selected=same?this.active:initial;
     this.active="";
+    this.onScopeChange=onScopeChange;
     this.owner=owner;
     this.all=sections;this.mind=mind;
     this.fields.replaceChildren(content);
@@ -112,8 +115,11 @@ export class DesktopProperties{
     }
     for(const section of this.sections)for(const part of section.parts)
       part.toggleAttribute("data-scope-hidden",!page.sections.includes(section.key));
-    if(this.active!==page.key)this.fields.scrollTop=this.scroll.get(page.key)??0;
-    this.active=page.key;
+    if(this.active!==page.key){
+      this.active=page.key;
+      this.onScopeChange?.(page);
+      this.fields.scrollTop=this.scroll.get(page.key)??0;
+    }
     return true;
   }
   focus(){
