@@ -7,7 +7,7 @@ import subprocess
 from tempfile import TemporaryDirectory
 
 from playwright.sync_api import expect, sync_playwright
-from workspace_browser_controls import open_mind_section, open_object_actions, open_object_menu, open_object_section, set_workspace_theme
+from workspace_browser_controls import open_menu_group, open_mind_section, open_object_actions, open_object_menu, open_object_section, set_workspace_theme
 from project_test_utils import project_payload
 
 
@@ -108,9 +108,10 @@ def run(page,preview,shots):
             expect(bar.get_by_role("button", name=label, exact=True)).to_be_hidden()
         menu=open_object_menu(p)
         command={"text":"转换为便签","sticky":"设为无底色","markdown":"转换为脑图"}[kind]
-        expect(menu.get_by_role("menuitem",name=command,exact=True)).to_be_enabled()
+        expect(open_menu_group(p,"编辑与属性").get_by_role("menuitem",name=command,exact=True)).to_be_enabled()
+        p.keyboard.press("Escape")
         if shots:p.screenshot(path=shots/f"context-menu-{kind}.png")
-        menu.get_by_role("menuitem",name="图层顺序",exact=True).press("ArrowRight")
+        menu.get_by_role("menuitem",name="图层",exact=True).press("ArrowRight")
         expect(p.locator("#arrange-submenu").get_by_role("menuitem",name="置于顶层")).to_be_visible()
         p.keyboard.press("Escape")
         expect(menu.get_by_text("变换…",exact=True)).to_have_count(0)
@@ -289,7 +290,7 @@ def migrated(p,shots):
         p.locator("#redo").click();assert state(id)==after,(field,"redo")
     choose(p,"qa-picture");menu=open_object_menu(p);submenu=p.locator("#arrange-submenu")
     shadow=submenu.get_by_role("menuitemcheckbox",name="图片阴影");lock=submenu.get_by_role("menuitemcheckbox",name="锁定比例")
-    picture_options=menu.get_by_role("menuitem",name="图片选项",exact=True)
+    picture_options=menu.get_by_role("menuitem",name="编辑与属性",exact=True)
     expect(menu.get_by_text("变换…",exact=True)).to_have_count(0)
     expect(bar).to_be_hidden()
     if shots:p.screenshot(path=shots/"image-context-menu.png")
@@ -373,11 +374,12 @@ def migrated(p,shots):
     p.locator("#undo").click();assert [state(k) for k in ids]==before
     align=open_object_menu(p).get_by_role("menuitem",name="对齐与分布")
     align.click();expect(submenu.get_by_role("menuitem",name="水平居中")).to_be_enabled()
-    expect(submenu.get_by_role("menuitem",name="水平等距分布")).to_be_disabled()
+    expect(submenu.get_by_role("menuitem",name="水平等距分布")).to_have_count(0)
     p.keyboard.press("ArrowLeft");expect(align).to_be_focused()
-    menu.get_by_role("menuitem",name="创建分组").click()
+    open_menu_group(p,"分组与区域").get_by_role("menuitem",name="创建分组").click()
     assert export(p)["document"]["flowGroups"]["members"]
-    open_object_menu(p).get_by_role("menuitem",name="取消分组").click()
+    open_object_menu(p)
+    open_menu_group(p,"分组与区域").get_by_role("menuitem",name="取消分组").click()
     for id,group in [("flow-submit","外观"),("flow-first","端点与折点"),("open-path","路径样式"),("sample-ink","笔迹样式")]:
         p.set_viewport_size({"width":320,"height":640});p.locator("#fit").click();choose(p,id)
         open_group(group)

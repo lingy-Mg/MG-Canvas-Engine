@@ -5,7 +5,7 @@ from pathlib import Path
 
 from project_test_utils import project_payload
 from playwright.sync_api import expect, sync_playwright
-from workspace_browser_controls import open_header_disclosure, open_mind_section, set_workspace_theme
+from workspace_browser_controls import open_header_disclosure, open_menu_group, open_mind_section, set_workspace_theme
 
 
 def check(page, preview, shots):
@@ -242,7 +242,9 @@ def check(page, preview, shots):
     locked_note.press("Escape")
     expect(row("calendar")).to_be_focused()
     row("calendar").click(button="right")
-    expect(page.get_by_role("menuitem", name="编辑文字")).to_be_disabled()
+    expect(page.get_by_role("menuitem", name="编辑与属性")).to_have_count(0)
+    expect(page.get_by_role("menuitem", name="剪切分支")).to_be_disabled()
+    open_menu_group(page, "Markdown")
     page.get_by_role("menuitem", name="复制此分支为 Markdown").click()
     assert page.evaluate("outlineClipboard").startswith("# DeskFLOW")
     expect(row("calendar")).to_be_focused()
@@ -401,6 +403,7 @@ def check(page, preview, shots):
     expect(workbench.get_by_role("status")).to_contain_text("已复制为 Markdown")
     assert page.evaluate("outlineClipboard").startswith("# 归档\n")
     row("archive").press("Shift+F10")
+    open_menu_group(page, "Markdown")
     page.get_by_role("menuitem", name="复制整张脑图为 Markdown").click()
     assert page.evaluate("outlineClipboard").startswith("# 会议室预约\n")
     set_workspace_theme(page, "light")
@@ -437,7 +440,11 @@ def check(page, preview, shots):
     assert button("脑图").evaluate("b => document.elementFromPoint(b.getBoundingClientRect().x + 5, b.getBoundingClientRect().y + 5) === b")
     button("更多").click()
     expect(page.get_by_role("menuitem", name="定位到脑图")).to_be_visible()
-    expect(page.get_by_role("menuitem", name="撤销", exact=True)).to_be_visible()
+    if workbench.locator('button[aria-label="撤销"]:enabled,button[aria-label="重做"]:enabled').count():
+        expect(open_menu_group(page, "撤销与重做").get_by_role("menuitem", name="撤销", exact=True)).to_be_visible()
+        page.keyboard.press("Escape")
+    else:
+        expect(page.get_by_role("menuitem", name="撤销与重做")).to_have_count(0)
     page.keyboard.press("Escape")
     screenshot("mind-outline-narrow")
     touch = page.context.new_cdp_session(page)
@@ -476,6 +483,7 @@ def check(page, preview, shots):
     touch.send("Emulation.setTouchEmulationEnabled", {"enabled": False})
     touch.detach()
     button("更多").click()
+    open_menu_group(page, "Markdown")
     page.get_by_role("menuitem", name="转换为 Markdown 文档").click()
     expect(workbench).to_be_hidden()
     assert current()["kind"] == "shape"

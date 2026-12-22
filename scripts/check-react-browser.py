@@ -15,12 +15,13 @@ import xml.etree.ElementTree as ET
 import zipfile
 
 from playwright.sync_api import expect, sync_playwright
-from workspace_browser_controls import open_header_disclosure, open_object_menu, open_object_section
+from workspace_browser_controls import open_header_disclosure, open_menu_group, open_object_menu, open_object_section
 from project_test_utils import project_payload
 from markdown_math_browser import verify_latex_switches, verify_markdown_math
 from shared_workspace_browser import verify_shared_workbench
 from animated_images_browser import verify_desktop_animation, verify_startup_media, wait_media
 from inline_board_browser import verify_inline_board
+from context_menu_browser import verify_context_menus
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -461,7 +462,8 @@ def verify_flow_images(context, url):
     if not layer.is_visible():
         page.locator("#toggle-layers").click()
     original, link = selection()
-    menu = open_object_menu(page, source=layer)
+    open_object_menu(page, source=layer)
+    menu = open_menu_group(page, "编辑与属性")
     expect(page.locator("#text-format-bar")).to_be_hidden()
     svg = b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 40"><rect width="80" height="40" fill="#d21f57"/></svg>'
     with page.expect_file_chooser() as chooser:
@@ -485,7 +487,7 @@ def verify_flow_images(context, url):
     reopen(saved)
     assert selection()[0].get("assetId")
     layer.click(button="right")
-    page.get_by_role("menuitem", name="节点图片", exact=True).click()
+    open_menu_group(page, "编辑与属性")
     page.get_by_role("menuitem", name="移除节点图片").click()
     assert selection() == [original, link]
     canvas.press("Control+z")
@@ -526,7 +528,7 @@ def verify_html_export(browser, url):
         if not layer.is_visible():
             page.locator("#toggle-layers").click()
         layer.click(button="right")
-        page.get_by_role("menuitem", name="更多操作", exact=True).click()
+        open_menu_group(page, "图层")
         page.get_by_role("menuitem", name="隐藏此层").click()
         open_header_disclosure(page, "file-history")
         with page.expect_download() as result:
@@ -686,7 +688,7 @@ def verify_png_export(context, url):
     if not layer.is_visible():
         page.locator("#toggle-layers").click()
     layer.click(button="right")
-    page.get_by_role("menuitem", name="更多操作", exact=True).click()
+    open_menu_group(page, "图层")
     page.get_by_role("menuitem", name="隐藏此层").click()
     page.locator("#canvas").focus()
     page.locator("#zoom-in").click()
@@ -871,6 +873,7 @@ def verify_shape_default(page):
 def verify_right_pan(page):
     seed = {"format": "mg-canvas.project", "version": 3, "id": "right-pan-qa", "objects": [
         {"id": "node", "kind": "shape", "at": {"x": 0, "y": 0}, "width": 160, "height": 100, "label": "流程"},
+        {"id": "peer", "kind": "shape", "at": {"x": 240, "y": 0}, "width": 160, "height": 100, "label": "下一步"},
     ]}
     page.locator("#project-picker").set_input_files({
         "name": "right-pan.mgcanvas", "mimeType": "application/json", "buffer": json.dumps(seed).encode(),
@@ -924,7 +927,7 @@ def verify_right_pan(page):
 
     canvas.press("v")
     page.mouse.click(x + 60, y + 38, button="right")
-    layers = menu.get_by_role("menuitem", name="图层顺序", exact=True)
+    layers = menu.get_by_role("menuitem", name="图层", exact=True)
     check_native_menu_blocked(layers)
     layers.focus()
     page.keyboard.press("ArrowRight")
@@ -936,10 +939,10 @@ def verify_right_pan(page):
     expect(menu).to_be_visible()
     page.keyboard.press("Escape")
     expect(layers).to_be_focused()
-    menu.get_by_role("menuitem", name="更多操作").click()
+    open_menu_group(page, "编辑与属性")
     expect(submenu.get_by_role("menuitem", name="返回", exact=True)).to_be_hidden()
-    expect(submenu.get_by_role("menuitem", name="删除所选对象")).to_have_count(1)
-    expect(submenu.get_by_role("menuitem").last).to_have_accessible_name("删除所选对象")
+    expect(submenu.get_by_role("menuitem", name="删除所选对象")).to_have_count(0)
+    expect(menu.get_by_role("menuitem").last).to_have_accessible_name("删除所选对象")
     page.keyboard.press("Escape")
     page.keyboard.press("Escape")
     expect(menu).to_be_hidden()
@@ -958,8 +961,9 @@ def verify_right_pan(page):
     expect(menu).to_be_hidden()
     page.mouse.move(blank[0] + 1, blank[1])
     page.mouse.up(button="right")
-    expect(menu.get_by_role("menuitem", name="添加流程节点")).to_be_visible()
+    expect(open_menu_group(page, "在此添加").get_by_role("menuitem", name="添加流程节点")).to_be_visible()
     assert read()["viewport"] == after["viewport"]
+    page.keyboard.press("Escape")
     page.keyboard.press("Escape")
 
 
@@ -1959,9 +1963,8 @@ def verify_layout_guides(context, url):
     canvas.press("Control+z")
     assert geometry() == original
     canvas.press("Control+a")
-    menu = open_object_menu(page)
-    menu.get_by_role("menuitem", name="对齐与分布", exact=True).click()
-    submenu = page.locator("#arrange-submenu")
+    open_object_menu(page)
+    submenu = open_menu_group(page, "尺寸与排布")
     submenu.locator('[data-arrange="stack-y"]').click()
     assert geometry() == [(0, 0, 300, 100), (0, 173, 300, 100), (0, 346, 300, 100)]
     canvas.press("Control+z")
@@ -3459,7 +3462,7 @@ def verify_layer_order(page, invoke):
     menu = page.locator("#arrange-menu")
     trigger = page.get_by_role("button", name="图层顺序", exact=True)
     submenu = page.locator("#arrange-submenu")
-    layer_order = menu.get_by_role("menuitem", name="图层顺序", exact=True)
+    layer_order = menu.get_by_role("menuitem", name="图层", exact=True)
 
     def right_click(x, y):
         view = invoke("call", name="canvas_read")["viewport"]
@@ -3506,7 +3509,7 @@ def verify_layer_order(page, invoke):
     expect(panel.locator("#mind-panel-title")).to_have_text("独立图片属性")
     expect(panel.locator("[data-scope]")).to_have_count(0)
     expect(menu.get_by_text("变换…", exact=True)).to_have_count(0)
-    expect(menu.get_by_role("menuitem", name="图层顺序")).to_be_visible()
+    expect(menu.get_by_role("menuitem", name="图层", exact=True)).to_be_visible()
     page.keyboard.press("Escape")
     enabled = picture.get("shadow", True)
     toolbar = page.locator("#text-format-bar")
@@ -3554,7 +3557,7 @@ def verify_layer_order(page, invoke):
     canvas.press("Shift+BracketRight")
     check_order("memo", "guide", "picture")
     right_click(92, 120)
-    menu.get_by_role("menuitem", name="图层顺序", exact=True).click()
+    open_menu_group(page, "图层")
     page.locator("#arrange-submenu").get_by_role("menuitem", name="置于底层").click()
     after = check_order("picture", "memo", "guide")
     assert after["document"]["objects"] == before["document"]["objects"]
@@ -4075,7 +4078,7 @@ def verify_mixed_tools(page, invoke):
     expect(bar).to_be_hidden()
     canvas.press("Shift+F10")
     menu = page.locator("#arrange-menu")
-    expect(menu.get_by_role("menuitem", name="复制笔迹")).to_be_enabled()
+    expect(menu.get_by_role("menuitem", name="创建副本")).to_be_enabled()
     expect(menu.get_by_role("menuitem", name="删除所选对象")).to_be_enabled()
     page.keyboard.press("Escape")
 
@@ -4139,6 +4142,7 @@ def verify_mindmap_completion(page, invoke):
         expect(canvas).to_be_focused()
 
     click_topic(216, 28.5, button="right")
+    open_menu_group(page, "图层")
     expect(page.get_by_role("separator", name="整张脑图的图层顺序")).to_be_visible()
     page.get_by_role("menuitem", name="置于顶层").click()
     reordered = project_payload(invoke("snapshot")["encoded"])["document"]
@@ -4817,6 +4821,8 @@ def verify_web(browser):
             assert address.startswith("http://127.0.0.1:")
             with browser.new_context(reduced_motion="reduce") as context:
                 verify_dock_customization(context, address)
+            with browser.new_context(reduced_motion="reduce") as context:
+                verify_context_menus(context, address)
             with browser.new_context(reduced_motion="reduce") as context:
                 verify_creation_settings(context, address)
             with browser.new_context(accept_downloads=True) as context:

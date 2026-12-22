@@ -28,6 +28,8 @@ export function GlyphLibrary(){
   <symbol id="glyph-settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="m10 3-.7 2.5-2 1.2-2.5-.7-2 3.4 1.9 1.8v2.4l-1.9 1.8 2 3.4 2.5-.7 2 1.2.7 2.7h4l.7-2.7 2-1.2 2.5.7 2-3.4-1.9-1.8v-2.4l1.9-1.8-2-3.4-2.5.7-2-1.2L14 3z"/></symbol>
   <symbol id="glyph-save" viewBox="0 0 24 24"><path d="M4 4h13l3 3v13H4zM8 4v6h8V4M8 20v-6h8v6"/></symbol>
   <symbol id="glyph-layers" viewBox="0 0 24 24"><path d="m12 3 9 5-9 5-9-5 9-5Zm-9 9 9 5 9-5M3 16l9 5 9-5"/></symbol>
+  <symbol id="glyph-visibility" viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></symbol>
+  <symbol id="glyph-component" viewBox="0 0 24 24"><path d="m12 2 4 4-4 4-4-4Zm0 12 4 4-4 4-4-4ZM6 8l4 4-4 4-4-4Zm12 0 4 4-4 4-4-4Z"/></symbol>
   <symbol id="glyph-sliders" viewBox="0 0 24 24"><path d="M4 6h6m4 0h6M4 12h12m4 0h0M4 18h3m4 0h9M10 3v6m6 0v6m-9 0v6"/></symbol>
   <symbol id="glyph-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
   <symbol id="glyph-sparkles" viewBox="0 0 24 24"><path d="M10 3c0 5-2 7-7 7 5 0 7 2 7 7 0-5 2-7 7-7-5 0-7-2-7-7Zm8 10c0 3-1 4-4 4 3 0 4 1 4 4 0-3 1-4 4-4-3 0-4-1-4-4ZM19 3v4m-2-2h4"/></symbol>

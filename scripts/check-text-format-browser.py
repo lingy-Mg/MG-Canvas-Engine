@@ -301,7 +301,7 @@ def other_panels(page):
             elif name!="imageAspectLock":group(page,{"radius":"外观","strokeWidth":"外观","connectorRoute":"连线样式","selectedInkWidth":"笔迹样式"}.get(name,"路径样式"))
             if name=="imageAspectLock":
                 shell=open_object_menu(page)
-                shell.get_by_role("menuitem",name="图片选项").click()
+                shell.get_by_role("menuitem",name="编辑与属性").click()
                 shell=page.locator("#arrange-submenu")
                 field=shell.get_by_role("menuitemcheckbox",name="锁定比例")
             else:

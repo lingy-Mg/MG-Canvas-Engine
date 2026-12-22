@@ -170,7 +170,8 @@ def check_hover(board):
     group=fixture("M5X-Flow-Groups.mgcanvas")["document"]["objects"]["a"]
     x=group["at"]["x"]+group["width"]/2;y=group["at"]["y"]+group["height"]/2
     board.hover(x,y,"roundRect")
-    assert page.evaluate("hovers.filter(n=>n==='roundRect').length")>=2
+    # One selection unit paints a single outer contour even with many members.
+    assert page.evaluate("hovers.filter(n=>n==='roundRect').length")==1
     board.click(x,y);assert len(board.selection())>=3
     print("Hover verified for rotated images, shapes, overlapping objects, text, document, sticky, table, topic, connector, cubic path, ink and group in both themes.")
 
@@ -202,6 +203,7 @@ def record_motion(board, output):
     board.frame()
     page.mouse.click(*board.at(-205,-32),button="right")
     page.evaluate("labels.length=0")
+    page.get_by_role("menuitem", name="尺寸与排布", exact=True).click()
     page.locator('[data-flow-layout="true"]').click()
     page.wait_for_timeout(640)
     assert page.evaluate("['收集需求','交付','评审'].some(s=>new Set(labels.filter(p=>p.text===s).map(p=>Math.round(p.x)+','+Math.round(p.y))).size>2)")

@@ -172,12 +172,12 @@ def run(browser, preview, seed_clipboard=None, output=None, routes=((1,"file"),(
                     expect(p.locator(f'#layers [data-id="{iid}"]')).to_have_attribute("aria-pressed","true")
                     frame(p);selected=picture(p)
                     # Corner resize grip contains both its theme accent and its opaque handle fill.
-                    accent,handle=((163,67,22),(255,255,255)) if theme=="light" else ((255,172,114),(36,36,39))
+                    accent,handle=((181,66,0),(255,255,255)) if theme=="light" else ((255,145,77),(36,36,39))
                     rx,ry=int(e),int(f);pad=7*ratio
                     detail=set(selected.crop((rx-pad,ry-pad,rx+pad,ry+pad)).getdata())
                     assert accent in detail and handle in detail,(theme,phase,detail)
                     menu=open_object_menu(p)
-                    menu.get_by_role("menuitem",name="图片选项",exact=True).click()
+                    menu.get_by_role("menuitem",name="编辑与属性",exact=True).click()
                     shadow=p.locator("#arrange-submenu").get_by_role("menuitemcheckbox",name="图片阴影")
                     expect(shadow).to_be_checked();shadow.click()
                     canvas.click(position={"x":12,"y":135});frame(p);without=picture(p)

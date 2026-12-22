@@ -31,6 +31,11 @@ def open_object_menu(page, *, source=None, position=None):
     return page.locator("#arrange-menu")
 
 
+def open_menu_group(page, name):
+    page.locator("#arrange-menu").get_by_role("menuitem", name=name, exact=True).click()
+    return page.locator("#arrange-submenu")
+
+
 def open_object_section(page, name):
     bar = page.locator("#text-format-bar")
     trigger = bar.get_by_role("button", name=name, exact=True)
@@ -40,13 +45,13 @@ def open_object_section(page, name):
     if trigger.is_visible():
         trigger.click()
     else:
-        open_object_menu(page).get_by_role("menuitem", name=name+"…", exact=True).click()
+        open_object_actions(page).get_by_role("menuitem", name=name+"…", exact=True).click()
     return fields
 
 
 def open_object_actions(page):
-    open_object_menu(page).get_by_role("menuitem", name="更多操作", exact=True).click()
-    return page.locator("#arrange-submenu")
+    open_object_menu(page)
+    return open_menu_group(page, "编辑与属性")
 
 
 def open_mind_section(page, name):

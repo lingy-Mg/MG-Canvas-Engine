@@ -31,18 +31,24 @@ import {ElementNotes} from "./ElementNotes.tsx";
 
 function ContextMenu({submenu=false}:{submenu?:boolean}){
   const ui=useWorkspace(),items=useView(submenu?ui.submenu:ui.menu);
+  const quick=items.filter(item=>item.quick).length;
   // A late contextmenu can land on the menu that pointerup just opened under the cursor.
   return <Control as="div" id={submenu?"arrange-submenu":"arrange-menu"} className="arrange-menu" role="menu" aria-label="画布操作" tabIndex={-1} hidden
+    style={quick?{gridTemplateColumns:`repeat(${quick},minmax(0,1fr))`}:undefined}
     onContextMenuCapture={event=>event.preventDefault()}>
     {items.map(item=>item.separator?<div key={item.key} role="separator" hidden={item.hidden} aria-label={item.label}>{item.label}</div>:
       item.status?<p key={item.key} id="flow-layout-feedback" className="layout-feedback" role="status" hidden={item.hidden}>{item.label}</p>:
       <button key={item.key} type="button" role={item.checked===undefined?"menuitem":"menuitemcheckbox"} aria-checked={item.checked}
         tabIndex={-1} hidden={item.hidden} disabled={item.disabled}
-        data-menu-key={item.key} aria-haspopup={item.children?"menu":undefined} aria-controls={item.children?"arrange-submenu":undefined}
+        data-menu-key={item.key} data-quick={item.quick} data-danger={item.danger}
+        title={item.quick&&item.shortcut?item.label+"（"+item.shortcut+"）":undefined}
+        aria-haspopup={item.children?"menu":undefined} aria-expanded={item.children?false:undefined} aria-controls={item.children?"arrange-submenu":undefined}
         data-arrange={item.arrange} data-group-action={item.group} data-visibility-action={item.key==="visibility"?"toggle":undefined} data-flow-layout={item.flowLayout} data-drop-node={item.dropNode}
         aria-label={item.label} aria-keyshortcuts={item.shortcut} aria-describedby={item.description} onClick={item.run}>
         {item.key==="submenu-return"&&<span className="menu-chevron back" aria-hidden="true"/>}
-        <span>{item.label}</span>{item.shortcut&&<kbd>{item.shortcut}</kbd>}
+        {item.glyph&&<HeaderGlyph name={item.glyph}/>}
+        <span className="menu-label">{item.label}</span>{item.shortcut&&!item.quick&&<kbd>{item.shortcut}</kbd>}
+        {item.pageTitle&&<span className="menu-page-title" aria-hidden="true">{item.pageTitle}</span>}
         {item.children&&<span className="menu-chevron" aria-hidden="true"/>}
         {item.checked&&<span aria-hidden="true">✓</span>}
       </button>)}

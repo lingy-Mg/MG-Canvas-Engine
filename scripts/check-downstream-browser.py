@@ -99,12 +99,14 @@ def check(page, preview, shots):
         frame()
 
     menu = page.locator("#arrange-menu")
-    preview_action = menu.get_by_role("menuitem", name="排列后续节点…", exact=True)
+    layout = menu.get_by_role("menuitem", name="尺寸与排布", exact=True)
+    preview_action = page.locator("#arrange-submenu").get_by_role("menuitem", name="排列后续节点…", exact=True)
     apply = menu.get_by_role("menuitem", name="应用排列", exact=True)
     close = menu.get_by_role("menuitem", name="关闭", exact=True)
 
     def start_preview():
         open_object_menu(page)
+        layout.click()
         preview_action.click()
 
     help_text = page.locator("#flow-help")
@@ -114,6 +116,7 @@ def check(page, preview, shots):
     before = points()
     expect(page.locator("#text-format-bar")).to_be_hidden()
     page.mouse.click(*before["审批"],button="right")
+    layout.click()
     expect(preview_action).to_be_visible()
     if shots:
         shots.mkdir(parents=True,exist_ok=True)
@@ -220,6 +223,7 @@ def check(page, preview, shots):
     open_object_menu(page)
     bounds = menu.bounding_box()
     assert bounds["x"] >= 0 and bounds["x"] + bounds["width"] <= 391, bounds
+    layout.tap()
     preview_action.tap()
     expect(help_text).to_contain_text("预览 3 个后续节点")
     expect(undo).to_be_disabled()

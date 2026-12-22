@@ -7,7 +7,7 @@ import subprocess
 
 from project_test_utils import project_payload
 from playwright.sync_api import expect, sync_playwright
-from workspace_browser_controls import open_header_disclosure, open_object_menu, open_object_section, set_workspace_theme
+from workspace_browser_controls import open_header_disclosure, open_menu_group, open_object_menu, open_object_section, set_workspace_theme
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -43,7 +43,7 @@ def check(page, entry):
     menu = page.locator("#arrange-menu")
     source.click(button="right")
     expect(menu).to_be_visible()
-    menu.get_by_role("menuitem", name="更多操作").click()
+    open_menu_group(page, "图层")
     visibility = page.locator("#arrange-submenu [data-visibility-action=toggle]")
     visibility.click()
     expect(source).to_have_attribute("data-hidden", "true")
@@ -76,11 +76,13 @@ def check(page, entry):
         expect(canvas).to_be_focused()
     page.locator("#toggle-layers").click()
     bar = page.locator("#text-format-bar")
-    downstream = open_object_menu(page,source=source).get_by_role("menuitem",name="排列后续节点…",exact=True)
+    open_object_menu(page,source=source)
+    downstream = open_menu_group(page,"尺寸与排布").get_by_role("menuitem",name="排列后续节点…",exact=True)
     expect(bar).to_be_hidden()
     expect(downstream).to_be_visible()
     owned = "el => Object.keys(el).some(key => key.startsWith('__reactFiber$'))"
     ownership = {"downstream": downstream.evaluate(owned)}
+    page.keyboard.press("Escape")
     page.keyboard.press("Escape")
     layers.locator('[data-id="flow-heading"]').click()
     page.locator("#close-layers").click()
@@ -269,6 +271,8 @@ def check_compact(page, entry, screenshots):
     expect(grid_snap).to_be_focused()
     expect(grid_snap).not_to_be_checked()
     page.keyboard.press("Tab")
+    expect(page.locator("#view-settings .dock-entry")).to_be_focused()
+    page.keyboard.press("Tab")
     expect(page.locator("#wheel-mode")).to_be_focused()
     page.keyboard.press("Tab")
     expect(page.locator("#smooth-zoom")).to_be_focused()
@@ -279,6 +283,8 @@ def check_compact(page, entry, screenshots):
     expect(snap).to_be_checked()
     expect(page.locator("#drag-snap")).to_have_attribute("aria-pressed", "true")
     snap.press("Space")
+    page.keyboard.press("Tab")
+    expect(page.locator("#object-avoidance")).to_be_focused()
     page.keyboard.press("Tab")
     expect(page.locator("#placement-level")).to_be_focused()
     page.keyboard.press("Tab")

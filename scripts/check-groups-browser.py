@@ -6,7 +6,7 @@ from pathlib import Path
 
 from playwright.sync_api import expect, sync_playwright
 from project_test_utils import project_payload
-from workspace_browser_controls import open_header_disclosure, set_workspace_theme
+from workspace_browser_controls import open_header_disclosure, open_menu_group, set_workspace_theme
 
 
 def check(page, preview, output):
@@ -100,7 +100,7 @@ def check(page, preview, output):
     page.keyboard.up("Shift")
     expect(count).to_have_text("已选 2 个元素")
     page.mouse.click(*at(-230, -50), button="right")
-    menu.get_by_role("menuitem", name="创建分组").click()
+    open_menu_group(page, "分组与区域").get_by_role("menuitem", name="创建分组").click()
     expect(canvas).to_be_focused()
     expect(action("ungroup")).to_be_visible()
     page.keyboard.down("Shift")
@@ -217,7 +217,7 @@ def check(page, preview, output):
     page.mouse.click(*at(tree["x"], tree["y"]))
     expect(action("ungroup")).to_be_visible()
     page.mouse.click(*at(tree["x"], tree["y"]), button="right")
-    menu.get_by_role("menuitem", name="取消分组").click()
+    open_menu_group(page, "分组与区域").get_by_role("menuitem", name="取消分组").click()
     assert len(project_payload(export())["document"]["flowGroups"]["members"]) == 1
     # A drawing made of 56 independent strokes must have just one frame
     # when grouped, including the fallback selection used on drag and lock.

@@ -43,7 +43,7 @@ export async function copySelectionImage(format:"png"|"svg",render:()=>Promise<B
   const clipboard=navigator.clipboard;
   const writable=typeof clipboard?.write==="function"&&typeof ClipboardItem==="function";
   if(format==="png"){
-    if(!writable)throw new Error("当前环境无法复制 PNG，请用「导出选区」保存图片。");
+    if(!writable)throw new Error("当前环境无法复制 PNG，请用「复制与导出 → 导出为 PNG」保存图片。");
     // Start the write in the click handler, before fonts and image decoding complete.
     await clipboard.write([new ClipboardItem({"image/png":render()})]);
     return "已将选区复制为 PNG";

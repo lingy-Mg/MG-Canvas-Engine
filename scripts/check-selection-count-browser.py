@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 
 from playwright.sync_api import expect, sync_playwright
-from workspace_browser_controls import set_workspace_theme
+from workspace_browser_controls import open_menu_group, set_workspace_theme
 
 
 def project(rows):
@@ -128,14 +128,16 @@ def check(page, preview):
 
     def menu_at(point, label):
         page.mouse.click(*point, button="right")
-        expect(page.get_by_role("menuitem", name=label, exact=True)).to_be_visible()
+        group = "在此添加" if label == "添加流程节点" else "复制与导出"
+        expect(open_menu_group(page, group).get_by_role("menuitem", name=label, exact=True)).to_be_visible()
+        page.keyboard.press("Escape")
         page.keyboard.press("Escape")
         count(2)
 
     # The gap and the padding up to the dashed border belong to the selection.
     gap_x = at(-160, 35)[0]
     menu_at(at(-160, 35), "复制为 PNG")
-    menu_at((gap_x, dashed[1]+2), "导出选区")
+    menu_at((gap_x, dashed[1]+2), "导出为 PNG…")
     menu_at((gap_x, dashed[1]-3), "添加流程节点")
     # Right-drag from the same gap must still pan without opening a menu.
     page.mouse.move(gap_x, dashed[1]+12)
@@ -249,7 +251,7 @@ def check(page, preview):
     menu_at(start, "添加流程节点")
     page.mouse.click((a[0]+b[0])/2, (a[1]+b[1])/2, button="right")
     expect(page.get_by_role("menuitem", name="复制所选节点")).to_be_visible()
-    expect(page.get_by_role("menuitem", name="导出选区")).to_be_visible()
+    expect(open_menu_group(page, "复制与导出").get_by_role("menuitem", name="导出为 SVG…")).to_be_visible()
     page.get_by_role("menuitem", name="复制为 SVG").click()
     expect(page.locator("#status")).to_contain_text("已将选区复制为 SVG")
     svg = page.evaluate("navigator.clipboard.read().then(async ([item])=>(await item.getType('image/svg+xml')).text())")

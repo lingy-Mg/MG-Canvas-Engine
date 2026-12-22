@@ -7,7 +7,7 @@ from pathlib import Path
 import subprocess
 
 from playwright.sync_api import expect, sync_playwright
-from workspace_browser_controls import open_header_disclosure
+from workspace_browser_controls import open_header_disclosure, open_menu_group
 from project_test_utils import project_payload
 from animated_images_browser import fixtures, verify_animated_clipboard
 
@@ -115,8 +115,7 @@ def verify_selection_images(page):
 
     def command(name):
         click(55, button="right")
-        if name.startswith("导出"):
-            page.get_by_role("menuitem", name="导出选区", exact=True).click()
+        open_menu_group(page, "复制与导出")
         page.get_by_role("menuitem", name=name, exact=True).click()
 
     click(55)
@@ -185,6 +184,7 @@ def verify_selection_images(page):
     click(60, -80, modifiers=["Shift"])
     mixed = read()["selection"]
     click(60, -80, button="right")
+    open_menu_group(page, "复制与导出")
     page.get_by_role("menuitem", name="复制为 SVG", exact=True).click()
     page.wait_for_function("qaSvg.includes('会议室预约')")
     assert read()["selection"] == mixed
@@ -359,13 +359,13 @@ def verify(page):
     assert item["at"] == world(view, {"x": view["width"] / 2, "y": view["height"] / 2})
 
     canvas.press("Shift+F10")
-    page.get_by_role("menuitem", name="设为无底色", exact=True).click()
+    open_menu_group(page, "编辑与属性").get_by_role("menuitem", name="设为无底色", exact=True).click()
     expect(status).to_contain_text("已设为无底色")
     expect(canvas).to_be_focused()
     converted = new_item()
     assert converted == dict(item, fill="transparent", strokeWidth=0)
     canvas.press("Shift+F10")
-    page.get_by_role("menuitem", name="恢复浅黄纸色", exact=True).click()
+    open_menu_group(page, "编辑与属性").get_by_role("menuitem", name="恢复浅黄纸色", exact=True).click()
     expect(status).to_contain_text("已恢复浅黄纸色")
     restored = new_item()
     assert restored == item
