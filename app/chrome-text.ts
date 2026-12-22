@@ -19,6 +19,7 @@ export const chromeText=localized(()=>({
   autosavedTo:tr("已自动保存到"),
   autosaving:tr("正在自动保存…"),
   fileChanged:tr("工程文件已在外部修改。"),
+  fileDeleted:tr("工程文件已删除，按 Ctrl+S 可在原位置重新保存。"),
   cannotLoad:tr("暂时无法载入磁盘工程。"),
   saveAsAdvice:tr("请用「另存为」保留当前编辑。"),
   syncLater:tr("检测到外部修改，当前操作结束后同步。"),

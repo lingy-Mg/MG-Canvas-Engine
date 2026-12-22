@@ -189,10 +189,22 @@ def verify_external_sync(page, project):
     wait_for(overwrite)
     wait_for(lambda: read()["objects"][0]["label"] == "原地写入")
     before_delete = read()
+    deleted = page.get_by_role("dialog", name="外部已经被删除，是否关闭本工程？")
     project.unlink()
-    expect(notice).to_contain_text("暂时无法读取磁盘工程")
+    expect(deleted.get_by_role("button", name="继续编辑")).to_be_focused()
+    deleted.get_by_role("button", name="继续编辑").click()
+    page.wait_for_timeout(1700)
+    expect(deleted).to_be_hidden()
+    assert not project.exists()
     assert read()["revision"] == before_delete["revision"]
+    page.locator("#canvas").press("Control+s")
+    wait_for(project.exists)
+    assert project_payload(project.read_bytes())["document"]["objects"]["flow-submit"]["label"] == "原地写入"
+    expect(page.locator("#status")).to_contain_text("已保存到工程文件")
+    project.unlink()
+    expect(deleted).to_be_visible()
     replace(encode("删除后重建"))
+    expect(deleted).to_be_hidden()
     wait_for(lambda: read()["objects"][0]["label"] == "删除后重建")
     initial = read()
     replace(b'{"document":')
@@ -235,8 +247,68 @@ def verify_external_sync(page, project):
     replace(synced)
     page.locator("#canvas").press("Control+s")
     wait_for(lambda: project_payload(project.read_bytes())["document"]["objects"]["flow-submit"]["label"] == "窗口内待保存")
+    # Manual save can also precede the probe or run with monitoring disabled.
+    expect(page.locator("#status")).to_contain_text("已保存到工程文件")
+    project.unlink()
+    page.locator("#canvas").press("Control+s")
+    wait_for(project.exists)
+    assert project_payload(project.read_bytes())["document"]["objects"]["flow-submit"]["label"] == "窗口内待保存"
     toggle_watch(True)
-    print("Verified external reload, modal deferral, invalid files, and local save conflict protection.")
+    print("Verified external reload, deletion and recreation, modal deferral, invalid files and save conflicts.")
+
+
+def verify_deleted_close(page, project, pid):
+    def edit(label):
+        result = page.evaluate("""async label => {
+            const call = async (name, args) => (await mgCanvasTools.callTool(name, args)).structuredContent;
+            const {revision} = await call('canvas_read', {ids:['flow-submit']});
+            return call('canvas_edit', {baseRevision:revision, operationId:crypto.randomUUID(),
+                operations:[{op:'update', id:'flow-submit', fields:{label}}]});
+        }""", label)
+        assert result["ok"], result
+
+    deleted = page.locator("#desktop-project-deleted")
+    failed = page.locator("#desktop-close-failed")
+    canvas = page.locator("#canvas")
+    sidecar = project.with_suffix(".mgcanvas-recovery")
+    edit("删除前已有修改")
+    wait_for(sidecar.exists)
+    project.unlink()
+    expect(deleted).to_be_visible()
+    page.keyboard.press("Escape")
+    canvas.press("Control+s")
+    wait_for(lambda: project.exists() and not sidecar.exists())
+    assert project_payload(project.read_bytes())["document"]["objects"]["flow-submit"]["label"] == "删除前已有修改"
+    expect(page.locator("#status")).to_contain_text("已保存到工程文件")
+
+    # Fail a normal close without a prior watcher warning. The old close path
+    # attempted another save instead of offering a way out.
+    edit("原位置无法写入")
+    wait_for(sidecar.exists)
+    with project.open("rb"):
+        page.locator("#desktop-close").click()
+        expect(failed).to_be_visible()
+        failed.get_by_role("button", name="取消").click()
+    expect(page.locator("#workspace")).not_to_have_attribute("inert", "")
+    project.unlink()
+    deleted.get_by_role("button", name="关闭工程").click()
+    expect(failed).to_be_visible()
+    failed.get_by_role("button", name="取消").click()
+    edit("取消退出后继续编辑")
+    helpers["query_end_session"](next(iter(visible_workbenches(pid))))
+    canvas.press("Control+w")
+    failed.get_by_role("button", name="另存为…").click()
+    dismiss_file_dialog(pid, "选择工程文件的保存位置")
+    expect(page.locator("#status")).to_contain_text("已取消选择保存位置")
+    assert not project.exists()
+    file_command(page, "window-close")
+    expect(failed).to_be_visible()
+    page.evaluate("window.dispatchEvent(new Event('mgcanvas-close-request'))")
+    assert page.locator("dialog[open]").count() == 1
+    with page.expect_event("close", timeout=5000):
+        failed.get_by_role("button", name="不保存").click()
+    assert not project.exists()
+    print("Verified dirty recovery, failed close, deletion, shutdown notification, cancellation and discard.")
 
 
 def verify(cli, gui, work, persistence_only=False):
@@ -359,6 +431,10 @@ def verify(cli, gui, work, persistence_only=False):
                 assert first.read_bytes().startswith(b"PK\x03\x04")
                 close(main)
                 assert running.wait(timeout=15) == 0
+                running, _, main = start(pw, third)
+                title(main, "工程丙")
+                verify_deleted_close(main, third, running.pid)
+                assert running.wait(timeout=15) == 0
 
                 # Exercise the actual native binary transfers at the large-project size.
                 entry = "assets/qa-large-file.bin"
@@ -406,6 +482,17 @@ def verify(cli, gui, work, persistence_only=False):
                         assert actual["document"]["objects"]["flow-submit"]["label"] == saved
                         assert zipped.read(entry) == original_bytes
 
+                # A removed ZIP no longer has a prefix for incremental writes.
+                first.unlink()
+                deleted = main.locator("#desktop-project-deleted")
+                deleted.get_by_role("button", name="继续编辑").click()
+                main.locator("#canvas").press("Control+s")
+                wait_for(first.exists)
+                expect(main.locator("#status")).to_contain_text("已保存到工程文件", timeout=20000)
+                with ZipFile(first) as zipped:
+                    assert zipped.read(entry) == original_bytes
+                file_id = first.stat().st_ino
+
                 edit_and_checkpoint("二进制检查点")
                 checkpoint_size = sidecar.stat().st_size
                 changed = "二进制检查点追加"
@@ -432,6 +519,10 @@ def verify(cli, gui, work, persistence_only=False):
                 wait_for(lambda: first.stat().st_ino != file_id and not sidecar.exists())
                 with ZipFile(first) as zipped:
                     assert entry not in zipped.namelist()
+                first.unlink()
+                with main.expect_event("close", timeout=5000):
+                    main.locator("#desktop-project-deleted").get_by_role("button", name="关闭工程").click()
+                assert running.wait(timeout=15) == 0 and not first.exists()
                 print("Verified an in-place 45 MiB ZIP save, incremental autosave recovery and full save after asset removal.")
                 return
             running, context, main = start(pw)
@@ -736,6 +827,32 @@ def verify(cli, gui, work, persistence_only=False):
             prompt.get_by_role("button", name="不保存", exact=True).click()
             assert running.wait(timeout=15) == 0 and login_entry()
             print("Verified tray quit cancellation keeps unsaved edits, and retry closes both windows.")
+
+            # An open deletion question must not swallow the native tray request
+            # or cause the deleted project to be recreated on close.
+            running, context, main = start(pw)
+            with context.expect_page() as opened:
+                assert launch().wait(timeout=15) == 0
+            extra = opened.value
+            title(extra, "未命名")
+            removed = project("tray-deleted", "删除后退出", "deleted-at-quit")
+            assert command("open", removed)["ok"]
+            title(extra, "删除后退出")
+            state = command("read")
+            assert command("call", "canvas_edit", "--stdin", data={"baseRevision": state["revision"],
+                "operationId": "before-deleted-quit", "operations": [
+                    {"op": "update", "id": "flow-submit", "fields": {"label": "待保存"}}]})["ok"]
+            removed.unlink()
+            expect(extra.locator("#desktop-project-deleted")).to_be_visible()
+            tray_action(running.pid, "退出图个明白", "工作台使用中")
+            failed = extra.locator("#desktop-close-failed")
+            failed.get_by_role("button", name="取消").click()
+            wait_for(lambda: "board" in command("read"))
+            assert len(visible_workbenches(running.pid)) == 2 and not removed.exists()
+            tray_action(running.pid, "退出图个明白", "工作台使用中")
+            failed.get_by_role("button", name="不保存", exact=True).click()
+            assert running.wait(timeout=15) == 0 and not removed.exists()
+            print("Verified tray quit with a deleted project across two windows.")
 
             running, context, main = start(pw)
             tray = tray_windows(running.pid)

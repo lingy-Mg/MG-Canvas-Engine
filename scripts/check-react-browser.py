@@ -1852,6 +1852,35 @@ def verify(context, url):
     page.close()
 
 
+def verify_stalled_desktop_close(context, url, invoke_on):
+    page = context.new_page()
+    page.clock.install()
+    page.goto(url)
+    opened = invoke_on(page, "open", fileName=FIXTURE.name, encoded=FIXTURE.read_text(encoding="utf-8"), fileId="slow-file")
+    assert opened["ok"], opened
+    edit = invoke_on(page, "call", name="canvas_edit", arguments={
+        "baseRevision": opened["revision"], "operationId": "slow-close",
+        "operations": [{"op": "update", "id": "flow-submit", "fields": {"label": "等待保存"}}],
+    })
+    assert edit["ok"]
+    prompt = page.locator("#desktop-close-wait")
+    page.locator("#desktop-close").click()
+    page.wait_for_function("() => desktopTestFiles.saves.length === 1")
+    page.clock.fast_forward(11000)
+    expect(prompt.get_by_role("button", name="取消退出")).to_be_focused()
+    page.keyboard.press("Escape")
+    expect(page.locator("#workspace")).not_to_have_attribute("inert", "")
+    assert page.evaluate("desktopTestFiles.closeRequests") == 0
+    page.evaluate("window.dispatchEvent(new Event('mgcanvas-close-request'))")
+    page.clock.fast_forward(11000)
+    prompt.get_by_role("button", name="仍然关闭").click()
+    page.wait_for_function("() => desktopTestFiles.closeRequests === 1")
+    assert page.evaluate("desktopTestFiles.keptDraft && desktopTestFiles.saves.length === 1")
+    page.evaluate("desktopTestFiles.finish(null, 'late failure')")
+    assert page.evaluate("desktopTestFiles.closeRequests") == 1
+    page.close()
+
+
 def verify_editable_desktop_save(context, url, invoke_on):
     page = context.new_page()
     page.goto(url)
@@ -3234,6 +3263,7 @@ def install_windows_bridge(context):
         }
         if (command === "desktop_close_project") {
           files.closeRequests++;
+          files.keptDraft = args.keepDraft;
           return Promise.resolve();
         }
         if (command === "desktop_project_settings") {
@@ -3586,6 +3616,9 @@ def verify_desktop_bridge(context, url):
     verify_mindmap_completion(completion, lambda action, **args: invoke_on(completion, action, **args))
     assert not errors, errors
     completion.close()
+    # Playwright's clock replaces performance timing throughout this context.
+    # Install it only after the real resource timing checks have finished.
+    verify_stalled_desktop_close(context, url, invoke_on)
 
 
 def verify_layer_order(page, invoke):

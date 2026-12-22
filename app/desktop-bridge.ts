@@ -22,7 +22,7 @@ export type DesktopOpen=Readonly<{fileName:string;encoded?:string;read?:()=>Prom
 export type DesktopSaveMode="current"|"choose"|"desktop"|"automatic"|"rename";
 export type DesktopSavedProject=Readonly<{fileId:string;fileName:string;filePath:string;renameError?:string;tailSave?:boolean}>;
 type CheckpointSaved=Readonly<{warning:string|null;checkpoint:string|null;needsArchive?:boolean}>;
-type DesktopProjectUpdate={kind:"current";watch?:boolean}|{kind:"changed";revision:string;hasData?:boolean}|{kind:"invalid";revision:string};
+type DesktopProjectUpdate={kind:"current";watch?:boolean}|{kind:"deleted"}|{kind:"changed";revision:string;hasData?:boolean}|{kind:"invalid";revision:string};
 type DesktopProjectUpdateRequest={kind:"wait"}|{kind:"probe";read:boolean;rejected?:string}|{kind:"accept";revision:string};
 export type DesktopProjectPreferences=Readonly<{openMode:"newWindow"|"reuseWindow";startup:"blank"|"lastProject";prewarm:boolean;watchExternalChanges:boolean;blankStart:boolean;recentProjects?:readonly string[];
   trayActive:boolean;startAtLogin:boolean|null;loginError?:string|null;
@@ -214,7 +214,7 @@ export const setDesktopFullscreen=(active:boolean)=>getCurrentWindow().setFullsc
 export const setDesktopTheme=(theme:"light"|"dark"|null)=>getCurrentWindow().setTheme(theme);
 export const attachDesktopBridge=createDesktopBridge(invoke);
 export const newDesktopProject=(practice=false)=>invoke<void>("desktop_new_project",{practice});
-export const closeDesktopProject=()=>invoke<void>("desktop_close_project");
+export const closeDesktopProject=(keepDraft=false)=>invoke<void>("desktop_close_project",{keepDraft});
 export const cancelDesktopQuit=()=>invoke<void>("desktop_cancel_quit");
 export const openDesktopLink=(resource:keyof typeof desktopLinks)=>invoke<void>("desktop_open_link",{resource});
 export const openNativeStickyLink=(url:string)=>invoke<void>("open_sticky_link",{url});
@@ -258,10 +258,11 @@ async function writeNativeProject<T>(command:string,args:Record<string,unknown>,
   const frame=await new Blob([header,meta,archive]).arrayBuffer();
   return invoke<T>(command,frame);
 }
-export function saveDesktopProject(archive:Blob|undefined,fileId:string|undefined,suggestedName:string,mode:DesktopSaveMode,checkpoint?:string,manifest=false){
+export function saveDesktopProject(archive:Blob|undefined,fileId:string|undefined,suggestedName:string,mode:DesktopSaveMode,
+    options:{checkpoint?:string;manifest?:boolean;recreateMissing?:boolean}={}){
   // Native filenames use the first 110 Unicode characters of the suggestion.
   return writeNativeProject<DesktopSavedProject|null>("desktop_save_project",
-    {fileId,suggestedName:Array.from(suggestedName).slice(0,110).join(""),mode,checkpoint,...manifest&&{manifest}},archive);
+    {fileId,suggestedName:Array.from(suggestedName).slice(0,110).join(""),mode,...options},archive);
 }
 export const checkpointDesktop=(archive:Blob|undefined,fileId:string|undefined,draftId:string,draft?:unknown,manifest=false)=>
   writeNativeProject<CheckpointSaved>("desktop_checkpoint",{fileId,draftId,draft,...manifest&&{manifest}},archive);

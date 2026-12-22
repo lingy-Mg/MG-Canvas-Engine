@@ -7,7 +7,6 @@ use super::{
 use mg_canvas_desktop::desktop_control::Failure;
 use serde_json::Value;
 use std::{
-    collections::HashMap,
     path::PathBuf,
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -81,6 +80,7 @@ struct Workbench {
     label: String,
     state: Arc<ProjectWindow>,
     project: Option<ProjectLocation>,
+    draft: Option<String>,
     watch: Option<CancelWatch>,
 }
 
@@ -97,7 +97,6 @@ pub struct Workbenches {
     windows: Mutex<Windows>,
     serial: AtomicU64,
     pub disk_writes: Arc<Mutex<()>>,
-    pub drafts: Mutex<HashMap<String, String>>,
     pub settings_changed: Notify,
 }
 
@@ -118,6 +117,7 @@ impl Workbenches {
             label,
             state: Arc::default(),
             project: None,
+            draft: None,
             watch: None,
         };
         self.windows
@@ -187,7 +187,6 @@ impl Workbenches {
 
     pub fn remove(&self, label: &str) {
         self.windows.lock().unwrap().remove(label);
-        self.drafts.lock().unwrap().remove(label);
     }
 
     pub fn init_settings(&self, settings: ProjectSettings) {
@@ -291,15 +290,13 @@ impl Workbenches {
         }
     }
 
-    pub fn check_save(&self, label: &str, location: &ProjectLocation) -> Result<(), Failure> {
+    pub fn check_save(
+        &self,
+        state: &Arc<ProjectWindow>,
+        location: &ProjectLocation,
+    ) -> Result<(), Failure> {
         let windows = self.windows.lock().unwrap();
-        if !windows
-            .workbenches
-            .iter()
-            .any(|window| window.label == label)
-        {
-            return Err(closed_workbench());
-        }
+        let label = windows.workbenches[windows.owner(state)?].label.as_str();
         if windows.occupied(Some(label), location) {
             return Err(Failure::new(
                 "CONFLICT",
@@ -326,8 +323,19 @@ impl Workbenches {
         Ok(())
     }
 
+    #[cfg(test)]
     pub fn bind(&self, label: &str, location: Option<ProjectLocation>) -> Result<(), Failure> {
+        self.bind_window(&self.get(label).ok_or_else(closed_workbench)?, location)
+    }
+
+    pub fn bind_window(
+        &self,
+        state: &Arc<ProjectWindow>,
+        location: Option<ProjectLocation>,
+    ) -> Result<(), Failure> {
         let mut windows = self.windows.lock().unwrap();
+        let index = windows.owner(state)?;
+        let label = windows.workbenches[index].label.as_str();
         if location
             .as_ref()
             .is_some_and(|project| windows.occupied(Some(label), project))
@@ -337,15 +345,8 @@ impl Workbenches {
                 "这个工程已在另一窗口中打开或正在打开。",
             ));
         }
-        let active = windows
-            .workbenches
-            .last()
-            .is_some_and(|window| window.label == label);
-        let window = windows
-            .workbenches
-            .iter_mut()
-            .find(|window| window.label == label)
-            .ok_or_else(closed_workbench)?;
+        let active = index + 1 == windows.workbenches.len();
+        let window = &mut windows.workbenches[index];
         // Saving can rename the same file ID. Dropping the registration also
         // interrupts the old directory wait on reload, unbind and window removal.
         window.watch = None;
@@ -358,17 +359,48 @@ impl Workbenches {
         Ok(())
     }
 
-    pub fn claim_draft(&self, label: &str, key: &str) -> Result<(), String> {
-        let mut drafts = self.drafts.lock().unwrap();
-        if drafts.iter().any(|(owner, id)| owner != label && id == key) {
+    pub fn claim_draft(&self, state: &Arc<ProjectWindow>, key: &str) -> Result<(), String> {
+        let mut windows = self.windows.lock().unwrap();
+        let index = windows.owner(state).map_err(|error| error.message)?;
+        if windows
+            .workbenches
+            .iter()
+            .enumerate()
+            .any(|(i, w)| i != index && w.draft.as_deref() == Some(key))
+        {
             return Err("这个恢复文件已在另一窗口中打开。".into());
         }
-        drafts.insert(label.to_owned(), key.to_owned());
+        windows.workbenches[index].draft = Some(key.to_owned());
         Ok(())
+    }
+
+    pub fn take_draft(&self, state: &Arc<ProjectWindow>) -> Option<String> {
+        let mut windows = self.windows.lock().unwrap();
+        let index = windows.owner(state).ok()?;
+        windows.workbenches[index].draft.take()
+    }
+
+    pub fn claimed_drafts(&self) -> Vec<String> {
+        self.windows
+            .lock()
+            .unwrap()
+            .workbenches
+            .iter()
+            .filter_map(|window| window.draft.clone())
+            .collect()
     }
 }
 
 impl Windows {
+    // The standby workbench can reuse "main" while a slow save from the
+    // previous window is still finishing. Only the original instance owns it.
+    fn owner(&self, state: &Arc<ProjectWindow>) -> Result<usize, Failure> {
+        self.workbenches
+            .iter()
+            .position(|w| Arc::ptr_eq(&w.state, state))
+            .ok_or_else(closed_workbench)
+    }
+
     fn remove(&mut self, label: &str) {
         self.workbenches.retain(|window| {
             if window.label != label {
@@ -426,6 +458,28 @@ mod tests {
     }
 
     #[test]
+    fn a_late_save_cannot_bind_or_release_the_replacement_windows_draft() {
+        let root = tempfile::tempdir().unwrap();
+        let location = file(root.path(), "late.mgcanvas");
+        let windows = Workbenches::default();
+        windows.register("main".into());
+        let old = windows.get("main").unwrap();
+        windows.claim_draft(&old, "first").unwrap();
+        windows.remove("main");
+        windows.register("main".into());
+        let new = windows.get("main").unwrap();
+        windows.claim_draft(&new, "second").unwrap();
+
+        assert!(windows.check_save(&old, &location).is_err());
+        assert!(windows.bind_window(&old, Some(location.clone())).is_err());
+        assert!(windows.claim_draft(&old, "first").is_err());
+        assert!(windows.take_draft(&old).is_none());
+        assert!(windows.check_project_export(&location).is_ok());
+        assert_eq!(windows.claimed_drafts(), vec!["second"]);
+        assert_eq!(windows.take_draft(&new).as_deref(), Some("second"));
+    }
+
+    #[test]
     fn concurrent_duplicate_open_joins_the_first_load_and_failure_releases_it() {
         let root = tempfile::tempdir().unwrap();
         let a = file(root.path(), "a.mgcanvas");
@@ -443,7 +497,9 @@ mod tests {
             panic!("Duplicate did not join the active load")
         };
         assert!(Arc::ptr_eq(&first, &same));
-        assert!(windows.check_save("main", &alias).is_err());
+        assert!(windows
+            .check_save(&windows.get("main").unwrap(), &alias)
+            .is_err());
         assert!(windows.check_project_export(&alias).is_err());
         windows.register(first.label.clone());
         windows.finish_open(&first, json!({"ok":false,"code":"INVALID"}));

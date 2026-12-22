@@ -25,6 +25,31 @@ export function WorkspaceDialogs({native,desktop}:{native:boolean;desktop:boolea
         <Control as="button" id="restore-project" className="button primary" value="restore">{tr("恢复编辑")}</Control>
       </form>
     </dialog>
+    {desktop&&<dialog id="desktop-project-deleted" className="workspace-dialog" aria-labelledby="desktop-deleted-title" aria-describedby="desktop-deleted-message">
+      <div className="workspace-dialog-heading"><h2 id="desktop-deleted-title">{tr("外部已经被删除，是否关闭本工程？")}</h2></div>
+      <p id="desktop-deleted-message">{tr("继续编辑后，可按 Ctrl+S 在原位置重新保存，或用「另存为」选择其他位置。")}</p>
+      <form method="dialog" className="workspace-dialog-actions">
+        <button className="button primary" value="keep">{tr("继续编辑")}</button>
+        <button className="button" value="close">{tr("关闭工程")}</button>
+      </form>
+    </dialog>}
+    {desktop&&<dialog id="desktop-close-wait" className="workspace-dialog" aria-labelledby="desktop-close-wait-title" aria-describedby="desktop-close-wait-message">
+      <div className="workspace-dialog-heading"><h2 id="desktop-close-wait-title">{tr("仍在等待保存完成")}</h2></div>
+      <p id="desktop-close-wait-message">{tr("可以继续等待，保存完成后会自动关闭。现在关闭可能丢失尚未写入的修改。")}</p>
+      <form method="dialog" className="workspace-dialog-actions">
+        <button className="button primary" value="cancel">{tr("取消退出")}</button>
+        <button className="button" value="force">{tr("仍然关闭")}</button>
+      </form>
+    </dialog>}
+    {desktop&&<dialog id="desktop-close-failed" className="workspace-dialog" aria-labelledby="desktop-close-failed-title" aria-describedby="desktop-close-failed-message">
+      <div className="workspace-dialog-heading"><h2 id="desktop-close-failed-title">{tr("当前画板尚未保存")}</h2></div>
+      <p id="desktop-close-failed-message">{tr("可以另存为新文件。选择「不保存」会放弃当前修改并关闭工程。")}</p>
+      <form method="dialog" className="workspace-dialog-actions">
+        <button className="button" value="cancel">{tr("取消")}</button>
+        <button className="button" value="discard">{tr("不保存")}</button>
+        <button className="button primary" value="save">{tr("另存为…")}</button>
+      </form>
+    </dialog>}
     {native&&<dialog id="desktop-close-unsaved" className="workspace-dialog" aria-labelledby="desktop-close-unsaved-title" aria-describedby="desktop-close-unsaved-message">
       <div className="workspace-dialog-heading"><h2 id="desktop-close-unsaved-title">{tr("保存当前画板？")}</h2></div>
       <p id="desktop-close-unsaved-message">{tr("选择「不保存」将丢弃当前修改和恢复草稿。")}</p>

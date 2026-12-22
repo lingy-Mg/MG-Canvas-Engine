@@ -86,6 +86,7 @@ struct TailBase {
 
 pub enum ProjectUpdate {
     Current,
+    Deleted,
     Changed {
         revision: String,
         data: Option<Vec<u8>>,
@@ -414,18 +415,18 @@ impl ProjectFile {
         let Some(expected) = self.revision.filter(|version| version.stamp.is_some()) else {
             return false;
         };
-        self.open_for_probe().is_ok_and(|mut file| {
-            FileStamp::read(&file) == expected.stamp
-                && (!expected.same_tick
-                    || hash_snapshot(&mut file, PROJECT_LIMIT)
-                        .is_ok_and(|actual| actual.hash == expected.hash))
-        })
+        let Ok(Some(mut file)) = self.open_for_probe() else {
+            return false;
+        };
+        FileStamp::read(&file) == expected.stamp
+            && (!expected.same_tick
+                || hash_snapshot(&mut file, PROJECT_LIMIT)
+                    .is_ok_and(|actual| actual.hash == expected.hash))
     }
 
-    fn open_for_probe(&self) -> Result<fs::File, Failure> {
+    fn open_for_probe(&self) -> Result<Option<fs::File>, Failure> {
         project_tail::require_idle(&self.path)?;
-        open_regular(&self.path, PROJECT_LIMIT)?
-            .ok_or_else(|| Failure::new("IO", "找不到当前工程文件。"))
+        open_regular(&self.path, PROJECT_LIMIT)
     }
 
     pub fn probe_external(
@@ -433,7 +434,12 @@ impl ProjectFile {
         read: bool,
         rejected: Option<&str>,
     ) -> Result<ProjectUpdate, Failure> {
-        let mut file = self.open_for_probe()?;
+        let Some(mut file) = self.open_for_probe()? else {
+            // A disconnected drive or unavailable directory is not a confirmed deletion.
+            fs::metadata(self.path.parent().unwrap()).map_err(Failure::io)?;
+            self.observed = None;
+            return Ok(ProjectUpdate::Deleted);
+        };
         let stamp = FileStamp::read(&file);
         if self
             .revision
@@ -791,6 +797,25 @@ impl ProjectFile {
         let version = replace(&self.path, &[&bytes], self.revision, PROJECT_LIMIT, hash)?;
         self.finish_publication(version);
         self.tail = Self::tail_base(version, &bytes);
+        Ok(())
+    }
+
+    // Only a user-initiated save may recreate a missing project. Keep the old
+    // revision until a full archive has been published without replacing anything.
+    pub fn recreate_archive(&mut self, bytes: &[u8]) -> Result<(), Failure> {
+        let _lock = lock_project(&self.path)?;
+        let recovery = self.path.with_extension(RECOVERY_EXT);
+        let has_recovery = recovery.try_exists().map_err(Failure::io)?;
+        if has_recovery {
+            verify_path(&recovery, self.recovery, RECOVERY_LIMIT)?;
+        }
+        let version = replace(&self.path, &[bytes], None, PROJECT_LIMIT, digest(bytes))?;
+        if !has_recovery {
+            self.recovery = None;
+            self.unreadable_recovery = false;
+        }
+        self.finish_publication(version);
+        self.tail = Self::tail_base(version, bytes);
         Ok(())
     }
 
@@ -1750,6 +1775,84 @@ mod tests {
         file.revision.as_mut().unwrap().stamp = None;
         assert!(!file.can_watch_stamp());
         assert!(!file.stamp_unchanged());
+    }
+
+    #[test]
+    fn deleted_project_requires_an_explicit_full_save_and_reopens_with_its_assets() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("已删除.mgcanvas");
+        fs::write(&path, "original").unwrap();
+        let (mut file, _, _) = ProjectFile::open("test".into(), path.clone()).unwrap();
+        file.checkpoint("local", None).unwrap();
+        let receipt = file.checkpoint_revision().unwrap();
+        fs::remove_file(&path).unwrap();
+        for read in [true, false] {
+            assert!(matches!(
+                file.probe_external(read, None).unwrap(),
+                ProjectUpdate::Deleted
+            ));
+        }
+        assert!(file.save_checkpoint(&receipt).is_err());
+        assert!(file.save("automatic").is_err());
+        assert!(!path.exists());
+        let bytes = b"PK\x03\x04edited\x00\xff";
+        file.recreate_archive(bytes).unwrap();
+        assert!(!path.with_extension(RECOVERY_EXT).exists());
+        assert!(matches!(
+            file.probe_external(true, None).unwrap(),
+            ProjectUpdate::Current
+        ));
+        let (_, disk, recovery) = ProjectFile::open_bytes("check".into(), path.clone()).unwrap();
+        assert_eq!(disk.as_deref(), Some(bytes.as_slice()));
+        assert!(recovery.is_none());
+        file.save("next edit").unwrap();
+        assert_eq!(read_project(&path).unwrap(), "next edit");
+    }
+
+    #[test]
+    fn recreating_a_project_cannot_replace_an_external_file_or_foreign_recovery() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("race.mgcanvas");
+        fs::write(&path, "original").unwrap();
+        let (mut file, _, _) = ProjectFile::open("test".into(), path.clone()).unwrap();
+        fs::remove_file(&path).unwrap();
+        assert!(matches!(
+            file.probe_external(false, None).unwrap(),
+            ProjectUpdate::Deleted
+        ));
+        fs::write(&path, "external").unwrap();
+        assert_eq!(
+            file.recreate_archive(b"local").unwrap_err().code,
+            "CONFLICT"
+        );
+        assert_eq!(fs::read(&path).unwrap(), b"external");
+        fs::remove_file(&path).unwrap();
+        let recovery = path.with_extension(RECOVERY_EXT);
+        fs::write(&recovery, "foreign").unwrap();
+        assert_eq!(
+            file.recreate_archive(b"local").unwrap_err().code,
+            "CONFLICT"
+        );
+        assert_eq!(fs::read(recovery).unwrap(), b"foreign");
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn unavailable_directory_and_interrupted_write_are_not_deletion_notifications() {
+        let root = tempfile::tempdir().unwrap();
+        let folder = root.path().join("folder");
+        fs::create_dir(&folder).unwrap();
+        let path = folder.join("board.mgcanvas");
+        fs::write(&path, "original").unwrap();
+        let (mut file, _, _) = ProjectFile::open("test".into(), path.clone()).unwrap();
+        fs::remove_file(&path).unwrap();
+        let marker = project_tail::marker(&path);
+        fs::write(&marker, "pending").unwrap();
+        assert!(file.probe_external(false, None).is_err());
+        assert!(file.recreate_archive(b"local").is_err());
+        fs::remove_file(marker).unwrap();
+        fs::remove_dir(&folder).unwrap();
+        assert!(file.probe_external(true, None).is_err());
     }
 
     #[test]

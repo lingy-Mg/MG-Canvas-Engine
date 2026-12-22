@@ -81,13 +81,8 @@ mod workbench {
             .ok_or_else(|| "找不到恢复文件目录。".into())
     }
 
-    fn release_draft(webview: &Webview, remove: bool) {
-        let key = webview
-            .state::<Workbenches>()
-            .drafts
-            .lock()
-            .unwrap()
-            .remove(webview.label());
+    fn release_draft(webview: &Webview, state: &Arc<ProjectWindow>, remove: bool) {
+        let key = webview.state::<Workbenches>().take_draft(state);
         if let Some(key) = key.filter(|_| remove) {
             if let Ok(path) = drafts_directory(webview)
                 .and_then(|dir| draft_path(&dir, &key).map_err(|failure| failure.message))
@@ -159,10 +154,10 @@ mod workbench {
             let mut files = state.files.lock().await;
             webview
                 .state::<Workbenches>()
-                .bind(webview.label(), None)
+                .bind_window(&state, None)
                 .map_err(|failure| failure.message)?;
             files.current = None;
-            release_draft(&webview, false);
+            release_draft(&webview, &state, false);
         }
         state.close_ready.store(true, Ordering::Relaxed);
         if webview.label() == "main" && prefetch != Some(true) {
@@ -379,9 +374,9 @@ mod workbench {
     }
 
     #[tauri::command]
-    async fn desktop_close_project(webview: Webview) -> Result<(), String> {
-        authorize(&webview)?;
-        release_draft(&webview, true);
+    async fn desktop_close_project(webview: Webview, keep_draft: bool) -> Result<(), String> {
+        let state = authorize(&webview)?;
+        release_draft(&webview, &state, !keep_draft);
         webview
             .window()
             .destroy()
@@ -415,6 +410,8 @@ mod workbench {
         file_id: Option<String>,
         suggested_name: String,
         mode: SaveMode,
+        #[serde(default)]
+        recreate_missing: bool,
         checkpoint: Option<String>,
         upload_id: Option<String>,
         #[serde(default)]
@@ -681,6 +678,7 @@ mod workbench {
                 file_id,
                 suggested_name,
                 mode,
+                recreate_missing,
                 checkpoint,
                 upload_id,
                 manifest,
@@ -744,6 +742,7 @@ mod workbench {
         let writes = workbenches.disk_writes.clone();
         let id = workbenches.id();
         let owner = webview.clone();
+        let window = state.clone();
         let (file, result) = tokio::task::spawn_blocking(move || {
             let _guard = writes.lock().unwrap();
             let workbenches = owner.state::<Workbenches>();
@@ -762,12 +761,21 @@ mod workbench {
                     (ProjectLocation::at_canonical_path(file.path.clone()), false)
                 }
             };
-            workbenches.check_save(owner.label(), &location)?;
+            workbenches.check_save(&window, &location)?;
             let (mut file, save_as) = match existing {
                 Some(file) if file.path == location.path => (file, false),
                 _ if unused => (ProjectFile::new(id, location.path), false),
                 _ => (ProjectFile::selected(id, location.path)?, true),
             };
+            let recreate = recreate_missing
+                && !unused
+                && !save_as
+                && !file.path.try_exists().map_err(Failure::io)?;
+            // The save may beat the watcher. Ask for a full snapshot even for
+            // an unchanged board, a checkpoint receipt or a ZIP tail update.
+            if recreate && (manifest || archive.is_none()) {
+                return Ok((file, None));
+            }
             let rename_plan = (|| {
                 let changed = automatic
                     && has_name
@@ -787,12 +795,13 @@ mod workbench {
                     return Ok(None);
                 }
                 workbenches.check_save(
-                    owner.label(),
+                    &window,
                     &ProjectLocation::at_canonical_path(path.clone()),
                 )?;
                 Ok::<_, Failure>(Some(path))
             })();
             let written = match (archive, checkpoint.as_deref()) {
+                (Some(project), _) if recreate => file.recreate_archive(&project).map(|()| true),
                 (Some(project), _) if manifest => file.save_manifest(&project),
                 (Some(project), _) if save_as => file.save_archive_as(&project).map(|()| true),
                 (Some(project), _) => file.save_archive(Arc::new(project)).map(|()| true),
@@ -818,7 +827,7 @@ mod workbench {
                     file.automatic_name = None;
                 }
                 let saved = ProjectLocation::at_canonical_path(file.path.clone());
-                workbenches.bind(owner.label(), Some(saved))?;
+                workbenches.bind_window(&window, Some(saved))?;
             }
             Ok::<_, Failure>((file, Some(result)))
         })
@@ -837,7 +846,7 @@ mod workbench {
             files.current = Some(file.clone());
         }
         let rename_error = result.map_err(|failure| failure.message)?;
-        release_draft(&webview, true);
+        release_draft(&webview, &state, true);
         Ok(Some(SavedProject {
             file_id: file.id.clone(),
             file_name: file
@@ -905,7 +914,7 @@ mod workbench {
             let directory = drafts_directory(&webview)?;
             let path = draft_path(&directory, &draft_id).map_err(|failure| failure.message)?;
             let archive = archive.ok_or("恢复副本需要完整的工程。")?;
-            workbenches.claim_draft(webview.label(), &draft_id)?;
+            workbenches.claim_draft(&state, &draft_id)?;
             let writes = workbenches.disk_writes.clone();
             tokio::task::spawn_blocking(move || {
                 let _guard = writes.lock().unwrap();
@@ -936,13 +945,7 @@ mod workbench {
         authorize(&webview)?;
         let workbenches = webview.state::<Workbenches>();
         let directory = drafts_directory(&webview)?;
-        let claimed = workbenches
-            .drafts
-            .lock()
-            .unwrap()
-            .values()
-            .cloned()
-            .collect::<Vec<_>>();
+        let claimed = workbenches.claimed_drafts();
         tokio::task::spawn_blocking(move || {
             if let Some(id) = draft_id {
                 if claimed.contains(&id) {
@@ -1003,6 +1006,7 @@ mod workbench {
                 .map_err(|error| error.to_string())?;
             return Ok(None);
         }
+        let window = state.clone();
         let (file, result) = tokio::task::spawn_blocking(move || {
             let result = match request {
                 ProjectUpdateRequest::Wait => unreachable!(),
@@ -1013,7 +1017,7 @@ mod workbench {
                     .accept_external(&revision, |location| {
                         webview
                             .state::<Workbenches>()
-                            .bind(webview.label(), Some(location))
+                            .bind_window(&window, Some(location))
                     })
                     .map(|accepted| accepted.then_some(ProjectUpdate::Current)),
             };
@@ -1027,6 +1031,7 @@ mod workbench {
         let update = result.map_err(|failure| failure.message)?;
         Ok(update.map(|update| match update {
             ProjectUpdate::Current => json!({"kind":"current","watch":watch}),
+            ProjectUpdate::Deleted => json!({"kind":"deleted"}),
             ProjectUpdate::Invalid { revision } => json!({"kind":"invalid","revision":revision}),
             ProjectUpdate::Changed { revision, data } => {
                 let has_data = data.is_some();
@@ -1072,6 +1077,7 @@ mod workbench {
                 .ok_or("打开请求已过期。")?;
             let writes = workbenches.disk_writes.clone();
             let owner = webview.clone();
+            let window = state.clone();
             Some(
                 tokio::task::spawn_blocking(move || {
                     let _guard = writes.lock().unwrap();
@@ -1079,7 +1085,7 @@ mod workbench {
                     let location = ProjectLocation::at_canonical_path(file.path.clone());
                     owner
                         .state::<Workbenches>()
-                        .bind(owner.label(), Some(location))?;
+                        .bind_window(&window, Some(location))?;
                     Ok::<_, Failure>(file)
                 })
                 .await
@@ -1088,15 +1094,15 @@ mod workbench {
             )
         } else {
             if let Some(id) = draft_id.as_deref() {
-                workbenches.claim_draft(webview.label(), id)?;
+                workbenches.claim_draft(&state, id)?;
             }
             workbenches
-                .bind(webview.label(), None)
+                .bind_window(&state, None)
                 .map_err(|failure| failure.message)?;
             None
         };
         if draft_id.is_none() || candidate.is_some() {
-            release_draft(&webview, false);
+            release_draft(&webview, &state, false);
         }
         files.current = candidate;
         files.pending = None;
@@ -1879,7 +1885,7 @@ mod workbench {
                         state.upload.lock().unwrap().take();
                         if state.close_ready.swap(false, Ordering::AcqRel) {
                             state.reset_binding.store(true, Ordering::Release);
-                            let _ = webview.state::<Workbenches>().bind(webview.label(), None);
+                            let _ = webview.state::<Workbenches>().bind_window(&state, None);
                         }
                     }
                 } else if let Some(state) = webview.state::<Workbenches>().get(webview.label()) {

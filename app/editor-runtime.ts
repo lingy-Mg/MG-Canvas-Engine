@@ -184,6 +184,7 @@ import {abortOnEither} from "../platform/abort-signal.ts";
 import type {MindMapExportFormat} from "./mindmap-export.ts";
 import {DESKTOP_CLOSE_SETTING,DesktopAutosave,desktopFileStem,desktopNamingNode,untitledClose} from "./desktop-autosave.ts";
 import {watchDesktopProject} from "./desktop-project-watch.ts";
+import {prepareDesktopClose} from "./desktop-close.ts";
 import {createCanvasTools} from "./canvas-tool-host.ts";
 import {renderAppSheet} from "./app-snapshot.ts";
 import type {CanvasToolPayload} from "../platform/canvas-tools.ts";
@@ -408,7 +409,12 @@ const elementNoteBubbles=new ElementNoteBubbles(viewport,{
 });
 let desktopDraftId=allocateId("draft"),desktopChanged=false,desktopImported=false,closingDesktop=false,desktopClosePending=false;
 let closeMode=untitledClose(undefined),desktopSaveError:string|undefined,desktopRenameHint:string|undefined;
-let desktopDiskState:"changed"|"invalid"|"unavailable"|undefined,rejectedDesktopRevision:string|undefined;
+let desktopDiskState:"changed"|"invalid"|"unavailable"|"deleted"|undefined,rejectedDesktopRevision:string|undefined;
+const deletedProjectDialog=desktop?required<HTMLDialogElement>("desktop-project-deleted"):undefined;
+function resetDesktopDiskState(){
+  desktopDiskState=undefined;rejectedDesktopRevision=undefined;
+  deletedProjectDialog?.close("cancel");
+}
 let desktopNamingId:Id|undefined,desktopConfirmedNode:Id|undefined;
 let desktopLabelDraft:HTMLInputElement|HTMLTextAreaElement|undefined;
 const desktopAutosave=desktop?new DesktopAutosave(writeDesktopCheckpoint,
@@ -1426,7 +1432,8 @@ function updateStatus() {
   const manualLockHint=selected==="fallback"&&localCopies?.fallbackReadOnly()?chromeText.noLock:undefined;
   const auto=recovery?.state==="saved"?chromeText.autosavedTo+localPlace:recovery?.state==="pending"?chromeText.autosaving:undefined;
   const journal=desktopAutosave;
-  const diskNotice=desktopDiskState&&(hasUnsavedDesktopContent()?(desktopDiskState==="changed"?chromeText.fileChanged:chromeText.cannotLoad)+chromeText.saveAsAdvice:
+  const diskNotice=desktopDiskState==="deleted"?desktopSaveError??chromeText.fileDeleted:
+    desktopDiskState&&(hasUnsavedDesktopContent()?(desktopDiskState==="changed"?chromeText.fileChanged:chromeText.cannotLoad)+chromeText.saveAsAdvice:
     desktopDiskState==="changed"?chromeText.syncLater:
     desktopDiskState==="invalid"?chromeText.invalidFile:chromeText.cannotRead);
   const desktopStatus=desktopSaveError??diskNotice??(journal?.error?chromeText.autosaveFailed+journal.error:journal?.writing||journal?.pending?chromeText.autosaving:
@@ -6059,7 +6066,7 @@ function acceptDesktopSave(result:DesktopSavedProject,generation:symbol,revision
   if(result.tailSave&&resources)desktopTailBase={fileId:result.fileId,resources};
   else if(!result.tailSave||desktopTailBase?.fileId!==result.fileId)desktopTailBase=undefined;
   setDesktopFileId(result.fileId);
-  desktopDiskState=undefined;rejectedDesktopRevision=undefined;
+  resetDesktopDiskState();
   checkpointed=undefined;
   if(mode!=="current"){
     if(!result.renameError){
@@ -6091,7 +6098,7 @@ function publishDesktopCheckpoint(){
   const generation=editor.generation,revision=editor.history.revision,preview=thumbnails;
   const resources=savedResources(editor.doc,vault);
   // Publish only this draft-free checkpoint. Native code verifies both disk versions before replacing the file.
-  return saveDesktopProject(undefined,fileId,"","current",receipt).then(result=>{
+  return saveDesktopProject(undefined,fileId,"","current",{checkpoint:receipt}).then(result=>{
     if(lifetime.signal.aborted||generation!==editor.generation||desktopFileId!==fileId)return;
     if(!result)throw new Error(tr("未能写入当前工程。"));
     acceptDesktopSave(result,generation,revision,"current","",resources);
@@ -6127,13 +6134,13 @@ async function writeDesktopCheckpoint():Promise<string|null>{
   const nodeName=desktopNodeName();
   const needsName=Boolean(nodeName&&(!fileId&&revision>0||desktopAutoNamed&&nodeName!==desktopAutomaticName));
   if(!desktopChanged&&!needsName)return null;
-  if((chooseFirstPath&&!fileId)||!needsName||!nodeName||draft||desktopLabelDraft?.matches(":focus")||saving||closeMode!=="desktop")return checkpoint();
+  if(desktopDiskState||(chooseFirstPath&&!fileId)||!needsName||!nodeName||draft||desktopLabelDraft?.matches(":focus")||saving||closeMode!=="desktop")return checkpoint();
   try{
     const pinned=canSaveManifest(fileId,resources)?assets.captureSnapshot(doc):undefined;
     let result:DesktopSavedProject|null=null;
     if(pinned){
       const manifest=await previewArchive(doc,projectManifestDownload(doc,{title:names.title},lifetime.signal));
-      result=await saveDesktopProject(manifest,fileId,nodeName,"automatic",undefined,true);
+      result=await saveDesktopProject(manifest,fileId,nodeName,"automatic",{manifest:true});
     }
     if(!result){
       const archive=await previewArchive(doc,projectDownload(doc,assets,{title:names.title},"archive",lifetime.signal,pinned));
@@ -6147,10 +6154,13 @@ async function writeDesktopCheckpoint():Promise<string|null>{
   }
 }
 
-function saveToProjectFile(mode?:Exclude<DesktopSaveMode,"rename">|{rename:string},reason?:"switching"|"shutdown"):Promise<boolean>{
+function saveToProjectFile(mode?:Exclude<DesktopSaveMode,"rename">|{rename:string},
+    {reason,closeSignal}:{reason?:"switching"|"shutdown";closeSignal?:AbortSignal}={}):Promise<boolean>{
   if(desktopSaveTask)return desktopSaveTask;
   if(storageRead==="checking"||reopening&&reason!=="switching"||saving||importsBusy()||textOverlay.active||ink.drawing)return Promise.resolve(false);
   const generation=editor.generation;
+  // Only an explicit save or a confirmed path choice may undo an external deletion.
+  const recreateMissing=Boolean(desktopFileId&&!reason&&(!closeSignal||mode==="choose"));
   saving++;savedHint=undefined;desktopSaveError=undefined;updateStatus();
   desktopSaveTask=(async()=>{
     try{
@@ -6159,15 +6169,15 @@ function saveToProjectFile(mode?:Exclude<DesktopSaveMode,"rename">|{rename:strin
       await desktopAutosave?.waitForWrite();
       if(lifetime.signal.aborted||generation!==editor.generation)return false;
       const policy=chooseFirstPath&&!desktopFileId?"choose":readDesktopCloseMode();
-      const automatic=policy==="desktop"&&(desktopAutoNamed||!desktopFileId);
+      const automatic=policy==="desktop"&&desktopDiskState!=="deleted"&&(desktopAutoNamed||!desktopFileId);
       const target=typeof mode==="object"?(desktopFileId?"rename":policy):mode??(automatic?"automatic":desktopFileId?"current":policy);
       if(target==="choose"&&reason!=="shutdown")await desktopAutosave?.flush();
-      if(lifetime.signal.aborted||generation!==editor.generation)return false;
+      if(lifetime.signal.aborted||closeSignal?.aborted||generation!==editor.generation)return false;
       const revision=editor.history.revision,nodeName=desktopNodeName();
       const fallbackName=projectNames.fileName?.replace(/\.(mgcanvas|json)$/i,"")||projectNames.title||tr("未命名");
       const suggestedName=typeof mode==="object"?mode.rename:
         desktopFileId?(target==="automatic"?nodeName??"":fallbackName):chooseFirstPath?fallbackName:nodeName??fallbackName;
-      const boundTarget=target==="current"||target==="automatic"||target==="rename";
+      const boundTarget=desktopDiskState!=="deleted"&&(target==="current"||target==="automatic"||target==="rename");
       const fileId=desktopFileId,doc=editor.doc,assets=vault,names=projectNames,resources=savedResources(doc,assets);
       const preview=thumbnails;
       const unchanged=Boolean(fileId&&!desktopChanged&&boundTarget&&!refreshThumbnail);
@@ -6177,15 +6187,20 @@ function saveToProjectFile(mode?:Exclude<DesktopSaveMode,"rename">|{rename:strin
       const pinned=!unchanged&&!receipt&&boundTarget&&canSaveManifest(fileId,resources)?assets.captureSnapshot(doc):undefined;
       if(pinned){
         const manifest=await previewArchive(doc,projectManifestDownload(doc,{title:names.title},lifetime.signal));
-        result=await saveDesktopProject(manifest,fileId,suggestedName,target,undefined,true);
+        if(closeSignal?.aborted)return false;
+        result=await saveDesktopProject(manifest,fileId,suggestedName,target,{manifest:true,recreateMissing});
+      }else if(unchanged||receipt){
+        result=await saveDesktopProject(undefined,fileId,suggestedName,target,{checkpoint:receipt,recreateMissing});
       }
       if(!result){
-        const archive=unchanged||receipt?undefined:await previewArchive(doc,projectDownload(doc,assets,{title:names.title},"archive",lifetime.signal,pinned));
-        result=await saveDesktopProject(archive,fileId,suggestedName,target,receipt);
+        const archive=await previewArchive(doc,projectDownload(doc,assets,{title:names.title},"archive",lifetime.signal,pinned));
+        // Cancelling a slow close during preparation must not open a picker later.
+        if(closeSignal?.aborted)return false;
+        result=await saveDesktopProject(archive,fileId,suggestedName,target,{recreateMissing});
       }
       if(lifetime.signal.aborted||generation!==editor.generation)return false;
       if(!result){savedHint=tr("已取消选择保存位置");return false;}
-      acceptDesktopSave(result,generation,revision,target,suggestedName,unchanged?undefined:resources);
+      acceptDesktopSave(result,generation,revision,target,suggestedName,resources);
       if(preview===thumbnails)refreshThumbnail=false;
       if(!desktopChanged)desktopAutosave?.reset();
       return true;
@@ -6200,7 +6215,7 @@ function saveToProjectFile(mode?:Exclude<DesktopSaveMode,"rename">|{rename:strin
 }
 
 async function preserveDesktopBeforeOpen():Promise<boolean>{
-  if(desktopFileId&&desktopChanged&&await saveToProjectFile(undefined,"switching"))return true;
+  if(desktopFileId&&!desktopDiskState&&desktopChanged&&await saveToProjectFile(undefined,{reason:"switching"}))return true;
   return await desktopAutosave!.flush();
 }
 
@@ -6428,7 +6443,7 @@ function adopt(project:ProjectPackage,saved:boolean,names:ProjectNames=project,d
     setDesktopFileId(fileId);
     desktopAutoNamed=false;desktopAutomaticName=undefined;desktopRenameHint=undefined;
   }
-  desktopDiskState=undefined;rejectedDesktopRevision=undefined;
+  resetDesktopDiskState();
   desktopTailBase=undefined;checkpointed=undefined;desktopNamingId=undefined;desktopConfirmedNode=undefined;desktopLabelDraft=undefined;
   vault=staged;
   if(install)install(saved);else editor.open(project.document,saved);
@@ -7066,7 +7081,7 @@ function syncDesktopProjectSettings(change?:DesktopPreferenceChange,initial?:Ret
       ui.patch("desktop-watch-external",{"aria-checked":watchExternalChanges,disabled:false});
       syncProjectWatch();
       if(!watchExternalChanges&&desktopDiskState){
-        desktopDiskState=undefined;rejectedDesktopRevision=undefined;
+        resetDesktopDiskState();
         updateStatus();
       }
       const installed=preferences.fileDisplayInstalled;
@@ -7192,7 +7207,7 @@ if(desktop){
   });
   listen(window,"mgcanvas-session-ending",async()=>{
     if(!desktopChanged||reopening||closingDesktop||desktopSaveTask)return;
-    if(desktopFileId&&!choosingDesktopFile&&await saveToProjectFile("current","shutdown"))return;
+    if(desktopFileId&&!desktopDiskState&&!choosingDesktopFile&&await saveToProjectFile("current",{reason:"shutdown"}))return;
     if(!reopening&&!closingDesktop&&!desktopSaveTask)await desktopAutosave!.flush();
   });
 }
@@ -7204,6 +7219,7 @@ async function requestDesktopClose(fromTray=false){
     desktopClosePending=true;return;
   }
   closingDesktop=true;
+  deletedProjectDialog?.close("cancel");
   const workspace=required("workspace");
   try{
     desktopFileCenter?.close();
@@ -7221,28 +7237,34 @@ async function requestDesktopClose(fromTray=false){
     flow.cancel();mind.cancelPointer();editor.resetPointers();
     if(paths.mode==="draw"&&!paths.pointer&&paths.points.length>=2)endPath(false);else paths.cancel();
     desktopSettings.close();workspace.inert=true;
-    await projectSettingsTask;
-    if(desktopSaveTask)await desktopSaveTask;
-    await desktopAutosave!.waitForWrite();
-    if(desktopChanged&&(desktopFileId||desktopImported||editor.history.revision>0)){
-      const policy=readDesktopCloseMode();
-      const choosePath=!desktopFileId&&(chooseFirstPath||policy==="choose");
-      if(choosePath){
-        const choice=await chooseDialog(required<HTMLDialogElement>("desktop-close-unsaved"),lifetime.signal);
-        if(choice==="discard"){
-          await closeDesktopProject();
-          desktopAutosave!.reset();
-          return true;
-        }
-        if(choice!=="save")return;
+    const askSlow=(signal:AbortSignal)=>chooseDialog(required<HTMLDialogElement>("desktop-close-wait"),abortOnEither(signal,lifetime.signal));
+    const result=await prepareDesktopClose(async signal=>{
+      const pending=desktopSaveTask;
+      await projectSettingsTask;
+      if(pending&&!await pending)return desktopSaveError?"failed":"cancel";
+      await desktopAutosave!.waitForWrite();
+      if(signal.aborted||lifetime.signal.aborted)return "cancel";
+      if(desktopChanged&&(desktopFileId||desktopImported||editor.history.revision>0)){
+        if(!desktopFileId&&(chooseFirstPath||readDesktopCloseMode()==="choose"))return "choose";
+        if(desktopDiskState||desktopSaveError)return "failed";
+        return await saveToProjectFile(undefined,{closeSignal:signal})?"ready":"failed";
       }
-      if(!await saveToProjectFile(choosePath?"choose":undefined)){
-        if(!desktopFileId)return;
-        desktopAutosave!.changed();
-        if(!await desktopAutosave!.flush()||!desktopAutosave!.fallback||!await saveToProjectFile(policy))return;
-      }
-    }else if(!await desktopAutosave!.flush())return;
-    await closeDesktopProject();
+      if(desktopDiskState==="deleted")return "ready";
+      return await desktopAutosave!.flush()?"ready":"failed";
+    },askSlow);
+    if(result==="cancel"||lifetime.signal.aborted)return;
+    let keepDraft=result==="force";
+    if(result==="choose"||result==="failed"){
+      const dialog=required<HTMLDialogElement>(result==="choose"?"desktop-close-unsaved":"desktop-close-failed");
+      const choice=await chooseDialog(dialog,lifetime.signal);
+      if(choice==="save"){
+        const saved=await prepareDesktopClose(async signal=>await saveToProjectFile("choose",{closeSignal:signal})?"ready":"cancel",askSlow);
+        if(saved==="cancel"||lifetime.signal.aborted)return;
+        keepDraft=saved==="force";
+      }else if(choice!=="discard")return;
+    }
+    await closeDesktopProject(keepDraft);
+    desktopAutosave!.reset();
     return true;
   }catch(error){savedHint=tr("无法关闭窗口 · ")+String(error);}
   finally{closingDesktop=false;workspace.inert=false;desktopAutosave?.schedule();updateStatus();}
@@ -7952,12 +7974,26 @@ async function refreshDesktopProject(fileId:string,active:()=>boolean){
     !desktopAutosave?.writing&&arrangeMenu.hidden&&!canvasBlockers().length&&!root.querySelector("dialog[open]");
   function report(state:typeof desktopDiskState){
     if(desktopDiskState===state)return;
+    if(state!=="deleted")deletedProjectDialog?.close("cancel");
     desktopDiskState=state;updateStatus();
   }
   let update:Awaited<ReturnType<typeof desktopProjectUpdate>>;
   try{update=await desktopProjectUpdate(fileId,{kind:"probe",read:canApply(),rejected:rejectedDesktopRevision});}
   catch{if(available())report("unavailable");return;}
   if(!available()||!update)return;
+  if(update.kind==="deleted"){
+    // Defer while typing or dragging, but a dirty board still needs a choice.
+    if(desktopDiskState==="deleted"||!deletedProjectDialog||!arrangeMenu.hidden||
+      canvasBlockers().some(reason=>reason!=="PATH_TOOL")||root.querySelector("dialog[open]"))return;
+    rejectedDesktopRevision=undefined;
+    report("deleted");
+    // Continue probing so a restored file dismisses the question, without
+    // asking again on every retry while the same path is missing.
+    void chooseDialog(deletedProjectDialog,lifetime.signal).then(choice=>{
+      if(choice==="close"&&available()&&desktopDiskState==="deleted")void requestDesktopClose();
+    });
+    return;
+  }
   if(update.kind==="current"){rejectedDesktopRevision=undefined;report(undefined);return update.watch;}
   if(update.kind==="invalid"||update.revision===rejectedDesktopRevision){
     rejectedDesktopRevision=update.revision;report("invalid");return;
