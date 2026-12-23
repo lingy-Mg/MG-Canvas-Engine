@@ -6,8 +6,8 @@ import {layoutSceneLabels,registerConnectorLabel} from "./connector-labels.ts";
 import {isCard,isDirectionalMindLayout,isImageAsset} from "../core/document.ts";
 import {controlLayout} from "./control-layout.ts";
 import {isComponentOrGantt} from "../features/components.ts";
-import {isGantt} from "../features/gantt.ts";
-import {ganttLayout} from "./gantt-layout.ts";
+import {isGantt} from "../features/gantt-overview.ts";
+import {ganttLayout as overviewLayout} from "./gantt-overview.ts";
 import {enabled} from "../features/interaction-values.ts";
 import type {AttachmentObject,CardObject,Connector} from "../core/document.ts";
 import {FILE_HEADER,filePreview,projectPreviewButton} from "../features/file-preview.ts";
@@ -46,6 +46,7 @@ import {registerMatrixPicks} from "./matrix-picks.ts";
 import type {MatrixLayout} from "../features/mindmap-matrix.ts";
 import {registerTimelinePicks} from "./timeline-picks.ts";
 import type {TimelineTrack} from "./timeline-picks.ts";
+import {ganttLayout} from "./gantt-layout.ts";
 import {compactSection,projectSection,type SectionOverview} from "./section-layout.ts";
 export { layoutMap } from "../features/mindmap-layout.ts";
 import type { Box, Camera, Point, Rect, ShapeKind } from "../core/geometry.ts";
@@ -55,7 +56,7 @@ export type Bounds = Rect;
 type Underline="joined"|"left"|"right";
 // Preserve semantic roles when geometry is flattened for drawing and HTML.
 // No palette or typography decisions are stored on the board.
-export type Primitive = Readonly<{topicAlpha?:number;topicDepth?:number;branch?:number;calendarTone?:import("./calendar-layout.ts").CalendarTone}>&(
+export type Primitive = Readonly<{topicAlpha?:number;editorOnly?:true;topicDepth?:number;branch?:number;calendarTone?:import("./calendar-layout.ts").CalendarTone}>&(
   | Readonly<{kind:"cardText";box:CardObject;layout:CardLayout}>
   | Readonly<{kind:"tableGrid";box:Box;rowEdges:readonly number[];columnEdges:readonly number[];backgrounds:readonly {box:Box;color:string}[]}>
   | Readonly<{ kind:"box"; box:Box; shape:ShapeKind; radius:number; fill:string; darkFill?:string; stroke:string; darkStroke?:string; strokeWidth?:number; darkStrokeWidth?:number; underline?:Underline; decoration?:true; rule?:true; topicId?:Id; topicSide?:"left"|"right"; calendarHeader?:number;eventDot?:true }>
@@ -72,7 +73,7 @@ export function outlineRadius(box:Box){return outlineRadii.get(box)??0;}
 // Opt in by visual role before discarding executable data. A control can
 // consist entirely of boxes and paths, just like a drawing.
 export type DrawingRole="shape"|"card"|"sticky"|"text"|"connector"|"path"|"mindmap"|"section"|"calendar";
-export type DrawGroup = Readonly<{ id:Id; drawing?:DrawingRole; items:readonly Primitive[]; picks:readonly Pick[]; bounds:Bounds; table?:TableObject; calendar?:ReturnType<typeof calendarLayout>; filePreview?:Box; section?:SectionOverview; topicCount?:number; topicIds?:readonly Id[] }>;
+export type DrawGroup = Readonly<{ id:Id; drawing?:DrawingRole; items:readonly Primitive[]; picks:readonly Pick[]; bounds:Bounds; table?:TableObject; calendar?:ReturnType<typeof calendarLayout>; gantt?:ReturnType<typeof ganttLayout>; filePreview?:Box; section?:SectionOverview; topicCount?:number; topicIds?:readonly Id[] }>;
 export type Scene = readonly DrawGroup[];
 export function sectionsBehind(scene:Scene):Scene{
   if(!scene.some(group=>group.section))return scene;
@@ -204,7 +205,7 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
     // Lay out cells and file controls once in their own axes. Preserve the
     // local geometry for rendering, and expose projected bounds for queries.
     const chart=isGantt(raw);
-    const oriented=(source.kind==="table"||source.kind==="calendar"||source.kind==="attachment"||chart)&&source.rotation!==0;
+    const oriented=(source.kind==="table"||source.kind==="calendar"||source.kind==="attachment"||source.kind==="gantt"||chart)&&source.rotation!==0;
     const object=oriented?{...source,rotation:0}:source;
     const items: Primitive[] = [], picks: Pick[] = [];
     let bounds: Bounds|undefined;
@@ -246,7 +247,7 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
         const asset=object.assetId&&doc.assets[object.assetId];
         if(asset&&isImageAsset(asset))items.push({kind:"image",box:flowImageBox(object,asset),assetId:asset.id,shadow:false});
         const schedule=chart&&object.width>=200&&object.height>=70;
-        if(schedule)ganttLayout(object,raw.interaction,lookup,doc.order,hidden,dark.fill,items);
+        if(schedule)overviewLayout(object,raw.interaction,lookup,doc.order,hidden,dark.fill,items);
         const caption=schedule?"":action?controlLayout(id,object,action,lookup,line):object.label;
         if(caption)items.push({kind:"nodeLabel",box:flowLabelBox(object),fontFamily:object.fontFamily,text:caption,
           fontSize:object.labelFontSize??flowLabelDefaults.shape.size,weight:object.labelFontWeight??flowLabelDefaults.shape.weight,
@@ -414,6 +415,12 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
       const calendar=calendarLayout(object);
       const range=makeBox(object.at,object.width,object.height);
       const group:DrawGroup={id,drawing:"calendar",calendar,bounds:boxBounds(range),picks:[{box:range,shape:"rect"}],get items(){return calendar();}};
+      groups.push(oriented?placeTopics(group,center(source),{rotation:source.rotation,scale:1},center(source)):group);
+      continue;
+    } else if (object.kind === "gantt") {
+      const original=doc.objects[id];
+      const gantt=ganttLayout(object,original?.kind==="gantt"?original:undefined);
+      const group:DrawGroup={id,gantt,bounds:boxBounds(object),picks:[{box:object,shape:"rect"}],get items(){return gantt();}};
       groups.push(oriented?placeTopics(group,center(source),{rotation:source.rotation,scale:1},center(source)):group);
       continue;
     } else if (object.kind === "table") {

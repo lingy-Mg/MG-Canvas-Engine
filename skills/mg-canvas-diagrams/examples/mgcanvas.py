@@ -336,7 +336,7 @@ def main():
     lookup.add_argument("--map")
     lookup.add_argument("--id", help="Read a complete native object")
     lookup.add_argument("--query", help="Search topics, labels, cells and endpoints")
-    inspect.add_argument("--kind", help="Filter context rows, e.g. interaction, group, image, attachment, topic, shape or cell. May combine with --query.")
+    inspect.add_argument("--kind", help="Filter context rows, e.g. gantt, ganttTask, taskLink, interaction, group, image, attachment, topic, shape or cell. May combine with --query.")
     inspect.add_argument("--branch")
     inspect.add_argument("--offset", type=int, default=0)
     inspect.add_argument("--limit", type=int, default=80)

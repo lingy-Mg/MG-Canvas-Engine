@@ -36,6 +36,7 @@ function TableOptions(){
       </svg>
       <strong>{tr("日历")}</strong><small>{tr("记录日程")}</small>
     </Control>
+    <Control as="button" id="place-task-gantt" type="button">{tr("插入全板任务视图")}</Control>
     <Control as="button" id="board-gantt" type="button">{tr("查看全板甘特图")}</Control>
   </div>;
 }

@@ -600,6 +600,59 @@ test("live grouped topic and cell edits expose the parent, clear dates and notes
   b.editor.undo();assert.deepEqual(b.editor.doc,before);
 });
 
+test("live charts can be created without maps, inspected by task, patched and rescheduled in one undo",async()=>{
+  const b=board(),edit=(id:string,ops:unknown[],error?:string)=>b.call("canvas_edit",batch(b.revision(),id,ops),error);
+  await edit("new-gantt",[{op:"create",value:{id:"delivery",kind:"gantt",title:"项目进度",at:{x:20,y:10},width:1080,height:228,rotation:0,
+    tasks:[{id:"prepare",text:"准备",date:"2027-01-02"},{id:"run",text:"发布",date:"2027-01-03",predecessors:["prepare"]}]}}]);
+  const before=b.editor.doc,patch={op:"ganttTask",id:"delivery",taskId:"prepare",fields:{progress:50,endDate:"2027-01-04"}};
+  await edit("bad-gantt",[patch,{...patch,fields:{predecessors:["run"]}}],"INVALID");assert.equal(b.editor.doc,before);
+  await edit("shift-gantt",[patch,{op:"resolveGanttDependencies",id:"delivery",preview:false}]);
+  const rows=(await b.call("canvas_read",{detail:"context",kind:"ganttTask",ids:["delivery"]})).entries as Record<string,unknown>[];
+  assert.equal(rows[0].progress,50);assert.equal(rows[1].date,"2027-01-05");
+  b.editor.undo();assert.deepEqual(b.editor.doc,before);
+});
+
+test("live task binding previews, synchronizes and detaches in the same undo model",async()=>{
+  const b=board(fixture("Task-Links")),edit=(id:string,ops:unknown[],error?:string)=>b.call("canvas_edit",batch(b.revision(),id,ops),error);
+  const before=b.editor.doc,link={op:"taskLink",action:"bind",id:"schedule",key:"invite",targetId:"plan",targetKey:"invite",keep:"source"};
+  await edit("invalid-link",[link,{...link,keep:"invalid"}],"INVALID");
+  assert.equal(b.editor.doc,before);
+  await edit("new-link",[link,{op:"taskLink",action:"complete",id:"plan",key:"invite",completed:true}]);
+  const read=async()=> (await b.call("canvas_read",{detail:"context",kind:"taskLink",query:"嘉宾邀请"})).entries as Record<string,unknown>[];
+  const rows=await read();assert.equal(rows.length,2);
+  assert(rows.every(r=>r.progress===100&&r.linkId===rows[0].linkId&&r.owner==="程欢"));
+  await edit("remove-link",[{op:"taskLink",action:"detach",id:"plan",key:"invite"}]);
+  assert.equal((await read()).length,0);
+  b.editor.undo();assert.deepEqual(await read(),rows);b.editor.undo();assert.deepEqual(b.editor.doc,before);
+});
+
+test("Gantt task data is visible in context, validated in batches, and cleared separately from dates",async()=>{
+  const b=board(),edit=(id:string,ops:unknown[],error?:string)=>b.call("canvas_edit",batch(b.revision(),id,ops),error);
+  const topic=(topicId:string,task:unknown)=>({op:"topic",id:"plan",topicId,fields:{task}});
+  const task={owner:"陈夏",progress:45,predecessors:["prepare"]};
+  await edit("gantt",[{op:"mindmap",id:"plan",rootId:"root",x:0,y:0,markdown:"# 项目"},
+    ...["prepare","open"].map(newId=>({op:"addTopic",id:"plan",topicId:"root",relation:"child",newId,text:newId})),
+    {op:"topic",id:"plan",topicId:"prepare",fields:{date:"2027-01-03"}},
+    {op:"topic",id:"plan",topicId:"open",fields:{date:"2027-01-02",task}}]);
+  const read=async()=>((await b.call("canvas_read",{detail:"context",kind:"topic",ids:["plan"]})).entries as Record<string,unknown>[]).at(-1)!;
+  assert.deepEqual((await read()).task,task);
+  const before=b.editor.doc;
+  for(const [i,invalid] of [{progress:100},{owner:" "},{predecessors:["open"]},{predecessors:["missing"]}].entries()){
+    await edit("invalid-gantt-"+i,[topic("open",{...task,progress:20}),topic("prepare",invalid)],"INVALID");
+    assert.equal(b.editor.doc,before);
+  }
+  const resolve={op:"resolveTopicDependencies",id:"plan"};
+  await edit("require-preview",[resolve],"INVALID");
+  const preview=await edit("preview-dependencies",[{...resolve,preview:true}]);
+  assert.equal(preview.changed,false);assert.equal(b.editor.doc,before);
+  assert.equal((preview.results as {count:number}[])[0].count,1);
+  await edit("shift-dependencies",[{...resolve,preview:false}]);
+  assert.equal((await read()).date,"2027-01-04");b.editor.undo();
+  await edit("remove-task",[topic("open",null)]);
+  assert.equal((await read()).task,undefined);assert.equal((await read()).date,"2027-01-02");
+  b.editor.undo();assert.deepEqual((await read()).task,task);
+});
+
 test("live media use original bytes only, keep file frames and survive redo",async()=>{
   const b=board(),edit=(id:string,ops:unknown[],error?:string)=>b.call("canvas_edit",batch(b.revision(),id,ops),error);
   const picture={op:"addImage",assetId:"gif",base64:animatedGif,value:{id:"photo",kind:"image",assetId:"gif",at:{x:0,y:0},width:80,height:64,rotation:0}};

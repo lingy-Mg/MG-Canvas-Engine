@@ -15,14 +15,17 @@ import {stabilize,validAxisKeys} from "./binding-keys.ts";
 import {validWork,validInteraction} from "./interactions.ts";
 import type {Work,Interaction} from "./interactions.ts";
 export {isId} from "./id.ts";
+import {checkLinks,validTaskMembers,type TaskMember} from "./task-links.ts";
 import {validCalendar,type CalendarObject} from "./calendar.ts";
 import {MAX_CARD_TEXT,validCardStyle} from "./card.ts";
 import type {CardStyle} from "./card.ts";
 import {validCellStyle,validTableCells,validTableWeights} from "./table.ts";
+import {validGanttRange,validGanttTasks,validGanttTitle,type GanttObject as CanvasGanttObject} from "./gantt.ts";
 import type {TableObject} from "./table.ts";
 import type {TextFace,TextPaint,TextWeight} from "./text-style.ts";
 import {SECTION_COLORS,SECTION_DESCRIPTION_LIMIT,SECTION_MAX_SIZE,SECTION_MIN,SECTION_TITLE_LIMIT} from "./section.ts";
 import type {SectionObject} from "./section.ts";
+import {taskOrder,validTask,type TopicTask} from "./topic-task.ts";
 
 export type Id = string;
 export const TOPIC_PORT_IDS = ["east", "west"] as const;
@@ -87,7 +90,7 @@ export const DEFAULT_CONNECTOR_STROKE=1.65;
 export const MAX_CONNECTOR_STROKE=64;
 export const MIN_TOPIC_WIDTH=52, MAX_TOPIC_WIDTH=196, MAX_TOPIC_STROKE=8;
 export type TopicAppearance = Readonly<{fontFamily?:TextFamily;fill?:string;textColor?:string;align?:TextObject["align"];stroke?:string;strokeWidth?:number;width?:number}>;
-export type Topic = ElementNote & Readonly<{ id: Id; text: string; childIds: readonly Id[]; collapsed: boolean; side?: "left" | "right"; appearance?:TopicAppearance; completed?:boolean; date?:string; endDate?:string; work?:Work; structureData?:MindStructureData; branchStructure?:MindBranchStructure }>;
+export type Topic = ElementNote & Readonly<{ id: Id; text: string; childIds: readonly Id[]; collapsed: boolean; side?: "left" | "right"; appearance?:TopicAppearance; completed?:boolean; date?:string; endDate?:string; work?:Work; task?:TopicTask; structureData?:MindStructureData; branchStructure?:MindBranchStructure }>;
 export type MindSkin="rounded"|"square"|"capsule";
 export const DIRECTIONAL_MIND_LAYOUTS=["left","right","balanced"] as const;
 export const STRUCTURED_MIND_LAYOUTS=["tree","logic","org","bracket","tree-table","grid","fishbone","timeline","matrix"] as const;
@@ -114,11 +117,11 @@ export type CubicHandles=Readonly<{out:Point;in:Point}>;
 export type VectorPath = Readonly<{kind:"path";id:Id;at:Point;vertices:readonly Point[];closed:boolean;stroke:string;strokeWidth:number;fill?:string;curves?:Readonly<Record<string,CubicHandles>>}>;
 export const MAX_PATH_VERTICES=4096, MAX_BOARD_PATH_VERTICES=200_000, MAX_PATH_STROKE=64;
 export const MAX_BOARD_INK_SAMPLES = 200_000;
-export type BoardObject = (ShapeObject | TextObject | ImageObject | AttachmentObject | Connector | MindMap | InkObject | VectorPath | TableObject | CalendarObject | SectionObject)&Readonly<{interaction?:Interaction}>;
+export type BoardObject = (ShapeObject | TextObject | ImageObject | AttachmentObject | Connector | MindMap | InkObject | VectorPath | TableObject | CalendarObject | CanvasGanttObject | SectionObject)&Readonly<{interaction?:Interaction;taskLinks?:readonly TaskMember[]}>;
 export function objectAssetId(item:BoardObject|undefined):Id|undefined{
   return item?.kind==="shape"||item?.kind==="image"||item?.kind==="attachment"?item.assetId:undefined;
 }
-export const DOCUMENT_SCHEMA_VERSIONS=[1,2,3,4,5,6,7,8,9,10,11,12] as const;
+export const DOCUMENT_SCHEMA_VERSIONS=[1,2,3,4,5,6,7,8,9,10,11,12,13] as const;
 export type ObjectVersion=Exclude<typeof DOCUMENT_SCHEMA_VERSIONS[number],5|8>;
 export type GroupMembers=Readonly<Record<Id,readonly Id[]>>;
 export type FlowGroups=Readonly<{baseVersion:ObjectVersion;members:GroupMembers}>;
@@ -147,9 +150,10 @@ function hasWork(topics:MindMap["topics"]){
 export function contentVersion(objects:Iterable<BoardObject>):ObjectVersion{
   let version:ObjectVersion=1;
   for(const item of objects){
+    if(item.kind==="gantt"||item.taskLinks)return 13;
     if(item.kind==="calendar"){
-      if(item.holidays!==undefined)return 12;
-      version=11;continue;
+      if(item.holidays!==undefined){version=12;continue;}
+      if(version<11)version=11;continue;
     }
     if(version>=10)continue;
     if(item.interaction){
@@ -480,7 +484,7 @@ function validateStructure(input: unknown,owned=false): readonly ValidationIssue
   }
   let inkSamples=0,pathVertices=0,hasCurves=false,hasTable=false,hasSection=false;
   const linked=input.schemaVersion>=9;
-  let extendedScripts=false,hasCalendar=false,hasHolidayNames=false;
+  let extendedScripts=false,hasCalendar=false,hasHolidayNames=false,hasPlan=false;
   let interactions=0,scriptBytes=0,work=false;
   const keys=Object.keys(objects);
   for (const id of keys) {
@@ -513,6 +517,11 @@ function validateStructure(input: unknown,owned=false): readonly ValidationIssue
     // discard it, while validation keeps accepting those files for compatibility.
     if((obj.kind==="calendar"||obj.kind==="section"||obj.kind==="attachment")&&
         "fontFamily" in obj&&!isTextFamily(obj.fontFamily))add(path+".fontFamily","invalid font");
+    if("taskLinks" in obj){
+      hasPlan=true;
+      if(!validTaskMembers(obj as unknown as BoardObject))add(path+".taskLinks","任务绑定无效");
+      const {taskLinks,...base}=obj;obj=base;
+    }
     if (obj.kind === "shape") {
       const count=errors.length;
       validateShape(obj,path,add,imageRef);
@@ -528,6 +537,12 @@ function validateStructure(input: unknown,owned=false): readonly ValidationIssue
       if("holidays" in obj)hasHolidayNames=true;
       reportUnknownFields(obj,["kind","id","at","width","height","rotation","month","weekStart","weekends","lines","accent","background","color","entries","holidays","fontFamily"],path,add);
       if(!isBox(obj)||!validCalendar(obj))add(path,"日历尺寸、月份、日程、日期标注或外观无效");
+    } else if (obj.kind === "gantt") {
+      reportUnknownFields(obj,["kind","id","at","width","height","rotation","title","tasks","range"],path,add);
+      hasPlan=true;
+      if(input.schemaVersion!==13||!isBox(obj)||!validGanttTitle(obj.title)||!validGanttTasks(obj.tasks)||
+        "range" in obj&&!validGanttRange(obj.range))
+        add(path,"甘特图标题、日期、任务层级、依赖或文档版本无效");
     } else if (obj.kind === "table") {
       reportUnknownFields(obj,["kind","id","at","width","height","rotation","cells","style","rowWeights","columnWeights","bindingKeys"],path,add);
       if("bindingKeys" in obj)work=true;
@@ -578,11 +593,16 @@ function validateStructure(input: unknown,owned=false): readonly ValidationIssue
   }
   if(input.schemaVersion===6&&!hasTable)add("schemaVersion","版本 6 需要包含表格");
   if(input.schemaVersion===7&&!hasSection)add("schemaVersion","版本 7 需要包含区域框");
-  if(hasCalendar!==(input.schemaVersion>=11)||hasHolidayNames!==(input.schemaVersion===12))
+  if(hasPlan&&!errors.length){
+    try{checkLinks(objects as Record<string,BoardObject>);}
+    catch(error){add("taskLinks",error instanceof Error?error.message:"任务绑定无效");}
+  }
+  if(hasPlan!==(input.schemaVersion===13))add("schemaVersion","任务绑定和画布甘特图使用版本 13");
+  if(!hasPlan&&(hasCalendar!==(input.schemaVersion>=11)||hasHolidayNames!==(input.schemaVersion===12)))
     add("schemaVersion","日历使用版本 11，日期标注使用版本 12");
-  if((!hasCalendar&&((work||Boolean(interactions))!==linked||extendedScripts!==(input.schemaVersion===10)))||interactions>10000||scriptBytes>2*1024*1024)
+  if((!hasPlan&&!hasCalendar&&((work||Boolean(interactions))!==linked||extendedScripts!==(input.schemaVersion===10)))||interactions>10000||scriptBytes>2*1024*1024)
     add("schemaVersion","联动使用版本 9，扩展脚本与表格映射使用版本 10，每板最多一万个控件和 2 MiB 脚本");
-  if(input.schemaVersion>=5)validateOrganization(input,hasHolidayNames?12:hasCalendar?11:extendedScripts?10:work||interactions?9:hasSection?7:hasTable?6:hasCurves?4:pathVertices?3:inkSamples?2:1,add);
+  if(input.schemaVersion>=5)validateOrganization(input,hasPlan?13:hasHolidayNames?12:hasCalendar?11:extendedScripts?10:work||interactions?9:hasSection?7:hasTable?6:hasCurves?4:pathVertices?3:inkSamples?2:1,add);
   if(input.schemaVersion===4&&!hasCurves)add("schemaVersion","版本 4 必须含有三次贝塞尔段");
   if(input.schemaVersion===3&&pathVertices===0)add("schemaVersion","version 3 requires a vector path");
   if(pathVertices>MAX_BOARD_PATH_VERTICES)add("objects","path vertex budget exceeded");
@@ -690,18 +710,24 @@ function validateTree(map: RecordValue, path: string, add: (path: string, msg: s
   const root=topics[rootId];
   if(map.branchColors!==undefined&&(!isRecord(root)||!Array.isArray(root.childIds)||!isBranchColors(map.branchColors,root.childIds.length)))
     add(path+".branchColors","invalid branch palette assignments");
+  let checkTasks=false,validTopics=true;
   const children = new Map<Id, readonly Id[]>();
   const parent = new Map<Id, Id>();
   for (const [id, info] of Object.entries(topics)) {
     const topicPath = path + ".topics." + id;
     if (!isId(id) || !isRecord(info) || info.id !== id || typeof info.text !== "string" || !Array.isArray(info.childIds) || typeof info.collapsed !== "boolean") {
-      add(topicPath, "invalid topic");
+      add(topicPath, "invalid topic");validTopics=false;
       continue;
     }
-    reportUnknownFields(info,["id","text","childIds","collapsed","side","appearance","completed","date","endDate","work","structureData","branchStructure","note"],topicPath,add);
+    reportUnknownFields(info,["id","text","childIds","collapsed","side","appearance","completed","date","endDate","work","task","structureData","branchStructure","note"],topicPath,add);
     if("work" in info){work=true;if(!validWork(info.work))add(topicPath+".work","任务阶段或进度无效");}
     if ("appearance" in info && !isTopicAppearance(info.appearance)) add(topicPath+".appearance", "invalid topic appearance");
     if ("completed" in info && typeof info.completed !== "boolean") add(topicPath+".completed", "invalid topic completion");
+    if ("task" in info) {
+      if(!validTask(info.task)||info.task.progress!==undefined&&info.completed===true){
+        add(topicPath+".task","invalid task data");validTopics=false;
+      }else if(info.task.predecessors)checkTasks=true;
+    }
     if ("date" in info && calendarDay(info.date)===undefined) add(topicPath+".date", "invalid topic date");
     if ("endDate" in info && (info.endDate===undefined||!validDateRange(info.date,info.endDate))) add(topicPath+".endDate", "invalid topic end date");
     if ("structureData" in info && !isMindStructureData(info.structureData)) add(topicPath+".structureData", "invalid topic structure data");
@@ -718,6 +744,7 @@ function validateTree(map: RecordValue, path: string, add: (path: string, msg: s
     }
     children.set(id, validKids);
   }
+  if(checkTasks&&validTopics&&!taskOrder(topics as Record<Id,Topic>))add(path+".topics","missing or cyclic task predecessor");
   // Iterative DFS detects cycles even in malformed disconnected components.
   const visited = new Set<Id>();
   const active = new Set<Id>();
@@ -766,6 +793,12 @@ export function assertDocument(input: unknown): asserts input is BoardDocument {
 }
 /** Load an owned snapshot (freshly parsed or cloned). Validate old data before converting it. */
 export function readDocument(input: unknown): ValidatedDocument {
+  // Earlier standalone Gantt previews used v9, since assigned to interactive controls.
+  if(isRecord(input)&&input.schemaVersion===9&&isRecord(input.objects)&&Object.values(input.objects).some(o=>isRecord(o)&&o.kind==="gantt")){
+    const upgraded={...input,schemaVersion:13};
+    for(const key of ["flowGroups","layerLocks"])if(isRecord(input[key]))upgraded[key]={...input[key],baseVersion:13};
+    input=upgraded;
+  }
   const errors = validateStructure(input,true);
   if (errors.length) throw new DocumentValidationError(errors);
   const doc = input as BoardDocument;

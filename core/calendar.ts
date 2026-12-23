@@ -1,6 +1,7 @@
 import {calendarDay} from "./calendar-date.ts";
 import type {Box} from "./geometry.ts";
 import type {Id} from "./document.ts";
+import type {TaskMember} from "./task-links.ts";
 
 /** Each day holds plain text. Only nonempty days are stored, including months off screen. */
 export type CalendarObject=Box & Readonly<{
@@ -8,6 +9,7 @@ export type CalendarObject=Box & Readonly<{
   accent:string;background?:string;color?:string;entries:Readonly<Record<string,string>>;
   /** User-entered date labels. Keep the v12 field name and accept legacy empty values. */
   holidays?:Readonly<Record<string,string>>;
+  taskLinks?:readonly TaskMember[];
 }>;
 export const MAX_DAY_TEXT=4000;
 export const MAX_HOLIDAY_NAME=32;

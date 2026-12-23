@@ -583,18 +583,25 @@ def check_gestures(page, phone):
 
 
 def check_gantt(page):
-    def choose():
+    def choose(selector="#tool-gantt"):
         if page.locator("#toggle-creation").is_visible():
             page.locator("#toggle-creation").tap()
         page.locator("#tool-table").tap()
         expect(page.locator("#table-options")).to_be_in_viewport(ratio=1)
-        page.locator("#tool-gantt").tap()
-        expect(page.locator("#tool-gantt")).to_have_attribute("aria-pressed", "true")
+        page.locator(selector).tap()
+        expect(page.locator(selector)).to_have_attribute("aria-pressed", "true")
 
     choose()
     assert page.evaluate("() => window.__MGCANVAS_ANDROID_BACK__()")
     expect(page.locator("#tool-gantt")).to_have_attribute("aria-pressed", "false")
     choose()
+    page.touchscreen.tap(page.viewport_size["width"] // 2, 150)
+    expand = page.get_by_role("button", name="展开甘特图", exact=True)
+    expect(expand).to_be_visible()
+    expand.tap()
+    expect(page.locator("#mind-gantt-dialog")).to_be_visible()
+    page.locator("#mind-gantt-dialog").get_by_role("button",name="关闭甘特图").tap()
+    choose("#place-task-gantt")
     page.touchscreen.tap(page.viewport_size["width"] // 2, 150)
     launch = page.get_by_role("button", name="打开甘特图", exact=True)
     expect(launch).to_be_in_viewport(ratio=1)
@@ -607,7 +614,7 @@ def check_phone_calendar(page):
     page.locator("#tool-table").tap()
     picker = page.locator("#table-options")
     expect(picker).to_be_in_viewport(ratio=1)
-    expect(picker.locator("button")).to_have_count(3)
+    expect(picker.locator("button")).to_have_count(5)
     page.locator("#tool-calendar").tap()
     page.touchscreen.tap(30, 130)
     panel = page.locator("#calendar-editor")
@@ -631,7 +638,7 @@ def check_phone_calendar(page):
     holiday.fill("纪念日")
     assert panel.evaluate("e=>e.scrollWidth<=e.clientWidth")
     panel.locator("[data-mode=list]").tap()
-    panel.locator("input[type=checkbox]").tap()
+    panel.get_by_role("checkbox", name="完成 · 当天安排", exact=True).tap()
     assert panel.evaluate("e=>e.scrollWidth<=e.clientWidth")
     panel.locator(".day-reschedule").tap()
     expect(panel.locator("[data-save]")).to_be_hidden()

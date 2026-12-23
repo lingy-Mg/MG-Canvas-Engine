@@ -3,7 +3,7 @@ import {Control} from "./Controls.tsx";
 import {BrandMark} from "./BrandMark.tsx";
 import {HeaderCanvasActions,HeaderGlyph} from "./HeaderCanvasActions.tsx";
 
-const localCopies=["other","legacy","fourth","fifth","sixth","seventh","eighth","ninth","tenth"] as const;
+const localCopies=["other","legacy","fourth","fifth","sixth","seventh","eighth","ninth","tenth","eleventh"] as const;
 
 export function WorkspaceHeader({android=false,onPreview}:{android?:boolean;onPreview?:()=>void}){
   const saveLabel=onPreview?tr("另存为"):android?tr("保存工程副本"):tr("保存");

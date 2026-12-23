@@ -1,4 +1,4 @@
-import type {GanttObject} from "../features/gantt.ts";
+import type {GanttObject} from "../features/gantt-overview.ts";
 import {statusNames} from "../features/interaction-values.ts";
 import {isTaskSource} from "../features/task-view.ts";
 import {tr} from "./i18n.ts";

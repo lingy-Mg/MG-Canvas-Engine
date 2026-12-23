@@ -3,6 +3,9 @@ import {isImageAsset,objectAssetId} from "../core/document.ts";
 import {flowGroupOf} from "../core/flow-groups.ts";
 import type {MindStructureData} from "../core/mind-structure.ts";
 import {walkTopics} from "../core/topic-tree.ts";
+import {appointments} from "../features/calendar-notes.ts";
+import {ganttPlan} from "../features/gantt.ts";
+import {localToday} from "../features/gantt-chart.ts";
 import {completedTopicIds} from "../features/mindmap-completion.ts";
 import {escapeMarkdownLine} from "../features/mindmap-markdown.ts";
 import {normalizeBreaks} from "../features/text-layout.ts";
@@ -38,6 +41,9 @@ function mindMapSection(map:MindMap,title:string){
     // Very deep trees can exhaust a Markdown parser's stack or repeat huge amounts of indentation.
     if(parentId!==null&&depth>maxListIndent+1)details.push("上级主题："+inline(labels.get(parentId)!));
     if(topic.date)details.push(topic.endDate?topic.date+" 至 "+topic.endDate:topic.date);
+    if(topic.task?.owner)details.push("负责人 "+inline(topic.task.owner));
+    if(topic.task?.progress&&!topic.childIds.length)details.push(topic.task.progress+"%");
+    if(topic.task?.predecessors)details.push("前置 "+topic.task.predecessors.map(id=>inline(labels.get(id)!)).join("、"));
     if(data?.columns?.length)details.push("列："+data.columns.map(column=>inline(column.title)).join("、"));
     if(data?.rows?.length)details.push("行："+data.rows.map(row=>inline(row.title)).join("、"));
     const row=data?.rowId&&matrixRows[depth]?.find(row=>row.id===data.rowId);
@@ -72,6 +78,7 @@ function flowSection(doc:BoardDocument,shapes:readonly ShapeObject[],links:reado
         case "connector":return "连线「"+inline(item.label||item.id)+"」";
         case "image":return "图片「"+inline(item.id)+"」";
         case "calendar":return "日历「"+item.month+"」";
+        case "gantt":return "甘特图「"+inline(item.title)+"」";
         case "table":return "表格「"+inline(item.id)+"」";
         case "path":return "路径「"+inline(item.id)+"」";
         case "ink":return "笔迹「"+inline(item.id)+"」";
@@ -155,11 +162,23 @@ export function encodeBoardMarkdown(doc:BoardDocument,title:string,media?:Markdo
   }));
   section("日历",positioned.filter(item=>item.kind==="calendar").map(item=>{
     const days=new Set(Object.keys(item.entries));
+    for(const t of item.taskLinks??[])if(t.date)days.add(t.date);
     for(const [day,name] of Object.entries(item.holidays??{}))if(name)days.add(day);
     return ["### "+item.month,...[...days].sort().map(day=>{
-      const holiday=calendarHoliday(day,item),notes=item.entries[day];
+      const holiday=calendarHoliday(day,item),notes=[...appointments(item,day)
+        .map(t=>(t.progress===100?"✓ ":t.progress+"% ")+t.text),item.entries[day]].filter(Boolean).join("\n");
       return "- "+day+(holiday?" 【"+inline(holiday)+"】":"")+(notes?"  "+notes.split("\n").map(inline).join("、"):"");
     })].join("\n");
+  }));
+  section("甘特图",positioned.filter(item=>item.kind==="gantt").map(chart=>{
+    const plan=ganttPlan(chart,localToday());
+    return ["### "+inline(chart.title),"","| 任务 | 负责人 | 开始 | 结束 | 进度 | 前置任务 |","| --- | --- | --- | --- | --- | --- |",
+      ...plan.rows.map(row=>{
+        const {topic,start,finish,progress,depth}=row;
+        const previous=topic.task?.predecessors?.map(id=>inline(plan.topics[id].text)).join("、")??"";
+        return "| "+"　".repeat(Math.min(depth,12))+inline(topic.text)+" | "+inline(topic.task?.owner??"")+" | "+
+          (start??"")+" | "+(row.summary?finish:topic.endDate??(start?"里程碑":""))+" | "+progress+"% | "+previous+" |";
+      })].join("\n");
   }));
   section("表格",positioned.filter(item=>item.kind==="table").map(({cells})=>{
     const [header,...body]=cells.map(row=>"| "+row.map(cell=>inline(cell.text)).join(" | ")+" |");

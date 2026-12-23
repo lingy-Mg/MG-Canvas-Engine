@@ -118,6 +118,7 @@ export function MindOutlineWorkbench({desktop=false}:{desktop?:boolean}){
       <div className="format-strip mind-view-switch" role="group" aria-label={tr("脑图与大纲视图")}>
         <button type="button" aria-pressed={!body} onClick={()=>commands.close()}>{tr("脑图")}</button>
         <button type="button" aria-pressed={Boolean(body)} onClick={()=>commands.open()}>{tr("大纲")}</button>
+        <Control as="button" id="mind-gantt" type="button" aria-haspopup="dialog" disabled={!!body?.editing}>{tr("甘特图")}</Control>
         {body&&properties}
       </div>
       {!body&&dock&&createPortal(properties,dock)}

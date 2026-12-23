@@ -12,7 +12,7 @@ import {newComponent,presets,type InsertKind} from "../features/components.ts";
 import {AssetVault} from "../features/image-assets.ts";
 import {createSection} from "../features/sections.ts";
 import {createTable} from "../features/table.ts";
-import {createGantt} from "../features/gantt.ts";
+import {createGantt} from "../features/gantt-overview.ts";
 import {encodeProjectArchive,readProjectArchive} from "../platform/project-archive.ts";
 import {setDefaultFont} from "../platform/text-metrics.ts";
 import {CanvasView} from "../renderers/canvas2d/canvas.ts";

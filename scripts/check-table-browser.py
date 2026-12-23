@@ -35,7 +35,7 @@ def check_table_picker(page, canvas, export, reopen, shots):
     expect(preview).to_be_hidden()
     assert not export()["document"]["objects"]
     arrow.click()
-    page.locator("#tool-gantt").click()
+    page.locator("#place-task-gantt").click()
     page.mouse.move(x, y)
     page.mouse.down()
     page.mouse.move(x + 450, y + 230, steps=6)

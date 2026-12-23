@@ -4,7 +4,7 @@ import {Control,useView,useWorkspace} from "./Controls.tsx";
 import {HeaderGlyph} from "./GlyphLibrary.tsx";
 import {SettingsPanel} from "./SettingsPanel.tsx";
 
-const recoveryCopies=["other","legacy","fourth","fifth","sixth","seventh","eighth","ninth","tenth"];
+const recoveryCopies=["other","legacy","fourth","fifth","sixth","seventh","eighth","ninth","tenth","eleventh"];
 
 function PhoneAction({command,label,icon,hint,accessibleLabel}:{
   command:string;label:string;icon:string;hint?:string;accessibleLabel?:string;

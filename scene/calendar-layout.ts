@@ -1,8 +1,9 @@
+import {memberOf} from "../core/task-links.ts";
 import type {CalendarObject} from "../core/calendar.ts";
 import {calendarGrid,localDay} from "../features/calendar.ts";
 import {calendarHoliday} from "../features/calendar-holidays.ts";
-import {calendarNote} from "../features/calendar-notes.ts";
-import {worldToLocal,type Point} from "../core/geometry.ts";
+import {appointments,calendarNote,noteColors} from "../features/calendar-notes.ts";
+import {worldToLocal,localToWorld,type Point} from "../core/geometry.ts";
 import {textRows} from "../features/text-layout.ts";
 import {contrastInk,mixHexColor,paintWithContrast} from "../platform/theme.ts";
 import type {Primitive} from "./board.ts";
@@ -31,6 +32,20 @@ function preview(grid:ReturnType<typeof calendarGrid>,zoom:number,lines:number){
   return {level,scale,pitch,visible};
 }
 
+export function calendarTaskBox(item:CalendarObject,key:string,zoom:number){
+  const day=memberOf(item,key)?.date;
+  if(!day||!day.startsWith(item.month))return;
+  const grid=calendarGrid(item),cell=grid.cells.find(c=>c.day===day);
+  if(!cell)return;
+  const tasks=appointments(item,day);
+  const {scale,pitch,visible}=preview(grid,zoom,item.lines);
+  const shown=visible(tasks.length+(item.entries[day]?.split("\n").length??0));
+  const index=tasks.slice(0,shown).findIndex(t=>t.key===key);
+  if(index<0)return;
+  return {at:localToWorld({x:cell.x+6*scale,y:cell.y+32*scale+index*pitch},item),
+    width:grid.cw-12*scale,height:pitch-2*scale,rotation:item.rotation};
+}
+
 /** Only the painted strips can initiate a note edit or drag. Return the original line index. */
 export function calendarDayView(item:CalendarObject,day:string,point:Point,zoom:number){
   const grid=calendarGrid(item),cell=grid.cells.find(c=>c.day===day);
@@ -39,9 +54,10 @@ export function calendarDayView(item:CalendarObject,day:string,point:Point,zoom:
   const local=worldToLocal(point,item),x=local.x-cell.x,y=local.y-cell.y;
   if(!level||x<0||x>=grid.cw||y<0||y>=grid.rh)return "write";
   if(calendarHoliday(day,item)&&x>=34*scale&&y<=31*scale)return "holiday";
-  const total=item.entries[day]?.split("\n").length??0,shown=visible(total);
+  const tasks=appointments(item,day),total=tasks.length+(item.entries[day]?.split("\n").length??0),shown=visible(total);
   const row=Math.floor((y-32*scale)/pitch);
-  if(row>=0&&row<shown&&x>=6*scale&&x<grid.cw-6*scale&&y<30*scale+(row+1)*pitch)return row;
+  if(row>=0&&row<shown&&x>=6*scale&&x<grid.cw-6*scale&&y<30*scale+(row+1)*pitch)
+    return row<tasks.length?{key:tasks[row].key,toggle:x<30*scale}:row-tasks.length;
   return shown<total&&Math.abs(y-40*scale-shown*pitch)<=9*scale?"list":"write";
 }
 
@@ -101,39 +117,45 @@ export function calendarLayout(item:CalendarObject){
       const holiday=calendarHoliday(day,item);
       const cx=x+(level?18*s:cw/2),cy=y+(level?17*s:rh/2-3*s);
       if(today===day)rect(cx-12*s,cy-12*s,24*s,24*s,"accent",12*s/u);
-      const notes=item.entries[day]?.split("\n");
+      const tasks=appointments(item,day),notes=item.entries[day]?.split("\n")??[];
+      const total=tasks.length+notes.length;
       label(String(number),cx,cy,14*s/u,today===day?"onAccent":"ink",today===day?700:500,"center",undefined,
-        holiday||today===day?undefined:fit(x+cw/2,notes?cy:y+rh/2,notes?14*s:17*monthScale),
-        level?(notes?"event":"day"):(notes?"compactEvent":"compact"));
+        holiday||today===day?undefined:fit(x+cw/2,total?cy:y+rh/2,total?14*s:17*monthScale),
+        level?(total?"event":"day"):(total?"compactEvent":"compact"));
       if(holiday&&level){
         const max=cw-40*s;
         const [text]=textRows(holiday,max,11*s,{maxLines:1});
         const labelWidth=Math.min(max,Array.from(text).length*11*s);
         label(text,x+cw-7*s-labelWidth/2,cy,11*s/u,"holiday",500,"center",labelWidth);
       }
-      if(!notes)continue;
+      if(!total)continue;
+      // Checkmarks and color prefixes only encode state for plain notes, never for task names.
+      const noteAt=(i:number)=>i<tasks.length?{done:tasks[i].progress===100,text:tasks[i].text!,color:noteColors[0]}:
+        calendarNote(notes[i-tasks.length]);
       if(!level){
-        const count=Math.min(3,notes.length);
+        const count=Math.min(3,total);
         for(let i=0;i<count;i++){
-          const note=calendarNote(notes[i]);
+          const note=noteAt(i);
           rect(cx+((i-(count-1)/2)*8-2.5)*s,cy+13*s,5*s,5*s,note.done?"muted":"accent",3*s/u,false,
             !note.done&&"ink" in note.color?note.color.ink:undefined,undefined,count===1&&!note.done&&today!==day);
         }
         continue;
       }
-      const shown=visible(notes.length),size=(level===2?11:13)*s;
+      const shown=visible(total),size=(level===2?11:13)*s;
       for(let i=0;i<shown;i++){
-        const row=y+32*s+i*pitch,note=calendarNote(notes[i]);
-        const ink="ink" in note.color?note.color.ink:undefined;
+        const row=y+32*s+i*pitch,note=noteAt(i);
+        const task=tasks[i];
+        const ink=task?"#168778":"ink" in note.color?note.color.ink:undefined;
         const tint=note.done?undefined:ink;
         rect(x+6*s,row,cw-12*s,pitch-2*s,note.done?"done":"tag",3*s/u,false,
           tint&&mixHexColor(light.paper,tint,.12),tint&&mixHexColor(dark.paper,tint,.2));
         rect(x+6*s,row,3*s,pitch-2*s,note.done?"muted":"accent",s/u,false,ink);
-        const max=cw-23*s;
-        const [text]=textRows((note.done?"✓ ":"")+note.text,max,size,{maxLines:1});
-        label(text,x+13*s,row+pitch/2-s,size/u,note.done?"muted":tint?"ink":"label",400,"left",max);
+        const max=cw-(task?42:23)*s;
+        if(task)label(task.progress===100?"✓":"☐",x+20*s,row+pitch/2-s,14*s/u,"label",600,"center",16*s);
+        const [text]=textRows(task?task.text!.replace(/[\r\n]/g," "):(note.done?"✓ ":"")+note.text,max,size,{maxLines:1});
+        label(text,x+(task?31:13)*s,row+pitch/2-s,size/u,note.done?"muted":tint?"ink":"label",task?600:400,"left",max);
       }
-      if(shown<notes.length)label("另 "+(notes.length-shown)+" 条",x+9*s,y+40*s+shown*pitch,11*s/u,"muted",500,"left",cw-16*s);
+      if(shown<total)label("另 "+(total-shown)+" 条",x+9*s,y+40*s+shown*pitch,11*s/u,"muted",500,"left",cw-16*s);
     }
     cache.set(level,items);
     return items;

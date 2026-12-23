@@ -15,7 +15,7 @@ type Build={capture:Capture;scene:Scene;next:number};
 // A batch may start a fresh CanvasView pass only if it doesn't depend on the
 // backdrop bounds tracked by earlier groups. Section titles are painted last.
 function independentBatches(scene:Scene,theme:WorkspaceTheme){
-  return scene.every(group=>group.table||!group.section&&!group.topicCount&&group.items.every(item=>
+  return scene.every(group=>group.table||group.gantt||!group.section&&!group.topicCount&&group.items.every(item=>
     item.kind!=="box"||(theme==="dark"?item.darkFill??item.fill:item.fill)!=="transparent"));
 }
 
@@ -34,7 +34,7 @@ function advance(build:Build,bitmap:Bitmap,deadline:number){
  * caller can interrupt a settled pass between frames without publishing it. */
 export function sharpObjects(scene:Scene,camera:Camera,width:number,height:number,ratio:number,theme:WorkspaceTheme,bitmap:Bitmap,drawingTheme="paper"){
   const canvas=new OffscreenCanvas(1,1);
-  const view=new CanvasView(canvas,{overviewDetail:true,cardPlaceholders:true,transparentBackground:true});
+  const view=new CanvasView(canvas,{interactive:true,overviewDetail:true,cardPlaceholders:true,transparentBackground:true});
   view.size(width,height,ratio);view.setTheme(theme);view.setDrawingTheme(drawingTheme);
   const build:Build={capture:{canvas,view,camera,width,height,ratio,theme,sections:[]},scene,next:0};
   return {canvas,step:(deadline:number)=>advance(build,bitmap,deadline)};
@@ -152,7 +152,7 @@ export class CameraRaster{
     const spare=pending?.capture??(this.captures.length===capacity?this.captures.pop():undefined);
     const canvas=spare?.canvas??new OffscreenCanvas(1,1);
     const transparent=this.mode==="translation"||this.mode==="foreground";
-    const view=spare?.view??new CanvasView(canvas,{overviewDetail:true,motionPreview:true,cardPlaceholders:true,deferSectionTitles:true,
+    const view=spare?.view??new CanvasView(canvas,{interactive:true,overviewDetail:true,motionPreview:true,cardPlaceholders:true,deferSectionTitles:true,
       background:this.background,transparentBackground:transparent,fileFrame:this.fileFrame});
     if(!spare)view.setDrawingTheme(this.drawingTheme);
     // An inward zoom can start from the last sharp, undecorated viewport.

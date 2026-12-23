@@ -1,4 +1,5 @@
 <svg class="icon-library" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"><defs>
+  <symbol id="glyph-gantt" viewBox="0 0 24 24"><path d="M3 3v18h18M7 6h7m-4 5h10m-6 5h4" stroke-width="2.5"/></symbol>
   <symbol id="glyph-table-cell" viewBox="0 0 24 24"><path d="M3 4h18v16H3zM9 4v16m6-16v16M3 9h18M3 15h18"/><path fill="currentColor" d="M9 9h6v6H9z"/></symbol>
   <symbol id="glyph-table-range" viewBox="0 0 24 24"><path d="M3 4h18v16H3zM9 4v16M3 10h18"/><path fill="currentColor" d="M12 13h6v4h-6z"/></symbol>
   <symbol id="glyph-table-row" viewBox="0 0 24 24"><path d="M3 4h18v16H3zM3 9h18M3 15h18"/><path stroke-width="3" d="M6 12h12"/></symbol>

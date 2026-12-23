@@ -8,7 +8,8 @@ import {automationCommand} from "../features/automation-commands.ts";
 import {automationNode} from "../core/automation.ts";
 import {EditorSession} from "../session/editor.ts";
 import {objectFields} from "../core/automation-fields.ts";
-import {createGantt} from "../features/gantt.ts";
+import {createGantt as createOverview} from "../features/gantt-overview.ts";
+import {createGantt} from "../features/gantt-chart.ts";
 
 await initJSEngine();
 const operations=JSON.parse(await readFile(new URL("../skills/mg-canvas-diagrams/examples/scope-orders.json",import.meta.url),"utf8"));
@@ -75,8 +76,9 @@ test("script-created bindings can be removed and reset with a new set of default
   assert.equal(objectFields(session.doc.objects.amount).value,"4");
 });
 
-test("JavaScript reads and edits a standalone Gantt chart without changing its task references",()=>{
-  const {session,apply}=setup(),chart=createGantt({x:25,y:40},"chart");
+for(const chart of [{...createGantt({x:25,y:40}),id:"chart"},createOverview({x:25,y:40},"chart")])
+test(`JavaScript reads and edits a Gantt ${chart.kind} without changing its tasks`,()=>{
+  const {session,apply}=setup();
   assert(session.commitEdit({label:"排期",patches:[{op:"putObject",value:chart}]},session.generation));
   apply("setProgram",{source:`const chart=canvas.get("chart")
     if (chart.kind !== "gantt" || chart.control) throw Error("wrong kind")
@@ -90,7 +92,10 @@ test("JavaScript reads and edits a standalone Gantt chart without changing its t
   apply("runAutomation");
   const updated=objectFields(session.doc.objects.chart);
   assert.equal(updated.text,"项目排期");assert.equal(updated.width,chart.width+22);
-  assert.deepEqual(session.doc.objects.chart.interaction,chart.interaction);
+  const result=session.doc.objects.chart;
+  assert.equal(result.kind,chart.kind);
+  if(chart.kind==="gantt"&&result.kind==="gantt")assert.deepEqual(result.tasks,chart.tasks);
+  if(chart.kind==="shape"&&result.kind==="shape")assert.deepEqual(result.interaction,chart.interaction);
   session.undo();assert.equal(session.doc,before);
 });
 

@@ -2,6 +2,7 @@ import {incident,incidentConnectorIds,reuseConnections} from "./connection-index
 import {syncManualBindings} from "./automation-bindings.ts";
 import {maintainAutomation,markAutomationChecked,type AutomationPatch} from "./automation.ts";
 import {stabilize} from "./binding-keys.ts";
+import {syncTaskLinks} from "./task-links.ts";
 import {taskEdit} from "./task-edits.ts";
 import {maintainScriptObjects,scriptType} from "./script-identities.ts";
 export {incidentConnectorIds} from "./connection-index.ts";
@@ -219,7 +220,7 @@ export function dispatch(state: History, transaction: Transaction, syncBindings=
   const fast=geometryDispatch(state,transaction);
   if(fast)return fast;
   const { doc } = state;
-  if(doc.schemaVersion>=9||only&&only.op==="putObject"&&only.value?.kind==="mindmap"){
+  if(doc.schemaVersion!==13&&(doc.schemaVersion>=9||only&&only.op==="putObject"&&only.value?.kind==="mindmap")){
     const result=taskDispatch(state,transaction);
     if(result)return result;
   }
@@ -319,6 +320,11 @@ export function dispatch(state: History, transaction: Transaction, syncBindings=
     const nextOrder = removedFromOrder.size ? order.filter(id => !removedFromOrder.has(id)) : [...order];
     for (const id of appendedToOrder) nextOrder.push(id);
     order = nextOrder;
+  }
+  if(objects&&doc.schemaVersion===13){
+    try{syncTaskLinks(objects,doc.objects);}
+    catch(error){throw new DocumentValidationError([{path:"taskLinks",message:error instanceof Error?error.message:"任务绑定无效"}]);}
+    for(const obj of Object.values(objects))if(!Object.isFrozen(obj))freezeData(obj);
   }
   const finalObjects=objects??doc.objects;
   if(removed&&members&&!explicitGroups)members=pruneGroups(members,finalObjects);

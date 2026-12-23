@@ -4796,7 +4796,7 @@ def verify_mindmap_completion(page, invoke):
     panel.locator("#close-mind-properties").click()
     expect(page.locator("#mind-grid-columns")).to_be_visible()
     canvas.press("Alt+F10")
-    for w, h in [(820, 720), (740, 620), (400, 420), (1280, 800)]:
+    for w, h in [(820, 720), (740, 620), (400, 420), (380, 720), (320, 720), (1280, 800)]:
         page.set_viewport_size({"width": w, "height": h})
         check_tool_spacing(page)
         assert panel.locator("#mind-panel-fields").evaluate("e => e.clientHeight >= 44 && e.scrollWidth <= e.clientWidth")
@@ -5378,7 +5378,7 @@ def verify_windows_touch_controls(context, url):
     topic.fill("触控布局")
     topic.press("Enter")
     expect(page.locator(".mind-view-switch")).to_be_visible()
-    for width in (1280, 1221, 1121, 901, 800, 631, 560, 400, 360, 320):
+    for width in (1280, 1221, 1121, 901, 800, 631, 560, 452, 430, 400, 360, 320):
         page.set_viewport_size({"width": width, "height": 720})
         check_tool_spacing(page)
         for selector in ("#canvas-navigation", "#toggle-mind-properties", "#desktop-announcement-toggle",

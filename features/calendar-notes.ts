@@ -1,6 +1,26 @@
 import {calendarDay} from "../core/calendar-date.ts";
 import {MAX_DAY_TEXT,type CalendarObject} from "../core/calendar.ts";
+import type {TaskMember} from "../core/task-links.ts";
 import {calendarMonth,editDay} from "./calendar.ts";
+
+const calendars=new WeakMap<readonly TaskMember[],Map<string,TaskMember[]>>();
+export function appointments(o:CalendarObject,day:string):readonly TaskMember[]{
+  const links=o.taskLinks;
+  if(!links)return [];
+  if(links.length<12||!Object.isFrozen(links))return links.filter(m=>m.date===day);
+  let days=calendars.get(links);
+  if(!days){
+    days=new Map();
+    for(const m of links){
+      if(!m.date)continue;
+      let rows=days.get(m.date);
+      if(!rows)days.set(m.date,rows=[]);
+      rows.push(m);
+    }
+    calendars.set(links,days);
+  }
+  return days.get(day)??[];
+}
 
 // Text markers stay readable in v11 files, clipboard text and Markdown.
 export const noteColors=[
@@ -70,12 +90,19 @@ export function transferNote(item:CalendarObject,day:string,value:string,index:n
   return calendarMonth(editDay(source,to,target),to.slice(0,7));
 }
 
-export function* searchCalendar(item:CalendarObject,keyword:string,day:string,value:string){
+type CalendarHit={date:string;line:string}&({key:string;index?:never}|{key?:never;index:number});
+export function* searchCalendar(item:CalendarObject,keyword:string,day:string,value:string):Generator<CalendarHit>{
   const needle=keyword.trim().toLowerCase();
   const days=new Set(Object.keys(item.entries));
   days.add(day);
+  for(const t of item.taskLinks??[])if(t.date)days.add(t.date);
   for(const date of [...days].sort()){
+    for(const t of appointments(item,date)){
+      if(!needle||[t.text,t.owner,t.date,t.endDate].some(field=>field?.toLowerCase().includes(needle)))
+        yield {date,line:t.text!,key:t.key};
+    }
     const content=date===day?value:item.entries[date];
+    if(!content)continue;
     if(!date.includes(needle)&&!content.toLowerCase().includes(needle))continue;
     for(const {line,index} of noteLines(content)){
       if(date.includes(needle)||line.toLowerCase().includes(needle))yield {date,line,index};

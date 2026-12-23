@@ -9,7 +9,7 @@ import {scheduleRows} from "../features/mindmap-schedule.ts";
 import {MAX_MIND_DIMENSION_TITLE,validDimensionTitle} from "../core/mind-structure.ts";
 import {cellAt,cellRange,createTable,type CellAddress} from "../features/table.ts";
 import {isComponent,isComponentOrGantt} from "../features/components.ts";
-import {createGantt,isGantt} from "../features/gantt.ts";
+import {createGantt as createGanttOverview,isGantt} from "../features/gantt-overview.ts";
 import {ganttProperties,ganttTask,GanttSelection,taskProperties} from "./gantt-properties.ts";
 import {createSection,sectionAround,sectionContains,sectionContent} from "../features/sections.ts";
 import {DEFAULT_SECTION_TITLE,type SectionObject} from "../core/section.ts";
@@ -82,6 +82,8 @@ import {inkProperties} from "./ink-properties.ts";
 import {textProperties} from "./text-properties.ts";
 import {shapeProperties} from "./shape-properties.ts";
 import {calendarEditor,calendarProperties} from "./calendar-editor.ts";
+import {taskOverlay} from "./task-overlay.ts";
+import {flowKey,memberOf} from "../core/task-links.ts";
 import {calendarCell,calendarHit,calendarMonth,createCalendar,localDay} from "../features/calendar.ts";
 import {calendarDayView} from "../scene/calendar-layout.ts";
 import type {CalendarObject} from "../core/calendar.ts";
@@ -153,6 +155,10 @@ import {showProjectViewer} from "./project-viewer.ts";
 import type {ImportedFile} from "../features/attachments.ts";
 import {graphemePrefix,isTextKey,normalizeBreaks} from "../features/text-layout.ts";
 import {TopicTree} from "./topic-tree.ts";
+import {canvasGanttEditor,chartCursor} from "./gantt-editor.ts";
+import {createGantt} from "../features/gantt-chart.ts";
+import {chartHit} from "../features/gantt-geometry.ts";
+import {commitChart,commitGantt,type GanttSource} from "../features/gantt.ts";
 import {MindOutlineEditor,type OutlineBody} from "./mind-outline-editor.ts";
 import {kindNames as names,layerTitle as title,layerQuery,LayerSearch,LAYER_PAGE_SIZE,layerPageIds,pageOfLayer} from "./layer-search.ts";
 import { MAX_LABEL_LENGTH,MAX_TEXT_LENGTH } from "../features/plain-text.ts";
@@ -224,7 +230,7 @@ import type {WorkspaceSource} from "./workspace-source.ts";
 declare const __DESKTOP_SHARING__:boolean;
 declare const __DESKTOP_LAYOUT__:boolean;
 type GroupAction="group"|"ungroup"|"enter"|"leave";
-const copyLabels=localized(()=>({holidays:tr("日期标注副本"),calendar:tr("日历副本"),scripted:tr("脚本与表格映射副本"),interactions:tr("联动副本"),objects:tr("分组与锁定副本"),section:tr("区域框副本"),table:tr("表格副本"),group:tr("流程组副本"),curve:tr("曲线副本"),path:tr("路径副本"),ink:tr("手写副本"),protected:tr("当前副本"),indexed:tr("旧主副本"),fallback:tr("旧备用")}));
+const copyLabels=localized(()=>({gantt:tr("任务画板副本"),holidays:tr("日期标注副本"),calendar:tr("日历副本"),scripted:tr("脚本与表格映射副本"),interactions:tr("联动副本"),objects:tr("分组与锁定副本"),section:tr("区域框副本"),table:tr("表格副本"),group:tr("流程组副本"),curve:tr("曲线副本"),path:tr("路径副本"),ink:tr("手写副本"),protected:tr("当前副本"),indexed:tr("旧主副本"),fallback:tr("旧备用")}));
 const groupLabels:Record<GroupAction,string>=localized(()=>({group:tr("创建分组"),ungroup:tr("取消分组"),enter:tr("编辑分组"),leave:tr("退出隔离")}));
 const selectionCommands=localized(()=>({...groupLabels,lock:tr("锁定所选对象"),unlock:tr("解锁所选对象")}));
 
@@ -282,12 +288,13 @@ const quickAddButtons={
   sibling:required<HTMLButtonElement>("topic-quick-sibling"),
 };
 let quickAddTarget:TopicRef|undefined;
+const ganttDialog=required<HTMLDialogElement>("mind-gantt-dialog");
 const timelineDialog=required<HTMLDialogElement>("mind-timeline-dialog");
 const compactMindPanel=window.matchMedia("(max-width: 880px)");
 let mindPanelAvailable=false,selectionToolsPaused=false,compactTextEditing=false;
 let componentOwned=false,componentInspector:ComponentInspector|undefined;
 const mindPanelPreference:{canvas?:boolean;outline?:boolean}={};
-const alternateButtons=["open-other","open-legacy","open-fourth","open-fifth","open-sixth","open-seventh","open-eighth","open-ninth","open-tenth"];
+const alternateButtons=["open-other","open-legacy","open-fourth","open-fifth","open-sixth","open-seventh","open-eighth","open-ninth","open-tenth","open-eleventh"];
 const desktopFileKeys=new Set(["project-new","desktop-open","desktop-save-as","window-close"]);
 const shortcuts=ui.shortcuts.read;
 const shortcutLabel=(id:string)=>shortcuts().label(id);
@@ -332,7 +339,7 @@ syncImportLabel();
 let liveCommands: Awaited<ReturnType<typeof attachBridge>>|undefined;
 function assetPaintChanged(){cameraRaster.clear();clearInteractionRaster();priorPaint=undefined;invalidate();}
 const filesOnCanvas=new FilePreviews(assetPaintChanged);
-const view = new CanvasView(canvas,{cardPlaceholders:true,overviewDetail:true,fileFrame:filesOnCanvas.frame});
+const view = new CanvasView(canvas,{interactive:true,cardPlaceholders:true,overviewDetail:true,fileFrame:filesOnCanvas.frame});
 const pointerFeedback=new PointerFeedback(hosts.feedback);
 const timelineFeedback=new TimelineFeedback(required("timeline-preview"));
 const motion=new SceneMotion(),motionPreference=window.matchMedia?.("(prefers-reduced-motion: no-preference)");
@@ -402,21 +409,36 @@ const pictureImports=new PictureImports(()=>reopening,()=>{
   updateStatus();
 });
 const importsBusy=()=>Boolean(importing||pictureImports.busy);
-type TableTool="table"|"gantt"|"calendar";
+type TableTool="table"|"task-gantt"|"gantt"|"calendar";
 let tableTool:TableTool|undefined;
 let sectionArmed=false;
 let cardArmed:CardKind|undefined;
 let textPointer:{ id:number; type:string; start:Point; current:Point; moved?:boolean }|undefined;
-type NoteDrag={item:CalendarObject;day:string;index:number;dragging:boolean;target?:string};
+type NoteDrag={item:CalendarObject;day:string;index:number;key?:string;dragging:boolean;target?:string};
 type CellDrag={id:Id;anchor:CellAddress;dragging:boolean};
 let nodeTap:{id:number;start:Point;note?:NoteDrag;cells?:CellDrag;fixed?:boolean;finish:(release:PointerEvent)=>void}|undefined;
 let vault=new AssetVault();
+const taskLinks=taskOverlay(editor,viewport,canvas,lifetime.signal,(message,bad)=>bad?clipboardStatus(message,true):showCanvasNotice(message),ref=>{
+  const o=editor.doc.objects[ref.id];
+  if(!o||editor.isHidden(o.id))return;
+  activateSelectionTool();
+  if(o.kind==="mindmap")mind.focus(o.id,ref.key,true);
+  else editor.select(o.id);
+  const day=o.kind==="calendar"?memberOf(o,ref.key)?.date:undefined;
+  if(o.kind==="calendar"&&day&&!day.startsWith(o.month))editor.commitEdit({label:"查看绑定日程",
+    patches:[{op:"putObject",value:calendarMonth(o,day.slice(0,7))}]},editor.generation);
+  const bounds=o.kind==="mindmap"?topicBox(mind.displayMap(o),ref.key)?.box:taskLinks.rect(ref);
+  if(bounds)revealCanvasBox(bounds);
+  updateChrome();invalidate();
+  const current=editor.doc.objects[ref.id];
+  if(day&&current?.kind==="calendar"&&day.startsWith(current.month))dayEditor.locateTask(current,day,ref.key);
+},()=>{hoverPoint=undefined;updateChrome();invalidate();},map=>mind.displayMap(map));
 const dayEditor=calendarEditor(editor,required("calendar-editor"),canvas,lifetime.signal,
   ()=>{if(desktop)desktopEdited();else recovery?.changed();updateStatus();},
   ()=>{updateStatus();if(desktop)syncEditingTarget();invalidate();},(event,id)=>{
     const item=editor.doc.objects[id],p=local(event);
     if(item?.kind==="calendar"&&targetAt(p)===id)return calendarHit(item,screenToWorld(p,editor.camera))?.day;
-  },()=>desktop&&!mindPanel.hidden&&mindPanel.getClientRects().length?required("property-day-slot"):undefined);
+  },taskLinks.inspector,()=>desktop&&!mindPanel.hidden&&mindPanel.getClientRects().length?required("property-day-slot"):undefined);
 const textOverlay=new TextOverlay(viewport,copyCode,placeOverlay);
 const activeDraft=()=>dayEditor.recoverable??textOverlay.recoverable;
 const canvasCodeCopies=new CanvasCodeCopies(viewport,source=>canvasCodeCopiesActive()?copyCode(source):Promise.resolve(false));
@@ -467,6 +489,8 @@ if(desktopProperties)formatBar.showPropertySection=key=>desktopProperties.show(k
 const selectionBadge=required("selection-count"),selectionActions=required("selection-actions");
 const selectionObstacles=[formatBar.root,inspector,...["format-options","flow-help","main-tools","layers-panel"].map(id=>root.querySelector<HTMLElement>("#"+id))];
 listen(formatBar.root,"click",()=>{if(quickAddTarget||!selectionBadge.hidden)invalidate();});
+const chartEditor=canvasGanttEditor(editor,ui,canvas,required<HTMLInputElement>("gantt-cell-editor"),lifetime.signal,
+  openGantt,message=>clipboardStatus(message,true),()=>void save());
 const tables=new CanvasTables(editor,textOverlay,canvas,viewport,()=>{if(tables.table)updateSelectionControls();updateChrome();invalidate();},clipboardStatus,nativeWrite,desktop);
 const ganttSelection=new GanttSelection(editor);
 formatBar.register(()=>{
@@ -791,6 +815,7 @@ editor.confirmLostBindings=ids=>window.confirm(tr("这次修改会使 ")+ids.len
 editor.onOutsideEdit=()=>{savedHint=tr("本次操作会修改组外对象，请先退出隔离。");updateStatus();};
 editor.onHiddenEdit=()=>{savedHint=tr("本次操作会修改隐藏图层，先显示相关图层即可继续。");updateStatus();};
 editor.onLockedEdit=()=>{savedHint=tr("本次操作涉及锁定对象，请先选中并解锁。");updateStatus();};
+editor.onTaskLinkError=taskLinks.inspector.problem;
 let storageRead:"checking"|"ready"|"failed"="checking";
 let unopenedLocalBoard=false;
 let activeCopy:CopySlot|undefined, defaultCopy:CopySlot|undefined;
@@ -820,7 +845,7 @@ function canSaveLocally():boolean{
   return activeCopy===target||localCopies!.vacant(target);
 }
 
-const glyphs: Record<BoardObject["kind"],string> = { shape:"□",connector:"↗",mindmap:"⤳",text:"T",image:"▧",attachment:"↓",ink:"✎",path:"⌁",table:"⊞",calendar:"▦",section:"▤" };
+const glyphs: Record<BoardObject["kind"],string> = { shape:"□",connector:"↗",mindmap:"⤳",text:"T",image:"▧",attachment:"↓",ink:"✎",path:"⌁",table:"⊞",gantt:"☷",calendar:"▦",section:"▤" };
 function node<K extends keyof HTMLElementTagNameMap>(tag:K,text?:string,cls?:string):HTMLElementTagNameMap[K] {
   const e=document.createElement(tag);
   if (text!==undefined) e.textContent=text;
@@ -1307,6 +1332,12 @@ function updateSelectionControls(change?:ChangeSet) {
       inspectorDraft=calendarProperties(editor,item,enabled);
       add("calendar",tr("日历"),inspectorDraft.form);
       shortcut("calendar",tr("编辑日程"),()=>openCalendarDay(item.id));
+    }else if(item.kind==="gantt"){
+      const actions=node("div",undefined,"standalone-actions");
+      shortcut("edit",tr("展开甘特图"),()=>openGantt(item));
+      actionButton(actions,inside,tr("编辑项目标题"),()=>chartEditor.tap(item,{kind:"cell",index:-1,field:"title",x:42,y:8,w:318,h:40}));
+      actions.append(node("p",tr("点单元格编辑，点任务条查看详情。拖动标题栏移动甘特图。")));
+      add("gantt",tr("甘特图"),actions);inside.append(actions);
     }else if(item.kind==="section"){
       inspectorDraft=sectionProperties(editor,item,enabled);
       add("section",tr("区域框"),inspectorDraft.form);
@@ -1672,6 +1703,8 @@ function updateStatus() {
     requireChoice&&!activeCopy?(unreadableCopy?chromeText.unverified:chromeText.copies):
     auto?auto:
     unopenedLocalBoard?chromeText.unopened:
+    (editor.doc.schemaVersion===13||importedVersion===13)&&!localCopies?.hasIndexed()?tr("浏览器不能保存任务画板副本，请导出项目"):
+    activeCopy&&target==="gantt"&&activeCopy!==target?(localCopies!.vacant("gantt")?tr("首次保存会另建任务画板副本，保留原件"):tr("任务画板副本已有数据或无法核对，请重开或导出")):
     (editor.doc.schemaVersion>=9||(importedVersion??0)>=9)&&!localCopies?.hasIndexed()?chromeText.noInteractions:
     activeCopy&&(target==="calendar"||target==="holidays")&&activeCopy!==target?(localCopies!.vacant(target)?chromeText.calendarNew:chromeText.calendarExists):
     activeCopy&&(target==="interactions"||target==="scripted")&&activeCopy!==target?(localCopies!.vacant(target)?chromeText.interactionsNew:chromeText.interactionsExist):
@@ -1911,9 +1944,11 @@ function updateChrome() {
     cardArmed==="sticky"?chromeText.placeSticky+keyHint("cancel",chromeText.cancel):
     cardArmed?chromeText.place+cardName(cardArmed):
     tableTool==="calendar"?chromeText.placeCalendar+keyHint("cancel",chromeText.cancel):
+    tableTool==="task-gantt"?tr("插入全板任务视图")+keyHint("cancel",chromeText.cancel):
     tableTool==="gantt"?chromeText.placeGantt+keyHint("cancel",chromeText.cancel):
     tableTool==="table"?chromeText.placeTable:
     box?.kind==="calendar"?chromeText.calendar:
+    box?.kind==="gantt"?tr("点单元格编辑 · 拖任务条改期 · 拖两端调工期 · 拖标题栏移动"):
     isGantt(box)?tr("双击编辑排期")+keyHint("edit",tr("打开甘特图")):
     box?.kind==="table"?(tables.range?chromeText.editCell:chromeText.resizeTable):
     box?.kind==="section"?chromeText.frameTitle+keyHint("edit",chromeText.editFrame)+chromeText.frameSize:
@@ -1937,6 +1972,7 @@ function updateChrome() {
   setPressed("place-table",tableTool==="table");
   setPressed("tool-gantt",tableTool==="gantt");
   setPressed("tool-calendar",tableTool==="calendar");
+  setPressed("place-task-gantt",tableTool==="task-gantt");
   setPressed("tool-section",sectionArmed);
   if(zen){
     const tool=["multi","hand","path","ink","connect","shapes","mind","table","section","document","sticky"]
@@ -1960,6 +1996,7 @@ function updateChrome() {
   }
   ui.patch("zoom-read",{caption:editor.camera.zoom<.01?"<1%":Math.round(editor.camera.zoom*100)+"%"});
   outlineEditor.sync();
+  if(ganttDialog.open)syncGantt();
   if(desktop&&ui.desktopMenu.read())refreshDesktopMenu();
   if(layoutController?.hasCommands())syncLayoutCommands();
   updateStatus();
@@ -2076,7 +2113,7 @@ function updateScene(){
   projector.setHidden(interactionMask??editor.hiddenIds);
   const raw=paths.preview??editor.preview;
   const preview=avoidance&&raw&&raw===editor.preview?avoidance.preview(raw,performance.now(),!!motionAllowed(),visibleWorld(editor.camera)):raw;
-  const revealed=mind.revealed;
+  const revealed=taskLinks.pick.revealed??mind.revealed;
   const windowed=editor.groupTransform&&preview&&preview.ids.length>=64&&!motion.active;
   if(windowed&&(previewWindow?.camera!==editor.camera||previewWindow.width!==width||previewWindow.height!==height))scenePatchDirty=true;
   if(changed||scenePatchDirty||scenePreview!==preview||lastSceneDraft!==mindDraft||lastRevealed!==revealed){
@@ -2159,6 +2196,8 @@ function hitCanvasMarquee(box:Rect,topics:Map<Id,Set<Id>>){
 function visibleScene(selected:readonly string[],patch?:ReadonlyMap<Id,DrawGroup>){
   const rect=rectBetween(screenToWorld({x:-32,y:-32},editor.camera),screenToWorld({x:width+32,y:height+32},editor.camera));
   const scene=projector.query(rect,patch??displayPatch(),selected);
+  const previewMap=taskLinks.pick.revealed;
+  if(previewMap)return scene.filter(group=>group.id===previewMap.id);
   return erasedInk.size?scene.filter(group=>!erasedInk.has(group.id)):scene;
 }
 function selectionBox(){
@@ -2197,7 +2236,7 @@ function boxHandleAt(screen:Point,touch=false,shift=false,allowDivider=true,pen=
     const textEdge=hitTextWidthGrip(item,editor.camera,screen,touch,{width,height});
     if(textEdge)return {id:item.id,textEdge};
   }else if(item){
-    if(item.kind!=="table"&&item.kind!=="calendar"&&item.kind!=="section"&&item.kind!=="attachment"&&hitRotationHandle(item,editor.camera,screen,touch))return {id:item.id,rotate:true};
+    if(item.kind!=="table"&&item.kind!=="calendar"&&item.kind!=="gantt"&&item.kind!=="section"&&item.kind!=="attachment"&&hitRotationHandle(item,editor.camera,screen,touch))return {id:item.id,rotate:true};
     const corner=hitResizeHandle(item,editor.camera,screen,touch);
     if(corner)return {id:item.id,corner,lockRatio:shift||(item.kind==="image"&&item.lockAspect!==false)};
   }
@@ -2239,7 +2278,7 @@ function nodeFeedback():NodeFeedback|undefined{
   return {box,touch,hot:near?.control,turn:touch||!!near?.turn,resizing:false};
 }
 function pointerOutline():HoverOutline|undefined{
-  if(!hoverPoint||editor.busy||editor.tool!=="select"||space||reopening||inkArmed||textArmed||textOverlay.active||
+  if(taskLinks.pick.active||!hoverPoint||editor.busy||editor.tool!=="select"||space||reopening||inkArmed||textArmed||textOverlay.active||
     paths.mode||mind.armed||mind.pointer||flow.working||flow.mode&&flow.mode!=="connect"||downstream.scope)return;
   const hit=pickArea(hoverPoint,false).hit;
   if(!hit)return;
@@ -2354,19 +2393,19 @@ function displayFrame(timestamp:number,firstFrame=false){
     const marquee=editor.marqueeSelection(hitCanvasMarquee),ranges=marquee?.topics??editor.selectedTopics;
     const copying=editor.draggingCopies&&Boolean(editor.preview);
     // Keep the last stroke or connector available for copy and undo while drawing.
-    const selected=inkArmed||ink.drawing||flow.mode==="connect"||textOverlay.active||mind.active&&!copying&&!marquee?[]:(editor.preview?.ids??marquee?.ids??editor.selectedIds);
+    const selected=taskLinks.pick.active||inkArmed||ink.drawing||flow.mode==="connect"||textOverlay.active||mind.active&&!copying&&!marquee?[]:(editor.preview?.ids??marquee?.ids??editor.selectedIds);
     const editing=mindDraft?{objectId:mindDraft.map.id,topicId:mindDraft.topicId}:
       textOverlay.id?{objectId:textOverlay.id,cell:tables.editing,card:Boolean(textOverlay.card)}:undefined;
     const paintedImages=new Set<Id>();
     const proposed=downstream.poses;
     paintedLayout=proposed&&new Map(proposed.map(item=>[item.id,item]));
-    const flowDecor=flowFeedback(),passive=passiveFlow();
+    const flowDecor=taskLinks.pick.active?undefined:flowFeedback(),passive=passiveFlow();
     // Endpoint rings already indicate a single editable connector, even on a diagonal.
     const endpoints=!marquee&&selected.length===1&&flowDecor?.markers.some(mark=>mark.kind==="endpoint");
     const connecting=flow.working&&selected.length===1&&editor.doc.objects[selected[0]]?.kind==="shape";
     const outlined=endpoints||connecting||!marquee&&(tables.range||ganttSelection.current||dayEditor.active||paths.mode==="anchors")?[]:ranges.size?selected.filter(id=>!ranges.has(id)):selected;
-    const mindDecor=textOverlay.active||copying||inkArmed||ink.drawing?undefined:mind.decor(marquee?.topics??visibleBranch());
-    const resize=downstream.scope||editor.marquee||ink.drawing?undefined:selectionBox();
+    const mindDecor=taskLinks.pick.active||textOverlay.active||copying||inkArmed||ink.drawing?undefined:mind.decor(marquee?.topics??visibleBranch());
+    const resize=taskLinks.pick.active||downstream.scope||editor.marquee||ink.drawing?undefined:selectionBox();
     const camera=editor.camera,old=priorPaint;
     const stable=old?.doc===editor.doc&&old.visibility===editor.visibilityRevision&&old.width===width&&old.height===height&&
       old.ratio===ratio&&old.theme===activeTheme;
@@ -2383,7 +2422,7 @@ function displayFrame(timestamp:number,firstFrame=false){
         return {...group,filePreview:{...box,at:{x:box.at.x+x,y:box.at.y+y}}};
       });
     }
-    const simpleContent=!editor.editingGroup&&!nativeFaces.size&&!motion.active&&!editing&&!paths.mode&&!ink.drawing&&!erasedInk.size&&!mind.pointer&&
+    const simpleContent=!taskLinks.pick.active&&!editor.editingGroup&&!nativeFaces.size&&!motion.active&&!editing&&!paths.mode&&!ink.drawing&&!erasedInk.size&&!mind.pointer&&
       (passive||!flowDecor)&&!downstream.patch;
     const canDamage=simpleContent&&!editor.marquee&&!editor.alignmentGuides?.length&&!mindDecor?.range?.length&&!mindDecor?.drop;
     const cachedBitmap=(image:Id,owner:Id)=>animations.frame(owner,image)??imageCache.get(image);
@@ -2655,6 +2694,12 @@ function openHeaderPopover(){
   return root.querySelector<HTMLElement>(".header-disclosure[open] > .header-popover");
 }
 function placeOverlay(previewingConnection=false){
+  chartEditor.place();
+  const selected=editor.selectedIds.length===1?editor.doc.objects[editor.selection??""]:undefined;
+  const mark=selected?.kind==="mindmap"?{id:selected.id,key:focusedMapTopic(selected)?.topicId??selected.rootId}:
+    selected?.kind==="shape"&&!selected.content&&!selected.assetId&&!selected.interaction?{id:selected.id,key:flowKey}:undefined;
+  taskLinks.position(editor.doc.schemaVersion>=11?mark:undefined,editor.tool!=="select"||!!flow.mode||inkArmed||textArmed||
+    !!paths.mode||textOverlay.active||chartEditor.active||!!mindDraft||!!editor.preview||!!mind.pointer||space);
   placeFormattingOverlay(previewingConnection);
   placeTopicQuickAdds();
   placeNoteEditor();
@@ -2848,7 +2893,7 @@ function placeFormattingOverlay(previewingConnection=false){
     bounds??=projector.selectedBounds(editor.selectedIds,displayPatch());
     if(bounds&&formatBar.hasTools){
       const a=worldToScreen(bounds.min,camera),b=worldToScreen(bounds.max,camera);
-      const box=selectionBox(),handles=box&&box.kind!=="table"&&box.kind!=="calendar"&&box.kind!=="section"?[rotationHandle(box,camera).knob]:[];
+      const box=selectionBox(),handles=box&&box.kind!=="table"&&box.kind!=="calendar"&&box.kind!=="gantt"&&box.kind!=="section"?[rotationHandle(box,camera).knob]:[];
       const mapGroup=topic&&projector.group(topic.mapId,displayPatch());
       const overlapsTopic=mapGroup?(area:ScreenArea)=>marqueeHit([mapGroup],{
         min:screenToWorld({x:area.left,y:area.top},camera),max:screenToWorld({x:area.right,y:area.bottom},camera),
@@ -3108,12 +3153,17 @@ function targetAt(screen:Point,touch=false){
 }
 function calendarPreview(p:Point){
   const item=editor.doc.objects[targetAt(p)??""];
-  if(item?.kind!=="calendar"||editor.groupAt(item.id))return;
+  if(item?.kind!=="calendar"||editor.groupAt(item.id)){taskLinks.calendarHover();return;}
   const point=screenToWorld(p,editor.camera),hit=calendarHit(item,point);
-  if(!hit?.day)return;
+  if(!hit?.day){taskLinks.calendarHover();return;}
   const view=calendarDayView(item,hit.day,point,editor.camera.zoom);
-  const entries=item.entries[hit.day];
-  return view==="holiday"?calendarHoliday(hit.day,item):typeof view==="number"?entries.split("\n")[view]:entries;
+  taskLinks.calendarHover(typeof view==="object"?{id:item.id,key:view.key}:undefined);
+  if(typeof view==="object"){
+    const task=memberOf(item,view.key)!;
+    return task.text+" · "+task.progress+"%"+(task.group?" · 已绑定":"")+"\n点击方框完成，拖动改期";
+  }
+  const entries=[...(item.taskLinks??[]).filter(t=>t.date===hit.day).map(t=>t.text),item.entries[hit.day]].filter(Boolean).join("\n");
+  return view==="holiday"?calendarHoliday(hit.day,item):typeof view==="number"?item.entries[hit.day].split("\n")[view]:entries;
 }
 function noteDestination(note:NoteDrag,p:Point,event:PointerEvent){
   const {item,day}=note;
@@ -3349,6 +3399,7 @@ function endRightPan(){
   if(press.lastPanPoint)updateChrome();
 }
 listen(canvas,"pointerdown",event=>{
+  if(taskLinks.dragging)taskLinks.cancel();
   zoomMotion.cancel();
   penCanvasPress=event.pointerType==="pen";
   touchMenuPress=undefined;
@@ -3466,6 +3517,11 @@ function startCanvasPointer(event:PointerEvent,finishedText:boolean){
   const datePick=renameOnTap&&!mind.armed&&!flow.mode&&!handle?timelineAt(p,touch):undefined;
   const dateTarget=datePick?.target;
   const matrixTarget=renameOnTap&&!mind.armed&&!flow.mode&&!handle&&!dateTarget?matrixAt(p,touch):undefined;
+  if(renameOnTap&&!handle&&!mind.armed&&!flow.mode&&!dateTarget&&!matrixTarget&&editor.selectedIds.length<=1){
+    const id=topic?.mapId??targetAt(p,touch),o=id&&editor.doc.objects[id];
+    if(topic)taskLinks.arm(event,p,{id:topic.mapId,key:topic.topicId});
+    else if(o&&o.kind==="shape")taskLinks.arm(event,p,{id:o.id,key:flowKey});
+  }
   const matrixSource=matrixTarget&&getMap(editor,matrixTarget.mapId);
   const generation=editor.generation;
   const timelineTap=dateTarget?{id:event.pointerId,start:p,finish:()=>{
@@ -3516,18 +3572,32 @@ function startCanvasPointer(event:PointerEvent,finishedText:boolean){
       (editor.selectedIds.length<=1||!editor.selectedIds.includes(item.id))){
       const point=screenToWorld(p,editor.camera),action=calendarHit(item,point);
       const view=action?.day?calendarDayView(item,action.day,point,editor.camera.zoom):undefined;
-      const note=action?.day&&typeof view==="number"&&(!touch||editor.selection===item.id)?
-        {item,day:action.day,index:view,dragging:false}:undefined;
-      if(action)nodeTap={id:event.pointerId,start:p,note,fixed:desktop&&!touch&&!!action.day,finish:release=>{
+      const note=action?.day&&(typeof view==="number"||typeof view==="object")&&(!touch||editor.selection===item.id)?
+        {item,day:action.day,index:typeof view==="number"?view:-1,key:typeof view==="object"?view.key:undefined,dragging:false}:undefined;
+      if(action)nodeTap={id:event.pointerId,start:p,note,fixed:desktop&&!touch&&!!action.day&&!note,finish:release=>{
         if(editor.doc.objects[item.id]!==item||editor.selection!==item.id||editor.busy||reopening)return;
         if(action.today)dayEditor.today(item.id);
         if(action.day){
           dayEditor.guardTap(release);
-          dayEditor.open(item,action.day,view==="write"?"list":view);
+          if(typeof view==="object"){
+            const ref={id:item.id,key:view.key};
+            if(view.toggle)taskLinks.inspector.toggle(ref);else taskLinks.inspector.overview(ref);
+          }else dayEditor.open(item,action.day,view==="write"?"list":view);
         }
         else if(action.month&&action.month!==item.month)editor.commitEdit({label:"切换日历月份",
           patches:[{op:"putObject",value:calendarMonth(item,action.month)}]},editor.generation);
       }};
+    }
+    if(item?.kind==="gantt"&&mindPress&&!mind.armed&&!flow.mode&&!event.ctrlKey&&!event.metaKey&&!event.altKey&&!event.shiftKey&&
+       !editor.isLocked(item.id)&&!editor.groupAt(item.id)&&(editor.selectedIds.length<=1||!editor.selectedIds.includes(item.id))){
+      const cell=chartHit(item,screenToWorld(p,editor.camera));
+      if(cell){
+        nodeTap={id:event.pointerId,start:p,finish:()=>chartEditor.tap(item,cell)};
+        if(cell.kind==="bar"){
+          editor.down(event.pointerId,event.pointerType,p,item.id,false,false,{id:item.id,range:cell.drag});
+          captureCanvas(event);return;
+        }
+      }
     }
     const extendTable=Boolean(item&&item.kind==="table"&&event.shiftKey&&tables.table?.id===item.id&&tables.range);
     if(item&&item.kind==="table"&&!editor.groupAt(item.id)&&mindPress&&!event.ctrlKey&&!event.metaKey&&!event.altKey&&(!event.shiftKey||extendTable)&&
@@ -3592,6 +3662,12 @@ listen(canvas,"pointermove",event=>{
   rememberPastePointer(event,point);
 });
 function moveOnCanvas(event:PointerEvent,p:Point,bounds:DOMRect){
+  if(taskLinks.move(event,p,start=>{
+    pendingPreview=undefined;
+    if(mind.pointer?.id===event.pointerId)mind.move(event.pointerId,start);
+    else if(editor.pointers.has(event.pointerId))editor.move(event.pointerId,start,false,true);
+    invalidate();
+  }))return;
   if(filesOnCanvas.move(event.pointerId,p))return;
   if(rightPress){
     if(rightPress.id===event.pointerId){
@@ -3659,6 +3735,9 @@ function moveOnCanvas(event:PointerEvent,p:Point,bounds:DOMRect){
       const canPoint=hoverPoint&&!flow.mode&&!flow.working&&!handle&&!event.shiftKey&&!event.altKey;
       const canEdit=canPoint&&!event.ctrlKey&&!event.metaKey;
       const link=canPoint&&noteLinkAt(p);
+      const chart=canEdit&&editor.doc.schemaVersion===13?editor.doc.objects[targetAt(p)??""]:undefined;
+      const chartPointer=chart?.kind==="gantt"&&!editor.isLocked(chart.id)&&!editor.groupAt(chart.id)?
+        chartCursor(chartHit(chart,screenToWorld(p,editor.camera))):undefined;
       const timeline=canEdit&&!link?timelineAt(p):undefined;
       const map=timeline&&getMap(editor,timeline.target.mapId);
       const preview=canEdit&&!link&&!timeline?calendarPreview(p):undefined;
@@ -3666,18 +3745,24 @@ function moveOnCanvas(event:PointerEvent,p:Point,bounds:DOMRect){
       if(canvas.title!==hint)canvas.title=hint;
       canvas.style.cursor=handle?handleCursor(handle):flow.mode||flow.overButton?"crosshair":link||canEdit&&fileScrollAt(p)?.track?"pointer":
         timeline&&map?timelineFeedback.track(timeline,map,p,editor.camera):
-        preview||canEdit&&attachmentActionAt(p)?"pointer":canEdit&&matrixAt(p)?"text":"default";
+        preview||canEdit&&attachmentActionAt(p)?"pointer":canEdit&&matrixAt(p)?"text":chartPointer??"default";
     }
   }
   requestPointerFeedback();
 }
 listen(canvas,"pointerleave",()=>{
+  taskLinks.calendarHover();
   hoverPoint=undefined;canvas.removeAttribute("title");paths.leave();flow.clearHover();
   if(paths.mode||!passiveFlow())invalidate();else requestPointerFeedback();
 });
 listen(canvas,"pointerup",event=>{
   if(pendingPreview?.id===event.pointerId)pendingPreview=undefined;
   const p=local(event);
+  if(taskLinks.release(event,p,()=>{
+    nodeTap=undefined;touchMenuPress=undefined;
+    if(mind.pointer?.id===event.pointerId)mind.cancelPointer();
+    editor.pointerCancelled(event.pointerId);refreshMind();invalidate();
+  }))return;
   const press=touchMenuPress?.id===event.pointerId?touchMenuPress:undefined;
   if(press)touchMenuPress=undefined;
   const held=press&&event.timeStamp-press.time>=500&&Math.hypot(p.x-press.point.x,p.y-press.point.y)<8;
@@ -3712,7 +3797,8 @@ listen(canvas,"pointerup",event=>{
       if(!reopening&&event.button===0&&document.elementFromPoint(event.clientX,event.clientY)===canvas){
         const dragged=pending.moved||placementDragged(pending.start,p);
         const box=placementBox(dragTool,p,editor.camera,dragged?pending.start:undefined,editor.activeGrid,width);
-        if(dragTool==="calendar"||dragTool==="gantt")placeSchedule(dragTool,box);
+        if(dragTool==="gantt")placeGantt(box,dragged);
+        else if(dragTool==="calendar"||dragTool==="task-gantt")placeSchedule(dragTool,box);
         else if(sectionArmed)placeSection(box);
         else placeCard("sticky",box.at,placement.color,box);
       }else paintPlacement();
@@ -3756,7 +3842,7 @@ listen(canvas,"pointerup",event=>{
     editor.pointerCancelled(event.pointerId);
     if(held&&to&&!editor.busy&&!reopening){
       editor.select(item.id);dayEditor.guardTap(event);
-      dayEditor.drop(item,day,index,to);
+      if(tap.note.key)taskLinks.inspector.move({id:item.id,key:tap.note.key},to);else dayEditor.drop(item,day,index,to);
     }
     updateChrome();invalidate();return;
   }
@@ -3795,6 +3881,7 @@ listen(canvas,"pointerup",event=>{
   }
 });
 const cancelPointer=(event:PointerEvent)=>{
+  taskLinks.cancel();
   if(filesOnCanvas.drag?.id===event.pointerId){filesOnCanvas.drag=undefined;return;}
   if(touchMenuPress?.id===event.pointerId)touchMenuPress=undefined;
   if(pendingPreview?.id===event.pointerId)pendingPreview=undefined;
@@ -4221,6 +4308,7 @@ function openTopicMenu(ref:TopicRef,client:Point,anchor:"pointer"|"control"="poi
       {key:"child-topic",label:tr("新增子主题"),shortcut:shortcutLabel("mind-child"),run:runOnTopic(()=>requestTopic("child"))},
       {key:"sibling-topic",label:tr("新增同级主题"),hidden:root,shortcut:shortcutLabel("mind-sibling"),run:runOnTopic(()=>requestTopic("sibling"))},
       noteMenuItem({objectId:ref.mapId,topicId:ref.topicId},topic.note),
+      {key:"task-link",label:tr("绑定任务…"),hidden:!!copyRange||!!editor.groupAt(map.id),run:runOnTopic(()=>taskLinks.inspector.overview({id:map.id,key:topic.id}))},
       {key:"completion",label:completion.label,hidden:desktop&&root,shortcut:shortcutLabel("mind-complete"),run:runOnTopic(()=>changeTopicCompletion(ref,completion.complete))},
       {key:"to-markdown",label:tr("转换为 Markdown 文档"),hidden:desktop||!root,run:runOnTopic(()=>convertMarkdownObject(ref.mapId,"markdown"))},
     ],
@@ -4254,6 +4342,7 @@ function openArrange(id:Id|undefined,client:Point,source:HTMLElement,pinIndex?:n
     const insert=menuBranch("insert",tr("在此添加"),[
       item("node",tr("添加流程节点"),()=>{activateSelectionTool();placeProcess(point);},"add-node"),
       item("picture-node",tr("添加图片流程节点…"),()=>{activateSelectionTool();openPicturePicker({kind:"new-node",at:point});}),
+      item("gantt",tr("添加甘特图"),()=>placeGantt(placementBox("gantt",worldToScreen(point,editor.camera),editor.camera,undefined,editor.activeGrid))),
       item("calendar",tr("添加日历"),()=>placeSchedule("calendar",{at:gridTarget(point,editor.activeGrid)})),
       item("text",tr("添加文字"),()=>{activateSelectionTool();placeCard("sticky",point,"transparent");},"add-text"),
     ]);
@@ -4335,6 +4424,7 @@ function objectDeleteLabel(item:BoardObject):string{
     case "image":return tr("删除图片");
     case "attachment":return tr("删除附件");
     case "section":return tr("删除区域框");
+    case "gantt":return tr("删除甘特图");
     case "calendar":return tr("删除日历");
     case "ink":return tr("删除笔迹");
     case "path":return tr("删除路径");
@@ -4408,6 +4498,9 @@ function objectMenu(id:Id,pasteAt?:Point,pinIndex?:number):MenuEntry[]{
     }
     if(single.kind==="section")edit.push(command("select-section-contents",tr("选择区域内对象"),()=>selectSectionContents(single)));
     if(!locked){
+      if(single.kind==="shape"&&!single.content&&!single.assetId&&!single.interaction&&!editor.groupAt(id))
+        options.push(command("task-link",tr("绑定任务…"),()=>taskLinks.inspector.overview({id,key:flowKey})));
+      if(single.kind==="gantt")edit.unshift(command("edit",tr("展开甘特图"),()=>openGantt(single)));
       if(isGantt(single))edit.unshift(command("edit",tr("打开甘特图"),()=>editCaption(single)));
       if(single.kind==="calendar"||single.kind==="section")
         edit.unshift(command("edit",single.kind==="calendar"?tr("编辑日程"):tr("编辑区域信息"),()=>editCaption(single)));
@@ -4588,6 +4681,9 @@ function finishOutsideNote(event:Event){
   event.preventDefault();event.stopPropagation();return false;
 }
 listen(document,"pointerdown",event=>{
+  if(chartEditor.active&&event.target!==required("gantt-cell-editor")&&!chartEditor.finish()){
+    event.preventDefault();event.stopImmediatePropagation();return;
+  }
   if(!finishOutsideNote(event))return;
   if(zenProperties&&event.target instanceof Node&&!mindPanel.contains(event.target))closeMindPanel(false);
   if(!elementNoteBubbles.owns(event.target))elementNoteBubbles.clearSelection();
@@ -4629,7 +4725,7 @@ listen(root,"wheel",event=>{
 // shortcuts in the focused field, and never run commands behind a modal.
 listen(document,"keydown",event=>{
   if(event.target===canvas||event.defaultPrevented||ui.shortcutDialog.read()||ui.latexDialog.read()||ui.dockDialog.read()||notesDialog.open||pngDialog.open||
-    timelineDialog.open||textOverlay.inComposition||event.isComposing||event.keyCode===229)return;
+    ganttDialog.open||timelineDialog.open||textOverlay.inComposition||event.isComposing||event.keyCode===229)return;
   if(!event.ctrlKey&&!event.metaKey&&!event.altKey&&!/^F\d+$/.test(event.key)&&
     !(outlineEditor.active&&event.target instanceof HTMLElement&&event.target.dataset.outlineTopic))return;
   const command=shortcuts().match(event);
@@ -4797,7 +4893,7 @@ function interruptCanvas(forget:boolean){
   zoomMotion.cancel();
   filesOnCanvas.drag=undefined;
   endRightPan();outlineEditor.cancelDrag();
-  touchMenuPress=undefined;nodeTap=undefined;textPointer=undefined;pendingPreview=undefined;
+  taskLinks.cancel();touchMenuPress=undefined;nodeTap=undefined;textPointer=undefined;pendingPreview=undefined;
   paths.cancelPointer();flow.cancelPointer();mind.cancelPointer();
   applyInkActions(ink.interrupt(forget));editor.resetPointers();
   updateChrome();invalidate();
@@ -4884,7 +4980,8 @@ function controlShortcut(id:string,event:KeyboardEvent){
   if(!ui.control(id).read().disabled)ui.dispatch(id,"click",event);
 }
 function editCaption(item:BoardObject){
-  if(item.kind==="calendar")openCalendarDay(item.id);
+  if(item.kind==="gantt")openGantt(item);
+  else if(item.kind==="calendar")openCalendarDay(item.id);
   else if(item.kind==="section")editSection(item);
   else if(item.kind==="shape")startFlowLabel(item);
   else if(item.kind==="text")startText(item);
@@ -5302,7 +5399,7 @@ listen(document,"keydown",event=>{
       }
       if(action==="edit"&&item){
         event.preventDefault();if(event.repeat||editor.selectionLocked)return;
-        editCaption(item);
+        if(item.kind==="gantt")openGantt(item);else editCaption(item);
         return;
       }
       if(item?.kind==="shape"&&action==="downstream"&&!isCard(item)&&!isComponentOrGantt(item)){
@@ -5315,7 +5412,7 @@ listen(document,"keydown",event=>{
         if(line){
           event.preventDefault();
           const node=editor.selection?objectById(editor.doc,editor.selection):undefined;
-          if(node?.kind==="shape")revealFlowNode(node);
+          if(node?.kind==="shape")revealCanvasBox(node);
           return;
         }
         if(item.shape==="diamond")event.preventDefault();
@@ -5439,6 +5536,18 @@ ui.on("tool-sticky","click",()=>{
   if(active)placement.choose(fill);
   armText(active,"sticky");canvas.focus({preventScroll:true});
 });
+function placeGantt(box:{at:Point;width:number;height:number},drawn=false){
+  if(reopening)return;
+  const item={...createGantt(box.at),...box};
+  activateSelectionTool();
+  if(editor.commitEdit({label:"插入甘特图",patches:[{op:"putObject",value:item}]},editor.generation,[item.id])&&!drawn){
+    const left=unobstructedLeft(),usable=unobstructedWidth()-left,zoom=Math.min(editor.camera.zoom,(usable-48)/item.width,(height-116)/item.height);
+    if(zoom>0&&zoom<editor.camera.zoom){
+      editor.setCamera({zoom,offset:{x:left+(usable-item.width*zoom)/2-item.at.x*zoom,y:(height-68-item.height*zoom)/2-item.at.y*zoom}});
+    }else revealCanvasBox(item);
+  }
+  canvas.focus({preventScroll:true});
+}
 ui.on("tool-interactions","click",()=>openInteractions(true));
 window.addEventListener("keydown",event=>{
   if(!editor.programmingEnabled||zen||event.key!=="F4"||event.altKey||event.metaKey||event.ctrlKey||event.isComposing||
@@ -5495,11 +5604,11 @@ function placeProcess(point:Point){
 }
 function resizablePlacement(){
   if(sectionArmed)return "section";
-  if(tableTool==="calendar"||tableTool==="gantt")return tableTool;
+  if(tableTool==="calendar"||tableTool==="gantt"||tableTool==="task-gantt")return tableTool;
   if(cardArmed==="sticky")return placement.stickyTool;
 }
-function placeSchedule(kind:"calendar"|"gantt",{at,...size}:{at:Point;width?:number;height?:number}){
-  const value={...(kind==="calendar"?createCalendar(at):createGantt(at)),...size};
+function placeSchedule(kind:"calendar"|"task-gantt",{at,...size}:{at:Point;width?:number;height?:number}){
+  const value={...(kind==="calendar"?createCalendar(at):createGanttOverview(at)),...size};
   activateSelectionTool();
   editor.commitEdit({label:kind==="calendar"?"插入日历":"插入甘特图",patches:[{op:"putObject",value}]},editor.generation,[value.id]);
   canvas.focus({preventScroll:true});
@@ -5551,7 +5660,7 @@ listen(tableOptions,"keydown",event=>{
 ui.on("board-gantt","click",()=>{
   tableOptions.hidePopover();activateSelectionTool();openInteractions(false,"gantt");
 });
-for(const [id,tool] of [["place-table","table"],["tool-gantt","gantt"],["tool-calendar","calendar"]] as const)ui.on(id,"click",()=>{
+for(const [id,tool] of [["place-table","table"],["tool-gantt","gantt"],["tool-calendar","calendar"],["place-task-gantt","task-gantt"]] as const)ui.on(id,"click",()=>{
   tableOptions.hidePopover();armText(true,tool);canvas.focus({preventScroll:true});
 });
 ui.on("tool-table","click",()=>{
@@ -5567,7 +5676,7 @@ function armText(active:boolean,kind?:TableTool|"section"|CardKind){
   if(active){paths.cancel();setInkMode(false);}
   if(active&&textOverlay.active)textOverlay.close();
   if(active){editor.cancel();flow.cancel(true);mind.reset();}
-  tableTool=active&&(kind==="table"||kind==="gantt"||kind==="calendar")?kind:undefined;
+  tableTool=active&&(kind==="table"||kind==="task-gantt"||kind==="gantt"||kind==="calendar")?kind:undefined;
   sectionArmed=active&&kind==="section";
   cardArmed=active&&(kind==="sticky"||kind==="markdown")?kind:undefined;
   textArmed=active;textPointer=undefined;
@@ -5651,7 +5760,7 @@ function startText(item:TextObject,initial=false,placed?:History){
   updateSelectionControls();updateChrome();placeOverlay();invalidate();
 }
 
-function revealFlowNode(item:ShapeObject){
+function revealCanvasBox(item:Box){
   const bounds=boxBounds(item),a=worldToScreen(bounds.min,editor.camera),b=worldToScreen(bounds.max,editor.camera);
   const usable=unobstructedWidth(),margin=24,right=usable-margin,bottom=height-86;
   const left=unobstructedLeft()+margin;
@@ -5686,7 +5795,7 @@ function startFlowLabel(item:ShapeObject,screen?:Point,draft?:TextDraft){
   if(reopening||editor.busy||textOverlay.active||editor.isLocked(item.id)||editor.isHidden(item.id))return;
   if(isGantt(item)){editor.select(item.id);openInteractions(false,"gantt",item.id);return;}
   if(isComponent(item)){editor.select(item.id);componentInspector?.open(true);return;}
-  inspectorDraft?.reset();dismissCanvasPanel();editor.select(item.id);revealFlowNode(item);
+  inspectorDraft?.reset();dismissCanvasPanel();editor.select(item.id);revealCanvasBox(item);
   const generation=editor.generation;
   const darkFill=darkFlowPaint(item).fill,fill=activeTheme==="dark"?darkFill:item.fill;
   const label:TextObject={...flowLabelBox(item),kind:"text",id:item.id,text:item.label,fontFamily:item.fontFamily,
@@ -6256,6 +6365,66 @@ listen(required("mind-outline-form"),"submit",event=>{
     if(outlineEditor.active)outlineEditor.select(imported.topicId);else enterMind(imported);
   }catch(error){ui.patch("mind-outline-status",{caption:error instanceof Error?error.message:String(error)});}
 });
+ui.on("mind-gantt","click",()=>{
+  const id=editor.selection,map=id&&getMap(editor,id);
+  if(map)openGantt(map);
+});
+function openGantt(map:GanttSource,resolve=false){
+  const {id}=map;
+  if(editor.doc.objects[id]!==map||editor.selection!==id||editor.selectedIds.length!==1||editor.isHidden(id)||
+    lockControlsBusy()||textOverlay.active||closingDesktop||flow.working||ganttDialog.open)return;
+  formatBar.close();dismissArrange();
+  const generation=editor.generation;
+  present(()=>ui.gantt.set({map,generation,resolve,initial:map.kind==="mindmap"?focusedMapTopic(map)?.topicId:undefined,locked:editor.isLocked(id)||!!editor.groupAt(id),
+    canUndo:editor.canUndo,canRedo:editor.canRedo,close:()=>ganttDialog.close(),
+    locate:topicId=>{
+      if(!ganttDialog.open||editor.generation!==generation||!chooseTreeTopic({mapId:id,topicId}))return false;
+      ganttDialog.close();if(outlineEditor.active)outlineEditor.close(true);
+      return true;
+    },
+    history:redo=>{if(!lockControlsBusy()&&ganttDialog.open&&editor.generation===generation)changeHistory(redo);},
+    commit:(snapshot,action)=>{
+      if(!ganttDialog.open||lockControlsBusy()||closingDesktop)throw new Error("当前无法编辑。");
+      return snapshot.kind==="gantt"?commitChart(editor,snapshot,generation,action):commitGantt(editor,snapshot,generation,action);
+    },
+    save:async()=>{
+      if(desktop)return await saveToProjectFile()?"已保存工程":desktopSaveError||"未保存工程";
+      await save();return savedHint??(editor.dirty?"未保存工程":"已保存工程");
+    },
+    download:async(format,content)=>{
+      if(choosingDesktopFile||saving||closingDesktop)throw new Error("请等待上一次文件操作完成。");
+      const current=editor.doc.objects[id];
+      if(current?.kind!=="gantt"&&current?.kind!=="mindmap")throw new Error("项目已关闭。");
+      const title=(exportFileStem(current.kind==="gantt"?current.title:current.topics[current.rootId].text)||"项目")+" - 甘特图",file=title+"."+format;
+      choosingDesktopFile=true;
+      try{
+        if(desktop){
+          const bytes=new TextEncoder().encode(content);
+          return format==="csv"?await saveDesktopExport(bytes,"attachment",file):await saveDesktopExport(bytes,"svg",title);
+        }
+        return await boardDownloads.download(editor.doc,"gantt:"+id+":"+format+":"+new Date().toDateString(),
+          format==="csv"?"text/csv;charset=utf-8":"image/svg+xml",file,()=>content);
+      }finally{choosingDesktopFile=false;updateStatus();}
+    },
+    project:async()=>{await exportProjectFile("archive");return savedHint??"未导出工程";},
+  }));
+  ganttDialog.showModal();
+  ganttDialog.querySelector<HTMLElement>(".gantt-scroll")?.focus({preventScroll:true});
+}
+function syncGantt(){
+  const view=ui.gantt.read();
+  if(!view)return;
+  const id=view.map.id,map=editor.doc.objects[id];
+  if(!map||map.kind!==view.map.kind||view.generation!==editor.generation||editor.isHidden(id)){ganttDialog.close();return;}
+  const locked=editor.isLocked(id)||!!editor.groupAt(id),{canUndo,canRedo}=editor;
+  if(map!==view.map||view.locked!==locked||canUndo!==view.canUndo||canRedo!==view.canRedo)
+    ui.gantt.set({...view,map,locked,canUndo,canRedo});
+}
+listen(ganttDialog,"close",()=>{
+  if(ganttDialog.open)return;
+  ui.gantt.set(undefined);
+  if(outlineEditor.active)outlineEditor.focus();else canvas.focus({preventScroll:true});
+});
 function openTimelineEditor(target:TimelineTarget|TopicRef&{kind:"schedule"}){
   if(lockControlsBusy()||textOverlay.active||timelineDialog.open||editor.groupAt(target.mapId)||editor.isLocked(target.mapId)||editor.isHidden(target.mapId))return;
   const draft=topicDraft(editor,target,target.kind==="add"?"child":undefined);
@@ -6781,7 +6950,7 @@ async function save(){
   if(reopening||textOverlay.active||ink.drawing||!canSaveLocally())return;
   const target=writeSlot();if(!target)return;
   const seed=target!=="fallback"&&activeCopy!==target;
-  const seedMessage=target==="calendar"||target==="holidays"?tr("另建日历副本？原有画板会保留。"):target==="objects"?tr("另建分组与锁定副本？原有画板会保留。"):target==="section"?tr("另建区域框副本？原有画板会保留。"):target==="table"?tr("另建表格副本？原有画板会保留。"):target==="group"?tr("另建流程组副本？原有画板会保留。"):target==="curve"?tr("另建曲线副本？直线路径、手写和普通画板会保留。"):target==="path"?tr("另建路径副本？旧版画板和手写副本将保留。"):target==="ink"?tr("另建手写副本？旧版画板将保留。"):tr("从旧副本另建当前副本？原来的旧副本会保留。");
+  const seedMessage=target==="gantt"?tr("另建任务画板副本？原有画板会保留。"):target==="calendar"||target==="holidays"?tr("另建日历副本？原有画板会保留。"):target==="objects"?tr("另建分组与锁定副本？原有画板会保留。"):target==="section"?tr("另建区域框副本？原有画板会保留。"):target==="table"?tr("另建表格副本？原有画板会保留。"):target==="group"?tr("另建流程组副本？原有画板会保留。"):target==="curve"?tr("另建曲线副本？直线路径、手写和普通画板会保留。"):target==="path"?tr("另建路径副本？旧版画板和手写副本将保留。"):target==="ink"?tr("另建手写副本？旧版画板将保留。"):tr("从旧副本另建当前副本？原来的旧副本会保留。");
   if(seed&&(saving||!window.confirm(seedMessage)))return;
   if(!seed&&unopenedLocalBoard&&(saving||!window.confirm(tr("保存当前画板会覆盖尚未打开的本地画板。仍要覆盖吗？"))))return;
   saving++;savedHint=undefined;updateStatus();
@@ -6965,10 +7134,10 @@ function adopt(project:ProjectPackage,saved:boolean,names:ProjectNames=project,d
   activeNote()?.finish("cancel",false);
   elementNoteBubbles.clearSelection();
   dismissArrange();
-  timelineDialog.close();
+  timelineDialog.close();ganttDialog.close();chartEditor.cancel();ui.chartTask.set(undefined);
   root.querySelector<HTMLDialogElement>(".project-viewer[open]")?.close();
   applyInkActions(ink.interrupt(true));setInkMode(false);
-  dayEditor.reset();textOverlay.close();armText(false);setFlowMode();exitMind();animations.retain();animationDamage=undefined;imageCache.reset();
+  taskLinks.reset();dayEditor.reset();textOverlay.close();armText(false);setFlowMode();exitMind();animations.retain();animationDamage=undefined;imageCache.reset();
   filesOnCanvas.clear();
   importedVersion=saved?undefined:project.document.schemaVersion;
   projectEncoding=project.encoding??"legacy";
@@ -7760,8 +7929,11 @@ async function requestDesktopClose(fromTray=false){
     if(elementNoteDirty()&&await chooseDialog(required<HTMLDialogElement>("desktop-close-note"),lifetime.signal)!=="discard")return;
     activeNote()?.finish("cancel",false);
     if(notesDialog.open)notesDialog.close();
-    if(root.querySelector<HTMLDialogElement>("#mind-timeline-dialog")?.open&&
+    if(timelineDialog.open&&
       await chooseDialog(required<HTMLDialogElement>("desktop-close-timeline"),lifetime.signal)!=="discard")return;
+    if(!chartEditor.finish())return;
+    if(root.querySelector('.gantt-task[data-dirty="true"]')&&
+      await chooseDialog(required<HTMLDialogElement>("desktop-close-gantt"),lifetime.signal)!=="discard")return;
     if(lifetime.signal.aborted)return;
     pictureImports.cancel();pictureBackpressure=false;
     textOverlay.finishOutside(null);
@@ -8498,7 +8670,7 @@ function canvasBlockers(){
   if(flow.working)reasons.push("FLOW_EDIT");
   if(paths.mode)reasons.push(paths.points.length||paths.preview?"PATH_DRAFT":"PATH_TOOL");
   if(textOverlay.active||dayEditor.active||document.activeElement?.id==="desktop-filename")reasons.push("TEXT_EDITOR");
-  if(mindDraft||outlineDialog.open||timelineDialog.open)reasons.push("MIND_TOPIC_DRAFT");
+  if(mindDraft||outlineDialog.open||timelineDialog.open||ganttDialog.open||ui.chartTask.read()||chartEditor.active||taskLinks.inspector.dialog.open||taskLinks.dragging||taskLinks.pick.active)reasons.push("MIND_TOPIC_DRAFT");
   if(editor.preview)reasons.push("PROPERTY_PREVIEW");
   const inspectorReason=inspectorBlocker()??mindPanelBlocker();
   if(inspectorReason)reasons.push(inspectorReason);

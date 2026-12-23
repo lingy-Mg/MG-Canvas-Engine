@@ -1,8 +1,8 @@
 import type {BoardDocument} from "../core/document.ts";
-import {isGantt,type GanttObject} from "../features/gantt.ts";
+import {isGantt,type GanttObject} from "../features/gantt-overview.ts";
 import type {Reference} from "../core/interactions.ts";
 import {enabled as controlEnabled,readField} from "../features/interaction-values.ts";
-import {ganttRows} from "../scene/gantt-layout.ts";
+import {ganttRows} from "../scene/gantt-overview.ts";
 import type {EditorSession} from "../session/editor.ts";
 import {tr} from "./i18n.ts";
 import {propertySection} from "./property-choices.ts";

@@ -1,3 +1,5 @@
+import {MAX_OWNER_LENGTH,MAX_PREDECESSORS} from "../core/topic-task.ts";
+import {GANTT_TEXT_LIMIT} from "../core/gantt.ts";
 import {MAX_CELL_TEXT,MAX_TABLE_AXIS} from "../core/table.ts";
 import {textFamilies} from "../core/text-style.ts";
 import {MIND_LAYOUTS,MAX_ELEMENT_NOTE} from "../core/document.ts";
@@ -53,7 +55,7 @@ const updateFields:ToolSchema={type:"object",properties:{at:point,origin:point,w
   description:"Changed native fields only, e.g. {label}, {at:{x,y}} or {text}. To rewire a connector, set from or to to {kind:'anchor',objectId,portId}. For a mind-map port, use the map as objectId, add topicId, and choose east or west. Use canvas_read detail full to inspect other fields."};
 const group={...stableId,description:"Immediate parent group ID from context. Required for a grouped object."};
 const nativeObject:ToolSchema={type:"object",required:["id","kind"],properties:{id:stableId,
-  kind:choice("shape","connector","text","mindmap","ink","image","attachment","path","table","calendar","section")},
+  kind:choice("shape","connector","text","mindmap","ink","image","attachment","path","table","calendar","gantt","section")},
   description:"Complete native object. Inspect a similar object with detail:full. Supply a fresh id and preserve required geometry and references."};
 const configFields:ToolSchema={type:"object",required:["version","kind"],
   description:"Native Interaction. v1 basic, v2 extended scripts. Standalone components only. V2 script accepts object(name), cell(table,1,1), or first-line bind(object(name).field) with quoted names. Change can watch own value. Use settings.variant, layout, hideLabel, size, feedback. Optional settings.fieldStyle (line/filled/stacked) combines with input variants such as email. Discover styles with canvas_read detail:status script:variants or variants.text."};
@@ -194,6 +196,19 @@ const editOperation:ToolSchema={oneOf:[
   op("setInteractionEnabled",{id:stableId,group,enabled:{type:"boolean"}},["id","enabled"]),
   op("rebindInteraction",{id:stableId,group,slot:text(140),target:schemaObject({
     id:stableId,topicId:stableId,row:index,col:index,treeRoot:stableId,columnId:stableId},["id"])},["id","slot","target"]),
+  op("taskLink",{id:stableId,key:stableId,action:choice("bind","calendar","gantt","detach","complete"),targetId:stableId,
+    targetKey:stableId,keep:choice("source","target"),day:{type:"string",pattern:"^[0-9]{4}-[0-9]{2}-[0-9]{2}$"},
+    completed:{type:"boolean"}},["id","key","action"]),
+  op("ganttTask",{id:stableId,taskId:stableId,group,fields:schemaObject({
+    text:{...text(GANTT_TEXT_LIMIT),minLength:1},owner:{type:["string","null"],maxLength:MAX_OWNER_LENGTH,minLength:1},
+    progress:{type:["integer","null"],minimum:0,maximum:100},predecessors:{...ids,type:["array","null"]},
+    date:{type:["string","null"],pattern:"^[0-9]{4}-[0-9]{2}-[0-9]{2}$",description:"Null clears both dates."},
+    endDate:{type:["string","null"],pattern:"^[0-9]{4}-[0-9]{2}-[0-9]{2}$",description:"Inclusive end, null restores a milestone."},
+  })},["id","taskId","fields"]),
+  op("resolveGanttDependencies",{id:stableId,group,preview:{type:"boolean",
+    description:"Standalone gantt. True only reports shifts, false reschedules unfinished dated tasks after all dated predecessors."}},["id","preview"]),
+  op("resolveTopicDependencies",{id:stableId,group,preview:{type:"boolean",
+    description:"True only reports shifts for this operation. False delays all unfinished dated tasks in this map past dated predecessors, retaining durations. Other batch edits still apply. Up to 100 shifts returned."}},["id","preview"]),
   op("setTopicCompletion",{id:stableId,topicId:stableId,group,completed:{type:"boolean",
     description:"Complete (true) or reopen (false) the entire branch including folded descendants. Root affects the whole map."}},["id","topicId","completed"]),
   op("node",{...nodeFields,x:integer,y:integer},["id","x","y"]),
@@ -202,6 +217,9 @@ const editOperation:ToolSchema={oneOf:[
   op("remove",{id:stableId,group},["id"]),
   op("topic",{id:stableId,topicId:stableId,group,fields:schemaObject({text:text(MAX_TOPIC_LENGTH),collapsed:{type:"boolean"},
     appearance:{type:"object"},branchStructure:{type:"object"},structureData:{type:"object"},note,
+    task:{...schemaObject({owner:{...text(MAX_OWNER_LENGTH),minLength:1},progress:{type:"integer",minimum:1,maximum:99},
+      predecessors:{...ids,maxItems:MAX_PREDECESSORS}}),type:["object","null"],
+      description:"Replace task details, or null to remove them. Predecessor IDs must be acyclic in this map. Leaf progress defaults to 0. Use setTopicCompletion for 100% or reopening."},
     date:{type:["string","null"],pattern:"^[0-9]{4}-[0-9]{2}-[0-9]{2}$",description:"Start date or null to clear both dates."},
     endDate:{type:["string","null"],pattern:"^[0-9]{4}-[0-9]{2}-[0-9]{2}$",description:"Inclusive end date on or after date. Null restores a milestone."}})},["id","topicId","fields"]),
   op("cell",{id:stableId,group,row:index,col:index,text:text(MAX_CELL_TEXT)},["id","row","col","text"]),
@@ -214,7 +232,7 @@ const graph=schemaObject({
 },["nodes","edges"]);
 export const outlineFields={map:text(MAX_TOPIC_LENGTH),branch:text(MAX_TOPIC_LENGTH),depth:index,includeIds:{type:"boolean"}};
 export const canvasReadSchema=schemaObject({scope:choice("board","selection","viewport"),ids,...outlineFields,
-  kind:{...choice("shape","connector","text","mindmap","ink","image","attachment","path","table","calendar","section","topic","cell","group","interaction","binding"),description:"topic, cell, binding, interaction and group require detail:context. Read group at board scope for direct members, expanded objectIds and saved lockedIds. Attachment previewFrame checks format and geometry only."},
+  kind:{...choice("shape","connector","text","mindmap","ink","image","attachment","path","table","calendar","gantt","section","topic","ganttTask","taskLink","cell","group","interaction","binding"),description:"topic, cell, ganttTask, taskLink, binding, interaction and group require detail:context. Read group at board scope for direct members, expanded objectIds and saved lockedIds. Attachment previewFrame checks format and geometry only."},
   query:text(256),detail:choice("summary","full","context","outline"),offset:index,limit:{type:"integer",minimum:1,maximum:100},
   baseRevision:{...write.baseRevision,description:"Optional exact document revision from the previous page. A changed document returns STALE."},
 });

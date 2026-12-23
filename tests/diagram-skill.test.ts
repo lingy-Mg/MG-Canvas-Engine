@@ -69,7 +69,7 @@ test("every advertised disk example runs against its prerequisite objects and su
   const cards=await apply(["card",{...details.card.example,id:"picture",x:320},"groups","addImage","addAttachment","theme"]);
   await apply(["setLocked"],cards);
   const map=await apply(["mindmap","addTopic",{...details.addTopic.example,newId:"prep",text:"准备"},
-    "moveTopic","topic","setBranchSide","setTopicCompletion","setMapLayout"]);
+    "moveTopic","topic","setBranchSide","setTopicCompletion","setMapLayout","resolveTopicDependencies"]);
   await apply([{op:"control",id:"box",x:0,y:0,label:"勾选",config:{kind:"checkbox",version:1}},"configureInteraction","inspectInteraction","previewInteraction","rebindInteraction","triggerInteraction","setInteractionEnabled"],map);
   await apply(["table","control","mapRecords","reviewRecords","configureScript","previewScript"],map);
   await apply([...JSON.parse(readFileSync(join(examples,"runtime-ops.json"),"utf8")),"instantiateApp","layoutApps","inspectApp","syncAppParameters"]);
@@ -102,6 +102,10 @@ test("every advertised disk example runs against its prerequisite objects and su
   assert.equal(noChange.report.changed,false);
   assert.equal(noChange.output,undefined);
   await apply(["deleteTopic"],map);
+  await apply([{op:"create",value:{id:"schedule",kind:"gantt",title:"交付安排",at:{x:0,y:0},width:1040,height:228,rotation:0,
+    tasks:[{id:"shelves",text:"书架制作与进场"},{id:"check",text:"验收",date:"2026-12-26",predecessors:["shelves"]}]}},
+    "ganttTask","resolveGanttDependencies",{op:"create",value:{kind:"calendar",id:"month",at:{x:0,y:600},width:840,height:620,
+      rotation:0,month:"2026-12",weekStart:1,weekends:true,lines:2,accent:"#ff6000",entries:{}}},"taskLink"]);
   await apply(["flowchart"]);
   await apply(["table","fitTableRows"]);
   await apply([{op:"create",value:shapePreset("process",{x:0,y:0},"start")},"addDownstream","arrange","layoutFlow"]);
@@ -546,6 +550,24 @@ test("the skill creates an editable review board and queries effective branch st
   const invalid=join(folder,"invalid.mgcanvas");
   assert.notEqual(run("mgcanvas.py","--repo",join(examples,"../../.."),"new",invalid,"--ops",edit).status,0);
   assert.ok(!existsSync(invalid));
+});
+
+test("the source CLI creates and verifies a Gantt plan and reads dependency IDs and progress",t=>{
+  const folder=mkdtempSync(join(tmpdir(),"mg-skill-gantt-"));
+  t.after(()=>rmSync(folder,{recursive:true,force:true}));
+  const file=join(folder,"gantt.mgcanvas"),ops=join(folder,"ops.json");
+  const invoke=(...args:string[])=>{
+    const result=run("mgcanvas.py","--repo",join(examples,"../../.."),...args);
+    assert.equal(result.status,0,result.stderr);return result.stdout;
+  };
+  const task={owner:"陈夏",progress:40,predecessors:["brief"]};
+  writeFileSync(ops,JSON.stringify([{op:"mindmap",id:"plan",rootId:"root",x:0,y:0,markdown:"# 设计"},
+    ...["brief","poster"].map(newId=>({op:"addTopic",id:"plan",topicId:"root",newId,relation:"child",text:newId})),
+    {op:"topic",id:"plan",topicId:"poster",fields:{date:"2027-01-02",endDate:"2027-01-08",task}}]));
+  const initial=JSON.parse(invoke("new",file,"--ops",ops));
+  assert.match(invoke("read",file,"--map","plan","--tasks","--ids"),/2027-01-02 至 2027-01-08 · 陈夏 · 40% · 前置 brief · poster/);
+  assert.deepEqual(JSON.parse(invoke("inspect",file,"--kind","topic","--query","poster")).entries[0].task,task);
+  assert.equal(JSON.parse(invoke("verify",file)).revision,initial.revision);
 });
 
 test("desktop disk tools expose the same card and completion operations and reopen the skill example",async()=>{

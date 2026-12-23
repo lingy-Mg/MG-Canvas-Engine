@@ -4,7 +4,7 @@ import {interactionKinds,fields,validInteraction} from "../core/interactions.ts"
 import type {Field,Interaction,Reference} from "../core/interactions.ts";
 import {bindCell} from "../core/binding-keys.ts";
 import {shapePreset,withFlowNodeLabel} from "./flow.ts";
-import {createGantt} from "./gantt.ts";
+import {createGantt} from "./gantt-overview.ts";
 import {members} from "./interaction-table.ts";
 import type {Handle,ScriptArgs} from "./interaction-table.ts";
 import {readField} from "./interaction-values.ts";

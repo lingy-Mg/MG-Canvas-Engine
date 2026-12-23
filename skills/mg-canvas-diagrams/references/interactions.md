@@ -121,7 +121,7 @@ python -X utf8 examples/mgcanvas.py inspect 发布验收台.mgcanvas --kind bind
 
 ## 控件与脚本
 
-甘特图和日历都是「表格」菜单下的独立画布对象。双击甘特图编辑排期，在「甘特图 → 任务范围与列」配置范围。关闭可编程控件后也能新增任务。CLI 与实时 MCP 沿用 `op:"control"`、`config.kind:"gantt"` 放置甘特图，省略 `target` 和 `aliases` 时跟随全板可见任务。见[任务和甘特图示例](../examples/components.json)。只需按钮打开甘特图时用 `kind:"button"` 和 `command:"gantt"`。
+甘特图和日历都是「表格」菜单下的独立画布对象。默认用 [原生甘特图](gantt.md) 安排项目和绑定日历。要跟踪全板任务，用「表格 → 插入全板任务视图」，双击编辑排期，在「甘特图 → 任务范围与列」配置范围。关闭可编程控件后也能新增任务。CLI 与实时 MCP 沿用 `op:"control"`、`config.kind:"gantt"` 放置全板任务视图，省略 `target` 和 `aliases` 时跟随全板可见任务。见[任务和甘特图示例](../examples/components.json)。只需按钮打开甘特图时用 `kind:"button"` 和 `command:"gantt"`。
 
 先用 `tools --script variants.select` 或实时 `canvas_read {"detail":"status","script":"variants.select"}` 查所需类型，`variants` 返回全表。组件栏按用途分组。相同用途只放一个控件，改外观保留原编号、值、选项、事件和绑定。选用 `config.kind` 和 `config.settings.variant`。参考[体验走查](../examples/review-controls.json)创建双向联动。用当前版本的完整编辑器核对交互。
 

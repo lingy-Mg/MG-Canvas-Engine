@@ -70,6 +70,61 @@ test("disk audit is read-only, catches wrapped cells and checks revisions across
   assert.equal(run([...args,"--offset","-1"],2).code,"INVALID");
 });
 
+test("disk edits a standalone chart by local task ID, previews the cascade and keeps failed batches atomic",t=>{
+  const file=join(temp(t),"schedule.mgcanvas"),apply=["apply","--file",file,"--batch","-"];
+  writeFileSync(file,fixture("Canvas-Gantt"));
+  const context=run(["context","--file",file,"--kind","ganttTask","--query","书架"]);
+  assert.equal(context.entries[0].taskId,"shelves");
+  const shift={op:"resolveGanttDependencies",id:"schedule"};
+  const move={op:"ganttTask",id:"schedule",taskId:"shelves",fields:{date:"2026-12-21",endDate:"2026-12-27"}};
+  const updated=run(apply,0,batch(context.revision,[move])),before=readFileSync(file);
+  const preview=run(apply,0,batch(updated.revision,[{...shift,preview:true}],"preview"));
+  assert(!preview.changed);assert.equal(preview.results[0].count,4);
+  run(apply,2,batch(updated.revision,[{...shift,preview:false},{...move,fields:{predecessors:["stock"]}}],"invalid"));
+  assert.deepEqual(readFileSync(file),before);
+  const saved=run(apply,0,batch(updated.revision,[{...shift,preview:false}],"confirm"));
+  assert(saved.changed);assert.deepEqual(saved.results[0].changes,preview.results[0].changes);
+  const chart=decodeProject(readFileSync(file,"utf8")).document.objects.schedule;
+  assert(chart.kind==="gantt"&&chart.tasks.find(t=>t.id==="open")!.date==="2027-01-05");
+});
+
+test("disk task links share a stable key and support reversible completion without scripts",t=>{
+  const file=join(temp(t),"links.mgcanvas"),apply=["apply","--file",file,"--batch","-"];
+  writeFileSync(file,fixture("Task-Links"));
+  const inspect=()=>run(["context","--file",file,"--kind","taskLink","--query","嘉宾邀请"]);
+  const start=inspect(),base={op:"taskLink",id:"plan",key:"invite"};
+  assert.equal(start.entries.length,0);
+  const saved=run(apply,0,batch(start.revision,[{...base,action:"calendar",targetId:"month",day:"2026-12-10"},
+    {...base,action:"complete",completed:true}]));
+  const next=inspect();
+  assert.equal(next.revision,saved.revision);assert.equal(next.entries.length,2);
+  assert.equal(next.entries[0].linkId,next.entries[1].linkId);
+  assert(next.entries.every((m:{progress:number})=>m.progress===100));
+  const calendar=next.entries.find((m:{id:string})=>m.id==="month");
+  run(apply,0,batch(saved.revision,[{op:"taskLink",id:"month",key:calendar.key,action:"complete",completed:false}],"reopen"));
+  assert(inspect().entries.every((m:{progress:number})=>m.progress===0));
+});
+
+test("disk Gantt dependency preview is read-only and confirmed shifts share UI rules and preserve encoding",t=>{
+  const file=join(temp(t),"opening.mgcanvas"),apply=["apply","--file",file,"--batch","-"];
+  writeFileSync(file,fixture("Gantt-Opening"));
+  const start=run(["inspect","--file",file,"--id","opening"]);
+  const shift={op:"resolveTopicDependencies",id:"opening"};
+  const move={op:"topic",id:"opening",topicId:"shelves",fields:{date:"2026-12-21",endDate:"2026-12-27"}};
+  const updated=run(apply,0,batch(start.revision,[move])),before=readFileSync(file);
+  const preview=run(apply,0,batch(updated.revision,[{...shift,preview:true}],"preview"));
+  assert(!preview.changed);assert.equal(preview.revision,updated.revision);
+  assert.equal(preview.results[0].count,4);assert.equal(preview.results[0].changes.at(-1).after.date,"2027-01-05");
+  const overflow={...move,fields:{date:"9999-12-31",endDate:null}};
+  run(apply,2,batch(updated.revision,[overflow,{...shift,preview:false}],"overflow"));
+  assert.deepEqual(readFileSync(file),before);
+  const saved=run(apply,0,batch(updated.revision,[{...shift,preview:false}],"confirm"));
+  assert(saved.changed);assert.deepEqual(saved.results[0].changes,preview.results[0].changes);
+  const reopened=decodeProject(readFileSync(file,"utf8")),map=reopened.document.objects.opening;
+  assert.equal(reopened.encoding,"editable");
+  assert(map.kind==="mindmap"&&map.topics.open.date==="2027-01-05"&&map.topics.shelves.task?.progress===35);
+});
+
 test("disk commands build a mixed board from Markdown and Mermaid and keep a failed edit atomic",t=>{
   const file=join(temp(t),"mixed.mgcanvas"),start=run(["new","--out",file]);
   const ops=[{op:"mindmap",id:"ideas",x:0,y:0,markdown:"# 交付\n\n- 编制\n  - 验收"},

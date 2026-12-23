@@ -10,7 +10,7 @@ import type {Write} from "./interaction-edits.ts";
 import {controlField} from "./interaction-values.ts";
 import {componentCode,componentSource,pruneModuleAliases,usesObjectSyntax} from "./component-code.ts";
 import {isComponentOrGantt} from "./components.ts";
-import {isGantt} from "./gantt.ts";
+import {isGantt} from "./gantt-overview.ts";
 import {makeControl,checkProgram,trialProgram,mapTableRecords,reviewRecords} from "./interaction-ai.ts";
 import type {BoardPlanner} from "./interaction-planner.ts";
 import type {Transaction} from "../core/history.ts";

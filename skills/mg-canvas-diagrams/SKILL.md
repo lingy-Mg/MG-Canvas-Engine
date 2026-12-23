@@ -36,6 +36,7 @@ license: LicenseRef-MG-Canvas-NonCommercial-1.0
 
 | 用户意图 | 先做什么 | 按需展开 |
 | --- | --- | --- |
+| 跨图任务、日历日程双向绑定 | 用 `taskLink` 关联脑图主题、流程节点、画布甘特行和日历日程。按 `linkId` 回读，修改一处后检查其他位置。独立使用，无需配置脚本 | [任务绑定](references/gantt.md#任务绑定) |
 | 交互控件、脚本、任务表与甘特图 | 用 `interaction` 或 `binding` 查入口或映射。先建目标，再用 `control`、`mapRecords` 和 `previewScript` 同批建图验算 | [交互指南](references/interactions.md) · [可运行示例](examples/interactive-ops.json) |
 | 多控件应用、状态与动画 | 先查 `tools --script app`。只随时间变化用 `timeline`，需记忆输入或响应多个控件用 `app`。用 `replay` 或 `canvas_plan` 的 `trialsOnly` 一次验证一串操作。实际状态从 `canvas_read` 的 `runtime` 读取 | [应用指南](references/interactions.md#多控件应用与回放) · [创建](examples/runtime-ops.json) · [回放](examples/runtime-replay.json) |
 | 挂点、运动中遮挡或错位 | 先验状态，再用 `canvas_snapshot` 的 `owner,times` 或 `png --frames` 看多帧拼图。`inspectAttachments` 定位，用 `editAttachment` 改局部坐标，同一取景复拍 | [拍摄和修正](references/review.md#检查运动画面) · [原生部件生成器](examples/native-scene.mjs) |
@@ -49,7 +50,8 @@ license: LicenseRef-MG-Canvas-NonCommercial-1.0
 | 匹配尺寸、对齐、等距 | 用 `arrange`，基准框 ID 放在最前。`same-size` 统一宽高，`stack-y` 统一宽高并左对齐、等距排成一列。仅均分间距用 `distribute-y` | [排列操作](references/operations.md) |
 | 整理、编组、缩放、锁定 | 先查 `inspect 文件 --kind group`。局部编组用 `groupObjects`，整组变换用 `transformGroup`，整组用 `setGroupLocked`，单个用 `setLocked`，锁定须单独提交 | [分组与保护](references/media-groups.md#分组与保护) |
 | 便签、网址、公式或混合画板 | `new 文件 --ops 操作数组.json`。`card` 用 `sticky` 或 `markdown`，无底色便签加 `fill:"transparent"`。要生成主题树才用 `mindmap` | [混合画板](references/project.md#混合画板) · [示例](examples/review-ops.json) |
-| 树、排期、任务进度、矩阵 | `new 文件 --markdown 提纲.md` 建原生脑图。`read 文件 --map 图名 --tasks --ids` 查日期与完成状态。用 `setTopicCompletion` 完成或重开整支 | [脑图与混排](references/mindmap.md) |
+| 在画布放置甘特图、项目排期 | 默认用独立的 `gantt` 对象。用 `create` 写入任务，`inspect 文件 --kind ganttTask` 查排期，`ganttTask` 改单行，`resolveGanttDependencies` 预览和确认顺延 | [画布甘特图](references/gantt.md) |
+| 脑图、脑图甘特图、时间轴、矩阵 | `new 文件 --markdown 提纲.md` 建原生脑图。`read 文件 --map 图名 --tasks --ids` 查日期、负责人、前置任务与进度。用 `topic.fields.task` 设甘特图任务，`setTopicCompletion` 完成或重开整支，`resolveTopicDependencies` 预览或应用顺延 | [脑图与混排](references/mindmap.md) |
 | 流程、架构、网络或自由连线 | `new 文件 --mermaid 流程.mmd` 自动排流程，精确定位用原生节点和绑定线。区域框划分空间，分组控制整体操作 | [流程与拓扑](references/flow.md) |
 | 截图标注、自由画布、样式与交付 | 保留底图，独立放置可编辑标注。用 `png --region` 查局部，按用途另交原件或静态图 | [截图标注](references/screenshot-annotation.md) · [对象和交付速查](references/operations.md) |
 

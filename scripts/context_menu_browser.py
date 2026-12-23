@@ -61,7 +61,7 @@ def verify_context_menus(context, url):
         assert "geometry-actions" not in keys
         page.keyboard.press("Escape")
     canvas.click(position=at(45, 20), button="right")
-    assert rows() == common + ["properties-outline", "element-note", "duplicate", "node-content"] + tail
+    assert rows() == common + ["properties-outline", "task-link", "element-note", "duplicate", "node-content"] + tail
     expect(menu.locator(".menu-swatch")).to_be_visible()
     button("复制与导出").hover()
     expect(child).to_have_accessible_name("复制与导出")

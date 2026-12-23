@@ -2,11 +2,11 @@ import {tr} from "./i18n.ts";
 import type {ObjectSection} from "./text-format-bar.ts";
 import type {GeometryProperties} from "./geometry-properties.ts";
 import type {BoardObject} from "../core/document.ts";
-import {isGantt} from "../features/gantt.ts";
+import {isGantt} from "../features/gantt-overview.ts";
 
 const icons:Record<BoardObject["kind"],string>={
   shape:"shapes",connector:"connect",mindmap:"mind",text:"text",image:"image",attachment:"file",
-  ink:"ink-stroke",path:"path",table:"table",calendar:"calendar",section:"section",
+  ink:"ink-stroke",path:"path",table:"table",gantt:"gantt",calendar:"calendar",section:"section",
 };
 export function propertyIcon(item?:BoardObject){
   if(!item)return "select-all";

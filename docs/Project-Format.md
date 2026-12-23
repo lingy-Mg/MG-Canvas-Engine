@@ -82,6 +82,7 @@ Windows 磁盘路径可用 `cargo test --release --offline --locked --manifest-p
 | `mindmap` | 写 `origin` 和 `topics` 数组。根主题写 `id` 和 `text`，子主题增加 `parentId`。同一父主题下的顺序由数组顺序决定。主题可直接带 `collapsed`、`side`、`appearance` 和 `date`。`date` 是 `YYYY-MM-DD` 格式的日历日期。脑图的 `layout` 默认 `balanced`。 |
 | `text` | 写 `at` 和 `text`。默认宽高 `240 × 24`、字号 16、左对齐。可直接写其他尺寸和文字样式。 |
 | `calendar` | 写 `at`、`month`（如 `"2026-12"`）和 `entries`（如 `{"2026-12-09":"会议\n取件"}`）。默认宽高 `840 × 620`，`rotation` 为 0。 |
+| `gantt` | 独立甘特图，写 `at`、`width`、`height`、`title` 和有序的 `tasks` 数组。[示例](fixtures/Canvas-Gantt.mgcanvas) |
 | `table` | 写 `at` 和等宽的二维 `cells`。普通单元格直接写字符串，单独设置样式时用 `{"text":"待办","style":{"fontWeight":700}}`。默认宽高 `288 × 96`。 |
 | `section` | 写 `at`、`width`、`height`。宽高最小为 `96 × 80`，各自最大为 `1000000`。`title` 为单行标题，最多 120 个 UTF-16 代码单元，默认「未命名区域」。`description` 默认为空，最多 400 个 UTF-16 代码单元。`color` 可写 `slate`、`blue`、`teal`、`amber` 或 `violet`，默认 `blue`。 |
 | `image` | 写 `at`、`assetId`、`width` 和 `height`。图片的 `shadow:false` 等属性直接写在对象上。 |
@@ -127,5 +128,33 @@ node scripts/mgcanvas.mjs export --file readable.mgcanvas --format legacy --out 
 脑图的 `structureOptions` 保存方向、网格及边框设置。树型表格的根主题可在 `structureData.columns` 保存带 `id` 和 `title` 的数据列，行主题在 `structureData.cells` 按列 ID 保存文字。矩阵根主题在 `structureData.rows` 保存行定义，单元格主题在 `structureData.rowId` 引用其行。
 
 时间轴主题用 `date` 表示里程碑或任务起点，选填 `endDate` 表示结束日期，两者均为 `YYYY-MM-DD`。结束日期必须有起点且不得早于起点，工期包含首尾两天。可编辑格式直接写在主题上，兼容 JSON 分别存放在 `topicDates` 和 `topicEndDates`，按脑图 ID 和主题 ID 索引。只有 `date` 的旧工程仍按里程碑打开。旧版软件可能忽略结束日期或不识别新结构选项。[可编辑示例](fixtures/Timeline-Launch.mgcanvas)
+
+### 跨图任务绑定
+
+版本 13 中，画布对象可带 `taskLinks` 数组。每个成员以本地 `key` 定位，`group` 表示同一件任务。脑图与甘特图分别引用主题 ID 和任务 ID。普通流程节点使用 `node`，名称取图形标签，状态存在成员中。日历为每项任务分配单独的 ID，成员保存 `text`、`date`、`progress` 和可选的 `endDate`、`owner`。日历的 `entries` 保持普通逐行日记，调整行号或改名不会重新配对。解除或删除另一端后，流程和日历可以保留无组的独立任务。
+
+同组每个对象至多一处，最多一处为汇总分支。读入时校验成员、引用和各处内容的一致性。编辑在历史事务内按字段传播，冲突或受保护目标令整次编辑取消，撤销直接恢复原快照。复制多处时仅保留副本内部的关联，重新分配组 ID。该过程不依赖 `interaction` 或脚本授权。[工作原理](Task-Links.md)
+
+### 独立甘特图
+
+含独立 `gantt` 或 `taskLinks` 的文档使用 `schemaVersion:13`，混合分组和锁定的 `baseVersion` 同为 13。移除最后一项相关数据后，文档按剩余内容确定版本。易读工程外层仍为版本 3，桌面 ZIP 和旧式 JSON 均可保存。浏览器手动保存使用独立的任务画板副本。旧版软件可能拒绝此对象，请保留原件。
+
+标题为非空单行，最多 160 个 UTF-16 代码单元。每图至多 5000 项任务。任务有本图唯一的 `id` 和非空 `text`（最多 2000 个 UTF-16 代码单元），子任务以 `parentId` 指向前面的父任务，各分支按深度优先顺序连续排列。允许没有任务的空图。
+
+- `date` 和 `endDate` 格式为 YYYY-MM-DD。只写起点表示里程碑，写起止两天表示含首尾的工期，都不写表示未排期。
+- `owner` 为 1 到 64 个 UTF-16 代码单元的单行名称。`progress` 为 0 至 100 的整数，缺省为 0。分支按叶子任务汇总。`predecessors` 是 1 到 100 个不同的本图任务 ID，不能自引、成环或引用缺失任务。
+- 可选 `range` 是日历栏的首末日期数组。拖动首尾任务时保留原刻度，排期超出范围时自动适配。任务与画板其他对象的 ID 空间独立，复制整图会保留内部关系。
+
+### 脑图甘特图视图
+
+脑图的甘特图视图沿用主题层级、`date`、`endDate` 和完成状态。新增可选的非空 `task` 对象。可编辑格式和 ZIP 文档直接保存该字段，旧式 JSON 通过顶层 `topicTasks[脑图ID][主题ID]` 保存，工程与文档版本保持不变。旧程序可能忽略扩展表，或拒绝含新字段的工程。需要交给旧版时，请保留原件。[甘特图示例](fixtures/Gantt-Opening.mgcanvas)
+
+| 字段 | 约束 |
+| --- | --- |
+| `task.owner` | 非空单行负责人名，最多 64 个 UTF-16 代码单元，不能含制表符。 |
+| `task.progress` | 1 到 99 的整数。未填为 0，完成用 `completed:true`，不能同时写入进度。父主题显示叶子进度的平均值，与完成机制一样，原叶子成为分支后自身进度暂不参与汇总。 |
+| `task.predecessors` | 同一脑图中 1 到 100 个互异的主题 ID。缺失引用、自依赖和循环依赖会使工程校验失败。排期冲突可暂时存在，以便调整。 |
+
+视图的展开、筛选、时间刻度、汇总日期与依赖连线均不写入工程。
 
 需要指定分支自身的结构时，可在子主题写 `branchStructure`，例如 `{"layout":"timeline","options":{"timelineFlow":"vertical"}}`。未指定的后代沿用上一级布局。整图的 `structureOptions` 与分支的 `options` 均可设置 `timelineScale`（默认 `calendar`，可选 `equal`）和 `timelineTicks`（默认 `auto`，可选 `day`、`week`、`month`、`quarter`、`year`）。日期等距时使用起止日期作为刻度。

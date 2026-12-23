@@ -21,7 +21,7 @@ Windows 桌面版点「组件」，默认从左侧打开，属性面板默认在
 
 「设置 → 创作与输入 → 高级功能 → 可编程控件」默认开启，以兼容已有交互画板。关闭后，底部「组件」直接打开素材库。已有控件保留为静态内容，工作台暂停运行脚本、动画和数据联动，同时隐藏 F4 开发工作台和控件属性。重新开启后可继续操作，动画需重新启动。表格、日历与甘特图仍从表格工具进入。此选项保存在本机工作台，刷新后仍有效，不写入画板，不控制独立离线 CLI。
 
-甘特图与表格、日历一样有独立的画布属性。JavaScript 和 TypeScript 可用 `const chart = canvas.get("甘特图01")` 按编号取图，读取 `chart.kind` 得到 `"gantt"`。旧脚本如用 `chart.control === "gantt"` 判断类型，请改用 `chart.kind === "gantt"`。可写 `chart.text = "交付排期"` 修改标题，或用 `chart.move(20, 0)` 向右移动。排期和完成进度由关联的[任务](Interaction-Guide.md#甘特图)保存。
+甘特图与表格、日历一样有独立的画布属性。JavaScript 和 TypeScript 可用 `const chart = canvas.get("甘特图01")` 按编号取图，读取 `chart.kind` 得到 `"gantt"`。旧脚本如用 `chart.control === "gantt"` 判断类型，请改用 `chart.kind === "gantt"`。可写 `chart.text = "交付排期"` 修改标题，或用 `chart.move(20, 0)` 向右移动。独立甘特图的排期和进度由图中的任务行保存，可通过 [CLI 和实时 MCP](AI-CLI.md) 的 `ganttTask` 与 `taskLink` 编辑和绑定。全板任务视图读取关联的[任务](Interaction-Guide.md#甘特图)。
 
 ## 把一套素材带到别的画板
 

@@ -2,6 +2,7 @@ import {tr} from "../i18n.ts";
 import {Control} from "./Controls.tsx";
 import {HeaderGlyph} from "./GlyphLibrary.tsx";
 import {SettingsPanel} from "./SettingsPanel.tsx";
+import {GanttDialog} from "./GanttDialog.tsx";
 import {TimelineDialog} from "./TimelineDialog.tsx";
 
 export function WorkspaceDialogs({native,desktop}:{native:boolean;desktop:boolean}){
@@ -67,6 +68,14 @@ export function WorkspaceDialogs({native,desktop}:{native:boolean;desktop:boolea
         <button className="button" value="discard">{tr("放弃输入并关闭")}</button>
       </form>
     </dialog>}
+    {native&&<dialog id="desktop-close-gantt" className="workspace-dialog" aria-labelledby="desktop-close-gantt-title">
+      <div className="workspace-dialog-heading"><h2 id="desktop-close-gantt-title">任务修改尚未应用</h2></div>
+      <p>关闭窗口会放弃当前任务表单中的输入。</p>
+      <form method="dialog" className="workspace-dialog-actions">
+        <button className="button primary" value="continue">继续编辑</button>
+        <button className="button" value="discard">放弃输入并关闭</button>
+      </form>
+    </dialog>}
     {native&&<dialog id="desktop-close-note" className="workspace-dialog" aria-labelledby="desktop-close-note-title">
       <div className="workspace-dialog-heading"><h2 id="desktop-close-note-title">{tr("备注尚未保存")}</h2></div>
       <p>{tr("关闭窗口将放弃本次备注修改。")}</p>
@@ -92,5 +101,6 @@ export function WorkspaceDialogs({native,desktop}:{native:boolean;desktop:boolea
       </form>
     </dialog>
     <TimelineDialog/>
+    <GanttDialog/>
   </>;
 }

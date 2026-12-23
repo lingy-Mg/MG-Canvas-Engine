@@ -30,6 +30,10 @@
 
 同一图的子树需要不同结构时，在分支起点主题写 `branchStructure:{"layout":"timeline","options":{"timelineFlow":"vertical"}}`。未覆写的子树继承上层，原来的主题 ID、父子层级和顺序继续有效。确认每个分支的结构都有实际用途，再核对混排后相邻子树、同侧顺序、轴与日期、数据行列及跨对象连线。[混排工程样例](../examples/mixed-layout.mgcanvas)
 
+**甘特图排期。** 任意脑图都能在工作台打开「甘特图」。先查 `tools --op topic` 或实时 Schema，确认支持 `task`。磁盘和实时 MCP 都可以提交 `{"op":"topic","id":"plan","topicId":"launch","fields":{"date":"2027-03-02","endDate":"2027-03-08","task":{"owner":"陈夏","progress":40,"predecessors":["review"]}}}`。负责人最长 64 个 UTF-16 代码单元。部分进度为 1 至 99 的整数，0 省略，完成或重开用 `setTopicCompletion`。分支按叶子任务汇总。
+
+前置任务使用同图已有主题 ID，最多 100 个，不能重复或成环。后项最早在前置全部结束的次日开始。改期不会自动顺延。先单独提交 `{"op":"resolveTopicDependencies","id":"plan","preview":true}` 查看整图顺延结果，确认需要顺延后在同一修订用新的操作 ID 提交 `preview:false`。预览只约束这一项操作，同批其他编辑仍会生效。回执 `count` 是总数，`changes` 最多列出前 100 项，`truncated` 提醒是否截断。先读回 `task` 合并再写，字段整体替换。用 `task:null` 清除负责人、部分进度和依赖。用 `read --map 图名 --tasks --ids` 核对。甘特图 SVG、CSV 导出在界面操作，CLI 的 PNG 仍按脑图布局绘制。
+
 用磁盘 `topic.fields` 可改 `date`、`completed`、`appearance`、`branchStructure` 和 `structureData`。嵌套字段会整体替换，先用 `inspect --id` 读取原值，再合并相关列或样式。时间轴按日历日期排布，未标日期的子项跟随最近的已排期父主题，其他未排期事项在轴末端，大纲顺序沿用原主题树。矩阵单元格与树型表格行列使用 `structureData`，普通画布表格的 `cell` 操作适用于独立的 `table` 对象。界面上可从「整图属性」调整布局与配色，从「分支操作」选「子分支结构」或改日期、外观和完成状态。
 
 后台新增里程碑可在同一批次先用 `addTopic` 指定 `newId`，再用 `topic` 对该 ID 设置 `date:"YYYY-MM-DD"`。时间段可用 `{"op":"topic","id":"plan","topicId":"launch","fields":{"date":"2027-03-02","endDate":"2027-03-08"}}`，含首尾共 7 天。先查目标工具是否支持 `endDate`。磁盘和实时工具都可用 `endDate:null` 恢复为里程碑，`date:null` 清除起止日期。编辑编组脑图时带直接父组 `group`。用 `read --tasks` 回读日期。工作台的「排期管理」支持批量平移和粘贴新增，脚本需要对各主题逐项计算日期，并放在同一批次中。

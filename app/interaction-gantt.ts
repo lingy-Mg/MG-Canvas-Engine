@@ -2,7 +2,7 @@ import {tr} from "./i18n.ts";
 import {calendarDay,offsetCalendarDate,validDateRange} from "../core/calendar-date.ts";
 import {allocateId} from "../core/id.ts";
 import {boxBounds,type Point} from "../core/geometry.ts";
-import {ganttTicks,isGantt} from "../features/gantt.ts";
+import {ganttTicks,isGantt} from "../features/gantt-overview.ts";
 import {newComponent} from "../features/components.ts";
 import {ganttSettings} from "./interaction-gantt-settings.ts";
 import type {Reference,Field,Interaction} from "../core/interactions.ts";

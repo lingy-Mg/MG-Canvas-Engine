@@ -13,7 +13,7 @@ import {scriptInputs} from "../app/interaction-runner.ts";
 import {mergeTask,detachTask} from "../features/task-merge.ts";
 import {entries,entry,replaceEntry,patchesFor} from "../features/interaction-entries.ts";
 import {scheduleRows,scopeOf,taskWindow} from "../features/task-view.ts";
-import {createGantt,isGantt,ganttTicks} from "../features/gantt.ts";
+import {createGantt,isGantt,ganttTicks} from "../features/gantt-overview.ts";
 import {isComponent} from "../features/components.ts";
 import {componentSelection} from "../app/component-selection.ts";
 import {isNodeBox} from "../session/node-handles.ts";

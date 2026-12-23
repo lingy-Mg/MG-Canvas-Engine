@@ -9,7 +9,7 @@ export function objectFields(o:BoardObject){
   if(o.kind==="shape"||o.kind==="connector")row.text=o.label;
   if(o.kind==="text")row.text=o.text;
   if(o.kind==="mindmap")row.text=o.topics[o.rootId].text;
-  if(o.kind==="section")row.text=o.title;
+  if(o.kind==="section"||o.kind==="gantt")row.text=o.title;
   if(isGantt(o))row.kind="gantt";
   else if(o.interaction)Object.assign(row,{control:o.interaction.kind,value:o.interaction.value??"",disabled:!!o.interaction.disabled});
   return row;
@@ -31,7 +31,7 @@ export function setFields(base:BoardObject,fields:Values):BoardObject{
       const text=String(v??"");
       if(o.kind==="shape"||o.kind==="connector")o.label=text;
       else if(o.kind==="text")o.text=text;
-      else if(o.kind==="section")o.title=text;
+      else if(o.kind==="section"||o.kind==="gantt")o.title=text;
       else if(o.kind==="mindmap")o.topics={...o.topics,[o.rootId]:{...o.topics[o.rootId],text}};
       else throw Error("此对象没有文本属性");
     }else if(k==="cells"&&o.kind==="table"&&isRecord(v)){

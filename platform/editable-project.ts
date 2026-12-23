@@ -31,6 +31,7 @@ function objectDefaults(item:Row):Row{
     case "connector":return {routing:"orthogonal",label:"",arrow:"end",stroke:"#617797"};
     case "mindmap":return {layout:"balanced"};
     case "calendar":return {width:840,height:620,rotation:0,weekStart:1,weekends:true,lines:2,accent:"#ff6000"};
+    case "gantt":return {rotation:0};
     case "table":return {width:288,height:96,rotation:0};
     case "section":return {rotation:0,title:DEFAULT_SECTION_TITLE,description:"",color:"blue"};
     case "image":return {rotation:0};
@@ -94,7 +95,7 @@ function writeList<T>(rows:readonly T[],indent:string,write:(row:T)=>string=JSON
   return "[\n"+rows.map(row=>indent+"  "+write(row)).join(",\n")+"\n"+indent+"]";
 }
 function writeObject(row:Row):string{
-  const listKey=row.kind==="mindmap"?"topics":row.kind==="table"?"cells":undefined;
+  const listKey=row.kind==="mindmap"?"topics":row.kind==="table"?"cells":row.kind==="gantt"?"tasks":undefined;
   if(!listKey)return JSON.stringify(row);
   const fields=Object.entries(row).filter(([,value])=>value!==undefined).map(([key,value])=>{
     const text=key===listKey&&Array.isArray(value)?writeList(value,"      "):JSON.stringify(value);
