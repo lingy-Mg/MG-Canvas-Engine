@@ -1,11 +1,12 @@
 import type {DrawingRole,Primitive} from "../scene/board.ts";
 import type {TextFamily} from "../core/text-style.ts";
 import {defaultFont,textFallback} from "../platform/text-metrics.ts";
-import {handFamilies,installedWriting,type Hand} from "../platform/handwriting.ts";
-import {blueprintPen,inkPen,markerPen,sketchPen} from "./sketch-pen.ts";
+import {handFamilies,runningHand,installedWriting,type Hand} from "../platform/handwriting.ts";
+import {fineline,manuscript} from "./pen-palettes.ts";
+import {blueprintPen,inkPen,markerPen,sketchPen,finelinePen,manuscriptPen} from "./sketch-pen.ts";
 import {block,blueprint,ink,marker,mist,press,type DrawingPalette} from "./drawing-palette.ts";
 
-export type Frame=Extract<Primitive,{kind:"box"}>;
+export type Frame=Extract<Primitive,{kind:"box"}>&{readonly hatchInk?:string};
 export type Line=Extract<Primitive,{kind:"path"}>;
 export type PenPath=Pick<CanvasPath,"moveTo"|"lineTo"|"bezierCurveTo"|"closePath">;
 // Both Canvas and SVG consume these same paths. Frames are local to their
@@ -18,7 +19,7 @@ export type DrawingPen=Readonly<{
   lettering?:string;
   handwriting?:Hand;
   uniform?:boolean;
-  hatch?:Readonly<{size:number;path:string;width:number;opacity:Partial<Record<DrawingRole,number>>}>;
+  hatch?:Readonly<{selective?:boolean;size:number;path:string;width:number;opacity:Partial<Record<DrawingRole,number>>}>;
 }>;
 export type DrawingTheme=Readonly<{id:string;label:string;pen?:DrawingPen;palette?:DrawingPalette}>;
 
@@ -26,6 +27,8 @@ export type DrawingTheme=Readonly<{id:string;label:string;pen?:DrawingPen;palett
  * default, but remains intact until an explicit change by the author. */
 export const drawingThemes:readonly DrawingTheme[]=[
   {id:"paper",label:"默认"},
+  {id:fineline.id,label:"轻线白板",palette:fineline,pen:finelinePen},
+  {id:manuscript.id,label:"蓝墨手稿",palette:manuscript,pen:manuscriptPen},
   {id:"sketch",label:"手绘",pen:sketchPen},
   {id:press.id,label:"黑白印刷",palette:press},
   {id:block.id,label:"彩色直角",palette:block},
@@ -45,8 +48,12 @@ export function lettering(pen:DrawingPen|undefined,family?:TextFamily,face=pen?.
   return pen?.handwriting&&installedWriting(pen.handwriting)?handStacks[pen.handwriting]:face;
 }
 // The fully loaded face has its own layout and zoom-tile cache key.
-const handStack=(hand:Hand)=>`"${handFamilies[hand]}", "${handFamilies.chinese}", "Segoe Print", KaiTi, STKaiti, "Kaiti SC", ${textFallback}`;
-const handStacks={draft:handStack("draft"),journal:handStack("journal")};
+function handStack(hand:Hand){
+  const {latin,chinese}=handFamilies[hand],script=hand==="manuscript"?'"'+runningHand+'", ':"";
+  return script+`"${latin}", "${chinese}", "Segoe Print", KaiTi, STKaiti, "Kaiti SC", ${textFallback}`;
+}
+const handStacks={draft:handStack("draft"),journal:handStack("journal"),
+  fineline:handStack("fineline"),manuscript:handStack("manuscript")};
 export function letteredFont(font:string,stack?:string){
   return stack&&font.endsWith(textFallback)?font.slice(0,-textFallback.length)+stack:font;
 }
@@ -61,5 +68,6 @@ export function penVariant(id:string){
 
 export function hatchOpacity(pen:DrawingPen,role:DrawingRole,item:Frame,fill:string){
   if(item.rule||item.underline||fill==="transparent"||Math.min(item.box.width,item.box.height)<16)return 0;
+  if(pen.hatch?.selective&&!item.hatchInk)return 0;
   return pen.hatch?.opacity[role]??0;
 }

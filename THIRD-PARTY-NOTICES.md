@@ -4,6 +4,7 @@
 
 | 组件 | 上游许可 | 随分发情况 |
 | --- | --- | --- |
+| [悠哉字体](https://github.com/lxgw/yozai-font)、[Ma Shan Zheng](https://github.com/google/fonts/tree/main/ofl/mashanzheng)、[Dancing Script](https://github.com/google/fonts/tree/main/ofl/dancingscript) | [SIL OFL 1.1](assets/handwriting/OFL.txt) | 轻线白板与蓝墨手稿使用的离线字体子集，调整字形和倾斜，分别改名为 MG Fineline、MG Brush 和 MG Script。 |
 | [小赖字体](https://github.com/lxgw/kose-font/releases/tag/v3.126)、[Kalam](https://github.com/google/fonts/tree/main/ofl/kalam)、[Caveat Brush](https://github.com/google/fonts/tree/main/ofl/caveatbrush) | [SIL OFL 1.1](assets/handwriting/OFL.txt) | 手绘与荧光手账使用的离线字体子集，分别改名为 MG Notes、MG Draft 和 MG Journal。中文子集调整了字形倾斜和位置。 |
 | [React、React DOM、Scheduler](https://github.com/facebook/react/blob/main/LICENSE) | MIT | 现代浏览器版、Windows 桌面前端及 `docs/fixtures/` 中两个独立 HTML 示例 |
 | [Tauri JavaScript API](https://github.com/tauri-apps/tauri/tree/dev/packages/api) | MIT 或 Apache-2.0 | 桌面前端，随本产品按 MIT 分发 |

@@ -92,7 +92,7 @@ def check(page, desktop):
 
         def serve(route):
             path = route.request.url.removeprefix(origin)
-            if path not in ("index.html", "brand-icon.png", "app/style.css", "app/main.js", "app/design-preview.js", "app/handwriting.js"):
+            if path not in ("index.html", "brand-icon.png", "app/style.css", "app/main.js", "app/design-preview.js", "app/handwriting.js", "app/fineline.js", "app/manuscript.js"):
                 return route.abort()
             route.fulfill(path=ROOT / "dist/desktop" / path, headers={"Content-Security-Policy": csp})
         page.route("**/*", serve)

@@ -56,8 +56,8 @@ type Underline="joined"|"left"|"right";
 export type Primitive = Readonly<{topicAlpha?:number;topicDepth?:number;branch?:number;calendarTone?:import("./calendar-layout.ts").CalendarTone}>&(
   | Readonly<{kind:"cardText";box:CardObject;layout:CardLayout}>
   | Readonly<{kind:"tableGrid";box:Box;rowEdges:readonly number[];columnEdges:readonly number[];backgrounds:readonly {box:Box;color:string}[]}>
-  | Readonly<{ kind:"box"; box:Box; shape:ShapeKind; radius:number; fill:string; darkFill?:string; stroke:string; darkStroke?:string; strokeWidth?:number; darkStrokeWidth?:number; underline?:Underline; decoration?:true; rule?:true; topicId?:Id; topicSide?:"left"|"right"; calendarHeader?:number }>
-  | Readonly<Pick<TextFace,"fontFamily">&{ kind:"text"; at:Point; text:string; color:string; darkColor?:string; size:number; align:"left"|"center"|"right"; weight:number; maxWidth?:number }>
+  | Readonly<{ kind:"box"; box:Box; shape:ShapeKind; radius:number; fill:string; darkFill?:string; stroke:string; darkStroke?:string; strokeWidth?:number; darkStrokeWidth?:number; underline?:Underline; decoration?:true; rule?:true; topicId?:Id; topicSide?:"left"|"right"; calendarHeader?:number;eventDot?:true }>
+  | Readonly<Pick<TextFace,"fontFamily">&{ kind:"text"; calendarDate?:"day"|"event"|"compact"|"compactEvent"; calendarFit?:{at:Point;size:number}; at:Point; text:string; color:string; darkColor?:string; size:number; align:"left"|"center"|"right"; weight:number; maxWidth?:number }>
   | Readonly<{ kind:"path"; points:readonly Point[]; color:string; darkColor?:string; width:number; segments?:readonly PathSegment[]; curved?:boolean; sampled?:true; closed?:boolean; fill?:string; arrow?:Connector["arrow"]; arrowhead?:Connector["arrowhead"]; linePattern?:Connector["linePattern"]; arrows?:ConnectorArrows; junction?:UnderlineJunction }>
   | Readonly<{ kind:"image"; box:Box; assetId:Id;shadow?:false }>
   | Readonly<{ kind:"ink"; points:readonly InkPoint[]; color:string; highlighter?:true; subpixel?:true }>

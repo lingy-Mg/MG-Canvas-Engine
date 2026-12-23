@@ -1,6 +1,6 @@
 import {DEFAULT_SHAPE_STROKE} from "../core/document.ts";
 import {contrastInk} from "../platform/theme.ts";
-import {textFallback} from "../platform/text-metrics.ts";
+import {defaultFont,textFallback} from "../platform/text-metrics.ts";
 import {estimatedTextWidth} from "../features/text-layout.ts";
 import type {DrawingRole,Primitive} from "../scene/board.ts";
 import type {Frame,Line} from "./drawing-theme.ts";
@@ -8,6 +8,7 @@ import type {Frame,Line} from "./drawing-theme.ts";
 // Each branch has a line, a primary fill and a lighter secondary fill.
 type Branch=readonly [string,string,string];
 export type DrawingPalette=Readonly<{
+  finish?:(p:DrawingPalette,role:DrawingRole,item:PaintedItem,source:Primitive)=>PaintedItem;
   id:string;paper:string;grid:string;dots?:"none"|"grid";card:string;ink:string;muted:string;rule:string;
   root:string;onRoot:string;note:string;accent:string;onAccent:string;branches:readonly Branch[];
   // Mix treatments independently of the token and of the path-generating pen.
@@ -66,10 +67,10 @@ export const marker:DrawingPalette={
     ["#336798","#9fdaff","#d4efff"],["#94538e","#f9bde9","#ffe3f7"]],
 };
 
-/** Small fill-only details are described once in local coordinates. No fonts,
+/** Small accent details are described once in local coordinates. No fonts,
  * markup or paint strings from the document are interpolated into paths. */
-export type AccentMark=Readonly<{path:string;fill:string}>;
-export type PaintedItem=Primitive&Readonly<{mark?:AccentMark;dashed?:boolean;face?:string}>;
+export type AccentMark=Readonly<{path:string;fill:string;strokeWidth?:number}>;
+export type PaintedItem=Primitive&Readonly<{mark?:AccentMark;hatchInk?:string;bullet?:string;letterScale?:number;dashed?:boolean;face?:string}>;
 
 function swash(x:number,y:number,w:number,h:number,fill:string):AccentMark{
   const r=x+w,b=y+h,k=Math.min(5,w*.06,h*.45);
@@ -233,11 +234,13 @@ export function textBackground(p:DrawingPalette|undefined,background?:string){
 
 // One cached result per visible primitive, shared by the main canvas, raster
 // layers and SVG. Switching between many styles doesn't multiply retained data.
-const paints=new WeakMap<Primitive,{palette:DrawingPalette;role:DrawingRole;item:PaintedItem}>();
+const paints=new WeakMap<Primitive,{palette:DrawingPalette;role:DrawingRole;item:PaintedItem;custom:boolean}>();
 export function paintedItem(palette:DrawingPalette,role:DrawingRole,source:Primitive):PaintedItem{
   const old=paints.get(source);
-  if(old?.palette===palette&&old.role===role)return old.item;
-  const item=applyPalette(palette,role,source);
-  paints.set(source,{palette,role,item});
+  const custom=!!palette.finish&&defaultFont()!=="system-sans";
+  if(old?.palette===palette&&old.role===role&&old.custom===custom)return old.item;
+  const base=applyPalette(palette,role,source);
+  const item=palette.finish?palette.finish(palette,role,base,source):base;
+  paints.set(source,{palette,role,item,custom});
   return item;
 }

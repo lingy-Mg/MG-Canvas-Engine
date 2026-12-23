@@ -37,7 +37,7 @@ test("settings expose only the controls available on the current surface",()=>{
     assert.deepEqual(results(surface,"过渡 动画"),["motion"]);
     for(const id of ["startup","prewarm","startAtLogin","openMode","watchExternalChanges","icons","thumbnails","saveMode","drafts","name"])
       assert.equal(ids.includes(id),surface==="windows",surface+" "+id);
-    for(const term of ["黑白印刷","彩色直角","Color Blocks","柔雾彩色","工程蓝图","钢笔淡彩","荧光手账","Blueprint","Highlighter"])
+    for(const term of ["黑白印刷","彩色直角","Color Blocks","轻线白板","蓝墨手稿","Fine Line","Blue Manuscript","柔雾彩色","工程蓝图","钢笔淡彩","荧光手账","Blueprint","Highlighter"])
       assert.deepEqual(results(surface,term),["drawingTheme"],term);
     if(surface!=="windows")assert.deepEqual(results(surface,"工程"),["drawingTheme"]);
   }

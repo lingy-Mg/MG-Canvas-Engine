@@ -71,7 +71,7 @@ const details={
   remove:{required:["id"],optional:["group"],limits:"Supply the direct parent group ID for members. On disk, explicitly remove or rebind incident connectors in the same batch."},
   cell:{required:["id","row","col","text"],optional:["group"],limits:"Zero-based row and column of a native table. Keeps the cell style. Supply the direct group ID for a grouped table."},
   order:{required:["ids"],limits:"All board object IDs exactly once, bottom to top. Prefer arrange for local changes."},
-  theme:{required:["theme"],limits:"Board drawing styles include paper (default), sketch, press, block, mist, blueprint, ink and marker. Tables, Gantt and programmable controls stay unchanged. Workbench light and dark mode are local preferences."},
+  theme:{required:["theme"],limits:"Board drawing styles include paper (default), fineline, manuscript, sketch, press, block, mist, blueprint, ink and marker. Tables, Gantt and programmable controls stay unchanged. Workbench light and dark mode are local preferences."},
   arrange:{required:["command","ids"],optional:["group","gap"],inputSchema:arrangeSchema,
       align:"left/center/right/top/middle/bottom: align the selection bounds along one axis. Requires two movable units.",
       size:"same-width/same-height/same-size: match the first selected frame, keeping top left positions. Requires at least two independent unrotated resizable frames. Size limits and image aspect locks apply.",

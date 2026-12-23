@@ -10,7 +10,9 @@ export function paintMark(c:CanvasRenderingContext2D,mark:AccentMark){
   if(typeof Path2D==="undefined")return;
   let path=marks.get(mark);
   if(!path){path=new Path2D(mark.path);marks.set(mark,path);}
-  c.fillStyle=mark.fill;c.fill(path);
+  if(mark.strokeWidth){
+    c.save();c.lineCap="round";c.lineWidth=mark.strokeWidth;c.strokeStyle=mark.fill;c.stroke(path);c.restore();
+  }else{c.fillStyle=mark.fill;c.fill(path);}
 }
 export function canvasPen(token?:string){
   const pen=drawingTheme(token).pen;
@@ -51,7 +53,7 @@ export class CanvasPen{
     const hit=this.paths.get(item);
     if(hit)return hit;
     const variant=this.style.uniform?0:penVariant(item.topicId??owner),{width,height}=item.box;
-    const key=[variant,item.shape,width,height,item.radius,item.underline,item.rule,item.decoration,item.calendarTone].join("/");
+    const key=[variant,item.shape,width,height,item.radius,item.underline,item.rule,item.decoration,item.calendarTone,item.topicDepth].join("/");
     let path=this.frames.get(key);
     if(!path){
       path=new Path2D();
@@ -78,6 +80,7 @@ export class CanvasPen{
     if(!hatch||stroke==="transparent"||!c.createPattern)return;
     const opacity=hatchOpacity(this.style,role,item,fill);
     if(!opacity)return;
+    stroke=item.hatchInk??stroke;
     let tile=this.tiles.get(stroke);
     if(!tile){
       const scale=3,side=hatch.size*scale;

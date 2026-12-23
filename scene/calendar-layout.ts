@@ -60,23 +60,29 @@ export function calendarLayout(item:CalendarObject){
     if(prior)return prior;
     const items:Primitive[]=[];
     const pos=(x:number,y:number)=>({x:at.x+x,y:at.y+y});
-    function rect(x:number,y:number,width:number,height:number,calendarTone:Paint|"sheet"|"done",radius=0,border=false,ink?:string,darkInk=ink){
+    function rect(x:number,y:number,width:number,height:number,calendarTone:Paint|"sheet"|"done",radius=0,border=false,ink?:string,darkInk=ink,eventDot=false){
       const tone=calendarTone==="sheet"?"paper":calendarTone==="done"?"weekend":calendarTone;
       items.push({kind:"box",calendarTone,...(calendarTone==="sheet"?{calendarHeader:head}:{}),box:{at:pos(x,y),width,height,rotation:0},shape:"rect",radius:radius*u,
         fill:ink??light[tone],darkFill:darkInk??dark[tone],stroke:border?light.edge:"transparent",darkStroke:border?dark.edge:"transparent",
-        strokeWidth:border?u:0,decoration:true,...(tone==="edge"?{rule:true as const}:{})});
+        strokeWidth:border?u:0,decoration:true,...(eventDot?{eventDot:true as const}:{}),...(tone==="edge"?{rule:true as const}:{})});
     }
-    function label(text:string,x:number,y:number,size:number,calendarTone:Paint|"heading"="ink",weight=500,align:"left"|"center"="left",maxWidth?:number){
+    type Caption=Extract<Primitive,{kind:"text"}>;
+    function label(text:string,x:number,y:number,size:number,calendarTone:Paint|"heading"="ink",weight=500,align:"left"|"center"="left",maxWidth?:number,
+        calendarFit?:Caption["calendarFit"],calendarDate?:Caption["calendarDate"]){
       const tone=calendarTone==="heading"?"ink":calendarTone;
-      items.push({kind:"text",calendarTone,text,fontFamily:item.fontFamily,at:pos(x,y),size:size*u,weight,align,color:light[tone],darkColor:dark[tone],maxWidth});
+      items.push({kind:"text",calendarTone,calendarDate,calendarFit,text,fontFamily:item.fontFamily,at:pos(x,y),size:size*u,weight,align,color:light[tone],darkColor:dark[tone],maxWidth});
     }
     rect(0,0,w,h,"sheet",12,true);
     // Keep the compact month readable even at phone fit-to-content zoom. Use a
     // bounded scale per grid, so the cached level never depends on exact zoom.
-    const compact=level?1:Math.min(1.55,Math.max(1,(start-24*u)/(150*u)));
-    label(title,16*u,head/2,19*compact,"heading",600,"left",start-24*u);
+    const gain=Math.min(1.55,Math.max(1,(start-24*u)/(150*u))),compact=level?1:gain;
+    // A small month exported with all its notes still has room for centered
+    // headings and dates. Leave the note strips, holidays and today's badge in place.
+    const small=level>0&&(cw<64||rh<50);
+    const fit=(x:number,y:number,size:number)=>small?{at:pos(x,y),size}:undefined;
+    label(title,16*u,head/2,19*compact,"heading",600,"left",start-24*u,fit(16*u,head/2,19*gain*u));
     rect(start+5*u,head/2-15*u,step*1.6-10*u,30*u,"paper",6,true);
-    label("今天",start+step*.8,head/2,13*compact,"ink",500,"center");
+    label("今天",start+step*.8,head/2,13*compact,"ink",500,"center",undefined,fit(start+step*.8,head/2,13*gain*u));
     for(const side of [-1,1]){
       const x=start+step*(2.6+.5*side),y=head/2;
       items.push({kind:"path",calendarTone:"navigation",points:[pos(x-side*3*u,y-6*u),pos(x+side*3*u,y),pos(x-side*3*u,y+6*u)],
@@ -86,29 +92,32 @@ export function calendarLayout(item:CalendarObject){
       const dow=(i+weekStart)%7,x=i*cw;
       if(item.weekends&&(dow===0||dow===6))rect(x+u,top,cw-2*u,h-top-2*u,"weekend",3);
       if(i)rect(x-.5*u,top,u,h-top,"edge");
-      label("日一二三四五六"[dow],x+(level?18*scale:cw/2),(head+top)/2,13*compact,"muted",500,"center");
+      label("日一二三四五六"[dow],x+(level?18*scale:cw/2),(head+top)/2,13*compact,"muted",500,"center",undefined,fit(x+cw/2,(head+top)/2,13*gain*u));
     }
     for(let row=0;row<rows;row++)rect(0,top+rh*row,w,u,"edge");
+    const monthScale=Math.min(2.6*u,cw/32,rh/35);
     for(const {day,number,x,y} of cells){
-      const s=level?scale:Math.min(2.6*u,cw/32,rh/35);
+      const s=level?scale:monthScale;
       const holiday=calendarHoliday(day,item);
       const cx=x+(level?18*s:cw/2),cy=y+(level?17*s:rh/2-3*s);
       if(today===day)rect(cx-12*s,cy-12*s,24*s,24*s,"accent",12*s/u);
-      label(String(number),cx,cy,14*s/u,today===day?"onAccent":"ink",today===day?700:500,"center");
+      const notes=item.entries[day]?.split("\n");
+      label(String(number),cx,cy,14*s/u,today===day?"onAccent":"ink",today===day?700:500,"center",undefined,
+        holiday||today===day?undefined:fit(x+cw/2,notes?cy:y+rh/2,notes?14*s:17*monthScale),
+        level?(notes?"event":"day"):(notes?"compactEvent":"compact"));
       if(holiday&&level){
         const max=cw-40*s;
         const [text]=textRows(holiday,max,11*s,{maxLines:1});
         const labelWidth=Math.min(max,Array.from(text).length*11*s);
         label(text,x+cw-7*s-labelWidth/2,cy,11*s/u,"holiday",500,"center",labelWidth);
       }
-      const notes=item.entries[day]?.split("\n");
       if(!notes)continue;
       if(!level){
         const count=Math.min(3,notes.length);
         for(let i=0;i<count;i++){
           const note=calendarNote(notes[i]);
           rect(cx+((i-(count-1)/2)*8-2.5)*s,cy+13*s,5*s,5*s,note.done?"muted":"accent",3*s/u,false,
-            !note.done&&"ink" in note.color?note.color.ink:undefined);
+            !note.done&&"ink" in note.color?note.color.ink:undefined,undefined,count===1&&!note.done&&today!==day);
         }
         continue;
       }

@@ -69,15 +69,29 @@ if(boardViewer.outputFiles.length!==1||Object.keys(boardViewer.metafile.inputs).
   throw new Error("The HTML board viewer must be a self-contained inline script");
 }
 const workspaceCss=await readFile("app/style.css","utf8");
-const handwriting=JSON.stringify(Object.fromEntries(await Promise.all(
-  [["draft","Draft.woff2"],["journal","Journal.woff2"],["chinese","Notes.woff2"],["license","OFL.txt"]]
-    .map(async([key,file])=>[key,await readFile("assets/handwriting/"+file,key==="license"?"utf8":"base64")])
-))).replace(/</g,"\\u003c");
-const handEntry="./handwriting.js",handModule="export default "+handwriting+";";
+// Ship each Chinese hand separately. The offline editor keeps lazy JSON data
+// blocks, while isolated PNG workers are self-contained.
+const packs={
+  handwriting:{chinese:"Notes",journal:"Journal"},
+  fineline:{chinese:"Fineline"},
+  manuscript:{chinese:"Brush",script:"Script"},
+};
+const writingEntries=Object.keys(packs).map(name=>"./"+name+".js");
+const fontBytes=name=>readFile("assets/handwriting/"+name+".woff2","base64");
+const common={draft:await fontBytes("Draft"),license:await readFile("assets/handwriting/OFL.txt","utf8")};
+const writing=await Promise.all(Object.entries(packs).map(async([name,fonts])=>{
+  const glyphs=await Promise.all(Object.entries(fonts).map(async([key,f])=>[key,await fontBytes(f)]));
+  const json=JSON.stringify({...common,...Object.fromEntries(glyphs)}).replace(/</g,"\\u003c");
+  return {name,json};
+}));
+const writingDefines=Object.fromEntries(writing.map(({name,json})=>["__"+name.toUpperCase()+"__",json]));
+const writeWriting=dir=>Promise.all(writing.map(({name,json})=>writeFile(dir+"/"+name+".js","export default "+json+";")));
 const deferHandwriting={name:"defer-handwriting",setup({onResolve}){
-  onResolve({filter:/handwriting-data\.ts$/},({kind})=>kind==="dynamic-import"?{path:handEntry,external:true}:undefined);
+  for(const {name} of writing){
+    onResolve({filter:new RegExp("/"+name+"-data\\.ts$")},({kind})=>kind==="dynamic-import"?{path:"./"+name+".js",external:true}:undefined);
+  }
 }};
-await writeFile("dist/app/handwriting.js",handModule);
+await writeWriting("dist/app");
 const workspaceFont=":root{--workspace-font:"+textFallback+"}\n";
 const viewerCss=workspaceFont+[...workspaceCss.matchAll(/\/\* html-viewer:start \*\/([\s\S]*?)\/\* html-viewer:end \*\//g)]
   .map(([,css])=>css).join("\n");
@@ -161,12 +175,13 @@ const url=URL.createObjectURL(new Blob([source.textContent],{type:"text/javascri
 let api;
 try { api=await import(url); } finally { URL.revokeObjectURL(url); }
 export const {${exports.join(",")}}=api;`;
-const inlineWriting='<script type="application/json" id="mgcanvas-handwriting">'+handwriting+'</script>';
-const loadWriting='export default JSON.parse(document.getElementById("mgcanvas-handwriting").textContent)';
-const embedded=[[interactionEntry,loadWorkbench],[avoidanceEntry,avoidance],[handEntry,loadWriting]].map(([key,bytes])=>
+const inlineWriting=writing.map(({name,json})=>
+  `<script type="application/json" id="mgcanvas-${name}">${json}</script>`).join("");
+const writingLoaders=writing.map(({name})=>["./"+name+".js",`export default JSON.parse(document.getElementById("mgcanvas-${name}").textContent)`]);
+const embedded=[[interactionEntry,loadWorkbench],[avoidanceEntry,avoidance],...writingLoaders].map(([key,bytes])=>
   JSON.stringify(key)+':"data:text/javascript;base64,'+Buffer.from(bytes).toString("base64")+'",').join("");
 const inlineModules=latex.importMap.replace('{"imports":{','{"imports":{'+embedded);
-const output=await buildEditor("dist/app/main.js",[deferLatex,deferInteractions,deferHandwriting],[latexEntry,interactionEntry,avoidanceEntry,handEntry]);
+const output=await buildEditor("dist/app/main.js",[deferLatex,deferInteractions,deferHandwriting],[latexEntry,interactionEntry,avoidanceEntry,...writingEntries]);
 if(/<\/script/i.test(output.text))throw new Error("The inline editor bundle contains an HTML script end tag");
 await writeFile(output.path,output.text);
 await writeFile("dist/app/index.html",index);
@@ -179,7 +194,7 @@ const html=index
   .replace(entryScript,()=>inlineModules+'\n<script type="module" data-mgcanvas-editor>\n'+output.text+'</script>\n'+inlineWorkbench+inlineWriting);
 await writeFile("dist/"+previewFile,html);
 const pngDownload=await build({entryPoints:["app/png-download.ts"],bundle:true,write:false,platform:"browser",format:"esm",
-  define:{__HANDWRITING__:handwriting},
+  define:writingDefines,
   target:"es2022",minify:true,metafile:true,supported:{"inline-script":true},legalComments:"eof",charset:"utf8"});
 const pngBoot=pngDownload.outputFiles[0].text;
 if(pngDownload.outputFiles.length!==1||Object.keys(pngDownload.metafile.inputs).some(path=>path.startsWith("tests/"))||
@@ -218,7 +233,7 @@ if(process.argv.includes("--desktop")){
     },
   };
   const nativeEditor=await buildDesktopEntry(target+"/app",editorOptions,exportPlugin,
-    [interactionEntry,avoidanceEntry,handEntry,...Object.values(exportModules).map(({file})=>`./${file}`)]);
+    [interactionEntry,avoidanceEntry,...writingEntries,...Object.values(exportModules).map(({file})=>`./${file}`)]);
   const exportAssets=await Promise.all(Object.entries(exportModules).map(async ([library,{file,exportName}])=>{
     const module=await build({
       ...browserModuleOptions,outfile:`${target}/app/${file}`,define:library==="../platform/design-preview.ts"?designData:editorOptions.define,
@@ -243,7 +258,7 @@ if(process.argv.includes("--desktop")){
   await mkdir(target+"/app",{recursive:true});
   await latex.write(target+"/app/latex");
   await writeFile(target+"/app/interactions.js",interactions);
-  await writeFile(target+"/app/handwriting.js",handModule);
+  await writeWriting(target+"/app");
   await writeFile(target+"/app/avoidance.js",avoidance);
   await writeFile(target+"/app/style.css",inlineCss+"\n"+await readFile("app/desktop-layout.css","utf8")+"\n"+await readFile("app/desktop-panels.css","utf8"));
   await copyFile("app/layout-editor.css",target+"/app/layout-editor.css");
@@ -252,7 +267,7 @@ if(process.argv.includes("--desktop")){
   await copyFile("app/png-render.html",target+"/png-render.html");
   const png=await build({
     entryPoints:["app/desktop-png.ts"],outfile:target+"/app/desktop-png.js",write:false,
-    define:{__HANDWRITING__:handwriting},
+    define:writingDefines,
     bundle:true,platform:"browser",format:"esm",target:"es2022",minify:true,metafile:true,
     legalComments:"eof",charset:"utf8",
   });

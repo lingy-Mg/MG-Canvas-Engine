@@ -12,16 +12,21 @@ const map=JSON.parse(html.match(/<script type="importmap">([^<]+)<\/script>/)[1]
 assert(map.imports["./latex/latex.js"].startsWith("data:text/javascript;base64,"));
 assert(bundle.includes('import("./interactions.js")'));
 assert(bundle.includes('import("./avoidance.js")'));
-assert(bundle.includes('import("./handwriting.js")'));
-const writing=JSON.parse(html.match(/<script type="application\/json" id="mgcanvas-handwriting">([^<]+)<\/script>/)[1]);
-assert.equal(readFileSync("dist/app/handwriting.js","utf8"),"export default "+JSON.stringify(writing).replace(/</g,"\\u003c")+";");
-for(const [key,file] of [["draft","Draft"],["journal","Journal"],["chinese","Notes"]]){
-  const font=readFileSync("assets/handwriting/"+file+".woff2");
-  assert.equal(font.toString("ascii",0,4),"wOF2");
-  assert.equal(writing[key],font.toString("base64"));
-  assert(!bundle.includes(writing[key].slice(0,150)));
+for(const [pack,fonts] of Object.entries({
+  handwriting:{chinese:"Notes",journal:"Journal"},fineline:{chinese:"Fineline"},manuscript:{chinese:"Brush",script:"Script"}
+})){
+  assert(bundle.includes(`import("./${pack}.js")`));
+  const data=html.split(`<script type="application/json" id="mgcanvas-${pack}">`)[1].split("</script>")[0];
+  const writing=JSON.parse(data);
+  assert.equal(readFileSync("dist/app/"+pack+".js","utf8"),"export default "+data+";");
+  for(const [key,file] of Object.entries({...fonts,draft:"Draft"})){
+    const font=readFileSync("assets/handwriting/"+file+".woff2");
+    assert.equal(font.toString("ascii",0,4),"wOF2");
+    assert.equal(writing[key],font.toString("base64"));
+    assert(!bundle.includes(writing[key].slice(0,150)));
+  }
+  assert.match(writing.license,/SIL OPEN FONT LICENSE/);
 }
-assert.match(writing.license,/SIL OPEN FONT LICENSE/);
 assert(!bundle.includes('import("./english.js")'));
 assert(!Object.hasOwn(map.imports,"./english.js"));
 assert.equal(map.imports["./avoidance.js"],"data:text/javascript;base64,"+readFileSync("dist/app/avoidance.js").toString("base64"));

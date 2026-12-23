@@ -18,6 +18,7 @@ import {CanvasView} from "../renderers/canvas2d/canvas.ts";
 import {paintedItem} from "../renderers/drawing-palette.ts";
 import {drawingTheme,drawingThemes,letteredFont,lettering,penVariant,type Frame,type PenPath} from "../renderers/drawing-theme.ts";
 import {buildScene,groupBounds} from "../scene/board.ts";
+import {calendarLayout} from "../scene/calendar-layout.ts";
 import {connectorArrows} from "../scene/connector-arrows.ts";
 import {topicPlacement} from "../scene/topic-placement.ts";
 
@@ -33,7 +34,7 @@ function record(trace:(path:PenPath)=>void){
 test("drawing style is a single reversible and shareable metadata edit and survives an archive round trip",async()=>{
   const original=createHistory({...demo,theme:"legacy-unknown"});
   assert.equal(drawingTheme(original.doc.theme).id,"paper");
-  assert.deepEqual(drawingThemes.map(t=>t.id),["paper","sketch","press","block","mist","blueprint","ink","marker"]);
+  assert.deepEqual(drawingThemes.map(t=>t.id),["paper","fineline","manuscript","sketch","press","block","mist","blueprint","ink","marker"]);
   const edit={label:"手绘",patches:[{op:"setTheme",theme:"sketch"}]} as const;
   const {state,changeSet}=dispatch(original,edit);
   assert.equal(state.past.length,1);
@@ -141,6 +142,82 @@ test("palette styles share visible primitives, preserve source colors and keep t
   }
   assert.equal(pen.hatch?.opacity.sticky,undefined);
   assert.equal(pen.hatch?.opacity.card,undefined);
+});
+
+test("fine line and manuscript use distinct lettering, branch shapes, hatching and default arrowheads",()=>{
+  const a=drawingTheme("fineline"),b=drawingTheme("manuscript");
+  const frame:Frame={kind:"box",shape:"rect",radius:12,box:{at,width:152,height:64,rotation:0},
+    fill:"#3657a0",stroke:"#3657a0",topicDepth:0,topicId:"root"};
+  const root=paintedItem(a.palette!,"mindmap",frame),oval=paintedItem(b.palette!,"mindmap",frame);
+  assert.equal(a.pen?.handwriting,"fineline");
+  assert.equal(b.pen?.handwriting,"manuscript");
+  assert.equal(root.kind,"box");assert.equal(oval.kind,"box");
+  assert.ok(root.hatchInk);
+  const outline=(f:Frame)=>record(path=>b.pen!.frame(path,f,4));
+  assert.equal(outline(oval).filter(([op])=>op==="Z").length,2);
+  const child={...frame,topicDepth:1,branch:0};
+  const first=paintedItem(a.palette!,"mindmap",child),second=paintedItem(a.palette!,"mindmap",{...child,branch:1});
+  assert.equal(first.kind,"box");assert.equal(second.kind,"box");
+  assert.notEqual(first.fill,second.fill);
+  assert.equal(first.hatchInk,undefined);
+  const underlined=paintedItem(b.palette!,"mindmap",child);
+  assert.equal(underlined.kind,"box");assert.equal(underlined.strokeWidth,0);assert.ok(underlined.mark);
+  const leaf=paintedItem(b.palette!,"mindmap",{...child,topicDepth:2});
+  assert.equal(leaf.kind,"box");assert.equal(leaf.strokeWidth,0);assert.equal(leaf.mark,undefined);
+  const points=[at,{x:132,y:25}],line={kind:"path",points,color:"#123456",width:2,arrow:"both",
+    arrows:connectorArrows(points,2,"both")} as const;
+  for(const [theme,n] of [[a,3],[b,6]] as const){
+    const route=paintedItem(theme.palette!,"connector",line);
+    assert.equal(route.kind,"path");
+    assert.deepEqual(route.arrows?.heads.map(head=>head.length),[n,n]);
+    assert.deepEqual(route.arrows?.heads.map(head=>head[0]),points);
+    const custom=paintedItem(theme.palette!,"connector",{...line,arrowhead:"diamond"});
+    assert.equal(custom.kind,"path");assert.equal(custom.arrows?.heads[0].length,4);
+    assert.equal(paintedItem(theme.palette!,"connector",line),route);
+  }
+  assert.equal(frame.fill,"#3657a0");
+});
+
+test("both pens circle calendar entries, keep today visible and follow edited dates at both detail levels",()=>{
+  const calendar={...createCalendar(at,"2027-04"),width:375,height:278,entries:{"2027-04-24":"换书日"}};
+  for(const id of ["fineline","manuscript"]){
+    const p=drawingTheme(id).palette!;
+    for(const zoom of [1,4,Infinity]){
+      const layout=calendarLayout(calendar),cells=layout(zoom,"2027-04-23");
+      const circles=(items:ReturnType<typeof layout>)=>items.filter(i=>i.kind==="text"&&i.calendarDate&&
+        paintedItem(p,"calendar",i).mark).map(i=>i.kind==="text"&&i.text);
+      assert.deepEqual(circles(cells),["24"]);
+      if(zoom===Infinity){
+        const caption=(s:string)=>cells.find(i=>i.kind==="text"&&i.text===s)!;
+        const day=paintedItem(p,"calendar",caption("17")),event=paintedItem(p,"calendar",caption("24"));
+        const note=caption("换书日");
+        assert.ok(day.kind==="text"&&event.kind==="text"&&note.kind==="text");
+        assert.equal(day.at.x,event.at.x);
+        assert.ok(day.size>18&&event.at.y+event.size/2<note.at.y-note.size/2);
+      }
+      assert.deepEqual(circles(layout(zoom,"2027-04-24")),[]);
+      assert.deepEqual(circles(calendarLayout({...calendar,entries:{"2027-04-12":"新安排"}})(zoom,"2027-04-23")),["12"]);
+    }
+  }
+});
+
+test("handwritten cards keep custom fonts and dense code runs intact",()=>{
+  for(const id of ["fineline","manuscript"]){
+    const p=drawingTheme(id).palette!;
+    const card=newCard("markdown",at,"# 标题\n- Plan 09:30");
+    const scene=buildScene({...demo,objects:{[card.id]:card},order:[card.id]});
+    const text=scene[0].items.find(i=>i.kind==="cardText")!;
+    assert.equal(text.kind,"cardText");
+    const styled=paintedItem(p,"card",text);
+    assert.equal(styled.kind,"cardText");
+    assert.ok(styled.mark);
+    assert.equal(styled.layout.glyphs.length,text.layout.glyphs.length);
+    const custom={...text,box:{...text.box,content:{...text.box.content,fontFamily:"arial" as const}}};
+    assert.strictEqual(paintedItem(p,"card",custom),custom);
+    setDefaultFont("kaiti");
+    try{assert.strictEqual(paintedItem(p,"card",text),text);}finally{setDefaultFont("system-sans");}
+    assert.ok(paintedItem(p,"card",text).mark);
+  }
 });
 
 test("stroke commands have bounded complexity, retain joins and never depend on the camera or position",()=>{

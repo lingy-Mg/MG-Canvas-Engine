@@ -62,7 +62,7 @@ Windows 磁盘路径可用 `cargo test --release --offline --locked --manifest-p
 ## 工程字段
 
 - `id` 是工程 ID，`objects` 按从底到顶排列。对象 ID 在工程中唯一。ID 最多 128 个字符，以英文字母或数字开头，其余可以含字母、数字、`_`、`.`、`:` 和 `-`。
-- `title`、`fileName` 和 `theme` 可省略。画板绘图风格 `theme` 支持默认 `paper`、手绘 `sketch`、黑白印刷 `press`、彩色直角 `block`、柔雾彩色 `mist`、工程蓝图 `blueprint`、钢笔淡彩 `ink` 和荧光手账 `marker`。其他字符串按默认风格显示，保留原值。脑图对象自己的 `theme` 和原始颜色独立保存。
+- `title`、`fileName` 和 `theme` 可省略。画板绘图风格 `theme` 支持默认 `paper`、手绘 `sketch`、轻线白板 `fineline`、蓝墨手稿 `manuscript`、黑白印刷 `press`、彩色直角 `block`、柔雾彩色 `mist`、工程蓝图 `blueprint`、钢笔淡彩 `ink` 和荧光手账 `marker`。其他字符串按默认风格显示，保留原值。脑图对象自己的 `theme` 和原始颜色独立保存。
 - `groups` 列出各组的直接成员。例如 `{"intake":["request","review"],"overview":["intake","picture"]}`。每组至少两个成员，每个对象或子组最多有一个直接父组，禁止循环，最多嵌套 32 层。成员可包含完整脑图、表格和两端自由的连线。区域框及有绑定端点的连线不写入成员表。两端均绑定在组内的线归最近的共同父组。
 - `lockedIds` 是不重复的对象 ID 列表，例如 `["picture","review"]`。没有锁定对象时省略。锁定整组时保存各对象 ID，包括组内连线。图层的临时锁定和隐藏状态不写入工程。
 - 内部文档有混合类型分组、嵌套分组或保存的锁定时使用 v8。分组保存为 `flowGroups.members`，锁定保存为 `layerLocks.ids`，两者的 `baseVersion` 均记录底层对象版本。仅含普通流程节点的单层分组继续兼容原格式。旧构建可能无法读取 v8 工程。

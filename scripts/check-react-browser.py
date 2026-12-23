@@ -652,7 +652,7 @@ def verify_html_export(browser, url):
         expect(page.locator("#status")).to_contain_text("项目已打开")
         page.locator("#diagnostics-toggle").click()
         choices = page.get_by_role("radiogroup", name="绘图风格")
-        expect(choices.get_by_role("radio")).to_have_count(8)
+        expect(choices.get_by_role("radio")).to_have_count(10)
         expect(choices.get_by_role("radio", name="默认")).to_be_checked()
         choices.get_by_role("radio", name="手绘").check()
         expect(page.locator("#theme-dark")).to_be_checked()
@@ -662,11 +662,11 @@ def verify_html_export(browser, url):
         page.locator("#redo").click()
         expect(page.locator("#drawing-theme-sketch")).to_be_checked()
         page.locator("#diagnostics-toggle").click()
-        for style in ["黑白印刷", "彩色直角", "柔雾彩色", "钢笔淡彩", "荧光手账", "工程蓝图"]:
+        for style in ["轻线白板", "蓝墨手稿", "黑白印刷", "彩色直角", "柔雾彩色", "钢笔淡彩", "荧光手账", "工程蓝图"]:
             option = choices.get_by_role("radio", name=style)
             option.check()
             expect(option).to_be_checked()
-        page.wait_for_function("""() => ['MG Notes', 'MG Draft', 'MG Journal'].every(name =>
+        page.wait_for_function("""() => ['MG Notes', 'MG Draft', 'MG Journal', 'MG Brush', 'MG Script', 'MG Fineline'].every(name =>
             [...document.fonts].some(face => face.family === name && face.status === 'loaded'))""")
         expect(page.locator("#theme-dark")).to_be_checked()
         page.keyboard.press("Escape")
@@ -5102,6 +5102,7 @@ def desktop_route():
         "/app/mindmap-pdf.js": "text/javascript", "/app/mindmap-pptx.js": "text/javascript",
         "/app/announcements.js": "text/javascript", "/app/design-preview.js": "text/javascript", "/app/interactions.js": "text/javascript",
         "/app/avoidance.js": "text/javascript", "/app/handwriting.js": "text/javascript",
+        "/app/fineline.js": "text/javascript", "/app/manuscript.js": "text/javascript",
         "/app/sharing.js": "text/javascript", "/app/share.css": "text/css",
         "/app/layout-editor.js": "text/javascript", "/app/layout-editor.css": "text/css",
     }

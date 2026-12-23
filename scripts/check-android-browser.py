@@ -652,6 +652,7 @@ def check(browser, width, height, pen_only=False, gestures=False, calendar=False
     paths = {"/index.html": "text/html", "/app/main.js": "text/javascript",
              "/app/interactions.js": "text/javascript",
              "/app/avoidance.js": "text/javascript", "/app/handwriting.js": "text/javascript",
+             "/app/fineline.js": "text/javascript", "/app/manuscript.js": "text/javascript",
              "/app/style.css": "text/css", "/brand-icon.png": "image/png", "/app/board-html.js": "text/javascript"}
 
     def serve(route):

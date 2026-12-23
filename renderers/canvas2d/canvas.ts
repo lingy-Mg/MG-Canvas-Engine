@@ -675,6 +675,7 @@ export class CanvasView {
         c.restore();
       }
       c.textAlign="left";c.textBaseline="alphabetic";
+      if(item.mark){paintMark(c,item.mark);c.fillStyle=ink;}
       const stack=lettering(pen?.style,b.content.fontFamily);
       for(const run of layout.glyphs){
         if(run.size*this.detailScale<readableText)continue;
@@ -682,6 +683,7 @@ export class CanvasView {
         const baseline=this.overviewDetail?Math.round(run.baseline):run.baseline;
         const font=letteredFont(run.font,stack);
         c.font=font;
+        if(item.bullet)c.fillStyle=run.marker&&run.text==="●"?item.bullet:ink;
         if(font!==run.font)c.fillText(run.text,run.x,baseline,run.width);
         else c.fillText(run.text,run.x,baseline);
         const thickness=Math.max(1,run.size/16);
@@ -699,6 +701,7 @@ export class CanvasView {
       else this.labels.draw(c,item,ink,this.zooming&&item.fontSize*this.detailScale*this.ratio<=42,stack);
     } else if (item.kind==="text") {
       if(item.size*this.detailScale<readableText)return;
+      if(item.mark)paintMark(c,item.mark);
       const ink=this.theme==="dark"?item.darkColor??item.color:item.color;
       c.font=letteredFont(nodeFont(item.size,item.weight,item.fontFamily),lettering(pen?.style,item.fontFamily));
       c.fillStyle=ink; c.textAlign=item.align; c.textBaseline="middle";
@@ -772,7 +775,7 @@ export class CanvasView {
         }
         const {fontSize,textAlign}=item, x=textAlign==="right"?w:textAlign==="center"?w/2:0;
         if(item.mark)paintMark(c,item.mark);
-        const font=letteredFont(standaloneFont(fontSize,item),lettering(pen?.style,item.fontFamily,item.face));
+        const font=letteredFont(standaloneFont(fontSize*(item.letterScale??1),item),lettering(pen?.style,item.fontFamily,item.face));
         c.font=font;c.fillStyle=standaloneInk(item,this.theme);c.textAlign=textAlign;c.textBaseline="alphabetic";
         const lineHeight=fontSize*1.4;
         let baseline=this.textBaselines.get(font);

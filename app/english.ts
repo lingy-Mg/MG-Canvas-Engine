@@ -3754,6 +3754,8 @@ export const english={
   "手绘":"Sketch",
   "黑白印刷":"Monochrome",
   "彩色直角":"Color Blocks",
+  "轻线白板":"Fine Line",
+  "蓝墨手稿":"Blue Manuscript",
   "柔雾彩色":"Soft Pastels",
   "工程蓝图":"Blueprint",
   "钢笔淡彩":"Pen & Wash",

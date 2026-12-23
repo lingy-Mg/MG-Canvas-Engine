@@ -144,6 +144,40 @@ function createPen(strength:number,repeat=false):DrawingPen{
     uniform:strength===0,
   };
 }
+// The manuscript has clean crossing construction strokes and a continuous
+// pen loop at the root. Keep the ellipse inside the same topic bounds.
+function manuscriptFrame(path:PenPath,item:Frame,variant:number){
+  const {width:w,height:h}=item.box;
+  if(item.underline||item.rule||item.shape!=="rect")return frame(path,item,variant,.36);
+  const {move,edge,curve,jitter}=pencil(path,variant,.62);
+  if(item.topicId&&item.topicDepth===0){
+    for(const offset of [0,2.45]){
+      const cx=w*.5+jitter(1.6),cy=h*.5+jitter(2),x=w-offset,y=cy+jitter(3)+offset*1.8;
+      move(x,y);
+      curve(x,cy-h*.29,cx+w*.27,offset,cx,offset,2.6);
+      curve(cx-w*.28,offset,offset,cy-h*.26,offset,cy,2.6);
+      curve(offset,cy+h*.29,cx-w*.26,h-offset,cx,h-offset,2.6);
+      curve(cx+w*.26,h-offset,x,cy+h*.26,x,y,2.6);
+      path.closePath();
+    }
+    return;
+  }
+  if(item.radius||Math.min(w,h)<22)return frame(path,item,variant,.52);
+  const tail=Math.min(5.5,Math.min(w,h)*.055);
+  const extra=()=>tail*(.85+jitter(.45));
+  move(0,0);edge(w,0);edge(w,h);edge(0,h);edge(0,0);path.closePath();
+  for(const x of [0,w])for(const y of [0,h]){
+    move(x+(x?1:-1)*extra(),y+jitter(.75));edge(x,y);edge(x+jitter(.75),y+(y?1:-1)*extra());
+  }
+}
+
+export const finelinePen:DrawingPen={
+  ...createPen(.54),handwriting:"fineline",heads,
+  hatch:{size:27,width:1.12,selective:true,opacity:{shape:.54,mindmap:.51},
+    path:"M-1 1L1 -1 M-1 14Q5 8 14 -1 M-1 28Q13 13 28 -1 M13 28Q18 22 28 13 M26 28L28 26"},
+};
+export const manuscriptPen:DrawingPen={...createPen(.46),handwriting:"manuscript",frame:manuscriptFrame,heads};
+
 export const inkPen=createPen(.38);
 export const markerPen:DrawingPen={...createPen(1.1),handwriting:"journal",heads};
 export const blueprintPen=createPen(0);

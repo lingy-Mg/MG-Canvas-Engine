@@ -144,7 +144,7 @@ assert.deepEqual(await readFile(resolve(staged, "brand-icon.png")), await readFi
 const appAssets=await readdir(resolve(staged, "app"));
 assert(appAssets.includes("latex"));
 assert.deepEqual(appAssets.filter(name=>name!=="latex").sort(),
-  ["announcements.js", "avoidance.js", "board-html.js", "design-preview.js", "desktop-png.js", "handwriting.js", "interactions.js", "layout-editor.css", "layout-editor.js", "main.js", "mindmap-pdf.js", "mindmap-pptx.js", "share.css", "sharing.js", "style.css"]);
+  ["announcements.js", "avoidance.js", "board-html.js", "design-preview.js", "desktop-png.js", "fineline.js", "handwriting.js", "interactions.js", "layout-editor.css", "layout-editor.js", "main.js", "manuscript.js", "mindmap-pdf.js", "mindmap-pptx.js", "share.css", "sharing.js", "style.css"]);
 for (const [path, references] of [
   ["index.html", ["./brand-icon.png", "./app/style.css", "./app/main.js"]],
   ["png-render.html", ["./app/desktop-png.js"]],
@@ -166,8 +166,10 @@ assert((await read(resolve(staged,"app/layout-editor.js"))).includes("openLayout
 assert(nativeEditor.includes('import("./latex/latex.js")'));
 assert(nativeEditor.includes('import("./interactions.js")'));
 assert(nativeEditor.includes('import("./avoidance.js")'));
-assert(nativeEditor.includes('import("./handwriting.js")'));
-assert.deepEqual(await readFile(resolve(staged,"app/handwriting.js")),await readFile(resolve(root,"dist/app/handwriting.js")));
+for(const pack of ["handwriting","fineline","manuscript"]){
+  assert(nativeEditor.includes(`import("./${pack}.js")`));
+  assert.deepEqual(await readFile(resolve(staged,`app/${pack}.js`)),await readFile(resolve(root,`dist/app/${pack}.js`)));
+}
 assert(!nativeEditor.includes('import("./english.js")'));
 const formulas=await readdir(resolve(staged,"app/latex"));
 assert(formulas.includes("latex.js")&&formulas.every(name=>/^[\w-]+\.js$/.test(name)));
