@@ -9,7 +9,7 @@ export function LayerSearchField(){
     aria-label={tr("按名称搜索图层")} aria-controls="layers" placeholder={tr("搜索图层名称")} inputMode="search" enterKeyHint="search"/>;
 }
 const LayerRow=memo(function LayerRow({row}:{row:LayerEntry}){
-  return <button type="button" className="layer" data-id={row.id} data-flow-group={row.group}
+  return <button type="button" className="layer" disabled={row.outside} data-id={row.id} data-flow-group={row.group}
     data-locked={String(row.locked)} data-hidden={String(row.hidden)} title={row.title}
     aria-label={row.accessible} aria-pressed={row.selected}>
     <span className={"layer-icon "+row.kind}>{row.glyph}</span>

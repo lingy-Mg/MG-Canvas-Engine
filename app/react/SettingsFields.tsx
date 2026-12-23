@@ -267,6 +267,15 @@ const FieldControl=memo(function FieldControl({item,surface}:FieldProps){
   const label=item.label;
   switch(item.id){
     case "theme":return <Appearance/>;
+    case "groupClick":return <Choice id="group-double-click" label={label}>
+      <option value="isolate">{tr("进入隔离（默认）")}</option>
+      <option value="direct">{tr("直接选中元素，保留全画布")}</option>
+    </Choice>;
+    case "outsideOpacity":return <label className="settings-row">
+      <span>{label}</span>
+      <Control as="input" id="group-outside-opacity" aria-label={label} type="range" min={0} max={100} step={5}/>
+      <Control as="output" id="group-outside-opacity-readout" htmlFor="group-outside-opacity"/>
+    </label>;
     case "noteStyle":return <NoteStyleChoices label={label}/>;
     case "drawingTheme":return <DrawingChoices label={label} hint={item.hint}/>;
     case "language":return <LanguageChoice label={label}/>;

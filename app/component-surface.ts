@@ -366,7 +366,7 @@ export function componentSurface(host:Host,actions:ComponentActions){
     const showFaces=z>=.35||(z>=.15&&controls.size<=192);
     if(showFaces)for(const id of controls){
       const item=e.doc.objects[id];
-      if(!isComponent(item)||e.isHidden(id)||host.covered(id))continue;
+      if(!isComponent(item)||!e.isInEditingScope(id)||e.isHidden(id)||host.covered(id))continue;
       const preview=drag?undefined:e.preview?.objects.get(id);
       const box=isComponent(preview)?preview:item;
       const {width,height,rotation}=box,origin=localToWorld({x:0,y:0},box);

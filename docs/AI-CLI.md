@@ -531,6 +531,8 @@ node scripts/mgcanvas.mjs audit --file 报告.mgcanvas --id issues --gap 12 --mi
 
 ## 分组与工程锁定
 
+[分组隔离](Editing.md#分组与锁定)是工作台本地编辑状态。磁盘批次不读取双击偏好、淡化强度或当前隔离路径。实时编辑提交到正在隔离的工作台时，涉及修改组外对象的批次可能被拒绝。需要跨组操作时先在工作台点「画布」退出隔离，再读取最新修订。操作中的 `group` 仍按下文填写。
+
 `mgcanvas.py read 文件 --layers` 用 Python 查看显式分组与自底向上的图层。操作前用 `inspect 文件 --kind group` 或 `canvas_read {"detail":"context","kind":"group"}` 取修订。`members` 包含直接对象和子组，`objectIds` 递归展开对象和组内绑定线，`lockedIds` 列出已保存锁定的成员。查询单个组可传组 ID 给实时 `ids`。继续分页要保持修订。
 
 优先按需组合以下局部操作。`groupObjects` 组合至少两个同级对象或子组，保留其他组。`transformGroup` 按当前包围框中心等比缩放、顺时针旋转指定度数，再按整数世界单位平移。`ungroup` 解散指定一层，保留子组。变换已写进成员，重开后保留脑图 `boardTransform`、表格及文件框 `rotation`、绑定和手动拐点。以下每行可独立用作 `operations`。

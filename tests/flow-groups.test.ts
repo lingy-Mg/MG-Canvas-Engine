@@ -77,7 +77,8 @@ test("whole group, shift, marquee, group scope, internal links and outside selec
   const e=editor();e.select("internal");assert.equal(e.selectedGroup,A);assert.deepEqual(e.selectedIds,groupUnit(e.doc,A));
   e.select("review",true);assert(!e.selectedGroup);assert.equal(e.selectedIds.length,7);e.select("a",true);assert.equal(e.selectedGroup,B);
   assert(e.enterGroup("review-link"));assert.deepEqual(e.selectedIds,["review-link"]);e.select("outside");assert.deepEqual(e.selectedIds,["outside"]);
-  e.select("a");assert.equal(e.editingGroup,undefined);assert.equal(e.selectedGroup,A);
+  e.select("a");assert.equal(e.editingGroup,B);assert.deepEqual(e.selectedIds,["outside"]);
+  assert(e.leaveGroup());e.select("a");assert.equal(e.editingGroup,undefined);assert.equal(e.selectedGroup,A);
   assert.equal(e.selectedElementCount,groupUnit(e.doc,A).length);
   assert(e.enterGroup("b"));assert.equal(e.selectedElementCount,1);assert(e.leaveGroup());assert.equal(e.selectedGroup,A);
   const hit=()=>["a","outside","standalone"];
@@ -137,7 +138,9 @@ test("whole delete removes internal connectors, preserves detached cross-route g
 test("member delete prunes a larger group, dissolves its last pair, and both undo steps restore exact membership",()=>{
   const e=editor(),original=bytes(e.doc);e.select("target");assert(e.enterGroup("target"));assert(deleteBoardSelection(e));
   assert.deepEqual(e.doc.flowGroups!.members[A],["a","b"]);const first=bytes(e.doc);
-  e.select("b");assert(e.enterGroup("b"));assert(deleteBoardSelection(e));assert.deepEqual(groups(e),[B]);assert(e.doc.objects.a&&e.doc.objects.internal);
+  e.select("b");assert.equal(e.editingGroup,A);
+  assert(!deleteBoardSelection(e),"detaching the external crossing wire requires a full-canvas edit");
+  assert(e.leaveGroup());assert(e.selectDirect("b"));assert(deleteBoardSelection(e));assert.deepEqual(groups(e),[B]);assert(e.doc.objects.a&&e.doc.objects.internal);
   assert.equal(line(e.doc,"internal").to.kind,"free");assert.equal(line(e.doc,"cross").from.kind,"free");assert.equal(e.history.past.length,2);
   e.undo();assert.equal(bytes(e.doc),first);e.undo();assert.equal(bytes(e.doc),original);
 });
@@ -161,6 +164,8 @@ test("an explicit downstream node remains independent; rebinding a line changes 
   const link=connectToNewNode(e,{kind:"anchor",objectId:"a",portId:"north"},p(50,-150));
   assert(link&&link.to.kind==="anchor");assert(!flowGroupOf(e.doc,link.id));assert(!flowGroupOf(e.doc,link.to.objectId));
   assert.deepEqual(e.doc.flowGroups,grouped.flowGroups);e.undo();assert.equal(bytes(e.doc),base);
+  assert(!setConnectorEnd(e,"cross","to",{kind:"anchor",objectId:"target",portId:"north"}));
+  assert(e.leaveGroup());
   assert(setConnectorEnd(e,"cross","to",{kind:"anchor",objectId:"target",portId:"north"}));
   assert.equal(flowGroupOf(e.doc,"cross"),A);e.select("cross");assert.equal(e.selectedGroup,A);
   assert.deepEqual(e.doc.flowGroups,grouped.flowGroups);assert.deepEqual(line(e.doc,"cross").waypoints,line(grouped,"cross").waypoints);

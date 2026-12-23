@@ -2,7 +2,6 @@ import { objectById, sameAnchor, zeroLengthConnector } from "../core/document.ts
 import { gridPoint, rectBetween, screenToWorld } from "../core/geometry.ts";
 import type { Connector, Endpoint, Id, ShapeObject } from "../core/document.ts";
 import type { Box, Point, Rect } from "../core/geometry.ts";
-import {flowGroupOf} from "../core/flow-groups.ts";
 import type { EditorSession } from "../session/editor.ts";
 import {isNodeBox,nodeButton,nodeProbe} from "../session/node-handles.ts";
 import { DEFAULT_FLOW_ROUTE,addWaypoint, anchoredFlowPath, connectDroppedNode, connectFlow, connectToNewNode, createFlowNode, flowHandles, free, connectorOrange, isFlowPreset, pickFlowHandle, planConnectedNode, removeWaypoint, setConnectorEnd, setWaypoint } from "./flow.ts";
@@ -144,12 +143,12 @@ export class FlowInput {
     if(this.mode==="connect"||this.working)return undefined;
     const ids=new Set<Id>();
     const single=this.single();if(single)ids.add(single);
-    if(this.hovered&&!this.editor.isHidden(this.hovered)&&!this.editor.isLocked(this.hovered)&&(!flowGroupOf(this.editor.doc,this.hovered)||flowGroupOf(this.editor.doc,this.hovered)===this.editor.editingGroup))ids.add(this.hovered);
+    if(this.hovered&&!this.editor.isHidden(this.hovered)&&!this.editor.isLocked(this.hovered)&&this.editor.isInEditingScope(this.hovered)&&!this.editor.groupAt(this.hovered))ids.add(this.hovered);
     return ids;
   }
   private nearby(point:Point,r:number):readonly Id[]{
     const ids=this.candidates?.(portSearchArea(point,r))??this.editor.doc.order;
-    return this.editor.hiddenIds.size?ids.filter(id=>!this.editor.isHidden(id)):ids;
+    return this.editor.editingGroup||this.editor.hiddenIds.size?ids.filter(id=>this.editor.isInEditingScope(id)&&!this.editor.isHidden(id)):ids;
   }
   /** A floating button starts an ordinary port gesture, not a free line at
    * the displaced screen point. Explicit Connect still uses real anchors. */
@@ -265,7 +264,7 @@ export class FlowInput {
       {kind:"waypoint",id:hit.id,index:hit.index,generation};
   }
   beginRebind(id:Id,field:"from"|"to"):boolean{
-    if(this.editor.isHidden(id)||this.editor.isLocked(id)||objectById(this.editor.doc,id)?.kind!=="connector")return false;
+    if(!this.editor.isInEditingScope(id)||this.editor.isHidden(id)||this.editor.isLocked(id)||objectById(this.editor.doc,id)?.kind!=="connector")return false;
     this.setMode("connect");this.pending={kind:"rebind",id,field,generation:this.editor.generation,exclude:dependentLines(this.editor.doc,id)};return true;
   }
   down(id:number,type:string,screen:Point):boolean{

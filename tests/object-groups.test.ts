@@ -47,12 +47,62 @@ test("nested group selection follows the active level, including a link between 
   e.select(edge);assert.equal(e.selectedGroup,top);
   assert(e.enterGroup(note));assert.equal(e.selectedGroup,first);assert.equal(e.editingGroup,top);
   assert(e.enterGroup(note));assert.deepEqual(e.selectedIds,[note]);assert.equal(e.editingGroup,first);
+  e.select(map);assert.equal(e.editingGroup,first);assert.deepEqual(e.selectedIds,[note]);
+  assert(!e.enterGroup(map));assert(!e.selectDirect(map));assert.deepEqual(e.groupPath,[top,first]);
+  assert(e.leaveGroup());assert.equal(e.selectedGroup,first);
   e.select(map);assert.equal(e.editingGroup,top);assert.equal(e.selectedGroup,second);
   assert(e.leaveGroup());assert.equal(e.selectedGroup,top);assert.equal(e.editingGroup,undefined);
   assert(e.ungroupSelection());assert(!flowGroupOf(e.doc,edge));
   assert.deepEqual(e.doc.flowGroups!.members,{[first]:[a,note],[second]:[b,map]});
   e.selectObjects([a,b]);assert(e.ungroupSelection());assert(!e.doc.flowGroups);
   e.undo();assert.equal(e.selectedGroup,undefined);e.undo();assert.equal(e.selectedGroup,top);
+});
+
+test("isolated selection, marquee and history stay inside the current group",()=>{
+  const e=session(),child=group(e,a,note),outer=group(e,a,line,map);
+  assert(e.setBoardLocks([b],true));assert(e.setLayerVisibility([b],false));
+  const base=e.doc,history=e.history;
+  assert(e.enterGroup(a));assert.equal(e.selectedGroup,child);assert.equal(e.camera,camera);
+  e.select();assert.deepEqual(e.selectedIds,[]);assert.equal(e.editingGroup,outer);
+  assert(!e.canUndo);assert(!e.unlockAll());assert(!e.showAllLayers());assert(e.isHidden(b));assert(e.isLocked(b));
+  assert(!e.setBoardLocks([line,b],true));assert(!e.setLayerVisibility([line,b],false));
+  assert(!e.isLocked(line));assert(!e.isHidden(line));
+  e.selectAll();assert.deepEqual(new Set(e.selectedIds),new Set(groupUnit(base,outer)));
+  assert(e.enterGroup(note));assert.equal(e.editingGroup,child);
+  e.selectObjects([b,line,note]);assert.deepEqual(e.selectedIds,[note]);
+  e.toggleTopic(map,"child-a");assert(!e.selectedTopics.size);
+  const hit=(_rect:unknown,topics:Map<string,Set<string>>)=>{topics.set(map,new Set(["child-a"]));return [a,note,map,line,b];};
+  e.down(1,"mouse",p(0,0),undefined,false);e.move(1,p(80,80));
+  assert.equal(e.marqueeSelection(hit)?.topics.size,0);
+  e.up(1,p(80,80),hit);assert.deepEqual(e.selectedIds,[a,note]);
+  e.select(note,true);assert.deepEqual(e.selectedIds,[a]);
+  const outsider=base.objects[line],inside=base.objects[a];
+  assert(inside.kind==="shape"&&outsider.kind==="connector");
+  const mixedEdit={label:"mixed",patches:[{op:"putObject",value:{...inside,label:"changed"}},
+    {op:"putObject",value:{...outsider,label:"changed"}}]} as const;
+  assert(!e.permitsEdit(mixedEdit));assert(!e.commitEdit(mixedEdit,e.generation));
+  assert.equal(e.commitBatchEdit(mixedEdit,e.generation,()=>assert.fail()),"conflict");
+  assert.equal(e.history,history);
+  assert(e.moveSelection(p(12,8)));const moved=e.doc;
+  assert.equal(moved.objects[line],outsider);assert.equal(moved.flowGroups,base.flowGroups);
+  e.undo();assert.equal(e.doc,base);assert.equal(e.editingGroup,child);
+  e.redo();assert.deepEqual(e.doc,moved);assert.deepEqual(e.selectedIds,[a]);
+  assert(!e.leaveGroup("bad"));assert(e.leaveGroup(null));assert.equal(e.selectedGroup,outer);
+  assert.equal(e.camera,camera);assert.equal(e.history.past.length,history.past.length+1);
+  assert(e.enterGroup(note));e.open(base,true);assert.equal(e.editingGroup,undefined);
+});
+
+test("direct member dragging survives replay without changing future group selection",()=>{
+  const e=session(),child=group(e,a,note),outer=group(e,a,line);
+  const base=e.doc;assert(e.selectDirect(a));assert.equal(e.editingGroup,undefined);
+  assert(!e.selectedGroup);assert(!e.groupAt(a));assert(!e.canUngroup);
+  e.down(3,"mouse",p(0,0),a,false);e.move(3,p(13,8));e.up(3,p(13,8));
+  assert.notEqual(e.doc.objects[a],base.objects[a]);assert.equal(e.doc.objects[note],base.objects[note]);
+  assert.deepEqual(e.selectedIds,[a]);assert.equal(flowGroupOf(e.doc,a),child);
+  e.undo();assert.deepEqual(e.selectedIds,[a]);e.redo();assert.deepEqual(e.selectedIds,[a]);
+  e.select(b);assert.deepEqual(e.selectedIds,[b]);e.select(a);assert.equal(e.selectedGroup,outer);
+  assert(e.enterGroup(a));assert(e.selectDirect(note));assert.equal(e.editingGroup,outer);
+  assert(e.leaveGroup());assert.equal(e.selectedGroup,outer);
 });
 
 test("grouping in a group, dissolving one level and deleting members promote children without dangling references",()=>{
@@ -64,6 +114,7 @@ test("grouping in a group, dissolving one level and deleting members promote chi
   e.undo();assert.equal(e.selectedGroup,child);assert(e.enterGroup(note));assert(deleteBoardSelection(e));
   assert.deepEqual({...e.doc.flowGroups!.members},{[outer]:[map,line,b]});
   e.undo();assert.equal(flowGroupOf(e.doc,line),child);
+  assert.equal(e.editingGroup,outer);assert(e.leaveGroup());
   e.select(b);assert(deleteBoardSelection(e));assert(!e.doc.flowGroups);
   assert(!e.doc.objects[line]);assert(!e.doc.objects[map]);assertDocument(e.doc);
 });

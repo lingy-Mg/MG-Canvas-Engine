@@ -1351,6 +1351,32 @@ input.desktop-file-name{width:280px;user-select:text;background:var(--surface);b
   font-size:12px;font-weight:600;line-height:18px;font-variant-numeric:tabular-nums;
   padding:1px 7px;border:1px solid var(--focus);border-radius:5px;background:var(--surface);color:var(--accent-ink);
 }
+.settings-field[data-setting=groupClick] .settings-select{width:244px;max-width:100%}
+.settings-field[data-setting=groupClick] .settings-row{flex-wrap:wrap}
+#group-outside-opacity{min-width:48px;max-width:45%;accent-color:var(--brand)}
+#group-outside-opacity-readout{min-width:4ch;font-variant-numeric:tabular-nums;text-align:right}
+.layer:disabled{opacity:.38;cursor:default}
+.isolation-path{
+  position:absolute;z-index:3;top:12px;left:50%;transform:translateX(-50%);
+  display:flex;align-items:center;gap:2px;max-width:min(620px,calc(100% - 24px));padding:4px;
+  font-size:13px;white-space:nowrap;color:var(--text);background:var(--surface);
+  border:1px solid var(--line);border-radius:12px;box-shadow:0 3px 12px var(--shadow-sm)
+}
+.isolation-path strong,.isolation-path button{
+  display:flex;align-items:center;gap:5px;height:32px;padding:0 8px;border-radius:8px
+}
+.isolation-path strong{color:var(--accent-ink);background:var(--soft);font-weight:600}
+.isolation-path .ui-icon{width:16px;height:16px}
+.isolation-path div{display:flex;min-width:0;overflow-x:auto;scrollbar-width:thin}
+.isolation-path button{font:inherit;color:inherit;border:none;background:none;cursor:pointer}
+.isolation-path button:enabled:hover{background:var(--hover)}
+.isolation-path div button{display:block;overflow:hidden;text-overflow:ellipsis;max-width:152px;flex:none}
+.isolation-path div button::before{content:"›";margin-right:10px;color:var(--secondary)}
+.isolation-path button:disabled{color:var(--secondary);opacity:1;cursor:default}
+@media(max-width:480px){
+  .isolation-path strong .ui-icon{display:none}
+  .isolation-path div button{max-width:108px}
+}
 #selection-actions:not([hidden]){
   position:absolute;z-index:2;display:flex;align-items:center;gap:2px;padding:3px;
   border:1px solid var(--line);border-radius:10px;background:var(--surface);color:var(--text);

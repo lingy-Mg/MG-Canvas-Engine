@@ -29,7 +29,7 @@ import {readComponentDock} from "./component-dock.ts";
 import {desktopPanelSession} from "./desktop-panels.ts";
 import {readLayout} from "./desktop-layout.ts";
 import {desktopLayoutController} from "./desktop-layout-controller.ts";
-import {bindCanvasBackground,bindCanvasSwitch,bindNoteStyle} from "./canvas-preferences.ts";
+import {bindCanvasBackground,bindCanvasSwitch,bindGroupIsolationPreferences,bindNoteStyle} from "./canvas-preferences.ts";
 import {themes} from "./settings-catalog.ts";
 import {drawingTheme,drawingThemes} from "../renderers/drawing-theme.ts";
 import {prepareWriting} from "./handwriting.ts";
@@ -220,7 +220,7 @@ declare const __DESKTOP_SHARING__:boolean;
 declare const __DESKTOP_LAYOUT__:boolean;
 type GroupAction="group"|"ungroup"|"enter"|"leave";
 const copyLabels=localized(()=>({holidays:tr("日期标注副本"),calendar:tr("日历副本"),scripted:tr("脚本与表格映射副本"),interactions:tr("联动副本"),objects:tr("分组与锁定副本"),section:tr("区域框副本"),table:tr("表格副本"),group:tr("流程组副本"),curve:tr("曲线副本"),path:tr("路径副本"),ink:tr("手写副本"),protected:tr("当前副本"),indexed:tr("旧主副本"),fallback:tr("旧备用")}));
-const groupLabels:Record<GroupAction,string>=localized(()=>({group:tr("创建分组"),ungroup:tr("取消分组"),enter:tr("编辑组成员"),leave:tr("退出组内编辑")}));
+const groupLabels:Record<GroupAction,string>=localized(()=>({group:tr("创建分组"),ungroup:tr("取消分组"),enter:tr("编辑分组"),leave:tr("退出隔离")}));
 const selectionCommands=localized(()=>({...groupLabels,lock:tr("锁定所选对象"),unlock:tr("解锁所选对象")}));
 
 export function startEditor(hosts:{viewport:HTMLElement;canvas:HTMLCanvasElement;feedback:HTMLCanvasElement},ui:WorkspaceUI,source:WorkspaceSource){
@@ -628,6 +628,9 @@ function syncSnapping(){
   editor.setSnapping(snapMoves,snapGrid?ui.canvasBackground.read():"none");
   if(mounted){updateChrome();paintPlacement();}
 }
+const groupPreferences=bindGroupIsolationPreferences(ui,lifetime.signal,()=>{
+  if(mounted){updateChrome();if(editor.editingGroup)assetPaintChanged();}
+});
 bindNoteStyle(ui,lifetime.signal,style=>{
   viewport.dataset.noteStyle=style;
   elementNoteBubbles.setStyle(style);
@@ -653,7 +656,7 @@ const downstream=new DownstreamAction(editor,projector,()=>{updateChrome();inval
 let scenePatchDirty=false;
 let scenePatch:ReadonlyMap<string,DrawGroup>=new Map();
 let lastPick:{screen:Point;touch:boolean;camera:Camera;doc:BoardDocument;patch:typeof scenePatch;visibility:number;
-  point:Point;tolerance:number;near:readonly DrawGroup[];hit?:SceneHit}|undefined;
+  point:Point;tolerance:number;near:readonly DrawGroup[];hit?:SceneHit;outside:boolean}|undefined;
 let inspectorDraft:{form:HTMLElement;reset():boolean;dispose():void;syncMode?():void;syncTheme?(theme:WorkspaceTheme):void;syncDraft?(draft?:BoardObject):void}|undefined;
 let imageOptions:ReturnType<typeof imageProperties>["options"]|undefined;
 let sceneDoc = editor.doc;
@@ -665,6 +668,7 @@ let lastSceneDraft:TopicDraft|undefined;
 let lastRevealed:MindMap|undefined;
 let layersDoc:typeof editor.doc|undefined;
 let layerSelection:readonly string[]=[];
+let layerScope:Id|undefined;
 let layerRows=new Map<Id,LayerEntry>(),rowSerial=0;
 function layerElement(id:Id){return layers?.querySelector<HTMLButtonElement>('[data-id="'+CSS.escape(id)+'"]');}
 let renderedLocks=-1,renderedVisibility=-1;
@@ -777,6 +781,7 @@ editor.confirmLostBindings=ids=>window.confirm(tr("这次修改会使 ")+ids.len
     const item=editor.doc.objects[id];
     return (item?.kind==="shape"?item.label:item?.kind==="mindmap"?item.topics[item.rootId].text:"")||id;
   }).join("、")+tr("\n继续修改？可以撤销恢复。"));
+editor.onOutsideEdit=()=>{savedHint=tr("本次操作会修改组外对象，请先退出隔离。");updateStatus();};
 editor.onHiddenEdit=()=>{savedHint=tr("本次操作会修改隐藏图层，先显示相关图层即可继续。");updateStatus();};
 editor.onLockedEdit=()=>{savedHint=tr("本次操作涉及锁定对象，请先选中并解锁。");updateStatus();};
 let storageRead:"checking"|"ready"|"failed"="checking";
@@ -897,7 +902,8 @@ function updateLayers(change?:ChangeSet){
   listedLayers=layerSearch.list(editor.doc,layerTerm,change);
   const listChanged=before!==listedLayers;
   const focusedId=keyboardLayer(document.activeElement)?.dataset.id;
-  const selectionChanged=layerSelection!==editor.selectedIds,selected=editor.selection;
+  const selectionChanged=layerSelection!==editor.selectedIds||layerScope!==editor.editingGroup,selected=editor.selection;
+  layerScope=editor.editingGroup;
   // Keep the focused result on its page when it remains part of the new selection.
   const follow=selectionChanged&&selected&&!layerRows.has(selected)&&
     !(focusedId&&editor.selectedIds.includes(focusedId))&&withinLayerPage(selected);
@@ -910,7 +916,7 @@ function updateLayers(change?:ChangeSet){
     for(const id of ids){
       const old=layerRows.get(id),object=editor.doc.objects[id],label=title(object),group=flowGroupOf(editor.doc,id);
       const locked=editor.isLocked(id),hidden=editor.isHidden(id),restore=hidden?restoreCaption(id):"";
-      const entry:LayerEntry={id,key:!old||newBoard||orderChanged&&focusedId===id?++rowSerial:old.key,
+      const entry:LayerEntry={id,outside:!editor.isInEditingScope(id),key:!old||newBoard||orderChanged&&focusedId===id?++rowSerial:old.key,
         kind:object.kind,glyph:glyphs[object.kind],group,label,locked,hidden,selected:picked.has(id),
         title:(group?groupName(group)+" · ":"")+label+(locked?tr(" · 已锁定"):"")+(hidden?tr(" · 已隐藏 · ")+restore:""),
         accessible:label+(locked?tr("，已锁定"):"")+(hidden?tr("，已隐藏，")+restore:""),
@@ -954,17 +960,26 @@ function availableGroupActions():GroupAction[]{
   if(editor.canUngroup)actions.push("ungroup");
   return actions;
 }
-function invokeGroup(action:GroupAction,member?:Id):boolean{
+function invokeGroup(action:GroupAction,member?:Id|null):boolean{
   if(lockControlsBusy()||textOverlay.active||paths.mode||inkArmed||textArmed||mind.active||mind.armed||flow.working)return false;
   inspectorDraft?.reset();
-  if(action==="enter")return editor.enterGroup(member);
-  if(action==="leave")return editor.leaveGroup();
+  if(action==="enter")return editor.enterGroup(member??undefined);
+  if(action==="leave")return editor.leaveGroup(member);
   if(action==="ungroup")return editor.ungroupSelection();
   return editor.groupSelection();
 }
 function groupName(id:Id):string{
-  const unit=groupUnit(editor.doc,id),first=unit[0];
+  const unit=groupUnit(editor.doc,id),first=unit.find(key=>editor.doc.objects[key].kind!=="connector")??unit[0];
   return first?tr("分组（")+unit.length+"） · "+title(editor.doc.objects[first]):tr("分组");
+}
+function syncIsolation(){
+  const path=editor.groupPath;
+  ui.isolation.set(path.length?{path:path.map(groupName),back:level=>{
+    const target=level===undefined?undefined:level<0?null:path[level];
+    if(lockControlsBusy()||textOverlay.active||flow.working)return;
+    if(!wholePathMode())activateSelectionTool();
+    if(invokeGroup("leave",target))canvas.focus({preventScroll:true});
+  }}:undefined);
 }
 let showSelectionActions=false;
 for(const action of Object.keys(selectionCommands) as (keyof typeof selectionCommands)[]){
@@ -978,7 +993,7 @@ for(const action of Object.keys(selectionCommands) as (keyof typeof selectionCom
 function updateSelectionActions(){
   const count=editor.selectedIds.length,locked=editor.lockedSelectionCount;
   const topics=editor.selectedTopics.size>0;
-  showSelectionActions=(count>1||!!locked||!!editor.editingGroup)&&(!topics||editor.canGroup)&&
+  showSelectionActions=(count>1||!!locked||!!editor.selectedGroup||!!editor.editingGroup)&&(!topics||editor.canGroup)&&
     wholePathMode()&&!editor.busy&&!reopening&&!outlineEditor.active&&!downstream.scope&&!tables.range;
   if(!showSelectionActions){selectionActions.hidden=true;return;}
   const groups=availableGroupActions();
@@ -1717,8 +1732,8 @@ function updateChrome() {
     flow.mode?chromeText.drawShape:
     editor.selectionLocked?(editor.lockedSelectionCount===editor.selectedIds.length?chromeText.locked+keyHint("lock",chromeText.unlock):chromeText.includes+editor.lockedSelectionCount+chromeText.lockedCount):
     editor.selectedTopics.size&&editor.canGroup?chromeText.groupMap+keyHint("group",groupLabels.group):
-    editor.editingGroup?chromeText.inGroup+keyHint("cancel",chromeText.upLevel):
-    editor.doc.flowGroups&&editor.selectedGroup?chromeText.transformGroup+keyHint("enter",groupLabels.enter):
+    editor.editingGroup?"":
+    editor.doc.flowGroups&&editor.selectedGroup?(groupPreferences.value.doubleClick==="direct"?tr("双击直接选中元素"):chromeText.transformGroup)+keyHint("enter",groupLabels.enter):
     selectedObject?.kind==="connector"&&selectedObject.routing==="orthogonal"&&!editor.selectionLocked?
       (selectedObject.waypoints.length?chromeText.waypoints:chromeText.autoRoute):
     sectionArmed?chromeText.placeFrame+keyHint("cancel",chromeText.cancel):
@@ -1760,13 +1775,14 @@ function updateChrome() {
   const tableAxis=editor.resizingTableAxis;
   canvas.style.cursor=tableAxis?(tableAxis==="row"?"row-resize":"col-resize"):rightPress?.lastPanPoint||ink.panning?"grabbing":editor.draggingCopies?"copy":paths.mode?(paths.pointer&&editingAnchors&&!paths.inserting?"grabbing":"crosshair"):editor.resizingText&&box?.kind==="text"?textWidthCursor(box.rotation):editor.transforming?"grabbing":inkArmed?inkTools.cursor:sectionArmed||tableTool?"crosshair":textArmed?"text":mind.armed||flow.mode||flow.pointer?"crosshair":editor.preview?"move":editor.tool==="hand"||space?"grab":"default";
   const undoDisabled=!editor.canUndo&&!textOverlay.active,redoDisabled=!editor.canRedo||textOverlay.active;
-  ui.patch("undo",{disabled:undoDisabled,title:undoDisabled&&editor.history.past.length?chromeText.undoLocked:chromeText.undo});
-  const redoHint=textOverlay.active?chromeText.redoText:chromeText.redoLocked;
+  const scopeHint=editor.editingGroup?tr("隔离中只能撤销或重做当前组内未锁定的更改。"):undefined;
+  ui.patch("undo",{disabled:undoDisabled,title:undoDisabled&&editor.history.past.length?scopeHint??chromeText.undoLocked:chromeText.undo});
+  const redoHint=textOverlay.active?chromeText.redoText:scopeHint??chromeText.redoLocked;
   ui.patch("redo",{disabled:redoDisabled,title:redoDisabled&&editor.history.future.length?redoHint:chromeText.redo});
   if(layers){
     const restricted=lockControlsBusy(),ids=editor.selectedIds;
     ui.patch("layer-hide",{disabled:restricted||!ids.length});
-    ui.patch("layer-show-all",{hidden:!editor.hiddenIds.size,disabled:restricted});
+    ui.patch("layer-show-all",{hidden:!editor.hiddenInEditingScope,disabled:restricted});
     ui.patch("layer-unlock",{hidden:!editor.selectionLocked,disabled:restricted});
     ui.patch("layer-lock",{hidden:ids.length>0&&editor.lockedSelectionCount===ids.length,disabled:!ids.length||restricted});
   }
@@ -1782,6 +1798,7 @@ let previousDrag=false,writingInk=false;
 let holdingExitImages=false;
 let paintedLayout:ReadonlyMap<Id,BoardObject>|undefined;
 let previousTopics:typeof editor.selectedTopics|undefined;
+let previousScope:Id|undefined;
 let previousSelection:readonly string[]|undefined,previousLocks=-1,previousVisibility=-1;
 cleanups.push(ui.inkPressure.subscribe(()=>{if(inkArmed)updateChrome();}));
 cleanups.push(subscribeDefaultFont(()=>{
@@ -1856,7 +1873,13 @@ cleanups.push(editor.listen(change=>{
     imageCache.retain(activeAssets);animations.retain(editor.doc);
   }
   projector.setHidden(interactionMask??editor.hiddenIds);
-  const changedSelection=previousSelection!==editor.selectedIds||previousTopics!==editor.selectedTopics||previousLocks!==editor.lockRevision||previousVisibility!==editor.visibilityRevision;
+  const scopeChanged=previousScope!==editor.editingGroup;
+  if(scopeChanged){
+    previousScope=editor.editingGroup;
+    priorPaint=undefined;lastPick=undefined;flow.clearHover();
+  }
+  if(scopeChanged||editor.editingGroup&&previousDoc!==editor.doc)syncIsolation();
+  const changedSelection=scopeChanged||previousSelection!==editor.selectedIds||previousTopics!==editor.selectedTopics||previousLocks!==editor.lockRevision||previousVisibility!==editor.visibilityRevision;
   // Keep the camera synchronous for hit tests, but refresh toolbars once per displayed frame.
   refreshCameraChrome=chromeCamera!==editor.camera&&!change&&!changedSelection&&previousDoc===editor.doc;
   chromeCamera=editor.camera;
@@ -1938,7 +1961,7 @@ function bypassAlignment(event:MouseEvent|KeyboardEvent){
 function flowCandidates(bounds:Rect){
   updateScene();
   // Binding always uses document IDs, with live topic rows during reflow.
-  return projector.query(bounds,motion.topics.active?scenePatch:undefined).map(({id})=>id);
+  return inScope(projector.query(bounds,motion.topics.active?scenePatch:undefined)).map(({id})=>id);
 }
 function displayPatch(){
   updateScene();
@@ -1946,7 +1969,7 @@ function displayPatch(){
 }
 function hitCanvasMarquee(box:Rect,topics:Map<Id,Set<Id>>){
   const patch=displayPatch();
-  const hits=marqueeHit(projector.query(box,patch),box,topics);
+  const hits=marqueeHit(inScope(projector.query(box,patch)),box,topics);
   // Keep topic selection for tree-only gestures. A fully enclosed map in a
   // mixed selection is an object, so grouping will never swallow a branch.
   if(topics.size&&hits.some(id=>editor.doc.objects[id]?.kind!=="mindmap")){
@@ -2146,7 +2169,7 @@ function displayFrame(timestamp:number,firstFrame=false){
     if(!translation)translationCandidates=undefined;
     // Hit tests and commits still use live geometry. Rigid layers can instead
     // draw their committed geometry and selection outline at a shared offset.
-    const layer=translation&&editor.preview?.ids.length===translation.plan.movers.length&&!motion.active&&!paths.mode&&!mindDraft&&!mind.revealed&&!mind.pointer&&
+    const layer=!editor.editingGroup&&translation&&editor.preview?.ids.length===translation.plan.movers.length&&!motion.active&&!paths.mode&&!mindDraft&&!mind.revealed&&!mind.pointer&&
       !ink.drawing&&!textOverlay.active&&!flow.mode&&!downstream.patch&&!scenePatch.size&&
       !editor.selectedTopics.size&&!vault.hasAnimations&&priorPaint?.camera===editor.camera&&
       typeof OffscreenCanvas!=="undefined"&&(!avoidance||avoidance.canTranslate(editor.preview,translation))?movingLayer(translation.plan):undefined;
@@ -2184,7 +2207,7 @@ function displayFrame(timestamp:number,firstFrame=false){
         return {...group,filePreview:{...box,at:{x:box.at.x+x,y:box.at.y+y}}};
       });
     }
-    const simpleContent=!nativeFaces.size&&!motion.active&&!editing&&!paths.mode&&!ink.drawing&&!erasedInk.size&&!mind.pointer&&
+    const simpleContent=!editor.editingGroup&&!nativeFaces.size&&!motion.active&&!editing&&!paths.mode&&!ink.drawing&&!erasedInk.size&&!mind.pointer&&
       (passive||!flowDecor)&&!downstream.patch;
     const canDamage=simpleContent&&!editor.marquee&&!editor.alignmentGuides?.length&&!mindDecor?.range?.length&&!mindDecor?.drop;
     const cachedBitmap=(image:Id,owner:Id)=>animations.frame(owner,image)??imageCache.get(image);
@@ -2328,8 +2351,13 @@ function displayFrame(timestamp:number,firstFrame=false){
     const selectedDay=calendar?.kind==="calendar"?dayEditor.selectedDay(calendar):undefined;
     // The editor uses real form elements. Keep the original geometry for selection, exports and snapshots.
     const painted=nativeFaces.size?displayed.map(group=>nativeFaces.has(group.id)?{...group,items:[]}:group):displayed;
+    const scope=editor.editingGroup,fade=scope?groupPreferences.value.outsideOpacity/100:1;
+    const isolation=scope?{
+      bounds:projector.selectedBounds(groupUnit(editor.doc,scope),scenePatch),
+      opacity:(id:Id)=>editor.isInEditingScope(id)?1:fade,
+    }:undefined;
     const frame=view.draw(painted,camera,downstream.scope??outlined,editor.marquee,sampleBitmap,editing,passive?undefined:flowDecor,
-      mindDecor,resize,ink.preview,paths.decor(),avoidance?.constrainedDrop?undefined:editor.alignmentGuides,motion.active?motion.paint:undefined,{content,objects,zooming,damage,selectionCamera,
+      mindDecor,resize,ink.preview,paths.decor(),avoidance?.constrainedDrop?undefined:editor.alignmentGuides,motion.active?motion.paint:undefined,{isolation,content,objects,zooming,damage,selectionCamera,
         calendarCell:nodeTap?.note?.target?calendarCell(nodeTap.note.item,nodeTap.note.target):
           calendar?.kind==="calendar"&&selectedDay?calendarCell(calendar,selectedDay):undefined,
         outlineGroup:!resize&&!downstream.scope&&editor.doc.flowGroups?id=>editor.outlineGroup(id):undefined});
@@ -2353,7 +2381,7 @@ function displayFrame(timestamp:number,firstFrame=false){
     if(!firstFrame&&vault.hasAnimations){
       animations.place(content||damage?visibleScene([]):visible,camera,width,height,vault,imageCache,
         windowFocused&&!viewportPaused&&!outlineEditor.active&&!viewport.inert,
-        canvasCodeCopiesActive()?point=>hitDetail(projector.query({min:point,max:point},scenePatch),point,0,camera.zoom)?.group.id:undefined);
+        canvasCodeCopiesActive()?point=>hitDetail(inScope(projector.query({min:point,max:point},scenePatch)),point,0,camera.zoom)?.group.id:undefined);
     }
     if(holdingExitImages&&!motion.active){imageCache.retain(new Set(Object.keys(editor.doc.assets)));holdingExitImages=false;}
     const outline=pointerOutline();
@@ -2363,7 +2391,7 @@ function displayFrame(timestamp:number,firstFrame=false){
     pointerFeedback.draw(outline,passive?flowDecor:undefined,editor.camera,activeTheme,width,height,ratio,nodeFeedback());
     hoveringConnection=Boolean(flowDecor?.draft&&flowDecor.arrow);
     placeOverlay(hoveringConnection);
-    if(!content&&canvasCodeCopiesActive())canvasCodeCopies.place(displayed,camera,width,height,activeTheme,
+    if(!content&&canvasCodeCopiesActive())canvasCodeCopies.place(inScope(displayed),camera,width,height,activeTheme,
       region=>projector.query(region,scenePatch));
     else canvasCodeCopies.clear();
     let actionFrame=frame;
@@ -2393,7 +2421,7 @@ function displayFrame(timestamp:number,firstFrame=false){
         canvasGroups:displayed.length,cacheGroups:content?usedRaster.queriedGroups+extraRasterGroups:0,selected:selected.length});
     debug?.meter.rendered(timestamp,frameRequest,debug.pace.expectedGap());
     if(!content&&!damage&&simpleContent&&!scenePatch.size&&selected===editor.selectedIds&&
-      !editor.busy&&!moving&&!vault.hasAnimations&&!ranges.size&&!editor.selectionLocked)prepareSelectedLayer(selected);
+      !editor.editingGroup&&!editor.busy&&!moving&&!vault.hasAnimations&&!ranges.size&&!editor.selectionLocked)prepareSelectedLayer(selected);
     if(motion.active||avoidance?.animating)invalidate();
 }
 let componentDrawer:HTMLElement|undefined;
@@ -2525,7 +2553,7 @@ function placeCanvasNotes(groups?:readonly DrawGroup[]){
   });
   const worldArea=(area:ScreenArea,pad:number)=>({min:screenToWorld({x:area.left-pad,y:area.top-pad},camera),
     max:screenToWorld({x:area.right+pad,y:area.bottom+pad},camera)});
-  elementNoteBubbles.place(editor.doc,groups??visibleScene([]),camera,overlayViewport(rect),occupied,selectedNoteRef(),(area,leader)=>{
+  elementNoteBubbles.place(editor.doc,inScope(groups??visibleScene([])),camera,overlayViewport(rect),occupied,selectedNoteRef(),(area,leader)=>{
     const region=worldArea(area,2);
     topics.clear();
     const nearby=projector.query(region,scenePatch);
@@ -2816,6 +2844,7 @@ syncDrawingTheme();
 updateTheme();
 cleanups.push(subscribeLanguage(()=>{
   setWorkbenchLanguage?.(language());
+  syncIsolation();
   elementNoteBubbles.refreshLabels();
   localPlace=android?tr("此设备"):tr("此浏览器");
   pictureQueueMessage=tr("图片导入队列已满。请稍后重试。");
@@ -2881,6 +2910,9 @@ function topicAppearanceMap(map:MindMap):MindMap|undefined{
   const moved=editor.preview?.objects.get(map.id);
   if(moved?.kind==="mindmap")return mind.displayMap(moved);
 }
+function inScope(groups:readonly DrawGroup[]){
+  return editor.editingGroup?groups.filter(group=>editor.isInEditingScope(group.id)):groups;
+}
 function pickArea(screen:Point,touch:boolean){
   updateScene();
   const cached=lastPick;
@@ -2888,9 +2920,12 @@ function pickArea(screen:Point,touch:boolean){
     cached.doc===editor.doc&&cached.patch===scenePatch&&cached.visibility===editor.visibilityRevision)return cached;
   const point=screenToWorld(screen,editor.camera),tolerance=(touch?10:5)/editor.camera.zoom;
   const bounds={min:{x:point.x-tolerance,y:point.y-tolerance},max:{x:point.x+tolerance,y:point.y+tolerance}};
-  const near=projector.query(bounds,scenePatch);
+  const all=projector.query(bounds,scenePatch),near=inScope(all);
+  const hit=hitDetail(near,point,tolerance,editor.camera.zoom);
+  // An outside hit cannot be edited, but it is not an empty-canvas double click.
+  const outside=!hit&&near.length!==all.length&&!!hitDetail(all,point,tolerance,editor.camera.zoom);
   return lastPick={screen,touch,camera:editor.camera,doc:editor.doc,patch:scenePatch,visibility:editor.visibilityRevision,
-    near,point,tolerance,hit:hitDetail(near,point,tolerance,editor.camera.zoom)};
+    near,point,tolerance,hit,outside};
 }
 function targetAt(screen:Point,touch=false){
   return pickArea(screen,touch).hit?.group.id;
@@ -2954,7 +2989,7 @@ function sweepEraser(points:readonly Point[],radius:number){
     const bounds={min:{x:Math.min(from.x,to.x)-radius,y:Math.min(from.y,to.y)-radius},
       max:{x:Math.max(from.x,to.x)+radius,y:Math.max(from.y,to.y)+radius}};
     for(const group of projector.query(bounds)){
-      if(erasedInk.has(group.id)||editor.isLocked(group.id)||editor.groupAt(group.id))continue;
+      if(!editor.isInEditingScope(group.id)||erasedInk.has(group.id)||editor.isLocked(group.id)||editor.groupAt(group.id))continue;
       const item=objectById(editor.doc,group.id);
       if(item?.kind!=="ink")continue;
       const shape=group.items[0];
@@ -3560,11 +3595,20 @@ listen(canvas,"dblclick",event=>{
   if(timelineDialog.open||textOverlay.active||textArmed||mind.armed||(flow.mode&&flow.mode!=="connect")||flow.working||editor.tool==="hand")return;
   const b=canvas.getBoundingClientRect();
   const point={x:event.clientX-b.left,y:event.clientY-b.top};
+  const {outside,hit}=pickArea(point,false);
+  if(outside){event.preventDefault();return;}
   const handle=boxHandleAt(point);
   if(handle){
     event.preventDefault();
     const item=editor.doc.objects[handle.id];
     if("corner" in handle&&!handle.groupBox&&isCard(item))startCard(item,point);
+    return;
+  }
+  const member=hit?.group.id;
+  if(member&&editor.groupAt(member)){
+    event.preventDefault();
+    if(groupPreferences.value.doubleClick==="direct")editor.selectDirect(member);
+    else invokeGroup("enter",member);
     return;
   }
   const topic=mind.at(point);
@@ -3582,9 +3626,8 @@ listen(canvas,"dblclick",event=>{
     }else requestTopic();
     return;
   }
-  const item=editor.doc.objects[targetAt(point)??""];
+  const item=editor.doc.objects[member??""];
   if(item&&(event.ctrlKey||event.metaKey)&&noteLinkAt(point,item.id)){event.preventDefault();return;}
-  if(item&&editor.enterGroup(item.id)){event.preventDefault();return;}
   if(item?.kind==="attachment"&&previewFormat(item.name)==="mgcanvas"&&!overAttachmentDownload(item,point)&&!flow.mode&&!space){
     event.preventDefault();previewProject(item.id);return;
   }
@@ -3606,6 +3649,7 @@ listen(canvas,"dblclick",event=>{
   else if(!item&&editor.tool==="select"&&!flow.mode&&!space&&!reopening&&!downstream.scope&&
     event.button===0&&!event.ctrlKey&&!event.metaKey&&!event.altKey&&!event.shiftKey){
     event.preventDefault();
+    if(editor.editingGroup){invokeGroup("leave");return;}
     placeCard("sticky",screenToWorld(point,editor.camera),creation.doubleClick==="text"?"transparent":undefined);
   }
 });
@@ -3972,7 +4016,7 @@ function openArrange(id:Id|undefined,client:Point,source:HTMLElement,pinIndex?:n
   const rect=canvas.getBoundingClientRect();
   const point=screenToWorld(clientToScreen(client,{x:rect.left,y:rect.top}),editor.camera);
   if(id!==undefined){
-    if(!objectById(editor.doc,id))return false;
+    if(!editor.isInEditingScope(id)||!objectById(editor.doc,id))return false;
     showArrange(source,objectMenu(id,source===canvas&&anchor==="pointer"?point:undefined,pinIndex),tr("对象操作"),client);
   }else{
     if(source!==canvas)return false;
@@ -4560,7 +4604,7 @@ function ignoreShortcut(target:EventTarget|null){
 }
 function keyboardLayer(target:EventTarget|null):HTMLElement|undefined{
   const row=target instanceof Element?target.closest<HTMLElement>(".layer"):null;
-  if(row?.dataset.id&&row.parentElement===layers&&layerRows.has(row.dataset.id))return row;
+  if(row?.dataset.id&&row.parentElement===layers&&layerRows.has(row.dataset.id)&&editor.isInEditingScope(row.dataset.id))return row;
 }
 function typeIntoSelection(first?:string){
   if(reopening||textOverlay.active||!arrangeMenu.hidden||editor.tool!=="select"||editor.busy||space||
@@ -4896,8 +4940,8 @@ listen(document,"keydown",event=>{
     return;
   }
   if(onCanvas&&!editor.busy){
-    if(action==="enter"&&editor.selectedGroup&&invokeGroup("enter")){event.preventDefault();return;}
-    if(cancel&&editor.editingGroup&&!flow.working&&invokeGroup("leave")){event.preventDefault();return;}
+    if(action==="enter"&&!event.repeat&&editor.selectedGroup&&invokeGroup("enter")){event.preventDefault();return;}
+    if(cancel&&!event.repeat&&!multiSelect&&editor.editingGroup&&!flow.mode&&!flow.working&&invokeGroup("leave")){event.preventDefault();return;}
   }
   if(isArrangeCommand(action)){
     if(!selectionTarget||onCanvas&&mind.active&&!layerArrangeGroup.some(([command])=>command===action)||
@@ -6039,7 +6083,7 @@ function openBoardNotes(){
   required("element-note-search").focus({preventScroll:true});
 }
 function openElementNotes(ref:ElementNoteRef){
-  if(notesBlocked()||activeNote())return;
+  if(notesBlocked()||activeNote()||!editor.isInEditingScope(ref.objectId))return;
   const generation=editor.generation,entry=noteEntry(editor,ref);
   if(!entry||entry.readOnly&&!entry.note)return;
   noteOrigin=outlineEditor.active||notesDialog.open?undefined:elementNoteBubbles.editOrigin(ref);
@@ -6081,7 +6125,7 @@ function locateNotedElement(ref:ElementNoteRef,generation:symbol){
   locateInteraction(ref.objectId,ref.topicId);
 }
 function locateInteraction(objectId:Id,topicId?:Id){
-  if(editor.isHidden(objectId)||!editor.doc.objects[objectId])return;
+  if(!editor.isInEditingScope(objectId)||editor.isHidden(objectId)||!editor.doc.objects[objectId])return;
   let bounds:Rect|undefined;
   if(topicId!==undefined&&mind.focus(objectId,topicId,true)){
     const map=getMap(editor,objectId)!;
@@ -6716,8 +6760,8 @@ async function importMindMapFile(read:()=>File|undefined|Promise<File|undefined>
 type PicturePlacement={kind:"standalone";at:Point;size?:ImagePlacementSize}|{kind:"new-node";at:Point}|{kind:"node";id:Id};
 let picturePickerTarget:{generation:symbol;placement:PicturePlacement}|undefined;
 function pictureNode(id:Id){
-  const item=objectById(editor.doc,id),group=flowGroupOf(editor.doc,id);
-  return item?.kind==="shape"&&!isCard(item)&&!editor.isHidden(id)&&!editor.isLocked(id)&&(!group||group===editor.editingGroup);
+  const item=objectById(editor.doc,id);
+  return item?.kind==="shape"&&!isCard(item)&&editor.isInEditingScope(id)&&!editor.isHidden(id)&&!editor.isLocked(id)&&!editor.groupAt(id);
 }
 function openPicturePicker(placement?:PicturePlacement){
   if(lockControlsBusy()||textOverlay.active||placement?.kind==="node"&&!pictureNode(placement.id))return;

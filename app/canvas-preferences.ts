@@ -2,6 +2,9 @@ import type {WorkspaceUI} from "./react/workspace-ui.ts";
 import type {CanvasBackground} from "../platform/theme.ts";
 import {backgrounds,noteStyles,type NoteStyle} from "./settings-catalog.ts";
 
+export type GroupDoubleClickMode="isolate"|"direct";
+export type GroupIsolationPreferences=Readonly<{doubleClick:GroupDoubleClickMode;outsideOpacity:number}>;
+
 // Keep the existing snap and Android navigation encodings for installed workspaces.
 const switches={
   "programmable-controls":{key:"mg-canvas:programmable-controls",initial:true,on:"on",off:"off"},
@@ -57,6 +60,27 @@ export function bindNoteStyle(ui:WorkspaceUI,signal:AbortSignal,apply:(style:Not
       apply(style);
     });
   for(const [mode] of noteStyles)ui.on("note-style-"+mode,"change",()=>pref.set(mode));
+}
+
+export function bindGroupIsolationPreferences(ui:WorkspaceUI,signal:AbortSignal,refresh:()=>void){
+  const mode=preference<GroupDoubleClickMode>(signal,"mg-canvas:workspace-group-double-click",
+    raw=>raw==="direct"?"direct":"isolate",value=>value,value=>{
+      ui.patch("group-double-click",{value});refresh();
+    });
+  const decodeOpacity=(raw:string|null)=>{
+    const n=raw?.trim()?Number(raw):NaN;
+    return Number.isFinite(n)&&n>=0&&n<=100?Math.round(n/5)*5:25;
+  };
+  const opacity=preference(signal,"mg-canvas:workspace-group-outside-opacity",decodeOpacity,String,value=>{
+    ui.patch("group-outside-opacity",{value:String(value)});
+    ui.patch("group-outside-opacity-readout",{caption:value+"%"});refresh();
+  });
+  ui.on("group-double-click","change",event=>{
+    const value=(event.target as HTMLSelectElement).value;
+    if(value==="isolate"||value==="direct")mode.set(value);
+  });
+  ui.on("group-outside-opacity","input",event=>opacity.set(decodeOpacity((event.target as HTMLInputElement).value)));
+  return {get value():GroupIsolationPreferences{return {doubleClick:mode.value,outsideOpacity:opacity.value};}};
 }
 
 export function bindCanvasBackground(ui:WorkspaceUI,signal:AbortSignal,apply:(pattern:CanvasBackground)=>void){

@@ -191,8 +191,6 @@ export const chromeText=localized(()=>({
   includes:tr("选区含 "),
   lockedCount:tr(" 个锁定对象 · 可右键解锁"),
   groupMap:tr("分组时会包含整张脑图"),
-  inGroup:tr("组内编辑"),
-  upLevel:tr("返回上一级"),
   transformGroup:tr("拖角点等比缩放 · 拖圆柄旋转 · 双击进入组内"),
   waypoints:tr("方形是手动拐点 · 右键可删除 · 其余折弯由走线自动生成"),
   autoRoute:tr("自动折线 · 双击线段添加手动拐点"),

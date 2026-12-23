@@ -69,7 +69,7 @@ export function desktopMenuSections(kind:DesktopMenuKind,editor:EditorSession,co
     command,label,disabled:!enabled||!!only&&!only.has(command)||!canArrange(editor,command),
   }));
   const grouping:Item[]=[];
-  const labels={group:tr("创建分组"),ungroup:tr("取消分组"),enter:tr("编辑组成员"),leave:tr("退出组内编辑")};
+  const labels={group:tr("创建分组"),ungroup:tr("取消分组"),enter:tr("编辑分组"),leave:tr("退出隔离")};
   for(const command of ["group","ungroup","enter","leave"] as const)if(groups.includes(command))
     grouping.push({command,label:labels[command],disabled:!geometry});
   if(!grouping.length)grouping.push({command:"group",label:labels.group,disabled:true});

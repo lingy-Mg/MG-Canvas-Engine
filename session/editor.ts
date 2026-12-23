@@ -5,7 +5,7 @@ import {pinchDelta,wheelZoomFactor} from "./navigation.ts";
 import {LayerVisibility} from "./layer-visibility.ts";
 import {preservesLayerLocks,preservesLockedOrder} from "./layer-locks.ts";
 import {allocateId} from "../core/id.ts";
-import {dissolvedMembers,expandGroupSelection,flowGroupOf,groupedMembers,groupUnit,groupableNodes,insideGroup,selectionGroupOf} from "../core/flow-groups.ts";
+import {pruneGroups,dissolvedMembers,expandGroupSelection,flowGroupOf,groupedMembers,groupUnit,groupableNodes,insideGroup,selectionGroupOf} from "../core/flow-groups.ts";
 import {planShapeTransform} from "./shape-properties.ts";
 import {planImageTransform} from "./image-properties.ts";
 import type {ImageTransform} from "./image-properties.ts";
@@ -93,18 +93,25 @@ export class EditorSession {
   isDirectlyHidden(id:Id):boolean{return this.visibility.isDirectlyHidden(id);}
   hasHiddenEndpoint(id:Id):boolean{return this.visibility.hasHiddenEndpoint(this.doc,id);}
   onHiddenEdit?:()=>void;
+  onOutsideEdit?:()=>void;
   confirmLostBindings?:(ids:readonly Id[])=>boolean;
   setLayerVisibility(ids:readonly Id[],visible:boolean):boolean{
-    if(this.busy||!this.visibility.set(this.doc,ids,visible))return false;
+    if(this.busy||ids.some(id=>!this.isInEditingScope(id))||!this.visibility.set(this.doc,ids,visible))return false;
     if(!visible){
       const remaining=this.picked.filter(id=>!this.isHidden(id));
       for(const id of this.topicRanges.keys())if(this.isHidden(id))this.topicRanges.delete(id);
-      if(remaining.length!==this.picked.length){this.picked=Object.freeze(remaining);this.groupScope=this.scopeFor(remaining);}
+      if(remaining.length!==this.picked.length){this.picked=Object.freeze(remaining);this.directMember=undefined;}
     }
     this.emit();return true;
   }
   showAllLayers():boolean{
-    if(this.busy||!this.visibility.clear())return false;
+    if(this.busy)return false;
+    if(this.groupScope){
+      const ids=groupUnit(this.doc,this.groupScope).filter(id=>this.visibility.isDirectlyHidden(id));
+      if(!this.visibility.set(this.doc,ids,true))return false;
+      this.emit();return true;
+    }
+    if(!this.visibility.clear())return false;
     this.emit();return true;
   }
   visibleSelection(ids:readonly Id[],scope?:Id,doc:BoardDocument=this.doc):readonly Id[]{
@@ -114,7 +121,7 @@ export class EditorSession {
   }
   private locksRevision=0;
   onLockedEdit?:()=>void;
-  private historyAccess?:{state:History;undo:boolean;redo:boolean};
+  private historyAccess?:{scope?:Id;state:History;undo:boolean;redo:boolean};
   get history():History{return this.state;}
   get lockRevision():number{return this.locksRevision;}
   isLocked(id:Id):boolean{return this.locked.has(id);}
@@ -131,7 +138,7 @@ export class EditorSession {
   }
   get selectionLocked():boolean{return this.lockedSelectionCount>0;}
   setLayerLocks(ids:readonly Id[],on:boolean):boolean{
-    if(this.busy||!ids.length||ids.some(id=>!objectById(this.doc,id)))return false;
+    if(this.busy||!ids.length||ids.some(id=>!objectById(this.doc,id)||!this.isInEditingScope(id)))return false;
     if(ids.every(id=>this.temporaryLocks.has(id)===on))return false;
     for(const id of ids){if(on)this.temporaryLocks.add(id);else this.temporaryLocks.delete(id);}
     this.locksRevision++;this.historyAccess=undefined;this.emit();return true;
@@ -139,7 +146,7 @@ export class EditorSession {
   /** Saved locks are a single undoable document edit. A deliberate unlock also
    * clears local locks on the same objects, without persisting session state. */
   setBoardLocks(ids:readonly Id[],on:boolean):boolean{
-    if(this.busy||!ids.length||ids.some(id=>!objectById(this.doc,id)))return false;
+    if(this.busy||!ids.length||ids.some(id=>!objectById(this.doc,id)||!this.isInEditingScope(id)))return false;
     const next=new Set(this.doc.layerLocks?.ids);
     let changed=false;
     for(const id of ids)if(next.has(id)!==on){
@@ -152,21 +159,63 @@ export class EditorSession {
     if(!on)for(const id of ids)this.temporaryLocks.delete(id);
     this.emit(result);return true;
   }
-  unlockAll():boolean{return this.lockCount>0&&this.setBoardLocks([...this.locked],false);}
+  unlockAll():boolean{
+    const ids=this.groupScope?groupUnit(this.doc,this.groupScope).filter(id=>this.isLocked(id)):[...this.locked];
+    return ids.length>0&&this.setBoardLocks(ids,false);
+  }
+  // New objects (for example an explicit downstream node) can be independent.
+  // Permit replay of that insertion only from its originating scope.
+  private insertionScopes=new WeakMap<ChangeSet,Id>();
+  private outsideCache?:{doc:BoardDocument;scope:Id;ids:Set<Id>};
+  private outsideGroup(){
+    const doc=this.doc,scope=this.groupScope;
+    if(!scope)return;
+    if(this.outsideCache?.doc!==doc||this.outsideCache.scope!==scope)
+      this.outsideCache={doc,scope,ids:new Set(doc.order.filter(id=>!insideGroup(doc,id,scope)))};
+    return this.outsideCache.ids;
+  }
+  /** Check completed changes, including indirect moves and detached wires. */
+  private preservesScope(after:BoardDocument,change:ChangeSet){
+    const scope=this.groupScope;
+    if(!scope)return true;
+    const before=this.doc;
+    if(change.updated.some(id=>!insideGroup(before,id,scope))||
+      change.removed.some(id=>!insideGroup(before,id,scope)&&!insideGroup(after,id,scope)))return false;
+    if(change.locksChanged){
+      const next=new Set(after.layerLocks?.ids);
+      for(const id of this.outsideGroup()!)if(next.has(id)!==this.savedLock(id))return false;
+    }
+    if(!change.orderChanged&&!change.assetsChanged.length&&!change.groupsChanged&&!change.automationChanged)return true;
+    // Pruning the isolated pair promotes its surviving member in the parent.
+    // Compare outside ancestry against that expected tree, not the old roster.
+    const expected=change.groupsChanged&&change.removed.length&&before.flowGroups?
+      {...before,flowGroups:{...before.flowGroups,members:pruneGroups(before.flowGroups.members,after.objects)}}:before;
+    return preservesLayerLocks(expected,after,change,this.outsideGroup()!);
+  }
   permitsOrder(order:readonly Id[],doc:BoardDocument=this.doc):boolean{
-    return preservesLockedOrder(doc.order,order,this.locked)&&preservesLockedOrder(doc.order,order,this.hiddenIdsFor(doc));
+    return (!this.groupScope||preservesLockedOrder(doc.order,order,this.outsideGroup()!))&&preservesLockedOrder(doc.order,order,this.locked)&&preservesLockedOrder(doc.order,order,this.hiddenIdsFor(doc));
+  }
+  private scopeAllowsReplay(frame:History["past"][number]){
+    const scope=this.groupScope;
+    if(!scope||this.insertionScopes.get(frame.forward)===scope)return true;
+    const other=frame.kind==="geometry"?this.doc:frame.doc;
+    return frame.forward.added.every(id=>insideGroup(this.doc,id,scope)||insideGroup(other,id,scope))&&
+      this.preservesScope(other,frame.forward);
   }
   private permittedHistory(){
-    if(this.historyAccess?.state===this.state)return this.historyAccess;
+    if(this.historyAccess?.state===this.state&&this.historyAccess.scope===this.groupScope)return this.historyAccess;
     const allowed=(frame:History["past"][number]|undefined)=>Boolean(frame&&
+      this.scopeAllowsReplay(frame)&&
       preservesLayerLocks(this.doc,frame.kind==="geometry"?this.doc:frame.doc,frame.forward,this.locked));
-    return this.historyAccess={state:this.state,undo:allowed(this.state.past.at(-1)),redo:allowed(this.state.future.at(-1))};
+    return this.historyAccess={scope:this.groupScope,state:this.state,undo:allowed(this.state.past.at(-1)),redo:allowed(this.state.future.at(-1))};
   }
   get canUndo():boolean{return this.permittedHistory().undo;}
   get canRedo():boolean{return this.permittedHistory().redo;}
 
   camera: Camera;
   private picked: readonly Id[] = [];
+  /** A member explicitly chosen from the full canvas. It is not expanded to its group. */
+  private directMember?:Id;
   private topicRanges=new Map<Id,Set<Id>>();
   get selectedTopics():ReadonlyMap<Id,ReadonlySet<Id>>{return this.topicRanges;}
   get selectedElementCount():number{return elementCount(this.picked,this.topicRanges);}
@@ -194,7 +243,7 @@ export class EditorSession {
   programmingEnabled=true;
   forkForPlan(){
     const fork=new EditorSession(this.doc,this.camera);
-    fork.programmingEnabled=this.programmingEnabled;
+    fork.programmingEnabled=this.programmingEnabled;fork.groupScope=this.groupScope;
     fork.temporaryLocks=new Set(this.temporaryLocks);
     fork.visibility.set(this.doc,[...this.hiddenIds].filter(id=>this.isDirectlyHidden(id)),false);
     return fork;
@@ -289,7 +338,24 @@ export class EditorSession {
     for(const listener of this.listeners)listener(change);
   }
   get editingGroup():Id|undefined{return this.groupScope;}
-  groupAt(id?:Id){return selectionGroupOf(this.doc,id,this.groupScope);}
+  isInEditingScope(id:Id):boolean{return !this.groupScope||insideGroup(this.doc,id,this.groupScope);}
+  get groupPath():Id[]{
+    const path:Id[]=[];
+    for(let id=this.groupScope;id;id=flowGroupOf(this.doc,id))path.unshift(id);
+    return path;
+  }
+  // A deletion, replay or remote revision can prune one or more ancestors.
+  private installState(next:History){
+    while(this.groupScope&&!groupUnit(next.doc,this.groupScope).length)
+      this.groupScope=flowGroupOf(this.doc,this.groupScope);
+    this.state=next;this.outsideCache=undefined;
+  }
+  get hiddenInEditingScope():boolean{
+    if(!this.hiddenIds.size)return false;
+    if(!this.groupScope)return true;
+    return groupUnit(this.doc,this.groupScope).some(id=>this.isHidden(id));
+  }
+  groupAt(id?:Id){return id===this.directMember?undefined:selectionGroupOf(this.doc,id,this.groupScope);}
   private groupCache?:{doc:BoardDocument;ids:readonly Id[];scope?:Id;visibility:number;single?:Id;groups:Id[];nodes?:Id[]};
   private groupSelectionInfo(){
     const cache=this.groupCache,ids=this.picked,doc=this.doc,scope=this.groupScope,visibility=this.visibilityRevision;
@@ -342,30 +408,25 @@ export class EditorSession {
     if(!this.canUngroup)return false;
     const groups=this.groupsToDissolve(),members=dissolvedMembers(this.doc,groups);
     const ids=groups.flatMap(group=>groupUnit(this.doc,group));
-    const parent=flowGroupOf(this.doc,groups[0]);
-    const previous=this.groupScope;
-    this.groupScope=parent;
-    if(this.commitEdit({label:"取消分组",patches:[{op:"setFlowGroups",members}]},this.generation,ids))return true;
-    this.groupScope=previous;return false;
+    return this.commitEdit({label:"取消分组",patches:[{op:"setFlowGroups",members}]},this.generation,ids);
   }
   enterGroup(member?:Id):boolean{
     const group=member?this.groupAt(member):this.selectedGroup;
-    if(this.busy||!group)return false;
+    if(this.busy||!group||member&&!this.isInEditingScope(member))return false;
     const target=member??groupUnit(this.doc,group).find(id=>!this.isHidden(id)&&this.doc.objects[id].kind!=="connector")
       ??groupUnit(this.doc,group).find(id=>!this.isHidden(id));
     if(!target||this.isHidden(target))return false;
-    this.groupScope=group;this.keep([target]);this.emit();return true;
+    this.groupScope=group;this.directMember=undefined;this.keep([target]);this.emit();return true;
   }
-  leaveGroup():boolean{
-    if(this.busy||!this.groupScope)return false;
+  leaveGroup(level:Id|null=flowGroupOf(this.doc,this.groupScope)??null):boolean{
+    const parent=level??undefined;
+    if(this.busy||!this.groupScope||parent&&!insideGroup(this.doc,this.groupScope,parent))return false;
     const ids=groupUnit(this.doc,this.groupScope);
-    this.groupScope=flowGroupOf(this.doc,this.groupScope);this.keep(ids);this.emit();return true;
+    this.groupScope=parent;this.outsideCache=undefined;this.directMember=undefined;this.keep(ids);this.emit();return true;
   }
-  private scopeFor(ids:readonly Id[]):Id|undefined{
-    if(!ids.length)return;
-    for(let g=this.groupScope;g;g=flowGroupOf(this.doc,g))if(ids.every(id=>insideGroup(this.doc,id,g!)))return g;
-  }
-  private normalizedIds(ids:readonly Id[],scope?:Id){
+  private normalizedIds(ids:readonly Id[]){
+    const scope=this.groupScope;
+    if(scope)ids=ids.filter(id=>insideGroup(this.doc,id,scope));
     if(ids.length===1&&!this.hiddenIds.size&&objectById(this.doc,ids[0])){
       const group=selectionGroupOf(this.doc,ids[0],scope);
       return group?groupUnit(this.doc,group):[ids[0]];
@@ -374,9 +435,10 @@ export class EditorSession {
     return (this.doc.flowGroups?visible:[...new Set(visible)]).filter(id=>Boolean(objectById(this.doc,id)));
   }
   private keep(ids:readonly Id[]):boolean {
-    const previousScope=this.groupScope;
-    this.groupScope=this.scopeFor(ids);
-    let unique=this.normalizedIds(ids,this.groupScope);
+    const direct=this.directMember;
+    if(direct&&(ids.length!==1||ids[0]!==direct||!this.isInEditingScope(direct)||this.isHidden(direct)||!flowGroupOf(this.doc,direct)))
+      this.directMember=undefined;
+    let unique=this.directMember?[this.directMember]:this.normalizedIds(ids);
     for(const [id,topics] of this.topicRanges){
       const map=this.doc.objects[id];
       if(this.groupAt(id)||!unique.includes(id)||map?.kind!=="mindmap")this.topicRanges.delete(id);
@@ -385,10 +447,11 @@ export class EditorSession {
         if(!topics.size){this.topicRanges.delete(id);unique=unique.filter(item=>item!==id);}
       }
     }
-    if(unique===this.picked||unique.length===this.picked.length && unique.every((id,i)=>id===this.picked[i]))return previousScope!==this.groupScope;
+    if(unique===this.picked||unique.length===this.picked.length && unique.every((id,i)=>id===this.picked[i]))return direct!==this.directMember;
     this.picked=Object.freeze(unique);return true;
   }
   private pick(id?:Id,shift=false):boolean {
+    if(id&&!this.isInEditingScope(id))return false;
     if (!shift){
       const hadTopics=this.topicRanges.size>0;if(hadTopics)this.topicRanges=new Map();
       return this.keep(id?[id]:[])||hadTopics;
@@ -399,9 +462,15 @@ export class EditorSession {
     return this.keep(this.picked.filter(item=>!unit.has(item)));
   }
   select(id?: Id, shift=false): void { if(this.pick(id,shift)){if(this.transforming||this.draggingObjects)this.cancel();else this.emit();} }
+  /** Bypass group expansion for this member until selection changes. */
+  selectDirect(id:Id):boolean{
+    if(this.busy||!objectById(this.doc,id)||!this.isInEditingScope(id)||this.isHidden(id)||!flowGroupOf(this.doc,id))return false;
+    this.topicRanges=new Map();this.directMember=id;
+    this.picked=Object.freeze([id]);this.groupCache=undefined;this.emit();return true;
+  }
   toggleTopic(mapId:Id,topicId:Id,focused?:{mapId:Id;topicId:Id}):void {
     const map=objectById(this.doc,mapId);
-    if(this.busy||this.groupAt(mapId)||map?.kind!=="mindmap"||this.isHidden(mapId)||!Object.hasOwn(map.topics,topicId))return;
+    if(this.busy||!this.isInEditingScope(mapId)||this.groupAt(mapId)||map?.kind!=="mindmap"||this.isHidden(mapId)||!Object.hasOwn(map.topics,topicId))return;
     const ranges=new Map(this.topicRanges);
     if(focused&&this.picked.includes(focused.mapId))ranges.set(focused.mapId,new Set([focused.topicId]));
     const topics=new Set(ranges.get(mapId));
@@ -412,12 +481,12 @@ export class EditorSession {
     this.emit();
   }
   selectObjects(ids:readonly Id[]):void {
-    const inGroup=Boolean(this.groupScope)||this.topicRanges.size>0;
+    const reset=this.topicRanges.size>0||!!this.directMember;
     if(this.topicRanges.size)this.topicRanges=new Map();
-    this.groupScope=undefined;
-    if(this.keep(ids)||inGroup){if(this.transforming||this.draggingObjects)this.cancel();else this.emit();}
+    this.directMember=undefined;this.groupCache=undefined;
+    if(this.keep(ids)||reset){if(this.transforming||this.draggingObjects)this.cancel();else this.emit();}
   }
-  selectAll():void {this.selectObjects(this.doc.order);}
+  selectAll():void {this.selectObjects(this.groupScope?groupUnit(this.doc,this.groupScope):this.doc.order);}
   setTool(tool: Tool): void { this.cancel(); this.tool = tool; this.emit(); }
   setCamera(camera: Camera): void {
     if(camera.zoom===this.camera.zoom&&camera.offset.x===this.camera.offset.x&&camera.offset.y===this.camera.offset.y)return;
@@ -444,7 +513,7 @@ export class EditorSession {
     const result=integrateDocument(this.state,doc,replay);
     if(result.state===this.state)return;
     stageAssets();
-    this.state=result.state;
+    this.installState(result.state);
     for(const id of result.changeSet.removed)if(this.temporaryLocks.delete(id))this.locksRevision++;
     this.keep(this.picked);
     this.emit(result.changeSet);
@@ -452,7 +521,7 @@ export class EditorSession {
   private switchBoard(state:History,saved:boolean):void{
     this.resetPointers();
     this.prepareInteraction=undefined;
-    this.state=state;this.groupScope=undefined;this.visibility.clear();this.temporaryLocks.clear();this.lockCache=undefined;this.groupCache=undefined;this.locksRevision++;this.historyAccess=undefined;
+    this.state=state;this.groupScope=undefined;this.outsideCache=undefined;this.visibility.clear();this.temporaryLocks.clear();this.lockCache=undefined;this.groupCache=undefined;this.locksRevision++;this.historyAccess=undefined;
     this.savedRevision = saved ? 0 : -1;
     this.sessionId = Symbol("board session");
     this.keep([]);
@@ -470,7 +539,7 @@ export class EditorSession {
     const r=undo(this.history);
     if(frames)this.frames.set(r.state.doc,frames);
     if(r.state===this.history)return;
-    this.state=r.state;this.keep(this.picked);this.emit(r.changeSet);
+    this.installState(r.state);this.keep(this.picked);this.emit(r.changeSet);
   }
   redo(): void {
     this.cancel();
@@ -479,9 +548,13 @@ export class EditorSession {
     const r=redo(this.history);
     if(frames)this.frames.set(r.state.doc,frames);
     if(r.state===this.history)return;
-    this.state=r.state;this.keep(this.picked);this.emit(r.changeSet);
+    this.installState(r.state);this.keep(this.picked);this.emit(r.changeSet);
   }
   private accepts(result:HistoryResult,report:boolean):boolean{
+    if(!this.preservesScope(result.state.doc,result.changeSet)){
+      if(report)this.onOutsideEdit?.();
+      return false;
+    }
     if(!preservesLayerLocks(this.doc,result.state.doc,result.changeSet,this.locked)){
       if(report)this.onLockedEdit?.();
       return false;
@@ -499,7 +572,7 @@ export class EditorSession {
       if(!(error instanceof Error && error.name==="DocumentValidationError"))throw error;
     }
   }
-  permitsEdit(transaction:Transaction):boolean{return !this.busy&&(!this.locked.size&&!this.hiddenIds.size||Boolean(this.proposal(transaction)));}
+  permitsEdit(transaction:Transaction):boolean{return !this.busy&&(!this.groupScope&&!this.locked.size&&!this.hiddenIds.size||Boolean(this.proposal(transaction)));}
   private apply(transaction:Transaction,translation?:Point):ChangeSet|undefined{
     if(this.prepareAvoidance){
       const planned=this.prepareAvoidance(transaction);
@@ -522,7 +595,8 @@ export class EditorSession {
     }
     if(after)this.frames.set(next,after);
     if(before||this.groupTransform)this.frameHistory.set(result.changeSet,{before,after});
-    this.state=result.state;return result.changeSet;
+    if(this.groupScope&&result.changeSet.added.length)this.insertionScopes.set(result.changeSet,this.groupScope);
+    this.installState(result.state);return result.changeSet;
   }
   /** Installed only for explicitly enabled, board-local change rules. Never called on history replay. */
   prepareInteraction?:(transaction:Transaction)=>Transaction|undefined;
@@ -532,7 +606,7 @@ export class EditorSession {
   prepareDrop?:(raw:MovePreview)=>Promise<{result:HistoryResult;install?:()=>void}|undefined>|"blocked"|undefined;
   commitPreparedMoves(base:History,{result,install}:{result:HistoryResult;install?:()=>void}){
     if(this.busy||this.state!==base||!this.accepts(result,true))return false;
-    this.state=result.state;
+    this.installState(result.state);
     install?.();
     this.emit(result.changeSet);
     return true;
@@ -556,17 +630,17 @@ export class EditorSession {
   }
   /** Confirm a fully planned preview without running its automatic rules twice. */
   prepareConfirmation(transaction:Transaction){
-    const base=this.state,generation=this.generation,locks=this.lockRevision,visibility=this.visibilityRevision,rule=this.prepareInteraction;
+    const base=this.state,generation=this.generation,locks=this.lockRevision,visibility=this.visibilityRevision,rule=this.prepareInteraction,scope=this.groupScope;
     const result=dispatch(base,transaction,this.programmingEnabled);
     if(!this.accepts(result,false))throw new Error("受保护的目标不能修改");
     let used=false;
     return {change:result.changeSet,after:result.state.doc,losses:result.lostBindings,commit:()=>{
-      if(used||this.busy||this.state!==base||this.generation!==generation||this.lockRevision!==locks||
+      if(used||this.busy||this.state!==base||scope!==this.groupScope||this.generation!==generation||this.lockRevision!==locks||
         this.visibilityRevision!==visibility||this.prepareInteraction!==rule||!this.accepts(result,true))
         throw new Error("画板或授权已变化，请重新预演");
       used=true;
       if(result.state===base)return;
-      this.state=result.state;
+      this.installState(result.state);
       this.keep(this.picked);this.emit(result.changeSet);
     }};
   }
@@ -581,11 +655,11 @@ export class EditorSession {
     const result=dispatch(previous,transaction,this.programmingEnabled);
     if(result.state===previous)return "unchanged";
     if(this.busy||this.generation!==generation||!this.accepts(result,true))return "conflict";
-    const locks=this.lockRevision,visibility=this.visibilityRevision;
+    const locks=this.lockRevision,visibility=this.visibilityRevision,scope=this.groupScope;
     stageAssets();
-    if(this.busy||this.generation!==generation||this.state!==previous)return "conflict";
+    if(this.busy||this.generation!==generation||this.state!==previous||this.groupScope!==scope)return "conflict";
     if((this.lockRevision!==locks||this.visibilityRevision!==visibility)&&!this.accepts(result,true))return "conflict";
-    this.state=result.state;
+    this.installState(result.state);
     this.keep(this.picked);
     this.emit(result.changeSet);
     return "committed";
@@ -639,6 +713,7 @@ export class EditorSession {
   }
   down(id: number, type: string, screen: Point, hit: Id | undefined, hand: boolean, shift=false, intent?:BoxHandle|"copy"|"multi",paintedPath?:Box): void {
     if(this.pendingDrop)return;
+    if(hit&&!this.isInEditingScope(hit))hit=undefined;
     if (this.pointers.has(id)||type==="touch"&&this.gesture?.kind==="pinch") return;
     this.pointers.set(id, { point:screen, type });
     if (this.pointers.size > 1) {
@@ -710,7 +785,8 @@ export class EditorSession {
     const selected = target ? this.picked.includes(target) : false;
     let action: "pan"|"drag"|"tap"|"marquee" = useHand || (isTouch && (!target || !selected)) ? "pan" : target ? "drag" : isTouch ? "tap" : "marquee";
     const rawIds=target&&action==="drag"?(selected?this.picked:shift?[...this.picked,target]:[target]):undefined;
-    const dragIds=rawIds?this.visibleSelection(rawIds,this.scopeFor(rawIds)):undefined;
+    const direct=target&&target===this.directMember&&!shift;
+    const dragIds=rawIds?(direct?rawIds:this.visibleSelection(rawIds,this.groupScope)):undefined;
     if(dragIds&&!copy&&this.anyLocked(dragIds)){
       action=isTouch?"pan":target&&!selected&&this.savedLock(target)?"marquee":"tap";
     }
@@ -884,9 +960,13 @@ export class EditorSession {
     if(cached?.area===area&&cached.camera===this.camera&&cached.picked===this.picked&&cached.ranges===this.topicRanges&&cached.hit===hit)return cached.result;
     const found=new Map<Id,Set<Id>>();
     let matches=hit(rectBetween(screenToWorld(area.min,this.camera),screenToWorld(area.max,this.camera)),found);
+    if(this.groupScope){
+      matches=matches.filter(id=>insideGroup(this.doc,id,this.groupScope!));
+      for(const id of found.keys())if(!insideGroup(this.doc,id,this.groupScope))found.delete(id);
+    }
     // A background locked in the file should not trap a marquee. Direct clicks,
     // Shift-click and Select All still allow unlocking and copying it.
-    const scope=this.scopeFor(g.shift?[...this.picked,...matches]:matches);
+    const scope=this.groupScope;
     if(this.doc.layerLocks){
       const blocked=new Map<Id,boolean>();
       matches=matches.filter(id=>{
@@ -897,7 +977,7 @@ export class EditorSession {
       });
     }
     const requested=g.shift?[...this.picked,...matches]:matches;
-    const ids=this.normalizedIds(requested,this.scopeFor(requested));
+    const ids=this.normalizedIds(requested);
     const topics=g.shift?new Map(this.topicRanges):found;
     if(g.shift){
       const selected=new Set(this.picked);
@@ -908,8 +988,7 @@ export class EditorSession {
       }
     }
     if(this.doc.flowGroups&&topics.size){
-      const finalScope=this.scopeFor(requested);
-      for(const id of topics.keys())if(selectionGroupOf(this.doc,id,finalScope))topics.delete(id);
+      for(const id of topics.keys())if(selectionGroupOf(this.doc,id,scope))topics.delete(id);
     }
     const result={ids,topics,count:elementCount(ids,topics)};
     this.marqueeCache={area,camera:this.camera,picked:this.picked,ranges:this.topicRanges,hit,result};
@@ -950,7 +1029,7 @@ export class EditorSession {
                 visibility===this.visibilityRevision&&rule===this.prepareDrop;
               let change:ChangeSet|undefined;
               if(current&&prepared&&this.accepts(prepared.result,true)){
-                this.state=prepared.result.state;change=prepared.result.changeSet;
+                this.installState(prepared.result.state);change=prepared.result.changeSet;
                 prepared.install?.();
               }else if(current&&!prepared){
                 change=this.apply({label:"移动对象",patches:movePatches(raw.objects)},g.delta);

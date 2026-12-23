@@ -68,7 +68,8 @@ test("a locked group member prevents whole-group changes; its unlocked sibling r
   const members=e.doc.flowGroups!.members;
   assert(!e.commitEdit({label:"change locked roster",patches:[{op:"setFlowGroups",members:{...members,"group-intake":["b","a","target"]}}]},e.generation));
   assert(e.enterGroup("a"));assert(!deleteBoardSelection(e));assert(setFlowNodeLabel(e,"a","新名称"));e.undo();assert.equal(e.doc,h.doc);
-  e.setLayerLocks(["outside"],true);e.select("review");assert(e.enterGroup("review"));
+  assert(!e.setLayerLocks(["outside"],true));assert(e.leaveGroup());
+  assert(e.setLayerLocks(["outside"],true));e.select("review");assert(e.enterGroup("review"));
   assert(!deleteBoardSelection(e),"deleting the last unlocked sibling would dissolve the locked member's group");
   assert.equal(e.doc,h.doc);e.leaveGroup();e.select("b");const unit=groupUnit(e.doc,"group-intake");e.setLayerLocks(unit,true);
   assert(unit.every(id=>e.isLocked(id)));assert(e.isLocked("internal")&&!e.isLocked("cross"));

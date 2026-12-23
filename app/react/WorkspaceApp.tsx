@@ -29,6 +29,22 @@ import {isAndroidApp} from "../android-files.ts";
 import {PhoneCommandSheet} from "./PhoneCommandSheet.tsx";
 import {ElementNotes,InlineElementNote} from "./ElementNotes.tsx";
 
+function IsolationPath(){
+  const scope=useView(useWorkspace().isolation);
+  if(!scope)return null;
+  const {path,back}=scope;
+  const exit=path.length>1?tr("返回上级"):tr("退出隔离");
+  return <nav className="isolation-path" aria-label={tr("分组隔离")}>
+    <strong><HeaderGlyph name="enter"/>{tr("隔离中")}</strong>
+    <button type="button" onClick={()=>back(-1)}>{tr("画布")}</button>
+    <div key={path.length} ref={node=>{if(node)node.scrollLeft=node.scrollWidth;}}>
+      {path.map((name,i)=><button type="button" key={i} title={name} aria-current={i===path.length-1?"location":undefined}
+        disabled={i===path.length-1} onClick={()=>back(i)}>{name}</button>)}
+    </div>
+    <button type="button" title={exit} aria-label={exit} onClick={()=>back()}><HeaderGlyph name="leave"/></button>
+  </nav>;
+}
+
 function ContextMenu({submenu=false}:{submenu?:boolean}){
   const ui=useWorkspace(),items=useView(submenu?ui.submenu:ui.menu);
   const quick=items.filter(item=>item.quick).length;
@@ -77,6 +93,7 @@ export function WorkspaceApp({source}:{source:WorkspaceSource}){
         </Control>}
         {android&&<Control as="output" id="canvas-notice" role="status" hidden/>}
         <FrameMeterDisplay/>
+        <IsolationPath/>
         <span id="selection-count" role="status" aria-atomic="true" hidden></span>
         <div id="selection-actions" role="group" aria-label={tr("分组与锁定")} hidden>
           {["leave","group","ungroup","enter","lock","unlock"].map(key=>

@@ -30,6 +30,10 @@ const catalog=localized(()=>([
         hint:tr("背景图案仅在编辑时显示，不随画板导出。")},
       {id:"gridSnap",label:tr("网格对齐"),terms:"网格吸附 对齐到网格 snap grid 格距",hint:tr("放置、移动和调整大小时，优先对齐可见网格。横线只对齐上下位置，空白时暂停。")},
     ]},
+    {title:tr("分组隔离"),items:[
+      {id:"groupClick",label:tr("双击分组时"),terms:"进入隔离 直接选中元素 保留全画布 编辑分组 group isolation"},
+      {id:"outsideOpacity",label:tr("组外不透明度"),terms:"隔离 淡化 透明度 opacity"},
+    ]},
     {title:tr("画布操作"),items:[
       {id:"dock",label:tr("自定义底部工具栏"),terms:"底栏 工具条 隐藏 显示工具 方案 精简 工具名称 快捷键提示 toolbar dock",only:["web","android","native"]},
       {id:"navigation",label:tr("显示选择和平移工具"),terms:"底栏 导航 手指",only:["android"]},

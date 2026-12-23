@@ -1688,6 +1688,92 @@ def verify_sticky_escape(page):
     assert count() == before
 
 
+def verify_group_isolation(context, url):
+    page = context.new_page()
+    page.goto(url)
+    canvas = page.locator("#canvas")
+    page.locator("#project-picker").set_input_files(ROOT / "docs/fixtures/M5X-Flow-Groups.mgcanvas")
+    expect(page.locator("#status")).to_contain_text("项目已打开")
+    path = page.locator(".isolation-path")
+
+    def read():
+        return page.evaluate("async () => (await mgCanvasTools.callTool('canvas_read')).structuredContent")
+
+    def selection(*ids):
+        assert set(read()["selection"]["ids"]) == set(ids)
+
+    initial = read()
+    view = initial["viewport"]
+
+    def point(x, y):
+        return {"x": view["offset"]["x"] + x * view["zoom"], "y": view["offset"]["y"] + y * view["zoom"]}
+
+    a, b, outside, blank = point(64, 67), point(198, 67), point(394, 64), point(394, 125)
+    group = ("a", "b", "target", "internal")
+    canvas.click(position=a)
+    selection(*group)
+    page.locator("#selection-enter").click()
+    expect(path).to_be_visible()
+    selection("a")
+    current = read()["viewport"]
+    assert (current["offset"], current["zoom"]) == (view["offset"], view["zoom"])
+    canvas.press("F2")
+    field = page.locator("textarea.inline-text")
+    expect(field).to_be_focused()
+    field.press("Escape")
+    expect(path).to_be_visible()
+    canvas.dispatch_event("keydown", {"key": "Escape", "code": "Escape", "isComposing": True})
+    expect(path).to_be_visible()
+    expect(page.locator('.layer[data-id="standalone"]')).to_be_disabled()
+    canvas.click(position=b, modifiers=["Shift"])
+    selection("a", "b")
+    canvas.click(position=blank)
+    selection()
+    canvas.dblclick(position=outside)
+    selection()
+    expect(path).to_be_visible()
+    canvas.press("Control+a")
+    selection(*group)
+    canvas.dblclick(position=blank)
+    expect(path).to_have_count(0)
+    selection(*group)
+    canvas.click(position=outside, modifiers=["Shift"])
+    canvas.press("Control+g")
+    canvas.dblclick(position=a)
+    selection(*group)
+    canvas.dblclick(position=b)
+    selection("b")
+    expect(path.locator("div button")).to_have_count(2)
+    path.locator("div button").first.click()
+    selection(*group)
+    canvas.press("Enter")
+    expect(path.locator("div button")).to_have_count(2)
+    canvas.press("Escape")
+    selection(*group)
+    path.get_by_role("button", name="画布", exact=True).click()
+    selection(*group, "standalone")
+    open_header_disclosure(page, "diagnostics")
+    expect(page.locator("#group-outside-opacity")).to_have_value("25")
+    page.locator("#group-outside-opacity").press("End")
+    expect(page.locator("#group-outside-opacity-readout")).to_have_text("100%")
+    page.locator("#group-double-click").select_option("direct")
+    page.locator("#view-settings-close").click()
+    canvas.dblclick(position=b)
+    selection("b")
+    expect(path).to_have_count(0)
+    before = read()["objects"]
+    canvas.press("ArrowRight")
+    assert [obj["id"] for obj, old in zip(read()["objects"], before) if obj != old and obj["kind"] == "shape"] == ["b"]
+    canvas.press("Control+z")
+    selection("b")
+    canvas.click(position=a)
+    canvas.press("Enter")
+    canvas.dblclick(position=point(390, 191))
+    expect(path).to_be_visible()
+    selection()
+    page.close()
+
+
 def verify(context, url):
     page = context.new_page()
     errors = []
@@ -5152,6 +5238,8 @@ def verify_web(browser):
                 verify_dock_customization(context, address)
             with browser.new_context(reduced_motion="reduce") as context:
                 verify_context_menus(context, address)
+            with browser.new_context(reduced_motion="reduce") as context:
+                verify_group_isolation(context, address)
             with browser.new_context(reduced_motion="reduce") as context:
                 verify_creation_settings(context, address)
             with browser.new_context(accept_downloads=True) as context:

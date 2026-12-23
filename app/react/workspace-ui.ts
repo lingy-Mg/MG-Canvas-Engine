@@ -33,7 +33,7 @@ export class ViewState<T>{
   subscribe=(fn:()=>void)=>{this.listeners.add(fn);return ()=>{this.listeners.delete(fn);};};
   set(next:T){if(Object.is(next,this.value))return;this.value=next;for(const fn of this.listeners)fn();}
 }
-export type LayerEntry={id:string;key:number;kind:string;glyph:string;label:string;title:string;group?:string;
+export type LayerEntry={outside:boolean;id:string;key:number;kind:string;glyph:string;label:string;title:string;group?:string;
   accessible:string;locked:boolean;hidden:boolean;visibility:string;selected:boolean};
 export type MenuEntry={key:string;label?:string;shortcut?:string;disabled?:boolean;hidden?:boolean;description?:string;
   quick?:"copy"|"cut"|"paste"|"lock"|"unlock";danger?:boolean;swatch?:{fill:string;stroke:string};pageTitle?:string;
@@ -81,6 +81,7 @@ export class WorkspaceUI {
   }
   readonly shareButton=new ViewState<{caption:string;active?:boolean;panel?:ReactNode}>({caption:tr("共享")});
   readonly frameMeter=new ViewState<FrameMeterView|undefined>(undefined);
+  readonly isolation=new ViewState<{path:readonly string[];back:(level?:number)=>void}|undefined>(undefined);
   readonly layers=new ViewState<readonly LayerEntry[]>([]);
   readonly searchVersion=new ViewState(0);
   readonly topics=new ViewState<TopicTreeView|undefined>(undefined);

@@ -93,7 +93,8 @@ test("restored cross-group lines use the current endpoint after a cross-cell mov
   e.setLayerVisibility(["b"],false);e.select("outside");assert(e.enterGroup("outside"));
   assert(e.moveSelection({x:530,y:85}));assert.equal(e.doc.objects.cross,edge);assert(!index.query(all).some(g=>g.id==="cross"));
   assert.deepEqual(resolveEndpoint(e.doc,edge.to),{x:endpoint.x+530,y:endpoint.y+85});
-  e.setLayerVisibility(["b"],true);assert.deepEqual(index.query(all),buildScene(e.doc));
+  assert(!e.setLayerVisibility(["b"],true));assert(e.leaveGroup());
+  assert(e.setLayerVisibility(["b"],true));assert.deepEqual(index.query(all),buildScene(e.doc));
   assert.notDeepEqual(index.all().find(g=>g.id==="cross"),before);
   e.setLayerVisibility(["b"],false);e.undo();assert(e.isHidden("cross"));e.setLayerVisibility(["cross"],true);
   assert.deepEqual(index.query(all),buildScene(data.document));assert.deepEqual(index.all().find(g=>g.id==="cross"),before);

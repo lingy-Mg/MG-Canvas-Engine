@@ -1,7 +1,7 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {visibleSettings,settingsFor,type SettingsSurface} from "../app/settings-catalog.ts";
-import {bindCanvasBackground,bindCanvasSwitch,bindNoteStyle} from "../app/canvas-preferences.ts";
+import {bindCanvasBackground,bindCanvasSwitch,bindGroupIsolationPreferences,bindNoteStyle} from "../app/canvas-preferences.ts";
 import {WorkspaceUI} from "../app/react/workspace-ui.ts";
 
 function results(surface:SettingsSurface,query=""):string[]{
@@ -15,6 +15,7 @@ test("settings expose only the controls available on the current surface",()=>{
     const ids=results(surface);
     assert.equal(new Set(ids).size,ids.length);
     assert.equal(ids.includes("navigation"),surface==="android");
+    assert.deepEqual(results(surface,"分组隔离"),["groupClick","outsideOpacity"]);
     assert.deepEqual(results(surface,"默认字体"),["defaultFont"]);
     for(const word of ["备注样式","无框旁注","悬浮卡片","floating card"])
       assert.deepEqual(results(surface,word),["noteStyle"]);
@@ -79,6 +80,16 @@ test("canvas preferences restore legacy values, sync without echo and tolerate u
   const patterns:string[]=[];
   Object.defineProperty(globalThis,"window",{configurable:true,value:host});
   try{
+    const groups=bindGroupIsolationPreferences(ui,lifetime.signal,()=>{});
+    assert.deepEqual(groups.value,{doubleClick:"isolate",outsideOpacity:25});
+    const mode="mg-canvas:workspace-group-double-click",opacity="mg-canvas:workspace-group-outside-opacity";
+    storage(mode,"direct");storage(opacity,"100");
+    assert.deepEqual(groups.value,{doubleClick:"direct",outsideOpacity:100});
+    assert.equal(ui.control("group-outside-opacity-readout").read().caption,"100%");
+    storage(opacity,"0");assert.equal(groups.value.outsideOpacity,0);
+    storage(mode,"unknown");storage(opacity,"-1");
+    assert.deepEqual(groups.value,{doubleClick:"isolate",outsideOpacity:25});
+    assert.deepEqual(writes,[]);
     const zoom:boolean[]=[];
     bindCanvasSwitch(ui,lifetime.signal,"smooth-zoom",on=>zoom.push(on));
     assert.equal(ui.control("smooth-zoom").read()["aria-checked"],false);

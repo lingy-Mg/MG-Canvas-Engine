@@ -65,7 +65,7 @@ function registry(){
   ]);
   menu(tr("排列"),[
     ...layerArrangeGroup,...geometryArrangeGroups.flat(),
-    ["group",tr("创建分组")],["ungroup",tr("取消分组")],["enter",tr("编辑组成员")],["leave",tr("退出组内编辑")],
+    ["group",tr("创建分组")],["ungroup",tr("取消分组")],["enter",tr("编辑分组")],["leave",tr("退出隔离")],
     ["separate",tr("分开已有重叠…")],["lock",tr("锁定或解锁所选对象")],["unlock",tr("解锁所选对象")],
     ["unlock-all",tr("解锁全部对象")],["wrap-section",tr("为选区创建区域框")],
     ["topic-align-left",tr("节点文字左对齐")],["topic-align-center",tr("节点文字居中")],["topic-align-right",tr("节点文字右对齐")],

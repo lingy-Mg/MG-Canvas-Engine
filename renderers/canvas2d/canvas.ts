@@ -309,7 +309,7 @@ export class CanvasView {
     if (this.canvas.width!==w) this.canvas.width=w;
     if (this.canvas.height!==h) this.canvas.height=h;
   }
-  draw(scene:Scene,camera:Camera,selected:readonly string[]=[],marquee?:Rect,bitmap?:BitmapLookup,editing?:{objectId:string;topicId?:string;cell?:CellAddress;card?:boolean},flow?:FlowDecor,mind?:MindDecor,resize?:Box & {kind?:string;outline?:Box},draft?:InkGeometry|readonly InkGeometry[],vector?:PathDecor,guides?:readonly SnapGuide[],motion?:ReadonlyMap<string,MotionPaint>,reuse?:{calendarCell?:Box;damage?:Rect;append?:boolean;objects?:OffscreenCanvas;zooming?:boolean;selectionCamera?:Camera;outlineGroup?:(id:string)=>string|undefined;content?:(context:CanvasRenderingContext2D)=>Scene}) {
+  draw(scene:Scene,camera:Camera,selected:readonly string[]=[],marquee?:Rect,bitmap?:BitmapLookup,editing?:{objectId:string;topicId?:string;cell?:CellAddress;card?:boolean},flow?:FlowDecor,mind?:MindDecor,resize?:Box & {kind?:string;outline?:Box},draft?:InkGeometry|readonly InkGeometry[],vector?:PathDecor,guides?:readonly SnapGuide[],motion?:ReadonlyMap<string,MotionPaint>,reuse?:{isolation?:{bounds?:Rect;opacity:(id:string)=>number};calendarCell?:Box;damage?:Rect;append?:boolean;objects?:OffscreenCanvas;zooming?:boolean;selectionCamera?:Camera;outlineGroup?:(id:string)=>string|undefined;content?:(context:CanvasRenderingContext2D)=>Scene}) {
     const c=this.ctx,r=this.ratio,w=this.width,h=this.height,z=camera.zoom,o=camera.offset,palette=canvasThemes[this.theme];
     const paper=this.paper,bg=this.backgroundColor;
     this.pixelsPerUnit=z*r;this.pixelOriginX=o.x*r;this.pixelOriginY=o.y*r;
@@ -397,7 +397,8 @@ export class CanvasView {
       let backdrop:string|undefined;
       const editingCard=editing?.objectId===group.id&&editing.card;
       const effect=motion?.get(group.id);
-      if(effect){c.save();c.globalAlpha=effect.alpha;}
+      const alpha=(effect?.alpha??1)*(reuse?.isolation?.opacity(group.id)??1);
+      if(alpha!==1){c.save();c.globalAlpha*=alpha;}
       // Below a quarter pixel per world unit the stroke variation is
       // subpixel. Keep the regular fast overview paths and skip textures.
       const pen=group.drawing&&this.detailScale>=.25?this.pen:undefined;
@@ -439,7 +440,7 @@ export class CanvasView {
         const frame=this.fileFrame(group.id);
         if(frame)drawFileFrame(c,placement?.local.filePreview??group.filePreview,frame,this.theme==="dark");
       }
-      if(effect)c.restore();
+      if(alpha!==1)c.restore();
       if(transform)c.restore();
       if(trackPainted){
         paintedLeft=Math.min(left,paintedLeft);paintedTop=Math.min(top,paintedTop);
@@ -457,7 +458,7 @@ export class CanvasView {
         const center=worldToScreen(label.center,camera),size=label.size*z;
         c.font=letteredFont(nodeFont(size,700,label.fontFamily),lettering(this.pen?.style,label.fontFamily));c.lineWidth=size*.12;
         c.fillStyle=paper?.ink??(this.theme==="dark"?label.darkColor:label.color);
-        c.globalAlpha=motion?.get(group.id)?.alpha??1;
+        c.globalAlpha=(motion?.get(group.id)?.alpha??1)*(reuse?.isolation?.opacity(group.id)??1);
         label.rows.forEach((row,i)=>{
           const y=center.y+(i-(label.rows.length-1)/2)*size*1.15;
           c.strokeText(row,center.x,y,label.width*z);
@@ -465,6 +466,11 @@ export class CanvasView {
         });
       }
       c.restore();
+    }
+    if(reuse?.isolation?.bounds){
+      const {min,max}=reuse.isolation.bounds,a=worldToScreen(min,camera),b=worldToScreen(max,camera);
+      c.save();c.setTransform(r,0,0,r,0,0);c.strokeStyle=palette.accent;c.globalAlpha=.8;
+      c.lineWidth=1.5;c.setLineDash([7,5]);c.strokeRect(a.x-14,a.y-14,b.x-a.x+28,b.y-a.y+28);c.restore();
     }
     if(reuse?.content&&resize?.kind==="text"&&selected.length===1){
       const pick=scene.find(group=>group.id===selected[0])?.picks[0];

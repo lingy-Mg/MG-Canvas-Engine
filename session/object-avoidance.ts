@@ -177,7 +177,7 @@ export class ObjectAvoidance{
   private solve(objects:Poses,removed?:ReadonlySet<Id>){
     const e=this.editor,doc=e.doc;
     const plan=displacement({doc,scene:this.scene,geometry:this.host,scope:e.editingGroup,cache:this.cache,
-      protected:id=>e.isLocked(id)||e.isHidden(id)||!!removed?.has(id)},objects,movement(doc,objects,this.host),removed,!!e.dragTranslation);
+      protected:id=>!e.isInEditingScope(id)||e.isLocked(id)||e.isHidden(id)||!!removed?.has(id)},objects,movement(doc,objects,this.host),removed,!!e.dragTranslation);
     if(typeof plan==="string")return plan;
     if(!plan.length)return objects;
     return applyOffsets(doc,new Map(objects),plan,this.host);
@@ -201,7 +201,7 @@ export class ObjectAvoidance{
     const fixed=new Map<Id,boolean>();
     for(const id of selectedIds.length?selectedIds:doc.order){
       const item=doc.objects[id],group=this.scene.group(id);
-      if(!group||!solid(item)||e.isHidden(id)||e.isLocked(id))continue;
+      if(!group||!solid(item)||!e.isInEditingScope(id)||e.isHidden(id)||e.isLocked(id))continue;
       const unit=owner(id);
       if(unit!==id){
         if(!fixed.has(unit))fixed.set(unit,this.host.groupUnit(doc,unit).some(key=>e.isHidden(key)||e.isLocked(key)));
@@ -223,7 +223,7 @@ export class ObjectAvoidance{
       e.prepareAvoidance===this.plan&&!e.busy;
     this.arranging=true;
     try{
-      const work=separateOverlaps({doc,scene:this.scene,geometry:this.host,scope:e.editingGroup,protected:id=>e.isHidden(id)||e.isLocked(id)},selected);
+      const work=separateOverlaps({doc,scene:this.scene,geometry:this.host,scope:e.editingGroup,protected:id=>!e.isInEditingScope(id)||e.isHidden(id)||e.isLocked(id)},selected);
       let result=work.next();
       while(!result.done){
         const end=performance.now()+3;

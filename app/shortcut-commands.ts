@@ -33,7 +33,7 @@ export function shortcutCommands(platform:ShortcutPlatform){
     ["cut",tr("剪切"),"Ctrl+X",board|outline],["copy",tr("复制"),"Ctrl+C",board|outline],["paste",tr("粘贴"),"Ctrl+V",board|outline],
     ["duplicate",tr("创建副本"),"Ctrl+D"],["delete",tr("删除选区或清空单元格"),"Delete Backspace",board|outline],
     ["select-all",tr("全选"),"Ctrl+A"],["edit",tr("编辑所选对象"),"F2 Enter",canvas|shape|cells],
-    ["cancel",tr("取消操作或退出组内编辑"),"Escape",board&~mind],
+    ["cancel",tr("取消操作或退出隔离"),"Escape",board&~mind],
     ["board-notes",tr("查看全部画板备注")],["add-text",tr("在指针处添加文字")],["add-section",tr("在指针处添加区域框")],
     ["context-menu",tr("打开右键菜单"),"Shift+F10 ContextMenu",board|outline],
     ["wrap-section",tr("为选区创建区域框")],["select-section-contents",tr("选择区域内对象")],
@@ -74,7 +74,7 @@ export function shortcutCommands(platform:ShortcutPlatform){
   add(tr("排列"),[
     ...layerArrangeGroup,...geometryArrangeGroups.flat(),["group",tr("创建分组"),"Ctrl+G"],
     ["lock",tr("锁定或解锁所选对象"),"Ctrl+Shift+L"],["unlock-all",tr("解锁全部对象")],
-    ["ungroup",tr("取消分组"),"Ctrl+Shift+G"],["enter",tr("编辑组成员"),"Enter",multiple],
+    ["ungroup",tr("取消分组"),"Ctrl+Shift+G"],["enter",tr("编辑分组"),"Enter",multiple],
     ["layout",tr("按连接关系整理所选流程")],["layout-downstream",tr("预览排列后续节点"),undefined,shape],
   ]);
   add(tr("流程与连线"),[
