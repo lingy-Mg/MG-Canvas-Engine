@@ -449,9 +449,9 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
       box(object,"rect",9,"#f1f6ff","#91a8c8",undefined,undefined,{fill:"#243247",stroke:"#56729a"});
       if(preview){
         items.push({kind:"box",box:makeBox(point(x+12,y+11),44,32),shape:"rect",radius:6,fill:preview.color,stroke:"transparent"},
-          {kind:"text",fontFamily:object.fontFamily,at:point(x+34,y+27),text:preview.label,color:"#ffffff",size:11,weight:700,align:"center"},
+          {kind:"text",at:point(x+34,y+27),text:preview.label,color:"#ffffff",size:11,weight:700,align:"center"},
           {kind:"box",box:preview.box,shape:"rect",radius:5,fill:"#e2eaf5",darkFill:"#192536",stroke:"transparent"},
-          {kind:"text",fontFamily:object.fontFamily,at:point(x+object.width/2,preview.box.at.y+preview.box.height/2),text:preview.label+" 附件",
+          {kind:"text",at:point(x+object.width/2,preview.box.at.y+preview.box.height/2),text:preview.label+" 附件",
             color:"#52677f",darkColor:"#b0c6e1",size:16,weight:500,align:"center"});
       }
       items.push({kind:"box",box:download,shape:"rect",radius:7,fill:"#dbe9fc",stroke:"transparent",darkFill:"#405976"});
@@ -459,10 +459,10 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
         size:Math.min(19,download.height*.62),weight:700,align:"center"});
       const right=preview?.format==="mgcanvas"?preview.box.at.x+projectPreviewButton(preview.box).x:download.at.x;
       const limit=Math.max(1,Math.floor((right-left-8)/7)),short=graphemePrefix(object.name,limit);
-      items.push({kind:"text",fontFamily:object.fontFamily,at:point(left,y+header*.34),text:short===object.name?short:short+"…",color:ink,darkColor:darkInk,
+      items.push({kind:"text",at:point(left,y+header*.34),text:short===object.name?short:short+"…",color:ink,darkColor:darkInk,
         size:Math.min(14,header*.29),weight:700,align:"left",maxWidth:Math.max(1,right-left-8)});
       const asset=doc.assets[object.assetId];
-      if(!isImageAsset(asset))items.push({kind:"text",fontFamily:object.fontFamily,at:point(left,y+header*.69),text:attachmentSizeLabel(asset.byteLength),
+      if(!isImageAsset(asset))items.push({kind:"text",at:point(left,y+header*.69),text:attachmentSizeLabel(asset.byteLength),
         color:"#52677f",darkColor:"#b0c6e1",size:Math.min(11,header*.23),weight:500,align:"left"});
       if(preview&&bounds){
         const group={id,items,picks,bounds,filePreview:preview.box};

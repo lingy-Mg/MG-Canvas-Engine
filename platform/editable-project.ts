@@ -168,6 +168,7 @@ function expandObject(item:Row,path:string):BoardObject{
     case "shape":
       if(isRecord(row.content))row.content=withDefaults(row.content,{fontSize:cardFontSize(row.content.kind)});
       break;
+    case "attachment":delete row.fontFamily;break;
   }
   return row as unknown as BoardObject;
 }

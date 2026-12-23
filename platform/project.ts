@@ -154,6 +154,12 @@ function projectObjects(doc:BoardDocument,convert:(item:BoardObject)=>BoardObjec
   }
   return objects?{...doc,objects}:doc;
 }
+function withoutLegacyAttachmentFont(item:BoardObject):BoardObject{
+  if(item.kind!=="attachment"||!("fontFamily" in item))return item;
+  const copy={...item} as unknown as Record<string,unknown>;
+  delete copy.fontFamily;
+  return copy as unknown as BoardObject;
+}
 function objectIds(doc:BoardDocument,input:unknown,kind:"image"|"connector",error:string){
   if(!Array.isArray(input)||input.length>doc.order.length)throw new Error(error);
   const seen=new Set<Id>();
@@ -164,7 +170,7 @@ function objectIds(doc:BoardDocument,input:unknown,kind:"image"|"connector",erro
   return seen;
 }
 function readProjectDocument(input:unknown,uneditedIds:unknown=[],shadowlessIds:unknown=[],portCurveIds:unknown=[],autoFromIds:unknown=[],autoToIds:unknown=[],labelSizes?:unknown):BoardDocument{
-  const doc=readHistoryInput(input);
+  const doc=freezeData(projectObjects(readHistoryInput(input),withoutLegacyAttachmentFont));
   const unedited=objectIds(doc,uneditedIds,"connector","工程中的连线编辑记录无效。");
   const shadowless=objectIds(doc,shadowlessIds,"image","工程中的图片阴影设置无效。");
   const portCurves=objectIds(doc,portCurveIds,"connector","工程中的端口曲线记录无效。");
@@ -231,8 +237,9 @@ export function encodeValidatedProject(doc:ValidatedDocument,captured:ReadonlyMa
   return encodeSnapshot(doc,captured,names,encoding);
 }
 
-function encodeSnapshot(doc:BoardDocument,captured:ReadonlyMap<Id,Uint8Array>,names:ProjectNames|undefined,
+function encodeSnapshot(source:BoardDocument,captured:ReadonlyMap<Id,Uint8Array>,names:ProjectNames|undefined,
     encoding:ProjectEncoding):string{
+  const doc=projectObjects(source,withoutLegacyAttachmentFont);
   const assets=Object.create(null) as Record<Id,string>;
   for(const [id,bytes] of captured)assets[id]=encodeBase64(bytes);
   if(encoding==="editable"){

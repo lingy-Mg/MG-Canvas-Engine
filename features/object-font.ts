@@ -17,7 +17,7 @@ export function mindFontTopics(map:MindMap,topicId:Id,scope:MindFontScope):Topic
 }
 
 export function hasFont(item:BoardObject){
-  return item.kind!=="image"&&item.kind!=="ink"&&item.kind!=="path";
+  return item.kind!=="image"&&item.kind!=="attachment"&&item.kind!=="ink"&&item.kind!=="path";
 }
 
 /** A map selection covers all topics, including folded branches. A topic selection is explicit. */
@@ -29,6 +29,7 @@ export function selectionFamily(doc:BoardDocument,ids:readonly Id[],topics:Topic
   }
   for(const id of ids){
     const item=doc.objects[id];
+    if(!hasFont(item))continue;
     if(item.kind==="mindmap"){
       for(const key of topics.get(id)??Object.keys(item.topics)){
         if(!match(item.topics[key].appearance?.fontFamily))return;
@@ -38,7 +39,7 @@ export function selectionFamily(doc:BoardDocument,ids:readonly Id[],topics:Topic
       if(format.mixed.has("fontFamily")||!match(format.appearance.fontFamily))return;
     }else if(isCard(item)){
       if(!match(item.content.fontFamily))return;
-    }else if(item.kind!=="image"&&item.kind!=="ink"&&item.kind!=="path"&&!match(item.fontFamily))return;
+    }else if(!match(item.fontFamily))return;
   }
   return first;
 }
@@ -55,8 +56,7 @@ export function planSelectionFont(doc:BoardDocument,ids:readonly Id[],topics:Top
   const changes=new Map<Id,BoardObject>();
   for(const id of ids){
     const item=doc.objects[id];
-    if(!item)return;
-    if(item.kind==="image"||item.kind==="ink"||item.kind==="path")continue;
+    if(!item||!hasFont(item))continue;
     let next:BoardObject|undefined=item;
     if(item.kind==="mindmap"){
       next=withTopicAppearances(item,topics.get(id)??Object.keys(item.topics),style=>withFont(style??{},fontFamily));

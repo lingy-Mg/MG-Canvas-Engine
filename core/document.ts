@@ -59,7 +59,7 @@ export const FILE_ASSET_MIME="application/octet-stream";
 export type FileAsset=Readonly<{id:Id;mime:typeof FILE_ASSET_MIME;byteLength:number}>;
 export type BoardAsset=ImageAsset|FileAsset;
 export const isImageAsset=(asset:BoardAsset|undefined):asset is ImageAsset=>Boolean(asset&&asset.mime!==FILE_ASSET_MIME);
-export type AttachmentObject=Box&Readonly<{kind:"attachment";fontFamily?:TextFamily;id:Id;assetId:Id;name:string}>;
+export type AttachmentObject=Box&Readonly<{kind:"attachment";id:Id;assetId:Id;name:string}>;
 export const MAX_ATTACHMENT_NAME=255;
 export const validAttachmentName=(name:unknown):name is string=>typeof name==="string"&&name.length<=MAX_ATTACHMENT_NAME&&
   Boolean(name.trim())&&name!=="."&&name!==".."&&!/[\\/\u0000-\u001f\u007f]/.test(name);
@@ -503,6 +503,8 @@ function validateStructure(input: unknown,owned=false): readonly ValidationIssue
       }
       interactions++;
     }
+    // Attachments from older projects may still carry a font override. Readers
+    // discard it, while validation keeps accepting those files for compatibility.
     if((obj.kind==="calendar"||obj.kind==="section"||obj.kind==="attachment")&&
         "fontFamily" in obj&&!isTextFamily(obj.fontFamily))add(path+".fontFamily","invalid font");
     if (obj.kind === "shape") {

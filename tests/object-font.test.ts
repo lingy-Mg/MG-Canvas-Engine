@@ -5,13 +5,13 @@ import {chosenFont} from "../app/default-font.ts";
 import {inheritCreationFont} from "../app/creation-preferences.ts";
 import {captureStyle} from "../features/creation-styles.ts";
 import {demo} from "../app/demo.ts";
-import {assertDocument,isCard,validateDocument,type BoardDocument,type MindMap} from "../core/document.ts";
+import {assertDocument,FILE_ASSET_MIME,isCard,validateDocument,type BoardDocument,type BoardObject,type MindMap} from "../core/document.ts";
 import {isTextFamily} from "../core/text-style.ts";
 import {createCalendar} from "../features/calendar.ts";
 import {newCard} from "../features/card-content.ts";
 import {newComponent,presets,type InsertKind} from "../features/components.ts";
 import {AssetVault} from "../features/image-assets.ts";
-import {mindFontTopics,planSelectionFont,selectionFamily} from "../features/object-font.ts";
+import {hasFont,mindFontTopics,planSelectionFont,selectionFamily} from "../features/object-font.ts";
 import {createSection} from "../features/sections.ts";
 import {createTable,formatCells} from "../features/table.ts";
 import {encodeProject,decodeProject} from "../platform/project.ts";
@@ -71,6 +71,26 @@ test("per-kind presets keep sizes and weights while new objects inherit their fa
   assert.equal(styles.table?.fontFamily,undefined);
   assert.equal(styles.table?.fontSize,24);
   assert.equal(original.sticky?.content.fontFamily,"simsun");
+});
+
+test("attachments have no font option and old attachment font overrides are discarded",()=>{
+  const asset={id:"attachment-bytes",mime:FILE_ASSET_MIME,byteLength:1} as const;
+  const attachment={id:"fontless-file",kind:"attachment" as const,at,width:272,height:54,rotation:0,assetId:asset.id,name:"notes.pdf"};
+  const legacy={...attachment,fontFamily:"simsun"} as unknown as BoardObject;
+  const doc:BoardDocument={...demo,order:[...demo.order,attachment.id],objects:{...demo.objects,[attachment.id]:legacy},assets:{...demo.assets,[asset.id]:asset}};
+  assert.equal(hasFont(legacy),false);
+  assert.equal(selectionFamily(doc,[attachment.id],all),undefined);
+  assert.equal(planSelectionFont(doc,[attachment.id],all,"kaiti")?.size,0);
+  const vault=new AssetVault([{meta:asset,bytes:new Uint8Array([0])}]);
+  for(const encoding of ["legacy","editable"] as const){
+    const restored=decodeProject(encodeProject(doc,vault,undefined,encoding)).document;
+    const loaded=restored.objects[attachment.id];
+    assert.equal(loaded.kind,"attachment");
+    assert.equal("fontFamily" in loaded,false);
+    const marks=buildScene(restored).find(group=>group.id===attachment.id)?.items.filter(item=>item.kind==="text")??[];
+    assert.ok(marks.length>=2);
+    assert.ok(marks.every(mark=>mark.kind!=="text"||mark.fontFamily===undefined));
+  }
 });
 
 test("font shortcuts are personal, unique and reorder without mutating the defaults",()=>{
