@@ -38,6 +38,11 @@ def management(page, title):
     page.locator(".mc-more").get_by_role("button", name=title, exact=True).click()
 
 
+def board_gantt(page):
+    page.locator("#table-picker").click()
+    page.locator("#board-gantt").click()
+
+
 def check(browser, url, inline=False):
     page = browser.new_page(viewport={"width": 1400, "height": 900})
     page.set_default_timeout(4200)
@@ -132,7 +137,7 @@ def check(browser, url, inline=False):
         assert not task().get("completed")
         widget.get_by_role("checkbox").check()
         assert task()["completed"]
-        management(page, "任务甘特图")
+        board_gantt(page)
         expect(d.get_by_label("现场验收 · 完成")).to_be_checked()
         d.get_by_label("现场验收 · 进度").fill("60")
         d.get_by_label("现场验收 · 进度").press("Enter")
@@ -294,11 +299,30 @@ def launch_example(browser, url):
     page.screenshot(path=ROOT / "dist/qa/interactions/launch.png")
     page.locator('.mc-widget[data-id="complete"] input').tap()
     assert read()[0]["memo"]["label"] == "已培训，可以上岗"
-    page.locator('.mc-widget[data-id="lane"] .mc-action').tap()
+    expect(page.locator('.mc-widget[data-id="lane"]')).to_have_count(0)
+    objects, camera = read()
+    chart, bounds = objects["lane"], page.locator("#canvas").bounding_box()
+    page.touchscreen.tap(bounds["x"]+camera["offset"]["x"]+(chart["at"]["x"]+chart["width"]-20)*camera["zoom"],
+                         bounds["y"]+camera["offset"]["y"]+(chart["at"]["y"]+17)*camera["zoom"])
     expect(panel.get_by_label("展厅培训 · 完成")).to_be_checked()
     panel.get_by_label("展厅培训 · 完成").uncheck()
     assert read()[0]["memo"]["label"] == "等待培训"
     panel.get_by_role("button", name="关闭", exact=True).last.click()
+    page.mouse.click(bounds["x"]+camera["offset"]["x"]+(chart["at"]["x"]+60)*camera["zoom"],
+                     bounds["y"]+camera["offset"]["y"]+(chart["at"]["y"]+80)*camera["zoom"])
+    page.locator("#text-format-bar").get_by_role("button", name="甘特图", exact=True).click()
+    page.locator('select[name="gantt-scale"]:visible').select_option("week")
+    page.get_by_role("button", name="任务范围与列", exact=True).click()
+    panel.get_by_label("主任务及其子任务").select_option(label="任务 · 开幕筹备 / 展厅培训 · training")
+    panel.get_by_text("甘特图列与状态外观").click()
+    panel.get_by_label("负责人", exact=True).check()
+    panel.get_by_role("button", name="保存", exact=True).click()
+    expect(panel).not_to_be_visible()
+    binding = read()[0]["lane"]["interaction"]
+    assert binding["target"] == {"id": "plan", "topicId": "training"}
+    assert binding["settings"]["scale"] == "week" and binding["settings"]["columns"] == ["owner"]
+    page.locator("#undo").click()
+    assert read()[0]["lane"]["interaction"]["target"] == chart["interaction"]["target"]
     page.set_viewport_size({"width": 390, "height": 800})
     page.locator("#toggle-creation").tap()
     page.locator("#tool-interactions").tap()
@@ -431,7 +455,7 @@ def demo(browser, url):
     page.keyboard.press("Control+z")
     assert objects()["report"]["cells"][0][1]["text"] == "尚未签收"
     assert objects()["result"]["label"] == "等待验收"
-    management(page, "任务甘特图")
+    board_gantt(page)
     panel.get_by_label("设备联调 · 结束日").fill("2026-12-20")
     assert objects()["project"]["topics"]["acceptance"]["date"] == "2026-12-19"
     panel.get_by_role("button", name="检查依赖").click()
@@ -493,7 +517,7 @@ def large_gantt(browser, url):
     })
     expect(page.locator("#status")).to_contain_text("项目已打开", timeout=15000)
     panel = page.locator(".mi-panel[open]").last
-    management(page, "任务甘特图")
+    board_gantt(page)
     expect(panel).to_contain_text("10000 项")
     rows = panel.locator(".mi-gantt .mi-task")
     expect(rows).to_have_count(36)
@@ -764,7 +788,7 @@ def table_bindings(browser, url, cleanup=False, native_edit=False):
     click("handover")
     expect(panel).to_contain_text("复用")
     panel.get_by_role("button", name="取消").click()
-    management(page, "任务甘特图")
+    board_gantt(page)
     panel.get_by_label("现场验收 · 完成").uncheck()
     assert value() != "已完成"
     panel.get_by_role("button", name="撤销").click()

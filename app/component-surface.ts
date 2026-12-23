@@ -4,7 +4,6 @@ import {componentPlayback} from "./component-playback.ts";
 import type {Point} from "../core/geometry.ts";
 import type {Reference} from "../core/interactions.ts";
 import {allocateId} from "../core/id.ts";
-import {boardSchedule,isTaskSource} from "../features/task-view.ts";
 import {fromLibrary,type LibraryItem} from "../features/component-library.ts";
 import {families,matchFamily,componentName,type Family} from "../features/component-catalog.ts";
 import {controlGlyph,panelGlyph,panelSearch} from "./component-glyphs.ts";
@@ -39,7 +38,7 @@ export function componentSurface(host:Host,actions:ComponentActions){
   view.append(ghost,message);ghost.hidden=message.hidden=true;
   let pending:LibraryItem|undefined,previewItem:{width:number;height:number}|undefined;
   const enabled=e.programmingEnabled;
-  const active=(id:string)=>isComponent(e.doc.objects[id])&&(enabled||e.doc.objects[id].interaction?.kind==="gantt");
+  const active=(id:string)=>enabled&&isComponent(e.doc.objects[id]);
   const cells=new Map<string,{node:HTMLElement;item:Component}>();
   const controls=new Set(e.doc.order.filter(active));
   const playback=componentPlayback(host,id=>cells.get(id)?.node,redraw,controls,()=>panel.inspect());
@@ -146,8 +145,6 @@ export function componentSurface(host:Host,actions:ComponentActions){
   function buildStrip(){
     for(const family of families){
       const {entry,label}=family,{kind:k,variant}=entry;
-      // The table picker owns insertion. Keep the family for existing boards, scripts and the inspector.
-      if(k==="gantt")continue;
       const b=btn("",()=>{arm(card.entry,b);canvas.focus({preventScroll:true});});
       const svg=controlGlyph(k,variant);
       const hint=el("small");
@@ -261,7 +258,7 @@ export function componentSurface(host:Host,actions:ComponentActions){
   more.append(tools,menu);
   function populate(){
     const run=(fn:()=>void)=>()=>{more.open=false;hideShelf();fn();};
-    menu.replaceChildren(btn(tr("应用模板"),run(()=>openAppTemplates(host))),btn(tr("编程对象"),run(actions.objects)),btn(tr("组件列表"),run(actions.list)),btn(tr("共享代码库"),run(()=>openLibrary(host))),btn(tr("表格绑定"),run(actions.table)),btn(tr("任务甘特图"),run(actions.gantt)),
+    menu.replaceChildren(btn(tr("应用模板"),run(()=>openAppTemplates(host))),btn(tr("编程对象"),run(actions.objects)),btn(tr("组件列表"),run(actions.list)),btn(tr("共享代码库"),run(()=>openLibrary(host))),btn(tr("表格绑定"),run(actions.table)),
       actions.authorized()?btn(tr("撤销脚本授权"),run(actions.revoke)):btn(tr("审核自动脚本"),run(actions.authorize)));
   }
   more.ontoggle=populate;
@@ -344,10 +341,9 @@ export function componentSurface(host:Host,actions:ComponentActions){
   },{signal});
   let generation=e.generation,doc=e.doc,frame=0,dirty=true,locks=e.lockRevision,visibility=e.visibilityRevision;
   // Compare against the last painted frame so a burst of edits never loses a dependency.
-  let painted=e.doc,tasksChanged=false;
+  let painted=e.doc;
   function sourceChanged({interaction:c}:Component){
     if(painted===e.doc)return false;
-    if(tasksChanged&&boardSchedule(c))return true;
     const changed=({id}:Reference)=>painted.objects[id]!==e.doc.objects[id];
     return !!(c.target&&changed(c.target)||c.aliases&&Object.values(c.aliases).some(changed));
   }
@@ -392,7 +388,7 @@ export function componentSurface(host:Host,actions:ComponentActions){
     host.nativeFaces(faces);
     if(enabled)playback.syncControls();
     if(enabled&&!pending&&!e.busy&&!view.querySelector("#component-shelf")&&arrange?.hidden!==false)panel.sync();
-    painted=e.doc;dirty=tasksChanged=false;
+    painted=e.doc;dirty=false;
   }
   function schedule(){if(!frame)frame=requestAnimationFrame(sync);}
   const unsub=e.listen(change=>{
@@ -403,7 +399,6 @@ export function componentSurface(host:Host,actions:ComponentActions){
       dirty=true;generation=e.generation;controls.clear();cancel();panel.hide();
       for(const id of e.doc.order)if(active(id))controls.add(id);
     }else if(change){
-      tasksChanged||=change.orderChanged||change.updated.some(id=>isTaskSource(doc.objects[id])||isTaskSource(e.doc.objects[id]));
       for(const id of change.removed)controls.delete(id);
       for(const id of [...change.added,...change.updated]){
         if(active(id))controls.add(id);else controls.delete(id);

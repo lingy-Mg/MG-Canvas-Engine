@@ -47,6 +47,8 @@ codex mcp add mg_canvas -- python -B -X utf8 "$HOME/.agents/skills/mg-canvas-dia
 
 带控件、任务扩展或基础脚本的工程使用文档版本 9。扩展脚本和表格映射使用版本 10。保留 `outputs` 和 `links` 内的稳定引用。先用当前源码或支持该版本的后端回读。CLI 与实时 MCP 可以编写脚本、试算影响和批量绑定任务表。画布直接输入、甘特图操作、本机模板库、自动脚本授权和 `board.request` 的实际确认由工作台提供。表格绑定中的行列编号由 `bindingKeys` 维护，树型表格引用使用主题、所属根主题和列 ID。修改内容时保留这些字段。磁盘批次仅保存配置和显式数据变更，不应用脚本试算结果。实时编辑要留意当前窗口的普通规则和已授权脚本。复制控件、目标和命名引用时应整体复制，避免引用失效。见[控件与联动](Interaction-Guide.md)。
 
+甘特图与表格、日历一样是独立画布对象。磁盘批次和实时 MCP 仍可用 `op:"control"` 和 `config.kind:"gantt"` 创建甘特图。省略 `target` 和 `aliases` 时，图表跟随全板可见任务。见[任务和甘特图示例](../skills/mg-canvas-diagrams/examples/components.json)和[编辑排期](Interaction-Guide.md#甘特图)。
+
 用 `python -X utf8 examples/mgcanvas.py tools` 查询当前技能后端。`newCheck:true` 时可在技能目录运行下面的命令，`ops.json` 是 1–1000 项的操作数组。已有 CSV 或 TSV 时可直接使用 [tableFile 示例](../skills/mg-canvas-diagrams/references/reports.md#已有-csv-或-tsv)。
 
 ```powershell

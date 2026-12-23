@@ -48,6 +48,12 @@ export const flowLabelDefaults={shape:{size:13,weight:700},connector:{size:10,we
 export const validFlowLabelSize=(v:unknown):v is number=>typeof v==="number"&&Number.isInteger(v)&&v>=MIN_FLOW_LABEL_SIZE&&v<=MAX_FLOW_LABEL_SIZE;
 export type CardObject=ShapeObject & Readonly<{content:CardStyle}>;
 export function isCard(item:BoardObject|undefined):item is CardObject{return item?.kind==="shape"&&item.content!==undefined;}
+// The v9/v10 chart stores its task references on its shape. Preserve that
+// encoding while treating the chart as a distinct object in editing and JS.
+export type GanttObject=ShapeObject&Readonly<{interaction:Interaction&{kind:"gantt"}}>;
+export function isGantt(item?:BoardObject):item is GanttObject{
+  return item?.kind==="shape"&&!item.content&&!item.assetId&&item.interaction?.kind==="gantt"&&!item.interaction.sourceTopic;
+}
 export const DEFAULT_SHAPE_STROKE = 1.3;
 export const MAX_SHAPE_STROKE = 256;
 export type TextObject = Box & TextFace & TextPaint & Readonly<{ kind: "text"; id: Id; text: string; fontSize: number; align: "left" | "center" | "right"; heightMode?: "fixed" }>;

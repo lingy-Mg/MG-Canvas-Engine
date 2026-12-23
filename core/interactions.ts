@@ -4,7 +4,9 @@ import {validDateRange} from "./calendar-date.ts";
 import type {Id} from "./document.ts";
 
 /** Only inert, versioned data crosses the file/clipboard/peer boundary. */
-export const controls=["button","checkbox","switch","select","radio","multi","text","textarea","number","range","date","progress","display","hotspot","task","form","variable","dates","gantt"] as const;
+export const controls=["button","checkbox","switch","select","radio","multi","text","textarea","number","range","date","progress","display","hotspot","task","form","variable","dates"] as const;
+// Existing projects and scripts encode the chart's task bindings as an interaction.
+export const interactionKinds=[...controls,"gantt"] as const;
 export const fields=["completed","status","progress","date","endDate","duration","owner","priority","tags","text","note","fill","stroke","color","value","count","description","strokeWidth","strike","disabled"] as const;
 export const commands=["complete","reopen","toggle","set","append","add","shift","clear","script","locate","outline","focus","filter","gantt","milestone","cycle","reset","replace","child"] as const;
 export type Field=typeof fields[number];
@@ -17,7 +19,7 @@ export const basicVariants:Readonly<Record<ControlKind,readonly string[]>>={
   radio:choices,multi:choices,select:fieldsWithCaption,text:fieldsWithCaption,textarea:fieldsWithCaption,
   date:fieldsWithCaption,dates:fieldsWithCaption,variable:fieldsWithCaption,number:[...fieldsWithCaption,"stepper"],
   range:["compact","stacked"],progress:["thin","segments","ring"],display:["tag","metric","notice"],
-  gantt:["compact"],hotspot:[]
+  hotspot:[]
 };
 // A specialized editor keeps its data format when the input border or caption changes.
 export const styledFields=["email","url","tel","search","time","datetime","month","week","count","code","combobox","listbox","dropdown"] as const;
@@ -54,7 +56,7 @@ export type Effect=Readonly<{conditions?:readonly Condition[];any?:true;slot?:Id
 export const mappedFields=["text","completed","status","progress","owner","priority","tags","date","endDate","duration"] as const;
 export type CellLink=Readonly<{cell:Reference;task:Reference;field:typeof mappedFields[number];both?:true;labels?:readonly string[];original?:string}>;
 export type Interaction=Readonly<{
-  version:1|2;links?:readonly CellLink[];outputs?:Readonly<Record<string,Reference>>;retain?:"reuse"|"stop";kind:ControlKind;settings?:Preferences;target?:Reference;field?:Field;command?:typeof commands[number];value?:string;
+  version:1|2;links?:readonly CellLink[];outputs?:Readonly<Record<string,Reference>>;retain?:"reuse"|"stop";kind:typeof interactionKinds[number];settings?:Preferences;target?:Reference;field?:Field;command?:typeof commands[number];value?:string;
   options?:readonly string[];min?:number;max?:number;step?:number;disabled?:true;sourceTopic?:Id;hotspots?:readonly Interaction[];
   aliases?:Readonly<Record<string,Reference>>;script?:string;trigger?:"change";
   parts?:readonly Reference[];definition?:string;parameterLabels?:Readonly<Record<string,string>>;parameters?:Readonly<Record<string,string|boolean|number>>;template?:Readonly<{id:string;name:string;version:number}>;effects?:readonly Effect[];task?:TaskRecord;
@@ -93,7 +95,7 @@ function effect(e:unknown){
 }
 export function validInteraction(x:unknown):x is Interaction{
   if(!row(x,["version","links","outputs","retain","kind","target","field","command","value","options","min","max","step","disabled","aliases","script","effects","task","sourceTopic","hotspots","trigger","parameters","parameterLabels","parts","definition","template","settings"])||
-     x.version!==1&&x.version!==2||!listed(controls,x.kind)||"target" in x&&!reference(x.target)||"field" in x&&!listed(fields,x.field)||
+     x.version!==1&&x.version!==2||!listed(interactionKinds,x.kind)||"target" in x&&!reference(x.target)||"field" in x&&!listed(fields,x.field)||
      "command" in x&&!listed(commands,x.command)||"value" in x&&!string(x.value)||"disabled" in x&&x.disabled!==true||
      "sourceTopic" in x&&!isId(x.sourceTopic)||"script" in x&&(!string(x.script,16384)||new TextEncoder().encode(x.script as string).length>16384))return false;
   if("links" in x||"outputs" in x||"retain" in x){
@@ -130,6 +132,7 @@ export function validInteraction(x:unknown):x is Interaction{
       if(key==="liveInput")return v!==true||!listed(["text","textarea","variable"],x.kind);
       if(key==="layout")return !listed(["radio","multi"],x.kind)||!listed(["row","column","grid"],v);
       if(key==="fieldStyle")return !listed(fieldsWithCaption,v)||!listed(styledFields,Reflect.get(p,"variant"));
+      if(key==="variant"&&x.kind==="gantt")return v!=="default"&&v!=="compact";
       if(key==="variant")return x.kind==="hotspot"||v!=="default"&&!listed(componentVariants[x.kind as ControlKind],v);
       if(["limit","order"].includes(key))return !Number.isSafeInteger(v)||v<1||v>12000;
       if(key==="branches")return !Array.isArray(v)||v.length>32||!v.every(s=>isId(s)&&!!x.aliases&&Object.hasOwn(x.aliases,s));

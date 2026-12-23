@@ -5,7 +5,7 @@ import {controlLabel} from "../features/interaction-values.ts";
 import {scriptObjects} from "../features/script-objects.ts";
 import {readProjectInput} from "../platform/project-archive.ts";
 import {runDiskTool} from "../app/desktop-disk-tools.ts";
-import {validInteraction} from "../core/interactions.ts";
+import {controls,componentVariants,validInteraction} from "../core/interactions.ts";
 import {parseDocument,type BoardDocument} from "../core/document.ts";
 import {createHistory,dispatch,undo,redo} from "../core/history.ts";
 import {newComponent,presets,type InsertKind} from "../features/components.ts";
@@ -16,6 +16,14 @@ import {library,fromLibrary} from "../features/component-library.ts";
 import {appearance,componentName,families,matchFamily,ownerOf,switchAppearance} from "../features/component-catalog.ts";
 import {libraryExamples} from "../scripts/component-library.mjs";
 import {variantExamples} from "../scripts/component-variants.mjs";
+
+test("saved Gantt bindings are supported outside the programmable control catalogue",()=>{
+  assert(!new Set<string>(controls).has("gantt"));
+  assert(!("gantt" in componentVariants));
+  assert.throws(()=>scriptHelp("variants.gantt"));
+  for(const variant of ["default","compact"])assert(validInteraction({kind:"gantt",version:1,settings:{variant}}));
+  assert(!validInteraction({kind:"gantt",version:1,settings:{variant:"raised"}}));
+});
 
 test("every listed component variant is valid and fits its layout",()=>{
   for(const kind of Object.keys(presets) as InsertKind[]){
@@ -86,7 +94,8 @@ test("all supported variants share the AI directory, validate and survive an edi
     if(c.value)validateValue(c,c.value,c.options??[]);
     return item;
   });
-  assert.equal(library.length,128);
+  assert.equal(library.length,126);
+  assert(!("gantt" in catalogue));
   assert(!("variable" in catalogue));
   assert.throws(()=>scriptHelp("variants.variable"));
   assert.deepEqual(scriptHelp("variants.number"),{number:catalogue.number});
@@ -124,6 +133,8 @@ test("each supported appearance belongs to one component, and each component has
   assert.deepEqual(find("仪表盘"),["进度条"]);
   assert.deepEqual(find("共享变量"),[]);
   assert.deepEqual(find("variable"),[]);
+  assert.deepEqual(find("甘特"),[]);
+  assert.deepEqual(find("gantt"),[]);
   const c={kind:"number",version:1,settings:{variant:"rating"}} as const;
   assert.throws(()=>switchAppearance(c,"pagination"));
 });

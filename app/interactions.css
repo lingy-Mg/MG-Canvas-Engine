@@ -105,17 +105,7 @@
 .mc-widget .mc-action[aria-pressed=true]::before{content:"✓";font-weight:bold}
 .mc-widget .mc-action[aria-pressed=true]{box-shadow:inset 0 0 0 2px currentColor}
 .mc-widget .mc-action:active{transform:translateY(1px);filter:brightness(.92)}
-.mc-widget.mc-gantt .mc-face{flex-direction:column;align-items:stretch;gap:10px;padding:10px 13px;background:var(--mc-fill);border:1px solid var(--mc-edge);color:var(--mc-ink)}
-.mc-schedule-head,.mc-choice-head{display:flex;align-items:center;gap:8px}
-.mc-schedule-head .mc-label{margin-right:auto;max-width:none;font-weight:600}
-.mc-gantt .mc-action{width:auto;height:26px;color:inherit;border-radius:6px;font-size:12px;padding:3px 8px}
-.mc-schedule{overflow:auto;scrollbar-width:thin;overscroll-behavior:contain;font-size:13px}
-.mc-period{display:grid;grid-template-columns:1fr auto;align-items:center;gap:7px 12px;padding:9px 0;border-top:1px solid var(--mc-edge)}
-.mc-period strong{font-weight:500;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
-.mc-period small,.mc-track{grid-column:1/-1}
-.mc-period small{font-size:12px;opacity:.8;font-variant-numeric:tabular-nums}
-.mc-track{height:8px;border-radius:5px;overflow:hidden;background:color-mix(in srgb,currentColor 10%,transparent)}
-.mc-track div{min-width:3px;height:100%;border-radius:5px;background:linear-gradient(to right,var(--mc-accent) var(--done),color-mix(in srgb,var(--mc-accent) 30%,transparent) var(--done))}
+.mc-choice-head{display:flex;align-items:center;gap:8px}
 .mc-widget.mc-done .mc-toggle span{text-decoration:line-through;opacity:.75}
 .mc-widget.mc-tinted :is(.mc-value,.mc-toggle,.mc-options){padding:5px 8px;border-radius:8px;color:var(--mc-ink);background:var(--mc-fill)}
 .mc-widget.mc-tinted :is(.mc-toggle,.mc-options) input{accent-color:var(--mc-ink)}
@@ -349,8 +339,6 @@
 .mc-face[data-variant=notice] .mc-value{flex:1;background:var(--surface);border-left:4px solid var(--mc-accent);padding:7px 10px}
 .mc-widget.mc-tinted .mc-face[data-variant=tag] .mc-value{border-radius:20px}
 .mc-widget.mc-tinted .mc-face[data-variant=notice] .mc-value{border-color:var(--mc-ink)}
-.mc-face[data-variant=compact] .mc-period{padding-block:5px;gap:4px 8px}
-.mc-face[data-variant=compact] .mc-period small{display:none}
 @media(max-width:660px){
   .mc-panel,.windows-workspace .mc-panel{top:auto;bottom:calc(var(--dock-height,62px) + var(--dock-bottom,12px) + 8px);right:7px;width:calc(100% - 14px);max-height:42%}
   .mc-shelf{max-width:calc(100% - 10px);padding:4px;gap:0}

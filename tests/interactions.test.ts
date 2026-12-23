@@ -13,6 +13,10 @@ import {scriptInputs} from "../app/interaction-runner.ts";
 import {mergeTask,detachTask} from "../features/task-merge.ts";
 import {entries,entry,replaceEntry,patchesFor} from "../features/interaction-entries.ts";
 import {scheduleRows,scopeOf,taskWindow} from "../features/task-view.ts";
+import {createGantt,isGantt,ganttTicks} from "../features/gantt.ts";
+import {isComponent} from "../features/components.ts";
+import {componentSelection} from "../app/component-selection.ts";
+import {isNodeBox} from "../session/node-handles.ts";
 import {previewDependencies,setPredecessor,scheduleEntry} from "../features/task-dependencies.ts";
 import {encodeProjectArchive,readProjectInput,readValidatedProjectInput} from "../platform/project-archive.ts";
 import {applyRevision,revisionBetween} from "../core/revision.ts";
@@ -395,6 +399,30 @@ test("seeded mixed task edits, folded trees, links, undo and reload match a fres
       assert.deepEqual(structuredClone(saved),structuredClone(e.doc));check(saved);
     }else check(structuredClone(e.doc));
   }
+});
+
+test("Gantt charts keep one dated axis and remain canvas objects across reload and programming modes",()=>{
+  const chart=createGantt({x:40,y:40},"chart"),e=editor();
+  const task=(id:string,date:string,endDate?:string)=>({op:"putObject" as const,value:{
+    ...mixed.objects["shape-start"],id,label:id,interaction:{kind:"task" as const,version:1 as const,task:{date,...(endDate?{endDate}:{})}}
+  }});
+  assert(e.commitEdit({label:"排期",patches:[task("a","2028-02-28","2028-02-29"),task("b","2028-03-01"),
+    {op:"putObject",value:{...chart,interaction:{...chart.interaction,aliases:{a:{id:"a"},b:{id:"b"}}}}}]},e.generation,["chart"]));
+  const doc=decodeProject(encodeProject(e.doc,new AssetVault())).document,item=doc.objects.chart;
+  assert(isGantt(item));assert(!isComponent(item));assert(!isNodeBox(item));
+  for(const enabled of [false,true]){
+    e.programmingEnabled=enabled;
+    assert.equal(componentSelection(e),undefined);
+    assert.equal(read(e,"text",{id:"chart"}),"任务甘特图");
+    const [group]=buildScene(doc,undefined,["chart"]);
+    const labels=group.items.flatMap(p=>p.kind==="text"?p.text:[]);
+    assert(labels.includes("2028-02-28 — 2028-03-01"));
+    assert(labels.includes("02-29")&&labels.includes("03-01"));
+    assert(group.items.some(p=>p.kind==="box"&&p.shape==="diamond"));
+    assert(!JSON.stringify(group).includes("interaction"));
+  }
+  assert.deepEqual(ganttTicks(0,1).map(t=>t.label),["01-01"]);
+  assert.deepEqual(ganttTicks(0,80,"month").map(t=>t.label),["1970-01","1970-02","1970-03"]);
 });
 
 test("unbound Gantt windows follow visible board tasks, respect explicit scopes and stop at the preview limit",()=>{

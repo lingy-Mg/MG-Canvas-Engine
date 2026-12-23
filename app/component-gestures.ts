@@ -24,7 +24,7 @@ export function componentGestures(host:Host,layer:HTMLElement,edit:(item:Compone
     const force=event.ctrlKey||event.metaKey;
     // Native text selection, pickers, range dragging and scrollbars keep capture.
     if(!force&&target.closest("select,textarea,input:not([type=checkbox],[type=radio])"))return;
-    if(!force&&target.closest(".mc-schedule,.mc-options")&&!target.closest("label,button"))return;
+    if(!force&&target.closest(".mc-options")&&!target.closest("label,button"))return;
     const select=force||event.shiftKey||!target.closest("button,label,input,[role=button]");
     if(select)event.preventDefault();
     (select?layer:target).setPointerCapture(event.pointerId);

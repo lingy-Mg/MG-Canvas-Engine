@@ -5,7 +5,9 @@ import {connectorArrows} from "./connector-arrows.ts";
 import {layoutSceneLabels,registerConnectorLabel} from "./connector-labels.ts";
 import {isCard,isDirectionalMindLayout,isImageAsset} from "../core/document.ts";
 import {controlLayout} from "./control-layout.ts";
-import {isComponent} from "../features/components.ts";
+import {isComponentOrGantt} from "../features/components.ts";
+import {isGantt} from "../features/gantt.ts";
+import {ganttLayout} from "./gantt-layout.ts";
 import {enabled} from "../features/interaction-values.ts";
 import type {AttachmentObject,CardObject,Connector} from "../core/document.ts";
 import {FILE_HEADER,filePreview,projectPreviewButton} from "../features/file-preview.ts";
@@ -201,7 +203,8 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
     const source:BoardObject=visualObject;
     // Lay out cells and file controls once in their own axes. Preserve the
     // local geometry for rendering, and expose projected bounds for queries.
-    const oriented=(source.kind==="table"||source.kind==="calendar"||source.kind==="attachment")&&source.rotation!==0;
+    const chart=isGantt(raw);
+    const oriented=(source.kind==="table"||source.kind==="calendar"||source.kind==="attachment"||chart)&&source.rotation!==0;
     const object=oriented?{...source,rotation:0}:source;
     const items: Primitive[] = [], picks: Pick[] = [];
     let bounds: Bounds|undefined;
@@ -242,7 +245,9 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
         box(object,object.shape,object.cornerRadius,object.fill,object.stroke,object.strokeWidth,undefined,dark);
         const asset=object.assetId&&doc.assets[object.assetId];
         if(asset&&isImageAsset(asset))items.push({kind:"image",box:flowImageBox(object,asset),assetId:asset.id,shadow:false});
-        const caption=action?controlLayout(id,object,action,lookup,items,line,doc.order,hidden):object.label;
+        const schedule=chart&&object.width>=200&&object.height>=70;
+        if(schedule)ganttLayout(object,raw.interaction,lookup,doc.order,hidden,dark.fill,items);
+        const caption=schedule?"":action?controlLayout(id,object,action,lookup,line):object.label;
         if(caption)items.push({kind:"nodeLabel",box:flowLabelBox(object),fontFamily:object.fontFamily,text:caption,
           fontSize:object.labelFontSize??flowLabelDefaults.shape.size,weight:object.labelFontWeight??flowLabelDefaults.shape.weight,
           color:object.nodeStyle?.textColor??diagramInk(object.fill,"light"),
@@ -476,7 +481,7 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
       bounds=mergeBounds(bounds,boxBounds(range));
     }
     if(bounds){
-      const drawing=object.kind==="shape"&&!isComponent(raw)?isCard(object)?object.content.kind==="sticky"?"sticky":"card":"shape":
+      const drawing=object.kind==="shape"&&!isComponentOrGantt(raw)?isCard(object)?object.content.kind==="sticky"?"sticky":"card":"shape":
         object.kind==="connector"||object.kind==="path"||object.kind==="text"?object.kind:undefined;
       const group:DrawGroup={id,drawing,items,picks,bounds};
       if(object.kind==="connector"&&items[0]?.kind==="path"&&items[1]?.kind==="text")

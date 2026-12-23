@@ -23,7 +23,8 @@ def exercise(browser, uri):
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.goto(uri)
-    expect(page.locator(".mc-widget")).to_have_count(18)
+    expect(page.locator(".mc-widget")).to_have_count(17)
+    expect(page.locator('.mc-widget[data-id="gantt"]')).to_have_count(0)
     expect(page.locator(".mc-edit").first).to_have_css("opacity", "0")
 
     def widget(key):
@@ -35,6 +36,7 @@ def exercise(browser, uri):
             return result.structuredContent.objects[0].object.at;
         }""", key)
 
+    assert position("gantt")
     menu = page.locator("#arrange-menu")
     for key, control in (("name", "input"), ("build", "input"), ("stage", "select"), ("finish", ".mc-action"),
                          ("notify", "input"), ("slider", "input"), ("device", "input")):

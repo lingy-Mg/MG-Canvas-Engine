@@ -25,7 +25,7 @@ export type Host={
   selection:(id:string)=>import("../features/table.ts").CellRange|undefined;editor:EditorSession;canvas:HTMLCanvasElement;signal:AbortSignal;
   outline:(ref:Reference,query?:string)=>void;child:(ref:Reference,name:string,date:string,end:string)=>boolean;mask:(hidden?:ReadonlySet<string>)=>void;
   locate:(ref:Reference,range?:import("../features/table.ts").CellRange)=>void;hit:(event:PointerEvent)=>Reference|undefined;notify:(message:string,announce?:boolean)=>void};
-export type Request={point:Point;kind?:"components"|"automation"|"restore";palette?:boolean;id?:string};
+export type Request={point:Point;kind?:"components"|"automation"|"restore"|"gantt"|"gantt-settings";palette?:boolean;id?:string};
 export type Apply=(writes:Write[],label?:string)=>boolean;
 export const names:Record<Field,string>=localized(()=>({
   completed:tr("完成状态"),status:tr("工作状态"),progress:tr("进度 %"),date:tr("开始日"),endDate:tr("结束日"),duration:tr("工期（天）"),

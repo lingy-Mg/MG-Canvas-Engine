@@ -7,11 +7,10 @@ import {initialMindMap} from "./mindmap.ts";
 import {layoutMap,topicCornerRadius,topicTier} from "./mindmap-layout.ts";
 import {initialCalendarBox,minimumCalendarBox} from "./calendar.ts";
 import {initialTableBox} from "./table.ts";
-import {presets} from "./components.ts";
+import {initialGanttBox,minimumGanttBox} from "./gantt.ts";
 import {initialSectionBox} from "./sections.ts";
 import {SECTION_MAX_SIZE,SECTION_MIN} from "../core/section.ts";
 
-const initialGanttBox={width:presets.gantt[1],height:presets.gantt[2]};
 const initialBoxes={sticky:initialStickyBox,markdown:initialDocumentBox,text:initialPlainStickyBox,table:initialTableBox,gantt:initialGanttBox,calendar:initialCalendarBox,section:initialSectionBox,...flowPresets};
 export type PlacementTool=keyof typeof initialBoxes|"mind";
 
@@ -47,7 +46,7 @@ export function placementBox(tool:PlacementTool,screen:Point,camera:Camera,dragS
     return {at:gridTarget(at,grid),width,height};
   }
   const start=gridTarget(screenToWorld(dragStart,camera),grid);
-  const min=tool==="calendar"?minimumCalendarBox:tool==="gantt"?{width:260,height:120}:
+  const min=tool==="calendar"?minimumCalendarBox:tool==="gantt"?minimumGanttBox:
     tool==="section"?SECTION_MIN:sticky?{width:minimumCardWidth("sticky"),height:minimumStickyHeight}:{width:8,height:8};
   const direction={x:screen.x<dragStart.x?-1:1,y:screen.y<dragStart.y?-1:1};
   const end=gridTarget(world,grid,{fixed:start,direction,minimum:min});

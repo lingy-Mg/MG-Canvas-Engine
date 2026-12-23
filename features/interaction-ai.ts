@@ -5,6 +5,7 @@ import {bindCell} from "../core/binding-keys.ts";
 import type {CellLink,Interaction,Reference} from "../core/interactions.ts";
 import {controlStyles} from "./component-library.ts";
 import {presets} from "./components.ts";
+import {createGantt,initialGanttBox} from "./gantt.ts";
 import {footprint,variantHeight} from "./component-variants.ts";
 import {fields,commands,validInteraction} from "../core/interactions.ts";
 import type {Transaction,ChangeSet} from "../core/history.ts";
@@ -80,6 +81,7 @@ export function scriptDirectory(){
   output["require"]='(条件,"说明")';
   output.functions=functions.join(", ");
   output.controls=Object.keys(presets).join(", ");
+  output.gantt='独立甘特图沿用 control.create("gantt", 名称, x, y) 创建，默认显示全板任务。control.bind(图, 任务, "date") 限定范围。';
   output.variants="variants 或 variants.kind 按需查样式，settings.variant 设置。输入框可选 settings.fieldStyle（line/filled/stacked），可与 email 等功能组合。尺寸默认按样式推荐。";
   output.commands=commands.join(", ");
   output.fields=fields.join(", ");
@@ -104,11 +106,12 @@ export function scriptHelp(query:string){
 export function makeControl(id:string,op:Args):BoardObject{
   const c=validInteraction(op.config)?op.config:undefined;
   const footprintHint=footprint(c?.settings?.variant);
-  const {x,y,label,width=footprintHint?.[0]??192}=op;
-  const height=op.height!==undefined?op.height:c&&integer(width)?Math.max(52,variantHeight(c,width)):52;
+  const chart=c?.kind==="gantt";
+  const {x,y,label,width=chart?initialGanttBox.width:footprintHint?.[0]??192}=op;
+  const height=op.height!==undefined?op.height:chart?initialGanttBox.height:c&&integer(width)?Math.max(52,variantHeight(c,width)):52;
   if(!integer(x)||!integer(y)||!integer(width)||!integer(height)||width<1||height<1||
     typeof label!=="string"||label.length>MAX_LABEL_LENGTH)throw new Error("检查控件名称、整数坐标和正整数尺寸");
-  return {...shapePreset("process",{x,y},id),at:{x,y},label,width,height};
+  return {...(chart?createGantt({x,y},id):shapePreset("process",{x,y},id)),at:{x,y},label,width,height};
 }
 
 export function checkProgram(c:Interaction,get:Lookup,available?:Available){

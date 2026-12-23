@@ -189,6 +189,21 @@ cell.set(clicked, n)`,{retain:"reuse"});
   assert.equal(t.cells[0][0].style,undefined);assert.equal(copy.cells[0][0].style?.background,"#AABBCC");
   assert.equal(copy.cells[0][0].text,"验收记录");
 });
+test("scripts can create, bind and edit a Gantt chart independently of the component library",()=>{
+  const e=demo();
+  configure(e,`let chart = control.create("gantt", "计划", 40, 20)
+control.bind(chart, task, "date")
+content.set(chart, "交付计划")`,{retain:"reuse"});
+  const before=e.doc;
+  const run=plan(e);
+  assert.equal(e.doc,before);run.commit();
+  const id=e.doc.objects.handover.interaction!.outputs!.chart.id;
+  const item=e.doc.objects[id];
+  assert(item.kind==="shape"&&item.label==="交付计划"&&item.width>=260&&item.height>=120);
+  assert.equal(item.interaction?.kind,"gantt");
+  assert.deepEqual(item.interaction?.target,task);
+  e.undo();assert.equal(e.doc,before);e.redo();assert.deepEqual(e.doc.objects[id],item);
+});
 test("control, path and ink generation use typed commands and can be undone together",()=>{
   const e=demo();
   configure(e,`let check = control.create("checkbox", "已验收", 0, 160, task, "completed")

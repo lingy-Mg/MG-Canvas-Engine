@@ -2,8 +2,6 @@ import {tr} from "./i18n.ts";
 import {fontChoice} from "../platform/text-metrics.ts";
 import {standardFill,type Component} from "../features/components.ts";
 import {contrastInk,paintWithContrast} from "../platform/theme.ts";
-import {calendarDay} from "../core/calendar-date.ts";
-import {boardSchedule,scheduleRows} from "../features/task-view.ts";
 import {commandKind,controlField,controlLabel,controlSource,enabled,parameterLabel,readField,statusNames} from "../features/interaction-values.ts";
 import {choices,lookup} from "../features/interaction-edits.ts";
 import {btn,el,input,type Host} from "./interaction-ui.ts";
@@ -60,7 +58,6 @@ export function drawFace(root:HTMLElement,item:Component,host:Host,actions:Compo
   box.dataset.variant=p?.variant??"default";
   box.dataset.fieldStyle=p?.fieldStyle??box.dataset.variant;
   if(kind==="radio"||kind==="multi")box.dataset.layout=p?.layout??"row";
-  root.classList.toggle("mc-gantt",kind==="gantt");
   root.classList.remove("mc-done");
   root.dataset.kind=kind;
   root.dataset.state=invalid?"invalid":c.disabled?"disabled":loading?"loading":blocked?"readonly":"ready";
@@ -78,7 +75,7 @@ export function drawFace(root:HTMLElement,item:Component,host:Host,actions:Compo
   root.style.setProperty("--mc-edge",plain?"var(--line)":accent??item.stroke);
   const stroke=accent??item.stroke;
   const track=kind==="range"||kind==="progress";
-  const colored=kind==="gantt"?paintWithContrast(stroke,fill):track?
+  const colored=track?
     "light-dark("+paintWithContrast(stroke,"#ffffff")+","+paintWithContrast(stroke,"#272727")+")":stroke;
   root.style.setProperty("--mc-accent",plain?"var(--brand)":colored);
   if(!plain&&(kind==="button"||kind==="form")){
@@ -141,43 +138,18 @@ export function drawFace(root:HTMLElement,item:Component,host:Host,actions:Compo
   const formatted=kind==="display"?controlLabel(id,"",c,get):value;
   if(drawInputs(context)||drawIndicators(context,formatted)||drawSummary(context,formatted)){
     // Specialized faces share submission, focus, availability, and the editor below.
-  }else if(kind==="button"||kind==="form"||kind==="gantt"){
+  }else if(kind==="button"||kind==="form"){
     const button=btn(label,()=>submit(),"mc-action");
     if(kind==="button"&&commandKind(c)==="toggle"&&c.target)button.setAttribute("aria-pressed",String(value==="true"));
-    if(kind==="gantt"){
-      button.textContent=tr("打开甘特图");
-      const header=el("div","","mc-schedule-head"),rows=el("div","","mc-schedule");
-      header.append(title,button);box.append(header,rows);
-      const tasks=scheduleRows(get,e.doc.order,c,24,e.hiddenIds);
-      const days=tasks.flatMap(t=>t.date?[calendarDay(t.date)!,calendarDay(t.endDate??t.date)!]:[]);
-      const first=Math.min(...days),duration=Math.max(...days)-first+1;
-      for(const t of tasks){
-        const line=el("div","","mc-period"),track=el("div","","mc-track"),part=el("div");
-        const pct=Number(readField(get,t.ref,"progress"))||0;
-        const name=el("strong",t.name);name.style.paddingLeft=Math.min(24,t.depth*8)+"px";
-        const dates=t.date?t.date+(t.endDate?tr(" 至 ")+t.endDate:""):tr("未排期");
-        line.append(name,el("span",pct+"%"),track,el("small",dates));
-        if(t.date){
-          const start=calendarDay(t.date)!,end=calendarDay(t.endDate??t.date)!;
-          part.style.marginLeft=(start-first)*100/duration+"%";
-          part.style.width=(end-start+1)*100/duration+"%";
-          part.style.setProperty("--done",pct+"%");
-          track.append(part);
-        }
-        rows.append(line);
-      }
-      if(!tasks.length)rows.append(el("span",boardSchedule(c)?tr("暂无任务，打开后可添加"):tr("请检查任务是否可用")));
-    }else{
-      if(hideLabel){
-        named(button);
-        button.textContent=kind==="form"?"✎":"▶";
-      }
-      if(p?.variant==="icon"||p?.variant==="leading"){
-        if(p.variant==="icon"||hideLabel){button.textContent="";named(button);}
-        button.prepend(actionIcon(p.icon??(kind==="form"?"edit":"add")));
-      }
-      box.append(button);
+    if(hideLabel){
+      named(button);
+      button.textContent=kind==="form"?"✎":"▶";
     }
+    if(p?.variant==="icon"||p?.variant==="leading"){
+      if(p.variant==="icon"||hideLabel){button.textContent="";named(button);}
+      button.prepend(actionIcon(p.icon??(kind==="form"?"edit":"add")));
+    }
+    box.append(button);
   }else if(kind==="checkbox"||kind==="switch"||kind==="task"){
     const toggle=named(input("","checkbox"));
     toggle.checked=value==="true";

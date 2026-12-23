@@ -1,5 +1,5 @@
 import type {BoardObject} from "./document.ts";
-import {isRecord} from "./document.ts";
+import {isGantt,isRecord} from "./document.ts";
 type Values=Record<string,unknown>;
 export function objectFields(o:BoardObject){
   const row:Values={kind:o.kind};
@@ -10,7 +10,8 @@ export function objectFields(o:BoardObject){
   if(o.kind==="text")row.text=o.text;
   if(o.kind==="mindmap")row.text=o.topics[o.rootId].text;
   if(o.kind==="section")row.text=o.title;
-  if(o.interaction)Object.assign(row,{control:o.interaction.kind,value:o.interaction.value??"",disabled:!!o.interaction.disabled});
+  if(isGantt(o))row.kind="gantt";
+  else if(o.interaction)Object.assign(row,{control:o.interaction.kind,value:o.interaction.value??"",disabled:!!o.interaction.disabled});
   return row;
 }
 /** Apply only fields understood by the recipient. Object IDs and executable

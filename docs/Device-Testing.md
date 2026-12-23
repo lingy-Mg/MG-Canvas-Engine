@@ -11,9 +11,11 @@ npm run preview -- --file "docs/fixtures/Interaction-Table.mgcanvas"
 
 打开终端显示的完整地址。该模式只监听本机，打开时读取指定工程，通过项目解码器校验后，把画板和资源嵌入本地编辑器。支持 ZIP 工程与可编辑 JSON。只读取已保存文件，不接管桌面窗口，也不回写原件。要传递桌面未保存的内容，先导出工程副本。普通 `npm run preview` 支持从界面打开另一个文件。
 
-要复测组件，构建后依次执行 `python -B -X utf8 scripts/check-components-browser.py`、`python -B -X utf8 scripts/check-component-gestures.py` 和 `python -B -X utf8 scripts/check-component-variants.py`。覆盖 17 种底层类型的实际操作、整块右键和拖动、对象脚本、离线保存重开、68 项基础样式和选项排列。1280 × 720 的全览用例检查 88 个控件及勾选值。画板上至多有 192 个控件时，缩放到 15% 仍展示原生控件。控件更多时，低于 35% 会切换到简化绘制。截图位于 `dist/qa/components/` 和 `dist/qa/gestures/`。用 `node scripts/component-variants.mjs` 输出变体批次，`node scripts/component-gallery.mjs` 输出状态对照，加 `--matrix` 输出 17 × 8 配色对照。
+要复测组件，构建后依次执行 `python -B -X utf8 scripts/check-components-browser.py`、`python -B -X utf8 scripts/check-component-gestures.py` 和 `python -B -X utf8 scripts/check-component-variants.py`。覆盖 16 种底层类型的实际操作、整块右键和拖动、对象脚本、离线保存重开、66 项基础样式和选项排列。1280 × 720 的全览用例检查 86 个控件及勾选值。画板上至多有 192 个控件时，缩放到 15% 仍展示原生控件。控件更多时，低于 35% 会切换到简化绘制。截图位于 `dist/qa/components/` 和 `dist/qa/gestures/`。用 `node scripts/component-variants.mjs` 输出变体批次，`node scripts/component-gallery.mjs` 输出状态对照，加 `--matrix` 输出 16 × 8 配色对照。
 
-运行 `python -B -X utf8 scripts/check-component-library.py` 会重建并离线打开两张工程，测试 60 项新增预设、状态和排列共 80 个实例，以及 9 个控件与表格共享字段的双向写入。它还会检查 35 个组件入口不重名、按属性搜索、输入类型与样式独立切换、必填多选、明暗主题、键盘输入和实时工具的一次撤销。截图在 `dist/qa/controls-plus/`。`node scripts/component-library.mjs` 可单独生成批次。基础样式和新增样式的集合由 `tests/component-variants.test.ts` 对照实际目录检查。
+运行 `python -B -X utf8 scripts/check-table-browser.py dist/Canvas-M5BE-Preview.html` 检查独立甘特图和关闭编程后的排期。用 `python -B -X utf8 scripts/check-interactions-browser.py` 检查旧工程、任务联动与大批量分页。
+
+运行 `python -B -X utf8 scripts/check-component-library.py` 会重建并离线打开两张工程，测试 60 项新增预设、状态和排列共 80 个实例，以及 9 个控件与表格共享字段的双向写入。它还会检查 34 个组件入口不重名、按属性搜索、输入类型与样式独立切换、必填多选、明暗主题、键盘输入和实时工具的一次撤销。截图在 `dist/qa/controls-plus/`。`node scripts/component-library.mjs` 可单独生成批次。基础样式和新增样式的集合由 `tests/component-variants.test.ts` 对照实际目录检查。
 
 修改前端后，在另一个终端运行 `npm run build`，刷新原地址即可。每次刷新都会重读磁盘工程和最新前端，先导出想保留的改动。用「文件」导出工程后重新打开，核对内容、附件与组件绑定。`Ctrl+C` 停止服务。`--file` 不与 `--lan` 混用。
 

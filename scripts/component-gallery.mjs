@@ -51,14 +51,13 @@ function matrix(){
     let y=133;
     // The batch validates references in order. Create the task before its readers.
     const {task,...others}=presets;
-    for(const [kind,[label,,h]] of Object.entries({task,...others})){
-      const height=kind==="gantt"?143:h;
-      const name={task:"任务",display:"文本显示",form:"表单",gantt:"甘特图"}[kind]??label;
+    for(const [kind,[label,,height]] of Object.entries({task,...others})){
+      const name={task:"任务",display:"文本显示",form:"表单"}[kind]??label;
       if(!col)title("row"+kind,name,0,y+Math.floor(height/2)-17,148);
-      const bind=kind==="dates"||kind==="gantt"?{target,field:"date"}:
+      const bind=kind==="dates"?{target,field:"date"}:
         kind==="progress"||kind==="range"?{target,field:"progress"}:{};
       const patch={...overrides[kind],...bind};
-      sample(kind+col,kind,{task:"发布验收",gantt:"任务排期",text:"负责人",display:"结果",textarea:"备注"}[kind]??label,
+      sample(kind+col,kind,{task:"发布验收",text:"负责人",display:"结果",textarea:"备注"}[kind]??label,
         x,y,376,col,patch,10,height,group);
       y+=height+22;
     }

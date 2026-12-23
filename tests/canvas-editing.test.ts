@@ -171,10 +171,10 @@ test("default frames use whole base cells regardless of snapping, pattern, pan o
   const button=newComponent("button","action",at);
   assert.deepEqual([button.width,button.height],[164,48]);
 });
-test("gantt placement shares the preset size, supports reverse drags and keeps the task header usable",()=>{
+test("Gantt placement has a chart-sized default, supports reverse drags and keeps the task header usable",()=>{
   const camera={zoom:2,offset:{x:31,y:-17}},start={x:51,y:23},end={x:951,y:523};
   const at={x:10,y:20};
-  assert.deepEqual(placementBox("gantt",start,camera),{at,width:394,height:192});
+  assert.deepEqual(placementBox("gantt",start,camera),{at,width:616,height:286});
   assert.equal(placementBox("gantt",start,{...camera,zoom:1},undefined,undefined,390).width,342);
   assert.equal(placementBox("gantt",start,{...camera,zoom:1},undefined,undefined,280).width,240);
   assert.deepEqual(placementBox("gantt",end,camera,start),{at,width:450,height:250});

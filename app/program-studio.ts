@@ -100,7 +100,7 @@ export function openProgramStudio(host:Host,runtime:Session,selected?:string){
     name.value=module??"";
     languages.value=p?.language??"ts";
     const item=id?doc.objects[id]:undefined;
-    events.value=p?.event??(item?.interaction?item.interaction.kind==="button"?"press":"change":"manual");
+    events.value=p?.event??(item?.interaction&&item.interaction.kind!=="gantt"?item.interaction.kind==="button"?"press":"change":"manual");
     code.value=module!==undefined?doc.automation?.modules?.[module]??"":p?.source??"";
     code.placeholder=module!==undefined?"export const double = (n: number) => n * 2":
       id?"self.data.count = (self.data.count ?? 0) + 1\nconsole.log(self.data.count)":"globals.currency = 'CNY'\nconsole.log(globals.currency)";

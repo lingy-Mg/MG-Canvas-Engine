@@ -134,7 +134,7 @@ task.complete(object("移动端验收"))
 
 - `object("流程图01")` 返回对象。可读取 `.x`、`.y`、`.width`、`.height` 等该类型具有的字段。`element.move(object("流程图01"), 80, 90)` 移动对象。`element.resize(object("流程图01"), 180, 90)` 修改尺寸。脑图主题跟随布局，连线通过端点调整，表格使用行列命令。
 - `group.create(object("便签01"), object("文档01"))` 建组。用 `group.move` 移动整个组，`group.release` 解组。`element.lock(object("文档01"))` 须单独运行。已锁定元素先在画布中解锁。
-- 输入、选择、开关和独立任务在值变化时运行。`event.old` 与 `event.value` 表示原值和新值。输入默认在确认输入后同步，可选择停顿约 320 毫秒后同步。表单提交时用提交次数触发，读取同组输入值即可取数据。按钮、动态文本和进度条可响应点击，甘特窗口可在打开时执行脚本。
+- 输入、选择、开关和独立任务在值变化时运行。`event.old` 与 `event.value` 表示原值和新值。输入默认在确认输入后同步，可选择停顿约 320 毫秒后同步。表单提交时用提交次数触发，读取同组输入值即可取数据。按钮、动态文本和进度条可响应点击。旧甘特图已有的打开脚本仍可在开启编程后预演。
 - 点击脚本按计划预演。变化脚本在「保存并启用」后仅本次有效。打开他人画板不会自动获授权。表格按需访问单元格、行、列或范围，脚本不扫描每个格子来建立编号。选择连续区域优先使用 `range` 系列命令。
 
 ## 旧工程与模板
@@ -366,6 +366,7 @@ table.connect(pending)
 - `control.bind(check, job, "completed")` 为没有脚本和附加动作的基础控件更换绑定目标。
 - `control.create("checkbox", "已验收", 40, 120, job, "completed")` 创建绑定的复选框。`control.create("select", "状态", 40, 200, job, "status", "todo|active|blocked|done")` 创建下拉框。`control.options(list, block)` 从区域提取非空、不重复的选项，替换旧选项、显示名和匹配条件。现有值不在新列表中时取消。
 - 用 `task.create("复核", 100, 100)` 创建独立任务。`task.after(job, prior, 2)` 设置前置任务和间隔天数，`task.unlink(job)` 清除前置。用 `gantt.schedule(parent, "2027-05-01", 0, true)` 按分支顺序安排末级任务，最后两项为间隔天数和开始日是否避开周末。用 `gantt.resolve(parent)` 根据分支内的依赖顺延。
+- 甘特图从「表格」菜单单独放置。轻量脚本沿用 `let chart = control.create("gantt", "项目排期", 100, 100)` 创建图表，默认跟随全板可见任务。用 `control.bind(chart, task, "date")` 限定范围，`content.set(chart, "交付排期")` 修改标题。
 - `table.generate(title, sample, 800, 100, 12)` 套用样板图形的外观，按行创建节点。不会复制样板的脚本和控件配置。`layout.flow(a, b, c)` 对 2 到 8 个节点应用流程布局。
 - `table.connect(title, 12)` 从标题起始格到第 12 行，顺次连接已生成的图形，跳过已存在的同向连线。用 `link.arrow(edge, "both")` 改箭头，可选 start、end、both、none。
 - 对不含表头的两列 X 和 Y 坐标，使用 `path.create(block, true)` 画闭合路径，省略 true 画开放路径。`ink.create(block, 3, "#1144AA")` 建笔迹，第三列可以提供 0 到 1 的压力。

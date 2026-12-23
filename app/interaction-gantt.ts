@@ -1,13 +1,18 @@
 import {tr} from "./i18n.ts";
-import {calendarDay,offsetCalendarDate} from "../core/calendar-date.ts";
+import {calendarDay,offsetCalendarDate,validDateRange} from "../core/calendar-date.ts";
+import {allocateId} from "../core/id.ts";
+import {boxBounds,type Point} from "../core/geometry.ts";
+import {ganttTicks,isGantt} from "../features/gantt.ts";
+import {newComponent} from "../features/components.ts";
+import {ganttSettings} from "./interaction-gantt-settings.ts";
 import type {Reference,Field,Interaction} from "../core/interactions.ts";
 import type {BoardDocument} from "../core/document.ts";
 import {applyWrites,lookup,shiftDates} from "../features/interaction-edits.ts";
 import {scheduleEntry,previewDependencies,setPredecessor} from "../features/task-dependencies.ts";
 import type {Write} from "../features/interaction-edits.ts";
-import {readField,statusNames} from "../features/interaction-values.ts";
+import {enabled,readField,statusNames} from "../features/interaction-values.ts";
 import {dialog,el,btn,choose,input,row,labelled,names} from "./interaction-ui.ts";
-import type {Apply,Host} from "./interaction-ui.ts";
+import type {Apply,Host,Request} from "./interaction-ui.ts";
 
 import {scheduleRows,scopeOf,taskKey,isTaskSource} from "../features/task-view.ts";
 import type {TaskRow as Task} from "../features/task-view.ts";
@@ -135,7 +140,48 @@ function reviewSchedule(host:Host,apply:Apply){
   }catch(err){d.error(err);}
 }
 
-export function openGantt(host:Host,apply:Apply,create:()=>void,focus?:Reference,control?:Interaction){
+export function openChart(host:Host,{kind,id,point}:Request,apply:Apply){
+  const e=host.editor,item=id?e.doc.objects[id]:undefined;
+  const available=(key:string)=>!!e.doc.objects[key]&&!e.isHidden(key)&&!e.isLocked(key);
+  if(id&&(!isGantt(item)||!available(id)||!e.isInEditingScope(id)))return;
+  if(kind==="gantt-settings"){
+    if(isGantt(item))ganttSettings(host,item);
+    return;
+  }
+  const chart=isGantt(item)?item:undefined;
+  const c=chart?.interaction;
+  if(chart&&c&&(c.disabled||c.settings?.readOnly||c.settings?.feedback==="loading"||!enabled(lookup(e.doc),chart.id,c)))
+    return host.notify(tr("甘特图只读或条件不满足"),true);
+  openGantt(host,apply,point,chart?.interaction,chart?.id);
+}
+
+function newTask(host:Host,point:Point,chartId:string|undefined,done:()=>void){
+  const e=host.editor,doc=e.doc,d=dialog(host,tr("新增独立任务"),"mi-small");
+  const title=input(),start=input("","date"),end=input("","date");
+  d.body.append(labelled(tr("显示名称"),title),row(labelled(tr("开始日"),start),labelled(tr("结束日"),end)));
+  d.foot.append(btn(tr("取消"),d.close),btn(tr("保存"),()=>{
+    if(doc!==e.doc)return d.error(tr("画板已更新，请重新确认"));
+    if(!title.value.trim()||!validDateRange(start.value||undefined,end.value||undefined))
+      return d.error(tr("请检查任务名称和起止日期"));
+    const base=newComponent("task",allocateId("task"),point);
+    const chart=chartId?doc.objects[chartId]:undefined,bounds=isGantt(chart)?boxBounds(chart):undefined;
+    const at={x:Math.round(bounds?.min.x??point.x-base.width/2),y:Math.round(bounds?bounds.max.y+14:point.y-base.height/2)};
+    const occupied=new Set(doc.order.flatMap(id=>{
+      const item=doc.objects[id];
+      return item.kind==="shape"&&item.interaction?.task&&item.at.x===at.x?[item.at.y]:[];
+    }));
+    while(occupied.has(at.y))at.y+=base.height+10;
+    const task={...(start.value?{date:start.value}:{}),...(end.value?{endDate:end.value}:{})};
+    const value={...base,at,label:title.value.trim(),interaction:{...base.interaction,task}};
+    if(!e.commitEdit({label:tr("新增独立任务"),patches:[{op:"putObject",value}]},e.generation))
+      return d.error(tr("未能更新，请检查任务内容、自动联动和锁定状态"));
+    d.close();done();
+  },"primary"));
+  title.focus();
+}
+
+export function openGantt(host:Host,apply:Apply,point:Point,control?:Interaction,chartId?:string){
+  const focus=control?.target;
   const e=host.editor,d=dialog(host,tr("任务甘特图"),"mi-wide");
   const localDay=(date:Date)=>Date.UTC(date.getFullYear(),date.getMonth(),date.getDate())/86400000;
   let today=localDay(new Date()),timer=0,markers:number[]=[];
@@ -152,7 +198,7 @@ export function openGantt(host:Host,apply:Apply,create:()=>void,focus?:Reference
   const sort=choose({tree:tr("脑图顺序"),date:tr("开始日排序")}),count=el("span","","mi-side"),grid=el("div","","mi-gantt");
   const pageSize=36,collapsed=new Set<string>();
   let editing:{write:Write;name:string}|undefined;
-  let renderRevision=0,page=0,doc=e.doc,source=tasks(doc,e.hiddenIds,collapsed,control),view:Task[]=[],first=0,span=1;
+  let renderRevision=0,page=0,doc=e.doc,source=tasks(doc,e.hiddenIds,collapsed,control),view:Task[]=[],first=0,span=1,dated=false;
   if(focus)page=Math.max(0,Math.floor(source.findIndex(t=>t.ref.id===focus.id&&t.ref.topicId===focus.topicId)/pageSize));
   const prev=btn(tr("上一页"),()=>{page--;draw();}),next=btn(tr("下一页"),()=>{page++;draw();});
   function batch(){
@@ -199,7 +245,13 @@ export function openGantt(host:Host,apply:Apply,create:()=>void,focus?:Reference
       }catch(error){confirm.error(error);}
     },"primary"));
   }
-  d.body.append(row(search,filter,sort,range,scale,selectedCount,btn(tr("批量调整"),batch),btn(tr("清空选择"),()=>{selected.clear();draw();}),btn(tr("检查依赖"),()=>reviewSchedule(host,apply)),...(e.programmingEnabled?[btn(tr("新增独立任务"),()=>{d.close();create();})]:[])),
+  const add=btn(tr("新增独立任务"),()=>newTask(host,point,chartId,()=>{
+    if(control&&(control.target||Object.keys(control.aliases??{}).length))range.value="board";
+    search.value="";filter.value="all";sort.value="tree";
+    for(const {box} of filters)box.value="";
+    refresh();page=Math.max(0,Math.ceil(view.length/pageSize)-1);draw();grid.scrollTop=grid.scrollHeight;
+  }));
+  d.body.append(row(search,filter,sort,range,scale,selectedCount,btn(tr("批量调整"),batch),btn(tr("清空选择"),()=>{selected.clear();draw();}),btn(tr("检查依赖"),()=>reviewSchedule(host,apply)),add),
     more,el("p",tr("点击名称编辑负责人和标签。拖动条形改期，拖两端调整起止日。仅有开始日表示里程碑。")),grid);
   d.foot.append(count,prev,next,btn(tr("撤销"),()=>e.undo()),btn(tr("重做"),()=>e.redo()),btn(tr("关闭"),d.close,"primary"));
   const update=(writes:Write[])=>{
@@ -289,28 +341,16 @@ export function openGantt(host:Host,apply:Apply,create:()=>void,focus?:Reference
       line.style.minWidth=(1070+126*columns.length)+"px";
     }
     style(head);
-    for(const label of [tr("任务"),tr("状态"),tr("进度 %"),tr("开始日"),tr("结束日"),...columns.map(key=>names[key]),first||span>1?
+    for(const label of [tr("任务"),tr("状态"),tr("进度 %"),tr("开始日"),tr("结束日"),...columns.map(key=>names[key]),dated?
       new Date(first*86400000).toISOString().slice(0,10)+"　—　"+new Date((first+span-1)*86400000).toISOString().slice(0,10):tr("日历")])head.append(el("strong",label));
     const ticks=head.lastElementChild as HTMLElement;
     markers=[];
-    if(view.length&&span>=1){
-      const mode=scale.value==="auto"?span>100?"month":span>20?"week":"day":scale.value;
-      const every=mode==="day"?1:mode==="week"?7:30;
-      const step=Math.max(1,Math.ceil(span/every/6))*every;
-      const stamp=(n:number)=>new Date(n*86400000).toISOString().slice(0,10);
+    if(dated){
       ticks.title=ticks.textContent??"";ticks.className="mi-ticks";
-      if(first||span>1){
-        ticks.replaceChildren();
-        const monthStep=Math.max(1,Math.ceil(span/30/6));
-        for(let n=first;n<first+span;){
-          const tick=el("span",mode==="month"?stamp(n).slice(0,7):stamp(n).slice(5));
-          const pos=100*(n-first)/span;
-          markers.push(pos);tick.style.left=pos+"%";ticks.append(tick);
-          if(mode==="month"){
-            const date=new Date(n*86400000);
-            date.setUTCMonth(date.getUTCMonth()+monthStep,1);n=date.getTime()/86400000;
-          }else n+=step;
-        }
+      ticks.replaceChildren();
+      for(const {fraction,label} of ganttTicks(first,span,scale.value)){
+        const tick=el("span",label),pos=100*fraction;
+        markers.push(pos);tick.style.left=pos+"%";ticks.append(tick);
       }
     }
     grid.replaceChildren(head);
@@ -388,7 +428,7 @@ export function openGantt(host:Host,apply:Apply,create:()=>void,focus?:Reference
       if(t.date){lo=Math.min(lo,calendarDay(t.date)!);hi=Math.max(hi,calendarDay(t.endDate??t.date)!);}
       if(t.earliest){lo=Math.min(lo,calendarDay(t.earliest)!);hi=Math.max(hi,calendarDay(t.latest)!);}
     }
-    first=Number.isFinite(lo)?lo:0;span=Math.max(1,hi-lo+1);
+    dated=Number.isFinite(lo);first=dated?lo:0;span=Math.max(1,hi-lo+1);
     draw();
   }
   scale.onchange=draw;range.onchange=()=>{page=0;selected.clear();refresh();};
@@ -398,6 +438,7 @@ export function openGantt(host:Host,apply:Apply,create:()=>void,focus?:Reference
   let locks=e.lockRevision,visibility=e.visibilityRevision;
   const unsub=e.listen(change=>{
     if(!d.panel.open||e.doc===doc&&locks===e.lockRevision&&visibility===e.visibilityRevision)return;
+    if(chartId&&(!isGantt(e.doc.objects[chartId])||e.isHidden(chartId)||e.isLocked(chartId))){d.close();return;}
     if(change&&locks===e.lockRevision&&visibility===e.visibilityRevision&&!change.orderChanged){
       const relevant=(id:string)=>{
         if(ids.size&&range.value!=="board"&&!ids.has(id))return false;

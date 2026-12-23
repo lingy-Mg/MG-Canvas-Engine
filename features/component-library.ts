@@ -9,7 +9,7 @@ function category(kind:InsertKind,v:string){
   if(["text","textarea"].includes(kind))return "输入";
   if(["select","multi","radio"].includes(kind))return ["tabs","steps","breadcrumb"].includes(v)?"导航":"选择";
   if(["number","range","progress"].includes(kind))return "数值";
-  if(kind==="display"||kind==="gantt")return "展示";
+  if(kind==="display")return "展示";
   return "操作";
 }
 const kinds=Object.keys(presets) as InsertKind[];

@@ -12,6 +12,7 @@ import {newComponent,presets,type InsertKind} from "../features/components.ts";
 import {AssetVault} from "../features/image-assets.ts";
 import {createSection} from "../features/sections.ts";
 import {createTable} from "../features/table.ts";
+import {createGantt} from "../features/gantt.ts";
 import {encodeProjectArchive,readProjectArchive} from "../platform/project-archive.ts";
 import {setDefaultFont} from "../platform/text-metrics.ts";
 import {CanvasView} from "../renderers/canvas2d/canvas.ts";
@@ -58,19 +59,19 @@ test("drawing style is a single reversible and shareable metadata edit and survi
   }
 });
 
-test("ordinary drawings opt in, all programmable controls including Gantt and tables retain identical SVG",t=>{
+test("ordinary drawings opt in, programmable controls, Gantt and tables retain identical SVG",t=>{
   const context={save(){},restore(){},measureText:(s:string)=>({width:s.length*8})};
   Object.defineProperty(globalThis,"document",{configurable:true,value:{createElement:()=>({getContext:()=>context})}});
   t.after(()=>{Reflect.deleteProperty(globalThis,"document");});
   const controls=Object.keys(presets).map(k=>newComponent(k as InsertKind,"ctl-"+k,at));
-  const table=createTable(at);
+  const table=createTable(at),chart=createGantt(at);
   const calendar={...createCalendar(at,"2025-05"),rotation:.2};
   const objects:BoardObject[]=[...Object.values(demo.objects),newCard("sticky",at,"便签"),newCard("markdown",at,"# 文档"),
     createSection({at,width:900,height:350}),calendar,
     {kind:"path",id:"vector",at,vertices:[{x:0,y:0},{x:150,y:50}],stroke:"#123456",strokeWidth:2,closed:false},
-    table,...controls];
+    table,chart,...controls];
   const scene=buildScene({...demo,schemaVersion:11,objects:Object.fromEntries(objects.map(o=>[o.id,o])),order:objects.map(o=>o.id)});
-  const fixed=new Set([...controls.map(c=>c.id),table.id]);
+  const fixed=new Set([...controls.map(c=>c.id),table.id,chart.id]);
   for(const group of scene){
     const svg=(token:string)=>selectionSvg([group],"drawing",boardPngFrame(group.bounds,1,token),()=>undefined);
     const original=svg("paper");

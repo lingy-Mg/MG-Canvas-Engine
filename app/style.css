@@ -1592,6 +1592,7 @@ input.desktop-file-name{width:280px;user-select:text;background:var(--surface);b
 #table-options button:hover,#calendar-editor button:hover{background:var(--hover)}
 #table-options button:is([aria-pressed=true],:active){background:var(--soft);color:var(--accent-ink)}
 #table-options strong{font-size:14px;font-weight:600}
+#table-options #board-gantt{grid-column:1/-1;min-height:34px;font-size:13px;border-top:1px solid var(--line);color:var(--accent-ink)}
 #table-options small{color:var(--muted);font-size:12px}
 #table-options svg{
   width:min(64px,90%);height:40px;margin-bottom:5px;fill:none;color:var(--muted);stroke:currentColor;stroke-width:1.5;

@@ -23,7 +23,7 @@ export type ComponentActions={
   intercept?:(id:string,value?:string)=>boolean;
   objects:()=>void;check:(item:Component,plan:Program)=>void;activate:(id:string,plan:Program)=>void;
   advanced:(id:string,seed?:Interaction)=>void;run:(id:string,value?:string,end?:string)=>void;
-  table:()=>void;list:()=>void;gantt:()=>void;authorize:()=>void;revoke:()=>void;authorized:(id?:string)=>boolean;
+  table:()=>void;list:()=>void;authorize:()=>void;revoke:()=>void;authorized:(id?:string)=>boolean;
 };
 
 function localizedOptions(labels:Record<string,string>){
@@ -296,7 +296,7 @@ export function componentPanel(host:Host,actions:ComponentActions){
         if(kind==="progress"&&(!v||!Number.isFinite(+v)||+v<0||+v>100))return warn(tr("请填写 0 到 100 之间的进度"));
         update({value:v});
       },kind==="progress"?"number":"text");
-    if(!["task","button","display","gantt","progress"].includes(kind)){
+    if(!["task","button","display","progress"].includes(kind)){
       const members=kind!=="form"?[]:e.doc.order.filter(key=>{
         const x=e.doc.objects[key];
         return isComponent(x)&&x.interaction.settings?.group===p?.group&&x.interaction.kind!=="form";
@@ -387,11 +387,10 @@ export function componentPanel(host:Host,actions:ComponentActions){
           if(right-x<=rightEdge-leftEdge-32)rect=new DOMRect(x,y,right-x,bottom-y);
         }
       }
-      const left=bottomSheet&&kind==="gantt"?Math.min(0,Math.max(area.left+12-rect.left,area.right-12-rect.right)):0;
-      if(!left&&(rect.right<obstacle.left-16||rect.left>obstacle.right+16||rect.bottom<obstacle.top-16||rect.top>obstacle.bottom+16))return;
+      if(rect.right<obstacle.left-16||rect.left>obstacle.right+16||rect.bottom<obstacle.top-16||rect.top>obstacle.bottom+16)return;
       const before=moved&&e.camera===moved.after?moved.before:e.camera;
       if(bottomSheet){
-        e.pan({x:left,y:Math.min(0,Math.max(area.top+16-rect.top,obstacle.top-16-rect.bottom))});
+        e.pan({x:0,y:Math.min(0,Math.max(area.top+16-rect.top,obstacle.top-16-rect.bottom))});
       }else if(desktop&&root.dataset.panelSide==="left"){
         e.pan({x:Math.max(0,Math.min(leftEdge+16-rect.left,rightEdge-16-rect.right)),y:0});
       }else e.pan({x:Math.min(0,Math.max(leftEdge+16-rect.left,rightEdge-16-rect.right)),y:0});

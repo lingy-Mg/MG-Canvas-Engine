@@ -8,6 +8,7 @@ import {automationCommand} from "../features/automation-commands.ts";
 import {automationNode} from "../core/automation.ts";
 import {EditorSession} from "../session/editor.ts";
 import {objectFields} from "../core/automation-fields.ts";
+import {createGantt} from "../features/gantt.ts";
 
 await initJSEngine();
 const operations=JSON.parse(await readFile(new URL("../skills/mg-canvas-diagrams/examples/scope-orders.json",import.meta.url),"utf8"));
@@ -72,6 +73,25 @@ test("script-created bindings can be removed and reset with a new set of default
   assert.deepEqual({...automationNode(session.doc,"order").defaults},{qty:2});
   assert.deepEqual({...automationNode(session.doc,"order").data},{qty:2});
   assert.equal(objectFields(session.doc.objects.amount).value,"4");
+});
+
+test("JavaScript reads and edits a standalone Gantt chart without changing its task references",()=>{
+  const {session,apply}=setup(),chart=createGantt({x:25,y:40},"chart");
+  assert(session.commitEdit({label:"排期",patches:[{op:"putObject",value:chart}]},session.generation));
+  apply("setProgram",{source:`const chart=canvas.get("chart")
+    if (chart.kind !== "gantt" || chart.control) throw Error("wrong kind")
+    chart.text="项目排期"
+    chart.width+=22
+    chart.move(10,0)`});
+  const before=session.doc;
+  const sample=apply("previewAutomation",{event:"frame",time:.25,watch:["chart"]});
+  assert.equal(sample.watch.chart.kind,"gantt");assert.equal(sample.watch.chart.x,35);
+  assert.equal(session.doc,before);
+  apply("runAutomation");
+  const updated=objectFields(session.doc.objects.chart);
+  assert.equal(updated.text,"项目排期");assert.equal(updated.width,chart.width+22);
+  assert.deepEqual(session.doc.objects.chart.interaction,chart.interaction);
+  session.undo();assert.equal(session.doc,before);
 });
 
 test("fractional geometry remains transient and frame programs cannot be committed",()=>{

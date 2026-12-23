@@ -1,6 +1,6 @@
 import {tr} from "./i18n.ts";
 import {automationNode,type Program} from "../core/automation.ts";
-import {type BoardDocument,type BoardObject} from "../core/document.ts";
+import {isGantt,type BoardDocument,type BoardObject} from "../core/document.ts";
 import {automationCommand} from "../features/automation-commands.ts";
 import {executeJS,scriptInput,editable,type Clock,type Values} from "../features/automation-runtime.ts";
 import {initJSEngine} from "../features/js-engine.ts";
@@ -50,7 +50,7 @@ export function automationSession(host:Host){
       // Only derived geometry is displayed. A frame can never append history,
       // install a new object, change stored variables or run another event.
       for(const [id,value] of sample.fields){
-        if(!doc.objects[id]||value.interaction)throw Error(tr("动画帧仅可修改已有的非控件对象 · ")+id);
+        if(!doc.objects[id]||value.interaction&&!isGantt(value))throw Error(tr("动画帧仅可修改已有的非控件对象 · ")+id);
         if(objects.has(id))throw Error(tr("多个时间轴修改了同一元素 · ")+id);
       }
       for(const [id,value] of sample.fields)objects.set(id,value);

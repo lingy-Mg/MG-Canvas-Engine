@@ -1,9 +1,10 @@
 import {allocateId} from "../core/id.ts";
 import type {BoardObject,Connector,MindMap} from "../core/document.ts";
-import {controls,fields,validInteraction} from "../core/interactions.ts";
-import type {ControlKind,Field,Interaction,Reference} from "../core/interactions.ts";
+import {interactionKinds,fields,validInteraction} from "../core/interactions.ts";
+import type {Field,Interaction,Reference} from "../core/interactions.ts";
 import {bindCell} from "../core/binding-keys.ts";
 import {shapePreset,withFlowNodeLabel} from "./flow.ts";
+import {createGantt} from "./gantt.ts";
 import {members} from "./interaction-table.ts";
 import type {Handle,ScriptArgs} from "./interaction-table.ts";
 import {readField} from "./interaction-values.ts";
@@ -22,24 +23,28 @@ export function flag(a:ScriptArgs,i:number,fallback=false){
   if(typeof v!=="boolean")throw new Error("需要布尔参数");
   return v;
 }
-function acceptsField(kind:ControlKind,field:Field){
+function acceptsField(kind:Interaction["kind"],field:Field){
   if(kind==="checkbox"||kind==="switch"||kind==="button")return field==="completed"||field==="value";
   if(kind==="range"||kind==="number")return ["progress","duration","text","value"].includes(field);
   if(kind==="date")return ["date","endDate","text","value"].includes(field);
-  if(kind==="dates")return field==="date";
+  if(kind==="dates"||kind==="gantt")return field==="date";
   return true;
 }
 export function newControl(get:Lookup,a:ScriptArgs,task:boolean):BoardObject{
-  const offset=task?0:1,kind=task?"task":controls.find(k=>k===a.str(0));
+  const offset=task?0:1,kind=task?"task":interactionKinds.find(k=>k===a.str(0));
   const at={x:a.coord(1+offset),y:a.coord(2+offset)};
   const target=a.size>4?a.handle(4).ref:undefined;
   if(kind==="variable")throw new Error('新建单行输入请使用 control.create("text", 名称, x, y)');
   if(!kind||kind==="hotspot"||kind==="form")throw new Error("请选择可独立创建的控件类型");
-  const field=a.size>5?fields.find(k=>k===a.str(5)):!target&&kind!=="task"?"value":
+  const field=a.size>5?fields.find(k=>k===a.str(5)):kind==="gantt"?"date":!target&&kind!=="task"?"value":
     ["checkbox","switch","button","task"].includes(kind)?"completed":kind==="progress"||kind==="range"?"progress":
     kind==="date"||kind==="dates"?"date":"text";
   if(!field||!acceptsField(kind,field)||target&&readField(get,target,field)===undefined)throw new Error("目标字段不可用");
-  if(!target&&["button","progress","gantt","dates"].includes(kind)||kind==="task"&&target)throw new Error("请检查控件类型和绑定目标");
+  if(!target&&["button","progress","dates"].includes(kind)||kind==="task"&&target)throw new Error("请检查控件类型和绑定目标");
+  if(kind==="gantt"){
+    const chart=createGantt(at);
+    return {...chart,label:a.str(offset),interaction:{...chart.interaction,...(target?{target,field}:{})}};
+  }
   const options=a.size>6?a.str(6).split("|").map(s=>s.trim()):undefined;
   if(["radio","multi","select"].includes(kind)&&!options?.length)throw new Error("下拉与选择控件需要选项，用 | 分隔");
   const interaction:Interaction={kind,version:1,field,...(options?{options}:{}),...(target?{target}:kind==="checkbox"||kind==="switch"?{value:"false"}:{}),
@@ -49,7 +54,7 @@ export function newControl(get:Lookup,a:ScriptArgs,task:boolean):BoardObject{
 }
 export function bindControl(item:BoardObject,target:Reference,key:string,get:Lookup):BoardObject{
   const c=item.interaction;
-  if(!c||c.script||c.effects?.length||c.links||c.task||["form","hotspot","gantt"].includes(c.kind))
+  if(!c||c.script||c.effects?.length||c.links||c.task||["form","hotspot"].includes(c.kind))
     throw new Error("请选择没有附加动作的基础控件");
   const field=fields.find(f=>f===key);
   if(!field||readField(get,target,field)===undefined||!acceptsField(c.kind,field))throw new Error("该目标不支持控件字段");

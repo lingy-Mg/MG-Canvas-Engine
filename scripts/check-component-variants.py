@@ -21,7 +21,7 @@ def exercise(page, samples):
     widget = lambda key: page.locator(f'.mc-widget[data-id="{key}"]')
     field = lambda key: widget(key).locator("input")
     widgets = page.locator(".mc-widget")
-    expect(widgets).to_have_count(88)
+    expect(widgets).to_have_count(86)
     expect(page.locator('.mc-widget[data-state="invalid"]')).to_have_count(0)
     visible = widgets.evaluate_all("""nodes => nodes.map(n=>{
         const box=n.querySelector(".mc-face"), choices=n.querySelector(".mc-options");
@@ -30,7 +30,7 @@ def exercise(page, samples):
                 new Set(labels.map(l=>l.offsetTop)).size,
                 !choices||choices.scrollHeight<=choices.clientHeight+1];
     })""")
-    assert len({(kind, style) for _,kind,style,*_ in visible}) == 68
+    assert len({(kind, style) for _,kind,style,*_ in visible}) == 66
     for key,kind,style,layout,lines,fits in visible:
         c = samples[key]
         assert (kind,style,layout)==(c["kind"],c["settings"]["variant"],c["settings"].get("layout")), key
@@ -59,10 +59,8 @@ def exercise(page, samples):
     expect(field("switch0")).not_to_be_checked()
     widget("checkbox2").locator("label").click()
     expect(field("task2")).to_be_checked()
-    expect(widget("gantt1")).to_contain_text("100%")
     field("date1").fill("2027-03-10")
     expect(field("dates1").first).to_have_value("2027-03-10")
-    expect(widget("gantt0")).to_contain_text("2027-03-10 至 2027-03-15")
     expect(widget("build2")).to_have_attribute("data-kind","text")
     field("build2").fill("v3.9")
     field("build2").press("Enter")
@@ -128,7 +126,7 @@ def check():
         overview.context.set_offline(True)
         overview.on("pageerror",lambda error: errors.append(str(error)))
         overview.goto(offline.as_uri())
-        expect(overview.locator(".mc-widget")).to_have_count(88,timeout=5000)
+        expect(overview.locator(".mc-widget")).to_have_count(86,timeout=5000)
         expect(overview.locator('#view-zoom')).to_contain_text(re.compile(r"(?:1[5-9]|2[0-9]|3[0-4])%"))
         expect(overview.locator('.mc-widget[data-id="multicolumn1"]').get_by_label("图")).to_be_checked()
         expect(overview.locator('.mc-widget[data-id="switch0"]').get_by_role("switch")).to_be_visible()
@@ -138,7 +136,7 @@ def check():
         exercise(page,{op["id"]:op["config"] for op in ops if op["op"]=="control"})
         assert not errors, errors
         browser.close()
-        print("Verified 88 native controls, 68 base variants, linked version fields, row/column/grid bindings, stepper, form, naming and appearance")
+        print("Verified 86 native controls, 66 base variants, linked version fields, row/column/grid bindings, stepper, form, naming and appearance")
 
 
 if __name__=="__main__":

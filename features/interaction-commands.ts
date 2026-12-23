@@ -9,7 +9,8 @@ import {controlWrites,impacts,lookup,transactionFor,watchRules} from "./interact
 import type {Write} from "./interaction-edits.ts";
 import {controlField} from "./interaction-values.ts";
 import {componentCode,componentSource,pruneModuleAliases,usesObjectSyntax} from "./component-code.ts";
-import {isComponent} from "./components.ts";
+import {isComponentOrGantt} from "./components.ts";
+import {isGantt} from "./gantt.ts";
 import {makeControl,checkProgram,trialProgram,mapTableRecords,reviewRecords} from "./interaction-ai.ts";
 import type {BoardPlanner} from "./interaction-planner.ts";
 import type {Transaction} from "../core/history.ts";
@@ -48,7 +49,7 @@ export function interactionOperation(doc:BoardDocument,op:Record<string,unknown>
   if(topicId&&(owner.kind!=="mindmap"||!owner.topics[topicId]))throw new Error("主题不存在");
   if(op.op==="reviewRecords")return reviewRecords(doc,owner,op,put,available);
   if(op.op==="mapRecords")return mapTableRecords(doc,owner,op,put,available);
-  if(op.op!=="control"&&op.op!=="inspectInteraction"&&(!isComponent(owner)||topicId!==undefined))
+  if(op.op!=="control"&&op.op!=="inspectInteraction"&&(!isComponentOrGantt(owner)||topicId!==undefined))
     throw new Error("仅独立组件可设置或触发动作。请用 control 新建组件，将画板对象作为目标");
   const raw=entry(owner.interaction,topicId),c=raw&&single(raw);
   const basic={id,...(topicId?{topicId}:{})};
@@ -72,6 +73,7 @@ export function interactionOperation(doc:BoardDocument,op:Record<string,unknown>
   }
   if(op.op==="configureInteraction"||op.op==="configureScript"||op.op==="control"){
     if(!validInteraction(config)||config.definition||config.parts||config.kind==="hotspot"||config.sourceTopic||config.hotspots||config.outputs||config.links)throw new Error("请提供单项配置，映射和运行结果由引擎管理");
+    if(c&&isGantt(owner)!==(config.kind==="gantt"))throw new Error("甘特图和可编程控件不能相互转换");
     if(config.kind==="variable"&&c?.kind!=="variable")throw new Error("新建单行输入请使用 kind: text，通过 .value 读写内容");
     if(op.op!=="configureInteraction"&&config.script&&usesObjectSyntax(config.script)){
       config=componentCode(doc,id,config,config.script);

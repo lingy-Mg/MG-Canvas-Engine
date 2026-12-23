@@ -1,5 +1,5 @@
 import type {BoardDocument,BoardObject} from "../core/document.ts";
-import {isId,isRecord} from "../core/document.ts";
+import {isGantt,isId,isRecord} from "../core/document.ts";
 import type {Program,Variables} from "../core/automation.ts";
 import {automationNode} from "../core/automation.ts";
 import {scopeParents,scopeMembers} from "./automation-scopes.ts";
@@ -186,7 +186,7 @@ export function scriptInput(doc:BoardDocument,p:Program,access:Access){
 /** Live geometry is fractional. It never goes through the integer-only
  * persistence codec. Keep frame writes limited to drawing properties. */
 function frameFields(base:BoardObject,changed:Values){
-  if(base.interaction)throw Error("动画帧只能修改非控件的外观");
+  if(base.interaction&&!isGantt(base))throw Error("动画帧只能修改非控件的外观");
   for(const [field,v] of Object.entries(changed)){
     if(field==="text"&&String(v).length<=4096)continue;
     if(["x","y","rotation"].includes(field)&&typeof v==="number"&&Math.abs(v)<=1e7)continue;

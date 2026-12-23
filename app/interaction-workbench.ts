@@ -8,7 +8,8 @@ import {openProgramStudio} from "./program-studio.ts";
 import {openComponents} from "./component-drawer.ts";
 import {componentSurface} from "./component-surface.ts";
 import {timelineScript} from "../features/interaction-animation.ts";
-import {isComponent} from "../features/components.ts";
+import {isComponent,isComponentOrGantt} from "../features/components.ts";
+import {isGantt} from "../core/document.ts";
 import {entries,getEntry,ownerId,topicOf} from "../features/interaction-entries.ts";
 import {compileExtended} from "./interaction-runner.ts";
 import {planCommands} from "../features/interaction-planner.ts";
@@ -26,7 +27,7 @@ import type {Activity,Write} from "../features/interaction-edits.ts";
 import {manage} from "./interaction-manager.ts";
 import {tableLinks} from "./interaction-table-links.ts";
 import {configure} from "./interaction-config.ts";
-import {openGantt} from "./interaction-gantt.ts";
+import {openGantt,openChart} from "./interaction-gantt.ts";
 import {authorizeScripts,evaluateScript} from "./interaction-runner.ts";
 import {componentName} from "../features/component-catalog.ts";
 import {btn,dialog,el,input,labelled,names,row} from "./interaction-ui.ts";
@@ -40,6 +41,16 @@ export {sampleAppSheet} from "../features/interaction-snapshot.ts";
 declare const __INTERACTION_STYLES__:string;
 let installed=false;
 const workbenches=new WeakMap<Host["editor"],ReturnType<typeof mount>>();
+function applyFields({editor:e}:Host,commit?:(tx:Transaction)=>void):Apply{
+  return (writes,label)=>{
+    if(writes.some(({target:{id}})=>!e.doc.objects[id]||e.isHidden(id)||e.isLocked(id)))throw new Error(tr("目标已删除、锁定或隐藏"));
+    const tx=transactionFor(lookup(e.doc),writes,label);
+    if(!tx.patches.length)return false;
+    if(commit)commit(tx);
+    else if(!e.commitEdit(tx,e.generation))throw new Error(tr("画板未更新，请检查输入、锁定或隐藏状态"));
+    return true;
+  };
+}
 export function openWorkbench(source:WorkbenchSource,request:Request){
   if(!installed){
     const sheet=new CSSStyleSheet();
@@ -48,6 +59,14 @@ export function openWorkbench(source:WorkbenchSource,request:Request){
     installed=true;
   }
   let workbench=workbenches.get(source.editor);
+  // Only legacy windows with an explicit open script need the preview runtime.
+  const item=request.kind==="gantt"&&request.id?source.editor.doc.objects[request.id]:undefined;
+  const scripted=source.editor.programmingEnabled&&isGantt(item)&&item.interaction.command==="script"&&item.interaction.script;
+  if(request.kind==="gantt-settings"||request.kind==="gantt"&&!scripted){
+    const host=workbenchHost(source);
+    openChart(host,request,applyFields(host));
+    return workbench?.read;
+  }
   // The material library works independently, including when programming
   // is switched off. Do not mount control surfaces or a program session.
   if(!source.editor.programmingEnabled&&(request.palette||request.kind)){
@@ -76,14 +95,10 @@ function mount(host:Host){
     traces.clear();host.mask();e.prepareInteraction=undefined;
   }
   signal.addEventListener("abort",reset,{once:true});
-  const apply:Apply=(writes,label)=>{
-    if(writes.some(w=>!available(w.target.id)))throw new Error(tr("目标已删除、锁定或隐藏"));
-    const tx=transactionFor(lookup(e.doc),writes,label);
-    if(!tx.patches.length)return false;
+  const apply=applyFields(host,tx=>{
     reason="";
     if(!e.commitEdit(tx,e.generation))throw new Error(reason||tr("画板未更新，请检查输入、锁定或隐藏状态"));
-    return true;
-  };
+  });
   let capture:Write[]|undefined;
   const collect=(entry:Activity,writes:readonly Write[])=>{
     if(capture){if(entry.count)capture.push(...writes.slice(-entry.count));}
@@ -116,12 +131,9 @@ function mount(host:Host){
   const run=async(key:string,preview=false,inline?:{value:string;end?:string})=>{
     const doc=e.doc,id=ownerId(key),c=getEntry(doc,key);
     if(signal.aborted)return;
-    if(!e.programmingEnabled){
-      if(c?.kind==="gantt"&&available(id))gantt(c);
-      return;
-    }
+    if(!e.programmingEnabled)return;
     try{
-      if(!c||key!==id||!isComponent(doc.objects[id])||!available(id)||c.disabled)throw new Error(tr("控件未启用、已锁定或隐藏"));
+      if(!c||key!==id||!isComponentOrGantt(doc.objects[id])||!available(id)||c.disabled)throw new Error(tr("控件未启用、已锁定或隐藏"));
       if(["progress","display"].includes(c.kind)&&c.command!=="script")return;
       const get=lookup(doc);
       if(!enabled(get,id,c)||c.settings?.readOnly||c.settings?.feedback==="loading")throw new Error(tr("控件只读或条件不满足"));
@@ -198,7 +210,7 @@ function mount(host:Host){
                 confirmed.commit();
                 if(staged.generated.length)rememberGenerated(doc,after,staged.generated);
                 d.close();
-                if(c.kind==="gantt")gantt(c);
+                if(c.kind==="gantt")openChart(host,{kind:"gantt",id,point:request.point},apply);
                 if(staged.request){
                   const {action,attachment}=staged.request;
                   if(!host.request(action,attachment))report(tr("工作台操作在当前平台不可用，或请先结束正在进行的编辑"));
@@ -230,6 +242,7 @@ function mount(host:Host){
               if(doc!==e.doc||activation!==e.prepareInteraction||!available(id)||locks!==e.lockRevision||visibility!==e.visibilityRevision||revision!==e.history.revision)
                 throw new Error(tr("画板或权限已变化，请重新预演"));
               apply(writes,tr("执行控件脚本"));d.close();
+              if(c.kind==="gantt")openChart(host,{kind:"gantt",id,point:request.point},apply);
             }catch(err){d.error(err);}
           },"primary"));
         }catch(err){d.error(err);}
@@ -265,9 +278,7 @@ function mount(host:Host){
       });
     }catch(error){report((error as Error).message);}
   };
-  const gantt=(control?:Interaction)=>openGantt(host,apply,()=>{
-    configure({host,request:{point:request.point},run,newTask:true});
-  },control?.target,control);
+  const gantt=(control?:Interaction)=>openGantt(host,apply,request.point,control);
   const advanced=(id?:string,seed?:Interaction)=>{
     if(id&&!isComponent(e.doc.objects[id]))return report(tr("请先选择独立组件"));
     configure({host,request:{point:request.point,id},run,seed});
@@ -398,7 +409,7 @@ function mount(host:Host){
         install(e.doc,programs);
       },
       run:(id,value,end)=>void run(id,false,value===undefined?undefined:{value,end}),
-      advanced,list,table:()=>tableLinks(host,enable),gantt:()=>gantt(),
+      advanced,list,table:()=>tableLinks(host,enable),
       authorize:startRules,revoke:()=>install(e.doc),authorized:id=>id?!!authorization?.has(id):!!authorization?.size
     });
   host.canvas.addEventListener("mg-open-components",()=>openComponents(host,true),{signal});
@@ -406,7 +417,8 @@ function mount(host:Host){
   function open(next:Request){
     request=next;
     if(!e.programmingEnabled)return;
-    if(request.kind==="automation")openProgramStudio(host,automation,next.id);
+    if(request.kind==="gantt"&&next.id)void run(next.id);
+    else if(request.kind==="automation")openProgramStudio(host,automation,next.id);
     else if(request.kind==="components")openComponents(host,true);
     else if(request.kind==="restore")openComponents(host,false,true);
     else if(request.palette)surface.toggle();

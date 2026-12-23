@@ -1,13 +1,13 @@
 import {localToWorld,screenToWorld,worldToLocal,worldToScreen} from "../core/geometry.ts";
 import type {Box,Camera,Point,PortId,ShapeKind} from "../core/geometry.ts";
 import type {ShapeObject} from "../core/document.ts";
-import {isComponent} from "../features/components.ts";
+import {isComponentOrGantt} from "../features/components.ts";
 import type {ResizeHandle} from "./resize.ts";
 
 /** Flow nodes only. Cards share kind:"shape" but have their own editing grips. */
 export type NodeBox=Box&{kind:"shape";shape:ShapeKind;cornerRadius:number;content?:never};
 export function isNodeBox(box:Box&{kind?:string;content?:unknown}):box is NodeBox{
-  return box.kind==="shape"&&box.content===undefined&&!isComponent(box as ShapeObject);
+  return box.kind==="shape"&&box.content===undefined&&!isComponentOrGantt(box as ShapeObject);
 }
 export type NodeControl=ResizeHandle|"rotate";
 export type NodeFeedback=Readonly<{box:NodeBox;touch:boolean;turn:boolean;hot?:NodeControl;resizing:boolean}>;

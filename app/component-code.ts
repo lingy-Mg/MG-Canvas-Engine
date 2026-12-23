@@ -132,7 +132,6 @@ export function codeSection(host:Host,item:Component,actions:ComponentActions,dr
   const sample=c.kind==="button"?'task.complete(object("主题01"))':
     ["switch","checkbox"].includes(c.kind)?'bind(object("主题01").completed)':
     c.kind==="progress"||c.kind==="range"?'bind(object("任务01").progress)':
-    c.kind==="gantt"?'bind(object("任务01").date)':
     c.kind==="form"||c.kind==="task"?'content.set(object("便签01"), "已更新")':'bind(object("便签01").text)';
   code.placeholder=sample;
   const save=btn(tr("保存脚本"),()=>void commit(),"mc-link");
@@ -141,7 +140,7 @@ export function codeSection(host:Host,item:Component,actions:ComponentActions,dr
   publish.hidden=!c.definition;
   const hint=el("p",timelineScript(c)?"":
     c.kind==="button"?tr("用 app() 组织状态和事件，或用 timeline(秒数) 播放动画。"):
-    ["progress","display","gantt"].includes(c.kind)?tr("点击动作会先预演。"):tr("值提交后运行，可用 event.old 和 event.value。"));
+    ["progress","display"].includes(c.kind)?tr("点击动作会先预演。"):tr("值提交后运行，可用 event.old 和 event.value。"));
   const intro=el("p",tr("首行用 bind 共享一个字段。对象可写编号或名称。"));
   const note=el("p","","mc-script-scope");
   const draft=el("small","","mc-draft-badge");
@@ -166,7 +165,7 @@ export function codeSection(host:Host,item:Component,actions:ComponentActions,dr
   function refresh(){
     const changed=conflict||code.value!==original;
     save.textContent=!code.value.trim()?tr("清除脚本与绑定"):legacy||c.definition?tr("仅保存为独立脚本"):
-      !["button","progress","display","gantt"].includes(c.kind)&&code.value.split("\n").some(line=>line.trim()&&!line.trim().startsWith("bind("))?tr("保存并启用"):tr("保存");
+      !["button","progress","display"].includes(c.kind)&&code.value.split("\n").some(line=>line.trim()&&!line.trim().startsWith("bind("))?tr("保存并启用"):tr("保存");
     save.disabled=failed||conflict||!changed;
     publish.disabled=save.disabled||!code.value.trim();
     reset.hidden=!changed||failed;

@@ -28,27 +28,27 @@ import {evaluateScript} from "./interaction-runner.ts";
 const commands=localized(()=>({complete:tr("完成任务"),reopen:tr("重开任务"),toggle:tr("切换完成 / 开关"),set:tr("设置"),append:tr("追加文字"),
   replace:tr("替换文字"),cycle:tr("下一选项"),reset:tr("恢复默认值"),milestone:tr("设为里程碑"),locate:tr("定位目标"),outline:tr("切换至主题大纲"),focus:tr("聚焦输入控件"),filter:tr("打开并筛选甘特图"),gantt:tr("打开甘特图"),child:tr("新增子任务"),add:tr("数值增加"),shift:tr("平移天数"),clear:tr("清空"),script:tr("运行脚本…")}));
 const toggle=(node:HTMLElement,visible:boolean)=>{node.hidden=!visible;};
-type Options={host:Host;request:Request;run:(id:string,preview?:boolean)=>void;newTask?:boolean;seed?:Interaction};
+type Options={host:Host;request:Request;run:(id:string,preview?:boolean)=>void;seed?:Interaction};
 export function configure(optionsIn:Options){
-  const {host,request,run,newTask,seed}=optionsIn;
+  const {host,request,run,seed}=optionsIn;
   const e=host.editor,doc=e.doc,generation=e.generation;
   const item=request.id?doc.objects[request.id]:undefined;
-  if(request.id&&!isComponent(item)||seed?.kind==="hotspot")return host.notify(tr("只能编辑独立组件"),true);
+  if(request.id&&!isComponent(item)||seed?.kind==="hotspot"||seed?.kind==="gantt")return host.notify(tr("只能编辑独立组件"),true);
   const savedConfig=item?.interaction,key=item?.id??"",existing=seed??savedConfig;
   if(existing?.kind==="variable"&&savedConfig?.kind!=="variable")return host.notify(tr("此旧版模板仅可用于原组件"),true);
-  const d=dialog(host,newTask?tr("新增任务"):tr("组件高级设置"),"mc-advanced-panel");
-  const preset=existing?.kind??(newTask?"task":"button");
+  const d=dialog(host,tr("组件高级设置"),"mc-advanced-panel");
+  const preset=existing?.kind??"button";
   if(existing?.template)d.body.append(el("small",existing.template.name+" · v"+existing.template.version));
   const types=Object.fromEntries(families.filter(f=>f.entry.variant==="default").map(f=>[f.entry.kind,f.label]));
   const control=choose(item&&existing?{[preset]:componentName(existing)}:types,preset);
-  control.disabled=!!item||!!newTask;
-  const label=input(item?.kind==="shape"?item.label:newTask?"新任务":tr("确认完成"));
+  control.disabled=!!item;
+  const label=input(item?.kind==="shape"?item.label:tr("确认完成"));
   const labelRow=labelled(tr("显示名称"),label);
   const command=choose(commands,existing?commandKind(existing):"complete");
   const target=codeReference(host,existing?.target,tr("目标表达式"));
   const field=choose(names,existing?controlField(existing):"completed");
   const value=el("textarea");value.rows=2;value.value=existing?.value??"";
-  const prefs=preferences(existing?.settings,preset==="gantt");
+  const prefs=preferences(existing?.settings);
   const options=el("textarea");options.rows=3;options.value=existing?.options?.map((id,i)=>{
     const p=existing!.settings,match=p?.match?.[i],text=p?.labels?.[i];
     return id+(match||text?"|"+(text??""):"")+(match?"|"+match:"");
@@ -117,14 +117,11 @@ export function configure(optionsIn:Options){
   script.value=existing?.script??'require(target.status != "blocked", "请先解除阻塞")\ntask.complete(target)';
   const scripting=el("div","","mi-block"),aliasRows=el("div","","mi-block");
   const alias=input("","text",tr("例如 note")),aliasPicker=codeReference(host,undefined,tr("对象表达式"));
-  const branches=new Set(existing?.settings?.branches);
   const renderAliases=()=>{
     aliasRows.replaceChildren();
     for(const [name,ref] of aliases){
-      const dynamic=input("","checkbox");dynamic.checked=branches.has(name);
-      dynamic.onchange=()=>{if(dynamic.checked)branches.add(name);else branches.delete(name);};
       aliasRows.append(row(el("span",name+" → "+(ref.topicId??ref.id)+" "+(readField(lookup(doc),ref,"text")??"").slice(0,25),"mi-side"),
-      ...(existing?.kind==="gantt"?[labelled(tr("包含子任务"),dynamic)]:[]),btn(tr("移除"),()=>{aliases.delete(name);branches.delete(name);renderAliases();})));
+        btn(tr("移除"),()=>{aliases.delete(name);renderAliases();})));
     }
     aliasRows.hidden=!aliases.size;
   };
@@ -240,17 +237,17 @@ export function configure(optionsIn:Options){
     }
     if(button&&["complete","reopen","toggle"].includes(command.value))field.value=command.value==="toggle"&&dest&&
       readField(lookup(doc),dest,"completed")===undefined?"value":"completed";
-    if(k==="dates"||k==="gantt"||button&&["shift","milestone"].includes(command.value))field.value="date";
+    if(k==="dates"||button&&["shift","milestone"].includes(command.value))field.value="date";
     if(button&&["cycle","reset"].includes(command.value))field.value="value";
     if(button&&["locate","child","gantt","outline","focus","filter"].includes(command.value))field.value="text";
     const isScript=button&&command.value==="script";
     if(!button||["set","append","replace","add","clear"].includes(command.value))
       compatible(field,target.read(),k!=="display",check?["completed","value"]:undefined);
     toggle(target.box,!["form","task"].includes(k));
-    toggle(cmdLabel,button);toggle(fieldRow,!["task","dates","form","gantt"].includes(k)&&(!button||!["complete","reopen","toggle","shift","script","focus","outline","filter","child","gantt","locate","reset","cycle","milestone"].includes(command.value)));
+    toggle(cmdLabel,button);toggle(fieldRow,!["task","dates","form"].includes(k)&&(!button||!["complete","reopen","toggle","shift","script","focus","outline","filter","child","gantt","locate","reset","cycle","milestone"].includes(command.value)));
     toggle(range,k==="range"||k==="number");toggle(optionsRow,["select","radio","multi"].includes(k));toggle(sourceOptions.box,!optionsRow.hidden);
-    toggle(valueRow,button?["set","append","add","shift","replace","filter"].includes(command.value):!target.read()&&!check&&!["display","progress","dates","form","gantt"].includes(k));
-    toggle(autoLine,!isScript&&!["task","form","gantt"].includes(k));toggle(scripting,isScript||!autoLine.hidden&&automatic.checked);toggle(effects,!isScript&&k!=="gantt"&&!!existing?.effects?.length);
+    toggle(valueRow,button?["set","append","add","shift","replace","filter"].includes(command.value):!target.read()&&!check&&!["display","progress","dates","form"].includes(k));
+    toggle(autoLine,!isScript&&!["task","form"].includes(k));toggle(scripting,isScript||!autoLine.hidden&&automatic.checked);toggle(effects,!isScript&&!!existing?.effects?.length);
     refs.open=aliases.size>0;
     d.message.textContent="";
   }
@@ -301,7 +298,7 @@ export function configure(optionsIn:Options){
       if(!parameters||typeof parameters!=="object"||Array.isArray(parameters))throw new Error(tr("参数应为 JSON 对象"));
       if(ref?.lost)throw new Error(tr("请重新指定失效的绑定目标"));
       if(!ref&&button&&!isScript&&cmd!=="toggle")throw new Error(tr("请先选择操作目标"));
-      if((kind==="gantt"||cmd==="gantt"||cmd==="filter")&&[...(ref?[ref]:[]),...aliases.values()].some(t=>readField(lookup(doc),t,"date")===undefined))
+      if((cmd==="gantt"||cmd==="filter")&&[...(ref?[ref]:[]),...aliases.values()].some(t=>readField(lookup(doc),t,"date")===undefined))
         throw new Error(tr("甘特图只能引用脑图任务或独立任务"));
       if(cmd==="focus"&&(!ref||!doc.objects[ref.id].interaction))throw new Error(tr("请选择输入控件"));
       if((cmd==="child"||cmd==="outline")&&(!ref?.topicId||ref.columnId))throw new Error(tr("请选择父主题"));
@@ -315,7 +312,8 @@ export function configure(optionsIn:Options){
       if(liveOptions&&(onChange||isScript||e.isLocked(liveOptions.id)||e.isHidden(liveOptions.id)))throw new Error(tr("动态选项需要可用的表格和无脚本选择控件"));
       const entries=liveOptions?columnOptions(lookup(doc),liveOptions,kind==="multi").map(v=>[v]):optionsRow.hidden?[]:options.value.split("\n").map(s=>s.trim()).filter(Boolean).map(s=>s.split("|").map(x=>x.trim()));
       if(entries.some(([k])=>!k||kind==="multi"&&k.includes("、")))throw new Error(tr("请检查选项编号，多选编号不能包含顿号"));
-      const prefsValue={...settings,...(branches.size?{branches:[...branches]}:{}),...(entries.some(r=>r[1])?{labels:entries.map(r=>r[1]??"")} :{}),
+      const branches=existing?.settings?.branches?.filter(name=>aliases.has(name));
+      const prefsValue={...settings,...(branches?.length?{branches}:{}),...(entries.some(r=>r[1])?{labels:entries.map(r=>r[1]??"")} :{}),
         ...(entries.some(r=>r[2])?{match:entries.map(r=>r[2]??"")}:{})};
       if(kind==="form"&&actions.some(a=>!a.click))throw new Error(tr("表单动作请选择「本控件提交」"));
       const useV2=!!liveOptions||!!existing?.links||(isScript||onChange)&&(extended.checked||!!retain.value||usesOperations(script.value));
@@ -368,7 +366,7 @@ export function configure(optionsIn:Options){
       if(doc!==e.doc||d.signal.aborted)throw new Error(tr("画板已更新，请重新打开联动面板"));
       const id=item?.id??allocateId("control");
       const next:BoardObject=item?replaceEntry({...item,...(item.kind==="shape"?{label:label.value}:{})},undefined,config):
-        {kind:"shape",shape:"rect",id,label:label.value,width:kind==="gantt"?394:178,height:kind==="gantt"?192:46,rotation:0,cornerRadius:9,
+        {kind:"shape",shape:"rect",id,label:label.value,width:178,height:46,rotation:0,cornerRadius:9,
           fill:button?"#FFE9DA":"#F6F9FE",stroke:button?"#E37E42":"#88A6D1",interaction:config,
           at:{x:Math.round(request.point.x-89),y:Math.round(request.point.y-23)}};
       const committed=e.commitEdit({label:tr("配置控件与联动"),patches:[{op:"putObject",value:next}]},generation,[id]);

@@ -2,6 +2,7 @@ import {language,tr} from "./i18n.ts";
 import type {ObjectSection} from "./text-format-bar.ts";
 import type {GeometryProperties} from "./geometry-properties.ts";
 import type {BoardObject} from "../core/document.ts";
+import {isGantt} from "../features/gantt.ts";
 
 const icons:Record<BoardObject["kind"],string>={
   shape:"shapes",connector:"connect",mindmap:"mind",text:"text",image:"image",attachment:"file",
@@ -9,6 +10,7 @@ const icons:Record<BoardObject["kind"],string>={
 };
 export function propertyIcon(item?:BoardObject){
   if(!item)return "select-all";
+  if(isGantt(item))return "table";
   if(item.kind==="shape")return item.content?(item.content.kind==="sticky"?"sticky":"document"):item.shape;
   return icons[item.kind];
 }

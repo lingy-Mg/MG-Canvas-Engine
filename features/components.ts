@@ -1,4 +1,4 @@
-import type {BoardObject,ShapeObject} from "../core/document.ts";
+import {isGantt,type BoardObject,type GanttObject,type ShapeObject} from "../core/document.ts";
 import type {Interaction,ControlKind,Reference,Field} from "../core/interactions.ts";
 import type {Point} from "../core/geometry.ts";
 import {readField,type Lookup} from "./interaction-values.ts";
@@ -7,9 +7,14 @@ export type ComponentKind=Exclude<ControlKind,"hotspot">;
 // Old documents may still contain a variable object with a stable script identity.
 export type InsertKind=Exclude<ComponentKind,"variable">;
 export type Component=ShapeObject&{interaction:Interaction&{kind:ComponentKind}};
-// Ordinary shapes, cards, connectors, topic hotspots and table links never own a live input.
+// Both the chart and standalone controls use a shape with a binding in older files.
+// Neither is a flow node. Only controls belong to the programming inspector.
+export function isComponentOrGantt(item?:BoardObject):item is Component|GanttObject{
+  return isComponent(item)||isGantt(item);
+}
 export function isComponent(item?:BoardObject):item is Component{
-  return !!item&&item.kind==="shape"&&!item.content&&!item.assetId&&!!item.interaction&&item.interaction.kind!=="hotspot"&&!item.interaction.sourceTopic;
+  return item?.kind==="shape"&&!item.content&&!item.assetId&&!!item.interaction&&
+    item.interaction.kind!=="hotspot"&&item.interaction.kind!=="gantt"&&!item.interaction.sourceTopic;
 }
 
 // Older CLI and desktop presets use these light fills for the theme default.
@@ -43,21 +48,20 @@ export const presets:Record<InsertKind,[string,number,number,Partial<Interaction
   task:["待完成的任务",224,48,{task:{}}],
   progress:["进度",256,50,{value:"60"}],
   display:["文本",220,48,{value:"待更新"}],
-  form:["填写表单",184,48],
-  gantt:["任务甘特图",394,192]
+  form:["填写表单",184,48]
 };
 
 export function newComponent(kind:InsertKind,id:string,at:Point):Component{
   const [label,width,height,config]=presets[kind];
   const {fill,stroke}=skins[kind==="button"||kind==="form"?1:0];
-  const group=["button","task","gantt","display","progress"].includes(kind)?{}:{settings:{group:"表单 1"}};
+  const group=["button","task","display","progress"].includes(kind)?{}:{settings:{group:"表单 1"}};
   return {id,at,kind:"shape",shape:"rect",label,width,height,fill,stroke,rotation:0,cornerRadius:10,
     interaction:{version:1,...group,...config,kind}};
 }
 
 export function targetFields(get:Lookup,kind:ComponentKind,ref:Reference):Field[]{
   const allowed:Field[]=kind==="checkbox"||kind==="switch"?["completed","value"]:
-    kind==="dates"||kind==="gantt"?["date"]:kind==="date"?["date","endDate","value","text"]:
+    kind==="dates"?["date"]:kind==="date"?["date","endDate","value","text"]:
     kind==="progress"||kind==="range"||kind==="number"?["progress","value","duration","text"]:
     kind==="select"||kind==="radio"?["status","value","priority","owner","text","tags"]:
     kind==="multi"?["tags","value","text"]:kind==="display"?["text","value","count","status","progress","owner","priority","date","endDate","duration","tags","note"]:

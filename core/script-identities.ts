@@ -13,16 +13,16 @@ const kinds={shape:"流程图",connector:"连线",mindmap:"脑图",text:"文字"
   ink:"笔迹",path:"路径",table:"表格",calendar:"日历",section:"区域框"} satisfies Record<BoardObject["kind"],string>;
 const controls={button:"按钮",checkbox:"复选框",switch:"开关",select:"下拉框",radio:"单选",multi:"多选",
   text:"输入框",textarea:"多行输入",number:"数字框",range:"滑块",date:"日期",dates:"日期范围",
-  task:"任务",progress:"进度条",display:"动态文本",variable:"共享变量",form:"表单",gantt:"甘特图"
+  task:"任务",progress:"进度条",display:"动态文本",variable:"共享变量",form:"表单"
 } satisfies Record<Exclude<ControlKind,"hotspot">,string>;
-const types=new Set([...Object.values(kinds),...Object.values(controls),"便签","文档","主题"]);
+const types=new Set([...Object.values(kinds),...Object.values(controls),"甘特图","便签","文档","主题"]);
 
 export function scriptType(item:BoardObject){
   if(item.kind==="shape"){
     if(item.content)return item.content.kind==="sticky"?"便签":"文档";
     if(item.assetId)return "图片";
     const c=item.interaction;
-    if(c&&c.kind!=="hotspot"&&!c.sourceTopic)return controls[c.kind];
+    if(c&&c.kind!=="hotspot"&&!c.sourceTopic)return c.kind==="gantt"?"甘特图":controls[c.kind];
   }
   return kinds[item.kind];
 }

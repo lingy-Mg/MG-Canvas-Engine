@@ -8,7 +8,9 @@ import { allocateId } from "../core/id.ts";
 import {scheduleRows} from "../features/mindmap-schedule.ts";
 import {MAX_MIND_DIMENSION_TITLE,validDimensionTitle} from "../core/mind-structure.ts";
 import {cellAt,createTable} from "../features/table.ts";
-import {isComponent,newComponent} from "../features/components.ts";
+import {isComponent,isComponentOrGantt} from "../features/components.ts";
+import {createGantt,isGantt} from "../features/gantt.ts";
+import {ganttProperties} from "./gantt-properties.ts";
 import {createSection,sectionAround,sectionContains,sectionContent} from "../features/sections.ts";
 import {DEFAULT_SECTION_TITLE,type SectionObject} from "../core/section.ts";
 import {hitTableDivider} from "../features/table-geometry.ts";
@@ -1112,7 +1114,7 @@ function showMindPanel(form:HTMLElement,sections:readonly {key:string;label:stri
 function syncPropertyHeading(){
   const item=editor.selectedIds.length===1&&editor.selection?editor.doc.objects[editor.selection]:undefined;
   const batch=editor.selectedElementCount>1,topics=batch&&editor.selectedIds.every(id=>editor.doc.objects[id].kind==="mindmap");
-  const kind=!item||batch?tr("选区"):isComponent(item)?tr("组件"):item.kind==="mindmap"?tr("脑图"):isCard(item)?item.content.kind==="sticky"?tr("便签"):tr("文档"):names[item.kind];
+  const kind=!item||batch?tr("选区"):isGantt(item)?tr("甘特图"):isComponent(item)?tr("组件"):item.kind==="mindmap"?tr("脑图"):isCard(item)?item.content.kind==="sticky"?tr("便签"):tr("文档"):names[item.kind];
   const caption=batch?editor.selectedElementCount+(topics?tr(" 个主题"):tr(" 个元素")):
     item?.kind==="mindmap"?item.topics[focusedMapTopic(item)?.topicId??item.rootId].text:
     item?.kind==="table"?tableScope(item,tables.range):
@@ -1170,7 +1172,7 @@ function updateSelectionControls(change?:ChangeSet) {
     new Map(editor.selectedIds.map(id=>[id,[...(editor.selectedTopics.get(id)??Object.keys((editor.doc.objects[id] as MindMap).topics))]])):undefined;
   // Marquee selections often include the connecting lines. Label edits still target only the nodes.
   const nodeIds=desktop&&!editor.selectionLocked&&editor.selectedIds.every(id=>{
-    const value=editor.doc.objects[id];return value.kind==="connector"||value.kind==="shape"&&!isCard(value)&&!isComponent(value);
+    const value=editor.doc.objects[id];return value.kind==="connector"||value.kind==="shape"&&!isCard(value)&&!isComponentOrGantt(value);
   })?editor.selectedIds.filter(id=>editor.doc.objects[id].kind==="shape"):[];
   if(nodeIds.length){
     const mixed=nodeIds.length!==editor.selectedIds.length;
@@ -1210,6 +1212,10 @@ function updateSelectionControls(change?:ChangeSet) {
           const value=editor.doc.objects[item.id];if(isCard(value))startCard(value);
         });
       }
+    }else if(isGantt(item)){
+      inspectorDraft=ganttProperties(editor,item,enabled,()=>openInteractions(false,"gantt-settings",item.id));
+      add("gantt",tr("甘特图"),inspectorDraft.form);
+      shortcut("edit",tr("打开甘特图"),()=>openInteractions(false,"gantt",item.id));
     }else if(item.kind==="calendar"){
       inspectorDraft=calendarProperties(editor,item,enabled);
       add("calendar",tr("日历"),inspectorDraft.form);
@@ -1606,7 +1612,7 @@ function dragSnapHint():string{
   return tips+(snapMoves&&!grid?" · "+mode:"")+keyHint("cancel",chromeText.cancel);
 }
 function contextPropertiesObject(item:BoardObject|undefined){
-  return item?.kind==="image"||item?.kind==="connector"||item?.kind==="shape"||item?.kind==="text";
+  return item?.kind==="image"||item?.kind==="connector"||item?.kind==="shape"&&!isGantt(item)||item?.kind==="text";
 }
 function contextPropertiesSelection(){
   return editor.selectedIds.length>0&&editor.selectedIds.every(id=>contextPropertiesObject(editor.doc.objects[id]));
@@ -1743,6 +1749,7 @@ function updateChrome() {
     tableTool==="gantt"?chromeText.placeGantt+keyHint("cancel",chromeText.cancel):
     tableTool==="table"?chromeText.placeTable:
     box?.kind==="calendar"?chromeText.calendar:
+    isGantt(box)?tr("双击编辑排期")+keyHint("edit",tr("打开甘特图")):
     box?.kind==="table"?(tables.range?chromeText.editCell:chromeText.resizeTable):
     box?.kind==="section"?chromeText.frameTitle+keyHint("edit",chromeText.editFrame)+chromeText.frameSize:
     box?.kind==="text"?chromeText.editText:
@@ -2654,7 +2661,7 @@ function placeFormattingOverlay(previewingConnection=false){
     return;
   }
   if(!textOverlay.active&&!reopening&&!textArmed&&!inkArmed&&!flow.working&&!editor.draggingCopies&&
-    (editor.selectedIds.length>1||selected&&selected.kind!=="text"&&selected.kind!=="shape")){
+    (editor.selectedIds.length>1||selected&&selected.kind!=="text"&&(selected.kind!=="shape"||isGantt(selected)))){
     const camera=editor.camera,topic=selected&&selected.kind==="mindmap"&&focusedMapTopic(selected);
     const row=topic&&selected&&selected.kind==="mindmap"?topicBox(mind.displayMap(selected),topic.topicId,motion.topics.liveRows(selected.id)):undefined;
     let bounds=row&&boxBounds(row.box);
@@ -3348,6 +3355,11 @@ function startCanvasPointer(event:PointerEvent,finishedText:boolean){
     }else if(mindPress&&!event.shiftKey&&!event.ctrlKey&&!event.altKey&&!event.metaKey&&isCard(item)&&!editor.groupAt(item.id)&&(item.content.kind==="markdown"||!item.label)&&!editor.isLocked(item.id)&&
       cardOffsetAt(item,worldToLocal(screenToWorld(p,editor.camera),item),true)!==undefined){
       nodeTap={id:event.pointerId,start:p,finish:()=>startCard(item,p)};
+    }else if(renameOnTap&&isGantt(item)&&!editor.groupAt(item.id)&&!editor.isLocked(item.id)){
+      const point=worldToLocal(screenToWorld(p,editor.camera),item);
+      if(point.x>=item.width-38&&point.y<=34)nodeTap={id:event.pointerId,start:p,finish:()=>{
+        if(editor.doc.objects[item.id]===item&&editor.selection===item.id&&!editor.busy)startFlowLabel(item);
+      }};
     }else if(renameOnTap&&item&&!editor.groupAt(item.id)&&item.id===editor.selection&&editor.selectedIds.length===1&&!editor.isLocked(item.id)){
       if(item.kind==="shape")nodeTap={id:event.pointerId,start:p,finish:()=>startFlowLabel(item,p)};
       if(item.kind==="text")nodeTap={id:event.pointerId,start:p,finish:()=>startText(item)};
@@ -3875,7 +3887,7 @@ function copySelectionItem(label:string):MenuEntry{
   }};
 }
 let setWorkbenchLanguage:typeof import("./i18n.ts").applyLanguage|undefined;
-function openInteractions(palette=false,kind?:"components"|"automation"|"restore",target?:string){
+function openInteractions(palette=false,kind?:import("./interaction-ui.ts").Request["kind"],target?:string){
   if(kind==="automation"&&!editor.programmingEnabled)return;
   const generation=editor.generation,signal=componentLifetime.signal;
   void import("./interaction-workbench.ts").then(({openWorkbench,applyLanguage})=>{
@@ -3955,7 +3967,7 @@ function openInteractions(palette=false,kind?:"components"|"automation"|"restore
           return hit.topicId?{id,topicId:hit.topicId}:{id};
         }}},
       {palette,kind,id:target,point:screenToWorld({x:unobstructedCenter(viewport.clientWidth),y:viewport.clientHeight/2},editor.camera)});
-  }).catch(error=>clipboardStatus(tr("未能加载组件 · ")+error.message,true));
+  }).catch(error=>clipboardStatus((kind==="gantt"||kind==="gantt-settings"?tr("未能加载甘特图 · "):tr("未能加载组件 · "))+error.message,true));
 }
 function openTopicMenu(ref:TopicRef,client:Point,anchor:"pointer"|"control"="pointer"):boolean{
   if(lockControlsBusy()||textOverlay.active)return false;
@@ -4069,7 +4081,7 @@ function previewDownstream(source=arrangeSource){
   showArrange(source,items,tr("排列后续节点"),arrangePoint);
 }
 function propertyMenuItems(current:()=>boolean,single?:BoardObject):MenuEntry[]{
-  const flow=single?.kind==="shape"&&!isCard(single)&&!isComponent(single)?single:undefined;
+  const flow=single?.kind==="shape"&&!isCard(single)&&!isComponentOrGantt(single)?single:undefined;
   const swatch=flow&&(activeTheme==="dark"?darkFlowPaint(flow):{fill:flow.fill,stroke:flow.stroke});
   return formatBar.objectSections.filter(section=>section.key!=="group"&&section.key!=="alignment").map(section=>({
     key:"properties-"+section.key,swatch:section.key==="outline"?swatch:undefined,
@@ -4100,6 +4112,7 @@ function selectionOutput(save?:MenuEntry,...additional:MenuEntry[]):MenuEntry{
   ],[save]);
 }
 function objectDeleteLabel(item:BoardObject):string{
+  if(isGantt(item))return tr("删除甘特图");
   if(isComponent(item))return tr("删除组件");
   if(isCard(item))return item.content.kind==="markdown"?tr("删除文档"):tr("删除便签");
   switch(item.kind){
@@ -4162,6 +4175,7 @@ function objectMenu(id:Id,pasteAt?:Point,pinIndex?:number):MenuEntry[]{
     }
     if(single.kind==="section")edit.push(command("select-section-contents",tr("选择区域内对象"),()=>selectSectionContents(single)));
     if(!locked){
+      if(isGantt(single))edit.unshift(command("edit",tr("打开甘特图"),()=>editCaption(single)));
       if(single.kind==="calendar"||single.kind==="section")
         edit.unshift(command("edit",single.kind==="calendar"?tr("编辑日程"):tr("编辑区域信息"),()=>editCaption(single)));
       if(single.kind==="path")edit.push(command("path-edit",tr("编辑顶点"),()=>beginPathMode(single)));
@@ -4178,7 +4192,7 @@ function objectMenu(id:Id,pasteAt?:Point,pinIndex?:number):MenuEntry[]{
           edit.push(command("image-restore",tr("恢复原始比例"),imageOptions.restoreRatio));
         edit.push({...command("image-shadow",tr("图片阴影"),imageOptions.toggleShadow),checked:single.shadow!==false});
       }
-      if(single.kind==="shape"&&!isCard(single)&&!isComponent(single)){
+      if(single.kind==="shape"&&!isCard(single)&&!isComponentOrGantt(single)){
         const label=properties.findIndex(item=>item.key==="properties-label");
         structure.push(menuBranch("node-content",tr("文字与图片"),[
           label<0?undefined:properties.splice(label,1)[0],
@@ -4203,7 +4217,7 @@ function objectMenu(id:Id,pasteAt?:Point,pinIndex?:number):MenuEntry[]{
   const multiple=selectedIds.length>1;
   if(!locked&&multiple&&!editor.selectedGroup&&selectedIds.every(key=>{
     const obj=doc.objects[key];
-    return obj.kind==="connector"||obj.kind==="shape"&&!isCard(obj)&&!isComponent(obj);
+    return obj.kind==="connector"||obj.kind==="shape"&&!isCard(obj)&&!isComponentOrGantt(obj);
   })&&selectedIds.filter(key=>doc.objects[key].kind==="shape").length>=2){
     const history=editor.history;
     layout.push({key:"layout",label:tr("按连接关系整理所选流程"),shortcut:shortcutLabel("layout"),flowLayout:"true",
@@ -4611,7 +4625,7 @@ function typeIntoSelection(first?:string){
     paths.mode||inkArmed||textArmed||mind.armed||mind.pointer||flow.working||flow.mode&&flow.mode!=="connect"||
     editor.selectedIds.length!==1||!editor.selection||editor.selectionLocked||editor.isHidden(editor.selection))return false;
   const item=editor.doc.objects[editor.selection];
-  if(isComponent(item))return false;
+  if(isComponentOrGantt(item))return false;
   if(item.kind==="table"){if(!tables.startEdit())return false;}
   else if(item.kind==="shape")startFlowLabel(item);
   else if(item.kind==="mindmap"){
@@ -4629,7 +4643,7 @@ function keyboardScope():ShortcutScope{
   if(tables.range)return keyScope.cells;
   if(editor.selectedIds.length>1||editor.selectedGroup)return keyScope.multiple;
   const item=editor.selection&&editor.doc.objects[editor.selection];
-  if(item&&item.kind==="shape"&&!isCard(item)&&!isComponent(item))return keyScope.shape;
+  if(item&&item.kind==="shape"&&!isCard(item)&&!isComponentOrGantt(item))return keyScope.shape;
   if(item&&item.kind==="attachment")return keyScope.attachment;
   return keyScope.canvas;
 }
@@ -5029,7 +5043,7 @@ listen(document,"keydown",event=>{
         editCaption(item);
         return;
       }
-      if(item?.kind==="shape"&&action==="downstream"&&!isCard(item)&&!isComponent(item)){
+      if(item?.kind==="shape"&&action==="downstream"&&!isCard(item)&&!isComponentOrGantt(item)){
         if(event.repeat){event.preventDefault();return;}
         updateScene();
         const pointer=pastePointer?.generation===editor.generation?pastePointer.point:undefined;
@@ -5189,7 +5203,7 @@ function attachComponents(change?:{added:readonly Id[];updated:readonly Id[]}){
   checkedBoard=editor.doc;
   const has=(id:Id)=>{
     const c=editor.doc.objects[id]?.interaction;
-    return !!c&&(editor.programmingEnabled||c.kind==="gantt");
+    return editor.programmingEnabled&&!!c&&c.kind!=="gantt";
   };
   if(change?!change.added.some(has)&&!change.updated.some(has):!editor.doc.order.some(has))return;
   componentSession=editor.generation;
@@ -5219,7 +5233,7 @@ function resizablePlacement(){
   if(cardArmed==="sticky")return placement.stickyTool;
 }
 function placeSchedule(kind:"calendar"|"gantt",{at,...size}:{at:Point;width?:number;height?:number}){
-  const value={...(kind==="calendar"?createCalendar(at):newComponent("gantt",allocateId("control"),at)),...size};
+  const value={...(kind==="calendar"?createCalendar(at):createGantt(at)),...size};
   activateSelectionTool();
   editor.commitEdit({label:kind==="calendar"?"插入日历":"插入甘特图",patches:[{op:"putObject",value}]},editor.generation,[value.id]);
   canvas.focus({preventScroll:true});
@@ -5267,6 +5281,9 @@ listen(tableOptions,"keydown",event=>{
   const i=choices.findIndex(b=>b===event.target);
   const next=event.key==="Home"?0:event.key==="End"?choices.length-1:(i+(event.key==="ArrowLeft"?-1:1)+choices.length)%choices.length;
   choices[next].focus({preventScroll:true});
+});
+ui.on("board-gantt","click",()=>{
+  tableOptions.hidePopover();activateSelectionTool();openInteractions(false,"gantt");
 });
 for(const [id,tool] of [["place-table","table"],["tool-gantt","gantt"],["tool-calendar","calendar"]] as const)ui.on(id,"click",()=>{
   tableOptions.hidePopover();armText(true,tool);canvas.focus({preventScroll:true});
@@ -5400,6 +5417,7 @@ function startCard(item:CardObject,screen?:Point,placed?:History,deferPlacement=
 function startFlowLabel(item:ShapeObject,screen?:Point,draft?:TextDraft){
   if(isCard(item)){startCard(item,screen);return;}
   if(reopening||editor.busy||textOverlay.active||editor.isLocked(item.id)||editor.isHidden(item.id))return;
+  if(isGantt(item)){editor.select(item.id);openInteractions(false,"gantt",item.id);return;}
   if(isComponent(item)){editor.select(item.id);componentInspector?.open(true);return;}
   inspectorDraft?.reset();dismissCanvasPanel();editor.select(item.id);revealFlowNode(item);
   const generation=editor.generation;

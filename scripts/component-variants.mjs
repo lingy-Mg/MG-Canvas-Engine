@@ -81,8 +81,6 @@ for(const kind of ["radio","multi"]){
 }
 right("date","20    开始日期",i=>({...bind(i,"date"),label:columns[i],settings:group(4)}));
 right("dates","21    日期范围",i=>({...bind(i,"date"),label:columns[i],settings:{...group(i),...(i!==3?{hideLabel:true}:{})}}));
-right("gantt","22    联动排期",i=>({...bind(i*2,"date"),label:columns.slice(i*2,i*2+2).join("与")+"排期",
-  minHeight:218,aliases:{second:tasks[i*2+1]}}));
 
 export {ops as variantExamples};
 if(import.meta.main)process.stdout.write(JSON.stringify(ops)+"\n");

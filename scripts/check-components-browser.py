@@ -33,9 +33,9 @@ def exercise(browser, url, folder, offline=False):
     expect(stage).to_have_value("active")
     assert not page.evaluate("!!window.__TAURI_INTERNALS__")
     widgets = page.locator(".mc-widget")
-    expect(widgets).to_have_count(18)
+    expect(widgets).to_have_count(17)
     kinds = widgets.evaluate_all("nodes => nodes.map(node=>node.dataset.kind)")
-    assert len(set(kinds)) == 17 and kinds.count("text") == 2, kinds
+    assert len(set(kinds)) == 16 and kinds.count("text") == 2, kinds
     expect(face("build")).to_have_attribute("data-kind","text")
     expect(stage.locator("option")).to_have_count(4)
     page.wait_for_timeout(420)
@@ -62,8 +62,11 @@ def exercise(browser, url, folder, offline=False):
     face("date").locator("input").fill("2027-01-09")
     expect(face("date").locator("input")).to_have_value("2027-01-09")
     face("dates").get_by_label("验收周期结束").fill("2027-01-18")
-    expect(face("gantt")).to_contain_text("2027-01-18")
-    face("gantt").get_by_role("button", name="打开甘特图").click()
+    expect(face("gantt")).to_have_count(0)
+    page.locator("#toggle-layers").click()
+    page.locator('#layers [data-id="gantt"]').click()
+    page.locator("#close-layers").click()
+    page.get_by_role("button", name="打开甘特图", exact=True).click()
     dialog = page.get_by_role("dialog")
     expect(dialog.get_by_label("移动端验收 · 结束日")).to_have_value("2027-01-18")
     dialog.get_by_label("移动端验收 · 开始日").fill("2027-01-12")
@@ -330,21 +333,20 @@ def galleries(browser,folder):
         page.set_default_timeout(4200)
         page.goto(offline.as_uri())
         widgets=page.locator(".mc-widget")
-        expect(widgets).to_have_count(136 if args else 28)
+        expect(widgets).to_have_count(128 if args else 28)
         face=lambda key: page.locator(f'.mc-widget[data-id="{key}"]')
         expect(page.locator('.mc-widget[data-state="invalid"]')).to_have_count(0)
         page.wait_for_timeout(280)
         page.screenshot(path=OUT/(name+".png"))
         if args:
             groups=widgets.evaluate_all("""nodes=>nodes.map(n=>[n.dataset.kind, getComputedStyle(n).getPropertyValue('--mc-fill')])""")
-            assert len(set(kind for kind,fill in groups))==17
-            assert len(set((kind,fill) for kind,fill in groups))==136
+            assert len(set(kind for kind,fill in groups))==16
+            assert len(set((kind,fill) for kind,fill in groups))==128
             expect(face("date3").locator("input")).to_have_css("color-scheme","light")
             expect(face("date7").locator("input")).to_have_css("color-scheme","dark")
             peer=face("progress1").locator("progress").element_handle()
             face("range2").get_by_role("slider").press("ArrowRight")
             expect(face("progress2").locator("progress")).to_have_attribute("value","36")
-            expect(face("gantt2")).to_contain_text("36%")
             expect(face("progress1").locator("progress")).to_have_attribute("value","35")
             assert peer.evaluate("node=>node.isConnected"), "A separate task should retain its native inputs"
         else:

@@ -108,6 +108,7 @@ def shelf(page):
     buttons=tray.locator(".mc-strip button:visible")
     expect(buttons).to_have_count(13)
     expect(tray.locator("[data-component=variable]")).to_have_count(0)
+    expect(tray.locator("[data-component=gantt]")).to_have_count(0)
     seen=set()
     for group in ["输入","日期时间","选择","导航","数值","操作","展示"]:
         tray.get_by_role("button",name=group,exact=True).click()
@@ -287,20 +288,24 @@ def check():
         review(browser,folder)
         for theme in ["dark","light"]:
             errors=[]
-            page=browser.new_page(viewport={"width":2220,"height":1670},color_scheme=theme)
-            page.context.set_offline(True)
-            page.set_default_timeout(5000)
-            page.on("pageerror",lambda error:errors.append(str(error)))
-            page.goto(offline.as_uri())
-            expect(page.locator(".mc-widget")).to_have_count(80)
-            expect(page.locator('[data-state="invalid"]')).to_have_count(0)
+            def gallery():
+                # A reload restores the draft, including controls placed in shelf().
+                page=browser.new_page(viewport={"width":2220,"height":1670},color_scheme=theme)
+                page.context.set_offline(True)
+                page.set_default_timeout(5000)
+                page.on("pageerror",lambda error:errors.append(str(error)))
+                page.goto(offline.as_uri())
+                expect(page.locator(".mc-widget")).to_have_count(80)
+                expect(page.locator('[data-state="invalid"]')).to_have_count(0)
+                return page
+            page=gallery()
             page.screenshot(path=OUT/f"all-{theme}.png")
             for fn in [states,actions,shelf]:
                 fn(page)
                 print(theme,fn.__name__,"OK",flush=True)
             for name in ["extra-inputs","choice-controls","extra-indicators"]:
-                page.reload()
-                expect(page.locator(".mc-widget")).to_have_count(80)
+                page.close()
+                page=gallery()
                 exercise=runpy.run_path(str(ROOT/f"scripts/check-{name}.py"))["exercise"]
                 exercise(page)
                 print(theme,name,"OK",flush=True)

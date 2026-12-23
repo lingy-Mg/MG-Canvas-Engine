@@ -13,7 +13,7 @@ const icons:Record<InsertKind,string>={
   date:"M3 5h18v16H3zM3 10h18M8 3v4M16 3v4M8 15h2",dates:"M2 5h20v16H2zM2 10h20M7 3v4M17 3v4M7 15h10M15 13l2 2-2 2",
   task:"M7 5H4v16h16V5h-3M8 3h8v4H8zM8 14l3 3 5-6",
   progress:"M3 8h18v8H3zM6 11v2M9 11v2M12 11v2",display:"M2 4h20v13H2zM8 21h8M12 17v4M7 10h10",
-  form:"M5 3h14v18H5zM8 7h8M8 11h8M8 16h4",gantt:"M3 3v18h18M7 6h7v2H7zM10 12h10v2H10zM7 17h5"
+  form:"M5 3h14v18H5zM8 7h8M8 11h8M8 16h4"
 };
 const styleIcon:Record<string,string>={
   rating:"m12 2 3 7 7 1-5 5 1 7-6-4-6 4 1-7-5-5 7-1Z",

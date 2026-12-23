@@ -57,14 +57,14 @@ export const families=[
   family("display","加载指示",["spinner","skeleton"]),
   family("display","折叠面板",["collapse"]),
   family("display","时间线",["timeline"]),
-  family("display","分隔线",["divider"]),
-  family("gantt","甘特窗口")
+  family("display","分隔线",["divider"])
 ];
 
 export function ownerOf(c:Pick<Interaction,"kind"|"settings">){
   return owners.get(c.kind+"."+(c.settings?.variant??"default"));
 }
 export function componentName(c:Pick<Interaction,"kind"|"settings">){
+  if(c.kind==="gantt")return "甘特图";
   return ownerOf(c)?.family.label??(c.kind==="variable"?"单行输入":"点击现有元素");
 }
 export function matchFamily(f:Family,query:string){
