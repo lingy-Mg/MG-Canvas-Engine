@@ -6,7 +6,7 @@ import {BrandDiagram,BrandMark,BrandWordmark} from "./BrandMark.tsx";
 import {Control,useShortcut,useView,useWorkspace} from "./Controls.tsx";
 import {DesktopAiGuide} from "./DesktopAiGuide.tsx";
 import {FullscreenButton,HeaderGlyph,ZenButton} from "./HeaderCanvasActions.tsx";
-import type {DesktopFilePage} from "./workspace-ui.ts";
+import {alternateCopyButtons,type DesktopFilePage} from "./workspace-ui.ts";
 
 const pages:Record<DesktopFilePage,{label:string;title:string;glyph:string}>=localized(()=>({
   start:{label:tr("最近打开"),title:tr("最近打开"),glyph:"history"},
@@ -59,6 +59,30 @@ function DesktopCanvasMenu({kind,label}:{kind:DesktopMenuKind;label:string}){
         </div>)}
     </div>
   </details>;
+}
+
+function BrowserCopy({id}:{id:string}){
+  const ui=useWorkspace(),state=useView(ui.control(id));
+  if(state.hidden)return null;
+  return <li><button type="button" id={id} className="desktop-recent-row" disabled={!!state.disabled}
+    onClick={event=>{
+      event.currentTarget.closest("dialog")?.close();
+      ui.dispatch(id,"click",event.nativeEvent);
+    }}>
+    <span className="desktop-action-glyph"><HeaderGlyph name="document"/></span>
+    <strong>{state.caption}</strong><small>{tr("此浏览器")}</small><HeaderGlyph name="chevron"/>
+  </button></li>;
+}
+
+function BrowserCopies({history}:{history:boolean}){
+  const {hidden}=useView(useWorkspace().control("open"));
+  return <section className="desktop-file-section desktop-projects" aria-labelledby="desktop-file-title">
+    {hidden?<div className="desktop-file-empty"><BrandDiagram/><span>{history?tr("没有可恢复的未命名画板。"):tr("新建画板或打开本地工程后，就能在这里继续编辑。")}</span></div>:
+    <ul className="desktop-recent-list">
+      <BrowserCopy id="open"/>
+      {history&&alternateCopyButtons.map(id=><BrowserCopy key={id} id={id}/>)}
+    </ul>}
+  </section>;
 }
 
 function RecentProjects(){
@@ -141,8 +165,8 @@ function FileCenterContent({page}:{page:DesktopFilePage}){
     <span className="desktop-action-glyph"><HeaderGlyph name={pages[id].glyph}/></span><span>{pages[id].label}</span>
   </button>;
   useEffect(()=>{
-    void getDesktopVersion().then(setVersion,()=>setVersion(tr("未知")));
-  },[]);
+    if(!ui.offline)void getDesktopVersion().then(setVersion,()=>setVersion(tr("未知")));
+  },[ui]);
   return (
     <div className="desktop-file-layout">
       <nav className="desktop-file-sidebar" aria-label={tr("文件操作")}>
@@ -167,7 +191,7 @@ function FileCenterContent({page}:{page:DesktopFilePage}){
           <DesktopAction command="practice-start" label={tr("入门练习")} glyph="layers"/>
           {!lite&&link("ai")}
           <DesktopAction command="desktop-settings-open" label={tr("设置")} glyph="settings"/>
-          <DesktopAction command="window-close" label={tr("关闭窗口")} glyph="close"/>
+          {!ui.offline&&<DesktopAction command="window-close" label={tr("关闭窗口")} glyph="close"/>}
           {version&&<p className="desktop-app-version">{tr("版本 ")}{version}</p>}
         </div>
       </nav>
@@ -176,13 +200,12 @@ function FileCenterContent({page}:{page:DesktopFilePage}){
           <header className="desktop-file-heading">
             <h1 id="desktop-file-title">{pages[page].title}</h1>
             {page==="start"&&<div className="desktop-file-actions">
-              {!lite&&<DesktopAction command="project-open" label={tr("导入为副本")} glyph="import"/>}
+              {!lite&&!ui.offline&&<DesktopAction command="project-open" label={tr("导入为副本")} glyph="import"/>}
               <DesktopAction command="open-project" label={tr("打开文件")} glyph="file"/>
               <DesktopAction command="project-new" label={tr("新建画板")} glyph="plus"/>
             </div>}
           </header>
-          {page==="start"&&<RecentProjects/>}
-          {page==="recover"&&<RecoverProjects/>}
+          {(page==="start"||page==="recover")&&(ui.offline?<BrowserCopies history={page==="recover"}/>:page==="start"?<RecentProjects/>:<RecoverProjects/>)}
           {page==="export"&&<ExportProjects/>}
           {page==="ai"&&<DesktopAiGuide/>}
         </div>
@@ -264,24 +287,24 @@ export function DesktopWorkspaceChrome(){
         <DesktopCanvasMenu kind="arrange" label={tr("排列")}/>
       </nav>
       <div className="desktop-toolbar-tools" role="group" aria-label={tr("快捷操作")}>
-        <DesktopAction command="save" label={tr("保存到工程文件")} glyph="save" icon/>
+        <DesktopAction command="save" label={ui.offline?tr("保存到 ")+tr("此浏览器"):tr("保存到工程文件")} glyph="save" icon/>
         <Control as="button" id="desktop-export" className="workspace-command desktop-icon" type="button"
           title={lite?tr("导出图片"):tr("导出")} aria-label={lite?tr("导出图片"):tr("导出")} aria-haspopup="dialog" aria-controls={lite?"png-export-dialog":"desktop-file-center"}><HeaderGlyph name="upload"/></Control>
-        {lite&&<><DesktopAction command="undo" label={tr("撤销")} glyph="undo" icon/><DesktopAction command="redo" label={tr("重做")} glyph="redo" icon/></>}
       </div>
       <div className="desktop-toolbar-project" data-tauri-drag-region={fullscreen?undefined:""} title={status.caption}>
         <span className="desktop-name-anchor" style={{display:"contents"}}><DesktopFileName/></span>
         <span className="desktop-save-state" data-tauri-drag-region={fullscreen?undefined:""}>{status["data-save-label"]}</span>
       </div>
       <div className="desktop-toolbar-settings" role="group" aria-label={tr("工作台设置")}>
-        <ShareButton/>
+        {ui.offline?<Control as="button" id="toggle-layers" className="workspace-command desktop-icon" type="button" aria-label={tr("图层")}
+          title={tr("图层")} aria-controls="layers-panel" aria-expanded="false"><HeaderGlyph name="layers"/></Control>:<ShareButton/>}
         <ZenButton/>
         <FullscreenButton/>
         <Control as="button" id="desktop-settings-open" type="button" className="workspace-command desktop-icon"
           aria-label={tr("设置")} title={tr("设置")} aria-controls="quick-settings"><HeaderGlyph name="settings"/></Control>
       </div>
       <OutlineSettings/>
-      {!fullscreen&&<DesktopWindowControls/>}
+      {!ui.offline&&!fullscreen&&<DesktopWindowControls/>}
     </header>
     <DesktopFileCenter/>
   </>;

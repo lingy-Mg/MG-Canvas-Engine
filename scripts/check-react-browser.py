@@ -6,7 +6,7 @@ from contextlib import nullcontext
 from io import BytesIO
 import json
 import os
-from workspace_browser_controls import expand_settings, professional_context
+from workspace_browser_controls import expand_settings, export_action, history_action, professional_context
 from pathlib import Path
 import struct
 import subprocess
@@ -1020,7 +1020,7 @@ def verify_shape_default(page):
     placed, = page.evaluate("""async () => (await mgCanvasTools.callTool('canvas_read',
         {scope: 'selection', detail: 'full'})).structuredContent.objects""")
     assert placed["object"]["shape"] == "rect"
-    page.locator("#undo").click()
+    history_action(page, "undo")
     tool.click()
     page.locator("#shape-decision").click()
     expect(page.locator("#shape-decision")).to_have_attribute("aria-pressed", "true")
@@ -1106,6 +1106,8 @@ def verify_right_pan(page):
     page.keyboard.press("Escape")
     expect(menu).to_be_hidden()
 
+    # Selecting a node can open the desktop inspector and change the usable bounds.
+    after = read()
     blank = (round(bounds["x"] + bounds["width"] / 4), round(bounds["y"] + bounds["height"] / 4))
     page.mouse.move(*blank)
     page.mouse.down(button="right")
@@ -1795,10 +1797,21 @@ def verify(context, url):
     page.on("pageerror", page_error)
     page.goto(url)
     expect(page.locator("#root #canvas")).to_be_visible()
-    expect(page.locator("#project-open")).to_be_enabled()
+    desktop_layout = page.locator("#desktop-file").count() > 0
+    expect(page.locator("#desktop-file" if desktop_layout else "#project-open")).to_be_enabled()
+
+    def label_section(name):
+        if not desktop_layout:
+            open_object_section(page, name)
+            return
+        panel = page.locator("#mind-quick-panel")
+        panel.locator('[data-scope="label"]').click()
+        custom = panel.locator('[data-custom="node-type"]:not([open]) > summary')
+        if custom.is_visible():
+            custom.click()
     verify_canvas_focus(page)
     verify_fullscreen(page)
-    verify_zen(page)
+    verify_zen(page, native=desktop_layout)
     verify_right_pan(page)
     page.locator("#project-picker").set_input_files(FIXTURE)
     expect(page.locator("#status")).to_contain_text("项目已打开")
@@ -1822,37 +1835,38 @@ def verify(context, url):
     page.get_by_role("button", name="清空图层搜索").click()
     expect(page.locator("#layers .layer")).to_have_count(len(expected["document"]["objects"]))
     layer.click()
-    open_object_section(page, "节点文字")
-    direction = page.locator('select[name="flow-label-direction"]')
+    label_section("节点文字")
+    direction = page.locator('input[name="flow-label-direction"]:checked' if desktop_layout else 'select[name="flow-label-direction"]')
     expect(direction).to_have_value("horizontal")
     expect(page.get_by_role("spinbutton", name="字号", exact=True)).to_have_value("13")
     expect(page.get_by_role("combobox", name="字重", exact=True)).to_have_value("")
-    direction.select_option("vertical")
+    if desktop_layout:
+        page.locator('input[name="flow-label-direction"][value="vertical"]').check()
+    else:
+        direction.select_option("vertical")
     expect(direction).to_have_value("vertical")
     result = page.evaluate("""async () => (await mgCanvasTools.callTool('canvas_read',
         {detail: 'full', ids: ['flow-submit']})).structuredContent""")
     assert result["objects"][0]["object"]["labelDirection"] == "vertical", result
-    page.locator("#undo").click()
+    history_action(page, "undo")
     if not direction.is_visible():
-        open_object_section(page, "节点文字")
+        label_section("节点文字")
     expect(direction).to_have_value("horizontal")
     label = page.get_by_role("textbox", name="节点文字", exact=True)
     label.fill("React QA")
     label.press("Enter")
     expect(layer).to_contain_text("React QA")
-    page.locator("#undo").click()
+    history_action(page, "undo")
     expect(layer).to_contain_text(expected["document"]["objects"]["flow-submit"]["label"])
     with page.expect_download() as downloaded:
-        open_header_disclosure(page, "file-history")
-        page.locator("#project-export").click()
+        export_action(page, "project-export").click()
     archive = downloaded.value.path().read_bytes()
     assert archive.startswith(b"PK\x03\x04")
     saved = project_payload(archive)
     assert saved["version"] == 1
     assert saved["document"] == expected["document"] and saved["assets"] == expected["assets"]
     with page.expect_download() as downloaded:
-        open_header_disclosure(page, "file-history")
-        page.locator("#project-export-editable").click()
+        export_action(page, "project-export-editable").click()
     editable = json.loads(downloaded.value.path().read_bytes())
     assert editable["version"] == 3 and [item["id"] for item in editable["objects"]] == expected["document"]["order"]
     assert editable["assets"][0]["base64"] == expected["assets"]["asset-1"]
@@ -1876,7 +1890,7 @@ def verify(context, url):
     inline.press("7")
     inline.press("Enter")
     expect(inline).to_be_hidden()
-    open_object_section(page, "节点文字")
+    label_section("节点文字")
     expect(label).to_have_value(device["label"].replace("26", "27"))
     label.press("Control+End")
     label.press("Backspace")
@@ -1903,7 +1917,7 @@ def verify(context, url):
     if not edge_layer.is_visible():
         page.locator("#toggle-layers").click()
     edge_layer.click()
-    open_object_section(page, "标签")
+    label_section("标签")
     caption = page.get_by_role("textbox", name="连线标签", exact=True)
     caption.fill("通过")
     caption.press("Enter")
@@ -1912,8 +1926,7 @@ def verify(context, url):
     weight.select_option("700")
     edge.update(label="通过", labelFontSize=20, labelFontWeight=700)
     with page.expect_download() as downloaded:
-        open_header_disclosure(page, "file-history")
-        page.locator("#project-export-editable").click()
+        export_action(page, "project-export-editable").click()
     exported = downloaded.value.path().read_bytes()
     assert json.loads(exported) == editable
     page.locator("#project-picker").set_input_files({
@@ -1930,8 +1943,7 @@ def verify(context, url):
     page.locator("#project-picker").set_input_files(drawings)
     expect(page.locator("#project-title")).to_have_text(drawings.stem)
     with page.expect_download() as downloaded:
-        open_header_disclosure(page, "file-history")
-        page.get_by_role("button", name="导出为 Markdown…", exact=True).click()
+        export_action(page, "project-export-markdown").click()
     assert downloaded.value.suggested_filename == drawings.stem + ".md"
     markdown = downloaded.value.path().read_text(encoding="utf-8")
     assert markdown.startswith(f"# {drawings.stem}\n")
@@ -5389,14 +5401,13 @@ def verify_project_worker(context, url, worker=True):
 
     upload("worker-legacy", json.dumps(package, ensure_ascii=False).encode(), "项目已打开")
     assert board()["objectCount"] == len(order)
-    open_header_disclosure(page, "file-history")
-    export = page.locator("#project-export-editable")
+    export = export_action(page, "project-export-editable")
     with codec_launch(), page.expect_download() as download:
         export.click()
     editable = download.value.path().read_bytes()
     assert json.loads(editable)["assets"][0]["base64"] == encoded
     codecs = len(workers)
-    open_header_disclosure(page, "file-history")
+    export = export_action(page, "project-export-editable")
     with page.expect_download() as repeat:
         export.click()
     assert repeat.value.url == download.value.url

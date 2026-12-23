@@ -1456,6 +1456,9 @@ input.desktop-file-name{width:280px;user-select:text;background:var(--surface);b
   max-height:calc(100% - var(--space) - var(--dock-bottom) - var(--dock-height) - var(--secondary-space) - var(--format-space) - 6px);
   overflow:auto;overscroll-behavior:contain;scroll-padding-block:54px 8px;border-radius:16px;scrollbar-width:thin;scrollbar-color:var(--muted) transparent
 }
+/* The desktop inspector opens on the right. Leave its controls and zoom reachable. */
+.windows-workspace #layers-panel{justify-self:start}
+.windows-workspace:has(#mind-quick-panel[data-panel-side=left]:not([hidden])) #layers-panel{justify-self:end;margin-top:var(--below-tools)}
 #workspace:has(.secondary-tools:not([hidden])) .floating-panel{--secondary-space:70px}
 #workspace:has(.ink-tools:not([hidden])) .floating-panel{--secondary-space:56px}
 #workspace:has(#creation-tools[data-open]) .floating-panel{visibility:hidden}
@@ -2954,7 +2957,8 @@ details.font-picker>summary{
 @media(min-width:1080px){
   /* Balance the wider file menu against the controls on the right. */
   .desktop-toolbar-project{padding-inline-end:110px}
-  .desktop-toolbar:has(#fullscreen[aria-pressed=true]) .desktop-toolbar-project{padding-inline-end:242px}
+  .desktop-toolbar:not(:has(.desktop-window-controls)) .desktop-toolbar-project{padding-inline-end:242px}
+  #workspace[data-mode=pro]:not([data-layout-active]) .desktop-toolbar:has(#toggle-layers) .desktop-toolbar-project{padding-inline-end:280px}
 }
 .desktop-save-state{font-size:12px;color:var(--muted);max-width:42%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:none}
 .desktop-toolbar #desktop-share{gap:6px;margin-inline-end:4px;color:var(--accent-ink);background:var(--soft)}
@@ -4351,7 +4355,6 @@ html:not([data-board-mode=preview]) #workspace[data-zen]{
 #quick-settings #switch-workspace-mode:hover{background:var(--soft)}
 #empty-board-hint{pointer-events:none;user-select:none;position:absolute;top:46%;left:50%;transform:translate(-50%,-50%);
   padding:4px 10px;background:var(--canvas);color:var(--muted);font-size:15px;text-align:center;width:max-content;max-width:90%}
-.lite-history{display:flex;align-items:center;gap:2px}
 #workspace[data-mode=lite] :is([data-desktop-menu],#desktop-share:not([data-active]),#zen-mode,#fullscreen,
   #desktop-theme-toggle,#desktop-announcement-toggle,#desktop-history,.canvas-panel-toggle,#toggle-mind-properties,
   #tool-multi,#tool-hand,#toggle-creation,#customize-dock,#customize-compact-dock,#tool-element-notes,
@@ -4388,9 +4391,6 @@ html:not([data-board-mode=preview]) #workspace[data-zen]{
 #workspace[data-mode=lite] #sticky-palette .sticky-swatch:nth-child(n+6):not([data-color=transparent]){display:none}
 #workspace[data-mode=lite] .header{justify-content:flex-start;gap:8px}
 #workspace[data-mode=lite] .header-canvas-actions{margin-inline-start:auto}
-@media(min-width:821px){
-  #workspace[data-mode=lite].windows-workspace #canvas-navigation{position:fixed;right:16px;bottom:22px}
-}
 @media(max-width:820px){
   #workspace[data-mode=lite] .header-command-label{display:none}
 }

@@ -2,7 +2,7 @@ import {localized,subscribeLanguage,tr} from "./i18n.ts";
 import type {CanvasBackground} from "../platform/theme.ts";
 import {drawingThemes} from "../renderers/drawing-theme.ts";
 
-export type SettingsSurface="windows"|"native"|"web"|"android";
+export type SettingsSurface="windows"|"offline"|"native"|"web"|"android";
 
 export const themes=localized(()=>([["light",tr("浅色"),"sun"],["dark",tr("深色"),"moon"],["system",tr("跟随系统"),"display"]] as const));
 export const noteStyles=localized(()=>([["margin",tr("无框旁注")],["card",tr("悬浮卡片")]] as const));
@@ -14,7 +14,7 @@ export const backgrounds=localized(()=>([
 const catalog=localized(()=>([
   {id:"canvas",title:tr("画布"),icon:"display",groups:[
     {title:tr("外观"),items:[
-      {id:"dock",label:tr("自定义界面"),terms:"底栏 工具栏 工具条 隐藏 显示工具 方案 精简 工具名称 快捷键提示 布局 菜单 面板 toolbar dock layout interface",only:["windows"]},
+      {id:"dock",label:tr("自定义界面"),terms:"底栏 工具栏 工具条 隐藏 显示工具 方案 精简 工具名称 快捷键提示 布局 菜单 面板 toolbar dock layout interface",only:["windows","offline"]},
       {id:"theme",label:tr("主题"),terms:"浅色 深色 跟随系统 外观跟随系统 明暗 亮色 暗色 夜间 颜色 配色 light dark system theme"},
       {id:"language",label:tr("界面语言"),terms:"界面语言 简体中文 英语 英文 中英 language english chinese"},
     ]},

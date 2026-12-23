@@ -5,10 +5,10 @@ import {SettingsPanel} from "./SettingsPanel.tsx";
 import {GanttDialog} from "./GanttDialog.tsx";
 import {TimelineDialog} from "./TimelineDialog.tsx";
 
-export function WorkspaceDialogs({native,desktop}:{native:boolean;desktop:boolean}){
+export function WorkspaceDialogs({native,desktop,offline}:{native:boolean;desktop:boolean;offline:boolean}){
   return <>
     <dialog id="desktop-settings" className="workspace-dialog workspace-overlay canvas-settings" aria-labelledby="desktop-settings-title">
-      {native&&<SettingsPanel surface={desktop?"windows":"native"}/>}
+      {(native||offline)&&<SettingsPanel surface={offline?"offline":desktop?"windows":"native"}/>}
     </dialog>
     {native&&<dialog id="native-project-picker" className="workspace-dialog" aria-labelledby="native-project-picker-title">
       <div className="workspace-dialog-heading"><h2 id="native-project-picker-title">{tr("打开工程")}</h2></div>

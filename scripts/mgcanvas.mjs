@@ -1,4 +1,5 @@
 import { open, readFile } from "node:fs/promises";
+import { basename } from "node:path";
 import { randomUUID } from "node:crypto";
 import { animatedAssetIds, AssetVault } from "../features/image-assets.ts";
 import {diskOperations,diskOperationDetails} from "../platform/disk-operations.ts";
@@ -209,8 +210,9 @@ async function main() {
   const path=required(opts,"out");
   const exportArchive=command==="export"&&(format==="archive"||format===undefined&&disk?.archive);
   const jsonFormat=format==="archive"?undefined:format;
+  const names=disk&&command==="preview"?{title:project.title,fileName:basename(opts.file)}:project;
   const snap=disk
-    ?{revision,project:exportArchive?undefined:encodeProject(project.document,new AssetVault(project.assets),project,jsonFormat??project.encoding)}
+    ?{revision,project:exportArchive?undefined:encodeProject(project.document,new AssetVault(project.assets),names,jsonFormat??project.encoding)}
     :await call("snapshot",jsonFormat===undefined?{}:{format:jsonFormat});
   let artifact;
   if(command==="png"){

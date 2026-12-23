@@ -3,6 +3,7 @@ import {useEffect,useState} from "react";
 import {openDesktopLink} from "../desktop-bridge.ts";
 import type announcements from "../announcements.json";
 import links from "../desktop-links.json";
+import {useWorkspace} from "./Controls.tsx";
 import {HeaderGlyph} from "./HeaderCanvasActions.tsx";
 import {QqGroupCode} from "./QqGroupCode.tsx";
 
@@ -40,6 +41,7 @@ function UpdateLog(){
 }
 
 export function DesktopAnnouncement(){
+  const {offline}=useWorkspace();
   const [open,setOpen]=useState(false);
   const [showGroup,setShowGroup]=useState(false);
   const [copied,setCopied]=useState("");
@@ -57,7 +59,8 @@ export function DesktopAnnouncement(){
   async function visit(key:keyof typeof links){
     setError("");
     try{
-      await openDesktopLink(key);
+      if(offline)window.open(links[key],"_blank","noopener,noreferrer");
+      else await openDesktopLink(key);
     }catch{
       setError(tr("无法打开浏览器，请复制链接后访问 ")+links[key]);
     }

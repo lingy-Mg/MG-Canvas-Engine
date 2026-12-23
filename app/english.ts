@@ -1103,6 +1103,7 @@ export const english={
   "写下你的任务":"Write down a task",
   "输入一件要准备的事，例如「补充书券」，再按 Enter 确认。":"Type a task such as “Restock vouchers”, then press Enter.",
   "保存你的第一张画板":"Save your first board",
+  "任务已加到「人手」下面。点「保存练习」下载工程文件。":"Your task is under People. Click Save practice to download the project.",
   "任务已加到「人手」下面。点「保存练习」选择文件位置。":"Your task is under People. Click Save practice to choose where to save.",
   "画板已保存":"Board saved",
   "下次打开这个文件，就能接着编辑。":"Open this file again to keep editing.",

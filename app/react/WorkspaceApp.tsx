@@ -76,9 +76,14 @@ export function WorkspaceApp({source}:{source:WorkspaceSource}){
   // Refresh labels without remounting the viewport, editor or text inputs.
   useSyncExternalStore(subscribeLanguage,language);
   const native=usesNativeWorkspace(source);
-  const desktop=native&&usesWindowsProjectFiles();
   const android=isAndroidApp();
-  const [ui]=useState(()=>new WorkspaceUI(desktop?"desktop":native?"native":android?"android":"web"));
+  // Both the blank single-file editor and CLI previews share the desktop UI.
+  // The inline viewer, live bridge and mobile apps have their own host controls.
+  const offline=!native&&!android&&source.kind==="local"&&!source.portable&&
+    (source.embeddedProject!==undefined||!!document.querySelector("script[data-mgcanvas-editor]"));
+  const windows=native&&usesWindowsProjectFiles();
+  const desktop=windows||offline;
+  const [ui]=useState(()=>new WorkspaceUI(offline?"offline":windows?"desktop":native?"native":android?"android":"web"));
   const mode=useView(ui.mode);
   const bind=useCallback<BindCanvasViewport>(hosts=>startEditor(hosts,ui,source),[ui,source]);
   return <WorkspaceContext.Provider value={ui}>
@@ -86,9 +91,10 @@ export function WorkspaceApp({source}:{source:WorkspaceSource}){
       {desktop&&<DesktopWorkspaceChrome/>}
       {!android&&<ZenToolbar desktop={desktop}/>}
       {desktop&&<DesktopOnboarding/>}
-      {!native&&<><WorkspaceHeader android={android} onPreview={source.kind==="local"?source.portable?.preview:undefined}/><LayersPanel/></>}
+      {!native&&!desktop&&<WorkspaceHeader android={android} onPreview={source.kind==="local"?source.portable?.preview:undefined}/>}
+      {!native&&<LayersPanel/>}
       <CanvasViewport bind={bind}>
-        {native&&<NativeCanvasControls floatingSettings={!desktop}/>}
+        {(native||desktop)&&<NativeCanvasControls floatingSettings={!desktop}/>}
         {desktop&&<><DesktopAnnouncement/><DesktopHistory/></>}
         {desktop&&<Control as="button" id="desktop-theme-toggle" className="workspace-command" type="button" aria-label={tr("切换明暗模式")}>
           <HeaderGlyph name="sun"/><HeaderGlyph name="moon"/>
@@ -133,7 +139,7 @@ export function WorkspaceApp({source}:{source:WorkspaceSource}){
     <Control as="input" id="mind-file-picker" type="file" accept=".md,.markdown,.opml,.docx" hidden/>
     <ContextMenu/><ContextMenu submenu/>
     <QuickSettings/>
-    <WorkspaceDialogs native={native} desktop={desktop}/>
+    <WorkspaceDialogs native={native} desktop={windows} offline={offline}/>
     <ElementNotes/>
     <PngExportDialog/>
     {android&&<PhoneCommandSheet/>}

@@ -112,7 +112,7 @@ const designData={
 };
 const editorOptions={
   ...browserModuleOptions,entryPoints:["app/main.tsx"],jsx:"automatic",supported:{"inline-script":true},
-  define:{"process.env.NODE_ENV":'"production"',__DESKTOP_SHARING__:"false",__DESKTOP_LAYOUT__:"false",__PROJECT_WORKER_SOURCE__:JSON.stringify(projectWorker.outputFiles[0].text),
+  define:{"process.env.NODE_ENV":'"production"',__DESKTOP_SHARING__:"false",__DESKTOP_LAYOUT__:"true",__PROJECT_WORKER_SOURCE__:JSON.stringify(projectWorker.outputFiles[0].text),
     __BOARD_HTML_TEMPLATE__:JSON.stringify(boardViewerTemplate)},
 };
 async function buildEditor(outfile,plugins=[],deferredImports=[]){
@@ -134,6 +134,12 @@ async function buildEditor(outfile,plugins=[],deferredImports=[]){
 const latex=await buildLatex(browserModuleOptions);
 await latex.write("dist/app/latex");
 const interactionEntry="./interactions.js";
+const layoutEntry="./layout-editor.js";
+const layoutEditor=await build({...browserModuleOptions,entryPoints:["app/layout-editor.ts"]});
+const layoutBytes=layoutEditor.outputFiles[0].contents;
+await writeFile("dist/app/layout-editor.js",layoutBytes);
+const layoutCss=await readFile("app/layout-editor.css","utf8");
+await writeFile("dist/app/layout-editor.css",layoutCss);
 const avoidanceEntry="./avoidance.js";
 const avoidanceBuild=await build({...browserModuleOptions,entryPoints:["session/object-avoidance.ts"]});
 if(avoidanceBuild.outputFiles.length!==1||Object.values(avoidanceBuild.metafile.outputs).some(entry=>entry.imports.length)||
@@ -142,6 +148,9 @@ if(avoidanceBuild.outputFiles.length!==1||Object.values(avoidanceBuild.metafile.
 const avoidance=avoidanceBuild.outputFiles[0].contents;
 await writeFile("dist/app/avoidance.js",avoidance);
 const deferInteractions={name:"defer-interactions",setup({onResolve}){
+  onResolve({filter:/layout-editor\.ts$/},({kind})=>{
+    if(kind==="dynamic-import")return {path:layoutEntry,external:true};
+  });
   onResolve({filter:/object-avoidance\.ts$/},({kind})=>{
     if(kind==="dynamic-import")return {path:avoidanceEntry,external:true};
   });
@@ -178,19 +187,19 @@ export const {${exports.join(",")}}=api;`;
 const inlineWriting=writing.map(({name,json})=>
   `<script type="application/json" id="mgcanvas-${name}">${json}</script>`).join("");
 const writingLoaders=writing.map(({name})=>["./"+name+".js",`export default JSON.parse(document.getElementById("mgcanvas-${name}").textContent)`]);
-const embedded=[[interactionEntry,loadWorkbench],[avoidanceEntry,avoidance],...writingLoaders].map(([key,bytes])=>
+const embedded=[[interactionEntry,loadWorkbench],[avoidanceEntry,avoidance],[layoutEntry,layoutBytes],...writingLoaders].map(([key,bytes])=>
   JSON.stringify(key)+':"data:text/javascript;base64,'+Buffer.from(bytes).toString("base64")+'",').join("");
 const inlineModules=latex.importMap.replace('{"imports":{','{"imports":{'+embedded);
-const output=await buildEditor("dist/app/main.js",[deferLatex,deferInteractions,deferHandwriting],[latexEntry,interactionEntry,avoidanceEntry,...writingEntries]);
+const output=await buildEditor("dist/app/main.js",[deferLatex,deferInteractions,deferHandwriting],[latexEntry,interactionEntry,avoidanceEntry,layoutEntry,...writingEntries]);
 if(/<\/script/i.test(output.text))throw new Error("The inline editor bundle contains an HTML script end tag");
 await writeFile(output.path,output.text);
 await writeFile("dist/app/index.html",index);
 await writeFile("dist/app/brand-icon.png",brandMark);
-const inlineCss=workspaceFont+workspaceCss;
+const inlineCss=workspaceFont+workspaceCss+"\n"+await readFile("app/desktop-layout.css","utf8")+"\n"+await readFile("app/desktop-panels.css","utf8");
 await writeFile("dist/app/style.css",inlineCss);
 const html=index
   .replace(iconHref,()=>`href="data:image/png;base64,${brandMark.toString("base64")}"`)
-  .replace(cssLink,()=>"<style>\n"+inlineCss+"\n</style>")
+  .replace(cssLink,()=>"<style>\n"+inlineCss+'\n</style>\n<style id="mgcanvas-layout-editor">'+layoutCss+'</style>')
   .replace(entryScript,()=>inlineModules+'\n<script type="module" data-mgcanvas-editor>\n'+output.text+'</script>\n'+inlineWorkbench+inlineWriting);
 await writeFile("dist/"+previewFile,html);
 const pngDownload=await build({entryPoints:["app/png-download.ts"],bundle:true,write:false,platform:"browser",format:"esm",
@@ -260,7 +269,7 @@ if(process.argv.includes("--desktop")){
   await writeFile(target+"/app/interactions.js",interactions);
   await writeWriting(target+"/app");
   await writeFile(target+"/app/avoidance.js",avoidance);
-  await writeFile(target+"/app/style.css",inlineCss+"\n"+await readFile("app/desktop-layout.css","utf8")+"\n"+await readFile("app/desktop-panels.css","utf8"));
+  await writeFile(target+"/app/style.css",inlineCss);
   await copyFile("app/layout-editor.css",target+"/app/layout-editor.css");
   await copyFile("app/share.css",target+"/app/share.css");
   for(const asset of [...nativeEditor,...exportAssets])await writeFile(asset.path,asset.contents);

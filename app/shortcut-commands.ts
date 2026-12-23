@@ -9,14 +9,14 @@ import {mindLayoutLabels} from "./mind-structure-options.ts";
 // A scope is one bit. A command's mask lists the contexts in which it is routed.
 export const scope={canvas:1,shape:2,mind:4,cells:8,path:16,outline:32,multiple:64,attachment:128} as const;
 export type ShortcutScope=typeof scope[keyof typeof scope];
-export type ShortcutPlatform="desktop"|"web"|"native"|"android";
+export type ShortcutPlatform="desktop"|"offline"|"web"|"native"|"android";
 export type ShortcutCommand={id:string;label:string;group:string;mask:number;defaults:string[]};
 const {canvas,shape,mind,cells,path,outline,multiple,attachment}=scope;
 const board=canvas|shape|mind|cells|multiple|attachment,tools=board|path,all=tools|outline;
 type Entry=readonly [id:string,label:string,keys?:string,mask?:number];
 export function shortcutCommands(platform:ShortcutPlatform){
   const commands:ShortcutCommand[]=[];
-  const desktop=platform==="desktop",layers=platform==="web"||platform==="android";
+  const desktop=platform==="desktop",offline=platform==="offline",layers=offline||platform==="web"||platform==="android";
   function add(group:string,entries:readonly Entry[],scope=board){
     for(const [id,label,keys,mask=scope] of entries)commands.push({id,label,group,mask,defaults:keys?keys.split(" "):[]});
   }
@@ -48,11 +48,13 @@ export function shortcutCommands(platform:ShortcutPlatform){
     ["import-markdown",tr("导入 Markdown 文档")],["mind-import-file",tr("导入脑图文件")],
   ]);
   if(platform!=="android")add(tr("文件"),[["project-export",tr("导出工程文件")]]);
-  if(desktop)add(tr("文件"),[
+  if(desktop||offline)add(tr("文件"),[
     ["desktop-file",tr("文件与最近打开")],["project-new",tr("新建画板"),"Ctrl+N"],["desktop-open",tr("打开文件"),"Ctrl+O"],
-    ["desktop-save-as",tr("另存为"),"Ctrl+Shift+S"],["desktop-export",tr("打开导出页面")],["desktop-legacy-open",tr("打开旧版现场")],
+    ["desktop-save-as",tr("另存为"),"Ctrl+Shift+S"],["desktop-export",tr("打开导出页面")],["practice-start",tr("入门练习")],
     ["mind-export-svg",tr("导出脑图 SVG")],["mind-export-pdf",tr("导出脑图 PDF")],["mind-export-pptx",tr("导出脑图 PowerPoint")],
-    ["desktop-share",tr("共享画板")],["practice-start",tr("入门练习")],["window-close",tr("关闭窗口"),"Ctrl+W"],
+  ]);
+  if(desktop)add(tr("文件"),[
+    ["desktop-legacy-open",tr("打开旧版现场")],["desktop-share",tr("共享画板")],["window-close",tr("关闭窗口"),"Ctrl+W"],
     ["desktop-minimize",tr("最小化窗口")],["desktop-maximize",tr("最大化或还原窗口")],
   ]);
   else add(tr("文件"),[["open",tr("重开最近保存")]]);

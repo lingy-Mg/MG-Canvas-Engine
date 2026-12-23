@@ -1,3 +1,4 @@
+import {isTauri} from "@tauri-apps/api/core";
 import {englishMode,tr} from "./i18n.ts";
 import {dockStorageKey,dockTools,loadDockPreferences,orderedTools,type DockLayout} from "./dock-preferences.ts";
 import {geometryArrangeGroups,layerArrangeGroup,type DesktopMenuCommand} from "./desktop-menus.ts";
@@ -20,17 +21,22 @@ export const layoutPresetsKey="mg-canvas:desktop-layout-presets";
 
 // Command identifiers are stable across languages. This catalogue is built only when
 // a saved layout needs validating or the user opens the editor, never per selection.
+// Registry entries must have a working command on this host.
+const offline=typeof window!=="undefined"&&!isTauri();
 let catalog:{english:boolean;items:LayoutItem[];ids:Set<string>}|undefined;
 function registry(){
   if(catalog?.english===englishMode)return catalog;
   const items:LayoutItem[]=[];
   function add(group:string,entries:readonly (readonly [string,string,string])[]){
-    for(const [id,label,icon] of entries)items.push({id,label,icon,group});
+    for(const [id,label,icon] of entries){
+      if(offline&&(id==="cmd:desktop-legacy-open"||id==="cmd:project-open"))continue;
+      items.push({id,label,icon,group});
+    }
   }
   add(tr("主菜单"),[
     ["home",tr("最近打开"),"history"],["file",tr("文件"),"file"],["edit",tr("编辑"),"edit"],
     ["arrange",tr("排列"),"layers"],["save",tr("保存"),"save"],["export",tr("导出"),"upload"],
-    ["filename",tr("文件名"),"document"],["status",tr("保存状态"),"check"],["share",tr("共享"),"people"],
+    ["filename",tr("文件名"),"document"],["status",tr("保存状态"),"check"],offline?["toggle-layers",tr("图层"),"layers"]:["share",tr("共享"),"people"],
     ["zen",tr("禅模式"),"zen"],["fullscreen",tr("切换全屏"),"fullscreen"],["settings",tr("设置"),"settings"],
   ]);
   add(tr("画布"),[
@@ -79,7 +85,7 @@ export function defaultLayout():DesktopLayout{
   return {
     zones:{
       menuLeft:["home","file","edit","arrange","save","export","filename","status"],
-      menuRight:["share","zen","fullscreen","settings"],
+      menuRight:[offline?"toggle-layers":"share","zen","fullscreen","settings"],
       topLeft:[],topRight:["properties","fit","zoom-out","zoom-reset","zoom-in"],
       bottomLeft:["announcement","undo","redo"],bottomRight:["theme"],
       center:["tool-select","tool-hand","tool-multi",...dockTools.map(tool=>"tool-"+tool.id),"customize"],

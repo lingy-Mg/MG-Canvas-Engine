@@ -382,7 +382,7 @@ await call("canvas_view", { action: "fit", ids: drawing.nodeIds, measureIds: [dr
 | `--file` | 指定文件。`apply` 执行成功即保存 | 从 `inspect/status` 取磁盘修订填入 `baseRevision`。保存时持有同路径的排他锁，检查文件身份、修改时间与内容哈希，在同目录原子替换 |
 | `--session` | 已授权页面的当前文档、原图和撤销历史 | `apply` 需要会话修订，一批一次撤销。`save` 或「保存到工程文件」再检查载入时或上次保存后的磁盘修订，成功才标记相应快照已保存 |
 | 页面「导出」 | 浏览器下载的独立工程副本 | 保留当前页面草稿和绑定的磁盘文件。发生磁盘冲突时可用它或 CLI 的 `export --session` 另存 |
-| 普通离线 HTML | 文件导入、浏览器本地副本或下载 | 直接打开 HTML 无需桥接进程，浏览器保留自身的存储与冲突处理 |
+| 普通离线 HTML | 文件导入、浏览器本地副本或下载 | `preview` 生成的编辑器与 Windows 共用工作台布局。直接打开 HTML 即可编辑。「保存」写入浏览器，「文件 → 另存为」下载工程副本 |
 
 离线批处理可用 `new --out blank.mgcanvas` 建立空白项目。对磁盘文件运行 `status --file` 后，用它的修订构造同样格式的批次，再运行 `apply --file ... --batch ...`。长期撤销历史保存在打开的编辑会话；重开工程重新开始一段历史。`undo`、`redo` 和 `save` 接受 `--session`、`--rev`。
 

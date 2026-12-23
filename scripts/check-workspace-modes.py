@@ -1,12 +1,13 @@
 """Check the default workspace and mixed projects in a fresh Chrome profile."""
 import base64
 import importlib
+import subprocess
+from tempfile import TemporaryDirectory
 from pathlib import Path
 
 from playwright.sync_api import expect, sync_playwright
 
 from project_test_utils import project_payload
-from workspace_browser_controls import open_header_disclosure
 
 checks = importlib.import_module("check-react-browser")
 clipboard = importlib.import_module("check-react-clipboard")
@@ -34,7 +35,7 @@ def objects(page):
 
 
 def change(page, mode):
-    page.locator("#desktop-settings-open:visible, #diagnostics-toggle:visible").click()
+    page.locator("#desktop-settings-open").click()
     page.locator("#switch-workspace-mode").click()
     expect(page.locator("#workspace")).to_have_attribute("data-mode", mode)
 
@@ -49,9 +50,28 @@ def check_lite(page):
         expect(button).to_be_in_viewport(ratio=1)
 
 
+def chrome(page, mode):
+    toolbar = page.locator(".desktop-toolbar")
+    expect(toolbar).to_be_visible()
+    expect(toolbar.locator("#desktop-file, #desktop-export, #desktop-settings-open")).to_have_count(3)
+    expect(toolbar.locator("[data-workbench-command]")).to_have_count(1)
+    expect(toolbar.locator('[data-workbench-command="save"]')).to_be_visible()
+    expect(page.locator("#desktop-history:visible")).to_have_count(0 if mode == "lite" else 1)
+    expect(toolbar.locator("[data-desktop-menu]:visible")).to_have_count(0 if mode == "lite" else 2)
+    zoom = page.locator("#canvas-navigation")
+    expect(zoom).to_be_in_viewport(ratio=1)
+    assert zoom.locator("button").evaluate_all("nodes => nodes.map(n=>n.id)") == [
+        "fit", "zoom-out", "zoom-reset", "zoom-in"]
+    box = zoom.bounding_box()
+    assert 0 <= page.viewport_size["width"] - box["x"] - box["width"] <= 24, box
+    assert toolbar.bounding_box()["height"] <= box["y"] <= 80, box
+    return box
+
+
 def check_switch(page, desktop):
     check_lite(page)
-    gear = page.locator("#desktop-settings-open" if desktop else "#diagnostics-toggle")
+    gear = page.locator("#desktop-settings-open")
+    zoom = chrome(page, "lite")
     canvas = page.locator("#canvas")
     expect(page.locator("#empty-board-hint")).to_be_visible()
     gear.click()
@@ -80,11 +100,12 @@ def check_switch(page, desktop):
     for key in ("zoom", "offset"):
         assert after["viewport"][key] == initial["viewport"][key], key
     expect(page.locator("#tool-table")).to_be_visible()
+    assert zoom == chrome(page, "pro")
     gear.click()
     expect(panel.locator("label,button")).to_have_count(4)
     expect(panel.locator("#quick-theme")).to_have_value("dark")
     panel.locator("#professional-settings").click()
-    settings = page.locator("#desktop-settings" if desktop else "#view-settings")
+    settings = page.locator("#desktop-settings")
     expect(settings.locator("[data-settings-page]")).to_have_count(4 if desktop else 2)
     if desktop:
         settings.locator("[data-settings-page=system]").click()
@@ -109,6 +130,7 @@ def check_switch(page, desktop):
     page.keyboard.press("Escape")
     page.set_viewport_size({"width": 375, "height": 660})
     check_lite(page)
+    chrome(page, "lite")
     gear.click()
     expect(panel).to_be_in_viewport(ratio=1)
     page.screenshot(path=SHOTS / ("desktop-narrow.png" if desktop else "web-narrow.png"))
@@ -116,7 +138,7 @@ def check_switch(page, desktop):
     page.set_viewport_size({"width": 1200, "height": 760})
 
 
-def check_drawing(page, desktop):
+def check_drawing(page):
     canvas = page.locator("#canvas")
     toolbar = page.locator("#text-format-bar")
     page.locator("#tool-shapes").click()
@@ -152,10 +174,40 @@ def check_drawing(page, desktop):
     page.mouse.up()
     assert objects(page)[-1]["kind"] == "ink"
     page.locator("#tool-select").click()
-    page.locator("#desktop-export" if desktop else ".lite-action[aria-label=导出图片]").click()
+    page.locator("#desktop-export").click()
     expect(page.locator("#png-export-dialog")).to_be_visible()
     page.keyboard.press("Escape")
     expect(page.locator("#png-export-dialog")).to_be_hidden()
+
+
+def check_offline_files(page):
+    # Browser saves must remain local even though the menu uses the desktop controls.
+    before = objects(page)
+    page.locator('.desktop-toolbar [data-workbench-command="save"]').click()
+    page.locator("#desktop-file").click()
+    expect(page.locator("#open")).to_be_enabled()
+    page.locator('[data-workbench-command="project-new"]').click()
+    expect(page.locator("#empty-board-hint")).to_be_visible()
+    page.locator("#desktop-file").click()
+    page.locator('[data-file-page="recover"]').click()
+    page.locator("#open").click()
+    expect(page.locator("#empty-board-hint")).to_be_hidden()
+    assert objects(page) == before
+    page.locator("#desktop-file").click()
+    page.locator('[data-workbench-command="practice-start"]').click()
+    guide = page.locator(".practice-guide")
+    expect(guide).to_have_attribute("data-practice-step", "select")
+    guide.locator("#practice-locate").click()
+    page.locator("#topic-quick-child").click()
+    field = page.locator("textarea.inline-text")
+    field.fill("补充书券")
+    field.press("Enter")
+    with page.expect_download() as saved:
+        guide.get_by_role("button", name="保存练习").click()
+    expect(guide).to_have_attribute("data-practice-step", "done")
+    doc = project_payload(saved.value.path().read_bytes())["document"]
+    assert any(t["text"] == "补充书券" for t in doc["objects"]["prep"]["topics"].values())
+    guide.locator("#practice-dismiss").click()
 
 
 def mixed_board(page, filename):
@@ -184,9 +236,9 @@ def mixed_board(page, filename):
     assert page.evaluate("qaPaste({plain:'轻量模式追加便签'})")
     edited = objects(page)
     assert edited[:-1] == before and edited[-1]["label"] == "轻量模式追加便签"
-    open_header_disclosure(page, "file-history")
+    page.locator("#desktop-file").click()
     with page.expect_download() as saved:
-        page.locator("#project-export").click()
+        page.locator('[data-workbench-command="desktop-save-as"]').click()
     raw = saved.value.path().read_bytes()
     document = project_payload(raw)["document"]
     assert len(document["objects"]) == len(edited)
@@ -200,15 +252,44 @@ def mixed_board(page, filename):
         assert names["ids"].items() <= result["ids"].items()
         assert set(result["ids"]) - set(names["ids"]) == {edited[-1]["id"]}
         assert names["last"].items() <= result["last"].items()
-    open_header_disclosure(page, "file-history")
-    page.locator("#project-new").click()
+    page.locator("#desktop-file").click()
+    page.locator('[data-workbench-command="project-new"]').click()
     expect(page.locator("#empty-board-hint")).to_be_visible()
     load({"name": "reopen.mgcanvas", "mimeType": "application/octet-stream", "buffer": raw})
     assert objects(page) == edited
     print("Reopened", filename, "with all", len(edited), "objects")
 
 
-def check_desktop_board(context, url):
+def compare_editor(browser, desktop, fixture):
+    # Use the actual CLI artifact in a disconnected context and compare the same board.
+    with TemporaryDirectory() as folder, browser.new_context(
+            viewport=desktop.viewport_size, offline=True, locale="zh-CN", reduced_motion="reduce") as context:
+        target = Path(folder) / "board.html"
+        subprocess.run(["node", "scripts/mgcanvas.mjs", "preview", "--file", str(fixture),
+                        "--out", str(target)], cwd=ROOT, check=True, stdout=subprocess.DEVNULL)
+        web = context.new_page()
+        errors = []
+        web.on("pageerror", lambda error: errors.append(str(error)))
+        web.goto(target.as_uri())
+        expect(web.locator(".mc-widget").first).to_be_visible()
+        expect(web.locator(".desktop-file-name")).to_have_text(fixture.stem)
+        expect(web.locator(".desktop-window-controls, #desktop-share")).to_have_count(0)
+        for mode in ("lite", "pro"):
+            if mode == "pro":
+                for page in (web, desktop):
+                    change(page, mode)
+            assert chrome(web, mode) == chrome(desktop, mode)
+            for selector in ("#viewport", "#main-tools", "#desktop-file", "#desktop-export", "#zoom-reset"):
+                assert web.locator(selector).bounding_box() == desktop.locator(selector).bounding_box(), selector
+            assert web.locator("#main-tools button:visible").all_text_contents() == desktop.locator("#main-tools button:visible").all_text_contents()
+            assert objects(web) == objects(desktop)
+            expect(web.locator("#zoom-read")).to_have_text(desktop.locator("#zoom-read").inner_text())
+        web.locator("#customize-dock").click()
+        expect(web.locator("#layout-editor")).to_be_visible()
+        assert not errors, errors
+
+
+def check_desktop_board(browser, context, url):
     # Exercise the actual desktop open and save wire format with a control board.
     page = context.new_page()
     page.goto(url.replace("project-blank-modes", "project-open-modes"))
@@ -220,7 +301,7 @@ def check_desktop_board(context, url):
     assert loaded["ok"], loaded
     check_lite(page)
     expect(page.locator(".mc-widget").first).to_be_visible()
-    change(page, "pro")
+    compare_editor(browser, page, fixture)
     change(page, "lite")
     snapshot = page.evaluate("desktopTest(['snapshot', {}])")
     assert project_payload(snapshot["encoded"])["document"] == project_payload(data)["document"]
@@ -229,7 +310,7 @@ def check_desktop_board(context, url):
 
 def run(browser, desktop):
     errors = []
-    with browser.new_context(viewport={"width": 1200, "height": 760}, locale="zh-CN",
+    with browser.new_context(viewport={"width": 1200, "height": 760}, locale="zh-CN", offline=not desktop,
                              reduced_motion="reduce", accept_downloads=True) as context:
         if desktop:
             handler, url = checks.desktop_route()
@@ -246,10 +327,11 @@ def run(browser, desktop):
         page.goto(url)
         try:
             check_switch(page, desktop)
-            check_drawing(page, desktop)
+            check_drawing(page)
             if desktop:
-                check_desktop_board(context, url)
+                check_desktop_board(browser, context, url)
             else:
+                check_offline_files(page)
                 for filename in ("Canvas-Gantt.mgcanvas", "Counter-10.mgcanvas"):
                     mixed_board(page, filename)
             change(page, "pro")

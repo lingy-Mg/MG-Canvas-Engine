@@ -16,6 +16,18 @@ def expand_settings(page):
     page.locator("#all-preferences").click()
 
 
+def export_action(page, command):
+    if page.locator("#desktop-export").count():
+        page.locator("#desktop-export").click()
+        return page.locator(f'#desktop-file-center [data-workbench-command="{command}"]')
+    open_header_disclosure(page, "file-history")
+    return page.locator("#" + command)
+
+
+def history_action(page, command):
+    page.locator(f'#desktop-history [data-workbench-command="{command}"]:visible, #{command}:visible').click()
+
+
 def open_header_disclosure(page, name):
     disclosure = page.locator(f"#{name}")
     summary = disclosure.locator(":scope > summary")

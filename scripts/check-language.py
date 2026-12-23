@@ -1,7 +1,7 @@
 """Exercise the built editor in Chrome, both over HTTP and as an offline file."""
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
-from workspace_browser_controls import expand_settings, professional_context
+from workspace_browser_controls import expand_settings, history_action, professional_context
 from pathlib import Path
 from threading import Thread
 from urllib.parse import urlsplit
@@ -20,7 +20,7 @@ def read(page):
 
 
 def settings(page):
-    page.locator("#diagnostics-toggle").click()
+    page.locator("#desktop-settings-open:visible, #diagnostics-toggle:visible").click()
     expand_settings(page)
     select = page.locator("#workspace-language")
     expect(select).to_be_visible()
@@ -35,7 +35,7 @@ def switch(page, language):
     labels = ("Inline note", "Floating card") if language == "en" else ("无框旁注", "悬浮卡片")
     for mode, label in zip(("margin", "card"), labels):
         expect(page.locator("#note-style-" + mode)).to_have_accessible_name(label)
-    page.locator("#view-settings-close").click()
+    page.locator("#view-settings-close:visible, #desktop-settings .settings-close button:visible").click()
 
 
 def check(browser, url):
@@ -63,9 +63,20 @@ def check(browser, url):
         page.goto(url)
         expect(page.locator("#tool-shapes")).to_contain_text("图形")
         page.wait_for_function("typeof window.mgCanvasTools?.callTool === 'function'")
+        offline = url.startswith("file:")
+        if offline:
+            page.locator(".desktop-file-name").click()
+            page.locator("#desktop-filename").fill("语言测试")
+            page.locator("#desktop-filename").press("Enter")
+            expect(page.locator("#project-title")).to_have_text("语言测试")
+            page.locator("#tool-shapes").click()
+            page.mouse.click(267, 500)
+            page.keyboard.insert_text("测试")
+            page.keyboard.press("Enter")
+            page.locator("#tool-select").click()
         initial = read(page)
         title = page.locator("#project-title").inner_text()
-        # Modify one demo shape so that losing the active editor would be observable.
+        # Modify one shape so that losing the active editor would be observable.
         page.mouse.move(267, 500)
         page.mouse.down()
         page.mouse.move(342, 525, steps=8)
@@ -83,15 +94,16 @@ def check(browser, url):
         # Toolbar occlusions can grow with longer labels. The camera must stay put.
         for key in ["bounds", "offset", "zoom"]:
             assert after["viewport"][key] == moved["viewport"][key], key
-        page.locator("#undo").click()
+        history_action(page, "undo")
         assert read(page)["objects"] == initial["objects"]
-        page.locator("#redo").click()
+        history_action(page, "redo")
         assert read(page)["objects"] == moved["objects"]
-        page.locator("#undo").click()
+        history_action(page, "undo")
         page.keyboard.press("Escape")
         page.locator("#tool-interactions").click()
-        expect(page.locator("#component-shelf")).to_contain_text("Checkbox")
-        page.locator("#component-shelf .mc-dock-toggle").click()
+        if not offline:
+            expect(page.locator("#component-shelf")).to_contain_text("Checkbox")
+            page.locator("#component-shelf .mc-dock-toggle").click()
         drawer = page.locator("#component-drawer")
         search = drawer.locator("input[type=search]:visible")
         search.fill("checkbox")
@@ -101,9 +113,11 @@ def check(browser, url):
         expect(drawer).to_be_visible()
         expect(search).to_have_value("checkbox")
         expect(drawer).to_contain_text("复选")
-        expect(drawer.locator(".mc-dock-toggle")).to_have_attribute("aria-label", "切换到底部横条")
+        if not offline:
+            expect(drawer.locator(".mc-dock-toggle")).to_have_attribute("aria-label", "切换到底部横条")
         switch(page, "en")
-        expect(drawer.locator(".mc-dock-toggle")).to_have_attribute("aria-label", "Dock at bottom")
+        if not offline:
+            expect(drawer.locator(".mc-dock-toggle")).to_have_attribute("aria-label", "Dock at bottom")
         assert drawer.locator("header").evaluate("el => el.scrollWidth <= el.clientWidth + 1")
         drawer.locator(".mc-close").click()
         assert "/english.js" not in requests

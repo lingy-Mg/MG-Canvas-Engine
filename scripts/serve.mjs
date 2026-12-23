@@ -1,6 +1,6 @@
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
-import { extname, resolve, sep } from "node:path";
+import { basename, extname, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 const args=process.argv.slice(2);
 const lan=args[0]==="--lan";
@@ -11,7 +11,7 @@ async function boardHtml(){
     import("./ai/files.mjs"),import("../platform/project.ts"),import("../features/image-assets.ts")
   ]);
   const {project}=await openProject(file);
-  return preview(encodeProject(project.document,new AssetVault(project.assets),project,project.encoding));
+  return preview(encodeProject(project.document,new AssetVault(project.assets),{title:project.title,fileName:basename(file)},project.encoding));
 }
 const host=lan?args[1]:"127.0.0.1";
 const octets=host?.split(".").map(Number)??[];

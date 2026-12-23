@@ -18,6 +18,9 @@ import type {ElementNoteView} from "../element-note-view.ts";
 import type {PracticeStep} from "../book-swap-practice.ts";
 import type {DesktopMenu} from "../desktop-menus.ts";
 
+// Both browser file menus expose the same set of versioned local copies.
+export const alternateCopyButtons=["open-other","open-legacy","open-fourth","open-fifth","open-sixth","open-seventh","open-eighth","open-ninth","open-tenth","open-eleventh"] as const;
+
 export type ControlState = {
   caption?:string; selected?:boolean; hidden?:boolean; disabled?:boolean; inert?:boolean;
   title?:string; value?:string; checked?:boolean; max?:string; tabIndex?:number;
@@ -69,6 +72,7 @@ export class WorkspaceUI {
   readonly shortcutDialog=new ViewState(false);
   readonly dockPreferences:ViewState<DockSettings>;
   readonly desktop:boolean;
+  readonly offline:boolean;
   customizeInterface(){
     if(this.lite())return;
     if(this.desktop)this.dispatch("customize-interface","click",new Event("click"));
@@ -82,7 +86,8 @@ export class WorkspaceUI {
   readonly latexStatus=new ViewState<"off"|"loading"|"ready"|"failed">("off");
   constructor(platform:ShortcutPlatform="web"){
     this.shortcuts=new ViewState(loadShortcuts(platform));
-    this.desktop=platform==="desktop"&&typeof __DESKTOP_LAYOUT__!=="undefined"&&__DESKTOP_LAYOUT__;
+    this.offline=platform==="offline";
+    this.desktop=(platform==="desktop"||this.offline)&&typeof __DESKTOP_LAYOUT__!=="undefined"&&__DESKTOP_LAYOUT__;
     // Windows loads the active workspace snapshot separately from the preset library.
     this.dockPreferences=new ViewState<DockSettings>(this.desktop?{hidden:[],order:[],layouts:[]}:loadDockPreferences());
   }

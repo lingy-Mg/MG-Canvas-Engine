@@ -156,12 +156,11 @@ for (const [path, references] of [
     .map((match) => match[1]).filter(ref=>!(/^#glyph-[a-z0-9-]+$/.test(ref)&&html.includes('id="'+ref.slice(1)+'"'))), references);
 }
 assert.equal(await read(resolve(staged, "app/style.css")),
-  (await Promise.all(["dist/app/style.css","app/desktop-layout.css","app/desktop-panels.css"].map(file=>read(resolve(root,file))))).join("\n"));
+  await read(resolve(root,"dist/app/style.css")));
 assert.equal(await read(resolve(staged,"app/layout-editor.css")),await read(resolve(root,"app/layout-editor.css")));
 const nativeEditor = await readFile(resolve(staged, "app/main.js"));
 assert(nativeEditor.includes('import("./layout-editor.js")'));
 assert(!nativeEditor.includes("layout-editor-search"));
-assert(!/layout-editor-search|desktop-layout-presets/.test(await read(resolve(root,"dist/app/main.js"))));
 assert((await read(resolve(staged,"app/layout-editor.js"))).includes("openLayoutEditor"));
 assert(nativeEditor.includes('import("./latex/latex.js")'));
 assert(nativeEditor.includes('import("./interactions.js")'));
@@ -180,6 +179,7 @@ assert(!nativeEditor.includes("desktop_share") && sharing.includes("desktop_shar
 assert.deepEqual(await readFile(resolve(staged, "app/share.css")), await readFile(resolve(root, "app/share.css")));
 assert(!(await read(resolve(staged, "app/style.css"))).includes("#shared-pointers"));
 const webEditor = await readFile(resolve(root, "dist/app/main.js"));
+assert(webEditor.includes('import("./layout-editor.js")')&&!webEditor.includes("layout-editor-search"));
 assert(nativeEditor.length < webEditor.length, "The native entry should defer export code");
 for (const file of ["announcements.js", "board-html.js", "design-preview.js", "mindmap-pdf.js", "mindmap-pptx.js"]) {
   assert(nativeEditor.includes(`import("./${file}")`), `Missing deferred import of ${file}`);

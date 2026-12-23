@@ -16,7 +16,7 @@ const steps:Record<PracticeStep,{number?:number;title:string;instruction:string}
 }));
 
 export function DesktopOnboarding(){
-  const ui=useWorkspace(),step=useView(ui.onboarding),keys=useView(ui.shortcuts),save=useView(ui.control("save"));
+  const ui=useWorkspace(),step=useView(ui.onboarding),keys=useView(ui.shortcuts),save=useView(ui.control(ui.offline?"project-export":"save"));
   const guide=useRef<HTMLElement>(null);
   useLayoutEffect(()=>{
     const host=guide.current?.closest("#workspace");
@@ -34,7 +34,8 @@ export function DesktopOnboarding(){
     </div>
   </section>;
   const {number,title}=steps[step];
-  const instruction=step==="add"&&keys.changed("mind-child")?
+  const instruction=step==="save"&&ui.offline?tr("任务已加到「人手」下面。点「保存练习」下载工程文件。"):
+    step==="add"&&keys.changed("mind-child")?
     tr("点击圈出的加号")+(keys.label("mind-child")?tr("，或按 ")+keys.label("mind-child")+" ":"")+tr("新建子主题。"):
     step==="missing"&&keys.changed("undo")?tr("「人手」主题已移除。可撤销操作或重新开始练习。"):steps[step].instruction;
   return <section ref={guide} className="practice-guide" aria-label={tr("换书日入门练习")} data-practice-step={step}>
@@ -47,7 +48,7 @@ export function DesktopOnboarding(){
       {step==="select"&&<Control as="button" type="button" id="practice-locate">{tr("定位到人手")}</Control>}
       {step==="missing"&&<Control as="button" type="button" id="practice-start">{tr("重新开始练习")}</Control>}
       {step==="save"&&<button type="button" className="practice-primary" disabled={save.disabled}
-        onClick={event=>ui.dispatch("workbench-command-save","click",event.nativeEvent)}>
+        onClick={event=>ui.dispatch(ui.offline?"workbench-command-project-export":"workbench-command-save","click",event.nativeEvent)}>
         <HeaderGlyph name="save"/>{tr("保存练习")}</button>}
       {step==="done"&&<Control as="button" type="button" id="practice-new" className="practice-primary">{tr("新建自己的画板")}</Control>}
       <Control as="button" type="button" id="practice-dismiss">{step==="done"?tr("继续编辑这张图"):tr("退出引导")}</Control>

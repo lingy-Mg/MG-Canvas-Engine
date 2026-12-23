@@ -2,8 +2,7 @@ import {tr} from "../i18n.ts";
 import {Control,useView,useWorkspace} from "./Controls.tsx";
 import {BrandMark} from "./BrandMark.tsx";
 import {HeaderCanvasActions,HeaderGlyph} from "./HeaderCanvasActions.tsx";
-
-const localCopies=["other","legacy","fourth","fifth","sixth","seventh","eighth","ninth","tenth","eleventh"] as const;
+import {alternateCopyButtons} from "./workspace-ui.ts";
 
 export function WorkspaceHeader({android=false,onPreview}:{android?:boolean;onPreview?:()=>void}){
   const ui=useWorkspace(),lite=useView(ui.mode)==="lite";
@@ -36,7 +35,7 @@ export function WorkspaceHeader({android=false,onPreview}:{android?:boolean;onPr
           <Control id="file-recovery" className="header-file-history">
             <div className="header-section-label">{tr("保存历史")}</div>
             <Control as="button" id="open" className="header-file-action" type="button" title={tr("打开最近保存的画板")}>{tr("重开最近保存")}</Control>
-            {localCopies.map(copy=><Control key={copy} as="button" id={"open-"+copy} className="header-file-action" type="button" hidden/>)}
+            {alternateCopyButtons.map(id=><Control key={id} as="button" id={id} className="header-file-action" type="button" hidden/>)}
           </Control>
         </div>
       </Control>
@@ -49,13 +48,7 @@ export function WorkspaceHeader({android=false,onPreview}:{android?:boolean;onPr
         <HeaderGlyph name="save"/><span className="header-command-label">{android?tr("保存副本"):saveLabel}</span>
       </Control>
     </div>
-    {lite&&<>
-      <div className="lite-history">
-        <LiteAction command="undo" label={tr("撤销")} icon="undo"/>
-        <LiteAction command="redo" label={tr("重做")} icon="redo"/>
-      </div>
-      <LiteAction command="project-export-png" label={tr("导出图片")} icon="upload"/>
-    </>}
+    {lite&&<LiteAction command="project-export-png" label={tr("导出图片")} icon="upload"/>}
     <HeaderCanvasActions android={android}/>
   </header>;
 }

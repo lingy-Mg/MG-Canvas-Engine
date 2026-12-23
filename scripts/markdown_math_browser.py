@@ -7,15 +7,19 @@ from tempfile import TemporaryDirectory
 
 from playwright.sync_api import expect
 from project_test_utils import project_payload
-from workspace_browser_controls import open_header_disclosure
+from workspace_browser_controls import open_header_disclosure, export_action, expand_settings
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
 def open_latex(page):
-    open_header_disclosure(page, "diagnostics")
-    page.locator('#view-settings [data-settings-page="creation"]').click()
-    page.locator("#view-settings .latex-entry").click()
+    if page.locator("#desktop-settings-open").is_visible():
+        page.locator("#desktop-settings-open").click()
+        expand_settings(page)
+    else:
+        open_header_disclosure(page, "diagnostics")
+    page.locator('[data-settings-page="creation"]:visible').click()
+    page.locator(".latex-entry:visible").click()
     dialog = page.locator("#latex-settings")
     expect(dialog).to_be_visible()
     return dialog
@@ -26,6 +30,9 @@ def close_latex(page):
     # Escape hides the native dialog before its queued close event clears
     # React's modal shortcut guard. Wait for unmount before sending canvas keys.
     expect(page.locator("#latex-settings")).to_have_count(0)
+    if page.locator("#desktop-settings").is_visible():
+        page.keyboard.press("Escape")
+        expect(page.locator("#desktop-settings")).to_be_hidden()
 
 
 def verify_latex_switches(context, url):
@@ -162,9 +169,8 @@ def verify_markdown_math(context, url, shots=None):
     expect(rich).to_be_hidden()
 
     def download(button):
-        open_header_disclosure(page, "file-history")
         with page.expect_download() as result:
-            page.locator(button).click()
+            export_action(page, button.removeprefix("#")).click()
         return result.value.path().read_bytes()
 
     wire = download("#project-export-editable")

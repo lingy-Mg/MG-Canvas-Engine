@@ -18,11 +18,11 @@ const SettingsProject=memo(function SettingsProject(){
 });
 
 export function SettingsPanel({surface}:{surface:SettingsSurface}){
-  const native=surface==="windows"||surface==="native",web=surface==="web";
+  const native=surface==="windows"||surface==="native"||surface==="offline",web=surface==="web";
   const ui=useWorkspace(),active=useView(ui.settingsPage);
   const lite=useView(ui.mode)==="lite";
   const ready=active!==undefined||surface==="android";
-  const deferred=surface==="windows"&&!ready;
+  const deferred=(surface==="windows"||surface==="offline")&&!ready;
   const draftsOnly=lite&&surface==="windows";
   const loaded=useRef(new Set<string>());
   const search=useRef<HTMLInputElement>(null),body=useRef<HTMLDivElement>(null);
@@ -128,7 +128,7 @@ export function SettingsPanel({surface}:{surface:SettingsSurface}){
       <input ref={search} type="search" aria-label={tr("搜索设置")} aria-keyshortcuts="Control+f Meta+f" placeholder={tr("搜索设置")}
         value={value} autoComplete="off" spellCheck={false} onChange={event=>setValue(event.currentTarget.value)}/>
       {value?<button type="button" className="icon-button" aria-label={tr("清空搜索")} onClick={clear}><HeaderGlyph name="close"/></button>:
-        surface==="windows"&&<kbd aria-hidden="true">Ctrl F</kbd>}
+        (surface==="windows"||surface==="offline")&&<kbd aria-hidden="true">Ctrl F</kbd>}
     </div>
     <nav className="settings-nav" aria-label={tr("设置分类")} onKeyDown={navigate}>
       {pages.map(page=><button type="button" key={page.id} data-settings-page={page.id}

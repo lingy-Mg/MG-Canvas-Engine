@@ -22,6 +22,7 @@ type Host={
 const editCommands=new Set(["cut","copy","paste","duplicate","delete","select-all","copy-board-markdown"]);
 let styles:Promise<void>|undefined;
 function editorStyle(){
+  if(document.getElementById("mgcanvas-layout-editor"))return Promise.resolve();
   return styles??=new Promise<void>((resolve,reject)=>{
     const link=document.createElement("link");
     link.rel="stylesheet";link.href=new URL("./layout-editor.css",import.meta.url).href;

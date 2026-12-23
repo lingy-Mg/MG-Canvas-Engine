@@ -7,7 +7,7 @@ from pathlib import Path
 import subprocess
 
 from playwright.sync_api import expect, sync_playwright
-from workspace_browser_controls import open_header_disclosure, open_menu_group, professional_context
+from workspace_browser_controls import export_action, history_action, open_menu_group, professional_context
 from project_test_utils import project_payload
 from animated_images_browser import fixtures, verify_animated_clipboard
 
@@ -136,7 +136,7 @@ def verify_selection_images(page):
                                      "image": "YWJj", "mime": "image/png"})
     expect(status).to_contain_text("已粘贴画布对象")
     assert read()["board"]["objectCount"] == 5
-    page.locator("#undo").click()
+    history_action(page, "undo")
     click(55)
     click(415, modifiers=["Shift"])
     before = read()
@@ -236,7 +236,7 @@ def verify_selection_images(page):
         return handled;
     }""")
     assert read()["board"]["objectCount"] == 1200
-    page.locator("#undo").click()
+    history_action(page, "undo")
     canvas.press("Control+a")
     page.evaluate("""() => {
       window.qaRejectImages=true;
@@ -274,7 +274,7 @@ def verify(page):
         return next(row["object"] for row in state()["objects"] if row["id"] not in ids)
 
     def undo():
-        page.locator("#undo").click()
+        history_action(page, "undo")
         assert {row["id"] for row in state()["objects"]} == ids
         canvas.focus()
 
@@ -297,7 +297,7 @@ def verify(page):
     assert not paste("仍由输入框处理", target="#clipboard-test-focus")
     assert not state()["canUndo"]
     canvas.focus()
-    file_menu = page.locator("#file-history > summary").bounding_box()
+    file_menu = page.locator("#desktop-file").bounding_box()
     page.mouse.move(file_menu["x"] + file_menu["width"]/2, file_menu["y"] + file_menu["height"]/2)
     view = state()["viewport"]
     assert not paste("untrusted", trusted=False)
@@ -315,7 +315,7 @@ def verify(page):
     expect(status).to_contain_text("已剪切所选对象")
     assert page.evaluate("[qaClipboardText,qaClipboardHtml]") == [copied["text"], copied["html"]]
     assert {row["id"] for row in state()["objects"]} == ids
-    page.locator("#undo").click()
+    history_action(page, "undo")
     assert new_item() == short
     undo()
 
@@ -343,7 +343,7 @@ def verify(page):
     appended_root = appended["topics"][appended["rootId"]]
     assert appended_root["childIds"][:3] == root["childIds"]
     assert appended["topics"][appended_root["childIds"][3]]["text"] == "中心主题"
-    page.locator("#undo").click()
+    history_action(page, "undo")
     assert new_item() == imported
     undo()
     widest = "会议计划与后续安排" * 3
@@ -369,9 +369,9 @@ def verify(page):
     expect(status).to_contain_text("已恢复浅黄纸色")
     restored = new_item()
     assert restored == item
-    page.locator("#undo").click()
+    history_action(page, "undo")
     assert new_item() == converted
-    page.locator("#undo").click()
+    history_action(page, "undo")
     assert new_item() == item
     undo()
 
@@ -392,6 +392,8 @@ def verify(page):
     assert document["content"]["kind"] == "markdown" and document["label"] == markdown
     canvas_copies = page.locator(".canvas-code-copies").get_by_role("button", name="复制代码", exact=True)
     expect(canvas_copies).to_have_count(2)
+    if page.locator("#mind-quick-panel").is_visible():
+        page.locator("#toggle-mind-properties").click()
     before_copy = state()
     canvas_copies.first.click()
     expect(status).to_contain_text("已复制代码")
@@ -434,7 +436,7 @@ def verify(page):
     rich.press("Escape")
     expect(canvas_copies).to_have_count(2)
     assert new_item()["label"] == markdown.replace(first_code, draft_code)
-    page.locator("#undo").click()
+    history_action(page, "undo")
     assert new_item() == document
     undo()
     assert paste("x" * 12001)
@@ -473,8 +475,7 @@ def verify(page):
     assert pasted["id"] != copied["id"]
     assert pasted == copied | {"id": pasted["id"], "at": pasted["at"], "assetId": pasted["assetId"]}
     with page.expect_download() as downloaded:
-        open_header_disclosure(page, "file-history")
-        page.locator("#project-export").click()
+        export_action(page, "project-export").click()
     assert project_payload(downloaded.value.path().read_bytes())["assets"][pasted["assetId"]] == encoded
     undo()
     originals = fixtures()
@@ -486,16 +487,17 @@ def verify(page):
         assert original_bytes(mime) == originals[name]
         undo()
     bounds = canvas.bounding_box()
+    # The editor can pan to reveal text alongside the property panel.
+    view = state()["viewport"]
     page.mouse.move(bounds["x"] + 358, bounds["y"] + 224)
     assert paste("不要建立第二对象", image=encoded, mime="image/png")
     expect(status).to_contain_text("图片已嵌入")
     item = new_item()
     assert state()["board"]["objectCount"] == len(ids) + 1 and item["kind"] == "image"
-    assert item["at"] == world(view, {"x": 358, "y": 224})
+    assert item["at"] == world(view, {"x": 358, "y": 224}), (item["at"], view)
     assert (item["width"], item["height"]) == (8, 5)
     with page.expect_download() as downloaded:
-        open_header_disclosure(page, "file-history")
-        page.locator("#project-export").click()
+        export_action(page, "project-export").click()
     assert project_payload(downloaded.value.path().read_bytes())["assets"][item["assetId"]] == encoded
     undo()
     assert paste("must not import fallback", image="PHN2Zy8+", mime="image/svg+xml")
@@ -529,8 +531,7 @@ def verify(page):
     assert paste("", files=attachments)
     expect(status).to_contain_text("已添加 2 个文件")
     with page.expect_download() as downloaded:
-        open_header_disclosure(page, "file-history")
-        page.locator("#project-export").click()
+        export_action(page, "project-export").click()
     archive = downloaded.value.path().read_bytes()
     assert archive.startswith(b"PK\x03\x04")
     package = project_payload(archive)
