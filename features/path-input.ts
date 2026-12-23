@@ -6,17 +6,17 @@ import {gridPoint,screenToWorld,worldToScreen} from "../core/geometry.ts";
 import type {Camera,Point} from "../core/geometry.ts";
 import type {EditorSession} from "../session/editor.ts";
 import type {MovePreview} from "../session/transform.ts";
-import {commitPathEdit,finishPath,withPathVertex,withPathControl,withSegmentKind,withInsertedVertex,interiorSplit} from "./vector-path.ts";
+import {commitPathEdit,finishPath,withPathVertex,withoutPathVertex,withPathControl,withSegmentKind,withInsertedVertex,interiorSplit} from "./vector-path.ts";
 
-export type PathDecor=Readonly<{points:readonly Point[];hover?:Point;drawing:boolean;selected?:PathSegment;insertAt?:Point}>;
+export type PathDecor=Readonly<{points:readonly Point[];vertex?:number;hover?:Point;drawing:boolean;selected?:PathSegment;insertAt?:Point}>;
 type Insertion=Readonly<{index:number;t:number;point:Point}>;
 type Press={id:number;type:string;camera:Camera;start:Point;current:Point;index?:number;control?:"out"|"in";site?:Insertion;dragged?:boolean};
 const distance=(a:Point,b:Point)=>Math.hypot(a.x-b.x,a.y-b.y);
 function worldVertices(item:VectorPath){return item.vertices.map(p=>({x:item.at.x+p.x,y:item.at.y+p.y}));}
-function samePathGeometry(a:VectorPath,b:VectorPath){
+function samePathGeometry(a:VectorPath,b:VectorPath,vertex?:number){
   const same=(x:Point,y:Point)=>x.x===y.x&&x.y===y.y;
   if(a.closed!==b.closed||!same(a.at,b.at)||a.vertices.length!==b.vertices.length||
-    !a.vertices.every((p,i)=>same(p,b.vertices[i])))return false;
+    !a.vertices.every((p,i)=>i===vertex||same(p,b.vertices[i])))return false;
   const handles=Object.entries(a.curves??{});
   return handles.length===Object.keys(b.curves??{}).length&&handles.every(([key,curve])=>{
     const other=b.curves?.[key];
@@ -41,18 +41,33 @@ export class PathInput {
   canInsert=false;
   constructor(editor:EditorSession){this.editor=editor;}
   segment=0;
+  vertex?:number;
+  selectVertex(index:number){
+    if(!this.item||this.pointer||this.inserting||!this.item.vertices[index])return;
+    if(index!==this.segment&&index!==(this.segment+1)%this.item.vertices.length)this.choose(Math.min(index,this.segmentCount-1));
+    this.vertex=index;
+  }
+  removeVertex(){
+    const {item,vertex,generation}=this;
+    if(!item||vertex===undefined||!generation||this.pointer||this.inserting)return false;
+    const next=withoutPathVertex(item,vertex);
+    if(!commitPathEdit(this.editor,item,next,generation,"删除路径顶点"))return false;
+    const updated=this.editor.doc.objects[item.id];
+    if(updated?.kind==="path")this.start(updated,Math.min(Math.max(0,vertex-1),updated.vertices.length-(updated.closed?1:2)));
+    return true;
+  }
   part:"auto"|"vertex"|"out"|"in"="auto";
   get segmentCount(){return this.item?this.item.vertices.length-(this.item.closed?0:1):0;}
   get curved(){return Boolean(this.item?.curves?.[this.segment]);}
   choose(index:number){
     if(!this.pointer&&Number.isInteger(index)&&index>=0&&index<this.segmentCount){
-      this.segment=index;this.part="auto";
+      this.vertex=undefined;this.segment=index;this.part="auto";
       if(this.inserting)this.marker=this.site(index,.5);
     }
   }
   armInsert(){
     if(!this.item||this.pointer||!this.canInsert)return false;
-    this.inserting=!this.inserting;this.marker=this.inserting?this.site(this.segment,.5):undefined;return true;
+    this.vertex=undefined;this.inserting=!this.inserting;this.marker=this.inserting?this.site(this.segment,.5):undefined;return true;
   }
   stopInsert(){this.inserting=false;this.marker=undefined;this.pointer=undefined;}
   private site(index:number,t:number,touch=false,click?:Point):Insertion|undefined{
@@ -108,7 +123,7 @@ export class PathInput {
     }
   }
   cancel(){
-    this.mode=undefined;this.pointer=undefined;this.points=[];this.hover=undefined;
+    this.mode=undefined;this.vertex=undefined;this.pointer=undefined;this.points=[];this.hover=undefined;
     this.segments=[];this.marker=undefined;this.inserting=false;this.canInsert=false;
     this.source=undefined;this.generation=undefined;this.item=undefined;this.candidate=undefined;this.preview=undefined;
   }
@@ -118,11 +133,12 @@ export class PathInput {
   sync(inkEdit=false,propertyEdit=false){
     // An unrelated ink edit can advance the document while a path stays open.
     if(inkEdit&&this.mode&&(!this.item||this.editor.doc.objects[this.item.id]===this.item))this.source=this.editor.doc;
-    // A live stroke/fill edit keeps the active segment and handles. Geometry edits still invalidate the session.
+    // A property gesture may change only the selected vertex or the path paint.
     if(propertyEdit&&this.mode==="anchors"&&this.item&&!this.pointer&&!this.inserting){
       const next=this.editor.doc.objects[this.item.id];
-      if(next?.kind==="path"&&next!==this.item&&samePathGeometry(this.item,next)){
+      if(next?.kind==="path"&&next!==this.item&&samePathGeometry(this.item,next,this.vertex)){
         this.source=this.editor.doc;this.item=next;
+        if(this.vertex!==undefined)this.segments=pathSegments(next);
       }
     }
     if(this.inserting&&!this.pointer)this.marker=undefined;
@@ -134,7 +150,7 @@ export class PathInput {
     if(this.mode==="draw")return {points:this.points,hover:this.hover,drawing:true};
     if(this.item){
       const value=this.candidate??this.item;
-      return {points:worldVertices(value),drawing:false,selected:(this.candidate?pathSegments(value):this.segments)[this.segment],insertAt:this.marker?.point};
+      return {points:worldVertices(value),vertex:this.vertex,drawing:false,selected:(this.candidate?pathSegments(value):this.segments)[this.segment],insertAt:this.marker?.point};
     }
   }
   down(id:number,type:string,screen:Point):boolean{
@@ -159,6 +175,8 @@ export class PathInput {
         const hit=closestSegment(segments,screenToWorld(screen,camera),(radius/camera.zoom)+this.item.strokeWidth/2);
         if(hit===undefined){this.cancel();return false;}
         this.choose(hit);
+      }else if(control){
+        this.vertex=undefined;
       }
     }
     this.pointer={id,type,camera:this.editor.camera,start:screen,current:screen,index,control};
@@ -201,6 +219,7 @@ export class PathInput {
         const next=this.editor.doc.objects[original.id];
         if(next?.kind==="path"&&this.editor.selection===next.id){this.start(next,segment);this.part=part;}
       }
+      if(press.index!==undefined&&!press.control)this.selectVertex(press.index);
       return;
     }
     if(this.mode!=="draw")return;

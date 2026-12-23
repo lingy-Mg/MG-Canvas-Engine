@@ -53,13 +53,14 @@ test("delete and cut identify their scope for topics, waypoints and table cells"
   const {editor,items}=setup();
   editor.select("map-a");
   const root=items({topic:{mapId:"map-a",topicId:"root-a"}});
-  assert.equal(root.get("delete")!.label,"删除整张脑图");
+  assert.equal(root.get("delete")!.label,"选择整图");
   assert(root.get("cut")!.disabled&&root.get("duplicate")!.disabled);
   assert.equal(items({topic:{mapId:"map-a",topicId:"child-a"}}).get("delete")!.label,"删除分支");
   assert.equal(items({waypoint:true}).get("delete")!.label,"删除拐点");
+  for(const key of ["copy","cut","paste","duplicate","lock","front"] as const)assert(items({waypoint:true}).get(key)?.disabled);
   const cells=items({cells:true});
   assert.equal(cells.get("delete")!.label,"清空单元格");
-  assert.equal(cells.get("select-all")!.label,"选择整张表格");
+  assert.equal(cells.get("select-all")!.label,"选择整表");
   assert(cells.get("duplicate")!.disabled&&cells.get("front")!.disabled);
 });
 
@@ -70,7 +71,7 @@ test("Arrange changes only focused topic text, and whole-map selection keeps geo
   const original=current();
   assert(menu().get("topic-align-center")!.pressed);
   assert(!menu().has("left")&&!menu().has("distribute-x"));
-  assert(menu().has("front")&&menu().has("wrap-section"));
+  assert(!menu().has("front")&&!menu().has("wrap-section")&&!menu().has("lock"));
   assert(!alignDesktopTopics(editor,topic,"topic-align-center"));
   assert(alignDesktopTopics(editor,topic,"topic-align-left"));
   assert(menu().get("topic-align-left")!.pressed);

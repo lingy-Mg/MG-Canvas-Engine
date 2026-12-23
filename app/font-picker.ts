@@ -183,7 +183,7 @@ export function selectionFont(editor:EditorSession,live:LiveProperties,topicId?:
   live.watch(()=>picker.set(read(),label));
   return {setScope(page:PropertyScope){
     scope=page.key==="map"?"map":page.key==="structure"?"branch":"topic";
-    label=page.label;
+    label=page.key==="structure"?tr("分支"):page.label;
     live.sync();
   }};
 }

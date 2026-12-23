@@ -1,5 +1,6 @@
 import {tr} from "../i18n.ts";
 import {useLayoutEffect,useRef,useState} from "react";
+import {createPortal} from "react-dom";
 import {creationSections,orderedTools,phoneTools} from "../dock-preferences.ts";
 import {Control,useView,useWorkspace} from "./Controls.tsx";
 import {ConnectorTools} from "./ConnectorTools.tsx";
@@ -287,7 +288,27 @@ export function ToolDock({phoneMenus=false}:{phoneMenus?:boolean}){
       {!phoneMenus&&<CustomizeDock/>}
     </DockRail>
     <TableOptions/>
+    <CalendarSurface/>
+</>
+  );
+}
+
+// One editor and draft for the desktop inspector and the floating/mobile view.
+// Only the portal host moves. React retains ownership of the input nodes.
+function CalendarSurface(){
+  const home=useRef<HTMLDivElement>(null);
+  const [host]=useState(()=>document.createElement("div"));
+  useLayoutEffect(()=>{
+    host.className="day-host";home.current!.append(host);
+    return ()=>host.remove();
+  },[host]);
+  return <><div ref={home} className="day-home"/>{createPortal(
     <div id="calendar-editor" role="dialog" aria-labelledby="calendar-edit-day" hidden>
+      <div className="day-context">
+        <svg className="ui-icon date-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#glyph-date"/></svg>
+        <svg className="ui-icon event-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#glyph-event"/></svg>
+        <strong/><button type="button" data-calendar-parent="">{tr("选择日历")}</button>
+      </div>
       <div className="day-heading">
         <button type="button" data-prev="" aria-label={tr("上一天")} title={tr("上一天")}>‹</button>
         <h3><button type="button" id="calendar-edit-day" aria-label={tr("跳转日期")} title={tr("选择日期")} aria-expanded="false"/></h3>
@@ -314,6 +335,10 @@ export function ToolDock({phoneMenus=false}:{phoneMenus?:boolean}){
       <button type="button" data-add-note="" hidden>{tr("＋ 添加日程")}</button>
       <section className="day-quick" hidden>
         <label><span/><input type="text" aria-label={tr("单条日程")} autoComplete="off" placeholder={tr("输入时间或安排")}/></label>
+        <div className="day-mark"><label><input type="checkbox" data-quick-done=""/>{tr("已完成")}</label>
+          <select data-quick-color="" aria-label={tr("日程颜色")}/></div>
+        <div className="day-actions"><button type="button" data-quick-transfer="">{tr("改期")}</button>
+          <button type="button" data-quick-delete="">{tr("删除此条")}</button></div>
         <div><small>{tr("Enter 保存并继续")}</small><button type="button" data-dismiss-note="">{tr("取消")}</button>
           <button type="button" data-submit-note="">{tr("保存")}</button></div>
       </section>
@@ -331,7 +356,5 @@ export function ToolDock({phoneMenus=false}:{phoneMenus?:boolean}){
       <output aria-live="polite"/>
       <div className="day-receipt" hidden><span role="status"/><button type="button" data-undo-note="">{tr("撤销")}</button></div>
       <div className="day-footer"><span/><button type="button" data-cancel="">{tr("取消")}</button><button type="button" data-save="">{tr("完成")}</button></div>
-    </div>
-</>
-  );
+    </div>,host)}</>;
 }

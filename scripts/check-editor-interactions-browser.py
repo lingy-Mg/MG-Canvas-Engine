@@ -707,7 +707,9 @@ def timeline_schedule(board):
         assert bytes(p.evaluate("fmt=>testFiles.exports.find(e=>e.format===fmt).bytes.slice(0,4)",fmt))==signature
     if not p.locator("#mind-quick-panel").is_visible():
         p.locator("#toggle-mind-properties").click()
-    p.locator("#desktop-property-scopes [data-scope=map]").click()
+    if p.locator("#property-parent").is_visible():
+        p.locator("#property-parent").click()
+    expect(p.locator("#mind-panel-title")).to_have_text("脑图")
     p.locator('[name="timelineTicks"]').select_option("quarter")
     p.locator('[name="timelineScale"][value="equal"]').check()
     expect(p.locator('[name="timelineTicks"]')).to_be_hidden()
@@ -841,7 +843,8 @@ def timeline_dates(board):
     board.label("分支二")
     if not p.locator("#mind-quick-panel").is_visible():
         p.locator("#toggle-mind-properties").click()
-    p.locator("#desktop-property-scopes [data-scope=structure]").click()
+    expect(p.locator("#mind-panel-title")).to_have_text("分支主题")
+    expect(p.locator("#property-geometry")).to_have_count(0)
     p.locator('[name="topicEndDate"]').fill("2026-06-11")
     board.frame()
     assert board.objects()["map"]["topics"]["second"]["endDate"]=="2026-06-11"
@@ -1440,10 +1443,18 @@ def custom_shortcuts(board):
     board.key("F6")
     assert p.evaluate("shortcutCopies")=={"native":0,"custom":1}
     p.evaluate("() => {delete navigator.clipboard; document.removeEventListener('copy',countCopy,true)}")
+    if desktop:
+        board.key("F4")
+        assert board.objects()["map"]["layout"]=="right"
+        if not p.locator("#mind-quick-panel").is_visible():
+            p.locator("#toggle-mind-properties").click()
+        p.locator("#property-parent").click()
     board.key("F4")
     assert board.objects()["map"]["layout"]=="tree"
     board.key("F7")
     assert board.objects()["map"]["layout"]=="right"
+    if desktop:
+        board.label("回归根主题")
     board.key("F8")
     field = p.get_by_role("textbox",name="脑图主题内容",exact=True)
     expect(field).to_be_focused()

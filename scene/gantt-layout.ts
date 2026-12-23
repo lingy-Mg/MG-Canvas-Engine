@@ -8,8 +8,15 @@ import {graphemePrefix} from "../features/text-layout.ts";
 import {diagramInk,labelSurface,mixHexColor} from "../platform/theme.ts";
 import type {Primitive} from "./board.ts";
 
-/** Canvas, static previews and exports share one calendar axis. Only the frame
- * is pickable. Rows are bounded even for a board with thousands of tasks. */
+/** Use the same bounded set and row heights for painting and picking. */
+export function ganttRows(h:number,c:Interaction,get:Lookup,order:readonly Id[],hidden?:ReadonlySet<Id>){
+  const head=h<84?34:58;
+  const limit=Math.min(24,Math.max(1,Math.floor((h-head-2)/20)));
+  const rows=scheduleRows(get,order,c,limit,hidden);
+  const step=Math.min(c.settings?.variant==="compact"?22:26,Math.floor((h-head-2)/Math.max(1,rows.length)));
+  return {head,rows,step};
+}
+
 export function ganttLayout(item:ShapeObject,c:Interaction,get:Lookup,order:readonly Id[],hidden:ReadonlySet<Id>|undefined,
                             darkFill:string,items:Primitive[]){
   const {at,width:w,height:h}=item;
@@ -31,10 +38,7 @@ export function ganttLayout(item:ShapeObject,c:Interaction,get:Lookup,order:read
     items.push({kind:"box",shape:diamond?"diamond":"rect",box:{at:point(x,y),width,height,rotation:0},
       radius:height>16?0:Math.min(3,width/2),fill,darkFill,stroke:"transparent",strokeWidth:0});
   }
-  const head=h<84?34:58;
-  const limit=Math.min(24,Math.max(1,Math.floor((h-head-2)/20)));
-  const rows=scheduleRows(get,order,c,limit,hidden);
-  const step=Math.min(c.settings?.variant==="compact"?22:26,Math.floor((h-head-2)/Math.max(1,rows.length)));
+  const {head,rows,step}=ganttRows(h,c,get,order,hidden);
   const dates=rows.flatMap(t=>t.date?[t.date,t.endDate??t.date]:[]).sort();
   const range=dates.length&&w>=350?dates[0]+" — "+dates.at(-1):"";
   label(controlLabel(item.id,item.label,c,get)||"甘特图",12,17,w-(range?220:48),14,700);

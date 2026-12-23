@@ -43,6 +43,13 @@ function tasks(doc:BoardDocument,hidden:ReadonlySet<string>,collapsed:Set<string
 function taskDetails(host:Host,t:Task,apply:Apply){
   const e=host.editor,doc=e.doc,get=lookup(doc),d=dialog(host,tr("任务详情"),"mi-small");
   if(!t.ref.topicId)d.body.append(btn(tr("绑定到已有脑图任务"),()=>reviewMerge(host,t.ref.id,d.close)));
+  else{
+    const source=doc.objects[t.ref.id];
+    if(source?.kind==="mindmap"){
+      const name=source.topics[source.rootId].text.trim()||tr("未命名主题");
+      d.body.append(el("p",tr("关联脑图「")+name+tr("」。保存后会同步更新原主题。"),"mi-task-source"));
+    }
+  }
   const editors=new Map<Field,HTMLInputElement>();
   for(const [field,label] of [["text",tr("名称")],["owner",tr("负责人")],["priority",tr("优先级")],["tags",tr("标签")]] as const){
     const edit=input(readField(get,t.ref,field));
@@ -74,6 +81,7 @@ function taskDetails(host:Host,t:Task,apply:Apply){
   d.foot.append(btn(tr("取消"),d.close),btn(tr("保存"),()=>{
     try{
       if(e.doc!==doc)throw new Error(tr("任务已更新，请重新打开"));
+      if(e.isLocked(t.ref.id)||e.isHidden(t.ref.id))throw new Error(tr("任务已更新，请重新打开"));
       const changes=Array.from(editors,([field,edit])=>({target:t.ref,field,value:edit.value}));
       const days=current?Number(gap.value):0;
       if(current?.id===info.after?.id&&current?.topicId===info.after?.topicId&&current?.lost===info.after?.lost&&days===(info.gap??0))
@@ -140,7 +148,7 @@ function reviewSchedule(host:Host,apply:Apply){
   }catch(err){d.error(err);}
 }
 
-export function openChart(host:Host,{kind,id,point}:Request,apply:Apply){
+export function openChart(host:Host,{kind,id,point,task}:Request,apply:Apply){
   const e=host.editor,item=id?e.doc.objects[id]:undefined;
   const available=(key:string)=>!!e.doc.objects[key]&&!e.isHidden(key)&&!e.isLocked(key);
   if(id&&(!isGantt(item)||!available(id)||!e.isInEditingScope(id)))return;
@@ -152,7 +160,7 @@ export function openChart(host:Host,{kind,id,point}:Request,apply:Apply){
   const c=chart?.interaction;
   if(chart&&c&&(c.disabled||c.settings?.readOnly||c.settings?.feedback==="loading"||!enabled(lookup(e.doc),chart.id,c)))
     return host.notify(tr("甘特图只读或条件不满足"),true);
-  openGantt(host,apply,point,chart?.interaction,chart?.id);
+  openGantt(host,apply,point,chart?.interaction,chart?.id,task);
 }
 
 function newTask(host:Host,point:Point,chartId:string|undefined,done:()=>void){
@@ -180,8 +188,8 @@ function newTask(host:Host,point:Point,chartId:string|undefined,done:()=>void){
   title.focus();
 }
 
-export function openGantt(host:Host,apply:Apply,point:Point,control?:Interaction,chartId?:string){
-  const focus=control?.target;
+export function openGantt(host:Host,apply:Apply,point:Point,control?:Interaction,chartId?:string,selectedTask?:Reference){
+  const focus=selectedTask??control?.target;
   const e=host.editor,d=dialog(host,tr("任务甘特图"),"mi-wide");
   const localDay=(date:Date)=>Date.UTC(date.getFullYear(),date.getMonth(),date.getDate())/86400000;
   let today=localDay(new Date()),timer=0,markers:number[]=[];
@@ -358,7 +366,9 @@ export function openGantt(host:Host,apply:Apply,point:Point,control?:Interaction
     for(const task of view.slice(page*pageSize,page*pageSize+pageSize)){
       const target=task.ref,key=taskKey(target),locked=e.isLocked(target.id);
       const item=el("div","","mi-line"),title=el("div","","mi-task");
+      if(selectedTask&&taskKey(selectedTask)===key)item.setAttribute("aria-current","true");
       const done=input("","checkbox"),name=btn(task.name||tr("未命名"),()=>taskDetails(host,task,apply));
+      name.disabled=locked;
       const select=input("","checkbox");
       select.disabled=task.branch;select.checked=selected.has(key);select.setAttribute("aria-label",task.name+tr(" · 选中行"));
       select.onchange=()=>{if(select.checked)selected.add(key);else selected.delete(key);selectedCount.textContent=tr("已选 ")+selected.size;};
@@ -462,4 +472,5 @@ export function openGantt(host:Host,apply:Apply,point:Point,control?:Interaction
   d.signal.addEventListener("abort",()=>{unsub();clearTimeout(timer);},{once:true});
   window.addEventListener("focus",checkDay,{signal:d.signal});
   filterRows();checkDay();
+  if(selectedTask)grid.querySelector<HTMLElement>('[aria-current="true"]')?.scrollIntoView({block:"nearest"});
 }

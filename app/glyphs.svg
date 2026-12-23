@@ -1,4 +1,10 @@
 <svg class="icon-library" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"><defs>
+  <symbol id="glyph-table-cell" viewBox="0 0 24 24"><path d="M3 4h18v16H3zM9 4v16m6-16v16M3 9h18M3 15h18"/><path fill="currentColor" d="M9 9h6v6H9z"/></symbol>
+  <symbol id="glyph-table-range" viewBox="0 0 24 24"><path d="M3 4h18v16H3zM9 4v16M3 10h18"/><path fill="currentColor" d="M12 13h6v4h-6z"/></symbol>
+  <symbol id="glyph-table-row" viewBox="0 0 24 24"><path d="M3 4h18v16H3zM3 9h18M3 15h18"/><path stroke-width="3" d="M6 12h12"/></symbol>
+  <symbol id="glyph-table-col" viewBox="0 0 24 24"><path d="M3 4h18v16H3zM9 4v16m6-16v16"/><path stroke-width="3" d="M12 7v10"/></symbol>
+  <symbol id="glyph-topic-center" viewBox="0 0 24 24"><path d="M12 2v4m0 12v4M2 12h4m12 0h4"/><circle cx="12" cy="12" r="3" fill="currentColor"/></symbol>
+  <symbol id="glyph-topic-branch" viewBox="0 0 24 24"><path d="M6 3v12M6 13c0-5 11 1 11-5"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="5" r="3" fill="currentColor"/></symbol>
   <symbol id="glyph-pointer" viewBox="0 0 24 24"><path fill="currentColor" stroke-width="1.2" d="M5 3.5 20 12l-6.8 1.2 3.1 6-3 1.5-3.2-6.2-4.2 4.7Z"/></symbol>
   <symbol id="glyph-select" viewBox="0 0 24 24"><path d="M3 7V3h4m4 0h2m4 0h4v4m0 4v2m0 4v4h-4m-4 0h-2m-4 0H3v-4m0-4v-2"/><path d="m8 12 3 3 5-6"/></symbol>
   <symbol id="glyph-interactions" viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="12" rx="6"/><circle cx="15" cy="12" r="3" fill="currentColor"/></symbol>
@@ -9,6 +15,8 @@
   <symbol id="glyph-file" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></symbol>
   <symbol id="glyph-history" viewBox="0 0 24 24"><path d="M3 5v5h5M3 10a9 9 0 1 1 2 8M12 7v5l3 2"/></symbol>
   <symbol id="glyph-calendar" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4m10-4v4M3 10h18M7 14h4m2 3h4"/></symbol>
+  <symbol id="glyph-date" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4m10-4v4M3 10h18M10 13.5l2-1v6m-2 0h4"/></symbol>
+  <symbol id="glyph-event" viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="3"/><path d="m5 12 2 2 3-4m3 1h6m-6 3h4"/></symbol>
   <symbol id="glyph-upload" viewBox="0 0 24 24"><path d="M12 16V3m-4 4 4-4 4 4M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></symbol>
   <symbol id="glyph-import" viewBox="0 0 24 24"><path d="M12 3v13m-4-4 4 4 4-4M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></symbol>
   <symbol id="glyph-chevron" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>

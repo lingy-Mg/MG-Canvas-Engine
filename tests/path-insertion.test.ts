@@ -7,7 +7,7 @@ import type {Point} from "../core/geometry.ts";
 import {gridPoint} from "../core/geometry.ts";
 import {pathSegments,segmentPoint,nearestParameter} from "../core/path-geometry.ts";
 import type {PathSegment} from "../core/path-geometry.ts";
-import {withInsertedVertex,withPathAppearance,commitPathEdit} from "../features/vector-path.ts";
+import {withInsertedVertex,withoutPathVertex,withSegmentKind,withPathAppearance,commitPathEdit} from "../features/vector-path.ts";
 import {PathInput} from "../features/path-input.ts";
 import {EditorSession} from "../session/editor.ts";
 import {decodeProject,encodeProject} from "../platform/project.ts";
@@ -22,6 +22,40 @@ const arch=sample.document.objects.arch as VectorPath,closing=sample.document.ob
 const p=(x:number,y:number):Point=>({x,y}),camera={zoom:1,offset:p(0,0)};
 const near=(a:Point,b:Point,epsilon=1e-9)=>assert(Math.hypot(a.x-b.x,a.y-b.y)<epsilon,JSON.stringify([a,b,epsilon]));
 const board=(shape:VectorPath):BoardDocument=>({...sample.document,schemaVersion:shape.curves?4:3,order:[shape.id],objects:{[shape.id]:shape}});
+
+test("removing an anchor preserves unrelated cubic segments and the minimum vertex count",()=>{
+  const square:VectorPath={...arch,vertices:[p(0,0),p(80,0),p(80,90),p(0,90)],closed:true};
+  const curved=[0,1,2,3].reduce((shape,i)=>withSegmentKind(shape,i,true),square);
+  const seam=withoutPathVertex(curved,0);
+  assert.deepEqual(seam.vertices,curved.vertices.slice(1));
+  assert.deepEqual(seam.curves,{0:curved.curves![1],1:curved.curves![2]});
+  assert.equal(withoutPathVertex(seam,1),seam);
+  const mid=withoutPathVertex(curved,2);
+  assert.deepEqual(mid.curves,{0:curved.curves![0],2:curved.curves![3]});
+  const open:VectorPath={...square,closed:false,vertices:square.vertices.slice(0,3)};
+  const straight=withoutPathVertex(open,1);
+  assert.equal(straight.curves,undefined);
+  assert.equal(withoutPathVertex(straight,0),straight);
+  assert.equal(withoutPathVertex(open,-1),open);
+});
+
+test("vertex selection and removal stay in anchor editing and undo restores the path",()=>{
+  const path:VectorPath={...arch,closed:false,vertices:[p(0,0),p(100,0),p(200,100)]};
+  const e=new EditorSession(board(path),camera),input=new PathInput(e);
+  e.select(path.id);input.start(e.doc.objects[path.id] as VectorPath);
+  e.listen(()=>input.sync());
+  input.selectVertex(1);
+  assert.equal(input.decor()?.vertex,1);
+  assert(input.removeVertex());
+  assert.equal(input.mode,"anchors");
+  assert.equal(input.vertex,undefined);
+  assert.equal(input.segmentCount,1);
+  input.selectVertex(0);
+  assert(!input.removeVertex());
+  assert.equal(e.history.past.length,1);
+  input.history(false);
+  assert.deepEqual(e.doc.objects[path.id],path);
+});
 
 test("the active path segment survives a property color edit and the next edit preserves its paint",()=>{
   const e=new EditorSession(board(arch),camera),input=new PathInput(e);

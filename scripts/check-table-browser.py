@@ -329,7 +329,8 @@ def check_dividers(page, canvas, chrome, bar, open_bytes, export, shots):
     zoom_after = frame()[1]
     resize("row", 3, 20)
     resize("col", 2, -12)
-    # The corner continues to scale every row and column together.
+    # A local range cannot resize its owner. Select the table before using the corner.
+    chrome.locator(".table-whole").click()
     saved = export()
     box, zoom = frame()
     right, bottom = box["x"] + box["width"], box["y"] + box["height"]

@@ -88,7 +88,7 @@ def verify_calendar(context, url):
     page.mouse.move(*strip)
     expect(page.locator("#canvas")).to_have_attribute("title", "上午评审")
     page.mouse.click(*strip)
-    quick = panel.locator(".day-quick input")
+    quick = panel.get_by_role("textbox", name="单条日程")
     expect(quick).to_have_value("上午评审")
     quick.fill("评审新稿")
     quick.press("Enter")
@@ -3690,6 +3690,10 @@ def verify_desktop_bridge(context, url):
     mixed.on("pageerror", lambda error: errors.append(str(error)))
     mixed.goto(url)
     verify_mixed_tools(mixed, lambda action, **args: invoke_on(mixed, action, **args))
+    mixed.reload()
+    verify_gantt_selection(mixed, lambda action, **args: invoke_on(mixed, action, **args))
+    mixed.reload()
+    verify_grouped_cells(mixed, lambda action, **args: invoke_on(mixed, action, **args))
     mixed.close()
 
     flow = context.new_page()
@@ -3858,10 +3862,14 @@ def verify_inspector_steps(page, panel, read):
     expect(font).to_be_hidden()
     panel.locator('[data-scope="label"]').click()
     expect(font).to_be_visible()
+    expect(toggle).to_have_count(0)
+    expect(panel.locator("#property-lock")).to_be_hidden()
+    expect(panel.locator("#mind-panel-title")).to_have_text("节点文字")
+    panel.locator("#property-parent").click()
     toggle.click()
     expect(fields).to_be_visible()
     expect(toggle).to_have_attribute("aria-expanded", "true")
-    expect(panel.locator('[data-scope="label"]')).to_have_attribute("aria-pressed", "true")
+    expect(panel.locator('[data-scope="outline"]')).to_have_attribute("aria-pressed", "true")
     # A wheel burst over an unfocused input changes one field and undoes once.
     width.hover()
     page.mouse.wheel(0, -100)
@@ -3906,6 +3914,7 @@ def verify_inspector_steps(page, panel, read):
     snap(False)
     toggle.click()
     expect(fields).to_be_hidden()
+    panel.locator('[data-scope="label"]').click()
     expect(font).to_be_visible()
     panel.locator('[data-scope="outline"]').click()
     expect(font).to_be_hidden()
@@ -4067,6 +4076,73 @@ def check_tool_spacing(page):
                        a["top"]-b["bottom"], b["top"]-a["bottom"]) >= 4, (page.viewport_size, a, b)
 
 
+def verify_grouped_cells(page, invoke):
+    grid = dict(kind="table",id="grid",at={"x":0,"y":0},width=320,height=160,rotation=0,
+                cells=[[{"text":"甲"},{"text":"乙"}],[{"text":"丙"},{"text":"丁"}]])
+    node = dict(kind="shape",id="node",shape="rect",at={"x":60,"y":220},width=160,height=60,rotation=0,
+                cornerRadius=8,fill="#dee9fd",stroke="#627ba8",label="登记")
+    doc = dict(schemaVersion=6,id="grouped",theme="paper",order=["grid","node"],objects={"grid":grid,"node":node},assets={})
+    encoded = json.dumps(dict(format="mg-canvas.project",version=1,assets={},document=doc))
+    opened = invoke("open",fileName="分组表格.mgcanvas",encoded=encoded,fileId="grouped")
+    assert opened["ok"],opened
+    canvas,panel = page.locator("#canvas"),page.locator("#mind-quick-panel")
+    view = invoke("call",name="canvas_read")["viewport"]
+    def point(x,y):
+        return {k:view["offset"][k]+n*view["zoom"] for k,n in (("x",x),("y",y))}
+    cell = point(225,110)
+    canvas.click(position=cell)
+    panel.locator("#property-parent").click()
+    canvas.click(position=point(120,245),modifiers=["Shift"])
+    canvas.press("Control+g")
+    expect(page.locator("#selection-enter")).to_be_visible()
+    canvas.dblclick(position=cell)
+    expect(page.locator(".isolation-path")).to_be_visible()
+    expect(panel.locator("#property-geometry")).to_be_visible()
+    canvas.click(position=cell)
+    expect(panel.locator("#mind-panel-topic")).to_contain_text("B2")
+    expect(panel.locator("#property-geometry")).to_have_count(0)
+    panel.locator('[name="cellText"]').fill("周会")
+    panel.locator("#property-parent").click()
+    expect(page.locator(".isolation-path")).to_be_visible()
+    expect(panel.locator("#property-geometry")).to_be_visible()
+    def current():
+        return project_payload(invoke("snapshot")["encoded"])["document"]["objects"]["grid"]
+    assert current()["cells"][1][1]["text"] == "周会"
+    canvas.press("Control+z")
+    assert current() == grid
+    canvas.press("Control+y")
+    assert current()["at"] == grid["at"] and current()["cells"][1][1]["text"] == "周会"
+
+
+def verify_gantt_selection(page, invoke):
+    chart = dict(kind="shape",shape="rect",id="chart",at={"x":0,"y":0},width=616,height=286,
+                 label="排期",rotation=0,cornerRadius=10,fill="#ffffff",stroke="#aba9a5",interaction={"kind":"gantt","version":1})
+    source = dict(kind="mindmap",id="plan",origin={"x":120,"y":365},rootId="root",layout="right",topics={
+        "root":dict(id="root",text="春日市集",childIds=["start"],collapsed=False),
+        "start":dict(id="start",text="开幕",date="2027-04-12",childIds=[],collapsed=False)})
+    doc = dict(schemaVersion=9,id="tasks",theme="paper",order=["plan","chart"],objects={"plan":source,"chart":chart},assets={})
+    encoded = json.dumps(dict(format="mg-canvas.project",version=1,assets={},document=doc))
+    opened = invoke("open",fileName="排期.mgcanvas",encoded=encoded,fileId="tasks")
+    assert opened["ok"],opened
+    canvas,panel = page.locator("#canvas"),page.locator("#mind-quick-panel")
+    view = invoke("call",name="canvas_read")["viewport"]
+    position = {k:view["offset"][k]+n*view["zoom"] for k,n in (("x",150),("y",97))}
+    canvas.click(position=position)
+    expect(panel.locator("#mind-panel-title")).to_have_text("里程碑")
+    expect(panel.locator("#mind-panel-topic")).to_have_text("开幕")
+    expect(panel.locator("#property-geometry,[name=gantt-title]")).to_have_count(0)
+    canvas.press("Delete")
+    canvas.press("ArrowLeft")
+    assert project_payload(invoke("snapshot")["encoded"])["document"]["objects"]["chart"]["at"] == chart["at"]
+    panel.get_by_role("button",name="编辑排期").click()
+    dialog = page.get_by_role("dialog", name="任务甘特图")
+    expect(dialog.locator('.mi-line[aria-current="true"]')).to_contain_text("开幕")
+    page.keyboard.press("Escape")
+    panel.locator("#property-parent").click()
+    expect(panel.locator("#mind-panel-title")).to_have_text("甘特图")
+    expect(panel.locator("#property-geometry")).to_be_visible()
+
+
 def verify_mixed_tools(page, invoke):
     page.set_viewport_size({"width": 1280, "height": 800})
     shape = dict(project_payload(FIXTURE.read_bytes())["document"]["objects"]["flow-submit"], id="step",
@@ -4096,9 +4172,9 @@ def verify_mixed_tools(page, invoke):
     def select(x, y, label):
         view = invoke("call", name="canvas_read")["viewport"]
         canvas.click(position={k: view["offset"][k] + n * view["zoom"] for k, n in (("x", x), ("y", y))})
-        expect(panel.locator("#mind-panel-title")).to_have_text(label + "属性")
+        expect(panel.locator("#mind-panel-title")).to_have_text("单元格" if label == "表格" else label + "属性")
         expect(page.locator('#layer-order,#mind-layer-order,[data-scope="geometry"]')).to_have_count(0)
-        expect(panel.locator('[data-custom="geometry"]')).to_have_count(1)
+        expect(panel.locator('[data-custom="geometry"]')).to_have_count(0 if label == "表格" else 1)
         if label in ("便签", "文档", "独立文字"):
             expect(panel.locator("[data-scope]")).to_have_count(0)
         assert panel.evaluate("e => e.scrollWidth <= e.clientWidth")
@@ -4206,7 +4282,51 @@ def verify_mixed_tools(page, invoke):
     canvas.press("Control+z")
     assert item("doc")["label"] == card["label"]
     select(450, 130, "表格")
-    expect(panel.locator("#mind-panel-topic")).to_have_text("第 2 行 · 第 1 列")
+    expect(panel.locator("#mind-panel-topic")).to_have_text("A2 · 第 2 行第 1 列")
+    before = item("grid")
+    view = invoke("call", name="canvas_read")["viewport"]
+    rect = canvas.bounding_box()
+    def grid_point(x, y):
+        return [rect[k] + view["offset"][k] + n*view["zoom"] for k,n in (("x",x),("y",y))]
+    page.mouse.move(*grid_point(450, 65))
+    page.mouse.down()
+    page.mouse.move(*grid_point(610, 175), steps=12)
+    page.mouse.up()
+    expect(panel.locator("#mind-panel-topic")).to_have_text("A1:B3 · 6 格")
+    expect(panel.locator('[name="cellText"], #property-geometry')).to_have_count(0)
+    # Printable shortcuts type into the focused cell. Finishing and undoing must never reorder the table.
+    canvas.press("]")
+    page.keyboard.press("Escape")
+    expect(panel.locator("#property-geometry")).to_have_count(0)
+    assert item("grid")["cells"][2][1]["text"] == "]"
+    canvas.press("Control+z")
+    assert item("grid") == before
+    assert project_payload(invoke("snapshot")["encoded"])["document"]["order"] == doc["order"]
+    canvas.press("Escape")
+    expect(panel.locator("#property-geometry")).to_be_visible()
+    select(450, 130, "表格")
+    canvas.press("ArrowRight")
+    expect(panel.locator("#mind-panel-topic")).to_contain_text("B2")
+    canvas.press("ArrowLeft")
+    assert item("grid") == before
+    expect(panel.locator("#property-lock")).to_be_hidden()
+    expect(panel.locator('[name="cellText"]')).to_have_value("小张")
+    page.mouse.click(*grid_point(450, 130), button="right")
+    expect(page.get_by_role("menuitem", name="选择整表")).to_be_visible()
+    expect(page.locator('[role="menu"] [data-menu-key="lock"],[role="menu"] [data-menu-key="delete-selection"]')).to_have_count(0)
+    page.keyboard.press("Escape")
+    handle = page.locator(".table-whole").bounding_box()
+    x, y = handle["x"] + handle["width"]/2, handle["y"] + handle["height"]/2
+    page.mouse.move(x,y)
+    page.mouse.down()
+    page.mouse.move(x+48, y+32, steps=8)
+    page.mouse.up()
+    assert item("grid")["at"] != before["at"]
+    canvas.press("Control+z")
+    assert item("grid") == before
+    select(450, 130, "表格")
+    expect(panel.locator('[name="bandSize"]')).to_have_count(0)
+    expect(panel.locator('[data-scope="structure"]')).to_have_count(0)
     actions_only("编辑单元格", "选择整表")
     bar.get_by_role("button", name="编辑单元格").click()
     expect(bar).to_be_hidden()
@@ -4222,7 +4342,10 @@ def verify_mixed_tools(page, invoke):
     assert all("style" not in c for row in cells for c in row if c["text"] != "小张")
     bar.get_by_role("button", name="选择整表").click()
     actions_only("编辑单元格")
-    expect(panel.locator("#mind-panel-topic")).to_have_text("整表 · 3 行 × 2 列")
+    expect(panel.locator("#mind-panel-topic")).to_have_text("3 行 × 2 列")
+    expect(panel.locator("#mind-panel-title")).to_have_text("表格")
+    expect(panel.locator('[name="cellText"]')).to_have_count(0)
+    panel.locator("#property-geometry").click()
     assert panel.locator('[name="contentBold"]').evaluate("e => e.indeterminate")
     expect(panel.locator('[name="contentBackground"]')).to_have_value("")
     expect(panel.locator('[name="contentBackground"]')).to_have_attribute("placeholder", "不同值")
@@ -4246,9 +4369,14 @@ def verify_mixed_tools(page, invoke):
     # Pasting includes the effective defaults as well as the cell's explicit styles.
     assert pasted[1][0]["text"] == "小张" and cells[1][0]["style"].items() <= pasted[1][0]["style"].items(), pasted
     assert pasted[0] == cells[0] and pasted[2] == cells[2] and pasted[1][1] == cells[1][1]
+    panel.get_by_role("button", name="选择所在列").click()
+    expect(panel.locator("#mind-panel-title")).to_have_text("表格列")
+    expect(panel.locator("#property-geometry")).to_have_count(0)
     panel.locator('[data-scope="structure"]').click()
+    expect(panel.locator('[name="bandSize"]')).to_be_visible()
+    expect(panel.get_by_role("button", name="在下方插入行")).to_have_count(0)
     expect(panel.locator(".font-picker")).to_be_hidden()
-    expect(panel.get_by_role("heading", name="按第 1 列排序")).to_be_visible()
+    expect(panel.get_by_role("heading", name="A 列排序 · 移动整行")).to_be_visible()
     assert panel.locator("#mind-panel-fields").evaluate("e => e.scrollWidth <= e.clientWidth")
     panel.get_by_role("button", name="升序 · 保留首行").click()
     assert item("grid")["cells"] == [pasted[0], pasted[2], pasted[1]]
@@ -4258,6 +4386,12 @@ def verify_mixed_tools(page, invoke):
     assert item("grid")["width"] < grid["width"]
     canvas.press("Control+z")
     assert item("grid")["width"] == grid["width"]
+    select(450, 130, "表格")
+    panel.get_by_role("button", name="选择所在行").click()
+    expect(panel.locator("#mind-panel-title")).to_have_text("表格行")
+    panel.locator('[data-scope="structure"]').click()
+    expect(panel.locator('[name="bandSize"]')).to_be_visible()
+    expect(panel.get_by_role("button", name="适应列宽")).to_have_count(0)
     panel.get_by_role("button", name="在下方插入行").click()
     assert len(item("grid")["cells"]) == 4
     canvas.press("Control+z")
@@ -4338,6 +4472,8 @@ def verify_mixed_tools(page, invoke):
     expect(panel.locator(".font-picker")).to_be_hidden()
     panel.locator('[data-scope="label"]').click()
     expect(panel.locator(".font-picker")).to_be_visible()
+    expect(panel.locator("#mind-panel-title")).to_have_text("连线标签")
+    expect(panel.locator("#property-geometry")).to_have_count(0)
     panel.locator('[data-scope="line"]').click()
     panel.locator('[data-custom="line"] summary').click()
     for name, value, key in (("connectorPattern", "dashDot", "linePattern"), ("connectorArrow", "both", "arrow"),
@@ -4359,6 +4495,21 @@ def verify_mixed_tools(page, invoke):
     expect(panel.locator(".font-picker")).to_be_hidden()
     expect(panel.get_by_role("button", name="添加拐点")).to_have_count(0)
     expect(panel.get_by_role("heading", name="手动拐点")).to_be_visible()
+    pin = item("wire")["waypoints"][0]
+    view = invoke("call", name="canvas_read")["viewport"]
+    canvas.click(position={k: view["offset"][k] + pin[k]*view["zoom"] for k in ("x","y")})
+    expect(panel.locator("#mind-panel-title")).to_have_text("手动拐点")
+    expect(panel.locator("#property-geometry")).to_have_count(0)
+    field = panel.locator('[name="pin0x"]')
+    field.fill(str(pin["x"] + 15))
+    field.press("Enter")
+    assert item("wire")["waypoints"][0]["x"] == pin["x"] + 15
+    expect(panel.locator("#mind-panel-title")).to_have_text("手动拐点")
+    canvas.press("Delete")
+    assert not item("wire")["waypoints"]
+    canvas.press("Control+z")
+    assert item("wire")["waypoints"]
+    panel.locator('[data-scope="ends"]').click()
     panel.locator('[data-scope="line"]').click()
     panel.locator('[name="connectorRoute"][value="straight"]').check()
     expect(point).to_be_hidden()
@@ -4410,9 +4561,29 @@ def verify_mixed_tools(page, invoke):
     page.locator("#path-finish").click()
     bar.get_by_role("button", name="编辑顶点").click()
     expect(panel.locator('[data-scope="geometry"]')).to_have_count(0)
+    expect(panel.locator("#mind-panel-title")).to_have_text("路径线段")
+    expect(panel.locator("#property-geometry")).to_have_count(0)
+    expect(panel.locator('[name="pathStroke"]')).to_have_count(0)
+    panel.get_by_role("button", name="下一段").click()
+    expect(panel.locator("#mind-panel-topic")).to_have_text("2 / 2")
+    panel.get_by_role("button", name="转为曲线").click()
+    panel.get_by_role("button", name="起点柄").click()
+    expect(page.locator("#path-part")).to_have_value("out")
+    panel.get_by_role("button", name="选择起点").click()
+    expect(panel.locator("#mind-panel-title")).to_have_text("路径顶点")
+    expect(panel.locator("#property-geometry")).to_have_count(0)
+    vertex = panel.locator('[name="vertex-x"]')
+    vertex.fill(str(float(vertex.input_value()) + 10))
+    vertex.press("Enter")
+    expect(panel.locator("#mind-panel-title")).to_have_text("路径顶点")
+    panel.get_by_role("button", name="删除此顶点").click()
+    expect(panel.locator("#mind-panel-topic")).to_have_text("1 / 1")
+    canvas.press("Control+z")
+    expect(panel.locator("#mind-panel-topic")).to_contain_text(" / 2")
+    page.locator("#path-finish").click()
+    expect(panel.locator("#property-geometry")).to_be_visible()
     panel.locator('[data-shape-stroke="#457ada"]').click()
     expect(panel.locator('[name="pathStroke"]')).to_have_value("#457ada")
-    page.locator("#path-finish").click()
     expect(panel.locator("[data-scope]")).to_have_count(0)
     expect(bar.get_by_role("button", name="编辑顶点")).to_be_visible()
     page.locator("#tool-ink").click()
@@ -4459,17 +4630,25 @@ def verify_mindmap_fonts(page, invoke, click_topic):
         summary.click()
 
     click_topic(0, 0)
-    expect(panel.locator('[data-scope="map"]')).to_have_attribute("aria-pressed", "true")
+    expect(panel.locator("#mind-panel-title")).to_have_text("中心主题")
+    expect(panel.locator("#property-geometry")).to_have_count(0)
+    expect(panel.locator('[name="mindLayout"]')).to_have_count(0)
+    panel.locator("#property-parent").click()
+    expect(panel.locator("#mind-panel-title")).to_have_text("脑图")
+    expect(panel.locator("#property-geometry")).to_be_visible()
     expect(summary.locator("span").first).to_have_text("整图字体")
     choose("simhei")
     check_fonts(*(["simhei"] * 5))
     click_topic(216, -28.5)
-    tab = panel.get_by_role("button", name="主题", exact=True)
+    tab = panel.get_by_role("button", name="本主题", exact=True)
     tab.click()
-    expect(summary.locator("span").first).to_have_text("主题字体")
+    expect(summary.locator("span").first).to_have_text("本主题字体")
     choose("kaiti")
     check_fonts("simhei", "kaiti", "simhei", "simhei", "simhei")
     tab.press("ArrowRight")
+    expect(panel.locator("#mind-panel-title")).to_have_text("整个分支")
+    expect(panel.locator("#mind-panel-topic")).to_contain_text("3 个主题")
+    expect(panel.locator('[name="topicText"]')).to_be_hidden()
     expect(summary.locator("span").first).to_have_text("分支字体")
     expect(summary.locator("strong")).to_have_text("不同字体")
     choose("kaiti")  # The parent already uses this family, its hidden children do not.
@@ -4479,11 +4658,12 @@ def verify_mindmap_fonts(page, invoke, click_topic):
     expect(summary.locator("strong")).to_have_text("不同字体")
     canvas.press("Control+y")
     expect(summary.locator("strong")).to_have_text("楷体")
-    panel.get_by_role("button", name="整图", exact=True).click()
+    panel.locator("#property-parent").click()
     expect(summary.locator("strong")).to_have_text("不同字体")
     choose("simsun")
     check_fonts(*(["simsun"] * 5))
-    panel.get_by_role("button", name="分支", exact=True).click()
+    click_topic(216, -28.5)
+    panel.locator('[data-scope="structure"]').click()
     choose(None)
     check_fonts("simsun", None, None, None, "simsun")
     for _ in range(5):
@@ -4538,7 +4718,8 @@ def verify_mindmap_completion(page, invoke):
     def command(section, name):
         panel = page.locator("#mind-quick-panel")
         expect(panel).to_be_visible()
-        panel.get_by_role("button", name="分支", exact=True).click()
+        if section == "脑图操作":
+            panel.locator("#property-parent").click()
         panel.get_by_role("region", name=section, exact=True).get_by_role("button", name=name, exact=True).click()
         expect(canvas).to_be_focused()
 
@@ -4551,13 +4732,18 @@ def verify_mindmap_completion(page, invoke):
 
     verify_mindmap_fonts(page, invoke, click_topic)
     click_topic(216, 28.5, button="right")
-    open_menu_group(page, "整张脑图的图层")
-    page.get_by_role("menuitem", name="置于顶层").click()
+    expect(page.get_by_role("menuitem", name="整张脑图的图层")).to_have_count(0)
+    page.keyboard.press("Escape")
+    canvas.press("]")
+    assert project_payload(invoke("snapshot")["encoded"])["document"]["order"] == ["map", "note"]
+    page.locator("#property-parent").click()
+    canvas.press("]")
     reordered = project_payload(invoke("snapshot")["encoded"])["document"]
     assert reordered["order"] == ["note", "map"]
     assert reordered["objects"]["map"]["topics"] == topics
     canvas.press("[")
     assert project_payload(invoke("snapshot")["encoded"])["document"]["order"] == ["map", "note"]
+    click_topic(216, 28.5)
 
     assert saved_flags() == {}
     panel = page.locator("#mind-quick-panel")
@@ -4565,20 +4751,21 @@ def verify_mindmap_completion(page, invoke):
     expect(page.locator("#tool-mind")).to_have_attribute("aria-pressed", "false")
     verify_dock_keys(page, "mind-tools", ["Tab", "Enter", "F2", "Esc"])
     check_tool_spacing(page)
-    expect(panel.locator("#mind-panel-topic")).to_have_text("随访")
+    expect(panel.locator("#mind-panel-topic")).to_contain_text("随访")
     expect(panel.locator('[data-custom="geometry"]')).to_have_count(0)
-    expect(panel.locator("[data-scope]")).to_have_text(["主题", "分支", "整图"])
+    expect(panel.locator("[data-scope]")).to_have_count(0)
+    expect(panel.locator("#mind-panel-title")).to_have_text("分支主题")
     canvas.press("Control+Enter")
     assert saved_flags() == {"leaf": True}
     canvas.press("Control+NumpadEnter")
     assert saved_flags() == {}
     arrange = page.locator('[data-desktop-menu="arrange"]')
     trigger = arrange.locator("summary")
-    align = arrange.get_by_role("group", name="节点文字对齐")
+    align = arrange.get_by_role("group", name="主题文字对齐")
     center = panel.locator('[name="topicAlign"][value="center"]')
     expect(center).to_be_checked()
     expect(panel.locator('[name="topicWidth"]')).to_be_hidden()
-    panel.get_by_role("button", name="宽度 144", exact=True).click()
+    panel.get_by_role("button", name="换行宽度 144", exact=True).click()
     panel.locator('[data-custom="topic"] > summary').click()
     expect(panel.locator('[name="topicWidth"]')).to_have_value("144")
     canvas.press("Control+z")
@@ -4601,7 +4788,7 @@ def verify_mindmap_completion(page, invoke):
     align.get_by_role("button", name="居中").click()
     expect(center).to_be_checked()
     assert project_payload(invoke("snapshot")["encoded"])["document"]["objects"]["map"] == mindmap
-    panel.locator('[data-scope="map"]').click()
+    panel.locator("#property-parent").click()
     expect(panel.locator('[name="mindLayout"][value="right"]')).to_be_checked()
     panel.locator('[name="mindLayout"][value="grid"]').check()
     expect(panel.locator('[name="gridColumns"]')).to_be_visible()
@@ -4621,15 +4808,13 @@ def verify_mindmap_completion(page, invoke):
     fields.evaluate("e => e.scrollTop = e.scrollHeight")
     offset = fields.evaluate("e => e.scrollTop")
     assert offset > 0
-    panel.locator('[data-scope="appearance"]').click()
+    click_topic(216, 28.5)
+    expect(panel.locator('[name="mindLayout"]')).to_have_count(0)
     assert fields.evaluate("e => e.scrollTop") == 0
-    panel.locator('[data-scope="map"]').click()
-    assert fields.evaluate("e => e.scrollTop") == offset
-    fields.evaluate("e => e.scrollTop = 0")
     switch = page.locator(".mind-view-switch")
     switch.get_by_role("button", name="大纲", exact=True).click()
     expect(page.locator('[data-outline-topic="leaf"]')).to_have_attribute("aria-selected", "true")
-    expect(panel.locator('[data-scope="map"]')).to_have_attribute("aria-pressed", "true")
+    expect(panel.locator("#mind-panel-title")).to_have_text("分支主题")
     outline = page.locator("#mind-workbench")
     for label in ("属性面板", "撤销", "重做"):
         expect(outline.get_by_role("button", name=label, exact=True)).to_be_visible()
@@ -4640,10 +4825,10 @@ def verify_mindmap_completion(page, invoke):
     search = outline.get_by_role("searchbox", name="查找主题和备注")
     search.fill("清点设备")
     expect(outline.locator('[data-outline-topic="first"]')).to_have_attribute("aria-selected", "true")
-    expect(panel.locator("#mind-panel-topic")).to_have_text("随访")
+    expect(panel.locator("#mind-panel-topic")).to_contain_text("随访")
     search.press("Enter")
-    expect(panel.locator("#mind-panel-topic")).to_have_text("清点设备")
-    expect(panel.locator('[data-scope="map"]')).to_have_attribute("aria-pressed", "true")
+    expect(panel.locator("#mind-panel-topic")).to_contain_text("清点设备")
+    expect(panel.locator("#mind-panel-title")).to_have_text("分支主题")
     expect(outline.locator('[data-outline-topic="first"]')).to_be_focused()
     outline.get_by_role("button", name="聚焦分支").click()
     expect(outline.locator('[data-outline-topic="branch"]')).to_have_attribute("aria-level", "1")
@@ -4653,11 +4838,11 @@ def verify_mindmap_completion(page, invoke):
     page.keyboard.press("End")
     expect(outline.locator('[data-outline-topic="leaf"]')).to_be_focused()
     page.locator("#toggle-mind-properties").click()
-    expect(panel.locator("#mind-panel-topic")).to_have_text("随访")
-    expect(panel.locator('[data-scope="map"]')).to_have_attribute("aria-pressed", "true")
+    expect(panel.locator("#mind-panel-topic")).to_contain_text("随访")
+    expect(panel.locator("#mind-panel-title")).to_have_text("分支主题")
     assert project_payload(invoke("snapshot")["encoded"])["document"]["objects"]["map"] == mindmap
     switch.get_by_role("button", name="脑图", exact=True).click()
-    expect(panel.locator("#mind-panel-topic")).to_have_text("随访")
+    expect(panel.locator("#mind-panel-topic")).to_contain_text("随访")
     panel.locator("#close-mind-properties").click()
     expect(panel).to_be_hidden()
     canvas.press("Alt+F10")
@@ -4730,14 +4915,17 @@ def verify_mindmap_completion(page, invoke):
     page.reload()
     camera = open_project(saved)
     assert saved_flags() == all_leaves
-    context_action(0, 0, "重开整张脑图")
+    click_topic(0, 0, button="right")
+    expect(page.get_by_role("menuitem", name="删除整张脑图")).to_have_count(0)
+    page.get_by_role("menuitem", name="选择整图").click()
+    panel.get_by_role("button", name="重开整张脑图").click()
     assert saved_flags() == {}
     native_menu(page, "undo")
     assert saved_flags() == all_leaves
 
-    # All map layouts are editable without leaving the selected branch.
+    # Changing the layout requires a real map selection.
     click_topic(216, 28.5)
-    panel.locator('[data-scope="map"]').click()
+    panel.locator("#property-parent").click()
     choices = panel.locator('input[name="mindLayout"]')
     expect(choices).to_have_count(12)
     layouts = choices.evaluate_all("inputs => inputs.map(input => input.value)")
@@ -4745,7 +4933,8 @@ def verify_mindmap_completion(page, invoke):
         choice = panel.locator(f'input[name="mindLayout"][value="{layout}"]')
         choice.check()
         expect(choice).to_be_checked()
-        expect(panel.locator("#mind-panel-topic")).to_have_text("随访")
+        expect(panel.locator("#mind-panel-title")).to_have_text("脑图")
+        expect(panel.locator("#mind-panel-topic")).to_contain_text("完成计划")
         state = project_payload(invoke("snapshot")["encoded"])["document"]
         assert state["objects"]["map"]["layout"] == layout
         assert saved_flags() == all_leaves
@@ -4778,6 +4967,29 @@ def verify_calendar_desktop(context, url):
     expect(page.locator("#status")).to_contain_text("日程草稿已暂存")
     field.press("Escape")
     page.wait_for_function("()=>!desktopTestFiles.checkpoints.at(-1).draft")
+    if page.locator("#property-parent").is_visible():
+        page.locator("#property-parent").click()
+    if not page.locator("#mind-quick-panel").is_visible():
+        page.locator("#toggle-mind-properties").click()
+    page.locator("#canvas").press("F2")
+    day = page.locator("#property-day-slot #calendar-editor")
+    expect(day).to_have_attribute("data-part", "date")
+    expect(page.locator("#property-geometry")).to_have_count(0)
+    day.locator('[data-mode="list"]').click()
+    day.locator("[data-add-note]").click()
+    expect(day).to_have_attribute("data-part", "event")
+    expect(day.locator(".day-modes")).to_be_hidden()
+    day.locator(".day-quick input[type=text]").fill("确认时间")
+    day.locator("[data-quick-done]").check()
+    day.locator("[data-quick-color]").select_option(index=1)
+    day.locator("[data-submit-note]").click()
+    expect(day).to_have_attribute("data-part", "date")
+    expect(day.locator(".day-list")).to_contain_text("确认时间")
+    day.locator("[data-calendar-parent]").click()
+    expect(page.locator("#calendar-editor")).to_have_count(1)
+    expect(page.locator("#calendar-editor")).to_be_hidden()
+    expect(page.locator("#property-geometry")).to_be_visible()
+    expect(page.locator("#mind-panel-title")).to_have_text("日历")
     page.close()
 
 

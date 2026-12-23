@@ -1,4 +1,4 @@
-import {language,tr} from "./i18n.ts";
+import {tr} from "./i18n.ts";
 import type {ObjectSection} from "./text-format-bar.ts";
 import type {GeometryProperties} from "./geometry-properties.ts";
 import type {BoardObject} from "../core/document.ts";
@@ -17,10 +17,10 @@ export function propertyIcon(item?:BoardObject){
 
 export type PropertyScope={key:string;label:string;sections:string[]};
 
-/** Keep a topic selected while editing its parent map. Never infer scope from the translated label. */
+/** Tabs cover the current target only. Selecting its parent is an explicit navigation. */
 export function propertyScopes(sections:readonly Pick<ObjectSection,"key"|"label">[],mind:boolean){
   const groups:PropertyScope[]=[];
-  const labels:Record<string,string>={appearance:language()==="en"?"Topic":"主题",structure:tr("分支"),map:tr("整图")};
+  const labels:Record<string,string>={appearance:tr("本主题"),map:tr("整图")};
   for(const section of sections){
     const key=mind&&["layout","theme"].includes(section.key)?"map":section.key;
     const previous=groups.find(group=>group.key===key);
@@ -48,6 +48,13 @@ export class DesktopProperties{
   private gap="24";
   private scroll=new Map<string,number>();
   get mindScope(){return this.mind?this.active:undefined;}
+  get detail(){
+    if(!this.scopes.some(scope=>scope.key==="line"||scope.key==="outline"))return;
+    if(this.active==="label"||this.active==="ends")return this.active;
+  }
+  leaveDetail(){
+    if(this.detail)this.show(this.scopes[0].key);
+  }
   constructor(buttons:HTMLElement,fields:HTMLElement,geometrySlot:HTMLElement){
     this.buttons=buttons;this.fields=fields;this.geometrySlot=geometrySlot;
     fields.addEventListener("input",event=>{
@@ -90,8 +97,7 @@ export class DesktopProperties{
     this.onScopeChange=onScopeChange;
     this.owner=owner;
     this.all=sections;this.mind=mind;
-    // Geometry is shared by all tabs. Only a refresh of the same selection
-    // (including undo) should keep it expanded.
+    // Remember expansion while refreshing the same whole selection.
     geometry?.setExpanded(same&&this.geometry?.position.hidden===false);
     this.geometry=geometry;
     this.geometrySlot.replaceChildren();
@@ -135,6 +141,14 @@ export class DesktopProperties{
       part.toggleAttribute("data-scope-hidden",!page.sections.includes(section.key));
     if(this.active!==page.key){
       this.active=page.key;
+      if(this.geometry){
+        if(this.detail){
+          this.geometry.setExpanded(false);
+          this.geometry.trigger.remove();this.geometry.form.remove();
+        }else if(!this.geometrySlot.contains(this.geometry.trigger)){
+          this.geometrySlot.append(this.geometry.trigger);this.fields.prepend(this.geometry.form);
+        }
+      }
       this.onScopeChange?.(page);
       this.fields.scrollTop=this.scroll.get(page.key)??0;
     }

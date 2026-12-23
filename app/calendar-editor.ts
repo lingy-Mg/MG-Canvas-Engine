@@ -50,8 +50,18 @@ export function calendarProperties(editor:EditorSession,item:CalendarObject,enab
 
 /** Keep the native multiline editor at screen scale. Only confirmed text enters history. */
 export function calendarEditor(editor:EditorSession,panel:HTMLElement,canvas:HTMLCanvasElement,signal:AbortSignal,
-  changed:()=>void,refresh:()=>void,pickDay:(event:PointerEvent,id:string)=>string|undefined){
+  changed:()=>void,refresh:()=>void,pickDay:(event:PointerEvent,id:string)=>string|undefined,dock?:()=>HTMLElement|undefined){
   const find=<T extends HTMLElement=HTMLElement>(selector:string)=>panel.querySelector<T>(selector)!;
+  const host=panel.parentElement!,home=host.parentElement!;
+  const context=find(".day-context strong"),quickDone=find<HTMLInputElement>("[data-quick-done]");
+  const quickColor=find<HTMLSelectElement>("[data-quick-color]");
+  for(const c of noteColors)quickColor.add(new Option(c.mark+" "+optionLabel(c.name),c.mark));
+  function attach(slot?:HTMLElement){
+    const parent=slot??home;
+    if(host.parentElement!==parent)parent.append(host);
+    panel.toggleAttribute("data-docked",!!slot);
+    if(slot){panel.style.removeProperty("left");panel.style.removeProperty("top");panel.style.removeProperty("width");panel.style.removeProperty("max-height");}
+  }
   const input=find<HTMLTextAreaElement>("textarea"),heading=find("#calendar-edit-day"),hint=find("output");
   const holiday=find<HTMLInputElement>("#calendar-holiday"),resetHoliday=find<HTMLButtonElement>("[data-reset-holiday]");
   const prev=find<HTMLButtonElement>("[data-prev]"),next=find<HTMLButtonElement>("[data-next]");
@@ -72,6 +82,7 @@ export function calendarEditor(editor:EditorSession,panel:HTMLElement,canvas:HTM
   let lastChange:{history:EditorSession["history"];day:string}|undefined;
   function place(){
     if(!draft)return;
+    if(panel.hasAttribute("data-docked"))return;
     const view=window.visualViewport,w=view?.width??innerWidth,h=view?.height??innerHeight;
     const left=view?.offsetLeft??0,top=view?.offsetTop??0;
     const bounds=canvas.getBoundingClientRect(),item=current();
@@ -177,6 +188,7 @@ export function calendarEditor(editor:EditorSession,panel:HTMLElement,canvas:HTM
   }
   function close(){
     draft=undefined;composing=false;panel.hidden=true;input.value=accepted=keyword.value=holiday.value=name="";
+    attach();
     lastChange=undefined;source=previous=lineField.value="";month.replaceChildren();
     list.replaceChildren();results.replaceChildren();find(".day-transfer strong").textContent="";
   }
@@ -237,7 +249,11 @@ export function calendarEditor(editor:EditorSession,panel:HTMLElement,canvas:HTM
   }
   function editLine(index?:number){
     source=accepted;editing=index;
-    previous=lineField.value=index===undefined?"":calendarNote(source.split("\n")[index].trim()).text;
+    const entry=index===undefined?undefined:calendarNote(source.split("\n")[index].trim());
+    previous=lineField.value=entry?.text??"";
+    quickDone.checked=entry?.done??false;quickColor.value=entry?.color.mark??"";
+    find(".day-actions").hidden=index===undefined;
+    find("[data-dismiss-note]").textContent=tr("返回当天");
     find(".day-quick span").textContent=index===undefined?tr("添加日程"):tr("编辑日程");
     submit.disabled=true;submit.textContent=tr("保存");
     switchMode("quick");lineField.select();
@@ -245,9 +261,16 @@ export function calendarEditor(editor:EditorSession,panel:HTMLElement,canvas:HTM
   function acceptLine(){
     if(!draft||mode!=="quick"||composing)return;
     try{
-      input.value=writeNote(source,editing,lineField.value);
+      let next=writeNote(source,editing,lineField.value);
+      const entry=editing===undefined?undefined:calendarNote(source.split("\n")[editing].trim());
+      if(lineField.value.trim()&&(quickDone.checked!==(entry?.done??false)||quickColor.value!==(entry?.color.mark??""))){
+        const i=editing??next.split("\n").length-1;
+        next=markNote(next,i,{done:quickDone.checked,mark:quickColor.value});
+      }
+      input.value=next;
       previous=lineField.value;
       submit.disabled=input.value===source;
+      find("[data-dismiss-note]").textContent=submit.disabled?tr("返回当天"):tr("取消修改");
       submit.textContent=editing!==undefined&&!previous.trim()?tr("删除"):tr("保存");
       accept();
     }catch(error){
@@ -267,6 +290,24 @@ export function calendarEditor(editor:EditorSession,panel:HTMLElement,canvas:HTM
   function dismissLine(){
     input.value=source;accept();switchMode("list");
   }
+  quickDone.addEventListener("change",acceptLine,{signal});
+  quickColor.addEventListener("change",acceptLine,{signal});
+  find("[data-calendar-parent]").addEventListener("click",()=>finish(true,true),{signal});
+  find("[data-quick-delete]").addEventListener("click",()=>{
+    if(editing===undefined||composing)return;
+    lineField.value="";acceptLine();saveLine();
+  },{signal});
+  function transferLine(index:number,text:string){
+    if(!draft||composing)return;
+    moving=index;find(".day-transfer strong").textContent=text;
+    for(const b of panel.querySelectorAll<HTMLButtonElement>("[data-offset]"))
+      b.disabled=!offsetCalendarDate(draft.day,Number(b.dataset.offset));
+    switchMode("transfer");
+    chooseTarget(offsetCalendarDate(draft.day,1)??offsetCalendarDate(draft.day,-1)!);
+  }
+  find("[data-quick-transfer]").addEventListener("click",()=>{
+    if(editing!==undefined&&lineField.value.trim()&&previous===lineField.value)transferLine(editing,previous);
+  },{signal});
   lineField.addEventListener("compositionstart",()=>{composing=true;},{signal});
   lineField.addEventListener("compositionend",()=>{composing=false;acceptLine();},{signal});
   lineField.addEventListener("input",e=>{if(!(e as InputEvent).isComposing)acceptLine();},{signal});
@@ -355,13 +396,7 @@ export function calendarEditor(editor:EditorSession,panel:HTMLElement,canvas:HTM
         }
       };
       check.onchange=mark;color.onchange=()=>{mark();tint();};
-      const edit=button(tr("改期"),()=>{
-        moving=index;find(".day-transfer strong").textContent=note.text;
-        for(const b of panel.querySelectorAll<HTMLButtonElement>("[data-offset]"))
-          b.disabled=!offsetCalendarDate(draft!.day,Number(b.dataset.offset));
-        switchMode("transfer");
-        chooseTarget(offsetCalendarDate(draft!.day,1)??offsetCalendarDate(draft!.day,-1)!);
-      });
+      const edit=button(tr("改期"),()=>transferLine(index,note.text));
       edit.title=tr("移动或复制到其他日期");edit.className="day-reschedule";
       row.append(label,text,swatch,edit);list.append(row);
     }
@@ -389,12 +424,15 @@ export function calendarEditor(editor:EditorSession,panel:HTMLElement,canvas:HTM
   function switchMode(value:Mode){
     const leavingTransfer=mode==="transfer"&&value!=="transfer";
     mode=value;
+    const entry=mode==="quick"||mode==="transfer";
+    context.textContent=entry?tr("日程"):tr("日期");
+    panel.dataset.part=entry?"event":"date";
     toggleJump(false);
     for(const b of modes)b.setAttribute("aria-pressed",String(b.dataset.mode===(mode==="quick"?"list":mode)));
     list.hidden=mode!=="list";input.hidden=mode!=="write";
     quick.hidden=mode!=="quick";
     panel.classList.toggle("rescheduling",mode==="transfer");
-    find(".day-modes").hidden=mode==="transfer";
+    find(".day-modes").hidden=mode==="transfer"||mode==="quick";
     find(".day-footer").hidden=mode==="transfer"||mode==="quick";
     find("[data-add-note]").hidden=mode!=="list";
     labelToggle.hidden=mode!=="write"&&mode!=="list";
@@ -408,7 +446,7 @@ export function calendarEditor(editor:EditorSession,panel:HTMLElement,canvas:HTM
     counts();message();panel.scrollTop=0;
     const field=mode==="quick"?lineField:mode==="write"?input:mode==="transfer"?find("[data-back]"):mode==="search"?keyword:find('[data-mode="list"]');
     field.focus({preventScroll:true});
-    if(leavingTransfer)refresh();
+    if(leavingTransfer||panel.hasAttribute("data-docked"))refresh();
   }
   function show(item:CalendarObject,day:string,view:Mode,restore?:TextDraft){
     const before=item.entries[day]??"";
@@ -424,6 +462,7 @@ export function calendarEditor(editor:EditorSession,panel:HTMLElement,canvas:HTM
     heading.setAttribute("aria-label",heading.textContent+tr("，跳转日期"));
     composing=false;input.value=accepted=restore?.value??before;
     input.setSelectionRange(restore?.start??accepted.length,restore?.end??accepted.length);
+    if(panel.hidden)attach(!compact.matches?dock?.():undefined);
     remember();panel.hidden=false;switchMode(view);refresh();
   }
   function open(item:CalendarObject,day:string,view:"write"|"list"|"holiday"|"quick"|number="list",restore?:TextDraft){
@@ -512,5 +551,6 @@ export function calendarEditor(editor:EditorSession,panel:HTMLElement,canvas:HTM
       const day=draft?.id===item.id&&mode==="transfer"?target.value:selected.get(item.id);
       return day?.startsWith(item.month)?day:undefined;
     },
+    get target(){return draft&&{id:draft.id,day:draft.day,entry:mode==="quick"||mode==="transfer",docked:panel.hasAttribute("data-docked")};},
     get recoverable(){return recoverable();},get active(){return !!draft;}};
 }

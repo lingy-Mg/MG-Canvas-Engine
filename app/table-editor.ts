@@ -14,6 +14,7 @@ import { standaloneInk } from "../platform/theme.ts";
 import type { WorkspaceTheme } from "../platform/theme.ts";
 import type { EditorSession } from "../session/editor.ts";
 import type { TextOverlay } from "./text-editor.ts";
+import {tableTarget} from "./property-target.ts";
 import { formatSeries } from "./text-format-bar.ts";
 import type { FormatCapability, FormatChange, FormatGesture, FormatTarget, ScreenArea } from "./text-format-bar.ts";
 
@@ -55,7 +56,7 @@ export class CanvasTables{
   private canvas:HTMLCanvasElement;
   private refresh:()=>void;
   private report:(message:string)=>void;
-  private selection?:{id:string;generation:symbol;range:CellRange};
+  private selection?:{id:string;generation:symbol;range:CellRange;axis?:TableAxis};
   private edit?:{id:string;at:CellAddress;patch:CellStyle};
   private formatSnapshot?:{cells:TableObject["cells"];style?:CellStyle;range?:CellRange;format:ReturnType<typeof rangeFormatting>};
   private view:ObjectEditingView;
@@ -67,14 +68,21 @@ export class CanvasTables{
   private menuTable?:TableObject;
   private area?:ScreenArea;
   private nativeWrite?:import("./native-clipboard.ts").NativeWrite;
+  private desktop:boolean;
 
-  constructor(editor:EditorSession,overlay:TextOverlay,canvas:HTMLCanvasElement,mount:HTMLElement,refresh:()=>void,report:(message:string)=>void,nativeWrite?:import("./native-clipboard.ts").NativeWrite){
+  constructor(editor:EditorSession,overlay:TextOverlay,canvas:HTMLCanvasElement,mount:HTMLElement,refresh:()=>void,report:(message:string)=>void,nativeWrite?:import("./native-clipboard.ts").NativeWrite,desktop=false){
+    this.desktop=desktop;
     this.nativeWrite=nativeWrite;
     this.editor=editor;this.overlay=overlay;this.canvas=canvas;this.refresh=refresh;this.report=report;
     const view=this.view=objectEditingView(mount);
     this.root=view.layer.querySelector<HTMLElement>(".table-controls")!;
     this.highlight=this.root.querySelector<HTMLElement>(".table-selection")!;this.menu=this.root.querySelector<HTMLElement>(".table-axis-menu")!;
     this.controls=Object.fromEntries(Array.from(this.root.querySelectorAll<HTMLButtonElement>("[data-table-action]"),b=>[b.dataset.tableAction,b])) as Record<TableAction,HTMLButtonElement>;
+    if(desktop){
+      const whole=this.controls.whole;
+      whole.title=tr("选择整表，拖动可移动表格");
+      whole.setAttribute("aria-label",tr("选择整表"));
+    }
     view.tableActions(action=>{
       if(action==="addRow"||action==="addCol")this.append(action==="addRow"?"row":"col");
       else if(action==="whole"){this.select();this.focusCanvas();}
@@ -93,6 +101,7 @@ export class CanvasTables{
     const s=this.selection,table=this.table;
     if(s&&table?.id===s.id&&s.generation===this.editor.generation&&withinTable(table,s.range.anchor)&&withinTable(table,s.range.focus))return s.range;
   }
+  get axis(){return this.range?this.selection?.axis:undefined;}
   formatting(table:TableObject,range=this.range){
     const last=this.formatSnapshot;
     if(last&&last.cells===table.cells&&last.style===table.style&&last.range===range)return last.format;
@@ -113,14 +122,23 @@ export class CanvasTables{
     if(this.menuAxis)this.controls[this.menuAxis].setAttribute("aria-expanded","false");
     this.menuAxis=undefined;this.menuTable=undefined;this.menu.hidden=true;
   }
-  select(range?:CellRange){
+  select(range?:CellRange,axis?:TableAxis){
     const table=this.table;
-    this.selection=table&&range?{id:table.id,range,generation:this.editor.generation}:undefined;
+    this.selection=table&&range?{id:table.id,range,axis,generation:this.editor.generation}:undefined;
     this.closeMenu();this.refresh();
+  }
+  selectBands(axis:TableAxis){
+    const table=this.table;if(!table)return;
+    const {rows,cols}=tableLimits(table);
+    const range=this.axis&&this.axis!==axis?cellRange(this.range!.focus):this.range??cellRange(firstCell);
+    const row=axis==="row";
+    this.select(cellRange({...range.focus,...(row?{col:0}:{row:0})},
+      {...range.anchor,...(row?{col:cols-1}:{row:rows-1})}),axis);
+    this.focusCanvas();
   }
   tap(at:CellAddress,extend:boolean,canEdit:boolean){
     const previous=this.range;
-    if(!extend&&canEdit&&previous&&same(previous.anchor,at)&&same(previous.focus,at)){this.startEdit(at);return;}
+    if(!extend&&canEdit&&!this.axis&&previous&&same(previous.anchor,at)&&same(previous.focus,at)){this.startEdit(at);return;}
     this.select(cellRange(at,extend?previous?.anchor:at));
   }
   private commit(next:TableObject,label:string,gesture?:FormatGesture){
@@ -130,24 +148,26 @@ export class CanvasTables{
   private changeAxis(axis:TableAxis,index:number,remove=false,count=1){
     const table=this.table;if(!table||this.editor.busy||this.editor.isLocked(table.id))return;
     const next=editTableAxis(table,axis,index,remove,count);if(!next)return;
-    const focused=this.range;
+    const focused=this.range,selectedAxis=this.axis;
     if(!this.commit(next,(remove?tr("删除"):tr("插入"))+tr("表格")+(axis==="row"?tr("行"):tr("列"))))return;
     if(focused){
       const last=(axis==="row"?next.cells.length:next.cells[0].length)-1;
       const shift=(p:CellAddress)=>({...p,[axis]:Math.min(last,p[axis]<index?p[axis]:
         remove?Math.max(index,p[axis]-count):p[axis]+count)});
-      this.select(cellRange(shift(focused.focus),shift(focused.anchor)));
+      this.select(cellRange(shift(focused.focus),shift(focused.anchor)),selectedAxis);
     }
     this.closeMenu();this.focusCanvas();
   }
-  private append(axis:TableAxis){
+  append(axis:TableAxis){
     const t=this.table;if(t)this.changeAxis(axis,axis==="row"?t.cells.length:t.cells[0].length);
   }
   private toggleMenu(axis:TableAxis){
     const table=this.table;if(!table)return;
     if(this.menuAxis===axis){this.closeMenu();return;}
+    if(this.desktop&&this.axis!==axis)this.selectBands(axis);
     this.closeMenu();this.menuAxis=axis;this.menuTable=table;this.controls[axis].setAttribute("aria-expanded","true");
-    this.view.tableMenu([...this.axisCommands(table,axis),...this.rangeCommands(table)]);
+    const commands=this.axisCommands(table,axis);
+    this.view.tableMenu(this.desktop?commands.filter(c=>c.id!=="select"):[...commands,...this.rangeCommands(table)]);
     this.menu.scrollTop=0;
     this.menu.hidden=false;this.refresh();this.menu.querySelector("button")?.focus({preventScroll:true});
   }
@@ -158,7 +178,7 @@ export class CanvasTables{
       if(!current||current.id!==table.id||this.editor.generation!==generation||this.range!==range||
         this.editor.busy||this.overlay.active||this.editor.isLocked(current.id))return;
       this.closeMenu();
-      if(this.commit(plan(current),label)&&selection)this.select(selection);
+      if(this.commit(plan(current),label)&&selection)this.select(selection,this.axis);
       this.focusCanvas();
     };
   }
@@ -171,6 +191,7 @@ export class CanvasTables{
     const heading=en?name+(count>1?"s ":" ")+indices:"第 "+indices+" "+name;
     const bands=count>1?count+" "+unit+"s":unit;
     const choose=()=>{
+      if(this.desktop){this.selectBands(axis);return;}
       const index=active.focus[axis];
       this.select(row?cellRange({row:index,col:cols-1},{row:index,col:0}):cellRange({row:rows-1,col:index},{row:0,col:index}));
       this.focusCanvas();
@@ -194,7 +215,7 @@ export class CanvasTables{
       {id:"even",label:tr("均分")+size,disabled:sized.count<2,run:this.operation(table,tr("均分")+size,
         t=>sizeTableBands(t,axis,sized.first,sized.last))},
     ];
-    if(!row){
+    if(!row&&(!this.desktop||count===1)){
       const col=active.focus.col;
       for(const keep of [true,false])for(const direction of ["asc","desc"] as const){
         const label=(direction==="asc"?tr("升序"):tr("降序"))+" · "+(keep?tr("保留首行"):tr("全部行"));
@@ -333,7 +354,7 @@ export class CanvasTables{
     let scope=tableText.whole;
     if(range){
       const {top,bottom,left,right}=rangeEdges(table,range);
-      scope=top===bottom&&left===right?`${tableText.cell}${top+1}${tableText.column}${left+1}${tableText.end}`:
+      scope=this.axis?tableTarget(table,range,this.axis).caption:top===bottom&&left===right?`${tableText.cell}${top+1}${tableText.column}${left+1}${tableText.end}`:
         `${tableText.cells}${top+1}${tableText.column}${left+1}${tableText.to}${bottom+1}${tableText.column}${right+1}${tableText.end}`;
     }
     const label=tableText.label+scope;
@@ -353,6 +374,9 @@ export class CanvasTables{
     this.controls.col.toggleAttribute("data-pinned",pinCol);
     this.controls.row.style.left=pinRow?area.left+6-at.x+"px":"";
     this.controls.col.style.top=pinCol?area.top+54-at.y+"px":"";
+    this.controls.addRow.hidden=this.controls.addCol.hidden=this.desktop&&!!range;
+    this.controls.row.setAttribute("aria-pressed",String(this.axis==="row"));
+    this.controls.col.setAttribute("aria-pressed",String(this.axis==="col"));
     this.controls.addRow.disabled=!fitsTable(rows+1,cols);this.controls.addCol.disabled=!fitsTable(rows,cols+1);
     if(this.menuAxis){
       this.menu.style.maxHeight=Math.max(80,area.bottom-area.top-12)+"px";

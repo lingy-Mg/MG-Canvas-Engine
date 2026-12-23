@@ -626,6 +626,11 @@ export class CanvasView {
       }
       c.fillStyle=palette.handle;
       for(const p of points){c.fillRect(p.x-3.5,p.y-3.5,7,7);c.strokeRect(p.x-3.5,p.y-3.5,7,7);}
+      if(vector.vertex!==undefined){
+        const p=points[vector.vertex];
+        c.fillStyle=palette.accent;c.fillRect(p.x-4,p.y-4,8,8);
+        c.beginPath();c.arc(p.x,p.y,8,0,2*Math.PI);c.stroke();
+      }
       if(vector.insertAt){
         const p=worldToScreen(vector.insertAt,camera);
         c.fillStyle=palette.handle;c.strokeStyle=palette.accent;c.lineWidth=1.5;

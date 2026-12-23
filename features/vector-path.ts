@@ -22,6 +22,19 @@ export function withPathVertex(item:VectorPath,index:number,delta:Point):VectorP
   if(vertices[index].x===old.x&&vertices[index].y===old.y)return item;
   return {...item,vertices};
 }
+/** Join the neighbours with a straight segment. Keep unrelated handles on their original edges. */
+export function withoutPathVertex(item:VectorPath,index:number):VectorPath{
+  const n=item.vertices.length;
+  if(!Number.isInteger(index)||index<0||index>=n||n<=(item.closed?3:2))return item;
+  const {curves,...base}=item,vertices=item.vertices.filter((_,i)=>i!==index);
+  const remaining:Record<string,CubicHandles>={};
+  for(const [key,pair] of Object.entries(curves??{})){
+    const i=Number(key);
+    if(i===index||(i+1)%n===index)continue;
+    remaining[i>index?i-1:i]=pair;
+  }
+  return Object.keys(remaining).length?{...base,vertices,curves:remaining}:{...base,vertices};
+}
 export function withSegmentKind(item:VectorPath,index:number,curved:boolean):VectorPath{
   if(!Number.isInteger(index)||index<0||index>=item.vertices.length-(item.closed?0:1)||Boolean(item.curves?.[index])===curved)return item;
   const {curves,...base}=item,updated={...curves};
