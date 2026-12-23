@@ -2182,16 +2182,7 @@ function displayPatch(){
 }
 function hitCanvasMarquee(box:Rect,topics:Map<Id,Set<Id>>){
   const patch=displayPatch();
-  const hits=marqueeHit(inScope(projector.query(box,patch)),box,topics);
-  // Keep topic selection for tree-only gestures. A fully enclosed map in a
-  // mixed selection is an object, so grouping will never swallow a branch.
-  if(topics.size&&hits.some(id=>editor.doc.objects[id]?.kind!=="mindmap")){
-    for(const id of topics.keys()){
-      const bounds=projector.group(id,patch)?.bounds;
-      if(bounds&&sectionContains(box,bounds))topics.delete(id);
-    }
-  }
-  return hits;
+  return marqueeHit(inScope(projector.query(box,patch)),box,topics);
 }
 function visibleScene(selected:readonly string[],patch?:ReadonlyMap<Id,DrawGroup>){
   const rect=rectBetween(screenToWorld({x:-32,y:-32},editor.camera),screenToWorld({x:width+32,y:height+32},editor.camera));

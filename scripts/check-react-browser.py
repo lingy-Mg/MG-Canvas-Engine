@@ -4730,6 +4730,27 @@ def verify_mindmap_completion(page, invoke):
         item.click()
         expect(canvas).to_be_focused()
 
+    def marquee(left, right):
+        bounds = canvas.bounding_box()
+        x1, y1 = screen(left, -84)
+        x2, y2 = screen(right, 84)
+        page.mouse.move(bounds["x"] + x1, bounds["y"] + y1)
+        page.mouse.down()
+        page.mouse.move(bounds["x"] + x2, bounds["y"] + y2, steps=6)
+        page.mouse.up()
+
+    # The collapsed branch has two hidden children. Only the visible map needs to fit.
+    panel = page.locator("#mind-quick-panel")
+    marquee(124, 312)
+    expect(panel.locator("#mind-panel-title")).to_have_text("主题选区")
+    expect(panel.locator("#mind-panel-topic")).to_have_text("2 个主题")
+    expect(panel.locator("#property-geometry")).to_have_count(0)
+    marquee(-118, 312)
+    expect(panel.locator("#mind-panel-title")).to_have_text("脑图")
+    expect(panel.locator("#mind-panel-topic")).to_contain_text("5 个主题")
+    expect(panel.locator("#property-parent")).to_be_hidden()
+    expect(panel.locator("#property-geometry")).to_be_visible()
+    expect(panel.locator('input[name="mindLayout"]')).to_have_count(12)
     verify_mindmap_fonts(page, invoke, click_topic)
     click_topic(216, 28.5, button="right")
     expect(page.get_by_role("menuitem", name="整张脑图的图层")).to_have_count(0)

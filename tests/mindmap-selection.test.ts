@@ -50,11 +50,41 @@ test("marquee intersects node frames just like flow shapes and a drag from a sel
   marquee({min:b.at,max:point(b.at.x+8,b.at.y+8)},true);
   assert.deepEqual(new Set(e.selectedTopics.get(map.id)),new Set(["child-a","child-b"]));
   assert.deepEqual(mind.decor().range,[a,b]);
-  const bounds=buildScene(e.doc).find(g=>g.id===map.id)!.bounds;
-  marquee(bounds);assert.equal(mind.decor().range?.length,3);
   const shape=mixed.objects["shape-start"];
   marquee({min:point(shape.at.x-5,shape.at.y-5),max:point(shape.at.x+1,shape.at.y+1)});
   assert.deepEqual(e.selectedIds,[shape.id]);assert.equal(e.selectedTopics.size,0);
+});
+
+test("a marquee enclosing a map selects the object in preview and on release, including over a prior topic selection",()=>{
+  const {e,mind,current,marquee,screen}=setup(),map=current();
+  const scene=buildScene(e.doc),bounds=scene.find(g=>g.id===map.id)!.bounds;
+  const hit=(box:Rect,ranges:Map<string,Set<string>>)=>marqueeHit(scene,box,ranges);
+  marquee(boxBounds(topicBox(map,"child-a")!.box));
+  e.down(4,"mouse",screen(bounds.max),undefined,false,true);
+  e.move(4,screen(bounds.min));
+  const preview=e.marqueeSelection(hit)!;
+  assert.deepEqual(preview.ids,[map.id]);assert.equal(preview.count,1);
+  assert.equal(preview.topics.size,0);
+  assert.deepEqual([...e.selectedTopics.get(map.id)!],["child-a"]);
+  e.up(4,screen(bounds.min),hit);
+  assert.deepEqual(e.selectedIds,[map.id]);assert.equal(e.selectedTopics.size,0);
+  assert.equal(mind.decor().range?.length??0,0);
+  marquee(bounds);assert.equal(e.selectedElementCount,1);assert.equal(e.selectedTopics.size,0);
+  assert.equal(e.history.past.length,0);
+});
+
+test("each enclosed map counts once, while a clipped map keeps its topic range",()=>{
+  const {e,current,marquee}=setup(),map=current(),scene=buildScene(e.doc);
+  const first=scene.find(g=>g.id===map.id)!.bounds,second=scene.find(g=>g.id==="map-b")!.bounds;
+  const min=point(Math.min(first.min.x,second.min.x)-5,first.min.y-5);
+  marquee({min,max:point(first.max.x+5,second.max.y+5)});
+  assert.deepEqual(e.selectedIds,[map.id,"map-b"]);assert.equal(e.selectedTopics.size,0);
+  assert.equal(e.selectedElementCount,2);assert(e.canGroup);
+  marquee({min,max:point(first.max.x+5,second.min.y+8)});
+  assert.deepEqual(e.selectedIds,[map.id,"map-b"]);assert(!e.selectedTopics.has(map.id));
+  assert.deepEqual([...e.selectedTopics.get("map-b")!],["root-b"]);
+  marquee({min,max:point(first.max.x-5,first.max.y+5)});
+  assert.equal(e.selectedTopics.get(map.id)?.size,3);
 });
 
 test("selection count treats a whole map as one and partial maps as distinct selected topics",()=>{

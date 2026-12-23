@@ -1005,12 +1005,15 @@ export class EditorSession {
     const requested=g.shift?[...this.picked,...matches]:matches;
     const ids=this.normalizedIds(requested);
     const topics=g.shift?new Map(this.topicRanges):found;
-    if(g.shift){
+    if(g.shift&&(topics.size||found.size)){
       const selected=new Set(this.picked);
-      for(const [map,range] of found){
-        const previous=topics.get(map);
-        if(previous)topics.set(map,new Set([...previous,...range]));
-        else if(!selected.has(map))topics.set(map,range);
+      for(const id of matches){
+        const range=found.get(id);
+        // A whole-map hit supersedes an earlier partial selection on this map.
+        if(!range){topics.delete(id);continue;}
+        const previous=topics.get(id);
+        if(previous)topics.set(id,new Set([...previous,...range]));
+        else if(!selected.has(id))topics.set(id,range);
       }
     }
     if(this.doc.flowGroups&&topics.size){

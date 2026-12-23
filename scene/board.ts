@@ -542,7 +542,7 @@ export function hitTest(scene:Scene,world:Point,tolerance:number):Id|undefined{r
 export function groupBounds(scene:Scene, ids?:ReadonlySet<Id>):Bounds|undefined {
   return scene.reduce<Bounds|undefined>((bounds,group)=>!ids||ids.has(group.id)?mergeBounds(bounds,group.bounds):bounds,undefined);
 }
-const contains=(r:Bounds,p:Point):boolean=>p.x>=r.min.x&&p.x<=r.max.x&&p.y>=r.min.y&&p.y<=r.max.y;
+const contains=(r:Bounds,p:Point,epsilon=0):boolean=>p.x>=r.min.x-epsilon&&p.x<=r.max.x+epsilon&&p.y>=r.min.y-epsilon&&p.y<=r.max.y+epsilon;
 const overlaps=(a:Bounds,b:Bounds):boolean=>a.min.x<=b.max.x&&b.min.x<=a.max.x&&a.min.y<=b.max.y&&b.min.y<=a.max.y;
 function segmentIntersectsRect(a:Point,b:Point,r:Bounds):boolean {
   // Intersect two axis slabs, clipping the segment's parametric interval.
@@ -564,6 +564,9 @@ export function marqueeHit(scene:Scene, world:Bounds,topics?:Map<Id,Set<Id>>):Id
     const pose=topicPlacement(group),rectangle=pose?localRect(world,pose.origin):world;
     const source=pose?.local??group;
     if(topics&&source.topicIds){
+      // Full enclosure selects the map itself. Allow only screen/world round-off
+      // at the edges; intersecting every topic is still a partial marquee.
+      if(contains(world,group.bounds.min,1e-7)&&contains(world,group.bounds.max,1e-7))return true;
       const ids=new Set<Id>();
       const near=nearbyTopics(source,rectangle);
       for(let j=0,n=near?.length??source.picks.length;j<n;j++){
