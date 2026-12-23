@@ -6,6 +6,19 @@
   --panel-tab-height:38px;
   --desktop-side-width:min(320px,calc(100% - 2 * var(--space)));
 }
+/* Custom toolbars put the upper tool strips below the top slots at every width. */
+.windows-workspace[data-layout-active] #viewport:has(>:is(#ink-tools,#path-tools,#mind-tools,#text-format-bar,#mind-workbench:not([data-open])):not([hidden])){
+  --below-second-row:calc(var(--below-tools) + var(--tool-row) + var(--canvas-popup-gap))
+}
+/* Bottom palettes sit above the dock. Connector controls need a full 54px row. */
+.windows-workspace #viewport:has(>:is(#shape-palette,#sticky-palette,#document-tools,#connect-tools):not([hidden])){
+  --panel-edge-bottom:calc(var(--above-dock) + max(54px,var(--tool-row)) + var(--canvas-popup-gap))
+}
+@media(max-width:530px){
+  .windows-workspace #viewport:has(>#shape-palette:not([hidden])){
+    --panel-edge-bottom:calc(var(--above-dock) + 2 * var(--tool-row) + var(--canvas-popup-gap))
+  }
+}
 #workspace.windows-workspace #viewport>:is(#mind-quick-panel,#component-drawer,#component-properties:not(.mc-developing))[data-panel-side]{
   --panel-offset:var(--panel-edge-top);
   top:var(--panel-offset);bottom:auto;

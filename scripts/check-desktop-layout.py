@@ -23,7 +23,12 @@ def item(page, name):
 
 def position(page, name, dest):
     page.locator(f'[data-le-tool="{name}"]').click()
+    if dest == "center":
+        dest = zone(page, "center").get_attribute("data-layout-edge") + "Center"
     page.locator("#layout-editor .le-inspector select").select_option(dest)
+    if dest in ("topCenter", "bottomCenter"):
+        expect(zone(page, "center")).to_have_attribute("data-layout-edge", dest.removesuffix("Center"))
+        dest = "center"
     expect(item(zone(page, dest), name)).to_have_count(1)
 
 
@@ -37,6 +42,11 @@ def open_settings(page):
 
 def apply(page):
     page.locator("#layout-editor .le-primary").click()
+    expect(page.locator("#layout-editor")).to_have_count(0)
+
+
+def reset(page):
+    page.locator("#layout-editor .le-reset").click()
     expect(page.locator("#layout-editor")).to_have_count(0)
 
 
@@ -96,8 +106,13 @@ def verify_apply(page, other):
     page.locator(".le-form input[type=text]").fill("常用布局")
     page.locator(".le-save").click()
     expect(page.locator(".le-load")).to_have_text("常用布局")
-    page.locator(".le-reset").click()
+    page.locator(".le-default-preview").click()
     expect(zone(page, "center")).to_have_attribute("data-layout-edge", "bottom")
+    expect(item(page, "export")).to_be_visible()
+    page.keyboard.press("Control+z")
+    expect(page.locator("#desktop-export")).to_be_hidden()
+    page.keyboard.press("Control+y")
+    expect(item(page, "export")).to_be_visible()
     page.locator(".le-load").click()
     expect(zone(page, "center")).to_have_attribute("data-layout-edge", "top")
     assert saved(page) is None
@@ -205,14 +220,21 @@ def verify_conflict_and_recovery(page, other):
     position(other, "theme", "bottomRight")
     open_settings(page)
     page.locator("[data-le-tab=layout]").click()
+    page.locator("[data-le-panel=components] [data-side=right]").click()
+    page.locator("[data-le-panel=properties] [data-side=left]").click()
     page.locator(".le-minimal").click()
     apply(page)
+    snapshot = saved(page)
     other.bring_to_front()
     expect(item(zone(other, "bottomRight"), "theme")).to_be_visible()
+    other.locator(".le-reset").click()
+    expect(other.locator(".le-status button")).to_be_visible()
+    expect(item(zone(other, "bottomRight"), "theme")).to_be_visible()
+    assert saved(page) == snapshot
     other.locator(".le-primary").click()
     other.locator(".le-status button").click()
     other.locator(".le-cancel").click()
-    snapshot = saved(page)
+    assert saved(page) == snapshot
     assert snapshot["revision"] == 2
     assert snapshot["layout"]["panels"]["hideComponents"] and snapshot["layout"]["panels"]["hideProperties"]
     for window in (page, other):
@@ -240,23 +262,134 @@ def verify_conflict_and_recovery(page, other):
     expect(zen).to_be_hidden()
     expect(other.locator("[data-layout-id]")).to_have_count(1)
     open_settings(other)
-    other.locator(".le-reset").click()
-    apply(other)
+    reset(other)
     for window in (page, other):
         expect(window.locator("[data-layout-zone]")).to_have_count(0)
         expect(window.locator(".desktop-toolbar-settings #desktop-settings-open")).to_be_visible()
+        expect(window.locator(".desktop-toolbar-settings #zen-mode")).to_be_visible()
+        expect(window.locator(".desktop-toolbar-settings #fullscreen")).to_be_visible()
+        expect(window.locator("#desktop-announcement-toggle")).to_be_visible()
         expect(window.locator("#main-tools")).to_be_visible()
         expect(window.locator("#tool-shapes")).to_be_visible()
         expect(window.locator("#customize-dock")).to_be_visible()
         expect(item(window, "cmd:duplicate")).to_have_count(0)
     assert saved(page) == {"version": 1, "revision": 3, "layout": None}
+    open_settings(other)
+    other.locator("[data-le-tab=layout]").click()
+    expect(other.locator("[data-le-panel=components] [data-side=left]")).to_have_attribute("aria-pressed", "true")
+    expect(other.locator("[data-le-panel=properties] [data-side=right]")).to_have_attribute("aria-pressed", "true")
+    other.locator("[data-le-tab=presets]").click()
+    other.locator(".le-before-reset").click()
+    expect(other.locator("[data-layout-id]")).to_have_count(1)
+    expect(item(other, "settings")).to_be_visible()
+    other.locator(".le-cancel").click()
+    expect(other.locator(".desktop-toolbar-settings #desktop-settings-open")).to_be_visible()
+    assert saved(other) == {"version": 1, "revision": 3, "layout": None}
     other.reload()
     expect(other.locator("#main-tools")).to_be_visible()
     expect(other.locator("[data-layout-zone]")).to_have_count(0)
     open_settings(other)
     other.locator("[data-le-tab=presets]").click()
+    expect(other.locator(".le-before-reset")).to_be_hidden()
     expect(other.locator(".le-load")).to_have_text("常用布局")
     other.locator(".le-cancel").click()
+
+
+def verify_drop_targets(page, other):
+    # Start from defaults after the narrow-window checks. Removing header buttons
+    # changes which menus overflow, even when the window width stays the same.
+    open_settings(page)
+    moves = (("zen", "bottomLeft"), ("fullscreen", "bottomRight"))
+    for name, dest in moves:
+        item(zone(page, "menuRight"), name).drag_to(zone(page, dest), steps=9)
+        expect(item(zone(page, dest), name)).to_be_visible()
+    item(page, "zen").drag_to(page.locator("#viewport"), target_position={"x": 165, "y": 270}, steps=9)
+    expect(item(zone(page, "bottomLeft"), "zen")).to_be_visible()
+
+    select = page.locator("#layout-editor .le-inspector select")
+    options = select.locator("option:enabled").evaluate_all("items => items.map(o => o.value)")
+    assert sorted(options) == sorted(["menuLeft", "menuRight", "topLeft", "topCenter", "topRight",
+                                      "bottomLeft", "bottomCenter", "bottomRight"]), options
+    bar = zone(page, "center")
+    expect(bar).to_have_attribute("data-layout-edge", "bottom")
+    for edge in ("top", "bottom"):
+        target = page.locator(f'[data-le-center-drop="{edge}"]')
+        expect(target).to_be_in_viewport()
+        item(page, "zen").drag_to(target, steps=9)
+        expect(bar).to_have_count(1)
+        expect(bar).to_have_attribute("data-layout-edge", edge)
+        expect(item(bar, "zen")).to_be_in_viewport()
+        expect(item(bar, "tool-select")).to_be_in_viewport()
+        expect(select).to_have_value(edge + "Center")
+        expect(target).to_be_hidden()
+    for dest in ("topCenter", "bottomCenter"):
+        position(page, "fullscreen", dest)
+        expect(item(bar, "zen")).to_be_visible()
+    for name, dest in moves:
+        position(page, name, dest)
+
+    search = page.locator("#layout-editor-search")
+    search.fill("专注")
+    expect(page.locator('[data-le-tool="zen"]')).to_be_visible()
+    search.clear()
+    expect(item(page, "announcement")).to_be_visible()
+    page.locator('[data-le-quick="announcement"]').click()
+    expect(page.locator("#desktop-announcement-toggle")).to_be_hidden()
+    expect(other.locator("#desktop-announcement-toggle")).to_be_visible()
+    position(page, "share", "topLeft")
+    apply(page)
+    for window in (page, other):
+        expect(window.locator("[data-le-center-drop]")).to_have_count(0)
+        expect(window.locator("#desktop-announcement-toggle")).to_be_hidden()
+        for name, dest in moves:
+            expect(item(zone(window, dest), name)).to_be_in_viewport()
+    # Lazy sharing must mount even after all its React siblings have moved.
+    page.bring_to_front()
+    item(zone(page, "topLeft"), "share").click()
+    expect(page.locator("#desktop-share-panel")).to_be_visible()
+    page.keyboard.press("Escape")
+    expect(page.locator("#desktop-share-panel")).to_be_hidden()
+    open_settings(page)
+    reset(page)
+    for window in (page, other):
+        expect(window.locator("#desktop-announcement-toggle")).to_be_visible()
+        expect(window.locator(".desktop-toolbar-settings #zen-mode")).to_be_visible()
+        expect(window.locator(".desktop-toolbar-settings #fullscreen")).to_be_visible()
+
+
+def verify_moved_fields(page):
+    open_settings(page)
+    page.locator("[data-le-tab=layout]").click()
+    page.locator(".le-minimal").click()
+    page.locator("[data-le-tab=tools]").click()
+    position(page, "announcement", "topRight")
+    for name in ("file", "edit", "filename", "arrange"):
+        position(page, name, "bottomCenter")
+    apply(page)
+    button = page.locator("#desktop-announcement-toggle")
+    button.click()
+    panel = page.locator("#desktop-announcement")
+    expect(panel).to_be_in_viewport()
+    page.wait_for_function("document.querySelector('#desktop-announcement').style.left !== ''")
+    box, anchor = panel.bounding_box(), button.bounding_box()
+    assert anchor["y"] + anchor["height"] <= box["y"] < anchor["y"] + anchor["height"] + 20
+    assert abs(box["x"] + box["width"] - anchor["x"] - anchor["width"]) < 30
+    page.keyboard.press("Escape")
+    expect(panel).to_be_hidden()
+    page.set_viewport_size({"width": 415, "height": 430})
+    item(page, "filename").locator("button").click()
+    field = page.locator("#desktop-filename")
+    expect(field).to_be_focused()
+    assert field.evaluate("""input => {
+        const box = input.getBoundingClientRect(), slot = input.parentElement.getBoundingClientRect()
+        return box.left >= slot.left - 1 && box.right <= slot.right + 1 &&
+            document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2) === input
+    }""")
+    field.press("Escape")
+    page.set_viewport_size(WIDE)
+    open_settings(page)
+    reset(page)
+    assert panel.get_attribute("style") is None
 
 
 def verify_legacy(page):
@@ -278,8 +411,7 @@ def verify_legacy(page):
     open_settings(page)
     page.locator("[data-le-tab=presets]").click()
     expect(page.locator(".le-load")).to_have_text("旧版速记")
-    page.locator(".le-reset").click()
-    apply(page)
+    reset(page)
     page.reload()
     expect(page.locator("#main-tools #tool-hand")).to_be_visible()
     assert page.evaluate("localStorage.getItem('mg-canvas:workspace-dock')") == legacy
@@ -307,6 +439,8 @@ def verify_desktop_layout(context, url):
     verify_narrow(other)
     verify_submenus(other)
     verify_conflict_and_recovery(page, other)
+    verify_drop_targets(other, page)
+    verify_moved_fields(other)
     page.close()
     verify_legacy(other)
     assert not errors, errors

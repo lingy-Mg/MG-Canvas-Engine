@@ -26,7 +26,7 @@
 [data-layout-zone]:has(details[open]){z-index:12!important}
 [data-layout-zone] [data-layout-id],[data-layout-zone] .layout-more{flex:none;box-sizing:border-box;app-region:no-drag}
 [data-layout-zone] .desktop-name-anchor{display:flex!important;width:clamp(100px,14vw,240px)}
-[data-layout-zone] .desktop-file-name{width:100%;max-width:none;text-align:center}
+[data-layout-zone] .desktop-file-name{position:static;transform:none;width:100%;max-width:none;text-align:center}
 [data-layout-zone] .desktop-save-state{display:block;width:clamp(88px,8vw,126px);max-width:none;padding:6px;app-region:no-drag}
 [data-layout-zone] .desktop-toolbar-popover{
   position:fixed!important;inset:auto;z-index:12;max-width:calc(100vw - 12px);margin:0;transform:none
