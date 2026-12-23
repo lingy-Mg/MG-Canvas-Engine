@@ -10,7 +10,9 @@ Windows 版可以从[设置里的「自定义界面」](docs/Editing.md#windows-
 
 [下载 Windows x64 版](https://github.com/lingy-Mg/MG-Canvas-Engine/releases) · [Android 手机和平板](docs/Android.md) · [下载双语示例画板](docs/fixtures/Book-Swap.mgcanvas?raw=true) · [查看使用许可](LICENSE)
 
-左上角的橙色笑脸可以打开最近画板。工作台默认使用炭黑画布，亮橙色标出当前工具，橙色轮廓标出画布选区。Windows 版点画布右下角的太阳或月亮切换明暗，也可以在右上角「设置 → 画布 → 外观」选择「跟随系统」。
+默认打开**轻量模式**。双击画布写字，拖入或粘贴图片。底栏只放选择、便签、图形、连线、脑图和画笔。左上角的橙色笑脸可以打开最近画板。点右上角「设置」调整外观和语言，或切换到**专业模式**。手机从「菜单 → 设置」进入。
+
+两种模式共用同一个 `.mgcanvas` 工程。收到带表格、甘特图、日历或控件的画板，可以直接打开、查看、加便签并保存。创建这些内容时切换到专业模式，原有工具、快捷键和个人布局都在。下面涉及高级工具的操作以专业模式为例。详见[工作台模式](docs/Editing.md#工作台模式)。
 
 点底部「组件」放置[按钮、输入框、下拉框等](docs/Interaction-Guide.md)，在画布上直接操作，选中后在右侧编辑。打开[版本发布示例](docs/fixtures/Interaction-Table.mgcanvas?raw=true)可试用表格、脑图和甘特图双向同步。从「组件 → 可编程控件 → … → 表格绑定」按记录生成节点。[展览排班示例](docs/fixtures/Interaction-Launch.mgcanvas?raw=true)包含表单、甘特窗口和自动脚本。普通规则随画板生效，自动脚本需单独授权。扩展脚本与表格映射使用 v10，请保留旧工程副本。详见[画板脚本使用手册](docs/Scripting.md)。
 

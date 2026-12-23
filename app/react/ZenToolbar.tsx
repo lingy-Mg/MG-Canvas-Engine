@@ -1,6 +1,7 @@
 import {localized,tr} from "../i18n.ts";
 import {useRef} from "react";
 import {creationSections} from "../dock-preferences.ts";
+import {liteCommand} from "../workspace-mode.ts";
 import {useShortcut,useView,useWorkspace} from "./Controls.tsx";
 import {HeaderGlyph} from "./GlyphLibrary.tsx";
 
@@ -41,6 +42,7 @@ function ZenActions({menu=false,saving=false}:{menu?:boolean;saving?:boolean}){
 
 function Toolbar({desktop}:{desktop:boolean}){
   const ui=useWorkspace(),menu=useRef<HTMLDivElement>(null);
+  const lite=useView(ui.mode)==="lite";
   const fullscreen=useView(ui.control("fullscreen"))["aria-pressed"]===true;
   const saving=useView(ui.control("zen-save"));
   const current=useView(ui.control("zen-tools")).value;
@@ -66,7 +68,7 @@ function Toolbar({desktop}:{desktop:boolean}){
         event.preventDefault();
         buttons[(buttons.indexOf(event.target as HTMLButtonElement)+step+buttons.length)%buttons.length]?.focus();
       }}>
-      {tools.map(item=><Action key={item.id} command={"tool-"+item.id} label={item.label} icon={item.icon}
+      {tools.filter(item=>!lite||liteCommand("tool-"+item.id)).map(item=><Action key={item.id} command={"tool-"+item.id} label={item.label} icon={item.icon}
         active={item===tool} menu/>)}
       <ZenActions menu saving={saving["aria-busy"]===true}/>
     </div>

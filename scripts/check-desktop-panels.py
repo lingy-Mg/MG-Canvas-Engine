@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 import runpy
 
+from workspace_browser_controls import expand_settings, professional_context
 from playwright.sync_api import expect, sync_playwright
 
 
@@ -12,7 +13,7 @@ bridge = runpy.run_path(str(HERE / "check-react-browser.py"))
 
 def drag_panels(browser):
     # Both handles must be present even with no selection and an unopened library.
-    with browser.new_context(viewport=dict(width=1440, height=890)) as context:
+    with professional_context(browser, viewport=dict(width=1440, height=890)) as context:
         request, url = bridge["desktop_route"]()
         context.route("**/*", request)
         bridge["install_windows_bridge"](context)
@@ -20,6 +21,7 @@ def drag_panels(browser):
         page.set_default_timeout(5000)
         page.goto(url)
         page.locator("#desktop-settings-open").click()
+        expand_settings(page)
         page.locator("#customize-interface").click()
         editor = page.locator("#layout-editor")
         expect(editor).to_be_visible()
@@ -46,7 +48,7 @@ def secondary_tools(browser, edge):
     zones = dict(menuLeft=[], menuRight=["settings"], topLeft=[], topRight=[], bottomLeft=[], bottomRight=[],
                  center=["tool-interactions", "tool-shapes", "tool-connect", "tool-ink"])
     record = json.dumps(dict(version=1, revision=1, layout=dict(zones=zones, edge=edge)))
-    with browser.new_context(viewport=dict(width=400, height=420)) as context:
+    with professional_context(browser, viewport=dict(width=400, height=420)) as context:
         request, url = bridge["desktop_route"]()
         context.route("**/*", request)
         bridge["install_windows_bridge"](context)
@@ -74,7 +76,7 @@ def run(browser, components, properties, hidden=False):
     panels = dict(components=components, properties=properties, hideComponents=hidden, hideProperties=hidden)
     record = json.dumps(dict(version=1, revision=1, layout=dict(zones={}, panels=panels)))
     errors = []
-    with browser.new_context(viewport=dict(width=1440, height=890)) as context:
+    with professional_context(browser, viewport=dict(width=1440, height=890)) as context:
         request, url = bridge["desktop_route"]()
         context.route("**/*", request)
         bridge["install_windows_bridge"](context)

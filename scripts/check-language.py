@@ -1,6 +1,7 @@
 """Exercise the built editor in Chrome, both over HTTP and as an offline file."""
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from workspace_browser_controls import expand_settings, professional_context
 from pathlib import Path
 from threading import Thread
 from urllib.parse import urlsplit
@@ -20,6 +21,7 @@ def read(page):
 
 def settings(page):
     page.locator("#diagnostics-toggle").click()
+    expand_settings(page)
     select = page.locator("#workspace-language")
     expect(select).to_be_visible()
     assert select.locator("option").all_text_contents() == ["简体中文", "English"]
@@ -37,7 +39,7 @@ def switch(page, language):
 
 
 def check(browser, url):
-    with browser.new_context(viewport={"width": 1440, "height": 900}) as context:
+    with professional_context(browser, viewport={"width": 1440, "height": 900}) as context:
         page = context.new_page()
         errors, requests = [], []
         page.on("pageerror", lambda error: errors.append(str(error)))

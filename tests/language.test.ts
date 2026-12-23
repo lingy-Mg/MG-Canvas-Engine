@@ -27,6 +27,10 @@ test("only Simplified Chinese and English are accepted and applied synchronously
     Reflect.deleteProperty(globalThis,"document");
   });
   assert.equal(readLanguage(),"zh-CN");
+  Object.assign(window,{navigator:{language:"en-GB"}});
+  assert.equal(readLanguage(),"en");
+  saved="zh-CN";
+  assert.equal(readLanguage(),"zh-CN");
   saved="de";
   assert.equal(readLanguage(),"zh-CN");
   assert.equal(chooseLanguage("fr" as never),false);

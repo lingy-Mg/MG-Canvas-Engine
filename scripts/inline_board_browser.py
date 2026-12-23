@@ -1,6 +1,7 @@
 """Exercise the actual standalone workbench through the stdio MCP Apps protocol and offline."""
 
 import json
+from workspace_browser_controls import professional_context
 from pathlib import Path
 import shutil
 import subprocess
@@ -98,7 +99,7 @@ def exercise_workbench(page, frame, shots):
 def verify_inline_board(browser):
     shots = ROOT / "dist/qa/skill-inline"
     shots.mkdir(parents=True, exist_ok=True)
-    with TemporaryDirectory() as folder, browser.new_context(offline=True, viewport={"width": 1240, "height": 820}) as context:
+    with TemporaryDirectory() as folder, professional_context(browser, offline=True, viewport={"width": 1240, "height": 820}) as context:
         temp = Path(folder)
         original = temp / "电商.mgcanvas"
         shutil.copyfile(EXAMPLES/"architecture.mgcanvas", original)

@@ -1,0 +1,277 @@
+"""Check the default workspace and mixed projects in a fresh Chrome profile."""
+import base64
+import importlib
+from pathlib import Path
+
+from playwright.sync_api import expect, sync_playwright
+
+from project_test_utils import project_payload
+from workspace_browser_controls import open_header_disclosure
+
+checks = importlib.import_module("check-react-browser")
+clipboard = importlib.import_module("check-react-clipboard")
+ROOT = Path(__file__).resolve().parents[1]
+SHOTS = ROOT / "dist/qa/workspace-modes"
+
+
+def read(page):
+    return page.evaluate("""async () => {
+      const fetch = async offset => (await mgCanvasTools.callTool("canvas_read",
+        {detail:"full", limit:10, offset})).structuredContent;
+      const result = await fetch(0);
+      let next = result.nextOffset;
+      while (next != null) {
+        const part = await fetch(next);
+        result.objects.push(...part.objects);
+        next = part.nextOffset;
+      }
+      return result;
+    }""")
+
+
+def objects(page):
+    return [row["object"] for row in read(page)["objects"]]
+
+
+def change(page, mode):
+    page.locator("#desktop-settings-open:visible, #diagnostics-toggle:visible").click()
+    page.locator("#switch-workspace-mode").click()
+    expect(page.locator("#workspace")).to_have_attribute("data-mode", mode)
+
+
+def check_lite(page):
+    expect(page.locator("#workspace")).to_have_attribute("data-mode", "lite")
+    tools = page.locator("#main-tools button:visible")
+    expect(tools).to_have_count(6)
+    assert tools.evaluate_all("""els => els.sort((a,b)=>a.getBoundingClientRect().left-b.getBoundingClientRect().left)
+        .map(el=>el.id.slice(5))""") == ["select", "sticky", "shapes", "connect", "mind", "ink"]
+    for button in tools.all():
+        expect(button).to_be_in_viewport(ratio=1)
+
+
+def check_switch(page, desktop):
+    check_lite(page)
+    gear = page.locator("#desktop-settings-open" if desktop else "#diagnostics-toggle")
+    canvas = page.locator("#canvas")
+    expect(page.locator("#empty-board-hint")).to_be_visible()
+    gear.click()
+    panel = page.locator("#quick-settings")
+    expect(panel.locator("label,button")).to_have_count(3)
+    expect(panel.locator("#quick-theme")).to_have_value("system")
+    panel.locator("#quick-theme").select_option("dark")
+    panel.locator("#quick-language").select_option("en")
+    expect(panel.locator("#switch-workspace-mode")).to_have_text("Switch to Pro mode")
+    panel.locator("#quick-language").select_option("zh-CN")
+    page.keyboard.press("Escape")
+    expect(panel).to_be_hidden()
+    expect(gear).to_be_focused()
+    canvas.dblclick(position={"x": 310, "y": 230})
+    field = page.locator("textarea.card-input")
+    field.fill("先写一句话")
+    field.press("Escape")
+    expect(page.locator("#empty-board-hint")).to_be_hidden()
+    expect(page.locator("#text-format-bar [data-format=bold]")).to_be_visible()
+    expect(page.locator("#text-format-bar input:visible")).to_have_count(0)
+    initial = read(page)
+    change(page, "pro")
+    after = read(page)
+    for key in ("revision", "objects", "selection"):
+        assert after[key] == initial[key], key
+    for key in ("zoom", "offset"):
+        assert after["viewport"][key] == initial["viewport"][key], key
+    expect(page.locator("#tool-table")).to_be_visible()
+    gear.click()
+    expect(panel.locator("label,button")).to_have_count(4)
+    expect(panel.locator("#quick-theme")).to_have_value("dark")
+    panel.locator("#professional-settings").click()
+    settings = page.locator("#desktop-settings" if desktop else "#view-settings")
+    expect(settings.locator("[data-settings-page]")).to_have_count(4 if desktop else 2)
+    if desktop:
+        settings.locator("[data-settings-page=system]").click()
+        expect(settings.locator("[data-setting=prewarm]")).to_be_visible()
+    settings.get_by_role("searchbox").fill("可编程控件")
+    expect(settings.locator("[data-setting=programming]")).to_be_visible()
+    page.keyboard.press("Escape")
+    page.keyboard.press("Escape")
+    expect(settings).to_be_hidden()
+    page.locator("#tool-table").click()
+    change(page, "lite")
+    canvas.click(position={"x": 630, "y": 230})
+    assert objects(page) == [row["object"] for row in initial["objects"]]
+    canvas.press("Control+z")
+    expect(page.locator("#empty-board-hint")).to_be_visible()
+    canvas.press("Control+y")
+    assert objects(page) == [row["object"] for row in initial["objects"]]
+    canvas.click(button="right", position={"x": 730, "y": 310})
+    menu = page.locator("#arrange-menu")
+    expect(menu).to_contain_text("插入图片")
+    assert not any(s in menu.inner_text() for s in ["表格", "日历", "甘特图", "区域框", "Markdown"])
+    page.keyboard.press("Escape")
+    page.set_viewport_size({"width": 375, "height": 660})
+    check_lite(page)
+    gear.click()
+    expect(panel).to_be_in_viewport(ratio=1)
+    page.screenshot(path=SHOTS / ("desktop-narrow.png" if desktop else "web-narrow.png"))
+    page.keyboard.press("Escape")
+    page.set_viewport_size({"width": 1200, "height": 760})
+
+
+def check_drawing(page, desktop):
+    canvas = page.locator("#canvas")
+    toolbar = page.locator("#text-format-bar")
+    page.locator("#tool-shapes").click()
+    page.mouse.click(340, 460)
+    page.keyboard.insert_text("准备")
+    page.keyboard.press("Enter")
+    expect(toolbar).to_be_visible()
+    toolbar.get_by_text("菱形", exact=True).click()
+    node = objects(page)[-1]
+    assert node["shape"] == "diamond" and node["label"] == "准备"
+    page.locator("#tool-connect").click()
+    page.mouse.move(530, 350)
+    page.mouse.down()
+    page.mouse.move(780, 350, steps=5)
+    page.mouse.up()
+    canvas.press("v")
+    page.mouse.click(670, 350)
+    label = toolbar.locator(".lite-line-label")
+    label.fill("下一步")
+    label.press("Enter")
+    toolbar.get_by_text("反向箭头", exact=True).click()
+    line = objects(page)[-1]
+    assert line["label"] == "下一步" and line["arrow"] == "start"
+    page.locator("#tool-mind").click()
+    page.mouse.click(740, 495)
+    page.keyboard.insert_text("主题")
+    page.keyboard.press("Enter")
+    assert objects(page)[-1]["kind"] == "mindmap"
+    page.locator("#tool-ink").click()
+    page.mouse.move(630, 175)
+    page.mouse.down()
+    page.mouse.move(765, 214, steps=5)
+    page.mouse.up()
+    assert objects(page)[-1]["kind"] == "ink"
+    page.locator("#tool-select").click()
+    page.locator("#desktop-export" if desktop else ".lite-action[aria-label=导出图片]").click()
+    expect(page.locator("#png-export-dialog")).to_be_visible()
+    page.keyboard.press("Escape")
+    expect(page.locator("#png-export-dialog")).to_be_hidden()
+
+
+def mixed_board(page, filename):
+    def load(file):
+        page.locator("#project-picker").set_input_files(file)
+        expect(page.locator("#status")).to_contain_text("项目已打开")
+        check_lite(page)
+
+    load(ROOT / "docs/fixtures" / filename)
+    before = objects(page)
+    assert any(obj["kind"] == "gantt" or "interaction" in obj for obj in before)
+    canvas = page.locator("#canvas")
+    canvas.press("Control+a")
+    canvas.press("Control+d")
+    assert objects(page) == before
+    data = page.evaluate("qaCopy()")
+    assert data["text"] or data["html"]
+    assert page.evaluate("v=>qaPaste({plain:v.text, html:v.html})", data)
+    assert objects(page) == before
+    page.evaluate("qaCut()")
+    assert objects(page) == before
+    canvas.press("Escape")
+    canvas.press("F4")
+    expect(page.locator("#component-shelf:visible,.mc-edit:visible")).to_have_count(0)
+    page.screenshot(path=SHOTS / (filename + ".png"))
+    assert page.evaluate("qaPaste({plain:'轻量模式追加便签'})")
+    edited = objects(page)
+    assert edited[:-1] == before and edited[-1]["label"] == "轻量模式追加便签"
+    open_header_disclosure(page, "file-history")
+    with page.expect_download() as saved:
+        page.locator("#project-export").click()
+    raw = saved.value.path().read_bytes()
+    document = project_payload(raw)["document"]
+    assert len(document["objects"]) == len(edited)
+    if filename == "Counter-10.mgcanvas":
+        source = project_payload((ROOT / "docs/fixtures" / filename).read_bytes())["document"]
+        for key in ("componentDefinitions", "automation", "assets", "flowGroups"):
+            assert document[key] == source[key], key
+        # The newly created sticky also receives its own script object name.
+        names = source["scriptObjects"]
+        result = document["scriptObjects"]
+        assert names["ids"].items() <= result["ids"].items()
+        assert set(result["ids"]) - set(names["ids"]) == {edited[-1]["id"]}
+        assert names["last"].items() <= result["last"].items()
+    open_header_disclosure(page, "file-history")
+    page.locator("#project-new").click()
+    expect(page.locator("#empty-board-hint")).to_be_visible()
+    load({"name": "reopen.mgcanvas", "mimeType": "application/octet-stream", "buffer": raw})
+    assert objects(page) == edited
+    print("Reopened", filename, "with all", len(edited), "objects")
+
+
+def check_desktop_board(context, url):
+    # Exercise the actual desktop open and save wire format with a control board.
+    page = context.new_page()
+    page.goto(url.replace("project-blank-modes", "project-open-modes"))
+    fixture = ROOT / "docs/fixtures/Counter-10.mgcanvas"
+    data = fixture.read_bytes()
+    encoded = "MG-CANVAS-ZIP/1\n" + base64.b64encode(data).decode()
+    loaded = page.evaluate("args => desktopTest(['open', args])", {
+        "fileName": fixture.name, "fileId": "counter-mode", "encoded": encoded})
+    assert loaded["ok"], loaded
+    check_lite(page)
+    expect(page.locator(".mc-widget").first).to_be_visible()
+    change(page, "pro")
+    change(page, "lite")
+    snapshot = page.evaluate("desktopTest(['snapshot', {}])")
+    assert project_payload(snapshot["encoded"])["document"] == project_payload(data)["document"]
+    page.close()
+
+
+def run(browser, desktop):
+    errors = []
+    with browser.new_context(viewport={"width": 1200, "height": 760}, locale="zh-CN",
+                             reduced_motion="reduce", accept_downloads=True) as context:
+        if desktop:
+            handler, url = checks.desktop_route()
+            context.route("**/*", handler)
+            checks.install_windows_bridge(context)
+            url += "?window=project-blank-modes"
+        else:
+            url = checks.preview_file().as_uri()
+            context.add_init_script(clipboard.HOOK)
+        page = context.new_page()
+        page.set_default_timeout(5000)
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        page.on("dialog", lambda dialog: dialog.accept())
+        page.goto(url)
+        try:
+            check_switch(page, desktop)
+            check_drawing(page, desktop)
+            if desktop:
+                check_desktop_board(context, url)
+            else:
+                for filename in ("Canvas-Gantt.mgcanvas", "Counter-10.mgcanvas"):
+                    mixed_board(page, filename)
+            change(page, "pro")
+            peer = context.new_page()
+            peer.goto(url)
+            expect(peer.locator("#workspace")).to_have_attribute("data-mode", "pro")
+            change(page, "lite")
+            expect(peer.locator("#workspace")).to_have_attribute("data-mode", "pro")
+            peer.reload()
+            check_lite(peer)
+            assert not errors, errors
+        except Exception:
+            print("Page errors", errors)
+            page.screenshot(path=SHOTS / "failure.png")
+            raise
+
+
+if __name__ == "__main__":
+    import sys
+    SHOTS.mkdir(parents=True, exist_ok=True)
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(channel="chrome", headless=True)
+        run(browser, "--desktop" in sys.argv)
+        browser.close()
+    print("Verified Lite and Pro controls, history, settings and window preferences.")

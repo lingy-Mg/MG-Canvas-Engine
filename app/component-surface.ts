@@ -37,7 +37,7 @@ export function componentSurface(host:Host,actions:ComponentActions){
   canvas.after(layer);
   view.append(ghost,message);ghost.hidden=message.hidden=true;
   let pending:LibraryItem|undefined,previewItem:{width:number;height:number}|undefined;
-  const enabled=e.programmingEnabled;
+  const enabled=e.programmingEnabled,canAuthor=()=>host.workspaceMode.read()==="pro";
   const active=(id:string)=>enabled&&isComponent(e.doc.objects[id]);
   const cells=new Map<string,{node:HTMLElement;item:Component}>();
   const controls=new Set(e.doc.order.filter(active));
@@ -47,9 +47,9 @@ export function componentSurface(host:Host,actions:ComponentActions){
   function redraw(id:string){
     const cell=cells.get(id),item=e.doc.objects[id];
     if(!cell||!isComponent(item)||cell.item!==item)return;
-    drawFace(cell.node,item,host,faceActions,()=>{if(enabled&&!e.isLocked(id)){e.select(id);panel.show(item,true);}});
+    drawFace(cell.node,item,host,faceActions,()=>{if(enabled&&canAuthor()&&!e.isLocked(id)){e.select(id);panel.show(item,true);}});
   }
-  componentGestures(host,layer,item=>{if(enabled)panel.show(item,true);});
+  componentGestures(host,layer,item=>{if(enabled&&canAuthor())panel.show(item,true);});
   function tip(text:string){
     message.replaceChildren(el("span",text),btn(tr("取消"),cancel));message.hidden=false;
   }
@@ -60,11 +60,14 @@ export function componentSurface(host:Host,actions:ComponentActions){
     layer.inert=!host.ready();
     for(const b of view.querySelectorAll(".mc-strip button,.mc-control-entry"))b.setAttribute("aria-pressed","false");
   }
+  const unsubscribeMode=host.workspaceMode.subscribe(()=>{if(!canAuthor()){cancel();panel.hide();}});
+  signal.addEventListener("abort",unsubscribeMode,{once:true});
   function hideShelf(){
     cancel();more.open=false;dismissShelf(host);
   }
   function toggle(){openComponents(host);}
   function arm(entry:LibraryItem,b:HTMLElement){
+    if(!canAuthor())return;
     cancel();host.prepareComponentDrag?.();
     // Keep a covered inspector mounted so a new drag does not shift the shared tabs.
     if(host.componentDock.desktop?.visible("properties")!==false)panel.hide();
@@ -378,7 +381,7 @@ export function componentSurface(host:Host,actions:ComponentActions){
       }
       const node=cell.node;
       if(!node.childElementCount||item!==cell.item||dirty||sourceChanged(item)&&!node.querySelector("textarea:focus,input:focus:not([type=checkbox],[type=radio],[type=range],[role=combobox])")){
-        const edit=()=>{if(enabled&&!e.isLocked(id)){e.select(id);panel.show(item,true);}};
+        const edit=()=>{if(enabled&&canAuthor()&&!e.isLocked(id)){e.select(id);panel.show(item,true);}};
         drawFace(node,item,host,faceActions,edit);cell.item=item;
       }
       node.classList.toggle("selected",e.selectedIds.includes(id));
@@ -387,7 +390,7 @@ export function componentSurface(host:Host,actions:ComponentActions){
     for(const [id,{node}] of cells)if(!faces.has(id)){node.remove();cells.delete(id);}
     host.nativeFaces(faces);
     if(enabled)playback.syncControls();
-    if(enabled&&!pending&&!e.busy&&!view.querySelector("#component-shelf")&&arrange?.hidden!==false)panel.sync();
+    if(enabled&&canAuthor()&&!pending&&!e.busy&&!view.querySelector("#component-shelf")&&arrange?.hidden!==false)panel.sync();
     painted=e.doc;dirty=false;
   }
   function schedule(){if(!frame)frame=requestAnimationFrame(sync);}

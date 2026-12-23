@@ -7,6 +7,7 @@ import type {WorkspaceSource} from "../workspace-source.ts";
 import {WorkspaceUI} from "./workspace-ui.ts";
 import {Control,WorkspaceContext,useView,useWorkspace} from "./Controls.tsx";
 import {WorkspaceHeader} from "./WorkspaceHeader.tsx";
+import {QuickSettings} from "./QuickSettings.tsx";
 import {LayersPanel} from "./LayersPanel.tsx";
 import {ToolDock} from "./ToolDock.tsx";
 import {DockDialog} from "./DockSettings.tsx";
@@ -78,9 +79,10 @@ export function WorkspaceApp({source}:{source:WorkspaceSource}){
   const desktop=native&&usesWindowsProjectFiles();
   const android=isAndroidApp();
   const [ui]=useState(()=>new WorkspaceUI(desktop?"desktop":native?"native":android?"android":"web"));
+  const mode=useView(ui.mode);
   const bind=useCallback<BindCanvasViewport>(hosts=>startEditor(hosts,ui,source),[ui,source]);
   return <WorkspaceContext.Provider value={ui}>
-    <div id="workspace" className={desktop?"native-workspace windows-workspace":native?"native-workspace":android?"android-workspace":undefined}>
+    <div id="workspace" data-mode={mode} className={desktop?"native-workspace windows-workspace":native?"native-workspace":android?"android-workspace":undefined}>
       {desktop&&<DesktopWorkspaceChrome/>}
       {!android&&<ZenToolbar desktop={desktop}/>}
       {desktop&&<DesktopOnboarding/>}
@@ -118,6 +120,7 @@ export function WorkspaceApp({source}:{source:WorkspaceSource}){
         </div>
         <Control as="output" id="flow-help" className="flow-help" aria-live="polite" hidden/>
         <ToolDock phoneMenus={android}/>
+        <Control id="empty-board-hint" hidden aria-hidden="true"/>
         <ObjectEditingLayer/>
         <MindOutlineWorkbench desktop={desktop}/>
         <InlineElementNote/>
@@ -125,10 +128,11 @@ export function WorkspaceApp({source}:{source:WorkspaceSource}){
       </CanvasViewport>
     </div>
     <Control as="input" id="image-picker" type="file" accept="image/png,image/jpeg,image/webp,image/avif,image/gif,image/bmp,image/svg+xml,.png,.jpg,.jpeg,.webp,.avif,.avifs,.gif,.bmp,.svg" hidden/>
-    <Control as="input" id="project-picker" type="file" accept={android?undefined:".mgcanvas,.md,.markdown,application/json,text/markdown"} hidden/>
+    <Control as="input" id="project-picker" type="file" accept={android?undefined:mode==="lite"?".mgcanvas,application/json":".mgcanvas,.md,.markdown,application/json,text/markdown"} hidden/>
     <Control as="input" id="markdown-picker" type="file" accept=".md,.markdown,text/markdown,text/plain" hidden/>
     <Control as="input" id="mind-file-picker" type="file" accept=".md,.markdown,.opml,.docx" hidden/>
     <ContextMenu/><ContextMenu submenu/>
+    <QuickSettings/>
     <WorkspaceDialogs native={native} desktop={desktop}/>
     <ElementNotes/>
     <PngExportDialog/>

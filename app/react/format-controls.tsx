@@ -12,7 +12,7 @@ import {defaultFont,fontChoice,fontChoices} from "../../platform/text-metrics.ts
 import {quickPaperColors} from "../text-placement.ts";
 import {toggleFace,type FormatGesture} from "../text-format-bar.ts";
 import type {ToolbarModel} from "../object-editing-view.ts";
-import {useShortcut} from "./Controls.tsx";
+import {useShortcut,useView,useWorkspace} from "./Controls.tsx";
 
 type ModelProps={model:ToolbarModel};
 const quickSizes={sticky:[16,20,24],text:[16,24,32],markdown:[14,16,20],table:[14,18,24]};
@@ -180,8 +180,20 @@ function MarkdownControls({model}:ModelProps){
 }
 export function FormatControls({model}:ModelProps){
   useSyncExternalStore(subscribeDefaultFont,defaultFont);
+  const lite=useView(useWorkspace().mode)==="lite";
   const t=model.target;if(!t)return null;
   const {layout,capabilities:caps}=t;
+  if(lite){
+    const sizes=quickSizes[layout??"text"],labels=[tr("小"),tr("中"),tr("大")];
+    return <>
+      {layout==="sticky"?<QuickPaint model={model} ink={false}/>:caps.includes("ink")&&<QuickPaint model={model} ink/>}
+      {caps.includes("size")&&<Group name="size" label={tr("字号")}>
+        {sizes.map((n,i)=><Choice key={n} label={labels[i]} pressed={t.values.fontSize===n}
+          onClick={()=>model.apply({fontSize:n})}>{labels[i]}</Choice>)}
+      </Group>}
+      {caps.includes("bold")&&<Faces model={model} keys={["bold"]}/>}
+    </>;
+  }
   if(layout==="markdown"&&t.markdown)return <MarkdownControls model={model}/>;
   if(!layout)return <>{caps.includes("size")&&<Sizes model={model}/>}<Faces model={model} keys={faces.filter(f=>caps.includes(f))}/>
     {caps.includes("align")&&<Align model={model}/>}

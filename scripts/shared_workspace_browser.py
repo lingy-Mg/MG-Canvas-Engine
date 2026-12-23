@@ -2,6 +2,7 @@
 import json
 import uuid
 
+from workspace_browser_controls import expand_settings
 from playwright.sync_api import expect
 from project_test_utils import project_payload
 
@@ -423,6 +424,7 @@ def verify_shared_workbench(context, url, invoke, encoded):
     guest.get_by_role("button", name="设为默认名称").click()
     expect(name).to_have_value("小林")
     launcher.locator("#desktop-settings-open").click()
+    expand_settings(launcher)
     launcher.locator("#desktop-settings").get_by_role("button", name="共享", exact=True).click()
     settings = launcher.get_by_role("region", name="共享", exact=True)
     expect(settings.locator("#share-default-name")).to_have_value("小林")
@@ -643,6 +645,7 @@ def verify_shared_workbench(context, url, invoke, encoded):
     waiting.close()
     expect(guest.locator("#desktop-share")).to_have_text("共享")
     guest.locator("#desktop-settings-open").click()
+    expand_settings(guest)
     guest.locator("#desktop-settings").get_by_role("button", name="共享", exact=True).click()
     guest.get_by_role("region", name="共享", exact=True).get_by_role("button", name="清除").click()
     expect(guest.locator("#share-default-name")).to_have_value("")

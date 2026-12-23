@@ -94,7 +94,7 @@ const catalog=localized(()=>([
   ]},
 ] as const));
 
-export type SettingsPage=typeof catalog[number]["id"];
+export type SettingsPage=typeof catalog[number]["id"]|"system";
 export type Setting=typeof catalog[number]["groups"][number]["items"][number];
 
 const normalize=(text:string)=>text.normalize("NFKC").toLowerCase();
@@ -110,7 +110,7 @@ function buildCatalog(surface:SettingsSurface){
   });
 }
 
-type Catalog=ReturnType<typeof buildCatalog>;
+type Catalog=Array<{id:SettingsPage;title:string;icon:typeof catalog[number]["icon"];groups:Array<{title:string;items:Setting[]}>}>;
 const indexes=new Map<SettingsSurface,Catalog>();
 // UI items are replaced on language changes. No string normalization or
 // search index allocation is needed until the user enters a query.
@@ -121,6 +121,25 @@ subscribeLanguage(()=>indexes.clear());
 export function settingsFor(surface:SettingsSurface){
   let pages=indexes.get(surface);
   if(!pages){pages=buildCatalog(surface);indexes.set(surface,pages);}
+  return pages;
+}
+
+// Reuse the same controls and preference keys. Search always uses the full
+// catalog, including settings omitted from the small set of common choices.
+export function commonSettings(all:Catalog,draftsOnly=false):Catalog{
+  const items=all.flatMap(page=>page.groups.flatMap(group=>group.items));
+  const pages:Catalog=[];
+  function add(id:SettingsPage,title:string,icon:Catalog[number]["icon"],keys:Setting["id"][]){
+    const fields=keys.flatMap(key=>items.filter(item=>item.id===key));
+    if(fields.length)pages.push({id,title,icon,groups:[{title,items:fields}]});
+  }
+  if(draftsOnly)add("save",tr("恢复未命名画板"),"save",["drafts"]);
+  else{
+    add("canvas",tr("画布操作"),"display",["wheel","smoothZoom","snap","avoidance","placement","motion"]);
+    add("creation",tr("文字与按键"),"ink-pen",["doubleClick","keepEmpty","shortcuts"]);
+    add("project",tr("文件与启动"),"file",["startup","openMode","watchExternalChanges","saveMode"]);
+    add("system",tr("Windows 集成"),"display",["prewarm","startAtLogin","icons","thumbnails"]);
+  }
   return pages;
 }
 

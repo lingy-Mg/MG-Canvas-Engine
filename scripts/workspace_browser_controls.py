@@ -3,11 +3,26 @@
 import re
 
 
+def professional_context(browser, **options):
+    """Exercise the full editor in an isolated profile with an explicit mode preference."""
+    options.setdefault("locale", "zh-CN")
+    context = browser.new_context(**options)
+    context.add_init_script("if (top === window && ['file:', 'http:', 'https:'].includes(location.protocol)) localStorage.setItem('mg-canvas:workspace-mode', 'pro')")
+    return context
+
+
+def expand_settings(page):
+    page.locator("#professional-settings").click()
+    page.locator("#all-preferences").click()
+
+
 def open_header_disclosure(page, name):
     disclosure = page.locator(f"#{name}")
     summary = disclosure.locator(":scope > summary")
     if disclosure.get_attribute("open") is None:
         summary.click()
+        if name == "diagnostics":
+            expand_settings(page)
     return summary
 
 
@@ -15,6 +30,7 @@ def set_workspace_theme(page, theme):
     quick = page.locator("#desktop-theme-toggle")
     if quick.count():
         page.locator("#desktop-settings-open").click()
+        expand_settings(page)
         page.locator(f"#theme-{theme}").check()
         page.keyboard.press("Escape")
         return
@@ -74,4 +90,6 @@ def open_mind_section(page, name):
     summary = panel.locator(".mind-panel-section > summary").filter(has_text=re.compile("^" + re.escape(name) + "$"))
     if summary.locator("..").get_attribute("open") is None:
         summary.click()
+        if name == "diagnostics":
+            expand_settings(page)
     return summary.locator("..")

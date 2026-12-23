@@ -5,6 +5,7 @@ import type {CanvasBackground} from "../../platform/theme.ts";
 import {loadPressureSettings} from "../ink-pressure.ts";
 import {loadLatexSettings} from "../latex.ts";
 import {loadDockPreferences,type DockSettings} from "../dock-preferences.ts";
+import {liteCommand,readMode} from "../workspace-mode.ts";
 import type {ShortcutPlatform} from "../shortcut-commands.ts";
 import type {FrameMeterView} from "../frame-meter.ts";
 import type {CSSProperties,ReactNode,SyntheticEvent} from "react";
@@ -57,6 +58,9 @@ function controlEvents(ui:WorkspaceUI){
 declare const __DESKTOP_LAYOUT__:boolean;
 
 export class WorkspaceUI {
+  readonly mode=new ViewState(readMode());
+  readonly compactSettings=new ViewState<HTMLElement|undefined>(undefined);
+  lite=()=>this.mode.read()==="lite";
   readonly controlEvents=controlEvents(this);
   readonly shortcuts:ViewState<ReturnType<typeof loadShortcuts>>;
   readonly settingsPage=new ViewState<SettingsPage|undefined>(undefined);
@@ -66,6 +70,7 @@ export class WorkspaceUI {
   readonly dockPreferences:ViewState<DockSettings>;
   readonly desktop:boolean;
   customizeInterface(){
+    if(this.lite())return;
     if(this.desktop)this.dispatch("customize-interface","click",new Event("click"));
     else this.dockDialog.set(true);
   }
@@ -116,6 +121,9 @@ export class WorkspaceUI {
     events.set(event,action as (e:Event)=>void);
   }
   hasAction(id:string,event:string){return this.actions.get(id)?.has(event)??false;}
-  dispatch(id:string,event:string,native:Event){this.actions.get(id)?.get(event)?.(native);}
+  dispatch(id:string,event:string,native:Event){
+    if(this.lite()&&event==="click"&&!liteCommand(id))return;
+    this.actions.get(id)?.get(event)?.(native);
+  }
   reset(){this.actions.clear();this.refreshSettings=undefined;}
 }

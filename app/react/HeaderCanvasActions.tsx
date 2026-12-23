@@ -37,16 +37,21 @@ export function HeaderCanvasActions({android}:{android:boolean}){
       <HeaderGlyph name="select"/>
     </Control>
     {android?<Control as="button" id="diagnostics-toggle" className="workspace-command" type="button"
-      title={tr("设置")} aria-label={tr("设置")} aria-haspopup="dialog" aria-controls="phone-menu">
+      title={tr("设置")} aria-label={tr("设置")} aria-controls="quick-settings">
       <HeaderGlyph name="settings"/><span className="header-command-label">{tr("设置")}</span>
     </Control>:<><ZenButton/><FullscreenButton/><WorkspaceViewMenu/></>}
   </div>;
 }
 
 function WorkspaceViewMenu(){
+  const ui=useWorkspace(),quick=useView(ui.compactSettings);
   return <details id="diagnostics" className="header-disclosure" name="workspace-header">
-    <summary id="diagnostics-toggle" className="workspace-command" title={tr("视图设置")} aria-label={tr("视图设置")} aria-controls="view-settings">
-      <HeaderGlyph name="sliders"/><span className="header-command-label">{tr("视图")}</span><HeaderGlyph name="chevron"/>
+    <summary id="diagnostics-toggle" className="workspace-command" title={tr("设置")} aria-label={tr("设置")} aria-controls="quick-settings"
+      aria-expanded={!!quick||undefined} onClick={e=>{
+        if(e.currentTarget.closest("details")!.open)return;
+        e.preventDefault();ui.dispatch("quick-open","click",e.nativeEvent);
+      }}>
+      <HeaderGlyph name="settings"/><span className="header-command-label">{tr("设置")}</span>
     </summary>
     <div id="view-settings" className="header-popover header-view-settings workspace-overlay" role="group" aria-labelledby="view-settings-title">
       <SettingsPanel surface="web"/>

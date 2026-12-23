@@ -9,6 +9,7 @@ from pathlib import Path
 from playwright.sync_api import expect, sync_playwright
 
 from project_test_utils import project_payload
+from workspace_browser_controls import expand_settings
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -152,6 +153,7 @@ def check_pen(page):
     else:
         page.locator("#file-history summary").tap()
         page.locator("#tablet-settings-open").tap()
+    expand_settings(page)
     page.locator("#phone-menu").get_by_role("button", name="创作与输入").tap()
     entry = page.locator("#phone-menu .pressure-entry")
     entry.tap()
@@ -401,6 +403,7 @@ def check_gestures(page, phone):
     def settings():
         for sel in (("#phone-menu-open", "#phone-menu-settings") if phone else ("#file-history summary", "#tablet-settings-open")):
             page.locator(sel).tap()
+        expand_settings(page)
         expect(page.locator(".settings-layout")).to_have_count(1)
         return page.locator("#phone-menu #wheel-mode")
 
@@ -671,7 +674,7 @@ def check(browser, width, height, pen_only=False, gestures=False, calendar=False
             route.abort()
 
     with browser.new_context(viewport={"width": width, "height": height}, has_touch=True,
-                             is_mobile=True, user_agent=USER_AGENT, reduced_motion="reduce") as context:
+                             is_mobile=True, locale="zh-CN", user_agent=USER_AGENT, reduced_motion="reduce") as context:
         context.route(ORIGIN + "/**", serve)
         context.grant_permissions(["clipboard-read", "clipboard-write"], origin=ORIGIN)
         context.add_init_script(IPC)
@@ -681,6 +684,16 @@ def check(browser, width, height, pen_only=False, gestures=False, calendar=False
         page.goto(ORIGIN + "/index.html")
         expect(page.locator("#workspace")).to_have_class("android-workspace")
         expect(page.locator("#project-title")).to_have_text("未命名")
+        expect(page.locator("#workspace")).to_have_attribute("data-mode", "lite")
+        expect(page.locator("#main-tools button:visible")).to_have_count(6)
+        if page.locator("#phone-menu-open").is_visible():
+            page.locator("#phone-menu-open").tap()
+            page.locator("#phone-menu-settings").tap()
+        else:
+            page.locator("#diagnostics-toggle").tap()
+        expect(page.locator("#quick-settings label, #quick-settings button")).to_have_count(3)
+        page.locator("#switch-workspace-mode").tap()
+        expect(page.locator("#workspace")).to_have_attribute("data-mode", "pro")
         if calendar or gantt:
             if gantt:
                 check_gantt(page)
@@ -736,6 +749,7 @@ def check(browser, width, height, pen_only=False, gestures=False, calendar=False
                     else:
                         page.locator(control).click()
                 panel = page.get_by_role("dialog", name="设置")
+            expand_settings(page)
             return panel
 
         def toggle_navigation(visible):
@@ -862,6 +876,7 @@ def check(browser, width, height, pen_only=False, gestures=False, calendar=False
             menu_open.tap()
             settings = page.get_by_role("dialog", name="菜单")
             settings.locator("#phone-menu-settings").tap()
+            expand_settings(page)
             search = settings.get_by_role("searchbox", name="搜索设置")
             search.fill("快捷键")
             settings.locator(".shortcut-entry").tap()
@@ -898,6 +913,7 @@ def check(browser, width, height, pen_only=False, gestures=False, calendar=False
             back = sheet.get_by_role("button", name="返回画板")
             expect(back).to_be_focused()
             sheet.locator("#phone-menu-settings").tap()
+            expand_settings(page)
             debug.tap()
             expect(page.locator("#frame-meter")).to_have_count(0)
             sheet.get_by_role("button", name="返回菜单").tap()

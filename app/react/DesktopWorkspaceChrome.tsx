@@ -133,6 +133,7 @@ function DesktopFileCenter(){
 
 function FileCenterContent({page}:{page:DesktopFilePage}){
   const ui=useWorkspace(),title=useView(ui.control("project-title")).caption;
+  const lite=useView(ui.mode)==="lite";
   const [version,setVersion]=useState<string>();
   const link=(id:DesktopFilePage)=><button type="button" className="desktop-menu-item"
     aria-current={page===id?"page":undefined} data-file-page={id}
@@ -157,12 +158,14 @@ function FileCenterContent({page}:{page:DesktopFilePage}){
           <span className="desktop-file-label">{tr("当前画板")}</span>
           <DesktopAction command="save" label={tr("保存")} glyph="save"/>
           <DesktopAction command="desktop-save-as" label={tr("另存为…")} glyph="file"/>
-          <DesktopAction command="mind-import-file" label={tr("导入脑图…")} glyph="mind"/>
-          {link("export")}
+          {lite?<><DesktopAction command="tool-image" label={tr("插入图片")} glyph="image"/>
+            <DesktopAction command="project-export-png" label={tr("导出图片")} glyph="upload"/></>:<>
+            <DesktopAction command="mind-import-file" label={tr("导入脑图…")} glyph="mind"/>
+            {link("export")}</>}
         </div>
         <div className="desktop-file-secondary desktop-file-help">
           <DesktopAction command="practice-start" label={tr("入门练习")} glyph="layers"/>
-          {link("ai")}
+          {!lite&&link("ai")}
           <DesktopAction command="desktop-settings-open" label={tr("设置")} glyph="settings"/>
           <DesktopAction command="window-close" label={tr("关闭窗口")} glyph="close"/>
           {version&&<p className="desktop-app-version">{tr("版本 ")}{version}</p>}
@@ -173,7 +176,7 @@ function FileCenterContent({page}:{page:DesktopFilePage}){
           <header className="desktop-file-heading">
             <h1 id="desktop-file-title">{pages[page].title}</h1>
             {page==="start"&&<div className="desktop-file-actions">
-              <DesktopAction command="project-open" label={tr("导入为副本")} glyph="import"/>
+              {!lite&&<DesktopAction command="project-open" label={tr("导入为副本")} glyph="import"/>}
               <DesktopAction command="open-project" label={tr("打开文件")} glyph="file"/>
               <DesktopAction command="project-new" label={tr("新建画板")} glyph="plus"/>
             </div>}
@@ -247,6 +250,7 @@ function OutlineSettings(){
 
 export function DesktopWorkspaceChrome(){
   const ui=useWorkspace(),status=useView(ui.control("status"));
+  const lite=useView(ui.mode)==="lite";
   const fullscreen=useView(ui.control("fullscreen"))["aria-pressed"]===true;
   return <>
     <header className="desktop-toolbar" aria-label={tr("工作台菜单")}>
@@ -262,7 +266,8 @@ export function DesktopWorkspaceChrome(){
       <div className="desktop-toolbar-tools" role="group" aria-label={tr("快捷操作")}>
         <DesktopAction command="save" label={tr("保存到工程文件")} glyph="save" icon/>
         <Control as="button" id="desktop-export" className="workspace-command desktop-icon" type="button"
-          title={tr("导出")} aria-label={tr("导出")} aria-haspopup="dialog" aria-controls="desktop-file-center"><HeaderGlyph name="upload"/></Control>
+          title={lite?tr("导出图片"):tr("导出")} aria-label={lite?tr("导出图片"):tr("导出")} aria-haspopup="dialog" aria-controls={lite?"png-export-dialog":"desktop-file-center"}><HeaderGlyph name="upload"/></Control>
+        {lite&&<><DesktopAction command="undo" label={tr("撤销")} glyph="undo" icon/><DesktopAction command="redo" label={tr("重做")} glyph="redo" icon/></>}
       </div>
       <div className="desktop-toolbar-project" data-tauri-drag-region={fullscreen?undefined:""} title={status.caption}>
         <span className="desktop-name-anchor" style={{display:"contents"}}><DesktopFileName/></span>
@@ -273,7 +278,7 @@ export function DesktopWorkspaceChrome(){
         <ZenButton/>
         <FullscreenButton/>
         <Control as="button" id="desktop-settings-open" type="button" className="workspace-command desktop-icon"
-          aria-label={tr("设置")} title={tr("设置")} aria-haspopup="dialog" aria-controls="desktop-settings"><HeaderGlyph name="settings"/></Control>
+          aria-label={tr("设置")} title={tr("设置")} aria-controls="quick-settings"><HeaderGlyph name="settings"/></Control>
       </div>
       <OutlineSettings/>
       {!fullscreen&&<DesktopWindowControls/>}

@@ -7,7 +7,7 @@ from pathlib import Path
 import subprocess
 
 from playwright.sync_api import expect, sync_playwright
-from workspace_browser_controls import open_header_disclosure, open_menu_group
+from workspace_browser_controls import open_header_disclosure, open_menu_group, professional_context
 from project_test_utils import project_payload
 from animated_images_browser import fixtures, verify_animated_clipboard
 
@@ -577,6 +577,7 @@ if __name__ == "__main__":
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(channel="chrome", headless=True)
         try:
-            verify(browser.new_page(accept_downloads=True))
+            with professional_context(browser, accept_downloads=True) as context:
+                verify(context.new_page())
         finally:
             browser.close()

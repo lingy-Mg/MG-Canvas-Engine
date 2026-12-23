@@ -3,6 +3,7 @@ import {BrandMark} from "./BrandMark.tsx";
 import {Control,useView,useWorkspace} from "./Controls.tsx";
 import {HeaderGlyph} from "./GlyphLibrary.tsx";
 import {SettingsPanel} from "./SettingsPanel.tsx";
+import {liteCommand} from "../workspace-mode.ts";
 
 const recoveryCopies=["other","legacy","fourth","fifth","sixth","seventh","eighth","ninth","tenth","eleventh"];
 
@@ -10,6 +11,7 @@ function PhoneAction({command,label,icon,hint,accessibleLabel}:{
   command:string;label:string;icon:string;hint?:string;accessibleLabel?:string;
 }){
   const ui=useWorkspace(),state=useView(ui.control(command));
+  if(useView(ui.mode)==="lite"&&!liteCommand(command))return null;
   return <button type="button" className="phone-action" data-command={command}
     aria-label={accessibleLabel} disabled={state.disabled} hidden={state.hidden}
     aria-pressed={state["aria-pressed"]??state.selected}
@@ -87,6 +89,7 @@ function PhoneOverview(){
       <div className="phone-file-actions">
         <PhoneAction command="project-new" label={tr("新建画板")} icon="plus"/>
         <PhoneAction command="project-open" label={tr("打开文件")} icon="file"/>
+        {useView(useWorkspace().mode)==="lite"&&<PhoneAction command="tool-image" label={tr("插入图片")} icon="image"/>}
       </div>
     </section>
     <PhoneEdit/>

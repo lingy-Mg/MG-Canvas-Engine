@@ -72,6 +72,11 @@ export function desktopLayoutController(host:Host){
   function applyView(layout:DesktopLayout,custom=true,initial=false){
     stop();
     commands={edit:new Set(),arrange:new Set()};
+    if(ui.lite()){
+      slots?.restore();
+      host.panels({...layout.panels,hideComponents:true,hideProperties:true},false);
+      return;
+    }
     host.panels(layout.panels,editing);
     if(!custom&&!editing){slots?.restore();return;}
     slots??=createLayoutSlots(workspace,signal,host.changed,invoke);
@@ -99,14 +104,14 @@ export function desktopLayoutController(host:Host){
     (trigger?.getClientRects().length?trigger:workspace.querySelector("canvas"))?.focus({preventScroll:true});
   }
   async function open(){
-    if(signal.aborted||editing||loading)return;
+    if(signal.aborted||editing||loading||ui.lite())return;
     loading=true;
     const settings=workspace.parentElement?.querySelector<HTMLDialogElement>("#desktop-settings");
     const button=workspace.parentElement?.querySelector("#customize-interface");
     button?.setAttribute("aria-busy","true");
     try{
       const [{openLayoutEditor}]=await Promise.all([import("./layout-editor.ts"),editorStyle()]);
-      if(signal.aborted)return;
+      if(signal.aborted||ui.lite())return;
       if(settings?.open)settings.close();
       if(!host.prepare()){host.notice(tr("请先完成当前操作，再自定义界面。"));return;}
       snapshot=readLayout();
@@ -163,7 +168,8 @@ export function desktopLayoutController(host:Host){
     else if(snapshot.custom)queueMicrotask(()=>{if(!signal.aborted)applyView(snapshot.layout);});
   });
   signal.addEventListener("abort",()=>{clearTimeout(timer);offLanguage();dispose?.();stop();},{once:true});
-  if(snapshot.custom)applyView(snapshot.layout,true,true);
+  if(snapshot.custom||ui.lite())applyView(snapshot.layout,snapshot.custom,true);
   return {connect,update,initialSize:slots?.viewportSize,hasCommands:()=>!!slots&&!editing&&(commands.edit.size>0||commands.arrange.size>0),
+    refreshMode(){applyView(snapshot.layout,snapshot.custom);},
     schedule:()=>slots?.schedule(),editing:()=>editing};
 }

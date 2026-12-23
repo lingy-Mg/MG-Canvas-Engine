@@ -1,10 +1,10 @@
-import {tr} from "../i18n.ts";
+import {language,tr} from "../i18n.ts";
 import {useLayoutEffect,useRef,useState} from "react";
 import {createPortal} from "react-dom";
 import {creationSections,orderedTools,phoneTools} from "../dock-preferences.ts";
 import {Control,useView,useWorkspace} from "./Controls.tsx";
 import {ConnectorTools} from "./ConnectorTools.tsx";
-import {DockRail,InkSwatches,PaperSwatches} from "./DockPalettes.tsx";
+import {DockRail,InkSwatches,PaperSwatches,useActiveDock} from "./DockPalettes.tsx";
 import {defaultPenColor} from "../ink-toolbar.ts";
 import {gridColumnChoices} from "../mind-structure-options.ts";
 import {HeaderGlyph} from "./HeaderCanvasActions.tsx";
@@ -55,15 +55,20 @@ function CustomizeDock({compact=false}:{compact?:boolean}){
   </button>;
 }
 
+const shortEnglishLabels:Partial<Record<typeof creationSections[number][number]["id"],string>>={
+  sticky:"Note",shapes:"Shape",mind:"Mind",connect:"Link",
+};
 function CreationButton({tool,omitted}:{tool:typeof creationSections[number][number];omitted:boolean}){
   const {id,label,icon,title}=tool;
+  const lite=useView(useWorkspace().mode)==="lite";
+  const shortLabel=lite&&language()==="en"?shortEnglishLabels[id]:undefined;
   const button=<Control as="button" id={"tool-"+id} type="button" className="tool" title={title}
     data-omitted={omitted||undefined} aria-controls={"controls" in tool?tool.controls:undefined}
     aria-expanded={id==="shapes"?false:undefined} aria-pressed={id==="image"||id==="interactions"?undefined:false}>
     {id==="ink"?<>
       <svg aria-hidden="true" viewBox="0 0 24 24"><Control as="use" id="ink-main-icon" href="#glyph-ink-pen"/></svg>
-      <Control as="span" id="ink-main-label">{tr("手写")}</Control><Control as="i" id="ink-main-color" aria-hidden="true"/>
-    </>:<><HeaderGlyph name={icon}/><span>{label}</span></>}
+      {lite?<span>{tr("画笔")}</span>:<Control as="span" id="ink-main-label">{tr("手写")}</Control>}<Control as="i" id="ink-main-color" aria-hidden="true"/>
+    </>:<><HeaderGlyph name={icon}/><span>{shortLabel??(lite&&id==="connect"?tr("连线"):label)}</span></>}
   </Control>;
   if(id!=="table")return button;
   return <div className="table-tool-group">
@@ -75,8 +80,10 @@ function CreationButton({tool,omitted}:{tool:typeof creationSections[number][num
 }
 
 function CreationTools(){
-  const {hidden,order}=useView(useWorkspace().dockPreferences);
-  const sections=order.length?[orderedTools(order)]:creationSections;
+  const {hidden,order}=useActiveDock();
+  // The Windows layout manager can temporarily move these DOM nodes into slots.
+  const desktop=useWorkspace().desktop;
+  const sections=order.length&&!desktop?[orderedTools(order)]:creationSections;
   const visible=sections.map(section=>section.some(tool=>!hidden.includes(tool.id)));
   // Keep one keyed list across section boundaries. The editor holds DOM references to the picker and component opener.
   const buttons=sections.flatMap((section,index)=>{
@@ -101,7 +108,7 @@ function PhoneQuickTool({tool}:{tool:typeof creationSections[number][number]}){
 }
 
 function PhoneQuickTools(){
-  const tools=phoneTools(useView(useWorkspace().dockPreferences));
+  const tools=phoneTools(useActiveDock());
   const host=useRef<HTMLDivElement>(null);
   const [count,setCount]=useState(0);
   useLayoutEffect(()=>{
@@ -146,7 +153,7 @@ function PhoneCanvasCommand({command,label,icon=command,initiallyDisabled=false}
 
 function PhoneCanvasChrome(){
   const ui=useWorkspace(),zoom=useView(ui.control("zoom-read")).caption;
-  const {hidden}=useView(ui.dockPreferences);
+  const {hidden}=useActiveDock();
   const title=useView(ui.control("project-title")).caption??tr("画板");
   const status=useView(ui.control("status"));
   return <>
@@ -178,7 +185,7 @@ function PhoneCanvasChrome(){
 }
 
 export function ToolDock({phoneMenus=false}:{phoneMenus?:boolean}){
-  const ui=useWorkspace(),{hidden}=useView(ui.dockPreferences);
+  const ui=useWorkspace(),{hidden}=useActiveDock(),lite=useView(ui.mode)==="lite";
   const creationLabel=ui.desktop?tr("更多"):tr("创作工具");
   const empty=creationSections.flat().every(tool=>hidden.includes(tool.id));
   return (
@@ -253,7 +260,7 @@ export function ToolDock({phoneMenus=false}:{phoneMenus?:boolean}){
     </Control>
     <DockRail>
       <div className="dock-group dock-navigation" role="group" aria-label={tr("导航")}>
-        <Control as="button" id="tool-select" className="tool selected" type="button" title={tr("选择")} aria-pressed="true">
+        <Control as="button" id="tool-select" className="tool selected" type="button" title={lite?tr("按住右键拖动画布"):tr("选择")} aria-pressed="true">
           <HeaderGlyph name="pointer"/>
           <span>{tr("选择")}</span>
         </Control>

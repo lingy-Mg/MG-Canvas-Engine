@@ -5,6 +5,7 @@ import type {Reference,Field} from "../core/interactions.ts";
 import type {Write} from "../features/interaction-edits.ts";
 export type NativePlan=(tx:import("../core/history.ts").Transaction,ops:readonly unknown[])=>import("../core/history.ts").Transaction;
 export type Host={
+  workspaceMode:import("./react/workspace-ui.ts").WorkspaceUI["mode"];
   showGantt:(point:Point,control?:Interaction,id?:string,task?:Reference)=>void;
   componentDock:import("./component-dock.ts").ComponentDock;
   reserveDrawer?:(panel:HTMLElement,signal:AbortSignal)=>void;

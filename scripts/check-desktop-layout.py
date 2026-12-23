@@ -2,6 +2,7 @@
 
 import importlib
 
+from workspace_browser_controls import expand_settings, professional_context
 from playwright.sync_api import expect, sync_playwright
 
 
@@ -35,6 +36,7 @@ def position(page, name, dest):
 def open_settings(page):
     page.bring_to_front()
     page.locator("#desktop-settings-open").click()
+    expand_settings(page)
     page.locator("#customize-interface").click()
     expect(page.locator("#layout-editor")).to_be_visible()
     expect(page.locator("#desktop-settings")).to_be_hidden()
@@ -258,6 +260,7 @@ def verify_conflict_and_recovery(page, other):
     zen = other.locator("#zen-toolbar")
     expect(zen).to_be_visible()
     zen.locator('[data-zen-command="desktop-settings-open"]').click()
+    expand_settings(other)
     expect(other.locator("#desktop-settings")).to_be_visible()
     other.keyboard.press("Escape")
     expect(other.locator("#desktop-settings")).to_be_hidden()
@@ -439,6 +442,17 @@ def verify_desktop_layout(context, url):
     other.reload()
     expect(item(zone(other, "center"), "settings")).to_be_visible()
     assert len(assets) == 2, assets
+    # A mode change must restore the custom DOM slots without editing the saved layout.
+    before = saved(page)
+    page.bring_to_front()
+    page.locator("#desktop-settings-open").click()
+    page.locator("#switch-workspace-mode").click()
+    expect(page.locator("#main-tools button:visible")).to_have_count(6)
+    expect(item(zone(other, "center"), "settings")).to_be_visible()
+    page.locator("#desktop-settings-open").click()
+    page.locator("#switch-workspace-mode").click()
+    expect(item(zone(page, "center"), "settings")).to_be_visible()
+    assert saved(page) == before
     verify_shortcuts(page)
     verify_narrow(other)
     verify_submenus(other)
@@ -454,7 +468,7 @@ if __name__ == "__main__":
     request, address = checks.desktop_route()
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(channel="chrome", headless=True)
-        with browser.new_context(viewport=WIDE, reduced_motion="reduce") as context:
+        with professional_context(browser, viewport=WIDE, reduced_motion="reduce") as context:
             context.route("**/*", request)
             verify_desktop_layout(context, address)
         browser.close()

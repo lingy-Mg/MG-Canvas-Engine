@@ -1,6 +1,6 @@
 import {language,tr} from "../i18n.ts";
 import {memo,useEffect,useLayoutEffect,useMemo,useRef,useState,type KeyboardEvent} from "react";
-import {settingsFor,visibleSettings,type SettingsPage,type SettingsSurface} from "../settings-catalog.ts";
+import {commonSettings,settingsFor,visibleSettings,type SettingsPage,type SettingsSurface} from "../settings-catalog.ts";
 import {BrandMark} from "./BrandMark.tsx";
 import {Control,useView,useWorkspace} from "./Controls.tsx";
 import {HeaderGlyph} from "./GlyphLibrary.tsx";
@@ -20,12 +20,17 @@ const SettingsProject=memo(function SettingsProject(){
 export function SettingsPanel({surface}:{surface:SettingsSurface}){
   const native=surface==="windows"||surface==="native",web=surface==="web";
   const ui=useWorkspace(),active=useView(ui.settingsPage);
+  const lite=useView(ui.mode)==="lite";
   const ready=active!==undefined||surface==="android";
   const deferred=surface==="windows"&&!ready;
-  const pages=deferred?[]:settingsFor(surface);
+  const draftsOnly=lite&&surface==="windows";
   const loaded=useRef(new Set<string>());
   const search=useRef<HTMLInputElement>(null),body=useRef<HTMLDivElement>(null);
   const [value,setValue]=useState(""),query=value.trim();
+  const [expanded,setExpanded]=useState(false);
+  const all=deferred?undefined:settingsFor(surface);
+  const full=expanded||active==="save"||active==="share"||!!query;
+  const pages=useMemo(()=>!all?[]:draftsOnly||!full?commonSettings(all,draftsOnly):all,[all,full,draftsOnly]);
   const titleId=web?"view-settings-title":native?"desktop-settings-title":"phone-settings-title";
   const selected=pages.find(page=>page.id===active)??pages[0];
   const visible=useMemo(()=>visibleSettings(pages,ready?selected.id:undefined,query),[pages,selected,ready,query]);
@@ -34,7 +39,7 @@ export function SettingsPanel({surface}:{surface:SettingsSurface}){
     if(!ui.refreshSettings)return;
     for(const key of ["project","drafts"] as const){
       if(loaded.current.has(key))continue;
-      const needed=key==="drafts"?visible.items.has(key):visible.pages.has(key);
+      const needed=key==="drafts"?visible.items.has(key):visible.pages.has(key)||visible.pages.has("system");
       if(needed){loaded.current.add(key);ui.refreshSettings(key);}
     }
   },[ui,visible]);
@@ -65,6 +70,7 @@ export function SettingsPanel({surface}:{surface:SettingsSurface}){
         return;
       }
       loaded.current.clear();
+      setExpanded(false);
       setValue("");
       ui.settingsPage.set("canvas");
       body.current!.scrollTop=0;
@@ -111,13 +117,13 @@ export function SettingsPanel({surface}:{surface:SettingsSurface}){
 
   // The workspace exposes these live outputs before the first settings visit.
   if(deferred)return <div className="settings-layout" data-surface={surface}><SettingsProject key="project"/></div>;
-  return <div className="settings-layout" data-surface={surface} onKeyDownCapture={keyDown}>
+  return <div className="settings-layout" data-surface={surface} data-common={!full||draftsOnly?true:undefined} onKeyDownCapture={keyDown}>
     <h2 id={titleId} className="settings-title">{native&&<BrandMark/>}{web?tr("视图设置"):tr("设置")}</h2>
     {native&&<form className="settings-close" method="dialog">
       <button className="icon-button" aria-label={tr("关闭设置")}><HeaderGlyph name="close"/></button>
     </form>}
     {web&&<Control as="button" id="view-settings-close" className="icon-button settings-close" type="button" aria-label={tr("关闭视图设置")}><HeaderGlyph name="close"/></Control>}
-    <div className="settings-search">
+    <div className="settings-search" hidden={draftsOnly}>
       <HeaderGlyph name="search"/>
       <input ref={search} type="search" aria-label={tr("搜索设置")} aria-keyshortcuts="Control+f Meta+f" placeholder={tr("搜索设置")}
         value={value} autoComplete="off" spellCheck={false} onChange={event=>setValue(event.currentTarget.value)}/>
@@ -130,6 +136,12 @@ export function SettingsPanel({surface}:{surface:SettingsSurface}){
         onClick={()=>show(page.id)}>
         <HeaderGlyph name={page.icon}/><span>{language()==="en"?page.title:<>{page.title.slice(0,2)}<span>{page.title.slice(2)}</span></>}</span>
       </button>)}
+      {!full&&!draftsOnly&&<button type="button" id="all-preferences" onClick={event=>{
+        // Keep keyboard focus inside the dialog when this button unmounts.
+        const next=active==="system"?"project":selected.id;
+        event.currentTarget.parentElement!.querySelector<HTMLButtonElement>('[data-settings-page="'+next+'"]')?.focus();
+        setExpanded(true);show(next);
+      }}><HeaderGlyph name="sliders"/>{tr("全部设置")}</button>}
     </nav>
     {native&&<SettingsProject key="project"/>}
     <div className="settings-heading" role="status">
@@ -149,7 +161,7 @@ export function SettingsPanel({surface}:{surface:SettingsSurface}){
           </div>
         </div>)}
         {page.id==="creation"&&<Control id="creation-status" className="settings-message" role="status" hidden/>}
-        {page.id==="project"&&<Control id="file-display-error" className="settings-message" role="status" hidden/>}
+        {page.id===(full?"project":"system")&&<Control id="file-display-error" className="settings-message" role="status" hidden/>}
       </section>)}
     </div>
     {native&&<Control id="desktop-settings-status" className="settings-message" role="status" hidden/>}

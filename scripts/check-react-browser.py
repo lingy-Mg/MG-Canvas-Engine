@@ -6,6 +6,7 @@ from contextlib import nullcontext
 from io import BytesIO
 import json
 import os
+from workspace_browser_controls import expand_settings, professional_context
 from pathlib import Path
 import struct
 import subprocess
@@ -641,7 +642,7 @@ def verify_html_export(browser, url):
     topics["topic-booking"].update(collapsed=True, childIds=["folded"])
     topics["folded"] = {"id": "folded", "text": "折叠内容", "childIds": [], "collapsed": False}
 
-    with browser.new_context(accept_downloads=True) as workbench, TemporaryDirectory() as temp:
+    with professional_context(browser, accept_downloads=True) as workbench, TemporaryDirectory() as temp:
         page = workbench.new_page()
         page.add_init_script("localStorage.setItem('mg-canvas:workspace-theme','dark')")
         page.goto(url)
@@ -651,6 +652,7 @@ def verify_html_export(browser, url):
         })
         expect(page.locator("#status")).to_contain_text("项目已打开")
         page.locator("#diagnostics-toggle").click()
+        expand_settings(page)
         choices = page.get_by_role("radiogroup", name="绘图风格")
         expect(choices.get_by_role("radio")).to_have_count(10)
         expect(choices.get_by_role("radio", name="默认")).to_be_checked()
@@ -658,10 +660,12 @@ def verify_html_export(browser, url):
         expect(page.locator("#theme-dark")).to_be_checked()
         page.keyboard.press("Escape")
         page.locator("#undo").click()
+        open_header_disclosure(page, "diagnostics")
         expect(page.locator("#drawing-theme-paper")).to_be_checked()
+        page.keyboard.press("Escape")
         page.locator("#redo").click()
+        open_header_disclosure(page, "diagnostics")
         expect(page.locator("#drawing-theme-sketch")).to_be_checked()
-        page.locator("#diagnostics-toggle").click()
         for style in ["轻线白板", "蓝墨手稿", "黑白印刷", "彩色直角", "柔雾彩色", "钢笔淡彩", "荧光手账", "工程蓝图"]:
             option = choices.get_by_role("radio", name=style)
             option.check()
@@ -691,7 +695,7 @@ def verify_html_export(browser, url):
         content = html.read_text(encoding="utf-8")
         assert "仅编辑者可见" not in content and "折叠内容" not in content
 
-        with browser.new_context(offline=True, has_touch=True, viewport={"width": 1100, "height": 750}) as offline:
+        with professional_context(browser, offline=True, has_touch=True, viewport={"width": 1100, "height": 750}) as offline:
             viewer = offline.new_page()
             errors, requests = [], []
             viewer.on("pageerror", lambda error: errors.append(str(error)))
@@ -1475,6 +1479,7 @@ def verify_dock_customization(context, url):
 
     page.set_viewport_size({"width": 1280, "height": 760})
     page.locator("#diagnostics-toggle").click()
+    expand_settings(page)
     page.locator("#view-settings").get_by_role("searchbox").fill("工具栏")
     page.locator(".settings-field[data-setting=dock] button").click()
     expect(option("labels")).not_to_be_checked()
@@ -1545,6 +1550,7 @@ def verify_creation_settings(context, url):
     assert read()["board"]["objectCount"] == original["board"]["objectCount"] + 1
     canvas.press("Control+z")
     settings.click()
+    expand_settings(page)
     page.locator("#view-settings").get_by_role("button", name="创作与输入").click()
     expect(choice).to_have_value("text")
     expect(keep).to_have_attribute("aria-checked", "false")
@@ -1563,6 +1569,7 @@ def verify_creation_settings(context, url):
     field.press("Escape")
     source = selected()
     settings.click()
+    expand_settings(page)
     page.locator("#view-settings").get_by_role("button", name="创作与输入").click()
     page.locator(".creation-styles summary").click()
     page.locator("#save-creation-style").click()
@@ -1576,6 +1583,7 @@ def verify_creation_settings(context, url):
     canvas = page.locator("#canvas")
     field = page.locator("textarea.card-input")
     page.locator("#diagnostics-toggle").click()
+    expand_settings(page)
     page.locator("#view-settings").get_by_role("button", name="创作与输入").click()
     expect(page.locator("#canvas-double-click")).to_have_value("sticky")
     expect(page.locator("#keep-empty-text")).to_have_attribute("aria-checked", "true")
@@ -1605,6 +1613,7 @@ def verify_creation_settings(context, url):
         canvas.press("Control+z")
         assert selected() == note
     page.locator("#diagnostics-toggle").click()
+    expand_settings(page)
     page.locator("#view-settings").get_by_role("button", name="创作与输入").click()
     page.locator(".creation-styles summary").click()
     page.locator("#reset-style-sticky").click()
@@ -2087,6 +2096,7 @@ def verify_grid_snap(context, url):
     settings, close = page.locator("#diagnostics-toggle"), page.locator("#view-settings-close")
     toggle = page.get_by_role("switch", name="网格对齐")
     settings.click()
+    expand_settings(page)
     expect(toggle).not_to_be_checked()
     avoidance = page.get_by_role("switch", name="对象自动避让")
     expect(avoidance).not_to_be_checked()
@@ -2101,6 +2111,7 @@ def verify_grid_snap(context, url):
     page.screenshot(path=shots / "settings.png")
     page.reload()
     settings.click()
+    expand_settings(page)
     expect(toggle).to_be_checked()
     expect(avoidance).to_be_checked()
     avoidance.click()
@@ -2130,6 +2141,7 @@ def verify_grid_snap(context, url):
     for pattern, expected in (("dots", (66, 44)), ("cross", (66, 44)), ("isometric", (66, 39)),
                               ("lines", (63, 44)), ("none", (63, 35)), ("grid", (66, 44))):
         settings.click()
+        expand_settings(page)
         page.locator("#background-"+pattern).check()
         expect(toggle).to_be_checked()
         close.click()
@@ -2596,6 +2608,7 @@ def verify_native_shell(page):
     expect(page.locator("#desktop-settings [data-setting]")).to_have_count(0)
     reads = page.evaluate("[desktopTestFiles.settingsReads, desktopTestFiles.draftReads.length]")
     settings_toggle.click()
+    expand_settings(page)
     nav = settings.get_by_role("navigation", name="设置分类")
     expect(nav.get_by_role("button")).to_have_count(5)
     canvas_tab = nav.get_by_role("button", name="画布", exact=True)
@@ -2712,6 +2725,7 @@ def verify_native_shell(page):
         return document.elementFromPoint(box.x+box.width/2, box.y+box.height/2)?.id === 'canvas';
     }""")
     settings_toggle.click()
+    expand_settings(page)
     expect(settings.get_by_role("radio", name="跟随系统")).to_be_checked()
     frame_debug.click()
     expect(cap).to_be_hidden()
@@ -2780,6 +2794,7 @@ def verify_native_shell(page):
                 assert palette["y"] + palette["height"] + 4 <= past["y"], (size, palette, past)
                 canvas.press("Escape")
         settings_toggle.click()
+        expand_settings(page)
         expect(settings).to_be_visible()
         box = settings.bounding_box()
         assert box["y"] + box["height"] <= size["height"]
@@ -2794,6 +2809,7 @@ def verify_native_shell(page):
         expect(settings_toggle).to_be_focused()
     page.set_viewport_size(window)
     settings_toggle.press("Enter")
+    expand_settings(page)
     expect(settings).to_be_visible()
     settings.get_by_role("button", name="关闭设置").click()
     expect(settings).to_be_hidden()
@@ -3492,6 +3508,9 @@ def verify_desktop_bridge(context, url):
     verify_windows_canvas_menus(menus, lambda action, **args: invoke_on(menus, action, **args))
     verify_desktop_animation(menus, lambda action, **args: invoke_on(menus, action, **args))
     menus.close()
+    # Return to the main editor after the multi-window checks. Canvas encoding
+    # and recovery writes may otherwise be throttled in a background tab.
+    page.bring_to_front()
     opened = invoke("open", fileName=FIXTURE.name, encoded="\ufeff" + encoded, fileId="original-file")
     assert opened["ok"], opened
     expect(page.locator("#status")).to_contain_text("项目已打开")
@@ -3885,6 +3904,7 @@ def verify_inspector_steps(page, panel, read):
 
     def snap(enabled):
         page.locator("#desktop-settings-open").click()
+        expand_settings(page)
         settings = page.get_by_role("dialog", name="设置")
         settings.get_by_role("navigation", name="设置分类").get_by_role("button", name="画布", exact=True).click()
         switch = settings.get_by_role("switch", name="网格对齐")
@@ -5150,6 +5170,7 @@ def verify_new_desktop_project(main, invoke):
     another.close()
 
     project.locator("#desktop-settings-open").click()
+    expand_settings(project)
     settings = project.get_by_role("dialog", name="设置")
     expect(settings).to_be_visible()
     project_tab = settings.get_by_role("button", name="工程与启动")
@@ -5205,6 +5226,7 @@ def verify_new_desktop_project(main, invoke):
     expect(title).to_have_text("未命名")
     assert project.evaluate("desktopTestFiles.closeRequests") == 0
     project.locator("#desktop-settings-open").click()
+    expand_settings(project)
     save_tab.click()
     expect(settings.locator("#close-choose-path")).to_be_checked()
     project_tab.click()
@@ -5227,6 +5249,7 @@ def verify_new_desktop_project(main, invoke):
     assert project_payload(saved["encoded"])["fileName"] == saved["fileName"]
 
     project.locator("#desktop-settings-open").click()
+    expand_settings(project)
     save_tab.click()
     settings.locator("#close-choose-path").check()
     settings.get_by_role("button", name="关闭设置").click()
@@ -5287,6 +5310,7 @@ def verify_macos_frontend(context, url):
     page.goto(url)
     expect(page.locator("#project-title")).to_have_text("未命名")
     native_menu(page, "desktop-settings-open")
+    expand_settings(page)
     expect(page.locator("#desktop-settings")).to_be_visible()
     expect(page.locator("#desktop-save-settings")).to_be_hidden()
     page.keyboard.press("Escape")
@@ -5446,22 +5470,22 @@ def desktop_route():
 
 def verify_desktop(browser):
     request, url = desktop_route()
-    with browser.new_context(accept_downloads=True) as context:
+    with professional_context(browser, accept_downloads=True) as context:
         context.route("**/*", request)
         verify(context, url)
-    with browser.new_context(accept_downloads=True) as context:
+    with professional_context(browser, accept_downloads=True) as context:
         context.route("**/*", request)
         verify_latex_switches(context, url)
-    with browser.new_context(accept_downloads=True) as context:
+    with professional_context(browser, accept_downloads=True) as context:
         context.route("**/*", request)
         verify_project_worker(context, url)
-    with browser.new_context(accept_downloads=True) as context:
+    with professional_context(browser, accept_downloads=True) as context:
         context.route("**/*", request)
         verify_desktop_bridge(context, url)
-    with browser.new_context(has_touch=True, reduced_motion="reduce") as context:
+    with professional_context(browser, has_touch=True, reduced_motion="reduce") as context:
         context.route("**/*", request)
         verify_windows_touch_controls(context, url)
-    with browser.new_context(user_agent="Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)") as context:
+    with professional_context(browser, user_agent="Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)") as context:
         context.route("**/*", request)
         verify_macos_frontend(context, url)
     print("React desktop assets verified canvas controls, menu actions, separate workbenches, saves and round-trip in Chrome with the Tauri CSP.")
@@ -5474,46 +5498,46 @@ def verify_web(browser):
         try:
             address = server.stdout.readline().strip().removeprefix("Local preview ")
             assert address.startswith("http://127.0.0.1:")
-            with browser.new_context(reduced_motion="reduce") as context:
+            with professional_context(browser, reduced_motion="reduce") as context:
                 verify_dock_customization(context, address)
-            with browser.new_context(reduced_motion="reduce") as context:
+            with professional_context(browser, reduced_motion="reduce") as context:
                 verify_context_menus(context, address)
-            with browser.new_context(reduced_motion="reduce") as context:
+            with professional_context(browser, reduced_motion="reduce") as context:
                 verify_group_isolation(context, address)
-            with browser.new_context(reduced_motion="reduce") as context:
+            with professional_context(browser, reduced_motion="reduce") as context:
                 verify_creation_settings(context, address)
-            with browser.new_context(accept_downloads=True) as context:
+            with professional_context(browser, accept_downloads=True) as context:
                 verify(context, address)
-            with browser.new_context(accept_downloads=True) as context:
+            with professional_context(browser, accept_downloads=True) as context:
                 verify_latex_switches(context, address)
-            with browser.new_context(accept_downloads=True) as context:
+            with professional_context(browser, accept_downloads=True) as context:
                 verify_png_export(context, address)
             verify_html_export(browser, address)
-            with browser.new_context(accept_downloads=True) as context:
+            with professional_context(browser, accept_downloads=True) as context:
                 verify_flow_images(context, address)
-            with browser.new_context(accept_downloads=True) as context:
+            with professional_context(browser, accept_downloads=True) as context:
                 verify_project_worker(context, address)
-            with browser.new_context(accept_downloads=True, reduced_motion="reduce") as context:
+            with professional_context(browser, accept_downloads=True, reduced_motion="reduce") as context:
                 verify_topic_wrapping(context, address)
                 verify_topic_connect(context, address)
-            with browser.new_context(reduced_motion="reduce") as context:
+            with professional_context(browser, reduced_motion="reduce") as context:
                 verify_object_snap(context, address)
                 verify_layout_guides(context, address)
-            with browser.new_context(reduced_motion="reduce", device_scale_factor=1.5) as context:
+            with professional_context(browser, reduced_motion="reduce", device_scale_factor=1.5) as context:
                 verify_grid_snap(context, address)
-            with browser.new_context(accept_downloads=True, reduced_motion="reduce") as context:
+            with professional_context(browser, accept_downloads=True, reduced_motion="reduce") as context:
                 verify_element_notes(context, address)
-            with browser.new_context(accept_downloads=True, reduced_motion="reduce") as context:
+            with professional_context(browser, accept_downloads=True, reduced_motion="reduce") as context:
                 verify_calendar(context, address)
         finally:
             server.terminate()
-    with browser.new_context(offline=True, accept_downloads=True) as context:
+    with professional_context(browser, offline=True, accept_downloads=True) as context:
         verify_markdown_math(context, preview_file().as_uri())
-    with browser.new_context(offline=True, accept_downloads=True) as context:
+    with professional_context(browser, offline=True, accept_downloads=True) as context:
         verify(context, preview_file().as_uri())
-    with browser.new_context(offline=True, accept_downloads=True) as context:
+    with professional_context(browser, offline=True, accept_downloads=True) as context:
         verify_project_worker(context, preview_file().as_uri())
-    with browser.new_context(offline=True, accept_downloads=True) as context:
+    with professional_context(browser, offline=True, accept_downloads=True) as context:
         verify_project_worker(context, preview_file().as_uri(), worker=False)
     print("React HTTP preview and offline HTML opened, edited, undid and round-tripped a project.")
 

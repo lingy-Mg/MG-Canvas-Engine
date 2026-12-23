@@ -4,6 +4,7 @@ import type {ReactNode} from "react";
 import {inkColors} from "../ink-toolbar.ts";
 import {paperControlId,paperSwatches} from "../text-placement.ts";
 import {creationSections} from "../dock-preferences.ts";
+import {liteDock} from "../workspace-mode.ts";
 import {Control,useView,useWorkspace} from "./Controls.tsx";
 
 export function InkSwatches(){
@@ -16,8 +17,12 @@ export function PaperSwatches(){
     <span style={{backgroundColor:hex}}/>{hex==="transparent"&&name}
   </Control>);
 }
+export function useActiveDock(){
+  const ui=useWorkspace(),prefs=useView(ui.dockPreferences);
+  return useView(ui.mode)==="lite"?liteDock:prefs;
+}
 export function DockRail({children}:{children:ReactNode}){
-  const {hidden}=useView(useWorkspace().dockPreferences);
+  const {hidden}=useActiveDock();
   const enabled=creationSections.flat().filter(tool=>!hidden.includes(tool.id)).length;
   const rail=useRef<HTMLDivElement>(null),hint=useRef<HTMLDivElement>(null);
   const [button,setButton]=useState<HTMLButtonElement|null>(null);

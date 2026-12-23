@@ -1,6 +1,7 @@
 """Exercise rich Markdown and the two offline canvas export paths in Chrome."""
 
 import json
+from workspace_browser_controls import professional_context
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -173,7 +174,7 @@ def verify_markdown_math(context, url, shots=None):
     page.locator("#project-picker").set_input_files({"name": "math.mgcanvas", "mimeType": "application/json", "buffer": wire})
     expect(page.locator("#status")).to_contain_text("项目已打开")
     html = download("#project-export-html")
-    with TemporaryDirectory() as temp, context.browser.new_context(offline=True) as offline:
+    with TemporaryDirectory() as temp, professional_context(context.browser, offline=True) as offline:
         viewer = offline.new_page()
         viewer.on("pageerror", lambda error: errors.append(str(error)))
         path = Path(temp)/"math.html"

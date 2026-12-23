@@ -1,11 +1,12 @@
 import {tr} from "../i18n.ts";
-import {Control} from "./Controls.tsx";
+import {Control,useView,useWorkspace} from "./Controls.tsx";
 import {BrandMark} from "./BrandMark.tsx";
 import {HeaderCanvasActions,HeaderGlyph} from "./HeaderCanvasActions.tsx";
 
 const localCopies=["other","legacy","fourth","fifth","sixth","seventh","eighth","ninth","tenth","eleventh"] as const;
 
 export function WorkspaceHeader({android=false,onPreview}:{android?:boolean;onPreview?:()=>void}){
+  const ui=useWorkspace(),lite=useView(ui.mode)==="lite";
   const saveLabel=onPreview?tr("另存为"):android?tr("保存工程副本"):tr("保存");
   return <header className="header">
     <div className="header-document" role="group" aria-label={tr("文件")}>
@@ -14,7 +15,11 @@ export function WorkspaceHeader({android=false,onPreview}:{android?:boolean;onPr
           <BrandMark/><span className="header-command-label">{tr("文件")}</span><HeaderGlyph name="chevron"/>
         </summary>
         <div id="file-actions" className="header-popover header-file-actions">
-          <Control as="button" id="project-new" className="header-file-action" type="button" hidden title={android?tr("新建画板"):tr("在新窗口新建文件")}><HeaderGlyph name="plus"/>{android?tr("新建画板"):tr("新建文件")}</Control>
+          {lite&&<button type="button" className="header-file-action" onClick={event=>{
+            event.currentTarget.closest("details")!.open=false;
+            ui.dispatch("tool-image","click",event.nativeEvent);
+          }}><HeaderGlyph name="image"/>{tr("插入图片")}</button>}
+          <Control as="button" id="project-new" className="header-file-action" type="button" hidden title={android||lite?tr("新建画板"):tr("在新窗口新建文件")}><HeaderGlyph name="plus"/>{android||lite?tr("新建画板"):tr("新建文件")}</Control>
           <Control as="button" id="desktop-open" className="header-file-action" type="button" hidden><HeaderGlyph name="file"/>{tr("打开工程…")}</Control>
           <Control as="button" id="project-open" className="header-file-action" type="button" title={tr("导入项目文件")} aria-label={tr("导入")}><HeaderGlyph name="import"/>{tr("导入文件…")}</Control>
           <Control as="button" id="project-export" className="header-file-action" type="button" title={tr("导出项目文件")} aria-label={tr("导出")} hidden={android}><HeaderGlyph name="upload"/>{tr("导出工程文件…")}</Control>
@@ -44,6 +49,18 @@ export function WorkspaceHeader({android=false,onPreview}:{android?:boolean;onPr
         <HeaderGlyph name="save"/><span className="header-command-label">{android?tr("保存副本"):saveLabel}</span>
       </Control>
     </div>
+    {lite&&<>
+      <div className="lite-history">
+        <LiteAction command="undo" label={tr("撤销")} icon="undo"/>
+        <LiteAction command="redo" label={tr("重做")} icon="redo"/>
+      </div>
+      <LiteAction command="project-export-png" label={tr("导出图片")} icon="upload"/>
+    </>}
     <HeaderCanvasActions android={android}/>
   </header>;
+}
+function LiteAction({command,label,icon}:{command:string;label:string;icon:string}){
+  const ui=useWorkspace(),state=useView(ui.control(command));
+  return <button type="button" className="workspace-command lite-action" title={label} aria-label={label}
+    disabled={!!state.disabled} onClick={e=>ui.dispatch(command,"click",e.nativeEvent)}><HeaderGlyph name={icon}/></button>;
 }
