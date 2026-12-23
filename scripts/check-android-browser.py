@@ -603,10 +603,10 @@ def check_gantt(page):
     page.locator("#mind-gantt-dialog").get_by_role("button",name="关闭甘特图").tap()
     choose("#place-task-gantt")
     page.touchscreen.tap(page.viewport_size["width"] // 2, 150)
-    launch = page.get_by_role("button", name="打开甘特图", exact=True)
+    launch = page.get_by_role("button", name="展开甘特图", exact=True)
     expect(launch).to_be_in_viewport(ratio=1)
     launch.tap()
-    expect(page.get_by_role("dialog")).to_contain_text("任务甘特图")
+    expect(page.locator("#mind-gantt-dialog")).to_contain_text("全板任务")
 
 
 def check_phone_calendar(page):

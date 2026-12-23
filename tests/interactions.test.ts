@@ -13,7 +13,7 @@ import {scriptInputs} from "../app/interaction-runner.ts";
 import {mergeTask,detachTask} from "../features/task-merge.ts";
 import {entries,entry,replaceEntry,patchesFor} from "../features/interaction-entries.ts";
 import {scheduleRows,scopeOf,taskWindow} from "../features/task-view.ts";
-import {createGantt,isGantt,ganttTicks} from "../features/gantt-overview.ts";
+import {createBoardGantt} from "../features/gantt-chart.ts";
 import {isComponent} from "../features/components.ts";
 import {componentSelection} from "../app/component-selection.ts";
 import {isNodeBox} from "../session/node-handles.ts";
@@ -22,7 +22,7 @@ import {encodeProjectArchive,readProjectInput,readValidatedProjectInput} from ".
 import {applyRevision,revisionBetween} from "../core/revision.ts";
 import {diffDocuments,isValidatedHistoryDocument} from "../core/history.ts";
 import type {BoardDocument,BoardObject,MindMap,Topic} from "../core/document.ts";
-import {validateDocument} from "../core/document.ts";
+import {isGantt,validateDocument} from "../core/document.ts";
 import type {Field,Interaction,Reference} from "../core/interactions.ts";
 import {captureClipboard,decodeClipboard,encodeClipboard,pasteClipboard} from "../features/clipboard.ts";
 import {AssetVault} from "../features/image-assets.ts";
@@ -382,7 +382,9 @@ test("seeded mixed task edits, folded trees, links, undo and reload match a fres
     const leaves=Object.values(map.topics).filter(t=>!t.childIds.length);
     assert.equal(read(e,"count",parent),leaves.filter(t=>t.completed).length+"/"+leaves.length);
     const fresh=buildScene(doc),actual=scene.all();
-    assert.deepEqual(actual,fresh);
+    // Each projection owns a lazy renderer. Compare its output, not function identity.
+    const drawn=(groups:typeof fresh)=>groups.map(({gantt,...group})=>({...group,...(gantt?{items:gantt()}:{})}));
+    assert.deepEqual(drawn(actual),drawn(fresh));
     const point={x:pick(1300)-420,y:pick(650)-320};
     assert.equal(hitTest(actual,point,3),hitTest(fresh,point,3));
   };
@@ -402,7 +404,7 @@ test("seeded mixed task edits, folded trees, links, undo and reload match a fres
 });
 
 test("Gantt charts keep one dated axis and remain canvas objects across reload and programming modes",()=>{
-  const chart=createGantt({x:40,y:40},"chart"),e=editor();
+  const chart=createBoardGantt({x:40,y:40},"chart"),e=editor();
   const task=(id:string,date:string,endDate?:string)=>({op:"putObject" as const,value:{
     ...mixed.objects["shape-start"],id,label:id,interaction:{kind:"task" as const,version:1 as const,task:{date,...(endDate?{endDate}:{})}}
   }});
@@ -413,16 +415,14 @@ test("Gantt charts keep one dated axis and remain canvas objects across reload a
   for(const enabled of [false,true]){
     e.programmingEnabled=enabled;
     assert.equal(componentSelection(e),undefined);
-    assert.equal(read(e,"text",{id:"chart"}),"任务甘特图");
+    assert.equal(read(e,"text",{id:"chart"}),"全板任务");
     const [group]=buildScene(doc,undefined,["chart"]);
     const labels=group.items.flatMap(p=>p.kind==="text"?p.text:[]);
-    assert(labels.includes("2028-02-28 — 2028-03-01"));
-    assert(labels.includes("02-29")&&labels.includes("03-01"));
+    assert(labels.includes("2028-02-28  —  2028-03-01"));
+    assert(labels.includes("29")&&labels.includes("负责人")&&labels.includes("展开  ↗"));
     assert(group.items.some(p=>p.kind==="box"&&p.shape==="diamond"));
     assert(!JSON.stringify(group).includes("interaction"));
   }
-  assert.deepEqual(ganttTicks(0,1).map(t=>t.label),["01-01"]);
-  assert.deepEqual(ganttTicks(0,80,"month").map(t=>t.label),["1970-01","1970-02","1970-03"]);
 });
 
 test("unbound Gantt windows follow visible board tasks, respect explicit scopes and stop at the preview limit",()=>{

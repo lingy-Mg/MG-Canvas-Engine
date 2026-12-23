@@ -3,9 +3,9 @@ import type {GanttObject} from "../core/gantt.ts";
 import {worldToLocal,type Point} from "../core/geometry.ts";
 import {dayMax,dayMin,isoDay,weekday,type Bar} from "./gantt-calendar.ts";
 import {dragDates,ganttPlan,type DragMode} from "./gantt.ts";
-import {datedTask,localToday,replaceTask,type CellField} from "./gantt-chart.ts";
+import {chartHeight,datedTask,ganttFrame,localToday,replaceTask,type CellField} from "./gantt-chart.ts";
 
-export const ganttFrame={top:108,row:38,footer:44,left:464,pad:16};
+export {ganttFrame};
 export const ganttColumns=[
   {field:"text",x:38,right:202,label:"任务名称"},{field:"owner",x:202,right:267,label:"负责人"},
   {field:"date",x:267,right:335,label:"开始"},{field:"duration",x:335,right:382,label:"工期"},
@@ -29,8 +29,8 @@ export function chartLayout(chart:GanttObject,original?:GanttObject):ReturnType<
   return result;
 }
 function layout(chart:GanttObject,today:string,fixed?:{start:number;end:number}){
-  const {top,row,footer,left,pad}=ganttFrame,plan=ganttPlan(chart,today);
-  const height=top+plan.rows.length*row+footer,sy=chart.height/height;
+  const {left,pad}=ganttFrame,plan=ganttPlan(chart,today);
+  const height=chartHeight(plan.rows.length),sy=chart.height/height;
   const width=Math.min(2000,Math.max(920,chart.width/sy)),sx=chart.width/width;
   const first=calendarDay(plan.first||today)!,last=calendarDay(plan.last||today)!;
   const start0=Math.max(dayMin,first-Math.max(1,weekday(first)));

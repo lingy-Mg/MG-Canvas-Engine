@@ -3190,6 +3190,15 @@ details.font-picker>summary{
 .windows-workspace #property-parent::before{content:"↰";font-size:16px}
 .windows-workspace #property-parent:hover{box-shadow:inset 0 0 0 1px var(--focus)}
 .windows-workspace .table-controls .table-whole{cursor:move;touch-action:none}
+.gantt-properties .gantt-source{grid-column:1/-1;display:flex;align-items:center;justify-content:space-between;min-height:34px;gap:8px}
+.gantt-properties .gantt-source>span{padding:4px 9px;border-radius:6px;background:var(--soft);color:var(--accent-ink);font-size:12px;font-weight:600}
+.gantt-properties .gantt-source>.button{flex:0 0 auto;width:auto;min-height:30px;padding-inline:12px}
+.gantt-properties .gantt-progress-summary{display:grid;grid-template-columns:1fr auto;align-items:center;gap:9px;color:var(--secondary);font-size:13px;font-variant-numeric:tabular-nums}
+.gantt-progress-summary strong{color:var(--head)}
+.gantt-progress-summary progress,.gantt-progress-summary p{grid-column:1/-1;width:100%;margin:0}
+.gantt-progress-summary progress{height:6px;border:none;appearance:none;accent-color:var(--brand);border-radius:8px;overflow:hidden}
+.gantt-progress-summary progress::-webkit-progress-bar{background:var(--well)}
+.gantt-progress-summary progress::-webkit-progress-value{background:var(--brand);border-radius:8px}
 .gantt-task-properties{display:grid;gap:12px}
 .gantt-task-properties dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:12px;margin:0;padding-block:6px}
 .gantt-task-properties dt{color:var(--muted)}

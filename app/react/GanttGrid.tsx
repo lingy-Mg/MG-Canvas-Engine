@@ -10,6 +10,7 @@ import {HeaderGlyph} from "./GlyphLibrary.tsx";
 
 type Props={
   plan:GanttPlan;rows:GanttRow[];folded:ReadonlySet<string>;filtering:boolean;locked:boolean;
+  editable?:(id:string)=>boolean;refs?:ReadonlyMap<string,{topicId?:string}>;
   scale:GanttScale;links:boolean;focus:{day:number;id?:string};active?:string;
   select:(id:string)=>void;locate:(row:GanttRow)=>void;fold:(id:string)=>void;
   edit:(target:EditTarget)=>void;commit:(action:GanttAction)=>void;notice:(text:string)=>void;
@@ -97,7 +98,7 @@ export function GanttGrid(props:Props){
     return ()=>{window.removeEventListener("blur",cancel);window.removeEventListener("keydown",escape,true);cancel();};
   },[rows,scale,locked]);
   function begin(e:PointerEvent<HTMLButtonElement>,row:GanttRow){
-    if(locked||row.summary||e.button!==0||!e.isPrimary||drag.current)return;
+    if(locked||props.editable?.(row.topic.id)===false||row.summary||e.button!==0||!e.isPrimary||drag.current)return;
     const mode=(e.target as HTMLElement).dataset.mode as DragMode|undefined;
     const node=e.currentTarget;
     node.setPointerCapture(e.pointerId);
@@ -137,6 +138,7 @@ export function GanttGrid(props:Props){
   }
   function taskRow(row:GanttRow,index:number){
     const {topic,progress,summary}=row,{id}=topic,branch=!!topic.childIds.length;
+    const locked=props.locked||props.editable?.(id)===false;
     const moving=preview?.id===id?preview.dates:undefined;
     const bar=barAt(index);
     const duration=taskDuration(row),tip=tooltip(row,plan),done=progress===100;
@@ -160,7 +162,7 @@ export function GanttGrid(props:Props){
             onChange={()=>commit({kind:"complete",id,complete:!done})}/>
           <button className="gantt-title" onClick={()=>locked?locate(row):edit({id})}>{name(row)}</button>
           {(conflict||late||!!row.waiting.length)&&<span className="gantt-flag" aria-label={conflict?"依赖冲突":late?"已逾期":"待补日期"}>{conflict?"!":late?"逾":"?"}</span>}
-          {!locked&&<button className="gantt-child" aria-label={"新增子任务 "+name(row)} title="新增子任务" onClick={()=>edit({id,add:true})}><HeaderGlyph name="plus"/></button>}
+          {!locked&&(!props.refs||props.refs.get(id)?.topicId)&&<button className="gantt-child" aria-label={"新增子任务 "+name(row)} title="新增子任务" onClick={()=>edit({id,add:true})}><HeaderGlyph name="plus"/></button>}
         </div>
         <span className="gantt-owner">{topic.task?.owner??"—"}</span>
         <button className="gantt-start" aria-label={"定位 "+name(row)} onClick={()=>date?locate(row):!locked&&edit({id})}>{date?shortDate(date):"未排期"}</button>

@@ -11,8 +11,8 @@ import {decodeProject,encodeProject} from "../platform/project.ts";
 import {encodeProjectArchive,readProjectArchive} from "../platform/project-archive.ts";
 import {setTopicCompletion} from "../features/mindmap.ts";
 import {calendarLayout} from "../scene/calendar-layout.ts";
-import {createGantt as createOverview} from "../features/gantt-overview.ts";
-import {ganttRows} from "../scene/gantt-overview.ts";
+import {createBoardGantt} from "../features/gantt-chart.ts";
+import {scheduleRows} from "../features/task-view.ts";
 import {LayerSearch} from "../app/layer-search.ts";
 import {appointments,searchCalendar} from "../features/calendar-notes.ts";
 import {taskTree,taskTrail} from "../features/task-finder.ts";
@@ -69,10 +69,10 @@ test("task search can walk a branch, combine ancestor, title and owner, and disa
 });
 
 test("a board task view can edit a linked plan alongside a standalone chart and reopen both",async()=>{
-  const ed=e(),view=createOverview({x:2000,y:50},"overview");
+  const ed=e(),view=createBoardGantt({x:2000,y:50},"overview");
   assert(ed.commitEdit({label:"插入全板任务视图",patches:[{op:"putObject",value:view}]},ed.generation));
   const before=ed.doc;
-  const findRow=(doc:BoardDocument)=>ganttRows(view.height,view.interaction,lookup(doc),doc.order).rows
+  const findRow=(doc:BoardDocument)=>scheduleRows(lookup(doc),doc.order,view.interaction,Infinity)
     .find(r=>r.ref.id===map.id&&r.ref.topicId===map.key);
   const row=findRow(ed.doc);assert(row);
   assert(ed.commitEdit(transactionFor(lookup(ed.doc),[

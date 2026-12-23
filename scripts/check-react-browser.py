@@ -4126,8 +4126,12 @@ def verify_gantt_selection(page, invoke):
     assert opened["ok"],opened
     canvas,panel = page.locator("#canvas"),page.locator("#mind-quick-panel")
     view = invoke("call",name="canvas_read")["viewport"]
-    position = {k:view["offset"][k]+n*view["zoom"] for k,n in (("x",150),("y",97))}
+    # An older 616 × 286 board view uses the same two rows and five columns as a project chart.
+    position = {k:view["offset"][k]+n*view["zoom"] for k,n in (("x",90),("y",207))}
     canvas.click(position=position)
+    field = page.locator("#gantt-cell-editor")
+    expect(field).to_have_value("开幕")
+    field.press("Escape")
     expect(panel.locator("#mind-panel-title")).to_have_text("里程碑")
     expect(panel.locator("#mind-panel-topic")).to_have_text("开幕")
     expect(panel.locator("#property-geometry,[name=gantt-title]")).to_have_count(0)
@@ -4135,12 +4139,15 @@ def verify_gantt_selection(page, invoke):
     canvas.press("ArrowLeft")
     assert project_payload(invoke("snapshot")["encoded"])["document"]["objects"]["chart"]["at"] == chart["at"]
     panel.get_by_role("button",name="编辑排期").click()
-    dialog = page.get_by_role("dialog", name="任务甘特图")
-    expect(dialog.locator('.mi-line[aria-current="true"]')).to_contain_text("开幕")
+    dialog = page.locator("#mind-gantt-dialog")
+    expect(dialog.locator('.gantt-row[data-active="true"]')).to_contain_text("开幕")
     page.keyboard.press("Escape")
     panel.locator("#property-parent").click()
     expect(panel.locator("#mind-panel-title")).to_have_text("甘特图")
     expect(panel.locator("#property-geometry")).to_be_visible()
+    expect(panel.locator('[name="gantt-title"]')).to_have_value("排期")
+    expect(panel.get_by_text("全板任务", exact=True)).to_be_visible()
+    expect(panel.get_by_role("button",name="任务范围",exact=True)).to_be_visible()
 
 
 def verify_mixed_tools(page, invoke):

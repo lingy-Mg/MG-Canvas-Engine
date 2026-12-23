@@ -1,16 +1,16 @@
-import {calendarDay,offsetCalendarDate,validDateRange} from "../core/calendar-date.ts";
+import {calendarDay,offsetCalendarDate} from "../core/calendar-date.ts";
 import type {Id,MindMap,Topic} from "../core/document.ts";
 import type {GanttObject} from "../core/gantt.ts";
 import {chartOutline,changeChart,localToday,type ChartAction} from "./gantt-chart.ts";
 import {allocateId} from "../core/id.ts";
-import {taskOrder,validTask} from "../core/topic-task.ts";
+import {taskOrder} from "../core/topic-task.ts";
 import {walkTopics} from "../core/topic-tree.ts";
 import type {EditorSession} from "../session/editor.ts";
-import {deleteTopic,getMap,planTopicAddition,reorderTopic,setTopicCompletion,withTopicInput} from "./mindmap.ts";
-import {completedTopicIds,withTopicCompletion} from "./mindmap-completion.ts";
+import {deleteTopic,getMap,planTopicAddition,reorderTopic,setTopicCompletion} from "./mindmap.ts";
+import {completedTopicIds} from "./mindmap-completion.ts";
 import {durationDays,scheduleStatus,withSchedule,type TopicDates} from "./mindmap-schedule.ts";
-import {MAX_TOPIC_LENGTH} from "./plain-text.ts";
-import {withTask} from "./topic-task.ts";
+import {boardSource} from "./board-gantt.ts";
+import {commitBoardChart,editTask} from "./board-gantt-edits.ts";
 
 export type GanttSource=MindMap|GanttObject;
 export type ScheduleTask=Pick<Topic,"id"|"text"|"date"|"endDate"|"completed"|"childIds"|"task">;
@@ -31,6 +31,7 @@ function scheduleSource(map:GanttSource){
 }
 
 export function ganttPlan<T extends GanttSource>(map:T,today:string){
+  const gaps=map.kind==="gantt"?boardSource(map)?.gaps:undefined;
   const {tree,topics,completed,rootId,title,includeRoot}=scheduleSource(map),byId=new Map<Id,GanttRow>();
   let first="",last="",total=0,done=0,sum=0,overdue=0,conflicts=0,branch=0;
   const rows:GanttRow[]=[];
@@ -50,7 +51,7 @@ export function ganttPlan<T extends GanttSource>(map:T,today:string){
     for(const previous of task?.predecessors??[]){
       const before=topics[previous],end=before.endDate??before.date;
       if(!end||!date)row.waiting.push(previous);
-      else if(end>=date)row.conflicts.push(previous);
+      else if(calendarDay(end)!+(gaps?.get(id)?.after===previous?gaps.get(id)!.days:0)>=calendarDay(date)!)row.conflicts.push(previous);
     }
     if(row.conflicts.length)conflicts++;
     rows.push(row);byId.set(id,row);
@@ -122,13 +123,19 @@ export function dragDates({date,endDate}:TopicDates,mode:DragMode,days:number):T
 /** One forward pass. Never pull a task earlier, invent missing dates or move completed work. */
 export function resolveDependencies(map:GanttSource){
   const changes=new Map<Id,TopicDates>(),{completed,topics}=scheduleSource(map);
-  for(const id of taskOrder(topics)!){
+  const order=taskOrder(topics),gaps=map.kind==="gantt"?boardSource(map)?.gaps:undefined;
+  if(!order)throw new Error("前置关系存在循环，请先解除循环。");
+  for(const id of order){
     const topic=topics[id];
     if(!topic.date||completed.has(id))continue;
     let last="";
     for(const previous of topic.task?.predecessors??[]){
       const before=changes.get(previous)??topics[previous],finish=before.endDate??before.date;
-      if(finish&&finish>last)last=finish;
+      if(!finish)continue;
+      const gap=gaps?.get(id);
+      const end=gap?.after===previous?offsetCalendarDate(finish,gap.days):finish;
+      if(!end)throw new Error("顺延超出日期范围，未修改任务。");
+      if(end>last)last=end;
     }
     if(last<topic.date)continue;
     const dates=dragDates(topic,"move",calendarDay(last)!+1-calendarDay(topic.date)!);
@@ -143,30 +150,10 @@ export type GanttAction={kind:"save";id:Id;input:TaskInput;add?:boolean}|
   {kind:"dates";id:Id;dates:TopicDates}|{kind:"complete";id:Id;complete:boolean}|
   {kind:"delete";id:Id}|{kind:"reorder";id:Id;delta:1|-1}|{kind:"resolve"};
 
-export function editTask(map:MindMap,id:Id,input:TaskInput){
-  const {text,owner,progress,predecessors,date,endDate}=input;
-  if(!text.trim()||text.length>MAX_TOPIC_LENGTH)throw new Error("请填写任务名称，并检查长度。");
-  if(!validDateRange(date,endDate))throw new Error("请检查开始和结束日期。");
-  const leaf=!map.topics[id].childIds.length;
-  if(!Number.isInteger(progress)||progress<0||progress>100)throw new Error("进度应为 0 到 100 的整数。");
-  let next=withTopicInput(withSchedule(map,new Map([[id,{date,endDate}]]))!,id,text,false);
-  if(leaf&&!!next.topics[id].completed!==(progress===100))next=withTopicCompletion(next,next.topics[id],progress===100);
-  const before=next.topics[id];
-  let topic=withTask(before,{owner:owner.trim(),predecessors,progress:leaf?progress===100?undefined:progress:before.task?.progress});
-  if(before.work){
-    const {owner:oldOwner,progress:oldProgress,...work}=before.work;
-    const pct=leaf?progress:oldProgress;
-    topic={...topic,work:{...work,...(owner.trim()?{owner:owner.trim()}:{}),
-      ...(pct&&pct<100?{progress:pct,stage:work.stage==="blocked"?"blocked" as const:"active" as const}:{})}};
-  }
-  if(topic===before)return next;
-  if(topic.task&&!validTask(topic.task))throw new Error("请检查负责人和前置任务。");
-  const topics={...next.topics,[id]:topic};
-  if(!taskOrder(topics))throw new Error("前置任务不存在或形成循环依赖，请重新选择。");
-  return {...next,topics};
-}
+export {editTask};
 
 export function commitChart(editor:EditorSession,chart:GanttObject,generation:symbol,action:ChartAction){
+  if(boardSource(chart))return commitBoardChart(editor,chart,generation,action,action.kind==="resolve"?resolveDependencies(chart):undefined);
   if(editor.busy||editor.generation!==generation||editor.doc.objects[chart.id]!==chart||editor.isLocked(chart.id)||
     editor.isHidden(chart.id)||editor.groupAt(chart.id))throw new Error("甘特图已更改或当前不可编辑。");
   const plan=ganttPlan(chart,localToday());

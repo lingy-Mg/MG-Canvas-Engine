@@ -1,47 +1,12 @@
 import {calendarDay,offsetCalendarDate} from "../core/calendar-date.ts";
-import type {BoardObject} from "../core/document.ts";
-import type {Work,Reference} from "../core/interactions.ts";
+import type {Reference} from "../core/interactions.ts";
 import type {Lookup} from "./interaction-values.ts";
 import type {Write} from "./interaction-edits.ts";
 
-type Entry=Work&{date?:string;endDate?:string};
+import {scheduleEntry} from "./task-fields.ts";
+export {scheduleEntry,setPredecessor} from "./task-fields.ts";
+type Entry=NonNullable<ReturnType<typeof scheduleEntry>>;
 const key=(ref:Reference)=>ref.id+"/"+(ref.topicId??"");
-export function scheduleEntry(get:Lookup,ref:Reference):Entry|undefined{
-  if(ref.lost||ref.columnId||ref.row!==undefined)return;
-  const item=get(ref.id);
-  if(!ref.topicId)return item?.interaction?.task;
-  if(item?.kind!=="mindmap")return;
-  const t=item.topics[ref.topicId];
-  if(t)return {...t.work,date:t.date,endDate:t.endDate};
-}
-
-/** Validate the proposed chain only. Calendar conflicts are proposals, never implicit edits. */
-export function setPredecessor(get:Lookup,ref:Reference,after?:Reference,gap=0):BoardObject{
-  if(!Number.isInteger(gap)||gap<0||gap>36500)throw new Error("间隔应为 0 至 36500 的整数天");
-  if(!scheduleEntry(get,ref))throw new Error("任务已失效");
-  const seen=new Set([key(ref)]);
-  for(let cursor=after;cursor;){
-    if(seen.has(key(cursor)))throw new Error("前置关系形成循环");
-    seen.add(key(cursor));
-    const entry=scheduleEntry(get,cursor);
-    if(!entry)throw new Error("前置任务已失效");
-    cursor=entry.after;
-  }
-  const item=get(ref.id);
-  const update=(current?:Work)=>{
-    const next={...current};
-    delete next.after;delete next.gap;
-    if(after){next.after=after;if(gap)next.gap=gap;}
-    return next;
-  };
-  if(ref.topicId&&item?.kind==="mindmap"&&item.topics[ref.topicId]){
-    const t={...item.topics[ref.topicId]},work=update(t.work);
-    if(Object.keys(work).length)t.work=work;else delete t.work;
-    return {...item,topics:{...item.topics,[t.id]:t}};
-  }
-  if(!ref.topicId&&item?.interaction?.task)return {...item,interaction:{...item.interaction,task:update(item.interaction.task)}};
-  throw new Error("任务已失效");
-}
 
 /** Iterative topological order. Bounded writes share the same final transaction as controls. */
 export function previewDependencies(get:Lookup,refs:readonly Reference[]){

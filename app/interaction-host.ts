@@ -41,7 +41,7 @@ function selectionGuard(source:WorkbenchSource,action:string){
 /** Only the deferred workbench can translate an approved request into a native UI action. */
 export function workbenchHost(source:WorkbenchSource):Host{
   const {editor,ui,tables,canvas,signal,notify,outlineEditor,hit,mask,native}=source;
-  return {editor,canvas,signal,notify,hit,mask,native,ready:source.ready,nativeFaces:source.nativeFaces,covered:source.covered,
+  return {editor,canvas,signal,notify,hit,mask,native,showGantt:source.showGantt,ready:source.ready,nativeFaces:source.nativeFaces,covered:source.covered,
     reserveDrawer:source.reserveDrawer,componentDock:source.componentDock,prepareComponentDrag:source.prepareComponentDrag,
     componentGeometry:source.componentGeometry,componentInspector:source.componentInspector,componentBitmap:source.componentBitmap,componentVault:source.componentVault,
     animation:source.animation,copyPackage:source.copyPackage,sampleFrames:source.sampleFrames,

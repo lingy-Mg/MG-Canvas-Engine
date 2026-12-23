@@ -48,7 +48,7 @@ function frameContent(tool:PlacementTool,styles:CreationStyles,plain:boolean){
       fontSize:style?.content.fontSize??initialCardFontSizes[tool],weight:style?.content.fontWeight??400};
   }
   if(tool==="calendar")return {label:tr("日历"),radius:12,fontSize:19,weight:600};
-  if(tool==="task-gantt")return {label:tr("全板任务视图"),radius:10,fontSize:17,weight:600};
+  if(tool==="task-gantt")return {label:tr("插入甘特图 · 全板任务"),radius:10,fontSize:17,weight:600};
   if(tool==="gantt")return {label:tr("甘特图"),radius:10,fontSize:17,weight:600};
   if(tool==="section")return {label:DEFAULT_SECTION_TITLE,radius:9,fontSize:17,weight:700};
   return {label:"",radius:0,fontSize:initialCardFontSizes.sticky,weight:400};

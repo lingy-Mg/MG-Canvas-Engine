@@ -41,6 +41,7 @@ def management(page, title):
 def board_gantt(page):
     page.locator("#table-picker").click()
     page.locator("#board-gantt").click()
+    return page.locator("#mind-gantt-dialog")
 
 
 def check(browser, url, inline=False):
@@ -137,24 +138,34 @@ def check(browser, url, inline=False):
         assert not task().get("completed")
         widget.get_by_role("checkbox").check()
         assert task()["completed"]
-        board_gantt(page)
-        expect(d.get_by_label("现场验收 · 完成")).to_be_checked()
-        d.get_by_label("现场验收 · 进度").fill("60")
-        d.get_by_label("现场验收 · 进度").press("Enter")
-        d.get_by_label("现场验收 · 进度").blur()
-        assert task()["work"]["progress"] == 60 and not task().get("completed")
-        # Change the revision while a number is still in its input phase, without moving focus.
-        d.get_by_label("现场验收 · 进度").fill("45")
-        d.get_by_role("button", name="撤销").evaluate("(button) => button.click()")
-        expect(d.get_by_label("草稿 · 进度 %")).to_have_value("45")
+        gantt = board_gantt(page)
+        expect(gantt.get_by_role("checkbox", name="完成 现场验收")).to_be_checked()
+        edit = gantt.get_by_role("button", name="编辑进度 现场验收")
+        edit.click()
+        form = page.locator("dialog.gantt-task[open]")
+        progress = form.get_by_label("任务进度", exact=True)
+        apply = form.get_by_role("button", name="应用", exact=True)
+        progress.fill("60")
+        apply.click()
+        assert task()["task"]["progress"] == 60 and not task().get("completed")
+        # An external undo must not silently overwrite the new version with the open draft.
+        edit.click()
+        progress.fill("45")
+        gantt.get_by_role("button", name="撤销").evaluate("(button) => button.click()")
+        apply.click()
+        expect(form.get_by_role("alert")).to_contain_text("任务已在别处更新")
+        expect(progress).to_have_value("45")
         assert task()["completed"]
-        d.get_by_role("button", name="应用草稿").click()
-        assert task()["work"]["progress"] == 45
-        d.get_by_label("现场验收 · 开始日").fill("2028-02-28")
-        d.get_by_label("现场验收 · 结束日").fill("2028-03-01")
-        assert task()["endDate"] == "2028-03-01"
+        form.get_by_role("button", name="取消").click()
+        edit.click()
+        progress.fill("45")
+        form.get_by_role("button", name="任务", exact=True).click()
+        form.get_by_label("开始日期").fill("2028-02-28")
+        form.get_by_label("结束日期").fill("2028-03-01")
+        apply.click()
+        assert task()["task"]["progress"] == 45 and task()["endDate"] == "2028-03-01"
         shot("gantt")
-        d.get_by_role("button", name="关闭", exact=True).last.click()
+        gantt.get_by_role("button", name="关闭甘特图").click()
         assert len(workers) == cold_workers, "ordinary controls started a worker"
         x, y = x+360, y+120
         place("button")
@@ -302,25 +313,24 @@ def launch_example(browser, url):
     expect(page.locator('.mc-widget[data-id="lane"]')).to_have_count(0)
     objects, camera = read()
     chart, bounds = objects["lane"], page.locator("#canvas").bounding_box()
-    page.touchscreen.tap(bounds["x"]+camera["offset"]["x"]+(chart["at"]["x"]+chart["width"]-20)*camera["zoom"],
-                         bounds["y"]+camera["offset"]["y"]+(chart["at"]["y"]+17)*camera["zoom"])
-    expect(panel.get_by_label("展厅培训 · 完成")).to_be_checked()
-    panel.get_by_label("展厅培训 · 完成").uncheck()
+    page.touchscreen.tap(bounds["x"]+camera["offset"]["x"]+(chart["at"]["x"]+chart["width"]*.95)*camera["zoom"],
+                         bounds["y"]+camera["offset"]["y"]+(chart["at"]["y"]+15)*camera["zoom"])
+    gantt = page.locator("#mind-gantt-dialog")
+    done = gantt.get_by_role("checkbox", name="完成 展厅培训")
+    expect(done).to_be_checked()
+    done.uncheck()
     assert read()[0]["memo"]["label"] == "等待培训"
-    panel.get_by_role("button", name="关闭", exact=True).last.click()
+    gantt.get_by_role("button", name="关闭甘特图").click()
     page.mouse.click(bounds["x"]+camera["offset"]["x"]+(chart["at"]["x"]+60)*camera["zoom"],
-                     bounds["y"]+camera["offset"]["y"]+(chart["at"]["y"]+80)*camera["zoom"])
+                     bounds["y"]+camera["offset"]["y"]+(chart["at"]["y"]+10)*camera["zoom"])
     page.locator("#text-format-bar").get_by_role("button", name="甘特图", exact=True).click()
-    page.locator('select[name="gantt-scale"]:visible').select_option("week")
-    page.get_by_role("button", name="任务范围与列", exact=True).click()
+    page.get_by_role("button", name="任务范围", exact=True).click()
     panel.get_by_label("主任务及其子任务").select_option(label="任务 · 开幕筹备 / 展厅培训 · training")
-    panel.get_by_text("甘特图列与状态外观").click()
-    panel.get_by_label("负责人", exact=True).check()
     panel.get_by_role("button", name="保存", exact=True).click()
     expect(panel).not_to_be_visible()
     binding = read()[0]["lane"]["interaction"]
     assert binding["target"] == {"id": "plan", "topicId": "training"}
-    assert binding["settings"]["scale"] == "week" and binding["settings"]["columns"] == ["owner"]
+    assert binding.get("settings", {}) == chart["interaction"].get("settings", {})
     page.locator("#undo").click()
     assert read()[0]["lane"]["interaction"]["target"] == chart["interaction"]["target"]
     page.set_viewport_size({"width": 390, "height": 800})
@@ -455,21 +465,23 @@ def demo(browser, url):
     page.keyboard.press("Control+z")
     assert objects()["report"]["cells"][0][1]["text"] == "尚未签收"
     assert objects()["result"]["label"] == "等待验收"
-    board_gantt(page)
-    panel.get_by_label("设备联调 · 结束日").fill("2026-12-20")
+    gantt = board_gantt(page)
+    gantt.get_by_role("button", name="编辑进度 设备联调").click()
+    form = page.locator("dialog.gantt-task[open]")
+    form.get_by_label("结束日期").fill("2026-12-20")
+    form.get_by_role("button", name="应用", exact=True).click()
     assert objects()["project"]["topics"]["acceptance"]["date"] == "2026-12-19"
-    panel.get_by_role("button", name="检查依赖").click()
-    expect(panel).to_contain_text("2026-12-21 至 2026-12-23")
-    panel.get_by_role("button", name="确认顺延").click()
+    gantt.get_by_role("button", name="按依赖顺延").click()
+    expect(gantt).to_contain_text("2026-12-21 至 2026-12-23")
+    gantt.get_by_role("button", name="确认顺延").click()
     assert objects()["project"]["topics"]["acceptance"]["date"] == "2026-12-21"
-    panel.get_by_role("button", name="撤销").click()
+    gantt.get_by_role("button", name="撤销").click()
     assert objects()["project"]["topics"]["acceptance"]["date"] == "2026-12-19"
-    panel.get_by_label("现场验收 · 选中行").check()
-    panel.get_by_role("button", name="批量调整").click()
-    panel.get_by_role("button", name="确认批量调整").click()
-    expect(panel.get_by_label("现场验收 · 完成")).to_be_checked()
-    panel.get_by_role("button", name="撤销").click()
-    expect(panel.get_by_label("现场验收 · 完成")).not_to_be_checked()
+    done = gantt.get_by_role("checkbox", name="完成 现场验收")
+    done.check()
+    expect(done).to_be_checked()
+    gantt.get_by_role("button", name="撤销").click()
+    expect(done).not_to_be_checked()
     page.close()
     print("OK example with dropdown, conditional writes, script guard, table and atomic undo")
 
@@ -516,53 +528,33 @@ def large_gantt(browser, url):
         "name": "many.mgcanvas", "mimeType": "application/json", "buffer": json.dumps(seed).encode(),
     })
     expect(page.locator("#status")).to_contain_text("项目已打开", timeout=15000)
-    panel = page.locator(".mi-panel[open]").last
-    board_gantt(page)
-    expect(panel).to_contain_text("10000 项")
-    rows = panel.locator(".mi-gantt .mi-task")
-    expect(rows).to_have_count(36)
-    panel.get_by_role("button", name="下一页").click()
-    expect(rows).to_have_count(36)
-    expect(rows.first).to_contain_text("任务 0036")
-    panel.get_by_text("组合筛选", exact=True).click()
-    owner = panel.get_by_placeholder("负责人", exact=True)
-    owner.fill("不存在")
-    expect(rows).to_have_count(0)
-    owner.fill("")
-    expect(rows).to_have_count(36)
-    panel.get_by_role("button", name="▾", exact=True).click()
+    gantt = board_gantt(page)
+    expect(gantt).to_contain_text("10000 / 10000 行")
+    rows = gantt.locator(".gantt-row")
+    assert 2 < rows.count() < 100
+    gantt.get_by_role("button", name="折叠全部").click()
     expect(rows).to_have_count(1)
-    panel.get_by_role("button", name="批量调整").click()
-    expect(panel).to_contain_text("范围内折叠 9999 项")
-    panel.get_by_label("批量范围").select_option("whole")
-    expect(panel).to_contain_text("将处理 9999 项")
-    panel.get_by_role("button", name="取消").click()
-    panel.get_by_role("button", name="▸", exact=True).click()
-    panel.get_by_role("button", name="批量调整").click()
-    panel.get_by_role("button", name="确认批量调整").click()
-    expect(panel.locator("output")).to_contain_text("超过 256")
-    panel.get_by_role("button", name="取消").click()
-    search = panel.get_by_placeholder("搜索任务、负责人、标签")
+    gantt.get_by_role("button", name="展开全部").click()
     measure = "(node)=>{const t=performance.now();node.click();return performance.now()-t}"
-    dependency_ms = panel.get_by_role("button", name="检查依赖", exact=True).evaluate(measure)
-    expect(panel).to_contain_text("1 项需要顺延")
-    panel.get_by_role("button", name="确认顺延").click()
-    expect(panel.get_by_label("任务 0002 · 开始日")).to_have_value("2027-05-09")
-    panel.get_by_role("button", name="撤销").click()
-    expect(panel.get_by_label("任务 0002 · 开始日")).to_have_value("2027-05-01")
-    filter_ms = search.evaluate("""(el)=>{const t=performance.now();el.value="任务 9999";
-        el.dispatchEvent(new Event("input",{bubbles:true}));return performance.now()-t}""")
-    expect(rows).to_have_count(1)
-    last = panel.get_by_label("任务 9999 · 完成")
+    dependency_ms = gantt.get_by_role("button", name="按依赖顺延").evaluate(measure)
+    expect(gantt).to_contain_text("将顺延 1 项")
+    gantt.get_by_role("button", name="确认顺延").click()
+    start = rows.filter(has_text="任务 0002").locator(".gantt-start")
+    expect(start).to_have_text("05/09")
+    gantt.get_by_role("button", name="撤销").click()
+    expect(start).to_have_text("05/01")
+    gantt.get_by_label("搜索任务").fill("任务 9999")
+    expect(rows).to_have_count(2)
+    last = gantt.get_by_role("checkbox", name="完成 任务 9999")
     expect(last).not_to_be_checked()
     change_ms = last.evaluate(measure)
     expect(last).to_be_checked()
-    panel.get_by_role("button", name="撤销").click()
+    gantt.get_by_role("button", name="撤销").click()
     expect(last).not_to_be_checked()
     assert not errors, errors
     page.close()
-    print("OK 10,000 tasks, 36 rows, bounded batch and undo. Sync ms",
-          dict(filter=round(filter_ms,2), edit=round(change_ms,2), dependencies=round(dependency_ms,2)))
+    print("OK 10,000 tasks, virtualized rows, search and undo. Sync ms",
+          dict(edit=round(change_ms,2), dependencies=round(dependency_ms,2)))
 
 
 def table_example(browser, url, unlink=False):
@@ -788,14 +780,14 @@ def table_bindings(browser, url, cleanup=False, native_edit=False):
     click("handover")
     expect(panel).to_contain_text("复用")
     panel.get_by_role("button", name="取消").click()
-    board_gantt(page)
-    panel.get_by_label("现场验收 · 完成").uncheck()
+    gantt = board_gantt(page)
+    gantt.get_by_role("checkbox", name="完成 现场验收").uncheck()
     assert value() != "已完成"
-    panel.get_by_role("button", name="撤销").click()
+    gantt.get_by_role("button", name="撤销").click()
     assert value() == "已完成"
     assert item("handover")["interaction"]["outputs"]["node"]["id"] == created
     assert "outputs" not in item("count")["interaction"]
-    panel.get_by_role("button", name="关闭", exact=True).first.click()
+    gantt.get_by_role("button", name="关闭甘特图").click()
     management(page, "审核自动脚本")
     panel.get_by_role("button", name="授权本次自动脚本").click()
     expect(panel).not_to_be_visible()

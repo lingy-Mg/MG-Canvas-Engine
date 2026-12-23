@@ -5,6 +5,7 @@ import {MAX_OWNER_LENGTH,MAX_PREDECESSORS} from "../../core/topic-task.ts";
 import type {GanttAction,GanttPlan} from "../../features/gantt.ts";
 import {durationDays} from "../../features/mindmap-schedule.ts";
 import {MAX_TOPIC_LENGTH} from "../../features/plain-text.ts";
+import {boardSource} from "../../features/board-gantt.ts";
 
 export type EditTarget={id:string;add?:boolean;date?:string};
 export type GanttTaskProps={plan:GanttPlan;target:EditTarget;close:()=>void;commit:(action:GanttAction)=>void};
@@ -20,7 +21,9 @@ export function GanttTaskDialog({plan,target,close,commit}:GanttTaskProps){
   const [predecessors,setPredecessors]=useState(topic?.task?.predecessors??[]);
   const [query,setQuery]=useState(""),[error,setError]=useState(""),[removing,setRemoving]=useState(false);
   const [dirty,setDirty]=useState(!!target.date),dialog=useRef<HTMLDialogElement>(null),title=useRef<HTMLTextAreaElement>(null);
-  const branch=!!topic?.childIds.length,scheduled=mode!=="未排期",range=mode==="任务";
+  const source=map.kind==="gantt"?boardSource(map):undefined,ref=source?.refs.get(id),item=ref&&source?.doc.objects[ref.id];
+  const root=item?.kind==="mindmap"&&item.rootId===ref?.topicId;
+  const branch=!!topic?.childIds.length||!!(!add&&source?.branches.has(id)),scheduled=mode!=="未排期",range=mode==="任务";
   const duration=range?durationDays({date,endDate:end}):undefined;
   const [days,setDays]=useState(String(duration??""));
   useLayoutEffect(()=>{
@@ -43,8 +46,11 @@ export function GanttTaskDialog({plan,target,close,commit}:GanttTaskProps){
   const candidates=original.current.rows.filter(r=>r.topic.id!==topic?.id&&!predecessors.includes(r.topic.id)&&
     (r.number+" "+r.topic.text+" "+(r.topic.task?.owner??"")).toLowerCase().includes(query.trim().toLowerCase()));
   const selected=predecessors.map(key=>original.current.byId.get(key)!);
-  const blocked=selected.filter(r=>scheduled&&date&&(r.topic.endDate??r.topic.date??"")>=date);
-  const earliest=blocked.map(r=>r.topic.endDate??r.topic.date!).sort().at(-1);
+  const gap=!add&&source?.gaps.get(id);
+  const earliest=scheduled&&date&&selected.map(({topic})=>{
+    const end=topic.endDate??topic.date;
+    return end&&gap&&gap.after===topic.id?offsetCalendarDate(end,gap.days)??MAX_CALENDAR_DATE:end??"";
+  }).filter(end=>end>=date).sort().at(-1);
   return <dialog ref={dialog} className="workspace-dialog gantt-task" aria-labelledby="gantt-form-title" data-dirty={dirty}
     onKeyDown={e=>{e.stopPropagation();if(e.nativeEvent.isComposing||e.keyCode===229)return;
       if((e.ctrlKey||e.metaKey)&&["Enter","s"].includes(e.key)){e.preventDefault();if(!removing)submit();}}}
@@ -52,11 +58,12 @@ export function GanttTaskDialog({plan,target,close,commit}:GanttTaskProps){
     onClose={e=>{e.stopPropagation();close();}}>
     <form noValidate onSubmit={e=>{e.preventDefault();submit();}} onChange={e=>{if((e.target as HTMLInputElement).type!=="search")setDirty(true);setError("");}}>
       <h2 id="gantt-form-title">{add?"新增任务":removing?"删除任务":branch?"编辑分支":"编辑任务"}</h2>
-      {removing?<p>将删除「{text}」{branch?"及其所有子任务":""}，同时移除相关前置关系。</p>:<>
+      {source&&<small>{add?parent?"将在原脑图中添加子主题。":"将在画板上新建独立任务。":ref?.topicId?"修改会同步到原脑图主题。":"修改会同步到画布上的独立任务。"}</small>}
+      {removing?<p>{source?ref?.topicId?"将从原脑图删除主题":"将从画板删除独立任务":"将删除"}「{text}」{branch?"及其所有子任务":""}，同时移除相关前置关系。</p>:<>
         <label>任务名称<textarea ref={title} rows={2} value={text} maxLength={map.kind==="gantt"?GANTT_TEXT_LIMIT:MAX_TOPIC_LENGTH} onChange={e=>setText(e.target.value)}/></label>
         {add&&<label>所属分支<select value={parent} onChange={e=>setParent(e.target.value)}>
           <option value={rootId}>项目顶层</option>
-          {original.current.rows.filter(r=>r.topic.id!==rootId).map(r=><option key={r.topic.id} value={r.topic.id}>{r.number}. {r.topic.text}</option>)}
+          {original.current.rows.filter(r=>r.topic.id!==rootId&&(!source||source.refs.get(r.topic.id)?.topicId)).map(r=><option key={r.topic.id} value={r.topic.id}>{r.number}. {r.topic.text}</option>)}
         </select></label>}
         <div className="gantt-fields">
           <label>负责人<input maxLength={MAX_OWNER_LENGTH} value={owner} placeholder="未分配" list="gantt-owners" onChange={e=>setOwner(e.target.value)}/></label>
@@ -81,7 +88,8 @@ export function GanttTaskDialog({plan,target,close,commit}:GanttTaskProps){
           }}/></label></>}
         </div>:branch&&<small>没有独立排期时显示子任务的日期范围。</small>}
         <div className="gantt-dependencies">
-          <label>前置任务 <small>最早从前置任务全部结束的次日开始</small>
+          <label>前置任务 <small>{gap&&predecessors.includes(gap.after)?
+            "「"+original.current.byId.get(gap.after)!.topic.text+"」结束后需间隔 "+gap.days+" 天":"最早从前置任务全部结束的次日开始"}</small>
             <input type="search" placeholder="按序号、名称或负责人查找" value={query} onChange={e=>setQuery(e.target.value)}/>
           </label>
           <div className="gantt-options">{[...selected,...candidates.slice(0,60)].map(r=>{
@@ -96,7 +104,7 @@ export function GanttTaskDialog({plan,target,close,commit}:GanttTaskProps){
       </>}
       {error&&<div role="alert" className="gantt-warning">{error}</div>}
       <div className="workspace-dialog-actions">
-        {topic&&id!==rootId&&!removing&&<button type="button" className="button gantt-remove" onClick={()=>setRemoving(true)}>删除任务</button>}
+        {topic&&id!==rootId&&!root&&!removing&&<button type="button" className="button gantt-remove" onClick={()=>setRemoving(true)}>删除任务</button>}
         <button type="button" className="button" onClick={()=>removing?setRemoving(false):close()}>{removing?"返回":"取消"}</button>
         <button type="submit" className="button primary">{removing?"确认删除":add?"添加":"应用"}</button>
       </div>

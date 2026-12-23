@@ -1,4 +1,4 @@
-import {DEFAULT_SHAPE_STROKE,isCard,type BoardDocument,type BoardObject,type Id} from "../core/document.ts";
+import {DEFAULT_SHAPE_STROKE,isCard,isGantt,type BoardDocument,type BoardObject,type Id} from "../core/document.ts";
 import {gridPoint,type Point} from "../core/geometry.ts";
 import {similarity} from "../core/similarity.ts";
 import {pathFrame} from "../core/path-transform.ts";
@@ -69,7 +69,7 @@ export function inspectorGeometry(doc:BoardDocument,ids:readonly Id[]):Inspector
   if(item.kind!=="text"&&!resizable(item))return objectOrigin(item);
   const box=item.kind==="text"?textFrame(item):item;
   return {...box.at,width:box.width,height:box.height,
-    rotation:item.kind==="shape"||item.kind==="image"||item.kind==="text"?degrees(item.rotation):undefined};
+    rotation:item.kind==="shape"&&!isGantt(item)||item.kind==="image"||item.kind==="text"?degrees(item.rotation):undefined};
 }
 
 /** Resolve edits from the start of the field gesture, as for a drag. Never move

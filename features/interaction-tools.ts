@@ -4,7 +4,7 @@ import {interactionKinds,fields,validInteraction} from "../core/interactions.ts"
 import type {Field,Interaction,Reference} from "../core/interactions.ts";
 import {bindCell} from "../core/binding-keys.ts";
 import {shapePreset,withFlowNodeLabel} from "./flow.ts";
-import {createGantt} from "./gantt-overview.ts";
+import {createBoardGantt} from "./gantt-chart.ts";
 import {members} from "./interaction-table.ts";
 import type {Handle,ScriptArgs} from "./interaction-table.ts";
 import {readField} from "./interaction-values.ts";
@@ -42,7 +42,7 @@ export function newControl(get:Lookup,a:ScriptArgs,task:boolean):BoardObject{
   if(!field||!acceptsField(kind,field)||target&&readField(get,target,field)===undefined)throw new Error("目标字段不可用");
   if(!target&&["button","progress","dates"].includes(kind)||kind==="task"&&target)throw new Error("请检查控件类型和绑定目标");
   if(kind==="gantt"){
-    const chart=createGantt(at);
+    const chart=createBoardGantt(at);
     return {...chart,label:a.str(offset),interaction:{...chart.interaction,...(target?{target,field}:{})}};
   }
   const options=a.size>6?a.str(6).split("|").map(s=>s.trim()):undefined;

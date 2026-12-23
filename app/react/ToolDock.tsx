@@ -25,7 +25,7 @@ function TableOptions(){
         <path d="M20 3v34M34 3v34M48 3v34M8 11h7M8 20h7M8 29h7"/>
         <path className="sample-bars" d="M25 11h11M31 20h17M45 29h10"/>
       </svg>
-      <strong>{tr("甘特图")}</strong><small>{tr("安排工期")}</small>
+      <strong>{tr("甘特图")}</strong><small>{tr("项目任务")}</small>
     </Control>
     <Control as="button" id="tool-calendar" type="button" aria-label={tr("日历")}>
       <svg aria-hidden="true" viewBox="0 0 64 40">
@@ -36,7 +36,7 @@ function TableOptions(){
       </svg>
       <strong>{tr("日历")}</strong><small>{tr("记录日程")}</small>
     </Control>
-    <Control as="button" id="place-task-gantt" type="button">{tr("插入全板任务视图")}</Control>
+    <Control as="button" id="place-task-gantt" type="button">{tr("插入甘特图 · 全板任务")}</Control>
     <Control as="button" id="board-gantt" type="button">{tr("查看全板甘特图")}</Control>
   </div>;
 }

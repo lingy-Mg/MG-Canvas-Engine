@@ -1,4 +1,5 @@
 import {allocateId} from "../core/id.ts";
+import type {GanttObject as BoardView} from "../core/document.ts";
 import {calendarDay,offsetCalendarDate,validDateRange} from "../core/calendar-date.ts";
 import {validGanttTasks,validGanttTitle,GANTT_LIMIT,GANTT_TEXT_LIMIT,type GanttObject,type GanttTask} from "../core/gantt.ts";
 import type {GanttAction,GanttPlan,TaskInput} from "./gantt.ts";
@@ -7,9 +8,22 @@ import type {Point} from "../core/geometry.ts";
 
 export const initialGanttBox={width:1040,height:304};
 export const ganttMinimum={width:460,height:108};
+export const ganttFrame={top:108,row:38,footer:44,left:464,pad:16};
+export const chartHeight=(rows:number)=>ganttFrame.top+rows*ganttFrame.row+ganttFrame.footer;
+export function heightWithRows(chart:GanttObject,count:number){
+  const height=Math.round(chart.height*chartHeight(count)/chartHeight(chart.tasks.length));
+  if(height>1_000_000)throw new Error("请先缩小甘特图。");
+  return Math.max(1,height);
+}
 export function localToday(){
   const now=new Date();
   return new Date(now.getTime()-now.getTimezoneOffset()*60000).toISOString().slice(0,10);
+}
+
+/** Board bindings keep the existing file format and reference their original tasks. */
+export function createBoardGantt(at:Point,id=allocateId("gantt")):BoardView{
+  return {kind:"shape",shape:"rect",id,at,...initialGanttBox,label:"全板任务",rotation:0,cornerRadius:10,
+    fill:"#FFFFFF",stroke:"#ABA9A5",interaction:{kind:"gantt",version:1}};
 }
 
 export function createGantt(at:Point,today=localToday()):GanttObject{
@@ -71,9 +85,7 @@ function taskFromInput(id:string,parentId:string|undefined,input:TaskInput):Gant
 function withRows(chart:GanttObject,tasks:readonly GanttTask[]):GanttObject{
   if(tasks.length>GANTT_LIMIT)throw new Error("每张甘特图最多 "+GANTT_LIMIT+" 项任务。");
   if(!validGanttTasks(tasks))throw new Error("请检查任务内容、层级和前置关系，不能循环依赖。");
-  const height=Math.round(chart.height*(tasks.length+4)/(chart.tasks.length+4));
-  if(height>1_000_000)throw new Error("请先缩小甘特图。");
-  return {...chart,tasks,height:Math.max(1,height)};
+  return {...chart,tasks,height:heightWithRows(chart,tasks.length)};
 }
 
 export type ChartAction=GanttAction|{kind:"title";text:string};

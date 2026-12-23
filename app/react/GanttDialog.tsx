@@ -1,6 +1,7 @@
 import {useEffect,useLayoutEffect,useMemo,useRef,useState} from "react";
 import {calendarDay,MAX_CALENDAR_DATE,MIN_CALENDAR_DATE} from "../../core/calendar-date.ts";
 import {localToday} from "../../features/gantt-chart.ts";
+import {boardSource} from "../../features/board-gantt.ts";
 import type {GanttSource} from "../../features/gantt.ts";
 import {ganttFilters,ganttPlan,resolveDependencies,visibleGanttRows,type GanttAction,type GanttFilter,type GanttRow} from "../../features/gantt.ts";
 import {ganttScales,type GanttScale} from "../../features/gantt-calendar.ts";
@@ -11,6 +12,7 @@ import {GanttTaskDialog,type EditTarget} from "./GanttTaskDialog.tsx";
 import {HeaderGlyph} from "./GlyphLibrary.tsx";
 
 export type GanttView={
+  editable?:(id:string)=>boolean;
   map:GanttSource;resolve?:boolean;generation:symbol;initial?:string;locked:boolean;canUndo:boolean;canRedo:boolean;
   locate:(id:string)=>boolean;close:()=>void;history:(redo:boolean)=>void;commit:(map:GanttSource,action:GanttAction)=>string;
   save:()=>Promise<string>;project:()=>Promise<string>;download:(format:"svg"|"csv",content:string)=>Promise<string|null>;
@@ -29,11 +31,14 @@ export function GanttDialog(){
 
 function Gantt({view}:{view:GanttView}){
   const {map,locked}=view;
+  const source=map.kind==="gantt"?boardSource(map):undefined;
   const [today,setToday]=useState(localToday);
   const plan=useMemo(()=>ganttPlan(map,today),[map,today]);
   const [folded,setFolded]=useState(new Set<string>()),[active,setActive]=useState(view.initial);
-  const [scale,setScale]=useState<GanttScale>("全览"),[links,setLinks]=useState(true);
-  const [filter,setFilter]=useState<GanttFilter>("全部任务"),[query,setQuery]=useState("");
+  const savedScale=source?.control?.settings?.scale;
+  const [scale,setScale]=useState<GanttScale>(savedScale==="day"?"日":savedScale==="week"?"周":savedScale==="month"?"月":"全览");
+  const [links,setLinks]=useState(true);
+  const [filter,setFilter]=useState<GanttFilter>("全部任务"),[query,setQuery]=useState(source?.control?.command==="filter"?source.control.value??"":"");
   const [focus,setFocus]=useState<{day:number;id?:string}>({day:calendarDay(plan.first||today)!,id:view.initial});
   const [task,setTask]=useState<EditTarget>(),[message,setMessage]=useState(""),[busy,setBusy]=useState(false);
   const [resolving,setResolving]=useState(!!view.resolve);
@@ -109,7 +114,7 @@ function Gantt({view}:{view:GanttView}){
       return;
     }
     if(input||e.target instanceof HTMLSelectElement)return;
-    if(e.key==="F2"&&selected&&!locked){e.preventDefault();setTask({id:selected.topic.id});}
+    if(e.key==="F2"&&selected&&!locked&&view.editable?.(selected.topic.id)!==false){e.preventDefault();setTask({id:selected.topic.id});}
     if(["ArrowDown","ArrowUp"].includes(e.key)){
       e.preventDefault();
       const delta=e.key==="ArrowUp"?-1:1;
@@ -123,7 +128,7 @@ function Gantt({view}:{view:GanttView}){
     <header className="gantt-header">
       <div className="gantt-identity"><div className="gantt-icon"><HeaderGlyph name="gantt"/></div>
         <div><h2 id="gantt-heading" title={title}>{title}</h2>
-          <span>甘特图{locked?" · 只读":""}{plan.first?"　"+plan.first+" — "+plan.last:""}</span></div>
+          <span>甘特图{source?" · 全板任务":map.kind==="gantt"?" · 项目任务":""}{locked?" · 只读":""}{plan.first?"　"+plan.first+" — "+plan.last:""}</span></div>
       </div>
       <div className="gantt-stats">
         <div title="按全部叶子任务的进度平均计算"><strong>{plan.progress}%</strong>
@@ -179,16 +184,16 @@ function Gantt({view}:{view:GanttView}){
       <button onClick={()=>setResolving(false)}>取消</button>
       {typeof changes!=="string"&&changes.size>0&&<button className="gantt-add" onClick={()=>apply({kind:"resolve"})}>确认顺延</button>}
     </div>}
-    <GanttGrid {...{plan,rows,folded,filtering,locked,scale,links,focus,active,select:setActive,locate,fold,edit:setTask,commit:apply,notice:setMessage}}/>
+    <GanttGrid {...{plan,rows,folded,filtering,locked,scale,links,focus,active,select:setActive,locate,fold,edit:setTask,commit:apply,notice:setMessage,editable:view.editable,refs:source?.refs}}/>
     <footer className="gantt-footer">
       <span>{rows.length} / {plan.rows.length} 行</span>
       <span className="gantt-legend"><i/>任务 <b/>里程碑 <em/>汇总</span>
       <output role="status">{message||(locked?"当前项目为只读":selected?
         [selected.topic.text,selected.topic.task?.owner,selected.start,selected.finish!==selected.start&&selected.finish,selected.status,selected.progress+"%"].filter(Boolean).join(" · "):
         "点击名称编辑，拖动任务条改期，拖动两端调整工期")}</output>
-      {map.kind==="mindmap"&&selected&&!locked&&<button className="gantt-locate" onClick={()=>{
+      {(source||map.kind==="mindmap")&&selected&&!locked&&<button className="gantt-locate" onClick={()=>{
         if(!view.locate(selected.topic.id))setMessage("任务当前无法定位。");
-      }}>定位到脑图</button>}
+      }}>{source?"定位来源":"定位到脑图"}</button>}
     </footer>
     {task&&<GanttTaskDialog plan={plan} target={task} close={()=>setTask(undefined)} commit={commit}/>}
   </div>;

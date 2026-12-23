@@ -1,7 +1,7 @@
 import {gridPoint,gridSize,localToWorld,worldToScreen} from "../core/geometry.ts";
 import type {Box,Camera,Point} from "../core/geometry.ts";
 import {gridTarget,type CanvasGrid} from "../scene/canvas-grid.ts";
-import {isCard,type BoardObject,type Id,type TextObject,type VectorPath} from "../core/document.ts";
+import {isCard,isGantt,type BoardObject,type Id,type TextObject,type VectorPath} from "../core/document.ts";
 import {minimumCalendarBox} from "../features/calendar.ts";
 import {ganttMinimum} from "../features/gantt-chart.ts";
 import {SECTION_MIN} from "../core/section.ts";
@@ -114,6 +114,7 @@ export function resizeAroundOpposite(box:Box,corner:ResizeHandle,delta:Point,loc
 }
 
 function minimumSize(item:Resizable){
+  if(isGantt(item))return ganttMinimum;
   return item.kind==="gantt"?ganttMinimum:item.kind==="calendar"?minimumCalendarBox:item.kind==="attachment"?PREVIEW_MIN:item.kind==="section"?SECTION_MIN:item.kind==="table"?{width:item.cells[0].length*32,height:item.cells.length*24}:
     isCard(item)?{width:minimumCardWidth(item.content.kind),height:48}:{width:8,height:8};
 }

@@ -12,7 +12,7 @@ import {newComponent,presets,type InsertKind} from "../features/components.ts";
 import {AssetVault} from "../features/image-assets.ts";
 import {createSection} from "../features/sections.ts";
 import {createTable} from "../features/table.ts";
-import {createGantt} from "../features/gantt-overview.ts";
+import {createBoardGantt} from "../features/gantt-chart.ts";
 import {encodeProjectArchive,readProjectArchive} from "../platform/project-archive.ts";
 import {setDefaultFont} from "../platform/text-metrics.ts";
 import {CanvasView} from "../renderers/canvas2d/canvas.ts";
@@ -64,7 +64,7 @@ test("ordinary drawings opt in, programmable controls, Gantt and tables retain i
   Object.defineProperty(globalThis,"document",{configurable:true,value:{createElement:()=>({getContext:()=>context})}});
   t.after(()=>{Reflect.deleteProperty(globalThis,"document");});
   const controls=Object.keys(presets).map(k=>newComponent(k as InsertKind,"ctl-"+k,at));
-  const table=createTable(at),chart=createGantt(at);
+  const table=createTable(at),chart=createBoardGantt(at);
   const calendar={...createCalendar(at,"2025-05"),rotation:.2};
   const objects:BoardObject[]=[...Object.values(demo.objects),newCard("sticky",at,"便签"),newCard("markdown",at,"# 文档"),
     createSection({at,width:900,height:350}),calendar,

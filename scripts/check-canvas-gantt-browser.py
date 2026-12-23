@@ -115,6 +115,46 @@ def insert(board):
     assert abs(other["height"] * zoom - 270) <= zoom
 
 
+def board_tasks(board):
+    # An existing board binding must behave like a chart without acquiring a private row list.
+    page = board.p
+    page.set_viewport_size(dict(width=1680, height=974))
+    view = dict(kind="shape", shape="rect", id="chart", at=dict(x=0, y=0), width=1040, height=266,
+                rotation=0, cornerRadius=10, label="开馆排期", fill="#ffffff", stroke="#aba9a5", interaction=dict(version=1, kind="gantt"))
+    plan = dict(kind="mindmap", id="plan", origin=dict(x=300, y=450), layout="right", rootId="root", topics={
+        "root": dict(id="root", text="冬日书房", childIds=["a", "b"], collapsed=True),
+        "a": dict(id="a", text="布展", childIds=[], collapsed=False, date="2026-12-23", endDate="2026-12-25"),
+        "b": dict(id="b", text="开馆", childIds=[], collapsed=False, date="2026-12-28"),
+    })
+    data = helpers["project"](view, plan)
+    data["document"]["schemaVersion"] = 9
+    board.open(data)
+    field = page.locator("#gantt-cell-editor")
+    page.mouse.click(*board.at((390, 25)))
+    expect(page.locator("#mind-quick-panel")).to_contain_text("全板任务")
+    page.mouse.click(*board.at((405, 165)))
+    expect(field).to_be_focused()
+    field.fill("45")
+    field.press("Tab")
+    expect(field).to_have_value("开馆")
+    expect(page.locator("#mind-panel-topic")).to_contain_text("开馆")
+    expect(page.locator("#property-geometry")).to_have_count(0)
+    field.press("Escape")
+    board.drag(board.at((604, 165)), board.at((684, 165)))
+    row = board.objects()["plan"]["topics"]["a"]
+    assert row["task"]["progress"] == 45 and row["date"] == "2026-12-25" and row["endDate"] == "2026-12-27"
+    assert "tasks" not in board.objects()["chart"]
+    board.key("Control+z")
+    assert board.objects()["plan"]["topics"]["a"]["date"] == "2026-12-23"
+    board.key("Control+y")
+    board.key("Control+s")
+    expect(board.status).to_contain_text("已保存")
+    saved = project_payload(page.evaluate("testFiles.saves.at(-1).encoded"))
+    board.open(saved)
+    assert board.objects()["plan"]["topics"]["a"] == row
+    assert board.objects()["chart"]["interaction"] == view["interaction"]
+
+
 def schedule(board):
     page = board.p
     page.set_viewport_size(dict(width=1680, height=974))
@@ -197,7 +237,7 @@ def schedule(board):
 if __name__ == "__main__":
     QA.mkdir(exist_ok=True, parents=True)
     with sync_playwright() as pw, pw.chromium.launch(channel="chrome", headless=True) as browser:
-        for check in (insert, schedule):
+        for check in (insert, board_tasks, schedule):
             with helpers["desktop_context"](browser, ROOT / "dist/desktop") as context:
                 errors = []
                 context.on("weberror", lambda error: errors.append(str(error.error)))

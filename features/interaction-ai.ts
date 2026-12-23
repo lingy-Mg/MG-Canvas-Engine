@@ -5,7 +5,7 @@ import {bindCell} from "../core/binding-keys.ts";
 import type {CellLink,Interaction,Reference} from "../core/interactions.ts";
 import {controlStyles} from "./component-library.ts";
 import {presets} from "./components.ts";
-import {createGantt,initialGanttBox} from "./gantt-overview.ts";
+import {createBoardGantt,initialGanttBox} from "./gantt-chart.ts";
 import {footprint,variantHeight} from "./component-variants.ts";
 import {fields,commands,validInteraction} from "../core/interactions.ts";
 import type {Transaction,ChangeSet} from "../core/history.ts";
@@ -111,7 +111,7 @@ export function makeControl(id:string,op:Args):BoardObject{
   const height=op.height!==undefined?op.height:chart?initialGanttBox.height:c&&integer(width)?Math.max(52,variantHeight(c,width)):52;
   if(!integer(x)||!integer(y)||!integer(width)||!integer(height)||width<1||height<1||
     typeof label!=="string"||label.length>MAX_LABEL_LENGTH)throw new Error("检查控件名称、整数坐标和正整数尺寸");
-  return {...(chart?createGantt({x,y},id):shapePreset("process",{x,y},id)),at:{x,y},label,width,height};
+    return {...(chart?createBoardGantt({x,y},id):shapePreset("process",{x,y},id)),at:{x,y},label,width,height};
 }
 
 export function checkProgram(c:Interaction,get:Lookup,available?:Available){

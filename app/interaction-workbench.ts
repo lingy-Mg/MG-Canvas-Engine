@@ -27,7 +27,7 @@ import type {Activity,Write} from "../features/interaction-edits.ts";
 import {manage} from "./interaction-manager.ts";
 import {tableLinks} from "./interaction-table-links.ts";
 import {configure} from "./interaction-config.ts";
-import {openGantt,openChart} from "./interaction-gantt.ts";
+import {ganttSettings} from "./interaction-gantt-settings.ts";
 import {authorizeScripts,evaluateScript} from "./interaction-runner.ts";
 import {componentName} from "../features/component-catalog.ts";
 import {btn,dialog,el,input,labelled,names,row} from "./interaction-ui.ts";
@@ -60,11 +60,12 @@ export function openWorkbench(source:WorkbenchSource,request:Request){
   }
   let workbench=workbenches.get(source.editor);
   // Only legacy windows with an explicit open script need the preview runtime.
-  const item=request.kind==="gantt"&&request.id?source.editor.doc.objects[request.id]:undefined;
+  const item=request.id?source.editor.doc.objects[request.id]:undefined;
   const scripted=source.editor.programmingEnabled&&isGantt(item)&&item.interaction.command==="script"&&item.interaction.script;
   if(request.kind==="gantt-settings"||request.kind==="gantt"&&!scripted){
-    const host=workbenchHost(source);
-    openChart(host,request,applyFields(host));
+    if(request.kind==="gantt-settings"){
+      if(isGantt(item)&&!source.editor.isLocked(item.id)&&!source.editor.isHidden(item.id))ganttSettings(workbenchHost(source),item);
+    }else source.showGantt(request.point,item?.interaction,request.id,request.task);
     return workbench?.read;
   }
   // The material library works independently, including when programming
@@ -210,7 +211,7 @@ function mount(host:Host){
                 confirmed.commit();
                 if(staged.generated.length)rememberGenerated(doc,after,staged.generated);
                 d.close();
-                if(c.kind==="gantt")openChart(host,{kind:"gantt",id,point:request.point},apply);
+                if(c.kind==="gantt")host.showGantt(request.point,c,id);
                 if(staged.request){
                   const {action,attachment}=staged.request;
                   if(!host.request(action,attachment))report(tr("工作台操作在当前平台不可用，或请先结束正在进行的编辑"));
@@ -242,7 +243,7 @@ function mount(host:Host){
               if(doc!==e.doc||activation!==e.prepareInteraction||!available(id)||locks!==e.lockRevision||visibility!==e.visibilityRevision||revision!==e.history.revision)
                 throw new Error(tr("画板或权限已变化，请重新预演"));
               apply(writes,tr("执行控件脚本"));d.close();
-              if(c.kind==="gantt")openChart(host,{kind:"gantt",id,point:request.point},apply);
+              if(c.kind==="gantt")host.showGantt(request.point,c,id);
             }catch(err){d.error(err);}
           },"primary"));
         }catch(err){d.error(err);}
@@ -278,7 +279,7 @@ function mount(host:Host){
       });
     }catch(error){report((error as Error).message);}
   };
-  const gantt=(control?:Interaction)=>openGantt(host,apply,request.point,control);
+  const gantt=(control?:Interaction)=>host.showGantt(request.point,control);
   const advanced=(id?:string,seed?:Interaction)=>{
     if(id&&!isComponent(e.doc.objects[id]))return report(tr("请先选择独立组件"));
     configure({host,request:{point:request.point,id},run,seed});

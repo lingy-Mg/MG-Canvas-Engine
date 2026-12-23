@@ -1,76 +1,32 @@
 import type {BoardDocument,BoardObject,Id,Topic} from "../core/document.ts";
-import type {Field,Interaction,Reference,TaskRecord,Effect} from "../core/interactions.ts";
+import {fields,type Field,type Interaction,type Reference,type Effect} from "../core/interactions.ts";
 import type {Transaction} from "../core/history.ts";
-import {calendarDay,offsetCalendarDate,validDateRange} from "../core/calendar-date.ts";
-import {fields,validWork} from "../core/interactions.ts";
-import {enabled,gateValue,commandKind,controlField,controlSource,readField,statusNames} from "./interaction-values.ts";
+import {calendarDay,validDateRange} from "../core/calendar-date.ts";
+import {enabled,gateValue,commandKind,controlField,controlSource,readField} from "./interaction-values.ts";
 import type {Lookup} from "./interaction-values.ts";
 import {address} from "../core/binding-keys.ts";
 import type {TableCell} from "../core/table.ts";
 import {withTreeCell} from "./mindmap-table-data.ts";
 import {withTask} from "./topic-task.ts";
 import {withTopicCompletion} from "./mindmap-completion.ts";
-
-export type Write=Readonly<{target:Reference;field:Field;value:string}>;
+import {integer,offset,updateTask} from "./task-fields.ts";
 import {isComponent} from "./components.ts";
 import {entries,entry,ownerId,topicOf} from "./interaction-entries.ts";
 import {Dependencies,referenceKey as keyOf} from "./interaction-dependencies.ts";
+
+export type Write=Readonly<{target:Reference;field:Field;value:string}>;
 const fail=(message:string):never=>{throw new Error(message);};
 export const lookup=(doc:BoardDocument):Lookup=>{
   const get=(id:string)=>Object.hasOwn(doc.objects,id)?doc.objects[id]:undefined;
   return doc.scriptLibrary?Object.assign(get,{library:doc.scriptLibrary}):get;
 };
-const integer=(value:string,min:number,max:number)=>{
-  if(!/^-?\d+$/.test(value)||Number(value)<min||Number(value)>max)fail("需要 "+min+" 至 "+max+" 的整数");
-  return Number(value);
-};
-function offset(start:string,days:number){
-  return offsetCalendarDate(start,days)??fail("日期超出范围");
-}
 export function shiftDates(get:Lookup,target:Reference,days:number):Write[]{
   const start=readField(get,target,"date"),end=readField(get,target,"endDate");
   if(!start)throw new Error("请先设置开始日");
   return [{target,field:"date",value:offset(start,days)},...(end?[{target,field:"endDate" as const,value:offset(end,days)}]:[])];
 }
 type Values=Partial<Record<Field,string>>;
-function updateTask(task:TaskRecord,v:Values):TaskRecord{
-  const result={...task};
-  let done:boolean|undefined;
-  if(v.completed!==undefined){
-    if(!["true","false"].includes(v.completed))fail("完成状态应为 true 或 false");
-    done=v.completed==="true";
-  }
-  const progress=v.progress===undefined?undefined:integer(v.progress,0,100);
-  const status=v.status;
-  if(status!==undefined&&!Object.hasOwn(statusNames,status))fail("无效的任务状态");
-  if([done,status===undefined?undefined:status==="done",progress===undefined?undefined:progress===100]
-    .filter(x=>x!==undefined).some((x,_,all)=>x!==all[0])||status==="todo"&&progress)fail("完成、状态与进度冲突");
-  done??=status!==undefined?status==="done":progress===undefined?undefined:progress===100;
-  if(done===true)result.completed=true;
-  if(done===false){
-    delete result.completed;
-    if(status==="todo"||status==="active"||status==="blocked")result.stage=status;
-    else if(progress!==undefined&&result.stage!=="blocked")result.stage=progress?"active":"todo";
-    if(status==="todo")delete result.progress;
-    else if(progress!==undefined)result.progress=progress;
-  }
-  for(const key of ["owner","priority","tags"] as const){
-    if(v[key]!==undefined){if(v[key])result[key]=v[key];else delete result[key];}
-  }
-  if(v.date!==undefined){
-    if(v.date)result.date=v.date;
-    else {delete result.date;delete result.endDate;}
-  }
-  if(v.endDate!==undefined){
-    if(v.endDate)result.endDate=v.endDate;else delete result.endDate;
-  }
-  if(v.duration!==undefined){
-    if(!result.date||v.endDate!==undefined)throw new Error("设置工期需要开始日，且不能同时设置结束日");
-    result.endDate=offset(result.date,integer(v.duration,1,3652059)-1);
-  }
-  if(!validDateRange(result.date,result.endDate)||!validWork(result,true))fail("请检查日期范围和任务字段长度");
-  return result;
-}
+
 
 type GridDraft={cells:(readonly TableCell[])[];rows:Map<number,TableCell[]>};
 function applyValues(item:BoardObject,r:Reference,v:Values,topics?:Record<Id,Topic>,grids?:Map<Id,GridDraft>):BoardObject{

@@ -366,7 +366,7 @@ table.connect(pending)
 - `control.bind(check, job, "completed")` 为没有脚本和附加动作的基础控件更换绑定目标。
 - `control.create("checkbox", "已验收", 40, 120, job, "completed")` 创建绑定的复选框。`control.create("select", "状态", 40, 200, job, "status", "todo|active|blocked|done")` 创建下拉框。`control.options(list, block)` 从区域提取非空、不重复的选项，替换旧选项、显示名和匹配条件。现有值不在新列表中时取消。
 - 用 `task.create("复核", 100, 100)` 创建独立任务。`task.after(job, prior, 2)` 设置前置任务和间隔天数，`task.unlink(job)` 清除前置。用 `gantt.schedule(parent, "2027-05-01", 0, true)` 按分支顺序安排末级任务，最后两项为间隔天数和开始日是否避开周末。用 `gantt.resolve(parent)` 根据分支内的依赖顺延。
-- 「表格 → 甘特图」可放置[自带任务的排期表](Editing.md#甘特图)。要插入全板任务视图，轻量脚本沿用 `let chart = control.create("gantt", "项目排期", 100, 100)` 创建图表，默认跟随全板可见任务。用 `control.bind(chart, task, "date")` 限定范围，`content.set(chart, "交付排期")` 修改标题。
+- 「表格 → 甘特图」可放置[自带项目任务的甘特图](Editing.md#甘特图)。要让同一套甘特图显示全板任务，用 `let chart = control.create("gantt", "项目排期", 100, 100)`。默认跟随全板可见任务。用 `control.bind(chart, task, "date")` 限定范围，`content.set(chart, "交付排期")` 修改标题。
 - `table.generate(title, sample, 800, 100, 12)` 套用样板图形的外观，按行创建节点。不会复制样板的脚本和控件配置。`layout.flow(a, b, c)` 对 2 到 8 个节点应用流程布局。
 - `table.connect(title, 12)` 从标题起始格到第 12 行，顺次连接已生成的图形，跳过已存在的同向连线。用 `link.arrow(edge, "both")` 改箭头，可选 start、end、both、none。
 - 对不含表头的两列 X 和 Y 坐标，使用 `path.create(block, true)` 画闭合路径，省略 true 画开放路径。`ink.create(block, 3, "#1144AA")` 建笔迹，第三列可以提供 0 到 1 的压力。

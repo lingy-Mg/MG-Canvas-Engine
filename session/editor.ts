@@ -23,6 +23,8 @@ import {resizeTableBand} from "../features/table-geometry.ts";
 import type {TableDivider} from "../features/table-geometry.ts";
 import type {GanttObject} from "../core/gantt.ts";
 import {previewSchedule,type GanttDrag} from "../features/gantt-geometry.ts";
+import {boardSource,canEditChart,chartFor,isChart} from "../features/board-gantt.ts";
+import {boardDatePatches} from "../features/board-gantt-edits.ts";
 import type {TableObject} from "../core/table.ts";
 import { moveGridOrigin, moveObjects, movePatches, objectOrigin, planMapOrigin } from "./transform.ts";
 import {canvasGrid,gridTarget} from "../scene/canvas-grid.ts";
@@ -750,9 +752,10 @@ export class EditorSession {
     }
     const box=options&&!useHand&&!this.isLocked(options.id)&&this.picked.length===1&&this.selection===options.id?objectById(this.doc,options.id):undefined;
     if(options&&"range" in options){
-      const item=hit?objectById(this.doc,hit):undefined;
-      if(!useHand&&hit===options.id&&item?.kind==="gantt"&&!this.groupAt(hit)&&!this.isLocked(hit)&&!this.isHidden(hit)&&
-        item.tasks[options.range.index]&&options.range.step>0){
+      const raw=hit?objectById(this.doc,hit):undefined;
+      const item=isChart(raw)?chartFor(this,raw):undefined;
+      const task=item?.tasks[options.range.index];
+      if(!useHand&&hit===options.id&&item&&task&&canEditChart(this,item,task.id)&&options.range.step>0){
         this.keep([hit]);this.gesture={kind:"gantt",id,item,range:options.range,start:screen,moved:false};
         this.emit();return;
       }
@@ -1073,7 +1076,14 @@ export class EditorSession {
         }
         const label=g.kind==="gantt"?"调整甘特图排期":g.kind==="groupTransform"?(g.scaling?"等比缩放分组":"旋转分组"):g.kind==="tableBand"?(g.divider.axis==="row"?"调整表格行高":"调整表格列宽"):
           g.kind==="textWidth"?"调整文字行宽":g.kind==="pathTransform"?(g.axis?"等比缩放路径":"旋转路径"):g.kind==="rotate"?"旋转对象":g.action==="resize"?"调整对象尺寸":"移动对象";
-        change=this.apply({label,patches:movePatches(this.preview.objects)},g.kind==="pending"?g.delta:undefined);
+        if(g.kind==="gantt"&&boardSource(g.item)){
+          const next=this.preview.objects.get(g.item.id);
+          const task=next?.kind==="gantt"&&next.tasks[g.range.index];
+          if(task)try{
+            const patches=boardDatePatches(this,g.item,new Map([[task.id,task]]));
+            if(patches.length)change=this.apply({label,patches});
+          }catch(error){this.onTaskLinkError?.(error instanceof Error?error.message:String(error));}
+        }else change=this.apply({label,patches:movePatches(this.preview.objects)},g.kind==="pending"?g.delta:undefined);
         if(change&&g.kind==="groupTransform")this.rememberFrame(g.group,g.box);
       } else if (g.kind==="pending"&&g.action==="marquee" && this.marquee) {
         const result=this.marqueeSelection(hitMarquee??emptyMarquee)!;

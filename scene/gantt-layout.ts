@@ -165,7 +165,7 @@ function draw(item:GanttObject,source:GanttObject|undefined,layout:ReturnType<ty
   box(219,bottom+16,12,12,muted,0,undefined,"diamond");text(238,bottom+22,"里程碑",12,muted);
   box(311,bottom+19,21,3,muted);box(311,bottom+19,3,7,muted);box(329,bottom+19,3,7,muted);
   text(340,bottom+22,"汇总",12,muted);
-  text(left+4,bottom+22,"拖动任务条改期    ·    拖两端调工期    ·    空白处拖出排期",12,muted,500,"left",width-left-218);controls(1);
+  text(left+4,bottom+22,plan.rows.length?"拖动任务条改期    ·    拖两端调工期    ·    空白处拖出排期":"暂无任务，点「新增任务」开始排期",12,muted,500,"left",width-left-218);controls(1);
   if(plan.conflicts){text(right,bottom+22,plan.conflicts+" 项冲突   查看顺延 ›",13,alert,600,"right");controls(1);}
   if(source&&source.tasks!==item.tasks){
     const i=item.tasks.findIndex((task,index)=>task!==source.tasks[index]);

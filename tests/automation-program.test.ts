@@ -8,8 +8,7 @@ import {automationCommand} from "../features/automation-commands.ts";
 import {automationNode} from "../core/automation.ts";
 import {EditorSession} from "../session/editor.ts";
 import {objectFields} from "../core/automation-fields.ts";
-import {createGantt as createOverview} from "../features/gantt-overview.ts";
-import {createGantt} from "../features/gantt-chart.ts";
+import {createBoardGantt,createGantt} from "../features/gantt-chart.ts";
 
 await initJSEngine();
 const operations=JSON.parse(await readFile(new URL("../skills/mg-canvas-diagrams/examples/scope-orders.json",import.meta.url),"utf8"));
@@ -76,7 +75,7 @@ test("script-created bindings can be removed and reset with a new set of default
   assert.equal(objectFields(session.doc.objects.amount).value,"4");
 });
 
-for(const chart of [{...createGantt({x:25,y:40}),id:"chart"},createOverview({x:25,y:40},"chart")])
+  for(const chart of [{...createGantt({x:25,y:40}),id:"chart"},createBoardGantt({x:25,y:40},"chart")])
 test(`JavaScript reads and edits a Gantt ${chart.kind} without changing its tasks`,()=>{
   const {session,apply}=setup();
   assert(session.commitEdit({label:"排期",patches:[{op:"putObject",value:chart}]},session.generation));

@@ -3,6 +3,7 @@ import {GANTT_TEXT_LIMIT,GANTT_TITLE_LIMIT,type GanttObject} from "../core/gantt
 import {MAX_OWNER_LENGTH} from "../core/topic-task.ts";
 import {commitChart,ganttPlan} from "../features/gantt.ts";
 import {cellAction,localToday} from "../features/gantt-chart.ts";
+import {canEditChart,chartFor,currentChart,isChart} from "../features/board-gantt.ts";
 import {chartLayout,ganttColumns,ganttFrame,type ChartHit} from "../features/gantt-geometry.ts";
 import {durationDays} from "../features/mindmap-schedule.ts";
 import type {EditorSession} from "../session/editor.ts";
@@ -21,7 +22,8 @@ export function chartCursor(hit:ChartHit|undefined){
 
 /** The input overlays one drawn cell. The task form is reserved for detailed edits. */
 export function canvasGanttEditor(editor:EditorSession,ui:WorkspaceUI,canvas:HTMLCanvasElement,input:HTMLInputElement,
-    signal:AbortSignal,expand:(item:GanttObject,resolve:boolean)=>void,notice:(message:string)=>void,save:()=>void){
+    signal:AbortSignal,expand:(item:GanttObject,resolve:boolean)=>void,notice:(message:string)=>void,save:()=>void,
+    selectRow:(id:string,taskId:string)=>void){
   let draft:Draft|undefined;
   function place(){
     if(!draft)return;
@@ -64,9 +66,10 @@ export function canvasGanttEditor(editor:EditorSession,ui:WorkspaceUI,canvas:HTM
     cancel();return true;
   }
   function tap(item:GanttObject,hit:ChartHit){
-    if(item!==editor.doc.objects[item.id]||editor.busy||editor.selection!==item.id||editor.isLocked(item.id)||editor.groupAt(item.id))return;
+    if(!currentChart(editor,item)||editor.busy||editor.selection!==item.id||editor.isLocked(item.id)||editor.groupAt(item.id))return;
     const {index}=hit,task=item.tasks[index],generation=editor.generation;
     if(hit.kind==="open"){expand(item,!!hit.resolve);return;}
+    if(!canEditChart(editor,item,task?.id)){notice("任务已锁定或当前只读。");return;}
     if(hit.kind==="cell"){edit(item,hit);return;}
     if(hit.kind==="complete"){
       const row=chartLayout(item).plan.rows[index];
@@ -91,14 +94,16 @@ export function canvasGanttEditor(editor:EditorSession,ui:WorkspaceUI,canvas:HTM
     if(event.key==="Escape")cancel();
     else if(!finish())return;
     if(event.key==="Tab"){
-      const next=editor.doc.objects[item.id],step=event.shiftKey?-1:1;
-      if(next?.kind==="gantt"&&hit.index>=0){
+      const raw=editor.doc.objects[item.id],step=event.shiftKey?-1:1;
+      if(isChart(raw)&&hit.index>=0){
+        const next=chartFor(editor,raw);
         let i=hit.index*ganttColumns.length+(hit.field==="add"?0:ganttColumns.findIndex(c=>c.field===hit.field));
         const rows=chartLayout(next).plan.rows;
         for(i+=step;i>=0&&i<rows.length*ganttColumns.length;i+=step){
           const index=Math.floor(i/ganttColumns.length),column=ganttColumns[i%ganttColumns.length];
-          if(column.field==="progress"&&rows[index].topic.childIds.length||
+          if(!canEditChart(editor,next,rows[index].topic.id)||column.field==="progress"&&rows[index].topic.childIds.length||
             rows[index].summary&&["date","duration"].includes(column.field))continue;
+          selectRow(next.id,rows[index].topic.id);
           edit(next,{kind:"cell",field:column.field,index,x:column.x,y:ganttFrame.top+index*ganttFrame.row,
             w:column.right-column.x,h:ganttFrame.row});return;
         }
