@@ -5,7 +5,7 @@ from pathlib import Path
 
 from project_test_utils import project_payload
 from playwright.sync_api import expect, sync_playwright
-from workspace_browser_controls import open_header_disclosure, open_menu_group, open_mind_section, set_workspace_theme
+from workspace_browser_controls import professional_context, open_header_disclosure, open_menu_group, open_mind_section, set_workspace_theme
 
 
 def check(page, preview, shots):
@@ -426,8 +426,9 @@ def check(page, preview, shots):
     commands = workbench.locator(".mind-outline-commands")
     assert commands.evaluate("e => e.scrollWidth <= e.clientWidth + 1")
     button("大纲").focus()
-    page.keyboard.press("Tab")
-    expect(page.locator("#toggle-mind-properties")).to_be_focused()
+    for selector in ("#mind-gantt", "#toggle-mind-properties"):
+        page.keyboard.press("Tab")
+        expect(page.locator(selector)).to_be_focused()
     for control in commands.locator("button:enabled:visible").all():
         page.keyboard.press("Tab")
         expect(control).to_be_focused()
@@ -456,10 +457,12 @@ def check(page, preview, shots):
     touch.send("Emulation.setTouchEmulationEnabled", {"enabled": True, "maxTouchPoints": 1})
     for width in (320, 360, 390):
         page.set_viewport_size({"width": width, "height": 760})
-        assert workbench.evaluate("""el => [...el.querySelectorAll('button,select,.mind-outline-check')].every(control=>{
-          const box=control.getBoundingClientRect();
-          return !box.width || box.width>=44 && box.height>=44 && box.left>=0 && box.right<=innerWidth;
-        })"""), width
+        targets = workbench.locator("button:visible, select:visible, .mind-outline-check:visible")
+        for control in targets.all():
+            control.scroll_into_view_if_needed()
+            bounds = control.bounding_box()
+            assert bounds["width"] >= 44 and bounds["height"] >= 44, (width, bounds)
+            assert 0 <= bounds["x"] <= width - bounds["width"], (width, bounds)
     screenshot("outline-touch")
     caption = row("archive").locator(".mind-outline-caption")
     caption.scroll_into_view_if_needed()
@@ -719,4 +722,4 @@ if __name__ == "__main__":
     parser.add_argument("--shots", type=Path)
     args = parser.parse_args()
     with sync_playwright() as pw, pw.chromium.launch(channel="chrome") as browser:
-        check(browser.new_page(viewport={"width":1440,"height":900}), args.preview, args.shots)
+        check(professional_context(browser, viewport={"width":1440,"height":900}).new_page(), args.preview, args.shots)

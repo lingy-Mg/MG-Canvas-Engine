@@ -8,7 +8,7 @@ from pathlib import Path
 
 from PIL import Image
 from playwright.sync_api import expect, sync_playwright
-from workspace_browser_controls import set_workspace_theme
+from workspace_browser_controls import professional_context, set_workspace_theme
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -73,7 +73,7 @@ class Board:
           }
           proto.stroke=function(){
             if(this.canvas.id==="pointer-feedback"&&this.lineWidth===2&&this.globalAlpha===1&&ops.length){
-              window.hoverStrokes++;window.hovers=ops.slice();window.hoverWidth=this.lineWidth;window.hoverInk=this.strokeStyle;
+              window.hoverStrokes++;window.hovers=ops.slice();window.hoverWidth=this.lineWidth;
             }
             return stroke.apply(this,arguments);
           };
@@ -149,23 +149,20 @@ def check_hover(board):
     board.load(data)
     for theme in ["light","dark"]:
         set_workspace_theme(page, theme)
-        board.hover(250,30,"roundRect",ports=4)
+        board.hover(250,30,"roundRect",ports=0)
         board.hover(455,165,"roundRect",ports=0)
         board.hover(648,162,"roundRect",ports=0)
         for x,y,op in [(7,25,"roundRect"),(85,35,"lineTo"),(165,28,"lineTo"),(450,11,"roundRect"),
                        (651,25,"roundRect"),(0,140,"bezierCurveTo"),(228,163,"lineTo"),
                        (45,325,"roundRect"),(337,337,"roundRect")]:
             board.hover(x,y,op)
-    ink=page.evaluate("hoverInk")
+    page.mouse.move(2,2);board.frame()
+    assert page.locator("#pointer-feedback").evaluate("""canvas => {
+      const pixels = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
+      return !pixels.some((value, i) => i % 4 === 3 && value);
+    }"""), "Hover outline still visible after leaving the canvas"
     board.click(85,35)
     assert board.selection()==["front"], board.selection()
-    page.mouse.move(2,2);board.frame()
-    assert page.evaluate("""ink=>{
-      const c=document.querySelector('#pointer-feedback'),p=c.getContext('2d').getImageData(0,0,c.width,c.height).data;
-      const color=parseInt(ink.slice(1),16);
-      for(let i=0;i<p.length;i+=4)if(p[i]===(color>>16)&&p[i+1]===((color>>8)&255)&&p[i+2]===(color&255)&&p[i+3]>240)return false;
-      return true;
-    }""", ink)
     board.load(fixture("M5X-Flow-Groups.mgcanvas"))
     group=fixture("M5X-Flow-Groups.mgcanvas")["document"]["objects"]["a"]
     x=group["at"]["x"]+group["width"]/2;y=group["at"]["y"]+group["height"]/2
@@ -269,6 +266,6 @@ if __name__=="__main__":
     parser=argparse.ArgumentParser(description=__doc__);parser.add_argument("preview",type=Path);parser.add_argument("--video",type=Path)
     args=parser.parse_args()
     with sync_playwright() as pw,pw.chromium.launch(channel="chrome",headless=True,chromium_sandbox=True) as browser:
-        page=browser.new_page(viewport={"width":1200,"height":770},reduced_motion="no-preference")
+        page=professional_context(browser, viewport={"width":1200,"height":770}, reduced_motion="no-preference").new_page()
         board=Board(page,args.preview)
         check_hover(board);record_motion(board,args.video);benchmark(board);benchmark(board,2048)

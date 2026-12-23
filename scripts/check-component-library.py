@@ -2,11 +2,12 @@
 from datetime import date, timedelta
 from pathlib import Path
 import json
-import runpy
+import re
 import subprocess
 import sys
 import tempfile
 from playwright.sync_api import expect, sync_playwright
+from workspace_browser_controls import professional_context
 
 ROOT=Path(__file__).resolve().parents[1]
 OUT=ROOT/"dist/qa/controls-plus"
@@ -16,8 +17,369 @@ def run(*args):
     return json.loads(subprocess.check_output(args,cwd=ROOT,encoding="utf8"))
 
 
-def widget(page,key):
+def widget(page, key):
     return page.locator(f'.mc-widget[data-id="{key}"]')
+
+
+def face(page, key):
+    return widget(page, key).locator(".mc-face")
+
+
+def saved(page, key, value):
+    page.wait_for_function("""async ([id, expected]) => {
+        const result = await mgCanvasTools.callTool('canvas_read', {detail: 'full', ids: [id]});
+        return (result.structuredContent.objects[0].object.interaction.value ?? '') === expected;
+    }""", arg=[key, str(value)], polling=80)
+
+
+def inputs(page):
+    def field(key):
+        return face(page, key).locator("input").first
+
+    search = field("search")
+    expect(search).to_have_attribute("type", "search")
+    search.fill("交互验收")
+    search.press("Enter")
+    saved(page, "search", "交互验收")
+    face(page, "search").locator(".mc-clear").click()
+    saved(page, "search", "")
+    expect(search).to_be_focused()
+
+    for key, value in [("email", "demo@example.com"), ("url", "https://example.org/boards"),
+                       ("tel", "+1 202-555-0100"), ("time", "16:45"),
+                       ("datetime", "2027-01-17T10:30"), ("month", "2027-04"), ("week", "2027-W06")]:
+        entry = field(key)
+        expect(entry).to_have_attribute("type", "datetime-local" if key == "datetime" else key)
+        if key in ("email", "url"):
+            entry.fill("not-an-address")
+            assert not entry.evaluate("n=>n.validity.valid"), key
+        entry.fill(value)
+        entry.blur()
+        saved(page, key, value)
+
+    picker = face(page, "color").locator('input[type="color"]')
+    hex_field = face(page, "color").locator('input[type="text"]')
+    hex_field.fill("#25a")
+    hex_field.press("Enter")
+    saved(page, "color", "#2255AA")
+    expect(picker).to_have_value("#2255aa")
+    picker.fill("#aabbcc")
+    saved(page, "color", "#AABBCC")
+    expect(hex_field).to_have_value("#AABBCC")
+
+    # Exercise a local example only, including leading zeroes and keyboard navigation.
+    digits = face(page, "otp").locator("input")
+    expect(digits).to_have_count(6)
+    digits.first.focus()
+    page.keyboard.type("012")
+    saved(page, "otp", "")
+    expect(digits.nth(3)).to_be_focused()
+    page.keyboard.press("Backspace")
+    expect(digits.nth(2)).to_be_focused()
+    page.keyboard.type("2345")
+    saved(page, "otp", "012345")
+    digits.last.press("ArrowLeft")
+    expect(digits.nth(4)).to_be_focused()
+    digits.nth(4).press("Home")
+    expect(digits.first).to_be_focused()
+    digits.first.click()
+    page.keyboard.type("9")
+    saved(page, "otp", "912345")
+
+    draft = field("tags")
+    draft.fill("复核")
+    draft.evaluate("""n=>n.dispatchEvent(new KeyboardEvent('keydown',
+        {key:'Enter',isComposing:true,bubbles:true,cancelable:true}))""")
+    expect(face(page, "tags").locator(".mc-chip")).to_have_count(2)
+    draft.press("Enter")
+    saved(page, "tags", "设计、开发、复核")
+    expect(draft).to_be_focused()
+    draft.fill("设计")
+    draft.press("Enter")
+    expect(face(page, "tags").locator(".mc-chip")).to_have_count(3)
+    draft.press("Backspace")
+    saved(page, "tags", "设计、开发")
+    expect(face(page, "tags").locator(".mc-chip")).to_have_count(2)
+    draft.fill("交付")
+    draft.blur()
+    saved(page, "tags", "设计、开发、交付")
+    expect(face(page, "tags").locator(".mc-chip")).to_have_count(3)
+    draft.press("ArrowLeft")
+    expect(face(page, "tags").locator(".mc-chip button").last).to_be_focused()
+    page.keyboard.press("Delete")
+    saved(page, "tags", "设计、开发")
+    expect(face(page, "tags").locator(".mc-chip")).to_have_count(2)
+
+    text = face(page, "count").locator("textarea")
+    text.fill("图😀")
+    expect(face(page, "count").locator("small")).to_have_text(re.compile(r"^2\b"))
+    text.press("Control+Enter")
+    saved(page, "count", "图😀")
+    code = face(page, "code").locator("textarea")
+    expect(code).to_have_css("font-family", re.compile("monospace"))
+    snippet = "let total = 3\n  // 仅示例"
+    code.fill(snippet)
+    code.press("Control+Enter")
+    saved(page, "code", snippet)
+
+
+def required_multi(page):
+    # Configure four live instances with the same last remaining selection.
+    ids=["multisegmentedcolumn","multisegmented","dropdown","transfer"]
+    def read():
+        return page.evaluate("""async ids => {
+            const data=(await mgCanvasTools.callTool("canvas_read",{detail:"full",ids})).structuredContent;
+            return {revision:data.revision, configs:Object.fromEntries(
+                data.objects.map(({object})=>[object.id,object.interaction]))};
+        }""",ids)
+    result=page.evaluate("""async ({revision,configs}) => {
+        const operations=Object.entries(configs).map(([id,c])=>({
+            op:"configureInteraction",id,config:{...c,value:"设计",settings:{...c.settings,
+                variant:id==="multisegmentedcolumn"?"default":c.settings.variant,required:true}}
+        }));
+        return (await mgCanvasTools.callTool("canvas_edit",{
+            operationId:"required-multi-test",baseRevision:revision,operations
+        })).structuredContent;
+    }""",read())
+    assert result["ok"],result
+    normal,segmented,dropdown,transfer=[widget(page, key) for key in ids]
+    expect(normal.locator(".mc-options")).to_be_visible()
+    before=read()
+    for control in [normal,segmented]:
+        last=control.get_by_label("设计")
+        last.click()
+        expect(last).to_be_checked()
+        last.press("Space")
+        expect(last).to_be_checked()
+    expect(transfer.get_by_role("button",name="移出设计")).to_be_disabled()
+    remove=dropdown.get_by_role("button",name="移除设计")
+    expect(remove).to_be_disabled()
+    search=dropdown.get_by_role("combobox")
+    search.click()
+    selected=dropdown.get_by_role("option",name="设计")
+    selected.click()
+    expect(selected).to_have_attribute("aria-selected","true")
+    search.press("Backspace")
+    expect(selected).to_have_attribute("aria-selected","true")
+    search.press("Escape")
+    expect(remove).to_be_disabled()
+    assert read()==before, "A rejected deselection must not mutate the document or its revision"
+    for control in [normal,segmented]:
+        control.get_by_label("开发").check()
+        control.get_by_label("设计").uncheck()
+    transfer.get_by_role("button",name="移入开发").click()
+    transfer.get_by_role("button",name="移出设计").click()
+    search.click()
+    dropdown.get_by_role("option",name="开发").click()
+    expect(remove).to_be_enabled()
+    search.press("Escape")
+    remove.click()
+    expect(dropdown.get_by_role("button",name="移除开发")).to_be_disabled()
+    assert {c["value"] for c in read()["configs"].values()}=={"开发"}
+
+
+def choices(page):
+    def popup(key):
+        return widget(page, key).get_by_role("listbox")
+
+    combo=widget(page, "combobox").get_by_role("combobox")
+    expect(combo).to_have_value("设计")
+    combo.click()
+    expect(popup("combobox")).to_be_visible()
+    # The list must be in the top layer and anchored in screen pixels after zoom.
+    anchor=widget(page, "combobox").locator(".mc-picker").bounding_box()
+    box=popup("combobox").bounding_box()
+    assert min(abs(box["y"]-anchor["y"]-anchor["height"]),abs(box["y"]+box["height"]-anchor["y"]))<6
+    assert popup("combobox").evaluate("""n=>{
+        const b=n.getBoundingClientRect();
+        return n.contains(document.elementFromPoint(b.x+25,b.y+b.height-14));
+    }""")
+    combo.fill("没有此项")
+    expect(popup("combobox")).to_contain_text("没有匹配")
+    combo.press("Enter")
+    expect(combo).to_have_attribute("aria-expanded","true")
+    combo.press("Escape")
+    expect(combo).to_have_value("设计")
+    combo.fill("开")
+    expect(popup("combobox").get_by_role("option")).to_have_count(1)
+    combo.press("Enter")
+    expect(combo).to_have_value("开发")
+    combo.click()
+    combo.press("Home")
+    combo.press("ArrowDown")
+    combo.press("Enter")
+    expect(combo).to_have_value("设计")
+    combo.click()
+    popup("combobox").get_by_role("option",name="验收").click()
+    expect(combo).to_have_value("验收")
+    widget(page, "combobox").get_by_role("button",name="清空选择").click()
+    expect(combo).to_have_value("")
+    widget(page, "combobox").get_by_role("button",name="展开选项").click()
+    popup("combobox").get_by_role("option",name="设计").click()
+    expect(combo).to_have_value("设计")
+    listing=widget(page, "listbox").get_by_role("listbox")
+    listing.select_option(label="计划")
+    expect(listing).to_have_value("计划")
+    tabs=widget(page, "tabs")
+    tabs.get_by_role("tab",name="设计").press("ArrowRight")
+    expect(tabs.get_by_role("tab",name="开发")).to_have_attribute("aria-selected","true")
+    tabs.get_by_role("tab",name="开发").press("End")
+    expect(tabs.get_by_role("tab",name="验收")).to_have_attribute("aria-selected","true")
+    for key,current in [("steps","step"),("breadcrumb","page")]:
+        group=widget(page, key)
+        first=group.get_by_role("button",name="计划")
+        first.click()
+        expect(first).to_have_attribute("aria-current",current)
+        first.press("ArrowRight")
+        page.keyboard.press("Enter")
+        expect(group.get_by_role("button",name="设计")).to_have_attribute("aria-current",current)
+    picker=widget(page, "dropdown")
+    search=picker.get_by_role("combobox")
+    search.click()
+    search.fill("计")
+    search.press("Enter")
+    expect(picker.get_by_role("button",name="移除计划")).to_be_visible()
+    expect(popup("dropdown")).to_be_visible()
+    popup("dropdown").get_by_role("option",name="验收").click()
+    expect(picker.get_by_role("button",name="移除验收")).to_be_visible()
+    search.press("Escape")
+    picker.get_by_role("button",name="移除设计").click()
+    expect(picker.get_by_role("button",name="移除设计")).to_have_count(0)
+    search.press("Backspace")
+    expect(picker.get_by_role("button",name="移除验收")).to_have_count(0)
+    search.press("Escape")
+    transfer=widget(page, "transfer")
+    transfer.get_by_role("button",name="移入计划").click()
+    expect(transfer.get_by_role("button",name="移出计划")).to_be_visible()
+    transfer.get_by_role("button",name="移出计划").press("Enter")
+    expect(transfer.get_by_role("button",name="移入计划")).to_be_visible()
+    radio=widget(page, "radiosegmented")
+    radio.get_by_label("计划").check()
+    expect(radio.locator("input:checked")).to_have_count(1)
+    radio.get_by_label("计划").press("ArrowRight")
+    expect(radio.get_by_label("设计")).to_be_checked()
+    multi=widget(page, "multisegmented")
+    multi.get_by_label("计划").check()
+    expect(multi.locator("input:checked")).to_have_count(3)
+    multi.get_by_label("验收").press("Space")
+    expect(multi.locator("input:checked")).to_have_count(4)
+    tree=widget(page, "tree")
+    east=tree.get_by_role("treeitem",name="华东")
+    expect(east).to_have_attribute("aria-expanded","true")
+    east.press("ArrowLeft")
+    expect(east).to_have_attribute("aria-expanded","false")
+    south=tree.get_by_role("treeitem",name="华南")
+    south.press("ArrowRight")
+    expect(south).to_have_attribute("aria-expanded","true")
+    tree.get_by_role("treeitem",name="深圳").click()
+    leaf=tree.get_by_role("treeitem",name="南山")
+    leaf.click()
+    expect(leaf).to_have_attribute("aria-selected","true")
+    levels=widget(page, "cascader").locator("select")
+    expect(levels).to_have_count(3)
+    levels.nth(0).select_option(label="华南")
+    expect(levels).to_have_count(2)
+    levels.nth(1).select_option(label="广州")
+    levels.nth(2).select_option(label="天河")
+    expect(levels.nth(2).locator("option:checked")).to_have_text("天河")
+    combo.press("F2")
+    panel=page.locator(".mc-panel")
+    state=panel.get_by_label("状态",exact=True)
+    state.select_option("readOnly")
+    expect(combo).not_to_be_editable()
+    combo.click()
+    expect(combo).to_have_attribute("aria-expanded","false")
+    state.select_option("disabled")
+    expect(combo).to_be_disabled()
+    state.select_option("normal")
+    expect(combo).to_be_enabled()
+    panel.get_by_role("button",name="关闭组件属性").click()
+    assert not page.locator(".mc-pick-list:popover-open").count()
+    required_multi(page)
+
+
+def indicators(page):
+    for kind in ("rating", "hearts"):
+        scores = face(page, kind).get_by_role("radio")
+        expect(scores).to_have_count(5)
+        expect(scores.nth(2)).to_be_checked()
+        scores.last.click()
+        saved(page, kind, 5)
+        expect(scores.last).to_be_checked()
+        scores.last.press("ArrowLeft")
+        saved(page, kind, 4)
+        expect(scores.nth(3)).to_be_checked()
+        scores.nth(2).click()
+        saved(page, kind, 3)
+        expect(scores.nth(2)).to_be_checked()
+        scores.nth(2).click()
+        saved(page, kind, 0)
+        expect(face(page, kind).locator("input:checked")).to_have_count(0)
+        scores.nth(2).click()
+        saved(page, kind, 3)
+
+    pages = face(page, "pagination")
+    current = pages.locator('[aria-current="page"]')
+    expect(current).to_have_text("3")
+    pages.get_by_role("button", name="下一页").click()
+    expect(current).to_have_text("4")
+    current.press("End")
+    saved(page, "pagination", 12)
+    expect(current).to_have_text("12")
+    expect(pages.get_by_role("button", name="下一页")).to_be_disabled()
+    current.press("Home")
+    expect(pages.get_by_role("button", name="上一页")).to_be_disabled()
+    pages.get_by_role("button", name="第 3 页", exact=True).click()
+    expect(current).to_have_text("3")
+
+    pager = face(page, "pager")
+    field = pager.get_by_role("spinbutton")
+    field.fill("12")
+    field.press("Enter")
+    saved(page, "pager", 12)
+    expect(pager.get_by_role("button", name="下一页")).to_be_disabled()
+    pager.get_by_role("button", name="上一页").click()
+    expect(field).to_have_value("11")
+    field.fill("3")
+    field.press("Enter")
+    expect(field).to_have_value("3")
+
+    marked = face(page, "ticks")
+    marked.locator(".mc-marks button").last.click()
+    saved(page, "ticks", 100)
+    expect(marked.get_by_role("slider")).to_have_value("100")
+    expect(marked.locator("output")).to_contain_text("100")
+    vertical = face(page, "vertical").get_by_role("slider")
+    expect(vertical).to_have_attribute("aria-orientation", "vertical")
+    rect = vertical.bounding_box()
+    assert rect["height"] > rect["width"] * 2, rect
+    vertical.press("End")
+    saved(page, "vertical", 100)
+    expect(vertical).to_have_value("100")
+    vertical.press("ArrowDown")
+    saved(page, "vertical", 99)
+    vertical.press("ArrowUp")
+    expect(vertical).to_have_value("100")
+
+    for kind in ("dashboard", "striped"):
+        expect(face(page, kind).locator("progress")).to_have_attribute("value", "68")
+        expect(face(page, kind).locator(".mc-amount")).to_have_text("68%")
+    expect(face(page, "dashboard").locator(".mc-gauge path")).to_have_count(2)
+    expect(face(page, "badge").locator(".mc-indicator-text")).to_be_visible()
+    expect(face(page, "alert").get_by_role("status")).to_be_visible()
+    expect(face(page, "avatar").locator(".mc-avatar")).to_be_visible()
+    expect(face(page, "spinner").locator(".mc-spinner")).to_be_visible()
+    expect(face(page, "skeleton").locator(".mc-bones i")).to_have_count(3)
+    expect(face(page, "statistic").locator(".mc-indicator-text")).to_be_visible()
+
+    disclosure = face(page, "collapse").locator("button[aria-expanded]")
+    content = face(page, "collapse").locator(".mc-indicator-text")
+    expect(content).to_be_hidden()
+    disclosure.click()
+    expect(content).to_be_visible()
+    expect(disclosure).to_have_attribute("aria-expanded", "true")
+    disclosure.press("Enter")
+    expect(content).to_be_hidden()
 
 
 def actions(page):
@@ -203,8 +565,7 @@ def shelf(page):
 
 def touch_shelf(browser,html):
     for width,height in [(390,844),(860,680),(1280,720)]:
-        page=browser.new_page(viewport={"width":width,"height":height},has_touch=True)
-        page.context.set_offline(True)
+        page=professional_context(browser, viewport={"width":width,"height":height}, has_touch=True, offline=True).new_page()
         page.set_default_timeout(5000)
         page.goto(html.as_uri())
         expect(page.locator(".mc-widget")).to_have_count(9)
@@ -219,7 +580,7 @@ def touch_shelf(browser,html):
         tray.get_by_role("button",name="层级选择").tap()
         page.touchscreen.tap(width/2,150)
         expect(page.locator(".mc-widget.selected .mc-cascader")).to_be_visible()
-        page.close()
+        page.context.close()
     print("Touch shelf placement OK at 390, 860 and 1280 CSS pixels",flush=True)
 
 
@@ -230,8 +591,7 @@ def review(browser,folder):
     assert report["verified"] and not report["audit"]["total"],report["audit"]
     html=board.with_suffix(".html")
     run("node","scripts/mgcanvas.mjs","preview","--file",board,"--out",html)
-    page=browser.new_page(viewport={"width":1440,"height":920})
-    page.context.set_offline(True)
+    page=professional_context(browser, viewport={"width":1440,"height":920}, offline=True).new_page()
     page.set_default_timeout(5000)
     errors=[]
     page.on("pageerror",lambda err:errors.append(str(err)))
@@ -262,7 +622,7 @@ def review(browser,folder):
     expect(phase.get_by_role("tab",name="开发")).to_have_attribute("aria-selected","true")
     expect(widget(page,"summary").locator("progress")).to_have_attribute("value","80")
     assert not errors,errors
-    page.close()
+    page.context.close()
     touch_shelf(browser,html)
     print("Table, tabs, rating, transfer, progress, reverse WebMCP edit and single undo OK",flush=True)
 
@@ -290,8 +650,7 @@ def check():
             errors=[]
             def gallery():
                 # A reload restores the draft, including controls placed in shelf().
-                page=browser.new_page(viewport={"width":2220,"height":1670},color_scheme=theme)
-                page.context.set_offline(True)
+                page=professional_context(browser, viewport={"width":2220,"height":1670}, color_scheme=theme, offline=True).new_page()
                 page.set_default_timeout(5000)
                 page.on("pageerror",lambda error:errors.append(str(error)))
                 page.goto(offline.as_uri())
@@ -303,14 +662,13 @@ def check():
             for fn in [states,actions,shelf]:
                 fn(page)
                 print(theme,fn.__name__,"OK",flush=True)
-            for name in ["extra-inputs","choice-controls","extra-indicators"]:
-                page.close()
+            for exercise in (inputs, choices, indicators):
+                page.context.close()
                 page=gallery()
-                exercise=runpy.run_path(str(ROOT/f"scripts/check-{name}.py"))["exercise"]
                 exercise(page)
-                print(theme,name,"OK",flush=True)
+                print(theme,exercise.__name__,"OK",flush=True)
             assert not errors,errors
-            page.close()
+            page.context.close()
         browser.close()
 
 

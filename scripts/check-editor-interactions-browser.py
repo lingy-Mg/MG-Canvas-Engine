@@ -6,7 +6,7 @@ from pathlib import Path
 
 from playwright.sync_api import expect, sync_playwright
 from project_test_utils import project_payload
-from workspace_browser_controls import open_object_section
+from workspace_browser_controls import expand_settings, open_header_disclosure, open_object_section, professional_context
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -857,6 +857,7 @@ def timeline_close(board):
     if not p.locator("#mind-timeline-dialog").count():
         raise AssertionError("timeline-close requires the timeline date dialog in the tested build")
     p.locator("#desktop-settings-open").click()
+    expand_settings(p)
     settings = p.get_by_role("dialog",name="设置")
     settings.get_by_role("button", name="保存与恢复").click()
     settings.get_by_role("radio",name="询问保存位置").check()
@@ -1076,8 +1077,7 @@ def select_all_focus(board):
     p.keyboard.press("Control+z")
     assert board.objects() == original
 
-    view = p.locator("#diagnostics-toggle")
-    view.click()
+    view = open_header_disclosure(p, "diagnostics")
     expect(p.locator("#view-settings")).to_be_visible()
     select_all_blocked(p,"视图菜单打开")
     heading = p.locator("#view-settings-title")
@@ -1318,8 +1318,9 @@ def custom_shortcuts(board):
         expect(dialog).to_have_count(0)
         if desktop:
             p.locator("#desktop-settings-open").click()
-        elif p.locator("#diagnostics").get_attribute("open") is None:
-            p.locator("#diagnostics-toggle").click()
+            expand_settings(p)
+        else:
+            open_header_disclosure(p, "diagnostics")
         p.get_by_role("button", name="创作与输入", exact=True).click()
         p.locator(".shortcut-entry:visible").click()
         expect(dialog).to_be_visible()
@@ -1429,6 +1430,12 @@ def custom_shortcuts(board):
     expect(p.locator("#tool-table")).to_have_attribute("aria-pressed","true")
     board.key("v")
     board.open(project(mind()))
+    if desktop:
+        # Check explicit save before edits can trigger an automatic one.
+        assert p.evaluate("testFiles.saves.length") == 0
+        board.key("F9")
+        p.wait_for_function("() => testFiles.saves.length === 1")
+        expect(board.status).to_have_text("已保存到工程文件")
     board.label("回归根主题")
     # Keep the test completely off the system clipboard and count both routes.
     p.evaluate("""() => {
@@ -1469,15 +1476,7 @@ def custom_shortcuts(board):
     board.key("F7")
     assert len(board.objects()["map"]["topics"])==4
     board.key("Escape")
-    if desktop:
-        board.key("F9")
-        # Poll from the test so CSP never needs to evaluate a string predicate.
-        for _ in range(60):
-            if p.evaluate("testFiles.saves.length"):
-                break
-            board.frame()
-        assert p.evaluate("testFiles.saves.length")==1
-    else:
+    if not desktop:
         zoom = board.read()["viewport"]["zoom"]
         board.key("Control+Alt+z")
         assert board.read()["viewport"]["zoom"] > zoom
@@ -1519,7 +1518,7 @@ def desktop_context(browser, assets):
     for kind in ("pdf","pptx"):
         files[f"/app/mindmap-{kind}.js"]="text/javascript"
     csp = json.loads((ROOT/"src-tauri/tauri.conf.json").read_bytes())["app"]["security"]["csp"]
-    context = browser.new_context(viewport=dict(width=1440,height=900), reduced_motion="reduce")
+    context = professional_context(browser, viewport=dict(width=1440,height=900), reduced_motion="reduce")
 
     def respond(route):
         path = route.request.url.removeprefix("http://127.0.0.1:45197").split("?")[0]
@@ -1565,7 +1564,7 @@ if __name__ == "__main__":
                 environment = "Tauri CSP and simulated desktop bridge"
             else:
                 touch = name=="touch-navigation"
-                with browser.new_context(viewport=dict(width=1440,height=900),reduced_motion="reduce",
+                with professional_context(browser, viewport=dict(width=1440,height=900),reduced_motion="reduce",
                                          has_touch=touch,device_scale_factor=2 if touch else 1) as context:
                     context.add_init_script(RENDER_PROBE)
                     page = context.new_page()

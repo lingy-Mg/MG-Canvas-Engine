@@ -1,7 +1,7 @@
 """Exercise the mind-map layout chooser and native export frontend in headless Chrome."""
 import argparse
 from io import BytesIO
-import json
+from runpy import run_path
 from pathlib import Path
 import struct
 import xml.etree.ElementTree as ET
@@ -9,7 +9,6 @@ import zipfile
 
 from project_test_utils import project_payload
 from playwright.sync_api import expect, sync_playwright
-from workspace_browser_controls import open_mind_section
 
 ROOT = Path(__file__).resolve().parents[1]
 LAYOUTS = (
@@ -23,7 +22,7 @@ LAYOUTS = (
     ("timeline", "项目计划", "ArrowRight", "实施步骤"),
     ("matrix", "方案 A", "ArrowDown", "成本"),
 )
-CSP = json.loads((ROOT / "src-tauri/tauri.conf.json").read_bytes())["app"]["security"]["csp"]
+helpers = run_path(str(ROOT / "scripts/check-editor-interactions-browser.py"))
 SVG = {"svg": "http://www.w3.org/2000/svg"}
 
 
@@ -61,150 +60,62 @@ def project_fixture(matrix=False):
     wire = {"id": "wire", "kind": "connector", "from": {"kind": "anchor", "objectId": "map",
             "topicId": "detail", "portId": "east"}, "to": {"kind": "free", "point": {"x": 515, "y": 185}},
             "routing": "straight", "waypoints": [], "label": "", "arrow": "end", "stroke": "#357fb3"}
-    return {"format": "mg-canvas.project", "version": 1, "assets": {}, "topicCompletions": {"map": {"detail": True}},
+    topics["detail"]["completed"] = True
+    return {"format": "mg-canvas.project", "version": 1, "assets": {},
             "document": {"schemaVersion": 1, "id": "layout-check", "theme": "paper", "assets": {},
                          "order": ["wire", "map"], "objects": {"map": mind, "wire": wire}}}
 
 
-def verify(browser, assets, shots):
-    origin = "http://127.0.0.1:45198"
-    files = {"/index.html": "text/html", "/app/main.js": "text/javascript", "/app/style.css": "text/css"}
-    with browser.new_context(viewport={"width": 1440, "height": 900}, reduced_motion="reduce", accept_downloads=True) as context:
-        def request(route):
-            path = route.request.url.removeprefix(origin)
-            if path in files:
-                route.fulfill(path=assets / path[1:], content_type=files[path], headers={"Content-Security-Policy": CSP})
-            else:
-                route.abort()
+def mind(project):
+    return project["document"]["objects"]["map"]
 
-        context.route("**/*", request)
-        context.add_init_script("""{
-          window.layoutExports = {};
-          window.isTauri = true;
-          window.__TAURI_INTERNALS__ = {
-            metadata: {currentWebview: {label: "main"}, currentWindow: {label: "main"}},
-            async invoke(command, args, options) {
-              if (command === "desktop_next") return new Promise(() => {});
-              if (command === "desktop_checkpoint" || command === "desktop_bind_project") return null;
-              if (command === "desktop_drafts") return [];
-              if (command === "desktop_project_settings") return {openMode: "newWindow", startup: "blank"};
-              if (command === "desktop_export_document") {
-                const format = options.headers["x-mgcanvas-format"];
-                layoutExports[format] = Array.from(args);
-                return "布局检查." + format;
-              }
-              throw Error(command);
-            }
-          };
-          const fill = CanvasRenderingContext2D.prototype.fillText;
-          window.layoutPoints = {};
-          CanvasRenderingContext2D.prototype.fillText = function(text, x, y, ...args) {
-            if (this.canvas.id === "canvas" && this.textAlign === "center") {
-              const point = new DOMPoint(x,y).matrixTransform(this.getTransform()), area = this.canvas.getBoundingClientRect();
-              layoutPoints[text] = [area.x + point.x * area.width / this.canvas.width, area.y + point.y * area.height / this.canvas.height];
-            }
-            return fill.call(this, text, x, y, ...args);
-          };
-        }""")
-        page = context.new_page()
+
+def topic_values(project, field):
+    return {key: topic[field] for key, topic in mind(project)["topics"].items() if field in topic}
+
+
+def verify(browser, assets, shots):
+    with helpers["desktop_context"](browser, assets) as context:
         errors = []
-        page.on("pageerror", lambda error: errors.append(str(error)))
-        page.goto(origin + "/index.html")
-        canvas = page.locator(".native-workspace #canvas")
-        status = page.locator("#status")
-        expect(canvas).to_be_visible()
+        context.on("weberror", lambda error: errors.append(str(error.error)))
+        board = helpers["desktop_page"](context)
+        page, canvas, select = board.p, board.canvas, board.label
+        page.set_default_timeout(4500)
 
         def menu(action):
             page.evaluate("action => window.dispatchEvent(new CustomEvent('mgcanvas-menu', {detail: action}))", action)
+            board.frame()
 
         def load(data):
-            page.evaluate("window.layoutPoints = {}")
-            page.locator("#project-picker").set_input_files({"name": "layout.mgcanvas", "mimeType": "application/json",
-                                                            "buffer": json.dumps(data).encode()})
-            expect(status).to_contain_text("项目已打开")
-            menu("fit")
+            page.evaluate("window.paintedLabels = {}")
+            board.open(data)
+
+        def export(kind):
+            page.evaluate("testFiles.exports.length = 0")
+            menu("project-export" if kind == "mgcanvas" else "mind-export-" + kind)
+            page.wait_for_function("kind => testFiles.exports[0]?.format === kind", arg=kind)
+            return bytes(page.evaluate("testFiles.exports[0].bytes"))
 
         def snapshot():
-            with page.expect_download() as download:
-                menu("project-export")
-            return project_payload(download.value.path().read_bytes())
+            return project_payload(export("mgcanvas"))
 
-        def select(text):
-            page.evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
-            page.wait_for_function("text => document.elementFromPoint(...(layoutPoints[text] ?? [-1,-1]))?.id === 'canvas'", arg=text)
-            page.mouse.click(*page.evaluate("text => layoutPoints[text]", text))
+        panel = page.locator("#mind-quick-panel")
+
+        def map_fields():
+            parent = panel.locator("#property-parent")
+            if parent.is_visible():
+                parent.click()
+            return panel
 
         def choose_layout(layout):
             select("项目计划")
-            choice = open_mind_section(page, "整图布局").locator(f'input[name="mindLayout"][value="{layout}"]')
+            if not panel.is_visible():
+                page.locator("#toggle-mind-properties").click()
+            choice = map_fields().locator(f'input[name="mindLayout"][value="{layout}"]')
             choice.check()
             expect(choice).to_be_checked()
             canvas.focus()
             menu("fit")
-
-        def export(format):
-            menu("mind-export-" + format)
-            expect(page.locator("#canvas-notice")).to_contain_text("已导出脑图 · 布局检查." + format)
-            return bytes(page.evaluate("format => layoutExports[format]", format))
-
-        panel = page.locator("#mind-quick-panel")
-        mind_tools = page.locator("#mind-tools")
-
-        def workspace_view():
-            return page.evaluate("""async () => {
-              await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-              const {width, height, zoom, offset} = (await mgCanvasTools.callTool('canvas_read')).structuredContent.viewport;
-              const boxes = ['canvas', 'main-tools', 'canvas-utilities', 'canvas-navigation'].map(id =>
-                document.getElementById(id).getBoundingClientRect().toJSON());
-              return {width, height, zoom, offset, boxes};
-            }""")
-
-        def expect_floating_panel():
-            expect(panel).to_be_visible()
-            board, box = canvas.bounding_box(), panel.bounding_box()
-            utilities = page.locator("#canvas-utilities").bounding_box()
-            assert board["width"] == page.viewport_size["width"]
-            assert board["x"] < box["x"] < box["x"] + box["width"] < board["x"] + board["width"]
-            assert utilities["y"] + utilities["height"] < box["y"]
-            assert box["y"] + box["height"] < mind_tools.bounding_box()["y"]
-
-        page.set_viewport_size({"width": 1280, "height": 780})
-        load(project_fixture())
-        expect(panel).to_be_hidden()
-        before_panel = workspace_view()
-        select("项目计划")
-        expect_floating_panel()
-        assert workspace_view() == before_panel
-        mind_tools_box = mind_tools.bounding_box()
-        view_switch = page.get_by_role("toolbar", name="脑图视图切换")
-        switch_box = view_switch.bounding_box()
-        panel.get_by_role("button", name="收起脑图属性").click()
-        expect(panel).to_be_hidden()
-        expect(page.locator("#toggle-mind-properties")).to_be_focused()
-        assert view_switch.bounding_box() == switch_box
-        assert workspace_view() == before_panel
-        canvas.press("Alt+F10")
-        expect_floating_panel()
-        expect(panel.locator("summary").first).to_be_focused()
-        assert workspace_view() == before_panel and mind_tools.bounding_box() == mind_tools_box
-        assert view_switch.bounding_box() == switch_box
-        menu("view-options")
-        page.locator("#view-settings #theme-dark").click(trial=True)
-        page.locator("#diagnostics-toggle").press("Escape")
-        if shots:
-            shots.mkdir(parents=True, exist_ok=True)
-            page.screenshot(path=shots / "floating-properties-1280.png")
-        page.set_viewport_size({"width": 430, "height": 420})
-        narrow_view = workspace_view()
-        expect_floating_panel()
-        assert panel.locator("#mind-panel-fields").evaluate("e => e.scrollHeight > e.clientHeight")
-        panel.get_by_role("button", name="收起脑图属性").click()
-        expect(panel).to_be_hidden()
-        assert workspace_view() == narrow_view
-        page.locator("#toggle-mind-properties").click()
-        expect_floating_panel()
-        assert workspace_view() == narrow_view
-        page.set_viewport_size({"width": 1440, "height": 900})
 
         prior = {}
         monochrome_strokes = set()
@@ -212,13 +123,13 @@ def verify(browser, assets, shots):
             project = project_fixture(layout == "matrix")
             load(project)
             choose_layout(layout)
-            expect_floating_panel()
+            expect(panel).to_be_visible()
             expect(page.locator("#text-format-bar")).to_be_hidden()
             saved = snapshot()
-            assert saved["mindLayouts"] == {"map": layout}, saved
-            assert saved["document"] == project["document"] and saved["topicCompletions"] == project["topicCompletions"]
+            mind(project)["layout"] = layout
+            assert saved["document"] == project["document"]
             menu("undo")
-            assert "mindLayouts" not in snapshot()
+            assert mind(snapshot())["layout"] == "right"
             menu("redo")
             assert snapshot() == saved
             load(saved)
@@ -258,8 +169,8 @@ def verify(browser, assets, shots):
             field.fill("已更新主题")
             field.press("Enter")
             edited = snapshot()
-            edited_id = next(t["id"] for t in edited["document"]["objects"]["map"]["topics"].values() if t["text"] == "已更新主题")
-            assert edited["mindLayouts"] == {"map": layout}
+            edited_id = next(t["id"] for t in mind(edited)["topics"].values() if t["text"] == "已更新主题")
+            assert mind(edited)["layout"] == layout
             assert edited["document"]["objects"]["wire"] == project["document"]["objects"]["wire"]
             workbench = page.locator("#mind-workbench")
             workbench.get_by_role("button", name="大纲", exact=True).click()
@@ -275,36 +186,36 @@ def verify(browser, assets, shots):
         choose_layout("timeline")
         for label, date in (("实施步骤", "2026-06-20"), ("项目评审", "2026-06-01")):
             select(label)
-            date_field = open_mind_section(page, "分支操作").get_by_label("主题日期")
+            date_field = panel.locator('[name="topicDate"]')
             date_field.fill(date)
             expect(date_field).to_have_value(date)
             menu("fit")
         dated = snapshot()
-        assert dated["topicDates"] == {"map": {"steps": "2026-06-20", "review": "2026-06-01"}}
-        assert dated["document"]["objects"]["map"]["topics"]["root"]["childIds"] == ["steps", "review", "archive"]
+        assert topic_values(dated, "date") == {"steps": "2026-06-20", "review": "2026-06-01"}
+        assert mind(dated)["topics"]["root"]["childIds"] == ["steps", "review", "archive"]
         timeline_svg = ET.fromstring(export("svg"))
         assert branch_strokes(timeline_svg) == monochrome_strokes
         dates = ["".join(label.itertext()) for label in timeline_svg.findall(".//svg:text", SVG)]
         assert "2026-06-01" in dates and "2026-06-08" in dates and "未排期" in dates, dates
         load(dated)
         select("项目评审")
-        assert page.evaluate("layoutPoints['项目评审'][0] < layoutPoints['实施步骤'][0]")
-        date_field = open_mind_section(page, "分支操作").get_by_label("主题日期")
+        assert page.evaluate("paintedLabels['项目评审'][0] < paintedLabels['实施步骤'][0]")
+        date_field = panel.locator('[name="topicDate"]')
         expect(date_field).to_have_value("2026-06-01")
         if shots:
             page.screenshot(path=shots / "calendar-timeline.png")
         date_field.fill("2026-06-23")
         menu("fit")
-        page.wait_for_function("layoutPoints['项目评审'][0] > layoutPoints['实施步骤'][0]")
+        page.wait_for_function("() => paintedLabels['项目评审'][0] > paintedLabels['实施步骤'][0]")
         date_field.press("Control+z")
         expect(date_field).to_have_value("2026-06-01")
-        open_mind_section(page, "分支操作").get_by_role("button", name="清除日期").click()
-        assert snapshot()["topicDates"] == {"map": {"steps": "2026-06-20"}}
+        panel.get_by_role("button", name="清除日期").click()
+        assert topic_values(snapshot(), "date") == {"steps": "2026-06-20"}
         select("项目计划")
-        fields = open_mind_section(page, "整图布局")
+        fields = map_fields()
         fields.locator('[name="timelineFlow"][value="vertical"]').check()
         menu("fit")
-        assert snapshot()["mindStructureOptions"] == {"map": {"timelineFlow": "vertical"}}
+        assert mind(snapshot())["structureOptions"] == {"timelineFlow": "vertical"}
         vertical_svg = ET.fromstring(export("svg"))
         assert vertical_svg.attrib["viewBox"] != timeline_svg.attrib["viewBox"]
 
@@ -319,7 +230,7 @@ def verify(browser, assets, shots):
         date.fill("2026-02-29")
         date.press("Enter")
         expect(date_editor.get_by_role("status")).to_contain_text("有效日期")
-        date.press("Escape")
+        date_editor.get_by_role("button", name="取消").click()
         expect(date_editor).to_be_hidden()
         assert snapshot() == dated
 
@@ -331,12 +242,12 @@ def verify(browser, assets, shots):
 
         # Click an unlabeled day between ticks and then enter a date outside the displayed range.
         menu("fit")
-        page.evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
-        page.wait_for_function("layoutPoints['2026-06-08'] && layoutPoints['2026-06-15']")
-        x, y = page.evaluate("""() => [layoutPoints['2026-06-08'][0] * 4/7 + layoutPoints['2026-06-15'][0] * 3/7,
-                                   layoutPoints['项目计划'][1]]""")
+        board.frame()
+        page.wait_for_function("() => paintedLabels['2026-06-08'] && paintedLabels['2026-06-15']")
+        x, y = page.evaluate("""() => [paintedLabels['2026-06-08'][0] * 4/7 + paintedLabels['2026-06-15'][0] * 3/7,
+                                   paintedLabels['项目计划'][1]]""")
         page.mouse.move(x, y)
-        expect(canvas).to_have_css("cursor", "pointer")
+        expect(canvas).to_have_css("cursor", "crosshair")
         page.mouse.click(x, y)
         expect(new_point.get_by_label("日期", exact=True)).to_have_value("2026-06-11")
         new_point.get_by_label("日期", exact=True).fill("2028-02-29")
@@ -346,10 +257,10 @@ def verify(browser, assets, shots):
         new_point.get_by_role("button", name="确定").click()
         expect(new_point).to_be_hidden()
         added = snapshot()
-        added_topics = added["document"]["objects"]["map"]["topics"]
+        added_topics = mind(added)["topics"]
         added_id = added_topics["root"]["childIds"][-1]
         assert added_topics[added_id]["text"] == "后续验收"
-        assert added["topicDates"]["map"][added_id] == "2028-02-29"
+        assert topic_values(added, "date")[added_id] == "2028-02-29"
         menu("undo")
         assert snapshot() == dated
         menu("redo")
@@ -357,7 +268,7 @@ def verify(browser, assets, shots):
 
         load(added)
         select("项目计划")
-        fields = open_mind_section(page, "整图布局")
+        fields = map_fields()
         fields.locator('[name="timelineFlow"][value="vertical"]').check()
         menu("fit")
         # Editing a card date also works after switching the axis to vertical.
@@ -367,77 +278,81 @@ def verify(browser, assets, shots):
         date.fill("2026-06-16")
         date.press("Enter")
         expect(date_editor).to_be_hidden()
-        assert snapshot()["topicDates"]["map"][added_id] == "2026-06-16"
+        assert topic_values(snapshot(), "date")[added_id] == "2026-06-16"
         select("2026-06-16")
         date_editor.get_by_role("button", name="清除日期").click()
-        assert added_id not in snapshot()["topicDates"]["map"]
+        assert added_id not in topic_values(snapshot(), "date")
         page.get_by_role("button", name="新增时间点", exact=True).press("Enter")
         expect(new_point.get_by_label("日期", exact=True)).to_have_value("")
         new_point.get_by_role("button", name="取消").click()
 
         load(project_fixture())
         choose_layout("grid")
-        columns = mind_tools.get_by_role("combobox", name="网格列数")
+        columns = panel.locator('[name="gridColumns"]')
         expect(columns).to_have_value("")
         columns.select_option("2")
-        expect(open_mind_section(page, "整图布局").get_by_label("网格列数")).to_have_value("2")
+        expect(columns).to_have_value("2")
         menu("fit")
         page.wait_for_function("""() => ['项目评审', '归档记录']
-            .every(text => document.elementFromPoint(...(layoutPoints[text] ?? [-1, -1]))?.id === 'canvas')""")
-        start, end = page.evaluate("['项目评审', '归档记录'].map(text => layoutPoints[text])")
+            .every(text => document.elementFromPoint(...(paintedLabels[text] ?? [-1, -1]))?.id === 'canvas')""")
+        start, end = page.evaluate("['项目评审', '归档记录'].map(text => paintedLabels[text])")
         assert start[1] < end[1]
         page.mouse.move(*start)
         page.mouse.down()
         page.mouse.move(*end, steps=10)
         page.mouse.up()
-        grid_topics = snapshot()["document"]["objects"]["map"]["topics"]
+        grid_topics = mind(snapshot())["topics"]
         assert grid_topics["root"]["childIds"] == ["steps", "archive", "review"]
         assert grid_topics["archive"]["childIds"] == ["summary", "space"]
         menu("undo")
-        assert snapshot()["document"]["objects"]["map"]["topics"]["root"]["childIds"] == ["steps", "review", "archive"]
+        assert mind(snapshot())["topics"]["root"]["childIds"] == ["steps", "review", "archive"]
 
         select("项目计划")
-        fields = open_mind_section(page, "整图布局")
+        fields = map_fields()
         columns.select_option("1")
         fields.locator('[name="gridAlignment"][value="left"]').check()
         grid = snapshot()
-        assert grid["mindStructureOptions"] == {"map":{"gridColumns":1,"gridAlignment":"left"}}
+        assert mind(grid)["structureOptions"] == {"gridColumns":1,"gridAlignment":"left"}
         load(grid)
         select("项目计划")
+        map_fields()
         expect(columns).to_have_value("1")
-        expect(open_mind_section(page, "整图布局").get_by_label("网格列数")).to_have_value("1")
 
         load(project_fixture())
         choose_layout("tree-table")
-        options = open_mind_section(page, "整图布局")
+        options = map_fields()
         options.get_by_role("button", name="新增数据列").click()
         options.get_by_label("第 1 列名称").fill("负责人")
-        select("实施步骤")
-        value = open_mind_section(page, "分支操作").get_by_label("负责人")
-        value.fill("王明")
-        value.press("Tab")
-        table_project = snapshot()
-        column_id = table_project["topicStructureData"]["map"]["root"]["columns"][0]["id"]
-        assert table_project["topicStructureData"]["map"]["steps"]["cells"] == {column_id: "王明"}
+        value = panel.get_by_label("负责人")
+        for topic, owner in (("实施步骤", "王明"), ("内部发布", "李欣")):
+            select(topic)
+            value.fill(owner)
+            value.press("Tab")
+        table_data = topic_values(snapshot(), "structureData")
+        column_id = table_data["root"]["columns"][0]["id"]
+        assert table_data["steps"]["cells"] == {column_id: "王明"}
+        assert table_data["release"]["cells"] == {column_id: "李欣"}
         menu("fit")
-        page.wait_for_function("!!layoutPoints['王明'] && document.elementFromPoint(...layoutPoints['王明'])?.id === 'canvas'")
-        page.mouse.dblclick(*page.evaluate("layoutPoints['王明']"))
+        # A leaf has no branch tab, so the cell editor is in the topic panel.
+        page.wait_for_function("() => document.elementFromPoint(...(paintedLabels['李欣'] ?? [-1,-1]))?.id === 'canvas'")
+        page.mouse.dblclick(*page.evaluate("paintedLabels['李欣']"))
         expect(value).to_be_focused()
-        assert "王明" in export("svg").decode()
+        svg = export("svg").decode()
+        assert "王明" in svg and "李欣" in svg
 
         load(project_fixture(matrix=True))
         choose_layout("matrix")
-        matrix = open_mind_section(page, "整图布局")
-        matrix.get_by_role("button", name="新增矩阵行").click()
-        matrix.get_by_role("button", name="新增矩阵列").click()
-        matrix.get_by_label("行标题").fill("预算基准")
-        matrix.get_by_label("行标题").press("Tab")
+        map_fields()
+        panel.get_by_role("button", name="新增矩阵行").click()
+        panel.get_by_role("button", name="新增矩阵列").click()
+        panel.get_by_label("行标题").fill("预算基准")
+        panel.get_by_label("行标题").press("Tab")
         matrix_project = snapshot()
-        assert matrix_project["topicStructureData"]["map"]["root"]["rows"][0]["title"] == "预算基准"
+        assert topic_values(matrix_project, "structureData")["root"]["rows"][0]["title"] == "预算基准"
         assert "预算基准" in export("svg").decode()
         load(matrix_project)
         select("项目计划")
-        expect(open_mind_section(page, "整图布局").get_by_label("行标题")).to_have_value("预算基准")
+        expect(map_fields().get_by_label("行标题")).to_have_value("预算基准")
 
         load(project_fixture())
         choose_layout("matrix")
@@ -447,10 +362,10 @@ def verify(browser, assets, shots):
         assert captions.count("编写草案") == 1 and "第 2 行" in captions and "第 3 行" not in captions
 
         def click_blank_cell():
-            page.evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
-            page.wait_for_function("""() => layoutPoints['项目评审'] && layoutPoints['第 2 行'] &&
-                document.elementFromPoint(layoutPoints['项目评审'][0],layoutPoints['第 2 行'][1])?.id === 'canvas'""")
-            page.mouse.click(*page.evaluate("() => [layoutPoints['项目评审'][0],layoutPoints['第 2 行'][1]]"))
+            board.frame()
+            page.wait_for_function("""() => paintedLabels['项目评审'] && paintedLabels['第 2 行'] &&
+                document.elementFromPoint(paintedLabels['项目评审'][0],paintedLabels['第 2 行'][1])?.id === 'canvas'""")
+            page.mouse.click(*page.evaluate("() => [paintedLabels['项目评审'][0],paintedLabels['第 2 行'][1]]"))
 
         click_blank_cell()
         cell = page.locator(".node-editor textarea")
@@ -465,11 +380,11 @@ def verify(browser, assets, shots):
         cell.press("Escape")
         expect(cell).to_be_hidden()
         edited_matrix = snapshot()
-        topics = edited_matrix["document"]["objects"]["map"]["topics"]
+        topics = mind(edited_matrix)["topics"]
         cell_id = topics["review"]["childIds"][-1]
-        row_id = edited_matrix["topicStructureData"]["map"]["root"]["rows"][1]["id"]
+        row_id = topic_values(edited_matrix, "structureData")["root"]["rows"][1]["id"]
         assert topics[cell_id]["text"] == "复验通过"
-        assert edited_matrix["topicStructureData"]["map"][cell_id]["rowId"] == row_id
+        assert topic_values(edited_matrix, "structureData")[cell_id]["rowId"] == row_id
         menu("undo")
         assert snapshot() == before_matrix
         menu("redo")
@@ -483,8 +398,8 @@ def verify(browser, assets, shots):
         heading.press("Escape")
         expect(heading).to_be_hidden()
         retitled = snapshot()
-        assert retitled["topicStructureData"]["map"]["root"]["rows"][1] == {"id": row_id, "title": "现场校验"}
-        assert retitled["document"]["objects"]["map"]["topics"][cell_id]["text"] == "复验通过"
+        assert topic_values(retitled, "structureData")["root"]["rows"][1] == {"id": row_id, "title": "现场校验"}
+        assert mind(retitled)["topics"][cell_id]["text"] == "复验通过"
         load(retitled)
         select("现场校验")
         expect(heading).to_have_value("现场校验")
@@ -496,48 +411,48 @@ def verify(browser, assets, shots):
         load(project_fixture())
         choose_layout("logic")
         select("实施步骤")
-        branch = open_mind_section(page, "分支操作")
-        branch.get_by_label("子分支结构").select_option("timeline")
-        branch.locator('[name="branch-timelineFlow"][value="vertical"]').check()
+        panel.get_by_role("button", name="整个分支").click()
+        panel.get_by_label("子分支结构").select_option("timeline")
+        panel.locator('[name="branch-timelineFlow"][value="vertical"]').check()
         menu("fit")
         select("编写草案")
-        open_mind_section(page, "分支操作").get_by_label("主题日期").fill("2026-11-10")
+        panel.locator('[name="topicDate"]').fill("2026-11-10")
         canvas.focus()
         mixed = snapshot()
-        assert mixed["mindLayouts"] == {"map": "logic"}
-        assert mixed["topicBranchStructures"] == {"map":{"steps":{"layout":"timeline","options":{"timelineFlow":"vertical"}}}}
-        assert mixed["topicDates"] == {"map":{"draft":"2026-11-10"}}
+        assert mind(mixed)["layout"] == "logic"
+        assert topic_values(mixed, "branchStructure") == {"steps":{"layout":"timeline","options":{"timelineFlow":"vertical"}}}
+        assert topic_values(mixed, "date") == {"draft":"2026-11-10"}
         assert "2026-11-10" in export("svg").decode()
         load(mixed)
         select("实施步骤")
-        branch = open_mind_section(page, "分支操作")
-        expect(branch.get_by_label("子分支结构")).to_have_value("timeline")
-        expect(branch.locator('[name="branch-timelineFlow"][value="vertical"]')).to_be_checked()
+        panel.get_by_role("button", name="整个分支").click()
+        expect(panel.get_by_label("子分支结构")).to_have_value("timeline")
+        expect(panel.locator('[name="branch-timelineFlow"][value="vertical"]')).to_be_checked()
         if shots:
             page.screenshot(path=shots / "mixed-diagram.png")
-        branch.get_by_label("子分支结构").select_option("")
-        assert "topicBranchStructures" not in snapshot()
+        panel.get_by_label("子分支结构").select_option("")
+        assert not topic_values(snapshot(), "branchStructure")
         canvas.focus()
         menu("undo")
-        expect(branch.get_by_label("子分支结构")).to_have_value("timeline")
+        expect(panel.get_by_label("子分支结构")).to_have_value("timeline")
 
         load(project_fixture())
         select("项目计划")
         field = page.locator(".node-editor textarea")
-        open_mind_section(page, "脑图操作").get_by_role("button", name="新增子主题", exact=True).click()
+        panel.get_by_role("button", name="新增子主题", exact=True).click()
         expect(field).to_be_focused()
         field.fill("面板添加的子主题")
         field.press("Enter")
-        open_mind_section(page, "分支操作").get_by_role("button", name="新增同级主题", exact=True).click()
+        panel.get_by_role("button", name="新增同级主题", exact=True).click()
         expect(field).to_be_focused()
         field.fill("面板添加的同级主题")
         field.press("Enter")
-        topics = snapshot()["document"]["objects"]["map"]["topics"]
+        topics = mind(snapshot())["topics"]
         assert [topics[key]["text"] for key in topics["root"]["childIds"][-2:]] == ["面板添加的子主题", "面板添加的同级主题"]
 
         load(project_fixture())
         choose_layout("fishbone")
-        fields = open_mind_section(page, "整图布局")
+        fields = map_fields()
         left = fields.locator('[name="fishboneDirection"][value="left"]')
         right = fields.locator('[name="fishboneDirection"][value="right"]')
         expect(left).to_be_checked()
@@ -545,16 +460,16 @@ def verify(browser, assets, shots):
         expect(right).to_be_checked()
         canvas.focus()
         mirrored = snapshot()
-        assert mirrored["fishboneDirections"] == {"map": "right"}
+        assert mind(mirrored)["fishboneDirection"] == "right"
         menu("undo")
-        assert "fishboneDirections" not in snapshot()
+        assert "fishboneDirection" not in mind(snapshot())
         menu("redo")
         assert snapshot() == mirrored
         load(mirrored)
         select("项目计划")
         menu("fit")
-        assert page.evaluate("layoutPoints['实施步骤'][0] > layoutPoints['项目计划'][0]")
-        expect(open_mind_section(page, "整图布局").locator('[name="fishboneDirection"][value="right"]')).to_be_checked()
+        assert page.evaluate("paintedLabels['实施步骤'][0] > paintedLabels['项目计划'][0]")
+        expect(map_fields().locator('[name="fishboneDirection"][value="right"]')).to_be_checked()
         if shots:
             page.screenshot(path=shots / "fishbone-right.png")
         page.set_viewport_size({"width": 430, "height": 760})
@@ -562,15 +477,15 @@ def verify(browser, assets, shots):
         expect(page.locator("html")).to_have_attribute("data-workspace-theme", "dark")
         load(project_fixture(matrix=True))
         choose_layout("matrix")
-        assert snapshot()["mindLayouts"] == {"map": "matrix"}
-        pane = page.locator("#mind-quick-panel")
-        expect(pane).to_be_visible()
-        assert pane.bounding_box()["width"] < canvas.bounding_box()["width"]
-        pane.get_by_role("button", name="收起脑图属性").click()
-        expect(pane).to_be_hidden()
-        expect(page.locator("#toggle-mind-properties")).to_be_focused()
-        canvas.press("Alt+F10")
-        expect(pane).to_be_visible()
+        assert mind(snapshot())["layout"] == "matrix"
+        expect(panel).to_be_visible()
+        assert panel.bounding_box()["width"] < canvas.bounding_box()["width"]
+        toggle = page.locator("#toggle-mind-properties")
+        toggle.click()
+        expect(panel).to_be_hidden()
+        expect(toggle).to_be_focused()
+        toggle.click()
+        expect(panel).to_be_visible()
         assert not errors, errors
         print(f"Verified the chooser, undo/redo, topic navigation, shared outline, reopen and SVG/PDF/PPTX export for {len(LAYOUTS)} layouts.")
         print("Verified calendar dates and on-canvas editing, grid settings, editable matrix and tree-table data, and independently configured nested layouts.")

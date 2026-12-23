@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 
 from playwright.sync_api import expect, sync_playwright
-from workspace_browser_controls import set_workspace_theme
+from workspace_browser_controls import professional_context, set_workspace_theme
 
 
 def walk_focus(page, strip_id, ids, output=None):
@@ -73,7 +73,7 @@ def check_touch(browser,preview):
 
 def check(browser, preview, output, narrow=False, apple=False):
     width = 390 if narrow else 1002
-    ctx = browser.new_context(viewport={"width":width,"height":780},device_scale_factor=1,reduced_motion="reduce")
+    ctx = professional_context(browser, viewport={"width":width,"height":780},device_scale_factor=1,reduced_motion="reduce")
     if apple:
         ctx.add_init_script("""Object.defineProperty(navigator,'platform',{get:()=>'MacIntel'});
           Object.defineProperty(navigator,'userAgentData',{get:()=>({platform:'macOS'})});""")
@@ -236,7 +236,7 @@ def check(browser, preview, output, narrow=False, apple=False):
                 const hint=b.querySelector('kbd'), chip=b.querySelector('i');
                 const icon=b.querySelector('svg'), label=b.querySelector('span');
                 return {id:b.id,button:box(b),icon:box(icon),captionClip:getComputedStyle(label).clipPath,
-                  tip:b.title,hint:hint&&box(hint),hintBorder:hint&&getComputedStyle(hint).borderTopWidth,
+                  disabled:b.disabled,tip:b.title || (b.disabled && b.getAttribute("aria-label")),hint:hint&&box(hint),hintBorder:hint&&getComputedStyle(hint).borderTopWidth,
                   chip:chip&&box(chip)};
               });
               const upper=document.querySelector('#ink-tools');
@@ -269,7 +269,7 @@ def check(browser, preview, output, narrow=False, apple=False):
                     assert row["chip"]["x"]+row["chip"]["w"]<=b["x"]+b["w"]
                     assert row["chip"]["y"]+row["chip"]["h"]<=k["y"]
             if narrow:
-                widths=walk_focus(p,"main-tools",[row["id"] for row in rects["rows"]],output if theme=="dark" else None)
+                widths=walk_focus(p,"main-tools",[row["id"] for row in rects["rows"] if not row["disabled"]],output if theme=="dark" else None)
                 print(theme,"390px Tab / Shift+Tab verified",len(widths),"buttons, redo fully visible",widths["redo"],"px",flush=True)
                 for id in ("tool-select","redo","ink-pen","ink-finger"):
                     e=p.locator("#"+id)

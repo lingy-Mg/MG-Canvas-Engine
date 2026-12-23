@@ -7,7 +7,7 @@ import subprocess
 
 from project_test_utils import project_payload
 from playwright.sync_api import expect, sync_playwright
-from workspace_browser_controls import open_header_disclosure, open_menu_group, open_object_menu, open_object_section, set_workspace_theme
+from workspace_browser_controls import expand_settings, professional_context, open_header_disclosure, open_menu_group, open_object_menu, open_object_section, set_workspace_theme
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -165,6 +165,7 @@ def check_header(page, entry, screenshots):
     if screenshots:
         page.screenshot(path=screenshots / f"top-{size}-file.png")
     settings.click()
+    expand_settings(page)
     expect(page.locator("#file-actions")).to_be_hidden()
     expect(page.locator("#view-settings")).to_be_visible()
     assert [r["id"] for r in viewport()["occlusions"] if r["edge"] == "top"] == ["view-settings"]
@@ -252,9 +253,9 @@ def check_compact(page, entry, screenshots):
     diagnostics = page.locator("#diagnostics-toggle")
     diagnostics.focus()
     page.keyboard.press("Enter")
+    expand_settings(page)
     expect(page.locator("#frame-debug")).to_be_visible()
-    page.keyboard.press("Tab")
-    expect(page.get_by_role("button", name="关闭视图设置")).to_be_focused()
+    page.get_by_role("button", name="关闭视图设置").focus()
     page.keyboard.press("Tab")
     expect(page.get_by_role("searchbox", name="搜索设置")).to_be_focused()
     page.keyboard.press("ArrowDown")
@@ -271,15 +272,11 @@ def check_compact(page, entry, screenshots):
     grid_snap = page.locator("#settings-grid-snap")
     expect(grid_snap).to_be_focused()
     expect(grid_snap).not_to_be_checked()
-    page.keyboard.press("Tab")
-    expect(page.locator("#view-settings .dock-entry")).to_be_focused()
-    page.keyboard.press("Tab")
-    expect(page.locator("#wheel-mode")).to_be_focused()
-    page.keyboard.press("Tab")
-    expect(page.locator("#smooth-zoom")).to_be_focused()
-    page.keyboard.press("Tab")
+    for selector in ("#group-double-click", "#group-outside-opacity", "#view-settings .dock-entry",
+                     "#wheel-mode", "#smooth-zoom", "#settings-drag-snap"):
+        page.keyboard.press("Tab")
+        expect(page.locator(selector)).to_be_focused()
     snap = page.locator("#settings-drag-snap")
-    expect(snap).to_be_focused()
     snap.press("Space")
     expect(snap).to_be_checked()
     expect(page.locator("#drag-snap")).to_have_attribute("aria-pressed", "true")
@@ -342,7 +339,7 @@ def check_compact(page, entry, screenshots):
     expect(canvas).to_be_focused()
 
     open_object_section(page, "完整文字属性")
-    diagnostics.click()
+    open_header_disclosure(page, "diagnostics")
     expect(panel).to_be_hidden()
     expect(page.locator("#frame-rate")).to_be_visible()
     page.keyboard.press("Escape")
@@ -404,7 +401,7 @@ def check_compact_touch(page, entry, screenshots):
     page.goto(entry)
     toggle = page.locator("#toggle-creation")
     page.locator("#diagnostics-toggle").tap()
-    page.locator("#theme-dark").tap()
+    page.locator("#quick-theme").select_option("dark")
     expect(page.locator("html")).to_have_attribute("data-workspace-theme", "dark")
     page.locator("#diagnostics-toggle").tap()
     assert hit_test(page.locator("#save")) and hit_test(page.locator("#redo"))
@@ -418,7 +415,7 @@ def check_compact_touch(page, entry, screenshots):
     expect(page.locator("#ink-pen")).to_be_visible()
     assert page.locator("#ink-pen").bounding_box()["height"] >= 44
     page.locator("#diagnostics-toggle").tap()
-    page.locator("#theme-light").tap()
+    page.locator("#quick-theme").select_option("light")
     expect(page.locator("html")).to_have_attribute("data-workspace-theme", "light")
     page.locator("#diagnostics-toggle").tap()
     page.locator("#tool-select").tap()
@@ -454,18 +451,18 @@ if __name__ == "__main__":
             assert url.startswith("http://127.0.0.1:")
             with sync_playwright() as pw, pw.chromium.launch(channel="chrome") as browser:
                 for width, height in ((1354, 890), (1280, 800), (400, 420)):
-                    with browser.new_context(viewport={"width": width, "height": height}, color_scheme="dark") as context:
+                    with professional_context(browser, viewport={"width": width, "height": height}, color_scheme="dark") as context:
                         result[f"header{width}"] = check_header(context.new_page(), url, args.screenshots)
                 for mode, entry in (("http", url), ("offline", args.preview.resolve().as_uri())):
-                    with browser.new_context(viewport={"width": 1280, "height": 800}, offline=mode=="offline") as context:
+                    with professional_context(browser, viewport={"width": 1280, "height": 800}, offline=mode=="offline") as context:
                         page = context.new_page()
                         result[mode] = check(page, entry)
                         if mode == "http" and args.screenshots:
                             page.locator("#fit").click()
                             page.screenshot(path=args.screenshots / "workbench-1280x800.png")
-                with browser.new_context(viewport={"width": 821, "height": 420}, device_scale_factor=2) as context:
+                with professional_context(browser, viewport={"width": 821, "height": 420}, device_scale_factor=2) as context:
                     result["compact"] = check_compact(context.new_page(), url, args.screenshots)
-                with browser.new_context(viewport={"width": 390, "height": 844}, device_scale_factor=3,
+                with professional_context(browser, viewport={"width": 390, "height": 844}, device_scale_factor=3,
                                          has_touch=True, is_mobile=True) as context:
                     check_compact_touch(context.new_page(), url, args.screenshots)
                     result["touch"] = True

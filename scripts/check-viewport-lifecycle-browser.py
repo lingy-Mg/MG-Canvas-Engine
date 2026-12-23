@@ -1,5 +1,6 @@
 """Exercise the real editor under React Strict Mode, including a full unmount in the same tab."""
 import argparse
+from contextlib import contextmanager
 import json
 from pathlib import Path
 import runpy
@@ -10,6 +11,7 @@ from tempfile import TemporaryDirectory
 from urllib.parse import urlsplit
 
 from playwright.sync_api import expect, sync_playwright
+from workspace_browser_controls import professional_context
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -36,7 +38,7 @@ import {build} from 'esbuild';
 import {readFileSync} from 'node:fs';
 await build({stdin:{contents:readFileSync(0,'utf8'),resolveDir:process.cwd(),loader:'tsx'},
   jsx:'automatic',bundle:true,format:'esm',platform:'browser',
-  define:{'process.env.NODE_ENV':'"development"'},outfile:process.argv[1]});
+  define:{'process.env.NODE_ENV':'"development"',__DESKTOP_LAYOUT__:'false',__DESKTOP_SHARING__:'false'},outfile:process.argv[1]});
 """
 AUDIT = """
 window.viewportObservers=new Set();
@@ -178,7 +180,7 @@ def verify_bridge(browser, bundle, folder):
             address = json.loads(server.stdout.readline())["url"]
             assert urlsplit(address).hostname == "127.0.0.1"
             origin = address.split("/#", 1)[0]
-            with browser.new_context() as context:
+            with professional_context(browser) as context:
                 html = (ROOT / "app/index.html").read_text(encoding="utf-8").replace(
                     "<!-- mgcanvas-input -->", '<meta id="mgcanvas-bridge" content="1">')
                 context.route(origin + "/", lambda r: r.fulfill(body=html, content_type="text/html"))
@@ -218,25 +220,34 @@ def verify_bridge(browser, bundle, folder):
             server.terminate()
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--evidence", type=Path, help="Write the measured result as JSON")
-    args = parser.parse_args()
+@contextmanager
+def strict_workspace(browser, viewport):
+    """Serve the same isolated StrictMode build for lifecycle and toolbar checks."""
     with TemporaryDirectory(prefix="mg-viewport-react-") as tmp:
         bundle = Path(tmp) / "main.js"
         subprocess.run(["node", "--input-type=module", "-e", BUNDLE, str(bundle)], input=ENTRY, cwd=ROOT,
                        text=True, encoding="utf-8", check=True)
-        with sync_playwright() as pw, pw.chromium.launch(channel="chrome", headless=True) as browser:
-            context = browser.new_context(viewport={"width": 650, "height": 950})
-            files = {"/": (ROOT / "app/index.html", "text/html"), "/style.css": (ROOT / "app/style.css", "text/css"),
-                     "/main.js": (bundle, "text/javascript")}
-            def route_local(route):
-                file = files.get(route.request.url.removeprefix(ORIGIN))
-                if file:
-                    route.fulfill(path=file[0], content_type=file[1])
-                else:
-                    route.abort()
+        files = {"/": (ROOT / "app/index.html", "text/html"), "/style.css": (ROOT / "app/style.css", "text/css"),
+                 "/main.js": (bundle, "text/javascript")}
+
+        def route_local(route):
+            file = files.get(route.request.url.removeprefix(ORIGIN))
+            if file:
+                route.fulfill(path=file[0], content_type=file[1])
+            else:
+                route.abort()
+
+        with professional_context(browser, viewport=viewport) as context:
             context.route("**/*", route_local)
+            yield context, bundle
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--evidence", type=Path, help="Write the measured result as JSON")
+    args = parser.parse_args()
+    with sync_playwright() as pw, pw.chromium.launch(channel="chrome", headless=True) as browser:
+        with strict_workspace(browser, {"width": 650, "height": 950}) as (context, bundle):
             context.add_init_script(RECOVERY["HOOK"] + AUDIT)
             page = context.new_page()
             page.set_default_timeout(5000)
@@ -248,8 +259,7 @@ def main():
                 if errors:
                     print(json.dumps(errors, ensure_ascii=False), file=sys.stderr)
             assert not errors, errors
-            context.close()
-            result["bridge"] = verify_bridge(browser, bundle, Path(tmp))
+            result["bridge"] = verify_bridge(browser, bundle, bundle.parent)
             print(json.dumps(result, ensure_ascii=False, indent=2))
             if args.evidence:
                 args.evidence.parent.mkdir(parents=True, exist_ok=True)

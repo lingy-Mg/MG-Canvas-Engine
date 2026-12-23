@@ -3,11 +3,9 @@ import argparse
 import json
 from pathlib import Path
 import runpy
-import subprocess
-from tempfile import TemporaryDirectory
 
 from playwright.sync_api import expect, sync_playwright
-from workspace_browser_controls import open_mind_section, open_object_menu, open_object_section, set_workspace_theme
+from workspace_browser_controls import professional_context, open_mind_section, open_object_menu, open_object_section, set_workspace_theme
 from project_test_utils import project_payload
 
 
@@ -403,16 +401,7 @@ def remounted(browser):
     origin=fixture["ORIGIN"]
     def read(p,id):
         return fixture["RECOVERY"]["canvas_tool"](p,ids=[id],detail="full")["objects"][0]["object"]
-    with TemporaryDirectory(prefix="mg-object-remount-") as tmp, browser.new_context(viewport={"width":1180,"height":780}) as ctx:
-        bundle=Path(tmp)/"main.js"
-        subprocess.run(["node","--input-type=module","-e",fixture["BUNDLE"],str(bundle)],cwd=root,
-                       input=fixture["ENTRY"],text=True,encoding="utf-8",check=True)
-        files={"/":(root/"app/index.html","text/html"),"/main.js":(bundle,"text/javascript"),"/style.css":(root/"app/style.css","text/css")}
-        def local_asset(route):
-            asset=files.get(route.request.url.removeprefix(origin))
-            if asset:route.fulfill(path=asset[0],content_type=asset[1])
-            else:route.abort()
-        ctx.route("**/*",local_asset)
+    with fixture["strict_workspace"](browser, {"width":1180,"height":780}) as (ctx,_):
         p=ctx.new_page();p.set_default_timeout(5000);p.on("dialog",lambda d:d.accept());errors=[]
         p.on("pageerror",lambda x:errors.append(str(x)))
         p.goto(origin);p.evaluate("mountEditor()");ready(p);choose(p,"mind-heading")
@@ -445,5 +434,5 @@ if __name__=="__main__":
     if args.screenshots:args.screenshots.mkdir(parents=True,exist_ok=True)
     with sync_playwright() as pw:
         b=pw.chromium.launch(channel="chrome",headless=True,chromium_sandbox=True)
-        p=b.new_page(viewport={"width":1180,"height":760},device_scale_factor=1)
+        p=professional_context(b, viewport={"width":1180,"height":760}, device_scale_factor=1).new_page()
         run(p,args.preview.resolve(),args.screenshots);migrated(p,args.screenshots);remounted(b);b.close()
