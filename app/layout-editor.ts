@@ -17,13 +17,32 @@ export type LayoutEditorHost={
 
 type Panel="components"|"properties";
 const zones:ZoneId[]=["menuLeft","menuRight","topLeft","topRight","bottomLeft","bottomRight","center"];
+export const layoutPositions=["topLeft","topCenter","topRight","bottomLeft","bottomCenter","bottomRight","menuLeft","menuRight"] as const;
+type Position=typeof layoutPositions[number];
+function positionOf(layout:DesktopLayout,zone:ZoneId):Position{
+  return zone==="center"?(layout.edge==="top"?"topCenter":"bottomCenter"):zone;
+}
+// A reset applies immediately. Keep one way back in this window without
+// persisting an extra layout or changing any of the user's named presets.
+const beforeReset=new WeakMap<HTMLElement,DesktopLayout>();
 function zoneOf(layout:DesktopLayout,id:string){return zones.find(zone=>layout.zones[zone].includes(id));}
 
 // An insertion is relative to a visible neighbour, even when the source
 // precedes that neighbour, or the stored order contains hidden items.
-export function placeLayoutItem(layout:DesktopLayout,id:string,zone:ZoneId,before?:string):DesktopLayout{
+export function placeLayoutItem(layout:DesktopLayout,id:string,destination:ZoneId|Position,before?:string):DesktopLayout{
   if(id===before)return layout;
   const next=structuredClone(layout),from=zoneOf(next,id);
+  // The two center targets share one ordered toolbar. Moving an existing
+  // member to the opposite edge keeps its neighbours and takes one undo.
+  let zone:ZoneId;
+  if(destination==="topCenter"||destination==="bottomCenter"){
+    zone="center";
+    next.edge=destination==="topCenter"?"top":"bottom";
+    if(from==="center"&&!before){
+      next.hidden=next.hidden.filter(key=>key!==id);
+      return next;
+    }
+  }else zone=destination;
   if(from)next.zones[from].splice(next.zones[from].indexOf(id),1);
   const row=next.zones[zone],at=before?row.indexOf(before):-1;
   row.splice(at<0?row.length:at,0,id);
@@ -69,12 +88,25 @@ export function openLayoutEditor(host:LayoutEditorHost):()=>void{
   const {workspace}=host,life=new AbortController(),{signal}=life;
   const t=(cn:string,en:string)=>host.english?en:cn;
   const items=new Map(host.items.map(item=>[item.id,item]));
-  const positionNames:Record<ZoneId,string>={
+  const positionNames:Record<Position,string>={
     menuLeft:t("菜单栏左侧","Menu left"),menuRight:t("菜单栏右侧","Menu right"),
     topLeft:t("左上角","Top left"),topRight:t("右上角","Top right"),
     bottomLeft:t("左下角","Bottom left"),bottomRight:t("右下角","Bottom right"),
-    center:t("居中工具栏","Center bar"),
+    topCenter:t("上中","Top center"),bottomCenter:t("下中","Bottom center"),
   };
+  const centerBar=workspace.querySelector<HTMLElement>("#layout-center")!;
+  const barLabel=centerBar.getAttribute("aria-label")!;
+  const centerDrop=node("div","le-center-drop");
+  centerDrop.setAttribute("aria-hidden","true");
+  centerBar.after(centerDrop);
+  function refreshCenter(){
+    const top=draft.edge==="top";
+    centerBar.setAttribute("aria-label",positionNames[positionOf(draft,"center")]);
+    centerDrop.dataset.leCenterDrop=top?"bottom":"top";
+    centerDrop.textContent=positionNames[top?"bottomCenter":"topCenter"];
+    centerDrop.title=top?t("拖到这里，工具栏一起移到底部","Drop here to move the toolbar to the bottom"):
+      t("拖到这里，工具栏一起移到顶部","Drop here to move the toolbar to the top");
+  }
   const panelNames={components:t("组件面板","Components"),properties:t("属性面板","Properties")};
   const visibilityKey={components:"hideComponents",properties:"hideProperties"} as const;
   let draft=host.layout,history=[draft],index=0;
@@ -118,9 +150,10 @@ export function openLayoutEditor(host:LayoutEditorHost):()=>void{
     reload.hidden=!(host.latest&&conflict);
     if(text&&collapsed())compact(false);
   }
-  const footer=node("footer"),reset=button(t("恢复默认","Reset"),()=>change(host.defaults),"le-reset","history");
+  const footer=node("footer"),reset=button(t("一键重置","Reset now"),()=>commit(true),"le-reset","history");
+  reset.title=t("立即将所有窗口恢复为默认布局，保留画板和个人方案","Restore the default layout in all windows now. Keep your boards and saved layouts.");
   const cancel=button(t("取消","Cancel"),exit,"le-cancel");
-  const apply=button(t("应用","Apply"),commit,"le-primary");
+  const apply=button(t("应用","Apply"),()=>commit(false),"le-primary");
   apply.title=t("应用到所有窗口","Apply to all windows");
   footer.append(reset,cancel,apply);
   dialog.append(header,nav,tools,layout,library,status,footer);
@@ -128,6 +161,7 @@ export function openLayoutEditor(host:LayoutEditorHost):()=>void{
   function activate(){
     draft=history[index];
     host.preview(draft);
+    refreshCenter();
     fit();refresh();
   }
   function step(delta:number){
@@ -140,12 +174,18 @@ export function openLayoutEditor(host:LayoutEditorHost):()=>void{
     history.push(next);
     index++;activate();
   }
-  async function commit(){
+  async function commit(resetting:boolean){
     if(busy||signal.aborted)return;
     busy=true;dialog.inert=true;dialog.setAttribute("aria-busy","true");
     const failed=t("保存失败，草稿已保留，请重试。","Couldn’t save. Your draft is intact. Try again.");
     try{
-      if(await host.apply(draft)){dispose();return;}
+      // Apply directly so a conflict or write failure leaves the draft intact.
+      if(await host.apply(resetting?host.defaults:draft)){
+        if(resetting&&JSON.stringify(history[0])!==JSON.stringify(host.defaults)){
+          beforeReset.set(workspace,history[0]);
+        }
+        dispose();return;
+      }
       notice(failed);
     }catch(error){
       if(!signal.aborted)notice(error instanceof Error?error.message:failed,true);
@@ -153,7 +193,7 @@ export function openLayoutEditor(host:LayoutEditorHost):()=>void{
       busy=false;
       if(!signal.aborted){
         dialog.inert=false;dialog.removeAttribute("aria-busy");
-        apply.focus({preventScroll:true});
+        (resetting?reset:apply).focus({preventScroll:true});
       }
     }
   }
@@ -189,15 +229,17 @@ export function openLayoutEditor(host:LayoutEditorHost):()=>void{
     quick.dataset.leQuick=id;
     entry.append(pick,quick);
     group.append(entry);
-    rows.set(id,{group,entry,pick,quick,where,keywords:(name+" "+label).toLowerCase()});
+    const alias=id==="zen"?t(" 专注模式"," focus mode"):"";
+    rows.set(id,{group,entry,pick,quick,where,keywords:(name+" "+label+alias).toLowerCase()});
   }
   const empty=node("p","le-empty");
   list.append(empty);
-  const hint=node("p","le-hint",t("直接拖动按钮，或点选后调整位置。","Drag a button or select one to move it."));
+  const hint=node("p","le-hint",t("拖动或点选按钮。上中和下中共用一条工具栏。","Drag or select a button. Both center positions share one toolbar."));
   const inspector=node("div","le-inspector"),chosen=node("strong"),position=node("select");
   position.setAttribute("aria-label",t("放置位置","Position"));
   const placeholder=new Option(t("添加到…","Add to…"),"");placeholder.disabled=true;position.add(placeholder);
-  for(const key of zones)position.add(new Option(positionNames[key],key));
+  position.title=t("选择上中或下中会一起移动居中工具栏","Choosing a center position moves the entire toolbar");
+  for(const key of layoutPositions)position.add(new Option(positionNames[key],key));
   const prev=button(t("前移","Move earlier"),()=>nudge(-1),"le-icon le-prev","chevron");
   const next=button(t("后移","Move later"),()=>nudge(1),"le-icon le-next","chevron");
   const visibility=button("",()=>toggle(selected),"le-visibility");
@@ -205,7 +247,7 @@ export function openLayoutEditor(host:LayoutEditorHost):()=>void{
   tools.append(filters,list,hint,inspector);
   search.oninput=()=>{selected="";refresh();list.scrollTop=0;};
   position.onchange=()=>{
-    if(selected&&position.value)assign(selected,position.value as ZoneId);
+    if(selected&&position.value)assign(selected,position.value as Position);
   };
   function pickVisible(id:string){
     const row=rows.get(id);
@@ -219,7 +261,7 @@ export function openLayoutEditor(host:LayoutEditorHost):()=>void{
     if(rows.get(id)?.entry.hidden){filter=false;search.value="";}
     refresh();pickVisible(id);
   }
-  function assign(id:string,zone:ZoneId,before?:string){
+  function assign(id:string,zone:ZoneId|Position,before?:string){
     const nextDraft=placeLayoutItem(draft,id,zone,before);
     selected=id;filter=false;
     if(rows.get(id)?.entry.hidden)search.value="";
@@ -248,11 +290,14 @@ export function openLayoutEditor(host:LayoutEditorHost):()=>void{
     for(const el of workspace.querySelectorAll("[data-layout-selected]"))el.removeAttribute("data-layout-selected");
     if(!item)return;
     for(const el of workspace.querySelectorAll<HTMLElement>("[data-layout-id]")){
-      if(el.dataset.layoutId===selected)el.setAttribute("data-layout-selected","");
+      if(el.dataset.layoutId===selected){
+        el.setAttribute("data-layout-selected","");
+        el.scrollIntoView({block:"nearest",inline:"nearest"});
+      }
     }
     chosen.textContent=chosen.title=item.label;
     const order=on?visible(zone):[];
-    position.value=on?zone:"";
+    position.value=on?positionOf(draft,zone):"";
     prev.disabled=!on||order[0]===selected;
     next.disabled=!on||order.at(-1)===selected;
     visibility.disabled=selected==="settings";
@@ -276,7 +321,7 @@ export function openLayoutEditor(host:LayoutEditorHost):()=>void{
       shown++;visibleGroups.add(group);
       const zone=zoneOf(draft,id),label=items.get(id)!.label;
       pick.setAttribute("aria-pressed",String(id===selected));
-      where.textContent=off?t("已隐藏","Hidden"):zone?positionNames[zone]:t("未添加","Available");
+      where.textContent=off?t("已隐藏","Hidden"):zone?positionNames[positionOf(draft,zone)]:t("未添加","Available");
       const action=id==="settings"?"lock":off||!zone?"plus":"minus";
       const hint=action==="lock"?t("设置始终显示","Settings always visible"):
         (off?t("显示 ","Show "):!zone?t("添加到居中工具栏 ","Add to center bar "):t("隐藏 ","Hide "))+label;
@@ -355,7 +400,11 @@ export function openLayoutEditor(host:LayoutEditorHost):()=>void{
   const feedback=node("p","le-note");
   feedback.setAttribute("role","status");
   const presetList=node("div","le-saved");
-  form.append(name,save,back);library.append(form,update,feedback,presetList);
+  const previews=node("div","le-previews");
+  previews.append(button(t("预览默认布局","Preview defaults"),()=>change(host.defaults),"le-default-preview","history"));
+  const previous=beforeReset.get(workspace);
+  if(previous)previews.append(button(t("载入重置前的布局","Load previous layout"),()=>change(previous),"le-before-reset","undo"));
+  form.append(name,save,back);library.append(form,update,feedback,previews,presetList);
   function editPreset(preset?:Preset){
     editing=preset;name.value=preset?.name??"";
     replace.checked=false;update.hidden=back.hidden=!preset;
@@ -435,15 +484,15 @@ export function openLayoutEditor(host:LayoutEditorHost):()=>void{
     if(collapsed())return;
     const {left,right,height,top:preferred}=dialog.getBoundingClientRect();
     let top=0,bottom=innerHeight;
-    for(const el of workspace.querySelectorAll<HTMLElement>("[data-layout-zone],[data-layout-panel]")){
+    for(const el of workspace.querySelectorAll<HTMLElement>("[data-layout-zone],[data-layout-panel],[data-le-center-drop]")){
       const box=el.getBoundingClientRect();
       if(box.right<=left||box.left>=right||!box.height)continue;
       const zone=el.dataset.layoutZone;
-      if(zone?.startsWith("bottom")||zone==="center"&&draft.edge==="bottom")bottom=Math.min(bottom,box.top);
+      if(zone?.startsWith("bottom")||zone==="center"&&draft.edge==="bottom"||el.dataset.leCenterDrop==="bottom")bottom=Math.min(bottom,box.top);
       else top=Math.max(top,box.bottom);
     }
     const space=bottom-top-24;
-    if(space<332)return;
+    if(space<(window.matchMedia("(any-pointer: coarse)").matches?332:268))return;
     dialog.style.maxHeight=space+"px";
     dialog.style.top=Math.max(top+12,Math.min(preferred,bottom-12-height))+"px";
   }
@@ -485,6 +534,11 @@ export function openLayoutEditor(host:LayoutEditorHost):()=>void{
   }
   function insertion(x:number,y:number,id:string){
     const el=document.elementFromPoint(x,y);
+    if(el===centerDrop){
+      const key:Position=draft.edge==="top"?"bottomCenter":"topCenter";
+      const rect=centerDrop.getBoundingClientRect();
+      return {zone:centerDrop,key,before:undefined,left:rect.left,rect};
+    }
     const zone=el?.closest<HTMLElement>("[data-layout-zone]"),key=zone?.dataset.layoutZone as ZoneId;
     if(!zone||!workspace.contains(zone)||!zones.includes(key))return;
     const rect=zone.getBoundingClientRect();
@@ -531,6 +585,7 @@ export function openLayoutEditor(host:LayoutEditorHost):()=>void{
     for(const el of workspace.querySelectorAll("[data-layout-over]"))if(el!==over?.zone)el.removeAttribute("data-layout-over");
     if(!over){marker.remove();return;}
     over.zone.setAttribute("data-layout-over","");
+    if(over.zone===centerDrop){marker.remove();return;}
     const {rect}=over;
     if(over.zone.scrollWidth>over.zone.clientWidth)over.zone.scrollLeft+=x<rect.left+18?-10:x>rect.right-18?10:0;
     Object.assign(marker.style,{top:rect.top+3+"px",left:over.left-1+"px",height:rect.height-6+"px"});
@@ -636,6 +691,8 @@ export function openLayoutEditor(host:LayoutEditorHost):()=>void{
   function dispose(){
     if(signal.aborted)return;
     stopDrag();life.abort();dialog.remove();
+    centerDrop.remove();
+    centerBar.setAttribute("aria-label",barLabel);
     for(const el of workspace.querySelectorAll("[data-layout-selected]"))el.removeAttribute("data-layout-selected");
   }
   const capture={signal,capture:true};
@@ -656,7 +713,7 @@ export function openLayoutEditor(host:LayoutEditorHost):()=>void{
   for(const event of ["click","dblclick","contextmenu","dragstart","wheel","mousedown","pointerenter","cut","paste","copy"]){
     window.addEventListener(event,blockWorkspace,{...capture,passive:false});
   }
-  document.body.append(dialog);compact(false);show("tools");refresh();
+  document.body.append(dialog);refreshCenter();compact(false);show("tools");refresh();
   collapse.focus({preventScroll:true});
   return dispose;
 }

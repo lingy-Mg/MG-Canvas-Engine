@@ -40,6 +40,35 @@ def drag_panels(browser):
         expect(page.locator("#component-drawer")).to_have_attribute("data-panel-side", "right")
 
 
+def secondary_tools(browser, edge):
+    # A visible control is not necessarily clickable. Keep the drawer open while
+    # choosing shapes from its side of the palette at the minimum Windows size.
+    zones = dict(menuLeft=[], menuRight=["settings"], topLeft=[], topRight=[], bottomLeft=[], bottomRight=[],
+                 center=["tool-interactions", "tool-shapes", "tool-connect", "tool-ink"])
+    record = json.dumps(dict(version=1, revision=1, layout=dict(zones=zones, edge=edge)))
+    with browser.new_context(viewport=dict(width=400, height=420)) as context:
+        request, url = bridge["desktop_route"]()
+        context.route("**/*", request)
+        bridge["install_windows_bridge"](context)
+        context.add_init_script(f"""localStorage.setItem('mg-canvas:desktop-layout',{json.dumps(record)})""")
+        page = context.new_page()
+        page.set_default_timeout(5000)
+        page.goto(url)
+        page.locator("#tool-interactions").click()
+        drawer = page.locator("#component-drawer")
+        expect(drawer.locator(".mc-control-entry").first).to_be_visible()
+        page.locator("#tool-shapes").click()
+        page.locator("#shape-decision").click()
+        expect(page.locator("#shape-decision")).to_have_attribute("aria-pressed", "true")
+        expect(drawer.locator("header .mc-close")).to_be_in_viewport()
+        page.locator("#tool-connect").click()
+        page.locator("#connect-snap").click()
+        page.set_viewport_size(dict(width=980, height=660))
+        page.locator("#tool-ink").click()
+        page.locator("#ink-highlighter").click()
+        expect(drawer).to_be_visible()
+
+
 def run(browser, components, properties, hidden=False):
     same = components == properties
     panels = dict(components=components, properties=properties, hideComponents=hidden, hideProperties=hidden)
@@ -158,6 +187,8 @@ def run(browser, components, properties, hidden=False):
 if __name__ == "__main__":
     with sync_playwright() as pw, pw.chromium.launch(channel="chrome", headless=True) as browser:
         drag_panels(browser)
+        for edge in ("top", "bottom"):
+            secondary_tools(browser, edge)
         for side in ("left", "right"):
             run(browser, side, side)
             run(browser, side, "right" if side == "left" else "left")

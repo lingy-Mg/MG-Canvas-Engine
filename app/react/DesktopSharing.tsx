@@ -232,7 +232,7 @@ export function mountSharing(ui:WorkspaceUI,viewport:HTMLElement,control:Control
   const pointers=new ViewState<readonly PointerView[]>([]);
   const screens=new ViewState<Screens>(new Map());
   const panel=<>
-    <link rel="stylesheet" href="./app/share.css"/>
+    {createPortal(<link rel="stylesheet" href="./app/share.css"/>,document.head)}
     {createPortal(<ShareDialog view={view}/>,viewport.parentElement!)}
     {createPortal(<SharePointers view={view} positions={pointers}/>,viewport)}
     {createPortal(<SharedRoster view={view} screens={screens} viewport={viewport} control={control} settings={settings}/>,viewport)}

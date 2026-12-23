@@ -1,20 +1,40 @@
 import assert from "node:assert/strict";
 import {test} from "node:test";
-import {defaultLayout,desktopItems,zoneIds} from "../app/desktop-layout.ts";
-import {placeLayoutItem,hideLayoutItem} from "../app/layout-editor.ts";
+import {defaultLayout,desktopItems} from "../app/desktop-layout.ts";
+import {placeLayoutItem,hideLayoutItem,layoutPositions} from "../app/layout-editor.ts";
 
-test("every listed button or command moves between the seven regions without duplicating or mutating a saved layout",()=>{
+test("every listed control can move to all eight positions, and only Settings must remain visible",()=>{
+  assert.deepEqual([...layoutPositions].sort(),["bottomCenter","bottomLeft","bottomRight","menuLeft","menuRight","topCenter","topLeft","topRight"]);
   const initial=defaultLayout(),saved=structuredClone(initial);
   for(const {id} of desktopItems()){
     let draft=initial;
-    for(const zone of zoneIds){
-      draft=placeLayoutItem(draft,id,zone);
+    for(const position of layoutPositions){
+      draft=placeLayoutItem(draft,id,position);
+      const zone=position==="topCenter"||position==="bottomCenter"?"center":position;
+      if(zone==="center")assert.equal(draft.edge,position==="topCenter"?"top":"bottom");
       assert.equal(draft.zones[zone].at(-1),id);
       assert.equal(Object.values(draft.zones).flat().filter(item=>item===id).length,1);
       assert(!draft.hidden.includes(id));
+      const hidden=hideLayoutItem(draft,id);
+      assert.equal(hidden.hidden.includes(id),id!=="settings",`${id} in ${zone}`);
+      assert.deepEqual(hidden.zones,draft.zones);
     }
   }
   assert.deepEqual(initial,saved);
+});
+
+test("either center target moves the one toolbar without changing its order",()=>{
+  const initial=defaultLayout(),top=placeLayoutItem(initial,"tool-select","topCenter");
+  assert.equal(top.edge,"top");
+  assert.deepEqual(top.zones,initial.zones);
+  const bottom=placeLayoutItem(top,"tool-select","bottomCenter");
+  assert.deepEqual(bottom,initial);
+  const moved=placeLayoutItem(bottom,"fullscreen","topCenter");
+  assert.equal(moved.edge,"top");
+  assert.deepEqual(moved.zones.center,[...initial.zones.center,"fullscreen"]);
+  const restored=placeLayoutItem(hideLayoutItem(moved,"fullscreen"),"fullscreen","bottomCenter");
+  assert.deepEqual(restored.zones,moved.zones);
+  assert(!restored.hidden.includes("fullscreen"));
 });
 
 test("reordering a shortcut uses its new neighbour after removing it from the old index",()=>{

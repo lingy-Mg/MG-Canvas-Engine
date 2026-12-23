@@ -111,6 +111,15 @@ export function createLayoutSlots(workspace:HTMLElement,signal:AbortSignal,chang
   const control=(id:string)=>nodes.get(id);
   let active=false,editing=false,frame=0,lastWidth=0,lastHeight=0;
   const on=(node:EventTarget,type:string,handler:EventListener,capture=false)=>node.addEventListener(type,handler,{capture,signal});
+  const announcement=workspace.querySelector<HTMLElement>("#desktop-announcement");
+  function placeAnnouncement(){
+    if(!active||!announcement?.matches(":popover-open"))return;
+    const button=control("announcement")!;
+    // Overflow closes when the command runs. Its launcher stays in the row.
+    const more=button.closest(".layout-overflow")?.parentElement?.querySelector<HTMLElement>(".layout-more");
+    placePopup(announcement,more??button);
+  }
+  if(announcement)on(announcement,"toggle",placeAnnouncement);
   on(workspace,"toggle",event=>{
     const el=event.target;
     if(!active||!(el instanceof HTMLDetailsElement)||!el.open||!el.dataset.desktopMenu)return;
@@ -119,6 +128,7 @@ export function createLayoutSlots(workspace:HTMLElement,signal:AbortSignal,chang
   },true);
   const submenus=()=>workspace.querySelectorAll<HTMLDetailsElement>("details[data-desktop-menu]");
   function dismiss(){
+    if(announcement?.matches(":popover-open"))announcement.hidePopover();
     for(const {menu} of all)if(menu.matches(":popover-open"))menu.hidePopover();
     for(const detail of submenus())detail.open=false;
   }
@@ -131,6 +141,7 @@ export function createLayoutSlots(workspace:HTMLElement,signal:AbortSignal,chang
       delete node.dataset.layoutLabel;
     }
     control("status")?.toggleAttribute("data-tauri-drag-region",drag.hasAttribute("data-tauri-drag-region"));
+    announcement?.removeAttribute("style");
     for(const detail of submenus())detail.querySelector<HTMLElement>(".header-popover")?.removeAttribute("style");
     for(const {el,menu} of all){el.remove();menu.replaceChildren();}
     hidden.remove();
@@ -165,7 +176,9 @@ export function createLayoutSlots(workspace:HTMLElement,signal:AbortSignal,chang
     lastWidth=view.width;lastHeight=view.height;
     const panel=getComputedStyle(viewport);
     let left=parseFloat(panel.getPropertyValue("--layout-panel-left"))||0,right=parseFloat(panel.getPropertyValue("--layout-panel-right"))||0;
-    if(view.width-left-right<238)left=right=0;
+    // During customization, panel handles sit below the targets. Keep the
+    // drop positions stable as the user changes a panel's side.
+    if(editing||view.width-left-right<238)left=right=0;
     const width=Math.max(1,view.width-left-right-20);
     const caption=bar.querySelector<HTMLElement>(".desktop-window-controls")?.offsetWidth??0;
     const headerWidth=Math.max(1,toolbar.width-caption-52);
@@ -187,6 +200,11 @@ export function createLayoutSlots(workspace:HTMLElement,signal:AbortSignal,chang
     pair(topLeft,topRight,width-32);
     pair(bottomLeft,bottomRight,width-32);
     const top=workspace.dataset.layoutEdge==="top";
+    if(editing){
+      // Leave room for the opposite center target and its two gutters.
+      const cornerWidth=(width-104-24)/2-10;
+      for(const s of top?[bottomLeft,bottomRight]:[topLeft,topRight])limits.set(s,cornerWidth);
+    }
     const side=Math.max(...(top?[topLeft,topRight]:[bottomLeft,bottomRight]).map(wanted));
     const available=width-2*(side?side+18:0);
     const split=!!side&&!!wanted(center)&&available<Math.min(330,wanted(center)+12);
@@ -222,6 +240,7 @@ export function createLayoutSlots(workspace:HTMLElement,signal:AbortSignal,chang
     center.el.style.setProperty("--slot-offset",gap+"px");
     viewport.style.setProperty("--layout-upper",Math.max(top?h:0,upper)+"px");
     viewport.style.setProperty("--layout-lower",Math.max(top?0:h,lower)+"px");
+    placeAnnouncement();
     if(fallback)fallback.focus({preventScroll:true});
     else if(saved&&focused&&focused.getClientRects().length&&!focused.matches(":focus"))focused.focus({preventScroll:true});
   }
