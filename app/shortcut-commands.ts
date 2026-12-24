@@ -47,7 +47,7 @@ export function shortcutCommands(platform:ShortcutPlatform){
     ["project-export-png",tr("导出画板为 PNG")],["project-export-html",tr("导出画板为 HTML")],
     ["import-markdown",tr("导入 Markdown 文档")],["mind-import-file",tr("导入脑图文件")],
   ]);
-  if(platform!=="android")add(tr("文件"),[["project-export",tr("导出工程文件")]]);
+  if(platform!=="android")add(tr("文件"),[["project-export",tr("导出工程文件")],["project-print",tr("打印预览"),"Ctrl+P",all]]);
   if(desktop||offline)add(tr("文件"),[
     ["desktop-file",tr("文件与最近打开")],["project-new",tr("新建画板"),"Ctrl+N"],["desktop-open",tr("打开文件"),"Ctrl+O"],
     ["desktop-save-as",tr("另存为"),"Ctrl+Shift+S"],["desktop-export",tr("打开导出页面")],["practice-start",tr("入门练习")],

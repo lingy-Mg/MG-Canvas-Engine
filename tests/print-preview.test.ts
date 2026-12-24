@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import {test} from "node:test";
-import {printPlan} from "../scripts/print-preview/layout.ts";
-import {familyMarks,paperColor} from "../scripts/print-preview/paper.ts";
+import {printPlan} from "../features/print-layout.ts";
+import {familyMarks,paperColor} from "../app/print-paper.ts";
 import {contrastRatio} from "../platform/theme.ts";
 
 const sheet={width:297,height:210,margin:10,overlap:0,scale:1};
@@ -42,10 +42,26 @@ test("tiles overlap by a physical distance, clip edge sheets and never stretch t
 test("large sparse spans provide counts and random access without enumerating pages",()=>{
   const area=bounds(-1e9,-1e8,2e9,2e8),plan=printPlan(area,sheet);
   assert.ok(plan.count>1e11);
+  const corners=[{bounds:bounds(-1e9,-1e8,4,4)},{bounds:bounds(1e9-4,1e8-4,4,4)}];
+  assert.equal(plan.nextContent(0,corners),0);
+  assert.equal(plan.nextContent(1,corners),plan.count-1);
+  assert.equal(plan.nextContent(plan.count,corners),undefined);
   assert.deepEqual(plan.page(plan.count-1).clip.max,area.max);
   assert.throws(()=>plan.page(plan.count),RangeError);
   assert.throws(()=>plan.page(-1),RangeError);
   assert.equal(printPlan(area,{...sheet,scale:"fit"}).count,1);
+});
+
+test("skip matches clipping with overlap, spanning objects, sparse rows and objects outside the crop",()=>{
+  const plan=printPlan(bounds(-1500,0,7500,3300),{...sheet,overlap:10});
+  const groups=[bounds(-1500,900,1500,2000),bounds(3800,10,100,1850),bounds(-1600,-100,50,50),
+    bounds(plan.page(4).clip.min.x+2,3000,5,50)].map(bounds=>({bounds}));
+  let next;
+  for(let index=plan.count-1;index>=0;index--){
+    const {min,max}=plan.page(index).clip;
+    if(groups.some(({bounds:b})=>b.min.x<=max.x&&b.max.x>=min.x&&b.min.y<=max.y&&b.max.y>=min.y))next=index;
+    assert.equal(plan.nextContent(index,groups),next);
+  }
 });
 
 test("a sheet budget accounts for overlap and avoids extra rows for a wide diagram",()=>{

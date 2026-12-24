@@ -1827,6 +1827,7 @@ function updateStatus() {
   ui.patch("mind-import-file",{disabled:fileActionBusy});
   ui.patch("project-export-markdown",{disabled:fileActionBusy});
   ui.patch("project-export-png",{disabled:fileActionBusy});
+  ui.patch("project-print",{disabled:fileActionBusy});
   ui.patch("project-export-html",{disabled:fileActionBusy});
   ui.patch("tool-image",{disabled:reopening});
   if(desktopClosePending&&!reopening&&!importBusy&&!choosingDesktopFile){
@@ -4833,6 +4834,16 @@ listen(root,"wheel",event=>{
 // File commands also work while editing. Keep unmodified keys and native text
 // shortcuts in the focused field, and never run commands behind a modal.
 listen(document,"keydown",event=>{
+  if(ui.printSource.read()||ui.shortcutDialog.read())return;
+  if(!event.defaultPrevented&&!event.isComposing&&event.keyCode!==229&&!textOverlay.inComposition&&
+    shortcuts().match(event)==="project-print"&&(!shortcuts().changed("project-print")||!ignoreShortcut(event.target))){
+    event.preventDefault();event.stopPropagation();
+    if(!event.repeat&&!root.querySelector("dialog[open]:not(#desktop-file-center)")){
+      desktopFileCenter?.close();
+      controlShortcut("project-print",event);
+    }
+    return;
+  }
   if(event.target===canvas||event.defaultPrevented||ui.shortcutDialog.read()||ui.latexDialog.read()||ui.dockDialog.read()||notesDialog.open||pngDialog.open||
     ganttDialog.open||timelineDialog.open||textOverlay.inComposition||event.isComposing||event.keyCode===229)return;
   if(!event.ctrlKey&&!event.metaKey&&!event.altKey&&!/^F\d+$/.test(event.key)&&
@@ -5206,7 +5217,7 @@ function selectionShortcut(action:string,event:KeyboardEvent){
 const nativeClipboardKeys:Record<string,string>={c:"copy",x:"cut",v:"paste"};
 let panCode="";
 listen(document,"keydown",event=>{
-  if(ui.shortcutDialog.read()||ui.latexDialog.read()||ui.dockDialog.read()||pngDialog.open||desktopFileCenter?.open||notesDialog.open)return;
+  if(ui.printSource.read()||ui.shortcutDialog.read()||ui.latexDialog.read()||ui.dockDialog.read()||pngDialog.open||desktopFileCenter?.open||notesDialog.open)return;
   if(event.defaultPrevented||textOverlay.active||!arrangeMenu.hidden)return;
   const onCanvas=event.target===canvas;
   if(onCanvas&&mind.pointer?.timeline){
@@ -8493,6 +8504,29 @@ ui.on("project-export","click",()=>exportProjectFile("archive"));
 ui.on("project-export-editable","click",()=>exportProjectFile("editable"));
 ui.on("project-export-markdown","click",()=>void exportBoardMarkdownFile());
 ui.on("project-export-html","click",()=>void exportBoardHtmlFile());
+let preparingPrint=false;
+ui.on("project-print","click",async()=>{
+  if(preparingPrint||ui.printSource.read()||textOverlay.inComposition||importsBusy()||lockControlsBusy()||root.querySelector("dialog[open]"))return;
+  textOverlay.finishOutside(null);
+  if(!canUseMindMapFile())return;
+  dismissArrange(false);
+  for(const popover of headerPopovers)(popover.parentElement as HTMLDetailsElement).open=false;
+  const {doc,generation,hiddenIds,selectedIds,selectedTopics}=editor,mask=interactionMask;
+  const topic=singleTopicSelection(),ranges=topic?new Map([[topic.mapId,new Set([topic.topicId])]]):selectedTopics;
+  const current=()=>!lifetime.signal.aborted&&generation===editor.generation&&editor.doc===doc&&editor.hiddenIds===hiddenIds&&mask===interactionMask;
+  preparingPrint=true;
+  try{
+    await prepareWriting(doc.theme);await document.fonts.ready;
+    if(!current()||!canUseMindMapFile()||root.querySelector("dialog[open]"))return;
+    const selection=selectionScene(doc,selectedIds,mask??hiddenIds,ranges,projector);
+    ui.printSource.set({title:currentBoardTitle(),theme:doc.theme,all:projector.all(),selection,
+      query:area=>projector.query(area),asset:id=>vault.get(id),current,finish:()=>{
+        ui.printSource.set(undefined);
+        if(!lifetime.signal.aborted)canvas.focus({preventScroll:true});
+      }});
+  }catch(error){if(current())showCanvasNotice(tr("无法生成打印预览。")+String(error));}
+  finally{preparingPrint=false;}
+});
 
 const pngScale=required<HTMLSelectElement>("png-export-scale");
 let pngPlan:{doc:BoardDocument;scene:ReturnType<typeof buildScene>;bounds:ReturnType<typeof groupBounds>;hidden:ReadonlySet<Id>;selectionKey?:string}|undefined;
@@ -8821,7 +8855,7 @@ if(phoneView){
 
 if(workbench){
   const fileActions=new Set(["open-project","save","desktop-save-as","project-open","project-export","project-export-editable","project-export-markdown","reopen-local","desktop-legacy-open",
-    "project-export-png","project-export-html","mind-import-file",...mindExportFormats.map(format=>"mind-export-"+format)]);
+    "project-export-png","project-export-html","project-print","mind-import-file",...mindExportFormats.map(format=>"mind-export-"+format)]);
   const actions=new Set([...fileActions,"tool-image","project-new","practice-start","desktop-settings-open","desktop-drafts-open","view-options","fit","zoom-in","zoom-out","zoom-reset","undo","redo","window-close"]);
   function runWorkbenchCommand(action:string,event?:Event){
     if(pngDialog.open||root.querySelector("#mind-timeline-dialog[open]"))return;

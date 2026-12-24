@@ -186,6 +186,7 @@ function FileCenterContent({page}:{page:DesktopFilePage}){
             <DesktopAction command="project-export-png" label={tr("导出图片")} glyph="upload"/></>:<>
             <DesktopAction command="mind-import-file" label={tr("导入脑图…")} glyph="mind"/>
             {link("export")}</>}
+          <DesktopAction command="project-print" label={tr("打印…")} glyph="print"/>
         </div>
         <div className="desktop-file-secondary desktop-file-help">
           <DesktopAction command="practice-start" label={tr("入门练习")} glyph="layers"/>

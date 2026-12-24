@@ -293,6 +293,8 @@ node scripts/mgcanvas.mjs inspect --session $session --id flow-submit
 
 在页面选中流程节点，点对象浮栏的「节点文字」。普通输入会即时写入画布，中文输入法选字后写入。按 Enter 结束本次属性编辑，再移开焦点。再次运行最后一条命令可以读到人手提交的文字。CLI 的查询、导出和预览读取已提交到当前编辑历史的内容。未确认的输入、拖动或属性草稿会阻止远程编辑。
 
+[打印预览](Editing.md#打印画板)是工作台界面操作。可用 `preview` 生成带工程的离线编辑器，打开后按 Ctrl+P 选范围和纸张。磁盘批次和实时 MCP 均不发起系统打印。
+
 ```powershell
 $state = node scripts/mgcanvas.mjs status --session $session | ConvertFrom-Json
 node scripts/mgcanvas.mjs save --session $session --rev $state.revision

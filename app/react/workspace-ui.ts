@@ -70,6 +70,7 @@ export class WorkspaceUI {
   readonly canvasBackground=new ViewState<CanvasBackground>("dots");
   refreshSettings?:(resource:"project"|"drafts")=>void;
   readonly shortcutDialog=new ViewState(false);
+  readonly printSource=new ViewState<import("../print-artwork.ts").PrintSource|undefined>(undefined);
   readonly dockPreferences:ViewState<DockSettings>;
   readonly desktop:boolean;
   readonly offline:boolean;

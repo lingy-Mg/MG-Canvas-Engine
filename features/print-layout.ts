@@ -1,6 +1,7 @@
-import type {Rect} from "../../core/geometry.ts";
+import type {Rect} from "../core/geometry.ts";
 
-// Experimental print layout. World coordinates in, physical millimetres out.
+// World coordinates in, physical millimetres out.
+export const printBatchSize=12;
 type Settings=Readonly<{
   width:number;height:number;margin:number;
   scale:"fit"|number|{columns:number;rows:number}; // 1 means 96 world units per inch
@@ -13,7 +14,10 @@ function axis(start:number,end:number,span:number,overlap:number,mmPerUnit:numbe
   const extra=Math.max(0,(length-span)/step);
   const count=1+Math.ceil(extra-Number.EPSILON*Math.max(1,extra)*4);
   const inset=Math.max(0,(span+(count-1)*step-length)/2);
-  return {count,at(index:number){
+  return {count,range(low:number,high:number){
+    const from=(low-start)*mmPerUnit+inset,to=(high-start)*mmPerUnit+inset;
+    return [Math.max(0,Math.ceil((from-span)/step)),Math.min(count-1,Math.floor(to/step))];
+  },at(index:number){
     const offset=index*step-inset;
     return {
       min:index===0?start:start+offset/mmPerUnit,
@@ -40,6 +44,19 @@ export function printPlan(area:Rect,{width,height,margin,scale,overlap}:Settings
   if(!Number.isSafeInteger(count))throw new RangeError("Too many pages");
   // Compute a single window on demand. Never allocate an array the size of the grid.
   return {width,height,columns:x.count,rows:y.count,count,mmPerUnit,
+    // Jump across sparse gaps without visiting the intervening sheets.
+    nextContent(start:number,groups:Iterable<{bounds:Rect}>){
+      let next=count;
+      for(const {bounds:b} of groups){
+        if(b.max.x<min.x||b.min.x>max.x||b.max.y<min.y||b.min.y>max.y)continue;
+        const [left,right]=x.range(b.min.x,b.max.x),[top,bottom]=y.range(b.min.y,b.max.y);
+        let row=Math.max(top,Math.floor(start/x.count));
+        if(row*x.count+right<start)row++;
+        if(row<=bottom)next=Math.min(next,Math.max(start,row*x.count+left));
+        if(next===start)break;
+      }
+      return next<count?next:undefined;
+    },
     page(index:number){
       if(!Number.isInteger(index)||index<0||index>=count)throw new RangeError("Invalid print page");
       const col=x.at(index%x.count),row=y.at(Math.floor(index/x.count));

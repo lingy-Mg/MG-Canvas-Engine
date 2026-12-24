@@ -38,6 +38,14 @@ test("each command has a stable ID, unambiguous defaults and can be rebound in e
     }
   }
 });
+test("print preview works across workbench contexts without replacing the pen tool",()=>{
+  for(const platform of ["desktop","offline","web","native"] as const){
+    const shortcuts=new Shortcuts(platform);
+    for(const context of Object.values(scope))assert.equal(shortcuts.lookup("Ctrl+P",context),"project-print");
+    assert.equal(shortcuts.lookup("P",scope.canvas),"tool-ink");
+  }
+  assert.equal(new Shortcuts("android").lookup("Ctrl+P",scope.canvas),undefined);
+});
 test("window shortcuts work across tools without taking over saved bindings or text input",()=>{
   for(const platform of ["desktop","native","web"] as const){
     const keys=new Shortcuts(platform);

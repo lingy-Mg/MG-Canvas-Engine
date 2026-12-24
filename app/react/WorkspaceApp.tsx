@@ -17,6 +17,7 @@ import {PressureDialog} from "./PressureSettings.tsx";
 import {LatexDialog} from "./LatexSettings.tsx";
 import {WorkspaceDialogs} from "./WorkspaceDialogs.tsx";
 import {PngExportDialog} from "./PngExportDialog.tsx";
+import {WorkspacePrint} from "./PrintDialog.tsx";
 import {NativeCanvasControls} from "./NativeCanvasControls.tsx";
 import {FrameMeterDisplay,HeaderGlyph} from "./HeaderCanvasActions.tsx";
 import {DesktopHistory,DesktopWorkspaceChrome} from "./DesktopWorkspaceChrome.tsx";
@@ -142,6 +143,7 @@ export function WorkspaceApp({source}:{source:WorkspaceSource}){
     <WorkspaceDialogs native={native} desktop={windows} offline={offline}/>
     <ElementNotes/>
     <PngExportDialog/>
+    <WorkspacePrint/>
     {android&&<PhoneCommandSheet/>}
     <DockDialog/>
     <ShortcutDialog/>

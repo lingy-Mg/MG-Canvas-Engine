@@ -56,6 +56,7 @@ function registry(){
     ["cmd:practice-start",tr("入门练习"),"layers"],
   ]);
   add(tr("导出"),[
+    ["cmd:project-print",tr("打印预览"),"print"],
     ["cmd:project-export",tr("导出工程文件"),"file"],["cmd:project-export-editable",tr("导出易读工程"),"file"],
     ["cmd:project-export-markdown",tr("导出为 Markdown"),"upload"],
     ["cmd:project-export-png",tr("导出画板为 PNG"),"image"],["cmd:project-export-html",tr("导出画板为 HTML"),"code"],

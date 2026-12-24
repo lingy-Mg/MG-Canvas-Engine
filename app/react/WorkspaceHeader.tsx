@@ -26,6 +26,7 @@ export function WorkspaceHeader({android=false,onPreview}:{android?:boolean;onPr
           <Control as="button" id="project-export-markdown" className="header-file-action" type="button"><HeaderGlyph name="upload"/>{tr("导出为 Markdown…")}</Control>
           <Control as="button" id="project-export-png" className="header-file-action" type="button"><HeaderGlyph name="upload"/>{tr("导出画板为 PNG…")}</Control>
           <Control as="button" id="project-export-html" className="header-file-action" type="button"><HeaderGlyph name="upload"/>{tr("导出画板为 HTML…")}</Control>
+          {!android&&<Control as="button" id="project-print" className="header-file-action" type="button"><HeaderGlyph name="print"/>{tr("打印…")}</Control>}
           <Control as="button" id="desktop-save-as" className="header-file-action" type="button" hidden><HeaderGlyph name="save"/>{tr("另存为…")}</Control>
           <Control as="button" id="desktop-settings-open" className="header-file-action" type="button" hidden><HeaderGlyph name="sliders"/>{tr("设置")}</Control>
           {android&&<Control as="button" id="tablet-settings-open" className="header-file-action" type="button"

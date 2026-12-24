@@ -209,11 +209,12 @@ function penFrames(pen:DrawingPen,defs:string[]){
   };
 }
 
-export function renderSceneSvg(scene:Scene,title:string,x:number,y:number,width:number,height:number,imageUrl?:(id:string)=>string,token="paper"):string{
+type PrintSheet={prefix:string;items:(group:DrawGroup)=>readonly Primitive[]};
+export function renderSceneSvg(scene:Scene,title:string,x:number,y:number,width:number,height:number,imageUrl?:(id:string)=>string,token="paper",sheet?:PrintSheet):string{
   const context=topicMeasureContext();
   if(!context)throw new Error("无法测量文字。");
   const markup:string[]=[],defs:string[]=[],labels=new NodeLabelPainter(),images=new Map<string,string>();
-  const {pen,palette}=drawingTheme(token),frame=pen&&penFrames(pen,defs);
+  const {pen,palette}=drawingTheme(token),frame=!sheet&&pen&&penFrames(pen,defs);
   let paper:string=canvasThemes.light.bg;
   for(const group of scene){
     const style=group.drawing?pen:undefined;
@@ -221,7 +222,8 @@ export function renderSceneSvg(scene:Scene,title:string,x:number,y:number,width:
     if(colors)paper=colors.paper;
     const placement=topicPlacement(group),matrix=placement?.origin.transform?.matrix;
     if(matrix)markup.push(`<g transform="matrix(${matrix.join(" ")})">`);
-    for(const source of matrix?placement!.local.items:group.items){
+    for(const source of sheet?sheet.items(group):matrix?placement!.local.items:group.items){
+    if(sheet&&source.editorOnly)continue;
     const item:PaintedItem=colors?paintedItem(colors,group.drawing!,source):source;
     if(item.kind==="box")markup.push(frame&&group.drawing?frame(item,group.drawing,group.id):svgBox(item));
     else if(item.kind==="path"){
@@ -243,6 +245,10 @@ export function renderSceneSvg(scene:Scene,title:string,x:number,y:number,width:
     else if(item.kind==="tableGrid")markup.push(svgGrid(item));
     else if(item.kind==="image"){
       const {box,assetId}=item;
+      if(sheet&&imageUrl){
+        markup.push(rotate(box,`<image x="${box.at.x}" y="${box.at.y}" width="${box.width}" height="${box.height}" preserveAspectRatio="none" href="${svgText(imageUrl(assetId))}"/>`));
+        continue;
+      }
       let id=images.get(assetId);
       if(!id){
         if(!imageUrl)throw new Error("缺少图片数据。");
@@ -251,7 +257,7 @@ export function renderSceneSvg(scene:Scene,title:string,x:number,y:number,width:
       }
       markup.push(rotate(box,`<use href="#${id}" transform="translate(${point(box.at)}) scale(${box.width} ${box.height})"/>`));
     }else{
-      const {box}=item,id="clip-"+defs.length,clip=item.kind==="cardText"||item.clip;
+      const {box}=item,id=(sheet?.prefix??"")+"clip-"+defs.length,clip=item.kind==="cardText"||item.clip;
       if(clip)defs.push(`<clipPath id="${id}">${rect(0,0,box.width,box.height)}</clipPath>`);
       const content=item.kind==="cardText"?svgCard(item,context,style,colors?.ink):svgTextBlock(item,context,style);
       markup.push(rotate(box,`<g transform="translate(${point(box.at)})"${clip?` clip-path="url(#${id})"`:""}>${content}</g>`));
@@ -260,7 +266,7 @@ export function renderSceneSvg(scene:Scene,title:string,x:number,y:number,width:
     if(matrix)markup.push("</g>");
   }
   const writing=installedWriting(pen?.handwriting);
-  if(writing&&markup.some(part=>part.includes(handFamilies[writing.hand].latin))){
+  if(!sheet&&writing&&markup.some(part=>part.includes(handFamilies[writing.hand].latin))){
     const font=(name:string,data:string)=>`@font-face{font-family:"${name}";src:url(data:font/woff2;base64,${data}) format("woff2")}`;
     const han=markup.some(part=>/[\u3000-\u303f\u4e00-\u9fff\uff00-\uffef]/.test(part));
     const names=handFamilies[writing.hand];
