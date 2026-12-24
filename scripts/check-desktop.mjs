@@ -39,7 +39,7 @@ assert.deepEqual(await json(resolve(host, "capabilities/workbench.json")), {
 });
 assert.deepEqual((await readdir(resolve(host, "permissions"))).sort(), ["android-export.toml", "desktop-bridge.toml"]);
 assert.match(await read(resolve(host, "permissions/desktop-bridge.toml")),
-  /^\[\[permission\]\]\s+identifier = "allow-desktop-bridge"\s+description = "[^"\r\n]+"\s+commands\.allow = \["desktop_share", "desktop_open_link", "open_sticky_link", "desktop_next", "desktop_complete", "desktop_show_project_recovery", "desktop_new_project", "desktop_close_project", "desktop_cancel_quit", "desktop_project_settings", "desktop_save_project", "desktop_checkpoint", "desktop_drafts", "desktop_project_update", "desktop_bind_project", "desktop_open_project", "desktop_import_mindmap", "desktop_export_document", "desktop_project_data", "desktop_project_upload", "desktop_copy_image", "desktop_fonts", "macos_clipboard", "macos_export"\]\s*$/);
+  /^\[\[permission\]\]\s+identifier = "allow-desktop-bridge"\s+description = "[^"\r\n]+"\s+commands\.allow = \["desktop_share", "desktop_open_link", "open_sticky_link", "desktop_next", "desktop_complete", "desktop_show_project_recovery", "desktop_new_project", "desktop_close_project", "desktop_cancel_quit", "desktop_project_settings", "desktop_save_project", "desktop_checkpoint", "desktop_drafts", "desktop_project_update", "desktop_bind_project", "desktop_open_project", "desktop_import_mindmap", "desktop_export_document", "desktop_project_data", "desktop_project_upload", "desktop_copy_image", "desktop_fonts", "desktop_writing", "macos_clipboard", "macos_export"\]\s*$/);
 
 function checkCsp(csp, expected) {
   assert.deepEqual(csp.split(";").map((entry) => entry.trim()).filter(Boolean).sort(),
@@ -142,9 +142,13 @@ for (const name of fileIcons) {
 }
 assert.deepEqual(await readFile(resolve(staged, "brand-icon.png")), await readFile(resolve(root, "app/brand-icon.png")));
 const appAssets=await readdir(resolve(staged, "app"));
+const packs=["fineline","handwriting","manuscript"];
+const cachedFonts=!appAssets.includes("handwriting.js");
+assert.equal((await json(resolve(host,"tauri.windows.conf.json"))).build.beforeBuildCommand,"npm run desktop:assets -- --windows");
 assert(appAssets.includes("latex"));
 assert.deepEqual(appAssets.filter(name=>name!=="latex").sort(),
-  ["announcements.js", "avoidance.js", "board-html.js", "design-preview.js", "desktop-png.js", "fineline.js", "handwriting.js", "interactions.js", "layout-editor.css", "layout-editor.js", "main.js", "manuscript.js", "mindmap-pdf.js", "mindmap-pptx.js", "share.css", "sharing.js", "style.css"]);
+  ["announcements.js", "avoidance.js", "board-html.js", "design-preview.js", "desktop-png.js", "interactions.js", "layout-editor.css", "layout-editor.js", "main.js", "mindmap-pdf.js", "mindmap-pptx.js", "share.css", "sharing.js", "style.css",
+    ...(cachedFonts?[]:packs.map(pack=>pack+".js"))].sort());
 for (const [path, references] of [
   ["index.html", ["./brand-icon.png", "./app/style.css", "./app/main.js"]],
   ["png-render.html", ["./app/desktop-png.js"]],
@@ -165,7 +169,14 @@ assert((await read(resolve(staged,"app/layout-editor.js"))).includes("openLayout
 assert(nativeEditor.includes('import("./latex/latex.js")'));
 assert(nativeEditor.includes('import("./interactions.js")'));
 assert(nativeEditor.includes('import("./avoidance.js")'));
-for(const pack of ["handwriting","fineline","manuscript"]){
+if(cachedFonts){
+  const png=await readFile(resolve(staged,"app/desktop-png.js"));
+  assert(nativeEditor.includes("desktop_writing")&&png.includes("/writing/")&&!png.includes("desktop_writing"));
+  for(const font of ["Brush","Draft","Fineline","Journal","Notes","Script"]){
+    const prefix=(await readFile(resolve(root,"assets/handwriting",font+".woff2"))).toString("base64").slice(0,100);
+    assert(!nativeEditor.includes(prefix)&&!png.includes(prefix),font+" is duplicated in the Windows bundle");
+  }
+}else for(const pack of packs){
   assert(nativeEditor.includes(`import("./${pack}.js")`));
   assert.deepEqual(await readFile(resolve(staged,`app/${pack}.js`)),await readFile(resolve(root,`dist/app/${pack}.js`)));
 }

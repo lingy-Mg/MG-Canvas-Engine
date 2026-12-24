@@ -1128,6 +1128,14 @@ input.desktop-file-name{width:280px;user-select:text;background:var(--surface);b
 .drawing-themes .theme-label{padding:5px 2px;font-size:13px;overflow-wrap:anywhere}
 .drawing-themes .theme-check{top:2px;right:2px;width:14px;height:14px}
 .drawing-themes .theme-check .ui-icon{width:14px;height:14px}
+.drawing-themes [data-writing] canvas{filter:grayscale(1);opacity:.32}
+.drawing-themes [data-writing] .theme-label{color:var(--muted)}
+.drawing-themes .writing-status{
+  position:absolute;inset:0 0 27px;display:grid;place-items:center;
+  font-size:12px;font-weight:600;color:var(--secondary);background:color-mix(in srgb,var(--surface) 60%,transparent)
+}
+.drawing-themes [data-writing=downloading] .writing-status{color:var(--accent-ink)}
+.drawing-themes [data-writing=downloading]{cursor:progress}
 .settings-layout #drawing-theme-hint{margin-top:7px}
 .settings-themes.settings-backgrounds{grid-template-columns:repeat(6,minmax(0,1fr));gap:8px}
 .background-preview{

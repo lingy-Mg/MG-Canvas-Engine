@@ -55,6 +55,16 @@ gh secret set ANDROID_KEYSTORE_PASSWORD --repo $repo
 
 架构说明中的两张离线编辑器来自 `docs/fixtures/MG-Canvas-Project-Architecture.mgcanvas` 和 `docs/fixtures/MG-Canvas-Rendering-Engine.mgcanvas`。运行 `npm run build` 后，分别使用 `node scripts/mgcanvas.mjs preview --file <工程路径> --out <新文件路径>` 生成 HTML，在断网条件下核对画板和标识，再更新同名的文档附件。保留 `preview/` 里的冻结版本。
 
+## 手写字体资源
+
+Windows 使用独立的 [handwriting-v1](https://github.com/lingy-Mg/MG-Canvas-Engine/releases/tag/handwriting-v1) 资源发行页。更新字体时应发布新的 `handwriting-vN` 标签，保留旧附件和许可，使用 `--latest=false`，同步更新下载路径、大小和校验值。不要覆盖旧版依赖的附件。
+
+查询各文件下载次数可运行以下命令。测试下载和重试也可能计入，多个风格会共用相同文件，不能据此直接计算用户数。
+
+```sh
+gh api repos/lingy-Mg/MG-Canvas-Engine/releases/tags/handwriting-v1 --jq '.assets[] | [.name, .download_count] | @tsv'
+```
+
 ## 归档软件内公告
 
 开发时由修改代码的 AI 按 [项目指令](../AGENTS.md#ai-维护软件内公告) 撰写中文说明，用 `node scripts/announcements.mjs add "更新说明"` 追加到 [公告数据](../app/announcements.json) 的 `pending`。程序随包读取这些文字，离线可用，不会在用户电脑上调用 AI。首次收录的历史根据仓库提交和本地打包记录整理，未能核实的版本跳过。

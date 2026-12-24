@@ -70,7 +70,7 @@ if(boardViewer.outputFiles.length!==1||Object.keys(boardViewer.metafile.inputs).
 }
 const workspaceCss=await readFile("app/style.css","utf8");
 // Ship each Chinese hand separately. The offline editor keeps lazy JSON data
-// blocks, while isolated PNG workers are self-contained.
+// blocks. Only Windows uses the shared native cache for both entry points.
 const packs={
   handwriting:{chinese:"Notes",journal:"Journal"},
   fineline:{chinese:"Fineline"},
@@ -84,7 +84,7 @@ const writing=await Promise.all(Object.entries(packs).map(async([name,fonts])=>{
   const json=JSON.stringify({...common,...Object.fromEntries(glyphs)}).replace(/</g,"\\u003c");
   return {name,json};
 }));
-const writingDefines=Object.fromEntries(writing.map(({name,json})=>["__"+name.toUpperCase()+"__",json]));
+const writingDefines={__WINDOWS_WRITING__:"undefined",...Object.fromEntries(writing.map(({name,json})=>["__"+name.toUpperCase()+"__",json]))};
 const writeWriting=dir=>Promise.all(writing.map(({name,json})=>writeFile(dir+"/"+name+".js","export default "+json+";")));
 const deferHandwriting={name:"defer-handwriting",setup({onResolve}){
   for(const {name} of writing){
@@ -112,7 +112,7 @@ const designData={
 };
 const editorOptions={
   ...browserModuleOptions,entryPoints:["app/main.tsx"],jsx:"automatic",supported:{"inline-script":true},
-  define:{"process.env.NODE_ENV":'"production"',__DESKTOP_SHARING__:"false",__DESKTOP_LAYOUT__:"true",__PROJECT_WORKER_SOURCE__:JSON.stringify(projectWorker.outputFiles[0].text),
+  define:{"process.env.NODE_ENV":'"production"',__WINDOWS_WRITING__:"undefined",__DESKTOP_SHARING__:"false",__DESKTOP_LAYOUT__:"true",__PROJECT_WORKER_SOURCE__:JSON.stringify(projectWorker.outputFiles[0].text),
     __BOARD_HTML_TEMPLATE__:JSON.stringify(boardViewerTemplate)},
 };
 async function buildEditor(outfile,plugins=[],deferredImports=[]){
@@ -221,6 +221,8 @@ console.log("Built dist/app/index.html, dist/"+previewFile+" and dist/ai-render.
 // Keep the native package surface smaller than dist/ (no old previews or unrelated files).
 if(process.argv.includes("--desktop")){
   const target="dist/desktop";
+  const windows=process.argv.includes("--windows");
+  const cacheSource=mode=>({__WINDOWS_WRITING__:JSON.stringify(mode),__WRITING_LICENSE__:JSON.stringify(common.license)});
   // Keep the single-file web preview self-contained and defer the native export libraries.
   const exportModules={
     "./layout-editor.ts":{file:"layout-editor.js",exportName:"openLayoutEditor"},
@@ -233,7 +235,7 @@ if(process.argv.includes("--desktop")){
   const exportPlugin={
     name:"desktop-export-modules",
     setup({onResolve}){
-      deferHandwriting.setup({onResolve});
+      if(!windows)deferHandwriting.setup({onResolve});
       onResolve({filter:/.*/},({kind,path})=>{
         if(kind==="dynamic-import"&&(path==="./interaction-workbench.ts"||path==="./interaction-commands.ts"||path==="../features/interaction-snapshot.ts"))return {path:interactionEntry,external:true};
         if(kind==="dynamic-import"&&path==="../session/object-avoidance.ts")return {path:avoidanceEntry,external:true};
@@ -241,8 +243,9 @@ if(process.argv.includes("--desktop")){
       });
     },
   };
-  const nativeEditor=await buildDesktopEntry(target+"/app",editorOptions,exportPlugin,
-    [interactionEntry,avoidanceEntry,...writingEntries,...Object.values(exportModules).map(({file})=>`./${file}`)]);
+  const nativeOptions=windows?{...editorOptions,define:{...editorOptions.define,...cacheSource("editor")}}:editorOptions;
+  const nativeEditor=await buildDesktopEntry(target+"/app",nativeOptions,exportPlugin,
+    [interactionEntry,avoidanceEntry,...(windows?[]:writingEntries),...Object.values(exportModules).map(({file})=>`./${file}`)]);
   const exportAssets=await Promise.all(Object.entries(exportModules).map(async ([library,{file,exportName}])=>{
     const module=await build({
       ...browserModuleOptions,outfile:`${target}/app/${file}`,define:library==="../platform/design-preview.ts"?designData:editorOptions.define,
@@ -267,7 +270,7 @@ if(process.argv.includes("--desktop")){
   await mkdir(target+"/app",{recursive:true});
   await latex.write(target+"/app/latex");
   await writeFile(target+"/app/interactions.js",interactions);
-  await writeWriting(target+"/app");
+  if(!windows)await writeWriting(target+"/app");
   await writeFile(target+"/app/avoidance.js",avoidance);
   await writeFile(target+"/app/style.css",inlineCss);
   await copyFile("app/layout-editor.css",target+"/app/layout-editor.css");
@@ -276,7 +279,7 @@ if(process.argv.includes("--desktop")){
   await copyFile("app/png-render.html",target+"/png-render.html");
   const png=await build({
     entryPoints:["app/desktop-png.ts"],outfile:target+"/app/desktop-png.js",write:false,
-    define:writingDefines,
+    define:windows?cacheSource("png"):writingDefines,
     bundle:true,platform:"browser",format:"esm",target:"es2022",minify:true,metafile:true,
     legalComments:"eof",charset:"utf8",
   });
@@ -285,5 +288,11 @@ if(process.argv.includes("--desktop")){
     throw new Error("The desktop PNG renderer must be one self-contained production module");
   }
   await writeFile(png.outputFiles[0].path,png.outputFiles[0].text);
+  if(windows){
+    const modules=[nativeEditor[0].text,png.outputFiles[0].text];
+    if(!modules[0].includes("desktop_writing")||!modules[1].includes("/writing/")||modules[1].includes("desktop_writing")||
+      modules.some(code=>code.includes("d09GMgAB")))
+      throw new Error("Windows must use the shared font cache without embedding WOFF2 data");
+  }
   console.log("Staged desktop frontend in dist/desktop");
 }

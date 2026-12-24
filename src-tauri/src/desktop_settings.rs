@@ -2,9 +2,9 @@ use crate::{
     desktop_login::Login,
     file_display::{FileDisplay, FileIcon},
 };
+pub use mg_canvas_desktop::desktop_control::instance_storage;
 use mg_canvas_desktop::desktop_control::stage_output;
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use std::{
     borrow::Cow,
     fs,
@@ -112,19 +112,6 @@ pub struct ProjectSettings {
     login: Option<Login>,
     state: Mutex<SettingsState>,
     writes: Mutex<()>,
-}
-
-pub fn instance_storage(directory: Option<PathBuf>) -> Option<PathBuf> {
-    let instance = std::env::var("MGCANVAS_INSTANCE").unwrap_or_default();
-    if instance.is_empty() {
-        return directory;
-    }
-    let key = Sha256::digest(instance.as_bytes());
-    Some(
-        std::env::temp_dir()
-            .join("mgcanvas-instances")
-            .join(format!("{key:x}")),
-    )
 }
 
 impl ProjectSettings {

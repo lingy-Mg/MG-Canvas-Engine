@@ -107,6 +107,15 @@ fn run(
                     "application/json; charset=utf-8",
                     options.clone(),
                 ),
+                (&Method::GET, path) if path.starts_with("/writing/") => {
+                    use mg_canvas_desktop::handwriting;
+                    match handwriting::font(&path[9..]).and_then(|font| {
+                        font.cached(&handwriting::directory(ctx.app_handle())?)
+                    }) {
+                        Some(bytes) => response(StatusCode::OK, "application/octet-stream", bytes),
+                        None => missing(),
+                    }
+                }
                 (&Method::GET, path) if path.starts_with("/image/") => {
                     match path[7..]
                         .parse::<usize>()

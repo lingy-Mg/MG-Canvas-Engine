@@ -15,6 +15,7 @@ import {createTable} from "../features/table.ts";
 import {createBoardGantt} from "../features/gantt-chart.ts";
 import {encodeProjectArchive,readProjectArchive} from "../platform/project-archive.ts";
 import {setDefaultFont} from "../platform/text-metrics.ts";
+import {writingFiles} from "../platform/windows-writing.ts";
 import {CanvasView} from "../renderers/canvas2d/canvas.ts";
 import {paintedItem} from "../renderers/drawing-palette.ts";
 import {drawingTheme,drawingThemes,letteredFont,lettering,penVariant,type Frame,type PenPath} from "../renderers/drawing-theme.ts";
@@ -31,6 +32,14 @@ function record(trace:(path:PenPath)=>void){
     bezierCurveTo:(...v)=>commands.push(["C",...v]),closePath:()=>commands.push(["Z"])});
   return commands;
 }
+
+test("each handwritten theme requests only the subsets used by its lettering",()=>{
+  const files=drawingThemes.flatMap(({id,pen})=>pen?.handwriting?[[id,writingFiles[pen.handwriting]]]:[]);
+  assert.deepEqual(Object.fromEntries(files),{
+    sketch:["Draft","Notes"],marker:["Journal","Notes"],
+    fineline:["Draft","Fineline"],manuscript:["Draft","Brush","Script"],
+  });
+});
 
 test("drawing style is a single reversible and shareable metadata edit and survives an archive round trip",async()=>{
   const original=createHistory({...demo,theme:"legacy-unknown"});

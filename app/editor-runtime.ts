@@ -36,7 +36,8 @@ import {desktopLayoutController} from "./desktop-layout-controller.ts";
 import {bindCanvasBackground,bindCanvasSwitch,bindGroupIsolationPreferences,bindNoteStyle} from "./canvas-preferences.ts";
 import {themes} from "./settings-catalog.ts";
 import {drawingTheme,drawingThemes} from "../renderers/drawing-theme.ts";
-import {prepareWriting} from "./handwriting.ts";
+import {prepareWriting,refreshWriting,writingState} from "./handwriting.ts";
+import {downloadsWriting} from "../platform/windows-writing.ts";
 import {placementDragged} from "../features/placement.ts";
 import type {History} from "../core/history.ts";
 import {worldToLocal} from "../core/geometry.ts";
@@ -3111,18 +3112,42 @@ listen(window,"storage",event=>{
   themePreference=parseTheme(event.newValue);
   updateTheme();
 });
+let drawingChoice=0;
+async function requestWriting(id:string,current:()=>boolean){
+  const hand=drawingTheme(id).pen?.handwriting;
+  if(writingState(hand)==="missing")await refreshWriting();
+  if(!current())return;
+  const notify=writingState(hand)!=="ready";
+  if(notify){showCanvasNotice(tr("正在从 GitHub 下载字体…"));updateStatus();}
+  const font=await prepareWriting(id,true);
+  if(!current())return;
+  if(notify||!font){
+    showCanvasNotice(font?tr("字体已就绪"):tr("字体下载失败，请检查网络后点击重试。"));
+    updateStatus();
+  }
+  return font;
+}
 function syncDrawingTheme(){
+  drawingChoice++;
   const active=drawingTheme(editor.doc.theme);
   view.setDrawingTheme(active.id);
   for(const raster of [cameraRaster,stationaryRaster,dragRaster,foregroundRaster])raster.setDrawingTheme(active.id);
-  prepareWriting(active.id)?.then(font=>{
-    if(font&&!lifetime.signal.aborted&&editor.doc.theme===active.id)assetPaintChanged();
-  });
+  const generation=editor.generation;
+  const current=()=>!lifetime.signal.aborted&&editor.generation===generation&&editor.doc.theme===active.id;
+  const writing=downloadsWriting&&active.pen?.handwriting?requestWriting(active.id,current):prepareWriting(active.id);
+  writing?.then(font=>{if(font&&current())assetPaintChanged();});
   for(const theme of drawingThemes)ui.patch("drawing-theme-"+theme.id,{checked:theme===active});
 }
-for(const {id,label} of drawingThemes)ui.on("drawing-theme-"+id,"change",event=>{
+for(const {id,label,pen} of drawingThemes)ui.on("drawing-theme-"+id,downloadsWriting?"click":"change",async event=>{
   if(!(event.target as HTMLInputElement).checked||lockControlsBusy()||textOverlay.active||closingDesktop)return;
-  editor.commitEdit({label:"切换绘图风格为"+label,patches:[{op:"setTheme",theme:id}]},editor.generation);
+  const generation=editor.generation,choice=++drawingChoice;
+  if(downloadsWriting&&pen?.handwriting){
+    // Never let an older download override another choice or a different board.
+    const current=()=>!lifetime.signal.aborted&&choice===drawingChoice&&generation===editor.generation;
+    if(!await requestWriting(id,current)||!current()||lockControlsBusy()||textOverlay.active||closingDesktop)return;
+    if(editor.doc.theme===id){assetPaintChanged();return;}
+  }
+  if(editor.doc.theme!==id)editor.commitEdit({label:"切换绘图风格为"+label,patches:[{op:"setTheme",theme:id}]},generation);
 });
 syncDrawingTheme();
 updateTheme();

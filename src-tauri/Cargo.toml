@@ -1,6 +1,6 @@
 [package]
 name = "mg-canvas-desktop"
-version = "0.2.78"
+version = "0.2.79"
 edition = "2021"
 description = "图个明白桌面工作台 · Map It Out desktop workbench"
 default-run = "mg-canvas-desktop"
@@ -45,7 +45,7 @@ windows = { version = "0.62", features = [
 windows-sys = { version = "0.61", features = [
   "Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Globalization", "Win32_Security", "Win32_Security_Authorization",
   "Win32_System_DataExchange", "Win32_System_Memory", "Win32_System_Ole",
-  "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis", "Win32_Networking_WinSock",
+  "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis", "Win32_Networking_WinSock", "Win32_Networking_WinHttp",
   "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_RemoteDesktop",
   "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging",
 ] }

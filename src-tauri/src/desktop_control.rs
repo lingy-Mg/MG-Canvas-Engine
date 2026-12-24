@@ -31,6 +31,19 @@ use windows_sys::Win32::{
 #[cfg(windows)]
 pub mod pipe;
 
+pub fn instance_storage(directory: Option<PathBuf>) -> Option<PathBuf> {
+    let instance = std::env::var("MGCANVAS_INSTANCE").unwrap_or_default();
+    if instance.is_empty() {
+        return directory;
+    }
+    let key = Sha256::digest(instance.as_bytes());
+    Some(
+        std::env::temp_dir()
+            .join("mgcanvas-instances")
+            .join(format!("{key:x}")),
+    )
+}
+
 pub const PROJECT_LIMIT: usize = 72 * 1024 * 1024;
 const ZIP_WIRE: &str = "MG-CANVAS-ZIP/1\n";
 pub const PROJECT_WIRE_LIMIT: usize = PROJECT_LIMIT / 3 * 4 + ZIP_WIRE.len();

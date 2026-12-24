@@ -5,6 +5,7 @@ import { previewFile } from "./release.mjs";
 const file=process.argv[2]??"dist/"+previewFile;
 const html=readFileSync(file,"utf8");
 const bundle=readFileSync("dist/app/main.js","utf8");
+assert(!bundle.includes("desktop_writing")&&!html.includes("desktop_writing"));
 const css=readFileSync("dist/app/style.css","utf8");
 assert(bundle.includes('import("./latex/latex.js")'));
 assert(readFileSync("dist/app/latex/latex.js","utf8").includes("loadTypesetter"));

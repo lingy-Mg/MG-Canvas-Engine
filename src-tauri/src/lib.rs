@@ -3,6 +3,8 @@ mod android_files;
 #[cfg(windows)]
 pub mod desktop_control;
 #[cfg(windows)]
+pub mod handwriting;
+#[cfg(windows)]
 pub mod project_tail;
 #[cfg(windows)]
 mod zip_comment;

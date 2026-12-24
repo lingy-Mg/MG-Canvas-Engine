@@ -100,7 +100,7 @@ python -X utf8 $tool verify review.mgcanvas
 | 设置脑图甘特图任务 | `topic.fields.task` 整体替换负责人、部分进度和前置 ID。例 `{"op":"topic","id":"opening","topicId":"shelves","fields":{"task":{"owner":"周然","progress":35,"predecessors":["approve"]}}}`。用 `task:null` 移除这些信息，日期与完成状态保留。[字段约束](Project-Format.md) · [示例工程](fixtures/Gantt-Opening.mgcanvas) |
 | 完成或重开分支 | `setTopicCompletion` 指定脑图 `id`、主题 `topicId` 和布尔值 `completed`，范围含折叠后代。根主题会影响整张脑图。用 `inspect --kind topic` 或 `canvas_read` 的 `detail:"context",kind:"topic"` 查看汇总后的完成状态、日期及备注标记。 |
 
-磁盘批次和实时 MCP 可用 `{"op":"theme","theme":"sketch"}` 将当前画板切为手绘，用 `{"op":"theme","theme":"paper"}` 恢复默认。也可选择轻线白板 `fineline`、蓝墨手稿 `manuscript`、黑白印刷 `press`、彩色直角 `block`、柔雾彩色 `mist`、工程蓝图 `blueprint`、钢笔淡彩 `ink` 或荧光手账 `marker`。绘图风格随工程保存，PNG 也会使用它。表格、甘特图和编程控件保持原样。脑图对象的 `theme` 和分支原色独立保存，浅色和深色模式是工作台的本机偏好。
+磁盘批次和实时 MCP 可用 `{"op":"theme","theme":"sketch"}` 将当前画板切为手绘，用 `{"op":"theme","theme":"paper"}` 恢复默认。也可选择轻线白板 `fineline`、蓝墨手稿 `manuscript`、黑白印刷 `press`、彩色直角 `block`、柔雾彩色 `mist`、工程蓝图 `blueprint`、钢笔淡彩 `ink` 或荧光手账 `marker`。绘图风格随工程保存，PNG 也会使用它。Windows 0.2.79 起，`mgcanvas.exe png` 仅读取已缓存的手写字体，缺少时使用设备字体。如需一致的手写效果，请先在工作台选择相应风格并等字体下载完成。表格、甘特图和编程控件保持原样。脑图对象的 `theme` 和分支原色独立保存，浅色和深色模式是工作台的本机偏好。
 
 工作台默认显示 LaTeX 源文，在「设置 → 创作与输入 → LaTeX 公式」开启排版并勾选扩展包。实时 MCP 沿用当前窗口的设置。磁盘批次和独立 CLI 的 PNG 渲染沿用基础命令和 `ams`，不会读取工作台偏好。需要其他扩展的排版效果时，在开启相应扩展的工作台导出。
 

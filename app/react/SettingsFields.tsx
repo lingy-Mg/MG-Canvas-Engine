@@ -1,5 +1,5 @@
 import {chooseLanguage,language,optionLabel,tr} from "../i18n.ts";
-import {memo,useId,useLayoutEffect,useRef,useState,type ReactNode} from "react";
+import {memo,useId,useLayoutEffect,useRef,useState,useSyncExternalStore,type ReactNode} from "react";
 import {DefaultFontSetting} from "./DefaultFontSetting.tsx";
 import {styleKeys,styleNames} from "../../features/creation-styles.ts";
 import {DESKTOP_IDLE_SAVE_MS} from "../desktop-autosave.ts";
@@ -7,8 +7,9 @@ import {frameRates} from "../frame-pace.ts";
 import {placementLevels} from "../text-placement.ts";
 import {backgrounds,noteStyles,themes,type Setting,type SettingsSurface} from "../settings-catalog.ts";
 import type {CanvasBackground} from "../../platform/theme.ts";
-import {drawingThemes} from "../../renderers/drawing-theme.ts";
-import {onWritingReady} from "../handwriting.ts";
+import {drawingThemes,type DrawingTheme} from "../../renderers/drawing-theme.ts";
+import {onWritingReady,refreshWriting,subscribeWriting,writingState} from "../handwriting.ts";
+import {downloadsWriting} from "../../platform/windows-writing.ts";
 import {CanvasView} from "../../renderers/canvas2d/canvas.ts";
 import {connectorArrows} from "../../scene/connector-arrows.ts";
 import {ISO_SLOPE} from "../../scene/canvas-grid.ts";
@@ -101,15 +102,29 @@ function DrawingPreview({token}:{token:string}){
   </span>;
 }
 
+function DrawingChoice({theme:{id,label,pen}}:{theme:DrawingTheme}){
+  const state=useSyncExternalStore(subscribeWriting,()=>writingState(pen?.handwriting));
+  const badge=state==="missing"?tr("下载字体"):state==="downloading"?tr("下载中…"):state==="failed"?tr("点击重试"):undefined;
+  return <label data-writing={badge?state:undefined}>
+    <Control as="input" id={"drawing-theme-"+id} type="radio" name="drawing-theme" value={id}
+      aria-label={optionLabel(label)} aria-busy={state==="downloading"} aria-describedby={badge?"writing-"+id:undefined}/>
+    <DrawingPreview token={id}/><span className="theme-label">{optionLabel(label)}</span>
+    {badge&&<span id={"writing-"+id} className="writing-status" role="status">{badge}</span>}
+  </label>;
+}
+
 function DrawingChoices({label,hint}:{label:string;hint:string}){
+  useLayoutEffect(()=>{
+    if(!downloadsWriting)return;
+    void refreshWriting();
+    window.addEventListener("focus",refreshWriting);
+    return ()=>window.removeEventListener("focus",refreshWriting);
+  },[]);
   return <>
     <div className="settings-themes drawing-themes" role="radiogroup" aria-label={label} aria-describedby="drawing-theme-hint">
-      {drawingThemes.map(({id,label})=><label key={id}>
-        <Control as="input" id={"drawing-theme-"+id} type="radio" name="drawing-theme" value={id}/>
-        <DrawingPreview token={id}/><span className="theme-label">{optionLabel(label)}</span>
-      </label>)}
+      {drawingThemes.map(theme=><DrawingChoice key={theme.id} theme={theme}/>)}
     </div>
-    <small id="drawing-theme-hint">{hint}</small>
+    <small id="drawing-theme-hint">{downloadsWriting&&<>{tr("点击灰色风格会从 GitHub 下载字体，完成后自动切换。已下载的字体可离线使用。")}<br/></>}{hint}</small>
   </>;
 }
 

@@ -25,6 +25,10 @@ npm run preview -- --file "docs/fixtures/Interaction-Table.mgcanvas"
 
 仅原生桥接、权限、WebView2 差异、设备或交付验收需要桌面验证。要检查桌面静态资源也可以先用 `npm run desktop:assets`，这一步只构建前端。
 
+## Windows 手写字体验收
+
+用 `npm run desktop:assets -- --windows` 和 `node scripts/check-desktop.mjs` 检查 Windows 编辑器与 PNG 渲染器均未内嵌手写字库。打包后运行 `python -B -X utf8 scripts/check-windows-writing.py --gui 路径/mg-canvas-desktop.exe --cli 路径/mgcanvas.exe`。脚本会在独立实例中从 GitHub 下载真实字体，检查灰色状态、失败重试、切换顺序、共享缓存和离线 PNG。加 `--baseline 路径/旧版/mgcanvas.exe` 可与同机 0.2.78 的四种风格逐字节比较。
+
 ## 安装版后台自检
 
 从终端运行安装目录里的 `mgcanvas.exe self-test`。以下命令从当前用户的卸载记录读取实际安装路径，适用于 0.2.17 及以上版本的全新安装和原位升级。

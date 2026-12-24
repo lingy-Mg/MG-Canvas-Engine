@@ -9,6 +9,8 @@ mod desktop_entry;
 #[cfg(windows)]
 mod desktop_fonts;
 #[cfg(windows)]
+mod font_download;
+#[cfg(windows)]
 mod desktop_login;
 #[cfg(windows)]
 mod desktop_clipboard;
@@ -258,6 +260,40 @@ mod workbench {
     fn desktop_fonts(webview: Webview) -> Result<Vec<String>, String> {
         authorize(&webview)?;
         super::desktop_fonts::families()
+    }
+
+    #[tauri::command]
+    async fn desktop_writing(
+        webview: Webview,
+        font: Option<String>,
+        download: bool,
+    ) -> Result<InvokeResponseBody, String> {
+        use mg_canvas_desktop::handwriting;
+        authorize(&webview)?;
+        let dir = handwriting::directory(webview.app_handle()).ok_or("字体缓存不可用")?;
+        // A theme requests its two or three subsets concurrently. No network
+        // work on the UI thread, and no URL or filesystem path supplied by JS.
+        tokio::task::spawn_blocking(move || {
+            let Some(name) = font else {
+                let cached: Vec<_> = handwriting::FONTS
+                    .iter()
+                    .filter(|f| f.cached(&dir).is_some())
+                    .map(|f| f.name)
+                    .collect();
+                return Ok(InvokeResponseBody::Json(json!(cached).to_string()));
+            };
+            let subset = handwriting::font(&name).ok_or("未知字体")?;
+            let bytes = if download {
+                subset
+                    .ensure(&dir, super::font_download::fetch)
+                    .map_err(|e| e.to_string())?
+            } else {
+                subset.cached(&dir).ok_or("字体尚未下载")?
+            };
+            Ok(InvokeResponseBody::Raw(bytes))
+        })
+        .await
+        .map_err(|error| error.to_string())?
     }
 
     #[tauri::command]
@@ -1949,6 +1985,7 @@ mod workbench {
             })
             .invoke_handler(tauri::generate_handler![
                 desktop_fonts,
+                desktop_writing,
                 desktop_share,
                 desktop_open_link,
                 open_sticky_link,

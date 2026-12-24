@@ -14,7 +14,7 @@ license: LicenseRef-MG-Canvas-NonCommercial-1.0
 
 ## 先确定操作对象
 
-用户要求整板手绘时，在支持该风格的工作台或磁盘批次中用 `{"op":"theme","theme":"sketch"}`，恢复默认用 `{"op":"theme","theme":"paper"}`。其他风格包括轻线白板 `fineline`、蓝墨手稿 `manuscript`、黑白印刷 `press`、彩色直角 `block`、柔雾彩色 `mist`、工程蓝图 `blueprint`、钢笔淡彩 `ink` 和荧光手账 `marker`。风格随工程保存，表格、甘特图和编程控件保持原样。保留脑图对象的独立配色和用户指定的字体。
+用户要求整板手绘时，在支持该风格的工作台或磁盘批次中用 `{"op":"theme","theme":"sketch"}`，恢复默认用 `{"op":"theme","theme":"paper"}`。其他风格包括轻线白板 `fineline`、蓝墨手稿 `manuscript`、黑白印刷 `press`、彩色直角 `block`、柔雾彩色 `mist`、工程蓝图 `blueprint`、钢笔淡彩 `ink` 和荧光手账 `marker`。风格随工程保存，表格、甘特图和编程控件保持原样。保留脑图对象的独立配色和用户指定的字体。Windows 0.2.79 起，CLI 导出 PNG 只读本机的手写字体缓存。需要手写效果时，先在工作台加载相应风格的字体，再核对导出的图。
 
 工作台的「对象自动避让」默认关闭，只作用于本机交互编辑。「分开已有重叠」需在界面确认。磁盘批次和实时 MCP 仍按给定坐标执行，生成画板时主动预留间距并检查遮挡。
 
