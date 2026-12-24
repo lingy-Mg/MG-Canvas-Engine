@@ -11,11 +11,6 @@ def professional_context(browser, **options):
     return context
 
 
-def expand_settings(page):
-    page.locator("#professional-settings").click()
-    page.locator("#all-preferences").click()
-
-
 def export_action(page, command):
     if page.locator("#desktop-export").count():
         page.locator("#desktop-export").click()
@@ -33,16 +28,13 @@ def open_header_disclosure(page, name):
     summary = disclosure.locator(":scope > summary")
     if disclosure.get_attribute("open") is None:
         summary.click()
-        if name == "diagnostics":
-            expand_settings(page)
     return summary
 
 
 def set_workspace_theme(page, theme):
-    quick = page.locator("#desktop-theme-toggle")
-    if quick.count():
-        page.locator("#desktop-settings-open").click()
-        expand_settings(page)
+    gear = page.locator("#desktop-settings-open:visible")
+    if gear.count():
+        gear.click()
         page.locator(f"#theme-{theme}").check()
         page.keyboard.press("Escape")
         return
@@ -102,6 +94,4 @@ def open_mind_section(page, name):
     summary = panel.locator(".mind-panel-section > summary").filter(has_text=re.compile("^" + re.escape(name) + "$"))
     if summary.locator("..").get_attribute("open") is None:
         summary.click()
-        if name == "diagnostics":
-            expand_settings(page)
     return summary.locator("..")

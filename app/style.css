@@ -970,7 +970,7 @@ input.desktop-file-name{width:280px;user-select:text;background:var(--surface);b
 .phone-sheet[data-page=settings]{height:min(720px,calc(100dvh - 28px))}
 .phone-sheet[data-settings] .phone-menu-content{width:min(100%,580px);margin-inline:auto}
 .settings-layout{
-  --rail:212px;--gutter:32px;--field-height:36px;--row-inset:14px;
+  --rail:220px;--gutter:32px;--field-height:36px;--row-inset:14px;
   display:grid;grid-template-columns:var(--rail) minmax(0,1fr);grid-template-rows:72px auto minmax(0,1fr) auto auto;
   height:100%;color:var(--text);background:linear-gradient(to right,var(--well) var(--rail),var(--surface) var(--rail));
   font-size:14px;line-height:1.5;position:relative
@@ -1006,12 +1006,23 @@ input.desktop-file-name{width:280px;user-select:text;background:var(--surface);b
   border:0;border-radius:9px;padding:6px 12px;background:transparent;color:var(--secondary);font-weight:500;outline-offset:-2px
 }
 .settings-nav button:hover{background:var(--hover)}
-.settings-layout[data-common] .settings-group>h3{display:none}
-.settings-nav #all-preferences{color:var(--muted);font-size:13px}
+@container settings (min-width:681px){
+  .settings-nav [data-settings-page=project]{position:relative;margin-top:16px}
+  .settings-nav [data-settings-page=project]::before{content:"";position:absolute;inset:-11px 10px auto;border-top:1px solid var(--line)}
+  .settings-nav button{text-align:start}
+}
+.settings-layout[data-recovery] .settings-group>h3{display:none}
 .settings-nav button[aria-current]{background:var(--soft);color:var(--accent-ink);font-weight:650}
 .settings-nav button[aria-current] .ui-icon{color:var(--focus);stroke-width:2}
+.settings-footer{grid-area:4/1;display:flex;flex-direction:column}
+.settings-mode{
+  display:flex;align-items:center;gap:10px;font:inherit;font-size:13px;color:var(--accent-ink);
+  margin:6px 14px 12px;padding:6px 12px;min-height:var(--field-height);border:0;border-radius:9px;background:none
+}
+.settings-mode:hover{background:var(--soft)}
+.settings-mode .ui-icon{width:17px;height:17px;flex:none}
 .settings-project{
-  grid-area:4/1;display:flex;gap:10px;align-items:center;padding:16px 4px 20px;margin-inline:16px;
+  display:flex;gap:10px;align-items:center;padding:16px 4px 20px;margin-inline:16px;
   border-top:1px solid var(--line);color:var(--muted)
 }
 .settings-project>div{min-width:0;flex:1}
@@ -1187,13 +1198,22 @@ input.desktop-file-name{width:280px;user-select:text;background:var(--surface);b
   .settings-search{grid-area:1/2;margin:12px 8px 12px 12px;background:var(--well)}
   .settings-heading{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
   .settings-nav{
-    grid-area:2/1/3/-1;flex-direction:row;gap:2px;overflow-x:auto;padding:0 var(--gutter) 10px;
-    border-bottom:1px solid var(--line);scrollbar-width:thin
+    grid-area:2/1/3/-1;flex-flow:row wrap;gap:2px;padding:0 var(--gutter) 10px;
+    max-height:30dvh;border-bottom:1px solid var(--line);scrollbar-width:thin
   }
   .settings-nav button{flex:1 0 auto;justify-content:center;min-height:var(--field-height);padding:5px 7px;gap:6px;font-size:13px}
+  .settings-nav .ui-icon{display:none}
+  .settings-layout:lang(zh):not([data-recovery]) .settings-nav{display:grid;grid-template-columns:repeat(12,minmax(0,1fr))}
+  .settings-layout:lang(zh) .settings-nav button{grid-column:span 3;padding-inline:2px}
+  .settings-layout:lang(zh) .settings-nav :is([data-settings-page=project],[data-settings-page=save],[data-settings-page=share]){grid-column:span 4}
+  .settings-footer{
+    grid-area:5/1/6/-1;flex-direction:row-reverse;align-items:center;justify-content:space-between;
+    background:var(--well);padding:3px var(--gutter)
+  }
+  .settings-mode{margin:0 -6px 0 0;gap:6px;padding:4px 6px;flex:none}
   .settings-content{grid-area:3/1/4/-1;padding-block:16px max(20px,env(safe-area-inset-bottom));gap:18px}
   .settings-page{gap:18px}
-  .settings-project{grid-area:5/1/6/-1;gap:6px;margin:0;padding:7px var(--gutter);background:var(--well)}
+  .settings-project{gap:6px;margin:0;padding:4px 0;min-width:0;border:0}
   .settings-project .ui-icon{width:15px}
   .settings-project>div{display:flex;gap:8px;align-items:center}
   .settings-project #project-title{max-width:50%}
@@ -1214,7 +1234,6 @@ input.desktop-file-name{width:280px;user-select:text;background:var(--surface);b
   .settings-themes.settings-backgrounds{grid-template-columns:repeat(3,minmax(0,1fr))}
   .background-preview{height:34px}
   .settings-backgrounds .theme-label{padding-block:3px}
-  .settings-layout[data-surface=windows] .settings-nav .ui-icon{display:none}
   .settings-select{width:108px}
   .settings-field:is([data-setting=startup],[data-setting=openMode]) .settings-row{flex-wrap:wrap;gap:6px}
   .settings-field:is([data-setting=startup],[data-setting=openMode]) .settings-select{width:168px;max-width:100%}
@@ -1237,7 +1256,6 @@ input.desktop-file-name{width:280px;user-select:text;background:var(--surface);b
 }
 @container settings (max-width:315px){
   .settings-title{font-size:15px}
-  .settings-layout[data-surface=windows] .settings-nav button span span{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
   .settings-layout .settings-row:has(select){display:grid;grid-template-columns:minmax(0,1fr)}
   .settings-layout .settings-field .settings-select{width:100%;max-width:100%}
   .settings-themes .theme-preview>svg{height:48px}
@@ -4355,8 +4373,27 @@ html:not([data-board-mode=preview]) #workspace[data-zen]{
 }
 #quick-settings :is(button,label):hover{background:var(--hover)}
 #quick-settings .ui-icon{width:18px;height:18px;color:var(--secondary);flex:none;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
-#quick-settings select{font:inherit;color:var(--secondary);background:transparent;margin-inline-start:auto;text-align:end;border:none;max-width:60%;padding:5px}
-#quick-settings option{background:var(--surface);color:var(--text)}
+#quick-settings:focus{outline:none}
+#quick-settings label{position:relative;cursor:pointer}
+#quick-settings select{
+  appearance:none;font:inherit;color:var(--secondary);background:transparent;cursor:pointer;
+  margin-inline-start:auto;text-align:end;text-align-last:end;border:0;border-radius:7px;width:min(52%,132px);padding:6px 23px 6px 0
+}
+#quick-settings label .ui-icon:last-child{position:absolute;right:11px;width:15px;pointer-events:none}
+#quick-settings option{background:var(--surface);color:var(--text);text-align:start}
+@supports (appearance:base-select){
+  #quick-settings select,#quick-settings select::picker(select){appearance:base-select}
+  #quick-settings select{justify-content:flex-end}
+  #quick-settings select::picker-icon{display:none}
+  #quick-settings select:open+.ui-icon{transform:rotate(180deg)}
+  #quick-settings select::picker(select){
+    padding:4px;border:1px solid var(--line);border-radius:10px;background:var(--surface);
+    box-shadow:0 5px 20px var(--shadow-lg);margin-block:4px
+  }
+  #quick-settings option{min-height:36px;padding:5px 10px;border-radius:6px;font:inherit;cursor:pointer}
+  #quick-settings option:checked{color:var(--accent-ink);background:var(--soft)}
+  #quick-settings option:hover{background:var(--hover)}
+}
 #quick-settings button .ui-icon:last-child{margin-inline-start:auto}
 #quick-settings hr{margin:4px 10px;border:0;border-top:1px solid var(--line)}
 #quick-settings #switch-workspace-mode,#quick-settings #switch-workspace-mode svg{color:var(--accent-ink)}

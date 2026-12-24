@@ -2,7 +2,7 @@
 
 import importlib
 
-from workspace_browser_controls import expand_settings, professional_context
+from workspace_browser_controls import professional_context
 from playwright.sync_api import expect, sync_playwright
 
 
@@ -36,7 +36,6 @@ def position(page, name, dest):
 def open_settings(page):
     page.bring_to_front()
     page.locator("#desktop-settings-open").click()
-    expand_settings(page)
     page.locator("#customize-interface").click()
     expect(page.locator("#layout-editor")).to_be_visible()
     expect(page.locator("#desktop-settings")).to_be_hidden()
@@ -260,7 +259,6 @@ def verify_conflict_and_recovery(page, other):
     zen = other.locator("#zen-toolbar")
     expect(zen).to_be_visible()
     zen.locator('[data-zen-command="desktop-settings-open"]').click()
-    expand_settings(other)
     expect(other.locator("#desktop-settings")).to_be_visible()
     other.keyboard.press("Escape")
     expect(other.locator("#desktop-settings")).to_be_hidden()

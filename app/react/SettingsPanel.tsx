@@ -1,6 +1,6 @@
-import {language,tr} from "../i18n.ts";
+import {tr} from "../i18n.ts";
 import {memo,useEffect,useLayoutEffect,useMemo,useRef,useState,type KeyboardEvent} from "react";
-import {commonSettings,settingsFor,visibleSettings,type SettingsPage,type SettingsSurface} from "../settings-catalog.ts";
+import {recoverySettings,settingsFor,visibleSettings,type SettingsPage,type SettingsSurface} from "../settings-catalog.ts";
 import {BrandMark} from "./BrandMark.tsx";
 import {Control,useView,useWorkspace} from "./Controls.tsx";
 import {HeaderGlyph} from "./GlyphLibrary.tsx";
@@ -17,20 +17,31 @@ const SettingsProject=memo(function SettingsProject(){
   </div>;
 });
 
+function SettingsFooter({native,lite}:{native:boolean;lite:boolean}){
+  const ui=useWorkspace();
+  return <div className="settings-footer">
+    {!lite&&<button type="button" id="switch-workspace-mode" className="settings-mode" onClick={event=>{
+      const host=event.currentTarget.closest("dialog,details");
+      if(host instanceof HTMLDialogElement)host.close();
+      if(host instanceof HTMLDetailsElement)host.open=false;
+      ui.dispatch("switch-workspace-mode","click",event.nativeEvent);
+    }}><HeaderGlyph name="layers"/>{tr("切换到轻量模式")}</button>}
+    {native&&<SettingsProject key="project"/>}
+  </div>;
+}
+
 export function SettingsPanel({surface}:{surface:SettingsSurface}){
   const native=surface==="windows"||surface==="native"||surface==="offline",web=surface==="web";
   const ui=useWorkspace(),active=useView(ui.settingsPage);
   const lite=useView(ui.mode)==="lite";
-  const ready=active!==undefined||surface==="android";
+  const draftsOnly=lite&&surface==="windows"&&active==="save";
+  const ready=draftsOnly||!lite&&(active!==undefined||surface==="android");
   const deferred=(surface==="windows"||surface==="offline")&&!ready;
-  const draftsOnly=lite&&surface==="windows";
   const loaded=useRef(new Set<string>());
   const search=useRef<HTMLInputElement>(null),body=useRef<HTMLDivElement>(null);
   const [value,setValue]=useState(""),query=value.trim();
-  const [expanded,setExpanded]=useState(false);
   const all=deferred?undefined:settingsFor(surface);
-  const full=expanded||active==="save"||active==="share"||!!query;
-  const pages=useMemo(()=>!all?[]:draftsOnly||!full?commonSettings(all,draftsOnly):all,[all,full,draftsOnly]);
+  const pages=useMemo(()=>!all?[]:draftsOnly?recoverySettings(all):all,[all,draftsOnly]);
   const titleId=web?"view-settings-title":native?"desktop-settings-title":"phone-settings-title";
   const selected=pages.find(page=>page.id===active)??pages[0];
   const visible=useMemo(()=>visibleSettings(pages,ready?selected.id:undefined,query),[pages,selected,ready,query]);
@@ -39,7 +50,7 @@ export function SettingsPanel({surface}:{surface:SettingsSurface}){
     if(!ui.refreshSettings)return;
     for(const key of ["project","drafts"] as const){
       if(loaded.current.has(key))continue;
-      const needed=key==="drafts"?visible.items.has(key):visible.pages.has(key)||visible.pages.has("system");
+      const needed=key==="drafts"?visible.items.has(key):visible.pages.has(key);
       if(needed){loaded.current.add(key);ui.refreshSettings(key);}
     }
   },[ui,visible]);
@@ -56,7 +67,7 @@ export function SettingsPanel({surface}:{surface:SettingsSurface}){
     if(ready)body.current!.scrollTop=0;
   },[active,query,ready]);
   useLayoutEffect(()=>{
-    if(deferred)return;
+    if(deferred){loaded.current.clear();setValue("");return;}
     const host=search.current!.closest<HTMLElement>(web?"details":"dialog")!;
     const focusSearch=(event:globalThis.KeyboardEvent)=>{
       if(!host.hasAttribute("open")||event.isComposing||event.keyCode===229||event.defaultPrevented)return;
@@ -66,13 +77,12 @@ export function SettingsPanel({surface}:{surface:SettingsSurface}){
     };
     const sync=()=>{
       if(host.hasAttribute("open")){
-        if(web&&!ui.settingsPage.read())ui.settingsPage.set("canvas");
+        if(web&&!ui.settingsPage.read())ui.settingsPage.set("appearance");
         return;
       }
       loaded.current.clear();
-      setExpanded(false);
       setValue("");
-      ui.settingsPage.set("canvas");
+      ui.settingsPage.set("appearance");
       body.current!.scrollTop=0;
       body.current!.querySelectorAll("details[open]").forEach(el=>el.removeAttribute("open"));
     };
@@ -85,12 +95,12 @@ export function SettingsPanel({surface}:{surface:SettingsSurface}){
     };
   },[web,ui,deferred]);
   useLayoutEffect(()=>{
-    if(!value||web)return;
+    if(deferred||!value||web)return;
     const dialog=search.current!.closest("dialog")!;
     const cancel=(event:Event)=>{event.preventDefault();clear();};
     dialog.addEventListener("cancel",cancel,true);
     return ()=>dialog.removeEventListener("cancel",cancel,true);
-  },[!!value,web]);
+  },[!!value,web,deferred]);
 
   function keyDown(event:KeyboardEvent){
     if(event.nativeEvent.isComposing||event.keyCode===229||event.defaultPrevented)return;
@@ -116,8 +126,8 @@ export function SettingsPanel({surface}:{surface:SettingsSurface}){
   }
 
   // The workspace exposes these live outputs before the first settings visit.
-  if(deferred)return <div className="settings-layout" data-surface={surface}><SettingsProject key="project"/></div>;
-  return <div className="settings-layout" data-surface={surface} data-common={!full||draftsOnly?true:undefined} onKeyDownCapture={keyDown}>
+  if(deferred)return <div className="settings-layout" data-surface={surface}><SettingsFooter key="footer" native={native} lite={lite}/></div>;
+  return <div className="settings-layout" data-surface={surface} data-recovery={draftsOnly||undefined} onKeyDownCapture={keyDown}>
     <h2 id={titleId} className="settings-title">{native&&<BrandMark/>}{web?tr("视图设置"):tr("设置")}</h2>
     {native&&<form className="settings-close" method="dialog">
       <button className="icon-button" aria-label={tr("关闭设置")}><HeaderGlyph name="close"/></button>
@@ -134,16 +144,10 @@ export function SettingsPanel({surface}:{surface:SettingsSurface}){
       {pages.map(page=><button type="button" key={page.id} data-settings-page={page.id}
         aria-current={!query&&page===selected?"page":undefined}
         onClick={()=>show(page.id)}>
-        <HeaderGlyph name={page.icon}/><span>{language()==="en"?page.title:<>{page.title.slice(0,2)}<span>{page.title.slice(2)}</span></>}</span>
+        <HeaderGlyph name={page.icon}/><span>{page.title}</span>
       </button>)}
-      {!full&&!draftsOnly&&<button type="button" id="all-preferences" onClick={event=>{
-        // Keep keyboard focus inside the dialog when this button unmounts.
-        const next=active==="system"?"project":selected.id;
-        event.currentTarget.parentElement!.querySelector<HTMLButtonElement>('[data-settings-page="'+next+'"]')?.focus();
-        setExpanded(true);show(next);
-      }}><HeaderGlyph name="sliders"/>{tr("全部设置")}</button>}
     </nav>
-    {native&&<SettingsProject key="project"/>}
+    <SettingsFooter key="footer" native={native} lite={lite}/>
     <div className="settings-heading" role="status">
       {query?<>{tr("搜索结果 ")}<span>{visible.items.size}{tr(" 项")}</span></>:selected.title}
     </div>
@@ -161,7 +165,7 @@ export function SettingsPanel({surface}:{surface:SettingsSurface}){
           </div>
         </div>)}
         {page.id==="creation"&&<Control id="creation-status" className="settings-message" role="status" hidden/>}
-        {page.id===(full?"project":"system")&&<Control id="file-display-error" className="settings-message" role="status" hidden/>}
+        {page.id==="project"&&<Control id="file-display-error" className="settings-message" role="status" hidden/>}
       </section>)}
     </div>
     {native&&<Control id="desktop-settings-status" className="settings-message" role="status" hidden/>}

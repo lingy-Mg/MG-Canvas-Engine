@@ -11,7 +11,7 @@ function results(surface:SettingsSurface,query=""):string[]{
 }
 
 test("settings expose only the controls available on the current surface",()=>{
-  for(const surface of ["windows","native","android","web"] as const){
+  for(const surface of ["windows","offline","native","android","web"] as const){
     const ids=results(surface);
     assert.equal(new Set(ids).size,ids.length);
     assert.equal(ids.includes("navigation"),surface==="android");
@@ -23,9 +23,9 @@ test("settings expose only the controls available on the current surface",()=>{
     assert.deepEqual(results(surface,"excalidraw"),["drawingTheme"]);
     assert.deepEqual(results(surface,"可编程控件"),["programming"]);
     assert.deepEqual(results(surface,"工具栏"),["dock"]);
-    assert.deepEqual(results(surface,"自定义界面"),surface==="windows"?["dock"]:[]);
-    if(surface==="windows"){
-      assert.equal(ids[0],"dock");
+    assert.deepEqual(results(surface,"自定义界面"),surface==="windows"||surface==="offline"?["dock"]:[]);
+    if(surface==="windows"||surface==="offline"){
+      assert.equal(ids[0],"theme");
       assert.deepEqual(results(surface,"菜单 布局"),["dock"]);
     }
     for(const id of ["theme","wheel","snap","placement","background","motion","performance","pressure","shortcuts","latex","styles","doubleClick","keepEmpty"])

@@ -7,7 +7,7 @@ import subprocess
 
 from project_test_utils import project_payload
 from playwright.sync_api import expect, sync_playwright
-from workspace_browser_controls import expand_settings, professional_context, open_header_disclosure, open_menu_group, open_object_menu, open_object_section, set_workspace_theme
+from workspace_browser_controls import history_action, professional_context, open_header_disclosure, open_menu_group, open_object_menu, open_object_section, set_workspace_theme
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -17,6 +17,17 @@ def check(page, entry):
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.goto(entry)
+    offline = entry.startswith("file:")
+    if offline:
+        # Offline workbenches start blank. Exercise the same demo as the HTTP editor.
+        demo = subprocess.check_output([
+            "node", "--input-type=module", "-e", "import {demo} from './app/demo.ts';"
+            "console.log(JSON.stringify({format:'mg-canvas.project',version:1,document:demo,assets:{}}))"
+        ], cwd=ROOT)
+        page.locator("#project-picker").set_input_files({
+            "name": "demo.mgcanvas", "mimeType": "application/json", "buffer": demo,
+        })
+        expect(page.locator("#status")).to_contain_text("项目已打开")
     layers = page.locator("#layers")
     page.locator("#toggle-layers").click()
     source = layers.locator('[data-id="flow-source"]')
@@ -78,7 +89,10 @@ def check(page, entry):
     bar = page.locator("#text-format-bar")
     open_object_menu(page,source=source)
     downstream = open_menu_group(page,"图层与排列").get_by_role("menuitem",name="排列后续节点…",exact=True)
-    expect(bar).to_be_hidden()
+    if offline:
+        expect(bar).to_have_attribute("data-layout", "object")
+    else:
+        expect(bar).to_be_hidden()
     expect(downstream).to_be_visible()
     owned = "el => Object.keys(el).some(key => key.startsWith('__reactFiber$'))"
     ownership = {"downstream": downstream.evaluate(owned)}
@@ -87,6 +101,9 @@ def check(page, entry):
     layers.locator('[data-id="flow-heading"]').click()
     page.locator("#close-layers").click()
     panel = open_object_section(page, "完整文字属性")
+    if offline:
+        panel = page.locator("#mind-quick-panel")
+        panel.get_by_text("自定义文字", exact=True).click()
     summary = panel.locator(".font-picker summary")
     field = panel.get_by_role("spinbutton", name="字号", exact=True)
     ownership.update({"field": field.evaluate(owned), "summary": summary.evaluate(owned)})
@@ -95,8 +112,9 @@ def check(page, entry):
     field.fill("22")
     field.press("Enter")
     expect(field).to_have_value("22")
-    page.locator("#undo").click()
-    open_object_section(page, "完整文字属性")
+    history_action(page, "undo")
+    if not offline:
+        open_object_section(page, "完整文字属性")
     expect(field).to_have_value(initial_size)
     assert all(ownership.values()), ownership
     assert not errors, errors
@@ -165,10 +183,10 @@ def check_header(page, entry, screenshots):
     if screenshots:
         page.screenshot(path=screenshots / f"top-{size}-file.png")
     settings.click()
-    expand_settings(page)
     expect(page.locator("#file-actions")).to_be_hidden()
     expect(page.locator("#view-settings")).to_be_visible()
     assert [r["id"] for r in viewport()["occlusions"] if r["edge"] == "top"] == ["view-settings"]
+    page.locator("[data-settings-page=interaction]").click()
     page.locator("#frame-debug").click()
     page.locator("#frame-rate").select_option("60")
     assert page.evaluate("localStorage.getItem('mg-canvas:workspace-frame-rate')") == "60"
@@ -253,16 +271,19 @@ def check_compact(page, entry, screenshots):
     diagnostics = page.locator("#diagnostics-toggle")
     diagnostics.focus()
     page.keyboard.press("Enter")
-    expand_settings(page)
-    expect(page.locator("#frame-debug")).to_be_visible()
+    expect(page.locator("#workspace-theme")).to_be_visible()
     page.get_by_role("button", name="关闭视图设置").focus()
     page.keyboard.press("Tab")
     expect(page.get_by_role("searchbox", name="搜索设置")).to_be_focused()
     page.keyboard.press("ArrowDown")
     expect(page.locator('#workspace-theme input:checked')).to_be_focused()
-    for selector in ("#workspace-language", ".note-styles input:checked", ".drawing-themes input:checked", "#background-dots"):
+    for selector in ("#workspace-language", "#view-settings .dock-entry", ".note-styles input:checked"):
         page.keyboard.press("Tab")
         expect(page.locator(selector)).to_be_focused()
+    page.locator("[data-settings-page=appearance]").press("ArrowRight")
+    page.keyboard.press("Control+f")
+    page.keyboard.press("ArrowDown")
+    expect(page.locator("#background-dots")).to_be_focused()
     page.keyboard.press("ArrowLeft")
     expect(page.locator("#background-none")).to_be_checked()
     expect(page.locator("#background-none")).to_be_focused()
@@ -272,8 +293,13 @@ def check_compact(page, entry, screenshots):
     grid_snap = page.locator("#settings-grid-snap")
     expect(grid_snap).to_be_focused()
     expect(grid_snap).not_to_be_checked()
-    for selector in ("#group-double-click", "#group-outside-opacity", "#view-settings .dock-entry",
-                     "#wheel-mode", "#smooth-zoom", "#settings-drag-snap"):
+    page.keyboard.press("Tab")
+    expect(page.locator(".drawing-themes input:checked")).to_be_focused()
+    page.locator("[data-settings-page=canvas]").press("ArrowRight")
+    page.keyboard.press("Control+f")
+    page.keyboard.press("ArrowDown")
+    expect(page.locator("#wheel-mode")).to_be_focused()
+    for selector in ("#smooth-zoom", "#settings-drag-snap"):
         page.keyboard.press("Tab")
         expect(page.locator(selector)).to_be_focused()
     snap = page.locator("#settings-drag-snap")
@@ -285,8 +311,9 @@ def check_compact(page, entry, screenshots):
     expect(page.locator("#object-avoidance")).to_be_focused()
     page.keyboard.press("Tab")
     expect(page.locator("#placement-level")).to_be_focused()
-    page.keyboard.press("Tab")
-    expect(page.locator("#reduce-motion")).to_be_focused()
+    for selector in ("#group-double-click", "#group-outside-opacity", "#reduce-motion"):
+        page.keyboard.press("Tab")
+        expect(page.locator(selector)).to_be_focused()
     page.keyboard.press("Tab")
     expect(page.locator("#frame-debug")).to_be_focused()
     page.keyboard.press("Space")
@@ -341,6 +368,7 @@ def check_compact(page, entry, screenshots):
     open_object_section(page, "完整文字属性")
     open_header_disclosure(page, "diagnostics")
     expect(panel).to_be_hidden()
+    page.locator("[data-settings-page=interaction]").click()
     expect(page.locator("#frame-rate")).to_be_visible()
     page.keyboard.press("Escape")
     expect(diagnostics).to_be_focused()
@@ -401,7 +429,7 @@ def check_compact_touch(page, entry, screenshots):
     page.goto(entry)
     toggle = page.locator("#toggle-creation")
     page.locator("#diagnostics-toggle").tap()
-    page.locator("#quick-theme").select_option("dark")
+    page.locator("#theme-dark").check()
     expect(page.locator("html")).to_have_attribute("data-workspace-theme", "dark")
     page.locator("#diagnostics-toggle").tap()
     assert hit_test(page.locator("#save")) and hit_test(page.locator("#redo"))
@@ -415,7 +443,7 @@ def check_compact_touch(page, entry, screenshots):
     expect(page.locator("#ink-pen")).to_be_visible()
     assert page.locator("#ink-pen").bounding_box()["height"] >= 44
     page.locator("#diagnostics-toggle").tap()
-    page.locator("#quick-theme").select_option("light")
+    page.locator("#theme-light").check()
     expect(page.locator("html")).to_have_attribute("data-workspace-theme", "light")
     page.locator("#diagnostics-toggle").tap()
     page.locator("#tool-select").tap()

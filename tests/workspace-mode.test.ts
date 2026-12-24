@@ -2,7 +2,7 @@ import {test} from "node:test";
 import assert from "node:assert/strict";
 import type {BoardObject} from "../core/document.ts";
 import {WorkspaceUI} from "../app/react/workspace-ui.ts";
-import {commonSettings,settingsFor,visibleSettings} from "../app/settings-catalog.ts";
+import {recoverySettings,settingsFor,visibleSettings} from "../app/settings-catalog.ts";
 import {liteCommand,liteDock,liteMenu,modeKey,professionalObject,readMode,rememberMode} from "../app/workspace-mode.ts";
 
 test("workspace preference defaults to Lite and does not follow another live window",t=>{
@@ -57,17 +57,16 @@ test("nested menus omit advanced creation and never cut an object that cannot be
     assert.equal(professionalObject({kind} as BoardObject),false);
 });
 
-test("common settings reuse the full searchable catalog and isolate recovery in Lite",()=>{
-  const all=settingsFor("windows"),pages=commonSettings(all);
-  assert.deepEqual(pages.map(page=>page.id),["canvas","creation","project","system"]);
-  const ids=pages.flatMap(page=>[...visibleSettings(pages,page.id,"").items]);
-  assert.equal(new Set(ids).size,17);
-  for(const setting of ["theme","language","drafts","dock","programming","name"] as const)
-    assert.equal(ids.includes(setting),false);
-  assert.deepEqual([...visibleSettings(all,"canvas","可编程控件").items],["programming"]);
-  assert.equal(all.flatMap(p=>p.groups.flatMap(g=>g.items)).length,34);
-  const recovery=commonSettings(all,true);
-  assert.deepEqual([...visibleSettings(recovery,"save","").items],["drafts"]);
-  for(const surface of ["native","web","android"] as const)
-    assert.deepEqual(commonSettings(settingsFor(surface)).map(page=>page.id),["canvas","creation"]);
+test("Pro opens the complete catalog by category while Lite file recovery exposes only drafts",()=>{
+  const base=["appearance","canvas","interaction","creation"];
+  for(const surface of ["windows","offline","native","web","android"] as const){
+    const pages=settingsFor(surface),windows=surface==="windows";
+    assert.deepEqual(pages.map(page=>page.id),windows?[...base,"project","save","share"]:base);
+    const ids=pages.flatMap(page=>[...visibleSettings(pages,page.id,"").items]);
+    assert.equal(ids.length,windows?34:surface==="android"?25:24);
+    assert.equal(new Set(ids).size,ids.length);
+    assert.deepEqual([...visibleSettings(pages,"appearance","可编程控件").items],["programming"]);
+    const recovery=recoverySettings(pages);
+    assert.deepEqual([...visibleSettings(recovery,"save","").items],windows?["drafts"]:[]);
+  }
 });

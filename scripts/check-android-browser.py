@@ -9,7 +9,6 @@ from pathlib import Path
 from playwright.sync_api import expect, sync_playwright
 
 from project_test_utils import project_payload
-from workspace_browser_controls import expand_settings
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -153,7 +152,6 @@ def check_pen(page):
     else:
         page.locator("#file-history summary").tap()
         page.locator("#tablet-settings-open").tap()
-    expand_settings(page)
     page.locator("#phone-menu").get_by_role("button", name="创作与输入").tap()
     entry = page.locator("#phone-menu .pressure-entry")
     entry.tap()
@@ -403,23 +401,27 @@ def check_gestures(page, phone):
     def settings():
         for sel in (("#phone-menu-open", "#phone-menu-settings") if phone else ("#file-history summary", "#tablet-settings-open")):
             page.locator(sel).tap()
-        expand_settings(page)
         expect(page.locator(".settings-layout")).to_have_count(1)
+        actions.tap()
         return page.locator("#phone-menu #wheel-mode")
 
     expect(page.locator(".settings-layout")).to_have_count(0)
+    actions = page.locator("#phone-menu [data-settings-page=interaction]")
+    styles = page.locator("#phone-menu [data-settings-page=canvas]")
     settings().select_option("zoom")
     background = page.get_by_role("radiogroup", name="画布背景")
     dots = background.get_by_role("radio", name="点阵")
     custom = background.get_by_role("radio", name="等距网格")
     grid_snap = page.get_by_role("switch", name="网格对齐")
     motion = page.get_by_role("switch", name="减少编辑动效")
+    expect(motion).not_to_be_checked()
+    styles.tap()
     expect(background.get_by_role("radio")).to_have_count(6)
     expect(dots).to_be_checked()
-    expect(motion).not_to_be_checked()
     expect(grid_snap).not_to_be_checked()
     custom.tap()
     grid_snap.tap()
+    actions.tap()
     motion.tap()
     creation_tab = page.locator("#phone-menu").get_by_role("button", name="创作与输入")
     creation_tab.tap()
@@ -427,9 +429,10 @@ def check_gestures(page, phone):
     page.locator("#keep-empty-text").tap()
     reload()
     expect(settings()).to_have_value("zoom")
+    expect(motion).to_be_checked()
+    styles.tap()
     expect(custom).to_be_checked()
     expect(grid_snap).to_be_checked()
-    expect(motion).to_be_checked()
     # The tablet can switch to the phone layout when the keyboard resizes its WebView.
     page.keyboard.press("Control+f")
     search = page.get_by_role("searchbox", name="搜索设置")
@@ -449,6 +452,7 @@ def check_gestures(page, phone):
     expect(dots).to_be_checked()
     grid_snap.tap()
     expect(grid_snap).not_to_be_checked()
+    actions.tap()
     motion.tap()
     creation_tab.tap()
     expect(page.locator("#canvas-double-click")).to_have_value("sticky")
@@ -749,7 +753,6 @@ def check(browser, width, height, pen_only=False, gestures=False, calendar=False
                     else:
                         page.locator(control).click()
                 panel = page.get_by_role("dialog", name="设置")
-            expand_settings(page)
             return panel
 
         def toggle_navigation(visible):
@@ -876,7 +879,6 @@ def check(browser, width, height, pen_only=False, gestures=False, calendar=False
             menu_open.tap()
             settings = page.get_by_role("dialog", name="菜单")
             settings.locator("#phone-menu-settings").tap()
-            expand_settings(page)
             search = settings.get_by_role("searchbox", name="搜索设置")
             search.fill("快捷键")
             settings.locator(".shortcut-entry").tap()
@@ -892,11 +894,14 @@ def check(browser, width, height, pen_only=False, gestures=False, calendar=False
             settings.get_by_role("radio", name="浅色", exact=True).tap()
             expect(page.locator("html")).to_have_attribute("data-workspace-theme", "light")
             page.wait_for_function("() => window.systemBarTheme === 'light'")
+            controls = settings.locator("[data-settings-page=interaction]")
+            controls.tap()
             debug = settings.get_by_role("switch", name="帧率调试")
             expect(debug).not_to_be_checked()
             expect(settings.locator("#frame-rate")).to_be_hidden()
             debug.tap()
             settings.get_by_role("combobox", name="最大帧率").select_option("60")
+            settings.locator("[data-settings-page=appearance]").tap()
             settings.get_by_role("radio", name="深色", exact=True).tap()
             expect(page.locator("html")).to_have_attribute("data-workspace-theme", "dark")
             page.wait_for_function("() => window.systemBarTheme === 'dark'")
@@ -913,7 +918,7 @@ def check(browser, width, height, pen_only=False, gestures=False, calendar=False
             back = sheet.get_by_role("button", name="返回画板")
             expect(back).to_be_focused()
             sheet.locator("#phone-menu-settings").tap()
-            expand_settings(page)
+            controls.tap()
             debug.tap()
             expect(page.locator("#frame-meter")).to_have_count(0)
             sheet.get_by_role("button", name="返回菜单").tap()

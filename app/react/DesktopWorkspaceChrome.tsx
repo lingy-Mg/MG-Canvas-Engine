@@ -301,7 +301,7 @@ export function DesktopWorkspaceChrome(){
         <ZenButton/>
         <FullscreenButton/>
         <Control as="button" id="desktop-settings-open" type="button" className="workspace-command desktop-icon"
-          aria-label={tr("设置")} title={tr("设置")} aria-controls="quick-settings"><HeaderGlyph name="settings"/></Control>
+          aria-label={tr("设置")} title={tr("设置")} aria-controls={lite?"quick-settings":"desktop-settings"} aria-haspopup={lite?undefined:"dialog"}><HeaderGlyph name="settings"/></Control>
       </div>
       <OutlineSettings/>
       {!ui.offline&&!fullscreen&&<DesktopWindowControls/>}

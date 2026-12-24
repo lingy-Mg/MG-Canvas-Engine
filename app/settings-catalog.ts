@@ -12,36 +12,44 @@ export const backgrounds=localized(()=>([
 ] as const satisfies readonly (readonly [CanvasBackground,string])[]));
 
 const catalog=localized(()=>([
-  {id:"canvas",title:tr("画布"),icon:"display",groups:[
-    {title:tr("外观"),items:[
-      {id:"dock",label:tr("自定义界面"),terms:"底栏 工具栏 工具条 隐藏 显示工具 方案 精简 工具名称 快捷键提示 布局 菜单 面板 toolbar dock layout interface",only:["windows","offline"]},
+  {id:"appearance",title:tr("界面外观"),icon:"display",groups:[
+    {title:tr("主题"),items:[
       {id:"theme",label:tr("主题"),terms:"浅色 深色 跟随系统 外观跟随系统 明暗 亮色 暗色 夜间 颜色 配色 light dark system theme"},
+    ]},
+    {title:tr("语言与布局"),items:[
       {id:"language",label:tr("界面语言"),terms:"界面语言 简体中文 英语 英文 中英 language english chinese"},
+      {id:"dock",label:tr("自定义界面"),terms:"底栏 工具栏 工具条 隐藏 显示工具 方案 精简 工具名称 快捷键提示 布局 菜单 面板 toolbar dock layout interface",only:["windows","offline"]},
+      {id:"dock",label:tr("自定义底部工具栏"),terms:"底栏 工具条 隐藏 显示工具 方案 精简 工具名称 快捷键提示 toolbar dock",only:["web","android","native"]},
+      {id:"navigation",label:tr("显示选择和平移工具"),terms:"底栏 导航 手指",only:["android"]},
     ]},
     {title:tr("备注样式"),items:[
       {id:"noteStyle",label:tr("备注样式"),terms:"无框旁注 悬浮卡片 备注显示 行内编辑 note style inline floating card"},
     ]},
-    {title:tr("绘图风格"),items:[
-      {id:"drawingTheme",label:tr("绘图风格"),terms:"画板主题 手绘风格 手写字 方角 商务 线条 排线 草图 速写 行楷 钢笔 Fine Line Blue Manuscript Excalidraw Monochrome Color Blocks Soft Pastels Pen Wash Highlighter "+drawingThemes.map(t=>t.label+" "+t.id).join(" "),
-        hint:tr("风格随当前画板保存。表格、甘特图和编程控件保持原样。")},
-    ]},
+  ]},
+  {id:"canvas",title:tr("画布样式"),icon:"shapes",groups:[
     {title:tr("画布背景"),items:[
       {id:"background",label:tr("画布背景"),terms:backgrounds.flat().join(" ")+" 无效果 空背景 空白背景 无背景 无图案 纯色 显示画布点阵 点格 格点 网点 方格纸 横格 线条 十字架 三角 等轴测 背景图案",
         hint:tr("背景图案仅在编辑时显示，不随画板导出。")},
       {id:"gridSnap",label:tr("网格对齐"),terms:"网格吸附 对齐到网格 snap grid 格距",hint:tr("放置、移动和调整大小时，优先对齐可见网格。横线只对齐上下位置，空白时暂停。")},
     ]},
-    {title:tr("分组隔离"),items:[
-      {id:"groupClick",label:tr("双击分组时"),terms:"进入隔离 直接选中元素 保留全画布 编辑分组 group isolation"},
-      {id:"outsideOpacity",label:tr("组外不透明度"),terms:"隔离 淡化 透明度 opacity"},
+    {title:tr("绘图风格"),items:[
+      {id:"drawingTheme",label:tr("绘图风格"),terms:"画板主题 手绘风格 手写字 方角 商务 线条 排线 草图 速写 行楷 钢笔 Fine Line Blue Manuscript Excalidraw Monochrome Color Blocks Soft Pastels Pen Wash Highlighter "+drawingThemes.map(t=>t.label+" "+t.id).join(" "),
+        hint:tr("风格随当前画板保存。表格、甘特图和编程控件保持原样。")},
     ]},
-    {title:tr("画布操作"),items:[
-      {id:"dock",label:tr("自定义底部工具栏"),terms:"底栏 工具条 隐藏 显示工具 方案 精简 工具名称 快捷键提示 toolbar dock",only:["web","android","native"]},
-      {id:"navigation",label:tr("显示选择和平移工具"),terms:"底栏 导航 手指",only:["android"]},
+  ]},
+  {id:"interaction",title:tr("操作与性能"),icon:"sliders",groups:[
+    {title:tr("平移与缩放"),items:[
       {id:"wheel",label:tr("滚动行为"),terms:"鼠标 滚轮 触摸板 触控板 平移画布 缩放画布 捏合 zoom",hint:tr("捏合或按住 Ctrl 滚动始终缩放画布。")},
       {id:"smoothZoom",label:tr("平滑缩放"),terms:"缩放 平滑 滚轮 捏合 缓动 zoom",hint:tr("滚轮、触摸板和缩放按钮逐渐改变倍率。减少动效时暂停。")},
+    ]},
+    {title:tr("移动与放置"),items:[
       {id:"snap",label:tr("拖动吸附"),terms:"拖拽 对齐 等距 间距 等宽 等高 尺寸 辅助线 边缘 中心线 shift alt option",hint:tr("移动时对齐或等距，拖边柄和角点时匹配宽高。移动时按住 Shift 只吸附中心线，按住 Alt 暂停吸附。")},
       {id:"avoidance",label:tr("对象自动避让"),terms:"碰撞 防重叠 挤开 膨胀 留白",hint:tr("移动、放大或展开内容时，附近的对象会平滑让开。锁定对象保持原位。")},
       {id:"placement",label:tr("放置预览"),terms:"浅淡 标准 清晰 关闭 透明度",hint:tr("调整新元素跟随指针移动时的预览效果。")},
+    ]},
+    {title:tr("分组隔离"),items:[
+      {id:"groupClick",label:tr("双击分组时"),terms:"进入隔离 直接选中元素 保留全画布 编辑分组 group isolation"},
+      {id:"outsideOpacity",label:tr("组外不透明度"),terms:"隔离 淡化 透明度 opacity"},
     ]},
     {title:tr("显示与性能"),items:[
       {id:"motion",label:tr("减少编辑动效"),terms:"动画 过渡 重排 减少动态效果 motion",hint:tr("跳过元素和脑图的过渡动画。关闭时跟随系统。")},
@@ -94,7 +102,7 @@ const catalog=localized(()=>([
   ]},
 ] as const));
 
-export type SettingsPage=typeof catalog[number]["id"]|"system";
+export type SettingsPage=typeof catalog[number]["id"];
 export type Setting=typeof catalog[number]["groups"][number]["items"][number];
 
 const normalize=(text:string)=>text.normalize("NFKC").toLowerCase();
@@ -106,7 +114,7 @@ function buildCatalog(surface:SettingsSurface){
       const available=group.items.filter(item=>!("only" in item)||item.only.some(mode=>mode===surface));
       return {...group,items:available};
     });
-    return {...page,groups};
+    return {...page,groups:groups.filter(group=>group.items.length)};
   });
 }
 
@@ -124,23 +132,12 @@ export function settingsFor(surface:SettingsSurface){
   return pages;
 }
 
-// Reuse the same controls and preference keys. Search always uses the full
-// catalog, including settings omitted from the small set of common choices.
-export function commonSettings(all:Catalog,draftsOnly=false):Catalog{
-  const items=all.flatMap(page=>page.groups.flatMap(group=>group.items));
-  const pages:Catalog=[];
-  function add(id:SettingsPage,title:string,icon:Catalog[number]["icon"],keys:Setting["id"][]){
-    const fields=keys.flatMap(key=>items.filter(item=>item.id===key));
-    if(fields.length)pages.push({id,title,icon,groups:[{title,items:fields}]});
-  }
-  if(draftsOnly)add("save",tr("恢复未命名画板"),"save",["drafts"]);
-  else{
-    add("canvas",tr("画布操作"),"display",["wheel","smoothZoom","snap","avoidance","placement","motion"]);
-    add("creation",tr("文字与按键"),"ink-pen",["doubleClick","keepEmpty","shortcuts"]);
-    add("project",tr("文件与启动"),"file",["startup","openMode","watchExternalChanges","saveMode"]);
-    add("system",tr("Windows 集成"),"display",["prewarm","startAtLogin","icons","thumbnails"]);
-  }
-  return pages;
+// File recovery is also available in Lite, without exposing other preferences.
+export function recoverySettings(all:Catalog):Catalog{
+  const save=all.find(page=>page.id==="save");
+  if(!save)return [];
+  const groups=save.groups.map(group=>({...group,items:group.items.filter(item=>item.id==="drafts")})).filter(group=>group.items.length);
+  return [{...save,title:tr("恢复未命名画板"),groups}];
 }
 
 export function visibleSettings(catalog:Catalog,active:SettingsPage|undefined,query:string){

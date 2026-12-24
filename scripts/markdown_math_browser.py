@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 
 from playwright.sync_api import expect
 from project_test_utils import project_payload
-from workspace_browser_controls import open_header_disclosure, export_action, expand_settings
+from workspace_browser_controls import open_header_disclosure, export_action
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -15,7 +15,6 @@ ROOT = Path(__file__).resolve().parents[1]
 def open_latex(page):
     if page.locator("#desktop-settings-open").is_visible():
         page.locator("#desktop-settings-open").click()
-        expand_settings(page)
     else:
         open_header_disclosure(page, "diagnostics")
     page.locator('[data-settings-page="creation"]:visible').click()

@@ -19,6 +19,7 @@ export function FullscreenButton(){
 }
 
 export function HeaderCanvasActions({android}:{android:boolean}){
+  const lite=useView(useWorkspace().mode)==="lite";
   return <div className="header-canvas-actions" role="group" aria-label={tr("画布")}>
     <div id="view-zoom" className="header-zoom" role="group" aria-label={tr("缩放")}>
       <Control as="button" id="zoom-out" className="workspace-command" aria-label={tr("缩小")} title={tr("缩小")} type="button"><HeaderGlyph name="minus"/></Control>
@@ -37,18 +38,18 @@ export function HeaderCanvasActions({android}:{android:boolean}){
       <HeaderGlyph name="select"/>
     </Control>
     {android?<Control as="button" id="diagnostics-toggle" className="workspace-command" type="button"
-      title={tr("设置")} aria-label={tr("设置")} aria-controls="quick-settings">
+      title={tr("设置")} aria-label={tr("设置")} aria-controls={lite?"quick-settings":"phone-menu"}>
       <HeaderGlyph name="settings"/><span className="header-command-label">{tr("设置")}</span>
     </Control>:<><ZenButton/><FullscreenButton/><WorkspaceViewMenu/></>}
   </div>;
 }
 
 function WorkspaceViewMenu(){
-  const ui=useWorkspace(),quick=useView(ui.compactSettings);
+  const ui=useWorkspace(),quick=useView(ui.compactSettings),lite=useView(ui.mode)==="lite";
   return <details id="diagnostics" className="header-disclosure" name="workspace-header">
-    <summary id="diagnostics-toggle" className="workspace-command" title={tr("设置")} aria-label={tr("设置")} aria-controls="quick-settings"
-      aria-expanded={!!quick||undefined} onClick={e=>{
-        if(e.currentTarget.closest("details")!.open)return;
+    <summary id="diagnostics-toggle" className="workspace-command" title={tr("设置")} aria-label={tr("设置")} aria-controls={lite?"quick-settings":"view-settings"}
+      aria-expanded={lite?!!quick:undefined} onClick={e=>{
+        if(!lite)return;
         e.preventDefault();ui.dispatch("quick-open","click",e.nativeEvent);
       }}>
       <HeaderGlyph name="settings"/><span className="header-command-label">{tr("设置")}</span>

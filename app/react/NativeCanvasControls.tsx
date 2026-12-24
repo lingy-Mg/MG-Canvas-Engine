@@ -10,6 +10,7 @@ function CanvasPanelToggle(){
 }
 
 export function NativeCanvasControls({floatingSettings=true}:{floatingSettings?:boolean}){
+  const lite=useView(useWorkspace().mode)==="lite";
   return <div id="canvas-controls">
     <Control as="output" id="canvas-notice" role="status" hidden/>
     {!floatingSettings&&<div data-canvas-top className="canvas-panel-toggle"><CanvasPanelToggle/></div>}
@@ -28,7 +29,7 @@ export function NativeCanvasControls({floatingSettings=true}:{floatingSettings?:
     {floatingSettings&&<div id="canvas-utilities" data-canvas-top role="group" aria-label={tr("画布设置")}>
       <ZenButton/>
       <FullscreenButton/>
-      <Control as="button" id="desktop-settings-open" type="button" className="workspace-command" aria-label={tr("设置")} title={tr("设置")} aria-controls="quick-settings">
+      <Control as="button" id="desktop-settings-open" type="button" className="workspace-command" aria-label={tr("设置")} title={tr("设置")} aria-controls={lite?"quick-settings":"desktop-settings"} aria-haspopup={lite?undefined:"dialog"}>
         <HeaderGlyph name="settings"/>
       </Control>
     </div>}

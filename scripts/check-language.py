@@ -1,7 +1,7 @@
 """Exercise the built editor in Chrome, both over HTTP and as an offline file."""
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
-from workspace_browser_controls import expand_settings, history_action, professional_context
+from workspace_browser_controls import history_action, professional_context
 from pathlib import Path
 from threading import Thread
 from urllib.parse import urlsplit
@@ -21,7 +21,6 @@ def read(page):
 
 def settings(page):
     page.locator("#desktop-settings-open:visible, #diagnostics-toggle:visible").click()
-    expand_settings(page)
     select = page.locator("#workspace-language")
     expect(select).to_be_visible()
     assert select.locator("option").all_text_contents() == ["简体中文", "English"]

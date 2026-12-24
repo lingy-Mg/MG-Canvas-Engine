@@ -5112,7 +5112,7 @@ function selectionShortcut(action:string,event:KeyboardEvent){
       return;
     }
     case "settings":
-      quickSettings();
+      openSettings();
       return;
     case "theme-toggle":chooseTheme(activeTheme==="dark"?"light":"dark");return;
     case "theme-system":chooseTheme(themePreference==="system"?activeTheme:"system");return;
@@ -8021,7 +8021,7 @@ async function refreshDesktopDrafts(){
     if(desktopSettings.open)ui.patch("desktop-settings-status",{hidden:false,caption:tr("无法读取恢复文件 · ")+String(error)});
   }
 }
-function openDesktopSettings(page:"canvas"|"save"="canvas"){
+function openDesktopSettings(page:"appearance"|"save"="appearance"){
   if(!workbench||desktopSettings.open||closingDesktop||reopening)return;
   textOverlay.finishOutside(null);if(textOverlay.active)return;
   if(windows)readDesktopCloseMode();
@@ -8034,7 +8034,8 @@ listen(desktopSettings,"click",event=>{
   const bounds=desktopSettings.getBoundingClientRect();
   if(event.clientX<bounds.left||event.clientX>=bounds.right||event.clientY<bounds.top||event.clientY>=bounds.bottom)desktopSettings.close();
 });
-function quickSettings(){
+let openPhoneSettings:(()=>void)|undefined;
+function openSettings(){
   if(closingDesktop||reopening||root.querySelector("dialog[open]")||textOverlay.inComposition||hasContact())return;
   if(ui.compactSettings.read()){ui.compactSettings.set(undefined);return;}
   textOverlay.finishOutside(null);
@@ -8042,6 +8043,15 @@ function quickSettings(){
   dismissArrange();formatBar.close();
   if(creationOpen())setCreationTools(false);
   for(const disclosure of root.querySelectorAll<HTMLDetailsElement>(".header-disclosure[open]"))disclosure.open=false;
+  if(!lite()){
+    if(workbench)openDesktopSettings();
+    else if(android)openPhoneSettings?.();
+    else{
+      required<HTMLDetailsElement>("diagnostics").open=true;
+      required("diagnostics-toggle").focus({preventScroll:true});
+    }
+    return;
+  }
   const id=workbench?"desktop-settings-open":android&&workspaceRoot.hasAttribute("data-phone")?"phone-menu-open":"diagnostics-toggle";
   ui.compactSettings.set(required(id));
 }
@@ -8064,7 +8074,11 @@ function switchWorkspaceMode(){
     if(panel)dismissCanvasPanel();
     taskLinks.cancel();
   }
-  present(()=>ui.mode.set(next));
+  present(()=>{
+    ui.compactSettings.set(undefined);
+    ui.settingsPage.set(undefined);
+    ui.mode.set(next);
+  });
   ui.patch("project-new",{hidden:!desktop&&!android&&(!lite()||bridgePage||!!portable)});
   syncFormatBarMode();
   layoutController?.refreshMode();
@@ -8073,17 +8087,9 @@ function switchWorkspaceMode(){
   updateSelectionControls();syncMindPanel();updateChrome();size();invalidate();
   canvas.focus({preventScroll:true});
 }
-ui.on("desktop-settings-open","click",quickSettings);
-ui.on("quick-open","click",quickSettings);
+ui.on("desktop-settings-open","click",openSettings);
+ui.on("quick-open","click",openSettings);
 ui.on("switch-workspace-mode","click",switchWorkspaceMode);
-ui.on("professional-settings","click",()=>{
-  if(lite())return;
-  if(workbench){required("desktop-settings-open").focus({preventScroll:true});openDesktopSettings();}
-  else if(!android){
-    required<HTMLDetailsElement>("diagnostics").open=true;
-    required("diagnostics-toggle").focus({preventScroll:true});
-  }
-});
 ui.on("desktop-drafts-open","click",()=>openDesktopSettings("save"));
 ui.on("desktop-legacy-open","click",()=>void openLegacyDesktop());
 ui.on("desktop-save-as","click",()=>{
@@ -8745,13 +8751,13 @@ if(phoneView){
   bindMenuTap(required("phone-menu-open"),"#phone-menu-open");
   bindMenuTap(required("file-history").querySelector("summary")!,"summary");
   ui.on("phone-menu-open","click",()=>showPhoneMenu("menu"));
-  ui.on("tablet-settings-open","click",quickSettings);
-  ui.on("diagnostics-toggle","click",quickSettings);
-  ui.on("phone-menu-settings","click",()=>{overviewScroll=menuContent.scrollTop;sheet.close();quickSettings();});
-  ui.on("professional-settings","click",()=>{if(!lite())showPhoneMenu("settings");});
+  ui.on("tablet-settings-open","click",openSettings);
+  ui.on("diagnostics-toggle","click",openSettings);
+  ui.on("phone-menu-settings","click",()=>{overviewScroll=menuContent.scrollTop;sheet.close();openSettings();});
+  openPhoneSettings=()=>showPhoneMenu("settings");
   const returnFromSettings=()=>{
     if(ui.androidMenuPage.read()!=="settings")return false;
-    present(()=>{ui.androidMenuPage.set("menu");ui.settingsPage.set("canvas");});
+    present(()=>{ui.androidMenuPage.set("menu");ui.settingsPage.set("appearance");});
     menuContent.scrollTop=overviewScroll;
     required("phone-menu-settings").focus({preventScroll:true});
     return true;
@@ -8829,7 +8835,7 @@ if(workbench){
     if(ui.control(id).read().disabled)return;
     desktopFileCenter?.close();
     if(action==="window-close"){if(windows)void requestDesktopClose();return;}
-    if(action==="view-options"){quickSettings();return;}
+    if(action==="view-options"){openSettings();return;}
     if(action==="undo"||action==="redo"){
       if(textOverlay.active||ignoreShortcut(document.activeElement))return;
       if(outlineEditor.active){outlineEditor.history(action==="redo");return;}

@@ -6,7 +6,7 @@ from pathlib import Path
 
 from playwright.sync_api import expect, sync_playwright
 from project_test_utils import project_payload
-from workspace_browser_controls import expand_settings, open_header_disclosure, open_object_section, professional_context
+from workspace_browser_controls import open_header_disclosure, open_object_section, professional_context
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -857,7 +857,6 @@ def timeline_close(board):
     if not p.locator("#mind-timeline-dialog").count():
         raise AssertionError("timeline-close requires the timeline date dialog in the tested build")
     p.locator("#desktop-settings-open").click()
-    expand_settings(p)
     settings = p.get_by_role("dialog",name="设置")
     settings.get_by_role("button", name="保存与恢复").click()
     settings.get_by_role("radio",name="询问保存位置").check()
@@ -1318,7 +1317,6 @@ def custom_shortcuts(board):
         expect(dialog).to_have_count(0)
         if desktop:
             p.locator("#desktop-settings-open").click()
-            expand_settings(p)
         else:
             open_header_disclosure(p, "diagnostics")
         p.get_by_role("button", name="创作与输入", exact=True).click()

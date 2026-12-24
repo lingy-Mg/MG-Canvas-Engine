@@ -6,7 +6,7 @@ from contextlib import nullcontext
 from io import BytesIO
 import json
 import os
-from workspace_browser_controls import expand_settings, export_action, history_action, professional_context
+from workspace_browser_controls import export_action, history_action, professional_context
 from pathlib import Path
 import struct
 import subprocess
@@ -652,7 +652,7 @@ def verify_html_export(browser, url):
         })
         expect(page.locator("#status")).to_contain_text("项目已打开")
         page.locator("#diagnostics-toggle").click()
-        expand_settings(page)
+        page.locator('[data-settings-page="canvas"]').click()
         choices = page.get_by_role("radiogroup", name="绘图风格")
         expect(choices.get_by_role("radio")).to_have_count(10)
         expect(choices.get_by_role("radio", name="默认")).to_be_checked()
@@ -661,10 +661,12 @@ def verify_html_export(browser, url):
         page.keyboard.press("Escape")
         page.locator("#undo").click()
         open_header_disclosure(page, "diagnostics")
+        page.locator('[data-settings-page="canvas"]').click()
         expect(page.locator("#drawing-theme-paper")).to_be_checked()
         page.keyboard.press("Escape")
         page.locator("#redo").click()
         open_header_disclosure(page, "diagnostics")
+        page.locator('[data-settings-page="canvas"]').click()
         expect(page.locator("#drawing-theme-sketch")).to_be_checked()
         for style in ["轻线白板", "蓝墨手稿", "黑白印刷", "彩色直角", "柔雾彩色", "钢笔淡彩", "荧光手账", "工程蓝图"]:
             option = choices.get_by_role("radio", name=style)
@@ -1481,7 +1483,6 @@ def verify_dock_customization(context, url):
 
     page.set_viewport_size({"width": 1280, "height": 760})
     page.locator("#diagnostics-toggle").click()
-    expand_settings(page)
     page.locator("#view-settings").get_by_role("searchbox").fill("工具栏")
     page.locator(".settings-field[data-setting=dock] button").click()
     expect(option("labels")).not_to_be_checked()
@@ -1552,7 +1553,6 @@ def verify_creation_settings(context, url):
     assert read()["board"]["objectCount"] == original["board"]["objectCount"] + 1
     canvas.press("Control+z")
     settings.click()
-    expand_settings(page)
     page.locator("#view-settings").get_by_role("button", name="创作与输入").click()
     expect(choice).to_have_value("text")
     expect(keep).to_have_attribute("aria-checked", "false")
@@ -1571,7 +1571,6 @@ def verify_creation_settings(context, url):
     field.press("Escape")
     source = selected()
     settings.click()
-    expand_settings(page)
     page.locator("#view-settings").get_by_role("button", name="创作与输入").click()
     page.locator(".creation-styles summary").click()
     page.locator("#save-creation-style").click()
@@ -1585,7 +1584,6 @@ def verify_creation_settings(context, url):
     canvas = page.locator("#canvas")
     field = page.locator("textarea.card-input")
     page.locator("#diagnostics-toggle").click()
-    expand_settings(page)
     page.locator("#view-settings").get_by_role("button", name="创作与输入").click()
     expect(page.locator("#canvas-double-click")).to_have_value("sticky")
     expect(page.locator("#keep-empty-text")).to_have_attribute("aria-checked", "true")
@@ -1615,7 +1613,6 @@ def verify_creation_settings(context, url):
         canvas.press("Control+z")
         assert selected() == note
     page.locator("#diagnostics-toggle").click()
-    expand_settings(page)
     page.locator("#view-settings").get_by_role("button", name="创作与输入").click()
     page.locator(".creation-styles summary").click()
     page.locator("#reset-style-sticky").click()
@@ -1764,6 +1761,7 @@ def verify_group_isolation(context, url):
     path.get_by_role("button", name="画布", exact=True).click()
     selection(*group, "standalone")
     open_header_disclosure(page, "diagnostics")
+    page.locator('[data-settings-page="interaction"]').click()
     expect(page.locator("#group-outside-opacity")).to_have_value("25")
     page.locator("#group-outside-opacity").press("End")
     expect(page.locator("#group-outside-opacity-readout")).to_have_text("100%")
@@ -2108,8 +2106,11 @@ def verify_grid_snap(context, url):
     settings, close = page.locator("#diagnostics-toggle"), page.locator("#view-settings-close")
     toggle = page.get_by_role("switch", name="网格对齐")
     settings.click()
-    expand_settings(page)
+    styles = page.locator('[data-settings-page="canvas"]')
+    controls = page.locator('[data-settings-page="interaction"]')
+    styles.click()
     expect(toggle).not_to_be_checked()
+    controls.click()
     avoidance = page.get_by_role("switch", name="对象自动避让")
     expect(avoidance).not_to_be_checked()
     assert not imports, imports
@@ -2117,14 +2118,17 @@ def verify_grid_snap(context, url):
         avoidance.click()
     assert loaded.value.ok and len(imports) == 1, imports
     expect(avoidance).to_be_checked()
+    styles.click()
     toggle.click()
     expect(toggle).to_be_checked()
+    controls.click()
     expect(page.locator("#settings-drag-snap")).not_to_be_checked()
     page.screenshot(path=shots / "settings.png")
     page.reload()
     settings.click()
-    expand_settings(page)
+    styles.click()
     expect(toggle).to_be_checked()
+    controls.click()
     expect(avoidance).to_be_checked()
     avoidance.click()
     expect(avoidance).not_to_be_checked()
@@ -2153,7 +2157,7 @@ def verify_grid_snap(context, url):
     for pattern, expected in (("dots", (66, 44)), ("cross", (66, 44)), ("isometric", (66, 39)),
                               ("lines", (63, 44)), ("none", (63, 35)), ("grid", (66, 44))):
         settings.click()
-        expand_settings(page)
+        styles.click()
         page.locator("#background-"+pattern).check()
         expect(toggle).to_be_checked()
         close.click()
@@ -2620,13 +2624,15 @@ def verify_native_shell(page):
     expect(page.locator("#desktop-settings [data-setting]")).to_have_count(0)
     reads = page.evaluate("[desktopTestFiles.settingsReads, desktopTestFiles.draftReads.length]")
     settings_toggle.click()
-    expand_settings(page)
     nav = settings.get_by_role("navigation", name="设置分类")
-    expect(nav.get_by_role("button")).to_have_count(5)
-    canvas_tab = nav.get_by_role("button", name="画布", exact=True)
-    expect(canvas_tab).to_have_attribute("aria-current", "page")
+    expect(nav.get_by_role("button")).to_have_count(7)
+    appearance = nav.get_by_role("button", name="界面外观", exact=True)
+    controls = nav.get_by_role("button", name="操作与性能", exact=True)
+    expect(appearance).to_have_attribute("aria-current", "page")
     expect(settings.locator("#theme-light")).to_be_checked()
     expect(settings.locator("#canvas-double-click, #share-default-name, .file-icons")).to_have_count(0)
+    appearance.press("ArrowDown")
+    expect(nav.get_by_role("button", name="画布样式")).to_be_focused()
     background = settings.get_by_role("radiogroup", name="画布背景")
     expect(background.get_by_role("radio")).to_have_count(6)
     expect(background.get_by_role("radio", name="点阵")).to_be_checked()
@@ -2635,8 +2641,9 @@ def verify_native_shell(page):
     background.get_by_role("radio", name="方格").check()
     expect(settings.locator(".theme-preview .background-pattern")).to_have_count(3)
     background.get_by_role("radio", name="点阵").check()
+    controls.click()
     expect(settings.get_by_role("switch", name="减少编辑动效")).not_to_be_checked()
-    canvas_tab.press("ArrowDown")
+    controls.press("ArrowDown")
     expect(nav.get_by_role("button", name="创作与输入")).to_be_focused()
     canvas_settings = settings.get_by_role("region", name="创作与输入")
     expect(canvas_settings.locator("#canvas-double-click")).to_have_value("text")
@@ -2703,8 +2710,9 @@ def verify_native_shell(page):
     expect(warm).to_have_attribute("aria-checked", "false")
     expect(login).to_be_disabled()
     expect(login).to_have_attribute("aria-checked", "false")
-    canvas_tab.click()
+    appearance.click()
     settings.get_by_role("radio", name="跟随系统").check()
+    controls.click()
     frame_debug = settings.get_by_role("switch", name="帧率调试")
     cap, meter = settings.locator("#frame-rate"), page.locator("#viewport > #frame-meter")
     expect(frame_debug).not_to_be_checked()
@@ -2737,8 +2745,8 @@ def verify_native_shell(page):
         return document.elementFromPoint(box.x+box.width/2, box.y+box.height/2)?.id === 'canvas';
     }""")
     settings_toggle.click()
-    expand_settings(page)
     expect(settings.get_by_role("radio", name="跟随系统")).to_be_checked()
+    controls.click()
     frame_debug.click()
     expect(cap).to_be_hidden()
     expect(meter).to_have_count(0)
@@ -2806,7 +2814,6 @@ def verify_native_shell(page):
                 assert palette["y"] + palette["height"] + 4 <= past["y"], (size, palette, past)
                 canvas.press("Escape")
         settings_toggle.click()
-        expand_settings(page)
         expect(settings).to_be_visible()
         box = settings.bounding_box()
         assert box["y"] + box["height"] <= size["height"]
@@ -2821,7 +2828,6 @@ def verify_native_shell(page):
         expect(settings_toggle).to_be_focused()
     page.set_viewport_size(window)
     settings_toggle.press("Enter")
-    expand_settings(page)
     expect(settings).to_be_visible()
     settings.get_by_role("button", name="关闭设置").click()
     expect(settings).to_be_hidden()
@@ -3916,9 +3922,8 @@ def verify_inspector_steps(page, panel, read):
 
     def snap(enabled):
         page.locator("#desktop-settings-open").click()
-        expand_settings(page)
         settings = page.get_by_role("dialog", name="设置")
-        settings.get_by_role("navigation", name="设置分类").get_by_role("button", name="画布", exact=True).click()
+        settings.get_by_role("navigation", name="设置分类").get_by_role("button", name="画布样式", exact=True).click()
         switch = settings.get_by_role("switch", name="网格对齐")
         if switch.is_checked() != enabled:
             switch.click()
@@ -5182,7 +5187,6 @@ def verify_new_desktop_project(main, invoke):
     another.close()
 
     project.locator("#desktop-settings-open").click()
-    expand_settings(project)
     settings = project.get_by_role("dialog", name="设置")
     expect(settings).to_be_visible()
     project_tab = settings.get_by_role("button", name="工程与启动")
@@ -5238,7 +5242,6 @@ def verify_new_desktop_project(main, invoke):
     expect(title).to_have_text("未命名")
     assert project.evaluate("desktopTestFiles.closeRequests") == 0
     project.locator("#desktop-settings-open").click()
-    expand_settings(project)
     save_tab.click()
     expect(settings.locator("#close-choose-path")).to_be_checked()
     project_tab.click()
@@ -5261,7 +5264,6 @@ def verify_new_desktop_project(main, invoke):
     assert project_payload(saved["encoded"])["fileName"] == saved["fileName"]
 
     project.locator("#desktop-settings-open").click()
-    expand_settings(project)
     save_tab.click()
     settings.locator("#close-choose-path").check()
     settings.get_by_role("button", name="关闭设置").click()
@@ -5322,7 +5324,6 @@ def verify_macos_frontend(context, url):
     page.goto(url)
     expect(page.locator("#project-title")).to_have_text("未命名")
     native_menu(page, "desktop-settings-open")
-    expand_settings(page)
     expect(page.locator("#desktop-settings")).to_be_visible()
     expect(page.locator("#desktop-save-settings")).to_be_hidden()
     page.keyboard.press("Escape")

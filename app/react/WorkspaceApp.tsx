@@ -138,7 +138,7 @@ export function WorkspaceApp({source}:{source:WorkspaceSource}){
     <Control as="input" id="markdown-picker" type="file" accept=".md,.markdown,text/markdown,text/plain" hidden/>
     <Control as="input" id="mind-file-picker" type="file" accept=".md,.markdown,.opml,.docx" hidden/>
     <ContextMenu/><ContextMenu submenu/>
-    <QuickSettings/>
+    {mode==="lite"&&<QuickSettings/>}
     <WorkspaceDialogs native={native} desktop={windows} offline={offline}/>
     <ElementNotes/>
     <PngExportDialog/>
