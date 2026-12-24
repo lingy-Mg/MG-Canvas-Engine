@@ -1,5 +1,6 @@
 """Exercise the standalone prototype with Chrome's PDF print path. No printer is used."""
 from pathlib import Path
+import re
 from subprocess import run
 
 import pymupdf
@@ -15,10 +16,11 @@ def check(page):
     page.goto((OUT / "preview.html").as_uri())
     page.evaluate("document.fonts.ready")
 
-    def capture(name, count, paper=(297, 210)):
+    def capture(name, count, paper=(297, 210), *, mono=False):
         page.screenshot(path=OUT / f"{name}.png")
-        data = page.pdf(path=OUT / f"{name}.pdf", prefer_css_page_size=True, print_background=True)
+        data = page.pdf(path=OUT / f"{name}.pdf", prefer_css_page_size=True, print_background=not mono)
         result = []
+        sizes, colors = [], set()
         with pymupdf.open(stream=data, filetype="pdf") as pdf:
             assert len(pdf) == count, (name, len(pdf))
             for sheet in pdf:
@@ -28,15 +30,47 @@ def check(page):
                 # including inline images, instead of judging an enlarged screenshot.
                 text = sheet.get_text()
                 assert text.strip() and "打印预览" not in text and "页边距" not in text
-                assert sheet.get_drawings() and not sheet.get_image_info(), (name, sheet.number)
+                paths = sheet.get_drawings()
+                assert paths and not sheet.get_image_info(), (name, sheet.number)
+                for path in paths:
+                    for paint in (path.get("fill"), path.get("color")):
+                        if paint:
+                            colors.add(tuple(round(component * 255) for component in paint))
+                    if path.get("color"):
+                        assert path["width"] * 25.4 / 72 >= .199, (name, path["width"])
+                for block in sheet.get_text("dict")["blocks"]:
+                    for line in block["lines"]:
+                        for span in line["spans"]:
+                            if span["text"].strip():
+                                sizes.append(span["size"])
+                                if mono:
+                                    assert span["color"] == 0, (name, span)
                 result.append((text, sheet.get_text("words")))
-        print(name, count, "pages with text and paths, no bitmap images")
+        if mono:
+            assert colors == {(0, 0, 0), (255, 255, 255)}, (name, colors)
+        else:
+            assert any(len(set(c)) > 1 for c in colors), (name, colors)
+        hint = re.search(r"([\d.]+) pt", page.inner_text("#caption"))
+        assert hint and abs(float(hint[1]) - min(sizes)) < .12, (name, hint, min(sizes))
+        print(name, count, "pages, no bitmaps, minimum font %.2f pt" % min(sizes))
         return result
 
-    assert "社区换书日" in capture("book", 1)[0][0]
+    book = capture("book", 1)
+    assert "社区换书日" in book[0][0]
+    page.click('[value="mono"]')
+    assert capture("mono", 1, mono=True) == book
+    assert page.locator(".mono-mark:visible").count() > 0
+    page.uncheck("#distinguish")
+    assert page.locator(".mono-mark:visible").count() == 0
+    assert capture("plain-mono", 1, mono=True) == book
+    page.check("#distinguish")
+    page.click('[value="color"]')
     page.click('[value="selected"]')
     text = capture("selected", 1)[0][0]
     assert "准备" in text and "交旧书" not in text
+    page.click('[value="mono"]')
+    assert capture("selected-mono", 1, mono=True)[0][0] == text
+    page.click('[value="color"]')
     page.click('[value="crop"]')
     box = page.locator("#source").bounding_box()
     page.mouse.move(box["x"] + box["width"] * .86, box["y"] + box["height"] * .985)
@@ -49,14 +83,27 @@ def check(page):
     page.click("#more")
     page.click("#more")
     assert region == capture("zoom", 1)
+    zoom = page.inner_text("#zoom")
+    page.click('[value="mono"]')
+    assert page.inner_text("#zoom") == zoom
+    assert region == capture("region-mono", 1, mono=True)
+    page.click('[value="color"]')
     page.select_option("#orientation", index=1)
     page.select_option("#paper", index=1)
     capture("a3", 1, (297, 420))
     page.select_option("#orientation", index=0)
     page.select_option("#paper", index=0)
     page.select_option("#board", index=1)
-    capture("architecture", 1)
+    architecture = capture("architecture", 1)
     assert "pt" in page.inner_text("#tip")
+    page.click('[value="mono"]')
+    assert capture("architecture-mono", 1, mono=True) == architecture
+    page.click("#larger")
+    assert not page.inner_text("#tip")
+    budget = capture("budget-mono", 4, mono=True)
+    page.click('[value="color"]')
+    assert capture("budget", 4) == budget
+    page.select_option("#ratio", label="100%")
     page.click('[value="tiles"]')
     tiled = capture("tiles", 9)
     checks = page.locator(".sheet input")
@@ -64,10 +111,10 @@ def check(page):
         if index != 4:
             checks.nth(index).uncheck()
     assert capture("only5", 1)[0][0] == tiled[4][0]
+    page.click('[value="mono"]')
+    assert capture("only5-mono", 1, mono=True)[0] == tiled[4]
     checks.nth(4).uncheck()
     assert page.locator("#print").is_disabled()
-    page.select_option("#ratio", value="budget")
-    capture("budget", 4)
     assert not failures, failures
 
 

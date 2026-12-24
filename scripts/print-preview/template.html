@@ -23,7 +23,8 @@ button:focus-visible,select:focus-visible,input:focus-visible {outline:2px solid
 button:disabled {opacity:.45;cursor:default}
 nav button {padding:4px 10px;font-weight:600}
 aside {display:flex;flex-direction:column;overflow:auto;background:white;border-left:1px solid #e2dfdc;padding:0 22px}
-.field {padding:21px 0;border-bottom:1px solid #e2dfdc}
+.field {padding:14px 0;border-bottom:1px solid #e2dfdc}
+.field h2 {margin-bottom:8px}
 .field select {width:100%}
 .field p,.field .row {margin-top:10px}
 .bar {gap:4px;padding:4px;border-radius:10px;background:#f5f4f2}
@@ -33,12 +34,25 @@ aside {display:flex;flex-direction:column;overflow:auto;background:white;border-
 .row label {flex:1;color:#69645f;font-size:13px}
 .row select {display:block;margin-top:6px;color:#24211e;font-size:14px}
 #reframe {width:100%;margin-top:12px}
-#summary {margin-top:auto;padding:20px 0}
+#summary {margin-top:auto;padding:14px 0}
 #summary strong {font-size:19px}
-#tip {color:#923500;margin:8px 0}
+#tip {color:#923500;margin:6px 0 0}
+#tip:empty {display:none}
+#larger {margin-top:7px;font-size:13px;color:#923500;border-color:#f5bc96}
+#marks {font-size:13px;color:#4c4844;cursor:pointer}
+#marks:not([hidden]) {display:block;margin-top:9px}
+#style button:before {content:"";display:inline-block;width:13px;height:13px;border-radius:50%;margin-right:7px;vertical-align:-1px}
+[value=color]:before {background:conic-gradient(#dc5429 33%,#008074 33% 66%,#4466c8 66%)}
+[value=mono]:before {background:linear-gradient(90deg,#111 50%,white 50%);box-shadow:0 0 0 1px #333 inset}
+.mono-mark {display:none}
+.mono.with-marks .mono-mark {display:inline}
+.mono .paper-fill {fill:white}
+.mono .paper-text {color:black}
+.mono .paper-ink {fill:black}
+.mono .paper-stroke {stroke:black}
 .primary {background:#ff6000;color:#171614;font-weight:650;border:0;padding:11px 20px}
 .primary:hover {background:#ff792f}
-#print {width:100%;margin-top:16px;font-size:15px}
+#print {width:100%;margin-top:10px;font-size:15px}
 #stage {flex:1;overflow:auto;min-height:0;display:flex;padding:20px 30px 28px}
 #pages {display:grid;gap:20px;margin:auto;flex:none}
 .sheet {position:relative;background:white;box-shadow:0 2px 10px #1c130f18,0 0 0 1px #1c130f0a}
@@ -86,6 +100,13 @@ dialog .row {justify-content:flex-end}
     </div>
     <p id="scopeHint"></p><button id="reframe" hidden>重新框选…</button>
   </div>
+  <div class="field"><h2 id="styleLabel">打印样式</h2>
+    <div class="bar" id="style" role="group" aria-labelledby="styleLabel">
+      <button value="color" aria-pressed="true">彩色</button><button value="mono" aria-pressed="false">黑白</button>
+    </div>
+    <p id="styleHint">保留配色，淡化深底，加深浅色字和细线。</p>
+    <label id="marks" hidden><input type="checkbox" id="distinguish" checked> 用框顶短线区分原有色系</label>
+  </div>
   <div class="field"><h2>纸张</h2>
     <select id="paper" aria-label="纸张大小"><option value="210,297">A4　210 × 297 mm</option><option value="297,420">A3　297 × 420 mm</option><option value="215.9,279.4">Letter　216 × 279 mm</option></select>
     <div class="row">
@@ -100,9 +121,10 @@ dialog .row {justify-content:flex-end}
       <label>拼接重叠<select id="overlap"><option>0 mm</option><option selected>5 mm</option><option>10 mm</option></select></label>
     </div></div>
     <p id="tip"></p>
+    <button hidden id="larger"></button>
   </div>
   <div id="summary" aria-live="polite"><strong id="count"></strong>
-    <p>系统打印时请核对纸张，使用 100% 比例并关闭页眉和页脚。</p>
+    <p>请在系统打印中核对纸张和颜色，使用 100% 比例并关闭页眉页脚。</p>
     <button class="primary" id="print">打印…</button>
   </div>
 </aside>

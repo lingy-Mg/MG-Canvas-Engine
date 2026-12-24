@@ -5,6 +5,7 @@ import {SceneProjection} from "../../scene/projector.ts";
 import {selectionScene} from "../../scene/selection.ts";
 import {renderSceneSvg} from "../../renderers/mindmap-svg.ts";
 import {printPlan} from "./layout.ts";
+import {preparePaper,smallestType,smallTypePt} from "./paper.ts";
 
 // This prototype only renders the two trusted, image-free repository fixtures.
 declare const __SAMPLES__:string[];
@@ -44,12 +45,47 @@ function artwork(groups:Scene,{min,max}:Rect,prefix:string){
   for(const target of svg.querySelectorAll("[id]"))target.id=prefix+target.id;
   for(const node of svg.querySelectorAll("[clip-path]"))
     node.setAttribute("clip-path",node.getAttribute("clip-path")!.replace("url(#","url(#"+prefix));
-  svg.querySelector(":scope > rect")?.setAttribute("fill","white");
+  preparePaper(svg,plan.mmPerUnit);
   return svg;
 }
 
+function setStyle(mono:boolean){
+  document.body.classList.toggle("mono",mono);
+  for(const button of document.querySelectorAll<HTMLButtonElement>("#style button"))
+    button.setAttribute("aria-pressed",String((button.value==="mono")===mono));
+  $("styleHint").hidden=mono;
+  $("marks").hidden=!mono;
+}
+
+const marks=$("distinguish") as HTMLInputElement;
+marks.onchange=()=>document.body.classList.toggle("with-marks",marks.checked);
+document.body.classList.toggle("with-marks",marks.checked);
+
+function settings(){
+  const [short,long]=select("paper").value.split(",").map(Number);
+  const [width,height]=select("orientation").selectedIndex?[short,long]:[long,short];
+  return {width,height,margin:number("margin"),overlap:number("overlap")};
+}
+function printArea(){
+  return scope==="crop"?region!:scope==="selected"?padded(selected):whole;
+}
+
 function updateCount(){
-  const n=pages.querySelectorAll(".sheet:not(.skip)").length;
+  const included=pages.querySelectorAll<HTMLElement>(".sheet:not(.skip)"),n=included.length;
+  const pt=Math.min(...Array.from(included,s=>Number(s.dataset.smallest)));
+  const size=Number.isFinite(pt)?"最小字号约 "+pt.toFixed(1)+" pt":"";
+  $("caption").textContent=["打印比例 "+Math.round(plan.mmPerUnit*96/25.4*100)+"%",size].filter(Boolean).join("　·　");
+  $("tip").textContent=pt<smallTypePt?size+"，建议拼页放大或缩小打印范围。":"";
+  const larger=$("larger");
+  larger.hidden=true;
+  if(mode==="fit"&&pt<smallTypePt){
+    const next=printPlan(printArea(),{...settings(),scale:{columns:2,rows:2}});
+    const estimate=pt*next.mmPerUnit/plan.mmPerUnit;
+    if(estimate>=smallTypePt){
+      larger.hidden=false;
+      larger.textContent="改用 "+next.count+" 页，最小约 "+estimate.toFixed(1)+" pt";
+    }
+  }
   $("count").textContent=n===plan.count?"共 "+n+" 页":"已选 "+n+" / "+plan.count+" 页";
   printButton.disabled=!n;
   printButton.textContent=n?"打印 "+n+" 页…":"请选择页面";
@@ -66,16 +102,11 @@ function fit(){
 }
 
 function refresh(){
-  const area=scope==="crop"?region!:scope==="selected"?padded(selected):whole;
-  const [short,long]=select("paper").value.split(",").map(Number);
-  const [width,height]=select("orientation").selectedIndex?[short,long]:[long,short];
-  const margin=number("margin"),overlap=number("overlap");
+  const {width,height,margin,overlap}=settings();
   const scale=mode==="fit"?"fit":select("ratio").value==="budget"?{columns:2,rows:2}:number("ratio")/100;
-  plan=printPlan(area,{width,height,margin,overlap,scale});
+  plan=printPlan(printArea(),{width,height,margin,overlap,scale});
   const {columns,rows,count,mmPerUnit}=plan;
-  const percent=Math.round(mmPerUnit*96/25.4*100);
-  const pt=16*mmPerUnit*72/25.4;
-  for(const button of document.querySelectorAll<HTMLButtonElement>(".bar button"))
+  for(const button of document.querySelectorAll<HTMLButtonElement>("#scope button,#mode button"))
     button.setAttribute("aria-pressed",String(button.value===mode||button.value===scope));
   $("scopeHint").textContent=scope==="all"?"包括屏幕外的可见对象。":scope==="crop"?"穿过边界的内容沿框线裁切。":
     board.selectedIndex?"示例选区为「工作台交互」的 6 个对象。":"示例选区为「准备」脑图。";
@@ -83,8 +114,6 @@ function refresh(){
   $("options").hidden=mode!=="tiles";
   $("info").textContent=select("paper").selectedOptions[0].text.split("　")[0];
   $("info").textContent+=" "+select("orientation").value+"　·　"+columns+" 列 × "+rows+" 行";
-  $("tip").textContent=pt<8?"16 px 的字印出仅约 "+pt.toFixed(1)+" pt，建议缩小范围或调高打印比例。":"";
-  $("caption").textContent="打印比例 "+percent+"%"+(count>1?"　·　勾选要打印的页":"");
   (document.styleSheets[0].cssRules[0] as CSSPageRule).style.setProperty("size",width+"mm "+height+"mm");
   pages.style.setProperty("--w",width+"mm");pages.style.setProperty("--h",height+"mm");
   pages.style.setProperty("--mx",margin/width*100+"%");pages.style.setProperty("--my",margin/height*100+"%");
@@ -107,7 +136,10 @@ function refresh(){
     }
     pages.append(sheet);
   }
-  zoom=1;fit();stage.scrollTo(0,0);updateCount();
+  zoom=1;fit();stage.scrollTo(0,0);
+  for(const sheet of pages.querySelectorAll<HTMLElement>(".sheet"))
+    sheet.dataset.smallest=String(smallestType(sheet.querySelector("svg")!,mmPerUnit));
+  updateCount();
 }
 
 let draft:Rect,anchor:Rect["min"]|undefined;
@@ -149,7 +181,9 @@ source.onlostpointercapture=()=>{if(anchor){anchor=undefined;draft=region??padde
 $("cancel").onclick=()=>dialog.close();
 $("apply").onclick=()=>{region=draft;dialog.close();scope="crop";refresh();};
 $("reframe").onclick=showCrop;
+$("larger").onclick=()=>{mode="tiles";select("ratio").value="budget";refresh();};
 for(const button of document.querySelectorAll<HTMLButtonElement>(".bar button"))button.onclick=()=>{
+  if(button.parentElement?.id==="style")return setStyle(button.value==="mono");
   if(button.value==="crop")return showCrop();
   if(button.parentElement?.id==="scope")scope=button.value;else mode=button.value;
   refresh();
@@ -160,5 +194,6 @@ $("more").onclick=()=>{zoom=Math.min(4,zoom*1.25);fit();};
 $("less").onclick=()=>{zoom=Math.max(.5,zoom/1.25);fit();};
 $("zoom").onclick=()=>{zoom=1;fit();};
 printButton.onclick=()=>window.print();
+setStyle(false);
 loadSample();
 new ResizeObserver(fit).observe(stage);

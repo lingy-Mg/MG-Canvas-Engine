@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import {test} from "node:test";
 import {printPlan} from "../scripts/print-preview/layout.ts";
+import {familyMarks,paperColor} from "../scripts/print-preview/paper.ts";
+import {contrastRatio} from "../platform/theme.ts";
 
 const sheet={width:297,height:210,margin:10,overlap:0,scale:1};
 const bounds=(x:number,y:number,w:number,h:number)=>({min:{x,y},max:{x:x+w,y:y+h}});
@@ -61,4 +63,24 @@ test("invalid regions, scales and paper geometry are rejected before pagination"
     assert.throws(()=>printPlan(bounds(0,0,24,38),{...sheet,...settings}),RangeError);
   assert.throws(()=>printPlan(bounds(10,20,0,45),sheet),RangeError);
   assert.throws(()=>printPlan(bounds(0,0,1e16,1e16),sheet),RangeError);
+});
+
+test("print colors keep pale backgrounds and contrast even when the original label was white",()=>{
+  const inks=["#fff","#eef3fc","#594726","#aaa","#000","#ff6000","#fcfcfc"];
+  for(const raw of ["#000","#303035","#ffdfc8","#0000ff","#ffee22","#fff"]){
+    const fill=paperColor(raw,"fill");
+    assert.ok(contrastRatio(fill,"#000")!>=contrastRatio("#dedede","#000")!);
+    for(const ink of inks){
+      assert.ok(contrastRatio(paperColor(ink,"text"),fill)!>=7);
+      assert.ok(contrastRatio(paperColor(ink,"line"),fill)!>=3.5);
+    }
+  }
+  assert.equal(paperColor("#ffdfc8","fill"),"#ffdfc8");
+  assert.equal(paperColor("#1d2b43","text"),"#1d2b43");
+});
+
+test("monochrome family markers treat neutral cards separately and match across pages",()=>{
+  assert.equal(familyMarks("#e2e2e6"),0);
+  assert.equal(familyMarks("#ffe3cd"),familyMarks("#FFE3CD"));
+  assert.deepEqual(["#ffe3cd","#E8F5F4","#E8F0FA","#F2EFF9","#f7eede"].map(familyMarks),[1,2,3,4,5]);
 });
