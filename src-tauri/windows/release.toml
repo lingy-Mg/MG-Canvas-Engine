@@ -1,0 +1,6 @@
+# Applied only by desktop:build. Retain unwinding and the release CPU baseline.
+[profile.release]
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+strip = "symbols"

@@ -17,13 +17,19 @@ test("release versions fit Android version codes without overlapping the next mi
 });
 
 const bash = process.platform === "win32" ? join(process.env.ProgramFiles ?? "C:\\Program Files", "Git", "bin", "bash.exe") : "/bin/bash";
-test("only the Windows installer requests the mgcanvas CLI binary", () => {
+test("only the Windows installer requests the mgcanvas CLI binary and size profile", () => {
   const read = (name: string) => readFileSync(new URL("../" + name, import.meta.url), "utf8");
   assert.match(read("src-tauri/Cargo.toml"), /name = "mgcanvas"\s+path = "src\/bin\/mgcanvas.rs"\s+required-features = \["windows-cli"\]/);
-  assert.match(JSON.parse(read("package.json")).scripts["desktop:build"], /--features windows-cli\b/);
+  const windows = JSON.parse(read("package.json")).scripts["desktop:build"];
+  assert.match(windows, /--features windows-cli\b/);
+  assert.match(windows, /cargo build --config src-tauri\/windows\/release\.toml\b/);
+  assert.match(windows, /tauri build .* -- --locked --config windows\/release\.toml\b/);
+  const profile = read("src-tauri/windows/release.toml");
+  assert.match(profile, /\[profile\.release\]\s+opt-level = "s"\s+lto = "fat"\s+codegen-units = 1\s+strip = "symbols"/);
+  assert.doesNotMatch(profile, /panic\s*=\s*"abort"/);
   const mac = read(".github/workflows/windows.yml").match(/^ +npm run tauri -- build .*universal-apple-darwin.*$/m)?.[0] ?? "";
   assert.match(mac, /--no-default-features/);
-  assert.doesNotMatch(mac, /windows-cli/);
+  assert.doesNotMatch(mac, /windows-cli|windows\/release\.toml/);
 });
 
 test("release job requires three matching packages and checksums before creating one release",

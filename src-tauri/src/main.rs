@@ -2034,6 +2034,17 @@ mod workbench {
     }
 }
 
+#[cfg(all(test, windows, feature = "custom-protocol"))]
+#[test]
+fn workbench_omits_the_private_cli_renderer() {
+    let context = mg_canvas_desktop::desktop_context();
+    let assets = context.assets();
+    assert!(assets.get(&"/index.html".into()).is_some());
+    assert!(assets.get(&"/app/main.js".into()).is_some());
+    assert!(assets.get(&"/png-render.html".into()).is_none());
+    assert!(assets.get(&"/app/desktop-png.js".into()).is_none());
+}
+
 #[cfg(windows)]
 fn main() {
     match workbench::run() {

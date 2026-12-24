@@ -1,3 +1,6 @@
+; Tauri selects solid LZMA before this include. Match across both executables.
+SetCompressorDictSize 32
+
 ; NSIS otherwise derives its upgrade identity from the new display name. An
 ; existing per-user installation supplies its actual directory, including /D paths.
 !define LEGACY_UNINSTALL "Software\Microsoft\Windows\CurrentVersion\Uninstall\MG Canvas"

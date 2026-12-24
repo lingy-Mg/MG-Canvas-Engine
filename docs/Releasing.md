@@ -53,6 +53,10 @@ gh secret set ANDROID_KEYSTORE_PASSWORD --repo $repo
 
 `npm run desktop:build` 先编译独立的 x64 缩略图 DLL，再通过 `windows/thumbnail.json` 与三款工程图标一起打包。安装后检查橙色分支默认值、图标切换、打开和关闭缩略图后保存同一画板的效果，以及覆盖升级后两项偏好是否保留。资源管理器需允许显示缩略图。只运行便携版或测试实例时，文件关联设置不可用。
 
+Windows 打包通过 `src-tauri/windows/release.toml` 对缩略图 DLL 和两个程序启用 Rust 体积优化、完整 LTO、单个代码生成单元和符号剥离，保留 panic 展开。NSIS 使用 32 MiB 字典做 LZMA 固实压缩。可用 `7z l` 检查安装包的 `LZMA:25` 标记，并用 `7z t` 校验。
+
+工作台只嵌入 `dist/desktop`。Windows 命令行工具单独嵌入 `dist/desktop-cli` 内经 Brotli 压缩的 PNG 渲染页和脚本。两者均无需随附前端目录，手写字体沿用本机缓存。执行 `npm run desktop:assets -- --windows` 后运行 `node scripts/check-desktop.mjs` 核对两份资源清单。可将安装包里的两个程序分别解到空目录，运行 `python -X utf8 scripts/check-desktop-cli.py --gui <工作台路径> --cli <命令行路径>` 检查独立渲染和桌面通信。
+
 架构说明中的两张离线编辑器来自 `docs/fixtures/MG-Canvas-Project-Architecture.mgcanvas` 和 `docs/fixtures/MG-Canvas-Rendering-Engine.mgcanvas`。运行 `npm run build` 后，分别使用 `node scripts/mgcanvas.mjs preview --file <工程路径> --out <新文件路径>` 生成 HTML，在断网条件下核对画板和标识，再更新同名的文档附件。保留 `preview/` 里的冻结版本。
 
 ## 手写字体资源

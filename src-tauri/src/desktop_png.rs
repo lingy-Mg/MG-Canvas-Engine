@@ -29,6 +29,19 @@ const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
 
 type RenderResult = Result<(Vec<u8>, Value), String>;
 
+// Keep the CLI self-contained without embedding the workbench's frontendDist.
+fn renderer_assets() -> tauri::utils::assets::EmbeddedAssets {
+    use tauri::utils::assets::{phf, phf::phf_map, EmbeddedAssets};
+    EmbeddedAssets::new(
+        phf_map! {
+            "/png-render.html" => include_bytes!("../../dist/desktop-cli/png-render.html.br"),
+            "/app/desktop-png.js" => include_bytes!("../../dist/desktop-cli/desktop-png.js.br"),
+        },
+        &[],
+        phf_map! {},
+    )
+}
+
 /// Run one offline render on the Windows CLI's main thread.
 pub fn render(project: Option<String>, options: Value) -> RenderResult {
     run(
@@ -58,7 +71,8 @@ fn run(
         .tempdir()
         .map_err(dependency_error)?;
     let data_directory = profile.path().to_path_buf();
-    let mut context = mg_canvas_desktop::desktop_context();
+    let mut context: tauri::Context<tauri::Wry> =
+        tauri::generate_context!(assets = renderer_assets());
     context.config_mut().app.windows.clear();
     let packaged = |path: &str| {
         context
@@ -329,6 +343,17 @@ fn decode_disk_result(mut body: Vec<u8>) -> RenderResult {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cli_only_embeds_the_offline_renderer() {
+        let assets = renderer_assets();
+        let page = assets.get(&PAGE.into()).unwrap();
+        let script = assets.get(&SCRIPT.into()).unwrap();
+        assert!(std::str::from_utf8(&page).unwrap().contains(SCRIPT));
+        assert!(std::str::from_utf8(&script).unwrap().contains("/writing/"));
+        assert!(assets.get(&"/index.html".into()).is_none());
+        assert!(assets.get(&"/app/main.js".into()).is_none());
+    }
 
     fn response(width: u32, height: u32, png: &[u8]) -> Vec<u8> {
         [

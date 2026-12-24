@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFile, readdir } from "node:fs/promises";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { brotliDecompressSync } from "node:zlib";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const host = resolve(root, "src-tauri");
@@ -55,10 +56,10 @@ const renderer = await read(resolve(host, "src/desktop_png.rs"));
 const nativeContext = await read(resolve(host, "src/lib.rs"));
 const workbench = await read(resolve(host, "src/main.rs"));
 assert.equal((nativeContext.match(/tauri::generate_context!\(/g) ?? []).length, 1);
-for (const source of [workbench, renderer]) {
-  assert.match(source, /mg_canvas_desktop::desktop_context\(\)/);
-  assert.doesNotMatch(source, /generate_context!\(/);
-}
+assert.match(workbench, /mg_canvas_desktop::desktop_context\(\)/);
+assert.doesNotMatch(workbench, /generate_context!\(/);
+assert.match(renderer, /tauri::generate_context!\(assets = renderer_assets\(\)\)/);
+assert.doesNotMatch(renderer, /mg_canvas_desktop::desktop_context\(\)/);
 assert.match(renderer, /const WEBVIEW: &str = "png-render";/);
 assert.match(renderer, /const SCHEME: &str = "mgcanvas-render";/);
 assert.match(renderer, /\.visible\(false\)\s*\.focused\(false\)\s*\.focusable\(false\)\s*\.skip_taskbar\(true\)/);
@@ -108,6 +109,7 @@ assert.deepEqual(bundle.windows, {
   webviewInstallMode: { type: "downloadBootstrapper" },
 });
 const hooks = await read(resolve(host, bundle.windows.nsis.installerHooks));
+assert.match(hooks, /^SetCompressorDictSize 32\s*$/m);
 assert.match(hooks, /WriteRegStr HKCU "Software\\Classes\\mgcanvas" "URL Protocol" ""/);
 assert.match(hooks, /WriteRegStr HKCU "Software\\Classes\\mgcanvas\\shell\\open\\command".*MAINBINARYNAME.*%1/);
 assert.match(hooks, /!macro NSIS_HOOK_PREUNINSTALL[\s\S]*?ReadRegStr.*mgcanvas\\shell\\open\\command[\s\S]*?MAINBINARYNAME[^\n]*%1[\s\S]*?DeleteRegKey HKCU "Software\\Classes\\mgcanvas"/);
@@ -133,7 +135,13 @@ assert.equal(macIcon.subarray(0, 8).toString("hex"), "89504e470d0a1a0a");
 
 const staged = resolve(host, build.frontendDist);
 const fileIcons = ["board-branch.ico","board-face.ico","board-tag.ico"];
-assert.deepEqual((await readdir(staged)).sort(), ["app", ...fileIcons, "brand-icon.png", "index.html", "png-render.html"]);
+assert.deepEqual((await readdir(staged)).sort(), ["app", ...fileIcons, "brand-icon.png", "index.html"]);
+const cli = resolve(root, "dist/desktop-cli");
+assert.deepEqual((await readdir(cli)).sort(), ["desktop-png.js.br", "png-render.html.br"]);
+const page = brotliDecompressSync(await readFile(resolve(cli, "png-render.html.br")));
+assert.deepEqual(page, await readFile(resolve(root, "app/png-render.html")));
+const png = brotliDecompressSync(await readFile(resolve(cli, "desktop-png.js.br")));
+assert(png.includes("/writing/") && !png.includes("desktop_writing") && !png.includes("d09GMgAB"));
 for (const name of fileIcons) {
   const content = await readFile(resolve(staged,name));
   assert.deepEqual(content,await readFile(resolve(host,"icons",name)));
@@ -147,13 +155,13 @@ const cachedFonts=!appAssets.includes("handwriting.js");
 assert.equal((await json(resolve(host,"tauri.windows.conf.json"))).build.beforeBuildCommand,"npm run desktop:assets -- --windows");
 assert(appAssets.includes("latex"));
 assert.deepEqual(appAssets.filter(name=>name!=="latex").sort(),
-  ["announcements.js", "avoidance.js", "board-html.js", "design-preview.js", "desktop-png.js", "interactions.js", "layout-editor.css", "layout-editor.js", "main.js", "mindmap-pdf.js", "mindmap-pptx.js", "share.css", "sharing.js", "style.css",
+  ["announcements.js", "avoidance.js", "board-html.js", "design-preview.js", "interactions.js", "layout-editor.css", "layout-editor.js", "main.js", "mindmap-pdf.js", "mindmap-pptx.js", "share.css", "sharing.js", "style.css",
     ...(cachedFonts?[]:packs.map(pack=>pack+".js"))].sort());
 for (const [path, references] of [
   ["index.html", ["./brand-icon.png", "./app/style.css", "./app/main.js"]],
   ["png-render.html", ["./app/desktop-png.js"]],
 ]) {
-  const html = await read(resolve(staged, path));
+  const html = path === "png-render.html" ? page.toString("utf8") : await read(resolve(staged, path));
   if (path === "index.html") assert(html.includes(`<title>${app.windows[0].title}</title>`));
   assert.doesNotMatch(html, /<script\b[^>]*>\s*[^<\s]/i);
   assert.deepEqual([...html.matchAll(/\b(?:src|href)\s*=\s*["']([^"']+)["']/gi)]
@@ -170,8 +178,7 @@ assert(nativeEditor.includes('import("./latex/latex.js")'));
 assert(nativeEditor.includes('import("./interactions.js")'));
 assert(nativeEditor.includes('import("./avoidance.js")'));
 if(cachedFonts){
-  const png=await readFile(resolve(staged,"app/desktop-png.js"));
-  assert(nativeEditor.includes("desktop_writing")&&png.includes("/writing/")&&!png.includes("desktop_writing"));
+  assert(nativeEditor.includes("desktop_writing"));
   for(const font of ["Brush","Draft","Fineline","Journal","Notes","Script"]){
     const prefix=(await readFile(resolve(root,"assets/handwriting",font+".woff2"))).toString("base64").slice(0,100);
     assert(!nativeEditor.includes(prefix)&&!png.includes(prefix),font+" is duplicated in the Windows bundle");

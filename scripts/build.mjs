@@ -1,5 +1,6 @@
 import { mkdir, readFile, writeFile, copyFile, readdir, rm } from "node:fs/promises";
 import { createHash } from "node:crypto";
+import { brotliCompressSync, constants as zlib } from "node:zlib";
 import { stripTypeScriptTypes } from "node:module";
 import { dirname, posix } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -276,10 +277,11 @@ if(process.argv.includes("--desktop")){
   await copyFile("app/layout-editor.css",target+"/app/layout-editor.css");
   await copyFile("app/share.css",target+"/app/share.css");
   for(const asset of [...nativeEditor,...exportAssets])await writeFile(asset.path,asset.contents);
-  await copyFile("app/png-render.html",target+"/png-render.html");
+  // Only the Windows CLI hosts the private PNG page. Keep it outside frontendDist.
+  const cli="dist/desktop-cli";
   const png=await build({
-    entryPoints:["app/desktop-png.ts"],outfile:target+"/app/desktop-png.js",write:false,
-    define:windows?cacheSource("png"):writingDefines,
+    entryPoints:["app/desktop-png.ts"],outfile:cli+"/desktop-png.js",write:false,
+    define:cacheSource("png"),
     bundle:true,platform:"browser",format:"esm",target:"es2022",minify:true,metafile:true,
     legalComments:"eof",charset:"utf8",
   });
@@ -287,12 +289,17 @@ if(process.argv.includes("--desktop")){
     Object.values(png.metafile.outputs).some(file=>file.imports.length)){
     throw new Error("The desktop PNG renderer must be one self-contained production module");
   }
-  await writeFile(png.outputFiles[0].path,png.outputFiles[0].text);
+  // Tauri's EmbeddedAssets reads Brotli-compressed bytes from the executable.
+  const compress=bytes=>brotliCompressSync(bytes,{params:{[zlib.BROTLI_PARAM_QUALITY]:10}});
+  await rm(cli,{recursive:true,force:true});
+  await mkdir(cli,{recursive:true});
+  await writeFile(cli+"/png-render.html.br",compress(await readFile("app/png-render.html")));
+  await writeFile(cli+"/desktop-png.js.br",compress(png.outputFiles[0].contents));
   if(windows){
     const modules=[nativeEditor[0].text,png.outputFiles[0].text];
     if(!modules[0].includes("desktop_writing")||!modules[1].includes("/writing/")||modules[1].includes("desktop_writing")||
       modules.some(code=>code.includes("d09GMgAB")))
       throw new Error("Windows must use the shared font cache without embedding WOFF2 data");
   }
-  console.log("Staged desktop frontend in dist/desktop");
+  console.log("Staged workbench in dist/desktop and offline renderer in dist/desktop-cli");
 }

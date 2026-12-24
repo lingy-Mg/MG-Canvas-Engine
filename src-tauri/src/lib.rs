@@ -63,8 +63,10 @@ fn sticky_link_only_accepts_web_addresses() {
     assert!(sticky_link_url(&format!("https://a/{}", "a".repeat(8192))).is_err());
 }
 
+// Cargo builds the library and its unit-test harness in parallel. Generate the
+// workbench assets only in the library so neither reads a half-written Tauri cache.
+#[cfg(not(all(windows, test)))]
 pub fn desktop_context() -> tauri::Context<tauri::Wry> {
-    // Compile both binaries' embedded assets once so they cannot race on Tauri's cache files.
     tauri::generate_context!()
 }
 
