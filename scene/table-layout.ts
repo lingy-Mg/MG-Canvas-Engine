@@ -12,7 +12,7 @@ export function cellTextBox(cell:Box,fontSize:number,lines:number):Box {
 }
 /** The viewport is in the unrotated table's world axes. Exports omit it.
  * Always stroke the original grid, even where a cell is only partially visible. */
-export function tablePrimitives(table:TableObject,view?:Rect,minFontSize=0):Primitive[]{
+export function tablePrimitives(table:TableObject,view?:Rect,minFontSize=0,fills:"bands"|"cells"="bands"):Primitive[]{
   const {rowEdges,columnEdges}=tableGrid(table);
   const top=view?bandAt(rowEdges,view.min.y-table.at.y):0;
   const bottom=view?bandAt(rowEdges,view.max.y-table.at.y):rowEdges.length-2;
@@ -27,7 +27,9 @@ export function tablePrimitives(table:TableObject,view?:Rect,minFontSize=0):Prim
       const color=row[c].style?.background??table.style?.background;
       const start=c++;
       if(!color||color==="transparent")continue;
-      while(c<=right&&(row[c].style?.background??table.style?.background)===color)c++;
+      // Print markers belong to individual cells and must stay on the same
+      // edge when a contiguous color band is clipped on adjacent sheets.
+      while(fills==="bands"&&c<=right&&(row[c].style?.background??table.style?.background)===color)c++;
       const box=rangeBox(table,cellRange({row:r,col:start},{row:r,col:c-1}));
       backgrounds.push({box,color});
     }

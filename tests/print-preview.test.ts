@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import {test} from "node:test";
 import {printPlan} from "../features/print-layout.ts";
+import {boxIntersectsRect} from "../core/geometry.ts";
 import {familyMarks,paperColor} from "../app/print-paper.ts";
 import {contrastRatio} from "../platform/theme.ts";
 import {marqueeHit,pathBounds} from "../scene/board.ts";
@@ -84,12 +85,42 @@ test("connector jumps agree with individual page intersections, even after cropp
   }
 });
 
+test("rotated frames skip exactly the empty sheets, including clipped corners and overhangs",()=>{
+  for(const overlap of [0,5,10]){
+    const plan=printPlan(bounds(-980,-700,7100,4400),{...sheet,overlap});
+    for(const [x,y,width,height,rotation] of [
+      [-1800,1330,8300,40,Math.PI/4],[-2700,3100,8500,240,-.35],
+      [600,-2800,70,7800,-.05],[-10000,-10000,25000,25000,.9],
+      [6500,5400,500,30,1.8],[200,-720,2300,20,0],[plan.page(1).clip.min.x,0,80,30,0]
+    ]){
+      const box={at:{x,y},width,height,rotation};
+      let next;
+      for(let index=plan.count-1;index>=0;index--){
+        if(boxIntersectsRect(box,plan.page(index).clip))next=index;
+        assert.equal(plan.nextContent(index,[{box}]),next);
+      }
+    }
+  }
+});
+
+test("a picture flush with the print seam never selects the neighboring blank sheet",()=>{
+  const plan=printPlan(bounds(-1e7,-900,6520,2760),{...sheet,scale:.5});
+  const {min,max}=plan.page(0).clip;
+  const box={at:{x:max.x,y:min.y},width:64,height:64,rotation:0};
+  assert.equal(plan.nextContent(0,[{box}]),1);
+  box.at.x=plan.page(3).clip.min.x-box.width;
+  assert.equal(plan.nextContent(3,[{box}]),undefined);
+});
+
 test("a long diagonal reaches the next row without enumerating empty columns",()=>{
   const plan=printPlan(bounds(0,0,1e9,1e9),{...sheet,overlap:5});
   const wire={from:{x:0,y:0},to:{x:1e9,y:1e9},pad:1};
   assert.ok(plan.columns>900000);
   assert.equal(plan.nextContent(2,[wire]),plan.columns);
   assert.equal(plan.nextContent(plan.count-1,[wire]),plan.count-1);
+  const box={at:{x:-2.1e8,y:5e8-50},width:1.42e9,height:100,rotation:Math.PI/4};
+  assert.equal(plan.nextContent(plan.columns-6,[{box}]),plan.columns);
+  assert.equal(plan.nextContent(plan.count-1,[{box}]),plan.count-1);
 });
 
 test("a sheet budget accounts for overlap and avoids extra rows for a wide diagram",()=>{

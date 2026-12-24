@@ -4,6 +4,7 @@ from functools import partial
 import importlib
 from itertools import product
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -78,7 +79,7 @@ def pdf(page, name, count, paper=(297, 210), *, mono=False, images=0, pixels=Non
                 assert pix.n in (1, 3)
                 raw = pix.samples
                 gray = pix.n == 1 or raw[0::3] == raw[1::3] == raw[2::3]
-                if mono or name.startswith("mixed"):
+                if mono or name.startswith(("mixed", "transparent", "poster")):
                     assert gray == mono, (name, xref, gray)
                 if name.startswith("mixed"):
                     assert len(set(raw[::pix.n])) > 32, (name, "lost image tones")
@@ -96,6 +97,14 @@ def pdf(page, name, count, paper=(297, 210), *, mono=False, images=0, pixels=Non
     print(name, count, "pages,", draws, "image placements,", len(pictures), "image resources",
           "minimum font %.2f pt" % min(sizes) if sizes else "")
     return result
+
+
+def drag_crop(page, x1, y1, x2, y2):
+    box = page.locator("#print-source").bounding_box()
+    page.mouse.move(box["x"] + box["width"] * x1, box["y"] + box["height"] * y1)
+    page.mouse.down()
+    page.mouse.move(box["x"] + box["width"] * x2, box["y"] + box["height"] * y2)
+    page.mouse.up()
 
 
 def book_swap(page):
@@ -121,11 +130,7 @@ def book_swap(page):
     assert capture("selected-mono", 1, mono=True)[0][0] == text
     page.click('#print-dialog button[value="color"]')
     page.click('#print-dialog button[value="crop"]')
-    box = page.locator("#print-source").bounding_box()
-    page.mouse.move(box["x"] + box["width"] * .86, box["y"] + box["height"] * .985)
-    page.mouse.down()
-    page.mouse.move(box["x"] + box["width"] * .01, box["y"] + box["height"] * .823)
-    page.mouse.up()
+    drag_crop(page, .86, .985, .01, .823)
     page.click("#print-apply")
     region = capture("region", 1)
     assert "交旧书" in region[0][0] and "准备" not in region[0][0]
@@ -255,9 +260,48 @@ def viewport(page):
     x, y, w, h = map(float, page.locator(".print-sheet>svg").get_attribute("viewBox").split())
     assert abs(bounds["min"]["x"] - x) + abs(bounds["min"]["y"] - y) < .001
     assert abs(bounds["max"]["x"] - x - w) + abs(bounds["max"]["y"] - y - h) < .001
+    page.click("#print-scope [value=crop]")
+    assert page.is_checked("#print-crop-view")
+    page.keyboard.press("Escape")
+    page.wait_for_selector("#print-picker", state="hidden")
+    assert page.get_attribute("#print-scope [value=view]", "aria-pressed") == "true"
     page.keyboard.press("Escape")
     page.wait_for_selector("#print-dialog", state="detached")
     assert page.evaluate(read) == bounds
+
+
+def huge_crop(page):
+    load(page, dict(format="mg-canvas.project", version=3, title="Crop", id="crop",
+                    objects=[card("Left", -1000000, 0), card("Middle", -80, 0),
+                             card("Near", 280, 0), card("Right", 999840, 0)]))
+    read = "async()=>(await mgCanvasTools.callTool('canvas_read',{})).structuredContent.viewport"
+    for _ in range(40):
+        if page.evaluate(read)["zoom"] >= .8:
+            break
+        page.click("#zoom-in")
+    camera = page.evaluate(read)
+    assert camera["zoom"] >= .8
+    page.keyboard.press("Control+p")
+    ready(page)
+    page.click("#print-scope [value=crop]")
+    source = page.locator("#print-source svg")
+    assert float(source.get_attribute("viewBox").split()[2]) >= 2000000
+    page.check("#print-crop-view")
+    assert abs(float(source.get_attribute("viewBox").split()[2]) - camera["width"] / camera["zoom"]) < .001
+    assert "Middle" in source.text_content() and "Near" in source.text_content()
+    drag_crop(page, .39, .37, .61, .65)
+    page.screenshot(path=OUT / "viewport-picker.png")
+    page.click("#print-apply")
+    result = pdf(page, "viewport-crop", 1)
+    assert result[0][0].strip() == "Middle"
+    page.click("#print-reframe")
+    assert page.is_checked("#print-crop-view")
+    page.uncheck("#print-crop-view")
+    page.click("#print-cancel")
+    assert pdf(page, "viewport-cancel", 1) == result
+    page.click("#print-close")
+    page.wait_for_selector("#print-dialog", state="detached")
+    assert page.evaluate(read) == camera
 
 
 def dense(page):
@@ -324,6 +368,112 @@ def mixed(page):
     last = page.locator("#print-pages image").first.get_attribute("href")
     page.keyboard.press("Escape")
     page.wait_for_function("url=>released.has(url)", arg=last)
+
+
+def table(columns, rows, rotation=0):
+    return dict(id="sheet", kind="table", at=dict(x=-150, y=-180), width=96*columns,
+                height=60*rows, rotation=rotation,
+                cells=[[dict(text=f"{r+1}C{c+1:02d}", style=dict(fontSize=15,
+                             background="#cdebef" if c//2 % 2 == 0 else "#ffbfa8"))
+                        for c in range(columns)] for r in range(rows)])
+
+
+def cell_marks(page):
+    load(page, dict(format="mg-canvas.project", version=3, title="Grid", id="grid", objects=[table(4, 3)]))
+    page.keyboard.press("Control+p")
+    color = pdf(page, "cells", 1)
+    page.click("#print-style [value=mono]")
+    assert pdf(page, "cells-mono", 1, mono=True) == color
+    assert page.locator("#print-pages .mono-mark:visible").count() == 12
+    assert not page.locator("#print-pages g[clip-path] .mono-mark").count()
+    assert all(f"{r}C{c:02d}" in color[0][0] for r in range(1, 4) for c in range(1, 5))
+
+
+def rotated_table(page):
+    large(page, [table(40, 2, math.pi/4)])
+    assert page.locator(".print-sheet:not(.skip)").evaluate_all("els=>els.map(e=>+e.dataset.index+1)") == [1, 4, 5, 8, 11, 12]
+    color = pdf(page, "rotated-grid", 6)
+    page.click("#print-style [value=mono]")
+    assert pdf(page, "rotated-grid-mono", 6, mono=True) == color
+    page.click("#print-skip")
+    ready(page)
+    assert page.input_value("#print-first") == "15"
+    last = pdf(page, "rotated-grid-end", 1, mono=True)
+    assert "2C40" in last[0][0]
+    cells = {word for text, _ in color + last for word in re.findall(r"[12]C\d\d", text)}
+    assert cells == {f"{r}C{c:02d}" for r in range(1, 3) for c in range(1, 41)}
+
+
+def png(path, width, height):
+    return dict(id="png", mime="image/png", pixelWidth=width, pixelHeight=height,
+                base64=base64.b64encode((ROOT / path).read_bytes()).decode())
+
+
+def rotated_image(page, with_label=False):
+    poster = dict(id="poster", kind="image", assetId="png", at=dict(x=0, y=0), width=3100, height=831, rotation=math.pi/4)
+    objects = [poster, card("Corner", 2540, -730)] if with_label else [poster]
+    load(page, dict(format="mg-canvas.project", version=3, title="Poster", id="poster",
+                    objects=objects, assets=[png("docs/images/map-it-out.png", 1120, 300)]))
+    page.keyboard.press("Control+p")
+    ready(page)
+    if with_label:
+        # The image's bounding box covers the label but the image itself does not.
+        page.click("#print-scope [value=crop]")
+        page.wait_for_selector("#print-source svg")
+        drag_crop(page, .97, .03, .8, .2)
+        page.click("#print-apply")
+        result = pdf(page, "corner", 1)
+        assert result[0][0].strip() == "Corner" and "PPI" not in page.inner_text("#print-caption")
+        page.click("#print-style [value=mono]")
+        assert pdf(page, "corner-mono", 1, mono=True) == result
+        return
+    page.click("#print-mode [value=tiles]")
+    ready(page)
+    transforms = {}
+    for mode in ("color", "mono"):
+        page.click(f"#print-style [value={mode}]")
+        name = "poster-" + mode
+        pdf(page, name, 10, mono=mode=="mono", images=10, pixels=(1120, 300), vectors=False)
+        active = page.locator(".print-sheet:not(.skip)").evaluate_all("els=>els.map(e=>+e.dataset.index+1)")
+        assert active == [1, 2, 4, 5, 6, 7, 8, 9, 11, 12], active
+        with pymupdf.open(OUT / (name+".pdf")) as doc:
+            assert all(min(sheet.get_pixmap().samples) < 200 for sheet in doc)
+            # Reassemble the image in physical coordinates. A4 landscape with
+            # 10 mm margins and 5 mm overlap advances by 272 x 185 mm per tile.
+            transforms[mode] = [sheet.get_image_info()[0]["transform"] for sheet in doc]
+            for index, matrix in zip(active, transforms[mode]):
+                row, col = divmod(index - 1, 3)
+                offset = (0, 0, 0, 0, 272 * col, 185 * row)
+                error = max(abs((v - first) * 25.4 / 72 + delta)
+                            for v, first, delta in zip(matrix, transforms[mode][0], offset))
+                assert error < 25.4 / 96, (mode, index, error)
+    assert transforms["color"] == transforms["mono"]
+    page.click("#print-scope [value=crop]")
+    page.wait_for_selector("#print-source svg")
+    drag_crop(page, .97, .03, .8, .2)
+    assert page.is_disabled("#print-apply") and page.is_visible("#print-crop-empty")
+    drag_crop(page, .45, .45, .63, .57)
+    assert page.is_enabled("#print-apply") and not page.is_visible("#print-crop-empty")
+    page.click("#print-apply")
+    pdf(page, "poster-crop", 1, mono=True, images=1, pixels=(1120, 300), vectors=False)
+
+
+def transparent(page):
+    bg = dict(id="bg", kind="shape", at=dict(x=0, y=0), width=1000, height=500, fill="#dae8fd", stroke="#551177")
+    pic = dict(id="photo", kind="image", assetId="png", at=dict(x=228, y=42), width=360, height=360, rotation=.22)
+    load(page, dict(format="mg-canvas.project", version=3, title="Alpha", id="alpha",
+                    objects=[bg, pic, card("Text", 30, 100)], assets=[png("app/brand-icon.png", 128, 128)]))
+    page.keyboard.press("Control+p")
+    masks = []
+    for mode in ("color", "mono"):
+        page.click(f"#print-style [value={mode}]")
+        name = "transparent-" + mode
+        pdf(page, name, 1, mono=mode=="mono", images=1, pixels=(128, 128))
+        with pymupdf.open(OUT / (name+".pdf")) as doc:
+            mask = doc[0].get_images()[0][1]
+            assert mask
+            masks.append(pymupdf.Pixmap(doc, mask).samples)
+    assert masks[0] == masks[1] and {0, 255} < set(masks[0])
 
 
 def svg_image(page, styled=False):
@@ -432,7 +582,9 @@ if __name__ == "__main__":
             try:
                 address = server.stdout.readline().strip().removeprefix("Local preview ")
                 assert address.startswith("http://127.0.0.1:")
-                for case in (architecture, sparse, dense, diagonal, viewport, mixed, pictures, svg_image, partial(svg_image, styled=True)):
+                for case in (architecture, sparse, dense, diagonal, viewport, huge_crop, cell_marks, rotated_table,
+                             rotated_image, partial(rotated_image, with_label=True), transparent,
+                             mixed, pictures, svg_image, partial(svg_image, styled=True)):
                     with browser.new_context(viewport=VIEWPORT) as context:
                         exercise(context, address, case)
             finally:

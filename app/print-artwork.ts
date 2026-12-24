@@ -1,4 +1,4 @@
-import type {Rect} from "../core/geometry.ts";
+import {boxIntersectsRect,type Rect} from "../core/geometry.ts";
 import {groupBounds,pathBounds,type DrawGroup,type Primitive,type Scene} from "../scene/board.ts";
 import {connectorLabelBounds} from "../scene/connector-labels.ts";
 import type {PrintExtent} from "../features/print-layout.ts";
@@ -29,9 +29,22 @@ export function inRegion(groups:Scene,area:Rect){
 // Long diagonal and elbow connectors can cover millions of empty tiles with
 // their bounding box. Use the actual shaft, heads and the already placed label.
 export function* printExtents(groups:Scene,theme:string,mmPerUnit:number):Generator<PrintExtent>{
-  if(drawingTheme(theme).pen){yield* groups;return;}
+  const pen=drawingTheme(theme).pen;
   for(const group of groups){
-    if(group.drawing!=="connector"){yield group;continue;}
+    // A rotated table keeps its cells in local coordinates. The first pick
+    // is the world-space paper frame and doesn't materialize the cell text.
+    if(group.table||group.gantt||group.calendar||group.filePreview){
+      const frame=group.picks[0];
+      if(frame&&"box" in frame&&frame.box.rotation){
+        const b=frame.box,pad=Math.max(.5,.125/mmPerUnit);
+        yield {box:{...b,at:{x:b.at.x-pad,y:b.at.y-pad},width:b.width+pad*2,height:b.height+pad*2}};
+      }else yield group;
+      continue;
+    }
+    if(!group.drawing&&!group.section&&group.items[0]?.kind==="image"){
+      yield {box:group.items[0].box};continue;
+    }
+    if(pen||group.drawing!=="connector"){yield group;continue;}
     const line=group.items[0];
     if(line?.kind!=="path"){yield group;continue;}
     const caption=connectorLabelBounds(group);
@@ -53,9 +66,13 @@ export class PrintArtwork{
   private items(group:DrawGroup,clip:Rect){
     const origin=topicPlacement(group),local=origin?.origin.transform?origin:undefined;
     const g=local?.local??group,area=local?localRect(clip,local.origin):clip;
-    if(g.table)return tablePrimitives(g.table,area);
+    if(g.table)return tablePrimitives(g.table,area,0,"cells");
     if(g.gantt)return g.gantt(area);
     if(g.topicCount)return this.topics.items(g,area);
+    // A nearby caption or other object can make this a printable sheet even
+    // when the image itself misses the clip. Don't decode it or count its PPI.
+    if(g.items.some(item=>item.kind==="image"&&!boxIntersectsRect(item.box,area)))
+      return g.items.filter(item=>item.kind!=="image"||boxIntersectsRect(item.box,area));
     return g.items;
   }
   async render(groups:Scene,clip:Rect,prefix:string,mmPerUnit:number,mono:boolean,signal:AbortSignal){
@@ -72,6 +89,7 @@ export class PrintArtwork{
       if(this.remaining<0)throw excess();
       byGroup.set(group,items);
       for(const item of items){
+        if(item.kind==="tableGrid")this.remaining-=item.backgrounds.length;
         if(item.kind==="cardText")this.remaining-=item.layout.glyphs.length;
         if(item.kind==="ink")this.remaining-=Math.ceil(item.points.length/10);
         if(item.kind==="image"){

@@ -32,6 +32,11 @@ export function mountPrintPreview(root:HTMLDialogElement,source:PrintSource){
   const groups=(clip:Rect)=>scope==="selected"?inRegion(source.selection,clip):source.query(clip);
   const limit=()=>Math.min(printBatchSize,number("limit"));
   const nextContent=(index:number,scene:PrintSource["all"])=>plan.nextContent(index,printExtents(scene,source.theme,plan.mmPerUnit));
+  function hasContent(rect:Rect){
+    if(rect.max.x<=rect.min.x||rect.max.y<=rect.min.y)return false;
+    const layout=printPlan(rect,{...settings(),scale:"fit"});
+    return layout.nextContent(0,printExtents(source.query(rect),source.theme,layout.mmPerUnit))===0;
+  }
 
   function colors(){
     for(const host of [pages,map]){
@@ -168,40 +173,61 @@ export function mountPrintPreview(root:HTMLDialogElement,source:PrintSource){
       fail(error instanceof RangeError?tr("页数超出范围，请缩小打印区域。"):error.message||tr("无法生成打印预览。"));
     });
   }
-  let anchor:Rect["min"]|undefined,draft:Rect;
+  const cropView=$<HTMLInputElement>("crop-view"),apply=$<HTMLButtonElement>("apply");
+  let anchor:Rect["min"]|undefined,draft:Rect,previous:Rect,overview:Rect;
+  let regionFromView=false;
   function outline(){
-    const {min,max}=whole!,w=max.x-min.x,h=max.y-min.y;
+    const {min,max}=overview,w=max.x-min.x,h=max.y-min.y;
     Object.assign($("crop").style,{left:(draft.min.x-min.x)/w*100+"%",top:(draft.min.y-min.y)/h*100+"%",
       width:(draft.max.x-draft.min.x)/w*100+"%",height:(draft.max.y-draft.min.y)/h*100+"%"});
-    $<HTMLButtonElement>("apply").disabled=draft.max.x-draft.min.x<1||draft.max.y-draft.min.y<1||!source.query(draft).length;
+    const small=draft.max.x-draft.min.x<1||draft.max.y-draft.min.y<1;
+    apply.disabled=small||!hasContent(draft);
+    $("crop-empty").hidden=small||!apply.disabled;
   }
-  function showCrop(){
-    if(!whole)return;
-    const {min,max}=whole,w=max.x-min.x,h=max.y-min.y;
-    const ratio=Math.min(innerWidth*.8/w,innerHeight*.6/h,1000/w);
-    map.style.width=Math.max(80,w*ratio)+"px";map.style.height=Math.max(80,h*ratio)+"px";
+  function releaseMap(){
+    cropRender?.abort();crop?.release();crop=undefined;
     map.querySelector("svg,canvas")?.remove();
-    draft=region??selected??whole;anchor=undefined;outline();picker.showModal();
+  }
+  function drawMap(){
+    releaseMap();
+    overview=cropView.checked?source.view:whole!;
+    const {min,max}=overview,w=max.x-min.x,h=max.y-min.y;
+    const ratio=Math.min(innerWidth*.8/w,innerHeight*.6/h,1000/w);
+    // Pad very long boards in the short direction without stretching them.
+    const dx=Math.max(0,80/ratio-w)/2,dy=Math.max(0,80/ratio-h)/2;
+    overview={min:{x:min.x-dx,y:min.y-dy},max:{x:max.x+dx,y:max.y+dy}};
+    map.style.width=(w+2*dx)*ratio+"px";map.style.height=(h+2*dy)*ratio+"px";
+    anchor=undefined;outline();
+    const scene=cropView.checked?source.query(source.view):source.all;
     // A bounded overview is enough to position a crop on very large boards.
     const fallback=()=>{
       const canvas=document.createElement("canvas");canvas.width=map.clientWidth;canvas.height=map.clientHeight;
       const c=canvas.getContext("2d")!;c.fillStyle="#426395";
-      for(const {bounds:b} of source.all)c.fillRect((b.min.x-min.x)*canvas.width/w,(b.min.y-min.y)*canvas.height/h,
-        Math.max(2,(b.max.x-b.min.x)*canvas.width/w),Math.max(2,(b.max.y-b.min.y)*canvas.height/h));
+      for(const {bounds:b} of scene)c.fillRect((b.min.x-overview.min.x)*ratio,(b.min.y-overview.min.y)*ratio,
+        Math.max(2,(b.max.x-b.min.x)*ratio),Math.max(2,(b.max.y-b.min.y)*ratio));
       map.prepend(canvas);
     };
-    if(source.all.length>2000){fallback();return;}
+    if(scene.length>2000){fallback();return;}
     const task=cropRender=new AbortController();
     crop=new PrintArtwork(source);
-    void crop.render(source.all,whole,"pick-",plan?.mmPerUnit??.25,mono,task.signal).then(({svg})=>{
-      if(!task.signal.aborted){svg.setAttribute("preserveAspectRatio","none");map.prepend(svg);}
+    const layout=printPlan(overview,{...settings(),scale:"fit"});
+    void crop.render(scene,overview,"pick-",layout.mmPerUnit,mono,task.signal).then(({svg})=>{
+      if(!task.signal.aborted)map.prepend(svg);
     },()=>{if(!task.signal.aborted)fallback();});
   }
+  function showCrop(){
+    if(!whole)return;
+    cropView.checked=scope==="view"||scope==="crop"&&regionFromView;
+    draft=scope==="view"?source.view:region??selected??whole;
+    picker.showModal();drawMap();
+  }
+  cropView.onchange=()=>{draft=cropView.checked?source.view:whole!;drawMap();};
   function position(e:PointerEvent){
-    const box=map.getBoundingClientRect(),{min,max}=whole!;
-    const clamp=(x:number)=>Math.min(1,Math.max(0,x));
-    return {x:min.x+clamp((e.clientX-box.left)/box.width)*(max.x-min.x),
-      y:min.y+clamp((e.clientY-box.top)/box.height)*(max.y-min.y)};
+    const box=map.getBoundingClientRect(),{min,max}=overview;
+    const bounds=cropView.checked?source.view:whole!;
+    const clamp=(axis:"x"|"y",t:number)=>Math.min(bounds.max[axis],
+      Math.max(bounds.min[axis],min[axis]+t*(max[axis]-min[axis])));
+    return {x:clamp("x",(e.clientX-box.left)/box.width),y:clamp("y",(e.clientY-box.top)/box.height)};
   }
   function drag(e:PointerEvent){
     if(!anchor||!map.hasPointerCapture(e.pointerId))return;
@@ -209,13 +235,13 @@ export function mountPrintPreview(root:HTMLDialogElement,source:PrintSource){
     draft={min:{x:Math.min(anchor.x,p.x),y:Math.min(anchor.y,p.y)},max:{x:Math.max(anchor.x,p.x),y:Math.max(anchor.y,p.y)}};
     outline();
   }
-  map.onpointerdown=e=>{if(!anchor&&e.button===0){map.setPointerCapture(e.pointerId);anchor=position(e);drag(e);}};
+  map.onpointerdown=e=>{if(!anchor&&e.button===0){map.setPointerCapture(e.pointerId);previous=draft;anchor=position(e);drag(e);}};
   map.onpointermove=drag;
   map.onpointerup=e=>{if(map.hasPointerCapture(e.pointerId)){drag(e);anchor=undefined;}};
-  map.onlostpointercapture=()=>{if(anchor){anchor=undefined;draft=region??selected??whole!;outline();}};
-  picker.onclose=()=>{cropRender?.abort();crop?.release();map.querySelector("svg,canvas")?.remove();};
+  map.onlostpointercapture=()=>{if(anchor){anchor=undefined;draft=previous;outline();}};
+  picker.onclose=()=>{if(!picker.open)releaseMap();};
   $("cancel").onclick=()=>picker.close();
-  $("apply").onclick=()=>{region=draft;picker.close();scope="crop";refresh();};
+  apply.onclick=()=>{region=draft;regionFromView=cropView.checked;picker.close();scope="crop";refresh();};
   $("reframe").onclick=showCrop;
   $("larger").onclick=()=>{mode="tiles";select("ratio").value="budget";refresh();};
   $("prev").onclick=()=>refresh(start-limit(),"batch");
@@ -237,7 +263,7 @@ export function mountPrintPreview(root:HTMLDialogElement,source:PrintSource){
   $("go").onclick=jump;
   select("limit").onchange=()=>refresh(start,"batch");
   root.querySelector<HTMLButtonElement>('[value="selected"]')!.disabled=!selected;
-  root.querySelector<HTMLButtonElement>('[value="view"]')!.disabled=!source.query(source.view).length;
+  root.querySelector<HTMLButtonElement>('[value="view"]')!.disabled=cropView.disabled=!hasContent(source.view);
   for(const b of root.querySelectorAll<HTMLButtonElement>(".print-bar button"))b.onclick=()=>{
     if(b.parentElement?.id==="print-style"){
       const next=b.value==="mono";

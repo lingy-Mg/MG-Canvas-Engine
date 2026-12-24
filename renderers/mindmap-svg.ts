@@ -155,7 +155,7 @@ function svgCard({box,layout,mark,bullet}:Extract<PaintedItem,{kind:"cardText"}>
   return `<g color="${svgText(ink??cardInk(box,"light"))}" fill="currentColor" text-anchor="start">${parts.join("")}</g>`;
 }
 
-function svgTextBlock(item:Extract<PaintedItem,{kind:"textBlock"}>,context:CanvasRenderingContext2D,pen?:DrawingPen){
+function svgTextBlock(item:Extract<PaintedItem,{kind:"textBlock"}>,context:CanvasRenderingContext2D,pen?:DrawingPen,paintBackground=true){
   const {box:{width,height},textAlign,fontSize,lines,background,clip}=item;
   const font=letteredFont(standaloneFont(fontSize*(item.letterScale??1),item),lettering(pen,item.fontFamily,item.face)),x=textAlign==="right"?width:textAlign==="center"?width/2:0;
   context.font=font;
@@ -168,7 +168,7 @@ function svgTextBlock(item:Extract<PaintedItem,{kind:"textBlock"}>,context:Canva
     const fit=width>=fontSize&&context.measureText(text).width>width?` textLength="${width}" lengthAdjust="spacingAndGlyphs"`:"";
     runs.push(`<tspan x="${x}" y="${i*step+baseline}"${fit}>${svgText(text)}</tspan>`);
   }
-  return (background?rect(0,0,width,height,`fill="${svgText(background)}"`):"")+svgMark(item.mark)+
+  return (paintBackground&&background?rect(0,0,width,height,`fill="${svgText(background)}"`):"")+svgMark(item.mark)+
     `<text text-anchor="${anchor[textAlign]}" fill="${paint(standaloneInk(item,"light"))}" style="font:${svgText(font)}" text-decoration="${decoration}">${runs.join("")}</text>`;
 }
 
@@ -259,7 +259,8 @@ export function renderSceneSvg(scene:Scene,title:string,x:number,y:number,width:
     }else{
       const {box}=item,id=(sheet?.prefix??"")+"clip-"+defs.length,clip=item.kind==="cardText"||item.clip;
       if(clip)defs.push(`<clipPath id="${id}">${rect(0,0,box.width,box.height)}</clipPath>`);
-      const content=item.kind==="cardText"?svgCard(item,context,style,colors?.ink):svgTextBlock(item,context,style);
+      // The grid has already painted the entire cell, including its print marker.
+      const content=item.kind==="cardText"?svgCard(item,context,style,colors?.ink):svgTextBlock(item,context,style,!sheet||!item.cell);
       markup.push(rotate(box,`<g transform="translate(${point(box.at)})"${clip?` clip-path="url(#${id})"`:""}>${content}</g>`));
     }
     }

@@ -67,6 +67,7 @@ export const english={
   "拼接重叠":"Overlap",
   "请在系统打印中核对纸张和颜色，使用 100% 比例并关闭页眉页脚。":"Check paper and color in the print dialog. Use 100% scale and turn off headers and footers.",
   "打印…":"Print…",
+  "仅在当前视口框选":"Crop within the current view",
   "拖框选取打印区域":"Drag to choose a print area",
   "沿框线裁切，保留框内的文字、图片和连线。":"Keep only the content inside the rectangle.",
   "使用此区域":"Use this area",

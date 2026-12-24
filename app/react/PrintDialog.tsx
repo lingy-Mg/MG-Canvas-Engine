@@ -77,9 +77,16 @@ function PrintDialog({source}:{source:PrintSource}){
       </aside>
     </main>
     <dialog id="print-picker" aria-labelledby="print-pick">
-      <h2 id="print-pick">{tr("拖框选取打印区域")}</h2><p>{tr("沿框线裁切，保留框内的文字、图片和连线。")}</p>
+      <div className="print-row print-pick-header">
+        <h2 id="print-pick">{tr("拖框选取打印区域")}</h2>
+        <label><input id="print-crop-view" type="checkbox"/> {tr("仅在当前视口框选")}</label>
+      </div>
+      <p>{tr("沿框线裁切，保留框内的文字、图片和连线。")}</p>
       <div id="print-source"><div id="print-crop"/></div>
-      <div className="print-row"><button id="print-cancel">{tr("取消")}</button><button id="print-apply" className="print-primary">{tr("使用此区域")}</button></div>
+      <div className="print-row">
+        <small id="print-crop-empty" hidden>{tr("此范围没有可打印的内容。")}</small>
+        <button id="print-cancel">{tr("取消")}</button><button id="print-apply" className="print-primary">{tr("使用此区域")}</button>
+      </div>
     </dialog>
   </dialog>;
 }

@@ -55,7 +55,11 @@
 #print-source {position:relative;margin:16px auto;cursor:crosshair;overflow:hidden;touch-action:none;user-select:none;background:white;outline:1px solid var(--line)}
 #print-source :is(svg,canvas) {display:block;width:100%;height:100%;pointer-events:none}
 #print-crop {position:absolute;outline:2px solid #b54200;box-shadow:0 0 0 100vmax #34281e55;pointer-events:none}
-#print-picker .print-row {justify-content:flex-end}
+#print-picker .print-row {justify-content:flex-end;flex-wrap:wrap}
+#print-picker .print-pick-header {justify-content:space-between;margin-bottom:8px}
+#print-picker .print-pick-header h2 {margin:0}
+#print-picker .print-pick-header label {flex:none;cursor:pointer}
+#print-picker #print-crop-empty {margin-right:auto;color:var(--accent-ink)}
 :is(#print-pages,#print-source) .mono-mark {display:none}
 :is(#print-pages,#print-source).mono.with-marks .mono-mark {display:inline}
 :is(#print-pages,#print-source).mono .paper-fill {fill:white}

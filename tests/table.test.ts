@@ -159,6 +159,9 @@ test("merged background runs honor transparent overrides and wrapping follows fo
   const [grid]=tablePrimitives(gap);
   assert.ok(grid.kind==="tableGrid");
   assert.deepEqual(grid.backgrounds.map(fill=>fill.box.width),[324,108,108,324,324]);
+  const [printGrid]=tablePrimitives(gap,undefined,0,"cells");
+  assert.ok(printGrid.kind==="tableGrid");
+  assert.deepEqual(printGrid.backgrounds.map(fill=>fill.box.width),Array(11).fill(108));
   const first=(t:TableObject)=>{
     const item=tablePrimitives(t)[1];assert.ok(item.kind==="textBlock");return item.lines;
   };

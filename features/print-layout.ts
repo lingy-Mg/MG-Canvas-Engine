@@ -1,8 +1,8 @@
-import type {Point,Rect} from "../core/geometry.ts";
+import {boxIntersectsRect,shapeOutlinePoints,type Box,type Point,type Rect} from "../core/geometry.ts";
 
 // World coordinates in, physical millimetres out.
 export const printBatchSize=12;
-export type PrintExtent={bounds:Rect}|{from:Point;to:Point;pad:number};
+export type PrintExtent={bounds:Rect}|{from:Point;to:Point;pad:number}|{box:Box};
 type Settings=Readonly<{
   width:number;height:number;margin:number;
   scale:"fit"|number|{columns:number;rows:number}; // 1 means 96 world units per inch
@@ -17,22 +17,43 @@ function interval(a:number,b:number,min:number,max:number){
   return [Math.max(0,Math.min(u,v)),Math.min(1,Math.max(u,v))];
 }
 
+// Project the portion of the box inside a strip. Extrema lie on clipped
+// edges, even if the box surrounds the entire crop or the current sheet.
+function stripRange(points:readonly Point[],axis:"x"|"y",low:number,high:number){
+  const other=axis==="x"?"y":"x";
+  let min=Infinity,max=-Infinity;
+  for(let i=0;i<points.length;i++){
+    const a=points[i],b=points[(i+1)%points.length];
+    const t=interval(a[axis],b[axis],low,high);
+    if(!t)continue;
+    const d=b[other]-a[other],p=a[other]+d*t[0],q=a[other]+d*t[1];
+    min=Math.min(min,p,q);max=Math.max(max,p,q);
+  }
+  return [min,max];
+}
+
 function axis(start:number,end:number,span:number,overlap:number,mmPerUnit:number){
   const length=(end-start)*mmPerUnit,step=span-overlap;
   // A scale chosen to fit exactly can overshoot by a few ulps.
   const extra=Math.max(0,(length-span)/step);
   const count=1+Math.ceil(extra-Number.EPSILON*Math.max(1,extra)*4);
   const inset=Math.max(0,(span+(count-1)*step-length)/2);
-  return {count,range(low:number,high:number){
-    const from=(low-start)*mmPerUnit+inset,to=(high-start)*mmPerUnit+inset;
-    return [Math.max(0,Math.ceil((from-span)/step)),Math.min(count-1,Math.floor(to/step))];
-  },at(index:number){
+  function at(index:number){
     const offset=index*step-inset;
     return {
       min:index===0?start:start+offset/mmPerUnit,
       max:index===count-1?end:start+(offset+span)/mmPerUnit,
       padding:Math.max(0,-offset),
     };
+  }
+  return {count,at,range(low:number,high:number,strict=false){
+    const from=((low-start)*mmPerUnit+inset-span)/step,to=((high-start)*mmPerUnit+inset)/step;
+    if(!strict)return [Math.max(0,Math.ceil(from)),Math.min(count-1,Math.floor(to))];
+    if(low>=end||high<=start)return [count,-1];
+    // Compare the nearest seams in the same world coordinates as the actual
+    // clip. Converting the edge back to millimetres can round a touch to a hit.
+    const left=Math.max(0,Math.round(from)),right=Math.min(count-1,Math.round(to));
+    return [at(left).max<=low?left+1:left,at(right).min>=high?right-1:right];
   }};
 }
 
@@ -71,14 +92,29 @@ export function printPlan(area:Rect,{width,height,margin,scale,overlap}:Settings
     }
     return count;
   }
+  function nextBox(start:number,box:Box){
+    if(start>=count||!boxIntersectsRect(box,area))return count;
+    const corners=box.rotation?shapeOutlinePoints(box,"rect"):undefined;
+    const [lo,hi]=corners?stripRange(corners,"x",min.x,max.x):[box.at.y,box.at.y+box.height];
+    const [top,bottom]=y.range(lo,hi,true);
+    // The clipped rectangle is convex. Its occupied rows are contiguous.
+    const first=Math.max(top,Math.floor(start/x.count));
+    for(let row=first;row<=Math.min(first+1,bottom);row++){
+      const band=y.at(row),[a,b]=corners?stripRange(corners,"y",band.min,band.max):[box.at.x,box.at.x+box.width];
+      const [left,right]=x.range(a,b,true);
+      const hit=Math.max(start,row*x.count+left);
+      if(hit<=row*x.count+right)return hit;
+    }
+    return count;
+  }
   // Compute a single window on demand. Never allocate an array the size of the grid.
   return {width,height,columns:x.count,rows:y.count,count,mmPerUnit,
     // Jump across sparse gaps without visiting the intervening sheets.
     nextContent(start:number,groups:Iterable<PrintExtent>){
       let next=count;
       for(const part of groups){
-        if("from" in part){
-          next=Math.min(next,nextLine(start,part.from,part.to,part.pad));
+        if("from" in part||"box" in part){
+          next=Math.min(next,"box" in part?nextBox(start,part.box):nextLine(start,part.from,part.to,part.pad));
           if(next===start)break;
           continue;
         }
