@@ -42,6 +42,9 @@
 #print-dialog .print-primary:hover {background:var(--brand-hover)}
 #print-submit {width:100%;margin-top:10px}
 #print-stage {flex:1;overflow:auto;min-height:0;display:flex;padding:20px 26px 26px}
+#print-stage.pannable {cursor:grab;user-select:none}
+#print-stage.dragging {cursor:grabbing}
+#print-stage .print-sheet label {cursor:pointer}
 #print-pages {display:grid;gap:20px;margin:auto;flex:none}
 #print-batch {justify-content:center;flex-wrap:wrap;padding:4px 8px;font-size:13px}
 #print-dialog #print-first {width:7em;cursor:text}
@@ -52,14 +55,39 @@
 .print-sheet.skip svg {opacity:.2}
 .print-sheet:after {content:"";position:absolute;inset:var(--my) var(--mx);border:1px dashed #b9aea266;pointer-events:none}
 #print-picker {background:var(--surface);color:var(--text);border:0;border-radius:14px;padding:20px;max-width:95vw}
-#print-source {position:relative;margin:16px auto;cursor:crosshair;overflow:hidden;touch-action:none;user-select:none;background:white;outline:1px solid var(--line)}
+#print-source {position:relative;margin:14px auto;cursor:crosshair;overflow:hidden;touch-action:none;user-select:none;background:white;outline:1px solid var(--line)}
 #print-source :is(svg,canvas) {display:block;width:100%;height:100%;pointer-events:none}
-#print-crop {position:absolute;outline:2px solid #b54200;box-shadow:0 0 0 100vmax #34281e55;pointer-events:none}
+#print-crop {position:absolute;outline:2px solid #b54200;box-shadow:0 0 0 100vmax #34281e55;pointer-events:none;cursor:move}
+#print-source.editing #print-crop {pointer-events:auto}
+#print-crop i {position:absolute;display:block;transform:translate(-50%,-50%);width:18px;height:18px;left:50%;top:50%;pointer-events:auto}
+#print-crop i:before {content:"";position:absolute;inset:4px;background:white;border:2px solid #b54200;border-radius:3px}
+#print-crop [data-edge*=n] {top:0}
+#print-crop [data-edge*=s] {top:100%}
+#print-crop [data-edge*=w] {left:0}
+#print-crop [data-edge*=e] {left:100%}
+#print-crop :is([data-edge=n],[data-edge=s]) {cursor:ns-resize}
+#print-crop :is([data-edge=e],[data-edge=w]) {cursor:ew-resize}
+#print-crop :is([data-edge=nw],[data-edge=se]) {cursor:nwse-resize}
+#print-crop :is([data-edge=ne],[data-edge=sw]) {cursor:nesw-resize}
+#print-source.pan {cursor:grab}
+#print-source.dragging {cursor:grabbing}
+#print-source.pan #print-crop,#print-source.pan #print-crop i {pointer-events:none}
 #print-picker .print-row {justify-content:flex-end;flex-wrap:wrap}
-#print-picker .print-pick-header {justify-content:space-between;margin-bottom:8px}
+#print-picker .print-pick-header,#print-picker .print-map-tools {justify-content:space-between;margin-bottom:12px}
+#print-picker .print-map-tools .print-row {gap:5px}
+#print-picker .print-map-tools button {padding:5px 10px}
+#print-picker .print-map-tools [aria-pressed=true] {color:var(--accent-ink);border-color:var(--accent-line);background:var(--soft)}
+#print-picker #print-map-fit {min-width:76px;font-variant-numeric:tabular-nums}
+#print-picker #print-map-help {margin-bottom:10px}
 #print-picker .print-pick-header h2 {margin:0}
 #print-picker .print-pick-header label {flex:none;cursor:pointer}
 #print-picker #print-crop-empty {margin-right:auto;color:var(--accent-ink)}
+@media screen and (max-width:560px),screen and (max-height:560px) {
+  #print-picker {padding:12px}
+  #print-picker .print-map-tools button {padding:4px 7px}
+  #print-picker .print-pick-header,#print-picker .print-map-tools {margin-bottom:6px}
+  #print-source {margin:9px auto}
+}
 :is(#print-pages,#print-source) .mono-mark {display:none}
 :is(#print-pages,#print-source).mono.with-marks .mono-mark {display:inline}
 :is(#print-pages,#print-source).mono .paper-fill {fill:white}

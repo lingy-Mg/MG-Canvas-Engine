@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import {test} from "node:test";
 import {printPlan} from "../features/print-layout.ts";
+import {adjustCrop,cropPoint,cropWindow,span} from "../features/print-crop.ts";
 import {boxIntersectsRect} from "../core/geometry.ts";
 import {familyMarks,paperColor} from "../app/print-paper.ts";
 import {contrastRatio} from "../platform/theme.ts";
@@ -9,6 +10,28 @@ import {marqueeHit,pathBounds} from "../scene/board.ts";
 const sheet={width:297,height:210,margin:10,overlap:0,scale:1};
 const bounds=(x:number,y:number,w:number,h:number)=>({min:{x,y},max:{x:x+w,y:y+h}});
 const near=(a:number,b:number)=>assert.ok(Math.abs(a-b)<1e-7,`${a} ≠ ${b}`);
+
+test("zoom at the pointer and pan the print map independently of the crop",()=>{
+  const base=bounds(-1e6,-1000,2e6,2000),at={x:.23,y:.64},anchor=cropPoint(base,at);
+  const window=cropWindow(base,anchor,at,5000);
+  near(span(window,"x"),400);near(span(window,"y"),.4);
+  const next={x:.72,y:.3},panned=cropWindow(base,cropPoint(window,at),next,5000);
+  near(cropPoint(panned,next).x,anchor.x);near(cropPoint(panned,next).y,anchor.y);
+  assert.equal(cropWindow(base,anchor,next,.5),base);
+  assert.deepEqual(cropWindow(base,base.max,{x:0,y:0},2).max,base.max);
+  assert.deepEqual(cropWindow(base,base.min,{x:1,y:1},2).min,base.min);
+});
+
+test("moving and resizing a print region respect its bounds and fixed edges",()=>{
+  const area=bounds(-100,100,500,300),box=bounds(0,160,200,100),start={x:30,y:50};
+  assert.deepEqual(adjustCrop(area,box,"move",start,{x:325,y:-120}),bounds(200,100,200,100));
+  assert.deepEqual(adjustCrop(area,box,"move",start,{x:-275,y:455}),bounds(-100,300,200,100));
+  assert.deepEqual(adjustCrop(area,box,"se",start,{x:55,y:115}),bounds(0,160,225,165));
+  assert.deepEqual(adjustCrop(area,box,"nw",start,{x:260,y:220}),bounds(200,260,30,70));
+  assert.deepEqual(adjustCrop(area,box,"w",start,{x:40,y:220}),bounds(10,160,190,100));
+  assert.deepEqual(adjustCrop(area,box,"n",start,{x:190,y:30}),bounds(0,140,200,120));
+  assert.deepEqual(adjustCrop(area,box,"draw",{x:180,y:260},{x:-125,y:50}),bounds(-100,100,280,160));
+});
 
 test("fit centres the exact crop on one sheet independently of its world origin",()=>{
   const region=bounds(-500,-800,1000,400);

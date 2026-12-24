@@ -108,11 +108,27 @@ def drag_crop(page, x1, y1, x2, y2):
 
 
 def book_swap(page):
+    # Emulate opening and cancelling the OS dialog without sending anything
+    # to a printer. Inspect the exact nodes handed to the browser.
+    page.evaluate("""() => {
+        window.requests=[];
+        window.print=()=>{
+            window.dispatchEvent(new Event("beforeprint"));
+            const pages=document.querySelector("body > #print-pages");
+            requests.push([document.querySelector("#print-scope [aria-pressed=true]").value, pages.innerText]);
+            window.dispatchEvent(new Event("afterprint"));
+        };
+    }""")
     v = page.evaluate("async()=>(await mgCanvasTools.callTool('canvas_read',{})).structuredContent.viewport")
     page.locator("#canvas").click(position=dict(x=v["offset"]["x"]+395*v["zoom"], y=v["offset"]["y"]+218*v["zoom"]))
     page.click("#desktop-start")
     page.click('[data-workbench-command="project-print"]')
     capture = partial(pdf, page)
+    direct = capture("selected-direct", 1)
+    requests = page.evaluate("requests")
+    assert len(requests) == 1 and requests[0][0] == "selected"
+    assert "准备" in requests[0][1] and "场地" not in requests[0][1] and "交旧书" not in requests[0][1]
+    page.click('#print-scope [value=all]')
     book = capture("book", 1)
     assert "社区换书日" in book[0][0]
     page.click('#print-dialog button[value="mono"]')
@@ -125,6 +141,7 @@ def book_swap(page):
     page.click('#print-dialog button[value="color"]')
     page.click('#print-dialog button[value="selected"]')
     text = capture("selected", 1)[0][0]
+    assert text == direct[0][0]
     assert "准备" in text and "交旧书" not in text
     page.click('#print-dialog button[value="mono"]')
     assert capture("selected-mono", 1, mono=True)[0][0] == text
@@ -145,6 +162,7 @@ def book_swap(page):
     page.select_option("#print-orientation", index=1)
     page.select_option("#print-paper", index=1)
     capture("a3", 1, (297, 420))
+    assert page.evaluate("requests.length") == 1
     page.select_option("#print-orientation", index=0)
     page.select_option("#print-paper", index=0)
     page.keyboard.press("Escape")
@@ -156,12 +174,20 @@ def book_swap(page):
     page.keyboard.press("Control+p")
     ready(page)
     assert "新书交接" in page.inner_text("#print-pages")
+    assert page.evaluate("requests.length") == 2 and "新书交接" in page.evaluate("requests[1][1]")
     page.click("#print-close")
     page.wait_for_selector("#print-dialog", state="detached")
     assert page.evaluate("document.activeElement.id") == "canvas"
     page.keyboard.press("Control+p")
     ready(page)
     assert page.locator("#print-scope [value=selected]").is_enabled()
+    assert page.evaluate("requests.length") == 3 and page.evaluate("requests[2][0]") == "selected"
+    page.keyboard.down("Control")
+    page.keyboard.down("p")
+    page.keyboard.down("p")
+    page.keyboard.up("p")
+    page.keyboard.up("Control")
+    assert page.evaluate("requests.length") == 4
     page.keyboard.press("Escape")
     page.wait_for_selector("#print-dialog", state="detached")
 
@@ -246,6 +272,7 @@ def diagonal(page):
 
 
 def viewport(page):
+    page.evaluate("()=>{window.print=()=>{window.called=true}}")
     load(page, dict(format="mg-canvas.project", version=3, title="View", id="view",
                     objects=[card("Left", -3000, -32), card("Middle", -70, -32), card("Right", 2850, -32)]))
     page.click("#zoom-in")
@@ -254,6 +281,7 @@ def viewport(page):
     bounds = page.evaluate(read)
     page.keyboard.press("Control+p")
     ready(page)
+    assert not page.evaluate("window.called")
     page.click("#print-scope [value=view]")
     text = pdf(page, "viewport", 1)[0][0].strip()
     assert text == "Middle", text
@@ -268,6 +296,124 @@ def viewport(page):
     page.keyboard.press("Escape")
     page.wait_for_selector("#print-dialog", state="detached")
     assert page.evaluate(read) == bounds
+
+
+def sidebar(page):
+    load(page, dict(format="mg-canvas.project", version=3, title="Side", id="side",
+                    objects=[card("Left", -900, 0), card("Visible", -80, 0), card("Right", 740, 0)]))
+    page.click("#toggle-layers")
+    page.wait_for_selector("#layers-panel")
+    read = "async()=>(await mgCanvasTools.callTool('canvas_read',{})).structuredContent.viewport"
+    camera = page.evaluate(read)
+    assert camera["usableWidth"] < camera["width"]
+    page.keyboard.press("Control+p")
+    ready(page)
+    page.click("#print-scope [value=view]")
+    current = pdf(page, "sidebar", 1)
+    assert current[0][0].split() == ["Left", "Visible"]
+    x, y, w, h = map(float, page.get_attribute(".print-sheet>svg", "viewBox").split())
+    assert abs(w * camera["zoom"] - camera["usableWidth"]) < .001
+    assert abs(x - camera["bounds"]["min"]["x"]) < .001
+    page.click("#print-scope [value=crop]")
+    assert page.is_checked("#print-crop-view")
+    box = list(map(float, page.get_attribute("#print-source svg", "viewBox").split()))
+    assert max(abs(a-b) for a, b in zip(box, (x, y, w, h))) < .001
+    page.click("#print-apply")
+    assert pdf(page, "sidebar-crop", 1) == current
+    page.click("#print-style [value=mono]")
+    assert pdf(page, "sidebar-mono", 1, mono=True) == current
+    page.click("#print-close")
+    page.wait_for_selector("#print-dialog", state="detached")
+    assert page.is_visible("#layers-panel") and page.evaluate(read) == camera
+
+
+def crop_navigation(page):
+    load(page, json.loads((OUT / "mixed.mgcanvas").read_bytes()))
+    page.keyboard.press("Control+p")
+    ready(page)
+    page.click("#print-scope [value=crop]")
+    page.wait_for_selector("#print-source svg")
+    def frame():
+        return page.locator("#print-crop").bounding_box()
+    def view():
+        return list(map(float, page.get_attribute("#print-source svg", "viewBox").split()))
+    def world():
+        x, y, w, h = view()
+        outer, inner = page.locator("#print-source").bounding_box(), frame()
+        return (x + (inner["x"]-outer["x"])*w/outer["width"], y + (inner["y"]-outer["y"])*h/outer["height"],
+                inner["width"]*w/outer["width"], inner["height"]*h/outer["height"])
+    def same(a, b):
+        assert max(abs(x-y) for x, y in zip(a, b)) < .1, (a, b)
+    first = view()
+    drag_crop(page, .10, .20, .50, .62)
+    original = frame()
+    drag_crop(page, .30, .40, .40, .45)
+    moved = frame()
+    assert moved["x"] > original["x"] and moved["y"] > original["y"]
+    same([moved["width"], moved["height"]], [original["width"], original["height"]])
+    region = world()
+    page.mouse.wheel(0, -180)
+    page.wait_for_function("()=>document.querySelector('#print-map-fit').textContent.includes('%')")
+    zoomed = view()
+    assert zoomed[2] < first[2]
+    same(region, world())
+    page.keyboard.down("Space")
+    drag_crop(page, .47, .50, .25, .34)
+    page.keyboard.up("Space")
+    assert view()[0] > zoomed[0]
+    same(region, world())
+    page.click("#print-pan")
+    drag_crop(page, .45, .50, .6, .56)
+    same(region, world())
+    page.click("#print-draw")
+    page.click("#print-map-locate")
+    handle = page.locator("#print-crop [data-edge=se]").bounding_box()
+    page.mouse.move(handle["x"]+9, handle["y"]+9)
+    page.mouse.down()
+    page.mouse.move(handle["x"]-42, handle["y"]-58)
+    page.mouse.up()
+    adjusted = world()
+    same(region[:2], adjusted[:2])
+    assert adjusted[2] < region[2] and adjusted[3] < region[3]
+    saved = view()
+    page.screenshot(path=OUT / "crop-handles.png")
+    page.click("#print-apply")
+    printed = pdf(page, "crop-adjusted", 1)
+    same(adjusted, map(float, page.get_attribute(".print-sheet>svg", "viewBox").split()))
+    page.click("#print-reframe")
+    same(saved, view())
+    same(adjusted, world())
+    page.mouse.move(frame()["x"] + 30, frame()["y"] + 30)
+    page.mouse.down()
+    page.mouse.move(frame()["x"] + 90, frame()["y"] + 80)
+    page.keyboard.press("Escape")
+    page.mouse.up()
+    same(adjusted, world())
+    page.click("#print-map-fit")
+    same(first, view())
+    page.click("#print-map-more")
+    page.click("#print-map-less")
+    same(first, view())
+    page.set_viewport_size({"width": 390, "height": 658})
+    page.wait_for_function("()=>document.querySelector('#print-source').clientWidth<=390")
+    assert page.locator("#print-picker").evaluate("el=>el.scrollWidth<=el.clientWidth")
+    page.screenshot(path=OUT / "crop-narrow.png")
+    page.click("#print-cancel")
+    page.set_viewport_size(VIEWPORT)
+    page.locator("#print-stage").hover()
+    page.keyboard.down("Control")
+    page.mouse.wheel(0, -260)
+    page.keyboard.up("Control")
+    page.wait_for_selector("#print-stage.pannable")
+    stage = page.locator("#print-stage")
+    before = stage.evaluate("s=>s.scrollLeft")
+    rect = stage.bounding_box()
+    page.mouse.move(rect["x"]+520, rect["y"]+250)
+    page.mouse.down()
+    page.mouse.move(rect["x"]+460, rect["y"]+210)
+    page.mouse.up()
+    assert stage.evaluate("s=>s.scrollLeft") > before
+    assert pdf(page, "crop-panned", 1) == printed
 
 
 def huge_crop(page):
@@ -316,6 +462,49 @@ def dense(page):
     last = pdf(page, "dense-end", 2, mono=True)
     assert "Box11999" in last[-1][0]
     assert page.locator(".print-sheet").count() == 2
+    page.click("#print-scope [value=crop]")
+    page.wait_for_selector("#print-source canvas")
+    for _ in range(4):
+        page.click("#print-map-more")
+    page.wait_for_selector("#print-source svg")
+    assert "Box" in page.text_content("#print-source svg")
+    assert page.locator("#print-source text").count() < 2000
+    page.click("#print-map-fit")
+    page.wait_for_selector("#print-source canvas")
+    page.click("#print-cancel")
+    assert page.input_value("#print-first") == "415"
+
+
+def direct_image(page):
+    load(page, json.loads((OUT / "mixed.mgcanvas").read_bytes()))
+    camera = page.evaluate("async()=>(await mgCanvasTools.callTool('canvas_read',{})).structuredContent.viewport")
+    page.locator("#canvas").click(position=dict(x=camera["offset"]["x"] + 425*camera["zoom"],
+                                                y=camera["offset"]["y"] + 565*camera["zoom"]))
+    page.evaluate("""() => {
+        const decode=SVGImageElement.prototype.decode;
+        window.calls=[];
+        SVGImageElement.prototype.decode=async function(){
+            await decode.call(this);
+            await new Promise(resolve=>window.resumeImage=resolve);
+        };
+        window.print=()=>calls.push(document.querySelectorAll("#print-pages image").length);
+    }""")
+    page.keyboard.press("Control+p")
+    page.wait_for_function("()=>!!window.resumeImage")
+    assert page.is_disabled("#print-submit") and page.evaluate("calls.length") == 0
+    page.evaluate("resumeImage()")
+    ready(page)
+    assert page.evaluate("calls") == [1]
+    pdf(page, "direct-image", 1, images=1, pixels=(1120, 300), vectors=False)
+    page.click("#print-close")
+    page.wait_for_selector("#print-dialog", state="detached")
+    page.evaluate("window.resumeImage=null")
+    page.keyboard.press("Control+p")
+    page.wait_for_function("()=>!!window.resumeImage")
+    page.keyboard.press("Escape")
+    page.wait_for_selector("#print-dialog", state="detached")
+    page.evaluate("async()=>{resumeImage();await new Promise(requestAnimationFrame)}")
+    assert page.evaluate("calls") == [1]
 
 
 def mixed(page):
@@ -549,7 +738,8 @@ def desktop(page):
     assert "分辨率" in page.inner_text("#print-tip")
     page.click("#print-style [value=mono]")
     assert pdf(page, "desktop-mono", 1, images=1, pixels=(8, 5), mono=True) == a
-    page.evaluate("window.print=()=>{window.printClicked=true}")
+    page.evaluate("()=>{window.print=()=>{window.printClicked=true}}")
+    assert not page.evaluate("window.printClicked")
     page.click("#print-submit")
     assert page.evaluate("window.printClicked")
     page.keyboard.press("Escape")
@@ -582,11 +772,14 @@ if __name__ == "__main__":
             try:
                 address = server.stdout.readline().strip().removeprefix("Local preview ")
                 assert address.startswith("http://127.0.0.1:")
-                for case in (architecture, sparse, dense, diagonal, viewport, huge_crop, cell_marks, rotated_table,
+                for case in (architecture, sparse, dense, diagonal, viewport, huge_crop, crop_navigation, cell_marks, rotated_table,
                              rotated_image, partial(rotated_image, with_label=True), transparent,
-                             mixed, pictures, svg_image, partial(svg_image, styled=True)):
+                             mixed, direct_image, pictures, svg_image, partial(svg_image, styled=True)):
                     with browser.new_context(viewport=VIEWPORT) as context:
                         exercise(context, address, case)
+                with browser.new_context(viewport=VIEWPORT) as context:
+                    context.add_init_script("localStorage.setItem('mg-canvas:workspace-mode','pro')")
+                    exercise(context, address, sidebar)
             finally:
                 server.terminate()
         if "--desktop" in sys.argv:

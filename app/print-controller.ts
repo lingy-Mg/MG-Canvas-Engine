@@ -1,6 +1,9 @@
 import type {Rect} from "../core/geometry.ts";
 import {printPlan,printBatchSize} from "../features/print-layout.ts";
 import {tr} from "./i18n.ts";
+import {mountPrintCrop} from "./print-crop.ts";
+import {wheelIntent} from "./canvas-navigation.ts";
+import {wheelZoomFactor} from "../session/navigation.ts";
 import {smallestType,smallTypePt} from "./print-paper.ts";
 import {PrintArtwork,paddedBounds,inRegion,printExtents,type PrintSource} from "./print-artwork.ts";
 
@@ -14,10 +17,9 @@ export function mountPrintPreview(root:HTMLDialogElement,source:PrintSource){
   const whole=paddedBounds(source.all),selected=paddedBounds(source.selection);
   const lifetime=new AbortController(),{signal}=lifetime;
   const rule=new CSSStyleSheet();
-  let scope="all",mode="fit",zoom=1,region:Rect|undefined,mono=false;
+  let scope=selected?"selected":"all",mode="fit",zoom=1,region:Rect|undefined,mono=false;
   let plan:ReturnType<typeof printPlan>,start=0,end=0,columns=1,rows=1;
   let render:AbortController|undefined,art:PrintArtwork|undefined,ready=false,printing=false,images=false;
-  let crop:PrintArtwork|undefined,cropRender:AbortController|undefined;
   // Only overrides are stored. The DOM is a disposable window on a potentially
   // very large grid, and can be empty while an image is being prepared.
   const choices=new Map<number,boolean>();
@@ -82,12 +84,44 @@ export function mountPrintPreview(root:HTMLDialogElement,source:PrintSource){
     const pageWidth=Math.max(95,Math.min(w/columns,h/rows*plan.width/plan.height))*zoom;
     pages.style.width=(pageWidth*columns+20*(columns-1))+"px";
     $("zoom").textContent=zoom===1?tr("适合窗口"):Math.round(zoom*100)+tr("% · 重置");
+    $<HTMLButtonElement>("less").disabled=zoom<=.5;
+    $<HTMLButtonElement>("more").disabled=zoom>=5;
+    stage.classList.toggle("pannable",zoom>1||stage.scrollHeight>stage.clientHeight||stage.scrollWidth>stage.clientWidth);
   }
+  function magnify(factor:number,event?:WheelEvent){
+    if(!ready||printing)return;
+    const before=pages.getBoundingClientRect(),box=stage.getBoundingClientRect();
+    const x=event?.clientX??box.left+box.width/2,y=event?.clientY??box.top+box.height/2;
+    zoom=Math.max(.5,Math.min(5,zoom*factor));fit();
+    const after=pages.getBoundingClientRect();
+    if(before.width&&before.height)stage.scrollBy(after.left+(x-before.left)*after.width/before.width-x,
+      after.top+(y-before.top)*after.height/before.height-y);
+  }
+  stage.addEventListener("wheel",e=>{
+    if(!e.ctrlKey&&!e.metaKey)return;
+    e.preventDefault();
+    const intent=wheelIntent(e,{x:stage.clientWidth,y:stage.clientHeight},"zoom");
+    if(intent)magnify(wheelZoomFactor(intent.delta.y),e);
+  },{signal,passive:false});
+  let pan:{id:number;x:number;y:number}|undefined;
+  stage.onpointerdown=e=>{
+    if(pan||!ready||e.pointerType==="touch"||e.button>1||(e.target as Element).closest("label")||
+      stage.scrollWidth<=stage.clientWidth&&stage.scrollHeight<=stage.clientHeight)return;
+    e.preventDefault();stage.setPointerCapture(e.pointerId);
+    pan={id:e.pointerId,x:e.clientX+stage.scrollLeft,y:e.clientY+stage.scrollTop};
+    stage.classList.add("dragging");
+  };
+  stage.onpointermove=e=>{
+    if(pan?.id===e.pointerId)stage.scrollTo(pan.x-e.clientX,pan.y-e.clientY);
+  };
+  stage.onlostpointercapture=stage.onpointercancel=stage.onpointerup=e=>{
+    if(pan?.id===e.pointerId){pan=undefined;stage.classList.remove("dragging");}
+  };
   function fail(message:string){
     ready=false;submit.disabled=true;status.textContent=message;
     $("caption").textContent="";$("count").textContent="";
   }
-  function refresh(offset=0,change:"layout"|"batch"|"style"="layout"){
+  function refresh(offset=0,change:"layout"|"batch"|"style"="layout",direct=false){
     render?.abort();art?.release();
     const job=render=new AbortController();
     const current=art=new PrintArtwork(source);
@@ -166,6 +200,9 @@ export function mountPrintPreview(root:HTMLDialogElement,source:PrintSource){
       stage.scrollTo(scroll[0],scroll[1]);
       status.textContent=batch?tr("仅打印本批勾选页。可跳转到其他页。"):"";
       ready=true;count();
+      // Only the original selection job may request the system dialog.
+      // Rebuilding pages, changing settings or cancelling never prints again.
+      if(direct&&root.open&&!picker.open&&!job.signal.aborted)submit.click();
     };
     void prepare().catch(error=>{
       if(job.signal.aborted)return;
@@ -173,75 +210,10 @@ export function mountPrintPreview(root:HTMLDialogElement,source:PrintSource){
       fail(error instanceof RangeError?tr("页数超出范围，请缩小打印区域。"):error.message||tr("无法生成打印预览。"));
     });
   }
-  const cropView=$<HTMLInputElement>("crop-view"),apply=$<HTMLButtonElement>("apply");
-  let anchor:Rect["min"]|undefined,draft:Rect,previous:Rect,overview:Rect;
-  let regionFromView=false;
-  function outline(){
-    const {min,max}=overview,w=max.x-min.x,h=max.y-min.y;
-    Object.assign($("crop").style,{left:(draft.min.x-min.x)/w*100+"%",top:(draft.min.y-min.y)/h*100+"%",
-      width:(draft.max.x-draft.min.x)/w*100+"%",height:(draft.max.y-draft.min.y)/h*100+"%"});
-    const small=draft.max.x-draft.min.x<1||draft.max.y-draft.min.y<1;
-    apply.disabled=small||!hasContent(draft);
-    $("crop-empty").hidden=small||!apply.disabled;
-  }
-  function releaseMap(){
-    cropRender?.abort();crop?.release();crop=undefined;
-    map.querySelector("svg,canvas")?.remove();
-  }
-  function drawMap(){
-    releaseMap();
-    overview=cropView.checked?source.view:whole!;
-    const {min,max}=overview,w=max.x-min.x,h=max.y-min.y;
-    const ratio=Math.min(innerWidth*.8/w,innerHeight*.6/h,1000/w);
-    // Pad very long boards in the short direction without stretching them.
-    const dx=Math.max(0,80/ratio-w)/2,dy=Math.max(0,80/ratio-h)/2;
-    overview={min:{x:min.x-dx,y:min.y-dy},max:{x:max.x+dx,y:max.y+dy}};
-    map.style.width=(w+2*dx)*ratio+"px";map.style.height=(h+2*dy)*ratio+"px";
-    anchor=undefined;outline();
-    const scene=cropView.checked?source.query(source.view):source.all;
-    // A bounded overview is enough to position a crop on very large boards.
-    const fallback=()=>{
-      const canvas=document.createElement("canvas");canvas.width=map.clientWidth;canvas.height=map.clientHeight;
-      const c=canvas.getContext("2d")!;c.fillStyle="#426395";
-      for(const {bounds:b} of scene)c.fillRect((b.min.x-overview.min.x)*ratio,(b.min.y-overview.min.y)*ratio,
-        Math.max(2,(b.max.x-b.min.x)*ratio),Math.max(2,(b.max.y-b.min.y)*ratio));
-      map.prepend(canvas);
-    };
-    if(scene.length>2000){fallback();return;}
-    const task=cropRender=new AbortController();
-    crop=new PrintArtwork(source);
-    const layout=printPlan(overview,{...settings(),scale:"fit"});
-    void crop.render(scene,overview,"pick-",layout.mmPerUnit,mono,task.signal).then(({svg})=>{
-      if(!task.signal.aborted)map.prepend(svg);
-    },()=>{if(!task.signal.aborted)fallback();});
-  }
-  function showCrop(){
-    if(!whole)return;
-    cropView.checked=scope==="view"||scope==="crop"&&regionFromView;
-    draft=scope==="view"?source.view:region??selected??whole;
-    picker.showModal();drawMap();
-  }
-  cropView.onchange=()=>{draft=cropView.checked?source.view:whole!;drawMap();};
-  function position(e:PointerEvent){
-    const box=map.getBoundingClientRect(),{min,max}=overview;
-    const bounds=cropView.checked?source.view:whole!;
-    const clamp=(axis:"x"|"y",t:number)=>Math.min(bounds.max[axis],
-      Math.max(bounds.min[axis],min[axis]+t*(max[axis]-min[axis])));
-    return {x:clamp("x",(e.clientX-box.left)/box.width),y:clamp("y",(e.clientY-box.top)/box.height)};
-  }
-  function drag(e:PointerEvent){
-    if(!anchor||!map.hasPointerCapture(e.pointerId))return;
-    const p=position(e);
-    draft={min:{x:Math.min(anchor.x,p.x),y:Math.min(anchor.y,p.y)},max:{x:Math.max(anchor.x,p.x),y:Math.max(anchor.y,p.y)}};
-    outline();
-  }
-  map.onpointerdown=e=>{if(!anchor&&e.button===0){map.setPointerCapture(e.pointerId);previous=draft;anchor=position(e);drag(e);}};
-  map.onpointermove=drag;
-  map.onpointerup=e=>{if(map.hasPointerCapture(e.pointerId)){drag(e);anchor=undefined;}};
-  map.onlostpointercapture=()=>{if(anchor){anchor=undefined;draft=previous;outline();}};
-  picker.onclose=()=>{if(!picker.open)releaseMap();};
-  $("cancel").onclick=()=>picker.close();
-  apply.onclick=()=>{region=draft;regionFromView=cropView.checked;picker.close();scope="crop";refresh();};
+  const crop=whole&&mountPrintCrop(picker,source,whole,signal,hasContent,area=>{
+    region=area;scope="crop";refresh();
+  });
+  const showCrop=()=>crop?.(scope,selected);
   $("reframe").onclick=showCrop;
   $("larger").onclick=()=>{mode="tiles";select("ratio").value="budget";refresh();};
   $("prev").onclick=()=>refresh(start-limit(),"batch");
@@ -263,7 +235,8 @@ export function mountPrintPreview(root:HTMLDialogElement,source:PrintSource){
   $("go").onclick=jump;
   select("limit").onchange=()=>refresh(start,"batch");
   root.querySelector<HTMLButtonElement>('[value="selected"]')!.disabled=!selected;
-  root.querySelector<HTMLButtonElement>('[value="view"]')!.disabled=cropView.disabled=!hasContent(source.view);
+  root.querySelector<HTMLButtonElement>('[value="crop"]')!.disabled=!whole;
+  root.querySelector<HTMLButtonElement>('[value="view"]')!.disabled=$<HTMLInputElement>("crop-view").disabled=!hasContent(source.view);
   for(const b of root.querySelectorAll<HTMLButtonElement>(".print-bar button"))b.onclick=()=>{
     if(b.parentElement?.id==="print-style"){
       const next=b.value==="mono";
@@ -279,9 +252,9 @@ export function mountPrintPreview(root:HTMLDialogElement,source:PrintSource){
   };
   marks.onchange=colors;
   for(const node of root.querySelectorAll<HTMLSelectElement>("aside select"))node.onchange=()=>refresh();
-  $("more").onclick=()=>{zoom=Math.min(5,zoom*1.25);fit();};
-  $("less").onclick=()=>{zoom=Math.max(.5,zoom/1.25);fit();};
-  $("zoom").onclick=()=>{zoom=1;fit();};
+  $("more").onclick=()=>magnify(1.25);
+  $("less").onclick=()=>magnify(1/1.25);
+  $("zoom").onclick=()=>{zoom=1;fit();stage.scrollTo(0,0);};
   $("close").onclick=()=>root.close();
   root.onclose=()=>{if(!root.open)source.finish();};
   function check(){
@@ -300,7 +273,7 @@ export function mountPrintPreview(root:HTMLDialogElement,source:PrintSource){
   window.addEventListener("beforeprint",before,{signal});
   window.addEventListener("afterprint",after,{signal});
   submit.onclick=()=>{
-    if(!ready||!check())return;
+    if(printing||!root.open||picker.open||!ready||!check())return;
     try{window.print();}catch{after();status.textContent=tr("此设备无法打开打印对话框。");}
   };
   root.addEventListener("keydown",e=>{
@@ -311,11 +284,11 @@ export function mountPrintPreview(root:HTMLDialogElement,source:PrintSource){
   },{signal});
   document.adoptedStyleSheets=[...document.adoptedStyleSheets,rule];
   root.showModal();
-  colors();refresh();
+  colors();refresh(0,"layout",!!selected);
   const observer=new ResizeObserver(fit);observer.observe(stage);
   return ()=>{
-    lifetime.abort();render?.abort();cropRender?.abort();observer.disconnect();after();
-    art?.release();crop?.release();
+    lifetime.abort();render?.abort();observer.disconnect();after();
+    art?.release();
     document.adoptedStyleSheets=document.adoptedStyleSheets.filter(s=>s!==rule);
     root.onclose=null;root.close();
   };

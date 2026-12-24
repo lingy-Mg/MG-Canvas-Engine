@@ -8511,6 +8511,11 @@ ui.on("project-print","click",async()=>{
   if(!canUseMindMapFile())return;
   dismissArrange(false);
   for(const popover of headerPopovers)(popover.parentElement as HTMLDetailsElement).open=false;
+  // Freeze the same exposed canvas rectangle before font or image preparation.
+  // The backing canvas extends underneath docked panels.
+  zoomMotion.cancel();
+  const {left,top,right,bottom}=overlayViewport(viewport.getBoundingClientRect());
+  const printView={min:screenToWorld({x:left,y:top},editor.camera),max:screenToWorld({x:right,y:bottom},editor.camera)};
   const {doc,generation,hiddenIds,selectedIds,selectedTopics}=editor,mask=interactionMask;
   const topic=singleTopicSelection(),ranges=topic?new Map([[topic.mapId,new Set([topic.topicId])]]):selectedTopics;
   const current=()=>!lifetime.signal.aborted&&generation===editor.generation&&editor.doc===doc&&editor.hiddenIds===hiddenIds&&mask===interactionMask;
@@ -8519,7 +8524,7 @@ ui.on("project-print","click",async()=>{
     await prepareWriting(doc.theme);await document.fonts.ready;
     if(!current()||!canUseMindMapFile()||root.querySelector("dialog[open]"))return;
     const selection=selectionScene(doc,selectedIds,mask??hiddenIds,ranges,projector);
-    ui.printSource.set({title:currentBoardTitle(),theme:doc.theme,all:projector.all(),selection,view:visibleWorld(editor.camera),
+    ui.printSource.set({title:currentBoardTitle(),theme:doc.theme,all:projector.all(),selection,view:printView,
       query:area=>projector.query(area),asset:id=>vault.get(id),current,finish:()=>{
         ui.printSource.set(undefined);
         if(!lifetime.signal.aborted)canvas.focus({preventScroll:true});

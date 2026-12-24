@@ -2,6 +2,7 @@ import {useLayoutEffect,useRef} from "react";
 import {tr} from "../i18n.ts";
 import {mountPrintPreview} from "../print-controller.ts";
 import type {PrintSource} from "../print-artwork.ts";
+import {cropHandles} from "../../features/print-crop.ts";
 import {useView,useWorkspace} from "./Controls.tsx";
 
 export function WorkspacePrint(){
@@ -81,8 +82,24 @@ function PrintDialog({source}:{source:PrintSource}){
         <h2 id="print-pick">{tr("拖框选取打印区域")}</h2>
         <label><input id="print-crop-view" type="checkbox"/> {tr("仅在当前视口框选")}</label>
       </div>
-      <p>{tr("沿框线裁切，保留框内的文字、图片和连线。")}</p>
-      <div id="print-source"><div id="print-crop"/></div>
+      <div className="print-row print-map-tools">
+        <div className="print-row">
+          <button id="print-draw">{tr("框选")}</button>
+          <button id="print-pan">{tr("平移")}</button>
+        </div>
+        <div className="print-row">
+          <button id="print-map-less" aria-label={tr("缩小预览")}>−</button>
+          <button id="print-map-fit" title={tr("适合窗口")}/>
+          <button id="print-map-more" aria-label={tr("放大预览")}>＋</button>
+          <button id="print-map-locate">{tr("定位选区")}</button>
+        </div>
+      </div>
+      <div id="print-source" tabIndex={0} aria-labelledby="print-pick" aria-describedby="print-map-help">
+        <div id="print-crop">
+          {cropHandles.map(handle=><i key={handle} data-edge={handle} aria-hidden="true"/>)}
+        </div>
+      </div>
+      <p id="print-map-help">{tr("滚轮缩放，按住空格拖动画面。拖动选框移动，拖动控制点调整大小。")}</p>
       <div className="print-row">
         <small id="print-crop-empty" hidden>{tr("此范围没有可打印的内容。")}</small>
         <button id="print-cancel">{tr("取消")}</button><button id="print-apply" className="print-primary">{tr("使用此区域")}</button>
