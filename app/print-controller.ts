@@ -2,7 +2,7 @@ import type {Rect} from "../core/geometry.ts";
 import {printPlan,printBatchSize} from "../features/print-layout.ts";
 import {tr} from "./i18n.ts";
 import {smallestType,smallTypePt} from "./print-paper.ts";
-import {PrintArtwork,paddedBounds,inRegion,type PrintSource} from "./print-artwork.ts";
+import {PrintArtwork,paddedBounds,inRegion,printExtents,type PrintSource} from "./print-artwork.ts";
 
 export function mountPrintPreview(root:HTMLDialogElement,source:PrintSource){
   const $=<T extends HTMLElement=HTMLElement>(name:string)=>root.querySelector<T>("#print-"+name)!;
@@ -18,15 +18,20 @@ export function mountPrintPreview(root:HTMLDialogElement,source:PrintSource){
   let plan:ReturnType<typeof printPlan>,start=0,end=0,columns=1,rows=1;
   let render:AbortController|undefined,art:PrintArtwork|undefined,ready=false,printing=false,images=false;
   let crop:PrintArtwork|undefined,cropRender:AbortController|undefined;
+  // Only overrides are stored. The DOM is a disposable window on a potentially
+  // very large grid, and can be empty while an image is being prepared.
+  const choices=new Map<number,boolean>();
+  let scroll=[0,0];
   const settings=()=>{
     const [short,long]=select("paper").value.split(",").map(Number);
     const [width,height]=select("orientation").selectedIndex?[short,long]:[long,short];
     return {width,height,margin:number("margin"),overlap:number("overlap")};
   };
-  const area=()=>scope==="crop"?region:scope==="selected"?selected:whole;
+  const area=()=>scope==="crop"?region:scope==="view"?source.view:scope==="selected"?selected:whole;
   const content=()=>scope==="selected"?source.selection:source.all;
   const groups=(clip:Rect)=>scope==="selected"?inRegion(source.selection,clip):source.query(clip);
   const limit=()=>Math.min(printBatchSize,number("limit"));
+  const nextContent=(index:number,scene:PrintSource["all"])=>plan.nextContent(index,printExtents(scene,source.theme,plan.mmPerUnit));
 
   function colors(){
     for(const host of [pages,map]){
@@ -77,18 +82,22 @@ export function mountPrintPreview(root:HTMLDialogElement,source:PrintSource){
     ready=false;submit.disabled=true;status.textContent=message;
     $("caption").textContent="";$("count").textContent="";
   }
-  function refresh(offset=0,keep=false){
+  function refresh(offset=0,change:"layout"|"batch"|"style"="layout"){
     render?.abort();art?.release();
     const job=render=new AbortController();
     const current=art=new PrintArtwork(source);
-    const skipped=new Set(keep?Array.from(pages.querySelectorAll(".skip"),s=>s.getAttribute("data-index")):[]);
-    const scroll=keep?[stage.scrollLeft,stage.scrollTop]:[0,0];
+    if(change==="layout")choices.clear();
+    if(change!=="style"){scroll=[0,0];zoom=1;}
+    else if(ready)scroll=[stage.scrollLeft,stage.scrollTop];
     pages.replaceChildren();
     ready=false;submit.disabled=true;images=false;
+    first.setCustomValidity("");
+    submit.textContent=tr("打印…");
     $("caption").textContent="";$("count").textContent="";$("tip").textContent="";$("larger").hidden=true;
     $("options").hidden=mode!=="tiles";
     $("reframe").hidden=scope!=="crop";
-    $("scope-hint").textContent=scope==="all"?tr("包括屏幕外的可见对象。"):scope==="crop"?tr("穿过边界的内容沿框线裁切。"):tr("只打印已选中的可见内容。");
+    $("scope-hint").textContent=scope==="all"?tr("包括屏幕外的可见对象。"):scope==="crop"?tr("穿过边界的内容沿框线裁切。"):
+      scope==="view"?tr("按打开预览时的画布视野裁切。"):tr("只打印已选中的可见内容。");
     for(const b of root.querySelectorAll<HTMLButtonElement>("#print-scope button,#print-mode button"))
       b.setAttribute("aria-pressed",String(b.value===mode||b.value===scope));
     const bounds=area();
@@ -114,16 +123,17 @@ export function mountPrintPreview(root:HTMLDialogElement,source:PrintSource){
       pages.style.setProperty("--w",width+"mm");pages.style.setProperty("--h",height+"mm");
       pages.style.setProperty("--mx",margin/width*100+"%");pages.style.setProperty("--my",margin/height*100+"%");
       pages.style.gridTemplateColumns="repeat("+columns+",1fr)";
-      if(!keep)zoom=1;
       fit();
       const {mmPerUnit}=plan;
       for(let index=start;index<end;index++){
         job.signal.throwIfAborted();
-        const tile=plan.page(index),candidates=total===1&&scope!=="crop"?content():groups(tile.clip);
+        const tile=plan.page(index),candidates=total===1&&(scope==="all"||scope==="selected")?content():groups(tile.clip);
+        const active=nextContent(index,candidates)===index;
+        if(total===1&&!active)throw Error(tr("此范围没有可打印的内容。"));
         const sheet=document.createElement("div");
         sheet.className="print-sheet";sheet.dataset.index=String(index);
         sheet.style.aspectRatio=width+"/"+height;
-        const {svg,ppi,files}=await current.render(candidates,tile.clip,"print-"+index+"-",mmPerUnit,mono,job.signal);
+        const {svg,ppi,files}=await current.render(active?candidates:[],tile.clip,"print-"+index+"-",mmPerUnit,mono,job.signal);
         job.signal.throwIfAborted();
         images ||= !!svg.querySelector("image");
         Object.assign(svg.style,{left:tile.left/width*100+"%",top:tile.top/height*100+"%",
@@ -132,10 +142,13 @@ export function mountPrintPreview(root:HTMLDialogElement,source:PrintSource){
         if(files)sheet.dataset.file="yes";
         if(total>1){
           const label=document.createElement("label"),checkbox=document.createElement("input");
-          checkbox.type="checkbox";checkbox.checked=!!candidates.length&&!skipped.has(String(index));
+          checkbox.type="checkbox";checkbox.checked=choices.get(index)??active;
           sheet.classList.toggle("skip",!checkbox.checked);
-          checkbox.onchange=()=>{sheet.classList.toggle("skip",!checkbox.checked);count();};
-          label.append(checkbox,tr("第 ")+(index+1)+tr(" 页")+(candidates.length?"":tr("（空白）")));sheet.append(label);
+          checkbox.onchange=()=>{
+            if(checkbox.checked===active)choices.delete(index);else choices.set(index,checkbox.checked);
+            sheet.classList.toggle("skip",!checkbox.checked);count();
+          };
+          label.append(checkbox,tr("第 ")+(index+1)+tr(" 页")+(active?"":tr("（空白）")));sheet.append(label);
         }
         pages.append(sheet);
         if(!source.current())throw Error(tr("画板已更新，请重新打开打印预览。"));
@@ -205,26 +218,36 @@ export function mountPrintPreview(root:HTMLDialogElement,source:PrintSource){
   $("apply").onclick=()=>{region=draft;picker.close();scope="crop";refresh();};
   $("reframe").onclick=showCrop;
   $("larger").onclick=()=>{mode="tiles";select("ratio").value="budget";refresh();};
-  $("prev").onclick=()=>refresh(start-limit());
-  $("next").onclick=()=>refresh(end);
+  $("prev").onclick=()=>refresh(start-limit(),"batch");
+  $("next").onclick=()=>refresh(end,"batch");
   $("skip").onclick=()=>{
-    const next=plan.nextContent(end,content());
-    if(next===undefined)status.textContent=tr("后面没有可打印的内容。");else refresh(next);
+    const next=nextContent(end,content());
+    if(next===undefined)status.textContent=tr("后面没有可打印的内容。");else refresh(next,"batch");
   };
-  const jump=()=>refresh(Number(first.value)-1);
-  first.onkeydown=e=>{if(e.key==="Enter"){e.preventDefault();jump();}};
+  const jump=()=>{
+    const value=first.value.trim(),page=Number(value);
+    if(!/^\d+$/.test(value)||page<1||page>plan.count){
+      first.setCustomValidity(tr("请输入 1 至 ")+plan.count+tr(" 之间的整数页码。"));
+      first.reportValidity();first.select();return;
+    }
+    refresh(page-1,"batch");
+  };
+  first.oninput=()=>first.setCustomValidity("");
+  first.onkeydown=e=>{if(e.key==="Enter"&&!e.isComposing){e.preventDefault();jump();}};
   $("go").onclick=jump;
-  select("limit").onchange=()=>refresh(start);
+  select("limit").onchange=()=>refresh(start,"batch");
   root.querySelector<HTMLButtonElement>('[value="selected"]')!.disabled=!selected;
+  root.querySelector<HTMLButtonElement>('[value="view"]')!.disabled=!source.query(source.view).length;
   for(const b of root.querySelectorAll<HTMLButtonElement>(".print-bar button"))b.onclick=()=>{
     if(b.parentElement?.id==="print-style"){
       const next=b.value==="mono";
       if(next===mono)return;
       mono=next;colors();
-      if(images||!ready)refresh(start,true);
+      if(images||!ready)refresh(start,"style");
       return;
     }
     if(b.value==="crop")return showCrop();
+    if(b.value===scope||b.value===mode)return;
     if(b.parentElement?.id==="print-scope")scope=b.value;else mode=b.value;
     refresh();
   };
@@ -243,10 +266,11 @@ export function mountPrintPreview(root:HTMLDialogElement,source:PrintSource){
   // the same nodes and their image URLs on both completion and cancellation.
   function before(){
     if(printing||picker.open||!ready||submit.disabled||!check())return;
+    scroll=[stage.scrollLeft,stage.scrollTop];
     printing=true;
     document.body.append(pages);
   }
-  function after(){if(printing){stage.append(pages);printing=false;}}
+  function after(){if(printing){stage.append(pages);stage.scrollTo(scroll[0],scroll[1]);printing=false;}}
   window.addEventListener("beforeprint",before,{signal});
   window.addEventListener("afterprint",after,{signal});
   submit.onclick=()=>{

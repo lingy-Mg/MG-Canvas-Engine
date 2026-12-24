@@ -3,6 +3,7 @@ import {test} from "node:test";
 import {printPlan} from "../features/print-layout.ts";
 import {familyMarks,paperColor} from "../app/print-paper.ts";
 import {contrastRatio} from "../platform/theme.ts";
+import {marqueeHit,pathBounds} from "../scene/board.ts";
 
 const sheet={width:297,height:210,margin:10,overlap:0,scale:1};
 const bounds=(x:number,y:number,w:number,h:number)=>({min:{x,y},max:{x:x+w,y:y+h}});
@@ -62,6 +63,33 @@ test("skip matches clipping with overlap, spanning objects, sparse rows and obje
     if(groups.some(({bounds:b})=>b.min.x<=max.x&&b.max.x>=min.x&&b.min.y<=max.y&&b.max.y>=min.y))next=index;
     assert.equal(plan.nextContent(index,groups),next);
   }
+});
+
+test("connector jumps agree with individual page intersections, even after cropping or reversing a line",()=>{
+  for(const overlap of [0,5,10]){
+    const plan=printPlan(bounds(-980,-700,7100,4400),{...sheet,overlap});
+    for(const [x,y,u,v] of [[-1200,-1040,7200,4510],[7112,-1300,-3200,3824],[-900,3100,5100,-500],
+      [170,-1400,170,5000],[-200,-701,10200,-701],[7200,9000,8200,9500],[200,-901,-2000,10]]){
+      const from={x,y},to={x:u,y:v},pad=2,points=[from,to];
+      const line={id:"wire",bounds:pathBounds(points),picks:[{points}],items:[]};
+      let next;
+      for(let index=plan.count-1;index>=0;index--){
+        const {min,max}=plan.page(index).clip;
+        const clip=bounds(min.x-pad,min.y-pad,max.x-min.x+2*pad,max.y-min.y+2*pad);
+        if(marqueeHit([line],clip).length)next=index;
+        assert.equal(plan.nextContent(index,[{from,to,pad}]),next);
+        assert.equal(plan.nextContent(index,[{from:to,to:from,pad}]),next);
+      }
+    }
+  }
+});
+
+test("a long diagonal reaches the next row without enumerating empty columns",()=>{
+  const plan=printPlan(bounds(0,0,1e9,1e9),{...sheet,overlap:5});
+  const wire={from:{x:0,y:0},to:{x:1e9,y:1e9},pad:1};
+  assert.ok(plan.columns>900000);
+  assert.equal(plan.nextContent(2,[wire]),plan.columns);
+  assert.equal(plan.nextContent(plan.count-1,[wire]),plan.count-1);
 });
 
 test("a sheet budget accounts for overlap and avoids extra rows for a wide diagram",()=>{

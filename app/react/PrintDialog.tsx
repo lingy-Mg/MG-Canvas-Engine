@@ -39,7 +39,8 @@ function PrintDialog({source}:{source:PrintSource}){
       <aside>
         <div className="print-field"><h2 id="print-scope-label">{tr("打印范围")}</h2>
           <div className="print-bar" id="print-scope" role="group" aria-labelledby="print-scope-label">
-            <button value="all">{tr("整张画板")}</button><button value="selected">{tr("选中对象")}</button><button value="crop">{tr("框选区域")}</button>
+            <button value="all">{tr("整张画板")}</button><button value="view">{tr("当前视口")}</button>
+            <button value="selected">{tr("选中对象")}</button><button value="crop">{tr("框选区域")}</button>
           </div>
           <p id="print-scope-hint"/><button id="print-reframe" hidden>{tr("重新框选…")}</button>
         </div>

@@ -8519,7 +8519,7 @@ ui.on("project-print","click",async()=>{
     await prepareWriting(doc.theme);await document.fonts.ready;
     if(!current()||!canUseMindMapFile()||root.querySelector("dialog[open]"))return;
     const selection=selectionScene(doc,selectedIds,mask??hiddenIds,ranges,projector);
-    ui.printSource.set({title:currentBoardTitle(),theme:doc.theme,all:projector.all(),selection,
+    ui.printSource.set({title:currentBoardTitle(),theme:doc.theme,all:projector.all(),selection,view:visibleWorld(editor.camera),
       query:area=>projector.query(area),asset:id=>vault.get(id),current,finish:()=>{
         ui.printSource.set(undefined);
         if(!lifetime.signal.aborted)canvas.focus({preventScroll:true});

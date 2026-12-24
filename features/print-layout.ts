@@ -1,12 +1,21 @@
-import type {Rect} from "../core/geometry.ts";
+import type {Point,Rect} from "../core/geometry.ts";
 
 // World coordinates in, physical millimetres out.
 export const printBatchSize=12;
+export type PrintExtent={bounds:Rect}|{from:Point;to:Point;pad:number};
 type Settings=Readonly<{
   width:number;height:number;margin:number;
   scale:"fit"|number|{columns:number;rows:number}; // 1 means 96 world units per inch
   overlap:number;
 }>;
+
+// Parameter interval of a segment inside a slab, including its stroke.
+function interval(a:number,b:number,min:number,max:number){
+  if(Math.max(a,b)<min||Math.min(a,b)>max)return;
+  if(a===b)return [0,1];
+  const u=(min-a)/(b-a),v=(max-a)/(b-a);
+  return [Math.max(0,Math.min(u,v)),Math.min(1,Math.max(u,v))];
+}
 
 function axis(start:number,end:number,span:number,overlap:number,mmPerUnit:number){
   const length=(end-start)*mmPerUnit,step=span-overlap;
@@ -42,12 +51,38 @@ export function printPlan(area:Rect,{width,height,margin,scale,overlap}:Settings
   const x=axis(min.x,max.x,w,seam,mmPerUnit),y=axis(min.y,max.y,h,seam,mmPerUnit);
   const count=x.count*y.count;
   if(!Number.isSafeInteger(count))throw new RangeError("Too many pages");
+  // Intersect the line with the crop first. In row-major order only the
+  // current row and the next intersected row can contain the earliest hit.
+  function nextLine(start:number,a:Point,b:Point,pad:number){
+    const across=interval(a.x,b.x,min.x-pad,max.x+pad);
+    if(!across)return count;
+    const y0=a.y+(b.y-a.y)*across[0],y1=a.y+(b.y-a.y)*across[1];
+    const [top,bottom]=y.range(Math.min(y0,y1)-pad,Math.max(y0,y1)+pad);
+    const first=Math.max(top,Math.floor(start/x.count));
+    for(let row=first;row<=Math.min(first+1,bottom);row++){
+      const band=y.at(row),down=interval(a.y,b.y,band.min-pad,band.max+pad);
+      if(!down)continue;
+      const t0=Math.max(across[0],down[0]),t1=Math.min(across[1],down[1]);
+      if(t0>t1)continue;
+      const x0=a.x+(b.x-a.x)*t0,x1=a.x+(b.x-a.x)*t1;
+      const [left,right]=x.range(Math.min(x0,x1)-pad,Math.max(x0,x1)+pad);
+      const hit=Math.max(start,row*x.count+left);
+      if(hit<=row*x.count+right)return hit;
+    }
+    return count;
+  }
   // Compute a single window on demand. Never allocate an array the size of the grid.
   return {width,height,columns:x.count,rows:y.count,count,mmPerUnit,
     // Jump across sparse gaps without visiting the intervening sheets.
-    nextContent(start:number,groups:Iterable<{bounds:Rect}>){
+    nextContent(start:number,groups:Iterable<PrintExtent>){
       let next=count;
-      for(const {bounds:b} of groups){
+      for(const part of groups){
+        if("from" in part){
+          next=Math.min(next,nextLine(start,part.from,part.to,part.pad));
+          if(next===start)break;
+          continue;
+        }
+        const b=part.bounds;
         if(b.max.x<min.x||b.min.x>max.x||b.max.y<min.y||b.min.y>max.y)continue;
         const [left,right]=x.range(b.min.x,b.max.x),[top,bottom]=y.range(b.min.y,b.max.y);
         let row=Math.max(top,Math.floor(start/x.count));

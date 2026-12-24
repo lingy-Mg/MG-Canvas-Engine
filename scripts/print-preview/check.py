@@ -2,6 +2,7 @@
 import base64
 from functools import partial
 import importlib
+from itertools import product
 import json
 import os
 from pathlib import Path
@@ -33,7 +34,7 @@ def ready(page):
     assert page.locator("#print-submit").is_enabled(), page.inner_text("#print-status")
 
 
-def pdf(page, name, count, paper=(297, 210), *, mono=False, images=0, pixels=None, vectors=True):
+def pdf(page, name, count, paper=(297, 210), *, mono=False, images=0, pixels=None, vectors=True, svg=False):
     ready(page)
     page.screenshot(path=OUT / f"{name}.png")
     data = page.pdf(path=OUT / f"{name}.pdf", prefer_css_page_size=True, print_background=not mono)
@@ -83,7 +84,9 @@ def pdf(page, name, count, paper=(297, 210), *, mono=False, images=0, pixels=Non
                     assert len(set(raw[::pix.n])) > 32, (name, "lost image tones")
             result.append((text, sheet.get_text("words")))
     assert draws == images and bool(pictures) == bool(images), (name, draws, images)
-    if mono:
+    if mono and svg:
+        assert all(len(set(c)) == 1 for c in colors) and len(colors) >= 4, (name, colors)
+    elif mono:
         assert colors <= {(0, 0, 0), (255, 255, 255)}, (name, colors)
     elif vectors and not name.startswith("selected"):
         assert any(len(set(c)) > 1 for c in colors), (name, colors)
@@ -209,10 +212,52 @@ def sparse(page):
     page.click("#print-skip")
     assert "Last" in pdf(page, "sparse-end", 1)[0][0]
     assert page.input_value("#print-first") == "5567506"
+    for value in ["0", "-1", "1.2", "5567507", ""]:
+        page.fill("#print-first", value)
+        page.press("#print-first", "Enter")
+        assert page.locator("#print-first:invalid").count() == 1
+        assert "Last" in page.inner_text("#print-pages")
     page.fill("#print-first", "1")
     page.press("#print-first", "Enter")
     ready(page)
     assert "First" in page.inner_text("#print-pages")
+
+
+def diagonal(page):
+    wire = {"id": "wire", "kind": "connector", "routing": "straight", "label": "Cross",
+            "from": {"kind": "free", "point": {"x": 0, "y": 0}},
+            "to": {"kind": "free", "point": {"x": 7100, "y": 4400}}}
+    large(page, [wire])
+    assert "49" in page.inner_text("#print-info")
+    assert page.locator(".print-sheet:not(.skip)").evaluate_all("els=>els.map(e=>+e.dataset.index+1)") == [1, 8, 9]
+    pdf(page, "diagonal", 3, vectors=False)
+    with pymupdf.open(OUT / "diagonal.pdf") as doc:
+        for sheet in doc:
+            assert min(sheet.get_pixmap().samples) < 200, sheet.number
+    page.click("#print-skip")
+    ready(page)
+    assert page.input_value("#print-first") == "16"
+    assert "Cross" in page.inner_text("#print-pages")
+
+
+def viewport(page):
+    load(page, dict(format="mg-canvas.project", version=3, title="View", id="view",
+                    objects=[card("Left", -3000, -32), card("Middle", -70, -32), card("Right", 2850, -32)]))
+    page.click("#zoom-in")
+    page.click("#zoom-in")
+    read = "async()=>(await mgCanvasTools.callTool('canvas_read',{})).structuredContent.viewport.bounds"
+    bounds = page.evaluate(read)
+    page.keyboard.press("Control+p")
+    ready(page)
+    page.click("#print-scope [value=view]")
+    text = pdf(page, "viewport", 1)[0][0].strip()
+    assert text == "Middle", text
+    x, y, w, h = map(float, page.locator(".print-sheet>svg").get_attribute("viewBox").split())
+    assert abs(bounds["min"]["x"] - x) + abs(bounds["min"]["y"] - y) < .001
+    assert abs(bounds["max"]["x"] - x - w) + abs(bounds["max"]["y"] - y - h) < .001
+    page.keyboard.press("Escape")
+    page.wait_for_selector("#print-dialog", state="detached")
+    assert page.evaluate(read) == bounds
 
 
 def dense(page):
@@ -230,13 +275,7 @@ def dense(page):
 
 
 def mixed(page):
-    book = json.loads((ROOT / "docs/fixtures/Book-Swap.mgcanvas").read_bytes())
-    png = (ROOT / "docs/images/map-it-out.png").read_bytes()
-    book["assets"] = [dict(id="banner", mime="image/png", pixelWidth=1120, pixelHeight=300,
-                           base64=base64.b64encode(png).decode())]
-    book["objects"].append(dict(id="logo", kind="image", assetId="banner",
-                                at=dict(x=252, y=514), width=448, height=120))
-    load(page, book)
+    load(page, json.loads((OUT / "mixed.mgcanvas").read_bytes()))
     page.evaluate("""() => {
         const revoke=URL.revokeObjectURL.bind(URL);
         window.released=new Set();
@@ -260,9 +299,53 @@ def mixed(page):
     page.click("#print-style [value=mono]")
     assert pdf(page, "mixed-tiles-mono", 3, mono=True, images=2, pixels=opts["pixels"], vectors=False) == tiles[1:]
     assert not page.locator(".print-sheet input").first.is_checked()
+    page.locator(".print-sheet input").last.uncheck()
+    page.evaluate("""() => {
+        document.querySelector('#print-style [value=color]').click();
+        document.querySelector('#print-style [value=mono]').click();
+    }""")
+    ready(page)
+    checks = page.locator(".print-sheet input")
+    assert checks.evaluate_all("els=>els.map(e=>e.checked)") == [False, True, True, False]
+    page.select_option("#print-limit", "2")
+    ready(page)
+    page.click("#print-next")
+    ready(page)
+    assert checks.evaluate_all("els=>els.map(e=>e.checked)") == [True, False]
+    page.click("#print-prev")
+    ready(page)
+    assert checks.evaluate_all("els=>els.map(e=>e.checked)") == [False, True]
+    page.select_option("#print-limit", "4")
+    ready(page)
+    assert pdf(page, "mixed-return", 2, mono=True, images=1, pixels=opts["pixels"], vectors=False) == tiles[1:3]
+    page.select_option("#print-overlap", label="10 mm")
+    ready(page)
+    assert checks.evaluate_all("els=>els.every(e=>e.checked)")
     last = page.locator("#print-pages image").first.get_attribute("href")
     page.keyboard.press("Escape")
     page.wait_for_function("url=>released.has(url)", arg=last)
+
+
+def svg_image(page, styled=False):
+    style = "<style>rect{fill:#008088}</style>" if styled else ""
+    source = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24">'
+              + style + '<rect x="1" y="1" width="22" height="22" fill="#1b55ff"/>'
+              '<circle cx="12" cy="12" r="9" fill="#ffe815"/><path d="M4 18L12 4L20 18Z" fill="#009940"/></svg>')
+    resource = dict(id="icon", mime="image/svg+xml", pixelWidth=24, pixelHeight=24,
+                    base64=base64.b64encode(source.encode()).decode())
+    img = dict(id="logo", kind="image", assetId="icon", at=dict(x=0, y=0), width=650, height=650)
+    load(page, dict(format="mg-canvas.project", version=3, title="SVG", id="diagram",
+                    objects=[card("Label", 0, 710), img], assets=[resource]))
+    page.keyboard.press("Control+p")
+    prefix = "styled-svg" if styled else "icon"
+    color = pdf(page, prefix, 1)
+    page.click("#print-style [value=mono]")
+    assert pdf(page, prefix+"-mono", 1, mono=True, images=int(styled), svg=not styled) == color
+    assert "PPI" not in page.inner_text("#print-caption")
+    if styled:
+        with pymupdf.open(OUT / (prefix+"-mono.pdf")) as doc:
+            image = doc[0].get_image_info()[0]
+            assert image["width"] * 72 / pymupdf.Rect(image["bbox"]).width > 290
 
 
 def pictures(page):
@@ -272,6 +355,35 @@ def pictures(page):
         page.click(f"#print-style [value={mode}]")
         pdf(page, "pictures-"+mode, 1, images=45, pixels=(1500, 1000), mono=mode=="mono", vectors=False)
         assert page.locator("#print-pages image").evaluate_all("els=>new Set(els.map(el=>el.getAttribute('href'))).size") == 22
+
+
+def paper_matrix(page):
+    page.keyboard.press("Control+p")
+    ready(page)
+    page.click("#print-mode [value=tiles]")
+    page.select_option("#print-ratio", label="150%")
+    papers = {"A4": (297, 210), "A3": (420, 297), "Letter": (279.4, 215.9)}
+    for paper, portrait, color, overlap in product(papers, (0, 1), ("color", "mono"), (0, 10)):
+        page.select_option("#print-paper", index=list(papers).index(paper))
+        page.select_option("#print-orientation", index=portrait)
+        page.select_option("#print-overlap", label=f"{overlap} mm")
+        page.click(f"#print-style [value={color}]")
+        ready(page)
+        selected = page.locator(".print-sheet:not(.skip)")
+        images = selected.locator("image").count()
+        assert images
+        size = papers[paper]
+        pdf(page, f"mixed-{paper}-{portrait}-{color}-{overlap}", selected.count(), size[::-1] if portrait else size,
+            mono=color=="mono", images=images, pixels=(1120, 300), vectors=False)
+    for _ in range(4):
+        page.click("#print-more")
+    stage = page.locator("#print-stage")
+    stage.evaluate("s=>s.scrollTo(180,220)")
+    page.pdf(prefer_css_page_size=True)
+    assert stage.evaluate("s=>[s.scrollLeft,s.scrollTop]") == [180, 220]
+    page.click("#print-style [value=color]")
+    ready(page)
+    assert stage.evaluate("s=>[s.scrollLeft,s.scrollTop]") == [180, 220]
 
 
 def desktop(page):
@@ -314,11 +426,13 @@ if __name__ == "__main__":
         print("Chrome", browser.version)
         with browser.new_context(viewport=VIEWPORT) as context:
             exercise(context, (OUT / "preview.html").as_uri(), book_swap)
+        with browser.new_context(viewport=VIEWPORT) as context:
+            exercise(context, (OUT / "mixed.html").as_uri(), paper_matrix)
         with Popen(["node", "scripts/serve.mjs"], cwd=ROOT, text=True, stdout=PIPE, env={**os.environ, "PORT": "0"}) as server:
             try:
                 address = server.stdout.readline().strip().removeprefix("Local preview ")
                 assert address.startswith("http://127.0.0.1:")
-                for case in (architecture, sparse, dense, mixed, pictures):
+                for case in (architecture, sparse, dense, diagonal, viewport, mixed, pictures, svg_image, partial(svg_image, styled=True)):
                     with browser.new_context(viewport=VIEWPORT) as context:
                         exercise(context, address, case)
             finally:

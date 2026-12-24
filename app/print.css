@@ -22,6 +22,7 @@
 .print-field select {width:100%}
 .print-field :is(p,.print-row) {margin-top:8px!important}
 #print-dialog .print-bar {gap:4px;padding:4px;border-radius:10px;background:var(--well)}
+#print-dialog #print-scope {display:grid;grid-template-columns:1fr 1fr}
 #print-dialog .print-bar button {flex:1;padding:6px 2px;font-size:13px;background:transparent;border-color:transparent}
 #print-dialog .print-bar button:hover {background:var(--surface)}
 #print-dialog .print-bar [aria-pressed=true] {background:var(--soft);color:var(--accent-ink);border-color:var(--accent-line);font-weight:650}

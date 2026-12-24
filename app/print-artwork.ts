@@ -1,5 +1,8 @@
 import type {Rect} from "../core/geometry.ts";
-import {groupBounds,type DrawGroup,type Primitive,type Scene} from "../scene/board.ts";
+import {groupBounds,pathBounds,type DrawGroup,type Primitive,type Scene} from "../scene/board.ts";
+import {connectorLabelBounds} from "../scene/connector-labels.ts";
+import type {PrintExtent} from "../features/print-layout.ts";
+import {drawingTheme} from "../renderers/drawing-theme.ts";
 import {localRect,topicPlacement} from "../scene/topic-placement.ts";
 import {tablePrimitives} from "../scene/table-layout.ts";
 import {TopicViewport} from "../renderers/canvas2d/topic-viewport.ts";
@@ -9,7 +12,7 @@ import {PrintImages,type ReadPrintAsset} from "./print-images.ts";
 import {tr} from "./i18n.ts";
 
 export type PrintSource={
-  title:string;theme:string;all:Scene;selection:Scene;query:(area:Rect)=>Scene;
+  title:string;theme:string;all:Scene;selection:Scene;view:Rect;query:(area:Rect)=>Scene;
   asset:ReadPrintAsset;current:()=>boolean;finish:()=>void;
 };
 
@@ -21,6 +24,23 @@ export function paddedBounds(scene:Scene):Rect|undefined{
 }
 export function inRegion(groups:Scene,area:Rect){
   return groups.filter(({bounds:b})=>b.max.x>=area.min.x&&b.min.x<=area.max.x&&b.max.y>=area.min.y&&b.min.y<=area.max.y);
+}
+
+// Long diagonal and elbow connectors can cover millions of empty tiles with
+// their bounding box. Use the actual shaft, heads and the already placed label.
+export function* printExtents(groups:Scene,theme:string,mmPerUnit:number):Generator<PrintExtent>{
+  if(drawingTheme(theme).pen){yield* groups;return;}
+  for(const group of groups){
+    if(group.drawing!=="connector"){yield group;continue;}
+    const line=group.items[0];
+    if(line?.kind!=="path"){yield group;continue;}
+    const caption=connectorLabelBounds(group);
+    if(!caption&&group.items.length>1){yield group;continue;}
+    if(caption)yield {bounds:caption};
+    for(const head of line.arrows?.heads??[])yield {bounds:pathBounds(head)};
+    const shaft=line.arrows?.shaft??line.points,pad=Math.max(line.width/2,.125/mmPerUnit);
+    for(let i=1;i<shaft.length;i++)yield {from:shaft[i-1],to:shaft[i],pad};
+  }
 }
 
 export class PrintArtwork{
@@ -40,6 +60,7 @@ export class PrintArtwork{
   }
   async render(groups:Scene,clip:Rect,prefix:string,mmPerUnit:number,mono:boolean,signal:AbortSignal){
     const byGroup=new Map<DrawGroup,readonly Primitive[]>(),urls=new Map<string,string>();
+    const filters=new Set<string>();
     let ppi=Infinity,files=false;
     const excess=()=>Error(tr("此范围内容过多，请按比例拼页、减少每批页数或框选局部。"));
     if(groups.length>this.remaining)throw excess();
@@ -54,9 +75,10 @@ export class PrintArtwork{
         if(item.kind==="cardText")this.remaining-=item.layout.glyphs.length;
         if(item.kind==="ink")this.remaining-=Math.ceil(item.points.length/10);
         if(item.kind==="image"){
-          const {url,meta}=await this.images.get(item.assetId,mono,signal);
+          const {url,meta,filter}=await this.images.get(item.assetId,mono,signal);
           urls.set(item.assetId,url);
-          if(meta.mime!=="image/svg+xml"||mono)
+          if(filter)filters.add(url);
+          if(meta.mime!=="image/svg+xml")
             ppi=Math.min(ppi,Math.min(meta.pixelWidth/item.box.width,meta.pixelHeight/item.box.height)*25.4/mmPerUnit);
         }
       }
@@ -75,7 +97,10 @@ export class PrintArtwork{
       node.removeAttribute("style");node.style.font=font;
     }
     preparePaper(svg,mmPerUnit);
-    try{await Promise.all([...svg.querySelectorAll("image")].map(node=>node.decode()));}
+    try{await Promise.all([...svg.querySelectorAll("image")].map(node=>{
+      if(filters.has(node.href.baseVal))node.style.filter="grayscale(1)";
+      return node.decode();
+    }));}
     catch{throw Error(tr("无法准备打印图片。"));}
     signal.throwIfAborted();
     return {svg,ppi,files};

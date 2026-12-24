@@ -46,6 +46,10 @@ export function registerConnectorLabel(group:DrawGroup,route:Route,text:Caption)
 }
 export const labelIndexBounds=(g:DrawGroup)=>labels.get(g)?.region??g.bounds;
 export const hasConnectorLabel=(g:DrawGroup)=>labels.has(g);
+export function connectorLabelBounds(group:DrawGroup){
+  const label=labels.get(group),caption=group.items[1];
+  if(label&&caption?.kind==="text")return expand(inkBox(caption,label.ink),2);
+}
 
 function polygonClearance(points:readonly Point[],box:Rect,limit:number):number{
   const sides=points.map((from,i)=>({from,to:points[(i+1)%points.length]}));

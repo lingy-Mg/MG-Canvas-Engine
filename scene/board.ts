@@ -162,7 +162,7 @@ export function mergeBounds(a:Bounds|undefined,b:Bounds):Bounds {
   if (!a) return b;
   return { min:point(Math.min(a.min.x,b.min.x),Math.min(a.min.y,b.min.y)), max:point(Math.max(a.max.x,b.max.x),Math.max(a.max.y,b.max.y)) };
 }
-function pathBounds(points:readonly Point[]):Bounds {
+export function pathBounds(points:readonly Point[]):Bounds {
   let minX=Infinity,minY=Infinity,maxX=-Infinity,maxY=-Infinity;
   for (const p of points) { minX=Math.min(minX,p.x); minY=Math.min(minY,p.y); maxX=Math.max(maxX,p.x); maxY=Math.max(maxY,p.y); }
   return { min:point(minX,minY), max:point(maxX,maxY) };
