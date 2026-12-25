@@ -1,4 +1,5 @@
 import type {FromBoard,ToBoard} from "../obsidian-plugin/src/protocol.ts";
+import {hostShortcut} from "../obsidian-plugin/src/shortcuts.ts";
 import type {WorkspaceMode} from "./workspace-mode.ts";
 import {wikiLinks} from "../obsidian-plugin/board-links.ts";
 import {installBoardPreferences} from "../obsidian-plugin/board-preferences.ts";
@@ -102,6 +103,24 @@ export async function openObsidianPort(port:MessagePort,embedded=false){
         send({type:"changed",revision});
       });
       signal.addEventListener("abort",()=>{off();port.close();},{once:true});
+      if(embedded&&!preview){
+        const capture={capture:true,signal};
+        let composing=false;
+        window.addEventListener("compositionstart",()=>{composing=true;},capture);
+        window.addEventListener("compositionend",()=>{composing=false;},capture);
+        window.addEventListener("keydown",event=>{
+          const shortcut=hostShortcut(event);
+          if(!shortcut||!document.hasFocus()||document.querySelector("dialog[open]"))return;
+          event.stopImmediatePropagation();
+          if(composing)return;
+          event.preventDefault();
+          if(event.repeat)return;
+          try{
+            if(shortcut.key==="w")actions.flush();
+            send(shortcut);
+          }catch(error){fail(error);}
+        },capture);
+      }
       port.onmessage=async({data:msg}:MessageEvent<ToBoard>)=>{
         try{
           if(signal.aborted||generation!==editor.generation)return;

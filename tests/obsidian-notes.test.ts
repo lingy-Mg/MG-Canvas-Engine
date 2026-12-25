@@ -1,6 +1,68 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {canOpenInVault, droppedTargets, excerptByteLimit, exportPath, isVaultDrag, noteExcerpt, noteTarget} from "../obsidian-plugin/src/notes-model.ts";
+import type {TFile} from "obsidian";
+import {insertVaultFiles} from "../obsidian-plugin/src/notes-insert.ts";
+import {canOpenInVault, droppedTargets, excerptByteLimit, exportPath, isVaultDrag, noteExcerpt, noteTarget, visibleCenter} from "../obsidian-plugin/src/notes-model.ts";
+
+test("the picker inserts at the center of the visible frame, in frame coordinates",()=>{
+  const viewport={innerWidth:1080,innerHeight:720};
+  assert.deepEqual(visibleCenter({left:200,right:1000,top:64,bottom:664},viewport),{x:400,y:300});
+  assert.deepEqual(visibleCenter({left:-60,right:880,top:120,bottom:800},viewport),{x:500,y:300});
+  assert.equal(visibleCenter({left:1100,right:1300,top:48,bottom:380},viewport),undefined);
+  assert.equal(visibleCenter({left:0,right:0,top:0,bottom:0},viewport),undefined);
+});
+
+function selectionFixtures() {
+  const files=new Map<string,TFile>();
+  const add=(path:string)=>{
+    const name=path.split("/").at(-1)!;
+    const file={path,name,extension:name.split(".").at(-1)!,stat:{size:4}} as TFile;
+    files.set(path,file);
+    return file;
+  };
+  const events:unknown[][]=[];
+  const bytes=Uint8Array.of(0,1,2,255).buffer;
+  const frame={
+    note(...args:unknown[]){events.push(["note",...args]);},
+    file(...args:unknown[]){events.push(["file",...args]);},
+  };
+  const vault={
+    getFileByPath:(path:string)=>files.get(path)??null,
+    cachedRead:async()=>"# 说明\n**摘要**",
+    readBinary:async()=>bytes,
+  };
+  return {vault,frame,add,events,bytes};
+}
+
+test("picker and drops share Markdown excerpts, exact source paths, image and attachment bytes",async()=>{
+  const {vault,frame,add,events,bytes}=selectionFixtures();
+  add("甲组/说明.md");
+  const note=add("乙组/说明.md"), image=add("图.png"), doc=add("资料/附件.pdf");
+  const center=()=>({x:240,y:190});
+  assert.equal(await insertVaultFiles(vault,frame,[{file:note,subpath:""}],center),undefined);
+  assert.equal(await insertVaultFiles(vault,frame,[{file:image,subpath:""},{file:doc,subpath:""}],center),undefined);
+  assert.deepEqual(events,[
+    ["note",note.path,240,190,"摘要"],
+    ["file",image.path,bytes,240,190],
+    ["file",doc.path,bytes,286,224],
+  ]);
+});
+
+test("late picker reads cannot insert after switching frames or replacing the selected vault file",async()=>{
+  const {vault,frame,add,events,bytes}=selectionFixtures();
+  let active=true;
+  const file=add("报告.pdf"), item={file,subpath:""};
+  const destination=()=>active?{x:120,y:80}:undefined;
+  vault.readBinary=async()=>{active=false;return bytes;};
+  await insertVaultFiles(vault,frame,[item],destination);
+  active=true;
+  vault.readBinary=async()=>{add(file.path);return bytes;};
+  assert.match((await insertVaultFiles(vault,frame,[item],destination))!,/替换/);
+  const note=add("旧笔记.md");
+  vault.cachedRead=async()=>{active=false;return "不应出现在新画板中";};
+  await insertVaultFiles(vault,frame,[{file:note,subpath:""}],destination);
+  assert.deepEqual(events,[]);
+});
 
 test("plain text drags do not trigger vault lookup based on filenames or selected link text",()=>{
   const uri="obsidian://open?vault=Journal&file=Note.md";

@@ -15,6 +15,7 @@ export type ToBoard =
   | {type:"markdown"};
 
 export type BoardSnapshot = {data:ArrayBuffer;revision:number};
+export type HostShortcut = {type:"shortcut";key:"p"|"o"|"w"|"Tab";meta:boolean;shift:boolean};
 export type FromBoard =
   | {type:"ready"}
   | {type:"loaded"}
@@ -22,6 +23,7 @@ export type FromBoard =
   | {type:"mode";mode:"lite"|"pro"}
   | {type:"theme";theme:ThemePreference}
   | PreferenceChange
+  | HostShortcut
   | {type:"save"}
   | ({type:"snapshot";id:number}&BoardSnapshot)
   | {type:"open";link:string}

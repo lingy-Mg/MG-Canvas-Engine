@@ -2,7 +2,7 @@ import {importCanvas,exportCanvas} from "./convert.ts";
 import {readProjectStructure} from "../platform/project-archive.ts";
 import {boardLinks} from "./board-links.ts";
 
-// One conversion per worker. A malformed input never reaches Vault.create().
+// Link scans reuse the worker sequentially. Conversion jobs run in isolation.
 self.onmessage = async ({data:{source,title,links}}) => {
   try {
     if (links) {

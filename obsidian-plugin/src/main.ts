@@ -1,5 +1,5 @@
 import {Notice, Plugin, PluginSettingTab, Setting, TFile, TFolder} from "obsidian";
-import {importCopy, readBoardLinks} from "./interchange.ts";
+import {importCopy, boardLinkReader} from "./interchange.ts";
 import {registerBacklinks} from "./backlinks.ts";
 import {blankBoard} from "./blank.ts";
 import {BOARD_VIEW, BoardView} from "./host-view.ts";
@@ -30,6 +30,7 @@ export default class MapItOut extends Plugin {
     this.addRibbonIcon("layout-dashboard", "新建画板", () => this.create());
     this.addCommand({id: "new-board", name: "新建画板", callback: () => this.create()});
     this.boardAction("save-board", "保存画板", view => void view.save());
+    this.boardAction("insert-vault-file", "插入库内笔记、图片或附件", view => view.insertVaultFile());
     this.boardAction("export-markdown", "导出为 Markdown 笔记", view => view.markdown());
     this.boardAction("export-canvas", "导出为 JSON Canvas 副本", view => view.exportCanvas());
     this.addCommand({id:"import-canvas", name:"从当前 JSON Canvas 导入副本", checkCallback: checking => {
@@ -45,7 +46,7 @@ export default class MapItOut extends Plugin {
         .setIcon("layout-dashboard").onClick(() => this.create(file)));
     }));
     registerNotes(this);
-    registerBacklinks(this, file => readBoardLinks(this, file), {
+    registerBacklinks(this, boardLinkReader(this), {
       aliases:this.settings.noteAliases, save:() => this.persist(),
     });
   }

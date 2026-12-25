@@ -33,6 +33,7 @@ export class BacklinkIndex<F extends FileRef> {
     this.links.set(board, paths);
   }
   remove(board: F) { this.links.delete(board); }
+  paths(board: F): ReadonlySet<string> | undefined { return this.links.get(board); }
 
   rename(from: string, to: string) {
     if (from === to || !from.endsWith(".md") || !to.endsWith(".md")) return;

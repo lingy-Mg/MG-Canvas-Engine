@@ -6,31 +6,59 @@ import type {BoardSnapshot} from "./protocol.ts";
 declare const __CONVERTER_GZIP__: string;
 
 let converter:Promise<Blob> | undefined;
-async function convert(source: string | ArrayBuffer, title: string, links = false): Promise<string | ArrayBuffer | string[]> {
-  const url = URL.createObjectURL(await (converter ??= unpack(__CONVERTER_GZIP__, "text/javascript")));
-  let worker: Worker | undefined;
+async function startWorker() {
+  const url=URL.createObjectURL(await (converter??=unpack(__CONVERTER_GZIP__,"text/javascript")));
+  try { return new Worker(url); }
+  finally { URL.revokeObjectURL(url); }
+}
+
+async function convert(source:string|ArrayBuffer,title:string,scanner?:Worker):Promise<string|ArrayBuffer|string[]> {
+  const job=scanner??await startWorker();
   let timer: number | undefined;
   try {
-    const job = worker = new Worker(url);
     return await new Promise((resolve, reject) => {
       timer = window.setTimeout(() => reject(new Error("画板转换超时")), 60000);
       job.onerror = event => reject(new Error(event.message || "无法加载转换器"));
       job.onmessage = ({data}) => data.error ? reject(new Error(data.error)) : resolve(data.result);
       // An editor snapshot may still be needed for recovery. Never detach it.
-      job.postMessage({source,title,links}, links && source instanceof ArrayBuffer ? [source] : []);
+      job.postMessage({source,title,links:!!scanner}, scanner && source instanceof ArrayBuffer ? [source] : []);
     });
   } finally {
     window.clearTimeout(timer);
-    worker?.terminate();
-    URL.revokeObjectURL(url);
+    job.onmessage=job.onerror=null;
+    if(!scanner)job.terminate();
   }
 }
 
-export async function readBoardLinks(plugin:Plugin, file:TFile) {
-  if (file.stat.size > 72 * 1024 * 1024) throw new Error("画板超过 72 MiB");
-  const result = await convert(await plugin.app.vault.readBinary(file),file.basename,true);
-  if (!Array.isArray(result)) throw new Error("无法读取画板链接");
-  return result;
+// The index scans one file at a time. Reuse the codec during a burst without
+// leaving a permanent worker in an idle vault. Never reuse a failed job.
+export function boardLinkReader(plugin:Plugin) {
+  let idle:Worker|undefined, timer:number|undefined,disposed=false;
+  function release(){
+    window.clearTimeout(timer);
+    idle?.terminate();
+    idle=undefined;
+  }
+  plugin.register(()=>{disposed=true;release();});
+  return async(file:TFile)=>{
+    if(file.stat.size>72*1024*1024)throw new Error("画板超过 72 MiB");
+    const source=await plugin.app.vault.readBinary(file);
+    if(disposed)return [];
+    const scanner=idle??await startWorker();
+    idle=undefined;
+    window.clearTimeout(timer);
+    try {
+      const result=await convert(source,file.basename,scanner);
+      if(!Array.isArray(result))throw new Error("无法读取画板链接");
+      if(!disposed){
+        idle=scanner;
+        timer=window.setTimeout(release,5000);
+      }
+      return result;
+    } finally {
+      if(idle!==scanner)scanner.terminate();
+    }
+  };
 }
 
 export async function importCopy(plugin: Plugin, file: TFile) {

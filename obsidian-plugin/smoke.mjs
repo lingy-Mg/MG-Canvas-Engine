@@ -127,9 +127,11 @@ try {
   await canvasSettings.click();
   assert.equal(await snap.getAttribute("aria-checked"),"true");
   await snap.click();
-  await firstBoard.waitForFunction(()=>document.querySelector("#settings-grid-snap")?.getAttribute("aria-checked")==="false");
+  // A hidden leaf can stop receiving animation frames. Poll from the runner.
+  const peerSnap=()=>firstBoard.locator("#settings-grid-snap").getAttribute("aria-checked");
+  await waitFor(async()=>await peerSnap()==="false");
   await snap.click();
-  await firstBoard.waitForFunction(()=>document.querySelector("#settings-grid-snap")?.getAttribute("aria-checked")==="true");
+  await waitFor(async()=>await peerSnap()==="true");
   await closeSettings.click();
   await page.evaluate(() => window.app.workspace.activeLeaf.detach());
   await page.waitForFunction(path=>window.app.workspace.getActiveFile()?.path===path,example);
@@ -326,6 +328,44 @@ try {
   await page.keyboard.press("Control+z");
   await waitFor(async () => (await labels()).length===0);
   console.log("Identical text drop, paste and independent undo passed");
+  await canvas.focus();
+  await page.keyboard.press("Control+p");
+  await page.locator(".prompt-input:visible").waitFor();
+  assert.equal(await frame.locator("dialog[open]").count(),0);
+  await page.keyboard.press("Escape");
+  await page.locator(".prompt-input:visible").waitFor({state:"hidden"});
+  assert(await command("insert-vault-file"));
+  const picker=page.locator('.prompt-input[placeholder*="搜索笔记"]');
+  await picker.fill(text);
+  await page.locator(".suggestion-item:visible").filter({hasText:text}).first().click();
+  await waitFor(async()=>await count("Plan 2.mgcanvas")===3);
+  const inserted=await read("Plan 2.mgcanvas");
+  assert(JSON.stringify(inserted.document).includes("[["+text+"]]"));
+  assert(await command("rebuild-board-backlinks"));
+  console.log("Host command palette, vault picker and reindex passed");
+  // Refuse just this board's writes in the disposable vault, then retry the
+  // same close shortcut without waiting for the next autosave.
+  await page.evaluate(()=>{
+    const {vault}=window.app, write=vault.modifyBinary;
+    vault.modifyBinary=async function(file,...args) {
+      if(file.path==="Plan 2.mgcanvas")throw new Error("simulated write failure");
+      return write.call(this,file,...args);
+    };
+    window.restoreWrite=()=>{vault.modifyBinary=write;};
+  });
+  await shape(185,180);
+  await canvas.focus();
+  await page.keyboard.press("Control+w");
+  await status.filter({hasText:"simulated write failure"}).waitFor();
+  assert.equal(await count("Plan 2.mgcanvas"),3);
+  assert.equal(await page.evaluate(()=>window.app.workspace.getActiveFile()?.path),"Plan 2.mgcanvas");
+  await page.evaluate(()=>window.restoreWrite());
+  await canvas.focus();
+  await page.keyboard.press("Control+w");
+  await page.waitForFunction(()=>!window.app.workspace.getLeavesOfType("mgcanvas-board")
+    .some(leaf=>leaf.view.file?.path==="Plan 2.mgcanvas"));
+  assert.equal(await count("Plan 2.mgcanvas"),4);
+  console.log("Close shortcut blocked failed write, then saved the latest edit on retry");
 } catch (error) {
   if (page && !page.isClosed()) console.error(await page.evaluate(() => ({
     md:document.querySelector(".workspace-leaf.mod-active .view-content")?.innerText?.slice(0,200),

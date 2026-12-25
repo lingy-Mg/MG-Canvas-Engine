@@ -1,6 +1,7 @@
-import type {BoardSnapshot, FromBoard, ToBoard, PreferenceChange} from "./protocol.ts";
+import type {BoardSnapshot, FromBoard, ToBoard, PreferenceChange, HostShortcut} from "./protocol.ts";
 import type {ThemePreference} from "../../platform/theme.ts";
 import {unpack} from "./assets.ts";
+import {hostKeyInit} from "./shortcuts.ts";
 
 declare const __WORKBENCH_GZIP__: string;
 
@@ -20,6 +21,7 @@ interface Options {
   onMode?: (mode:"lite" | "pro") => void;
   onChange?: (revision: number) => void;
   onSave?: () => void;
+  onBeforeClose?: () => Promise<boolean>;
   onOpen?: (link: string) => void;
   onMarkdown?: (title: string, text: string) => void;
   onError?: (message: string) => void;
@@ -42,6 +44,7 @@ export class BoardFrame {
   private detach?: MutationObserver;
   private closed = false;
   private exporting = false;
+  private closingShortcut = false;
   private loaded = false;
   private startup: number;
   private options: Options;
@@ -105,6 +108,7 @@ export class BoardFrame {
           if (Number.isSafeInteger(msg.revision) && msg.revision > 0) opts.onChange?.(msg.revision);
           break;
         case "save": opts.onSave?.(); break;
+        case "shortcut": void this.shortcut(msg).catch(error => opts.onError?.(String(error))); break;
         case "snapshot": {
           const pending = this.take(msg.id);
           if (!pending) break;
@@ -124,6 +128,25 @@ export class BoardFrame {
     }
   }
 
+  private async shortcut(msg:HostShortcut) {
+    const init = hostKeyInit(msg);
+    const frame = this.iframe, doc = frame.ownerDocument;
+    const focused = () => !this.closed && frame.isConnected && !frame.inert && doc.hasFocus() && doc.activeElement === frame;
+    if (!init || !focused() || this.closingShortcut) return;
+    if (msg.key === "w") {
+      this.closingShortcut = true;
+      try {
+        if (!await this.options.onBeforeClose?.() || !focused()) return;
+      } finally { this.closingShortcut = false; }
+    }
+    // Obsidian ignores key events while an iframe owns focus. Let its normal
+    // keymap resolve the chord, including vault-specific overrides.
+    frame.blur();
+    const win = doc.defaultView!;
+    const unhandled = doc.body.dispatchEvent(new win.KeyboardEvent("keydown",{...init,view:win}));
+    if (unhandled && doc.activeElement === doc.body && frame.isConnected) frame.focus({preventScroll:true});
+  }
+
   private take(id: number) {
     const pending = this.pending.get(id);
     if (pending) {
@@ -135,7 +158,8 @@ export class BoardFrame {
   }
 
   private send(message: ToBoard) {
-    this.port?.postMessage(message, message.type === "file" ? [message.data] : []);
+    const transfer = message.type === "file" || (message.type === "load" && message.preview);
+    this.port?.postMessage(message, transfer ? [message.data] : []);
   }
 
   snapshot(flush = false): Promise<BoardSnapshot> {

@@ -1,9 +1,9 @@
-import {FileView, Notice, type TFile, type WorkspaceLeaf} from "obsidian";
+import {FileView, Notice, type Menu, type TFile, type WorkspaceLeaf} from "obsidian";
 import type MapItOut from "./main.ts";
 import {BoardFrame} from "./frame.ts";
 import type {PreferenceChange} from "./protocol.ts";
 import {BoardSnapshots} from "./host-snapshots.ts";
-import {bindNoteDrop, exportNote, openNote} from "./notes.ts";
+import {bindNoteDrop, chooseVaultFile, exportNote, openNote} from "./notes.ts";
 import {BoardStorage} from "./storage.ts";
 import {exportCopy} from "./interchange.ts";
 
@@ -24,7 +24,7 @@ class BoardSession {
   private deadline?: number;
   private ready = false;
   private closing?: Promise<void>;
-  private pending?: Promise<void>;
+  private pending?: Promise<boolean>;
   private stale = false;
 
   constructor(view: BoardView, panel: HTMLElement, file: TFile, data: ArrayBuffer) {
@@ -53,6 +53,9 @@ class BoardSession {
         this.report();
       },
       onSave: () => void this.save(),
+      onBeforeClose: async () => {
+        return await this.save() && !this.snapshots.dirty && !this.closing;
+      },
       onOpen: link => void openNote(plugin, this.storage.target, link).catch(error => new Notice(describe(error))),
       onMarkdown: (title, text) => void exportNote(plugin, this.storage.target, title, text)
         .catch(error => new Notice(describe(error))),
@@ -104,9 +107,9 @@ class BoardSession {
   }
 
   // Serialize *captures* too. A slow encoder must not overwrite a later save.
-  save(flush = true): Promise<void> {
-    if (this.closing) return this.closing;
-    if (!this.ready) return Promise.resolve();
+  save(flush = true): Promise<boolean> {
+    if (this.closing) return this.closing.then(() => false);
+    if (!this.ready) return Promise.resolve(false);
     clearTimeout(this.timer);
     this.deadline = undefined;
     const run = () => this.persist(flush);
@@ -115,9 +118,9 @@ class BoardSession {
     return request.finally(() => { if (this.pending === request) this.pending = undefined; });
   }
 
-  private async persist(flush: boolean) {
+  private async persist(flush: boolean): Promise<boolean> {
     const snapshots = this.snapshots;
-    if (!flush && !snapshots.dirty) return;
+    if (!flush && !snapshots.dirty) return true;
     try {
       const snapshot = await snapshots.read(flush).catch(error => {
         // A detached iframe cannot answer. The last archive still goes through
@@ -128,7 +131,7 @@ class BoardSession {
       if (!snapshots.dirty) {
         snapshots.saved(snapshot.revision);
         this.report();
-        return;
+        return true;
       }
       const previous = this.storage.target;
       const file = await this.storage.write(snapshot.data);
@@ -141,9 +144,10 @@ class BoardSession {
       this.frame.saved(snapshot.revision, "");
       this.report();
       if (snapshots.dirty) this.schedule();
+      return true;
     } catch (error) {
-      if (this.closing) return;
-      this.view.status("保存失败 · " + describe(error), true, "重试", () => void this.save());
+      if (!this.closing) this.view.status("保存失败 · " + describe(error), true, "重试", () => void this.save());
+      return false;
     }
   }
 
@@ -187,10 +191,20 @@ export class BoardView extends FileView {
   getIcon() { return "layout-dashboard"; }
   canAcceptExtension(extension: string) { return extension === "mgcanvas"; }
 
+  onPaneMenu(menu:Menu,source:string) {
+    super.onPaneMenu(menu,source);
+    menu.addItem(item=>item.setTitle("插入库内笔记、图片或附件").setIcon("paperclip").onClick(()=>this.insertVaultFile()));
+  }
+
   protected async onOpen() {
     this.contentEl.addClass("mgc-view");
     this.panel = this.contentEl.createDiv({cls: "mgc-panel"});
     this.statusEl = this.contentEl.createDiv({cls: "mgc-status", attr: {role: "status"}});
+    const doc=this.contentEl.ownerDocument;
+    this.registerDomEvent(doc,"visibilitychange",()=>{
+      // Minimized windows can throttle the autosave timer.
+      if(doc.hidden&&this.contentEl.getClientRects().length)void this.session?.save(false);
+    });
     this.plugin.views.add(this);
     this.registerEvent(this.app.vault.on("modify", file => {
       if (this.session?.storage.target === file) void this.session.checkExternal(this.session.storage.target);
@@ -241,6 +255,10 @@ export class BoardView extends FileView {
     this.session?.rename(file);
   }
   async save() { await this.session?.save(); }
+  insertVaultFile() {
+    const session=this.session;
+    if(session)chooseVaultFile(this.plugin,session.frame,session.storage.target);
+  }
   markdown() { this.session?.frame.markdown(); }
   exportCanvas() {
     if (this.session) void exportCopy(this.plugin, this.session.storage.target, this.session.frame.snapshot(true));

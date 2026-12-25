@@ -56,6 +56,14 @@ export const canOpenInVault=(extension:string)=>internalFormats.has(extension.to
 
 export const excerptByteLimit=512*1024;
 
+export function visibleCenter(rect:Pick<DOMRect,"left"|"top"|"right"|"bottom">,
+    viewport:Pick<Window,"innerWidth"|"innerHeight">) {
+  const left=Math.max(0,rect.left), right=Math.min(viewport.innerWidth,rect.right);
+  const top=Math.max(0,rect.top), bottom=Math.min(viewport.innerHeight,rect.bottom);
+  if(left>=right||top>=bottom)return;
+  return {x:(left+right)/2-rect.left,y:(top+bottom)/2-rect.top};
+}
+
 export function noteExcerpt(text:string):string|undefined {
   if(!text||text.length>excerptByteLimit||text.includes("\0"))return;
   const lines=text.replace(/^\uFEFF/,"").split(/\r?\n/);

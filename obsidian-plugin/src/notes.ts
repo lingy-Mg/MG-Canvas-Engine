@@ -1,8 +1,8 @@
-import {Notice, parseLinktext, type Plugin, type TFile} from "obsidian";
-import {MAX_FILE_BYTES} from "../../features/image-assets.ts";
+import {FileView, FuzzySuggestModal, Notice, parseLinktext, type Plugin, type TFile} from "obsidian";
 import type {BoardFrame} from "./frame.ts";
 import {resolveBoardNote} from "./backlinks.ts";
-import {canOpenInVault, droppedTargets, excerptByteLimit, exportPath, isVaultDrag, noteExcerpt, noteTarget} from "./notes-model.ts";
+import {canOpenInVault, droppedTargets, exportPath, isVaultDrag, noteTarget, visibleCenter} from "./notes-model.ts";
+import {insertVaultFiles, type DropItem} from "./notes-insert.ts";
 export {registerNotes} from "./notes-preview.ts";
 
 function resolveNote(plugin:Plugin, board:TFile, link:string, origin?:string) {
@@ -32,39 +32,34 @@ export async function exportNote(plugin:Plugin, board:TFile, title:string, text:
   throw new Error("请清理同名笔记后再试");
 }
 
-type DropItem={file:TFile;subpath:string};
+function reportFailure(message:string|undefined) {
+  if(message)new Notice(message);
+}
 
-async function insertFiles(plugin:Plugin, frame:BoardFrame, items:DropItem[], x:number, y:number, signal:AbortSignal) {
-  const {vault}=plugin.app;
-  let remaining=MAX_FILE_BYTES, placed=0;
-  const failures:string[]=[];
-  for(const {file,subpath} of items){
-    if(signal.aborted)return;
-    const left=x+placed%4*46, top=y+placed%4*34+Math.floor(placed/4)*148;
-    try{
-      if(file.extension.toLowerCase()==="md"){
-        let excerpt:string|undefined;
-        if(file.stat.size<=excerptByteLimit){
-          // Missing or temporarily unavailable text should not lose the link.
-          const text=await vault.cachedRead(file).catch(()=>"");
-          excerpt=noteExcerpt(text);
-        }
-        if(signal.aborted)return;
-        frame.note(file.path+subpath,left,top,excerpt);
-      }else{
-        if(file.stat.size>remaining)throw new Error("本次附件合计超过 48 MiB");
-        const data=await vault.readBinary(file);
-        if(signal.aborted)return;
-        if(data.byteLength>remaining)throw new Error("本次附件合计超过 48 MiB");
-        remaining-=data.byteLength;
-        frame.file(file.path,data,left,top);
-      }
-      placed++;
-    }catch(error){
-      failures.push(file.name+" · "+(error instanceof Error?error.message:String(error)));
+export function chooseVaultFile(plugin:Plugin, frame:BoardFrame, board:TFile) {
+  const {vault,workspace}=plugin.app;
+  const {iframe}=frame;
+  const view=workspace.getActiveViewOfType(FileView);
+  const original=view?.file;
+  if(!view||!original||!view.contentEl.contains(iframe))return;
+  const files=vault.getFiles().filter(file=>file!==board&&file!==original);
+  const picker=new class extends FuzzySuggestModal<TFile> {
+    getItems(){return files;}
+    getItemText(file:TFile){return file.path;}
+    onChooseItem(file:TFile) {
+      void insertVaultFiles(vault,frame,[{file,subpath:""}],()=>{
+        if(workspace.getActiveViewOfType(FileView)!==view||view.file!==original||
+          !iframe.isConnected||iframe.inert||!view.contentEl.contains(iframe)||vault.getFileByPath(board.path)!==board)
+          throw new Error("当前画板已变化，请重新选择");
+        const point=visibleCenter(iframe.getBoundingClientRect(),iframe.ownerDocument.defaultView!);
+        if(!point)throw new Error("请先切回画板");
+        return point;
+      }).then(reportFailure);
     }
-  }
-  if(failures.length&&!signal.aborted)new Notice(failures.length+" 个文件未能插入\n"+failures.slice(0,3).join("\n"));
+  }(plugin.app);
+  picker.setPlaceholder("搜索笔记、图片或附件，插入「"+board.basename+"」");
+  picker.emptyStateText="找不到匹配的库内文件";
+  picker.open();
 }
 
 // Capture file-tree paths before the pointer crosses the sandbox boundary.
@@ -127,7 +122,7 @@ export function bindNoteDrop(plugin:Plugin, frame:BoardFrame, board:TFile) {
     const targets=captured&&links.length<=1?[captured]:
       links.map(link=>resolveNote(plugin,board,link)).filter((item):item is DropItem=>!!item);
     if(!targets.length){new Notice("未找到对应文件，请拖入当前库中的文件或内部链接");return;}
-    void insertFiles(plugin,frame,targets,x,y,signal);
+    void insertVaultFiles(plugin.app.vault,frame,targets,()=>signal.aborted?undefined:{x,y}).then(reportFailure);
   }
   const controller=new AbortController();
   const {signal}=controller;

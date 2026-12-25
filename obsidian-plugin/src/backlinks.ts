@@ -1,5 +1,6 @@
 import {MarkdownView, Modal, Notice, TFile, TFolder, type Plugin} from "obsidian";
 import {BacklinkIndex} from "./backlinks-index.ts";
+import {BacklinkScanner} from "./backlinks-scan.ts";
 
 const indexes = new WeakMap<Plugin, BacklinkIndex<TFile>>();
 type Preferences = {aliases: [string, string][]; save: () => Promise<void>};
@@ -37,8 +38,9 @@ export function registerBacklinks(plugin: Plugin, readLinks: (file: TFile) => Pr
     path => vault.getFileByPath(path), preferences.aliases);
   indexes.set(plugin, index);
   const panels = new Map<MarkdownView, HTMLDetailsElement>();
-  const pending = new Set<TFile>(), failed = new Set<TFile>();
-  let disposed = false, scanning = false, started = false;
+  const scanner = new BacklinkScanner(index, plugin.app, readLinks,
+    file => file.extension === "mgcanvas" && vault.getFileByPath(file.path) === file, rebuild);
+  let disposed = false, started = false;
   let refresh: ReturnType<typeof setTimeout> | undefined;
   let dialog: {modal: Modal; note: TFile} | undefined;
 
@@ -71,6 +73,7 @@ export function registerBacklinks(plugin: Plugin, readLinks: (file: TFile) => Pr
       panels.delete(view);
     }
     if (dialog) {
+      const {busy: scanning, failed} = scanner;
       const {note, modal} = dialog;
       const boards = index.boards(note);
       modal.contentEl.empty();
@@ -85,6 +88,8 @@ export function registerBacklinks(plugin: Plugin, readLinks: (file: TFile) => Pr
     if (!started || disposed || refresh !== undefined) return;
     refresh = setTimeout(() => {
       refresh = undefined;
+      const scanning = scanner.busy;
+      if (!scanning) scanner.flush();
       const aliases = index.rebuild(!scanning);
       if (!scanning && JSON.stringify(aliases) !== JSON.stringify(preferences.aliases)) {
         preferences.aliases.length = 0;
@@ -95,58 +100,25 @@ export function registerBacklinks(plugin: Plugin, readLinks: (file: TFile) => Pr
     }, 100);
   }
 
-  // Read at most one full native project at a time. A second modification
-  // during a worker job supersedes that result before it reaches the index.
-  async function scan() {
-    if (scanning || disposed) return;
-    scanning = true;
-    for (const file of pending) {
-      pending.delete(file);
-      try {
-        const links = await readLinks(file);
-        if (disposed) return;
-        if (!pending.has(file) && vault.getFileByPath(file.path) === file) {
-          index.set(file, links);
-          failed.delete(file);
-        }
-      } catch {
-        if (disposed) return;
-        index.remove(file);
-        if (vault.getFileByPath(file.path) === file) failed.add(file);
-      }
-      rebuild();
-    }
-    scanning = false;
-    rebuild();
-  }
-
-  function enqueue(file: TFile) {
-    if (file.extension === "mgcanvas") {
-      pending.add(file);
-      void scan();
-    }
-  }
-
   workspace.onLayoutReady(() => {
     if (disposed) return;
     started = true;
-    for (const file of vault.getFiles()) if (file.extension === "mgcanvas") pending.add(file);
-    void scan();
+    void scanner.start(vault.getFiles());
   });
+  plugin.addCommand({id: "rebuild-board-backlinks", name: "重新索引画板引用", callback: () => {
+    void scanner.start(vault.getFiles(), true);
+    new Notice("已开始重新索引画板引用");
+  }});
   plugin.registerEvent(vault.on("create", file => {
     if (!started || !(file instanceof TFile)) return;
     if (file.extension === "md") rebuild();
-    else enqueue(file);
+    else scanner.update(file);
   }));
   plugin.registerEvent(vault.on("modify", file => {
-    if (started && file instanceof TFile) enqueue(file);
+    if (started && file instanceof TFile) scanner.update(file);
   }));
   plugin.registerEvent(vault.on("delete", file => {
-    if (file instanceof TFile) {
-      pending.delete(file);
-      failed.delete(file);
-      index.remove(file);
-    }
+    if (file instanceof TFile && file.extension === "mgcanvas") scanner.remove(file);
     rebuild();
   }));
   plugin.registerEvent(vault.on("rename", (file, old) => {
@@ -156,7 +128,8 @@ export function registerBacklinks(plugin: Plugin, readLinks: (file: TFile) => Pr
         if (note.path.startsWith(prefix)) index.rename(old + note.path.slice(file.path.length), note.path);
     } else if (file instanceof TFile) {
       index.rename(old, file.path);
-      if (!old.endsWith(".mgcanvas")) enqueue(file);
+      if (file.extension === "mgcanvas") scanner.update(file);
+      else if (old.endsWith(".mgcanvas")) scanner.remove(file);
     }
     rebuild();
   }));
@@ -181,7 +154,7 @@ export function registerBacklinks(plugin: Plugin, readLinks: (file: TFile) => Pr
   plugin.register(() => {
     disposed = true;
     clearTimeout(refresh);
-    pending.clear();
+    scanner.dispose();
     dialog?.modal.close();
     indexes.delete(plugin);
     for (const panel of panels.values()) panel.remove();
