@@ -30,6 +30,8 @@
 
 Windows 在本地 NTFS 上保存符合布局要求的 ZIP 工程时，若资源未变，只传输 `board.json` 并改写 ZIP 尾部。写入前同步 `.mgcanvas-tail`，重新打开工程时用它检查或回滚中断的写入。自动恢复仍从一份独立的完整快照开始，后续清单更新可追加到同一个恢复文件。资源有变化、另存为或文件不满足增量条件时，使用整包保存。[原生保存](../src-tauri/src/desktop_project.rs) · [ZIP 尾部事务](../src-tauri/src/project_tail.rs)
 
+[画板加密与安全设计](Encryption-Design.md)是待评审提案，涵盖工程、恢复草稿、锁定和明文导出的保护范围。当前版本尚未支持画板密码。
+
 无 EXIF 方向数据的大 PNG 直接请求预览尺寸的位图。PNG 栅格导出继续使用原有的取样流程，工程导出保留原图字节。淘汰离屏画布时释放其像素存储。[取样与释放](../app/image-cache.ts) · [离屏画布](../renderers/canvas2d/camera-raster.ts)
 
 同一脑图主题表最多复用最近四组布局参数。撤销到较早的参数时重新计算布局，派生图元随对应布局释放。[脑图布局](../features/mindmap-layout.ts) · [场景图元](../scene/board.ts)
