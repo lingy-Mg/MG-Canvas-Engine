@@ -29,7 +29,7 @@ test("commands from the toolbar, custom shortcuts and overflow use the same mode
   const ui=new WorkspaceUI(),actions:string[]=[];
   assert.deepEqual(liteDock.order,["sticky","shapes","connect","mind","ink"]);
   const basic=["tool-select",...liteDock.order.map(k=>"tool-"+k),"tool-image","save","project-export-png","redo"];
-  const advanced=["tool-table","place-table","tool-calendar","tool-calculator","tool-gantt","place-task-gantt","tool-document",
+  const advanced=["tool-table","place-table","tool-calendar","tool-calculator","tool-timer","tool-gantt","place-task-gantt","tool-document",
     "tool-path","tool-section","tool-interactions","tool-unknown","convert-markdown","import-markdown","add-section",
     "mind-add-time","toggle-layers","shortcut-settings","path-edit","wrap-section"];
   for(const key of [...basic,...advanced]){

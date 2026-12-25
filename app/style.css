@@ -1272,13 +1272,14 @@ input.desktop-file-name{width:280px;user-select:text;background:var(--surface);b
   border-radius:12px;color:var(--text);box-shadow:var(--toolbar-shadow)
 }
 #table-options{
-  --chooser-width:min(448px,100vw - 16px);
+  --chooser-width:min(556px,100vw - 16px);
   width:var(--chooser-width);bottom:var(--table-bottom);max-height:calc(100dvh - var(--table-bottom) - 8px);
   left:clamp(8px,var(--table-anchor) - var(--chooser-width) / 2,100vw - var(--chooser-width) - 8px);
   padding:7px;overflow:auto;overscroll-behavior:contain
 }
-#table-options:is(:popover-open,[data-popup-open]){display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px}
-@media(max-width:420px){#table-options:is(:popover-open,[data-popup-open]){grid-template-columns:repeat(2,minmax(0,1fr))}}
+#table-options:is(:popover-open,[data-popup-open]){display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:4px}
+@media(max-width:510px){#table-options:is(:popover-open,[data-popup-open]){grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:320px){#table-options:is(:popover-open,[data-popup-open]){grid-template-columns:repeat(2,minmax(0,1fr))}}
 #table-options button,#calendar-editor button{
   display:flex;align-items:center;gap:9px;padding:7px 12px;font:inherit;border:0;cursor:pointer;border-radius:7px;background:transparent;color:var(--text)
 }

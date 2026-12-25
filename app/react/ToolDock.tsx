@@ -11,7 +11,7 @@ import {gridColumnChoices} from "../mind-structure-options.ts";
 import {HeaderGlyph} from "./HeaderCanvasActions.tsx";
 
 function TableOptions(){
-  return <div id="table-options" {...autoPopup} role="group" aria-label={tr("表格、甘特图、日历与计算卡片")}>
+  return <div id="table-options" {...autoPopup} role="group" aria-label={tr("表格、甘特图、日历、计算卡片与计时器")}>
     <Control as="button" id="place-table" type="button" aria-label={tr("表格")}>
       <svg aria-hidden="true" viewBox="0 0 64 40">
         <rect x="3" y="3" width="58" height="34" rx="4"/>
@@ -44,6 +44,14 @@ function TableOptions(){
         <path className="sample-bars" d="M48 13h2m-2 9h2m-5 7h5"/>
       </svg>
       <strong>{tr("计算卡片")}</strong><small>{tr("逐行计算")}</small>
+    </Control>
+    <Control as="button" id="tool-timer" type="button" aria-label={tr("计时器")}>
+      <svg aria-hidden="true" viewBox="0 0 64 40">
+        <path d="M27 3h10m-5 0v6m10 4 4-4M32 9a14 14 0 1 1 0 28 14 14 0 1 1 0-28Z"/>
+        <path d="M32 14v9l6 3" stroke="var(--brand)" strokeWidth="2.5"/>
+        <circle cx="32" cy="23" r="2"/>
+      </svg>
+      <strong>{tr("计时器")}</strong><small>{tr("正计时与倒计时")}</small>
     </Control>
     <Control as="button" id="place-task-gantt" type="button">{tr("插入甘特图 · 全板任务")}</Control>
     <Control as="button" id="board-gantt" type="button">{tr("查看全板甘特图")}</Control>

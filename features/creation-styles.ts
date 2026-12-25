@@ -36,7 +36,7 @@ export function styleKey(item:BoardObject):StyleKey|undefined{
     case "shape":return item.shape;
     case "path":return item.closed?"closedPath":"path";
     case "ink":return item.brushVersion===NOTE_BRUSH_VERSION?undefined:item.brushVersion===HIGHLIGHTER_BRUSH_VERSION?"highlighter":"pen";
-    case "attachment":return;
+    case "timer":case "attachment":return;
     default:return item.kind;
   }
 }
@@ -72,7 +72,7 @@ export function captureStyle(item:BoardObject,cell?:{row:number;col:number}):Cre
       const {routing,stroke,strokeWidth,linePattern,arrow,arrowhead,labelFontSize,labelFontWeight}=item;
       return {connector:{routing,stroke,strokeWidth,linePattern,arrow,arrowhead,labelFontSize,labelFontWeight}};
     }
-    case "attachment":return {};
+    case "timer":case "attachment":return {};
   }
 }
 

@@ -1,6 +1,80 @@
 import assert from "node:assert/strict";
 import {test} from "node:test";
-import {canAdjust,clockText,countdownFields,maxCountdown,minute,parseCountdown,reading,startRound,stepCountdown,updateRound} from "../app/workspace-timer.ts";
+import {readFileSync} from "node:fs";
+import {assertDocument,type BoardDocument} from "../core/document.ts";
+import {localToWorld} from "../core/geometry.ts";
+import {timerDefaults,type TimerObject} from "../core/timer.ts";
+import {captureClipboard,decodeClipboard,encodeClipboard,pasteClipboard} from "../features/clipboard.ts";
+import {captureStyle,styleKey} from "../features/creation-styles.ts";
+import {deleteBoardSelection} from "../features/flow.ts";
+import {AssetVault} from "../features/image-assets.ts";
+import {hasFont} from "../features/object-font.ts";
+import {minimumTimerBox} from "../features/placement.ts";
+import {encodeBoardMarkdown} from "../platform/board-markdown.ts";
+import {decodeProject,encodeProject} from "../platform/project.ts";
+import {encodeProjectArchive,readProjectArchive} from "../platform/project-archive.ts";
+import {checkedHead} from "../platform/workspace-store.ts";
+import {buildScene} from "../scene/board.ts";
+import {timerFace,timerHit} from "../scene/timer-layout.ts";
+import {EditorSession} from "../session/editor.ts";
+import {resizeObject} from "../session/resize.ts";
+import {canAdjust,clockText,countdownFields,maxCountdown,minute,parseCountdown,reading,startRound,stepCountdown,updateRound} from "../features/timer.ts";
+
+const card:TimerObject={...timerDefaults,id:"time",kind:"timer",at:{x:-80,y:60},audible:false,seconds:215};
+const board:BoardDocument={id:"board",theme:"paper",schemaVersion:14,order:[card.id],objects:{time:card},assets:{}};
+const camera={zoom:1.5,offset:{x:30,y:80}},vault=new AssetVault();
+
+test("timer boards store configuration alone and reject scripts, task links and live state",async()=>{
+  assertDocument(board);
+  assert.equal(hasFont(card),false);
+  assert.equal(styleKey(card),undefined);assert.deepEqual(captureStyle(card),{});
+  for(const fields of [{phase:"running"},{elapsed:42},{origin:99},{interaction:{}},{taskLinks:[]},
+    {mode:"clock"},{seconds:0},{seconds:6000},{seconds:1.2},{audible:"true"}]){
+    assert.throws(()=>assertDocument({...board,objects:{time:{...card,...fields}}}));
+  }
+  assert.throws(()=>assertDocument({...board,schemaVersion:13}));
+  assert.throws(()=>assertDocument({...board,objects:{},order:[]}));
+  for(const encoding of ["legacy","editable"] as const)
+    assert.deepEqual(decodeProject(encodeProject(board,vault,{},encoding)).document,board);
+  assert.deepEqual((await readProjectArchive(await encodeProjectArchive(board,vault))).document,board);
+  assert.equal(checkedHead({version:1,token:"token",camera,lineage:14}).lineage,14);
+  assert.match(encodeBoardMarkdown(board,"读书会"),/倒计时 215 秒/);
+  assert(buildScene(board)[0].items.some(p=>p.kind==="text"&&p.text==="03:35"));
+});
+
+test("timer copies get new IDs and coexist with Gantt tasks, grouping, delete and undo",()=>{
+  const data=decodeClipboard(encodeClipboard(captureClipboard(board,[card.id],vault)!))!;
+  for(const name of ["M5X-Flow-Groups","Canvas-Gantt"]){
+    const start=decodeProject(readFileSync(new URL("../docs/fixtures/"+name+".mgcanvas",import.meta.url),"utf8")).document;
+    const editor=new EditorSession(start,camera);
+    assert(pasteClipboard(editor,vault,data));
+    const copy=editor.doc.objects[editor.selection!];
+    assert(copy.kind==="timer"&&copy.id!==card.id);
+    assert.equal(copy.seconds,215);assert.equal(copy.audible,false);
+    assert.equal(editor.doc.schemaVersion,14);
+    if(start.flowGroups)assert.equal(editor.doc.flowGroups!.baseVersion,14);
+    assertDocument(editor.doc);
+    assert(deleteBoardSelection(editor));assert.equal(editor.doc.schemaVersion,start.schemaVersion);
+    editor.undo();assert.equal(editor.doc.schemaVersion,14);assertDocument(editor.doc);
+    editor.redo();assert.equal(editor.doc.schemaVersion,start.schemaVersion);
+  }
+});
+
+test("timer controls use the painted geometry at every size and round phase",()=>{
+  const running=startRound(215000,0);
+  const small=resizeObject(card,"se",{x:-500,y:-500},false)!;
+  assert.equal(small.width,minimumTimerBox.width);assert.equal(small.height,minimumTimerBox.height);
+  for(const item of [card,{...card,...minimumTimerBox,rotation:Math.PI/5},{...card,width:675,height:320}]){
+    for(const round of [undefined,running,updateRound(running,"pause",1000),updateRound(running,"stop",1000),updateRound(running,"tick",215000)]){
+      const {controls}=timerFace(item,round);
+      for(const c of controls){
+        const point=localToWorld({x:c.x+c.width/2,y:c.y+c.height/2},item);
+        assert.equal(timerHit(item,point,round),c.command);
+      }
+      assert.equal(timerHit(item,localToWorld({x:10,y:12},item),round),undefined);
+    }
+  }
+});
 
 test("pasted countdowns accept localized numbers without truncating invalid times",()=>{
   assert.deepEqual(parseCountdown(" ０３：０８ "),{minutes:"03",seconds:"08"});

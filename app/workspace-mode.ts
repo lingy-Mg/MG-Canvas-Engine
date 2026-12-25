@@ -34,7 +34,7 @@ export function liteCommand(id:string){
 // Used only at creation entry points. Never filter an opened document,
 // a history operation, a renderer or a running board by object type.
 export function professionalObject(item:BoardObject){
-  return !!item.interaction||!!item.taskLinks?.length||item.kind==="gantt"||item.kind==="table"||item.kind==="calendar"||item.kind==="section"||
+  return !!item.interaction||!!item.taskLinks?.length||item.kind==="gantt"||item.kind==="table"||item.kind==="calendar"||item.kind==="timer"||item.kind==="section"||
     item.kind==="path"||item.kind==="attachment"||item.kind==="shape"&&(item.content?.kind==="markdown"||item.content?.kind==="calculator");
 }
 

@@ -22,6 +22,9 @@ function optionDictionary(controls){
     ...families.flatMap(f=>[f.label,...f.modes.map(m=>m.name)]),
     ...library.flatMap(({label,category,kind,variant})=>[label,category,...Object.values(layoutsFor(kind,variant))]),
   ]:[
+    "计时器","倒计时","正计时","开始倒计时","开始正计时","设置时长","提醒音开","提醒音关"," 分钟",
+    "重置","时间到","停止倒计时？","停止正计时？","取消","确认停止","再来一轮","再加 1 分钟","完成",
+    "共 ","已暂停","继续","暂停","停止",
     ...Object.values(texPackages).flat(),...Object.values(fontChoices).map(f=>f.label),
     ...drawingThemes.map(t=>t.label),...Object.values(styleNames),
     ...noteColors.map(c=>c.name),...inkColors.map(([name])=>name),

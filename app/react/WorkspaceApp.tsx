@@ -17,6 +17,7 @@ import {LatexDialog} from "./LatexSettings.tsx";
 import {WorkspaceDialogs} from "./WorkspaceDialogs.tsx";
 import {PngExportDialog} from "./PngExportDialog.tsx";
 import {WorkspacePrint} from "./PrintDialog.tsx";
+import {TimerControls} from "./WorkspaceTimer.tsx";
 import {NativeCanvasControls} from "./NativeCanvasControls.tsx";
 import {FrameMeterDisplay,HeaderGlyph} from "./HeaderCanvasActions.tsx";
 import {DesktopHistory,DesktopWorkspaceChrome} from "./DesktopWorkspaceChrome.tsx";
@@ -131,6 +132,7 @@ export function WorkspaceApp({source}:{source:WorkspaceSource}){
         <Control as="output" id="flow-help" className="flow-help" aria-live="polite" hidden/>
         <ToolDock phoneMenus={android}/>
         <Control id="empty-board-hint" hidden aria-hidden="true"/>
+        <TimerControls/>
         <ObjectEditingLayer/>
         <MindOutlineWorkbench desktop={desktop&&!phone}/>
         <InlineElementNote/>

@@ -101,7 +101,7 @@ function DockEditor(){
     return <button key={id} type="button" className="view-snap" role="switch" aria-checked={visible}
       data-option={id} onClick={()=>change({hidden:setDockVisible(hidden,[id],!visible)})}>
       <HeaderGlyph name={icon}/><span>{label}
-        {id==="table"&&<small>{tr("含甘特图、日历")}</small>}
+        {id==="table"&&<small>{tr("含甘特图、日历、计算卡片与计时器")}</small>}
         {android&&id==="element-notes"&&<small>{tr("仅平板底栏")}</small>}
       </span>
       <span className="view-switch" aria-hidden="true"/>

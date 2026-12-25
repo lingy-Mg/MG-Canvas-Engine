@@ -5,6 +5,7 @@ import type {SaveSnapshot} from "./store.ts";
 
 const legacyKey="mg-canvas-engine:m1:board";
 const keys={
+  timer:legacyKey+":protected-timer-v14",
   gantt:legacyKey+":protected-gantt-v13",
   holidays:legacyKey+":protected-holidays-v12",
   calendar:legacyKey+":protected-calendar-v11",
@@ -22,8 +23,8 @@ const keys={
   fallback:legacyKey,
 };
 const legacySlots=["indexed","fallback"] as const;
-const versionedSlots=[[13,"gantt"],[12,"holidays"],[11,"calendar"],[10,"scripted"],[9,"interactions"],[8,"objects"],[7,"section"],[6,"table"],[5,"group"],[4,"curve"],[3,"path"],[2,"ink"]] as const;
-const protectedSlots=["gantt","holidays","calendar","scripted","interactions","objects","section","table","group","curve","path","ink","protected"] as const;
+const versionedSlots=[[14,"timer"],[13,"gantt"],[12,"holidays"],[11,"calendar"],[10,"scripted"],[9,"interactions"],[8,"objects"],[7,"section"],[6,"table"],[5,"group"],[4,"curve"],[3,"path"],[2,"ink"]] as const;
+const protectedSlots=["timer","gantt","holidays","calendar","scripted","interactions","objects","section","table","group","curve","path","ink","protected"] as const;
 const copyOrder=[...protectedSlots,...legacySlots];
 export type CopySlot=keyof typeof keys;
 export type ProtectedSlot=typeof protectedSlots[number];

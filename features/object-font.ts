@@ -17,7 +17,7 @@ export function mindFontTopics(map:MindMap,topicId:Id,scope:MindFontScope):Topic
 }
 
 export function hasFont(item:BoardObject){
-  return item.kind!=="image"&&item.kind!=="attachment"&&item.kind!=="ink"&&item.kind!=="path";
+  return item.kind!=="image"&&item.kind!=="attachment"&&item.kind!=="ink"&&item.kind!=="path"&&item.kind!=="timer";
 }
 
 /** A map selection covers all topics, including folded branches. A topic selection is explicit. */

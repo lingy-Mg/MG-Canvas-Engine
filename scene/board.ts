@@ -14,6 +14,7 @@ import {attachmentHeader,attachmentDownloadBox} from "./attachment.ts";
 export {attachmentDownloadBox};
 import {cardLayout} from "../features/card-content.ts";
 import type {CardLayout} from "../features/card-content.ts";
+import {timerGroup} from "./timer-layout.ts";
 import {calendarLayout} from "./calendar-layout.ts";
 import {tablePrimitives} from "./table-layout.ts";
 import type {TableObject} from "../core/table.ts";
@@ -408,6 +409,9 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
         if(tracks.length)registerTimelinePicks(group,tracks,dateBoxes);
         topicGeometry.set(local,{id,theme:object.theme,skin:object.skin,colors:object.branchColors,group,branchCount,branchBounds});groups.push(placeTopics(group,object.origin,object.boardTransform));
       }
+      continue;
+    } else if (object.kind === "timer") {
+      groups.push(timerGroup(object));
       continue;
     } else if (object.kind === "calendar") {
       const calendar=calendarLayout(object);

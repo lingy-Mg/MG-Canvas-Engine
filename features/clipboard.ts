@@ -130,7 +130,7 @@ export function selectionDocument(doc:BoardDocument,selected:readonly Id[],hidde
       return host===r.id?r:{...r,id:host};
     });
   }
-  if(doc.schemaVersion===13)pruneLinks(objects);
+  if(doc.schemaVersion>=13)pruneLinks(objects);
   const baseVersion=contentVersion(Object.values(objects));
   return portableAutomation(doc,{
     ...organization(baseVersion,objects,members),id:"clipboard-fragment",theme:doc.theme,order,objects,assets,

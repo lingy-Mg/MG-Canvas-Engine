@@ -17,6 +17,7 @@ import {validWork,validInteraction} from "./interactions.ts";
 import type {Work,Interaction} from "./interactions.ts";
 export {isId} from "./id.ts";
 import {checkLinks,validTaskMembers,type TaskMember} from "./task-links.ts";
+import {validTimer,type TimerObject} from "./timer.ts";
 import {validCalendar,type CalendarObject} from "./calendar.ts";
 import {MAX_CARD_TEXT,validCardStyle} from "./card.ts";
 import type {CardStyle} from "./card.ts";
@@ -118,7 +119,7 @@ export type CubicHandles=Readonly<{out:Point;in:Point}>;
 export type VectorPath = Readonly<{kind:"path";id:Id;at:Point;vertices:readonly Point[];closed:boolean;stroke:string;strokeWidth:number;fill?:string;curves?:Readonly<Record<string,CubicHandles>>}>;
 export const MAX_PATH_VERTICES=4096, MAX_BOARD_PATH_VERTICES=200_000, MAX_PATH_STROKE=64;
 export const MAX_BOARD_INK_SAMPLES = 200_000;
-export type BoardObject = (ShapeObject | TextObject | ImageObject | AttachmentObject | Connector | MindMap | InkObject | VectorPath | TableObject | CalendarObject | CanvasGanttObject | SectionObject)&Readonly<{interaction?:Interaction;taskLinks?:readonly TaskMember[]}>;
+export type BoardObject = (ShapeObject | TextObject | ImageObject | AttachmentObject | Connector | MindMap | InkObject | VectorPath | TableObject | CalendarObject | TimerObject | CanvasGanttObject | SectionObject)&Readonly<{interaction?:Interaction;taskLinks?:readonly TaskMember[]}>;
 export function objectAssetId(item:BoardObject|undefined):Id|undefined{
   return item?.kind==="shape"||item?.kind==="image"||item?.kind==="attachment"?item.assetId:undefined;
 }
@@ -130,7 +131,7 @@ export function objectAssetIds(item:BoardObject|undefined):readonly Id[]{
   const id=objectAssetId(item);
   return id?[id]:[];
 }
-export const DOCUMENT_SCHEMA_VERSIONS=[1,2,3,4,5,6,7,8,9,10,11,12,13] as const;
+export const DOCUMENT_SCHEMA_VERSIONS=[1,2,3,4,5,6,7,8,9,10,11,12,13,14] as const;
 export type ObjectVersion=Exclude<typeof DOCUMENT_SCHEMA_VERSIONS[number],5|8>;
 export type GroupMembers=Readonly<Record<Id,readonly Id[]>>;
 export type FlowGroups=Readonly<{baseVersion:ObjectVersion;members:GroupMembers}>;
@@ -159,7 +160,9 @@ function hasWork(topics:MindMap["topics"]){
 export function contentVersion(objects:Iterable<BoardObject>):ObjectVersion{
   let version:ObjectVersion=1;
   for(const item of objects){
-    if(item.kind==="gantt"||item.taskLinks)return 13;
+    if(item.kind==="timer")return 14;
+    if(item.kind==="gantt"||item.taskLinks)version=13;
+    if(version===13)continue;
     if(item.kind==="calendar"){
       if(item.holidays!==undefined){version=12;continue;}
       if(version<11)version=11;continue;
@@ -493,7 +496,7 @@ function validateStructure(input: unknown,owned=false): readonly ValidationIssue
   }
   let inkSamples=0,pathVertices=0,hasCurves=false,hasTable=false,hasSection=false;
   const linked=input.schemaVersion>=9;
-  let extendedScripts=false,hasCalendar=false,hasHolidayNames=false,hasPlan=false;
+  let extendedScripts=false,hasCalendar=false,hasHolidayNames=false,hasPlan=false,hasTimer=false;
   let interactions=0,scriptBytes=0,work=false;
   const keys=Object.keys(objects);
   for (const id of keys) {
@@ -547,6 +550,10 @@ function validateStructure(input: unknown,owned=false): readonly ValidationIssue
           ("heightMode" in obj && obj.heightMode!=="fixed") || ("background" in obj && !isHexPaint(obj.background)) ||
           ("colorMode" in obj && !inList(obj.colorMode,["auto","custom"])) || ("fontFamily" in obj && !isTextFamily(obj.fontFamily)) ||
           ("fontWeight" in obj && !isTextWeight(obj.fontWeight)) || ("italic" in obj && typeof obj.italic!=="boolean")) add(path,"invalid text object");
+    } else if (obj.kind === "timer") {
+      hasTimer=true;
+      reportUnknownFields(obj,["kind","id","at","width","height","rotation","mode","seconds","audible"],path,add);
+      if(!isBox(obj)||!validTimer(obj)||"interaction" in raw||"taskLinks" in raw)add(path,"计时器设置无效");
     } else if (obj.kind === "calendar") {
       hasCalendar=true;
       if("holidays" in obj)hasHolidayNames=true;
@@ -555,7 +562,7 @@ function validateStructure(input: unknown,owned=false): readonly ValidationIssue
     } else if (obj.kind === "gantt") {
       reportUnknownFields(obj,["kind","id","at","width","height","rotation","title","tasks","range"],path,add);
       hasPlan=true;
-      if(input.schemaVersion!==13||!isBox(obj)||!validGanttTitle(obj.title)||!validGanttTasks(obj.tasks)||
+      if(input.schemaVersion<13||!isBox(obj)||!validGanttTitle(obj.title)||!validGanttTasks(obj.tasks)||
         "range" in obj&&!validGanttRange(obj.range))
         add(path,"甘特图标题、日期、任务层级、依赖或文档版本无效");
     } else if (obj.kind === "table") {
@@ -614,12 +621,13 @@ function validateStructure(input: unknown,owned=false): readonly ValidationIssue
     try{checkLinks(objects as Record<string,BoardObject>);}
     catch(error){add("taskLinks",error instanceof Error?error.message:"任务绑定无效");}
   }
-  if(hasPlan!==(input.schemaVersion===13))add("schemaVersion","任务绑定和画布甘特图使用版本 13");
-  if(!hasPlan&&(hasCalendar!==(input.schemaVersion>=11)||hasHolidayNames!==(input.schemaVersion===12)))
+  if(hasTimer!==(input.schemaVersion===14))add("schemaVersion","计时器使用版本 14");
+  if(!hasTimer&&hasPlan!==(input.schemaVersion===13))add("schemaVersion","任务绑定和画布甘特图使用版本 13");
+  if(!hasTimer&&!hasPlan&&(hasCalendar!==(input.schemaVersion>=11)||hasHolidayNames!==(input.schemaVersion===12)))
     add("schemaVersion","日历使用版本 11，日期标注使用版本 12");
-  if((!hasPlan&&!hasCalendar&&((work||Boolean(interactions))!==linked||extendedScripts!==(input.schemaVersion===10)))||interactions>10000||scriptBytes>2*1024*1024)
+  if((!hasTimer&&!hasPlan&&!hasCalendar&&((work||Boolean(interactions))!==linked||extendedScripts!==(input.schemaVersion===10)))||interactions>10000||scriptBytes>2*1024*1024)
     add("schemaVersion","联动使用版本 9，扩展脚本与表格映射使用版本 10，每板最多一万个控件和 2 MiB 脚本");
-  if(input.schemaVersion>=5)validateOrganization(input,hasPlan?13:hasHolidayNames?12:hasCalendar?11:extendedScripts?10:work||interactions?9:hasSection?7:hasTable?6:hasCurves?4:pathVertices?3:inkSamples?2:1,add);
+  if(input.schemaVersion>=5)validateOrganization(input,hasTimer?14:hasPlan?13:hasHolidayNames?12:hasCalendar?11:extendedScripts?10:work||interactions?9:hasSection?7:hasTable?6:hasCurves?4:pathVertices?3:inkSamples?2:1,add);
   if(input.schemaVersion===4&&!hasCurves)add("schemaVersion","版本 4 必须含有三次贝塞尔段");
   if(input.schemaVersion===3&&pathVertices===0)add("schemaVersion","version 3 requires a vector path");
   if(pathVertices>MAX_BOARD_PATH_VERTICES)add("objects","path vertex budget exceeded");

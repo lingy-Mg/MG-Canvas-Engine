@@ -79,6 +79,7 @@ function flowSection(doc:BoardDocument,shapes:readonly ShapeObject[],links:reado
         case "section":return "区域框「"+inline(item.title||DEFAULT_SECTION_TITLE)+"」";
         case "connector":return "连线「"+inline(item.label||item.id)+"」";
         case "image":return "图片「"+inline(item.id)+"」";
+        case "timer":return item.mode==="countdown"?"倒计时 "+item.seconds+" 秒":"正计时";
         case "calendar":return "日历「"+item.month+"」";
         case "gantt":return "甘特图「"+inline(item.title)+"」";
         case "table":return "表格「"+inline(item.id)+"」";
@@ -187,6 +188,7 @@ export function encodeBoardMarkdown(doc:BoardDocument,title:string,media?:Markdo
     if(item.content.kind==="sticky")return ["### 便签\n\n"+(plainMarkdown(item.label)||"（空白）")];
     return ["### Markdown 文档\n\n"+(item.label.trim()?quoteMarkdown(documentSource(item)):"（空白）")];
   }));
+  section("计时器",positioned.filter(item=>item.kind==="timer").map(item=>item.mode==="countdown"?"倒计时 "+item.seconds+" 秒":"正计时"));
   section("日历",positioned.filter(item=>item.kind==="calendar").map(item=>{
     const days=new Set(Object.keys(item.entries));
     for(const t of item.taskLinks??[])if(t.date)days.add(t.date);

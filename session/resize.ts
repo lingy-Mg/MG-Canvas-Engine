@@ -2,6 +2,7 @@ import {gridPoint,gridSize,localToWorld,worldToScreen} from "../core/geometry.ts
 import type {Box,Camera,Point} from "../core/geometry.ts";
 import {gridTarget,type CanvasGrid} from "../scene/canvas-grid.ts";
 import {isCard,isGantt,type BoardObject,type Id,type TextObject,type VectorPath} from "../core/document.ts";
+import {minimumTimerBox} from "../features/placement.ts";
 import {minimumCalendarBox} from "../features/calendar.ts";
 import {ganttMinimum} from "../features/gantt-chart.ts";
 import {SECTION_MIN} from "../core/section.ts";
@@ -13,11 +14,11 @@ import type {TableDivider} from "../features/table-geometry.ts";
 import {PREVIEW_MIN,previewFormat} from "../features/file-preview.ts";
 export type ResizeSide="n"|"e"|"s"|"w";
 export type ResizeHandle="nw"|"ne"|"sw"|"se"|ResizeSide;
-export type Resizable=Extract<BoardObject,{kind:"shape"|"image"|"table"|"calendar"|"gantt"|"section"|"attachment"}>;
+export type Resizable=Extract<BoardObject,{kind:"shape"|"image"|"table"|"calendar"|"timer"|"gantt"|"section"|"attachment"}>;
 export type ResizeOptions=Readonly<{id:Id;corner:ResizeHandle;lockRatio:boolean}>;
 export type BoxHandle=(ResizeOptions&{groupBox?:Box})|Readonly<{id:Id;rotate:true;groupBox?:Box}>|Readonly<{id:Id;textEdge:TextEdge}>|Readonly<{id:Id;divider:TableDivider}>;
 export const RESIZE_CORNERS:readonly ResizeHandle[]=["nw","ne","sw","se"];
-export const resizable=(item:BoardObject|undefined):item is Resizable=>item?.kind==="shape"||item?.kind==="image"||item?.kind==="table"||item?.kind==="calendar"||item?.kind==="gantt"||item?.kind==="section"||
+export const resizable=(item:BoardObject|undefined):item is Resizable=>item?.kind==="shape"||item?.kind==="image"||item?.kind==="table"||item?.kind==="calendar"||item?.kind==="timer"||item?.kind==="gantt"||item?.kind==="section"||
   item?.kind==="attachment"&&(!!item.web||!!previewFormat(item.name));
 export const rotatable=(item:Resizable)=>item.kind==="shape"||item.kind==="image";
 function signs(corner:ResizeHandle){
@@ -115,7 +116,7 @@ export function resizeAroundOpposite(box:Box,corner:ResizeHandle,delta:Point,loc
 
 function minimumSize(item:Resizable){
   if(isGantt(item))return ganttMinimum;
-  return item.kind==="gantt"?ganttMinimum:item.kind==="calendar"?minimumCalendarBox:item.kind==="attachment"?PREVIEW_MIN:item.kind==="section"?SECTION_MIN:item.kind==="table"?{width:item.cells[0].length*32,height:item.cells.length*24}:
+  return item.kind==="gantt"?ganttMinimum:item.kind==="calendar"?minimumCalendarBox:item.kind==="timer"?minimumTimerBox:item.kind==="attachment"?PREVIEW_MIN:item.kind==="section"?SECTION_MIN:item.kind==="table"?{width:item.cells[0].length*32,height:item.cells.length*24}:
     isCard(item)?{width:minimumCardWidth(item.content.kind),height:48}:{width:8,height:8};
 }
 

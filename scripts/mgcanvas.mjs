@@ -34,7 +34,7 @@ const exits={USAGE:2,INVALID:2,NOT_FOUND:2,TOO_LARGE:2,STALE:3,CONFLICT:3,ID_CON
 const help={protocol:"mgcanvas-cli/1",usage:"node scripts/mgcanvas.mjs COMMAND --file PATH | --session DESCRIPTOR [options]",
   newWithOperations:"new --out PATH --ops FILE|- builds from one operations array, verifies the serialized project and audits layout. Does not overwrite.",
   replay:"replay --file PATH --ops FILE|- [--rev REV] isolates 1–8 previewScript operations. runtime --session DESCRIPTOR [--id OWNER] [--fields a,b] [--trace true|false] reads active state and recent events. Discover setVariables, setProgram, setJSModule, inspectAutomation, previewAutomation and runAutomation via capabilities --script js. Discover defineComponent, renameComponent, insertComponent, inspectComponents, updateComponent, inspectProgram, setEvent, setParameters, setModule, inspectLibrary, inspectApp, syncAppParameters, instantiateApp, layoutApps via capabilities --script app.",
-  commands:flags,operations:diskOperations,read:canvasReadSchema,audit:diskAuditSchema,objectKinds:["shape","connector","mindmap","text","image","attachment","ink","path","table","calendar","gantt","section"],
+  commands:flags,operations:diskOperations,read:canvasReadSchema,audit:diskAuditSchema,objectKinds:["shape","connector","mindmap","text","image","attachment","ink","path","table","calendar","gantt","timer","section"],
   outline:"Board directory by default. --map ID|TITLE reads one level; --branch ID|TITLE reads a subtree. --depth N|all, --ids true, --limit N, --offset N, --rev REV. Markdown is in the markdown field.",
   operationDetails:{
     ...diskOperationDetails,

@@ -6,7 +6,7 @@ import {isCard} from "../core/document.ts";
 import {cardTitle} from "../features/card-content.ts";
 import {DEFAULT_SECTION_TITLE} from "../core/section.ts";
 
-export const kindNames:Record<BoardObject["kind"],string>=localized(()=>({shape:tr("流程节点"),connector:tr("连接线"),mindmap:tr("标准脑图"),text:tr("独立文字"),image:tr("独立图片"),attachment:tr("附件"),ink:tr("手写笔迹"),path:tr("矢量路径"),table:tr("表格"),gantt:tr("甘特图"),calendar:tr("日历"),section:tr("区域框")}));
+export const kindNames:Record<BoardObject["kind"],string>=localized(()=>({shape:tr("流程节点"),connector:tr("连接线"),mindmap:tr("标准脑图"),text:tr("独立文字"),image:tr("独立图片"),attachment:tr("附件"),ink:tr("手写笔迹"),path:tr("矢量路径"),table:tr("表格"),gantt:tr("甘特图"),calendar:tr("日历"),timer:tr("计时器"),section:tr("区域框")}));
 export const LAYER_PAGE_SIZE=180;
 
 /** The first line is a text layer's name. Search the full line even when its caption is shortened. */
@@ -14,6 +14,7 @@ export function layerName(item:BoardObject):string{
   if(isCard(item))return cardTitle(item);
   if(item.kind==="section")return item.title.trim()||DEFAULT_SECTION_TITLE;
   if(item.kind==="gantt")return tr("甘特图")+" · "+item.title;
+  if(item.kind==="timer")return tr("计时器")+" · "+(item.mode==="countdown"?tr("倒计时"):tr("正计时"));
   if(item.kind==="calendar")return tr("日历 · ")+item.month;
   if(item.kind==="table")return tr("表格 · ")+item.cells.length+tr(" 行 × ")+item.cells[0].length+tr(" 列");
   if(item.kind==="shape"||item.kind==="connector")return item.label||kindNames[item.kind];

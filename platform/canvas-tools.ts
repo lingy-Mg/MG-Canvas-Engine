@@ -55,7 +55,7 @@ const updateFields:ToolSchema={type:"object",properties:{at:point,origin:point,w
   description:"Changed native fields only, e.g. {label}, {at:{x,y}} or {text}. To rewire a connector, set from or to to {kind:'anchor',objectId,portId}. For a mind-map port, use the map as objectId, add topicId, and choose east or west. Use canvas_read detail full to inspect other fields."};
 const group={...stableId,description:"Immediate parent group ID from context. Required for a grouped object."};
 const nativeObject:ToolSchema={type:"object",required:["id","kind"],properties:{id:stableId,
-  kind:choice("shape","connector","text","mindmap","ink","image","attachment","path","table","calendar","gantt","section")},
+  kind:choice("shape","connector","text","mindmap","ink","image","attachment","path","table","calendar","gantt","timer","section")},
   description:"Complete native object. Inspect a similar object with detail:full. Supply a fresh id and preserve required geometry and references."};
 const configFields:ToolSchema={type:"object",required:["version","kind"],
   description:"Native Interaction. v1 basic, v2 extended scripts. Standalone components only. V2 script accepts object(name), cell(table,1,1), or first-line bind(object(name).field) with quoted names. Change can watch own value. Use settings.variant, layout, hideLabel, size, feedback. Optional settings.fieldStyle (line/filled/stacked) combines with input variants such as email. Discover styles with canvas_read detail:status script:variants or variants.text."};
@@ -232,7 +232,7 @@ const graph=schemaObject({
 },["nodes","edges"]);
 export const outlineFields={map:text(MAX_TOPIC_LENGTH),branch:text(MAX_TOPIC_LENGTH),depth:index,includeIds:{type:"boolean"}};
 export const canvasReadSchema=schemaObject({scope:choice("board","selection","viewport"),ids,...outlineFields,
-  kind:{...choice("shape","connector","text","mindmap","ink","image","attachment","path","table","calendar","gantt","section","topic","ganttTask","taskLink","cell","group","interaction","binding"),description:"topic, cell, ganttTask, taskLink, binding, interaction and group require detail:context. Read group at board scope for direct members, expanded objectIds and saved lockedIds. Attachment previewFrame checks format and geometry only."},
+  kind:{...choice("shape","connector","text","mindmap","ink","image","attachment","path","table","calendar","gantt","timer","section","topic","ganttTask","taskLink","cell","group","interaction","binding"),description:"topic, cell, ganttTask, taskLink, binding, interaction and group require detail:context. Read group at board scope for direct members, expanded objectIds and saved lockedIds. Attachment previewFrame checks format and geometry only."},
   query:text(256),detail:choice("summary","full","context","outline"),offset:index,limit:{type:"integer",minimum:1,maximum:100},
   baseRevision:{...write.baseRevision,description:"Optional exact document revision from the previous page. A changed document returns STALE."},
 });

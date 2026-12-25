@@ -46,6 +46,7 @@ function title(item:BoardObject):string{
     case "shape":case "connector":return item.label;
     case "text":return item.text;
     case "mindmap":return item.topics[item.rootId].text;
+    case "timer":return item.mode==="countdown"?"倒计时 "+item.seconds+" 秒":"正计时";
     case "calendar":return "日历 "+item.month;
     case "gantt":return item.title;
     case "table":return item.cells[0]?.[0]?.text??"";

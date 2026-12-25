@@ -5,7 +5,7 @@ import {isGantt,type BoardObject} from "../core/document.ts";
 
 const icons:Record<BoardObject["kind"],string>={
   shape:"shapes",connector:"connect",mindmap:"mind",text:"text",image:"image",attachment:"file",
-  ink:"ink-stroke",path:"path",table:"table",gantt:"gantt",calendar:"calendar",section:"section",
+  ink:"ink-stroke",path:"path",table:"table",gantt:"gantt",calendar:"calendar",timer:"timer",section:"section",
 };
 export function propertyIcon(item?:BoardObject){
   if(!item)return "select-all";

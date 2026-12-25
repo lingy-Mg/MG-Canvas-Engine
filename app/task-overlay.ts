@@ -173,7 +173,7 @@ export function taskOverlay(editor:EditorSession,viewport:HTMLElement,canvas:HTM
         if(all||memberOf(o,key))place({id,key});
       }
     }
-    if(editor.doc.schemaVersion===13&&editor.camera.zoom>=.38)for(const id of linked){
+    if(editor.doc.schemaVersion>=13&&editor.camera.zoom>=.38)for(const id of linked){
       const o=editor.doc.objects[id];
       if(o.kind==="gantt"){if(o!==chosen)rows(id,false);}
       else if(o.kind==="mindmap"){
