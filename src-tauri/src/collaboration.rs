@@ -2,6 +2,7 @@
 mod invite;
 mod ports;
 mod preview;
+#[cfg(windows)]
 mod router;
 #[cfg(test)]
 mod tests;
@@ -58,6 +59,7 @@ pub enum Action {
     Open {
         link: String,
     },
+    #[cfg(windows)]
     OpenLocal {
         id: String,
     },
@@ -67,6 +69,7 @@ pub enum Action {
         local_only: bool,
         forward: Option<String>,
     },
+    #[cfg(windows)]
     Mapping {
         id: String,
         enabled: bool,
@@ -139,6 +142,7 @@ enum Event {
     Left {
         peer: u32,
     },
+    #[cfg(windows)]
     Mapping {
         report: router::Report,
     },
@@ -146,8 +150,10 @@ enum Event {
 
 struct Host {
     invite: Invite,
-    port: Arc<ports::Port>,
+    _port: Arc<ports::Port>,
+    #[cfg(windows)]
     events: mpsc::WeakSender<Event>,
+    #[cfg(windows)]
     mapping: Option<mpsc::Sender<bool>>,
 }
 
@@ -195,10 +201,12 @@ impl Sharing {
         *self.invitation.lock().unwrap() = Some(invitation);
     }
 
+    #[cfg(windows)]
     pub fn has_invitation(&self) -> bool {
         self.invitation.lock().unwrap().is_some()
     }
 
+    #[cfg(any(windows, test))]
     pub fn local_member(&self, id: &str) -> Result<Invite, String> {
         self.current(id, |session| {
             session
@@ -241,8 +249,10 @@ impl Sharing {
                                   "manual":forward.map(|f| forwarded(&invite,f))});
                 let host = Host {
                     invite,
-                    port: reservation,
+                    _port: reservation,
+                    #[cfg(windows)]
                     events: events.downgrade(),
+                    #[cfg(windows)]
                     mapping: None,
                 };
                 (
@@ -295,7 +305,9 @@ impl Sharing {
             Action::Cancel => {
                 self.invitation.lock().unwrap().take();
             }
-            Action::Open { .. } | Action::OpenLocal { .. } => return Err(invite::INVALID.into()),
+            Action::Open { .. } => return Err(invite::INVALID.into()),
+            #[cfg(windows)]
+            Action::OpenLocal { .. } => return Err(invite::INVALID.into()),
             Action::Host {
                 id,
                 local_only,
@@ -322,6 +334,7 @@ impl Sharing {
                     Ok(forwarded(&host.invite, forward))
                 })?;
             }
+            #[cfg(windows)]
             Action::Mapping { id, enabled } => {
                 self.current(&id, |session| {
                     let host = session
@@ -330,7 +343,7 @@ impl Sharing {
                         .filter(|h| !h.invite.ips[0].is_loopback())
                         .ok_or("仅网络共享的主持窗口可以设置路由器映射。")?;
                     let tx = host.mapping.get_or_insert_with(|| {
-                        router::spawn(host.invite.clone(), host.port.clone(), host.events.clone())
+                        router::spawn(host.invite.clone(), host._port.clone(), host.events.clone())
                     });
                     tx.try_send(enabled)
                         .map_err(|_| "正在更新路由器映射，请稍后重试。")

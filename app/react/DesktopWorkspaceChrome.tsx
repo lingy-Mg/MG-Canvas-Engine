@@ -1,3 +1,4 @@
+import {AndroidBoards} from "./AndroidBoards.tsx";
 import {localized,tr} from "../i18n.ts";
 import {memo,useEffect,useState} from "react";
 import {getDesktopVersion} from "../desktop-bridge.ts";
@@ -77,9 +78,11 @@ function BrowserCopy({id}:{id:string}){
 }
 
 function BrowserCopies({history}:{history:boolean}){
-  const {hidden}=useView(useWorkspace().control("open"));
+  const ui=useWorkspace(),boards=useView(ui.androidBoards);
+  const {hidden}=useView(ui.control("open"));
   return <section className="desktop-file-section desktop-projects" aria-labelledby="desktop-file-title">
-    {hidden?<div className="desktop-file-empty"><BrandDiagram/><span>{history?tr("没有可恢复的未命名画板。"):tr("新建画板或打开本地工程后，就能在这里继续编辑。")}</span></div>:
+    {ui.android&&<AndroidBoards/>}
+    {hidden?boards.length?null:<div className="desktop-file-empty"><BrandDiagram/><span>{history?tr("没有可恢复的未命名画板。"):tr("新建画板或打开本地工程后，就能在这里继续编辑。")}</span></div>:
     <ul className="desktop-recent-list">
       <BrowserCopy id="open"/>
       {history&&alternateCopyButtons.map(id=><BrowserCopy key={id} id={id}/>)}
@@ -182,8 +185,8 @@ function FileCenterContent({page}:{page:DesktopFilePage}){
         </div>
         <div className="desktop-file-secondary">
           <span className="desktop-file-label">{tr("当前画板")}</span>
-          <DesktopAction command="save" label={ui.android?tr("保存工程副本"):tr("保存")} glyph="save"/>
-          {(ui.windows||ui.offline)&&<DesktopAction command="desktop-save-as" label={tr("另存为…")} glyph="file"/>}
+          <DesktopAction command="save" label={ui.android?tr("保存到应用内"):tr("保存")} glyph="save"/>
+          {(ui.windows||ui.offline||ui.android)&&<DesktopAction command="desktop-save-as" label={tr("另存为…")} glyph="file"/>}
           {lite?<><DesktopAction command="tool-image" label={tr("插入图片")} glyph="image"/>
             <DesktopAction command="project-export-png" label={tr("导出图片")} glyph="upload"/></>:<>
             <DesktopAction command="mind-import-file" label={tr("导入脑图…")} glyph="mind"/>
@@ -296,7 +299,7 @@ export function DesktopWorkspaceChrome({onPreview}:{onPreview?:()=>void}){
       </nav>
       <div className="desktop-toolbar-tools" role="group" aria-label={tr("快捷操作")}>
         {onPreview&&<button className="workspace-command" type="button" onClick={onPreview}>{tr("预览")}</button>}
-        <DesktopAction command="save" label={onPreview?tr("另存为"):ui.android?tr("保存工程副本"):ui.offline?tr("保存到 ")+tr("此浏览器"):tr("保存到工程文件")} glyph="save" icon/>
+        <DesktopAction command="save" label={onPreview?tr("另存为"):ui.android?tr("保存到应用内"):ui.offline?tr("保存到 ")+tr("此浏览器"):tr("保存到工程文件")} glyph="save" icon/>
         <Control as="button" id="desktop-export" className="workspace-command desktop-icon" type="button"
           title={lite?tr("导出图片"):tr("导出")} aria-label={lite?tr("导出图片"):tr("导出")} aria-haspopup="dialog" aria-controls={lite?"png-export-dialog":"desktop-file-center"}><HeaderGlyph name="upload"/></Control>
       </div>
@@ -307,8 +310,9 @@ export function DesktopWorkspaceChrome({onPreview}:{onPreview?:()=>void}){
         <span id={ui.android?"status":undefined} role="status" data-workspace={status["data-workspace"]} className="desktop-save-state" data-tauri-drag-region={ui.windows&&!fullscreen?"":undefined}>{status["data-save-label"]}</span>
       </div>
       <div className="desktop-toolbar-settings" role="group" aria-label={tr("工作台设置")}>
-        {!ui.windows?<Control as="button" id="toggle-layers" className="workspace-command desktop-icon" type="button" aria-label={tr("图层")}
-          title={tr("图层")} aria-controls="layers-panel" aria-expanded="false"><HeaderGlyph name="layers"/></Control>:<ShareButton/>}
+        {!ui.windows&&<Control as="button" id="toggle-layers" className="workspace-command desktop-icon" type="button" aria-label={tr("图层")}
+          title={tr("图层")} aria-controls="layers-panel" aria-expanded="false"><HeaderGlyph name="layers"/></Control>}
+        {(ui.windows||ui.android)&&<ShareButton/>}
         {!ui.android&&<><ZenButton/><FullscreenButton/></>}
         <Control as="button" id="desktop-settings-open" type="button" className="workspace-command desktop-icon"
           aria-label={tr("设置")} title={tr("设置")} aria-controls={lite?"quick-settings":"desktop-settings"} aria-haspopup={lite?undefined:"dialog"}><HeaderGlyph name="settings"/></Control>

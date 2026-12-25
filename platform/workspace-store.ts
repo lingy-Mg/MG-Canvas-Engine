@@ -26,9 +26,9 @@ export type DraftTarget =
   | {kind:"map";mapId:string;id:string;at:Point};
 export type DraftStyle=TextFace&TextPaint&Readonly<{fontSize:number;align:"left"|"center"|"right"}>;
 export type TextDraft = Readonly<{target:DraftTarget;value:string;start:number;end:number;style?:DraftStyle}>;
-export type WorkspaceHead = Readonly<{version:1;token:string;camera:Camera;draft?:TextDraft;lineage?:BoardDocument["schemaVersion"];names?:ProjectNames}>;
+export type WorkspaceHead = Readonly<{version:1;token:string;camera:Camera;draft?:TextDraft;lineage?:BoardDocument["schemaVersion"];names?:ProjectNames;androidBoardId?:string}>;
 export type WorkspaceData = Readonly<{head:WorkspaceHead;project:ProjectPackage}>;
-export type WorkspaceFrame = Readonly<{doc:BoardDocument;vault:AssetVault;camera:Camera;draft?:TextDraft;lineage?:BoardDocument["schemaVersion"];names?:ProjectNames}>;
+export type WorkspaceFrame = Readonly<{doc:BoardDocument;vault:AssetVault;camera:Camera;draft?:TextDraft;lineage?:BoardDocument["schemaVersion"];names?:ProjectNames;androidBoardId?:string}>;
 export type WorkspaceChanges = Readonly<{document:boolean;assets:boolean}>;
 export interface WorkspaceStore {
   read():Promise<WorkspaceData|undefined>;
@@ -53,7 +53,7 @@ function validTarget(t:unknown):t is DraftTarget {
     t.kind==="map"&&isPoint(t.at)&&onGrid(t.at);
 }
 export function checkedHead(value:unknown):WorkspaceHead {
-  if(!isRecord(value)||value.version!==1||!isId(value.token)||!isRecord(value.camera)||!isPoint(value.camera.offset)||
+  if(!isRecord(value)||value.version!==1||value.androidBoardId!==undefined&&!isId(value.androidBoardId)||!isId(value.token)||!isRecord(value.camera)||!isPoint(value.camera.offset)||
     typeof value.camera.zoom!=="number"||!(value.camera.zoom>0&&value.camera.zoom<=ZOOM.max)||
     value.lineage!==undefined&&(typeof value.lineage!=="number"||!DOCUMENT_SCHEMA_VERSIONS.some(version=>version===value.lineage)))throw new Error("自动保存的现场信息无效。");
   const draft=value.draft;
@@ -77,7 +77,7 @@ export function checkedProject(data:unknown,images:unknown):ProjectPackage {
   }
   return {document,assets:images};
 }
-function imageRows(frame:WorkspaceFrame):AssetPayload[] {
+export function imageRows(frame:WorkspaceFrame):AssetPayload[] {
   return Object.keys(frame.doc.assets).map(id=>{
     const row=frame.vault.get(id);if(!row)throw new Error("缺少图片原始数据。");return row;
   });

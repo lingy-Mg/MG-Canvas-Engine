@@ -12,3 +12,8 @@ commands.allow = ["android_clipboard"]
 identifier = "allow-android-sticky-link"
 description = "Allow the foreground Android workbench to open HTTP(S) sticky links."
 commands.allow = ["open_sticky_link"]
+
+[[permission]]
+identifier = "allow-android-collaboration"
+description = "Allow the Android workbench to host and join shared boards."
+commands.allow = ["desktop_share"]

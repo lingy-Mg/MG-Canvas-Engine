@@ -100,6 +100,7 @@ export class WorkspaceUI {
     // Windows loads the active workspace snapshot separately from the preset library.
     this.dockPreferences=new ViewState<DockSettings>(this.desktop?{hidden:[],order:[],layouts:[]}:loadDockPreferences(this.android));
   }
+  readonly androidBoards=new ViewState<readonly import("../../platform/android-boards.ts").AndroidBoard[]>([]);
   readonly shareButton=new ViewState<{caption:string;active?:boolean;panel?:ReactNode}>({caption:tr("共享")});
   readonly frameMeter=new ViewState<FrameMeterView|undefined>(undefined);
   readonly isolation=new ViewState<{path:readonly string[];back:(level?:number)=>void}|undefined>(undefined);

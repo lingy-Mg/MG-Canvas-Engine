@@ -102,9 +102,9 @@ const catalog=localized(()=>([
       {id:"drafts",label:tr("恢复草稿"),terms:"恢复文件 异常退出 找回"},
     ]},
   ]},
-  {id:"share",title:tr("共享"),icon:"people",windowsOnly:true,groups:[
+  {id:"share",title:tr("共享"),icon:"people",groups:[
     {title:tr("加入共享"),items:[
-      {id:"name",label:tr("默认名称"),terms:"多人 协作 昵称 共享名称 用户名 名字"},
+      {id:"name",label:tr("默认名称"),only:["windows","android"],terms:"多人 协作 昵称 共享名称 用户名 名字"},
     ]},
   ]},
 ] as const));
@@ -122,7 +122,7 @@ function buildCatalog(surface:SettingsSurface){
       return {...group,items:available};
     });
     return {...page,groups:groups.filter(group=>group.items.length)};
-  });
+  }).filter(page=>page.groups.length);
 }
 
 type Catalog=Array<{id:SettingsPage;title:string;icon:typeof catalog[number]["icon"];groups:Array<{title:string;items:Setting[]}>}>;

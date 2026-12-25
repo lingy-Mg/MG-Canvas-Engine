@@ -153,7 +153,7 @@ def verify_shared_files(new, invoke):
     print("Verified shared file scroll in both directions, initial and late join, independent cameras and history.")
 
 
-def verify_shared_workbench(context, url, invoke, encoded):
+def install_share_bus(context):
     context.add_init_script("""{
       const label = new URLSearchParams(location.search).get("window") || "";
       if (label.startsWith("project-share-")) {
@@ -193,6 +193,7 @@ def verify_shared_workbench(context, url, invoke, encoded):
           calls.push(kind);
           if (kind === "pending") return id ? {ips:info.ips,port:info.port,localOnly:false,external} : null;
           if (kind === "open") {
+            if (action.link === info.link && /Android/.test(navigator.userAgent)) return info;
             if (action.link !== mapped.link) throw Error();
             window.openedInvitation = action.link;
             return;
@@ -257,6 +258,10 @@ def verify_shared_workbench(context, url, invoke, encoded):
         };
       }
     }""")
+
+
+def verify_shared_workbench(context, url, invoke, encoded):
+    install_share_bus(context)
     errors = []
     context.on("weberror", lambda error: errors.append(str(error.error)))
 

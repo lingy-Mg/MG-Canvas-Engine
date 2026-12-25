@@ -15,6 +15,8 @@ import app.tauri.annotation.ActivityCallback
 import app.tauri.annotation.Command
 import app.tauri.annotation.InvokeArg
 import app.tauri.annotation.TauriPlugin
+import app.tauri.annotation.Permission
+import app.tauri.annotation.PermissionCallback
 import app.tauri.plugin.Invoke
 import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
@@ -60,11 +62,25 @@ class ClipboardFileRequest {
 }
 
 @Keep
-@TauriPlugin
+@TauriPlugin(permissions = [Permission(strings = ["android.permission.ACCESS_LOCAL_NETWORK"], alias = "lan")])
 class AndroidFiles(@Volatile private var activity: Activity) : Plugin(activity) {
   // The plugin can outlive the Activity it was originally created with.
   override fun onResume(activity: AppCompatActivity) {
     this.activity = activity
+  }
+
+  private fun localNetworkGranted() = android.os.Build.VERSION.SDK_INT < 37 ||
+    activity.checkSelfPermission("android.permission.ACCESS_LOCAL_NETWORK") == android.content.pm.PackageManager.PERMISSION_GRANTED
+
+  @Command
+  fun localNetwork(invoke: Invoke) {
+    if (localNetworkGranted()) localNetworkResult(invoke)
+    else requestPermissionForAlias("lan", invoke, "localNetworkResult")
+  }
+
+  @PermissionCallback
+  fun localNetworkResult(invoke: Invoke) {
+    invoke.resolve(JSObject().put("granted", localNetworkGranted()))
   }
 
   private val imageTypes = mapOf("image/png" to "png", "image/jpeg" to "jpg", "image/gif" to "gif",

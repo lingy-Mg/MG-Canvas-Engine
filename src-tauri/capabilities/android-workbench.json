@@ -2,5 +2,5 @@
   "identifier": "android-workbench",
   "platforms": ["android"],
   "webviews": ["main"],
-  "permissions": ["allow-android-export", "allow-android-clipboard", "allow-android-sticky-link"]
+  "permissions": ["allow-android-export", "allow-android-clipboard", "allow-android-sticky-link", "allow-android-collaboration", "core:app:allow-version"]
 }

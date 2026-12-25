@@ -9,6 +9,7 @@ from pathlib import Path
 
 from playwright.sync_api import expect, sync_playwright
 
+from shared_workspace_browser import install_share_bus
 from project_test_utils import project_payload
 from node_editing_browser import canvas_tool, check_node_editing
 
@@ -27,7 +28,9 @@ window.androidClipboardText = null;
 window.androidClipboardHtml = null;
 let staging;
 window.__TAURI_INTERNALS__ = {
-  invoke: async (cmd, {request,text,html} = {}) => {
+  invoke: async (cmd, {request,text,html,action} = {}) => {
+    if (cmd === "desktop_share") return window.shareTest(action);
+    if (cmd === "plugin:app|version") return "0.3.1";
     if (cmd === "android_clipboard") {
       if (typeof text === "string") {
         window.androidClipboardText = text;
@@ -683,7 +686,85 @@ def check_tablet_selection(page, width, height):
     assert canvas_tool(page)["board"]["objectCount"] == 0
 
 
-def check(browser, width, height, pen_only=False, gestures=False, calendar=False, gantt=False, legacy=False, node_editing=False):
+def check_sharing(context, width):
+    def open_panel(page):
+        if page.locator("#phone-menu-open").is_visible():
+            page.locator("#phone-menu-open").tap()
+            page.locator("#phone-menu-share").tap()
+        else:
+            page.locator("#desktop-share").tap()
+        expect(page.locator("#desktop-share-panel")).to_be_visible()
+
+    host, guest = context.new_page(), context.new_page()
+    errors = []
+    context.on("weberror", lambda e: errors.append(str(e.error)))
+    for member, page in enumerate((host, guest)):
+        # Separate recovery keys simulate two devices even though the test bus shares an origin.
+        path = "/index.html" if member else "/host.html"
+        page.goto(ORIGIN + path + "?window=project-share-" + str(member))
+        expect(page.locator("#status:is([data-workspace=ready],[data-workspace=saved])")).to_be_attached()
+        assert not page.evaluate("shareActivity().calls.length")
+    add_input_node(host, "fromHost")
+    add_input_node(guest, "beforeJoin")
+    open_panel(host)
+    expect(host.locator("#share-map,#share-scope")).to_have_count(0)
+    host.locator("#share-host").tap()
+    host.locator("#share-copy").tap()
+    expect(host.locator("#share-copy")).to_contain_text("已复制")
+    link = host.evaluate("window.androidClipboardText")
+    assert link.startswith("mgcanvas://join/")
+    expect(host.locator("#share-add-local")).to_have_count(0)
+    assert "mapping" not in host.evaluate("shareActivity().calls")
+    assert host.evaluate("window.__MGCANVAS_ANDROID_BACK__()")
+    host.locator("#share-roster-toggle").tap()
+    expect(host.locator(".share-invite-actions button")).to_have_count(1)
+    expect(host.locator(".share-invite-actions button")).to_contain_text("复制邀请")
+    host.locator("#share-roster-toggle").tap()
+    open_panel(guest)
+    guest.locator("#share-join-tab").tap()
+    guest.locator("#share-input").fill("invalid")
+    guest.locator(".share-join button").tap()
+    expect(guest.locator(".share-message")).to_be_visible()
+    expect(guest.locator("#share-input")).to_have_attribute("autocapitalize", "none")
+    guest.locator("#share-input").fill("M" + link[1:])
+    guest.locator(".share-join button").tap()
+    expect(guest.locator(".share-replace")).to_be_visible()
+    assert "join" not in guest.evaluate("shareActivity().calls")
+    guest.locator("#share-name").fill("安卓成员")
+    guest.locator("#share-join").tap()
+    expect(guest.locator("#desktop-share-panel")).to_be_hidden()
+    for page in (host, guest):
+        expect(page.locator("#desktop-share")).to_have_text("2 人在线")
+    add_input_node(guest, "fromGuest")
+    for page in (host, guest):
+        page.wait_for_function("""async () => {
+          const state=(await mgCanvasTools.callTool("canvas_read",{})).structuredContent;
+          return state.objects.map(o=>o.id).sort().join() === "fromGuest,fromHost";
+        }""")
+    open_panel(guest)
+    guest.locator("#share-stop").tap()
+    expect(host.locator("#desktop-share")).to_have_text("1 人在线")
+    open_panel(host)
+    host.locator("#share-stop").tap()
+    assert not guest.evaluate("window.exports.length")
+    guest.reload()
+    expect(guest.locator("#status[data-workspace=saved]")).to_be_attached()
+    assert len(canvas_tool(guest)["objects"]) == 2
+    if width <= 720:
+        guest.locator("#phone-menu-open").tap()
+        guest.locator(".android-boards summary:visible").tap()
+    else:
+        guest.locator("#desktop-file").tap()
+    guest.locator(".android-boards button:not([data-remove]):visible").first.tap()
+    guest.wait_for_function("""async () => {
+      const state=(await mgCanvasTools.callTool("canvas_read",{})).structuredContent;
+      return state.objects.length===1 && state.objects[0].id==="beforeJoin";
+    }""")
+    assert not guest.evaluate("window.exports.length")
+    assert not errors, errors
+
+
+def check(browser, width, height, pen_only=False, gestures=False, calendar=False, gantt=False, legacy=False, node_editing=False, sharing=False):
     config = json.loads((ROOT / "src-tauri/tauri.android.conf.json").read_text("utf-8"))
     csp = config["app"]["security"]["csp"]
     # Mirror the nonce Tauri assigns to the editor's style element at runtime.
@@ -691,7 +772,8 @@ def check(browser, width, height, pen_only=False, gestures=False, calendar=False
     csp = csp.replace("style-src 'self'", f"style-src 'self' 'nonce-{nonce}'")
     entry = (APP / "index.html").read_text("utf-8").replace(
         '<style id="mg-atomic-styles">', f'<style id="mg-atomic-styles" nonce="{nonce}">')
-    paths = {"/app/main.js": "text/javascript",
+    paths = {"/app/sharing.js": "text/javascript", "/app/share.css": "text/css",
+             "/app/main.js": "text/javascript",
              "/app/announcements.js": "text/javascript", "/app/atomic-markdown.js": "text/javascript",
              "/app/interactions.js": "text/javascript",
              "/app/avoidance.js": "text/javascript", "/app/handwriting.js": "text/javascript",
@@ -699,8 +781,8 @@ def check(browser, width, height, pen_only=False, gestures=False, calendar=False
              "/app/style.css": "text/css", "/brand-icon.png": "image/png", "/app/board-html.js": "text/javascript"}
 
     def serve(route):
-        path = route.request.url.removeprefix(ORIGIN)
-        if path == "/index.html":
+        path = route.request.url.removeprefix(ORIGIN).split("?", 1)[0]
+        if path == "/index.html" or sharing and path == "/host.html":
             route.fulfill(body=entry, content_type="text/html", headers={"Content-Security-Policy": csp})
         elif path in paths:
             route.fulfill(path=APP / path.lstrip("/"), content_type=paths[path],
@@ -713,6 +795,10 @@ def check(browser, width, height, pen_only=False, gestures=False, calendar=False
         context.route(ORIGIN + "/**", serve)
         context.grant_permissions(["clipboard-read", "clipboard-write"], origin=ORIGIN)
         context.add_init_script(IPC)
+        if sharing:
+            install_share_bus(context)
+            check_sharing(context, width)
+            return
         if legacy:
             context.add_init_script("""
                 delete HTMLElement.prototype.showPopover;
@@ -730,7 +816,7 @@ def check(browser, width, height, pen_only=False, gestures=False, calendar=False
         phone = width <= 720 or height <= 500
         expect(page.locator("#workspace")).to_have_class("android-workspace" if phone else "native-workspace windows-workspace")
         expect(page.locator(".desktop-toolbar")).to_be_visible(visible=not phone)
-        expect(page.locator(".header, #file-history, #diagnostics, .desktop-window-controls, #desktop-share")).to_have_count(0)
+        expect(page.locator(".header, #file-history, #diagnostics, .desktop-window-controls")).to_have_count(0)
         expect(page.locator("#project-title")).to_have_text("未命名")
         expect(page.locator("#workspace")).to_have_attribute("data-mode", "lite")
         expect(page.locator("#main-tools button:visible")).to_have_count(6 if phone else 7)
@@ -1187,12 +1273,13 @@ def check(browser, width, height, pen_only=False, gestures=False, calendar=False
             file_action("#project-export")
         else:
             page.locator(".desktop-toolbar [data-workbench-command=save]").click()
+            expect(page.locator("#canvas-notice")).to_contain_text("已保存到应用内")
+            assert page.evaluate("window.exports.length") == 0
+            expect(page.locator("#canvas-notice")).to_be_hidden()
+            file_action("#project-export")
         page.wait_for_function("() => window.exports.length === 1")
         expect(page.locator("#canvas-notice")).to_be_hidden()
-        if phone:
-            file_action("#project-export")
-        else:
-            page.locator(".desktop-toolbar [data-workbench-command=save]").click()
+        file_action("#project-export")
         expect(page.locator("#canvas-notice")).to_contain_text("已导出工程")
         name, data = exported(page)
         assert name.endswith(".mgcanvas")
@@ -1288,6 +1375,7 @@ if __name__ == "__main__":
             for viewport in ((390, 844), (1024, 768)):
                 check(browser, *viewport, gestures=True)
                 check(browser, *viewport, node_editing=True)
+                check(browser, *viewport, sharing=True)
             print("Touch selection, draft handoff, Back, capture failure, WebKit scales and wheel modes verified.")
     if args.pen_only:
         print("Android phone and tablet pressure, pen priority, Back cancellation and touch zoom verified.")

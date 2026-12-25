@@ -18,7 +18,7 @@ export function invitationLink({manual,mapping,info}:ShareView){
   return mapping?.state==="active"?mapping.link:info?.link;
 }
 
-export const idleShare=():ShareView=>({mode:"idle",people:[],autoMap:true});
+export const idleShare=(android=false):ShareView=>({mode:"idle",people:[],autoMap:!android});
 
 const icons={
   people:"M3 20v-1a5 5 0 0 1 5-5h3a5 5 0 0 1 5 5v1 M13 7.5a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0 M16 4.5a3.5 3.5 0 0 1 0 6.5 M18 14.5a4.5 4.5 0 0 1 3 4.3V20",
@@ -54,13 +54,13 @@ function NetworkSettings({state}:{state:ShareView}){
   const stopping=mapping?.state==="stopping";
   return <section className="share-network" aria-label={tr("连接设置")}>
     {local?<div className="share-local-note"><Icon name="shield"/>{tr("仅此电脑可以加入，不生成对外邀请。")}</div>:<>
-      <div className="share-option">
+      {ui.android?<p>{tr("与电脑或其他设备连接同一局域网，共享时请保持应用在前台。")}</p>:<div className="share-option">
         <label htmlFor="share-map"><Icon name="router"/>{tr("自动映射路由器端口")}<Control as="input" type="checkbox" role="switch" id="share-map" checked={!!autoMap}
             disabled={stopping} aria-describedby="share-map-help"/>
         </label>
         <div id="share-map-help">{manual?tr("使用已有转发，开启自动映射将退出手动设置。"):autoMap?
           tr("共享期间申请临时公网端口。映射失败时仍可在局域网协作。"):tr("使用本机地址直连，不向路由器申请端口。")}</div>
-      </div>
+      </div>}
       <div className="share-manual">
         <Control as="button" type="button" id="share-manual" disabled={stopping}
           aria-expanded={!!manual} aria-controls="share-manual-fields">
@@ -89,14 +89,16 @@ function NetworkSettings({state}:{state:ShareView}){
     <details className="share-firewall">
       <summary><Icon name="shield"/>{tr("防火墙与端口")}<span>{local?tr("仅此电脑"):"TCP "+(info?.port??"45870–45889")}</span><Icon name="arrow"/></summary>
       <div className="share-rules">
-        {!host&&<label htmlFor="share-scope">{tr("连接范围")}<Control as="select" id="share-scope" value={local?"local":"network"}>
+        {!host&&!ui.android&&<label htmlFor="share-scope">{tr("连接范围")}<Control as="select" id="share-scope" value={local?"local":"network"}>
             <option value="network">{tr("允许网络连接")}</option><option value="local">{tr("仅此电脑")}</option>
           </Control>
         </label>}
         {local?<p>{tr("只监听 127.0.0.1，无需放行防火墙。共享后可在本机添加成员。")}</p>:<>
           <p><strong>{tr("本机端口")}</strong>{tr("　优先用 TCP 45870，多开或占用时依次尝试至 45889。")}</p>
+          {!ui.android&&<>
           <p><strong>{tr("入站规则")}</strong>{tr("　在 Windows 防火墙中选 mg-canvas-desktop.exe，仅对可信网络和来源放行当前端口，多开可用 45870–45889。软件不会修改防火墙。")}</p>
           <p><strong>{tr("自动映射")}</strong>{tr("　通过 PCP、NAT-PMP 或 UPnP 申请端口。外部端口可能不同。关闭映射不会撤销已发邀请，撤销请停止共享。")}</p>
+          </>}
         </>}
       </div>
     </details>
@@ -130,15 +132,15 @@ function StartShare({state,join,setJoin}:{state:ShareView;join:boolean;setJoin:(
       if(link.trim())ui.dispatch("share-open","click",e.nativeEvent);
     }}>
       <label htmlFor="share-input">{tr("邀请链接")}</label>
-      <input id="share-input" value={link} type="text" spellCheck={false} autoComplete="off" autoFocus
+      <input id="share-input" value={link} type="text" inputMode="url" autoCapitalize="none" autoCorrect="off" spellCheck={false} autoComplete="off" autoFocus
         placeholder={tr("粘贴 mgcanvas:// 邀请链接")} onChange={e=>setLink(e.currentTarget.value)}/>
-      <p>{tr("在新窗口核对地址、填写名称并确认加入，当前画板会保留。")}</p>
-      <button type="submit" className="button primary share-main" disabled={!link.trim()}><Icon name="enter"/>{tr("在新窗口打开")}</button>
+      <p>{ui.android?tr("核对地址并填写名称后，确认加入才会连接。"):tr("在新窗口核对地址、填写名称并确认加入，当前画板会保留。")}</p>
+      <button type="submit" className="button primary share-main" disabled={!link.trim()}><Icon name="enter"/>{ui.android?tr("核对邀请"):tr("在新窗口打开")}</button>
     </form>:<>
       <NetworkSettings state={state}/>
       {!state.localOnly&&<Privacy/>}
       <Control as="button" type="button" id="share-host" className="button primary share-main"
-        disabled={!state.localOnly&&!!state.manual&&!state.manual.address.trim()}><Icon name="send"/>{tr("共享此窗口")}</Control>
+        disabled={!state.localOnly&&!!state.manual&&!state.manual.address.trim()}><Icon name="send"/>{ui.android?tr("共享此画板"):tr("共享此窗口")}</Control>
     </>}
   </>;
 }
@@ -179,7 +181,7 @@ function ShareDialog({view}:{view:ViewState<ShareView>}){
   const cancel=<Control as="button" type="button" id="share-stop" className="button">{host?tr("停止共享"):guest?tr("离开共享"):tr("取消")}</Control>;
   return <dialog id="desktop-share-panel" className="workspace-dialog" aria-labelledby="share-heading"
     onClose={e=>{
-      if(review)ui.dispatch("share-stop","click",e.nativeEvent);
+      if(review||ui.android&&(invitation||joining))ui.dispatch("share-stop","click",e.nativeEvent);
       if(mode==="idle")switchPage(false);
     }}>
     <div className="workspace-dialog-heading">
@@ -203,7 +205,7 @@ function ShareDialog({view}:{view:ViewState<ShareView>}){
     </details>}
     {(host||guest)&&<section className="share-members">
       <div><strong>{tr("在线成员 · ")}{people.length}</strong>
-        {host&&<Control id="share-add-local" as="button" type="button"><Icon name="add"/>{tr("在本机添加成员")}</Control>}
+        {host&&!ui.android&&<Control id="share-add-local" as="button" type="button"><Icon name="add"/>{tr("在本机添加成员")}</Control>}
       </div>
       <ul className="share-people" aria-label={tr("在线成员")}>{people.map(({id})=>
         <li key={id}><i style={{background:memberColor(id)}}/><bdi>{memberLabel(id,people)}{id===me&&tr("（我）")}</bdi></li>)}</ul>
@@ -212,6 +214,7 @@ function ShareDialog({view}:{view:ViewState<ShareView>}){
     </section>}
     {message&&<div role="status" className="share-message">{message}</div>}
     {invitation&&<form onSubmit={e=>{e.preventDefault();ui.dispatch("share-join","click",e.nativeEvent);}}>
+      {state.replaceBoard&&<p className="share-replace">{tr("加入成功后，当前画板会保存在应用内，可从最近画板重新打开。")}</p>}
       <ShareName>{name=><div className="workspace-dialog-actions">
         {cancel}<button type="submit" id="share-join" disabled={!name} className="button primary">{tr("确认加入")}</button>
       </div>}</ShareName>
@@ -228,7 +231,7 @@ const actions=localized(()=>({select:"",move:tr(" · 拖动"),draw:tr(" · 绘�
 
 type ControlView=(action:ViewAction,target:number)=>void;
 export function mountSharing(ui:WorkspaceUI,viewport:HTMLElement,control:ControlView,settings:()=>void){
-  const view=new ViewState<ShareView>(idleShare());
+  const view=new ViewState<ShareView>(idleShare(ui.android));
   const pointers=new ViewState<readonly PointerView[]>([]);
   const screens=new ViewState<Screens>(new Map());
   const panel=<>
@@ -373,8 +376,8 @@ function RosterList({state,me,screens,viewport,control,settings}:RosterProps&{st
       </div>
       <ul aria-label={tr("在线成员与视野")}>{people.map(row)}</ul>
       {mode==="host"&&<div className="share-invite-actions">
-        <button type="button" onClick={e=>ui.dispatch("share-add-local","click",e.nativeEvent)}>
-          <Icon name="add"/>{tr("本机加入")}</button>
+        {!ui.android&&<button type="button" onClick={e=>ui.dispatch("share-add-local","click",e.nativeEvent)}>
+          <Icon name="add"/>{tr("本机加入")}</button>}
         {!state.info?.localOnly&&<button type="button" disabled={!invite} title={tr("复制邀请链接，让其他设备加入")}
           onClick={e=>ui.dispatch("share-copy","click",e.nativeEvent)}>
           <Icon name={copied?"check":"link"}/>{copied?tr("已复制"):tr("复制邀请")}</button>}

@@ -14,6 +14,7 @@ test("settings expose only the controls available on the current surface",()=>{
   for(const surface of ["windows","offline","native","android","web"] as const){
     const ids=results(surface);
     assert.equal(new Set(ids).size,ids.length);
+    assert.equal(ids.includes("name"),surface==="windows"||surface==="android");
     assert.equal(ids.includes("navigation"),surface==="android");
     assert.deepEqual(results(surface,"分组隔离"),["groupClick","outsideOpacity"]);
     assert.deepEqual(results(surface,"框选 方向"),["marquee"]);
@@ -40,7 +41,7 @@ test("settings expose only the controls available on the current surface",()=>{
     for(const term of ["音效","静音","音量","风铃","音效丰富度","极简","逐项设置","sound","pixel","minimal"])
       assert.deepEqual(results(surface,term),["sounds"]);
     assert.deepEqual(results(surface,"过渡 动画"),["motion"]);
-    for(const id of ["startup","prewarm","startAtLogin","openMode","watchExternalChanges","icons","thumbnails","saveMode","drafts","name"])
+    for(const id of ["startup","prewarm","startAtLogin","openMode","watchExternalChanges","icons","thumbnails","saveMode","drafts"])
       assert.equal(ids.includes(id),surface==="windows",surface+" "+id);
     for(const term of ["黑白印刷","彩色直角","Color Blocks","轻线白板","蓝墨手稿","Fine Line","Blue Manuscript","柔雾彩色","工程蓝图","钢笔淡彩","荧光手账","Blueprint","Highlighter"])
       assert.deepEqual(results(surface,term),["drawingTheme"],term);

@@ -1,3 +1,4 @@
+import {AndroidBoards} from "./AndroidBoards.tsx";
 import {tr} from "../i18n.ts";
 import {BrandMark} from "./BrandMark.tsx";
 import {Control,useView,useWorkspace} from "./Controls.tsx";
@@ -92,6 +93,7 @@ function PhoneOverview(){
         {useView(useWorkspace().mode)==="lite"&&<PhoneAction command="tool-image" label={tr("插入图片")} icon="image"/>}
       </div>
     </section>
+    <AndroidBoards/>
     <PhoneEdit/>
     <PhoneExports/>
     <PhoneRecovery/>
@@ -99,13 +101,16 @@ function PhoneOverview(){
 }
 
 export function PhoneCommandSheet(){
-  const page=useView(useWorkspace().androidMenuPage);
+  const ui=useWorkspace(),page=useView(ui.androidMenuPage),share=useView(ui.shareButton);
   return <dialog id="phone-menu" className="phone-sheet" aria-label={tr("菜单")} data-settings={page!=="menu"||undefined}>
     <header className="phone-menu-header">
       <div className="phone-menu-toolbar">
         <Control as="button" id="phone-menu-close" className="phone-back" type="button" autoFocus>
           <HeaderGlyph name="chevron"/>{page==="settings"?tr("返回菜单"):tr("返回画板")}
         </Control>
+        {page==="menu"&&<Control as="button" id="phone-menu-share" className="phone-settings-entry" type="button"
+          aria-haspopup="dialog" aria-controls="desktop-share-panel">
+          <HeaderGlyph name="people"/>{share.active?share.caption:tr("共享")}</Control>}
         {page==="menu"&&<Control as="button" id="phone-menu-settings" className="phone-settings-entry" type="button">
           <HeaderGlyph name="settings"/>{tr("设置")}</Control>}
       </div>

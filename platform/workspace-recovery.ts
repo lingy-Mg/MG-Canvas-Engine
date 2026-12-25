@@ -11,7 +11,7 @@ function changes(frame:WorkspaceFrame,prior?:WorkspaceFrame):WorkspaceChanges {
   return {document:frame.doc!==prior?.doc,assets:frame.vault!==prior?.vault||frame.doc.assets!==prior?.doc.assets};
 }
 function sameFrame(a:WorkspaceFrame,b:WorkspaceFrame|undefined):boolean {
-  if(!b||a.doc!==b.doc||a.vault!==b.vault||a.lineage!==b.lineage||a.names?.title!==b.names?.title||a.names?.fileName!==b.names?.fileName||a.camera.zoom!==b.camera.zoom||
+  if(!b||a.doc!==b.doc||a.vault!==b.vault||a.androidBoardId!==b.androidBoardId||a.lineage!==b.lineage||a.names?.title!==b.names?.title||a.names?.fileName!==b.names?.fileName||a.camera.zoom!==b.camera.zoom||
     a.camera.offset.x!==b.camera.offset.x||a.camera.offset.y!==b.camera.offset.y)return false;
   const d=a.draft,p=b.draft;
   return d===p||Boolean(d&&p&&d.value===p.value&&d.start===p.start&&d.end===p.end&&
@@ -108,7 +108,7 @@ export class WorkspaceRecovery {
   }
   private schedule(ms:number){clearTimeout(this.timer);this.timer=setTimeout(()=>this.flush(),ms);}
   private head(frame:WorkspaceFrame):WorkspaceHead {
-    return {version:1,token:unique(),camera:frame.camera,draft:frame.draft,lineage:frame.lineage,...(frame.names?{names:frame.names}:{})};
+    return {version:1,token:unique(),camera:frame.camera,draft:frame.draft,lineage:frame.lineage,...(frame.names?{names:frame.names}:{}),...(frame.androidBoardId?{androidBoardId:frame.androidBoardId}:{})};
   }
   flush(force=false){
     clearTimeout(this.timer);

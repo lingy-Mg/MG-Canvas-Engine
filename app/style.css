@@ -2514,6 +2514,18 @@ details.font-picker>summary{
 }
 .phone-back{margin-inline-start:-8px}
 .phone-settings-entry{margin-inline-end:-8px}
+#phone-menu-share{margin-inline-start:auto;color:var(--accent-ink)}
+.android-boards{border-block:1px solid var(--line);padding-block:4px}
+.android-boards summary,.android-boards button{display:flex;align-items:center;gap:8px;padding:10px;min-height:44px;color:var(--head);cursor:pointer}
+.android-boards summary{font-size:14px;font-weight:600}
+.android-boards ul{list-style:none;padding:0;margin:0}
+.android-boards li{display:flex;align-items:center}
+.android-boards button{background:none;border:none;min-width:44px;justify-content:center;border-radius:8px}
+.android-boards button:first-child{flex:1;align-items:start;flex-direction:column;gap:3px;text-align:start}
+.android-boards strong{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.android-boards small,.android-boards [data-remove]{color:var(--secondary)}
+.android-boards button:hover{background:var(--hover)}
+@media(max-width:340px){#phone-menu-share .ui-icon{display:none}.phone-menu-toolbar{gap:4px}}
 .phone-back .ui-icon{width:17px;height:17px;transform:rotate(90deg)}
 .phone-settings-entry .ui-icon{width:17px;height:17px}
 .phone-menu-content{flex:1 1 auto;min-height:0;overflow:auto;overscroll-behavior:contain;scroll-padding-block:8px}
@@ -4433,7 +4445,8 @@ html:not([data-board-mode=preview]) #workspace[data-zen]{
 }
 #empty-board-hint{pointer-events:none;user-select:none;position:absolute;top:46%;left:50%;transform:translate(-50%,-50%);
   padding:4px 10px;background:var(--canvas);color:var(--muted);font-size:15px;text-align:center;width:max-content;max-width:90%}
-#workspace[data-mode=lite] :is([data-desktop-menu],#desktop-share:not([data-active]),#zen-mode,#fullscreen,
+#workspace[data-mode=lite]:not([data-android]) #desktop-share:not([data-active]),
+#workspace[data-mode=lite] :is([data-desktop-menu],#zen-mode,#fullscreen,
   #desktop-theme-toggle,#desktop-history,#phone-history,.canvas-panel-toggle,#toggle-mind-properties,
   #tool-hand,#toggle-creation,#customize-dock,#customize-compact-dock,#tool-element-notes,
   #tool-table,.table-tool-group,.phone-quick-tools,.dock-history,#creation-tools .tool-sep,

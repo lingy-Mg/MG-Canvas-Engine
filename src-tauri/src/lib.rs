@@ -1,5 +1,7 @@
 #[cfg(target_os = "android")]
 mod android_files;
+#[cfg(target_os = "android")]
+mod collaboration;
 #[cfg(windows)]
 pub mod desktop_control;
 #[cfg(windows)]
@@ -71,11 +73,53 @@ pub fn desktop_context() -> tauri::Context<tauri::Wry> {
 }
 
 #[cfg(target_os = "android")]
+#[tauri::command]
+async fn desktop_share(
+    sharing: tauri::State<'_, collaboration::Sharing>,
+    plugin: tauri::State<'_, tauri::plugin::PluginHandle<tauri::Wry>>,
+    action: collaboration::Action,
+) -> Result<serde_json::Value, String> {
+    use collaboration::{Action, Invite};
+    let action = match action {
+        // Android has a single workbench. Previewing a link must not start a connection.
+        Action::Open { link } => {
+            sharing.invite(Invite::parse(&link)?);
+            Action::Pending
+        }
+        Action::Host {
+            local_only: true, ..
+        } => {
+            return Err("安卓不支持本机多窗口共享。".into());
+        }
+        Action::Host { .. } | Action::Join { .. } => {
+            let permission: serde_json::Value = plugin
+                .run_mobile_plugin_async("localNetwork", serde_json::json!({}))
+                .await
+                .map_err(|_| "LOCAL_NETWORK_PERMISSION")?;
+            if permission["granted"] != true {
+                return Err("LOCAL_NETWORK_PERMISSION".into());
+            }
+            action
+        }
+        other => other,
+    };
+    sharing.handle(action).await
+}
+
+#[cfg(target_os = "android")]
 #[tauri::mobile_entry_point]
 pub fn run_android() {
     tauri::Builder::default()
         .plugin(android_files::plugin())
+        .manage(collaboration::Sharing::default())
+        .on_page_load(|webview, payload| {
+            use tauri::Manager;
+            if matches!(payload.event(), tauri::webview::PageLoadEvent::Started) {
+                webview.state::<collaboration::Sharing>().reset();
+            }
+        })
         .invoke_handler(tauri::generate_handler![
+            desktop_share,
             android_files::android_export,
             android_files::android_clipboard,
             android_files::open_sticky_link

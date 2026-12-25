@@ -4,6 +4,7 @@ use std::{
     io,
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4, SocketAddrV6},
 };
+#[cfg(windows)]
 use windows_sys::Win32::{
     Foundation::ERROR_BUFFER_OVERFLOW,
     NetworkManagement::{IpHelper::*, Ndis::IfOperStatusUp},
@@ -295,6 +296,7 @@ impl Invite {
     }
 }
 
+#[cfg(windows)]
 fn interfaces() -> io::Result<Vec<(IpAddr, u32)>> {
     let mut size = 15 * 1024;
     for _ in 0..3 {
@@ -357,4 +359,47 @@ fn interfaces() -> io::Result<Vec<(IpAddr, u32)>> {
         }
     }
     Err(io::Error::other("Network interfaces changed repeatedly"))
+}
+
+#[cfg(target_os = "android")]
+fn interfaces() -> io::Result<Vec<(IpAddr, u32)>> {
+    let mut list = std::ptr::null_mut();
+    let mut result = Vec::new();
+    // getifaddrs owns the linked list and all sockaddr values until freeifaddrs.
+    // Copy only active unicast addresses and the local scope for link-local IPv6.
+    unsafe {
+        if libc::getifaddrs(&mut list) != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let mut next = list;
+        while let Some(entry) = next.as_ref() {
+            next = entry.ifa_next;
+            let addr = entry.ifa_addr;
+            if addr.is_null() || entry.ifa_flags & libc::IFF_UP as u32 == 0 {
+                continue;
+            }
+            let (ip, index) = match (*addr).sa_family as i32 {
+                libc::AF_INET => {
+                    let v4 = &*addr.cast::<libc::sockaddr_in>();
+                    (
+                        IpAddr::V4(Ipv4Addr::from(v4.sin_addr.s_addr.to_ne_bytes())),
+                        0,
+                    )
+                }
+                libc::AF_INET6 => {
+                    let v6 = &*addr.cast::<libc::sockaddr_in6>();
+                    (
+                        IpAddr::V6(Ipv6Addr::from(v6.sin6_addr.s6_addr)),
+                        v6.sin6_scope_id,
+                    )
+                }
+                _ => continue,
+            };
+            if usable(ip) {
+                result.push((ip, index));
+            }
+        }
+        libc::freeifaddrs(list);
+    }
+    Ok(result)
 }

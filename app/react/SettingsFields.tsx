@@ -359,6 +359,6 @@ const FieldControl=memo(function FieldControl({item,surface}:FieldProps){
     </Control>;
     case "saveMode":return <SaveMode label={label}/>;
     case "drafts":return <Drafts/>;
-    case "name":return <><ShareName/>{surface==="windows"&&<ManageSharing/>}</>;
+    case "name":return <><ShareName/>{(surface==="windows"||surface==="android")&&<ManageSharing/>}</>;
   }
 });

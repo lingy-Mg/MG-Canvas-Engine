@@ -61,6 +61,10 @@ objc2-foundation = { version = "0.3", default-features = false, features = ["NSA
 
 [target.'cfg(target_os = "android")'.dependencies]
 base64 = "0.22"
+libc = "0.2"
+miniz_oxide = "0.9"
+ring = "0.17"
+socket2 = "0.6"
 
 [features]
 default = ["windows-cli"]

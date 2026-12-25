@@ -145,6 +145,7 @@ import {copyVersion,isSaveSlot,openLocalBoardCopies} from "../platform/local-boa
 import type {Copies,CopySlot} from "../platform/local-board-copies.ts";
 import {prepareBrowserRecovery} from "../platform/browser-recovery.ts";
 import {checkedHead} from "../platform/workspace-store.ts";
+import {androidLibrary} from "../platform/android-boards.ts";
 import type {WorkspaceRecovery} from "../platform/workspace-recovery.ts";
 import type {DraftTarget,TextDraft,WorkspaceData} from "../platform/workspace-store.ts";
 import { decodeProject, encodeProject,MAX_PROJECT_CHARS,readProjectNames } from "../platform/project.ts";
@@ -352,7 +353,7 @@ ui.patch("project-new",{hidden:bridgePage||!!portable});
 ui.patch("file-recovery",{hidden:windows||!!portable});
 for(const id of ["desktop-open","desktop-save-as","desktop-legacy-open"])ui.patch(id,{hidden:!windows});
 if(obsidian)ui.patch("project-open",{hidden:true});
-else if(portable)ui.patch("desktop-save-as",{hidden:false});
+else if(portable||android)ui.patch("desktop-save-as",{hidden:false});
 function syncImportLabel(){if(windows)ui.patch("project-open",{caption:tr("导入为副本…"),title:tr("导入为未命名画板"), "aria-label":tr("导入为副本")});}
 syncImportLabel();
 let liveCommands: Awaited<ReturnType<typeof attachBridge>>|undefined;
@@ -7195,7 +7196,18 @@ async function save(){
     return;
   }
   if(windows)return saveToProjectFile();
-  if(android)return exportProjectFile("archive");
+  if(android){
+    if(saving||reopening||importsBusy()||choosingDesktopFile||textOverlay.active||storageRead==="checking")return;
+    const {generation,history:{revision}}=editor;
+    saving++;updateStatus();
+    try{
+      if(await keepAndroidBoard(true)){
+        editor.markSaved(generation,revision);recovery?.flush(true);
+        savedHint=tr("已保存到应用内");showCanvasNotice(savedHint);
+      }
+    }finally{saving--;updateStatus();}
+    return;
+  }
   if(bridgePage){
     if(!liveCommands)return;
     try{await liveCommands.request("save",{baseRevision:liveCommands.status().revision},lifetime.signal);savedHint=editor.dirty?tr("已保存快照，页面仍有新修改"):tr("已保存到工程文件");}
@@ -7267,6 +7279,7 @@ async function reopen(slot=activeCopy??defaultCopy){
       }
       savedHint=tr("此副本没有已保存的画板");return;
     }
+    if(android&&!await keepAndroidBoard())return;
     adopt(stored,true);
     activeCopy=slot;
     if(isSaveSlot(slot)&&copy.kind==="present"){localCopies!.adoptBaseline(slot,copy.bytes);saveConflict=false;}
@@ -7330,6 +7343,55 @@ function restoreTextDraft(draft:TextDraft){
   }
   textOverlay.restoreDraft(draft);
 }
+// Recovery continuously protects the active board. Before replacing it, commit a
+// separate, reopenable copy in app storage without involving the system picker.
+let androidBoardId=android?allocateId("board"):undefined;
+let library:Awaited<ReturnType<typeof androidLibrary>>|undefined;
+let keepingBoard=false;
+async function listAndroidBoards(){
+  if(!library)return;
+  const boards=await library.list();
+  if(!lifetime.signal.aborted)ui.androidBoards.set(boards.filter(item=>item.id!==androidBoardId));
+}
+async function keepAndroidBoard(force=false){
+  if(!android)return true;
+  if(keepingBoard||storageRead==="checking"||!androidBoardId)return false;
+  const {doc,generation}=editor,draft=activeDraft();
+  if(!force&&!doc.order.length&&!editor.history.revision&&!projectNames.title&&!projectNames.fileName&&!draft)return true;
+  keepingBoard=true;
+  try{
+    if(!library)library=await androidLibrary(window.indexedDB);
+    await library.save({id:androidBoardId,title:currentBoardTitle(),time:Date.now()},
+      {doc,vault,camera:boardCamera(),names:projectNames,draft});
+    if(lifetime.signal.aborted||generation!==editor.generation||doc!==editor.doc)return false;
+    return true;
+  }catch{
+    savedHint=tr("应用内保存失败，请检查可用空间或导出工程。");showCanvasNotice(savedHint);return false;
+  }finally{keepingBoard=false;}
+}
+if(android){
+  ui.on("android-board","click",async event=>{
+    const button=event.target instanceof Element&&event.target.closest<HTMLElement>("[data-android-board]");
+    const id=button&&button.dataset.androidBoard;
+    if(!button||!library||!id||id===androidBoardId||reopening||saving||keepingBoard||choosingDesktopFile||importsBusy())return;
+    if(button.dataset.remove){
+      if(!window.confirm(tr("从应用内删除这张画板？")))return;
+      try{await library.remove(id);await listAndroidBoards();}catch{showCanvasNotice(tr("无法删除画板。"));}
+      return;
+    }
+    button.closest("dialog")?.close();
+    reopening=true;updateStatus();
+    try{
+      const board=await library.read(id);
+      if(!await keepAndroidBoard()||lifetime.signal.aborted)return;
+      adopt(board.project,true,board.head.names,board.head.draft);
+      androidBoardId=id;editor.setCamera(board.head.camera);
+      recovery?.changed();recovery?.flush(true);savedHint=undefined;
+    }catch{showCanvasNotice(tr("无法打开应用内画板。"));}
+    finally{reopening=false;updateStatus();}
+  });
+  cleanups.push(()=>library?.close());
+}
 async function startBrowserWorkspace(){
   if(portable){storageRead="ready";return;}
   if(windows){storageRead="ready";readDesktopCloseMode();textOverlay.onDraftChange=desktopEdited;return;}
@@ -7339,15 +7401,18 @@ async function startBrowserWorkspace(){
   if(path){
     const entry=embeddedProject||newNativeWindow?path+"#"+editor.doc.id:path;
     const prepared=prepareBrowserRecovery(window,entry,()=>({
-      doc:editor.doc,vault,camera:boardCamera(),draft:activeDraft(),names:projectNames,
+      doc:editor.doc,vault,camera:boardCamera(),draft:activeDraft(),names:projectNames,androidBoardId,
       lineage:importedVersion??copyVersion(activeCopy),
     }),updateStatus,()=>ink.drawing||editor.draggingObjects||editor.transforming||Boolean(paths.pointer||flow.pointer||mind.pointer),writeCheckpoint);
     recovery=prepared.recovery;
     textOverlay.onDraftChange=()=>recovery?.changed();
     readyRecovery=prepared.ready.catch(()=>undefined);
   }
-  const [copies,stored]=await Promise.all([inspectCopies(true).catch(()=>undefined),readyRecovery]);
-  if(lifetime.signal.aborted)return;
+  const [copies,stored,boards]=await Promise.all([inspectCopies(true).catch(()=>undefined),readyRecovery,
+    android?androidLibrary(window.indexedDB).catch(()=>undefined):undefined]);
+  if(lifetime.signal.aborted){boards?.close();return;}
+  library=boards;
+  if(android&&!stored)void listAndroidBoards().catch(()=>{});
   const edited=editor.generation!==generation||editor.history.revision!==0||Boolean(activeDraft());
   const canRestore=!edited&&!textOverlay.active&&!dayEditor.active&&(!editor.busy||editor.navigating)&&!reopening&&!paths.mode&&!ink.drawing&&!importsBusy();
   storageRead=copies?"ready":"failed";
@@ -7367,6 +7432,7 @@ async function startBrowserWorkspace(){
   if(stored){
     if(!canRestore){recovery!.conflict("startup-edited");return;}
     adopt(stored.project,true,stored.head.names,stored.head.draft);
+    if(android&&stored.head.androidBoardId)androidBoardId=stored.head.androidBoardId;
     importedVersion=stored.head.lineage??stored.project.document.schemaVersion;
     recovery!.activate(true);return;
   }
@@ -7405,6 +7471,10 @@ function adopt(project:ProjectPackage,saved:boolean,names:ProjectNames=project,d
   resetDesktopDiskState();
   desktopTailBase=undefined;checkpointed=undefined;desktopNamingId=undefined;desktopConfirmedNode=undefined;desktopLabelDraft=undefined;
   vault=staged;
+  if(android){
+    androidBoardId=allocateId("board");
+    void listAndroidBoards().catch(()=>{});
+  }
   if(install)install(saved);else editor.open(project.document,saved);
   projectNames=readProjectNames(names);updateProjectHeading();
   if(windows){
@@ -8060,15 +8130,19 @@ if(windows||ui.offline){
 ui.on("project-new","click",()=>{
   if(nativeWorkspace)void createProjectWindow();else newBrowserBoard();
 });
-function newBrowserBoard(withPractice=false){
+async function newBrowserBoard(withPractice=false){
   if(obsidian||reopening||saving||choosingDesktopFile||importsBusy()||storageRead==="checking"||
-    !canReplace(tr("放弃当前未保存的修改，新建画板？")))return;
+    !android&&!canReplace(tr("放弃当前未保存的修改，新建画板？")))return;
+  if(android){
+    if(textOverlay.active||!await keepAndroidBoard()||reopening||saving||textOverlay.active)return;
+  }
   savedHint=undefined;
   if(withPractice){
     const guide=createBookSwapPractice();
     adopt({document:guide.document,assets:[],title:"换书日练习"},false);
     practice=guide;centerPracticeOnOpen=true;fit();updateChrome();
   }else adopt({document:emptyBoard(),assets:[]},false);
+  if(android){recovery?.changed();recovery?.flush(true);}
   updateStatus();
 }
 const desktopSettings=required<HTMLDialogElement>("desktop-settings");
@@ -8266,7 +8340,7 @@ ui.on("desktop-drafts-open","click",()=>openDesktopSettings("save"));
 ui.on("desktop-legacy-open","click",()=>void openLegacyDesktop());
 ui.on("desktop-save-as","click",()=>{
   if(portable)void save();
-  else if(ui.offline)void exportProjectFile("archive");
+  else if(ui.offline||android)void exportProjectFile("archive");
   else if(windows)void saveToProjectFile("choose");
 });
 ui.on("desktop-rename","keydown",()=>canvas.focus({preventScroll:true}));
@@ -8386,7 +8460,7 @@ function receiveProjectFile(file:File){
   if(markdownFile(file))void importMarkdown(file,markdownOrigin());else void openProjectFile(file);
 }
 async function openProjectFile(file:File){
-  if(obsidian||bridgePage||reopening||windows&&(closingDesktop||Boolean(saving))||!windows&&!canReplace(tr("放弃当前编辑并打开这个项目？")))return;
+  if(obsidian||bridgePage||reopening||windows&&(closingDesktop||Boolean(saving))||!windows&&!android&&!canReplace(tr("放弃当前编辑并打开这个项目？")))return;
   if(file.size>MAX_PROJECT_CHARS){savedHint=tr("项目文件过大。");updateStatus();return;}
   await importProject(file.name,async()=>isProjectArchive(new Uint8Array(await file.slice(0,4).arrayBuffer()))?file:file.text());
 }
@@ -8557,6 +8631,10 @@ async function importProject(fileName:string,read:()=>ProjectInput|undefined|Pro
       if(!await preserveDesktopBeforeOpen())throw new Error(tr("当前画板的恢复文件尚未写入。"));
       if(!stillCurrent())return changed();
       await bindDesktopProject(desktopFileId,fileId,native?.draftId);
+    }
+    if(android){
+      if(!await keepAndroidBoard())return {ok:false,code:"BUSY",message:tr("应用内保存失败，请检查可用空间或导出工程。")};
+      if(!stillCurrent())return changed();
     }
     startupPreview=undefined;
     if(windows)workspace.inert=false;
@@ -9279,7 +9357,7 @@ if(portable){
 if(!bridgePage){
   layoutController?.connect();
   const ready=startBrowserWorkspace().finally(()=>{if(lifetime.signal.aborted)return;updateStatus();if(!obsidian)void exposeCanvasTools(window,document,canvasTools,lifetime.signal);});
-  if(windows){
+  if(windows||android){
     type OpenPanel=(invited:boolean)=>Promise<void>;
     let panel:Promise<OpenPanel|undefined>|undefined;
     async function openSharing(invited=false){
@@ -9288,9 +9366,15 @@ if(!bridgePage){
           if(lifetime.signal.aborted)return;
           return attachSharing({
             ui,editor,canvas,files:filesOnCanvas,viewport:hosts.viewport,signal:lifetime.signal,vault:()=>vault,
-            blocked:()=>choosingDesktopFile||canvasBlockers().some(reason=>reason!=="PATH_TOOL"),
+            blocked:()=>storageRead==="checking"||choosingDesktopFile||canvasBlockers().some(reason=>reason!=="PATH_TOOL"),
             blank:()=>!desktopFileId&&!desktopChanged&&!editor.history.revision&&!editor.doc.order.length,
-            adopt(project){adopt(project,true,{title:tr("共享画板")});chooseFirstPath=true;},
+            copyLink:android?writeNativeText:link=>navigator.clipboard.writeText(link),
+            saveBeforeJoin:()=>keepAndroidBoard(),
+            adopt(project){
+              adopt(project,true,{title:tr("共享画板")});
+              if(android){recovery?.changed();recovery?.flush();}
+              else chooseFirstPath=true;
+            },
             preview(at,pressed){
               const patch=displayPatch(),ids=editor.preview?.ids??editor.selectedIds;
               const boxes=editor.marquee?[editor.marquee]:ids.slice(0,16).flatMap(id=>{
@@ -9310,8 +9394,12 @@ if(!bridgePage){
       }
     }
     ui.on("desktop-share","click",()=>void openSharing());
+    if(android)ui.on("phone-menu-share","click",()=>{
+      required<HTMLDialogElement>("phone-menu").close();
+      void openSharing();
+    });
 
-    attachDesktopBridge({signal:lifetime.signal,ready,tools:canvasTools,invitation:()=>openSharing(true),open:openDesktopProject,snapshot:async()=>{
+    if(windows)attachDesktopBridge({signal:lifetime.signal,ready,tools:canvasTools,invitation:()=>openSharing(true),open:openDesktopProject,snapshot:async()=>{
       const {revision}=currentLocalCommands().status(),names=projectNames;
       const encoded=await desktopProjectWire(editor.doc,vault,names,lifetime.signal);
       return {ok:true,encoded,revision,...(names.fileName?{fileName:names.fileName}:{})};

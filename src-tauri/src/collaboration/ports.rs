@@ -1,16 +1,19 @@
 use socket2::{Domain, Socket, Type};
+#[cfg(windows)]
+use std::os::windows::io::AsRawSocket;
 use std::{
     io,
     net::{Ipv4Addr, Ipv6Addr, SocketAddr},
-    os::windows::io::AsRawSocket,
     sync::{
         atomic::{AtomicU32, Ordering},
         Arc,
     },
 };
 use tokio::net::TcpListener;
+#[cfg(windows)]
 use windows_sys::Win32::Networking::WinSock::{
-    setsockopt, WSAGetLastError, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, WSAEADDRNOTAVAIL, WSAEAFNOSUPPORT,
+    setsockopt, WSAGetLastError, SOL_SOCKET, SO_EXCLUSIVEADDRUSE,
+    WSAEADDRNOTAVAIL as ADDR_NOT_AVAILABLE, WSAEAFNOSUPPORT as FAMILY_UNSUPPORTED,
 };
 
 pub const FIRST: u16 = 45870;
@@ -46,8 +49,10 @@ fn bind(addr: SocketAddr) -> io::Result<TcpListener> {
     if addr.is_ipv6() {
         socket.set_only_v6(false)?;
     }
+    #[cfg(windows)]
     let yes = 1_i32;
     // Windows otherwise permits another process using SO_REUSEADDR to take over a listener.
+    #[cfg(windows)]
     unsafe {
         if setsockopt(
             socket.as_raw_socket() as _,
@@ -66,6 +71,9 @@ fn bind(addr: SocketAddr) -> io::Result<TcpListener> {
     TcpListener::from_std(socket.into())
 }
 
+#[cfg(target_os = "android")]
+use libc::{EADDRNOTAVAIL as ADDR_NOT_AVAILABLE, EAFNOSUPPORT as FAMILY_UNSUPPORTED};
+
 fn listen(port: u16, local: bool) -> io::Result<(TcpListener, bool)> {
     if local {
         return Ok((bind((Ipv4Addr::LOCALHOST, port).into())?, false));
@@ -73,8 +81,10 @@ fn listen(port: u16, local: bool) -> io::Result<(TcpListener, bool)> {
     match bind((Ipv6Addr::UNSPECIFIED, port).into()) {
         Ok(socket) => Ok((socket, true)),
         Err(e)
-            if matches!(e.raw_os_error(), Some(WSAEAFNOSUPPORT | WSAEADDRNOTAVAIL))
-                || e.kind() == io::ErrorKind::Unsupported =>
+            if matches!(
+                e.raw_os_error(),
+                Some(FAMILY_UNSUPPORTED | ADDR_NOT_AVAILABLE)
+            ) || e.kind() == io::ErrorKind::Unsupported =>
         {
             Ok((bind((Ipv4Addr::UNSPECIFIED, port).into())?, false))
         }
