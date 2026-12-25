@@ -26,8 +26,10 @@ export function mountPrintPreview(root:HTMLDialogElement,source:PrintSource){
   let scroll=[0,0];
   const settings=()=>{
     const [short,long]=select("paper").value.split(",").map(Number);
-    const [width,height]=select("orientation").selectedIndex?[short,long]:[long,short];
-    return {width,height,margin:number("margin"),overlap:number("overlap")};
+    const direction=select("orientation").value,index=number("position");
+    const [width,height]=direction==="portrait"?[short,long]:[long,short];
+    return {width,height,margin:number("margin"),overlap:number("overlap"),autoRotate:direction==="auto",
+      single:{fraction:number("fill")/100,position:{x:(index%3)/2,y:Math.floor(index/3)/2}}};
   };
   const area=()=>scope==="crop"?region:scope==="view"?source.view:scope==="selected"?selected:whole;
   const content=()=>scope==="selected"?source.selection:source.all;
@@ -121,6 +123,11 @@ export function mountPrintPreview(root:HTMLDialogElement,source:PrintSource){
     ready=false;submit.disabled=true;status.textContent=message;
     $("caption").textContent="";$("count").textContent="";
   }
+  function place(svg:SVGSVGElement,index:number){
+    const {width,height}=plan,tile=plan.page(index);
+    Object.assign(svg.style,{left:tile.left/width*100+"%",top:tile.top/height*100+"%",
+      width:tile.width/width*100+"%",height:tile.height/height*100+"%"});
+  }
   function refresh(offset=0,change:"layout"|"batch"|"style"="layout",direct=false){
     render?.abort();art?.release();
     const job=render=new AbortController();
@@ -134,6 +141,8 @@ export function mountPrintPreview(root:HTMLDialogElement,source:PrintSource){
     submit.textContent=tr("打印…");
     $("caption").textContent="";$("count").textContent="";$("tip").textContent="";$("larger").hidden=true;
     $("options").hidden=mode!=="tiles";
+    $("single").hidden=mode!=="fit";
+    $("size").textContent="";$("instructions").textContent="";$("info").textContent="";
     $("reframe").hidden=scope!=="crop";
     $("scope-hint").textContent=scope==="all"?tr("包括屏幕外的可见对象。"):scope==="crop"?tr("穿过边界的内容沿框线裁切。"):
       scope==="view"?tr("按打开预览时的画布视野裁切。"):tr("只打印已选中的可见内容。");
@@ -143,10 +152,10 @@ export function mountPrintPreview(root:HTMLDialogElement,source:PrintSource){
     if(!bounds){fail(tr("画板没有可打印的内容。"));return;}
     status.textContent=tr("正在准备打印预览…");
     const prepare=async()=>{
-      const {width,height,margin,overlap}=settings();
+      const options=settings();
       const scale=mode==="fit"?"fit":select("ratio").value==="budget"?{columns:2,rows:2}:number("ratio")/100;
-      plan=printPlan(bounds,{width,height,margin,overlap,scale});
-      const total=plan.count;
+      plan=printPlan(bounds,{...options,scale});
+      const {width,height,count:total}=plan,{margin}=options;
       start=Math.max(0,Math.min(total-1,Math.floor(offset)||0));end=Math.min(total,start+limit());
       const batch=start>0||total>limit();
       columns=batch?Math.min(4,plan.columns,end-start):plan.columns;
@@ -156,9 +165,19 @@ export function mountPrintPreview(root:HTMLDialogElement,source:PrintSource){
       $<HTMLButtonElement>("prev").disabled=!start;
       $<HTMLButtonElement>("next").disabled=end===total;
       $("skip").hidden=end===total;
-      $("info").textContent=select("paper").selectedOptions[0].text.split("　")[0]+" "+select("orientation").value+
-        " · "+plan.columns+" × "+plan.rows+" · "+total+tr(" 页");
-      rule.replaceSync("@page { size:"+width+"mm "+height+"mm; margin:0 }");
+      const paper=select("paper").selectedOptions[0].dataset.paper!;
+      const direction=width>height?"landscape":"portrait";
+      const orientation=select("orientation"),label=orientation.querySelector<HTMLOptionElement>('[value="'+direction+'"]')!.text;
+      orientation.options[0].text=options.autoRotate?tr("自动")+" · "+label:tr("自动");
+      const sheetName=paper+" "+label;
+      $("info").textContent=sheetName+" · "+plan.columns+" × "+plan.rows+" · "+total+tr(" 页");
+      $("instructions").textContent=tr("系统打印请选择 ")+sheetName+tr("，核对颜色，使用 100% 比例并关闭页眉页脚。");
+      if(mode==="fit"){
+        const size=plan.page(0);
+        $("size").textContent=tr("纸上尺寸 ")+size.width.toFixed(1)+" × "+size.height.toFixed(1)+" mm";
+      }
+      // Give the print engine the paper name and orientation explicitly.
+      rule.replaceSync("@page { size:"+paper+" "+direction+"; margin:0 }");
       pages.style.setProperty("--w",width+"mm");pages.style.setProperty("--h",height+"mm");
       pages.style.setProperty("--mx",margin/width*100+"%");pages.style.setProperty("--my",margin/height*100+"%");
       pages.style.gridTemplateColumns="repeat("+columns+",1fr)";
@@ -175,8 +194,7 @@ export function mountPrintPreview(root:HTMLDialogElement,source:PrintSource){
         const {svg,ppi,files}=await current.render(active?candidates:[],tile.clip,"print-"+index+"-",mmPerUnit,mono,job.signal);
         job.signal.throwIfAborted();
         images ||= !!svg.querySelector("image");
-        Object.assign(svg.style,{left:tile.left/width*100+"%",top:tile.top/height*100+"%",
-          width:tile.width/width*100+"%",height:tile.height/height*100+"%"});
+        place(svg,index);
         sheet.append(svg);sheet.dataset.ppi=String(ppi);
         if(files)sheet.dataset.file="yes";
         if(total>1){
@@ -252,6 +270,12 @@ export function mountPrintPreview(root:HTMLDialogElement,source:PrintSource){
   };
   marks.onchange=colors;
   for(const node of root.querySelectorAll<HTMLSelectElement>("aside select"))node.onchange=()=>refresh();
+  // Alignment only changes the offsets. Keep decoded images and the SVG tree.
+  select("position").onchange=()=>{
+    if(!ready||mode!=="fit")return refresh();
+    plan=printPlan(area()!,{...settings(),scale:"fit"});
+    place(pages.querySelector<SVGSVGElement>(".print-sheet>svg")!,0);
+  };
   $("more").onclick=()=>magnify(1.25);
   $("less").onclick=()=>magnify(1/1.25);
   $("zoom").onclick=()=>{zoom=1;fit();stage.scrollTo(0,0);};

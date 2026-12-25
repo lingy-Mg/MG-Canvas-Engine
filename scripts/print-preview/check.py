@@ -159,11 +159,11 @@ def book_swap(page):
     assert page.inner_text("#print-zoom") == zoom
     assert region == capture("region-mono", 1, mono=True)
     page.click('#print-dialog button[value="color"]')
-    page.select_option("#print-orientation", index=1)
+    page.select_option("#print-orientation", "portrait")
     page.select_option("#print-paper", index=1)
     capture("a3", 1, (297, 420))
     assert page.evaluate("requests.length") == 1
-    page.select_option("#print-orientation", index=0)
+    page.select_option("#print-orientation", "landscape")
     page.select_option("#print-paper", index=0)
     page.keyboard.press("Escape")
     page.wait_for_selector("#print-dialog", state="detached")
@@ -194,11 +194,23 @@ def book_swap(page):
 
 def architecture(page):
     load(page, "MG-Canvas-架构与流程/MG-Canvas-架构与流程")
-    page.click("#file-history summary")
-    page.click("#project-print")
+    page.click("#desktop-start")
+    page.click('[data-workbench-command="project-print"]')
     capture = partial(pdf, page)
     architecture = capture("architecture", 1)
     assert "pt" in page.inner_text("#print-tip")
+    # A small type warning must not cover the size and position selectors.
+    for height in (768, 630):
+        page.set_viewport_size(dict(width=1366, height=height))
+        position = page.locator("#print-position")
+        if height == 630:
+            position.scroll_into_view_if_needed()
+        assert position.evaluate("""s=>{
+            const r=s.getBoundingClientRect(), summary=document.querySelector('#print-summary').getBoundingClientRect();
+            return r.bottom<=summary.top && summary.bottom<=innerHeight &&
+                document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)===s;
+        }""")
+    page.set_viewport_size(VIEWPORT)
     page.click('#print-dialog button[value="mono"]')
     assert capture("architecture-mono", 1, mono=True) == architecture
     page.click("#print-larger")
@@ -207,6 +219,9 @@ def architecture(page):
     page.click('#print-dialog button[value="color"]')
     assert capture("budget", 4) == budget
     page.select_option("#print-ratio", label="100%")
+    capture("tiles-auto", 8, (210, 297))
+    assert "4 × 2" in page.inner_text("#print-info")
+    page.select_option("#print-orientation", "landscape")
     tiled = capture("tiles", 9)
     checks = page.locator(".print-sheet input")
     for index in range(9):
@@ -228,6 +243,8 @@ def large(page, objects):
     page.keyboard.press("Control+p")
     ready(page)
     assert "pt" in page.inner_text("#print-tip")
+    # These scenarios assert the exact indexes of a reference landscape grid.
+    page.select_option("#print-orientation", "landscape")
     page.click("#print-mode [value=tiles]")
     ready(page)
     assert page.locator(".print-sheet").count() == 12
@@ -301,8 +318,11 @@ def viewport(page):
 def sidebar(page):
     load(page, dict(format="mg-canvas.project", version=3, title="Side", id="side",
                     objects=[card("Left", -900, 0), card("Visible", -80, 0), card("Right", 740, 0)]))
-    page.click("#toggle-layers")
-    page.wait_for_selector("#layers-panel")
+    # The floating layers menu leaves the viewport intact. Selecting the middle
+    # card opens the docked properties panel and covers the rightmost card.
+    page.locator("#canvas").click()
+    page.wait_for_selector("#mind-quick-panel")
+    page.evaluate("()=>{window.print=()=>{}}")
     read = "async()=>(await mgCanvasTools.callTool('canvas_read',{})).structuredContent.viewport"
     camera = page.evaluate(read)
     assert camera["usableWidth"] < camera["width"]
@@ -324,7 +344,7 @@ def sidebar(page):
     assert pdf(page, "sidebar-mono", 1, mono=True) == current
     page.click("#print-close")
     page.wait_for_selector("#print-dialog", state="detached")
-    assert page.is_visible("#layers-panel") and page.evaluate(read) == camera
+    assert page.is_visible("#mind-quick-panel") and page.evaluate(read) == camera
 
 
 def crop_navigation(page):
@@ -527,6 +547,8 @@ def mixed(page):
     assert pdf(page, "mixed-restored", 1, **opts) == color
     page.click("#print-mode [value=tiles]")
     page.select_option("#print-ratio", label="150%")
+    pdf(page, "mixed-efficient", 3, (210, 297), images=2, pixels=opts["pixels"], vectors=False)
+    page.select_option("#print-orientation", "landscape")
     tiles = pdf(page, "mixed-tiles", 4, images=2, pixels=opts["pixels"], vectors=False)
     page.locator(".print-sheet input").nth(0).uncheck()
     page.click("#print-style [value=mono]")
@@ -605,6 +627,7 @@ def rotated_image(page, with_label=False):
                     objects=objects, assets=[png("docs/images/map-it-out.png", 1120, 300)]))
     page.keyboard.press("Control+p")
     ready(page)
+    page.select_option("#print-orientation", "landscape")
     if with_label:
         # The image's bounding box covers the label but the image itself does not.
         page.click("#print-scope [value=crop]")
@@ -677,9 +700,9 @@ def svg_image(page, styled=False):
                     objects=[card("Label", 0, 710), img], assets=[resource]))
     page.keyboard.press("Control+p")
     prefix = "styled-svg" if styled else "icon"
-    color = pdf(page, prefix, 1)
+    color = pdf(page, prefix, 1, (210, 297))
     page.click("#print-style [value=mono]")
-    assert pdf(page, prefix+"-mono", 1, mono=True, images=int(styled), svg=not styled) == color
+    assert pdf(page, prefix+"-mono", 1, (210, 297), mono=True, images=int(styled), svg=not styled) == color
     assert "PPI" not in page.inner_text("#print-caption")
     if styled:
         with pymupdf.open(OUT / (prefix+"-mono.pdf")) as doc:
@@ -696,6 +719,58 @@ def pictures(page):
         assert page.locator("#print-pages image").evaluate_all("els=>new Set(els.map(el=>el.getAttribute('href'))).size") == 22
 
 
+def placement(page):
+    # Use the image as a physical registration mark in an otherwise vector drawing.
+    image = dict(id="logo", kind="image", assetId="png", at=dict(x=0, y=280), width=224, height=60)
+    load(page, dict(format="mg-canvas.project", version=3, id="placement", title="Layout",
+                    objects=[card("Start", 32, 0), image, card("End", 32, 536)],
+                    assets=[png("docs/images/map-it-out.png", 1120, 300)]))
+    page.keyboard.press("Control+p")
+    ready(page)
+    assert page.input_value("#print-orientation") == "auto"
+    assert "A4 纵向" in page.inner_text("#print-instructions")
+    assert "277.0 mm" in page.inner_text("#print-size")
+    opts = dict(images=1, pixels=(1120, 300))
+    original = pdf(page, "auto-tall", 1, (210, 297), **opts)
+    assert "Start" in original[0][0] and "End" in original[0][0]
+    page.select_option("#print-fill", "75")
+    ready(page)
+    href = page.get_attribute("#print-pages image", "href")
+    for index in range(9):
+        page.select_option("#print-position", str(index))
+        assert page.get_attribute("#print-pages image", "href") == href
+        name = f"placed-{index}"
+        pdf(page, name, 1, (210, 297), **opts)
+        # Compare preview geometry against both physical sheet margins and
+        # the embedded image matrix. The crop includes 8 units of padding.
+        x, y, w, h = page.locator(".print-sheet>svg").evaluate("""s=>{
+            const r=s.getBoundingClientRect(), p=s.parentElement.getBoundingClientRect();
+            return [(r.x-p.x)*210/p.width,(r.y-p.y)*297/p.height,r.width*210/p.width,r.height*297/p.height]
+        }""")
+        scale = .75 * 277 / 616
+        expected = [10 + (190 - 240*scale) * (index % 3)/2, 10 + (277 - 616*scale) * (index // 3)/2,
+                    240*scale, 616*scale]
+        assert max(abs(a-b) for a, b in zip([x, y, w, h], expected)) < .05, (index, x, y, w, h)
+        with pymupdf.open(OUT / (name+".pdf")) as doc:
+            rect = doc[0].get_image_info()[0]["bbox"]
+            corners = [x+8*scale, y+288*scale, x+232*scale, y+348*scale]
+            assert max(abs(a*25.4/72-b) for a, b in zip(rect, corners)) < .35, (index, rect, corners)
+    page.click("#print-style [value=mono]")
+    pdf(page, "placed-mono", 1, (210, 297), mono=True, **opts)
+    page.select_option("#print-orientation", "landscape")
+    pdf(page, "placed-horizontal", 1, mono=True, **opts)
+    page.click("#print-mode [value=tiles]")
+    ready(page)
+    assert page.is_hidden("#print-single")
+    page.click("#print-mode [value=fit]")
+    ready(page)
+    assert page.input_value("#print-position") == "8" and page.input_value("#print-fill") == "75"
+    page.select_option("#print-orientation", "auto")
+    page.select_option("#print-fill", "100")
+    page.select_option("#print-position", "4")
+    assert pdf(page, "auto-tall-mono", 1, (210, 297), mono=True, **opts) == original
+
+
 def paper_matrix(page):
     page.keyboard.press("Control+p")
     ready(page)
@@ -704,7 +779,7 @@ def paper_matrix(page):
     papers = {"A4": (297, 210), "A3": (420, 297), "Letter": (279.4, 215.9)}
     for paper, portrait, color, overlap in product(papers, (0, 1), ("color", "mono"), (0, 10)):
         page.select_option("#print-paper", index=list(papers).index(paper))
-        page.select_option("#print-orientation", index=portrait)
+        page.select_option("#print-orientation", "portrait" if portrait else "landscape")
         page.select_option("#print-overlap", label=f"{overlap} mm")
         page.click(f"#print-style [value={color}]")
         ready(page)
@@ -774,7 +849,7 @@ if __name__ == "__main__":
                 assert address.startswith("http://127.0.0.1:")
                 for case in (architecture, sparse, dense, diagonal, viewport, huge_crop, crop_navigation, cell_marks, rotated_table,
                              rotated_image, partial(rotated_image, with_label=True), transparent,
-                             mixed, direct_image, pictures, svg_image, partial(svg_image, styled=True)):
+                             mixed, direct_image, pictures, placement, svg_image, partial(svg_image, styled=True)):
                     with browser.new_context(viewport=VIEWPORT) as context:
                         exercise(context, address, case)
                 with browser.new_context(viewport=VIEWPORT) as context:

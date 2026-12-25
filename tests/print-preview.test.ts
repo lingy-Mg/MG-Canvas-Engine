@@ -43,6 +43,43 @@ test("fit centres the exact crop on one sheet independently of its world origin"
   near(page.top,(210-400*.277)/2);near(page.height,400*.277);
 });
 
+test("auto orientation fits a tall drawing larger and respects a manual override",()=>{
+  const area=bounds(-700,120,480,1000),settings={...sheet,scale:"fit" as const};
+  const fixed=printPlan(area,settings),auto=printPlan(area,{...settings,autoRotate:true});
+  assert.deepEqual([auto.width,auto.height,auto.count],[210,297,1]);
+  near(auto.mmPerUnit,.277);near(fixed.mmPerUnit,.19);
+  near(auto.page(0).top,10);near(auto.page(0).left,(210-480*.277)/2);
+  assert.deepEqual(auto.page(0).clip,area);
+  const square=printPlan(bounds(0,0,50,50),{...settings,width:210,height:297,autoRotate:true});
+  assert.equal(square.width,297);
+});
+
+test("auto tiling minimizes grid size at fixed scale and maximizes detail with a sheet budget",()=>{
+  const area=bounds(-50,-200,1300,800),settings={...sheet,overlap:5,autoRotate:true};
+  const fixed=printPlan(area,sheet),auto=printPlan(area,settings);
+  assert.equal(fixed.count,4);
+  assert.deepEqual([auto.width,auto.columns,auto.rows],[210,2,1]);
+  near(auto.mmPerUnit,fixed.mmPerUnit);
+  near((auto.page(0).clip.max.x-auto.page(1).clip.min.x)*auto.mmPerUnit,5);
+  const budget=printPlan(area,{...settings,scale:{columns:2,rows:2}});
+  assert.equal(budget.width,297);near(budget.mmPerUnit,549/1300);
+});
+
+test("manual placement uses only spare paper, preserves the full crop and never affects tiling",()=>{
+  const area=bounds(-580,130,1200,600),settings={...sheet,scale:"fit" as const};
+  for(const x of [0,.5,1])for(const y of [0,.5,1]){
+    const single={fraction:.75,position:{x,y}};
+    const plan=printPlan(area,{...settings,single}),tile=plan.page(0);
+    assert.equal(plan.count,1);assert.deepEqual(tile.clip,area);
+    near(tile.width,277*.75);near(tile.height,tile.width/2);
+    near(tile.left,10+(277-tile.width)*x);near(tile.top,10+(190-tile.height)*y);
+    assert.equal(plan.nextContent(0,[{bounds:area}]),0);
+    assert.deepEqual(printPlan(area,{...sheet,single}).page(0),printPlan(area,sheet).page(0));
+  }
+  for(const [fraction,x,y] of [[0,0,0],[1.1,0,0],[1,NaN,0],[1,.5,-.1],[.5,1,2]])
+    assert.throws(()=>printPlan(area,{...settings,single:{fraction,position:{x,y}}}),RangeError);
+});
+
 test("one inch equals 96 world units and an exact fit has no phantom last sheet",()=>{
   const plan=printPlan(bounds(0,0,96,96),sheet);
   near(plan.page(0).width,25.4);
