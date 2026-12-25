@@ -1,5 +1,5 @@
 import {tr} from "./i18n.ts";
-import {blockSize,cardBlocks,codeBlockOutset,formulaFor,formulaGap,formulaRange,listSpacing} from "../features/card-content.ts";
+import {blockSize,cardBlocks,codeBlockOutset,formulaFor,formulaGap,formulaRange,listSpacing,stickyLinkHref} from "../features/card-content.ts";
 import type {CardBlock,InlineMark} from "../features/card-content.ts";
 import type {CardStyle} from "../core/card.ts";
 import {formulasActive,type Formula} from "../platform/formulas.ts";
@@ -9,7 +9,7 @@ import type {CopyCode} from "./code-copy-button.ts";
 type Delimiters={open:string;close:string};
 export type SourceRange={start:number;end:number};
 type Stop={node:Node;at:number;length:number};
-const inlineTag={bold:"strong",italic:"em",strike:"s",code:"code",link:"a",escape:"span",math:"span"} as const;
+const inlineTag={bold:"strong",italic:"em",strike:"s",code:"code",link:"a",url:"a",escape:"span",math:"span"} as const;
 
 function preview(f:Formula,display:boolean){
   const ns="http://www.w3.org/2000/svg",svg=document.createElementNS(ns,"svg");
@@ -49,7 +49,7 @@ export class MarkdownField{
   private syntax=new WeakMap<Node,Delimiters>();
   private stops:Stop[]=[];
   private offsets=new WeakMap<Node,number>();
-  private formulas:{el:HTMLElement;start:number;end:number}[]=[];
+  private sources:{el:HTMLElement;start:number;end:number}[]=[];
   private codeButtons:{block:HTMLElement;button:HTMLButtonElement}[]=[];
   private lists:{block:CardBlock;el:HTMLElement}[]=[];
   private placement?:{width:number;style:CardStyle};
@@ -61,7 +61,7 @@ export class MarkdownField{
     this.copy=copy;
     this.root.addEventListener("pointerdown",e=>{
       if(e.button!==0||!(e.target instanceof Element))return;
-      const el=e.target.closest(".markdown-math"),math=el&&this.formulas.find(m=>m.el===el);
+      const el=e.target.closest(".markdown-math"),math=el&&this.sources.find(m=>m.el===el);
       if(!math||e.target.closest(".math-source"))return;
       e.preventDefault();this.root.focus({preventScroll:true});
       this.setRange(math.start,math.end);
@@ -74,12 +74,13 @@ export class MarkdownField{
   render(source:string,size:number){
     this.root.toggleAttribute("data-empty",!source);
     this.stops=[];this.offsets=new WeakMap();
-    this.codeButtons=[];this.formulas=[];this.lists=[];this.placement=undefined;
+    this.codeButtons=[];this.sources=[];this.lists=[];this.placement=undefined;
     const all=document.createDocumentFragment(),buttons=document.createDocumentFragment();
     for(const block of cardBlocks(source)){
       const el=document.createElement(block.kind==="heading"?"h"+block.level:block.kind==="quote"?"blockquote":block.kind==="code"?"pre":"p");
       el.className="card-block";el.dataset.block=block.kind;el.style.fontSize=blockSize(block,size)+"px";
       if(block.marker){el.dataset.marker=block.marker;this.lists.push({block,el});}
+      if(block.kind==="rule")this.sources.push({el,start:block.start+1,end:block.end-1});
       this.syntax.set(el,{open:source.slice(block.start,block.bodyStart),close:source.slice(block.bodyEnd,block.end)});
       this.offsets.set(el,block.bodyStart);
       const stack:{mark:InlineMark;el:HTMLElement}[]=[];
@@ -92,7 +93,8 @@ export class MarkdownField{
           const inline=document.createElement(inlineTag[mark.kind]);
           if(mark.url){
             inline.title=mark.url;
-            if(/^(https?:\/\/|mailto:)/i.test(mark.url)){inline.setAttribute("href",mark.url);inline.setAttribute("target","_blank");inline.setAttribute("rel","noopener noreferrer");}
+            const href=mark.kind==="url"?stickyLinkHref(mark.url):mark.url;
+            if(href&&/^(https?:\/\/|mailto:)/i.test(href)){inline.setAttribute("href",href);inline.setAttribute("target","_blank");inline.setAttribute("rel","noopener noreferrer");}
           }
           this.syntax.set(inline,mark);parent.append(inline);parent=inline;stack.push({mark,el:inline});
         }
@@ -103,7 +105,7 @@ export class MarkdownField{
           if(formula){
             math.className="markdown-math";math.title=tr("点击编辑 LaTeX 公式");
             const {start,end}=formulaRange(run.text);
-            this.formulas.push({el:math,start:at+start,end:at+end});
+            this.sources.push({el:math,start:at+start,end:at+end});
             parent=document.createElement("span");parent.className="math-source";
             math.append(preview(formula,display),parent);
           }else{
@@ -147,7 +149,7 @@ export class MarkdownField{
     });
   }
   setRange(start:number,end=start){
-    this.revealMath(start,end);
+    this.revealSource(start,end);
     const locate=(n:number)=>{
       let previous=this.stops[0];
       if(n<=previous.at)return {node:previous.node,index:0};
@@ -162,8 +164,8 @@ export class MarkdownField{
     r.setStart(a.node,Math.max(0,a.index));r.setEnd(b.node,Math.max(0,b.index));const s=window.getSelection();
     s?.removeAllRanges();s?.addRange(r);
   }
-  private revealMath(start:number,end:number){
-    for(const f of this.formulas){
+  private revealSource(start:number,end:number){
+    for(const f of this.sources){
       const active=start>=f.start&&end<=f.end;
       if(active===f.el.hasAttribute("data-editing"))continue;
       f.el.toggleAttribute("data-editing",active);
@@ -176,9 +178,9 @@ export class MarkdownField{
     const a=this.offsets.get(r.startContainer),b=this.offsets.get(r.endContainer);
     if(r.startContainer.nodeType===Node.TEXT_NODE&&r.endContainer.nodeType===Node.TEXT_NODE&&a!==undefined&&b!==undefined){
       const start=a+r.startOffset,end=b+r.endOffset;
-      this.revealMath(start,end);return {start,end};
+      this.revealSource(start,end);return {start,end};
     }
-    const pos=this.read().selection;this.revealMath(pos.start,pos.end);return pos;
+    const pos=this.read().selection;this.revealSource(pos.start,pos.end);return pos;
   }
   private range(){
     const sel=window.getSelection();if(!sel?.rangeCount)return;

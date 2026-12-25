@@ -11,23 +11,45 @@ import {standaloneFont,topicMeasureContext} from "../platform/text-metrics.ts";
 import {formulaRevision,formulasActive,typesetFormula,type Formula} from "../platform/formulas.ts";
 import {estimatedTextWidth,normalizeBreaks,textRows} from "./text-layout.ts";
 
-export type InlineMark=Readonly<{kind:"bold"|"italic"|"strike"|"code"|"link"|"escape"|"math";open:string;close:string;url?:string}>;
+export type InlineMark=Readonly<{kind:"bold"|"italic"|"strike"|"code"|"link"|"url"|"escape"|"math";open:string;close:string;url?:string}>;
 export type Inline=Readonly<{text:string;at?:number;marks?:readonly InlineMark[];bold?:boolean;italic?:boolean;strike?:boolean;code?:boolean;math?:boolean;link?:string}>;
-export type CardBlock=Readonly<{kind:"heading"|"paragraph"|"list"|"quote"|"code"|"math"|"space";start:number;end:number;bodyStart:number;bodyEnd:number;runs:readonly Inline[];level?:number;marker?:string}>;
+export type CardBlock=Readonly<{kind:"heading"|"paragraph"|"list"|"quote"|"code"|"math"|"space"|"rule";start:number;end:number;bodyStart:number;bodyEnd:number;runs:readonly Inline[];level?:number;marker?:string}>;
 type Delimiter={char:string;start:number;end:number;length:number;both:boolean};
 type InlineSpan={start:number;end:number;mark:InlineMark};
 // Consume TeX before Markdown can interpret its underscores, escapes or stars.
 // Dollar pairs cannot touch whitespace inside or start the next currency amount.
 const inlineToken=/(\\\((?:\\[^()]|[^\\\x60\n])+\\\)|(?<!\$)\$(?!\s)(?:\\.|[^\\$\x60\n])+(?<!\s)\$(?![\d$]))|\\[!-/:-@[-\x60{-~]|\x60([^\x60\n]+)\x60|\[([^[\]\n]+)\]\(((?:[^()\s]|\([^()\s]*\))+)\)|\*+|_+|~{2,}/g;
 const punctuation=/[\p{P}\p{S}]/u;
+const urlText=/(?:https?:\/\/|www\.)[^\s<>"'`，。；：！？、（）【】《》“”‘’「」…]+/;
+const stickyUrl=new RegExp("(?<![a-z0-9_@./-])"+urlText.source,"gi");
+const markdownToken=new RegExp(inlineToken.source+"|(?<![a-z0-9@./-])(?<url>"+urlText.source+")","gi");
 
 function inlineRuns(text:string,at:number,inherited:readonly InlineMark[]=[]):Inline[]{
   const open:Delimiter[]=[],spans:InlineSpan[]=[];
   // Closing delimiters match the nearest compatible opener. A run of three
   // asterisks may close both emphasis and strong emphasis at the same boundary.
   const bottoms=new Map<string,number>();
-  for(const token of text.matchAll(inlineToken)){
+  // Match URLs before interpreting their path or query as emphasis. Explicit
+  // link labels are parsed recursively and must never contain a second link.
+  const tokens=new RegExp(inherited.length?inlineToken:markdownToken);
+  for(let token; (token=tokens.exec(text));){
     const raw=token[0],index=token.index;
+    if(token.groups?.url){
+      if(text[index-1]==="_"&&open.at(-1)?.end!==index)continue;
+      let url=trimUrlEnd(raw);
+      // Leave closing emphasis and any following punctuation for the next token.
+      for(let i=open.length-1;i>=0;i--){
+        const d=open[i],length=d.end-d.start;
+        if(length>=url.length||!url.endsWith(d.char.repeat(length)))break;
+        url=url.slice(0,-length);
+      }
+      if(url.length<raw.length)url=trimUrlEnd(url);
+      if(stickyLinkHref(url)){
+        tokens.lastIndex=index+url.length;
+        spans.push({start:index,end:tokens.lastIndex,mark:{kind:"url",open:"",close:"",url}});
+      }
+      continue;
+    }
     if(token[1]||raw[0]==="\\"||token[2]||token[3]){
       const mark:InlineMark=token[1]?{kind:"math",open:"",close:""}:raw[0]==="\\"?{kind:"escape",open:"\\",close:""}:
         token[2]?{kind:"code",open:raw[0],close:raw[0]}:{kind:"link",open:"[",close:"]("+token[4]+")",url:token[4]};
@@ -58,7 +80,7 @@ function inlineRuns(text:string,at:number,inherited:readonly InlineMark[]=[]):In
   function append(start:number,end:number){
     if(start===end&&text.length)return;
     const flags:Record<string,string|boolean>={};
-    for(const m of marks)flags[m.kind]=m.url??true;
+    for(const m of marks)flags[m.kind==="url"?"link":m.kind]=m.url??true;
     runs.push({text:text.slice(start,end),at:at+start,...(marks.length?{marks:[...marks],...flags}:{})});
   }
   const events=spans.flatMap(s=>[{at:s.start,opening:true,mark:s.mark},{at:s.end-s.mark.close.length,opening:false,mark:s.mark}]).sort((a,b)=>a.at-b.at);
@@ -116,6 +138,11 @@ export function cardBlocks(source:string):CardBlock[]{
       const end=offset-1,text=source.slice(start,end);
       blocks.push({kind:"math",start,end,bodyStart:start,bodyEnd:end,runs:[{text,at:start,math:true}]});continue;
     }
+    // A thematic break wins over a spaced list marker or inline emphasis.
+    if(/^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/.test(line)){
+      const end=offset-1;
+      blocks.push({kind:"rule",start,end,bodyStart:start,bodyEnd:end,runs:[{text:line,at:start}]});continue;
+    }
     const heading=/^ {0,3}(#{1,6})[ \t]+(.*)$/.exec(line);
     const list=/^([ \t]*)([-*+]|\d+[.)])[ \t]+(.*)$/.exec(line);
     const quote=/^ {0,3}>[ \t]?(.*)$/.exec(line);
@@ -131,7 +158,6 @@ export function cardBlocks(source:string):CardBlock[]{
 export const cardName=(kind:CardKind)=>kind==="sticky"?"便签":"Markdown 文档";
 export const cardPlaceholders={sticky:"写点什么…",markdown:"输入或粘贴 Markdown…"} as const;
 // Stickies keep their literal source, including Markdown syntax and UTF-16 offsets.
-const stickyUrl=/(?<![a-z0-9_@./-])(?:https?:\/\/|www\.)[^\s<>"'`，。；：！？、（）【】《》“”‘’「」…]+/gi;
 function trimUrlEnd(raw:string){
   const pairs:Record<string,string>={")":"(","]":"[","}":"{"};
   const balance:Record<string,number>={"(":0,"[":0,"{":0};
@@ -205,9 +231,9 @@ export function runFont(style:CardStyle,block:CardBlock,run:Inline){
   if(run.code)return (style.italic||run.italic?"italic ":"")+weight+" "+size+'px Consolas, "Cascadia Mono", monospace';
   return standaloneFont(size,{fontFamily:style.fontFamily,fontWeight:weight,italic:style.italic||run.italic});
 }
-export type CardGlyphs=Readonly<{text:string;at:number;marker?:true;x:number;baseline:number;width:number;font:string;size:number;link?:string;strike?:boolean;underline?:boolean;formula?:Formula}>;
+export type CardGlyphs=Readonly<{text:string;at:number;marker?:true;x:number;baseline:number;width:number;font:string;size:number;link?:string;autoLink?:true;strike?:boolean;underline?:boolean;formula?:Formula}>;
 type Band=Readonly<{x:number;y:number;width:number;height:number}>&(
-  Readonly<{kind:"quote"}>|Readonly<{kind:"code";bodyStart:number;bodyEnd:number;rightPadding:number}>
+  Readonly<{kind:"quote"|"rule"}>|Readonly<{kind:"code";bodyStart:number;bodyEnd:number;rightPadding:number}>
 );
 export type CardLayout=Readonly<{glyphs:readonly CardGlyphs[];bands:readonly Band[];height:number;hasMath?:true;blocks:readonly {start:number;top:number;bottom:number}[]}>;
 function cardMeasure(ctx:CanvasRenderingContext2D|undefined,font:string,size:number){
@@ -259,6 +285,11 @@ export function cardLayout(item:Pick<CardObject,"content"|"width"|"label">):Card
     const textLeft=block.kind==="code"?left-codeOutset/2:left;
     const top=y;
     if(block.kind==="space"){y+=line*.58;blocks.push({start:block.start,top,bottom:y});continue;}
+    if(block.kind==="rule"){
+      const height=Math.max(1,size/16);
+      bands.push({kind:"rule",x:pad,y:top+(line-height)/2,width:room,height});
+      y+=line;blocks.push({start:block.start,top,bottom:y});continue;
+    }
     if(block.kind==="heading"&&y>pad)y+=size*.23;
     if(block.kind==="code")y+=size*.5;
     // A level-six heading and the body share a font size but use different line boxes.
@@ -288,8 +319,10 @@ export function cardLayout(item:Pick<CardObject,"content"|"width"|"label">):Card
         x+=w;continue;
       }
       const measure=cardMeasure(ctx,font,size);
+      const autoLink=run.link&&(style.kind==="sticky"||run.marks?.some(m=>m.kind==="url"));
       const add=(s:string,w:number)=>{
         glyphs.push({text:s,at,x:textLeft+x,baseline:y+ascent,width:w,font,size,
+          ...(autoLink?{autoLink:true as const}:{}),
           ...(run.link?{link:run.link}:{}),...(run.strike||style.strike?{strike:true}:{}),...(style.underline?{underline:true}:{})});x+=w;at+=s.length;
       };
       const paintRow=(row:string)=>{
@@ -335,9 +368,9 @@ export function stickyRowTop(item:CardObject,offset:number){
 }
 /** Only painted link runs are clickable. A wrapped URL retains its full original text. */
 export function stickyLinkAt(item:CardObject,point:Point):string|undefined{
-  if(item.content.kind!=="sticky"||!item.label||point.x<0||point.y<0||point.x>=item.width||point.y>=item.height)return;
+  if(!item.label||point.x<0||point.y<0||point.x>=item.width||point.y>=item.height)return;
   for(const g of cardLayout(item).glyphs){
-    if(g.link&&point.x>=g.x&&point.x<g.x+g.width&&point.y>=g.baseline-g.size*1.1&&point.y<g.baseline+g.size*.4)return g.link;
+    if(g.autoLink&&point.x>=g.x&&point.x<g.x+g.width&&point.y>=g.baseline-g.size*1.1&&point.y<g.baseline+g.size*.4)return g.link;
   }
 }
 /** A source position under the painted glyphs, in the card's own coordinates. */

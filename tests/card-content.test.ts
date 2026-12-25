@@ -145,6 +145,53 @@ test("Markdown offsets, rich runs, visible blocks and measured wraps preserve au
   assert(!validCardStyle({...item.content,fontSize:-1}));assert(!validCardStyle({...item.content,color:"red"}));
 });
 
+test("Markdown thematic breaks occupy one row, preserve source and take precedence over lists",()=>{
+  const lines=["-".repeat(71)+"  ","  * * *","_\t_ __","---","- -","--","- * -","___x","    ---","正文---"];
+  const label=[...lines,"```","---","```"].join("\n"),blocks=cardBlocks(label);
+  assert.deepEqual(blocks.map(b=>b.kind),["rule","rule","rule","rule","list","paragraph","list","paragraph","paragraph","paragraph","code"]);
+  assert.equal(blocks.map(b=>label.slice(b.start,b.end)).join("\n"),label);
+  const rule=lines[0],card=newCard("markdown",{x:0,y:0},rule+"\n正文");
+  for(const width of [160,800]){
+    const layout=cardLayout({...card,width}),[band]=layout.bands;
+    assert.equal(band.kind,"rule");assert.equal(band.width,width-2*band.x);
+    assert.equal(band.y+band.height/2,(layout.blocks[0].top+layout.blocks[0].bottom)/2);
+    assert.equal(layout.glyphs[0].at,rule.length+1);
+    assert.equal(layout.height,cardLayout({...card,width,label:"甲\n正文"}).height);
+  }
+  const range={start:0,end:card.label.length};
+  assert.equal(formatMarkdown(card.label,range,{mark:"bold"})?.source,rule+"\n**正文**");
+  assert.equal(formatMarkdown(card.label,range,{block:"h2"})?.source,rule+"\n## 正文");
+  assert(!markdownState(rule,{start:1,end:2}).canLink);
+});
+
+test("bare Markdown URLs keep punctuation, formatting, UTF-16 positions and full wrapped hit targets",()=>{
+  const first="https://例子.测试/文档_(版本)?q=_abc_&b=2#标题",second="www.example.org/a",third="http://localhost:8080/p";
+  const label="📎（"+first+"），**"+second+"**.\n- ("+third+").";
+  const runs=cardBlocks(label).flatMap(b=>b.runs).filter(r=>r.link);
+  assert.deepEqual(runs.map(r=>r.link),[first,second,third]);
+  assert(runs[1].bold);
+  assert.equal(cardBlocks("**("+second+")**")[0].runs.find(r=>r.link)?.link,second);
+  assert.equal(cardBlocks("_"+third+"_")[0].runs[0].link,third);
+  const card={...newCard("markdown",{x:0,y:0},label),width:154,height:1800};
+  const glyphs=cardLayout(card).glyphs;
+  assert(new Set(glyphs.filter(g=>g.link===first).map(g=>g.baseline)).size>1);
+  for(const g of glyphs){
+    if(!g.marker)assert.equal(label.slice(g.at,g.at+g.text.length),g.text);
+    assert.equal(stickyLinkAt(card,{x:g.x+g.width/2,y:g.baseline-g.size*.3}),g.link);
+  }
+  const range={start:0,end:second.length};
+  assert.equal(formatMarkdown(second,range,{link:"https://other.test"})?.source,"["+second+"](https://other.test)");
+});
+
+test("Markdown does not auto-link inside code, math, explicit links or invalid addresses",()=>{
+  const url="https://site.test/path";
+  const source=["`"+url+"` $"+url+"$","["+url+"](https://target.test)","```",url,"```",
+    "https://user:pass@site.test/ https://a:bad/ ftp://www.site.test www.invalid xwww.site.test"].join("\n");
+  const links=cardBlocks(source).flatMap(b=>b.runs).filter(r=>r.link);
+  assert.deepEqual(links.map(r=>[r.text,r.link]),[[url,"https://target.test"]]);
+  assert.equal(links[0].marks?.length,1);
+});
+
 test("cards round-trip and copy without offering new ports, while legacy ports still resolve",()=>{
   const editor=new EditorSession(demo),vault=new AssetVault();
   const doc=newCard("markdown",{x:10,y:15},source),note=newCard("sticky",{x:90,y:130},"便签第一行\n明天继续");

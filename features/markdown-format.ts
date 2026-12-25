@@ -22,7 +22,11 @@ function parsed(source:string){
   return lastBlocks;
 }
 function chars(b:CardBlock,r:MarkdownRange){
+  if(b.kind==="rule")return [];
   return b.runs.filter(run=>run.text&&run.at!<r.end&&run.at!+run.text.length>r.start);
+}
+function canFormatBlock(b:CardBlock){
+  return b.kind!=="code"&&b.kind!=="math"&&b.kind!=="rule";
 }
 function linkAt(row:CardBlock|undefined,r:MarkdownRange){
   if(!row)return;
@@ -49,15 +53,15 @@ export function markdownState(source:string,r:MarkdownRange){
   const canMark=r.start<r.end&&selected.length>0;
   const on=(key:Emphasis)=>canMark&&selected.every(run=>run[key]);
   const link=linkAt(first,r)?.mark.url;
-  return {block,canBlock:rows.some(b=>b.kind!=="code"&&b.kind!=="math"),canMark,
-    canLink:rows.length===1&&first.kind!=="code"&&first.kind!=="math"&&!inline.some(run=>run.code||run.math)&&(!inline.some(run=>run.link)||Boolean(link)),link,
+  return {block,canBlock:rows.some(canFormatBlock),canMark,
+    canLink:rows.length===1&&canFormatBlock(first)&&!inline.some(run=>run.code||run.math)&&(!inline.some(run=>run.marks?.some(m=>m.kind==="link"))||Boolean(link)),link,
     bold:on("bold"),italic:on("italic"),strike:on("strike")};
 }
 export type MarkdownState=ReturnType<typeof markdownState>;
 function blockEdit(source:string,rows:readonly CardBlock[],r:MarkdownRange,block:MarkdownBlock):Edit{
   let at=0,out="",number=0,start=r.start,end=r.end;
   for(const row of rows){
-    if(row.kind==="code"||row.kind==="math"||rows.length>1&&row.kind==="space"){number=0;continue;}
+    if(!canFormatBlock(row)||rows.length>1&&row.kind==="space"){number=0;continue;}
     number++;
     const old=source.slice(row.start,row.bodyStart);
     const indent=old.match(/^[ \t]*/)?.[0]??"";
