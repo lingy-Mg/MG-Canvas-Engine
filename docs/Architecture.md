@@ -32,7 +32,7 @@
 
 Windows 在本地 NTFS 上保存符合布局要求的 ZIP 工程时，若资源未变，只传输 `board.json` 并改写 ZIP 尾部。写入前同步 `.mgcanvas-tail`，重新打开工程时用它检查或回滚中断的写入。自动恢复仍从一份独立的完整快照开始，后续清单更新可追加到同一个恢复文件。资源有变化、另存为或文件不满足增量条件时，使用整包保存。[原生保存](../src-tauri/src/desktop_project.rs) · [ZIP 尾部事务](../src-tauri/src/project_tail.rs)
 
-[画板加密与安全设计](Encryption-Design.md)是待评审提案，涵盖工程、恢复草稿、锁定和明文导出的保护范围。当前版本尚未支持画板密码。
+Windows 版可按画板设置密码。[工作台](../app/board-security.ts)负责密码输入和风险提示，[原生文件会话](../src-tauri/src/protected_project.rs)负责验证、整包加密、恢复和原子替换。[密钥与容器](../src-tauri/src/desktop_encryption.rs)独立于文档层。加密画板不走首帧预览、增量保存或自动脚本，锁定会关闭当前窗口。见[保护范围与验证方法](Encryption-Design.md)。
 
 无 EXIF 方向数据的大 PNG 直接请求预览尺寸的位图。PNG 栅格导出继续使用原有的取样流程，工程导出保留原图字节。淘汰离屏画布时释放其像素存储。[取样与释放](../app/image-cache.ts) · [离屏画布](../renderers/canvas2d/camera-raster.ts)
 

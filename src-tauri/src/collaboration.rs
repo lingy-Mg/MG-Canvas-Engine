@@ -197,6 +197,11 @@ fn forwarded(base: &Invite, forward: invite::Forward) -> Value {
 }
 
 impl Sharing {
+    #[cfg(windows)]
+    pub fn active(&self) -> bool {
+        self.session.lock().unwrap().is_some()
+    }
+
     pub fn invite(&self, invitation: Invite) {
         *self.invitation.lock().unwrap() = Some(invitation);
     }

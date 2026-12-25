@@ -7,7 +7,7 @@ import {assertAsset,assetByteLimit,MAX_TOTAL_ASSET_BYTES} from "../features/imag
 import type {AssetPayload,AssetVault} from "../features/image-assets.ts";
 import {decodeBase64,decodeProject,encodeBase64,MAX_PROJECT_CHARS,readProjectNames} from "./project.ts";
 import type {ProjectNames,ProjectPackage} from "./project.ts";
-import {MAX_PROJECT_ARCHIVE_BYTES} from "./project-format.ts";
+import {isEncryptedProject,MAX_PROJECT_ARCHIVE_BYTES} from "./project-format.ts";
 
 const ARCHIVE_FORMAT="mg-canvas.archive";
 const MANIFEST="board.json";
@@ -228,9 +228,11 @@ async function readInput<T extends ProjectPackage>(input:ProjectInput,readLegacy
     if(!isProjectArchive(bytes))throw invalid();
     return readArchive(bytes,true,signal);
   }
+  const prefix=input instanceof Blob?new Uint8Array(await input.slice(0,8).arrayBuffer()):input;
+  if(isEncryptedProject(prefix))throw new Error("请使用支持加密画板的 Windows 工作台打开。");
   if((input instanceof Blob?input.size:input.byteLength)>MAX_PROJECT_ARCHIVE_BYTES)throw new Error("项目文件过大。");
   if(input instanceof Blob){
-    if(isProjectArchive(new Uint8Array(await input.slice(0,4).arrayBuffer())))return readProjectArchive(input,signal);
+    if(isProjectArchive(prefix))return readProjectArchive(input,signal);
     return readLegacy((await input.text()).replace(/^\uFEFF/,""));
   }
   if(isProjectArchive(input))return readArchive(Uint8Array.from(input),true,signal);

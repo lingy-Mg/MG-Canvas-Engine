@@ -10,11 +10,20 @@ import {deleteBoardSelection} from "../features/flow.ts";
 import {AssetVault} from "../features/image-assets.ts";
 import {decodeBase64,encodeProject} from "../platform/project.ts";
 import {MAX_PROJECT_ARCHIVE_BYTES} from "../platform/project-format.ts";
+import {isEncryptedProject} from "../platform/project-format.ts";
 import {encodeProjectArchive,projectArchiveWire,PROJECT_TRANSFER_CHUNK,readProjectInput,readProjectStructure,readStartupArchive} from "../platform/project-archive.ts";
 import {EditorSession} from "../session/editor.ts";
 import {png} from "./fixtures/images.ts";
 
 const camera={offset:{x:0,y:0},zoom:1},raw=Uint8Array.of(0,1,255,50);
+test("locked containers are not opened as legacy JSON, thumbnails, or structure-only projects",async()=>{
+  const bytes=Uint8Array.of(0x89,77,71,67,69,13,10,26,1,1,1,0);
+  assert.ok(isEncryptedProject(bytes));
+  assert.ok(!isEncryptedProject(bytes.subarray(0,7)));
+  for(const pending of [readProjectStructure(bytes),readProjectInput(bytes),readProjectInput(new Blob([bytes]))]){
+    await assert.rejects(pending,/加密画板/);
+  }
+});
 function fixture(imageSize?:ImagePlacementSize){
   const editor=new EditorSession(demo,camera),vault=new AssetVault();
   const files=[{name:"巡检记录.xlsx",bytes:raw},{name:"空.txt",bytes:new Uint8Array()},

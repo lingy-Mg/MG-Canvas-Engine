@@ -17,6 +17,7 @@ use tokio::sync::{watch, Notify};
 
 #[derive(Default)]
 pub struct ProjectFiles {
+    pub protected_import: Option<(String, Arc<Vec<u8>>)>,
     pub current: Option<ProjectFile>,
     pub pending: Option<PendingProject>,
     pub external: Option<(String, Vec<u8>)>,

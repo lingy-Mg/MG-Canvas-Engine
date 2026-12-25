@@ -222,6 +222,9 @@ import {captureView,checkDesktopDisplay,preference,rememberDesktop,restoreDeskto
 import {fitCanvas} from "./canvas-fit.ts";
 import type {CanvasControl,CanvasInsets,CanvasViewport} from "./canvas-fit.ts";
 import {exposeCanvasTools} from "./canvas-webmcp.ts";
+import {requestPassword,securityMenu} from "./board-security.ts";
+import {isEncryptedWindow,unlockDesktopCopy} from "./desktop-bridge.ts";
+import {isEncryptedProject,ENCRYPTED_OVERHEAD} from "../platform/project-format.ts";
 import {createLiveCommands} from "../platform/live-commands.ts";
 import {reject,planBoardOperations} from "../features/board-commands.ts";
 import type { BlockReason } from "../platform/live-commands.ts";
@@ -383,6 +386,8 @@ const editor = new EditorSession(startingBoard,{ offset:{ x:0,y:0 },zoom:1 },pre
 let projectNames:ProjectNames=practice?{title:"换书日练习"}:{};
 let projectEncoding:ProjectEncoding="legacy";
 let desktopFileId:string|undefined;
+let desktopEncrypted=false,securityBusy=false;
+const privateStart=windows&&isEncryptedWindow();
 // Practice boards and joined copies ask for a path on the first save.
 let chooseFirstPath=Boolean(practice);
 let desktopAutoNamed=false,desktopAutomaticName:string|undefined;
@@ -394,7 +399,7 @@ function updateProjectHeading(){
   ui.patch("project-title",{caption:name,title:name});
   const fileLabel=desktopFileId&&stem||name;
   if(desktop)ui.patch("desktop-rename",{caption:fileLabel});
-  document.title=fileLabel+" · "+workbenchTitle;
+  document.title=(desktopEncrypted?tr("已加密")+" · ":"")+fileLabel+" · "+workbenchTitle;
 }
 updateProjectHeading();
 const currentBoardTitle=()=>ui.control("project-title").read().caption||editor.doc.id;
@@ -502,7 +507,7 @@ function resetDesktopDiskState(){
 let desktopNamingId:Id|undefined,desktopConfirmedNode:Id|undefined;
 let desktopLabelDraft:HTMLInputElement|HTMLTextAreaElement|undefined;
 const desktopAutosave=windows?new DesktopAutosave(writeDesktopCheckpoint,
-  ()=>Boolean(saving||reopening||closingDesktop),updateStatus,publishDesktopCheckpoint):undefined;
+  ()=>Boolean(saving||reopening||closingDesktop||securityBusy),updateStatus,publishDesktopCheckpoint):undefined;
 // Do not create a watcher until both the saved preference and a file are known.
 let watchProject:ReturnType<typeof watchDesktopProject>|undefined;
 let watchExternalChanges=false;
@@ -831,6 +836,7 @@ const outlineEditor=new MindOutlineEditor(editor,required("mind-workbench"),mode
     selectionClipboard.cancel();
     const contents=canvasClipboardContents(fragment);
     if(cut&&!nativeWrite){
+      if(!allowPrivateCopy())throw new Error(tr("取消"));
       if(!navigator.clipboard?.write||typeof ClipboardItem!=="function")throw new Error(tr("当前环境无法确认剪贴板写入。"));
       await writeClipboardContents(navigator.clipboard,contents);
     }else await writeCanvasClipboard(contents);
@@ -1853,6 +1859,7 @@ function updateStatus() {
   ui.patch("desktop-open",{disabled:switching||closingDesktop});
   ui.patch("desktop-legacy-open",{disabled:switching||closingDesktop});
   ui.patch("desktop-save-as",{disabled:switching||closingDesktop||importBusy});
+  if(windows)ui.patch("board-security",{disabled:switching||closingDesktop||importBusy||securityBusy,"aria-pressed":desktopEncrypted});
   if(desktop)ui.patch("desktop-rename",{disabled:switching||closingDesktop||importBusy||storageRead==="checking"||ink.drawing});
   const fileActionBusy=Boolean(reopening||saving||importBusy||choosingDesktopFile||closingDesktop);
   ui.patch("project-export",{disabled:reopening||(android||mac||windows)&&fileActionBusy});
@@ -4400,6 +4407,10 @@ function copySelectionItem(label:string):MenuEntry{
 }
 let setWorkbenchLanguage:typeof import("./i18n.ts").applyLanguage|undefined;
 function openInteractions(palette=false,kind?:import("./interaction-ui.ts").Request["kind"],target?:string){
+  if(desktopEncrypted||securityBusy){
+    if(palette||kind&&kind!=="restore")showCanvasNotice(tr("加密画板已限制共享、脚本和外部工具访问。"));
+    return;
+  }
   const authoring=palette||kind==="automation"||kind==="components"||kind==="restore"||kind==="gantt-settings";
   if(lite()&&authoring)return;
   if(kind==="automation"&&!editor.programmingEnabled)return;
@@ -4444,7 +4455,7 @@ function openInteractions(palette=false,kind?:import("./interaction-ui.ts").Requ
             if(!windows)return await boardDownloads.download(doc,key,"image/png",title+".png",()=>png);
             const bytes=new Uint8Array(await png.arrayBuffer());
             check();
-            return await saveDesktopExport(bytes,"png",title);
+            return await exportToDisk(bytes,"png",title);
           }finally{
             choosingDesktopFile=false;
             if(!lifetime.signal.aborted)updateStatus();
@@ -5818,6 +5829,7 @@ if(panelUI){
 let dockSession:symbol|undefined;
 let componentSession:symbol|undefined,checkedBoard:typeof editor.doc|undefined;
 function attachComponents(change?:{added:readonly Id[];updated:readonly Id[]}){
+  if(desktopEncrypted||securityBusy)return;
   if(dockSession!==editor.generation){
     dockSession=editor.generation;
     if(componentDock.pinned&&!panelUI?.hidden("components"))openInteractions(false,"restore");
@@ -5833,11 +5845,31 @@ function attachComponents(change?:{added:readonly Id[];updated:readonly Id[]}){
   openInteractions();
 }
 let componentLifetime=new AbortController();
+let programmingPreference=editor.programmingEnabled;
+function setProtectedBoard(value:boolean){
+  if(value===desktopEncrypted)return;
+  desktopEncrypted=value;
+  selectionClipboard.dispose();
+  componentLifetime.abort();
+  componentLifetime=new AbortController();
+  readRuntime=undefined;componentInspector=undefined;panelUI?.control();
+  dockSession=checkedBoard=componentSession=undefined;
+  nativeFaces=new Set();priorPaint=undefined;
+  editor.programmingEnabled=!value&&programmingPreference;
+  ui.patch("programmable-controls",{disabled:value,"aria-checked":editor.programmingEnabled});
+  ui.patch("desktop-share",{disabled:value});
+  if(value){
+    desktopTailBase=undefined;checkpointed=undefined;desktopNamingId=undefined;
+    desktopAutomaticName=undefined;desktopAutoNamed=false;refreshThumbnail=false;
+  }
+}
 lifetime.signal.addEventListener("abort",()=>componentLifetime.abort(),{once:true});
 if(obsidian){
   editor.programmingEnabled=false;
   ui.patch("programmable-controls",{disabled:true,"aria-checked":false});
 }else bindCanvasSwitch(ui,lifetime.signal,"programmable-controls",enabled=>{
+  programmingPreference=enabled;
+  if(desktopEncrypted){ui.patch("programmable-controls",{disabled:true,"aria-checked":false});return;}
   if(editor.programmingEnabled===enabled)return;
   componentLifetime.abort();
   componentLifetime=new AbortController();
@@ -6704,7 +6736,7 @@ function openGantt(map:GanttSource,resolve=false,initial?:string){
       try{
         if(windows){
           const bytes=new TextEncoder().encode(content);
-          return format==="csv"?await saveDesktopExport(bytes,"attachment",file):await saveDesktopExport(bytes,"svg",title);
+          return format==="csv"?await exportToDisk(bytes,"attachment",file):await exportToDisk(bytes,"svg",title);
         }
         return await boardDownloads.download(editor.doc,"gantt:"+id+":"+format+":"+new Date().toDateString(),
           format==="csv"?"text/csv;charset=utf-8":"image/svg+xml",file,()=>content);
@@ -7063,7 +7095,7 @@ function navigateTopic(key:string):boolean{
 let desktopSaveTask:Promise<boolean>|undefined;
 let thumbnails=false,refreshThumbnail=false;
 function previewArchive(doc:BoardDocument,archive:Promise<Blob>){
-  return thumbnails?withBoardThumbnail(archive,doc,editor.hiddenIds,id=>imageCache.get(id)):archive;
+  return thumbnails&&!desktopEncrypted?withBoardThumbnail(archive,doc,editor.hiddenIds,id=>imageCache.get(id)):archive;
 }
 type SavedResources=Readonly<{index:BoardDocument["assets"];vault:AssetVault;revision:number}>;
 let desktopTailBase:Readonly<{fileId:string;resources:SavedResources}>|undefined;
@@ -7095,8 +7127,9 @@ function currentCheckpoint(fileId:string|undefined,doc:BoardDocument,assets:Asse
   if(fileId&&checkpointed?.fileId===fileId&&checkpointed.doc===doc&&checkpointed.assets===assets&&checkpointed.assetRevision===assets.revision&&checkpointed.names===names)
     return checkpointed;
 }
-const desktopNodeName=()=>desktopNamingNode(editor.doc,desktopNamingId,desktopConfirmedNode)?.name;
+const desktopNodeName=()=>desktopEncrypted?undefined:desktopNamingNode(editor.doc,desktopNamingId,desktopConfirmedNode)?.name;
 function acceptDesktopSave(result:DesktopSavedProject,generation:symbol,revision:number,mode:DesktopSaveMode,suggestedName:string,resources?:SavedResources){
+  if(result.encrypted)setProtectedBoard(true);
   if(result.tailSave&&resources)desktopTailBase={fileId:result.fileId,resources};
   else if(!result.tailSave||desktopTailBase?.fileId!==result.fileId)desktopTailBase=undefined;
   setDesktopFileId(result.fileId);
@@ -7153,7 +7186,7 @@ async function writeDesktopCheckpoint():Promise<string|null>{
     return result.warning;
   }
   const checkpoint=async()=>{
-    if(currentCheckpoint(fileId,doc,assets,names)){
+    if(!desktopEncrypted&&currentCheckpoint(fileId,doc,assets,names)){
       try{return acceptCheckpoint(await checkpointDesktop(undefined,fileId,draftId,draft));}
       catch{checkpointed=undefined;}
     }
@@ -7232,7 +7265,8 @@ function saveToProjectFile(mode?:Exclude<DesktopSaveMode,"rename">|{rename:strin
         const archive=await previewArchive(doc,projectDownload(doc,assets,projectMetadata(names),"archive",lifetime.signal,pinned));
         // Cancelling a slow close during preparation must not open a picker later.
         if(closeSignal?.aborted)return false;
-        result=await saveDesktopProject(archive,fileId,suggestedName,target,{recreateMissing});
+        result=desktopEncrypted&&target==="choose"?await writeProtectedProject(archive,"copy"):
+          await saveDesktopProject(archive,fileId,suggestedName,target,{recreateMissing});
       }
       if(lifetime.signal.aborted||generation!==editor.generation)return false;
       if(!result){savedHint=tr("已取消选择保存位置");return false;}
@@ -7479,7 +7513,11 @@ if(android){
 }
 async function startBrowserWorkspace(){
   if(portable){storageRead="ready";return;}
-  if(windows){storageRead="ready";readDesktopCloseMode();textOverlay.onDraftChange=desktopEdited;return;}
+  if(windows){
+    storageRead="ready";readDesktopCloseMode();textOverlay.onDraftChange=desktopEdited;
+    if(privateStart&&!await protectCurrentBoard("create")&&!lifetime.signal.aborted)await closeDesktopProject();
+    return;
+  }
   const generation=editor.generation;
   const path=window.location?.pathname;
   let readyRecovery:Promise<WorkspaceData|undefined>|undefined;
@@ -7875,7 +7913,8 @@ async function copyCode(source:string,kind?:"calculator"){
     return false;
   }
 }
-function writePlainClipboard(source:string){
+function writePlainClipboard(source:string,confirmed=false){
+  if(!confirmed&&!allowPrivateCopy())throw new Error(tr("取消"));
   selectionClipboard.cancel();
   if(nativeWrite)return writeNativeText(source);
   const clipboard=navigator.clipboard;
@@ -7883,6 +7922,7 @@ function writePlainClipboard(source:string){
   copyThroughEvent({text:source});
 }
 function writeCanvasClipboard(contents:ClipboardContents){
+  if(!allowPrivateCopy())throw new Error(tr("取消"));
   if(nativeWrite)return writeNativeText(contents.text,contents.html);
   const clipboard=navigator.clipboard;
   if(typeof clipboard?.write==="function"&&typeof ClipboardItem==="function")return writeClipboardContents(clipboard,contents);
@@ -7919,15 +7959,23 @@ function canvasClipboard(){
 }
 const selectionClipboard=new SelectionClipboard();
 cleanups.push(()=>selectionClipboard.dispose());
-listen(document,"copy",()=>selectionClipboard.cancel(),true);
-listen(document,"cut",()=>selectionClipboard.cancel(),true);
+function allowPrivateCopy(){
+  return !desktopEncrypted||window.confirm(tr("复制到系统剪贴板后，其他应用和剪贴板历史可能保留内容。继续吗？"));
+}
+for(const type of ["copy","cut","dragstart"] as const)listen(document,type,event=>{
+  if(type!=="dragstart")selectionClipboard.cancel();
+  if(!allowPrivateCopy()){event.preventDefault();event.stopImmediatePropagation();}
+},true);
 async function copyCanvasSelection(event?:ClipboardEvent){
+  if(!event&&!allowPrivateCopy())return;
   const {generation,doc,selectedIds,selectedTopics,hiddenIds}=editor;
   try{
     const original=selectedIds.length===1&&doc.objects[selectedIds[0]]?.kind==="image";
     if(original&&(windows||nativeWrite)){
       const fragment=canvasClipboard();
-      const write=nativeWrite?(bytes:Uint8Array,mime:string,signal:AbortSignal)=>nativeWrite({[mime]:new Blob([bytes],{type:mime})},signal):copyDesktopImage;
+      const owner=desktopEncrypted?desktopFileId:undefined;
+      const write=nativeWrite?(bytes:Uint8Array,mime:string,signal:AbortSignal)=>nativeWrite({[mime]:new Blob([bytes],{type:mime})},signal):
+        (bytes:Uint8Array,mime:string)=>copyDesktopImage(bytes,mime,owner);
       if(fragment&&await selectionClipboard.writeOriginal(fragment,write)&&generation===editor.generation){
         sounds.cue("copy");
         clipboardStatus(tr("已复制原图"),!event);
@@ -7962,6 +8010,7 @@ async function copyCanvasSelection(event?:ClipboardEvent){
 }
 async function desktopClipboard(action:"copy"|"cut"|"paste",pasteAt?:Point){
   if(!canvasClipboardReady(action==="copy"))return;
+  if((action==="cut"||action==="copy"&&tables.range)&&!allowPrivateCopy())return;
   if(action!=="paste"&&tables.range)return tables.writeCells(action==="cut");
   if(action==="cut"&&lite()&&advancedSelection()){proHint();return;}
   if(action==="copy")return copyCanvasSelection();
@@ -8038,6 +8087,7 @@ function pasteAsChild(fragment:ClipboardFragment,target:TopicRef){
 async function topicClipboardAction(action:"cut"|"copy"|"paste",ref:TopicRef){
   const current=singleTopicSelection();
   if(!canvasClipboardReady()||current?.mapId!==ref.mapId||current.topicId!==ref.topicId)return;
+  if(action==="cut"&&!allowPrivateCopy())return;
   const generation=editor.generation;
   try{
     const clipboard=navigator.clipboard;
@@ -8289,7 +8339,7 @@ function syncDesktopProjectSettings(change?:DesktopPreferenceChange,initial?:Ret
       if(thumbnails!==enabled){
         thumbnails=enabled;
         checkpointed=undefined;
-        refreshThumbnail=Boolean(desktopFileId);
+        refreshThumbnail=Boolean(desktopFileId&&!desktopEncrypted);
         if(desktopFileId&&desktopChanged)desktopAutosave?.changed();
       }
       ui.patch("file-thumbnails",{"aria-checked":thumbnails,disabled:!installed});
@@ -8437,6 +8487,50 @@ ui.on("quick-open","click",openSettings);
 ui.on("switch-workspace-mode","click",switchWorkspaceMode);
 ui.on("desktop-drafts-open","click",()=>openDesktopSettings("save"));
 ui.on("desktop-legacy-open","click",()=>void openLegacyDesktop());
+async function writeProtectedProject(archive:Blob,mode:"create"|"copy"|"change"){
+  const fileId=desktopFileId;
+  const result=await requestPassword(mode,mode==="create"?"":currentBoardTitle(),lifetime.signal,async credentials=>{
+    if(lifetime.signal.aborted||fileId!==desktopFileId)throw new Error(tr("请先完成当前编辑或文件操作。"));
+    return saveDesktopProject(archive,fileId,tr("加密画板"),mode==="change"?"current":"choose",credentials);
+  });
+  return result??null;
+}
+
+async function protectCurrentBoard(mode:"create"|"copy"|"change"){
+  if(!windows||saving||securityBusy||reopening||importsBusy()||choosingDesktopFile||closingDesktop||textOverlay.active||activeDraft()){
+    showCanvasNotice(tr("请先完成当前编辑或文件操作。"));return false;
+  }
+  const {generation}=editor;
+  securityBusy=true;
+  const workspace=required("workspace");
+  workspace.inert=true;
+  try{
+    await desktopAutosave?.waitForWrite();
+    if(mode==="change"&&(desktopChanged||desktopDiskState)&&!await saveToProjectFile("current"))return false;
+    if(lifetime.signal.aborted||generation!==editor.generation)return false;
+    const {doc,history:{revision}}=editor;
+    const archive=await projectDownload(doc,vault,projectMetadata(projectNames),"archive",lifetime.signal);
+    if(lifetime.signal.aborted||doc!==editor.doc)return false;
+    const saved=await writeProtectedProject(archive,mode);
+    if(!saved||lifetime.signal.aborted||generation!==editor.generation)return false;
+    desktopDraftId=allocateId("draft");
+    acceptDesktopSave(saved,generation,revision,"choose",saved.fileName);
+    if(!desktopChanged)desktopAutosave?.reset();
+    showCanvasNotice(mode==="change"?tr("密码已修改"):tr("已保存加密画板"));
+    return true;
+  }catch(error){showCanvasNotice(tr("保存失败 · ")+String(error));return false;}
+  finally{workspace.inert=false;securityBusy=false;desktopAutosave?.schedule();updateStatus();}
+}
+
+if(windows)ui.on("board-security","click",async()=>{
+  if(securityBusy||saving||reopening||closingDesktop||choosingDesktopFile)return;
+  const action=await securityMenu(desktopEncrypted,lifetime.signal);
+  if(!action||lifetime.signal.aborted)return;
+  if(action==="new"){await newDesktopProject(false,true);return;}
+  if(action==="lock"){await requestDesktopClose(false,true);return;}
+  if(action==="plain"){await exportProjectFile("archive",true);return;}
+  await protectCurrentBoard(action);
+});
 ui.on("desktop-save-as","click",()=>{
   if(portable)void save();
   else if(ui.offline||android)void exportProjectFile("archive");
@@ -8462,7 +8556,9 @@ async function chooseDesktopProject(copy=false,recent?:string){
   try{
     const result=await openDesktopFile(copy,recent);
     if(!result.ok&&result.code!=="CANCELLED")savedHint=tr("打开失败 · ")+(result.message??tr("无法打开工程。"));
-    if(copy&&result.ok&&typeof result.fileName==="string"&&typeof result.encoded==="string"){
+    if(copy&&result.ok&&typeof result.fileName==="string"&&typeof result.protectedImport==="string"){
+      await importProtectedCopy(result.fileName,result.protectedImport);
+    }else if(copy&&result.ok&&typeof result.fileName==="string"&&typeof result.encoded==="string"){
       if(/\.(md|markdown)$/i.test(result.fileName))receiveProjectFile(new File([result.encoded],result.fileName));
       else await importProject(result.fileName,()=>result.encoded as string);
     }
@@ -8484,8 +8580,8 @@ if(windows){
     if(!reopening&&!closingDesktop&&!desktopSaveTask)await desktopAutosave!.flush();
   });
 }
-async function requestDesktopClose(fromTray=false){
-  if(closingDesktop)return;
+async function requestDesktopClose(fromTray=false,locking=false){
+  if(closingDesktop||securityBusy)return;
   if(reopening||importing||choosingDesktopFile){
     if(fromTray)return;
     pictureImports.cancel();pictureBackpressure=false;
@@ -8513,6 +8609,7 @@ async function requestDesktopClose(fromTray=false){
     flow.cancel();mind.cancelPointer();editor.resetPointers();
     if(paths.mode==="draw"&&!paths.pointer&&paths.points.length>=2)endPath(false);else paths.cancel();
     desktopSettings.close();workspace.inert=true;
+    if(locking)workspace.classList.add("securing-board");
     const askSlow=(signal:AbortSignal)=>chooseDialog(required<HTMLDialogElement>("desktop-close-wait"),abortOnEither(signal,lifetime.signal));
     const result=await prepareDesktopClose(async signal=>{
       const pending=desktopSaveTask;
@@ -8529,6 +8626,7 @@ async function requestDesktopClose(fromTray=false){
       return await desktopAutosave!.flush()?"ready":"failed";
     },askSlow);
     if(result==="cancel"||lifetime.signal.aborted)return;
+    if(locking&&result!=="ready"){showCanvasNotice(tr("未能锁定画板，请先保存修改。"));return;}
     let keepDraft=result==="force";
     if(result==="choose"||result==="failed"){
       const dialog=required<HTMLDialogElement>(result==="choose"?"desktop-close-unsaved":"desktop-close-failed");
@@ -8545,7 +8643,7 @@ async function requestDesktopClose(fromTray=false){
     desktopAutosave!.reset();
     return true;
   }catch(error){savedHint=tr("无法关闭窗口 · ")+String(error);}
-  finally{closingDesktop=false;workspace.inert=false;desktopAutosave?.schedule();updateStatus();}
+  finally{closingDesktop=false;workspace.classList.remove("securing-board");workspace.inert=false;desktopAutosave?.schedule();updateStatus();}
 }
 const nativeProjectPicker=root.querySelector<HTMLDialogElement>("#native-project-picker");
 ui.on("project-open","click",()=>{
@@ -8562,23 +8660,47 @@ ui.on("project-picker","change",()=>{
 function receiveProjectFile(file:File){
   if(markdownFile(file))void importMarkdown(file,markdownOrigin());else void openProjectFile(file);
 }
+async function importProtectedCopy(name:string,data:string|Blob){
+  if(!windows){showCanvasNotice(tr("请使用支持加密画板的 Windows 工作台打开。"));return;}
+  const archive=await requestPassword("unlock",name,lifetime.signal,({password})=>unlockDesktopCopy(data,password));
+  if(archive)await importProject(name,()=>archive,{encrypted:true});
+}
 async function openProjectFile(file:File){
   if(obsidian||bridgePage||reopening||windows&&(closingDesktop||Boolean(saving))||!windows&&!android&&!canReplace(tr("放弃当前编辑并打开这个项目？")))return;
+  const prefix=new Uint8Array(await file.slice(0,8).arrayBuffer());
+  if(isEncryptedProject(prefix)&&file.size<=MAX_PROJECT_CHARS+ENCRYPTED_OVERHEAD)return importProtectedCopy(file.name,file);
   if(file.size>MAX_PROJECT_CHARS){savedHint=tr("项目文件过大。");updateStatus();return;}
-  await importProject(file.name,async()=>isProjectArchive(new Uint8Array(await file.slice(0,4).arrayBuffer()))?file:file.text());
+  await importProject(file.name,async()=>isProjectArchive(prefix)?file:file.text());
 }
 async function openDesktopProject(source:DesktopOpen):Promise<CanvasToolPayload>{
   const blockers=projectOpenBlockers();
   if(textOverlay.inComposition)blockers.push("TEXT_EDITOR");
   if(blockers.length)return {ok:false,code:"BUSY",message:tr("请先结束当前编辑或文件操作。"),blockingReasons:blockers};
+  if(source.unlock){
+    const unlock=source.unlock;
+    securityBusy=true;
+    try{
+      if(source.firstFrame)await showDesktopOpeningProject();
+      const entry=await requestPassword("unlock",source.fileName,lifetime.signal,({password})=>unlock(password));
+      if(!entry)return {ok:false,code:"CANCELLED",message:tr("已取消打开项目。")};
+      source=entry;
+    }finally{securityBusy=false;desktopAutosave?.schedule();}
+  }
   return importProject(source.fileName,source.read??(()=>source.encoded),source);
 }
 async function restoreDesktopDraft(id:string){
   if(reopening||saving||closingDesktop)return;
   try{
-    const recovery=await readDesktopDraft(id);
+    let recovery:DesktopRecovery,encrypted=false;
+    try{recovery=await readDesktopDraft(id);}
+    catch(error){
+      if(String(error)!=="ENCRYPTED_DRAFT")throw error;
+      const record=await requestPassword("unlock",tr("加密恢复草稿"),lifetime.signal,({password})=>readDesktopDraft(id,password));
+      if(!record)return;
+      recovery=record;encrypted=true;
+    }
     desktopSettings.close();
-    await importProject("未命名.mgcanvas",()=>undefined,{draftId:id,recovery});
+    await importProject("未命名.mgcanvas",()=>undefined,{draftId:id,recovery,encrypted});
     void refreshDesktopDrafts();
   }catch(error){
     const caption=tr("恢复失败 · ")+String(error);
@@ -8628,7 +8750,7 @@ function recoveryChoice(fileName:string,original:boolean,copyOnly:boolean,firstF
   if(firstFrame&&dialog.open)void showDesktopOpeningProject().catch(()=>dialog.close("cancel"));
   return choice;
 }
-type DesktopImport={fileId?:string;draftId?:string;recovery?:DesktopRecovery;restoreLast?:boolean;firstFrame?:boolean;tailSave?:boolean;startup?:DesktopOpen["startup"]};
+type DesktopImport={fileId?:string;draftId?:string;recovery?:DesktopRecovery;restoreLast?:boolean;firstFrame?:boolean;tailSave?:boolean;startup?:DesktopOpen["startup"];encrypted?:boolean;warning?:boolean};
 async function prepareProjectView(project:OpenProjectPackage,check:()=>void,previews?:ImageCache){
   // Embedded images already passed header and asset validation. The visible
   // scene requests their bitmaps through the same bounded cache as pictures.
@@ -8734,7 +8856,14 @@ async function importProject(fileName:string,read:()=>ProjectInput|undefined|Pro
       }
       if(!await preserveDesktopBeforeOpen())throw new Error(tr("当前画板的恢复文件尚未写入。"));
       if(!stillCurrent())return changed();
-      await bindDesktopProject(desktopFileId,fileId,native?.draftId);
+      if(native?.encrypted&&!fileId){
+        // Recovery copies cannot pass through the ordinary untitled-board autosave path.
+        const archive=await projectDownload(doc,new AssetVault(opened.assets),projectMetadata(opened),"archive",lifetime.signal);
+        const saved=await writeProtectedProject(archive,"copy");
+        if(!saved)return {ok:false,code:"CANCELLED",message:tr("已取消打开项目。")};
+        fileId=saved.fileId;fileName=saved.fileName;
+      }else await bindDesktopProject(desktopFileId,fileId,native?.draftId);
+      if(native?.encrypted)setProtectedBoard(true);
       await startupPlacement;
       if(fileId)localView=await restoreDesktop(true);
     }
@@ -8743,9 +8872,10 @@ async function importProject(fileName:string,read:()=>ProjectInput|undefined|Pro
       if(!stillCurrent())return changed();
     }
     startupPreview=undefined;
+    if(windows&&!native?.encrypted)setProtectedBoard(false);
     if(windows)workspace.inert=false;
     reopening=false;
-    const install=()=>adopt(opened,Boolean(fileId)&&!useRecovery,{title:opened.title,fileName},draft,fileId,native?.draftId,saved=>{
+    const install=()=>adopt(opened,Boolean(fileId)&&!useRecovery,{title:opened.title,fileName},draft,fileId,native?.encrypted?undefined:native?.draftId,saved=>{
       if(previews){imageCache=previews;previews=undefined;}
       openingProjection=projection;
       editor.openValidated(doc,saved);
@@ -8755,7 +8885,8 @@ async function importProject(fileName:string,read:()=>ProjectInput|undefined|Pro
       size();displayFrame(performance.now(),true);
     }else install();
     if(fileId&&!useRecovery&&native?.tailSave)desktopTailBase={fileId,resources:savedResources(editor.doc,vault)};
-    refreshThumbnail=Boolean(fileId&&thumbnails);
+    refreshThumbnail=Boolean(fileId&&thumbnails&&!desktopEncrypted);
+    if(native?.warning&&fileId===native.fileId)showCanvasNotice(tr("恢复记录与工程不匹配，原记录已保留。请另存加密副本。"));
     if(activeCopy&&isSaveSlot(activeCopy)&&importedVersion&&importedVersion!==2&&copyVersion(activeCopy)===importedVersion&&
       localCopies!.baseline(activeCopy)!==undefined&&localCopies!.baseline(activeCopy)!==bytes)unopenedLocalBoard=true;
     if(native&&!draft)canvas.focus({preventScroll:true});
@@ -8801,7 +8932,7 @@ async function downloadResource(item:Pick<CardMedia,"assetId"|"name">){
   if(!file){clipboardStatus(tr("附件数据缺失。"),true);return;}
   if(nativePicker){choosingDesktopFile=true;updateStatus();}
   try{
-    const name=await (windows?saveDesktopExport(file.bytes,"attachment",item.name):
+    const name=await (windows?exportToDisk(file.bytes,"attachment",item.name):
       boardDownloads.download(doc,"attachment:"+item.assetId,FILE_ASSET_MIME,item.name,
         ()=>new Blob([file.bytes as Uint8Array<ArrayBuffer>],{type:FILE_ASSET_MIME})));
     if(nativePicker&&name&&!lifetime.signal.aborted)clipboardStatus(tr("已保存附件 · ")+name,true);
@@ -8810,7 +8941,18 @@ async function downloadResource(item:Pick<CardMedia,"assetId"|"name">){
   }finally{if(nativePicker){choosingDesktopFile=false;updateStatus();}}
 }
 let exportingProject:{doc:BoardDocument;key:string;blob:Promise<Blob>}|undefined;
-async function exportProjectFile(encoding:"archive"|"editable"){
+async function exportToDisk(bytes:Uint8Array,format:Parameters<typeof saveDesktopExport>[1],name:string,plain=false){
+  if(!desktopEncrypted)return saveDesktopExport(bytes,format,name);
+  const fileId=desktopFileId;
+  if(!fileId||closingDesktop||reopening)return null;
+  if(plain||format==="mgcanvas-editable"){
+    return await requestPassword("plain",name,lifetime.signal,({password})=>
+      saveDesktopExport(bytes,format,tr("未加密"),{fileId,password}))??null;
+  }
+  if(format!=="mgcanvas"&&!window.confirm(tr("将生成不受密码保护的内容。")+"\n"+format.toUpperCase()+" · "+tr("任何拿到导出内容的人都能查看。确定继续吗？")))return null;
+  return saveDesktopExport(bytes,format,format==="mgcanvas"?tr("加密画板"):name,{fileId});
+}
+async function exportProjectFile(encoding:"archive"|"editable",plain=false){
   const nativePicker=windows||android||mac;
   if(reopening||textOverlay.active||nativePicker&&(choosingDesktopFile||saving||importsBusy()||closingDesktop))return;
   const {doc,generation}=editor,{title}=projectNames,revision=editor.history.revision;
@@ -8831,7 +8973,7 @@ async function exportProjectFile(encoding:"archive"|"editable"){
         if(windows){
           const bytes=new Uint8Array(await blob.arrayBuffer());
           if(lifetime.signal.aborted||generation!==editor.generation)return;
-          download=saveDesktopExport(bytes,encoding==="editable"?"mgcanvas-editable":"mgcanvas",boardTitle);
+          download=exportToDisk(bytes,encoding==="editable"?"mgcanvas-editable":"mgcanvas",boardTitle,plain);
         }else download=boardDownloads.download(doc,key,blob.type,name,()=>blob);
       }finally{if(exportingProject===pending)exportingProject=undefined;}
     }
@@ -8861,6 +9003,7 @@ ui.on("project-export-markdown","click",()=>void exportBoardMarkdownFile());
 ui.on("project-export-html","click",()=>void exportBoardHtmlFile());
 let preparingPrint=false;
 ui.on("project-print","click",async()=>{
+  if(desktopEncrypted&&!window.confirm(tr("将生成不受密码保护的内容。")+"\n"+tr("任何拿到导出内容的人都能查看。确定继续吗？")))return;
   if(preparingPrint||ui.printSource.read()||textOverlay.inComposition||importsBusy()||lockControlsBusy()||root.querySelector("dialog[open]"))return;
   textOverlay.finishOutside(null);
   if(!canUseMindMapFile())return;
@@ -8920,8 +9063,9 @@ async function selectionImage(action:"copy"|"export",format:"png"|"svg"){
   };
   try{
     if(action==="copy"){
+      if(!allowPrivateCopy())return;
       selectionClipboard.cancel();
-      const message=await copySelectionImage(format,render,writePlainClipboard,nativeWrite);
+      const message=await copySelectionImage(format,render,text=>writePlainClipboard(text,true),nativeWrite);
       if(current())clipboardStatus(message,true);
       return;
     }
@@ -8936,7 +9080,7 @@ async function selectionImage(action:"copy"|"export",format:"png"|"svg"){
       const svg=await render();
       const bytes=windows?new Uint8Array(await svg.arrayBuffer()):undefined;
       if(!current())return;
-      const name=bytes?await saveDesktopExport(bytes,"svg",title):
+      const name=bytes?await exportToDisk(bytes,"svg",title):
         await boardDownloads.download(doc,"svg-selection:"+key,svg.type,exportFileStem(title)+".svg",()=>svg);
       if(name&&current())clipboardStatus(tr("已导出 SVG · ")+name,true);
     }finally{choosingDesktopFile=false;updateStatus();}
@@ -8996,7 +9140,7 @@ listen(required("png-export-form"),"submit",async event=>{
         const bytes=new Uint8Array(await png.arrayBuffer());
         if(!isCurrent())return;
         pngExportStatus(tr("请选择保存位置。"));
-        name=await saveDesktopExport(bytes,"png",title);
+        name=await exportToDisk(bytes,"png",title);
       }else if(isCurrent()){
         if(android||mac)pngExportStatus(tr("请选择保存位置。"));
         name=await boardDownloads.download(doc,key,"image/png",file,()=>png);
@@ -9044,7 +9188,7 @@ async function exportBoardHtmlFile(){
     if(windows){
       const bytes=new Uint8Array(await content().arrayBuffer());
       if(!isCurrent())return;
-      name=await saveDesktopExport(bytes,"html",title);
+      name=await exportToDisk(bytes,"html",title);
     }else name=await boardDownloads.download(doc,key,"text/html;charset=utf-8",file,content);
     if(name&&isCurrent()){
       savedHint=tr("已导出 HTML · ")+name;
@@ -9071,7 +9215,7 @@ async function exportBoardMarkdownFile(){
       const {renderBoardMarkdown}=await import("./board-markdown-export.ts");
       const markdown=await renderBoardMarkdown(doc,images,title);
       if(!isCurrent())return;
-      if(windows)name=await saveDesktopExport(new TextEncoder().encode(markdown),"md",title);
+      if(windows)name=await exportToDisk(new TextEncoder().encode(markdown),"md",title);
       else name=await boardDownloads.download(doc,key,"text/markdown;charset=utf-8",file,()=>markdown);
     }
     if(name&&isCurrent()){
@@ -9096,7 +9240,7 @@ async function exportMindMapFile(format:MindMapExportFormat){
     const {title,bytes}=await renderMindMapExport(doc,id,format);
     if(!isCurrent())return;
     const mime={pdf:"application/pdf",svg:"image/svg+xml",pptx:"application/vnd.openxmlformats-officedocument.presentationml.presentation"}[format];
-    const name=windows?await saveDesktopExport(bytes,format,title):
+    const name=windows?await exportToDisk(bytes,format,title):
       await boardDownloads.download(doc,"mind:"+id+":"+format,mime,(exportFileStem(title)||tr("脑图"))+"."+format,()=>new Blob([bytes],{type:mime}));
     if(name&&isCurrent()){
       savedHint=tr("已导出脑图 · ")+name;
@@ -9226,10 +9370,11 @@ if(phoneView){
 }
 
 {
-  const fileActions=new Set(["open-project","save","desktop-save-as","project-open","project-export","project-export-editable","project-export-markdown","reopen-local","desktop-legacy-open",
+  const fileActions=new Set(["open-project","save","desktop-save-as","board-security","project-open","project-export","project-export-editable","project-export-markdown","reopen-local","desktop-legacy-open",
     "project-export-png","project-export-html","project-print","mind-import-file",...mindExportFormats.map(format=>"mind-export-"+format)]);
   const actions=new Set([...fileActions,"tool-image","project-new","practice-start","desktop-settings-open","desktop-drafts-open","view-options","fit","zoom-in","zoom-out","zoom-reset","undo","redo","window-close"]);
   function runWorkbenchCommand(action:string,event?:Event){
+    if(securityBusy||document.querySelector("dialog.board-security[open]"))return;
     if(pngDialog.open||root.querySelector("#mind-timeline-dialog[open]"))return;
     if(!actions.has(action)||reopening||closingDesktop)return;
     if(desktop&&root.querySelector("dialog[open]:not(#desktop-file-center)"))return;
@@ -9295,6 +9440,7 @@ const inspectorBlocker=watchInspector(inspector,lifetime.signal);
 const mindPanelBlocker=watchInspector(mindPanelFields,lifetime.signal);
 function canvasBlockers(){
   const reasons:BlockReason[]=[];
+  if(securityBusy||document.querySelector("dialog.board-security[open]"))reasons.push("SAVING");
   if(notesDialog.open||activeNote())reasons.push("ELEMENT_NOTE_DIALOG");
   if(reopening)reasons.push("REOPENING");
   if(saving||closingDesktop)reasons.push("SAVING");
@@ -9417,6 +9563,7 @@ const canvasTools=createCanvasTools({editor,vault:()=>vault,scene:projector,focu
     return canvasViewport(action==="view");
   },
   live:()=>{
+    if(desktopEncrypted||securityBusy)reject("BUSY",tr("加密画板已限制共享、脚本和外部工具访问。"));
     if(bridgePage)return liveCommands??reject("BUSY","The authorized page has not finished opening");
     return currentLocalCommands();
   }});
@@ -9468,6 +9615,7 @@ if(!bridgePage){
     type OpenPanel=(invited:boolean)=>Promise<void>;
     let panel:Promise<OpenPanel|undefined>|undefined;
     async function openSharing(invited=false){
+      if(desktopEncrypted||securityBusy){showCanvasNotice(tr("加密画板已限制共享、脚本和外部工具访问。"));return;}
       try{
         if(__DESKTOP_SHARING__)panel??=import("./desktop-sharing.ts").then(({attachSharing,sketch})=>{
           if(lifetime.signal.aborted)return;
@@ -9507,6 +9655,7 @@ if(!bridgePage){
     });
 
     if(windows)attachDesktopBridge({signal:lifetime.signal,ready,tools:canvasTools,invitation:()=>openSharing(true),open:openDesktopProject,snapshot:async()=>{
+      if(desktopEncrypted||securityBusy)return {ok:false,code:"BUSY",message:tr("加密画板已限制共享、脚本和外部工具访问。")};
       const {revision}=currentLocalCommands().status(),names=projectNames;
       const encoded=await desktopProjectWire(editor.doc,vault,names,lifetime.signal);
       return {ok:true,encoded,revision,...(names.fileName?{fileName:names.fileName}:{})};

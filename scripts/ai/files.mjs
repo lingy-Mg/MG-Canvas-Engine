@@ -3,6 +3,7 @@ import { open, link, realpath, rename, unlink, lstat, readFile, mkdir, readdir, 
 import { hostname } from "node:os";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import { MAX_PROJECT_CHARS } from "../../platform/project.ts";
+import { isEncryptedProject } from "../../platform/project-format.ts";
 import {isProjectArchive,readProjectInput,readProjectStructure,writeProjectArchive} from "../../platform/project-archive.ts";
 import { reject } from "../../features/board-commands.ts";
 import { previewFile } from "../release.mjs";
@@ -25,6 +26,7 @@ async function snapshot(path) {
     const bytes=await handle.readFile(), after=await handle.stat({bigint:true});
     await requireFinishedSave(path);
     if (before.mtimeNs!==after.mtimeNs || before.size!==after.size) reject("STALE","File changed while reading");
+    if (isEncryptedProject(bytes)) reject("FORBIDDEN","Encrypted boards require the Windows workbench.");
     return {bytes,revision:"disk."+after.ino+"."+after.mtimeNs+"."+sha256(bytes)};
   } finally { await handle.close(); }
 }

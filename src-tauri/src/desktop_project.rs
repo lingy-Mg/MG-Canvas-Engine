@@ -4,12 +4,12 @@ use super::{
         decode_recovery, digest, hex, Journal, JournalFrame, Recovery, Revision, RECOVERY_LIMIT,
     },
 };
-#[cfg(test)]
-use mg_canvas_desktop::desktop_control::project_disk_bytes;
 use mg_canvas_desktop::desktop_control::{
-    delete_open_file, lock_project, open_input, project_wire, stage_output, stage_output_parts,
-    Failure, StagedOutput, PROJECT_LIMIT,
+    delete_open_file, lock_project, open_input, stage_output, stage_output_parts, Failure,
+    StagedOutput, PROJECT_LIMIT,
 };
+#[cfg(test)]
+use mg_canvas_desktop::desktop_control::{project_disk_bytes, project_wire};
 use mg_canvas_desktop::project_tail::{self, Layout};
 use serde::Serialize;
 use serde_json::Value;
@@ -55,6 +55,10 @@ use windows_sys::Win32::{
 };
 
 const RECOVERY_EXT: &str = "mgcanvas-recovery";
+use super::desktop_encryption::{self, Key, Password, Purpose, DISK_LIMIT};
+use mg_canvas_desktop::desktop_control::{encrypted_path, require_unencrypted, ENCRYPTED_MAGIC};
+#[path = "protected_project.rs"]
+mod protected;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -65,6 +69,8 @@ pub struct DraftEntry {
 
 #[derive(Clone)]
 pub struct ProjectFile {
+    locked: Option<Arc<protected::Locked>>,
+    key: Option<Arc<Key>>,
     pub id: String,
     pub path: PathBuf,
     pub automatic_name: Option<String>,
@@ -308,6 +314,8 @@ impl ProjectFile {
 
     pub fn new(id: String, path: PathBuf) -> Self {
         Self {
+            locked: None,
+            key: None,
             id,
             path,
             automatic_name: None,
@@ -338,6 +346,11 @@ impl ProjectFile {
             .is_some_and(|ext| ext.eq_ignore_ascii_case("mgcanvas"))
         {
             return Err(Failure::new("INVALID", "请选择 .mgcanvas 工程文件。"));
+        }
+        if encrypted_path(&path).unwrap_or(false)
+            || encrypted_path(&path.with_extension(RECOVERY_EXT)).unwrap_or(false)
+        {
+            return Self::open_locked(id, path).map(|file| (file, None, None));
         }
         let repaired = project_tail::repair(&path);
         let stored_recovery = read_file(&path.with_extension(RECOVERY_EXT), RECOVERY_LIMIT);
@@ -372,6 +385,8 @@ impl ProjectFile {
             .zip(contents.as_deref())
             .and_then(|(version, bytes)| Self::inspect_tail(version, bytes, recovery.is_none()));
         let file = Self {
+            locked: None,
+            key: None,
             id,
             path,
             automatic_name: None,
@@ -388,7 +403,10 @@ impl ProjectFile {
 
     pub fn selected(id: String, path: PathBuf) -> Result<Self, Failure> {
         require_no_recovery(&path)?;
+        require_unencrypted(&path)?;
         Ok(Self {
+            locked: None,
+            key: None,
             id,
             revision: disk_version(&path, PROJECT_LIMIT)?,
             observed: None,
@@ -420,13 +438,13 @@ impl ProjectFile {
         };
         FileStamp::read(&file) == expected.stamp
             && (!expected.same_tick
-                || hash_snapshot(&mut file, PROJECT_LIMIT)
+                || hash_snapshot(&mut file, self.disk_limit())
                     .is_ok_and(|actual| actual.hash == expected.hash))
     }
 
     fn open_for_probe(&self) -> Result<Option<fs::File>, Failure> {
         project_tail::require_idle(&self.path)?;
-        open_regular(&self.path, PROJECT_LIMIT)
+        open_regular(&self.path, self.disk_limit())
     }
 
     pub fn probe_external(
@@ -458,15 +476,25 @@ impl ProjectFile {
             }
         }
         let (bytes, version) = if read {
-            let (bytes, version) = read_snapshot(&mut file, PROJECT_LIMIT)?;
+            let (bytes, version) = read_snapshot(&mut file, self.disk_limit())?;
             (Some(bytes), version)
         } else {
-            (None, hash_snapshot(&mut file, PROJECT_LIMIT)?)
+            (None, hash_snapshot(&mut file, self.disk_limit())?)
         };
         if self.revision.is_some_and(|base| base.hash == version.hash) {
             self.revision = Some(version);
             self.observed = None;
             return Ok(ProjectUpdate::Current);
+        }
+        if self.encrypted()
+            || bytes
+                .as_ref()
+                .is_some_and(|data| data.starts_with(ENCRYPTED_MAGIC))
+        {
+            self.observed = None;
+            return Ok(ProjectUpdate::Invalid {
+                revision: hex(version.hash),
+            });
         }
         self.observed = Some(version);
         let revision = hex(version.hash);
@@ -506,7 +534,10 @@ impl ProjectFile {
     }
 
     pub fn verify(&self) -> Result<(), Failure> {
-        verify_path(&self.path, self.revision, PROJECT_LIMIT)?;
+        if self.locked.is_some() {
+            return Err(desktop_encryption::invalid());
+        }
+        verify_path(&self.path, self.revision, self.disk_limit())?;
         if !self.unreadable_recovery {
             verify_path(
                 &self.path.with_extension(RECOVERY_EXT),
@@ -536,7 +567,7 @@ impl ProjectFile {
         draft: Option<&Value>,
     ) -> Result<(), Failure> {
         let _lock = lock_project(&self.path)?;
-        let _original = verified_file(&self.path, self.revision, PROJECT_LIMIT)?;
+        let _original = verified_file(&self.path, self.revision, self.disk_limit())?;
         self.write_checkpoint(archive, draft)
     }
 
@@ -547,6 +578,12 @@ impl ProjectFile {
     ) -> Result<(), Failure> {
         let full_archive = archive.is_some();
         self.check_recovery_readable()?;
+        if self.encrypted() {
+            let archive = archive
+                .or_else(|| self.journal.as_ref().map(Journal::snapshot))
+                .ok_or_else(project_changed)?;
+            return self.protected_checkpoint(archive, draft);
+        }
         if let Some(journal) = &self.journal {
             if let Some(frame) = journal.frame(archive.as_deref().map(Vec::as_slice), draft)? {
                 self.append_checkpoint(frame)?;
@@ -681,6 +718,9 @@ impl ProjectFile {
             .as_ref()
             .filter(|journal| !journal.has_draft() && hex(journal.revision()) == receipt)
             .ok_or_else(|| Failure::new("CONFLICT", "恢复快照已更新，请重新保存工程。"))?;
+        if self.encrypted() {
+            return self.publish_protected(&journal.snapshot());
+        }
         if let Some(base) = self.tail.as_ref().filter(|_| self.journal_uses_tail) {
             let tail = journal.archive_tail(base.layout.offset);
             if self.save_tail_locked(&tail)? {
@@ -779,6 +819,11 @@ impl ProjectFile {
 
     pub fn save_archive(&mut self, bytes: Arc<Vec<u8>>) -> Result<(), Failure> {
         let _lock = lock_project(&self.path)?;
+        if self.encrypted() {
+            self.verify()?;
+            self.write_checkpoint(Some(bytes.clone()), None)?;
+            return self.publish_protected(&bytes);
+        }
         let original = verified_file(&self.path, self.revision, PROJECT_LIMIT)?;
         let hash = digest(&bytes);
         if self.recovery.is_none()
@@ -804,6 +849,19 @@ impl ProjectFile {
     // revision until a full archive has been published without replacing anything.
     pub fn recreate_archive(&mut self, bytes: &[u8]) -> Result<(), Failure> {
         let _lock = lock_project(&self.path)?;
+        if self.encrypted() {
+            self.check_recovery_readable()?;
+            let sealed = self.seal_project(bytes)?;
+            let _sidecar = verified_file(
+                &self.path.with_extension(RECOVERY_EXT),
+                self.recovery,
+                RECOVERY_LIMIT,
+            )?;
+            let version = replace(&self.path, &[&sealed], None, DISK_LIMIT, digest(&sealed))?;
+            drop(_sidecar);
+            self.finish_publication(version);
+            return Ok(());
+        }
         let recovery = self.path.with_extension(RECOVERY_EXT);
         let has_recovery = recovery.try_exists().map_err(Failure::io)?;
         if has_recovery {
@@ -840,6 +898,9 @@ impl ProjectFile {
     }
 
     pub fn save_archive_as(&mut self, bytes: &[u8]) -> Result<(), Failure> {
+        if self.encrypted() {
+            return Err(desktop_encryption::invalid());
+        }
         let _lock = lock_project(&self.path)?;
         let temp = stage_output(&self.path, bytes)?;
         verify_path(&self.path, self.revision, PROJECT_LIMIT)?;
@@ -862,7 +923,7 @@ impl ProjectFile {
         } else {
             Some(lock_project(&location)?)
         };
-        let _original = verified_file(&self.path, self.revision, PROJECT_LIMIT)?;
+        let _original = verified_file(&self.path, self.revision, self.disk_limit())?;
         project_tail::require_idle(&location)?;
         if self
             .path
@@ -976,12 +1037,15 @@ fn read_file(path: &Path, limit: usize) -> Result<Option<(Vec<u8>, FileVersion)>
         .transpose()
 }
 
-pub fn read_import(path: &Path) -> Result<String, Failure> {
+pub fn read_import(path: &Path) -> Result<Vec<u8>, Failure> {
     project_tail::require_idle(path)?;
-    let mut file = open_regular(path, PROJECT_LIMIT)?
+    let mut file = open_regular(path, DISK_LIMIT)?
         .ok_or_else(|| Failure::new("IO", "找不到要导入的文件。"))?;
-    let (bytes, _) = read_contents(&mut file, PROJECT_LIMIT)?;
-    project_wire(bytes)
+    let (bytes, _) = read_contents(&mut file, DISK_LIMIT)?;
+    if bytes.len() > PROJECT_LIMIT && !bytes.starts_with(ENCRYPTED_MAGIC) {
+        return Err(Failure::new("TOO_LARGE", "工程文件过大。"));
+    }
+    Ok(bytes)
 }
 
 fn disk_version(path: &Path, limit: usize) -> Result<Option<FileVersion>, Failure> {
@@ -999,7 +1063,7 @@ fn verified_file(
     expected: Option<FileVersion>,
     limit: usize,
 ) -> Result<Option<fs::File>, Failure> {
-    if limit == PROJECT_LIMIT {
+    if limit == PROJECT_LIMIT || limit == DISK_LIMIT {
         project_tail::require_idle(path)?;
     }
     match (open_regular(path, limit)?, expected) {
@@ -1172,9 +1236,24 @@ pub fn list_drafts(directory: &Path) -> Result<Vec<DraftEntry>, Failure> {
     Ok(drafts)
 }
 
+#[cfg(test)]
 pub fn read_draft(path: &Path) -> Result<Recovery, Failure> {
+    read_draft_with_password(path, None)
+}
+
+pub fn read_draft_with_password(
+    path: &Path,
+    password: Option<&Password>,
+) -> Result<Recovery, Failure> {
     let (bytes, _) =
         read_file(path, RECOVERY_LIMIT)?.ok_or_else(|| Failure::new("IO", "找不到恢复文件。"))?;
+    if bytes.starts_with(ENCRYPTED_MAGIC) {
+        let pass = password.ok_or_else(|| Failure::new("LOCKED", "ENCRYPTED_DRAFT"))?;
+        return protected::read_private_draft(&bytes, pass);
+    }
+    if password.is_some() {
+        return Err(project_changed());
+    }
     decode_recovery(&bytes)
         .filter(|(base, _)| base.is_none())
         .map(|(_, value)| value)
@@ -1188,6 +1267,7 @@ pub fn save_draft(
 ) -> Result<(), Failure> {
     fs::create_dir_all(path.parent().unwrap()).map_err(Failure::io)?;
     let _lock = lock_project(path)?;
+    require_unencrypted(path)?;
     let expected = disk_version(path, RECOVERY_LIMIT)?;
     replace_checkpoint(path, expected, None, archive, draft)?;
     Ok(())

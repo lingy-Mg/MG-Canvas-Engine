@@ -8,6 +8,8 @@ license: LicenseRef-MG-Canvas-NonCommercial-1.0
 
 ## 选对画板
 
+遇到加密画板，请用户在 Windows 工作台中自行解锁。磁盘 CLI 和实时工具均不能处理加密画板，包括已经解锁的会话。不要索取密码或覆盖加密文件。
+
 | 用户需要 | 从这里开始 |
 | --- | --- |
 | 新图、方案或离线交付 | 在用户工作区用新路径生成原生工程。支持 MCP Apps 时优先用本地 `mg_canvas` 的 `show_board` 展示绝对路径。点「编辑」展开工作台，「另存为」在原件旁创建副本。无法内嵌时用 `examples/inline-board.py render 工程.mgcanvas --out 编辑器.html`，同时给工程。见[对话与离线画板](references/inline-board.md) |

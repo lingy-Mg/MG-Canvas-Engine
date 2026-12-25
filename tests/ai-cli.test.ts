@@ -30,6 +30,18 @@ function run(args:string[],expected=0,input?:object) {
 const update=(label:string)=>({op:"update",id:"flow-submit",fields:{label}});
 const topic=(text:string)=>({op:"topic",id:"mind-booking",topicId:"topic-root",fields:{text}});
 const batch=(revision:string,operations:unknown[],operationId="first")=>({baseRevision:revision,operationId,operations});
+test("disk CLI refuses protected snapshots before reading the board or changing the file",t=>{
+  const dir=temp(t),file=join(dir,"sealed.mgcanvas");
+  const sealed=Buffer.from([137,77,71,67,69,13,10,26,1,1,1,0]);
+  writeFileSync(file,sealed);
+  for(const command of ["inspect","verify"]){
+    const result=run([command,"--file",file],4);
+    assert.equal(result.code,"FORBIDDEN");
+    assert.equal(result.revision,undefined);
+  }
+  assert.deepEqual(readFileSync(file),sealed);
+  assert.deepEqual(readdirSync(dir),["sealed.mgcanvas"]);
+});
 test("new --ops verifies serialized tables and original asset bytes before publishing a new board",async t=>{
   const dir=temp(t),file=join(dir,"checked.mgcanvas"),source=join(dir,"data.csv");
   const args=["new","--out",file,"--ops","-"];

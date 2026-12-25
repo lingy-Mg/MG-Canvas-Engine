@@ -187,6 +187,7 @@ function FileCenterContent({page}:{page:DesktopFilePage}){
           <span className="desktop-file-label">{tr("当前画板")}</span>
           <DesktopAction command="save" label={ui.android?tr("保存到应用内"):tr("保存")} glyph="save"/>
           {(ui.windows||ui.offline||ui.android)&&<DesktopAction command="desktop-save-as" label={tr("另存为…")} glyph="file"/>}
+          {ui.windows&&<DesktopAction command="board-security" label={tr("画板安全")} glyph="lock"/>}
           {lite?<><DesktopAction command="tool-image" label={tr("插入图片")} glyph="image"/>
             <DesktopAction command="project-export-png" label={tr("导出图片")} glyph="upload"/></>:<>
             <DesktopAction command="mind-import-file" label={tr("导入脑图…")} glyph="mind"/>
@@ -249,10 +250,11 @@ const ShareButton=memo(function ShareButton(){
 
 function DesktopFileName(){
   const ui=useWorkspace(),{caption=tr("画板"),disabled}=useView(ui.control("desktop-rename"));
+  const encrypted=useView(ui.control("board-security"))["aria-pressed"];
   const [original,edit]=useState<string>();
   if(original===undefined)return <button type="button" className="desktop-file-name" dir="auto"
     disabled={disabled} title={caption+tr(" · 点击重命名")} aria-label={tr("重命名文件，")+caption}
-    onClick={()=>edit(caption)}>{caption}</button>;
+    onClick={()=>edit(caption)}>{encrypted&&<span className="board-secure-label">{tr("已加密")}</span>}{caption}</button>;
   return <input id="desktop-filename" className="desktop-file-name" aria-label={tr("文件名")} dir="auto"
     defaultValue={original} autoFocus autoComplete="off" spellCheck={false}
     onFocus={event=>event.currentTarget.select()}

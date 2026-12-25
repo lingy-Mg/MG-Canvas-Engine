@@ -45,6 +45,32 @@ pub fn instance_storage(directory: Option<PathBuf>) -> Option<PathBuf> {
 }
 
 pub const PROJECT_LIMIT: usize = 72 * 1024 * 1024;
+pub const ENCRYPTED_MAGIC: &[u8; 8] = b"\x89MGCE\r\n\x1a";
+
+pub fn encrypted_path(path: &Path) -> Result<bool, Failure> {
+    match std::fs::symlink_metadata(path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(Failure::io(error)),
+        Ok(_) => {}
+    }
+    let mut prefix = [0; ENCRYPTED_MAGIC.len()];
+    match open_input(path)?.read_exact(&mut prefix) {
+        Ok(()) => Ok(&prefix == ENCRYPTED_MAGIC),
+        Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => Ok(false),
+        Err(error) => Err(Failure::io(error)),
+    }
+}
+
+pub fn require_unencrypted(path: &Path) -> Result<(), Failure> {
+    if encrypted_path(path)? {
+        Err(Failure::new(
+            "ENCRYPTED",
+            "加密画板需在 Windows 工作台中输入密码打开。",
+        ))
+    } else {
+        Ok(())
+    }
+}
 const ZIP_WIRE: &str = "MG-CANVAS-ZIP/1\n";
 pub const PROJECT_WIRE_LIMIT: usize = PROJECT_LIMIT / 3 * 4 + ZIP_WIRE.len();
 pub const ARGUMENT_LIMIT: usize = 1024 * 1024;
@@ -109,6 +135,7 @@ pub fn read_project_bytes(path: &Path) -> Result<Vec<u8>, Failure> {
         return Err(Failure::new("INVALID", "Expected a .mgcanvas project file"));
     }
     crate::project_tail::require_idle(path)?;
+    require_unencrypted(path)?;
     let file = open_input(path)?;
     let metadata = file.metadata().map_err(Failure::io)?;
     if !metadata.is_file() {
@@ -134,6 +161,12 @@ pub fn read_project_bytes(path: &Path) -> Result<Vec<u8>, Failure> {
 }
 
 pub fn project_wire(bytes: Vec<u8>) -> Result<String, Failure> {
+    if bytes.starts_with(ENCRYPTED_MAGIC) {
+        return Err(Failure::new(
+            "ENCRYPTED",
+            "请在 Windows 工作台中打开加密画板。",
+        ));
+    }
     if bytes.starts_with(b"PK\x03\x04") {
         return Ok(zip_project_wire(&bytes));
     }

@@ -19,6 +19,8 @@ mod desktop_clipboard;
 #[cfg(windows)]
 mod desktop_documents;
 #[cfg(windows)]
+mod desktop_encryption;
+#[cfg(windows)]
 mod desktop_project;
 #[cfg(windows)]
 mod desktop_project_watch;
@@ -47,9 +49,11 @@ mod workbench {
 
     use super::collaboration::{Action, Invite};
     use super::desktop_documents::{read_mindmap_file, save_document_export, DocumentExportFormat};
+    use super::desktop_encryption::Password;
     use super::desktop_project::{
-        choose_path, draft_path, list_drafts, project_path, read_draft, read_import, save_draft,
-        unused_desktop_project, ProjectDialog, ProjectFile, ProjectLocation, ProjectUpdate,
+        choose_path, draft_path, list_drafts, project_path, read_draft_with_password, read_import,
+        save_draft, unused_desktop_project, ProjectDialog, ProjectFile, ProjectLocation,
+        ProjectUpdate,
     };
     use super::desktop_queue::Job;
     use super::desktop_settings::{instance_storage, PreferenceChange, ProjectSettings};
@@ -117,8 +121,20 @@ mod workbench {
     }
 
     #[tauri::command]
-    async fn desktop_copy_image(webview: Webview, request: InvokeRequest<'_>) -> Result<(), String> {
-        authorize(&webview)?;
+    async fn desktop_copy_image(
+        webview: Webview,
+        request: InvokeRequest<'_>,
+    ) -> Result<(), String> {
+        let state = authorize(&webview)?;
+        let files = state.files.lock().await;
+        let owner_id = request
+            .headers()
+            .get("x-mgcanvas-owner")
+            .map(|id| id.as_bytes());
+        let protected = files.current.as_ref().filter(|file| file.encrypted());
+        if owner_id != protected.map(|file| file.id.as_bytes()) {
+            return Err("画板已切换，请重新复制。".into());
+        }
         let InvokeBody::Raw(bytes) = request.body() else {
             return Err("缺少图片原始数据。".into());
         };
@@ -196,9 +212,15 @@ mod workbench {
         webview: Webview,
         app: AppHandle,
         practice: Option<bool>,
+        encrypted: Option<bool>,
     ) -> Result<(), String> {
         authorize(&webview)?;
-        create_project_window(&app, practice.unwrap_or(false), None)
+        create_project_window(
+            &app,
+            practice.unwrap_or(false),
+            None,
+            encrypted.unwrap_or(false),
+        )
     }
 
     // Announcements only open bundled destinations by key.
@@ -302,13 +324,26 @@ mod workbench {
     #[tauri::command]
     async fn desktop_share(webview: Webview, action: Action) -> Result<Value, String> {
         let state = authorize(&webview)?;
+        if matches!(&action, Action::Host { .. } | Action::Join { .. }) {
+            let files = state.files.lock().await;
+            if files.current.as_ref().is_some_and(ProjectFile::encrypted)
+                || files.pending.as_ref().is_some_and(|p| p.file.encrypted())
+            {
+                return Err("加密画板不能共享。".into());
+            }
+            return state
+                .sharing
+                .get_or_init(Default::default)
+                .handle(action)
+                .await;
+        }
         let sharing = state.sharing.get_or_init(Default::default);
         let invite = match action {
             Action::Open { link } => Invite::parse(&link)?,
             Action::OpenLocal { id } => sharing.local_member(&id)?,
             other => return sharing.handle(other).await,
         };
-        create_project_window(webview.app_handle(), false, Some(invite))?;
+        create_project_window(webview.app_handle(), false, Some(invite), false)?;
         Ok(Value::Null)
     }
 
@@ -316,10 +351,13 @@ mod workbench {
         app: &AppHandle,
         practice: bool,
         invitation: Option<Invite>,
+        encrypted: bool,
     ) -> Result<(), String> {
         let workbenches = app.state::<Workbenches>();
         let prefix = if invitation.is_some() {
             "project-join"
+        } else if encrypted {
+            "project-secure"
         } else if practice {
             "project-practice"
         } else {
@@ -447,6 +485,7 @@ mod workbench {
     #[derive(Serialize)]
     #[serde(rename_all = "camelCase")]
     struct SavedProject {
+        encrypted: bool,
         file_id: String,
         file_name: String,
         file_path: String,
@@ -468,6 +507,8 @@ mod workbench {
     #[derive(Deserialize)]
     #[serde(rename_all = "camelCase")]
     struct SaveArguments {
+        password: Option<Password>,
+        old_password: Option<Password>,
         file_id: Option<String>,
         suggested_name: String,
         mode: SaveMode,
@@ -736,6 +777,8 @@ mod workbench {
         let state = authorize(&webview)?;
         let (
             SaveArguments {
+                password,
+                old_password,
                 file_id,
                 suggested_name,
                 mode,
@@ -752,6 +795,26 @@ mod workbench {
         let automatic = matches!(mode, SaveMode::Automatic);
         let rename = matches!(mode, SaveMode::Rename);
         let choose = matches!(mode, SaveMode::Choose);
+        let protected = existing.as_ref().is_some_and(ProjectFile::encrypted);
+        let changing = password.is_some()
+            && old_password.is_some()
+            && protected
+            && matches!(mode, SaveMode::Current);
+        if (protected
+            && (automatic
+                || matches!(mode, SaveMode::Desktop)
+                || manifest
+                || (choose && password.is_none())))
+            || ((password.is_some() || old_password.is_some())
+                && !changing
+                && !(choose && password.is_some() && old_password.is_none()))
+            || (password.is_some() && (manifest || checkpoint.is_some()))
+        {
+            return Err("加密画板需要完整保存，请确认保存方式和密码。".into());
+        }
+        if password.is_some() && state.sharing.get().is_some_and(|session| session.active()) {
+            return Err("请先停止共享，再加密画板。".into());
+        }
         let bound = matches!(mode, SaveMode::Current) || automatic || rename;
         if checkpoint.is_some()
             && (archive.is_some()
@@ -823,7 +886,16 @@ mod workbench {
                 }
             };
             workbenches.check_save(&window, &location)?;
+            if password.is_some() && !changing && location.path.try_exists().map_err(Failure::io)? {
+                return Err(Failure::new(
+                    "CONFLICT",
+                    "请使用未占用的新文件名保存加密画板。",
+                ));
+            }
             let (mut file, save_as) = match existing {
+                _ if password.is_some() && !changing => {
+                    (ProjectFile::new(id.clone(), location.path), true)
+                }
                 Some(file) if file.path == location.path => (file, false),
                 _ if unused => (ProjectFile::new(id, location.path), false),
                 _ => (ProjectFile::selected(id, location.path)?, true),
@@ -861,14 +933,26 @@ mod workbench {
                 )?;
                 Ok::<_, Failure>(Some(path))
             })();
-            let written = match (archive, checkpoint.as_deref()) {
-                (Some(project), _) if recreate => file.recreate_archive(&project).map(|()| true),
-                (Some(project), _) if manifest => file.save_manifest(&project),
-                (Some(project), _) if save_as => file.save_archive_as(&project).map(|()| true),
-                (Some(project), _) => file.save_archive(Arc::new(project)).map(|()| true),
-                (None, Some(receipt)) => file.save_checkpoint(receipt).map(|()| true),
-                (None, None) if !choose && !unused && !save_as => file.verify().map(|()| true),
-                (None, None) => Err(Failure::new("INVALID", "更换保存位置需要完整的工程。")),
+            let written = if let Some(pass) = password {
+                let bytes =
+                    archive.ok_or_else(|| Failure::new("INVALID", "加密需要完整的工程。"))?;
+                file.save_with_password(&bytes, &pass, old_password.as_ref())?;
+                if changing {
+                    file.id = workbenches.id();
+                }
+                Ok(true)
+            } else {
+                match (archive, checkpoint.as_deref()) {
+                    (Some(project), _) if recreate => {
+                        file.recreate_archive(&project).map(|()| true)
+                    }
+                    (Some(project), _) if manifest => file.save_manifest(&project),
+                    (Some(project), _) if save_as => file.save_archive_as(&project).map(|()| true),
+                    (Some(project), _) => file.save_archive(Arc::new(project)).map(|()| true),
+                    (None, Some(receipt)) => file.save_checkpoint(receipt).map(|()| true),
+                    (None, None) if !choose && !unused && !save_as => file.verify().map(|()| true),
+                    (None, None) => Err(Failure::new("INVALID", "更换保存位置需要完整的工程。")),
+                }
             };
             if let Ok(false) = written {
                 return Ok((file, None));
@@ -907,8 +991,9 @@ mod workbench {
             files.current = Some(file.clone());
         }
         let rename_error = result.map_err(|failure| failure.message)?;
-        release_draft(&webview, &state, true);
+        release_draft(&webview, &state, !file.encrypted() || protected);
         Ok(Some(SavedProject {
+            encrypted: file.encrypted(),
             file_id: file.id.clone(),
             file_name: file
                 .path
@@ -940,6 +1025,10 @@ mod workbench {
         ) = project_write_request(request.body(), 2 * 1024 * 1024 + 4096)?;
         let mut files = state.files.lock().await;
         let mut file = current_file(&files, file_id.as_deref())?;
+        let private = file.as_ref().filter(|f| f.encrypted()).cloned();
+        if private.is_some() && manifest {
+            return Err("加密画板不支持增量保存。".into());
+        }
         let workbenches = webview.state::<Workbenches>();
         let writes = workbenches.disk_writes.clone();
         let archive = project_write_bytes(&state, archive, upload_id.as_deref())?.map(Arc::new);
@@ -979,7 +1068,11 @@ mod workbench {
             let writes = workbenches.disk_writes.clone();
             tokio::task::spawn_blocking(move || {
                 let _guard = writes.lock().unwrap();
-                save_draft(&path, archive, draft.as_ref())
+                if let Some(file) = private {
+                    file.save_private_draft(&path, archive, draft.as_ref())
+                } else {
+                    save_draft(&path, archive, draft.as_ref())
+                }
             })
             .await
             .map_err(|e| e.to_string())?
@@ -1002,6 +1095,7 @@ mod workbench {
     async fn desktop_drafts(
         webview: Webview,
         draft_id: Option<String>,
+        password: Option<Password>,
     ) -> Result<InvokeResponseBody, String> {
         authorize(&webview)?;
         let workbenches = webview.state::<Workbenches>();
@@ -1013,7 +1107,8 @@ mod workbench {
                     return Err("这个恢复文件正由另一窗口使用。".into());
                 }
                 let path = draft_path(&directory, &id).map_err(|failure| failure.message)?;
-                let recovery = read_draft(&path).map_err(|failure| failure.message)?;
+                let recovery = read_draft_with_password(&path, password.as_ref())
+                    .map_err(|failure| failure.message)?;
                 let meta = serde_json::to_vec(
                     &json!({"draft":recovery.draft,"copyOnly":recovery.copy_only}),
                 )
@@ -1172,6 +1267,38 @@ mod workbench {
     }
 
     #[tauri::command]
+    async fn desktop_unlock_project(
+        webview: Webview,
+        file_id: String,
+        password: Password,
+    ) -> Result<Value, String> {
+        let state = authorize(&webview)?;
+        let mut files = state.files.lock().await;
+        if state.sharing.get().is_some_and(|session| session.active()) {
+            return Err("请先停止共享，再打开加密画板。".into());
+        }
+        let pending = files
+            .pending
+            .as_mut()
+            .filter(|p| p.file.id == file_id)
+            .ok_or("打开请求已过期。")?;
+        let mut file = pending.file.clone();
+        let (file, (bytes, recovery, warning)) = tokio::task::spawn_blocking(move || {
+            let result = file.unlock(&password).map_err(|e| e.message)?;
+            Ok::<_, String>((file, result))
+        })
+        .await
+        .map_err(|_| "解锁失败。")??;
+        pending.file = file;
+        pending.bytes = bytes;
+        let recovery = recovery.map(|r| {
+            pending.recovery = Some(r.contents);
+            json!({"hasData":true,"draft":r.draft,"copyOnly":r.copy_only})
+        });
+        Ok(json!({"hasData":pending.bytes.is_some(),"recovery":recovery,"warning":warning}))
+    }
+
+    #[tauri::command]
     async fn desktop_project_data(
         webview: Webview,
         file_id: String,
@@ -1265,9 +1392,17 @@ mod workbench {
                 .and_then(|name| name.to_str())
                 .ok_or("无法识别文件名。")?
                 .to_owned();
-            let encoded = tokio::task::spawn_blocking(move || read_import(&path))
+            let data = tokio::task::spawn_blocking(move || read_import(&path))
                 .await
                 .map_err(|error| error.to_string())?
+                .map_err(|failure| failure.message)?;
+            if data.starts_with(mg_canvas_desktop::desktop_control::ENCRYPTED_MAGIC) {
+                let id = webview.state::<Workbenches>().id();
+                authorize(&webview)?.files.lock().await.protected_import =
+                    Some((id.clone(), Arc::new(data)));
+                return Ok(json!({"ok":true,"fileName":file_name,"protectedImport":id}));
+            }
+            let encoded = mg_canvas_desktop::desktop_control::project_wire(data)
                 .map_err(|failure| failure.message)?;
             return Ok(json!({"ok":true,"fileName":file_name,"encoded":encoded}));
         }
@@ -1277,6 +1412,49 @@ mod workbench {
             OpenOrigin::Picker(webview.label().to_owned()),
         )
         .await)
+    }
+
+    #[tauri::command]
+    async fn desktop_unlock_copy(
+        webview: Webview,
+        request: InvokeRequest<'_>,
+    ) -> Result<Response, String> {
+        use super::desktop_encryption::{Key, Purpose, DISK_LIMIT};
+        let state = authorize(&webview)?;
+        let InvokeBody::Raw(body) = request.body() else {
+            return Err("缺少加密画板。".into());
+        };
+        let (len, body) = body.split_at_checked(4).ok_or("请输入密码。")?;
+        let size = u32::from_le_bytes(len.try_into().unwrap()) as usize;
+        if size > 4096 || body.len() > DISK_LIMIT + size {
+            return Err("数据过大。".into());
+        }
+        let (pw, data) = body.split_at_checked(size).ok_or("请输入密码。")?;
+        let pass = Password::from(
+            std::str::from_utf8(pw)
+                .map_err(|_| "密码无效。")?
+                .to_owned(),
+        );
+        let mut files = state.files.lock().await;
+        let bytes = if let Some(id) = request.headers().get("x-mgcanvas-import") {
+            files
+                .protected_import
+                .as_ref()
+                .filter(|(token, _)| id.as_bytes() == token.as_bytes())
+                .map(|(_, bytes)| bytes.clone())
+                .ok_or("导入请求已过期。")?
+        } else {
+            Arc::new(data.to_vec())
+        };
+        let bytes = tokio::task::spawn_blocking(move || {
+            let key = Key::unlock(&pass, &bytes, Purpose::Project)?;
+            key.open(Purpose::Project, &bytes)
+        })
+        .await
+        .map_err(|_| "无法解锁。")?
+        .map_err(|err| err.message)?;
+        files.protected_import = None;
+        Ok(Response::new(bytes))
     }
 
     async fn project_folder(state: &ProjectWindow) -> Option<PathBuf> {
@@ -1327,6 +1505,33 @@ mod workbench {
         let InvokeBody::Raw(bytes) = request.body() else {
             return Err("导出文件内容无效。".into());
         };
+        let files = state.files.lock().await;
+        let protected = files.current.as_ref().filter(|file| file.encrypted());
+        if header("x-mgcanvas-owner") != protected.map(|file| file.id.as_str()) {
+            return Err("画板已切换，请重新导出。".into());
+        }
+        let plain = header("x-mgcanvas-plaintext") == Some("1");
+        let (bytes, password) = if plain {
+            if protected.is_none() || format.project_copy_suffix().is_none() {
+                return Err("此操作需要已解锁的加密工程。".into());
+            }
+            let (len, body) = bytes.split_at_checked(4).ok_or("请输入密码。")?;
+            let size = u32::from_le_bytes(len.try_into().unwrap()) as usize;
+            if size > 4096 {
+                return Err("密码过长。".into());
+            }
+            let (pw, archive) = body.split_at_checked(size).ok_or("请输入密码。")?;
+            (
+                archive,
+                Some(Password::from(
+                    std::str::from_utf8(pw)
+                        .map_err(|_| "密码无效。")?
+                        .to_owned(),
+                )),
+            )
+        } else {
+            (bytes.as_slice(), None)
+        };
         if !format.valid_bytes(bytes) {
             return Err("导出文件内容无效或过大。".into());
         }
@@ -1345,16 +1550,35 @@ mod workbench {
         if let Some(suffix) = project_copy {
             suggested.insert_str(suggested.len() - ".mgcanvas".len(), suffix);
         }
+        let mut bytes = bytes.to_vec();
+        if let Some(file) = protected.cloned() {
+            if let Some(password) = password {
+                tokio::task::spawn_blocking(move || file.verify_password(&password))
+                    .await
+                    .map_err(|_| "验证失败。")?
+                    .map_err(|failure| failure.message)?;
+            } else if matches!(format, DocumentExportFormat::ProjectArchive) {
+                bytes = tokio::task::spawn_blocking(move || file.seal_project(&bytes))
+                    .await
+                    .map_err(|_| "加密失败。")?
+                    .map_err(|failure| failure.message)?;
+            } else if project_copy.is_some() || header("x-mgcanvas-confirmed") != Some("1") {
+                return Err("请确认导出未加密内容。".into());
+            }
+        }
+        let folder = files
+            .current
+            .as_ref()
+            .and_then(|file| file.path.parent().map(std::path::Path::to_owned));
         let Some(path) = choose_path(
             webview.window(),
             ProjectDialog::ExportDocument(format, suggested),
-            project_folder(&state).await,
+            folder,
         )
         .await?
         else {
             return Ok(None);
         };
-        let bytes = bytes.clone();
         tokio::task::spawn_blocking(move || {
             let workbenches = webview.state::<Workbenches>();
             let _guard = workbenches.disk_writes.lock().unwrap();
@@ -1365,7 +1589,12 @@ mod workbench {
                     .check_project_export(&location)
                     .map_err(|error| error.message)?;
             }
-            save_document_export(&path, &bytes).map_err(|failure| failure.message)?;
+            if plain {
+                mg_canvas_desktop::desktop_control::write_new(&path, &bytes)
+                    .map_err(|failure| failure.message)?;
+            } else {
+                save_document_export(&path, &bytes).map_err(|failure| failure.message)?;
+            }
             Ok(path
                 .file_name()
                 .and_then(|name| name.to_str())
@@ -1541,7 +1770,8 @@ mod workbench {
             Ok(Err(error)) => return Failure::new("IO", error.to_string()).result(),
             Err(_) => return Failure::new("IO", "Timed out reading the project file").result(),
         };
-        if opening.restore_last && bytes.is_none() {
+        let encrypted = file.encrypted();
+        if opening.restore_last && bytes.is_none() && !encrypted {
             return Failure::new("INVALID", "无法读取上次使用的工程。").result();
         }
         let first_frame = match window.is_visible() {
@@ -1575,7 +1805,7 @@ mod workbench {
             .queue
             .submit(
                 "open",
-                json!({"fileName":file_name,"hasData":has_data,"fileId":id,"tailSave":tail_save,
+                json!({"fileName":file_name,"encrypted":encrypted,"hasData":has_data,"fileId":id,"tailSave":tail_save,
                     "recovery":recovery,"restoreLast":opening.restore_last,"firstFrame":first_frame,
                     "startupPrefix":startup_prefix,"originalsChecked":startup_prefix.is_some()}),
                 pipe::OPEN_TIMEOUT,
@@ -1603,7 +1833,7 @@ mod workbench {
                     },
                     _ => None,
                 };
-                return match create_project_window(app, false, invitation) {
+                return match create_project_window(app, false, invitation, false) {
                     Ok(()) => json!({"ok":true}),
                     Err(error) => Failure::new("IO", error).result(),
                 };
@@ -1619,6 +1849,14 @@ mod workbench {
             return closed_workbench().result();
         };
         let queue = &state.queue;
+        if !matches!(request, Request::Focus) {
+            let files = state.files.lock().await;
+            if files.current.as_ref().is_some_and(ProjectFile::encrypted)
+                || files.pending.as_ref().is_some_and(|p| p.file.encrypted())
+            {
+                return Failure::new("ENCRYPTED", "加密画板不允许外部工具访问。").result();
+            }
+        }
         match request {
             Request::NewWindow | Request::Join { .. } | Request::Open { .. } => unreachable!(),
             Request::Focus => {
@@ -2030,6 +2268,8 @@ mod workbench {
                 desktop_drafts,
                 desktop_project_update,
                 desktop_project_data,
+                desktop_unlock_project,
+                desktop_unlock_copy,
                 desktop_project_upload,
                 desktop_bind_project,
                 desktop_open_project,

@@ -195,6 +195,7 @@ pub fn save_document_export(path: &Path, bytes: &[u8]) -> Result<(), Failure> {
         Err(error) => Err(Failure::io(error)),
     };
     let expected = stamp()?;
+    mg_canvas_desktop::desktop_control::require_unencrypted(path)?;
     let output = stage_output(path, bytes)?;
     if stamp()? != expected {
         return Err(Failure::new(

@@ -1,10 +1,15 @@
 import type {TFile, Vault} from "obsidian";
-import {MAX_PROJECT_ARCHIVE_BYTES} from "../../platform/project-format.ts";
+import {isEncryptedProject,MAX_PROJECT_ARCHIVE_BYTES} from "../../platform/project-format.ts";
+
+function requirePlainBoard(data:ArrayBuffer) {
+  if(isEncryptedProject(new Uint8Array(data)))throw new Error("请使用支持加密画板的 Windows 工作台打开。");
+  return data;
+}
 
 export async function readBoard(vault:Pick<Vault,"readBinary">,file:TFile) {
   if(file.stat.size>MAX_PROJECT_ARCHIVE_BYTES)
     throw new Error("画板超过 "+MAX_PROJECT_ARCHIVE_BYTES/1024/1024+" MiB");
-  return vault.readBinary(file);
+  return requirePlainBoard(await vault.readBinary(file));
 }
 
 type BoardVault = Pick<Vault, "readBinary" | "modifyBinary" | "createBinary" | "getAbstractFileByPath">;
@@ -128,7 +133,7 @@ export class BoardStorage {
     const file = this.target;
     return ordered(file, async () => {
       if (!this.exists(file)) return this.copy(data, "冲突副本");
-      const current = await this.vault.readBinary(file);
+      const current = requirePlainBoard(await this.vault.readBinary(file));
       if (!this.exists(file)) return this.copy(data, "冲突副本");
       if (!equal(current, data)) {
         if (!equal(current, this.baseline)) return this.copy(data, "冲突副本");

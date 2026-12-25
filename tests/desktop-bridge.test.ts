@@ -7,6 +7,42 @@ import {receiveProjectBuffer,type ProjectBufferDelivery} from "../app/project-bu
 import {chooseRecovery} from "../app/recovery-dialog.ts";
 import type {CanvasTools} from "../platform/canvas-tools.ts";
 import {PROJECT_TRANSFER_CHUNK} from "../platform/project-archive.ts";
+import {passwordProblem} from "../app/board-security.ts";
+
+test("password prompts preserve Unicode, spaces and reject short or mismatched entries",()=>{
+  const phrase="  画板 début 2026 🐦";
+  assert.equal(passwordProblem(phrase,phrase.normalize("NFD")),undefined);
+  assert.ok(passwordProblem(phrase,phrase.trim()));
+  assert.ok(passwordProblem("短密码","短密码"));
+  assert.ok(passwordProblem(" ".repeat(17)," ".repeat(17)));
+  assert.ok(passwordProblem("图".repeat(1500),"图".repeat(1500)));
+});
+
+test("encrypted startup waits for authentication before reading either snapshot",async()=>{
+  const signal=new AbortController(),done=Promise.withResolvers<unknown>(),calls:string[]=[];
+  const bridge=createDesktopBridge(async<T>(command:string,args?:unknown)=>{
+    calls.push(command);
+    if(command==="desktop_next")return {action:"open",id:"job",args:{fileId:"sealed",firstFrame:true,fileName:"private.mgcanvas",
+      encrypted:true,hasData:true,startupPrefix:42}} as T;
+    if(command==="desktop_unlock_project")return {hasData:true,recovery:{draft:{value:"draft"},copyOnly:false}} as T;
+    if(command==="desktop_project_data")return new Uint8Array([(args as {recovery?:boolean}).recovery?2:1]).buffer as T;
+    if(command==="desktop_complete"){done.resolve(args);signal.abort();return undefined as T;}
+    throw new Error(command);
+  });
+  bridge.prime();
+  await setImmediate();
+  assert.deepEqual(calls,["desktop_next"]);
+  bridge({ready:Promise.resolve(),signal:signal.signal,tools:{} as CanvasTools,snapshot:()=>({ok:false}),
+    open:async locked=>{
+      assert.equal(locked.read,undefined);assert.equal(locked.startup,undefined);
+      const entry=await locked.unlock!("test passphrase");
+      assert.deepEqual(calls,["desktop_next","desktop_unlock_project"]);
+      assert.equal((await (await entry.read!()).bytes())[0],1);
+      assert.equal((await (await entry.recovery!.read() as Blob).bytes())[0],2);
+      return {ok:true};
+    }});
+  assert.deepEqual(await done.promise,{id:"job",result:{ok:true}});
+});
 
 test("recovery choices release both listeners after closing or losing the workbench",async()=>{
   class Dialog extends EventTarget{

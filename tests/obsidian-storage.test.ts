@@ -29,6 +29,16 @@ test("vault opens, previews and scans reject oversized boards before allocating 
   assert.equal(reads,1);
 });
 
+test("vault readers and pending saves leave a protected replacement alone",async()=>{
+  const {vault,file,open,files}=fixture();
+  const session=open(),sealed=Uint8Array.of(137,77,71,67,69,13,10,26,1).buffer;
+  await vault.modifyBinary(file,sealed);
+  await assert.rejects(readBoard(vault,file),/加密画板/);
+  await assert.rejects(session.write(bytes("changed")),/加密画板/);
+  assert.deepEqual(files.get(file),sealed);
+  assert.equal(files.size,1);
+});
+
 function fixture() {
   const folder = {path: "图"} as TFolder;
   const paths = new Map<string, TFile | TFolder>([[folder.path, folder]]);
