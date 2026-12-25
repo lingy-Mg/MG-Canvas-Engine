@@ -30,9 +30,11 @@ function SettingsFooter({native,lite}:{native:boolean;lite:boolean}){
   </div>;
 }
 
-export function SettingsPanel({surface}:{surface:SettingsSurface}){
+export function SettingsPanel({surface,showProject=true}:{surface:SettingsSurface;showProject?:boolean}){
   const native=surface==="windows"||surface==="native"||surface==="offline",web=surface==="web";
   const ui=useWorkspace(),active=useView(ui.settingsPage);
+  // An embedded desktop dialog can run on Windows or Linux as well as macOS.
+  const fieldSurface=surface==="native"&&!ui.shortcuts.read().apple?"web":surface;
   const lite=useView(ui.mode)==="lite";
   const draftsOnly=lite&&surface==="windows"&&active==="save";
   const ready=draftsOnly||!lite&&(active!==undefined||surface==="android");
@@ -126,7 +128,7 @@ export function SettingsPanel({surface}:{surface:SettingsSurface}){
   }
 
   // The workspace exposes these live outputs before the first settings visit.
-  if(deferred)return <div className="settings-layout" data-surface={surface}><SettingsFooter key="footer" native={native} lite={lite}/></div>;
+  if(deferred)return <div className="settings-layout" data-surface={surface}><SettingsFooter key="footer" native={native&&showProject} lite={lite}/></div>;
   return <div className="settings-layout" data-surface={surface} data-recovery={draftsOnly||undefined} onKeyDownCapture={keyDown}>
     <h2 id={titleId} className="settings-title">{native&&<BrandMark/>}{web?tr("视图设置"):tr("设置")}</h2>
     {native&&<form className="settings-close" method="dialog">
@@ -147,7 +149,7 @@ export function SettingsPanel({surface}:{surface:SettingsSurface}){
         <HeaderGlyph name={page.icon}/><span>{page.title}</span>
       </button>)}
     </nav>
-    <SettingsFooter key="footer" native={native} lite={lite}/>
+    <SettingsFooter key="footer" native={native&&showProject} lite={lite}/>
     <div className="settings-heading" role="status">
       {query?<>{tr("搜索结果 ")}<span>{visible.items.size}{tr(" 项")}</span></>:selected.title}
     </div>
@@ -161,7 +163,7 @@ export function SettingsPanel({surface}:{surface:SettingsSurface}){
         {page.groups.map(group=><div className="settings-group" key={group.items[0]?.id} hidden={!visible.groups.has(group)}>
           <h3>{query&&<span>{page.title}<HeaderGlyph name="chevron"/></span>}{group.title}</h3>
           <div className="settings-fields">
-            {group.items.map(item=><SettingsField key={item.id} visible={visible.items.has(item.id)} item={item} surface={surface}/>)}
+            {group.items.map(item=><SettingsField key={item.id} visible={visible.items.has(item.id)} item={item} surface={fieldSurface}/>)}
           </div>
         </div>)}
         {page.id==="creation"&&<Control id="creation-status" className="settings-message" role="status" hidden/>}

@@ -321,7 +321,7 @@ const nativeWorkspace=usesNativeWorkspace(source);
 // The single-file editor shares Windows controls, never its filesystem or window bridge.
 const windows=nativeWorkspace&&usesWindowsProjectFiles();
 const desktop=windows||ui.offline;
-const workbench=nativeWorkspace||desktop;
+const workbench=nativeWorkspace||desktop||!!obsidian;
 const panelUI=__DESKTOP_LAYOUT__&&desktop?desktopPanelSession(workspaceRoot,lifetime.signal):undefined;
 const desktopProperties=desktop?new DesktopProperties(required("desktop-property-scopes"),mindPanelFields,required("property-geometry-slot")):undefined;
 const propertyHost=desktop?mindPanelFields:inspector;
@@ -1800,7 +1800,7 @@ function updateStatus() {
   if(!savedHint)ui.patch("mind-workbench-status",{hidden:true,caption:""});
   const warning=diskNotice??desktopSaveError??desktopRenameHint??(journal?.error?chromeText.autosaveFailed+journal.error:journal?.fallback?chromeText.recoverySaved+journal.fallback:
     savedHint?.includes(chromeText.failed)?savedHint:undefined);
-  const notice=warning&&temporaryNotice?warning+" · "+temporaryNotice:warning??temporaryNotice;
+  const notice=obsidian?temporaryNotice:warning&&temporaryNotice?warning+" · "+temporaryNotice:warning??temporaryNotice;
   if(zen){
     const failure=saveConflict||["conflict","startup-edited","quota","failed"].includes(recovery?.state??"");
     ui.patch("zen-save",{"aria-busy":Boolean(saving||journal?.writing||journal?.pending||recovery?.state==="pending"),
@@ -3717,11 +3717,11 @@ function startCanvasPointer(event:PointerEvent,finishedText:boolean){
           void activateStickyLink(link,open);
       }};
     }else if(mindPress&&!event.shiftKey&&!event.ctrlKey&&!event.altKey&&!event.metaKey&&isCard(item)&&!editor.groupAt(item.id)&&(item.content.kind==="markdown"||!item.label)&&!editor.isLocked(item.id)&&
-      cardOffsetAt(item,worldToLocal(screenToWorld(p,editor.camera),item),true)!==undefined){
+      !obsidian?.noteTarget(item.label)&&cardOffsetAt(item,worldToLocal(screenToWorld(p,editor.camera),item),true)!==undefined){
       nodeTap={id:event.pointerId,start:p,finish:()=>startCard(item,p)};
     }else if(renameOnTap&&item&&!isChart(item)&&!editor.groupAt(item.id)&&item.id===editor.selection&&editor.selectedIds.length===1&&!editor.isLocked(item.id)){
       // A selected note card normally enters text editing on pointerup, before dblclick.
-      if(item.kind==="shape"&&!(obsidian&&item.content?.kind==="sticky"&&obsidian.noteTarget(item.label)))
+      if(item.kind==="shape"&&!(obsidian&&item.content&&obsidian.noteTarget(item.label)))
         nodeTap={id:event.pointerId,start:p,finish:()=>startFlowLabel(item,p)};
       if(item.kind==="text")nodeTap={id:event.pointerId,start:p,finish:()=>startText(item)};
     }
@@ -4019,6 +4019,11 @@ listen(canvas,"dblclick",event=>{
   }
   const topic=mind.at(point);
   if(topic){
+    if(obsidian&&(event.ctrlKey||event.metaKey)){
+      const text=getMap(editor,topic.mapId)?.topics[topic.topicId]?.text;
+      const link=text&&obsidian.inlineTarget(text);
+      if(link){event.preventDefault();obsidian.follow(link);return;}
+    }
     event.preventDefault();enterMind(topic);
     if(topic.columnId){
       if(!openMindPanel()){
@@ -4033,8 +4038,10 @@ listen(canvas,"dblclick",event=>{
     return;
   }
   const item=editor.doc.objects[member??""];
-  if(obsidian&&!event.shiftKey&&item?.kind==="shape"&&item.content?.kind==="sticky"){
-    const link=obsidian.noteTarget(item.label);
+  if(obsidian&&!event.shiftKey&&item){
+    const label="label" in item?item.label:item.kind==="text"?item.text:"";
+    const link=(isCard(item)&&obsidian.noteTarget(label))||
+      ((event.ctrlKey||event.metaKey)&&obsidian.inlineTarget(label));
     if(link){event.preventDefault();obsidian.follow(link);return;}
   }
   if(item&&(event.ctrlKey||event.metaKey)&&noteLinkAt(point,item.id)){event.preventDefault();return;}
@@ -6016,13 +6023,13 @@ function zoomBy(factor:number,reset=false){
 ui.on("zoom-in","click",()=>zoomBy(1.25));
 ui.on("zoom-out","click",()=>zoomBy(.8));
 ui.on("zoom-reset","click",()=>zoomBy(1,true));
-const toggleFullscreen=android?undefined:bindFullscreen(ui,lifetime.signal,nativeWorkspace,message=>clipboardStatus(message,true));
+const toggleFullscreen=android||obsidian?undefined:bindFullscreen(ui,lifetime.signal,nativeWorkspace,message=>clipboardStatus(message,true));
 function leaveZenView(){
   if(ui.control("fullscreen").read()["aria-pressed"])void toggleFullscreen?.();
   else if(zen)toggleZen();
 }
 function toggleZen(){
-  if(android||closingDesktop||reopening||hasContact()||textOverlay.inComposition||composingLayerSearch||
+  if(android||obsidian||closingDesktop||reopening||hasContact()||textOverlay.inComposition||composingLayerSearch||
     document.querySelector("dialog[open]")||root.inert)return;
   if(outlineEditor.active){
     outlineEditor.close();
@@ -7414,7 +7421,7 @@ ui.on("image-picker","change",()=>{
 });
 function importPicture(file:File,placement:PicturePlacement){
   if(lifetime.signal.aborted||reopening||closingDesktop||textOverlay.active||ink.drawing)return;
-  if(file.size>MAX_IMAGE_BYTES){savedHint=tr("图片过大：单张最多 8 MiB。");updateStatus();return;}
+  if(file.size>MAX_IMAGE_BYTES){clipboardStatus(tr("图片过大：单张最多 8 MiB。"),!!obsidian);return;}
   const generation=editor.generation;
   if(pictureImports.enqueue(file.size,signal=>readPicture(file,placement,generation,signal)))savedHint=undefined;
   else{pictureBackpressure=true;showCanvasNotice(pictureQueueMessage);}
@@ -7435,11 +7442,11 @@ async function readPicture(file:File,placement:PicturePlacement,generation:symbo
       const message=placement.kind==="standalone"?tr("图片已嵌入"):placement.kind==="node"?tr("节点图片已更新"):tr("已创建图片流程节点");
       savedHint=recovery?message:message+tr("，画板未保存");recovery?.flush();
     }
-    else if(!reopening)savedHint=tr("图片导入未完成");
-  }catch(error){if(current())savedHint=tr("导入失败：")+imageFailureReason(error);}
+    else if(!reopening)clipboardStatus(tr("图片导入未完成"),!!obsidian);
+  }catch(error){if(current())clipboardStatus(tr("导入失败：")+imageFailureReason(error),!!obsidian);}
 }
 function importCanvasFiles(files:readonly File[],at:Point,imageSize:ImagePlacementSize){
-  if(lite()&&files.some(file=>!pictureFile(file))){proHint();return;}
+  if(lite()&&!obsidian&&files.some(file=>!pictureFile(file))){proHint();return;}
   if(files.length===1&&pictureFile(files[0])){importPicture(files[0],{kind:"standalone",at,size:imageSize});return;}
   if(lifetime.signal.aborted||reopening||closingDesktop||textOverlay.active||ink.drawing)return;
   const size=files.reduce((total,file)=>total+file.size,0);
@@ -8108,7 +8115,8 @@ function switchWorkspaceMode(){
   syncFormatBarMode();
   layoutController?.refreshMode();
   if(!lite()&&componentDock.pinned&&!panelUI&&!componentDrawer)openInteractions(false,"restore");
-  if(!rememberMode(next))clipboardStatus(tr("此设置已应用于当前窗口。"),true);
+  if(obsidian)obsidian.rememberMode(next);
+  else if(!rememberMode(next))clipboardStatus(tr("此设置已应用于当前窗口。"),true);
   updateSelectionControls();syncMindPanel();updateChrome();size();invalidate();
   canvas.focus({preventScroll:true});
 }
@@ -9081,9 +9089,30 @@ if(portable){
       textOverlay.finishOutside(null);
       if(textOverlay.active)throw new Error(tr("请先完成正在输入的文字。"));
     },
-    note(text,x,y){
+    note(text,x,y,excerpt){
+      activateSelectionTool();
       const bounds=canvas.getBoundingClientRect();
-      pasteCanvasValue(text,[],{},false,screenToWorld({x:x-bounds.left,y:y-bounds.top},editor.camera));
+      const at=screenToWorld({x:x-bounds.left,y:y-bounds.top},editor.camera);
+      const card=obsidian.noteCard(text,at,excerpt);
+      if(!editor.commitEdit({label:"拖入笔记",patches:[{op:"putObject",value:card}]},editor.generation,[card.id]))
+        throw new Error("当前画板暂时无法插入笔记。");
+      canvas.focus({preventScroll:true});
+    },
+    dropText(text,x,y){
+      const normalized=normalizeBreaks(text);
+      if(!normalized.trim())return;
+      if(normalized.length>MAX_TEXT_LENGTH)throw new Error("文字过长，最多 "+MAX_TEXT_LENGTH+" 个字符。");
+      activateSelectionTool();
+      const bounds=canvas.getBoundingClientRect();
+      const card=newPastedSticky(screenToWorld({x:x-bounds.left,y:y-bounds.top},editor.camera),normalized);
+      if(!editor.commitEdit({label:"拖入文字",patches:[{op:"putObject",value:card}]},editor.generation,[card.id]))
+        throw new Error("当前画板暂时无法插入文字。");
+      canvas.focus({preventScroll:true});
+    },
+    file(file,x,y){
+      activateSelectionTool();
+      const bounds=canvas.getBoundingClientRect();
+      importCanvasFiles([file],screenToWorld({x:x-bounds.left,y:y-bounds.top},editor.camera),"fit");
       canvas.focus({preventScroll:true});
     },
   },lifetime.signal);

@@ -1,4 +1,8 @@
 import type {FromBoard,ToBoard} from "../obsidian-plugin/src/protocol.ts";
+import type {WorkspaceMode} from "./workspace-mode.ts";
+import {wikiLinks} from "../obsidian-plugin/board-links.ts";
+import {newCard} from "../features/card-content.ts";
+import type {Point} from "../core/geometry.ts";
 import type {EditorSession} from "../session/editor.ts";
 import type {AssetVault} from "../features/image-assets.ts";
 import {mindMapMarkdown} from "../features/mindmap-markdown.ts";
@@ -16,8 +20,18 @@ type Actions={
   flush:()=>void;
   status:(message:string)=>void;
   topic:()=>{mapId:string;topicId:string}|undefined;
-  note:(text:string,x:number,y:number)=>void;
+  note:(text:string,x:number,y:number,excerpt?:string)=>void;
+  dropText:(text:string,x:number,y:number)=>void;
+  file:(file:File,x:number,y:number)=>void;
 };
+
+// The last line is an editable source link, also readable by standalone clients.
+export function noteCard(reference:string,at:Point,excerpt?:string){
+  const path=reference.slice(2,-2);
+  const title=(path.split("#")[0].split("/").pop()||path).replace(/\.md$/i,"");
+  const label="### "+title+(excerpt?"\n\n"+excerpt:"")+"\n\n> "+reference;
+  return newCard("markdown",at,label,undefined,300);
+}
 
 /** An iframe gets one private channel and one file for its entire lifetime.
  * No global message listener or filesystem commands are needed. */
@@ -31,7 +45,7 @@ export function connectObsidian(){
 export async function openObsidianPort(port:MessagePort){
   const send=(packet:FromBoard)=>port.postMessage(packet,packet.type==="snapshot"?[packet.data]:[]);
   const fail=(error:unknown,id?:number)=>send({type:"error",message:error instanceof Error?error.message:String(error),id});
-  const {data,dark,preview,title}=await new Promise<Load>(resolve=>{
+  const {data,dark,preview,title,mode}=await new Promise<Load>(resolve=>{
     port.onmessage=({data}:MessageEvent<ToBoard>)=>{if(data.type==="load")resolve(data);};
     send({type:"ready"});
   });
@@ -48,10 +62,17 @@ export async function openObsidianPort(port:MessagePort){
   });
   const encoding=archive?"archive":initial.encoding??"legacy";
   return {
-    initial,preview,
+    initial,preview,mode:mode==="pro"?"pro" as const:"lite" as const,
+    rememberMode(mode:WorkspaceMode){if(!preview)send({type:"mode",mode});},
     open(){send({type:"open",link:""});},
     save(){if(!preview)send({type:"save"});},
-    noteTarget(label:string){return label.trim().match(/^\[\[([^\[\]\r\n]+)\]\]$/u)?.[1];},
+    noteTarget(label:string){
+      const reference=label.includes("\n> [[")?label.slice(label.lastIndexOf("\n> [[")+3):label;
+      if(!/^\[\[[^\[\]\r\n]+\]\]$/u.test(reference.trim()))return;
+      return wikiLinks(reference).next().value;
+    },
+    inlineTarget(text:string){return wikiLinks(text).next().value;},
+    noteCard,
     follow(link:string){if(!preview)send({type:"open",link});},
     bind(actions:Actions,signal:AbortSignal){
       const {editor,vault}=actions,generation=editor.generation;
@@ -86,7 +107,15 @@ export async function openObsidianPort(port:MessagePort){
             }
             case "note":
               actions.flush();
-              actions.note("[["+msg.link+"]]",msg.x,msg.y);
+              actions.note("[["+msg.link+"]]",msg.x,msg.y,msg.excerpt);
+              break;
+            case "text-drop":
+              actions.flush();
+              actions.dropText(msg.text,msg.x,msg.y);
+              break;
+            case "file":
+              actions.flush();
+              actions.file(new File([msg.data],msg.path.split("/").pop()!),msg.x,msg.y);
               break;
             case "markdown":{
               actions.flush();

@@ -1,19 +1,22 @@
 import {Notice, Plugin, PluginSettingTab, Setting, TFile, TFolder} from "obsidian";
-import {importCopy} from "./interchange.ts";
+import {importCopy, readBoardLinks} from "./interchange.ts";
+import {registerBacklinks} from "./backlinks.ts";
 import {blankBoard} from "./blank.ts";
 import {BOARD_VIEW, BoardView} from "./host-view.ts";
 import {registerNotes} from "./notes.ts";
 import {createBoard} from "./storage.ts";
 
-const delays = {"0": "仅手动和关闭时", "1000": "1 秒", "3000": "3 秒", "10000": "10 秒"};
+const delays = {"500": "0.5 秒", "1000": "1 秒", "3000": "3 秒"};
 const themes = {system: "跟随 Obsidian", light: "浅色", dark: "深色"};
 
 export default class MapItOut extends Plugin {
   readonly views = new Set<BoardView>();
-  settings = {theme: "system", autosave: 3000};
+  settings = {theme: "system", autosave: 1000, mode:"lite" as "lite"|"pro", noteAliases: [] as [string,string][]};
 
   async onload() {
     const saved = await this.loadData();
+    if (saved?.mode === "pro") this.settings.mode = "pro";
+    if (Array.isArray(saved?.noteAliases)) this.settings.noteAliases = saved.noteAliases;
     if (typeof saved?.theme === "string" && Object.hasOwn(themes, saved.theme)) this.settings.theme = saved.theme;
     if (typeof saved?.autosave === "number" && Object.hasOwn(delays, saved.autosave)) this.settings.autosave = saved.autosave;
     this.registerView(BOARD_VIEW, leaf => new BoardView(leaf, this));
@@ -37,6 +40,9 @@ export default class MapItOut extends Plugin {
         .setIcon("layout-dashboard").onClick(() => this.create(file)));
     }));
     registerNotes(this);
+    registerBacklinks(this, file => readBoardLinks(this, file), {
+      aliases:this.settings.noteAliases, save:() => this.saveData(this.settings),
+    });
   }
 
   private boardAction(id: string, name: string, run: (view: BoardView) => void) {

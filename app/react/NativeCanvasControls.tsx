@@ -9,7 +9,7 @@ function CanvasPanelToggle(){
     title={tr("属性面板")} aria-label={tr("属性面板")} aria-controls="mind-quick-panel" disabled><HeaderGlyph name="properties"/></Control>;
 }
 
-export function NativeCanvasControls({floatingSettings=true}:{floatingSettings?:boolean}){
+export function NativeCanvasControls({floatingSettings=true,obsidian=false}:{floatingSettings?:boolean;obsidian?:boolean}){
   const lite=useView(useWorkspace().mode)==="lite";
   return <div id="canvas-controls">
     <Control as="output" id="canvas-notice" role="status" hidden/>
@@ -27,8 +27,9 @@ export function NativeCanvasControls({floatingSettings=true}:{floatingSettings?:
       </div>
     </div>
     {floatingSettings&&<div id="canvas-utilities" data-canvas-top role="group" aria-label={tr("画布设置")}>
-      <ZenButton/>
-      <FullscreenButton/>
+      {obsidian?<Control as="button" id="toggle-layers" type="button" className="workspace-command" title={tr("图层")}
+        aria-label={tr("图层")} aria-controls="layers-panel" aria-expanded="false"><HeaderGlyph name="layers"/></Control>:
+        <><ZenButton/><FullscreenButton/></>}
       <Control as="button" id="desktop-settings-open" type="button" className="workspace-command" aria-label={tr("设置")} title={tr("设置")} aria-controls={lite?"quick-settings":"desktop-settings"} aria-haspopup={lite?undefined:"dialog"}>
         <HeaderGlyph name="settings"/>
       </Control>

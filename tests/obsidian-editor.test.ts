@@ -2,7 +2,8 @@ import {test} from "node:test";
 import {on} from "node:events";
 import assert from "node:assert/strict";
 import {demo} from "../app/demo.ts";
-import {openObsidianPort} from "../app/obsidian-workspace.ts";
+import {openObsidianPort,noteCard} from "../app/obsidian-workspace.ts";
+import {boardLinks,wikiLinks} from "../obsidian-plugin/board-links.ts";
 import {EditorSession} from "../session/editor.ts";
 import {AssetVault} from "../features/image-assets.ts";
 import {commitCanvasFiles} from "../features/attachments.ts";
@@ -12,7 +13,7 @@ import type {FromBoard,ToBoard} from "../obsidian-plugin/src/protocol.ts";
 
 const camera={offset:{x:0,y:0},zoom:1};
 const raw=Uint8Array.of(0,1,255);
-async function connect(signal:AbortSignal,data:ArrayBuffer,preview=false){
+async function connect(signal:AbortSignal,data:ArrayBuffer,preview=false,mode?:"lite"|"pro"){
   const {port1,port2}=new MessageChannel();
   signal.addEventListener("abort",()=>{port1.close();port2.close();},{once:true});
   const messages=on(port2,"message",{signal});
@@ -20,22 +21,34 @@ async function connect(signal:AbortSignal,data:ArrayBuffer,preview=false){
   const send=(message:ToBoard)=>port2.postMessage(message);
   const opening=openObsidianPort(port1);
   assert.deepEqual(await next(),{type:"ready"});
-  send({type:"load",data,preview,dark:true});
+  send({type:"load",data,preview,dark:true,mode});
   const board=await opening;
   const editor=new EditorSession(board.initial.document,camera),vault=new AssetVault(board.initial.assets);
   let title="画板",flushes=0;
-  const notes:string[]=[],themes:boolean[]=[],status:string[]=[];
+  const notes:string[]=[],themes:boolean[]=[],status:string[]=[],files:File[]=[];
+  const texts:{text:string;x:number;y:number}[]=[];
   const renamed=Promise.withResolvers<void>();
   board.bind({
     editor,vault,title:()=>title,rename:name=>{title=name;renamed.resolve();},theme:value=>themes.push(value),
     note:text=>notes.push(text),status:value=>status.push(value),topic:()=>({mapId:"mind-room",topicId:"child-a"}),
+    file:file=>files.push(file),
+    dropText:(text,x,y)=>texts.push({text,x,y}),
     flush(){
       if(++flushes===1)assert(commitCanvasFiles(editor,vault,[{name:"原件.bin",bytes:raw}],{x:0,y:0},editor.generation));
     },
   },signal);
   assert.deepEqual(await next(),{type:"loaded"});
-  return {board,editor,next,send,notes,themes,status,renamed:renamed.promise};
+  return {board,editor,next,send,notes,texts,themes,status,files,renamed:renamed.promise};
 }
+
+test("Obsidian mode is restored by the host and switching does not edit the board",{timeout:5000},async t=>{
+  const data=new TextEncoder().encode(encodeProject(demo,new AssetVault())).buffer;
+  const {board,editor,next}=await connect(t.signal,data,false,"pro");
+  assert.equal(board.mode,"pro");
+  board.rememberMode("lite");
+  assert.deepEqual(await next(),{type:"mode",mode:"lite"});
+  assert.equal(editor.history.revision,0);
+});
 
 for(const format of ["archive","legacy","editable"] as const){
   test("Obsidian snapshots preserve "+format+" and commit input only on flush",{timeout:5000},async t=>{
@@ -83,12 +96,31 @@ test("Obsidian notes are single card links and preview cannot edit",{timeout:500
   edit.send(request);
   assert.deepEqual(await edit.next(),{type:"changed",revision:1});
   assert.deepEqual(edit.notes,["[[文件夹/会议.md]]"]);
+  const card=noteCard(edit.notes[0],{x:5,y:10},"明天九点集合");
+  assert(card.label.includes("明天九点集合"));
+  assert.equal(edit.board.noteTarget(card.label),request.link);
+  const doc={schemaVersion:1,id:"board",theme:"paper",assets:{},objects:{[card.id]:card},order:[card.id]};
+  const roundtrip=await readProjectInput(encodeProject(doc,new AssetVault(),{},"editable"));
+  assert.deepEqual(boardLinks(roundtrip.document),[request.link]);
+  assert.deepEqual([...wikiLinks("[[目录/笔记#段落|别名]] 和 [[项目]]")],["目录/笔记#段落","项目"]);
+  const drop={type:"file",path:"附件/记录.pdf",data:raw.slice().buffer,x:40,y:60} as const;
+  edit.send(drop);
+  const textDrop={type:"text-drop",text:request.link,x:28,y:85} as const;
+  edit.send(textDrop);
+  edit.send({type:"rename",title:"更新"});
+  await edit.renamed;
+  assert.deepEqual(edit.texts,[{text:request.link,x:28,y:85}]);
+  assert.deepEqual(edit.notes,["[[文件夹/会议.md]]"]);
+  assert.equal(edit.files[0].name,"记录.pdf");
+  assert.deepEqual(await edit.files[0].bytes(),raw);
   assert(!edit.board.noteTarget("摘要 [[另一个笔记]]"));
   const link=edit.board.noteTarget(edit.notes[0]);
   assert(link);
   edit.board.follow(link);
   assert.deepEqual(await edit.next(),{type:"open",link:request.link});
   const view=await connect(t.signal,data,true);
+  view.send(drop);
+  view.send(textDrop);
   view.send(request);
   view.send({type:"snapshot",id:1,flush:true});
   view.send({type:"rename",title:"预览"}); // Wait until the preview has processed both requests.
@@ -97,4 +129,6 @@ test("Obsidian notes are single card links and preview cannot edit",{timeout:500
   view.board.open();
   assert.deepEqual(await view.next(),{type:"open",link:""});
   assert.deepEqual(view.notes,[]);
+  assert.deepEqual(view.texts,[]);
+  assert.deepEqual(view.files,[]);
 });

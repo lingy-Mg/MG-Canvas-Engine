@@ -1,0 +1,190 @@
+import {MarkdownView, Modal, Notice, TFile, TFolder, type Plugin} from "obsidian";
+import {BacklinkIndex} from "./backlinks-index.ts";
+
+const indexes = new WeakMap<Plugin, BacklinkIndex<TFile>>();
+type Preferences = {aliases: [string, string][]; save: () => Promise<void>};
+
+function lookup(plugin: Plugin, board: TFile, path: string) {
+  const {vault, metadataCache} = plugin.app;
+  // Dragged cards retain their full vault path, including for files at root.
+  return vault.getFileByPath(path) ?? vault.getFileByPath(path + ".md") ??
+    metadataCache.getFirstLinkpathDest(path, board.path);
+}
+
+export function resolveBoardNote(plugin: Plugin, board: TFile, path: string) {
+  const index = indexes.get(plugin);
+  return index ? index.resolve(path, board) : lookup(plugin, board, path) ?? undefined;
+}
+
+function boardButtons(plugin: Plugin, host: HTMLElement, boards: TFile[], modal?: Modal) {
+  const list = host.createDiv({cls: "mgc-backlinks-list"});
+  for (const board of boards) {
+    const button = list.createEl("button", {text: board.path, type: "button"});
+    button.onclick = () => {
+      modal?.close();
+      void plugin.app.workspace.getLeaf("tab").openFile(board).catch(error => new Notice(String(error)));
+    };
+  }
+}
+
+/** Board references are plugin-owned. Neither note text nor Obsidian's internal
+ * Markdown cache is modified. The same index serves all windows and panes. */
+export function registerBacklinks(plugin: Plugin, readLinks: (file: TFile) => Promise<readonly string[]>,
+    preferences: Preferences) {
+  const {workspace, vault, metadataCache} = plugin.app;
+  const index = new BacklinkIndex<TFile>(
+    (path, board) => lookup(plugin, board, path),
+    path => vault.getFileByPath(path), preferences.aliases);
+  indexes.set(plugin, index);
+  const panels = new Map<MarkdownView, HTMLDetailsElement>();
+  const pending = new Set<TFile>(), failed = new Set<TFile>();
+  let disposed = false, scanning = false, started = false;
+  let refresh: ReturnType<typeof setTimeout> | undefined;
+  let dialog: {modal: Modal; note: TFile} | undefined;
+
+  function render() {
+    if (disposed) return;
+    const previous = new Set(panels.keys());
+    for (const leaf of workspace.getLeavesOfType("markdown")) {
+      const view = leaf.view;
+      if (!(view instanceof MarkdownView) || !view.file) continue;
+      const boards = index.boards(view.file);
+      if (!boards.length) continue;
+      previous.delete(view);
+      let panel = panels.get(view);
+      if (!panel) {
+        panel = view.contentEl.ownerDocument.createElement("details");
+        panel.className = "mgc-backlinks";
+        panel.open = true;
+        panels.set(view, panel);
+      }
+      if (panel.parentElement !== view.contentEl) view.contentEl.appendChild(panel);
+      const key = JSON.stringify(boards.map(board => board.path));
+      if (panel.dataset.boards === key) continue;
+      panel.dataset.boards = key;
+      panel.empty();
+      panel.createEl("summary", {text: "引用这篇笔记的画板 (" + boards.length + ")"});
+      boardButtons(plugin, panel, boards);
+    }
+    for (const view of previous) {
+      panels.get(view)?.remove();
+      panels.delete(view);
+    }
+    if (dialog) {
+      const {note, modal} = dialog;
+      const boards = index.boards(note);
+      modal.contentEl.empty();
+      if (!boards.length && !scanning) modal.contentEl.createEl("p", {text: "没有画板引用这篇笔记。"});
+      else boardButtons(plugin, modal.contentEl, boards, modal);
+      if (scanning) modal.contentEl.createEl("p", {text: "正在检查画板…"});
+      if (failed.size) modal.contentEl.createEl("p", {text: failed.size + " 个画板暂时无法读取。"});
+    }
+  }
+
+  function rebuild() {
+    if (!started || disposed || refresh !== undefined) return;
+    refresh = setTimeout(() => {
+      refresh = undefined;
+      const aliases = index.rebuild(!scanning);
+      if (!scanning && JSON.stringify(aliases) !== JSON.stringify(preferences.aliases)) {
+        preferences.aliases.length = 0;
+        for (const pair of aliases) preferences.aliases.push(pair);
+        void preferences.save().catch(error => new Notice("无法保存笔记改名记录 · " + String(error)));
+      }
+      render();
+    }, 100);
+  }
+
+  // Read at most one full native project at a time. A second modification
+  // during a worker job supersedes that result before it reaches the index.
+  async function scan() {
+    if (scanning || disposed) return;
+    scanning = true;
+    for (const file of pending) {
+      pending.delete(file);
+      try {
+        const links = await readLinks(file);
+        if (disposed) return;
+        if (!pending.has(file) && vault.getFileByPath(file.path) === file) {
+          index.set(file, links);
+          failed.delete(file);
+        }
+      } catch {
+        if (disposed) return;
+        index.remove(file);
+        if (vault.getFileByPath(file.path) === file) failed.add(file);
+      }
+      rebuild();
+    }
+    scanning = false;
+    rebuild();
+  }
+
+  function enqueue(file: TFile) {
+    if (file.extension === "mgcanvas") {
+      pending.add(file);
+      void scan();
+    }
+  }
+
+  workspace.onLayoutReady(() => {
+    if (disposed) return;
+    started = true;
+    for (const file of vault.getFiles()) if (file.extension === "mgcanvas") pending.add(file);
+    void scan();
+  });
+  plugin.registerEvent(vault.on("create", file => {
+    if (!started || !(file instanceof TFile)) return;
+    if (file.extension === "md") rebuild();
+    else enqueue(file);
+  }));
+  plugin.registerEvent(vault.on("modify", file => {
+    if (started && file instanceof TFile) enqueue(file);
+  }));
+  plugin.registerEvent(vault.on("delete", file => {
+    if (file instanceof TFile) {
+      pending.delete(file);
+      failed.delete(file);
+      index.remove(file);
+    }
+    rebuild();
+  }));
+  plugin.registerEvent(vault.on("rename", (file, old) => {
+    if (file instanceof TFolder) {
+      const prefix = file.path + "/";
+      for (const note of vault.getMarkdownFiles())
+        if (note.path.startsWith(prefix)) index.rename(old + note.path.slice(file.path.length), note.path);
+    } else if (file instanceof TFile) {
+      index.rename(old, file.path);
+      if (!old.endsWith(".mgcanvas")) enqueue(file);
+    }
+    rebuild();
+  }));
+  plugin.registerEvent(metadataCache.on("resolved", rebuild));
+  plugin.registerEvent(workspace.on("file-open", render));
+  plugin.registerEvent(workspace.on("layout-change", render));
+  plugin.registerEvent(workspace.on("active-leaf-change", render));
+  plugin.addCommand({id: "show-board-backlinks", name: "查看引用当前笔记的画板", checkCallback: checking => {
+    const note = workspace.getActiveViewOfType(MarkdownView)?.file;
+    if (!note) return false;
+    if (!checking) {
+      dialog?.modal.close();
+      const modal = new Modal(plugin.app);
+      modal.setTitle("引用「" + note.basename + "」的画板");
+      modal.onClose = () => { if (dialog?.modal === modal) dialog = undefined; };
+      dialog = {modal, note};
+      modal.open();
+      render();
+    }
+    return true;
+  }});
+  plugin.register(() => {
+    disposed = true;
+    clearTimeout(refresh);
+    pending.clear();
+    dialog?.modal.close();
+    indexes.delete(plugin);
+    for (const panel of panels.values()) panel.remove();
+    panels.clear();
+  });
+}

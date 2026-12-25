@@ -5,8 +5,9 @@ import type {BoardSnapshot} from "./protocol.ts";
 
 declare const __CONVERTER_GZIP__: string;
 
-async function convert(source: string | ArrayBuffer, title: string): Promise<string | ArrayBuffer> {
-  const url = URL.createObjectURL(await unpack(__CONVERTER_GZIP__, "text/javascript"));
+let converter:Promise<Blob> | undefined;
+async function convert(source: string | ArrayBuffer, title: string, links = false): Promise<string | ArrayBuffer | string[]> {
+  const url = URL.createObjectURL(await (converter ??= unpack(__CONVERTER_GZIP__, "text/javascript")));
   let worker: Worker | undefined;
   let timer: number | undefined;
   try {
@@ -16,13 +17,20 @@ async function convert(source: string | ArrayBuffer, title: string): Promise<str
       job.onerror = event => reject(new Error(event.message || "无法加载转换器"));
       job.onmessage = ({data}) => data.error ? reject(new Error(data.error)) : resolve(data.result);
       // An editor snapshot may still be needed for recovery. Never detach it.
-      job.postMessage({source,title});
+      job.postMessage({source,title,links}, links && source instanceof ArrayBuffer ? [source] : []);
     });
   } finally {
     window.clearTimeout(timer);
     worker?.terminate();
     URL.revokeObjectURL(url);
   }
+}
+
+export async function readBoardLinks(plugin:Plugin, file:TFile) {
+  if (file.stat.size > 72 * 1024 * 1024) throw new Error("画板超过 72 MiB");
+  const result = await convert(await plugin.app.vault.readBinary(file),file.basename,true);
+  if (!Array.isArray(result)) throw new Error("无法读取画板链接");
+  return result;
 }
 
 export async function importCopy(plugin: Plugin, file: TFile) {

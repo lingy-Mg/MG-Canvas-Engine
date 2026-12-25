@@ -5,6 +5,7 @@ import {join} from "node:path";
 import {setTimeout as delay} from "node:timers/promises";
 import assert from "node:assert/strict";
 import {chromium} from "playwright-core";
+import {PDFDocument} from "pdf-lib";
 import {isProjectArchive, readValidatedProjectInput, writeProjectArchive} from "../platform/project-archive.ts";
 import {blankBoard} from "./src/blank.ts";
 
@@ -30,6 +31,11 @@ async function setup() {
   await writeFile(join(vault, example), await zip.bytes());
   await writeFile(join(vault, "Plan.mgcanvas"), new Uint8Array(blankBoard("Plan")));
   await writeFile(join(vault, "Note.md"), "# Example\n\n![[Plan.mgcanvas]]\n\nText\n");
+  await cp("app/brand-icon.png", join(vault,"插图.png"));
+  const pdf = await PDFDocument.create();
+  pdf.addPage();
+  await writeFile(join(vault,"文档.pdf"),await pdf.save());
+  await writeFile(join(vault,"数据.csv"),"A,B\n1,2");
 }
 
 async function waitFor(fn, timeout = 15000) {
@@ -79,14 +85,17 @@ try {
   if (await page.locator(".modal-title").filter({hasText:"CLI"}).count()) await page.keyboard.press("Escape");
   await open(example);
   await loaded();
-  await status.filter({hasText:"已保存"}).waitFor();
+  await frame.locator("#canvas-navigation").waitFor();
+  await frame.locator("#desktop-settings-open").waitFor();
+  assert.equal(await frame.locator(".header:visible,#project-title:visible,#save:visible").count(),0);
+  assert.equal(await page.locator('[data-type="mgcanvas-board"] > .view-header:visible').count(),0);
   await page.mouse.move(1,1);
   await mkdir("dist/qa/obsidian", {recursive:true});
   await page.locator(".workspace-leaf-content[data-type=mgcanvas-board]:visible").screenshot({path:"dist/qa/obsidian/board.png"});
   await page.evaluate(() => window.app.workspace.activeLeaf.detach());
   await open("Plan.mgcanvas");
   await loaded();
-  console.log("Loaded",await status.textContent());
+  console.log("Floating controls without header passed");
   const shape = async (x,y) => {
     await frame.locator("#tool-shapes").click();
     await frame.locator("#shape-decision").click();
@@ -128,7 +137,7 @@ try {
   assert(await command("new-board"));
   await loaded();
   await shape(130,160);
-  await status.filter({hasText:"等待保存"}).waitFor();
+  await frame.locator("#undo:enabled").waitFor({state:"attached"});
   await page.evaluate(() => window.app.workspace.activeLeaf.detach());
   await waitFor(async () => await count("未命名画板.mgcanvas") === 1);
   console.log("New board and close before autosave passed");
@@ -153,22 +162,33 @@ try {
     const app = window.app;
     await app.fileManager.renameFile(app.workspace.getActiveFile(),"Archive.mgcanvas");
   });
-  await frame.locator("#project-title").filter({hasText:"Archive"}).waitFor();
-  const source = page.locator('.nav-file-title[data-path="Note.md"]');
-  const a = await source.boundingBox(), b = await page.locator(".mgc-panel:visible").boundingBox();
-  assert(a && b);
-  // Start inside the explorer before entering a separate browsing context.
-  await page.mouse.move(a.x+55,a.y+8);
-  await page.mouse.down();
-  await page.mouse.move(a.x+90,a.y+9,{steps:8});
-  await page.locator(".mg-note-drop:visible").waitFor();
-  await page.mouse.move(b.x+b.width/2,b.y+b.height/2,{steps:15});
-  await page.mouse.up();
-  await waitFor(async () => await count("Archive.mgcanvas") === before + 1);
+  await page.locator('.mgc-panel:visible iframe[title="Archive"]').waitFor();
+  const drag = async (name,x,y) => {
+    const source = page.locator('.nav-file-title[data-path="'+name+'"]');
+    await source.scrollIntoViewIfNeeded();
+    const a = await source.boundingBox(), b = await page.locator(".mgc-panel:visible").boundingBox();
+    assert(a && b);
+    await page.mouse.move(a.x+55,a.y+8);
+    await page.mouse.down();
+    await page.mouse.move(a.x+90,a.y+9,{steps:8});
+    await page.locator(".mg-note-drop:visible").waitFor();
+    await page.mouse.move(b.x+x,b.y+y,{steps:15});
+    await page.mouse.up();
+  };
+  for (const [i,name] of ["插图.png","文档.pdf","数据.csv","Note.md"].entries()) {
+    await drag(name,i===3?70:260+i*90,i===3?145:200);
+    await waitFor(async () => await count("Archive.mgcanvas") === before + i+1);
+    console.log("Explorer drop and autosave passed",name);
+  }
   const archive = await readFile(join(vault,"Archive.mgcanvas"));
   assert(isProjectArchive(archive));
   const result = await read("Archive.mgcanvas");
   assert(JSON.stringify(result.document).includes("[[Note.md]]"));
+  assert(JSON.stringify(result.document).includes("Text"));
+  for (const name of ["插图.png","文档.pdf","数据.csv"]) {
+    const bytes = await readFile(join(vault,name));
+    assert(result.assets.some(a=>bytes.equals(a.bytes)));
+  }
   console.log("Rename, explorer drag and ZIP reopen passed");
   const setTheme = theme => page.evaluate(async theme => {
     const plugin = window.app.plugins.plugins["map-it-out"];
@@ -180,6 +200,21 @@ try {
     await frame.locator('html[data-workspace-theme="' + theme + '"]').waitFor({state:"attached"});
   }
   console.log("Theme updates passed");
+  await page.locator(".mgc-panel:visible").screenshot({path:"dist/qa/obsidian/attachments.png"});
+  await frame.locator("#canvas").dblclick({position:{x:90,y:165}});
+  await page.waitForFunction(() => window.app.workspace.getActiveFile()?.path === "Note.md");
+  const backlink = page.locator(".mgc-backlinks:visible button").filter({hasText:"Archive.mgcanvas"});
+  await backlink.waitFor();
+  assert(await backlink.evaluate(el=>el.getBoundingClientRect().bottom<=innerHeight));
+  await page.evaluate(async () => {
+    const app = window.app;
+    await app.fileManager.renameFile(app.workspace.getActiveFile(),"笔记 已改名.md");
+  });
+  await backlink.click();
+  await loaded();
+  assert.equal(await page.evaluate(()=>window.app.workspace.getActiveFile().path),"Archive.mgcanvas");
+  assert.equal(await readFile(join(vault,"笔记 已改名.md"),"utf8"),"# Example\n\n![[Plan.mgcanvas]]\n\nText\n");
+  console.log("Note card and backlink navigation passed");
   await activate(1);
   await loaded();
   assert(await command("export-canvas"));
@@ -190,6 +225,47 @@ try {
   await loaded();
   assert.equal(await count("Plan.mgcanvas"),2);
   console.log("JSON Canvas copies passed");
+  // Use the name of a file that actually exists. A plain drag must never
+  // look it up by name, and an identical paste creates a separate object.
+  const text = "笔记 已改名.md";
+  const selection = await page.evaluate(text => {
+    const span = document.body.createSpan({text});
+    span.style.cssText = "position:fixed;left:12px;top:160px;z-index:9999;user-select:text";
+    getSelection().selectAllChildren(span);
+    span.addEventListener("dragend",()=>span.remove(),{once:true});
+    const rect = span.getBoundingClientRect();
+    return {x:rect.left+12,y:rect.top+rect.height/2};
+  },text);
+  const panel = await page.locator(".mgc-panel:visible").boundingBox();
+  await page.mouse.move(selection.x,selection.y);
+  await page.mouse.down();
+  await page.mouse.move(selection.x+40,selection.y,{steps:8});
+  await page.locator(".mg-note-drop:visible").waitFor();
+  await page.mouse.move(panel.x+80,panel.y+110,{steps:15});
+  await page.mouse.up();
+  const labels = async () => Object.values((await read("Plan 2.mgcanvas")).document.objects)
+    .filter(obj=>obj.label===text).map(obj=>obj.id);
+  await waitFor(async () => (await labels()).length===1);
+  const dragged = await labels();
+  const canvas = frame.locator("#canvas");
+  await canvas.hover({position:{x:400,y:220}});
+  await canvas.focus();
+  // Supply a fixture to the browser's real paste event without writing the OS clipboard.
+  await canvas.evaluate((canvas,text) => {
+    canvas.addEventListener("paste",event=>{
+      const data = new DataTransfer();
+      data.setData("text/plain",text);
+      Object.defineProperty(event,"clipboardData",{value:data});
+    },{capture:true,once:true});
+  },text);
+  await page.keyboard.press("Control+v");
+  await waitFor(async () => (await labels()).length===2);
+  await page.keyboard.press("Control+z");
+  await waitFor(async () => (await labels()).length===1);
+  assert.deepEqual(await labels(),dragged);
+  await page.keyboard.press("Control+z");
+  await waitFor(async () => (await labels()).length===0);
+  console.log("Identical text drop, paste and independent undo passed");
 } catch (error) {
   if (page && !page.isClosed()) console.error(await page.evaluate(() => ({
     md:document.querySelector(".workspace-leaf.mod-active .view-content")?.innerText?.slice(0,200),

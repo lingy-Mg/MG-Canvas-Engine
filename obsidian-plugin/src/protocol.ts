@@ -1,11 +1,13 @@
 // Only plain data crosses this boundary. The editor never receives a Vault or a file handle.
 export type ToBoard =
-  | {type:"load";data:ArrayBuffer;dark:boolean;preview:boolean;title?:string}
+  | {type:"load";data:ArrayBuffer;dark:boolean;preview:boolean;title?:string;mode?:"lite"|"pro"}
   | {type:"theme";dark:boolean}
   | {type:"rename";title:string}
   | {type:"snapshot";id:number;flush?:boolean}
   | {type:"saved";revision:number;message:string}
-  | {type:"note";link:string;x:number;y:number}
+  | {type:"note";link:string;x:number;y:number;excerpt?:string}
+  | {type:"text-drop";text:string;x:number;y:number}
+  | {type:"file";path:string;data:ArrayBuffer;x:number;y:number}
   | {type:"markdown"};
 
 export type BoardSnapshot = {data:ArrayBuffer;revision:number};
@@ -13,6 +15,7 @@ export type FromBoard =
   | {type:"ready"}
   | {type:"loaded"}
   | {type:"changed";revision:number}
+  | {type:"mode";mode:"lite"|"pro"}
   | {type:"save"}
   | ({type:"snapshot";id:number}&BoardSnapshot)
   | {type:"open";link:string}

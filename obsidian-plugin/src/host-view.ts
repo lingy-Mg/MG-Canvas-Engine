@@ -20,6 +20,7 @@ class BoardSession {
   private readonly unbind: () => void;
   private readonly view: BoardView;
   private timer?: ReturnType<typeof setTimeout>;
+  private deadline?: number;
   private ready = false;
   private closing?: Promise<void>;
   private pending?: Promise<void>;
@@ -32,6 +33,11 @@ class BoardSession {
     this.snapshots = new BoardSnapshots(flush => this.frame.snapshot(flush));
     this.frame = new BoardFrame(panel, data, {
       title: file.basename, dark: view.dark(), preview: false,
+      mode: plugin.settings.mode,
+      onMode: mode => {
+        plugin.settings.mode = mode;
+        void plugin.saveData(plugin.settings).catch(() => new Notice("工作台模式未能保存。"));
+      },
       onReady: () => { this.ready = true; this.report(); },
       onChange: revision => {
         this.snapshots.change(revision);
@@ -49,9 +55,12 @@ class BoardSession {
 
   schedule() {
     clearTimeout(this.timer);
-    const delay = this.view.plugin.settings.autosave;
-    if (!this.closing && delay && this.snapshots.dirty)
-      this.timer = setTimeout(() => void this.save(false), delay);
+    if (this.closing || !this.snapshots.dirty) return;
+    // Continuous pen strokes must not keep postponing the next write.
+    const now = performance.now();
+    this.deadline ??= now + 5000;
+    const delay = Math.min(this.view.plugin.settings.autosave, this.deadline - now);
+    this.timer = setTimeout(() => void this.save(false), Math.max(0, delay));
   }
 
   private report() {
@@ -62,10 +71,8 @@ class BoardSession {
     } else if (file !== this.storage.original) {
       this.view.status((this.snapshots.dirty ? "正在编辑副本 · " : "已保存到副本 · ") + file.name,
         true, "打开副本", () => void this.view.leaf.openFile(file));
-    } else if (this.snapshots.dirty) {
-      this.view.status(this.view.plugin.settings.autosave ? "等待保存" : "有未保存的修改");
     } else {
-      this.view.status("已保存 · " + file.name);
+      this.view.status("");
     }
   }
 
@@ -93,6 +100,7 @@ class BoardSession {
     if (this.closing) return this.closing;
     if (!this.ready) return Promise.resolve();
     clearTimeout(this.timer);
+    this.deadline = undefined;
     const run = () => this.persist(flush);
     const request = this.pending ? this.pending.then(run) : run();
     this.pending = request;
@@ -122,7 +130,7 @@ class BoardSession {
         new Notice("原文件已变更，编辑已保留到 " + file.path, 10000);
         this.frame.rename(file.basename);
       }
-      this.frame.saved(snapshot.revision, "已保存到 " + file.name);
+      this.frame.saved(snapshot.revision, "");
       this.report();
       if (snapshots.dirty) this.schedule();
     } catch (error) {
@@ -175,8 +183,6 @@ export class BoardView extends FileView {
     this.contentEl.addClass("mgc-view");
     this.panel = this.contentEl.createDiv({cls: "mgc-panel"});
     this.statusEl = this.contentEl.createDiv({cls: "mgc-status", attr: {role: "status"}});
-    this.addAction("save", "保存画板", () => void this.save());
-    this.addAction("file-output", "导出为 Markdown 笔记", () => this.markdown());
     this.plugin.views.add(this);
     this.registerEvent(this.app.vault.on("modify", file => {
       if (this.session?.storage.target === file) void this.session.checkExternal(this.session.storage.target);

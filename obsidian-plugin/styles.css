@@ -1,3 +1,7 @@
+.workspace-leaf-content[data-type="mgcanvas-board"] > .view-header {
+  display: none;
+}
+
 .workspace-leaf-content .view-content.mgc-view {
   display: flex;
   flex-direction: column;
@@ -77,3 +81,36 @@
   color: var(--text-normal);
   font-weight: var(--font-medium);
 }
+
+.workspace-leaf-content .view-content:has(> .mgc-backlinks) {
+  display: flex;
+  flex-direction: column;
+}
+.view-content:has(> .mgc-backlinks) > :is(.markdown-source-view, .markdown-reading-view) {
+  flex: 1;
+  min-height: 0;
+}
+.mgc-backlinks {
+  flex: none;
+  max-height: 25%;
+  overflow: auto;
+  padding: 4px 12px;
+  border-top: 1px solid var(--background-modifier-border);
+  font-size: var(--font-ui-small);
+  color: var(--text-muted);
+}
+.mgc-backlinks summary { cursor: pointer; padding-block: 4px; }
+.mgc-backlinks-list { display: flex; flex-direction: column; gap: 2px; }
+.mgc-backlinks-list button {
+  justify-content: flex-start;
+  text-align: start;
+  color: var(--text-accent);
+  font-size: var(--font-ui-small);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  height: auto;
+  padding: 6px 10px;
+  background: transparent;
+  box-shadow: none;
+}
+.mgc-backlinks-list button:hover { background: var(--background-modifier-hover); }

@@ -11,6 +11,8 @@ interface Options {
   dark: boolean;
   preview: boolean;
   title?: string;
+  mode?: "lite" | "pro";
+  onMode?: (mode:"lite" | "pro") => void;
   onChange?: (revision: number) => void;
   onSave?: () => void;
   onOpen?: (link: string) => void;
@@ -71,7 +73,7 @@ export class BoardFrame {
     if (this.closed || !msg) return;
     const opts = this.options;
     if (msg.type === "ready" && this.initial) {
-      this.send({type:"load", data:this.initial, preview:opts.preview, dark:opts.dark, title:opts.title});
+      this.send({type:"load", data:this.initial, preview:opts.preview, dark:opts.dark, title:opts.title, mode:opts.mode});
       this.initial = undefined;
     } else if (msg.type === "loaded") {
       this.win.clearTimeout(this.startup);
@@ -86,6 +88,9 @@ export class BoardFrame {
       if (!opts.preview || !msg.link) opts.onOpen?.(msg.link);
     } else if (this.loaded && !opts.preview) {
       switch (msg.type) {
+        case "mode":
+          if (msg.mode === "lite" || msg.mode === "pro") opts.onMode?.(msg.mode);
+          break;
         case "changed":
           if (Number.isSafeInteger(msg.revision) && msg.revision > 0) opts.onChange?.(msg.revision);
           break;
@@ -120,7 +125,7 @@ export class BoardFrame {
   }
 
   private send(message: ToBoard) {
-    this.port?.postMessage(message);
+    this.port?.postMessage(message, message.type === "file" ? [message.data] : []);
   }
 
   snapshot(flush = false): Promise<BoardSnapshot> {
@@ -152,8 +157,17 @@ export class BoardFrame {
     this.iframe.title = this.options.title = title;
     this.send({type:"rename", title});
   }
-  note(link:string, x = this.iframe.clientWidth / 2, y = this.iframe.clientHeight / 2) {
-    if (this.loaded && !this.options.preview) this.send({type:"note", link, x, y});
+  note(link:string, x = this.iframe.clientWidth / 2, y = this.iframe.clientHeight / 2, excerpt?:string) {
+    if (this.loaded && !this.options.preview) this.send({type:"note", link, x, y, excerpt});
+    else this.options.onError?.("请等画板打开后再拖入笔记。");
+  }
+  dropText(text:string, x:number, y:number) {
+    if (this.loaded && !this.options.preview) this.send({type:"text-drop", text, x, y});
+    else this.options.onError?.("请等画板打开后再拖入文字。");
+  }
+  file(path:string, data:ArrayBuffer, x:number, y:number) {
+    if (this.loaded && !this.options.preview) this.send({type:"file", path, data, x, y});
+    else this.options.onError?.("请等画板打开后再拖入附件。");
   }
   markdown() {
     if (!this.loaded || this.options.preview) return;

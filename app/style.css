@@ -67,6 +67,27 @@ button:disabled{cursor:default;opacity:.45}
   height:100vh;height:100dvh;isolation:isolate
 }
 #workspace.native-workspace{grid-template-areas:"viewport";grid-template-rows:minmax(0,1fr)}
+/* An Obsidian pane has no title bar. Keep the floating tools clear of panels
+   and notices even when the pane is split or the editor switches modes. */
+html[data-board-host=obsidian] #workspace{
+  --navigation-space:calc(var(--canvas-utility-size) + var(--canvas-popup-gap));
+}
+html[data-board-host=obsidian] #layers-panel{
+  margin-block-start:calc(var(--space) + var(--navigation-space));
+  max-height:calc(100% - var(--space) - var(--navigation-space) - var(--dock-bottom) - var(--dock-height) - var(--secondary-space) - var(--format-space) - 6px)
+}
+html[data-board-host=obsidian] #canvas-controls>#canvas-notice{
+  position:absolute;inset:var(--navigation-space) 0 auto;margin-inline:auto;
+  width:max-content;max-width:100%;max-height:25vh;overflow:auto
+}
+@media(max-width:540px){
+  html[data-board-host=obsidian] #mind-workbench:not([data-open]),
+  html[data-board-host=obsidian] .isolation-path{inset-block-start:calc(var(--space) + var(--navigation-space))}
+}
+@media(max-width:300px){
+  html[data-board-host=obsidian] #canvas-controls{--canvas-utility-size:30px;gap:3px}
+  html[data-board-host=obsidian] #canvas-controls .workspace-command{padding-inline:3px}
+}
 /* The embedded page uses the same mounted canvas in both modes. The host owns
    the upper-right corner. Keep all preview controls below the picture. */
 html[data-board-mode=preview] #workspace{
