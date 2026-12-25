@@ -58,7 +58,13 @@ main { flex:1; min-height:0; display:grid; grid-template-columns:226px minmax(0,
 .fields .files { display:flex; gap:6px; margin:8px 0 }
 .files button { flex:1; border:1px solid var(--line); padding:0 6px; font-size:12px }
 .fields summary { cursor:pointer; padding:7px 0 0; color:var(--muted) }
-#paths { margin:6px 0; max-height:124px; padding:6px 8px; background:var(--well); overflow:auto; font:12px/1.75 Consolas,monospace; white-space:pre-wrap; overflow-wrap:anywhere }
+#fileDrop { margin:8px 0; padding:6px; border:1px dashed var(--line); border-radius:8px }
+#fileDrop.dragging { border-color:var(--focus); background:#ffebdd75 }
+#summary { display:block; color:var(--muted); font-size:12px }
+#paths { margin-top:5px; min-height:44px; max-height:172px; overflow:auto; font:12px/1.55 Consolas,monospace; overflow-wrap:anywhere }
+#paths div { display:flex; align-items:center; gap:4px; border-top:1px solid var(--line); padding-left:4px }
+#paths span { flex:1; min-width:0 }
+#paths button { width:32px; padding:0; font-size:18px }
 #note { display:block; margin:8px 0 0; font-size:12px; color:var(--muted) }
 #save { margin-top:10px; width:100% }
 #details .small-toggle { display:none }
@@ -204,7 +210,7 @@ footer { bottom:55px; padding:5px 12px; background:none; border:0; box-shadow:no
         <input type="file" hidden id="files" multiple>
         <label for="entry">入口页</label>
         <select id="entry"></select>
-        <details><summary id="summary"></summary><pre id="paths"></pre></details>
+        <div id="fileDrop"><span id="summary"></span><div id="paths"></div></div>
       </div>
       <output id="note" role="status"></output>
       <button id="save" class="primary" hidden>应用到画布</button>
@@ -427,10 +433,26 @@ footer { bottom:55px; padding:5px 12px; background:none; border:0; box-shadow:no
   function fileList(paths,entry) {
     const pages=paths.filter(path=>/\.html?$/i.test(path));
     $('entry').replaceChildren(new Option('选择入口页',''),...pages.map(p=>new Option(p,p)));
-    $('entry').value=entry||['index.html','index.htm'].find(p=>pages.includes(p))||(pages.length===1?pages[0]:'');
-    $('paths').textContent=paths.join('\n');
-    $('summary').textContent=paths.length+' 个文件';
-    $('paths').parentElement.hidden=!paths.length;
+    $('entry').value=entry??(['index.html','index.htm'].find(p=>pages.includes(p))||(pages.length===1?pages[0]:''));
+    $('summary').textContent='拖入文件或文件夹以添加 · '+paths.length;
+    $('paths').replaceChildren();
+    for(const path of paths) {
+      const row=document.createElement('div'),label=document.createElement('span'),remove=document.createElement('button');
+      label.textContent=path;
+      remove.title='删除文件 · '+path;
+      remove.setAttribute('aria-label',remove.title);
+      remove.textContent='×';
+      remove.onclick=()=>{
+        revision++;
+        const current=$('entry').value;
+        projectFiles=new Map(projectFiles??bundled.map(name=>[name,null]));
+        projectFiles.delete(path);
+        fileList([...projectFiles.keys()],current===path?'':current);
+        edit('project');
+        if(current===path)$('note').textContent='已删除入口页，请另选入口。';
+      };
+      row.append(label,remove);$('paths').append(row);
+    }
   }
   function edit(type) {
     tab=type;
@@ -496,7 +518,7 @@ footer { bottom:55px; padding:5px 12px; background:none; border:0; box-shadow:no
       if(draft.html!==coast) { draft.label='HTML 代码'; draft.filePreview=true; }
     } else if(!entry) {
       throw Error('请在项目文件中选择一个 HTML 入口页。');
-    } else if(projectFiles) {
+    } else if(projectFiles?.get(entry)) {
       draft.html=await projectFiles.get(entry).text();
       draft.filePreview=true;
       draft.label='本地项目';
@@ -515,8 +537,11 @@ footer { bottom:55px; padding:5px 12px; background:none; border:0; box-shadow:no
       if(version!==revision) return;
       $('code').value=code;
     } else {
-      projectFiles=new Map([...(kind==='append'&&projectFiles?projectFiles:[]),...items]);
-      fileList([...projectFiles.keys()]);
+      const current=kind==='append'?$('entry').value:'';
+      const before=kind==='append'?new Map(projectFiles??bundled.map(name=>[name,null])):new Map();
+      if(items.some(([name])=>before.has(name))&&!confirm('替换同路径文件？'))return;
+      projectFiles=new Map([...before,...items]);
+      fileList([...projectFiles.keys()],current||undefined);
     }
     edit(kind==='local'?'local':'project');
     if(direct) {
@@ -593,6 +618,21 @@ footer { bottom:55px; padding:5px 12px; background:none; border:0; box-shadow:no
   }
   document.ondragover=e=>e.preventDefault();
   document.ondrop=e=>e.preventDefault();
+  const fileDrop=$('fileDrop');
+  fileDrop.ondragover=e=>{e.preventDefault();fileDrop.classList.add('dragging');};
+  fileDrop.ondragleave=e=>{if(!fileDrop.contains(e.relatedTarget))fileDrop.classList.remove('dragging');};
+  fileDrop.ondrop=async e=>{
+    e.preventDefault();e.stopPropagation();fileDrop.classList.remove('dragging');
+    try {
+      const entries=Array.from(e.dataTransfer.items,i=>i.webkitGetAsEntry?.()).filter(Boolean);
+      const files=Array.from(e.dataTransfer.files,f=>[f.name,f]);
+      if(entries.some(item=>item.isDirectory)) {
+        files.length=0;
+        for(const item of entries)files.push(...await readTree(item,item.isFile||entries.length===1&&projectFiles?.size===0?'':item.name+'/'));
+      }
+      await importFiles(files,'append');
+    } catch(err) {showError(err);}
+  };
   stage.ondragover=e=>{e.preventDefault();stage.classList.add('dragging');};
   stage.ondragleave=e=>{if(!stage.contains(e.relatedTarget)) stage.classList.remove('dragging');};
   stage.ondrop=async e=>{

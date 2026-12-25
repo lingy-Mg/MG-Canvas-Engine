@@ -159,6 +159,11 @@ import {avoidanceHost} from "../session/avoidance-host.ts";
 import {encodeBoardMarkdown} from "../platform/board-markdown.ts";
 import { AssetCapacityError,AssetVault,inspectImage,MAX_FILE_BYTES,MAX_IMAGE_BYTES } from "../features/image-assets.ts";
 import {attachmentSizeLabel,commitCanvasFiles} from "../features/attachments.ts";
+import {commitWeb,isWeb,webSize,type WebDraft,type WebObject} from "../features/web-component.ts";
+import {htmlPath} from "../core/web.ts";
+import {webLayer} from "./web-layer.ts";
+import {webProperties} from "./web-properties.ts";
+import {droppedWebData,webFromDrop} from "./web-files.ts";
 import {previewFormat,projectPreviewButton} from "../features/file-preview.ts";
 import {FilePreviews} from "./file-previews.ts";
 import {showProjectViewer} from "./project-viewer.ts";
@@ -445,6 +450,21 @@ type NoteDrag={item:CalendarObject;day:string;index:number;key?:string;dragging:
 type CellDrag={id:Id;anchor:CellAddress;dragging:boolean};
 let nodeTap:{id:number;start:Point;note?:NoteDrag;cells?:CellDrag;fixed?:boolean;finish:(release:PointerEvent)=>void}|undefined;
 let vault=new AssetVault();
+const webPages=webLayer(editor,viewport,canvas,()=>vault,lifetime.signal,showCanvasNotice,invalidate,()=>openMindPanel(),
+  nativeWorkspace||android&&"__TAURI_INTERNALS__" in window?
+    location.protocol==="tauri:"?"mgweb://localhost/":location.protocol+"//mgweb.localhost/":undefined);
+function putWeb(draft:WebDraft,target:Point|WebObject,expected: symbol){
+  if(reopening||closingDesktop||lifetime.signal.aborted||editor.generation!==expected)return;
+  const item=commitWeb(editor,vault,draft,target,expected);
+  webPages.show(item,false,true);
+  if(!("id" in target)||draft.kind==="project"&&!draft.entry)openMindPanel();
+}
+function placeWeb(at?:Point){
+  if(reopening||closingDesktop||editor.busy)return;
+  activateSelectionTool();
+  const center=screenToWorld({x:unobstructedCenter(),y:height/2},editor.camera);
+  putWeb({kind:"empty"},at??{x:center.x-webSize.width/2,y:center.y-webSize.height/2},editor.generation);
+}
 const taskLinks=taskOverlay(editor,viewport,canvas,lifetime.signal,(message,bad)=>bad?clipboardStatus(message,true):showCanvasNotice(message),ref=>{
   const o=editor.doc.objects[ref.id];
   if(!o||editor.isHidden(o.id))return;
@@ -1123,7 +1143,7 @@ function syncMindPanel(){
   compactTextEditing=desktop&&compactMindPanel.matches&&(textOverlay.active||!!activeNote());
   const available=mindPanelAvailable&&!selectionToolsPaused&&!compactTextEditing;
   const componentAvailable=componentOwned&&!!componentInspector&&!selectionToolsPaused&&!compactTextEditing;
-  const open=!lite()&&available&&(zen?zenProperties:mindPanelPreference[view]??(view==="canvas"&&!compactMindPanel.matches));
+  const open=(!lite()||!!editor.selection&&isWeb(editor.doc.objects[editor.selection]))&&available&&(zen?zenProperties:mindPanelPreference[view]??(view==="canvas"&&!compactMindPanel.matches));
   if(open&&outlinePropertiesPending){updateSelectionControls();return;}
   if(mindPanel.hidden===open){
     if(desktop)formatBar.inspectorOpen=open&&(!panelUI||panelUI.visible("properties"));
@@ -1141,7 +1161,7 @@ function syncMindPanel(){
   }
 }
 function openMindPanel(){
-  if(lite())return false;
+  if(lite()&&!(editor.selection&&isWeb(editor.doc.objects[editor.selection])))return false;
   if(zen&&componentOwned)return false;
   if(componentOwned&&componentInspector&&!selectionToolsPaused&&!compactTextEditing){
     componentInspector.open();return true;
@@ -1269,6 +1289,7 @@ function propertyTarget():PropertyTarget{
     return {part:"task",title:task.date&&!task.endDate?tr("里程碑"):tr("甘特图任务"),caption:task.name||tr("未命名"),
       icon:"event",parent:tr("选择甘特图")};
   }
+  if(isWeb(item))return {title:tr("Web 组件"),caption:item.name,icon:"file"};
   if(isChart(item))return {title:tr("甘特图"),caption:item.kind==="gantt"?item.title:item.label,icon:"gantt"};
   const kind=editor.selectedGroup?tr("分组"):!item||batch?tr("选区"):isComponent(item)?tr("组件"):isCard(item)?item.content.kind==="calculator"?tr("计算卡片"):item.content.kind==="sticky"?tr("便签"):tr("文档"):names[item.kind];
   const caption=batch?editor.selectedElementCount+tr(" 个元素"):
@@ -1332,7 +1353,7 @@ function updateSelectionControls(change?:ChangeSet) {
   };
   // Lite does not need to construct the full property forms for every
   // selection. Keep the image controls, which also own aspect-ratio behavior.
-  if(lite()&&item?.kind!=="image"){
+  if(lite()&&item?.kind!=="image"&&!isWeb(item)){
     if(!textOverlay.active&&item&&!editor.selectionLocked&&!professionalObject(item)){
       if(item.kind==="shape"&&!isCard(item)){
         shortcut("edit",tr("编辑文字"),()=>startFlowLabel(editor.doc.objects[item.id] as ShapeObject));
@@ -1461,6 +1482,12 @@ function updateSelectionControls(change?:ChangeSet) {
           shadow.setAttribute("aria-pressed",String(value.shadow!==false));
         });
       }
+    }else if(isWeb(item)){
+      const generation=editor.generation;
+      const fields=webProperties(item,{vault:()=>vault,notify:showCanvasNotice,
+        save:draft=>{if(enabled()&&editor.selection===item.id)putWeb(draft,item,generation);},
+        play:()=>webPages.show(item,true),home:()=>webPages.show(item,false,true)});
+      add("web",tr("Web 组件"),fields);inside.append(fields);
     }else if(item.kind==="attachment"){
       const actions=node("div",undefined,"object-utilities"),asset=editor.doc.assets[item.assetId];
       if(!isImageAsset(asset))actions.append(node("span",attachmentSizeLabel(asset.byteLength)));
@@ -1641,6 +1668,10 @@ function updateSelectionControls(change?:ChangeSet) {
     syncPropertyHeading();
     mindPanelAvailable=true;syncMindPanel();
     if(focused&&!dayEditor.active)matchingControl(mindPanel,focused)?.focus({preventScroll:true});
+  }else if(isWeb(item)&&!editor.selectionLocked&&pages.some(p=>p.key==="web")){
+    showMindPanel(inside,pages,item.name,item.id,"web");
+    ui.patch("mind-panel-title",{caption:tr("Web 组件")});
+    sections.length=0;
   }else if(item?.kind==="mindmap"&&inspectorDraft&&!editor.selectionLocked&&
     (mindPanelView()==="outline"||!batchTopics&&(focusedMapTopic(item)?.topicId??item.rootId)===item.rootId)){
     const focused=focusedMapTopic(item),range=Boolean(batchTopics),topic=item.topics[focused?.topicId??item.rootId];
@@ -1654,7 +1685,7 @@ function updateSelectionControls(change?:ChangeSet) {
     desktopProperties?.clear();
     mindPanelFields.replaceChildren();delete mindPanelFields.dataset.context;syncMindPanel();
   }
-  if(!hasDesktopFields)propertyContent.replaceChildren(inside);
+  if(!hasDesktopFields&&!(isWeb(item)&&mindPanelFields.contains(inside)))propertyContent.replaceChildren(inside);
   if(lite())formatBar.configure(owner,[],direct.slice(0,4),false);
   else formatBar.configure(owner,sections,direct,mindDockSelection()&&!outlineEditor.active);
 
@@ -2155,6 +2186,7 @@ cleanups.push(ui.shortcuts.subscribe(()=>{
   updateChrome();
 }));
 cleanups.push(editor.listen((change,origin)=>{
+  webPages.sync(change&&(origin==="undo"||origin==="redo")?[...change.added,...change.updated]:undefined);
   if(previousDoc!==editor.doc){
     // Empty sticky notes are already visible before the first keystroke stores them.
     const firstInput=textOverlay.card&&change?.added.includes(textOverlay.card.item.id);
@@ -2625,6 +2657,8 @@ function displayFrame(timestamp:number,firstFrame=false){
       max:screenToWorld({x:damage.max.x+32,y:damage.max.y+32},camera)
     },scenePatch,include):selectionCamera&&layer?layer.groups:content?include.flatMap(id=>projector.group(id,scenePatch)??[]):visibleScene(include,downstream.patch);
     const displayed=motion.active?motion.drawList(visible,id=>projector.paintOrder(id)):visible;
+    if(!partialAnimation)webPages.place(webPages.mounted&&(content||damage)?visibleScene(selected):displayed,camera,width,height,
+      !editor.busy&&!flow.mode&&!inkArmed&&!textOverlay.active&&!textArmed&&!mind.armed&&editor.tool!=="hand");
     // Defer opening readers until motion stops, including a pan from a blank area.
     if(moving&&!content&&!movingFiles)movingFiles=filesOnCanvas.hasVisible(visible,fileView,camera.zoom*ratio);
     const zooming=moving&&zoomMotion.active&&!content&&simpleContent&&!scenePatch.size;
@@ -3343,7 +3377,7 @@ function attachmentActionAt(screen:Point){
     const file=cardLayout(item).media?.find(m=>!m.image&&x>=m.x&&x<=m.x+m.width&&y>=m.y&&y<=m.y+m.height);
     if(file)return {id,run:()=>void downloadResource(file.media)};
   }
-  if(item?.kind!=="attachment"||editor.groupAt(id))return;
+  if(item?.kind!=="attachment"||item.web||editor.groupAt(id))return;
   if(overAttachmentDownload(item,screen))return {id,run:downloadAttachment};
   if(box&&previewFormat(item.name)==="mgcanvas"){
     const {x,y}=worldToLocal(point,box),button=projectPreviewButton(box);
@@ -4149,6 +4183,9 @@ listen(canvas,"dblclick",event=>{
     if(link){event.preventDefault();obsidian.follow(link);return;}
   }
   if(item&&(event.ctrlKey||event.metaKey)&&noteLinkAt(point,item.id)){event.preventDefault();return;}
+  if(isWeb(item)&&!flow.mode&&!space&&!editor.isLocked(item.id)){
+    event.preventDefault();webPages.show(item,true);return;
+  }
   if(item?.kind==="attachment"&&previewFormat(item.name)==="mgcanvas"&&!overAttachmentDownload(item,point)&&!flow.mode&&!space){
     event.preventDefault();previewProject(item.id);return;
   }
@@ -4434,7 +4471,7 @@ function openInteractions(palette=false,kind?:import("./interaction-ui.ts").Requ
         priorPaint=undefined;invalidate();
       },
       animation:presentScriptedFrame,
-      reserveDrawer,componentDock,prepareComponentDrag:activateSelectionTool,componentVault:()=>vault,
+      reserveDrawer,componentDock,prepareComponentDrag:activateSelectionTool,componentVault:()=>vault,placeWeb,
       componentBitmap:(image,owner)=>animations.frame(owner,image)??imageCache.get(image),
       covered:id=>interactionMask?.has(id)??false,
       async sampleFrames(args,signal){
@@ -4726,7 +4763,7 @@ function objectMenu(id:Id,pasteAt?:Point,pinIndex?:number):MenuEntry[]{
     const ref={objectId:id,...(single.kind==="mindmap"?{topicId:single.rootId}:{})};
     const target=elementNoteTarget(doc,ref);
     if(target&&(!locked||target.note))note=noteMenuItem(ref,target.note);
-    if(single.kind==="attachment")edit.push(command("download-attachment",tr("下载附件"),()=>downloadAttachment(id)));
+    if(single.kind==="attachment"&&!single.web)edit.push(command("download-attachment",tr("下载附件"),()=>downloadAttachment(id)));
     if(single.kind==="mindmap"||isCard(single)&&single.content.kind==="markdown"){
       const map=single.kind==="mindmap";
       output.push(command("copy-markdown",tr("复制为 Markdown"),()=>void copyAsMarkdown(id)));
@@ -7791,7 +7828,7 @@ function importCanvasFiles(files:readonly File[],at:Point,imageSize:ImagePlaceme
 // handle their own drops, and file payloads may include a text path as well.
 function canvasTextDrag(e:DragEvent){
   const types=e.dataTransfer?.types;
-  return e.target===canvas&&!e.defaultPrevented&&types?.includes("text/plain")&&!types.includes("Files");
+  return e.target===canvas&&!e.defaultPrevented&&(types?.includes("text/plain")||types?.includes("text/uri-list"))&&!types.includes("Files");
 }
 function dropCanvasText(text:string,at:Point){
   const normalized=normalizeBreaks(text);
@@ -7816,13 +7853,30 @@ listen(viewport,"dragover",e=>{
   }
 });
 listen(viewport,"drop",e=>{
-  const files=Array.from(e.dataTransfer?.files??[]),file=files[0];
-  if(!file&&!canvasTextDrag(e))return;
+  if(!e.dataTransfer||e.defaultPrevented)return;
+  const drop=droppedWebData(e.dataTransfer),{files,roots}=drop,file=files[0];
+  if(!file&&!roots.length&&!canvasTextDrag(e))return;
   e.preventDefault();
   const b=canvas.getBoundingClientRect();
   const screen={x:e.clientX-b.left,y:e.clientY-b.top},at=screenToWorld(screen,editor.camera);
-  if(!file){dropCanvasText(e.dataTransfer!.getData("text/plain"),at);return;}
-  const roots=Array.from(e.dataTransfer?.items??[]).flatMap(i=>i.webkitGetAsEntry?.()??[]);
+  if(roots.some(r=>r.isDirectory)||files.some(f=>htmlPath(f.name))||!file&&drop.link){
+    if(textOverlay.inComposition||editor.busy||ink.drawing||reopening||closingDesktop)return;
+    textOverlay.finishOutside(null);
+    const expected=editor.generation,hit=editor.doc.objects[targetAt(screen)??""];
+    const target=isWeb(hit)&&hit.web.kind==="empty"&&!editor.isLocked(hit.id)?hit:
+      {x:at.x-webSize.width/2,y:at.y-webSize.height/2};
+    void webFromDrop(drop).then(draft=>{
+      if(expected!==editor.generation||reopening||lifetime.signal.aborted)return;
+      if(!draft){importOtherFiles(files,roots,at,screen);return;}
+      activateSelectionTool();putWeb(draft,target,expected);
+    }).catch(error=>clipboardFailure(tr("无法导入网页"),error,true));
+    return;
+  }
+  if(!file){dropCanvasText(e.dataTransfer.getData("text/plain"),at);return;}
+  importOtherFiles(files,roots,at,screen);
+});
+function importOtherFiles(files:File[],roots:FileSystemEntry[],at:Point,screen:Point){
+  const file=files[0];
   if(roots.some(r=>r.isDirectory)||files.length>1&&files.filter(markdownFile).length===1){
     textOverlay.finishOutside(null);
     const generation=editor.generation;
@@ -7836,7 +7890,7 @@ listen(viewport,"drop",e=>{
     const id=targetAt(screen);
     importPicture(file,id&&pictureNode(id)?{kind:"node",id}:{kind:"standalone",at});
   }else importCanvasFiles(files,at,"fit");
-});
+}
 // Clipboard shortcuts belong only to the canvas. Property/text fields keep native behavior.
 function canvasClipboardReady(copyOnly=false){
   const preview=editor.preview;

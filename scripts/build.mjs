@@ -226,7 +226,7 @@ await writeFile(output.path,output.text);
 await writeFile("dist/app/index.html",index);
 await writeFile("dist/app/brand-icon.png",brandMark);
 const inlineCss=workspaceFont+workspaceCss+"\n"+(await Promise.all(
-  ["desktop-layout","desktop-panels","workspace-timer","settings","print"].map(name=>readFile("app/"+name+".css","utf8"))
+  ["desktop-layout","desktop-panels","workspace-timer","settings","print","web-component"].map(name=>readFile("app/"+name+".css","utf8"))
 )).join("\n");
 await writeFile("dist/app/style.css",inlineCss);
 const inlinePage=(scripts)=>index

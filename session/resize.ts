@@ -18,7 +18,7 @@ export type ResizeOptions=Readonly<{id:Id;corner:ResizeHandle;lockRatio:boolean}
 export type BoxHandle=(ResizeOptions&{groupBox?:Box})|Readonly<{id:Id;rotate:true;groupBox?:Box}>|Readonly<{id:Id;textEdge:TextEdge}>|Readonly<{id:Id;divider:TableDivider}>;
 export const RESIZE_CORNERS:readonly ResizeHandle[]=["nw","ne","sw","se"];
 export const resizable=(item:BoardObject|undefined):item is Resizable=>item?.kind==="shape"||item?.kind==="image"||item?.kind==="table"||item?.kind==="calendar"||item?.kind==="gantt"||item?.kind==="section"||
-  item?.kind==="attachment"&&!!previewFormat(item.name);
+  item?.kind==="attachment"&&(!!item.web||!!previewFormat(item.name));
 export const rotatable=(item:Resizable)=>item.kind==="shape"||item.kind==="image";
 function signs(corner:ResizeHandle){
   return {x:corner.includes("e")?1:corner.includes("w")?-1:0,y:corner.includes("s")?1:corner.includes("n")?-1:0};

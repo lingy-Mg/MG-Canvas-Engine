@@ -454,6 +454,13 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
       items.push({kind:"ink",points,color:object.color,...(object.brushVersion===HIGHLIGHTER_BRUSH_VERSION?{highlighter:true as const}:{}),
         ...(object.subpixel?{subpixel:true as const}:{})});
       picks.push({ink:points});bounds=inkBounds(points);
+    } else if(object.kind==="attachment"&&object.web){
+      box(object,"rect",12,"#ffffff","#cad2dd",1,undefined,{fill:"#222934",stroke:"#465364"});
+      const {at,width,height,web}=object;
+      const title=web.kind==="empty"?"Web":object.name;
+      const limit=Math.max(4,Math.floor(width/18)-2);
+      items.push({kind:"text",at:point(at.x+width/2,at.y+height/2),text:title.length>limit?title.slice(0,limit)+"…":title,
+        size:16,weight:600,color:"#45576c",darkColor:"#ccd6e5",align:"center"});
     } else if(object.kind==="attachment"){
       const preview=filePreview(object),asset=doc.assets[object.assetId];
       const format=preview?.format??previewFormat(object.name),nested=format==="mgcanvas";

@@ -8,6 +8,7 @@ import {calendarDay,validDateRange} from "./calendar-date.ts";
 import {isMindStructureData,isMindStructureOptions} from "./mind-structure.ts";
 import type {MindStructureData,MindStructureOptions} from "./mind-structure.ts";
 import {isId} from "./id.ts";
+import {validWebSource,type WebSource} from "./web.ts";
 import {validAutomation,markAutomationChecked,type Automation} from "./automation.ts";
 import {validScriptIdentities,type ScriptIdentities} from "./script-identities.ts";
 import {componentName,moduleName,validScriptLibrary,type ScriptLibrary} from "./script-library.ts";
@@ -68,7 +69,7 @@ export const FILE_ASSET_MIME="application/octet-stream";
 export type FileAsset=Readonly<{id:Id;mime:typeof FILE_ASSET_MIME;byteLength:number}>;
 export type BoardAsset=ImageAsset|FileAsset;
 export const isImageAsset=(asset:BoardAsset|undefined):asset is ImageAsset=>Boolean(asset&&asset.mime!==FILE_ASSET_MIME);
-export type AttachmentObject=Box&Readonly<{kind:"attachment";id:Id;assetId:Id;name:string}>;
+export type AttachmentObject=Box&Readonly<{kind:"attachment";id:Id;assetId:Id;name:string;web?:WebSource}>;
 export const MAX_ATTACHMENT_NAME=255;
 export const validAttachmentName=(name:unknown):name is string=>typeof name==="string"&&name.length<=MAX_ATTACHMENT_NAME&&
   Boolean(name.trim())&&name!=="."&&name!==".."&&!/[\\/\u0000-\u001f\u007f]/.test(name);
@@ -123,6 +124,8 @@ export function objectAssetId(item:BoardObject|undefined):Id|undefined{
 }
 /** Unlike objectAssetId (the object's own bitmap/file), includes document embeds. */
 export function objectAssetIds(item:BoardObject|undefined):readonly Id[]{
+  if(item?.kind==="attachment"&&item.web?.kind==="project"&&item.web.files.length)
+    return [...new Set(item.web.files.map(f=>f.assetId))];
   if(item?.kind==="shape"&&item.content?.media)return item.content.media.map(m=>m.assetId);
   const id=objectAssetId(item);
   return id?[id]:[];
@@ -575,7 +578,9 @@ function validateStructure(input: unknown,owned=false): readonly ValidationIssue
       reportUnknownFields(obj,["id", "kind", "at", "width", "height", "rotation", "assetId", "lockAspect", "shadow"],path,add);
       if (!isBox(obj) || ("lockAspect" in obj && obj.lockAspect!==false) || ("shadow" in obj && obj.shadow!==false) || !imageRef(obj.assetId)) add(path, "invalid image geometry or missing asset");
     } else if(obj.kind==="attachment"){
-      reportUnknownFields(obj,["id","kind","at","width","height","rotation","assetId","name","fontFamily"],path,add);
+      reportUnknownFields(obj,["id","kind","at","width","height","rotation","assetId","name","fontFamily","web"],path,add);
+      if("web" in obj&&!validWebSource(obj.web,obj.assetId,id=>has(assets,id)&&isRecord(assets[id])&&assets[id].mime===FILE_ASSET_MIME))
+        add(path+".web","invalid web source or missing project resource");
       const file=isId(obj.assetId)&&has(assets,obj.assetId)&&assets[obj.assetId];
       if(!isBox(obj)||!validAttachmentName(obj.name)||!isRecord(file)||file.mime!==FILE_ASSET_MIME)add(path,"invalid attachment or missing file asset");
     } else if(obj.kind==="path"){

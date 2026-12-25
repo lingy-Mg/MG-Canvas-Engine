@@ -1,4 +1,5 @@
 import {rememberDock} from "./component-dock.ts";
+import {webSize} from "../features/web-component.ts";
 import {language,subscribeLanguage,tr} from "./i18n.ts";
 import {panelGlyph,panelSearch} from "./component-glyphs.ts";
 import {allocateId} from "../core/id.ts";
@@ -134,6 +135,8 @@ export function openComponents(host:Host,saveSelection=false,restore=false){
     return;
   }
   const d=drawer(host,saveSelection);
+  const webIcon=URL.createObjectURL(new Blob(['<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 44"><rect x="1" y="1" width="62" height="42" rx="6" fill="#ffebdd" stroke="#b54200"/><path d="M1 11h62M8 6h3m4 0h3m8 13-7 7 7 7m12-14 7 7-7 7m-4-15-4 16" fill="none" stroke="#923500" stroke-width="2"/></svg>'],{type:"image/svg+xml"}));
+  d.signal.addEventListener("abort",()=>URL.revokeObjectURL(webIcon),{once:true});
   const available=(id:string)=>!!e.doc.objects[id]&&!e.isHidden(id)&&!e.isLocked(id)&&!host.covered(id);
   const search=input("","search",tr("搜索素材"));
   search.setAttribute("aria-label",search.placeholder);
@@ -291,11 +294,22 @@ export function openComponents(host:Host,saveSelection=false,restore=false){
     list.replaceChildren();
     const tiles=el("div","","mc-catalog-grid");
     const matches=(name:string)=>name.toLowerCase().includes(search.value.trim().toLowerCase());
+    if(host.placeWeb&&local===undefined&&matches("Web HTML 网页 "+tr("Web 组件"))){
+      const button=el("button","","web-tile"),icon=el("img");
+      button.type="button";icon.alt="";icon.draggable=false;
+      icon.src=webIcon;
+      button.append(icon,el("strong",tr("Web 组件")));
+      let moved=false;
+      dragFromCatalogue(host,d.panel,button,()=>webSize,p=>{moved=true;host.placeWeb?.(p);dismissShelf(host);});
+      button.addEventListener("pointerdown",()=>moved=false);
+      button.onclick=e=>{if(!moved||!e.detail){host.placeWeb?.();dismissShelf(host);}};
+      list.append(button);
+    }
     if(!local)for(const [name,def] of Object.entries(doc.componentDefinitions??{})){
       if(matches(name))tiles.append(card(name,def));
     }
     if(local!==false)for(const entry of rows)if(matches(entry.name))tiles.append(card(entry.name,undefined,entry));
-    list.append(tiles.childElementCount?tiles:el("p",search.value?tr("没有匹配的素材"):local?
+    if(tiles.childElementCount||!list.childElementCount)list.append(tiles.childElementCount?tiles:el("p",search.value?tr("没有匹配的素材"):local?
         tr("选中素材后保存到全局，即可跨画板复用。"):
         tr("选中画布上的元素，点「＋ 保存」加入素材库。"),"mc-empty-catalog"));
   }

@@ -1,0 +1,14 @@
+<!doctype html>
+<meta charset="utf-8">
+<script>
+  // A one-use port ties this document to its request, even across frame navigations.
+  const channel = new MessageChannel()
+  channel.port1.onmessage = event => {
+    channel.port1.close()
+    if (typeof event.data !== "string") return
+    document.open()
+    document.write(event.data)
+    document.close()
+  }
+  parent.postMessage({webReady: location.hash.slice(1)}, "*", [channel.port2])
+</script>

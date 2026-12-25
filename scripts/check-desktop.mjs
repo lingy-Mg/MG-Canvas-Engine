@@ -50,10 +50,13 @@ function checkCsp(csp, expected) {
 checkCsp(app.security.csp, [
   "default-src 'none'", "script-src 'self' 'wasm-unsafe-eval'", "worker-src blob:", "style-src 'self'", "img-src 'self' blob:",
   "font-src 'self'", "connect-src ipc: http://ipc.localhost", "form-action 'none'",
-  "object-src 'none'", "base-uri 'none'", "frame-src 'none'",
+  "object-src 'none'", "base-uri 'none'", "frame-src http: https: mgweb:",
 ]);
 const renderer = await read(resolve(host, "src/desktop_png.rs"));
 const nativeContext = await read(resolve(host, "src/lib.rs"));
+assert.match(nativeContext, /register_uri_scheme_protocol\("mgweb"/);
+assert.match(nativeContext, /sandbox allow-scripts; default-src 'none'; base-uri https:\/\/web\.invalid/);
+assert.doesNotMatch(await read(resolve(host,"src/web-frame.html")), /__TAURI|allow-same-origin/);
 const workbench = await read(resolve(host, "src/main.rs"));
 assert.equal((nativeContext.match(/tauri::generate_context!\(/g) ?? []).length, 1);
 assert.match(workbench, /mg_canvas_desktop::desktop_context\(\)/);

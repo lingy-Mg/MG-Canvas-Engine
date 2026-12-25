@@ -1,4 +1,5 @@
 import {allocateId} from "../core/id.ts";
+import {mapWebFiles} from "../core/web.ts";
 import {assertDocument,isId,objectAssetId,type BoardAsset,type BoardDocument,type ComponentDefinition} from "../core/document.ts";
 import type {Patch} from "../core/history.ts";
 import {componentName} from "../core/script-library.ts";
@@ -79,7 +80,7 @@ export function stageComponent(doc:BoardDocument,name:string,value:PortableCompo
       if(item.kind==="shape"&&item.content?.media)
         objects[id]={...item,content:{...item.content,media:item.content.media.map(m=>({...m,assetId:mapping.get(m.assetId)!}))}};
       if(assetId&&(item.kind==="shape"||item.kind==="image"||item.kind==="attachment"))
-        objects[id]={...item,assetId:mapping.get(assetId)!};
+        objects[id]={...item,assetId:mapping.get(assetId)!,...(item.kind==="attachment"&&item.web?{web:mapWebFiles(item.web,mapping)}:{})};
     }
     const next={...value.definition,members:{...members,objects,assets}};
     return commit(next,resources);

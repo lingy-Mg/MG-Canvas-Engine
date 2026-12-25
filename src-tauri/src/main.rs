@@ -2155,7 +2155,7 @@ mod workbench {
         main.decorations = false;
         main.visible = false;
         main.focus = false;
-        let app = tauri::Builder::default()
+        let app = mg_canvas_desktop::with_web_pages(tauri::Builder::default())
             // Tauri installs its invoke API after the initialization script.
             // Interactive precedes module evaluation and gives us time to poll.
             .append_invoke_initialization_script(
@@ -2328,7 +2328,7 @@ fn main() {
 
 #[cfg(not(any(windows, target_os = "android")))]
 fn main() {
-    let builder = tauri::Builder::default();
+    let builder = mg_canvas_desktop::with_web_pages(tauri::Builder::default());
     #[cfg(target_os = "macos")]
     let builder = builder.invoke_handler(tauri::generate_handler![
         macos::desktop_fonts,

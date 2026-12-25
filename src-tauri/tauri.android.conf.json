@@ -4,7 +4,7 @@
     "windows": [{ "label": "main", "url": "index.html", "useHttpsScheme": true }],
     "security": {
       "capabilities": ["android-workbench"],
-      "csp": "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src blob:; style-src 'self'; img-src 'self' blob:; font-src 'self'; connect-src ipc: https://ipc.localhost; form-action 'none'; object-src 'none'; base-uri 'none'; frame-src 'none'"
+      "csp": "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src blob:; style-src 'self'; img-src 'self' blob:; font-src 'self'; connect-src ipc: https://ipc.localhost; form-action 'none'; object-src 'none'; base-uri 'none'; frame-src http: https: mgweb:"
     }
   },
   "bundle": {

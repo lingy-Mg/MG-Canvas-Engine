@@ -138,6 +138,8 @@ codex mcp add mg_canvas -- python -B -X utf8 "$HOME/.agents/skills/mg-canvas-dia
 
 ### 动图和文件框
 
+[Web 组件](Editing.md#web-组件)的拖入、配置和运行入口在工作台。处理带 `web` 的附件时保留项目的全部 `web.files` 资源及入口。CLI 和 MCP 没有新增运行网页的命令，静态渲染只显示封面。
+
 [嵌入 GIF、文档与子画板](AI-Batches.md#动图和文件框)。磁盘 `addImageFile`、`addAttachmentFile` 读取明确路径，实时只传小型 Base64。`previewFrame` 标识预览条件，实际播放或翻页查 `canvas_media`。
 
 ### 多表报告

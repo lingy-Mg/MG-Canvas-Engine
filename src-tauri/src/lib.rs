@@ -11,6 +11,25 @@ pub mod project_tail;
 #[cfg(windows)]
 mod zip_comment;
 
+/// A fixed, sandboxed frame. No request path can read files or invoke a command.
+/// A srcdoc frame would inherit the workbench's restrictive script and base policies.
+pub fn with_web_pages<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
+    builder.register_uri_scheme_protocol("mgweb", |_, _| {
+        tauri::http::Response::builder()
+            .header("Content-Type", "text/html; charset=utf-8")
+            .header("Cache-Control", "no-store")
+            .header(
+                "Content-Security-Policy",
+                "sandbox allow-scripts; default-src 'none'; base-uri https://web.invalid; \
+                 script-src 'unsafe-inline' data: blob:; style-src 'unsafe-inline' data:; \
+                 img-src data: blob:; media-src data: blob:; connect-src data: blob:; \
+                 font-src data:; form-action 'none'",
+            )
+            .body(include_bytes!("web-frame.html").as_slice())
+            .expect("static web frame response")
+    })
+}
+
 /// Only web addresses are allowed to reach the OS URL handler, even for direct IPC calls.
 pub fn sticky_link_url(raw: &str) -> Result<tauri::Url, &'static str> {
     const INVALID: &str = "便签链接必须是有效的 HTTP 或 HTTPS 网址。";
@@ -109,7 +128,7 @@ async fn desktop_share(
 #[cfg(target_os = "android")]
 #[tauri::mobile_entry_point]
 pub fn run_android() {
-    tauri::Builder::default()
+    with_web_pages(tauri::Builder::default())
         .plugin(android_files::plugin())
         .manage(collaboration::Sharing::default())
         .on_page_load(|webview, payload| {

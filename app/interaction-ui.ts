@@ -11,6 +11,7 @@ export type Host={
   reserveDrawer?:(panel:HTMLElement,signal:AbortSignal)=>void;
   browseControls?:(container:HTMLElement,signal:AbortSignal)=>{layout:(left:boolean)=>void;cancel:()=>void;menu:HTMLDetailsElement};
   prepareComponentDrag?:()=>void;
+  placeWeb?:(at?:Point)=>void;
   native:NativePlan;ready:()=>boolean;nativeFaces:(ids:ReadonlySet<string>)=>void;covered:(id:string)=>boolean;
   copyPackage?:(doc:import("../core/document.ts").BoardDocument)=>Promise<void>;
   componentVault?:()=>import("../features/image-assets.ts").AssetVault;

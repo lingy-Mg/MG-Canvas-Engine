@@ -110,6 +110,17 @@ Windows 磁盘路径可用 `cargo test --release --offline --locked --manifest-p
 
 ## 对象写法
 
+Web 组件沿用 `attachment` 的尺寸和附件资源，增加可选 `web` 字段。普通附件不带此字段。旧版工作台可能无法识别它。
+
+| `web.kind` | 内容与资源 |
+| --- | --- |
+| `empty` | 空组件，引用空附件 |
+| `url` | `assetId` 的 UTF-8 内容为 HTTP 或 HTTPS 导航入口 |
+| `html` | `assetId` 的 UTF-8 内容为单页源码。可选 `path` 保留 HTML 文件名，默认 `index.html` |
+| `project` | `web.files` 为最多 4096 条 `{path,assetId}`，`web.entry` 是 HTML 入口相对路径。未选择入口时为 `""`。对象的 `assetId` 指向入口、无入口时的首个文件或空清单的空附件 |
+
+项目路径使用正斜杠，区分大小写，不允许空段、上级目录、绝对路径、反斜杠或盘符。文件中的链接仍可使用 `../`。所有文件都纳入资源校验、去重、撤销和复制，合计受画板的 48 MiB 限制。浏览历史、当前页和网页输入不写入工程。
+
 图文文档可直接打开[入场指引](../skills/mg-canvas-diagrams/examples/field-note.mgcanvas)。同一原件可能被 `assetId`、`shape.content.media` 或项目组件定义引用。复制时同步重映射，清理前检查所有引用与历史快照。图片映射的宽高与资源像素一致，附件不带像素宽高。详见[路径与资源对照](../skills/mg-canvas-diagrams/references/media-groups.md#图文文档和-obsidian)。
 
 每条记录都要包含 `id` 和 `kind`。`at` 是对象左上角的整数世界坐标，`origin` 是脑图原点。对象支持旋转时，`rotation` 用弧度表示，省略时为 `0`。
