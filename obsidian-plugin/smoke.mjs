@@ -1,7 +1,7 @@
 import {spawn} from "node:child_process";
 import {cp, readFile, mkdtemp, mkdir, rm, writeFile, access, readdir} from "node:fs/promises";
 import {tmpdir} from "node:os";
-import {join} from "node:path";
+import {basename,join} from "node:path";
 import {setTimeout as delay} from "node:timers/promises";
 import assert from "node:assert/strict";
 import {chromium} from "playwright-core";
@@ -17,10 +17,14 @@ const vault = join(base, "TestVault");
 const config = join(vault, ".obsidian");
 const plugin = "map-it-out";
 const example = "Book-Swap.mgcanvas";
+const performanceTest = process.argv.includes("--perf") ? await import("./performance.mjs") : null;
+const community = process.argv.includes("--community");
 async function setup() {
   await mkdir(profile, {recursive:true});
+  const asar = process.env.OBSIDIAN_ASAR;
+  if (asar) await cp(asar, join(profile,basename(asar)));
   await mkdir(config, {recursive:true});
-  await cp("dist/obsidian/" + plugin, join(config, "plugins", plugin), {recursive:true});
+  await cp(join("dist/obsidian",community?"community":"",plugin), join(config, "plugins", plugin), {recursive:true});
   await writeFile(join(config, "community-plugins.json"), JSON.stringify([plugin]));
   await writeFile(join(config, "app.json"), JSON.stringify({showUnsupportedFiles:true,livePreview:true}));
   await writeFile(join(profile, "obsidian.json"), JSON.stringify({
@@ -36,6 +40,7 @@ async function setup() {
   pdf.addPage();
   await writeFile(join(vault,"文档.pdf"),await pdf.save());
   await writeFile(join(vault,"数据.csv"),"A,B\n1,2");
+  await performanceTest?.fixtures(vault);
 }
 
 async function waitFor(fn, timeout = 15000) {
@@ -72,6 +77,27 @@ try {
   const trust = page.locator(".modal button").filter({hasText:/^信任|我信任|Trust author|Trust the author/i});
   if (await trust.count()) await trust.first().click();
   else console.log(await page.locator(".modal button").allTextContents());
+  await checkBoards(page);
+} catch (error) {
+  if (page && !page.isClosed()) console.error(await page.evaluate(() => ({
+    md:document.querySelector(".workspace-leaf.mod-active .view-content")?.innerText?.slice(0,200),
+    embeds:Array.from(document.querySelectorAll(".internal-embed,.mg-board-embed"), el => el.outerHTML.slice(0,260)),
+    status:document.querySelector(".workspace-leaf.mod-active .mgc-status")?.textContent,
+    messages:Array.from(document.querySelectorAll(".notice"), el => el.textContent?.slice(0,200)),
+    modals:Array.from(document.querySelectorAll(".modal-title"), el => el.textContent),
+  })).catch(() => ""));
+  throw error;
+} finally {
+  if (browser) {
+    await Promise.race([browser.newBrowserCDPSession().then(session => session.send("Browser.close")).catch(() => {}), delay(1200)]);
+    await browser.close();
+  }
+  for (let i=0; i<30 && child.exitCode === null; i++) await delay(100);
+  if (child.exitCode === null) child.kill();
+  await rm(base,{recursive:true,force:true,maxRetries:5,retryDelay:200});
+}
+
+async function checkBoards(page) {
   const command = id => page.evaluate(id => window.app.commands.executeCommandById("map-it-out:" + id),id);
   const open = file => page.evaluate(async path => {
     const app = window.app;
@@ -83,6 +109,7 @@ try {
   const read = async file => readValidatedProjectInput(new Uint8Array(await readFile(join(vault,file))));
   await page.waitForFunction(() => window.app.commands.commands["map-it-out:new-board"] !== undefined);
   if (await page.locator(".modal-title").filter({hasText:"CLI"}).count()) await page.keyboard.press("Escape");
+  if (performanceTest) return performanceTest.measure({page,open,frame,example,community});
   await open(example);
   await loaded();
   await frame.locator("#canvas-navigation").waitFor();
@@ -390,6 +417,27 @@ try {
     .some(leaf=>leaf.view.file?.path==="Plan 2.mgcanvas"));
   assert.equal(await count("Plan 2.mgcanvas"),4);
   console.log("Close shortcut blocked failed write, then saved the latest edit on retry");
+  const originalBoard=await readFile(join(vault,"Plan.mgcanvas"));
+  // Lose the first private port before the plugin sees it. The replacement
+  // must be a fresh frame and may not write to the original on startup.
+  await page.evaluate(()=>{
+    window.connections = 0;
+    const intercept = event => {
+      if (event.data?.type !== "mg-connect" ||
+          event.source !== document.querySelector(".workspace-leaf.mod-active .mgc-frame")?.contentWindow) return;
+      if (++window.connections === 1) {
+        event.stopImmediatePropagation();
+        event.ports[0].close();
+      } else window.removeEventListener("message",intercept,true);
+    };
+    window.addEventListener("message",intercept,true);
+  });
+  await open("Plan.mgcanvas");
+  await page.waitForFunction(()=>window.connections===2,null,{timeout:25000});
+  await loaded();
+  await status.waitFor({state:"hidden"});
+  assert.deepEqual(await readFile(join(vault,"Plan.mgcanvas")),originalBoard);
+  console.log("Lost handshake recovered without changing the original");
   // Hold the final handshake and advance only the host's one-minute startup timer.
   const hold=await page.addInitScript(()=>{
     if(window.parent===window)return;
@@ -412,7 +460,6 @@ try {
   await frame.locator("#canvas").evaluate(el=>el.ownerDocument.defaultView.finishBoardStartup());
   await status.waitFor({state:"hidden"});
   console.log("Slow startup kept the frame and accepted late readiness");
-  const originalBoard=await readFile(join(vault,"Plan.mgcanvas"));
   const noCanvas=await page.addInitScript(()=>{
     if(window.parent!==window)HTMLCanvasElement.prototype.getContext=()=>null;
   });
@@ -424,21 +471,18 @@ try {
   await status.waitFor({state:"hidden"});
   assert.deepEqual(await readFile(join(vault,"Plan.mgcanvas")),originalBoard);
   console.log("Canvas initialization failure reported immediately and retry preserved the board");
-} catch (error) {
-  if (page && !page.isClosed()) console.error(await page.evaluate(() => ({
-    md:document.querySelector(".workspace-leaf.mod-active .view-content")?.innerText?.slice(0,200),
-    embeds:Array.from(document.querySelectorAll(".internal-embed,.mg-board-embed"), el => el.outerHTML.slice(0,260)),
-    status:document.querySelector(".mgc-status")?.textContent,
-    messages:Array.from(document.querySelectorAll(".notice"), el => el.textContent?.slice(0,200)),
-    modals:Array.from(document.querySelectorAll(".modal-title"), el => el.textContent),
-  })).catch(() => ""));
-  throw error;
-} finally {
-  if (browser) {
-    await Promise.race([browser.newBrowserCDPSession().then(session => session.send("Browser.close")).catch(() => {}), delay(1200)]);
-    await browser.close();
-  }
-  for (let i=0; i<30 && child.exitCode === null; i++) await delay(100);
-  if (child.exitCode === null) child.kill();
-  await rm(base,{recursive:true,force:true,maxRetries:5,retryDelay:200});
+  // Exercise every generated import facade in an actual opaque-origin frame.
+  // Discover entries at runtime so new mainline modules join this check automatically.
+  const modules = await frame.locator("#canvas").evaluate(async el=>{
+    const doc = el.ownerDocument;
+    const {imports} = JSON.parse(doc.querySelector('script[type="importmap"]').textContent);
+    for (const key of Object.keys(imports)) {
+      const api = await import(new URL(key,doc.baseURI).href);
+      if (!Object.keys(api).length || Object.values(api).includes(undefined))
+        throw Error("Missing module exports: " + key);
+    }
+    return Object.keys(imports).length;
+  });
+  assert(modules>0);
+  console.log("Offline deferred modules passed",modules);
 }

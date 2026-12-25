@@ -219,3 +219,41 @@ test("Obsidian coalesces save bursts but invalidates matching timestamps and rej
   assert.equal(count(), 2);
   scan.dispose();
 });
+
+test("Obsidian indexes only the latest saved copy and skips resolution when references are unchanged", async t => {
+  t.mock.timers.enable({apis:["setTimeout","Date"]});
+  const {add,index} = setup();
+  const board = add("图.mgcanvas"), state = index();
+  let reads = 0, resolves = 0, copies = 0;
+  const scan = new BacklinkScanner(state, scanFixture().storage, async (_file, source) => {
+    if (source) return [new TextDecoder().decode(source)];
+    reads++;
+    return ["磁盘.md"];
+  }, () => true, changed => { if (changed) resolves++; });
+  async function idle() {
+    t.mock.timers.tick(1300);
+    await new Promise(resolve => setImmediate(resolve));
+  }
+  function saved(link:string) {
+    return () => { copies++; return new TextEncoder().encode(link).buffer; };
+  }
+  await scan.start([board]);
+  resolves = 0;
+  scan.update(board, saved("过时.md"));
+  scan.update(board, saved("磁盘.md#标题"));
+  await idle();
+  assert.deepEqual({reads,copies,resolves}, {reads:1,copies:1,resolves:0});
+  scan.update(board, saved("新目标.md"));
+  await idle();
+  assert.deepEqual({reads,copies,resolves}, {reads:1,copies:2,resolves:1});
+  assert.deepEqual(state.paths(board), new Set(["新目标.md"]));
+  scan.update(board, saved("待写.md"));
+  scan.update(board); // External notification supersedes the pending local copy.
+  await idle();
+  assert.deepEqual({reads,copies,resolves}, {reads:2,copies:2,resolves:2});
+  scan.update(board, saved("另一个.md"));
+  await scan.start([board], true);
+  assert.equal(reads, 3);
+  assert.equal(copies, 2);
+  scan.dispose();
+});

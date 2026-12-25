@@ -1,7 +1,7 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import type {TFile, TFolder} from "obsidian";
-import {BoardStorage, createBoard, readBoard} from "../obsidian-plugin/src/storage.ts";
+import {boardModified, BoardStorage, createBoard, readBoard} from "../obsidian-plugin/src/storage.ts";
 import {BoardSnapshots} from "../obsidian-plugin/src/host-snapshots.ts";
 import {blankBoard,MAX_PROJECT_ARCHIVE_BYTES} from "../platform/project-format.ts";
 import {readValidatedProjectInput} from "../platform/project-archive.ts";
@@ -36,7 +36,7 @@ function fixture() {
   function add(path: string, data: ArrayBuffer) {
     if (paths.has(path)) throw new Error("already exists");
     const basename = path.split("/").at(-1)!.replace(/\.mgcanvas$/, "");
-    const file = {path, basename, extension:"mgcanvas", parent:folder} as TFile;
+    const file = {path, basename, extension:"mgcanvas", parent:folder, stat:{size:data.byteLength,ctime:1,mtime:1}} as TFile;
     files.set(file, data);
     paths.set(path, file);
     return file;
@@ -44,7 +44,11 @@ function fixture() {
   const vault = {
     getAbstractFileByPath(path: string) { return paths.get(path) ?? null; },
     async readBinary(file: TFile) { return files.get(file)!.slice(0); },
-    async modifyBinary(file: TFile, data: ArrayBuffer) { files.set(file, data); },
+    async modifyBinary(file: TFile, data: ArrayBuffer) {
+      files.set(file, data);
+      file.stat.size = data.byteLength;
+      file.stat.mtime++;
+    },
     async createBinary(path: string, data: ArrayBuffer) { return add(path, data); },
   };
   const file = add("图/计划.mgcanvas", bytes("first"));
@@ -74,6 +78,76 @@ test("Obsidian concurrent panes serialize comparison and follow their own confli
   assert.equal(read(first), "left");
   assert.equal(files.size, 2);
   assert.equal(await b.changed(), false);
+});
+
+test("Obsidian 2 MiB save checks disk once across two panes and a transferable index copy", async () => {
+  const {vault, file, files, open} = fixture();
+  const size = 2 * 1024 * 1024;
+  await vault.modifyBinary(file, new ArrayBuffer(size));
+  const writer = open(), peer = open();
+  const originalRead = vault.readBinary, originalWrite = vault.modifyBinary;
+  const events: Promise<boolean>[] = [];
+  let reads = 0, transfer: ReturnType<typeof boardModified>;
+  vault.readBinary = async file => { reads++; return originalRead(file); };
+  vault.modifyBinary = async (file, data) => {
+    await originalWrite(file, data);
+    // Listener order is not fixed across tabs.
+    events.push(writer.changed());
+    transfer = boardModified(file);
+    assert.equal(transfer?.(), undefined);
+    events.push(peer.changed());
+  };
+  const data = new Uint8Array(size);
+  data[size - 1] = 7;
+  await writer.write(data.buffer);
+  assert.deepEqual(await Promise.all(events), [false, true]);
+  const source = transfer?.();
+  assert(source && source !== data.buffer);
+  assert.equal(new Uint8Array(structuredClone(source, {transfer:[source]}))[size - 1], 7);
+  assert.equal(data.byteLength, size);
+  assert.equal(reads, 1);
+  // A later external edit can reuse both timestamp and size. Its notification
+  // must retire the saved bytes and force a fresh content comparison.
+  const other = data.slice();
+  other[0] = 11;
+  files.set(file, other.buffer);
+  assert.equal(boardModified(file), undefined);
+  assert.equal(transfer?.(), undefined);
+  assert.equal(await writer.changed(), true);
+  assert.equal(reads, 2);
+  const copy = await writer.write(data.buffer);
+  assert.notEqual(copy, file);
+  assert.equal(files.get(file), other.buffer);
+  assert.equal(reads, 3);
+});
+
+test("Obsidian failed writes and ambiguous events do not publish proposed bytes", async () => {
+  for (const scenario of ["failure", "two changes", "rename", "replace"] as const) {
+    const {vault, file, paths, open, files} = fixture();
+    const store = open(), write = vault.modifyBinary;
+    let transfer: ReturnType<typeof boardModified>, changed: Promise<boolean> | undefined;
+    vault.modifyBinary = async (target, data) => {
+      await write(target, data);
+      transfer = boardModified(target);
+      changed = store.changed();
+      if (scenario === "failure") throw new Error("write failed");
+      if (scenario === "two changes") {
+        files.set(file, bytes("other"));
+        assert.equal(boardModified(file), undefined);
+      } else {
+        paths.delete(file.path);
+        if (scenario === "rename") {
+          file.path = "图/新名.mgcanvas";
+          paths.set(file.path, file);
+        } else await vault.createBinary(file.path, bytes("other"));
+      }
+    };
+    const result = store.write(bytes("local"));
+    if (scenario === "failure") await assert.rejects(result, /write failed/);
+    else assert.equal((await result) === file, scenario !== "replace");
+    assert.equal(transfer?.(), undefined, scenario);
+    assert.equal(await changed, scenario === "failure" || scenario === "two changes", scenario);
+  }
 });
 
 test("Obsidian detects same-length external changes and never overwrites a replaced file", async () => {

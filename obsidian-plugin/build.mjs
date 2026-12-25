@@ -1,52 +1,99 @@
 import {build} from "esbuild";
+import {createHash} from "node:crypto";
 import {readFile, writeFile, mkdir} from "node:fs/promises";
+import {posix} from "node:path";
 import {gzipSync} from "node:zlib";
 import {fileURLToPath} from "node:url";
 import {ZipWriter, Uint8ArrayReader, Uint8ArrayWriter} from "@zip.js/zip.js";
-import {previewFile} from "../scripts/release.mjs";
 
 process.chdir(fileURLToPath(new URL("../", import.meta.url)));
 const manifest = JSON.parse(await readFile("obsidian-plugin/manifest.json", "utf8"));
 const dir = "dist/obsidian/" + manifest.id;
-const html = await readFile("dist/" + previewFile, "utf8");
-const marker = "<!-- mgcanvas-input -->";
-if (html.split(marker).length !== 2 || !html.includes("mg-connect"))
+const html = await readFile("dist/embedded/index.html", "utf8");
+const marker = "<!-- mgcanvas-input -->", modules = "<!-- mgcanvas-modules -->";
+if (html.split(marker).length !== 2 || html.split(modules).length !== 2 || !html.includes("mg-connect"))
   throw new Error("Run npm run obsidian:build to rebuild the embedded editor with the current bridge.");
 
-// Reuse the exact self-contained browser build and its existing input slot.
-// No remote scripts, same-origin access, eval or WebAssembly script execution.
+// Runs inside the opaque sandbox. A private reply port per import keeps module
+// loading independent of the board protocol and the editor's startup order.
+async function importResource(name) {
+  const blob = await new Promise((resolve,reject) => {
+    const {port1,port2} = new MessageChannel();
+    const timer = setTimeout(() => { port1.close(); reject(new Error("模块加载超时 · " + name)); }, 35000);
+    port1.onmessage = ({data}) => {
+      clearTimeout(timer);
+      port1.close();
+      if (data instanceof Blob) resolve(data);
+      else reject(new Error(String(data)));
+    };
+    parent.postMessage({type:"mg-resource",name},"*",[port2]);
+  });
+  const url = URL.createObjectURL(blob);
+  try { return await import(url); }
+  finally { URL.revokeObjectURL(url); }
+}
+
+// Generate tiny ESM facades from the shared split build. No list of features,
+// source rewriting or feature-specific imports to maintain in the plugin.
+const imports = {}, resources = new Map();
+const keys = JSON.parse(await readFile("dist/embedded/modules.json", "utf8"));
+for (const key of keys) {
+  const file = posix.basename(key);
+  if (!/^[a-zA-Z0-9_.-]+\.js$/.test(file) || resources.has(file)) throw Error("Invalid module: " + key);
+  const path = "dist/embedded/" + file;
+  const result = await build({entryPoints:[path],write:false,format:"esm",metafile:true});
+  const [meta] = Object.values(result.metafile.outputs);
+  const named = meta.exports.filter(n=>n !== "default");
+  if (meta.imports.length || !meta.exports.length || named.some(n=>!/^[$A-Za-z_][$\w]*$/.test(n)))
+    throw Error("Expected a self-contained ES module: " + key);
+  const facade = "const api=await globalThis.__mgImport("+JSON.stringify(file)+");" +
+    meta.exports.map((name,i)=>"const v"+i+"=api."+name+";export {v"+i+" as "+name+"};").join("");
+  imports[key] = "data:text/javascript;base64," + Buffer.from(facade).toString("base64");
+  resources.set(file, gzipSync(await readFile(path), {level:9}));
+}
 const policy = "default-src 'none'; script-src 'unsafe-inline' data: blob:; style-src 'unsafe-inline'; " +
   "img-src data: blob:; font-src data: blob:; worker-src blob:; connect-src blob: data:; media-src blob: data:";
-// A stable base lets the workbench's relative import-map keys resolve on a blob: URL.
 const editor = html.replace(marker, '<base href="https://mgcanvas.invalid/"><meta http-equiv="Content-Security-Policy" content="' + policy +
-  '"><script type="application/json" id="mgcanvas-embed" data-obsidian></script>');
-const compressed = gzipSync(editor, {level:9});
+  '"><script type="application/json" id="mgcanvas-embed" data-obsidian></script>')
+  .replace(modules, () => '<script>globalThis.__mgImport='+importResource.toString()+'</script>\n' +
+    '<script type="importmap">'+JSON.stringify({imports})+'</script>');
+resources.set("editor.html",gzipSync(editor, {level:9}));
 const converter = await build({
   entryPoints:["obsidian-plugin/convert-worker.ts"], bundle:true, platform:"browser",
   format:"iife", target:"es2022", minify:true, write:false,
 });
-const result = await build({
-  entryPoints:["obsidian-plugin/src/main.ts"], bundle:true, platform:"browser",
-  format:"cjs", target:"es2022", charset:"utf8", write:false,
-  external:["obsidian","@codemirror/view"],
-  define:{
-    __WORKBENCH_GZIP__:JSON.stringify(compressed.toString("base64")),
-    __CONVERTER_GZIP__:JSON.stringify(gzipSync(converter.outputFiles[0].contents).toString("base64")),
-  },
-});
+const worker = gzipSync(converter.outputFiles[0].contents).toString("base64");
 
-await mkdir(dir, {recursive:true});
-const archive = new ZipWriter(new Uint8ArrayWriter(), {useWebWorkers:false});
-for (const [name, bytes] of [
-  ["manifest.json", await readFile("obsidian-plugin/manifest.json")],
-  ["main.js", result.outputFiles[0].contents],
-  ["styles.css", await readFile("obsidian-plugin/styles.css")],
-  ["LICENSE", await readFile("LICENSE")],
-  ["THIRD-PARTY-NOTICES.md", await readFile("THIRD-PARTY-NOTICES.md")],
-]) {
-  await writeFile(dir + "/" + name, bytes);
-  await archive.add(manifest.id + "/" + name, new Uint8ArrayReader(bytes));
+async function bundle(inline) {
+  const folder = inline ? "dist/obsidian/community/" + manifest.id : dir;
+  const assets = {};
+  for (const [name, bytes] of resources) {
+    assets[name] = {sha256:createHash("sha256").update(bytes).digest("hex")};
+    if (inline) assets[name].inline = bytes.toString("base64");
+  }
+  const result = await build({
+    entryPoints:["obsidian-plugin/src/main.ts"], bundle:true, platform:"browser",
+    format:"cjs", target:"es2022", charset:"utf8", write:false, minify:true,
+    external:["obsidian","@codemirror/view"],
+    define:{__WORKBENCH_ASSETS__:JSON.stringify(assets), __CONVERTER_GZIP__:JSON.stringify(worker)},
+  });
+  const files = new Map([
+    ["manifest.json", await readFile("obsidian-plugin/manifest.json")],
+    ["main.js", result.outputFiles[0].contents],
+    ["styles.css", await readFile("obsidian-plugin/styles.css")],
+    ["LICENSE", await readFile("LICENSE")],
+    ["THIRD-PARTY-NOTICES.md", await readFile("THIRD-PARTY-NOTICES.md")],
+  ]);
+  await mkdir(inline ? folder : folder + "/runtime", {recursive:true});
+  if (!inline) for (const [name,bytes] of resources) files.set("runtime/"+name+".gz", bytes);
+  const archive = new ZipWriter(new Uint8ArrayWriter(), {useWebWorkers:false});
+  for (const [name,bytes] of files) {
+    await writeFile(folder + "/" + name, bytes);
+    await archive.add(manifest.id + "/" + name, new Uint8ArrayReader(bytes), name.endsWith(".gz") ? {level:0} : {});
+  }
+  const target = dir + "-" + manifest.version + (inline ? "-community" : "") + ".zip";
+  await writeFile(target, await archive.close());
+  console.log("Built", target, "main.js:",files.get("main.js").length,"editor:",resources.get("editor.html").length);
 }
-const target = dir + "-" + manifest.version + ".zip";
-await writeFile(target, await archive.close());
-console.log("Built", target, "with", compressed.length, "compressed editor bytes");
+await bundle(false);
+await bundle(true);

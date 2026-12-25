@@ -40,8 +40,8 @@ export function boardLinkReader(plugin:Plugin) {
     idle=undefined;
   }
   plugin.register(()=>{disposed=true;release();});
-  return async(file:TFile)=>{
-    const source=await readBoard(plugin.app.vault,file);
+  return async(file:TFile, savedCopy?:ArrayBuffer)=>{
+    const source=savedCopy??await readBoard(plugin.app.vault,file);
     if(disposed)return [];
     const scanner=idle??await startWorker();
     idle=undefined;

@@ -39,6 +39,7 @@ export async function buildLatex(options){
   // page needs to embed the deferred module in place of its local URL.
   const url="data:text/javascript;base64,"+Buffer.from(inline.outputFiles[0].contents).toString("base64");
   return {
+    inline:inline.outputFiles[0].contents,
     importMap:'<script type="importmap">'+JSON.stringify({imports:{[latexEntry]:url}})+'</script>',
     async write(directory){
       await mkdir(directory,{recursive:true});

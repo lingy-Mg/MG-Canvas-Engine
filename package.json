@@ -17,6 +17,7 @@
     "obsidian:verify": "npm run obsidian:build && npm run obsidian:test",
     "obsidian:bundle": "tsc -p obsidian-plugin && node obsidian-plugin/build.mjs",
     "obsidian:test": "node --test tests/obsidian-*.test.ts && node obsidian-plugin/smoke.mjs",
+    "obsidian:perf": "node obsidian-plugin/smoke.mjs --perf",
     "preview": "node scripts/serve.mjs",
     "check:bundle": "node scripts/check-bundle.mjs",
     "bench": "node --expose-gc scripts/bench.ts",

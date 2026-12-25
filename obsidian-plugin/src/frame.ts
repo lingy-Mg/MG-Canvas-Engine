@@ -1,23 +1,12 @@
 import type {BoardSnapshot, FromBoard, ToBoard, PreferenceChange, HostShortcut, NoteMedia} from "../../platform/obsidian/protocol.ts";
 import type {ThemePreference} from "../../platform/theme.ts";
-import {unpack} from "./assets.ts";
+import type {Workbench} from "./workbench.ts";
 import {hostKeyInit} from "../../platform/obsidian/shortcuts.ts";
 import projectLinks from "../../app/desktop-links.json";
 
-declare const __WORKBENCH_GZIP__: string;
-
-// Inflate only when a board is first displayed. One in-flight decode is shared
-// across leaves. No file contents or vault paths are interpolated into HTML.
-let workbench: Promise<Blob> | undefined;
-
-function loadWorkbench() {
-  return workbench ??= unpack(__WORKBENCH_GZIP__, "text/html;charset=utf-8").catch(error=>{
-    workbench=undefined;
-    throw error;
-  });
-}
-
 interface Options {
+  workbench: Workbench;
+  onMissingConnection?: () => void;
   dark: boolean;
   preview: boolean;
   title?: string;
@@ -56,6 +45,7 @@ export class BoardFrame {
   private closingShortcut = false;
   private loaded = false;
   private startup: number;
+  private handshake?: number;
   private phase = "解压编辑器";
   private slow = false;
   private options: Options;
@@ -76,10 +66,16 @@ export class BoardFrame {
     }, 60000);
     this.win.addEventListener("message", this.connect);
     container.appendChild(frame);
-    loadWorkbench().then(html => {
+    options.workbench.acquire().then(html => {
       if (this.closed) return;
       this.progress("连接编辑器");
       frame.src = this.url = URL.createObjectURL(html);
+      // A lost initial message leaves an unconnected sandbox. Only a visible
+      // editor that has never received any board data may be replaced.
+      if (options.onMissingConnection) this.handshake = this.win.setTimeout(() => {
+        if (!this.closed && !this.port && !doc.hidden && frame.isConnected && frame.clientWidth)
+          options.onMissingConnection?.();
+      }, 12000);
     }).catch(error => this.fail(String(error)));
     this.initial = data;
   }
@@ -93,9 +89,16 @@ export class BoardFrame {
   // Use the leaf's own window (including pop-outs) and accept one private port
   // from this opaque-origin frame. Never route requests by filename.
   private connect = (event: MessageEvent) => {
-    if (this.closed || this.port || !event.source || event.source !== this.iframe.contentWindow ||
-        event.data?.type !== "mg-connect" || event.ports.length !== 1) return;
-    this.win.removeEventListener("message", this.connect);
+    if (this.closed || !event.source || event.source !== this.iframe.contentWindow || event.ports.length !== 1) return;
+    if (event.data?.type === "mg-resource") {
+      const port = event.ports[0];
+      void this.options.workbench.module(event.data.name).then(
+        blob => port.postMessage(blob), error => port.postMessage(String(error))
+      ).finally(() => port.close());
+      return;
+    }
+    if (this.port || event.data?.type !== "mg-connect") return;
+    this.win.clearTimeout(this.handshake);
     this.port = event.ports[0];
     this.port.onmessage = event => this.receive(event.data);
   };
@@ -250,7 +253,10 @@ export class BoardFrame {
   }
 
   destroy() {
+    if (this.closed) return;
     this.closed = true;
+    this.options.workbench.release();
+    this.win.clearTimeout(this.handshake);
     this.initial = undefined;
     this.win.clearTimeout(this.startup);
     this.win.removeEventListener("message", this.connect);

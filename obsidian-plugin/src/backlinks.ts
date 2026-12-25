@@ -1,6 +1,7 @@
 import {MarkdownView, Modal, Notice, TFile, TFolder, type Plugin} from "obsidian";
 import {BacklinkIndex} from "./backlinks-index.ts";
-import {BacklinkScanner} from "./backlinks-scan.ts";
+import {BacklinkScanner, type LinkReader} from "./backlinks-scan.ts";
+import {boardModified} from "./storage.ts";
 
 const indexes = new WeakMap<Plugin, BacklinkIndex<TFile>>();
 type Preferences = {aliases: [string, string][]; save: () => Promise<void>};
@@ -30,7 +31,7 @@ function boardButtons(plugin: Plugin, host: HTMLElement, boards: TFile[], modal?
 
 /** Board references are plugin-owned. Neither note text nor Obsidian's internal
  * Markdown cache is modified. The same index serves all windows and panes. */
-export function registerBacklinks(plugin: Plugin, readLinks: (file: TFile) => Promise<readonly string[]>,
+export function registerBacklinks(plugin: Plugin, readLinks: LinkReader<TFile>,
     preferences: Preferences) {
   const {workspace, vault, metadataCache} = plugin.app;
   const index = new BacklinkIndex<TFile>(
@@ -39,8 +40,9 @@ export function registerBacklinks(plugin: Plugin, readLinks: (file: TFile) => Pr
   indexes.set(plugin, index);
   const panels = new Map<MarkdownView, HTMLDetailsElement>();
   const scanner = new BacklinkScanner(index, plugin.app, readLinks,
-    file => file.extension === "mgcanvas" && vault.getFileByPath(file.path) === file, rebuild);
+    file => file.extension === "mgcanvas" && vault.getFileByPath(file.path) === file, refreshIndex);
   let disposed = false, started = false;
+  let resolvePending = false;
   let refresh: ReturnType<typeof setTimeout> | undefined;
   let dialog: {modal: Modal; note: TFile} | undefined;
 
@@ -84,17 +86,23 @@ export function registerBacklinks(plugin: Plugin, readLinks: (file: TFile) => Pr
     }
   }
 
-  function rebuild() {
+  function rebuild() { refreshIndex(true); }
+
+  function refreshIndex(resolve: boolean) {
+    resolvePending ||= resolve;
     if (!started || disposed || refresh !== undefined) return;
     refresh = setTimeout(() => {
       refresh = undefined;
       const scanning = scanner.busy;
       if (!scanning) scanner.flush();
-      const aliases = index.rebuild(!scanning);
-      if (!scanning && JSON.stringify(aliases) !== JSON.stringify(preferences.aliases)) {
-        preferences.aliases.length = 0;
-        for (const pair of aliases) preferences.aliases.push(pair);
-        void preferences.save().catch(error => new Notice("无法保存笔记改名记录 · " + String(error)));
+      if (resolvePending) {
+        const aliases = index.rebuild(!scanning);
+        resolvePending = scanning && aliases.length > 0;
+        if (!scanning && JSON.stringify(aliases) !== JSON.stringify(preferences.aliases)) {
+          preferences.aliases.length = 0;
+          for (const pair of aliases) preferences.aliases.push(pair);
+          void preferences.save().catch(error => new Notice("无法保存笔记改名记录 · " + String(error)));
+        }
       }
       render();
     }, 100);
@@ -115,7 +123,9 @@ export function registerBacklinks(plugin: Plugin, readLinks: (file: TFile) => Pr
     else scanner.update(file);
   }));
   plugin.registerEvent(vault.on("modify", file => {
-    if (started && file instanceof TFile) scanner.update(file);
+    if (!(file instanceof TFile) || file.extension !== "mgcanvas") return;
+    const saved = boardModified(file);
+    if (started) scanner.update(file, saved);
   }));
   plugin.registerEvent(vault.on("delete", file => {
     if (file instanceof TFile && file.extension === "mgcanvas") scanner.remove(file);

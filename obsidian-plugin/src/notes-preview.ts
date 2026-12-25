@@ -1,11 +1,12 @@
 import {ViewPlugin} from "@codemirror/view";
-import {editorInfoField, MarkdownRenderChild, Notice, type Plugin, type TFile} from "obsidian";
+import {editorInfoField, MarkdownRenderChild, Notice, type TFile} from "obsidian";
+import type MapItOut from "./main.ts";
 import {BoardFrame} from "./frame.ts";
 import {readBoard} from "./storage.ts";
 
 // Reading view and Live Preview own different DOM trees, but share the same
 // read-only viewer. Never keep a workbench alive for every embed in a long note.
-function mountPreview(plugin:Plugin, container:HTMLElement, file:TFile) {
+function mountPreview(plugin:MapItOut, container:HTMLElement, file:TFile) {
   const {vault,workspace}=plugin.app;
   const doc=container.ownerDocument;
   const surface=doc.createElement("span"), button=doc.createElement("button");
@@ -48,6 +49,7 @@ function mountPreview(plugin:Plugin, container:HTMLElement, file:TFile) {
       const data=await readBoard(vault,file);
       if(current!==revision||!visible)return;
       frame=new BoardFrame(surface,data,{
+        workbench:plugin.workbench,
         title:file.basename, dark:dark(), preview:true,
         onOpen:open, onError:fail, onStartupIssue:fail,
         onReady:()=>{if(current===revision)status.replaceChildren();},
@@ -81,7 +83,7 @@ function mountPreview(plugin:Plugin, container:HTMLElement, file:TFile) {
   };
 }
 
-export function registerNotes(plugin:Plugin) {
+export function registerNotes(plugin:MapItOut) {
   const previews=new Map<HTMLElement,()=>void>();
   function create(doc:Document,file:TFile) {
     const container=doc.createElement("span");

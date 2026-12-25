@@ -1,7 +1,7 @@
 {
   "id": "map-it-out",
   "name": "图个明白 · Map It Out",
-  "version": "0.3.2",
+  "version": "0.4.0",
   "minAppVersion": "1.8.0",
   "description": "在库内编辑 .mgcanvas 画板、思维导图和流程图，在笔记里嵌入预览并导出 Markdown。",
   "author": "lingy-Mg",

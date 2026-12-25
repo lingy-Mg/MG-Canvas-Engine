@@ -1,0 +1,67 @@
+import assert from "node:assert/strict";
+import {test} from "node:test";
+import {createHash} from "node:crypto";
+import {gzipSync} from "node:zlib";
+import {Workbench} from "../obsidian-plugin/src/workbench.ts";
+
+const compressed = gzipSync("offline");
+const asset = {sha256:createHash("sha256").update(compressed).digest("hex")};
+function setup(inline = false) {
+  const reads:string[] = [];
+  const state = {bytes:Uint8Array.from(compressed).buffer};
+  const adapter = {async readBinary(path:string) {
+    reads.push(path);
+    return state.bytes;
+  }};
+  const source = inline ? {...asset,inline:compressed.toString("base64")} : asset;
+  const plugin = {app:{vault:{adapter}},manifest:{dir:".config/plugins/map-it-out"}};
+  const loader = new Workbench(plugin as never,{"editor.html":source,"extra.js":source});
+  return {loader,reads,state};
+}
+
+test("Obsidian shares a single verified entry, defers modules and releases idle bytes", async t => {
+  t.mock.timers.enable({apis:["setTimeout"]});
+  const {loader,reads} = setup();
+  assert.deepEqual(reads,[]);
+  const [first,second] = await Promise.all([loader.acquire(),loader.acquire()]);
+  assert.equal(first,second);
+  assert.equal(await first.text(),"offline");
+  assert.deepEqual(reads,[".config/plugins/map-it-out/runtime/editor.html.gz"]);
+  const [a,b] = await Promise.all([loader.module("extra.js"),loader.module("extra.js")]);
+  assert.equal(a,b);
+  assert.equal(a.type,"text/javascript");
+  assert.equal(reads.length,2);
+  loader.release();
+  t.mock.timers.tick(16000);
+  assert.equal(await loader.acquire(), first);
+  loader.release();
+  loader.release();
+  t.mock.timers.tick(16000);
+  assert.notEqual(await loader.acquire(),first);
+  loader.release();
+  loader.clear();
+});
+
+test("Obsidian resource requests cannot escape the module manifest or execute a mismatched file", async () => {
+  const {loader,reads,state} = setup();
+  for (const name of ["../other.js","editor.html","toString","missing.js",{},null])
+    await assert.rejects(loader.module(name),/未知/);
+  assert.equal(reads.length,0);
+  const saved = state.bytes;
+  state.bytes = new ArrayBuffer(2);
+  await assert.rejects(loader.acquire(),/版本不匹配/);
+  loader.release();
+  state.bytes = saved;
+  assert.equal(await (await loader.acquire()).text(),"offline");
+  loader.release();
+  loader.clear();
+});
+
+test("Obsidian community bundle can load the entry and deferred modules without a runtime directory", async () => {
+  const {loader,reads} = setup(true);
+  assert.equal(await (await loader.acquire()).text(),"offline");
+  assert.equal(await (await loader.module("extra.js")).text(),"offline");
+  assert.equal(reads.length,0);
+  loader.release();
+  loader.clear();
+});

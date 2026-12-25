@@ -1,6 +1,7 @@
 import {FileView, Notice, type Menu, type TFile, type WorkspaceLeaf} from "obsidian";
 import type MapItOut from "./main.ts";
 import {BoardFrame} from "./frame.ts";
+import {editorStartups} from "./startup-queue.ts";
 import type {PreferenceChange} from "../../platform/obsidian/protocol.ts";
 import {BoardSnapshots} from "./host-snapshots.ts";
 import {bindNoteDrop, chooseVaultFile, exportNote, openNote} from "./notes.ts";
@@ -27,12 +28,14 @@ class BoardSession {
   private pending?: Promise<boolean>;
   private stale = false;
 
-  constructor(view: BoardView, panel: HTMLElement, file: TFile, data: ArrayBuffer) {
+  constructor(view: BoardView, panel: HTMLElement, file: TFile, data: ArrayBuffer, release: () => void, reconnect?: () => void) {
     this.view = view;
     const plugin = view.plugin;
     this.storage = new BoardStorage(plugin.app.vault, file, data);
     this.snapshots = new BoardSnapshots(flush => this.frame.snapshot(flush));
     this.frame = new BoardFrame(panel, data, {
+      workbench: plugin.workbench,
+      onMissingConnection: reconnect,
       title: file.basename, dark: view.dark(), preview: false,
       mode: plugin.settings.mode,
       preferences:plugin.settings.preferences,
@@ -46,7 +49,7 @@ class BoardSession {
         plugin.settings.mode = mode;
         void plugin.persist();
       },
-      onReady: () => { this.ready = true; this.report(); },
+      onReady: () => { release(); this.ready = true; this.report(); },
       onChange: revision => {
         this.snapshots.change(revision);
         this.schedule();
@@ -61,6 +64,7 @@ class BoardSession {
         .catch(error => new Notice(describe(error))),
       onError: message => view.status(message, true),
       onStartupIssue: message => {
+        release();
         if(this.closing||this.ready)return;
         view.status(message,true,"重试",()=>{
           if(!this.ready&&!this.closing)void view.reload();
@@ -186,6 +190,7 @@ export class BoardView extends FileView {
   private panel!: HTMLElement;
   private statusEl!: HTMLElement;
   private session?: BoardSession;
+  private cancelStartup?: () => void;
   private version = 0;
 
   constructor(leaf: WorkspaceLeaf, plugin: MapItOut) {
@@ -211,7 +216,6 @@ export class BoardView extends FileView {
       // Minimized windows can throttle the autosave timer.
       if(doc.hidden&&this.contentEl.getClientRects().length)void this.session?.save(false);
     });
-    this.plugin.views.add(this);
     this.registerEvent(this.app.vault.on("modify", file => {
       if (this.session?.storage.target === file) void this.session.checkExternal(this.session.storage.target);
     }));
@@ -240,19 +244,75 @@ export class BoardView extends FileView {
   }
 
   async onLoadFile(file: TFile) {
+    await this.loadBoard(file, true);
+  }
+
+  private async loadBoard(file: TFile, mayReconnect: boolean) {
     const version = ++this.version;
+    this.cancelStartup?.();
     await this.session?.close();
     if (this.version !== version) return;
     this.session = undefined;
     this.panel.empty();
-    this.status("正在载入画板…");
-    try {
-      const data = await readBoard(this.app.vault,file);
-      if (this.version === version) this.session = new BoardSession(this, this.panel, file, data);
-    } catch (error) {
-      if (this.version === version)
-        this.status("无法打开画板 · " + describe(error), true, "重试", () => void this.reload());
-    }
+    this.status(mayReconnect ? "正在载入画板…" : "正在重新连接编辑器…");
+    // Obsidian may wait for onLoadFile before making a leaf visible.
+    this.startWhenVisible(file, version, mayReconnect);
+  }
+
+  private startWhenVisible(file: TFile, version: number, mayReconnect: boolean) {
+    const panel = this.panel, doc = panel.ownerDocument;
+    const queue = editorStartups(doc);
+    const priority = () => {
+      if (doc.hidden || !panel.isConnected || !panel.clientWidth || !panel.clientHeight) return 0;
+      return this.app.workspace.getActiveViewOfType(BoardView) === this ? 2 : 1;
+    };
+    const wake = () => queue.wake();
+    const observer = new ResizeObserver(wake);
+    observer.observe(panel);
+    // During workspace restoration the first two paints can both see a
+    // zero-height leaf. Some Electron builds then omit the resize notification.
+    const workspace = this.app.workspace;
+    const layout = workspace.on("layout-change", wake);
+    const active = workspace.on("active-leaf-change", wake);
+    const settled = setTimeout(wake, 500);
+    doc.addEventListener("visibilitychange", wake);
+    const unwatch = () => {
+      clearTimeout(settled);
+      workspace.offref(layout);
+      workspace.offref(active);
+      observer.disconnect();
+      doc.removeEventListener("visibilitychange", wake);
+    };
+    let slowRead: ReturnType<typeof setTimeout> | undefined;
+    const cancel = queue.enqueue(priority, async release => {
+      unwatch();
+      slowRead = setTimeout(() => {
+        if (this.version === version)
+          this.status("读取画板文件较慢，可继续等待或重试。", true, "重试", () => void this.reload());
+      }, 15000);
+      try {
+        const data = await readBoard(this.app.vault, file);
+        clearTimeout(slowRead);
+        if (this.version !== version) return; // Already cancelled by unload or reload.
+        if (!priority()) {
+          // Re-read on activation instead of retaining stale, potentially large bytes.
+          release();
+          this.startWhenVisible(file, version, mayReconnect);
+          return;
+        }
+        this.status("正在载入编辑器…");
+        const reconnect = () => {
+          if (this.version === version) void this.loadBoard(file, false);
+        };
+        this.session = new BoardSession(this, panel, file, data, release, mayReconnect ? reconnect : undefined);
+      } catch (error) {
+        clearTimeout(slowRead);
+        release();
+        if (this.version === version)
+          this.status("无法打开画板 · " + describe(error), true, "重试", () => void this.reload());
+      }
+    });
+    this.cancelStartup = () => { clearTimeout(slowRead); unwatch(); cancel(); };
   }
 
   async reload() { if (this.file) await this.onLoadFile(this.file); }
@@ -272,13 +332,14 @@ export class BoardView extends FileView {
 
   async disposeBoard() {
     const version = ++this.version;
+    this.cancelStartup?.();
+    this.cancelStartup = undefined;
     await this.session?.close();
     if (this.version === version) this.session = undefined;
   }
 
   async onUnloadFile(_file: TFile) { await this.disposeBoard(); }
   protected async onClose() {
-    this.plugin.views.delete(this);
     await this.disposeBoard();
   }
 }

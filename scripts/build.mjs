@@ -223,10 +223,11 @@ await writeFile("dist/app/index.html",index);
 await writeFile("dist/app/brand-icon.png",brandMark);
 const inlineCss=workspaceFont+workspaceCss+"\n"+await readFile("app/desktop-layout.css","utf8")+"\n"+await readFile("app/desktop-panels.css","utf8")+"\n"+await readFile("app/print.css","utf8");
 await writeFile("dist/app/style.css",inlineCss);
-const html=index
+const inlinePage=(scripts)=>index
   .replace(iconHref,()=>`href="data:image/png;base64,${brandMark.toString("base64")}"`)
   .replace(cssLink,()=>"<style>\n"+inlineCss+'\n</style>\n<style id="mgcanvas-layout-editor">'+layoutCss+'</style>')
-  .replace(entryScript,()=>inlineModules+'\n<script type="module" data-mgcanvas-editor>\n'+output.text+'</script>\n'+inlineWorkbench+inlineAtomic+inlineWriting);
+  .replace(entryScript,()=>scripts);
+const html=inlinePage(inlineModules+'\n<script type="module" data-mgcanvas-editor>\n'+output.text+'</script>\n'+inlineWorkbench+inlineAtomic+inlineWriting);
 await writeFile("dist/"+previewFile,html);
 const pngDownload=await build({entryPoints:["app/png-download.ts"],bundle:true,write:false,platform:"browser",format:"esm",
   define:writingDefines,
@@ -244,12 +245,9 @@ await writeFile("dist/ai-render.html",pngPage);
 console.log("Built dist/app/index.html, dist/"+previewFile+" and dist/ai-render.html");
 
 
-// Keep the native package surface smaller than dist/ (no old previews or unrelated files).
-if(process.argv.includes("--desktop")){
-  const target="dist/desktop";
-  const windows=process.argv.includes("--windows");
-  const cacheSource=mode=>({__WINDOWS_WRITING__:JSON.stringify(mode),__WRITING_LICENSE__:JSON.stringify(common.license)});
-  // Keep the single-file web preview self-contained and defer the native export libraries.
+// Share the desktop split points with offline hosts. Each host chooses how
+// to deliver the modules. The editor continues to use standard import().
+async function buildSplitEditor(target,native,windows){
   const exportModules={
     "./layout-editor.ts":{file:"layout-editor.js",exportName:"openLayoutEditor"},
     "../announcements.json":{file:"announcements.js",exportName:"default"},
@@ -271,11 +269,12 @@ if(process.argv.includes("--desktop")){
     },
   };
   const nativeOptions=windows?{...editorOptions,define:{...editorOptions.define,...cacheSource("editor")}}:editorOptions;
-  const nativeEditor=await buildDesktopEntry(target+"/app",nativeOptions,exportPlugin,
-    [atomicEntry,interactionEntry,avoidanceEntry,...(windows?[]:writingEntries),...Object.values(exportModules).map(({file})=>`./${file}`)]);
+  const deferred=[atomicEntry,interactionEntry,avoidanceEntry,...(windows?[]:writingEntries),...Object.values(exportModules).map(({file})=>`./${file}`)];
+  const editor=native ? await buildDesktopEntry(target+"/app",nativeOptions,exportPlugin,deferred)
+    : [await buildEditor(target+"/main.js",[deferLatex,exportPlugin],[latexEntry,...deferred])];
   const exportAssets=await Promise.all(Object.entries(exportModules).map(async ([library,{file,exportName}])=>{
     const module=await build({
-      ...browserModuleOptions,outfile:`${target}/app/${file}`,define:library==="../platform/design-preview.ts"?designData:editorOptions.define,
+      ...browserModuleOptions,outfile:`${target}/${native?"app/":""}${file}`,define:library==="../platform/design-preview.ts"?designData:editorOptions.define,
       stdin:{contents:`export {${exportName}} from ${JSON.stringify(library==="../announcements.json"?"./announcements.json":library)};`,resolveDir:root+"app"},
     });
     if(module.outputFiles.length!==1||Object.keys(module.metafile.inputs).some(path=>path.startsWith("tests/"))||
@@ -284,6 +283,27 @@ if(process.argv.includes("--desktop")){
     }
     return module.outputFiles[0];
   }));
+  return {editor,exportAssets,deferred};
+}
+const cacheSource=mode=>({__WINDOWS_WRITING__:JSON.stringify(mode),__WRITING_LICENSE__:JSON.stringify(common.license)});
+if(!process.argv.includes("--desktop")){
+  const target="dist/embedded";
+  const {editor:[entry],exportAssets,deferred}=await buildSplitEditor(target,false,false);
+  if(/<\/script/i.test(entry.text))throw Error("Embedded entry must be inline-safe");
+  await mkdir(target,{recursive:true});
+  await writeFile(target+"/index.html",inlinePage('<!-- mgcanvas-modules -->\n<script type="module" data-mgcanvas-editor>\n'+entry.text+'</script>'));
+  const assets=new Map(exportAssets.map(asset=>[posix.basename(asset.path.replaceAll("\\","/")),asset.contents]));
+  for(const name of deferred){
+    const file=name.slice(2);
+    await writeFile(target+"/"+file,assets.get(file)??await readFile("dist/app/"+file));
+  }
+  await writeFile(target+"/latex.js",latex.inline);
+  await writeFile(target+"/modules.json",JSON.stringify([...deferred,latexEntry]));
+}else{
+  // Keep the native package surface smaller than dist/ (no old previews or unrelated files).
+  const target="dist/desktop";
+  const windows=process.argv.includes("--windows");
+  const {editor:nativeEditor,exportAssets}=await buildSplitEditor(target,true,windows);
   await rm(target,{recursive:true,force:true});
   await mkdir(target,{recursive:true});
   const entry=index

@@ -1,5 +1,6 @@
 import type {BacklinkIndex} from "./backlinks-index.ts";
 import {noteTarget} from "./notes-model.ts";
+import {boardStamp} from "./storage.ts";
 
 type Board = {path: string; extension: string; stat: {ctime: number; mtime: number; size: number}};
 type Storage = {
@@ -13,11 +14,8 @@ const CACHE_KEY = "map-it-out:board-links";
 const VERSION = 1;
 const LIMIT = 512 * 1024; // UTF-16 code units
 type Row = [path: string, stamp: string, links: string[]];
-
-function stamp(file: Board) {
-  const {ctime, mtime, size} = file.stat;
-  return [ctime, mtime, size].every(Number.isFinite) ? [ctime, mtime, size].join("/") : "";
-}
+export type LinkReader<F> = (file: F, source?: ArrayBuffer) => Promise<readonly string[]>;
+type SavedCopy = () => ArrayBuffer | undefined;
 
 function load(storage: Storage) {
   const rows = new Map<string, Row>();
@@ -43,19 +41,19 @@ function load(storage: Storage) {
 export class BacklinkScanner<F extends Board> {
   private readonly index: BacklinkIndex<F>;
   private readonly storage: Storage;
-  private readonly read: (file: F) => Promise<readonly string[]>;
+  private readonly read: LinkReader<F>;
   private readonly live: (file: F) => boolean;
-  private readonly changed: () => void;
+  private readonly changed: (resolve: boolean) => void;
   private readonly stamps = new Map<F, string>();
-  private readonly pending = new Set<F>();
+  private readonly pending = new Map<F, SavedCopy | undefined>();
   private readonly delayed = new Map<F, {deadline: number; timer: ReturnType<typeof setTimeout>}>();
   readonly failed = new Set<F>();
   private running = false;
   private disposed = false;
   private dirty = false;
 
-  constructor(index: BacklinkIndex<F>, storage: Storage, read: (file: F) => Promise<readonly string[]>,
-      live: (file: F) => boolean, changed: () => void) {
+  constructor(index: BacklinkIndex<F>, storage: Storage, read: LinkReader<F>,
+      live: (file: F) => boolean, changed: (resolve: boolean) => void) {
     this.index = index;
     this.storage = storage;
     this.read = read;
@@ -70,16 +68,17 @@ export class BacklinkScanner<F extends Board> {
     for (const file of files) {
       if (file.extension !== "mgcanvas") continue;
       const row = cached.get(file.path);
-      if (row && row[1] === stamp(file)) {
+      if (row && row[1] === boardStamp(file)) {
         this.stamps.set(file, row[1]);
         this.index.set(file, row[2]);
         cached.delete(file.path);
       } else {
         this.cancel(file);
-        this.pending.add(file);
+        this.pending.set(file, undefined);
       }
     }
     if (force || cached.size) this.dirty = true;
+    this.changed(true);
     return this.scan();
   }
 
@@ -94,17 +93,17 @@ export class BacklinkScanner<F extends Board> {
     this.cancel(file);
     this.index.remove(file);
     this.failed.delete(file);
-    this.changed();
+    this.changed(true);
   }
 
-  update(file: F) {
+  update(file: F, savedCopy?: SavedCopy) {
     if (file.extension !== "mgcanvas" || this.disposed) return;
     // Coalesce bursts of 0.5 s / 1 s autosaves without starving a busy board.
     const deadline = this.delayed.get(file)?.deadline ?? Date.now() + 4000;
     this.cancel(file);
     const timer = setTimeout(() => {
       this.delayed.delete(file);
-      this.pending.add(file);
+      this.pending.set(file, savedCopy);
       void this.scan();
     }, Math.min(1250, Math.max(0, deadline - Date.now())));
     this.delayed.set(file, {deadline, timer});
@@ -113,33 +112,38 @@ export class BacklinkScanner<F extends Board> {
   private async scan() {
     if (this.running || this.disposed) return;
     this.running = true;
-    this.changed();
-    for (const file of this.pending) {
+    this.changed(false);
+    for (const [file, savedCopy] of this.pending) {
       this.pending.delete(file);
       if (!this.live(file)) continue;
-      const before = stamp(file);
+      const before = boardStamp(file);
       let links: readonly string[] | undefined;
-      try { links = await this.read(file); }
+      try { links = await this.read(file, savedCopy?.()); }
       catch { /* Keep scanning other boards and report this one in the dialog. */ }
       if (this.disposed) return;
       if (!this.live(file) || this.pending.has(file) || this.delayed.has(file)) continue;
-      if (before !== stamp(file)) {
+      if (before !== boardStamp(file)) {
         this.update(file);
         continue;
       }
       if (links) {
+        const previous = this.index.paths(file);
         this.index.set(file, links);
         this.stamps.set(file, before);
         this.dirty = true;
         this.failed.delete(file);
+        // Moving a shape changes the file stamp, but needn't re-resolve all
+        // wiki links in every other board in the vault.
+        const next = this.index.paths(file)!;
+        if (previous && previous.size === next.size && [...next].every(path => previous.has(path))) continue;
       } else {
         this.index.remove(file);
         this.failed.add(file);
       }
-      this.changed();
+      this.changed(true);
     }
     this.running = false;
-    this.changed();
+    this.changed(false);
   }
 
   flush() {
@@ -150,7 +154,7 @@ export class BacklinkScanner<F extends Board> {
     // If the vault outgrows the budget, prefer the most expensive files.
     for (const [file, signature] of [...this.stamps].sort(([a], [b]) => b.stat.size - a.stat.size)) {
       const paths = this.index.paths(file);
-      if (!paths || paths.size * 4 > room || !signature || signature !== stamp(file) || !this.live(file)) continue;
+      if (!paths || paths.size * 4 > room || !signature || signature !== boardStamp(file) || !this.live(file)) continue;
       const row: Row = [file.path, signature, [...paths]];
       const cost = JSON.stringify(row).length + 1;
       if (cost > room) continue;

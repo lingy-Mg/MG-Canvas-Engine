@@ -4,6 +4,7 @@ import {registerBacklinks} from "./backlinks.ts";
 import {blankBoard} from "../../platform/project-format.ts";
 import {BOARD_VIEW, BoardView} from "./host-view.ts";
 import {registerNotes} from "./notes.ts";
+import {Workbench} from "./workbench.ts";
 import {createBoard} from "./storage.ts";
 import {isPreference,readPreferences} from "../../platform/obsidian/board-preferences.ts";
 import type {PreferenceChange} from "../../platform/obsidian/protocol.ts";
@@ -12,7 +13,11 @@ const delays = {"500": "0.5 秒", "1000": "1 秒", "3000": "3 秒"};
 const themes = {system: "跟随 Obsidian", light: "浅色", dark: "深色"};
 
 export default class MapItOut extends Plugin {
-  readonly views = new Set<BoardView>();
+  readonly workbench = new Workbench(this);
+  private *openViews() {
+    for (const leaf of this.app.workspace.getLeavesOfType(BOARD_VIEW))
+      if (leaf.view instanceof BoardView) yield leaf.view;
+  }
   settings = {theme:"system" as keyof typeof themes, autosave:1000, mode:"lite" as "lite"|"pro",
     includeNoteMedia:false, noteAliases:[] as [string,string][], preferences:readPreferences(null)};
   private saving = Promise.resolve();
@@ -83,18 +88,18 @@ export default class MapItOut extends Plugin {
     if(!isPreference(key,value)||(values[key]??null)===value)return;
     if(value===null)delete values[key];
     else values[key]=value;
-    for(const view of this.views)view.preferenceChanged({type:"preference",key,value});
+    for(const view of this.openViews())view.preferenceChanged({type:"preference",key,value});
     void this.persist();
   }
 
   async preferences() {
-    for (const view of this.views) view.settingsChanged();
+    for (const view of this.openViews()) view.settingsChanged();
     await this.persist();
   }
 
   onunload() {
-    for (const view of this.views) void view.disposeBoard();
-    this.views.clear();
+    for (const view of this.openViews()) void view.disposeBoard();
+    this.workbench.clear();
   }
 }
 
