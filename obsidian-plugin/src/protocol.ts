@@ -1,7 +1,11 @@
+import type {ThemePreference} from "../../platform/theme.ts";
+export type PreferenceChange = {type:"preference";key:string;value:string|null};
+
 // Only plain data crosses this boundary. The editor never receives a Vault or a file handle.
 export type ToBoard =
-  | {type:"load";data:ArrayBuffer;dark:boolean;preview:boolean;title?:string;mode?:"lite"|"pro"}
-  | {type:"theme";dark:boolean}
+  | {type:"load";data:ArrayBuffer;dark:boolean;theme?:ThemePreference;preview:boolean;title?:string;mode?:"lite"|"pro";preferences?:Record<string,string>}
+  | {type:"theme";dark:boolean;theme?:ThemePreference}
+  | PreferenceChange
   | {type:"rename";title:string}
   | {type:"snapshot";id:number;flush?:boolean}
   | {type:"saved";revision:number;message:string}
@@ -16,6 +20,8 @@ export type FromBoard =
   | {type:"loaded"}
   | {type:"changed";revision:number}
   | {type:"mode";mode:"lite"|"pro"}
+  | {type:"theme";theme:ThemePreference}
+  | PreferenceChange
   | {type:"save"}
   | ({type:"snapshot";id:number}&BoardSnapshot)
   | {type:"open";link:string}

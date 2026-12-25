@@ -131,9 +131,10 @@ export function SettingsPanel({surface,showProject=true}:{surface:SettingsSurfac
   if(deferred)return <div className="settings-layout" data-surface={surface}><SettingsFooter key="footer" native={native&&showProject} lite={lite}/></div>;
   return <div className="settings-layout" data-surface={surface} data-recovery={draftsOnly||undefined} onKeyDownCapture={keyDown}>
     <h2 id={titleId} className="settings-title">{native&&<BrandMark/>}{web?tr("视图设置"):tr("设置")}</h2>
-    {native&&<form className="settings-close" method="dialog">
-      <button className="icon-button" aria-label={tr("关闭设置")}><HeaderGlyph name="close"/></button>
-    </form>}
+    {native&&<div className="settings-close">
+      <button type="button" className="icon-button" aria-label={tr("关闭设置")}
+        onClick={event=>event.currentTarget.closest("dialog")?.close()}><HeaderGlyph name="close"/></button>
+    </div>}
     {web&&<Control as="button" id="view-settings-close" className="icon-button settings-close" type="button" aria-label={tr("关闭视图设置")}><HeaderGlyph name="close"/></Control>}
     <div className="settings-search" hidden={draftsOnly}>
       <HeaderGlyph name="search"/>

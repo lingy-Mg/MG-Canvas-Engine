@@ -1,6 +1,7 @@
 import {FileView, Notice, type TFile, type WorkspaceLeaf} from "obsidian";
 import type MapItOut from "./main.ts";
 import {BoardFrame} from "./frame.ts";
+import type {PreferenceChange} from "./protocol.ts";
 import {BoardSnapshots} from "./host-snapshots.ts";
 import {bindNoteDrop, exportNote, openNote} from "./notes.ts";
 import {BoardStorage} from "./storage.ts";
@@ -34,9 +35,16 @@ class BoardSession {
     this.frame = new BoardFrame(panel, data, {
       title: file.basename, dark: view.dark(), preview: false,
       mode: plugin.settings.mode,
+      preferences:plugin.settings.preferences,
+      theme:plugin.settings.theme,
+      onPreference:change=>plugin.updatePreference(change),
+      onTheme:theme=>{
+        plugin.settings.theme=theme;
+        void plugin.preferences();
+      },
       onMode: mode => {
         plugin.settings.mode = mode;
-        void plugin.saveData(plugin.settings).catch(() => new Notice("工作台模式未能保存。"));
+        void plugin.persist();
       },
       onReady: () => { this.ready = true; this.report(); },
       onChange: revision => {
@@ -187,7 +195,7 @@ export class BoardView extends FileView {
     this.registerEvent(this.app.vault.on("modify", file => {
       if (this.session?.storage.target === file) void this.session.checkExternal(this.session.storage.target);
     }));
-    this.registerEvent(this.app.workspace.on("css-change", () => this.session?.frame.theme(this.dark())));
+    this.registerEvent(this.app.workspace.on("css-change", () => this.session?.frame.theme(this.dark(),this.plugin.settings.theme)));
     this.registerEvent(this.app.workspace.on("quit", tasks => tasks.addPromise(this.save())));
   }
 
@@ -196,8 +204,12 @@ export class BoardView extends FileView {
     return value === "dark" || value === "system" && this.contentEl.ownerDocument.body.classList.contains("theme-dark");
   }
 
+  preferenceChanged(change:PreferenceChange) {
+    this.session?.frame.preference(change);
+  }
+
   settingsChanged() {
-    this.session?.frame.theme(this.dark());
+    this.session?.frame.theme(this.dark(),this.plugin.settings.theme);
     this.session?.schedule();
   }
 

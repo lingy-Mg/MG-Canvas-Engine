@@ -3074,6 +3074,7 @@ const themeMedia=window.matchMedia?.("(prefers-color-scheme: dark)");
 const systemBars=android?(window as Window&{mgCanvasSystemBars?:{postMessage:(theme:WorkspaceTheme)=>void}}).mgCanvasSystemBars:undefined;
 const forcedColors=windows?window.matchMedia("(forced-colors: active)"):undefined;
 let themePreference=parseTheme(lite()?"system":undefined);
+let obsidianDark:boolean|undefined;
 let activeTheme:WorkspaceTheme="light";
 try{themePreference=parseTheme(window.localStorage.getItem(THEME_STORAGE_KEY)??themePreference);}catch{/* preference is optional */}
 function syncDesktopTheme(){
@@ -3086,7 +3087,7 @@ function syncThemeLabel(){
   ui.patch("desktop-theme-toggle",{title:label,"aria-label":label});
 }
 function updateTheme(){
-  const resolved=resolveTheme(themePreference,themeMedia?.matches??false);
+  const resolved=resolveTheme(themePreference,obsidianDark??themeMedia?.matches??false);
   if(document.documentElement)document.documentElement.dataset.workspaceTheme=resolved;
   const changed=activeTheme!==resolved;
   activeTheme=resolved;
@@ -3103,6 +3104,7 @@ function updateTheme(){
 function chooseTheme(preference:typeof themePreference){
   themePreference=preference;
   updateTheme();
+  if(obsidian){obsidian.rememberTheme(preference);return;}
   try{window.localStorage.setItem(THEME_STORAGE_KEY,themePreference);}catch{/* still valid for this session */}
 }
 ui.on("quick-theme","change",event=>chooseTheme(parseTheme((event.target as HTMLSelectElement).value)));
@@ -9109,7 +9111,7 @@ if(portable){
   obsidian?.bind({
     editor,vault,title:currentBoardTitle,topic:singleTopicSelection,status:clipboardStatus,
     rename:title=>{projectNames={title};updateProjectHeading();portable.setTitle(title);},
-    theme:dark=>{themePreference=dark?"dark":"light";updateTheme();},
+    theme:(dark,preference)=>{obsidianDark=dark;themePreference=preference??"system";updateTheme();},
     flush(){
       const note=activeNote();
       if(textOverlay.inComposition||!dayEditor.finish()||!chartEditor.finish()||note&&!note.finish("save",false))

@@ -1,6 +1,10 @@
 import type {FromBoard,ToBoard} from "../obsidian-plugin/src/protocol.ts";
 import type {WorkspaceMode} from "./workspace-mode.ts";
 import {wikiLinks} from "../obsidian-plugin/board-links.ts";
+import {installBoardPreferences} from "../obsidian-plugin/board-preferences.ts";
+import type {ThemePreference} from "../platform/theme.ts";
+import {applyLanguage} from "./i18n.ts";
+import {languageKey,readLanguage} from "./workspace-language.ts";
 import {newCard} from "../features/card-content.ts";
 import type {Point} from "../core/geometry.ts";
 import type {EditorSession} from "../session/editor.ts";
@@ -16,7 +20,7 @@ type Actions={
   vault:AssetVault;
   title:()=>string;
   rename:(title:string)=>void;
-  theme:(dark:boolean)=>void;
+  theme:(dark:boolean,theme?:ThemePreference)=>void;
   flush:()=>void;
   status:(message:string)=>void;
   topic:()=>{mapId:string;topicId:string}|undefined;
@@ -39,20 +43,32 @@ export function connectObsidian(){
   if(window.parent===window)throw new Error("请在 Obsidian 中打开画板。");
   const channel=new MessageChannel();
   window.parent.postMessage({type:"mg-connect"},"*",[channel.port2]);
-  return openObsidianPort(channel.port1);
+  return openObsidianPort(channel.port1,true);
 }
 
-export async function openObsidianPort(port:MessagePort){
+export async function openObsidianPort(port:MessagePort,embedded=false){
   const send=(packet:FromBoard)=>port.postMessage(packet,packet.type==="snapshot"?[packet.data]:[]);
   const fail=(error:unknown,id?:number)=>send({type:"error",message:error instanceof Error?error.message:String(error),id});
-  const {data,dark,preview,title,mode}=await new Promise<Load>(resolve=>{
+  const {data,dark,theme,preview,title,mode,preferences}=await new Promise<Load>(resolve=>{
     port.onmessage=({data}:MessageEvent<ToBoard>)=>{if(data.type==="load")resolve(data);};
     send({type:"ready"});
   });
   // Loading a large archive in a worker can outlast a rename or a theme change.
-  const pending={dark,title};
+  const pending={dark,theme,title};
+  const receive=embedded&&!preview?installBoardPreferences(preferences,send):undefined;
+  const syncLanguage=()=>{
+    const next=readLanguage();
+    document.documentElement.lang=next;
+    applyLanguage(next);
+  };
+  if(receive)syncLanguage();
+  function preference(msg:Extract<ToBoard,{type:"preference"}>){
+    receive?.(msg);
+    if(receive&&msg.key===languageKey)syncLanguage();
+  }
   port.onmessage=({data}:MessageEvent<ToBoard>)=>{
-    if(data.type==="theme")pending.dark=data.dark;
+    if(data.type==="theme"){pending.dark=data.dark;pending.theme=data.theme;}
+    if(data.type==="preference")preference(data);
     if(data.type==="rename")pending.title=data.title;
   };
   const bytes=new Uint8Array(data),archive=isProjectArchive(bytes);
@@ -64,6 +80,7 @@ export async function openObsidianPort(port:MessagePort){
   return {
     initial,preview,mode:mode==="pro"?"pro" as const:"lite" as const,
     rememberMode(mode:WorkspaceMode){if(!preview)send({type:"mode",mode});},
+    rememberTheme(theme:ThemePreference){if(!preview)send({type:"theme",theme});},
     open(){send({type:"open",link:""});},
     save(){if(!preview)send({type:"save"});},
     noteTarget(label:string){
@@ -76,7 +93,7 @@ export async function openObsidianPort(port:MessagePort){
     follow(link:string){if(!preview)send({type:"open",link});},
     bind(actions:Actions,signal:AbortSignal){
       const {editor,vault}=actions,generation=editor.generation;
-      actions.theme(pending.dark);
+      actions.theme(pending.dark,pending.theme);
       if(pending.title)actions.rename(pending.title);
       let revision=editor.history.revision;
       const off=editor.listen(()=>{
@@ -88,7 +105,8 @@ export async function openObsidianPort(port:MessagePort){
       port.onmessage=async({data:msg}:MessageEvent<ToBoard>)=>{
         try{
           if(signal.aborted||generation!==editor.generation)return;
-          if(msg.type==="theme"){actions.theme(msg.dark);return;}
+          if(msg.type==="theme"){actions.theme(msg.dark,msg.theme);return;}
+          if(msg.type==="preference"){preference(msg);return;}
           if(msg.type==="rename"){actions.rename(msg.title);return;}
           if(preview)return;
           switch(msg.type){

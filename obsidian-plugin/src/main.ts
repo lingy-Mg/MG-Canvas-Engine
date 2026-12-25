@@ -5,16 +5,21 @@ import {blankBoard} from "./blank.ts";
 import {BOARD_VIEW, BoardView} from "./host-view.ts";
 import {registerNotes} from "./notes.ts";
 import {createBoard} from "./storage.ts";
+import {isPreference,readPreferences} from "../board-preferences.ts";
+import type {PreferenceChange} from "./protocol.ts";
 
 const delays = {"500": "0.5 秒", "1000": "1 秒", "3000": "3 秒"};
 const themes = {system: "跟随 Obsidian", light: "浅色", dark: "深色"};
 
 export default class MapItOut extends Plugin {
   readonly views = new Set<BoardView>();
-  settings = {theme: "system", autosave: 1000, mode:"lite" as "lite"|"pro", noteAliases: [] as [string,string][]};
+  settings = {theme:"system" as keyof typeof themes, autosave:1000, mode:"lite" as "lite"|"pro",
+    noteAliases:[] as [string,string][], preferences:readPreferences(null)};
+  private saving = Promise.resolve();
 
   async onload() {
     const saved = await this.loadData();
+    this.settings.preferences=readPreferences(saved?.preferences);
     if (saved?.mode === "pro") this.settings.mode = "pro";
     if (Array.isArray(saved?.noteAliases)) this.settings.noteAliases = saved.noteAliases;
     if (typeof saved?.theme === "string" && Object.hasOwn(themes, saved.theme)) this.settings.theme = saved.theme;
@@ -41,7 +46,7 @@ export default class MapItOut extends Plugin {
     }));
     registerNotes(this);
     registerBacklinks(this, file => readBoardLinks(this, file), {
-      aliases:this.settings.noteAliases, save:() => this.saveData(this.settings),
+      aliases:this.settings.noteAliases, save:() => this.persist(),
     });
   }
 
@@ -64,9 +69,25 @@ export default class MapItOut extends Plugin {
     }
   }
 
+  // Serialize writes from different panes, including mode and rename updates.
+  persist() {
+    const write=this.saving.then(()=>this.saveData(this.settings));
+    this.saving=write.catch(()=>{new Notice("画板设置未能写入当前库。");});
+    return this.saving;
+  }
+
+  updatePreference({key,value}:PreferenceChange) {
+    const values=this.settings.preferences;
+    if(!isPreference(key,value)||(values[key]??null)===value)return;
+    if(value===null)delete values[key];
+    else values[key]=value;
+    for(const view of this.views)view.preferenceChanged({type:"preference",key,value});
+    void this.persist();
+  }
+
   async preferences() {
     for (const view of this.views) view.settingsChanged();
-    await this.saveData(this.settings);
+    await this.persist();
   }
 
   onunload() {
@@ -85,9 +106,15 @@ class BoardSettings extends PluginSettingTab {
   display() {
     const {containerEl, owner} = this;
     containerEl.empty();
+    new Setting(containerEl).setName("工作台模式").setDesc("用于新打开的画板。画布齿轮中的偏好只保存在当前库。")
+      .addDropdown(control=>control.addOptions({lite:"轻量模式",pro:"专业模式"}).setValue(owner.settings.mode)
+        .onChange(value=>{
+          owner.settings.mode=value==="pro"?"pro":"lite";
+          return owner.persist();
+        }));
     new Setting(containerEl).setName("画板主题").addDropdown(control => control
       .addOptions(themes).setValue(owner.settings.theme).onChange(value => {
-        owner.settings.theme = value;
+        owner.settings.theme = value==="dark"||value==="light"?value:"system";
         return owner.preferences();
       }));
     new Setting(containerEl).setName("自动保存").setDesc("停止编辑后写入库中。原件有外部修改时另存副本。")

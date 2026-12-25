@@ -1,4 +1,5 @@
-import type {BoardSnapshot, FromBoard, ToBoard} from "./protocol.ts";
+import type {BoardSnapshot, FromBoard, ToBoard, PreferenceChange} from "./protocol.ts";
+import type {ThemePreference} from "../../platform/theme.ts";
 import {unpack} from "./assets.ts";
 
 declare const __WORKBENCH_GZIP__: string;
@@ -12,6 +13,10 @@ interface Options {
   preview: boolean;
   title?: string;
   mode?: "lite" | "pro";
+  theme?: ThemePreference;
+  preferences?: Record<string,string>;
+  onPreference?: (change:PreferenceChange) => void;
+  onTheme?: (theme:ThemePreference) => void;
   onMode?: (mode:"lite" | "pro") => void;
   onChange?: (revision: number) => void;
   onSave?: () => void;
@@ -73,7 +78,8 @@ export class BoardFrame {
     if (this.closed || !msg) return;
     const opts = this.options;
     if (msg.type === "ready" && this.initial) {
-      this.send({type:"load", data:this.initial, preview:opts.preview, dark:opts.dark, title:opts.title, mode:opts.mode});
+      this.send({type:"load", data:this.initial, preview:opts.preview, dark:opts.dark, title:opts.title,
+        mode:opts.mode, theme:opts.theme, preferences:opts.preferences});
       this.initial = undefined;
     } else if (msg.type === "loaded") {
       this.win.clearTimeout(this.startup);
@@ -88,6 +94,10 @@ export class BoardFrame {
       if (!opts.preview || !msg.link) opts.onOpen?.(msg.link);
     } else if (this.loaded && !opts.preview) {
       switch (msg.type) {
+        case "preference": opts.onPreference?.(msg); break;
+        case "theme":
+          if(msg.theme==="system"||msg.theme==="light"||msg.theme==="dark")opts.onTheme?.(msg.theme);
+          break;
         case "mode":
           if (msg.mode === "lite" || msg.mode === "pro") opts.onMode?.(msg.mode);
           break;
@@ -149,9 +159,11 @@ export class BoardFrame {
   }
 
   saved(revision:number, message:string) { this.send({type:"saved", revision, message}); }
-  theme(dark:boolean) {
+  preference(change:PreferenceChange) { this.send(change); }
+  theme(dark:boolean,theme?:ThemePreference) {
     this.options.dark = dark;
-    this.send({type:"theme", dark});
+    this.options.theme=theme;
+    this.send({type:"theme", dark, theme});
   }
   rename(title:string) {
     this.iframe.title = this.options.title = title;

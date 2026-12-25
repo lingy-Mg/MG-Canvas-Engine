@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import {demo} from "../app/demo.ts";
 import {openObsidianPort,noteCard} from "../app/obsidian-workspace.ts";
 import {boardLinks,wikiLinks} from "../obsidian-plugin/board-links.ts";
+import {boardPreferences,readPreferences} from "../obsidian-plugin/board-preferences.ts";
 import {EditorSession} from "../session/editor.ts";
 import {AssetVault} from "../features/image-assets.ts";
 import {commitCanvasFiles} from "../features/attachments.ts";
@@ -13,6 +14,24 @@ import type {FromBoard,ToBoard} from "../obsidian-plugin/src/protocol.ts";
 
 const camera={offset:{x:0,y:0},zoom:1};
 const raw=Uint8Array.of(0,1,255);
+test("Obsidian stores only workspace preferences, independently per vault, without echoing remote writes",()=>{
+  const key="mg-canvas:workspace-grid-snap",messages:FromBoard[]=[];
+  const initial={[key]:"on","mg-canvas:desktop-layout":"desktop",theme:"dark",autosave:3000,"__proto__":null};
+  assert.deepEqual(readPreferences(initial),{[key]:"on"});
+  const a=boardPreferences(initial,msg=>messages.push(msg));
+  const b=boardPreferences({},()=>assert.fail("unrelated vault was notified"));
+  assert.equal(a.storage.getItem(key),"on");
+  a.storage.setItem(key,"off");
+  a.storage.setItem(key,"off");
+  assert.equal(a.update(key,"on"),true);
+  assert.equal(a.storage.getItem(key),"on");
+  assert.equal(b.storage.getItem(key),null);
+  a.storage.removeItem(key);
+  assert.deepEqual(messages,[{type:"preference",key,value:"off"},{type:"preference",key,value:null}]);
+  assert.throws(()=>a.storage.setItem("noteAliases","[]"));
+  assert.throws(()=>a.storage.setItem(key,"a".repeat(131073)));
+  assert.equal(a.storage.length,0);
+});
 async function connect(signal:AbortSignal,data:ArrayBuffer,preview=false,mode?:"lite"|"pro"){
   const {port1,port2}=new MessageChannel();
   signal.addEventListener("abort",()=>{port1.close();port2.close();},{once:true});
@@ -47,6 +66,8 @@ test("Obsidian mode is restored by the host and switching does not edit the boar
   assert.equal(board.mode,"pro");
   board.rememberMode("lite");
   assert.deepEqual(await next(),{type:"mode",mode:"lite"});
+  board.rememberTheme("system");
+  assert.deepEqual(await next(),{type:"theme",theme:"system"});
   assert.equal(editor.history.revision,0);
 });
 
