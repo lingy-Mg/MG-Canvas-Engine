@@ -10,6 +10,13 @@ const tools=dockTools.map(tool=>tool.id);
 const creation=creationSections.flat(),ids=creation.map(tool=>tool.id);
 const defaults:DockSettings={hidden:[],order:[],layouts:[]};
 
+test("Android hides history by default and respects an explicitly saved layout",()=>{
+  assert.deepEqual(parseDockPreferences(null,true).hidden,["history"]);
+  assert.deepEqual(parseDockPreferences("bad",true).hidden,["history"]);
+  assert.deepEqual(parseDockPreferences('{"hidden":[]}',true).hidden,[]);
+  assert.deepEqual(parseDockPreferences(null).hidden,[]);
+});
+
 test("dock groups cover each tool once and presets retain independent display options",()=>{
   assert.deepEqual(dockGroups.flatMap(group=>group.tools).sort(),[...tools].sort());
   assert.equal(new Set(tools).size,tools.length);

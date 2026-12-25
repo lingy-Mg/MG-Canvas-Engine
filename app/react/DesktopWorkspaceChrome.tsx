@@ -18,8 +18,9 @@ const pages:Record<DesktopFilePage,{label:string;title:string;glyph:string}>=loc
 function DesktopAction({command,label,glyph,description,icon=false,primary=false}:{
   command:string;label:string;glyph:string;description?:string;icon?:boolean;primary?:boolean;
 }){
-  const binding=useShortcut(command==="open-project"?"desktop-open":command),shortcut=binding?.keycap;
-  const ui=useWorkspace(),{disabled}=useView(ui.control(command==="open-project"?"desktop-open":command));
+  const ui=useWorkspace(),binding=useShortcut(command==="open-project"?"desktop-open":command),shortcut=binding?.keycap;
+  const open=ui.windows?"desktop-open":"project-open";
+  const {disabled}=useView(ui.control(command==="open-project"?open:command));
   return <button type="button" className={icon?"workspace-command desktop-icon":description?`desktop-file-card${primary?" primary-card":""}`:"desktop-menu-item"}
     disabled={disabled} data-workbench-command={command} aria-label={icon?label:undefined}
     title={shortcut?`${label}（${shortcut}）`:icon?label:undefined} aria-keyshortcuts={binding?.keys.split(" ")[0]}
@@ -31,7 +32,8 @@ function DesktopAction({command,label,glyph,description,icon=false,primary=false
 }
 
 export function DesktopHistory(){
-  return <div id="desktop-history" role="group" aria-label={tr("撤销与重做")} data-canvas-bottom>
+  const ui=useWorkspace(),{hidden}=useView(ui.dockPreferences);
+  return <div id="desktop-history" hidden={ui.android&&hidden.includes("history")} role="group" aria-label={tr("撤销与重做")} data-canvas-bottom>
     <DesktopAction command="undo" label={tr("撤销")} glyph="undo" icon/>
     <DesktopAction command="redo" label={tr("重做")} glyph="redo" icon/>
   </div>;
@@ -70,7 +72,7 @@ function BrowserCopy({id}:{id:string}){
       ui.dispatch(id,"click",event.nativeEvent);
     }}>
     <span className="desktop-action-glyph"><HeaderGlyph name="document"/></span>
-    <strong>{state.caption}</strong><small>{tr("此浏览器")}</small><HeaderGlyph name="chevron"/>
+    <strong>{state.caption}</strong><small>{ui.android?tr("此设备"):tr("此浏览器")}</small><HeaderGlyph name="chevron"/>
   </button></li>;
 }
 
@@ -165,7 +167,7 @@ function FileCenterContent({page}:{page:DesktopFilePage}){
     <span className="desktop-action-glyph"><HeaderGlyph name={pages[id].glyph}/></span><span>{pages[id].label}</span>
   </button>;
   useEffect(()=>{
-    if(!ui.offline)void getDesktopVersion().then(setVersion,()=>setVersion(tr("未知")));
+    if(ui.windows)void getDesktopVersion().then(setVersion,()=>setVersion(tr("未知")));
   },[ui]);
   return (
     <div className="desktop-file-layout">
@@ -180,19 +182,19 @@ function FileCenterContent({page}:{page:DesktopFilePage}){
         </div>
         <div className="desktop-file-secondary">
           <span className="desktop-file-label">{tr("当前画板")}</span>
-          <DesktopAction command="save" label={tr("保存")} glyph="save"/>
-          <DesktopAction command="desktop-save-as" label={tr("另存为…")} glyph="file"/>
+          <DesktopAction command="save" label={ui.android?tr("保存工程副本"):tr("保存")} glyph="save"/>
+          {(ui.windows||ui.offline)&&<DesktopAction command="desktop-save-as" label={tr("另存为…")} glyph="file"/>}
           {lite?<><DesktopAction command="tool-image" label={tr("插入图片")} glyph="image"/>
             <DesktopAction command="project-export-png" label={tr("导出图片")} glyph="upload"/></>:<>
             <DesktopAction command="mind-import-file" label={tr("导入脑图…")} glyph="mind"/>
             {link("export")}</>}
-          <DesktopAction command="project-print" label={tr("打印…")} glyph="print"/>
+          {!ui.android&&<DesktopAction command="project-print" label={tr("打印…")} glyph="print"/>}
         </div>
         <div className="desktop-file-secondary desktop-file-help">
-          <DesktopAction command="practice-start" label={tr("入门练习")} glyph="layers"/>
-          {!lite&&link("ai")}
+          {(ui.windows||ui.offline)&&<DesktopAction command="practice-start" label={tr("入门练习")} glyph="layers"/>}
+          {!lite&&!ui.android&&link("ai")}
           <DesktopAction command="desktop-settings-open" label={tr("设置")} glyph="settings"/>
-          {!ui.offline&&<DesktopAction command="window-close" label={tr("关闭窗口")} glyph="close"/>}
+          {ui.windows&&<DesktopAction command="window-close" label={tr("关闭窗口")} glyph="close"/>}
           {version&&<p className="desktop-app-version">{tr("版本 ")}{version}</p>}
         </div>
       </nav>
@@ -201,12 +203,12 @@ function FileCenterContent({page}:{page:DesktopFilePage}){
           <header className="desktop-file-heading">
             <h1 id="desktop-file-title">{pages[page].title}</h1>
             {page==="start"&&<div className="desktop-file-actions">
-              {!lite&&!ui.offline&&<DesktopAction command="project-open" label={tr("导入为副本")} glyph="import"/>}
+              {!lite&&ui.windows&&<DesktopAction command="project-open" label={tr("导入为副本")} glyph="import"/>}
               <DesktopAction command="open-project" label={tr("打开文件")} glyph="file"/>
-              <DesktopAction command="project-new" label={tr("新建画板")} glyph="plus"/>
+              {(ui.windows||ui.offline||ui.android)&&<DesktopAction command="project-new" label={tr("新建画板")} glyph="plus"/>}
             </div>}
           </header>
-          {(page==="start"||page==="recover")&&(ui.offline?<BrowserCopies history={page==="recover"}/>:page==="start"?<RecentProjects/>:<RecoverProjects/>)}
+          {(page==="start"||page==="recover")&&(!ui.windows?<BrowserCopies history={page==="recover"}/>:page==="start"?<RecentProjects/>:<RecoverProjects/>)}
           {page==="export"&&<ExportProjects/>}
           {page==="ai"&&<DesktopAiGuide/>}
         </div>
@@ -272,7 +274,12 @@ function OutlineSettings(){
     onClick={e=>ui.dispatch("desktop-settings-open","click",e.nativeEvent)}><HeaderGlyph name="settings"/></button>;
 }
 
-export function DesktopWorkspaceChrome(){
+function ProjectName(){
+  const ui=useWorkspace(),title=useView(ui.control("project-title")).caption;
+  return <span id={ui.android?"project-title":undefined} className="desktop-file-name" dir="auto">{title}</span>;
+}
+
+export function DesktopWorkspaceChrome({onPreview}:{onPreview?:()=>void}){
   const ui=useWorkspace(),status=useView(ui.control("status"));
   const lite=useView(ui.mode)==="lite";
   const fullscreen=useView(ui.control("fullscreen"))["aria-pressed"]===true;
@@ -288,24 +295,26 @@ export function DesktopWorkspaceChrome(){
         <DesktopCanvasMenu kind="arrange" label={tr("排列")}/>
       </nav>
       <div className="desktop-toolbar-tools" role="group" aria-label={tr("快捷操作")}>
-        <DesktopAction command="save" label={ui.offline?tr("保存到 ")+tr("此浏览器"):tr("保存到工程文件")} glyph="save" icon/>
+        {onPreview&&<button className="workspace-command" type="button" onClick={onPreview}>{tr("预览")}</button>}
+        <DesktopAction command="save" label={onPreview?tr("另存为"):ui.android?tr("保存工程副本"):ui.offline?tr("保存到 ")+tr("此浏览器"):tr("保存到工程文件")} glyph="save" icon/>
         <Control as="button" id="desktop-export" className="workspace-command desktop-icon" type="button"
           title={lite?tr("导出图片"):tr("导出")} aria-label={lite?tr("导出图片"):tr("导出")} aria-haspopup="dialog" aria-controls={lite?"png-export-dialog":"desktop-file-center"}><HeaderGlyph name="upload"/></Control>
       </div>
-      <div className="desktop-toolbar-project" data-tauri-drag-region={fullscreen?undefined:""} title={status.caption}>
-        <span className="desktop-name-anchor" style={{display:"contents"}}><DesktopFileName/></span>
-        <span className="desktop-save-state" data-tauri-drag-region={fullscreen?undefined:""}>{status["data-save-label"]}</span>
+      <div className="desktop-toolbar-project" data-tauri-drag-region={ui.windows&&!fullscreen?"":undefined} title={status.caption}>
+        <span className="desktop-name-anchor" style={{display:"contents"}}>
+          {ui.windows||ui.offline?<DesktopFileName/>:<ProjectName/>}
+        </span>
+        <span id={ui.android?"status":undefined} role="status" data-workspace={status["data-workspace"]} className="desktop-save-state" data-tauri-drag-region={ui.windows&&!fullscreen?"":undefined}>{status["data-save-label"]}</span>
       </div>
       <div className="desktop-toolbar-settings" role="group" aria-label={tr("工作台设置")}>
-        {ui.offline?<Control as="button" id="toggle-layers" className="workspace-command desktop-icon" type="button" aria-label={tr("图层")}
+        {!ui.windows?<Control as="button" id="toggle-layers" className="workspace-command desktop-icon" type="button" aria-label={tr("图层")}
           title={tr("图层")} aria-controls="layers-panel" aria-expanded="false"><HeaderGlyph name="layers"/></Control>:<ShareButton/>}
-        <ZenButton/>
-        <FullscreenButton/>
+        {!ui.android&&<><ZenButton/><FullscreenButton/></>}
         <Control as="button" id="desktop-settings-open" type="button" className="workspace-command desktop-icon"
           aria-label={tr("设置")} title={tr("设置")} aria-controls={lite?"quick-settings":"desktop-settings"} aria-haspopup={lite?undefined:"dialog"}><HeaderGlyph name="settings"/></Control>
       </div>
       <OutlineSettings/>
-      {!ui.offline&&!fullscreen&&<DesktopWindowControls/>}
+      {ui.windows&&!fullscreen&&<DesktopWindowControls/>}
     </header>
     <DesktopFileCenter/>
   </>;

@@ -111,7 +111,7 @@ export function PhoneCommandSheet(){
       </div>
     </header>
     <div className="phone-menu-content" id="phone-menu-content">
-      {page==="menu"?<PhoneOverview/>:<SettingsPanel surface="android"/>}
+      {page==="settings"?<SettingsPanel surface="android" phone/>:<PhoneOverview/>}
     </div>
   </dialog>;
 }

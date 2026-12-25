@@ -74,12 +74,12 @@ def pinch(page):
     canvas = page.locator("#canvas").bounding_box()
     x, y = canvas["x"] + canvas["width"] / 2, canvas["y"] + canvas["height"] / 2
     cdp = page.context.new_cdp_session(page)
-    before = page.locator("#zoom-read").inner_text()
+    before = canvas_tool(page)["viewport"]["zoom"]
     for kind, radius in (("touchStart", 25), ("touchMove", 55), ("touchMove", 85), ("touchEnd", 0)):
         points = [{"x": x + direction * radius, "y": y, "id": i}
                   for i, direction in enumerate((-1, 1))] if radius else []
         cdp.send("Input.dispatchTouchEvent", {"type": kind, "touchPoints": points})
-    expect(page.locator("#zoom-read")).not_to_have_text(before)
+    assert canvas_tool(page)["viewport"]["zoom"] != before
     cdp.detach()
 
 
@@ -143,7 +143,7 @@ def check_pen(page):
     expect(connect).to_have_attribute("aria-pressed", "true")
     page.locator("#tool-select").click()
     pinch(page)
-    page.locator("#phone-undo" if page.locator("#phone-undo").is_visible() else "#undo").click()
+    page.keyboard.press("Control+z")
     assert canvas_tool(page, detail="full")["objects"] == before["objects"]
 
     phone = page.locator("#phone-menu-open").is_visible()
@@ -151,10 +151,9 @@ def check_pen(page):
         page.locator("#phone-menu-open").tap()
         page.locator("#phone-menu-settings").tap()
     else:
-        page.locator("#file-history summary").tap()
-        page.locator("#tablet-settings-open").tap()
-    page.locator("#phone-menu").get_by_role("button", name="创作与输入").tap()
-    entry = page.locator("#phone-menu .pressure-entry")
+        page.locator("#desktop-settings-open").tap()
+    page.get_by_role("button", name="创作与输入").tap()
+    entry = page.locator(".pressure-entry")
     entry.tap()
     panel = page.get_by_role("dialog", name="手写压感曲线")
     panel.get_by_role("button", name="重压").tap()
@@ -230,7 +229,7 @@ def check_layer_order(page, phone):
     expect(menu.locator("[data-quick]")).to_have_count(4)
     assert menu.locator("button:not([data-quick])").count() <= 8
     assert menu.locator("button").evaluate_all("buttons=>buttons.every(b=>b.offsetHeight>=44)")
-    expect(menu.get_by_role("menuitem", name="节点外观…")).to_be_visible()
+    expect(menu.get_by_role("menuitem", name="节点外观…" if phone else "文字与图片")).to_be_visible()
     menu.get_by_role("menuitem", name="图层与排列", exact=True).tap()
     submenu = page.locator("#arrange-submenu")
     expect(submenu.get_by_role("menuitem", name="返回", exact=True)).to_have_count(1 if phone else 0)
@@ -245,9 +244,9 @@ def check_layer_order(page, phone):
     canvas.tap(position=overlap)
     assert selected() == [lower]
 
-    page.locator("#phone-undo" if phone else "#undo").tap()
+    page.locator("#phone-undo" if phone else "#desktop-history [data-workbench-command=undo]").tap()
     assert order() == [lower, upper]
-    page.locator("#phone-redo" if phone else "#redo").tap()
+    page.locator("#phone-redo" if phone else "#desktop-history [data-workbench-command=redo]").tap()
     assert order() == [upper, lower]
 
 
@@ -400,15 +399,15 @@ def check_gestures(page, phone):
         expect(page.locator("#status:is([data-workspace=ready],[data-workspace=saved])")).to_be_attached()
 
     def settings():
-        for sel in (("#phone-menu-open", "#phone-menu-settings") if phone else ("#file-history summary", "#tablet-settings-open")):
+        for sel in (("#phone-menu-open", "#phone-menu-settings") if phone else ("#desktop-settings-open",)):
             page.locator(sel).tap()
         expect(page.locator(".settings-layout")).to_have_count(1)
         actions.tap()
-        return page.locator("#phone-menu #wheel-mode")
+        return page.locator("#wheel-mode")
 
     expect(page.locator(".settings-layout")).to_have_count(0)
-    actions = page.locator("#phone-menu [data-settings-page=interaction]")
-    styles = page.locator("#phone-menu [data-settings-page=canvas]")
+    actions = page.locator("[data-settings-page=interaction]")
+    styles = page.locator("[data-settings-page=canvas]")
     settings().select_option("zoom")
     background = page.get_by_role("radiogroup", name="画布背景")
     dots = background.get_by_role("radio", name="点阵")
@@ -424,7 +423,7 @@ def check_gestures(page, phone):
     grid_snap.tap()
     actions.tap()
     motion.tap()
-    creation_tab = page.locator("#phone-menu").get_by_role("button", name="创作与输入")
+    creation_tab = page.get_by_role("button", name="创作与输入")
     creation_tab.tap()
     page.locator("#canvas-double-click").select_option("sticky")
     page.locator("#keep-empty-text").tap()
@@ -605,16 +604,15 @@ def check_gantt(page):
     expect(page.locator("#tool-gantt")).to_have_attribute("aria-pressed", "false")
     choose()
     page.touchscreen.tap(page.viewport_size["width"] // 2, 150)
-    expand = page.get_by_role("button", name="展开甘特图", exact=True)
+    expand = page.locator("#text-format-bar").get_by_role("button", name="展开甘特图", exact=True)
     expect(expand).to_be_visible()
     expand.tap()
     expect(page.locator("#mind-gantt-dialog")).to_be_visible()
     page.locator("#mind-gantt-dialog").get_by_role("button",name="关闭甘特图").tap()
     choose("#place-task-gantt")
     page.touchscreen.tap(page.viewport_size["width"] // 2, 150)
-    launch = page.get_by_role("button", name="展开甘特图", exact=True)
-    expect(launch).to_be_in_viewport(ratio=1)
-    launch.tap()
+    expect(expand).to_be_in_viewport(ratio=1)
+    expand.tap()
     expect(page.locator("#mind-gantt-dialog")).to_contain_text("全板任务")
 
 
@@ -662,6 +660,32 @@ def check_phone_calendar(page):
     expect(panel).to_be_hidden()
 
 
+def check_tablet_selection(page, width, height):
+    x, y = add_input_node(page, "tablet-selection")
+    multi = page.locator("#tool-multi")
+    multi.tap()
+    cdp = page.context.new_cdp_session(page)
+    for kind, points in (("touchStart", [{"x": x-100, "y": y-85}]),
+                         ("touchMove", [{"x": x+98, "y": y+86}]), ("touchEnd", [])):
+        cdp.send("Input.dispatchTouchEvent", {"type": kind, "touchPoints": points})
+    cdp.detach()
+    assert canvas_tool(page)["selection"]["ids"] == ["tablet-selection"]
+    assert page.evaluate("window.__MGCANVAS_ANDROID_BACK__()")
+    expect(multi).to_have_attribute("aria-pressed", "false")
+    before = canvas_tool(page)
+    canvas = page.locator("#canvas").element_handle()
+    page.set_viewport_size({"width": 390, "height": height})
+    expect(page.locator("#phone-menu-open")).to_be_visible()
+    expect(page.locator(".desktop-toolbar")).to_be_hidden()
+    page.set_viewport_size({"width": width, "height": height})
+    expect(multi).to_be_visible()
+    assert canvas.evaluate("el => el === document.querySelector('#canvas')")
+    after = canvas_tool(page)
+    assert after["revision"] == before["revision"] and after["selection"] == before["selection"]
+    page.locator("#canvas").press("Control+z")
+    assert canvas_tool(page)["board"]["objectCount"] == 0
+
+
 def check(browser, width, height, pen_only=False, gestures=False, calendar=False, gantt=False, legacy=False):
     config = json.loads((ROOT / "src-tauri/tauri.android.conf.json").read_text("utf-8"))
     csp = config["app"]["security"]["csp"]
@@ -706,10 +730,18 @@ def check(browser, width, height, pen_only=False, gestures=False, calendar=False
         errors = []
         page.on("pageerror", lambda error: errors.append(str(error)))
         page.goto(ORIGIN + "/index.html")
-        expect(page.locator("#workspace")).to_have_class("android-workspace")
+        phone = width <= 720 or height <= 500
+        expect(page.locator("#workspace")).to_have_class("android-workspace" if phone else "native-workspace windows-workspace")
+        expect(page.locator(".desktop-toolbar")).to_be_visible(visible=not phone)
+        expect(page.locator(".header, #file-history, #diagnostics, .desktop-window-controls, #desktop-share")).to_have_count(0)
         expect(page.locator("#project-title")).to_have_text("未命名")
         expect(page.locator("#workspace")).to_have_attribute("data-mode", "lite")
-        expect(page.locator("#main-tools button:visible")).to_have_count(6)
+        expect(page.locator("#main-tools button:visible")).to_have_count(6 if phone else 7)
+        history = page.locator("#phone-history" if phone else "#desktop-history")
+        expect(history).to_be_hidden()
+        expect(page.locator("#canvas-navigation, #phone-zoom")).to_have_count(0)
+        if not phone:
+            check_tablet_selection(page, width, height)
         announcement = page.locator("#desktop-announcement-toggle")
         expect(announcement).to_be_in_viewport(ratio=1)
         def quick_settings():
@@ -717,7 +749,7 @@ def check(browser, width, height, pen_only=False, gestures=False, calendar=False
                 page.locator("#phone-menu-open").tap()
                 page.locator("#phone-menu-settings").tap()
             else:
-                page.locator("#diagnostics-toggle:visible, #desktop-settings-open:visible").tap()
+                page.locator("#desktop-settings-open").tap()
             expect(page.locator("#quick-settings")).to_be_visible()
             expect(page.locator("#quick-settings label, #quick-settings button")).to_have_count(3)
 
@@ -754,6 +786,8 @@ def check(browser, width, height, pen_only=False, gestures=False, calendar=False
             quick_settings()
         page.locator("#switch-workspace-mode").tap()
         expect(page.locator("#workspace")).to_have_attribute("data-mode", "pro")
+        expect(history).to_be_hidden()
+        expect(page.locator("#canvas-navigation, #phone-zoom")).to_have_count(0)
         if calendar or gantt:
             if gantt:
                 check_gantt(page)
@@ -769,7 +803,6 @@ def check(browser, width, height, pen_only=False, gestures=False, calendar=False
             check_pen(page)
             assert not errors, errors
             return
-        phone = width <= 720 or height <= 500
         compact = phone and width <= 360
         insets = {"left": 0, "right": 0, "top": 0, "bottom": 0}
         if width == 844:
@@ -779,7 +812,7 @@ def check(browser, width, height, pen_only=False, gestures=False, calendar=False
                     workspace.style.setProperty('--phone-safe-' + side, pixels + 'px');
             }""", insets)
         controls = ("#viewport #phone-menu-open", "#toggle-creation") if phone else (
-            "#save", "#file-history summary", "#zoom-in", "#toggle-layers", "#diagnostics-toggle")
+            ".desktop-toolbar [data-workbench-command=save]", "#desktop-file", "#toggle-layers", "#desktop-settings-open")
         for selector in controls:
             box = page.locator(selector).bounding_box()
             assert box["width"] >= 44 and box["height"] >= 44 and box["x"] + box["width"] <= width, (selector, box)
@@ -787,8 +820,9 @@ def check(browser, width, height, pen_only=False, gestures=False, calendar=False
         # File workflows share a browser context with raw CDP touch gestures.
         def file_action(selector):
             if not phone:
-                page.locator("#file-history summary").click()
-                page.locator(selector).click()
+                page.locator("#desktop-export" if selector.startswith("#project-export") else "#desktop-file").tap()
+                command = "open-project" if selector == "#project-open" else selector[1:]
+                page.locator(f'#desktop-file-center [data-workbench-command="{command}"]').tap()
                 return
             page.locator("#phone-menu-open").click()
             sheet = page.get_by_role("dialog", name="菜单")
@@ -803,7 +837,7 @@ def check(browser, width, height, pen_only=False, gestures=False, calendar=False
                 panel.locator("#phone-menu-settings").click()
             else:
                 # Exercise touch to enable navigation, then the external mouse to turn it back off.
-                for control in (("#diagnostics-toggle",) if use_touch else ("#file-history summary", "#tablet-settings-open")):
+                for control in (("#desktop-settings-open",) if use_touch else ("#desktop-file", "#desktop-file-center [data-workbench-command=desktop-settings-open]")):
                     if use_touch:
                         page.locator(control).tap()
                     else:
@@ -830,13 +864,13 @@ def check(browser, width, height, pen_only=False, gestures=False, calendar=False
             expect(panel).to_be_hidden()
 
         dock = page.locator("#main-tools")
-        default_tools, all_tools = {280: (5, 5), 320: (5, 6), 390: (5, 7), 844: (5, 7)}.get(width, (15, 16 if width < 810 else 17))
+        default_tools, all_tools = {280: (4, 5), 320: (5, 6), 390: (5, 7), 844: (5, 7)}.get(width, (4, 5) if width <= 900 else (15, 16))
 
         def check_dock(count):
             visible_tools = dock.locator("button.tool:visible")
             expect(visible_tools).to_have_count(count)
             rail = dock.bounding_box()
-            assert rail["height"] == (64 if phone else 54)
+            assert rail["height"] == (64 if phone else 58 if page.viewport_size["width"] <= 900 else 60)
             for control in visible_tools.all():
                 bounds = control.bounding_box()
                 assert bounds["width"] >= 44 and bounds["height"] >= 44, (control, bounds)
@@ -849,6 +883,8 @@ def check(browser, width, height, pen_only=False, gestures=False, calendar=False
 
         check_dock(default_tools)
         if not phone:
+            if page.locator("#toggle-creation").is_visible():
+                page.locator("#toggle-creation").tap()
             page.locator("#tool-table").tap()
             expect(page.locator("#tool-calendar")).to_be_in_viewport(ratio=1)
             page.locator("#tool-calendar").tap()
@@ -856,7 +892,7 @@ def check(browser, width, height, pen_only=False, gestures=False, calendar=False
             page.locator("#tool-select").evaluate("el => el.click()")
             check_dock(default_tools)
         expect(dock.locator("#tool-element-notes")).to_be_visible(visible=not phone)
-        expect(page.locator("#tool-select")).to_be_hidden()
+        expect(page.locator("#tool-select")).to_be_visible(visible=not phone)
         expect(page.locator("#tool-hand")).to_be_hidden()
         if width == 390:
             page.set_viewport_size({"width": 430, "height": height})
@@ -865,7 +901,7 @@ def check(browser, width, height, pen_only=False, gestures=False, calendar=False
             check_dock(default_tools)
 
         if phone:
-            expect(page.locator(".header")).to_be_hidden()
+            expect(page.locator(".desktop-toolbar")).to_be_hidden()
             expect(dock.get_by_role("button", name="画布", exact=True)).to_have_count(0)
             canvas_bounds = page.locator("#canvas").bounding_box()
             assert canvas_bounds["y"] == 0 and canvas_bounds["height"] == height
@@ -879,31 +915,8 @@ def check(browser, width, height, pen_only=False, gestures=False, calendar=False
             else:
                 expect(board_context).to_be_visible()
                 expect(board_context.locator("strong")).to_have_text("未命名")
-            zoom = page.locator("#viewport #phone-zoom")
-            expect(zoom).to_be_visible()
-            zoom_bounds = zoom.bounding_box()
-            assert abs(zoom_bounds["x"] + zoom_bounds["width"] - (width - insets["right"] - 12)) < 1
-            assert insets["top"] + 10 <= zoom_bounds["y"] <= insets["top"] + 16
-            assert menu_bounds["x"] + menu_bounds["width"] <= zoom_bounds["x"]
-            assert all(button.bounding_box()["width"] >= 44 and button.bounding_box()["height"] >= 44
-                       for button in zoom.get_by_role("button").all())
-            expect(page.locator(".header #phone-zoom")).to_have_count(0)
-            zoom_value = page.locator("#zoom-read")
-            phone_zoom_value = zoom.locator("#phone-zoom-read")
-            starting_scale = zoom_value.inner_text()
-            expect(phone_zoom_value).to_have_text(starting_scale)
-            zoom.get_by_role("button", name="缩小", exact=True).tap()
-            expect(zoom_value).not_to_have_text(starting_scale)
-            zoom.get_by_role("button", name="放大", exact=True).tap()
-            expect(zoom_value).to_have_text(starting_scale)
-            zoom.get_by_role("button", name="放大", exact=True).tap()
-            expect(zoom_value).not_to_have_text(starting_scale)
-            enlarged_scale = zoom_value.inner_text()
-            expect(phone_zoom_value).to_have_text(enlarged_scale)
-            history = page.locator("#viewport #phone-history")
-            expect(history).to_be_visible()
-            history_bounds, rail_bounds = history.bounding_box(), dock.bounding_box()
-            assert history_bounds["y"] + history_bounds["height"] < rail_bounds["y"]
+            rail_bounds = dock.bounding_box()
+            assert announcement.bounding_box()["x"] + announcement.bounding_box()["width"] < rail_bounds["x"]
             assert announcement.bounding_box()["x"] == insets["left"] + 12
             announcement_panel = page.locator("#desktop-announcement")
             expect(announcement_panel).to_be_hidden()
@@ -913,17 +926,12 @@ def check(browser, width, height, pen_only=False, gestures=False, calendar=False
             assert page.evaluate("() => window.__MGCANVAS_ANDROID_BACK__()")
             expect(announcement_panel).to_be_hidden()
             assert rail_bounds["y"] + rail_bounds["height"] == height - insets["bottom"] - 8
-            assert all(button.bounding_box()["width"] >= 44 and button.bounding_box()["height"] >= 44
-                       for button in history.get_by_role("button").all())
             expect(page.locator("#undo")).to_be_hidden()
             if compact:
                 page.locator("#phone-shapes").tap()
                 expect(page.locator("#shape-palette")).to_be_visible()
                 if width >= 320:
                     expect(page.locator("#shape-arrow")).to_be_in_viewport(ratio=1)
-                palette = page.locator("#shape-palette").bounding_box()
-                current_history = history.bounding_box()
-                assert current_history["y"] + current_history["height"] <= palette["y"]
                 page.locator("#shape-arrow").tap()
                 expect(page.locator("#shape-palette")).to_be_hidden()
                 expect(page.locator("#connect-tools")).to_be_visible()
@@ -937,7 +945,7 @@ def check(browser, width, height, pen_only=False, gestures=False, calendar=False
                 expect(page.locator("#sticky-palette")).to_be_visible()
                 expect(page.locator("#tool-select")).to_be_visible()
                 expect(page.locator("#phone-sticky")).to_have_attribute("aria-pressed", "true")
-                check_dock(min(6, all_tools))
+                check_dock(default_tools)
                 page.locator("#tool-select").tap()
                 expect(page.locator("#tool-select")).to_be_hidden()
             menu_open.tap()
@@ -999,7 +1007,7 @@ def check(browser, width, height, pen_only=False, gestures=False, calendar=False
             expect(menu_open).to_be_focused()
             menu_open.tap()
             expect(sheet.get_by_role("heading", name="未命名", exact=True)).to_be_visible()
-            expect(sheet.locator('output[aria-label="当前缩放比例"]')).to_have_text(enlarged_scale)
+            expect(sheet.locator('output[aria-label="当前缩放比例"]')).to_have_text(f'{round(canvas_tool(page)["viewport"]["zoom"] * 100)}%')
             sheet.locator('button[data-command="toggle-layers"]').tap()
             expect(page.locator("#layers-panel")).to_be_visible()
             assert page.evaluate("() => window.__MGCANVAS_ANDROID_BACK__()")
@@ -1045,7 +1053,7 @@ def check(browser, width, height, pen_only=False, gestures=False, calendar=False
                 dialog.locator("[data-preset=notes]").tap()
                 dialog.locator(".dock-preview button[data-tool=image]").tap()
                 dialog.locator("[data-move=first]").tap()
-                dialog.locator("[data-option=history]").tap()
+                expect(dialog.locator("[data-option=history]")).not_to_be_checked()
                 dialog.get_by_role("button", name="应用", exact=True).tap()
                 expect(history).to_be_hidden()
                 expect(dock.locator("#phone-shapes")).to_be_hidden()
@@ -1070,13 +1078,33 @@ def check(browser, width, height, pen_only=False, gestures=False, calendar=False
                 dock.locator("#toggle-creation").tap()
                 dialog.get_by_role("button", name="恢复默认").tap()
                 dialog.get_by_role("button", name="应用", exact=True).tap()
-                expect(history).to_be_visible()
+                expect(history).to_be_hidden()
                 expect(quick).to_have_text(["图形", "便签", "连接", "脑图"])
                 assert all(button.evaluate("el => el.isConnected") for button in original)
                 check_dock(default_tools)
         else:
             expect(page.locator("#phone-menu-open")).to_be_hidden()
-            expect(page.locator("#phone-zoom")).to_be_hidden()
+
+        # The optional controls stay on the bottom edge, including after a resize.
+        def check_bottom():
+            rail = dock.bounding_box()
+            for control in (announcement, history):
+                box = control.bounding_box()
+                edge = height - insets["bottom"] - 8 if phone else rail["y"] + rail["height"]
+                assert abs(box["y"] + box["height"] - edge) <= 1, box
+                assert box["x"] + box["width"] <= rail["x"] or box["x"] >= rail["x"] + rail["width"] or box["y"] >= rail["y"] + rail["height"], (box, rail)
+        if page.locator("#customize-dock").is_visible():
+            page.locator("#customize-dock").tap()
+        else:
+            page.locator("#toggle-creation").tap()
+            page.locator("#customize-compact-dock").tap()
+        dialog = page.locator("#dock-settings")
+        option = dialog.locator("[data-option=history]")
+        expect(option).not_to_be_checked()
+        option.tap()
+        dialog.get_by_role("button", name="应用", exact=True).tap()
+        expect(history).to_be_visible()
+        check_bottom()
         toggle_navigation(True)
         check_dock(all_tools)
         if compact:
@@ -1084,13 +1112,13 @@ def check(browser, width, height, pen_only=False, gestures=False, calendar=False
         if width == 721:
             page.reload()
             check_dock(all_tools)
-            page.locator("#compact-multi").tap()
-            expect(page.locator("#tool-multi")).to_have_attribute("aria-pressed", "true")
-            for resized, count in ((809, 16), (810, 17), (721, 16)):
+            page.locator("#tool-multi").tap()
+            for resized, count in ((900, 5), (1024, 16), (721, 5)):
                 page.set_viewport_size({"width": resized, "height": height})
                 check_dock(count)
-                expect(page.locator("#compact-multi")).to_be_visible(visible=count == 16)
-            page.locator("#compact-multi").tap()
+                check_bottom()
+                expect(page.locator("#tool-multi")).to_have_attribute("aria-pressed", "true")
+            page.locator("#tool-multi").tap()
             expect(page.locator("#tool-multi")).to_have_attribute("aria-pressed", "false")
         if phone:
             if width in (320, 390) and height > 500:
@@ -1131,24 +1159,24 @@ def check(browser, width, height, pen_only=False, gestures=False, calendar=False
                 page.screenshot(path=folder / "390x844-menu.png")
                 sheet.get_by_role("button", name="返回画板").click()
         if phone:
-            page.locator("#phone-fit").click()
+            page.locator("#canvas").press("0")
             fitted = canvas_tool(page)["viewport"]
-            assert {"phone-menu-open", "phone-zoom", "phone-history"} <= {control["id"] for control in fitted["occlusions"]}
+            assert {"phone-menu-open", "phone-history"} <= {control["id"] for control in fitted["occlusions"]}
         pinch(page)
 
         if phone:
-            page.locator("#phone-fit").click()
+            page.locator("#canvas").press("0")
             restored = canvas_tool(page)["viewport"]
-            assert (restored["zoom"], restored["offset"]) == (fitted["zoom"], fitted["offset"])
+            assert (restored["zoom"], restored["offset"]) == (fitted["zoom"], fitted["offset"]), (fitted, restored)
             file_action("#project-export")
         else:
-            page.locator("#save").click()
+            page.locator(".desktop-toolbar [data-workbench-command=save]").click()
         page.wait_for_function("() => window.exports.length === 1")
         expect(page.locator("#canvas-notice")).to_be_hidden()
         if phone:
             file_action("#project-export")
         else:
-            page.locator("#save").click()
+            page.locator(".desktop-toolbar [data-workbench-command=save]").click()
         expect(page.locator("#canvas-notice")).to_contain_text("已导出工程")
         name, data = exported(page)
         assert name.endswith(".mgcanvas")
@@ -1218,9 +1246,9 @@ def check(browser, width, height, pen_only=False, gestures=False, calendar=False
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--legacy-only", action="store_true", help="Check menus without native Popover support.")
     parser.add_argument("--pen-only", action="store_true", help="Run pen and touch arbitration on a phone and a tablet.")
     parser.add_argument("--gestures-only", action="store_true", help="Only check gesture transitions and input preferences.")
+    parser.add_argument("--legacy-only", action="store_true", help="Check menus without native Popover support.")
     args = parser.parse_args()
     viewports = ((390, 844), (721, 768)) if args.pen_only else (
         (280, 650), (320, 720), (390, 844), (844, 390), (721, 768), (1024, 768),
@@ -1247,4 +1275,4 @@ if __name__ == "__main__":
     if args.pen_only:
         print("Android phone and tablet pressure, pen priority, Back cancellation and touch zoom verified.")
     elif not args.gestures_only:
-        print("Android phone, floating menu and zoom, tablet dock, touch, mouse, keyboard, Back and file exports verified.")
+        print("Android phone, floating menu, bottom controls, tablet dock, touch, mouse, keyboard, Back and file exports verified.")

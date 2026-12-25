@@ -6,7 +6,6 @@ import {startEditor} from "../editor-runtime.ts";
 import type {WorkspaceSource} from "../workspace-source.ts";
 import {WorkspaceUI} from "./workspace-ui.ts";
 import {Control,WorkspaceContext,useView,useWorkspace} from "./Controls.tsx";
-import {WorkspaceHeader} from "./WorkspaceHeader.tsx";
 import {QuickSettings} from "./QuickSettings.tsx";
 import {LayersPanel} from "./LayersPanel.tsx";
 import {ToolDock} from "./ToolDock.tsx";
@@ -79,35 +78,32 @@ export function WorkspaceApp({source}:{source:WorkspaceSource}){
   const native=usesNativeWorkspace(source);
   const android=isAndroidApp();
   const obsidian=source.kind==="local"?source.portable?.obsidian:undefined;
-  // Both the blank single-file editor and CLI previews share the desktop UI.
-  // The inline viewer, live bridge and mobile apps have their own host controls.
-  const offline=!native&&!android&&source.kind==="local"&&!source.portable&&
-    (source.embeddedProject!==undefined||!!document.querySelector("script[data-mgcanvas-editor]"));
+  // File access belongs to the host. All full-size editors share one workbench.
+  const offline=!native&&!android&&source.kind==="local"&&!source.portable;
   const windows=native&&usesWindowsProjectFiles();
-  const desktop=windows||offline;
+  const desktop=windows||!native&&!obsidian;
   const [ui]=useState(()=>{
     const state=new WorkspaceUI(offline?"offline":windows?"desktop":native?"native":android?"android":"web");
     if(obsidian)state.mode.set(obsidian.mode);
     return state;
   });
-  const mode=useView(ui.mode);
+  const mode=useView(ui.mode),phone=useView(ui.phone);
   const bind=useCallback<BindCanvasViewport>(hosts=>startEditor(hosts,ui,source),[ui,source]);
   return <WorkspaceContext.Provider value={ui}>
-    <div id="workspace" data-mode={mode} className={desktop?"native-workspace windows-workspace":native||obsidian?"native-workspace":android?"android-workspace":undefined}>
-      {desktop&&<DesktopWorkspaceChrome/>}
+    <div id="workspace" data-mode={mode} data-phone={phone||undefined} data-android={android||undefined}
+      className={phone?"android-workspace":desktop?"native-workspace windows-workspace":"native-workspace"}>
+      {desktop&&<DesktopWorkspaceChrome onPreview={source.kind==="local"?source.portable?.preview:undefined}/>}
       {!android&&!obsidian&&<ZenToolbar desktop={desktop}/>}
-      {desktop&&<DesktopOnboarding/>}
-      {!native&&!desktop&&!obsidian&&<WorkspaceHeader android={android} onPreview={source.kind==="local"?source.portable?.preview:undefined}/>}
+      {(windows||offline)&&<DesktopOnboarding/>}
       {!native&&<LayersPanel/>}
       <CanvasViewport bind={bind}>
-        {(native||desktop||obsidian)&&<NativeCanvasControls floatingSettings={!desktop} obsidian={!!obsidian}/>}
+        <NativeCanvasControls phone={phone} floatingSettings={!desktop} obsidian={!!obsidian}/>
         {!obsidian?.preview&&<CanvasAnnouncement embedded={!!obsidian}
           openLink={obsidian?.openResource??(windows?openDesktopLink:native||android?(_key,url)=>openNativeStickyLink(url):undefined)}/>}
         {desktop&&<DesktopHistory/>}
         {desktop&&<Control as="button" id="desktop-theme-toggle" className="workspace-command" type="button" aria-label={tr("切换明暗模式")}>
           <HeaderGlyph name="sun"/><HeaderGlyph name="moon"/>
         </Control>}
-        {android&&<Control as="output" id="canvas-notice" role="status" hidden/>}
         <FrameMeterDisplay/>
         <IsolationPath/>
         <span id="selection-count" role="status" aria-atomic="true" hidden></span>
@@ -136,7 +132,7 @@ export function WorkspaceApp({source}:{source:WorkspaceSource}){
         <ToolDock phoneMenus={android}/>
         <Control id="empty-board-hint" hidden aria-hidden="true"/>
         <ObjectEditingLayer/>
-        <MindOutlineWorkbench desktop={desktop}/>
+        <MindOutlineWorkbench desktop={desktop&&!phone}/>
         <InlineElementNote/>
         <MindQuickPanel desktop={desktop}/>
       </CanvasViewport>
@@ -147,7 +143,7 @@ export function WorkspaceApp({source}:{source:WorkspaceSource}){
     <Control as="input" id="mind-file-picker" type="file" accept=".md,.markdown,.opml,.docx" hidden/>
     <ContextMenu/><ContextMenu submenu/>
     {mode==="lite"&&<QuickSettings/>}
-    <WorkspaceDialogs native={native} desktop={windows} offline={offline} obsidian={!!obsidian}/>
+    <WorkspaceDialogs android={android} native={native} desktop={windows} offline={offline} obsidian={!!obsidian}/>
     <ElementNotes/>
     <PngExportDialog/>
     <WorkspacePrint/>

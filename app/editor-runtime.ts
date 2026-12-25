@@ -204,7 +204,7 @@ import {attachDesktopBridge,bindDesktopProject,cancelDesktopQuit,checkpointDeskt
 import {copyDesktopImage,desktopMaximized,isPracticeWindow,minimizeDesktopWindow,openNativeStickyLink,toggleDesktopMaximized} from "./desktop-bridge.ts";
 import {alternateCopyButtons,type DesktopFilePage} from "./react/workspace-ui.ts";
 import type {DesktopOpen,DesktopPreferenceChange,DesktopRecovery,DesktopSavedProject,DesktopSaveMode} from "./desktop-bridge.ts";
-import {isAndroidApp,saveAndroidFile} from "./android-files.ts";
+import {saveAndroidFile} from "./android-files.ts";
 import {isMacApp,readNativeClipboard,saveMacFile,writeNativeClipboard,writeNativeText} from "./native-clipboard.ts";
 import {abortOnEither} from "../platform/abort-signal.ts";
 import type {MindMapExportFormat} from "./mindmap-export.ts";
@@ -272,8 +272,8 @@ const headerPopovers=root.querySelectorAll<HTMLElement>(".header-popover");
 const desktopMenus=Array.from(root.querySelectorAll<HTMLDetailsElement>("[data-desktop-menu]"));
 const tableOptions=required("table-options"),tablePicker=required("table-picker");
 const mainDock=required("main-tools"),creationTools=required("creation-tools"),creationToggle=required("toggle-creation");
-const phoneView=isAndroidApp()?window.matchMedia("(max-width: 720px), (max-height: 500px)"):undefined;
-const compactTools=phoneView??window.matchMedia("(max-width: 800px), (max-width: 900px) and (any-pointer: coarse)");
+const phoneView=ui.phoneView;
+const compactTools=window.matchMedia("(max-width: 800px), (max-width: 900px) and (any-pointer: coarse)");
 const touchLayout=window.matchMedia("(any-pointer:coarse)");
 const compactProperties=window.matchMedia("(max-width: 760px), (max-height: 520px)");
 const topToolSelector=".windows-workspace :is(#mind-tools,#ink-tools,#path-tools)";
@@ -316,7 +316,7 @@ listen(window,"storage",event=>{
   ui.shortcuts.set(new Shortcuts(previous.platform,previous.apple,event.newValue));
 });
 const segmentPicker=required<HTMLInputElement>("path-segment");
-const fitButton=required<HTMLButtonElement>("fit"),redoButton=required<HTMLButtonElement>("redo");
+const fitButton=ui.android?null:required<HTMLButtonElement>("fit"),redoButton=required<HTMLButtonElement>("redo");
 const bridgePage=source.kind==="cli";
 const embeddedProject=source.kind==="local"?source.embeddedProject:undefined;
 const portable=source.kind==="local"?source.portable:undefined;
@@ -324,33 +324,33 @@ const obsidian=portable?.obsidian;
 const nativeWorkspace=usesNativeWorkspace(source);
 // The single-file editor shares Windows controls, never its filesystem or window bridge.
 const windows=nativeWorkspace&&usesWindowsProjectFiles();
-const desktop=windows||ui.offline;
-const workbench=nativeWorkspace||desktop||!!obsidian;
-const panelUI=__DESKTOP_LAYOUT__&&desktop?desktopPanelSession(workspaceRoot,lifetime.signal):undefined;
-const desktopProperties=desktop?new DesktopProperties(required("desktop-property-scopes"),mindPanelFields,required("property-geometry-slot")):undefined;
-const propertyHost=desktop?mindPanelFields:inspector;
-const android=isAndroidApp();
+const android=ui.android;
+const desktopShell=!!desktopFileCenter;
+let desktop=desktopShell&&!ui.phone.read();
+const panelUI=__DESKTOP_LAYOUT__&&ui.desktop?desktopPanelSession(workspaceRoot,lifetime.signal):undefined;
+const propertyPanel=desktopShell?new DesktopProperties(required("desktop-property-scopes"),mindPanelFields,required("property-geometry-slot")):undefined;
+let desktopProperties=desktop?propertyPanel:undefined;
+let propertyHost=desktop?mindPanelFields:inspector;
 const mac=nativeWorkspace&&isMacApp();
 const nativeWrite=android||mac?writeNativeClipboard:undefined;
 let localPlace=android?tr("此设备"):tr("此浏览器");
 let viewportPaused=false;
 const nativeWindow=window as Window&{__MGCANVAS_MINIMIZED__?:boolean};
 const newNativeWindow=nativeWorkspace&&isNewNativeWindow();
-let untitledBoardId:string|undefined;
 function emptyBoard():BoardDocument{
-  untitledBoardId=allocateId("board");
+  const untitledBoardId=allocateId("board");
   return {schemaVersion:1,id:untitledBoardId,theme:"paper",assets:{},objects:{},order:[]};
 }
 let practice=windows&&isPracticeWindow()?createBookSwapPractice():undefined;
 const practiceTarget=root.querySelector<HTMLElement>("#practice-target");
 let centerPracticeOnOpen=Boolean(practice);
-const startingBoard=practice?.document??(desktop||newNativeWindow||android||lite()&&!bridgePage?emptyBoard():demo);
-ui.patch("project-new",{hidden:!desktop&&!android&&(!lite()||bridgePage||!!portable)});
+const standalone=embeddedProject!==undefined||!!document.querySelector("script[data-mgcanvas-editor]");
+const startingBoard=practice?.document??(windows||standalone||newNativeWindow||android||lite()&&!bridgePage?emptyBoard():demo);
+ui.patch("project-new",{hidden:bridgePage||!!portable});
 ui.patch("file-recovery",{hidden:windows||!!portable});
 for(const id of ["desktop-open","desktop-save-as","desktop-legacy-open"])ui.patch(id,{hidden:!windows});
 if(obsidian)ui.patch("project-open",{hidden:true});
 else if(portable)ui.patch("desktop-save-as",{hidden:false});
-ui.patch("desktop-settings-open",{hidden:!workbench});
 function syncImportLabel(){if(windows)ui.patch("project-open",{caption:tr("导入为副本…"),title:tr("导入为未命名画板"), "aria-label":tr("导入为副本")});}
 syncImportLabel();
 let liveCommands: Awaited<ReturnType<typeof attachBridge>>|undefined;
@@ -384,12 +384,12 @@ let desktopAutoNamed=false,desktopAutomaticName:string|undefined;
 const workbenchTitle=document.title;
 function updateProjectHeading(){
   const stem=projectNames.fileName?.replace(/\.(mgcanvas|json)$/i,"").trim();
-  const fallback=editor.doc.id===demo.id?demoTitle:workbench||android||untitledBoardId===editor.doc.id?tr("未命名"):editor.doc.id;
+  const fallback=editor.doc.id===demo.id?demoTitle:tr("未命名");
   const name=(desktopAutoNamed&&stem)||projectNames.title||stem||fallback;
   ui.patch("project-title",{caption:name,title:name});
   const fileLabel=desktopFileId&&stem||name;
   if(desktop)ui.patch("desktop-rename",{caption:fileLabel});
-  if(workbench)document.title=fileLabel+" · "+workbenchTitle;
+  document.title=fileLabel+" · "+workbenchTitle;
 }
 updateProjectHeading();
 const currentBoardTitle=()=>ui.control("project-title").read().caption||editor.doc.id;
@@ -401,7 +401,7 @@ const ink=new InkInput();
 listen(window,"storage",event=>{
   if(event.key===pressureStorageKey||event.key===null)ui.inkPressure.set(parsePressureSettings(event.newValue));
   if(event.key===latexStorageKey||event.key===null)ui.latex.set(parseLatexSettings(event.newValue));
-  if(!desktop&&(event.key===dockStorageKey||event.key===null))ui.dockPreferences.set(parseDockPreferences(event.newValue));
+  if(!ui.desktop&&(event.key===dockStorageKey||event.key===null))ui.dockPreferences.set(parseDockPreferences(event.newValue,ui.android));
 });
 const paths=new PathInput(editor);
 let inkArmed=false,fingerInk=false,inkGeneration:symbol|undefined;
@@ -510,8 +510,8 @@ const formatBar=new TextFormatBar(viewport,inspector,redo=>{
 },shortcuts);
 formatBar.bindEditor(editor);
 function syncFormatBarMode(){
-  if(!desktopProperties)return;
-  formatBar.showPropertySection=lite()?undefined:key=>desktopProperties.show(key)&&openMindPanel();
+  const properties=desktopProperties;
+  formatBar.showPropertySection=lite()||!properties?undefined:key=>properties.show(key)&&openMindPanel();
   formatBar.root.style.removeProperty("left");
   formatBar.root.style.removeProperty("top");
   formatBar.root.style.removeProperty("max-width");
@@ -1158,7 +1158,7 @@ function closeMindPanel(restoreFocus=true){
 }
 ui.on("toggle-mind-properties","click",()=>{if(!closeMindPanel())openMindPanel();});
 ui.on("close-mind-properties","click",()=>closeMindPanel());
-if(desktop){
+if(desktopShell){
   ui.on("property-lock","click",()=>{if(!localSelection())changeObjectLocks(!editor.selectionLocked);});
   ui.on("property-parent","click",()=>{
     if(editor.selectionLocked||editor.busy||textOverlay.active||reopening)return;
@@ -1535,10 +1535,10 @@ function updateSelectionControls(change?:ChangeSet) {
             if(topic)keepTopicVisible(topic.box);
           },
           copyMarkdown:ref=>void copyAsMarkdown(ref.mapId,ref.topicId),toMarkdown:id=>convertMarkdownObject(id,"markdown"),
-          selectMap:workbench?ref=>{
+          selectMap:ref=>{
             exitMind();editor.select(ref.mapId);
             if(outlineEditor.active)outlineEditor.focus();else canvas.focus({preventScroll:true});
-          }:undefined});
+          }});
       inspectorDraft=properties;sections.push(...properties.sections);
     }
     if(inspectorDraft&&!inside.contains(inspectorDraft.form))inside.append(inspectorDraft.form);
@@ -1598,7 +1598,7 @@ function updateSelectionControls(change?:ChangeSet) {
     inside.append(info);pages.push({key:"selection",label:tr("选区"),parts:[info]});
   }
   const hasDesktopFields=desktopProperties&&pages.some(section=>section.parts.some(part=>!part.hidden));
-  if(hasDesktopFields){
+  if(desktopProperties&&hasDesktopFields){
     const focused=document.activeElement instanceof HTMLElement&&mindPanel.contains(document.activeElement)?document.activeElement:undefined;
     const map=item?.kind==="mindmap"&&!batchTopics?item:undefined;
     const topic=map&&focusedMapTopic(map);
@@ -1807,7 +1807,7 @@ function updateStatus() {
     !savedHint&&!saving&&!importBusy&&!reopening&&!unopenedLocalBoard&&!calendarStatus;
   const label=copyHint?(editor.history.revision?chromeText.unsaved:chromeText.portable):
     caption.startsWith(chromeText.fileSaved)?chromeText.saved:caption.startsWith(chromeText.recoveryAutosaved)?chromeText.recoveryOnly:caption;
-  ui.patch("status",{caption,title:caption,"data-workspace":recovery?.state,"data-save-label":desktop?label:undefined});
+  ui.patch("status",{caption,title:caption,"data-workspace":recovery?.state,"data-save-label":android?caption:desktop?label:undefined});
   if(!savedHint)ui.patch("mind-workbench-status",{hidden:true,caption:""});
   const warning=diskNotice??desktopSaveError??desktopRenameHint??(journal?.error?chromeText.autosaveFailed+journal.error:journal?.fallback?chromeText.recoverySaved+journal.fallback:
     savedHint?.includes(chromeText.failed)?savedHint:undefined);
@@ -1818,13 +1818,13 @@ function updateStatus() {
       caption:diskNotice??desktopSaveError??(journal?.error?chromeText.autosaveFailed+journal.error:
         failure||savedHint?.includes(chromeText.saveFailed)||savedHint?.includes(chromeText.saveAsFailed)?caption:undefined)});
   }
-  if(workbench||android)ui.patch("canvas-notice",{hidden:!notice,caption:notice});
+  ui.patch("canvas-notice",{hidden:!notice,caption:notice});
   ui.patch("save",{disabled:Boolean(reopening||ink.drawing||(bridgePage?!liveCommands:windows?
     storageRead==="checking"||saving||importBusy:portable?saving||importBusy:android?choosingDesktopFile||importBusy:!canSaveLocally())),
     ...(bridgePage||windows?{title:chromeText.saveFile,"aria-label":chromeText.saveFile}:{})});
   const switching=reopening||Boolean((windows||portable)&&saving);
   const labeled=Boolean(alternates.length&&selected);
-  ui.patch("open",{hidden:ui.offline&&!recoveryChoices.length,disabled:switching||storageRead==="checking"||!selected,caption:labeled?copyLabels[selected!]:chromeText.reopen,
+  ui.patch("open",{hidden:!windows&&!recoveryChoices.length,disabled:switching||storageRead==="checking"||!selected,caption:labeled?copyLabels[selected!]:chromeText.reopen,
     title:labeled?chromeText.openLocal+copyLabels[selected!]:chromeText.currentLocal});
   for(const [index,button] of alternateCopyButtons.entries()){
     const slot=alternates[index];
@@ -1942,7 +1942,6 @@ function updateChrome() {
   const mindSelection=mindDockSelection();
   const multiLabel=multiSelect?chromeText.finishMulti:chromeText.multi;
   ui.patch("tool-multi",{selected:multiSelect,caption:multiSelect?chromeText.done:chromeText.multi,title:multiLabel,"aria-label":multiLabel});
-  ui.patch("compact-multi",{selected:multiSelect,title:multiLabel,"aria-label":multiLabel});
   setPressed("tool-select",!multiSelect&&editor.tool==="select"&&!drawing&&!inkArmed&&!textArmed&&!flow.mode&&!mind.armed&&(desktop||!mind.active));
   const hand=editor.tool==="hand"&&!textArmed;
   setPressed("tool-hand",hand);
@@ -3120,7 +3119,7 @@ ui.on("quick-theme","change",event=>chooseTheme(parseTheme((event.target as HTML
 for(const [mode] of themes)ui.on("theme-"+mode,"change",event=>{
   if((event.target as HTMLInputElement).checked)chooseTheme(mode);
 });
-if(desktop){
+if(desktopShell){
   ui.on("desktop-theme-toggle","click",()=>chooseTheme(activeTheme==="dark"?"light":"dark"));
 }
 listen(themeMedia,"change",()=>{if(themePreference==="system")updateTheme();});
@@ -3538,7 +3537,8 @@ function captureCanvas(event:PointerEvent){
   catch{cancelPointer(event);}
 }
 // The corner handle starts a regular object drag. Dragging inside the grid selects cells.
-if(desktop)listen(viewport,"pointerdown",event=>{
+if(desktopShell)listen(viewport,"pointerdown",event=>{
+  if(!desktop)return;
   if(event.button!==0||!(event.target instanceof Element)||!event.target.closest(".table-whole"))return;
   const table=tables.table;
   if(!table||!wholePathMode()||editor.busy||editor.selectionLocked||reopening)return;
@@ -4782,7 +4782,7 @@ function finishForControl(event:Event){
   }
   if(event.target instanceof Node&&(formatBar.root.contains(event.target)||inspector.contains(event.target)))return;
   if(!textOverlay.active||desktop&&reopening)return;
-  if(event.target instanceof Node&&(fitButton.contains(event.target)||redoButton.contains(event.target)||
+  if(event.target instanceof Node&&(fitButton?.contains(event.target)||redoButton.contains(event.target)||
     desktop&&required("desktop-theme-toggle").contains(event.target))){
     if(event.type==="pointerdown")event.preventDefault();
     return;
@@ -5645,7 +5645,6 @@ function toggleMultiSelect(){
   multiSelect=next;updateChrome();invalidate();canvas.focus({preventScroll:true});
 }
 ui.on("tool-multi","click",toggleMultiSelect);
-ui.on("compact-multi","click",toggleMultiSelect);
 function activateSelectionTool(){setInkMode(false);exitMind();setFlowMode();armText(false);editor.setTool("select");}
 function selectBoardObjects(){activateSelectionTool();editor.selectAll();}
 function copyBoardMarkdown(){
@@ -6306,7 +6305,6 @@ for(const popover of headerPopovers){
   const disclosure=popover.parentElement as HTMLDetailsElement;
   const summary=disclosure.querySelector("summary")!;
   const close=()=>{summary.focus({preventScroll:true});disclosure.open=false;};
-  if(disclosure.id==="diagnostics")ui.on("view-settings-close","click",close);
   listen(disclosure,"keydown",event=>{
     if(event.key!=="Escape"||event.defaultPrevented||event.isComposing||!disclosure.open)return;
     event.preventDefault();close();
@@ -6320,9 +6318,6 @@ for(const popover of headerPopovers){
   listen(disclosure,"toggle",()=>{
     if(disclosure.open&&compactProperties.matches)formatBar.close();
     invalidate();
-  });
-  if(disclosure.id==="file-history")ui.on(disclosure.id,"click",event=>{
-    if(disclosure.open&&event.target instanceof Element&&event.target.closest("button"))close();
   });
 }
 function setCreationTools(open:boolean,restoreFocus=false){
@@ -6353,7 +6348,8 @@ ui.on("creation-tools","click",event=>{
 listen(workspaceRoot,"click",event=>{
   if(!(event.target instanceof Element)||!event.target.closest("#main-tools,[data-layout-zone] .tool"))return;
   const selector=desktop?"button[aria-pressed]":"#tool-mind,#tool-connect";
-  if(event.detail>0&&event.target.closest(selector))canvas.focus({preventScroll:true});
+  // Moving focus before React handles the table button would close the compact picker.
+  if(event.detail>0&&event.target.closest(selector)&&!creationOpen())canvas.focus({preventScroll:true});
 });
 listen(mainDock,"keydown",event=>{
   if(event.key==="Escape"&&creationOpen()){
@@ -7584,7 +7580,6 @@ function trustedCanvasClipboard(event:ClipboardEvent,copyOnly=false):boolean{
   return event.isTrusted&&event.cancelable&&!event.defaultPrevented&&event.target===canvas&&canvasClipboardReady(copyOnly);
 }
 function showCanvasNotice(message:string){
-  if(!workbench&&!android)return;
   clearTimeout(noticeTimer);
   temporaryNotice=message;
   noticeTimer=setTimeout(()=>{temporaryNotice=undefined;updateStatus();},4000);
@@ -7954,7 +7949,7 @@ if(startupPreferences){
     }).catch(()=>{});
   }
 }
-if(desktop){
+if(windows||ui.offline){
   let launching=false;
   ui.on("practice-start","click",async()=>{
     if(ui.offline){newBrowserBoard(true);return;}
@@ -8121,15 +8116,21 @@ async function refreshDesktopDrafts(){
   }
 }
 function openDesktopSettings(page:"appearance"|"save"="appearance"){
-  if(!workbench||desktopSettings.open||closingDesktop||reopening)return;
+  if(desktopSettings.open||closingDesktop||reopening)return;
   textOverlay.finishOutside(null);if(textOverlay.active)return;
   if(windows)readDesktopCloseMode();
   ui.patch("desktop-settings-status",{hidden:true});
-  present(()=>ui.settingsPage.set(page));
+  present(()=>{
+    if(android)ui.androidMenuPage.set("tablet-settings");
+    ui.settingsPage.set(page);
+  });
   desktopSettings.showModal();
 }
+if(android)listen(desktopSettings,"close",()=>{
+  if(ui.androidMenuPage.read()==="tablet-settings"&&!desktopSettings.open)ui.androidMenuPage.set("menu");
+});
 listen(desktopSettings,"click",event=>{
-  if(!workbench||event.target!==desktopSettings)return;
+  if(event.target!==desktopSettings)return;
   const bounds=desktopSettings.getBoundingClientRect();
   if(event.clientX<bounds.left||event.clientX>=bounds.right||event.clientY<bounds.top||event.clientY>=bounds.bottom)desktopSettings.close();
 });
@@ -8143,15 +8144,11 @@ function openSettings(){
   if(creationOpen())setCreationTools(false);
   for(const disclosure of root.querySelectorAll<HTMLDetailsElement>(".header-disclosure[open]"))disclosure.open=false;
   if(!lite()){
-    if(workbench)openDesktopSettings();
-    else if(android)openPhoneSettings?.();
-    else{
-      required<HTMLDetailsElement>("diagnostics").open=true;
-      required("diagnostics-toggle").focus({preventScroll:true});
-    }
+    if(ui.phone.read())openPhoneSettings?.();
+    else openDesktopSettings();
     return;
   }
-  const id=workbench?"desktop-settings-open":android&&workspaceRoot.hasAttribute("data-phone")?"phone-menu-open":"diagnostics-toggle";
+  const id=ui.phone.read()?"phone-menu-open":"desktop-settings-open";
   ui.compactSettings.set(required(id));
 }
 function switchWorkspaceMode(){
@@ -8178,7 +8175,7 @@ function switchWorkspaceMode(){
     ui.settingsPage.set(undefined);
     ui.mode.set(next);
   });
-  ui.patch("project-new",{hidden:!desktop&&!android&&(!lite()||bridgePage||!!portable)});
+  ui.patch("project-new",{hidden:bridgePage||!!portable});
   syncFormatBarMode();
   layoutController?.refreshMode();
   if(!lite()&&componentDock.pinned&&!panelUI&&!componentDrawer)openInteractions(false,"restore");
@@ -8199,7 +8196,7 @@ ui.on("desktop-save-as","click",()=>{
 });
 ui.on("desktop-rename","keydown",()=>canvas.focus({preventScroll:true}));
 ui.on("desktop-rename","blur",event=>{
-  if(!desktop||closingDesktop||reopening||!(event.target instanceof HTMLInputElement))return;
+  if(!windows&&!ui.offline||closingDesktop||reopening||!(event.target instanceof HTMLInputElement))return;
   const name=desktopFileStem(event.target.value);
   if(!name){
     showCanvasNotice(tr("请输入有效的 Windows 文件名，最多 110 个字符。"));
@@ -8860,7 +8857,21 @@ if(phoneView){
     invalidate();
   });
   const syncPhone=()=>{
-    workspace.toggleAttribute("data-phone",phoneView.matches);
+    if(ui.phone.read()===phoneView.matches)return;
+    desktopFileCenter?.close();
+    for(const menu of desktopMenus)menu.open=false;
+    ui.compactSettings.set(undefined);
+    desktop=!phoneView.matches;
+    desktopProperties?.clear();
+    desktopProperties=desktop?propertyPanel:undefined;
+    propertyHost=desktop?mindPanelFields:inspector;
+    tables.setDesktop(desktop);
+    formatBar.inspectorOpen=false;
+    formatBar.close();
+    present(()=>ui.phone.set(phoneView.matches));
+    topControls=root.querySelectorAll<HTMLElement>(topSelector);
+    bottomControls=root.querySelectorAll<HTMLElement>(bottomSelector);
+    syncFormatBarMode();updateSelectionControls();syncMindPanel();updateChrome();updateStatus();
     // A tablet keyboard can cross the phone height breakpoint during a search.
     if(sheet.open&&ui.androidMenuPage.read()==="menu")sheet.close();
     if(creationOpen())setCreationTools(false);
@@ -8873,11 +8884,10 @@ if(phoneView){
     textOverlay.finishOutside(null);
     if(textOverlay.active)return;
     dismissArrange();setCreationTools(false);formatBar.close();
-    const fromMenu=mode==="settings"&&phoneView!.matches;
-    sheet.dataset.page=fromMenu?"menu":mode;
-    sheet.setAttribute("aria-label",mode==="menu"||fromMenu?tr("菜单"):tr("设置"));
+    sheet.dataset.page="menu";
+    sheet.setAttribute("aria-label",tr("菜单"));
     present(()=>{
-      ui.androidMenuPage.set(mode==="menu"?"menu":fromMenu?"settings":"tablet-settings");
+      ui.androidMenuPage.set(mode);
       ui.patch("phone-object-actions",{hidden:!(editor.selectedIds.length||mind.selected)});
       ui.patch("phone-copy",{disabled:!editor.selectedIds.length});
     });
@@ -8886,10 +8896,7 @@ if(phoneView){
     required("phone-menu-close").focus({preventScroll:true});
   }
   bindMenuTap(required("phone-menu-open"),"#phone-menu-open");
-  bindMenuTap(required("file-history").querySelector("summary")!,"summary");
   ui.on("phone-menu-open","click",()=>showPhoneMenu("menu"));
-  ui.on("tablet-settings-open","click",openSettings);
-  ui.on("diagnostics-toggle","click",openSettings);
   ui.on("phone-menu-settings","click",()=>{overviewScroll=menuContent.scrollTop;sheet.close();openSettings();});
   openPhoneSettings=()=>showPhoneMenu("settings");
   const returnFromSettings=()=>{
@@ -8958,7 +8965,7 @@ if(phoneView){
   },{once:true});
 }
 
-if(workbench){
+{
   const fileActions=new Set(["open-project","save","desktop-save-as","project-open","project-export","project-export-editable","project-export-markdown","reopen-local","desktop-legacy-open",
     "project-export-png","project-export-html","project-print","mind-import-file",...mindExportFormats.map(format=>"mind-export-"+format)]);
   const actions=new Set([...fileActions,"tool-image","project-new","practice-start","desktop-settings-open","desktop-drafts-open","view-options","fit","zoom-in","zoom-out","zoom-reset","undo","redo","window-close"]);
@@ -8982,7 +8989,7 @@ if(workbench){
     ui.dispatch(id,"click",event??new Event("click"));
   }
   if(nativeWorkspace)listen(window,"mgcanvas-menu",event=>runWorkbenchCommand(event.detail));
-  if(desktop&&desktopFileCenter){
+  if(desktopFileCenter){
     const fileCenter=desktopFileCenter;
     let fileCenterTrigger:HTMLElement|undefined;
     function toggleFileCenter(trigger:HTMLElement,page:DesktopFilePage){

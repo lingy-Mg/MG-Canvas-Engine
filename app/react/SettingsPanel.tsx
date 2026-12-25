@@ -30,8 +30,8 @@ function SettingsFooter({native,lite}:{native:boolean;lite:boolean}){
   </div>;
 }
 
-export function SettingsPanel({surface,showProject=true}:{surface:SettingsSurface;showProject?:boolean}){
-  const native=surface==="windows"||surface==="native"||surface==="offline",web=surface==="web";
+export function SettingsPanel({surface,showProject=true,phone=false}:{surface:SettingsSurface;showProject?:boolean;phone?:boolean}){
+  const native=!phone;
   const ui=useWorkspace(),active=useView(ui.settingsPage);
   // An embedded desktop dialog can run on Windows or Linux as well as macOS.
   const fieldSurface=surface==="native"&&!ui.shortcuts.read().apple?"web":surface;
@@ -44,7 +44,7 @@ export function SettingsPanel({surface,showProject=true}:{surface:SettingsSurfac
   const [value,setValue]=useState(""),query=value.trim();
   const all=deferred?undefined:settingsFor(surface);
   const pages=useMemo(()=>!all?[]:draftsOnly?recoverySettings(all):all,[all,draftsOnly]);
-  const titleId=web?"view-settings-title":native?"desktop-settings-title":"phone-settings-title";
+  const titleId=native?"desktop-settings-title":"phone-settings-title";
   const selected=pages.find(page=>page.id===active)??pages[0];
   const visible=useMemo(()=>visibleSettings(pages,ready?selected.id:undefined,query),[pages,selected,ready,query]);
 
@@ -70,7 +70,7 @@ export function SettingsPanel({surface,showProject=true}:{surface:SettingsSurfac
   },[active,query,ready]);
   useLayoutEffect(()=>{
     if(deferred){loaded.current.clear();setValue("");return;}
-    const host=search.current!.closest<HTMLElement>(web?"details":"dialog")!;
+    const host=search.current!.closest<HTMLElement>("dialog")!;
     const focusSearch=(event:globalThis.KeyboardEvent)=>{
       if(!host.hasAttribute("open")||event.isComposing||event.keyCode===229||event.defaultPrevented)return;
       if((event.ctrlKey||event.metaKey)&&!event.altKey&&event.key.toLowerCase()==="f"){
@@ -78,31 +78,27 @@ export function SettingsPanel({surface,showProject=true}:{surface:SettingsSurfac
       }
     };
     const sync=()=>{
-      if(host.hasAttribute("open")){
-        if(web&&!ui.settingsPage.read())ui.settingsPage.set("appearance");
-        return;
-      }
+      if(host.hasAttribute("open"))return;
       loaded.current.clear();
       setValue("");
       ui.settingsPage.set("appearance");
       body.current!.scrollTop=0;
       body.current!.querySelectorAll("details[open]").forEach(el=>el.removeAttribute("open"));
     };
-    const event=web?"toggle":"close";
-    host.addEventListener(event,sync);
+    host.addEventListener("close",sync);
     host.addEventListener("keydown",focusSearch,true);
     return ()=>{
-      host.removeEventListener(event,sync);
+      host.removeEventListener("close",sync);
       host.removeEventListener("keydown",focusSearch,true);
     };
-  },[web,ui,deferred]);
+  },[ui,deferred]);
   useLayoutEffect(()=>{
-    if(deferred||!value||web)return;
+    if(deferred||!value)return;
     const dialog=search.current!.closest("dialog")!;
     const cancel=(event:Event)=>{event.preventDefault();clear();};
     dialog.addEventListener("cancel",cancel,true);
     return ()=>dialog.removeEventListener("cancel",cancel,true);
-  },[!!value,web,deferred]);
+  },[!!value,deferred]);
 
   function keyDown(event:KeyboardEvent){
     if(event.nativeEvent.isComposing||event.keyCode===229||event.defaultPrevented)return;
@@ -130,12 +126,11 @@ export function SettingsPanel({surface,showProject=true}:{surface:SettingsSurfac
   // The workspace exposes these live outputs before the first settings visit.
   if(deferred)return <div className="settings-layout" data-surface={surface}><SettingsFooter key="footer" native={native&&showProject} lite={lite}/></div>;
   return <div className="settings-layout" data-surface={surface} data-recovery={draftsOnly||undefined} onKeyDownCapture={keyDown}>
-    <h2 id={titleId} className="settings-title">{native&&<BrandMark/>}{web?tr("视图设置"):tr("设置")}</h2>
+    <h2 id={titleId} className="settings-title">{native&&<BrandMark/>}{tr("设置")}</h2>
     {native&&<div className="settings-close">
       <button type="button" className="icon-button" aria-label={tr("关闭设置")}
         onClick={event=>event.currentTarget.closest("dialog")?.close()}><HeaderGlyph name="close"/></button>
     </div>}
-    {web&&<Control as="button" id="view-settings-close" className="icon-button settings-close" type="button" aria-label={tr("关闭视图设置")}><HeaderGlyph name="close"/></Control>}
     <div className="settings-search" hidden={draftsOnly}>
       <HeaderGlyph name="search"/>
       <input ref={search} type="search" aria-label={tr("搜索设置")} aria-keyshortcuts="Control+f Meta+f" placeholder={tr("搜索设置")}

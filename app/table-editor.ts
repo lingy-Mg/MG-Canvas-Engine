@@ -68,21 +68,22 @@ export class CanvasTables{
   private menuTable?:TableObject;
   private area?:ScreenArea;
   private nativeWrite?:import("./native-clipboard.ts").NativeWrite;
-  private desktop:boolean;
+  private desktop=false;
+  setDesktop(desktop:boolean){
+    this.desktop=desktop;
+    const whole=this.controls.whole;
+    whole.title=desktop?tr("选择整表，拖动可移动表格"):tr("选择整张表格");
+    whole.setAttribute("aria-label",desktop?tr("选择整表"):tr("选择整张表格"));
+  }
 
   constructor(editor:EditorSession,overlay:TextOverlay,canvas:HTMLCanvasElement,mount:HTMLElement,refresh:()=>void,report:(message:string)=>void,nativeWrite?:import("./native-clipboard.ts").NativeWrite,desktop=false){
-    this.desktop=desktop;
     this.nativeWrite=nativeWrite;
     this.editor=editor;this.overlay=overlay;this.canvas=canvas;this.refresh=refresh;this.report=report;
     const view=this.view=objectEditingView(mount);
     this.root=view.layer.querySelector<HTMLElement>(".table-controls")!;
     this.highlight=this.root.querySelector<HTMLElement>(".table-selection")!;this.menu=this.root.querySelector<HTMLElement>(".table-axis-menu")!;
     this.controls=Object.fromEntries(Array.from(this.root.querySelectorAll<HTMLButtonElement>("[data-table-action]"),b=>[b.dataset.tableAction,b])) as Record<TableAction,HTMLButtonElement>;
-    if(desktop){
-      const whole=this.controls.whole;
-      whole.title=tr("选择整表，拖动可移动表格");
-      whole.setAttribute("aria-label",tr("选择整表"));
-    }
+    this.setDesktop(desktop);
     view.tableActions(action=>{
       if(action==="addRow"||action==="addCol")this.append(action==="addRow"?"row":"col");
       else if(action==="whole"){this.select();this.focusCanvas();}

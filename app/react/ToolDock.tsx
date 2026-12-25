@@ -114,7 +114,7 @@ function PhoneQuickTools(){
   const [count,setCount]=useState(0);
   useLayoutEffect(()=>{
     const group=host.current,dock=group?.closest("#main-tools");
-    const workspace=dock?.closest(".android-workspace"),add=dock?.querySelector<HTMLButtonElement>("#toggle-creation");
+    const workspace=dock?.closest("[data-android]"),add=dock?.querySelector<HTMLButtonElement>("#toggle-creation");
     if(!group||!dock||!workspace||!add)return;
     const reserved=[...dock.querySelectorAll("#tool-select,#tool-hand,#tool-multi"),add];
     const measure=()=>{
@@ -142,19 +142,18 @@ function PhoneQuickTools(){
   </div>;
 }
 
-function PhoneCanvasCommand({command,label,icon=command,initiallyDisabled=false}:{
-  command:"undo"|"redo"|"zoom-out"|"zoom-in"|"fit";label:string;icon?:string;initiallyDisabled?:boolean;
+function PhoneCanvasCommand({command,label}:{
+  command:"undo"|"redo";label:string;
 }){
   const ui=useWorkspace(),{disabled}=useView(ui.control(command));
   return <button id={"phone-"+command} type="button" className="workspace-command" aria-label={label}
-    title={label} disabled={disabled??initiallyDisabled} onClick={event=>ui.dispatch(command,"click",event.nativeEvent)}>
-    <HeaderGlyph name={icon}/>
+    title={label} disabled={disabled??true} onClick={event=>ui.dispatch(command,"click",event.nativeEvent)}>
+    <HeaderGlyph name={command}/>
   </button>;
 }
 
 function PhoneCanvasChrome(){
-  const ui=useWorkspace(),zoom=useView(ui.control("zoom-read")).caption;
-  const {hidden}=useActiveDock();
+  const ui=useWorkspace(),{hidden}=useView(ui.dockPreferences);
   const title=useView(ui.control("project-title")).caption??tr("画板");
   const status=useView(ui.control("status"));
   return <>
@@ -171,23 +170,18 @@ function PhoneCanvasChrome(){
           </span>
         </span>
       </Control>
-      <div id="phone-zoom" className="phone-canvas-controls" role="group" aria-label={tr("缩放")} data-canvas-top>
-        <PhoneCanvasCommand command="zoom-out" label={tr("缩小")} icon="minus"/>
-        <output id="phone-zoom-read" aria-label={tr("当前缩放比例")}>{zoom??"100%"}</output>
-        <PhoneCanvasCommand command="zoom-in" label={tr("放大")} icon="plus"/>
-        <PhoneCanvasCommand command="fit" label={tr("适合窗口")}/>
-      </div>
     </div>
     <div id="phone-history" className="phone-canvas-controls" role="group" aria-label={tr("编辑历史")} hidden={hidden.includes("history")} data-canvas-bottom>
-      <PhoneCanvasCommand command="undo" label={tr("撤销")} initiallyDisabled/>
-      <PhoneCanvasCommand command="redo" label={tr("重做")} initiallyDisabled/>
+      <PhoneCanvasCommand command="undo" label={tr("撤销")}/>
+      <PhoneCanvasCommand command="redo" label={tr("重做")}/>
     </div>
   </>;
 }
 
 export function ToolDock({phoneMenus=false}:{phoneMenus?:boolean}){
   const ui=useWorkspace(),{hidden}=useActiveDock(),lite=useView(ui.mode)==="lite";
-  const creationLabel=ui.desktop?tr("更多"):tr("创作工具");
+  const phone=useView(ui.phone);
+  const creationLabel=ui.desktop||ui.android&&!phone?tr("更多"):tr("创作工具");
   const empty=creationSections.flat().every(tool=>hidden.includes(tool.id));
   return (
 <>
@@ -276,9 +270,9 @@ export function ToolDock({phoneMenus=false}:{phoneMenus?:boolean}){
       {phoneMenus&&<PhoneQuickTools/>}
       <Control as="button" id="toggle-creation" className="tool" type="button" aria-expanded={empty?undefined:false}
         aria-controls={empty?undefined:"creation-tools"} aria-haspopup={empty?"dialog":undefined} title={empty?tr("自定义底部工具栏"):creationLabel}>
-        {empty?<HeaderGlyph name="sliders"/>:phoneMenus?<HeaderGlyph name="plus"/>:
+        {empty?<HeaderGlyph name="sliders"/>:phone?<HeaderGlyph name="plus"/>:
           <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.4"/><rect x="14" y="3" width="7" height="7" rx="1.4"/><rect x="3" y="14" width="7" height="7" rx="1.4"/><path d="M17.5 14v7m-3.5-3.5h7"/></svg>}
-        <span>{empty?tr("自定义"):phoneMenus?tr("添加"):creationLabel}</span>
+        <span>{empty?tr("自定义"):phone?tr("添加"):creationLabel}</span>
       </Control>
       <CreationTools/>
       <Control as="button" id="tool-element-notes" className="tool" type="button" disabled aria-controls="element-note-editor" hidden={hidden.includes("element-notes")}>
@@ -294,7 +288,7 @@ export function ToolDock({phoneMenus=false}:{phoneMenus?:boolean}){
           <span>{tr("重做")}</span>
         </Control>
       </div>
-      {!phoneMenus&&<CustomizeDock/>}
+      {!phone&&<CustomizeDock/>}
     </DockRail>
     <TableOptions/>
     <CalendarSurface/>

@@ -20,7 +20,7 @@ def read(page):
 
 
 def settings(page):
-    page.locator("#desktop-settings-open:visible, #diagnostics-toggle:visible").click()
+    page.locator("#desktop-settings-open").click()
     select = page.locator("#workspace-language")
     expect(select).to_be_visible()
     assert select.locator("option").all_text_contents() == ["简体中文", "English"]
@@ -34,7 +34,7 @@ def switch(page, language):
     labels = ("Inline note", "Floating card") if language == "en" else ("无框旁注", "悬浮卡片")
     for mode, label in zip(("margin", "card"), labels):
         expect(page.locator("#note-style-" + mode)).to_have_accessible_name(label)
-    page.locator("#view-settings-close:visible, #desktop-settings .settings-close button:visible").click()
+    page.locator("#desktop-settings .settings-close button").click()
 
 
 def check(browser, url):
@@ -100,10 +100,8 @@ def check(browser, url):
         history_action(page, "undo")
         page.keyboard.press("Escape")
         page.locator("#tool-interactions").click()
-        if not offline:
-            expect(page.locator("#component-shelf")).to_contain_text("Checkbox")
-            page.locator("#component-shelf .mc-dock-toggle").click()
         drawer = page.locator("#component-drawer")
+        expect(drawer).to_contain_text("Checkbox")
         search = drawer.locator("input[type=search]:visible")
         search.fill("checkbox")
         expect(drawer.locator(".mc-control-entry:visible").first).to_be_visible()
@@ -112,11 +110,9 @@ def check(browser, url):
         expect(drawer).to_be_visible()
         expect(search).to_have_value("checkbox")
         expect(drawer).to_contain_text("复选")
-        if not offline:
-            expect(drawer.locator(".mc-dock-toggle")).to_have_attribute("aria-label", "切换到底部横条")
+        expect(drawer.locator(".mc-close")).to_have_accessible_name("关闭")
         switch(page, "en")
-        if not offline:
-            expect(drawer.locator(".mc-dock-toggle")).to_have_attribute("aria-label", "Dock at bottom")
+        expect(drawer.locator(".mc-close")).to_have_accessible_name("Close")
         assert drawer.locator("header").evaluate("el => el.scrollWidth <= el.clientWidth + 1")
         drawer.locator(".mc-close").click()
         assert "/english.js" not in requests

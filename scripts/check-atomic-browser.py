@@ -254,6 +254,10 @@ def markdown_controls(browser, url):
         expect(page.locator("#canvas")).to_be_visible()
         cards["check_document_layout"](page, lambda: toolbar["ticks"](page))
         add_card(page, "## 编辑说明\n核对正文中的关键文字。\n- 更新会议纪要\n- 确认最终版本")
+        # Collapse the shared properties panel to exercise the inline formatting strip.
+        if page.locator("#mind-quick-panel").is_visible():
+            page.locator("#toggle-mind-properties").click()
+            expect(page.locator("#mind-quick-panel")).to_be_hidden()
         page.locator("#canvas").press("F2")
         expect(page.locator(".markdown-field")).to_be_focused()
         toolbar["check_markdown_toolbar"](page)

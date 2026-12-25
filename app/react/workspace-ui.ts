@@ -74,6 +74,10 @@ export class WorkspaceUI {
   readonly dockPreferences:ViewState<DockSettings>;
   readonly desktop:boolean;
   readonly offline:boolean;
+  readonly windows:boolean;
+  readonly android:boolean;
+  readonly phoneView?:MediaQueryList;
+  readonly phone:ViewState<boolean>;
   customizeInterface(){
     if(this.lite())return;
     if(this.desktop)this.dispatch("customize-interface","click",new Event("click"));
@@ -88,9 +92,13 @@ export class WorkspaceUI {
   constructor(platform:ShortcutPlatform="web"){
     this.shortcuts=new ViewState(loadShortcuts(platform));
     this.offline=platform==="offline";
+    this.windows=platform==="desktop";
+    this.android=platform==="android";
+    if(this.android)this.phoneView=window.matchMedia("(max-width: 720px), (max-height: 500px)");
+    this.phone=new ViewState(!!this.phoneView?.matches);
     this.desktop=(platform==="desktop"||this.offline)&&typeof __DESKTOP_LAYOUT__!=="undefined"&&__DESKTOP_LAYOUT__;
     // Windows loads the active workspace snapshot separately from the preset library.
-    this.dockPreferences=new ViewState<DockSettings>(this.desktop?{hidden:[],order:[],layouts:[]}:loadDockPreferences());
+    this.dockPreferences=new ViewState<DockSettings>(this.desktop?{hidden:[],order:[],layouts:[]}:loadDockPreferences(this.android));
   }
   readonly shareButton=new ViewState<{caption:string;active?:boolean;panel?:ReactNode}>({caption:tr("共享")});
   readonly frameMeter=new ViewState<FrameMeterView|undefined>(undefined);

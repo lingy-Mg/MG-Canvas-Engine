@@ -102,9 +102,13 @@ function parseLayout({hidden,order}:Record<string,unknown>):DockLayout{
 }
 
 export const dockStorageKey="mg-canvas:workspace-dock";
-export function parseDockPreferences(raw:string|null):DockSettings{
+export function defaultDockLayout(android:boolean):DockLayout{
+  return {hidden:android?["history"]:[],order:[]};
+}
+export function parseDockPreferences(raw:string|null,android=false):DockSettings{
   let value:unknown;
-  try{if(raw)value=JSON.parse(raw);}catch{/* Unreadable preferences fall back to the full dock. */}
+  try{if(raw)value=JSON.parse(raw);}catch{/* Fall back to the platform defaults. */}
+  if(!isRecord(value)&&!Array.isArray(value))return {...defaultDockLayout(android),layouts:[]};
   // Earlier versions stored just the array of hidden keys.
   const data:Record<string,unknown>=isRecord(value)?value:{hidden:value};
   const layouts:SavedDockLayout[]=[],names=new Set<string>();
@@ -117,9 +121,9 @@ export function parseDockPreferences(raw:string|null):DockSettings{
   }
   return {...parseLayout(data),layouts};
 }
-export function loadDockPreferences():DockSettings{
-  try{return parseDockPreferences(window.localStorage.getItem(dockStorageKey));}
-  catch{return parseDockPreferences(null);}
+export function loadDockPreferences(android=false):DockSettings{
+  try{return parseDockPreferences(window.localStorage.getItem(dockStorageKey),android);}
+  catch{return parseDockPreferences(null,android);}
 }
 export function saveDockPreferences(settings:DockSettings):boolean{
   try{window.localStorage.setItem(dockStorageKey,JSON.stringify(settings));return true;}

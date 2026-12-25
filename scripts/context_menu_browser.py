@@ -99,9 +99,11 @@ def verify_context_menus(context, url):
         expect(button("删除整个分组")).to_be_visible()
         assert menu.bounding_box()["height"] < 400
         button("统一字体…").click()
-        expect(page.locator("#inspector")).to_be_visible()
+        panel = page.locator("#mind-quick-panel")
+        expect(panel).to_be_visible()
         page.keyboard.press("Escape")
-        expect(canvas).to_be_focused()
+        expect(panel).to_be_hidden()
+        expect(page.locator("#toggle-mind-properties")).to_be_focused()
     canvas.press("Control+Shift+l")
     canvas.press("Shift+F10")
     expect(button("剪切")).to_be_disabled()

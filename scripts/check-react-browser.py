@@ -16,7 +16,7 @@ import xml.etree.ElementTree as ET
 import zipfile
 
 from playwright.sync_api import expect, sync_playwright
-from workspace_browser_controls import open_header_disclosure, open_menu_group, open_object_menu, open_object_section
+from workspace_browser_controls import open_menu_group, open_object_menu, open_object_section
 from project_test_utils import project_payload
 from markdown_math_browser import verify_latex_switches, verify_markdown_math
 from shared_workspace_browser import verify_shared_workbench
@@ -56,7 +56,7 @@ def verify_calendar(context, url):
     page.locator("#tool-calendar").click()
     x, y = 235, 160
     page.mouse.click(x, y)
-    page.get_by_role("button", name="日历", exact=True).first.click()
+    expect(page.locator("#mind-quick-panel")).to_be_visible()
     page.locator('[name="calendar-month"]').fill("2024-02")
     page.locator('[name="calendar-week-start"]').select_option("0")
     page.locator('[name="calendar-weekends"]').click()
@@ -230,13 +230,11 @@ def verify_calendar(context, url):
     assert current()["entries"] == before["entries"]
     before = current()
     assert before["holidays"] == {"2024-02-10":"新春","2024-02-29":"纪念日"}
-    open_header_disclosure(page, "file-history")
     with page.expect_download() as exported:
-        page.locator("#project-export").click()
+        export_action(page, "project-export").click()
     reopen(exported.value.path().read_bytes())
     assert current() == before
-    open_header_disclosure(page, "file-history")
-    page.locator("#project-export-png").click()
+    export_action(page, "project-export-png").click()
     dialog = page.get_by_role("dialog", name="导出画板为 PNG")
     dialog.get_by_role("combobox", name="导出倍率").select_option("1")
     with page.expect_download() as png:
@@ -244,6 +242,7 @@ def verify_calendar(context, url):
     w, h = png_size(png.value.path().read_bytes())
     assert w >= cal["width"] and h >= cal["height"]
     page.set_viewport_size({"width": 420, "height": 735})
+    page.evaluate("() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
     page.locator("#toggle-creation").click()
     page.locator("#tool-table").click()
     page.locator("#tool-calendar").click()
@@ -356,7 +355,7 @@ def verify_element_notes(context, url):
     wire.click()
     expect(inline).to_be_hidden()
     assert objects()["send"]["note"] == "准备复核\n第二行" and objects()["wire"] == before["wire"]
-    page.locator("#undo").click()
+    page.locator("#desktop-history [data-workbench-command=undo]").click()
     assert objects() == before
     menu = open_object_menu(page, source=send)
     menu.get_by_role("menuitem", name="添加备注…").click()
@@ -403,10 +402,10 @@ def verify_element_notes(context, url):
     short_bubble.press("Enter")
     expect(field).to_be_focused()
     field.press("Escape")
-    page.locator("#undo").click()
+    page.locator("#desktop-history [data-workbench-command=undo]").click()
     assert objects()["send"] == before["send"]
     expect(short_bubble).to_have_count(0)
-    page.locator("#redo").click()
+    page.locator("#desktop-history [data-workbench-command=redo]").click()
     assert objects()["send"]["note"] == "补充凭据\n三天内回传"
 
     open_object_menu(page, source=wire).get_by_role("menuitem", name="添加备注…").click()
@@ -497,9 +496,8 @@ def verify_element_notes(context, url):
     expect(field).to_have_value("材料记录 71")
     close.click()
     outline.get_by_role("button", name="脑图", exact=True).click()
-    open_header_disclosure(page, "file-history")
     with page.expect_download() as exported:
-        page.locator("#project-export").click()
+        export_action(page, "project-export").click()
     saved = exported.value.path().read_bytes()
     reopen(saved)
     reopened = objects()
@@ -529,18 +527,18 @@ def verify_element_notes(context, url):
     }
     notes.get_by_role("button", name="关闭备注").click()
     page.set_viewport_size({"width": 1200, "height": 800})
-    page.locator("#undo").click()
+    page.locator("#desktop-history [data-workbench-command=undo]").click()
     assert objects() == reopened
     # Switching the workspace preference keeps both the note and its position through editing.
     reopen(json.dumps({"format": "mg-canvas.project", "version": 3, "id": "note-styles", "objects": [
         {"id": "send", "kind": "shape", "at": {"x": 0, "y": 0}, "label": "提交", "note": "补充凭据\n三天内回传"}
     ]}).encode())
     for style in ("card", "margin"):
-        open_header_disclosure(page, "diagnostics")
+        page.locator("#desktop-settings-open").click()
         choices = page.get_by_role("radiogroup", name="备注样式")
         expect(choices.get_by_role("radio", name="无框旁注")).to_be_checked(checked=style == "card")
         choices.get_by_role("radio", name="悬浮卡片" if style == "card" else "无框旁注").check()
-        page.locator("#view-settings-close").click()
+        page.locator("#desktop-settings .settings-close button").click()
         expect(page.locator("#viewport")).to_have_attribute("data-note-style", style)
         assert page.evaluate("localStorage.getItem('mg-canvas:workspace-note-style')") == style
         expect(short_bubble.locator("svg")).to_be_visible(visible=style == "card")
@@ -561,7 +559,7 @@ def verify_element_notes(context, url):
         field.press("Escape")
         page.mouse.move(5, 5)
         expect(short_bubble).to_have_text("补充凭据…")
-        expect(page.locator("#undo")).to_be_disabled()
+        expect(page.locator("#desktop-history [data-workbench-command=undo]")).to_be_disabled()
     assert not errors, errors
     page.close()
 
@@ -591,7 +589,7 @@ def verify_flow_images(context, url):
     original, link = selection()
     open_object_menu(page, source=layer)
     menu = open_menu_group(page, "文字与图片")
-    expect(page.locator("#text-format-bar")).to_be_hidden()
+    expect(menu).to_be_visible()
     svg = b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 40"><rect width="80" height="40" fill="#d21f57"/></svg>'
     with page.expect_file_chooser() as chooser:
         menu.get_by_role("menuitem", name="添加节点图片…", exact=True).click()
@@ -605,9 +603,8 @@ def verify_flow_images(context, url):
       for (let i=0; i<data.length; i+=4) if(data[i]===210 && data[i+1]===31 && data[i+2]===87) return true;
       return false;
     }""")
-    open_header_disclosure(page, "file-history")
     with page.expect_download() as export:
-        page.locator("#project-export-editable").click()
+        export_action(page, "project-export-editable").click()
     saved = export.value.path().read_bytes()
     reopened = json.loads(saved)
     assert base64.b64decode(reopened["assets"][0]["base64"]) == svg
@@ -619,8 +616,7 @@ def verify_flow_images(context, url):
     assert selection() == [original, link]
     canvas.press("Control+z")
     assert selection()[0].get("assetId")
-    open_header_disclosure(page, "file-history")
-    page.locator("#project-export-png").click()
+    export_action(page, "project-export-png").click()
     dialog = page.get_by_role("dialog", name="导出画板为 PNG")
     dialog.get_by_role("combobox", name="导出倍率").select_option("4")
     with page.expect_download() as export:
@@ -651,7 +647,7 @@ def verify_html_export(browser, url):
             "buffer": json.dumps(fixture).encode(),
         })
         expect(page.locator("#status")).to_contain_text("项目已打开")
-        page.locator("#diagnostics-toggle").click()
+        page.locator("#desktop-settings-open").click()
         page.locator('[data-settings-page="canvas"]').click()
         choices = page.get_by_role("radiogroup", name="绘图风格")
         expect(choices.get_by_role("radio")).to_have_count(10)
@@ -659,13 +655,13 @@ def verify_html_export(browser, url):
         choices.get_by_role("radio", name="手绘").check()
         expect(page.locator("#theme-dark")).to_be_checked()
         page.keyboard.press("Escape")
-        page.locator("#undo").click()
-        open_header_disclosure(page, "diagnostics")
+        page.locator("#desktop-history [data-workbench-command=undo]").click()
+        page.locator("#desktop-settings-open").click()
         page.locator('[data-settings-page="canvas"]').click()
         expect(page.locator("#drawing-theme-paper")).to_be_checked()
         page.keyboard.press("Escape")
-        page.locator("#redo").click()
-        open_header_disclosure(page, "diagnostics")
+        page.locator("#desktop-history [data-workbench-command=redo]").click()
+        page.locator("#desktop-settings-open").click()
         page.locator('[data-settings-page="canvas"]').click()
         expect(page.locator("#drawing-theme-sketch")).to_be_checked()
         for style in ["轻线白板", "蓝墨手稿", "黑白印刷", "彩色直角", "柔雾彩色", "钢笔淡彩", "荧光手账", "工程蓝图"]:
@@ -678,8 +674,7 @@ def verify_html_export(browser, url):
         page.keyboard.press("Escape")
         doc["theme"] = "blueprint"
         with page.expect_download() as result:
-            open_header_disclosure(page, "file-history")
-            page.locator("#project-export").click()
+            export_action(page, "project-export").click()
         saved = project_payload(result.value.path().read_bytes())
         assert saved["document"] == doc
         layer = page.locator('#layers [data-id="hidden"]')
@@ -688,9 +683,8 @@ def verify_html_export(browser, url):
         layer.click(button="right")
         open_menu_group(page, "图层与排列")
         page.get_by_role("menuitem", name="隐藏此层").click()
-        open_header_disclosure(page, "file-history")
         with page.expect_download() as result:
-            page.locator("#project-export-html").click()
+            export_action(page, "project-export-html").click()
         assert result.value.suggested_filename == "只读示例.html"
         html = Path(temp) / result.value.suggested_filename
         result.value.save_as(html)
@@ -824,8 +818,7 @@ def verify_png_export(context, url):
     submit = dialog.get_by_role("button", name="导出…")
 
     def open_export():
-        open_header_disclosure(page, "file-history")
-        page.locator("#project-export-png").click()
+        export_action(page, "project-export-png").click()
         expect(scale).to_be_focused()
 
     open_export()
@@ -1411,6 +1404,27 @@ def verify_dock_customization(context, url):
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.goto(url)
+    if page.locator("#workspace.windows-workspace").count():
+        # The browser now uses the same layout editor and local presets as the desktop.
+        import importlib
+        layout = importlib.import_module("check-desktop-layout")
+        peer = context.new_page()
+        peer.goto(url)
+        layout.verify_cancel(page, peer)
+        layout.open_settings(page)
+        layout.position(page, "theme", "topLeft")
+        layout.apply(page)
+        for current in (page, peer):
+            expect(layout.item(layout.zone(current, "topLeft"), "theme")).to_be_visible()
+        page.reload()
+        expect(layout.item(layout.zone(page, "topLeft"), "theme")).to_be_visible()
+        layout.open_settings(page)
+        layout.reset(page)
+        expect(peer.locator("[data-layout-zone]")).to_have_count(0)
+        peer.close()
+        assert not errors, errors
+        page.close()
+        return
     dock = page.locator("#main-tools")
     opener = dock.locator("#customize-dock")
     dialog = page.locator("#dock-settings")
@@ -1482,8 +1496,8 @@ def verify_dock_customization(context, url):
     expect(toggle).to_be_focused()
 
     page.set_viewport_size({"width": 1280, "height": 760})
-    page.locator("#diagnostics-toggle").click()
-    page.locator("#view-settings").get_by_role("searchbox").fill("工具栏")
+    page.locator("#desktop-settings-open").click()
+    page.locator("#desktop-settings").get_by_role("searchbox").fill("工具栏")
     page.locator(".settings-field[data-setting=dock] button").click()
     expect(option("labels")).not_to_be_checked()
     dialog.get_by_role("button", name="恢复默认", exact=True).click()
@@ -1519,7 +1533,7 @@ def verify_creation_settings(context, url):
     canvas = page.locator("#canvas")
     field = page.locator("textarea.card-input")
     point = {"x": 276, "y": 122}
-    settings = page.locator("#diagnostics-toggle")
+    settings = page.locator("#desktop-settings-open")
     choice = page.locator("#canvas-double-click")
     keep = page.locator("#keep-empty-text")
     def read():
@@ -1528,9 +1542,9 @@ def verify_creation_settings(context, url):
     def selected():
         return read()["objects"][0]["object"]
     def close_settings():
-        page.locator("#view-settings-close").click()
+        page.locator("#desktop-settings .settings-close button").click()
     expect(canvas).to_be_visible()
-    expect(page.locator("#view-settings [data-setting]")).to_have_count(0)
+    expect(page.locator("#desktop-settings [data-setting]")).to_have_count(0)
     original = read()
     canvas.dblclick(position=point)
     expect(field).to_be_focused()
@@ -1553,7 +1567,7 @@ def verify_creation_settings(context, url):
     assert read()["board"]["objectCount"] == original["board"]["objectCount"] + 1
     canvas.press("Control+z")
     settings.click()
-    page.locator("#view-settings").get_by_role("button", name="创作与输入").click()
+    page.locator("#desktop-settings").get_by_role("button", name="创作与输入").click()
     expect(choice).to_have_value("text")
     expect(keep).to_have_attribute("aria-checked", "false")
     choice.select_option("sticky")
@@ -1571,7 +1585,7 @@ def verify_creation_settings(context, url):
     field.press("Escape")
     source = selected()
     settings.click()
-    page.locator("#view-settings").get_by_role("button", name="创作与输入").click()
+    page.locator("#desktop-settings").get_by_role("button", name="创作与输入").click()
     page.locator(".creation-styles summary").click()
     page.locator("#save-creation-style").click()
     expect(page.locator("#reset-style-sticky")).to_be_visible()
@@ -1583,8 +1597,8 @@ def verify_creation_settings(context, url):
     page.goto(url)
     canvas = page.locator("#canvas")
     field = page.locator("textarea.card-input")
-    page.locator("#diagnostics-toggle").click()
-    page.locator("#view-settings").get_by_role("button", name="创作与输入").click()
+    page.locator("#desktop-settings-open").click()
+    page.locator("#desktop-settings").get_by_role("button", name="创作与输入").click()
     expect(page.locator("#canvas-double-click")).to_have_value("sticky")
     expect(page.locator("#keep-empty-text")).to_have_attribute("aria-checked", "true")
     close_settings()
@@ -1612,8 +1626,8 @@ def verify_creation_settings(context, url):
         assert changed["height"] == note["height"] + (0 if side=="e" else round(dy/z))
         canvas.press("Control+z")
         assert selected() == note
-    page.locator("#diagnostics-toggle").click()
-    page.locator("#view-settings").get_by_role("button", name="创作与输入").click()
+    page.locator("#desktop-settings-open").click()
+    page.locator("#desktop-settings").get_by_role("button", name="创作与输入").click()
     page.locator(".creation-styles summary").click()
     page.locator("#reset-style-sticky").click()
     close_settings()
@@ -1760,13 +1774,13 @@ def verify_group_isolation(context, url):
     selection(*group)
     path.get_by_role("button", name="画布", exact=True).click()
     selection(*group, "standalone")
-    open_header_disclosure(page, "diagnostics")
+    page.locator("#desktop-settings-open").click()
     page.locator('[data-settings-page="interaction"]').click()
     expect(page.locator("#group-outside-opacity")).to_have_value("25")
     page.locator("#group-outside-opacity").press("End")
     expect(page.locator("#group-outside-opacity-readout")).to_have_text("100%")
     page.locator("#group-double-click").select_option("direct")
-    page.locator("#view-settings-close").click()
+    page.locator("#desktop-settings .settings-close button").click()
     canvas.dblclick(position=b)
     selection("b")
     expect(path).to_have_count(0)
@@ -2103,7 +2117,7 @@ def verify_grid_snap(context, url):
     page.goto(url)
     shots = ROOT / "dist/qa/grid"
     shots.mkdir(parents=True, exist_ok=True)
-    settings, close = page.locator("#diagnostics-toggle"), page.locator("#view-settings-close")
+    settings, close = page.locator("#desktop-settings-open"), page.locator("#desktop-settings .settings-close button")
     toggle = page.get_by_role("switch", name="网格对齐")
     settings.click()
     styles = page.locator('[data-settings-page="canvas"]')
@@ -2218,9 +2232,12 @@ def verify_layout_guides(context, url):
                                                     "buffer": json.dumps(fixture).encode()})
     expect(page.locator("#status")).to_contain_text("项目已打开")
     page.locator("#fit").click()
-    snap = page.locator("#drag-snap")
-    if snap.get_attribute("aria-pressed") != "true":
+    page.locator("#desktop-settings-open").click()
+    page.locator('[data-settings-page="interaction"]').click()
+    snap = page.locator("#settings-drag-snap")
+    if not snap.is_checked():
         snap.click()
+    page.keyboard.press("Escape")
     canvas, hint = page.locator("#canvas"), page.locator("#flow-help")
 
     def read():
@@ -2377,11 +2394,10 @@ def verify_topic_connect(context, url):
     first, second = page.evaluate(read, "connector")["objects"]
     assert second["from"] == step_anchor
     assert second["to"] == {**topic_anchor, "topicId": "branch", "portId": "west"}
-    page.locator("#undo").click()
+    page.locator("#desktop-history [data-workbench-command=undo]").click()
     assert [line["id"] for line in page.evaluate(read, "connector")["objects"]] == [first["id"]]
     with page.expect_download() as download:
-        open_header_disclosure(page, "file-history")
-        page.locator("#project-export").click()
+        export_action(page, "project-export").click()
     saved = download.value.path().read_bytes()
     page.once("dialog", lambda dialog: dialog.accept())
     picker.set_input_files({"name": "topic-reopen.mgcanvas", "mimeType": "application/json", "buffer": saved})
@@ -2397,7 +2413,12 @@ def verify_topic_connect(context, url):
         canvas.click(position=root, button="left" if key else "right")
         if key:
             page.keyboard.press(key)
+            # Delete on the central topic first promotes selection to the whole map.
+            assert page.evaluate(read, "mindmap")["objects"][0]["id"] == "map"
+            page.keyboard.press(key)
         else:
+            page.get_by_role("menuitem", name="选择整图", exact=True).click()
+            canvas.press("Shift+F10")
             page.get_by_role("menuitem", name="删除整张脑图", exact=True).click()
         assert page.evaluate(read, "mindmap")["objects"] == []
         step, = page.evaluate(read, "shape")["objects"]
@@ -2602,7 +2623,7 @@ def verify_native_shell(page):
     canvas.press("0")
     expect(ratio).to_have_text("100%")
 
-    expect(page.locator('#diagnostics, #view-settings, [data-workbench-command="view-options"]')).to_have_count(0)
+    expect(page.locator('#diagnostics, #desktop-settings, [data-workbench-command="view-options"]')).to_have_count(0)
     theme = page.locator("#desktop-theme-toggle")
     verify_windows_announcement(page)
     expect(theme).to_have_accessible_name("切换到浅色模式")

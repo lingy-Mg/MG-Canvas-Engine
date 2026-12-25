@@ -1,7 +1,7 @@
 import {tr} from "../i18n.ts";
 import {useLayoutEffect,useRef,useState,type KeyboardEvent} from "react";
 import {
-  applyDockPreset,sameDockLayout,dockGroups,dockPresets,dockTools,saveDockPreferences,setDockVisible,
+  applyDockPreset,defaultDockLayout,sameDockLayout,dockGroups,dockPresets,dockTools,saveDockPreferences,setDockVisible,
   type DockKey,type DockPreferences,type DockSettings,type SavedDockLayout,
 } from "../dock-preferences.ts";
 import {DockPreview} from "./DockPreview.tsx";
@@ -167,7 +167,7 @@ function DockEditor(){
       <button className="flat" type="button" onClick={()=>setHistory({steps:[saved,draft],at:1})}>{tr("保留当前草稿")}</button>
     </div>:failed&&<div role="alert">{tr("无法保存到本机。可选择仅在当前窗口应用。")}</div>}
     <footer>
-      <button type="button" className="flat" disabled={editing} onClick={()=>change({hidden:[],order:[]})}><HeaderGlyph name="history"/>{tr("恢复默认")}</button>
+      <button type="button" className="flat" disabled={editing} onClick={()=>change(defaultDockLayout(android))}><HeaderGlyph name="history"/>{tr("恢复默认")}</button>
       <button type="button" className="button" onClick={()=>dialog.current?.close()}>{tr("取消")}</button>
       <button type="button" className="button primary" disabled={editing||conflict} onClick={apply}>{failed?tr("仅本次应用"):tr("应用")}</button>
     </footer>

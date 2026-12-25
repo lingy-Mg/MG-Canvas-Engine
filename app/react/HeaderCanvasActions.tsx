@@ -1,7 +1,6 @@
 import {tr} from "../i18n.ts";
 import {Control,useView,useWorkspace} from "./Controls.tsx";
 import {HeaderGlyph} from "./GlyphLibrary.tsx";
-import {SettingsPanel} from "./SettingsPanel.tsx";
 export {HeaderGlyph} from "./GlyphLibrary.tsx";
 
 export function ZenButton(){
@@ -16,48 +15,6 @@ export function FullscreenButton(){
     aria-label={label} title={label} aria-pressed={active}>
     <HeaderGlyph name={active?"exit-fullscreen":"fullscreen"}/>
   </Control>;
-}
-
-export function HeaderCanvasActions({android}:{android:boolean}){
-  const lite=useView(useWorkspace().mode)==="lite";
-  return <div className="header-canvas-actions" role="group" aria-label={tr("画布")}>
-    <div id="view-zoom" className="header-zoom" role="group" aria-label={tr("缩放")}>
-      <Control as="button" id="zoom-out" className="workspace-command" aria-label={tr("缩小")} title={tr("缩小")} type="button"><HeaderGlyph name="minus"/></Control>
-      <Control as="button" id="fit" className="workspace-command header-fit" type="button" aria-label={tr("回到内容")} aria-describedby="zoom-read" title={tr("回到内容")}>
-        <HeaderGlyph name="fit"/><Control as="span" id="zoom-read">100%</Control>
-      </Control>
-      <Control as="button" id="zoom-in" className="workspace-command" aria-label={tr("放大")} title={tr("放大")} type="button"><HeaderGlyph name="plus"/></Control>
-    </div>
-    <Control as="button" id="drag-snap" className="workspace-command" type="button" aria-label={tr("拖动对齐与等距吸附")} aria-pressed="false" title={tr("移动时对齐或等距，拖边柄和角点时匹配宽高。移动时按 Shift 吸附中心线，按 Alt / Option 暂停吸附")}>
-      <HeaderGlyph name="snap"/><span className="header-command-label">{tr("吸附")}</span>
-    </Control>
-    <Control as="button" id="toggle-layers" className="workspace-command" type="button" aria-label={tr("图层")} title={tr("图层")} aria-controls="layers-panel" aria-expanded="false">
-      <HeaderGlyph name="layers"/><span className="header-command-label">{tr("图层")}</span>
-    </Control>
-    <Control as="button" id="compact-multi" className="workspace-command" type="button" aria-label={tr("多选")} title={tr("多选")}>
-      <HeaderGlyph name="select"/>
-    </Control>
-    {android?<Control as="button" id="diagnostics-toggle" className="workspace-command" type="button"
-      title={tr("设置")} aria-label={tr("设置")} aria-controls={lite?"quick-settings":"phone-menu"}>
-      <HeaderGlyph name="settings"/><span className="header-command-label">{tr("设置")}</span>
-    </Control>:<><ZenButton/><FullscreenButton/><WorkspaceViewMenu/></>}
-  </div>;
-}
-
-function WorkspaceViewMenu(){
-  const ui=useWorkspace(),quick=useView(ui.compactSettings),lite=useView(ui.mode)==="lite";
-  return <details id="diagnostics" className="header-disclosure" name="workspace-header">
-    <summary id="diagnostics-toggle" className="workspace-command" title={tr("设置")} aria-label={tr("设置")} aria-controls={lite?"quick-settings":"view-settings"}
-      aria-expanded={lite?!!quick:undefined} onClick={e=>{
-        if(!lite)return;
-        e.preventDefault();ui.dispatch("quick-open","click",e.nativeEvent);
-      }}>
-      <HeaderGlyph name="settings"/><span className="header-command-label">{tr("设置")}</span>
-    </summary>
-    <div id="view-settings" className="header-popover header-view-settings workspace-overlay" role="group" aria-labelledby="view-settings-title">
-      <SettingsPanel surface="web"/>
-    </div>
-  </details>;
 }
 
 export function FrameMeterDisplay(){

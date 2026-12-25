@@ -1,14 +1,16 @@
 import {tr} from "../i18n.ts";
-import {Control} from "./Controls.tsx";
+import {Control,useView,useWorkspace} from "./Controls.tsx";
 import {HeaderGlyph} from "./GlyphLibrary.tsx";
 import {SettingsPanel} from "./SettingsPanel.tsx";
 import {GanttDialog} from "./GanttDialog.tsx";
 import {TimelineDialog} from "./TimelineDialog.tsx";
 
-export function WorkspaceDialogs({native,desktop,offline,obsidian=false}:{native:boolean;desktop:boolean;offline:boolean;obsidian?:boolean}){
+export function WorkspaceDialogs({native,desktop,offline,obsidian=false,android=false}:{android?:boolean;native:boolean;desktop:boolean;offline:boolean;obsidian?:boolean}){
+  const tabletSettings=useView(useWorkspace().androidMenuPage)==="tablet-settings";
   return <>
     <dialog id="desktop-settings" className="workspace-dialog workspace-overlay canvas-settings" aria-labelledby="desktop-settings-title">
-      {(native||offline||obsidian)&&<SettingsPanel surface={offline?"offline":desktop?"windows":"native"} showProject={!obsidian}/>}
+      {tabletSettings&&<SettingsPanel surface="android" showProject={false}/>}
+      {!android&&<SettingsPanel surface={offline?"offline":desktop?"windows":native||obsidian?"native":"web"} showProject={!obsidian}/>}
     </dialog>
     {native&&<dialog id="native-project-picker" className="workspace-dialog" aria-labelledby="native-project-picker-title">
       <div className="workspace-dialog-heading"><h2 id="native-project-picker-title">{tr("打开工程")}</h2></div>
