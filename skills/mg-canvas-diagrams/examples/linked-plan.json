@@ -1,0 +1,18 @@
+[
+  {"op":"theme","theme":"paper"},
+  {"op":"mindmap","id":"plan","rootId":"root","x":140,"y":138,"layout":"right","markdown":"# 冬季书市"},
+  {"op":"addTopic","id":"plan","topicId":"root","newId":"invite","relation":"child","text":"嘉宾邀请"},
+  {"op":"addTopic","id":"plan","topicId":"root","newId":"site","relation":"child","text":"展馆布置"},
+  {"op":"create","value":{"id":"contact","kind":"shape","shape":"rect","at":{"x":528,"y":106},"width":176,"height":64,"rotation":0,"cornerRadius":12,"fill":"#DBEAFE","stroke":"#2563EB","label":"嘉宾邀请"}},
+  {"op":"addDownstream","id":"contact","nodeId":"confirm","connectorId":"reply"},
+  {"op":"update","id":"confirm","fields":{"label":"确认席位"}},
+  {"op":"create","value":{"id":"schedule","kind":"gantt","at":{"x":0,"y":308},"width":1056,"height":308,"rotation":0,"title":"筹备排期","tasks":[
+    {"id":"guests","text":"嘉宾邀请","owner":"程欢","date":"2026-12-10","endDate":"2026-12-14","progress":60},
+    {"id":"seats","text":"确认席位","date":"2026-12-15","predecessors":["guests"]},
+    {"id":"setup","text":"展馆布置","date":"2026-12-16","endDate":"2026-12-18","predecessors":["seats"]}
+  ]}},
+  {"op":"create","value":{"id":"month","kind":"calendar","at":{"x":1122,"y":0},"width":836,"height":616,"rotation":0,"month":"2026-12","weekStart":1,"weekends":true,"lines":3,"accent":"#1E6783","entries":{"2026-12-10":"✓ 🔵 核对名单","2027-01-04":"复盘书市"},"holidays":{"2026-12-10":"筹备会","2026-12-19":"开幕"}}},
+  {"op":"taskLink","id":"schedule","key":"guests","action":"bind","targetId":"plan","targetKey":"invite","keep":"source"},
+  {"op":"taskLink","id":"plan","key":"invite","action":"bind","targetId":"contact","targetKey":"node","keep":"source"},
+  {"op":"taskLink","id":"plan","key":"invite","action":"calendar","targetId":"month","day":"2026-12-10"}
+]

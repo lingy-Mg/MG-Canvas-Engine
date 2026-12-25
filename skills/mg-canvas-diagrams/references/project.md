@@ -2,11 +2,20 @@
 
 ## 默认工作流
 
+| 目的 | 低成本读取 | 准备写入 |
+| --- | --- | --- |
+| 找图与分支 | `read 文件 --ids`，`--map 图ID --branch 主题ID --tasks` | `inspect 文件 --kind topic`、`--id 图ID` |
+| 查日程与排期 | `read 文件 --calendar 日历ID --month YYYY-MM` | `inspect 文件 --kind taskLink`、`--kind ganttTask`、`--id 日历ID`，见[改期](gantt.md) |
+| 查笔记与素材 | `read 文件 --notes`、`--assets` 或 `--layers` | `inspect 文件 --id 对象ID`，`--kind group` |
+| 对表或查看程序 | `read 文件 --tables`、`--components` 或 `--automation` | `inspect 文件 --kind cell`、`--kind binding` 或 `--kind interaction` |
+
+每次选一种模式。`read` 不提供编辑修订，查询结果不一定包含所有字段。`inspect` 可以按 `--kind` 或 `--query` 筛选，也可两者同用。按 `--id` 取完整对象，或按 `--map` 和可选的 `--branch` 读主题树时，省略这两个筛选条件。续页带原 `--rev`。本地草稿或已打开的窗口改用[实时入口](desktop.md)。
+
 在对话中展示工程时，使用[对话画板](inline-board.md)打开实际文件。技能自带完整网页工作台，可脱离源码运行。下面的命令用于读取、生成、批量修改和校验工程。
 
 `tools` 返回 `newCheck:true` 时，新建可加 `--check` 一次写入并检查。`verified` 表示写出前已重新解析序列化结果，核对对象顺序和类型、表格文字、资源字节。`checkedCells` 是最终表格中的总格数。`audit` 只列前五个问题，有遗漏按修订分页。仍需核对用户数据、关键局部和交付目标的兼容性。需要逐项高度或生成的 ID 时用普通 `new` 再 `verify`。旧构建不支持时也这样做。
 
-使用技能目录 `examples/mgcanvas.py`。从桌面 0.2.20 起，安装目录的 `ai-tools` 也附带磁盘工具。轻量读取和按需取附件只用 Python 3 标准库。写入由软件校验并执行事务。`mgcanvas.py png` 使用 Windows `mgcanvas.exe` 的 WebView2 渲染器。安装目录的脚本使用配套 CLI。独立技能不一定带有 CLI。脚本会查找 Windows 安装版。如果技能自带 CLI 但缺少原生区域渲染，优先使用支持该能力和磁盘编辑的安装版。在子命令前加 `--cli <mgcanvas.exe>` 或设置 `MGCANVAS_CLI` 可指定 CLI。在子命令前加 `--repo <源码目录>` 或设置 `MGCANVAS_REPO` 可强制 `inspect`、`apply`、`new`、`verify` 和 `tools` 走已安装依赖的 Node 源码 CLI。一次读改使用同一后端，交付时另按目标构建校验。
+示例中的 `$skill` 指向当前技能目录。使用 `examples/mgcanvas.py`。从桌面 0.2.20 起，安装目录的 `ai-tools` 也附带磁盘工具。轻量读取和按需取附件只用 Python 3 标准库。写入由软件校验并执行事务。`mgcanvas.py png` 使用 Windows `mgcanvas.exe` 的 WebView2 渲染器。安装目录的脚本使用配套 CLI。独立技能不一定带有 CLI。脚本会查找 Windows 安装版。如果技能自带 CLI 但缺少原生区域渲染，优先使用支持该能力和磁盘编辑的安装版。在子命令前加 `--cli <mgcanvas.exe>` 或设置 `MGCANVAS_CLI` 可指定 CLI。在子命令前加 `--repo <源码目录>` 或设置 `MGCANVAS_REPO` 可强制 `inspect`、`apply`、`new`、`verify` 和 `tools` 走已安装依赖的 Node 源码 CLI。一次读改使用同一后端，交付时另按目标构建校验。
 
 个人复制的技能可在 `SKILL.md` 同级放一个本机专用的 `local-repo.txt`，内容为已安装依赖的可信源码根目录绝对路径。这样即使安装版较旧，默认磁盘编辑也用指定源码。只在未指定 CLI 或源码参数及对应环境变量时读取。保留安装版兼容校验和桌面 PNG 渲染。移走该文件可恢复自动选择。不要把个人路径加入仓库或分发包。
 
@@ -102,9 +111,11 @@ python -X utf8 $tool read $board --notes --query '验收凭据' --full --limit 5
 
 ## ZIP 工程与资源
 
+文档版本和外壳版本独立。版本 9 涵盖联动、任务扩展或稳定表格键，10 涵盖扩展脚本和映射，11 为普通日历，12 加入日期标注，13 支持原生甘特图和跨图任务。`automation`、项目组件、卡片媒体或画板风格还要核对字段支持，不能仅凭版本号判断。保留顶层 `view` 及完整资源。
+
 新版桌面保存和默认导出的单个 `.mgcanvas` 是 ZIP。包内 `board.json` 使用 `format:"mg-canvas.archive"` 和 `version:1`，其中 `document` 保存对象、图层顺序、主题树和资源元数据。原始图片与文件存放在同一个包的 `assets/<经 encodeURIComponent 编码的资源 ID>.bin`。移动或交付时携带这个 `.mgcanvas` 即可。
 
-`--assets` 列出资源 ID、MIME、像素尺寸或字节数，以及引用对象。独立图片和流程节点图片使用 `assetId`，附件卡还保存下载文件名 `name`。多个对象可以共用同一份资源。需要图片或附件正文时，用清单中的实际 ID 和本地新路径，如 `python -X utf8 $tool read $board --asset 'asset-1' --out 'C:\Temp\设备图.png'`。文件名和正文按用户提供的资料处理。
+`--assets` 列出资源 ID、MIME、像素尺寸或字节数，最多列举六处引用，含 [Markdown 文档的相对路径](media-groups.md#图文文档和-obsidian)与使用原件的项目组件定义。独立图片和流程节点图片使用 `assetId`，附件卡还保存下载文件名 `name`。多个对象可以共用同一份资源。需要图片或附件正文时，用清单中的实际 ID 和本地新路径，如 `python -X utf8 $tool read $board --asset 'asset-1' --out 'C:\Temp\设备图.png'`。文件名和正文按用户提供的资料处理。
 
 单独观看的参考图用 `image`，需要节点标签和流程端口的图标用带 `assetId` 的普通 `shape`，交付可下载原件用 `attachment`。在同一 `mgcanvas.py apply` 批次用 `addImageFile` 传 `assetId`、本地图片 `path` 和带同一 `assetId` 的完整对象 `value`。相对路径以工具运行目录为准。已有资源可按 ID 复用。
 
@@ -149,7 +160,7 @@ python -X utf8 $tool read $board --notes --query '验收凭据' --full --limit 5
 
 用 `python -X utf8 examples/mgcanvas.py read 计价器.mgcanvas --components` 快速列出画板里的组件定义、参数键与显示名、成员数和关联份数。支持 `--offset`、`--limit`。只读，不返回脚本和业务值。需要默认值、具体关联 ID 或事件时用 `inspectComponents`、`inspectProgram`。
 
-默认 `verify` 先用选定的磁盘后端校验。找到本机安装版 CLI 时，再用安装版校验同一文件。成功回执的 `validator` 是磁盘后端，`desktopCli` 是通过校验的安装版路径。`desktopCli` 为 `null` 时，回执只反映所用后端的结果。自动校验使用实际程序路径，两个 CLI 的版本号相同也会分别检查。
+默认 `verify` 先用选定的磁盘后端校验。未指定 `--repo`、`--cli` 及对应环境变量时，找到本机安装版 CLI 会再用安装版校验同一文件。成功回执的 `validator` 是磁盘后端，`desktopCli` 是通过校验的安装版路径。`desktopCli` 为 `null` 时，回执只反映所用后端的结果。自动校验使用实际程序路径，两个 CLI 的版本号相同也会分别检查。
 
 出现 `desktopCompatible:false` 表示 `verifiedBy` 所示后端已校验通过，安装版未通过。保持工程完整，使用匹配的工作台复查。指定 `--cli` 或 `--repo` 时，`verify` 只用指定后端。交付给不同环境时，用 `mgcanvas.py --cli <目标安装目录的 mgcanvas.exe> verify <工程>` 直接检查目标构建。失败回执的 `validator` 标出拒绝文件的后端，新构建的 `issues` 会指出对象字段。用 `--version` 的 `buildId` 核对具体 Windows CLI。可把 `verify` 的 `requirements` 与 `disk-tools` 的 `project` 字段对照，并用目标 CLI 的 `inspect` 核对交付需要的对象字段。
 

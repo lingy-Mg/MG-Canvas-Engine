@@ -5,6 +5,7 @@ import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {test} from "node:test";
 import {fileURLToPath} from "node:url";
+import {marked} from "marked";
 import {AssetVault} from "../features/image-assets.ts";
 import {shapePreset} from "../features/flow.ts";
 import {readProjectInput, encodeProjectArchive} from "../platform/project-archive.ts";
@@ -522,6 +523,123 @@ assert not safe(dict(before,incomplete=True),report())
 function run(script: string, ...args: string[]) {
   return runPython(join(examples, script), ...args);
 }
+
+test("the portable skill resolves its own examples and references without a repository", () => {
+  const root = new URL("../skills/mg-canvas-diagrams/", import.meta.url);
+  const pages = new Set([new URL("SKILL.md", root).href]);
+  for (const page of pages) {
+    const source = readFileSync(new URL(page), "utf8");
+    marked.walkTokens(marked.lexer(source), token => {
+      if ((token.type !== "link" && token.type !== "image") || /^https?:/.test(token.href)) return;
+      const link = new URL(token.href, page);
+      link.hash = "";
+      assert.ok(link.href.startsWith(root.href) && existsSync(link), page + " → " + token.href);
+      if (link.pathname.endsWith(".md")) pages.add(link.href);
+    });
+  }
+});
+
+test("the linked plan keeps ordinary notes, labels and stable calendar keys separate through rescheduling", t => {
+  const folder = mkdtempSync(join(tmpdir(), "mg-skill-schedule-"));
+  t.after(() => rmSync(folder, {recursive: true, force: true}));
+  const file = join(folder, "书市.mgcanvas");
+  const cli = (...args: string[]) => {
+    const result = run("mgcanvas.py", "--repo", join(examples, "../../.."), ...args);
+    assert.equal(result.status, 0, result.stderr);
+    return JSON.parse(result.stdout);
+  };
+  const calendar = (...args: string[]) => cli("read", file, "--calendar", "month", ...args);
+  const created = cli("new", file, "--ops", join(examples, "linked-plan.json"), "--check");
+  assert.ok(created.verified && !created.audit.incomplete);
+  const linked = cli("inspect", file, "--kind", "taskLink", "--rev", created.revision);
+  assert.deepEqual(linked.entries.map(row => row.host).sort(), ["calendar", "gantt", "mindmap", "shape"]);
+  const first = calendar("--month", "2026-12", "--limit", "1");
+  assert.equal(first.total, 2);
+  assert.equal(first.nextOffset, 1);
+  const day = first.days[0], task = day.tasks[0];
+  assert.ok(task.linkId && task.key);
+  assert.ok(linked.entries.every(row => row.linkId === task.linkId && row.progress === 60));
+  assert.equal(calendar("--offset", "1").days[1].entries, "复盘书市");
+  assert.equal(calendar("--month", "2026-11").total, 0);
+  for (const flags of [["--month", "2026-12"], ["--calendar", "plan"], ["--calendar", "month", "--month", "2026-13"]])
+    assert.notEqual(run("mgcanvas.py", "read", file, ...flags).status, 0);
+
+  const guide = readFileSync(join(examples, "../references/gantt.md"), "utf8");
+  const steps = [...guide.matchAll(/```json\r?\n([\s\S]+?)```/g)].map(m => JSON.parse(m[1]));
+  const apply = (operations: unknown[], rev: string) => {
+    const ops = join(folder, "ops.json");
+    writeFileSync(ops, JSON.stringify(operations));
+    return cli("apply", file, "--rev", rev, "--ops", ops);
+  };
+  const moved = apply(steps[0], linked.revision);
+  const trial = apply(steps[1], moved.revision);
+  assert.equal(trial.changed, false);
+  assert.equal(trial.revision, moved.revision);
+  assert.equal(trial.results[0].count, 2);
+  const saved = apply(steps[2], trial.revision);
+  assert.equal(cli("verify", file).revision, saved.revision);
+  const rows = cli("inspect", file, "--kind", "ganttTask").entries;
+  assert.deepEqual(rows.map(row => row.date), ["2026-12-12", "2026-12-17", "2026-12-18"]);
+  assert.equal(rows[2].endDate, "2026-12-20");
+  assert.ok(cli("inspect", file, "--kind", "taskLink").entries.every(row =>
+    row.linkId === task.linkId && row.date === "2026-12-12" && row.endDate === "2026-12-16"));
+  const days = calendar().days;
+  assert.deepEqual(days[0], {date:"2026-12-10", entries:"✓ 🔵 核对名单", holiday:"筹备会", tasks:[]});
+  assert.deepEqual(days[1].tasks, [{...task, endDate:"2026-12-16"}]);
+  assert.equal(days[3].entries, "复盘书市");
+});
+
+test("asset lookup finds Markdown media in all formats and in unplaced project components", async t => {
+  const folder = mkdtempSync(join(tmpdir(), "mg-skill-markdown-"));
+  t.after(() => rmSync(folder, {recursive: true, force: true}));
+  const seed = readFileSync(join(examples, "field-note.mgcanvas"));
+  const {document, assets} = await readProjectInput(seed), vault = new AssetVault(assets);
+  const archive = await (await encodeProjectArchive(document, vault)).bytes();
+  const file = join(folder, "note.mgcanvas");
+  const read = (...args: string[]) => {
+    const result = run("mgcanvas.py", "read", file, ...args);
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout;
+  };
+  for (const content of [archive, seed, encodeProject(document, vault, undefined, "legacy")]) {
+    writeFileSync(file, content);
+    const listing = read("--assets");
+    assert.match(listing, /route .*directions .*图\/动线.svg/);
+    assert.match(listing, /guide-text .*directions .*路线.txt/);
+    assert.doesNotMatch(listing, /无对象引用|签到台/);
+  }
+  const out = join(folder, "路线.txt");
+  read("--asset", "guide-text", "--out", out);
+  assert.equal(readFileSync(out, "utf8"), "入口 → 签到台 → 主会场\n");
+  const {output} = await runDiskTool("apply", {arguments: {operationId:"keep", baseRevision:"rev", operations:[
+    {op:"defineComponent", id:"directions", name:"入场说明", generic:true},
+    {op:"remove", id:"directions"},
+  ]}}, archive);
+  const copy = await output!.bytes();
+  assert.equal((await readProjectInput(copy)).document.order.length, 0);
+  writeFileSync(file, copy);
+  const listing = read("--assets");
+  assert.match(listing, /route .*组件 入场说明/);
+  assert.match(listing, /guide-text .*组件 入场说明/);
+});
+
+test("the lightweight outline includes owners and partial progress from interaction work fields", t => {
+  const folder = mkdtempSync(join(tmpdir(), "mg-skill-work-"));
+  t.after(() => rmSync(folder, {recursive: true, force: true}));
+  const file = join(folder, "work.mgcanvas");
+  const seed = {format:"mg-canvas.project", version:3, id:"test", objects:[
+    {id:"plan", kind:"mindmap", origin:{x:0,y:0}, topics:[
+      {id:"root", text:"书市"},
+      {id:"send", parentId:"root", text:"寄出邀请", work:{owner:"程欢",stage:"active",progress:35}},
+    ]},
+  ]};
+  const {document} = decodeProject(JSON.stringify(seed));
+  assert.equal(document.schemaVersion, 9);
+  writeFileSync(file, JSON.stringify(seed));
+  const result = run("mgcanvas.py", "read", file, "--map", "plan", "--tasks");
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /程欢 · 35% · 寄出邀请/);
+});
 
 test("the skill creates an editable review board and queries effective branch status via the source CLI", t => {
   const folder = mkdtempSync(join(tmpdir(), "mg-skill-review-"));

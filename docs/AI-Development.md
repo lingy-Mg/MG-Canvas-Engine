@@ -1,0 +1,91 @@
+# 给开发 AI 的项目导航
+
+要生成或编辑用户的画板，请看[绘图技能](../skills/mg-canvas-diagrams/SKILL.md)和 [CLI 入口](AI-CLI.md)。本页用于修改软件。先读 [README](../README.md)、[根目录约定](../AGENTS.md)和改动目录的约定，然后按症状选一行，沿实际调用点和测试追踪。
+
+## 从哪里开始
+
+```powershell
+git status --short --branch
+git log -6 --oneline
+node --version
+npm run build
+npm run preview -- --file "docs/fixtures/Book-Swap.mgcanvas"
+```
+
+需要 Node.js 24.3+。首次使用或依赖变化后在根目录 `npm ci`。网页默认轻量模式，桌面和安卓平板共用工作台。需要创建高级对象时切到专业模式。浏览器改动后重跑 `npm run build` 并刷新同一网址。网页预览不会回写指定工程，验证保存时导出再重开。无界面的领域修改可以直接跑对应 Node 测试。
+
+复现时记录入口、原始工程或最小数据、模式、选中层级、缩放、动作和预期。有旧工程时复制到系统临时目录操作。用 `git log --oneline -- 路径` 找相邻修复，`git log -S "符号名" -- 目录` 查约束的来源。历史提案和冻结 HTML 只用于比对，当前实现看源码、测试和实际回执。上一轮设计里说“准备加入”的能力可能已经落地。
+
+## 按现象定位
+
+表中源码路径从仓库根目录起算。最后一列是 `tests/` 下的文件名，省略 `.test.ts`。例如 `node --test tests/task-links.test.ts tests/canvas-gantt.test.ts`。模块约定见 [app](../app/AGENTS.md)、[features](../features/AGENTS.md)、[core](../core/AGENTS.md)、[platform](../platform/AGENTS.md)。
+
+| 任务或现象 | 先看这里，再查调用处 | 回归入口 |
+| --- | --- | --- |
+| 顶栏、底栏、轻量或专业、菜单与窄屏 | `app/main.tsx` → `app/react/WorkspaceApp.tsx`、`DesktopWorkspaceChrome.tsx`、`ToolDock.tsx`。检查 `app/workspace-mode.ts` 与 `app/react/workspace-ui.ts` | `workspace-mode`、`workspace-design`、`desktop-layout`、`context-menu` |
+| 设置、快捷键、中文和英文、按钮停靠 | `app/settings-catalog.ts`、`app/canvas-preferences.ts`、`app/react/QuickSettings.tsx`、`SettingsPanel.tsx`。文案查 `app/english.ts` 和 `scripts/build-language.mjs`，[切换语言](Localization.md) | `settings-catalog`、`shortcuts`、`dock-preferences`、`language` |
+| 焦点、输入法、框选、拖动、自动避让、缩放 | `app/editor-runtime.ts` 查实际事件 → `session/editor.ts`、`session/resize.ts`、`session/drag-alignment.ts`、`features/avoidance.ts`。看预览和取消路径 | `session`、`drag-alignment`、`avoidance`、`canvas-navigation`、`node-edit-view` |
+| 分组隔离、锁定、隐藏、剪贴板 | `session/group-transform.ts`、`session/layer-locks.ts`、`session/layer-visibility.ts`、`features/clipboard.ts`、`platform/canvas-clipboard.ts` | `object-groups`、`flow-groups`、`layer-locks`、`layer-visibility`、`clipboard` |
+| 流程、自由连线、端口、Tab、Mermaid | `features/flow-input.ts`、`flow-keyboard.ts`、`flow-ports.ts`、`flow-route.ts` 和 `flow-drawing.ts`，[流程规则](AI-Flow-Drawing.md) | `flow-keyboard`、`flow-route`、`flow-drawing`、`connector-preview` |
+| 脑图、大纲、混排、矩阵和时间轴 | `features/mindmap-*.ts` 按 `layout`、`outline`、`mixed`、`matrix` 或 `timeline` 找实现。大纲界面在 `app/react/MindOutlineWorkbench.tsx` | `mindmap`、`mindmap-structures`、`mindmap-selection`、`mindmap-completion` |
+| 表格、月历、独立甘特图、跨图同步 | `features/table*.ts`、`app/calendar-editor.ts`、`features/board-gantt*.ts`。绑定从 `features/task-linking.ts` 到 `core/task-links.ts` 和 `core/history.ts`，[四处联动](Task-Links.md) | `table`、`calendar`、`canvas-gantt`、`board-gantt`、`task-links` |
+| 文档、原位输入、公式、资源映射 | `app/card-editor.ts`、`app/atomic-markdown.ts`、`features/card-content.ts`、`markdown-media.ts`、`card-resources.ts`。格式查 `core/card.ts`，文字导出查 `platform/board-markdown.ts` | `card-content`、`markdown-media`、`latex`、`board-markdown` |
+| 动图、嵌套画板、附件翻页、工作表 | `features/image-assets.ts`、`app/animated-image.ts`、`app/file-previews.ts`、`features/file-preview.ts`、`platform/office-preview.ts`、`scene/attachment.ts`、`app/project-viewer.ts` | `image-cache`、`file-preview`、`project-archive` |
+| 手写、压感、路径、拟音 | `features/ink-input.ts`、`ink-pressure.ts`、`vector-path.ts`，声音在 `app/ink-sound.ts`、`app/sound-effects.ts`。分开验证采样、回放和[真实笔输入](Ink.md) | `ink`、`ink-capture-zoom`、`vector-path`、`sound-effects` |
+| 视口漏绘、命中偏移、风格和导出差异 | `scene/board.ts`、`projector.ts`、`spatial-grid.ts` → `renderers/canvas2d/`。对照[渲染架构](Architecture.md#核心渲染引擎)与实际导出入口 | `viewport-query`、`viewport-lifecycle`、`incremental`、`drawing-theme`、`png-export` |
+| 选区导出、打印裁切和分页 | `app/board-downloads.ts`、`app/print-controller.ts`、`app/react/PrintDialog.tsx`、`features/print-layout.ts`。区分视口、全板、选区与纸张空间 | `board-downloads`、`selection-image`、`print-preview` |
+| 组件、变量、JS / TS 或旧应用 | [编程模型](Programming.md)、`features/automation-*.ts`、`js-engine.ts`、`app/automation-session.ts`。旧控件和表格映射查 `features/interaction-*.ts` 和[脚本手册](Scripting.md) | `automation-program`、`automation-scopes`、`js-engine`、`component-definitions`、`interaction-operations`、`runtime-history` |
+| 工程读写、恢复、外部改动、关闭窗口 | [格式](Project-Format.md)、`platform/project*.ts`、`workspace-recovery.ts`、`app/desktop-autosave.ts`、`desktop-project-watch.ts`、`desktop-close.ts`，原生查 `src-tauri/src/desktop_*.rs` | `project-archive`、`workspace-recovery`、`desktop-autosave`、`desktop-project-watch`、`desktop-close`、`desktop-placement` |
+| 共享、安卓文件、平台差异 | `platform/shared-board.ts`、`app/desktop-sharing.ts`、`src-tauri/src/collaboration.rs`。安卓查 `app/android-files.ts`、`platform/android-boards.ts`。[协作](Collaboration.md) · [安卓](Android.md) | `sharing`、`desktop-bridge`、`workspace-mode`。另测对应原生入口 |
+| Obsidian 启动、库内保存和引用 | [插件说明](../obsidian-plugin/README.md)、`obsidian-plugin/src/main.ts`、`frame.ts`、`storage.ts`、`backlinks*.ts` ↔ `platform/obsidian/protocol.ts`、`app/obsidian-workspace.ts` | `obsidian-*.test.ts`、`npm run obsidian:verify` |
+| AI 操作失效、文档与能力不符 | [工具入口对照](#修改-ai-工具和技能) | `diagram-skill`、`ai-cli`、`canvas-tools`、`mcp-stdio` |
+
+## 从一次操作追到保存
+
+1. **明确宿主**。`app/workspace-source.ts` 用 `mgcanvas-bridge` 区分授权页，`mgcanvas-project` 传入普通预览工程。`app/main.tsx` 遇到 `mgcanvas-embed` 会进入 `app/embedded-workspace.ts`，区分对话、离线技能和 Obsidian。Tauri 走 `app/desktop-bridge.ts`。相同的 React 界面可能使用不同的打开、保存、关闭路径。
+2. **确定状态归属**。画板要带走的数据进文档。草稿、镜头、临时隐藏、组内编辑范围、日历翻页操作、媒体解码和程序临时帧分别留在会话或宿主，按现有契约保存月份等必要字段。顶层 `view` 由宿主按偏好保存，窗口位置留在本机。布局、空间索引和缓存由文档派生。
+3. **追一次提交**。`WorkspaceApp` 将视口绑定到 `startEditor`。从触发动作定位领域函数和 `EditorSession.commitEdit`，检查 `generation`、可编辑性、原子事务、`core/history.ts` 的 `dispatch` 与监听更新。异步结果返回时检查是否已经换板。拖动预览、取消、提交分开测。无变化不入历史，撤销和重做应包含联动结果。
+4. **核对派生结果**。命中异常先看文档世界坐标、视口 CSS 像素和设备像素转换，再看投影与命中顺序。先与全量重建比对再改增量逻辑。大板检查离屏裁剪、平移中的简化画面与停手精绘，使用同一工程、倍率、语言、设备像素比和冷暖启动条件。
+5. **追到重开**。改持久化字段时一并查 `core/document.ts` 的版本推导、校验和历史，`platform/project.ts`、`editable-project.ts`、`project-archive.ts`，以及剪贴板、资源回收、导出、协作和工具上下文。比较 ZIP、JSON v1/v3 的对象顺序、引用和原件字节。覆盖旧工程、空操作、错误输入、保存冲突和重开，按影响选取。
+
+### 容易混淆的几条路径
+
+- **排期**。脑图时间轴是一种布局，脑图甘特图是主题视图，独立 `gantt` 持有任务行，带 `interaction.kind:"gantt"` 的形状投影全板任务。原生 `taskLinks` 按本地键同步，脚本表格映射用 `bindingKeys`。日历 `entries` 整体替换、`holidays` 按日合并，绑定任务单独传播。用[任务样板](fixtures/Task-Links.mgcanvas)验证一处编辑、四处回读、一次撤销。
+- **媒体**。独立图片、带图节点、附件、Markdown `content.media` 和未放置组件定义都可持有资源。资源 ID 重映射、撤销后恢复和清理需一起验证。文件框有预览尺寸不代表解码成功。编辑文档时还要检查 Atomic Editor 首次延迟加载期间的输入、中文组词、拖入和粘贴。
+- **编程**。普通字段规则、`interaction.script` 和 `automation` 有不同操作、权限与运行时。程序关闭时保留已有内容。复制、解组后核对局部引用、作用域及另一份实例。旧设计资料和历史审查可能描述过渡实现，先用[示例与回放](AI-Programs.md)对照当前后端。
+- **大包与启动**。工作台、编程、附件、公式、字体和导出存在按需加载路径。新增静态依赖前检查 `scripts/build.mjs`、`scripts/check-bundle.mjs` 及桌面资源清单。主线不反向依赖插件目录或测试夹具。
+
+## 修改 AI 工具和技能
+
+| 实际入口 | 从哪条调用路径查起 |
+| --- | --- |
+| 磁盘读写 | `scripts/mgcanvas.mjs` 和 `app/desktop-disk-tools.ts` → `platform/disk-operations.ts`、`platform/disk-batch.ts` → `features/board-commands.ts` |
+| 实时页面和桌面工具 | `platform/canvas-tools.ts`、`canvas-tool-input.ts` → `app/canvas-tool-host.ts`。WebMCP 由 `app/canvas-webmcp.ts` 注册，Windows 经 `src-tauri/src/desktop_mcp.rs` 与 `desktop_control.rs` |
+| 授权网页的 CLI 会话 | `scripts/ai/bridge.mjs`、`scripts/mgcanvas-mcp.mjs`、`app/cli-bridge.ts`、`platform/live-commands.ts`。磁盘修订与会话修订分开，临时图层另有 `stateRevision` |
+| 轻量读取与可移植技能 | `skills/mg-canvas-diagrams/examples/mgcanvas.py` 转发 `read` 到 `read-board.py`，`project_file.py` 分离清单与资源。对话 `show_board` 属于 `inline-board.py`，和活动窗口的 `canvas_*` 工具分开 |
+
+新增操作先确定可在哪些入口使用。共享领域规则放在 `features/`，检查 `operationFields`、`diskOperationDetails`、实时 Schema 和输入校验。查询扩展看 `features/board-context.ts`、`board-outline.ts`，脚本另查 `loadInteractionCommands` 与动态目录。文件路径仅在磁盘端解析。检查错误索引、错误时无部分写入、同一请求重试、预演无副作用与回读。同步[操作速查](../skills/mg-canvas-diagrams/references/operations.md)、技能任务指引、示例、[CLI 手册](AI-CLI.md)和相应测试。
+
+```powershell
+$tool = 'skills/mg-canvas-diagrams/examples/mgcanvas.py'
+python -X utf8 $tool --repo . tools
+python -X utf8 $tool --repo . tools --op taskLink
+node --test tests/diagram-skill.test.ts tests/ai-cli.test.ts tests/canvas-tools.test.ts
+```
+
+验证本次源码要看 `backend`，避免默认找到旧安装版。`read` 只读清单，不代表完整格式校验。用[临时工程示例](AI-CLI.md#批量建图与校验)跑通 `new → inspect → apply → verify`。若需更新技能自带工作台，运行 `node scripts/build-board-app.mjs`，再执行 `node scripts/build-board-app.mjs --check` 对照生成的网页与第三方声明。仅修改指引和 Python 不要求重打包。独立技能须能脱离仓库使用，引用示例放在技能包内。
+
+## 怎么选验证
+
+| 改动范围 | 验证路径 |
+| --- | --- |
+| 文档或技能 | 查相对链接和锚点，执行涉及的示例。技能测试检查操作目录、实时输入、工程重开、独立分发和资源引用 |
+| 纯逻辑或事务 | 先跑上表对应 `node --test tests/文件名.test.ts`。影响广时跑 `npm test`。关注失败前后的文档、选择、资源、历史与代次 |
+| 工作台和前端 | `npm run build` 后按需跑 `npm run check:ui-smoke`、`check:storage-smoke`、`check:clipboard-smoke` 或 `check:atomic`。语言、窄窗、轻量与专业都可能改变入口 |
+| AI 与网页 | 构建后运行 `python -X utf8 scripts/check-ai-browser.py`。按需加 `--png --arrange` 或单独用 `--runtime`。页面工具见 `scripts/check-canvas-tools-browser.py`，[更多检查](AI-Sessions.md#复测) |
+| 打印 | 构建后用 `python -X utf8 scripts/print-preview/check.py` 验证 Chrome 和 PDF，需要 Playwright 与 PyMuPDF。实体打印机另验 |
+| 桌面前端与任务拖放 | `npm run desktop:assets` 后运行 `npm run check:desktop` 或 `python -X utf8 scripts/check-task-links-browser.py`。Chrome 模拟宿主不能证明 WebView2 或原生命令正常 |
+| 全项目 | `npm run verify` 依次做语法、Node 回归、Web 构建、包检查、Obsidian 编译打包和界面冒烟。插件完整验证另跑 `npm run obsidian:verify` |
+| 原生命令、设备或交付 | 查看[设备验收](Device-Testing.md)、[安卓](Android.md)及[发版手册](Releasing.md)。只有 Windows 交付打包才按约定提版本和归档。普通开发不发布 |
+
+长期样例在 `docs/fixtures/`，Node 共用数据在 `tests/fixtures/`。一次性文件放系统临时目录，需留存的截图与报告放 `dist/qa/主题/`。提交前按[公告和 Git 约定](../AGENTS.md#ai-维护软件内公告)核对待发布条目、差异与暂存范围。交接说明修改了什么、如何验证、未覆盖的平台和本地短提交号。

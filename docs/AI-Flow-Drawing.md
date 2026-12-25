@@ -1,6 +1,22 @@
 # 用 AI 创建可编辑流程图
 
-`canvas_draw_flow` 接受一张紧凑图或一段 Mermaid 源码。每个节点成为可编辑的流程形状，每条边绑定两端的原生端口。一次调用对应一次撤销。
+## 先选择创建入口
+
+| 需求 | 怎么做 |
+| --- | --- |
+| 从 Mermaid 新建磁盘工程 | 用下面的命令导入 [Mermaid 示例](../skills/mg-canvas-diagrams/examples/branch-flow.mmd)。`--check` 用于整批校验。要读每条边的 ID 映射可省略它，再单独 `verify` |
+| 追加到已有工程 | 先 `inspect` 取修订。磁盘批次用 `{"op":"flowchart","mermaid":"flowchart LR\nA --> B","origin":{"x":800,"y":120}}`，已有内容时指定空位。用[批次手册](AI-Batches.md)继续修改 |
+| 在已打开的工作台画图 | [先核对窗口](Desktop-MCP.md)，再用 `canvas_draw_flow` 传一张紧凑图或一段 Mermaid。一次提交对应一次撤销 |
+| 自由架构图、拓扑或严格对齐的图 | [手动放置节点和端点](../skills/mg-canvas-diagrams/references/flow.md#自由架构图与补改)，按实际含义选择区域框、编组或主题树 |
+
+```powershell
+$ex = 'skills/mg-canvas-diagrams/examples'
+python -X utf8 "$ex/mgcanvas.py" --repo . new 分支.mgcanvas --mermaid "$ex/branch-flow.mmd" --check
+if ($LASTEXITCODE) { throw '建图失败' }
+python -X utf8 "$ex/mgcanvas.py" --repo . inspect 分支.mgcanvas --kind connector
+```
+
+每个节点都是可编辑的流程形状，每条边绑定两端的原生端口。以下示例为实时请求体。磁盘 `flowchart` 操作只取其中的 `graph` 或 `mermaid` 和可选 `origin`，修订和操作 ID 属于外层批次。
 
 ## 紧凑图
 

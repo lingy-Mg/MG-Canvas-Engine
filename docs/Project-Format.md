@@ -1,5 +1,24 @@
 # `.mgcanvas` 工程格式
 
+## 先辨认版本
+
+手写新文件从[易读 JSON 工程](#易读-json-工程)开始。改已有工程先用 [CLI 读修订与 ID](AI-CLI.md#修改已有画板)，避免直接改 ZIP 清单。调试兼容问题时分三层判断。
+
+| 层次 | 识别位置 | 判断依据 |
+| --- | --- | --- |
+| 容器 | ZIP 的 `board.json` 是 `mg-canvas.archive` v1。单文件 JSON 是 `mg-canvas.project` v1 或 v3 | ZIP 单独保存资源字节，JSON 内嵌 Base64。v3 使用有序对象数组。外层版本不表示对象能力 |
+| 文档 | `document.schemaVersion`，易读工程由解码器推导 | [内容版本与分组](../core/document.ts)根据实际对象和组织关系推导。不要用应用版本号或最新文档号覆盖原值 |
+| 可选字段与宿主 | 图文卡、组件库、程序、风格、视图以及控件配置版本 | 相同文档版本仍可能有不同字段。保留原件，使用交付目标的 `verify` 验证，再重开检查展示和交互 |
+
+| 文档能力 | 常见版本条件 |
+| --- | --- |
+| 基础对象、笔迹、路径、贝塞尔段 | 1、2、3、4。旧笔迹工程可能保留版本 2 |
+| 单层形状组、表格、区域框、扩展分组和工程锁 | 低版本形状组可使用 5，其他分别从 6、7、8 起。分组、锁的 `baseVersion` 记录底层内容 |
+| 联动、扩展脚本、表格映射 | 9 包括控件、主题 `work` 或稳定表格键，10 支持版本 2 的联动配置 |
+| [日历与标注](AI-Batches.md#编辑日历)、[独立甘特图](#独立甘特图)和[任务绑定](#跨图任务绑定) | 11 为普通日历，12 加日期标注，13 包含独立甘特图或原生任务关系。组合时按实际内容推导 |
+
+### 视图、组件与程序
+
 可选顶层字段 `view` 记录打开时的画布视图，例如 `{"center":{"x":120,"y":-40},"zoom":1.25}`。中心点使用世界坐标，缩放 1 表示 100%。视图不进入文档对象和撤销历史。缺失或无效时，工作台可使用本机记录或适配全部内容。窗口大小、位置和显示器信息只在本机保存。
 
 `automation` 是可选的持久化数据，独立于控件和旧应用脚本。`globals` 保存整板交换值，`modules` 保存板级 JS / TS 源码，`program` 是画板入口，`nodes` 以稳定内部 ID 记录对象、显式组和保留的逻辑组。节点的 `data`、`defaults`、`bindings`、`program` 分别描述当前值、初值、字段绑定和事件程序。`members` 和 `scope` 可保留解组后的逻辑作用域。几何包含关系由场景派生。程序的 `refs` 是静态别名到对象 ID 的映射，失效值为 `null`。`moduleNames` 为依赖列表，`modules` 可携带跨板复制的模块快照。运行时、时钟、编译缓存和临时帧不保存。
@@ -15,6 +34,8 @@
 共享应用沿用版本 2 的 `interaction.script`、`aliases` 和 `parameters`。脚本内的 `use` 和 `instance(...)` 通过别名指向本画板按钮，标题保留 `{param.step}` 等原始占位符。跨画板请用「开发工作台 → 组件与参数 → 跨画板复制」展开代码。运行状态和事件历史属于当前会话。工程顶层版本不变，含新语法的工程请使用 0.2.68 或更新版本运行。
 
 独立组件沿用 `interaction.kind` 与 `settings.variant`。目录按用途分组，分类和搜索结果不写入工程。邮箱等专用输入可用可选字段 `settings.fieldStyle` 保存附加外观（`line`、`filled`、`stacked`），校验仍按 `variant` 执行。既有 `kind:"variable"` 保留原编号、值与引用，已停止新建。本版扩展变体白名单，新增可选的 `size`、`icon`、`feedback` 和 `feedbackText`。未绑定的复选框可用字符串 `mixed` 表示部分选中。展开位置、悬停、下拉搜索草稿和键盘焦点不写入工程。旧工程无需迁移，使用新样式或新字段后旧版严格校验器可能拒绝打开，请另存副本。控件的配置版本与工程顶层版本彼此独立。
+
+## ZIP、缩略图与资源
 
 Windows 安装版在「设置 → 工程与启动 → 工程文件图标」中提供独立的「显示画板缩略图」开关，默认关闭。开启后，保存和导出的 ZIP 工程可以在 ZIP 注释中携带 `MGCANVAS-PNG/1:` 和 Base64 编码的 PNG，最长边 256 像素。该注释可省略，不改变工程版本、清单和资源条目。空画板、预览失败或容量不足时仍可正常保存。易读 JSON 不携带预览。
 
@@ -67,11 +88,13 @@ Windows 磁盘路径可用 `cargo test --release --offline --locked --manifest-p
 - `title`、`fileName` 和 `theme` 可省略。画板绘图风格 `theme` 支持默认 `paper`、手绘 `sketch`、轻线白板 `fineline`、蓝墨手稿 `manuscript`、黑白印刷 `press`、彩色直角 `block`、柔雾彩色 `mist`、工程蓝图 `blueprint`、钢笔淡彩 `ink` 和荧光手账 `marker`。其他字符串按默认风格显示，保留原值。脑图对象自己的 `theme` 和原始颜色独立保存。
 - `groups` 列出各组的直接成员。例如 `{"intake":["request","review"],"overview":["intake","picture"]}`。每组至少两个成员，每个对象或子组最多有一个直接父组，禁止循环，最多嵌套 32 层。成员可包含完整脑图、表格和两端自由的连线。区域框及有绑定端点的连线不写入成员表。两端均绑定在组内的线归最近的共同父组。
 - `lockedIds` 是不重复的对象 ID 列表，例如 `["picture","review"]`。没有锁定对象时省略。锁定整组时保存各对象 ID，包括组内连线。图层的临时锁定和隐藏状态不写入工程。
-- 内部文档有混合类型分组、嵌套分组或保存的锁定时使用 v8。分组保存为 `flowGroups.members`，锁定保存为 `layerLocks.ids`，两者的 `baseVersion` 均记录底层对象版本。仅含普通流程节点的单层分组继续兼容原格式。旧构建可能无法读取 v8 工程。
+- 底层内容版本低于 9 时，混合类型分组、嵌套分组或保存锁定使用 v8。更高版本保留内容版本。分组保存为 `flowGroups.members`，锁定保存为 `layerLocks.ids`，两者的 `baseVersion` 均记录底层对象版本。仅含普通流程节点的单层分组继续兼容原格式。
 - `assets` 可省略。图片资源包含 `id`、`mime`、`pixelWidth` 和 `pixelHeight`。附件资源包含 `id`、`mime:"application/octet-stream"` 和 `byteLength`。易读 JSON 工程的资源还包含原始文件字节的 `base64`。
 - `baseVersion:2` 只用于保留旧手写工程在删除全部笔迹后的文档版本。新工程由对象内容推导内部版本。
 
 ## 对象写法
+
+图文文档可直接打开[入场指引](../skills/mg-canvas-diagrams/examples/field-note.mgcanvas)。同一原件可能被 `assetId`、`shape.content.media` 或项目组件定义引用。复制时同步重映射，清理前检查所有引用与历史快照。图片映射的宽高与资源像素一致，附件不带像素宽高。详见[路径与资源对照](../skills/mg-canvas-diagrams/references/media-groups.md#图文文档和-obsidian)。
 
 每条记录都要包含 `id` 和 `kind`。`at` 是对象左上角的整数世界坐标，`origin` 是脑图原点。对象支持旋转时，`rotation` 用弧度表示，省略时为 `0`。
 

@@ -1,14 +1,22 @@
 # 图个明白 · Map It Out 开发指南
 
-这是同一画布上的自由绘图、流程图和思维导图项目。桌面工作副本的基线是 M5AS。保持现代、非手绘风格；按用户意图区分自由画布、自由连线和自动布局脑图。
+图个明白在同一张无限画布上支持自由绘图、流程、脑图、图文资料、排期、组件和程序。新界面保持现代、清晰的默认风格。绘图时尊重工程已有风格和用户选择，区分自由定位、绑定连线和自动布局脑图。M5AS 是历史对照，当前能力以本次检出的源码、测试和实际工具目录为准。
+
+## 快速定位
+
+1. 开始时运行 `git status --short --branch`，读 [README](README.md) 和改动目录的约定。保留其他任务的工作区与暂存区改动。涉及同一文件时只提交本次代码块。
+2. **开发软件**先看 [AI 开发导航](docs/AI-Development.md#按现象定位)，按现象找调用点、测试和可重开的样板。再按需读[架构](docs/Architecture.md)、[工程格式](docs/Project-Format.md)或[设备验收](docs/Device-Testing.md)。设计提案、历史审查和冻结预览用于查背景。
+3. **制作或修改画板**用[内置技能](skills/mg-canvas-diagrams/SKILL.md)和 [CLI 入口](docs/AI-CLI.md)。先分清对话另存、磁盘文件、Windows 当前窗口和授权网页。**维护这些工具**见[跨入口清单](docs/AI-Development.md#修改-ai-工具和技能)。
+4. 使用 `git log --oneline -- 路径` 查最近修改，按行为选择[相关验证](docs/AI-Development.md#怎么选验证)。结束前检查公告、差异和本地提交。仅明确要求发布时才进入正式发版流程。
 
 ## 模块与修改边界
 
-- 先读 README 和受影响目录的 AGENTS.md，按实际代码和测试确认当前行为。维护者可在原始本地仓库通过 `pre-cleanup` 查阅清理前的里程碑记录。
+- 目录约定见 [core](core/AGENTS.md)、[features](features/AGENTS.md)、[app](app/AGENTS.md) 和 [platform](platform/AGENTS.md)。维护者可在原始本地仓库通过 `pre-cleanup` 查阅清理前的里程碑记录。
 - core：文档模型、校验、事务和历史。features：各编辑功能的领域规则。app：DOM 界面和操作入口。platform：持久化、图片和平台适配。
 - session 保留临时输入与编辑会话；scene 只派生布局、可见对象和命中顺序；renderers 只绘制，不提交编辑。保持世界坐标、CSS 像素和设备像素的边界。
 - 保留选择、拖拽、缩放、撤销、剪贴板和中文输入行为。局部重构优先；不把布局、缓存或 UI 耦合进文档层。
 - src-tauri 是桌面适配层。权限按需启用；浏览器或静态入口通过不代表 Windows 安装包、WebView2、实体触控板或手写笔已实测。
+- Obsidian 桌面插件由 `obsidian-plugin/` 持有，主线共享协议在 `platform/obsidian/`。保持主线可以独立构建，插件改动另验库内保存、重开与嵌入。
 - 不手改已封存的发行包或生成的 HTML。修改源码、补回归测试，再按脚本重新构建；涉及保存格式时验证已有工程可重开。
 
 ## 本地验证
@@ -16,7 +24,7 @@
 - 纯前端改动（React、HTML、CSS、画布交互、渲染和组件）优先在脱离 Tauri 的浏览器中开发、调试和验收。不要为每次改动编译 Rust、重新打包或要求安装桌面版。`npm run build` 后运行 `npm run preview -- --file "画板.mgcanvas"`，打开终端输出的网址。改完前端仅重新运行 `npm run build` 并刷新页面。也可用 `node scripts/mgcanvas.mjs preview --file "画板.mgcanvas" --out "带数据的编辑器.html"` 交付自带数据的离线编辑器。保存改动请导出工程再用原生格式重开。见 [纯前端与画板数据](docs/Device-Testing.md#纯前端与画板数据)。
 - 涉及 Tauri 命令、系统集成、WebView2 兼容性、真实设备或 Windows 打包时才按需编译并实测对应原生入口。日常桌面使用仍可直接启动现有 `mg-canvas-desktop.exe`。
 - 需要 Node.js 24.3 或更新版本。首次运行 `npm ci` 安装锁定依赖。调试网页入口时先运行 `npm run build`，再运行 `npm run preview`，打开终端显示的本地地址。React 入口为 `app/main.tsx`，构建导出本地 bundle，浏览器加载不依赖 CDN。
-- `npm run verify` 依次执行语法检查、Node 回归、构建、打包一致性检查和界面冒烟。界面冒烟使用 Python Playwright 和 Chrome。按改动补充保存恢复、剪贴板或真实设备回归。
+- `npm run verify` 依次执行语法检查、Node 回归、前端构建、打包一致性检查、Obsidian 编译打包和界面冒烟。界面冒烟使用 Python Playwright 和 Chrome。按改动补充保存恢复、剪贴板、插件或真实设备回归。
 - Windows 后台截图和安装版自检分别使用 `mgcanvas.exe png` 和 `mgcanvas.exe self-test`，直接查看生成的图片文件。网页专项回归使用无头浏览器。人工验收、真实设备或需要可见窗口的原生行为按对应流程验证。
 - 离线对照 M5AS 基线时，可打开冻结预览 `preview/Canvas-M5AS-Preview.html`。
 
@@ -32,6 +40,7 @@
 
 - 改动画板对象、编辑方式或导出能力时，核对 [内置绘图技能](skills/mg-canvas-diagrams/SKILL.md) 和 [CLI 手册](docs/AI-CLI.md) 中对应的操作。区分仅限界面的操作、磁盘批次和实时 MCP。新命令同步更新操作目录、输入校验和示例，复用工作台的领域规则。
 - 在仓库根目录用 `python -X utf8 skills/mg-canvas-diagrams/examples/mgcanvas.py --repo . tools` 检查本次源码，避免误测已安装的旧 CLI。修改示例后用临时工程跑通建图、回读和校验，相关回归在 `tests/diagram-skill.test.ts`、`tests/ai-cli.test.ts` 和 `tests/canvas-tools.test.ts`。
+- 技能包能单独复制使用。新增参考资料由技能入口或已有参考页链接，示例只引用包内文件或明确给出的用户输入。更新随包编辑器用 `node scripts/build-board-app.mjs` 并用 `node scripts/build-board-app.mjs --check` 对照构建结果。不要手改压缩网页或把本机路径写入技能。
 
 ## AI 维护软件内公告
 

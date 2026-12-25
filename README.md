@@ -76,7 +76,7 @@ Windows、网页版和安卓平板共用工作台。默认打开**轻量模式**
 
 注册[本机对话画板](docs/AI-CLI.md#在-codex-app-里画图和另存)后，支持 MCP Apps 的 Codex 客户端会先打开预览。滚轮缩放、拖动平移。点「编辑」展开图个明白网页工作台，点「另存为」在原工程旁创建新副本。没有源码或不能显示对话预览时，也可以打开自带工作台的离线网页，另存时直接下载工程。
 
-使用 Codex 或 Claude Code 时，可以让助手制作可编辑的流程图、脑图和混合画板。新版技能还可整理分组、锁定对象、保留 GIF 原件和添加带预览的附件。连接工作台后，AI 能查看当前画布和媒体状态，检查排版并预演修正。[实时验收示例](skills/mg-canvas-diagrams/references/review.md) · [按任务查操作](skills/mg-canvas-diagrams/references/operations.md) · [动图、附件与分组示例](skills/mg-canvas-diagrams/references/media-groups.md)
+可以让助手制作可编辑的流程图、脑图、图文资料和任务画板。试试[冬季书市](docs/AI-CLI.md#批量建图与校验)，在脑图、流程、甘特图和日历四处同步一项任务，改期时保留普通日记和日期标注。打开[入场指引](skills/mg-canvas-diagrams/examples/field-note.mgcanvas)看看 Markdown 文档里的插图和可下载附件。连接工作台后还能检查排版、预演修改和查看媒体状态。[实时验收](skills/mg-canvas-diagrams/references/review.md) · [按任务查操作](skills/mg-canvas-diagrams/references/operations.md) · [素材与分组](skills/mg-canvas-diagrams/references/media-groups.md)
 
 在目标项目目录运行下面的命令，按需保留对应的 `-a` 参数。加 `-g` 可安装到个人目录。
 
@@ -95,6 +95,8 @@ npx skills add lingy-Mg/MG-Canvas-Engine --skill mg-canvas-diagrams -a codex -a 
 ```
 
 ## 本地开发
+
+[AI 开发导航](docs/AI-Development.md)按问题列出源码入口、样例、回归测试和平台差异。修改绘图工具时可直接查看[磁盘、会话与技能的调用路径](docs/AI-Development.md#修改-ai-工具和技能)。
 
 Windows 和安卓支持[多人实时协作](docs/Collaboration.md)。安卓手机点「菜单 → 共享」，平板点顶栏「共享」，可发起共享或粘贴邀请加入。安卓默认在应用内保存画板，切换后可从「最近画板」找回。Windows 专业模式在「共享 → 发起共享」核对画板，点「共享此窗口」生成邀请，或到「加入共享」粘贴链接。邀请包含真实 IP 和临时密钥，只发给信任的人。默认使用 TCP 45870，多开或占用时依次尝试至 45889。Windows 开始网络共享时默认尝试自动映射路由器端口，可提前关闭或选「frp 端口转发 → 手动设置」。不同窗口分别管理共享，停止后原链接失效。只想本机多开时，在「防火墙与端口」将连接范围选为「仅此电脑」，共享后点「在本机添加成员」。
 

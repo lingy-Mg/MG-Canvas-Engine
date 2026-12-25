@@ -310,7 +310,7 @@ def main():
     search = tools.add_mutually_exclusive_group()
     search.add_argument("--op", help="Show fields for one operation")
     search.add_argument("--script", metavar="NAME", help="Look up script signatures by index, family or exact name")
-    read = sub.add_parser("read", add_help=False, help="Board directory, Markdown branch, element notes, or assets")
+    read = sub.add_parser("read", add_help=False, help="Board directory, topic tree, calendar, notes, tables, programs, layers or media")
     read.add_argument("options", nargs=argparse.REMAINDER)
     new = sub.add_parser("new", help="Create a native project from Markdown, Mermaid or a batch of operations")
     new.add_argument("file", type=Path)

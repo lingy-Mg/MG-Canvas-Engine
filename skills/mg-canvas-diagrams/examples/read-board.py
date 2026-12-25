@@ -1,7 +1,8 @@
-"""Print a board directory, a Markdown topic tree, element notes, or an asset inventory."""
+"""Read a board directory, topic tree, calendar, notes, tables, programs, layers or media."""
 
 import argparse
 import json
+import re
 from collections import Counter, defaultdict
 from heapq import nlargest
 from itertools import islice
@@ -71,9 +72,11 @@ def task_states(package, map_id, root, topics, children):
         start = topics[key].get("date", dates.get(key))
         end = topics[key].get("endDate", ends.get(key))
         task = topics[key].get("task", tasks.get(key, {}))
-        details = [f"{start} 至 {end}" if start and end else start, task.get("owner")]
-        if not child_ids and task.get("progress"):
-            details.append(str(task["progress"]) + "%")
+        work = topics[key].get("work", {})
+        details = [f"{start} 至 {end}" if start and end else start, task.get("owner", work.get("owner"))]
+        progress = task.get("progress", work.get("progress"))
+        if not child_ids and not done and progress:
+            details.append(str(progress) + "%")
         if task.get("predecessors"):
             details.append("前置 " + ", ".join(task["predecessors"]))
         states[key] = (done, " · ".join(filter(None, details)))
@@ -106,6 +109,8 @@ def overview(objects, maps, show_ids):
             yield "- " + short(topics[root]["text"]) + suffix + ((" · " + " / ".join(labels)) if labels else "")
         elif item["kind"] == "gantt":
             yield "- 甘特图 · " + short(item["title"]) + suffix + f" · {len(item['tasks'])} 行"
+        elif item["kind"] == "calendar":
+            yield "- 日历 · " + item["month"] + suffix
         elif item["kind"] == "section":
             yield "- 区域 · " + short(item.get("title", "未命名区域")) + suffix
     # Older free-form boards often draw headings as text rather than section objects.
@@ -120,6 +125,42 @@ def overview(objects, maps, show_ids):
         yield "- 形状摘录 · " + " / ".join(sample)
 
 
+def calendar_page(item, month, offset, limit):
+    # A day is the pagination unit so that its three independent sources stay together.
+    entries = item["entries"]
+    labels = item.get("holidays", {})
+    tasks = defaultdict(list)
+    for member in item.get("taskLinks", []):
+        task = {k: member[k] for k in ("key", "text", "progress", "owner", "endDate") if k in member}
+        if "group" in member:
+            task["linkId"] = member["group"]
+        tasks[member["date"]].append(task)
+    dates = sorted(day for day in entries.keys() | labels.keys() | tasks.keys()
+                   if month is None or day[:7] == month)
+    days = [{"date": day, "entries": entries.get(day, ""), "holiday": labels.get(day, ""),
+             "tasks": tasks.get(day, [])} for day in dates[offset:offset + limit]]
+    end = offset + len(days)
+    return {"id": item["id"], "displayMonth": item["month"], "days": days,
+            "total": len(dates), "nextOffset": end if end < len(dates) else None}
+
+
+def card_media(item):
+    if item["kind"] != "shape":
+        return []
+    content = item.get("content")
+    # Older v1 writers encoded card styles in the stroke for pre-v9 documents.
+    prefix = "mgcanvas:card-style/1:"
+    stroke = item.get("stroke", "")
+    if content is None and item.get("shape") == "rect" and stroke.startswith(prefix):
+        try:
+            pair = json.loads(stroke[len(prefix):])
+        except ValueError:
+            return []
+        if isinstance(pair, list) and len(pair) == 2:
+            content = pair[1]
+    return content.get("media", []) if isinstance(content, dict) and content.get("kind") == "markdown" else []
+
+
 def asset_lines(document, objects):
     metas = document.get("assets", {})
     owners = defaultdict(list)
@@ -127,6 +168,11 @@ def asset_lines(document, objects):
         if item.get("assetId"):
             name = item.get("name") or item.get("label")
             owners[item["assetId"]].append(item["id"] + (" " + short(name) if name else ""))
+        for media in card_media(item):
+            owners[media["assetId"]].append(item["id"] + " · Markdown " + short(media["path"]))
+    for name, definition in document.get("componentDefinitions", {}).items():
+        for key in definition["members"].get("assets", {}):
+            owners[key].append("组件 " + short(name))
     for meta in metas.values() if isinstance(metas, dict) else metas:
         key = meta["id"]
         size = (f'{meta["byteLength"]} B' if "byteLength" in meta
@@ -182,6 +228,8 @@ def main():
     parser.add_argument("file", type=Path)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--map", help="Map object ID or exact root title")
+    mode.add_argument("--calendar", help="Calendar object ID. Page by date across months, keeping text, labels and tasks separate")
+    parser.add_argument("--month", help="Filter --calendar by start date month YYYY-MM")
     mode.add_argument("--automation", action="store_true", help="Page through program owners, variable names and bindings without values or code")
     mode.add_argument("--components", action="store_true", help="List reusable component names, parameter labels and usage counts without source or state")
     mode.add_argument("--tables", action="store_true", help="JSON matrices of exact native table text in layer order. Page by table.")
@@ -201,6 +249,11 @@ def main():
     args = parser.parse_args()
     if (args.asset is None) != (args.out is None):
         parser.error("--asset and --out must be used together")
+    if args.month is not None:
+        if args.calendar is None:
+            parser.error("--month requires --calendar")
+        if not re.fullmatch(r"(?!0000)[0-9]{4}-(0[1-9]|1[0-2])", args.month):
+            parser.error("Expected --month YYYY-MM")
     if (args.branch is not None or args.depth is not None or args.tasks) and args.map is None:
         parser.error("--branch, --depth and --tasks require --map")
     if (args.query is not None or args.full) and not args.notes:
@@ -217,6 +270,12 @@ def main():
             objects = document["objects"]
             if isinstance(objects, dict):
                 objects = [objects[key] for key in document["order"]]
+            if args.calendar is not None:
+                item = next((o for o in objects if o["kind"] == "calendar" and o["id"] == args.calendar), None)
+                if item is None:
+                    raise ValueError("Unknown calendar: " + args.calendar)
+                print(json.dumps(calendar_page(item, args.month, args.offset, args.limit), ensure_ascii=False))
+                return
             if args.automation:
                 automation = document.get("automation", {})
                 nodes = automation.get("nodes", {})

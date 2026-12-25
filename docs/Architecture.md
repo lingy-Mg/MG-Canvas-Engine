@@ -1,5 +1,7 @@
 # 图个明白 · Map It Out 架构
 
+[按现象定位源码与回归](AI-Development.md#按现象定位) · [工程版本速查](Project-Format.md#先辨认版本) · [AI 工具调用路径](AI-Development.md#修改-ai-工具和技能)
+
 [控件与联动操作手册](Interaction-Guide.md) · [完整设计提案](Interactions.md) · [引擎与性能基线](Interaction-Engine.md) · [对象自动避让设计提案](Collision-Design.md) · [打印预览与矢量分页](Printing-Design.md)
 
 双击 HTML 可打开装入对应工程的离线编辑器。原生工程可直接导入画板，修改卡片文字、移动节点和调整连线。
@@ -48,12 +50,25 @@ Windows 工作台将文件命令与编辑对象分开。标题栏负责文件和
 
 CLI 与 stdio MCP 可读取磁盘工程，或通过回环桥接操作授权浏览器页。联机命令通过活跃会话执行，使用修订号、操作 ID 和编辑阻塞条件保护批量事务。CLI 页以磁盘工程启动，手动保存发回桥接服务。本地页从内置样板或内嵌工程启动，再尝试恢复现场或打开手动副本。WebMCP 与页面工具复用同一批工具定义和会话操作。[CLI](../scripts/mgcanvas.mjs) · [联机会话](../app/cli-bridge.ts) · [页面工具](../app/canvas-tool-host.ts) · [MCP 用法](AI-CLI.md)
 
+## 同一画板的不同入口
+
+先追 [WorkspaceSource](../app/workspace-source.ts) 与[嵌入入口](../app/embedded-workspace.ts)。普通浏览器用本机副本和下载，授权网页由桥接服务持有磁盘修订，对话画板由本机 MCP App 写入新副本。Obsidian 的宿主负责库内保存，Windows 窗口通过原生桥绑定工程。输入、绘制和事务共用，保存回执各有归属。
+
+| 容易混淆的状态 | 随工程持久化 | 由会话或本机维护 |
+| --- | --- | --- |
+| 画布和界面 | 绘图风格、对象样式、分组、保存锁，可选顶层 `view` | 轻量与专业、语言、窗口布局、组内隔离、临时锁与隐藏、输入草稿 |
+| [任务](Task-Links.md) | 主题、独立甘特行、日历普通日记、标注和按键关联的任务 | 选择器路径、当前选中的行、拖动提示和顺延预览 |
+| [画板编程](Programming.md) | 项目组件、对象数据、模块、程序与稳定引用 | 本机库、开关、授权、运行时、时钟和临时帧 |
+| 图文与附件 | 原始资源、文档映射、文件名和对象几何 | 解码缓存、播放进度、当前工作表和预览页，部分浏览状态可在协作中同步 |
+
 ## 跨入口构建
 
 | 入口 | 构建和存储 |
 | --- | --- |
 | Web | `npm run build` 生成 `dist/app` 的 HTML、CSS 和本地 React bundle。`npm run preview` 提供 HTTP 入口，存储由该来源提供。 |
 | 离线 HTML | 构建将同一 bundle 和 CSS 内嵌。CLI 可向 HTML 加入工程。文件来源的存储可用性由浏览器决定，工程导入和导出用于跨来源迁移。 |
+| 绘图技能 | [打包脚本](../scripts/build-board-app.mjs)压缩实际网页构建，随包 Python 通过 `mgcanvas-embed` 提供工程。对话入口与离线编辑器共用工作台。 |
+| Obsidian | [插件](../obsidian-plugin/README.md)打包工作台并管理库内文件，主线提供[共享协议](../platform/obsidian/protocol.ts)。`npm run obsidian:verify` 检查构建、插件回归与宿主模拟。 |
 | Tauri | `npm run desktop:assets` 为 Windows 和 Android 暂存本地入口、CSS 和主模块。整板 HTML、脑图 PDF 和 PowerPoint 的导出代码在首次导出对应格式时加载。Windows 通过 WebView2 运行，每个工作台窗口持有自己的会话和文件关联。在新窗口打开工程时，并行读取文件并创建隐藏的 WebView2，准备好画板首帧后再显示窗口。原生保存由 Rust 打开 Windows 文件对话框、检查磁盘修订并写入同一工程格式。启动窗口的现场恢复沿用 Web API。 |
 
 [构建脚本](../scripts/build.mjs) · [预览服务器](../scripts/serve.mjs) · [Tauri 启动器](../src-tauri/src/main.rs) · [Tauri 配置](../src-tauri/tauri.conf.json)

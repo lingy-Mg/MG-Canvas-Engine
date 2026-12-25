@@ -10,7 +10,7 @@
 | --- | --- | --- |
 | 查目录、分支、原生对象 | `read` 只读、`inspect` 带修订 | `canvas_read` 的 `outline`、`context`、`full`。默认摘要还给出选区、视口、锁定和隐藏状态 |
 | 新建和改动 | `new --ops … --check` 或 `apply --rev … --ops …` 接收数组。Python 可用 `tableFile` 读 CSV/TSV | `canvas_edit` 传 `baseRevision`、`operationId`、`operations` 数组或预演返回的 `planId`。一次成功修改可撤销一次 |
-| 画布日历 | `inspect 文件 --kind calendar` 找 ID，`inspect 文件 --id 对象ID` 读全文，用 `create` 或 `update` 写日历。日期标注使用 v12，两端都能用 `fields.holidays` 按日期合并，空字符串或 `null` 清空当天标注 | `canvas_read` 用 `detail:"full"` 和 `kind:"calendar"`，再用 `canvas_edit`。只翻月改 `month`，日程按 `YYYY-MM-DD` 合并后写回完整 `entries` |
+| 画布日历 | `read 文件 --ids` 找日历，`read 文件 --calendar 日历ID` 按日读，`inspect 文件 --id 对象ID` 读全文，用 `create` 或 `update` 写日历。日期标注从 v12 起支持，两端都能用 `fields.holidays` 按日期合并，空字符串或 `null` 清空当天标注 | `canvas_read` 先用 `detail:"context",kind:"calendar"` 定位，再用 `detail:"full",ids:["month"]`，再用 `canvas_edit`。只翻月改 `month`，日程按 `YYYY-MM-DD` 合并后写回完整 `entries` |
 | 排流程 | `flowchart` 传 `mermaid` 或 `graph`，非空画板指定 `origin` | `canvas_draw_flow`，省略原点时自动选空位。手工建图可用 `node`、`edge` |
 | 导入资源 | `addImageFile`、`addAttachmentFile` 读取本地路径 | 只接收 `addImage`、`addAttachment` 的原始 Base64。桌面参数总计最多 1 MiB。大文件用磁盘副本或工作台拖放 |
 | 预演与验收 | `audit` 检查排版，`read --tables` 逐表取文字，静态图看局部，`verify` 校验工程 | `canvas_audit` 检查排版，`canvas_plan` 预演并比较问题，`canvas_media` 返回播放或分页状态，`canvas_snapshot` 获取实际画布像素。详见[设计和复查](review.md) |
@@ -28,7 +28,7 @@
 | 跨图任务绑定 | `taskLink` 按主题 ID、流程节点、甘特行或日程的稳定标识绑定、解除、完成或重开。用 `inspect --kind taskLink` 检查同组的各处。[示例](gantt.md#任务绑定) |
 | 画布甘特图 | `create` 放置独立 `gantt`。用 `inspect --kind ganttTask` 或 `canvas_read` 的 `detail:"context",kind:"ganttTask"` 查对象和任务 ID。用 `ganttTask` 局部修改一行，`resolveGanttDependencies` 预览或应用顺延。[排期示例](gantt.md) |
 | 脑图、甘特图与时间轴 | `mindmap` 从 Markdown 建树。`addTopic` 创建子项或同级，`moveTopic` 在同一棵树移动，`deleteTopic` 删除非根分支。`topic` 改文字、折叠、外观、日期、甘特图任务信息（`fields.task`）、备注或子树结构。`setMapLayout` 改整图，`setBranchSide` 改一级分支左右侧。`resolveTopicDependencies` 预览或按依赖顺延。`setTopicCompletion` 影响整支，含折叠后代。[结构、日期与进度](mindmap.md) |
-| 文件和图片 | `image` 保留原图，普通 `shape.assetId` 把图放到节点里，`attachment` 提供原件下载。`inspect --kind attachment` 核对 `previewFrame`，`verify` 查 `animatedAssetIds`。[原件和文件框](media-groups.md) |
+| 文件和图片 | `image` 保留原图，普通 `shape.assetId` 把图放到节点里，`attachment` 提供原件下载。`inspect --kind attachment` 核对 `previewFrame`，`verify` 查 `animatedAssetIds`。Markdown 文档用 `content.media` 绑定原件。[原件和文件框](media-groups.md) |
 | 局部编组与保护 | `groupObjects` 组合同级对象或子组，`ungroup` 只解散一层，`transformGroup` 移动、等比缩放或旋转。`groups` 会覆盖全部组。`setLocked` 传对象 ID。新版 `setGroupLocked` 传 `groupId` 直接处理整组。两者均须单独成批。用 `context` 的 `kind:"group"` 查 `members`、`objectIds` 和 `lockedIds` |
 | 对齐、间距、层级 | `arrange` 的 `command` 可取 `left/center/right/top/middle/bottom`。`distribute-x/distribute-y` 默认固定首尾、至少三个单位。给 `gap:32` 则固定第一个，两个起即可。`front/back/forward/backward` 置顶、置底、上移、下移。`order` 替换整板自底向上的对象 ID 列表。`theme` 只改工程主题标识 |
 | 匹配宽高、排成行列 | `arrange` 的 `same-width/same-height/same-size` 以首个框为准，原位匹配宽、高或两者。`stack-x/stack-y` 同时统一宽高，按原有顺序顶对齐成行或左对齐成列。可用 `gap` 指定等距。至少两个未旋转、可独立调整大小的框，保留最小尺寸和图片比例锁。例如 `{"op":"arrange","command":"stack-y","ids":["a","b","c"],"gap":32}`。拖动辅助线仅在界面显示 |
@@ -64,13 +64,9 @@
 
 ## 工作台功能和交付
 
-- **编辑与导航**。选择模式双击空白可写文字或便签。双击卡片边框编辑。侧柄改单轴，四角缩放。鼠标、触屏、触控板与手写笔的手势由界面处理。快捷键可自定义，以菜单实际显示为准。大画板平移或缩放后等精绘、附件和动图加载完成再验收。
-- **本机设置**。用设置搜索“全局默认样式”“手写压感曲线”“快捷键”“平滑缩放”“点阵”“网格对齐”“减少编辑动效”“拖动吸附”。网格对齐默认关闭，只影响界面操作，脚本直接指定坐标。压感预设、自定义曲线与试写影响新笔迹。窗口明暗、文档公式开关及扩展、默认样式、文件图标和缩略图选项均走界面。后台生成时把必须保留的样式显式写到对象。
-- **Windows 文件与启动**。顶栏可改文件名。已有路径的工程停止编辑 5 秒后自动写回。设置的「工程与启动」可关闭默认开启的外部文件监听。外部写入后核对目标窗口和修订，有未保存内容时保留副本。后台预热、开机自动预热和托盘只管理进程，实时工具仍需可用的画板窗口。
-- **协作**。工作台「共享」可发起或加入，可选仅本机、局域网、路由器端口映射或手动 frp。核对成员名称和版本。邀请含地址和临时密钥，只交给指定成员。成员栏可跟随或指定主持，平移、缩放或 Esc 可退出跟随。共享翻页位置属于会话。磁盘编辑无法管理成员或发起共享。
-- **交付**。选区右键复制或导出 PNG、SVG，单图 Ctrl+C 可复制原图。CLI 区域 PNG 会包含区域里其他对象。整板可在工作台导出 PNG、离线只读 HTML 或 Markdown。Markdown 可能包含隐藏层和折叠分支。Windows 可将指定脑图导出 SVG、单页 PDF 或单张 PowerPoint。保留动态原件、附件下载、备注和可编辑性时一起交付工程。详见[交付核对](desktop.md#交付与复查工作台快照)。
+[工作台与交付](workbench.md)覆盖 `theme` 的绘图风格、轻量与专业、分组隔离、本机视野、Windows 与 Android 协作、Obsidian、打印和导出。查看已有画板的 `view` 和当前视口时分清文件与会话。
 
-### 联动与任务控件
+## 联动与任务控件
 
 [交互画板](interactions.md)可用 `control` 新建控件，`configureScript` 编译并保存脚本，`previewScript` 隔离试算，`mapRecords` 批量绑定或生成表格记录，`reviewRecords` 查差异并按选择核对。用 `inspect 文件 --kind interaction` 查入口。
 
@@ -94,7 +90,7 @@
 
 - `previewInteraction` 计算普通控件影响，不写文档。可传字符串 `input`、日期范围的 `end` 及 `rules:true` 模拟普通自动动作。磁盘上使用临时副本或新输出文件。实时只读预演用 `canvas_plan`，保留完整结果。
 - `rebindInteraction` 的 `slot` 使用查询返回的 `primary`、`after`、`alias.名字` 或 `action.编号`。新 `target` 采用工程内稳定引用，表格轴键从已有绑定或 `bindingKeys` 读取。`setInteractionEnabled` 用布尔值 `enabled` 启停入口。
-- 需要实际触发普通控件时使用 `triggerInteraction`。磁盘仅写直接动作。实时写入用 `canvas_edit` 及原修订号、新操作编号，遵守当前会话的自动联动和权限。脚本只用 `previewScript` 试算。表单提交、实际触发脚本、授权和窗口切换在工作台进行。
+- 需要实际触发普通控件时使用 `triggerInteraction`。磁盘仅写直接动作。实时写入用 `canvas_edit` 及原修订号、新操作编号，遵守当前会话的自动联动和权限。控件脚本用 `previewScript` 试算，实际交互与授权留在工作台。JS / TS 的 `runAutomation` 是显式写入命令。
 
 ### 用应用搭建画面
 

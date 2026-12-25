@@ -1,0 +1,51 @@
+{
+  "format": "mg-canvas.project",
+  "version": 3,
+  "id": "guide",
+  "title": "冬季书市 · 入场指引",
+  "objects": [
+    {
+      "id": "directions",
+      "kind": "shape",
+      "at": {
+        "x": 0,
+        "y": 0
+      },
+      "width": 420,
+      "height": 280,
+      "label": "## 冬季书市 · 入场指引\n\n从西门入场，在橙色标记处签到。\n\n![[图/动线.svg|288]]\n\n[下载路线说明](路线.txt)",
+      "content": {
+        "kind": "markdown",
+        "media": [
+          {
+            "path": "图/动线.svg",
+            "assetId": "route",
+            "name": "动线.svg",
+            "width": 288,
+            "height": 68
+          },
+          {
+            "path": "路线.txt",
+            "assetId": "guide-text",
+            "name": "路线.txt"
+          }
+        ]
+      }
+    }
+  ],
+  "assets": [
+    {
+      "id": "route",
+      "mime": "image/svg+xml",
+      "pixelWidth": 288,
+      "pixelHeight": 68,
+      "base64": "PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIyODgiIGhlaWdodD0iNjgiIHZpZXdCb3g9IjAgMCAyODggNjgiPjxyZWN0IHdpZHRoPSIyODgiIGhlaWdodD0iNjgiIHJ4PSI4IiBmaWxsPSIjZTdmM2YwIi8+PHBhdGggZD0iTTI2IDM0IEgyNjAgTTI0NiAyNCBMMjYwIDM0IDI0NiA0NCIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjMWI2MjU2IiBzdHJva2Utd2lkdGg9IjQiLz48Y2lyY2xlIGN4PSIyOCIgY3k9IjM0IiByPSIxMCIgZmlsbD0iIzFiNjI1NiIvPjxjaXJjbGUgY3g9IjE0MCIgY3k9IjM0IiByPSIxMCIgZmlsbD0iI2VhNzEzNSIvPjwvc3ZnPg=="
+    },
+    {
+      "id": "guide-text",
+      "mime": "application/octet-stream",
+      "byteLength": 35,
+      "base64": "5YWl5Y+jIOKGkiDnrb7liLDlj7Ag4oaSIOS4u+S8muWcugo="
+    }
+  ]
+}

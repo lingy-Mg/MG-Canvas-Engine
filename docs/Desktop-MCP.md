@@ -1,12 +1,12 @@
 # 连接 Windows 工作台的 MCP 客户端
 
-## 画板程序与通用素材
+要编辑已经打开的 Windows 工作台，使用 `mgcanvas.exe mcp`。对话中展示工程走 [`show_board`](AI-CLI.md#在-codex-app-里画图和另存)，修改授权浏览器页面走 [Node 桥接](AI-Sessions.md)，后台改文件走[磁盘批次](AI-CLI.md#python-与原生-cli)。
 
-`canvas_read` 的 `detail:"status"` 返回本机工作台开关 `programmingEnabled`。为 `false` 时，素材的项目库管理、静态插入和普通画布编辑继续可用。实时程序编辑、执行、联动和动画采样会返回 `UNSUPPORTED`。请尊重该设置，不要自动开启或切换到磁盘执行。旧后端可能缺少此字段。
+1. [配置连接](#配置连接)后，先调用 `canvas_read {"detail":"status"}`。多窗口核对画板 ID、修订和选区，切换窗口或换板后重新读取。
+2. [查找对象](#查找和编辑画板内容)，按需[预演并提交](#减少实时调用和传输量)。原生排期用 `ganttTask` 与 `taskLink`，[按日历区分日记与任务](AI-Batches.md#编辑日历)。编程操作先检查[本机开关](#画板程序与通用素材)。
+3. [检查画面与排版](#看当前画面并检查排版)，需要交付文件再用 [Windows CLI 导出](#实时工作台)。`canvas_edit` 成功表示已提交到窗口，保存状态仍需核实。
 
-使用支持 [JS / TS 与通用组件](Programming.md) 的工作台。`canvas_read` 用 `{"detail":"status","script":"js","ops":["defineComponent","setVariables","setJSModule","setProgram","previewAutomation"]}` 确认已连接版本。`canvas_plan` 可将 `inspectAutomation`、`previewAutomation` 放在编辑批次末尾，按需指定 `watch`，完整返回查看 `results`。`canvas_edit` 提交 `runAutomation` 时只写入一次事件的结果。库操作限定项目库。运行用户提供的代码前应先检查意图和源码。
-
-`canvas_snapshot` 使用 `{"owner":"launch","times":[12,17,41,60],"columns":2,"maxEdge":2048}` 逐帧投影「晨星 10」，不重放点击，不改变实时进度。见[操作字段与限制](../skills/mg-canvas-diagrams/references/programs.md)和[帧检查](JS-Engine.md)。
+## 配置连接
 
 安装图个明白后，打开工作台并载入要编辑的画板。在支持本地 MCP stdio 的客户端中加入以下配置，将 `command` 换成实际安装目录中 `mgcanvas.exe` 的绝对路径。示例使用全新安装的默认目录，从 MG Canvas 升级的用户可继续使用原来的 CLI 路径。
 
@@ -39,7 +39,7 @@
 
 收到 `NO_WINDOW` 时，打开工作台后重试。遇到 `BUSY` 时，在界面完成当前输入或文件操作。遇到 `STALE` 时，先读取最新对象和修订，再决定下一次编辑。工具调用返回结构化结果及同内容的 JSON 文本，客户端可据此显示或处理错误。
 
-[画布工具参数与示例](AI-CLI.md#页面画布工具)
+[画布工具参数与示例](AI-Sessions.md#页面画布工具)
 
 ## 减少实时调用和传输量
 
@@ -67,6 +67,14 @@
 - `canvas_edit` 在 `operations` 和 `planId` 中二选一。旧版没有 `retain` 时传原数组。`brief:true` 只回传收据和变更数量，省略逐项结果。需要自动 ID、表格实际高度时用完整回执，引用对象时优先指定稳定 ID。
 - `canvas_audit` 和 `canvas_plan` 的 `brief:true` 省去问题边界和重复提示，保留问题类型、对象、单元格和分页信息。核对 `incomplete`、`truncated` 和新旧问题集合，不能只看总数。`canvas_snapshot` 会等待对象移动和缩放过渡结束，仍然捕获 GIF 当前帧。画面未就绪时返回 `BUSY`。
 
+## 画板程序与通用素材
+
+`canvas_read` 的 `detail:"status"` 返回本机工作台开关 `programmingEnabled`。为 `false` 时，素材的项目库管理、静态插入和普通画布编辑继续可用。实时程序编辑、执行、联动和动画采样会返回 `UNSUPPORTED`。请尊重该设置，不要自动开启或切换到磁盘执行。旧后端可能缺少此字段。
+
+使用支持 [JS / TS 与通用组件](Programming.md) 的工作台。`canvas_read` 用 `{"detail":"status","script":"js","ops":["defineComponent","setVariables","setJSModule","setProgram","previewAutomation"]}` 确认已连接版本。`canvas_plan` 可将 `inspectAutomation`、`previewAutomation` 放在编辑批次末尾，按需指定 `watch`，完整返回查看 `results`。`canvas_edit` 提交 `runAutomation` 时只写入一次事件的结果。库操作限定项目库。运行用户提供的代码前应先检查意图和源码。
+
+`canvas_snapshot` 使用 `{"owner":"launch","times":[12,17,41,60],"columns":2,"maxEdge":2048}` 逐帧投影「晨星 10」，不重放点击，不改变实时进度。见[操作字段与限制](../skills/mg-canvas-diagrams/references/programs.md)和[帧检查](JS-Engine.md)。
+
 ## 检查运行中的应用
 
 先用 `canvas_read` 传 `{"detail":"status","script":"app","ops":["previewScript"]}` 查支持的脚本、字段和修订号。在 `tools/list` 里确认有 `canvas_plan.trialsOnly` 和 `canvas_read` 的 `runtime`。旧版仅支持普通预演时请更新工作台。
@@ -88,7 +96,7 @@
 
 每条从初始状态开始。上例中 `checksOnly:true` 要求显式提供 `steps`，成功返回 `checkedSteps:4` 和 `plannedWrites:1` 等统计，省略全部帧。失败仍定位到具体步骤、字段和差异。需要画面细节时去掉 `checksOnly` 再加 `watch`。可用 `time` 和 `playing` 指定采样点。
 
-预演没有实际保存，不访问已运行实例，也不创建工作台会话。先改脚本再试算时改用普通 `canvas_plan`，同一批按顺序放 `configureScript`、`previewScript`，通过后再提交。详细字段见[命令手册](AI-CLI.md#应用脚本与可重复验收)。
+预演没有实际保存，不访问已运行实例，也不创建工作台会话。先改脚本再试算时改用普通 `canvas_plan`，同一批按顺序放 `configureScript`、`previewScript`，通过后再提交。详细字段见[命令手册](AI-Programs.md#应用脚本与可重复验收)。
 
 **看工作台实际状态。** 用户操作后，用 `canvas_read` 传 `{"detail":"runtime","ids":["counter"]}`。按主按钮 ID 查询，不传 ID 时列出当前可见的活动实例。每页最多 8 个，返回 `instances`、`offset` 和 `nextOffset`。每个实例含 `id`、`time`、`duration`、`playing`、`state`，以及 `trace` 中最近 8 个事件的名称、时间和改变的状态名。未启动的程序不返回实例。查询不会启动、暂停或重置程序。文档修订能防止读错版本，但临时状态和时钟可以在同一修订内变化。配合 `canvas_snapshot` 核对当前画面。
 
@@ -96,7 +104,7 @@
 
 ### 从空板搭建可复用应用
 
-用 `canvas_read` 的 `{"detail":"status","script":"app","ops":["setModule","inspectLibrary","inspectApp","instantiateApp","layoutApps"]}` 核对连接。用普通 `canvas_plan` 传[计价器数组](../skills/mg-canvas-diagrams/examples/library-app.json)和当前 `baseRevision`，设置 `retain:true,brief:true`。检查 `appReports` 的模块调用数、布局边界、参数兼容性，`scriptTrials` 的验算步数与排版审查。用同一修订和 `planId` 提交 `canvas_edit`，附新的 `operationId`。只查成员或模块时用普通 `canvas_plan`，无需提交。详见[操作字段](AI-CLI.md#独立代码库自动布局和参数检查)。
+用 `canvas_read` 的 `{"detail":"status","script":"app","ops":["setModule","inspectLibrary","inspectApp","instantiateApp","layoutApps"]}` 核对连接。用普通 `canvas_plan` 传[计价器数组](../skills/mg-canvas-diagrams/examples/library-app.json)和当前 `baseRevision`，设置 `retain:true,brief:true`。检查 `appReports` 的模块调用数、布局边界、参数兼容性，`scriptTrials` 的验算步数与排版审查。用同一修订和 `planId` 提交 `canvas_edit`，附新的 `operationId`。只查成员或模块时用普通 `canvas_plan`，无需提交。详见[操作字段](AI-Programs.md#独立代码库自动布局和参数检查)。
 
 模块编辑后，受影响的运行实例需重启。读取 `detail:"runtime",trace:true` 时变更位置可能包含 `library` 和模块中的行号。检查真实画面时先用 `canvas_view` 取景，再用 `canvas_snapshot` 对照，快照中的矢量控件与工作台控件可能有差异。完整的浏览器 WebMCP 建图流程见[逐星 07](../scripts/aurora-demo/README.md#从空白画板实时生成逐星-07)。
 
@@ -104,7 +112,7 @@
 
 先用 `canvas_read` 查询 `{"detail":"status","ops":["defineComponent","insertComponent","inspectProgram","setParameters","setEvent"]}`。旧桌面服务缺少操作时，请切换到包含新工具的工作台。浏览器里的实时工具不代表桌面服务已升级。
 
-将[双订单示例](../skills/mg-canvas-diagrams/examples/component-studio.json)作为 `operations` 交给 `canvas_plan`，核对 `appReports`、`appCopies` 和两次 `scriptTrials`。使用原 `baseRevision`、返回的 `planId` 和新的 `operationId` 调用 `canvas_edit`。修改参数用 `setParameters`，修改单个事件用 `setEvent`，发布前用 `inspectComponents` 核对影响范围。详见[字段与同步规则](AI-CLI.md#自定义组件和局部编辑)。
+将[双订单示例](../skills/mg-canvas-diagrams/examples/component-studio.json)作为 `operations` 交给 `canvas_plan`，核对 `appReports`、`appCopies` 和两次 `scriptTrials`。使用原 `baseRevision`、返回的 `planId` 和新的 `operationId` 调用 `canvas_edit`。修改参数用 `setParameters`，修改单个事件用 `setEvent`，发布前用 `inspectComponents` 核对影响范围。详见[字段与同步规则](AI-Programs.md#自定义组件和局部编辑)。
 
 ### 从已有应用创建副本
 
@@ -124,7 +132,7 @@
 }
 ```
 
-查看 `scriptTrials`、`appCopies` 和排版结果。通过后用原 `baseRevision`、返回的 `planId` 以及新 `operationId` 调用 `canvas_edit`，整批可以一次撤销。预演与提交使用相同的映射。副本按本地别名和参数运行，默认独立运行。要同步脚本才用 `linked:true`。在 `event`、`watch` 和 `expect.objects` 中写 `@output` 这样的别名，可避免与原件 ID 冲突。详见[复制约束和回执字段](AI-CLI.md#复制应用和复用逻辑)。
+查看 `scriptTrials`、`appCopies` 和排版结果。通过后用原 `baseRevision`、返回的 `planId` 以及新 `operationId` 调用 `canvas_edit`，整批可以一次撤销。预演与提交使用相同的映射。副本按本地别名和参数运行，默认独立运行。要同步脚本才用 `linked:true`。在 `event`、`watch` 和 `expect.objects` 中写 `@output` 这样的别名，可避免与原件 ID 冲突。详见[复制约束和回执字段](AI-Programs.md#复制应用和复用逻辑)。
 
 ## 看当前画面并检查排版
 
@@ -152,7 +160,7 @@
 
 ## 长表和局部复查
 
-`canvas_plan` 和 `canvas_edit` 都支持 [table 和 fitTableRows](AI-CLI.md#多表报告)。大图适配全板时可能省略小字。`canvas_audit` 先列文字溢出和相交，带同一 `baseRevision` 和 `offset:上次的nextOffset` 续读，保持范围、倍率和阈值一致。`TEXT_OVERFLOW` 的 `cell` 给出零基行列。下例查看第 1 至 3 行、第 2 至 3 列，然后调用 `canvas_snapshot`。
+`canvas_plan` 和 `canvas_edit` 都支持 [table 和 fitTableRows](AI-Batches.md#多表报告)。大图适配全板时可能省略小字。`canvas_audit` 先列文字溢出和相交，带同一 `baseRevision` 和 `offset:上次的nextOffset` 续读，保持范围、倍率和阈值一致。`TEXT_OVERFLOW` 的 `cell` 给出零基行列。下例查看第 1 至 3 行、第 2 至 3 列，然后调用 `canvas_snapshot`。
 
 ```json
 {"name":"canvas_view","arguments":{"action":"fit","ids":["issues"],"cells":{"row":0,"col":1,"endRow":2,"endCol":2}}}
@@ -162,9 +170,9 @@
 
 ## 分组、锁定和资源
 
-在当前窗口的 `tools/list` 中核对操作。新版 `canvas_read` 用 `{"detail":"context","kind":"group"}` 查看直接成员 `members`、含内部绑定线的 `objectIds` 和已有工程锁 `lockedIds`。局部编组、解散、变换用 `groupObjects`、`ungroup`、`transformGroup`。锁定整组时单独提交 `{"op":"setGroupLocked","groupId":"materials","locked":true}`。旧版读取目标的 `objectIds` 填到 `setLocked.ids`。已锁定的成员不可随整组移动。[分组批次示例](AI-CLI.md#分组与工程锁定)
+在当前窗口的 `tools/list` 中核对操作。新版 `canvas_read` 用 `{"detail":"context","kind":"group"}` 查看直接成员 `members`、含内部绑定线的 `objectIds` 和已有工程锁 `lockedIds`。局部编组、解散、变换用 `groupObjects`、`ungroup`、`transformGroup`。锁定整组时单独提交 `{"op":"setGroupLocked","groupId":"materials","locked":true}`。旧版读取目标的 `objectIds` 填到 `setLocked.ids`。已锁定的成员不可随整组移动。[分组批次示例](AI-Batches.md#分组与工程锁定)
 
-小型资源可通过 `canvas_edit` 的 `addImage`、`addAttachment` 提交原始 Base64。调用前核对桌面参数上限。实时工具不读本机路径。查询 `kind:"image"` 看 `animated`，查询 `kind:"attachment"` 看 `previewFormat` 和 `previewFrame`。文件正文需要工作台实际解码。[动图和文件框](AI-CLI.md#动图和文件框)
+小型资源可通过 `canvas_edit` 的 `addImage`、`addAttachment` 提交原始 Base64。调用前核对桌面参数上限。实时工具不读本机路径。查询 `kind:"image"` 看 `animated`，查询 `kind:"attachment"` 看 `previewFormat` 和 `previewFrame`。文件正文需要工作台实际解码。[动图和文件框](AI-Batches.md#动图和文件框)
 
 ## 查找和编辑画板内容
 
@@ -193,3 +201,70 @@
 node scripts/mgcanvas.mjs context --file docs/fixtures/Meeting-Room-Mobile-QA.mgcanvas --kind topic --query 门口屏幕
 node scripts/mgcanvas.mjs context --session $session --id mind-booking --kind topic --limit 10
 ```
+
+## Windows CLI 直接连接
+
+Windows 安装包从 0.2.0 起包含控制台程序 `mgcanvas.exe`。从安装目录运行，或用安装目录下该文件的完整路径。打开平时使用的图个明白工作台后，同一 Windows 用户和登录会话中的 CLI 会自动连接该窗口。桌面控制通过本机命名管道，无需启动开发服务。0.1.0 工作台没有此控制入口。
+
+### 实时工作台
+
+```powershell
+$mg = '.\mgcanvas.exe'
+& $mg --help
+& $mg tools
+& $mg open 'C:\Boards\会议室.mgcanvas'
+$state = & $mg read | ConvertFrom-Json
+$state.objects | Format-Table id,kind,label
+```
+
+在资源管理器中双击已关联的 `.mgcanvas` 文件会打开桌面工作台。已打开多个窗口时，桌面 CLI 和 Explorer 打开请求使用最近获得焦点的工作台窗口。`mgcanvas open` 同样沿用打开项目的流程，包括对活动编辑和未保存内容的检查。`NO_WINDOW` 表示需要先打开工作台。
+
+`tools` 返回实时工具目录、输入 Schema 和注解。`read` 等同于 `call canvas_read`。每次 `call` 接受一个 JSON 参数对象，省略时使用 `{}`。中文参数可通过 UTF-8 文件 `--args-file PATH` 传入，支持 BOM。自动化也可用 `--stdin` 或 `--args-file -` 写入 UTF-8 标准输入，再关闭输入流。单次命令在标准输出返回一行 JSON，中文和其他非 ASCII 字符用 JSON 转义保留。
+
+```powershell
+$argsPath = Join-Path $env:TEMP ('mgcanvas-args-' + [guid]::NewGuid() + '.json')
+@{
+  baseRevision = $state.revision
+  operationId = [guid]::NewGuid().ToString()
+  mermaid = "flowchart TD`nA[提交申请] --> B[审批通过]"
+} | ConvertTo-Json | Set-Content -Encoding utf8 -LiteralPath $argsPath
+$drawing = & $mg call canvas_draw_flow --args-file $argsPath | ConvertFrom-Json
+@{ action = 'fit'; ids = $drawing.nodeIds } |
+  ConvertTo-Json | Set-Content -Encoding utf8 -LiteralPath $argsPath
+& $mg call canvas_view --args-file $argsPath
+@{
+  action = 'undo'
+  baseRevision = $drawing.revision
+  operationId = [guid]::NewGuid().ToString()
+} | ConvertTo-Json | Set-Content -Encoding utf8 -LiteralPath $argsPath
+& $mg call canvas_history --args-file $argsPath
+```
+
+现有 `canvas_edit`、`canvas_draw_flow` 和 `canvas_history` 使用 `baseRevision` 和 `operationId`，与窗口里的撤销历史共用一次提交。结果未知时先读取当前项目。若需要重试同一次编辑，在同一工作台会话中原样重发原参数。收到 `STALE` 时重新读取修订和目标，收到 `BUSY` 时检查 `blockingReasons`。MCP 客户端可用 `mgcanvas mcp` 连接同一工作台。[配置桌面 MCP](Desktop-MCP.md)
+
+```powershell
+& $mg export --out 'C:\Boards\会议室副本.mgcanvas'
+& $mg png --active --out 'C:\Boards\会议室全图.png'
+& $mg png --file 'C:\Boards\会议室副本.mgcanvas' --id flow-submit --scale 2 --out 'C:\Boards\提交节点.png'
+& $mg png --file 'C:\Boards\会议室副本.mgcanvas' --region '812,148,765,674' --scale 2 --out 'C:\Boards\修改密码区.png'
+```
+
+`export` 导出工作台当前已提交的工程和原始图片。`png --active` 读取同一快照及其 `revision`。`png --file` 直接读取磁盘工程，可以在未启动工作台时运行。桌面 PNG 使用隐藏且不激活的系统 WebView2 渲染器。`--id` 渲染一个对象，`--region X,Y,WIDTH,HEIGHT` 按世界坐标裁切，保留区域内所有可见对象的叠放顺序，区域截图不加外边距。省略两者时渲染全图。缩放默认为 `auto`，也可以指定 `0.05` 至 `8`。成功的输出包含绝对 `path`、`bytes`、`sha256`，PNG 还包含像素宽高、实际倍率、世界坐标范围和偏移。工程和 PNG 的输出都要求目标路径尚不存在。打开工程的 UTF-8 文件上限为 72 MiB，工具参数上限为 1 MiB。
+
+`self-test [--out PATH]` 使用同一个后台渲染器检查内置样例的编辑、撤销重做、工程重开和 PNG 像素。成功时 JSON 的 `checks` 字段列出通过的检查，指定 `--out` 时还会保存样例图。[安装版后台自检](Device-Testing.md#安装版后台自检)
+
+| 退出码 | 含义 |
+| --- | --- |
+| 0 | 操作成功 |
+| 2 | 命令、参数、项目数据或对象无效 |
+| 3 | 修订、操作 ID、输出文件或活动编辑冲突，或用户取消 |
+| 4 | 工作台未打开或未就绪，或遇到访问、I/O、渲染错误 |
+| 5 | 工作台可能已执行请求，结果待核对 |
+
+开发时可用 `python -B scripts/check-desktop-cli.py --cli <mgcanvas.exe> --gui <mg-canvas-desktop.exe>` 验证这两个已构建的桌面程序。检查使用独立实例名称 `MGCANVAS_INSTANCE` 和独立的 WebView2 数据目录。
+
+### 外部保存与实时协作
+
+Windows 的「设置 → 工程与启动 → 监听外部文件变化」默认开启。工作台收到原工程变化通知后，空闲且没有未保存修改的画板会重新载入。关闭监听会停止所有窗口的后台检查，保存时仍会检查冲突。工作台会先校验工程和内嵌图片，保留同一画板的缩放、视角和仍存在的所选对象，并从这次载入开始记录撤销历史。文件暂时缺失、正在写入或校验失败时，窗口会保留当前画板并继续检查。脚本可先在同目录写完整工程，再用原子替换更新原文件。
+
+当前窗口有未保存修改时，两份内容会分别保留。此时保存原路径会检测到磁盘版本变化，使用「文件 → 另存为」可把窗口里的修改保存到新文件。需要人和 AI 在同一窗口持续编辑时，优先使用上文的 CLI 或 MCP 工具。AI 读取当前修订后提交批次，修改会立即显示在画布上，并进入同一份撤销历史。Windows 工作台已有路径且满足自动写回条件时，停止编辑约 5 秒后可自动写回，也可以按 Ctrl+S 立即保存。

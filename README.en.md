@@ -55,6 +55,8 @@ The source is publicly available under the **MG Canvas Engine Non-Commercial Sof
 
 ## Install the AI diagramming skill
 
+The [linked schedule example](docs/AI-CLI.md#批量建图与校验) keeps one task in sync across a mind map, a flowchart, a Gantt chart and a calendar. The [visitor guide](skills/mg-canvas-diagrams/examples/field-note.mgcanvas) embeds an illustration and a downloadable attachment in Markdown. See the [operation index](skills/mg-canvas-diagrams/references/operations.md) for more examples.
+
 You can use the skill without the source code. Unzip the full `mg-canvas-diagrams` directory into `~/.agents/skills/` and [register its local MCP App](docs/AI-CLI.md#在-codex-app-里画图和另存). In a compatible client, open a preview, choose **编辑** to expand the web workbench, and **另存为** to save a new project alongside the original. The self-contained offline page uses the same workbench and downloads the new file in a browser.
 
 To install with Node.js, run this command in the target project. Keep the `-a` options for the clients you use, or add `-g` for a personal installation.
@@ -74,6 +76,8 @@ Starting with 0.2.20, the installer includes `ai-tools/mgcanvas.py`. Use `read` 
 ```
 
 ## Local development
+
+The [AI development guide](docs/AI-Development.md) maps features to source files, sample boards and tests. It also covers the CLI, live tools and portable skill.
 
 Launch `mg-canvas-desktop.exe` for everyday use and manual acceptance testing on Windows. To debug the web frontend, install Node.js 24.3 or newer, run the following commands from the repository root, and open the local address printed in the terminal.
 
