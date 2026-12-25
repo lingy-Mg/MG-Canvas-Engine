@@ -10,6 +10,8 @@ import {completedTopicIds} from "../features/mindmap-completion.ts";
 import {escapeMarkdownLine} from "../features/mindmap-markdown.ts";
 import {normalizeBreaks} from "../features/text-layout.ts";
 import {calendarHoliday} from "../features/calendar-holidays.ts";
+import {bindMedia} from "../features/markdown-media.ts";
+import {cardBlocks} from "../features/card-content.ts";
 import {encodeBase64} from "./project.ts";
 import {DEFAULT_SECTION_TITLE} from "../core/section.ts";
 
@@ -129,6 +131,30 @@ type MarkdownMedia=Readonly<{images:ReadonlyMap<Id,Uint8Array>;drawingPng?:Uint8
 
 /** Read the whole document, including folded topics and locally hidden layers. */
 export function encodeBoardMarkdown(doc:BoardDocument,title:string,media?:MarkdownMedia):string{
+  const definitions:string[]=[],imageRefs=new Map<Id,string>();
+  const reference=(name:string,mime:string,bytes:Uint8Array)=>{
+    const key=`mgcanvas-${doc.id}-${name}`;
+    definitions.push(`[${key}]: data:${mime};base64,${encodeBase64(bytes)}`);
+    return key;
+  };
+  function documentSource(item:ShapeObject){
+    if(!media||!item.content?.media)return item.label;
+    let result="",last=0;
+    for(const r of bindMedia(item.label,cardBlocks(item.label),item.content.media)){
+      const {assetId,name}=r.media,asset=doc.assets[assetId];
+      result+=item.label.slice(last,r.from);last=r.to;
+      if(r.embed&&isImageAsset(asset)){
+        let key=imageRefs.get(assetId);
+        if(!key){
+          const bytes=media.images.get(assetId);
+          if(!bytes)throw new Error("画板中的图片原始数据缺失。");
+          key=reference("document-"+(imageRefs.size+1),asset.mime,bytes);imageRefs.set(assetId,key);
+        }
+        result+="!["+inline(name)+"]["+key+"]";
+      }else result+="（附件："+inline(name)+"）";
+    }
+    return result+item.label.slice(last);
+  }
   const objects=doc.order.map(id=>doc.objects[id]);
   const positioned=objects.filter(item=>item.kind!=="connector").sort((a,b)=>{
     const p=position(a),q=position(b);
@@ -158,7 +184,7 @@ export function encodeBoardMarkdown(doc:BoardDocument,title:string,media?:Markdo
     if(item.kind==="text")return ["### 文字\n\n"+(plainMarkdown(item.text)||"（空白）")];
     if(item.kind!=="shape"||!item.content)return [];
     if(item.content.kind==="sticky")return ["### 便签\n\n"+(plainMarkdown(item.label)||"（空白）")];
-    return ["### Markdown 文档\n\n"+(item.label.trim()?quoteMarkdown(item.label):"（空白）")];
+    return ["### Markdown 文档\n\n"+(item.label.trim()?quoteMarkdown(documentSource(item)):"（空白）")];
   }));
   section("日历",positioned.filter(item=>item.kind==="calendar").map(item=>{
     const days=new Set(Object.keys(item.entries));
@@ -185,12 +211,6 @@ export function encodeBoardMarkdown(doc:BoardDocument,title:string,media?:Markdo
     return [header,"| "+cells[0].map(()=>"---").join(" | ")+" |",...body].join("\n");
   }));
 
-  const definitions:string[]=[],imageRefs=new Map<Id,string>();
-  const reference=(name:string,mime:string,bytes:Uint8Array)=>{
-    const key=`mgcanvas-${doc.id}-${name}`;
-    definitions.push(`[${key}]: data:${mime};base64,${encodeBase64(bytes)}`);
-    return key;
-  };
   const pictures=positioned.flatMap(item=>{
     const assetId=objectAssetId(item),asset=assetId?doc.assets[assetId]:undefined;
     return isImageAsset(asset)?[{item,asset}]:[];

@@ -1,3 +1,4 @@
+import {readNoteMedia} from "./note-media.ts";
 import {FileView, Notice, type Menu, type TFile, type WorkspaceLeaf} from "obsidian";
 import type MapItOut from "./main.ts";
 import {BoardFrame} from "./frame.ts";
@@ -34,6 +35,7 @@ class BoardSession {
     this.snapshots = new BoardSnapshots(flush => this.frame.snapshot(flush));
     this.frame = new BoardFrame(panel, data, {
       title: file.basename, dark: view.dark(), preview: false,
+      readMedia:link=>readNoteMedia(plugin.app,link),
       mode: plugin.settings.mode,
       preferences:plugin.settings.preferences,
       theme:plugin.settings.theme,

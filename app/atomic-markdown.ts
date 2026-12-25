@@ -4,14 +4,19 @@ import {syntaxTree} from "@codemirror/language";
 import {defaultKeymap,indentWithTab} from "@codemirror/commands";
 import {markdown,markdownLanguage,markdownKeymap} from "@codemirror/lang-markdown";
 import {atomicEditorTheme,atomicMarkdownSyntax,highlightMarkdown,imageBlocks,inlinePreview,tables,wikiLinks} from "@atomic-editor/editor";
+import type {BoundRef} from "../features/markdown-media.ts";
+import type {CardMedia} from "../core/card.ts";
 import type {Formula} from "../platform/formulas.ts";
 import type {CardBlock} from "../features/card-content.ts";
 
 declare const __ATOMIC_CSS__:string;
 type Range={start:number;end:number};
-export type CardLinks={open?:(url:string)=>void;wiki?:(target:string)=>void};
+export type CardLinks={open?:(url:string)=>void;wiki?:(target:string)=>void;
+  blob?:(id:string)=>Blob|undefined;download?:(media:CardMedia)=>void;
+  insert?:(files:File[],at?:number)=>void};
 type Options={
   label:string;hint:string;limit:number;
+  embedded?:(text:string)=>BoundRef[];
   mathEnabled:()=>boolean;
   blocks:(text:string)=>CardBlock[];
   typeset:(text:string,display:boolean)=>Formula|null;
@@ -53,6 +58,66 @@ function preview(f:Formula,display:boolean,formulaGap:Options["formulaGap"]){
     }else svg.append(el);
   }
   return svg;
+}
+
+// CM creates DOM only for the viewport. Share one Blob URL per live asset,
+// releasing it when the last visible copy leaves the view.
+const visibleFiles=new Map<string,{url:string;count:number}>();
+class EmbeddedFile extends WidgetType{
+  ref:BoundRef;links:CardLinks;
+  constructor(ref:BoundRef,links:CardLinks){super();this.ref=ref;this.links=links;}
+  eq(other:EmbeddedFile){
+    const r=other.ref;
+    return this.ref.media===r.media&&this.ref.from===r.from&&this.ref.width===r.width&&this.ref.height===r.height&&this.ref.embed===r.embed;
+  }
+  get estimatedHeight(){return this.ref.height??36;}
+  toDOM(view:EditorView){
+    const {media,embed,width}=this.ref,wrap=document.createElement("div");
+    wrap.className="mg-document-file";
+    if(this.ref.remote){
+      const img=document.createElement("img");img.loading="lazy";img.referrerPolicy="no-referrer";
+      img.src=this.ref.remote;if(width)img.width=width;
+      wrap.append(img);return wrap;
+    }
+    if(embed&&media.width){
+      const id=media.assetId;
+      let shared=visibleFiles.get(id);
+      if(!shared){
+        const blob=this.links.blob?.(id);
+        if(blob){shared={url:URL.createObjectURL(blob),count:0};visibleFiles.set(id,shared);}
+      }
+      if(shared){
+        shared.count++;wrap.dataset.asset=id;
+        const img=document.createElement("img");img.alt=media.name;img.loading="lazy";
+        img.src=shared.url;img.width=Math.round(width??media.width);
+        img.style.aspectRatio=media.width+"/"+media.height;
+        img.addEventListener("mousedown",e=>{
+          e.preventDefault();view.dispatch({selection:{anchor:this.ref.from+1},scrollIntoView:true});view.focus();
+        });
+        wrap.append(img);return wrap;
+      }
+    }
+    const button=document.createElement("button");button.type="button";button.textContent="↓ "+media.name;
+    button.addEventListener("mousedown",e=>e.preventDefault());
+    button.addEventListener("click",()=>this.links.download?.(media));
+    wrap.append(button);return wrap;
+  }
+  destroy(el:HTMLElement){
+    const id=el.dataset.asset,shared=id&&visibleFiles.get(id);
+    if(id&&shared){
+      shared.count--;
+      if(!shared.count){URL.revokeObjectURL(shared.url);visibleFiles.delete(id);}
+    }
+  }
+}
+function embeddedFiles(o:Options){
+  function widgets(state:EditorState){
+    const refs=o.embedded!(state.doc.toString());
+    return Decoration.set(refs.map(ref=>Decoration.widget({widget:new EmbeddedFile(ref,o.links),side:1,block:true})
+      .range(state.doc.lineAt(ref.from).to)),true);
+  }
+  return StateField.define<DecorationSet>({create:widgets,update:(set,tr)=>tr.docChanged?widgets(tr.state):set,
+    provide:field=>EditorView.decorations.from(field)});
 }
 
 class CodeButton extends WidgetType{
@@ -145,19 +210,21 @@ function splitFormatted(view:EditorView,options:Options){
 }
 
 export function mountMarkdown(parent:HTMLElement,text:string,range:Range,o:Options){
-  if(!document.getElementById("mg-atomic-styles")){
-    const style=document.createElement("style");style.id="mg-atomic-styles";style.textContent=__ATOMIC_CSS__;document.head.append(style);
+  let style=document.querySelector<HTMLStyleElement>("style#mg-atomic-styles");
+  if(!style){
+    style=document.createElement("style");style.id="mg-atomic-styles";document.head.append(style);
   }
+  if(!style.textContent)style.textContent=__ATOMIC_CSS__;
   let syncing=false,measure=0;
   const links={onLinkClick:o.links.open};
   const view=new EditorView({parent,state:EditorState.create({
     doc:text,selection:{anchor:range.start,head:range.end},extensions:[
       EditorView.contentAttributes.of({class:"markdown-field","aria-label":o.label,"aria-multiline":"true",spellcheck:"false"}),
-      EditorView.lineWrapping,dropCursor(),placeholder(o.hint),
+      EditorView.cspNonce.of(style.nonce),EditorView.lineWrapping,dropCursor(),placeholder(o.hint),
       // A line of dashes in existing cards is always a separator, even after prose.
       markdown({base:markdownLanguage,extensions:[highlightMarkdown,{remove:["SetextHeading"]}]}),
       Prec.highest(keymap.of([{key:"Enter",run:view=>splitFormatted(view,o)}])),
-      atomicMarkdownSyntax,atomicEditorTheme,inlinePreview(links),imageBlocks(),tables(links),
+      atomicMarkdownSyntax,atomicEditorTheme,inlinePreview(links),o.embedded?embeddedFiles(o):imageBlocks(),tables(links),
       wikiLinks({onOpen:o.links.wiki,openOnClick:false}),
       supplements(o),keymap.of([...markdownKeymap,indentWithTab,...defaultKeymap]),
       EditorState.transactionFilter.of(tr=>tr.docChanged&&tr.newDoc.length>o.limit?[]:tr),
@@ -180,7 +247,7 @@ export function mountMarkdown(parent:HTMLElement,text:string,range:Range,o:Optio
   })});
   view.dispatch({effects:EditorView.scrollIntoView(range.end)});
   return {
-    input:view.contentDOM,
+    input:view.contentDOM,at:(x:number,y:number)=>view.posAtCoords({x,y})??undefined,
     height:()=>view.contentHeight/view.scaleY,scrollTop:()=>view.scrollDOM.scrollTop,
     selection(){const {from:start,to:end}=view.state.selection.main;return {start,end};},
     set(text:string,start:number,end:number,focus:boolean,updateMath=false){

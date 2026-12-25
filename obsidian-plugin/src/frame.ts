@@ -23,6 +23,7 @@ interface Options {
   onSave?: () => void;
   onBeforeClose?: () => Promise<boolean>;
   onOpen?: (link: string) => void;
+  readMedia?: (link:string)=>Promise<import("./protocol.ts").NoteMedia|undefined>;
   onMarkdown?: (title: string, text: string) => void;
   onError?: (message: string) => void;
   onReady?: () => void;
@@ -159,7 +160,8 @@ export class BoardFrame {
 
   private send(message: ToBoard) {
     const transfer = message.type === "file" || (message.type === "load" && message.preview);
-    this.port?.postMessage(message, transfer ? [message.data] : []);
+    this.port?.postMessage(message, transfer ? [message.data] :
+      message.type === "note" && message.media ? message.media.files.map(f => f.data) : []);
   }
 
   snapshot(flush = false): Promise<BoardSnapshot> {
@@ -194,8 +196,12 @@ export class BoardFrame {
     this.send({type:"rename", title});
   }
   note(link:string, x = this.iframe.clientWidth / 2, y = this.iframe.clientHeight / 2, excerpt?:string) {
-    if (this.loaded && !this.options.preview) this.send({type:"note", link, x, y, excerpt});
-    else this.options.onError?.("请等画板打开后再拖入笔记。");
+    if(!this.loaded||this.options.preview||this.closed){this.options.onError?.("请等画板打开后再拖入笔记。");return;}
+    const send=(media?:import("./protocol.ts").NoteMedia)=>{
+      if(!this.closed&&this.loaded)this.send({type:"note",link,x,y,excerpt,...(media?{media}:{})});
+    };
+    if(this.options.readMedia)void this.options.readMedia(link).then(send,error=>this.options.onError?.(String(error)));
+    else send();
   }
   dropText(text:string, x:number, y:number) {
     if (this.loaded && !this.options.preview) this.send({type:"text-drop", text, x, y});

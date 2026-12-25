@@ -24,7 +24,11 @@ async function compile(path){
   if(visiting.has(path))throw new Error("cyclic standalone module dependency: "+path);
   visiting.add(path);
   const js=path.replace(/\.ts$/,".js");
-  const code=stripTypeScriptTypes(await readFile(path,"utf8")).replace(/(from\s+["'][^"'\n]+)\.ts(["'])/g,"$1.js$2");
+  let code=stripTypeScriptTypes(await readFile(path,"utf8")).replace(/(from\s+["'][^"'\n]+)\.ts(["'])/g,"$1.js$2");
+  if(path==="features/markdown-media.ts"){
+    await build({entryPoints:["marked"],bundle:true,platform:"browser",format:"esm",outfile:"dist/features/marked.js"});
+    code=code.replace('from "marked"','from "./marked.js"');built.add("features/marked.ts");
+  }
   for(const [,target] of code.matchAll(/from\s+["']([^"'\n]+)["']/g)){
     const resolve=posix.normalize(posix.join(posix.dirname(js),target));
     if(!target.startsWith(".")||resolve.startsWith("../")||!resolve.endsWith(".js"))throw new Error("unsupported standalone import: "+path+" → "+target);
@@ -62,9 +66,16 @@ const browserModuleOptions={
 };
 const boardViewer=await build({
   ...browserModuleOptions,entryPoints:["app/html-viewer.ts"],format:"iife",supported:{"inline-script":true},
-  define:{__BRAND_PNG__:JSON.stringify(brandMark.toString("base64"))},
+  // The viewer consumes already-projected image boxes. Do not evaluate the
+  // source parser's module initializers when no parsing export is reachable.
+  plugins:[{name:"viewer-layout",setup({onResolve}){
+    onResolve({filter:/markdown-media\.ts$/},()=>({path:root+"features/markdown-media.ts",sideEffects:false}));
+  }}],
+  define:{__PAINT_ONLY__:"true",__BRAND_PNG__:JSON.stringify(brandMark.toString("base64"))},
 });
 const boardViewerScript=boardViewer.outputFiles[0].text;
+if(Object.keys(Object.values(boardViewer.metafile.outputs)[0].inputs).some(path=>path.includes("node_modules/marked/")))
+  throw new Error("The read-only HTML viewer must not embed another Markdown parser");
 if(boardViewer.outputFiles.length!==1||Object.keys(boardViewer.metafile.inputs).some(path=>path.startsWith("tests/"))||
   Object.values(boardViewer.metafile.outputs).some(file=>file.imports.length)||/<\/script/i.test(boardViewerScript)){
   throw new Error("The HTML board viewer must be a self-contained inline script");
@@ -276,6 +287,9 @@ if(process.argv.includes("--desktop")){
   await rm(target,{recursive:true,force:true});
   await mkdir(target,{recursive:true});
   const entry=index
+    // Tauri assigns this node a per-page style nonce. Reuse it for the
+    // asynchronously mounted editor and CodeMirror's generated styles.
+    .replace('</head>','<style id="mg-atomic-styles"></style></head>')
     .replace('href="./style.css"','href="./app/style.css"')
     .replace('src="./main.js"','src="./app/main.js"');
   await writeFile(target+"/index.html",entry);

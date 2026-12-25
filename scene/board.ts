@@ -236,9 +236,15 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
         const layout=cardLayout(object);
         // Local formula settings can change the required height. Expand only
         // the projected paper, without editing the shared document.
-        const paper=layout.hasMath&&layout.height>object.height?{...object,height:layout.height}:object;
+        const paper=(layout.hasMath||layout.media)&&layout.height>object.height?{...object,height:layout.height}:object;
         box(paper,paper.shape,paper.cornerRadius,paper.fill,paper.stroke,paper.strokeWidth);
         items.push({kind:"cardText",box:paper,layout});
+        for(const m of layout.media??[]){
+          if(!m.image)continue;
+          const {width,height}=m,center=localToWorld(point(m.x+width/2,m.y+height/2),paper);
+          items.push({kind:"image",assetId:m.media.assetId,shadow:false,
+            box:{at:point(center.x-width/2,center.y-height/2),width,height,rotation:paper.rotation}});
+        }
       }else{
         const dark=darkFlowPaint(object);
         box(object,object.shape,object.cornerRadius,object.fill,object.stroke,object.strokeWidth,undefined,dark);

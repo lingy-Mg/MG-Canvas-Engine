@@ -76,6 +76,8 @@ export function stageComponent(doc:BoardDocument,name:string,value:PortableCompo
     const objects={...members.objects};
     for(const id of members.order){
       const item=objects[id],assetId=objectAssetId(item);
+      if(item.kind==="shape"&&item.content?.media)
+        objects[id]={...item,content:{...item.content,media:item.content.media.map(m=>({...m,assetId:mapping.get(m.assetId)!}))}};
       if(assetId&&(item.kind==="shape"||item.kind==="image"||item.kind==="attachment"))
         objects[id]={...item,assetId:mapping.get(assetId)!};
     }

@@ -47,7 +47,10 @@ export function captureStyle(item:BoardObject,cell?:{row:number;col:number}):Cre
     case "shape":{
       const {fill,stroke,strokeWidth,cornerRadius,labelFontSize,labelFontWeight,labelDirection,nodeStyle}=item;
       const frame={fill,stroke,strokeWidth,cornerRadius};
-      if(isCard(item))return {[styleKey(item)!]:{...frame,content:item.content}};
+      if(isCard(item)){
+        const {media:_files,...content}=item.content;
+        return {[styleKey(item)!]:{...frame,content}};
+      }
       return {[item.shape]:{...frame,labelFontSize,labelFontWeight,labelDirection,nodeStyle}};
     }
     case "text":{
@@ -85,7 +88,7 @@ function validStyle(key:StyleKey,v:Fields){
     (!("strokeWidth" in v)||range(v.strokeWidth,0,MAX_SHAPE_STROKE))&&range(v.cornerRadius,0,1e6);
   switch(key){
     case "text":case "sticky":case "markdown":
-      return only(...frame,"content")&&paint()&&validCardStyle(v.content)&&v.content.kind===(key==="markdown"?"markdown":"sticky")&&
+      return only(...frame,"content")&&paint()&&validCardStyle(v.content)&&!v.content.media&&v.content.kind===(key==="markdown"?"markdown":"sticky")&&
         (key==="text"?v.fill==="transparent"&&v.strokeWidth===0:key==="markdown"||v.fill!=="transparent");
     case "rect":case "diamond":case "triangle":
       return only(...frame,...labels,"labelDirection","nodeStyle")&&paint()&&label()&&

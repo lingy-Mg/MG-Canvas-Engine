@@ -43,6 +43,7 @@ pub struct ProjectWindow {
     pub upload: Mutex<Option<ProjectUpload>>,
     pub close_ready: AtomicBool,
     pub reset_binding: AtomicBool,
+    pub markdown_bridge: AtomicBool,
     pub minimized: AtomicBool,
     pub blank_start: AtomicBool,
 }

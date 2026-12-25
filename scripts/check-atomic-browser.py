@@ -165,6 +165,85 @@ def failed_load(browser, url):
         expect(source).to_have_value(SAMPLE+"离线编辑")
 
 
+def document_media(browser,url):
+    import base64
+    from project_test_utils import project_payload
+    from workspace_browser_controls import export_action
+    png=base64.b64encode((DIST/"app/brand-icon.png").read_bytes()).decode()
+    markdown="# 混排\n前文\n![[附件/图.png|88]]\n中段\n![插图](附件/图.png)\n[查看附件](值班表.pdf)\n结束"
+    with professional_context(browser,viewport={"width":1350,"height":900}) as context:
+        page=context.new_page()
+        requests=[]
+        page.on("request",lambda req:requests.append(req.url) if req.url.endswith(MODULE) else None)
+        page.add_init_script(run_path(str(ROOT/"scripts/check-react-clipboard.py"))["HOOK"])
+        page.goto(url)
+        canvas=page.locator("#canvas")
+        canvas.evaluate("""(el,[md,png])=>{
+          const t=new DataTransfer();
+          t.items.add(new File([md],"记录.md",{type:"text/markdown"}));
+          t.items.add(new File([Uint8Array.from(atob(png),c=>c.charCodeAt(0))],"图.png",{type:"image/png"}));
+          t.items.add(new File(["pdf-original"],"值班表.pdf",{type:"application/pdf"}));
+          el.dispatchEvent(new DragEvent("drop",{bubbles:true,cancelable:true,dataTransfer:t,clientX:450,clientY:200}));
+        }""",[markdown,png])
+        expect(page.locator("#status")).to_contain_text("2 个关联文件")
+        canvas.press("Control+c")
+        page.wait_for_function("window.qaSvg && window.qaPng")
+        assert page.evaluate("qaSvg.includes('data:image/png;base64,') && (qaSvg.match(/<use /g)||[]).length===2")
+        assert page.evaluate("""async()=>{
+          const img=await createImageBitmap(qaPng),c=document.createElement('canvas');
+          c.width=img.width;c.height=img.height;
+          const ctx=c.getContext('2d');ctx.drawImage(img,0,0);
+          const pixels=ctx.getImageData(0,0,img.width,img.height).data;
+          let count=0;
+          for(let i=0;i<pixels.length;i+=4)if(pixels[i]>240&&pixels[i+1]>65&&pixels[i+1]<140&&pixels[i+2]<25)count++;
+          return count>500;
+        }""")
+        def download(action):
+            with page.expect_download() as dl:
+                export_action(page,action).click()
+            return Path(dl.value.path()).read_bytes()
+        for action in ("project-export-markdown","project-export-html"):
+            output=download(action)
+            assert png.encode() in output and base64.b64encode(b"pdf-original") not in output
+        assert not requests
+        canvas.press("F2")
+        rich=page.locator(".markdown-field")
+        expect(rich.locator(".mg-document-file img")).to_have_count(2)
+        rich.press("Control+End")
+        rich.evaluate("""(el,png)=>{
+          const t=new DataTransfer();
+          t.items.add(new File([Uint8Array.from(atob(png),c=>c.charCodeAt(0))],"图.png",{type:"image/png"}));
+          el.dispatchEvent(new ClipboardEvent("paste",{bubbles:true,cancelable:true,clipboardData:t}));
+        }""",png)
+        expect(rich.locator(".mg-document-file img")).to_have_count(3)
+        rich.press("Escape")
+        data=download("project-export")
+        saved=project_payload(data)
+        assert len(saved["assets"])==2
+        card=next(o for o in saved["document"]["objects"].values() if o.get("label","").startswith("# 混排"))
+    with professional_context(browser,viewport={"width":1350,"height":900}) as context:
+        page=context.new_page()
+        page.goto(url)
+        page.locator("#project-picker").set_input_files({"name":"offline.mgcanvas","mimeType":"application/octet-stream","buffer":data})
+        expect(page.locator("#status")).to_contain_text("项目已打开")
+        pos=page.evaluate("""async card=>{
+          const c=(await mgCanvasTools.callTool("canvas_read",{limit:1})).structuredContent.viewport;
+          const b=document.querySelector("#canvas").getBoundingClientRect();
+          return [b.left+c.offset.x+(card.at.x+35)*c.zoom,b.top+c.offset.y+(card.at.y+38)*c.zoom];
+        }""",card)
+        page.mouse.click(*pos)
+        if not page.locator(".markdown-field").count():
+            page.locator("#canvas").press("F2")
+        images=page.locator(".mg-document-file img")
+        expect(images).to_have_count(3)
+        images.evaluate_all("els=>Promise.all(els.map(img=>img.decode()))")
+        assert images.first.evaluate("img=>img.width")==88
+        with page.expect_download() as dl:
+            page.locator(".mg-document-file button").first.click()
+        assert Path(dl.value.path()).read_bytes()==b"pdf-original"
+    print("Verified document media loading, reuse, editing, PNG/SVG/HTML/Markdown, project reopening and attachment bytes.")
+
+
 def markdown_controls(browser, url):
     toolbar = run_path(str(ROOT / "scripts/check-object-toolbar-browser.py"))
     cards = run_path(str(ROOT / "scripts/check-card-branch-browser.py"))
@@ -195,5 +274,6 @@ if __name__ == "__main__":
         cold_input(browser, url, close=True)
         failed_load(browser, url)
         markdown_controls(browser, url)
+        document_media(browser,url)
         browser.close()
     print("No editor on startup/import. One module per page, one view per edit. Cold edits and long-document offsets preserved.")

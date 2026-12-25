@@ -23,7 +23,10 @@ import {FILE_ASSET_MIME,IMAGE_MIMES,flowLabelDefaults,isCard,isGantt,isImageAsse
 import type {CardObject} from "../core/document.ts";
 import {MAX_CARD_TEXT} from "../core/card.ts";
 import type {CardKind} from "../core/card.ts";
-import {cardName,cardInk,cardOffsetAt,stickyLinkAt,stickyLinkHref,defaultStickyFill,fittedCard,isPlainSticky,newCard,newPastedSticky,withCardPaper} from "../features/card-content.ts";
+import {cardPatches,commitResources} from "../features/card-resources.ts";
+import {droppedNote,fileInsertion,noteResources,type Bundle} from "./markdown-files.ts";
+import type {CardMedia} from "../core/card.ts";
+import {cardLayout,cardName,cardInk,cardOffsetAt,stickyLinkAt,stickyLinkHref,defaultStickyFill,fittedCard,isPlainSticky,newCard,newPastedSticky,withCardPaper} from "../features/card-content.ts";
 import {convertTextAndSticky,textConversionLabels,textConversionTarget} from "../features/text-conversion.ts";
 import {cardCapabilities,stickyCapabilities,cardEditPan,styledCard} from "./card-editor.ts";
 import {CanvasCodeCopies} from "./canvas-code-copies.ts";
@@ -453,7 +456,12 @@ const dayEditor=calendarEditor(editor,required("calendar-editor"),canvas,lifetim
     if(item?.kind==="calendar"&&targetAt(p)===id)return calendarHit(item,screenToWorld(p,editor.camera))?.day;
   },taskLinks.inspector,()=>desktop&&!mindPanel.hidden&&mindPanel.getClientRects().length?required("property-day-slot"):undefined);
 const textOverlay=new TextOverlay(viewport,copyCode,placeOverlay,{
-  open:url=>void activateStickyLink(url,true),wiki:obsidian?.follow
+  open:url=>void activateStickyLink(url,true),wiki:obsidian?.follow,
+  blob:id=>{
+    const file=vault.get(id);
+    if(file)return new Blob([file.bytes as Uint8Array<ArrayBuffer>],{type:file.meta.mime});
+  },
+  download:media=>void downloadResource(media),insert:insertDocumentFiles
 });
 const activeDraft=()=>dayEditor.recoverable??textOverlay.recoverable;
 const canvasCodeCopies=new CanvasCodeCopies(viewport,source=>canvasCodeCopiesActive()?copyCode(source):Promise.resolve(false));
@@ -3281,6 +3289,11 @@ function attachmentActionAt(screen:Point){
   const {hit,point}=pickArea(screen,false);
   if(!hit)return;
   const {id,filePreview:box}=hit.group,item=editor.doc.objects[id];
+  if(isCard(item)&&item.content.media&&!editor.groupAt(id)){
+    const {x,y}=worldToLocal(point,item);
+    const file=cardLayout(item).media?.find(m=>!m.image&&x>=m.x&&x<=m.x+m.width&&y>=m.y&&y<=m.y+m.height);
+    if(file)return {id,run:()=>void downloadResource(file.media)};
+  }
   if(item?.kind!=="attachment"||editor.groupAt(id))return;
   if(overAttachmentDownload(item,screen))return {id,run:downloadAttachment};
   if(box&&previewFormat(item.name)==="mgcanvas"){
@@ -5927,7 +5940,7 @@ function startCard(item:CardObject,screen?:Point,placed?:History,deferPlacement=
   const offset=screen?cardOffsetAt(item,worldToLocal(screenToWorld(screen,editor.camera),item))??0:0;
   textOverlay.showCard(item,(next,outside)=>{
     if(next&&editor.generation===generation&&objectById(editor.doc,item.id)===existing){
-      editor.commitEdit({label:(existing?tr("编辑"):tr("插入"))+cardName(item.content.kind),patches:[{op:"putObject",value:next}]},generation,[item.id],placed);
+      editor.commitEdit({label:(existing?tr("编辑"):tr("插入"))+cardName(item.content.kind),patches:cardPatches(editor,next,vault)},generation,[item.id],placed);
     }
     updateSelectionControls();updateChrome();invalidate();
     if(!outside)canvas.focus({preventScroll:true});
@@ -7348,7 +7361,31 @@ ui.on("markdown-picker","change",()=>{
   const file=markdownPicker.files?.[0];markdownPicker.value="";
   if(file)void importMarkdown(file,markdownOrigin());
 });
-async function importMarkdown(file:File,at:Point){
+async function insertDocumentFiles(files:File[],offset?:number){
+  const field=textOverlay.card;
+  if(!field||field.composing||field.item.content.kind!=="markdown")return;
+  const {item,editingSource}=field,generation=editor.generation;
+  const {start,end}=offset===undefined?field.selection():{start:offset,end:offset};
+  importing++;updateStatus();
+  try{
+    const {items,source}=await fileInsertion(files,new Set(item.content.media?.map(m=>m.path)));
+    if(generation!==editor.generation||field!==textOverlay.card||field.item!==item||field.composing||reopening){
+      clipboardStatus(tr("文档已更改，请重新插入附件。"),true);return;
+    }
+    const prefix=item.label.slice(0,start),suffix=item.label.slice(end);
+    const inserted=(prefix&&!prefix.endsWith("\n")?"\n":"")+source+"\n";
+    const label=prefix+inserted+suffix;
+    if(label.length>MAX_CARD_TEXT)throw new Error(tr("内容超过文档框可容纳的大小"));
+    if(commitResources(editor,vault,{...item,label},items,generation)){
+      textOverlay.close();
+      const saved=editor.doc.objects[item.id],at=prefix.length+inserted.length;
+      if(isCard(saved)){startCard(saved);textOverlay.card?.restore(label,at,at,editingSource);}
+      recovery?.flush();
+    }
+  }catch(error){clipboardFailure(tr("无法插入附件"),error,true);}
+  finally{importing--;updateStatus();}
+}
+async function importMarkdown(file:File,at:Point,bundle?:Bundle){
   if(lite()){proHint();return;}
   if(reopening||textOverlay.active||ink.drawing)return;
   const generation=editor.generation;
@@ -7356,11 +7393,14 @@ async function importMarkdown(file:File,at:Point){
   try{
     if(file.size>MAX_CARD_TEXT*4)throw new Error(tr("文件超过文档框可容纳的大小"));
     const item=newCard("markdown",at,await file.text());
+    const {files,missing}=await noteResources(item.label,file,bundle);
     if(lite()){proHint();return;}
     if(generation!==editor.generation||reopening||textOverlay.active)return;
     activateSelectionTool();
-    if(editor.commitEdit({label:tr("导入 Markdown 文档"),patches:[{op:"putObject",value:item}]},generation,[item.id])){
-      savedHint=tr("已导入 ")+file.name;canvas.focus({preventScroll:true});
+    if(commitResources(editor,vault,item,files,generation)){
+      savedHint=tr("已导入 ")+file.name+(files.length?" · "+files.length+tr(" 个关联文件"):"")+
+        (missing?" · "+missing+tr(" 个引用未找到，可将文档与附件一起拖入"):"");
+      canvas.focus({preventScroll:true});
     }
   }catch(error){if(generation===editor.generation)savedHint=error instanceof Error?tr("导入失败：")+error.message:tr("无法读取 Markdown 文件");}
   finally{importing--;updateStatus();}
@@ -7517,7 +7557,16 @@ listen(viewport,"drop",e=>{
   const b=canvas.getBoundingClientRect();
   const screen={x:e.clientX-b.left,y:e.clientY-b.top},at=screenToWorld(screen,editor.camera);
   if(!file){dropCanvasText(e.dataTransfer!.getData("text/plain"),at);return;}
-  if(files.length===1&&markdownFile(file)){textOverlay.finishOutside(null);void importMarkdown(file,at);}
+  const roots=Array.from(e.dataTransfer?.items??[]).flatMap(i=>i.webkitGetAsEntry?.()??[]);
+  if(roots.some(r=>r.isDirectory)||files.length>1&&files.filter(markdownFile).length===1){
+    textOverlay.finishOutside(null);
+    const generation=editor.generation;
+    void droppedNote(files,roots).then(bundle=>{
+      if(generation!==editor.generation||reopening)return;
+      if(bundle)void importMarkdown(bundle.note,at,bundle);
+      else importCanvasFiles(files,at,"fit");
+    }).catch(error=>clipboardFailure(tr("无法导入文件夹"),error,true));
+  }else if(files.length===1&&markdownFile(file)){textOverlay.finishOutside(null);void importMarkdown(file,at);}
   else if(files.length===1&&pictureFile(file)){
     const id=targetAt(screen);
     importPicture(file,id&&pictureNode(id)?{kind:"node",id}:{kind:"standalone",at});
@@ -8344,10 +8393,14 @@ function recoveryChoice(fileName:string,original:boolean,copyOnly:boolean,firstF
 }
 type DesktopImport={fileId?:string;draftId?:string;recovery?:DesktopRecovery;restoreLast?:boolean;firstFrame?:boolean;tailSave?:boolean;startup?:DesktopOpen["startup"]};
 async function prepareProjectView(project:OpenProjectPackage,check:()=>void,previews?:ImageCache){
-  // Replacement imports and external refreshes still check actual decoder output before switching.
+  // Embedded images already passed header and asset validation. The visible
+  // scene requests their bitmaps through the same bounded cache as pictures.
+  const embedded=new Set<Id>();
+  if(previews&&project.assets.length)for(const item of Object.values(project.document.objects))
+    if(isCard(item))for(const m of item.content.media??[])embedded.add(m.assetId);
   if(previews)for(const {meta,bytes} of project.assets){
     check();
-    if(!isImageAsset(meta))continue;
+    if(!isImageAsset(meta)||embedded.has(meta.id))continue;
     const decoded=await decodeBrowserImage(bytes,{mime:meta.mime,width:meta.pixelWidth,height:meta.pixelHeight},{signal:lifetime.signal});
     if(decoded.width!==meta.pixelWidth||decoded.height!==meta.pixelHeight){
       releaseBitmap(decoded.handle);throw new Error(tr("项目图片尺寸不一致。"));
@@ -8495,8 +8548,13 @@ async function downloadAttachment(id:Id){
   const {doc}=editor,item=objectById(doc,id);
   const nativePicker=windows||android||mac;
   if(reopening||closingDesktop||nativePicker&&choosingDesktopFile||item?.kind!=="attachment"||editor.isHidden(id))return;
+  return downloadResource(item);
+}
+async function downloadResource(item:Pick<CardMedia,"assetId"|"name">){
+  const {doc}=editor,nativePicker=windows||android||mac;
+  if(reopening||closingDesktop||nativePicker&&choosingDesktopFile)return;
   const file=vault.get(item.assetId);
-  if(!file||file.meta.mime!==FILE_ASSET_MIME){clipboardStatus(tr("附件数据缺失。"),true);return;}
+  if(!file){clipboardStatus(tr("附件数据缺失。"),true);return;}
   if(nativePicker){choosingDesktopFile=true;updateStatus();}
   try{
     const name=await (windows?saveDesktopExport(file.bytes,"attachment",item.name):
@@ -9119,10 +9177,16 @@ if(portable){
       textOverlay.finishOutside(null);
       if(textOverlay.active)throw new Error(tr("请先完成正在输入的文字。"));
     },
-    note(text,x,y,excerpt){
+    note(text,x,y,excerpt,media){
       activateSelectionTool();
       const bounds=canvas.getBoundingClientRect();
       const at=screenToWorld({x:x-bounds.left,y:y-bounds.top},editor.camera);
+      if(media){
+        const card=newCard("markdown",at,media.source+"\n\n> "+text);
+        const files=media.files.map(({path,name,data})=>({path,name,bytes:new Uint8Array(data)}));
+        if(!commitResources(editor,vault,card,files,editor.generation))throw new Error("当前画板暂时无法插入笔记。");
+        canvas.focus({preventScroll:true});return;
+      }
       const card=obsidian.noteCard(text,at,excerpt);
       if(!editor.commitEdit({label:"拖入笔记",patches:[{op:"putObject",value:card}]},editor.generation,[card.id]))
         throw new Error("当前画板暂时无法插入笔记。");

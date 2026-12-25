@@ -1,3 +1,4 @@
+import {bindMedia,mediaSize,type BoundRef} from "./markdown-media.ts";
 import {MAX_CARD_TEXT} from "../core/card.ts";
 import type {CardKind,CardStyle} from "../core/card.ts";
 import type {CardObject} from "../core/document.ts";
@@ -235,7 +236,8 @@ export type CardGlyphs=Readonly<{text:string;at:number;marker?:true;x:number;bas
 type Band=Readonly<{x:number;y:number;width:number;height:number}>&(
   Readonly<{kind:"quote"|"rule"}>|Readonly<{kind:"code";bodyStart:number;bodyEnd:number;rightPadding:number}>
 );
-export type CardLayout=Readonly<{glyphs:readonly CardGlyphs[];bands:readonly Band[];height:number;hasMath?:true;blocks:readonly {start:number;top:number;bottom:number}[]}>;
+export type MediaBox=BoundRef&{x:number;y:number;width:number;height:number;image:boolean};
+export type CardLayout=Readonly<{media?:readonly MediaBox[];glyphs:readonly CardGlyphs[];bands:readonly Band[];height:number;hasMath?:true;blocks:readonly {start:number;top:number;bottom:number}[]}>;
 function cardMeasure(ctx:CanvasRenderingContext2D|undefined,font:string,size:number){
   if(ctx)ctx.font=font;
   const measure=ctx?(s:string)=>ctx.measureText(s).width:(s:string)=>estimatedTextWidth(s,size);
@@ -269,6 +271,26 @@ function blockAscent(ctx:CanvasRenderingContext2D|undefined,style:CardStyle,bloc
   return (line-size)/2+size*.85;
 }
 const cache=new WeakMap<CardStyle,{label:string;width:number;context?:CanvasRenderingContext2D;layout:CardLayout;revision:number}>();
+// Split around each media block without changing the authored source offsets.
+function* layoutBlocks(label:string,style:CardStyle):Generator<CardBlock&{ref?:BoundRef}>{
+  const rows=style.kind==="sticky"?stickyBlocks(label):cardBlocks(label);
+  const refs=bindMedia(label,rows,style.media);
+  let i=0;
+  for(const row of rows){
+    if(!refs[i]||refs[i].from>=row.end){yield row;continue;}
+    let start=row.bodyStart;
+    while(refs[i]&&refs[i].from<row.end){
+      const ref=refs[i++];
+      if(ref.from<start)continue;
+      const before=label.slice(start,ref.from);
+      if(before.trim())yield {...row,start,end:ref.from,bodyStart:start,bodyEnd:ref.from,runs:inlineRuns(before,start)};
+      yield {...row,kind:"paragraph",start:ref.from,end:ref.to,bodyStart:ref.from,bodyEnd:ref.to,ref,runs:[]};
+      start=ref.to;
+    }
+    const tail=label.slice(start,row.bodyEnd);
+    if(tail.trim())yield {...row,kind:"paragraph",start,bodyStart:start,runs:inlineRuns(tail,start)};
+  }
+}
 export function cardLayout(item:Pick<CardObject,"content"|"width"|"label">):CardLayout{
   const {width,content:style,label}=item,ctx=topicMeasureContext(),cached=cache.get(style);
   const revision=style.kind==="markdown"?formulaRevision:0;
@@ -276,7 +298,8 @@ export function cardLayout(item:Pick<CardObject,"content"|"width"|"label">):Card
   const pad=cardPadding(style.kind,width,style.fontSize),glyphs:CardGlyphs[]=[],bands:Band[]=[],blocks:{start:number;top:number;bottom:number}[]=[];
   const codeOutset=codeBlockOutset(pad),ascents=new Map<number,number>();
   let y=pad,hasMath=false;
-  for(const block of style.kind==="sticky"?stickyBlocks(label):cardBlocks(label)){
+  const media:MediaBox[]=[];
+  for(const block of layoutBlocks(label,style)){
     const size=blockSize(block,style.fontSize),line=size*(block.kind==="heading"?1.28:cardLineHeight);
     const marker=block.marker?listSpacing(block,style,width-2*pad):undefined;
     const indent=marker?.indent??(block.kind==="quote"||block.kind==="code"?size*.8:0);
@@ -284,6 +307,23 @@ export function cardLayout(item:Pick<CardObject,"content"|"width"|"label">):Card
     // Reuse the card padding for the control so existing cards keep their wrap width and height.
     const textLeft=block.kind==="code"?left-codeOutset/2:left;
     const top=y;
+    if(block.ref){
+      const ref=block.ref,image=!!ref.media.width&&ref.embed;
+      const dims=image?mediaSize(ref,room):{width:room,height:line*1.65};
+      const x=pad+(room-dims.width)*(style.align==="right"?1:style.align==="center"?.5:0);
+      media.push({...ref,...dims,x,y:y+4,image});
+      if(!image){
+        const font=runFont(style,block,{text:"",bold:true}),measure=cardMeasure(ctx,font,size);
+        let text="↓ "+ref.media.name;
+        if(measure(text)>room){
+          let low=0,high=text.length;
+          while(low<high){const mid=Math.ceil((low+high)/2);if(measure(text.slice(0,mid)+"…")>room)high=mid-1;else low=mid;}
+          text=text.slice(0,low).toWellFormed()+"…";
+        }
+        glyphs.push({text,at:ref.from,x,baseline:y+4+dims.height/2+size*.32,width:Math.min(measure(text),room),font,size,underline:true});
+      }
+      y+=dims.height+8;blocks.push({start:block.start,top,bottom:y});continue;
+    }
     if(block.kind==="space"){y+=line*.58;blocks.push({start:block.start,top,bottom:y});continue;}
     if(block.kind==="rule"){
       const height=Math.max(1,size/16);
@@ -349,7 +389,7 @@ export function cardLayout(item:Pick<CardObject,"content"|"width"|"label">):Card
     if(block.kind==="quote")bands.push({kind:"quote",x:pad,y:top,width:Math.max(2,size*.15),height:y-top});
     blocks.push({start:block.start,top,bottom:y});
   }
-  const layout:CardLayout={glyphs,bands,blocks,height:Math.ceil(y+pad),...(hasMath?{hasMath:true}:{})};
+  const layout:CardLayout={glyphs,bands,blocks,...(media.length?{media}:{}),height:Math.ceil(y+pad),...(hasMath?{hasMath:true}:{})};
   cache.set(style,{label,width,context:ctx,layout,revision});return layout;
 }
 /** Editor hints use normal card wrapping and alignment without changing the object's content or size. */
@@ -376,6 +416,8 @@ export function stickyLinkAt(item:CardObject,point:Point):string|undefined{
 /** A source position under the painted glyphs, in the card's own coordinates. */
 export function cardOffsetAt(item:CardObject,point:Point,inkOnly=false):number|undefined{
   const layout=cardDisplayLayout(item),row=layout.blocks.find(b=>point.y<b.bottom)??layout.blocks.at(-1);
+  const ref=layout.media?.find(m=>point.x>=m.x&&point.x<=m.x+m.width&&point.y>=m.y&&point.y<=m.y+m.height);
+  if(ref)return ref.from;
   if(!inkOnly&&row&&point.y>=row.bottom)return item.label.length;
   let nearest:CardGlyphs|undefined,best=Infinity;
   for(const glyph of layout.glyphs){

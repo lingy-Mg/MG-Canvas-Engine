@@ -121,6 +121,12 @@ export type BoardObject = (ShapeObject | TextObject | ImageObject | AttachmentOb
 export function objectAssetId(item:BoardObject|undefined):Id|undefined{
   return item?.kind==="shape"||item?.kind==="image"||item?.kind==="attachment"?item.assetId:undefined;
 }
+/** Unlike objectAssetId (the object's own bitmap/file), includes document embeds. */
+export function objectAssetIds(item:BoardObject|undefined):readonly Id[]{
+  if(item?.kind==="shape"&&item.content?.media)return item.content.media.map(m=>m.assetId);
+  const id=objectAssetId(item);
+  return id?[id]:[];
+}
 export const DOCUMENT_SCHEMA_VERSIONS=[1,2,3,4,5,6,7,8,9,10,11,12,13] as const;
 export type ObjectVersion=Exclude<typeof DOCUMENT_SCHEMA_VERSIONS[number],5|8>;
 export type GroupMembers=Readonly<Record<Id,readonly Id[]>>;
@@ -525,6 +531,12 @@ function validateStructure(input: unknown,owned=false): readonly ValidationIssue
     if (obj.kind === "shape") {
       const count=errors.length;
       validateShape(obj,path,add,imageRef);
+      if(errors.length===count&&validCardStyle(obj.content))for(const m of obj.content.media??[]){
+        const asset=has(assets,m.assetId)?assets[m.assetId]:undefined;
+        if(!validAttachmentName(m.name)||!isRecord(asset)||(asset.mime===FILE_ASSET_MIME?
+          m.width!==undefined:asset.pixelWidth!==m.width||asset.pixelHeight!==m.height))
+          add(path+".content.media","missing or inconsistent Markdown resource");
+      }
       if(errors.length===count)validShapes.set(id,obj as unknown as ShapeObject);
     } else if (obj.kind === "text") {
       reportUnknownFields(obj,["id","kind","at","width","height","rotation","text","fontSize","color","align","heightMode","background","colorMode","fontFamily","fontWeight","italic"],path,add);

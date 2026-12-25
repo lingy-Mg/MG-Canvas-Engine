@@ -1,4 +1,4 @@
-import { DocumentValidationError, FILE_ASSET_MIME, isId, isRecord, MIND_LAYOUTS, objectAssetId, objectById, validAttachmentName } from "../core/document.ts";
+import { DocumentValidationError, FILE_ASSET_MIME, isId, isRecord, MIND_LAYOUTS, objectAssetIds, objectById, validAttachmentName } from "../core/document.ts";
 import type { BoardDocument, BoardObject, GroupMembers, Topic } from "../core/document.ts";
 import { walkTopics } from "../core/topic-tree.ts";
 import { dissolvedMembers, expandGroupSelection, flowGroupOf, groupedMembers, groupUnit, insideGroup } from "../core/flow-groups.ts";
@@ -448,8 +448,7 @@ function prepare(editor: EditorSession, input: unknown,detachEdgesOnRemove:boole
     return staged.doc;
   }
   const put = (value: BoardObject,automaticDetach?:true) => {
-    const oldAsset = objectAssetId(objects.get(value.id));
-    if (oldAsset && oldAsset !== objectAssetId(value)) released.add(oldAsset);
+    for(const asset of objectAssetIds(objects.get(value.id)))released.add(asset);
     objects.set(value.id, value); patches.push({op:"putObject",value,...(automaticDetach?{automaticDetach}:{})});
   };
   function planOperation(raw:unknown,index:number){
@@ -783,7 +782,7 @@ function prepare(editor: EditorSession, input: unknown,detachEdgesOnRemove:boole
           patches.push(patch);
         }
       }
-      const asset=objectAssetId(current);if(asset)released.add(asset);
+      for(const asset of objectAssetIds(current))released.add(asset);
       objects.delete(id); patches.push({op:"removeObject", id}); return;
     }
     if(name==="fitTableRows"){
@@ -848,7 +847,7 @@ function prepare(editor: EditorSession, input: unknown,detachEdgesOnRemove:boole
     }
   }
   if (released.size) {
-    for (const item of objects.values()){const asset=objectAssetId(item);if(asset)released.delete(asset);}
+    for (const item of objects.values())for(const asset of objectAssetIds(item))released.delete(asset);
     for(const def of Object.values(stagedDocument().componentDefinitions??{}))for(const id of Object.keys(def.members.assets))released.delete(id);
     for (const id of released) patches.push({op:"removeAsset",id});
   }

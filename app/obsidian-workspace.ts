@@ -25,7 +25,7 @@ type Actions={
   flush:()=>void;
   status:(message:string)=>void;
   topic:()=>{mapId:string;topicId:string}|undefined;
-  note:(text:string,x:number,y:number,excerpt?:string)=>void;
+  note:(text:string,x:number,y:number,excerpt?:string,media?:import("../obsidian-plugin/src/protocol.ts").NoteMedia)=>void;
   dropText:(text:string,x:number,y:number)=>void;
   file:(file:File,x:number,y:number)=>void;
 };
@@ -144,7 +144,7 @@ export async function openObsidianPort(port:MessagePort,embedded=false){
             }
             case "note":
               actions.flush();
-              actions.note("[["+msg.link+"]]",msg.x,msg.y,msg.excerpt);
+              actions.note("[["+msg.link+"]]",msg.x,msg.y,msg.excerpt,msg.media);
               break;
             case "text-drop":
               actions.flush();
@@ -159,7 +159,7 @@ export async function openObsidianPort(port:MessagePort,embedded=false){
               const ref=actions.topic(),map=ref&&editor.doc.objects[ref.mapId];
               if(ref&&map?.kind==="mindmap"){
                 send({type:"markdown",title:map.topics[ref.topicId].text,text:mindMapMarkdown(map,ref.topicId)});
-              }else send({type:"markdown",title:actions.title(),text:encodeBoardMarkdown(editor.doc,actions.title())});
+              }else send({type:"markdown",title:actions.title(),text:encodeBoardMarkdown(editor.doc,actions.title(),{images:vault.capture(editor.doc)})});
               break;
             }
           }

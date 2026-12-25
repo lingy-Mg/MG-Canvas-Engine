@@ -411,7 +411,7 @@ function taskDispatch(state:History,transaction:Transaction):HistoryResult|undef
       continue;
     }
     if(doc.schemaVersion<9||input.kind!=="shape"&&input.kind!=="text"||prior.kind!==input.kind||
-        input.kind==="shape"&&(input.assetId||prior.kind==="shape"&&prior.assetId))return;
+        input.kind==="shape"&&(input.assetId||input.content?.media||prior.kind==="shape"&&(prior.assetId||prior.content?.media)))return;
     const copy=structuredClone(input);
     if(copy.interaction&&prior.interaction){
       const {task:_,value:__,...definition}=copy.interaction;

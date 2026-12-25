@@ -1,6 +1,7 @@
 import type {CardLinks} from "./atomic-markdown.ts";
 import {objectEditingView} from "./object-editing-view.ts";
 import type {ObjectEditingView} from "./object-editing-view.ts";
+import {bindMedia,mediaSize} from "../features/markdown-media.ts";
 import {formatMarkdown} from "../features/markdown-format.ts";
 import type {MarkdownAction} from "../features/markdown-format.ts";
 import {MAX_CARD_TEXT} from "../core/card.ts";
@@ -119,6 +120,8 @@ export class CardEditor{
     const pos=this.selection(),focus=document.activeElement===this.plain;
     this.rich=atomic.mountMarkdown(parent,this.item.label,pos,{
       label:parent.getAttribute("aria-label")!,hint:cardPlaceholders.markdown,limit:MAX_CARD_TEXT,
+      embedded:this.item.content.media?text=>bindMedia(text,cardBlocks(text),this.item.content.media,true).map(ref=>
+        ref.embed&&ref.media.width?{...ref,...mediaSize(ref,Infinity)}:ref):undefined,
       blocks:cardBlocks,typeset:formulaFor,mathRange:formulaRange,formulaGap,mathEnabled:formulasActive,
       copyButton:text=>codeCopyButton(()=>this.copy(text)),links:this.links,
       paste:data=>normalizeBreaks(data.getData("text/markdown")||clipboardText(data)),
@@ -151,6 +154,17 @@ export class CardEditor{
     const {frame,plain}=this.view;
     this.frame=frame;this.plain=plain;this.sheet=this.view.sheet;
     plain.style.lineHeight=String(cardLineHeight);
+    if(item.content.kind==="markdown"&&links.insert){
+      const insert=(event:ClipboardEvent|DragEvent)=>{
+        const files=Array.from((event instanceof DragEvent?event.dataTransfer:event.clipboardData)?.files??[]);
+        if(!files.length)return;
+        event.preventDefault();event.stopPropagation();
+        if(!this.composing)links.insert!(files,event instanceof DragEvent&&this.formatted?
+          this.rich!.at(event.clientX,event.clientY):undefined);
+      };
+      frame.addEventListener("paste",insert,true);
+      frame.addEventListener("drop",insert,true);
+    }
     frame.addEventListener("pointerdown",event=>{
       if(event.button!==0||event.target!==frame&&(event.target!==this.sheet||event.offsetX>=this.sheet.clientWidth))return;
       // Padding belongs to the paper. Keep the real selection inside the editable field.

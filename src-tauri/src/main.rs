@@ -5,6 +5,8 @@ mod collaboration;
 #[cfg(windows)]
 mod desktop_buffer;
 #[cfg(windows)]
+mod markdown_media;
+#[cfg(windows)]
 mod desktop_entry;
 #[cfg(windows)]
 mod desktop_fonts;
@@ -1927,6 +1929,9 @@ mod workbench {
                 } else if let Some(state) = webview.state::<Workbenches>().get(webview.label()) {
                     if webview.label() == "main" {
                         page_loaded.notify_one();
+                    }
+                    if !state.markdown_bridge.swap(true, Ordering::AcqRel) {
+                        crate::markdown_media::install(&webview);
                     }
                     publish_minimized(&webview, state.minimized.load(Ordering::Relaxed));
                     // The existing workbench channel wakes only the invited page.

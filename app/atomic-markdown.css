@@ -37,3 +37,16 @@
 .math-source{margin-inline-start:.4em;background:color-mix(in srgb,currentColor 9%,transparent);font-family:Consolas,monospace}
 .markdown-math:hover svg{outline:1px solid color-mix(in srgb,currentColor 28%,transparent);outline-offset:2px}
 .math-error{text-decoration:underline wavy #da653c;text-underline-offset:.15em}
+
+.card-sheet .mg-document-file{padding:4px 0}
+.card-sheet .mg-document-file img{display:inline-block;max-width:100%;height:auto;vertical-align:top;cursor:text}
+.card-sheet .mg-document-file button{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:pointer;
+  color:inherit;background:color-mix(in srgb,currentColor 7%,transparent);font:inherit;border:0;border-radius:5px;padding:.35em .7em}
+.card-sheet .mg-document-file button:hover{outline:1px solid var(--focus)}
+
+/* Desktop CSP allows local assets and blobs only. Use a text arrow in
+   place of the upstream data-URL mask without relaxing that policy. */
+.card-sheet .cm-atomic-link::after,.card-sheet .cm-atomic-link-icon{
+  mask-image:none;-webkit-mask-image:none;background-color:transparent;line-height:.8;vertical-align:baseline
+}
+.card-sheet .cm-atomic-link::after,.card-sheet .cm-atomic-link-icon::after{content:"↗";font-size:.85em}

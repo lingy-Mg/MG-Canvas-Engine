@@ -1,5 +1,5 @@
 import type {BoardDocument,BoardObject,ComponentDefinition} from "../core/document.ts";
-import {isId,objectAssetId,isRecord,contentVersion,organization} from "../core/document.ts";
+import {isId,objectAssetIds,isRecord,contentVersion,organization} from "../core/document.ts";
 import type {Patch} from "../core/history.ts";
 import {componentName,moduleName} from "../core/script-library.ts";
 import {app,entry,appMembers,independentInteraction} from "./app-members.ts";
@@ -193,7 +193,7 @@ export function removeComponent(doc:BoardDocument,name:string):Patch[]{
   const patches:Patch[]=[{op:"setComponentDefinition",name,value:null}];
   const unused=new Set(Object.keys(members.assets));
   if(unused.size){
-    for(const item of Object.values(doc.objects))unused.delete(objectAssetId(item)??"");
+    for(const item of Object.values(doc.objects))for(const id of objectAssetIds(item))unused.delete(id);
     for(const [other,def] of Object.entries(doc.componentDefinitions!))if(other!==name)
       for(const id of Object.keys(def.members.assets))unused.delete(id);
     for(const id of unused)patches.push({op:"removeAsset",id});

@@ -1,4 +1,4 @@
-import { assertDocument, contentVersion, freezeData, objectAssetId, organization } from "../core/document.ts";
+import { assertDocument, contentVersion, freezeData, objectAssetIds, organization } from "../core/document.ts";
 import {pruneLinks,setMembers} from "../core/task-links.ts";
 import {remapPredecessors} from "./topic-task.ts";
 import {groupUnit,selectionGroupOf} from "../core/flow-groups.ts";
@@ -101,8 +101,7 @@ export function selectionDocument(doc:BoardDocument,selected:readonly Id[],hidde
     }
     order.push(id);
     objects[id]=item;
-    const asset=objectAssetId(item);
-    if(asset)assets[asset]=doc.assets[asset];
+    for(const asset of objectAssetIds(item))assets[asset]=doc.assets[asset];
   }
   if(!order.length)return;
   const owner=(end:Anchor):Id|undefined=>{
@@ -284,6 +283,8 @@ function remapObject(item:BoardObject,id:Id,objects:ReadonlyMap<Id,Id>,assets:Re
     return {...item,id,origin:shift(item.origin,delta),rootId:topicIds.get(item.rootId)!,topics};
   }
   if(item.kind==="image"||item.kind==="attachment")return {...item,id,assetId:assets.get(item.assetId)!,at:shift(item.at,delta)};
+  if(item.kind==="shape"&&item.content?.media)return {...item,id,at:shift(item.at,delta),
+    content:{...item.content,media:item.content.media.map(m=>({...m,assetId:assets.get(m.assetId)!}))}};
   if(item.kind==="shape"&&item.assetId)return {...item,id,assetId:assets.get(item.assetId)!,at:shift(item.at,delta)};
   return {...item,id,at:shift(item.at,delta)};
 }

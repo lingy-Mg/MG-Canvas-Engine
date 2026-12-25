@@ -158,6 +158,8 @@ Windows 安装包从 0.2.0 起包含控制台程序 `mgcanvas.exe`。从安装�
 
 `verify --file PATH` 成功时返回工程的 `requirements`。其中 `schemaVersion` 是文档版本，`features` 包含工程用到的功能。例如元素备注项返回 `elementNotes`、总数和最多 100 个备注路径。遇到文档校验错误时，`path` 指向第一条问题，`issues` 包含最多 100 条对象字段路径和原因，`issueCount` 是问题总数。错误 `objects.issue-01.note` 指向该对象的备注，`objects.issue-01.notePreview` 指向该对象上的不受支持字段。交付时可结合需求和目标构建能力排查，再用目标构建验证实际文件。
 
+Markdown 文档卡可在 `content.media` 中引用多份工程资源，`label` 保存原 Markdown。修改既有卡片时保留路径与 assetId 映射。解析拖入文件、从同目录或 Obsidian 库收集附件属于界面导入能力，磁盘命令和实时 MCP 不会主动读取正文中的本地路径。
+
 磁盘 `apply` 支持 `addImageFile`。图片路径用绝对路径或相对于 CLI 运行目录的路径，`value` 使用普通原生 `image` 或图片节点 `shape` 的完整字段，`assetId` 在操作和对象中一致。把下面的操作和读取到的 `baseRevision`、新的 `operationId` 放进同一个批次。需要还原遮挡顺序时，可在同批最后添加 `order` 操作。
 
 ```json

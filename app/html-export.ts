@@ -30,8 +30,10 @@ function paintItem(item:Primitive):Primitive{
   if(item.kind==="cardText"){
     const {box:{id,kind,shape,cornerRadius,stroke,content,fill,label}}=item;
     // Cards already have their laid-out runs. The painter only checks whether the label is empty.
-    return {...item,box:{...geometry(item.box),id,kind,shape,cornerRadius,stroke,
-      content:{...content,fontFamily:viewerFont(content.fontFamily)},fill,label:label?" ":""}};
+    // Reading mode only needs the painted caption and image primitives.
+    const {media:_resources,...style}=content,{media:_hits,...layout}=item.layout;
+    return {...item,layout,box:{...geometry(item.box),id,kind,shape,cornerRadius,stroke,
+      content:{...style,fontFamily:viewerFont(content.fontFamily)},fill,label:label?" ":""}};
   }
   return "box" in item?{...item,box:geometry(item.box)}:item;
 }

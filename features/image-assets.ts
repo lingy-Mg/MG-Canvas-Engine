@@ -1,4 +1,4 @@
-import {isImageAsset,objectAssetId} from "../core/document.ts";
+import {isImageAsset,objectAssetIds} from "../core/document.ts";
 import type { BoardAsset, BoardDocument, Id, ImageAsset } from "../core/document.ts";
 import type {Patch} from "../core/history.ts";
 
@@ -211,11 +211,10 @@ export function assertAsset(meta:BoardAsset,bytes:Uint8Array):ImageHeader|undefi
 
 export function releaseObjectAssets(doc:BoardDocument,removed:ReadonlySet<Id>):Patch[]{
   const unused=new Set<Id>();
-  for(const id of removed){const asset=objectAssetId(doc.objects[id]);if(asset)unused.add(asset);}
+  for(const id of removed)for(const asset of objectAssetIds(doc.objects[id]))unused.add(asset);
   if(!unused.size)return [];
   for(const item of Object.values(doc.objects)){
-    const asset=objectAssetId(item);
-    if(asset&&!removed.has(item.id))unused.delete(asset);
+    if(!removed.has(item.id))for(const asset of objectAssetIds(item))unused.delete(asset);
     if(!unused.size)break;
   }
   for(const def of Object.values(doc.componentDefinitions??{}))for(const key of Object.keys(def.members.assets))unused.delete(key);

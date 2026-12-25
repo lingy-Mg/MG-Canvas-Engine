@@ -1,5 +1,11 @@
 // English UI copy. Chinese source labels are the type-checked message IDs.
 export const english={
+  "文档已更改，请重新插入附件。":"Document changed. Insert the files again.",
+  "内容超过文档框可容纳的大小":"Text exceeds the document size limit.",
+  "无法插入附件":"Unable to insert files",
+  " 个关联文件":" linked files",
+  " 个引用未找到，可将文档与附件一起拖入":" unresolved references. Drop the document and attachments together.",
+  "无法导入文件夹":"Unable to import folder",
   "此范围内容过多，请按比例拼页、减少每批页数或框选局部。":"Too much content. Tile at scale, reduce the batch size or select a smaller region.",
   "无法生成打印预览。":"Could not create print preview.",
   "最小字号约 ":"Smallest text about ",

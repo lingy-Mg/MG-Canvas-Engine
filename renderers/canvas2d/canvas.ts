@@ -37,6 +37,7 @@ import type { FlowDecor } from "../../features/flow-input.ts";
 import type { DrawGroup, MarqueeRule, Primitive, Scene } from "../../scene/board.ts";
 import {compactSection} from "../../scene/section-layout.ts";
 import {cardDisplayLayout,cardInk,cardPlaceholderInk} from "../../features/card-content.ts";
+declare const __PAINT_ONLY__:boolean;
 import type {Formula,MathShape} from "../../platform/formulas.ts";
 import type {CellAddress} from "../../features/table.ts";
 
@@ -433,6 +434,7 @@ export class CanvasView {
           if(editing?.objectId===group.id)this.editingSurface={id:group.id,color:backdrop};
           if(editingCard)continue; // The native card owns its editable paper, including transparent paper.
         }
+        if(editingCard&&item.kind==="image")continue;
         if(editing?.objectId===group.id&&(item.kind==="cardText"||item.kind==="textBlock"&&(!item.cell||item.cell.row===editing.cell?.row&&item.cell.col===editing.cell.col)||
           (item.kind==="nodeLabel"&&item.topicId===editing.topicId))){
           if(colors&&item.kind!=="cardText")this.editingInk=item.color;
@@ -679,7 +681,10 @@ export class CanvasView {
       const b=item.box,w=b.width,h=b.height;
       if(!b.label&&!this.cardPlaceholders)return;
       if(b.content.fontSize*2*this.detailScale<readableText)return;
-      const layout=b.label?item.layout:cardDisplayLayout(b),ink=b.label?colors?.ink??cardInk(b,this.theme,backdrop):colors?.muted??cardPlaceholderInk(b,this.theme,backdrop);
+      // Exported HTML carries pre-laid-out runs. It never needs the source
+      // parser or an empty editor placeholder in its embedded viewer.
+      const layout=b.label||typeof __PAINT_ONLY__!=="undefined"&&__PAINT_ONLY__?item.layout:cardDisplayLayout(b);
+      const ink=b.label?colors?.ink??cardInk(b,this.theme,backdrop):colors?.muted??cardPlaceholderInk(b,this.theme,backdrop);
       c.save();
       // The native editor snaps its origin in screen CSS pixels and each line before the zoom transform.
       if(this.overviewDetail){
