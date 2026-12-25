@@ -87,6 +87,28 @@ try {
   await loaded();
   await frame.locator("#canvas-navigation").waitFor();
   await frame.locator("#desktop-settings-open").waitFor();
+  const announcement=frame.locator("#desktop-announcement-toggle");
+  const announcementPanel=frame.locator("#desktop-announcement");
+  await announcement.waitFor();
+  assert.equal(await announcement.getAttribute("aria-expanded"),"false");
+  await announcement.click();
+  await announcementPanel.locator(".announcement-entries details[open]").first().waitFor();
+  const copyGroup=announcementPanel.getByRole("button",{name:"复制群号",exact:true});
+  if (!(await copyGroup.isVisible())) await announcementPanel.getByRole("button",{name:"QQ 交流群",exact:true}).click();
+  await copyGroup.click();
+  await announcementPanel.getByRole("status").filter({hasText:"已复制群号"}).waitFor({state:"attached"});
+  await page.evaluate(() => {
+    const open=window.open;
+    window.open=(url,...rest)=>{
+      window.open=open;
+      document.body.dataset.announcementUrl=String(url);
+      return null;
+    };
+  });
+  await announcementPanel.getByRole("button",{name:"GitHub 项目主页",exact:true}).click();
+  await page.waitForFunction(() => document.body.dataset.announcementUrl==="https://github.com/lingy-Mg/MG-Canvas-Engine");
+  await announcementPanel.getByRole("button",{name:"关闭公告",exact:true}).click();
+  await announcementPanel.waitFor({state:"hidden"});
   assert.equal(await frame.locator(".header:visible,#project-title:visible,#save:visible").count(),0);
   assert.equal(await page.locator('[data-type="mgcanvas-board"] > .view-header:visible').count(),0);
   await page.mouse.move(1,1);
@@ -97,6 +119,7 @@ try {
   const closeSettings=settings.locator(".settings-close button");
   await gear.click();
   await frame.locator("#quick-settings #switch-workspace-mode").click();
+  await announcement.waitFor();
   await gear.click();
   await closeSettings.click();
   await settings.waitFor({state:"hidden",timeout:2000});

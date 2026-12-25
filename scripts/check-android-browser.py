@@ -664,6 +664,7 @@ def check(browser, width, height, pen_only=False, gestures=False, calendar=False
     config = json.loads((ROOT / "src-tauri/tauri.android.conf.json").read_text("utf-8"))
     csp = config["app"]["security"]["csp"]
     paths = {"/index.html": "text/html", "/app/main.js": "text/javascript",
+             "/app/announcements.js": "text/javascript", "/app/atomic-markdown.js": "text/javascript",
              "/app/interactions.js": "text/javascript",
              "/app/avoidance.js": "text/javascript", "/app/handwriting.js": "text/javascript",
              "/app/fineline.js": "text/javascript", "/app/manuscript.js": "text/javascript",
@@ -690,6 +691,8 @@ def check(browser, width, height, pen_only=False, gestures=False, calendar=False
         expect(page.locator("#project-title")).to_have_text("未命名")
         expect(page.locator("#workspace")).to_have_attribute("data-mode", "lite")
         expect(page.locator("#main-tools button:visible")).to_have_count(6)
+        announcement = page.locator("#desktop-announcement-toggle")
+        expect(announcement).to_be_in_viewport(ratio=1)
         if page.locator("#phone-menu-open").is_visible():
             page.locator("#phone-menu-open").tap()
             page.locator("#phone-menu-settings").tap()
@@ -848,6 +851,14 @@ def check(browser, width, height, pen_only=False, gestures=False, calendar=False
             expect(history).to_be_visible()
             history_bounds, rail_bounds = history.bounding_box(), dock.bounding_box()
             assert history_bounds["y"] + history_bounds["height"] < rail_bounds["y"]
+            assert announcement.bounding_box()["x"] == insets["left"] + 12
+            announcement_panel = page.locator("#desktop-announcement")
+            expect(announcement_panel).to_be_hidden()
+            announcement.tap()
+            expect(announcement_panel).to_be_in_viewport(ratio=1)
+            expect(announcement_panel.locator(".announcement-entries details[open]").first).to_be_visible()
+            assert page.evaluate("() => window.__MGCANVAS_ANDROID_BACK__()")
+            expect(announcement_panel).to_be_hidden()
             assert rail_bounds["y"] + rail_bounds["height"] == height - insets["bottom"] - 8
             assert all(button.bounding_box()["width"] >= 44 and button.bounding_box()["height"] >= 44
                        for button in history.get_by_role("button").all())

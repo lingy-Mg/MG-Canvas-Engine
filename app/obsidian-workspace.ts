@@ -1,4 +1,4 @@
-import type {FromBoard,ToBoard,NoteMedia} from "../platform/obsidian/protocol.ts";
+import type {AnnouncementResource,FromBoard,ToBoard,NoteMedia} from "../platform/obsidian/protocol.ts";
 import {hostShortcut} from "../platform/obsidian/shortcuts.ts";
 import type {WorkspaceMode} from "./workspace-mode.ts";
 import {wikiLinks} from "../platform/obsidian/board-links.ts";
@@ -83,6 +83,7 @@ export async function openObsidianPort(port:MessagePort,embedded=false){
     rememberMode(mode:WorkspaceMode){if(!preview)send({type:"mode",mode});},
     rememberTheme(theme:ThemePreference){if(!preview)send({type:"theme",theme});},
     open(){send({type:"open",link:""});},
+    openResource(resource:AnnouncementResource){if(!preview)send({type:"announcement-link",resource});},
     save(){if(!preview)send({type:"save"});},
     noteTarget(label:string){
       const reference=label.includes("\n> [[")?label.slice(label.lastIndexOf("\n> [[")+3):label;

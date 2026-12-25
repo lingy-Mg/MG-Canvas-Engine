@@ -2,6 +2,7 @@ import type {BoardSnapshot, FromBoard, ToBoard, PreferenceChange, HostShortcut, 
 import type {ThemePreference} from "../../platform/theme.ts";
 import {unpack} from "./assets.ts";
 import {hostKeyInit} from "../../platform/obsidian/shortcuts.ts";
+import projectLinks from "../../app/desktop-links.json";
 
 declare const __WORKBENCH_GZIP__: string;
 
@@ -108,6 +109,10 @@ export class BoardFrame {
           if (Number.isSafeInteger(msg.revision) && msg.revision > 0) opts.onChange?.(msg.revision);
           break;
         case "save": opts.onSave?.(); break;
+        case "announcement-link":
+          if (typeof msg.resource === "string" && Object.hasOwn(projectLinks,msg.resource))
+            this.win.open(projectLinks[msg.resource],"_blank","noopener,noreferrer");
+          break;
         case "shortcut": void this.shortcut(msg).catch(error => opts.onError?.(String(error))); break;
         case "snapshot": {
           const pending = this.take(msg.id);

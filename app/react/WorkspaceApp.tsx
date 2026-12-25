@@ -21,12 +21,12 @@ import {WorkspacePrint} from "./PrintDialog.tsx";
 import {NativeCanvasControls} from "./NativeCanvasControls.tsx";
 import {FrameMeterDisplay,HeaderGlyph} from "./HeaderCanvasActions.tsx";
 import {DesktopHistory,DesktopWorkspaceChrome} from "./DesktopWorkspaceChrome.tsx";
-import {DesktopAnnouncement} from "./DesktopAnnouncement.tsx";
+import {CanvasAnnouncement} from "./CanvasAnnouncement.tsx";
 import {ZenToolbar} from "./ZenToolbar.tsx";
 import {DesktopOnboarding} from "./DesktopOnboarding.tsx";
 import {MindOutlineWorkbench} from "./MindOutlineWorkbench.tsx";
 import {MindQuickPanel} from "./MindQuickPanel.tsx";
-import {usesNativeWorkspace,usesWindowsProjectFiles} from "../desktop-bridge.ts";
+import {openDesktopLink,openNativeStickyLink,usesNativeWorkspace,usesWindowsProjectFiles} from "../desktop-bridge.ts";
 import {isAndroidApp} from "../android-files.ts";
 import {PhoneCommandSheet} from "./PhoneCommandSheet.tsx";
 import {ElementNotes,InlineElementNote} from "./ElementNotes.tsx";
@@ -101,7 +101,9 @@ export function WorkspaceApp({source}:{source:WorkspaceSource}){
       {!native&&<LayersPanel/>}
       <CanvasViewport bind={bind}>
         {(native||desktop||obsidian)&&<NativeCanvasControls floatingSettings={!desktop} obsidian={!!obsidian}/>}
-        {desktop&&<><DesktopAnnouncement/><DesktopHistory/></>}
+        {!obsidian?.preview&&<CanvasAnnouncement embedded={!!obsidian}
+          openLink={obsidian?.openResource??(windows?openDesktopLink:native||android?(_key,url)=>openNativeStickyLink(url):undefined)}/>}
+        {desktop&&<DesktopHistory/>}
         {desktop&&<Control as="button" id="desktop-theme-toggle" className="workspace-command" type="button" aria-label={tr("切换明暗模式")}>
           <HeaderGlyph name="sun"/><HeaderGlyph name="moon"/>
         </Control>}

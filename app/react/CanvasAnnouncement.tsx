@@ -1,9 +1,10 @@
 import {localized,tr} from "../i18n.ts";
 import {useEffect,useState} from "react";
-import {openDesktopLink} from "../desktop-bridge.ts";
+import {copyThroughEvent} from "../selection-clipboard.ts";
+import {isMacApp,writeNativeText} from "../native-clipboard.ts";
+import {isAndroidApp} from "../android-files.ts";
 import type announcements from "../announcements.json";
 import links from "../desktop-links.json";
-import {useWorkspace} from "./Controls.tsx";
 import {HeaderGlyph} from "./HeaderCanvasActions.tsx";
 import {QqGroupCode} from "./QqGroupCode.tsx";
 
@@ -40,8 +41,10 @@ function UpdateLog(){
   </section>;
 }
 
-export function DesktopAnnouncement(){
-  const {offline}=useWorkspace();
+export function CanvasAnnouncement({embedded,openLink}:{
+  embedded:boolean;
+  openLink?:(key:keyof typeof links,url:string)=>void|Promise<void>;
+}){
   const [open,setOpen]=useState(false);
   const [showGroup,setShowGroup]=useState(false);
   const [copied,setCopied]=useState("");
@@ -49,7 +52,9 @@ export function DesktopAnnouncement(){
   async function copy(value:string){
     setError("");
     try{
-      await navigator.clipboard.writeText(value);
+      if(isAndroidApp()||isMacApp())await writeNativeText(value);
+      else if(embedded||!navigator.clipboard?.writeText)copyThroughEvent({text:value});
+      else await navigator.clipboard.writeText(value);
       setCopied(value);
     }catch{
       setCopied("");
@@ -59,14 +64,14 @@ export function DesktopAnnouncement(){
   async function visit(key:keyof typeof links){
     setError("");
     try{
-      if(offline)window.open(links[key],"_blank","noopener,noreferrer");
-      else await openDesktopLink(key);
+      if(openLink)await openLink(key,links[key]);
+      else window.open(links[key],"_blank","noopener,noreferrer");
     }catch{
       setError(tr("无法打开浏览器，请复制链接后访问 ")+links[key]);
     }
   }
   return <>
-    <button type="button" id="desktop-announcement-toggle" className="workspace-command"
+    <button type="button" id="desktop-announcement-toggle" className="workspace-command" data-canvas-bottom
       aria-label={tr("公告")} title={tr("公告 · 更新日志、项目链接与 QQ 交流群")} aria-expanded={open} aria-controls="desktop-announcement"
       popoverTarget="desktop-announcement">
       <HeaderGlyph name="megaphone"/>

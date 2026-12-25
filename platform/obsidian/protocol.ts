@@ -16,6 +16,7 @@ export type ToBoard =
   | {type:"markdown"};
 
 export type BoardSnapshot = {data:ArrayBuffer;revision:number};
+export type AnnouncementResource = "home" | "releases" | "guide";
 export type HostShortcut = {type:"shortcut";key:"p"|"o"|"w"|"Tab";meta:boolean;shift:boolean};
 export type FromBoard =
   | {type:"ready"}
@@ -28,5 +29,6 @@ export type FromBoard =
   | {type:"save"}
   | ({type:"snapshot";id:number}&BoardSnapshot)
   | {type:"open";link:string}
+  | {type:"announcement-link";resource:AnnouncementResource}
   | {type:"markdown";title:string;text:string}
   | {type:"error";message:string;id?:number};

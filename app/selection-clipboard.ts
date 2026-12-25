@@ -2,11 +2,26 @@ import {tr} from "./i18n.ts";
 import type {BoardDocument} from "../core/document.ts";
 import type {NativeWrite} from "./native-clipboard.ts";
 import type {ClipboardFragment} from "../features/clipboard.ts";
-import {canvasClipboardContents} from "../platform/canvas-clipboard.ts";
+import {canvasClipboardContents,setClipboardContents} from "../platform/canvas-clipboard.ts";
+import type {ClipboardContents} from "../platform/canvas-clipboard.ts";
 import {groupBounds} from "../scene/board.ts";
 import type {Scene} from "../scene/board.ts";
 import {boardPngFrame} from "./png-render.ts";
 import {clipboardPngFrame,scenePng,selectionSvg} from "./selection-image.ts";
+
+// A user-initiated copy also works in HTTP previews and sandboxed editors.
+export function copyThroughEvent(contents:ClipboardContents){
+  let copied=false;
+  const copy=(event:ClipboardEvent)=>{
+    if(!event.clipboardData)return;
+    setClipboardContents(event.clipboardData,contents);
+    event.preventDefault();event.stopPropagation();copied=true;
+  };
+  document.addEventListener("copy",copy,true);
+  try{
+    if(!document.execCommand?.("copy")||!copied)throw new Error(tr("当前环境没有可写的剪贴板。"));
+  }finally{document.removeEventListener("copy",copy,true);}
+}
 
 type CopySource={
   doc:BoardDocument;key:string;title:string;

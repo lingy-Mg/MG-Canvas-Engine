@@ -57,6 +57,7 @@ def chrome(page, mode):
     expect(toolbar.locator("[data-workbench-command]")).to_have_count(1)
     expect(toolbar.locator('[data-workbench-command="save"]')).to_be_visible()
     expect(page.locator("#desktop-history:visible")).to_have_count(0 if mode == "lite" else 1)
+    expect(page.locator("#desktop-announcement-toggle")).to_be_in_viewport(ratio=1)
     expect(toolbar.locator("[data-desktop-menu]:visible")).to_have_count(0 if mode == "lite" else 2)
     zoom = page.locator("#canvas-navigation")
     expect(zoom).to_be_in_viewport(ratio=1)
@@ -68,10 +69,25 @@ def chrome(page, mode):
     return box
 
 
+def check_corner_announcement(page):
+    button = page.locator("#desktop-announcement-toggle")
+    panel = page.locator("#desktop-announcement")
+    expect(panel).to_be_hidden()
+    trigger, dock = button.bounding_box(), page.locator("#main-tools").bounding_box()
+    assert trigger["x"] < 24 and (trigger["x"] + trigger["width"] < dock["x"] or
+                                  trigger["y"] + trigger["height"] < dock["y"]), (trigger, dock)
+    button.click()
+    expect(panel).to_be_in_viewport(ratio=1)
+    expect(panel.locator(".announcement-entries details[open]").first).to_be_visible()
+    panel.get_by_role("button", name="关闭公告").click()
+    expect(panel).to_be_hidden()
+
+
 def check_switch(page, desktop):
     check_lite(page)
     gear = page.locator("#desktop-settings-open")
     zoom = chrome(page, "lite")
+    check_corner_announcement(page)
     canvas = page.locator("#canvas")
     expect(page.locator("#empty-board-hint")).to_be_visible()
     gear.click()
@@ -169,6 +185,20 @@ def check_switch(page, desktop):
     page.set_viewport_size({"width": 375, "height": 660})
     check_lite(page)
     chrome(page, "lite")
+    check_corner_announcement(page)
+    gear.click()
+    panel.locator("#quick-language").select_option("en")
+    page.keyboard.press("Escape")
+    page.set_viewport_size({"width": 280, "height": 660})
+    page.locator("#desktop-announcement-toggle").click()
+    links = page.locator(".announcement-links")
+    expect(links).to_be_visible()
+    assert links.evaluate("el => el.scrollWidth <= el.clientWidth")
+    page.keyboard.press("Escape")
+    page.set_viewport_size({"width": 375, "height": 660})
+    gear.click()
+    panel.locator("#quick-language").select_option("zh-CN")
+    page.keyboard.press("Escape")
     gear.click()
     expect(panel).to_be_in_viewport(ratio=1)
     page.screenshot(path=SHOTS / ("desktop-narrow.png" if desktop else "web-narrow.png"))

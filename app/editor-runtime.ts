@@ -228,7 +228,7 @@ import {BoardDownloads} from "./board-downloads.ts";
 import {BOARD_PNG_SCALES,boardPngFrame} from "./png-render.ts";
 import {selectionScene} from "../scene/selection.ts";
 import {copySelectionImage,scenePng,selectionSvg} from "./selection-image.ts";
-import {SelectionClipboard} from "./selection-clipboard.ts";
+import {copyThroughEvent,SelectionClipboard} from "./selection-clipboard.ts";
 import type {WorkspaceUI,LayerEntry,MenuEntry} from "./react/workspace-ui.ts";
 
 import type {WorkspaceSource} from "./workspace-source.ts";
@@ -7656,19 +7656,6 @@ function writePlainClipboard(source:string){
   if(typeof clipboard?.writeText==="function")return clipboard.writeText(source);
   copyThroughEvent({text:source});
 }
-function copyThroughEvent(contents:ClipboardContents){
-  // HTTP development previews can still copy from a user-initiated command.
-  let copied=false;
-  const copy=(event:ClipboardEvent)=>{
-    if(!event.clipboardData)return;
-    setClipboardContents(event.clipboardData,contents);
-    event.preventDefault();event.stopPropagation();copied=true;
-  };
-  document.addEventListener("copy",copy,true);
-  try{
-    if(!document.execCommand?.("copy")||!copied)throw new Error(tr("当前环境没有可写的剪贴板。"));
-  }finally{document.removeEventListener("copy",copy,true);}
-}
 function writeCanvasClipboard(contents:ClipboardContents){
   if(nativeWrite)return writeNativeText(contents.text,contents.html);
   const clipboard=navigator.clipboard;
@@ -8941,6 +8928,8 @@ if(phoneView){
       if(dialog.dispatchEvent(new Event("cancel",{cancelable:true})))dialog.close();
       return true;
     }
+    const announcement=root.querySelector<HTMLElement>("#desktop-announcement:popover-open");
+    if(announcement){announcement.hidePopover();return true;}
     if(!arrangeMenu.hidden){
       if(arrangeSubmenuTrigger)dismissArrangeSubmenu(true);else dismissArrange(true);
       return true;

@@ -2993,11 +2993,22 @@ details.font-picker>summary{
 @media(max-width:920px){.desktop-save-state{display:none}}
 .windows-workspace #main-tools{border-radius:var(--radius-panel);gap:2px;box-shadow:var(--toolbar-shadow)}
 #desktop-theme-toggle{inset-inline-end:var(--space)}
-#desktop-announcement-toggle{inset-inline-start:var(--space)}
 #desktop-history{inset-inline-start:calc(var(--space) + var(--corner-size) + var(--corner-gap))}
-:is(#desktop-theme-toggle,#desktop-announcement-toggle,#desktop-history){position:absolute;bottom:var(--corner-bottom);z-index:4}
-.windows-workspace :is(#desktop-theme-toggle,#desktop-announcement-toggle,.canvas-panel-toggle>button){
-  display:grid;place-items:center;width:var(--corner-size);height:var(--corner-size);padding:0;border-radius:var(--toolbar-radius);
+:is(#desktop-theme-toggle,#desktop-history){position:absolute;bottom:var(--corner-bottom);z-index:4}
+#viewport{
+  --announcement-size:var(--corner-size,38px);
+  --announcement-bottom:var(--corner-bottom,calc(var(--dock-bottom) + var(--dock-height) + 8px));
+  --announcement-left:max(var(--space),env(safe-area-inset-left))
+}
+@media(min-width:441px){
+  #workspace[data-mode=lite]:not(.windows-workspace,.android-workspace) #viewport{--announcement-bottom:var(--dock-bottom)}
+}
+#workspace.android-workspace[data-phone] #viewport{--announcement-left:var(--phone-left)}
+#desktop-announcement-toggle{
+  position:absolute;inset-inline-start:var(--announcement-left);bottom:var(--announcement-bottom);z-index:4
+}
+.windows-workspace :is(#desktop-theme-toggle,.canvas-panel-toggle>button),#desktop-announcement-toggle{
+  display:grid;place-items:center;width:var(--corner-size,var(--announcement-size));height:var(--corner-size,var(--announcement-size));padding:0;border-radius:var(--toolbar-radius);
   background:var(--surface);border:1px solid var(--line);box-shadow:var(--toolbar-shadow);color:var(--secondary)
 }
 .windows-workspace #canvas-controls{gap:var(--corner-gap)}
@@ -3016,10 +3027,12 @@ details.font-picker>summary{
 }
 .windows-workspace :is(#desktop-history,#canvas-navigation) .workspace-command:enabled:hover{background:var(--hover);color:var(--head)}
 .windows-workspace :is(#desktop-history,#canvas-navigation) .workspace-command:disabled{background:transparent;color:var(--secondary);cursor:default}
-.windows-workspace :is(#desktop-theme-toggle,#desktop-announcement-toggle,#desktop-history,.canvas-panel-toggle) .ui-icon{width:18px;height:18px;stroke-width:1.75}
-.windows-workspace #desktop-announcement-toggle .ui-icon{width:20px;height:20px}
-.windows-workspace :is(#desktop-theme-toggle,#desktop-announcement-toggle,.canvas-panel-toggle>button):enabled:is(:hover,:focus-visible){background:var(--well);color:var(--head)}
-.windows-workspace :is(#desktop-announcement-toggle,.canvas-panel-toggle>button)[aria-expanded=true]{color:var(--accent-ink);background:var(--soft);border-color:var(--accent-line)}
+.windows-workspace :is(#desktop-theme-toggle,#desktop-history,.canvas-panel-toggle) .ui-icon{width:18px;height:18px;stroke-width:1.75}
+#desktop-announcement-toggle .ui-icon{width:20px;height:20px;stroke-width:1.75}
+.windows-workspace :is(#desktop-theme-toggle,.canvas-panel-toggle>button):enabled:is(:hover,:focus-visible),
+#desktop-announcement-toggle:is(:hover,:focus-visible){background:var(--well);color:var(--head)}
+.windows-workspace .canvas-panel-toggle>button[aria-expanded=true],
+#desktop-announcement-toggle[aria-expanded=true]{color:var(--accent-ink);background:var(--soft);border-color:var(--accent-line)}
 :root[data-workspace-theme=dark] #desktop-theme-toggle svg:last-child,
 :root:not([data-workspace-theme=dark]) #desktop-theme-toggle svg:first-child{display:none}
 /* Make a separate row when the left controls would run into the centered dock. */
@@ -3035,12 +3048,13 @@ details.font-picker>summary{
 }
 @media(any-pointer:coarse){
   .windows-workspace{--corner-size:44px;--corner-padding:0px}
+  #viewport{--announcement-size:44px}
   .windows-workspace #canvas-navigation{opacity:1}
 }
 #desktop-announcement{
-  --panel-bottom:var(--above-dock);
-  position:fixed;inset:auto auto var(--panel-bottom) var(--space);margin:0;
-  width:min(408px,100vw - 2 * var(--space));height:min(580px,100dvh - var(--panel-bottom) - var(--desktop-toolbar-height) - 8px);
+  --panel-bottom:var(--above-dock,max(calc(var(--dock-bottom) + var(--dock-height) + 8px),calc(var(--announcement-bottom) + var(--announcement-size) + 8px)));
+  position:fixed;inset:auto auto var(--panel-bottom) var(--announcement-left);margin:0;
+  width:min(408px,100vw - var(--announcement-left) - max(var(--space),env(safe-area-inset-right)));height:min(580px,100dvh - var(--panel-bottom) - var(--desktop-toolbar-height) - 8px);
   padding:12px 14px 6px;overflow:hidden;background:var(--surface);border:1px solid var(--line);color:var(--text)
 }
 #desktop-announcement:popover-open{display:flex;flex-direction:column}
@@ -3080,8 +3094,8 @@ details.font-picker>summary{
 .announcement-entries li::marker{color:var(--accent-ink)}
 @media(max-width:430px),(pointer:coarse){
   #desktop-announcement{padding-inline:8px}
-  .announcement-links{gap:3px}
-  .announcement-link .flat{padding-inline:0;font-size:11px}
+  .announcement-links{grid-template-columns:repeat(auto-fit,minmax(min(100%,104px),1fr));gap:3px}
+  .announcement-link .flat{padding-inline:0;font-size:11px;line-height:1.2;text-align:center;white-space:normal;overflow-wrap:anywhere}
   .announcement-link .flat .ui-icon{display:none}
 }
 @media(max-height:560px){
@@ -4397,7 +4411,7 @@ html:not([data-board-mode=preview]) #workspace[data-zen]{
 #empty-board-hint{pointer-events:none;user-select:none;position:absolute;top:46%;left:50%;transform:translate(-50%,-50%);
   padding:4px 10px;background:var(--canvas);color:var(--muted);font-size:15px;text-align:center;width:max-content;max-width:90%}
 #workspace[data-mode=lite] :is([data-desktop-menu],#desktop-share:not([data-active]),#zen-mode,#fullscreen,
-  #desktop-theme-toggle,#desktop-announcement-toggle,#desktop-history,.canvas-panel-toggle,#toggle-mind-properties,
+  #desktop-theme-toggle,#desktop-history,.canvas-panel-toggle,#toggle-mind-properties,
   #tool-multi,#tool-hand,#toggle-creation,#customize-dock,#customize-compact-dock,#tool-element-notes,
   #tool-table,.table-tool-group,.phone-quick-tools,.dock-history,#creation-tools .tool-sep,
   #tool-document,#tool-section,#tool-interactions,#tool-image,#tool-path,#main-tools .dock-key,
