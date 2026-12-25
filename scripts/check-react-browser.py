@@ -5628,10 +5628,19 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--desktop", action="store_true", help="verify the staged Tauri frontend in Chrome")
-    modes.add_argument("--storage", action="store_true", help="run storage recovery against the built offline app")
+    modes.add_argument("--storage", action="store_true", help="run browser recovery against the built local preview")
     args = parser.parse_args()
     if args.storage:
-        subprocess.run([sys.executable, "scripts/check-recovery-browser.py", str(preview_file())], cwd=ROOT, check=True)
+        # The standalone editor starts blank. Browser recovery uses the sample
+        # document, browser history and local copies from the development entry.
+        with subprocess.Popen(["node", "scripts/serve.mjs"], cwd=ROOT, text=True,
+                              stdout=subprocess.PIPE, env={**os.environ, "PORT": "0"}) as server:
+            try:
+                address = server.stdout.readline().strip().removeprefix("Local preview ")
+                assert address.startswith("http://127.0.0.1:")
+                subprocess.run([sys.executable, "scripts/check-recovery-browser.py", address], cwd=ROOT, check=True)
+            finally:
+                server.terminate()
     else:
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch(channel="chrome", headless=True)

@@ -16,11 +16,13 @@ from urllib.request import url2pathname
 
 from project_test_utils import project_payload
 from playwright.sync_api import expect, sync_playwright
-from workspace_browser_controls import open_header_disclosure
 
 
 ROOT = Path(__file__).resolve().parents[1]
 HOOK = """(() => {
+  // These recovery scenarios edit the sample board through the Pro layers panel.
+  if (window === top && ['file:', 'http:', 'https:'].includes(location.protocol))
+    localStorage.setItem('mg-canvas:workspace-mode', 'pro');
   window.recoveryWrites = [];
   const put = IDBObjectStore.prototype.put;
   IDBObjectStore.prototype.put = function(value, key) {
@@ -111,7 +113,20 @@ def observe(page):
 
 def ready(page):
     expect(page.locator("#layers .layer").first).to_be_attached()
-    expect(page.locator("#status")).to_have_attribute("data-workspace", re.compile("^(ready|saved|pending|unavailable|conflict)$"))
+    expect(page.locator("#status, .desktop-save-state").first).to_have_attribute("data-workspace", re.compile("^(ready|saved|pending|unavailable|conflict)$"))
+
+
+def save_button(page):
+    return page.locator('.desktop-toolbar [data-workbench-command="save"]')
+
+
+def history_button(page, command):
+    return page.locator(f'#desktop-history [data-workbench-command="{command}"]')
+
+
+def local_copy(page):
+    page.locator("#desktop-file").click()
+    return page.locator("#desktop-file-center #open")
 
 
 def select(page, obj):
@@ -191,10 +206,10 @@ def test_find_content(chromium, root, channel, entry, evidence_dir=None):
         assert first["board"]["objectCount"] == 6 and not first["canUndo"]
         results["firstOpen"] = camera(first["viewport"])
         p.set_viewport_size({"width": 650, "height": 760})
-        btn = p.get_by_role("button", name="回到内容", exact=True)
+        btn = p.get_by_role("button", name="适配画布", exact=True)
         expect(btn).to_be_visible()
         expect(btn).to_have_attribute("aria-keyshortcuts", "0")
-        expect(btn.locator("#zoom-read")).to_have_text(re.compile(r"^(?:<1|\d+)%$"))
+        expect(p.locator("#zoom-reset #zoom-read")).to_have_text(re.compile(r"^(?:<1|\d+)%$"))
         leave_board()
         far = camera(canvas_tool(p)["viewport"])
         canvas_tool(p, "canvas_edit", baseRevision=first["revision"], operationId="away-from-board",
@@ -311,19 +326,22 @@ def test_local_fit(chromium, root, channel, entry, results, evidence_dir):
         if not p.locator("#layers-panel").is_visible():
             p.locator("#toggle-layers").click()
         p.locator("#layer-hide").click()
-        p.get_by_role("button", name="回到内容", exact=True).click()
+        # On narrow displays the layers sheet covers the navigation controls.
+        if p.locator("#layers-panel").is_visible():
+            p.locator("#close-layers").click()
         expect(p.locator("#layers-panel")).to_be_hidden()
+        p.get_by_role("button", name="适配画布", exact=True).click()
         r = fitted_board(p)
         assert [o["id"] for o in r["objects"] if not o["hidden"]] == ["west"] and r["viewport"]["zoom"] == 1.3
         assert not r["canUndo"] and p.evaluate("recoveryWrites") == []
         results["narrowLayerSheetDismissed"] = True
         for w in [320, 375, 435, 650]:
             p.set_viewport_size({"width": w, "height": 740})
-            layout = p.evaluate("""()=>{const rect=id=>document.getElementById(id).getBoundingClientRect();
-              const bar=rect('view-zoom'),b=rect('fit');
-              const control=document.querySelector('#diagnostics summary').getBoundingClientRect();
-              return b.left>=0 && b.right<=innerWidth && (bar.right<=control.left || bar.bottom<=control.top);
-            }""")
+            layout = p.evaluate("""()=>['fit','zoom-in','zoom-reset','zoom-out'].every(id=>{
+              const button=document.getElementById(id), b=button.getBoundingClientRect();
+              return b.left>=0 && b.right<=innerWidth && b.top>=0 && b.bottom<=innerHeight &&
+                button.contains(document.elementFromPoint(b.left+b.width/2,b.top+b.height/2));
+            })""")
             assert layout, w
             if w == 375 and evidence_dir:
                 p.screenshot(path=evidence_dir / "return-to-content-375.png")
@@ -360,7 +378,7 @@ def test_project_names(chromium, root, channel, entry, screenshot=None):
         if screenshot:
             screenshot.parent.mkdir(parents=True, exist_ok=True)
             page.set_viewport_size({"width": 650, "height": 950})
-            page.locator(".header").screenshot(path=screenshot)
+            page.locator(".desktop-toolbar").screenshot(path=screenshot)
 
         def open_bytes(name, content):
             picker.set_input_files({"name": name, "mimeType": "application/json", "buffer": content})
@@ -369,8 +387,9 @@ def test_project_names(chromium, root, channel, entry, screenshot=None):
         untitled = {key: value for key, value in project.items() if key != "title"}
         open_bytes("流程校对.v2.MGCANVAS", json.dumps(untitled).encode())
         expect(heading).to_have_text("流程校对.v2")
-        page.locator("#save").click()
-        expect(page.locator("#open")).to_be_enabled()
+        save_button(page).click()
+        expect(local_copy(page)).to_be_enabled()
+        page.keyboard.press("Escape")
         named = {**project, "title": "项目 <A> & B"}
         open_bytes("副本.mgcanvas", json.dumps(named).encode())
         expect(heading).to_have_text(named["title"])
@@ -380,8 +399,7 @@ def test_project_names(chromium, root, channel, entry, screenshot=None):
         open_bytes("坏文件.mgcanvas", b"{")
         expect(page.locator("#status")).to_contain_text("打开失败")
         expect(heading).to_have_text(named["title"])
-        page.locator("#file-history summary").click()
-        page.locator("#open").click()
+        local_copy(page).click()
         expect(heading).to_have_text("流程校对.v2")
 
         # Older recovery heads have no saved title or filename.
@@ -397,7 +415,9 @@ def test_project_names(chromium, root, channel, entry, screenshot=None):
           };
         })""")
         page.reload()
-        expect(heading).to_have_text("mg-canvas-edit-lifecycle")
+        ready(page)
+        assert canvas_tool(page)["board"]["id"] == project["document"]["id"]
+        expect(heading).to_have_text("未命名")
         print("Verified the lifecycle fixture name after import and refresh, explicit titles, same-ID files, failed imports, manual reopen and old recovery heads.")
     finally:
         ctx.close()
@@ -426,7 +446,7 @@ def test_browser(chromium, root, channel, entry):
     ready(p)
     navigate(p)
     expect(p.locator("#status")).to_have_attribute("data-workspace", "ready")
-    expect(p.locator("#undo")).to_be_disabled()
+    expect(history_button(p, "undo")).to_be_disabled()
     p.wait_for_timeout(400)
     assert p.evaluate("recoveryWrites.length") == 0
     assert p.evaluate("async () => !(await checkpoint()).head")
@@ -450,13 +470,13 @@ def test_browser(chromium, root, channel, entry):
     assert p.evaluate("recoveryWrites.filter(s=>s==='assets').length") == 1
     edit_label(p, "first committed")
     latest(p, label_is("first committed"))
-    p.locator("#undo").click()
+    history_button(p, "undo").click()
     undone = latest(p, label_is(node["label"]))
     # Redo at t=0 and hold a real middle-button pan across its save deadline.
     # Every move is within the debounce interval. A camera-driven timer would still be pending at t=400.
     p.clock.pause_at(datetime.now(timezone.utc) + timedelta(seconds=2))
     writes = p.evaluate("recoveryWrites.length")
-    p.locator("#redo").dispatch_event("click")
+    history_button(p, "redo").dispatch_event("click")
     assert p.locator("#status").get_attribute("data-workspace") == "pending"
     p.mouse.move(530, 390)
     p.mouse.down(button="middle")
@@ -564,11 +584,12 @@ def test_browser(chromium, root, channel, entry):
     assert p.evaluate("recoveryWrites.filter(k=>k==='document').length") == prior_writes + 1
     p.locator("#canvas").press("Delete")
     latest(p, "!s.doc.objects[" + text_id + "]")
-    p.locator("#undo").click()
+    history_button(p, "undo").click()
     latest(p, "s.doc.objects[" + text_id + "]?.at.x === " + str(moved["doc"]["objects"][target["id"]]["at"]["x"]))
     with p.expect_download() as dl:
-        open_header_disclosure(p, "file-history")
-        p.locator("#project-export").click()
+        p.locator("#desktop-file").click()
+        p.locator('#desktop-file-center [data-file-page="export"]').click()
+        p.locator('#desktop-file-center [data-workbench-command="project-export"]').click()
     file = root / "restored.mgcanvas"
     dl.value.save_as(file)
     restored = project_payload(file.read_bytes())
@@ -649,7 +670,7 @@ def test_fallback(chromium, root, channel, entry):
     expect(p.locator("textarea.inline-text")).to_have_value("fallback draft")
     p.locator("textarea.inline-text").press("Escape")
     latest(p, "!s.head.draft && " + label_is("fallback draft"))
-    p.locator("#undo").click()
+    history_button(p, "undo").click()
     latest(p, "!s.head.draft && " + label_is("fallback next"))
     p.evaluate("window.failWorkspace=true")
     edit_label(p, "fallback staged quota")
@@ -763,32 +784,31 @@ def test_manual_copy_conflicts(chromium, root, channel, entry):
             else:
                 first.locator("#project-picker").set_input_files(fixture)
                 latest(first, "s.doc.id==='meeting-room-mobile-qa'")
-                expect(first.locator("#save")).to_be_enabled()
+                expect(save_button(first)).to_be_enabled()
                 first.locator("#canvas").press("Control+s")
                 saved_copy(json.loads(original)["document"]["objects"]["flow-submit"]["label"])
             stale = ctx.new_page()
             observe(stale)
             stale.goto(entry)
             ready(stale)
-            expect(first.locator("#save")).to_be_enabled()
-            expect(stale.locator("#save")).to_be_enabled()
+            expect(save_button(first)).to_be_enabled()
+            expect(save_button(stale)).to_be_enabled()
             edit_label(first, "manual winner")
             first.locator("#canvas").press("Control+s")
             committed = saved_copy("manual winner")
             edit_label(stale, "manual stale")
             stale.locator("#canvas").press("Control+s")
             expect(stale.locator("#status")).to_contain_text("另一标签页已更新本地副本")
-            expect(stale.locator("#save")).to_be_disabled()
+            expect(save_button(stale)).to_be_disabled()
             assert stale.evaluate(read, [local, key]) == committed, backend
 
             edit_label(first, "manual winner again")
             first.locator("#canvas").press("Control+s")
             committed = saved_copy("manual winner again")
             assert json.loads(committed)["assets"] == json.loads(original)["assets"]
-            stale.locator("#file-history summary").click()
-            stale.locator("#open").click()
+            local_copy(stale).click()
             expect(stale.locator('#layers [data-id="flow-submit"]')).to_have_attribute("aria-label", "manual winner again")
-            expect(stale.locator("#save")).to_be_enabled()
+            expect(save_button(stale)).to_be_enabled()
             print(f"Manual {backend} copy protected the stale tab, saved the latest tab twice, and reopened its copy.")
         finally:
             ctx.close()
@@ -830,7 +850,9 @@ def test_startup_reads_one_manual_copy(chromium, root, channel, entry):
 
 
 def test_text_targets(chromium, root, channel, entry):
-    ctx, p = boot(chromium, root / "text-profile", channel, entry)
+    # Format without moving focus to the properties panel, which commits a cell.
+    shortcut = """localStorage.setItem('mg-canvas:shortcuts:v1', JSON.stringify({'format-underline':['Ctrl+U']}));"""
+    ctx, p = boot(chromium, root / "text-profile", channel, entry, shortcut)
     blank = dict(schemaVersion=1, id="recovery-types", theme="paper", order=[], objects={}, assets={})
     p.locator("#project-picker").set_input_files({"name": "blank.mgcanvas", "mimeType": "application/json",
                                                   "buffer": json.dumps(blank).encode()})
@@ -871,7 +893,7 @@ def test_text_targets(chromium, root, channel, entry):
     note.fill("便签草稿")
     placed = latest(p, "Object.values(s.doc.objects).some(o=>o.content?.kind==='sticky' && o.fill==='#ffceaa' && o.label==='')")
     assert len(placed["doc"]["order"]) == 2
-    p.locator('#text-format-bar button[data-format="bold"]').click()
+    note.press("Control+b")
     draft = latest(p, "s.head.draft?.target.content?.fontWeight===700 && s.head.draft.value==='便签草稿'")
     note_id = json.dumps(draft["head"]["draft"]["target"]["id"])
     p.reload()
@@ -896,7 +918,8 @@ def test_text_targets(chromium, root, channel, entry):
     canvas.click(position={"x": 440, "y": 510})
     canvas.press("F2")
     field.fill("单元格草稿")
-    p.locator('#text-format-bar button[data-format="underline"]').click()
+    field.press("Control+u")
+    expect(field).to_be_focused()
     draft = latest(p, "s.head.draft?.target.style?.underline && s.head.draft.value==='单元格草稿'")
     cell = "s.doc.objects[" + json.dumps(draft["head"]["draft"]["target"]["id"]) + "].cells[0][0]"
     assert draft["doc"]["schemaVersion"] == 6
