@@ -3,7 +3,7 @@
 .windows-workspace #viewport:has(#timer-control){--navigation-reserve:304px}
 .windows-workspace #viewport:has(#timer-control[data-mini]){--navigation-reserve:390px}
 #canvas-controls>.timer-area{
-  position:absolute;inset-inline:0;pointer-events:none;
+  position:absolute;inset-inline:0;pointer-events:none;container:timer / size;
   top:max(calc(var(--corner-size) + 12px),calc(var(--panel-edge-top) - var(--space)));
   bottom:var(--panel-edge-bottom);
   padding-left:max(0px,calc(var(--layout-panel-left,0px) - var(--space)));
@@ -37,6 +37,7 @@
 #timer-control[data-mini]{gap:2px;padding-right:var(--corner-padding)}
 #timer-control[data-mini] #timer-toggle{gap:8px;padding-right:4px;color:inherit}
 #timer-control[data-mini] b{font:600 18px/1.35 "Segoe UI",system-ui;letter-spacing:.02em;font-variant-numeric:tabular-nums}
+#timer-control[data-mini][data-paused] b{color:var(--secondary)}
 #timer-toggle+button{background:var(--soft);color:var(--accent-ink);padding:0;width:var(--timer-hit)}
 #timer-toggle+button:hover{border-color:var(--timer-border)}
 .timer-ring{width:18px;height:18px;transform:rotate(-90deg);stroke:var(--line);stroke-width:2.4;fill:none}
@@ -91,18 +92,19 @@
 }
 .timer-audio span::before{content:"";width:16px;height:16px;background:white;border-radius:50%;box-shadow:0 1px 3px var(--shadow-lg)}
 .timer-audio[aria-checked=true] span{justify-content:end;background:var(--brand)}
+/* The same height either side of 1:00:00 keeps pointer targets still. */
 .timer-digits{
-  color:var(--head);font:600 72px/1.35 "Segoe UI",system-ui,sans-serif;font-variant-numeric:tabular-nums;
+  color:var(--head);font:600 72px/97px "Segoe UI",system-ui,sans-serif;font-variant-numeric:tabular-nums;
   text-align:center;letter-spacing:-.018em;white-space:nowrap;margin:-5px 0 4px;pointer-events:none
 }
 .timer-digits i{font-style:normal;position:relative;bottom:.065em;margin:0 .02em}
-.timer-digits[data-long]{font-size:57px}
+.timer-digits[data-long]{font-size:clamp(40px,19cqw,57px)}
 .timer-digits:has(+.timer-actions),form>.timer-digits{margin:8px 0 18px}
 .timer-progress{height:6px;border-radius:8px;background:var(--timer-track)}
 .timer-progress div{height:100%;border-radius:inherit;background:var(--brand)}
 [data-phase=paused] .timer-progress div{background:var(--muted)}
 .timer-adjust{margin:16px 0 12px;justify-content:space-between;color:var(--muted)}
-.timer-adjust button{background:var(--well);padding:0 10px}
+.timer-adjust button{background:var(--well);padding:0 10px;gap:3px}
 .timer-actions button,#timer-panel .timer-primary{
   flex:1;min-height:var(--timer-action);font-size:14px;color:var(--text);font-weight:600;border-color:var(--line)
 }
@@ -116,17 +118,137 @@
 #timer-panel:is([data-phase=finished],[data-phase=stopping]) .timer-actions{margin-top:18px}
 #timer-panel .timer-danger{color:var(--danger);border-color:color-mix(in srgb,var(--danger) 32%,var(--line))}
 #timer-panel .timer-danger:hover{background:color-mix(in srgb,var(--danger) 10%,var(--surface))}
-.timer-result{display:grid;grid-template-columns:48px 1fr;column-gap:12px;align-items:center}
-.timer-result span{
-  grid-row:span 2;width:48px;height:48px;display:grid;place-items:center;
+.timer-result{display:flex;gap:10px;align-items:center}
+.timer-result>span{
+  flex:none;width:42px;height:42px;display:grid;place-items:center;
   border-radius:50%;background:var(--soft);color:var(--accent-ink)
 }
-.timer-result .ui-icon{width:24px;height:24px}
+.timer-result>span .ui-icon{width:22px;height:22px}
+#timer-panel .timer-result button{margin-left:auto;gap:4px;color:var(--accent-ink);padding:0 4px}
+#timer-panel .timer-result button .ui-icon{width:15px;height:15px}
 #timer-panel .timer-result p{margin:0;font-size:13px}
 @media(any-pointer:coarse){
   [data-timer-ui]{--timer-hit:44px;--timer-action:44px}
   .windows-workspace #viewport:has(#timer-control){--navigation-reserve:340px}
   .windows-workspace #viewport:has(#timer-control[data-mini]){--navigation-reserve:434px}
+}
+/* Use the space between the corner row and the dock, including when the
+   viewport is short but wide. Keep the time and both actions in view. */
+@container timer (height < 380px){
+  #timer-panel[data-phase=setup]{padding:6px 12px 10px}
+  .timer-fields,.timer-mode,.timer-presets{margin-top:6px}
+  .timer-fields label{height:48px;padding:0}
+  .timer-fields input{font-size:32px}
+  #timer-panel .timer-audio{margin:6px 0}
+}
+@container timer (height < 330px){
+  .timer-presets{display:none}
+}
+@container timer (height < 300px){
+  #timer-panel:is([data-phase=running],[data-phase=paused]){padding:6px 12px 10px}
+  #timer-panel .timer-digits{margin:0;line-height:68px;font-size:50px}
+  #timer-panel .timer-digits[data-long]{font-size:44px}
+  .timer-adjust{margin:6px 0}
+}
+@container timer (height < 276px){
+  #timer-panel[data-phase=setup]{padding:6px 10px}
+  #timer-panel[data-phase=setup] header{margin:0}
+  #timer-panel[data-phase=setup] .timer-heading{display:none}
+  #timer-panel[data-phase=setup] .timer-grip{margin-right:auto}
+  .timer-mode{position:absolute;top:6px;left:32px;right:calc(var(--timer-hit) + 16px);margin:0;padding:0;font-size:13px}
+  #timer-panel form{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px;align-items:center}
+  #timer-panel form>:is(.timer-fields,.timer-digits,.timer-error){flex-basis:100%;margin:0}
+  #timer-panel form .timer-primary{width:auto}
+  #timer-panel .timer-audio{margin:0;width:var(--timer-hit);justify-content:center;font-size:0;gap:0}
+  #timer-panel .timer-audio span{display:none}
+  #timer-panel .timer-audio[aria-checked=true]{background:var(--soft);color:var(--accent-ink)}
+}
+@container timer (height < 238px){
+  #timer-panel:is([data-phase=running],[data-phase=paused]){
+    display:grid;grid-template-columns:auto 1fr auto;gap:5px;padding:6px 10px
+  }
+  #timer-panel :is(header,.timer-digits,.timer-progress,.timer-actions){grid-column:1/-1}
+  #timer-panel .timer-digits{line-height:50px;font-size:42px}
+  #timer-panel .timer-digits[data-long]{font-size:38px}
+  .timer-progress{height:4px}
+  .timer-adjust{display:contents}
+  .timer-adjust span,#timer-panel .timer-actions .ui-icon{display:none}
+  .timer-adjust button{padding:0;min-width:var(--timer-hit);min-height:var(--timer-action)}
+  .timer-adjust button:last-child{grid-column:3}
+  #timer-panel .timer-adjust+.timer-actions{grid-column:2;grid-row:4;gap:5px}
+  #timer-panel .timer-actions button{padding:0 4px;flex:1}
+}
+@container timer (height < 175px){
+  #timer-panel{--timer-hit:clamp(26px,calc(50cqh - 6px),32px);--timer-action:var(--timer-hit)}
+  #timer-panel .timer-digits{grid-row:1;text-align:left;padding-left:22px;font-size:28px;line-height:var(--timer-hit)}
+  #timer-panel .timer-digits[data-long]{font-size:25px}
+  #timer-panel header{grid-row:1;margin:0}
+  #timer-panel .timer-heading,.timer-reset span{display:none}
+  #timer-panel .timer-grip{margin-right:auto}
+  #timer-panel header .timer-reset{padding:0}
+  #timer-panel .timer-adjust+.timer-actions{grid-row:3}
+  #timer-panel form .timer-digits{text-align:center;padding:0;font-size:22px}
+  #timer-panel:is([data-phase=finished],[data-phase=stopping]){padding:6px 10px}
+  #timer-panel:is([data-phase=finished],[data-phase=stopping]) .timer-actions{margin-top:6px}
+}
+@container timer (height < 142px){
+  #timer-panel[data-phase=setup]{padding:3px 8px}
+  .timer-mode{top:3px;right:80px}
+  #timer-panel form{gap:4px;margin-top:4px}
+  #timer-panel form>:is(.timer-fields,.timer-digits){flex-basis:50%}
+  #timer-panel form .timer-error{order:1}
+  .timer-fields{gap:4px;min-width:0}
+  .timer-fields label{height:var(--timer-hit);gap:3px;font-size:12px;align-items:center}
+  .timer-fields input{font-size:20px}
+  #timer-panel .timer-audio{position:absolute;right:44px;top:3px}
+  #timer-panel form .timer-primary .ui-icon,#timer-panel p{display:none}
+  :lang(en) .timer-mode,:lang(en) #timer-panel form .timer-primary{font-size:12px}
+  #timer-panel .timer-result>span{width:var(--timer-hit);height:var(--timer-hit)}
+  #timer-panel .timer-result>span .ui-icon{width:18px;height:18px}
+}
+@container timer (height < 96px){
+  #timer-panel:is([data-phase=running],[data-phase=paused],[data-phase=finished],[data-phase=stopping]){padding:3px 8px;gap:4px}
+  .timer-progress{display:none}
+  #timer-panel .timer-adjust+.timer-actions{grid-row:2}
+  #timer-panel:is([data-phase=finished],[data-phase=stopping]) .timer-actions{margin-top:4px}
+}
+@container timer (height < 276px) and (width < 280px){
+  :lang(en) .timer-mode,:lang(en) #timer-panel form .timer-primary{font-size:11px}
+  .timer-mode{gap:0;left:25px}
+}
+/* A second toolbar (e.g. text formatting) can leave just one row. */
+@container timer (height < 68px){
+  #timer-panel[data-phase]{
+    display:flex;align-items:center;justify-content:space-between;width:min(430px,100%);
+    gap:4px;padding:3px 5px;--timer-hit:clamp(24px,calc(100cqh - 8px),min(9cqw,34px))
+  }
+  #timer-panel[data-phase=setup] header,#timer-panel .timer-grip{display:none}
+  #timer-panel header{min-width:calc(3 * var(--timer-hit) + 4px);justify-content:end}
+  #timer-panel form{margin:0;flex:1;gap:4px;flex-wrap:nowrap}
+  #timer-panel .timer-mode,#timer-panel .timer-audio{position:static}
+  #timer-panel .timer-mode button{padding:0 2px}
+  #timer-panel form .timer-fields input{font-size:18px;padding:0}
+  #timer-panel form .timer-primary{padding:0 4px}
+  #timer-panel form>:is(.timer-fields,.timer-digits){flex:auto}
+  #timer-panel[data-phase] .timer-digits{min-width:90px;padding:0;font-size:22px;text-align:center}
+  #timer-panel .timer-actions button{font-size:13px}
+  #timer-panel[data-phase] .timer-actions{margin:0;flex:1}
+  #timer-panel[data-phase=finished] .timer-result{gap:4px}
+  #timer-panel form .timer-error{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+  #timer-panel form:has(.timer-error) .timer-fields label{border-color:var(--danger)}
+}
+@container timer (height < 68px) and (width < 410px){
+  #timer-panel .timer-adjust,#timer-panel .timer-result>span,#timer-panel form .timer-audio{display:none}
+  #timer-panel form .timer-primary[type=submit]{font-size:0;gap:0;flex:none}
+  #timer-panel form .timer-primary .ui-icon{display:block}
+  #timer-panel form .timer-fields label{font-size:0;gap:0}
+  #timer-panel .timer-fields::before{content:":";order:1;align-self:center}
+  #timer-panel .timer-fields label+label{order:2}
+  #timer-panel .timer-actions button,#timer-panel .timer-mode button{font-size:12px}
+  #timer-panel .timer-actions button{padding-inline:2px}
+  #timer-panel strong{font-size:clamp(12px,4.5cqw,15px);white-space:nowrap}
+  #timer-panel[data-phase] .timer-digits{min-width:0;font-size:clamp(16px,6.4cqw,20px)}
+  #timer-panel .timer-result button{padding:0;font-size:12px}
 }
 @media(max-width:580px){
   #timer-toggle span,#timer-control[data-mini] .timer-ring{display:none}

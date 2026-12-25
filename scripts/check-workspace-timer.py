@@ -23,9 +23,26 @@ def verify(page, url):
     digits = panel.get_by_role("timer")
     submit = panel.locator("button[type=submit]")
     mini = page.locator("#timer-control")
+    minutes = panel.get_by_label("分钟", exact=True)
+    seconds = panel.get_by_label("秒钟", exact=True)
 
     def click(label):
         panel.get_by_role("button", name=label, exact=True).click()
+
+    def paste(field, text):
+        field.focus()
+        field.evaluate("""(el, value) => {
+            const data = new DataTransfer();
+            data.setData("text/plain", value);
+            el.dispatchEvent(new ClipboardEvent("paste", {clipboardData:data, bubbles:true, cancelable:true}));
+        }""", text)
+
+    def visibility(hidden):
+        page.evaluate("""hidden => {
+            if (hidden) Object.defineProperty(document, 'hidden', {value:true, configurable:true});
+            else delete document.hidden;
+            document.dispatchEvent(new Event('visibilitychange'));
+        }""", hidden)
 
     def read():
         return page.evaluate("""async () => (await mgCanvasTools.callTool(
@@ -39,7 +56,33 @@ def verify(page, url):
 
     expect(canvas).to_be_visible()
     before = read()
-    entry.click()
+    entry.press("Enter")
+    expect(minutes).to_be_focused()
+    paste(minutes, "１００：３０")
+    expect(submit).to_be_disabled()
+    expect(minutes).to_have_value("10")
+    paste(seconds, "５９：５９")
+    expect(minutes).to_have_value("59")
+    seconds.press("ArrowUp")
+    expect(minutes).to_have_value("60")
+    expect(seconds).to_have_value("00")
+    seconds.press("Enter")
+    pause = panel.get_by_role("button", name="暂停", exact=True)
+    expect(pause).to_be_focused()
+    expect(digits).to_have_text("01:00:00")
+    target = pause.bounding_box()
+    page.clock.fast_forward(1100)
+    expect(digits).to_have_text("59:59")
+    assert pause.bounding_box() == target
+    stop = panel.get_by_role("button", name="停止", exact=True)
+    stop.press("Enter")
+    expect(panel.get_by_role("button", name="取消", exact=True)).to_be_focused()
+    page.keyboard.press("Escape")
+    expect(stop).to_be_focused()
+    click("暂停")
+    click("重置")
+    expect(submit).to_be_focused()
+    assert read()["revision"] == before["revision"]
     click("10 分钟")
     submit.click()
     page.clock.fast_forward(156_000)
@@ -63,13 +106,16 @@ def verify(page, url):
     entry.click()
     click("暂停")
     click("重置")
-    expect(panel.get_by_label("分钟", exact=True)).to_have_value("10")
+    expect(minutes).to_have_value("10")
     assert read()["revision"] == before["revision"]
 
     # Keep the current composition, caret and single undo step during timer actions.
     click("正计时")
     submit.click()
+    visibility(True)
     page.clock.fast_forward(3_600_000)
+    expect(digits).to_have_text("00:00")
+    visibility(False)
     expect(digits).to_have_text("01:00:00")
     canvas.dblclick(position={"x": 248, "y": 220})
     field = page.locator("textarea.card-input")
@@ -116,8 +162,7 @@ def verify(page, url):
     click("停止")
     click("确认停止")
     click("倒计时")
-    panel.get_by_label("分钟", exact=True).fill("00")
-    seconds = panel.get_by_label("秒钟", exact=True)
+    minutes.fill("00")
     seconds.fill("60")
     expect(submit).to_be_disabled()
     seconds.fill("05")
@@ -137,9 +182,15 @@ def verify(page, url):
     page.clock.fast_forward(60_000)
     expect(panel.get_by_role("status")).to_contain_text("时间到")
     expect(field).to_be_focused()
+    click("再来一轮")
+    expect(digits).to_have_text("00:05")
+    expect(field).to_be_focused()
+    page.clock.fast_forward(5000)
     click("再加 1 分钟")
     click("开启提醒音")
+    visibility(True)
     page.clock.fast_forward(120_000)
+    visibility(False)
     expect(panel.get_by_role("status")).to_contain_text("时间到")
     assert page.evaluate("alarms") == 1
     click("完成")
@@ -156,6 +207,35 @@ def verify(page, url):
     panel.get_by_role("button", name="暂停").press("Escape")
     expect(panel).to_be_hidden()
     expect(entry).to_be_focused()
+    entry.press("Enter")
+    expect(pause).to_be_focused()
+    click("停止")
+    click("确认停止")
+    click("倒计时")
+    page.set_viewport_size({"width": 560, "height": 320})
+
+    def fits():
+        expect(panel).to_be_in_viewport(ratio=1)
+        assert panel.evaluate("el => el.clientHeight >= el.scrollHeight && el.clientWidth >= el.scrollWidth")
+
+    fits()
+    paste(minutes, "70:00")
+    submit.click()
+    fits()
+    expect(digits).to_be_in_viewport(ratio=1)
+    click("暂停")
+    fits()
+    click("停止")
+    fits()
+    click("确认停止")
+    paste(seconds, "00:03")
+    submit.click()
+    visibility(True)
+    page.clock.fast_forward(3000)
+    expect(panel.get_by_role("status")).to_contain_text("时间到")
+    visibility(False)
+    fits()
+    assert page.evaluate("alarms") == 2
 
 
 if __name__ == "__main__":

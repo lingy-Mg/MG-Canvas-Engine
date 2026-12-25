@@ -1,6 +1,24 @@
 import assert from "node:assert/strict";
 import {test} from "node:test";
-import {canAdjust,clockText,maxCountdown,minute,reading,startRound,updateRound} from "../app/workspace-timer.ts";
+import {canAdjust,clockText,countdownFields,maxCountdown,minute,parseCountdown,reading,startRound,stepCountdown,updateRound} from "../app/workspace-timer.ts";
+
+test("pasted countdowns accept localized numbers without truncating invalid times",()=>{
+  assert.deepEqual(parseCountdown(" ０３：０８ "),{minutes:"03",seconds:"08"});
+  assert.deepEqual(parseCountdown("5:9"),{minutes:"05",seconds:"09"});
+  assert.deepEqual(parseCountdown("60:00"),{minutes:"60",seconds:"00"});
+  assert.deepEqual(parseCountdown("99:59"),countdownFields(maxCountdown));
+  for(const text of ["100:00","-5:20","0:60","9:005","03:30:10","10分","5",""])
+    assert.equal(parseCountdown(text),null);
+});
+
+test("key steps carry seconds across minutes and respect countdown limits",()=>{
+  assert.deepEqual(stepCountdown("59","59","seconds",1),countdownFields(60*minute));
+  assert.deepEqual(stepCountdown("01","00","seconds",-1),{minutes:"00",seconds:"59"});
+  assert.deepEqual(stepCountdown("99","59","seconds",1),countdownFields(maxCountdown));
+  assert.deepEqual(stepCountdown("00","00","seconds",-1),countdownFields(0));
+  assert.deepEqual(stepCountdown("00","45","minutes",-1),{minutes:"00",seconds:"45"});
+  assert.deepEqual(stepCountdown("98","12","minutes",1),{minutes:"99",seconds:"12"});
+});
 
 test("countdown recovers missed ticks and finishes only at its deadline",()=>{
   const start=startRound(10*minute,100);

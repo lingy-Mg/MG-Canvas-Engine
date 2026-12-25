@@ -10,6 +10,23 @@ export type Round=Readonly<{duration:number|null;elapsed:number} & (
 )>;
 export type TimerAction="tick"|"pause"|"resume"|"more"|"less"|"stop"|"cancel";
 
+// Keep the two entry fields in minutes and seconds, even for durations whose
+// running clock is displayed as h:mm:ss.
+export function countdownFields(duration:number){
+  return {minutes:two(Math.floor(duration/minute)),seconds:two(Math.floor(duration/1000)%60)};
+}
+
+export function parseCountdown(text:string){
+  const match=/^(\d{1,2})\s*:\s*([0-5]?\d)$/.exec(text.normalize("NFKC").trim());
+  return match?countdownFields(Number(match[1])*minute+Number(match[2])*1000):null;
+}
+
+export function stepCountdown(minutes:string,seconds:string,unit:"minutes"|"seconds",direction:1|-1){
+  const m=Number(minutes),s=Math.min(59,Number(seconds));
+  if(unit==="minutes")return countdownFields(Math.min(99,Math.max(0,m+direction))*minute+s*1000);
+  return countdownFields(Math.min(maxCountdown,Math.max(0,m*minute+(s+direction)*1000)));
+}
+
 export function startRound(duration:number|null,now:number):Round{
   return {phase:"running",duration,elapsed:0,origin:now};
 }
@@ -39,8 +56,8 @@ export function updateRound(round:Round,action:TimerAction,now:number):Round{
   return current;
 }
 
+function two(n:number){return String(n).padStart(2,"0");}
 export function clockText(seconds:number){
-  const two=(n:number)=>String(n).padStart(2,"0");
   const hours=Math.floor(seconds/3600);
   return (hours?two(hours)+":":"")+two(Math.floor(seconds/60)%60)+":"+two(seconds%60);
 }
