@@ -1,19 +1,5 @@
 export const soundStyles=["wood","water","chime","pixel"] as const;
 export type SoundStyle=typeof soundStyles[number];
-export type SoundSettings=Readonly<{enabled:boolean;style:SoundStyle;volume:number}>;
-export const defaultSounds:SoundSettings={enabled:false,style:"wood",volume:40};
-
-export function parseSoundSettings(raw:string|null):SoundSettings{
-  try{
-    const value=raw&&JSON.parse(raw);
-    if(value&&typeof value==="object")return {
-      enabled:value.enabled===true,
-      style:soundStyles.includes(value.style)?value.style:defaultSounds.style,
-      volume:Number.isFinite(value.volume)?Math.min(100,Math.max(0,Math.round(value.volume))):defaultSounds.volume,
-    };
-  }catch{/* A damaged preference must not turn audio on. */}
-  return defaultSounds;
-}
 
 // Each gesture keeps its contour and timing when the material changes.
 // Frequency (Hz), duration (ms), strength, onset (ms), final pitch ratio.
@@ -44,6 +30,36 @@ export const soundPatterns={
   save:    [[430,85,.55],[645,145,.72,72]],
 } as const satisfies Record<string,readonly Hit[]>;
 export type SoundCue=keyof typeof soundPatterns;
+export const soundCues=Object.keys(soundPatterns) as SoundCue[];
+// Increasing the level never turns off a sound from the previous level.
+const basic=["place","remove"] as const;
+const light=[...basic,"connect","ink","child","sibling"] as const;
+const rich=[...light,"edit","finish","fold","unfold","complete","undo","redo"] as const;
+export const soundPresets={basic,light,rich,all:soundCues} as const satisfies Record<string,readonly SoundCue[]>;
+export type SoundPreset=keyof typeof soundPresets;
+export const soundPresetIds=Object.keys(soundPresets) as SoundPreset[];
+export function matchingPreset(cues:readonly SoundCue[]){
+  return soundPresetIds.find(id=>{
+    const preset=soundPresets[id];
+    return preset.length===cues.length&&preset.every(cue=>cues.includes(cue));
+  })??"custom";
+}
+export type SoundSettings=Readonly<{enabled:boolean;style:SoundStyle;volume:number;cues:readonly SoundCue[]}>;
+export const defaultSounds:SoundSettings={enabled:false,style:"wood",volume:40,cues:basic};
+
+export function parseSoundSettings(raw:string|null):SoundSettings{
+  try{
+    const value=raw&&JSON.parse(raw);
+    if(value&&typeof value==="object")return {
+      enabled:value.enabled===true,
+      style:soundStyles.includes(value.style)?value.style:defaultSounds.style,
+      volume:Number.isFinite(value.volume)?Math.min(100,Math.max(0,Math.round(value.volume))):defaultSounds.volume,
+      // Older workspaces have no cue list. An explicit empty list means silence.
+      cues:Array.isArray(value.cues)?soundCues.filter(cue=>value.cues.includes(cue)):basic,
+    };
+  }catch{/* A damaged preference must not turn audio on. */}
+  return defaultSounds;
+}
 
 // Render short mono samples on first use. No downloads, decoder or audio worklet
 // are needed in the single-file editor. The last few ms fade to zero.
@@ -92,9 +108,10 @@ export class SoundPlayer{
   private active=new Set<AudioBufferSourceNode>();
   private previewing=false;
   private last?:{cue:SoundCue;time:number};
-  get enabled(){return this.settings.enabled&&this.settings.volume>0;}
+  get enabled(){return this.settings.enabled&&this.settings.volume>0&&this.settings.cues.length>0;}
   configure(settings:SoundSettings){
     if(this.settings.style!==settings.style){this.stop();this.buffers.clear();}
+    else if(this.settings.cues!==settings.cues)this.stop();
     this.settings=settings;
     if(!this.enabled)this.dispose();
     else if(this.output)this.output.gain.value=settings.volume/100;
@@ -108,8 +125,19 @@ export class SoundPlayer{
     if(this.context)void this.context.close().catch(()=>{});
     this.context=undefined;this.output=undefined;
   }
-  play(cue:SoundCue,preview=false){
+  play(cue:SoundCue){
+    // Resolve compound gestures first so muting placement cannot reveal the
+    // automatically opened text editor's sound instead.
+    if(this.settings.cues.includes(cue))this.playSequence([cue],false);
+  }
+  preview(single=false){
+    const order:SoundCue[]=["place","child","remove",...this.settings.cues];
+    const selected=[...new Set(order)].filter(key=>this.settings.cues.includes(key));
+    this.playSequence(selected.slice(0,single?1:3),true);
+  }
+  private playSequence(cues:readonly SoundCue[],preview:boolean){
     if(!this.enabled||typeof AudioContext==="undefined"||document.hidden)return;
+    const cue=cues[0];
     const time=performance.now();
     const interval=cue==="ink"||cue==="move"||cue==="adjust"?95:35;
     if(!preview&&!this.previewing&&this.last?.cue===cue&&time-this.last.time<interval)return;
@@ -136,8 +164,7 @@ export class SoundPlayer{
         source.onended=()=>{this.active.delete(source);source.disconnect();};
         source.start(start+delay);this.active.add(source);
       };
-      playHit(cue,0);
-      if(preview){playHit("child",.24);playHit("remove",.51);}
+      cues.forEach((key,index)=>playHit(key,index*.28));
       this.last={cue,time};
     }catch{/* Missing audio hardware or a blocked context must never interrupt an edit. */}
   }

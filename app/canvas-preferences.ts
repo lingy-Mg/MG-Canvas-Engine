@@ -2,7 +2,7 @@ import type {WorkspaceUI} from "./react/workspace-ui.ts";
 import type {MarqueeMode} from "../session/editor.ts";
 import type {CanvasBackground} from "../platform/theme.ts";
 import {backgrounds,noteStyles,type NoteStyle} from "./settings-catalog.ts";
-import {parseSoundSettings,SoundPlayer,soundStyles} from "./sound-effects.ts";
+import {matchingPreset,parseSoundSettings,SoundPlayer,soundCues,soundPresetIds,soundPresets,soundStyles} from "./sound-effects.ts";
 
 export type GroupDoubleClickMode="isolate"|"direct";
 export type GroupIsolationPreferences=Readonly<{doubleClick:GroupDoubleClickMode;outsideOpacity:number}>;
@@ -61,22 +61,37 @@ export function bindSounds(ui:WorkspaceUI,signal:AbortSignal){
     player.configure(settings);
     ui.patch("canvas-sounds",{"aria-checked":settings.enabled});
     ui.patch("sound-volume",{value:String(settings.volume)});
-    ui.patch("sound-preview",{disabled:!settings.volume});
+    ui.patch("sound-preview",{disabled:!player.enabled});
+    const preset=matchingPreset(settings.cues);
+    ui.patch("sound-preset",{value:preset});
+    for(const id of soundPresetIds)ui.patch("sound-preset-"+id,{checked:preset===id});
+    ui.patch("sound-count",{caption:settings.cues.length+" / "+soundCues.length});
+    ui.patch("sound-clear",{disabled:!settings.cues.length});
+    for(const cue of soundCues)ui.patch("sound-cue-"+cue,{checked:settings.cues.includes(cue)});
     for(const style of soundStyles)ui.patch("sound-"+style,{checked:style===settings.style});
   });
   ui.on("canvas-sounds","click",()=>{
     pref.set({...pref.value,enabled:!pref.value.enabled});
-    if(player.enabled)player.play("place");
+    if(player.enabled)player.preview(true);
   });
   for(const style of soundStyles)ui.on("sound-"+style,"change",()=>{
     pref.set({...pref.value,style});
-    player.play("place");
+    player.preview(true);
+  });
+  for(const id of soundPresetIds)ui.on("sound-preset-"+id,"change",()=>{
+    pref.set({...pref.value,cues:soundPresets[id]});
+  });
+  ui.on("sound-clear","click",()=>pref.set({...pref.value,cues:[]}));
+  for(const cue of soundCues)ui.on("sound-cue-"+cue,"change",event=>{
+    const on=(event.target as HTMLInputElement).checked;
+    const cues=soundCues.filter(key=>key===cue?on:pref.value.cues.includes(key));
+    pref.set({...pref.value,cues});
   });
   ui.on("sound-volume","input",event=>{
     const volume=(event.target as HTMLInputElement).valueAsNumber;
     if(Number.isFinite(volume))pref.set({...pref.value,volume});
   });
-  ui.on("sound-preview","click",()=>player.play("place",true));
+  ui.on("sound-preview","click",()=>player.preview());
   signal.addEventListener("abort",()=>player.dispose(),{once:true});
   return player;
 }

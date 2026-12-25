@@ -37,7 +37,7 @@ test("settings expose only the controls available on the current surface",()=>{
     assert.deepEqual(results(surface,"横线"),["background","gridSnap"]);
     assert.deepEqual(results(surface,"网格对齐"),["gridSnap"]);
     assert.deepEqual(results(surface,"平滑缩放"),["smoothZoom"]);
-    for(const term of ["音效","静音","音量","风铃","sound","pixel"])
+    for(const term of ["音效","静音","音量","风铃","音效丰富度","极简","逐项设置","sound","pixel","minimal"])
       assert.deepEqual(results(surface,term),["sounds"]);
     assert.deepEqual(results(surface,"过渡 动画"),["motion"]);
     for(const id of ["startup","prewarm","startAtLogin","openMode","watchExternalChanges","icons","thumbnails","saveMode","drafts","name"])

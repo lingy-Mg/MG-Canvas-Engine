@@ -2,12 +2,37 @@ import {test} from "node:test";
 import assert from "node:assert/strict";
 import {bindSounds} from "../app/canvas-preferences.ts";
 import {editorSounds,changeSound} from "../app/editor-sounds.ts";
-import {defaultSounds,parseSoundSettings,soundPatterns,soundStyles,synthesizeSound,type SoundCue} from "../app/sound-effects.ts";
+import {defaultSounds,matchingPreset,parseSoundSettings,soundCues,soundPatterns,soundPresetIds,soundPresets,soundStyles,synthesizeSound,type SoundCue} from "../app/sound-effects.ts";
 import {WorkspaceUI} from "../app/react/workspace-ui.ts";
 import {EditorSession} from "../session/editor.ts";
 import {deleteTopic,foldTopic,setTopicCompletion} from "../features/mindmap.ts";
 import {boardPreferences} from "../platform/obsidian/board-preferences.ts";
 import {mixed} from "./fixtures/mixed.ts";
+
+test("each richer level retains every previous action, from placement and removal to all sounds",()=>{
+  assert.deepEqual(soundPresets.basic,["place","remove"]);
+  assert.deepEqual(soundPresetIds,["basic","light","rich","all"]);
+  const selected=new Set<SoundCue>();
+  for(const id of soundPresetIds){
+    const cues:readonly SoundCue[]=soundPresets[id];
+    assert(cues.length>selected.size);
+    for(const cue of selected)assert(cues.includes(cue));
+    for(const cue of cues)selected.add(cue);
+    assert.equal(selected.size,cues.length);
+    assert.equal(matchingPreset([...cues].reverse()),id);
+  }
+  assert.deepEqual(selected,new Set(soundCues));
+  assert.equal(matchingPreset(["place","child"]),"custom");
+  assert.equal(matchingPreset([]),"custom");
+});
+
+test("previous preferences keep their switch, style and volume with only placement and removal enabled",()=>{
+  const old={enabled:true,style:"water",volume:67};
+  assert.deepEqual(parseSoundSettings(JSON.stringify(old)),{...old,cues:["place","remove"]});
+  assert.deepEqual(parseSoundSettings('{"cues":[]}').cues,[]);
+  assert.deepEqual(parseSoundSettings('{"cues":["child","child","bad",false,"remove"]}').cues,["remove","child"]);
+  assert.deepEqual(parseSoundSettings('{"cues":"wrong"}').cues,["place","remove"]);
+});
 
 test("sound settings are opt-in, bounded and shared between workspace modes, not documents",()=>{
   for(const raw of [null,"","bad JSON","null","false","[]",'{"enabled":"yes","style":"unknown","volume":"loud"}'])
@@ -25,13 +50,25 @@ test("sound settings are opt-in, bounded and shared between workspace modes, not
     assert(player.enabled);
     ui.dispatch("sound-chime","change",new Event("change"));
     ui.mode.set("pro");
-    assert.deepEqual(JSON.parse(localStorage.getItem(key)!),{enabled:true,style:"chime",volume:40});
+    assert.deepEqual(JSON.parse(localStorage.getItem(key)!),{enabled:true,style:"chime",volume:40,cues:["place","remove"]});
+    ui.dispatch("sound-preset-rich","change",new Event("change"));
+    assert(ui.control("sound-cue-child").read().checked);
+    assert(!ui.control("sound-cue-save").read().checked);
+    ui.dispatch("sound-clear","click",new Event("click"));
+    assert(!player.enabled);
+    assert.deepEqual(JSON.parse(localStorage.getItem(key)!).cues,[]);
     const sync=(raw:string|null)=>host.dispatchEvent(Object.assign(new Event("storage"),{key,storageArea:localStorage,newValue:raw}));
+    sync('{"enabled":true,"cues":["finish"]}');
+    assert(player.enabled);
+    assert(ui.control("sound-cue-finish").read().checked);
+    assert(!ui.control("sound-cue-place").read().checked);
+    assert.equal(ui.control("sound-preset").read().value,"custom");
     sync('{"enabled":true,"style":"pixel","volume":0}');
     assert(!player.enabled);assert(ui.control("sound-preview").read().disabled);
+    assert(ui.control("sound-preset-basic").read().checked);
     assert(ui.control("sound-pixel").read().checked);
     sync(null);assert(!ui.control("canvas-sounds").read()["aria-checked"]);
-    assert.equal(writes.length,2);
+    assert.equal(writes.length,4);
     lifetime.abort();sync('{"enabled":true}');assert(!player.enabled);
   }finally{
     lifetime.abort();Reflect.deleteProperty(globalThis,"window");
