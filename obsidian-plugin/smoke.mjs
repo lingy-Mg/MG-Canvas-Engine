@@ -420,7 +420,7 @@ async function checkBoards(page) {
   const originalBoard=await readFile(join(vault,"Plan.mgcanvas"));
   // Keep the normal route broken throughout recovery. Repeating the same
   // navigation or accepting a port without waiting for ready must not pass.
-  for (const blocked of ["mg-connect","ready"]) {
+  for (const blocked of ["mg-connect","ready","empty-page"]) {
     const fault = await page.addInitScript(blocked=>{
       if (window.parent===window) return;
       if (location.href==="about:srcdoc") {
@@ -439,6 +439,25 @@ async function checkBoards(page) {
     try {
       await page.evaluate(blocked=>{
         const original=window.setTimeout;
+        const create=URL.createObjectURL, text=Blob.prototype.text, blob=Response.prototype.blob;
+        if (blocked==="empty-page") {
+          // Simulate a broken HTML Blob store. The replacement page must
+          // still launch without using Response.blob or reading the stale URL.
+          Response.prototype.blob=async function() {
+            const result=await blob.call(this);
+            return result.size>2*1024*1024 ? new Blob([]) : result;
+          };
+          Blob.prototype.text=function() {
+            return this.type.startsWith("text/html") ? Promise.resolve("") : text.call(this);
+          };
+          URL.createObjectURL=function(value) {
+            if(value.type?.startsWith("text/html")){
+              window.blockedHandshake=true;
+              return create.call(this,new Blob([],{type:"text/html"}));
+            }
+            return create.call(this,value);
+          };
+        }
         const intercept=event=>{
           if (event.source!==document.querySelector(".workspace-leaf.mod-active .mgc-frame")?.contentWindow) return;
           if (blocked==="mg-connect" && event.data?.type==="mg-connect") {
@@ -451,6 +470,9 @@ async function checkBoards(page) {
         window.addEventListener("message",intercept,true);
         window.setTimeout=(fn,ms,...args)=>original(fn,ms===12000?2000:ms,...args);
         window.restoreHandshake=()=>{
+          URL.createObjectURL=create;
+          Blob.prototype.text=text;
+          Response.prototype.blob=blob;
           window.setTimeout=original;
           window.removeEventListener("message",intercept,true);
           delete window.blockedHandshake;

@@ -81,11 +81,13 @@ for (const key of keys) {
 }
 const policy = "default-src 'none'; script-src 'unsafe-inline' data: blob:; style-src 'unsafe-inline'; " +
   "img-src data: blob:; font-src data: blob:; worker-src blob:; connect-src blob: data:; media-src blob: data:";
-const editor = html.replace(marker, '<base href="https://mgcanvas.invalid/"><meta http-equiv="Content-Security-Policy" content="' + policy +
-  '"><script type="application/json" id="mgcanvas-embed" data-obsidian></script>' +
-  '<script>('+bootstrap.toString()+')()</script>')
-  .replace(modules, () => '<script>globalThis.__mgImport='+importResource.toString()+'</script>\n' +
-    '<script type="importmap">'+JSON.stringify({imports})+'</script>');
+// Generate the insertion point alongside the page. The host never needs to
+// find or parse an HTML tag at runtime. Offsets use JS string indices.
+const [head,body] = html.replace(modules, () => '<script>globalThis.__mgImport='+importResource.toString()+'</script>\n' +
+  '<script type="importmap">'+JSON.stringify({imports})+'</script>').split(marker);
+const prefix = head + '<base href="https://mgcanvas.invalid/"><meta http-equiv="Content-Security-Policy" content="' + policy +
+  '"><script type="application/json" id="mgcanvas-embed" data-obsidian="';
+const editor = prefix + '"></script><script>('+bootstrap.toString()+')()</script>' + body;
 resources.set("editor.html",gzipSync(editor, {level:9}));
 const converter = await build({
   entryPoints:["obsidian-plugin/convert-worker.ts"], bundle:true, platform:"browser",
@@ -98,12 +100,16 @@ async function bundle(inline) {
   const assets = {};
   for (const [name, bytes] of resources) {
     assets[name] = {sha256:createHash("sha256").update(bytes).digest("hex")};
+    if (name === "editor.html") {
+      assets[name].tokenOffset = prefix.length;
+      assets[name].pageHash = createHash("sha256").update(editor).digest("hex");
+    }
     if (inline) assets[name].inline = bytes.toString("base64");
   }
   const result = await build({
     entryPoints:["obsidian-plugin/src/main.ts"], bundle:true, platform:"browser",
     format:"cjs", target:"es2022", charset:"utf8", write:false, minify:true,
-    external:["obsidian","@codemirror/view"],
+    external:["obsidian","@codemirror/view","node:zlib"],
     define:{__WORKBENCH_ASSETS__:JSON.stringify(assets), __CONVERTER_GZIP__:JSON.stringify(worker)},
   });
   const files = new Map([

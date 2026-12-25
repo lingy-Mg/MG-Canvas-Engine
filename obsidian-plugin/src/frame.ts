@@ -71,15 +71,13 @@ export class BoardFrame {
     if (!options.compatibility) this.win.addEventListener("message", this.connect);
     container.appendChild(frame);
     this.initial = data;
-    options.workbench.acquire().then(async html => {
+    options.workbench.acquire().then(html => {
       if (this.closed) return;
       this.progress("启动编辑器页面");
       if (options.compatibility) {
-        const source = await html.text();
-        if (this.closed) return;
-        this.offer(source);
+        this.offer(html);
       } else {
-        try { frame.src = this.url = URL.createObjectURL(html); }
+        try { frame.src = this.url = URL.createObjectURL(new Blob([html], {type:"text/html;charset=utf-8"})); }
         catch (error) {
           if (!options.onMissingConnection) throw error;
           this.destroy();
@@ -93,7 +91,7 @@ export class BoardFrame {
 
   // Do not send the file or preferences to a navigated frame. Only the
   // generated srcdoc knows this nonce. The offer contains no secrets.
-  private offer(source:string) {
+  private offer(bytes:Uint8Array<ArrayBuffer>) {
     const frame = this.iframe;
     const token = crypto.randomUUID();
     frame.onload = () => {
@@ -109,9 +107,7 @@ export class BoardFrame {
       };
       frame.contentWindow?.postMessage({type:"mg-offer"},"*",[port2]);
     };
-    const marker = 'id="mgcanvas-embed" data-obsidian>';
-    if (!source.includes(marker)) throw new Error("兼容连接入口缺失，请重新安装插件。");
-    frame.srcdoc = source.replace(marker, 'id="mgcanvas-embed" data-obsidian="'+token+'">');
+    frame.srcdoc = this.options.workbench.compatibilitySource(bytes,token);
   }
 
   // A port alone does not establish readiness. The editor may still have

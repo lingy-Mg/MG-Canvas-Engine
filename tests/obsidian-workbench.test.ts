@@ -5,7 +5,8 @@ import {gzipSync} from "node:zlib";
 import {Workbench} from "../obsidian-plugin/src/workbench.ts";
 
 const compressed = gzipSync("offline");
-const asset = {sha256:createHash("sha256").update(compressed).digest("hex")};
+const asset = {sha256:createHash("sha256").update(compressed).digest("hex"),
+  pageHash:createHash("sha256").update("offline").digest("hex")};
 function setup(inline = false) {
   const reads:string[] = [];
   const state = {bytes:Uint8Array.from(compressed).buffer};
@@ -25,7 +26,7 @@ test("Obsidian shares a single verified entry, defers modules and releases idle 
   assert.deepEqual(reads,[]);
   const [first,second] = await Promise.all([loader.acquire(),loader.acquire()]);
   assert.equal(first,second);
-  assert.equal(await first.text(),"offline");
+  assert.equal(new TextDecoder().decode(first),"offline");
   assert.deepEqual(reads,[".config/plugins/map-it-out/runtime/editor.html.gz"]);
   const [a,b] = await Promise.all([loader.module("extra.js"),loader.module("extra.js")]);
   assert.equal(a,b);
@@ -52,16 +53,43 @@ test("Obsidian resource requests cannot escape the module manifest or execute a 
   await assert.rejects(loader.acquire(),/版本不匹配/);
   loader.release();
   state.bytes = saved;
-  assert.equal(await (await loader.acquire()).text(),"offline");
+  assert.equal(new TextDecoder().decode(await loader.acquire()),"offline");
   loader.release();
   loader.clear();
 });
 
 test("Obsidian community bundle can load the entry and deferred modules without a runtime directory", async () => {
   const {loader,reads} = setup(true);
-  assert.equal(await (await loader.acquire()).text(),"offline");
+  assert.equal(new TextDecoder().decode(await loader.acquire()),"offline");
   assert.equal(await (await loader.module("extra.js")).text(),"offline");
   assert.equal(reads.length,0);
+  loader.release();
+  loader.clear();
+});
+
+test("Obsidian compatibility page uses verified bytes even when Blob APIs lose the HTML",async t=>{
+  const prefix = '<title>画板🖊</title><script data-obsidian="';
+  const suffix = '" id="mgcanvas-embed"></script>';
+  const page = prefix+suffix+" ".repeat(2*1024*1024);
+  const gzip = gzipSync(page);
+  const descriptor = {sha256:createHash("sha256").update(gzip).digest("hex"),
+    pageHash:createHash("sha256").update(page).digest("hex"),tokenOffset:prefix.length};
+  const adapter = {async readBinary(){return Uint8Array.from(gzip).buffer;}};
+  const plugin = {app:{vault:{adapter}},manifest:{dir:".obsidian/plugins/map-it-out"}};
+  const loader = new Workbench(plugin as never,{"editor.html":descriptor});
+  t.mock.method(Response.prototype,"blob",async()=>new Blob([]));
+  t.mock.method(Blob.prototype,"text",async()=>"");
+  const bytes = await loader.acquire();
+  const token = crypto.randomUUID();
+  assert.equal(loader.compatibilitySource(bytes,token),prefix+token+page.slice(prefix.length));
+  assert.throws(()=>loader.compatibilitySource(bytes,'"><script>'),/参数校验/);
+  loader.release();
+  loader.clear();
+  descriptor.pageHash = asset.pageHash;
+  await assert.rejects(loader.acquire(),/解压后校验失败/);
+  loader.release();
+  descriptor.pageHash = createHash("sha256").update(page).digest("hex");
+  assert.equal((await loader.acquire()).byteLength,bytes.byteLength);
   loader.release();
   loader.clear();
 });
