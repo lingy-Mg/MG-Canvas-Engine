@@ -7478,15 +7478,41 @@ function importCanvasFiles(files:readonly File[],at:Point,imageSize:ImagePlaceme
   else clipboardStatus(tr("文件导入队列已满。请稍后重试。"),true);
   updateStatus();
 }
+// Only the drawing surface accepts plain text. Inputs and rich text editors
+// handle their own drops, and file payloads may include a text path as well.
+function canvasTextDrag(e:DragEvent){
+  const types=e.dataTransfer?.types;
+  return e.target===canvas&&!e.defaultPrevented&&types?.includes("text/plain")&&!types.includes("Files");
+}
+function dropCanvasText(text:string,at:Point){
+  const normalized=normalizeBreaks(text);
+  if(!normalized.trim())return;
+  if(normalized.length>MAX_TEXT_LENGTH){
+    clipboardStatus(tr("文字过长：最多 ")+MAX_TEXT_LENGTH+tr(" 个字符。"),true);return;
+  }
+  if(textOverlay.inComposition||reopening||closingDesktop||editor.busy||ink.drawing)return;
+  textOverlay.finishOutside(null);
+  if(textOverlay.active)return;
+  activateSelectionTool();
+  const card=newPastedSticky(at,normalized);
+  if(!editor.commitEdit({label:tr("拖入文字"),patches:[{op:"putObject",value:card}]},editor.generation,[card.id])){
+    clipboardStatus(tr("当前画板暂时无法插入文字。"),true);return;
+  }
+  clipboardStatus(tr("已拖入文字"));
+  canvas.focus({preventScroll:true});
+}
 listen(viewport,"dragover",e=>{
-  if(e.dataTransfer?.types.includes("Files")){e.preventDefault();e.dataTransfer.dropEffect="copy";}
+  if(e.dataTransfer&&(e.dataTransfer.types.includes("Files")||canvasTextDrag(e))){
+    e.preventDefault();e.dataTransfer.dropEffect="copy";
+  }
 });
 listen(viewport,"drop",e=>{
   const files=Array.from(e.dataTransfer?.files??[]),file=files[0];
-  if(!file)return;
+  if(!file&&!canvasTextDrag(e))return;
   e.preventDefault();
   const b=canvas.getBoundingClientRect();
   const screen={x:e.clientX-b.left,y:e.clientY-b.top},at=screenToWorld(screen,editor.camera);
+  if(!file){dropCanvasText(e.dataTransfer!.getData("text/plain"),at);return;}
   if(files.length===1&&markdownFile(file)){textOverlay.finishOutside(null);void importMarkdown(file,at);}
   else if(files.length===1&&pictureFile(file)){
     const id=targetAt(screen);
@@ -9099,15 +9125,8 @@ if(portable){
       canvas.focus({preventScroll:true});
     },
     dropText(text,x,y){
-      const normalized=normalizeBreaks(text);
-      if(!normalized.trim())return;
-      if(normalized.length>MAX_TEXT_LENGTH)throw new Error("文字过长，最多 "+MAX_TEXT_LENGTH+" 个字符。");
-      activateSelectionTool();
       const bounds=canvas.getBoundingClientRect();
-      const card=newPastedSticky(screenToWorld({x:x-bounds.left,y:y-bounds.top},editor.camera),normalized);
-      if(!editor.commitEdit({label:"拖入文字",patches:[{op:"putObject",value:card}]},editor.generation,[card.id]))
-        throw new Error("当前画板暂时无法插入文字。");
-      canvas.focus({preventScroll:true});
+      dropCanvasText(text,screenToWorld({x:x-bounds.left,y:y-bounds.top},editor.camera));
     },
     file(file,x,y){
       activateSelectionTool();

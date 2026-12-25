@@ -297,6 +297,41 @@ def verify(page):
     assert not paste("仍由输入框处理", target="#clipboard-test-focus")
     assert not state()["canUndo"]
     canvas.focus()
+    # Drop and paste the same filename as plain text. The drop uses its own
+    # coordinates and must never import a file or reuse the paste transaction.
+    client = page.context.new_cdp_session(page)
+    bounds = canvas.bounding_box()
+    x, y = round(bounds["x"] + 248), round(bounds["y"] + 180)
+    same = "开发记录2.md"
+
+    def drop(text, files=None):
+        data = {"items": [{"mimeType": "text/plain", "data": text}], "dragOperationsMask": 1}
+        if files:
+            data["files"] = files
+        for kind in ("dragEnter", "dragOver", "drop"):
+            client.send("Input.dispatchDragEvent", {"type": kind, "x": x, "y": y, "data": data})
+
+    drop(same)
+    expect(status).to_contain_text("已拖入文字")
+    dragged = new_item()
+    assert dragged["label"] == same and dragged["content"]["kind"] == "sticky"
+    assert dragged["at"] == world(view, {"x": x - bounds["x"], "y": y - bounds["y"]})
+    assert paste(same)
+    expect(status).to_contain_text("已粘贴便签")
+    assert len({row["id"] for row in state()["objects"] if row["object"].get("label") == same}) == 2
+    history_action(page, "undo")
+    assert new_item() == dragged
+    undo()
+    drop("  \r\n ")
+    assert not state()["canUndo"]
+    drop("x" * 12001)
+    expect(status).to_contain_text("文字过长")
+    assert not state()["canUndo"]
+    drop(same, [str(ROOT / "app/brand-icon.png"), str(ROOT / "LICENSE")])
+    expect(status).to_contain_text("已添加 2 个文件")
+    assert sorted(row["object"]["kind"] for row in state()["objects"] if row["id"] not in ids) == ["attachment", "image"]
+    undo()
+    client.detach()
     file_menu = page.locator("#desktop-file").bounding_box()
     page.mouse.move(file_menu["x"] + file_menu["width"]/2, file_menu["y"] + file_menu["height"]/2)
     view = state()["viewport"]
