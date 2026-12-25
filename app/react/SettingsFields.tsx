@@ -20,6 +20,7 @@ import {DockEntry} from "./DockSettings.tsx";
 import {PressureEntry} from "./PressureSettings.tsx";
 import {LatexEntry} from "./LatexSettings.tsx";
 import {ShareName} from "./ShareName.tsx";
+import {SoundSettings} from "./SoundSettings.tsx";
 
 function ThemePreview({mode,background}:{mode:string;background:CanvasBackground}){
   return <span className="theme-preview" data-mode={mode} aria-hidden="true">
@@ -282,6 +283,7 @@ const FieldControl=memo(function FieldControl({item,surface}:FieldProps){
   const label=item.label;
   switch(item.id){
     case "theme":return <Appearance/>;
+    case "sounds":return <SoundSettings/>;
     case "marquee":return <Choice id="marquee-mode" label={label} hint={item.hint}>
       <option value="intersect">{tr("相交选中（默认）")}</option>
       <option value="contain">{tr("完全包含")}</option>

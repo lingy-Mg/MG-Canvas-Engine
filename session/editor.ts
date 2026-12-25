@@ -39,6 +39,10 @@ import type { ValidatedDocument } from "../core/document.ts";
 import type { Box,Camera, Point, Rect } from "../core/geometry.ts";
 import type { ChangeSet, History, HistoryResult, ReplayChange, Transaction } from "../core/history.ts";
 
+/** Transient notification metadata, independent of document history and translated labels. */
+export type ChangeOrigin="undo"|"redo"|"remote"|"batch"|"series";
+type SessionListener=(change?:ChangeSet,origin?:ChangeOrigin)=>void;
+
 export type Tool = "select" | "hand";
 export type DragSetup={plan:MovePlan;alignment?:DragAlignment;copies?:ObjectCopies};
 type PrepareDrag=(ids:readonly Id[],camera:Camera,copy:boolean)=>DragSetup|undefined;
@@ -238,7 +242,7 @@ export class EditorSession {
   private gesture?: Gesture;
   private savedRevision = -1;
   private sessionId = Symbol("board session");
-  private listeners = new Set<(change?: ChangeSet) => void>();
+  private listeners = new Set<SessionListener>();
 
   private prepareDrag?:PrepareDrag;
   private prepareResize?:PrepareResize;
@@ -339,12 +343,12 @@ export class EditorSession {
     const width=g.box.width*g.scale,height=g.box.height*g.scale;
     return {at:{x:g.frame.center.x-width/2,y:g.frame.center.y-height/2},width,height,rotation:g.frame.rotation+g.angle};
   }
-  listen(callback: (change?: ChangeSet) => void): () => void {
+  listen(callback: SessionListener): () => void {
     this.listeners.add(callback); return () => this.listeners.delete(callback);
   }
-  private emit(change?: ChangeSet): void {
+  private emit(change?: ChangeSet,origin?:ChangeOrigin): void {
     if(change?.locksChanged){this.locksRevision++;this.historyAccess=undefined;}
-    for(const listener of this.listeners)listener(change);
+    for(const listener of this.listeners)listener(change,origin);
   }
   get editingGroup():Id|undefined{return this.groupScope;}
   isInEditingScope(id:Id):boolean{return !this.groupScope||insideGroup(this.doc,id,this.groupScope);}
@@ -525,7 +529,7 @@ export class EditorSession {
     this.installState(result.state);
     for(const id of result.changeSet.removed)if(this.temporaryLocks.delete(id))this.locksRevision++;
     this.keep(this.picked);
-    this.emit(result.changeSet);
+    this.emit(result.changeSet,"remote");
   }
   private switchBoard(state:History,saved:boolean):void{
     this.resetPointers();
@@ -548,7 +552,7 @@ export class EditorSession {
     const r=undo(this.history);
     if(frames)this.frames.set(r.state.doc,frames);
     if(r.state===this.history)return;
-    this.installState(r.state);this.keep(this.picked);this.emit(r.changeSet);
+    this.installState(r.state);this.keep(this.picked);this.emit(r.changeSet,"undo");
   }
   redo(): void {
     this.cancel();
@@ -557,7 +561,7 @@ export class EditorSession {
     const r=redo(this.history);
     if(frames)this.frames.set(r.state.doc,frames);
     if(r.state===this.history)return;
-    this.installState(r.state);this.keep(this.picked);this.emit(r.changeSet);
+    this.installState(r.state);this.keep(this.picked);this.emit(r.changeSet,"redo");
   }
   private accepts(result:HistoryResult,report:boolean):boolean{
     if(!this.preservesScope(result.state.doc,result.changeSet)){
@@ -636,7 +640,7 @@ export class EditorSession {
       if(previous!==series.start)this.state=groupEdits(series.start,this.state,transaction.label);
       series.head=this.state;
     }
-    this.keep(selected??this.picked);this.emit(r);return true;
+    this.keep(selected??this.picked);this.emit(r,series?"series":undefined);return true;
   }
   /** Confirm a fully planned preview without running its automatic rules twice. */
   prepareConfirmation(transaction:Transaction){
@@ -671,7 +675,7 @@ export class EditorSession {
     if((this.lockRevision!==locks||this.visibilityRevision!==visibility)&&!this.accepts(result,true))return "conflict";
     this.installState(result.state);
     this.keep(this.picked);
-    this.emit(result.changeSet);
+    this.emit(result.changeSet,"batch");
     return "committed";
   }
   moveSelection(delta:Point):boolean {

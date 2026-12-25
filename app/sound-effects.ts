@@ -1,0 +1,144 @@
+export const soundStyles=["wood","water","chime","pixel"] as const;
+export type SoundStyle=typeof soundStyles[number];
+export type SoundSettings=Readonly<{enabled:boolean;style:SoundStyle;volume:number}>;
+export const defaultSounds:SoundSettings={enabled:false,style:"wood",volume:40};
+
+export function parseSoundSettings(raw:string|null):SoundSettings{
+  try{
+    const value=raw&&JSON.parse(raw);
+    if(value&&typeof value==="object")return {
+      enabled:value.enabled===true,
+      style:soundStyles.includes(value.style)?value.style:defaultSounds.style,
+      volume:Number.isFinite(value.volume)?Math.min(100,Math.max(0,Math.round(value.volume))):defaultSounds.volume,
+    };
+  }catch{/* A damaged preference must not turn audio on. */}
+  return defaultSounds;
+}
+
+// Each gesture keeps its contour and timing when the material changes.
+// Frequency (Hz), duration (ms), strength, onset (ms), final pitch ratio.
+type Hit=readonly [number,number,number,number?,number?];
+export const soundPatterns={
+  place:   [[460,100,.9,0,.78]],
+  remove:  [[415,130,.76,0,.39],[215,65,.38,65,.65]],
+  child:   [[420,65,.62],[740,110,.85,48]],
+  sibling: [[555,68,.63],[575,90,.8,53]],
+  edit:    [[575,58,.53,0,1.35]],
+  finish:  [[660,72,.62],[495,115,.77,42]],
+  cancel:  [[335,70,.44,0,.74]],
+  connect: [[360,62,.7,0,1.25],[805,76,.78,35]],
+  ink:     [[315,48,.35,0,.68]],
+  move:    [[310,62,.5,0,.83]],
+  resize:  [[355,82,.53,0,1.38]],
+  adjust:  [[510,56,.48]],
+  fold:    [[575,55,.59],[320,76,.68,36]],
+  unfold:  [[320,55,.59],[575,76,.68,36]],
+  complete:[[535,84,.68],[825,153,.87,58,1.06]],
+  group:   [[350,55,.5],[480,65,.56,27],[645,87,.72,54]],
+  ungroup: [[645,55,.5],[480,65,.56,27],[350,87,.72,54]],
+  lock:    [[550,40,.53],[270,75,.82,31]],
+  unlock:  [[270,40,.6],[610,75,.68,31]],
+  undo:    [[600,109,.73,0,.48]],
+  redo:    [[288,109,.73,0,2.08]],
+  copy:    [[630,55,.51],[630,55,.63,38]],
+  save:    [[430,85,.55],[645,145,.72,72]],
+} as const satisfies Record<string,readonly Hit[]>;
+export type SoundCue=keyof typeof soundPatterns;
+
+// Render short mono samples on first use. No downloads, decoder or audio worklet
+// are needed in the single-file editor. The last few ms fade to zero.
+export function synthesizeSound(style:SoundStyle,cue:SoundCue,rate:number){
+  const hits:readonly Hit[]=soundPatterns[cue];
+  const stretch=style==="chime"?1.65:style==="pixel"?0.78:1;
+  const length=Math.max(...hits.map(([,duration,,at=0])=>at+duration*stretch));
+  const samples=new Float32Array(Math.ceil(rate*length/1000));
+  const tau=2*Math.PI;
+  for(const [hz,ms,level,at=0,ratio=1] of hits){
+    const start=Math.round(rate*at/1000),size=Math.floor(rate*ms*stretch/1000);
+    let phase=0,seed=12345;
+    for(let i=0;i<size;i++){
+      const u=i/size,t=i/rate;
+      const pitch=hz*(1+(ratio-1)*(style==="pixel"?Math.floor(u*5)/4:u));
+      let wave:number;
+      if(style==="wood"){
+        // Hollow resonances and a brief, deterministic strike.
+        phase+=tau*pitch*(.88+.23*Math.exp(-t*230))/rate;
+        seed=Math.imul(1664525,seed)+1013904223|0;
+        wave=(Math.sin(phase)+.48*Math.sin(2.72*phase)*Math.exp(-85*t)+
+          .64*(seed/2147483648)*Math.exp(-380*t))*Math.exp(-4.7*u);
+      }else if(style==="water"){
+        phase+=tau*pitch*(.56+.95*(1-Math.exp(-6*u)))/rate;
+        wave=(Math.sin(phase)+.13*Math.sin(phase*2))*Math.min(1,t*210)*Math.exp(-3.7*u);
+      }else if(style==="chime"){
+        phase+=tau*pitch*1.36/rate;
+        wave=(.65*Math.sin(phase)+.26*Math.sin(2.56*phase)*Math.exp(-18*t)+
+          .12*Math.sin(4.13*phase)*Math.exp(-40*t))*Math.min(1,t*270)*Math.exp(-4.4*u);
+      }else{
+        // A stepped pitch with a few odd harmonics, softer than a raw square.
+        phase+=tau*pitch*.8/rate;
+        wave=(Math.sin(phase)+Math.sin(phase*3)/3+Math.sin(phase*5)/5)*(.65-.46*u);
+      }
+      samples[start+i]+=.36*level*wave*Math.min(1,t*1000,(size-1-i)/(rate*.006));
+    }
+  }
+  return samples;
+}
+
+export class SoundPlayer{
+  private settings=defaultSounds;
+  private context?:AudioContext;
+  private output?:GainNode;
+  private buffers=new Map<SoundCue,AudioBuffer>();
+  private active=new Set<AudioBufferSourceNode>();
+  private previewing=false;
+  private last?:{cue:SoundCue;time:number};
+  get enabled(){return this.settings.enabled&&this.settings.volume>0;}
+  configure(settings:SoundSettings){
+    if(this.settings.style!==settings.style){this.stop();this.buffers.clear();}
+    this.settings=settings;
+    if(!this.enabled)this.dispose();
+    else if(this.output)this.output.gain.value=settings.volume/100;
+  }
+  private stop(){
+    for(const source of this.active)source.stop();
+    this.active.clear();this.last=undefined;this.previewing=false;
+  }
+  dispose(){
+    this.stop();this.buffers.clear();
+    if(this.context)void this.context.close().catch(()=>{});
+    this.context=undefined;this.output=undefined;
+  }
+  play(cue:SoundCue,preview=false){
+    if(!this.enabled||typeof AudioContext==="undefined"||document.hidden)return;
+    const time=performance.now();
+    const interval=cue==="ink"||cue==="move"||cue==="adjust"?95:35;
+    if(!preview&&!this.previewing&&this.last?.cue===cue&&time-this.last.time<interval)return;
+    try{
+      const ctx=this.context??=new AudioContext();
+      if(!this.output){
+        this.output=ctx.createGain();this.output.gain.value=this.settings.volume/100;
+        this.output.connect(ctx.destination);
+      }
+      if(preview||this.previewing||ctx.state!=="running")this.stop();
+      this.previewing=preview;
+      if(ctx.state!=="running")void ctx.resume().catch(()=>{});
+      const start=ctx.currentTime;
+      const playHit=(key:SoundCue,delay:number)=>{
+        let buffer=this.buffers.get(key);
+        if(!buffer){
+          const samples=synthesizeSound(this.settings.style,key,ctx.sampleRate);
+          buffer=ctx.createBuffer(1,samples.length,ctx.sampleRate);
+          buffer.getChannelData(0).set(samples);
+          this.buffers.set(key,buffer);
+        }
+        const source=ctx.createBufferSource();
+        source.buffer=buffer;source.connect(this.output!);
+        source.onended=()=>{this.active.delete(source);source.disconnect();};
+        source.start(start+delay);this.active.add(source);
+      };
+      playHit(cue,0);
+      if(preview){playHit("child",.24);playHit("remove",.51);}
+      this.last={cue,time};
+    }catch{/* Missing audio hardware or a blocked context must never interrupt an edit. */}
+  }
+}

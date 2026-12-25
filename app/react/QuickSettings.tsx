@@ -4,6 +4,7 @@ import {chooseLanguage,language,tr} from "../i18n.ts";
 import {themes} from "../settings-catalog.ts";
 import {useView,useWorkspace} from "./Controls.tsx";
 import {HeaderGlyph} from "./GlyphLibrary.tsx";
+import {SoundSettings} from "./SoundSettings.tsx";
 
 export function QuickSettings(){
   const ui=useWorkspace(),anchor=useView(ui.compactSettings);
@@ -20,8 +21,10 @@ export function QuickSettings(){
     showPopup(panel,anchor);
     position();
     panel.focus({preventScroll:true});
+    const size=new ResizeObserver(position);
+    size.observe(panel);
     window.addEventListener("resize",position);
-    return ()=>window.removeEventListener("resize",position);
+    return ()=>{size.disconnect();window.removeEventListener("resize",position);};
   },[anchor]);
   function close(){
     hidePopup(ref.current);ui.compactSettings.set(undefined);
@@ -48,6 +51,7 @@ export function QuickSettings(){
         <option value="zh-CN">简体中文</option><option value="en">English</option>
       </select><HeaderGlyph name="chevron"/>
     </label>
+    <SoundSettings compact/>
     <hr/>
     <button type="button" id="switch-workspace-mode" onClick={e=>{close();ui.dispatch("switch-workspace-mode","click",e.nativeEvent);}}>
       <HeaderGlyph name="layers"/>{tr("切换到专业模式")}

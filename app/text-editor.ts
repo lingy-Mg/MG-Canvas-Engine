@@ -50,6 +50,7 @@ export class TextOverlay {
   constructor(mount:HTMLElement,copyCode:CopyCode,reflow?:()=>void,links:CardLinks={}){this.mount=mount;this.copyCode=copyCode;this.reflow=reflow;this.links=links;}
   onDraftChange?:()=>void;
   onSubmitting?:(draft:TextDraft|undefined)=>void;
+  onEditing?:(phase:"start"|"finish"|"cancel",target?:DraftTarget)=>void;
   private editDraft(){this.edited=true;this.onDraftChange?.();}
   private clearDraft(){
     if(this.edited){this.edited=false;this.onDraftChange?.();}
@@ -93,6 +94,7 @@ export class TextOverlay {
       // Merely opening a document with different local LaTeX settings must
       // not write the projected height back to the project.
       const unchanged=card.item===item&&item.content.kind==="markdown";
+      this.onEditing?.(save?"finish":"cancel");
       this.clearDraft();finish(save?(unchanged?item:card.result()):undefined,outside);
     };
     this.endCard=end;
@@ -109,6 +111,7 @@ export class TextOverlay {
         this.editDraft();
       }
     },outside=>end(this.edited,outside),this.copyCode,offset,this.links);
+    this.onEditing?.("start");
     if(creating)this.editDraft();
   }
   restyle(item:TextObject,target?:DraftTarget){
@@ -188,6 +191,7 @@ export class TextOverlay {
       input.setSelectionRange(draft.start,draft.end);
     }
     input.focus({preventScroll:true});
+    this.onEditing?.("start",target);
     if(!draft)input.setSelectionRange(replaceAll?0:input.value.length,input.value.length);
     if(newTopic||target?.kind==="text"&&target.at)this.editDraft();
   }
@@ -322,6 +326,7 @@ export class TextOverlay {
     const current=this.session;
     if(!current)return;
     if(text!==undefined)this.onSubmitting?.(this.recoverable);
+    this.onEditing?.(text===undefined?"cancel":"finish",current.target);
     this.session=undefined;this.composing=false;
     current.unmount();this.clearDraft();current.finish(text,follow,outside);
   }

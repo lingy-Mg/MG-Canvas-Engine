@@ -92,7 +92,8 @@ def check_switch(page, desktop):
     expect(page.locator("#empty-board-hint")).to_be_visible()
     gear.click()
     panel = page.locator("#quick-settings")
-    expect(panel.locator("label,button")).to_have_count(3)
+    expect(panel.locator("label,button")).to_have_count(4)
+    expect(panel.get_by_role("switch", name="画布音效")).not_to_be_checked()
     expect(panel).to_be_focused()
     theme = panel.locator("#quick-theme")
     expect(theme).to_have_value("system")
@@ -147,7 +148,7 @@ def check_switch(page, desktop):
     expect(panel).to_have_count(0)
     expect(settings.locator("#theme-dark")).to_be_checked()
     expect(settings.locator("#switch-workspace-mode")).to_be_in_viewport()
-    sections = {"appearance": 4, "canvas": 3, "interaction": 11, "creation": 8}
+    sections = {"appearance": 4, "canvas": 3, "interaction": 12, "creation": 8}
     if desktop:
         sections.update(project=7, save=2, share=1)
     nav = settings.locator("[data-settings-page]")
@@ -204,6 +205,143 @@ def check_switch(page, desktop):
     page.screenshot(path=SHOTS / ("desktop-narrow.png" if desktop else "web-narrow.png"))
     page.keyboard.press("Escape")
     page.set_viewport_size({"width": 1200, "height": 760})
+
+
+def check_sounds(browser):
+    # Observe real Web Audio sources. Buffer identity identifies an effect without
+    # fixing its exact sample rate, pitch or duration in the browser test.
+    page = browser.new_page(viewport={"width": 1100, "height": 740}, reduced_motion="reduce", offline=True)
+    errors = []
+    page.on("pageerror", lambda err: errors.append(str(err)))
+    page.add_init_script("""{
+      const buffers = [], start = AudioBufferSourceNode.prototype.start;
+      window.heard = [];
+      AudioBufferSourceNode.prototype.start = function(...args) {
+        if (!buffers.includes(this.buffer)) buffers.push(this.buffer);
+        window.heard.push(buffers.indexOf(this.buffer));
+        return start.apply(this, args);
+      };
+    }""")
+    page.goto(checks.preview_file().as_uri())
+    gear, canvas = page.locator("#desktop-settings-open"), page.locator("#canvas")
+    toggle = page.locator("#canvas-sounds")
+    heard = lambda: page.evaluate("heard.splice(0)")
+
+    def one():
+        events = heard()
+        assert len(events) == 1, events
+        return events[0]
+
+    gear.click()
+    expect(toggle).not_to_be_checked()
+    assert not heard()
+    toggle.click()
+    styles = [one()]
+    for style in ("water", "chime", "pixel"):
+        page.locator("#sound-" + style).check()
+        styles.append(one())
+    assert len(set(styles)) == 4
+    page.locator("#sound-volume").fill("63")
+    page.locator("#sound-preview").click()
+    place, child, remove = heard()
+    assert place == styles[-1] and len({place, child, remove}) == 3
+    page.reload()
+    gear.click()
+    expect(toggle).to_be_checked()
+    expect(page.locator("#sound-pixel")).to_be_checked()
+    expect(page.locator("#sound-volume")).to_have_value("63")
+    assert not heard()
+    page.locator("#sound-preview").click()
+    place, child, remove = heard()
+    page.keyboard.press("Escape")
+    page.locator("#tool-mind").click()
+    page.mouse.click(460, 300)
+    assert one() == place
+    field = page.locator(".node-editor textarea")
+    field.fill("中心")
+    field.press("Enter")
+    finish = one()
+    canvas.press("Tab")
+    assert one() == child
+    field.fill("子主题")
+    field.press("Enter")
+    assert one() == finish
+    canvas.press("Enter")
+    sibling = one()
+    field.fill("同级主题")
+    field.press("Enter")
+    assert one() == finish
+    canvas.press("F2")
+    edit = one()
+    assert len({place, child, sibling, remove, edit, finish}) == 6
+    field.dispatch_event("compositionstart")
+    field.press("Enter")
+    expect(field).to_be_focused()
+    field.dispatch_event("compositionend")
+    field.fill("改名")
+    field.press_sequentially("42", delay=35)  # Pass the IME's trailing Enter guard.
+    assert not heard()
+    field.press("Enter")
+    assert one() == finish
+    canvas.press("Delete")
+    assert one() == remove
+    canvas.press("Control+z")
+    undo = one()
+    canvas.press("Control+y")
+    assert len({undo, one(), remove, place}) == 4
+    page.locator("#tool-shapes").click()
+    page.mouse.click(310, 480)
+    assert one() == place
+    field.fill("流程节点")
+    field.press("Enter")
+    assert one() == finish
+    canvas.press("F2")
+    assert one() == edit
+    field.fill("已修改")
+    field.press("Enter")
+    assert one() == finish
+    page.locator("#tool-sticky").click()
+    page.mouse.click(720, 500)
+    assert one() == place
+    page.keyboard.insert_text("便签")
+    assert not heard()  # Deferred placement on first input is already audible.
+    page.keyboard.press("Escape")
+    assert one() == finish
+    page.locator("#tool-connect").click()
+    page.mouse.move(310, 160)
+    page.mouse.down()
+    page.mouse.move(600, 160, steps=5)
+    assert not heard()
+    page.mouse.up()
+    assert one() not in {place, edit, finish}
+    canvas.press("v")
+    page.mouse.click(440, 160)
+    label = page.locator(".lite-line-label")
+    label.fill("下一步")
+    assert one() == edit
+    label.press("Enter")
+    assert one() == finish
+    change(page, "pro")
+    page.locator("#tool-table").click()
+    page.mouse.click(330, 420)
+    assert one() == place
+    canvas.press("F2")
+    assert one() == edit
+    page.keyboard.insert_text("第一格")
+    assert not heard()
+    page.keyboard.press("Enter")
+    assert one() == finish
+    gear.click()
+    page.get_by_role("searchbox", name="搜索设置").fill("音效")
+    expect(page.locator("#sound-pixel")).to_be_checked()
+    page.locator("#sound-volume").fill("0")
+    expect(page.locator("#sound-preview")).to_be_disabled()
+    page.locator("#sound-volume").fill("63")
+    toggle.click()
+    page.locator("#desktop-settings .settings-close button").click()
+    canvas.press("Control+z")
+    assert not heard() and not errors, errors
+    page.close()
 
 
 def check_selection_preferences(page):
@@ -466,6 +604,8 @@ if __name__ == "__main__":
     SHOTS.mkdir(parents=True, exist_ok=True)
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(channel="chrome", headless=True)
+        if "--desktop" not in sys.argv:
+            check_sounds(browser)
         run(browser, "--desktop" in sys.argv)
         browser.close()
     print("Verified Lite and Pro controls, history, settings and window preferences.")

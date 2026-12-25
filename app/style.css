@@ -4353,6 +4353,35 @@ html:not([data-board-mode=preview]) #workspace[data-zen]{
 #quick-settings hr{margin:4px 10px;border:0;border-top:1px solid var(--line)}
 #quick-settings #switch-workspace-mode,#quick-settings #switch-workspace-mode svg{color:var(--accent-ink)}
 #quick-settings #switch-workspace-mode:hover{background:var(--soft)}
+.sound-options{padding:2px var(--row-inset,11px) 10px}
+.sound-styles{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+.sound-styles label,#quick-settings .sound-styles label{
+  display:flex;position:relative;flex-direction:column;align-items:center;justify-content:center;
+  min-height:62px;gap:5px;padding:5px 0;cursor:pointer;font-size:13px;color:var(--secondary);
+  background:var(--well);border:1px solid var(--line);border-radius:9px
+}
+.sound-styles svg{width:34px;height:22px}
+.sound-styles input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:pointer}
+.sound-styles label:hover,#quick-settings .sound-styles label:hover{border-color:var(--brand)}
+.sound-styles label:has(:checked),#quick-settings .sound-styles label:has(:checked){
+  color:var(--accent-ink);background:var(--soft);border-color:var(--brand);font-weight:650
+}
+.sound-styles label:has(:focus-visible){outline:2px solid var(--focus);outline-offset:2px}
+.sound-level{display:flex;align-items:center;gap:8px;margin-top:9px;font-size:13px;color:var(--secondary)}
+#sound-volume{min-width:32px;flex:1;width:0;height:32px;margin:0;cursor:pointer;accent-color:var(--brand)}
+.sound-level output{min-width:4ch;text-align:end;font-variant-numeric:tabular-nums}
+#sound-preview,#quick-settings #sound-preview{
+  display:flex;align-items:center;justify-content:center;gap:4px;min-height:34px;width:auto;
+  border:0;border-radius:8px;padding:4px 9px;background:var(--soft);color:var(--accent-ink);font:inherit
+}
+#sound-preview svg{width:14px;height:14px}
+#sound-preview:enabled:hover,#quick-settings #sound-preview:enabled:hover{background:var(--hover)}
+#sound-preview:disabled{opacity:.5}
+@media(max-width:340px){
+  .sound-level{gap:4px}
+  .sound-styles{gap:4px}
+  .sound-styles label,#quick-settings .sound-styles label{font-size:12px}
+}
 #empty-board-hint{pointer-events:none;user-select:none;position:absolute;top:46%;left:50%;transform:translate(-50%,-50%);
   padding:4px 10px;background:var(--canvas);color:var(--muted);font-size:15px;text-align:center;width:max-content;max-width:90%}
 #workspace[data-mode=lite] :is([data-desktop-menu],#desktop-share:not([data-active]),#zen-mode,#fullscreen,

@@ -37,7 +37,8 @@ import {readComponentDock} from "./component-dock.ts";
 import {desktopPanelSession} from "./desktop-panels.ts";
 import {readLayout} from "./desktop-layout.ts";
 import {desktopLayoutController} from "./desktop-layout-controller.ts";
-import {bindCanvasBackground,bindCanvasSwitch,bindGroupIsolationPreferences,bindNoteStyle,bindSelectionPreferences} from "./canvas-preferences.ts";
+import {bindCanvasBackground,bindCanvasSwitch,bindGroupIsolationPreferences,bindNoteStyle,bindSelectionPreferences,bindSounds} from "./canvas-preferences.ts";
+import {bindFieldSounds,editorSounds} from "./editor-sounds.ts";
 import {themes} from "./settings-catalog.ts";
 import {drawingTheme,drawingThemes} from "../renderers/drawing-theme.ts";
 import {prepareWriting,refreshWriting,writingState} from "./handwriting.ts";
@@ -466,6 +467,13 @@ const textOverlay=new TextOverlay(viewport,copyCode,placeOverlay,{
   download:media=>void downloadResource(media),insert:insertDocumentFiles
 });
 const activeDraft=()=>dayEditor.recoverable??textOverlay.recoverable;
+const sounds=editorSounds(bindSounds(ui,lifetime.signal),()=>mounted&&!reopening&&!lifetime.signal.aborted);
+textOverlay.onEditing=(phase,target)=>{
+  if(phase!=="start")sounds.cue(phase);
+  else if(target?.kind==="child"||target?.kind==="sibling")sounds.cue(target.kind);
+  else sounds.cue(target?.kind==="map"?"place":"edit");
+};
+bindFieldSounds(lifetime.signal,sounds.cue);
 const canvasCodeCopies=new CanvasCodeCopies(viewport,source=>canvasCodeCopiesActive()?copyCode(source):Promise.resolve(false));
 const elementNoteBubbles=new ElementNoteBubbles(viewport,{
   shortcuts,
@@ -1899,6 +1907,7 @@ function gridOwner(){
 function mindDockSelection(){
   return editor.selectedIds.length>0&&editor.selectedIds.every(id=>editor.doc.objects[id]?.kind==="mindmap");
 }
+let editingPath=false;
 function updateChrome() {
   if(android)workspaceRoot.toggleAttribute("data-node-editing",!!textOverlay.nodeBox);
   const hint=lite()&&!editor.doc.order.length&&!reopening&&!textOverlay.active&&!textArmed&&!mind.armed&&
@@ -1919,6 +1928,10 @@ function updateChrome() {
   inspectorDraft?.syncMode?.();
   desktopProperties?.syncVisibility();
   const drawing=paths.mode==="draw",editingAnchors=paths.mode==="anchors";
+  if(editingPath!==editingAnchors){
+    editingPath=editingAnchors;
+    sounds.cue(editingPath?"edit":"finish");
+  }
   // Keep the selection for Escape, but do not offer commands against the old object while placing a new one.
   const pause=desktop&&!textOverlay.active&&(drawing||inkArmed||textArmed||mind.armed||Boolean(flow.mode)||editor.tool==="hand");
   if(selectionToolsPaused!==pause||desktop&&compactMindPanel.matches&&compactTextEditing!==(textOverlay.active||!!activeNote())){
@@ -2124,8 +2137,11 @@ cleanups.push(ui.shortcuts.subscribe(()=>{
   }
   updateChrome();
 }));
-cleanups.push(editor.listen(change=>{
+cleanups.push(editor.listen((change,origin)=>{
   if(previousDoc!==editor.doc){
+    // Empty sticky notes are already visible before the first keystroke stores them.
+    const firstInput=textOverlay.card&&change?.added.includes(textOverlay.card.item.id);
+    if(change&&!committingTopic&&!firstInput)sounds.changed(previousDoc,editor.doc,change,origin);
     if(previousDoc.theme!==editor.doc.theme)syncDrawingTheme();
     // Large aligned runs retain only visible poses. Animate those tracks
     // while publishing the complete change to history and persistence.
@@ -2175,6 +2191,7 @@ cleanups.push(editor.listen(change=>{
   projector.setHidden(interactionMask??editor.hiddenIds);
   const scopeChanged=previousScope!==editor.editingGroup;
   if(scopeChanged){
+    if(previousDoc===editor.doc)sounds.cue(editor.editingGroup?"edit":"finish");
     previousScope=editor.editingGroup;
     priorPaint=undefined;lastPick=undefined;flow.clearHover();
   }
@@ -5946,6 +5963,7 @@ function startCard(item:CardObject,screen?:Point,placed?:History,deferPlacement=
   let existing=objectById(editor.doc,item.id);
   editor.select(existing?item.id:undefined);
   const offset=screen?cardOffsetAt(item,worldToLocal(screenToWorld(screen,editor.camera),item))??0:0;
+  if(deferPlacement)sounds.cue("place");
   textOverlay.showCard(item,(next,outside)=>{
     if(next&&editor.generation===generation&&objectById(editor.doc,item.id)===existing){
       editor.commitEdit({label:(existing?tr("编辑"):tr("插入"))+cardName(item.content.kind),patches:cardPatches(editor,next,vault)},generation,[item.id],placed);
@@ -6150,6 +6168,7 @@ function changeVisibility(ids:readonly Id[]|undefined,visible:boolean){
   inspectorDraft?.reset();flow.cancel();paths.cancel();mind.cancelPointer();nodeTap=undefined;
   const changed=ids?editor.setLayerVisibility(ids,visible):editor.showAllLayers();
   if(changed){
+    sounds.cue(visible?"unfold":"fold");
     savedHint=visible?tr("已显示图层"):tr("已隐藏图层，可在图层面板按名称找回");
     refreshPath();
   }
@@ -6168,6 +6187,7 @@ function changeObjectLocks(on:boolean,all=false,temporary=false){
   inspectorDraft?.reset();flow.cancel();paths.cancel();mind.cancelPointer();nodeTap=undefined;
   const changed=all?editor.unlockAll():temporary?editor.setLayerLocks(editor.selectedIds,on):editor.setBoardLocks(editor.selectedIds,on);
   if(changed){
+    sounds.cue(on?"lock":"unlock");
     savedHint=all?tr("已解锁全部对象"):!on?tr("所选对象已解锁"):temporary?tr("所选图层已临时锁定，仅限本次打开"):tr("所选对象已锁定，随工程保存");
     canvas.focus({preventScroll:true});
   }
@@ -6782,6 +6802,7 @@ function openElementNotes(ref:ElementNoteRef){
       ui.patch("element-note-status",{caption:tr("备注未保存。请复制内容，检查元素和锁定状态后再试。")});
       field.focus({preventScroll:true});return false;
     }
+    if(!entry.readOnly)sounds.cue(action==="cancel"?"cancel":action==="delete"?"remove":"finish");
     if(action==="list")openBoardNotes();
     else{
       present(()=>ui.elementNotes.set(undefined));
@@ -6798,7 +6819,10 @@ function openElementNotes(ref:ElementNoteRef){
   const field=required<HTMLTextAreaElement>("element-note-text");
   updateChrome();updateScene();placeOverlay();invalidate();
   field.focus({preventScroll:true});
-  if(!entry.readOnly)field.setSelectionRange(field.value.length,field.value.length);
+  if(!entry.readOnly){
+    sounds.cue("edit");
+    field.setSelectionRange(field.value.length,field.value.length);
+  }
 }
 function locateNotedElement(ref:ElementNoteRef,generation:symbol){
   if(generation!==editor.generation||!noteEntry(editor,ref)?.canLocate)return;
@@ -7129,6 +7153,7 @@ function saveToProjectFile(mode?:Exclude<DesktopSaveMode,"rename">|{rename:strin
       if(lifetime.signal.aborted||generation!==editor.generation)return false;
       if(!result){savedHint=tr("已取消选择保存位置");return false;}
       acceptDesktopSave(result,generation,revision,target,suggestedName,resources);
+      if(!reason&&!closeSignal)sounds.cue("save");
       if(preview===thumbnails)refreshThumbnail=false;
       if(!desktopChanged)desktopAutosave?.reset();
       return true;
@@ -7157,7 +7182,7 @@ async function save(){
       const result=await portable.saveAs(currentBoardTitle(),name=>
         projectDownload(doc,vault,{title:name,fileName:name+".mgcanvas"},"editable",lifetime.signal));
       if(result&&generation===editor.generation&&!lifetime.signal.aborted){
-        if(result.saved)editor.markSaved(generation,revision);
+        if(result.saved){editor.markSaved(generation,revision);sounds.cue("save");}
         savedHint=result.message+(revision===editor.history.revision?"":tr(" · 仍有新修改"));
       }
     }catch(error){savedHint=tr("另存失败 · ")+String(error);}
@@ -7191,6 +7216,7 @@ async function save(){
     if(!recoveryChoices.includes(target))recoveryChoices.unshift(target);
     unopenedLocalBoard=false;
     editor.markSaved(result.generation,result.revision);
+    sounds.cue("save");
   } catch(error){
     if(error instanceof SaveConflictError){
       saveConflict=true;
@@ -7736,8 +7762,10 @@ async function copyCanvasSelection(event?:ClipboardEvent){
     if(original&&(windows||nativeWrite)){
       const fragment=canvasClipboard();
       const write=nativeWrite?(bytes:Uint8Array,mime:string,signal:AbortSignal)=>nativeWrite({[mime]:new Blob([bytes],{type:mime})},signal):copyDesktopImage;
-      if(fragment&&await selectionClipboard.writeOriginal(fragment,write)&&generation===editor.generation)
+      if(fragment&&await selectionClipboard.writeOriginal(fragment,write)&&generation===editor.generation){
+        sounds.cue("copy");
         clipboardStatus(tr("已复制原图"),!event);
+      }
       return;
     }
     const clipboard=navigator.clipboard;
@@ -7747,7 +7775,10 @@ async function copyCanvasSelection(event?:ClipboardEvent){
       const contents=canvasClipboardContents(fragment);
       if(event?.clipboardData)setClipboardContents(event.clipboardData,contents);
       else await writeCanvasClipboard(contents);
-      if(editor.generation===generation)clipboardStatus(fragment.topic?tr("已复制脑图节点"):tr("已复制所选对象"),!event);
+      if(editor.generation===generation){
+        sounds.cue("copy");
+        clipboardStatus(fragment.topic?tr("已复制脑图节点"):tr("已复制所选对象"),!event);
+      }
       return;
     }
     const topic=singleTopicSelection(),title=currentBoardTitle()+tr("-选区");
@@ -7757,6 +7788,7 @@ async function copyCanvasSelection(event?:ClipboardEvent){
     const result=await selectionClipboard.write(clipboard,{doc,key,title,original,native:nativeWrite,capture:canvasClipboard,
       scene:()=>selectionScene(doc,selectedIds,hiddenIds,ranges,doc===editor.doc&&hiddenIds===editor.hiddenIds?projector:undefined)});
     if(!result||generation!==editor.generation)return;
+    sounds.cue("copy");
     const nodes=topic||ranges.size&&selectedIds.every(id=>ranges.has(id));
     const message=original?tr("已复制原图"):nodes?tr("已复制脑图节点"):tr("已复制所选对象");
     clipboardStatus(result==="native"?tr("已复制对象和文字，图片不可用"):message,!event||result==="native");

@@ -748,7 +748,7 @@ def check(browser, width, height, pen_only=False, gestures=False, calendar=False
             else:
                 page.locator("#desktop-settings-open").tap()
             expect(page.locator("#quick-settings")).to_be_visible()
-            expect(page.locator("#quick-settings label, #quick-settings button")).to_have_count(3)
+            expect(page.locator("#quick-settings label, #quick-settings button")).to_have_count(4)
 
         if legacy:
             expect(page.locator("#root")).to_have_attribute("data-popup-fallback", "")
@@ -781,6 +781,13 @@ def check(browser, width, height, pen_only=False, gestures=False, calendar=False
             page.locator("#quick-language").select_option("zh-CN")
         else:
             quick_settings()
+        sounds = page.locator("#canvas-sounds")
+        sounds.tap()
+        page.locator("#sound-water").tap()
+        expect(page.locator("#sound-water")).to_be_checked()
+        expect(page.locator("#sound-preview")).to_be_in_viewport()
+        assert page.locator("#quick-settings").evaluate("el => el.scrollWidth <= el.clientWidth")
+        sounds.tap()
         page.locator("#switch-workspace-mode").tap()
         expect(page.locator("#workspace")).to_have_attribute("data-mode", "pro")
         expect(history).to_be_hidden()

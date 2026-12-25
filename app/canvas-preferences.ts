@@ -2,6 +2,7 @@ import type {WorkspaceUI} from "./react/workspace-ui.ts";
 import type {MarqueeMode} from "../session/editor.ts";
 import type {CanvasBackground} from "../platform/theme.ts";
 import {backgrounds,noteStyles,type NoteStyle} from "./settings-catalog.ts";
+import {parseSoundSettings,SoundPlayer,soundStyles} from "./sound-effects.ts";
 
 export type GroupDoubleClickMode="isolate"|"direct";
 export type GroupIsolationPreferences=Readonly<{doubleClick:GroupDoubleClickMode;outsideOpacity:number}>;
@@ -52,6 +53,32 @@ export function bindCanvasSwitch(ui:WorkspaceUI,signal:AbortSignal,id:keyof type
   const toggle=(event?:MouseEvent)=>pref.set(!pref.value,event);
   ui.on(id,"click",toggle);
   return toggle;
+}
+
+export function bindSounds(ui:WorkspaceUI,signal:AbortSignal){
+  const player=new SoundPlayer();
+  const pref=preference(signal,"mg-canvas:workspace-sounds",parseSoundSettings,JSON.stringify,settings=>{
+    player.configure(settings);
+    ui.patch("canvas-sounds",{"aria-checked":settings.enabled});
+    ui.patch("sound-volume",{value:String(settings.volume)});
+    ui.patch("sound-preview",{disabled:!settings.volume});
+    for(const style of soundStyles)ui.patch("sound-"+style,{checked:style===settings.style});
+  });
+  ui.on("canvas-sounds","click",()=>{
+    pref.set({...pref.value,enabled:!pref.value.enabled});
+    if(player.enabled)player.play("place");
+  });
+  for(const style of soundStyles)ui.on("sound-"+style,"change",()=>{
+    pref.set({...pref.value,style});
+    player.play("place");
+  });
+  ui.on("sound-volume","input",event=>{
+    const volume=(event.target as HTMLInputElement).valueAsNumber;
+    if(Number.isFinite(volume))pref.set({...pref.value,volume});
+  });
+  ui.on("sound-preview","click",()=>player.play("place",true));
+  signal.addEventListener("abort",()=>player.dispose(),{once:true});
+  return player;
 }
 
 export function bindNoteStyle(ui:WorkspaceUI,signal:AbortSignal,apply:(style:NoteStyle)=>void){

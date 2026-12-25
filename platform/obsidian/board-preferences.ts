@@ -3,7 +3,7 @@ import type {PreferenceChange} from "./protocol.ts";
 // Only these editor settings can cross the sandbox. Project data, credentials,
 // desktop layout and the host's own settings never enter the preference map.
 const keys = new Set([
-  ...["language","smooth-zoom","object-avoidance","reduce-motion","drag-snap","grid-snap",
+  ...["language","sounds","smooth-zoom","object-avoidance","reduce-motion","drag-snap","grid-snap",
     "note-style","marquee-mode","flow-creation-direction","group-double-click","group-outside-opacity",
     "grid","dock","placement-preview","frame-rate"].map(name=>"mg-canvas:workspace-"+name),
   "mg-canvas:programmable-controls","mg-canvas:component-dock","mg-canvas:creation-preferences:v1",
