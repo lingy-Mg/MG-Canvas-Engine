@@ -316,6 +316,7 @@ const fitButton=required<HTMLButtonElement>("fit"),redoButton=required<HTMLButto
 const bridgePage=source.kind==="cli";
 const embeddedProject=source.kind==="local"?source.embeddedProject:undefined;
 const portable=source.kind==="local"?source.portable:undefined;
+const obsidian=portable?.obsidian;
 const nativeWorkspace=usesNativeWorkspace(source);
 // The single-file editor shares Windows controls, never its filesystem or window bridge.
 const windows=nativeWorkspace&&usesWindowsProjectFiles();
@@ -343,7 +344,8 @@ const startingBoard=practice?.document??(desktop||newNativeWindow||android||lite
 ui.patch("project-new",{hidden:!desktop&&!android&&(!lite()||bridgePage||!!portable)});
 ui.patch("file-recovery",{hidden:windows||!!portable});
 for(const id of ["desktop-open","desktop-save-as","desktop-legacy-open"])ui.patch(id,{hidden:!windows});
-if(portable)ui.patch("desktop-save-as",{hidden:false});
+if(obsidian)ui.patch("project-open",{hidden:true});
+else if(portable)ui.patch("desktop-save-as",{hidden:false});
 ui.patch("desktop-settings-open",{hidden:!workbench});
 function syncImportLabel(){if(windows)ui.patch("project-open",{caption:tr("导入为副本…"),title:tr("导入为未命名画板"), "aria-label":tr("导入为副本")});}
 syncImportLabel();
@@ -1760,6 +1762,7 @@ function updateStatus() {
     recovery?.state==="unavailable"?(manualLockHint??chromeText.noStorage):undefined) ??
     calendarStatus ?? (savedHint&&auto?savedHint+" · "+auto:savedHint) ?? manualLockHint ?? (
     bridgePage?(editor.dirty?chromeText.cliUnsaved:chromeText.cliSynced):
+    obsidian?(editor.dirty?chromeText.unsaved:"Obsidian"):
     portable?(editor.dirty?chromeText.portableDirty:chromeText.portable):
     storageRead==="checking"?chromeText.checking:
     !hasStorage?(android?chromeText.noDeviceStorage:chromeText.noBrowserStorage):
@@ -3717,7 +3720,9 @@ function startCanvasPointer(event:PointerEvent,finishedText:boolean){
       cardOffsetAt(item,worldToLocal(screenToWorld(p,editor.camera),item),true)!==undefined){
       nodeTap={id:event.pointerId,start:p,finish:()=>startCard(item,p)};
     }else if(renameOnTap&&item&&!isChart(item)&&!editor.groupAt(item.id)&&item.id===editor.selection&&editor.selectedIds.length===1&&!editor.isLocked(item.id)){
-      if(item.kind==="shape")nodeTap={id:event.pointerId,start:p,finish:()=>startFlowLabel(item,p)};
+      // A selected note card normally enters text editing on pointerup, before dblclick.
+      if(item.kind==="shape"&&!(obsidian&&item.content?.kind==="sticky"&&obsidian.noteTarget(item.label)))
+        nodeTap={id:event.pointerId,start:p,finish:()=>startFlowLabel(item,p)};
       if(item.kind==="text")nodeTap={id:event.pointerId,start:p,finish:()=>startText(item)};
     }
     editor.down(event.pointerId,event.pointerType,p,hit,space||event.button===1,event.shiftKey&&!extendTable);
@@ -4028,6 +4033,10 @@ listen(canvas,"dblclick",event=>{
     return;
   }
   const item=editor.doc.objects[member??""];
+  if(obsidian&&!event.shiftKey&&item?.kind==="shape"&&item.content?.kind==="sticky"){
+    const link=obsidian.noteTarget(item.label);
+    if(link){event.preventDefault();obsidian.follow(link);return;}
+  }
   if(item&&(event.ctrlKey||event.metaKey)&&noteLinkAt(point,item.id)){event.preventDefault();return;}
   if(item?.kind==="attachment"&&previewFormat(item.name)==="mgcanvas"&&!overAttachmentDownload(item,point)&&!flow.mode&&!space){
     event.preventDefault();previewProject(item.id);return;
@@ -5002,7 +5011,7 @@ listen(viewport,"wheel",event=>{
 },{passive:false});
 listen(window,"beforeunload",event=>{
   if(menuDrop)dismissArrange();
-  if(windows)return;
+  if(windows||obsidian)return;
   if(elementNoteDirty()){event.preventDefault();event.returnValue="";return;}
   if(recovery?.protectExit())return;
   if((editor.dirty&&editor.history.revision>0)||textOverlay.active||recovery?.pending){event.preventDefault();event.returnValue="";}
@@ -5712,7 +5721,10 @@ function attachComponents(change?:{added:readonly Id[];updated:readonly Id[]}){
 }
 let componentLifetime=new AbortController();
 lifetime.signal.addEventListener("abort",()=>componentLifetime.abort(),{once:true});
-bindCanvasSwitch(ui,lifetime.signal,"programmable-controls",enabled=>{
+if(obsidian){
+  editor.programmingEnabled=false;
+  ui.patch("programmable-controls",{disabled:true,"aria-checked":false});
+}else bindCanvasSwitch(ui,lifetime.signal,"programmable-controls",enabled=>{
   if(editor.programmingEnabled===enabled)return;
   componentLifetime.abort();
   componentLifetime=new AbortController();
@@ -7077,6 +7089,7 @@ async function preserveDesktopBeforeOpen():Promise<boolean>{
 }
 
 async function save(){
+  if(obsidian){obsidian.save();return;}
   if(portable){
     if(saving||reopening||importsBusy()||ink.drawing||textOverlay.active)return;
     const {doc,generation}=editor,revision=editor.history.revision;
@@ -7904,7 +7917,7 @@ ui.on("project-new","click",()=>{
   if(nativeWorkspace)void createProjectWindow();else newBrowserBoard();
 });
 function newBrowserBoard(withPractice=false){
-  if(reopening||saving||choosingDesktopFile||importsBusy()||storageRead==="checking"||
+  if(obsidian||reopening||saving||choosingDesktopFile||importsBusy()||storageRead==="checking"||
     !canReplace(tr("放弃当前未保存的修改，新建画板？")))return;
   savedHint=undefined;
   if(withPractice){
@@ -8226,7 +8239,7 @@ function receiveProjectFile(file:File){
   if(markdownFile(file))void importMarkdown(file,markdownOrigin());else void openProjectFile(file);
 }
 async function openProjectFile(file:File){
-  if(bridgePage||reopening||windows&&(closingDesktop||Boolean(saving))||!windows&&!canReplace(tr("放弃当前编辑并打开这个项目？")))return;
+  if(obsidian||bridgePage||reopening||windows&&(closingDesktop||Boolean(saving))||!windows&&!canReplace(tr("放弃当前编辑并打开这个项目？")))return;
   if(file.size>MAX_PROJECT_CHARS){savedHint=tr("项目文件过大。");updateStatus();return;}
   await importProject(file.name,async()=>isProjectArchive(new Uint8Array(await file.slice(0,4).arrayBuffer()))?file:file.text());
 }
@@ -9057,10 +9070,27 @@ const canvasTools=createCanvasTools({editor,vault:()=>vault,scene:projector,focu
 if(portable){
   adopt(portable.initial,true);
   portable.bind({fit,zoomAt:(p,factor)=>editor.zoomAt(p,factor),pan:delta=>editor.pan(delta)},lifetime.signal);
+  obsidian?.bind({
+    editor,vault,title:currentBoardTitle,topic:singleTopicSelection,status:clipboardStatus,
+    rename:title=>{projectNames={title};updateProjectHeading();portable.setTitle(title);},
+    theme:dark=>{themePreference=dark?"dark":"light";updateTheme();},
+    flush(){
+      const note=activeNote();
+      if(textOverlay.inComposition||!dayEditor.finish()||!chartEditor.finish()||note&&!note.finish("save",false))
+        throw new Error(tr("请先完成正在输入的文字。"));
+      textOverlay.finishOutside(null);
+      if(textOverlay.active)throw new Error(tr("请先完成正在输入的文字。"));
+    },
+    note(text,x,y){
+      const bounds=canvas.getBoundingClientRect();
+      pasteCanvasValue(text,[],{},false,screenToWorld({x:x-bounds.left,y:y-bounds.top},editor.camera));
+      canvas.focus({preventScroll:true});
+    },
+  },lifetime.signal);
 }else if(embeddedProject)adopt(decodeProject(embeddedProject),false);
 if(!bridgePage){
   layoutController?.connect();
-  const ready=startBrowserWorkspace().finally(()=>{if(lifetime.signal.aborted)return;updateStatus();void exposeCanvasTools(window,document,canvasTools,lifetime.signal);});
+  const ready=startBrowserWorkspace().finally(()=>{if(lifetime.signal.aborted)return;updateStatus();if(!obsidian)void exposeCanvasTools(window,document,canvasTools,lifetime.signal);});
   if(windows){
     type OpenPanel=(invited:boolean)=>Promise<void>;
     let panel:Promise<OpenPanel|undefined>|undefined;

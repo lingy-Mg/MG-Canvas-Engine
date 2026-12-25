@@ -2,6 +2,7 @@ import {tr} from "./i18n.ts";
 import type {Point} from "../core/geometry.ts";
 import {decodeProject} from "../platform/project.ts";
 import {connectBoardHost} from "./mcp-board.ts";
+import {connectObsidian} from "./obsidian-workspace.ts";
 import {bindViewerGestures} from "./viewer-gestures.ts";
 
 type Controls={
@@ -72,19 +73,24 @@ export async function openEmbeddedWorkspace(root:HTMLElement,marker:HTMLElement)
     if(mode==="fullscreen")setEditing(true);
     else if(editing)setEditing(false);
   }):undefined;
-  const project=host?.project??marker.textContent!;
-  const initial=decodeProject(project);
-  const title=initial.title||initial.document.id;
+  const obsidian=marker.hasAttribute("data-obsidian")?await connectObsidian():undefined;
+  const initial=obsidian?.initial??decodeProject(host?.project??marker.textContent!);
   marker.remove();
-  html.dataset.boardHost=host?"app":"offline";
-  document.title=title+tr(" · 图个明白");
-  shell.querySelector("strong")!.textContent=title;
-  surface.setAttribute("aria-label",title+tr(" · 只读画板"));
+  html.dataset.boardHost=obsidian?"obsidian":host?"app":"offline";
+  function setTitle(title:string){
+    document.title=title+tr(" · 图个明白");
+    shell.querySelector("strong")!.textContent=title;
+    surface.setAttribute("aria-label",title+tr(" · 只读画板"));
+  }
+  setTitle(initial.title||initial.document.id);
   document.body.append(shell);
-  setEditing(editing);
+  setEditing(obsidian?!obsidian.preview:editing);
   const centerZoom=(factor:number)=>controls?.zoomAt({x:surface.clientWidth/2,y:surface.clientHeight/2},factor);
   out.onclick=()=>centerZoom(.8);plus.onclick=()=>centerZoom(1.25);fit.onclick=()=>controls?.fit();
-  edit.onclick=()=>{setEditing(true);void host?.changeMode("fullscreen");};
+  edit.onclick=()=>{
+    if(obsidian?.preview){obsidian.open();return;}
+    setEditing(true);void host?.changeMode("fullscreen");
+  };
   // Prevent global workbench shortcuts, clipboard handlers and file drops in preview.
   for(const type of ["keydown","keyup","paste","cut","copy","drop","dragover","beforeinput"]){
     window.addEventListener(type,event=>{
@@ -94,7 +100,7 @@ export async function openEmbeddedWorkspace(root:HTMLElement,marker:HTMLElement)
     },true);
   }
   return {
-    initial,
+    initial,obsidian,setTitle,
     bind(actions:Controls,signal:AbortSignal){
       controls=actions;
       bindViewerGestures(surface,()=>"zoom",actions.zoomAt,actions.pan,signal);

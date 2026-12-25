@@ -1,0 +1,242 @@
+import {FileView, Notice, type TFile, type WorkspaceLeaf} from "obsidian";
+import type MapItOut from "./main.ts";
+import {BoardFrame} from "./frame.ts";
+import {BoardSnapshots} from "./host-snapshots.ts";
+import {bindNoteDrop, exportNote, openNote} from "./notes.ts";
+import {BoardStorage} from "./storage.ts";
+import {exportCopy} from "./interchange.ts";
+
+export const BOARD_VIEW = "mgcanvas-board";
+
+function describe(error: unknown) {
+  return error instanceof Error ? error.message : String(error);
+}
+
+/** One file and frame per instance. Late replies always belong to this session. */
+class BoardSession {
+  readonly frame: BoardFrame;
+  readonly storage: BoardStorage;
+  private readonly snapshots: BoardSnapshots;
+  private readonly unbind: () => void;
+  private readonly view: BoardView;
+  private timer?: ReturnType<typeof setTimeout>;
+  private ready = false;
+  private closing?: Promise<void>;
+  private pending?: Promise<void>;
+  private stale = false;
+
+  constructor(view: BoardView, panel: HTMLElement, file: TFile, data: ArrayBuffer) {
+    this.view = view;
+    const plugin = view.plugin;
+    this.storage = new BoardStorage(plugin.app.vault, file, data);
+    this.snapshots = new BoardSnapshots(flush => this.frame.snapshot(flush));
+    this.frame = new BoardFrame(panel, data, {
+      title: file.basename, dark: view.dark(), preview: false,
+      onReady: () => { this.ready = true; this.report(); },
+      onChange: revision => {
+        this.snapshots.change(revision);
+        this.schedule();
+        this.report();
+      },
+      onSave: () => void this.save(),
+      onOpen: link => void openNote(plugin, this.storage.target, link).catch(error => new Notice(describe(error))),
+      onMarkdown: (title, text) => void exportNote(plugin, this.storage.target, title, text)
+        .catch(error => new Notice(describe(error))),
+      onError: message => view.status(message, true),
+    });
+    this.unbind = bindNoteDrop(plugin, this.frame, file);
+  }
+
+  schedule() {
+    clearTimeout(this.timer);
+    const delay = this.view.plugin.settings.autosave;
+    if (!this.closing && delay && this.snapshots.dirty)
+      this.timer = setTimeout(() => void this.save(false), delay);
+  }
+
+  private report() {
+    if (this.closing) return;
+    const file = this.storage.target;
+    if (this.stale) {
+      this.view.status("库中的画板已更改。继续编辑将另存副本。", true, "重新载入", () => void this.view.reload());
+    } else if (file !== this.storage.original) {
+      this.view.status((this.snapshots.dirty ? "正在编辑副本 · " : "已保存到副本 · ") + file.name,
+        true, "打开副本", () => void this.view.leaf.openFile(file));
+    } else if (this.snapshots.dirty) {
+      this.view.status(this.view.plugin.settings.autosave ? "等待保存" : "有未保存的修改");
+    } else {
+      this.view.status("已保存 · " + file.name);
+    }
+  }
+
+  async checkExternal(file: TFile) {
+    if (file !== this.storage.target || this.closing) return;
+    try {
+      const changed = await this.storage.changed();
+      if (file === this.storage.target && !this.closing && changed !== this.stale) {
+        this.stale = changed;
+        this.report();
+      }
+    } catch (error) {
+      if (!this.closing) this.view.status("无法检查外部修改 · " + describe(error), true);
+    }
+  }
+
+  rename(file: TFile) {
+    if (file !== this.storage.target || this.closing) return;
+    this.frame.rename(file.basename);
+    this.report();
+  }
+
+  // Serialize *captures* too. A slow encoder must not overwrite a later save.
+  save(flush = true): Promise<void> {
+    if (this.closing) return this.closing;
+    if (!this.ready) return Promise.resolve();
+    clearTimeout(this.timer);
+    const run = () => this.persist(flush);
+    const request = this.pending ? this.pending.then(run) : run();
+    this.pending = request;
+    return request.finally(() => { if (this.pending === request) this.pending = undefined; });
+  }
+
+  private async persist(flush: boolean) {
+    const snapshots = this.snapshots;
+    if (!flush && !snapshots.dirty) return;
+    try {
+      const snapshot = await snapshots.read(flush).catch(error => {
+        // A detached iframe cannot answer. The last archive still goes through
+        // the same conflict check, never through an unconditional write.
+        if (this.closing && snapshots.cached) return snapshots.cached;
+        throw error;
+      });
+      if (!snapshots.dirty) {
+        snapshots.saved(snapshot.revision);
+        this.report();
+        return;
+      }
+      const previous = this.storage.target;
+      const file = await this.storage.write(snapshot.data);
+      this.stale = false;
+      snapshots.saved(snapshot.revision);
+      if (file !== previous) {
+        new Notice("原文件已变更，编辑已保留到 " + file.path, 10000);
+        this.frame.rename(file.basename);
+      }
+      this.frame.saved(snapshot.revision, "已保存到 " + file.name);
+      this.report();
+      if (snapshots.dirty) this.schedule();
+    } catch (error) {
+      if (this.closing) return;
+      this.view.status("保存失败 · " + describe(error), true, "重试", () => void this.save());
+    }
+  }
+
+  close() {
+    if (this.closing) return this.closing;
+    clearTimeout(this.timer);
+    this.unbind();
+    this.snapshots.stop();
+    this.frame.iframe.inert = true;
+    // Start flushing synchronously while the frame may still be attached.
+    const flush = this.save();
+    this.closing = flush.then(async () => {
+      if (!this.snapshots.dirty) return;
+      const snapshot = this.snapshots.cached;
+      if (snapshot) {
+        const target = await this.storage.copy(snapshot.data, "恢复副本");
+        this.snapshots.saved(snapshot.revision);
+        new Notice("关闭时未能写回原件，已保留 " + target.path, 10000);
+      }
+      if (this.snapshots.dirty) throw new Error("未取得最后一次修改，请检查画板。");
+    }).catch(error => {
+      new Notice(this.storage.target.name + " 关闭时保存失败 · " + describe(error), 0);
+    }).finally(() => this.frame.destroy());
+    return this.closing;
+  }
+}
+
+export class BoardView extends FileView {
+  readonly plugin: MapItOut;
+  private panel!: HTMLElement;
+  private statusEl!: HTMLElement;
+  private session?: BoardSession;
+  private version = 0;
+
+  constructor(leaf: WorkspaceLeaf, plugin: MapItOut) {
+    super(leaf);
+    this.plugin = plugin;
+  }
+
+  getViewType() { return BOARD_VIEW; }
+  getIcon() { return "layout-dashboard"; }
+  canAcceptExtension(extension: string) { return extension === "mgcanvas"; }
+
+  protected async onOpen() {
+    this.contentEl.addClass("mgc-view");
+    this.panel = this.contentEl.createDiv({cls: "mgc-panel"});
+    this.statusEl = this.contentEl.createDiv({cls: "mgc-status", attr: {role: "status"}});
+    this.addAction("save", "保存画板", () => void this.save());
+    this.addAction("file-output", "导出为 Markdown 笔记", () => this.markdown());
+    this.plugin.views.add(this);
+    this.registerEvent(this.app.vault.on("modify", file => {
+      if (this.session?.storage.target === file) void this.session.checkExternal(this.session.storage.target);
+    }));
+    this.registerEvent(this.app.workspace.on("css-change", () => this.session?.frame.theme(this.dark())));
+    this.registerEvent(this.app.workspace.on("quit", tasks => tasks.addPromise(this.save())));
+  }
+
+  dark() {
+    const value = this.plugin.settings.theme;
+    return value === "dark" || value === "system" && this.contentEl.ownerDocument.body.classList.contains("theme-dark");
+  }
+
+  settingsChanged() {
+    this.session?.frame.theme(this.dark());
+    this.session?.schedule();
+  }
+
+  status(text: string, warning = false, button?: string, action?: () => void) {
+    this.statusEl.setText(text);
+    this.statusEl.toggleClass("is-warning", warning);
+    if (button && action) this.statusEl.createEl("button", {text: button}).onclick = action;
+  }
+
+  async onLoadFile(file: TFile) {
+    const version = ++this.version;
+    await this.session?.close();
+    if (this.version !== version) return;
+    this.session = undefined;
+    this.panel.empty();
+    this.status("正在载入画板…");
+    try {
+      const data = await this.app.vault.readBinary(file);
+      if (this.version === version) this.session = new BoardSession(this, this.panel, file, data);
+    } catch (error) {
+      if (this.version === version)
+        this.status("无法打开画板 · " + describe(error), true, "重试", () => void this.reload());
+    }
+  }
+
+  async reload() { if (this.file) await this.onLoadFile(this.file); }
+  async onRename(file: TFile) {
+    await super.onRename(file);
+    this.session?.rename(file);
+  }
+  async save() { await this.session?.save(); }
+  markdown() { this.session?.frame.markdown(); }
+  exportCanvas() {
+    if (this.session) void exportCopy(this.plugin, this.session.storage.target, this.session.frame.snapshot(true));
+  }
+
+  async disposeBoard() {
+    const version = ++this.version;
+    await this.session?.close();
+    if (this.version === version) this.session = undefined;
+  }
+
+  async onUnloadFile(_file: TFile) { await this.disposeBoard(); }
+  protected async onClose() {
+    this.plugin.views.delete(this);
+    await this.disposeBoard();
+  }
+}

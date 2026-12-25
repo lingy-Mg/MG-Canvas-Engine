@@ -1,0 +1,154 @@
+import {test} from "node:test";
+import assert from "node:assert/strict";
+import type {TFile, TFolder} from "obsidian";
+import {BoardStorage, createBoard} from "../obsidian-plugin/src/storage.ts";
+import {BoardSnapshots} from "../obsidian-plugin/src/host-snapshots.ts";
+import {blankBoard} from "../obsidian-plugin/src/blank.ts";
+import {readValidatedProjectInput} from "../platform/project-archive.ts";
+
+const bytes = (text: string) => new TextEncoder().encode(text).buffer;
+const decode = (data: ArrayBuffer) => new TextDecoder().decode(data);
+
+test("the plugin seed opens with the mainline project reader and has an independent identity", async () => {
+  const seed = () => readValidatedProjectInput(new Uint8Array(blankBoard("计划")));
+  const [a,b] = await Promise.all([seed(),seed()]);
+  assert.equal(a.title,"计划");
+  assert.deepEqual(a.document.order,[]);
+  assert.notEqual(a.document.id,b.document.id);
+});
+
+function fixture() {
+  const folder = {path: "图"} as TFolder;
+  const paths = new Map<string, TFile | TFolder>([[folder.path, folder]]);
+  const files = new Map<TFile, ArrayBuffer>();
+  function add(path: string, data: ArrayBuffer) {
+    if (paths.has(path)) throw new Error("already exists");
+    const basename = path.split("/").at(-1)!.replace(/\.mgcanvas$/, "");
+    const file = {path, basename, extension:"mgcanvas", parent:folder} as TFile;
+    files.set(file, data);
+    paths.set(path, file);
+    return file;
+  }
+  const vault = {
+    getAbstractFileByPath(path: string) { return paths.get(path) ?? null; },
+    async readBinary(file: TFile) { return files.get(file)!.slice(0); },
+    async modifyBinary(file: TFile, data: ArrayBuffer) { files.set(file, data); },
+    async createBinary(path: string, data: ArrayBuffer) { return add(path, data); },
+  };
+  const file = add("图/计划.mgcanvas", bytes("first"));
+  const open = () => new BoardStorage(vault, file, files.get(file)!);
+  return {paths, files, vault, file, open, read: (file: TFile) => decode(files.get(file)!)};
+}
+
+test("Obsidian new boards keep both files if two panes pick the same name", async () => {
+  const {vault, read} = fixture();
+  const create = () => createBoard(vault, "/", "未命名画板", bytes);
+  const [first, second] = await Promise.all([create(), create()]);
+  assert.equal(first.path, "未命名画板.mgcanvas");
+  assert.equal(second.path, "未命名画板 2.mgcanvas");
+  assert.equal(read(second), "未命名画板 2");
+});
+
+test("Obsidian concurrent panes serialize comparison and follow their own conflict copy", async () => {
+  const {file, open, read, files} = fixture();
+  const a = open(), b = open();
+  const [first, copy] = await Promise.all([a.write(bytes("left")), b.write(bytes("right"))]);
+  assert.equal(first, file);
+  assert.equal(copy.path, "图/计划 - 冲突副本.mgcanvas");
+  assert.equal(read(first), "left");
+  assert.equal(read(copy), "right");
+  assert.equal(await b.write(bytes("next")), copy);
+  assert.equal(read(copy), "next");
+  assert.equal(read(first), "left");
+  assert.equal(files.size, 2);
+  assert.equal(await b.changed(), false);
+});
+
+test("Obsidian detects same-length external changes and never overwrites a replaced file", async () => {
+  const {paths, vault, file, open, read} = fixture();
+  const first = open();
+  await vault.modifyBinary(file, bytes("other"));
+  assert.equal(await first.changed(), true);
+  const fork = await first.write(bytes("local"));
+  assert.equal(read(file), "other");
+  assert.equal(read(fork), "local");
+  const second = open();
+  paths.delete(file.path);
+  const replacement = await vault.createBinary(file.path, bytes("other"));
+  const copy = await second.write(bytes("kept"));
+  assert.equal(copy.path, "图/计划 - 冲突副本 2.mgcanvas");
+  assert.equal(read(replacement), "other");
+  assert.equal(read(copy), "kept");
+});
+
+test("Obsidian rechecks file identity after an asynchronous read", async () => {
+  const {paths, vault, file, open, read} = fixture();
+  const store = open();
+  const initialRead = vault.readBinary;
+  vault.readBinary = async source => {
+    const snapshot = await initialRead(source);
+    paths.delete(file.path);
+    await vault.createBinary(file.path, bytes("replacement"));
+    return snapshot;
+  };
+  const copy = await store.write(bytes("local"));
+  assert.equal(copy.path, "图/计划 - 冲突副本.mgcanvas");
+  assert.equal(read(file), "first");
+  assert.equal(read(paths.get(file.path) as TFile), "replacement");
+  assert.equal(read(copy), "local");
+});
+
+test("Obsidian rename follows TFile, failed writes retain baseline, delete creates a sibling copy", async () => {
+  const {paths, vault, file, open, read} = fixture();
+  const store = open();
+  paths.delete(file.path);
+  file.path = "图/新名.mgcanvas";
+  file.basename = "新名";
+  paths.set(file.path, file);
+  const write = vault.modifyBinary;
+  vault.modifyBinary = async () => { throw new Error("disk full"); };
+  await assert.rejects(store.write(bytes("unsaved")), /disk full/);
+  assert.equal(await store.changed(), false);
+  vault.modifyBinary = write;
+  await assert.rejects(store.write(bytes("")), /为空/);
+  assert.equal(await store.write(bytes("renamed")), file);
+  assert.equal(read(file), "renamed");
+  paths.delete(file.path);
+  const recovered = await store.write(bytes("kept"));
+  assert.equal(recovered.path, "图/新名 - 冲突副本.mgcanvas");
+  assert.equal(read(recovered), "kept");
+});
+
+test("Obsidian autosave reuses its cache and a late acknowledgement cannot clear newer edits", async () => {
+  const requests: boolean[] = [];
+  let revision = 1;
+  const snapshots = new BoardSnapshots(async flush => {
+    requests.push(flush);
+    return {revision, data: bytes("v" + revision)};
+  });
+  snapshots.change(1);
+  const first = await snapshots.read(false);
+  assert.equal(await snapshots.read(false), first);
+  snapshots.change(++revision);
+  snapshots.saved(first.revision);
+  assert.equal(snapshots.dirty, true);
+  snapshots.stop();
+  const last = await snapshots.read(true);
+  assert.deepEqual(requests, [false, true]);
+  assert.equal(decode(last.data), "v2");
+  snapshots.saved(last.revision);
+  assert.equal(snapshots.dirty, false);
+  assert.equal(snapshots.cached, undefined);
+});
+
+test("Obsidian close keeps the last complete archive if the pane detaches during a flush", async () => {
+  const snapshots = new BoardSnapshots(async flush => {
+    if (flush) throw new Error("closed");
+    return {revision:1, data:bytes("latest")};
+  });
+  snapshots.change(1);
+  snapshots.stop();
+  await assert.rejects(snapshots.read(true), /closed/);
+  assert.equal(decode(snapshots.cached!.data), "latest");
+  assert.equal(snapshots.dirty, true);
+});

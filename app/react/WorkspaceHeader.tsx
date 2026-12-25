@@ -3,10 +3,12 @@ import {Control,useView,useWorkspace} from "./Controls.tsx";
 import {BrandMark} from "./BrandMark.tsx";
 import {HeaderCanvasActions,HeaderGlyph} from "./HeaderCanvasActions.tsx";
 import {alternateCopyButtons} from "./workspace-ui.ts";
+import type {EmbeddedWorkspace} from "../embedded-workspace.ts";
 
-export function WorkspaceHeader({android=false,onPreview}:{android?:boolean;onPreview?:()=>void}){
+export function WorkspaceHeader({android=false,portable}:{android?:boolean;portable?:EmbeddedWorkspace}){
   const ui=useWorkspace(),lite=useView(ui.mode)==="lite";
-  const saveLabel=onPreview?tr("另存为"):android?tr("保存工程副本"):tr("保存");
+  const onPreview=portable?.preview;
+  const saveLabel=portable&&!portable.obsidian?tr("另存为"):android?tr("保存工程副本"):tr("保存");
   return <header className="header">
     <div className="header-document" role="group" aria-label={tr("文件")}>
       <Control as="details" id="file-history" className="header-disclosure" name="workspace-header">

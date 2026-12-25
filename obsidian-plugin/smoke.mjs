@@ -1,0 +1,210 @@
+import {spawn} from "node:child_process";
+import {cp, readFile, mkdtemp, mkdir, rm, writeFile, access, readdir} from "node:fs/promises";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
+import {setTimeout as delay} from "node:timers/promises";
+import assert from "node:assert/strict";
+import {chromium} from "playwright-core";
+import {isProjectArchive, readValidatedProjectInput, writeProjectArchive} from "../platform/project-archive.ts";
+import {blankBoard} from "./src/blank.ts";
+
+const executable = process.env.OBSIDIAN_EXE ?? join(process.env.LOCALAPPDATA ?? "", "Programs/Obsidian/Obsidian.exe");
+await access(executable);
+const base = await mkdtemp(join(tmpdir(), "map-it-out-qa-"));
+const profile = join(base, "Roaming", "obsidian");
+const vault = join(base, "TestVault");
+const config = join(vault, ".obsidian");
+const plugin = "map-it-out";
+const example = "Book-Swap.mgcanvas";
+async function setup() {
+  await mkdir(profile, {recursive:true});
+  await mkdir(config, {recursive:true});
+  await cp("dist/obsidian/" + plugin, join(config, "plugins", plugin), {recursive:true});
+  await writeFile(join(config, "community-plugins.json"), JSON.stringify([plugin]));
+  await writeFile(join(config, "app.json"), JSON.stringify({showUnsupportedFiles:true,livePreview:true}));
+  await writeFile(join(profile, "obsidian.json"), JSON.stringify({
+    vaults:{"123abc456def123a":{path:vault,ts:Date.now(),open:true}},updateDisabled:true,
+  }));
+  const board = await readValidatedProjectInput(await readFile("docs/fixtures/" + example));
+  const zip = await writeProjectArchive(board.document, new Map(board.assets.map(a => [a.id,a.bytes])));
+  await writeFile(join(vault, example), await zip.bytes());
+  await writeFile(join(vault, "Plan.mgcanvas"), new Uint8Array(blankBoard("Plan")));
+  await writeFile(join(vault, "Note.md"), "# Example\n\n![[Plan.mgcanvas]]\n\nText\n");
+}
+
+async function waitFor(fn, timeout = 15000) {
+  const end = Date.now() + timeout;
+  while (Date.now() < end) {
+    const result = await fn();
+    if (result) return result;
+    await delay(100);
+  }
+  throw new Error("Timed out: " + fn.toString().slice(0,150));
+}
+
+// Use only a disposable profile and vault. Never attach to a running instance.
+await setup();
+let browser, page;
+const child = spawn(executable, ["--user-data-dir=" + profile, "--remote-debugging-port=0", "--disable-gpu","--no-update"], {
+  env:{...process.env, APPDATA:join(base, "Roaming"), LOCALAPPDATA:join(base, "Local"), XDG_CONFIG_HOME:join(base, "Roaming")},
+  windowsHide:true, stdio:"ignore",
+});
+try {
+  const port = await waitFor(async () => {
+    if (child.exitCode !== null) throw new Error("Obsidian exited during startup");
+    return (await readFile(join(profile,"DevToolsActivePort"),"utf8").catch(() => "")).split("\n")[0];
+  });
+  browser = await chromium.connectOverCDP("http://127.0.0.1:" + port);
+  const context = browser.contexts()[0];
+  page = await waitFor(() => context.pages().find(p => p.url().includes("app://obsidian.md/index.html")));
+  page.setDefaultTimeout(10000);
+  page.on("pageerror", error => console.error("page error",error.message.slice(0,200)));
+  page.on("console", msg => {if(msg.type() === "error") console.error(msg.text().slice(0,220));});
+  await page.waitForFunction(() => window.app?.workspace?.layoutReady);
+  assert.equal(await page.evaluate(() => window.app.vault.adapter.getBasePath()), vault);
+  console.log("Isolated Obsidian vault ready");
+  const trust = page.locator(".modal button").filter({hasText:/^信任|我信任|Trust author|Trust the author/i});
+  if (await trust.count()) await trust.first().click();
+  else console.log(await page.locator(".modal button").allTextContents());
+  const command = id => page.evaluate(id => window.app.commands.executeCommandById("map-it-out:" + id),id);
+  const open = file => page.evaluate(async path => {
+    const app = window.app;
+    await app.workspace.getLeaf("tab").openFile(app.vault.getFileByPath(path));
+  },file);
+  const frame = page.frameLocator(".mgc-view:visible iframe");
+  const status = page.locator(".mgc-status:visible");
+  const loaded = () => frame.locator("#canvas").waitFor();
+  const read = async file => readValidatedProjectInput(new Uint8Array(await readFile(join(vault,file))));
+  await page.waitForFunction(() => window.app.commands.commands["map-it-out:new-board"] !== undefined);
+  if (await page.locator(".modal-title").filter({hasText:"CLI"}).count()) await page.keyboard.press("Escape");
+  await open(example);
+  await loaded();
+  await status.filter({hasText:"已保存"}).waitFor();
+  await page.mouse.move(1,1);
+  await mkdir("dist/qa/obsidian", {recursive:true});
+  await page.locator(".workspace-leaf-content[data-type=mgcanvas-board]:visible").screenshot({path:"dist/qa/obsidian/board.png"});
+  await page.evaluate(() => window.app.workspace.activeLeaf.detach());
+  await open("Plan.mgcanvas");
+  await loaded();
+  console.log("Loaded",await status.textContent());
+  const shape = async (x,y) => {
+    await frame.locator("#tool-shapes").click();
+    await frame.locator("#shape-decision").click();
+    await frame.locator("#canvas").click({position:{x,y}});
+    await frame.locator("textarea:visible").first().press("Enter");
+  };
+  // A filesystem poll can observe the brief truncate/write interval.
+  const count = async path => (await read(path).catch(() => undefined))?.document.order.length;
+  await shape(120,130);
+  await page.keyboard.press("Control+z");
+  await frame.locator("#undo:disabled").waitFor({state:"attached"});
+  await page.keyboard.press("Control+Shift+z");
+  await frame.locator("#undo:enabled").waitFor({state:"attached"});
+  await page.keyboard.press("Control+s");
+  await waitFor(async () => await count("Plan.mgcanvas") === 1,2500);
+  console.log("Manual save, undo, redo passed");
+  await open("Note.md");
+  const preview = page.frameLocator(".mg-board-preview:visible iframe");
+  await preview.locator(".board-surface").waitFor();
+  console.log("Live Preview passed");
+  await page.evaluate(async () => {
+    const leaf = window.app.workspace.activeLeaf;
+    const state = leaf.getViewState();
+    state.state.mode = "preview";
+    await leaf.setViewState(state);
+  });
+  await page.locator(".markdown-reading-view .mg-board-preview iframe").waitFor();
+  await preview.locator(".board-surface").waitFor();
+  await page.locator(".mg-board-open:visible").click();
+  await loaded();
+  console.log("Reading view and reopen passed");
+  await shape(210,190);
+  await waitFor(async () => await count("Plan.mgcanvas") === 2);
+  console.log("Autosave passed");
+  assert(await command("export-markdown"));
+  await waitFor(async () => (await readdir(vault)).includes("Plan.md"));
+  assert((await readFile(join(vault,"Plan.md"),"utf8")).includes("需要判断"));
+  console.log("Markdown export passed");
+  assert(await command("new-board"));
+  await loaded();
+  await shape(130,160);
+  await status.filter({hasText:"等待保存"}).waitFor();
+  await page.evaluate(() => window.app.workspace.activeLeaf.detach());
+  await waitFor(async () => await count("未命名画板.mgcanvas") === 1);
+  console.log("New board and close before autosave passed");
+  const activate = index => page.evaluate(index => {
+    const w = window.app.workspace;
+    w.setActiveLeaf(w.getLeavesOfType("mgcanvas-board").filter(l => l.view.file.path === "Plan.mgcanvas")[index],{focus:true});
+  },index);
+  await activate(0);
+  await status.filter({hasText:"库中的画板已更改"}).waitFor();
+  await shape(310,150);
+  await page.keyboard.press("Control+s");
+  const copy = "Plan - 冲突副本.mgcanvas";
+  await waitFor(async () => await count(copy) === 2);
+  assert.equal(await count("Plan.mgcanvas"),2);
+  const next = await read(copy), old = await read("Plan.mgcanvas");
+  assert.notDeepEqual(next.document.objects,old.document.objects);
+  console.log("Concurrent leaves preserve both versions");
+  const before = await count(example);
+  await open(example);
+  await loaded();
+  await page.evaluate(async () => {
+    const app = window.app;
+    await app.fileManager.renameFile(app.workspace.getActiveFile(),"Archive.mgcanvas");
+  });
+  await frame.locator("#project-title").filter({hasText:"Archive"}).waitFor();
+  const source = page.locator('.nav-file-title[data-path="Note.md"]');
+  const a = await source.boundingBox(), b = await page.locator(".mgc-panel:visible").boundingBox();
+  assert(a && b);
+  // Start inside the explorer before entering a separate browsing context.
+  await page.mouse.move(a.x+55,a.y+8);
+  await page.mouse.down();
+  await page.mouse.move(a.x+90,a.y+9,{steps:8});
+  await page.locator(".mg-note-drop:visible").waitFor();
+  await page.mouse.move(b.x+b.width/2,b.y+b.height/2,{steps:15});
+  await page.mouse.up();
+  await waitFor(async () => await count("Archive.mgcanvas") === before + 1);
+  const archive = await readFile(join(vault,"Archive.mgcanvas"));
+  assert(isProjectArchive(archive));
+  const result = await read("Archive.mgcanvas");
+  assert(JSON.stringify(result.document).includes("[[Note.md]]"));
+  console.log("Rename, explorer drag and ZIP reopen passed");
+  const setTheme = theme => page.evaluate(async theme => {
+    const plugin = window.app.plugins.plugins["map-it-out"];
+    plugin.settings.theme = theme;
+    await plugin.preferences();
+  },theme);
+  for (const theme of ["dark","light"]) {
+    await setTheme(theme);
+    await frame.locator('html[data-workspace-theme="' + theme + '"]').waitFor({state:"attached"});
+  }
+  console.log("Theme updates passed");
+  await activate(1);
+  await loaded();
+  assert(await command("export-canvas"));
+  await page.waitForFunction(() => window.app.workspace.getActiveFile()?.path === "Plan.canvas");
+  assert.equal(JSON.parse(await readFile(join(vault,"Plan.canvas"),"utf8")).nodes.length,2);
+  assert(await command("import-canvas"));
+  await waitFor(async () => await count("Plan 2.mgcanvas") === 2);
+  await loaded();
+  assert.equal(await count("Plan.mgcanvas"),2);
+  console.log("JSON Canvas copies passed");
+} catch (error) {
+  if (page && !page.isClosed()) console.error(await page.evaluate(() => ({
+    md:document.querySelector(".workspace-leaf.mod-active .view-content")?.innerText?.slice(0,200),
+    embeds:Array.from(document.querySelectorAll(".internal-embed,.mg-board-embed"), el => el.outerHTML.slice(0,260)),
+    status:document.querySelector(".mgc-status")?.textContent,
+    messages:Array.from(document.querySelectorAll(".notice"), el => el.textContent?.slice(0,200)),
+    modals:Array.from(document.querySelectorAll(".modal-title"), el => el.textContent),
+  })).catch(() => ""));
+  throw error;
+} finally {
+  if (browser) {
+    await Promise.race([browser.newBrowserCDPSession().then(session => session.send("Browser.close")).catch(() => {}), delay(1200)]);
+    await browser.close();
+  }
+  for (let i=0; i<30 && child.exitCode === null; i++) await delay(100);
+  if (child.exitCode === null) child.kill();
+  await rm(base,{recursive:true,force:true,maxRetries:5,retryDelay:200});
+}

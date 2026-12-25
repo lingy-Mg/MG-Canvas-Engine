@@ -92,7 +92,7 @@ export function WorkspaceApp({source}:{source:WorkspaceSource}){
       {desktop&&<DesktopWorkspaceChrome/>}
       {!android&&<ZenToolbar desktop={desktop}/>}
       {desktop&&<DesktopOnboarding/>}
-      {!native&&!desktop&&<WorkspaceHeader android={android} onPreview={source.kind==="local"?source.portable?.preview:undefined}/>}
+      {!native&&!desktop&&<WorkspaceHeader android={android} portable={source.kind==="local"?source.portable:undefined}/>}
       {!native&&<LayersPanel/>}
       <CanvasViewport bind={bind}>
         {(native||desktop)&&<NativeCanvasControls floatingSettings={!desktop}/>}

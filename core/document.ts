@@ -795,7 +795,7 @@ export function assertDocument(input: unknown): asserts input is BoardDocument {
 export function readDocument(input: unknown): ValidatedDocument {
   // Earlier standalone Gantt previews used v9, since assigned to interactive controls.
   if(isRecord(input)&&input.schemaVersion===9&&isRecord(input.objects)&&Object.values(input.objects).some(o=>isRecord(o)&&o.kind==="gantt")){
-    const upgraded={...input,schemaVersion:13};
+    const upgraded:Record<string,unknown>={...input,schemaVersion:13};
     for(const key of ["flowGroups","layerLocks"])if(isRecord(input[key]))upgraded[key]={...input[key],baseVersion:13};
     input=upgraded;
   }

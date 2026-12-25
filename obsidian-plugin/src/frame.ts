@@ -1,0 +1,181 @@
+import type {BoardSnapshot, FromBoard, ToBoard} from "./protocol.ts";
+import {unpack} from "./assets.ts";
+
+declare const __WORKBENCH_GZIP__: string;
+
+// Inflate only when a board is first displayed. One in-flight decode is shared
+// across leaves. No file contents or vault paths are interpolated into HTML.
+let workbench: Promise<Blob> | undefined;
+
+interface Options {
+  dark: boolean;
+  preview: boolean;
+  title?: string;
+  onChange?: (revision: number) => void;
+  onSave?: () => void;
+  onOpen?: (link: string) => void;
+  onMarkdown?: (title: string, text: string) => void;
+  onError?: (message: string) => void;
+  onReady?: () => void;
+}
+
+interface Pending {
+  resolve: (snapshot: BoardSnapshot) => void;
+  reject: (reason: Error) => void;
+  timer: number;
+}
+
+export class BoardFrame {
+  readonly iframe: HTMLIFrameElement;
+  private readonly win: Window;
+  private port?: MessagePort;
+  private url?: string;
+  private serial = 0;
+  private pending = new Map<number, Pending>();
+  private detach?: MutationObserver;
+  private closed = false;
+  private exporting = false;
+  private loaded = false;
+  private startup: number;
+  private options: Options;
+
+  constructor(container: HTMLElement, data: ArrayBuffer, options: Options) {
+    this.options = {...options};
+    const doc = container.ownerDocument;
+    this.win = doc.defaultView!;
+    const frame = this.iframe = doc.createElement("iframe");
+    frame.className = "mgc-frame";
+    frame.title = options.title || "图个明白";
+    frame.setAttribute("sandbox", options.preview ? "allow-scripts" : "allow-scripts allow-downloads");
+    this.startup = this.win.setTimeout(() => this.fail("画板加载超时，请重新打开。"), 60000);
+    this.win.addEventListener("message", this.connect);
+    container.appendChild(frame);
+    (workbench ??= unpack(__WORKBENCH_GZIP__, "text/html;charset=utf-8")).then(html => {
+      if (!this.closed) frame.src = this.url = URL.createObjectURL(html);
+    }).catch(error => this.fail(String(error)));
+    this.initial = data;
+  }
+
+  private initial?: ArrayBuffer;
+  // Use the leaf's own window (including pop-outs) and accept one private port
+  // from this opaque-origin frame. Never route requests by filename.
+  private connect = (event: MessageEvent) => {
+    if (this.closed || this.port || !event.source || event.source !== this.iframe.contentWindow ||
+        event.data?.type !== "mg-connect" || event.ports.length !== 1) return;
+    this.win.removeEventListener("message", this.connect);
+    this.port = event.ports[0];
+    this.port.onmessage = event => this.receive(event.data);
+  };
+
+  private receive(msg: FromBoard) {
+    if (this.closed || !msg) return;
+    const opts = this.options;
+    if (msg.type === "ready" && this.initial) {
+      this.send({type:"load", data:this.initial, preview:opts.preview, dark:opts.dark, title:opts.title});
+      this.initial = undefined;
+    } else if (msg.type === "loaded") {
+      this.win.clearTimeout(this.startup);
+      this.loaded = true;
+      opts.onReady?.();
+    } else if (msg.type === "error") {
+      const pending = msg.id != null && this.take(msg.id);
+      if (pending) pending.reject(new Error(msg.message));
+      else if (!this.loaded) this.fail(msg.message);
+      else { this.exporting = false; opts.onError?.(msg.message); }
+    } else if (this.loaded && msg.type === "open" && typeof msg.link === "string") {
+      if (!opts.preview || !msg.link) opts.onOpen?.(msg.link);
+    } else if (this.loaded && !opts.preview) {
+      switch (msg.type) {
+        case "changed":
+          if (Number.isSafeInteger(msg.revision) && msg.revision > 0) opts.onChange?.(msg.revision);
+          break;
+        case "save": opts.onSave?.(); break;
+        case "snapshot": {
+          const pending = this.take(msg.id);
+          if (!pending) break;
+          if (!Number.isSafeInteger(msg.revision) || msg.revision < 0 ||
+              Object.prototype.toString.call(msg.data) !== "[object ArrayBuffer]" || !msg.data.byteLength)
+            pending.reject(new Error("画板快照无效。"));
+          else pending.resolve({revision:msg.revision, data:msg.data});
+          break;
+        }
+        case "markdown":
+          if (this.exporting && typeof msg.title === "string" && typeof msg.text === "string") {
+            this.exporting = false;
+            opts.onMarkdown?.(msg.title, msg.text);
+          }
+          break;
+      }
+    }
+  }
+
+  private take(id: number) {
+    const pending = this.pending.get(id);
+    if (pending) {
+      this.pending.delete(id);
+      this.win.clearTimeout(pending.timer);
+      if (!this.pending.size) this.detach?.disconnect();
+    }
+    return pending;
+  }
+
+  private send(message: ToBoard) {
+    this.port?.postMessage(message);
+  }
+
+  snapshot(flush = false): Promise<BoardSnapshot> {
+    if (!this.loaded || this.closed || this.options.preview || !this.iframe.isConnected)
+      return Promise.reject(new Error("画板编辑器未连接。"));
+    return new Promise((resolve, reject) => {
+      const id = ++this.serial;
+      const timer = this.win.setTimeout(() => {
+        this.take(id)?.reject(new Error("画板保存超时。"));
+      }, 60000);
+      this.pending.set(id, {resolve, reject, timer});
+      // A tab can be detached between the save request and its response.
+      // Reject immediately so the owner can use its last captured revision.
+      this.detach ??= new MutationObserver(() => {
+        if (!this.iframe.isConnected)
+          for (const key of this.pending.keys()) this.take(key)?.reject(new Error("画板已关闭。"));
+      });
+      this.detach.observe(this.iframe.ownerDocument.body, {childList:true, subtree:true});
+      this.send({type:"snapshot", id, flush});
+    });
+  }
+
+  saved(revision:number, message:string) { this.send({type:"saved", revision, message}); }
+  theme(dark:boolean) {
+    this.options.dark = dark;
+    this.send({type:"theme", dark});
+  }
+  rename(title:string) {
+    this.iframe.title = this.options.title = title;
+    this.send({type:"rename", title});
+  }
+  note(link:string, x = this.iframe.clientWidth / 2, y = this.iframe.clientHeight / 2) {
+    if (this.loaded && !this.options.preview) this.send({type:"note", link, x, y});
+  }
+  markdown() {
+    if (!this.loaded || this.options.preview) return;
+    this.exporting = true;
+    this.send({type:"markdown"});
+  }
+
+  private fail(message:string) {
+    if (this.closed) return;
+    this.destroy();
+    this.options.onError?.(message);
+  }
+
+  destroy() {
+    this.closed = true;
+    this.initial = undefined;
+    this.win.clearTimeout(this.startup);
+    this.win.removeEventListener("message", this.connect);
+    for (const id of this.pending.keys()) this.take(id)?.reject(new Error("画板已关闭。"));
+    this.port?.close();
+    this.port = undefined;
+    this.iframe.remove();
+    if (this.url) URL.revokeObjectURL(this.url);
+  }
+}
