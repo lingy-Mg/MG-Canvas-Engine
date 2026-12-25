@@ -58,6 +58,7 @@ function frameContent(tool:PlacementTool,styles:CreationStyles,plain:boolean){
 }
 
 export class PlacementPreview{
+  get opacity(){return this.enabled?Number(this.frame.style.opacity):0;}
   color:string=defaultStickyFill;
   private styles:CreationStyles={};
   setDefaults(styles:CreationStyles){

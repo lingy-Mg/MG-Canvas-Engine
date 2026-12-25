@@ -5,6 +5,7 @@ import {createPortal} from "react-dom";
 import {creationSections,orderedTools,phoneTools} from "../dock-preferences.ts";
 import {Control,useView,useWorkspace} from "./Controls.tsx";
 import {ConnectorTools} from "./ConnectorTools.tsx";
+import {StickerPanel} from "./StickerPanel.tsx";
 import {DockRail,InkSwatches,PaperSwatches,useActiveDock} from "./DockPalettes.tsx";
 import {defaultPenColor} from "../ink-toolbar.ts";
 import {gridColumnChoices} from "../mind-structure-options.ts";
@@ -243,7 +244,11 @@ export function ToolDock({phoneMenus=false}:{phoneMenus?:boolean}){
       <Control as="button" id="shape-triangle" className="tool" type="button"><svg className="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#glyph-triangle"/></svg><span>{tr("三角形")}</span></Control>
       <Control as="button" id="shape-line" className="tool" type="button"><svg className="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#glyph-line"/></svg><span>{tr("自由直线")}</span></Control>
       <Control as="button" id="shape-arrow" className="tool" type="button"><svg className="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#glyph-arrow"/></svg><span>{tr("箭头")}</span></Control>
+      <Control as="button" id="shape-stickers" className="tool" type="button" aria-controls="sticker-picker" aria-expanded={false}>
+        <svg className="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#glyph-sticker"/></svg><span>{tr("贴画")}</span>
+      </Control>
     </Control>
+    <StickerPanel/>
     <Control as="div" id="ink-tools" deferChildren className="tool-strip secondary-tools ink-tools" role="group" aria-label={tr("手写工具设置")} hidden>
       <Control as="button" id="ink-pen" className="tool ink-tool" type="button" title={tr("普通笔")} aria-label={tr("普通笔")} aria-pressed="true"><svg aria-hidden="true" viewBox="0 0 24 24"><use href="#glyph-ink-pen"/></svg></Control>
       <Control as="button" id="ink-highlighter" className="tool ink-tool" type="button" title={tr("荧光笔")} aria-label={tr("荧光笔")} aria-pressed="false"><svg aria-hidden="true" viewBox="0 0 24 24"><use href="#glyph-marker"/></svg></Control>

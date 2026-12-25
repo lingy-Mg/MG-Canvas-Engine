@@ -61,6 +61,7 @@ function controlEvents(ui:WorkspaceUI){
 declare const __DESKTOP_LAYOUT__:boolean;
 
 export class WorkspaceUI {
+  readonly stickers=new ViewState<import("../sticker-tool.ts").StickerView|undefined>(undefined);
   readonly mode=new ViewState(readMode());
   readonly compactSettings=new ViewState<HTMLElement|undefined>(undefined);
   lite=()=>this.mode.read()==="lite";

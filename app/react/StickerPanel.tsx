@@ -1,0 +1,201 @@
+import {useEffect,useLayoutEffect,useMemo,useRef,useState} from "react";
+import {allocateId} from "../../core/id.ts";
+import {emptyStickers,StickerEditError,stickerSets,ungroupedStickers,type StickerSet} from "../../features/sticker-library.ts";
+import {loadStickers,saveStickers} from "../../platform/sticker-store.ts";
+import {tr,language} from "../i18n.ts";
+import {builtInStickers,type Sticker} from "../stickers.ts";
+import type {StickerView} from "../sticker-tool.ts";
+import {useView,useWorkspace} from "./Controls.tsx";
+import {GroupChoice,Icon,NameDialog,StickerDialog,StickerImage,type StickerActions} from "./StickerControls.tsx";
+import {StickerManager} from "./StickerManager.tsx";
+import {StickerUpload} from "./StickerUpload.tsx";
+
+type Tab=StickerSet|"recent"|"favorites"|"mine";
+type Dialog="upload"|"manage"|"new"|"quick"|"join";
+const preference="mg-canvas:sticker-picker";
+function readPreferences(){
+  const fallback={tab:"faces" as Tab,group:"",words:true};
+  try{
+    const value=JSON.parse(localStorage.getItem(preference)??"null");
+    if(value&&["recent","favorites","faces","office","study","mine"].includes(value.tab)&&
+      typeof value.group==="string"&&typeof value.words==="boolean")return {tab:value.tab as Tab,group:String(value.group),words:Boolean(value.words)};
+  }catch{/* Storage can be disabled for embedded editors. */}
+  return fallback;
+}
+export function StickerPanel(){
+  const view=useView(useWorkspace().stickers);
+  return view?<Picker view={view}/>:null;
+}
+
+function Tile({item,view,favorite,more}:{item:Sticker;view:StickerView;favorite:boolean;more:()=>void}){
+  const press=useRef<{id:number;x:number;y:number;at:number;dragging:boolean}|undefined>(undefined);
+  const skip=useRef(false);
+  const {tool}=view;
+  return <div className="st-tile" data-sticker={item.id} onContextMenu={e=>{e.preventDefault();skip.current=true;more();}}>
+    <button type="button" className="st-card" aria-label={item.name} title={item.name}
+      onPointerDown={e=>{
+        if(e.button!==0||!e.isPrimary)return;
+        press.current={x:e.clientX,y:e.clientY,id:e.pointerId,at:e.timeStamp,dragging:false};
+        skip.current=false;e.currentTarget.setPointerCapture(e.pointerId);
+      }}
+      onPointerMove={e=>{
+        const p=press.current;
+        if(!p||e.pointerId!==p.id)return;
+        if(Math.hypot(e.clientX-p.x,e.clientY-p.y)>6)p.dragging=true;
+        if(p.dragging){skip.current=true;tool.drag(item,e.clientX,e.clientY);}
+      }}
+      onLostPointerCapture={e=>{
+        if(e.pointerId===press.current?.id){press.current=undefined;tool.hidePreview();}
+      }}
+      onPointerUp={e=>{
+        const p=press.current;
+        if(e.pointerId!==p?.id)return;
+        press.current=undefined;
+        if(p.dragging)tool.drag(item,e.clientX,e.clientY,true);
+        else if(e.timeStamp-p.at>550){skip.current=true;more();}
+      }}
+      onClick={e=>{if(!skip.current||!e.detail)tool.show(item);}}>
+      <StickerImage item={item}/>{!item.words&&<span>{item.name}</span>}
+    </button>
+    {favorite&&<span className="st-fav"><Icon name="sticker-starred"/></span>}
+    <button type="button" className="st-icon st-more" aria-label={item.name+" · "+tr("更多")} onClick={more}><Icon name="more"/></button>
+  </div>;
+}
+
+function Picker({view}:{view:StickerView}){
+  const {tool,armed,repeat}=view;
+  const panel=useRef<HTMLDivElement>(null);
+  const [last]=useState(readPreferences);
+  const [library,setLibrary]=useState(emptyStickers);
+  const [tab,setTab]=useState(last.tab),[group,setGroup]=useState(last.group),[words,setWords]=useState(last.words);
+  const [query,setQuery]=useState(""),[dialog,setDialog]=useState<Dialog>();
+  const [selected,select]=useState<Sticker>(),[busy,setBusy]=useState(false),[error,setError]=useState("");
+  const locale=language(),presets=useMemo(()=>builtInStickers(words),[words,locale]);
+  const items=useMemo(()=>new Map<string,Sticker>([...presets.map(p=>p.sticker),...library.uploads].map(s=>[s.id,s])),[presets,library.uploads]);
+  const current=library.groups.find(g=>g.id===group);
+  const scope=current?.id??(group==="ungrouped"?group:"");
+  useEffect(()=>{
+    try{localStorage.setItem(preference,JSON.stringify({tab,group,words}));}catch{/* Session only. */}
+  },[tab,group,words]);
+  useEffect(()=>{
+    if(armed)return;
+    let mounted=true;
+    const reload=()=>loadStickers().then(data=>{if(mounted)setLibrary(data);},()=>{
+      if(mounted)setError(tr("无法读取本机贴画库，仍可使用内置贴画"));
+    });
+    void reload();
+    window.addEventListener("focus",reload);
+    return ()=>{mounted=false;window.removeEventListener("focus",reload);};
+  },[armed]);
+  useLayoutEffect(()=>{
+    const node=panel.current,anchor=document.getElementById("shape-stickers"),bar=document.getElementById("shape-palette");
+    if(!node||!anchor||!bar||!node.offsetParent)return;
+    const parent=node.offsetParent;
+    function position(){
+      const box=parent.getBoundingClientRect(),button=anchor!.getBoundingClientRect(),strip=bar!.getBoundingClientRect();
+      const above=strip.top-box.top>box.bottom-strip.bottom;
+      const gap=above?box.bottom-strip.top+8:strip.bottom-box.top+8;
+      const center=button.left-box.left+button.width/2;
+      const compact=box.height-gap<315;
+      Object.assign(node!.style,{
+        left:Math.max(8,Math.min(center-node!.offsetWidth/2,box.width-node!.offsetWidth-8))+"px",
+        top:compact||above?"auto":gap+"px",bottom:compact?"8px":above?gap+"px":"auto",
+        maxHeight:(compact?box.height-16:box.height-gap-10)+"px",
+      });
+    }
+    position();
+    const observer=new ResizeObserver(position);
+    observer.observe(bar);observer.observe(parent);bar.addEventListener("scroll",position);
+    return ()=>{observer.disconnect();bar.removeEventListener("scroll",position);};
+  },[!!armed]);
+  const actions:StickerActions={library,items,error,busy,edit:async(action,files)=>{
+    setBusy(true);setError("");
+    try{
+      const next=await saveStickers(action,files);
+      setLibrary(next);return next;
+    }catch(err){
+      setError(err instanceof StickerEditError?
+        err.message==="duplicate-group"?tr("分组名称已存在"):err.message==="duplicate-image"?tr("已有相同的图片"):
+        err.message==="name"?tr("请填写名称"):tr("贴画库已变更，请重新打开"):
+        tr("无法保存贴画库，请检查本机可用空间"));
+    }finally{setBusy(false);}
+  }};
+  const open=(next?:Dialog)=>{setError("");setDialog(next);};
+  const navigate=(key:Tab,id=group)=>{setTab(key);setGroup(id);setQuery("");open();};
+  const personal=(id:string)=>navigate("mine",id);
+  const toggle=<label className="st-switch"><input type="checkbox" role="switch" checked={repeat}
+    onChange={()=>tool.show(armed,!repeat)}/><i/>{tr("连续贴")}</label>;
+  if(armed)return <div id="sticker-armed" data-sticker-ui="" className="tool-strip secondary-tools sticker-armed">
+    <button type="button" className="st-current" aria-label={tr("更换贴画")} onClick={()=>tool.show()}>
+      <StickerImage item={armed}/><span>{armed.name}</span><Icon name="chevron"/>
+    </button>{toggle}
+    <button type="button" className="st-flat" onClick={()=>tool.close()}><Icon name="check"/>{tr("完成")}</button>
+  </div>;
+  const labels={recent:tr("最近"),favorites:tr("收藏"),faces:tr("表情"),office:tr("办公"),study:tr("学习"),mine:tr("我的")};
+  const search=query.trim().toLowerCase(),match=(s:string)=>s.toLowerCase().includes(search);
+  const matchingGroups=search?new Set(library.groups.filter(g=>match(g.name)).flatMap(g=>g.items)):undefined;
+  const ids=search?[...items.values()].filter(s=>match(s.name)||match(s.keywords??"")||matchingGroups?.has(s.id)||
+    presets.some(p=>p.sticker===s&&match(labels[p.group]))).map(s=>s.id):
+    tab==="mine"?current?.items??(scope?ungroupedStickers(library):library.uploads.map(s=>s.id)):
+    tab==="recent"||tab==="favorites"?library[tab]:stickerSets[tab];
+  const favorites=new Set(library.favorites);
+  const phrases=presets.filter(p=>p.group!=="faces").some(p=>ids.some(id=>id===p.sticker.id));
+  const empty=search?tr("没有找到贴画"):tab==="favorites"?tr("长按或右键点贴画即可收藏"):
+    tab==="recent"?tr("用过的贴画会显示在这里"):tr("还没有贴画");
+  return <>
+    <div id="sticker-picker" ref={panel} data-sticker-ui="" role="region" aria-label={tr("贴画")}
+      onKeyDown={e=>{
+        e.stopPropagation();
+        if(e.key==="Escape"&&!e.nativeEvent.isComposing){if(query)setQuery("");else tool.close();}
+      }}>
+      <header><h2><Icon name="sticker"/>{tr("贴画")}</h2>{toggle}
+        <button type="button" className="st-icon" aria-label={tr("关闭")} onClick={()=>tool.close()}><Icon name="close"/></button>
+      </header>
+      <div className="st-search">
+        <label><Icon name="search"/><input type="search" value={query} placeholder={tr("搜索贴画或分组")}
+          aria-label={tr("搜索贴画或分组")} onChange={e=>setQuery(e.target.value)}/></label>
+        <button type="button" onClick={()=>open("upload")}><Icon name="upload"/>{tr("上传")}</button>
+        <button type="button" onClick={()=>open("manage")}><Icon name="sticker-manage"/>{tr("管理")}</button>
+      </div>
+      <div className="st-tabs" role="group" aria-label={tr("贴画分类")}>
+        {(Object.keys(labels) as Tab[]).map(key=><button key={key} type="button" aria-pressed={!search&&key===tab}
+          onClick={()=>navigate(key)}>
+          {key==="recent"&&<Icon name="history"/>}{key==="favorites"&&<Icon name="sticker-starred"/>}{labels[key]}
+        </button>)}
+      </div>
+      {!search&&tab==="mine"&&<div className="st-destination">
+        <select aria-label={tr("我的分组")} value={scope} onChange={e=>setGroup(e.target.value)}>
+          <option value="">{tr("我上传的")}</option><option value="ungrouped">{tr("未分组")}</option>
+          {library.groups.map(g=><option key={g.id} value={g.id}>{g.name}</option>)}
+        </select>
+        <button className="st-flat" type="button" onClick={()=>open("new")}><Icon name="plus"/>{tr("新建分组")}</button>
+      </div>}
+      {error&&!dialog&&<p className="st-error" role="alert">{error}</p>}
+      <div className="st-grid" key={search+"."+tab+"."+scope}>
+        {ids.map(id=>{
+          const item=items.get(id);
+          return item&&<Tile key={id} item={item} view={view} favorite={favorites.has(id)} more={()=>{select(item);open("quick");}}/>;
+        })}
+        {!ids.length&&<div className="st-empty">{empty}
+          {!search&&tab==="mine"&&<button className="st-flat" type="button" onClick={()=>open("upload")}><Icon name="upload"/>{tr("上传贴画")}</button>}
+        </div>}
+      </div>
+      <footer><span>{tr("点选后再点画布，或直接拖入")}</span>
+        {phrases&&<label><input type="checkbox" checked={words} onChange={()=>setWords(!words)}/>{tr("带文字")}</label>}
+      </footer>
+    </div>
+    {dialog==="upload"&&<StickerUpload actions={actions} target={tab==="mine"&&current?current.id:""} done={personal} close={()=>open()}/>}
+    {dialog==="manage"&&<StickerManager actions={actions} initial={tab==="mine"?scope||"uploads":tab==="favorites"?tab:"presets"} close={()=>open()}/>}
+    {dialog==="new"&&<NameDialog title={tr("新建分组")} busy={busy} error={error} close={()=>open()}
+      accept={async name=>{const id=allocateId("album");if(await actions.edit({kind:"addGroup",id,name}))personal(id);}}/>}
+    {dialog==="quick"&&selected&&<StickerDialog title={selected.name} icon="sticker" kind="prompt" busy={busy} error={error} close={()=>open()}>
+      <div className="st-choice">
+        <button type="button" disabled={busy} onClick={async()=>{
+          if(await actions.edit({kind:"favorite",ids:[selected.id],on:!favorites.has(selected.id)}))open();
+        }}><Icon name="sticker-starred"/>{favorites.has(selected.id)?tr("取消收藏"):tr("收藏")}</button>
+        <button type="button" onClick={()=>open("join")}><Icon name="sticker-folder"/>{tr("加入分组")}</button>
+      </div>
+    </StickerDialog>}
+    {dialog==="join"&&selected&&<GroupChoice actions={actions} ids={[selected.id]} done={personal} close={()=>open()}/>}
+  </>;
+}

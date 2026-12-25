@@ -140,6 +140,17 @@ function imagePlacement(asset:ImageAsset,size:ImagePlacementSize="fit"){
 export function importStandalone<T>(options:ImageImport<T>,size?:ImagePlacementSize){
   return importImageAsset(options,"导入独立图片",asset=>({...newStandaloneImage(asset,options.at,size),...options.editor.creationStyles.image}));
 }
+// A sticker is an ordinary image. Fit its longest side and center it on the
+// pointer, regardless of the preferred size or rectangular shadow for photos.
+export const stickerSize=144;
+export function importSticker<T>(options:ImageImport<T>){
+  return importImageAsset(options,"放置贴画",asset=>{
+    const scale=stickerSize/Math.max(asset.pixelWidth,asset.pixelHeight);
+    const width=asset.pixelWidth*scale,height=asset.pixelHeight*scale;
+    return gridBox<ImageObject>({kind:"image",id:draftId("image"),assetId:asset.id,width,height,rotation:0,shadow:false,
+      at:{x:options.at.x-width/2,y:options.at.y-height/2}});
+  });
+}
 export function newStandaloneImage(asset:ImageAsset,at:Point,size?:ImagePlacementSize):ImageObject{
   return gridBox({kind:"image",id:draftId("image"),assetId:asset.id,at,...imagePlacement(asset,size)});
 }
