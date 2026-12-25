@@ -771,6 +771,201 @@ def placement(page):
     assert pdf(page, "auto-tall-mono", 1, (210, 297), mono=True, **opts) == original
 
 
+def board_detail():
+    return dict(format="mg-canvas.project",version=3,id="details",objects=[
+        dict(card("Roomy",20,20),labelFontSize=16,strokeWidth=2,width=240,height=84),
+        dict(card("TwoLines",360,20),label="保留\n两行",strokeWidth=2,labelFontSize=16,height=84,rotation=.12),
+        dict(card("Tight",610,20),label="会议室预约清单",width=130,labelFontSize=16),
+        dict(id="wire",kind="connector",routing="straight",label="Check",strokeWidth=2,linePattern="dashed",**{
+            "from":dict(kind="free",point=dict(x=10,y=190)),"to":dict(kind="free",point=dict(x=760,y=190))}),
+        dict(id="plain",kind="text",at=dict(x=20,y=260),width=240,height=68,heightMode="fixed",text="Text",fontSize=16),
+        dict(id="card",kind="shape",at=dict(x=315,y=258),width=415,height=170,content=dict(kind="markdown",fontSize=16),
+             label="**重点** 保留原始分行\n\n[资料](https://example.org)\n\n---\n\n测试内容"),
+        dict(table(3,2),at=dict(x=20,y=380),rotation=-.09),
+        dict(id="ink",kind="ink",brushVersion=1,at=dict(x=5,y=570),baseWidth=2,color="#334477",samples=[[0,0,.12],[54,-32,.4],[104,8,.9]]),
+        dict(id="path",kind="path",at=dict(x=210,y=557),vertices=[dict(x=0,y=0),dict(x=120,y=20)],closed=False,stroke="#123456",strokeWidth=2)
+    ])
+
+
+def detail_samples(page):
+    def data():
+        return page.locator(".print-sheet").first.evaluate("""el=>({
+          box:el.querySelector('svg').getAttribute('viewBox'),
+          frames:[...el.querySelectorAll('rect[stroke]')].map(r=>[r.x.baseVal.value,r.y.baseVal.value,
+                  r.width.baseVal.value,r.height.baseVal.value]),
+          labels:[...el.querySelectorAll('tspan')].map(t=>t.textContent),
+          dash:el.querySelector('[stroke-dasharray]').getAttribute('stroke-dasharray'),
+          pressure:el.querySelector('path[opacity="1"]').getAttribute('d'),
+          scale:[...el.querySelectorAll('[data-paper-scale]')].map(t=>[t.textContent,+t.dataset.paperScale])
+        })""")
+
+    def sizes(name):
+        with pymupdf.open(OUT / (name+".pdf")) as doc:
+            page = doc[0]
+            fonts = {s["text"].strip():s["size"] for b in page.get_text("dict", flags=pymupdf.TEXTFLAGS_TEXT)["blocks"]
+                     for ln in b["lines"] for s in ln["spans"]}
+            strokes = [path["width"]*25.4/72 for path in page.get_drawings() if path.get("color")]
+            return fonts, max(strokes)
+
+    load(page, board_detail())
+    read = "async()=>(await mgCanvasTools.callTool('canvas_read')).structuredContent"
+    before = page.evaluate(read)
+    page.keyboard.press("Control+p")
+    ready(page)
+    assert page.is_checked("#print-enhance")
+    page.click("#print-mode [value=tiles]")
+    page.select_option("#print-ratio", label="50%")
+    ready(page)
+    adjusted = data()
+    color = pdf(page, "detail-enhanced", 1)
+    # Text stays searchable and the two original lines stay on separate baselines.
+    enhanced, weight = sizes("detail-enhanced")
+    assert 7.96 < enhanced["Roomy"] < 8.04 and 7.96 < enhanced["Text"] < 8.04
+    assert "保留" in enhanced and "两行" in enhanced
+    assert enhanced["会议室预约清单"] < 6.2 and .365 < weight < .385
+    assert enhanced["1C01"] > 5.8 and enhanced["重点"] > 6.3
+    assert page.locator("#print-pages [data-paper-box]").evaluate_all("""els=>els.every(el=>{
+        const [x,y,w,h]=el.dataset.paperBox.split(' ').map(Number);
+        if(!el.dataset.paperScale)return true;
+        const b=el.getBBox(), m=el.parentElement.getCTM().inverse().multiply(el.getCTM());
+        return b.x*m.a+m.e>=x-.3 && b.y*m.d+m.f>=y-.3 &&
+            (b.x+b.width)*m.a+m.e<=x+w+.3 && (b.y+b.height)*m.d+m.f<=y+h+.3;
+    })""")
+    page.click("#print-more")
+    page.click("#print-style [value=mono]")
+    assert pdf(page, "detail-mono", 1, mono=True) == color
+    page.uncheck("#print-enhance")
+    ready(page)
+    original = data()
+    assert not original["scale"]
+    for key in ("box", "frames", "labels"):
+        assert adjusted[key] == original[key]
+    assert original["dash"] != adjusted["dash"] and original["pressure"] != adjusted["pressure"]
+    pdf(page, "detail-original", 1, mono=True)
+    normal, normal_weight = sizes("detail-original")
+    assert 5.95 < normal["Roomy"] < 6.05 and .26 < normal_weight < .27
+    page.check("#print-enhance")
+    page.click("#print-style [value=color]")
+    assert pdf(page, "detail-reset", 1) == color
+    # Manual tiling uses the unadjusted minimum (3.75 pt at 50%) too.
+    assert "8 pt" in page.inner_text("#print-larger")
+    page.click("#print-larger")
+    ready(page)
+    assert page.input_value("#print-ratio") == "107%"
+    assert not page.inner_text("#print-tip") and page.is_hidden("#print-larger")
+    page.click("#print-close")
+    page.wait_for_selector("#print-dialog", state="detached")
+    after = page.evaluate(read)
+    assert (before["revision"], before["objects"]) == (after["revision"], after["objects"])
+
+
+def controls(page):
+    project = json.loads((OUT / "controls.mgcanvas").read_bytes())
+    load(page, project)
+    page.keyboard.press("Control+p")
+    ready(page)
+    page.click("#print-mode [value=tiles]")
+    page.select_option("#print-ratio", label="50%")
+    color = pdf(page, "controls", 1)
+    count = len(project["objects"])-1
+    assert page.locator("text[data-paper-box][data-paper-scale]").count() == count
+    assert "60" in color[0][0] and "12" in color[0][0]
+    page.click("#print-style [value=mono]")
+    assert pdf(page, "controls-mono", 1, mono=True) == color
+    assert page.locator(".paper-track").evaluate("e=>getComputedStyle(e).strokeDasharray!=='none'")
+
+
+def readable_tiles(page):
+    # Two distant objects force more than four sheets.
+    objects = [dict(card("First",0,0),labelFontSize=16),dict(card("Last",6760,0),labelFontSize=16)]
+    load(page, dict(format="mg-canvas.project", version=3, id="readable", objects=objects))
+    page.keyboard.press("Control+p")
+    ready(page)
+    assert "8 pt" in page.inner_text("#print-larger")
+    page.click("#print-larger")
+    ready(page)
+    assert page.input_value("#print-ratio") == "67%"
+    assert not page.inner_text("#print-tip")
+    assert page.locator(".print-sheet:not(.skip)").count() == 2
+    readable = pdf(page,"readable",2)
+    assert "First" in readable[0][0] and "Last" in readable[1][0]
+    page.locator(".print-sheet input").last.uncheck()
+    page.uncheck("#print-enhance")
+    ready(page)
+    assert page.locator(".print-sheet:not(.skip)").count() == 1
+
+
+def agenda(page, calendar=False):
+    source = dict(format="mg-canvas.project",version=3,id="calendar",
+                  objects=[dict(kind="calendar",id="month",at=dict(x=0,y=0),month="2026-12",
+                                entries={"2026-12-03":"场地踏勘","2026-12-12":"志愿者培训"})]) if calendar else "Canvas-Gantt"
+    load(page, source)
+    page.keyboard.press("Control+p")
+    ready(page)
+    page.click("#print-mode [value=tiles]")
+    page.select_option("#print-ratio",label="50%")
+    name = "calendar" if calendar else "gantt"
+    color = pdf(page,name,1)
+    assert page.locator("#print-pages [data-paper-width][data-paper-scale]").count()
+    assert ("场地踏勘" if calendar else "空间设计") in color[0][0]
+    page.click("#print-style [value=mono]")
+    assert pdf(page,name+"-mono",1,mono=True) == color
+    if calendar:
+        assert page.locator('#print-pages [data-paper-role=grid] rect.paper-ink').count()>=10
+    else:
+        values=page.locator('#print-pages [data-paper-role=value] rect')
+        assert values.count()>4 and values.evaluate_all("es=>es.every(e=>getComputedStyle(e).fill==='rgb(0, 0, 0)')")
+
+
+def seam_type(page):
+    # A wide drawing centers the middle label in the 5 mm shared strip.
+    objects = [dict(card(name,x,0),labelFontSize=16) for name,x in
+               [("Left",0),("Join",1500),("Right",3000)]]
+    load(page, dict(format="mg-canvas.project",version=3,id="seam",objects=objects))
+    page.keyboard.press("Control+p")
+    ready(page)
+    page.select_option("#print-orientation","landscape")
+    page.click("#print-mode [value=tiles]")
+    page.select_option("#print-ratio",label="50%")
+    ready(page)
+    labels=page.locator("#print-pages text").filter(has_text="Join")
+    assert labels.count()==2
+    transforms=labels.evaluate_all("els=>els.map(e=>e.getAttribute('transform'))")
+    assert transforms[0] and transforms[0]==transforms[1]
+    pdf(page,"detail-seam",2)
+    page.select_option("#print-limit","1")
+    ready(page)
+    page.click("#print-next")
+    ready(page)
+    assert labels.count()==1 and labels.get_attribute("transform")==transforms[0]
+
+
+def mixed_detail(page):
+    objects = [
+        dict(id="sheet", kind="mindmap", origin=dict(x=150,y=100), layout="right", boardTransform=dict(scale=.65,rotation=.18),
+             topics=[dict(id="topic",text="项目任务"),dict(id="sub",parentId="topic",text="评审")]),
+        dict(id="file",kind="attachment",assetId="doc",name="资料.txt",width=340,height=162,at=dict(x=480,y=30)),
+        dict(id="note",kind="shape",at=dict(x=0,y=260),width=380,height=160,content=dict(kind="sticky",fontSize=17),label="保持行距\n便签正文"),
+        dict(id="formula",kind="shape",at=dict(x=480,y=260),width=380,height=182,content=dict(kind="markdown",fontSize=16),
+             label="行内公式 $x^2+y^2$ 与正文\n\n$$\n\\frac{a+b}{c}\n$$"),
+    ]
+    load(page,dict(format="mg-canvas.project",version=3,id="mixed_detail",objects=objects,
+                   assets=[dict(id="doc",mime="application/octet-stream",byteLength=6,base64="SGVsbG8K")]))
+    page.keyboard.press("Control+p")
+    ready(page)
+    page.click("#print-mode [value=tiles]")
+    page.select_option("#print-ratio",label="50%")
+    ready(page)
+    assert page.locator("[data-paper-math]").count()==2
+    assert page.locator("[data-paper-math] path").count()>4
+    assert page.locator("#print-pages g[transform^=matrix] text").count()>=2
+    assert page.locator("#print-pages [data-paper-role=grid] rect.paper-ink").count()>=3
+    color = pdf(page, "detail-mixed", 1)
+    assert "资料" in color[0][0] and "评审" in color[0][0] and "便签正文" in color[0][0]
+    page.click("#print-style [value=mono]")
+    assert pdf(page, "detail-mixed-mono", 1, mono=True)==color
+
+
 def english_layout(page):
     page.keyboard.press("Control+p")
     page.wait_for_selector("#print-submit:enabled")
@@ -866,9 +1061,13 @@ if __name__ == "__main__":
                 assert address.startswith("http://127.0.0.1:")
                 for case in (architecture, sparse, dense, diagonal, viewport, huge_crop, crop_navigation, cell_marks, rotated_table,
                              rotated_image, partial(rotated_image, with_label=True), transparent,
-                             mixed, direct_image, pictures, placement, svg_image, partial(svg_image, styled=True)):
+                             mixed, direct_image, pictures, placement, detail_samples, controls, readable_tiles, seam_type,
+                             agenda, partial(agenda, calendar=True), svg_image, partial(svg_image, styled=True)):
                     with browser.new_context(viewport=VIEWPORT) as context:
                         exercise(context, address, case)
+                with browser.new_context(viewport=VIEWPORT) as context:
+                    context.add_init_script("localStorage.setItem('mg-canvas:latex:v1',JSON.stringify({enabled:true,packages:[]}))")
+                    exercise(context, address, mixed_detail)
                 with browser.new_context(viewport=VIEWPORT) as context:
                     context.add_init_script("localStorage.setItem('mg-canvas:workspace-mode','pro')")
                     exercise(context, address, sidebar)

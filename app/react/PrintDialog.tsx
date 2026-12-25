@@ -47,6 +47,9 @@ function PrintDialog({source}:{source:PrintSource}){
             <p id="print-scope-hint"/><button id="print-reframe" hidden>{tr("重新框选…")}</button>
           </div>
           <div className="print-field"><h2 id="print-style-label">{tr("打印样式")}</h2>
+            <label id="print-enhancement" title={tr("按纸上尺寸加固细线，在原有空间内将小字放大至约 8 pt。")}>
+              <input id="print-enhance" type="checkbox" defaultChecked/> {tr("增强小字和细线")}
+            </label>
             <div className="print-bar" id="print-style" role="group" aria-labelledby="print-style-label">
               <button value="color">{tr("彩色")}</button><button value="mono">{tr("黑白")}</button>
             </div>

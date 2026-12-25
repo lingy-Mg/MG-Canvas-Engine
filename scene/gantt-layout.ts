@@ -43,16 +43,19 @@ function draw(item:GanttObject,source:GanttObject|undefined,layout:ReturnType<ty
     for(let i=out.length-count;i<out.length;i++)out[i]={...out[i],editorOnly:true};
   }
   const pos=(x:number,y:number)=>({x:item.at.x+x*sx,y:item.at.y+y*sy});
-  function box(x:number,y:number,w:number,h:number,tone:Tone,radius=0,stroke?:Tone,shape:"rect"|"diamond"="rect"){
+  function box(x:number,y:number,w:number,h:number,tone:Tone,radius=0,stroke?:Tone,shape:"rect"|"diamond"="rect",value=false){
     if(w<=0||h<=0)return;
     out.push({kind:"box",box:{at:pos(x,y),width:w*sx,height:h*sy,rotation:0},shape,radius:radius*k,
-      fill:tone[0],darkFill:tone[1],stroke:stroke?.[0]??"transparent",darkStroke:stroke?.[1],strokeWidth:stroke?k:0});
+      fill:tone[0],darkFill:tone[1],stroke:stroke?.[0]??"transparent",darkStroke:stroke?.[1],strokeWidth:stroke?k:0,
+      ...(value?{chartRole:"value" as const}:{})});
   }
+  const barFill=(x:number,y:number,w:number,h:number,tone:Tone,radius=0)=>box(x,y,w,h,tone,radius,undefined,"rect",true);
   function text(x:number,y:number,label:string,size=13,tone:Tone=ink,weight=500,align:"left"|"center"|"right"="left",limit?:number){
     out.push({kind:"text",at:pos(x,y),text:label,size:size*k,color:tone[0],darkColor:tone[1],weight,align,maxWidth:limit&&limit*sx});
   }
   function line(points:number[][],tone:Tone=light,weight=1){
-    out.push({kind:"path",points:points.map(([x,y])=>pos(x,y)),width:weight*k,color:tone[0],darkColor:tone[1]});
+    out.push({kind:"path",points:points.map(([x,y])=>pos(x,y)),width:weight*k,color:tone[0],darkColor:tone[1],
+      ...(tone===light||tone===border?{chartRole:"grid" as const}:{})});
   }
   const short=(value:string,n:number)=>{
     const full=value.replace(/[\n\r\t]/gu," "),start=graphemePrefix(full,n);
@@ -65,7 +68,7 @@ function draw(item:GanttObject,source:GanttObject|undefined,layout:ReturnType<ty
   const progressX=width-316;
   text(progressX-26,28,plan.first?plan.first+"  —  "+plan.last:"未排期",13,muted,500,"right",206);
   box(progressX,25,88,6,border,3);
-  box(progressX,25,88*plan.progress/100,6,accent,3);
+  barFill(progressX,25,88*plan.progress/100,6,accent,3);
   text(progressX+100,28,plan.progress+"%",15,ink,700);
   text(width-114,28,plan.done+" / "+plan.total,12,muted,500,"right",56);
   box(width-94,13,78,30,heading,7,border);
@@ -144,12 +147,12 @@ function draw(item:GanttObject,source:GanttObject|undefined,layout:ReturnType<ty
     const y=yAt(i),{x,width:w,milestone}=bar,n=r.branch%branchColors.length;
     const tone=[branchColors[n],darkBars[n]],fill=[paleBars[n],dimBars[n]],edge=r.conflicts.length?alert:tone;
     if(compact){box(x,y-10,w,20,tone);continue;}
-    if(milestone)box(x,y-8,16,16,tone,0,edge,"diamond");
+    if(milestone)box(x,y-8,16,16,tone,0,edge,"diamond",true);
     else if(r.summary){
-      box(x,y-4,w,5,tone,2);box(x,y-2,4,8,tone,1);box(x+w-4,y-2,4,8,tone,1);
+      barFill(x,y-4,w,5,tone,2);barFill(x,y-2,4,8,tone,1);barFill(x+w-4,y-2,4,8,tone,1);
     }else{
       box(x,y-10,w,20,fill,5,edge);
-      box(x,y-10,w*r.progress/100,20,tone,4);
+      barFill(x,y-10,w*r.progress/100,20,tone,4);
       if(w>=28){
         for(const grip of [x+5,x+w-5])line([[grip,y-4],[grip,y+4]],
           grip<x+w*r.progress/100?paper:tone,1.5);
@@ -162,8 +165,8 @@ function draw(item:GanttObject,source:GanttObject|undefined,layout:ReturnType<ty
   }
   line([[0,bottom],[width,bottom]],border);
   text(18,bottom+22,"＋  新增任务",14,accent,600);controls(1);
-  box(219,bottom+16,12,12,muted,0,undefined,"diamond");text(238,bottom+22,"里程碑",12,muted);
-  box(311,bottom+19,21,3,muted);box(311,bottom+19,3,7,muted);box(329,bottom+19,3,7,muted);
+  box(219,bottom+16,12,12,muted,0,undefined,"diamond",true);text(238,bottom+22,"里程碑",12,muted);
+  barFill(311,bottom+19,21,3,muted);barFill(311,bottom+19,3,7,muted);barFill(329,bottom+19,3,7,muted);
   text(340,bottom+22,"汇总",12,muted);
   text(left+4,bottom+22,plan.rows.length?"拖动任务条改期    ·    拖两端调工期    ·    空白处拖出排期":"暂无任务，点「新增任务」开始排期",12,muted,500,"left",width-left-218);controls(1);
   if(plan.conflicts){text(right,bottom+22,plan.conflicts+" 项冲突   查看顺延 ›",13,alert,600,"right");controls(1);}

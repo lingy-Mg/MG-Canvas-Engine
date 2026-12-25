@@ -17,8 +17,9 @@ export function attachmentHeader(items:Primitive[],item:AttachmentObject,preview
   const nested=format==="mgcanvas",center=height/2;
   const {color,label}=format?fileStyle(format):{color:"#637287",label:/\.([a-z0-9]{1,8})$/i.exec(item.name)?.[1].toUpperCase()??"FILE"};
   const point=(x:number,y:number)=>({x:item.at.x+x,y:item.at.y+y});
-  function rect(x:number,y:number,width:number,h:number,radius:number,fill:string,darkFill=fill){
-    items.push({kind:"box",box:{at:point(x,y),width,height:h,rotation:0},shape:"rect",radius,fill,darkFill,stroke:"transparent"});
+  function rect(x:number,y:number,width:number,h:number,radius:number,fill:string,darkFill=fill,rule=false){
+    items.push({kind:"box",box:{at:point(x,y),width,height:h,rotation:0},shape:"rect",radius,fill,darkFill,stroke:"transparent",
+      ...(rule?{rule:true as const}:{})});
   }
   function line(x:number,y:number,coords:number[],ink:string,width:number,darkColor=ink){
     const points=[];
@@ -45,9 +46,9 @@ export function attachmentHeader(items:Primitive[],item:AttachmentObject,preview
     rect(x,y,30,34,7,color);
     rect(x+19,y+3,8,7,2,"#ffffff55");
     if(format==="txt"){
-      for(const dy of [14,19,24])rect(x+7,y+dy,dy===24?10:16,2,1,"#ffffff");
+      for(const dy of [14,19,24])rect(x+7,y+dy,dy===24?10:16,2,1,"#ffffff","#ffffff",true);
     }else if(format==="csv"||format==="tsv"){
-      for(const dx of [6,13,20])for(const dy of [14,20])rect(x+dx,y+dy,4,4,1,"#ffffff");
+      for(const dx of [6,13,20])for(const dy of [14,20])rect(x+dx,y+dy,4,4,1,"#ffffff","#ffffff",true);
     }else if(!format){
       line(x,y,[19,17,12,24,9,24,7,22,7,19,16,10,20,10,23,13,23,17,13,27],"#ffffff",1.8);
     }else{

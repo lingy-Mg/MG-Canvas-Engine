@@ -1,9 +1,8 @@
 import {contrastRatio,mixHexColor,labelSurface} from "../platform/theme.ts";
+import {minimumLineMm,paperStroke,smallTypePt,typeGrowth,typeRoom} from "../features/print-detail.ts";
 
 // Output targets independent of the display theme and DPI.
 const black="#000000",white="#ffffff",darkestPaper="#dedede";
-export const minimumLineMm=.20;
-export const smallTypePt=8;
 
 // Adjust as little as possible. Comparing ink against the darkest allowed tint
 // keeps it readable even when a shape behind it belongs to another group.
@@ -53,9 +52,22 @@ function addMarker(box:SVGRectElement,count:number,mmPerUnit:number){
 }
 
 const visible=(color:string|null):color is string=>!!color&&color!=="transparent"&&color!=="none";
+function localScale(el:SVGElement){
+  const matrix=el.closest<SVGGElement>("g[transform^=matrix]")?.transform.baseVal.getItem(0).matrix;
+  return matrix?Math.hypot(matrix.a,matrix.b):1;
+}
+
+function reinforceRule(rule:SVGRectElement,mm:number){
+  const vertical=rule.width.baseVal.value<rule.height.baseVal.value;
+  const axis=vertical?"x":"y",span=vertical?"width":"height";
+  const width=rule[span].baseVal.value,weight=paperStroke(width,mm);
+  rule.setAttribute(axis,String(rule[axis].baseVal.value+(width-weight)/2));
+  rule.setAttribute(span,String(weight));
+}
 
 // Apply to detached SVG copies, leaving scene items and clipboard exports intact.
-export function preparePaper(svg:SVGSVGElement,mmPerUnit:number){
+export function preparePaper(svg:SVGSVGElement,mmPerUnit:number,enhance=false){
+  svg.setAttribute("text-rendering","geometricPrecision");
   svg.querySelector(":scope > rect")?.setAttribute("fill",white);
   const palette=new Map<string,string>();
   function ink(color:string,role:"fill"|"text"|"line"){
@@ -65,6 +77,25 @@ export function preparePaper(svg:SVGSVGElement,mmPerUnit:number){
   }
   for(const el of svg.querySelectorAll<SVGElement>("g [stroke],g [fill],g [color]")){
     const fill=el.getAttribute("fill"),stroke=el.getAttribute("stroke"),color=el.getAttribute("color");
+    if(stroke==="transparent")el.setAttribute("stroke","none");
+    const mm=mmPerUnit*localScale(el);
+    const role=el.dataset.paperRole??el.parentElement?.dataset.paperRole;
+    // A calendar separator is a filled sliver. A progress value is a solid
+    // bar. Turning either into an outlined card would erase its meaning.
+    if((role==="value"||role==="grid")&&visible(fill)){
+      if(role==="grid"&&el instanceof SVGRectElement)reinforceRule(el,mm);
+      el.setAttribute("fill",ink(fill,"line"));el.classList.add("paper-ink");
+      if(visible(stroke)&&Number(el.getAttribute("stroke-width"))>0){
+        el.setAttribute("stroke",ink(stroke,"line"));
+        el.setAttribute("stroke-width",String(paperStroke(Number(el.getAttribute("stroke-width")),mm)));
+        el.classList.add("paper-stroke");
+      }
+      continue;
+    }
+    if(role==="track"){
+      el.classList.add("paper-track");
+      el.style.setProperty("--track-dash",.35/mm+" "+.8/mm);
+    }
     const frame=el.matches("rect[stroke],polygon[stroke],rect[fill]")||visible(fill)&&el.matches("path[stroke],polyline[stroke]");
     const dark=frame&&visible(fill)&&(contrastRatio(fill,white)??1)>=4.5;
     if(visible(color)){
@@ -75,32 +106,95 @@ export function preparePaper(svg:SVGSVGElement,mmPerUnit:number){
       const role=frame?"fill":el.matches("text,tspan")?"text":"line";
       el.setAttribute("fill",ink(fill,role));
       el.classList.add(frame?"paper-fill":"paper-ink");
-      if(frame&&el instanceof SVGRectElement)addMarker(el,familyMarks(fill),mmPerUnit);
+      if(frame&&el instanceof SVGRectElement)addMarker(el,familyMarks(fill),mm);
     }
     const width=Number(el.getAttribute("stroke-width")??1);
     const border=frame&&visible(fill)&&fill!==white&&el.matches("rect[stroke],polygon[stroke]");
     if(visible(stroke)&&width>0||border){
-      const floor=dark ? .4 : frame ? minimumLineMm : .25;
-      const matrix=el.closest<SVGGElement>("g[transform^=matrix]")?.transform.baseVal.getItem(0).matrix;
-      const scale=matrix?Math.hypot(matrix.a,matrix.b):1;
-      el.setAttribute("stroke-width",String(Math.max(dark?width*1.5:width,floor/(mmPerUnit*scale))));
-      el.setAttribute("stroke",ink(dark||!visible(stroke)?fill!:stroke,"line"));
+      const floor=dark ? .4 : frame||role==="grid" ? minimumLineMm : .25;
+      // Formula paths have their own nested coordinate systems. Never apply
+      // a world-space hairline directly to font outlines.
+      const formula=el.closest("[data-paper-math]");
+      const weight=dark?width*1.5:width;
+      const adjusted=enhance&&el.matches("rect,polygon")?paperStroke(weight,mm,floor):weight;
+      if(!formula)el.setAttribute("stroke-width",String(Math.max(adjusted,floor/mm)));
+      if(stroke!=="currentColor")el.setAttribute("stroke",ink(dark||!visible(stroke)?fill!:stroke,"line"));
       el.classList.add("paper-stroke");
     }
   }
+  if(enhance)for(const rule of svg.querySelectorAll<SVGRectElement>("g[fill=currentColor] > rect:not([rx]),[data-paper-row] > rect"))
+    reinforceRule(rule,mmPerUnit);
+}
+
+// Measure in the original local space, before rotation and before clipping to
+// this sheet. Adjacent sheets must paint the very same type across their seam.
+// Collect reads before writes so a large table only needs one layout pass.
+export function fitPaperType(host:HTMLElement,mmPerUnit:number,enhance:boolean){
+  const changes:(()=>void)[]=[];
+  for(const el of host.querySelectorAll<SVGGraphicsElement>("[data-paper-box],[data-paper-row],[data-paper-width],[data-paper-caption]")){
+    const {paperBox,paperRow,paperWidth}=el.dataset;
+    if(!enhance&&!paperWidth)continue;
+    const row=paperRow?.split(" ");
+    const size=row?Number(row[2]):parseFloat(getComputedStyle(el).fontSize);
+    const pt=size*mmPerUnit*localScale(el)*72/25.4;
+    if(!paperWidth&&pt>=smallTypePt)continue;
+    const b=el.getBBox();
+    if(!b.width||!b.height)continue;
+    let x=b.x+b.width/2,y=b.y+b.height/2,roomX=1,roomY=1,cap=1.35;
+    if(paperBox||row){
+      let [left,top,width,height,ax,ay]=(paperBox??"").split(" ").map(Number);
+      if(row){
+        // Leave the neighbouring line, list marker and inline media intact.
+        left=0;top=0;width=Number(row[0]);height=Number(row[1]);
+        ax=Number(row[3]);ay=.5;cap=1.10;
+        const prev=el.previousElementSibling,next=el.nextElementSibling;
+        if(prev instanceof SVGGElement&&prev.hasAttribute("data-paper-row")){
+          const above=prev.getBBox();
+          top=(above.y+above.height+b.y)/2;
+        }
+        if(next instanceof SVGGElement&&next.hasAttribute("data-paper-row"))
+          height=Math.min(height,(b.y+b.height+next.getBBox().y)/2);
+        height-=top;
+      }
+      const across=typeRoom(b.x,b.width,left,left+width,ax);
+      const down=typeRoom(b.y,b.height,top,top+height,ay);
+      x=across.anchor;y=down.anchor;roomX=across.limit;roomY=down.limit;
+    }else{
+      // Standalone captions have no free line box. A connector label owns
+      // only the two units of clearance reserved by connectorLabelBounds.
+      const max=Number(paperWidth);
+      if(max>0&&el instanceof SVGTextElement&&el.getComputedTextLength()>max){
+        changes.push(()=>{el.setAttribute("textLength",String(max));el.setAttribute("lengthAdjust","spacingAndGlyphs");});
+        continue;
+      }
+      x=Number(el.getAttribute("x"));y=Number(el.getAttribute("y"));
+      roomX=max>0?max/b.width:1+2/b.width;
+      roomY=max>0?1.08:1+3/b.height;
+      cap=1.12;
+    }
+    const scale=typeGrowth(pt,roomX,roomY,cap);
+    if(enhance&&scale>1.001)changes.push(()=>{
+      el.setAttribute("transform",`translate(${x} ${y}) scale(${scale}) translate(${-x} ${-y})`);
+      el.dataset.paperScale=String(scale);
+    });
+  }
+  for(const change of changes)change();
 }
 
 // Get the smallest type on the actual crop. Ignore labels in the same group
 // whose bounding boxes lie entirely outside the page.
-export function smallestType(svg:SVGSVGElement,mmPerUnit:number){
+export function paperTypeSizes(svg:SVGSVGElement,mmPerUnit:number){
   const rect=svg.getBoundingClientRect();
-  let smallest=Infinity;
+  const root=svg.getScreenCTM(),unit=root?Math.hypot(root.c,root.d):1;
+  let smallest=Infinity,original=Infinity;
   for(const text of svg.querySelectorAll("text")){
     const b=text.getBoundingClientRect();
     if(!text.textContent?.trim()||b.right<=rect.left||b.bottom<=rect.top||b.left>=rect.right||b.top>=rect.bottom)continue;
     const matrix=text.getScreenCTM();
-    const scale=matrix?Math.hypot(matrix.c,matrix.d)*svg.viewBox.baseVal.width/rect.width:1;
-    smallest=Math.min(smallest,parseFloat(getComputedStyle(text).fontSize)*scale);
+    const scale=matrix&&unit?Math.hypot(matrix.c,matrix.d)/unit:1;
+    const pt=parseFloat(getComputedStyle(text).fontSize)*scale*mmPerUnit*72/25.4;
+    const growth=Number(text.closest<SVGElement>("[data-paper-scale]")?.dataset.paperScale??1);
+    smallest=Math.min(smallest,pt);original=Math.min(original,pt/growth);
   }
-  return smallest*mmPerUnit*72/25.4;
+  return {smallest,original};
 }

@@ -1,6 +1,8 @@
 import {boxIntersectsRect,type Rect} from "../core/geometry.ts";
 import {groupBounds,pathBounds,type DrawGroup,type Primitive,type Scene} from "../scene/board.ts";
 import {connectorLabelBounds} from "../scene/connector-labels.ts";
+import {connectorArrows} from "../scene/connector-arrows.ts";
+import {minimumLineMm,paperStroke} from "../features/print-detail.ts";
 import type {PrintExtent} from "../features/print-layout.ts";
 import {drawingTheme} from "../renderers/drawing-theme.ts";
 import {localRect,topicPlacement} from "../scene/topic-placement.ts";
@@ -26,9 +28,26 @@ export function inRegion(groups:Scene,area:Rect){
   return groups.filter(({bounds:b})=>b.max.x>=area.min.x&&b.min.x<=area.max.x&&b.max.y>=area.min.y&&b.min.y<=area.max.y);
 }
 
+type Line=Extract<Primitive,{kind:"path"}>;
+// Recompute the dashes and head/shaft join from the same reinforced width.
+// The route and the tips of the arrows remain at their original coordinates.
+export function paperPath(line:Line,mm:number):Line{
+  const width=paperStroke(line.width,mm,line.chartRole==="grid"?minimumLineMm:.25);
+  if(width===line.width)return line;
+  const arrows=line.arrow&&line.arrows?connectorArrows(line.points,width,line.arrow,line.arrowhead):line.arrows;
+  return {...line,width,arrows};
+}
+
+export function paperPrimitive(item:Primitive,mm:number):Primitive{
+  if(item.kind==="path")return paperPath(item,mm);
+  // Ink is a filled pressure envelope, not an SVG stroke.
+  if(item.kind==="ink")return {...item,points:item.points.map(p=>({...p,radius:paperStroke(2*p.radius,mm)/2}))};
+  return item;
+}
+
 // Long diagonal and elbow connectors can cover millions of empty tiles with
 // their bounding box. Use the actual shaft, heads and the already placed label.
-export function* printExtents(groups:Scene,theme:string,mmPerUnit:number):Generator<PrintExtent>{
+export function* printExtents(groups:Scene,theme:string,mmPerUnit:number,enhance=false):Generator<PrintExtent>{
   const pen=drawingTheme(theme).pen;
   for(const group of groups){
     // A rotated table keeps its cells in local coordinates. The first pick
@@ -45,8 +64,9 @@ export function* printExtents(groups:Scene,theme:string,mmPerUnit:number):Genera
       yield {box:group.items[0].box};continue;
     }
     if(pen||group.drawing!=="connector"){yield group;continue;}
-    const line=group.items[0];
-    if(line?.kind!=="path"){yield group;continue;}
+    const source=group.items[0];
+    if(source?.kind!=="path"){yield group;continue;}
+    const line=enhance?paperPath(source,mmPerUnit):source;
     const caption=connectorLabelBounds(group);
     if(!caption&&group.items.length>1){yield group;continue;}
     if(caption)yield {bounds:caption};
@@ -75,7 +95,7 @@ export class PrintArtwork{
       return g.items.filter(item=>item.kind!=="image"||boxIntersectsRect(item.box,area));
     return g.items;
   }
-  async render(groups:Scene,clip:Rect,prefix:string,mmPerUnit:number,mono:boolean,signal:AbortSignal){
+  async render(groups:Scene,clip:Rect,prefix:string,mmPerUnit:number,mono:boolean,signal:AbortSignal,enhance=false){
     const byGroup=new Map<DrawGroup,readonly Primitive[]>(),urls=new Map<string,string>();
     const filters=new Set<string>();
     let ppi=Infinity,files=false;
@@ -87,7 +107,7 @@ export class PrintArtwork{
       if(group.filePreview)files=true;
       this.remaining-=items.length;
       if(this.remaining<0)throw excess();
-      byGroup.set(group,items);
+      const mm=mmPerUnit*(topicPlacement(group)?.origin.transform?.scale??1);
       for(const item of items){
         if(item.kind==="tableGrid")this.remaining-=item.backgrounds.length;
         if(item.kind==="cardText")this.remaining-=item.layout.glyphs.length;
@@ -97,10 +117,11 @@ export class PrintArtwork{
           urls.set(item.assetId,url);
           if(filter)filters.add(url);
           if(meta.mime!=="image/svg+xml")
-            ppi=Math.min(ppi,Math.min(meta.pixelWidth/item.box.width,meta.pixelHeight/item.box.height)*25.4/mmPerUnit);
+            ppi=Math.min(ppi,Math.min(meta.pixelWidth/item.box.width,meta.pixelHeight/item.box.height)*25.4/mm);
         }
       }
       if(this.remaining<0)throw excess();
+      byGroup.set(group,enhance?items.map(item=>paperPrimitive(item,mm)):items);
     }
     signal.throwIfAborted();
     const {min,max}=clip;
@@ -114,7 +135,7 @@ export class PrintArtwork{
       const font=node.style.font;
       node.removeAttribute("style");node.style.font=font;
     }
-    preparePaper(svg,mmPerUnit);
+    preparePaper(svg,mmPerUnit,enhance);
     try{await Promise.all([...svg.querySelectorAll("image")].map(node=>{
       if(filters.has(node.href.baseVal))node.style.filter="grayscale(1)";
       return node.decode();

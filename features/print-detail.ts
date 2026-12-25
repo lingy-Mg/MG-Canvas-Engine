@@ -1,0 +1,34 @@
+// Physical targets for print. View zoom, browser zoom and device pixels never
+// participate in these calculations.
+export const smallTypePt=8;
+export const minimumLineMm=.20;
+const nativeMm=25.4/96;
+
+// When reducing a drawing, retain some of the difference between heavy and
+// light strokes instead of collapsing them all onto a single hairline.
+export function paperStroke(width:number,mm:number,floor=minimumLineMm){
+  if(width<=0)return 0;
+  const physical=width*mm;
+  const compensated=Math.min(.48,width*Math.max(.18,Math.sqrt(mm*nativeMm)));
+  return Math.max(physical,floor,compensated)/mm;
+}
+
+// Anchor the ink at its original alignment. Only expand into unoccupied
+// space. A pre-existing overhang must not grow past the opposite edge.
+export function typeRoom(start:number,length:number,low:number,high:number,align:number){
+  const anchor=start+length*align;
+  const before=align>0?(anchor-low)/(length*align):Infinity;
+  const after=align<1?(high-anchor)/(length*(1-align)):Infinity;
+  return {anchor,limit:length>0?Math.max(1,Math.min(before,after)):1};
+}
+
+export function typeGrowth(pt:number,roomX:number,roomY:number,cap=1.35){
+  if(!(pt>0&&pt<smallTypePt))return 1;
+  return Math.max(1,Math.min(smallTypePt/pt,roomX,roomY,cap));
+}
+
+// Use the unadjusted type size. At a higher print scale the same label
+// may no longer receive any local enlargement.
+export function readablePercent(originalPt:number,mmPerUnit:number){
+  return Math.ceil(100*mmPerUnit/nativeMm*smallTypePt/originalPt-1e-6);
+}

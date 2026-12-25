@@ -55,7 +55,8 @@ export type Bounds = Rect;
 type Underline="joined"|"left"|"right";
 // Preserve semantic roles when geometry is flattened for drawing and HTML.
 // No palette or typography decisions are stored on the board.
-export type Primitive = Readonly<{topicAlpha?:number;editorOnly?:true;topicDepth?:number;branch?:number;calendarTone?:import("./calendar-layout.ts").CalendarTone}>&(
+export type ChartRole="grid"|"track"|"value";
+export type Primitive = Readonly<{topicAlpha?:number;editorOnly?:true;topicDepth?:number;branch?:number;calendarTone?:import("./calendar-layout.ts").CalendarTone;chartRole?:ChartRole}>&(
   | Readonly<{kind:"cardText";box:CardObject;layout:CardLayout}>
   | Readonly<{kind:"tableGrid";box:Box;rowEdges:readonly number[];columnEdges:readonly number[];backgrounds:readonly {box:Box;color:string}[]}>
   | Readonly<{ kind:"box"; box:Box; shape:ShapeKind; radius:number; fill:string; darkFill?:string; stroke:string; darkStroke?:string; strokeWidth?:number; darkStrokeWidth?:number; underline?:Underline; decoration?:true; rule?:true; topicId?:Id; topicSide?:"left"|"right"; calendarHeader?:number;eventDot?:true }>
@@ -211,7 +212,7 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
       bounds = mergeBounds(bounds,pad?{min:point(b.min.x-pad,b.min.y-pad),max:point(b.max.x+pad,b.max.y+pad)}:b);
     };
     const line = (points:readonly Point[], color:string, width:number, arrow?:Connector["arrow"], curved=false, pick=true, pad=0,
-      branch?:{branch?:number;topicDepth?:number;darkColor?:string;junction?:UnderlineJunction;segments?:readonly PathSegment[];sampled?:true;arrowhead?:Connector["arrowhead"];linePattern?:Connector["linePattern"]}) => {
+      branch?:{branch?:number;topicDepth?:number;darkColor?:string;junction?:UnderlineJunction;segments?:readonly PathSegment[];sampled?:true;arrowhead?:Connector["arrowhead"];linePattern?:Connector["linePattern"];chartRole?:ChartRole}) => {
       const arrows=arrow&&connectorArrows(points,width,arrow,branch?.arrowhead);
       items.push({ kind:"path",points,color,width,arrow,curved,...(arrows?{arrows}:{}),...branch });
       if (pick) picks.push({ points:arrows?.shaft??points,...(pad?{hitPad:pad}:{}) });
@@ -244,7 +245,8 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
         box(object,object.shape,object.cornerRadius,object.fill,object.stroke,object.strokeWidth,undefined,dark);
         const asset=object.assetId&&doc.assets[object.assetId];
         if(asset&&isImageAsset(asset))items.push({kind:"image",box:flowImageBox(object,asset),assetId:asset.id,shadow:false});
-        const caption=action?controlLayout(id,object,action,lookup,line):object.label;
+        const caption=action?controlLayout(id,object,action,lookup,(points,color,width,chartRole)=>
+          line(points,color,width,undefined,false,false,0,{chartRole})):object.label;
         if(caption)items.push({kind:"nodeLabel",box:flowLabelBox(object),fontFamily:object.fontFamily,text:caption,
           fontSize:object.labelFontSize??flowLabelDefaults.shape.size,weight:object.labelFontWeight??flowLabelDefaults.shape.weight,
           color:object.nodeStyle?.textColor??diagramInk(object.fill,"light"),

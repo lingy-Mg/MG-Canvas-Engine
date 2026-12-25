@@ -106,6 +106,12 @@ function svgBox(item:Extract<PaintedItem,{kind:"box"}>){
 }
 
 const anchor={left:"start",center:"middle",right:"end"};
+// The print pass measures the finished SVG after fonts load. Keep the
+// original layout's local bounds, including the alignment of rotated text.
+function paperBox(box:Box,align="center",vertical="middle"){
+  const {at:{x,y},width,height}=box;
+  return ` data-paper-box="${x} ${y} ${width} ${height} ${align==="left"?0:align==="right"?1:.5} ${vertical==="top"?0:vertical==="bottom"?1:.5}"`;
+}
 const rect=(x:number,y:number,w:number,h:number,attrs="")=>
   `<rect x="${x}" y="${y}" width="${w}" height="${h}" ${attrs}/>`;
 
@@ -120,14 +126,23 @@ function svgInk({points,color,highlighter}:Extract<Primitive,{kind:"ink"}>){
   return `<path d="${contours.join(" ")}" fill="${svgText(color)}" opacity="${highlighter?.4:1}"/>`;
 }
 
-function svgCard({box,layout,mark,bullet}:Extract<PaintedItem,{kind:"cardText"}>,context:CanvasRenderingContext2D,pen?:DrawingPen,ink?:string){
+function svgCard({box,layout,mark,bullet}:Extract<PaintedItem,{kind:"cardText"}>,context:CanvasRenderingContext2D,pen?:DrawingPen,ink?:string,print=false){
   const parts:string[]=[];
   const stack=lettering(pen,box.content.fontFamily);
   if(mark)parts.push(svgMark(mark));
   for(const b of layout.bands)parts.push(rect(b.x,b.y,b.width,b.height,b.kind==="code"?'rx="8" opacity=".08"':'opacity=".42"'));
+  let baseline:number|undefined;
   for(const {formula,font,text,x,baseline:y,width,size,link,underline,strike,marker} of layout.glyphs){
+    // A formatted line is one unit. Keep all its glyph advances, emphasis,
+    // inline maths and decorations together, including at a sheet seam.
+    if(print&&baseline!==y){
+      if(baseline!==undefined)parts.push("</g>");
+      baseline=y;
+      const align=box.content.align==="center"?.5:box.content.align==="right"?1:0;
+      parts.push(`<g data-paper-row="${box.width} ${box.height} ${size} ${align}">`);
+    }
     if(formula){
-      parts.push(`<g transform="translate(${x} ${y}) scale(${width/formula.width})">`);
+      parts.push(`<g${print?' data-paper-math=""':""} transform="translate(${x} ${y}) scale(${width/formula.width})">`);
       for(const shape of formula.shapes){
         if(shape.clip){
           const [left,top,w,h]=shape.clip;
@@ -152,10 +167,11 @@ function svgCard({box,layout,mark,bullet}:Extract<PaintedItem,{kind:"cardText"}>
     if(link||underline)parts.push(rect(x,y+thickness,width,thickness));
     if(strike)parts.push(rect(x,y-size*.32,width,thickness));
   }
+  if(print&&baseline!==undefined)parts.push("</g>");
   return `<g color="${svgText(ink??cardInk(box,"light"))}" fill="currentColor" text-anchor="start">${parts.join("")}</g>`;
 }
 
-function svgTextBlock(item:Extract<PaintedItem,{kind:"textBlock"}>,context:CanvasRenderingContext2D,pen?:DrawingPen,paintBackground=true){
+function svgTextBlock(item:Extract<PaintedItem,{kind:"textBlock"}>,context:CanvasRenderingContext2D,pen?:DrawingPen,print=false){
   const {box:{width,height},textAlign,fontSize,lines,background,clip}=item;
   const font=letteredFont(standaloneFont(fontSize*(item.letterScale??1),item),lettering(pen,item.fontFamily,item.face)),x=textAlign==="right"?width:textAlign==="center"?width/2:0;
   context.font=font;
@@ -168,17 +184,18 @@ function svgTextBlock(item:Extract<PaintedItem,{kind:"textBlock"}>,context:Canva
     const fit=width>=fontSize&&context.measureText(text).width>width?` textLength="${width}" lengthAdjust="spacingAndGlyphs"`:"";
     runs.push(`<tspan x="${x}" y="${i*step+baseline}"${fit}>${svgText(text)}</tspan>`);
   }
-  return (paintBackground&&background?rect(0,0,width,height,`fill="${svgText(background)}"`):"")+svgMark(item.mark)+
-    `<text text-anchor="${anchor[textAlign]}" fill="${paint(standaloneInk(item,"light"))}" style="font:${svgText(font)}" text-decoration="${decoration}">${runs.join("")}</text>`;
+  const bounds=print?paperBox({...item.box,at:{x:0,y:0}},textAlign,item.cell?"middle":"top"):"";
+  return ((!print||!item.cell)&&background?rect(0,0,width,height,`fill="${svgText(background)}"`):"")+svgMark(item.mark)+
+    `<text${bounds} text-anchor="${anchor[textAlign]}" fill="${paint(standaloneInk(item,"light"))}" style="font:${svgText(font)}" text-decoration="${decoration}">${runs.join("")}</text>`;
 }
 
-function svgGrid(item:Extract<Primitive,{kind:"tableGrid"}>){
+function svgGrid(item:Extract<Primitive,{kind:"tableGrid"}>,print=false){
   const {at:{x,y},width,height}=item.box;
   const fills=item.backgrounds.map(({box,color})=>rect(box.at.x,box.at.y,box.width,box.height,`fill="${svgText(color)}"`));
   const rows=item.rowEdges.slice(1,-1).map(edge=>`M ${x} ${y+edge} h ${width}`);
   const columns=item.columnEdges.slice(1,-1).map(edge=>`M ${x+edge} ${y} v ${height}`);
   return rect(x,y,width,height,`fill="${canvasThemes.light.table}"`)+fills.join("")+
-    `<path fill="none" stroke="${canvasThemes.light.tableGrid}" d="M ${x} ${y} h ${width} v ${height} h ${-width} Z ${rows.join(" ")} ${columns.join(" ")}"/>`;
+    `<path${print?' data-paper-role="grid"':""} fill="none" stroke="${canvasThemes.light.tableGrid}" d="M ${x} ${y} h ${width} v ${height} h ${-width} Z ${rows.join(" ")} ${columns.join(" ")}"/>`;
 }
 
 function penFrames(pen:DrawingPen,defs:string[]){
@@ -225,6 +242,9 @@ export function renderSceneSvg(scene:Scene,title:string,x:number,y:number,width:
     for(const source of sheet?sheet.items(group):matrix?placement!.local.items:group.items){
     if(sheet&&source.editorOnly)continue;
     const item:PaintedItem=colors?paintedItem(colors,group.drawing!,source):source;
+    const role=sheet&&(source.kind==="box"||source.kind==="path")&&
+      (source.chartRole??(source.kind==="box"&&source.rule?"grid":undefined));
+    if(role)markup.push(`<g data-paper-role="${role}">`);
     if(item.kind==="box")markup.push(frame&&group.drawing?frame(item,group.drawing,group.id):svgBox(item));
     else if(item.kind==="path"){
       const variant=style?penVariant(group.id):0;
@@ -236,13 +256,15 @@ export function renderSceneSvg(scene:Scene,title:string,x:number,y:number,width:
       const {box,fontSize,weight}=item,cx=box.at.x+box.width/2,cy=box.at.y+box.height/2;
       const stack=lettering(style,item.fontFamily),runs=labels.runs(context,item,stack);
       const lines=runs.map(run=>`<tspan x="${coordinate(cx+run.x)}" y="${coordinate(cy+run.baseline)}"${run.fit?` textLength="${coordinate(run.fit)}" lengthAdjust="spacingAndGlyphs"`:""}>${svgText(run.text)}</tspan>`);
-      markup.push(rotate(box,`<text fill="${svgText(item.color)}" font-size="${coordinate(fontSize)}" font-weight="${weight}"${svgFamily(item.fontFamily,stack)}>${lines.join("")}</text>`));
+      const bounds=sheet?paperBox(box,item.align,item.verticalAlign):"";
+      markup.push(rotate(box,`<text${bounds} fill="${svgText(item.color)}" font-size="${coordinate(fontSize)}" font-weight="${weight}"${svgFamily(item.fontFamily,stack)}>${lines.join("")}</text>`));
     }else if(item.kind==="text"){
       if(item.mark)markup.push(svgMark(item.mark));
-      markup.push(`<text x="${coordinate(item.at.x)}" y="${coordinate(item.at.y)}" text-anchor="${anchor[item.align]}" dominant-baseline="central" `+
+      const limit=sheet&&item.maxWidth?` data-paper-width="${item.maxWidth}"`:sheet&&group.drawing==="connector"?' data-paper-caption=""':"";
+      markup.push(`<text${limit} x="${coordinate(item.at.x)}" y="${coordinate(item.at.y)}" text-anchor="${anchor[item.align]}" dominant-baseline="central" `+
         `fill="${svgText(item.color)}" font-size="${coordinate(item.size)}" font-weight="${item.weight}"${svgFamily(item.fontFamily,lettering(style,item.fontFamily))}>${svgText(item.text)}</text>`);
     }else if(item.kind==="ink")markup.push(svgInk(item));
-    else if(item.kind==="tableGrid")markup.push(svgGrid(item));
+    else if(item.kind==="tableGrid")markup.push(svgGrid(item,!!sheet));
     else if(item.kind==="image"){
       const {box,assetId}=item;
       if(sheet&&imageUrl){
@@ -260,9 +282,10 @@ export function renderSceneSvg(scene:Scene,title:string,x:number,y:number,width:
       const {box}=item,id=(sheet?.prefix??"")+"clip-"+defs.length,clip=item.kind==="cardText"||item.clip;
       if(clip)defs.push(`<clipPath id="${id}">${rect(0,0,box.width,box.height)}</clipPath>`);
       // The grid has already painted the entire cell, including its print marker.
-      const content=item.kind==="cardText"?svgCard(item,context,style,colors?.ink):svgTextBlock(item,context,style,!sheet||!item.cell);
+      const content=item.kind==="cardText"?svgCard(item,context,style,colors?.ink,!!sheet):svgTextBlock(item,context,style,!!sheet);
       markup.push(rotate(box,`<g transform="translate(${point(box.at)})"${clip?` clip-path="url(#${id})"`:""}>${content}</g>`));
     }
+    if(role)markup.push("</g>");
     }
     if(matrix)markup.push("</g>");
   }

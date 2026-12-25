@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import {test} from "node:test";
 import {printPlan} from "../features/print-layout.ts";
+import {paperStroke,readablePercent,typeGrowth,typeRoom} from "../features/print-detail.ts";
+import {paperPath,paperPrimitive} from "../app/print-artwork.ts";
+import {connectorArrows} from "../scene/connector-arrows.ts";
 import {adjustCrop,cropPoint,cropWindow,span} from "../features/print-crop.ts";
 import {boxIntersectsRect} from "../core/geometry.ts";
 import {familyMarks,paperColor} from "../app/print-paper.ts";
@@ -10,6 +13,52 @@ import {marqueeHit,pathBounds} from "../scene/board.ts";
 const sheet={width:297,height:210,margin:10,overlap:0,scale:1};
 const bounds=(x:number,y:number,w:number,h:number)=>({min:{x,y},max:{x:x+w,y:y+h}});
 const near=(a:number,b:number)=>assert.ok(Math.abs(a-b)<1e-7,`${a} ≠ ${b}`);
+
+test("small type grows toward eight points only within its original aligned bounds",()=>{
+  const mm=25.4/192;
+  near(typeGrowth(6,2,2),8/6);
+  near(typeGrowth(2,10,10),1.35);
+  near(typeGrowth(6,1,3),1);
+  near(typeGrowth(11,2,2),1);
+  near(typeGrowth(6,2,1.15),1.15);
+  for(const align of [0,.5,1]){
+    const start=20+40*align;
+    const {anchor,limit}=typeRoom(start,80,20,140,align);
+    near(anchor,20+120*align);near(limit,1.5);
+    near(anchor+(start-anchor)*limit,20);
+    near(anchor+(start+80-anchor)*limit,140);
+  }
+  assert.equal(typeRoom(-1,100,0,100,.5).limit,1);
+  // The recommended ratio uses the unboosted six points, not eight.
+  assert.equal(readablePercent(6,mm),67);
+  assert.equal(readablePercent(3,mm/2),67);
+});
+
+test("paper strokes retain weight, dash semantics and arrow ports without mutating the scene",()=>{
+  const mm=25.4/192;
+  near(paperStroke(2,mm),Math.sqrt(8));
+  near(paperStroke(2,mm*3),2);
+  near(paperStroke(0,mm),0);
+  near(paperStroke(1,.01)*.01,.2);
+  near(paperStroke(2,.01)*.01,.36);
+  const points=[{x:5,y:2},{x:80,y:2},{x:80,y:120}];
+  for(const arrowhead of ["open","stealth","diamond"] as const){
+    const arrows=connectorArrows(points,2,"both",arrowhead)!;
+    const line={kind:"path",points,width:2,color:"#456",linePattern:"dashed",arrow:"both",arrowhead,arrows} as const;
+    const revised=paperPath(line,mm);
+    near(revised.width,Math.sqrt(8));
+    assert.deepEqual(revised.arrows!.heads.map(h=>h[0]),[points[0],points[2]]);
+    assert.notDeepEqual(revised.arrows!.shaft,arrows.shaft);
+    assert.equal(revised.linePattern,line.linePattern);
+    assert.equal(line.width,2);assert.equal(line.points,revised.points);
+  }
+  const ink={kind:"ink",points:[{x:1,y:0,radius:.3},{x:3,y:2,radius:2}],color:"#147",highlighter:true} as const;
+  const printed=paperPrimitive(ink,mm);
+  assert.ok(printed.kind==="ink"&&printed.highlighter);
+  near(printed.points[0].radius*2*mm,.2);
+  assert.ok(printed.points[1].radius>printed.points[0].radius);
+  assert.equal(ink.points[0].radius,.3);
+});
 
 test("zoom at the pointer and pan the print map independently of the crop",()=>{
   const base=bounds(-1e6,-1000,2e6,2000),at={x:.23,y:.64},anchor=cropPoint(base,at);

@@ -4,7 +4,8 @@ import {englishMode,tr} from "./i18n.ts";
 import {mountPrintCrop} from "./print-crop.ts";
 import {wheelIntent} from "./canvas-navigation.ts";
 import {wheelZoomFactor} from "../session/navigation.ts";
-import {smallestType,smallTypePt} from "./print-paper.ts";
+import {fitPaperType,paperTypeSizes} from "./print-paper.ts";
+import {readablePercent,smallTypePt} from "../features/print-detail.ts";
 import {PrintArtwork,paddedBounds,inRegion,printExtents,type PrintSource} from "./print-artwork.ts";
 
 const sheets=(n:number)=>n+(englishMode&&n===1?" sheet":tr(" 页"));
@@ -17,6 +18,7 @@ export function mountPrintPreview(root:HTMLDialogElement,source:PrintSource){
   const submit=$<HTMLButtonElement>("submit"),first=$<HTMLInputElement>("first");
   const pages=$("pages"),stage=$("stage"),map=$("source"),picker=$<HTMLDialogElement>("picker");
   const marks=$<HTMLInputElement>("distinguish"),status=$("status");
+  const enhance=$<HTMLInputElement>("enhance");
   const whole=paddedBounds(source.all),selected=paddedBounds(source.selection);
   const lifetime=new AbortController(),{signal}=lifetime;
   const rule=new CSSStyleSheet();
@@ -38,11 +40,11 @@ export function mountPrintPreview(root:HTMLDialogElement,source:PrintSource){
   const content=()=>scope==="selected"?source.selection:source.all;
   const groups=(clip:Rect)=>scope==="selected"?inRegion(source.selection,clip):source.query(clip);
   const limit=()=>Math.min(printBatchSize,number("limit"));
-  const nextContent=(index:number,scene:PrintSource["all"])=>plan.nextContent(index,printExtents(scene,source.theme,plan.mmPerUnit));
+  const nextContent=(index:number,scene:PrintSource["all"])=>plan.nextContent(index,printExtents(scene,source.theme,plan.mmPerUnit,enhance.checked));
   function hasContent(rect:Rect){
     if(rect.max.x<=rect.min.x||rect.max.y<=rect.min.y)return false;
     const layout=printPlan(rect,{...settings(),scale:"fit"});
-    return layout.nextContent(0,printExtents(source.query(rect),source.theme,layout.mmPerUnit))===0;
+    return layout.nextContent(0,printExtents(source.query(rect),source.theme,layout.mmPerUnit,enhance.checked))===0;
   }
 
   function colors(){
@@ -54,25 +56,41 @@ export function mountPrintPreview(root:HTMLDialogElement,source:PrintSource){
       b.setAttribute("aria-pressed",String((b.value==="mono")===mono));
     $("style-hint").hidden=mono;$("marks").hidden=!mono;
   }
+  let recommended="budget";
   function count(){
     const included=Array.from(pages.querySelectorAll<HTMLElement>(".print-sheet:not(.skip)")),n=included.length;
     const pt=Math.min(...included.map(s=>Number(s.dataset.smallest)));
+    const original=Math.min(...included.map(s=>Number(s.dataset.original)));
+    const small=pt<smallTypePt-.005;
     const ppi=Math.min(...included.map(s=>Number(s.dataset.ppi)));
     const size=Number.isFinite(pt)?tr("最小字号约 ")+(pt<.1?"<0.1":pt.toFixed(1))+" pt":"";
     const ratio=plan.mmPerUnit*96/25.4*100;
     $("caption").textContent=[tr("打印比例 ")+(ratio<1?"<1":Math.round(ratio))+"%",size,
       Number.isFinite(ppi)?tr("图片最低约 ")+(ppi<1?"<1":Math.round(ppi))+" PPI":""].filter(Boolean).join(" · ");
-    $("tip").textContent=[pt<smallTypePt?size+tr("，建议拼页放大或缩小打印范围。"):"",
+    $("tip").textContent=[small?size+tr("，建议拼页放大或缩小打印范围。"):"",
       ppi<150?tr("图片分辨率偏低，建议缩小印刷尺寸或换用原图。"):"",
       included.some(s=>s.dataset.file)?tr("附件仅打印文件框，不含预览内容。"):""].join("");
     const larger=$("larger");
     larger.hidden=true;
-    if(mode==="fit"&&pt<smallTypePt){
-      const next=printPlan(area()!,{...settings(),scale:{columns:2,rows:2}});
-      const estimate=pt*next.mmPerUnit/plan.mmPerUnit;
-      if(estimate>=smallTypePt){
+    // A partial batch or a subset of sheets may omit the smallest label.
+    if(small&&original>0&&n===plan.count){
+      const next=mode==="fit"?printPlan(area()!,{...settings(),scale:{columns:2,rows:2}}):undefined;
+      const estimate=next?original*next.mmPerUnit/plan.mmPerUnit:0;
+      if(next&&estimate>=smallTypePt){
+        recommended="budget";
         larger.hidden=false;
         larger.textContent=tr("改用 ")+sheets(next.count)+tr("，最小约 ")+estimate.toFixed(1)+" pt";
+      }else{
+        const percent=readablePercent(original,plan.mmPerUnit);
+        try{
+          const tiled=printPlan(area()!,{...settings(),scale:percent/100});
+          recommended=percent+"%";
+          larger.textContent=tr("按 8 pt 拼页 · ")+sheets(tiled.count);
+          larger.hidden=false;
+        }catch(error){
+          // An unrepresentably large grid must not disable a valid fit preview.
+          if(!(error instanceof RangeError))throw error;
+        }
       }
     }
     $("count").textContent=plan.count>end-start?tr("本批 ")+(start+1)+"–"+end+" / "+sheets(plan.count):
@@ -194,7 +212,7 @@ export function mountPrintPreview(root:HTMLDialogElement,source:PrintSource){
         const sheet=document.createElement("div");
         sheet.className="print-sheet";sheet.dataset.index=String(index);
         sheet.style.aspectRatio=width+"/"+height;
-        const {svg,ppi,files}=await current.render(active?candidates:[],tile.clip,"print-"+index+"-",mmPerUnit,mono,job.signal);
+        const {svg,ppi,files}=await current.render(active?candidates:[],tile.clip,"print-"+index+"-",mmPerUnit,mono,job.signal,enhance.checked);
         job.signal.throwIfAborted();
         images ||= !!svg.querySelector("image");
         place(svg,index);
@@ -216,8 +234,11 @@ export function mountPrintPreview(root:HTMLDialogElement,source:PrintSource){
       }
       await document.fonts.ready;job.signal.throwIfAborted();
       if(!source.current())throw Error(tr("画板已更新，请重新打开打印预览。"));
-      for(const sheet of pages.querySelectorAll<HTMLElement>(".print-sheet"))
-        sheet.dataset.smallest=String(smallestType(sheet.querySelector("svg")!,mmPerUnit));
+      fitPaperType(pages,mmPerUnit,enhance.checked);
+      for(const sheet of pages.querySelectorAll<HTMLElement>(".print-sheet")){
+        const {smallest,original}=paperTypeSizes(sheet.querySelector("svg")!,mmPerUnit);
+        sheet.dataset.smallest=String(smallest);sheet.dataset.original=String(original);
+      }
       stage.scrollTo(scroll[0],scroll[1]);
       status.textContent=batch?tr("仅打印本批勾选页。可跳转到其他页。"):"";
       ready=true;count();
@@ -236,7 +257,15 @@ export function mountPrintPreview(root:HTMLDialogElement,source:PrintSource){
   });
   const showCrop=()=>crop?.(scope,selected);
   $("reframe").onclick=showCrop;
-  $("larger").onclick=()=>{mode="tiles";select("ratio").value="budget";refresh();};
+  $("larger").onclick=()=>{
+    const ratio=select("ratio");
+    ratio.querySelector("[data-suggestion]")?.remove();
+    if(!Array.from(ratio.options).some(o=>o.value===recommended)){
+      const option=new Option(recommended,recommended);
+      option.dataset.suggestion="";ratio.add(option);
+    }
+    mode="tiles";ratio.value=recommended;refresh();
+  };
   $("prev").onclick=()=>refresh(start-limit(),"batch");
   $("next").onclick=()=>refresh(end,"batch");
   $("skip").onclick=()=>{
@@ -272,6 +301,7 @@ export function mountPrintPreview(root:HTMLDialogElement,source:PrintSource){
     refresh();
   };
   marks.onchange=colors;
+  enhance.onchange=()=>refresh(start,"style");
   for(const node of root.querySelectorAll<HTMLSelectElement>("aside select"))node.onchange=()=>refresh();
   // Alignment only changes the offsets. Keep decoded images and the SVG tree.
   select("position").onchange=()=>{
