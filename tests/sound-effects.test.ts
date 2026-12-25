@@ -2,12 +2,15 @@ import {test} from "node:test";
 import assert from "node:assert/strict";
 import {bindSounds} from "../app/canvas-preferences.ts";
 import {editorSounds,changeSound} from "../app/editor-sounds.ts";
+import {paperSounds} from "../scripts/paper-sounds.mjs";
 import {inkDrive,paperTexture} from "../app/ink-sound.ts";
 import {defaultSounds,matchingPreset,parseSoundSettings,soundCues,soundPatterns,soundPresetIds,soundPresets,soundStyles,synthesizeSound,type SoundCue} from "../app/sound-effects.ts";
 import {WorkspaceUI} from "../app/react/workspace-ui.ts";
 import {EditorSession} from "../session/editor.ts";
 import {deleteTopic,foldTopic,setTopicCompletion} from "../features/mindmap.ts";
 import {boardPreferences} from "../platform/obsidian/board-preferences.ts";
+import {INK_BRUSH_VERSION} from "../features/ink.ts";
+import type {InkObject} from "../core/document.ts";
 import {mixed} from "./fixtures/mixed.ts";
 
 test("each richer level retains every previous action, from placement and removal to all sounds",()=>{
@@ -35,6 +38,16 @@ test("previous preferences keep their switch, style and volume with only placeme
   assert.deepEqual(parseSoundSettings('{"cues":"wrong"}').cues,["place","remove"]);
 });
 
+test("existing levels include the eraser, custom lists and explicit opt-outs retain their choices",()=>{
+  for(const id of soundPresetIds){
+    const cues=soundPresets[id].filter(cue=>cue!=="erase");
+    assert.equal(matchingPreset(parseSoundSettings(JSON.stringify({cues})).cues),id);
+    assert.deepEqual(new Set(parseSoundSettings(JSON.stringify({version:2,cues})).cues),new Set(cues));
+  }
+  assert.deepEqual(parseSoundSettings('{"cues":["ink"]}').cues,["ink"]);
+  assert.deepEqual(parseSoundSettings('{"cues":["erase"]}').cues,["erase"]);
+});
+
 test("sound settings are opt-in, bounded and shared between workspace modes, not documents",()=>{
   for(const raw of [null,"","bad JSON","null","false","[]",'{"enabled":"yes","style":"unknown","volume":"loud"}'])
     assert.deepEqual(parseSoundSettings(raw),defaultSounds);
@@ -51,14 +64,22 @@ test("sound settings are opt-in, bounded and shared between workspace modes, not
     assert(player.enabled);
     ui.dispatch("sound-chime","change",new Event("change"));
     ui.mode.set("pro");
-    assert.deepEqual(JSON.parse(localStorage.getItem(key)!),{enabled:true,style:"chime",volume:40,cues:["place","remove"]});
+    assert.deepEqual(JSON.parse(localStorage.getItem(key)!),{enabled:true,style:"chime",volume:40,cues:["place","remove"],version:2});
     ui.dispatch("sound-preset-rich","change",new Event("change"));
     assert(ui.control("sound-cue-child").read().checked);
+    assert(player.inkEnabled&&player.eraserEnabled);
+    assert(!ui.control("sound-preview-erase").read().disabled);
     assert(!ui.control("sound-cue-save").read().checked);
     ui.dispatch("sound-clear","click",new Event("click"));
     assert(!player.enabled);
+    assert(ui.control("sound-preview-ink").read().disabled);
+    assert(ui.control("sound-preview-erase").read().disabled);
     assert.deepEqual(JSON.parse(localStorage.getItem(key)!).cues,[]);
     const sync=(raw:string|null)=>host.dispatchEvent(Object.assign(new Event("storage"),{key,storageArea:localStorage,newValue:raw}));
+    sync('{"enabled":true,"cues":["erase"]}');
+    assert(!player.inkEnabled&&player.eraserEnabled);
+    sync('{"enabled":true,"cues":["ink"]}');
+    assert(player.inkEnabled&&!player.eraserEnabled);
     sync('{"enabled":true,"cues":["finish"]}');
     assert(player.enabled);
     assert(ui.control("sound-cue-finish").read().checked);
@@ -76,30 +97,45 @@ test("sound settings are opt-in, bounded and shared between workspace modes, not
   }
 });
 
-test("handwriting uses its own paper texture, pressure and speed across all sound styles",()=>{
-  assert(!defaultSounds.cues.includes("ink"));
-  assert(soundPresets.light.includes("ink"));
-  const soft=inkDrive(.5,.1),firm=inkDrive(.5,.95),fast=inkDrive(1.4,.95);
-  assert(soft.gain<firm.gain&&firm.gain<fast.gain&&fast.gain<1);
-  assert(fast.rate>firm.rate);
-  for(const rate of [44100,48000,96000]){
-    const pen=paperTexture(rate,false),marker=paperTexture(rate,true);
-    assert.notDeepEqual(pen,marker);
-    const preview=synthesizeSound("wood","ink",rate);
-    for(const style of soundStyles)assert.deepEqual(synthesizeSound(style,"ink",rate),preview);
-    for(const wave of [pen,marker,preview]){
-      assert(wave[0]===0&&wave.at(-1)===0);
-      const rms=Math.sqrt(wave.reduce((sum,x)=>sum+x*x,0)/wave.length);
-      assert(rms>.01&&rms<.2);
-      assert(wave.every(x=>Math.abs(x)<.95));
-    }
+test("pen, highlighter and eraser use distinct paper loops independent of the UI sound style",async()=>{
+  for(const cue of ["ink","erase"] as const){
+    assert(!defaultSounds.cues.includes(cue));
+    assert(soundPresets.light.includes(cue));
   }
+  const checkLevels=(wave:Float32Array)=>{
+    const rms=Math.sqrt(wave.reduce((sum,x)=>sum+x*x,0)/wave.length);
+    assert(rms>.01&&rms<.2);
+    assert(wave.every(x=>Math.abs(x)<.95));
+  };
+  const paper=await paperSounds();
+  Object.assign(globalThis,paper);
+  try{
+    const textures=new Set<string>();
+    for(const tool of ["pen","marker","eraser"] as const){
+      const loop=paperTexture(tool);
+      checkLevels(loop);
+      assert(loop.length>=24000);
+      textures.add(Buffer.from(loop.buffer).toString("base64"));
+      const soft=inkDrive(.5,.1,tool),firm=inkDrive(.5,.95,tool),fast=inkDrive(1.4,.95,tool);
+      assert.equal(inkDrive(0,1,tool).gain,0);
+      assert(firm.gain<fast.gain&&fast.gain<1);
+      assert(fast.rate>firm.rate&&fast.rate-firm.rate<.2);
+      assert.equal(soft.rate,firm.rate);
+      assert.equal(firm.body,fast.body);
+      if(tool==="eraser")assert.deepEqual(soft,firm);
+      else{
+        assert(soft.gain<firm.gain&&firm.body-soft.body>=8);
+        assert(inkDrive(.08,.5,tool).rate+.15<inkDrive(1.8,.5,tool).rate);
+      }
+    }
+    assert.equal(textures.size,3);
+  }finally{for(const key of Object.keys(paper))Reflect.deleteProperty(globalThis,key);}
 });
 
 test("every sound style has short, non-clipping, distinct cues with silent endpoints",()=>{
   assert(soundStyles.length>=4);
   const samples=new Set<string>();
-  for(const cue of Object.keys(soundPatterns) as SoundCue[])for(const style of soundStyles){
+  for(const cue of Object.keys(soundPatterns) as (keyof typeof soundPatterns)[])for(const style of soundStyles){
     const wave=synthesizeSound(style,cue,44100);
     assert(wave.length>0&&wave.length<44100*.35);
     assert.equal(wave[0],0);assert.equal(wave.at(-1),0);
@@ -138,6 +174,26 @@ test("accepted editor actions produce one cue per operation and history replay h
   assert(e.commitEdit(edit,e.generation,undefined,undefined,{start:e.history,head:e.history}));
   e.open(mixed,true);
   assert.deepEqual(heard,["move","lock","unlock","fold","unfold","complete","remove","undo","redo","place","remove"]);
+});
+
+test("only ordinary objects in a mixed paste produce a placement cue",()=>{
+  const editor=new EditorSession(mixed,{offset:{x:0,y:0},zoom:1});
+  const heard:SoundCue[]=[];
+  let before=editor.doc;
+  editor.listen((change,origin)=>{
+    const cue=change&&changeSound(before,editor.doc,change,origin);
+    if(cue)heard.push(cue);
+    before=editor.doc;
+  });
+  const ink:InkObject={kind:"ink",id:"ink-1",at:{x:20,y:30},brushVersion:INK_BRUSH_VERSION,
+    color:"#334488",baseWidth:6,samples:[[0,0,.2],[5,7,.6],[10,9,1]]};
+  assert(editor.commitEdit({label:"paste",patches:[{op:"putObject",value:ink}]},editor.generation));
+  assert.deepEqual(heard,[]);
+  assert(editor.commitEdit({label:"paste",patches:[
+    {op:"putObject",value:{...ink,id:"ink-2"}},
+    {op:"putObject",value:{...mixed.objects.note,id:"note-copy"}},
+  ]},editor.generation));
+  assert.deepEqual(heard,["place"]);
 });
 
 test("a single input committing one edit and opening another uses the most specific cue",async()=>{

@@ -1,97 +1,111 @@
 import type {InkSample} from "../features/ink.ts";
 
-// Excite the paper, nib and fine surface grain with the same irregular impacts.
-// The broad felt tip has less high-frequency scratch than the pen.
-export function paperTexture(rate:number,marker:boolean,seconds=1.1){
-  const data=new Float32Array(Math.ceil(rate*seconds));
-  function resonance(hz:number,q:number){
-    const angle=2*Math.PI*Math.min(.43,hz/rate),a=Math.sin(angle)/(2*q);
-    const b=a/(1+a),c=2*Math.cos(angle)/(1+a),d=(a-1)/(1+a);
-    let prior=0,older=0;
-    return (delta:number)=>{
-      const y=b*delta+c*prior+d*older;
-      older=prior;prior=y;
-      return y;
-    };
-  }
-  const body=resonance(marker?540:940,1.6),nib=resonance(marker?1390:2690,2.1);
-  const grain=resonance(marker?2680:5130,1.4);
-  let seed=1732,one=0,two=0,roughness=0;
-  const noise=()=>(seed=Math.imul(1664525,seed)+1013904223|0)/2147483648;
-  for(let i=0;i<data.length;i++){
-    roughness+=(noise()-roughness)*340/rate;
-    const hit=noise()*(noise()>.91?2.4:.62),delta=hit-two;
-    two=one;one=hit;
-    const wave=body(delta)*.65+nib(delta)+grain(delta)*(marker ? .28 : .62);
-    // Taper both ends so a long stroke can cross the loop boundary quietly.
-    const edge=Math.min(1,i/(rate*.002),(data.length-1-i)/(rate*.002));
-    data[i]=Math.tanh(wave*(marker ? .55 : .4)*Math.max(.25,1+roughness*5))*.78*edge;
-  }
-  return data;
-}
+export type PaperTool="pen"|"marker"|"eraser";
+declare const __PEN_PCM__:string,__MARKER_PCM__:string,__ERASER_PCM__:string;
+const paperRate=24000;
 
-export function inkDrive(speed:number,pressure:number){
-  const motion=Math.sqrt(Math.min(1,Math.max(0,speed)/1.4));
-  return {gain:(.16+.65*motion)*(.44+.68*pressure),rate:.74+.55*motion};
-}
-
-// The settings preview uses two brief passes over the same paper as live input.
-export function inkPreview(rate:number){
-  const samples=paperTexture(rate,false,.25);
+export function paperTexture(tool:PaperTool){
+  const bytes=atob(tool==="eraser"?__ERASER_PCM__:tool==="marker"?__MARKER_PCM__:__PEN_PCM__);
+  const samples=new Float32Array(bytes.length/2);
   for(let i=0;i<samples.length;i++){
-    const t=i/rate,phase=t<.115?t/.1:(t-.115)/.135;
-    const weight=phase>=1?0:Math.sin(Math.PI*phase);
-    samples[i]*=weight*inkDrive(weight,.65).gain;
+    const pcm=bytes.charCodeAt(i*2)|(bytes.charCodeAt(i*2+1)<<8);
+    samples[i]=(pcm>=32768?pcm-65536:pcm)/32768;
   }
   return samples;
 }
 
-type Contact={source:AudioBufferSourceNode;gain:GainNode;last:InkSample;time:number};
+export function inkDrive(speed:number,pressure:number,tool:PaperTool){
+  const velocity=Math.max(0,speed);
+  const motion=Math.sqrt(velocity/(velocity+.42));
+  // Faster movement brings the individual grains closer together. Pressure
+  // brings out the body of the nib without transposing the paper sound.
+  if(tool==="eraser")return {gain:.86*motion,rate:.77+.23*motion,body:0};
+  const marker=tool==="marker";
+  return {
+    gain:motion*(.47+.5*pressure),
+    rate:marker ? .68+.4*motion : .63+.54*motion,
+    body:marker ? -6+10*pressure : -8+12*pressure,
+  };
+}
+
+type Voice={source:AudioBufferSourceNode;volume:AudioParam;body:AudioParam;tool:PaperTool};
+type Contact=Voice&{last:InkSample;time:number};
+
+function drive(voice:Voice,time:number,speed:number,pressure:number){
+  const values=inkDrive(speed,pressure,voice.tool);
+  voice.volume.setTargetAtTime(values.gain,time,.008);
+  voice.source.playbackRate.setTargetAtTime(values.rate,time,.018);
+  voice.body.setTargetAtTime(values.body,time,.012);
+}
+
 export class InkSound{
-  private readonly textures=new Map<boolean,AudioBuffer>();
+  private readonly textures=new Map<PaperTool,AudioBuffer>();
   private contact?:Contact;
   private readonly ctx:AudioContext;
   private readonly output:GainNode;
   constructor(ctx:AudioContext,output:GainNode){this.ctx=ctx;this.output=output;}
-  write(sample:InkSample,zoom:number,marker:boolean){
-    const ctx=this.ctx,time=performance.now();
-    const starting=!this.contact;
-    let contact=this.contact;
-    if(!contact){
-      let buffer=this.textures.get(marker);
-      if(!buffer){
-        const samples=paperTexture(ctx.sampleRate,marker);
-        buffer=ctx.createBuffer(1,samples.length,ctx.sampleRate);
-        buffer.getChannelData(0).set(samples);
-        this.textures.set(marker,buffer);
+  private start(tool:PaperTool,when:number,live:boolean):Voice{
+    const ctx=this.ctx;
+    let buffer=this.textures.get(tool);
+    if(!buffer){
+      const samples=paperTexture(tool);
+      buffer=ctx.createBuffer(1,samples.length,paperRate);
+      buffer.getChannelData(0).set(samples);
+      this.textures.set(tool,buffer);
+    }
+    const source=ctx.createBufferSource(),gain=ctx.createGain(),body=ctx.createBiquadFilter();
+    source.buffer=buffer;source.loop=live;
+    gain.gain.value=0;
+    body.type="lowshelf";body.frequency.value=tool==="marker"?1250:1750;
+    source.connect(gain);gain.connect(body);body.connect(this.output);
+    source.onended=()=>{source.disconnect();gain.disconnect();body.disconnect();};
+    source.start(when,live?Math.random()*buffer.duration:0);
+    return {source,volume:gain.gain,body:body.gain,tool};
+  }
+  // Use the live signal path for a light, slow stroke and a firmer quick one.
+  preview(cue:"ink"|"erase",when:number){
+    const tools:PaperTool[]=cue==="ink"?["pen","marker"]:["eraser"];
+    const sources=tools.map((tool,index)=>{
+      const start=when+index*1.2,voice=this.start(tool,start,false);
+      for(let i=0;i<=60;i++){
+        const t=i/60;
+        if(tool==="eraser"){
+          drive(voice,start+t,Math.abs(Math.sin(4*Math.PI*t)),.5);
+        }else{
+          const light=t<.6,phase=light?t/.56:(t-.65)/.35;
+          const speed=Math.max(0,Math.sin(Math.PI*phase))*(light ? .28 : 1.3);
+          drive(voice,start+t,speed,light ? .28 : .88);
+        }
       }
-      const source=ctx.createBufferSource(),gain=ctx.createGain();
-      source.buffer=buffer;source.loop=true;
-      gain.gain.value=0;
-      source.connect(gain);gain.connect(this.output);
-      source.onended=()=>{source.disconnect();gain.disconnect();};
-      source.start(0,Math.random()*buffer.duration);
-      this.contact=contact={source,gain,last:sample,time};
+      voice.source.stop(start+1.08);
+      return voice.source;
+    });
+    return {sources,duration:tools.length*1.2};
+  }
+  write(sample:InkSample,zoom:number,tool:PaperTool){
+    const ctx=this.ctx,time=performance.now();
+    const contact=this.contact;
+    if(!contact){
+      this.contact={...this.start(tool,ctx.currentTime,true),last:sample,time};
+      return;
     }
     const dt=time-contact.time,previous=contact.last;
     const distance=Math.hypot(sample[0]-previous[0],sample[1]-previous[1])*zoom;
-    if(!starting&&(dt<6||distance<.05))return;
+    if(distance<.05||(dt<6&&distance<4))return;
     contact.time=time;contact.last=sample;
-    const drive=inkDrive(distance/Math.max(dt,6),sample[2]);
-    const now=ctx.currentTime,volume=contact.gain.gain;
+    const now=ctx.currentTime;
     // A stationary tip fades even when no further pointer events arrive.
-    volume.cancelScheduledValues(now);
-    volume.setTargetAtTime(drive.gain,now,.005);
-    volume.setTargetAtTime(0,now+(distance ? .032 : .012),.012);
-    contact.source.playbackRate.setTargetAtTime(drive.rate,now,.018);
+    contact.volume.cancelScheduledValues(now);
+    drive(contact,now,distance/Math.max(4,Math.min(dt,48)),sample[2]);
+    contact.volume.setTargetAtTime(0,now+.032,.013);
   }
   lift(){
     const contact=this.contact;
     if(!contact)return;
     this.contact=undefined;
     const now=this.ctx.currentTime;
-    contact.gain.gain.cancelScheduledValues(now);
-    contact.gain.gain.setTargetAtTime(0,now,.004);
+    contact.volume.cancelScheduledValues(now);
+    contact.volume.setTargetAtTime(0,now,.004);
     contact.source.stop(now+.024);
   }
 }

@@ -2143,9 +2143,8 @@ cleanups.push(editor.listen((change,origin)=>{
   if(previousDoc!==editor.doc){
     // Empty sticky notes are already visible before the first keystroke stores them.
     const firstInput=textOverlay.card&&change?.added.includes(textOverlay.card.item.id);
-    // The pen already follows live motion. Only the eraser needs a commit cue.
-    const drawn=writingInk&&change?.added.length;
-    if(change&&!committingTopic&&!firstInput&&!drawn)sounds.changed(previousDoc,editor.doc,change,origin);
+    // Drawing and erasing have motion-only audio, even when those cues are off.
+    if(change&&!committingTopic&&!firstInput&&!writingInk)sounds.changed(previousDoc,editor.doc,change,origin);
     if(previousDoc.theme!==editor.doc.theme)syncDrawingTheme();
     // Large aligned runs retain only visible poses. Animate those tracks
     // while publishing the complete change to history and persistence.
@@ -3377,11 +3376,18 @@ function applyInkActions(actions:readonly InkAction[]){
       // Only use accepted pen samples, after palm rejection and raw/move deduplication.
       if(soundPlayer.inkEnabled&&!ink.erasing&&!reopening){
         const draft=ink.draft,sample=draft?.samples.at(-1);
-        if(draft&&sample)soundPlayer.write(sample,editor.camera.zoom,draft.brushVersion===HIGHLIGHTER_BRUSH_VERSION);
+        if(draft&&sample)soundPlayer.write(sample,editor.camera.zoom,draft.brushVersion===HIGHLIGHTER_BRUSH_VERSION?"marker":"pen");
       }
     }
-    else if(action.kind==="erase-sweep"){sweepEraser(action.points,action.radius);}
+    else if(action.kind==="erase-sweep"){
+      if(soundPlayer.eraserEnabled&&!reopening){
+        const point=action.points.at(-1)!;
+        soundPlayer.write([point.x,point.y,.5],editor.camera.zoom,"eraser");
+      }
+      sweepEraser(action.points,action.radius);
+    }
     else if(action.kind==="erase-commit"){
+      soundPlayer.liftPen();
       const generation=inkGeneration,targets=[...erasedInk.values()];
       erasedInk.clear();inkGeneration=undefined;update=true;
       if(generation===editor.generation&&!reopening&&targets.length&&targets.every(item=>objectById(editor.doc,item.id)===item)){

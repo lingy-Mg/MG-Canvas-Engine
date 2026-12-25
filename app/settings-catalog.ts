@@ -39,7 +39,7 @@ const catalog=localized(()=>([
   ]},
   {id:"interaction",title:tr("操作与性能"),icon:"sliders",groups:[
     {title:tr("操作音效"),items:[
-      {id:"sounds",label:tr("画布音效"),terms:"声音 音量 静音 试听 轻木 水滴 风铃 像素 音效丰富度 极简 轻量 丰富 完整 逐项设置 放置 移除 删除 编辑 子主题 同级主题 手写摩擦声 书写声 笔触声 sound audio volume mute wood bubble chime pixel minimal light rich full individual pen on paper handwriting"},
+      {id:"sounds",label:tr("画布音效"),terms:"声音 音量 静音 试听 轻木 水滴 风铃 像素 音效丰富度 极简 轻量 丰富 完整 逐项设置 放置 移除 删除 编辑 子主题 同级主题 纸笔音效 手写摩擦声 书写声 笔触声 橡皮擦声 擦除声 eraser erasing paper sounds sound audio volume mute wood bubble chime pixel minimal light rich full individual pen on paper handwriting"},
     ]},
     {title:tr("平移与缩放"),items:[
       {id:"wheel",label:tr("滚动行为"),terms:"鼠标 滚轮 触摸板 触控板 平移画布 缩放画布 捏合 zoom",hint:tr("捏合或按住 Ctrl 滚动始终缩放画布。")},

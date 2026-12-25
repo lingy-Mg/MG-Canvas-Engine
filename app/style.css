@@ -4413,6 +4413,7 @@ html:not([data-board-mode=preview]) #workspace[data-zen]{
 .sound-groups fieldset{min-width:0;margin:0;padding:0;border:0}
 .sound-groups legend{padding:10px 0 3px;color:var(--secondary);font-size:12px;font-weight:600}
 .sound-groups fieldset>div{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:5px}
+.sound-groups fieldset>div:where(.paper-options){grid-template-columns:repeat(auto-fit,minmax(min(100%,132px),1fr))}
 @container settings (min-width:680px){
   .sound-groups fieldset>div{grid-template-columns:repeat(3,minmax(0,1fr))}
 }
@@ -4421,9 +4422,19 @@ html:not([data-board-mode=preview]) #workspace[data-zen]{
 }
 .sound-groups input{flex:none;width:16px;height:16px;margin:0;accent-color:var(--brand);cursor:pointer}
 .sound-groups label:hover{background:var(--hover)}
+.sound-paper{display:flex;align-items:center;gap:2px}
+.sound-paper label,#quick-settings .sound-paper label{width:96px;min-width:0;gap:5px}
+.sound-paper button,#quick-settings .sound-paper button{
+  display:flex;align-items:center;justify-content:center;flex:none;width:30px;min-height:30px;
+  padding:0;border:0;border-radius:50%;background:var(--soft);color:var(--accent-ink)
+}
+.sound-paper button:enabled:hover,#quick-settings .sound-paper button:enabled:hover{background:var(--hover)}
+.sound-paper button:disabled{opacity:.45}
+.sound-paper svg{width:14px;height:14px}
 @media(pointer:coarse){
   .sound-groups label,#quick-settings .sound-groups label,.sound-actions summary{min-height:44px}
   .sound-presets label,#quick-settings .sound-presets label{min-height:40px}
+  .sound-paper button,#quick-settings .sound-paper button{width:36px;min-height:36px}
 }
 @media(max-width:340px){
   .sound-presets label,#quick-settings .sound-presets label,.sound-groups label,#quick-settings .sound-groups label{font-size:12px}

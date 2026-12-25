@@ -57,11 +57,13 @@ export function bindCanvasSwitch(ui:WorkspaceUI,signal:AbortSignal,id:keyof type
 
 export function bindSounds(ui:WorkspaceUI,signal:AbortSignal){
   const player=new SoundPlayer();
-  const pref=preference(signal,"mg-canvas:workspace-sounds",parseSoundSettings,JSON.stringify,settings=>{
+  const pref=preference(signal,"mg-canvas:workspace-sounds",parseSoundSettings,settings=>JSON.stringify({...settings,version:2}),settings=>{
     player.configure(settings);
     ui.patch("canvas-sounds",{"aria-checked":settings.enabled});
     ui.patch("sound-volume",{value:String(settings.volume)});
     ui.patch("sound-preview",{disabled:!player.enabled});
+    ui.patch("sound-preview-ink",{disabled:!player.inkEnabled});
+    ui.patch("sound-preview-erase",{disabled:!player.eraserEnabled});
     const preset=matchingPreset(settings.cues);
     ui.patch("sound-preset",{value:preset});
     for(const id of soundPresetIds)ui.patch("sound-preset-"+id,{checked:preset===id});
@@ -92,6 +94,8 @@ export function bindSounds(ui:WorkspaceUI,signal:AbortSignal){
     if(Number.isFinite(volume))pref.set({...pref.value,volume});
   });
   ui.on("sound-preview","click",()=>player.preview());
+  ui.on("sound-preview-ink","click",()=>player.previewPaper("ink"));
+  ui.on("sound-preview-erase","click",()=>player.previewPaper("erase"));
   signal.addEventListener("abort",()=>player.dispose(),{once:true});
   return player;
 }

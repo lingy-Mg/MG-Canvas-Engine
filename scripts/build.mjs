@@ -6,6 +6,7 @@ import { dirname, posix } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import {compileLanguage} from "./build-language.mjs";
+import {paperSounds} from "./paper-sounds.mjs";
 import { buildDesktopEntry } from "./build-desktop-entry.mjs";
 import {buildLatex,checkEditorInputs,deferLatex,latexEntry} from "./build-latex.mjs";
 import { previewFile,previewVersion } from "./release.mjs";
@@ -122,10 +123,13 @@ const designData={
   __PDF_WORKER_SOURCE__:JSON.stringify(pdfWorker.outputFiles[0].text),
   __PSD_WORKER_SOURCE__:JSON.stringify(psdWorker.outputFiles[0].text),
 };
+// Scalar defines keep the paper loops out of the deferred sharing module.
+const paper=await paperSounds();
 const editorOptions={
   ...browserModuleOptions,entryPoints:["app/main.tsx"],jsx:"automatic",supported:{"inline-script":true},
   define:{"process.env.NODE_ENV":'"production"',__WINDOWS_WRITING__:"undefined",__DESKTOP_SHARING__:"false",__DESKTOP_LAYOUT__:"true",__PROJECT_WORKER_SOURCE__:JSON.stringify(projectWorker.outputFiles[0].text),
-    __BOARD_HTML_TEMPLATE__:JSON.stringify(boardViewerTemplate)},
+    __BOARD_HTML_TEMPLATE__:JSON.stringify(boardViewerTemplate),
+    ...Object.fromEntries(Object.entries(paper).map(([key,pcm])=>[key,JSON.stringify(pcm)]))},
 };
 async function buildEditor(outfile,plugins=[],deferredImports=[]){
   const editor=await build({...editorOptions,outfile,plugins:[compileLanguage(),...plugins],define:{...editorOptions.define,...designData}});

@@ -45,8 +45,12 @@ export function changeSound(before:BoardDocument,after:BoardDocument,change:Chan
   if(origin)return; // Collaboration, tool batches and live property samples.
   if(change.removed.length)return "remove";
   if(change.added.length){
-    const item=after.objects[change.added[0]];
-    return item.kind==="connector"?"connect":"place";
+    // Pasting or duplicating only strokes has no ordinary object to place.
+    for(const id of change.added){
+      const item=after.objects[id];
+      if(item.kind!=="ink")return item.kind==="connector"?"connect":"place";
+    }
+    return;
   }
   if(change.locksChanged)return (after.layerLocks?.ids.length??0)>(before.layerLocks?.ids.length??0)?"lock":"unlock";
   if(change.groupsChanged)return Object.keys(after.flowGroups?.members??{}).length>Object.keys(before.flowGroups?.members??{}).length?"group":"ungroup";

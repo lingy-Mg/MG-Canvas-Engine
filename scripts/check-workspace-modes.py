@@ -243,7 +243,7 @@ def check_sounds(browser):
     assert len(set(styles)) == 4
     page.locator("#sound-volume").fill("63")
     expect(page.locator("#sound-preset-basic")).to_be_checked()
-    expect(page.locator("#sound-count")).to_have_text("2 / 23")
+    expect(page.locator("#sound-count")).to_have_text("2 / 24")
     page.locator("#sound-preview").click()
     place, remove = heard()
     assert place == styles[-1] and place != remove
@@ -265,8 +265,8 @@ def check_sounds(browser):
 
     gear.click()
     actions = page.locator(".sound-actions")
-    expect(actions.locator("input")).to_have_count(23)
-    for key, count in (("light", 6), ("rich", 13), ("all", 23)):
+    expect(actions.locator("input")).to_have_count(24)
+    for key, count in (("light", 7), ("rich", 14), ("all", 24)):
         page.locator("#sound-preset-" + key).check()
         expect(actions.locator("input:checked")).to_have_count(count)
     actions.locator("summary").click()
@@ -274,7 +274,7 @@ def check_sounds(browser):
     expect(page.locator("#sound-preview")).to_be_disabled()
     page.locator("#sound-cue-edit").check()
     expect(page.locator(".sound-presets input:checked")).to_have_count(0)
-    expect(page.locator("#sound-count")).to_have_text("1 / 23")
+    expect(page.locator("#sound-count")).to_have_text("1 / 24")
     assert not heard()
     page.reload()
     gear.click()
@@ -385,7 +385,7 @@ def check_sounds(browser):
     expect(page.locator("#sound-preset-all")).to_be_checked()
     page.locator(".sound-actions summary").click()
     page.locator("#sound-cue-undo").uncheck()
-    expect(page.locator("#sound-count")).to_have_text("22 / 23")
+    expect(page.locator("#sound-count")).to_have_text("23 / 24")
     page.locator("#desktop-settings .settings-close button").click()
     canvas.press("Control+z")
     assert not heard()
@@ -412,7 +412,11 @@ def check_ink_sounds(browser):
       const start = AudioBufferSourceNode.prototype.start, connect = AudioNode.prototype.connect;
       window.played = [];
       AudioNode.prototype.connect = function(destination, ...args) {
-        if (this instanceof AudioBufferSourceNode) this.volume = destination.gain;
+        if (this instanceof AudioBufferSourceNode) {
+          this.volume = destination.gain;
+          this.envelope = destination;
+        }
+        if (this instanceof GainNode && destination instanceof BiquadFilterNode) this.body = destination.gain;
         return connect.call(this, destination, ...args);
       };
       AudioBufferSourceNode.prototype.start = function(...args) {
@@ -433,9 +437,36 @@ def check_ink_sounds(browser):
     page.mouse.move(540, 240, steps=6)
     page.mouse.up()
     assert not page.evaluate("played.length")  # No placement cue for ink in Minimal.
+    assert any(item["kind"] == "ink" for item in objects(page))
+    page.locator("#ink-eraser").click()
+    page.mouse.move(400, 195)
+    page.mouse.down()
+    page.mouse.move(400, 280, steps=6)
+    page.mouse.up()
+    assert not any(item["kind"] == "ink" for item in objects(page))
+    assert not page.evaluate("played.length")  # No ordinary remove cue on erase.
+    page.locator("#ink-pen").click()
     gear.click()
+    page.locator(".sound-actions summary").click()
+    preview_ink = page.locator("#sound-preview-ink")
+    preview_erase = page.locator("#sound-preview-erase")
+    expect(preview_ink).to_be_disabled()
+    expect(preview_erase).to_be_disabled()
+    page.locator("#sound-preset-light").check()
+    preview_ink.click()
+    preview_erase.click()
+    assert page.evaluate("played.length === 3 && played.every(x => !x.loop) && new Set(played.map(x => x.buffer)).size === 3")
+    page.locator("#sound-cue-erase").uncheck()
+    expect(preview_erase).to_be_disabled()
+    expect(preview_ink).to_be_enabled()
+    page.reload()
+    gear.click()
+    page.locator(".sound-actions summary").click()
+    expect(page.locator("#sound-cue-erase")).not_to_be_checked()
+    expect(page.locator("#sound-cue-ink")).to_be_checked()
     page.locator("#sound-preset-light").check()
     page.keyboard.press("Escape")
+    page.locator("#tool-ink").click()
     page.mouse.move(310, 310)
     assert not page.evaluate("played.length")
     page.mouse.down()
@@ -462,9 +493,36 @@ def check_ink_sounds(browser):
     page.locator("#ink-eraser").click()
     page.mouse.move(300, 450)
     page.mouse.down()
+    assert page.evaluate("played.length === 3 && played[2].loop && played[2].volume.value === 0")
     page.mouse.move(500, 450, steps=4)
+    page.wait_for_function("played[2].volume.value > .001")
+    page.wait_for_function("played[2].volume.value < .001")
     page.mouse.up()
-    assert page.evaluate("played.length === 2") and not errors, errors
+    page.wait_for_function("played[2].finished")
+    assert page.evaluate("new Set(played.map(x => x.buffer)).size === 3")
+    # Rubbing across a real stroke must still produce only the friction loop.
+    page.mouse.move(410, 270)
+    page.mouse.down()
+    page.mouse.move(410, 350, steps=6)
+    page.mouse.up()
+    page.wait_for_function("played[3]?.finished")
+    assert not any(item["kind"] == "ink" for item in objects(page))
+    assert page.evaluate("played.length === 4 && played[3].loop && played[3].buffer === played[2].buffer")
+    # Each real change of tip pressure reshapes the same voice, without retriggering.
+    pen = importlib.import_module("check-ink-browser").dispatch_pen
+    session = page.context.new_cdp_session(page)
+    for index, tip in enumerate(("pen", "highlighter")):
+        page.locator("#ink-" + tip).click()
+        y = 240 + index * 90
+        pen(session, "mousePressed", 300, y, .1)
+        pen(session, "mouseMoved", 360, y, .1)
+        page.wait_for_function("played.at(-1).envelope.body.value < -3")
+        pen(session, "mouseMoved", 440, y, .95)
+        page.wait_for_function("played.at(-1).envelope.body.value > 1")
+        pen(session, "mouseReleased", 440, y, 0)
+        page.wait_for_function("played.at(-1).finished")
+        assert page.evaluate("i => played.length === 5+i && played.at(-1).buffer === played[i].buffer", index)
+    assert not errors, errors
     page.close()
 
 
