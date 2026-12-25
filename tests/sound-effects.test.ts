@@ -2,6 +2,7 @@ import {test} from "node:test";
 import assert from "node:assert/strict";
 import {bindSounds} from "../app/canvas-preferences.ts";
 import {editorSounds,changeSound} from "../app/editor-sounds.ts";
+import {inkDrive,paperTexture} from "../app/ink-sound.ts";
 import {defaultSounds,matchingPreset,parseSoundSettings,soundCues,soundPatterns,soundPresetIds,soundPresets,soundStyles,synthesizeSound,type SoundCue} from "../app/sound-effects.ts";
 import {WorkspaceUI} from "../app/react/workspace-ui.ts";
 import {EditorSession} from "../session/editor.ts";
@@ -72,6 +73,26 @@ test("sound settings are opt-in, bounded and shared between workspace modes, not
     lifetime.abort();sync('{"enabled":true}');assert(!player.enabled);
   }finally{
     lifetime.abort();Reflect.deleteProperty(globalThis,"window");
+  }
+});
+
+test("handwriting uses its own paper texture, pressure and speed across all sound styles",()=>{
+  assert(!defaultSounds.cues.includes("ink"));
+  assert(soundPresets.light.includes("ink"));
+  const soft=inkDrive(.5,.1),firm=inkDrive(.5,.95),fast=inkDrive(1.4,.95);
+  assert(soft.gain<firm.gain&&firm.gain<fast.gain&&fast.gain<1);
+  assert(fast.rate>firm.rate);
+  for(const rate of [44100,48000,96000]){
+    const pen=paperTexture(rate,false),marker=paperTexture(rate,true);
+    assert.notDeepEqual(pen,marker);
+    const preview=synthesizeSound("wood","ink",rate);
+    for(const style of soundStyles)assert.deepEqual(synthesizeSound(style,"ink",rate),preview);
+    for(const wave of [pen,marker,preview]){
+      assert(wave[0]===0&&wave.at(-1)===0);
+      const rms=Math.sqrt(wave.reduce((sum,x)=>sum+x*x,0)/wave.length);
+      assert(rms>.01&&rms<.2);
+      assert(wave.every(x=>Math.abs(x)<.95));
+    }
   }
 });
 

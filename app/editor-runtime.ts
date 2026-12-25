@@ -50,7 +50,7 @@ import {PathInput} from "../features/path-input.ts";
 import {MAX_PATH_VERTICES} from "../core/document.ts";
 import type {VectorPath} from "../core/document.ts";
 import { InkInput } from "../features/ink-input.ts";
-import { eraserHitsInk } from "../features/ink.ts";
+import { eraserHitsInk,HIGHLIGHTER_BRUSH_VERSION } from "../features/ink.ts";
 import { inkToolbar } from "./ink-toolbar.ts";
 import {parsePressureSettings,pressureStorageKey,selectedCurve} from "./ink-pressure.ts";
 import {bindLatex,latexStorageKey,parseLatexSettings} from "./latex.ts";
@@ -468,7 +468,8 @@ const textOverlay=new TextOverlay(viewport,copyCode,placeOverlay,{
   download:media=>void downloadResource(media),insert:insertDocumentFiles
 });
 const activeDraft=()=>dayEditor.recoverable??textOverlay.recoverable;
-const sounds=editorSounds(bindSounds(ui,lifetime.signal),()=>mounted&&!reopening&&!lifetime.signal.aborted);
+const soundPlayer=bindSounds(ui,lifetime.signal);
+const sounds=editorSounds(soundPlayer,()=>mounted&&!reopening&&!lifetime.signal.aborted);
 textOverlay.onEditing=(phase,target)=>{
   if(phase!=="start")sounds.cue(phase);
   else if(target?.kind==="child"||target?.kind==="sibling")sounds.cue(target.kind);
@@ -2142,7 +2143,9 @@ cleanups.push(editor.listen((change,origin)=>{
   if(previousDoc!==editor.doc){
     // Empty sticky notes are already visible before the first keystroke stores them.
     const firstInput=textOverlay.card&&change?.added.includes(textOverlay.card.item.id);
-    if(change&&!committingTopic&&!firstInput)sounds.changed(previousDoc,editor.doc,change,origin);
+    // The pen already follows live motion. Only the eraser needs a commit cue.
+    const drawn=writingInk&&change?.added.length;
+    if(change&&!committingTopic&&!firstInput&&!drawn)sounds.changed(previousDoc,editor.doc,change,origin);
     if(previousDoc.theme!==editor.doc.theme)syncDrawingTheme();
     // Large aligned runs retain only visible poses. Animate those tracks
     // while publishing the complete change to history and persistence.
@@ -3366,8 +3369,17 @@ function applyInkActions(actions:readonly InkAction[]){
       else editor.pointerCancelled(p.id);
     }else if(action.kind==="nav-reset")editor.resetPointers();
     else if(action.kind==="pan")editor.pan(action.delta);
-    else if(action.kind==="pan-start"||action.kind==="pan-end")updateChrome();
-    else if(action.kind==="stroke-start"){erasedInk.clear();inkGeneration=editor.generation;update=true;}
+    else if(action.kind==="pan-start"||action.kind==="pan-end"){
+      if(action.kind==="pan-start")soundPlayer.liftPen();
+      updateChrome();
+    }else if(action.kind==="stroke-start"||action.kind==="stroke-update"){
+      if(action.kind==="stroke-start"){erasedInk.clear();inkGeneration=editor.generation;update=true;}
+      // Only use accepted pen samples, after palm rejection and raw/move deduplication.
+      if(soundPlayer.inkEnabled&&!ink.erasing&&!reopening){
+        const draft=ink.draft,sample=draft?.samples.at(-1);
+        if(draft&&sample)soundPlayer.write(sample,editor.camera.zoom,draft.brushVersion===HIGHLIGHTER_BRUSH_VERSION);
+      }
+    }
     else if(action.kind==="erase-sweep"){sweepEraser(action.points,action.radius);}
     else if(action.kind==="erase-commit"){
       const generation=inkGeneration,targets=[...erasedInk.values()];
@@ -3382,6 +3394,7 @@ function applyInkActions(actions:readonly InkAction[]){
       }
     }
     else if(action.kind==="stroke-commit"){
+      soundPlayer.liftPen();
       const generation=inkGeneration;inkGeneration=undefined;update=true;
       if(generation&&generation===editor.generation&&!reopening){
         const pieces=action.preceding?[...action.preceding,action.stroke]:[action.stroke];
@@ -3394,6 +3407,7 @@ function applyInkActions(actions:readonly InkAction[]){
         }finally{writingInk=false;}
       }
     }else if(action.kind==="stroke-cancel"){
+      soundPlayer.liftPen();
       erasedInk.clear();inkGeneration=undefined;update=true;
       if(action.reason==="sample-limit")savedHint=tr("这笔太长，未保存。请分几笔写。");
     }

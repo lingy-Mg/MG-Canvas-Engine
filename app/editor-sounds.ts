@@ -46,7 +46,7 @@ export function changeSound(before:BoardDocument,after:BoardDocument,change:Chan
   if(change.removed.length)return "remove";
   if(change.added.length){
     const item=after.objects[change.added[0]];
-    return item.kind==="ink"?"ink":item.kind==="connector"?"connect":"place";
+    return item.kind==="connector"?"connect":"place";
   }
   if(change.locksChanged)return (after.layerLocks?.ids.length??0)>(before.layerLocks?.ids.length??0)?"lock":"unlock";
   if(change.groupsChanged)return Object.keys(after.flowGroups?.members??{}).length>Object.keys(before.flowGroups?.members??{}).length?"group":"ungroup";

@@ -404,6 +404,70 @@ def check_sounds(browser):
     page.close()
 
 
+def check_ink_sounds(browser):
+    page = browser.new_page(viewport={"width": 1100, "height": 740}, offline=True, reduced_motion="reduce")
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.add_init_script("""{
+      const start = AudioBufferSourceNode.prototype.start, connect = AudioNode.prototype.connect;
+      window.played = [];
+      AudioNode.prototype.connect = function(destination, ...args) {
+        if (this instanceof AudioBufferSourceNode) this.volume = destination.gain;
+        return connect.call(this, destination, ...args);
+      };
+      AudioBufferSourceNode.prototype.start = function(...args) {
+        played.push(this);
+        this.addEventListener("ended", () => this.finished = true);
+        return start.apply(this, args);
+      };
+    }""")
+    page.goto(checks.preview_file().as_uri())
+    gear = page.locator("#desktop-settings-open")
+    gear.click()
+    page.locator("#canvas-sounds").click()
+    page.keyboard.press("Escape")
+    page.evaluate("played.length = 0")
+    page.locator("#tool-ink").click()
+    page.mouse.move(310, 240)
+    page.mouse.down()
+    page.mouse.move(540, 240, steps=6)
+    page.mouse.up()
+    assert not page.evaluate("played.length")  # No placement cue for ink in Minimal.
+    gear.click()
+    page.locator("#sound-preset-light").check()
+    page.keyboard.press("Escape")
+    page.mouse.move(310, 310)
+    assert not page.evaluate("played.length")
+    page.mouse.down()
+    assert page.evaluate("played.length === 1 && played[0].loop")
+    page.mouse.move(490, 310, steps=8)
+    page.wait_for_function("played[0].playbackRate.value > .9")
+    page.wait_for_function("played[0].volume.value < .001")
+    page.mouse.move(590, 350, steps=5)
+    assert page.evaluate("played.length === 1 && !played[0].finished")
+    page.mouse.up()
+    page.wait_for_function("played[0].finished")
+    assert page.evaluate("played.length === 1")  # No extra tone on release.
+    page.locator("#tool-select").click()
+    change(page, "pro")
+    page.locator("#tool-ink").click()
+    page.locator("#ink-highlighter").click()
+    page.mouse.move(300, 390)
+    page.mouse.down()
+    page.mouse.move(500, 390, steps=5)
+    assert page.evaluate("played.length === 2 && played[1].loop && played[1].buffer !== played[0].buffer")
+    page.keyboard.press("Escape")
+    page.mouse.up()
+    page.wait_for_function("played[1].finished")
+    page.locator("#ink-eraser").click()
+    page.mouse.move(300, 450)
+    page.mouse.down()
+    page.mouse.move(500, 450, steps=4)
+    page.mouse.up()
+    assert page.evaluate("played.length === 2") and not errors, errors
+    page.close()
+
+
 def check_selection_preferences(page):
     canvas = page.locator("#canvas")
     source = objects(page)[-1]
@@ -666,6 +730,7 @@ if __name__ == "__main__":
         browser = playwright.chromium.launch(channel="chrome", headless=True)
         if "--desktop" not in sys.argv:
             check_sounds(browser)
+            check_ink_sounds(browser)
         run(browser, "--desktop" in sys.argv)
         browser.close()
     print("Verified Lite and Pro controls, history, settings and window preferences.")

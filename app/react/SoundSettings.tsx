@@ -23,7 +23,7 @@ function SoundActions(){
     custom:tr("仅播放下方勾选的操作音效。"),
   };
   const names:Record<SoundCue,string>={
-    place:tr("放置元素"),remove:tr("移除元素"),connect:tr("绘制连线"),ink:tr("手写笔画"),
+    place:tr("放置元素"),remove:tr("移除元素"),connect:tr("绘制连线"),ink:tr("手写摩擦声"),
     move:tr("移动元素"),resize:tr("缩放和旋转"),adjust:tr("调整属性"),
     edit:tr("开始编辑"),finish:tr("完成编辑"),cancel:tr("取消编辑"),
     child:tr("插入子主题"),sibling:tr("插入同级主题"),fold:tr("折叠或隐藏"),unfold:tr("展开或显示"),complete:tr("完成任务"),
@@ -55,7 +55,7 @@ function SoundActions(){
         <Control as="button" id="sound-clear" type="button">{tr("清空选择")}</Control>
         {groups.map(([label,cues])=><fieldset key={label}>
           <legend>{label}</legend>
-          <div>{cues.map(cue=><label key={cue}>
+          <div>{cues.map(cue=><label key={cue} title={cue==="ink"?tr("随书写速度和压感变化，普通笔和荧光笔各有专属声音。"):undefined}>
             <Control as="input" type="checkbox" id={"sound-cue-"+cue}/>{names[cue]}
           </label>)}</div>
         </fieldset>)}

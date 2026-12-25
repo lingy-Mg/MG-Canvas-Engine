@@ -1,3 +1,6 @@
+import type {InkSample} from "../features/ink.ts";
+import {InkSound,inkPreview} from "./ink-sound.ts";
+
 export const soundStyles=["wood","water","chime","pixel"] as const;
 export type SoundStyle=typeof soundStyles[number];
 
@@ -13,7 +16,6 @@ export const soundPatterns={
   finish:  [[660,72,.62],[495,115,.77,42]],
   cancel:  [[335,70,.44,0,.74]],
   connect: [[360,62,.7,0,1.25],[805,76,.78,35]],
-  ink:     [[315,48,.35,0,.68]],
   move:    [[310,62,.5,0,.83]],
   resize:  [[355,82,.53,0,1.38]],
   adjust:  [[510,56,.48]],
@@ -29,8 +31,8 @@ export const soundPatterns={
   copy:    [[630,55,.51],[630,55,.63,38]],
   save:    [[430,85,.55],[645,145,.72,72]],
 } as const satisfies Record<string,readonly Hit[]>;
-export type SoundCue=keyof typeof soundPatterns;
-export const soundCues=Object.keys(soundPatterns) as SoundCue[];
+export type SoundCue=keyof typeof soundPatterns|"ink";
+export const soundCues=[...Object.keys(soundPatterns),"ink"] as SoundCue[];
 // Increasing the level never turns off a sound from the previous level.
 const basic=["place","remove"] as const;
 const light=[...basic,"connect","ink","child","sibling"] as const;
@@ -64,6 +66,7 @@ export function parseSoundSettings(raw:string|null):SoundSettings{
 // Render short mono samples on first use. No downloads, decoder or audio worklet
 // are needed in the single-file editor. The last few ms fade to zero.
 export function synthesizeSound(style:SoundStyle,cue:SoundCue,rate:number){
+  if(cue==="ink")return inkPreview(rate);
   const hits:readonly Hit[]=soundPatterns[cue];
   const stretch=style==="chime"?1.65:style==="pixel"?0.78:1;
   const length=Math.max(...hits.map(([,duration,,at=0])=>at+duration*stretch));
@@ -104,11 +107,13 @@ export class SoundPlayer{
   private settings=defaultSounds;
   private context?:AudioContext;
   private output?:GainNode;
+  private writing?:InkSound;
   private buffers=new Map<SoundCue,AudioBuffer>();
   private active=new Set<AudioBufferSourceNode>();
   private previewing=false;
   private last?:{cue:SoundCue;time:number};
   get enabled(){return this.settings.enabled&&this.settings.volume>0&&this.settings.cues.length>0;}
+  get inkEnabled(){return this.enabled&&this.settings.cues.includes("ink");}
   configure(settings:SoundSettings){
     if(this.settings.style!==settings.style){this.stop();this.buffers.clear();}
     else if(this.settings.cues!==settings.cues)this.stop();
@@ -117,13 +122,35 @@ export class SoundPlayer{
     else if(this.output)this.output.gain.value=settings.volume/100;
   }
   private stop(){
+    this.liftPen();
     for(const source of this.active)source.stop();
     this.active.clear();this.last=undefined;this.previewing=false;
   }
   dispose(){
     this.stop();this.buffers.clear();
     if(this.context)void this.context.close().catch(()=>{});
-    this.context=undefined;this.output=undefined;
+    this.context=undefined;this.output=undefined;this.writing=undefined;
+  }
+  private audio(){
+    const ctx=this.context??=new AudioContext();
+    if(!this.output){
+      this.output=ctx.createGain();this.output.gain.value=this.settings.volume/100;
+      this.output.connect(ctx.destination);
+    }
+    if(ctx.state!=="running")void ctx.resume().catch(()=>{});
+    return ctx;
+  }
+  write(sample:InkSample,zoom:number,marker:boolean){
+    if(!this.inkEnabled||typeof AudioContext==="undefined"||document.hidden)return;
+    try{
+      if(this.previewing)this.stop();
+      const ctx=this.audio();
+      this.writing??=new InkSound(ctx,this.output!);
+      this.writing.write(sample,zoom,marker);
+    }catch{/* A missing device must not interrupt the pen. */}
+  }
+  liftPen(){
+    this.writing?.lift();
   }
   play(cue:SoundCue){
     // Resolve compound gestures first so muting placement cannot reveal the
@@ -139,17 +166,12 @@ export class SoundPlayer{
     if(!this.enabled||typeof AudioContext==="undefined"||document.hidden)return;
     const cue=cues[0];
     const time=performance.now();
-    const interval=cue==="ink"||cue==="move"||cue==="adjust"?95:35;
+    const interval=cue==="move"||cue==="adjust"?95:35;
     if(!preview&&!this.previewing&&this.last?.cue===cue&&time-this.last.time<interval)return;
     try{
-      const ctx=this.context??=new AudioContext();
-      if(!this.output){
-        this.output=ctx.createGain();this.output.gain.value=this.settings.volume/100;
-        this.output.connect(ctx.destination);
-      }
+      const ctx=this.audio();
       if(preview||this.previewing||ctx.state!=="running")this.stop();
       this.previewing=preview;
-      if(ctx.state!=="running")void ctx.resume().catch(()=>{});
       const start=ctx.currentTime;
       const playHit=(key:SoundCue,delay:number)=>{
         let buffer=this.buffers.get(key);
