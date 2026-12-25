@@ -1,0 +1,678 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Web 组件 · 交互原型</title>
+<style>
+:root { --orange:#ff6000; --soft:#ffebdd; --ink:#923500; --focus:#b54200; --line:#e2dfdc; --muted:#69645f; --well:#f5f4f2; --paper:#fff; --canvas:#f5f5f6; --dot:#d3d3d8; --shadow:0 4px 16px #392a1a0c,0 2px 4px #392a1a0a }
+* { box-sizing:border-box }
+body { font:14px/1.5 "Segoe UI","Microsoft YaHei UI",sans-serif; margin:0; background:var(--canvas); color:#292723; height:100dvh; display:flex; flex-direction:column }
+[hidden] { display:none !important }
+button,input { font:inherit; color:inherit; background:none; border:none; min-width:0 }
+button { display:inline-flex; align-items:center; justify-content:center; gap:7px; cursor:pointer; border-radius:8px; padding:0 12px; min-height:34px }
+button:hover { background:var(--well) }
+button:focus-visible,input:focus-visible { outline:2px solid var(--focus); outline-offset:2px }
+button:disabled { opacity:.4; cursor:default }
+svg { width:18px; height:18px; fill:none; stroke:currentColor; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round; flex:none }
+header,.panel h2,.row,.bar,.tools,footer,.size { display:flex; align-items:center; gap:8px }
+header { height:54px; flex:none; background:var(--paper); padding:0 18px; border-bottom:1px solid var(--line) }
+header .mark { width:28px; height:28px; background:var(--orange); display:grid; place-items:center; border-radius:8px; color:#171614 }
+header strong { font-size:16px; margin-right:6px }
+small { font-size:12px; font-weight:400; color:var(--muted) }
+header small { border-left:1px solid var(--line); padding-left:14px }
+header button { margin-left:auto; font-size:13px }
+main { flex:1; min-height:0; display:grid; grid-template-columns:226px minmax(0,1fr) 292px; gap:18px; padding:18px; background-image:radial-gradient(var(--dot) .95px,transparent 1px); background-size:22px 22px }
+.panel,.bar,.tools,footer { background:var(--paper); border:1px solid var(--line); box-shadow:var(--shadow); border-radius:14px }
+.panel { align-self:start; overflow:auto; max-height:100%; font-size:13px }
+.panel h2 { margin:0; font-size:15px; padding:13px 15px; border-bottom:1px solid var(--line) }
+.panel h2 svg { color:var(--ink) }
+.panel section { margin:0 14px; padding:14px 0 }
+.panel section + section { border-top:1px solid var(--line) }
+.choices { display:grid; gap:5px; padding:0 8px 12px }
+.choices button { text-align:left; padding:11px 9px; justify-content:flex-start; gap:12px; font-size:14px }
+.choices button[aria-pressed=true] { background:var(--soft); color:var(--ink); font-weight:600 }
+.choices button small { display:block; margin-top:3px; color:var(--muted) }
+.choices button[aria-pressed=true] small { color:var(--ink) }
+.choices svg { width:22px; height:22px }
+.choices .thumb { display:grid; place-items:center; width:46px; height:40px; color:#205473; background:#d9ecfc; border-radius:8px }
+#local .thumb { background:#ffe4d4; color:#923500 }
+.choices button:first-child .thumb { background:#164756; color:#ffcc83 }
+.aside-note { display:block; padding:11px 15px; border-top:1px solid var(--line) }
+.row { justify-content:space-between; margin-top:10px }
+.size label { display:flex; flex:1; min-width:0; background:var(--well); gap:8px; border-radius:7px; padding:7px 10px; color:var(--muted) }
+.size input { width:100%; padding:0; color:#292723; font-weight:600 }
+.size { margin-top:10px }
+#blank { width:100%; justify-content:flex-start; background:var(--well); font-weight:600; height:42px }
+#blank[aria-pressed=true],#blank:hover { background:var(--soft); color:var(--ink) }
+#library button { cursor:grab; user-select:none; touch-action:none }
+#library .hint { padding:0 15px 8px; color:var(--muted) }
+#stage.dragging { outline:2px dashed var(--focus); outline-offset:-3px; background:#ffebdd75 }
+#stage.dragging iframe { pointer-events:none }
+#sourceTabs { display:grid; grid-template-columns:1fr 1.25fr 1.25fr; gap:3px; padding:3px; background:var(--well); border-radius:10px; margin:10px 0 12px }
+#sourceTabs button { padding:0 4px; font-size:12px }
+#sourceTabs button[aria-pressed=true] { font-weight:600; background:var(--paper); color:var(--ink); box-shadow:0 1px 3px #0002 }
+.fields label { display:block; margin:9px 0 6px }
+.fields :is(select,textarea,input[type=url]) { width:100%; padding:8px; border-radius:7px; border:1px solid var(--line); font:inherit }
+.fields textarea { height:136px; resize:vertical; font:12px/1.55 Consolas,monospace }
+.fields .files { display:flex; gap:6px; margin:8px 0 }
+.files button { flex:1; border:1px solid var(--line); padding:0 6px; font-size:12px }
+.fields summary { cursor:pointer; padding:7px 0 0; color:var(--muted) }
+#paths { margin:6px 0; max-height:124px; padding:6px 8px; background:var(--well); overflow:auto; font:12px/1.75 Consolas,monospace; white-space:pre-wrap; overflow-wrap:anywhere }
+#note { display:block; margin:8px 0 0; font-size:12px; color:var(--muted) }
+#save { margin-top:10px; width:100% }
+#details .small-toggle { display:none }
+#details section { border-bottom:1px solid var(--line) }
+#details section + section { border-top:none }
+#details #explain { border-bottom:none }
+#cover { text-align:center; padding:16px; overflow-wrap:anywhere }
+#cover small { max-width:100% }
+#offline { width:16px; height:16px }
+#retry { background:var(--well); width:100%; margin-top:14px; font-size:13px }
+#retry:hover { color:var(--ink) }
+#simulation { display:flex; align-items:center; gap:6px; flex-wrap:wrap; padding:10px 14px; border-top:1px solid var(--line) }
+#simulation input { accent-color:var(--focus) }
+#simulation small { flex-basis:100% }
+#stage { position:relative; min-width:0; min-height:0; outline:none; user-select:none; touch-action:none; overflow:hidden }
+#box { position:absolute; background:white; box-shadow:0 4px 14px #27232217; border-radius:10px; transform-origin:0 0 }
+#box[data-state=selected],#box[data-state=active] { outline:calc(2px / var(--zoom)) solid var(--focus); outline-offset:calc(3px / var(--zoom)) }
+#box[data-state=active] { outline-color:var(--orange) }
+iframe,#cover,#glass { position:absolute; inset:0; width:100%; height:100%; border:0; border-radius:inherit }
+iframe { display:block; background:white }
+#glass { cursor:move }
+#box[data-state=active] #glass,.knob { display:none }
+#box[data-state=selected] .knob { display:block }
+.knob { position:absolute; width:24px; height:24px; transform:translate(-50%,-50%) scale(calc(1 / var(--zoom))); cursor:nwse-resize }
+.knob::before { content:""; position:absolute; inset:6px; border:1.6px solid var(--focus); border-radius:2px; background:#fff }
+.knob[data-corner=ne],.knob[data-corner=sw] { cursor:nesw-resize }
+#cover { display:flex; flex-direction:column; justify-content:center; align-items:center; gap:8px; background:#f6faff; color:#173452 }
+#cover svg { width:40px; height:40px; color:#216b9b; margin-bottom:7px }
+#cover strong { font-size:24px }
+#cover span { font-size:15px }
+.bar,.tools,footer { position:absolute; left:50%; transform:translateX(-50%); white-space:nowrap; font-size:13px; padding:4px; gap:2px; border-radius:11px }
+.bar { top:0; padding-left:12px; gap:12px }
+.primary { background:var(--orange); color:#171614; font-weight:600 }
+.primary:hover { background:#ff792f }
+.tools { bottom:0 }
+.tools button { padding:0 10px; font-weight:600 }
+footer { bottom:55px; padding:5px 12px; background:none; border:0; box-shadow:none; color:var(--muted) }
+@media(max-width:1099px) {
+  main { grid-template-columns:182px minmax(0,1fr) 260px; gap:12px; padding:12px }
+  .panel section { margin:0 11px }
+}
+@media(max-width:930px) {
+  main { grid-template-columns:1fr; grid-template-rows:auto 1fr auto; gap:10px }
+  .panel { max-height:unset; overflow:visible }
+  .choices { grid-template-columns:repeat(3,1fr); padding:5px }
+  .choices button { justify-content:center; padding:7px; gap:8px }
+  #library h2,#library .hint,.aside-note, #details h2,#details .geometry,#details #explain { display:none }
+  #library { display:grid; grid-template-columns:1fr 3fr; align-items:center }
+  #library section { margin:0 0 0 6px; padding:0 }
+  #blank { justify-content:center; min-height:56px; padding:4px; text-align:center }
+  #details .small-toggle { display:flex; width:100%; padding:6px 12px; min-height:44px; justify-content:space-between }
+  #details:not(.expanded) section, #details:not(.expanded) #simulation { display:none }
+  #details.expanded { position:fixed; z-index:5; bottom:12px; max-height:71dvh; overflow:auto; left:12px; right:12px; box-shadow:0 -6px 40px #0002 }
+  #details.expanded .small-toggle { background:var(--well); position:sticky; top:0 }
+  .bar button,.tools button,#retry { min-height:44px }
+  header { padding:0 12px; height:48px }
+  header button { padding:0 4px }
+  #stage { min-height:320px }
+  footer { bottom:58px; font-size:12px }
+  main { overflow:auto }
+}
+@media(max-width:520px) {
+  .choices .thumb { display:none }
+  .choices button { text-align:center; font-size:13px }
+  .choices button small { font-size:11px }
+  #blank svg,header small { display:none }
+  #blank { font-size:12px }
+  .bar { gap:8px }
+}
+</style>
+<body>
+<svg aria-hidden="true" style="display:none">
+  <symbol id="web" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="M2 9h20M6 6.5h.1m2.9 0h.1M9 12l-2 2.5L9 17m6-5 2 2.5-2 2.5"/></symbol>
+  <symbol id="earth" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"/><ellipse cx="12" cy="12" rx="4" ry="9.5"/><path d="M3 12h18"/></symbol>
+  <symbol id="layers" viewBox="0 0 24 24"><path d="m2 7 10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5"/></symbol>
+  <symbol id="refresh" viewBox="0 0 24 24"><path d="M3 4v6h6m-5.5 0a9 9 0 1 1 1 7"/></symbol>
+  <symbol id="pointer" viewBox="0 0 24 24"><path d="m5 4 15 7-7 2-2 7zM13 13l6 6"/></symbol>
+  <symbol id="fit" viewBox="0 0 24 24"><path d="M3 9V4h5m8 0h5v5M3 15v5h5m8 0h5v-5"/><rect x="8" y="9" width="8" height="6" rx="1"/></symbol>
+</svg>
+<header>
+  <span class="mark"><svg><use href="#web"/></svg></span><strong>Web 组件</strong><small>交互原型</small>
+  <button id="reset"><svg><use href="#refresh"/></svg>重置原型</button>
+</header>
+<main>
+  <aside class="panel" id="library">
+    <h2><svg><use href="#layers"/></svg>组件</h2>
+    <section><button id="blank"><svg><use href="#web"/></svg>Web 组件</button></section>
+    <div class="hint">拖入示例</div>
+    <div class="choices">
+      <button id="project" aria-pressed="true"><span class="thumb"><svg><use href="#layers"/></svg></span><span>海岛手册<small>项目文件夹</small></span></button>
+      <button id="local" aria-pressed="false"><span class="thumb"><svg><use href="#web"/></svg></span><span>海岸配色<small>单文件 HTML</small></span></button>
+      <button id="online" aria-pressed="false"><span class="thumb"><svg><use href="#earth"/></svg></span><span>海岛船期<small>网页链接</small></span></button>
+    </div>
+    <small class="aside-note">拖到画布或点一下即可放置。原型一次演示一个组件。</small>
+  </aside>
+  <div id="stage" tabindex="0" aria-label="示例画布">
+    <div id="box" data-state="selected">
+      <div id="cover" hidden><svg><use href="#web"/></svg><strong id="emptyTitle"></strong><span id="message"></span><small id="sub"></small></div>
+      <div id="glass"></div>
+      <i class="knob" data-corner="nw"></i>
+      <i class="knob" style="left:100%" data-corner="ne"></i>
+      <i class="knob" style="top:100%" data-corner="sw"></i>
+      <i class="knob" style="top:100%;left:100%" data-corner="se"></i>
+    </div>
+    <div class="bar" id="bar">
+      <b id="caption"></b>
+      <button class="primary" id="action"><svg><use href="#pointer"/></svg><span></span></button>
+    </div>
+    <footer id="tip" role="status"></footer>
+    <div class="tools" aria-label="画布缩放">
+      <button id="minus" aria-label="缩小画布">−</button>
+      <button id="percent" title="恢复 100%"></button>
+      <button id="plus" aria-label="放大画布">＋</button>
+      <button id="fitAll" aria-label="适配画布" title="适配画布"><svg><use href="#fit"/></svg></button>
+    </div>
+  </div>
+  <aside class="panel" id="details">
+    <h2><svg><use href="#web"/></svg>Web 组件 <small id="title"></small></h2>
+    <button class="small-toggle" id="mobile"><b>设置内容</b><span id="mobileTitle"></span></button>
+    <section class="geometry">
+      <div class="row size-title" style="margin:0"><b>位置与尺寸</b><small>px</small></div>
+      <div class="size"><label>X<input id="x" type="number"></label><label>Y<input id="y" type="number"></label></div>
+      <div class="size"><label>宽<input id="w" type="number" min="320" max="1280"></label><label>高<input id="h" type="number" min="240" max="960"></label></div>
+    </section>
+    <section>
+      <b>内容来源</b>
+      <div id="sourceTabs" role="group" aria-label="内容来源">
+        <button data-type="online">网址</button><button data-type="local">HTML 代码</button><button data-type="project">项目文件</button>
+      </div>
+      <div class="fields" id="onlineFields">
+        <label for="url">导航链接</label>
+        <input type="url" id="url" placeholder="https://example.com/">
+      </div>
+      <div class="fields" id="localFields">
+        <label for="code">网页代码</label>
+        <textarea spellcheck="false" id="code" placeholder="在这里粘贴 HTML 代码"></textarea>
+        <div class="files"><button id="pickHTML">选择 HTML 文件</button></div>
+        <input type="file" hidden id="htmlFile" accept=".html,.htm">
+      </div>
+      <div class="fields" id="projectFields">
+        <div class="files"><button id="pickFolder">导入文件夹</button><button id="pickFiles">添加多个文件</button></div>
+        <input type="file" hidden id="folder" webkitdirectory multiple>
+        <input type="file" hidden id="files" multiple>
+        <label for="entry">入口页</label>
+        <select id="entry"></select>
+        <details><summary id="summary"></summary><pre id="paths"></pre></details>
+      </div>
+      <output id="note" role="status"></output>
+      <button id="save" class="primary" hidden>应用到画布</button>
+      <button id="retry" title="重新加载" aria-label="重新加载"><svg><use href="#refresh"/></svg><span>重新加载</span></button>
+    </section>
+    <label id="simulation" hidden><input id="offline" type="checkbox">模拟断网<small>网址和船期为本地演示数据。</small></label>
+    <section id="explain"><b>操作提示</b><p id="help" style="margin:8px 0 0;color:var(--muted);line-height:1.8"></p></section>
+  </aside>
+</main>
+
+<!-- Both templates are local. The URL label in the mock-up is never requested. -->
+<template id="coast">
+  <meta charset="utf-8">
+  <style>
+    * { box-sizing:border-box }
+    body { margin:0; font:14px "Segoe UI","Microsoft YaHei UI",sans-serif; color:#1e3541; background:#fffdf8; min-height:100vh; display:flex; flex-direction:column; --sun:#fff3c5 }
+    header,nav,section { display:flex; align-items:center }
+    header { padding:18px 5%; gap:10px }
+    header strong { font-size:21px; letter-spacing:1px }
+    header svg { width:29px; height:29px }
+    nav { margin-left:auto; padding:3px; border-radius:22px; background:#f1eee7 }
+    button { background:none; border:none; color:#59646a; border-radius:18px; font:inherit; padding:7px 16px; cursor:pointer }
+    button[aria-pressed=true] { background:#1e3541; color:white }
+    main { position:relative; flex:1; min-height:163px; overflow:hidden }
+    main svg { position:absolute; width:100%; height:100% }
+    section { justify-content:space-between; margin:22px 5% 14px }
+    section b { font-size:18px }
+    section span { font:600 11px 'Segoe UI',sans-serif; letter-spacing:3px; color:#52606a }
+    #palette { display:grid; grid-template-columns:repeat(5,1fr); gap:2%; padding:0 5% 5%; text-align:center }
+    #palette small { display:block; font:13px Consolas,monospace; margin-top:8px }
+    #palette div::before { content:""; display:block; border-radius:8px; height:clamp(38px,12vh,92px); background:var(--color); box-shadow:inset 0 0 0 1px #0001 }
+    @media(max-width:460px){ header { padding:12px 4%; gap:5px } header strong { font-size:16px } button { padding:6px 9px } #palette small { font-size:10px } section { margin-top:14px } }
+  </style>
+  <header>
+    <svg viewBox="0 0 32 32" fill="none" stroke="#174659" stroke-width="2.8"><circle cx="16" cy="16" r="14"/><path d="M3 18q7-5 13 0t13 0M5 23q4-4 11 0t10 0"/><circle cx="19" cy="10" r="4" stroke="none" fill="#f77745"/></svg>
+    <strong>海岸配色</strong><nav><button>晨曦</button><button>日落</button><button>入夜</button></nav>
+  </header>
+  <main>
+    <svg viewBox="0 0 680 236" preserveAspectRatio="xMidYMid slice" aria-label="海岸落日与远处的帆船" role="img">
+      <defs>
+        <linearGradient id="sky" x2="0" y2="1"><stop stop-color="var(--c1)"/><stop offset="1" stop-color="var(--c0)"/></linearGradient>
+        <linearGradient id="sea" x2=".2" y2="1"><stop stop-color="var(--c0)"/><stop offset=".78" stop-color="var(--c2)"/></linearGradient>
+      </defs>
+      <path fill="url(#sky)" d="M0 0h680v165H0z"/>
+      <circle cx="438" cy="94" r="57" fill="var(--sun)"/>
+      <g fill="var(--sun)" opacity=".58"><path d="M27 48h214l-109 3zM172 58h145l-62 2zM482 76h190l-133 3zM0 85h115l-71 2z"/></g>
+      <path fill="var(--c2)" d="M0 73q52-12 118 24t85 18q46-17 96 9l47 18H0zM680 81q-41-9-103 25t-87 29h190z"/>
+      <path fill="var(--c3)" d="M0 90q52-2 90 22t77 17l79 16H0zM680 92q-51 2-82 27t-56 21h138z"/>
+      <path fill="url(#sea)" d="M0 136h680v100H0z"/>
+      <path fill="var(--sun)" d="M365 137h154l-68 4 49 2-94 2 40 4-87-1 68-5zM374 154l130-3-38 5 29 3-108-3zm34 11 66-3-24 6 31 3-104-4zM363 180l95-6-12 4 40 1zM433 191l55-4-11 5z"/>
+      <path d="M0 159q154-7 223 20t188 21q124-16 269-53v89H0z" fill="var(--c3)" opacity=".63"/>
+      <path d="M0 123q69 0 113 30t104 32q98 6 140 51H0zM680 134q-45-2-93 38t-58 27q-41 3-128 37h279z" fill="var(--c4)"/>
+      <path d="M0 139q71 9 117 41t91 28l41 28H0zM680 163q-43 6-100 46l-117 27h217z" fill="var(--c3)" opacity=".6"/>
+      <g fill="none" stroke="var(--c4)" stroke-width="2.2" stroke-linecap="round"><path d="M205 51q10 0 13 6 3-10 14-12M243 68q6-1 10 4 3-8 11-10M175 73q7-2 11 4 3-8 10-9"/></g>
+      <path fill="var(--sun)" d="M310 110v51h-30zM314 117l14 44h-14z"/>
+      <path d="M278 164h54l-8 7h-36zM310 108v56" fill="var(--c4)" stroke="var(--c4)" stroke-width="1.7"/>
+      <path d="m281 176 50-1-29 4 16 6h-27l9-5z" fill="var(--c3)" opacity=".7"/>
+    </svg>
+  </main>
+  <section><b id="scene"></b><span>COASTAL COLORS</span></section><div id="palette"></div>
+  <script>
+    const themes = [
+      ['清晨薄雾','#FFEABF','#8DD6D2','#59B1B8','#29768C','#194355'],
+      ['落日余晖','#FFCF8A','#F57E60','#AB7686','#475675','#142F47'],
+      ['月下海湾','#A1C8F6','#252757','#6560AF','#393D7C','#101F43']
+    ];
+    function change(i) {
+      const [label,...colors] = themes[i];
+      document.getElementById('scene').textContent = label;
+      const palette = document.getElementById('palette');
+      palette.replaceChildren();
+      colors.forEach((c,j) => {
+        document.body.style.setProperty('--c'+j,c);
+        const tile = document.createElement('div');
+        tile.style.setProperty('--color',c);
+        tile.append(document.createElement('small'));
+        tile.firstChild.textContent = c;
+        palette.append(tile);
+      });
+      document.querySelectorAll('button').forEach((b,j) => b.setAttribute('aria-pressed',j===i));
+    }
+    document.querySelectorAll('button').forEach((b,i) => b.onclick=()=>change(i));
+    change(1);
+  </script>
+</template>
+<template id="timetable">
+  <meta charset="utf-8">
+  <style>
+    * { box-sizing:border-box }
+    body { margin:0; font:15px/1.5 "Segoe UI","Microsoft YaHei UI",sans-serif; color:#142e49 }
+    header { background:#153f67; color:#fff; padding:5% }
+    h1 { margin:0 0 4px; font-size:24px }
+    small { color:#c3e6f9 }
+    nav,li { display:flex; gap:12px; justify-content:space-between }
+    nav,ul { margin:4% 5%; padding:0 }
+    button { flex:1; border:0; font:inherit; cursor:pointer; padding:12px 0; color:inherit; background:#eef4f9; border-radius:8px }
+    button[aria-pressed=true] { background:#1560a1; color:#fff }
+    li { padding:15px 2%; border-bottom:1px solid #dae3ed }
+    time { font-size:19px; font-weight:700 }
+  </style>
+  <header><h1>海岛船期</h1><small>东岸客运站　/　演示数据</small></header>
+  <nav><button>东岸 → 海岛</button><button>海岛 → 东岸</button></nav>
+  <ul></ul>
+  <script>
+    const buttons=document.querySelectorAll('button');
+    function show(dir) {
+      buttons.forEach((button,i)=>button.setAttribute('aria-pressed',i===dir));
+      const list=document.querySelector('ul');
+      list.replaceChildren();
+      for(const hour of [8,9,11,13,14,16,18]){
+        const row=document.createElement('li'), t=document.createElement('time');
+        t.textContent=String(hour).padStart(2,'0')+(dir?':45':':00');
+        row.append(t,'航程 35 分钟',dir?'2 号口':'1 号口');
+        list.append(row);
+      }
+    }
+    buttons.forEach((b,i)=>b.onclick=()=>show(i));
+    show(0);
+  </script>
+</template>
+<script>
+  const $ = id => document.getElementById(id);
+  const stage = $('stage'), box = $('box');
+  const examples = {
+    blank: ['Web 组件','','','把链接、HTML 文件或项目文件夹拖到画布上，也可以在这里设置内容。'],
+    project: ['海岛手册','HTML 项目','index.html','查看步道后，点「进入展馆」跳到关联项目。选个参观时段，再点「返回步道」。'],
+    local: ['海岸配色','单文件 HTML','coast.html','切换晨曦、日落和入夜，回到画布后仍保留当前配色。'],
+    online: ['海岛船期','固定网址','https://ferry.example.com/timetable','加载后切换航向、向下滚动。勾选「模拟断网」可查看加载失败时的样子。']
+  };
+  const clamp = (x,min,max) => Math.min(max,Math.max(min,x));
+  const pos = {};
+  let zoom, current, loaded, drag, tab, applied, frame, revision=0;
+  const bundled=['index.html','guide/index.html','guide/routes/lighthouse.html','guide/styles/guide.css','guide/images/bay.svg',
+    'museum/index.html','museum/visit.js','museum/modules/slots.js','museum/data/场次.json'];
+  const coast=$('coast').innerHTML;
+  let projectFiles=null;
+  const active = () => box.dataset.state==='active';
+  const failed = () => current==='online' && $('offline').checked;
+  function state(mode) {
+    box.dataset.state=mode;
+    const editing=active(), selected=mode!=='idle';
+    if(frame) frame.inert=!editing||!!applied.filePreview;
+    if(!selected) $('details').classList.remove('expanded');
+    $('bar').hidden=!selected;
+    $('details').style.visibility=selected?'visible':'hidden';
+    $('caption').textContent=applied?.label||examples[current][0];
+    $('action').querySelector('span').textContent=editing?'返回画布':failed()?'重试':loaded&&!applied?.filePreview?'操作网页':'设置内容';
+    $('tip').textContent=editing?'正在操作网页，点击空白处也可返回画布':!selected?'单击选中组件，双击操作网页':failed()?'取消模拟断网后重试':!loaded||applied?.filePreview?'设置内容后直接在画布中预览':'拖动组件或四角调整布局，双击操作网页';
+    $('retry').hidden=!loaded||applied?.filePreview;
+    for(const id of Object.keys(pos)) $(id).disabled=editing;
+    if(editing && frame) frame.focus();
+    else stage.focus({preventScroll:true});
+  }
+  function position() {
+    const width=stage.clientWidth, height=stage.clientHeight;
+    pos.x=clamp(pos.x,Math.min(10,width-pos.w*zoom-10),Math.max(10,width-pos.w*zoom-10));
+    pos.y=clamp(pos.y,Math.min(64,height-pos.h*zoom-90),Math.max(64,height-pos.h*zoom-90));
+    Object.assign(box.style,{left:pos.x+'px',top:pos.y+'px',width:pos.w+'px',height:pos.h+'px',transform:'scale('+zoom+')'});
+    box.style.setProperty('--zoom',zoom);
+    for(const id of Object.keys(pos)) $(id).value=Math.round(pos[id]);
+    $('percent').textContent=Math.round(zoom*100)+'%';
+    $('minus').disabled=zoom<=.2;
+    $('plus').disabled=zoom>=1.6;
+    $('bar').style.top=clamp(pos.y-60,0,height-60)+'px';
+    $('bar').style.left=clamp(pos.x+pos.w*zoom/2,115,width-115)+'px';
+  }
+  function center(level) {
+    zoom=clamp(level,.2,1.6);
+    pos.x=(stage.clientWidth-pos.w*zoom)/2;
+    pos.y=(stage.clientHeight-pos.h*zoom-34)/2;
+    position();
+  }
+  function fit() {
+    center(Math.min(1,(stage.clientWidth-26)/pos.w,(stage.clientHeight-180)/pos.h));
+  }
+  function previewFrame() {
+    const view=document.createElement('iframe');
+    view.title=applied.label||examples[current][0];
+    view.referrerPolicy='no-referrer';
+    if(applied.filePreview) {
+      // The prototype renders only static markup from the user's files.
+      const policy="default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'";
+      const markup=document.createElement('template');
+      markup.innerHTML=applied.html;
+      for(const el of markup.content.querySelectorAll('script,link,meta,base,iframe,embed,object,source')) el.remove();
+      for(const el of markup.content.querySelectorAll('[src],[srcset]')) {
+        if(!el.getAttribute('src')?.startsWith('data:')) el.removeAttribute('src');
+        el.removeAttribute('srcset');
+      }
+      view.id='custom';
+      view.setAttribute('sandbox','');
+      view.srcdoc='<meta http-equiv="Content-Security-Policy" content="'+policy+'">'+markup.innerHTML;
+    } else if(current==='project') {
+      // Only these fixed sibling documents are part of the prototype itself.
+      if(!bundled.includes(applied.entry)) throw Error('请选择示例入口页。');
+      view.id='guide';
+      view.src='./islands/'+applied.entry;
+    } else {
+      view.id='page';
+      view.setAttribute('sandbox','allow-scripts');
+      view.srcdoc=current==='local'?coast:$('timetable').innerHTML;
+    }
+    return view;
+  }
+  function render(enter) {
+    const offline=failed(), sampleURL=applied.url===examples.online[2];
+    const empty=current==='blank';
+    loaded=!empty && (current!=='online'||(sampleURL&&!offline));
+    const next=loaded?previewFrame():null;
+    frame?.remove();
+    frame=next;
+    if(frame) box.prepend(frame);
+    $('cover').hidden=loaded;
+    $('emptyTitle').textContent=empty?'放入网页内容':offline?'网络不可用':'已设置导航链接';
+    $('message').textContent=empty?'拖入链接、HTML 文件或整个文件夹':offline?'请检查网络后重试':'原型不访问外部网站';
+    $('sub').textContent=empty?'也可以点「设置内容」':applied.url;
+    $('simulation').hidden=current!=='online'||!sampleURL;
+    state(loaded&&enter&&!applied.filePreview?'active':'selected');
+  }
+  function fileList(paths,entry) {
+    const pages=paths.filter(path=>/\.html?$/i.test(path));
+    $('entry').replaceChildren(new Option('选择入口页',''),...pages.map(p=>new Option(p,p)));
+    $('entry').value=entry||['index.html','index.htm'].find(p=>pages.includes(p))||(pages.length===1?pages[0]:'');
+    $('paths').textContent=paths.join('\n');
+    $('summary').textContent=paths.length+' 个文件';
+    $('paths').parentElement.hidden=!paths.length;
+  }
+  function edit(type) {
+    tab=type;
+    for(const b of document.querySelectorAll('[data-type]')) {
+      const selected=b.dataset.type===type;
+      b.setAttribute('aria-pressed',selected);
+      $(b.dataset.type+'Fields').hidden=!selected;
+    }
+    const same=type===current && (type==='project'?projectFiles===applied.files&&$('entry').value===applied.entry:
+      type==='local'?$('code').value===applied.html:$('url').value===applied.url);
+    $('save').hidden=same;
+    $('note').textContent=type==='online'?'原型仅用「海岛船期」模拟网址，不请求外部网站。':
+      type==='local'?'自填代码只预览静态 HTML 和内联样式。':
+      projectFiles?'自选文件仅预览入口页的静态内容。使用左侧海岛手册体验完整跳转。':'保留原有目录。网页可以在同一组项目内跳转。';
+  }
+  function display(id,draft,resetGeometry=false) {
+    current=id;
+    applied=draft;
+    const [name,type,,help]=examples[id];
+    const title=draft.label||name;
+    for(const key in examples) $(key).setAttribute('aria-pressed',key===id&&!draft.label);
+    $('title').textContent=id==='blank'?'':title;
+    $('mobileTitle').textContent=type||'选择来源';
+    $('help').textContent=draft.label?'此原型只在本地展示设置结果，不上传文件。':help;
+    $('offline').checked=false;
+    const label=id==='project'?'回到首页':'重新加载';
+    $('retry').querySelector('span').textContent=$('retry').title=label;
+    $('retry').setAttribute('aria-label',label);
+    $('details').classList.toggle('expanded',id==='blank');
+    if(resetGeometry) {
+      pos.w=stage.clientWidth<470?Math.max(320,stage.clientWidth-26):640;
+      pos.h=stage.clientWidth<470?408:454;
+      fit();
+    }
+    edit(id==='blank'?'online':id);
+    render(false);
+  }
+  function clearFields() {
+    revision++;
+    projectFiles=new Map();
+    $('url').value=$('code').value='';
+    fileList([]);
+  }
+  function choose(id) {
+    clearFields();
+    if(id==='project') {
+      projectFiles=null;
+      fileList(bundled);
+    }
+    if(id==='local') $('code').value=coast;
+    if(id==='online') $('url').value=examples.online[2];
+    display(id,{url:$('url').value,html:$('code').value,entry:$('entry').value,files:projectFiles},true);
+  }
+  async function applyDraft(resetGeometry=false) {
+    const version=++revision;
+    const type=tab, url=$('url').value.trim(), entry=$('entry').value;
+    const draft={entry,files:projectFiles,html:$('code').value,url};
+    if(type==='online') {
+      if(!/^https?:\/\//i.test(url)||!URL.canParse(url)) throw Error('请输入完整的网页链接。');
+      if(url!==examples.online[2]) draft.label='网页链接';
+    } else if(type==='local') {
+      if(!draft.html.trim()) throw Error('请粘贴代码或选择 HTML 文件。');
+      if(draft.html!==coast) { draft.label='HTML 代码'; draft.filePreview=true; }
+    } else if(!entry) {
+      throw Error('请在项目文件中选择一个 HTML 入口页。');
+    } else if(projectFiles) {
+      draft.html=await projectFiles.get(entry).text();
+      draft.filePreview=true;
+      draft.label='本地项目';
+    } else if(!bundled.includes(entry)) throw Error('请从项目中选择入口页。');
+    if(version===revision) display(type,draft,resetGeometry);
+  }
+  function showError(err) {
+    $('note').textContent=err.message;
+    $('details').classList.add('expanded');
+  }
+  async function importFiles(items,kind,direct=false) {
+    const version=++revision;
+    if(!items.length) throw Error('未找到可用的文件。');
+    if(kind==='local') {
+      const code=await items[0][1].text();
+      if(version!==revision) return;
+      $('code').value=code;
+    } else {
+      projectFiles=new Map([...(kind==='append'&&projectFiles?projectFiles:[]),...items]);
+      fileList([...projectFiles.keys()]);
+    }
+    edit(kind==='local'?'local':'project');
+    if(direct) {
+      if(tab==='project'&&!$('entry').value) {
+        display('blank',{},true);
+        edit('project');
+        $('note').textContent='没有明确的首页，请选择一个 HTML 文件作为入口。';
+      } else await applyDraft(true);
+    }
+  }
+  function configure() {
+    $('details').classList.add('expanded');
+    $(tab==='online'?'url':tab==='local'?'code':'entry').focus();
+  }
+  function enter() {
+    if(failed()) render(true);
+    else if(!loaded||applied.filePreview) configure();
+    else state('active');
+  }
+  for(const b of document.querySelectorAll('[data-type]')) b.onclick=()=>edit(b.dataset.type);
+  for(const id of ['entry','url','code']) $(id).oninput=()=>edit(tab);
+  $('mobile').onclick=()=>$('details').classList.toggle('expanded');
+  $('save').onclick=()=>applyDraft().catch(showError);
+  $('url').onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing) applyDraft().catch(showError);};
+  for(const [pick,input,type] of [['pickFolder','folder','project'],['pickFiles','files','append'],['pickHTML','htmlFile','local']]) {
+    $(pick).onclick=()=>$(input).click();
+    $(input).onchange=()=>{
+      const items=Array.from($(input).files,f=>[f.webkitRelativePath?.split('/').slice(1).join('/')||f.name,f]);
+      $(input).value='';
+      importFiles(items,type).catch(showError);
+    };
+  }
+  function placeAt(e) {
+    const r=stage.getBoundingClientRect();
+    pos.x=e.clientX-r.left-pos.w*zoom/2;
+    pos.y=e.clientY-r.top-pos.h*zoom/2;
+    position();
+  }
+  for(const key in examples) {
+    const b=$(key);
+    let start, moved;
+    b.onclick=e=>{if(!moved||e.detail===0) choose(key);};
+    b.onpointerdown=e=>{
+      if(e.button!==0) return;
+      start=e;
+      moved=false;
+      b.setPointerCapture(e.pointerId);
+    };
+    b.onpointermove=e=>{
+      if(!start||Math.hypot(start.clientX-e.clientX,start.clientY-e.clientY)<5) return;
+      moved=true;
+      stage.classList.add('dragging');
+    };
+    b.onpointerup=e=>{
+      if(!start||!moved) return;
+      const r=stage.getBoundingClientRect();
+      if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom) return;
+      choose(key);
+      placeAt(e);
+    };
+    b.onlostpointercapture=()=>{start=null;stage.classList.remove('dragging');};
+  }
+  async function readTree(entry,prefix='') {
+    if(entry.isFile) {
+      const file=await new Promise((ok,fail)=>entry.file(ok,fail));
+      return [[prefix+entry.name,file]];
+    }
+    const reader=entry.createReader(), result=[];
+    for(;;) {
+      const batch=await new Promise((ok,fail)=>reader.readEntries(ok,fail));
+      if(!batch.length) return result;
+      for(const child of batch) result.push(...await readTree(child,prefix+(child.isDirectory?child.name+'/':'')));
+    }
+  }
+  document.ondragover=e=>e.preventDefault();
+  document.ondrop=e=>e.preventDefault();
+  stage.ondragover=e=>{e.preventDefault();stage.classList.add('dragging');};
+  stage.ondragleave=e=>{if(!stage.contains(e.relatedTarget)) stage.classList.remove('dragging');};
+  stage.ondrop=async e=>{
+    e.preventDefault();
+    stage.classList.remove('dragging');
+    const data=e.dataTransfer;
+    try {
+      const entries=Array.from(data.items,i=>i.webkitGetAsEntry?.()).filter(Boolean);
+      const files=Array.from(data.files,f=>[f.name,f]);
+      const url=data.getData('text/uri-list').split('\n').find(s=>s&&!s.startsWith('#'))||data.getData('text/plain');
+      if(entries.some(item=>item.isDirectory)) {
+        const all=[];
+        for(const entry of entries) all.push(...await readTree(entry,entries.length===1||entry.isFile?'':entry.name+'/'));
+        await importFiles(all,'project',true);
+      } else if(files.length) {
+        await importFiles(files,files.length===1&&/\.html?$/i.test(files[0][0])?'local':'project',true);
+      } else {
+        $('url').value=url;
+        edit('online');
+        await applyDraft(true);
+      }
+      placeAt(e);
+    } catch(err) { showError(err); }
+  };
+  $('offline').onchange=()=>render(false);
+  $('reset').onclick=()=>choose('project');
+  $('retry').onclick=()=>render(true);
+  $('action').onclick=()=>active()?state('selected'):enter();
+  $('glass').ondblclick=enter;
+  $('minus').onclick=()=>center(zoom-.1);
+  $('plus').onclick=()=>center(zoom+.1);
+  $('percent').onclick=()=>center(1);
+  $('fitAll').onclick=fit;
+  for (const id of ['x','y','w','h']) $(id).onchange=()=>{
+    const field=$(id);
+    if(field.value) pos[id]=clamp(field.valueAsNumber,Number(field.min||-2000),Number(field.max||2000));
+    position();
+  };
+  stage.onpointerdown=e=>{
+    if(e.target===stage||e.target===$('tip')) state(active()?'selected':'idle');
+  };
+  box.onpointerdown=e=>{
+    if(e.button!==0||active()||drag) return;
+    state('selected');
+    drag={id:e.pointerId,x:e.clientX,y:e.clientY,from:{...pos},corner:e.target.dataset.corner};
+    e.target.setPointerCapture(e.pointerId);
+  };
+  box.onpointermove=e=>{
+    if(!drag||drag.id!==e.pointerId) return;
+    const dx=e.clientX-drag.x,dy=e.clientY-drag.y,{from,corner}=drag;
+    if(!corner) {
+      pos.x=from.x+dx;
+      pos.y=from.y+dy;
+    } else {
+      const west=corner.includes('w'),north=corner.includes('n');
+      pos.w=clamp(Math.round(from.w+(west?-dx:dx)/zoom),320,1280);
+      pos.h=clamp(Math.round(from.h+(north?-dy:dy)/zoom),240,960);
+      if(west) pos.x=from.x+(from.w-pos.w)*zoom;
+      if(north) pos.y=from.y+(from.h-pos.h)*zoom;
+    }
+    position();
+  };
+  box.onpointerup=box.onlostpointercapture=()=>drag=null;
+  box.onpointercancel=()=>{ if(drag) Object.assign(pos,drag.from); drag=null; position(); };
+  window.addEventListener('keydown',e=>{
+    if(e.key==='Escape'&&!e.isComposing) {
+      if($('details').contains(e.target)) {
+        $('details').classList.remove('expanded');
+        state('selected');
+      } else state(active()?'selected':'idle');
+    }
+    if(e.key==='Enter'&&e.target===stage&&!active()) enter();
+  });
+  stage.addEventListener('wheel',e=>{
+    if(!e.deltaY||active()||e.ctrlKey) return;
+    e.preventDefault();
+    center(zoom-Math.sign(e.deltaY)*.05);
+  },{passive:false});
+  window.addEventListener('resize',fit);
+  choose('project');
+</script>
+</body>
+</html>

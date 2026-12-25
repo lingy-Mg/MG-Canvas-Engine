@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 360">
+  <defs>
+    <linearGradient id="sky" x2="0" y2="1"><stop stop-color="#64bfd2"/><stop offset="1" stop-color="#c0ebe2"/></linearGradient>
+    <linearGradient id="water" x2="0" y2="1"><stop stop-color="#28a6aa"/><stop offset="1" stop-color="#00637a"/></linearGradient>
+  </defs>
+  <path fill="url(#sky)" d="M0 0h840v249H0z"/>
+  <circle cx="297" cy="119" r="61" fill="#ffda81"/>
+  <path fill="#fffbdf" d="M0 110h170q-9-12-37-14-9-12-35-8-26-23-59 1-22-1-39 6zM374 95h147q-14-9-38-8-4-14-33-9-15-5-29 9zM608 150h232v-34q-21-3-43 15-11-7-30 4-32-18-61 6z"/>
+  <path fill="#58a8ae" d="M0 162q46-26 114 5t134 25q32-6 98 24H0zM356 220q134-60 192-35t182 24z"/>
+  <path fill="#1f7685" d="M0 167q50-3 86 21t63 17l72 14H0z"/>
+  <path fill="url(#water)" d="M0 214h840v146H0z"/>
+  <path fill="#9fe5d6" d="M0 222h354l-264 6zm187 15 235-4-39 5zm-69 9 124-1-44 5zm153 17 214-7-116 9zm-173 26 270-11-67 9zm174 32 252-14-124 15zm-77 19 102-9-39 11z"/>
+  <path fill="#125262" d="M840 183l-71 2-54 14-74-1-52 23-75 19-46 31 372 4z"/>
+  <path fill="#298266" d="M840 161l-77 29-82-5-89 15-70 34 95 7 48-26 87 18 88-24z"/>
+  <path fill="#f0ca82" d="M840 233q-126 9-177 39t-130 32q-94-8-179 56h486z"/>
+  <g transform="translate(612 58)">
+    <path fill="#fff9df" d="M-8 151 6 43h29l11 108zM-41 142v-30h51v30z"/>
+    <path fill="#b8dace" d="m24 44 2 107h20L35 43z"/>
+    <path fill="#df5a35" d="M-48 114l25-18h31v18zM-2 23 20 6l22 17zM1 76l36-6 2 17-40 7z"/>
+    <path fill="#143d4a" d="M-4 41h48v7H-4zM18 6V-2h3v8zM3 23h34v17H3zM13 150v-17q7-9 14 0v17zM14 101h6v10h-6zM14 53h6v10h-6zM-26 123h8v9h-8z"/>
+    <path fill="#ffda81" d="M9 26h8v12H9zM20 26h11v12H20z"/>
+  </g>
+  <path fill="#133f49" d="M840 191q-33-29-73 10t-59 12q-48-24-104 2l-60 19 99-8-12 20 90-21-10 11 129-6z"/>
+  <path fill="#fffbdf" d="M149 164v92h-50zM154 186l29 70h-29z"/>
+  <path fill="#183c48" d="M96 259h91l-19 13h-58zM149 164h3v95h-3z"/>
+  <g fill="none" stroke="#153f4a" stroke-width="3.2" stroke-linecap="round"><path d="M369 134q12-4 20 5 5-12 19-14M425 119q9-2 14 4 4-8 13-10M411 147q8-2 12 4 4-8 12-9"/></g>
+  <path fill="#27755a" d="M0 271q31 6 41 27 32-15 55 14 46-10 79 22l98 26H0zM840 251q-59-6-77 32-29-6-41 15-52-10-82 31l-99 31h299z"/>
+  <path fill="#0c4645" d="M0 295q29-11 55 35 27-21 62 9 14-6 61 21H0zM840 274q-35 1-56 31-29-21-57 25-24-12-71 30h184z"/>
+</svg>

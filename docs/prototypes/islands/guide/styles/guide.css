@@ -1,0 +1,33 @@
+* { box-sizing:border-box }
+body { margin:0; font:15px/1.65 "Segoe UI","Microsoft YaHei UI",sans-serif; background:#fffdf7; color:#123f45 }
+header,article,li,nav { display:flex; gap:10px; align-items:center; justify-content:space-between }
+header { height:60px; padding:0 5%; font-size:18px; border-bottom:1px solid #43686830 }
+header span { font:600 12px 'Segoe UI',sans-serif; letter-spacing:2.5px }
+.view { height:54vh; min-height:154px; background:#95d7de url("../images/bay.svg") center 54% / cover }
+article,ol,p,nav { margin:0 5% }
+article { padding:20px 0 10px }
+h1 { font-size:clamp(22px,4.4vw,34px); margin:3px 0 0; line-height:1.23; letter-spacing:.04em }
+small { color:#346666; font-weight:600; font-size:13px }
+p { margin-bottom:14px; color:#3c6266 }
+ol { padding:0 }
+li { padding:12px 0; border-bottom:1px solid #43686838 }
+a { color:inherit; font-weight:600; text-underline-offset:4px; text-decoration:none }
+a:hover { text-decoration:underline }
+.action,button { text-decoration:none; font:600 15px "Segoe UI","Microsoft YaHei UI",sans-serif; background:#104e54; padding:12px 19px; border:0; border-radius:25px; color:#fff; cursor:pointer }
+.action:hover { background:#0c383c; text-decoration:none }
+.stamp { width:100px; height:80px; object-fit:cover; object-position:77%; border-radius:50% 50% 6px 6px }
+.museum { background:#103f46; color:#fffff6 }
+.museum header { border-color:#fff4 }
+.museum small,.museum p { color:#c4e1dc }
+.museum nav { justify-content:flex-start; margin-block:22px }
+.museum button { background:#ffffff12; border:1px solid #fff8 }
+.museum button:hover,.museum button[aria-pressed=true] { background:#fddfa1; color:#173c40 }
+.museum article:last-child { border-top:1px solid #fff4 }
+@media(max-width:440px) {
+  header { height:48px; font-size:16px }
+  header span { font-size:10px; letter-spacing:1px }
+  .action,button { font-size:13px; padding:12px }
+  .stamp { width:65px; height:58px }
+  small { font-size:12px }
+  p { font-size:14px }
+}
