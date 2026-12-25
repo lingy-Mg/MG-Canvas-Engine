@@ -11,8 +11,34 @@ const manifest = JSON.parse(await readFile("obsidian-plugin/manifest.json", "utf
 const dir = "dist/obsidian/" + manifest.id;
 const html = await readFile("dist/embedded/index.html", "utf8");
 const marker = "<!-- mgcanvas-input -->", modules = "<!-- mgcanvas-modules -->";
-if (html.split(marker).length !== 2 || html.split(modules).length !== 2 || !html.includes("mg-connect"))
+if (html.split(marker).length !== 2 || html.split(modules).length !== 2 ||
+    !html.includes("mg-connect") || !html.includes("__mgBoardPort"))
   throw new Error("Run npm run obsidian:build to rebuild the embedded editor with the current bridge.");
+
+// A classic script runs even if the editor module fails to parse. In the
+// srcdoc fallback, all replies (including module requests) use the host's
+// private port and never depend on window messages from child to parent.
+function bootstrap() {
+  const token = document.getElementById("mgcanvas-embed").dataset.obsidian;
+  if (token) {
+    globalThis.__mgBoardPort = new Promise(resolve => {
+      function accept(event) {
+        if (event.source !== parent || event.data?.type !== "mg-offer" || event.ports.length !== 1) return;
+        removeEventListener("message",accept);
+        resolve(event.ports[0]);
+      }
+      addEventListener("message",accept);
+    });
+  }
+  const report = packet => {
+    if (token) globalThis.__mgBoardPort.then(port=>port.postMessage(packet));
+    else parent.postMessage(packet,"*");
+  };
+  report({type:"mg-boot",token});
+  const failed = error => report({type:"mg-script-error",message:String(error).slice(0,240)});
+  addEventListener("error",event=>{ if (event.message) failed(event.message); });
+  addEventListener("unhandledrejection",event=>failed(event.reason));
+}
 
 // Runs inside the opaque sandbox. A private reply port per import keeps module
 // loading independent of the board protocol and the editor's startup order.
@@ -26,7 +52,9 @@ async function importResource(name) {
       if (data instanceof Blob) resolve(data);
       else reject(new Error(String(data)));
     };
-    parent.postMessage({type:"mg-resource",name},"*",[port2]);
+    const request = {type:"mg-resource",name};
+    if (globalThis.__mgBoardPort) globalThis.__mgBoardPort.then(port=>port.postMessage(request,[port2]));
+    else parent.postMessage(request,"*",[port2]);
   });
   const url = URL.createObjectURL(blob);
   try { return await import(url); }
@@ -54,7 +82,8 @@ for (const key of keys) {
 const policy = "default-src 'none'; script-src 'unsafe-inline' data: blob:; style-src 'unsafe-inline'; " +
   "img-src data: blob:; font-src data: blob:; worker-src blob:; connect-src blob: data:; media-src blob: data:";
 const editor = html.replace(marker, '<base href="https://mgcanvas.invalid/"><meta http-equiv="Content-Security-Policy" content="' + policy +
-  '"><script type="application/json" id="mgcanvas-embed" data-obsidian></script>')
+  '"><script type="application/json" id="mgcanvas-embed" data-obsidian></script>' +
+  '<script>('+bootstrap.toString()+')()</script>')
   .replace(modules, () => '<script>globalThis.__mgImport='+importResource.toString()+'</script>\n' +
     '<script type="importmap">'+JSON.stringify({imports})+'</script>');
 resources.set("editor.html",gzipSync(editor, {level:9}));

@@ -9,6 +9,9 @@ import {BoardStorage, readBoard} from "./storage.ts";
 import {exportCopy} from "./interchange.ts";
 
 export const BOARD_VIEW = "mgcanvas-board";
+// Learn only from a completed startup. Never persist an environment-specific
+// workaround in the vault or carry it into another window.
+const compatibilityWindows = new WeakSet<Document>();
 
 function describe(error: unknown) {
   return error instanceof Error ? error.message : String(error);
@@ -35,6 +38,7 @@ class BoardSession {
     this.snapshots = new BoardSnapshots(flush => this.frame.snapshot(flush));
     this.frame = new BoardFrame(panel, data, {
       workbench: plugin.workbench,
+      compatibility: !reconnect,
       onMissingConnection: reconnect,
       title: file.basename, dark: view.dark(), preview: false,
       mode: plugin.settings.mode,
@@ -49,7 +53,12 @@ class BoardSession {
         plugin.settings.mode = mode;
         void plugin.persist();
       },
-      onReady: () => { release(); this.ready = true; this.report(); },
+      onReady: () => {
+        release();
+        if (!reconnect && !this.closing) compatibilityWindows.add(panel.ownerDocument);
+        this.ready = true;
+        this.report();
+      },
       onChange: revision => {
         this.snapshots.change(revision);
         this.schedule();
@@ -67,7 +76,9 @@ class BoardSession {
         release();
         if(this.closing||this.ready)return;
         view.status(message,true,"重试",()=>{
-          if(!this.ready&&!this.closing)void view.reload();
+          if(this.ready||this.closing)return;
+          compatibilityWindows.delete(panel.ownerDocument);
+          void view.reload();
         });
       },
     });
@@ -244,7 +255,7 @@ export class BoardView extends FileView {
   }
 
   async onLoadFile(file: TFile) {
-    await this.loadBoard(file, true);
+    await this.loadBoard(file, !compatibilityWindows.has(this.panel.ownerDocument));
   }
 
   private async loadBoard(file: TFile, mayReconnect: boolean) {
@@ -254,7 +265,7 @@ export class BoardView extends FileView {
     if (this.version !== version) return;
     this.session = undefined;
     this.panel.empty();
-    this.status(mayReconnect ? "正在载入画板…" : "正在重新连接编辑器…");
+    this.status(mayReconnect ? "正在载入画板…" : "正在切换到兼容连接…");
     // Obsidian may wait for onLoadFile before making a leaf visible.
     this.startWhenVisible(file, version, mayReconnect);
   }
@@ -300,7 +311,7 @@ export class BoardView extends FileView {
           this.startWhenVisible(file, version, mayReconnect);
           return;
         }
-        this.status("正在载入编辑器…");
+        this.status(mayReconnect ? "正在载入编辑器…" : "正在通过兼容方式连接编辑器…");
         const reconnect = () => {
           if (this.version === version) void this.loadBoard(file, false);
         };

@@ -6,6 +6,7 @@ import projectLinks from "../../app/desktop-links.json";
 
 interface Options {
   workbench: Workbench;
+  compatibility?: boolean;
   onMissingConnection?: () => void;
   dark: boolean;
   preview: boolean;
@@ -36,6 +37,7 @@ export class BoardFrame {
   readonly iframe: HTMLIFrameElement;
   private readonly win: Window;
   private port?: MessagePort;
+  private offered?: MessagePort;
   private url?: string;
   private serial = 0;
   private pending = new Map<number, Pending>();
@@ -46,6 +48,8 @@ export class BoardFrame {
   private loaded = false;
   private startup: number;
   private handshake?: number;
+  private resume?: ResizeObserver;
+  private scriptError?: string;
   private phase = "解压编辑器";
   private slow = false;
   private options: Options;
@@ -64,49 +68,137 @@ export class BoardFrame {
       this.slow=true;
       this.progress(this.phase);
     }, 60000);
-    this.win.addEventListener("message", this.connect);
+    if (!options.compatibility) this.win.addEventListener("message", this.connect);
     container.appendChild(frame);
-    options.workbench.acquire().then(html => {
-      if (this.closed) return;
-      this.progress("连接编辑器");
-      frame.src = this.url = URL.createObjectURL(html);
-      // A lost initial message leaves an unconnected sandbox. Only a visible
-      // editor that has never received any board data may be replaced.
-      if (options.onMissingConnection) this.handshake = this.win.setTimeout(() => {
-        if (!this.closed && !this.port && !doc.hidden && frame.isConnected && frame.clientWidth)
-          options.onMissingConnection?.();
-      }, 12000);
-    }).catch(error => this.fail(String(error)));
     this.initial = data;
+    options.workbench.acquire().then(async html => {
+      if (this.closed) return;
+      this.progress("启动编辑器页面");
+      if (options.compatibility) {
+        const source = await html.text();
+        if (this.closed) return;
+        this.offer(source);
+      } else {
+        try { frame.src = this.url = URL.createObjectURL(html); }
+        catch (error) {
+          if (!options.onMissingConnection) throw error;
+          this.destroy();
+          options.onMissingConnection();
+          return;
+        }
+      }
+      if (!options.preview) this.handshake = this.win.setTimeout(this.checkHandshake, 12000);
+    }).catch(error => this.fail(String(error)));
+  }
+
+  // Do not send the file or preferences to a navigated frame. Only the
+  // generated srcdoc knows this nonce. The offer contains no secrets.
+  private offer(source:string) {
+    const frame = this.iframe;
+    const token = crypto.randomUUID();
+    frame.onload = () => {
+      if (this.closed || !this.initial || this.port) return;
+      this.progress("等待兼容页面确认连接");
+      const {port1,port2} = new MessageChannel();
+      this.offered?.close();
+      this.offered = port1;
+      port1.onmessage = event => {
+        if (this.closed || this.offered !== port1 || event.data?.type !== "mg-boot" || event.data.token !== token) return;
+        this.offered = undefined;
+        this.attach(port1);
+      };
+      frame.contentWindow?.postMessage({type:"mg-offer"},"*",[port2]);
+    };
+    const marker = 'id="mgcanvas-embed" data-obsidian>';
+    if (!source.includes(marker)) throw new Error("兼容连接入口缺失，请重新安装插件。");
+    frame.srcdoc = source.replace(marker, 'id="mgcanvas-embed" data-obsidian="'+token+'">');
+  }
+
+  // A port alone does not establish readiness. The editor may still have
+  // failed before sending "ready". Do not restart a tab after sending data.
+  private checkHandshake = () => {
+    if (this.closed || !this.initial) return;
+    const frame = this.iframe, doc = frame.ownerDocument;
+    if (doc.hidden || !frame.isConnected || !frame.clientWidth || !frame.clientHeight) {
+      if (!this.resume) {
+        this.resume = new ResizeObserver(this.checkHandshake);
+        this.resume.observe(frame);
+        doc.addEventListener("visibilitychange",this.checkHandshake);
+      }
+      return;
+    }
+    this.stopWatching();
+    if (this.options.onMissingConnection) {
+      this.destroy();
+      this.options.onMissingConnection();
+    } else {
+      this.slow = true;
+      this.progress(this.phase);
+    }
+  };
+
+  private stopWatching() {
+    this.win.clearTimeout(this.handshake);
+    this.resume?.disconnect();
+    this.iframe.ownerDocument.removeEventListener("visibilitychange",this.checkHandshake);
+  }
+
+  private endHandshake() {
+    this.stopWatching();
+    this.offered?.close();
+    this.offered = undefined;
+    this.iframe.onload = null;
   }
 
   private initial?: ArrayBuffer;
   private progress(phase:string) {
     this.phase=phase;
-    if(this.slow&&!this.closed&&!this.loaded)
-      this.options.onStartupIssue("加载较慢，仍在"+phase+"。可继续等待或重试。");
+    if(this.slow&&!this.closed&&!this.loaded) {
+      const prefix=this.initial && this.options.compatibility ? "兼容连接未完成，仍在" : "加载较慢，仍在";
+      const detail=this.scriptError && this.initial ? " · "+this.scriptError : "";
+      this.options.onStartupIssue(prefix+phase+detail+"。可继续等待或重试。");
+    }
   }
   // Use the leaf's own window (including pop-outs) and accept one private port
   // from this opaque-origin frame. Never route requests by filename.
   private connect = (event: MessageEvent) => {
-    if (this.closed || !event.source || event.source !== this.iframe.contentWindow || event.ports.length !== 1) return;
-    if (event.data?.type === "mg-resource") {
+    if (this.closed || !event.source || event.source !== this.iframe.contentWindow) return;
+    if (event.data?.type === "mg-boot" && !this.port) this.progress("启动编辑器脚本");
+    if (event.data?.type === "mg-connect" && event.ports.length === 1 && !this.port) this.attach(event.ports[0]);
+    else this.service(event);
+  };
+
+  private service(event: MessageEvent) {
+    if (event.data?.type === "mg-script-error" && this.initial && typeof event.data.message === "string") {
+      this.scriptError = event.data.message.slice(0,240);
+      this.slow = true;
+      this.progress("启动编辑器脚本");
+      return true;
+    }
+    if (event.data?.type === "mg-resource" && event.ports.length === 1) {
       const port = event.ports[0];
       void this.options.workbench.module(event.data.name).then(
         blob => port.postMessage(blob), error => port.postMessage(String(error))
       ).finally(() => port.close());
-      return;
+      return true;
     }
-    if (this.port || event.data?.type !== "mg-connect") return;
-    this.win.clearTimeout(this.handshake);
-    this.port = event.ports[0];
-    this.port.onmessage = event => this.receive(event.data);
-  };
+    return false;
+  }
+
+  private attach(port: MessagePort) {
+    this.port = port;
+    this.progress("等待编辑器就绪");
+    port.onmessage = event => {
+      if (!this.closed && !this.service(event)) this.receive(event.data);
+    };
+  }
 
   private receive(msg: FromBoard) {
     if (this.closed || !msg) return;
     const opts = this.options;
     if (msg.type === "ready" && this.initial) {
+      this.endHandshake();
+      this.scriptError = undefined;
       this.progress("读取画板内容");
       this.send({type:"load", data:this.initial, preview:opts.preview, dark:opts.dark, title:opts.title,
         mode:opts.mode, theme:opts.theme, preferences:opts.preferences});
@@ -256,7 +348,7 @@ export class BoardFrame {
     if (this.closed) return;
     this.closed = true;
     this.options.workbench.release();
-    this.win.clearTimeout(this.handshake);
+    this.endHandshake();
     this.initial = undefined;
     this.win.clearTimeout(this.startup);
     this.win.removeEventListener("message", this.connect);

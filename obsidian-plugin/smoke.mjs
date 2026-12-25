@@ -418,26 +418,75 @@ async function checkBoards(page) {
   assert.equal(await count("Plan 2.mgcanvas"),4);
   console.log("Close shortcut blocked failed write, then saved the latest edit on retry");
   const originalBoard=await readFile(join(vault,"Plan.mgcanvas"));
-  // Lose the first private port before the plugin sees it. The replacement
-  // must be a fresh frame and may not write to the original on startup.
-  await page.evaluate(()=>{
-    window.connections = 0;
-    const intercept = event => {
-      if (event.data?.type !== "mg-connect" ||
-          event.source !== document.querySelector(".workspace-leaf.mod-active .mgc-frame")?.contentWindow) return;
-      if (++window.connections === 1) {
-        event.stopImmediatePropagation();
-        event.ports[0].close();
-      } else window.removeEventListener("message",intercept,true);
-    };
-    window.addEventListener("message",intercept,true);
-  });
-  await open("Plan.mgcanvas");
-  await page.waitForFunction(()=>window.connections===2,null,{timeout:25000});
-  await loaded();
-  await status.waitFor({state:"hidden"});
-  assert.deepEqual(await readFile(join(vault,"Plan.mgcanvas")),originalBoard);
-  console.log("Lost handshake recovered without changing the original");
+  // Keep the normal route broken throughout recovery. Repeating the same
+  // navigation or accepting a port without waiting for ready must not pass.
+  for (const blocked of ["mg-connect","ready"]) {
+    const fault = await page.addInitScript(blocked=>{
+      if (window.parent===window) return;
+      if (location.href==="about:srcdoc") {
+        window.addEventListener("message",event=>{
+          if (event.source===window.parent && event.data?.type==="mg-offer" && event.ports.length)
+            window.receivedHostPort=true;
+        },true);
+      } else if (blocked==="ready" && location.protocol==="blob:") {
+        const post=MessagePort.prototype.postMessage;
+        MessagePort.prototype.postMessage=function(msg,...args) {
+          if (msg?.type!=="ready") return post.call(this,msg,...args);
+          window.parent.postMessage({type:"test-dropped-ready"},"*");
+        };
+      }
+    },blocked);
+    try {
+      await page.evaluate(blocked=>{
+        const original=window.setTimeout;
+        const intercept=event=>{
+          if (event.source!==document.querySelector(".workspace-leaf.mod-active .mgc-frame")?.contentWindow) return;
+          if (blocked==="mg-connect" && event.data?.type==="mg-connect") {
+            event.stopImmediatePropagation();
+            event.ports[0].close();
+            window.blockedHandshake=true;
+          }
+          if (blocked==="ready" && event.data?.type==="test-dropped-ready") window.blockedHandshake=true;
+        };
+        window.addEventListener("message",intercept,true);
+        window.setTimeout=(fn,ms,...args)=>original(fn,ms===12000?2000:ms,...args);
+        window.restoreHandshake=()=>{
+          window.setTimeout=original;
+          window.removeEventListener("message",intercept,true);
+          delete window.blockedHandshake;
+          delete window.restoreHandshake;
+        };
+      },blocked);
+      await open("Plan.mgcanvas");
+      await page.waitForFunction(()=>window.blockedHandshake &&
+        document.querySelector(".workspace-leaf.mod-active .mgc-frame")?.hasAttribute("srcdoc"),null,{timeout:25000});
+      await loaded();
+      await status.waitFor({state:"hidden"});
+      assert(await page.locator(".mgc-view:visible iframe[srcdoc]").evaluate(el=>
+        el.hasAttribute("sandbox") && !el.sandbox.contains("allow-same-origin")));
+      assert(await frame.locator("#canvas").evaluate(el=>el.ownerDocument.defaultView.receivedHostPort));
+      // The fallback also has to import modules through the sandbox.
+      await announcement.click();
+      await announcementPanel.locator(".announcement-entries details[open]").first().waitFor();
+      await announcementPanel.getByRole("button",{name:"关闭公告",exact:true}).click();
+      await page.evaluate(()=>{ window.blockedHandshake=false; });
+      await open("Plan.mgcanvas");
+      await loaded();
+      await status.waitFor({state:"hidden"});
+      assert.equal(await page.evaluate(()=>window.blockedHandshake),false,"a new tab repeated the blocked connection");
+      assert.equal(await page.locator(".mgc-view:visible iframe[srcdoc]").count(),1);
+      assert.deepEqual(await readFile(join(vault,"Plan.mgcanvas")),originalBoard);
+      console.log("Recovered from blocked",blocked,"via host port without changing the original");
+    } finally {
+      await page.evaluate(()=>window.restoreHandshake?.());
+      await fault.dispose();
+    }
+    // Switching plugins clears the window-specific preference for the next fault.
+    await page.evaluate(async id=>{
+      await window.app.plugins.disablePlugin(id);
+      await window.app.plugins.enablePlugin(id);
+    },plugin);
+  }
   // Hold the final handshake and advance only the host's one-minute startup timer.
   const hold=await page.addInitScript(()=>{
     if(window.parent===window)return;

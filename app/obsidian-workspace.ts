@@ -42,6 +42,9 @@ export function noteCard(reference:string,at:Point,excerpt?:string){
  * No global message listener or filesystem commands are needed. */
 export function connectObsidian(){
   if(window.parent===window)throw new Error("请在 Obsidian 中打开画板。");
+  // An isolated host can also provide the private channel before this module runs.
+  const offered=(window as Window & {__mgBoardPort?:Promise<MessagePort>}).__mgBoardPort;
+  if(offered)return offered.then(port=>openObsidianPort(port,true));
   const channel=new MessageChannel();
   window.parent.postMessage({type:"mg-connect"},"*",[channel.port2]);
   return openObsidianPort(channel.port1,true);
