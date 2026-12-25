@@ -265,7 +265,7 @@ def check_sounds(browser):
 
     gear.click()
     actions = page.locator(".sound-actions")
-    expect(actions.locator("input")).to_have_count(24)
+    expect(actions.locator('input[type="checkbox"]')).to_have_count(24)
     for key, count in (("light", 7), ("rich", 14), ("all", 24)):
         page.locator("#sound-preset-" + key).check()
         expect(actions.locator("input:checked")).to_have_count(count)
@@ -416,7 +416,8 @@ def check_ink_sounds(browser):
           this.volume = destination.gain;
           this.envelope = destination;
         }
-        if (this instanceof GainNode && destination instanceof BiquadFilterNode) this.body = destination.gain;
+        if (this instanceof GainNode && destination instanceof BiquadFilterNode) this.filter = destination;
+        if (this instanceof BiquadFilterNode) this.output = destination;
         return connect.call(this, destination, ...args);
       };
       AudioBufferSourceNode.prototype.start = function(...args) {
@@ -452,7 +453,16 @@ def check_ink_sounds(browser):
     preview_erase = page.locator("#sound-preview-erase")
     expect(preview_ink).to_be_disabled()
     expect(preview_erase).to_be_disabled()
+    paper_volume = page.locator("#sound-paper-volume")
+    expect(paper_volume).to_be_disabled()
+    expect(paper_volume).to_have_value("40")
     page.locator("#sound-preset-light").check()
+    paper_volume.fill("0")
+    expect(preview_ink).to_be_disabled()
+    expect(preview_erase).to_be_disabled()
+    expect(page.locator("#sound-preview")).to_be_enabled()
+    paper_volume.fill("31")
+    expect(page.locator("#sound-volume")).to_have_value("40")
     preview_ink.click()
     preview_erase.click()
     assert page.evaluate("played.length === 3 && played.every(x => !x.loop) && new Set(played.map(x => x.buffer)).size === 3")
@@ -462,6 +472,7 @@ def check_ink_sounds(browser):
     page.reload()
     gear.click()
     page.locator(".sound-actions summary").click()
+    expect(paper_volume).to_have_value("31")
     expect(page.locator("#sound-cue-erase")).not_to_be_checked()
     expect(page.locator("#sound-cue-ink")).to_be_checked()
     page.locator("#sound-preset-light").check()
@@ -471,6 +482,10 @@ def check_ink_sounds(browser):
     assert not page.evaluate("played.length")
     page.mouse.down()
     assert page.evaluate("played.length === 1 && played[0].loop")
+    assert page.evaluate("""() => {
+        const shelf = played[0].envelope.filter.output;
+        return shelf.type === "highshelf" && shelf.gain.value <= -5 && Math.abs(shelf.output.gain.value - .31) < .001;
+    }""")
     page.mouse.move(490, 310, steps=8)
     page.wait_for_function("played[0].playbackRate.value > .9")
     page.wait_for_function("played[0].volume.value < .001")
@@ -496,6 +511,8 @@ def check_ink_sounds(browser):
     assert page.evaluate("played.length === 3 && played[2].loop && played[2].volume.value === 0")
     page.mouse.move(500, 450, steps=4)
     page.wait_for_function("played[2].volume.value > .001")
+    page.mouse.move(320, 450, steps=4)
+    assert page.evaluate("played.length === 3 && played[2].envelope.filter.output === played[0].envelope.filter.output.output")
     page.wait_for_function("played[2].volume.value < .001")
     page.mouse.up()
     page.wait_for_function("played[2].finished")
@@ -516,9 +533,9 @@ def check_ink_sounds(browser):
         y = 240 + index * 90
         pen(session, "mousePressed", 300, y, .1)
         pen(session, "mouseMoved", 360, y, .1)
-        page.wait_for_function("played.at(-1).envelope.body.value < -3")
+        page.wait_for_function("played.at(-1).envelope.filter.gain.value < -3")
         pen(session, "mouseMoved", 440, y, .95)
-        page.wait_for_function("played.at(-1).envelope.body.value > 1")
+        page.wait_for_function("played.at(-1).envelope.filter.gain.value > 1")
         pen(session, "mouseReleased", 440, y, 0)
         page.wait_for_function("played.at(-1).finished")
         assert page.evaluate("i => played.length === 5+i && played.at(-1).buffer === played[i].buffer", index)

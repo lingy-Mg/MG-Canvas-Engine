@@ -15,7 +15,9 @@ function PlayIcon(){
 }
 
 function SoundActions(){
-  const preset=useView(useWorkspace().control("sound-preset")).value as SoundPreset|"custom";
+  const ui=useWorkspace();
+  const preset=useView(ui.control("sound-preset")).value as SoundPreset|"custom";
+  const paperVolume=useView(ui.control("sound-paper-volume")).value;
   const levels:Record<SoundPreset,string>={
     basic:tr("极简"),light:tr("轻量"),rich:tr("丰富"),all:tr("完整"),
   };
@@ -70,6 +72,11 @@ function SoundActions(){
             </Control>
           </div>)}</div>
         </fieldset>
+        <div className="sound-level paper-level" title={tr("单独调节书写和擦除的相对音量，连续书写时自动放轻。")}>
+          <span>{tr("纸笔音量")}</span>
+          <Control as="input" id="sound-paper-volume" type="range" aria-label={tr("纸笔音量")} min={0} max={100} step={1}/>
+          <output htmlFor="sound-paper-volume">{paperVolume}%</output>
+        </div>
         {groups.map(([label,cues])=><fieldset key={label}>
           <legend>{label}</legend>
           <div>{cues.map(cue=><label key={cue}>

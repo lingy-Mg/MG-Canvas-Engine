@@ -61,6 +61,8 @@ export function bindSounds(ui:WorkspaceUI,signal:AbortSignal){
     player.configure(settings);
     ui.patch("canvas-sounds",{"aria-checked":settings.enabled});
     ui.patch("sound-volume",{value:String(settings.volume)});
+    ui.patch("sound-paper-volume",{value:String(settings.paperVolume),
+      disabled:!settings.cues.includes("ink")&&!settings.cues.includes("erase")});
     ui.patch("sound-preview",{disabled:!player.enabled});
     ui.patch("sound-preview-ink",{disabled:!player.inkEnabled});
     ui.patch("sound-preview-erase",{disabled:!player.eraserEnabled});
@@ -89,10 +91,12 @@ export function bindSounds(ui:WorkspaceUI,signal:AbortSignal){
     const cues=soundCues.filter(key=>key===cue?on:pref.value.cues.includes(key));
     pref.set({...pref.value,cues});
   });
-  ui.on("sound-volume","input",event=>{
-    const volume=(event.target as HTMLInputElement).valueAsNumber;
-    if(Number.isFinite(volume))pref.set({...pref.value,volume});
-  });
+  for(const [id,key] of [["sound-volume","volume"],["sound-paper-volume","paperVolume"]] as const){
+    ui.on(id,"input",event=>{
+      const volume=(event.target as HTMLInputElement).valueAsNumber;
+      if(Number.isFinite(volume))pref.set({...pref.value,[key]:volume});
+    });
+  }
   ui.on("sound-preview","click",()=>player.preview());
   ui.on("sound-preview-ink","click",()=>player.previewPaper("ink"));
   ui.on("sound-preview-erase","click",()=>player.previewPaper("erase"));

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {bindSounds} from "../app/canvas-preferences.ts";
 import {editorSounds,changeSound} from "../app/editor-sounds.ts";
 import {paperSounds} from "../scripts/paper-sounds.mjs";
-import {inkDrive,paperTexture} from "../app/ink-sound.ts";
+import {inkDrive,paperTexture,WritingActivity} from "../app/ink-sound.ts";
 import {defaultSounds,matchingPreset,parseSoundSettings,soundCues,soundPatterns,soundPresetIds,soundPresets,soundStyles,synthesizeSound,type SoundCue} from "../app/sound-effects.ts";
 import {WorkspaceUI} from "../app/react/workspace-ui.ts";
 import {EditorSession} from "../session/editor.ts";
@@ -32,7 +32,7 @@ test("each richer level retains every previous action, from placement and remova
 
 test("previous preferences keep their switch, style and volume with only placement and removal enabled",()=>{
   const old={enabled:true,style:"water",volume:67};
-  assert.deepEqual(parseSoundSettings(JSON.stringify(old)),{...old,cues:["place","remove"]});
+  assert.deepEqual(parseSoundSettings(JSON.stringify(old)),{...old,paperVolume:40,cues:["place","remove"]});
   assert.deepEqual(parseSoundSettings('{"cues":[]}').cues,[]);
   assert.deepEqual(parseSoundSettings('{"cues":["child","child","bad",false,"remove"]}').cues,["remove","child"]);
   assert.deepEqual(parseSoundSettings('{"cues":"wrong"}').cues,["place","remove"]);
@@ -53,6 +53,9 @@ test("sound settings are opt-in, bounded and shared between workspace modes, not
     assert.deepEqual(parseSoundSettings(raw),defaultSounds);
   assert.equal(parseSoundSettings('{"volume":130}').volume,100);
   assert.equal(parseSoundSettings('{"volume":-1}').volume,0);
+  assert.equal(parseSoundSettings('{"paperVolume":112}').paperVolume,100);
+  assert.equal(parseSoundSettings('{"paperVolume":-4}').paperVolume,0);
+  assert.equal(parseSoundSettings('{"paperVolume":null}').paperVolume,40);
   const writes:string[]=[],{storage:localStorage}=boardPreferences(null,m=>writes.push(m.value!));
   const host=Object.assign(new EventTarget(),{localStorage});
   const lifetime=new AbortController(),key="mg-canvas:workspace-sounds";
@@ -64,7 +67,7 @@ test("sound settings are opt-in, bounded and shared between workspace modes, not
     assert(player.enabled);
     ui.dispatch("sound-chime","change",new Event("change"));
     ui.mode.set("pro");
-    assert.deepEqual(JSON.parse(localStorage.getItem(key)!),{enabled:true,style:"chime",volume:40,cues:["place","remove"],version:2});
+    assert.deepEqual(JSON.parse(localStorage.getItem(key)!),{enabled:true,style:"chime",volume:40,paperVolume:40,cues:["place","remove"],version:2});
     ui.dispatch("sound-preset-rich","change",new Event("change"));
     assert(ui.control("sound-cue-child").read().checked);
     assert(player.inkEnabled&&player.eraserEnabled);
@@ -76,6 +79,13 @@ test("sound settings are opt-in, bounded and shared between workspace modes, not
     assert(ui.control("sound-preview-erase").read().disabled);
     assert.deepEqual(JSON.parse(localStorage.getItem(key)!).cues,[]);
     const sync=(raw:string|null)=>host.dispatchEvent(Object.assign(new Event("storage"),{key,storageArea:localStorage,newValue:raw}));
+    sync('{"enabled":true,"paperVolume":0,"volume":70,"cues":["ink","erase","place"]}');
+    assert(player.enabled&&!player.inkEnabled&&!player.eraserEnabled);
+    assert.equal(ui.control("sound-paper-volume").read().value,"0");
+    assert.equal(ui.control("sound-volume").read().value,"70");
+    assert(!ui.control("sound-paper-volume").read().disabled);
+    sync('{"enabled":true,"paperVolume":0,"cues":["ink","erase"]}');
+    assert(!player.enabled&&ui.control("sound-preview").read().disabled);
     sync('{"enabled":true,"cues":["erase"]}');
     assert(!player.inkEnabled&&player.eraserEnabled);
     sync('{"enabled":true,"cues":["ink"]}');
@@ -95,6 +105,20 @@ test("sound settings are opt-in, bounded and shared between workspace modes, not
   }finally{
     lifetime.abort();Reflect.deleteProperty(globalThis,"window");
   }
+});
+
+test("continuous writing eases off across brief lifts and recovers during a real pause",()=>{
+  const activity=new WritingActivity();
+  assert.equal(activity.gain(0),1);
+  const gains=Array.from({length:20},(_,i)=>activity.gain((i+1)*.1));
+  assert(gains.every((value,i)=>value>=.5&&value<=(gains[i-1]??1)));
+  assert(gains.at(-1)!<.55);
+  const resting=activity.gain(2.7);
+  assert(resting>.55&&resting<1);
+  assert.equal(activity.gain(4.4),1);
+  const fine=new WritingActivity();
+  for(let i=0;i<=240;i++)fine.gain(i/240);
+  assert(Math.abs(fine.gain(1)-gains[9])<1e-6);
 });
 
 test("pen, highlighter and eraser use distinct paper loops independent of the UI sound style",async()=>{
@@ -121,9 +145,11 @@ test("pen, highlighter and eraser use distinct paper loops independent of the UI
       assert(firm.gain<fast.gain&&fast.gain<1);
       assert(fast.rate>firm.rate&&fast.rate-firm.rate<.2);
       assert.equal(soft.rate,firm.rate);
-      assert.equal(firm.body,fast.body);
-      if(tool==="eraser")assert.deepEqual(soft,firm);
-      else{
+      if(tool==="eraser"){
+        assert.deepEqual(soft,firm);
+        assert(fast.body<firm.body);
+      }else{
+        assert.equal(firm.body,fast.body);
         assert(soft.gain<firm.gain&&firm.body-soft.body>=8);
         assert(inkDrive(.08,.5,tool).rate+.15<inkDrive(1.8,.5,tool).rate);
       }

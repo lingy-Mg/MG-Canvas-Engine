@@ -46,8 +46,12 @@ export function matchingPreset(cues:readonly SoundCue[]){
     return preset.length===cues.length&&preset.every(cue=>cues.includes(cue));
   })??"custom";
 }
-export type SoundSettings=Readonly<{enabled:boolean;style:SoundStyle;volume:number;cues:readonly SoundCue[]}>;
-export const defaultSounds:SoundSettings={enabled:false,style:"wood",volume:40,cues:basic};
+export type SoundSettings=Readonly<{enabled:boolean;style:SoundStyle;volume:number;paperVolume:number;cues:readonly SoundCue[]}>;
+export const defaultSounds:SoundSettings={enabled:false,style:"wood",volume:40,paperVolume:40,cues:basic};
+
+function volumePercent(value:number,fallback:number){
+  return Number.isFinite(value)?Math.min(100,Math.max(0,Math.round(value))):fallback;
+}
 
 export function parseSoundSettings(raw:string|null):SoundSettings{
   try{
@@ -64,7 +68,8 @@ export function parseSoundSettings(raw:string|null):SoundSettings{
       return {
         enabled:value.enabled===true,
         style:soundStyles.includes(value.style)?value.style:defaultSounds.style,
-        volume:Number.isFinite(value.volume)?Math.min(100,Math.max(0,Math.round(value.volume))):defaultSounds.volume,
+        volume:volumePercent(value.volume,defaultSounds.volume),
+        paperVolume:volumePercent(value.paperVolume,defaultSounds.paperVolume),
         cues,
       };
     }
@@ -120,12 +125,19 @@ export class SoundPlayer{
   private active=new Set<AudioBufferSourceNode>();
   private previewing=false;
   private last?:{cue:SoundCue;time:number};
-  get enabled(){return this.settings.enabled&&this.settings.volume>0&&this.settings.cues.length>0;}
-  get inkEnabled(){return this.enabled&&this.settings.cues.includes("ink");}
-  get eraserEnabled(){return this.enabled&&this.settings.cues.includes("erase");}
+  private audible(cue:SoundCue){
+    return this.settings.paperVolume>0||(cue!=="ink"&&cue!=="erase");
+  }
+  get enabled(){return this.settings.enabled&&this.settings.volume>0&&this.settings.cues.some(cue=>this.audible(cue));}
+  get inkEnabled(){return this.enabled&&this.audible("ink")&&this.settings.cues.includes("ink");}
+  get eraserEnabled(){return this.enabled&&this.audible("erase")&&this.settings.cues.includes("erase");}
   configure(settings:SoundSettings){
     if(this.settings.style!==settings.style){this.stop();this.buffers.clear();}
     else if(this.settings.cues!==settings.cues)this.stop();
+    if(settings.paperVolume!==this.settings.paperVolume){
+      this.writing?.setVolume(settings.paperVolume);
+      if(!settings.paperVolume)this.liftPen();
+    }
     this.settings=settings;
     if(!this.enabled)this.dispose();
     else if(this.output)this.output.gain.value=settings.volume/100;
@@ -150,7 +162,7 @@ export class SoundPlayer{
     return ctx;
   }
   private paper(ctx:AudioContext){
-    return this.writing??=new InkSound(ctx,this.output!);
+    return this.writing??=new InkSound(ctx,this.output!,this.settings.paperVolume);
   }
   write(sample:InkSample,zoom:number,tool:PaperTool){
     const enabled=tool==="eraser"?this.eraserEnabled:this.inkEnabled;
@@ -167,14 +179,14 @@ export class SoundPlayer{
   play(cue:SoundCue){
     // Resolve compound gestures first so muting placement cannot reveal the
     // automatically opened text editor's sound instead.
-    if(this.settings.cues.includes(cue))this.playSequence([cue],false);
+    if(this.settings.cues.includes(cue)&&this.audible(cue))this.playSequence([cue],false);
   }
   previewPaper(cue:"ink"|"erase"){
-    if(this.settings.cues.includes(cue))this.playSequence([cue],true);
+    if(this.settings.cues.includes(cue)&&this.audible(cue))this.playSequence([cue],true);
   }
   preview(single=false){
     const order:SoundCue[]=["place","child","remove",...this.settings.cues];
-    const selected=[...new Set(order)].filter(key=>this.settings.cues.includes(key));
+    const selected=[...new Set(order)].filter(key=>this.settings.cues.includes(key)&&this.audible(key));
     this.playSequence(selected.slice(0,single?1:3),true);
   }
   private playSequence(cues:readonly SoundCue[],preview:boolean){

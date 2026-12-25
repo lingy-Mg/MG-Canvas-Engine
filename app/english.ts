@@ -127,6 +127,8 @@ export const english={
   "移除元素":"Remove",
   "绘制连线":"Connect",
   "纸笔音效":"Paper sounds",
+  "纸笔音量":"Paper volume",
+  "单独调节书写和擦除的相对音量，连续书写时自动放轻。":"Adjust writing and erasing relative to the main volume. Continuous writing gets quieter automatically.",
   "手写摩擦声":"Writing",
   "橡皮擦声":"Eraser",
   "试听普通笔和荧光笔，每支笔先轻慢、再重快":"Preview the pen and highlighter, each with a slow light stroke and a quick firm stroke",
