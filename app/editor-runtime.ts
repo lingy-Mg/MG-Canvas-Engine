@@ -1,6 +1,7 @@
+import {hidePopup,openPopover,showPopup} from "./popovers.ts";
 import {language,localized,subscribeLanguage,tr} from "./i18n.ts";
 import {liteCommand,liteMenu,professionalObject,rememberMode} from "./workspace-mode.ts";
-import {chromeText} from "./chrome-text.ts";
+import {cardHints,chromeText} from "./chrome-text.ts";
 import { captureClipboard, captureTopicClipboard, prepareClipboardCut, prepareDragCopies, decodeClipboard, duplicateClipboardSelection, pasteClipboard, pasteTopicClipboard } from "../features/clipboard.ts";
 import type {ClipboardFragment} from "../features/clipboard.ts";
 import {canvasClipboardContents,clipboardAnimation,readCanvasClipboard,readClipboardContents,readClipboardTransfer,setClipboardContents,writeClipboardContents} from "../platform/canvas-clipboard.ts";
@@ -355,7 +356,7 @@ syncImportLabel();
 let liveCommands: Awaited<ReturnType<typeof attachBridge>>|undefined;
 function assetPaintChanged(){cameraRaster.clear();clearInteractionRaster();priorPaint=undefined;invalidate();}
 const filesOnCanvas=new FilePreviews(assetPaintChanged);
-const view = new CanvasView(canvas,{interactive:true,cardPlaceholders:true,overviewDetail:true,fileFrame:filesOnCanvas.frame});
+const view = new CanvasView(canvas,{interactive:true,cardPlaceholders:cardHints,overviewDetail:true,fileFrame:filesOnCanvas.frame});
 const pointerFeedback=new PointerFeedback(hosts.feedback);
 const timelineFeedback=new TimelineFeedback(required("timeline-preview"));
 const motion=new SceneMotion(),motionPreference=window.matchMedia?.("(prefers-reduced-motion: no-preference)");
@@ -3207,7 +3208,7 @@ if(__DESKTOP_LAYOUT__&&panelUI&&!bridgePage){
       if(zen||outlineEditor.active)return false;
       if(creationOpen())setCreationTools(false);
       for(const disclosure of desktopMenus)disclosure.open=false;
-      for(const popover of root.querySelectorAll<HTMLElement>(":popover-open"))popover.hidePopover();
+      for(const popover of root.querySelectorAll<HTMLElement>(openPopover))hidePopup(popover);
       dismissArrange(false);
       return true;
     },
@@ -5806,9 +5807,9 @@ listen(tableOptions,"beforetoggle",event=>{
   if(open)positionTableOptions();
   if(android||compactTools.matches)ui.patch("tool-table",{"aria-expanded":open});
 });
-listen(window,"resize",()=>{if(tableOptions.matches(":popover-open"))positionTableOptions();});
+listen(window,"resize",()=>{if(tableOptions.matches(openPopover))positionTableOptions();});
 listen(tableOptions,"toggle",()=>{
-  if(!tableOptions.matches(":popover-open"))return;
+  if(!tableOptions.matches(openPopover))return;
   (tableOptions.querySelector<HTMLElement>("[aria-pressed=true]")??required("place-table")).focus({preventScroll:true});
 });
 listen(tableOptions,"keydown",event=>{
@@ -5820,15 +5821,15 @@ listen(tableOptions,"keydown",event=>{
   choices[next].focus({preventScroll:true});
 });
 ui.on("board-gantt","click",()=>{
-  tableOptions.hidePopover();activateSelectionTool();openBoardGantt(screenToWorld({x:unobstructedCenter(),y:height/2},editor.camera));
+  hidePopup(tableOptions);activateSelectionTool();openBoardGantt(screenToWorld({x:unobstructedCenter(),y:height/2},editor.camera));
 });
 for(const [id,tool] of [["place-table","table"],["tool-gantt","gantt"],["tool-calendar","calendar"],["place-task-gantt","task-gantt"]] as const)ui.on(id,"click",()=>{
-  tableOptions.hidePopover();armText(true,tool);canvas.focus({preventScroll:true});
+  hidePopup(tableOptions);armText(true,tool);canvas.focus({preventScroll:true});
 });
 ui.on("tool-table","click",()=>{
   if(android||creationOpen()){
     if(creationOpen())setCreationTools(false,true);
-    tableOptions.showPopover();
+    showPopup(tableOptions,required("tool-table"));
     return;
   }
   armText(tableTool!=="table","table");canvas.focus({preventScroll:true});
@@ -6056,7 +6057,7 @@ function toggleZen(){
   formatBar.close();
   if(creationOpen())setCreationTools(false);
   for(const menu of root.querySelectorAll<HTMLDetailsElement>(".header-disclosure[open]"))menu.open=false;
-  for(const popup of root.querySelectorAll<HTMLElement>(":popover-open"))popup.hidePopover();
+  for(const popup of root.querySelectorAll<HTMLElement>(openPopover))hidePopup(popup);
   zen=!zen;
   zenProperties=false;
   workspaceRoot.toggleAttribute("data-zen",zen);
@@ -6370,7 +6371,7 @@ listen(document,"pointerdown",event=>{
   }
 });
 listen(compactTools,"change",()=>{
-  tableOptions.hidePopover();
+  hidePopup(tableOptions);
   setCreationTools(false,compactTools.matches&&creationTools.contains(document.activeElement));
 });
 
@@ -8165,7 +8166,7 @@ function switchWorkspaceMode(){
   const next=lite()?"pro":"lite";
   dismissWelcome();dismissArrange(false);formatBar.close();
   if(creationOpen())setCreationTools(false);
-  for(const popover of root.querySelectorAll<HTMLElement>(":popover-open"))popover.hidePopover();
+  for(const popover of root.querySelectorAll<HTMLElement>(openPopover))hidePopup(popover);
   if(next==="lite"){
     if(paths.mode){paths.cancel();refreshPath();}
     if(tableTool||sectionArmed||cardArmed==="markdown")armText(false);
@@ -8928,8 +8929,8 @@ if(phoneView){
       if(dialog.dispatchEvent(new Event("cancel",{cancelable:true})))dialog.close();
       return true;
     }
-    const announcement=root.querySelector<HTMLElement>("#desktop-announcement:popover-open");
-    if(announcement){announcement.hidePopover();return true;}
+    const popup=root.querySelector<HTMLElement>(":is(#desktop-announcement,#quick-settings)"+openPopover);
+    if(popup){hidePopup(popup);return true;}
     if(!arrangeMenu.hidden){
       if(arrangeSubmenuTrigger)dismissArrangeSubmenu(true);else dismissArrange(true);
       return true;
@@ -8937,7 +8938,7 @@ if(phoneView){
     const note=activeNote();
     if(note){note.finish("save");return true;}
     if(dayEditor.active){dayEditor.finish(true,true);return true;}
-    if(tableOptions.matches(":popover-open")){tableOptions.hidePopover();return true;}
+    if(tableOptions.matches(openPopover)){hidePopup(tableOptions);return true;}
     if(creationOpen()){setCreationTools(false,true);return true;}
     if(hasContact()){interruptCanvas(false);return true;}
     if(tableTool){activateSelectionTool();return true;}

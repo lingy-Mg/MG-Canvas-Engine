@@ -36,7 +36,7 @@ import type { MindDecor } from "../../features/mindmap-input.ts";
 import type { FlowDecor } from "../../features/flow-input.ts";
 import type { DrawGroup, MarqueeRule, Primitive, Scene } from "../../scene/board.ts";
 import {compactSection} from "../../scene/section-layout.ts";
-import {cardDisplayLayout,cardInk,cardPlaceholderInk} from "../../features/card-content.ts";
+import {type CardHints,cardDisplayLayout,cardInk,cardPlaceholderInk} from "../../features/card-content.ts";
 declare const __PAINT_ONLY__:boolean;
 import type {Formula,MathShape} from "../../platform/formulas.ts";
 import type {CellAddress} from "../../features/table.ts";
@@ -210,7 +210,7 @@ export class CanvasView {
   private ctx:CanvasRenderingContext2D;
   private labels=new NodeLabelPainter();
   private zooming=false;
-  private readonly cardPlaceholders:boolean;
+  private readonly cardPlaceholders:boolean|CardHints;
   private readonly interactive:boolean;
   private readonly overviewDetail:boolean;
   private readonly dragOutlines=new WeakMap<Scene,{zoom:number;path:Path2D;bounds:Rect;origin:Point}>();
@@ -277,12 +277,12 @@ export class CanvasView {
   private height=1;
   private readonly transparentBackground:boolean;
   private readonly fileFrame?:FileFrameLookup;
-  constructor(canvas:HTMLCanvasElement|OffscreenCanvas,options:{interactive?:boolean;cardPlaceholders?:boolean;overviewDetail?:boolean;motionPreview?:boolean;deferSectionTitles?:boolean;background?:CanvasBackground;transparentBackground?:boolean;fileFrame?:FileFrameLookup}={}) {
+  constructor(canvas:HTMLCanvasElement|OffscreenCanvas,options:{interactive?:boolean;cardPlaceholders?:boolean|CardHints;overviewDetail?:boolean;motionPreview?:boolean;deferSectionTitles?:boolean;background?:CanvasBackground;transparentBackground?:boolean;fileFrame?:FileFrameLookup}={}) {
     this.motionPreview=Boolean(options.motionPreview);
     this.fileFrame=options.fileFrame;
     const ctx=canvas.getContext("2d") as CanvasRenderingContext2D|null;
     if (!ctx) throw new Error("Canvas 2D unavailable");
-    this.canvas=canvas;this.ctx=ctx;this.topics=new TopicViewport(ctx);this.cardPlaceholders=Boolean(options.cardPlaceholders);
+    this.canvas=canvas;this.ctx=ctx;this.topics=new TopicViewport(ctx);this.cardPlaceholders=options.cardPlaceholders??false;
     this.interactive=!!options.interactive;
     this.overviewDetail=Boolean(options.overviewDetail);this.background=options.background??"dots";
     this.deferSectionTitles=Boolean(options.deferSectionTitles);
@@ -683,7 +683,8 @@ export class CanvasView {
       if(b.content.fontSize*2*this.detailScale<readableText)return;
       // Exported HTML carries pre-laid-out runs. It never needs the source
       // parser or an empty editor placeholder in its embedded viewer.
-      const layout=b.label||typeof __PAINT_ONLY__!=="undefined"&&__PAINT_ONLY__?item.layout:cardDisplayLayout(b);
+      const layout=b.label||typeof __PAINT_ONLY__!=="undefined"&&__PAINT_ONLY__?item.layout:
+        cardDisplayLayout(b,typeof this.cardPlaceholders==="object"?this.cardPlaceholders:undefined);
       const ink=b.label?colors?.ink??cardInk(b,this.theme,backdrop):colors?.muted??cardPlaceholderInk(b,this.theme,backdrop);
       c.save();
       // The native editor snaps its origin in screen CSS pixels and each line before the zoom transform.

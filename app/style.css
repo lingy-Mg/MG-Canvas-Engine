@@ -1625,10 +1625,13 @@ input.desktop-file-name{width:280px;user-select:text;background:var(--surface);b
   align-self:stretch;min-width:24px;padding:0 2px;border:0;border-radius:6px;background:transparent;color:var(--secondary);cursor:pointer
 }
 #table-picker svg{width:16px;height:16px;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;fill:none}
-#table-picker:hover,#workspace:has(#table-options:popover-open) #table-picker{
+#table-picker:hover,#workspace:has(#table-options:is(:popover-open,[data-popup-open])) #table-picker{
   background:var(--soft);color:var(--accent-ink)
 }
-#workspace:has(#table-options:popover-open) #table-picker svg{transform:rotate(180deg)}
+#workspace:has(#table-options:is(:popover-open,[data-popup-open])) #table-picker svg{transform:rotate(180deg)}
+[data-popup-fallback] [data-popup]:not([data-popup-open]){display:none!important}
+[data-popup-fallback] [data-popup-open]{position:fixed;z-index:1000}
+[data-popup-fallback] :is(#quick-settings,.mc-pick-list)[data-popup-open]{display:block}
 #table-options,#calendar-editor{
   position:fixed;inset:auto;margin:0;border:1px solid var(--line);background:var(--surface);
   border-radius:12px;color:var(--text);box-shadow:var(--toolbar-shadow)
@@ -1639,7 +1642,7 @@ input.desktop-file-name{width:280px;user-select:text;background:var(--surface);b
   left:clamp(8px,var(--table-anchor) - var(--chooser-width) / 2,100vw - var(--chooser-width) - 8px);
   padding:7px;overflow:auto;overscroll-behavior:contain
 }
-#table-options:popover-open{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px}
+#table-options:is(:popover-open,[data-popup-open]){display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px}
 #table-options button,#calendar-editor button{
   display:flex;align-items:center;gap:9px;padding:7px 12px;font:inherit;border:0;cursor:pointer;border-radius:7px;background:transparent;color:var(--text)
 }
@@ -2464,7 +2467,7 @@ details.font-picker>summary{
 .android-workspace[data-phone] #viewport:has(.secondary-tools:not([hidden])){
   --phone-history-clearance:calc(var(--toolbar-control-height) + 2 * var(--toolbar-padding) + 10px)
 }
-.android-workspace[data-phone] #viewport:has(#creation-tools[data-open],#table-options:popover-open) #phone-history{display:none}
+.android-workspace[data-phone] #viewport:has(#creation-tools[data-open],#table-options:is(:popover-open,[data-popup-open])) #phone-history{display:none}
 .android-workspace[data-phone] #viewport :is(#canvas-notice,.flow-help){
   inset-block-start:calc(var(--phone-canvas-top) + var(--phone-canvas-clearance) + var(--phone-mind-clearance,0px));
   inset-inline-start:var(--phone-left);max-width:min(450px,calc(100% - var(--phone-left) - var(--phone-right)))
@@ -3057,7 +3060,7 @@ details.font-picker>summary{
   width:min(408px,100vw - var(--announcement-left) - max(var(--space),env(safe-area-inset-right)));height:min(580px,100dvh - var(--panel-bottom) - var(--desktop-toolbar-height) - 8px);
   padding:12px 14px 6px;overflow:hidden;background:var(--surface);border:1px solid var(--line);color:var(--text)
 }
-#desktop-announcement:popover-open{display:flex;flex-direction:column}
+#desktop-announcement:is(:popover-open,[data-popup-open]){display:flex;flex-direction:column}
 #announcement-title{display:flex;align-items:center;gap:8px}
 #announcement-title .ui-icon{color:var(--accent-ink)}
 #desktop-announcement .announcement-qq-toggle{display:none;margin-left:auto;color:var(--accent-ink)}
@@ -3971,7 +3974,7 @@ html:not([data-board-mode=preview]) #workspace[data-zen]{
 #zen-toolbar .zen-actions{display:flex;gap:2px}
 #zen-tool-picker{gap:3px;color:var(--head)}
 #zen-tool-picker .ui-icon+svg{width:11px;color:var(--muted)}
-#zen-toolbar:has(:popover-open) #zen-tool-picker{background:var(--soft);color:var(--accent-ink)}
+#zen-toolbar:has(:is(:popover-open,[data-popup-open])) #zen-tool-picker{background:var(--soft);color:var(--accent-ink)}
 #zen-toolbar [data-zen-command=zen-mode]{margin-inline-start:4px}
 #zen-toolbar [data-zen-command=zen-mode] .ui-icon{width:19px;height:19px}
 #zen-toolbar [data-zen-command=save][aria-busy=true] .ui-icon{color:var(--accent-ink)}
@@ -3982,7 +3985,7 @@ html:not([data-board-mode=preview]) #workspace[data-zen]{
   position:absolute;right:8px;top:calc(100% + 6px);max-width:min(460px,95vw);overflow-wrap:anywhere;
   padding:7px 11px;border:1px solid var(--line);border-radius:9px;background:var(--surface);color:var(--danger);box-shadow:var(--toolbar-shadow)
 }
-#zen-toolbar:not(:has(:popover-open)) [data-hint]:is(:hover,:focus-visible)::after{
+#zen-toolbar:not(:has(:is(:popover-open,[data-popup-open]))) [data-hint]:is(:hover,:focus-visible)::after{
   content:attr(data-hint);position:absolute;top:calc(100% + 8px);left:var(--hint-start,0);z-index:1;
   padding:4px 8px;border-radius:6px;background:var(--head);color:var(--surface);font-size:12px;pointer-events:none
 }
@@ -3994,7 +3997,7 @@ html:not([data-board-mode=preview]) #workspace[data-zen]{
   color:var(--text);background:var(--surface);border:1px solid var(--line);border-radius:13px;
   padding:6px;box-shadow:var(--toolbar-shadow);overflow:auto;overscroll-behavior:contain
 }
-#zen-tools:popover-open{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:3px}
+#zen-tools:is(:popover-open,[data-popup-open]){display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:3px}
 #zen-toolbar #zen-tools button{justify-content:flex-start;gap:8px;padding:0 9px;height:max(36px,var(--zen-hit))}
 #zen-tools kbd{margin-inline-start:auto;font:inherit;font-size:12px;color:var(--muted);overflow:hidden;text-overflow:ellipsis}
 #zen-toolbar #zen-tools .zen-actions{display:none}

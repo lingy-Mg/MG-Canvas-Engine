@@ -1,3 +1,4 @@
+import {autoPopup,hidePopup,openPopover} from "../popovers.ts";
 import {localized,tr} from "../i18n.ts";
 import {useRef} from "react";
 import {creationSections} from "../dock-preferences.ts";
@@ -24,7 +25,7 @@ function Action({command,label,icon,menu=false,active,busy=false}:{
     aria-label={label} aria-keyshortcuts={binding?.keys} aria-pressed={active} aria-busy={busy||undefined}
     disabled={disabled} data-hint={menu?undefined:hint} title={menu?hint:undefined}
     onClick={event=>{
-      event.currentTarget.closest<HTMLElement>(":popover-open")?.hidePopover();
+      hidePopup(event.currentTarget.closest<HTMLElement>(openPopover));
       ui.dispatch("zen-action","click",event.nativeEvent);
     }}>
     <HeaderGlyph name={icon}/>
@@ -53,14 +54,14 @@ function Toolbar({desktop}:{desktop:boolean}){
       aria-label={tr("选择工具，当前为")+tool.label} data-hint={key?tool.label+"（"+key.label+"）":tool.label}>
       <HeaderGlyph name={tool.icon}/><HeaderGlyph name="chevron"/>
     </button>
-    <div id="zen-tools" ref={menu} popover="auto" role="group" aria-label={tr("禅模式工具")}
-      onToggle={event=>{
+    <div id="zen-tools" ref={menu} {...autoPopup} role="group" aria-label={tr("禅模式工具")}
+      onToggleCapture={event=>{
         if(event.newState==="open")menu.current?.querySelector<HTMLButtonElement>("[aria-pressed=true]")?.focus();
       }}
       onKeyDown={event=>{
         if(event.isDefaultPrevented()||event.nativeEvent.isComposing)return;
         if(event.key==="Escape"){
-          event.preventDefault();menu.current?.hidePopover();ui.dispatch("zen-focus","click",event.nativeEvent);return;
+          event.preventDefault();hidePopup(menu.current);ui.dispatch("zen-focus","click",event.nativeEvent);return;
         }
         const step=({ArrowRight:1,ArrowLeft:-1,ArrowDown:2,ArrowUp:-2} as Record<string,number>)[event.key];
         if(!step)return;

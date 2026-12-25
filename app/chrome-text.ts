@@ -2,6 +2,9 @@ import {localized,tr} from "./i18n.ts";
 
 // Pointer, zoom and status updates read ready-to-use strings. Resolve them only
 // at startup or when the user switches the workspace language.
+export const cardHints=localized(()=>({
+  sticky:tr("写点什么…"),markdown:tr("输入或粘贴 Markdown…"),
+}));
 export const chromeText=localized(()=>({
   noteReadOnly:tr("只读备注 · 点别处收起"),
   noteTouch:tr("点 ✓ 或点别处保存备注"),

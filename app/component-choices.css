@@ -15,7 +15,7 @@
 .mc-picker-tags{order:-1;display:flex;gap:4px;max-width:70%;overflow:auto;scrollbar-width:none}
 .mc-picker-tags button{flex:none;max-width:100%;border-radius:5px;background:color-mix(in srgb,currentColor 10%,transparent);padding:3px 6px;font-size:13px}
 .mc-picker-tags button span:first-child,.mc-navigation button span:last-child,.mc-transfer button span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.mc-pick-list[popover]{position:fixed;inset:auto;margin:0;border:1px solid var(--line);padding:4px;overflow:auto;scrollbar-width:thin;overscroll-behavior:contain;
+.mc-pick-list:is([popover],[data-popup]){position:fixed;inset:auto;margin:0;border:1px solid var(--line);padding:4px;overflow:auto;scrollbar-width:thin;overscroll-behavior:contain;
   border-radius:9px;box-shadow:var(--toolbar-shadow);color:var(--text);background:var(--surface);font:14px/1.4 var(--workspace-font,system-ui,sans-serif);pointer-events:auto}
 .mc-pick-list [role=option]{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:33px;padding:6px 10px;overflow-wrap:anywhere;cursor:pointer;border-radius:6px}
 .mc-pick-list [role=option]:is(:hover,[data-current]){background:var(--hover)}

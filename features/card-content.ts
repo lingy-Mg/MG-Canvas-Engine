@@ -393,8 +393,9 @@ export function cardLayout(item:Pick<CardObject,"content"|"width"|"label">):Card
   cache.set(style,{label,width,context:ctx,layout,revision});return layout;
 }
 /** Editor hints use normal card wrapping and alignment without changing the object's content or size. */
-export function cardDisplayLayout(item:CardObject):CardLayout{
-  return cardLayout(item.label?item:{...item,label:cardPlaceholders[item.content.kind]});
+export type CardHints=Readonly<Record<keyof typeof cardPlaceholders,string>>;
+export function cardDisplayLayout(item:CardObject,hints:CardHints=cardPlaceholders):CardLayout{
+  return cardLayout(item.label?item:{...item,label:hints[item.content.kind]});
 }
 /** Top of the caret's visual row inside a sticky's text area, excluding paper padding. */
 export function stickyRowTop(item:CardObject,offset:number){

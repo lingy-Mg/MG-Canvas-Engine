@@ -1,3 +1,4 @@
+import {autoPopup} from "../popovers.ts";
 import {localized,tr} from "../i18n.ts";
 import {useEffect,useState} from "react";
 import {copyThroughEvent} from "../selection-clipboard.ts";
@@ -76,8 +77,8 @@ export function CanvasAnnouncement({embedded,openLink}:{
       popoverTarget="desktop-announcement">
       <HeaderGlyph name="megaphone"/>
     </button>
-    <section id="desktop-announcement" className="workspace-overlay" aria-labelledby="announcement-title" popover="auto"
-      onToggle={event=>{
+    <section id="desktop-announcement" className="workspace-overlay" aria-labelledby="announcement-title" {...autoPopup}
+      onToggleCapture={event=>{
         if(event.target!==event.currentTarget)return;
         setOpen(event.newState==="open");
         setShowGroup(false);

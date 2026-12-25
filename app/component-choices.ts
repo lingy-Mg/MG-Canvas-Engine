@@ -1,3 +1,4 @@
+import {hidePopup,openPopover,popupAttribute,showPopup} from "./popovers.ts";
 import {tr} from "./i18n.ts";
 import {btn,el,input} from "./interaction-ui.ts";
 import type {FaceContext} from "./component-face.ts";
@@ -230,7 +231,7 @@ function searchChoices({box,named,root,value,options,c,selected,label,change,blo
   field.setAttribute("role","combobox");field.setAttribute("aria-autocomplete","list");
   field.setAttribute("aria-controls",menuId);field.setAttribute("aria-expanded","false");
   const menu=named(el("div","","mc-pick-list"));
-  menu.id=menuId;menu.popover="manual";menu.setAttribute("role","listbox");
+  menu.id=menuId;menu.setAttribute(popupAttribute,"manual");menu.setAttribute("role","listbox");
   if(multiple)menu.setAttribute("aria-multiselectable","true");
   const rows=new Map<string,HTMLElement>(),tokens=new Map<string,string>();
   let visible:readonly string[]=[],active=-1,frameId=0,open=false,placement="";
@@ -239,7 +240,7 @@ function searchChoices({box,named,root,value,options,c,selected,label,change,blo
     open=false;cancelAnimationFrame(frameId);
     window.removeEventListener("pointerdown",outside,true);
     window.removeEventListener("blur",close);
-    if(menu.matches(":popover-open"))menu.hidePopover();
+    hidePopup(menu);
     menu.replaceChildren();rows.clear();tokens.clear();
     field.value=initial;field.removeAttribute("aria-activedescendant");
     field.setAttribute("aria-expanded","false");
@@ -249,7 +250,7 @@ function searchChoices({box,named,root,value,options,c,selected,label,change,blo
   }
   // The top layer avoids clipping and uses viewport pixels, even on a rotated canvas.
   function position(){
-    if(!frame.isConnected||frame.closest("[inert]")||!menu.matches(":popover-open"))return close();
+    if(!frame.isConnected||frame.closest("[inert]")||!menu.matches(openPopover))return close();
     const rect=frame.getBoundingClientRect(),margin=8,v=window.visualViewport;
     const x=v?.offsetLeft??0,y=v?.offsetTop??0,width=v?.width??innerWidth,height=v?.height??innerHeight;
     const key=[rect.left,rect.top,rect.right,rect.bottom,x,y,width,height].join("/");
@@ -303,7 +304,7 @@ function searchChoices({box,named,root,value,options,c,selected,label,change,blo
     }
     menu.replaceChildren(content);placement="";
     if(!open){
-      open=true;menu.showPopover();
+      open=true;showPopup(menu);
       window.addEventListener("pointerdown",outside,true);
       window.addEventListener("blur",close);
       field.setAttribute("aria-expanded","true");position();

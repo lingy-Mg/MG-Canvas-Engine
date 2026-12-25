@@ -1,3 +1,4 @@
+import {bindPopupFallback} from "./popovers.ts";
 import {createRoot} from "react-dom/client";
 import {WorkspaceApp} from "./react/WorkspaceApp.tsx";
 import {readWorkspaceSource} from "./workspace-source.ts";
@@ -7,6 +8,7 @@ import {englishMode,tr} from "./i18n.ts";
 
 const host=document.getElementById("root");
 if(!host)throw new Error("缺少编辑器挂载点");
+bindPopupFallback(host);
 const source=readWorkspaceSource(document);
 if(usesNativeWorkspace(source)&&usesWindowsProjectFiles())attachDesktopBridge.prime();
 const marker=document.getElementById("mgcanvas-embed");

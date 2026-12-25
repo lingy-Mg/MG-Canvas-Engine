@@ -4,6 +4,7 @@ import argparse
 import base64
 import json
 import os
+import secrets
 from pathlib import Path
 
 from playwright.sync_api import expect, sync_playwright
@@ -571,6 +572,7 @@ def check_gestures(page, phone):
     rich = page.locator(".markdown-field")
     switch = page.locator(".card-source-switch")
     expect(rich).to_be_focused()
+    assert page.evaluate("!!document.getElementById('mg-atomic-styles').sheet")
     switch.tap()
     text = "## 会议记录\n" + "下次安排\n" * 45 + "最后一行"
     field.fill(text)
@@ -660,10 +662,15 @@ def check_phone_calendar(page):
     expect(panel).to_be_hidden()
 
 
-def check(browser, width, height, pen_only=False, gestures=False, calendar=False, gantt=False):
+def check(browser, width, height, pen_only=False, gestures=False, calendar=False, gantt=False, legacy=False):
     config = json.loads((ROOT / "src-tauri/tauri.android.conf.json").read_text("utf-8"))
     csp = config["app"]["security"]["csp"]
-    paths = {"/index.html": "text/html", "/app/main.js": "text/javascript",
+    # Mirror the nonce Tauri assigns to the editor's style element at runtime.
+    nonce = secrets.token_urlsafe(18)
+    csp = csp.replace("style-src 'self'", f"style-src 'self' 'nonce-{nonce}'")
+    entry = (APP / "index.html").read_text("utf-8").replace(
+        '<style id="mg-atomic-styles">', f'<style id="mg-atomic-styles" nonce="{nonce}">')
+    paths = {"/app/main.js": "text/javascript",
              "/app/announcements.js": "text/javascript", "/app/atomic-markdown.js": "text/javascript",
              "/app/interactions.js": "text/javascript",
              "/app/avoidance.js": "text/javascript", "/app/handwriting.js": "text/javascript",
@@ -672,7 +679,9 @@ def check(browser, width, height, pen_only=False, gestures=False, calendar=False
 
     def serve(route):
         path = route.request.url.removeprefix(ORIGIN)
-        if path in paths:
+        if path == "/index.html":
+            route.fulfill(body=entry, content_type="text/html", headers={"Content-Security-Policy": csp})
+        elif path in paths:
             route.fulfill(path=APP / path.lstrip("/"), content_type=paths[path],
                           headers={"Content-Security-Policy": csp})
         else:
@@ -683,6 +692,16 @@ def check(browser, width, height, pen_only=False, gestures=False, calendar=False
         context.route(ORIGIN + "/**", serve)
         context.grant_permissions(["clipboard-read", "clipboard-write"], origin=ORIGIN)
         context.add_init_script(IPC)
+        if legacy:
+            context.add_init_script("""
+                delete HTMLElement.prototype.showPopover;
+                delete HTMLElement.prototype.hidePopover;
+                const matches = Element.prototype.matches;
+                Element.prototype.matches = function(selector) {
+                    if (selector.includes(":popover-open")) throw new SyntaxError("Unsupported popover selector");
+                    return matches.call(this, selector);
+                };
+            """)
         page = context.new_page()
         errors = []
         page.on("pageerror", lambda error: errors.append(str(error)))
@@ -693,12 +712,46 @@ def check(browser, width, height, pen_only=False, gestures=False, calendar=False
         expect(page.locator("#main-tools button:visible")).to_have_count(6)
         announcement = page.locator("#desktop-announcement-toggle")
         expect(announcement).to_be_in_viewport(ratio=1)
-        if page.locator("#phone-menu-open").is_visible():
-            page.locator("#phone-menu-open").tap()
-            page.locator("#phone-menu-settings").tap()
+        def quick_settings():
+            if page.locator("#phone-menu-open").is_visible():
+                page.locator("#phone-menu-open").tap()
+                page.locator("#phone-menu-settings").tap()
+            else:
+                page.locator("#diagnostics-toggle:visible, #desktop-settings-open:visible").tap()
+            expect(page.locator("#quick-settings")).to_be_visible()
+            expect(page.locator("#quick-settings label, #quick-settings button")).to_have_count(3)
+
+        if legacy:
+            expect(page.locator("#root")).to_have_attribute("data-popup-fallback", "")
+            panel = page.locator("#desktop-announcement")
+            expect(panel).to_be_hidden()
+            announcement.tap()
+            expect(panel).to_be_in_viewport(ratio=.99)
+            expect(announcement).to_have_attribute("aria-expanded", "true")
+            assert page.evaluate("window.__MGCANVAS_ANDROID_BACK__()")
+            expect(panel).to_be_hidden()
+            announcement.tap()
+            panel.locator(".overlay-close").tap()
+            expect(panel).to_be_hidden()
+            quick_settings()
+            assert page.evaluate("window.__MGCANVAS_ANDROID_BACK__()")
+            expect(page.locator("#quick-settings")).to_be_hidden()
+            page.locator("#tool-sticky").evaluate("el=>el.click()")
+            page.touchscreen.tap(width // 2, 240)
+            expect(page.locator("textarea.card-input")).to_have_attribute("placeholder", "写点什么…")
+            page.keyboard.press("Escape")
+            quick_settings()
+            page.locator("#quick-language").select_option("en")
+            page.touchscreen.tap(width // 2, height - 180)
+            expect(page.locator("#quick-settings")).to_be_hidden()
+            page.locator("#tool-sticky").evaluate("el=>el.click()")
+            page.touchscreen.tap(width // 2, 240)
+            expect(page.locator("textarea.card-input")).to_have_attribute("placeholder", "Write something…")
+            page.keyboard.press("Escape")
+            quick_settings()
+            page.locator("#quick-language").select_option("zh-CN")
         else:
-            page.locator("#diagnostics-toggle").tap()
-        expect(page.locator("#quick-settings label, #quick-settings button")).to_have_count(3)
+            quick_settings()
         page.locator("#switch-workspace-mode").tap()
         expect(page.locator("#workspace")).to_have_attribute("data-mode", "pro")
         if calendar or gantt:
@@ -1165,6 +1218,7 @@ def check(browser, width, height, pen_only=False, gestures=False, calendar=False
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--legacy-only", action="store_true", help="Check menus without native Popover support.")
     parser.add_argument("--pen-only", action="store_true", help="Run pen and touch arbitration on a phone and a tablet.")
     parser.add_argument("--gestures-only", action="store_true", help="Only check gesture transitions and input preferences.")
     args = parser.parse_args()
@@ -1172,6 +1226,12 @@ if __name__ == "__main__":
         (280, 650), (320, 720), (390, 844), (844, 390), (721, 768), (1024, 768),
     )
     with sync_playwright() as playwright, playwright.chromium.launch(channel="chrome") as browser:
+        if args.legacy_only or not (args.pen_only or args.gestures_only):
+            for viewport in ((390, 844), (1024, 768)):
+                check(browser, *viewport, legacy=True, gantt=True)
+            print("Android legacy menus, Back and translated note hints verified.")
+            if args.legacy_only:
+                raise SystemExit(0)
         if not args.gestures_only:
             for viewport in viewports:
                 check(browser, *viewport, pen_only=args.pen_only)

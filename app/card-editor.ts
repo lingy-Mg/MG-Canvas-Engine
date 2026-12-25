@@ -1,3 +1,4 @@
+import {cardHints} from "./chrome-text.ts";
 import type {CardLinks} from "./atomic-markdown.ts";
 import {objectEditingView} from "./object-editing-view.ts";
 import type {ObjectEditingView} from "./object-editing-view.ts";
@@ -8,7 +9,7 @@ import {MAX_CARD_TEXT} from "../core/card.ts";
 import type {CardObject} from "../core/document.ts";
 import {boxBounds,worldToScreen} from "../core/geometry.ts";
 import type {Camera} from "../core/geometry.ts";
-import {cardBlocks,formulaFor,formulaGap,formulaRange,cardPlaceholders,cardInk,cardLineHeight,cardOffsetAt,cardPadding,cardPlaceholderInk,fittedCard,isPlainSticky,stickyRowTop,withCardPaper} from "../features/card-content.ts";
+import {cardBlocks,formulaFor,formulaGap,formulaRange,cardInk,cardLineHeight,cardOffsetAt,cardPadding,cardPlaceholderInk,fittedCard,isPlainSticky,stickyRowTop,withCardPaper} from "../features/card-content.ts";
 import {boundedTextEdit,normalizeBreaks} from "../features/text-layout.ts";
 import {editKey} from "../features/plain-text.ts";
 import {formulasActive} from "../platform/formulas.ts";
@@ -119,7 +120,7 @@ export class CardEditor{
     if(!atomic||this.disposed||this.rich||!parent||this.sourceMode||this.composing)return;
     const pos=this.selection(),focus=document.activeElement===this.plain;
     this.rich=atomic.mountMarkdown(parent,this.item.label,pos,{
-      label:parent.getAttribute("aria-label")!,hint:cardPlaceholders.markdown,limit:MAX_CARD_TEXT,
+      label:parent.getAttribute("aria-label")!,hint:cardHints.markdown,limit:MAX_CARD_TEXT,
       embedded:this.item.content.media?text=>bindMedia(text,cardBlocks(text),this.item.content.media,true).map(ref=>
         ref.embed&&ref.media.width?{...ref,...mediaSize(ref,Infinity)}:ref):undefined,
       blocks:cardBlocks,typeset:formulaFor,mathRange:formulaRange,formulaGap,mathEnabled:formulasActive,

@@ -1,3 +1,4 @@
+import {autoPopup} from "../popovers.ts";
 import {language,tr} from "../i18n.ts";
 import {useLayoutEffect,useRef,useState} from "react";
 import {createPortal} from "react-dom";
@@ -10,7 +11,7 @@ import {gridColumnChoices} from "../mind-structure-options.ts";
 import {HeaderGlyph} from "./HeaderCanvasActions.tsx";
 
 function TableOptions(){
-  return <div id="table-options" popover="auto" role="group" aria-label={tr("表格、甘特图与日历")}>
+  return <div id="table-options" {...autoPopup} role="group" aria-label={tr("表格、甘特图与日历")}>
     <Control as="button" id="place-table" type="button" aria-label={tr("表格")}>
       <svg aria-hidden="true" viewBox="0 0 64 40">
         <rect x="3" y="3" width="58" height="34" rx="4"/>

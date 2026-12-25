@@ -1,3 +1,4 @@
+import {hidePopup,openPopover,popupAttribute} from "./popovers.ts";
 import {language,tr} from "./i18n.ts";
 import {desktopItems,zoneIds,type DesktopLayout,type LayoutItem,type ZoneId} from "./desktop-layout.ts";
 
@@ -54,23 +55,23 @@ function slot(key:ZoneId){
   more.type="button";more.className="workspace-command layout-more";more.textContent="•••";
   more.title=tr("更多");more.setAttribute("aria-label",more.title);
   more.setAttribute("aria-expanded","false");more.setAttribute("aria-controls",el.id+"-more");
-  menu.id=el.id+"-more";menu.className="layout-overflow";menu.popover="auto";
+  menu.id=el.id+"-more";menu.className="layout-overflow";menu.setAttribute(popupAttribute,"auto");
   menu.setAttribute("role","group");menu.setAttribute("aria-label",more.title);
-  more.popoverTargetElement=menu;
+  more.setAttribute("popovertarget",menu.id);
   const enabled=()=>Array.from(menu.querySelectorAll<HTMLElement>("button:enabled,summary")).filter(b=>b.getClientRects().length);
   menu.addEventListener("toggle",()=>{
-    const open=menu.matches(":popover-open");
+    const open=menu.matches(openPopover);
     more.setAttribute("aria-expanded",String(open));
     if(open){placePopup(menu,more);enabled()[0]?.focus({preventScroll:true});}
     else for(const details of menu.querySelectorAll("details"))details.open=false;
   });
   menu.addEventListener("beforetoggle",event=>{
-    if((event as ToggleEvent).newState==="open")queueMicrotask(()=>{if(menu.matches(":popover-open"))placePopup(menu,more);});
+    if((event as ToggleEvent).newState==="open")queueMicrotask(()=>{if(menu.matches(openPopover))placePopup(menu,more);});
   });
   menu.addEventListener("keydown",e=>{
     if(e.defaultPrevented||e.isComposing)return;
     if(e.key==="Escape"){
-      e.preventDefault();menu.hidePopover();more.focus({preventScroll:true});return;
+      e.preventDefault();hidePopup(menu);more.focus({preventScroll:true});return;
     }
     if(!["ArrowDown","ArrowUp","Home","End"].includes(e.key))return;
     e.preventDefault();
@@ -81,7 +82,7 @@ function slot(key:ZoneId){
   menu.addEventListener("click",event=>{
     if(!(event.target instanceof Element)||!event.target.closest("button")||event.target.closest(".desktop-name-anchor"))return;
     // React's delegated handler still needs the visible trigger for its anchor.
-    queueMicrotask(()=>{if(menu.matches(":popover-open"))menu.hidePopover();});
+    queueMicrotask(()=>{hidePopup(menu);});
   });
   el.append(more,menu);
   return {el,menu,more,key,nodes:[] as HTMLElement[]};
@@ -113,7 +114,7 @@ export function createLayoutSlots(workspace:HTMLElement,signal:AbortSignal,chang
   const on=(node:EventTarget,type:string,handler:EventListener,capture=false)=>node.addEventListener(type,handler,{capture,signal});
   const announcement=workspace.querySelector<HTMLElement>("#desktop-announcement");
   function placeAnnouncement(){
-    if(!active||!announcement?.matches(":popover-open"))return;
+    if(!active||!announcement?.matches(openPopover))return;
     const button=control("announcement")!;
     // Overflow closes when the command runs. Its launcher stays in the row.
     const more=button.closest(".layout-overflow")?.parentElement?.querySelector<HTMLElement>(".layout-more");
@@ -128,8 +129,8 @@ export function createLayoutSlots(workspace:HTMLElement,signal:AbortSignal,chang
   },true);
   const submenus=()=>workspace.querySelectorAll<HTMLDetailsElement>("details[data-desktop-menu]");
   function dismiss(){
-    if(announcement?.matches(":popover-open"))announcement.hidePopover();
-    for(const {menu} of all)if(menu.matches(":popover-open"))menu.hidePopover();
+    hidePopup(announcement);
+    for(const {menu} of all)hidePopup(menu);
     for(const detail of submenus())detail.open=false;
   }
   function restore(){
@@ -164,7 +165,7 @@ export function createLayoutSlots(workspace:HTMLElement,signal:AbortSignal,chang
     // Widths are read in one batch after restoring the full rows. No resize
     // observer runs per button and neither drawing nor panning calls this path.
     for(const s of all){
-      if(s.menu.matches(":popover-open"))s.menu.hidePopover();
+      hidePopup(s.menu);
       s.more.hidden=false;
       for(const n of s.nodes)if(n.parentElement!==s.el)s.el.insertBefore(n,s.more);
       if(s.nodes.includes(control("settings")!)){

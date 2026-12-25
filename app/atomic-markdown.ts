@@ -215,7 +215,7 @@ export function mountMarkdown(parent:HTMLElement,text:string,range:Range,o:Optio
     style=document.createElement("style");style.id="mg-atomic-styles";document.head.append(style);
   }
   if(!style.textContent)style.textContent=__ATOMIC_CSS__;
-  let syncing=false,measure=0;
+  let syncing=false,measure=0,reveal=0;
   const links={onLinkClick:o.links.open};
   const view=new EditorView({parent,state:EditorState.create({
     doc:text,selection:{anchor:range.start,head:range.end},extensions:[
@@ -262,7 +262,14 @@ export function mountMarkdown(parent:HTMLElement,text:string,range:Range,o:Optio
     place(clip:number){
       if(clip)view.scrollDOM.scrollTop+=clip;
       view.requestMeasure();
+      // Re-evaluate the caret after the paper resizes (IME or source switch).
+      // Preserve user scrolling when no layout change was requested.
+      if(!reveal)reveal=requestAnimationFrame(()=>{
+        reveal=0;
+        if(view.hasFocus&&!view.composing)
+          view.dispatch({effects:EditorView.scrollIntoView(view.state.selection.main.head,{y:"nearest",yMargin:6})});
+      });
     },
-    destroy(){cancelAnimationFrame(measure);view.destroy();}
+    destroy(){cancelAnimationFrame(reveal);cancelAnimationFrame(measure);view.destroy();}
   };
 }

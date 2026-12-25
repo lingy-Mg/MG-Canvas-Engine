@@ -1,3 +1,4 @@
+import {autoPopup,hidePopup,openPopover,showPopup} from "../popovers.ts";
 import {useLayoutEffect,useRef} from "react";
 import {chooseLanguage,language,tr} from "../i18n.ts";
 import {themes} from "../settings-catalog.ts";
@@ -10,23 +11,23 @@ export function QuickSettings(){
   const ref=useRef<HTMLDivElement>(null);
   useLayoutEffect(()=>{
     const panel=ref.current!;
-    if(!anchor){if(panel.matches(":popover-open"))panel.hidePopover();return;}
+    if(!anchor){hidePopup(panel);return;}
     function position(){
       const r=anchor!.getBoundingClientRect();
       panel.style.left=Math.max(6,Math.min(innerWidth-6,r.right||innerWidth-8)-panel.offsetWidth)+"px";
       panel.style.top=Math.max(6,Math.min(innerHeight-panel.offsetHeight-6,r.bottom+5))+"px";
     }
-    if(!panel.matches(":popover-open"))panel.showPopover();
+    showPopup(panel,anchor);
     position();
     panel.focus({preventScroll:true});
     window.addEventListener("resize",position);
     return ()=>window.removeEventListener("resize",position);
   },[anchor]);
   function close(){
-    ref.current?.hidePopover();ui.compactSettings.set(undefined);
+    hidePopup(ref.current);ui.compactSettings.set(undefined);
   }
-  return <div ref={ref} id="quick-settings" popover="auto" role="group" tabIndex={-1} aria-label={tr("设置")}
-    onToggle={e=>{if(e.newState==="closed"&&!ref.current?.matches(":popover-open"))ui.compactSettings.set(undefined);}}
+  return <div ref={ref} id="quick-settings" {...autoPopup} role="group" tabIndex={-1} aria-label={tr("设置")}
+    onToggleCapture={e=>{if(e.newState==="closed"&&!ref.current?.matches(openPopover))ui.compactSettings.set(undefined);}}
     onKeyDown={e=>{
       if(e.key==="Escape"&&!e.nativeEvent.isComposing){
         if(!CSS.supports("appearance","base-select")||!e.currentTarget.querySelector("select:open")){

@@ -8,7 +8,7 @@ import {languageKey,readLanguage} from "../app/workspace-language.ts";
 import {settingsFor,visibleSettings} from "../app/settings-catalog.ts";
 import {orderedTools} from "../app/dock-preferences.ts";
 import {Shortcuts} from "../app/shortcuts.ts";
-import {chromeText} from "../app/chrome-text.ts";
+import {cardHints,chromeText} from "../app/chrome-text.ts";
 
 test("only Simplified Chinese and English are accepted and applied synchronously",t=>{
   let saved:string|null=null;
@@ -54,11 +54,14 @@ test("only Simplified Chinese and English are accepted and applied synchronously
 
 test("localized labels, shortcut bindings and settings indexes change only on a language switch",t=>{
   t.after(()=>applyLanguage("zh-CN"));
+  assert.equal(cardHints.sticky,"写点什么…");
   const before=orderedTools([]),catalog=settingsFor("web"),saved=chromeText.saved;
   assert.equal(tr("界面语言"),"界面语言");
   const bindings=new Shortcuts("web").withKeys("zen-mode",["F8"]).serialize();
   assert.equal(settingsFor("web"),catalog);
   applyLanguage("en");
+  assert.equal(cardHints.sticky,"Write something…");
+  assert.equal(cardHints.markdown,"Type or paste Markdown…");
   const after=orderedTools([]);
   assert.deepEqual(after.map(item=>item.id),before.map(item=>item.id));
   assert.equal(after.find(item=>item.id==="shapes")?.label,"Shapes");
@@ -76,6 +79,7 @@ test("localized labels, shortcut bindings and settings indexes change only on a 
   }
   applyLanguage("zh-CN");
   assert.equal(chromeText.saved,saved);
+  assert.equal(cardHints.markdown,"输入或粘贴 Markdown…");
   assert.deepEqual(orderedTools([]),before);
   assert.equal(settingsFor("web")[0].title,catalog[0].title);
 });

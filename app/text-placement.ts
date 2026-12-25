@@ -1,10 +1,11 @@
+import {cardHints} from "./chrome-text.ts";
 import {language,localized,tr} from "./i18n.ts";
 import type {WorkspaceUI} from "./react/workspace-ui.ts";
 import {flowLabelDefaults} from "../core/document.ts";
 import {DEFAULT_SECTION_TITLE} from "../core/section.ts";
 import {gridPoint,screenToWorld,worldToScreen} from "../core/geometry.ts";
 import type {Camera,Point} from "../core/geometry.ts";
-import {cardPadding,cardPlaceholders,defaultMarkdownFill,defaultStickyFill,initialCardFontSizes,initialPlainStickyBox,initialStickyBox} from "../features/card-content.ts";
+import {cardPadding,defaultMarkdownFill,defaultStickyFill,initialCardFontSizes,initialPlainStickyBox,initialStickyBox} from "../features/card-content.ts";
 import {flowPresets,isFlowPreset} from "../features/flow.ts";
 import type {InkBrush} from "../features/ink.ts";
 import type {CreationStyles} from "../features/creation-styles.ts";
@@ -44,7 +45,7 @@ function frameContent(tool:PlacementTool,styles:CreationStyles,plain:boolean){
   }
   if(tool==="sticky"||tool==="markdown"){
     const style=styles[tool==="sticky"&&plain?"text":tool];
-    return {label:cardPlaceholders[tool],radius:style?.cornerRadius??(tool==="sticky"?3:5),
+    return {label:cardHints[tool],radius:style?.cornerRadius??(tool==="sticky"?3:5),
       fontSize:style?.content.fontSize??initialCardFontSizes[tool],weight:style?.content.fontWeight??400};
   }
   if(tool==="calendar")return {label:tr("日历"),radius:12,fontSize:19,weight:600};

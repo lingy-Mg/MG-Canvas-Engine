@@ -1,7 +1,7 @@
 import {localized,tr} from "../i18n.ts";
 import React,{useLayoutEffect,useRef,useState,useSyncExternalStore} from "react";
 import {createPortal,flushSync} from "react-dom";
-import {cardPlaceholders} from "../../features/card-content.ts";
+import {cardHints} from "../chrome-text.ts";
 import {bindObjectEditingView} from "../object-editing-view.ts";
 import type {CardFieldSpec,ObjectEditingView,TableAction,TableMenuChoice,TextFieldSpec,ToolbarModel} from "../object-editing-view.ts";
 import {FormatControls,FormatOptions,PropertyActions,PropertySections} from "./format-controls.tsx";
@@ -91,7 +91,7 @@ function CardInput({spec,source}:{spec:CardFieldSpec;source:boolean}){
   const sticky=spec.kind==="sticky",formatted=!sticky&&!source;
   return <div className="card-editor" data-kind={spec.kind}>
     <div className="card-sheet">
-      <textarea className="card-input" aria-label={sticky?tr("便签内容"):tr("Markdown 源文")} placeholder={cardPlaceholders[spec.kind]}
+      <textarea className="card-input" aria-label={sticky?tr("便签内容"):tr("Markdown 源文")} placeholder={cardHints[spec.kind]}
         spellCheck={false} hidden={formatted}/>
       {!sticky&&<div className="atomic-cm-editor" hidden={!formatted} aria-label={tr("Markdown 文档内容")}/>}
     </div>

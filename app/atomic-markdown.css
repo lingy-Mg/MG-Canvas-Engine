@@ -16,8 +16,8 @@
   --atomic-editor-accent:var(--focus);
   --atomic-editor-accent-bright:currentColor;
 }
-.card-sheet .atomic-cm-editor .cm-editor{outline:none;color:inherit;font:inherit}
-.card-sheet .atomic-cm-editor .cm-scroller{overscroll-behavior:contain;scrollbar-width:thin;font:inherit}
+.card-sheet .atomic-cm-editor .cm-editor{height:100%;outline:none;color:inherit;font:inherit}
+.card-sheet .atomic-cm-editor .cm-scroller{min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;font:inherit}
 .card-sheet .atomic-cm-editor .cm-content{width:100%;margin:0;padding:0;min-width:0;caret-color:currentColor;user-select:text;font:inherit}
 .card-sheet .atomic-cm-editor .cm-line{line-height:1.5;padding-block:0;cursor:text}
 .card-sheet .atomic-cm-editor :is(.cm-atomic-h1,.cm-atomic-h2,.cm-atomic-h3,.cm-atomic-h4,.cm-atomic-h5,.cm-atomic-h6){line-height:1.28;font-weight:700;letter-spacing:normal}

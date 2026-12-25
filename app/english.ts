@@ -479,6 +479,8 @@ export const english={
   "输入节点名称…":"Enter node name…",
   "取消":"Cancel",
   "完成":"Done",
+  "写点什么…":"Write something…",
+  "输入或粘贴 Markdown…":"Type or paste Markdown…",
   "便签内容":"Sticky note content",
   "Markdown 源文":"Markdown source",
   "Markdown 文档内容":"Markdown document",

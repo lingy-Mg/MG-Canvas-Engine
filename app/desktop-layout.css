@@ -69,8 +69,8 @@
   display:block;position:absolute;top:2px;right:2px;font-size:9px;line-height:12px;color:var(--muted)
 }
 .layout-more{letter-spacing:1px;font-size:12px}
-.layout-overflow:not(:popover-open){display:none!important}
-.layout-overflow:popover-open{
+.layout-overflow:not(:is(:popover-open,[data-popup-open])){display:none!important}
+.layout-overflow:is(:popover-open,[data-popup-open]){
   position:fixed;inset:auto;margin:0;display:flex;flex-flow:row wrap;align-items:center;gap:4px;
   width:max-content;max-width:min(360px,calc(100vw - 12px));padding:6px;
   border:1px solid var(--line);background:var(--surface);color:var(--text);border-radius:var(--radius-panel);
