@@ -2307,6 +2307,11 @@ details.font-picker>summary{
   --desktop-toolbar-height:54px;--corner-bottom:var(--dock-bottom);
   padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)
 }
+/* Keep the focused textarea mounted when the Android keyboard resizes the WebView. */
+#workspace[data-android][data-node-editing]{grid-template-areas:"viewport";grid-template-rows:minmax(0,1fr)}
+#workspace[data-android][data-node-editing] :is(.desktop-toolbar,.phone-canvas-bar,.tool-strip,#text-format-bar,
+  #mind-workbench:not([data-open]),#mind-quick-panel,.canvas-panel-toggle,#flow-help,#desktop-announcement-toggle,
+  #desktop-history,#phone-history,#desktop-theme-toggle,#component-drawer,#component-shelf){display:none!important}
 [data-android] .desktop-toolbar .workspace-command,[data-android] .desktop-menu-item{min-width:44px;min-height:44px}
 [data-android] .desktop-file-center{
   inset:calc(var(--desktop-toolbar-height) + env(safe-area-inset-top)) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);

@@ -29,7 +29,7 @@ import {droppedNote,fileInsertion,noteResources,type Bundle} from "./markdown-fi
 import type {CardMedia} from "../core/card.ts";
 import {cardLayout,cardName,cardInk,cardOffsetAt,stickyLinkAt,stickyLinkHref,defaultStickyFill,fittedCard,isPlainSticky,newCard,newPastedSticky,withCardPaper} from "../features/card-content.ts";
 import {convertTextAndSticky,textConversionLabels,textConversionTarget} from "../features/text-conversion.ts";
-import {cardCapabilities,stickyCapabilities,cardEditPan,styledCard} from "./card-editor.ts";
+import {cardCapabilities,stickyCapabilities,cardEditPan,editBoxPan,styledCard} from "./card-editor.ts";
 import {CanvasCodeCopies} from "./canvas-code-copies.ts";
 import {placementBox,stickyColors,PlacementPreview} from "./text-placement.ts";
 import {bindCreationPreferences} from "./creation-preferences.ts";
@@ -1899,6 +1899,7 @@ function mindDockSelection(){
   return editor.selectedIds.length>0&&editor.selectedIds.every(id=>editor.doc.objects[id]?.kind==="mindmap");
 }
 function updateChrome() {
+  if(android)workspaceRoot.toggleAttribute("data-node-editing",!!textOverlay.nodeBox);
   const hint=lite()&&!editor.doc.order.length&&!reopening&&!textOverlay.active&&!textArmed&&!mind.armed&&
     !inkArmed&&!flow.mode&&!zen&&!activeNote()&&!startupPreview;
   ui.patch("empty-board-hint",{hidden:!hint,caption:hint?(creation.doubleClick==="text"?
@@ -2906,7 +2907,8 @@ function placeFormattingOverlay(previewingConnection=false){
   // Keep the editor clear of the dock and leave room for the floating formatting bar.
   const card=textOverlay.card?.item;
   let editArea=(touch||card)&&barSpace.bottom>available.top+100?barSpace:available;
-  if(zen)editArea=available;
+  const typingNode=android&&textOverlay.nodeBox;
+  if(zen||typingNode)editArea=available;
   else if(desktop&&textOverlay.active&&(textOverlay.card||textFormatDraft||tables.editing)){
     // The toolbar can wrap onto a second row. Measure the actual controls, including the editing hint.
     const top=Math.max(available.top,...[formatBar.root,...topControls,required("flow-help")]
@@ -2922,10 +2924,9 @@ function placeFormattingOverlay(previewingConnection=false){
       editArea=panel&&compactPanels?.matches?{...editArea,top,bottom:editArea.bottom-space}:{...editArea,top:top+space};
     }
   }
-  if(card){
-    const delta=cardEditPan(card,editor.camera,editArea);
-    if(delta)editor.pan(delta);
-  }
+  // When the keyboard shortens the viewport, move the label and its node together.
+  const delta=typingNode?editBoxPan(typingNode,editor.camera,editArea,12):card&&cardEditPan(card,editor.camera,editArea);
+  if(delta)editor.pan(delta);
   if(textOverlay.active)textOverlay.place(editor.camera,editArea,activeTheme,card?view.labelBackdrop(card.id):undefined,touch,view.editorColors);
   formatBar.docked=Boolean(panel&&compactPanels?.matches);
   formatBar.sheet=compactProperties.matches;
@@ -6840,7 +6841,7 @@ function startTopic(draft:TopicDraft,fromTree=false){
   if(!frame)return;
   const inline=Boolean(draft.before&&outlineEditor.shows(draft.before));
   if(inline||!desktop&&compactMindPanel.matches)closeMindPanel(false);
-  if(!inline)keepTopicVisible(frame.box);
+  if(!inline&&!android)keepTopicVisible(frame.box);
   if(!inline&&draft.before&&draft.newTopic&&motionAllowed()&&!viewportPaused)
     motion.topics.transition(mind.displayMap(draft.before),mind.displayMap(draft.map,draft.topicId),performance.now());
   mindDraft=draft;
@@ -6855,7 +6856,7 @@ function startTopic(draft:TopicDraft,fromTree=false){
     if(mindDraft&&motion.topics.liveRows(map.id))motion.topics.transition(mindDraft.map,mind.displayMap(map,draft.topicId),performance.now());
     mindDraft={...draft,map};
     const row=topicBox(mind.displayMap(map,draft.topicId),draft.topicId);
-    if(row)keepTopicVisible(row.box);
+    if(row&&!android)keepTopicVisible(row.box);
     invalidate();return row?topicLabelBox(row,(map.scale??1)*(map.boardTransform?.scale??1)):labelBox;
   }
   const addition=draft.addition;

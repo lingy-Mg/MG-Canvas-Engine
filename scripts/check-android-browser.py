@@ -10,6 +10,7 @@ from pathlib import Path
 from playwright.sync_api import expect, sync_playwright
 
 from project_test_utils import project_payload
+from node_editing_browser import canvas_tool, check_node_editing
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -86,13 +87,6 @@ def pinch(page):
 def exported(page):
     record = page.evaluate("() => window.exports.at(-1)")
     return record["name"], b"".join(base64.b64decode(chunk) for chunk in record["chunks"])
-
-
-def canvas_tool(page, name="canvas_read", **args):
-    result = page.evaluate("async ([name,args]) => (await mgCanvasTools.callTool(name,args)).structuredContent",
-                           [name, args])
-    assert result["ok"], result
-    return result
 
 
 def check_pen(page):
@@ -315,7 +309,10 @@ def check_mouse_keyboard(page):
     page.mouse.move(x + 105, y + 56, steps=5)
     page.mouse.up()
     assert item_id in [item["id"] for item in canvas_tool(page, scope="selection")["objects"]]
+    # Clicking an already selected node starts a label edit on a one-node board.
+    page.keyboard.press("Escape")
     page.mouse.click(x + 39, y - 24)
+    expect(page.locator(".node-editor")).to_have_count(0)
     count = canvas_tool(page)["board"]["objectCount"]
     page.keyboard.press("Control+c")
     page.keyboard.press("Control+v")
@@ -686,7 +683,7 @@ def check_tablet_selection(page, width, height):
     assert canvas_tool(page)["board"]["objectCount"] == 0
 
 
-def check(browser, width, height, pen_only=False, gestures=False, calendar=False, gantt=False, legacy=False):
+def check(browser, width, height, pen_only=False, gestures=False, calendar=False, gantt=False, legacy=False, node_editing=False):
     config = json.loads((ROOT / "src-tauri/tauri.android.conf.json").read_text("utf-8"))
     csp = config["app"]["security"]["csp"]
     # Mirror the nonce Tauri assigns to the editor's style element at runtime.
@@ -788,6 +785,10 @@ def check(browser, width, height, pen_only=False, gestures=False, calendar=False
         expect(page.locator("#workspace")).to_have_attribute("data-mode", "pro")
         expect(history).to_be_hidden()
         expect(page.locator("#canvas-navigation, #phone-zoom")).to_have_count(0)
+        if node_editing:
+            check_node_editing(page, android=True)
+            assert not errors, errors
+            return
         if calendar or gantt:
             if gantt:
                 check_gantt(page)
@@ -1271,6 +1272,7 @@ if __name__ == "__main__":
                     check(browser, *viewport, calendar=True)
             for viewport in ((390, 844), (1024, 768)):
                 check(browser, *viewport, gestures=True)
+                check(browser, *viewport, node_editing=True)
             print("Touch selection, draft handoff, Back, capture failure, WebKit scales and wheel modes verified.")
     if args.pen_only:
         print("Android phone and tablet pressure, pen priority, Back cancellation and touch zoom verified.")

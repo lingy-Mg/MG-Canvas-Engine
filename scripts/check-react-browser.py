@@ -23,6 +23,7 @@ from shared_workspace_browser import verify_shared_workbench
 from animated_images_browser import verify_desktop_animation, verify_startup_media, wait_media
 from inline_board_browser import verify_inline_board
 from context_menu_browser import verify_context_menus
+from node_editing_browser import check_node_editing
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -2623,7 +2624,7 @@ def verify_native_shell(page):
     canvas.press("0")
     expect(ratio).to_have_text("100%")
 
-    expect(page.locator('#diagnostics, #desktop-settings, [data-workbench-command="view-options"]')).to_have_count(0)
+    expect(page.locator('#diagnostics, #view-settings, [data-workbench-command="view-options"]')).to_have_count(0)
     theme = page.locator("#desktop-theme-toggle")
     verify_windows_announcement(page)
     expect(theme).to_have_accessible_name("切换到浅色模式")
@@ -5449,6 +5450,18 @@ def verify_project_worker(context, url, worker=True):
     page.close()
 
 
+def verify_windows_node_editing(browser):
+    request, url = desktop_route()
+    for touch in (False, True):
+        with professional_context(browser, has_touch=touch, reduced_motion="reduce") as context:
+            context.route("**/*", request)
+            install_windows_bridge(context)
+            page = context.new_page()
+            page.goto(url)
+            page.get_by_role("button", name="直接使用空白画板").click()
+            check_node_editing(page, android=False)
+
+
 def verify_windows_touch_controls(context, url):
     install_windows_bridge(context)
     page = context.new_page()
@@ -5502,6 +5515,7 @@ def desktop_route():
 
 
 def verify_desktop(browser):
+    verify_windows_node_editing(browser)
     request, url = desktop_route()
     with professional_context(browser, accept_downloads=True) as context:
         context.route("**/*", request)

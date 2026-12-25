@@ -8,7 +8,7 @@ import type {MarkdownAction} from "../features/markdown-format.ts";
 import {MAX_CARD_TEXT} from "../core/card.ts";
 import type {CardObject} from "../core/document.ts";
 import {boxBounds,worldToScreen} from "../core/geometry.ts";
-import type {Camera} from "../core/geometry.ts";
+import type {Box,Camera} from "../core/geometry.ts";
 import {cardBlocks,formulaFor,formulaGap,formulaRange,cardInk,cardLineHeight,cardOffsetAt,cardPadding,cardPlaceholderInk,fittedCard,isPlainSticky,stickyRowTop,withCardPaper} from "../features/card-content.ts";
 import {boundedTextEdit,normalizeBreaks} from "../features/text-layout.ts";
 import {editKey} from "../features/plain-text.ts";
@@ -28,10 +28,13 @@ export const cardCapabilities:readonly FormatCapability[]=["background","ink","f
 export const stickyCapabilities:readonly FormatCapability[]=["size","background","bold","align"];
 /** Move the view just enough to show the paper. For oversized cards keep the part already in view. */
 export function cardEditPan(item:CardObject,camera:Camera,area:ScreenArea){
+  return editBoxPan(largeMarkdown(item)?item:fittedCard(item),camera,area);
+}
+export function editBoxPan(box:Box,camera:Camera,area:ScreenArea,marginPx=6){
   if(area.right<=area.left||area.bottom<=area.top)return;
-  const bounds=boxBounds(largeMarkdown(item)?item:fittedCard(item)),a=worldToScreen(bounds.min,camera),b=worldToScreen(bounds.max,camera);
+  const bounds=boxBounds(box),a=worldToScreen(bounds.min,camera),b=worldToScreen(bounds.max,camera);
   const shift=(start:number,end:number,low:number,high:number)=>{
-    const margin=Math.max(0,Math.min(6,(high-low-(end-start))/2));
+    const margin=Math.max(0,Math.min(marginPx,(high-low-(end-start))/2));
     const near=low+margin-start,far=high-margin-end;
     return Math.max(Math.min(near,far),Math.min(0,Math.max(near,far)));
   };

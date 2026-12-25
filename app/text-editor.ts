@@ -76,6 +76,10 @@ export class TextOverlay {
     this.edited=true;input.value=draft.value;this.refreshInput(input,false);input.setSelectionRange(draft.start,draft.end);
   }
   get active():boolean {return Boolean(this.session||this.card);}
+  get nodeBox():Box|undefined {
+    const s=this.session;
+    if(s&&!s.inline&&(s.node?.kind==="topic"||s.node?.kind==="label"))return s.box;
+  }
   get worldBox():Box|undefined {return this.card?.item??this.session?.box;}
   get id():string|undefined {return this.session?.item.id??this.card?.item.id;}
   get inComposition():boolean{return this.composing||Boolean(this.card?.composing);}
@@ -230,7 +234,8 @@ export class TextOverlay {
     const boxW=box.width*camera.zoom,boxH=box.height*camera.zoom;
     const scaledFont=current.item.fontSize*camera.zoom;
     const freshText=current.target?.kind==="text"&&current.target.at!==undefined;
-    const font=touch?Math.max(16,scaledFont):current.node?.kind==="label"||freshText?scaledFont:Math.max(narrow?16:12,scaledFont);
+    const minimum=current.node?.kind==="label"?Math.min(12,current.item.fontSize):narrow?16:12;
+    const font=touch?Math.max(16,scaledFont):freshText?scaledFont:Math.max(minimum,scaledFont);
     const style=current.frame.style;
     if(current.node?.kind==="cell"){
       const item=current.item,cellW=Math.min(width,Math.max(32,boxW)),cellH=Math.min(height,Math.max(font*1.4+4,boxH));
@@ -248,26 +253,30 @@ export class TextOverlay {
       const lineHeight=current.node.kind==="topic"?1.35:1.28;
       const topic=current.node.kind==="topic";
       const vertical=current.node.kind==="label"&&current.node.vertical;
-      const constrained=topic||touch;
-      const fieldWidth=constrained?Math.min(Math.max(1,width-16),Math.max(48,current.box.width*font/current.item.fontSize)):
+      // The minimum legible font must not magnify the projected node bounds.
+      const constrained=topic||touch||font>scaledFont;
+      const minWidth=topic?(touch?64:48):Math.min(32,2*font);
+      const fieldWidth=constrained?Math.min(Math.max(1,width-16),Math.max(minWidth,boxW)):
         vertical?Math.min(Math.max(1,width-16),Math.max(boxW,font*10)):Math.max(1,boxW);
-      const maxHeight=constrained?Math.max(1,height-16):Math.max(boxH,font*lineHeight+4);
+      const labelHeight=Math.max(boxH,font*lineHeight+4);
+      const availableHeight=Math.max(1,height-16);
+      const maxHeight=topic?availableHeight:constrained?Math.min(availableHeight,labelHeight):labelHeight;
       style.width=fieldWidth+"px";style.maxHeight=maxHeight+"px";
       style.font=nodeFont(font,current.node.weight,current.item.fontFamily);style.lineHeight=String(lineHeight);
-      const fieldHeight=constrained?Math.min(maxHeight,current.frame.offsetHeight||Math.max(boxH,font*lineHeight+4)):maxHeight;
+      const fieldHeight=constrained?Math.min(maxHeight,current.frame.offsetHeight||labelHeight):maxHeight;
       const x=constrained||vertical?Math.max(left+8,Math.min(origin.x+(boxW-fieldWidth)/2,right-8-fieldWidth)):origin.x;
       const edge=current.node.kind==="label"?current.node.nodeStyle?.verticalAlign:undefined;
-      const offset=touch?(boxH-fieldHeight)/2*(edge==="top"?-1:edge==="bottom"?1:0):0;
+      const offset=constrained?(boxH-fieldHeight)/2*(edge==="top"?-1:edge==="bottom"?1:0):0;
       const centerY=origin.y+boxH/2+offset;
       const y=constrained?Math.max(top+8+fieldHeight/2,Math.min(centerY,bottom-8-fieldHeight/2)):centerY;
       style.left=x+"px";style.top=y+"px";
       if(current.node.kind==="label"){
-        const shift=touch?"":edge==="top"?" translateY(calc(50% - "+boxH/2+"px))":
+        const shift=constrained?"":edge==="top"?" translateY(calc(50% - "+boxH/2+"px))":
           edge==="bottom"?" translateY(calc("+boxH/2+"px - 50%))":"";
         style.transform="translateY(-50%) rotate("+current.box.rotation+"rad)"+shift;
       }
       // A small or off-screen node needs a legible surface at the clamped position.
-      const fits=fieldWidth<=boxW+.5&&font*lineHeight<=boxH&&Math.abs(y-centerY)<1&&Math.abs(x-origin.x)<1;
+      const fits=fieldWidth<=boxW+.5&&(!constrained||fieldHeight<=boxH+4)&&font*lineHeight<=boxH&&Math.abs(y-centerY)<1&&Math.abs(x-origin.x)<1;
       const fill=theme==="dark"?current.node.darkFill??current.node.fill:current.node.fill;
       const surface=(current.node.kind==="label"&&current.node.backdrop?.())||labelSurface(fill,theme);
       style.backgroundColor=fits?"transparent":surface;
