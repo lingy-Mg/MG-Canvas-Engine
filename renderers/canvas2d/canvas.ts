@@ -312,7 +312,7 @@ export class CanvasView {
     if (this.canvas.width!==w) this.canvas.width=w;
     if (this.canvas.height!==h) this.canvas.height=h;
   }
-  draw(scene:Scene,camera:Camera,selected:readonly string[]=[],marquee?:Rect & {directional?:boolean;rule?:MarqueeRule},bitmap?:BitmapLookup,editing?:{objectId:string;topicId?:string;cell?:CellAddress;card?:boolean},flow?:FlowDecor,mind?:MindDecor,resize?:Box & {kind?:string;outline?:Box},draft?:InkGeometry|readonly InkGeometry[],vector?:PathDecor,guides?:readonly SnapGuide[],motion?:ReadonlyMap<string,MotionPaint>,reuse?:{isolation?:{bounds?:Rect;opacity:(id:string)=>number};calendarCell?:Box;damage?:Rect;append?:boolean;objects?:OffscreenCanvas;zooming?:boolean;selectionCamera?:Camera;outlineGroup?:(id:string)=>string|undefined;content?:(context:CanvasRenderingContext2D)=>Scene}) {
+  draw(scene:Scene,camera:Camera,selected:readonly string[]=[],marquee?:Rect & {directional?:boolean;rule?:MarqueeRule},bitmap?:BitmapLookup,editing?:{objectId:string;topicId?:string;cell?:CellAddress;card?:boolean;nodeEditing?:boolean},flow?:FlowDecor,mind?:MindDecor,resize?:Box & {kind?:string;outline?:Box},draft?:InkGeometry|readonly InkGeometry[],vector?:PathDecor,guides?:readonly SnapGuide[],motion?:ReadonlyMap<string,MotionPaint>,reuse?:{isolation?:{bounds?:Rect;opacity:(id:string)=>number};calendarCell?:Box;damage?:Rect;append?:boolean;objects?:OffscreenCanvas;zooming?:boolean;selectionCamera?:Camera;outlineGroup?:(id:string)=>string|undefined;content?:(context:CanvasRenderingContext2D)=>Scene}) {
     const c=this.ctx,r=this.ratio,w=this.width,h=this.height,z=camera.zoom,o=camera.offset,palette=canvasThemes[this.theme];
     const paper=this.paper,bg=this.backgroundColor;
     this.pixelsPerUnit=z*r;this.pixelOriginX=o.x*r;this.pixelOriginY=o.y*r;
@@ -443,6 +443,18 @@ export class CanvasView {
         const faded=item.topicAlpha!==undefined&&item.topicAlpha<1;
         if(faded){c.save();c.globalAlpha*=item.topicAlpha!;}
         this.drawItem(effect&&effect.reveal<1?revealPrimitive(item,effect.reveal):item,group.id,bitmap,backdrop,pen,group.drawing,colors);
+        if(editing?.nodeEditing&&group.id===editing.objectId&&item.kind==="box"&&item.topicId===editing.topicId){
+          // Follow the real silhouette, including rotated shapes and moving mind-map topics.
+          const b=item.box,scale=z*(transform?.scale??1);
+          c.save();
+          c.translate(b.at.x+b.width/2,b.at.y+b.height/2);c.rotate(b.rotation);c.translate(-b.width/2,-b.height/2);
+          c.beginPath();traceShape(c,item.shape,b.width,b.height,item.radius);
+          c.lineJoin="round";c.strokeStyle=this.theme==="dark"?"#8fb8ff":"#4478cc";
+          const opacity=c.globalAlpha;
+          c.globalAlpha=opacity*.14;c.lineWidth=6/scale;c.stroke();
+          c.globalAlpha=opacity;c.lineWidth=1.5/scale;c.stroke();
+          c.restore();
+        }
         if(faded)c.restore();
       }
       if(group.filePreview&&this.fileFrame){

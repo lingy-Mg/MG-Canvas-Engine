@@ -69,7 +69,7 @@ import {SmoothZoom} from "./smooth-zoom.ts";
 import {CameraResolution} from "./camera-resolution.ts";
 import {wheelZoomFactor} from "../session/navigation.ts";
 import {wheelPreference,wheelIntent,webkitPinch} from "./canvas-navigation.ts";
-import { boxBounds,boxIntersectsRect,clientToScreen,normalizeWheel,portWorld,PORT_IDS,rectBetween,screenToWorld,worldToScreen } from "../core/geometry.ts";
+import { boxBounds,boxIntersectsRect,clientToScreen,normalizeWheel,panBy,portWorld,PORT_IDS,rectBetween,screenToWorld,worldToScreen } from "../core/geometry.ts";
 import type { Box,Camera,Point,Rect } from "../core/geometry.ts";
 import {flowGroupOf,groupUnit,selectionGroupOf} from "../core/flow-groups.ts";
 import { EditorSession } from "../session/editor.ts";
@@ -174,6 +174,7 @@ import type {ImagePlacementSize} from "../features/standalone.ts";
 import { decodeBrowserImage, ImageCache, releaseBitmap } from "./image-cache.ts";
 import {CanvasAnimations} from "./canvas-animations.ts";
 import {PictureImports} from "./picture-imports.ts";
+import {nodeEditCamera} from "./node-edit-view.ts";
 import { limitTextInput,TextOverlay } from "./text-editor.ts";
 import {layoutSelectedFlow} from "../features/flow-layout.ts";
 import {DownstreamAction} from "./downstream-action.ts";
@@ -2472,8 +2473,9 @@ function displayFrame(timestamp:number,firstFrame=false){
     const copying=editor.draggingCopies&&Boolean(editor.preview);
     // Keep the last stroke or connector available for copy and undo while drawing.
     const selected=taskLinks.pick.active||inkArmed||ink.drawing||flow.mode==="connect"||textOverlay.active||mind.active&&!copying&&!marquee?[]:(editor.preview?.ids??marquee?.ids??editor.selectedIds);
-    const editing=mindDraft?{objectId:mindDraft.map.id,topicId:mindDraft.topicId}:
-      textOverlay.id?{objectId:textOverlay.id,cell:tables.editing,card:Boolean(textOverlay.card)}:undefined;
+    const nodeEditing=!!textOverlay.nodeBox;
+    const editing=mindDraft?{objectId:mindDraft.map.id,topicId:mindDraft.topicId,nodeEditing}:
+      textOverlay.id?{objectId:textOverlay.id,cell:tables.editing,card:Boolean(textOverlay.card),nodeEditing}:undefined;
     const paintedImages=new Set<Id>();
     const proposed=downstream.poses;
     paintedLayout=proposed&&new Map(proposed.map(item=>[item.id,item]));
@@ -2907,9 +2909,9 @@ function placeFormattingOverlay(previewingConnection=false){
   // Keep the editor clear of the dock and leave room for the floating formatting bar.
   const card=textOverlay.card?.item;
   let editArea=(touch||card)&&barSpace.bottom>available.top+100?barSpace:available;
-  const typingNode=android&&textOverlay.nodeBox;
-  if(zen||typingNode)editArea=available;
-  else if(desktop&&textOverlay.active&&(textOverlay.card||textFormatDraft||tables.editing)){
+  const typingNode=textOverlay.nodeBox;
+  if(zen||android&&typingNode)editArea=available;
+  else if(desktop&&textOverlay.active&&(typingNode||textOverlay.card||textFormatDraft||tables.editing)){
     // The toolbar can wrap onto a second row. Measure the actual controls, including the editing hint.
     const top=Math.max(available.top,...[formatBar.root,...topControls,required("flow-help")]
       .map(el=>el.getClientRects().length?el.getBoundingClientRect().bottom-rect.top+6:0));
@@ -3530,7 +3532,12 @@ listen(canvas,"pointerdown",event=>{
     }
   }
   if(middleInkPan(event,"down"))return;
+  const editingCamera=editor.camera;
   const finishedText=textOverlay.finishOutside(canvas);
+  // A tap that restores the overview must not pick a different object under that pixel.
+  if(finishedText&&editingCamera.zoom!==editor.camera.zoom){
+    event.preventDefault();canvas.focus({preventScroll:true});return;
+  }
   startCanvasPointer(event,finishedText);
 });
 function captureCanvas(event:PointerEvent){
@@ -5954,17 +5961,43 @@ function startCard(item:CardObject,screen?:Point,placed?:History,deferPlacement=
   }:undefined);
   updateChrome();placeOverlay();invalidate();
 }
+// The saved camera belongs to the board, not to the transient text field.
+let nodeFocus:{before:Camera;zoom:number;width:number;height:number;generation:symbol}|undefined;
+function boardCamera(){
+  const focus=nodeFocus;
+  if(!focus||editor.generation!==focus.generation||editor.camera.zoom!==focus.zoom)return editor.camera;
+  // The Android keyboard and the tablet header can resize the viewport independently.
+  return panBy(focus.before,{x:(width-focus.width)/2,y:(height-focus.height)/2});
+}
+function focusNode(box:Box,fontSize:number){
+  zoomMotion.cancel();
+  const visible=overlayViewport(viewport.getBoundingClientRect());
+  const area=android||zen?visible:{...visible,top:visible.top+60,bottom:visible.bottom-90};
+  const before=editor.camera,next=nodeEditCamera(before,box,fontSize,area);
+  if(next===before)return false;
+  nodeFocus={before,zoom:next.zoom,width,height,generation:editor.generation};
+  editor.setCamera(next);
+  return true;
+}
+function endNodeFocus(){
+  if(!nodeFocus)return;
+  const camera=boardCamera();
+  nodeFocus=undefined;
+  editor.setCamera(camera);
+}
 function startFlowLabel(item:ShapeObject,screen?:Point,draft?:TextDraft){
   if(isCard(item)){startCard(item,screen);return;}
   if(reopening||editor.busy||textOverlay.active||editor.isLocked(item.id)||editor.isHidden(item.id))return;
   if(isGantt(item)){editor.select(item.id);expandChart(item);return;}
   if(isComponent(item)){editor.select(item.id);if(!lite())componentInspector?.open(true);return;}
-  inspectorDraft?.reset();dismissCanvasPanel();editor.select(item.id);revealCanvasBox(item);
+  inspectorDraft?.reset();dismissCanvasPanel();editor.select(item.id);
   const generation=editor.generation;
   const darkFill=darkFlowPaint(item).fill,fill=activeTheme==="dark"?darkFill:item.fill;
   const label:TextObject={...flowLabelBox(item),kind:"text",id:item.id,text:item.label,fontFamily:item.fontFamily,
     fontSize:item.labelFontSize??flowLabelDefaults.shape.size,color:item.nodeStyle?.textColor??diagramInk(labelSurface(fill,activeTheme),activeTheme),align:item.nodeStyle?.align??"center"};
+  if(!focusNode(item,label.fontSize))revealCanvasBox(item);
   textOverlay.show(label,(text,_follow,outside)=>{
+    endNodeFocus();
     if(text!==undefined&&editor.generation===generation&&objectById(editor.doc,item.id)===item){
       if(windows&&item.id===desktopNamingId&&text.trim()===item.label&&item.label&&!desktopNodeName()){
         desktopConfirmedNode=item.id;
@@ -6841,7 +6874,10 @@ function startTopic(draft:TopicDraft,fromTree=false){
   if(!frame)return;
   const inline=Boolean(draft.before&&outlineEditor.shows(draft.before));
   if(inline||!desktop&&compactMindPanel.matches)closeMindPanel(false);
-  if(!inline&&!android)keepTopicVisible(frame.box);
+  if(!inline){
+    const magnified=focusNode(frame.box,frame.fontSize);
+    if(!magnified&&!android)keepTopicVisible(frame.box);
+  }
   if(!inline&&draft.before&&draft.newTopic&&motionAllowed()&&!viewportPaused)
     motion.topics.transition(mind.displayMap(draft.before),mind.displayMap(draft.map,draft.topicId),performance.now());
   mindDraft=draft;
@@ -6866,6 +6902,7 @@ function startTopic(draft:TopicDraft,fromTree=false){
       ...(addition.relation==="sibling-before"?{kind:"sibling",before:true} as const:{kind:addition.relation})}:
     {kind:"topic",id:draft.topicId,mapId:draft.map.id};
   textOverlay.show(item,(text,follow,outside)=>{
+    endNodeFocus();
     const shown=mindDraft?.map;
     mindDraft=undefined;
     if(!inline&&text===undefined&&shown&&draft.before&&motionAllowed()&&!viewportPaused)
@@ -7271,7 +7308,7 @@ async function startBrowserWorkspace(){
   if(path){
     const entry=embeddedProject||newNativeWindow?path+"#"+editor.doc.id:path;
     const prepared=prepareBrowserRecovery(window,entry,()=>({
-      doc:editor.doc,vault,camera:editor.camera,draft:activeDraft(),names:projectNames,
+      doc:editor.doc,vault,camera:boardCamera(),draft:activeDraft(),names:projectNames,
       lineage:importedVersion??copyVersion(activeCopy),
     }),updateStatus,()=>ink.drawing||editor.draggingObjects||editor.transforming||Boolean(paths.pointer||flow.pointer||mind.pointer),writeCheckpoint);
     recovery=prepared.recovery;

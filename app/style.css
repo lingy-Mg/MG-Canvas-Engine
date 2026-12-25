@@ -2227,14 +2227,16 @@ details.font-picker>summary{
 .text-overlay .inline-text{border-radius:3px;background:var(--surface);outline:1px solid var(--focus);paint-order:stroke fill;white-space:pre-wrap;overflow-wrap:anywhere}
 .inline-actions{display:flex;position:relative;width:max-content;gap:4px;padding-top:5px}
 .inline-actions .button{flex:none;height:29px;padding:0 9px;white-space:nowrap;box-shadow:0 2px 6px var(--shadow-xs)}
-.node-editor{transform:translateY(-50%);text-align:center;border-radius:3px;box-shadow:0 1.5px 0 color-mix(in srgb,currentColor 42%,transparent)}
+.node-editor{transform:translateY(-50%);text-align:center;border-radius:4px}
 /* The mirror grows with native wrapping, including a trailing blank line. The
    textarea owns the caret, selection and scrolling once the node is full. */
 .node-editor::before,.node-editor .inline-text{padding:2px 0;white-space:pre-wrap;overflow-wrap:anywhere}
 .node-editor::before{content:attr(data-value) "\200b";display:block;visibility:hidden}
 .node-editor .inline-text{position:absolute;inset:0;height:100%;text-align:inherit;background:transparent;scrollbar-width:none}
 .node-editor .inline-text::placeholder{color:currentColor;opacity:.65}
-.node-editor .inline-text::selection{background:Highlight;color:HighlightText}
+.node-editor .inline-text::selection{background:rgb(67 133 228 / 27%);color:inherit}
+:root[data-workspace-theme=dark] .node-editor .inline-text::selection{background:rgb(132 185 255 / 32%)}
+@media(forced-colors:active){.node-editor .inline-text::selection{background:Highlight;color:HighlightText}}
 .layer-paging{padding:9px 8px;display:grid;gap:5px;font-size:10px;color:var(--muted)}
 .layer-paging[hidden]{display:none}
 .layer-paging>div{display:flex;align-items:center;justify-content:space-between;gap:3px}

@@ -234,8 +234,8 @@ export class TextOverlay {
     const boxW=box.width*camera.zoom,boxH=box.height*camera.zoom;
     const scaledFont=current.item.fontSize*camera.zoom;
     const freshText=current.target?.kind==="text"&&current.target.at!==undefined;
-    const minimum=current.node?.kind==="label"?Math.min(12,current.item.fontSize):narrow?16:12;
-    const font=touch?Math.max(16,scaledFont):freshText?scaledFont:Math.max(minimum,scaledFont);
+    const editingNode=current.node?.kind==="label"||current.node?.kind==="topic";
+    const font=touch||editingNode?Math.max(16,scaledFont):freshText?scaledFont:Math.max(narrow?16:12,scaledFont);
     const style=current.frame.style;
     if(current.node?.kind==="cell"){
       const item=current.item,cellW=Math.min(width,Math.max(32,boxW)),cellH=Math.min(height,Math.max(font*1.4+4,boxH));
@@ -254,8 +254,8 @@ export class TextOverlay {
       const topic=current.node.kind==="topic";
       const vertical=current.node.kind==="label"&&current.node.vertical;
       // The minimum legible font must not magnify the projected node bounds.
-      const constrained=topic||touch||font>scaledFont;
-      const minWidth=topic?(touch?64:48):Math.min(32,2*font);
+      const constrained=topic||!current.box.rotation||font>scaledFont||boxW>width-16||boxH>height-16;
+      const minWidth=Math.min(32,2*font);
       const fieldWidth=constrained?Math.min(Math.max(1,width-16),Math.max(minWidth,boxW)):
         vertical?Math.min(Math.max(1,width-16),Math.max(boxW,font*10)):Math.max(1,boxW);
       const labelHeight=Math.max(boxH,font*lineHeight+4);
