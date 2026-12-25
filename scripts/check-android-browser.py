@@ -834,7 +834,8 @@ def check(browser, width, height, pen_only=False, gestures=False, calendar=False
             else:
                 page.locator("#desktop-settings-open").tap()
             expect(page.locator("#quick-settings")).to_be_visible()
-            expect(page.locator("#quick-settings label, #quick-settings button")).to_have_count(4)
+            expect(page.locator("#quick-settings [data-setting]:visible")).to_have_count(3)
+            expect(page.locator("#quick-settings #theme-system")).to_be_checked()
 
         if legacy:
             expect(page.locator("#root")).to_have_attribute("data-popup-fallback", "")

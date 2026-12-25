@@ -21,35 +21,42 @@ import {PressureEntry} from "./PressureSettings.tsx";
 import {LatexEntry} from "./LatexSettings.tsx";
 import {ShareName} from "./ShareName.tsx";
 import {SoundSettings} from "./SoundSettings.tsx";
+import {MarqueeChoices,IsolationOpacity} from "./SelectionSettings.tsx";
 
 function ThemePreview({mode,background}:{mode:string;background:CanvasBackground}){
   return <span className="theme-preview" data-mode={mode} aria-hidden="true">
     <BackgroundPattern mode={background}/>
-    <svg viewBox="0 0 148 80" fill="none">
-      <path d="M53 34C73 34 62 19 85 19M53 34C73 34 62 49 85 49" stroke="currentColor" strokeWidth="2"/>
-      <rect x="22" y="24" width="35" height="20" rx="5" fill="var(--brand)"/>
-      <path d="M30 34h19" stroke="var(--on-brand)" strokeOpacity=".55" strokeWidth="2.5" strokeLinecap="round"/>
-      <g fill="var(--preview-panel)" stroke="var(--preview-border)">
-        <rect x="83" y="11" width="41" height="16" rx="4"/><rect x="83" y="41" width="34" height="16" rx="4"/>
-        <rect x="44" y="65" width="60" height="10" rx="4"/>
-      </g>
-      <path d="M90 19h26M90 49h19" stroke="var(--preview-ink)" strokeWidth="2.5" strokeLinecap="round"/>
-      <rect x="47" y="67" width="7" height="6" rx="1.5" fill="var(--brand)"/>
-      <path d="M60 70h39" stroke="var(--preview-ink)" strokeWidth="4" strokeDasharray="5 6"/>
-    </svg>
+    {(mode==="system"?["light","dark"]:[mode]).map(tone=>
+      <svg key={tone} data-tone={tone} viewBox="0 0 160 86" fill="none">
+        <g fill="var(--preview-panel)" stroke="var(--preview-border)">
+          <rect x="16" y="9" width="128" height="68" rx="7"/>
+          <path d="M16 24H144"/>
+        </g>
+        <g fill="var(--preview-ink)">
+          <circle cx="24" cy="17" r="2" fill="var(--brand)"/><circle cx="31" cy="17" r="2"/><circle cx="38" cy="17" r="2"/>
+          <rect x="118" y="15" width="18" height="4" rx="2"/>
+        </g>
+        <path d="M66 50C85 50 73 38 94 38M66 50C85 50 73 62 94 62" stroke="var(--preview-ink)" strokeWidth="1.8"/>
+        <rect x="35" y="40" width="34" height="20" rx="5" fill="var(--brand)"/>
+        <path d="M44 50h16" stroke="var(--on-brand)" strokeWidth="2.5" strokeLinecap="round"/>
+        <rect x="92" y="31" width="33" height="14" rx="4" fill="var(--preview-node)"/>
+        <rect x="92" y="55" width="26" height="14" rx="4" fill="var(--preview-node)"/>
+        <path d="M99 38h19M99 62h12" stroke="var(--preview-ink)" strokeWidth="2.5" strokeLinecap="round"/>
+      </svg>)}
     <span className="theme-check"><HeaderGlyph name="check"/></span>
   </span>;
 }
 
-function LanguageChoice({label}:{label:string}){
+function LanguageChoice({label,compact}:{label:string;compact?:boolean}){
   const [notice,setNotice]=useState("");
   function change(value:string){
     setNotice(chooseLanguage(value)?"":tr("无法保存到本机，设置仅在当前窗口有效。"));
   }
   return <label className="settings-row">
+    <svg className="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c-5 4-5 14 0 18 5-4 5-14 0-18"/></svg>
     <span>{label}{notice&&<small role="status">{notice}</small>}</span>
     <span className="settings-select">
-      <select id="workspace-language" aria-label={label} value={language()}
+      <select id={compact?"quick-language":"workspace-language"} aria-label={label} value={language()}
         onChange={event=>change(event.currentTarget.value)}>
         <option value="zh-CN" lang="zh-CN">简体中文</option>
         <option value="en" lang="en">English</option>
@@ -167,7 +174,7 @@ function BackgroundChoices({label,hint}:{label:string;hint:string}){
   </>;
 }
 
-export function RestoreOptions({field}:{field:string}){
+function RestoreOptions({field}:{field:string}){
   return field==="boardView"?<>
     <option value="local">{tr("本机按文件记住")}</option>
     <option value="file">{tr("写入画板")}</option>
@@ -268,7 +275,7 @@ function Drafts(){
   </li>)}</ul>;
 }
 
-type FieldProps={item:Setting;surface:SettingsSurface};
+type FieldProps={item:Setting;surface:SettingsSurface;compact?:boolean;searching:boolean};
 
 // Mount on first use. Keep expanded controls and unfinished text when a filter hides them.
 export const SettingsField=memo(function SettingsField({visible,...props}:FieldProps&{visible:boolean}){
@@ -290,17 +297,12 @@ function ManageSharing(){
   }}>{tr("管理共享")}<HeaderGlyph name="people"/></button>;
 }
 
-const FieldControl=memo(function FieldControl({item,surface}:FieldProps){
+const FieldControl=memo(function FieldControl({item,surface,compact,searching}:FieldProps){
   const label=item.label;
   switch(item.id){
     case "theme":return <Appearance/>;
-    case "sounds":return <SoundSettings/>;
-    case "marquee":return <Choice id="marquee-mode" label={label} hint={item.hint}>
-      <option value="intersect">{tr("相交选中（默认）")}</option>
-      <option value="contain">{tr("完全包含")}</option>
-      <option value="center">{tr("中心点包含")}</option>
-      <option value="direction">{tr("按拖动方向判定")}</option>
-    </Choice>;
+    case "sounds":return <SoundSettings searching={searching}/>;
+    case "marquee":return <MarqueeChoices label={label} directionHint={item.hint}/>;
     case "flowDirection":return <Choice id="flow-creation-direction" label={label} hint={item.hint}>
       <option value="default">{tr("默认")}</option>
       <option value="pointer">{tr("鼠标朝向")}</option>
@@ -309,14 +311,10 @@ const FieldControl=memo(function FieldControl({item,surface}:FieldProps){
       <option value="isolate">{tr("进入隔离（默认）")}</option>
       <option value="direct">{tr("直接选中元素，保留全画布")}</option>
     </Choice>;
-    case "outsideOpacity":return <label className="settings-row">
-      <span>{label}</span>
-      <Control as="input" id="group-outside-opacity" aria-label={label} type="range" min={0} max={100} step={5}/>
-      <Control as="output" id="group-outside-opacity-readout" htmlFor="group-outside-opacity"/>
-    </label>;
+    case "outsideOpacity":return <IsolationOpacity label={label}/>;
     case "noteStyle":return <NoteStyleChoices label={label}/>;
     case "drawingTheme":return <DrawingChoices label={label} hint={item.hint}/>;
-    case "language":return <LanguageChoice label={label}/>;
+    case "language":return <LanguageChoice label={compact?tr("语言"):label} compact={compact}/>;
     case "dock":return <DockEntry label={label}/>;
     case "background":return <BackgroundChoices label={label} hint={item.hint}/>;
     case "gridSnap":return <Toggle id="settings-grid-snap" label={label} hint={item.hint}/>;
@@ -343,7 +341,7 @@ const FieldControl=memo(function FieldControl({item,surface}:FieldProps){
     case "pressure":return <PressureEntry/>;
     case "latex":return <LatexEntry/>;
     case "boardView":case "windowSize":case "windowPosition":
-      return <Choice id={item.id} label={label} hint={item.hint}><RestoreOptions field={item.id}/></Choice>;
+      return <Choice id={item.id} label={label} hint={compact?undefined:item.hint}><RestoreOptions field={item.id}/></Choice>;
     case "startup":return <Choice id="desktop-startup" label={label}>
       <option value="blank">{tr("新建空白画板")}</option><option value="lastProject">{tr("打开上次使用的工程")}</option>
     </Choice>;

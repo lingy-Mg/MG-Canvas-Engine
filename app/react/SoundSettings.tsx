@@ -1,4 +1,5 @@
 import {tr} from "../i18n.ts";
+import {useState} from "react";
 import {soundPresetIds,soundStyles,type SoundCue,type SoundPreset} from "../sound-effects.ts";
 import {Control,useView,useWorkspace} from "./Controls.tsx";
 import {HeaderGlyph} from "./GlyphLibrary.tsx";
@@ -88,20 +89,29 @@ function SoundActions(){
   </>;
 }
 
-export function SoundSettings({compact=false}:{compact?:boolean}){
+export function SoundSettings({searching}:{searching:boolean}){
   const ui=useWorkspace(),enabled=useView(ui.control("canvas-sounds"))["aria-checked"];
   const volume=useView(ui.control("sound-volume")).value;
+  const [expanded,setExpanded]=useState(!enabled);
+  const open=searching||expanded;
   const names={wood:tr("轻木"),water:tr("水滴"),chime:tr("风铃"),pixel:tr("像素")};
   return <>
-    <Control as="button" id="canvas-sounds" className="settings-row view-snap" type="button" role="switch"
-      aria-label={tr("画布音效")} aria-checked={false} aria-describedby={compact?undefined:"sound-hint"}>
-      {compact&&<svg className="ui-icon" viewBox="0 0 24 24" aria-hidden="true">
-        <path d="M3 9h4l5-4v14l-5-4H3zM16 9a5 5 0 0 1 0 6M19 6a9 9 0 0 1 0 12"/>
-      </svg>}
-      <span>{tr("画布音效")}{!compact&&<small id="sound-hint">{tr("按丰富程度选择预设，或为每种操作单独开关音效。")}</small>}</span>
-      <span className="view-switch" aria-hidden="true"/>
-    </Control>
-    {enabled&&<div className="sound-options">
+    <div className="sound-heading">
+      <button id="canvas-sounds" className="settings-row view-snap" type="button" role="switch"
+        aria-label={tr("画布音效")} aria-checked={enabled===true}
+        onClick={event=>{setExpanded(true);ui.dispatch("canvas-sounds","click",event.nativeEvent);}}>
+        <svg className="ui-icon" viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M3 9h4l5-4v14l-5-4H3zM16 9a5 5 0 0 1 0 6M19 6a9 9 0 0 1 0 12"/>
+        </svg>
+        <span>{tr("画布音效")}</span>
+        <span className="view-switch" aria-hidden="true"/>
+      </button>
+      {enabled&&!searching&&<button type="button" className="sound-expand" aria-expanded={open}
+        aria-controls="sound-options" onClick={()=>setExpanded(!expanded)}>
+        {tr("调整音效")}<HeaderGlyph name="chevron"/>
+      </button>}
+    </div>
+    {enabled&&<div className="sound-options" id="sound-options" hidden={!open}>
       <div className="sound-styles" role="radiogroup" aria-label={tr("音效风格")}>
         {soundStyles.map(style=><label key={style}>
           <Control as="input" id={"sound-"+style} type="radio" name="sound-style" value={style}/>

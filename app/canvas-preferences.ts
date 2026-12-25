@@ -116,7 +116,7 @@ export function bindNoteStyle(ui:WorkspaceUI,signal:AbortSignal,apply:(style:Not
 export function bindSelectionPreferences(ui:WorkspaceUI,signal:AbortSignal){
   function choice<T extends string>(id:string,decode:(raw:string|null)=>T){
     const pref=preference(signal,"mg-canvas:workspace-"+id,decode,String,value=>ui.patch(id,{value}));
-    ui.on(id,"change",event=>pref.set(decode((event.target as HTMLSelectElement).value)));
+    ui.on(id,"change",event=>pref.set(decode((event.target as HTMLSelectElement|HTMLInputElement).value)));
     return pref;
   }
   const marquee=choice<MarqueeMode>("marquee-mode",raw=>

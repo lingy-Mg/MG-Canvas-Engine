@@ -1,5 +1,5 @@
 import {tr} from "../i18n.ts";
-import {useEffect,useState,useSyncExternalStore} from "react";
+import {useState,useSyncExternalStore} from "react";
 import type {ReactNode} from "react";
 import {shareName,shareNameLimit} from "../share-name.ts";
 
@@ -21,13 +21,6 @@ export function ShareName({children}:{children?:(name:string|undefined)=>ReactNo
   const joining=!!children,id=joining?"share-name":"share-default-name";
   const value=draft??saved,name=shareName(value),invalid=!!value&&!name;
   const current=!!name&&name===saved;
-  useEffect(()=>{
-    if(joining)return;
-    const settings=document.getElementById("desktop-settings");
-    const reset=()=>{edit(undefined);report("");};
-    settings?.addEventListener("close",reset);
-    return ()=>settings?.removeEventListener("close",reset);
-  },[joining]);
   function save(next:string){
     try{
       if(next)localStorage.setItem(key,next);

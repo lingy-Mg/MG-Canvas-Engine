@@ -16,7 +16,7 @@ assert(bundle.includes('import("./avoidance.js")'));
 assert(bundle.includes('import("./layout-editor.js")'));
 assert.equal(map.imports["./layout-editor.js"],"data:text/javascript;base64,"+readFileSync("dist/app/layout-editor.js").toString("base64"));
 assert(html.includes('<style id="mgcanvas-layout-editor">'+readFileSync("app/layout-editor.css","utf8")+'</style>'));
-for(const style of ["desktop-layout","desktop-panels"])assert(css.includes(readFileSync("app/"+style+".css","utf8")));
+for(const style of ["desktop-layout","desktop-panels","settings"])assert(css.includes(readFileSync("app/"+style+".css","utf8")));
 for(const [pack,fonts] of Object.entries({
   handwriting:{chinese:"Notes",journal:"Journal"},fineline:{chinese:"Fineline"},manuscript:{chinese:"Brush",script:"Script"}
 })){

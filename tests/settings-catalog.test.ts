@@ -1,6 +1,6 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {visibleSettings,settingsFor,type SettingsSurface} from "../app/settings-catalog.ts";
+import {quickSettingsFor,visibleSettings,settingsFor,type SettingsSurface} from "../app/settings-catalog.ts";
 import {bindCanvasBackground,bindCanvasSwitch,bindGroupIsolationPreferences,bindNoteStyle,bindSelectionPreferences} from "../app/canvas-preferences.ts";
 import {WorkspaceUI} from "../app/react/workspace-ui.ts";
 
@@ -55,6 +55,7 @@ test("search matches labels, aliases, option names and combined terms across cat
     [" LaTeX  公式 ",["latex"]],["Ｆｐｓ",["performance"]],["跟随系统",["theme","motion"]],["桌面 保存",["saveMode"]],
     ["后台 预热",["prewarm"]],["快速启动",["prewarm"]],["橙色分支",["icons"]],["没有这个选项",[]],
     ["监听 外部",["watchExternalChanges"]],["文件变化",["watchExternalChanges"]],
+    ["画布视野",["boardView"]],["管理共享",["name"]],["调整音效",["sounds"]],["Adjust sounds",["sounds"]],
     ["开机自启",["prewarm","startAtLogin"]],["托盘",["prewarm","startAtLogin"]],["登录 Windows",["startAtLogin"]],
   ] as const)assert.deepEqual(results("windows",query),expected,query);
   assert.deepEqual(results("android","平移工具"),["navigation"]);
@@ -68,7 +69,24 @@ test("settings reuse the index and only reveal the requested groups",()=>{
   const saving=visibleSettings(pages,"save","");
   assert.deepEqual([...saving.items],["saveMode","drafts"]);
   assert.deepEqual([...saving.groups].map(group=>group.title),["自动保存","恢复未命名画板"]);
-  assert.deepEqual([...visibleSettings(pages,"canvas","默认").pages],["canvas","interaction","creation","share"]);
+  const found=visibleSettings(pages,"canvas","默认");
+  assert.deepEqual([...found.pages],["canvas","selection","creation","share"]);
+  assert.deepEqual(found.matches.get("creation"),["defaultFont","styles"]);
+  assert.deepEqual([...found.matches.values()].flat(),[...found.items]);
+});
+
+test("Lite reuses available General and reopening controls, without exposing Pro tools",()=>{
+  for(const surface of ["windows","android","web","native","offline"] as const){
+    const pages=settingsFor(surface),quick=quickSettingsFor(surface);
+    const keys=quick.flatMap(group=>group.items.map(item=>item.id));
+    const restore=surface==="windows"?["boardView","windowSize","windowPosition"]:[];
+    assert.deepEqual(keys,["theme","language","sounds",...restore]);
+    assert.deepEqual(quick.filter(group=>group.fold).flatMap(group=>group.items.map(item=>item.id)),restore);
+    assert(quick.every(group=>group.items.every(item=>pages.some(page=>page.groups.some(g=>g.items.includes(item))))));
+    assert(visibleSettings(pages,"appearance","").items.has("sounds"));
+    assert.deepEqual([...visibleSettings(pages,"selection","").items],["marquee","flowDirection","groupClick","outsideOpacity"]);
+    assert.deepEqual(results(surface,"窗口位置"),surface==="windows"?["windowPosition"]:[]);
+  }
 });
 
 test("canvas preferences restore legacy values, sync without echo and tolerate unavailable storage",()=>{

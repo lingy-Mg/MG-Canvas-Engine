@@ -1,10 +1,10 @@
-import {tr} from "../i18n.ts";
 import {memo,useEffect,useLayoutEffect,useMemo,useRef,useState,type KeyboardEvent} from "react";
-import {recoverySettings,settingsFor,visibleSettings,type SettingsPage,type SettingsSurface} from "../settings-catalog.ts";
+import {tr} from "../i18n.ts";
+import {recoverySettings,settingsFor,visibleSettings,type Setting,type SettingsPage,type SettingsSurface} from "../settings-catalog.ts";
 import {BrandMark} from "./BrandMark.tsx";
 import {Control,useView,useWorkspace} from "./Controls.tsx";
 import {HeaderGlyph} from "./GlyphLibrary.tsx";
-import {SettingsField} from "./SettingsFields.tsx";
+import {ModeSwitch,SettingsSection} from "./SettingsSection.tsx";
 
 const SettingsProject=memo(function SettingsProject(){
   const ui=useWorkspace(),title=useView(ui.control("project-title")),status=useView(ui.control("status"));
@@ -17,47 +17,65 @@ const SettingsProject=memo(function SettingsProject(){
   </div>;
 });
 
-function SettingsFooter({native,lite}:{native:boolean;lite:boolean}){
-  const ui=useWorkspace();
-  return <div className="settings-footer">
-    {!lite&&<button type="button" id="switch-workspace-mode" className="settings-mode" onClick={event=>{
-      const host=event.currentTarget.closest("dialog,details");
-      if(host instanceof HTMLDialogElement)host.close();
-      if(host instanceof HTMLDetailsElement)host.open=false;
-      ui.dispatch("switch-workspace-mode","click",event.nativeEvent);
-    }}><HeaderGlyph name="layers"/>{tr("切换到轻量模式")}</button>}
-    {native&&<SettingsProject key="project"/>}
+function navigate(event:KeyboardEvent<HTMLElement>){
+  const links=Array.from(event.currentTarget.querySelectorAll("button"));
+  const at=links.indexOf(event.target as HTMLButtonElement);
+  if(at<0||event.ctrlKey||event.metaKey||event.altKey||event.shiftKey||event.nativeEvent.isComposing)return;
+  const next=event.key==="Home"?0:event.key==="End"?links.length-1:
+    event.key==="ArrowUp"||event.key==="ArrowLeft"?at-1:
+    event.key==="ArrowDown"||event.key==="ArrowRight"?at+1:undefined;
+  if(next===undefined)return;
+  event.preventDefault();
+  const target=links.at(next%links.length)!;
+  target.focus();target.click();
+}
+
+function focusFirst(root:HTMLElement){
+  const fields=root.querySelectorAll<HTMLElement>("input:checked:enabled,input:not([type=radio]):enabled,button:enabled,select:enabled,summary");
+  const field=Array.from(fields).find(el=>el.getClientRects().length);
+  field?.focus({preventScroll:true});
+  (field??root).scrollIntoView({block:"nearest"});
+}
+
+type PanelProps={surface:SettingsSurface;showProject?:boolean;phone?:boolean};
+
+export function SettingsPanel({surface,showProject=true,phone=false}:PanelProps){
+  const ui=useWorkspace(),active=useView(ui.settingsPage),lite=useView(ui.mode)==="lite";
+  const recovery=lite&&surface==="windows"&&active==="save";
+  return <div className="settings-layout" data-surface={surface} data-recovery={recovery||undefined}>
+    {active&&(!lite||recovery)&&<SettingsSession active={active} surface={surface} phone={phone} recovery={recovery}/>}
+    {/* These live outputs also serve the workspace while the dialog is closed. */}
+    {!phone&&showProject&&<SettingsProject/>}
   </div>;
 }
 
-export function SettingsPanel({surface,showProject=true,phone=false}:{surface:SettingsSurface;showProject?:boolean;phone?:boolean}){
-  const native=!phone;
-  const ui=useWorkspace(),active=useView(ui.settingsPage);
-  // An embedded desktop dialog can run on Windows or Linux as well as macOS.
-  const fieldSurface=surface==="native"&&!ui.shortcuts.read().apple?"web":surface;
-  const lite=useView(ui.mode)==="lite";
-  const draftsOnly=lite&&surface==="windows"&&active==="save";
-  const ready=draftsOnly||!lite&&(active!==undefined||surface==="android");
-  const deferred=(surface==="windows"||surface==="offline")&&!ready;
-  const loaded=useRef(new Set<string>());
-  const search=useRef<HTMLInputElement>(null),body=useRef<HTMLDivElement>(null);
-  const [value,setValue]=useState(""),query=value.trim();
-  const all=deferred?undefined:settingsFor(surface);
-  const pages=useMemo(()=>!all?[]:draftsOnly?recoverySettings(all):all,[all,draftsOnly]);
-  const titleId=native?"desktop-settings-title":"phone-settings-title";
+// All temporary state lives for exactly one visit, including search, scroll offsets,
+// disclosures and unsaved form input. Switching sections keeps the original fields.
+function SettingsSession({active,surface,phone,recovery}:PanelProps&{active:SettingsPage;recovery:boolean}){
+  const ui=useWorkspace(),apple=ui.shortcuts.read().apple;
+  const fieldSurface=surface==="native"&&!apple?"web":surface;
+  const all=settingsFor(surface);
+  const pages=useMemo(()=>recovery?recoverySettings(all):all,[all,recovery]);
   const selected=pages.find(page=>page.id===active)??pages[0];
-  const visible=useMemo(()=>visibleSettings(pages,ready?selected.id:undefined,query),[pages,selected,ready,query]);
+  const search=useRef<HTMLInputElement>(null),body=useRef<HTMLDivElement>(null);
+  const offsets=useRef(new Map<SettingsPage,number>()),reveal=useRef<Setting["id"]|undefined>(undefined);
+  const loaded=useRef(new Set<"project"|"drafts">());
+  const [value,setValue]=useState(""),query=value.trim(),canClear=!!value;
+  const visible=useMemo(()=>visibleSettings(pages,selected.id,query),[pages,selected.id,query]);
 
   useEffect(()=>{
     if(!ui.refreshSettings)return;
     for(const key of ["project","drafts"] as const){
-      if(loaded.current.has(key))continue;
       const needed=key==="drafts"?visible.items.has(key):visible.pages.has(key);
-      if(needed){loaded.current.add(key);ui.refreshSettings(key);}
+      if(needed&&!loaded.current.has(key)){
+        loaded.current.add(key);
+        ui.refreshSettings(key);
+      }
     }
   },[ui,visible]);
 
-  function show(page:SettingsPage){
+  function show(page:SettingsPage,target?:Setting["id"]){
+    reveal.current=target;
     setValue("");
     ui.settingsPage.set(page);
   }
@@ -65,107 +83,88 @@ export function SettingsPanel({surface,showProject=true,phone=false}:{surface:Se
     setValue("");
     search.current?.focus({preventScroll:true});
   }
+  function close(){body.current?.closest("dialog")?.close();}
   useLayoutEffect(()=>{
-    if(ready)body.current!.scrollTop=0;
-  },[active,query,ready]);
+    const scroll=body.current!;
+    scroll.scrollTop=query?0:offsets.current.get(selected.id)??0;
+    if(!reveal.current)return;
+    const field=scroll.querySelector<HTMLElement>(`[data-setting="${reveal.current}"]`);
+    reveal.current=undefined;
+    if(field){
+      field.scrollIntoView({block:"center"});
+      focusFirst(field);
+    }
+  },[selected.id,query]);
   useLayoutEffect(()=>{
-    if(deferred){loaded.current.clear();setValue("");return;}
-    const host=search.current!.closest<HTMLElement>("dialog")!;
-    const focusSearch=(event:globalThis.KeyboardEvent)=>{
-      if(!host.hasAttribute("open")||event.isComposing||event.keyCode===229||event.defaultPrevented)return;
+    const host=body.current!.closest("dialog")!;
+    const reset=()=>{if(!host.open)ui.settingsPage.set(undefined);};
+    host.addEventListener("close",reset);
+    return ()=>host.removeEventListener("close",reset);
+  },[ui]);
+  useLayoutEffect(()=>{
+    if(recovery)return;
+    const host=body.current!.closest("dialog")!;
+    const keyDown=(event:globalThis.KeyboardEvent)=>{
+      if(event.isComposing||event.keyCode===229||event.defaultPrevented)return;
       if((event.ctrlKey||event.metaKey)&&!event.altKey&&event.key.toLowerCase()==="f"){
         event.preventDefault();search.current?.select();
+      }else if(event.key==="Escape"&&canClear){
+        event.preventDefault();clear();
+      }else if(event.target===search.current&&(event.key==="ArrowDown"||event.key==="Enter")){
+        event.preventDefault();
+        const first=body.current!.querySelector<HTMLElement>(".settings-field:not([hidden])");
+        if(first)focusFirst(first);
       }
     };
-    const sync=()=>{
-      if(host.hasAttribute("open"))return;
-      loaded.current.clear();
-      setValue("");
-      ui.settingsPage.set("appearance");
-      body.current!.scrollTop=0;
-      body.current!.querySelectorAll("details[open]").forEach(el=>el.removeAttribute("open"));
-    };
-    host.addEventListener("close",sync);
-    host.addEventListener("keydown",focusSearch,true);
+    const cancel=(event:Event)=>{if(canClear){event.preventDefault();clear();}};
+    host.addEventListener("keydown",keyDown,true);
+    host.addEventListener("cancel",cancel,true);
     return ()=>{
-      host.removeEventListener("close",sync);
-      host.removeEventListener("keydown",focusSearch,true);
+      host.removeEventListener("keydown",keyDown,true);
+      host.removeEventListener("cancel",cancel,true);
     };
-  },[ui,deferred]);
-  useLayoutEffect(()=>{
-    if(deferred||!value)return;
-    const dialog=search.current!.closest("dialog")!;
-    const cancel=(event:Event)=>{event.preventDefault();clear();};
-    dialog.addEventListener("cancel",cancel,true);
-    return ()=>dialog.removeEventListener("cancel",cancel,true);
-  },[!!value,deferred]);
+  },[canClear,recovery]);
 
-  function keyDown(event:KeyboardEvent){
-    if(event.nativeEvent.isComposing||event.keyCode===229||event.defaultPrevented)return;
-    if(event.key==="Escape"&&value){
-      event.preventDefault();clear();
-    }else if(event.target===search.current&&(event.key==="ArrowDown"||event.key==="Enter")){
-      event.preventDefault();
-      const fields=body.current!.querySelectorAll<HTMLElement>("input:checked:enabled,input:not([type=radio]):enabled,button:enabled,select:enabled,summary");
-      Array.from(fields).find(el=>el.getClientRects().length)?.focus();
-    }
-  }
-  function navigate(event:KeyboardEvent<HTMLElement>){
-    const links=Array.from(event.currentTarget.querySelectorAll("button"));
-    const at=links.indexOf(event.target as HTMLButtonElement);
-    if(at<0||event.ctrlKey||event.metaKey||event.altKey||event.shiftKey)return;
-    const next=event.key==="Home"?0:event.key==="End"?links.length-1:
-      event.key==="ArrowUp"||event.key==="ArrowLeft"?at-1:
-      event.key==="ArrowDown"||event.key==="ArrowRight"?at+1:undefined;
-    if(next===undefined)return;
-    event.preventDefault();
-    const target=links.at(next%links.length)!;
-    target.focus();target.click();
-  }
-
-  // The workspace exposes these live outputs before the first settings visit.
-  if(deferred)return <div className="settings-layout" data-surface={surface}><SettingsFooter key="footer" native={native&&showProject} lite={lite}/></div>;
-  return <div className="settings-layout" data-surface={surface} data-recovery={draftsOnly||undefined} onKeyDownCapture={keyDown}>
-    <h2 id={titleId} className="settings-title">{native&&<BrandMark/>}{tr("设置")}</h2>
-    {native&&<div className="settings-close">
-      <button type="button" className="icon-button" aria-label={tr("关闭设置")}
-        onClick={event=>event.currentTarget.closest("dialog")?.close()}><HeaderGlyph name="close"/></button>
+  return <>
+    <h2 id={phone?"phone-settings-title":"desktop-settings-title"} className="settings-title">
+      {!phone&&<BrandMark/>}{recovery?selected.title:tr("设置")}
+    </h2>
+    {!phone&&<div className="settings-close">
+      <button type="button" className="icon-button" aria-label={tr("关闭设置")} onClick={close}><HeaderGlyph name="close"/></button>
     </div>}
-    <div className="settings-search" hidden={draftsOnly}>
-      <HeaderGlyph name="search"/>
-      <input ref={search} type="search" aria-label={tr("搜索设置")} aria-keyshortcuts="Control+f Meta+f" placeholder={tr("搜索设置")}
-        value={value} autoComplete="off" spellCheck={false} onChange={event=>setValue(event.currentTarget.value)}/>
-      {value?<button type="button" className="icon-button" aria-label={tr("清空搜索")} onClick={clear}><HeaderGlyph name="close"/></button>:
-        (surface==="windows"||surface==="offline")&&<kbd aria-hidden="true">Ctrl F</kbd>}
-    </div>
-    <nav className="settings-nav" aria-label={tr("设置分类")} onKeyDown={navigate}>
-      {pages.map(page=><button type="button" key={page.id} data-settings-page={page.id}
-        aria-current={!query&&page===selected?"page":undefined}
-        onClick={()=>show(page.id)}>
-        <HeaderGlyph name={page.icon}/><span>{page.title}</span>
+    {!recovery&&<>
+      <div className="settings-search">
+        <HeaderGlyph name="search"/>
+        <input ref={search} type="search" aria-label={tr("搜索设置")} aria-keyshortcuts="Control+f Meta+f" placeholder={tr("搜索设置")}
+          value={value} autoComplete="off" spellCheck={false} onChange={event=>setValue(event.currentTarget.value)}/>
+        {canClear?<button type="button" className="icon-button" aria-label={tr("清空搜索")} onClick={clear}><HeaderGlyph name="close"/></button>:
+          <kbd aria-hidden="true">{apple?"⌘ F":"Ctrl F"}</kbd>}
+      </div>
+      <ModeSwitch close={close}/>
+    </>}
+    {!recovery&&<nav className="settings-nav" aria-label={tr("设置分类")} onKeyDown={navigate}>
+      {pages.map(page=><button type="button" key={page.id} data-settings-page={page.id} aria-label={page.title} title={page.title}
+        aria-current={!query&&page===selected?"page":undefined} onClick={()=>show(page.id)}>
+        <HeaderGlyph name={page.icon}/><span>{page.title}<small>{page.summary}</small></span>
+        <span className="settings-short">{page.short}</span>
+        {query&&visible.pages.has(page.id)&&<span className="settings-count">{visible.matches.get(page.id)?.length}</span>}
       </button>)}
-    </nav>
-    <SettingsFooter key="footer" native={native&&showProject} lite={lite}/>
-    <div className="settings-heading" role="status">
-      {query?<>{tr("搜索结果 ")}<span>{visible.items.size}{tr(" 项")}</span></>:selected.title}
-    </div>
-    <div className="settings-content" ref={body}>
-      {ready&&!visible.items.size&&<div className="settings-empty">
+    </nav>}
+    <div className="settings-content" ref={body} onScroll={event=>{
+      if(!query)offsets.current.set(selected.id,event.currentTarget.scrollTop);
+    }}>
+      {query&&<div className="settings-heading" role="status">{tr("搜索结果 ")}<span>{visible.items.size}</span></div>}
+      {!visible.items.size&&<div className="settings-empty">
         <HeaderGlyph name="search"/><strong>{tr("没有找到匹配的设置")}</strong>
         <button type="button" className="button" onClick={clear}>{tr("返回「")}{selected.title}{tr("」")}</button>
       </div>}
-      {ready&&pages.map(page=><section key={page.id} aria-label={page.title} className="settings-page"
-        hidden={!visible.pages.has(page.id)}>
-        {page.groups.map(group=><div className="settings-group" key={group.items[0]?.id} hidden={!visible.groups.has(group)}>
-          <h3>{query&&<span>{page.title}<HeaderGlyph name="chevron"/></span>}{group.title}</h3>
-          <div className="settings-fields">
-            {group.items.map(item=><SettingsField key={item.id} visible={visible.items.has(item.id)} item={item} surface={fieldSurface}/>)}
-          </div>
-        </div>)}
+      {pages.map(page=><section key={page.id} aria-label={page.title} className="settings-page" hidden={!visible.pages.has(page.id)}>
+        {page.groups.map(group=><SettingsSection key={group.items[0].id} group={group} surface={fieldSurface}
+          items={visible.items} origin={query?page.title:undefined} onReveal={id=>show(page.id,id)}/>)}
         {page.id==="creation"&&<Control id="creation-status" className="settings-message" role="status" hidden/>}
         {page.id==="project"&&<Control id="file-display-error" className="settings-message" role="status" hidden/>}
       </section>)}
     </div>
-    {native&&<Control id="desktop-settings-status" className="settings-message" role="status" hidden/>}
-  </div>;
+    {!phone&&<Control id="desktop-settings-status" className="settings-message" role="status" hidden/>}
+  </>;
 }

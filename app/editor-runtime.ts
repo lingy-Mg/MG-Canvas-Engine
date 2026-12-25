@@ -3137,7 +3137,6 @@ function updateTheme(){
   placement.setTheme(resolved);
   view.setTheme(resolved);
   for(const [mode] of themes)ui.patch("theme-"+mode,{checked:mode===themePreference});
-  ui.patch("quick-theme",{value:themePreference});
   syncThemeLabel();
   syncDesktopTheme();
   systemBars?.postMessage(resolved);
@@ -3149,7 +3148,6 @@ function chooseTheme(preference:typeof themePreference){
   if(obsidian){obsidian.rememberTheme(preference);return;}
   try{window.localStorage.setItem(THEME_STORAGE_KEY,themePreference);}catch{/* still valid for this session */}
 }
-ui.on("quick-theme","change",event=>chooseTheme(parseTheme((event.target as HTMLSelectElement).value)));
 for(const [mode] of themes)ui.on("theme-"+mode,"change",event=>{
   if((event.target as HTMLInputElement).checked)chooseTheme(mode);
 });
@@ -9135,10 +9133,10 @@ if(phoneView){
   bindMenuTap(required("phone-menu-open"),"#phone-menu-open");
   ui.on("phone-menu-open","click",()=>showPhoneMenu("menu"));
   ui.on("phone-menu-settings","click",()=>{overviewScroll=menuContent.scrollTop;sheet.close();openSettings();});
-  openPhoneSettings=()=>showPhoneMenu("settings");
+  openPhoneSettings=()=>{ui.settingsPage.set("appearance");showPhoneMenu("settings");};
   const returnFromSettings=()=>{
     if(ui.androidMenuPage.read()!=="settings")return false;
-    present(()=>{ui.androidMenuPage.set("menu");ui.settingsPage.set("appearance");});
+    present(()=>{ui.androidMenuPage.set("menu");ui.settingsPage.set(undefined);});
     menuContent.scrollTop=overviewScroll;
     required("phone-menu-settings").focus({preventScroll:true});
     return true;

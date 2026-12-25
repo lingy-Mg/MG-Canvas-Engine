@@ -12,12 +12,13 @@ export const backgrounds=localized(()=>([
 ] as const satisfies readonly (readonly [CanvasBackground,string])[]));
 
 const catalog=localized(()=>([
-  {id:"appearance",title:tr("界面外观"),icon:"display",groups:[
+  {id:"appearance",title:tr("常用设置"),short:tr("常用"),summary:tr("主题、语言与音效"),icon:"display",groups:[
     {title:tr("主题"),items:[
-      {id:"theme",label:tr("主题"),terms:"浅色 深色 跟随系统 外观跟随系统 明暗 亮色 暗色 夜间 颜色 配色 light dark system theme"},
+      {id:"theme",label:tr("主题"),terms:"界面外观 浅色 深色 跟随系统 外观跟随系统 明暗 亮色 暗色 夜间 颜色 配色 light dark system theme appearance"},
     ]},
-    {title:tr("语言与布局"),items:[
+    {title:tr("工作台"),items:[
       {id:"language",label:tr("界面语言"),terms:"界面语言 简体中文 英语 英文 中英 language english chinese"},
+      {id:"sounds",label:tr("画布音效"),terms:"调整音效 adjust sounds 声音 音量 静音 试听 轻木 水滴 风铃 像素 音效丰富度 极简 轻量 丰富 完整 逐项设置 放置 移除 删除 编辑 子主题 同级主题 纸笔音效 纸笔音量 手写摩擦声 书写声 笔触声 橡皮擦声 擦除声 eraser erasing paper sounds sound audio volume mute wood bubble chime pixel minimal light rich full individual pen on paper handwriting"},
       {id:"dock",label:tr("自定义界面"),terms:"底栏 工具栏 工具条 隐藏 显示工具 方案 精简 工具名称 快捷键提示 布局 菜单 面板 toolbar dock layout interface",only:["windows","offline"]},
       {id:"dock",label:tr("自定义底部工具栏"),terms:"底栏 工具条 隐藏 显示工具 方案 精简 工具名称 快捷键提示 toolbar dock",only:["web","android","native"]},
       {id:"navigation",label:tr("显示选择和平移工具"),terms:"底栏 导航 手指",only:["android"]},
@@ -26,7 +27,7 @@ const catalog=localized(()=>([
       {id:"noteStyle",label:tr("备注样式"),terms:"无框旁注 悬浮卡片 备注显示 行内编辑 note style inline floating card"},
     ]},
   ]},
-  {id:"canvas",title:tr("画布样式"),icon:"shapes",groups:[
+  {id:"canvas",title:tr("画布样式"),short:tr("画布"),summary:tr("背景、网格与绘图"),icon:"shapes",groups:[
     {title:tr("画布背景"),items:[
       {id:"background",label:tr("画布背景"),terms:backgrounds.flat().join(" ")+" 无效果 空背景 空白背景 无背景 无图案 纯色 显示画布点阵 点格 格点 网点 方格纸 横格 线条 十字架 三角 等轴测 背景图案",
         hint:tr("背景图案仅在编辑时显示，不随画板导出。")},
@@ -37,10 +38,7 @@ const catalog=localized(()=>([
         hint:tr("风格随当前画板保存。表格、甘特图和编程控件保持原样。")},
     ]},
   ]},
-  {id:"interaction",title:tr("操作与性能"),icon:"sliders",groups:[
-    {title:tr("操作音效"),items:[
-      {id:"sounds",label:tr("画布音效"),terms:"声音 音量 静音 试听 轻木 水滴 风铃 像素 音效丰富度 极简 轻量 丰富 完整 逐项设置 放置 移除 删除 编辑 子主题 同级主题 纸笔音效 纸笔音量 手写摩擦声 书写声 笔触声 橡皮擦声 擦除声 eraser erasing paper sounds sound audio volume mute wood bubble chime pixel minimal light rich full individual pen on paper handwriting"},
-    ]},
+  {id:"interaction",title:tr("操作与性能"),short:tr("操作"),summary:tr("缩放、吸附与动效"),icon:"sliders",groups:[
     {title:tr("平移与缩放"),items:[
       {id:"wheel",label:tr("滚动行为"),terms:"鼠标 滚轮 触摸板 触控板 平移画布 缩放画布 捏合 zoom",hint:tr("捏合或按住 Ctrl 滚动始终缩放画布。")},
       {id:"smoothZoom",label:tr("平滑缩放"),terms:"缩放 平滑 滚轮 捏合 缓动 zoom",hint:tr("滚轮、触摸板和缩放按钮逐渐改变倍率。减少动效时暂停。")},
@@ -50,6 +48,12 @@ const catalog=localized(()=>([
       {id:"avoidance",label:tr("对象自动避让"),terms:"碰撞 防重叠 挤开 膨胀 留白",hint:tr("移动、放大或展开内容时，附近的对象会平滑让开。锁定对象保持原位。")},
       {id:"placement",label:tr("放置预览"),terms:"浅淡 标准 清晰 关闭 透明度",hint:tr("调整新元素跟随指针移动时的预览效果。")},
     ]},
+    {title:tr("显示与性能"),items:[
+      {id:"motion",label:tr("减少编辑动效"),terms:"动画 过渡 重排 减少动态效果 motion",hint:tr("跳过元素和脑图的过渡动画。关闭时跟随系统。")},
+      {id:"performance",label:tr("帧率调试"),terms:"最大帧率 限帧 刷新率 FPS 30 60 120 140 170 无限制",hint:tr("显示近 6 秒最低帧率，开启后可设置最大帧率。")},
+    ]},
+  ]},
+  {id:"selection",title:tr("选择与分组"),short:tr("选择"),summary:tr("框选、流程图与隔离"),icon:"select",groups:[
     {title:tr("选择与创建"),items:[
       {id:"marquee",label:tr("框选判定"),terms:"相交选中 完全包含 中心点包含 按拖动方向判定 框选 CAD marquee crossing enclosure center direction",hint:tr("按方向框选时，向右拖用蓝色实线框，须完整框住。向左拖用绿色虚线框，相交即选中。")},
       {id:"flowDirection",label:tr("流程图创建方向"),terms:"鼠标朝向 后续节点 下游 Tab flowchart pointer",hint:tr("按 Tab 创建后续节点时，选「默认」优先向右创建，选「鼠标朝向」优先朝指针所在的一侧创建。")},
@@ -58,12 +62,8 @@ const catalog=localized(()=>([
       {id:"groupClick",label:tr("双击分组时"),terms:"进入隔离 直接选中元素 保留全画布 编辑分组 group isolation"},
       {id:"outsideOpacity",label:tr("组外不透明度"),terms:"隔离 淡化 透明度 opacity"},
     ]},
-    {title:tr("显示与性能"),items:[
-      {id:"motion",label:tr("减少编辑动效"),terms:"动画 过渡 重排 减少动态效果 motion",hint:tr("跳过元素和脑图的过渡动画。关闭时跟随系统。")},
-      {id:"performance",label:tr("帧率调试"),terms:"最大帧率 限帧 刷新率 FPS 30 60 120 140 170 无限制",hint:tr("显示近 6 秒最低帧率，开启后可设置最大帧率。")},
-    ]},
   ]},
-  {id:"creation",title:tr("创作与输入"),icon:"ink-pen",groups:[
+  {id:"creation",title:tr("创作与输入"),short:tr("创作"),summary:tr("字体、快捷键与手写"),icon:"ink-pen",groups:[
     {title:tr("新建元素"),items:[
       {id:"doubleClick",label:tr("双击画布空白处"),terms:"双击空白 创建文本 创建便签 文字",hint:tr("在选择模式下，双击后直接输入。")},
       {id:"keepEmpty",label:tr("保留空白文本框"),terms:"便签 空框 空白文字",hint:tr("新建文字或便签后，即使没有输入也保留空框。")},
@@ -79,14 +79,14 @@ const catalog=localized(()=>([
       {id:"latex",label:tr("LaTeX 公式"),terms:"Markdown 数学 化学式 排版 扩展包 MathJax"},
     ]},
   ]},
-  {id:"project",title:tr("工程与启动"),icon:"file",windowsOnly:true,groups:[
+  {id:"project",title:tr("工程与启动"),short:tr("工程"),summary:tr("窗口、托盘与文件图标"),icon:"file",windowsOnly:true,groups:[
     {title:tr("打开工程"),items:[
       {id:"startup",label:tr("启动时"),terms:"新建空白画板 打开上次使用的工程 最近"},
       {id:"openMode",label:tr("打开不同工程时"),terms:"新窗口 复用当前窗口 多窗口"},
       {id:"watchExternalChanges",label:tr("监听外部文件变化"),terms:"工程 修改 自动同步 更新 监控 通知"},
     ]},
-    {title:tr("重新打开时"),items:[
-      {id:"boardView",label:tr("画布位置与缩放"),hint:tr("写入画板后，其他人也能从这个视图打开。"),terms:"跟随文件 本机 适配全部"},
+    {title:tr("重新打开时"),fold:tr("画布视野、窗口大小与位置"),items:[
+      {id:"boardView",label:tr("画布位置与缩放"),hint:tr("写入画板后，其他人也能从这个视图打开。"),terms:"跟随文件 本机 适配全部 画布视野 画布视图 board view"},
       {id:"windowSize",label:tr("窗口大小"),hint:tr("包括最大化状态。窗口设置只保存在本机。"),terms:"最大化 全局共享 按文件"},
       {id:"windowPosition",label:tr("窗口位置"),hint:tr("显示器断开时，窗口会移回可用屏幕。"),terms:"多显示器 全局共享 按文件"},
     ]},
@@ -99,7 +99,7 @@ const catalog=localized(()=>([
       {id:"thumbnails",label:tr("显示画板缩略图"),terms:"文件预览 大图标"},
     ]},
   ]},
-  {id:"save",title:tr("保存与恢复"),icon:"save",windowsOnly:true,groups:[
+  {id:"save",title:tr("保存与恢复"),short:tr("保存"),summary:tr("自动保存与草稿"),icon:"save",windowsOnly:true,groups:[
     {title:tr("自动保存"),items:[
       {id:"saveMode",label:tr("未命名画板保存位置"),terms:"自动保存到桌面 询问保存位置 路径 关闭 文件名 首节点"},
     ]},
@@ -107,9 +107,9 @@ const catalog=localized(()=>([
       {id:"drafts",label:tr("恢复草稿"),terms:"恢复文件 异常退出 找回"},
     ]},
   ]},
-  {id:"share",title:tr("共享"),icon:"people",groups:[
+  {id:"share",title:tr("共享"),short:tr("共享"),summary:tr("名称与共享管理"),icon:"people",groups:[
     {title:tr("加入共享"),items:[
-      {id:"name",label:tr("默认名称"),only:["windows","android"],terms:"多人 协作 昵称 共享名称 用户名 名字"},
+      {id:"name",label:tr("默认名称"),only:["windows","android"],terms:"多人 协作 昵称 共享名称 用户名 名字 管理共享 共享管理 manage sharing"},
     ]},
   ]},
 ] as const));
@@ -130,7 +130,8 @@ function buildCatalog(surface:SettingsSurface){
   }).filter(page=>page.groups.length);
 }
 
-type Catalog=Array<{id:SettingsPage;title:string;icon:typeof catalog[number]["icon"];groups:Array<{title:string;items:Setting[]}>}>;
+export type SettingsGroup={title:string;fold?:string;items:Setting[]};
+type Catalog=Array<{id:SettingsPage;title:string;short:string;summary:string;icon:typeof catalog[number]["icon"];groups:SettingsGroup[]}>;
 const indexes=new Map<SettingsSurface,Catalog>();
 // UI items are replaced on language changes. No string normalization or
 // search index allocation is needed until the user enters a query.
@@ -144,17 +145,24 @@ export function settingsFor(surface:SettingsSurface){
   return pages;
 }
 
-// File recovery is also available in Lite, without exposing other preferences.
+// Filter the platform catalog first. Lite must never acquire a desktop-only control.
+function subset(all:Catalog,ids:Setting["id"][]):Catalog{
+  return all.map(page=>({...page,groups:page.groups
+    .map(group=>({...group,items:group.items.filter(item=>ids.includes(item.id))}))
+    .filter(group=>group.items.length)})).filter(page=>page.groups.length);
+}
+export function quickSettingsFor(surface:SettingsSurface){
+  return subset(settingsFor(surface),["theme","language","sounds","boardView","windowSize","windowPosition"])
+    .flatMap(page=>page.groups);
+}
 export function recoverySettings(all:Catalog):Catalog{
-  const save=all.find(page=>page.id==="save");
-  if(!save)return [];
-  const groups=save.groups.map(group=>({...group,items:group.items.filter(item=>item.id==="drafts")})).filter(group=>group.items.length);
-  return [{...save,title:tr("恢复未命名画板"),groups}];
+  return subset(all,["drafts"]).map(page=>({...page,title:tr("恢复未命名画板")}));
 }
 
 export function visibleSettings(catalog:Catalog,active:SettingsPage|undefined,query:string){
   const words=normalize(query).trim().split(/\s+/).filter(Boolean);
-  const pages=new Set<SettingsPage>(),groups=new Set<Catalog[number]["groups"][number]>(),items=new Set<Setting["id"]>();
+  const pages=new Set<SettingsPage>(),groups=new Set<SettingsGroup>(),items=new Set<Setting["id"]>();
+  const matches=new Map<SettingsPage,Setting["id"][]>();
   for(const page of catalog){
     if(!words.length&&page.id!==active)continue;
     for(const group of page.groups)for(const item of group.items){
@@ -167,10 +175,12 @@ export function visibleSettings(catalog:Catalog,active:SettingsPage|undefined,qu
         }
         if(!words.every(word=>index.includes(word)))continue;
       }
+      if(!matches.has(page.id))matches.set(page.id,[]);
+      matches.get(page.id)!.push(item.id);
       items.add(item.id);
       groups.add(group);
       pages.add(page.id);
     }
   }
-  return {pages,groups,items};
+  return {pages,groups,items,matches};
 }

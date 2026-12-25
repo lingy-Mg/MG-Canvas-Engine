@@ -92,28 +92,28 @@ def check_switch(page, desktop):
     expect(page.locator("#empty-board-hint")).to_be_visible()
     gear.click()
     panel = page.locator("#quick-settings")
-    expect(panel.locator("label,button")).to_have_count(4)
-    expect(panel.get_by_role("switch", name="画布音效")).not_to_be_checked()
     expect(panel).to_be_focused()
-    theme = panel.locator("#quick-theme")
-    expect(theme).to_have_value("system")
+    expect(panel.locator("[data-setting]:visible")).to_have_count(3)
+    expect(panel.get_by_role("button", name="轻量模式", exact=True)).to_have_attribute("aria-pressed", "true")
+    if desktop:
+        panel.locator(".settings-disclosure").click()
+        expect(panel.get_by_label("画布位置与缩放")).to_have_value("local")
+        expect(panel.get_by_label("窗口位置")).to_have_value("global")
+        panel.locator(".settings-disclosure").click()
+    expect(panel.get_by_role("switch", name="画布音效")).not_to_be_checked()
+    theme = panel.get_by_role("radiogroup", name="外观")
+    expect(theme.get_by_role("radio")).to_have_count(3)
+    expect(theme.locator("#theme-system")).to_be_checked()
     page.emulate_media(color_scheme="dark")
     expect(page.locator("html")).to_have_attribute("data-workspace-theme", "dark")
-    expect(theme).to_have_value("system")
+    expect(theme.locator("#theme-system")).to_be_checked()
     page.emulate_media(color_scheme="light")
     expect(page.locator("html")).to_have_attribute("data-workspace-theme", "light")
-    if page.evaluate("CSS.supports('appearance','base-select')"):
-        theme.click()
-        page.keyboard.press("Escape")
-        expect(panel).to_be_visible()
-        theme.click()
-        panel.get_by_role("option", name="深色").click()
-    else:
-        theme.select_option("dark")
-    expect(theme).to_have_value("dark")
+    theme.locator("#theme-system").press("ArrowLeft")
+    expect(theme.locator("#theme-dark")).to_be_checked()
     expect(page.locator("html")).to_have_attribute("data-workspace-theme", "dark")
     panel.locator("#quick-language").select_option("en")
-    expect(panel.locator("#switch-workspace-mode")).to_have_text("Switch to Pro mode")
+    expect(panel.locator("#switch-workspace-mode")).to_have_accessible_name("Switch to Pro mode")
     panel.locator("#quick-language").select_option("zh-CN")
     page.keyboard.press("Escape")
     expect(panel).to_be_hidden()
@@ -148,14 +148,17 @@ def check_switch(page, desktop):
     expect(panel).to_have_count(0)
     expect(settings.locator("#theme-dark")).to_be_checked()
     expect(settings.locator("#switch-workspace-mode")).to_be_in_viewport()
-    sections = {"appearance": 4, "canvas": 3, "interaction": 12, "creation": 8}
+    sections = {"appearance": 5, "canvas": 3, "interaction": 7, "selection": 4, "creation": 8}
     if desktop:
-        sections.update(project=7, save=2, share=1)
+        sections.update(project=10, save=2, share=1)
     nav = settings.locator("[data-settings-page]")
     expect(nav).to_have_count(len(sections))
     seen = []
     for key, count in sections.items():
         settings.locator(f"[data-settings-page={key}]").click()
+        if key == "project":
+            expect(settings.locator("[data-setting=windowPosition]")).to_have_count(0)
+            settings.locator(".settings-disclosure").click()
         fields = settings.locator("[data-setting]:visible")
         expect(fields).to_have_count(count)
         seen.extend(fields.evaluate_all("els => els.map(el => el.dataset.setting)"))
@@ -168,8 +171,11 @@ def check_switch(page, desktop):
     page.keyboard.press("Escape")
     expect(nav).to_have_count(len(sections))
     expect(settings.locator("[data-setting=prewarm]" if desktop else "[data-setting=styles]")).to_be_visible()
+    check_settings_navigation(page, settings, desktop)
     page.keyboard.press("Escape")
     expect(settings).to_be_hidden()
+    expect(settings.locator("[data-setting]")).to_have_count(0)
+    expect(gear).to_be_focused()
     page.locator("#tool-table").click()
     change(page, "lite")
     canvas.click(position={"x": 630, "y": 230})
@@ -205,6 +211,46 @@ def check_switch(page, desktop):
     page.screenshot(path=SHOTS / ("desktop-narrow.png" if desktop else "web-narrow.png"))
     page.keyboard.press("Escape")
     page.set_viewport_size({"width": 1200, "height": 760})
+
+
+def check_settings_navigation(page, settings, desktop):
+    search = settings.get_by_role("searchbox")
+    viewport = page.viewport_size
+    page.set_viewport_size({"width": 390, "height": 550})
+    settings.locator("[data-settings-page=interaction]").click()
+    body = settings.locator(".settings-content")
+    body.evaluate("el => el.scrollTop = el.scrollHeight")
+    expect(settings.locator("#frame-debug")).to_be_in_viewport()
+    position = body.evaluate("el => el.scrollTop")
+    assert position > 0
+    settings.locator("[data-settings-page=creation]").click()
+    assert body.evaluate("el => el.scrollTop") == 0
+    settings.locator("[data-settings-page=interaction]").click()
+    assert body.evaluate("el => el.scrollTop") == position
+    page.keyboard.press("Control+f")
+    expect(search).to_be_focused()
+    search.fill("框选")
+    search.dispatch_event("keydown", {"key": "Escape", "isComposing": True})
+    expect(search).to_have_value("框选")
+    page.keyboard.press("Escape")
+    expect(search).to_be_focused()
+    assert body.evaluate("el => el.scrollTop") == position
+    search.fill("组外")
+    settings.locator(".settings-group h3 button:visible").click()
+    expect(search).to_have_value("")
+    expect(settings.locator("#group-outside-opacity")).to_be_focused()
+    expect(settings.locator("[data-settings-page=selection]")).to_have_attribute("aria-current", "page")
+    assert settings.locator(".settings-nav").evaluate("el => el.scrollWidth <= el.clientWidth")
+    if desktop:
+        settings.locator("[data-settings-page=project]").click()
+        settings.locator(".settings-disclosure").click()
+        expect(settings.locator("#windowPosition")).to_be_hidden()
+        search.fill("窗口位置")
+        expect(settings.locator("#windowPosition")).to_be_visible()
+        settings.locator(".settings-group h3 button:visible").click()
+        expect(settings.locator("#windowPosition")).to_be_focused()
+        expect(settings.locator(".settings-disclosure")).to_have_attribute("aria-expanded", "true")
+    page.set_viewport_size(viewport)
 
 
 def check_sounds(browser):
@@ -264,6 +310,8 @@ def check_sounds(browser):
     assert not heard()
 
     gear.click()
+    expect(page.locator("#sound-options")).to_be_hidden()
+    page.locator(".sound-expand").click()
     actions = page.locator(".sound-actions")
     expect(actions.locator('input[type="checkbox"]')).to_have_count(24)
     for key, count in (("light", 7), ("rich", 14), ("all", 24)):
@@ -284,6 +332,7 @@ def check_sounds(browser):
     expect(page.locator("#sound-cue-edit")).to_be_checked()
     expect(page.locator("#sound-cue-place")).not_to_be_checked()
     assert not heard()
+    page.locator(".sound-expand").click()
     page.locator("#sound-preview").click()
     edit_only = one()
     page.keyboard.press("Escape")
@@ -298,6 +347,7 @@ def check_sounds(browser):
     canvas.press("Delete")
     assert not heard()
     gear.click()
+    page.locator(".sound-expand").click()
     page.locator("#sound-preset-all").check()
     page.locator("#sound-preview").click()
     place, child, remove = heard()
@@ -453,6 +503,7 @@ def check_ink_sounds(browser):
     assert not page.evaluate("played.length")  # No ordinary remove cue on erase.
     page.locator("#ink-pen").click()
     gear.click()
+    page.locator(".sound-expand").click()
     page.locator(".sound-actions summary").click()
     preview_ink = page.locator("#sound-preview-ink")
     preview_erase = page.locator("#sound-preview-erase")
@@ -478,6 +529,7 @@ def check_ink_sounds(browser):
     expect(preview_ink).to_be_enabled()
     page.reload()
     gear.click()
+    page.locator(".sound-expand").click()
     page.locator(".sound-actions summary").click()
     expect(paper_volume).to_have_value("31")
     expect(page.locator("#sound-cue-erase")).not_to_be_checked()
@@ -569,8 +621,9 @@ def check_selection_preferences(page):
 
     def preferences(mode, direction):
         page.locator("#desktop-settings-open").click()
-        page.locator("[data-settings-page=interaction]").click()
-        page.locator("#marquee-mode").select_option(mode)
+        page.locator("[data-settings-page=selection]").click()
+        page.locator(f"#marquee-mode input[value={mode}]").check()
+        expect(page.locator(f"#marquee-mode input[value={mode}]")).to_be_checked()
         page.locator("#flow-creation-direction").select_option(direction)
         page.keyboard.press("Escape")
 

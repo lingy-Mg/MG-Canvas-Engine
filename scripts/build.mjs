@@ -225,7 +225,9 @@ if(/<\/script/i.test(output.text))throw new Error("The inline editor bundle cont
 await writeFile(output.path,output.text);
 await writeFile("dist/app/index.html",index);
 await writeFile("dist/app/brand-icon.png",brandMark);
-const inlineCss=workspaceFont+workspaceCss+"\n"+await readFile("app/desktop-layout.css","utf8")+"\n"+await readFile("app/desktop-panels.css","utf8")+"\n"+await readFile("app/print.css","utf8");
+const inlineCss=workspaceFont+workspaceCss+"\n"+(await Promise.all(
+  ["desktop-layout","desktop-panels","settings","print"].map(name=>readFile("app/"+name+".css","utf8"))
+)).join("\n");
 await writeFile("dist/app/style.css",inlineCss);
 const inlinePage=(scripts)=>index
   .replace(iconHref,()=>`href="data:image/png;base64,${brandMark.toString("base64")}"`)

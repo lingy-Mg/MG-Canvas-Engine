@@ -466,6 +466,7 @@ def verify(cli, gui, work, persistence_only=False, placement_only=False):
                 def choose(page, label, value):
                     panel = page.locator("#quick-settings")
                     page.locator("#desktop-settings-open").click()
+                    panel.locator(".settings-disclosure").click()
                     panel.get_by_label(label, exact=True).select_option(value)
                     page.keyboard.press("Escape")
 
@@ -531,6 +532,7 @@ def verify(cli, gui, work, persistence_only=False, placement_only=False):
                 assert geometry(main)["bounds"]["width"] == shared["width"]
                 choose(other, "窗口位置", "local")
                 main.locator("#desktop-settings-open").click()
+                main.locator("#quick-settings .settings-disclosure").click()
                 expect(main.locator("#quick-settings").get_by_label("窗口位置", exact=True)).to_have_value("local")
                 main.keyboard.press("Escape")
                 close(other)

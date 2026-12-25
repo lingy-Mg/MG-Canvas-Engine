@@ -58,7 +58,7 @@ test("nested menus omit advanced creation and never cut an object that cannot be
 });
 
 test("Pro opens the complete catalog by category while Lite file recovery exposes only drafts",()=>{
-  const base=["appearance","canvas","interaction","creation"];
+  const base=["appearance","canvas","interaction","selection","creation"];
   for(const surface of ["windows","offline","native","web","android"] as const){
     const pages=settingsFor(surface),windows=surface==="windows";
     assert.deepEqual(pages.map(page=>page.id),windows?[...base,"project","save","share"]:surface==="android"?[...base,"share"]:base);
