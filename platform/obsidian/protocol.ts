@@ -20,6 +20,7 @@ export type AnnouncementResource = "home" | "releases" | "guide";
 export type HostShortcut = {type:"shortcut";key:"p"|"o"|"w"|"Tab";meta:boolean;shift:boolean};
 export type FromBoard =
   | {type:"ready"}
+  | {type:"rendering"}
   | {type:"loaded"}
   | {type:"changed";revision:number}
   | {type:"mode";mode:"lite"|"pro"}

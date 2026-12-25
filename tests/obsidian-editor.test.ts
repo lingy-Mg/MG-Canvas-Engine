@@ -42,6 +42,7 @@ async function connect(signal:AbortSignal,data:ArrayBuffer,preview=false,mode?:"
   assert.deepEqual(await next(),{type:"ready"});
   send({type:"load",data,preview,dark:true,mode});
   const board=await opening;
+  assert.deepEqual(await next(),{type:"rendering"});
   const editor=new EditorSession(board.initial.document,camera),vault=new AssetVault(board.initial.assets);
   let title="画板",flushes=0;
   const notes:string[]=[],themes:boolean[]=[],status:string[]=[],files:File[]=[];

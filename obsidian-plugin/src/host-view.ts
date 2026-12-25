@@ -60,6 +60,12 @@ class BoardSession {
       onMarkdown: (title, text) => void exportNote(plugin, this.storage.target, title, text)
         .catch(error => new Notice(describe(error))),
       onError: message => view.status(message, true),
+      onStartupIssue: message => {
+        if(this.closing||this.ready)return;
+        view.status(message,true,"重试",()=>{
+          if(!this.ready&&!this.closing)void view.reload();
+        });
+      },
     });
     this.unbind = bindNoteDrop(plugin, this.frame, file);
   }
@@ -75,7 +81,7 @@ class BoardSession {
   }
 
   private report() {
-    if (this.closing) return;
+    if (this.closing || !this.ready) return;
     const file = this.storage.target;
     if (this.stale) {
       this.view.status("库中的画板已更改。继续编辑将另存副本。", true, "重新载入", () => void this.view.reload());

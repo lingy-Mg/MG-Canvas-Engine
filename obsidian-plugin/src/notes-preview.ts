@@ -14,7 +14,10 @@ function mountPreview(plugin:Plugin, container:HTMLElement, file:TFile) {
   button.className="mg-board-open";
   button.type="button";
   button.textContent="打开画板 · "+file.basename;
-  container.append(surface,button);
+  const status=doc.createElement("span");
+  status.className="mgc-status is-warning";
+  status.setAttribute("role","status");
+  container.append(surface,button,status);
   const dark=()=>doc.body.classList.contains("theme-dark");
   const open=()=>void workspace.getLeaf("tab").openFile(file).catch(error=>new Notice(String(error)));
   button.onclick=event=>{event.stopPropagation();open();};
@@ -26,19 +29,28 @@ function mountPreview(plugin:Plugin, container:HTMLElement, file:TFile) {
     frame?.destroy();
     frame=undefined;
     surface.replaceChildren();
+    status.replaceChildren();
   }
   async function render() {
     release();
     if(!visible)return;
     stale=false;
     const current=revision;
-    const fail=(message:string)=>{if(current===revision)surface.textContent=message;};
+    const fail=(message:string)=>{
+      if(current!==revision)return;
+      const retry=doc.createElement("button");
+      retry.type="button";
+      retry.textContent="重试";
+      retry.onclick=event=>{event.stopPropagation();if(current===revision)void render();};
+      status.replaceChildren(message,retry);
+    };
     try {
       const data=await readBoard(vault,file);
       if(current!==revision||!visible)return;
       frame=new BoardFrame(surface,data,{
         title:file.basename, dark:dark(), preview:true,
-        onOpen:open, onError:fail,
+        onOpen:open, onError:fail, onStartupIssue:fail,
+        onReady:()=>{if(current===revision)status.replaceChildren();},
       });
     } catch(error) {
       fail("无法预览画板 · "+String(error));

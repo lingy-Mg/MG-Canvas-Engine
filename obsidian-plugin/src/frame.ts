@@ -10,6 +10,13 @@ declare const __WORKBENCH_GZIP__: string;
 // across leaves. No file contents or vault paths are interpolated into HTML.
 let workbench: Promise<Blob> | undefined;
 
+function loadWorkbench() {
+  return workbench ??= unpack(__WORKBENCH_GZIP__, "text/html;charset=utf-8").catch(error=>{
+    workbench=undefined;
+    throw error;
+  });
+}
+
 interface Options {
   dark: boolean;
   preview: boolean;
@@ -26,6 +33,7 @@ interface Options {
   onOpen?: (link: string) => void;
   onMarkdown?: (title: string, text: string) => void;
   onError?: (message: string) => void;
+  onStartupIssue: (message:string) => void;
   onReady?: () => void;
 }
 
@@ -48,6 +56,8 @@ export class BoardFrame {
   private closingShortcut = false;
   private loaded = false;
   private startup: number;
+  private phase = "解压编辑器";
+  private slow = false;
   private options: Options;
 
   constructor(container: HTMLElement, data: ArrayBuffer, options: Options) {
@@ -58,16 +68,28 @@ export class BoardFrame {
     frame.className = "mgc-frame";
     frame.title = options.title || "图个明白";
     frame.setAttribute("sandbox", options.preview ? "allow-scripts" : "allow-scripts allow-downloads");
-    this.startup = this.win.setTimeout(() => this.fail("画板加载超时，请重新打开。"), 60000);
+    // A throttled background tab can still finish. Only an explicit retry or
+    // a fatal error should tear down an editor that's making progress.
+    this.startup = this.win.setTimeout(() => {
+      this.slow=true;
+      this.progress(this.phase);
+    }, 60000);
     this.win.addEventListener("message", this.connect);
     container.appendChild(frame);
-    (workbench ??= unpack(__WORKBENCH_GZIP__, "text/html;charset=utf-8")).then(html => {
-      if (!this.closed) frame.src = this.url = URL.createObjectURL(html);
+    loadWorkbench().then(html => {
+      if (this.closed) return;
+      this.progress("连接编辑器");
+      frame.src = this.url = URL.createObjectURL(html);
     }).catch(error => this.fail(String(error)));
     this.initial = data;
   }
 
   private initial?: ArrayBuffer;
+  private progress(phase:string) {
+    this.phase=phase;
+    if(this.slow&&!this.closed&&!this.loaded)
+      this.options.onStartupIssue("加载较慢，仍在"+phase+"。可继续等待或重试。");
+  }
   // Use the leaf's own window (including pop-outs) and accept one private port
   // from this opaque-origin frame. Never route requests by filename.
   private connect = (event: MessageEvent) => {
@@ -82,9 +104,12 @@ export class BoardFrame {
     if (this.closed || !msg) return;
     const opts = this.options;
     if (msg.type === "ready" && this.initial) {
+      this.progress("读取画板内容");
       this.send({type:"load", data:this.initial, preview:opts.preview, dark:opts.dark, title:opts.title,
         mode:opts.mode, theme:opts.theme, preferences:opts.preferences});
       this.initial = undefined;
+    } else if (msg.type === "rendering") {
+      this.progress("初始化画布");
     } else if (msg.type === "loaded") {
       this.win.clearTimeout(this.startup);
       this.loaded = true;
@@ -220,7 +245,8 @@ export class BoardFrame {
   private fail(message:string) {
     if (this.closed) return;
     this.destroy();
-    this.options.onError?.(message);
+    const detail=message==="Canvas 2D unavailable"?"无法创建 Canvas 2D 绘图环境":String(message).slice(0,300);
+    this.options.onStartupIssue(this.phase+"失败 · "+detail);
   }
 
   destroy() {

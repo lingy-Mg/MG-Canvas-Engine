@@ -48,6 +48,14 @@ export function connectObsidian(){
 }
 
 export async function openObsidianPort(port:MessagePort,embedded=false){
+  try{return await initializeBoard(port,embedded);}
+  catch(error){
+    port.postMessage({type:"error",message:error instanceof Error?error.message:String(error)} satisfies FromBoard);
+    throw error;
+  }
+}
+
+async function initializeBoard(port:MessagePort,embedded:boolean){
   const send=(packet:FromBoard)=>port.postMessage(packet,packet.type==="snapshot"?[packet.data]:[]);
   const fail=(error:unknown,id?:number)=>send({type:"error",message:error instanceof Error?error.message:String(error),id});
   const {data,dark,theme,preview,title,mode,preferences}=await new Promise<Load>(resolve=>{
@@ -73,13 +81,12 @@ export async function openObsidianPort(port:MessagePort,embedded=false){
     if(data.type==="rename")pending.title=data.title;
   };
   const bytes=new Uint8Array(data),archive=isProjectArchive(bytes);
-  const initial=await readProjectForOpen(bytes,new AbortController().signal).catch(error=>{
-    fail(error);
-    throw error;
-  });
+  const initial=await readProjectForOpen(bytes,new AbortController().signal);
+  send({type:"rendering"});
   const encoding=archive?"archive":initial.encoding??"legacy";
   return {
     initial,preview,mode:mode==="pro"?"pro" as const:"lite" as const,
+    renderError(error:unknown){fail(error);},
     rememberMode(mode:WorkspaceMode){if(!preview)send({type:"mode",mode});},
     rememberTheme(theme:ThemePreference){if(!preview)send({type:"theme",theme});},
     open(){send({type:"open",link:""});},

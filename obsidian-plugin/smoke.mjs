@@ -390,6 +390,40 @@ try {
     .some(leaf=>leaf.view.file?.path==="Plan 2.mgcanvas"));
   assert.equal(await count("Plan 2.mgcanvas"),4);
   console.log("Close shortcut blocked failed write, then saved the latest edit on retry");
+  // Hold the final handshake and advance only the host's one-minute startup timer.
+  const hold=await page.addInitScript(()=>{
+    if(window.parent===window)return;
+    const post=MessagePort.prototype.postMessage;
+    MessagePort.prototype.postMessage=function(msg,...args) {
+      if(msg?.type!=="loaded")return post.call(this,msg,...args);
+      window.finishBoardStartup=()=>post.call(this,msg,...args);
+    };
+  });
+  await page.evaluate(()=>{
+    const original=window.setTimeout;
+    window.setTimeout=(fn,ms,...args)=>original(fn,ms===60000?1:ms,...args);
+    window.restoreTimers=()=>{window.setTimeout=original;};
+  });
+  await open("Plan.mgcanvas");
+  await status.filter({hasText:"仍在初始化画布"}).waitFor();
+  await page.evaluate(()=>window.restoreTimers());
+  await hold.dispose();
+  await loaded();
+  await frame.locator("#canvas").evaluate(el=>el.ownerDocument.defaultView.finishBoardStartup());
+  await status.waitFor({state:"hidden"});
+  console.log("Slow startup kept the frame and accepted late readiness");
+  const originalBoard=await readFile(join(vault,"Plan.mgcanvas"));
+  const noCanvas=await page.addInitScript(()=>{
+    if(window.parent!==window)HTMLCanvasElement.prototype.getContext=()=>null;
+  });
+  await open("Plan.mgcanvas");
+  await status.filter({hasText:"无法创建 Canvas 2D"}).waitFor();
+  await noCanvas.dispose();
+  await status.getByRole("button",{name:"重试"}).click();
+  await loaded();
+  await status.waitFor({state:"hidden"});
+  assert.deepEqual(await readFile(join(vault,"Plan.mgcanvas")),originalBoard);
+  console.log("Canvas initialization failure reported immediately and retry preserved the board");
 } catch (error) {
   if (page && !page.isClosed()) console.error(await page.evaluate(() => ({
     md:document.querySelector(".workspace-leaf.mod-active .view-content")?.innerText?.slice(0,200),
