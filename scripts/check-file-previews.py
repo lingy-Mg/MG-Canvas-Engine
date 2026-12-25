@@ -53,8 +53,9 @@ def samples():
                     '</w:body></w:document>'})
     excel = archive({
         "xl/workbook.xml": f'<workbook xmlns="{NS}spreadsheetml/2006/main" xmlns:r="{REL}"><sheets>'
-                           '<sheet name="任务清单" r:id="rId1"/></sheets></workbook>',
-        "xl/_rels/workbook.xml.rels": relations("worksheet", ["worksheets/a.xml"]),
+                           '<sheet name="任务清单" r:id="rId1"/><sheet name="归档" r:id="rId2"/></sheets></workbook>',
+        "xl/_rels/workbook.xml.rels": relations("worksheet", ["worksheets/a.xml", "worksheets/b.xml"]),
+        "xl/worksheets/b.xml": '<worksheet><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>已归档</t></is></c></row></sheetData></worksheet>',
         "xl/sharedStrings.xml": "<sst><si><t>项目经理</t></si></sst>",
         "xl/worksheets/a.xml": '<worksheet><sheetData><row r="3"><c r="B3" t="s"><v>0</v></c>'
                                '<c r="C3"><f>1+2</f><v>3</v></c></row></sheetData></worksheet>',
@@ -157,6 +158,15 @@ def check(page, desktop):
     first = media()[0]
     assert first["state"] == "ready" and first["page"] == 1 and first["pageCount"] == 3, first
     before = state()
+    width = before["objects"][0]["object"]["width"]
+    canvas.hover(position=at(width - 68, 27))
+    expect(canvas).to_have_attribute("title", "下一页")
+    canvas.click(position=at(width - 68, 27))
+    color(23, 145, 89)
+    assert media()[0]["page"] == 2
+    canvas.click(position=at(width - 144, 27))
+    color(31, 92, 207)
+    assert media()[0]["page"] == 1
     canvas.hover(position=at(150, 230))
     page.mouse.wheel(0, 3000)
     color(214, 66, 31)
@@ -244,6 +254,17 @@ def check(page, desktop):
                               ("旧款.ai", b"%!PS-Adobe-3.0", "无法预览，请用 AI 另存为 PDF 兼容文件")]:
         drop(name, data)
         wait("label=>drawn.has(label)", label)
+        if name.endswith(".xlsx"):
+            before = state()
+            y = before["objects"][0]["object"]["height"] - 22
+            canvas.hover(position=at(210, y))
+            expect(canvas).to_have_attribute("title", "归档")
+            canvas.click(position=at(210, y))
+            wait("()=>drawn.has('已归档')")
+            assert media()[0]["page"] == 2
+            canvas.click(position=at(70, y))
+            assert media()[0]["page"] == 1
+            assert state()["revision"] == before["revision"]
         if name.endswith(".docx"):
             canvas.hover(position=at(150, 230))
             page.mouse.wheel(0, 2500)

@@ -6,7 +6,7 @@ import {openProjectPreview,readPreviewBoard} from "../app/project-preview.ts";
 import {ShareFileScroll} from "../app/share-file-scroll.ts";
 import {EditInbox,ShareStream} from "../platform/share-stream.ts";
 import {commitCanvasFiles} from "../features/attachments.ts";
-import {fileFrame,filePreview,pageLayout,previewFormat,PREVIEW_MIN,projectPreviewButton} from "../features/file-preview.ts";
+import {fileFrame,filePreview,pageControls,pageLayout,pagePosition,previewFormat,PREVIEW_MIN,projectPreviewButton} from "../features/file-preview.ts";
 import {AssetVault} from "../features/image-assets.ts";
 import {delimitedRows,officePages} from "../platform/office-preview.ts";
 import {previewScale} from "../platform/preview-source.ts";
@@ -152,6 +152,40 @@ test("scrolling is bounded, page windows are constant-size and a single page fit
     assert(30000/aspect*scale<=2048&&30000*scale<=1536);
   }
   assert.throws(()=>previewScale(NaN,0,10));
+});
+
+test("pager targets tall pages and short slides without overlapping the download button",()=>{
+  const box={at:{x:0,y:0},width:410,height:288,rotation:0};
+  for(const aspect of [.1,.72,1.78,6]){
+    const source={aspect,count:7};
+    const initial=pageLayout(box,source,0);
+    const buttons=pageControls(box,source,initial);
+    assert.deepEqual(buttons.map(b=>b.key),["previous","next"]);
+    assert(buttons.every(b=>b.x>=0&&b.x+b.width<box.width-38&&b.y+b.height<0));
+    assert.equal(pageControls({...box,width:216},source,initial).length,0);
+    for(let page=0;page<source.count;page++){
+      const layout=pageLayout(box,source,pagePosition(initial,page));
+      assert.equal(layout.current,page);
+      if(layout.pageHeight>=box.height)assert(Math.abs(layout.top+page*layout.pitch)<1e-6);
+    }
+  }
+});
+
+test("worksheet tabs follow the current page and leave the scroll thumb above the tab strip",()=>{
+  const sheets=Array.from({length:9},(_,i)=>({name:"明细"+i,page:i*3}));
+  const source={count:27,aspect:720/488,sheets};
+  for(const width of [216,348,612]){
+    const box={at:{x:0,y:0},width,height:220,rotation:0};
+    const initial=pageLayout(box,source,0);
+    for(const [i,sheet] of sheets.entries()){
+      const layout=pageLayout(box,source,pagePosition(initial,sheet.page));
+      const tabs=pageControls(box,source,layout).filter(b=>typeof b.key==="number");
+      assert.equal(tabs.find(b=>b.active)?.label,sheet.name);
+      assert(tabs.every(b=>b.x>=0&&b.x+b.width<=width&&b.y>=layout.thumbY+layout.thumb-1e-6));
+      if(i>0)assert(tabs.some(b=>b.key===i-1));
+      if(i+1<sheets.length)assert(tabs.some(b=>b.key===i+1));
+    }
+  }
 });
 
 test("CSV and TSV keep quoted cells, Chinese, literal formulas and row numbers across pages",async()=>{

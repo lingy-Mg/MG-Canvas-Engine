@@ -2,7 +2,7 @@ import {tr} from "./i18n.ts";
 import {boxIntersectsRect,worldToLocal} from "../core/geometry.ts";
 import type {BoardDocument,Id} from "../core/document.ts";
 import type {Box,Point,Rect} from "../core/geometry.ts";
-import {clampScroll,pageLayout,previewFormat,type PreviewFormat} from "../features/file-preview.ts";
+import {clampScroll,pageControls,pageLayout,pagePosition,previewFormat,type FileHover,type PreviewFormat} from "../features/file-preview.ts";
 import type {AssetVault} from "../features/image-assets.ts";
 import type {PageBitmap,PreviewSource} from "../platform/preview-source.ts";
 import {openOfficePreview} from "../platform/office-preview.ts";
@@ -12,7 +12,7 @@ import type {DrawGroup,Scene} from "../scene/board.ts";
 export type FilePosition=Readonly<{id:Id;assetId:Id;position:number}>;
 type Entry={
   id:Id;assetId:Id;format:PreviewFormat;box:Box;position:number;controller:AbortController;
-  source?:PreviewSource;pages:Map<number,PageBitmap|null>;width:number;busy?:boolean;hover?:"preview"|"download";error?:string;projectLabel?:string;
+  source?:PreviewSource;pages:Map<number,PageBitmap|null>;width:number;busy?:boolean;hover?:FileHover;error?:string;projectLabel?:string;
 };
 type Hit={entry:Entry;layout:ReturnType<typeof pageLayout>;track:boolean;y:number};
 type Drag={id:number;type:string;current:Point;entry:Entry;start:Point;factor:number;position:number};
@@ -62,7 +62,7 @@ export class FilePreviews{
   constructor(refresh:()=>void){this.refresh=refresh;}
 
   private hovered?:Entry;
-  hover(id?:Id,action?:"preview"|"download"){
+  hover(id?:Id,action?:FileHover){
     const next=id?this.active.get(id):undefined;
     if(next===this.hovered&&(!next||next.hover===action))return;
     if(this.hovered)this.hovered.hover=undefined;
@@ -211,12 +211,26 @@ export class FilePreviews{
     }finally{clearTimeout(timeout);signal.removeEventListener("abort",stop!);}
   }
 
+  navigation(id:Id,point:Point){
+    const entry=this.active.get(id);
+    if(!entry?.source||entry.source.count<2)return;
+    const {box,source}=entry,{x,y}=worldToLocal(point,box);
+    if(y>=0&&y<box.height-32)return;
+    const layout=pageLayout(box,source,entry.position);
+    const button=pageControls(box,source,layout).find(b=>x>=b.x&&x<b.x+b.width&&y>=b.y&&y<b.y+b.height);
+    if(!button||button.page<0||button.page>=source.count)return;
+    const {key,page,label}=button;
+    return {id,hover:key,hint:label??(key==="previous"?tr("上一页"):tr("下一页")),run:()=>{
+      if(this.active.get(id)===entry&&source===entry.source)this.scroll(entry,pagePosition(layout,page));
+    }};
+  }
   hit(group:DrawGroup|undefined,point:Point):Hit|undefined{
     const box=group?.filePreview,entry=group&&this.active.get(group.id);
     if(!box||!entry?.source||entry.source.count<=1)return;
     const {x,y}=worldToLocal(point,box);
     if(x<0||x>box.width||y<0||y>box.height)return;
     const layout=pageLayout(box,entry.source,entry.position);
+    if(y>=layout.height)return;
     return {entry,layout,track:x>=layout.available,y};
   }
   private scroll(entry:Entry,ratio:number){
@@ -231,7 +245,7 @@ export class FilePreviews{
   wheel(hit:Hit,delta:number){this.scroll(hit.entry,hit.entry.position+delta/hit.layout.range);}
   begin(hit:Hit,id:number,type:string,point:Point,zoom:number){
     const {entry,layout,track,y}=hit;
-    const travel=entry.box.height-layout.thumb;
+    const travel=layout.height-layout.thumb;
     if(track&&(y<layout.thumbY||y>layout.thumbY+layout.thumb))this.scroll(entry,(y-layout.thumb/2)/travel);
     this.drag={id,type,current:point,entry,start:point,position:entry.position,factor:(track?1/travel:-1/layout.range)/zoom};
   }

@@ -167,5 +167,9 @@ export async function openOfficePreview(format:OfficeFormat,bytes:Uint8Array,sig
   signal.throwIfAborted();
   if(!pages.length)throw new Error();
   const aspect={paper:600/840,slide:800/450,grid:720/488}[pages[0].kind];
-  return {count:pages.length,aspect,render:(index,width)=>drawOfficePage(pages[index],width,aspect,signal)};
+  const sheets:{name:string;page:number}[]=[];
+  if(format==="xlsx")pages.forEach((page,index)=>{
+    if(page.kind==="grid"&&page.title!==sheets.at(-1)?.name)sheets.push({name:page.title,page:index});
+  });
+  return {count:pages.length,aspect,sheets,render:(index,width)=>drawOfficePage(pages[index],width,aspect,signal,format,index)};
 }

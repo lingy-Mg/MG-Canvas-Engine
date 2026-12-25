@@ -118,25 +118,26 @@ export function showProjectViewer(root:HTMLElement,file:AttachmentObject,origina
   plus.onclick=()=>magnify({x:width/2,y:height/2},1.25);
   fit.onclick=()=>{current().camera=undefined;refresh();};
   // Follow a single stationary tap only. A drag or pinch over an attachment is navigation.
-  const childAt=(event:PointerEvent)=>{
-    if(!board?.children.size)return;
+  const actionAt=(event:PointerEvent)=>{
+    if(!board)return;
     const rect=canvas.getBoundingClientRect(),at=camera();
     const point=screenToWorld({x:event.clientX-rect.left,y:event.clientY-rect.top},at);
     const hit=hitDetail(board.scene,point,0,at.zoom);
-    return hit&&board.children.get(hit.group.id);
+    if(!hit)return;
+    const {id}=hit.group;
+    return board.children.has(id)?{run:()=>enter(id)}:files.navigation(id,point);
   };
   let tap:PointerEvent|undefined;
   canvas.onpointerdown=event=>{tap=event.isPrimary&&event.button===0?event:undefined;};
   canvas.onpointermove=event=>{
     if(tap&&Math.hypot(event.clientX-tap.clientX,event.clientY-tap.clientY)>5)tap=undefined;
-    canvas.style.cursor=!event.buttons&&childAt(event)?"pointer":"";
+    canvas.style.cursor=!event.buttons&&actionAt(event)?"pointer":"";
   };
   canvas.onpointercancel=()=>{tap=undefined;};
   canvas.onpointerup=event=>{
     const start=tap;tap=undefined;
     if(start?.pointerId!==event.pointerId||Math.hypot(event.clientX-start.clientX,event.clientY-start.clientY)>5)return;
-    const child=childAt(event);
-    if(child)enter(child.id);
+    actionAt(event)?.run();
   };
   dialog.oncancel=event=>{event.preventDefault();up();};
   dialog.onkeydown=event=>{

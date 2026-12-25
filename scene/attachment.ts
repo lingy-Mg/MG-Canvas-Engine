@@ -2,7 +2,7 @@ import type {AttachmentObject} from "../core/document.ts";
 import type {Box} from "../core/geometry.ts";
 import {orientChild} from "../core/similarity.ts";
 import {attachmentSizeLabel} from "../features/attachments.ts";
-import {FILE_HEADER,filePreview,fileStyle,projectPreviewButton,type PreviewFormat} from "../features/file-preview.ts";
+import {FILE_HEADER,filePreview,fileStyle,pagerWidth,projectPreviewButton,type PreviewFormat} from "../features/file-preview.ts";
 import {textRows} from "../features/text-layout.ts";
 import type {Primitive} from "./board.ts";
 
@@ -29,7 +29,8 @@ export function attachmentHeader(items:Primitive[],item:AttachmentObject,preview
     items.push({kind:"box",box:preview.box,shape:"rect",radius:9,fill:"#f1f4f8",darkFill:"#181e27",stroke:"transparent"},
       {kind:"text",at:point(item.width/2,FILE_HEADER+preview.box.height/2),text:label,color,darkColor:"#ccd6e5",size:16,weight:600,align:"center"});
   }
-  const right=(nested&&preview?preview.box.at.x+projectPreviewButton(preview.box).x:download.at.x)-item.at.x;
+  const pager=preview&&!nested?pagerWidth(preview.box):0;
+  const right=(nested&&preview?preview.box.at.x+projectPreviewButton(preview.box).x:download.at.x-pager)-item.at.x;
   const icon=height>=40&&right>=106;
   if(icon&&nested){
     // Two overlapping canvases carry the smile and rays of the app mark.
@@ -63,7 +64,7 @@ export function attachmentHeader(items:Primitive[],item:AttachmentObject,preview
   items.push({kind:"text",at:meta,text:label,color,darkColor:nested?"#ffb275":"#c0d4ec",
     size:Math.min(11,height*.23),weight:700,align:"left",maxWidth:space});
   const offset=Math.max(26,label.length*8+5);
-  const sizeSpace=space-offset-(preview&&!nested?Math.min(78,item.width-196):0);
+  const sizeSpace=space-offset-(preview&&!nested&&!pager?Math.min(78,item.width-196):0);
   if(sizeSpace>=44)items.push({kind:"text",at:{x:meta.x+offset,y:meta.y},text:"·  "+attachmentSizeLabel(bytes),
     color:"#647184",darkColor:"#b4bfd0",size:Math.min(11,height*.23),weight:500,align:"left",maxWidth:sizeSpace});
   items.push({kind:"box",box:download,shape:"rect",radius:9,fill:nested?"#ffeddc":"#eff3f8",darkFill:nested?"#543728":"#343f50",stroke:"transparent"});

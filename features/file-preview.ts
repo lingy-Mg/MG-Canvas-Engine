@@ -45,12 +45,17 @@ export function projectPreviewButton(box:Box){
   return {x:box.width-46-width,y:-44,width,height:34};
 }
 
-export type PageInfo=Readonly<{count:number;aspect:number}>;
+export type PageInfo=Readonly<{count:number;aspect:number;sheets?:readonly {name:string;page:number}[]}>;
+export type FileHover="preview"|"download"|"previous"|"next"|number;
+
+/** Header space reserved before the reader knows the page count. */
+export function pagerWidth(box:Box){return box.width>=300?116:0;}
 export const clampScroll=(value:number)=>Math.max(0,Math.min(1,value));
 
 /** Use a constant page pitch so even a very long PDF only needs the visible pages decoded. */
-export function pageLayout(box:Box,{count,aspect}:PageInfo,position:number){
-  const {width,height}=box,gap=8,track=count>1?14:0;
+export function pageLayout(box:Box,{count,aspect,sheets}:PageInfo,position:number){
+  const {width}=box,gap=8,track=count>1?14:0;
+  const tabHeight=sheets&&sheets.length>1?32:0,height=box.height-tabHeight;
   const available=width-track;
   const pageHeight=count>1?Math.max(height*.55,Math.min(available/aspect,3*height)):Math.min(height,available/aspect);
   const pitch=pageHeight+gap,total=count*pitch-gap;
@@ -59,5 +64,34 @@ export function pageLayout(box:Box,{count,aspect}:PageInfo,position:number){
   const first=Math.floor(offset/pitch),last=Math.min(count-1,Math.floor((height+offset)/pitch));
   const thumb=Math.max(28,height*height/Math.max(total,height));
   const current=Math.max(first,Math.min(last,Math.floor((height/2-top)/pitch)));
-  return {available,pageHeight,pitch,range,top,first,last,current,track,thumb,thumbY:(height-thumb)*clampScroll(position)};
+  return {height,tabHeight,available,pageHeight,pitch,range,top,first,last,current,track,thumb,thumbY:(height-thumb)*clampScroll(position)};
+}
+
+type NavigationButton={key:"previous"|"next"|number;x:number;y:number;width:number;height:number;page:number;label?:string;active?:boolean};
+export function pageControls(box:Box,source:PageInfo,layout:ReturnType<typeof pageLayout>){
+  const buttons:NavigationButton[]=[],{current,tabHeight,height}=layout;
+  const width=pagerWidth(box);
+  if(width&&source.count>1){
+    const right=box.width-46;
+    buttons.push({key:"previous",x:right-width+8,y:-44,width:32,height:34,page:current-1},
+      {key:"next",x:right-32,y:-44,width:32,height:34,page:current+1});
+  }
+  const sheets=source.sheets;
+  if(tabHeight&&sheets){
+    const selected=sheets.findLastIndex(sheet=>sheet.page<=current);
+    const count=Math.min(5,Math.max(3,Math.floor(box.width/100)),sheets.length);
+    const first=Math.max(0,Math.min(selected-Math.floor(count/2),sheets.length-count));
+    const step=Math.min(144,(box.width-8)/count);
+    for(let i=0;i<count;i++){
+      const key=first+i,{name,page}=sheets[key];
+      buttons.push({key,page,x:4+i*step,y:height,width:step,height:tabHeight,label:name,active:key===selected});
+    }
+  }
+  return buttons;
+}
+
+/** Start tall pages at their top edge and center short slides in the viewport. */
+export function pagePosition(layout:ReturnType<typeof pageLayout>,page:number){
+  const {pitch,pageHeight,height,range}=layout;
+  return range?clampScroll((page*pitch-Math.max(0,(height-pageHeight)/2))/range):0;
 }
