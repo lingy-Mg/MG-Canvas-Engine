@@ -282,6 +282,16 @@ const FieldControl=memo(function FieldControl({item,surface}:FieldProps){
   const label=item.label;
   switch(item.id){
     case "theme":return <Appearance/>;
+    case "marquee":return <Choice id="marquee-mode" label={label} hint={item.hint}>
+      <option value="intersect">{tr("相交选中（默认）")}</option>
+      <option value="contain">{tr("完全包含")}</option>
+      <option value="center">{tr("中心点包含")}</option>
+      <option value="direction">{tr("按拖动方向判定")}</option>
+    </Choice>;
+    case "flowDirection":return <Choice id="flow-creation-direction" label={label} hint={item.hint}>
+      <option value="default">{tr("默认")}</option>
+      <option value="pointer">{tr("鼠标朝向")}</option>
+    </Choice>;
     case "groupClick":return <Choice id="group-double-click" label={label}>
       <option value="isolate">{tr("进入隔离（默认）")}</option>
       <option value="direct">{tr("直接选中元素，保留全画布")}</option>

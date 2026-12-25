@@ -1,4 +1,5 @@
 import type {WorkspaceUI} from "./react/workspace-ui.ts";
+import type {MarqueeMode} from "../session/editor.ts";
 import type {CanvasBackground} from "../platform/theme.ts";
 import {backgrounds,noteStyles,type NoteStyle} from "./settings-catalog.ts";
 
@@ -60,6 +61,21 @@ export function bindNoteStyle(ui:WorkspaceUI,signal:AbortSignal,apply:(style:Not
       apply(style);
     });
   for(const [mode] of noteStyles)ui.on("note-style-"+mode,"change",()=>pref.set(mode));
+}
+
+export function bindSelectionPreferences(ui:WorkspaceUI,signal:AbortSignal){
+  function choice<T extends string>(id:string,decode:(raw:string|null)=>T){
+    const pref=preference(signal,"mg-canvas:workspace-"+id,decode,String,value=>ui.patch(id,{value}));
+    ui.on(id,"change",event=>pref.set(decode((event.target as HTMLSelectElement).value)));
+    return pref;
+  }
+  const marquee=choice<MarqueeMode>("marquee-mode",raw=>
+    raw==="contain"||raw==="center"||raw==="direction"?raw:"intersect");
+  const direction=choice("flow-creation-direction",raw=>raw==="default"?"default":"pointer");
+  return {
+    marqueeMode:():MarqueeMode=>ui.lite()?"intersect":marquee.value,
+    followPointer:()=>ui.lite()||direction.value==="pointer",
+  };
 }
 
 export function bindGroupIsolationPreferences(ui:WorkspaceUI,signal:AbortSignal,refresh:()=>void){

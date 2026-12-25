@@ -1,12 +1,13 @@
 import type { BoardDocument,BoardObject,Connector,Id } from "../core/document.ts";
 import {rememberEmptyConnections} from "../core/connection-index.ts";
+import {flowGroupOf,groupUnit,insideGroup,selectionGroupOf} from "../core/flow-groups.ts";
 import {Dependencies} from "../features/interaction-dependencies.ts";
 import {isTaskSource} from "../features/task-view.ts";
 import {formulaRevision} from "../platform/formulas.ts";
 import type { Rect } from "../core/geometry.ts";
 import {gridPoint} from "../core/geometry.ts";
 import type { ChangeSet } from "../core/history.ts";
-import { alignmentBounds,mergeBounds,projectGeometry,sectionsBehind } from "./board.ts";
+import { alignmentBounds,marqueeBounds,marqueeHit,mergeBounds,projectGeometry,sectionsBehind,type MarqueeRule } from "./board.ts";
 import {connectorLabelPlacements,hasConnectorLabel,labelIndexBounds,placeConnectorLabels} from "./connector-labels.ts";
 import {DragAlignment} from "../session/drag-alignment.ts";
 import {ResizeAlignment} from "../session/resize-alignment.ts";
@@ -370,6 +371,31 @@ export class SceneProjection {
       if(group)result=mergeBounds(result,group.bounds);
     }
     return result;
+  }
+  marquee(area:Rect,topics:Map<Id,Set<Id>>,rule:MarqueeRule,scope?:Id,patch:ReadonlyMap<Id,DrawGroup>=EMPTY){
+    const doc=this.doc,near=this.query(area,patch);
+    const visible=scope?near.filter(item=>insideGroup(doc,item.id,scope)):near;
+    if(!doc.flowGroups||rule==="intersect")return marqueeHit(visible,area,topics,rule);
+
+    // A group's center can lie in the gap between members, outside the spatial query.
+    const groups=new Set<Id>();
+    if(rule==="center"){
+      for(const id of Object.keys(doc.flowGroups.members))if(flowGroupOf(doc,id)===scope)groups.add(id);
+    }
+    const singles=visible.filter(item=>{
+      const group=selectionGroupOf(doc,item.id,scope);
+      if(group)groups.add(group);
+      return !group;
+    });
+    const hits=marqueeHit(singles,area,topics,rule);
+    for(const group of groups){
+      const ids=groupUnit(doc,group),bounds=this.selectedBounds(ids,patch);
+      if(!bounds||!marqueeBounds(area,bounds,rule))continue;
+      // The session expands one visible member to the unit and applies its locks.
+      const first=ids.find(id=>this.group(id,patch));
+      if(first)hits.push(first);
+    }
+    return hits.sort((a,b)=>this.paintOrder(a)-this.paintOrder(b));
   }
   all(patch:ReadonlyMap<Id,DrawGroup>=EMPTY):Scene{
     const scene=this.ordered??=sectionsBehind(this.doc.order.flatMap(id=>{const group=this.identity.get(id);return group&&!this.hidden.has(id)?[group]:[];}));

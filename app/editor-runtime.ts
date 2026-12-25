@@ -33,7 +33,7 @@ import {readComponentDock} from "./component-dock.ts";
 import {desktopPanelSession} from "./desktop-panels.ts";
 import {readLayout} from "./desktop-layout.ts";
 import {desktopLayoutController} from "./desktop-layout-controller.ts";
-import {bindCanvasBackground,bindCanvasSwitch,bindGroupIsolationPreferences,bindNoteStyle} from "./canvas-preferences.ts";
+import {bindCanvasBackground,bindCanvasSwitch,bindGroupIsolationPreferences,bindNoteStyle,bindSelectionPreferences} from "./canvas-preferences.ts";
 import {themes} from "./settings-catalog.ts";
 import {drawingTheme,drawingThemes} from "../renderers/drawing-theme.ts";
 import {prepareWriting,refreshWriting,writingState} from "./handwriting.ts";
@@ -104,7 +104,7 @@ import { attachmentDownloadBox,flowLabelBox, hitDetail, marqueeHit, mergeBounds,
 import {darkFlowPaint} from "../scene/flow-palette.ts";
 import {PointerFeedback,hitOutline,type HoverOutline} from "../renderers/canvas2d/pointer-feedback.ts";
 import {textFrame} from "../features/plain-text.ts";
-import type { DrawGroup,SceneHit } from "../scene/board.ts";
+import type { DrawGroup,MarqueeRule,SceneHit } from "../scene/board.ts";
 import {buildScene,groupBounds,projectGeometry} from "../scene/board.ts";
 import {hitMatrix} from "../scene/matrix-picks.ts";
 import type {MatrixTarget} from "../scene/matrix-picks.ts";
@@ -681,6 +681,8 @@ function syncSnapping(){
   editor.setSnapping(snapMoves,snapGrid?ui.canvasBackground.read():"none");
   if(mounted){updateChrome();paintPlacement();}
 }
+const selectionPreferences=bindSelectionPreferences(ui,lifetime.signal);
+editor.marqueeMode=selectionPreferences.marqueeMode;
 const groupPreferences=bindGroupIsolationPreferences(ui,lifetime.signal,()=>{
   if(mounted){updateChrome();if(editor.editingGroup)assetPaintChanged();}
 });
@@ -2251,9 +2253,8 @@ function displayPatch(){
   updateScene();
   return scenePatch;
 }
-function hitCanvasMarquee(box:Rect,topics:Map<Id,Set<Id>>){
-  const patch=displayPatch();
-  return marqueeHit(inScope(projector.query(box,patch)),box,topics);
+function hitCanvasMarquee(box:Rect,topics:Map<Id,Set<Id>>,rule:MarqueeRule){
+  return projector.marquee(box,topics,rule,editor.editingGroup,displayPatch());
 }
 function visibleScene(selected:readonly string[],patch?:ReadonlyMap<Id,DrawGroup>){
   const rect=rectBetween(screenToWorld({x:-32,y:-32},editor.camera),screenToWorld({x:width+32,y:height+32},editor.camera));
@@ -5527,7 +5528,7 @@ listen(document,"keydown",event=>{
       if(item?.kind==="shape"&&action==="downstream"&&!isCard(item)&&!isComponentOrGantt(item)){
         if(event.repeat){event.preventDefault();return;}
         updateScene();
-        const pointer=pastePointer?.generation===editor.generation?pastePointer.point:undefined;
+        const pointer=selectionPreferences.followPointer()&&pastePointer?.generation===editor.generation?pastePointer.point:undefined;
         const center=worldToScreen({x:item.at.x+item.width/2,y:item.at.y+item.height/2},editor.camera);
         const cursor=pointer&&Math.hypot(pointer.x-center.x,pointer.y-center.y)>1?screenToWorld(pointer,editor.camera):undefined;
         const line=addDownstream(editor,item,area=>projector.query(area).some(group=>!group.section&&objectById(editor.doc,group.id)?.kind!=="connector"),cursor);

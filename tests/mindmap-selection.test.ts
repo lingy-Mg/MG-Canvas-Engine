@@ -29,7 +29,7 @@ function setup(){
   function marquee(rect:Rect,shift=false){
     const a=screen(rect.min),b=screen(rect.max);
     e.down(1,"mouse",a,undefined,false,shift);e.move(1,b);
-    e.up(1,b,(bounds,ranges)=>{mind.reset();return marqueeHit(buildScene(e.doc),bounds,ranges);});
+    e.up(1,b,(bounds,ranges,rule)=>{mind.reset();return marqueeHit(buildScene(e.doc),bounds,ranges,rule);});
   }
   return {e,mind,vault,current,screen,marquee};
 }
@@ -37,6 +37,19 @@ function center(map:MindMap,id:string){
   const b=topicBox(map,id)!.box;return point(b.at.x+b.width/2,b.at.y+b.height/2);
 }
 function paint(map:MindMap,id:string,theme:WorkspaceTheme="light"){const row=topicBox(map,id)!;return topicPaint(map,row.topic,row,theme);}
+
+test("marquee tests individual topic bounds until the entire visible map is enclosed",()=>{
+  const {e,current,marquee}=setup(),map=current(),at=center(map,"child-a");
+  const probe={min:point(at.x-5,at.y-5),max:point(at.x+5,at.y+5)};
+  e.marqueeMode=()=>"contain";
+  marquee(probe);assert.deepEqual(e.selectedIds,[]);
+  marquee(boxBounds(topicBox(map,"child-a")!.box));
+  assert.deepEqual([...e.selectedTopics.get(map.id)!],["child-a"]);
+  e.marqueeMode=()=>"center";
+  marquee(probe);assert.deepEqual([...e.selectedTopics.get(map.id)!],["child-a"]);
+  marquee(buildScene(e.doc).find(item=>item.id===map.id)!.bounds,true);
+  assert.deepEqual(e.selectedIds,[map.id]);assert.equal(e.selectedTopics.size,0);
+});
 
 test("marquee intersects node frames just like flow shapes and a drag from a selected branch never translates its map",()=>{
   const {e,mind,current,screen,marquee}=setup(),map=current();

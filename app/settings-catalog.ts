@@ -47,6 +47,10 @@ const catalog=localized(()=>([
       {id:"avoidance",label:tr("对象自动避让"),terms:"碰撞 防重叠 挤开 膨胀 留白",hint:tr("移动、放大或展开内容时，附近的对象会平滑让开。锁定对象保持原位。")},
       {id:"placement",label:tr("放置预览"),terms:"浅淡 标准 清晰 关闭 透明度",hint:tr("调整新元素跟随指针移动时的预览效果。")},
     ]},
+    {title:tr("选择与创建"),items:[
+      {id:"marquee",label:tr("框选判定"),terms:"相交选中 完全包含 中心点包含 按拖动方向判定 框选 CAD marquee crossing enclosure center direction",hint:tr("按方向框选时，向右拖用蓝色实线框，须完整框住。向左拖用绿色虚线框，相交即选中。")},
+      {id:"flowDirection",label:tr("流程图创建方向"),terms:"鼠标朝向 后续节点 下游 Tab flowchart pointer",hint:tr("按 Tab 创建后续节点时，选「默认」优先向右创建，选「鼠标朝向」优先朝指针所在的一侧创建。")},
+    ]},
     {title:tr("分组隔离"),items:[
       {id:"groupClick",label:tr("双击分组时"),terms:"进入隔离 直接选中元素 保留全画布 编辑分组 group isolation"},
       {id:"outsideOpacity",label:tr("组外不透明度"),terms:"隔离 淡化 透明度 opacity"},

@@ -1,7 +1,7 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {visibleSettings,settingsFor,type SettingsSurface} from "../app/settings-catalog.ts";
-import {bindCanvasBackground,bindCanvasSwitch,bindGroupIsolationPreferences,bindNoteStyle} from "../app/canvas-preferences.ts";
+import {bindCanvasBackground,bindCanvasSwitch,bindGroupIsolationPreferences,bindNoteStyle,bindSelectionPreferences} from "../app/canvas-preferences.ts";
 import {WorkspaceUI} from "../app/react/workspace-ui.ts";
 
 function results(surface:SettingsSurface,query=""):string[]{
@@ -16,6 +16,8 @@ test("settings expose only the controls available on the current surface",()=>{
     assert.equal(new Set(ids).size,ids.length);
     assert.equal(ids.includes("navigation"),surface==="android");
     assert.deepEqual(results(surface,"分组隔离"),["groupClick","outsideOpacity"]);
+    assert.deepEqual(results(surface,"框选 方向"),["marquee"]);
+    assert.deepEqual(results(surface,"鼠标朝向"),["flowDirection"]);
     assert.deepEqual(results(surface,"默认字体"),["defaultFont"]);
     for(const word of ["备注样式","无框旁注","悬浮卡片","floating card"])
       assert.deepEqual(results(surface,word),["noteStyle"]);
@@ -46,7 +48,7 @@ test("settings expose only the controls available on the current surface",()=>{
 
 test("search matches labels, aliases, option names and combined terms across categories",()=>{
   for(const [query,expected] of [
-    ["默认",["drawingTheme","defaultFont","styles","name"]],[" 共享  默认 ",["name"]],["触控板",["wheel"]],["笔压",["pressure"]],
+    ["默认",["drawingTheme","flowDirection","defaultFont","styles","name"]],[" 共享  默认 ",["name"]],["触控板",["wheel"]],["笔压",["pressure"]],
     [" LaTeX  公式 ",["latex"]],["Ｆｐｓ",["performance"]],["跟随系统",["theme","motion"]],["桌面 保存",["saveMode"]],
     ["后台 预热",["prewarm"]],["快速启动",["prewarm"]],["橙色分支",["icons"]],["没有这个选项",[]],
     ["监听 外部",["watchExternalChanges"]],["文件变化",["watchExternalChanges"]],
@@ -63,7 +65,7 @@ test("settings reuse the index and only reveal the requested groups",()=>{
   const saving=visibleSettings(pages,"save","");
   assert.deepEqual([...saving.items],["saveMode","drafts"]);
   assert.deepEqual([...saving.groups].map(group=>group.title),["自动保存","恢复未命名画板"]);
-  assert.deepEqual([...visibleSettings(pages,"canvas","默认").pages],["canvas","creation","share"]);
+  assert.deepEqual([...visibleSettings(pages,"canvas","默认").pages],["canvas","interaction","creation","share"]);
 });
 
 test("canvas preferences restore legacy values, sync without echo and tolerate unavailable storage",()=>{
@@ -80,6 +82,20 @@ test("canvas preferences restore legacy values, sync without echo and tolerate u
   const patterns:string[]=[];
   Object.defineProperty(globalThis,"window",{configurable:true,value:host});
   try{
+    const selectionLifetime=new AbortController();
+    const selection=bindSelectionPreferences(ui,selectionLifetime.signal);
+    ui.mode.set("pro");
+    assert.equal(selection.marqueeMode(),"intersect");assert(selection.followPointer());
+    const marqueeKey="mg-canvas:workspace-marquee-mode",flowKey="mg-canvas:workspace-flow-creation-direction";
+    storage(marqueeKey,"direction");storage(flowKey,"default");
+    assert.equal(selection.marqueeMode(),"direction");assert(!selection.followPointer());
+    ui.mode.set("lite");
+    assert.equal(selection.marqueeMode(),"intersect");assert(selection.followPointer());
+    ui.mode.set("pro");
+    assert.equal(selection.marqueeMode(),"direction");assert(!selection.followPointer());
+    storage(marqueeKey,"obsolete");storage(flowKey,"invalid");
+    assert.equal(selection.marqueeMode(),"intersect");assert(selection.followPointer());
+    selectionLifetime.abort();
     const groups=bindGroupIsolationPreferences(ui,lifetime.signal,()=>{});
     assert.deepEqual(groups.value,{doubleClick:"isolate",outsideOpacity:25});
     const mode="mg-canvas:workspace-group-double-click",opacity="mg-canvas:workspace-group-outside-opacity";

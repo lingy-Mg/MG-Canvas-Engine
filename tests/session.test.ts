@@ -7,6 +7,8 @@ import type { DocumentStore } from "../platform/store.ts";
 import { parseDocument } from "../core/document.ts";
 import { rectBetween, screenToWorld, worldToScreen, ZOOM } from "../core/geometry.ts";
 import { mixed } from "./fixtures/mixed.ts";
+import {SceneProjection} from "../scene/projector.ts";
+import type {MarqueeRule} from "../scene/board.ts";
 
 const p=(x:number,y:number)=>({x,y});
 const camera={ offset:p(0,0),zoom:1 };
@@ -232,6 +234,41 @@ test("Shift-click toggles objects and a plain click reduces selection without hi
   click(undefined,true);assert.deepEqual(e.selectedIds,["map-a"]);
   click(undefined);assert.deepEqual(e.selectedIds,[]);
   assert.equal(e.history.revision,0);
+});
+
+test("directional selection reverses during a gesture, including a final reversal on release",()=>{
+  const e=new EditorSession(mixed,{offset:p(260,240),zoom:1.8}),scene=new SceneProjection(e.doc);
+  const hit=scene.marquee.bind(scene),screen=(x:number,y:number)=>worldToScreen(p(x,y),e.camera);
+  e.marqueeMode=()=>"direction";e.select("map-b");
+  e.down(1,"mouse",screen(-120,-65),undefined,false,true);
+  e.move(1,screen(-40,25));
+  assert.equal(e.marquee?.rule,"contain");assert.deepEqual(e.marqueeSelection(hit)?.ids,["map-b"]);
+  e.move(1,screen(-200,25));
+  assert.equal(e.marquee?.rule,"intersect");assert.deepEqual(e.marqueeSelection(hit)?.ids,["map-b","shape-start"]);
+  e.up(1,screen(-40,25),hit);assert.deepEqual(e.selectedIds,["map-b"]);
+  assert.equal(e.history.revision,0);
+});
+
+test("group enclosure and center use the visible unit even across empty space and respect isolation and locks",()=>{
+  const e=new EditorSession(mixed,camera);
+  e.selectObjects(["shape-start","note"]);assert(e.groupSelection());
+  const scene=new SceneProjection(e.doc),unit=scene.selectedBounds(e.selectedIds)!;
+  const hit=(box:typeof unit,topics:Map<string,Set<string>>,rule:MarqueeRule)=>scene.marquee(box,topics,rule,e.editingGroup);
+  function drag(a:typeof unit.min,b:typeof unit.max){
+    e.down(1,"mouse",a,undefined,false);e.move(1,b);
+    const preview=e.marqueeSelection(hit)!.ids;
+    e.up(1,b,hit);assert.deepEqual(e.selectedIds,preview);return e.selectedIds;
+  }
+  e.marqueeMode=()=>"contain";
+  assert.deepEqual(drag(p(-185,-45),p(-55,21)),[]);
+  assert.deepEqual(drag(unit.min,unit.max),["shape-start","note"]);
+  e.marqueeMode=()=>"center";
+  const y=(unit.min.y+unit.max.y)/2;
+  assert.deepEqual(drag(p(-85,y-5),p(-75,y+5)),["shape-start","note"]);
+  assert(e.enterGroup("shape-start"));
+  assert.deepEqual(drag(p(-130,-20),p(-110,0)),["shape-start"]);
+  assert(e.leaveGroup());assert(e.setBoardLocks(["note"],true));
+  assert.deepEqual(drag(p(-85,y-5),p(-75,y+5)),[]);
 });
 
 test("camera-normalized marquee intersects geometry, supports additive selection and cancels without ghost selection",()=>{

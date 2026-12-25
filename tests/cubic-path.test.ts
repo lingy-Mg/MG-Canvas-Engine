@@ -45,6 +45,9 @@ test("open cubic extrema bound the rendered arch, stroke and marquee hit the arc
   assert.equal(hitTest(scene,p(50,0),0),undefined);assert.equal(hitTest(scene,p(50,92),1),undefined);
   assert.deepEqual(marqueeHit(scene,rect(49,74,2,2)),["line"]);assert.deepEqual(marqueeHit(scene,rect(47,6,6,3)),[]);
   assert.deepEqual(marqueeHit(scene,rect(40,76.01,20,.5)),[]);
+  assert.deepEqual(marqueeHit(scene,rect(0,0,100,75),new Map(),"contain"),[]);
+  assert.deepEqual(marqueeHit(scene,scene[0].bounds,new Map(),"contain"),["line"]);
+  assert.deepEqual(marqueeHit(scene,rect(49,37,2,2),new Map(),"center"),["line"]);
 });
 test("closing cubic uses the last-to-first anchors, even-odd curved fill and transparent marquee boundaries",()=>{
   const triangle:VectorPath={...straight,closed:true,fill:"#225588",vertices:[p(0,0),p(50,-40),p(100,0)],curves:{2:{out:p(0,100),in:p(0,100)}}};

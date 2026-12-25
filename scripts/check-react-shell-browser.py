@@ -311,7 +311,7 @@ def check_compact(page, entry, screenshots):
     expect(page.locator("#object-avoidance")).to_be_focused()
     page.keyboard.press("Tab")
     expect(page.locator("#placement-level")).to_be_focused()
-    for selector in ("#group-double-click", "#group-outside-opacity", "#reduce-motion"):
+    for selector in ("#marquee-mode", "#flow-creation-direction", "#group-double-click", "#group-outside-opacity", "#reduce-motion"):
         page.keyboard.press("Tab")
         expect(page.locator(selector)).to_be_focused()
     page.keyboard.press("Tab")

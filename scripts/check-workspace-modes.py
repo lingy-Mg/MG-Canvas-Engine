@@ -131,7 +131,7 @@ def check_switch(page, desktop):
     expect(panel).to_have_count(0)
     expect(settings.locator("#theme-dark")).to_be_checked()
     expect(settings.locator("#switch-workspace-mode")).to_be_in_viewport()
-    sections = {"appearance": 4, "canvas": 3, "interaction": 9, "creation": 8}
+    sections = {"appearance": 4, "canvas": 3, "interaction": 11, "creation": 8}
     if desktop:
         sections.update(project=7, save=2, share=1)
     nav = settings.locator("[data-settings-page]")
@@ -176,6 +176,49 @@ def check_switch(page, desktop):
     page.set_viewport_size({"width": 1200, "height": 760})
 
 
+def check_selection_preferences(page):
+    canvas = page.locator("#canvas")
+    source = objects(page)[-1]
+    change(page, "pro")
+
+    def preferences(mode, direction):
+        page.locator("#desktop-settings-open").click()
+        page.locator("[data-settings-page=interaction]").click()
+        page.locator("#marquee-mode").select_option(mode)
+        page.locator("#flow-creation-direction").select_option(direction)
+        page.keyboard.press("Escape")
+
+    def drag(start, end, selected):
+        page.mouse.move(start, 390)
+        page.mouse.down()
+        page.mouse.move(end, 530, steps=5)
+        page.mouse.up()
+        assert read(page)["selection"]["ids"] == ([source["id"]] if selected else [])
+
+    def downstream(port):
+        page.mouse.move(120, 460)
+        canvas.press("Tab")
+        link = next(obj for obj in objects(page) if obj["kind"] == "connector")
+        assert link["from"]["portId"] == port, link
+        canvas.press("Control+z")
+
+    preferences("direction", "default")
+    drag(212, 315, False)
+    drag(468, 365, True)
+    downstream("east")
+    preferences("center", "pointer")
+    drag(212, 315, False)
+    drag(212, 355, True)
+    downstream("west")
+    preferences("contain", "default")
+    drag(468, 325, False)
+    drag(468, 212, True)
+    change(page, "lite")
+    drag(212, 315, True)
+    downstream("west")
+    page.mouse.click(340, 460)
+
+
 def check_drawing(page):
     canvas = page.locator("#canvas")
     toolbar = page.locator("#text-format-bar")
@@ -183,6 +226,7 @@ def check_drawing(page):
     page.mouse.click(340, 460)
     page.keyboard.insert_text("准备")
     page.keyboard.press("Enter")
+    check_selection_preferences(page)
     expect(toolbar).to_be_visible()
     toolbar.get_by_text("菱形", exact=True).click()
     node = objects(page)[-1]

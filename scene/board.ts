@@ -555,7 +555,14 @@ function segmentIntersectsRect(a:Point,b:Point,r:Bounds):boolean {
   return true;
 }
 function corners(r:Bounds):Point[]{return [r.min,point(r.max.x,r.min.y),r.max,point(r.min.x,r.max.y)];}
-export function marqueeHit(scene:Scene, world:Bounds,topics?:Map<Id,Set<Id>>):Id[]{
+export type MarqueeRule="intersect"|"contain"|"center";
+export function marqueeBounds(area:Bounds,bounds:Bounds,rule:MarqueeRule):boolean{
+  if(rule==="intersect")return overlaps(area,bounds);
+  const {min,max}=bounds;
+  if(rule==="center")return contains(area,point((min.x+max.x)/2,(min.y+max.y)/2),1e-7);
+  return contains(area,min,1e-7)&&contains(area,max,1e-7);
+}
+export function marqueeHit(scene:Scene, world:Bounds,topics?:Map<Id,Set<Id>>,rule:MarqueeRule="intersect"):Id[]{
   return scene.filter(group=>{
     if(!overlaps(group.bounds,world))return false;
     if(group.section)return contains(world,group.bounds.min)&&contains(world,group.bounds.max);
@@ -564,16 +571,17 @@ export function marqueeHit(scene:Scene, world:Bounds,topics?:Map<Id,Set<Id>>):Id
     if(topics&&source.topicIds){
       // Full enclosure selects the map itself. Allow only screen/world round-off
       // at the edges; intersecting every topic is still a partial marquee.
-      if(contains(world,group.bounds.min,1e-7)&&contains(world,group.bounds.max,1e-7))return true;
+      if(marqueeBounds(world,group.bounds,"contain"))return true;
       const ids=new Set<Id>();
       const near=nearbyTopics(source,rectangle);
       for(let j=0,n=near?.length??source.picks.length;j<n;j++){
         const i=near?near[j]:j,target=source.picks[i];
-        if("box" in target&&overlaps(boxBounds(target.box),rectangle))ids.add(source.topicIds![i]);
+        if("box" in target&&marqueeBounds(rectangle,boxBounds(target.box),rule))ids.add(source.topicIds![i]);
       }
       if(ids.size)topics.set(group.id,ids);
       return ids.size>0;
     }
+    if(rule!=="intersect")return source.picks.length>0&&marqueeBounds(world,group.bounds,rule);
     return source.picks.some(target=>{
       if("ink" in target){
         if(corners(rectangle).some(corner=>hitInk(target.ink,corner)))return true;

@@ -1,4 +1,5 @@
 import {GroupTransform} from "./group-transform.ts";
+import type {MarqueeRule} from "../scene/board.ts";
 import {transformCompletedInk} from "../features/ink.ts";
 import type {CreationStyles} from "../features/creation-styles.ts";
 import {pinchDelta,wheelZoomFactor} from "./navigation.ts";
@@ -42,7 +43,8 @@ export type Tool = "select" | "hand";
 export type DragSetup={plan:MovePlan;alignment?:DragAlignment;copies?:ObjectCopies};
 type PrepareDrag=(ids:readonly Id[],camera:Camera,copy:boolean)=>DragSetup|undefined;
 type PrepareResize=(id:Id,camera:Camera)=>ResizeAlignment;
-type MarqueeHit=(world:Rect,topics:Map<Id,Set<Id>>)=>readonly Id[];
+export type MarqueeMode=MarqueeRule|"direction";
+type MarqueeHit=(world:Rect,topics:Map<Id,Set<Id>>,rule:MarqueeRule)=>readonly Id[];
 type MarqueeSelection=Readonly<{ids:readonly Id[];topics:ReadonlyMap<Id,ReadonlySet<Id>>;count:number}>;
 const emptyMarquee:MarqueeHit=()=>[];
 function elementCount(ids:readonly Id[],topics:ReadonlyMap<Id,ReadonlySet<Id>>){
@@ -53,7 +55,7 @@ function elementCount(ids:readonly Id[],topics:ReadonlyMap<Id,ReadonlySet<Id>>){
 type Active = Readonly<{ point: Point; type: string }>;
 type Gesture = GroupTransform
   | { kind: "pending"; id: number; start: Point; target?: Id; action: "drag" | "pan" | "marquee" | "tap" | "resize";
-      shift:boolean; tapSelect:boolean; moved:boolean; copy?:boolean; bypass?:boolean; centersOnly?:boolean;
+      shift:boolean; tapSelect:boolean; moved:boolean; copy?:boolean; bypass?:boolean; centersOnly?:boolean; marqueeMode?:MarqueeMode;
       dragIds?:readonly Id[]; drag?:DragSetup; delta?:Point; gridOrigin?:Point; resize?:ResizeOptions&{item:Resizable|TextObject|VectorPath;alignment?:ResizeAlignment} }
   | { kind: "pinch"; ids: [number, number] }
   | { kind: "rotate"; id:number; item:Extract<Resizable,{kind:"shape"|"image"}>; pivot:Point; start:Point; rawAngle:number; moved:boolean }
@@ -227,7 +229,8 @@ export class EditorSession {
   get selectedElementCount():number{return elementCount(this.picked,this.topicRanges);}
   private groupScope?:Id;
   preview: MovePreview | undefined;
-  marquee: Rect | undefined;
+  marqueeMode:()=>MarqueeMode=()=>"intersect";
+  marquee?:Rect & {rule:MarqueeRule;directional:boolean};
   onMarqueeCommit?:()=>void;
   private marqueeCache?:{area:Rect;camera:Camera;picked:readonly Id[];ranges:ReadonlyMap<Id,ReadonlySet<Id>>;hit:MarqueeHit;result:MarqueeSelection};
   tool: Tool = "select";
@@ -938,7 +941,10 @@ export class EditorSession {
         this.emit();return;
       }
       if(g.action==="marquee"){
-        this.marquee=rectBetween(g.start,screen);
+        // Freeze the preference for this gesture, but follow every reversal past the start.
+        const mode=g.marqueeMode??=this.marqueeMode();
+        const rule=mode==="direction"?(screen.x<g.start.x?"intersect":"contain"):mode;
+        this.marquee={...rectBetween(g.start,screen),rule,directional:mode==="direction"};
         this.emit();return;
       }
       if(g.action!=="drag"||!g.dragIds)return;
@@ -988,7 +994,7 @@ export class EditorSession {
     const cached=this.marqueeCache;
     if(cached?.area===area&&cached.camera===this.camera&&cached.picked===this.picked&&cached.ranges===this.topicRanges&&cached.hit===hit)return cached.result;
     const found=new Map<Id,Set<Id>>();
-    let matches=hit(rectBetween(screenToWorld(area.min,this.camera),screenToWorld(area.max,this.camera)),found);
+    let matches=hit(rectBetween(screenToWorld(area.min,this.camera),screenToWorld(area.max,this.camera)),found,area.rule);
     if(this.groupScope){
       matches=matches.filter(id=>insideGroup(this.doc,id,this.groupScope!));
       for(const id of found.keys())if(!insideGroup(this.doc,id,this.groupScope))found.delete(id);

@@ -1067,6 +1067,11 @@ input.desktop-file-name{width:280px;user-select:text;background:var(--surface);b
   .settings-layout:lang(en) .settings-field .settings-select{width:100%;max-width:100%}
 }
 .settings-field:is([data-setting=startup],[data-setting=openMode]) .settings-select{width:188px}
+.settings-field:is([data-setting=marquee],[data-setting=flowDirection]) .settings-select{min-width:min(155px,100%)}
+@container settings (max-width:390px){
+  .settings-field:is([data-setting=marquee],[data-setting=flowDirection]) .settings-row{display:grid;grid-template-columns:minmax(0,1fr)}
+  .settings-field:is([data-setting=marquee],[data-setting=flowDirection]) .settings-select{width:100%;max-width:100%}
+}
 .settings-select select{
   appearance:none;border:1px solid var(--line);border-radius:8px;padding:4px 30px 4px 11px;
   width:100%;min-height:var(--field-height);font-size:13px;background:var(--well);cursor:pointer

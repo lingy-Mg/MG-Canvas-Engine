@@ -63,7 +63,7 @@ test("Pro opens the complete catalog by category while Lite file recovery expose
     const pages=settingsFor(surface),windows=surface==="windows";
     assert.deepEqual(pages.map(page=>page.id),windows?[...base,"project","save","share"]:base);
     const ids=pages.flatMap(page=>[...visibleSettings(pages,page.id,"").items]);
-    assert.equal(ids.length,windows?34:surface==="android"?25:24);
+    assert.equal(ids.length,windows?36:surface==="android"?27:26);
     assert.equal(new Set(ids).size,ids.length);
     assert.deepEqual([...visibleSettings(pages,"appearance","可编程控件").items],["programming"]);
     const recovery=recoverySettings(pages);
