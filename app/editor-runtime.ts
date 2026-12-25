@@ -4887,6 +4887,12 @@ function finishOutsideNote(event:Event){
   event.preventDefault();event.stopPropagation();return false;
 }
 listen(document,"pointerdown",event=>{
+  // Timer buttons and the drag handle can be used in the middle of writing.
+  // Only the fields for entering a duration need to take the editor's focus.
+  if(event.target instanceof Element&&event.target.closest("[data-timer-ui]")&&!event.target.closest("input")){
+    if(document.activeElement===canvas||textOverlay.active||chartEditor.active||activeNote())event.preventDefault();
+    return;
+  }
   if(chartEditor.active&&event.target!==required("gantt-cell-editor")&&!chartEditor.finish()){
     event.preventDefault();event.stopImmediatePropagation();return;
   }
@@ -4906,6 +4912,7 @@ listen(document,"focusin",event=>{
 listen(document,"click",event=>{if(event.detail===0&&finishOutsideNote(event))finishForControl(event);},true);
 listen(document,"wheel",event=>{
   if(event.target===canvas||textOverlay.inComposition)return;
+  if(event.target instanceof Element&&event.target.closest("[data-timer-ui]"))return;
   if(outlineEditor.active&&event.target instanceof Node&&outlineEditor.root.contains(event.target))return;
   if(!(event.target instanceof Node&&(formatBar.root.contains(event.target)||inspector.contains(event.target))))textOverlay.finishOutside(event.target);
 },{capture:true,passive:true});

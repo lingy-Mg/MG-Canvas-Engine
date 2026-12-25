@@ -1,0 +1,148 @@
+/* The timer shares the existing corner row. Only the actual controls hit-test. */
+.windows-workspace #canvas-controls:has(#timer-control){bottom:0}
+.windows-workspace #viewport:has(#timer-control){--navigation-reserve:304px}
+.windows-workspace #viewport:has(#timer-control[data-mini]){--navigation-reserve:390px}
+#canvas-controls>.timer-area{
+  position:absolute;inset-inline:0;pointer-events:none;
+  top:max(calc(var(--corner-size) + 12px),calc(var(--panel-edge-top) - var(--space)));
+  bottom:var(--panel-edge-bottom);
+  padding-left:max(0px,calc(var(--layout-panel-left,0px) - var(--space)));
+  padding-right:max(0px,calc(var(--layout-panel-right,0px) - var(--space)))
+}
+.windows-workspace[data-layout-active] #canvas-controls{
+  top:var(--below-tools);right:max(var(--space),var(--layout-panel-right,0px))
+}
+.windows-workspace[data-layout-active] #canvas-controls>.timer-area{padding-right:0;top:calc(var(--corner-size) + 12px)}
+#workspace:is([data-phone],[data-android][data-node-editing]) [data-timer-ui]{display:none}
+[data-timer-ui]{
+  user-select:none;--timer-hit:32px;--timer-action:36px;
+  --timer-border:color-mix(in srgb,var(--focus) 22%,var(--line));
+  --timer-track:color-mix(in srgb,var(--line) 55%,var(--surface))
+}
+[data-timer-ui] button{
+  display:flex;align-items:center;justify-content:center;gap:6px;white-space:nowrap;
+  border:1px solid transparent;border-radius:var(--radius-control);background:none;min-height:var(--timer-hit);
+  color:var(--secondary);font-weight:500;padding:0 6px;touch-action:manipulation
+}
+[data-timer-ui] button:enabled:hover{background:var(--hover);color:var(--head)}
+[data-timer-ui] .ui-icon{stroke-width:1.8}
+#timer-control{
+  display:flex;align-items:center;flex:none;height:var(--corner-size);border-radius:var(--toolbar-radius);
+  background:var(--surface);box-shadow:inset 0 0 0 1px var(--line),var(--toolbar-shadow)
+}
+#timer-toggle{border-radius:inherit;height:100%;padding:0 12px;font-weight:600}
+#timer-toggle[aria-expanded=true],#timer-control[data-mini][data-finished]{
+  color:var(--accent-ink);background:var(--soft);border-color:var(--timer-border)
+}
+#timer-control[data-mini]{gap:2px;padding-right:var(--corner-padding)}
+#timer-control[data-mini] #timer-toggle{gap:8px;padding-right:4px;color:inherit}
+#timer-control[data-mini] b{font:600 18px/1.35 "Segoe UI",system-ui;letter-spacing:.02em;font-variant-numeric:tabular-nums}
+#timer-toggle+button{background:var(--soft);color:var(--accent-ink);padding:0;width:var(--timer-hit)}
+#timer-toggle+button:hover{border-color:var(--timer-border)}
+.timer-ring{width:18px;height:18px;transform:rotate(-90deg);stroke:var(--line);stroke-width:2.4;fill:none}
+.timer-ring circle+circle{stroke-linecap:round;stroke:var(--brand)}
+[data-paused] .timer-ring circle+circle{stroke:var(--muted)}
+#timer-panel{
+  pointer-events:auto;position:absolute;top:0;right:0;width:min(304px,100%);max-height:100%;overflow:auto;
+  overscroll-behavior:contain;border:1px solid var(--line);background:var(--surface);border-radius:var(--radius-panel);
+  box-shadow:0 2px 4px var(--shadow-xs),0 8px 26px var(--shadow-sm);padding:10px 16px 16px;
+  color:var(--text);font-variant-numeric:tabular-nums
+}
+#timer-panel header{
+  display:flex;align-items:center;gap:2px;margin:0 -6px;color:var(--secondary);
+  cursor:grab;touch-action:none
+}
+#timer-panel header:active{cursor:grabbing}
+#timer-panel header button{min-width:var(--timer-hit);padding:0}
+#timer-panel header .timer-reset{padding:0 6px;gap:4px}
+.timer-grip{
+  margin:0 10px 0 3px;width:10px;height:15px;flex:none;
+  background:radial-gradient(currentColor 1.2px,transparent 1.5px) center/5px 5px;opacity:.6
+}
+#timer-panel strong{font-size:16px;font-weight:650;color:var(--head)}
+.timer-heading{display:flex;flex-wrap:wrap;align-items:center;gap:0 6px;margin-right:auto}
+#timer-panel header strong{font-size:15px}
+:lang(en) .timer-reset span{display:none}
+#timer-panel header small{
+  background:var(--well);font-size:12px;font-weight:500;border-radius:5px;padding:1px 6px
+}
+.timer-mode,.timer-presets,.timer-fields,.timer-actions,.timer-adjust{display:flex;gap:8px;align-items:center}
+.timer-mode{padding:3px;gap:4px;margin-top:10px;border-radius:10px;background:var(--well);font-size:14px}
+.timer-fields{margin-top:16px}
+.timer-fields label{
+  border-radius:var(--radius-control);height:64px;border:1px solid var(--line);flex:1;
+  display:flex;align-items:baseline;justify-content:center;gap:10px;font-size:14px;color:var(--secondary);
+  cursor:text;padding-top:4px
+}
+.timer-fields input{
+  margin:0;padding:0 2px;width:2.25ch;text-align:center;color:var(--head);border:none;outline:none;background:none;
+  font:600 38px/1.4 "Segoe UI",system-ui;font-variant-numeric:tabular-nums
+}
+.timer-fields label:focus-within{outline:2px solid var(--focus);outline-offset:1px}
+.timer-error{color:var(--danger);margin-top:6px}
+.timer-presets{gap:6px;margin-top:12px;font-size:12px}
+.timer-mode button,.timer-presets button{flex:1;padding:0}
+.timer-presets button{border-color:var(--line)}
+#timer-panel button[aria-pressed=true]{background:var(--soft);border-color:var(--timer-border);color:var(--accent-ink);font-weight:600}
+#timer-panel .timer-audio{width:100%;margin:10px 0;padding:0;display:flex;justify-content:start;color:var(--text)}
+.timer-audio .ui-icon,.timer-reset .ui-icon{width:16px;height:16px}
+.timer-audio span{
+  display:flex;align-items:center;padding:2px;margin-left:auto;background:var(--muted);width:34px;height:20px;border-radius:20px
+}
+.timer-audio span::before{content:"";width:16px;height:16px;background:white;border-radius:50%;box-shadow:0 1px 3px var(--shadow-lg)}
+.timer-audio[aria-checked=true] span{justify-content:end;background:var(--brand)}
+.timer-digits{
+  color:var(--head);font:600 72px/1.35 "Segoe UI",system-ui,sans-serif;font-variant-numeric:tabular-nums;
+  text-align:center;letter-spacing:-.018em;white-space:nowrap;margin:-5px 0 4px;pointer-events:none
+}
+.timer-digits i{font-style:normal;position:relative;bottom:.065em;margin:0 .02em}
+.timer-digits[data-long]{font-size:57px}
+.timer-digits:has(+.timer-actions),form>.timer-digits{margin:8px 0 18px}
+.timer-progress{height:6px;border-radius:8px;background:var(--timer-track)}
+.timer-progress div{height:100%;border-radius:inherit;background:var(--brand)}
+[data-phase=paused] .timer-progress div{background:var(--muted)}
+.timer-adjust{margin:16px 0 12px;justify-content:space-between;color:var(--muted)}
+.timer-adjust button{background:var(--well);padding:0 10px}
+.timer-actions button,#timer-panel .timer-primary{
+  flex:1;min-height:var(--timer-action);font-size:14px;color:var(--text);font-weight:600;border-color:var(--line)
+}
+#timer-panel .timer-primary{color:var(--on-brand);background:var(--brand);border-color:transparent}
+#timer-panel .timer-primary:enabled:hover{background:var(--brand-hover)}
+#timer-panel form .timer-primary{width:100%}
+#timer-panel:not([data-phase=finished]) .timer-actions .timer-primary{flex:1.55}
+#timer-panel :is(.timer-actions,.timer-primary) .ui-icon{width:17px;height:17px}
+#timer-panel:is([data-phase=finished],[data-phase=stopping]){padding-top:18px}
+#timer-panel p{font-size:14px;color:var(--secondary);margin:4px 0 0}
+#timer-panel:is([data-phase=finished],[data-phase=stopping]) .timer-actions{margin-top:18px}
+#timer-panel .timer-danger{color:var(--danger);border-color:color-mix(in srgb,var(--danger) 32%,var(--line))}
+#timer-panel .timer-danger:hover{background:color-mix(in srgb,var(--danger) 10%,var(--surface))}
+.timer-result{display:grid;grid-template-columns:48px 1fr;column-gap:12px;align-items:center}
+.timer-result span{
+  grid-row:span 2;width:48px;height:48px;display:grid;place-items:center;
+  border-radius:50%;background:var(--soft);color:var(--accent-ink)
+}
+.timer-result .ui-icon{width:24px;height:24px}
+#timer-panel .timer-result p{margin:0;font-size:13px}
+@media(any-pointer:coarse){
+  [data-timer-ui]{--timer-hit:44px;--timer-action:44px}
+  .windows-workspace #viewport:has(#timer-control){--navigation-reserve:340px}
+  .windows-workspace #viewport:has(#timer-control[data-mini]){--navigation-reserve:434px}
+}
+@media(max-width:580px){
+  #timer-toggle span,#timer-control[data-mini] .timer-ring{display:none}
+  #timer-control #timer-toggle{padding-inline:6px;min-width:var(--corner-size)}
+  #timer-control[data-mini] b{font-size:14px}
+  #timer-control[data-mini] #timer-toggle:has(b) .ui-icon{display:none}
+}
+@media(max-width:390px) and (any-pointer:coarse),(max-width:330px){
+  /* On very narrow touch screens tap the time to access pause/resume. */
+  #timer-control[data-mini] #timer-toggle+button,#timer-control[data-mini] #timer-toggle .ui-icon{display:none}
+  #timer-control[data-mini] #timer-toggle{padding-inline:3px}
+  #timer-control[data-mini] :is(b,strong){font-size:12px;letter-spacing:0}
+}
+@media(max-width:560px){
+  .windows-workspace #viewport:has(#timer-control[data-mini]) #mind-workbench:not([data-open]){top:var(--below-tools)}
+  .windows-workspace #viewport:has(#timer-control[data-mini]):has(#mind-workbench:not([hidden],[data-open])){
+    --below-second-row:calc(var(--below-tools) + var(--tool-row) + var(--canvas-popup-gap))
+  }
+}

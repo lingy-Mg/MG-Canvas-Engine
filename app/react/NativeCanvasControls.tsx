@@ -1,6 +1,7 @@
 import {tr} from "../i18n.ts";
 import {Control,useView,useWorkspace} from "./Controls.tsx";
 import {FullscreenButton,HeaderGlyph,ZenButton} from "./HeaderCanvasActions.tsx";
+import {WorkspaceTimer} from "./WorkspaceTimer.tsx";
 
 function CanvasPanelToggle(){
   // The outline owns this command while it covers the canvas.
@@ -13,6 +14,7 @@ export function NativeCanvasControls({floatingSettings=true,obsidian=false,phone
   const ui=useWorkspace(),lite=useView(ui.mode)==="lite";
   return <div id="canvas-controls">
     <Control as="output" id="canvas-notice" role="status" hidden/>
+    {!floatingSettings&&<WorkspaceTimer/>}
     {!floatingSettings&&!phone&&<div data-canvas-top className="canvas-panel-toggle"><CanvasPanelToggle/></div>}
     {!ui.android&&<div id="canvas-navigation" data-canvas-top role="group" aria-label={tr("画布导航")}>
       <Control as="button" id="fit" className="workspace-command" aria-label={tr("适配画布")} title={tr("适配画布")} type="button">
