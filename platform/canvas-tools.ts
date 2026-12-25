@@ -3,7 +3,7 @@ import {GANTT_TEXT_LIMIT} from "../core/gantt.ts";
 import {MAX_CELL_TEXT,MAX_TABLE_AXIS} from "../core/table.ts";
 import {textFamilies} from "../core/text-style.ts";
 import {MIND_LAYOUTS,MAX_ELEMENT_NOTE} from "../core/document.ts";
-import {MAX_CARD_TEXT} from "../core/card.ts";
+import {MAX_CARD_TEXT,MAX_CALCULATOR_TITLE} from "../core/card.ts";
 import {MAX_HOLIDAY_NAME} from "../core/calendar.ts";
 import {drawingShapes,flowDirections} from "../features/flow-drawing-model.ts";
 import {MAX_LABEL_LENGTH,MAX_TOPIC_LENGTH} from "../features/plain-text.ts";
@@ -122,9 +122,9 @@ const editOperation:ToolSchema={oneOf:[
     columnWeights:{type:"array",minItems:1,maxItems:MAX_TABLE_AXIS,items:{type:"number"},description:"Positive proportions, one per column."}},
     ["id","x","y","width","cells"]),
   op("fitTableRows",{id:{...stableId,description:"Grow existing rows to fit wrapped cell text. Check for collisions below."},group},["id"]),
-  op("card",{id:stableId,x:integer,y:integer,kind:choice("sticky","markdown"),text:{...text(MAX_CARD_TEXT),
-    description:"Literal sticky text (including URLs) or Markdown with optional LaTeX. Height fits content."},
-    width:{...size,minimum:84,description:"World width. Minimum 84 for sticky, 160 for markdown."},
+  op("card",{id:stableId,x:integer,y:integer,kind:choice("sticky","markdown","calculator"),title:{...text(MAX_CALCULATOR_TITLE),description:"Single-line title for calculator only."},text:{...text(MAX_CARD_TEXT),
+    description:"Literal sticky text, Markdown with optional LaTeX or one calculator expression or local assignment per line. Height fits content."},
+    width:{...size,minimum:84,description:"World width. Minimum 84 for sticky, 160 for markdown, 336 for calculator."},
     fill:{type:"string",pattern:"^(#[0-9a-fA-F]{6}|transparent)$",description:"Use transparent for a borderless sticky."}},
     ["id","kind","x","y","text"]),
   op("mindmap",{id:stableId,rootId:stableId,x:integer,y:integer,markdown:text(100000),layout:choice(...MIND_LAYOUTS)},["id","x","y","markdown"]),

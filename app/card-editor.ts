@@ -1,4 +1,6 @@
 import {cardHints} from "./chrome-text.ts";
+import {CalculatorEditor} from "./calculator-editor.ts";
+import {language,tr} from "./i18n.ts";
 import type {CardLinks} from "./atomic-markdown.ts";
 import {objectEditingView} from "./object-editing-view.ts";
 import type {ObjectEditingView} from "./object-editing-view.ts";
@@ -97,6 +99,7 @@ function clipboardText(data:DataTransfer){
 export class CardEditor{
   readonly frame:HTMLElement;
   private plain:HTMLTextAreaElement;
+  calculator?:CalculatorEditor;
   private rich?:ReturnType<AtomicModule["mountMarkdown"]>;
   private disposed=false;
   private imeEdited=false;
@@ -158,6 +161,24 @@ export class CardEditor{
     const {frame,plain}=this.view;
     this.frame=frame;this.plain=plain;this.sheet=this.view.sheet;
     plain.style.lineHeight=String(cardLineHeight);
+    if(item.content.kind==="calculator"){
+      this.calculator=new CalculatorEditor(frame,this.sheet,plain,{
+        finish:()=>{if(!this.composing)this.commit(false);},copy,
+        title:title=>{
+          if((this.item.content.title??"")===title)return;
+          this.record({...this.item,content:{...this.item.content,title}},this.selection());this.changed();
+        },
+        example:()=>{
+          if(this.item.label||this.composing)return;
+          const english=language()==="en";
+          const label=english?"people = 30   # Includes 2 hosts\nmeal = 50\nvenue = 800\n\nfood = people × meal\ntotal = food + venue\neach = total ÷ people":
+            "人数 = 30    # 含 2 位领读人\n每人餐费 = 50\n场地费 = 800\n\n餐费 = 人数 × 每人餐费\n合计 = 餐费 + 场地费\n人均 = 合计 ÷ 人数";
+          const title=this.item.content.title||tr("活动预算（元）"),at=label.indexOf("30")+2;
+          this.record({...this.item,label,content:{...this.item.content,title}},{start:at,end:at});
+          this.render(at);this.changed();
+        },
+      });
+    }
     if(item.content.kind==="markdown"&&links.insert){
       const insert=(event:ClipboardEvent|DragEvent)=>{
         const files=Array.from((event instanceof DragEvent?event.dataTransfer:event.clipboardData)?.files??[]);
@@ -176,7 +197,8 @@ export class CardEditor{
       if(this.composing)return;
       const paper={...this.item,width:this.fieldSize?.width??this.item.width};
       const scroll=this.formatted?this.rich!.scrollTop():plain.scrollTop;
-      const offset=this.sourceMode?plain.value.length:cardOffsetAt(paper,{x:event.offsetX,y:event.offsetY+scroll})??0;
+      const top=this.calculator&&event.target===this.sheet?this.sheet.offsetTop:0;
+      const offset=this.sourceMode?plain.value.length:cardOffsetAt(paper,{x:event.offsetX,y:event.offsetY+scroll+top})??0;
       this.input.focus({preventScroll:true});
       if(this.formatted)this.rich!.set(this.item.label,offset,offset,true);
       else plain.setSelectionRange(offset,offset);
@@ -208,7 +230,7 @@ export class CardEditor{
       const pos=this.selection();if(pos.start!==this.last.start||pos.end!==this.last.end){this.last={item:this.item,...pos};this.changed();}
     });
     plain.addEventListener("paste",e=>{
-      if(this.item.content.kind!=="sticky"||this.composing||!e.clipboardData)return;
+      if(this.item.content.kind==="markdown"||this.composing||!e.clipboardData)return;
       e.preventDefault();const value=clipboardText(e.clipboardData);if(!value)return;
       this.last={item:this.item,...this.selection()};
       plain.setRangeText(value,plain.selectionStart,plain.selectionEnd,"end");this.sync();
@@ -324,7 +346,7 @@ export class CardEditor{
     const rotated=item.rotation?boxBounds(item):undefined;
     const fits=rotated?(rotated.max.x-rotated.min.x)*z<=area.right-area.left&&(rotated.max.y-rotated.min.y)*z<=area.bottom-area.top:
       item.width*z<=area.right-area.left;
-    const anchored=fits&&(!this.sourceMode||z>=readable);
+    const anchored=fits&&(!this.sourceMode&&!this.calculator||z>=readable);
     const scale=anchored?z:Math.max(readable,Math.min(z,(area.right-area.left-12)/item.width));
     const w=anchored?item.width:Math.max(1,Math.min(item.width,(area.right-area.left-12)/scale));
     const paper=w<item.width&&!large?fittedCard({...item,width:w}):item;
@@ -346,6 +368,13 @@ export class CardEditor{
     frame.style.fontWeight=String(item.content.fontWeight??400);frame.style.fontSize=item.content.fontSize+"px";
     if(this.view.rich)frame.style.setProperty("--mg-card-font",frame.style.fontFamily);
     frame.style.textAlign=item.content.align??"left";sheet.style.textDecoration=[item.content.strike?"line-through":"",item.content.underline?"underline":""].filter(Boolean).join(" ");
+    if(this.calculator){
+      const resized=this.fieldSize?.width!==w||this.fieldSize.height!==visibleH;
+      this.fieldSize={width:w,height:visibleH};
+      this.calculator.place(item,w,!this.composing&&(this.revealField||resized));
+      this.revealField=false;
+      return;
+    }
     const padding=cardPadding(item.content.kind,w,item.content.fontSize);
     // Reserve the switch's part of the paper margin outside the scrollport.
     // It must not cover the last visible line while scrolling or using Ctrl+End.

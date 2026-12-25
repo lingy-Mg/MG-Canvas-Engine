@@ -6,7 +6,7 @@ export type TableAction="whole"|"row"|"col"|"addRow"|"addCol";
 export type TableMenuChoice={id:string;heading?:string;label:string;disabled?:boolean;destructive?:boolean;run:()=>void};
 export type TextFieldSpec={mode:"text"|"topic"|"label"|"cell";text:string;finish:(save:boolean)=>void};
 export type MountedTextField={frame:HTMLElement;input:HTMLTextAreaElement;actions:HTMLElement|null;close:()=>void};
-export type CardFieldSpec={kind:"sticky"|"markdown";changeMode:()=>void};
+export type CardFieldSpec={kind:import("../core/card.ts").CardKind;changeMode:()=>void};
 export type ToolbarModel={
   target?:FormatTarget;sections:readonly ObjectSection[];actions:readonly HTMLElement[];
   mindDock:boolean;inspectorOpen:boolean;

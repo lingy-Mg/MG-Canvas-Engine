@@ -1,0 +1,183 @@
+"""Exercise calculator editing, dependency recovery and the Chrome clipboard in an isolated profile."""
+from pathlib import Path
+import argparse
+
+from playwright.sync_api import expect, sync_playwright
+from project_test_utils import project_payload
+from workspace_browser_controls import export_action, open_menu_group, professional_context
+
+ROOT = Path(__file__).resolve().parents[1]
+FIXTURE = ROOT / "docs/fixtures/Reading-Budget.mgcanvas"
+
+
+def verify(page, url, pictures):
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.on("dialog", lambda dialog: dialog.accept())
+    page.add_init_script("localStorage.setItem('mg-canvas:workspace-theme','light')")
+    page.goto(url)
+    field = page.locator('.card-editor[data-kind="calculator"] textarea')
+    bulk = page.get_by_role("button", name="复制全部结果", exact=True)
+    results = page.locator(".calc-value > span:first-of-type")
+
+    def picture(name):
+        if pictures:
+            page.screenshot(path=ROOT / f"dist/qa/calculator/{name}.png", animations="disabled", caret="initial")
+
+    def select(source):
+        field.focus()
+        field.evaluate("""(el, text) => {
+            const i=el.value.indexOf(text);
+            if(i===-1)throw Error(text);
+            el.setSelectionRange(i,i+text.length);
+        }""", source)
+
+    def clipboard():
+        return page.evaluate("navigator.clipboard.readText()").replace("\r\n", "\n")
+
+    def reopen(data):
+        page.locator("#project-picker").set_input_files({
+            "name": "周末读书会.mgcanvas", "mimeType": "application/octet-stream", "buffer": data})
+        expect(page.locator("#status")).to_contain_text("项目已打开")
+
+    reopen(FIXTURE.read_bytes())
+    # The result can also be copied from the canvas without entering text edit mode.
+    page.evaluate("navigator.clipboard.writeText('unchanged')")
+    page.mouse.click(799, 644)
+    expect(page.locator("#status")).to_contain_text("已复制")
+    assert clipboard() == "76.67"
+    expect(field).to_have_count(0)
+    page.mouse.click(340, 333)
+    expect(field).to_have_count(0)
+    expect(page.locator(".calc-selection")).to_be_visible()
+    if page.locator("#mind-quick-panel").is_visible():
+        page.locator("#toggle-mind-properties").click()
+    bulk.click()
+    assert clipboard() == "餐费\t1500\n合计\t2300\n人均\t76.67"
+    page.locator("#canvas").press("F2")
+    expect(field).to_be_focused()
+    expect(results).to_have_text(["1,500", "2,300", "76.67"])
+    original = field.input_value()
+    select("30")
+    field.press("Control+c")
+    assert clipboard() == "30"
+    field.press("ArrowRight")
+    page.locator(".calc-value").last.hover()
+    picture("budget")
+    page.locator(".calc-value").last.click()
+    assert clipboard() == "76.67"
+    bulk.click()
+    assert clipboard() == "餐费\t1500\n合计\t2300\n人均\t76.67"
+
+    select("30")
+    page.keyboard.insert_text("24")
+    expect(results).to_have_text(["1,200", "2,000", "83.33"])
+    expect(page.locator(".calc-ref.referenced")).to_have_count(2)
+    picture("changed")
+    select("场地费 = 800\n")
+    page.keyboard.insert_text("\n场地费 = 800 × 折扣")
+    expect(page.locator(".calc-error")).to_have_text("请先定义「折扣」")
+    expect(page.locator(".calc-waiting")).to_have_text(["等待「场地费」", "等待「合计」"])
+    expect(results).to_have_text(["1,200"])
+    expect(bulk).to_be_disabled()
+    page.locator(".calc-value").click()
+    assert clipboard() == "1200"
+    picture("missing")
+
+    # Use the browser's composition events. Candidate text must not be evaluated.
+    field.focus()
+    field.press("Home")
+    field.press("ArrowUp")
+    ime = page.context.new_cdp_session(page)
+    ime.send("Input.imeSetComposition", {"text": "zhekou", "selectionStart": 6, "selectionEnd": 6})
+    expect(page.locator(".card-editor")).to_have_attribute("data-composing", "true")
+    expect(results).to_have_text(["1,200"])
+    ime.send("Input.insertText", {"text": "折扣"})
+    ime.detach()
+    page.keyboard.insert_text(" = 0.9")
+    expect(results).to_have_text(["720", "1,200", "1,920", "80"])
+    expect(page.locator(".calc-error,.calc-waiting")).to_have_count(0)
+    expect(bulk).to_be_enabled()
+    corrected = field.input_value()
+    bulk.click()
+    assert clipboard() == "场地费\t720\n餐费\t1200\n合计\t1920\n人均\t80"
+    page.locator(".calc-value").last.click()
+    assert clipboard() == "80"
+    picture("recovered")
+    field.press("Escape")
+    expect(field).to_have_count(0)
+
+    page.keyboard.press("Control+z")
+    page.keyboard.press("F2")
+    expect(field).to_have_value(original)
+    field.press("Escape")
+    page.keyboard.press("Control+y")
+    page.mouse.dblclick(332, 328)
+    expect(field).to_have_value(corrected)
+    page.locator(".calc-actions > button").first.click()
+    expect(field).to_have_count(0)
+    with page.expect_download() as download:
+        export_action(page, "project-export").click()
+    data = download.value.path().read_bytes()
+    budget = project_payload(data)["document"]["objects"]["budget"]
+    assert budget["label"] == corrected and budget["content"]["title"] == "活动预算（元）"
+    reopen(data)
+    page.mouse.dblclick(342, 331)
+    expect(results).to_have_text(["720", "1,200", "1,920", "80"])
+    page.mouse.click(925, 760)
+    expect(field).to_have_count(0)
+
+    # The popover creates a new blank scope. Its numbers cannot change the first card.
+    page.locator("#table-picker").click()
+    page.locator("#tool-calculator").click()
+    page.mouse.click(275, 182)
+    expect(field).to_be_focused()
+    expect(field).to_have_value("")
+    page.locator(".calc-example").click()
+    expect(results).to_have_text(["1,500", "2,300", "76.67"])
+    field.fill("人数 = 0\n12 / 人数\n8 + 3")
+    expect(page.locator(".calc-error")).to_have_text("除数不能为零")
+    expect(results).to_have_text(["11"])
+    field.press("Escape")
+    selected = page.locator(".calc-selection")
+    selected.get_by_role("button", name="更多操作").click()
+    selected.get_by_role("button", name="复制算式").click()
+    expect(selected.locator(".calc-receipt")).to_have_text("已复制")
+    assert clipboard() == "人数 = 0\n12 / 人数\n8 + 3"
+    selected.get_by_role("button", name="更多操作").click()
+    selected.get_by_role("button", name="修改卡片标题").click()
+    title = page.locator(".calc-title")
+    expect(title).to_be_focused()
+    title.fill("试算")
+    title.press("Enter")
+    expect(field).to_be_focused()
+    field.press("Escape")
+    page.locator("#canvas").press("F2")
+    expect(title).to_have_value("试算")
+    field.press("Escape")
+    page.mouse.click(58, 152, button="right")
+    submenu = open_menu_group(page, "在此添加")
+    submenu.get_by_role("menuitem", name="添加计算卡片").click()
+    expect(field).to_have_value("")
+    page.keyboard.insert_text("人数 + 1")
+    expect(page.locator(".calc-error")).to_have_text("请先定义「人数」")
+    field.press("Enter")
+    page.keyboard.insert_text("6 × 7")
+    expect(results).to_have_text(["42"])
+    field.press("Escape")
+    assert not errors, errors
+    print("Verified 2300 / 76.67, 2000 / 83.33, missing discount, 1920 / 80, IME, clipboard, undo/redo and reopen.")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--url", default=(ROOT / "dist/Canvas-M5BE-Preview.html").as_uri())
+    parser.add_argument("--pictures", action="store_true")
+    args = parser.parse_args()
+    with sync_playwright() as pw:
+        with pw.chromium.launch(channel="chrome", headless=True) as browser:
+            with professional_context(browser, viewport={"width": 1440, "height": 900},
+                                      permissions=["clipboard-read", "clipboard-write"], accept_downloads=True) as context:
+                page = context.new_page()
+                page.set_default_timeout(6000)
+                verify(page, args.url, args.pictures)

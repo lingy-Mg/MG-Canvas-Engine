@@ -693,6 +693,19 @@ test("canvas_edit can pin a connector to an object or another line and rejects i
   assert.deepEqual(b.editor.doc.objects.side,side);
 });
 
+test("canvas_edit creates calculator cards with preserved source and validates the card kind and title",async()=>{
+  const b=board(),op={op:"card",id:"budget",kind:"calculator",title:"预算",text:"人数 = 30\n人数 * 50",x:50,y:60};
+  const revision=b.revision();
+  for(const [i,invalid] of [{...op,width:335},{...op,kind:"sticky"},{...op,title:"a\nb"}].entries()){
+    await b.call("canvas_edit",batch(revision,"bad-calculator-"+i,[invalid]),"INVALID");
+    assert.equal(b.revision(),revision);
+  }
+  await b.call("canvas_edit",batch(revision,"add-calculator",[op]));
+  const card=b.editor.doc.objects.budget;
+  assert.ok(card.kind==="shape"&&card.content?.kind==="calculator");
+  assert.equal(card.content.title,op.title);assert.equal(card.label,op.text);
+});
+
 test("canvas_edit creates link and formula cards and completes folded branches with one undo",async()=>{
   const b=board(),operations=JSON.parse(readFileSync(new URL("../skills/mg-canvas-diagrams/examples/review-ops.json",import.meta.url),"utf8"));
   const done={op:"setTopicCompletion",id:"review",topicId:"qa",completed:true};

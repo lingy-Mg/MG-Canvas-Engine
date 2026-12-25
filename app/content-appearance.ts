@@ -139,10 +139,13 @@ export function contentAppearance(editor:EditorSession,item:CardObject|TableObje
       {allowTransparent:true,placeholder:tr("不同值")});
   }
   if(sticky&&!editing)paper();
-  const grid=section(sticky?tr("便签文字"):table?(!range?tr("整表文字"):target?.part==="cell"?tr("单元格文字"):tr("选区文字")):tr("整篇文字"));
+  const grid=section(!table&&item.content.kind==="calculator"?tr("计算卡片算式"):sticky?tr("便签文字"):table?(!range?tr("整表文字"):target?.part==="cell"?tr("单元格文字"):tr("选区文字")):tr("整篇文字"));
   const fontSize=(d:BoardDocument)=>mixed(d,"fontSize")?undefined:read(d).fontSize;
   const resize=(d:BoardDocument,fontSize:number)=>change(d,{fontSize});
   numberPresets(grid,live,editor,tr("字号"),[12,16,20,24,32],fontSize,resize);
+  if(!table&&item.content.kind==="calculator"){
+    return {parts,syncDraft,syncTheme(next:WorkspaceTheme){theme=next;live.sync();}};
+  }
   const faces=propertyWidget(grid,{kind:"faces"});
   for(const key of ["fontWeight","italic","underline","strike"] as const){
     const name=key==="fontWeight"?"Bold":key[0].toUpperCase()+key.slice(1);

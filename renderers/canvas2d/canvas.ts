@@ -691,7 +691,7 @@ export class CanvasView {
     const c=this.ctx,palette=canvasThemes[this.theme];
     if(item.kind==="cardText"){
       const b=item.box,w=b.width,h=b.height;
-      if(!b.label&&!this.cardPlaceholders)return;
+      if(!b.label&&!this.cardPlaceholders&&b.content.kind!=="calculator")return;
       if(b.content.fontSize*2*this.detailScale<readableText)return;
       // Exported HTML carries pre-laid-out runs. It never needs the source
       // parser or an empty editor placeholder in its embedded viewer.
@@ -709,7 +709,13 @@ export class CanvasView {
       c.beginPath();c.rect(0,0,w,h);c.clip();c.fillStyle=ink;
       for(const band of layout.bands){
         c.save();
-        if(band.kind==="code"){
+        if(band.kind==="icon"){
+          c.translate(band.x,band.y);c.strokeStyle=ink;c.lineWidth=1.7;c.lineCap="round";
+          c.stroke(new Path2D(band.path));
+        }else if(band.kind==="leader"){
+          c.globalAlpha*=.25;c.setLineDash([1,5]);c.strokeStyle=ink;c.lineWidth=1;
+          c.beginPath();c.moveTo(band.x,band.y);c.lineTo(band.x+band.width,band.y);c.stroke();
+        }else if(band.kind==="code"){
           c.globalAlpha*=.08;c.beginPath();
           c.roundRect(band.x,band.y,band.width,band.height,Math.min(8,band.width/2,band.height/2));c.fill();
         }else{
@@ -726,7 +732,8 @@ export class CanvasView {
         const baseline=this.overviewDetail?Math.round(run.baseline):run.baseline;
         const font=letteredFont(run.font,stack);
         c.font=font;
-        if(item.bullet)c.fillStyle=run.marker&&run.text==="●"?item.bullet:ink;
+        if(b.content.kind==="calculator")c.fillStyle=colors?.ink??run.color??ink;
+        else if(item.bullet)c.fillStyle=run.marker&&run.text==="●"?item.bullet:ink;
         if(font!==run.font)c.fillText(run.text,run.x,baseline,run.width);
         else c.fillText(run.text,run.x,baseline);
         const thickness=Math.max(1,run.size/16);

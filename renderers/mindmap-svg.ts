@@ -130,9 +130,13 @@ function svgCard({box,layout,mark,bullet}:Extract<PaintedItem,{kind:"cardText"}>
   const parts:string[]=[];
   const stack=lettering(pen,box.content.fontFamily);
   if(mark)parts.push(svgMark(mark));
-  for(const b of layout.bands)parts.push(rect(b.x,b.y,b.width,b.height,b.kind==="code"?'rx="8" opacity=".08"':'opacity=".42"'));
+  for(const b of layout.bands){
+    if(b.kind==="icon"){
+      parts.push(`<path transform="translate(${b.x} ${b.y})" d="${svgText(b.path)}" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>`);
+    }else parts.push(rect(b.x,b.y,b.width,b.height,b.kind==="leader"?'opacity=".14"':b.kind==="code"?'rx="8" opacity=".08"':'opacity=".42"'));
+  }
   let baseline:number|undefined;
-  for(const {formula,font,text,x,baseline:y,width,size,link,underline,strike,marker} of layout.glyphs){
+  for(const {formula,font,text,x,baseline:y,width,size,link,underline,strike,marker,color:runColor} of layout.glyphs){
     // A formatted line is one unit. Keep all its glyph advances, emphasis,
     // inline maths and decorations together, including at a sheet seam.
     if(print&&baseline!==y){
@@ -161,7 +165,7 @@ function svgCard({box,layout,mark,bullet}:Extract<PaintedItem,{kind:"cardText"}>
     const face=letteredFont(font,stack);
     if(face!==font)context.font=face;
     const fit=face!==font&&context.measureText(text).width>width?` textLength="${width}" lengthAdjust="spacingAndGlyphs"`:"";
-    const color=bullet&&marker&&text==="●"?` fill="${paint(bullet)}"`:"";
+    const color=runColor&&!ink?` fill="${paint(runColor)}"`:bullet&&marker&&text==="●"?` fill="${paint(bullet)}"`:"";
     parts.push(`<text x="${x}" y="${y}" style="font:${svgText(face)}"${color}${fit}>${svgText(text)}</text>`);
     const thickness=Math.max(1,size/16);
     if(link||underline)parts.push(rect(x,y+thickness,width,thickness));

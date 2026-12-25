@@ -19,7 +19,7 @@ const types=new Set([...Object.values(kinds),...Object.values(controls),"甘特�
 
 export function scriptType(item:BoardObject){
   if(item.kind==="shape"){
-    if(item.content)return item.content.kind==="sticky"?"便签":"文档";
+    if(item.content)return item.content.kind==="calculator"?"计算卡片":item.content.kind==="sticky"?"便签":"文档";
     if(item.assetId)return "图片";
     const c=item.interaction;
     if(c&&c.kind!=="hotspot"&&!c.sourceTopic)return c.kind==="gantt"?"甘特图":controls[c.kind];

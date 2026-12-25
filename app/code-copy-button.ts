@@ -1,5 +1,5 @@
 import {tr} from "./i18n.ts";
-export type CopyCode=(source:string)=>Promise<boolean>;
+export type CopyCode=(source:string,kind?:"calculator")=>Promise<boolean>;
 
 export const codeCopyInset=4;
 export const codeCopySize=(height:number,rightPadding:number)=>Math.min(24,height-2*codeCopyInset,rightPadding-codeCopyInset-2);

@@ -18,8 +18,8 @@
 | 工作台 | 61 | 63 | 脚本可以发起独立请求，平台处理实际操作，用户仍可取消 |
 | 部分 | 3 | 3 | 能实现部分效果，目标类型、批量、选区或参数存在差距 |
 | 待补 | 0 | 0 | 尚无直接等价操作，按使用场景决定补领域命令或工作台请求 |
-| 手动 | 60 | 64 | 保留人工控制，含导航、工具会话、保护和窗口操作 |
-| 合计 | 297 | 306 | `desktop` 297、`web` 292、`native` 284、`android` 289 个 ID |
+| 手动 | 61 | 65 | 保留人工控制，含导航、工具会话、保护和窗口操作 |
+| 合计 | 298 | 307 | `desktop` 298、`web` 293、`native` 285、`android` 290 个 ID |
 
 同一个动作在不同平台可以有不同 ID，多个预设也可共用一条脚本命令。表中数量仅用于定位和检查遗漏，不能当成功能完成率或自动化通过率。这里核对了源码注册项。属性面板、菜单专有操作、手势和平台文件对话框还需单独核对。建议先检查表格编辑、连线、脑图属性、甘特图和资源管理，再覆盖其他面板。
 
@@ -41,7 +41,7 @@
 | 工作台 | `select-section-contents` | `view.section` 选中当前区域内对象。 |
 | 工作台 | `convert-text convert-markdown` | `selection.convertText`、`selection.convertMarkdown` 原位转换。用 `card.fromText`、`map.fromDocument`、`document.fromBranch` 可生成副本并保留原件。 |
 | 工作台 | `cut copy-markdown save desktop-open desktop-save-as mind-export-svg mind-export-pdf mind-export-pptx` | `clipboard.cut`、`clipboard.branch`、`file.save`、`desktop.open`、`desktop.saveAs` 与 `export.*` 均须单独确认。 |
-| 手动 | `tool-multi tool-shapes select-all cancel context-menu desktop-file project-new desktop-export desktop-legacy-open practice-start window-close desktop-minimize desktop-maximize` | 保留工具面板、全选、浏览文件、练习、窗口和工程生命周期控制。后续可单独评估可撤销的选区操作。 |
+| 手动 | `tool-multi tool-shapes tool-calculator select-all cancel context-menu desktop-file project-new desktop-export desktop-legacy-open practice-start window-close desktop-minimize desktop-maximize` | 保留工具面板、全选、浏览文件、练习、窗口和工程生命周期控制。后续可单独评估可撤销的选区操作。 |
 | 手动 | `pan drag-snap toggle-mind-properties theme-toggle theme-system frame-debug settings shortcut-settings fullscreen zen-mode connect-snap` | 全屏、禅模式、窗口偏好、调试、吸附和手势由用户决定。 |
 | 脚本 | `front back ungroup` | `element.order` 支持顶层和底层。用 `group.release` 解组。 |
 | 脚本 | `group lock left center right top middle bottom layout` | `group.create`、`layout.arrange`、`layout.flow` 操作 2 至 8 个对象。用 `element.lock` 单独锁定。 |

@@ -88,14 +88,15 @@ function InlineTextEditor({spec}:{spec:TextFieldSpec}){
   </div>;
 }
 function CardInput({spec,source}:{spec:CardFieldSpec;source:boolean}){
-  const sticky=spec.kind==="sticky",formatted=!sticky&&!source;
+  const sticky=spec.kind==="sticky",markdown=spec.kind==="markdown",formatted=markdown&&!source;
   return <div className="card-editor" data-kind={spec.kind}>
+    {spec.kind==="calculator"&&<div className="calc-header"/>}
     <div className="card-sheet">
-      <textarea className="card-input" aria-label={sticky?tr("便签内容"):tr("Markdown 源文")} placeholder={cardHints[spec.kind]}
+      <textarea className="card-input" aria-label={sticky?tr("便签内容"):markdown?tr("Markdown 源文"):tr("计算卡片算式")} placeholder={cardHints[spec.kind]}
         spellCheck={false} hidden={formatted}/>
-      {!sticky&&<div className="atomic-cm-editor" hidden={!formatted} aria-label={tr("Markdown 文档内容")}/>}
+      {markdown&&<div className="atomic-cm-editor" hidden={!formatted} aria-label={tr("Markdown 文档内容")}/>}
     </div>
-    <button type="button" className="card-source-switch" hidden={sticky} aria-pressed={source} onPointerDown={e=>e.preventDefault()}
+    <button type="button" className="card-source-switch" hidden={!markdown} aria-pressed={source} onPointerDown={e=>e.preventDefault()}
       onClick={spec.changeMode}>{source?tr("排版视图"):tr("Markdown 源文")}</button>
   </div>;
 }

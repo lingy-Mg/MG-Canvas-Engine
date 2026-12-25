@@ -1,7 +1,7 @@
 import {screenToWorld} from "../core/geometry.ts";
 import {gridTarget,type CanvasGrid} from "../scene/canvas-grid.ts";
 import type {Camera,Point} from "../core/geometry.ts";
-import {initialDocumentBox,initialPlainStickyBox,initialStickyBox,minimumCardWidth,minimumStickyHeight} from "./card-content.ts";
+import {initialCalculatorBox,initialDocumentBox,initialPlainStickyBox,initialStickyBox,minimumCardWidth,minimumStickyHeight} from "./card-content.ts";
 import {flowPresets,isFlowPreset} from "./flow.ts";
 import {initialMindMap} from "./mindmap.ts";
 import {layoutMap,topicCornerRadius,topicTier} from "./mindmap-layout.ts";
@@ -11,7 +11,7 @@ import {initialTableBox} from "./table.ts";
 import {initialSectionBox} from "./sections.ts";
 import {SECTION_MAX_SIZE,SECTION_MIN} from "../core/section.ts";
 
-const initialBoxes={sticky:initialStickyBox,markdown:initialDocumentBox,text:initialPlainStickyBox,table:initialTableBox,gantt:initialGanttBox,"task-gantt":initialGanttBox,calendar:initialCalendarBox,section:initialSectionBox,...flowPresets};
+const initialBoxes={calculator:initialCalculatorBox,sticky:initialStickyBox,markdown:initialDocumentBox,text:initialPlainStickyBox,table:initialTableBox,gantt:initialGanttBox,"task-gantt":initialGanttBox,calendar:initialCalendarBox,section:initialSectionBox,...flowPresets};
 export type PlacementTool=keyof typeof initialBoxes|"mind";
 
 // Measure the same single root as a new draft, without allocating a document ID on hover.

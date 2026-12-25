@@ -17,6 +17,7 @@ import {resolveDependencies} from "./gantt.ts";
 import {withSchedule} from "./mindmap-schedule.ts";
 import {withTopicCompletion} from "./mindmap-completion.ts";
 import {editHolidays} from "./calendar-holidays.ts";
+import {MAX_CALCULATOR_TITLE} from "../core/card.ts";
 import {minimumCardWidth,newCard} from "./card-content.ts";
 import {planCanvasFlow} from "./canvas-flow-plan.ts";
 import {CommandError} from "./command-error.ts";
@@ -322,8 +323,8 @@ export const contentOperationDetails={
       headerStyle:{background:"#17324D",color:"#FFFFFF",fontWeight:700},cells:[["编号","复现条件"],["M01","手机 · 默认字号"]]}},
   fitTableRows:{required:["id"],optional:["group"],limits:"Grow rows to fit current content. Preserve widths and styles. Preview with canvas_plan to check neighbors.",
     example:{op:"fitTableRows",id:"report"}},
-  card:{required:["id","kind","x","y","text"],optional:["width","fill"],kind:["sticky","markdown"],
-    limits:"Top-left integer world coordinates. Width >= 84 for sticky or 160 for markdown. Height fits content. Use #RRGGBB or transparent (sticky only).",
+  card:{required:["id","kind","x","y","text"],optional:["width","fill","title"],kind:["sticky","markdown","calculator"],
+    limits:"Top-left integer world coordinates. Width >= 84 for sticky, 160 for markdown or 336 for calculator. Calculator takes an optional title and one arithmetic expression or local assignment per line. Height fits content. Use #RRGGBB or transparent (sticky only).",
     example:{op:"card",id:"reference",kind:"sticky",x:0,y:0,fill:"transparent",text:"https://example.org"}},
   taskLink:{required:["id","key","action"],optional:["targetId","targetKey","keep","day","completed"],
     limits:"Native task sync, no script. Keys are topic ID, Gantt row ID, calendar entry key or node for a flow shape. Bind to an existing targetId/targetKey with keep:source|target. Calendar requires targetId and day, gantt appends a row, complete needs completed, detach retains all values. Use ungrouped objects.",
@@ -673,7 +674,10 @@ function prepare(editor: EditorSession, input: unknown,detachEdgesOnRemove:boole
     }
     if(name==="card"){
       const {kind,x,y,width,fill,text}=op;
-      if(kind!=="sticky"&&kind!=="markdown")reject("INVALID","Expected card kind sticky or markdown");
+      if(kind!=="sticky"&&kind!=="markdown"&&kind!=="calculator")reject("INVALID","Expected card kind sticky, markdown or calculator");
+      const title=op.title;
+      if(title!==undefined&&(kind!=="calculator"||typeof title!=="string"||title.length>MAX_CALCULATOR_TITLE||/[\r\n]/.test(title)))
+        reject("INVALID","Expected a single-line calculator title up to "+MAX_CALCULATOR_TITLE+" characters");
       if(typeof text!=="string"||!Number.isSafeInteger(x)||!Number.isSafeInteger(y))reject("INVALID","Expected card text and integer x and y");
       if(width!==undefined&&(typeof width!=="number"||!Number.isSafeInteger(width)||width<minimumCardWidth(kind)))
         reject("INVALID","Minimum card width is "+minimumCardWidth(kind));
@@ -681,7 +685,8 @@ function prepare(editor: EditorSession, input: unknown,detachEdgesOnRemove:boole
         reject("INVALID","Expected #RRGGBB or transparent for a sticky");
       const id=newId(string(op.id,"card ID"),"card",key=>objects.has(key)||Object.hasOwn(doc.assets,key)||
         assets.some(asset=>asset.meta.id===key)||Object.hasOwn(doc.flowGroups?.members??{},key));
-      const card={...newCard(kind,{x:x as number,y:y as number},text,fill,width),id};
+      const base=newCard(kind,{x:x as number,y:y as number},text,fill,width);
+      const card={...base,id,content:typeof title==="string"?{...base.content,title}:base.content};
       put(card);
       results.push({index,op:name,id,width:card.width,height:card.height});
       return;

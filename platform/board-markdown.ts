@@ -67,7 +67,7 @@ function flowSection(doc:BoardDocument,shapes:readonly ShapeObject[],links:reado
   for(const link of links)for(const endpoint of [link.from,link.to])if(endpoint.kind==="anchor")bound.add(endpoint.objectId);
   const nodes=shapes.filter(shape=>!shape.content||bound.has(shape.id)||flowGroupOf(doc,shape.id));
   const labels=itemLabels(nodes.map(({id,content,label})=>[id,content?
-    (content.kind==="sticky"?"便签":"Markdown 文档")+(label.trim()?`「${firstLine(label)}」`:""):label.trim()]),"节点");
+    (content.kind==="calculator"?"计算卡片":content.kind==="sticky"?"便签":"Markdown 文档")+(label.trim()?`「${firstLine(label)}」`:""):label.trim()]),"节点");
   function endpointLabel(endpoint:Endpoint){
     if(endpoint.kind==="free")return `自由端点（${endpoint.point.x}, ${endpoint.point.y}）`;
     if(endpoint.topicId===undefined){
@@ -183,6 +183,7 @@ export function encodeBoardMarkdown(doc:BoardDocument,title:string,media?:Markdo
   section("文字、便签与文档",positioned.flatMap(item=>{
     if(item.kind==="text")return ["### 文字\n\n"+(plainMarkdown(item.text)||"（空白）")];
     if(item.kind!=="shape"||!item.content)return [];
+    if(item.content.kind==="calculator")return ["### "+inline(item.content.title||"计算卡片")+"\n\n"+(plainMarkdown(item.label)||"（空白）")];
     if(item.content.kind==="sticky")return ["### 便签\n\n"+(plainMarkdown(item.label)||"（空白）")];
     return ["### Markdown 文档\n\n"+(item.label.trim()?quoteMarkdown(documentSource(item)):"（空白）")];
   }));

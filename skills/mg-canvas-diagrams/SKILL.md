@@ -42,7 +42,7 @@ python -X utf8 $tool --repo . inspect 书市.mgcanvas --kind taskLink
 | 流程、架构、网络拓扑 | `new 文件 --mermaid 流程.mmd` 自动排流程。精确布局用 `shape`、`connector` 和 `section`。[分支示例](examples/branch-flow.mmd) · [端点和分区](references/flow.md) |
 | 层级、时间轴、矩阵、大纲 | `new 文件 --markdown 提纲.md` 建主题树，`read 文件 --map 图名 --tasks --ids` 查分支。用 `topic` 改局部，`setTopicCompletion` 影响整支。[十二种布局与混排](references/mindmap.md) |
 | 项目排期、跨图任务、按月日程 | 独立项目用 `create` 建 `gantt`，改行用 `ganttTask`。沿用脑图排期改主题。`taskLink` 同步任务，日历普通文字和日期标注分开更新。[四处同步示例](examples/linked-plan.json) · [选图、改期与核验](references/gantt.md) |
-| 便签、网址、正文、公式 | `card` 分 `sticky` 和 `markdown`。正文在 `label`，备注用 `note`。`--markdown` 会建脑图。图文卡保留 `content.media`。[混合画板](references/project.md#混合画板) · [文档资源](references/media-groups.md#图文文档和-obsidian) |
+| 便签、网址、正文、公式、计算卡片 | `card` 可选 `sticky`、`markdown` 或 `calculator`。计算卡片在 `text` 中逐行写算式，变量仅供本卡后续行引用。正文在 `label`，备注用 `note`。`--markdown` 会建脑图。图文卡保留 `content.media`。[混合画板](references/project.md#混合画板) · [文档资源](references/media-groups.md#图文文档和-obsidian) |
 | 资料、截图、GIF、文件框、子画板 | `addImageFile` 放原图，`addAttachmentFile` 保留可下载原件。标注用独立对象。`read 文件 --assets` 查引用。[媒体与分组](references/media-groups.md) · [截图标注](references/screenshot-annotation.md) |
 | 表格、检测报告、CSV 或 TSV | `table` 或 Python 磁盘专用 `tableFile` 建可编辑表格。`cell` 改值，`fitTableRows` 增高。用 `read 文件 --tables` 比对数据。[多表与局部检查](references/reports.md) |
 | 排列、分组、锁定、手写路径 | `arrange` 区分对齐、匹配尺寸和等距。`groupObjects` 建组，`transformGroup` 整体变换，`setLocked` 或 `setGroupLocked` 单独成批。[操作和原生示例](references/operations.md#原生对象起步示例) |

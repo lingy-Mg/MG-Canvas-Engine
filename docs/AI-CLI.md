@@ -58,6 +58,22 @@ python -X utf8 $tool --repo . inspect $board --kind taskLink
 
 `--ops` 接收 1–1000 项的 UTF-8 JSON 数组或标准输入 `-`。单独使用 `--markdown 提纲.md` 建脑图，`--mermaid 流程.mmd` 建流程。放 Markdown 正文请用 `card`。[操作数组](AI-Batches.md#用一批操作生成混合画板) · [Mermaid 与紧凑图](AI-Flow-Drawing.md) · [CSV 和 TSV](../skills/mg-canvas-diagrams/references/reports.md#已有-csv-或-tsv)
 
+用 `card` 建[计算卡片](Editing.md#计算卡片)时，`kind` 选 `calculator`，可附单行 `title` 和至少 336 的 `width`。`text` 每行写一个算式或局部变量定义，保存后用 `fields.label` 改原文。例如将以下数组交给 `--ops` 可建立[读书会预算](fixtures/Reading-Budget.mgcanvas)中的计算卡片。
+
+```json
+[
+  {
+    "op": "card",
+    "id": "budget",
+    "kind": "calculator",
+    "title": "活动预算（元）",
+    "x": 0,
+    "y": 0,
+    "text": "人数 = 30\n每人餐费 = 50\n场地费 = 800\n\n餐费 = 人数 × 每人餐费\n合计 = 餐费 + 场地费\n人均 = 合计 ÷ 人数"
+  }
+]
+```
+
 `tools` 返回 `newCheck:true` 时以上三种输入均可加 `--check`。原生 Windows 和 Node CLI 直接用 `new --out 报告.mgcanvas --ops ops.json`，标准输入用 `--ops -`。Windows 批次 UTF-8 上限 1 MiB。原生 CLI 与 MCP 不读取 `tableFile`，它由 Python 在本机展开成 `table`。旧后端用普通 `new`，再 `verify` 和按能力 `audit`。
 
 批次出错不会输出半成品，不覆盖既有文件。发布前重新解析工程，核对对象 ID、顺序、类型、最终表格文字和资源字节。`verified` 是工程校验结果，`checkedCells` 是已核对的单元格总数。`audit` 按倍率 1 扫描，附计数和前五条简要提示。排版提示不阻止生成。按 `nextOffset`、`incomplete` 继续分页或分区复查。与原始资料的一致性和实际可读性仍需单独确认。需要逐项结果时省略 `--check`。

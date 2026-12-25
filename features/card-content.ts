@@ -1,5 +1,6 @@
 import {bindMedia,mediaSize,type BoundRef} from "./markdown-media.ts";
 import {MAX_CARD_TEXT} from "../core/card.ts";
+import {calculatorLayout} from "./calculator-layout.ts";
 import type {CardKind,CardStyle} from "../core/card.ts";
 import type {CardObject} from "../core/document.ts";
 import {gridPoint} from "../core/geometry.ts";
@@ -156,8 +157,8 @@ export function cardBlocks(source:string):CardBlock[]{
   }
   return blocks;
 }
-export const cardName=(kind:CardKind)=>kind==="sticky"?"便签":"Markdown 文档";
-export const cardPlaceholders={sticky:"写点什么…",markdown:"输入或粘贴 Markdown…"} as const;
+export const cardName=(kind:CardKind)=>kind==="calculator"?"计算卡片":kind==="sticky"?"便签":"Markdown 文档";
+export const cardPlaceholders={calculator:"输入算式或变量，如 人数 = 30",sticky:"写点什么…",markdown:"输入或粘贴 Markdown…"} as const;
 // Stickies keep their literal source, including Markdown syntax and UTF-16 offsets.
 function trimUrlEnd(raw:string){
   const pairs:Record<string,string>={")":"(","]":"[","}":"{"};
@@ -206,6 +207,7 @@ function stickyBlocks(source:string):CardBlock[]{
   });
 }
 export function cardTitle(item:CardObject){
+  if(item.content.kind==="calculator")return item.content.title?.trim()||cardName("calculator");
   const first=item.label.trimStart().split("\n",1)[0]??"";
   if(item.content.kind==="sticky")return first||cardName("sticky");
   return cardBlocks(first)[0].runs.map(r=>r.text).join("").trim()||cardName(item.content.kind);
@@ -214,7 +216,7 @@ function cardSurface(item:CardObject,theme:WorkspaceTheme,backdrop?:string){
   return item.fill==="transparent"&&backdrop?backdrop:labelSurface(item.fill,theme);
 }
 export function cardInk(item:CardObject,theme:WorkspaceTheme,backdrop?:string){
-  return ((item.content.kind==="markdown"||isPlainSticky(item))&&item.content.color)||diagramInk(cardSurface(item,theme,backdrop),theme);
+  return ((item.content.kind!=="sticky"||isPlainSticky(item))&&item.content.color)||diagramInk(cardSurface(item,theme,backdrop),theme);
 }
 export function cardPlaceholderInk(item:CardObject,theme:WorkspaceTheme,backdrop?:string){
   const surface=cardSurface(item,theme,backdrop);
@@ -232,9 +234,9 @@ export function runFont(style:CardStyle,block:CardBlock,run:Inline){
   if(run.code)return (style.italic||run.italic?"italic ":"")+weight+" "+size+'px Consolas, "Cascadia Mono", monospace';
   return standaloneFont(size,{fontFamily:style.fontFamily,fontWeight:weight,italic:style.italic||run.italic});
 }
-export type CardGlyphs=Readonly<{text:string;at:number;marker?:true;x:number;baseline:number;width:number;font:string;size:number;link?:string;autoLink?:true;strike?:boolean;underline?:boolean;formula?:Formula}>;
+export type CardGlyphs=Readonly<{color?:string;result?:string;text:string;at:number;marker?:true;x:number;baseline:number;width:number;font:string;size:number;link?:string;autoLink?:true;strike?:boolean;underline?:boolean;formula?:Formula}>;
 type Band=Readonly<{x:number;y:number;width:number;height:number}>&(
-  Readonly<{kind:"quote"|"rule"}>|Readonly<{kind:"code";bodyStart:number;bodyEnd:number;rightPadding:number}>
+  Readonly<{kind:"quote"|"rule"|"leader"}>|Readonly<{kind:"icon";path:string}>|Readonly<{kind:"code";bodyStart:number;bodyEnd:number;rightPadding:number}>
 );
 export type MediaBox=BoundRef&{x:number;y:number;width:number;height:number;image:boolean};
 export type CardLayout=Readonly<{media?:readonly MediaBox[];glyphs:readonly CardGlyphs[];bands:readonly Band[];height:number;hasMath?:true;blocks:readonly {start:number;top:number;bottom:number}[]}>;
@@ -295,6 +297,10 @@ export function cardLayout(item:Pick<CardObject,"content"|"width"|"label">):Card
   const {width,content:style,label}=item,ctx=topicMeasureContext(),cached=cache.get(style);
   const revision=style.kind==="markdown"?formulaRevision:0;
   if(cached?.label===label&&cached.width===width&&cached.context===ctx&&(!cached.layout.hasMath||cached.revision===revision))return cached.layout;
+  if(style.kind==="calculator"){
+    const layout=calculatorLayout(item,ctx);
+    cache.set(style,{label,width,context:ctx,layout,revision});return layout;
+  }
   const pad=cardPadding(style.kind,width,style.fontSize),glyphs:CardGlyphs[]=[],bands:Band[]=[],blocks:{start:number;top:number;bottom:number}[]=[];
   const codeOutset=codeBlockOutset(pad),ascents=new Map<number,number>();
   let y=pad,hasMath=false;
@@ -395,6 +401,7 @@ export function cardLayout(item:Pick<CardObject,"content"|"width"|"label">):Card
 /** Editor hints use normal card wrapping and alignment without changing the object's content or size. */
 export type CardHints=Readonly<Record<keyof typeof cardPlaceholders,string>>;
 export function cardDisplayLayout(item:CardObject,hints:CardHints=cardPlaceholders):CardLayout{
+  if(item.content.kind==="calculator")return cardLayout(item);
   return cardLayout(item.label?item:{...item,label:hints[item.content.kind]});
 }
 /** Top of the caret's visual row inside a sticky's text area, excluding paper padding. */
@@ -422,7 +429,7 @@ export function cardOffsetAt(item:CardObject,point:Point,inkOnly=false):number|u
   if(!inkOnly&&row&&point.y>=row.bottom)return item.label.length;
   let nearest:CardGlyphs|undefined,best=Infinity;
   for(const glyph of layout.glyphs){
-    if(row&&(glyph.baseline<row.top||glyph.baseline>row.bottom))continue;
+    if(glyph.marker&&item.content.kind==="calculator"||row&&(glyph.baseline<row.top||glyph.baseline>row.bottom))continue;
     const dx=Math.max(0,glyph.x-point.x,point.x-glyph.x-glyph.width);
     const f=glyph.formula,scale=f?glyph.width/f.width:0;
     const dy=f?Math.max(0,glyph.baseline+f.top*scale-point.y,point.y-glyph.baseline-(f.top+f.height)*scale):
@@ -449,10 +456,11 @@ export function cardOffsetAt(item:CardObject,point:Point,inkOnly=false):number|u
   return g.at+last;
 }
 const cardGraphemes=new Intl.Segmenter(undefined,{granularity:"grapheme"});
-export const minimumCardWidth=(kind:CardKind)=>kind==="markdown"?160:84;
+export const minimumCardWidth=(kind:CardKind)=>kind==="calculator"?336:kind==="markdown"?160:84;
 export const initialStickyBox=gridDimensions(10,9);
 export const initialDocumentBox=gridDimensions(21,11);
-export const initialCardFontSizes={sticky:19,markdown:16} as const;
+export const initialCalculatorBox=gridDimensions(30,16);
+export const initialCardFontSizes={sticky:19,markdown:16,calculator:22} as const;
 export const defaultStickyFill="#f9e7a6",defaultMarkdownFill="#fcfdff";
 // A new text note starts one line tall. Changing paper later keeps the user's box.
 const plainWidth=16*GRID_STEP,plainSize=initialCardFontSizes.sticky;
@@ -479,11 +487,11 @@ function fitNewCard(item:CardObject):CardObject{
 function cardDraft(kind:CardKind,at:Point,label:string,fill:string):CardObject{
   if(label.length>MAX_CARD_TEXT)throw new Error("内容超过 256 Ki 个字符");
   const note=kind==="sticky",plain=note&&fill==="transparent";
-  return {id:allocateId(kind),kind:"shape",shape:"rect",at:gridPoint(at),...(plain?initialPlainStickyBox:note?initialStickyBox:initialDocumentBox),rotation:0,
-    cornerRadius:note?3:5,fill,stroke:note?"#be9b50":"#b7c5d9",strokeWidth:plain?0:1,
+  return {id:allocateId(kind),kind:"shape",shape:"rect",at:gridPoint(at),...(plain?initialPlainStickyBox:note?initialStickyBox:kind==="calculator"?initialCalculatorBox:initialDocumentBox),rotation:0,
+    cornerRadius:note?3:kind==="calculator"?7:5,fill,stroke:note?"#be9b50":"#b7c5d9",strokeWidth:plain?0:1,
     label,content:{kind,fontSize:initialCardFontSizes[kind]}};
 }
-export function newCard(kind:CardKind,at:Point,source="",fill=kind==="sticky"?defaultStickyFill:defaultMarkdownFill,width?:number):CardObject{
+export function newCard(kind:CardKind,at:Point,source="",fill=kind==="sticky"?defaultStickyFill:kind==="calculator"?"#ffffff":defaultMarkdownFill,width?:number):CardObject{
   const draft=cardDraft(kind,at,normalizeBreaks(source.replace(/^\uFEFF/,"")),fill);
   return width===undefined?fitNewCard(draft):fittedCard({...draft,width});
 }

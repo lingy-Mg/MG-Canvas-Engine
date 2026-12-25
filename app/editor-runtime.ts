@@ -23,6 +23,7 @@ import type {MarkdownAction} from "../features/markdown-format.ts";
 import {FILE_ASSET_MIME,IMAGE_MIMES,flowLabelDefaults,isCard,isGantt,isImageAsset,isRecord} from "../core/document.ts";
 import type {CardObject} from "../core/document.ts";
 import {MAX_CARD_TEXT} from "../core/card.ts";
+import {CalculatorSelection} from "./calculator-editor.ts";
 import type {CardKind} from "../core/card.ts";
 import {cardPatches,commitResources} from "../features/card-resources.ts";
 import {droppedNote,fileInsertion,noteResources,type Bundle} from "./markdown-files.ts";
@@ -477,6 +478,11 @@ textOverlay.onEditing=(phase,target)=>{
   else sounds.cue(target?.kind==="map"?"place":"edit");
 };
 bindFieldSounds(lifetime.signal,sounds.cue);
+const calculatorSelection=new CalculatorSelection(viewport,(item,rename)=>{
+  if(editor.doc.objects[item.id]!==item||editor.selection!==item.id||!canvasCodeCopiesActive())return;
+  startCard(item);
+  if(rename)textOverlay.card?.calculator?.rename();
+},copyCode);
 const canvasCodeCopies=new CanvasCodeCopies(viewport,source=>canvasCodeCopiesActive()?copyCode(source):Promise.resolve(false));
 const elementNoteBubbles=new ElementNoteBubbles(viewport,{
   shortcuts,
@@ -556,11 +562,11 @@ const creation=bindCreationPreferences(ui,editor,lifetime.signal,()=>tables.rang
 formatBar.register(()=>{
   const editing=textOverlay.card,id=editor.selection;
   const item=editing?.item??(id&&editor.selectedIds.length===1?(editor.preview?.objects.get(id)??editor.doc.objects[id]):undefined);
-  if(!isCard(item)||reopening||editor.isHidden(item.id)||editor.isLocked(item.id)||!editing&&(!wholePathMode()||editor.draggingCopies))return;
+  if(!isCard(item)||item.content.kind==="calculator"||reopening||editor.isHidden(item.id)||editor.isLocked(item.id)||!editing&&(!wholePathMode()||editor.draggingCopies))return;
   const box=boxBounds(item),a=worldToScreen(box.min,editor.camera),b=worldToScreen(box.max,editor.camera);
   const style=item.content,generation=editor.generation;
   const top=editing?a.y:Math.min(a.y,rotationHandle(item,editor.camera).knob.y-5);
-  return {anchor:{left:a.x,top,right:b.x,bottom:b.y},target:{id:item.id,layout:style.kind,markdown:style.kind==="markdown"&&(!desktop||editing)?markdownState(item.label,editing?.selection()??{start:0,end:0}):undefined,
+  return {anchor:{left:a.x,top,right:b.x,bottom:b.y},target:{id:item.id,layout:item.content.kind,markdown:style.kind==="markdown"&&(!desktop||editing)?markdownState(item.label,editing?.selection()??{start:0,end:0}):undefined,
     command:(action:MarkdownAction)=>{if(!editing&&editor.selection===item.id&&editor.doc.objects[item.id]===item)startCard(item);textOverlay.card?.markdown(action);},
     capabilities:style.kind==="markdown"?cardCapabilities:isPlainSticky(item)?standaloneCapabilities:stickyCapabilities,
     backgroundColors:style.kind==="sticky"?stickyColors:undefined,
@@ -1246,7 +1252,7 @@ function propertyTarget():PropertyTarget{
     caption:(paths.vertex+1)+" / "+item.vertices.length,parent:tr("选择路径")};
   if(item?.kind==="path"&&paths.mode==="anchors")return {part:"segment",title:tr("路径线段"),icon:"path",
     caption:(paths.segment+1)+" / "+paths.segmentCount,parent:tr("选择路径")};
-  if(item&&textOverlay.active)return {part:"content",title:isCard(item)?item.content.kind==="sticky"?tr("便签文字"):tr("文档文字"):
+  if(item&&textOverlay.active)return {part:"content",title:isCard(item)?item.content.kind==="calculator"?tr("计算卡片算式"):item.content.kind==="sticky"?tr("便签文字"):tr("文档文字"):
     item.kind==="shape"?tr("节点文字"):tr("文字"),caption:title(item),icon:"text"};
   if(item?.kind==="calendar"){
     const [year,month]=item.month.split("-");
@@ -1258,7 +1264,7 @@ function propertyTarget():PropertyTarget{
       icon:"event",parent:tr("选择甘特图")};
   }
   if(isChart(item))return {title:tr("甘特图"),caption:item.kind==="gantt"?item.title:item.label,icon:"gantt"};
-  const kind=editor.selectedGroup?tr("分组"):!item||batch?tr("选区"):isComponent(item)?tr("组件"):isCard(item)?item.content.kind==="sticky"?tr("便签"):tr("文档"):names[item.kind];
+  const kind=editor.selectedGroup?tr("分组"):!item||batch?tr("选区"):isComponent(item)?tr("组件"):isCard(item)?item.content.kind==="calculator"?tr("计算卡片"):item.content.kind==="sticky"?tr("便签"):tr("文档"):names[item.kind];
   const caption=batch?editor.selectedElementCount+tr(" 个元素"):
     item?.kind==="path"?(item.closed?tr("闭合"):tr("开放"))+tr("路径 · ")+item.vertices.length+tr(" 个顶点"):
     item?.kind==="image"?item.width+" × "+item.height:item?title(item):"";
@@ -1410,7 +1416,7 @@ function updateSelectionControls(change?:ChangeSet) {
           else add("structure",tables.axis==="row"?tr("行操作"):tables.axis==="col"?tr("列操作"):tr("行列"),...commands);
           shortcut("edit",tr("编辑单元格"),()=>tables.startEdit());
           if(tables.range)shortcut("table",tr("选择整表"),()=>{tables.select();canvas.focus({preventScroll:true});});
-        }else if(!textOverlay.active)shortcut("edit",item.content.kind==="sticky"?tr("编辑便签"):tr("编辑文档"),()=>{
+        }else if(item.kind!=="table"&&!textOverlay.active)shortcut("edit",item.content.kind==="calculator"?tr("编辑算式"):item.content.kind==="sticky"?tr("编辑便签"):tr("编辑文档"),()=>{
           const value=editor.doc.objects[item.id];if(isCard(value))startCard(value);
         });
       }
@@ -2046,7 +2052,7 @@ function updateChrome() {
       (selectedObject.waypoints.length?chromeText.waypoints:chromeText.autoRoute):
     sectionArmed?chromeText.placeFrame+keyHint("cancel",chromeText.cancel):
     cardArmed==="sticky"?chromeText.placeSticky+keyHint("cancel",chromeText.cancel):
-    cardArmed?chromeText.place+cardName(cardArmed):
+    cardArmed?chromeText.place+(cardArmed==="calculator"?tr("计算卡片"):cardName(cardArmed)):
     tableTool==="calendar"?chromeText.placeCalendar+keyHint("cancel",chromeText.cancel):
     tableTool==="task-gantt"?tr("插入甘特图 · 全板任务")+keyHint("cancel",chromeText.cancel):
     tableTool==="gantt"?chromeText.placeGantt+keyHint("cancel",chromeText.cancel):
@@ -2071,7 +2077,8 @@ function updateChrome() {
   setPressed("tool-document",cardArmed==="markdown");
   setPressed("tool-sticky",cardArmed==="sticky");
   ui.patch("document-tools",{hidden:cardArmed!=="markdown"});
-  setPressed("tool-table",!!tableTool);
+  setPressed("tool-table",!!tableTool||cardArmed==="calculator");
+  setPressed("tool-calculator",cardArmed==="calculator");
   setPressed("place-table",tableTool==="table");
   setPressed("tool-gantt",tableTool==="gantt");
   setPressed("tool-calendar",tableTool==="calendar");
@@ -2710,6 +2717,9 @@ function displayFrame(timestamp:number,firstFrame=false){
     if(!content&&canvasCodeCopiesActive())canvasCodeCopies.place(inScope(displayed),camera,width,height,activeTheme,
       region=>projector.query(region,scenePatch));
     else canvasCodeCopies.clear();
+    const calc=selected.length===1&&canvasCodeCopiesActive()&&!editor.selectionLocked&&!editor.groupAt(selected[0])?
+      editor.doc.objects[selected[0]]:undefined;
+    calculatorSelection.place(isCard(calc)&&calc.content.kind==="calculator"?calc:undefined,camera);
     let actionFrame=frame;
     if(!frame&&showSelectionActions&&selected.length===1){
       const bounds=projector.group(selected[0],scenePatch)?.bounds;
@@ -3783,7 +3793,15 @@ function startCanvasPointer(event:PointerEvent,finishedText:boolean){
       }};
     }
     const link=mindPress&&!mind.armed&&!flow.mode&&!finishedText&&!event.shiftKey&&!event.altKey&&hit&&noteLinkAt(p,hit);
-    if(link&&item){
+    if(renameOnTap&&isCard(item)&&item.content.kind==="calculator"&&!editor.groupAt(item.id)){
+      const point=worldToLocal(screenToWorld(p,editor.camera),item);
+      const result=cardLayout(item).glyphs.find(g=>g.result&&point.x>=g.x-12&&point.x<=g.x+g.width+12&&
+        point.y>=g.baseline-g.size*1.15&&point.y<=g.baseline+g.size*.45)?.result;
+      if(result)nodeTap={id:event.pointerId,start:p,finish:()=>{
+        if(editor.doc.objects[item.id]===item)void copyCode(result,"calculator");
+      }};
+      else if(touch&&item.id===editor.selection&&!editor.isLocked(item.id))nodeTap={id:event.pointerId,start:p,finish:()=>startCard(item,p)};
+    }else if(link&&item){
       const open=event.ctrlKey||event.metaKey;
       nodeTap={id:event.pointerId,start:p,finish:release=>{
         if(!event.isTrusted||!release.isTrusted||release.shiftKey||release.altKey||open!==(release.ctrlKey||release.metaKey))return;
@@ -4550,7 +4568,8 @@ function openArrange(id:Id|undefined,client:Point,source:HTMLElement,pinIndex?:n
       item("node",tr("添加流程节点"),()=>{activateSelectionTool();placeProcess(point);},"add-node"),
       item("picture-node",tr("添加图片流程节点…"),()=>{activateSelectionTool();openPicturePicker({kind:"new-node",at:point});}),
       item("gantt",tr("添加甘特图"),()=>placeGantt(placementBox("gantt",worldToScreen(point,editor.camera),editor.camera,undefined,editor.activeGrid))),
-    item("calendar",tr("添加日历"),()=>placeCalendar({at:gridTarget(point,editor.activeGrid)})),
+      item("calendar",tr("添加日历"),()=>placeCalendar({at:gridTarget(point,editor.activeGrid)})),
+      item("calculator",tr("添加计算卡片"),()=>{activateSelectionTool();placeCard("calculator",point);}),
       item("text",tr("添加文字"),()=>{activateSelectionTool();placeCard("sticky",point,"transparent");},"add-text"),
     ]);
     const visible=editor.doc.order.some(key=>!editor.isHidden(key));
@@ -4624,7 +4643,7 @@ function selectionOutput(save?:MenuEntry,...additional:MenuEntry[]):MenuEntry{
 function objectDeleteLabel(item:BoardObject):string{
   if(isGantt(item))return tr("删除甘特图");
   if(isComponent(item))return tr("删除组件");
-  if(isCard(item))return item.content.kind==="markdown"?tr("删除文档"):tr("删除便签");
+  if(isCard(item))return item.content.kind==="calculator"?tr("删除计算卡片"):item.content.kind==="markdown"?tr("删除文档"):tr("删除便签");
   switch(item.kind){
     case "shape":return tr("删除节点");
     case "connector":return tr("删除连线");
@@ -5892,7 +5911,7 @@ listen(tableOptions,"keydown",event=>{
 ui.on("board-gantt","click",()=>{
   hidePopup(tableOptions);activateSelectionTool();openBoardGantt(screenToWorld({x:unobstructedCenter(),y:height/2},editor.camera));
 });
-for(const [id,tool] of [["place-table","table"],["tool-gantt","gantt"],["tool-calendar","calendar"],["place-task-gantt","task-gantt"]] as const)ui.on(id,"click",()=>{
+for(const [id,tool] of [["place-table","table"],["tool-gantt","gantt"],["tool-calendar","calendar"],["tool-calculator","calculator"],["place-task-gantt","task-gantt"]] as const)ui.on(id,"click",()=>{
   hidePopup(tableOptions);armText(true,tool);canvas.focus({preventScroll:true});
 });
 ui.on("tool-table","click",()=>{
@@ -5911,13 +5930,13 @@ function armText(active:boolean,kind?:TableTool|"section"|CardKind){
   if(active){editor.cancel();flow.cancel(true);mind.reset();}
   tableTool=active&&(kind==="table"||kind==="task-gantt"||kind==="gantt"||kind==="calendar")?kind:undefined;
   sectionArmed=active&&kind==="section";
-  cardArmed=active&&(kind==="sticky"||kind==="markdown")?kind:undefined;
+  cardArmed=active&&(kind==="sticky"||kind==="markdown"||kind==="calculator")?kind:undefined;
   textArmed=active;textPointer=undefined;
   updateChrome();invalidate();
 }
 function placeCard(kind:CardKind,at:Point,fill?:string,size?:Pick<CardObject,"width"|"height">){
   if(reopening)return;
-  const style=editor.creationStyles[kind==="sticky"&&fill==="transparent"?"text":kind];
+  const style=kind==="calculator"?undefined:editor.creationStyles[kind==="sticky"&&fill==="transparent"?"text":kind];
   const card=newCard(kind,size?at:gridTarget(at,editor.activeGrid),"",fill??style?.fill);
   const draft=fittedCard({...card,...style,fill:card.fill,width:size?.width??card.width,height:size?.height??card.height});
   if(kind==="sticky"&&!creation.keepEmpty){
@@ -7844,15 +7863,15 @@ async function activateStickyLink(link:string,open:boolean){
     }
   }catch(error){if(current())clipboardFailure(open?tr("打开链接失败"):tr("复制链接失败"),error,true);}
 }
-async function copyCode(source:string){
+async function copyCode(source:string,kind?:"calculator"){
   const generation=editor.generation;
   const current=()=>!lifetime.signal.aborted&&generation===editor.generation;
   try{
     await writePlainClipboard(source);
     if(!current())return false;
-    clipboardStatus(tr("已复制代码"));return true;
+    clipboardStatus(kind?tr("已复制"):tr("已复制代码"));return true;
   }catch(error){
-    if(current())clipboardFailure(tr("复制代码失败"),error);
+    if(current())clipboardFailure(kind?tr("复制失败"):tr("复制代码失败"),error);
     return false;
   }
 }
@@ -8395,7 +8414,7 @@ function switchWorkspaceMode(){
   for(const popover of root.querySelectorAll<HTMLElement>(openPopover))hidePopup(popover);
   if(next==="lite"){
     if(paths.mode){paths.cancel();refreshPath();}
-    if(tableTool||sectionArmed||cardArmed==="markdown")armText(false);
+    if(tableTool||sectionArmed||cardArmed==="markdown"||cardArmed==="calculator")armText(false);
     if(panel)dismissCanvasPanel();
     taskLinks.cancel();
   }
@@ -9512,7 +9531,7 @@ return ()=>{
   desktopAutosave?.dispose();
   boardDownloads.dispose();
   pictureImports.cancel();
-  canvasCodeCopies.dispose();animations.dispose();
+  calculatorSelection.clear();canvasCodeCopies.dispose();animations.dispose();
   elementNoteBubbles.dispose();
   lifetime.abort();
   for(const dispose of cleanups.reverse())dispose();
