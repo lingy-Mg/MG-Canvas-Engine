@@ -48,6 +48,29 @@ test("file frames keep original bytes and stack as one undoable import, includin
   assert.deepEqual(reopened.document,JSON.parse(JSON.stringify(doc)));
 });
 
+test("file cards keep a distinct format line and fit long titles before their controls",()=>{
+  const editor=new EditorSession(demo,camera),vault=new AssetVault();
+  const formats=["mgcanvas","pdf","ai","psd","docx","xlsx","pptx","csv","tsv","txt","zip"];
+  const files=formats.map(ext=>({name:"项目设计与交付记录".repeat(4)+"."+ext,bytes:encode(ext)}));
+  assert(commitCanvasFiles(editor,vault,files,{x:0,y:0},editor.generation));
+  const colors=new Set<string>();
+  for(const [index,id] of editor.selectedIds.entries()){
+    const item=editor.doc.objects[id];
+    assert(item.kind==="attachment");
+    const [group]=buildScene(editor.doc,undefined,[id]);
+    const labels=group.items.filter(i=>i.kind==="text"&&i.align==="left");
+    const [title,format,bytes]=labels;
+    assert(title.text.endsWith("…"));
+    assert.equal(format.text.toLowerCase(),formats[index]);
+    assert(bytes.text.includes(" B"));
+    colors.add(format.color);
+    const box=group.filePreview;
+    const end=box&&index===0?box.at.x+projectPreviewButton(box).x:attachmentDownloadBox(item).at.x;
+    for(const text of labels)assert(text.at.x+text.maxWidth!<=end);
+  }
+  assert.equal(colors.size,formats.length);
+});
+
 test("nested boards stay isolated attachments through undo and ZIP round trips, even for repeated document IDs",async()=>{
   const {signal}=new AbortController();
   const pack=async(editor:EditorSession,vault:AssetVault)=>new Uint8Array(await (await encodeProjectArchive(editor.doc,vault)).arrayBuffer());

@@ -13,7 +13,7 @@ import zipfile
 
 from playwright.sync_api import expect, sync_playwright
 from animated_images_browser import fixtures, meter
-from workspace_browser_controls import open_header_disclosure
+from workspace_browser_controls import professional_context, export_action, history_action
 
 ROOT = Path(__file__).resolve().parents[1]
 REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
@@ -147,7 +147,7 @@ def check(page, desktop):
         }""", [at(196, 235), [red, green, blue]])
 
     def undo():
-        page.locator("#undo").click()
+        history_action(page, "undo")
         assert not state()["objects"]
 
     drop("三页方案.PDF", pdf)
@@ -217,11 +217,10 @@ def check(page, desktop):
         canvas.click(position=at(pdf_width - 27, 27))
     assert download.value.path().read_bytes() == pdf
     undo()
-    page.locator("#redo").click()
+    history_action(page, "redo")
     color(31, 92, 207)
     with page.expect_download() as download:
-        open_header_disclosure(page, "file-history")
-        page.locator("#project-export").click()
+        export_action(page, "project-export").click()
     load(download.value.path().read_bytes())
     color(31, 92, 207)
     canvas.click(position=at(100, 30))
@@ -239,6 +238,7 @@ def check(page, desktop):
         undo()
     for name, data, label in [("会议.docx", word, "一、会议记录"), ("汇报.pptx", deck, "项目说明会"),
                               ("项目.xlsx", excel, "项目经理"), ("工时.csv", "姓名,工时\n小明,8".encode(), "小明"),
+                              ("分列.tsv", "名字\t工时\n小林\t6".encode(), "小林"),
                               ("大纲.txt", "年底总结".encode(), "年底总结"),
                               ("损坏.pdf", b"%PDF-1.7\ntruncated", "无法预览此文件，可下载原件"),
                               ("旧款.ai", b"%!PS-Adobe-3.0", "无法预览，请用 AI 另存为 PDF 兼容文件")]:
@@ -269,8 +269,7 @@ def check(page, desktop):
     wait("()=>drawn.has('第三层画板')")
     assert "MG Notes" in page.evaluate("window.leafFont")
     with page.expect_download() as project:
-        open_header_disclosure(page, "file-history")
-        page.locator("#project-export").click()
+        export_action(page, "project-export").click()
     package = project.value.path().read_bytes()
     assert package.startswith(b"PK")
     undo()
@@ -281,6 +280,10 @@ def check(page, desktop):
     assert entry["previewFormat"] == "mgcanvas" and entry["state"] == "ready", entry
     before = state()
     assert len(before["objects"]) == 1
+    canvas.hover(position=at(501, 27))
+    expect(canvas).to_have_attribute("title", "下载附件")
+    canvas.hover(position=at(428, 27))
+    expect(canvas).to_have_attribute("title", "只读预览")
     canvas.click(position=at(428, 27))
     viewer = page.locator("dialog.project-viewer")
     surface, title = viewer.locator("canvas"), viewer.locator("strong")
@@ -332,8 +335,7 @@ def check(page, desktop):
         canvas.click(position=at(501, 27))
     assert original.value.path().read_bytes() == package
     with page.expect_download() as saved:
-        open_header_disclosure(page, "file-history")
-        page.locator("#project-export").click()
+        export_action(page, "project-export").click()
     page.evaluate("drawn.clear()")
     load(saved.value.path().read_bytes())
     wait("()=>drawn.has('第三层画板')")
@@ -381,8 +383,8 @@ if __name__ == "__main__":
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(channel="chrome", headless=True)
         try:
-            tab = browser.new_page(viewport={"width": 1500, "height": 950}, accept_downloads=True,
-                                   reduced_motion="reduce", has_touch=True)
+            tab = professional_context(browser, viewport={"width": 1500, "height": 950}, accept_downloads=True,
+                                   reduced_motion="reduce", has_touch=True).new_page()
             check(tab, args.desktop)
         except Exception:
             OUTPUT.mkdir(parents=True, exist_ok=True)

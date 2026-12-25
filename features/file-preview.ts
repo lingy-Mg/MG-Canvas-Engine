@@ -4,17 +4,18 @@ import {gridCeiling} from "../core/grid-metrics.ts";
 
 // The extension selects a reader. The reader still has to validate the bytes.
 const formats={
-  mgcanvas:{label:"MGC",color:"#c54809",width:528,height:374},
+  mgcanvas:{label:"MGCanvas",color:"#c54b09",width:528,height:374},
   pdf:{label:"PDF",color:"#c5443b",width:404,height:514},
   ai:{label:"AI",color:"#aa5709",width:432,height:404},
   psd:{label:"PSD",color:"#1566ba",width:432,height:404},
   docx:{label:"DOCX",color:"#2456b3",width:404,height:514},
   xlsx:{label:"XLSX",color:"#107454",width:520,height:410},
   pptx:{label:"PPTX",color:"#b74825",width:492,height:342},
-  csv:{label:"CSV",color:"#107454",width:520,height:410},
-  tsv:{label:"TSV",color:"#107454",width:520,height:410},
+  csv:{label:"CSV",color:"#087b80",width:520,height:410},
+  tsv:{label:"TSV",color:"#6552b6",width:520,height:410},
   txt:{label:"TXT",color:"#53677f",width:404,height:440},
 } as const;
+export function fileStyle(format:PreviewFormat){return formats[format];}
 export type PreviewFormat=keyof typeof formats;
 export function previewFormat(name:string):PreviewFormat|undefined{
   const ext=/\.([a-z0-9]+)$/i.exec(name)?.[1].toLowerCase();

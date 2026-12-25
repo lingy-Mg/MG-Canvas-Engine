@@ -12,7 +12,7 @@ import type {DrawGroup,Scene} from "../scene/board.ts";
 export type FilePosition=Readonly<{id:Id;assetId:Id;position:number}>;
 type Entry={
   id:Id;assetId:Id;format:PreviewFormat;box:Box;position:number;controller:AbortController;
-  source?:PreviewSource;pages:Map<number,PageBitmap|null>;width:number;busy?:boolean;error?:string;projectLabel?:string;
+  source?:PreviewSource;pages:Map<number,PageBitmap|null>;width:number;busy?:boolean;hover?:"preview"|"download";error?:string;projectLabel?:string;
 };
 type Hit={entry:Entry;layout:ReturnType<typeof pageLayout>;track:boolean;y:number};
 type Drag={id:number;type:string;current:Point;entry:Entry;start:Point;factor:number;position:number};
@@ -61,6 +61,15 @@ export class FilePreviews{
   drag?:Drag;
   constructor(refresh:()=>void){this.refresh=refresh;}
 
+  private hovered?:Entry;
+  hover(id?:Id,action?:"preview"|"download"){
+    const next=id?this.active.get(id):undefined;
+    if(next===this.hovered&&(!next||next.hover===action))return;
+    if(this.hovered)this.hovered.hover=undefined;
+    this.hovered=next;
+    if(next)next.hover=action;
+    this.refresh();
+  }
   frame=(id:Id)=>this.active.get(id);
   status(id:Id,asset:Id,name:string){
     const entry=this.active.get(id);
@@ -97,6 +106,7 @@ export class FilePreviews{
   }
   private release(entry:Entry){
     this.active.delete(entry.id);
+    if(this.hovered===entry)this.hovered=undefined;
     entry.controller.abort();
     entry.source=undefined;
     discardPages(entry);

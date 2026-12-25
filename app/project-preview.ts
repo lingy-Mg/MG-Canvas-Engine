@@ -68,7 +68,7 @@ async function paint(board:PreviewBoard,width:number,signal:AbortSignal,budget:B
           page=await paint(next,Math.min(1024,Math.ceil(box.width*zoom)),signal,budget);
           pages.set(child.assetId,page);
         }
-        frames.set(id,{source:{count:1,aspect:page.width/page.height},position:0,pages:new Map([[0,page]])});
+        frames.set(id,{format:"mgcanvas",source:{count:1,aspect:page.width/page.height},position:0,pages:new Map([[0,page]])});
       }catch{
         signal.throwIfAborted();
         frames.set(id,{position:0,pages:new Map(),error:tr("无法预览此画板")});
@@ -76,7 +76,7 @@ async function paint(board:PreviewBoard,width:number,signal:AbortSignal,budget:B
     }
     signal.throwIfAborted();
     const canvas=document.createElement("canvas");
-    const view=new CanvasView(canvas,{background:"none",fileFrame:id=>frames.get(id)});
+    const view=new CanvasView(canvas,{background:"none",transparentBackground:true,fileFrame:id=>frames.get(id)});
     view.setDrawingTheme(board.document.theme);
     view.size(pw,ph,1);
     view.draw(scene,{zoom,offset},[],undefined,id=>images.get(id));

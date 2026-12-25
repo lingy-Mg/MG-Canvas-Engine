@@ -3535,6 +3535,7 @@ listen(canvas,"pointerdown",event=>{
   touchMenuPress=undefined;
   if(rightPress&&!penCanvasPress)return;
   flushPointerPreview();
+  filesOnCanvas.hover();
   hoverPoint=undefined;canvas.removeAttribute("title");requestPointerFeedback();
   if(event.pointerType==="mouse"){
     rightContextPointer=event.button===2?event.pointerId:undefined;
@@ -3875,17 +3876,21 @@ function moveOnCanvas(event:PointerEvent,p:Point,bounds:DOMRect){
       const timeline=canEdit&&!link?timelineAt(p):undefined;
       const map=timeline&&getMap(editor,timeline.target.mapId);
       const preview=canEdit&&!link&&!timeline?calendarPreview(p):undefined;
-      const hint=link?tr("单击复制链接 · Ctrl + 单击打开链接\n")+link:preview??"";
+      const action=canEdit&&!link&&!timeline&&!preview?attachmentActionAt(p):undefined;
+      const project=action?.run===previewProject;
+      filesOnCanvas.hover(action?.id,project?"preview":"download");
+      const hint=link?tr("单击复制链接 · Ctrl + 单击打开链接\n")+link:preview??(action?(project?tr("只读预览"):tr("下载附件")):"");
       if(canvas.title!==hint)canvas.title=hint;
       canvas.style.cursor=handle?handleCursor(handle):flow.mode||flow.overButton?"crosshair":link||canEdit&&fileScrollAt(p)?.track?"pointer":
         timeline&&map?timelineFeedback.track(timeline,map,p,editor.camera):
-        preview||canEdit&&attachmentActionAt(p)?"pointer":canEdit&&matrixAt(p)?"text":chartPointer??"default";
+        preview||action?"pointer":canEdit&&matrixAt(p)?"text":chartPointer??"default";
     }
   }
   requestPointerFeedback();
 }
 listen(canvas,"pointerleave",()=>{
   taskLinks.calendarHover();
+  filesOnCanvas.hover();
   hoverPoint=undefined;canvas.removeAttribute("title");paths.leave();flow.clearHover();
   if(paths.mode||!passiveFlow())invalidate();else requestPointerFeedback();
 });

@@ -8,10 +8,10 @@ import {controlLayout} from "./control-layout.ts";
 import {isComponentOrGantt} from "../features/components.ts";
 import {projectBoardChart} from "../features/board-gantt.ts";
 import {enabled} from "../features/interaction-values.ts";
-import type {AttachmentObject,CardObject,Connector} from "../core/document.ts";
-import {FILE_HEADER,filePreview,projectPreviewButton} from "../features/file-preview.ts";
-import {attachmentSizeLabel} from "../features/attachments.ts";
-import {graphemePrefix} from "../features/text-layout.ts";
+import type {CardObject,Connector} from "../core/document.ts";
+import {filePreview,previewFormat} from "../features/file-preview.ts";
+import {attachmentHeader,attachmentDownloadBox} from "./attachment.ts";
+export {attachmentDownloadBox};
 import {cardLayout} from "../features/card-content.ts";
 import type {CardLayout} from "../features/card-content.ts";
 import {calendarLayout} from "./calendar-layout.ts";
@@ -82,12 +82,6 @@ const point = (x:number,y:number):Point => ({ x,y });
 const topicGeometry=new WeakMap<ReturnType<typeof layoutMap>,{id:Id;theme:MindMap["theme"];skin:MindMap["skin"];colors:MindMap["branchColors"];group:DrawGroup;branchCount:number;branchBounds?:Bounds}>();
 const monochromeLayouts=new Set<MindMap["layout"]>(["tree","org","bracket","fishbone","timeline"]);
 const makeBox = (at:Point,width:number,height:number):Box => ({ at,width,height,rotation:0 });
-
-export function attachmentDownloadBox(item:AttachmentObject):Box{
-  const height=filePreview(item)?FILE_HEADER:item.height;
-  const size=Math.min(34,height*.68,item.width*.24),margin=Math.min(10,item.width*.06);
-  return orientChild(item,makeBox(point(item.at.x+item.width-size-margin,item.at.y+(height-size)/2),size,size));
-}
 
 function withinShape(shape:ShapeObject,x:number,y:number,width:number,height:number):Box{
   const center=localToWorld(point(x+width/2,y+height/2),shape);
@@ -459,27 +453,11 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
         ...(object.subpixel?{subpixel:true as const}:{})});
       picks.push({ink:points});bounds=inkBounds(points);
     } else if(object.kind==="attachment"){
-      const download=attachmentDownloadBox(object),{x,y}=object.at;
-      const preview=filePreview(object),header=preview?FILE_HEADER:object.height;
-      const ink="#203653",darkInk="#e7efff",left=x+(preview?66:Math.min(14,object.width*.08));
-      box(object,"rect",9,"#f1f6ff","#91a8c8",undefined,undefined,{fill:"#243247",stroke:"#56729a"});
-      if(preview){
-        items.push({kind:"box",box:makeBox(point(x+12,y+11),44,32),shape:"rect",radius:6,fill:preview.color,stroke:"transparent"},
-          {kind:"text",at:point(x+34,y+27),text:preview.label,color:"#ffffff",size:11,weight:700,align:"center"},
-          {kind:"box",box:preview.box,shape:"rect",radius:5,fill:"#e2eaf5",darkFill:"#192536",stroke:"transparent"},
-          {kind:"text",at:point(x+object.width/2,preview.box.at.y+preview.box.height/2),text:preview.label+" 附件",
-            color:"#52677f",darkColor:"#b0c6e1",size:16,weight:500,align:"center"});
-      }
-      items.push({kind:"box",box:download,shape:"rect",radius:7,fill:"#dbe9fc",stroke:"transparent",darkFill:"#405976"});
-      items.push({kind:"text",at:point(download.at.x+download.width/2,y+header/2),text:"↓",color:ink,darkColor:darkInk,
-        size:Math.min(19,download.height*.62),weight:700,align:"center"});
-      const right=preview?.format==="mgcanvas"?preview.box.at.x+projectPreviewButton(preview.box).x:download.at.x;
-      const limit=Math.max(1,Math.floor((right-left-8)/7)),short=graphemePrefix(object.name,limit);
-      items.push({kind:"text",at:point(left,y+header*.34),text:short===object.name?short:short+"…",color:ink,darkColor:darkInk,
-        size:Math.min(14,header*.29),weight:700,align:"left",maxWidth:Math.max(1,right-left-8)});
-      const asset=doc.assets[object.assetId];
-      if(!isImageAsset(asset))items.push({kind:"text",at:point(left,y+header*.69),text:attachmentSizeLabel(asset.byteLength),
-        color:"#52677f",darkColor:"#b0c6e1",size:Math.min(11,header*.23),weight:500,align:"left"});
+      const preview=filePreview(object),asset=doc.assets[object.assetId];
+      const format=preview?.format??previewFormat(object.name),nested=format==="mgcanvas";
+      box(object,"rect",14,nested?"#fffbf6":"#ffffff",nested?"#eaa66f":"#cad2dd",1,undefined,
+        {fill:nested?"#302722":"#222934",stroke:nested?"#ad7048":"#465364"});
+      attachmentHeader(items,object,preview,format,isImageAsset(asset)?0:asset.byteLength);
       if(preview&&bounds){
         const group={id,items,picks,bounds,filePreview:preview.box};
         groups.push(oriented?placeTopics(group,center(source),{rotation:source.rotation,scale:1},center(source)):group);
