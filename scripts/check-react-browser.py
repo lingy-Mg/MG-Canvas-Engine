@@ -5463,7 +5463,7 @@ def desktop_route():
         "/app/main.js": "text/javascript", "/app/board-html.js": "text/javascript",
         "/app/mindmap-pdf.js": "text/javascript", "/app/mindmap-pptx.js": "text/javascript",
         "/app/announcements.js": "text/javascript", "/app/design-preview.js": "text/javascript", "/app/interactions.js": "text/javascript",
-        "/app/avoidance.js": "text/javascript", "/app/handwriting.js": "text/javascript",
+        "/app/atomic-markdown.js": "text/javascript", "/app/avoidance.js": "text/javascript", "/app/handwriting.js": "text/javascript",
         "/app/fineline.js": "text/javascript", "/app/manuscript.js": "text/javascript",
         "/app/sharing.js": "text/javascript", "/app/share.css": "text/css",
         "/app/layout-editor.js": "text/javascript", "/app/layout-editor.css": "text/css",

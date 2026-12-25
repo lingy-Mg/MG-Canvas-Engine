@@ -452,7 +452,9 @@ const dayEditor=calendarEditor(editor,required("calendar-editor"),canvas,lifetim
     const item=editor.doc.objects[id],p=local(event);
     if(item?.kind==="calendar"&&targetAt(p)===id)return calendarHit(item,screenToWorld(p,editor.camera))?.day;
   },taskLinks.inspector,()=>desktop&&!mindPanel.hidden&&mindPanel.getClientRects().length?required("property-day-slot"):undefined);
-const textOverlay=new TextOverlay(viewport,copyCode,placeOverlay);
+const textOverlay=new TextOverlay(viewport,copyCode,placeOverlay,{
+  open:url=>void activateStickyLink(url,true),wiki:obsidian?.follow
+});
 const activeDraft=()=>dayEditor.recoverable??textOverlay.recoverable;
 const canvasCodeCopies=new CanvasCodeCopies(viewport,source=>canvasCodeCopiesActive()?copyCode(source):Promise.resolve(false));
 const elementNoteBubbles=new ElementNoteBubbles(viewport,{

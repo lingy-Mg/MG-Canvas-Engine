@@ -11,6 +11,7 @@
 | [QuickJS](https://bellard.org/quickjs/) 与 [quickjs-emscripten](https://github.com/justjake/quickjs-emscripten) | MIT | 离线 JavaScript 解释器，含单文件 WASM 和绑定 |
 | [Sucrase](https://github.com/alangpierce/sucrase)、[Acorn](https://github.com/acornjs/acorn)、lines-and-columns 和 @jridgewell 的映射工具 | MIT | TypeScript 转换、语法分析及模块解析 |
 | [ts-interface-checker](https://github.com/gristlabs/ts-interface-checker) | Apache-2.0 | Sucrase 选项校验 |
+| [Atomic Editor](https://github.com/kenforthewin/atomic-editor)、[CodeMirror](https://codemirror.net/)、[Lezer](https://lezer.codemirror.net/) 和相关辅助包 | MIT | 按需加载的 Markdown 文档编辑器 |
 | [Marked](https://github.com/markedjs/marked) | MIT，附 Markdown 的 BSD-3-Clause 声明 | 本地前端的 Markdown 脑图导入 |
 | [MathJax](https://github.com/mathjax/MathJax-src) 和 [MathJax 字体](https://github.com/mathjax/MathJax-fonts) | Apache-2.0 | Markdown 公式的离线排版、New Computer Modern 和 mhchem、bbm、bboldx、dsfont 的 SVG 字形 |
 | [mhchemParser](https://github.com/mhchem/mhchemParser) | Apache-2.0 | 化学公式和物理单位解析 |
@@ -46,6 +47,13 @@ Copyright (c) 2019 - 2022 Tauri Programme within The Commons Conservancy
 
 ## Markdown、PDF、PSD 和 PowerPoint 的 MIT 组件
 
+- Atomic Editor — Copyright (c) 2026 Kenny Bergquist.
+- CodeMirror — Copyright (C) 2018-2021 by Marijn Haverbeke <marijn@haverbeke.berlin> and others.
+- Lezer、style-mod — Copyright (C) 2018 by Marijn Haverbeke <marijn@haverbeke.berlin> and others.
+- @lezer/markdown — Copyright (C) 2020 by Marijn Haverbeke <marijn@haverbeke.berlin> and others.
+- w3c-keyname — Copyright (C) 2016 by Marijn Haverbeke <marijn@haverbeke.berlin> and others.
+- crelt — Copyright (C) 2020 by Marijn Haverbeke <marijn@haverbeke.berlin>.
+- @marijn/find-cluster-break — Copyright (C) 2024 by Marijn Haverbeke <marijn@haverbeke.berlin>.
 - Marked — Copyright (c) 2018+, MarkedJS. Copyright (c) 2011-2018, Christopher Jeffrey.
 - pdf-lib — Copyright (c) 2019 Andrew Dillon.
 - @pdf-lib/standard-fonts — Copyright (c) 2018 Andrew Dillon.

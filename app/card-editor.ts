@@ -1,3 +1,4 @@
+import type {CardLinks} from "./atomic-markdown.ts";
 import {objectEditingView} from "./object-editing-view.ts";
 import type {ObjectEditingView} from "./object-editing-view.ts";
 import {formatMarkdown} from "../features/markdown-format.ts";
@@ -6,11 +7,11 @@ import {MAX_CARD_TEXT} from "../core/card.ts";
 import type {CardObject} from "../core/document.ts";
 import {boxBounds,worldToScreen} from "../core/geometry.ts";
 import type {Camera} from "../core/geometry.ts";
-import {cardInk,cardLineHeight,cardOffsetAt,cardPadding,cardPlaceholderInk,fittedCard,isPlainSticky,stickyRowTop,withCardPaper} from "../features/card-content.ts";
+import {cardBlocks,formulaFor,formulaGap,formulaRange,cardPlaceholders,cardInk,cardLineHeight,cardOffsetAt,cardPadding,cardPlaceholderInk,fittedCard,isPlainSticky,stickyRowTop,withCardPaper} from "../features/card-content.ts";
 import {boundedTextEdit,normalizeBreaks} from "../features/text-layout.ts";
 import {editKey} from "../features/plain-text.ts";
-import {MarkdownField} from "./markdown-field.ts";
-import type {SourceRange} from "./markdown-field.ts";
+import {formulasActive} from "../platform/formulas.ts";
+import {codeCopyButton} from "./code-copy-button.ts";
 import type {CopyCode} from "./code-copy-button.ts";
 import {fontChoice} from "../platform/text-metrics.ts";
 import {labelSurface} from "../platform/theme.ts";
@@ -18,12 +19,15 @@ import type {WorkspaceTheme} from "../platform/theme.ts";
 import type {DrawingPalette} from "../renderers/drawing-palette.ts";
 import type {FormatCapability,FormatChange,FormatGesture,ScreenArea} from "./text-format-bar.ts";
 
+// When a long document is open, let CodeMirror virtualize. Only lay out
+// every glyph for the static canvas on commit, never on every caret move.
+const largeMarkdown=(item:CardObject)=>item.content.kind==="markdown"&&item.label.length>4096;
 export const cardCapabilities:readonly FormatCapability[]=["background","ink","family","size","bold","italic","strike","underline","align","list","link"];
 export const stickyCapabilities:readonly FormatCapability[]=["size","background","bold","align"];
 /** Move the view just enough to show the paper. For oversized cards keep the part already in view. */
 export function cardEditPan(item:CardObject,camera:Camera,area:ScreenArea){
   if(area.right<=area.left||area.bottom<=area.top)return;
-  const bounds=boxBounds(fittedCard(item)),a=worldToScreen(bounds.min,camera),b=worldToScreen(bounds.max,camera);
+  const bounds=boxBounds(largeMarkdown(item)?item:fittedCard(item)),a=worldToScreen(bounds.min,camera),b=worldToScreen(bounds.max,camera);
   const shift=(start:number,end:number,low:number,high:number)=>{
     const margin=Math.max(0,Math.min(6,(high-low-(end-start))/2));
     const near=low+margin-start,far=high-margin-end;
@@ -40,6 +44,12 @@ export function styledCard(item:CardObject,change:FormatChange):CardObject{
   const content={...item.content,...face};
   if(colorMode==="auto")delete content.color;
   return {...paper,content};
+}
+type SourceRange={start:number;end:number};
+type AtomicModule=typeof import("./atomic-markdown.ts");
+let atomic:AtomicModule|undefined,loading:Promise<AtomicModule>|undefined;
+function loadAtomic(){
+  return loading??=import("./atomic-markdown.ts").then(module=>atomic=module).catch(error=>{loading=undefined;throw error;});
 }
 type Snapshot={item:CardObject;start:number;end:number};
 // A source selection is a UTF-16 offset, not a line of the formatted document.
@@ -82,7 +92,11 @@ function clipboardText(data:DataTransfer){
 export class CardEditor{
   readonly frame:HTMLElement;
   private plain:HTMLTextAreaElement;
-  private rich:MarkdownField;
+  private rich?:ReturnType<AtomicModule["mountMarkdown"]>;
+  private disposed=false;
+  private imeEdited=false;
+  private copy:CopyCode;
+  private links:CardLinks;
   private sheet:HTMLElement;
   private view:ReturnType<ObjectEditingView["card"]>;
   private sourceMode=false;
@@ -97,20 +111,45 @@ export class CardEditor{
   item:CardObject;
   private changed:()=>void;
   private commit:(outside:boolean)=>void;
-  private rememberSelection=()=>{
-    if(!this.formatted||this.composing||!this.frame.isConnected)return;
-    const pos=this.rich.selection();
-    if(pos&&(pos.start!==this.last.start||pos.end!==this.last.end)){this.last={item:this.item,...pos};this.changed();}
-  };
-  constructor(mount:HTMLElement,item:CardObject,changed:()=>void,commit:(outside:boolean)=>void,copy:CopyCode,at=0){
+  // A source textarea accepts the very first keystroke even during a cold
+  // module load. Never replace an active IME session or revive a closed card.
+  private mountRich(){
+    const parent=this.view.rich;
+    if(!atomic||this.disposed||this.rich||!parent||this.sourceMode||this.composing)return;
+    const pos=this.selection(),focus=document.activeElement===this.plain;
+    this.rich=atomic.mountMarkdown(parent,this.item.label,pos,{
+      label:parent.getAttribute("aria-label")!,hint:cardPlaceholders.markdown,limit:MAX_CARD_TEXT,
+      blocks:cardBlocks,typeset:formulaFor,mathRange:formulaRange,formulaGap,mathEnabled:formulasActive,
+      copyButton:text=>codeCopyButton(()=>this.copy(text)),links:this.links,
+      paste:data=>normalizeBreaks(data.getData("text/markdown")||clipboardText(data)),
+      resize:()=>{if(this.formatted&&!this.disposed)this.changed();},
+      change:(text,range)=>{
+        if(!this.formatted||this.disposed)return;
+        if(text!==undefined&&text!==this.item.label){
+          const composing=this.composing&&this.imeEdited;
+          if(!composing)this.record({...this.item,label:text},range);
+          else this.item={...this.item,label:text};
+          if(this.composing)this.imeEdited=true;
+        }
+        this.last={item:this.item,...range};
+        this.changed();
+      }
+    });
+    this.view.mode(false);
+    this.revealField=true;
+    if(focus)this.rich.input.focus({preventScroll:true});
+    this.changed();
+  }
+  constructor(mount:HTMLElement,item:CardObject,changed:()=>void,commit:(outside:boolean)=>void,copy:CopyCode,at=0,links:CardLinks={}){
+    this.copy=copy;this.links=links;
     this.item=item;this.last={item,start:at,end:at};this.changed=changed;this.commit=commit;
     const host=objectEditingView(mount);
     this.view=host.card({kind:item.content.kind,changeMode:()=>{
       if(this.composing)return;
-      const pos=this.selection();this.sourceMode=!this.sourceMode;this.render(pos.start,pos.end);this.changed();
+      const pos=this.selection();this.sourceMode=!this.sourceMode;this.render(pos.start,pos.end);if(!this.sourceMode&&!this.rich)this.requestRich();this.changed();
     }});
     const {frame,plain}=this.view;
-    this.frame=frame;this.plain=plain;this.sheet=this.view.sheet;this.rich=new MarkdownField(this.view.rich,this.view.codeCopies,copy);
+    this.frame=frame;this.plain=plain;this.sheet=this.view.sheet;
     plain.style.lineHeight=String(cardLineHeight);
     frame.addEventListener("pointerdown",event=>{
       if(event.button!==0||event.target!==frame&&(event.target!==this.sheet||event.offsetX>=this.sheet.clientWidth))return;
@@ -118,29 +157,33 @@ export class CardEditor{
       event.preventDefault();
       if(this.composing)return;
       const paper={...this.item,width:this.fieldSize?.width??this.item.width};
-      const scroll=this.formatted?this.sheet.scrollTop:plain.scrollTop;
+      const scroll=this.formatted?this.rich!.scrollTop():plain.scrollTop;
       const offset=this.sourceMode?plain.value.length:cardOffsetAt(paper,{x:event.offsetX,y:event.offsetY+scroll})??0;
       this.input.focus({preventScroll:true});
-      if(this.formatted)this.rich.setRange(offset);
+      if(this.formatted)this.rich!.set(this.item.label,offset,offset,true);
       else plain.setSelectionRange(offset,offset);
       this.revealField=true;this.changed();
     });
-    for(const field of [plain,this.rich.root]){
+    for(const field of [plain,this.view.rich]){
+      if(!field)continue;
       field.addEventListener("beforeinput",event=>{
         const e=event as InputEvent;
         if(this.composing||e.isComposing)return;
         if(e.inputType==="historyUndo"||e.inputType==="historyRedo"){
           e.preventDefault();this.history(e.inputType==="historyRedo");return;
         }
+        if(field!==plain)return;
         // A collapsed caret move need not fire "select" before the next edit.
         this.last={item:this.item,...this.selection()};
       });
       field.addEventListener("compositionstart",()=>{this.last={item:this.item,...this.selection()};this.composing=true;frame.dataset.composing="true";});
       field.addEventListener("compositionend",()=>{
-        this.composing=false;delete frame.dataset.composing;this.endedAt=performance.now();this.sync();
+        this.composing=false;delete frame.dataset.composing;this.endedAt=performance.now();this.imeEdited=false;
+        if(field===plain){this.sync();this.mountRich();}
+        else this.changed();
         if(this.pendingFormulaRefresh)this.refreshFormulas();
       });
-      field.addEventListener("input",event=>{if(!this.composing&&!(event as InputEvent).isComposing)this.sync();});
+      if(field===plain)field.addEventListener("input",event=>{if(!this.composing&&!(event as InputEvent).isComposing)this.sync();});
     }
     plain.addEventListener("select",()=>{
       if(this.composing||this.formatted)return;
@@ -152,45 +195,25 @@ export class CardEditor{
       this.last={item:this.item,...this.selection()};
       plain.setRangeText(value,plain.selectionStart,plain.selectionEnd,"end");this.sync();
     });
-    this.rich.root.addEventListener("paste",e=>{
-      if(this.composing||!e.clipboardData)return;
-      const data=e.clipboardData;
-      e.preventDefault();const value=normalizeBreaks((data.types.includes("text/markdown")&&data.getData("text/markdown"))||clipboardText(data));
-      if(value)this.replaceRich(value);
-    });
-    this.rich.root.addEventListener("drop",e=>{
-      if(!e.dataTransfer||e.dataTransfer.files.length)return;
-      e.preventDefault();if(!this.composing)this.replaceRich(normalizeBreaks(e.dataTransfer.getData("text/plain")));
-    });
-    this.rich.root.addEventListener("beforeinput",event=>{
-      const e=event as InputEvent;
-      if(this.composing||e.isComposing)return;
-      if(e.inputType.startsWith("delete")&&this.rich.selectsDocument()){
-        e.preventDefault();this.edit(0,this.item.label.length,"",0);return;
-      }
-      if(e.inputType==="insertParagraph"||e.inputType==="insertLineBreak"){
-        e.preventDefault();
-        if(this.rich.selectsDocument()){this.edit(0,this.item.label.length,"\n",1);return;}
-        const pos=this.selection();
-        if(pos.start===pos.end){
-          const next=this.rich.lineBreak(this.item.label,pos.start);
-          this.edit(next.from,next.to,next.text,next.start);
-        }else{
-          // Removing a selection and splitting the remaining paragraph is a single undo step.
-          this.rich.replaceVisible("");
-          const {source,selection}=this.rich.read(),next=this.rich.lineBreak(source,selection.start);
-          this.edit(0,this.item.label.length,source.slice(0,next.from)+next.text+source.slice(next.to),next.start);
-        }
-      }
-    });
-    document.addEventListener("selectionchange",this.rememberSelection,{signal:host.signal});
+    frame.addEventListener("keydown",e=>{
+      if(this.formatted&&(e.key==="Escape"||e.key==="Enter"&&(e.ctrlKey||e.metaKey)|| (e.ctrlKey||e.metaKey)&&/^[zy]$/i.test(e.key)))this.key(e);
+    },true);
     frame.addEventListener("keydown",e=>this.key(e));this.render(at);
+    if(this.view.rich)this.requestRich();
   }
-  private get formatted(){return this.item.content.kind==="markdown"&&!this.sourceMode;}
-  get input(){return this.formatted?this.rich.root:this.plain;}
+  private requestRich(){
+    if(atomic)this.mountRich();
+    else void loadAtomic().then(()=>this.mountRich()).catch(error=>{
+      if(this.disposed)return;
+      console.error("Markdown editor unavailable",error);
+      this.sourceMode=true;this.view.mode(true);
+    });
+  }
+  private get formatted(){return !!this.rich&&!this.sourceMode;}
+  get input(){return this.formatted?this.rich!.input:this.plain;}
   get editingSource(){return this.sourceMode;}
   selection():SourceRange{
-    return this.formatted?this.rich.selection()??{start:this.last.start,end:this.last.end}:{start:this.plain.selectionStart,end:this.plain.selectionEnd};
+    return this.formatted?this.rich!.selection():{start:this.plain.selectionStart,end:this.plain.selectionEnd};
   }
   get snapshot():Snapshot{return this.composing?this.last:{item:this.item,...this.selection()};}
   private record(item:CardObject,range:SourceRange,gesture?:FormatGesture){
@@ -199,12 +222,12 @@ export class CardEditor{
     this.item=item;this.last={item,...range};
   }
   private sync(){
-    const data=this.formatted?this.rich.read():{source:this.plain.value,selection:this.selection()};
+    const data={source:this.plain.value,selection:this.selection()};
     const text=boundedTextEdit(this.item.label,data.source,MAX_CARD_TEXT);
     if(text===this.item.label&&text===data.source)return;
     const start=Math.min(data.selection.start,text.length),end=Math.min(data.selection.end,text.length);
     this.record({...this.item,label:text},{start,end});
-    if(this.formatted||text!==data.source)this.render(start,end);
+    if(text!==data.source)this.render(start,end);
     this.changed();
   }
   private edit(from:number,to:number,insert:string,start:number,end=start){
@@ -212,41 +235,33 @@ export class CardEditor{
     if(label!==this.item.label)this.record({...this.item,label},{start,end});
     this.render(Math.min(start,label.length),Math.min(end,label.length));this.changed();
   }
-  private replaceRich(value:string){
-    const pos=this.selection(),text=this.item.label;
-    this.last={item:this.item,...pos};
-    if(!text||this.rich.selectsDocument()||pos.start===0&&pos.end===text.length){this.edit(0,text.length,value,value.length);return;}
-    this.rich.replaceVisible(value);this.sync();
-  }
   focus(){
     if(document.activeElement===this.input)return;
     const {start,end}=this.last;
     this.input.focus({preventScroll:true});
-    if(this.formatted)this.rich.setRange(start,end);else this.plain.setSelectionRange(start,end);
+    if(this.formatted)this.rich!.set(this.item.label,start,end,true);else this.plain.setSelectionRange(start,end);
   }
   refreshFormulas(){
     if(!this.formatted)return;
     if(this.composing){this.pendingFormulaRefresh=true;return;}
-    const {start,end}=this.selection();
-    this.render(start,end,document.activeElement===this.input);
+    const {start,end}=this.selection();this.pendingFormulaRefresh=false;
+    this.rich!.set(this.item.label,start,end,false,true);
     this.changed();
   }
   private render(start:number,end=start,takeFocus=true){
-    this.pendingFormulaRefresh=false;
     this.revealField=true;
-    const {item,plain}=this,field=this.input;
-    this.view.mode(this.sourceMode);
+    const {item,plain}=this;
+    this.view.mode(item.content.kind==="markdown"&&!this.formatted);
     if(this.formatted){
-      this.rich.render(item.label,item.content.fontSize);
-      if(takeFocus){field.focus({preventScroll:true});this.rich.setRange(start,end);}
+      this.rich!.set(item.label,start,end,takeFocus);
     }else{
-      plain.value=item.label;plain.style.fontSize=item.content.fontSize+"px";if(takeFocus)field.focus({preventScroll:true});
+      plain.value=item.label;plain.style.fontSize=item.content.fontSize+"px";if(takeFocus)plain.focus({preventScroll:true});
       plain.setSelectionRange(start,end);
     }
     this.last={item,start,end};
   }
   restore(text:string,start:number,end:number,sourceMode=false){
-    this.item={...this.item,label:text};this.sourceMode=sourceMode;this.render(start,end);
+    this.item={...this.item,label:text};this.sourceMode=sourceMode;this.render(start,end);this.mountRich();
   }
   beginTyping(first?:string){
     if(first!==undefined)this.edit(0,this.item.label.length,first,first.length);
@@ -282,9 +297,10 @@ export class CardEditor{
     const next=styledCard(this.item,change);if(next===this.item)return;
     this.record(next,pos,gesture);this.render(pos.start,pos.end,!gesture);this.changed();
   }
-  dispose(){document.removeEventListener("selectionchange",this.rememberSelection);this.view.close();}
+  dispose(){this.disposed=true;this.rich?.destroy();this.view.close();}
   place(camera:Camera,area:ScreenArea,theme:WorkspaceTheme,backdrop?:string,palette?:DrawingPalette){
-    const item=fittedCard(this.item),{frame,sheet}=this,p=worldToScreen(item.at,camera),z=camera.zoom;
+    const large=largeMarkdown(this.item),{frame,sheet}=this;
+    const item=large?this.item:fittedCard(this.item),p=worldToScreen(item.at,camera),z=camera.zoom;
     const readable=Math.min(1,14/item.content.fontSize);
     // Only a paper wider than the whole viewport needs the compact editor. Keep its wrap width if legible.
     const rotated=item.rotation?boxBounds(item):undefined;
@@ -293,8 +309,9 @@ export class CardEditor{
     const anchored=fits&&(!this.sourceMode||z>=readable);
     const scale=anchored?z:Math.max(readable,Math.min(z,(area.right-area.left-12)/item.width));
     const w=anchored?item.width:Math.max(1,Math.min(item.width,(area.right-area.left-12)/scale));
-    const paper=w<item.width?fittedCard({...item,width:w}):item;
-    const h=paper.height;
+    const paper=w<item.width&&!large?fittedCard({...item,width:w}):item;
+    const h=this.formatted?Math.max(paper.height,Math.ceil(this.rich!.height())+2*cardPadding("markdown",w,item.content.fontSize)):
+      large?Math.max(paper.height,this.plain.scrollHeight):paper.height;
     const clip=anchored&&!item.rotation?Math.max(0,(area.top-p.y)/scale):0;
     const visibleH=anchored?(item.rotation?h:Math.max(1,Math.min(h-clip,(area.bottom-Math.max(p.y,area.top))/scale))):
       Math.max(1,Math.min(h,(area.bottom-area.top-24)/scale));
@@ -309,6 +326,7 @@ export class CardEditor{
     frame.style.setProperty("--card-placeholder-ink",palette?.muted??cardPlaceholderInk(item,theme,backdrop));
     frame.style.fontFamily=fontChoice(item.content.fontFamily).stack;frame.style.fontStyle=item.content.italic?"italic":"normal";
     frame.style.fontWeight=String(item.content.fontWeight??400);frame.style.fontSize=item.content.fontSize+"px";
+    if(this.view.rich)frame.style.setProperty("--mg-card-font",frame.style.fontFamily);
     frame.style.textAlign=item.content.align??"left";sheet.style.textDecoration=[item.content.strike?"line-through":"",item.content.underline?"underline":""].filter(Boolean).join(" ");
     const padding=cardPadding(item.content.kind,w,item.content.fontSize);
     // Reserve the switch's part of the paper margin outside the scrollport.
@@ -317,7 +335,7 @@ export class CardEditor{
     frame.style.paddingBottom=footer+"px";
     const inset=padding+"px "+padding+"px "+(padding-footer)+"px";
     sheet.style.padding=this.sourceMode?"0":inset;
-    if(this.sourceMode)this.plain.style.padding=inset;
+    this.plain.style.padding=this.sourceMode?inset:"0";
     const resized=this.fieldSize?.width!==w||this.fieldSize.height!==visibleH;
     this.fieldSize={width:w,height:visibleH};
     const reveal=!this.composing&&(this.revealField||resized||this.formatted&&clip!==this.clippedTop);
@@ -326,7 +344,7 @@ export class CardEditor{
       const el=this.plain;
       if(reveal&&el.scrollHeight>el.clientHeight){
         const at=el.selectionDirection==="backward"?el.selectionStart:el.selectionEnd;
-        const top=this.sourceMode?sourceCaretTop(el,at,padding):stickyRowTop(paper,at);
+        const top=this.view.rich?sourceCaretTop(el,at,padding):stickyRowTop(paper,at);
         const bottom=top+item.content.fontSize*cardLineHeight+(this.sourceMode?padding-footer:0);
         const start=top-(this.sourceMode?padding:0);
         if(resized&&!this.sourceMode)el.scrollTop=clip;
@@ -335,20 +353,8 @@ export class CardEditor{
       }
       return;
     }
-    this.rich.placeBlocks(padding,w-2*padding,item.content);
-    if(clip!==this.clippedTop){sheet.scrollTop+=clip-this.clippedTop;this.clippedTop=clip;}
-    if(!reveal)return;
-    const selection=window.getSelection(),node=selection?.focusNode;
-    if(!selection||!node||!this.input.contains(node))return;
-    const range=document.createRange();range.setStart(node,selection.focusOffset);range.collapse(true);
-    // A collapsed range in a blank paragraph has no rect. Reveal that paragraph,
-    // not the entire document, which would jump back to its first line.
-    const caret=range.getBoundingClientRect(),block=node instanceof Element?node:node.parentElement;
-    const field=caret.height?caret:block?.closest(".card-block")?.getBoundingClientRect();
-    if(!field)return;
-    const paperRect=sheet.getBoundingClientRect();
-    if(field.top<paperRect.top)sheet.scrollTop+=Math.floor((field.top-paperRect.top)/scale);
-    else if(field.bottom>paperRect.bottom)sheet.scrollTop+=Math.ceil((field.bottom-paperRect.bottom)/scale);
+    if(reveal)this.rich!.place(clip-this.clippedTop);
+    this.clippedTop=clip;
   }
   outside(target:EventTarget|null){
     if(target instanceof Node&&this.frame.contains(target))return false;

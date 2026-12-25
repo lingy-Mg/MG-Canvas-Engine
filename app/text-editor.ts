@@ -8,6 +8,7 @@ import { boxBounds,worldToScreen } from "../core/geometry.ts";
 import type { Box,Camera } from "../core/geometry.ts";
 import type { FlowNodeStyle,TextObject } from "../core/document.ts";
 import type {CardObject} from "../core/document.ts";
+import type {CardLinks} from "./atomic-markdown.ts";
 import {CardEditor} from "./card-editor.ts";
 import type {CopyCode} from "./code-copy-button.ts";
 import type {DraftTarget,TextDraft} from "../platform/workspace-store.ts";
@@ -45,7 +46,8 @@ export class TextOverlay {
   private endedAt=-Infinity;
   private reflow?:()=>void;
   private copyCode:CopyCode;
-  constructor(mount:HTMLElement,copyCode:CopyCode,reflow?:()=>void){this.mount=mount;this.copyCode=copyCode;this.reflow=reflow;}
+  private links:CardLinks;
+  constructor(mount:HTMLElement,copyCode:CopyCode,reflow?:()=>void,links:CardLinks={}){this.mount=mount;this.copyCode=copyCode;this.reflow=reflow;this.links=links;}
   onDraftChange?:()=>void;
   onSubmitting?:(draft:TextDraft|undefined)=>void;
   private editDraft(){this.edited=true;this.onDraftChange?.();}
@@ -102,7 +104,7 @@ export class TextOverlay {
         }
         this.editDraft();
       }
-    },outside=>end(this.edited,outside),this.copyCode,offset);
+    },outside=>end(this.edited,outside),this.copyCode,offset,this.links);
     if(creating)this.editDraft();
   }
   restyle(item:TextObject,target?:DraftTarget){

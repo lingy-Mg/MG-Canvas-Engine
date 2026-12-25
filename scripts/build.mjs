@@ -134,6 +134,16 @@ async function buildEditor(outfile,plugins=[],deferredImports=[]){
 }
 const latex=await buildLatex(browserModuleOptions);
 await latex.write("dist/app/latex");
+// CodeMirror and Atomic are needed only while a Markdown card is being edited.
+const atomicEntry="./atomic-markdown.js";
+const atomicStyles=await build({entryPoints:["app/atomic-markdown.css"],bundle:true,minify:true,write:false});
+const atomic=await build({...browserModuleOptions,entryPoints:["app/atomic-markdown.ts"],supported:{"inline-script":true},
+  define:{__ATOMIC_CSS__:JSON.stringify(atomicStyles.outputFiles[0].text),"process.env.NODE_ENV":'"production"'}});
+const atomicSource=atomic.outputFiles[0].text;
+if(atomic.outputFiles.length!==1||Object.values(atomic.metafile.outputs).some(output=>output.imports.length)||
+   Object.keys(Object.values(atomic.metafile.outputs)[0].inputs).some(p=>/node_modules\/(react|react-dom)\//.test(p))||/<\/script/i.test(atomicSource))
+  throw Error("The Markdown editor must be standalone, inline-safe and reuse the workspace React root");
+await writeFile("dist/app/atomic-markdown.js",atomicSource);
 const interactionEntry="./interactions.js";
 const layoutEntry="./layout-editor.js";
 const layoutEditor=await build({...browserModuleOptions,entryPoints:["app/layout-editor.ts"]});
@@ -149,6 +159,7 @@ if(avoidanceBuild.outputFiles.length!==1||Object.values(avoidanceBuild.metafile.
 const avoidance=avoidanceBuild.outputFiles[0].contents;
 await writeFile("dist/app/avoidance.js",avoidance);
 const deferInteractions={name:"defer-interactions",setup({onResolve}){
+  onResolve({filter:/atomic-markdown\.ts$/},({kind})=>kind==="dynamic-import"?{path:atomicEntry,external:true}:undefined);
   onResolve({filter:/layout-editor\.ts$/},({kind})=>{
     if(kind==="dynamic-import")return {path:layoutEntry,external:true};
   });
@@ -179,19 +190,22 @@ const workbenchSource=workbench.outputFiles[0].text;
 const exports=Object.values(workbench.metafile.outputs)[0].exports;
 if(/<\/script/i.test(workbenchSource)||!exports.length||exports.some(name=>!/^[$A-Z_a-z][$\w]*$/.test(name)||name==="default"))
   throw new Error("Expected an inline-safe workbench with named exports");
+const inlineAtomic='<script type="application/octet-stream" id="mgcanvas-atomic">\n'+atomicSource+'\n</script>';
 const inlineWorkbench='<script type="application/octet-stream" id="mgcanvas-interactions">\n'+workbenchSource+'\n</script>';
-const loadWorkbench=`const source=document.getElementById("mgcanvas-interactions");
+const lazyLoader=(id,names)=>`const source=document.getElementById("${id}");
 const url=URL.createObjectURL(new Blob([source.textContent],{type:"text/javascript"}));
 let api;
 try { api=await import(url); } finally { URL.revokeObjectURL(url); }
-export const {${exports.join(",")}}=api;`;
+export const {${names.join(",")}}=api;`;
 const inlineWriting=writing.map(({name,json})=>
   `<script type="application/json" id="mgcanvas-${name}">${json}</script>`).join("");
 const writingLoaders=writing.map(({name})=>["./"+name+".js",`export default JSON.parse(document.getElementById("mgcanvas-${name}").textContent)`]);
-const embedded=[[interactionEntry,loadWorkbench],[avoidanceEntry,avoidance],[layoutEntry,layoutBytes],...writingLoaders].map(([key,bytes])=>
+const loadWorkbench=lazyLoader("mgcanvas-interactions",exports);
+const atomicLoader=lazyLoader("mgcanvas-atomic",["mountMarkdown"]);
+const embedded=[[atomicEntry,atomicLoader],[interactionEntry,loadWorkbench],[avoidanceEntry,avoidance],[layoutEntry,layoutBytes],...writingLoaders].map(([key,bytes])=>
   JSON.stringify(key)+':"data:text/javascript;base64,'+Buffer.from(bytes).toString("base64")+'",').join("");
 const inlineModules=latex.importMap.replace('{"imports":{','{"imports":{'+embedded);
-const output=await buildEditor("dist/app/main.js",[deferLatex,deferInteractions,deferHandwriting],[latexEntry,interactionEntry,avoidanceEntry,layoutEntry,...writingEntries]);
+const output=await buildEditor("dist/app/main.js",[deferLatex,deferInteractions,deferHandwriting],[atomicEntry,latexEntry,interactionEntry,avoidanceEntry,layoutEntry,...writingEntries]);
 if(/<\/script/i.test(output.text))throw new Error("The inline editor bundle contains an HTML script end tag");
 await writeFile(output.path,output.text);
 await writeFile("dist/app/index.html",index);
@@ -201,7 +215,7 @@ await writeFile("dist/app/style.css",inlineCss);
 const html=index
   .replace(iconHref,()=>`href="data:image/png;base64,${brandMark.toString("base64")}"`)
   .replace(cssLink,()=>"<style>\n"+inlineCss+'\n</style>\n<style id="mgcanvas-layout-editor">'+layoutCss+'</style>')
-  .replace(entryScript,()=>inlineModules+'\n<script type="module" data-mgcanvas-editor>\n'+output.text+'</script>\n'+inlineWorkbench+inlineWriting);
+  .replace(entryScript,()=>inlineModules+'\n<script type="module" data-mgcanvas-editor>\n'+output.text+'</script>\n'+inlineWorkbench+inlineAtomic+inlineWriting);
 await writeFile("dist/"+previewFile,html);
 const pngDownload=await build({entryPoints:["app/png-download.ts"],bundle:true,write:false,platform:"browser",format:"esm",
   define:writingDefines,
@@ -239,6 +253,7 @@ if(process.argv.includes("--desktop")){
       if(!windows)deferHandwriting.setup({onResolve});
       onResolve({filter:/.*/},({kind,path})=>{
         if(kind==="dynamic-import"&&(path==="./interaction-workbench.ts"||path==="./interaction-commands.ts"||path==="../features/interaction-snapshot.ts"))return {path:interactionEntry,external:true};
+        if(kind==="dynamic-import"&&path==="./atomic-markdown.ts")return {path:atomicEntry,external:true};
         if(kind==="dynamic-import"&&path==="../session/object-avoidance.ts")return {path:avoidanceEntry,external:true};
         if(kind==="dynamic-import"&&Object.hasOwn(exportModules,path))return {path:`./${exportModules[path].file}`,external:true};
       });
@@ -246,7 +261,7 @@ if(process.argv.includes("--desktop")){
   };
   const nativeOptions=windows?{...editorOptions,define:{...editorOptions.define,...cacheSource("editor")}}:editorOptions;
   const nativeEditor=await buildDesktopEntry(target+"/app",nativeOptions,exportPlugin,
-    [interactionEntry,avoidanceEntry,...(windows?[]:writingEntries),...Object.values(exportModules).map(({file})=>`./${file}`)]);
+    [atomicEntry,interactionEntry,avoidanceEntry,...(windows?[]:writingEntries),...Object.values(exportModules).map(({file})=>`./${file}`)]);
   const exportAssets=await Promise.all(Object.entries(exportModules).map(async ([library,{file,exportName}])=>{
     const module=await build({
       ...browserModuleOptions,outfile:`${target}/app/${file}`,define:library==="../platform/design-preview.ts"?designData:editorOptions.define,
@@ -270,6 +285,7 @@ if(process.argv.includes("--desktop")){
   }
   await mkdir(target+"/app",{recursive:true});
   await latex.write(target+"/app/latex");
+  await writeFile(target+"/app/atomic-markdown.js",atomicSource);
   await writeFile(target+"/app/interactions.js",interactions);
   if(!windows)await writeWriting(target+"/app");
   await writeFile(target+"/app/avoidance.js",avoidance);

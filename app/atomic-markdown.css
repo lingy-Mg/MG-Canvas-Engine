@@ -1,0 +1,39 @@
+@import "@atomic-editor/editor/styles.css";
+
+.card-sheet .atomic-cm-editor{
+  --atomic-editor-font:var(--mg-card-font,system-ui);
+  --atomic-editor-measure:none;
+  --atomic-editor-body-size:1em;
+  --atomic-editor-body-leading:1.5;
+  --atomic-editor-fg:currentColor;
+  --atomic-editor-bg:transparent;
+  --atomic-editor-fg-muted:var(--card-placeholder-ink);
+  --atomic-editor-fg-faint:var(--card-placeholder-ink);
+  --atomic-editor-border:color-mix(in srgb,currentColor 28%,transparent);
+  --atomic-editor-code-bg:color-mix(in srgb,currentColor 8%,transparent);
+  --atomic-editor-link:currentColor;
+  --atomic-editor-link-hover:var(--focus);
+  --atomic-editor-accent:var(--focus);
+  --atomic-editor-accent-bright:currentColor;
+}
+.card-sheet .atomic-cm-editor .cm-editor{outline:none;color:inherit;font:inherit}
+.card-sheet .atomic-cm-editor .cm-scroller{overscroll-behavior:contain;scrollbar-width:thin;font:inherit}
+.card-sheet .atomic-cm-editor .cm-content{width:100%;margin:0;padding:0;min-width:0;caret-color:currentColor;user-select:text;font:inherit}
+.card-sheet .atomic-cm-editor .cm-line{line-height:1.5;padding-block:0;cursor:text}
+.card-sheet .atomic-cm-editor :is(.cm-atomic-h1,.cm-atomic-h2,.cm-atomic-h3,.cm-atomic-h4,.cm-atomic-h5,.cm-atomic-h6){line-height:1.28;font-weight:700;letter-spacing:normal}
+.card-sheet .cm-line.cm-atomic-h1{font-size:2em}
+.card-sheet .cm-line.cm-atomic-h2{font-size:1.55em}
+.card-sheet .cm-line.cm-atomic-h3{font-size:1.28em}
+.card-sheet .cm-line.cm-atomic-h4{font-size:1.13em}
+.card-sheet .cm-line.cm-atomic-h5{font-size:1.05em}
+.card-sheet .cm-line.cm-atomic-h6{font-size:1em}
+.card-sheet .cm-atomic-list-marker{width:auto;min-width:.9em}
+.card-sheet .cm-atomic-link{text-decoration:underline}
+.card-sheet .cm-placeholder{color:var(--card-placeholder-ink)}
+.card-sheet .cm-line.mg-code-start{position:relative;padding-right:30px;min-height:26px}
+.card-sheet .mg-code-start .code-copy{right:2px;top:1px;z-index:1}
+.markdown-math>svg{display:inline-block;max-width:100%;height:auto;overflow:visible;fill:currentColor;cursor:text;user-select:none}
+.markdown-math[data-block=math]{display:block;text-align:center}
+.math-source{margin-inline-start:.4em;background:color-mix(in srgb,currentColor 9%,transparent);font-family:Consolas,monospace}
+.markdown-math:hover svg{outline:1px solid color-mix(in srgb,currentColor 28%,transparent);outline-offset:2px}
+.math-error{text-decoration:underline wavy #da653c;text-underline-offset:.15em}

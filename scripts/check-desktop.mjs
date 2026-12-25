@@ -155,7 +155,7 @@ const cachedFonts=!appAssets.includes("handwriting.js");
 assert.equal((await json(resolve(host,"tauri.windows.conf.json"))).build.beforeBuildCommand,"npm run desktop:assets -- --windows");
 assert(appAssets.includes("latex"));
 assert.deepEqual(appAssets.filter(name=>name!=="latex").sort(),
-  ["announcements.js", "avoidance.js", "board-html.js", "design-preview.js", "interactions.js", "layout-editor.css", "layout-editor.js", "main.js", "mindmap-pdf.js", "mindmap-pptx.js", "share.css", "sharing.js", "style.css",
+  ["announcements.js", "atomic-markdown.js", "avoidance.js", "board-html.js", "design-preview.js", "interactions.js", "layout-editor.css", "layout-editor.js", "main.js", "mindmap-pdf.js", "mindmap-pptx.js", "share.css", "sharing.js", "style.css",
     ...(cachedFonts?[]:packs.map(pack=>pack+".js"))].sort());
 for (const [path, references] of [
   ["index.html", ["./brand-icon.png", "./app/style.css", "./app/main.js"]],
@@ -175,6 +175,7 @@ assert(nativeEditor.includes('import("./layout-editor.js")'));
 assert(!nativeEditor.includes("layout-editor-search"));
 assert((await read(resolve(staged,"app/layout-editor.js"))).includes("openLayoutEditor"));
 assert(nativeEditor.includes('import("./latex/latex.js")'));
+assert(nativeEditor.includes('import("./atomic-markdown.js")'));
 assert(nativeEditor.includes('import("./interactions.js")'));
 assert(nativeEditor.includes('import("./avoidance.js")'));
 if(cachedFonts){

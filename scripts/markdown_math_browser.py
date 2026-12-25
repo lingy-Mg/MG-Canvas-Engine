@@ -138,12 +138,12 @@ def verify_markdown_math(context, url, shots=None):
     assert page.evaluate("getSelection().toString()") == r"S=\pi r^2"
     page.keyboard.insert_text(r"A=\pi r^2")
     expect(formulas).to_have_count(8)
-    expect(rich.locator(".math-source").nth(1)).to_have_text(r"$A=\pi r^2$")
+    assert "".join(rich.locator(".math-source").all_text_contents()) == r"$A=\pi r^2$"
     page.keyboard.press("Control+z")
     formulas.nth(5).click()
     assert page.evaluate("getSelection().toString()") == r"x=\frac{-b\pm\sqrt{b^2-4ac}}{2a}"
     page.keyboard.insert_text("x_1")
-    assert rich.locator(".math-source").nth(5).text_content() == "$$\nx_1\n$$"
+    assert "".join(rich.locator(".math-source").all_text_contents()) == "$$x_1$$"
     page.keyboard.press("Control+z")
     switch = page.locator(".card-source-switch")
     switch.click()

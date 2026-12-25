@@ -13,7 +13,7 @@ from workspace_browser_controls import set_workspace_theme
 def check_rich_size(page,rich,frame):
     size=page.locator("#text-format-bar").get_by_role("spinbutton",name="自定义字号")
     initial_size=size.input_value()
-    rich.locator("strong").evaluate("""e=>{
+    rich.locator(".cm-atomic-strong:not(:has(.cm-atomic-strong))").evaluate("""e=>{
         const r=document.createRange();r.selectNodeContents(e);const s=getSelection();s.removeAllRanges();s.addRange(r);
     }""")
     frame()
@@ -47,6 +47,14 @@ def check_document_layout(page,frame):
     rich=page.locator(".markdown-field")
     switch=page.locator(".card-source-switch")
     field=page.get_by_role("textbox",name="Markdown 源文",exact=True)
+    from markdown_math_browser import open_latex,close_latex
+    set_workspace_theme(page,"light")
+    dialog=open_latex(page)
+    toggle=dialog.get_by_role("switch")
+    if not toggle.is_checked():
+        toggle.click()
+        expect(dialog.get_by_role("status")).to_contain_text("1 个扩展包")
+    close_latex(page)
     source="## 开放时间\n###### 现场安排\n123. 报到\n$$a^2+b^2=c^2$$\n~~~\n\treturn 42\n~~~\n结束"
     page.locator("#tool-document").click()
     page.mouse.click(485,235)
@@ -56,11 +64,11 @@ def check_document_layout(page,frame):
     switch.click()
     # A displayed formula grows when its source opens. Its following copy control
     # must move along with the code block and return when the source closes.
-    for target in (rich.locator("svg"),rich.locator("h2")):
+    for target in (rich.locator(".markdown-math svg"),rich.locator(".cm-atomic-h2")):
         target.click()
         frame()
-        copy=page.locator(".markdown-code-copies .code-copy").bounding_box()
-        code=rich.locator("pre").bounding_box()
+        copy=page.locator(".markdown-field .code-copy").bounding_box()
+        code=rich.locator(".mg-code-start").bounding_box()
         assert code["y"]<=copy["y"] and copy["y"]+copy["height"]<=code["y"]+code["height"]
     page.mouse.move(1150,620)
     frame()
@@ -71,8 +79,12 @@ def check_document_layout(page,frame):
     rich.press("Escape")
     frame()
     painted=ink_rows(page,clip)
-    assert len(editing)==len(painted)>=6 and all(abs(a-b)<=2 for r,s in zip(editing,painted)
-                                                 for a,b in zip(r,s)),(editing,painted)
+    # Live Preview reserves additional rows for the source fences. Compare
+    # the same six lines of ink, ignoring objects underneath the shorter paper.
+    assert len(editing)==6 and len(painted)>=6,(editing,painted)
+    assert all(abs(a-b)<=2 for a,b in zip(editing[0],painted[0])),(editing,painted)
+    for a,b in zip(editing,painted):
+        assert abs((a[2]-a[0])-(b[2]-b[0]))<=12 and abs((a[3]-a[1])-(b[3]-b[1]))<=3,(a,b)
 
     canvas.press("F2")
     expect(rich).to_be_focused()
@@ -160,7 +172,7 @@ def check(page, url, shots=None):
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.goto(url)
     canvas = page.locator("#canvas")
-    expect(page.locator("#layers .layer").first).to_be_attached()
+    expect(canvas).to_be_visible()
     page.evaluate("""async () => {
       const {worldToScreen}=await import('../core/geometry.js');
       const {topicBox}=await import('../features/mindmap-layout.js');
@@ -322,8 +334,8 @@ def check(page, url, shots=None):
     expect(rich).to_be_focused()
     page.evaluate("s=>navigator.clipboard.writeText(s)", source)
     page.keyboard.press("Control+v")
-    expect(page.locator('.card-block[data-block="heading"]')).to_have_text("会议纪要")
-    expect(page.locator(".card-block strong")).to_have_text("重点")
+    expect(page.locator('.cm-atomic-h1')).to_have_text("会议纪要")
+    expect(page.locator(".cm-atomic-strong")).to_have_text("重点")
     page.locator("#tool-select").click()
     doc = next(i for i in get()["objects"].values() if i.get("content",{}).get("kind")=="markdown")
     assert doc["label"] == source
@@ -334,12 +346,12 @@ def check(page, url, shots=None):
     expect(page.locator(".card-source-switch")).to_be_visible()
     page.keyboard.press("End")
     compose("控制")
-    expect(page.locator('.card-block[data-block="list"]').last).to_have_text("门禁控制")
-    expect(rich.locator("strong")).to_have_text("重点")
+    expect(rich.locator(".cm-line").nth(4)).to_contain_text("门禁控制")
+    expect(rich.locator(".cm-atomic-strong:not(:has(.cm-atomic-strong))")).to_have_text("重点")
     page.keyboard.press("Control+z")
-    expect(page.locator('.card-block[data-block="list"]').last).to_have_text("门禁")
+    expect(rich.locator(".cm-line").nth(4)).to_contain_text("门禁")
     page.keyboard.press("Control+Shift+z")
-    expect(page.locator('.card-block[data-block="list"]').last).to_have_text("门禁控制")
+    expect(rich.locator(".cm-line").nth(4)).to_contain_text("门禁控制")
     check_rich_size(page,rich,frame)
     page.locator(".card-source-switch").click()
     expect(field).to_have_value(source.replace("- 门禁","- 门禁控制"))
@@ -466,9 +478,9 @@ def check(page, url, shots=None):
     imported=next(o for o in final["objects"].values() if o.get("label","").startswith("# 外部文档"))
     page.mouse.click(*glyph(imported,"重点",1))
     expect(rich).to_be_focused()
-    assert page.evaluate("getSelection().anchorNode.parentElement.tagName==='STRONG'&&getSelection().anchorOffset===1")
+    assert page.evaluate("getSelection().anchorNode.parentElement.closest('.cm-atomic-strong')!==null&&getSelection().anchorOffset===1")
     compose("核")
-    expect(rich.locator("strong")).to_have_text("重核点")
+    expect(rich.locator(".cm-atomic-strong:not(:has(.cm-atomic-strong))")).to_have_text("重核点")
     page.locator("#tool-select").click()
     assert get()["objects"][imported["id"]]["label"]==imported["label"].replace("**重点**","**重核点**")
     # Plain clipboard text on the canvas creates a sticky. Paste into a document
@@ -489,7 +501,7 @@ def check(page, url, shots=None):
     page.mouse.click(*glyph(card,"项目",1))
     expect(rich).to_be_focused()
     compose("二")
-    expect(rich.locator("strong")).to_have_text("项二目")
+    expect(rich.locator(".cm-atomic-strong:not(:has(.cm-atomic-strong))")).to_have_text("项二目")
     page.mouse.click(85,145)
     final=save_reopen()
     assert final["objects"][card["id"]]["label"]==pasted.replace("项目","项二目")
@@ -500,17 +512,18 @@ def check(page, url, shots=None):
     page.mouse.click(*point)
     expect(rich).to_be_focused()
     caret=page.evaluate("()=>{const r=getSelection().getRangeAt(0).getBoundingClientRect();return [r.x,r.top+r.height/2]}")
-    assert abs(caret[0]-point[0])<2 and abs(caret[1]-point[1])<7,(point,caret)
+    # Atomic reveals the list and emphasis delimiters on the active line.
+    assert abs(caret[1]-point[1])<7 and page.evaluate("getSelection().anchorNode.textContent==='甲乙丙'&&getSelection().anchorOffset===1"),(point,caret)
     page.keyboard.press("Enter")
-    assert rich.locator("strong").all_text_contents()==["甲","乙丙"]
-    assert rich.locator("[data-marker]").evaluate_all("items=>items.map(e=>e.dataset.marker)")==["1)","2)"]
+    assert rich.locator(".cm-atomic-strong:not(:has(.cm-atomic-strong))").all_text_contents()==["甲","乙丙"]
+    assert rich.locator(".cm-atomic-list-marker").evaluate_all("items=>items.map(e=>e.textContent)")==["1)","2)"]
     page.locator("#tool-select").click()
     assert get()["objects"][edge["id"]]["label"]=="1) __甲__\n2) __乙丙__"
     page.locator("#tool-document").click()
     page.mouse.click(275,242)
     page.keyboard.type("# ")
     compose("手写标题")
-    expect(rich.locator("h1")).to_have_text("手写标题")
+    expect(rich.locator(".cm-atomic-h1")).to_contain_text("手写标题")
     page.locator("#tool-select").click()
     assert any(o.get("label")=="# 手写标题" for o in get()["objects"].values())
 
@@ -723,20 +736,20 @@ def check(page, url, shots=None):
     assert abs(page.locator(".card-editor").bounding_box()["width"]-rect["width"])<1
     hint="输入或粘贴 Markdown…"
     def rich_hint():
-        return rich.evaluate("e=>getComputedStyle(e,'::before').content.includes(e.getAttribute('aria-placeholder'))")
-    assert rich_hint() and rich.inner_text().strip()==""
+        return rich.locator(".cm-placeholder").inner_text()==hint if rich.locator(".cm-placeholder").count() else False
+    assert rich_hint() and rich.inner_text().strip()==hint
     compose("文档")
     assert not rich_hint()
     page.keyboard.press("Control+a")
     page.keyboard.press("Backspace")
     assert rich_hint()
     page.keyboard.insert_text("# 清除整篇")
-    expect(rich.locator("h1")).to_have_text("清除整篇")
+    expect(rich.locator(".cm-atomic-h1")).to_contain_text("清除整篇")
     page.keyboard.press("Control+a")
     page.keyboard.press("Backspace")
     assert rich_hint()
     page.keyboard.press("Control+z")
-    expect(rich.locator("h1")).to_have_text("清除整篇")
+    expect(rich.locator(".cm-atomic-h1")).to_contain_text("清除整篇")
     page.keyboard.press("Control+Shift+z")
     assert rich_hint()
     page.locator(".card-source-switch").click()
@@ -826,6 +839,7 @@ if __name__ == "__main__":
     with sync_playwright() as pw:
         browser=pw.chromium.connect_over_cdp(args.cdp) if args.cdp else pw.chromium.launch(channel="chrome")
         context=browser.new_context(viewport={"width":1440,"height":960},permissions=["clipboard-read","clipboard-write"])
+        context.add_init_script("localStorage.setItem('mg-canvas:workspace-mode','pro')")
         try:
             origin="http://mgcanvas.localhost"
             if not args.url:

@@ -580,7 +580,7 @@ def check_gestures(page, phone):
     expect(rich).to_be_focused()
     expect(switch).to_be_in_viewport(ratio=.99)
     page.evaluate("() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
-    expect(rich.locator(".card-block").last).to_be_in_viewport(ratio=.9)
+    expect(rich.locator(".cm-line").last).to_be_in_viewport(ratio=.9)
     switch.tap()
     expect(field).to_have_value(text)
     assert field.evaluate("el=>el.selectionEnd===el.value.length && el.scrollTop+el.clientHeight>=el.scrollHeight-3")

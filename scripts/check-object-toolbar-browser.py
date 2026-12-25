@@ -80,6 +80,38 @@ def card_style(record):
     return json.loads(record["stroke"].removeprefix("mgcanvas:card-style/1:"))[1]
 
 
+def check_markdown_toolbar(p):
+    rich=p.locator(".markdown-field")
+    bar=p.locator("#text-format-bar");strip=bar.locator(".format-strip")
+    def select_words(row,word):
+        rich.locator(".cm-line").nth(row).evaluate("""(el,word)=>{
+          const t=[...el.childNodes].find(n=>n.nodeType===3&&n.textContent.includes(word)),i=t.textContent.indexOf(word);
+          const r=document.createRange();r.setStart(t,i);r.setEnd(t,i+word.length);getSelection().removeAllRanges();getSelection().addRange(r);
+        }""",word)
+        ticks(p)
+    select_words(1,"关键文字")
+    strip.get_by_role("button",name="20 像素").click()
+    expect(p.locator(".card-editor")).to_have_css("font-size","20px")
+    strip.get_by_role("button",name="整篇字色 · 蓝色").click()
+    expect(rich).to_be_focused();assert p.evaluate("getSelection().toString()")=="关键文字"
+    bar.get_by_role("button",name="所选文字粗体").click()
+    expect(rich.locator(".cm-atomic-strong").filter(has_text="关键文字").last).to_have_text("关键文字")
+    assert p.evaluate("getSelection().toString()")=="关键文字"
+    bar.get_by_role("button",name="当前段落设为一级标题").click()
+    expect(rich.locator(".cm-atomic-h1")).to_have_text("# 核对正文中的**关键文字**。")
+    assert p.evaluate("getSelection().toString()")=="关键文字"
+    bar.get_by_role("button",name="编号列表",exact=True).click()
+    expect(rich.locator(".cm-line").nth(1).locator(".cm-atomic-list-marker")).to_have_text("1.")
+    rich.press("Control+z");expect(rich.locator(".cm-atomic-h1")).to_be_visible()
+    rich.press("Control+Shift+z");expect(rich.locator(".cm-line").nth(1).locator(".cm-atomic-list-marker")).to_have_text("1.")
+    rich.dispatch_event("compositionstart")
+    bar.get_by_role("button",name="当前段落设为二级标题").click()
+    expect(rich).to_be_focused()
+    expect(rich.locator(".cm-line").nth(1).locator(".cm-atomic-list-marker")).to_have_text("1.")
+    rich.dispatch_event("compositionend");p.wait_for_timeout(60)
+    rich.press("Control+Enter")
+
+
 def run(page,preview,shots):
     p=page;p.set_default_timeout(5000);p.on("dialog",lambda d:d.accept());errors=[]
     p.on("pageerror",lambda e:errors.append(str(e)))
@@ -167,33 +199,7 @@ def run(page,preview,shots):
     note=export(p)["document"]["objects"]["memo"]
     assert note["fill"]=="#14785a" and card_style(note)["align"]=="center"
     choose(p,"guide");p.locator("#canvas").press("F2");rich=p.locator(".markdown-field");expect(rich).to_be_focused()
-    def select_words(row,word):
-        rich.locator(".card-block").nth(row).evaluate("""(el,word)=>{
-          const t=[...el.childNodes].find(n=>n.nodeType===3&&n.textContent.includes(word)),i=t.textContent.indexOf(word);
-          const r=document.createRange();r.setStart(t,i);r.setEnd(t,i+word.length);getSelection().removeAllRanges();getSelection().addRange(r);
-        }""",word)
-        ticks(p)
-    select_words(1,"关键文字")
-    strip.get_by_role("button",name="20 像素").click()
-    expect(p.locator(".card-editor")).to_have_css("font-size","20px")
-    strip.get_by_role("button",name="整篇字色 · 蓝色").click()
-    expect(rich).to_be_focused();assert p.evaluate("getSelection().toString()")=="关键文字"
-    bar.get_by_role("button",name="所选文字粗体").click()
-    expect(rich.locator("strong")).to_have_text("关键文字")
-    assert p.evaluate("getSelection().toString()")=="关键文字"
-    bar.get_by_role("button",name="当前段落设为一级标题").click()
-    expect(rich.locator("h1")).to_have_text("核对正文中的关键文字。")
-    assert p.evaluate("getSelection().toString()")=="关键文字"
-    bar.get_by_role("button",name="编号列表",exact=True).click()
-    expect(rich.locator(".card-block").nth(1)).to_have_attribute("data-marker","1.")
-    rich.press("Control+z");expect(rich.locator("h1")).to_be_visible()
-    rich.press("Control+Shift+z");expect(rich.locator(".card-block").nth(1)).to_have_attribute("data-marker","1.")
-    rich.dispatch_event("compositionstart")
-    bar.get_by_role("button",name="当前段落设为二级标题").click()
-    expect(rich).to_be_focused()
-    expect(rich.locator(".card-block").nth(1)).to_have_attribute("data-marker","1.")
-    rich.dispatch_event("compositionend");p.wait_for_timeout(60)
-    rich.press("Control+Enter")
+    check_markdown_toolbar(p)
     saved=export(p,disk=True);load(p,saved);assert export(p)["document"]==saved["document"]
     for theme in ("dark","light"):
         p.set_viewport_size({"width":375,"height":650});set_workspace_theme(p, theme);p.locator("#fit").click()
