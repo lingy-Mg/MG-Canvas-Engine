@@ -3,7 +3,7 @@ use windows_sys::Win32::{
     Foundation::{HWND, LPARAM, LRESULT, WPARAM},
     UI::{
         Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
-        WindowsAndMessaging::{WM_NCDESTROY, WM_QUERYENDSESSION},
+        WindowsAndMessaging::{WM_DISPLAYCHANGE, WM_NCDESTROY, WM_QUERYENDSESSION},
     },
 };
 
@@ -31,6 +31,12 @@ unsafe extern "system" fn session_message(
 ) -> LRESULT {
     let window = data as *mut WebviewWindow;
     match message {
+        WM_DISPLAYCHANGE => {
+            let window = unsafe { (*window).clone() };
+            tauri::async_runtime::spawn(async move {
+                let _ = window.eval("window.dispatchEvent(new Event('mgcanvas-displays-changed'))");
+            });
+        }
         WM_QUERYENDSESSION => {
             let window = unsafe { (*window).clone() };
             // Windows may end the process as soon as it has the reply. Queue the save

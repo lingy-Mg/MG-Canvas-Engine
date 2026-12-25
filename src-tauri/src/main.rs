@@ -41,6 +41,7 @@ mod macos;
 
 #[cfg(windows)]
 mod workbench {
+    mod placement;
     mod standby;
     mod tray;
 
@@ -375,6 +376,28 @@ mod workbench {
                 );
             }
         }
+    }
+
+    #[tauri::command]
+    async fn desktop_placement(
+        webview: Webview,
+        restore: Option<placement::Bounds>,
+        check: bool,
+        displays_changed: Option<bool>,
+    ) -> Result<Value, String> {
+        use sha2::{Digest, Sha256};
+        let state = authorize(&webview)?;
+        let key = if check {
+            None
+        } else {
+            state.files.lock().await.current.as_ref().map(|file| {
+                format!("{:x}", Sha256::digest(file.path.as_os_str().as_encoded_bytes()))
+            })
+        };
+        let bounds = placement::placement(
+            webview.window(), restore, check, displays_changed.unwrap_or(false),
+        )?;
+        Ok(json!({"key": key, "bounds": bounds}))
     }
 
     #[tauri::command]
@@ -2001,6 +2024,7 @@ mod workbench {
                 desktop_close_project,
                 desktop_cancel_quit,
                 desktop_project_settings,
+                desktop_placement,
                 desktop_save_project,
                 desktop_checkpoint,
                 desktop_drafts,

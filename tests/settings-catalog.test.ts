@@ -41,7 +41,7 @@ test("settings expose only the controls available on the current surface",()=>{
     for(const term of ["音效","静音","音量","风铃","音效丰富度","极简","逐项设置","纸笔音效","手写摩擦声","橡皮擦声","擦除","eraser","sound","pixel","minimal"])
       assert.deepEqual(results(surface,term),["sounds"]);
     assert.deepEqual(results(surface,"过渡 动画"),["motion"]);
-    for(const id of ["startup","prewarm","startAtLogin","openMode","watchExternalChanges","icons","thumbnails","saveMode","drafts"])
+    for(const id of ["boardView","windowSize","windowPosition","startup","prewarm","startAtLogin","openMode","watchExternalChanges","icons","thumbnails","saveMode","drafts"])
       assert.equal(ids.includes(id),surface==="windows",surface+" "+id);
     for(const term of ["黑白印刷","彩色直角","Color Blocks","轻线白板","蓝墨手稿","Fine Line","Blue Manuscript","柔雾彩色","工程蓝图","钢笔淡彩","荧光手账","Blueprint","Highlighter"])
       assert.deepEqual(results(surface,term),["drawingTheme"],term);

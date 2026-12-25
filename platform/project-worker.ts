@@ -70,10 +70,10 @@ port.onmessage=async ({data})=>{
       case "read":{
         const {encoded,prefixSize}=data;
         const split=prefixSize!==undefined&&encoded instanceof Blob;
-        const {document:doc,assets,encoding,title,fileName}=split?
+        const {document:doc,assets,encoding,title,fileName,view}=split?
           await readStartupArchive(encoded,prefixSize,requestPrefix,sendManifest,undefined,data.originalsChecked):await readValidatedProjectInput(encoded);
         if(!split)sendManifest(doc);
-        port.postMessage({kind:"read-end",assets:[...assets],names:{title,fileName},encoding},
+        port.postMessage({kind:"read-end",assets:[...assets],names:{title,fileName,view},encoding},
           assets.map(item=>item.bytes.buffer));
         break;
       }

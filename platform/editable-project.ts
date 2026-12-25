@@ -175,7 +175,7 @@ function expandObject(item:Row,path:string):BoardObject{
 }
 
 export function readEditableBoard(data:Row){
-  for(const key of Object.keys(data))if(!["format","version","title","fileName","id","theme","baseVersion","objects","groups","lockedIds","assets","scriptObjects","scriptLibrary","automation","componentDefinitions"].includes(key))
+  for(const key of Object.keys(data))if(!["format","version","title","fileName","view","id","theme","baseVersion","objects","groups","lockedIds","assets","scriptObjects","scriptLibrary","automation","componentDefinitions"].includes(key))
     invalid(key,"易读工程中没有这个字段。");
   const objects:Record<Id,BoardObject>={},order:Id[]=[];
   for(const [index,raw] of readRows(data.objects,"objects").entries()){

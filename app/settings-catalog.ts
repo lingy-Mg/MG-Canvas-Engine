@@ -85,6 +85,11 @@ const catalog=localized(()=>([
       {id:"openMode",label:tr("打开不同工程时"),terms:"新窗口 复用当前窗口 多窗口"},
       {id:"watchExternalChanges",label:tr("监听外部文件变化"),terms:"工程 修改 自动同步 更新 监控 通知"},
     ]},
+    {title:tr("重新打开时"),items:[
+      {id:"boardView",label:tr("画布位置与缩放"),hint:tr("写入画板后，其他人也能从这个视图打开。"),terms:"跟随文件 本机 适配全部"},
+      {id:"windowSize",label:tr("窗口大小"),hint:tr("包括最大化状态。窗口设置只保存在本机。"),terms:"最大化 全局共享 按文件"},
+      {id:"windowPosition",label:tr("窗口位置"),hint:tr("显示器断开时，窗口会移回可用屏幕。"),terms:"多显示器 全局共享 按文件"},
+    ]},
     {title:tr("系统托盘"),items:[
       {id:"prewarm",label:tr("后台预热"),terms:"快速启动 常驻 驻留 退出 关闭窗口 空画板 内存 开机自启 自动预热"},
       {id:"startAtLogin",label:tr("开机自动预热"),terms:"登录 Windows 自启动 开机自启 随系统启动"},

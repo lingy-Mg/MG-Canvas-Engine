@@ -167,6 +167,17 @@ function BackgroundChoices({label,hint}:{label:string;hint:string}){
   </>;
 }
 
+export function RestoreOptions({field}:{field:string}){
+  return field==="boardView"?<>
+    <option value="local">{tr("本机按文件记住")}</option>
+    <option value="file">{tr("写入画板")}</option>
+    <option value="fit">{tr("适配全部内容")}</option>
+  </>:<>
+    <option value="global">{tr("全局共享")}</option>
+    <option value="local">{tr("按文件记住")}</option>
+    <option value="off">{tr("不记住")}</option>
+  </>;
+}
 function Choice({id,label,hint,children}:{id:string;label:string;hint?:string;children:ReactNode}){
   return <label className="settings-row">
     <span>{label}{hint&&<small id={id+"-hint"}>{hint}</small>}</span>
@@ -331,6 +342,8 @@ const FieldControl=memo(function FieldControl({item,surface}:FieldProps){
     case "shortcuts":return <ShortcutEntry/>;
     case "pressure":return <PressureEntry/>;
     case "latex":return <LatexEntry/>;
+    case "boardView":case "windowSize":case "windowPosition":
+      return <Choice id={item.id} label={label} hint={item.hint}><RestoreOptions field={item.id}/></Choice>;
     case "startup":return <Choice id="desktop-startup" label={label}>
       <option value="blank">{tr("新建空白画板")}</option><option value="lastProject">{tr("打开上次使用的工程")}</option>
     </Choice>;

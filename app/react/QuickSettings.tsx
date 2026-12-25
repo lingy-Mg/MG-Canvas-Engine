@@ -1,10 +1,18 @@
 import {autoPopup,hidePopup,openPopover,showPopup} from "../popovers.ts";
 import {useLayoutEffect,useRef} from "react";
 import {chooseLanguage,language,tr} from "../i18n.ts";
+import {RestoreOptions} from "./SettingsFields.tsx";
 import {themes} from "../settings-catalog.ts";
 import {useView,useWorkspace} from "./Controls.tsx";
 import {HeaderGlyph} from "./GlyphLibrary.tsx";
 import {SoundSettings} from "./SoundSettings.tsx";
+
+function RestoreRow({field,label}:{field:string;label:string}){
+  const ui=useWorkspace(),value=useView(ui.control(field)).value;
+  return <label>{label}<select aria-label={label} value={value} onChange={e=>ui.dispatch(field,"change",e.nativeEvent)}>
+    <RestoreOptions field={field}/>
+  </select><HeaderGlyph name="chevron"/></label>;
+}
 
 export function QuickSettings(){
   const ui=useWorkspace(),anchor=useView(ui.compactSettings);
@@ -51,6 +59,13 @@ export function QuickSettings(){
         <option value="zh-CN">简体中文</option><option value="en">English</option>
       </select><HeaderGlyph name="chevron"/>
     </label>
+    {ui.windows&&<>
+      <hr/>
+      <RestoreRow field="boardView" label={tr("画布位置与缩放")}/>
+      <RestoreRow field="windowSize" label={tr("窗口大小")}/>
+      <RestoreRow field="windowPosition" label={tr("窗口位置")}/>
+      <hr/>
+    </>}
     <SoundSettings compact/>
     <hr/>
     <button type="button" id="switch-workspace-mode" onClick={e=>{close();ui.dispatch("switch-workspace-mode","click",e.nativeEvent);}}>

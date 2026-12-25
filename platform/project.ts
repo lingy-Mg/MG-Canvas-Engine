@@ -1,3 +1,5 @@
+import {ZOOM} from "../core/geometry.ts";
+import {isPoint} from "../core/document.ts";
 import {isValidatedHistoryDocument,readHistoryInput} from "../core/history.ts";
 import { assertDocument, connectorHeads, connectorPatterns, freezeData, isBranchColors, isCard, isFlowLabelDirection, isMindBranchStructure, isRecord, isStructuredMindLayout, isTextAlign, objectById, validElementNote, validFlowLabelSize } from "../core/document.ts";
 import type { BoardDocument, BoardObject, Connector, Id, MindBranchStructure, MindMap, StructuredMindLayout, TextObject, Topic, ValidatedDocument } from "../core/document.ts";
@@ -14,7 +16,8 @@ import type { AssetPayload } from "../features/image-assets.ts";
 import { formatEditableBoard, packEditableBoard, readEditableBoard } from "./editable-project.ts";
 import {EDITABLE_PROJECT_VERSION,MAX_PROJECT_ARCHIVE_BYTES,PROJECT_NAME} from "./project-format.ts";
 
-export type ProjectNames=Readonly<{title?:string;fileName?:string}>;
+export type BoardView=Readonly<{center:Readonly<{x:number;y:number}>;zoom:number}>;
+export type ProjectNames=Readonly<{title?:string;fileName?:string;view?:BoardView}>;
 export type ProjectEncoding="legacy"|"editable";
 export type ProjectPackage=Readonly<{ document:BoardDocument; assets:readonly AssetPayload[]; encoding?:"editable" }>&ProjectNames;
 export {PROJECT_NAME};
@@ -24,7 +27,11 @@ export function readProjectNames(source:unknown):ProjectNames {
   if(!isRecord(source))return {};
   const title=typeof source.title==="string"?source.title.trim():"";
   const fileName=typeof source.fileName==="string"?source.fileName.split(/[\\/]/).pop()?.trim():"";
-  return {...(title?{title}:{}),...(fileName?{fileName}:{})};
+  const v=source.view;
+  const view=isRecord(v)&&isPoint(v.center)&&Math.abs(v.center.x)<=1e9&&Math.abs(v.center.y)<=1e9&&
+    typeof v.zoom==="number"&&v.zoom>=1e-9&&v.zoom<=ZOOM.max?
+    {center:{x:v.center.x,y:v.center.y},zoom:v.zoom}:undefined;
+  return {...(view?{view}:{}),...(title?{title}:{}),...(fileName?{fileName}:{})};
 }
 
 // Released v1–v5 readers validate map keys and preserve arbitrary theme tokens.
