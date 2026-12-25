@@ -2588,14 +2588,17 @@ def verify_native_shell(page):
         nav = navigation.bounding_box()
         assert 0 < nav["y"] - board["y"] <= 16, (width, board, nav)
         assert 0 < board["x"] + board["width"] - nav["x"] - nav["width"] <= 16, (width, board, nav)
-        gap = [(board["x"] + nav["x"]) / 2, nav["y"] + nav["height"] / 2]
+        timer = page.locator("#timer-toggle")
+        timer_box = timer.bounding_box()
+        assert board["x"] < timer_box["x"] and timer_box["x"] + timer_box["width"] <= nav["x"], width
+        gap = [(board["x"] + timer_box["x"]) / 2, nav["y"] + nav["height"] / 2]
         assert canvas.evaluate("(el, [x, y]) => document.elementFromPoint(x, y) === el", gap), width
         minus, percent, plus = (button.bounding_box() for button in (zoom_out, reset, zoom_in))
         assert minus["x"] + minus["width"] == percent["x"]
         assert percent["x"] + percent["width"] == plus["x"]
         dock = page.locator(".main-tools").bounding_box()
         assert 0 < board["y"] + board["height"] - dock["y"] - dock["height"] <= 16, (width, board, dock)
-        for button in (fit, zoom_out, reset, zoom_in, page.locator("#tool-select")):
+        for button in (timer, fit, zoom_out, reset, zoom_in, page.locator("#tool-select")):
             point = button.bounding_box()
             x, y = point["x"] + point["width"] / 2, point["y"] + point["height"] / 2
             assert button.evaluate("(el, [x, y]) => el.contains(document.elementFromPoint(x, y))", [x, y]), width
