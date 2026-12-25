@@ -131,6 +131,19 @@ def verify_display_restore(pid, page, geometry):
     user.ShowWindowAsync.argtypes = [wintypes.HWND, ctypes.c_int]
     user.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
     user.IsIconic.argtypes = user.IsZoomed.argtypes = [wintypes.HWND]
+    # A display change while a drag is in progress should be handled exactly
+    # after it ends. The synthetic messages carry no pointers or DPI payload.
+    assert user.PostMessageW(hwnd, 0x0231, 0, 0)  # WM_ENTERSIZEMOVE
+    try:
+        assert user.SetWindowPos(hwnd, None, -140, 100, 0, 0, 0x15)
+        wait_for(lambda: geometry(page)["bounds"]["x"] < 0)
+        for _ in range(3):
+            assert user.PostMessageW(hwnd, 0x007E, 32, 0)
+        page.wait_for_timeout(300)
+        assert geometry(page)["bounds"]["x"] < 0, "window snapped during a drag"
+    finally:
+        assert user.PostMessageW(hwnd, 0x0232, 0, 0)  # WM_EXITSIZEMOVE
+    wait_for(lambda: geometry(page)["bounds"]["x"] >= 0)
     for show, is_parked in [(3, user.IsZoomed), (6, user.IsIconic)]:
         # Leave most of the title visible on the primary display. A simple
         # focus check cannot fix this, so restoration must recheck the work area.
@@ -144,6 +157,91 @@ def verify_display_restore(pid, page, geometry):
         assert user.ShowWindowAsync(hwnd, 9)  # SW_RESTORE
         wait_for(lambda: not is_parked(hwnd))
         wait_for(lambda: geometry(page)["bounds"]["x"] >= 0)
+
+
+def monitor_work_areas():
+    """Read physical work areas without changing the desktop or the app's DPI."""
+    class Info(ctypes.Structure):
+        _fields_ = [("size", wintypes.DWORD), ("monitor", wintypes.RECT),
+                    ("work", wintypes.RECT), ("flags", wintypes.DWORD)]
+
+    user = ctypes.WinDLL("user32")
+    user.SetThreadDpiAwarenessContext.argtypes = [wintypes.HANDLE]
+    user.SetThreadDpiAwarenessContext.restype = wintypes.HANDLE
+    user.GetMonitorInfoW.argtypes = [wintypes.HANDLE, ctypes.POINTER(Info)]
+    areas = []
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HANDLE, wintypes.HDC, ctypes.POINTER(wintypes.RECT), wintypes.LPARAM)
+    def collect(monitor, *_):
+        info = Info(size=ctypes.sizeof(Info))
+        if not user.GetMonitorInfoW(monitor, ctypes.byref(info)):
+            return False
+        r = info.work
+        areas.append((not (info.flags & 1), r.left, r.top, r.right - r.left, r.bottom - r.top))
+        return True
+
+    old = user.SetThreadDpiAwarenessContext(-4)  # PER_MONITOR_AWARE_V2 for this test thread
+    try:
+        assert user.EnumDisplayMonitors(None, None, collect, 0) and areas
+    finally:
+        if old:
+            user.SetThreadDpiAwarenessContext(old)
+    return [area[1:] for area in sorted(areas)]
+
+
+def verify_monitor_placement(page, geometry):
+    areas = monitor_work_areas()
+    ids = set()
+    displays = []
+
+    def restore(target):
+        geometry(page, target)
+        return geometry(page)["bounds"]
+
+    def inside(bounds, area):
+        x, y, w, h = area
+        assert x <= bounds["x"] <= x + w - bounds["width"], (area, bounds)
+        assert y <= bounds["y"] <= y + h - bounds["height"], (area, bounds)
+
+    for area in areas:
+        x, y, width, height = area
+        # Raw physical coordinates exercise the migration from old preferences.
+        actual = restore(dict(x=x+20, y=y+20, width=min(width, 860), height=min(height, 620), maximized=False))
+        inside(actual, area)
+        d = actual["display"]
+        assert (d["x"], d["y"]) == (x, y) and d["scale"] == actual["scale"], actual
+        assert d["id"] not in ids
+        ids.add(d["id"])
+        assert restore(actual) == actual
+        displays.append(actual)
+        print("Verified monitor", area, "scale", d["scale"])
+
+    # Simulate a missing monitor even though its old location still overlaps
+    # a real display. No physical monitor is disabled by this test.
+    last = displays[-1]
+    absent = dict(last, display=dict(last["display"], id="0"*64), scale=2, width=1600, height=1120)
+    recovered = restore(absent)
+    primary = displays[0]
+    assert recovered["display"] == primary["display"], recovered
+    inside(recovered, areas[0])
+    x, y, w, h = areas[0]
+    assert abs(2*(recovered["x"]-x)+recovered["width"]-w) <= 1
+    assert abs(2*(recovered["y"]-y)+recovered["height"]-h) <= 1
+
+    # Simulate the last screen moving to a new origin. The position was saved
+    # at 200%, the independently selected global size at 150%.
+    moved = dict(last, display=dict(last["display"], x=-9000, y=-200, scale=2),
+                 x=-8880, y=-120, scale=1.5, width=1200, height=840)
+    scaled = restore(moved)
+    inside(scaled, areas[-1])
+    x, y, w, h = areas[-1]
+    scale = last["scale"]
+    width, height = min(w, round(800*scale)), min(h, round(560*scale))
+    expected = dict(last, x=x+min(w-width, round(60*scale)), y=y+min(h-height, round(40*scale)),
+                    width=width, height=height)
+    assert scaled == expected, (scaled, expected)
+    assert restore(scaled) == scaled
+    return scaled
 
 
 def close_last_window(process, page):
@@ -457,6 +555,9 @@ def verify(cli, gui, work, persistence_only=False, placement_only=False):
                 def open_board(path):
                     process, _, page = start(pw, path)
                     wait_for(lambda: geometry(page)["key"])
+                    # Binding precedes the per-file placement and the first
+                    # visible frame. Do not race those with a native test move.
+                    wait_for(lambda: visible_workbenches(process.pid))
                     return process, page
 
                 def finish(process, page):
@@ -547,14 +648,17 @@ def verify(cli, gui, work, persistence_only=False, placement_only=False):
                 assert launch(first).wait(timeout=20) == 0
                 assert geometry(main)["key"] != key
                 main.locator("#canvas").press("F11")
+                expect(main.locator("#fullscreen")).to_have_attribute("aria-pressed", "true")
                 wait_for(lambda: geometry(main)["bounds"] is None)
                 fullscreen = main.evaluate("[innerWidth, innerHeight]")
                 assert launch(second).wait(timeout=20) == 0
                 assert geometry(main) == {"bounds": None, "key": key}
                 assert main.evaluate("[innerWidth, innerHeight]") == fullscreen
                 main.locator("#canvas").press("F11")
+                expect(main.locator("#fullscreen")).to_have_attribute("aria-pressed", "false")
                 wait_for(lambda: geometry(main)["bounds"] == normal)
                 main.locator("#canvas").press("F11")
+                expect(main.locator("#fullscreen")).to_have_attribute("aria-pressed", "true")
                 wait_for(lambda: geometry(main)["bounds"] is None)
                 finish(running, main)
 
@@ -573,6 +677,32 @@ def verify(cli, gui, work, persistence_only=False, placement_only=False):
                 finish(running, main)
                 with ZipFile(second) as archive:
                     assert json.loads(archive.read("board.json"))["view"]["zoom"] == 1.25
+                running, main = open_board(third)
+                target = verify_monitor_placement(main, geometry)
+                stored_key = "mgcanvas.restore.v1." + geometry(main)["key"]
+                finish(running, main)
+
+                # Mimic a later close with only the laptop display attached
+                # in the isolated WebView profile. On reconnect the exact
+                # layout must beat this more recent fallback on a cold start.
+                running, main = open_board(first)
+                main.evaluate("""([key, target]) => {
+                    const record = JSON.parse(localStorage.getItem(key));
+                    const active = record.layouts[target.layout];
+                    if (active.windowSize.scale !== target.scale ||
+                        active.windowPosition.display.id !== target.display.id)
+                        throw new Error("monitor or size DPI was not persisted");
+                    record.windowSize = {width: 520, height: 480, maximized: false, scale: 1};
+                    record.windowPosition = {x: 0, y: 0};
+                    record.layouts["0".repeat(64)] = {
+                        windowSize: record.windowSize, windowPosition: record.windowPosition
+                    };
+                    localStorage.setItem(key, JSON.stringify(record));
+                }""", [stored_key, target])
+                finish(running, main)
+                running, main = open_board(third)
+                wait_for(lambda: geometry(main)["bounds"] == target)
+                finish(running, main)
                 print("Verified independent placement, fullscreen reuse, display changes, cancelled and retried saves.")
                 return
 

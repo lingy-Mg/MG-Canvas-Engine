@@ -1,7 +1,7 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {demo} from "../app/demo.ts";
-import {captureView,mergeBounds,readMemory,sameView,viewCamera} from "../app/desktop-placement.ts";
+import {captureView,geometryFor,mergeBounds,readMemory,rememberGeometry,sameView,viewCamera} from "../app/desktop-placement.ts";
 import {AssetVault} from "../features/image-assets.ts";
 import {encodeProject,readProjectNames} from "../platform/project.ts";
 import {encodeProjectArchive,readProjectInput} from "../platform/project-archive.ts";
@@ -49,4 +49,49 @@ test("viewport resize and floating point noise do not count as navigating a boar
   assert.ok(!sameView(original,{...original,zoom:1.18}));
   assert.ok(!sameView(original,{...original,center:{x:1,y:-42.01}}));
   assert.ok(!sameView(original,undefined));
+});
+
+test("size and position retain independent DPI even when only one is remembered",()=>{
+  const display={id:"d".repeat(64),x:-2560,y:-100,scale:1.5};
+  const current={x:100,y:120,width:900,height:640,maximized:false,scale:1,layout:"a".repeat(64),
+    display:{id:"c".repeat(64),x:0,y:0,scale:1}};
+  const position={x:-2000,y:240,display},size={width:1200,height:900,maximized:true,scale:1.25};
+  assert.deepEqual(mergeBounds(current,size),{...current,...size});
+  assert.deepEqual(mergeBounds(current,undefined,position),{...current,...position});
+  assert.deepEqual(mergeBounds(current,size,position),{...current,...size,...position});
+  const legacy=mergeBounds(current,{width:900,height:650,maximized:false},{x:-500,y:50});
+  assert.equal(legacy.display,undefined);
+  assert.equal(legacy.scale,undefined);
+});
+
+test("closing without a secondary display does not discard the docked window or local view",()=>{
+  const view={center:{x:0,y:45},zoom:1.25};
+  const docked={x:-2200,y:130,width:1440,height:960,maximized:true,scale:1.5,layout:"a".repeat(64),
+    display:{id:"1".repeat(64),x:-2560,y:0,scale:1.5}};
+  const single={x:120,y:100,width:920,height:650,maximized:false,scale:1,layout:"b".repeat(64),
+    display:{id:"2".repeat(64),x:0,y:0,scale:1}};
+  const memory=readMemory({view});
+  rememberGeometry(memory,docked,true,true);
+  rememberGeometry(memory,single,true,true);
+  const reopened=readMemory(JSON.parse(JSON.stringify(memory)));
+  const restore=(layout:string)=>{
+    const record=geometryFor(reopened,layout);
+    return mergeBounds({...single,layout},record.windowSize,record.windowPosition);
+  };
+  assert.deepEqual(restore(docked.layout),docked);
+  assert.deepEqual(restore(single.layout),single);
+  assert.deepEqual(restore("c".repeat(64)),{...single,layout:"c".repeat(64)});
+  rememberGeometry(reopened,{...docked,width:1350,x:-1900},true,false);
+  assert.deepEqual(restore(docked.layout),{...docked,width:1350});
+  assert.deepEqual(restore(single.layout),single);
+  assert.deepEqual(reopened.view,view);
+  for(const id of "123456")rememberGeometry(reopened,{...single,layout:id.repeat(64)},false,true);
+  assert.deepEqual(Object.keys(reopened.layouts!),[..."6543"].map(c=>c.repeat(64)));
+});
+
+test("broken DPI and monitor metadata fall back to physical rectangles independently",()=>{
+  const size={width:900,height:650,maximized:false},position={x:90,y:100},layout="f".repeat(64);
+  const record={windowSize:{...size,scale:0},windowPosition:{...position,display:{id:layout,x:0,y:0,scale:1e9}}};
+  const entry=readMemory({...record,layouts:{[layout]:record,broken:record}});
+  assert.deepEqual(entry,{windowSize:size,windowPosition:position,layouts:{[layout]:{windowSize:size,windowPosition:position}}});
 });
