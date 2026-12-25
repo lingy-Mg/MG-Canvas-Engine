@@ -1,8 +1,8 @@
 import { screenToWorld } from "../core/geometry.ts";
 import type { Camera,Point } from "../core/geometry.ts";
-import { InkAccumulator,MAX_INK_SAMPLES } from "./ink.ts";
+import { FIXED_INK_PRESSURE,InkAccumulator,MAX_INK_SAMPLES } from "./ink.ts";
 import type { InkBrush,InkDevice,InkGeometry } from "./ink.ts";
-import type { InkPressureCurve } from "./ink-pressure.ts";
+import { linearPressure,mapInkPressure,type InkPressureCurve } from "./ink-pressure.ts";
 
 export type InkPointer = Readonly<{
   id:number; device:InkDevice;
@@ -30,8 +30,13 @@ type InkOptions={brush:InkBrush;camera:Camera;fingerInk:boolean;eraserDiameterCs
 type MotionSource="raw"|"move";
 type MotionTick={time:number;seen:InkMotion[];raw:number;move:number};
 type Owner={pointer:InkPointer;camera:Camera}&(
-  {path:InkAccumulator;radius?:undefined;tick?:MotionTick}|{path?:undefined;radius:number}
+  {path:InkAccumulator;radius?:undefined;tick?:MotionTick}|
+  {path?:undefined;radius:number;pressureCurve:InkPressureCurve;reportedPressure:boolean}
 );
+// Like a pen stroke, an eraser may report only the browser's default 0 or 0.5.
+function reportsPressure(p?:number){
+  return p!==undefined&&p>0&&p<=1&&p!==FIXED_INK_PRESSURE;
+}
 const sanePoint=(p:Point)=>Number.isFinite(p.x)&&Number.isFinite(p.y);
 const copyPoint=(p:Point):Point=>({x:p.x,y:p.y});
 const copyPointer=(p:InkPointer):InkPointer=>({...p,at:copyPoint(p.at)});
@@ -83,6 +88,12 @@ export class InkInput {
   }
   get panning():boolean {return Boolean(this.pan);}
   get erasing():boolean {return this.owner?.radius!==undefined;}
+  get sampleTime(){return this.owner?.pointer.timeStamp;}
+  get eraserPressure(){
+    const owner=this.owner;
+    if(!owner||owner.radius===undefined||!owner.reportedPressure)return FIXED_INK_PRESSURE;
+    return mapInkPressure(owner.pressureCurve,owner.pointer.pressure??FIXED_INK_PRESSURE);
+  }
   get ownerId():number|undefined {return this.owner?.pointer.id;}
   get drawing():boolean {return Boolean(this.owner||this.pan);}
   owns(id:number):boolean {
@@ -126,8 +137,9 @@ export class InkInput {
     const remaining=owner.path?.remainingCapacity??this.maxSamples;
     if(owner.path&&remaining<1)return [...actions,this.abandon("sample-limit",true)];
     const next=this.prepare(resume,{...options,brush:owner.path?.draft??options.brush,
-      pressureCurve:owner.path?.pressureCurve,
-      eraserDiameterCss:owner.radius===undefined?undefined:owner.radius*2*owner.camera.zoom},owner.path?.hasReportedPressure,remaining);
+      pressureCurve:owner.path?owner.path.pressureCurve:owner.pressureCurve,
+      eraserDiameterCss:owner.radius===undefined?undefined:owner.radius*2*owner.camera.zoom},
+      owner.path?owner.path.hasReportedPressure:owner.reportedPressure,remaining);
     if(!next)return [...actions,...this.up(owner.pointer.id)];
     if(owner.path)this.parts.push(owner.path);
     this.owner=next;
@@ -193,11 +205,15 @@ export class InkInput {
     if(active?.pointer.id===id){
       if(!active.path){
         const points=[screenToWorld(active.pointer.at,active.camera)];
-        for(const {at} of samples){
+        for(const {at,pressure,timeStamp} of samples){
           if(!sanePoint(at)||(at.x===active.pointer.at.x&&at.y===active.pointer.at.y))continue;
           const world=screenToWorld(at,active.camera);
           if(!sanePoint(world))continue;
-          points.push(world);active.pointer={...active.pointer,at:copyPoint(at)};
+          points.push(world);
+          const p=active.pointer;
+          if(p.device!=="mouse"&&reportsPressure(pressure))active.reportedPressure=true;
+          active.pointer={...p,at:copyPoint(at),timeStamp,
+            pressure:pressure!==undefined&&pressure>=0&&pressure<=1?pressure:p.pressure};
         }
         return points.length>1?[{kind:"erase-sweep",points,radius:active.radius}]:[];
       }
@@ -272,7 +288,8 @@ export class InkInput {
     if(!sanePoint(at))return;
     if(eraserDiameterCss!==undefined){
       const radius=eraserDiameterCss/(2*stable.zoom);
-      if(Number.isFinite(radius)&&radius>0)return {pointer:copyPointer(pointer),camera:stable,radius};
+      if(Number.isFinite(radius)&&radius>0)return {pointer:copyPointer(pointer),camera:stable,radius,
+        pressureCurve:pressureCurve??linearPressure,reportedPressure:pointer.device!=="mouse"&&(reportedPressure||reportsPressure(pointer.pressure))};
       return;
     }
     try{

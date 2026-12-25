@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import {bindSounds} from "../app/canvas-preferences.ts";
 import {editorSounds,changeSound} from "../app/editor-sounds.ts";
 import {paperSounds} from "../scripts/paper-sounds.mjs";
-import {inkDrive,paperTexture,WritingActivity} from "../app/ink-sound.ts";
-import {defaultSounds,matchingPreset,parseSoundSettings,soundCues,soundPatterns,soundPresetIds,soundPresets,soundStyles,synthesizeSound,type SoundCue} from "../app/sound-effects.ts";
+import {inkDrive,PaperMotion,paperTexture,WritingActivity} from "../app/ink-sound.ts";
+import {CueDynamics,defaultSounds,matchingPreset,parseSoundSettings,soundCues,soundPatterns,soundPresetIds,soundPresets,soundStyles,synthesizeSound,type SoundCue} from "../app/sound-effects.ts";
 import {WorkspaceUI} from "../app/react/workspace-ui.ts";
 import {EditorSession} from "../session/editor.ts";
 import {deleteTopic,foldTopic,setTopicCompletion} from "../features/mindmap.ts";
@@ -107,6 +107,50 @@ test("sound settings are opt-in, bounded and shared between workspace modes, not
   }
 });
 
+test("alternating actions ease off together, skipped repeats do not affect the next cue",()=>{
+  const dynamics=new CueDynamics();
+  assert.equal(dynamics.next("undo",0),1);
+  assert.equal(dynamics.next("undo",20),0);
+  const levels=Array.from({length:12},(_,i)=>dynamics.next(i%2?"undo":"redo",50*(i+1)));
+  assert(levels.every((v,i)=>v>=.45&&v<1&&v<=(levels[i-1]??1)));
+  assert(levels.at(-1)!<.55);
+  assert.equal(dynamics.next("adjust",940),1);
+  assert.equal(dynamics.next("adjust",1020),0);
+  assert(dynamics.next("adjust",1040)>0);
+  dynamics.reset();
+  assert.equal(dynamics.next("adjust",1041),1);
+});
+
+test("paper speed follows screen distance and sample time, ignoring resting jitter and stale packets",()=>{
+  for(const zoom of [.2,1,5])for(const hz of [60,120,240]){
+    const motion=new PaperMotion([0,0,.2],0);
+    for(let i=1;i<=hz;i++){
+      const ms=1000*i/hz;
+      const next=motion.move([ms*.75/zoom,0,.7],zoom,ms)!;
+      assert(Math.abs(next.speed-.75)<1e-6);
+      assert(!next.reverse);
+    }
+  }
+  const motion=new PaperMotion([0,0,.1],0);
+  for(let i=1;i<30;i++)assert.equal(motion.move([i%2 ? .2 : -.15,.1,.8],1,i*8),undefined);
+  const slow=motion.move([.5,0,.5],1,240)!;
+  assert(slow.speed>0&&slow.speed<.03);
+  assert.equal(motion.move([800,0,.5],1,239),undefined);
+  const burst=motion.move([8.5,0,.5],1,248)!;
+  assert(burst.speed>slow.speed&&burst.speed<1);
+});
+
+test("ink briefly adds drag to one eraser pass and a pause resets its direction",()=>{
+  const motion=new PaperMotion([0,0,.5],0);
+  assert.equal(motion.move([8,0,.5],1,10)!.ink,0);
+  const loaded=motion.move([16,0,.5],1,20,true)!;
+  assert.equal(loaded.ink,1);
+  const back=motion.move([0,0,.5],1,90)!;
+  assert(back.reverse&&back.ink>0&&back.ink<1);
+  const resumed=motion.move([16,0,.5],1,300)!;
+  assert(!resumed.reverse&&!resumed.ink);
+});
+
 test("continuous writing eases off across brief lifts and recovers during a real pause",()=>{
   const activity=new WritingActivity();
   assert.equal(activity.gain(0),1);
@@ -146,7 +190,10 @@ test("pen, highlighter and eraser use distinct paper loops independent of the UI
       assert(fast.rate>firm.rate&&fast.rate-firm.rate<.2);
       assert.equal(soft.rate,firm.rate);
       if(tool==="eraser"){
-        assert.deepEqual(soft,firm);
+        const loaded=inkDrive(.5,.95,tool,1);
+        assert(soft.gain<firm.gain&&soft.body<firm.body);
+        assert(loaded.rate<firm.rate&&loaded.body>firm.body&&loaded.gain>firm.gain);
+        assert(inkDrive(10,1,tool,1).gain<.85);
         assert(fast.body<firm.body);
       }else{
         assert.equal(firm.body,fast.body);

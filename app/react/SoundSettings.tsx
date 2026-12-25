@@ -38,7 +38,7 @@ function SoundActions(){
   };
   const paper=[
     {cue:"ink",hint:tr("随书写速度和压感变化，普通笔和荧光笔各有专属声音。"),preview:tr("试听普通笔和荧光笔，每支笔先轻慢、再重快")},
-    {cue:"erase",hint:tr("橡皮擦在纸上来回摩擦，停下时声音淡出。"),preview:tr("试听橡皮擦声")},
+    {cue:"erase",hint:tr("随擦动速度和压感变化，擦到笔迹时声音更厚。"),preview:tr("试听橡皮擦声，先轻擦空白，再用力擦过笔迹")},
   ] as const;
   const groups:[string,SoundCue[]][]=[
     [tr("画布操作"),["place","remove","connect","move","resize","adjust"]],

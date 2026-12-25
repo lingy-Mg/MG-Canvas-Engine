@@ -409,7 +409,7 @@ def check_ink_sounds(browser):
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.add_init_script("""{
-      const start = AudioBufferSourceNode.prototype.start, connect = AudioNode.prototype.connect;
+      const start = AudioBufferSourceNode.prototype.start, stop = AudioBufferSourceNode.prototype.stop, connect = AudioNode.prototype.connect;
       window.played = [];
       AudioNode.prototype.connect = function(destination, ...args) {
         if (this instanceof AudioBufferSourceNode) {
@@ -421,9 +421,14 @@ def check_ink_sounds(browser):
         return connect.call(this, destination, ...args);
       };
       AudioBufferSourceNode.prototype.start = function(...args) {
+        this.startsAt = args[0];
         played.push(this);
         this.addEventListener("ended", () => this.finished = true);
         return start.apply(this, args);
+      };
+      AudioBufferSourceNode.prototype.stop = function(...args) {
+        this.stopsAt = args[0];
+        return stop.apply(this, args);
       };
     }""")
     page.goto(checks.preview_file().as_uri())
@@ -464,6 +469,8 @@ def check_ink_sounds(browser):
     paper_volume.fill("31")
     expect(page.locator("#sound-volume")).to_have_value("40")
     preview_ink.click()
+    page.evaluate("window.dispatchEvent(new Event('blur'))")
+    assert page.evaluate("played[1].stopsAt <= played[1].startsAt")  # Cancel the pending highlighter.
     preview_erase.click()
     assert page.evaluate("played.length === 3 && played.every(x => !x.loop) && new Set(played.map(x => x.buffer)).size === 3")
     page.locator("#sound-cue-erase").uncheck()
@@ -539,6 +546,18 @@ def check_ink_sounds(browser):
         pen(session, "mouseReleased", 440, y, 0)
         page.wait_for_function("played.at(-1).finished")
         assert page.evaluate("i => played.length === 5+i && played.at(-1).buffer === played[i].buffer", index)
+    # First graze blank paper, then press firmly across both existing strokes.
+    page.locator("#ink-eraser").click()
+    pen(session, "mousePressed", 360, 150, .1)
+    pen(session, "mouseMoved", 360, 195, .1)
+    page.wait_for_function("played.length === 7 && played[6].envelope.filter.gain.value < -.1")
+    pen(session, "mouseMoved", 360, 260, .95)
+    page.wait_for_function("played[6].envelope.filter.gain.value > 5.5")
+    pen(session, "mouseMoved", 360, 350, .95)
+    pen(session, "mouseReleased", 360, 350, 0)
+    page.wait_for_function("played[6].finished")
+    assert page.evaluate("played.length === 7 && played[6].buffer === played[2].buffer")
+    assert not any(item["kind"] == "ink" for item in objects(page))
     assert not errors, errors
     page.close()
 

@@ -3387,15 +3387,16 @@ function applyInkActions(actions:readonly InkAction[]){
       // Only use accepted pen samples, after palm rejection and raw/move deduplication.
       if(soundPlayer.inkEnabled&&!ink.erasing&&!reopening){
         const draft=ink.draft,sample=draft?.samples.at(-1);
-        if(draft&&sample)soundPlayer.write(sample,editor.camera.zoom,draft.brushVersion===HIGHLIGHTER_BRUSH_VERSION?"marker":"pen");
+        if(draft&&sample)soundPlayer.write(sample,editor.camera.zoom,draft.brushVersion===HIGHLIGHTER_BRUSH_VERSION?"marker":"pen",ink.sampleTime);
       }
     }
     else if(action.kind==="erase-sweep"){
+      const beforeSweep=erasedInk.size;
+      sweepEraser(action.points,action.radius);
       if(soundPlayer.eraserEnabled&&!reopening){
         const point=action.points.at(-1)!;
-        soundPlayer.write([point.x,point.y,.5],editor.camera.zoom,"eraser");
+        soundPlayer.write([point.x,point.y,ink.eraserPressure],editor.camera.zoom,"eraser",ink.sampleTime,erasedInk.size>beforeSweep);
       }
-      sweepEraser(action.points,action.radius);
     }
     else if(action.kind==="erase-commit"){
       soundPlayer.liftPen();
@@ -5126,6 +5127,7 @@ listen(window,"focus",resumeImagePlayback);
 listen(window,"pageshow",resumeImagePlayback);
 listen(window,"pagehide",()=>{pauseImagePlayback();interruptCanvas(true);if(menuDrop)dismissArrange();recovery?.protectExit();});
 listen(window,"blur",()=>{
+  soundPlayer.stop();
   pauseImagePlayback();
   if(!windows&&!recovery&&!textOverlay.inComposition)textOverlay.finishOutside(null);
   const focused=document.activeElement as HTMLInputElement|null;
@@ -5140,6 +5142,7 @@ function updateViewportVisibility(){
   if(paused){animations.suspend();animationDamage=undefined;}
   frameDebug?.meter.setPaused(paused);
   if(!paused){invalidate();return;}
+  soundPlayer.stop();
   endRightPan();
   clearTimeout(cameraSettle);cameraSettle=undefined;movingFiles=false;
   imageCache.cancelPending();filesOnCanvas.suspend();cameraRaster.clear();clearInteractionRaster();

@@ -1,5 +1,5 @@
 import type {InkSample} from "../features/ink.ts";
-import {InkSound,type PaperTool} from "./ink-sound.ts";
+import {fadeVoice,InkSound,type PaperTool,type SoundVoice} from "./ink-sound.ts";
 
 export const soundStyles=["wood","water","chime","pixel"] as const;
 export type SoundStyle=typeof soundStyles[number];
@@ -116,15 +116,29 @@ export function synthesizeSound(style:SoundStyle,cue:keyof typeof soundPatterns,
   return samples;
 }
 
+// Count accepted actions across cue types. Rapid undo/redo and quick topic
+// entry should ease off even when two different cues alternate.
+export class CueDynamics{
+  private last?:{cue:SoundCue;time:number};
+  private density=0;
+  next(cue:SoundCue,time:number){
+    const gap=this.last?time-this.last.time:Infinity;
+    if(this.last?.cue===cue&&gap<(cue==="move"||cue==="adjust"?95:35))return 0;
+    this.last={cue,time};
+    this.density=Math.min(1,(this.density+.5)*Math.max(0,1-gap/300));
+    return 1-.52*this.density;
+  }
+  reset(){this.last=undefined;this.density=0;}
+}
+
 export class SoundPlayer{
   private settings=defaultSounds;
   private context?:AudioContext;
   private output?:GainNode;
   private writing?:InkSound;
   private buffers=new Map<SoundCue,AudioBuffer>();
-  private active=new Set<AudioBufferSourceNode>();
-  private previewing=false;
-  private last?:{cue:SoundCue;time:number};
+  private active=new Set<SoundVoice>();
+  private dynamics=new CueDynamics();
   private audible(cue:SoundCue){
     return this.settings.paperVolume>0||(cue!=="ink"&&cue!=="erase");
   }
@@ -136,16 +150,29 @@ export class SoundPlayer{
     else if(this.settings.cues!==settings.cues)this.stop();
     if(settings.paperVolume!==this.settings.paperVolume){
       this.writing?.setVolume(settings.paperVolume);
-      if(!settings.paperVolume)this.liftPen();
+      if(!settings.paperVolume){
+        this.liftPen();
+        this.fadeCues(true);
+      }
     }
     this.settings=settings;
     if(!this.enabled)this.dispose();
-    else if(this.output)this.output.gain.value=settings.volume/100;
+    else if(this.output)this.output.gain.setTargetAtTime(settings.volume/100,this.output.context.currentTime,.012);
   }
-  private stop(){
-    this.liftPen();
-    for(const source of this.active)source.stop();
-    this.active.clear();this.last=undefined;this.previewing=false;
+  private track(voice:SoundVoice){
+    this.active.add(voice);
+    voice.source.addEventListener("ended",()=>this.active.delete(voice),{once:true});
+  }
+  private fadeCues(paperOnly=false){
+    if(!this.context)return;
+    for(const voice of this.active){
+      if(paperOnly&&!("tool" in voice))continue;
+      fadeVoice(voice,this.context.currentTime);
+      this.active.delete(voice);
+    }
+  }
+  stop(){
+    this.liftPen();this.fadeCues();this.dynamics.reset();
   }
   dispose(){
     this.stop();this.buffers.clear();
@@ -164,13 +191,13 @@ export class SoundPlayer{
   private paper(ctx:AudioContext){
     return this.writing??=new InkSound(ctx,this.output!,this.settings.paperVolume);
   }
-  write(sample:InkSample,zoom:number,tool:PaperTool){
+  write(sample:InkSample,zoom:number,tool:PaperTool,time?:number,hit=false){
     const enabled=tool==="eraser"?this.eraserEnabled:this.inkEnabled;
     if(!enabled||typeof AudioContext==="undefined"||document.hidden)return;
     try{
-      if(this.previewing)this.stop();
+      if(this.active.size)this.stop();
       const ctx=this.audio();
-      this.paper(ctx).write(sample,zoom,tool);
+      this.paper(ctx).write(sample,zoom,tool,time,hit);
     }catch{/* A missing device must not interrupt the pen. */}
   }
   liftPen(){
@@ -190,24 +217,21 @@ export class SoundPlayer{
     this.playSequence(selected.slice(0,single?1:3),true);
   }
   private playSequence(cues:readonly SoundCue[],preview:boolean){
-    if(!this.enabled||typeof AudioContext==="undefined"||document.hidden)return;
-    const cue=cues[0];
-    const time=performance.now();
-    const interval=cue==="move"||cue==="adjust"?95:35;
-    if(!preview&&!this.previewing&&this.last?.cue===cue&&time-this.last.time<interval)return;
+    if(!cues.length||!this.enabled||typeof AudioContext==="undefined"||document.hidden)return;
+    const level=preview?1:this.dynamics.next(cues[0],performance.now());
+    if(!level)return;
     try{
       const ctx=this.audio();
-      if(preview||this.previewing||ctx.state!=="running")this.stop();
-      this.previewing=preview;
+      // A new gesture takes over immediately. Release the old tail smoothly
+      // and cancel future preview notes before they have a chance to play.
+      if(preview)this.stop();
+      else this.fadeCues();
       const start=ctx.currentTime;
       let delay=0;
       for(const key of cues){
         if(key==="ink"||key==="erase"){
           const demo=this.paper(ctx).preview(key,start+delay);
-          for(const source of demo.sources){
-            this.active.add(source);
-            source.addEventListener("ended",()=>this.active.delete(source),{once:true});
-          }
+          for(const voice of demo.voices)this.track(voice);
           delay+=demo.duration;
           continue;
         }
@@ -218,13 +242,14 @@ export class SoundPlayer{
           buffer.getChannelData(0).set(samples);
           this.buffers.set(key,buffer);
         }
-        const source=ctx.createBufferSource();
-        source.buffer=buffer;source.connect(this.output!);
-        source.onended=()=>{this.active.delete(source);source.disconnect();};
-        source.start(start+delay);this.active.add(source);
+        const source=ctx.createBufferSource(),gain=ctx.createGain();
+        gain.gain.value=level;
+        source.buffer=buffer;source.connect(gain);gain.connect(this.output!);
+        source.onended=()=>{source.disconnect();gain.disconnect();};
+        source.start(start+delay);
+        this.track({source,volume:gain.gain,start:start+delay});
         delay+=Math.max(.28,buffer.duration);
       }
-      this.last={cue,time};
     }catch{/* Missing audio hardware or a blocked context must never interrupt an edit. */}
   }
 }

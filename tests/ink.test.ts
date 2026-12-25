@@ -296,6 +296,7 @@ test("raw and regular movement update the tip once and carry no state into the n
   assert.deepEqual(kinds(tool.move(8,moves,"raw")),["stroke-update"]);
   assert.deepEqual(tool.draft!.samples.at(-1),[18,4,.8]);
   assert.deepEqual(tool.move(8,moves,"move"),[]);
+  assert.equal(tool.sampleTime,116);
   const turn={at:pt(18,12),pressure:.4,timeStamp:120};
   tool.move(8,[...moves,turn]);assert.deepEqual(tool.move(8,[turn],"raw"),[]);
   const last=structuredClone(tool.draft);assert.deepEqual(settled(tool.up(8,turn.at)),last);
@@ -303,6 +304,27 @@ test("raw and regular movement update the tip once and carry no state into the n
   assert.deepEqual(tool.move(8,moves,"raw"),[]);
   tool.move(8,[{at:pt(54),pressure:.5,timeStamp:217}]);
   assert.deepEqual(settled(tool.up(8,pt(54))).samples,[[0,0,.5],[14,0,.5]]);
+});
+
+test("eraser keeps the latest accepted pressure and time without changing its sweep radius",()=>{
+  const options={...finger,eraserDiameterCss:12,pressureCurve:selectedCurve({...defaultPressure,mode:"soft"})};
+  for(const device of ["pen","touch","mouse"] as const){
+    const input=new InkInput();
+    input.down({...pointer(7,device,0),timeStamp:10},options);
+    assert.equal(input.eraserPressure,.5);
+    const samples=[{at:pt(1),pressure:.25,timeStamp:15},{at:pt(7),pressure:.75,timeStamp:18}];
+    assert.deepEqual(input.move(7,samples,"raw"),[]);
+    assert.equal(input.sampleTime,10);
+    assert.deepEqual(input.move(7,samples),[{kind:"erase-sweep",points:[pt(0),pt(1),pt(7)],radius:6}]);
+    assert.equal(input.sampleTime,18);
+    assert.equal(input.eraserPressure,device==="mouse" ? .5 : options.pressureCurve[3]);
+    input.move(7,[{at:pt(9),pressure:.5,timeStamp:25}]);
+    assert.equal(input.eraserPressure,device==="mouse" ? .5 : options.pressureCurve[2]);
+    input.cancel(7);
+    assert.equal(input.sampleTime,undefined);
+    input.down(pointer(7,device,0,0,.92),{...options,pressureCurve:selectedCurve({...defaultPressure,mode:"fixed"})});
+    assert.equal(input.eraserPressure,.5);
+  }
 });
 
 test("overlapping streams preserve same-tick turns and pressure-only contacts in order",()=>{
