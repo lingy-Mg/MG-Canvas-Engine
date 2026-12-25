@@ -1,6 +1,7 @@
 """Exercise calculator editing, dependency recovery and the Chrome clipboard in an isolated profile."""
 from pathlib import Path
 import argparse
+import json
 
 from playwright.sync_api import expect, sync_playwright
 from project_test_utils import project_payload
@@ -165,7 +166,48 @@ def verify(page, url, pictures):
     page.keyboard.insert_text("6 × 7")
     expect(results).to_have_text(["42"])
     field.press("Escape")
+    # The narrowest card must show every digit, with no extra space reserved for a hidden icon.
+    small = json.loads(FIXTURE.read_text("utf8"))
+    card = small["objects"][0]
+    card["width"] = 336
+    card["label"] = "人数＝２，０００\n场地费＝８００\n餐费＝人数 × ５０\n总价 = 场地费 + 餐费\n人均 = 总价 ÷ 人数"
+    reopen(json.dumps(small, ensure_ascii=False).encode())
+    page.mouse.dblclick(266, 330)
+    expect(results).to_have_text(["100,000", "100,800", "50.4"])
+    assert results.evaluate_all("labels => labels.every(l => l.clientWidth >= l.scrollWidth)")
+    picture("narrow")
+    page.locator(".calc-value").nth(1).click()
+    assert clipboard() == "100800"
+    field.fill("人数＝２４\n每人餐费＝５０\n场地费＝８００\n折扣＝９０％\n合计＝人数×每人餐费＋场地费×折扣\n人均＝合计／人数")
+    expect(results).to_have_text(["0.9", "1,920", "80"])
+    bulk.click()
+    assert clipboard() == "折扣\t0.9\n合计\t1920\n人均\t80"
+    field.press("Escape")
+
+    reopen(FIXTURE.read_bytes())
+    page.mouse.dblclick(339, 330)
+    # Follow a dependency beyond the scrollport, then replace only the fault.
+    unrelated = "\n".join(f"v{i} = {i} + 1" for i in range(350))
+    field.fill("人数 = 24\n餐费 = 学生人数 × 50\n" + unrelated + "\n合计 = 餐费 + 800\n人均 = 合计 ÷ 人数")
+    expect(page.locator(".calc-waiting")).to_have_count(2)
+    middle = page.locator(".calc-row").nth(150).element_handle()
+    field.press("Control+End")
+    page.locator(".calc-waiting").last.click()
+    expect(field).to_be_focused()
+    assert field.evaluate("e=>e.value.slice(e.selectionStart,e.selectionEnd)") == "学生人数"
+    assert field.evaluate("e=>e.scrollTop") < 100
+    expect(page.locator(".calc-invalid")).to_be_in_viewport()
+    page.keyboard.insert_text("人数")
+    expect(page.locator(".calc-waiting,.calc-error")).to_have_count(0)
+    expect(results.last).to_have_text("83.33")
+    assert middle.evaluate("e=>e.isConnected"), "replaced an unrelated row"
+    select("24")
+    page.keyboard.insert_text("30")
+    expect(results.last).to_have_text("76.67")
+    assert middle.evaluate("e=>e.isConnected")
+    field.press("Escape")
     assert not errors, errors
+    print("Verified grouped and full-width input, percentages, narrow values, offscreen errors and row reuse.")
     print("Verified 2300 / 76.67, 2000 / 83.33, missing discount, 1920 / 80, IME, clipboard, undo/redo and reopen.")
 
 

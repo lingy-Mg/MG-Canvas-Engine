@@ -6,13 +6,13 @@ export type CalculationRow=Readonly<{
   result?:string;issue?:CalculationIssue;
 }>;
 
-const operators:Record<string,string>={"×":"*","÷":"/","−":"-","＋":"+","－":"-","＊":"*","／":"/","（":"(","）":")","＝":"="};
+const operators:Record<string,string>={"×":"*","÷":"/","−":"-","＋":"+","－":"-","＊":"*","／":"/","（":"(","）":")","＝":"=","％":"%"};
 function scan(text:string):CalculationToken[]{
   const tokens:CalculationToken[]=[];
-  for(const m of text.matchAll(/[#＃].*|[\p{L}_][\p{L}\p{M}\p{N}_]*|(?:\d+(?:\.\d*)?|\.\d+)|[()+\-*/=×÷−＋－＊／（）＝]|\S/gu)){
-    const s=m[0];
-    tokens.push({text:s,at:m.index,kind:/^[#＃]/.test(s)?"comment":/^[\p{L}_]/u.test(s)?"name":
-      /^[\d.]/.test(s)&&s!=="."?"number":operators[s]||"()+-*/=".includes(s)?"op":"invalid"});
+  // Accept grouping only in threes. Keep the exact typed characters and UTF-16 offsets.
+  const pattern=/([#＃].*)|([\p{L}_][\p{L}\p{M}\p{N}_]*)|((?:[\d０-９]{1,3}(?:[,，][\d０-９]{3})+|[\d０-９]+)(?:[.．][\d０-９]*)?|[.．][\d０-９]+)|([()+\-*/%=×÷−＋－＊／（）％＝])|\S/gu;
+  for(const m of text.matchAll(pattern)){
+    tokens.push({text:m[0],at:m.index,kind:m[1]?"comment":m[2]?"name":m[3]?"number":m[4]?"op":"invalid"});
   }
   return tokens;
 }
@@ -49,17 +49,27 @@ function line(text:string,start:number,scope:Map<string,number|undefined>):Calcu
       if(op()!==")")fail("syntax");
       i++;return sign*n;
     }
-    if(token.kind==="number"){i++;return sign*finite(Number(token.text),token);}
+    if(token.kind==="number"){
+      i++;
+      const digits=token.text.normalize("NFKC").replaceAll(",","");
+      return sign*finite(Number(digits),token);
+    }
     if(token.kind!=="name")fail("syntax");
     const value=scope.get(token.text);
     if(value===undefined)fail(scope.has(token.text)?"waiting":"missing");
     i++;return sign*value;
   }
+  // A postfix percentage is a ratio. It applies to a single operand or a parenthesized sum.
+  function factor(depth:number){
+    const value=atom(depth);
+    if(op()!=="%")return value;
+    i++;return value/100;
+  }
   function product(depth:number){
-    let n=atom(depth);
+    let n=factor(depth);
     while(op()==="*"||op()==="/"){
-      const divide=op()==="/",token=tokens[i++],right=atom(depth);
-      if(divide&&right===0)fail("zero",token);
+      const divide=op()==="/",token=tokens[i++],operand=tokens[i],right=factor(depth);
+      if(divide&&right===0)fail("zero",operand);
       n=finite(divide?n/right:n*right,token);
     }
     return n;
@@ -75,22 +85,44 @@ function line(text:string,start:number,scope:Map<string,number|undefined>):Calcu
   try{
     const value=sum(0);
     if(i!==end)fail("syntax");
-    if(name)scope.set(name,value);
     return {...row,name,value,result:literal?undefined:resultText(value)};
   }catch(issue){
     if(issue instanceof Error)throw issue;
-    // Invalidate even a previous definition of the same name. Never reuse a stale total.
-    if(name)scope.set(name,undefined);
     return {...row,name,issue:issue as CalculationIssue};
   }
 }
-export function calculate(source:string):CalculationRow[]{
-  const scope=new Map<string,number|undefined>();
+export function calculate(source:string,previous:readonly CalculationRow[]=[]):CalculationRow[]{
+  const scope=new Map<string,number|undefined>(),changed=new Set<string>();
   let start=0;
-  return source.split("\n").map(text=>{
-    const row=line(text,start,scope);start+=text.length+1;
+  return source.split("\n").map((text,i)=>{
+    const old=previous[i];
+    // Reuse the original tokens and result only while all of the row's inputs still agree.
+    const reuse=old?.text===text&&!old.tokens.some(t=>t.kind==="name"&&changed.has(t.text));
+    const row=reuse?(old.start===start?old:{...old,start}):line(text,start,scope);
+    if(previous.length){
+      if(old?.name&&old.name!==row.name)changed.add(old.name);
+      if(row.name){
+        // A later assignment can hide a changed definition, ending its effect here.
+        if(old?.name===row.name&&old.value===row.value)changed.delete(row.name);
+        else changed.add(row.name);
+      }
+    }
+    // A broken assignment must mask any previous value of the same name.
+    if(row.name)scope.set(row.name,row.value);
+    start+=text.length+1;
     return row;
   });
+}
+/** Walk upstream only on demand. Each lookup stops at the last definition before use. */
+export function calculationTarget(rows:readonly CalculationRow[],index:number){
+  while(rows[index]?.issue?.kind==="waiting"){
+    const name=rows[index].issue!.token?.text;
+    do{index--;}while(index>=0&&rows[index].name!==name);
+  }
+  const row=rows[index],token=row?.issue?.token;
+  if(!token)return;
+  const start=row.start+token.at;
+  return {index,start,end:start+token.text.length};
 }
 export function calculatedTSV(rows:readonly CalculationRow[]){
   if(rows.some(r=>r.issue))return "";

@@ -3,8 +3,9 @@ import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {validCardStyle} from "../core/card.ts";
 import {isCard,type BoardObject} from "../core/document.ts";
-import {calculate,calculatedTSV,calculationMessage} from "../features/calculator.ts";
+import {calculate,calculatedTSV,calculationMessage,calculationTarget} from "../features/calculator.ts";
 import {cardLayout,cardOffsetAt,cardTitle,fittedCard,newCard} from "../features/card-content.ts";
+import {calculatorMetrics,calculatorResult} from "../features/calculator-layout.ts";
 import {captureClipboard,decodeClipboard,encodeClipboard,pasteClipboard} from "../features/clipboard.ts";
 import {AssetVault} from "../features/image-assets.ts";
 import {decodeProject,encodeProject} from "../platform/project.ts";
@@ -27,6 +28,63 @@ test("calculator evaluates rows in order with local Chinese and English names, o
   assert.equal(calculate("y = x\nx = 5")[0].issue?.kind,"missing");
   assert.deepEqual(results("a=1.005\na\n0.1+0.2\n9999+.5"),["1.01","0.3","9,999.5"]);
   assert.deepEqual(results("constructor = 3\n__proto__ = 2\nconstructor + __proto__"),["5"]);
+});
+
+test("full-width input, grouped amounts and percentage discounts preserve source and calculation order",()=>{
+  const source="人数＝２４\n每人餐费＝５０\n场地费＝８００\n折扣＝９０％\n合计＝人数×每人餐费＋场地费×折扣\n人均＝合计／人数";
+  const rows=calculate(source);
+  assert.deepEqual(results(source),["0.9","1,920","80"]);
+  assert.equal(rows.map(r=>r.text).join("\n"),source);
+  assert.equal(calculatedTSV(rows),"折扣\t0.9\n合计\t1920\n人均\t80");
+  assert.deepEqual(results("原价 = ２，３００．５\n原价 * （１－１０％）\n(5+10)% * 1,000\n0.5％ * 200\n７ / １０%"),["2,070.45","150","1","70"]);
+  for(const text of ["1,00","12,3456","12,34,567","1,,234","2%%","100%5","%10","12，34","1.2.3"]){
+    assert.equal(calculate(text)[0].issue?.kind,"syntax",text);
+  }
+});
+
+test("waiting results lead back to the exact fault even across renames and later redefinitions",()=>{
+  const source="折扣 = 1\n场地 = 800 × 折扣率\n费用 = 场地 + 500\n场地 = 900\n人均 = 费用 / 24";
+  const start=source.indexOf("折扣率"),rows=calculate(source);
+  assert.deepEqual(calculationTarget(rows,4),{index:1,start,end:start+3});
+  assert.deepEqual(calculationTarget(rows,1),calculationTarget(rows,4));
+  assert.equal(calculationTarget(rows,3),undefined);
+  const invalid="a = 10 / ０\na = a + 5\nb = a * 3";
+  const target=calculationTarget(calculate(invalid),2)!;
+  assert.equal(invalid.slice(target.start,target.end),"０");
+});
+
+test("reused lines match a fresh sheet after shifts, renames, shadowing and error recovery",()=>{
+  const original="人数 = 30\n餐费 = 人数 * 50\n场地费 = 800\n合计 = 餐费 + 场地费\n人数 = 2\n领读 = 人数 * 30";
+  const before=calculate(original),after=calculate(original.replace("30","120"),before);
+  assert.equal(after[1].result,"6,000");
+  assert.equal(after[2].tokens,before[2].tokens);
+  assert.equal(after[2].start,before[2].start+1);
+  assert.equal(after[5].tokens,before[5].tokens);
+  assert.equal(after[5].result,"60");
+  let last=before;
+  for(const text of [original.replace("人数","读者"),original.replace("30","金额"),"申请 = 3\n"+original,
+      original.replace("人数 = 30",""),original.replace("人数 = 2","人数 = 人数 - 12"),
+      original.replace("人数 = 30","人数 = 20 / 0"),original,fewer,incomplete,fixed,budget]){
+    const updated=calculate(text,last);
+    assert.deepEqual(updated,calculate(text));
+    last=updated;
+  }
+});
+
+test("narrow output keeps the amount readable and copies its unabridged value",()=>{
+  const {output}=calculatorMetrics(336,22);
+  for(const amount of ["100,800","2,300.50","1,999,999.99"]){
+    const display=calculatorResult(amount,output,22);
+    assert.ok(display.width<=output);
+    assert.equal(display.text.replaceAll(",",""),amount.replaceAll(",",""));
+  }
+  const sheet=newCard("calculator",{x:0,y:0},"金额 = 99999999999999 * 100",undefined,336);
+  const amount=cardLayout(sheet).glyphs.find(g=>g.result)!;
+  assert.equal(amount.result,"9999999999999900");
+  assert.ok(!amount.text.includes("…")&&amount.width<=output);
+  const formula="合计 = 场地费 + 餐费";
+  const narrow=cardLayout({...sheet,label:formula});
+  assert.ok(narrow.glyphs.some(g=>g.text==="餐费"));
 });
 
 test("the reading budget recomputes dependent results, invalidates stale values and copies only complete rows",()=>{

@@ -498,6 +498,7 @@ export const english={
   "编辑算式":"Edit expressions",
   "复制算式":"Copy expressions",
   "复制结果":"Copy result",
+  "定位到出错处":"Go to the error",
   "复制全部结果":"Copy all results",
   "插入预算示例":"Insert budget example",
   "活动预算（元）":"Event budget (CNY)",

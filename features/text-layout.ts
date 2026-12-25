@@ -75,7 +75,7 @@ export function estimatedTextWidth(text:string,size:number):number{
   return width;
 }
 export type MeasureWidth=(text:string)=>number;
-type RowOptions=Readonly<{measure?:MeasureWidth;maxLines?:number;truncated?:boolean;flowLabel?:boolean;wordWrap?:boolean;firstLineWidth?:number}>;
+type RowOptions=Readonly<{measure?:MeasureWidth;maxLines?:number;truncated?:boolean;flowLabel?:boolean;wordWrap?:boolean|"keep-all";firstLineWidth?:number}>;
 
 /** A measured prefix includes kerning and overhang. Probe within the current
  * row, so a narrow label never measures each successively shorter paragraph. */
@@ -93,18 +93,19 @@ function measuredEnd(start:number,limit:number,fits:(end:number)=>boolean):numbe
   }
   return low;
 }
-function lineBreak(glyphs:readonly string[],start:number,fit:number,wordWrap:boolean,continuation:boolean):number{
+function lineBreak(glyphs:readonly string[],start:number,fit:number,wordWrap:RowOptions["wordWrap"],continuation:boolean):number{
   if(fit===glyphs.length)return fit;
   const allowed=(end:number)=>!opening.has(glyphs[end-1][0])&&!closing.has(glyphs[end][0]);
   if(wordWrap){
     // A pre-wrapped field leaves trailing spaces on the current row. CJK can
-    // break beside a Latin word or between characters, even after an earlier space.
+    // break between characters unless the field keeps words (e.g. variable names) together.
     let end=fit;
     while(glyphs[end]===" ")end++;
     if(end>fit)return end;
     for(;end>start;end--){
       const before=glyphs[end-1],after=glyphs[end];
-      if(allowed(end)&&(before===" "||before==="-"||opening.has(after)||closing.has(before)||ideographic.test(before)||ideographic.test(after)))return end;
+      if(allowed(end)&&(before===" "||before==="-"||opening.has(after)||closing.has(before)||
+          wordWrap!=="keep-all"&&(ideographic.test(before)||ideographic.test(after))))return end;
     }
     // A partial line can defer a whole word to the next full-width line.
     if(continuation)return start;
@@ -151,7 +152,7 @@ export function textRows(input:string,width:number,fontSize:number,options:RowOp
         return rows;
       }
       // With no fitting glyph, ordinary text puts one complete glyph on its own row.
-      const end=lineBreak(glyphs,start,Math.min(glyphs.length,Math.max(continuation?start:start+1,fit)),options.wordWrap===true,continuation);
+      const end=lineBreak(glyphs,start,Math.min(glyphs.length,Math.max(continuation?start:start+1,fit)),options.wordWrap,continuation);
       const lastInput=end===glyphs.length&&i===paragraphs.length-1;
       if((rows.length+1===maxLines&&(!lastInput||truncated))||(lastInput&&truncated)){
         if(flowLabel&&(measure?measure("…"):fontSize)>limit)return rows;

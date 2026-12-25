@@ -2395,7 +2395,7 @@ details.font-picker>summary{
 .calc-selection{position:absolute;top:0;left:0;transform-origin:0 0;padding:4px;z-index:1}
 .card-editor[data-kind=calculator] .card-sheet{position:relative;flex:1;overflow:hidden;margin:16px 0 20px}
 .card-editor[data-kind=calculator] .card-input,.calc-source{
-  text-align:left;white-space:pre-wrap;overflow-wrap:anywhere;word-break:normal;tab-size:4;font:inherit
+  text-align:left;white-space:pre-wrap;overflow-wrap:anywhere;word-break:keep-all;tab-size:4;font:inherit
 }
 .card-editor[data-kind=calculator] .card-input{
   position:absolute;left:var(--calc-pad);top:0;padding:4px 0;
@@ -2427,14 +2427,19 @@ details.font-picker>summary{
 .calc-error{color:var(--calc-problem)}
 .calc-row:has(.calc-error,.calc-waiting) .calc-source::after{display:none}
 .calc-waiting,.calc-error{
-  font-size:15px;text-align:right;text-overflow:ellipsis;white-space:nowrap;overflow:hidden;pointer-events:auto
+  width:100%;height:var(--calc-line);min-width:0;padding:0 0 0 2px;border:none;background:none;pointer-events:auto;
+  font:inherit;font-size:clamp(11px,min(var(--calc-line) / 2.9,var(--calc-output) / 7),15px);line-height:1.3;text-align:right;cursor:pointer
 }
+:is(.calc-waiting,.calc-error) span{
+  display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;word-break:keep-all;overflow-wrap:anywhere;text-wrap:balance
+}
+:is(.calc-waiting,.calc-error):is(:hover,:focus-visible){text-decoration:underline;text-underline-offset:3px}
 .calc-value{
   pointer-events:auto;justify-self:end;align-self:end;justify-content:flex-end;font:inherit;font-weight:700;
   margin:4px -6px 4px 0;padding:0 6px;max-width:calc(100% + 6px);min-height:0;height:calc(1lh - 8px)
 }
-.calc-value>span:first-of-type{font-size:1.1em;overflow:hidden;text-overflow:ellipsis}
-.calc-value .ui-icon{visibility:hidden}
+.calc-value .ui-icon{position:absolute;right:calc(100% - 2px);visibility:hidden}
+.calc-value.tight .ui-icon{display:none}
 .calc-value:is(:hover,:focus-visible){background:#e3f3ec}
 .calc-value:is(:hover,:focus-visible):not(:has(.calc-receipt)) .ui-icon{visibility:visible}
 .calc-receipt{
@@ -2442,7 +2447,8 @@ details.font-picker>summary{
   padding:3px 8px;border-radius:6px;z-index:2;font:14px/1.5 var(--workspace-font,system-ui,sans-serif)
 }
 .calc-actions .calc-receipt{inset:0 0 0 auto;min-width:100%}
-.calc-value .calc-receipt{right:calc(100% - 25px);top:0;bottom:0}
+.calc-value .calc-receipt{right:calc(100% - 4px);top:0;bottom:0}
+.calc-value.tight .calc-receipt{right:0;min-width:100%}
 .calc-example{position:absolute;right:calc(var(--calc-pad) - 4px);top:12px}
 .card-editor[data-kind=calculator][data-composing] .card-input{color:inherit}
 .card-editor[data-kind=calculator][data-composing] :is(.calc-lines,.calc-example){visibility:hidden}

@@ -1,8 +1,8 @@
 import {MAX_CALCULATOR_TITLE} from "../core/card.ts";
 import type {CardObject} from "../core/document.ts";
 import {localToWorld,worldToScreen,type Camera} from "../core/geometry.ts";
-import {calculate,calculatedTSV,calculationMessage,type CalculationRow} from "../features/calculator.ts";
-import {calculatorMetrics} from "../features/calculator-layout.ts";
+import {calculatedTSV,calculationMessage,calculationTarget,type CalculationRow} from "../features/calculator.ts";
+import {calculatorMetrics,calculatorResult,calculatorRows} from "../features/calculator-layout.ts";
 import {language,tr} from "./i18n.ts";
 import type {CopyCode} from "./code-copy-button.ts";
 
@@ -77,7 +77,7 @@ export class CalculatorSelection{
     if(item!==this.item){
       this.clear();this.item=item;
       this.tools=controls(false,()=>this.begin(item,false),this.copy,()=>item.label,()=>this.begin(item,true));
-      this.tools.update(calculate(item.label));
+      this.tools.update(calculatorRows(item));
       this.tools.group.classList.add("calc-selection");
       this.viewport.append(this.tools.group);
     }
@@ -103,6 +103,8 @@ export class CalculatorEditor{
   private field:HTMLTextAreaElement;
   private copy:CopyCode;
   private last?:string;
+  private output=0;
+  private size=0;
   private hint:HTMLButtonElement;
   constructor(frame:HTMLElement,sheet:HTMLElement,field:HTMLTextAreaElement,hooks:Hooks){
     this.sheet=sheet;this.field=field;this.copy=hooks.copy;
@@ -151,6 +153,20 @@ export class CalculatorEditor{
       if(applies&&this.rows[index].name===name)visible=false;
     });
   }
+  private locate(line:HTMLElement){
+    if(this.sheet.parentElement?.hasAttribute("data-composing"))return;
+    const target=calculationTarget(this.rows,this.indices.indexOf(line));
+    if(!target)return;
+    const field=this.field,source=this.indices[target.index];
+    field.focus({preventScroll:true});
+    field.setSelectionRange(target.start,target.end);
+    const token=source.querySelector<HTMLElement>(".calc-invalid");
+    const top=source.offsetTop+(token?.offsetTop??0),height=token?.offsetHeight??source.offsetHeight;
+    if(top<field.scrollTop||top+height>field.scrollTop+field.clientHeight){
+      field.scrollTop=Math.max(0,top-(field.clientHeight-height)/2);
+    }
+    this.highlight();this.scroll();
+  }
   private row(row:CalculationRow,old?:CalculationRow){
     const line=document.createElement("div"),text=document.createElement("div");
     line.className="calc-row";text.className="calc-source";text.setAttribute("aria-hidden","true");
@@ -167,13 +183,24 @@ export class CalculatorEditor{
     text.append(row.text.slice(at));line.append(text);
     if(issue){
       line.classList.toggle("problem",!waiting);
-      const why=document.createElement("span");why.className=waiting?"calc-waiting":"calc-error";
-      why.title=why.textContent=calculationMessage(issue,language()==="en");
-      line.append(why);
+      const why=document.createElement("button"),message=document.createElement("span");
+      why.type="button";why.className=waiting?"calc-waiting":"calc-error";
+      const reason=calculationMessage(issue,language()==="en"),quote=reason.indexOf("「");
+      if(quote>0)message.append(reason.slice(0,quote),document.createElement("wbr"),reason.slice(quote));
+      else message.textContent=reason;
+      why.title=message.textContent+" · "+tr("定位到出错处");
+      why.setAttribute("aria-label",why.title);
+      why.onpointerdown=e=>{if(e.button===0)e.preventDefault();};
+      why.onclick=()=>this.locate(line);
+      why.append(message);line.append(why);
     }else if(row.result){
       const value=row.result.replaceAll(",","");
       const button=action("copy",row.result,async()=>{if(await this.copy(value,"calculator"))copied(button);});
       button.className="calc-value";button.setAttribute("aria-label",tr("复制结果")+" "+row.result);
+      const display=calculatorResult(row.result,this.output,this.size);
+      const label=button.querySelector("span")!;
+      label.textContent=display.text;label.style.font=display.font;
+      button.classList.toggle("tight",display.width+64>this.output);
       if(old&&old.result!==row.result)button.classList.add("changed");
       line.append(button);
     }
@@ -186,15 +213,28 @@ export class CalculatorEditor{
     frame.style.setProperty("--calc-header",header+"px");
     frame.style.setProperty("--calc-pad",pad+"px");
     frame.style.setProperty("--calc-output",output+"px");
+    frame.style.setProperty("--calc-line",line+"px");
     this.field.style.lineHeight=line+"px";this.mirror.style.lineHeight=line+"px";
     if(document.activeElement!==this.title)this.title.value=item.content.title??"";
-    if(this.last!==item.label){
-      const rows=calculate(item.label);
-      this.indices=rows.map((row,i)=>this.row(row,this.rows[i]));
+    const resized=this.output!==output||this.size!==item.content.fontSize;
+    if(this.last!==item.label||resized){
+      this.output=output;this.size=item.content.fontSize;
+      const rows=calculatorRows(item),previous=this.indices;
+      this.indices[this.current]?.classList.remove("current");
+      const batch=rows.length!==previous.length||resized?document.createDocumentFragment():undefined;
+      this.indices=rows.map((row,i)=>{
+        const old=this.rows[i];
+        if(!resized&&old?.tokens===row.tokens){
+          batch?.append(previous[i]);
+          return previous[i];
+        }
+        const next=this.row(row,old);
+        if(batch)batch.append(next);
+        else previous[i].replaceWith(next);
+        return next;
+      });
+      if(batch)this.mirror.replaceChildren(batch);
       this.rows=rows;this.current=-1;this.last=item.label;
-      const lines=document.createDocumentFragment();
-      for(const line of this.indices)lines.append(line);
-      this.mirror.replaceChildren(lines);
       this.hint.hidden=!!item.label;
       this.tools.update(rows);
     }

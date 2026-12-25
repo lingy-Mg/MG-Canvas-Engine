@@ -60,7 +60,7 @@ python -X utf8 $tool --repo . inspect $board --kind taskLink
 
 `--ops` 接收 1–1000 项的 UTF-8 JSON 数组或标准输入 `-`。单独使用 `--markdown 提纲.md` 建脑图，`--mermaid 流程.mmd` 建流程。放 Markdown 正文请用 `card`。[操作数组](AI-Batches.md#用一批操作生成混合画板) · [Mermaid 与紧凑图](AI-Flow-Drawing.md) · [CSV 和 TSV](../skills/mg-canvas-diagrams/references/reports.md#已有-csv-或-tsv)
 
-用 `card` 建[计算卡片](Editing.md#计算卡片)时，`kind` 选 `calculator`，可附单行 `title` 和至少 336 的 `width`。`text` 每行写一个算式或局部变量定义，保存后用 `fields.label` 改原文。例如将以下数组交给 `--ops` 可建立[读书会预算](fixtures/Reading-Budget.mgcanvas)中的计算卡片。
+用 `card` 建[计算卡片](Editing.md#计算卡片)时，`kind` 选 `calculator`，可附单行 `title` 和至少 336 的 `width`。`text` 每行写一个算式或局部变量定义，保存后用 `fields.label` 改原文。可写 `场地费 = 1,200 × 90%`，也支持全角数字和运算符。例如将以下数组交给 `--ops` 可建立[读书会预算](fixtures/Reading-Budget.mgcanvas)中的计算卡片。
 
 ```json
 [
