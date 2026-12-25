@@ -771,6 +771,20 @@ def placement(page):
     assert pdf(page, "auto-tall-mono", 1, (210, 297), mono=True, **opts) == original
 
 
+def english_layout(page):
+    page.keyboard.press("Control+p")
+    page.wait_for_selector("#print-submit:enabled")
+    assert page.inner_text("#print-info") == "A4 Landscape · 1 × 1 · 1 sheet"
+    assert page.inner_text("#print-submit") == "Print 1 sheet…"
+    page.select_option("#print-orientation", "portrait")
+    assert "A4 Portrait" in page.inner_text("#print-instructions")
+    page.click("#print-mode [value=tiles]")
+    page.select_option("#print-ratio", label="150%")
+    page.wait_for_selector("#print-submit:enabled")
+    assert page.locator(".print-sheet label").all_inner_texts() == ["Sheet 1", "Sheet 2", "Sheet 3"]
+    assert page.inner_text("#print-submit") == "Print 3 sheets…"
+
+
 def paper_matrix(page):
     page.keyboard.press("Control+p")
     ready(page)
@@ -843,6 +857,9 @@ if __name__ == "__main__":
             exercise(context, (OUT / "preview.html").as_uri(), book_swap)
         with browser.new_context(viewport=VIEWPORT) as context:
             exercise(context, (OUT / "mixed.html").as_uri(), paper_matrix)
+        with browser.new_context(viewport=VIEWPORT) as context:
+            context.add_init_script("localStorage.setItem('mg-canvas:workspace-language','en')")
+            exercise(context, (OUT / "mixed.html").as_uri(), english_layout)
         with Popen(["node", "scripts/serve.mjs"], cwd=ROOT, text=True, stdout=PIPE, env={**os.environ, "PORT": "0"}) as server:
             try:
                 address = server.stdout.readline().strip().removeprefix("Local preview ")

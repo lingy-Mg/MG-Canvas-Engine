@@ -1,11 +1,14 @@
 import type {Rect} from "../core/geometry.ts";
 import {printPlan,printBatchSize} from "../features/print-layout.ts";
-import {tr} from "./i18n.ts";
+import {englishMode,tr} from "./i18n.ts";
 import {mountPrintCrop} from "./print-crop.ts";
 import {wheelIntent} from "./canvas-navigation.ts";
 import {wheelZoomFactor} from "../session/navigation.ts";
 import {smallestType,smallTypePt} from "./print-paper.ts";
 import {PrintArtwork,paddedBounds,inRegion,printExtents,type PrintSource} from "./print-artwork.ts";
+
+const sheets=(n:number)=>n+(englishMode&&n===1?" sheet":tr(" 页"));
+const sheetLabel=(n:number)=>englishMode?"Sheet "+n:tr("第 ")+n+tr(" 页");
 
 export function mountPrintPreview(root:HTMLDialogElement,source:PrintSource){
   const $=<T extends HTMLElement=HTMLElement>(name:string)=>root.querySelector<T>("#print-"+name)!;
@@ -69,13 +72,13 @@ export function mountPrintPreview(root:HTMLDialogElement,source:PrintSource){
       const estimate=pt*next.mmPerUnit/plan.mmPerUnit;
       if(estimate>=smallTypePt){
         larger.hidden=false;
-        larger.textContent=tr("改用 ")+next.count+tr(" 页，最小约 ")+estimate.toFixed(1)+" pt";
+        larger.textContent=tr("改用 ")+sheets(next.count)+tr("，最小约 ")+estimate.toFixed(1)+" pt";
       }
     }
-    $("count").textContent=plan.count>end-start?tr("本批 ")+(start+1)+"–"+end+" / "+plan.count+tr(" 页"):
-      tr("已选 ")+n+" / "+plan.count+tr(" 页");
+    $("count").textContent=plan.count>end-start?tr("本批 ")+(start+1)+"–"+end+" / "+sheets(plan.count):
+      tr("已选 ")+n+" / "+sheets(plan.count);
     submit.disabled=!ready||!n;
-    submit.textContent=n?tr("打印 ")+n+tr(" 页…"):tr("请选择页面");
+    submit.textContent=n?tr("打印 ")+sheets(n)+"…":tr("请选择页面");
   }
 
   function fit(){
@@ -170,7 +173,7 @@ export function mountPrintPreview(root:HTMLDialogElement,source:PrintSource){
       const orientation=select("orientation"),label=orientation.querySelector<HTMLOptionElement>('[value="'+direction+'"]')!.text;
       orientation.options[0].text=options.autoRotate?tr("自动")+" · "+label:tr("自动");
       const sheetName=paper+" "+label;
-      $("info").textContent=sheetName+" · "+plan.columns+" × "+plan.rows+" · "+total+tr(" 页");
+      $("info").textContent=sheetName+" · "+plan.columns+" × "+plan.rows+" · "+sheets(total);
       $("instructions").textContent=tr("系统打印请选择 ")+sheetName+tr("，核对颜色，使用 100% 比例并关闭页眉页脚。");
       if(mode==="fit"){
         const size=plan.page(0);
@@ -205,7 +208,7 @@ export function mountPrintPreview(root:HTMLDialogElement,source:PrintSource){
             if(checkbox.checked===active)choices.delete(index);else choices.set(index,checkbox.checked);
             sheet.classList.toggle("skip",!checkbox.checked);count();
           };
-          label.append(checkbox,tr("第 ")+(index+1)+tr(" 页")+(active?"":tr("（空白）")));sheet.append(label);
+          label.append(checkbox,sheetLabel(index+1)+(active?"":tr("（空白）")));sheet.append(label);
         }
         pages.append(sheet);
         if(!source.current())throw Error(tr("画板已更新，请重新打开打印预览。"));
