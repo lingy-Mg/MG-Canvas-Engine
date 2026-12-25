@@ -1,12 +1,12 @@
 import {Notice, Plugin, PluginSettingTab, Setting, TFile, TFolder} from "obsidian";
 import {importCopy, boardLinkReader} from "./interchange.ts";
 import {registerBacklinks} from "./backlinks.ts";
-import {blankBoard} from "./blank.ts";
+import {blankBoard} from "../../platform/project-format.ts";
 import {BOARD_VIEW, BoardView} from "./host-view.ts";
 import {registerNotes} from "./notes.ts";
 import {createBoard} from "./storage.ts";
-import {isPreference,readPreferences} from "../board-preferences.ts";
-import type {PreferenceChange} from "./protocol.ts";
+import {isPreference,readPreferences} from "../../platform/obsidian/board-preferences.ts";
+import type {PreferenceChange} from "../../platform/obsidian/protocol.ts";
 
 const delays = {"500": "0.5 秒", "1000": "1 秒", "3000": "3 秒"};
 const themes = {system: "跟随 Obsidian", light: "浅色", dark: "深色"};
@@ -14,12 +14,13 @@ const themes = {system: "跟随 Obsidian", light: "浅色", dark: "深色"};
 export default class MapItOut extends Plugin {
   readonly views = new Set<BoardView>();
   settings = {theme:"system" as keyof typeof themes, autosave:1000, mode:"lite" as "lite"|"pro",
-    noteAliases:[] as [string,string][], preferences:readPreferences(null)};
+    includeNoteMedia:false, noteAliases:[] as [string,string][], preferences:readPreferences(null)};
   private saving = Promise.resolve();
 
   async onload() {
     const saved = await this.loadData();
     this.settings.preferences=readPreferences(saved?.preferences);
+    this.settings.includeNoteMedia=saved?.includeNoteMedia===true;
     if (saved?.mode === "pro") this.settings.mode = "pro";
     if (Array.isArray(saved?.noteAliases)) this.settings.noteAliases = saved.noteAliases;
     if (typeof saved?.theme === "string" && Object.hasOwn(themes, saved.theme)) this.settings.theme = saved.theme;
@@ -113,6 +114,12 @@ class BoardSettings extends PluginSettingTab {
           owner.settings.mode=value==="pro"?"pro":"lite";
           return owner.persist();
         }));
+    new Setting(containerEl).setName("复制含附件笔记的全文")
+      .setDesc("插入含可读取附件的笔记时，将完整 Markdown（包括属性和注释）与附件一起存入画板。分享画板也会分享这些内容。默认只插入链接和摘录。")
+      .addToggle(control=>control.setValue(owner.settings.includeNoteMedia).onChange(value=>{
+        owner.settings.includeNoteMedia=value;
+        return owner.persist();
+      }));
     new Setting(containerEl).setName("画板主题").addDropdown(control => control
       .addOptions(themes).setValue(owner.settings.theme).onChange(value => {
         owner.settings.theme = value==="dark"||value==="light"?value:"system";

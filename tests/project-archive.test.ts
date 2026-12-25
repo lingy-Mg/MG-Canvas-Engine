@@ -9,6 +9,7 @@ import {captureClipboard,decodeClipboard,encodeClipboard,pasteClipboard} from ".
 import {deleteBoardSelection} from "../features/flow.ts";
 import {AssetVault} from "../features/image-assets.ts";
 import {decodeBase64,encodeProject} from "../platform/project.ts";
+import {MAX_PROJECT_ARCHIVE_BYTES} from "../platform/project-format.ts";
 import {encodeProjectArchive,projectArchiveWire,PROJECT_TRANSFER_CHUNK,readProjectInput,readProjectStructure,readStartupArchive} from "../platform/project-archive.ts";
 import {EditorSession} from "../session/editor.ts";
 import {png} from "./fixtures/images.ts";
@@ -21,6 +22,12 @@ function fixture(imageSize?:ImagePlacementSize){
   assert(commitCanvasFiles(editor,vault,files,{x:100,y:50},editor.generation,imageSize));
   return {editor,vault,files};
 }
+
+test("legacy JSON cannot save more UTF-8 bytes than the binary reader accepts",()=>{
+  // A single repeated value reaches the limit without constructing a large scene.
+  const title="中".repeat(Math.ceil(MAX_PROJECT_ARCHIVE_BYTES/3));
+  assert.throws(()=>encodeProject(demo,new AssetVault(),{title},"legacy"),/项目过大/);
+});
 
 test("ZIP keeps the manifest separate from original files, and older JSON remains readable",async()=>{
   const {editor,vault,files}=fixture(),names={title:"带附件的流程"};

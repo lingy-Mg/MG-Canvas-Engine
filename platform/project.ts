@@ -11,13 +11,14 @@ import {isTextWeight} from "../core/text-style.ts";
 import type {TextWeight} from "../core/text-style.ts";
 import { assertAsset, assetByteLimit, AssetVault, MAX_TOTAL_ASSET_BYTES } from "../features/image-assets.ts";
 import type { AssetPayload } from "../features/image-assets.ts";
-import { EDITABLE_PROJECT_VERSION, formatEditableBoard, packEditableBoard, readEditableBoard } from "./editable-project.ts";
+import { formatEditableBoard, packEditableBoard, readEditableBoard } from "./editable-project.ts";
+import {EDITABLE_PROJECT_VERSION,MAX_PROJECT_ARCHIVE_BYTES,PROJECT_NAME} from "./project-format.ts";
 
 export type ProjectNames=Readonly<{title?:string;fileName?:string}>;
 export type ProjectEncoding="legacy"|"editable";
 export type ProjectPackage=Readonly<{ document:BoardDocument; assets:readonly AssetPayload[]; encoding?:"editable" }>&ProjectNames;
-export const PROJECT_NAME="mg-canvas.project";
-export const MAX_PROJECT_CHARS=72*1024*1024;
+export {PROJECT_NAME};
+export const MAX_PROJECT_CHARS=MAX_PROJECT_ARCHIVE_BYTES;
 
 export function readProjectNames(source:unknown):ProjectNames {
   if(!isRecord(source))return {};
@@ -344,7 +345,7 @@ function encodeSnapshot(source:BoardDocument,captured:ReadonlyMap<Id,Uint8Array>
     ...(Object.keys(mindStructureOptions).length?{mindStructureOptions}:{}),
     ...(uneditedConnectors.length?{uneditedConnectors}:{}),...(shadowlessImages.length?{shadowlessImages}:{}),...(portCurves.length?{portCurves}:{}),
     ...(autoFrom.length?{autoFrom}:{}),...(autoTo.length?{autoTo}:{})});
-  if(result.length>MAX_PROJECT_CHARS)throw new Error("项目过大。");
+  if(!fitsProjectBytes(result))throw new Error("项目过大。");
   return result;
 }
 export function decodeProject(json:string):ProjectPackage {

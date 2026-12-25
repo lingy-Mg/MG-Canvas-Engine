@@ -3,6 +3,8 @@ import type {BoardFrame} from "./frame.ts";
 import {resolveBoardNote} from "./backlinks.ts";
 import {canOpenInVault, droppedTargets, exportPath, isVaultDrag, noteTarget, visibleCenter} from "./notes-model.ts";
 import {insertVaultFiles, type DropItem} from "./notes-insert.ts";
+import {readNoteMedia} from "./note-media.ts";
+import type MapItOut from "./main.ts";
 export {registerNotes} from "./notes-preview.ts";
 
 function resolveNote(plugin:Plugin, board:TFile, link:string, origin?:string) {
@@ -36,7 +38,11 @@ function reportFailure(message:string|undefined) {
   if(message)new Notice(message);
 }
 
-export function chooseVaultFile(plugin:Plugin, frame:BoardFrame, board:TFile) {
+function mediaReader(plugin:MapItOut) {
+  return plugin.settings.includeNoteMedia ? (path:string)=>readNoteMedia(plugin.app,path) : undefined;
+}
+
+export function chooseVaultFile(plugin:MapItOut, frame:BoardFrame, board:TFile) {
   const {vault,workspace}=plugin.app;
   const {iframe}=frame;
   const view=workspace.getActiveViewOfType(FileView);
@@ -54,17 +60,20 @@ export function chooseVaultFile(plugin:Plugin, frame:BoardFrame, board:TFile) {
         const point=visibleCenter(iframe.getBoundingClientRect(),iframe.ownerDocument.defaultView!);
         if(!point)throw new Error("请先切回画板");
         return point;
-      }).then(reportFailure);
+      },mediaReader(plugin)).then(reportFailure);
     }
   }(plugin.app);
   picker.setPlaceholder("搜索笔记、图片或附件，插入「"+board.basename+"」");
   picker.emptyStateText="找不到匹配的库内文件";
+  // Direct command invocation can leave the sandbox focused. Obsidian
+  // needs focus in its own document to mount the suggestion modal.
+  if(iframe.ownerDocument.activeElement===iframe)iframe.blur();
   picker.open();
 }
 
 // Capture file-tree paths before the pointer crosses the sandbox boundary.
 // Also handle drags from Markdown, where short links depend on the source note.
-export function bindNoteDrop(plugin:Plugin, frame:BoardFrame, board:TFile) {
+export function bindNoteDrop(plugin:MapItOut, frame:BoardFrame, board:TFile) {
   const {iframe}=frame;
   const doc=iframe.ownerDocument;
   const overlay=doc.createElement("div");
@@ -122,7 +131,7 @@ export function bindNoteDrop(plugin:Plugin, frame:BoardFrame, board:TFile) {
     const targets=captured&&links.length<=1?[captured]:
       links.map(link=>resolveNote(plugin,board,link)).filter((item):item is DropItem=>!!item);
     if(!targets.length){new Notice("未找到对应文件，请拖入当前库中的文件或内部链接");return;}
-    void insertVaultFiles(plugin.app.vault,frame,targets,()=>signal.aborted?undefined:{x,y}).then(reportFailure);
+    void insertVaultFiles(plugin.app.vault,frame,targets,()=>signal.aborted?undefined:{x,y},mediaReader(plugin)).then(reportFailure);
   }
   const controller=new AbortController();
   const {signal}=controller;

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import {test} from "node:test";
-import {hostKeyInit,hostShortcut} from "../obsidian-plugin/src/shortcuts.ts";
-import type {HostShortcut} from "../obsidian-plugin/src/protocol.ts";
+import {hostKeyInit,hostShortcut} from "../platform/obsidian/shortcuts.ts";
+import type {HostShortcut} from "../platform/obsidian/protocol.ts";
 
 function chord(key:string,extra:Partial<KeyboardEvent>={}) {
   return hostShortcut({key,isTrusted:true,ctrlKey:true,metaKey:false,shiftKey:false,

@@ -1,4 +1,4 @@
-import type {PreferenceChange} from "./src/protocol.ts";
+import type {PreferenceChange} from "./protocol.ts";
 
 // Only these editor settings can cross the sandbox. Project data, credentials,
 // desktop layout and the host's own settings never enter the preference map.

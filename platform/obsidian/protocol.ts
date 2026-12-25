@@ -1,4 +1,4 @@
-import type {ThemePreference} from "../../platform/theme.ts";
+import type {ThemePreference} from "../theme.ts";
 export type PreferenceChange = {type:"preference";key:string;value:string|null};
 
 // Only plain data crosses this boundary. The editor never receives a Vault or a file handle.

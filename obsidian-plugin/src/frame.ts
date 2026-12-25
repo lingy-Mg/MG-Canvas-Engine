@@ -1,7 +1,7 @@
-import type {BoardSnapshot, FromBoard, ToBoard, PreferenceChange, HostShortcut} from "./protocol.ts";
+import type {BoardSnapshot, FromBoard, ToBoard, PreferenceChange, HostShortcut, NoteMedia} from "../../platform/obsidian/protocol.ts";
 import type {ThemePreference} from "../../platform/theme.ts";
 import {unpack} from "./assets.ts";
-import {hostKeyInit} from "./shortcuts.ts";
+import {hostKeyInit} from "../../platform/obsidian/shortcuts.ts";
 
 declare const __WORKBENCH_GZIP__: string;
 
@@ -23,7 +23,6 @@ interface Options {
   onSave?: () => void;
   onBeforeClose?: () => Promise<boolean>;
   onOpen?: (link: string) => void;
-  readMedia?: (link:string)=>Promise<import("./protocol.ts").NoteMedia|undefined>;
   onMarkdown?: (title: string, text: string) => void;
   onError?: (message: string) => void;
   onReady?: () => void;
@@ -195,13 +194,9 @@ export class BoardFrame {
     this.iframe.title = this.options.title = title;
     this.send({type:"rename", title});
   }
-  note(link:string, x = this.iframe.clientWidth / 2, y = this.iframe.clientHeight / 2, excerpt?:string) {
+  note(link:string, x = this.iframe.clientWidth / 2, y = this.iframe.clientHeight / 2, excerpt?:string, media?:NoteMedia) {
     if(!this.loaded||this.options.preview||this.closed){this.options.onError?.("请等画板打开后再拖入笔记。");return;}
-    const send=(media?:import("./protocol.ts").NoteMedia)=>{
-      if(!this.closed&&this.loaded)this.send({type:"note",link,x,y,excerpt,...(media?{media}:{})});
-    };
-    if(this.options.readMedia)void this.options.readMedia(link).then(send,error=>this.options.onError?.(String(error)));
-    else send();
+    this.send({type:"note",link,x,y,excerpt,media});
   }
   dropText(text:string, x:number, y:number) {
     if (this.loaded && !this.options.preview) this.send({type:"text-drop", text, x, y});

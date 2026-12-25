@@ -1,11 +1,10 @@
-import {readNoteMedia} from "./note-media.ts";
 import {FileView, Notice, type Menu, type TFile, type WorkspaceLeaf} from "obsidian";
 import type MapItOut from "./main.ts";
 import {BoardFrame} from "./frame.ts";
-import type {PreferenceChange} from "./protocol.ts";
+import type {PreferenceChange} from "../../platform/obsidian/protocol.ts";
 import {BoardSnapshots} from "./host-snapshots.ts";
 import {bindNoteDrop, chooseVaultFile, exportNote, openNote} from "./notes.ts";
-import {BoardStorage} from "./storage.ts";
+import {BoardStorage, readBoard} from "./storage.ts";
 import {exportCopy} from "./interchange.ts";
 
 export const BOARD_VIEW = "mgcanvas-board";
@@ -35,7 +34,6 @@ class BoardSession {
     this.snapshots = new BoardSnapshots(flush => this.frame.snapshot(flush));
     this.frame = new BoardFrame(panel, data, {
       title: file.basename, dark: view.dark(), preview: false,
-      readMedia:link=>readNoteMedia(plugin.app,link),
       mode: plugin.settings.mode,
       preferences:plugin.settings.preferences,
       theme:plugin.settings.theme,
@@ -243,7 +241,7 @@ export class BoardView extends FileView {
     this.panel.empty();
     this.status("正在载入画板…");
     try {
-      const data = await this.app.vault.readBinary(file);
+      const data = await readBoard(this.app.vault,file);
       if (this.version === version) this.session = new BoardSession(this, this.panel, file, data);
     } catch (error) {
       if (this.version === version)

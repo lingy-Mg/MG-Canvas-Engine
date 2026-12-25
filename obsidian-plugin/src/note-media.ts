@@ -1,5 +1,5 @@
 import type {App} from "obsidian";
-import type {NoteMedia} from "./protocol.ts";
+import type {NoteMedia} from "../../platform/obsidian/protocol.ts";
 import {MAX_CARD_MEDIA,MAX_CARD_TEXT} from "../../core/card.ts";
 import {MAX_TOTAL_ASSET_BYTES} from "../../features/image-assets.ts";
 import {noteTargets} from "../../features/markdown-media.ts";
@@ -27,5 +27,5 @@ export async function readNoteMedia({vault,metadataCache}:Pick<App,"vault"|"meta
     files.push({path,name:file.name,data});
   }
   if(vault.getFileByPath(link)!==note)throw new Error("笔记已移动或被替换");
-  return {source,files};
+  if(files.length)return {source,files};
 }

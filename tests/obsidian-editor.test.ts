@@ -3,14 +3,14 @@ import {on} from "node:events";
 import assert from "node:assert/strict";
 import {demo} from "../app/demo.ts";
 import {openObsidianPort,noteCard} from "../app/obsidian-workspace.ts";
-import {boardLinks,wikiLinks} from "../obsidian-plugin/board-links.ts";
-import {boardPreferences,readPreferences} from "../obsidian-plugin/board-preferences.ts";
+import {boardLinks,wikiLinks} from "../platform/obsidian/board-links.ts";
+import {boardPreferences,readPreferences} from "../platform/obsidian/board-preferences.ts";
 import {EditorSession} from "../session/editor.ts";
 import {AssetVault} from "../features/image-assets.ts";
 import {commitCanvasFiles} from "../features/attachments.ts";
 import {encodeProject} from "../platform/project.ts";
 import {encodeProjectArchive,isProjectArchive,readProjectInput} from "../platform/project-archive.ts";
-import type {FromBoard,ToBoard} from "../obsidian-plugin/src/protocol.ts";
+import type {FromBoard,ToBoard} from "../platform/obsidian/protocol.ts";
 
 const camera={offset:{x:0,y:0},zoom:1};
 const raw=Uint8Array.of(0,1,255);
@@ -74,8 +74,9 @@ test("Obsidian mode is restored by the host and switching does not edit the boar
 for(const format of ["archive","legacy","editable"] as const){
   test("Obsidian snapshots preserve "+format+" and commit input only on flush",{timeout:5000},async t=>{
     const vault=new AssetVault();
-    const data=format==="archive"?await (await encodeProjectArchive(demo,vault)).arrayBuffer():
-      new TextEncoder().encode(encodeProject(demo,vault,{},format)).buffer;
+    const names={fileName:"画板.mgcanvas"};
+    const data=format==="archive"?await (await encodeProjectArchive(demo,vault,names)).arrayBuffer():
+      new TextEncoder().encode(encodeProject(demo,vault,names,format)).buffer;
     const {editor,send,next,themes,status}=await connect(t.signal,data);
     editor.select("flow-source");
     send({type:"snapshot",id:1});
@@ -91,6 +92,7 @@ for(const format of ["archive","legacy","editable"] as const){
     assert.equal(isProjectArchive(bytes),format==="archive");
     assert.equal(project.encoding,format==="editable"?"editable":undefined);
     assert.equal(project.title,"改名");
+    assert.equal(project.fileName,"改名.mgcanvas");
     assert.deepEqual(project.assets[0].bytes,raw);
     assert.deepEqual(themes,[true,false]);
     editor.undo();

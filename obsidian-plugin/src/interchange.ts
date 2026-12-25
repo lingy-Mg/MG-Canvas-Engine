@@ -1,7 +1,7 @@
 import {Notice, type Plugin, type TFile} from "obsidian";
 import {unpack} from "./assets.ts";
-import {createBoard} from "./storage.ts";
-import type {BoardSnapshot} from "./protocol.ts";
+import {createBoard,readBoard} from "./storage.ts";
+import type {BoardSnapshot} from "../../platform/obsidian/protocol.ts";
 
 declare const __CONVERTER_GZIP__: string;
 
@@ -41,8 +41,7 @@ export function boardLinkReader(plugin:Plugin) {
   }
   plugin.register(()=>{disposed=true;release();});
   return async(file:TFile)=>{
-    if(file.stat.size>72*1024*1024)throw new Error("画板超过 72 MiB");
-    const source=await plugin.app.vault.readBinary(file);
+    const source=await readBoard(plugin.app.vault,file);
     if(disposed)return [];
     const scanner=idle??await startWorker();
     idle=undefined;

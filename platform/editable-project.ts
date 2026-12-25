@@ -5,7 +5,7 @@ import type {BoardDocument,BoardObject,Endpoint,Id} from "../core/document.ts";
 import {fitsTable} from "../core/table.ts";
 import {walkTopics} from "../core/topic-tree.ts";
 
-export const EDITABLE_PROJECT_VERSION=3;
+export {EDITABLE_PROJECT_VERSION} from "./project-format.ts";
 type Row=Record<string,unknown>;
 
 // These are file-format defaults. Changes to editor presets must not change old files.

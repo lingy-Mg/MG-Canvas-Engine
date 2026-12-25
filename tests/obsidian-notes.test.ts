@@ -2,6 +2,7 @@ import {test} from "node:test";
 import assert from "node:assert/strict";
 import type {TFile} from "obsidian";
 import {insertVaultFiles} from "../obsidian-plugin/src/notes-insert.ts";
+import {readNoteMedia} from "../obsidian-plugin/src/note-media.ts";
 import {canOpenInVault, droppedTargets, excerptByteLimit, exportPath, isVaultDrag, noteExcerpt, noteTarget, visibleCenter} from "../obsidian-plugin/src/notes-model.ts";
 
 test("the picker inserts at the center of the visible frame, in frame coordinates",()=>{
@@ -62,6 +63,34 @@ test("late picker reads cannot insert after switching frames or replacing the se
   vault.cachedRead=async()=>{active=false;return "不应出现在新画板中";};
   await insertVaultFiles(vault,frame,[{file:note,subpath:""}],destination);
   assert.deepEqual(events,[]);
+});
+
+test("only an opted-in whole note can carry media, and only into the original frame",async()=>{
+  const {vault,frame,add,events,bytes}=selectionFixtures();
+  const file=add("计划.md"), item={file,subpath:""};
+  const media={source:"![[a.png]]",files:[{path:"a.png",name:"a.png",data:bytes}]};
+  let active=true, reads=0;
+  const dest=()=>active?{x:30,y:40}:undefined;
+  const read=async()=>{reads++;return media;};
+  await insertVaultFiles(vault,frame,[item],dest);
+  await insertVaultFiles(vault,frame,[{file,subpath:"#计划"}],dest,read);
+  assert.equal(reads,0);
+  await insertVaultFiles(vault,frame,[item],dest,read);
+  assert.equal(reads,1);
+  await insertVaultFiles(vault,frame,[item],dest,async()=>{active=false;return media;});
+  assert.deepEqual(events,[
+    ["note",file.path,30,40,"摘要"],
+    ["note",file.path+"#计划",30,40,"摘要"],
+    ["note",file.path,30,40,undefined,media],
+  ]);
+});
+
+test("unresolved attachments never cause the entire note to be copied",async()=>{
+  const {vault,add}=selectionFixtures();
+  const file=add("计划.md");
+  vault.cachedRead=async()=>"---\nsecret: 1\n---\n![[missing.png]]";
+  const app={vault,metadataCache:{getFirstLinkpathDest:()=>null}};
+  assert.equal(await readNoteMedia(app as unknown as Parameters<typeof readNoteMedia>[0],file.path),undefined);
 });
 
 test("plain text drags do not trigger vault lookup based on filenames or selected link text",()=>{

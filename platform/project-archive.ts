@@ -7,6 +7,7 @@ import {assertAsset,assetByteLimit,MAX_TOTAL_ASSET_BYTES} from "../features/imag
 import type {AssetPayload,AssetVault} from "../features/image-assets.ts";
 import {decodeBase64,decodeProject,encodeBase64,MAX_PROJECT_CHARS,readProjectNames} from "./project.ts";
 import type {ProjectNames,ProjectPackage} from "./project.ts";
+import {MAX_PROJECT_ARCHIVE_BYTES} from "./project-format.ts";
 
 const ARCHIVE_FORMAT="mg-canvas.archive";
 const MANIFEST="board.json";
@@ -14,7 +15,7 @@ const ZIP_WIRE="MG-CANVAS-ZIP/1\n";
 const MAX_ARCHIVE_ENTRIES=16_384;
 const MAX_BUFFERED_ARCHIVE_BYTES=16*1024*1024;
 export const PROJECT_TRANSFER_CHUNK=4*1024*1024;
-export const MAX_PROJECT_ARCHIVE_BYTES=MAX_PROJECT_CHARS;
+export {MAX_PROJECT_ARCHIVE_BYTES};
 export type ProjectInput=string|Blob|Uint8Array;
 export type ValidatedProjectPackage=ProjectPackage&{document:ValidatedDocument};
 const entryName=(id:Id)=>"assets/"+encodeURIComponent(id)+".bin";

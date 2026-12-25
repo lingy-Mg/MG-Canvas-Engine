@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import {chromium} from "playwright-core";
 import {PDFDocument} from "pdf-lib";
 import {isProjectArchive, readValidatedProjectInput, writeProjectArchive} from "../platform/project-archive.ts";
-import {blankBoard} from "./src/blank.ts";
+import {blankBoard} from "../platform/project-format.ts";
 
 const executable = process.env.OBSIDIAN_EXE ?? join(process.env.LOCALAPPDATA ?? "", "Programs/Obsidian/Obsidian.exe");
 await access(executable);
@@ -334,6 +334,7 @@ try {
   assert.equal(await frame.locator("dialog[open]").count(),0);
   await page.keyboard.press("Escape");
   await page.locator(".prompt-input:visible").waitFor({state:"hidden"});
+  await canvas.focus();
   assert(await command("insert-vault-file"));
   const picker=page.locator('.prompt-input[placeholder*="搜索笔记"]');
   await picker.fill(text);

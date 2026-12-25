@@ -1,4 +1,4 @@
-import type {BoardSnapshot as Snapshot} from "./protocol.ts";
+import type {BoardSnapshot as Snapshot} from "../../platform/obsidian/protocol.ts";
 
 /**
  * Closing a leaf can remove its iframe before FileView.onUnloadFile completes.

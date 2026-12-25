@@ -2,7 +2,7 @@ import {test} from "node:test";
 import assert from "node:assert/strict";
 import {BacklinkIndex} from "../obsidian-plugin/src/backlinks-index.ts";
 import {BacklinkScanner} from "../obsidian-plugin/src/backlinks-scan.ts";
-import {boardLinks} from "../obsidian-plugin/board-links.ts";
+import {boardLinks} from "../platform/obsidian/board-links.ts";
 import {demo} from "../app/demo.ts";
 import {EditorSession} from "../session/editor.ts";
 import {AssetVault} from "../features/image-assets.ts";

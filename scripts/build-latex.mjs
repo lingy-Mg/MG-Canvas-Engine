@@ -12,6 +12,8 @@ export const deferLatex={
   },
 };
 export function checkEditorInputs(inputs){
+  if(inputs.some(path=>path.startsWith("obsidian-plugin/")||path.startsWith("node_modules/obsidian/")))
+    throw Error("The standalone editor must use platform/obsidian, never the Obsidian host plugin");
   if(inputs.some(path=>/node_modules\/(@atomic-editor|@codemirror)\//.test(path)))throw Error("Atomic Editor must stay off the startup path");
   if(inputs.some(path=>path==="session/object-avoidance.ts"||path==="scene/avoidance-row.ts"||path.endsWith("/avoidance.ts")))
     throw Error("The disabled editor must not include the collision solver");

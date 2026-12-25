@@ -1,4 +1,4 @@
-import type {BoardDocument} from "../core/document.ts";
+import type {BoardDocument} from "../../core/document.ts";
 
 // Keep scanner and editor navigation in sync. Only visible text and user
 // annotations participate, never program sources, file bytes or runtime data.

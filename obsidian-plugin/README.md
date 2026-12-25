@@ -15,7 +15,8 @@
 
 - 打开画板后，在命令面板或画板标签页菜单选择「插入库内笔记、图片或附件」。可以搜索完整路径来区分同名文件，选中的文件会插入画板可见区域中央。需要指定位置时直接拖入。
 - 在一行写 `![[项目计划.mgcanvas]]`。阅读模式和实时预览支持缩放、平移和打开原画板。实时预览中将光标移出嵌入语法。源码模式保留原文。
-- 从库的文件列表拖入一篇或多篇笔记。新卡片带标题、原笔记链接和最多 140 字正文摘录。超过 512 KiB 的笔记只放标题与链接。摘录是拖入时的快照，分享画板时也会随文件传递。双击卡片打开原笔记，Shift＋双击编辑画板上的卡片。旧版的纯链接便签仍可双击打开。
+- 从库的文件列表拖入一篇或多篇笔记。默认插入标题、原笔记链接和最多 140 字正文摘录。超过 512 KiB 时默认只放标题与链接。双击卡片打开原笔记，Shift＋双击编辑画板上的卡片。旧版的纯链接便签仍可双击打开。
+- 需要在画板中离线查看笔记插图时，在当前库的插件设置打开「复制含附件笔记的全文」。插入整篇笔记且找到可读取的附件时，会复制 Markdown 全文（含属性和注释）及附件。标题和块引用仍按摘录处理。摘录和全文都是插入时的快照，会随画板一起分享。关闭选项不会清除已插入的内容。
 - 从库中拖入 PNG、JPEG 等图片会直接显示图像，PDF、CSV 等作为附件保留原始字节。轻量和专业模式都能拖入。图片单张上限 8 MiB，附件与图片总容量上限 48 MiB。
 - 从笔记拖出选中的普通文字，在松手处生成便签。即使文字和库内文件同名，也会保留原文。拖入与粘贴使用不同事件，内容相同也可分别撤销。保存后不会在便签上额外记录输入来源。
 - 在画板的文字、便签、图形或脑图主题中写 `[[笔记名]]`。按住 Ctrl 或 ⌘ 双击文字可打开首个链接。原笔记底部会列出引用它的画板，点击即可返回。也可从命令面板选择「查看引用当前笔记的画板」。反向索引由插件独立维护，不改写笔记正文或 Obsidian 的原生关系图。插件启用期间，库内移动或重命名笔记会保留相关旧路径的跳转记录。
@@ -41,19 +42,33 @@
 
 仅支持桌面版。画板编程功能关闭，插件不提供 Tauri 系统集成、实时协作或移动端。画板内嵌编辑器无法直接访问 Vault。插件命令只在 Obsidian 中使用，磁盘 CLI 和 MCP 继续使用原有接口。
 
+## 与 Obsidian 原生功能的边界
+
+| 功能 | 当前范围 |
+| --- | --- |
+| 查找画板 | 在 Windows Obsidian 1.16.2 的测试库中，文件列表和快速切换能找到画板。插件的插入命令搜索库内路径。[全局搜索](https://obsidian.md/help/plugins/search)未索引画板正文。 |
+| [双链](https://obsidian.md/help/plugins/backlinks)与[关系图](https://obsidian.md/help/plugins/graph) | 笔记引用画板时，Obsidian 能解析文件链接。画板内指向笔记的引用由插件单独索引，未写入原生反链、出链或关系图。 |
+| [内部链接](https://obsidian.md/help/links) | 可打开带标题、块标识的笔记链接。反向扫描识别部分对象的 Wiki 链接，未覆盖所有 Markdown 链接、表格、标签和未链接提及。返回画板时尚不能定位到具体对象。 |
+| [嵌入](https://obsidian.md/help/embeds) | 支持整板预览。尚不能指定对象、区域或通过竖线参数控制预览尺寸。笔记卡片不会随原文实时更新。 |
+| [属性与 Bases](https://obsidian.md/help/bases) | 画板内的节点、任务与表格不会自动变成笔记属性或数据库记录。 |
+| [Canvas](https://obsidian.md/help/plugins/canvas) | 使用上面的副本互转。原生文件、网页节点的动态关联无法往返保留。 |
+| 其他集成 | 未专项验证书签、悬停预览、跨窗口拖放、第三方插件联动及跨设备 Sync。没有为 Publish 提供网页端渲染器。 |
+
 ## 开发与升级
 
 在仓库根目录使用 Node.js 24.3 或更新版本。首次运行 `npm ci`，之后执行 `npm run obsidian:build`。产物位于 `dist/obsidian/map-it-out/`，同级生成带版本号的 ZIP。插件版本独立维护于 [manifest.json](manifest.json)，遵循[项目许可](../LICENSE)。
 
-主线功能更新后通常只需重跑构建。构建从 [release.mjs](../scripts/release.mjs) 取得当前离线工作台文件名，沿用嵌入入口，按需解压工作台和转换器。不要复制 React、编辑器、渲染器或改写生成的 HTML 文件。只改宿主代码时，已有最新工作台可运行 `npm run obsidian:bundle`。
+主线的绘图、布局、渲染、撤销和常规编辑功能更新后，通常只需重新构建。运行 `npm run obsidian:verify` 会重新构建主线工作台、检查插件类型、打包，再运行插件测试与独立测试库验收。该命令不会更新已安装的插件。只改宿主代码且已有最新工作台时，可运行 `npm run obsidian:bundle`。该快速命令会复用磁盘上的工作台，主线变动后请用完整构建。
+
+构建从 [release.mjs](../scripts/release.mjs) 取得当前离线工作台文件名，沿用嵌入入口。主线与插件都依赖 [platform/obsidian](../platform/obsidian) 中的消息定义、设置、按键与链接解析。主线入口构建会检查是否误引插件宿主。Vault、Obsidian API 和文件视图只在插件中使用。新增本地偏好时检查[允许按库保存的设置](../platform/obsidian/board-preferences.ts)。新增对象若需要双链索引或 JSON Canvas 互转，仍需明确其映射规则。仅在 Tauri 中实现的系统功能不会自动进入插件。
 
 | 变化 | 需要核对的地方 |
 | --- | --- |
 | 宿主菜单、外观或 Vault 行为 | [main.ts](src/main.ts)、[host-view.ts](src/host-view.ts)、[storage.ts](src/storage.ts) |
-| 画板和宿主交换新信息 | [协议](src/protocol.ts)、[宿主通道](src/frame.ts)、[画板适配](../app/obsidian-workspace.ts) |
+| 画板和宿主交换新信息 | [协议](../platform/obsidian/protocol.ts)、[宿主通道](src/frame.ts)、[画板适配](../app/obsidian-workspace.ts) |
 | Obsidian 更换嵌入 DOM 或拖放行为 | [笔记预览](src/notes-preview.ts)、[拖放](src/notes.ts) |
 | 文件插入与双链 | [插入](src/notes-insert.ts)、[反向索引](src/backlinks-index.ts)、[缓存与扫描](src/backlinks-scan.ts) |
-| Obsidian 快捷键 | [允许转发的按键](src/shortcuts.ts)，修改后核对输入法、画板焦点与关闭前保存 |
-| 工程兼容范围改变 | [空白工程](src/blank.ts)、[独立转换器](convert.ts)，用主线读写器回归 |
+| Obsidian 快捷键 | [允许转发的按键](../platform/obsidian/shortcuts.ts)，修改后核对输入法、画板焦点与关闭前保存 |
+| 工程兼容范围改变 | [主线工程格式、大小上限与空白工程](../platform/project-format.ts)、[独立转换器](convert.ts)，用主线读写器回归 |
 
 `node --test tests/obsidian-*.test.ts` 可独立运行。构建后运行 `npm run obsidian:test` 还会用 Playwright 启动真实 Obsidian，创建独立临时配置与测试库，退出后清理。Windows 默认按当前用户安装路径查找，可通过环境变量 `OBSIDIAN_EXE` 指定可执行文件。脚本识别中英文信任对话框，并在核对临时库路径后只在该库启用插件。修改主线工作台后另跑 `npm run verify`。

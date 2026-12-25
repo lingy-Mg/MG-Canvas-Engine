@@ -1,6 +1,7 @@
 import {ViewPlugin} from "@codemirror/view";
 import {editorInfoField, MarkdownRenderChild, Notice, type Plugin, type TFile} from "obsidian";
 import {BoardFrame} from "./frame.ts";
+import {readBoard} from "./storage.ts";
 
 // Reading view and Live Preview own different DOM trees, but share the same
 // read-only viewer. Never keep a workbench alive for every embed in a long note.
@@ -33,7 +34,7 @@ function mountPreview(plugin:Plugin, container:HTMLElement, file:TFile) {
     const current=revision;
     const fail=(message:string)=>{if(current===revision)surface.textContent=message;};
     try {
-      const data=await vault.readBinary(file);
+      const data=await readBoard(vault,file);
       if(current!==revision||!visible)return;
       frame=new BoardFrame(surface,data,{
         title:file.basename, dark:dark(), preview:true,

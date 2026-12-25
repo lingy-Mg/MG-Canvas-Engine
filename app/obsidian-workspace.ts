@@ -1,8 +1,8 @@
-import type {FromBoard,ToBoard} from "../obsidian-plugin/src/protocol.ts";
-import {hostShortcut} from "../obsidian-plugin/src/shortcuts.ts";
+import type {FromBoard,ToBoard,NoteMedia} from "../platform/obsidian/protocol.ts";
+import {hostShortcut} from "../platform/obsidian/shortcuts.ts";
 import type {WorkspaceMode} from "./workspace-mode.ts";
-import {wikiLinks} from "../obsidian-plugin/board-links.ts";
-import {installBoardPreferences} from "../obsidian-plugin/board-preferences.ts";
+import {wikiLinks} from "../platform/obsidian/board-links.ts";
+import {installBoardPreferences} from "../platform/obsidian/board-preferences.ts";
 import type {ThemePreference} from "../platform/theme.ts";
 import {applyLanguage} from "./i18n.ts";
 import {languageKey,readLanguage} from "./workspace-language.ts";
@@ -25,7 +25,7 @@ type Actions={
   flush:()=>void;
   status:(message:string)=>void;
   topic:()=>{mapId:string;topicId:string}|undefined;
-  note:(text:string,x:number,y:number,excerpt?:string,media?:import("../obsidian-plugin/src/protocol.ts").NoteMedia)=>void;
+  note:(text:string,x:number,y:number,excerpt?:string,media?:NoteMedia)=>void;
   dropText:(text:string,x:number,y:number)=>void;
   file:(file:File,x:number,y:number)=>void;
 };
@@ -137,7 +137,9 @@ export async function openObsidianPort(port:MessagePort,embedded=false){
               // A normal autosave must not blur a field or interrupt IME composition.
               if(msg.flush)actions.flush();
               const captured=revision;
-              const blob=await projectDownload(editor.doc,vault,{title:actions.title()},encoding,signal);
+              const title=actions.title();
+              const names=initial.fileName?{title,fileName:title+".mgcanvas"}:{title};
+              const blob=await projectDownload(editor.doc,vault,names,encoding,signal);
               const data=await blob.arrayBuffer();
               if(!signal.aborted)send({type:"snapshot",id:msg.id,data,revision:captured});
               break;

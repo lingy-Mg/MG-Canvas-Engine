@@ -1,9 +1,9 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import type {TFile, TFolder} from "obsidian";
-import {BoardStorage, createBoard} from "../obsidian-plugin/src/storage.ts";
+import {BoardStorage, createBoard, readBoard} from "../obsidian-plugin/src/storage.ts";
 import {BoardSnapshots} from "../obsidian-plugin/src/host-snapshots.ts";
-import {blankBoard} from "../obsidian-plugin/src/blank.ts";
+import {blankBoard,MAX_PROJECT_ARCHIVE_BYTES} from "../platform/project-format.ts";
 import {readValidatedProjectInput} from "../platform/project-archive.ts";
 
 const bytes = (text: string) => new TextEncoder().encode(text).buffer;
@@ -13,8 +13,20 @@ test("the plugin seed opens with the mainline project reader and has an independ
   const seed = () => readValidatedProjectInput(new Uint8Array(blankBoard("计划")));
   const [a,b] = await Promise.all([seed(),seed()]);
   assert.equal(a.title,"计划");
+  assert.equal(a.encoding,"editable");
   assert.deepEqual(a.document.order,[]);
   assert.notEqual(a.document.id,b.document.id);
+});
+
+test("vault opens, previews and scans reject oversized boards before allocating their bytes",async()=>{
+  let reads=0;
+  const vault={readBinary:async()=>{reads++;return bytes("board");}};
+  const file={stat:{size:MAX_PROJECT_ARCHIVE_BYTES+1}} as TFile;
+  await assert.rejects(readBoard(vault,file),/画板超过/);
+  assert.equal(reads,0);
+  file.stat.size--;
+  assert.equal(decode(await readBoard(vault,file)),"board");
+  assert.equal(reads,1);
 });
 
 function fixture() {

@@ -1,4 +1,11 @@
 import type {TFile, Vault} from "obsidian";
+import {MAX_PROJECT_ARCHIVE_BYTES} from "../../platform/project-format.ts";
+
+export async function readBoard(vault:Pick<Vault,"readBinary">,file:TFile) {
+  if(file.stat.size>MAX_PROJECT_ARCHIVE_BYTES)
+    throw new Error("画板超过 "+MAX_PROJECT_ARCHIVE_BYTES/1024/1024+" MiB");
+  return vault.readBinary(file);
+}
 
 type BoardVault = Pick<Vault, "readBinary" | "modifyBinary" | "createBinary" | "getAbstractFileByPath">;
 

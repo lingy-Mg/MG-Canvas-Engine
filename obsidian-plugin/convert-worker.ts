@@ -1,6 +1,6 @@
 import {importCanvas,exportCanvas} from "./convert.ts";
 import {readProjectStructure} from "../platform/project-archive.ts";
-import {boardLinks} from "./board-links.ts";
+import {boardLinks} from "../platform/obsidian/board-links.ts";
 
 // Link scans reuse the worker sequentially. Conversion jobs run in isolation.
 self.onmessage = async ({data:{source,title,links}}) => {
