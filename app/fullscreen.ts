@@ -1,4 +1,5 @@
 import {tr} from "./i18n.ts";
+import {changeDesktopFullscreen} from "./desktop-placement.ts";
 import {desktopFullscreen,setDesktopFullscreen} from "./desktop-bridge.ts";
 import type {WorkspaceUI} from "./react/workspace-ui.ts";
 
@@ -32,7 +33,8 @@ export function bindFullscreen(ui:WorkspaceUI,signal:AbortSignal,native:boolean,
     const active=ui.control("fullscreen").read()["aria-pressed"]===true;
     try{
       if(native){
-        await setDesktopFullscreen(!active);
+        if(ui.windows)await changeDesktopFullscreen(!active,setDesktopFullscreen);
+        else await setDesktopFullscreen(!active);
         reflect(!active);
       }else if(document.fullscreenElement===root)await document.exitFullscreen();
       else await root.requestFullscreen();

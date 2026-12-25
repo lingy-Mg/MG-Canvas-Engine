@@ -7053,16 +7053,19 @@ function currentView(){return captureView(boardCamera(),width,height);}
 function projectMetadata(names:ProjectNames){
   return {title:names.title,view:names.view};
 }
-// View changes do not enter history or start a disk write for every pan.
-function stageDesktopView(explicit=false){
+// Preparing a save (including the native path picker) must not change the
+// bound board or invalidate its checkpoint if the user cancels.
+function desktopSaveNames(writingContent:boolean):ProjectNames{
   const file=preference("boardView")==="file";
-  if(!file&&!explicit)return;
+  if(!file&&!writingContent)return projectNames;
   const view=file?currentView():undefined,previous=projectNames.view;
-  // Opening an older board and closing it untouched must not convert it to an archive.
-  if(file&&(!view||fitPending))return;
-  if(sameView(view,previous)||!explicit&&!previous&&sameView(view,openingView))return;
-  projectNames={...projectNames,view};
-  if(desktopFileId)desktopChanged=true;
+  if(file&&(!view||fitPending))return projectNames;
+  // Do not convert an untouched older board just because it was fitted on open.
+  if(sameView(view,previous)||!writingContent&&!previous&&sameView(view,openingView))return projectNames;
+  return {...projectNames,view};
+}
+function hasPendingDesktopView(){
+  return Boolean(desktopFileId&&!desktopDiskState&&desktopSaveNames(false)!==projectNames);
 }
 function currentCheckpoint(fileId:string|undefined,doc:BoardDocument,assets:AssetVault,names:ProjectNames){
   if(fileId&&checkpointed?.fileId===fileId&&checkpointed.doc===doc&&checkpointed.assets===assets&&checkpointed.assetRevision===assets.revision&&checkpointed.names===names)
@@ -7116,7 +7119,7 @@ async function writeDesktopCheckpoint():Promise<string|null>{
   const preview=thumbnails;
   const generation=editor.generation,revision=editor.history.revision,doc=editor.doc;
   const fileId=desktopFileId,draftId=desktopDraftId,draft=activeDraft();
-  if(desktopChanged)stageDesktopView(true);
+  if(desktopChanged)projectNames=desktopSaveNames(true);
   const names=projectNames,assets=vault;
   const resources=savedResources(doc,assets);
   function acceptCheckpoint(result:Awaited<ReturnType<typeof checkpointDesktop>>){
@@ -7181,15 +7184,15 @@ function saveToProjectFile(mode?:Exclude<DesktopSaveMode,"rename">|{rename:strin
       const target=typeof mode==="object"?(desktopFileId?"rename":policy):mode??(automatic?"automatic":desktopFileId?"current":policy);
       if(target==="choose"&&reason!=="shutdown")await desktopAutosave?.flush();
       if(lifetime.signal.aborted||closeSignal?.aborted||generation!==editor.generation)return false;
-      stageDesktopView(true);
+      const names=desktopSaveNames(true);
       const revision=editor.history.revision,nodeName=desktopNodeName();
       const fallbackName=projectNames.fileName?.replace(/\.(mgcanvas|json)$/i,"")||projectNames.title||tr("未命名");
       const suggestedName=typeof mode==="object"?mode.rename:
         desktopFileId?(target==="automatic"?nodeName??"":fallbackName):chooseFirstPath?fallbackName:nodeName??fallbackName;
       const boundTarget=desktopDiskState!=="deleted"&&(target==="current"||target==="automatic"||target==="rename");
-      const fileId=desktopFileId,doc=editor.doc,assets=vault,names=projectNames,resources=savedResources(doc,assets);
+      const fileId=desktopFileId,doc=editor.doc,assets=vault,resources=savedResources(doc,assets);
       const preview=thumbnails;
-      const unchanged=Boolean(fileId&&!desktopChanged&&boundTarget&&!refreshThumbnail);
+      const unchanged=Boolean(fileId&&!desktopChanged&&names===projectNames&&boundTarget&&!refreshThumbnail);
       const receipt=!unchanged&&boundTarget?currentCheckpoint(fileId,doc,assets,names)?.receipt??undefined:undefined;
       if(receipt)checkpointed=undefined;
       let result:DesktopSavedProject|null=null;
@@ -7209,6 +7212,7 @@ function saveToProjectFile(mode?:Exclude<DesktopSaveMode,"rename">|{rename:strin
       }
       if(lifetime.signal.aborted||generation!==editor.generation)return false;
       if(!result){savedHint=tr("已取消选择保存位置");return false;}
+      projectNames={...projectNames,view:names.view};
       acceptDesktopSave(result,generation,revision,target,suggestedName,resources);
       if(!reason&&!closeSignal)sounds.cue("save");
       if(preview===thumbnails)refreshThumbnail=false;
@@ -7225,11 +7229,13 @@ function saveToProjectFile(mode?:Exclude<DesktopSaveMode,"rename">|{rename:strin
 }
 
 async function preserveDesktopBeforeOpen():Promise<boolean>{
-  if(desktopFileId){
-    await rememberDesktop(currentView());
-    stageDesktopView();
+  if(desktopFileId)await rememberDesktop(currentView());
+  const viewChanged=hasPendingDesktopView();
+  if(desktopFileId&&!desktopDiskState&&(desktopChanged||viewChanged)){
+    if(await saveToProjectFile(undefined,{reason:"switching"}))return true;
+    // A pan alone has no autosave checkpoint to fall back on.
+    if(viewChanged&&!desktopChanged)throw new Error(desktopSaveError??tr("未能写入当前工程。"));
   }
-  if(desktopFileId&&!desktopDiskState&&desktopChanged&&await saveToProjectFile(undefined,{reason:"switching"}))return true;
   return await desktopAutosave!.flush();
 }
 
@@ -8450,8 +8456,7 @@ if(windows){
   listen(window,"mgcanvas-session-ending",async()=>{
     if(reopening||closingDesktop||desktopSaveTask)return;
     void rememberDesktop(currentView());
-    if(desktopFileId&&!desktopDiskState)stageDesktopView();
-    if(!desktopChanged)return;
+    if(!desktopChanged&&!hasPendingDesktopView())return;
     if(desktopFileId&&!desktopDiskState&&!choosingDesktopFile&&await saveToProjectFile("current",{reason:"shutdown"}))return;
     if(!reopening&&!closingDesktop&&!desktopSaveTask)await desktopAutosave!.flush();
   });
@@ -8492,10 +8497,9 @@ async function requestDesktopClose(fromTray=false){
       if(pending&&!await pending)return desktopSaveError?"failed":"cancel";
       await desktopAutosave!.waitForWrite();
       if(signal.aborted||lifetime.signal.aborted)return "cancel";
-      if(desktopFileId&&!desktopDiskState)stageDesktopView();
-      if(desktopChanged&&(desktopFileId||desktopImported||editor.history.revision>0)){
+      if(hasPendingDesktopView()||desktopChanged&&(desktopFileId||desktopImported||editor.history.revision>0)){
         if(!desktopFileId&&(chooseFirstPath||readDesktopCloseMode()==="choose"))return "choose";
-        if(desktopDiskState||desktopSaveError)return "failed";
+        if(desktopDiskState||desktopChanged&&desktopSaveError)return "failed";
         return await saveToProjectFile(undefined,{closeSignal:signal})?"ready":"failed";
       }
       if(desktopDiskState==="deleted")return "ready";
@@ -8512,7 +8516,8 @@ async function requestDesktopClose(fromTray=false){
         keepDraft=saved==="force";
       }else if(choice!=="discard")return;
     }
-    await rememberDesktop(currentView());
+    // Forced close must not wait for another IPC behind the stalled save.
+    if(!keepDraft)await rememberDesktop(currentView());
     await closeDesktopProject(keepDraft);
     desktopAutosave!.reset();
     return true;

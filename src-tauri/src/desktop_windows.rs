@@ -138,6 +138,16 @@ impl Workbenches {
             .map(|window| window.state.clone())
     }
 
+    // The per-window file lock spans disk writes and native save dialogs.
+    // Placement only needs the path of the last successful binding.
+    pub fn bound_path(&self, state: &Arc<ProjectWindow>) -> Option<PathBuf> {
+        let windows = self.windows.lock().unwrap();
+        windows.workbenches[windows.owner(state).ok()?]
+            .project
+            .as_ref()
+            .map(|project| project.path.clone())
+    }
+
     pub fn watch_project(&self, state: &Arc<ProjectWindow>) -> Result<ProjectWatch, String> {
         let mut windows = self.windows.lock().unwrap();
         // Serialize registration with cancellation, including late IPC from a
@@ -456,6 +466,22 @@ mod tests {
             panic!("Expected a new open reservation")
         };
         opening
+    }
+
+    #[test]
+    fn placement_uses_committed_path_during_a_stalled_save_and_never_reuses_a_label() {
+        let root = tempfile::tempdir().unwrap();
+        let windows = Workbenches::default();
+        windows.register("main".into());
+        let state = windows.get("main").unwrap();
+        let board = file(root.path(), "one.mgcanvas");
+        windows.bind_window(&state, Some(board.clone())).unwrap();
+        let _saving = state.files.try_lock().unwrap();
+        assert_eq!(windows.bound_path(&state), Some(board.path));
+        windows.remove("main");
+        windows.register("main".into());
+        windows.bind("main", Some(file(root.path(), "two.mgcanvas"))).unwrap();
+        assert_eq!(windows.bound_path(&state), None);
     }
 
     #[test]

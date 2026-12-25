@@ -1976,6 +1976,27 @@ def verify(context, url):
     page.close()
 
 
+def verify_failed_view_switch(context, url, invoke_on):
+    page = context.new_page()
+    page.emulate_media(reduced_motion="reduce")
+    page.goto(url)
+    key = "mgcanvas.restore.v1.boardView"
+    page.evaluate("key => localStorage.setItem(key, JSON.stringify('file'))", key)
+    source = dict(fileName=FIXTURE.name, encoded=FIXTURE.read_text(encoding="utf-8"))
+    assert invoke_on(page, "open", **source, fileId="first-view")["ok"]
+    page.locator("#zoom-in").evaluate("button => button.click()")
+    page.evaluate("""source => {
+        window.switching = desktopTest(["open", {...source, fileId:"next-view"}])
+    }""", source)
+    page.wait_for_function("() => desktopTestFiles.saves.length === 1", timeout=5000)
+    page.evaluate("desktopTestFiles.finish(null, 'volume unavailable')")
+    reply = page.evaluate("window.switching")
+    assert not reply["ok"] and "volume unavailable" in reply["message"], reply
+    assert page.evaluate("desktopTestFiles.bindings.map(b => b.fileId)") == ["first-view"]
+    page.evaluate("key => localStorage.removeItem(key)", key)
+    page.close()
+
+
 def verify_stalled_desktop_close(context, url, invoke_on):
     page = context.new_page()
     page.clock.install()
@@ -1997,8 +2018,10 @@ def verify_stalled_desktop_close(context, url, invoke_on):
     assert page.evaluate("desktopTestFiles.closeRequests") == 0
     page.evaluate("window.dispatchEvent(new Event('mgcanvas-close-request'))")
     page.clock.fast_forward(11000)
+    # A forced close must not wait on the same blocked disk to record geometry.
+    page.evaluate("desktopTestFiles.stallPlacement = true")
     prompt.get_by_role("button", name="仍然关闭").click()
-    page.wait_for_function("() => desktopTestFiles.closeRequests === 1")
+    page.wait_for_function("() => desktopTestFiles.closeRequests === 1", timeout=3000)
     assert page.evaluate("desktopTestFiles.keptDraft && desktopTestFiles.saves.length === 1")
     page.evaluate("desktopTestFiles.finish(null, 'late failure')")
     assert page.evaluate("desktopTestFiles.closeRequests") == 1
@@ -3407,6 +3430,10 @@ def install_windows_bridge(context):
           files.openCalls.push(args);
           return Promise.resolve(args.copy ? files.imported : {ok: false, code: "CANCELLED"});
         }
+        if (command === "desktop_placement") {
+          if (files.stallPlacement && !args.check) return new Promise(() => {});
+          return Promise.resolve({bounds: {x: 20, y: 30, width: 980, height: 720, maximized: false}});
+        }
         if (command === "desktop_close_project") {
           files.closeRequests++;
           files.keptDraft = args.keepDraft;
@@ -3633,6 +3660,10 @@ def verify_desktop_bridge(context, url):
     assert read()["objects"][0]["label"] == original
     native_menu(page, "redo")
     assert read()["objects"][0]["label"] == "桌面 API 修改"
+    # Check recovery while it is current. Exports can exceed the idle-save
+    # delay, at which point this bridge deliberately holds the next disk write.
+    expect(page.locator("#status")).to_contain_text("已自动保存恢复文件")
+    checkpoint = page.evaluate("desktopTestFiles.checkpoints.findLast(item => item.fileId === 'original-file' && item.encoded)")
     downloads = []
     page.on("download", lambda download: downloads.append(download.suggested_filename))
     page.evaluate("desktopTestFiles.cancelNextExport = true")
@@ -3671,8 +3702,6 @@ def verify_desktop_bridge(context, url):
     assert html.startswith("<!doctype html>") and expected["assets"]["asset-1"] in html
     assert not downloads, downloads
     assert latest_revision == read()["revision"]
-    expect(page.locator("#status")).to_contain_text("已自动保存恢复文件")
-    checkpoint = page.evaluate("desktopTestFiles.checkpoints.findLast(item => item.fileId === 'original-file' && item.encoded)")
     assert checkpoint["fileId"] == "original-file" and project_payload(checkpoint["encoded"])["document"] == latest["document"]
     page.evaluate("bytes => localStorage.setItem('mg-canvas-engine:m1:board', bytes)", encoded)
     page.reload()
@@ -3769,6 +3798,7 @@ def verify_desktop_bridge(context, url):
     verify_mindmap_completion(completion, lambda action, **args: invoke_on(completion, action, **args))
     assert not errors, errors
     completion.close()
+    verify_failed_view_switch(context, url, invoke_on)
     # Playwright's clock replaces performance timing throughout this context.
     # Install it only after the real resource timing checks have finished.
     verify_stalled_desktop_close(context, url, invoke_on)

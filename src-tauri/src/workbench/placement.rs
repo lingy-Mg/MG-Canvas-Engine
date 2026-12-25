@@ -14,13 +14,27 @@ pub(super) struct Bounds {
 }
 
 impl Bounds {
-    fn overlap(self, other: Self) -> u64 {
+    fn intersection(self, other: Self) -> (u64, u64) {
         fn length(a: i32, w: u32, b: i32, h: u32) -> u64 {
             ((a as i64 + w as i64).min(b as i64 + h as i64) - a.max(b) as i64).max(0) as u64
         }
-        length(self.x, self.width, other.x, other.width)
-            * length(self.y, self.height, other.y, other.height)
+        (
+            length(self.x, self.width, other.x, other.width),
+            length(self.y, self.height, other.y, other.height),
+        )
     }
+
+    fn overlap(self, other: Self) -> u64 {
+        let (w, h) = self.intersection(other);
+        w * h
+    }
+
+    fn title_visible(self, area: Self) -> bool {
+        // A long but paper-thin strip cannot be dragged back by the title bar.
+        let (w, h) = Self { height: 32, ..self }.intersection(area);
+        w >= 64 && h >= 24
+    }
+
     fn fit(mut self, screens: &[Self]) -> Self {
         let Some(area) = screens.iter().max_by_key(|area| self.overlap(**area)) else {
             return self;
@@ -48,7 +62,32 @@ pub(super) fn placement(
     restore: Option<Bounds>,
     check: bool,
     displays_changed: bool,
-) -> Result<Bounds, String> {
+) -> Result<Option<Bounds>, String> {
+    // Do not store a transient fullscreen rectangle or resize it to the work area.
+    if window.is_fullscreen().map_err(|e| e.to_string())? {
+        if check && displays_changed && !window.is_minimized().unwrap_or(true) {
+            // The display may have gone away while presenting. Cover a real
+            // monitor (including the taskbar) without touching the saved bounds.
+            let monitor = window
+                .current_monitor()
+                .ok()
+                .flatten()
+                .or_else(|| window.primary_monitor().ok().flatten());
+            if let Some(monitor) = monitor {
+                if window.outer_position().ok().as_ref() != Some(monitor.position()) {
+                    window
+                        .set_position(*monitor.position())
+                        .map_err(|e| e.to_string())?;
+                }
+                if window.outer_size().ok().as_ref() != Some(monitor.size()) {
+                    window
+                        .set_size(*monitor.size())
+                        .map_err(|e| e.to_string())?;
+                }
+            }
+        }
+        return Ok(None);
+    }
     let screens = window.available_monitors().map_err(|e| e.to_string())?;
     let primary = window.primary_monitor().ok().flatten();
     let areas: Vec<_> = primary
@@ -113,18 +152,12 @@ pub(super) fn placement(
         }
     }
     let target = restore.unwrap_or(current).fit(&areas);
-    if restore.is_some()
+    if (restore.is_some() && (target != current || minimized))
         || (check
             && !minimized
             && !maximized
             && ((displays_changed && target != current)
-                || !areas.iter().any(|a| {
-                    let title = Bounds {
-                        height: 32,
-                        ..current
-                    };
-                    title.overlap(*a) >= 32 * 64
-                })))
+                || !areas.iter().any(|a| current.title_visible(*a))))
     {
         if minimized {
             window.unminimize().map_err(|e| e.to_string())?;
@@ -161,12 +194,33 @@ pub(super) fn placement(
             window.maximize().map_err(|e| e.to_string())?;
         }
     }
-    Ok(current)
+    Ok(Some(current))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_strip_along_the_screen_edge_is_not_a_draggable_title_bar() {
+        let main = Bounds {
+            x: 0,
+            y: 40,
+            width: 1920,
+            height: 1000,
+            maximized: false,
+        };
+        let window = Bounds {
+            width: 1500,
+            height: 600,
+            ..main
+        };
+        assert!(window.title_visible(main));
+        assert!(!Bounds { y: 10, ..window }.title_visible(main));
+        assert!(!Bounds { y: 1038, ..window }.title_visible(main));
+        assert!(!Bounds { x: -1490, ..window }.title_visible(main));
+        assert!(Bounds { x: -100, ..window }.title_visible(main));
+    }
+
     #[test]
     fn disconnected_negative_display_and_taskbar() {
         let main = Bounds {

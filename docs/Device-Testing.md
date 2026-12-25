@@ -59,7 +59,7 @@ npm run desktop:build
 
 已有 Windows 桌面和命令行二进制时，可运行 `python scripts/check-desktop-recovery.py --gui 路径/mg-canvas-desktop.exe --cli 路径/mgcanvas.exe`。脚本通过 Python Playwright 连接隔离实例的 WebView2，检查工作台菜单、画布导航、强制结束后的恢复和正常关闭时的保存。脚本也会向测试窗口发送关机查询，检查窗口答复和保存结果。Windows 会话会继续运行。
 
-只检查窗口与视图恢复时，运行 `python scripts/check-desktop-windows.py --placement-only --gui 路径/mg-canvas-desktop.exe`。脚本用两个不同目录下的同名文件验证按文件记住大小、全局位置、屏外坐标校正、跨窗口设置同步和切换视图保存方式。另用实体副屏测试拔线、任务栏位置与不同缩放比例。
+只检查窗口与视图恢复时，运行 `python scripts/check-desktop-windows.py --placement-only --gui 路径/mg-canvas-desktop.exe`。脚本用两个不同目录下的同名文件验证按文件记住大小、全局位置、屏外坐标校正、跨窗口设置同步、切换视图保存方式、F11 全屏复用、取消另存为和文件占用后重试。脚本只向测试窗口发送显示器变更消息，检查最小化和最大化还原，不改变系统显示配置。另用实体副屏测试拔线、任务栏位置与不同缩放比例。
 
 运行 `python scripts/check-desktop-windows.py --gui 路径/mg-canvas-desktop.exe --cli 路径/mgcanvas.exe`，验收工程窗口去重、两种打开方式、复用时的恢复与保存，以及正常退出后立即重启时的两种启动行为。脚本检查新窗口打开工程后可见、有恢复草稿时会显示选择框，并模拟设置文件被占用，验证同一路径可重试，以及强制结束后按最后一次成功写入的路径启动。脚本通过 Python Playwright 连接隔离实例的 WebView2，并操作 Windows 原生窗口。
 

@@ -390,8 +390,8 @@ mod workbench {
         let key = if check {
             None
         } else {
-            state.files.lock().await.current.as_ref().map(|file| {
-                format!("{:x}", Sha256::digest(file.path.as_os_str().as_encoded_bytes()))
+            webview.state::<Workbenches>().bound_path(&state).map(|path| {
+                format!("{:x}", Sha256::digest(path.as_os_str().as_encoded_bytes()))
             })
         };
         let bounds = placement::placement(

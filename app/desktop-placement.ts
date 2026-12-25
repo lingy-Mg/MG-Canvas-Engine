@@ -6,7 +6,7 @@ import {readProjectNames,type BoardView} from "../platform/project.ts";
 export const restoreFields=["boardView","windowSize","windowPosition"] as const;
 type Field=typeof restoreFields[number];
 type Bounds={x:number;y:number;width:number;height:number;maximized:boolean};
-type Snapshot={bounds:Bounds;key?:string};
+type Snapshot={bounds:Bounds|null;key?:string};
 type Size=Pick<Bounds,"width"|"height"|"maximized">;
 type Position=Pick<Bounds,"x"|"y">;
 type Memory={windowSize?:Size;windowPosition?:Position;view?:BoardView};
@@ -54,9 +54,24 @@ export function mergeBounds(current:Bounds,size?:Size,position?:Position):Bounds
 function placement(restore?:Bounds,check=false,displaysChanged=false){
   return invoke<Snapshot>("desktop_placement",{restore,check,displaysChanged});
 }
+// Each WebView owns one window. In F11 the native rectangle is the display,
+// so keep the normal placement here and defer board switches until F11 exits.
+let windowed:Bounds|undefined;
+export async function changeDesktopFullscreen(active:boolean,toggle:(value:boolean)=>Promise<void>){
+  if(active){
+    const before=await placement().catch(()=>undefined);
+    await toggle(true);
+    windowed=before?.bounds??undefined;
+  }else{
+    await toggle(false);
+    const target=windowed;
+    windowed=undefined;
+    await placement(target,true,true).catch(()=>{});
+  }
+}
 export async function rememberDesktop(view?:BoardView){
   try{
-    const {key,bounds}=await placement();
+    const {key,bounds:normal}=await placement(),bounds=normal??windowed;
     const size=preference("windowSize"),position=preference("windowPosition"),mode=preference("boardView");
     for(const scope of ["global","local"]){
       const id=scope==="global"?"shared":key;
@@ -64,10 +79,12 @@ export async function rememberDesktop(view?:BoardView){
       const entry=readMemory(read(id));
       const updateView=scope==="local"&&mode==="local"&&view;
       const clearView=scope==="local"&&mode==="file"&&entry.view;
-      if(size!==scope&&position!==scope&&!updateView&&!clearView)continue;
-      const {width,height,maximized,x,y}=bounds;
-      if(size===scope)entry.windowSize={width,height,maximized};
-      if(position===scope)entry.windowPosition={x,y};
+      if((!bounds||size!==scope&&position!==scope)&&!updateView&&!clearView)continue;
+      if(bounds){
+        const {width,height,maximized,x,y}=bounds;
+        if(size===scope)entry.windowSize={width,height,maximized};
+        if(position===scope)entry.windowPosition={x,y};
+      }
       if(updateView)entry.view=updateView;
       // A later switch back to local mode should start with the saved file view.
       if(clearView)delete entry.view;
@@ -78,15 +95,17 @@ export async function rememberDesktop(view?:BoardView){
 }
 export async function restoreDesktop(opening=false):Promise<BoardView|undefined>{
   try{
-    const {key,bounds}=await placement();
+    const {key,bounds:normal}=await placement(),bounds=normal??windowed;
     const local=key?readMemory(read(key)):undefined,global=readMemory(read("shared"));
     function source(field:Field){
       const mode=preference(field);
       return mode==="global"?global:mode==="local"?local:undefined;
     }
     const size=source("windowSize")?.windowSize,position=source("windowPosition")?.windowPosition;
+    if(!bounds)return local?.view;
     const target=mergeBounds(bounds,size,position);
-    if(!opening||target.x!==bounds.x||target.y!==bounds.y||target.width!==bounds.width||
+    if(!normal)windowed=target;
+    else if(!opening||target.x!==bounds.x||target.y!==bounds.y||target.width!==bounds.width||
       target.height!==bounds.height||target.maximized!==bounds.maximized)await placement(target).catch(()=>{});
     return local?.view;
   }catch{return undefined;}

@@ -121,6 +121,31 @@ def visible_workbenches(pid):
     return {hwnd for hwnd in workbench_windows(pid) if user32.IsWindowVisible(hwnd)}
 
 
+def verify_display_restore(pid, page, geometry):
+    # Send the notification only to our isolated test HWND. Do not change
+    # the user's monitor configuration, focus or minimize any other program.
+    hwnd, = visible_workbenches(pid)
+    user = ctypes.WinDLL("user32", use_last_error=True)
+    user.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int,
+                                  ctypes.c_int, ctypes.c_int, ctypes.c_uint]
+    user.ShowWindowAsync.argtypes = [wintypes.HWND, ctypes.c_int]
+    user.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+    user.IsIconic.argtypes = user.IsZoomed.argtypes = [wintypes.HWND]
+    for show, is_parked in [(3, user.IsZoomed), (6, user.IsIconic)]:
+        # Leave most of the title visible on the primary display. A simple
+        # focus check cannot fix this, so restoration must recheck the work area.
+        assert user.SetWindowPos(hwnd, None, -140, 100, 0, 0, 0x15)
+        wait_for(lambda: geometry(page)["bounds"]["x"] < 0)
+        assert user.ShowWindowAsync(hwnd, show)
+        wait_for(lambda: is_parked(hwnd))
+        assert user.PostMessageW(hwnd, 0x007E, 32, 0)  # WM_DISPLAYCHANGE
+        page.wait_for_timeout(150)
+        assert is_parked(hwnd)
+        assert user.ShowWindowAsync(hwnd, 9)  # SW_RESTORE
+        wait_for(lambda: not is_parked(hwnd))
+        wait_for(lambda: geometry(page)["bounds"]["x"] >= 0)
+
+
 def close_last_window(process, page):
     user32 = ctypes.WinDLL("user32")
     user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
@@ -457,6 +482,15 @@ def verify(cli, gui, work, persistence_only=False, placement_only=False):
                 assert first.read_bytes() == original, "Opening alone converted an untouched board"
 
                 running, main = open_board(first)
+                file_command(main, "desktop-save-as")
+                dismiss_file_dialog(running.pid, "选择工程文件的保存位置")
+                # Wait for the picker result before closing. Its cancellation
+                # must not mark the original (unmoved) view as an edit.
+                expect(main.locator("#status")).to_contain_text("已取消选择保存位置")
+                finish(running, main)
+                assert first.read_bytes() == original, "Cancelled Save As rewrote the original board"
+
+                running, main = open_board(first)
                 choose(main, "画布位置与缩放", "local")
                 choose(main, "窗口大小", "local")
                 geometry(main, dict(x=-99999, y=99999, width=865, height=602, maximized=False))
@@ -501,7 +535,43 @@ def verify(cli, gui, work, persistence_only=False, placement_only=False):
                 main.keyboard.press("Escape")
                 close(other)
                 finish(running, main)
-                print("Verified independent window geometry, local views, file views and untouched legacy files.")
+                running, main = open_board(second)
+                verify_display_restore(running.pid, main, geometry)
+                main.evaluate("""window.__TAURI_INTERNALS__.invoke('desktop_project_settings',
+                    {change:{key:'openMode',value:'reuseWindow'}})""")
+                geometry(main, dict(x=90, y=100, width=850, height=620, maximized=False))
+                normal = wait_for(lambda: (b := geometry(main)["bounds"])["width"] == 850 and b)
+                key = geometry(main)["key"]
+                assert launch(first).wait(timeout=20) == 0
+                assert geometry(main)["key"] != key
+                main.locator("#canvas").press("F11")
+                wait_for(lambda: geometry(main)["bounds"] is None)
+                fullscreen = main.evaluate("[innerWidth, innerHeight]")
+                assert launch(second).wait(timeout=20) == 0
+                assert geometry(main) == {"bounds": None, "key": key}
+                assert main.evaluate("[innerWidth, innerHeight]") == fullscreen
+                main.locator("#canvas").press("F11")
+                wait_for(lambda: geometry(main)["bounds"] == normal)
+                main.locator("#canvas").press("F11")
+                wait_for(lambda: geometry(main)["bounds"] is None)
+                finish(running, main)
+
+                running, main = open_board(second)
+                assert geometry(main)["bounds"] == normal
+                choose(main, "画布位置与缩放", "file")
+                zoom_in(main)
+                # Hold a reader across the first close. The next close must
+                # retry the view write when the sharing violation is resolved.
+                failed = main.locator("#desktop-close-failed")
+                with second.open("rb"):
+                    main.evaluate("window.dispatchEvent(new Event('mgcanvas-close-request'))")
+                    expect(failed).to_be_visible()
+                    failed.get_by_role("button", name="取消").click()
+                    expect(failed).not_to_be_visible()
+                finish(running, main)
+                with ZipFile(second) as archive:
+                    assert json.loads(archive.read("board.json"))["view"]["zoom"] == 1.25
+                print("Verified independent placement, fullscreen reuse, display changes, cancelled and retried saves.")
                 return
 
             if persistence_only:
