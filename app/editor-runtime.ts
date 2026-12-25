@@ -217,7 +217,7 @@ import {prepareDesktopClose} from "./desktop-close.ts";
 import {createCanvasTools} from "./canvas-tool-host.ts";
 import {renderAppSheet} from "./app-snapshot.ts";
 import type {CanvasToolPayload} from "../platform/canvas-tools.ts";
-import {captureView,checkDesktopDisplay,preference,rememberDesktop,restoreDesktop,restoreFields,setPreference,viewCamera} from "./desktop-placement.ts";
+import {captureView,checkDesktopDisplay,preference,rememberDesktop,restoreDesktop,restoreFields,sameView,setPreference,viewCamera} from "./desktop-placement.ts";
 import {fitCanvas} from "./canvas-fit.ts";
 import type {CanvasControl,CanvasInsets,CanvasViewport} from "./canvas-fit.ts";
 import {exposeCanvasTools} from "./canvas-webmcp.ts";
@@ -415,7 +415,7 @@ let mindDraft:TopicDraft|undefined;
 let committingTopic:MindMap|undefined;
 const cameraResolution=new CameraResolution();
 let width=0,height=0,ratio=1,displayRatio=1;
-let fitPending=true,pendingView:ProjectNames["view"];
+let fitPending=true,pendingView:ProjectNames["view"],openingView:ProjectNames["view"];
 type WorkspacePanel="layers";
 const compactPanels=window.matchMedia?.("(max-width: 760px)");
 let panel:WorkspacePanel|undefined;
@@ -3095,6 +3095,7 @@ function size(initial?:{width:number;height:number}){
       const camera=viewCamera(pendingView,w,h);
       pendingView=undefined;
       editor.setCamera(camera);
+      if(desktopFileId)openingView??=captureView(editor.camera,w,h);
       return;
     }
     updateScene();
@@ -3107,6 +3108,7 @@ function size(initial?:{width:number;height:number}){
     const fitted=fitCanvas(groups,area,draft&&boxBounds(draft));
     if(centerPracticeOnOpen&&fitted.zoom<.85)centerPracticeParent();
     else editor.setCamera(fitted);
+    if(desktopFileId)openingView??=captureView(editor.camera,w,h);
     centerPracticeOnOpen=false;
   }
 }
@@ -7053,9 +7055,9 @@ function stageDesktopView(explicit=false){
   const file=preference("boardView")==="file";
   if(!file&&!explicit)return;
   const view=file?currentView():undefined,previous=projectNames.view;
-  if(!view&&!previous)return;
-  if(view&&previous&&view.zoom===previous.zoom&&Math.abs(view.center.x-previous.center.x)<1e-7&&
-    Math.abs(view.center.y-previous.center.y)<1e-7)return;
+  // Opening an older board and closing it untouched must not convert it to an archive.
+  if(file&&(!view||fitPending))return;
+  if(sameView(view,previous)||!explicit&&!previous&&sameView(view,openingView))return;
   projectNames={...projectNames,view};
   if(desktopFileId)desktopChanged=true;
 }
@@ -7533,6 +7535,7 @@ function adopt(project:ProjectPackage,saved:boolean,names:ProjectNames=project,d
     if(!saved||draft)desktopEdited();
   }
   if(draft)restoreTextDraft(draft);
+  openingView=selection?currentView():undefined;
   if(selection)editor.selectObjects(selection);
   else if(draft)fit();
   else {

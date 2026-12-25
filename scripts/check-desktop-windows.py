@@ -311,7 +311,7 @@ def verify_deleted_close(page, project, pid):
     print("Verified dirty recovery, failed close, deletion, shutdown notification, cancellation and discard.")
 
 
-def verify(cli, gui, work, persistence_only=False):
+def verify(cli, gui, work, persistence_only=False, placement_only=False):
     fixture = ROOT / "docs/fixtures/Meeting-Room-Mobile-QA.mgcanvas"
 
     def project(folder, title, key):
@@ -424,6 +424,86 @@ def verify(cli, gui, work, persistence_only=False):
 
     try:
         with sync_playwright() as pw:
+            if placement_only:
+                def geometry(page, restore=None):
+                    return page.evaluate("""restore => window.__TAURI_INTERNALS__.invoke(
+                        'desktop_placement', {check:false, restore})""", restore)
+
+                def open_board(path):
+                    process, _, page = start(pw, path)
+                    wait_for(lambda: geometry(page)["key"])
+                    return process, page
+
+                def finish(process, page):
+                    close(page)
+                    assert process.wait(timeout=15) == 0
+
+                def choose(page, label, value):
+                    panel = page.locator("#quick-settings")
+                    page.locator("#desktop-settings-open").click()
+                    panel.get_by_label(label, exact=True).select_option(value)
+                    page.keyboard.press("Escape")
+
+                def zoom_in(page):
+                    page.locator("#zoom-reset").evaluate("button => button.click()")
+                    expect(page.locator("#zoom-read")).to_have_text("100%")
+                    page.locator("#zoom-in").evaluate("button => button.click()")
+                    expect(page.locator("#zoom-read")).to_have_text("125%")
+
+                original = first.read_bytes()
+                running, main = open_board(first)
+                choose(main, "画布位置与缩放", "file")
+                finish(running, main)
+                assert first.read_bytes() == original, "Opening alone converted an untouched board"
+
+                running, main = open_board(first)
+                choose(main, "画布位置与缩放", "local")
+                choose(main, "窗口大小", "local")
+                geometry(main, dict(x=-99999, y=99999, width=865, height=602, maximized=False))
+                saved = wait_for(lambda: (b := geometry(main)["bounds"])["x"] != -99999 and b["width"] == 865 and b)
+                zoom_in(main)
+                finish(running, main)
+                assert first.read_bytes() == original, "Local view navigation changed the file"
+
+                running, main = open_board(second)
+                geometry(main, dict(x=40, y=50, width=920, height=650, maximized=False))
+                shared = wait_for(lambda: (b := geometry(main)["bounds"])["width"] == 920 and b)
+                finish(running, main)
+
+                running, main = open_board(first)
+                expect(main.locator("#zoom-read")).to_have_text("125%")
+                restored = geometry(main)["bounds"]
+                assert restored == dict(saved, x=shared["x"], y=shared["y"]), (restored, saved, shared)
+                choose(main, "画布位置与缩放", "file")
+                main.locator("#zoom-reset").evaluate("button => button.click()")
+                expect(main.locator("#zoom-read")).to_have_text("100%")
+                finish(running, main)
+                with ZipFile(first) as archive:
+                    manifest = json.loads(archive.read("board.json"))
+                    assert manifest["view"]["zoom"] == 1
+                    assert "windowSize" not in manifest and "windowPosition" not in manifest
+
+                # Change modes in a different window. Reopening the first board must
+                # use its newly saved file view, not its older 125% local record.
+                running, main = open_board(second)
+                choose(main, "画布位置与缩放", "local")
+                with main.context.expect_page() as opened:
+                    assert launch(first).wait(timeout=20) == 0
+                other = opened.value
+                expect(other.locator("#zoom-read")).to_have_text("100%")
+                wait_for(lambda: geometry(other)["key"])
+                assert geometry(other)["key"] != geometry(main)["key"]
+                assert geometry(other)["bounds"]["width"] == saved["width"]
+                assert geometry(main)["bounds"]["width"] == shared["width"]
+                choose(other, "窗口位置", "local")
+                main.locator("#desktop-settings-open").click()
+                expect(main.locator("#quick-settings").get_by_label("窗口位置", exact=True)).to_have_value("local")
+                main.keyboard.press("Escape")
+                close(other)
+                finish(running, main)
+                print("Verified independent window geometry, local views, file views and untouched legacy files.")
+                return
+
             if persistence_only:
                 running, _, main = start(pw, first)
                 title(main, "工程甲")
@@ -903,9 +983,12 @@ def verify(cli, gui, work, persistence_only=False):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--cli", required=True, type=Path)
+    parser.add_argument("--cli", type=Path)
     parser.add_argument("--gui", required=True, type=Path)
     parser.add_argument("--persistence-only", action="store_true")
+    parser.add_argument("--placement-only", action="store_true")
     args = parser.parse_args()
+    if not args.placement_only and not args.cli:
+        parser.error("--cli is required unless running --placement-only")
     with tempfile.TemporaryDirectory(prefix="mgcanvas-windows-test-", ignore_cleanup_errors=True) as directory:
-        verify(args.cli.resolve(strict=True), args.gui.resolve(strict=True), Path(directory), args.persistence_only)
+        verify(args.cli and args.cli.resolve(strict=True), args.gui.resolve(strict=True), Path(directory), args.persistence_only, args.placement_only)
