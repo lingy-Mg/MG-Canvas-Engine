@@ -250,7 +250,7 @@ const root=hosts.viewport.closest<HTMLElement>("#workspace")!.parentElement!;
 const lifetime=new AbortController();
 bindDefaultFont(lifetime.signal);
 root.style.setProperty("--component-font",fontChoice().stack);
-type NativeEvents=HTMLElementEventMap&WindowEventMap&DocumentEventMap&{pointerrawupdate:PointerEvent;"mgcanvas-close-request":Event;"mgcanvas-quit-request":Event;"mgcanvas-session-ending":Event;"mgcanvas-displays-changed":Event;"mgcanvas-menu":CustomEvent<string>;"mgcanvas-project-settings-changed":Event};
+type NativeEvents=HTMLElementEventMap&WindowEventMap&DocumentEventMap&{pointerrawupdate:PointerEvent;"mgcanvas-close-request":Event;"mgcanvas-quit-request":Event;"mgcanvas-session-ending":Event;"mgcanvas-menu":CustomEvent<string>;"mgcanvas-project-settings-changed":Event};
 function listen<K extends keyof NativeEvents>(target:EventTarget|undefined|null,type:K,callback:(event:NativeEvents[K])=>void,options:boolean|AddEventListenerOptions={}){
   if(!target)return;
   const opts=typeof options==="boolean"?{capture:options}:options;
@@ -8304,7 +8304,6 @@ if(windows){
     listen(window,"storage",sync);
   }
   listen(window,"focus",checkDesktopDisplay);
-  listen(window,"mgcanvas-displays-changed",checkDesktopDisplay);
   ui.on("desktop-open-mode","change",event=>{
     const value=(event.target as HTMLSelectElement).value;
     if(value==="newWindow"||value==="reuseWindow")syncDesktopProjectSettings({key:"openMode",value});

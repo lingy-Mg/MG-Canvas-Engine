@@ -251,11 +251,73 @@ fn apply_normal_bounds(window: &Window, screen: &Screen, target: Rect) -> Result
     Ok(())
 }
 
-pub(super) fn placement(
+// Keep the original physical pixels and DPI as a pair. Neither rounding on
+// the way to another display nor a temporary work-area limit changes them.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct NormalSize {
+    pub width: u32,
+    pub height: u32,
+    pub scale: f64,
+}
+
+impl NormalSize {
+    fn fit(self, target: Rect, screen: &Screen) -> Rect {
+        let ratio = screen.anchor.scale / self.scale;
+        Rect {
+            width: pixels(self.width, ratio),
+            height: pixels(self.height, ratio),
+            ..target
+        }
+        .fit(
+            screen.area,
+            screen.anchor.scale,
+            target.overlap(screen.area) == 0,
+        )
+    }
+}
+
+pub(crate) fn recheck_display(window: Window, normal: Option<NormalSize>) -> Result<(), String> {
+    place(&window, None, true, true, normal).map(|_| ())
+}
+
+pub(super) async fn placement(
     window: Window,
     restore: Option<Bounds>,
     check: bool,
     displays_changed: bool,
+) -> Result<Option<Bounds>, String> {
+    // Serialize restore, read and focus operations with the HWND's display
+    // checks. Otherwise a stale check can resize a just-restored board.
+    let (send, receive) = tokio::sync::oneshot::channel();
+    let owner = window.clone();
+    window
+        .run_on_main_thread(move || {
+            let explicit = restore.is_some();
+            if check
+                && !displays_changed
+                && !explicit
+                && crate::desktop_shutdown::display_busy(&owner)
+            {
+                // A focus change must not race a drag or a pending native check.
+                let _ = send.send(Ok(None));
+                return;
+            }
+            let result = place(&owner, restore, check, displays_changed, None);
+            if explicit && result.is_ok() {
+                crate::desktop_shutdown::reset_normal_size(&owner);
+            }
+            let _ = send.send(result);
+        })
+        .map_err(|e| e.to_string())?;
+    receive.await.map_err(|e| e.to_string())?
+}
+
+fn place(
+    window: &Window,
+    restore: Option<Bounds>,
+    check: bool,
+    displays_changed: bool,
+    normal: Option<NormalSize>,
 ) -> Result<Option<Bounds>, String> {
     // Do not store a transient fullscreen rectangle or resize it to the work area.
     if window.is_fullscreen().map_err(|e| e.to_string())? {
@@ -329,9 +391,14 @@ pub(super) fn placement(
         // WM_DPICHANGED. Its dimensions are still in the window's own DPI.
         snapshot.scale = window.scale_factor().ok().or(snapshot.scale);
     }
-    // A visible live window already has the target DPI, so this only clamps
-    // it. Conversion is needed for saved or still-disconnected rectangles.
-    let (screen, target) = restore.as_ref().unwrap_or(&snapshot).target(&screens);
+    // Follow the current position chosen by Windows. Reconnecting a display
+    // must not pull the user's active window back onto it.
+    let (screen, target) = if let Some(size) = normal {
+        let screen = screen_for(&screens, current);
+        (screen, size.fit(current, screen))
+    } else {
+        restore.as_ref().unwrap_or(&snapshot).target(&screens)
+    };
     if (restore.is_some() && (target != current || minimized))
         || (check
             && !minimized
@@ -347,7 +414,7 @@ pub(super) fn placement(
         if maximized || (minimized && current.maximized) {
             window.unmaximize().map_err(|e| e.to_string())?;
         }
-        apply_normal_bounds(&window, screen, target)?;
+        apply_normal_bounds(window, screen, target)?;
         if target.maximized {
             window.maximize().map_err(|e| e.to_string())?;
         }
@@ -435,6 +502,75 @@ mod tests {
             display("unplugged", old, 2.0),
         ];
         assert_eq!(saved.target(&reconnected).1, saved.rect);
+    }
+
+    #[test]
+    fn live_hotplug_never_reuses_a_clamped_or_rounded_size() {
+        // Odd physical dimensions expose a one-pixel drift in a 150% → 100%
+        // → 150% chain even without a small intermediate work area.
+        let desired = NormalSize {
+            width: 1447,
+            height: 943,
+            scale: 1.5,
+        };
+        let main = display("main", rect(48, 0, 1280, 720), 1.0);
+        let side = display("side", rect(-2560, -360, 2560, 1400), 1.5);
+        let small = display("small", rect(1920, 50, 900, 1100), 2.0);
+        let original = rect(-2440, -290, 1447, 943);
+        let mut window = original;
+        for _ in 0..100 {
+            // The old position is now entirely off the remaining display.
+            window = desired.fit(window, &main);
+            assert_eq!(window, rect(205, 45, 965, 629));
+            // A reconnect by itself must leave an already visible HWND alone.
+            assert_eq!(desired.fit(window, &main), window);
+            // Windows moves the window to a very narrow high-DPI display,
+            // then back to its original location with a temporary smaller size.
+            window = desired.fit(
+                Rect {
+                    x: 2400,
+                    y: 510,
+                    ..window
+                },
+                &small,
+            );
+            assert_eq!(window, small.area);
+            window = desired.fit(
+                Rect {
+                    x: original.x,
+                    y: original.y,
+                    ..window
+                },
+                &side,
+            );
+            assert_eq!(window, original);
+        }
+    }
+
+    #[test]
+    fn live_mixed_dpi_uses_one_reference_even_after_repeated_os_resizes() {
+        let scales = [1.0, 1.25, 1.5, 1.75, 2.0];
+        for from in scales {
+            let desired = NormalSize {
+                width: 1187,
+                height: 893,
+                scale: from,
+            };
+            for to in scales {
+                let screen = display("screen", rect(-2700, -180, 2700, 2000), to);
+                let mut actual = rect(-118, -400, 1700, 1100);
+                for _ in 0..20 {
+                    actual = desired.fit(actual, &screen);
+                    assert_eq!(actual.width, (1187.0 * to / from).round() as u32);
+                    assert_eq!(actual.height, (893.0 * to / from).round() as u32);
+                    assert_eq!(
+                        actual.overlap(screen.area),
+                        actual.width as u64 * actual.height as u64
+                    );
+                    assert_eq!(desired.fit(actual, &screen), actual);
+                }
+            }
+        }
     }
 
     #[test]

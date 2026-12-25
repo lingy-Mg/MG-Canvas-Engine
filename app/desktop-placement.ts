@@ -149,15 +149,6 @@ export async function restoreDesktop(opening=false):Promise<BoardView|undefined>
     return local?.view;
   }catch{return undefined;}
 }
-// A single transition can deliver several DPI, work area and display messages.
-// Wait for the final native rectangle, including any automatic DPI adjustment.
-let checkTimer:number|undefined;
-export function checkDesktopDisplay(event:Event){
-  if(event.type==="mgcanvas-displays-changed"){
-    window.clearTimeout(checkTimer);
-    checkTimer=window.setTimeout(()=>{
-      checkTimer=undefined;
-      void placement(undefined,true,true).catch(()=>{});
-    },120);
-  }else if(checkTimer===undefined)void placement(undefined,true).catch(()=>{});
-}
+// Display changes are handled by the native window even while WebView2 is
+// throttled in the background. Focus only has to rescue an unreachable title.
+export function checkDesktopDisplay(){void placement(undefined,true).catch(()=>{});}

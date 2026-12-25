@@ -129,7 +129,7 @@ def verify_display_restore(pid, page, geometry):
     user.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int,
                                   ctypes.c_int, ctypes.c_int, ctypes.c_uint]
     user.ShowWindowAsync.argtypes = [wintypes.HWND, ctypes.c_int]
-    user.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+    user.PostMessageW.argtypes = user.SendMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
     user.IsIconic.argtypes = user.IsZoomed.argtypes = [wintypes.HWND]
     # A display change while a drag is in progress should be handled exactly
     # after it ends. The synthetic messages carry no pointers or DPI payload.
@@ -144,15 +144,19 @@ def verify_display_restore(pid, page, geometry):
     finally:
         assert user.PostMessageW(hwnd, 0x0232, 0, 0)  # WM_EXITSIZEMOVE
     wait_for(lambda: geometry(page)["bounds"]["x"] >= 0)
-    for show, is_parked in [(3, user.IsZoomed), (6, user.IsIconic)]:
+    for show, is_parked, notify_before in [(3, user.IsZoomed, False), (6, user.IsIconic, False),
+                                           (3, user.IsZoomed, True), (6, user.IsIconic, True)]:
         # Leave most of the title visible on the primary display. A simple
         # focus check cannot fix this, so restoration must recheck the work area.
         assert user.SetWindowPos(hwnd, None, -140, 100, 0, 0, 0x15)
         wait_for(lambda: geometry(page)["bounds"]["x"] < 0)
+        if notify_before:
+            user.SendMessageW(hwnd, 0x007E, 32, 0)  # Before minimizing, but the check runs afterwards.
         assert user.ShowWindowAsync(hwnd, show)
         wait_for(lambda: is_parked(hwnd))
-        assert user.PostMessageW(hwnd, 0x007E, 32, 0)  # WM_DISPLAYCHANGE
-        page.wait_for_timeout(150)
+        if not notify_before:
+            assert user.PostMessageW(hwnd, 0x007E, 32, 0)
+        page.wait_for_timeout(250)
         assert is_parked(hwnd)
         assert user.ShowWindowAsync(hwnd, 9)  # SW_RESTORE
         wait_for(lambda: not is_parked(hwnd))
@@ -189,7 +193,96 @@ def monitor_work_areas():
     return [area[1:] for area in sorted(areas)]
 
 
-def verify_monitor_placement(page, geometry):
+def verify_live_display_cycles(pid, page, geometry, areas, displays):
+    """Exercise real HWND moves under simulated disconnect/reconnect notifications."""
+    hwnd, = visible_workbenches(pid)
+    user = ctypes.WinDLL("user32", use_last_error=True)
+    user.SetThreadDpiAwarenessContext.argtypes = [wintypes.HANDLE]
+    user.SetThreadDpiAwarenessContext.restype = wintypes.HANDLE
+    user.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int,
+                                  ctypes.c_int, ctypes.c_int, ctypes.c_uint]
+    user.SendMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+    user.SendMessageW.restype = wintypes.LPARAM
+
+    def notify():
+        for _ in range(5):
+            user.SendMessageW(hwnd, 0x007E, 32, 0)  # WM_DISPLAYCHANGE
+
+    def move(x, y, width, height):
+        old = user.SetThreadDpiAwarenessContext(-4)
+        try:
+            assert user.SetWindowPos(hwnd, None, x, y, width, height, 0x14)  # no activate or z-order change
+        finally:
+            if old:
+                user.SetThreadDpiAwarenessContext(old)
+
+    def dimensions(b):
+        return b["width"], b["height"]
+
+    def check(index, original):
+        x, y, w, h = areas[index]
+        ratio = displays[index]["scale"] / original["scale"]
+        width, height = dimensions(original)
+        expected = min(w, int(width*ratio+0.5)), min(h, int(height*ratio+0.5))
+
+        def settled():
+            b = geometry(page)["bounds"]
+            return (b and b["display"] == displays[index]["display"] and dimensions(b) == expected
+                    and x <= b["x"] <= x+w-b["width"] and y <= b["y"] <= y+h-b["height"] and b)
+        try:
+            return wait_for(settled, timeout=4)
+        except AssertionError as error:
+            raise AssertionError(index, areas[index], expected, geometry(page)["bounds"]) from error
+
+    x, y, w, h = areas[0]
+    geometry(page, dict(x=x+32, y=y+30, width=931, height=617, maximized=False))
+    original = geometry(page)["bounds"]
+    width, height = dimensions(original)
+    # Windows can move the HWND after the first check without another event.
+    notify()
+    page.wait_for_timeout(260)
+    offscreen = min(a[0] for a in areas) - 2*width - 500
+    move(offscreen, y, width+89, height+55)
+    check(0, original)
+    page.wait_for_timeout(850)
+    # A relocation can arrive after both checks. No new message or focus
+    # change is sent here. A fully hidden window still needs to be rescued.
+    move(offscreen, y, width+120, height-10)
+    check(0, original)
+    for cycle in range(12):
+        # Introduce spurious size changes in both directions. An implementation
+        # that chains conversions or trusts the last transient size will drift.
+        index = 1 + cycle % (len(areas)-1) if len(areas) > 1 else 0
+        notify()
+        move(areas[index][0]+14, areas[index][1]+18, width-23, height+31)
+        check(index, original)
+        if cycle % 4 == 0:
+            page.wait_for_timeout(790)
+        notify()
+        move(offscreen, y, width+71, height-17)
+        check(0, original)
+    # A reconnect while the user stays on the main screen must not pull the
+    # window away. A new board placement also supersedes pending verification.
+    settled = geometry(page)["bounds"]
+    notify()
+    page.wait_for_timeout(250)
+    assert geometry(page)["bounds"] == settled
+    geometry(page, dict(x=x+11, y=y+24, width=min(w, width+107), height=min(h, height+67), maximized=False))
+    changed = geometry(page)["bounds"]
+    page.wait_for_timeout(780)
+    assert geometry(page)["bounds"] == changed
+    # Resize the HWND outside any display transition. Its new size must
+    # become the reference for the next cycle.
+    move(x+13, y+31, min(w, width+41), min(h, height+29))
+    manual = geometry(page)["bounds"]
+    notify()
+    move(offscreen, y, width, height)
+    check(0, manual)
+    assert visible_workbenches(pid) == {hwnd}
+    print("Verified 12 live display cycles on one HWND, late relocation, no size drift, and override.")
+
+
+def verify_monitor_placement(pid, page, geometry):
     areas = monitor_work_areas()
     ids = set()
     displays = []
@@ -215,6 +308,8 @@ def verify_monitor_placement(page, geometry):
         assert restore(actual) == actual
         displays.append(actual)
         print("Verified monitor", area, "scale", d["scale"])
+
+    verify_live_display_cycles(pid, page, geometry, areas, displays)
 
     # Simulate a missing monitor even though its old location still overlaps
     # a real display. No physical monitor is disabled by this test.
@@ -651,12 +746,21 @@ def verify(cli, gui, work, persistence_only=False, placement_only=False):
                 expect(main.locator("#fullscreen")).to_have_attribute("aria-pressed", "true")
                 wait_for(lambda: geometry(main)["bounds"] is None)
                 fullscreen = main.evaluate("[innerWidth, innerHeight]")
+                hwnd, = visible_workbenches(running.pid)
+                user = ctypes.WinDLL("user32")
+                user.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+                for _ in range(4):
+                    assert user.PostMessageW(hwnd, 0x007E, 32, 0)
+                main.wait_for_timeout(250)
+                assert main.evaluate("[innerWidth, innerHeight]") == fullscreen
                 assert launch(second).wait(timeout=20) == 0
                 assert geometry(main) == {"bounds": None, "key": key}
                 assert main.evaluate("[innerWidth, innerHeight]") == fullscreen
                 main.locator("#canvas").press("F11")
                 expect(main.locator("#fullscreen")).to_have_attribute("aria-pressed", "false")
                 wait_for(lambda: geometry(main)["bounds"] == normal)
+                main.wait_for_timeout(750)
+                assert geometry(main)["bounds"] == normal
                 main.locator("#canvas").press("F11")
                 expect(main.locator("#fullscreen")).to_have_attribute("aria-pressed", "true")
                 wait_for(lambda: geometry(main)["bounds"] is None)
@@ -678,7 +782,7 @@ def verify(cli, gui, work, persistence_only=False, placement_only=False):
                 with ZipFile(second) as archive:
                     assert json.loads(archive.read("board.json"))["view"]["zoom"] == 1.25
                 running, main = open_board(third)
-                target = verify_monitor_placement(main, geometry)
+                target = verify_monitor_placement(running.pid, main, geometry)
                 stored_key = "mgcanvas.restore.v1." + geometry(main)["key"]
                 finish(running, main)
 

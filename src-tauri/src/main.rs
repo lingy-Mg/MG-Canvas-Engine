@@ -41,7 +41,7 @@ mod macos;
 
 #[cfg(windows)]
 mod workbench {
-    mod placement;
+    pub(crate) mod placement;
     mod standby;
     mod tray;
 
@@ -396,7 +396,7 @@ mod workbench {
         };
         let bounds = placement::placement(
             webview.window(), restore, check, displays_changed.unwrap_or(false),
-        )?;
+        ).await?;
         Ok(json!({"key": key, "bounds": bounds}))
     }
 
