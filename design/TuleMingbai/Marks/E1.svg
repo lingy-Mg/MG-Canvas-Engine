@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="768" height="768" viewBox="0 0 256 256">
+<defs>
+<linearGradient id="c0" gradientUnits="userSpaceOnUse" x1="53" y1="32" x2="192" y2="223"><stop offset="0.0" stop-color="#FFB127"/><stop offset="0.333" stop-color="#FF7B09"/><stop offset="0.667" stop-color="#FF5900"/><stop offset="1.0" stop-color="#F64518"/></linearGradient>
+<linearGradient id="c1" gradientUnits="userSpaceOnUse" x1="0" y1="-70" x2="10" y2="68"><stop offset="0.0" stop-color="#FFFFFF"/><stop offset="0.5" stop-color="#FFFFFF"/><stop offset="1.0" stop-color="#FFEEDA"/></linearGradient>
+<linearGradient id="c2" gradientUnits="userSpaceOnUse" x1="-25" y1="-23" x2="24" y2="89"><stop offset="0.0" stop-color="#FF6D00"/><stop offset="0.5" stop-color="#DD2A07"/><stop offset="1.0" stop-color="#F03613"/></linearGradient>
+<linearGradient id="c3" gradientUnits="userSpaceOnUse" x1="-8" y1="17" x2="6" y2="44"><stop offset="0.0" stop-color="#FFAE13"/><stop offset="0.5" stop-color="#FF6200"/><stop offset="1.0" stop-color="#F53D0D"/></linearGradient>
+</defs>
+<circle cx="128" cy="128" r="115" fill="url(#c0)"/>
+<path fill="#FFFFFF" d="M16 104 C50 58 175 93 206 43 C139 -19 32 18 16 104Z" opacity=".13"/>
+<g transform="translate(124 139) rotate(-7) scale(0.935)"><path fill="url(#c2)" d="M0 -73 C57 -73 84 -49 84 -1 C84 46 54 72 1 72 Q-16 72 -31 69 Q-48 80 -68 82 C-75 83 -77 79 -74 73 Q-67 61 -65 53 Q-84 35 -84 0 C-84 -48 -56 -73 0 -73Z" />
+</g>
+<g transform="translate(124 133) rotate(-7) scale(0.935)"><path fill="url(#c1)" d="M0 -73 C57 -73 84 -49 84 -1 C84 46 54 72 1 72 Q-16 72 -31 69 Q-48 80 -68 82 C-75 83 -77 79 -74 73 Q-67 61 -65 53 Q-84 35 -84 0 C-84 -48 -56 -73 0 -73Z" />
+<path d="M-45 -17 C-45 15 -25 32 0 32 C25 32 45 15 45 -17" fill="none" stroke="#221E27" stroke-width="13" stroke-linecap="round" stroke-linejoin="round" />
+<circle cx="-45" cy="-17" r="15" fill="#221E27"/>
+<circle cx="45" cy="-17" r="15" fill="#221E27"/>
+<circle cx="0" cy="32" r="15" fill="url(#c3)"/>
+</g>
+<path d="M166 52 L174 35 M186 65 L204 54" fill="none" stroke="#FFFFFF" stroke-width="10" stroke-linecap="round" stroke-linejoin="round" />
+
+</svg>
