@@ -19,6 +19,7 @@ import {DEFAULT_SECTION_TITLE,type SectionObject} from "../core/section.ts";
 import {hitTableDivider} from "../features/table-geometry.ts";
 import {CanvasTables} from "./table-editor.ts";
 import {markdownState,pastedMarkdownTable} from "../features/markdown-format.ts";
+import {pastedJsonDocument} from "../features/json-document.ts";
 import type {MarkdownAction} from "../features/markdown-format.ts";
 import {FILE_ASSET_MIME,IMAGE_MIMES,flowLabelDefaults,isCard,isGantt,isImageAsset,isRecord} from "../core/document.ts";
 import type {CardObject} from "../core/document.ts";
@@ -29,7 +30,7 @@ import type {CardKind} from "../core/card.ts";
 import {cardPatches,commitResources} from "../features/card-resources.ts";
 import {droppedNote,fileInsertion,noteResources,type Bundle} from "./markdown-files.ts";
 import type {CardMedia} from "../core/card.ts";
-import {cardLayout,cardName,cardInk,cardOffsetAt,stickyLinkAt,stickyLinkHref,defaultStickyFill,fittedCard,isPlainSticky,newCard,newPastedSticky,withCardPaper} from "../features/card-content.ts";
+import {cardLayout,cardName,cardInk,cardOffsetAt,changeJsonView,stickyLinkAt,stickyLinkHref,defaultStickyFill,fittedCard,isPlainSticky,newCard,newPastedSticky,withCardPaper} from "../features/card-content.ts";
 import {convertTextAndSticky,textConversionLabels,textConversionTarget} from "../features/text-conversion.ts";
 import {cardCapabilities,stickyCapabilities,cardEditPan,editBoxPan,styledCard} from "./card-editor.ts";
 import {CanvasCodeCopies} from "./canvas-code-copies.ts";
@@ -528,7 +529,15 @@ const calculatorSelection=new CalculatorSelection(viewport,item=>{
   startCard(item);
   textOverlay.card?.calculator?.rename();
 },copyCode);
-const canvasCodeCopies=new CanvasCodeCopies(viewport,source=>canvasCodeCopiesActive()?copyCode(source):Promise.resolve(false));
+const jsonEditable=(id:Id)=>!editor.isLocked(id)&&!editor.groupAt(id)&&editor.isInEditingScope(id)&&!editor.isHidden(id);
+const canvasCodeCopies=new CanvasCodeCopies(viewport,source=>canvasCodeCopiesActive()?copyCode(source):Promise.resolve(false),
+  jsonEditable,(id,label,bodyStart,action)=>{
+    const item=editor.doc.objects[id];
+    if(!canvasCodeCopiesActive()||!jsonEditable(id)||!isCard(item)||item.label!==label)return;
+    const value=changeJsonView(item,bodyStart,action);
+    if(value)editor.commitEdit({label:tr("切换 JSON 视图"),patches:[{op:"putObject",value}]},editor.generation,[id]);
+    canvas.focus({preventScroll:true});
+  });
 const elementNoteBubbles=new ElementNoteBubbles(viewport,{
   shortcuts,
   open:openElementNotes,
@@ -8535,7 +8544,7 @@ function pasteTransfer(data:DataTransfer,pasteAt?:Point):boolean{
   }
   if(!pasteAt&&!files.length&&tables.paste(plain,data,canvasObject))return true;
   const markdownSource=!files.length&&!canvasObject&&data.types?.includes("text/markdown")?data.getData("text/markdown"):"";
-  const value=files.length?"":markdownSource||plain;
+  const value=files.length?"":markdownSource||plain||(data.types?.includes("application/json")?data.getData("application/json"):"");
   if(!files.length&&!canvasObject&&!value.trim())return false;
   pasteCanvasValue(value,files,contents,Boolean(markdownSource),pasteAt);
   return true;
@@ -8550,9 +8559,12 @@ function pasteCanvasValue(value:string,files:File[],{payload,rows,fragment}:Canv
   const target=!pasteAt&&(fragment?.topic||rows)?singleTopicSelection():undefined;
   if(fragment&&target){pasteAsChild(fragment,target);return;}
   let normalized=normalizeBreaks(value);
-  if(!files.length&&!fragment&&!rows){
-    const table=markdown?undefined:pastedMarkdownTable(normalized);
-    if(table!==undefined){normalized=table;markdown=true;}
+  const textOnly=!files.length&&!fragment&&!rows;
+  const json=textOnly?pastedJsonDocument(normalized):undefined;
+  if(textOnly){
+    if(json===null){clipboardStatus(tr("格式化后的 JSON 超过文档长度上限，请分段粘贴。"),true);return;}
+    const source=json??(markdown?undefined:pastedMarkdownTable(normalized));
+    if(source!==undefined){normalized=source;markdown=true;}
     const limit=markdown?MAX_CARD_TEXT:MAX_TEXT_LENGTH;
     if(normalized.length>limit){
       savedHint=tr("文字过长：最多 ")+limit+tr(" 个字符。");updateStatus();return;
@@ -8578,7 +8590,10 @@ function pasteCanvasValue(value:string,files:File[],{payload,rows,fragment}:Canv
   }else{
     const card=markdown?newCard("markdown",at,normalized):newPastedSticky(at,normalized);
     const name=cardName(card.content.kind);
-    if(editor.commitEdit({label:tr("粘贴")+name,patches:[{op:"putObject",value:card}]},generation,[card.id]))clipboardStatus(tr("已粘贴")+name);
+    if(editor.commitEdit({label:tr("粘贴")+name,patches:[{op:"putObject",value:card}]},generation,[card.id])){
+      if(json)revealCanvasBox({...card,height:Math.min(card.height,Math.max(120,(height-140)/editor.camera.zoom))});
+      clipboardStatus(tr("已粘贴")+name);
+    }
   }
 }
 async function createProjectWindow(withPractice=false){

@@ -230,9 +230,9 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
     if (object.kind === "shape") {
       if(isCard(object)){
         const layout=cardLayout(object);
-        // Local formula settings can change the required height. Expand only
-        // the projected paper, without editing the shared document.
-        const paper=(layout.hasMath||layout.media)&&layout.height>object.height?{...object,height:layout.height}:object;
+        // Older documents may not have reserved room for rich previews.
+        // Expand only the projected paper, without editing the shared document.
+        const paper=(layout.hasMath||layout.media||layout.hasJson)&&layout.height>object.height?{...object,height:layout.height}:object;
         box(paper,paper.shape,paper.cornerRadius,paper.fill,paper.stroke,paper.strokeWidth);
         items.push({kind:"cardText",box:paper,layout});
         for(const m of layout.media??[]){

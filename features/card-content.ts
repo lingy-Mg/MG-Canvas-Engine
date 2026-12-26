@@ -1,6 +1,8 @@
 import {bindMedia,mediaSize,type BoundRef} from "./markdown-media.ts";
 import {MAX_CARD_TEXT} from "../core/card.ts";
 import {calculatorLayout} from "./calculator-layout.ts";
+import {layoutJsonBlock,type JsonControls} from "./json-layout.ts";
+import {jsonViewSource,type JsonAction} from "./json-document.ts";
 import type {CardKind,CardStyle} from "../core/card.ts";
 import type {CardObject} from "../core/document.ts";
 import {gridPoint} from "../core/geometry.ts";
@@ -236,10 +238,10 @@ export function runFont(style:CardStyle,block:CardBlock,run:Inline){
 }
 export type CardGlyphs=Readonly<{color?:string;result?:string;text:string;at:number;marker?:true;x:number;baseline:number;width:number;font:string;size:number;link?:string;autoLink?:true;strike?:boolean;underline?:boolean;formula?:Formula}>;
 type Band=Readonly<{x:number;y:number;width:number;height:number}>&(
-  Readonly<{kind:"quote"|"rule"|"leader"}>|Readonly<{kind:"icon";path:string}>|Readonly<{kind:"code";bodyStart:number;bodyEnd:number;rightPadding:number}>
+  Readonly<{kind:"quote"|"rule"|"leader"}>|Readonly<{kind:"icon";path:string}>|Readonly<{kind:"code";bodyStart:number;bodyEnd:number;rightPadding:number;json?:JsonControls}>
 );
 export type MediaBox=BoundRef&{x:number;y:number;width:number;height:number;image:boolean};
-export type CardLayout=Readonly<{media?:readonly MediaBox[];glyphs:readonly CardGlyphs[];bands:readonly Band[];height:number;hasMath?:true;blocks:readonly {start:number;top:number;bottom:number}[]}>;
+export type CardLayout=Readonly<{media?:readonly MediaBox[];glyphs:readonly CardGlyphs[];bands:readonly Band[];height:number;hasMath?:true;hasJson?:true;blocks:readonly {start:number;top:number;bottom:number}[]}>;
 function cardMeasure(ctx:CanvasRenderingContext2D|undefined,font:string,size:number){
   if(ctx)ctx.font=font;
   const measure=ctx?(s:string)=>ctx.measureText(s).width:(s:string)=>estimatedTextWidth(s,size);
@@ -303,7 +305,7 @@ export function cardLayout(item:Pick<CardObject,"content"|"width"|"label">):Card
   }
   const pad=cardPadding(style.kind,width,style.fontSize),glyphs:CardGlyphs[]=[],bands:Band[]=[],blocks:{start:number;top:number;bottom:number}[]=[];
   const codeOutset=codeBlockOutset(pad),ascents=new Map<number,number>();
-  let y=pad,hasMath=false;
+  let y=pad,hasMath=false,hasJson=false;
   const media:MediaBox[]=[];
   for(const block of layoutBlocks(label,style)){
     const size=blockSize(block,style.fontSize),line=size*(block.kind==="heading"?1.28:cardLineHeight);
@@ -337,7 +339,13 @@ export function cardLayout(item:Pick<CardObject,"content"|"width"|"label">):Card
       y+=line;blocks.push({start:block.start,top,bottom:y});continue;
     }
     if(block.kind==="heading"&&y>pad)y+=size*.23;
-    if(block.kind==="code")y+=size*.5;
+    if(block.kind==="code"){
+      const font=runFont(style,block,{text:"",code:true});
+      const bottom=layoutJsonBlock(label,block,{x:pad-codeOutset,y:top+2,width:width-2*(pad-codeOutset)},
+        font,size,cardMeasure(ctx,font,size),glyphs,bands);
+      if(bottom!==undefined){hasJson=true;y=bottom+2;blocks.push({start:block.start,top,bottom:y});continue;}
+      y+=size*.5;
+    }
     // A level-six heading and the body share a font size but use different line boxes.
     const ascent=ascents.get(line)??blockAscent(ctx,style,block,size,line);
     ascents.set(line,ascent);
@@ -395,7 +403,8 @@ export function cardLayout(item:Pick<CardObject,"content"|"width"|"label">):Card
     if(block.kind==="quote")bands.push({kind:"quote",x:pad,y:top,width:Math.max(2,size*.15),height:y-top});
     blocks.push({start:block.start,top,bottom:y});
   }
-  const layout:CardLayout={glyphs,bands,blocks,...(media.length?{media}:{}),height:Math.ceil(y+pad),...(hasMath?{hasMath:true}:{})};
+  const layout:CardLayout={glyphs,bands,blocks,...(media.length?{media}:{}),height:Math.ceil(y+pad),
+    ...(hasMath?{hasMath:true}:{}),...(hasJson?{hasJson:true}:{})};
   cache.set(style,{label,width,context:ctx,layout,revision});return layout;
 }
 /** Editor hints use normal card wrapping and alignment without changing the object's content or size. */
@@ -478,6 +487,25 @@ export function withCardPaper(item:CardObject,fill:string):CardObject{
 }
 export function fittedCard(item:CardObject):CardObject{
   const height=Math.max(item.height,cardLayout(item).height);return height===item.height?item:{...item,height};
+}
+export function changeJsonView(item:CardObject,bodyStart:number,action:JsonAction):CardObject|undefined{
+  if(item.content.kind!=="markdown")return;
+  const layout=cardLayout(item);
+  const band=layout.bands.find(b=>b.kind==="code"&&b.bodyStart===bodyStart);
+  if(band?.kind!=="code"||!band.json)return;
+  const {json}=band;
+  if(action===json.mode||action==="table"&&!json.table||
+    typeof action==="object"&&!json.branches.some(b=>b.offset===action.toggle))return;
+  const label=jsonViewSource(item.label,json.start,bodyStart,action);
+  if(!label||label===item.label||label.length>MAX_CARD_TEXT)return;
+  const next={...item,label};
+  // Shrink auto-sized paper along with a folded tree. Respect manually enlarged paper.
+  const height=cardLayout(next).height;
+  const auto=item.height<=Math.max(initialDocumentBox.height,gridCeiling(layout.height));
+  const h=auto?Math.max(initialDocumentBox.height,gridCeiling(height)):Math.max(item.height,height);
+  if(h===item.height)return next;
+  const dy=(h-item.height)/2;
+  return {...next,height:h,at:{x:item.at.x-dy*Math.sin(item.rotation),y:item.at.y+dy*(Math.cos(item.rotation)-1)}};
 }
 // Only round a new frame. Reflow of an existing or explicitly sized card keeps its own bounds.
 function fitNewCard(item:CardObject):CardObject{

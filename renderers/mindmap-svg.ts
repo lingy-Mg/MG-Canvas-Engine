@@ -2,7 +2,8 @@ import {topicPlacement} from "../scene/topic-placement.ts";
 import {DEFAULT_SHAPE_STROKE} from "../core/document.ts";
 import type {Box,Point,Rect} from "../core/geometry.ts";
 import {fontChoice,standaloneFont,topicMeasureContext} from "../platform/text-metrics.ts";
-import {canvasThemes,standaloneInk} from "../platform/theme.ts";
+import {canvasThemes,contrastInk,standaloneInk} from "../platform/theme.ts";
+import {darkJsonInk} from "../features/json-layout.ts";
 import {cardInk} from "../features/card-content.ts";
 import {inkSegmentHull,type InkPoint} from "../features/ink.ts";
 import {highlightDashes} from "../features/print-highlight.ts";
@@ -177,6 +178,8 @@ function svgInk({points,color,highlighter,nib}:Extract<Primitive,{kind:"ink"}>,g
 
 function svgCard({box,layout,mark,bullet}:Extract<PaintedItem,{kind:"cardText"}>,context:CanvasRenderingContext2D,pen?:DrawingPen,ink?:string,print=false){
   const parts:string[]=[];
+  const baseInk=ink??cardInk(box,"light");
+  const darkPaper=layout.hasJson&&contrastInk(baseInk)==="#000";
   const stack=lettering(pen,box.content.fontFamily);
   if(mark)parts.push(svgMark(mark));
   for(const b of layout.bands){
@@ -214,14 +217,15 @@ function svgCard({box,layout,mark,bullet}:Extract<PaintedItem,{kind:"cardText"}>
     const face=letteredFont(font,stack);
     if(face!==font)context.font=face;
     const fit=face!==font&&context.measureText(text).width>width?` textLength="${width}" lengthAdjust="spacingAndGlyphs"`:"";
-    const color=runColor&&!ink?` fill="${paint(runColor)}"`:bullet&&marker&&text==="●"?` fill="${paint(bullet)}"`:"";
+    const tone=runColor&&!ink&&!(layout.hasJson&&box.content.color)?(darkPaper?darkJsonInk[runColor]:runColor):undefined;
+    const color=tone?` fill="${paint(tone)}"`:bullet&&marker&&text==="●"?` fill="${paint(bullet)}"`:"";
     parts.push(`<text x="${x}" y="${y}" style="font:${svgText(face)}"${color}${fit}>${svgText(text)}</text>`);
     const thickness=Math.max(1,size/16);
     if(link||underline)parts.push(rect(x,y+thickness,width,thickness));
     if(strike)parts.push(rect(x,y-size*.32,width,thickness));
   }
   if(print&&baseline!==undefined)parts.push("</g>");
-  return `<g color="${svgText(ink??cardInk(box,"light"))}" fill="currentColor" text-anchor="start">${parts.join("")}</g>`;
+  return `<g color="${svgText(baseInk)}" fill="currentColor" text-anchor="start">${parts.join("")}</g>`;
 }
 
 function svgTextBlock(item:Extract<PaintedItem,{kind:"textBlock"}>,context:CanvasRenderingContext2D,pen?:DrawingPen,print=false,view?:Rect,mm=1){

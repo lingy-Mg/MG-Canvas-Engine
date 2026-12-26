@@ -430,6 +430,49 @@ def verify(page):
         rich.press("Escape")
         undo()
 
+    bounds = canvas.bounding_box()
+    page.mouse.move(bounds["x"] + 85, bounds["y"] + 128)
+    source = '{"order":90071992547409931,"items":[{"name":"钢笔","qty":2},{"name":"墨水","qty":1}]}'
+    pretty = json.dumps(json.loads(source), ensure_ascii=False, indent=2)
+    assert paste(source)
+    document = new_item()
+    assert document["content"]["kind"] == "markdown" and document["label"] == f"\x60\x60\x60json\n{pretty}\n\x60\x60\x60"
+    views = page.get_by_role("group", name="JSON 视图", exact=True)
+    expect(views.get_by_role("button", name="格式化")).to_have_attribute("aria-pressed", "true")
+    views.get_by_role("button", name="树形").click()
+    branches = page.locator(".json-branch")
+    expect(branches).to_have_count(4)
+    branches.nth(1).click()
+    expect(branches).to_have_count(2)
+    folded = new_item()
+    assert folded["height"] < document["height"]
+    page.locator(".canvas-code-copies .code-copy").click()
+    expect(status).to_contain_text("已复制代码")
+    assert page.evaluate("qaClipboardText") == pretty
+    views.get_by_role("button", name="表格", exact=True).click()
+    expect(branches).to_have_count(0)
+    table_view = new_item()
+    assert table_view["id"] == document["id"] and table_view["label"].endswith(pretty + "\n\x60\x60\x60")
+    history_action(page, "undo")
+    expect(branches.nth(1)).to_have_attribute("aria-expanded", "false")
+    assert new_item() == folded
+    history_action(page, "redo")
+    expect(views.get_by_role("button", name="表格", exact=True)).to_have_attribute("aria-pressed", "true")
+    canvas.press("F2")
+    rich = page.get_by_role("textbox", name="Markdown 文档内容", exact=True)
+    expect(rich).to_be_focused()
+    expect(views).to_have_count(0)
+    rich.press("Escape")
+    assert new_item() == table_view
+    views.get_by_role("button", name="格式化").click()
+    assert new_item() == document
+    for _ in range(4):
+        history_action(page, "undo")
+    undo()
+    assert paste('{"missing":}')
+    assert new_item()["content"]["kind"] == "sticky" and new_item()["label"] == '{"missing":}'
+    undo()
+
     first_code = '  print("中文")  \n\n    缩进'
     second_code = "\tkeep `literal`\n\n"
     markdown = f"# Markdown 标题\n```python\n{first_code}\n```\n~~~text\n{second_code}\n~~~\n正文中有 `行内代码`"

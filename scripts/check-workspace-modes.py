@@ -192,6 +192,14 @@ def check_switch(page, desktop):
         assert pasted["content"]["kind"] == "markdown" and pasted["label"] == table
         canvas.press("Control+z")
         assert objects(page) == [row["object"] for row in initial["objects"]]
+        assert page.evaluate("qaPaste", {"plain": '[{"name":"甲"},{"name":"乙"}]'})
+        pasted = objects(page)[-1]
+        assert pasted["content"]["kind"] == "markdown" and '\n    "name": "甲"' in pasted["label"]
+        views = page.get_by_role("group", name="JSON 视图", exact=True)
+        expect(views.get_by_role("button", name="表格", exact=True)).to_be_visible()
+        canvas.press("Control+z")
+        expect(views).to_have_count(0)
+        assert objects(page) == [row["object"] for row in initial["objects"]]
     canvas.click(button="right", position={"x": 730, "y": 310})
     menu = page.locator("#arrange-menu")
     expect(menu).to_contain_text("插入图片")

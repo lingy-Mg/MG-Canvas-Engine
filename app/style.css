@@ -2584,6 +2584,15 @@ details.font-picker>summary{
   pointer-events:auto;cursor:pointer;touch-action:manipulation;user-select:none
 }
 .canvas-code-copies .code-copy{left:0;top:0}
+.json-views,.json-branch{position:absolute;top:0;left:0;padding:0;border:0;pointer-events:auto;touch-action:manipulation;user-select:none}
+.json-views{display:flex;align-items:stretch;gap:2px;padding:2px;border-radius:9px;background:color-mix(in srgb,currentColor 5%,transparent)}
+.json-views button{display:grid;place-items:center;flex:1 0 auto;min-width:0;border:0;border-radius:7px;padding:0 2px;background:transparent;font:500 13px/1 var(--workspace-font)}
+.json-views button:hover{background:color-mix(in srgb,currentColor 10%,transparent)}
+.json-views button[aria-pressed=true]{background:color-mix(in srgb,var(--brand) 22%,transparent);font-weight:700;box-shadow:inset 0 -2px var(--brand)}
+.json-views svg{width:16px;height:16px;stroke:currentColor;fill:none;stroke-linecap:round;stroke-linejoin:round;stroke-width:1.8}
+.json-branch{background:transparent;border-radius:5px}
+.json-branch:hover{background:color-mix(in srgb,var(--brand) 16%,transparent)}
+.json-branch:focus-visible,.json-views button:focus-visible{outline:2px solid var(--focus)}
 .code-copy:is(:hover,:focus-visible,[data-copied]){background:color-mix(in srgb,currentColor 12%,transparent)}
 .code-copy:focus-visible{outline:1px solid currentColor;outline-offset:1px}
 .code-copy svg{width:68%;height:68%;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;opacity:.66;pointer-events:none}

@@ -1,4 +1,5 @@
 import { canvasStroke,canvasThemes,contrastInk,contrastRatio,diagramInk,labelSurface,standaloneInk } from "../../platform/theme.ts";
+import {darkJsonInk} from "../../features/json-layout.ts";
 import type { CanvasBackground,WorkspaceTheme } from "../../platform/theme.ts";
 import { DEFAULT_SHAPE_STROKE,type ShapeObject } from "../../core/document.ts";
 import { inkPoints,inkSegmentHull,inkVersions,isHighlighter } from "../../features/ink.ts";
@@ -653,6 +654,8 @@ export class CanvasView {
       c.textAlign="left";c.textBaseline="alphabetic";
       if(item.mark){paintMark(c,item.mark);c.fillStyle=ink;}
       const stack=lettering(pen?.style,b.content.fontFamily);
+      const syntaxInk=layout.hasJson&&!b.content.color&&!colors;
+      const darkPaper=syntaxInk&&contrastInk(ink)==="#000";
       for(const run of layout.glyphs){
         if(run.size*this.detailScale<readableText)continue;
         if(run.formula){drawFormula(c,run.formula,run.x,run.baseline,run.width);continue;}
@@ -660,6 +663,7 @@ export class CanvasView {
         const font=letteredFont(run.font,stack);
         c.font=font;
         if(b.content.kind==="calculator")c.fillStyle=colors?.ink??run.color??ink;
+        else if(syntaxInk)c.fillStyle=run.color?(darkPaper?darkJsonInk[run.color]:run.color):ink;
         else if(item.bullet)c.fillStyle=run.marker&&run.text==="●"?item.bullet:ink;
         if(font!==run.font)c.fillText(run.text,run.x,baseline,run.width);
         else c.fillText(run.text,run.x,baseline);

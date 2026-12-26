@@ -3,8 +3,9 @@ import assert from "node:assert/strict";
 import {assertDocument,isCard,resolveEndpoint} from "../core/document.ts";
 import {PORT_IDS,portWorld} from "../core/geometry.ts";
 import {formatMarkdown,markdownState} from "../features/markdown-format.ts";
-import {validCardStyle} from "../core/card.ts";
-import {cardBlocks,cardInk,cardLayout,cardOffsetAt,stickyLinkAt,stickyLinkHref,defaultStickyFill,formulaFor,newCard,newFittedSticky,withCardPaper} from "../features/card-content.ts";
+import {MAX_CARD_TEXT,validCardStyle} from "../core/card.ts";
+import {cardBlocks,cardInk,cardLayout,cardOffsetAt,changeJsonView,stickyLinkAt,stickyLinkHref,defaultStickyFill,formulaFor,newCard,newFittedSticky,withCardPaper} from "../features/card-content.ts";
+import {pastedJsonDocument} from "../features/json-document.ts";
 import {captureClipboard,decodeClipboard,encodeClipboard,pasteClipboard} from "../features/clipboard.ts";
 import {free,newConnector,shapePorts} from "../features/flow.ts";
 import {AssetVault} from "../features/image-assets.ts";
@@ -12,10 +13,85 @@ import {MAX_TEXT_LENGTH} from "../features/plain-text.ts";
 import {createText} from "../features/standalone.ts";
 import {convertTextAndSticky,textConversionTarget} from "../features/text-conversion.ts";
 import {decodeProject,encodeProject} from "../platform/project.ts";
+import {encodeProjectArchive,readProjectArchive} from "../platform/project-archive.ts";
 import {buildScene} from "../scene/board.ts";
 import {EditorSession} from "../session/editor.ts";
 import {demo} from "../app/demo.ts";
 import "../platform/cli-formulas.ts";
+
+const jsonBody=(source:string)=>["\x60\x60\x60json",source,"\x60\x60\x60"].join("\n");
+test("pasting a JSON object or array only changes whitespace outside literals",()=>{
+  const data={order:"A-1024",paid:true,items:[{name:"钢笔",qty:2},{name:"墨水",qty:1}],note:"}, [ a:b ] \" \n",empty:[{},[],false,null]};
+  for(const value of [data,data.items,[[],{},true,1],{},[]]){
+    const expected=jsonBody(JSON.stringify(value,null,2));
+    assert.equal(pastedJsonDocument("\uFEFF  "+JSON.stringify(value)+" \r\n"),expected);
+    assert.equal(pastedJsonDocument(JSON.stringify(value,null,"\t")),expected);
+  }
+  const raw='{"3":900719925474099312345,"1":-0.00,"3":1.230e-4,"q":"\\u4f60\\\\\\" { [ ] }","__proto__":null}';
+  assert.equal(pastedJsonDocument(raw),jsonBody('{\n  "3": 900719925474099312345,\n  "1": -0.00,\n  "3": 1.230e-4,\n  "q": "\\u4f60\\\\\\" { [ ] }",\n  "__proto__": null\n}'));
+  for(const text of ["","null","42","false",'"string"',"[x] done","[1,]","{} {}","{\"a\":","{'a':1}","{unquoted:1}","// comment\n{}"])
+    assert.equal(pastedJsonDocument(text),undefined,text);
+  assert.equal(pastedJsonDocument("[".repeat(50000)+"]".repeat(50000)),null);
+  assert.equal(pastedJsonDocument('["'+"a".repeat(MAX_CARD_TEXT-4)+'"]'),null);
+});
+
+test("JSON views keep one source, fold branches, fit the paper, undo and reopen the selected view",async()=>{
+  const raw='{"order":"A-1024","items":[{"name":"钢笔","qty":2},{"name":"墨水","gift":true}]}';
+  const label=pastedJsonDocument(raw)!;
+  const item=newCard("markdown",{x:0,y:0},label);
+  const band=(card:typeof item)=>{
+    const b=cardLayout(card).bands.find(b=>b.kind==="code");
+    assert(b?.kind==="code"&&b.json);return b;
+  };
+  const source=(card:typeof item)=>card.label.slice(band(card).bodyStart,band(card).bodyEnd);
+  const text=(card:typeof item)=>cardLayout(card).glyphs.filter(g=>!g.marker).map(g=>g.text).join("");
+  assert.equal(text(item),source(item).replaceAll("\n",""));
+  assert.equal(band(item).json?.mode,"code");assert(band(item).json?.table);
+  assert(new Set(cardLayout(item).glyphs.map(g=>g.color)).size>=4);
+  assert.equal(changeJsonView(item,band(item).bodyStart,"code"),undefined);
+  const tree=changeJsonView(item,band(item).bodyStart,"tree")!;
+  assert.equal(band(tree).json?.mode,"tree");assert.match(text(tree),/钢笔.*墨水/);
+  const toggle={toggle:band(tree).json!.branches[1].offset};
+  const folded=changeJsonView(tree,band(tree).bodyStart,toggle)!;
+  assert.doesNotMatch(text(folded),/钢笔|墨水/);assert(folded.height<tree.height);
+  assert.deepEqual(changeJsonView(folded,band(folded).bodyStart,toggle),tree);
+  const table=changeJsonView(folded,band(folded).bodyStart,"table")!;
+  assert.equal(band(table).json?.mode,"table");
+  assert.match(text(table),/\$\.itemsnameqtygift钢笔2—墨水—true/);
+  const editor=new EditorSession(demo,{offset:{x:0,y:0},zoom:1}),vault=new AssetVault();
+  for(const value of [item,tree,folded,table]){
+    assert.equal(source(value),JSON.stringify(JSON.parse(raw),null,2));
+    assert(value.height>=cardLayout(value).height);
+    assert(editor.commitEdit({label:"JSON",patches:[{op:"putObject",value}]},editor.generation));
+  }
+  editor.undo();assert.deepEqual(editor.doc.objects[item.id],folded);
+  editor.redo();assert.deepEqual(editor.doc.objects[item.id],table);
+  const archive=await encodeProjectArchive(editor.doc,vault);
+  for(const project of [await readProjectArchive(archive),decodeProject(encodeProject(editor.doc,vault))]){
+    const reopened=project.document.objects[item.id];assert(isCard(reopened));
+    assert.deepEqual(cardLayout(reopened),cardLayout(table));
+    assert.deepEqual(changeJsonView(reopened,band(reopened).bodyStart,"code"),item);
+  }
+});
+
+test("JSON controls are scoped to valid fences, support nested record sets and wrap narrow cells",()=>{
+  const list=JSON.stringify({"other list":[{"a":"汉字😀".repeat(33),"b":null}],"details":{"rows":[{"nested":{"x":[1,2]}}]}});
+  const label=["# 标题",jsonBody("not JSON"),jsonBody('{"x":1}'),jsonBody(list),"结尾"].join("\n");
+  const item=newCard("markdown",{x:1,y:2},label,undefined,168);
+  const blocks=cardBlocks(label);
+  assert.equal(changeJsonView(item,blocks[1].bodyStart,"tree"),undefined);
+  assert.equal(changeJsonView(item,blocks[2].bodyStart,"table"),undefined);
+  const next=changeJsonView(item,blocks[3].bodyStart,"table")!;
+  assert(next.label.startsWith(label.slice(0,blocks[3].start)));
+  const {glyphs}=cardLayout(next),text=glyphs.map(g=>g.text).join("");
+  assert(text.includes('$["other list"]')&&text.includes("$.details.rows"));
+  assert(text.includes("汉字😀".repeat(33))&&text.includes('{"x":[1,2]}'));
+  for(const g of glyphs)assert(g.x>=0&&g.x+g.width<=next.width&&g.baseline<next.height,g.text);
+  for(const text of ['[1,2,3]','[{"a":1,"a":2}]','[null,{"a":1}]']){
+    const card=newCard("markdown",item.at,jsonBody(text));
+    assert.equal(changeJsonView(card,cardBlocks(card.label)[0].bodyStart,"table"),undefined);
+  }
+});
 
 test("card wrapping fits mixed Chinese and shortcut keys as a line, keeping source offsets",()=>{
   for(const kind of ["sticky","markdown"] as const)for(const shortcut of ["（T）","(V)"]){
