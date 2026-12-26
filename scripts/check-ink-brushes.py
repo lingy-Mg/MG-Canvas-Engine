@@ -28,12 +28,21 @@ def check_laser(page):
     trail = page.locator("#ink-laser-trail")
     paths = trail.locator("path")
     before = workspace.read(page)
+
+    def check_spot(x, y):
+        expect(dot).to_be_visible()
+        box = dot.bounding_box()
+        assert (box["x"] + box["width"]/2, box["y"] + box["height"]/2) == (x, y), box
+        assert "radial-gradient" in dot.evaluate("e=>getComputedStyle(e).backgroundImage")
+        assert page.locator("#canvas").evaluate("e=>getComputedStyle(e).cursor") == "none"
+
     page.mouse.move(300, 340)
-    expect(dot).to_be_visible()
-    assert dot.bounding_box() == dict(x=298, y=338, width=4, height=4)
-    assert dot.evaluate("e=>getComputedStyle(e).boxShadow") == "none"
+    check_spot(300, 340)
     expect(trail).to_have_count(0)
     page.mouse.down()
+    assert dot.bounding_box() == dict(x=298, y=338, width=4, height=4)
+    assert dot.evaluate("e=>getComputedStyle(e).backgroundImage") == "none"
+    assert dot.evaluate("e=>getComputedStyle(e).boxShadow") == "none"
     page.wait_for_timeout(180)  # The stationary press must fall outside the moving tail.
     for i in range(50):
         page.mouse.move(300+(i+1)*12, 340-75*math.sin((i+1)*math.pi/25))
@@ -44,17 +53,23 @@ def check_laser(page):
       return r && r.x>300 && Math.abs(r.right-902)<1;
     }""")
     assert paths.evaluate("e=>getComputedStyle(e).fill") == "rgb(204, 0, 0)"
+    assert dot.evaluate("e=>getComputedStyle(e).backgroundImage") == "none"
     page.screenshot(path=shots / "laser.png")
     page.mouse.up()
-    expect(dot).to_be_hidden()
+    check_spot(900, 340)
     page.mouse.move(840, 490)
+    check_spot(840, 490)
     page.mouse.down()
     page.mouse.move(1000, 490, steps=6)
     page.mouse.up()
     expect(paths).to_have_count(2)
     page.screenshot(path=shots / "laser-end.png")
     expect(trail).to_have_count(0, timeout=1800)
+    check_spot(1000, 490)
+    page.mouse.move(40, 30)
+    expect(dot).to_be_hidden()
     page.mouse.move(400, 200)
+    check_spot(400, 200)
     session = page.context.new_cdp_session(page)
     touch(session, "Start", (650, 315))
     expect(trail).to_have_count(0)
@@ -74,6 +89,7 @@ def check_laser(page):
     page.locator("#tool-ink").click()
     page.locator("#ink-laser").click()
     page.mouse.click(500, 350)
+    check_spot(500, 350)
     expect(trail).to_have_count(0)
     after = workspace.read(page)
     assert before["revision"] == after["revision"] and before["objects"] == after["objects"]

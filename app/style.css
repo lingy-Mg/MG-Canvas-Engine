@@ -1581,6 +1581,12 @@ input.desktop-file-name{width:280px;user-select:text;background:var(--surface);b
 :root[data-workspace-theme=dark] :is(#ink-laser-trail,#ink-laser-dot){color:#ff5252}
 #ink-laser-trail{width:100%;height:100%;overflow:hidden;stroke-linejoin:round;stroke-linecap:round}
 #ink-laser-dot{width:4px;height:4px;margin:-2px;border-radius:50%;z-index:2;background:currentColor}
+#ink-laser-dot[data-hover]{
+  width:24px;height:24px;margin:-12px;
+  background:radial-gradient(circle closest-side,
+    #fffaf5 0 1px,#ffb6a6 1.5px,#ff2b21 2.2px,#f90004 3px,
+    #ff000080 3.8px,#ff000030 5.5px,#ff00000e 8px,#ff000000 100%)
+}
 #viewport:has(>:is(#ink-eraser-ring,#ink-laser-dot):not([hidden])) #canvas{cursor:none!important}
 .ink-swatch,.ink-custom{position:relative;display:inline-grid;place-items:center;width:var(--toolbar-control-height);height:var(--toolbar-control-height);padding:0;border:0;border-radius:var(--toolbar-control-radius);background:transparent;flex:none}
 .ink-swatch:hover,.ink-custom:hover{background:var(--hover)}

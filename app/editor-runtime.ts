@@ -3626,8 +3626,11 @@ function timelineAt(screen:Point,touch=false){
 function paintInkCursor(){
   const active=ink.eraserPreview;
   const hover=inkArmed&&!ink.drawing&&!rightPress&&!textOverlay.active&&!reopening?inkHover:undefined;
-  const tip=ink.laserTip??(inkTools.laser?hover:undefined);
-  if(tip)laserDot.style.transform="translate3d("+tip.x+"px,"+tip.y+"px,0)";
+  const contact=ink.laserTip,tip=contact??(inkTools.laser?hover:undefined);
+  if(tip){
+    laserDot.toggleAttribute("data-hover",!contact);
+    laserDot.style.transform="translate3d("+tip.x+"px,"+tip.y+"px,0)";
+  }
   if(laserDot.hidden===!!tip)laserDot.hidden=!tip;
   const at=active?.at??(inkTools.eraser?hover:undefined);
   if(!at){if(!eraserRing.hidden)eraserRing.hidden=true;return;}
@@ -3670,7 +3673,7 @@ function applyInkActions(actions:readonly InkAction[]){
     }else if(action.kind==="laser-motion"){
       laser.move(action.points);
     }else if(action.kind==="laser-start"||action.kind==="laser-cancel"||action.kind==="laser-end"){
-      if(action.kind==="laser-end"){laser.end();inkHover=undefined;}
+      if(action.kind==="laser-end")laser.end();
       if(action.kind==="laser-cancel")laser.cancel();
       update=true;
     }else if(action.kind==="stroke-start"||action.kind==="stroke-update"){
