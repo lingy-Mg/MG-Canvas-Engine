@@ -2460,17 +2460,20 @@ def verify_snap_feedback(context, url):
               if(orange ? bytes[i]>bytes[i+1]+65 && bytes[i+2]<85 :
                  bytes[i]<120 && bytes[i+1]<120 && bytes[i+2]<145)total++;
             }
-            return total;
+            return total/(r*r);
           }
-          if(locked)return count(188,80,0,0,7,true)>12 && count(460,80,0,0,7,true)<4;
-          return count(858,335,24,0,10,false)>125 && count(858,163,24,0,10,false)<4;
+          // Keep the sample clear of the opposite grip across the 12px gap,
+          // even when a fractional device scale rounds the sample outwards.
+          if(locked)return count(188,80,0,0,6,true)>12 && count(460,80,0,0,6,true)<4;
+          // Both 18-unit gaps need a badge at the same horizontal offset.
+          return [163,335].every(y=>count(858,y,24,0,10,false)>125);
         }""", arg={"locked": locked, "view": view})
         page.mouse.up()
         assert read()["objects"][0]["object"]["at"] == (dict(x=188, y=80) if locked else dict(x=220, y=344))
         canvas.press("Control+z")
         assert read()["objects"][0]["object"]["at"] == start
         page.close()
-    print("Verified grips on constrained drag, one external tiny-gap label and matching drop/undo.")
+    print("Verified grips on constrained drag, both external tiny-gap labels and matching drop/undo.")
 
 
 def verify_topic_wrapping(context, url):

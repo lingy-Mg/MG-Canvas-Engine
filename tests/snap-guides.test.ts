@@ -22,22 +22,45 @@ function paint(guides:SnapGuide[],ui=space,theme:"light"|"dark"="light"){
   return {labels,dashes};
 }
 
-test("small gap labels appear once, flip away from panels and follow light and dark themes",()=>{
+test("every equal gap has its own number, including short rulers in both themes and directions",()=>{
   for(const axis of ["x","y"] as const)for(const theme of ["light","dark"] as const){
     const cross=axis==="x"?"y":"x";
     for(const length of [1,2,8,12,18]){
       const guides=gutters(axis,length);
       const {labels}=paint(guides,space,theme);
-      assert.equal(labels.length,1);
-      assert.equal(labels[0].text,String(length));assert.equal(labels[0].color,canvasThemes[theme].bg);
-      assert(labels[0][cross]>320);assert.equal(labels[0][axis],100+length/2);
+      const centers=[100+length/2,225+length/2];
+      assert.deepEqual(labels.map(l=>l[axis]),centers);
+      assert(labels.every(l=>l.text===String(length)&&l.color===canvasThemes[theme].bg));
+      assert(labels[0][cross]>320);assert.equal(labels[0][cross],labels[1][cross]);
       const panel=axis==="x"?{top:322,left:0,bottom:400,right:520}:{left:322,top:0,right:520,bottom:400};
       const flipped=paint(guides,{...space,occlusions:[panel]},theme).labels;
-      assert.equal(flipped.length,1);assert(flipped[0][cross]<60);
+      assert.deepEqual(flipped.map(l=>l[axis]),centers);
+      assert(flipped.every(l=>l[cross]<60));
     }
     assert.equal(paint(gutters(axis,88)).labels.length,2);
     assert.equal(paint(gutters(axis,12),{...space,occlusions:[space]}).labels.length,0);
   }
+});
+
+test("a repeated value may need a different label position for each gap",()=>{
+  const guides=gutters("y",18);
+  const right={left:322,top:80,right:520,bottom:130},left={left:0,top:210,right:58,bottom:260};
+  const {labels}=paint(guides,{...space,occlusions:[right,left]});
+  assert.deepEqual(labels.map(l=>[l.text,l.y]),[["18",109],["18",234]]);
+  assert(labels[0].x<60&&labels[1].x>320);
+  // One 88 fits between the objects, the other has to move out of the way.
+  const mixed=paint(gutters("y",88),{...space,occlusions:[{left:280,top:250,right:320,bottom:290}]}).labels;
+  assert.deepEqual(mixed.map(l=>[l.text,l.y]),[["88",144],["88",269]]);
+  assert(mixed[0].x===300&&mixed[1].x>320);
+});
+
+test("three closely spaced brackets alternate sides to keep all the numbers legible",()=>{
+  const guides:SnapGuide[]=[100,112,124].map(from=>({
+    kind:"spacing",axis:"y",from,to:from+2,label:"2",at:300,lane:{min:60,max:320},targetId:String(from),
+  }));
+  const {labels}=paint(guides);
+  assert.deepEqual(labels.map(l=>[l.text,l.y]),[["2",101],["2",113],["2",125]]);
+  assert(labels[0].x>320&&labels[1].x<60&&labels[2].x===labels[0].x);
 });
 
 test("size badges use localized text, fit the usable viewport and fall back to numbers",()=>{

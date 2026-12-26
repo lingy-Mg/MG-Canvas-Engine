@@ -79,8 +79,7 @@ export function drawSnapGuides(c:CanvasRenderingContext2D,guides:readonly SnapGu
       if(label){taken.push(label);paint(label,palette.guide);}
     }
   }
-  const measured=new Set<string>();
-  const small:{axis:"x"|"y";key:string;text:string;low:number;high:number;start:number;end:number;at:number;distance:number}[]=[];
+  const small:{axis:"x"|"y";text:string;half:number;low:number;high:number;start:number;end:number;at:number;distance:number}[]=[];
   for(const guide of guides){
     if(guide.kind==="size"){size(guide);continue;}
     const vertical=guide.kind==="alignment"?guide.axis==="x":guide.axis==="y";
@@ -104,23 +103,22 @@ export function drawSnapGuides(c:CanvasRenderingContext2D,guides:readonly SnapGu
       candidate(guide.label,vertical?p:mid,vertical?mid:p,half):undefined;
     if(label){
       c.strokeStyle=palette.spacing;c.lineWidth=1.2;c.setLineDash([]);
-      line(vertical,p,start,end,3);c.stroke();taken.push(label);paint(label,palette.spacing);measured.add(along+guide.label);
+      line(vertical,p,start,end,3);c.stroke();taken.push(label);paint(label,palette.spacing);
     }else{
       const center=box?offset+(box.at[along]+(vertical?box.height:box.width)/2)*z:mid;
-      small.push({axis:along,key:along+guide.label,text:guide.label,low,high,start,end,at,distance:Math.abs(center-mid)});
+      small.push({axis:along,text:guide.label,half,low,high,start,end,at,distance:Math.abs(center-mid)});
     }
   }
   if(!small.length){c.restore();return;}
-  // Keep every short bracket but only one number per equally spaced run.
-  // Prefer the open side, then the opposite side, then the gap itself.
-  const sides=new Map<string,number>();
+  // Repeating the number on each bracket makes equal spacing visible. A
+  // blocked label can switch sides without moving any other bracket.
   const labels:Label[]=[];
   c.strokeStyle=palette.spacing;c.lineWidth=1.2;c.setLineDash([]);
-  for(const {key,text,axis,low,high,start,end,at} of small.sort((a,b)=>a.distance-b.distance)){
-    if(measured.has(key))continue;
+  for(const {text,half,axis,low,high,start,end,at} of small.sort((a,b)=>a.distance-b.distance)){
     const vertical=axis==="y",mid=(start+end)/2;
-    const half=halfWidth(text),extent=vertical?half:9;
+    const extent=vertical?half:9,cap=Math.max(0,Math.min(3,(high-low)/2));
     const near=at>=(low+high)/2?1:-1;
+    let anchor=clamp(at,low+cap,high-cap);
     for(const sign of [near,-near,0]){
       if(!sign&&high-low<2*extent+24)continue;
       const edge=sign>0?high:low;
@@ -129,19 +127,14 @@ export function drawSnapGuides(c:CanvasRenderingContext2D,guides:readonly SnapGu
       const pos=sign?edge+sign*(extent+inset):clamp(at,low+extent+12,high-extent-12);
       const label=candidate(text,vertical?pos:mid,vertical?mid:pos,half,!!sign);
       if(!label)continue;
-      const anchor=sign&&sign!==near?low+high-at:at;
-      sides.set(key,anchor);
+      if(sign&&sign!==near)anchor=low+high-anchor;
       // In a very short gutter the leader can cross a corner grip. Leave
       // the grip intact, continuing the leader outside the selection.
       const root=sign&&end-start<10?edge+sign*6:anchor;
       c.beginPath();line(!vertical,mid,root,pos);c.stroke();
-      labels.push(label);taken.push(label);measured.add(key);break;
+      labels.push(label);taken.push(label);break;
     }
-  }
-  for(const {axis,key,at,low,high,start,end} of small){
-    const cap=Math.max(0,Math.min(3,(high-low)/2));
-    const anchor=clamp(sides.get(key)??at,low+cap,high-cap);
-    c.beginPath();line(axis==="y",anchor,start,end,cap);c.stroke();
+    c.beginPath();line(vertical,anchor,start,end,cap);c.stroke();
   }
   for(const label of labels)paint(label,palette.spacing);
   c.restore();
