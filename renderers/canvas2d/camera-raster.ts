@@ -6,7 +6,8 @@ import {compactSection} from "../../scene/section-layout.ts";
 import {CanvasView} from "./canvas.ts";
 import type {FileFrameLookup} from "./file-frame.ts";
 
-type Capture={canvas:OffscreenCanvas;view:CanvasView;camera:Camera;width:number;height:number;ratio:number;theme:WorkspaceTheme;sections:Scene;viewportOnly?:boolean};
+type Capture={canvas:OffscreenCanvas;view:CanvasView;camera:Camera;width:number;height:number;ratio:number;theme:WorkspaceTheme;sections:Scene;viewportOnly?:boolean;
+  dirty?:Map<string,Rect>};
 type CleanFrame={canvas:HTMLCanvasElement;camera:Camera;ratio:number};
 type Paint=(context:CanvasRenderingContext2D)=>Scene;
 type Bitmap=(assetId:string,owner:string)=>CanvasImageSource|undefined;
@@ -85,6 +86,36 @@ export class CameraRaster{
     this.captures.length=0;
   }
 
+  // Content-only changes keep the same footprint. Coalesce repeated ticks by
+  // object and repair each zoom level only if its pixels are actually reused.
+  invalidateContent(id:string,bounds:Rect){
+    for(const capture of this.captures)this.mark(capture,id,bounds);
+    if(this.pending)this.mark(this.pending.capture,id,bounds);
+  }
+
+  private mark(capture:Capture,id:string,{min,max}:Rect){
+    const {camera:{offset,zoom},ratio,canvas}=capture;
+    const left=Math.max(0,Math.floor((min.x*zoom+offset.x-2)*ratio));
+    const top=Math.max(0,Math.floor((min.y*zoom+offset.y-2)*ratio));
+    const right=Math.min(canvas.width,Math.ceil((max.x*zoom+offset.x+2)*ratio));
+    const bottom=Math.min(canvas.height,Math.ceil((max.y*zoom+offset.y+2)*ratio));
+    if(left<right&&top<bottom)(capture.dirty??=new Map()).set(id,{
+      min:{x:left/ratio,y:top/ratio},max:{x:right/ratio,y:bottom/ratio}});
+  }
+
+  private repair(capture:Capture,query:(region:Rect)=>Scene,bitmap:Bitmap){
+    if(!capture.dirty)return;
+    const {view,camera}=capture;
+    for(const [id,damage] of capture.dirty){
+      const scene=this.groups(query,camera,damage);
+      // A drag has separate stationary, moving and foreground layers. Redraw
+      // only the owning layer, including everything overlapping the object.
+      if(scene.some(group=>group.id===id))
+        view.draw(scene,camera,[],undefined,bitmap,undefined,undefined,undefined,undefined,undefined,undefined,undefined,undefined,{damage});
+    }
+    capture.dirty=undefined;
+  }
+
   paint(camera:Camera,w:number,h:number,ratio:number,theme:WorkspaceTheme,query:(region:Rect)=>Scene,
     bitmap:Bitmap,animatingZoom=false,clean?:CleanFrame,prepareUntil?:number):Paint|undefined{
     this.work="none";
@@ -115,6 +146,7 @@ export class CameraRaster{
         this.captures.unshift(content);
       }
       this.work="reuse";
+      this.repair(content,query,bitmap);
       return this.transfer(content,x,y,w,h,scale);
     }
     const previous=this.captures[0];
@@ -125,6 +157,7 @@ export class CameraRaster{
       if(content.sections.length||camera.zoom<=content.camera.zoom)continue;
       const region=crop(content.camera,camera,w,h,content.viewportOnly?w:width,content.viewportOnly?h:height,this.pending?9:5);
       if(!region)continue;
+      this.repair(content,query,bitmap);
       fallback=this.transfer(content,region.x,region.y,w,h,region.scale);
       // On the way back down the next broader level will become sharp again
       // in a few ticks. Don't evict that level just to fill the gap.
@@ -142,6 +175,7 @@ export class CameraRaster{
       const {capture}=pending,region=crop(capture.camera,camera,w,h,width,height,6);
       if(region){
         if(advance(pending,bitmap,deadline)){
+          this.repair(capture,query,bitmap);
           this.captures.unshift(capture);this.work="rebuild";
           return this.transfer(capture,region.x,region.y,w,h,region.scale);
         }
@@ -159,7 +193,7 @@ export class CameraRaster{
     // Snapshot it once, then crop the original on every tick to avoid cumulative blur.
     const initial=clean&&crop(clean.camera,camera,w,h,w,h,maxScale);
     if(clean&&initial){
-      view.size(w,h,ratio);
+      view.size(w,h,ratio);view.setTheme(theme);
       const ctx=canvas.getContext("2d")!;
       ctx.setTransform(1,0,0,1,0,0);
       ctx.drawImage(clean.canvas,0,0,w*clean.ratio,h*clean.ratio,0,0,w*ratio,h*ratio);
@@ -182,6 +216,7 @@ export class CameraRaster{
     // Align the cache to device pixels; the final crop retains the fractional camera position.
     if(reuse){
       this.work="extend";
+      this.repair(previous,query,bitmap);
       ctx.setTransform(1,0,0,1,0,0);
       if(transparent)ctx.clearRect(0,0,canvas.width,canvas.height);
       ctx.drawImage(previous.canvas,shiftPixelsX,shiftPixelsY);

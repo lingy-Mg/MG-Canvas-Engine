@@ -1,5 +1,6 @@
 """Exercise independent board timers in the built offline editor."""
 import importlib
+import json
 from pathlib import Path
 
 from playwright.sync_api import expect, sync_playwright
@@ -66,7 +67,8 @@ def verify(page, url, out):
         return cards()[-1]["id"]
 
     def select(key):
-        state = read()
+        state = page.evaluate("""async id => (await mgCanvasTools.callTool('canvas_read',
+            {detail:'full',ids:[id]})).structuredContent""", key)
         item = next(row["object"] for row in state["objects"] if row["id"] == key)
         box, view = canvas.bounding_box(), state["viewport"]
         page.mouse.click(*[box[axis] + view["offset"][axis] + (item["at"][axis] + 24) * view["zoom"]
@@ -164,6 +166,25 @@ def verify(page, url, out):
     expect(digits).to_have_text("01:00")
     action("clear")
     expect(digits).to_have_text("00:08")
+    # Leaving the viewport stops periodic work, but retains the one alarm.
+    def scroll(dx):
+        canvas.evaluate("""async (c,deltaX)=>{
+            c.dispatchEvent(new WheelEvent('wheel',{bubbles:true,cancelable:true,
+                clientX:725,clientY:450,deltaX}));
+            await new Promise(requestAnimationFrame);
+        }""", dx)
+
+    action("start")
+    scroll(1700)
+    shifted = panel.bounding_box()
+    assert shifted["x"] + shifted["width"] < 0
+    sounds = page.evaluate("alarms")
+    page.clock.fast_forward(8000)
+    assert page.evaluate("alarms") == sounds + 1
+    scroll(-1700)
+    expect(panel.get_by_role("status")).to_have_text("时间到")
+    assert page.evaluate("alarms") == sounds + 1
+    action("clear")
     action("sound")
     action("start")
     sounds = page.evaluate("alarms")
@@ -227,6 +248,61 @@ def verify(page, url, out):
     canvas.press("Control+z")
     select(second)
     expect(digits).to_have_text("00:08")
+
+    # A large board uses overscanned bitmaps during motion. Check the pixels
+    # drawn into those surfaces, not just the selected timer's keyboard labels.
+    shapes = [dict(id=f"s{i}", kind="shape", at=dict(x=i%20*60-600, y=i//20*80-320),
+                   width=36, height=22, label=str(i)) for i in range(160)]
+    shapes.append(dict(id="watch", kind="timer", mode="stopwatch", at=dict(x=-176, y=-132)))
+    for key, x in [("above", 0), ("reference", 300)]:
+        shapes.append(dict(id=key, kind="shape", at=dict(x=x-26, y=-22),
+                           width=52, height=44, fill="#219653", label=""))
+    data = json.dumps(dict(format="mg-canvas.project", version=3, id="clocks", objects=shapes))
+    page.locator("#project-picker").set_input_files({
+        "name": "clocks.mgcanvas", "mimeType": "application/octet-stream", "buffer": data.encode()})
+    expect(page.locator("#status")).to_contain_text("项目已打开")
+    page.wait_for_function("""async()=> (await mgCanvasTools.callTool('canvas_read',{}))
+        .structuredContent.board.id === 'clocks'""")
+    select("watch")
+    action("start")
+    expect(control("pause")).to_have_count(1)
+    canvas.press("Escape")
+    page.evaluate("""() => {
+        const p=OffscreenCanvasRenderingContext2D.prototype, text=p.fillText;
+        window.timerDraws=[];
+        const surfaces=new WeakMap();
+        let next=0;
+        p.fillText=function(value,...args){
+            if (/^\\d{2}:\\d{2}$/.test(value)){
+                if(!surfaces.has(this.canvas))surfaces.set(this.canvas,++next);
+                timerDraws.push([surfaces.get(this.canvas),value]);
+            }
+            return text.call(this,value,...args);
+        };
+    }""")
+
+    def pan(dx):
+        scroll(dx)
+        covered, reference = canvas.evaluate("""c=>{
+            const ctx=c.getContext('2d'),m=ctx.getTransform();
+            return [0,300].map(x=>[...ctx.getImageData(m.e+x*m.a,m.f,1,1).data]);
+        }""")
+        # Theme-aware rendering can remap fills. Sample the same shape away from the timer.
+        assert covered == reference and covered[3] == 255, (covered, reference)
+        return covered
+
+    covered = pan(10)
+    first_draw = page.evaluate("timerDraws.at(-1)")
+    assert first_draw, "Expected a live timer on the pan surface"
+    page.clock.fast_forward(3200)
+    assert pan(-10) == covered, "The clock painted over the foreground object"
+    second_draw = page.evaluate("timerDraws.at(-1)")
+    assert first_draw[0] == second_draw[0] and first_draw[1] != second_draw[1], (first_draw, second_draw)
+    scroll(1700)
+    page.clock.fast_forward(60_000)
+    pan(-1700)
+    assert page.evaluate("timerDraws.at(-1)[1].startsWith('01:')"), "Stale reading after returning"
+    assert read()["board"]["objectCount"] == len(shapes)
 
 
 if __name__ == "__main__":

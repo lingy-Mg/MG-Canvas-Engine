@@ -469,7 +469,7 @@ export class SceneProjection {
   translationLayer(plan:MovePlan){
     const {movers,connectors}=plan,{doc}=this;
     if(!movers.length||connectors.length||this.visibleLabels)return;
-    const independent=(item:BoardObject)=>item.kind==="ink"||item.kind==="image"||item.kind==="attachment"||
+    const independent=(item:BoardObject)=>item.kind==="ink"||item.kind==="image"||item.kind==="attachment"||item.kind==="timer"||
       item.kind==="shape"&&!item.content&&item.fill!=="transparent";
     const ids=new Set<Id>(),foreground=new Set<Id>(),groups:DrawGroup[]=[];
     let first=doc.order.length,last=-1;

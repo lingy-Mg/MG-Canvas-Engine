@@ -15,14 +15,44 @@ import {decodeProject,encodeProject} from "../platform/project.ts";
 import {encodeProjectArchive,readProjectArchive} from "../platform/project-archive.ts";
 import {checkedHead} from "../platform/workspace-store.ts";
 import {buildScene} from "../scene/board.ts";
+import {SceneProjection} from "../scene/projector.ts";
 import {timerFace,timerHit} from "../scene/timer-layout.ts";
 import {EditorSession} from "../session/editor.ts";
 import {resizeObject} from "../session/resize.ts";
-import {canAdjust,clockText,countdownFields,maxCountdown,minute,parseCountdown,reading,startRound,stepCountdown,updateRound} from "../features/timer.ts";
+import {canAdjust,clockText,countdownFields,maxCountdown,minute,nextRoundAt,parseCountdown,reading,startRound,stepCountdown,updateRound} from "../features/timer.ts";
 
 const card:TimerObject={...timerDefaults,id:"time",kind:"timer",at:{x:-80,y:60},audible:false,seconds:215};
 const board:BoardDocument={id:"board",theme:"paper",schemaVersion:14,order:[card.id],objects:{time:card},assets:{}};
 const camera={zoom:1.5,offset:{x:30,y:80}},vault=new AssetVault();
+
+test("timer faces can move independently or cover an object without disabling its drag cache",()=>{
+  const other={...card,id:"front",at:{x:40,y:80}};
+  const scene=new SceneProjection({...board,objects:{time:card,front:other},order:["time","front"]});
+  const lower=scene.translationLayer({movers:[card],connectors:[]});
+  assert.deepEqual([...lower!.foreground],["front"]);
+  const both=scene.translationLayer({movers:[card,other],connectors:[]});
+  assert.deepEqual([...both!.ids],["time","front"]);
+});
+
+test("only visible running clocks need per-second wake-ups, without losing the deadline",()=>{
+  const watch=startRound(null,200),timer=startRound(2*minute,200);
+  assert.equal(nextRoundAt(watch,false),Infinity);
+  assert.equal(nextRoundAt(timer,false),120200);
+  for(const round of [watch,timer]){
+    assert.equal(nextRoundAt(round,true),1200);
+    const returned=updateRound(round,"tick",69349);
+    assert.equal(nextRoundAt(returned,true),70200);
+    assert.equal(reading(returned),round.duration===null?"01:09":"00:51");
+    for(const action of ["pause","stop"] as const){
+      const stopped=updateRound(round,action,500);
+      assert.equal(nextRoundAt(stopped,false),Infinity);
+      assert.equal(nextRoundAt(stopped,true),Infinity);
+    }
+  }
+  const expired=updateRound(timer,"tick",120201);
+  assert.equal(nextRoundAt(expired,true),Infinity);
+  assert.equal(nextRoundAt(expired,false),Infinity);
+});
 
 test("timer boards store configuration alone and reject scripts, task links and live state",async()=>{
   assertDocument(board);

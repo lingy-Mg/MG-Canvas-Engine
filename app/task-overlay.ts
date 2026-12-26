@@ -122,6 +122,10 @@ export function taskOverlay(editor:EditorSession,viewport:HTMLElement,canvas:HTM
     const hidden=hide||!!drag?.moved;
     if(handles.hidden!==hidden)handles.hidden=hidden;
     if(hidden)return;
+    // A board containing only timers and shapes also has a recent schema.
+    // Do not force a canvas layout read on each pan if it has no task badges.
+    const chosen=editor.selectedIds.length===1?editor.doc.objects[editor.selection??""]:undefined;
+    if(!selected&&!badges.size&&!linked.length&&!hover&&chosen?.kind!=="gantt")return;
     const keep=new Set<string>(),w=canvas.clientWidth,h=canvas.clientHeight;
     // Move the overlay in one operation during a pan, keeping coordinates near the viewport.
     const {offset}=editor.camera;
@@ -159,7 +163,6 @@ export function taskOverlay(editor:EditorSession,viewport:HTMLElement,canvas:HTM
       badges.set(key,div);keep.add(key);
       div.style.transform="translate("+Math.round(x-offset.x+pan.x)+"px,"+Math.round(y-offset.y+pan.y)+"px) translate(-50%,-50%)";
     }
-    const chosen=editor.selectedIds.length===1?editor.doc.objects[editor.selection??""]:undefined;
     function rows(id:string,all:boolean){
       const o=editor.doc.objects[id];
       if(o.kind!=="gantt"||locked(id))return;

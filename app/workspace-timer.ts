@@ -1,7 +1,7 @@
 import type {TimerObject} from "../core/timer.ts";
 import {boxBounds,worldToScreen,type Camera,type Rect} from "../core/geometry.ts";
-import {minute,reading,startRound,updateRound,type Round} from "../features/timer.ts";
-import type {Scene} from "../scene/board.ts";
+import {minute,nextRoundAt,startRound,updateRound,type Round} from "../features/timer.ts";
+import type {DrawGroup,Scene} from "../scene/board.ts";
 import {timerFace,timerGroup,timerHit,type TimerCommand} from "../scene/timer-layout.ts";
 import type {EditorSession} from "../session/editor.ts";
 import {language,optionLabel,tr} from "./i18n.ts";
@@ -34,11 +34,16 @@ export function timerProperties(editor:EditorSession,item:TimerObject,enabled:()
   const edit=propertyWidget(grid,{kind:"action",label:tr("设置时长"),run:()=>run("edit")},form) as HTMLButtonElement;
   mode.addEventListener("change",()=>run(mode.value==="countdown"?"countdown":"stopwatch"));
   sound.addEventListener("change",()=>run("sound"));
+  let last:TimerObject|undefined,disabled:boolean|undefined;
   function sync(){
     const view=ui.timer.read(),selected=view?.item.id===item.id;
-    const current=selected?view.item:item;
+    const active=selected?view.item:undefined;
+    const fixed=!selected||!!view?.round;
+    if(last===active&&fixed===disabled)return;
+    last=active;disabled=fixed;
+    const current=active??item;
     mode.value=current.mode;sound.checked=current.audible;
-    mode.disabled=!selected||!!view?.round;
+    mode.disabled=fixed;
     edit.hidden=soundField.hidden=current.mode!=="countdown";
     sound.disabled=!selected||soundField.hidden;
     edit.disabled=mode.disabled||sound.disabled;
@@ -79,41 +84,61 @@ function createAlarm(){
 }
 
 export function boardTimers(editor:EditorSession,ui:WorkspaceUI,canvas:HTMLCanvasElement,signal:AbortSignal,
-    repaint:(box:Rect)=>void){
-  const runs=new Map<string,{item:TimerObject;round:Round}>();
+    repaint:(id:string,box:Rect,cacheOnly?:boolean)=>void){
+  type Run={item:TimerObject;round:Round;bounds:Rect;visible:boolean};
+  const runs=new Map<string,Run>();
+  const faces=new WeakMap<DrawGroup,{round?:Round;english:boolean;face:DrawGroup}>();
   const alarm=createAlarm();
   function silent(){
     for(const {item,round} of runs.values())
-      if(item.audible&&round.duration!==null&&round.phase!=="finished")return false;
+      if(item.audible&&round.duration!==null&&(round.phase==="running"||round.phase==="stopping"&&round.resume))return false;
     return true;
   }
   let generation=editor.generation,wake:number|undefined,editing:TimerObject|undefined;
+  let viewport:Rect|undefined,visibility=editor.visibilityRevision,suspended=false;
   function schedule(){
     clearTimeout(wake);
     let next=Infinity;
-    const now=Date.now();
-    for(const {round} of runs.values()){
-      if(round.phase!=="running")continue;
-      if(round.duration!==null)next=Math.min(next,round.origin+round.duration);
-      if(!document.hidden)next=Math.min(next,round.origin+1000*(1+Math.floor(round.elapsed/1000)));
-    }
-    if(Number.isFinite(next))wake=window.setTimeout(tick,Math.max(0,next-now));
+    for(const run of runs.values())next=Math.min(next,nextRoundAt(run.round,run.visible&&!suspended));
+    if(Number.isFinite(next))wake=window.setTimeout(tick,Math.max(0,next-Date.now()));
   }
-  function tick(){
+  function tick(inFrame=false){
     const now=Date.now();
-    let ring=false;
+    let ring=false,expired=false;
     for(const run of runs.values()){
       const {item,round}=run;
-      if(round.phase!=="running")continue;
+      if(now<nextRoundAt(round,run.visible&&!suspended))continue;
       const next=updateRound(round,"tick",now);
-      if(next.phase==="finished"&&item.audible&&now-next.deadline<1500)ring=true;
-      if(next.phase!==round.phase||reading(round)!==reading(next)){
-        run.round=next;
-        if(!editor.isHidden(item.id))repaint(boxBounds(item));
+      if(next.phase==="finished"&&item.audible){
+        expired=true;
+        if(now-next.deadline<1500)ring=true;
       }
+      run.round=next;
+      repaint(item.id,run.bounds,inFrame||!run.visible||suspended);
     }
     if(ring)alarm.ring(silent);
+    else if(expired&&silent())alarm.close();
     schedule();
+  }
+  function suspend(value:boolean){
+    suspended=value;
+    if(runs.size)tick();
+  }
+  // During motion, crossing a viewport edge changes the schedule. Reconcile
+  // elapsed time before the first frame that can show a returning card.
+  function viewChanged(view:Rect){
+    if(!runs.size)return;
+    const {min,max}=view;
+    if(viewport&&visibility===editor.visibilityRevision&&viewport.min.x===min.x&&viewport.min.y===min.y&&
+      viewport.max.x===max.x&&viewport.max.y===max.y)return;
+    viewport=view;visibility=editor.visibilityRevision;
+    let changed=false;
+    for(const run of runs.values()){
+      const b=run.bounds;
+      const visible=b.min.x<=max.x&&b.min.y<=max.y&&b.max.x>=min.x&&b.max.y>=min.y&&!editor.isHidden(run.item.id);
+      if(run.visible!==visible){run.visible=visible;changed=true;}
+    }
+    if(changed)tick(true);
   }
   function sync(){
     if(generation!==editor.generation){
@@ -128,9 +153,10 @@ export function boardTimers(editor:EditorSession,ui:WorkspaceUI,canvas:HTMLCanva
       if(item?.kind!=="timer"||item.mode!==run.item.mode||item.seconds!==run.item.seconds){
         runs.delete(id);changed=true;
       }else{
-        run.item=item;
+        if(run.item!==item){run.item=item;run.bounds=boxBounds(item);viewport=undefined;}
         if(run.round.phase==="stopping"&&!available(item)){
           run.round=updateRound(run.round,"cancel",Date.now());changed=true;
+          repaint(id,run.bounds,true);
         }
       }
     }
@@ -150,9 +176,9 @@ export function boardTimers(editor:EditorSession,ui:WorkspaceUI,canvas:HTMLCanva
   }
   function activate(item:TimerObject,command:TimerCommand){
     if(!available(item)||editor.busy)return;
-    const current=runs.get(item.id)?.round;
+    const run=runs.get(item.id),current=run?.round;
     if(command==="sound"){
-      if(current&&current.phase!=="finished"&&!item.audible)alarm.arm();
+      if(current?.phase==="running"&&!item.audible)alarm.arm();
       configure(item,{audible:!item.audible});
       if(item.audible&&silent())alarm.close();
       return;
@@ -161,7 +187,7 @@ export function boardTimers(editor:EditorSession,ui:WorkspaceUI,canvas:HTMLCanva
       if(current)return;
       if(command==="edit"){
         if(item.mode!=="countdown")return;
-        editing=item;repaint(boxBounds(item));
+        editing=item;repaint(item.id,boxBounds(item));
       }
       else if(typeof command==="number")configure(item,{seconds:command*60});
       else configure(item,{mode:command});
@@ -172,16 +198,20 @@ export function boardTimers(editor:EditorSession,ui:WorkspaceUI,canvas:HTMLCanva
       if(current&&current.phase!=="finished")return;
       const duration=command==="extra"?minute:item.mode==="countdown"?item.seconds*1000:null;
       if(item.audible&&duration!==null)alarm.arm();
-      runs.set(item.id,{item,round:startRound(duration,now)});
+      runs.set(item.id,{item,round:startRound(duration,now),bounds:boxBounds(item),visible:true});
+      viewport=undefined;
     }else if(command==="clear"){
       runs.delete(item.id);
       if(silent())alarm.close();
-    }else if(current){
-      const round=updateRound(current,command,now);
-      if(round.phase==="finished"&&current.phase!=="finished"&&item.audible&&now-round.deadline<1500)alarm.ring(silent);
-      runs.set(item.id,{item,round});
+    }else if(run){
+      const old=run.round,round=run.round=updateRound(old,command,now);
+      if(item.audible&&round.duration!==null){
+        if(round.phase==="running"&&old.phase==="paused")alarm.arm();
+        if(round.phase==="finished"&&old.phase!=="finished"&&now-round.deadline<1500)alarm.ring(silent);
+        else if((round.phase==="paused"||round.phase==="finished")&&silent())alarm.close();
+      }
     }
-    schedule();repaint(boxBounds(item));
+    schedule();repaint(item.id,boxBounds(item));
   }
   function place(camera:Camera,usable:boolean){
     const item=editor.selection?editor.doc.objects[editor.selection]:undefined;
@@ -191,27 +221,44 @@ export function boardTimers(editor:EditorSession,ui:WorkspaceUI,canvas:HTMLCanva
     const {x,y}=worldToScreen(item.at,camera),zoom=camera.zoom;
     const round=runs.get(item.id)?.round,prev=ui.timer.read();
     if(prev?.item===item&&prev.round===round&&prev.x===x&&prev.y===y&&prev.zoom===zoom&&prev.editing===(editing===item))return;
-    ui.timer.set({item,round,x,y,zoom,editing:editing===item,controls:timerFace(item,round,optionLabel).controls,
+    const controls=prev?.item===item&&prev.round===round?prev.controls:timerFace(item,round,optionLabel).controls;
+    ui.timer.set({item,round,x,y,zoom,editing:editing===item,controls,
       activate:command=>activate(item,command),finish:(seconds,restoreFocus=true)=>{
         if(editing!==item||!available(item))return;
         editing=undefined;
         if(seconds!==undefined)configure(item,{seconds});
-        repaint(boxBounds(item));if(restoreFocus)canvas.focus({preventScroll:true});
+        repaint(item.id,boxBounds(item));if(restoreFocus)canvas.focus({preventScroll:true});
       }});
   }
   function paint(scene:Scene):Scene{
-    if(!runs.size&&(editor.doc.schemaVersion!==14||language()!=="en"))return scene;
-    return scene.map(group=>{
-      const item=editor.doc.objects[group.id],round=runs.get(group.id)?.round;
-      if(item?.kind!=="timer"||!round&&language()!=="en")return group;
+    if(editor.doc.schemaVersion!==14||!scene.length)return scene;
+    const english=language()==="en";
+    if(!runs.size&&!english)return scene;
+    let result:DrawGroup[]|undefined,now:number|undefined;
+    for(let i=0;i<scene.length;i++){
+      const group=scene[i],run=runs.get(group.id);
+      const item=run?.item??(english?editor.doc.objects[group.id]:undefined);
+      if(item?.kind!=="timer")continue;
       const hit=group.picks[0];
-      return hit&&"box" in hit?timerGroup({...item,...hit.box},round,optionLabel):group;
-    });
+      if(!hit||!("box" in hit))continue;
+      // A print snapshot or an overscanned bitmap can request a sleeping
+      // timer. Derive its reading without consuming its pending alarm.
+      let round=run?.round;
+      if(run&&!run.visible&&round?.phase==="running"&&(now??=Date.now())>=nextRoundAt(round,true))
+        round=updateRound(round,"tick",now);
+      let saved=faces.get(group);
+      if(!saved||saved.english!==english||saved.round!==round){
+        saved={round,english,face:timerGroup({...item,...hit.box},round,optionLabel)};
+        faces.set(group,saved);
+      }
+      (result??=scene.slice())[i]=saved.face;
+    }
+    return result??scene;
   }
-  document.addEventListener("visibilitychange",tick,{signal});
-  window.addEventListener("pageshow",tick,{signal});
+  window.addEventListener("pageshow",()=>{if(runs.size)tick();},{signal});
   signal.addEventListener("abort",()=>{clearTimeout(wake);runs.clear();alarm.close();ui.timer.set(undefined);},{once:true});
-  return {sync,paint,place,activate,
+  return {sync,paint,place,activate,suspend,viewChanged,
+    running:(id:string)=>runs.get(id)?.round.phase==="running",
     hit:(item:TimerObject,world:import("../core/geometry.ts").Point)=>timerHit(item,world,runs.get(item.id)?.round),
     canEdit:(item:TimerObject)=>item.mode==="countdown"&&!runs.has(item.id)
   };

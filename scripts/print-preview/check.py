@@ -1053,6 +1053,8 @@ def timer_state(page):
     action("start")
     action("less")
     action("pause")
+    # The canvas and its accessible controls update on the next display frame.
+    page.wait_for_selector('.timer-controls [data-timer-action="resume"]', state="attached")
     digits=page.locator('.timer-controls [role="timer"]').inner_text()
     assert digits != "05:00"
     page.keyboard.press("Escape")

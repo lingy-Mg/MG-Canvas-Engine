@@ -658,7 +658,7 @@ function prepareSelectedLayer(ids:readonly Id[]){
     const until=performance.now()+3;
     if(!job.setup){
       // Don't run section membership or connector routing speculatively.
-      if(ids.some(id=>!["image","ink","attachment","shape"].includes(doc.objects[id]?.kind)))return;
+      if(ids.some(id=>!["image","ink","attachment","shape","timer"].includes(doc.objects[id]?.kind)))return;
       const region={min:screenToWorld({x:0,y:0},camera),max:screenToWorld({x:width,y:height},camera)};
       const setup=projector.prepareDrag(ids,region,camera.zoom);
       const layer=projector.translationLayer(setup.plan);
@@ -716,9 +716,13 @@ const createImageCache=()=>new ImageCache(assetPaintChanged,()=>{
 });
 let imageCache=createImageCache();
 let animationDamage:Rect|undefined,windowFocused=document.hasFocus();
-const timers=boardTimers(editor,ui,canvas,lifetime.signal,bounds=>{
-  cameraRaster.clear();clearInteractionRaster();
-  if(priorPaint)priorPaint.snapshot=undefined;
+const timers=boardTimers(editor,ui,canvas,lifetime.signal,(id,bounds,cacheOnly)=>{
+  cameraRaster.invalidateContent(id,bounds);
+  stationaryRaster.invalidateContent(id,bounds);
+  dragRaster.invalidateContent(id,bounds);
+  foregroundRaster.invalidateContent(id,bounds);
+  if(priorPaint){priorPaint.snapshot=undefined;priorPaint.clean=false;}
+  if(cacheOnly)return;
   const {min,max}=visibleWorld(editor.camera);
   if(bounds.min.x>max.x||bounds.min.y>max.y||bounds.max.x<min.x||bounds.max.y<min.y)return;
   animationDamage=mergeBounds(animationDamage,bounds);
@@ -2637,6 +2641,7 @@ function displayFrame(timestamp:number,firstFrame=false){
     const cameraChanged=old?.camera!==camera;
     const moving=stable&&cameraChanged;
     const fileView={min:screenToWorld({x:0,y:0},camera),max:screenToWorld({x:width,y:height},camera)};
+    timers.viewChanged(fileView);
     if(filesOnCanvas.hasFrames){
       if(moving)movingFiles=true;
       // Even a cached pan or a partial object drag can take a file out of view.
@@ -2762,7 +2767,7 @@ function displayFrame(timestamp:number,firstFrame=false){
       displayed.length===editor.doc.order.length&&displayed.every(({id,bounds:{min,max}})=>{
         const item=editor.doc.objects[id];
         return (item.kind==="image"||item.kind==="attachment"||item.kind==="ink"||
-          item.kind==="shape"&&!item.content&&item.fill!=="transparent")&&
+          item.kind==="timer"&&!timers.running(item.id)||item.kind==="shape"&&!item.content&&item.fill!=="transparent")&&
           min.x*camera.zoom+camera.offset.x>=16&&min.y*camera.zoom+camera.offset.y>=16&&
           max.x*camera.zoom+camera.offset.x<=width-16&&max.y*camera.zoom+camera.offset.y<=height-16;
       })){
@@ -5371,6 +5376,7 @@ function updateViewportVisibility(){
   const paused=document.hidden||windows&&nativeWindow.__MGCANVAS_MINIMIZED__===true;
   if(paused===viewportPaused)return;
   viewportPaused=paused;
+  timers.suspend(paused);
   if(paused){animations.suspend();animationDamage=undefined;}
   frameDebug?.meter.setPaused(paused);
   if(!paused){invalidate();return;}

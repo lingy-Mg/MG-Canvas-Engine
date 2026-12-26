@@ -33,6 +33,13 @@ export function startRound(duration:number|null,now:number):Round{
   return {phase:"running",duration,elapsed:0,origin:now};
 }
 
+/** Out of view, only a countdown deadline needs a wake-up. */
+export function nextRoundAt(round:Round,visible:boolean){
+  if(round.phase!=="running")return Infinity;
+  const deadline=round.duration===null?Infinity:round.origin+round.duration;
+  return visible?Math.min(deadline,round.origin+1000*(1+Math.floor(round.elapsed/1000))):deadline;
+}
+
 export function canAdjust({phase,duration,elapsed}:Round,direction:"more"|"less"){
   if(duration===null||phase==="stopping"||phase==="finished")return false;
   return direction==="more"?duration+minute<=maxCountdown:duration-elapsed>minute;
