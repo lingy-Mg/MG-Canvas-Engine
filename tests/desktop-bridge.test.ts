@@ -23,7 +23,7 @@ test("encrypted startup waits for authentication before reading either snapshot"
   const bridge=createDesktopBridge(async<T>(command:string,args?:unknown)=>{
     calls.push(command);
     if(command==="desktop_next")return {action:"open",id:"job",args:{fileId:"sealed",firstFrame:true,fileName:"private.mgcanvas",
-      encrypted:true,hasData:true,startupPrefix:42}} as T;
+      encrypted:true,hasData:true,startupPrefix:42,restoreLast:true,placementKey:"9".repeat(64)}} as T;
     if(command==="desktop_unlock_project")return {hasData:true,recovery:{draft:{value:"draft"},copyOnly:false}} as T;
     if(command==="desktop_project_data")return new Uint8Array([(args as {recovery?:boolean}).recovery?2:1]).buffer as T;
     if(command==="desktop_complete"){done.resolve(args);signal.abort();return undefined as T;}
@@ -35,7 +35,10 @@ test("encrypted startup waits for authentication before reading either snapshot"
   bridge({ready:Promise.resolve(),signal:signal.signal,tools:{} as CanvasTools,snapshot:()=>({ok:false}),
     open:async locked=>{
       assert.equal(locked.read,undefined);assert.equal(locked.startup,undefined);
+      assert.equal(locked.placementKey,"9".repeat(64));
       const entry=await locked.unlock!("test passphrase");
+      assert.equal(entry.placementKey,locked.placementKey);
+      assert.equal(entry.restoreLast,true);
       assert.deepEqual(calls,["desktop_next","desktop_unlock_project"]);
       assert.equal((await (await entry.read!()).bytes())[0],1);
       assert.equal((await (await entry.recovery!.read() as Blob).bytes())[0],2);
@@ -182,7 +185,7 @@ test("a split startup reads the ZIP tail first and stays one resource chunk ahea
   const chunk=PROJECT_TRANSFER_CHUNK,size=2*chunk+6;
   const attach=createDesktopBridge(async<T>(command:string,args?:unknown)=>{
     if(command==="desktop_next")return {id:"open",action:"open",args:{fileName:"board.mgcanvas",fileId:"board",
-      firstFrame:true,hasData:true,startupPrefix:size}} as T;
+      firstFrame:true,hasData:true,startupPrefix:size,placementKey:"a".repeat(64)}} as T;
     if(command==="desktop_project_data"){
       const {startupTail,startupOffset}=args as {startupTail?:boolean;startupOffset?:number};
       const part=startupTail?"tail":String(startupOffset);
@@ -194,6 +197,7 @@ test("a split startup reads the ZIP tail first and stays one resource chunk ahea
   attach({signal:controller.signal,tools:{} as CanvasTools,ready:Promise.resolve(),snapshot:()=>({ok:true}),
     open:async request=>{
       assert.deepEqual(parts,[]);
+      assert.equal(request.placementKey,"a".repeat(64));
       assert.equal(request.startup?.prefixSize,size);
       assert.equal(await (await request.read!()).text(),"tail");
       assert.deepEqual(parts,["tail"]);

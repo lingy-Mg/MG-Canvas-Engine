@@ -235,7 +235,7 @@ import {prepareDesktopClose} from "./desktop-close.ts";
 import {createCanvasTools} from "./canvas-tool-host.ts";
 import {renderAppSheet} from "./app-snapshot.ts";
 import type {CanvasToolPayload} from "../platform/canvas-tools.ts";
-import {captureView,checkDesktopDisplay,preference,rememberDesktop,restoreDesktop,restoreFields,sameView,setPreference,viewCamera} from "./desktop-placement.ts";
+import {captureView,checkDesktopDisplay,preference,rememberDesktop,restoreDesktop,restoredView,restoreFields,sameView,setPreference,viewCamera} from "./desktop-placement.ts";
 import {fitCanvas} from "./canvas-fit.ts";
 import type {CanvasControl,CanvasInsets,CanvasViewport} from "./canvas-fit.ts";
 import {exposeCanvasTools} from "./canvas-webmcp.ts";
@@ -866,7 +866,7 @@ let inspectorDraft:{form:HTMLElement;reset():boolean;dispose():void;syncMode?():
 let imageOptions:ReturnType<typeof imageProperties>["options"]|undefined;
 let sceneDoc = editor.doc;
 let openingProjection:SceneProjection|undefined;
-let startupPreview:{projection:SceneProjection;theme:string}|undefined;
+let startupPreview:{projection:SceneProjection;theme:string;view?:ProjectNames["view"]}|undefined;
 let scenePreview = editor.preview;
 let previewWindow:{camera:Camera;width:number;height:number}|undefined;
 let lastSceneDraft:TopicDraft|undefined;
@@ -2125,12 +2125,22 @@ function mindDockSelection(){
 let editingPath=false;
 let frameSnapHint=false;
 let displayedZoom:number|undefined;
-function updateChrome() {
-  if(android)workspaceRoot.toggleAttribute("data-node-editing",!!textOverlay.nodeBox);
-  const hint=lite()&&!editor.doc.order.length&&!reopening&&!textOverlay.active&&!textArmed&&!mind.armed&&
+function showZoom(zoom:number){
+  if(displayedZoom===zoom)return;
+  displayedZoom=zoom;
+  ui.patch("zoom-read",{caption:zoomLabel(zoom)});
+  ui.patch("zoom-out",{disabled:zoom<=ZOOM.min});
+  ui.patch("zoom-in",{disabled:zoom>=ZOOM.max});
+}
+function updateEmptyHint(){
+  const hint=lite()&&!editor.doc.order.length&&!reopening&&!securityBusy&&!textOverlay.active&&!textArmed&&!mind.armed&&
     !inkArmed&&!flow.mode&&!stickers.active&&!zen&&!activeNote()&&!startupPreview;
   ui.patch("empty-board-hint",{hidden:!hint,caption:hint?(creation.doubleClick==="text"?
     tr("双击写字，也可以粘贴图片"):tr("双击贴便签，也可以粘贴图片")):""});
+}
+function updateChrome() {
+  if(android)workspaceRoot.toggleAttribute("data-node-editing",!!textOverlay.nodeBox);
+  updateEmptyHint();
   if(practice?.visible){
     const writing=mindDraft?.map.id===practiceParent.mapId&&mindDraft.addition?.relation==="child"&&
       mindDraft.addition.relativeTo===practiceParent.topicId;
@@ -2323,12 +2333,7 @@ function updateChrome() {
     ui.patch("layer-unlock",{hidden:!editor.selectionLocked,disabled:restricted});
     ui.patch("layer-lock",{hidden:ids.length>0&&editor.lockedSelectionCount===ids.length,disabled:!ids.length||restricted});
   }
-  if(displayedZoom!==editor.camera.zoom){
-    displayedZoom=editor.camera.zoom;
-    ui.patch("zoom-read",{caption:zoomLabel(displayedZoom)});
-    ui.patch("zoom-out",{disabled:displayedZoom<=ZOOM.min});
-    ui.patch("zoom-in",{disabled:displayedZoom>=ZOOM.max});
-  }
+  if(!startupPreview)showZoom(editor.camera.zoom);
   outlineEditor.sync();
   if(ganttDialog.open)syncGantt();
   if(desktop&&ui.desktopMenu.read())refreshDesktopMenu();
@@ -2661,8 +2666,10 @@ function displayFrame(timestamp:number,firstFrame=false){
     if(startupPreview){
       // Read-only while the worker verifies the originals. Keep the live document intact.
       const groups=startupPreview.projection.all();
+      const camera=startupPreview.view?viewCamera(startupPreview.view,width,height):fitCanvas(groups,canvasViewport());
+      if(firstFrame)present(()=>showZoom(camera.zoom));else showZoom(camera.zoom);
       view.setDrawingTheme(startupPreview.theme);
-      try{view.draw(groups,fitCanvas(groups,canvasViewport()));}
+      try{view.draw(groups,camera);}
       finally{view.setDrawingTheme(editor.doc.theme);}
       return;
     }
@@ -7537,17 +7544,17 @@ function canSaveManifest(fileId:string|undefined,resources:SavedResources){
   const base=desktopTailBase?.resources;
   return Boolean(fileId&&desktopTailBase?.fileId===fileId&&base?.index===resources.index&&base.vault===resources.vault&&base.revision===resources.revision);
 }
-function currentView(){return captureView(boardCamera(),width,height);}
+function currentView(){return fitPending?pendingView:captureView(boardCamera(),width,height);}
 function projectMetadata(names:ProjectNames){
   return {title:names.title,view:names.view};
 }
 // Preparing a save (including the native path picker) must not change the
 // bound board or invalidate its checkpoint if the user cancels.
 function desktopSaveNames(writingContent:boolean):ProjectNames{
-  const file=preference("boardView")==="file";
-  if(!file&&!writingContent)return projectNames;
-  const view=file?currentView():undefined,previous=projectNames.view;
-  if(file&&(!view||fitPending))return projectNames;
+  // A local or fit-only session must preserve the author's embedded view.
+  if(preference("boardView")!=="file"||fitPending)return projectNames;
+  const view=currentView(),previous=projectNames.view;
+  if(!view)return projectNames;
   // Do not convert an untouched older board just because it was fitted on open.
   if(sameView(view,previous)||!writingContent&&!previous&&sameView(view,openingView))return projectNames;
   return {...projectNames,view};
@@ -7722,15 +7729,18 @@ function saveToProjectFile(mode?:Exclude<DesktopSaveMode,"rename">|{rename:strin
 }
 
 async function preserveDesktopBeforeOpen():Promise<boolean>{
-  if(desktopFileId)await rememberDesktop(currentView());
   checkpointClocks();
   const viewChanged=hasPendingDesktopView();
+  let saved=false;
   if(desktopFileId&&!desktopDiskState&&(desktopChanged||viewChanged)){
-    if(await saveToProjectFile(undefined,{reason:"switching"}))return true;
+    saved=await saveToProjectFile(undefined,{reason:"switching"});
     // A pan alone has no autosave checkpoint to fall back on.
-    if(viewChanged&&!desktopChanged)throw new Error(desktopSaveError??tr("未能写入当前工程。"));
+    if(!saved&&viewChanged&&!desktopChanged)throw new Error(desktopSaveError??tr("未能写入当前工程。"));
   }
-  return await desktopAutosave!.flush();
+  if(!saved&&!await desktopAutosave!.flush())return false;
+  // A failed switch must not evict the previous local view in file mode.
+  if(desktopFileId)await rememberDesktop(currentView());
+  return true;
 }
 
 async function save(){
@@ -7951,6 +7961,9 @@ async function startBrowserWorkspace(){
   if(portable){storageRead="ready";return;}
   if(windows){
     storageRead="ready";readDesktopCloseMode();textOverlay.onDraftChange=desktopEdited;
+    // The first non-prefetch poll also advertises a parked window as ready.
+    await startupPlacement;
+    if(lifetime.signal.aborted)return;
     if(privateStart&&!await protectCurrentBoard("create")&&!lifetime.signal.aborted)await closeDesktopProject();
     return;
   }
@@ -8005,7 +8018,7 @@ function canReplace(message:string):boolean {
   return (!(editor.dirty&&editor.history.revision>0)&&!textOverlay.active&&!dayEditor.recoverable&&!elementNoteDirty())||window.confirm(message);
 }
 function adopt(project:ProjectPackage,saved:boolean,names:ProjectNames=project,draft?:TextDraft,fileId?:string,draftId?:string,
-    install?:(saved:boolean)=>void,refreshAssets?:AssetVault,localView?:ProjectNames["view"]){
+    install?:(saved:boolean)=>void,refreshAssets?:AssetVault,localView?:ProjectNames["view"],viewMode=windows?preference("boardView"):"file"){
   if(lifetime.signal.aborted)return;
   const staged=refreshAssets??(install?AssetVault.takeProjectAssets(project.assets):new AssetVault(project.assets));
   selectionClipboard.dispose();
@@ -8045,10 +8058,7 @@ function adopt(project:ProjectPackage,saved:boolean,names:ProjectNames=project,d
   openingView=selection?currentView():undefined;
   if(selection)editor.selectObjects(selection);
   else if(draft)fit();
-  else {
-    const mode=windows?preference("boardView"):"file";
-    fitOrRestore(mode==="fit"?undefined:mode==="local"?localView??projectNames.view:projectNames.view);
-  }
+  else fitOrRestore(restoredView(viewMode,projectNames.view,localView));
 }
 const imagePicker=required<HTMLInputElement>("image-picker");
 const projectPicker=required<HTMLInputElement>("project-picker");
@@ -9151,17 +9161,26 @@ async function openDesktopProject(source:DesktopOpen):Promise<CanvasToolPayload>
   const blockers=projectOpenBlockers();
   if(textOverlay.inComposition)blockers.push("TEXT_EDITOR");
   if(blockers.length)return {ok:false,code:"BUSY",message:tr("请先结束当前编辑或文件操作。"),blockingReasons:blockers};
+  // Only hidden windows may move before binding. Reusing a visible window
+  // must leave its current project and position intact on failure or cancel.
+  const placement=source.firstFrame&&source.placementKey
+    ?{fileId:source.fileId,view:await restoreDesktop(true,source.placementKey)}:undefined;
+  lifetime.signal.throwIfAborted();
   if(source.unlock){
-    const unlock=source.unlock;
+    const unlock=source.unlock,prompt=new AbortController();
     securityBusy=true;
     try{
-      if(source.firstFrame)await showDesktopOpeningProject();
-      const entry=await requestPassword("unlock",source.fileName,lifetime.signal,({password})=>unlock(password));
+      const pending=requestPassword("unlock",source.fileName,abortOnEither(lifetime.signal,prompt.signal),({password})=>unlock(password));
+      if(source.firstFrame){present(updateEmptyHint);await showDesktopOpeningProject();}
+      const entry=await pending;
       if(!entry)return {ok:false,code:"CANCELLED",message:tr("已取消打开项目。")};
       source=entry;
-    }finally{securityBusy=false;desktopAutosave?.schedule();}
+    }finally{
+      prompt.abort();securityBusy=false;desktopAutosave?.schedule();
+      if(source.unlock&&!lifetime.signal.aborted)updateEmptyHint();
+    }
   }
-  return importProject(source.fileName,source.read??(()=>source.encoded),source);
+  return importProject(source.fileName,source.read??(()=>source.encoded),{...source,placement});
 }
 async function restoreDesktopDraft(id:string){
   if(reopening||saving||closingDesktop)return;
@@ -9225,7 +9244,7 @@ function recoveryChoice(fileName:string,original:boolean,copyOnly:boolean,firstF
   if(firstFrame&&dialog.open)void showDesktopOpeningProject().catch(()=>dialog.close("cancel"));
   return choice;
 }
-type DesktopImport={fileId?:string;draftId?:string;recovery?:DesktopRecovery;restoreLast?:boolean;firstFrame?:boolean;tailSave?:boolean;startup?:DesktopOpen["startup"];encrypted?:boolean;warning?:boolean};
+type DesktopImport=Partial<DesktopOpen>&{draftId?:string;placement?:{fileId:string;view?:ProjectNames["view"]}};
 async function prepareProjectView(project:OpenProjectPackage,check:()=>void,previews?:ImageCache){
   // Embedded images already passed header and asset validation. The visible
   // scene requests their bitmaps through the same bounded cache as pictures.
@@ -9257,7 +9276,7 @@ async function importProject(fileName:string,read:()=>ProjectInput|undefined|Pro
   let revision=editor.history.revision;
   const workspace=required("workspace");
   applyInkActions(ink.interrupt());reopening=true;savedHint=undefined;
-  if(windows)workspace.inert=true;
+  if(windows){workspace.inert=true;updateEmptyHint();}
   updateStatus();
   function stillCurrent(){
     lifetime.signal.throwIfAborted();
@@ -9268,7 +9287,8 @@ async function importProject(fileName:string,read:()=>ProjectInput|undefined|Pro
   let previews:ImageCache|undefined;
   let preparing:Promise<SceneProjection|undefined>|undefined,previewDoc:BoardDocument|undefined;
   function check(){if(!stillCurrent())throw superseded;}
-  function preview(doc:BoardDocument){
+  const viewMode=windows?preference("boardView"):"file";
+  function preview(doc:BoardDocument,fileView?:ProjectNames["view"]){
     check();
     previewDoc=doc;
     const prepare=doc.order.length<1024?Promise.resolve(new SceneProjection(doc)):
@@ -9277,7 +9297,7 @@ async function importProject(fileName:string,read:()=>ProjectInput|undefined|Pro
       if(previewDoc!==doc||!stillCurrent())return;
       size();
       if(width&&height){
-        startupPreview={projection,theme:doc.theme};
+        startupPreview={projection,theme:doc.theme,view:restoredView(viewMode,fileView,native?.placement?.view)};
         displayFrame(performance.now(),true);
         void showDesktopOpeningProject().catch(()=>{}); // Normal completion also reveals the window.
       }
@@ -9299,7 +9319,7 @@ async function importProject(fileName:string,read:()=>ProjectInput|undefined|Pro
       if(bytes!==undefined)project=await decode(bytes);
     }catch(error){decodeError=error;}
     if(!stillCurrent())return changed();
-    if(!project&&native?.restoreLast)return {ok:false,code:"INVALID",message:tr("无法读取上次使用的工程。")};
+    if(!project&&native?.restoreLast&&!native.recovery)return {ok:false,code:"INVALID",message:tr("无法读取上次使用的工程。")};
     if(native?.recovery){
       try{
         const recovered=await decode(await native.recovery.read());
@@ -9340,7 +9360,7 @@ async function importProject(fileName:string,read:()=>ProjectInput|undefined|Pro
       }else await bindDesktopProject(desktopFileId,fileId,native?.draftId);
       if(native?.encrypted)setProtectedBoard(true);
       await startupPlacement;
-      if(fileId)localView=await restoreDesktop(true);
+      if(fileId)localView=native?.placement?.fileId===fileId?native.placement.view:await restoreDesktop(true);
     }
     if(android){
       if(!await keepAndroidBoard())return {ok:false,code:"BUSY",message:tr("应用内保存失败，请检查可用空间或导出工程。")};
@@ -9354,7 +9374,7 @@ async function importProject(fileName:string,read:()=>ProjectInput|undefined|Pro
       if(previews){imageCache=previews;previews=undefined;}
       openingProjection=projection;
       editor.openValidated(doc,saved);
-    },undefined,localView);
+    },undefined,localView,viewMode);
     if(native?.firstFrame){
       present(install);
       size();displayFrame(performance.now(),true);
@@ -9376,10 +9396,11 @@ async function importProject(fileName:string,read:()=>ProjectInput|undefined|Pro
   }
   finally{
     previewDoc=undefined;
-    if(startupPreview){startupPreview=undefined;invalidate();}
+    if(startupPreview){startupPreview=undefined;showZoom(editor.camera.zoom);invalidate();}
     previews?.reset();
     if(windows)workspace.inert=false;
     reopening=false;
+    if(windows&&!lifetime.signal.aborted)updateEmptyHint();
     if(field?.isConnected&&document.hasFocus())field.focus({preventScroll:true});
     desktopAutosave?.schedule();updateStatus();
   }

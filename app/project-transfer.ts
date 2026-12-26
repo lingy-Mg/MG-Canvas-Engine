@@ -5,7 +5,7 @@ import type {AssetVault} from "../features/image-assets.ts";
 import {encodeProject,encodeValidatedProject} from "../platform/project.ts";
 import type {ProjectNames} from "../platform/project.ts";
 import {isProjectArchiveWire,projectArchiveWire,readStartupArchive,readValidatedProjectInput,writeProjectArchive,writeProjectManifest} from "../platform/project-archive.ts";
-import type {ProjectInput,ValidatedProjectPackage} from "../platform/project-archive.ts";
+import type {ProjectInput,ProjectPreview,ValidatedProjectPackage} from "../platform/project-archive.ts";
 import type {ProjectFileEncoding,ProjectReply,ProjectWork} from "../platform/project-worker.ts";
 import type {BackgroundWrite} from "../platform/workspace-store.ts";
 
@@ -105,7 +105,7 @@ export const writeCheckpoint:BackgroundWrite=async(entry,base,head,doc)=>{
   }
 };
 
-type StartupArchive={prefixSize:number;readPrefix:(offset:number)=>Promise<Blob|ArrayBuffer>;preview:(doc:ValidatedDocument)=>void;originalsChecked?:boolean};
+type StartupArchive={prefixSize:number;readPrefix:(offset:number)=>Promise<Blob|ArrayBuffer>;preview:ProjectPreview;originalsChecked?:boolean};
 export async function readProjectForOpen(encoded:ProjectInput,signal:AbortSignal,startup?:StartupArchive):Promise<OpenProjectPackage>{
   // A small compressed file can expand to a large manifest.
   if(typeof encoded!=="string"||encoded.length>=WORKER_MIN_CHARS||isProjectArchiveWire(encoded)){
@@ -122,7 +122,7 @@ export async function readProjectForOpen(encoded:ProjectInput,signal:AbortSignal
         // Structured clone drops frozen state, so freeze each batch before publishing.
         doc=Object.freeze({...freezeData(reply.header),objects:Object.freeze(objects)}) as ValidatedDocument;
         if(reply.ordered)rememberMatchingOrder(doc);
-        startup?.preview(doc);
+        startup?.preview(doc,reply.view);
       }else if(reply.kind==="read-end"&&doc){
         return {...reply.names,encoding:reply.encoding,document:doc,assets:reply.assets};
       }

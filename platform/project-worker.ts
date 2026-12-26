@@ -23,7 +23,7 @@ export type ProjectWork=
   | {kind:"write-end"};
 export type ProjectReply=
   | {kind:"saved";matched:boolean}
-  | {kind:"manifest";header:DocumentHeader;ordered:boolean}
+  | {kind:"manifest";header:DocumentHeader;ordered:boolean;view?:ProjectNames["view"]}
   | {kind:"prefix";offset:number}
   | {kind:"objects";entries:ObjectBatch}
   | {kind:"read-end";assets:AssetPayload[];names:ProjectNames;encoding?:ProjectPackage["encoding"]}
@@ -46,14 +46,14 @@ function requestPrefix(offset:number){
     port.postMessage({kind:"prefix",offset});
   });
 }
-function sendManifest(doc:ValidatedDocument){
+function sendManifest(doc:ValidatedDocument,view?:ProjectNames["view"]){
   const {objects,...header}=doc;
   const ids=objectKeys(doc);
   for(let start=0;start<ids.length;start+=PROJECT_OBJECT_BATCH){
     const entries=ids.slice(start,start+PROJECT_OBJECT_BATCH).map(id=>[id,objects[id]] as const);
     port.postMessage({kind:"objects",entries});
   }
-  port.postMessage({kind:"manifest",header,ordered:ids===header.order});
+  port.postMessage({kind:"manifest",header,ordered:ids===header.order,view});
 }
 
 /** Only the editor's private transport supplies validated history snapshots. */

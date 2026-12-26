@@ -17,7 +17,7 @@ type Job={id:string;action:string;args:unknown;data?:Promise<Blob>;shared?:Promi
 type Invoke=typeof invoke;
 export type DesktopRecovery=Readonly<{read:()=>string|Blob|Promise<Blob>;draft?:unknown;copyOnly:boolean}>;
 export type DesktopDraft=Readonly<{id:string;modified:number}>;
-export type DesktopOpen=Readonly<{fileName:string;encoded?:string;read?:()=>Promise<Blob>;fileId:string;recovery?:DesktopRecovery;restoreLast?:boolean;firstFrame?:boolean;tailSave?:boolean;
+export type DesktopOpen=Readonly<{fileName:string;encoded?:string;read?:()=>Promise<Blob>;fileId:string;recovery?:DesktopRecovery;restoreLast?:boolean;firstFrame?:boolean;placementKey?:string;tailSave?:boolean;
   encrypted?:boolean;warning?:boolean;unlock?:(password:string)=>Promise<DesktopOpen>;
   startup?:{prefixSize:number;readPrefix:(offset:number)=>Promise<Blob|ArrayBuffer>;originalsChecked?:boolean}}>;
 export type DesktopSaveMode="current"|"choose"|"desktop"|"automatic"|"rename";
@@ -88,13 +88,15 @@ async function dispatch(job:Job,hooks:Hooks,transport:Invoke):Promise<CanvasTool
         const fileId=args.fileId;
         if(!fileName||typeof fileId!=="string")
           return {ok:false,code:"INVALID",message:"桌面打开请求缺少项目名称或内容。"};
+        const firstFrame=args.firstFrame===true;
+        const placementKey=firstFrame&&typeof args.placementKey==="string"&&/^[0-9a-f]{64}$/.test(args.placementKey)?args.placementKey:undefined;
+        const opening={fileName,fileId,firstFrame,placementKey,restoreLast:args.restoreLast===true};
         if(args.encrypted===true){
-          const firstFrame=args.firstFrame===true;
-          return await hooks.open({fileName,fileId,firstFrame,encrypted:true,async unlock(password){
+          return await hooks.open({...opening,encrypted:true,async unlock(password){
             const result=await transport<{hasData:boolean;warning:boolean;recovery?:{draft?:unknown;copyOnly:boolean}}>(
               "desktop_unlock_project",{fileId,password});
             const recovery=result.recovery?{...result.recovery,read:()=>readDesktopProjectData(fileId,undefined,transport,true)}:undefined;
-            return {fileName,fileId,firstFrame,encrypted:true,warning:result.warning,recovery,
+            return {...opening,encrypted:true,warning:result.warning,recovery,
               read:result.hasData?()=>readDesktopProjectData(fileId,undefined,transport):undefined};
           }});
         }
@@ -108,10 +110,10 @@ async function dispatch(job:Job,hooks:Hooks,transport:Invoke):Promise<CanvasTool
         }
         if(encoded===undefined&&!recovery&&args.hasData!==true)
           return {ok:false,code:"INVALID",message:"桌面打开请求缺少项目名称或内容。"};
-        const size=prefixSize(args),firstFrame=args.firstFrame===true;
+        const size=prefixSize(args);
         const startup=size?{...startupArchive(job,fileId,size,transport),originalsChecked:args.originalsChecked===true}:undefined;
         const read=args.hasData===true?()=>job.data??=readDesktopProjectData(fileId,undefined,transport,undefined,Boolean(startup)):undefined;
-        return await hooks.open({fileName,encoded,read,fileId,recovery,restoreLast:args.restoreLast===true,firstFrame,tailSave:args.tailSave===true,startup});
+        return await hooks.open({...opening,encoded,read,recovery,tailSave:args.tailSave===true,startup});
       }
       case "snapshot":return hooks.snapshot();
       default:return {ok:false,code:"INVALID",message:"未知的桌面操作。"};

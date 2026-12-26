@@ -369,22 +369,18 @@ mod workbench {
             let window = workbenches.get(&label).unwrap();
             window.sharing.get_or_init(Default::default).invite(invite);
         }
-        let result = build_project_window(app, &label, true).map(|window| activate(&window));
+        let result = build_project_window(app, &label).map(reveal_blank_when_placed);
         if result.is_err() {
             workbenches.remove(&label);
         }
         result
     }
 
-    fn build_project_window(
-        app: &AppHandle,
-        label: &str,
-        visible: bool,
-    ) -> Result<WebviewWindow, String> {
+    fn build_project_window(app: &AppHandle, label: &str) -> Result<WebviewWindow, String> {
         let mut config = app.config().app.windows[0].clone();
         config.label = label.to_owned();
-        config.visible = visible;
-        config.focus = visible;
+        config.visible = false;
+        config.focus = false;
         let window = WebviewWindowBuilder::from_config(app, &config)
             .and_then(|builder| builder.on_navigation(workbench_page).build())
             .map_err(|error| error.to_string())?;
@@ -406,6 +402,25 @@ mod workbench {
         Ok(())
     }
 
+    // A page load can finish while the WebView is still restoring its window.
+    // Only blank windows use this fallback. A real project owns its first frame.
+    fn reveal_blank_when_placed(window: WebviewWindow) {
+        let Some(state) = window.state::<Workbenches>().get(window.label()) else {
+            return;
+        };
+        tauri::async_runtime::spawn(async move {
+            let _ = timeout(Duration::from_secs(1), state.placement_ready.notified()).await;
+            // A parked workbench can reuse "main" after the old HWND is closed.
+            if window.state::<Workbenches>().get(window.label())
+                .is_some_and(|current| Arc::ptr_eq(&state, &current))
+            {
+                if let Err(error) = reveal(&window) {
+                    error_dialog(&error.to_string());
+                }
+            }
+        });
+    }
+
     fn notify_project_settings(app: &AppHandle, except: Option<&str>) {
         for (label, window) in app.webview_windows() {
             if Some(label.as_str()) != except && window.url().is_ok_and(|url| workbench_page(&url)) {
@@ -416,6 +431,11 @@ mod workbench {
         }
     }
 
+    fn placement_key(path: &std::path::Path) -> String {
+        use sha2::{Digest, Sha256};
+        format!("{:x}", Sha256::digest(path.as_os_str().as_encoded_bytes()))
+    }
+
     #[tauri::command]
     async fn desktop_placement(
         webview: Webview,
@@ -423,19 +443,22 @@ mod workbench {
         check: bool,
         displays_changed: Option<bool>,
     ) -> Result<Value, String> {
-        use sha2::{Digest, Sha256};
         let state = authorize(&webview)?;
         let key = if check {
             None
         } else {
-            webview.state::<Workbenches>().bound_path(&state).map(|path| {
-                format!("{:x}", Sha256::digest(path.as_os_str().as_encoded_bytes()))
-            })
+            webview.state::<Workbenches>().bound_path(&state).map(|path| placement_key(&path))
         };
+        // The startup restore always submits a target, even for default bounds.
+        // Reading the current rectangle or checking focus cannot signal readiness.
+        let applying = restore.is_some() && !check;
         let bounds = placement::placement(
             webview.window(), restore, check, displays_changed.unwrap_or(false),
-        ).await?;
-        Ok(json!({"key": key, "bounds": bounds}))
+        ).await;
+        if applying {
+            state.placement_ready.notify_one();
+        }
+        Ok(json!({"key": key, "bounds": bounds?}))
     }
 
     #[tauri::command]
@@ -1627,11 +1650,7 @@ mod workbench {
             let workbenches = app.state::<Workbenches>();
             let _disk = workbenches.disk_writes.lock().unwrap();
             let location = ProjectLocation::resolve(path)?;
-            if matches!(origin, OpenOrigin::Startup { restore_last: true })
-                && !location.path.is_file()
-            {
-                return Err(Failure::new("IO", "找不到上次使用的工程。"));
-            }
+            // ProjectFile also checks for a recoverable sidecar if the original is gone.
             workbenches.route(location, origin)
         })
         .await
@@ -1754,7 +1773,7 @@ mod workbench {
         );
         // The hidden workbench can start while the file and its recovery are read.
         let window = if opening.new_window {
-            match build_project_window(app, &opening.label, false) {
+            match build_project_window(app, &opening.label) {
                 Ok(window) => window,
                 Err(error) => return Failure::new("IO", error).result(),
             }
@@ -1771,9 +1790,6 @@ mod workbench {
             Err(_) => return Failure::new("IO", "Timed out reading the project file").result(),
         };
         let encrypted = file.encrypted();
-        if opening.restore_last && bytes.is_none() && !encrypted {
-            return Failure::new("INVALID", "无法读取上次使用的工程。").result();
-        }
         let first_frame = match window.is_visible() {
             Ok(visible) => !visible,
             Err(error) => return Failure::new("IO", error.to_string()).result(),
@@ -1781,6 +1797,9 @@ mod workbench {
         if !first_frame {
             activate(&window);
         }
+        // Resolve the same local record before preview/unlock, without binding
+        // the pending file or exposing its path to the WebView.
+        let placement_key = first_frame.then(|| placement_key(&file.path));
         let id = file.id.clone();
         let tail_save = file.can_save_tail();
         let has_data = bytes.is_some();
@@ -1806,7 +1825,7 @@ mod workbench {
             .submit(
                 "open",
                 json!({"fileName":file_name,"encrypted":encrypted,"hasData":has_data,"fileId":id,"tailSave":tail_save,
-                    "recovery":recovery,"restoreLast":opening.restore_last,"firstFrame":first_frame,
+                    "recovery":recovery,"restoreLast":opening.restore_last,"firstFrame":first_frame,"placementKey":placement_key,
                     "startupPrefix":startup_prefix,"originalsChecked":startup_prefix.is_some()}),
                 pipe::OPEN_TIMEOUT,
             )
@@ -1979,7 +1998,7 @@ mod workbench {
 
     fn finish_failed_startup(app: &AppHandle, restore_last: bool, result: Value) {
         if let Some(window) = app.get_webview_window("main") {
-            let _ = reveal(&window);
+            reveal_blank_when_placed(window);
         }
         if !restore_last {
             let _ = std::thread::spawn(move || show_failure(&result));
@@ -2085,8 +2104,6 @@ mod workbench {
         let (start_worker, startup) = std::sync::mpsc::sync_channel::<AppHandle>(1);
         let (settings_ready, wait_for_settings) = std::sync::mpsc::sync_channel(1);
         let (window_created, wait_for_window) = tokio::sync::oneshot::channel();
-        let page_loaded = Arc::new(tokio::sync::Notify::new());
-        let blank_page = page_loaded.clone();
         let (stop_server, shutdown) = tokio::sync::oneshot::channel();
         let worker = std::thread::spawn(move || {
             if let Ok(app) = startup.recv() {
@@ -2124,15 +2141,7 @@ mod workbench {
                         Startup::Blank if background => {}
                         Startup::Blank => {
                             if let Some(main) = app.get_webview_window("main") {
-                                // Showing an empty native surface stalls navigation on Windows.
-                                // Keep the pipe responsive and allow a failed page to be closed.
-                                tokio::spawn(async move {
-                                    let _ =
-                                        timeout(Duration::from_secs(1), blank_page.notified()).await;
-                                    if let Err(error) = reveal(&main) {
-                                        error_dialog(&error.to_string());
-                                    }
-                                });
+                                reveal_blank_when_placed(main);
                             }
                         }
                     }
@@ -2188,9 +2197,6 @@ mod workbench {
                         }
                     }
                 } else if let Some(state) = webview.state::<Workbenches>().get(webview.label()) {
-                    if webview.label() == "main" {
-                        page_loaded.notify_one();
-                    }
                     if !state.markdown_bridge.swap(true, Ordering::AcqRel) {
                         crate::markdown_media::install(&webview);
                     }

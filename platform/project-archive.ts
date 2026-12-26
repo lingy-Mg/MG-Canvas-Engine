@@ -18,6 +18,7 @@ export const PROJECT_TRANSFER_CHUNK=4*1024*1024;
 export {MAX_PROJECT_ARCHIVE_BYTES};
 export type ProjectInput=string|Blob|Uint8Array;
 export type ValidatedProjectPackage=ProjectPackage&{document:ValidatedDocument};
+export type ProjectPreview=(doc:ValidatedDocument,view?:ProjectNames["view"])=>void;
 const entryName=(id:Id)=>"assets/"+encodeURIComponent(id)+".bin";
 export const isProjectArchive=(bytes:Uint8Array)=>bytes[0]===80&&bytes[1]===75&&bytes[2]===3&&bytes[3]===4;
 export const isProjectArchiveWire=(text:string)=>text.startsWith(ZIP_WIRE);
@@ -133,14 +134,14 @@ class StartupReader extends Reader<Uint8Array>{
 
 /** Preview only. Never publish a project or save from it until the returned promise succeeds. */
 export async function readStartupArchive(tail:Blob,prefixSize:number,load:(offset:number)=>Promise<Blob|ArrayBuffer>,
-    preview:(doc:ValidatedDocument)=>void,signal?:AbortSignal,originalsChecked=false):Promise<ValidatedProjectPackage>{
+    preview:ProjectPreview,signal?:AbortSignal,originalsChecked=false):Promise<ValidatedProjectPackage>{
   if(!Number.isSafeInteger(prefixSize)||prefixSize<=0||prefixSize+tail.size>MAX_PROJECT_ARCHIVE_BYTES)throw invalid();
   signal?.throwIfAborted();
   const reader=new StartupReader(new Uint8Array(await tail.arrayBuffer()),prefixSize,load);
   return readArchive(reader,true,signal,preview,originalsChecked);
 }
 
-async function readArchive(input:Blob|Uint8Array|StartupReader,loadResources:boolean,signal?:AbortSignal,preview?:(doc:ValidatedDocument)=>void,originalsChecked=false){
+async function readArchive(input:Blob|Uint8Array|StartupReader,loadResources:boolean,signal?:AbortSignal,preview?:ProjectPreview,originalsChecked=false){
   signal?.throwIfAborted();
   if((input instanceof Uint8Array?input.byteLength:input.size)>MAX_PROJECT_ARCHIVE_BYTES)throw tooLarge();
   // One bounded read avoids a Blob read for every local header in projects with many small assets.
@@ -176,7 +177,8 @@ async function readArchive(input:Blob|Uint8Array|StartupReader,loadResources:boo
       }
       return {meta,part};
     });
-    preview?.(document);
+    const names=readProjectNames(data);
+    preview?.(document,names.view);
     const assets:AssetPayload[]=[];
     if(loadResources)for(const {meta,part} of entries){
       // Only the native bridge can attest to CRCs on this exact stored ZIP snapshot.
@@ -184,7 +186,7 @@ async function readArchive(input:Blob|Uint8Array|StartupReader,loadResources:boo
       assertAsset(meta,bytes);
       assets.push({meta,bytes});
     }
-    return {document,assets,...readProjectNames(data)};
+    return {document,assets,...names};
   }finally{await zip.close();}
 }
 

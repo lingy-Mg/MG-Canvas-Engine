@@ -130,10 +130,17 @@ export async function rememberDesktop(view?:BoardView){
     }
   }catch{/* Never block closing or switching files. */}
 }
-export async function restoreDesktop(opening=false):Promise<BoardView|undefined>{
+export function restoredView(mode:string,file?:BoardView,local?:BoardView){
+  return mode==="fit"?undefined:mode==="local"?local??file:file;
+}
+export async function restoreDesktop(opening=false,openingKey?:string):Promise<BoardView|undefined>{
+  // A hidden window can already have a preview or a password prompt before
+  // the file is verified. Only reads may use the pending project's key.
+  let local=openingKey?readMemory(read(openingKey)):undefined;
   try{
     const {key,bounds:normal}=await placement(),bounds=normal??windowed;
-    const local=key?readMemory(read(key)):undefined,global=readMemory(read("shared"));
+    if(!local&&key)local=readMemory(read(key));
+    const global=readMemory(read("shared"));
     function source(field:Field){
       const mode=preference(field);
       return mode==="global"?global:mode==="local"?local:undefined;
@@ -146,8 +153,8 @@ export async function restoreDesktop(opening=false):Promise<BoardView|undefined>
     // Equal physical coordinates may represent different displays or DPI.
     // The native side compares the resolved rectangle before moving the window.
     else if(!opening||size||position)await placement(target).catch(()=>{});
-    return local?.view;
-  }catch{return undefined;}
+  }catch{/* A display query failure must not discard the saved camera. */}
+  return local?.view;
 }
 // Display changes are handled by the native window even while WebView2 is
 // throttled in the background. Focus only has to rescue an unreachable title.

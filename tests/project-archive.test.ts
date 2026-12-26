@@ -73,15 +73,17 @@ test("a startup ZIP presents the manifest first, then checks the same original b
   const payload=new Uint8Array(PROJECT_TRANSFER_CHUNK+200000).fill(123);
   payload.fill(90,PROJECT_TRANSFER_CHUNK);
   assert(commitCanvasFiles(editor,vault,[{name:"large.bin",bytes:payload}],{x:50,y:50},editor.generation));
-  const archive=await attachBoardThumbnail(await encodeProjectArchive(editor.doc,vault),png);
+  const view={center:{x:-150,y:110},zoom:1.15};
+  const archive=await attachBoardThumbnail(await encodeProjectArchive(editor.doc,vault,{view}),png);
   const cut=payload.length-65536,tail=archive.slice(cut);
   const events:string[]=[];
   const part=(source:Blob,offset:number)=>source.slice(offset,Math.min(offset+PROJECT_TRANSFER_CHUNK,cut));
   const opened=await readStartupArchive(tail,cut,async offset=>{
     events.push("originals-"+offset);
     return part(archive,offset);
-  },doc=>{
+  },(doc,firstView)=>{
     events.push("preview");
+    assert.deepEqual(firstView,view);
     assert.deepEqual(doc,JSON.parse(JSON.stringify(editor.doc)));
   });
   assert.deepEqual(events,["preview","originals-0","originals-"+PROJECT_TRANSFER_CHUNK]);
@@ -104,7 +106,7 @@ test("a startup ZIP presents the manifest first, then checks the same original b
   const taken=AssetVault.takeProjectAssets(opened.assets);
   assert.deepEqual(taken.capture(opened.document),vault.capture(editor.doc));
   assert.equal(opened.assets.at(-1)!.bytes.byteLength,0);
-  const reopened=await readProjectInput(await encodeProjectArchive(opened.document,taken));
+  const reopened=await readProjectInput(await encodeProjectArchive(opened.document,taken,{view:opened.view}));
   assert.deepEqual(reopened,expected);
 
   const corrupt=await archive.slice(0,cut).bytes();

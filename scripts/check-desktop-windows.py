@@ -629,6 +629,13 @@ def verify(cli, gui, work, persistence_only=False, placement_only=False):
                                  response.body()[:120], errors) from error
         return process, context, page
 
+    def professional_mode(page):
+        # The routing and external-sync checks use the full project settings.
+        if page.locator("#workspace").get_attribute("data-mode") == "lite":
+            page.locator("#desktop-settings-open").click()
+            page.locator("#switch-workspace-mode").click()
+            expect(page.locator("#workspace")).to_have_attribute("data-mode", "pro")
+
     def settings(page):
         page.locator("#desktop-settings-open").click()
         return page.locator("#desktop-settings")
@@ -718,11 +725,14 @@ def verify(cli, gui, work, persistence_only=False, placement_only=False):
                 # use its newly saved file view, not its older 125% local record.
                 running, main = open_board(second)
                 choose(main, "画布位置与缩放", "local")
+                # Let Playwright attach to WebView2 before waiting on the forwarding process.
                 with main.context.expect_page() as opened:
-                    assert launch(first).wait(timeout=20) == 0
+                    client = launch(first)
                 other = opened.value
-                expect(other.locator("#zoom-read")).to_have_text("100%")
+                expect(other.locator("#canvas")).to_be_visible()
                 wait_for(lambda: geometry(other)["key"])
+                assert client.wait(timeout=20) == 0
+                expect(other.locator("#zoom-read")).to_have_text("100%")
                 assert geometry(other)["key"] != geometry(main)["key"]
                 assert geometry(other)["bounds"]["width"] == saved["width"]
                 assert geometry(main)["bounds"]["width"] == shared["width"]
@@ -807,12 +817,49 @@ def verify(cli, gui, work, persistence_only=False, placement_only=False):
                 running, main = open_board(third)
                 wait_for(lambda: geometry(main)["bounds"] == target)
                 finish(running, main)
-                print("Verified independent placement, fullscreen reuse, display changes, cancelled and retried saves.")
+                # Start without an explicit path. An unreadable last board must still
+                # offer its intact sidecar as a copy, never bind or overwrite the original.
+                last = project("last", "上次使用", "windows-last")
+                running, main = open_board(last)
+                main.evaluate("""window.__TAURI_INTERNALS__.invoke('desktop_project_settings',
+                    {change:{key:'startup',value:'lastProject'}})""")
+                geometry(main, dict(x=81, y=91, width=840, height=610, maximized=False))
+                placed = geometry(main)["bounds"]
+                finish(running, main)
+                assert saved_project().samefile(last)
+                rescue = write_recovery(last, "仅存的草稿")
+                previous = rescue.read_bytes()
+                last.write_bytes(b"{}")
+                for missing in (False, True):
+                    if missing:
+                        last.unlink()
+                    running, _, main = start(pw)
+                    dialog = main.locator("#desktop-project-recovery")
+                    expect(dialog).to_be_visible()
+                    wait_for(lambda: visible_workbenches(running.pid))
+                    assert geometry(main) == {"key": None, "bounds": placed}
+                    expect(dialog.get_by_role("button", name="打开原工程")).to_be_hidden()
+                    expect(dialog.get_by_role("button", name="恢复为副本")).to_be_visible()
+                    expect(main.locator("#empty-board-hint")).to_be_hidden()
+                    dialog.get_by_role("button", name="取消").click()
+                    expect(dialog).not_to_be_visible()
+                    expect(main.locator("#empty-board-hint")).to_be_visible()
+                    finish(running, main)
+                    assert rescue.read_bytes() == previous
+                    assert not last.exists() if missing else last.read_bytes() == b"{}"
+                rescue.unlink()
+                running, _, main = start(pw)
+                wait_for(lambda: visible_workbenches(running.pid))
+                assert geometry(main)["key"] is None
+                expect(main.locator("#desktop-project-recovery")).not_to_be_visible()
+                finish(running, main)
+                print("Verified independent placement, fullscreen reuse, display changes, saves and last-project recovery.")
                 return
 
             if persistence_only:
                 running, _, main = start(pw, first)
                 title(main, "工程甲")
+                professional_mode(main)
                 verify_external_sync(main, first)
                 assert first.read_bytes().startswith(b"PK\x03\x04")
                 close(main)
@@ -913,6 +960,7 @@ def verify(cli, gui, work, persistence_only=False, placement_only=False):
                 return
             running, context, main = start(pw)
             title(main, "未命名")
+            professional_mode(main)
             initial = settings(main)
             initial.get_by_role("button", name="工程与启动").click()
             expect(initial.locator("#desktop-open-mode")).to_have_value("newWindow")
@@ -925,9 +973,10 @@ def verify(cli, gui, work, persistence_only=False, placement_only=False):
             file_command(main, "open-project")
             dismiss_file_dialog(running.pid, "打开工程 · Open Map It Out project")
             with context.expect_page() as opened:
-                assert launch(first).wait(timeout=20) == 0
+                client = launch(first)
             a = opened.value
             title(a, "工程甲")
+            assert client.wait(timeout=20) == 0
             wait_for(lambda: len(visible_workbenches(running.pid)) == 2)
             title(main, "未命名")
             verify_external_sync(a, first)
@@ -1118,11 +1167,12 @@ def verify(cli, gui, work, persistence_only=False, placement_only=False):
                 assert login_entry() and tray_windows(running.pid) == tray
             assert launch("--prewarm").wait(timeout=12) == 0
             assert len(context.pages) == 1
-            dialog.get_by_role("button", name="关闭设置").click()
+            # Keep the original settings page mounted to observe live changes.
             with context.expect_page() as opened:
-                assert launch().wait(timeout=15) == 0
+                client = launch()
             extra = opened.value
             title(extra, "未命名")
+            assert client.wait(timeout=15) == 0
             wait_for_preference(extra, "startAtLogin", True)
             other = settings(extra)
             other.get_by_role("button", name="工程与启动").click()
@@ -1132,6 +1182,7 @@ def verify(cli, gui, work, persistence_only=False, placement_only=False):
             expect(main.locator("#desktop-start-login")).to_have_attribute("aria-checked", "false")
             other.locator("#desktop-start-login").click()
             expect(main.locator("#desktop-start-login")).to_have_attribute("aria-checked", "true")
+            dialog.get_by_role("button", name="关闭设置").click()
             other.get_by_role("button", name="关闭设置").click()
             assert tray_windows(running.pid) == tray
             close(extra)
@@ -1159,6 +1210,10 @@ def verify(cli, gui, work, persistence_only=False, placement_only=False):
                 assert tray_windows(running.pid) == tray
                 wait_for(lambda: visible_workbenches(running.pid) == handles)
                 assert command("read")["board"]["id"] == "warm-project"
+                if args:
+                    main.locator("#zoom-reset").click()
+                    main.locator("#zoom-in").click()
+                expect(main.locator("#zoom-read")).to_have_text("125%")
 
             # Tray exit leaves preferences intact. Login stays hidden and
             # unbound even when "open last project" is configured.

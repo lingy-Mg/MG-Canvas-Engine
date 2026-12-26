@@ -1,7 +1,7 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {demo} from "../app/demo.ts";
-import {captureView,geometryFor,mergeBounds,readMemory,rememberGeometry,sameView,viewCamera} from "../app/desktop-placement.ts";
+import {captureView,geometryFor,mergeBounds,readMemory,rememberGeometry,restoredView,sameView,viewCamera} from "../app/desktop-placement.ts";
 import {AssetVault} from "../features/image-assets.ts";
 import {encodeProject,readProjectNames} from "../platform/project.ts";
 import {encodeProjectArchive,readProjectInput} from "../platform/project-archive.ts";
@@ -17,6 +17,16 @@ test("board center and zoom survive a different viewport and every native encodi
     assert.equal(project.document.id,demo.id);
   }
   assert.equal((await readProjectInput(await encodeProjectArchive(demo,vault))).view,undefined);
+});
+
+test("preview and opened board use the same view preference and fallback",()=>{
+  const file={center:{x:50,y:-20},zoom:.8},local={center:{x:0,y:15},zoom:1.25};
+  assert.equal(restoredView("local",file,local),local);
+  assert.equal(restoredView("local",file),file);
+  assert.equal(restoredView("file",file,local),file);
+  assert.equal(restoredView("file",undefined,local),undefined);
+  assert.equal(restoredView("fit",file,local),undefined);
+  assert.equal(restoredView("local",undefined),undefined);
 });
 
 test("unusable views fall back without rejecting the board",()=>{

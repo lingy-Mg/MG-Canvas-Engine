@@ -2041,12 +2041,57 @@ def verify(context, url):
     page.close()
 
 
+def verify_startup_prompts(context, url, invoke_on):
+    page = context.new_page()
+    page.goto(url + "?window=project-open-first-frame")
+    page.evaluate("""() => {
+        const files=desktopTestFiles, bridge=window.__TAURI_INTERNALS__, invoke=bridge.invoke;
+        files.prompts=[];
+        bridge.invoke=(command,args,options)=>{
+            if(command==="desktop_show_project_recovery"){
+                const dialog=document.querySelector("dialog[open]");
+                files.prompts.push(dialog?.id || dialog?.className);
+                return Promise.resolve();
+            }
+            return invoke(command,args,options);
+        };
+    }""")
+    start = "args => { window.opening = desktopTest(['open', args]); }"
+    args = dict(fileId="startup-recovery", fileName=FIXTURE.name, firstFrame=True, restoreLast=True,
+                placementKey="b"*64)
+    page.evaluate(start, dict(args, encrypted=True))
+    wait_media(page, "desktopTestFiles.prompts.length===1")
+    assert page.evaluate("desktopTestFiles.prompts[0]") == "board-security"
+    page.locator("dialog.board-security").evaluate("dialog=>dialog.close()")
+    assert page.evaluate("window.opening")["code"] == "CANCELLED"
+    assert not page.evaluate("desktopTestFiles.bindings.length")
+    # A syntactically broken main file can still have a valid autosave.
+    page.evaluate(start, dict(args, encoded="{}", recovery=dict(encoded=FIXTURE.read_text(encoding="utf-8"), copyOnly=False)))
+    wait_media(page, "desktopTestFiles.prompts.length===2")
+    assert page.evaluate("desktopTestFiles.prompts[1]") == "desktop-project-recovery"
+    assert page.evaluate("document.querySelector('#open-original-project').hidden")
+    page.locator("#restore-project").evaluate("button=>button.click()")
+    assert page.evaluate("window.opening")["ok"]
+    assert page.evaluate("desktopTestFiles.bindings.length===1 && !desktopTestFiles.bindings[0].fileId")
+    assert project_payload(invoke_on(page, "snapshot")["encoded"])["document"]["id"] == json.loads(FIXTURE.read_bytes())["document"]["id"]
+    page.close()
+
+
 def verify_failed_view_switch(context, url, invoke_on):
     page = context.new_page()
     page.emulate_media(reduced_motion="reduce")
     page.goto(url)
     key = "mgcanvas.restore.v1.boardView"
-    page.evaluate("key => localStorage.setItem(key, JSON.stringify('file'))", key)
+    page.evaluate("""key => {
+        const bridge=window.__TAURI_INTERNALS__, invoke=bridge.invoke, id="c".repeat(64);
+        window.memoryKey="mgcanvas.restore.v1."+id;
+        localStorage.setItem(memoryKey,JSON.stringify({view:{center:{x:10,y:20},zoom:1.25}}));
+        localStorage.setItem(key,JSON.stringify("file"));
+        bridge.invoke=async(command,args,options)=>{
+            const result=await invoke(command,args,options);
+            return command==="desktop_placement"?{...result,key:id}:result;
+        };
+    }""", key)
     source = dict(fileName=FIXTURE.name, encoded=FIXTURE.read_text(encoding="utf-8"))
     assert invoke_on(page, "open", **source, fileId="first-view")["ok"]
     page.locator("#zoom-in").evaluate("button => button.click()")
@@ -2058,7 +2103,8 @@ def verify_failed_view_switch(context, url, invoke_on):
     reply = page.evaluate("window.switching")
     assert not reply["ok"] and "volume unavailable" in reply["message"], reply
     assert page.evaluate("desktopTestFiles.bindings.map(b => b.fileId)") == ["first-view"]
-    page.evaluate("key => localStorage.removeItem(key)", key)
+    assert page.evaluate("JSON.parse(localStorage.getItem(memoryKey)).view.zoom") == 1.25
+    page.evaluate("key => { localStorage.removeItem(key); localStorage.removeItem(memoryKey); }", key)
     page.close()
 
 
@@ -2097,7 +2143,9 @@ def verify_editable_desktop_save(context, url, invoke_on):
     page = context.new_page()
     page.goto(url)
     fixture = ROOT / "docs/fixtures/Editable-Project.mgcanvas"
-    opened = invoke_on(page, "open", fileName=fixture.name, encoded=fixture.read_text(encoding="utf-8"), fileId="editable-file")
+    view = dict(center=dict(x=120, y=65), zoom=.8)
+    source = dict(json.loads(fixture.read_bytes()), view=view)
+    opened = invoke_on(page, "open", fileName=fixture.name, encoded=json.dumps(source), fileId="editable-file")
     assert opened["ok"], opened
     result = invoke_on(page, "call", name="canvas_edit", arguments={
         "baseRevision": opened["revision"], "operationId": "edit-readable-file",
@@ -2111,6 +2159,7 @@ def verify_editable_desktop_save(context, url, invoke_on):
     assert save["encoded"].startswith("MG-CANVAS-ZIP/1\n")
     data = project_payload(save["encoded"])
     assert data["document"]["objects"]["request"]["label"] == "保存新版工程"
+    assert data["view"] == view
     page.evaluate("fileName => desktopTestFiles.finish({fileId: 'editable-file', fileName})", fixture.name)
     expect(page.locator("#status")).to_have_text("已保存到工程文件")
 
@@ -3925,7 +3974,8 @@ def verify_desktop_bridge(context, url):
     assert invoke_on(first_frame, "call", name="canvas_view", arguments={"action": "fit", "ids": ["remote"]})["ok"]
     wait_media(first_frame, "desktopTestFiles.decodes === 2")
     first_frame.close()
-    verify_startup_media(context, url, invoke_on)
+    verify_startup_media(context, url)
+    verify_startup_prompts(context, url, invoke_on)
 
     encoded = FIXTURE.read_text(encoding="utf-8")
     expected = json.loads(encoded)
@@ -5999,6 +6049,10 @@ def desktop_route():
 def verify_desktop(browser):
     verify_windows_node_editing(browser)
     request, url = desktop_route()
+    with browser.new_context() as context:
+        context.route("**/*", request)
+        install_windows_bridge(context)
+        verify_startup_media(context, url, file_view=True)
     with professional_context(browser, accept_downloads=True) as context:
         context.route("**/*", request)
         verify(context, url)

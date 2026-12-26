@@ -47,6 +47,7 @@ pub struct ProjectWindow {
     pub markdown_bridge: AtomicBool,
     pub minimized: AtomicBool,
     pub blank_start: AtomicBool,
+    pub placement_ready: Notify,
 }
 
 pub enum OpenOrigin {

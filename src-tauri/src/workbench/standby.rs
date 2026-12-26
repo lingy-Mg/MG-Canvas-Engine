@@ -155,7 +155,7 @@ fn prepare(app: &AppHandle, create: bool) {
         let mut rx = app.state::<Standby>().phase.subscribe();
         if create {
             app.state::<Workbenches>().register("main".into());
-            if build_project_window(&app, "main", false).is_err() {
+            if build_project_window(&app, "main").is_err() {
                 exit_if_parked(&app);
                 return;
             }

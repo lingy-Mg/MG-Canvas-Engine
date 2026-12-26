@@ -127,7 +127,7 @@ def wait_media(page, expression):
         page.wait_for_timeout(25)
 
 
-def verify_startup_media(context, url, invoke):
+def verify_startup_media(context, url, *, file_view=False):
     """A shown ZIP preview must not publish incomplete bytes, open a reader or start playback."""
     gif = base64.b64decode(fixtures()["animatedGif"])
     note = b"startup-file-preview"
@@ -149,15 +149,30 @@ def verify_startup_media(context, url, invoke):
         for key, raw in data.items():
             archive.writestr("assets/" + key + ".bin", raw)
         cut = buffer.tell() - 65536
-        archive.writestr("board.json", json.dumps(dict(format="mg-canvas.archive", version=1, document=doc)),
+        archive.writestr("board.json", json.dumps(dict(format="mg-canvas.archive", version=1, document=doc,
+                                                      view=dict(center=dict(x=260, y=200), zoom=0.8))),
                          compress_type=zipfile.ZIP_DEFLATED)
     page = context.new_page()
     page.goto(url + "?window=project-open-first-frame")
     meter(page)
-    page.evaluate("""([encoded,cut])=>{
+    page.evaluate("""([encoded,cut,fileView])=>{
       const bytes=Uint8Array.from(atob(encoded),c=>c.charCodeAt(0));
       const files=desktopTestFiles, bridge=window.__TAURI_INTERNALS__, previous=bridge.invoke;
       const text=CanvasRenderingContext2D.prototype.fillText;
+      // Hold resource bytes until we see the actual preview camera and window.
+      const key="a".repeat(64),prefix="mgcanvas.restore.v1.";
+      const saved=[key,"windowPosition","boardView"].map(id=>[prefix+id,localStorage.getItem(prefix+id)]);
+      files.cleanup=()=>saved.forEach(([k,v])=>v===null?localStorage.removeItem(k):localStorage.setItem(k,v));
+      localStorage.setItem(prefix+"windowPosition",JSON.stringify("local"));
+      localStorage.setItem(prefix+"boardView",JSON.stringify(fileView?"file":"local"));
+      localStorage.setItem(prefix+key,JSON.stringify({view:{center:{x:325,y:180},zoom:1.15},windowPosition:{x:145,y:70}}));
+      const transform=CanvasRenderingContext2D.prototype.setTransform;
+      CanvasRenderingContext2D.prototype.setTransform=function(z,b,c,d,x,y){
+        if(this.canvas.id==="canvas"&&z===d&&z!==devicePixelRatio&&z>0)
+          files.camera=[z/devicePixelRatio,(this.canvas.width/2-x)/z,(this.canvas.height/2-y)/z];
+        return transform.apply(this,arguments);
+      };
+      files.moves=[];
       files.drawn=[];
       CanvasRenderingContext2D.prototype.fillText=function(value,...args){
         files.drawn.push(String(value));return text.call(this,value,...args);
@@ -167,21 +182,31 @@ def verify_startup_media(context, url, invoke):
           if(args.startupTail)return Promise.resolve(bytes.slice(cut).buffer);
           return new Promise(resolve=>{files.release=()=>resolve(bytes.slice(0,cut).buffer);});
         }
+        if(command==='desktop_placement'&&args.restore)files.moves.push(args.restore.x);
         if(command==='desktop_show_project_recovery'){
-          files.preview=files.drawn.length;return Promise.resolve();
+          files.preview=files.drawn.length;
+          files.first=[files.camera,document.querySelector("#zoom-read").textContent,[...files.moves]];
+          return Promise.resolve();
         }
         return previous(command,args,options);
       };
       files.opening=desktopTest(["open",{fileId:"zip",fileName:"startup.mgcanvas",
-        firstFrame:true,hasData:true,startupPrefix:cut,tailSave:true}]);
-    }""", [base64.b64encode(buffer.getvalue()).decode(), cut])
+        firstFrame:true,placementKey:key,restoreLast:true,hasData:true,startupPrefix:cut,tailSave:true}]);
+    }""", [base64.b64encode(buffer.getvalue()).decode(), cut, file_view])
     wait_media(page, "!!desktopTestFiles.release && !!desktopTestFiles.preview")
     assert page.evaluate("workspace.inert && desktopTestFiles.bindings.length === 0")
+    camera, zoom, moves = page.evaluate("desktopTestFiles.first")
+    assert not page.locator("#empty-board-hint").is_visible()
+    expected = [0.8, 260, 200] if file_view else [1.15, 325, 180]
+    assert zoom == ("80%" if file_view else "115%") and moves[-1] == 145, (zoom, moves)
+    assert all(abs(a-b) < 0.001 for a,b in zip(camera, expected, strict=True)), camera
     assert page.evaluate("desktopTestFiles.release();desktopTestFiles.opening")["ok"]
+    assert page.evaluate("[desktopTestFiles.camera,desktopTestFiles.moves]") == [camera, moves]
+    page.evaluate("desktopTestFiles.cleanup()")
     assert page.evaluate("!workspace.inert && desktopTestFiles.decodes === 0 && imageFrames.length === 0")
     assert page.locator(".animation-toggle").count() == 0
     # Save before the first visible paint, including the source bytes that need no preview.
-    saved = project_payload(invoke(page, "snapshot")["encoded"])
+    saved = project_payload(page.evaluate("desktopTest(['snapshot', {}])")["encoded"])
     assert saved["document"] == doc
     assert {key: base64.b64decode(value) for key, value in saved["assets"].items()} == data
     page.evaluate("desktopTestFiles.show()")
