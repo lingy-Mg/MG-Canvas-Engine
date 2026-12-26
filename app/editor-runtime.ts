@@ -18,7 +18,7 @@ import {createSection,sectionAround,sectionContains,sectionContent} from "../fea
 import {DEFAULT_SECTION_TITLE,type SectionObject} from "../core/section.ts";
 import {hitTableDivider} from "../features/table-geometry.ts";
 import {CanvasTables} from "./table-editor.ts";
-import {markdownState} from "../features/markdown-format.ts";
+import {markdownState,pastedMarkdownTable} from "../features/markdown-format.ts";
 import type {MarkdownAction} from "../features/markdown-format.ts";
 import {FILE_ASSET_MIME,IMAGE_MIMES,flowLabelDefaults,isCard,isGantt,isImageAsset,isRecord} from "../core/document.ts";
 import type {CardObject} from "../core/document.ts";
@@ -8541,9 +8541,14 @@ function pasteCanvasValue(value:string,files:File[],{payload,rows,fragment}:Canv
   }
   const target=!pasteAt&&(fragment?.topic||rows)?singleTopicSelection():undefined;
   if(fragment&&target){pasteAsChild(fragment,target);return;}
-  const normalized=normalizeBreaks(value),limit=markdown?MAX_CARD_TEXT:MAX_TEXT_LENGTH;
-  if(!files.length&&!fragment&&!rows&&normalized.length>limit){
-    savedHint=tr("文字过长：最多 ")+limit+tr(" 个字符。");updateStatus();return;
+  let normalized=normalizeBreaks(value);
+  if(!files.length&&!fragment&&!rows){
+    const table=markdown?undefined:pastedMarkdownTable(normalized);
+    if(table!==undefined){normalized=table;markdown=true;}
+    const limit=markdown?MAX_CARD_TEXT:MAX_TEXT_LENGTH;
+    if(normalized.length>limit){
+      savedHint=tr("文字过长：最多 ")+limit+tr(" 个字符。");updateStatus();return;
+    }
   }
   const generation=editor.generation;
   const last=pastePointer?.generation===generation?pastePointer.point:undefined;

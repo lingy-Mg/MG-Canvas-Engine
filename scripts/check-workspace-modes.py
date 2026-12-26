@@ -185,6 +185,13 @@ def check_switch(page, desktop):
     expect(page.locator("#empty-board-hint")).to_be_visible()
     canvas.press("Control+y")
     assert objects(page) == [row["object"] for row in initial["objects"]]
+    if not desktop:
+        table = "功能 | 函数\n:--- | ---:\n绝对值 | `abs(x)`"
+        assert page.evaluate("qaPaste", {"plain": table})
+        pasted = objects(page)[-1]
+        assert pasted["content"]["kind"] == "markdown" and pasted["label"] == table
+        canvas.press("Control+z")
+        assert objects(page) == [row["object"] for row in initial["objects"]]
     canvas.click(button="right", position={"x": 730, "y": 310})
     menu = page.locator("#arrange-menu")
     expect(menu).to_contain_text("插入图片")

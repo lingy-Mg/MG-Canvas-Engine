@@ -417,6 +417,19 @@ def verify(page):
     assert wrapped["height"] % 22 == 0
     undo()
 
+    table = "| 功能 | 函数 |\n|---|---|\n| 绝对值 | `abs(x)` |\n| 四舍五入 | `round(x)` `round(x,n)` |"
+    escaped = "\\\n".join("\\" + line.replace("`", "\\`") for line in table.splitlines())
+    for plain in (table.replace("\n", "\r\n"), escaped):
+        assert paste(plain)
+        document = new_item()
+        assert document["content"]["kind"] == "markdown" and document["label"] == table, document
+        canvas.press("F2")
+        rich = page.get_by_role("textbox", name="Markdown 文档内容", exact=True)
+        expect(rich.locator(".cm-atomic-table th")).to_have_text(["功能", "函数"])
+        expect(rich.locator(".cm-atomic-table td")).to_have_count(4)
+        rich.press("Escape")
+        undo()
+
     first_code = '  print("中文")  \n\n    缩进'
     second_code = "\tkeep `literal`\n\n"
     markdown = f"# Markdown 标题\n```python\n{first_code}\n```\n~~~text\n{second_code}\n~~~\n正文中有 `行内代码`"

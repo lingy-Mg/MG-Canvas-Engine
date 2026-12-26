@@ -1,5 +1,22 @@
+import {Lexer} from "marked";
 import {cardBlocks} from "./card-content.ts";
 import type {CardBlock,InlineMark} from "./card-content.ts";
+
+/** Recognize a table at the start of LF-normalized clipboard text. */
+export function pastedMarkdownTable(source:string):string|undefined{
+  if(!source.includes("|")||!source.includes("-"))return;
+  // Some rich text copies escape the opening pipe, inline code and line breaks.
+  // Only unwrap those rows when both the header and delimiter have this envelope.
+  if(/^\\\|.*\|\\[ \t]*\n[ \t]*\\\|/.test(source.trimStart())){
+    source=source.replace(/^([ \t]*)\\(\|.*\|)\\?([ \t]*)$/gm,
+      (_,indent,row,end)=>indent+row.replaceAll("\\`","`")+end);
+  }
+  const [header,delimiter]=source.trimStart().split("\n",2);
+  if(!delimiter?.includes("|")||!/^[-:| \t]+$/.test(delimiter)||!header.replace(/\\[\\|]/g,"").includes("|"))return;
+  // Let the GFM parser check alignment markers, escaped pipes and matching column
+  // counts without tokenizing all the cells in a potentially large paste.
+  if(new Lexer({gfm:true}).blockTokens(header+"\n"+delimiter.replaceAll("\t"," "))[0]?.type==="table")return source;
+}
 
 export type MarkdownBlock="paragraph"|"h1"|"h2"|"h3"|"h4"|"h5"|"h6"|"quote"|"bullet"|"number";
 type Emphasis="bold"|"italic"|"strike";

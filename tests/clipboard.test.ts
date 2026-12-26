@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { resolveEndpoint } from "../core/document.ts";
 import type { BoardDocument, Connector, ImageAsset, ImageObject, MindMap, ShapeObject } from "../core/document.ts";
 import { captureClipboard, cutClipboardSelection, decodeClipboard, duplicateClipboardSelection, encodeClipboard, pasteClipboard } from "../features/clipboard.ts";
+import {pastedMarkdownTable} from "../features/markdown-format.ts";
 import { AssetVault } from "../features/image-assets.ts";
 import { buildScene, groupBounds } from "../scene/board.ts";
 import { EditorSession } from "../session/editor.ts";
@@ -19,6 +20,22 @@ function fixture(mime:ImageAsset["mime"]="image/png"){
 }
 const select=(editor:EditorSession,ids:readonly string[])=>ids.forEach((id,index)=>editor.select(id,index>0));
 const pick=(editor:EditorSession,id:string)=>editor.doc.objects[id];
+
+test("canvas text paste recognizes a Markdown table without changing its source",()=>{
+  for(const source of [
+    "| 功能 | 函数 |\n|---|---|\n| 四舍五入 | `round(x)` `round(x,n)` |",
+    "\n  地点 | 时间 | 人数\n  :--- | :---: | ---:\n  甲 | 上午 | 2\n\n",
+    "A \\| B | C\n---|---\n1 \\| 2 | 3",
+    "| 标题 |\n| --- |",
+  ])assert.equal(pastedMarkdownTable(source),source);
+});
+
+test("pipes, separators and invalid table headers still paste as ordinary text",()=>{
+  for(const source of [
+    "甲 | 乙", "甲 | 乙\n丙 | 丁", "标题\n---", "甲 | 乙\n---", "甲 | 乙\n---|---|---",
+    "| 甲 | 乙 |\n| --- | 错误 |", "甲 \\| 乙\n|---|", "~~~md\n甲 | 乙\n---|---\n~~~",
+  ])assert.equal(pastedMarkdownTable(source),undefined,source);
+});
 
 test("mixed fragment neither leaks other objects/assets nor retains anchors outside the copied subset",()=>{
   const {editor,vault,original}=fixture();
