@@ -49,7 +49,11 @@ function Toolbar({desktop}:{desktop:boolean}){
   const current=useView(ui.control("zen-tools")).value;
   const tool=tools.find(t=>t.id===current)??tools[0];
   const key=useShortcut("tool-"+tool.id);
-  return <header id="zen-toolbar" aria-label={tr("禅模式")}>
+  return <header id="zen-toolbar" aria-label={tr("禅模式")} onKeyDown={event=>{
+    // A native popover opens before its toggle event moves focus off the trigger.
+    if(event.key!=="Escape"||event.isDefaultPrevented()||event.nativeEvent.isComposing||!menu.current?.matches(openPopover))return;
+    event.preventDefault();hidePopup(menu.current);ui.dispatch("zen-focus","click",event.nativeEvent);
+  }}>
     <button id="zen-tool-picker" type="button" className="workspace-command" popoverTarget="zen-tools"
       aria-label={tr("选择工具，当前为")+tool.label} data-hint={key?tool.label+"（"+key.label+"）":tool.label}>
       <HeaderGlyph name={tool.icon}/><HeaderGlyph name="chevron"/>
@@ -60,9 +64,6 @@ function Toolbar({desktop}:{desktop:boolean}){
       }}
       onKeyDown={event=>{
         if(event.isDefaultPrevented()||event.nativeEvent.isComposing)return;
-        if(event.key==="Escape"){
-          event.preventDefault();hidePopup(menu.current);ui.dispatch("zen-focus","click",event.nativeEvent);return;
-        }
         const step=({ArrowRight:1,ArrowLeft:-1,ArrowDown:2,ArrowUp:-2} as Record<string,number>)[event.key];
         if(!step)return;
         const buttons=[...event.currentTarget.querySelectorAll("button:enabled")].filter(b=>b.getClientRects().length);

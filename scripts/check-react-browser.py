@@ -993,6 +993,16 @@ def verify_zen(page, native=False):
     expect(bar.get_by_role("button")).to_have_count(4 if native else 3)
     if native:
         expect(bar.get_by_role("button", name="设置", exact=True)).to_be_visible()
+    # Dismiss in the same turn, before Chrome dispatches the popover toggle
+    # event and focus moves from the trigger to the active tool.
+    page.locator("#zen-tool-picker").evaluate("""picker=>{
+        picker.focus();picker.click();
+        if(!document.querySelector('#zen-tools').getClientRects().length)throw Error('Menu did not open');
+        picker.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',code:'Escape',bubbles:true,cancelable:true}));
+    }""")
+    expect(menu).to_be_hidden()
+    expect(bar).to_be_visible()
+    expect(canvas).to_be_focused()
     page.locator("#zen-tool-picker").click()
     for name in ("选择", "平移", "文字", "撤销", "重做", "保存"):
         expect(menu.get_by_role("button", name=name, exact=True)).to_be_visible()
