@@ -8,6 +8,7 @@ import {walkTopics} from "../core/topic-tree.ts";
 import {ganttPlan} from "./gantt.ts";
 import {localToday} from "./gantt-chart.ts";
 import {completedTopicIds} from "./mindmap-completion.ts";
+import {mindDensity,mindSpacing} from "./mindmap-density.ts";
 import {reject} from "./board-commands.ts";
 import {graphemePrefix} from "./text-layout.ts";
 import {DEFAULT_SECTION_TITLE} from "../core/section.ts";
@@ -24,7 +25,8 @@ function objectEntry(doc:BoardDocument,item:BoardObject):Entry{
     case "shape":return {...base,shape:item.shape,text:item.label,...(item.content?{contentKind:item.content.kind}:{}),
       ...(item.assetId?{assetId:item.assetId}:{})};
     case "connector":return {...base,text:item.label,from:item.from,to:item.to,arrow:item.arrow};
-    case "mindmap":return {...base,rootId:item.rootId,layout:item.layout,text:item.topics[item.rootId].text};
+    case "mindmap":return {...base,rootId:item.rootId,layout:item.layout,text:item.topics[item.rootId].text,
+      ...(item.density?{density:mindDensity(item),spacing:mindSpacing(item)}:{})};
     case "text":return {...base,text:item.text};
     case "gantt":return {...base,text:item.title,rows:item.tasks.length};
     case "timer":return {...base,at:item.at,width:item.width,height:item.height,rotation:item.rotation,mode:item.mode,seconds:item.seconds,audible:item.audible,

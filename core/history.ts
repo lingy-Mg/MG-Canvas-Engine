@@ -737,7 +737,7 @@ export function diffDocuments(before: BoardDocument, after: BoardDocument): Chan
     if (old?.kind === "mindmap" || next?.kind === "mindmap") {
       if (old?.kind !== "mindmap" || next?.kind !== "mindmap" || old.layout !== next.layout ||
           old.rootId !== next.rootId || old.theme !== next.theme || old.scale!==next.scale || old.spacing!==next.spacing ||
-          old.skin!==next.skin || !equal(old.branchColors,next.branchColors) || !equal(old.topics, next.topics)) invalidatedMaps.add(id);
+          !equal(old.density,next.density) || old.skin!==next.skin || !equal(old.branchColors,next.branchColors) || !equal(old.topics, next.topics)) invalidatedMaps.add(id);
       if(invalidatedMaps.has(id)||old?.kind==="mindmap"&&next?.kind==="mindmap"&&(!equal(old.origin,next.origin)||!equal(old.boardTransform,next.boardTransform)))movedAnchors.add(id);
     }
   }

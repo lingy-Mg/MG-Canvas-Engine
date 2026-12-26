@@ -67,7 +67,7 @@ import { arrangeSelection, canArrange, isArrangeCommand } from "../features/arra
 import {alignDesktopTopics,desktopMenuSections,geometryArrangeGroups,layerArrangeGroup} from "./desktop-menus.ts";
 import {menuBranch,menuGroups,selectionMenu} from "./context-menu.ts";
 import type {ArrangeMenuCommand,DesktopMenuCommand,DesktopMenuKind} from "./desktop-menus.ts";
-import { objectById } from "../core/document.ts";
+import { isDirectionalMindLayout,objectById } from "../core/document.ts";
 import type { ChangeSet } from "../core/history.ts";
 import type { BoardDocument,BoardObject,Connector,Id,ImageObject,MindMap,ShapeObject,TextObject } from "../core/document.ts";
 import {SmoothZoom} from "./smooth-zoom.ts";
@@ -106,7 +106,7 @@ import {calendarHoliday} from "../features/calendar-holidays.ts";
 import {gridTarget} from "../scene/canvas-grid.ts";
 import {sectionProperties} from "./section-properties.ts";
 import type {MovePlan} from "../session/transform.ts";
-import {mindProperties} from "./topic-properties.ts";
+import {mindLayoutAdjustments,mindProperties} from "./topic-properties.ts";
 import {overlapsArea,placeTopicQuickAdd,topicQuickAddAreas} from "./topic-quick-add.ts";
 import {connectionMenus} from "./connector-options.ts";
 import {connectorProperties} from "./connector-properties.ts";
@@ -1490,7 +1490,14 @@ function updateSelectionControls(change?:ChangeSet) {
   // selection. Keep the image controls, which also own aspect-ratio behavior.
   if(lite()&&item?.kind!=="image"&&!isWeb(item)){
     if(!textOverlay.active&&item&&!editor.selectionLocked&&!professionalObject(item)){
-      if(item.kind==="shape"&&!isCard(item)){
+      if(item.kind==="mindmap"&&isDirectionalMindLayout(item.layout)){
+        const form=node("form",undefined,"mind-style");
+        const live=liveProperties(editor,form,()=>enabled()&&!mindDraft);
+        auxiliaryProperties.push(live.dispose);
+        inside.append(form);
+        mindLayoutAdjustments(editor,item,live,form);
+        add("mind-density",tr("整图布局"),form);
+      }else if(item.kind==="shape"&&!isCard(item)){
         shortcut("edit",tr("编辑文字"),()=>startFlowLabel(editor.doc.objects[item.id] as ShapeObject));
         const shapes=[["rect",tr("矩形")],["diamond",tr("菱形")],["triangle",tr("三角形")]] as const;
         for(const [shape,label] of shapes)if(item.shape!==shape)shortcut("",label,()=>{
@@ -1527,8 +1534,8 @@ function updateSelectionControls(change?:ChangeSet) {
     }
     mindPanelAvailable=false;
     desktopProperties?.clear();mindPanelFields.replaceChildren();delete mindPanelFields.dataset.context;
-    propertyContent.replaceChildren();
-    formatBar.configure(owner,[],direct,false);syncMindPanel();return;
+    propertyContent.replaceChildren(...(sections.length?[inside]:[]));
+    formatBar.configure(owner,sections,direct,sections.length>0);syncMindPanel();return;
   }
   const batchTopics=editor.selectedElementCount>1&&editor.selectedIds.every(id=>editor.doc.objects[id]?.kind==="mindmap")?
     new Map(editor.selectedIds.map(id=>[id,[...(editor.selectedTopics.get(id)??Object.keys((editor.doc.objects[id] as MindMap).topics))]])):undefined;
@@ -2189,7 +2196,7 @@ function updateChrome() {
   const grid=scope?.layout==="grid"&&(!desktop||!focused||scope.rootId===focused.topicId&&scope.rootId!==map?.rootId);
   const timeline=scope?.layout==="timeline";
   const mindDock=editor.tool==="select"&&!inkArmed&&!textArmed&&!paths.mode&&!stickers.active&&(!flow.mode||flow.mode==="connect")&&
-    (mindSelection&&!selectionToolsPaused&&(!desktop||mind.active||grid)||mind.armed);
+    (mindSelection&&!selectionToolsPaused&&(!desktop||mind.active||grid||lite()&&formatBar.hasTools)||mind.armed);
   ui.patch("mind-tools",{hidden:!mindDock});
   if(desktop){
     ui.patch("mind-outline",{hidden:!mind.armed});

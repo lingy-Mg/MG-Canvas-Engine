@@ -10,6 +10,7 @@ import { planFlowLayout } from "./flow-layout.ts";
 import { acceptsGap, arrangeCommands, isArrangeCommand, planArrange } from "./arrange.ts";
 import { newMindDraft, planTopicAddition, planTopicDeletion, planTopicMove, topSide, withBranchSide, withMindLayout, withTopicInput, withTopicRows } from "./mindmap.ts";
 import {markdownOutline} from "./mindmap-markdown.ts";
+import {mindDensity,withMindDensity} from "./mindmap-density.ts";
 import {bindTask,detachTask,requireTask,reviseTask} from "./task-linking.ts";
 import {memberOf,taskHost} from "../core/task-links.ts";
 import {datedTask} from "./gantt-chart.ts";
@@ -125,7 +126,7 @@ export function loadInteractionCommands(raw:unknown,programmingEnabled=true){
 }
 const structureFields = {
   addTopic:["id","topicId","relation","newId","text","group"], deleteTopic:["id","topicId","group"],
-  setMapLayout:["id","layout","group"], setBranchSide:["id","topicId","side","group"],
+  setMapLayout:["id","layout","density","group"], setBranchSide:["id","topicId","side","group"],
   taskLink:["id","key","action","targetId","targetKey","day","keep","completed"],
   resolveGanttDependencies:["id","preview","group"],ganttTask:["id","taskId","fields","group"],
   resolveTopicDependencies:["id","preview","group"],
@@ -245,10 +246,12 @@ function planStructure(editor:EditorSession,doc:BoardDocument,name:StructureOper
   }
   if(item.kind!=="mindmap")reject("INVALID","Expected a mind map: " + id);
   if(name==="setMapLayout"){
-    const next=withMindLayout(item,op.layout);
-    if(!next)reject("INVALID","Expected a mind map layout: "+MIND_LAYOUTS.join(", "));
+    const laidOut=withMindLayout(item,op.layout);
+    if(!laidOut)reject("INVALID","Expected a mind map layout: "+MIND_LAYOUTS.join(", "));
+    const next=op.density===undefined?laidOut:withMindDensity(laidOut,op.density);
+    if(!next)reject("INVALID","Expected compact, default or loose density on a directional mind map");
     if(next!==item)put(next);
-    return {id,layout:next.layout,changed:next!==item};
+    return {id,layout:next.layout,...(op.density===undefined?{}:{density:mindDensity(next)}),changed:next!==item};
   }
   if(name==="resolveTopicDependencies"){
     if(typeof op.preview!=="boolean")reject("INVALID","Expected preview to be true or false");
@@ -350,7 +353,7 @@ export const operationFields = {
   table:[...contentOperationDetails.table.required,...contentOperationDetails.table.optional],
   fitTableRows:["id","group"],
   card:[...contentOperationDetails.card.required,...contentOperationDetails.card.optional],
-  mindmap:["id","x","y","markdown","rootId","layout"],
+  mindmap:["id","x","y","markdown","rootId","layout","density"],
   flowchart:["origin","mermaid","graph"],
   arrange:Object.keys(arrangeArguments),
   groupObjects:["groupId","members"],ungroup:["groupId"],transformGroup:["groupId","scale","degrees","dx","dy"],
@@ -704,11 +707,12 @@ function prepare(editor: EditorSession, input: unknown,detachEdgesOnRemove:boole
       const rootId=newId(op.rootId,"topic",()=>false);
       let map=newMindDraft(editor,{x:op.x as number,y:op.y as number},id,rootId).map;
       if(op.layout!==undefined)map=withMindLayout(map,op.layout)??reject("INVALID","Unknown mind map layout");
+      if(op.density!==undefined)map=withMindDensity(map,op.density)??reject("INVALID","Expected compact, default or loose density on a directional mind map");
       const markdown=string(op.markdown,"Markdown outline");
       if(markdown.length>100000)reject("TOO_LARGE","Markdown exceeds 100000 characters");
       const imported=withTopicRows(map,markdownOutline(markdown));
       if(!imported)reject("INVALID","Markdown contains no topics");
-      put(imported);results.push({index,op:name,id,rootId});return;
+      put(imported);results.push({index,op:name,id,rootId,...(op.density===undefined?{}:{density:mindDensity(imported)})});return;
     }
     if (Object.hasOwn(structureFields,name)) {
       const opName=name as StructureOperation;

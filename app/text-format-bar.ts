@@ -118,6 +118,8 @@ export class TextFormatBar{
     },{capture:true,signal});
     document.addEventListener("keydown",event=>{
       if(event.key==="Escape"&&this.open&&!event.isComposing&&event.keyCode!==229&&!this.target?.composing){
+        // Let a number field discard its draft before dismissing the layout popup.
+        if(event.target instanceof HTMLInputElement&&event.target.closest(".mind-value"))return;
         event.preventDefault();event.stopPropagation();
         if(this.open.key==="link"){
           const address=this.popup.querySelector<HTMLInputElement>('input[name="url"]');
@@ -354,7 +356,9 @@ export class TextFormatBar{
     const ceiling=this.occupied.reduce((top,obstacle)=>left<obstacle.right+margin&&left+width>obstacle.left-margin
       ?Math.max(top,obstacle.bottom+margin):top,v.top+margin);
     panel.style.left=(op.fields?left:left-x)+"px";
-    if(sheet){
+    // Only the bottom format bar reserves the space above it. The mind dock
+    // can sit at the top of a narrow window, below the navigation controls.
+    if(sheet&&bar!==this.mindDock){
       panel.style.maxHeight=Math.max(1,y-ceiling-4)+"px";
       panel.style.top=ceiling+"px";panel.style.bottom="auto";
       return;

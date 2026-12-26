@@ -720,6 +720,23 @@ def check_drawing(page):
     page.keyboard.insert_text("主题")
     page.keyboard.press("Enter")
     assert objects(page)[-1]["kind"] == "mindmap"
+    viewport = page.viewport_size
+    page.set_viewport_size({"width": 320, "height": 760})
+    opener = page.locator("#mind-format-tools [data-menu=mind-density]")
+    expect(opener).to_be_in_viewport(ratio=1)
+    opener.click()
+    panel = page.locator("#inspector")
+    expect(panel.locator("[name=mindScale]")).to_be_in_viewport(ratio=1)
+    assert panel.evaluate("e=>e.scrollHeight<=e.clientHeight+1 && e.scrollWidth<=e.clientWidth")
+    panel.locator("[name=mindDensity][value=compact]").check()
+    spacing = panel.locator("[name=mindSpacing]")
+    spacing.fill("15")
+    spacing.press("Escape")
+    expect(spacing).to_be_visible()
+    expect(spacing).to_have_value("10")
+    assert objects(page)[-1]["density"] == {"mode": "compact"}
+    opener.click()
+    page.set_viewport_size(viewport)
     page.locator("#tool-ink").click()
     page.mouse.move(630, 175)
     page.mouse.down()

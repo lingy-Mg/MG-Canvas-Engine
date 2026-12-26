@@ -8,7 +8,8 @@ import { finishTimelineDraft,getMap,newMindDraft,parentIndex,planPrimaryDrop,pla
 import type { TopicDraft,TopicDrop,TopicRef } from "./mindmap.ts";
 import {beginTimelineDrag,previewTimelineDrag,type TimelineDrag,type TimelineGrip,type TimelinePreview} from "./timeline-drag.ts";
 import type {TopicDates} from "./mindmap-schedule.ts";
-import { DEFAULT_TOPIC_GAP,layoutIndex,layoutMap,mapLocalPoint,topicAt,topicBox,topicStructureView } from "./mindmap-layout.ts";
+import { layoutIndex,layoutMap,mapLocalPoint,topicAt,topicBox,topicStructureView } from "./mindmap-layout.ts";
+import {mindSpacing} from "./mindmap-density.ts";
 import type {LocalTopic} from "./mindmap-layout.ts";
 
 type TimelinePress={drag:TimelineDrag;start:Point;preview:TimelinePreview;review:(dates?:TopicDates)=>void};
@@ -116,7 +117,7 @@ function topicDropAt(map:MindMap,rows:readonly LocalTopic[],id:Id,branches:reado
     return previous?{target:previous,place:"after",side}:{target:map.rootId,place:"child",side};
   }
   // The gutter between siblings is also a drop target. Distant empty canvas cancels the drop.
-  let best=Math.max(10/zoom,(map.spacing??DEFAULT_TOPIC_GAP)*(map.scale??1)/2),drop:TopicDrop|undefined;
+  let best=Math.max(10/zoom,mindSpacing(map)*(map.scale??1)/2),drop:TopicDrop|undefined;
   for(const row of rows){
     const axis=rowDropAxis(map,row),cross=axis==="x"?"y":"x";
     const along=axis==="x"?x:y,across=axis==="x"?y:x;

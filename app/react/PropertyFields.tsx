@@ -166,9 +166,19 @@ export const PropertyField=memo(function PropertyField({field:f}:{field:Property
     </select></label>;
     case "textarea":return <label className="mind-cell-input"><span>{f.caption}</span>
       <textarea name={f.name} maxLength={f.maxLength} aria-label={f.caption} rows={2}/></label>;
-    case "stepper":return <div className="mind-number"><label htmlFor={"field-"+f.name}>{f.caption}</label><div className="mind-stepper">
-      <button type="button" aria-label={tr("减小")+f.caption}>−</button><input id={"field-"+f.name} name={f.name} type="number" required aria-label={f.caption}
-        min={f.min} max={f.max} step="1" inputMode="numeric"/><button type="button" aria-label={tr("增大")+f.caption}>+</button></div></div>;
+    case "mind-adjustment":return <div className="mind-adjustment">
+      <label htmlFor={"field-"+f.name}>{f.caption}</label>
+      <input className="mind-track" type="range" name={f.name+"Slider"} min={f.min} max={f.max} step="1" aria-label={f.slider}/>
+      <label className="mind-value">
+        <input id={"field-"+f.name} name={f.name} type="number" required aria-label={f.caption} min={f.min} max={f.max} step="1" inputMode="numeric"/>
+        {f.percent&&<span aria-hidden="true">%</span>}
+      </label>
+      <button type="button" className="mind-reset">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M3.5 5v5h5M4 10a8.3 8.3 0 1 1 1.8 7.5"/>
+        </svg>
+      </button>
+    </div>;
     case "mind-choice":return <fieldset className="mind-choice"><legend>{f.caption}</legend><div className="mind-choice-grid">
       {Object.entries(f.values).map(([v,title])=><label key={v}><input type="radio" name={f.name} value={v}/><span className="mind-choice-card">
         {f.setting==="theme"?<MindSwatches theme={v}/>:f.setting==="layout"?<MindLayoutGlyph layout={v}/>:

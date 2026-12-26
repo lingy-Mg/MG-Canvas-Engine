@@ -103,6 +103,14 @@ export type MindLayout=typeof MIND_LAYOUTS[number];
 export const isDirectionalMindLayout=(value:unknown):value is DirectionalMindLayout=>inList(value,DIRECTIONAL_MIND_LAYOUTS);
 export const isStructuredMindLayout=(value:unknown):value is StructuredMindLayout=>inList(value,STRUCTURED_MIND_LAYOUTS);
 export const isMindLayout=(value:unknown):value is MindLayout=>inList(value,MIND_LAYOUTS);
+export const MIND_DENSITIES=["compact","default","loose"] as const;
+export type MindDensity=typeof MIND_DENSITIES[number];
+export type MindDensitySettings=Readonly<{mode?:Exclude<MindDensity,"default">;compact?:number;loose?:number}>;
+export function isMindDensitySettings(value:unknown):value is MindDensitySettings{
+  return isRecord(value)&&allowedKeys(value,["mode","compact","loose"])&&
+    (!("mode" in value)||value.mode==="compact"||value.mode==="loose")&&
+    (!("compact" in value)||inRange(value.compact,4,80))&&(!("loose" in value)||inRange(value.loose,4,80));
+}
 export type MindBranchStructure=Readonly<{layout:MindLayout;options?:MindStructureOptions}>;
 export function isMindBranchStructure(value:unknown):value is MindBranchStructure{
   return isRecord(value)&&allowedKeys(value,["layout","options"])&&isMindLayout(value.layout)&&
@@ -112,7 +120,7 @@ export type MindMap = Readonly<{
   kind: "mindmap"; id: Id; origin: Point; boardTransform?:import("./similarity.ts").Similarity; rootId: Id; layout: MindLayout;
   fishboneDirection?: "left" | "right";
   structureOptions?:MindStructureOptions;
-  topics: Readonly<Record<Id, Topic>>; theme?: string; spacing?:number; scale?:number; skin?:MindSkin;branchColors?:readonly number[];
+  topics: Readonly<Record<Id, Topic>>; theme?: string; spacing?:number; density?:MindDensitySettings; scale?:number; skin?:MindSkin;branchColors?:readonly number[];
 }>;
 export type InkObject = InkGeometry & Readonly<{ kind:"ink"; id:Id }>;
 export type CubicHandles=Readonly<{out:Point;in:Point}>;
@@ -603,11 +611,12 @@ function validateStructure(input: unknown,owned=false): readonly ValidationIssue
     } else if (obj.kind === "connector") {
       connectors.push([id, obj]);
     } else if (obj.kind === "mindmap") {
-      reportUnknownFields(obj,["id", "kind", "origin", "boardTransform", "rootId", "layout", "topics", "theme","spacing","scale","skin","branchColors","fishboneDirection","structureOptions"],path,add);
+      reportUnknownFields(obj,["id", "kind", "origin", "boardTransform", "rootId", "layout", "topics", "theme","spacing","density","scale","skin","branchColors","fishboneDirection","structureOptions"],path,add);
       if("boardTransform" in obj&&!validBoardTransform(obj.boardTransform))add(path+".boardTransform","脑图画布变换无效");
       if (!isPoint(obj.origin) || !isMindLayout(obj.layout) || (obj.theme !== undefined && typeof obj.theme !== "string") ||
         obj.fishboneDirection!==undefined&&!inList(obj.fishboneDirection,["left","right"])||
         obj.structureOptions!==undefined&&!isMindStructureOptions(obj.structureOptions)||
+        obj.density!==undefined&&!isMindDensitySettings(obj.density)||
         obj.spacing!==undefined&&!inRange(obj.spacing,4,80)||obj.scale!==undefined&&!inRange(obj.scale,.5,2)||
         obj.skin!==undefined&&!inList(obj.skin,["rounded","square","capsule"])) add(path, "invalid mind map origin, layout or style");
       if(validateTree(obj, path, add))work=true;

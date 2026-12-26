@@ -19,7 +19,7 @@ export function geometryChanged(a:BoardObject|undefined,b:BoardObject){
   if(!a||a.kind!==b.kind)return true;
   if(b.kind==="mindmap"&&a.kind==="mindmap")return a.origin.x!==b.origin.x||a.origin.y!==b.origin.y||
     a.boardTransform!==b.boardTransform||a.topics!==b.topics||a.layout!==b.layout||a.structureOptions!==b.structureOptions||
-    a.spacing!==b.spacing||a.scale!==b.scale||a.skin!==b.skin||a.fishboneDirection!==b.fishboneDirection;
+    a.spacing!==b.spacing||a.density!==b.density||a.scale!==b.scale||a.skin!==b.skin||a.fishboneDirection!==b.fishboneDirection;
   if(b.kind==="path"||!("width" in a)||!("width" in b))return true;
   return a.at.x!==b.at.x||a.at.y!==b.at.y||a.width!==b.width||a.height!==b.height||a.rotation!==b.rotation||
     (b.kind==="shape"&&a.kind==="shape"&&(a.shape!==b.shape||a.strokeWidth!==b.strokeWidth))||

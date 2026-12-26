@@ -5,7 +5,8 @@ import {MAX_TOPIC_LENGTH} from "./plain-text.ts";
 import {estimatedTextWidth,graphemePrefix,normalizeBreaks,textRows} from "./text-layout.ts";
 import {inkWidth,nodeFont,topicMeasureContext} from "../platform/text-metrics.ts";
 import {isDirectionalMindLayout} from "../core/document.ts";
-import type { DirectionalMindLayout,Id,MindMap,Topic } from "../core/document.ts";
+import type { DirectionalMindLayout,Id,MindDensity,MindMap,Topic } from "../core/document.ts";
+import {DEFAULT_TOPIC_GAP,mindDensity,mindSpacing,MIND_PRESETS} from "./mindmap-density.ts";
 import type { Box,Point } from "../core/geometry.ts";
 import {completedTopicIds} from "./mindmap-completion.ts";
 import {structuredLayout} from "./mindmap-structures.ts";
@@ -30,7 +31,14 @@ const reusedRows=new WeakMap<readonly LocalTopic[],WeakRef<readonly LocalTopic[]
 export const previousTaskLayout=(rows:readonly LocalTopic[])=>reusedRows.get(rows)?.deref();
 // Immutable topics survive sibling style edits. Reflow the visible tree, but measure only changed topics.
 const measurements=new WeakMap<Topic,{context?:CanvasRenderingContext2D;tiers:TopicSize[]}>();
-export const DEFAULT_TOPIC_GAP=17;
+export {DEFAULT_TOPIC_GAP};
+const MIN_COMPACT_GAP=6;
+const limitedGaps=new WeakSet<readonly LocalTopic[]>();
+export function mindGapLimited(map:MindMap):boolean{
+  if(mindDensity(map)!=="compact")return false;
+  const rows=layoutMap(map);
+  return limitedGaps.has(rows)||!!mixedLayoutGroups(rows)?.some(group=>limitedGaps.has(group.rows));
+}
 export const TOPIC_CHECK_SPACE=16;
 // Outer width before map scaling.
 export const MAX_AUTO_TOPIC_WIDTH=14*GRID_STEP;
@@ -107,10 +115,20 @@ function size(topic:Topic,depth:number,completed:boolean,context?:CanvasRenderin
   const checkLabelWidth=completed?Math.min(available,lines===paragraphs?natural:longest(lines)):undefined;
   return cached.tiers[key]={width,height,lines,fontSize,checkLabelWidth};
 }
+// Leave text measurements shared across layouts. Only discard the extra grid
+// rounding when the original line, padding and decorations fit in 1.5 cells.
+function compactHeight(base:TopicSize,topic:Topic,depth:number){
+  if(depth<2||base.lines.length!==1||base.height!==2*GRID_STEP||topic.appearance?.width!==undefined||
+    topic.collapsed&&topic.childIds.length||topic.branchStructure)return base.height;
+  const {minHeight,padY}=topicTier(depth),stroke=topic.appearance?.strokeWidth??0;
+  const target=1.5*GRID_STEP;
+  const content=Math.max(Math.ceil(base.fontSize*1.35),base.checkLabelWidth===undefined?0:TOPIC_CHECK_SPACE);
+  return Math.max(minHeight,content+2*padY+stroke)<=target&&stroke<=4?target:base.height;
+}
 export function layoutMap(map:MindMap):readonly LocalTopic[]{
-  const scale=map.scale??1,spacing=map.spacing??DEFAULT_TOPIC_GAP;
+  const scale=map.scale??1,spacing=map.spacing??DEFAULT_TOPIC_GAP,mode=mindDensity(map),gap=mindSpacing(map);
   const direction=map.layout==="fishbone"?map.fishboneDirection??"left":"";
-  const key=[map.rootId,map.layout,scale,spacing,direction,JSON.stringify(map.structureOptions??{})].join("/");
+  const key=[map.rootId,map.layout,scale,spacing,mode,gap,direction,JSON.stringify(map.structureOptions??{})].join("/");
   const context=topicMeasureContext();
   let cached=layouts.get(map.topics);
   if(!cached||cached.context!==context){cached={context,entries:new Map()};layouts.set(map.topics,cached);}
@@ -123,7 +141,8 @@ export function layoutMap(map:MindMap):readonly LocalTopic[]{
   function measure(topic:Topic,depth:number,layout:MindMap["layout"]):TopicSize{
     const base=size(topic,depth,completed.has(topic.id),context),dated=layout==="timeline"&&topic.date!==undefined;
     const display=layout==="matrix"&&depth===2&&topic.text===""?{...base,lines:[""]}:base;
-    const scaled=scale===1?display:{...display,width:base.width*scale,height:base.height*scale,fontSize:base.fontSize*scale};
+    const height=mode==="compact"&&isDirectionalMindLayout(layout)?compactHeight(base,topic,depth):base.height;
+    const scaled=scale===1&&height===base.height?display:{...display,width:base.width*scale,height:height*scale,fontSize:base.fontSize*scale};
     if(!dated)return scaled;
     const caption=timelineCaption(topic);
     if(context)context.font=nodeFont(TIMELINE_TICK_FONT,600,topic.appearance?.fontFamily);
@@ -133,7 +152,7 @@ export function layoutMap(map:MindMap):readonly LocalTopic[]{
   }
   function place(view:MindMap,proxySize?:(topic:Topic)=>TopicSize|undefined){
     const measureTopic:MeasureTopic=(topic,depth)=>proxySize?.(topic)??measure(topic,depth,view.layout);
-    return isDirectionalMindLayout(view.layout)?directionalLayout(view,view.layout,measureTopic,scale,spacing):
+    return isDirectionalMindLayout(view.layout)?directionalLayout(view,view.layout,measureTopic,scale,gap,mode):
       structuredLayout(view,view.layout,measureTopic,scale,spacing,map);
   }
   const prior=previousTaskTopics(map.topics);
@@ -144,7 +163,10 @@ export function layoutMap(map:MindMap):readonly LocalTopic[]{
     if(rows&&isDirectionalMindLayout(map.layout)&&!mixedLayoutGroups(rows)){
       const next=refreshTaskRows(map,rows,completed,measure);
       if(next){
-        if(next!==rows)reusedRows.set(next,new WeakRef(rows));
+        if(next!==rows){
+          reusedRows.set(next,new WeakRef(rows));
+          if(limitedGaps.has(rows))limitedGaps.add(next);
+        }
         cache.set(key,next);
         if(cache.size>MAX_LAYOUT_VARIANTS)cache.delete(cache.keys().next().value!);
         return next;
@@ -184,8 +206,14 @@ export function layoutGroups(map:MindMap,rows:readonly LocalTopic[]):readonly Mi
   return mixedLayoutGroups(rows)??[{view:map,rows,offset:{x:0,y:0}}];
 }
 
-function directionalLayout(map:MindMap,layout:DirectionalMindLayout,measure:(topic:Topic,depth:number)=>TopicSize,scale:number,spacing:number){
+function directionalLayout(map:MindMap,layout:DirectionalMindLayout,measure:(topic:Topic,depth:number)=>TopicSize,scale:number,spacing:number,mode:MindDensity){
   const levelGap=(depth:number)=>spacing*scale*topicTier(depth).gap;
+  let limited=false;
+  function horizontalGap(depth:number){
+    if(mode==="default")return halfGridGap((depth===1?94:depth===2?32:30)*scale+levelGap(depth));
+    const preset=MIND_PRESETS[mode],base=depth===1?preset.first:preset.level;
+    return halfGridGap((base+(spacing-preset.spacing)*topicTier(depth).gap)*scale);
+  }
   const root=map.topics[map.rootId], dimensions=new Map<Id,TopicSize>(), height=new Map<Id,number>();
   const hasSubtree=(id:Id)=>{
     const topic=map.topics[id];
@@ -194,7 +222,9 @@ function directionalLayout(map:MindMap,layout:DirectionalMindLayout,measure:(top
   };
   const stackGap=(above:Id,below:Id,depth:number)=>{
     const separate=hasSubtree(above)&&hasSubtree(below);
-    return levelGap(depth)*(separate?2:depth===1?1.5:.55);
+    const gap=levelGap(depth)*(separate?2:depth===1?1.5:.55);
+    if(mode==="compact"&&gap<MIN_COMPACT_GAP*scale){limited=true;return MIN_COMPACT_GAP*scale;}
+    return gap;
   };
   function stackHeight(ids:readonly Id[],depth:number){
     let span=0;
@@ -242,7 +272,7 @@ function directionalLayout(map:MindMap,layout:DirectionalMindLayout,measure:(top
       const sign=r.side==="left"?-1:1;
       // Keep the root's wider fan. Siblings share the edge facing their own parent and grow outwards.
       // Only quantize the clear distance between frames. Keep the compact sibling stack.
-      const gap=halfGridGap((r.depth===1?94:r.depth===2?32:30)*scale+levelGap(r.depth));
+      const gap=horizontalGap(r.depth);
       const entry=r.parentEdge+sign*gap;
       const x=r.side==="left"?entry-d.width:entry;
       output.push({topic,box:box(point(x,r.y-d.height/2),d.width,d.height),depth:r.depth,branch:r.branch,side:r.side,parent:r.parent,
@@ -250,6 +280,7 @@ function directionalLayout(map:MindMap,layout:DirectionalMindLayout,measure:(top
       if(!topic.collapsed)enqueue(topic.childIds,r.depth+1,r.y,r.side,topic.id,entry+sign*d.width,r.branch);
     }
   }
+  if(limited)limitedGaps.add(output);
   return output;
 }
 export function topicBoxes(map:MindMap):readonly (LocalTopic&{box:Box})[]{
@@ -294,6 +325,7 @@ export function topicTableSource(rows:readonly LocalTopic[],row:LocalTopic):Loca
 export function topicAt(map:MindMap,point:Point,margin=0,locals=layoutMap(map)):{topicId:Id;box:Box;columnId?:Id}|undefined{
   const {x,y}=mapLocalPoint(map,point);
   margin/=map.boardTransform?.scale??1;
+  if(margin>0&&mindDensity(map)==="compact")margin=Math.min(margin,MIN_COMPACT_GAP*(map.scale??1)/2);
   for(let i=locals.length-1;i>=0;i--){
     const row=locals[i],{topic,box}=row;
     if(y>=box.at.y-margin&&y<=box.at.y+box.height+margin){

@@ -13,7 +13,7 @@ export type PropertyWidget=
   | {kind:"input";name:string;label:string;caption?:string;placeholder?:string;className?:string;inputMode?:"numeric";type?:"range"|"date"|"month";min?:number|string;max?:number|string}
   | {kind:"select";name:string;caption:string;values:readonly (readonly [string,string])[]}
   | {kind:"textarea";name:string;caption:string;maxLength?:number}
-  | {kind:"stepper";name:string;caption:string;min:number;max:number}
+  | {kind:"mind-adjustment";name:string;caption:string;slider:string;min:number;max:number;percent:boolean}
   | {kind:"mind-choice";setting:"layout"|"skin"|"theme";name:string;caption:string;values:Record<string,string>}
   | {kind:"action";label:string;glyph?:string;disabled?:boolean;className?:string;title?:string;run?:()=>void};
 

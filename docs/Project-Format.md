@@ -178,6 +178,8 @@ node scripts/mgcanvas.mjs export --file readable.mgcanvas --format legacy --out 
 
 `export --session` 同样接受 `--format archive` 和 `--format editable`。转换输出到新文件。`verify` 检查对象 ID、引用、主题结构、整数坐标、表格和资源数据。文件也可交给 CLI 的 `apply` 进行带修订检查的批量修改。
 
+向左、向右和双向脑图可在整图上保存 `density`，例如 `{"mode":"compact","compact":12,"loose":30}`。可选的 `mode` 为 `compact` 或 `loose`，省略代表默认档。两档的同名数值只记录手调间距（4～80），省略时分别使用 10 和 26。原有 `spacing` 仍供默认档和其他结构使用，省略时为 17。旧图不按数值推断档位。ZIP 和易读 JSON 直接保存，兼容 JSON 按脑图 ID 存在顶层 `mindDensities`。旧版读取兼容 JSON 时沿用原有间距，另存可能丢失新档位。
+
 脑图的 `structureOptions` 保存方向、网格及边框设置。树型表格的根主题可在 `structureData.columns` 保存带 `id` 和 `title` 的数据列，行主题在 `structureData.cells` 按列 ID 保存文字。矩阵根主题在 `structureData.rows` 保存行定义，单元格主题在 `structureData.rowId` 引用其行。
 
 时间轴主题用 `date` 表示里程碑或任务起点，选填 `endDate` 表示结束日期，两者均为 `YYYY-MM-DD`。结束日期必须有起点且不得早于起点，工期包含首尾两天。可编辑格式直接写在主题上，兼容 JSON 分别存放在 `topicDates` 和 `topicEndDates`，按脑图 ID 和主题 ID 索引。只有 `date` 的旧工程仍按里程碑打开。旧版软件可能忽略结束日期或不识别新结构选项。[可编辑示例](fixtures/Timeline-Launch.mgcanvas)

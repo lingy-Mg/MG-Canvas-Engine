@@ -2,14 +2,15 @@ import {tr} from "./i18n.ts";
 import {propertyWidget} from "./property-view.ts";
 import {customFields,numberPresets,topicAlignmentChoices} from "./property-choices.ts";
 import {commonTopicAlignment,planTopicAlignment} from "../features/mindmap.ts";
-import {MAX_TOPIC_STROKE,MAX_TOPIC_WIDTH,MIN_TOPIC_WIDTH} from "../core/document.ts";
+import {isDirectionalMindLayout,MAX_TOPIC_STROKE,MAX_TOPIC_WIDTH,MIN_TOPIC_WIDTH} from "../core/document.ts";
 import {MAX_CALENDAR_DATE,MIN_CALENDAR_DATE} from "../core/calendar-date.ts";
 import type {BoardDocument,Id,MindMap,TopicAppearance} from "../core/document.ts";
 import {branchSelection} from "../features/mindmap-branches.ts";
 import {withTopicInput,foldTopic,MIND_THEMES,parentIndex,reorderTopic,withBranchLayout,withBranchOption,withFishboneDirection,withMindStructureOption,withMindStyle,withTopicAppearances,withTopicDate,withTopicSide} from "../features/mindmap.ts";
 import type {TopicRef,TopicRelation} from "../features/mindmap.ts";
 import {topicCompletionAction} from "../features/mindmap-completion.ts";
-import {DEFAULT_TOPIC_GAP,topicStructureView,topicUnderlined} from "../features/mindmap-layout.ts";
+import {mindGapLimited,topicStructureView,topicUnderlined} from "../features/mindmap-layout.ts";
+import {MIND_PRESETS,mindDensity,mindSpacing,withMindDensity,withMindSpacing} from "../features/mindmap-density.ts";
 import {branchStructureView} from "../features/mindmap-mixed.ts";
 import type {LocalTopic} from "../features/mindmap-layout.ts";
 import type {WorkspaceTheme} from "../platform/theme.ts";
@@ -23,31 +24,82 @@ import type {ObjectSection} from "./text-format-bar.ts";
 import {mindTableProperties} from "./mind-table-properties.ts";
 import {mindLayoutLabels,structureOptionControls} from "./mind-structure-options.ts";
 
+export function mindLayoutAdjustments(editor:EditorSession,map:MindMap,live:LiveProperties,layout:HTMLElement){
+  const get=(d:BoardDocument)=>d.objects[map.id] as MindMap;
+  const panel=document.createElement("div");panel.className="mind-adjustments";layout.append(panel);
+  if(isDirectionalMindLayout(map.layout)){
+    const values=[["compact",tr("紧凑")],["default",tr("默认")],["loose",tr("宽松")]] as const;
+    const group=propertyWidget(panel,{kind:"radio",name:"mindDensity",caption:tr("布局密度"),values,initial:mindDensity(map),
+      change:input=>{
+        if(!live.current()||!input.checked||input.value===mindDensity(get(editor.doc)))return;
+        live.write(input,tr("修改布局密度"),d=>withMindDensity(get(d),input.value),false);
+      }});
+    const options=group.querySelectorAll("input");
+    live.watch(()=>{
+      const m=get(editor.doc);
+      options.forEach((input,i)=>{
+        const [mode,label]=values[i],value=mode==="default"?m.spacing:m.density?.[mode],base=MIND_PRESETS[mode].spacing;
+        input.checked=mindDensity(m)===mode;
+        const tuned=value!==undefined&&value!==base;
+        input.parentElement!.toggleAttribute("data-tuned",tuned);
+        const description=(tuned?tr("自定间距"):tr("节点间距"))+" "+(value??base);
+        input.title=label+" · "+description;
+        input.setAttribute("aria-description",description);
+      });
+    });
+  }
+  function adjustment(scale:boolean){
+    const name=scale?"mindScale":"mindSpacing",caption=scale?tr("整图大小"):tr("节点间距"),min=scale?50:4,max=scale?200:80;
+    const row=propertyWidget(panel,{kind:"mind-adjustment",name,caption,slider:scale?tr("整图大小滑块"):tr("节点间距滑块"),min,max,percent:scale});
+    const slider=row.querySelector<HTMLInputElement>('[type="range"]')!,input=row.querySelector<HTMLInputElement>('[type="number"]')!;
+    const reset=row.querySelector("button")!,label=row.querySelector("label")!;
+    const read=(doc:BoardDocument)=>scale?Math.round((get(doc).scale??1)*100):mindSpacing(get(doc));
+    const base=(m:MindMap)=>scale?100:MIND_PRESETS[mindDensity(m)].spacing;
+    const plan=(m:MindMap,n:number)=>scale?withMindStyle(m,m.layout,m.theme,{scale:n/100}):withMindSpacing(m,n);
+    const action=scale?tr("恢复整图大小"):tr("恢复本档间距");
+    // A drag previews continuously in one undo step. A typed number remains a draft
+    // until Enter or blur so entering 120 never resizes the map to an intermediate value.
+    live.input(slider,"修改"+caption,read,d=>plan(get(d),slider.valueAsNumber));
+    slider.addEventListener("keyup",()=>live.finish(slider));
+    function commit(){
+      if(!live.current())return;
+      const n=numericInput(input,true);
+      if(n!==undefined&&Number.isFinite(n)&&n>=min&&n<=max&&n!==read(editor.doc))
+        live.write(input,"修改"+caption,d=>plan(get(d),n),false);
+      input.value=String(read(editor.doc));
+    }
+    input.addEventListener("focus",()=>input.select());
+    input.addEventListener("blur",commit);
+    input.addEventListener("keydown",e=>{
+      if(e.isComposing||e.keyCode===229||e.ctrlKey||e.metaKey||e.altKey)return;
+      if(e.key==="Escape"||e.key==="Enter"){
+        e.preventDefault();e.stopPropagation();
+        if(e.key==="Escape")input.value=String(read(editor.doc));
+        input.blur();
+      }
+    });
+    reset.addEventListener("click",()=>live.write(reset,action,d=>plan(get(d),base(get(d))),false));
+    live.watch(()=>{
+      const m=get(editor.doc),current=read(editor.doc),initial=base(m),custom=current!==initial;
+      if(input.valueAsNumber!==current)input.value=String(current);
+      row.style.setProperty("--value",(current-min)/(max-min)*100+"%");
+      if(!scale)label.textContent=custom?tr("自定间距"):caption;
+      const hint=!scale&&mindGapLimited(m)?" · "+tr("已保留最小间隙"):"";
+      slider.title=caption+" "+current+(scale?"%":"")+hint;
+      input.title=caption+" ("+min+"–"+max+(scale?"%":"")+")"+hint;
+      slider.setAttribute("aria-valuetext",current+(scale?"%":"")+hint);
+      reset.disabled=!custom;
+      reset.title=action+" ("+initial+(scale?"%":"")+")";
+      reset.setAttribute("aria-label",reset.title);
+    });
+  }
+  adjustment(false);
+  adjustment(true);
+}
+
 function mapStyleControls(editor:EditorSession,map:MindMap,live:LiveProperties,section:(key:string,title:string)=>HTMLElement,desktop=false){
   const layout=section("layout",tr("整图布局")),theme=section("theme",desktop?tr("脑图配色"):tr("主题与配色"));
-  const grid=document.createElement("div");grid.className="mind-numbers";layout.append(grid);
   const get=(d:BoardDocument)=>d.objects[map.id] as MindMap;
-  function number(key:"spacing"|"scale",name:string,title:string,min:number,max:number,increment:number){
-    const row=propertyWidget(grid,{kind:"stepper",name,caption:title,min,max});
-    const input=row.querySelector("input")!;
-    const read=(d:BoardDocument)=>key==="spacing"?get(d).spacing??DEFAULT_TOPIC_GAP:Math.round((get(d).scale??1)*100);
-    function plan(d:BoardDocument,v:number|undefined){
-      if(v===undefined||!Number.isInteger(v)||v<min||v>max)return;
-      const m=get(d);return v===read(d)?m:withMindStyle(m,m.layout,m.theme,{[key]:key==="spacing"?v:v/100});
-    }
-    live.input(input,"修改"+title,read,d=>plan(d,numericInput(input)));
-    const buttons=row.querySelectorAll("button");
-    for(const [i,sign] of [-1,1].entries()){
-      const b=buttons[i];
-      live.watch(()=>{const v=read(editor.doc);b.disabled=sign<0?v<=min:v>=max;});
-      b.addEventListener("click",()=>live.write(b,"修改"+title,d=>plan(d,Math.max(min,Math.min(max,read(d)+sign*increment))),false));
-    }
-    if(key==="scale"){
-      const slider=propertyWidget(grid,{kind:"input",type:"range",name:"mindScaleSlider",className:"mind-scale-slider",min,max,label:tr("整图大小滑块")}) as HTMLInputElement;
-      live.input(slider,"修改整图大小",read,d=>plan(d,numericInput(slider)));
-    }
-  }
-  number("spacing","mindSpacing",tr("节点间距"),4,80,1);number("scale","mindScale",tr("整图大小（%）"),50,200,5);
   function choice(key:"layout"|"skin"|"theme",name:string,caption:string,options:Record<string,string>){
     const group=propertyWidget(key==="layout"?layout:theme,{kind:"mind-choice",setting:key,name,caption,values:options});
     for(const input of group.querySelectorAll("input")){
@@ -71,8 +123,7 @@ function mapStyleControls(editor:EditorSession,map:MindMap,live:LiveProperties,s
   choice("layout","mindLayout",tr("排列方式"),mindLayoutLabels);
   structureOptionControls(editor,live,layout,get,(d,key,value)=>key==="fishboneDirection"?withFishboneDirection(get(d),value??"left"):
     withMindStructureOption(get(d),key,value));
-  const size=desktop?customFields(layout,"map-geometry",tr("自定义间距与大小")):layout;
-  size.append(grid);
+  mindLayoutAdjustments(editor,map,live,layout);
   choice("skin","mindSkin",desktop?tr("主题形状"):tr("主题皮肤"),{rounded:tr("圆角"),square:tr("方角"),capsule:tr("胶囊")});
   choice("theme","mindPalette",tr("分支色板"),{spectrum:tr("缤纷"),indigo:tr("靛蓝"),mint:tr("薄荷"),warm:tr("暖橙")});
   if(desktop)return layout;
@@ -81,7 +132,7 @@ function mapStyleControls(editor:EditorSession,map:MindMap,live:LiveProperties,s
   for(const key of ["x","y"] as const)live.number(position,key,key.toUpperCase(),d=>get(d).origin[key],(d,n)=>{
     const m=get(d),at={...m.origin,[key]:n};return planMapOrigin(m,at.x,at.y);
   },undefined,undefined,true);
-  origin.append(legend,position);size.append(origin);
+  origin.append(legend,position);layout.append(origin);
   return layout;
 }
 

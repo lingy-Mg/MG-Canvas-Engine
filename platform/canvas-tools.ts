@@ -2,7 +2,7 @@ import {MAX_OWNER_LENGTH,MAX_PREDECESSORS} from "../core/topic-task.ts";
 import {GANTT_TEXT_LIMIT} from "../core/gantt.ts";
 import {MAX_CELL_TEXT,MAX_TABLE_AXIS} from "../core/table.ts";
 import {textFamilies} from "../core/text-style.ts";
-import {MIND_LAYOUTS,MAX_ELEMENT_NOTE} from "../core/document.ts";
+import {MIND_DENSITIES,MIND_LAYOUTS,MAX_ELEMENT_NOTE} from "../core/document.ts";
 import {MAX_CARD_TEXT,MAX_CALCULATOR_TITLE} from "../core/card.ts";
 import {MAX_HOLIDAY_NAME} from "../core/calendar.ts";
 import {drawingShapes,flowDirections} from "../features/flow-drawing-model.ts";
@@ -20,6 +20,7 @@ const schemaObject=(properties:Record<string,ToolSchema>,required:string[]=[]):T
   type:"object",properties,required,additionalProperties:false,
 });
 const choice=(...values:string[]):ToolSchema=>({type:"string",enum:values});
+const mapDensity={...choice(...MIND_DENSITIES),description:"Only on left, right and balanced mind maps. Omit to preserve the current profile."};
 const text=(maxLength:number):ToolSchema=>({type:"string",maxLength});
 const stableId:ToolSchema={type:"string",pattern:"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$",description:"Stable document ID."};
 const ids:ToolSchema={type:"array",items:stableId,minItems:1,maxItems:100,uniqueItems:true};
@@ -127,11 +128,11 @@ const editOperation:ToolSchema={oneOf:[
     width:{...size,minimum:84,description:"World width. Minimum 84 for sticky, 160 for markdown, 336 for calculator."},
     fill:{type:"string",pattern:"^(#[0-9a-fA-F]{6}|transparent)$",description:"Use transparent for a borderless sticky."}},
     ["id","kind","x","y","text"]),
-  op("mindmap",{id:stableId,rootId:stableId,x:integer,y:integer,markdown:text(100000),layout:choice(...MIND_LAYOUTS)},["id","x","y","markdown"]),
+  op("mindmap",{id:stableId,rootId:stableId,x:integer,y:integer,markdown:text(100000),layout:choice(...MIND_LAYOUTS),density:mapDensity},["id","x","y","markdown"]),
   op("addTopic",{id:stableId,topicId:stableId,group,newId:stableId,relation:choice("child","sibling"),text:text(MAX_TOPIC_LENGTH)},["id","topicId","relation"]),
   op("deleteTopic",{id:stableId,topicId:stableId,group},["id","topicId"]),
   op("moveTopic",{id:stableId,topicId:stableId,group,targetId:stableId,place:choice("child","before","after"),side:choice("left","right")},["id","topicId","targetId","place"]),
-  op("setMapLayout",{id:stableId,group,layout:choice(...MIND_LAYOUTS)},["id","layout"]),
+  op("setMapLayout",{id:stableId,group,layout:choice(...MIND_LAYOUTS),density:mapDensity},["id","layout"]),
   op("setBranchSide",{id:stableId,topicId:stableId,group,side:choice("left","right")},["id","topicId","side"]),
   op("control",{id:stableId,x:integer,y:integer,width:size,height:size,label,config:configFields},["id","x","y","label","config"]),
   op("upgradePrograms",{},[]),

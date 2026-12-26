@@ -1942,16 +1942,39 @@ details.font-picker>summary{
 .mind-dimension-buttons{display:flex;flex-wrap:wrap;gap:5px}
 .mind-cell-input{display:grid;min-width:0;gap:4px;color:var(--secondary);font-size:12px}
 .mind-cell-input textarea{width:100%;min-width:0;resize:vertical;padding:6px 8px;border:1px solid var(--line);border-radius:7px;background:var(--well);color:var(--text)}
-.mind-numbers{display:grid;gap:6px}
-.mind-scale-slider{width:100%;min-width:0;margin:0;accent-color:var(--focus);cursor:pointer}
-.mind-number{display:flex;align-items:center;justify-content:space-between;gap:8px}
-.mind-number>label,.mind-choice legend{color:var(--secondary);font-size:12px;font-weight:600}
-.mind-stepper{display:grid;grid-template-columns:26px 42px 26px;align-items:stretch;height:32px;overflow:hidden;border:1px solid var(--line);border-radius:var(--radius-control);background:var(--well)}
-.mind-stepper:focus-within{outline:2px solid var(--focus);outline-offset:1px}
-.mind-stepper button,.mind-stepper input{min-width:0;margin:0;padding:0;border:0;background:transparent;color:var(--text);text-align:center}
-.mind-stepper button{cursor:pointer;font-size:15px}.mind-stepper button:hover{background:var(--hover)}.mind-stepper button:disabled{color:var(--muted);opacity:.4;cursor:default}
-.mind-stepper input{appearance:textfield;font-variant-numeric:tabular-nums;outline:0}
-.mind-stepper input::-webkit-inner-spin-button,.mind-stepper input::-webkit-outer-spin-button{appearance:none}
+.mind-adjustments{--caption:56px;--target:30px;display:grid;gap:6px;min-width:0;padding-top:12px;margin-top:4px;border-top:1px solid var(--line)}
+:lang(en) .mind-adjustments{--caption:86px}
+.mind-adjustments .property-choice{display:grid;align-items:center;grid-template-columns:var(--caption) minmax(0,1fr);gap:8px}
+.mind-adjustments .property-choice legend{float:left;margin:0;line-height:1.25}
+:lang(en) .mind-adjustments .property-choice{display:block}
+:lang(en) .mind-adjustments .property-choice legend{float:none;margin-bottom:6px}
+.mind-adjustments .choice-strip [data-tuned]>span::after{content:"";width:4px;height:4px;border-radius:50%;background:var(--accent-ink)}
+.mind-adjustment{display:grid;align-items:center;grid-template-columns:var(--caption) minmax(0,1fr) 54px var(--target);gap:8px;min-width:0}
+.mind-adjustment>label[for],.mind-choice legend{color:var(--secondary);font-size:12px;font-weight:600}
+.mind-adjustment>.mind-track{
+  appearance:none;cursor:pointer;margin:0;min-width:0;width:100%;height:var(--target);border:none;padding:0;accent-color:var(--focus);
+  background:linear-gradient(to right,var(--focus) var(--value),color-mix(in srgb,var(--muted) 35%,var(--well)) var(--value)) center/100% 4px no-repeat
+}
+.mind-adjustment>.mind-track::-webkit-slider-thumb{
+  appearance:none;width:13px;height:13px;border:2px solid var(--surface);box-shadow:0 0 0 1px var(--focus);
+  background:var(--focus);border-radius:50%
+}
+.mind-adjustment>.mind-track:focus-visible,.mind-value:focus-within{outline:2px solid var(--focus);outline-offset:1px;border-radius:6px}
+.mind-value{display:flex;align-items:center;justify-content:center;gap:2px;min-width:0;height:var(--target);background:var(--input-surface);border-radius:7px;color:var(--secondary);font-size:12px;cursor:text}
+.mind-value input{appearance:textfield;padding:0;min-width:0;width:100%;height:100%;color:var(--head);background:transparent;border:0;outline:none;font:500 13px var(--workspace-font);font-variant-numeric:tabular-nums;text-align:center}
+.mind-value input::-webkit-inner-spin-button,.mind-value input::-webkit-outer-spin-button{appearance:none}
+.mind-value:has(span) input{width:3.6ch;text-align:right}
+.mind-value span{margin-right:4px;pointer-events:none}
+.mind-value input:invalid{color:var(--danger)}
+.mind-adjustment .mind-reset{display:grid;place-items:center;height:var(--target);width:var(--target);padding:0;border:0;border-radius:7px;background:transparent;color:var(--accent-ink)}
+.mind-reset:enabled:hover,.mind-reset:focus-visible{background:var(--soft)}
+.mind-adjustment .mind-reset:disabled{color:var(--muted);opacity:.42}
+@media(pointer:coarse){
+  .mind-adjustments{--target:44px}
+  .mind-adjustment{gap:5px}
+  .object-properties .mind-adjustments .choice-strip label>span{min-height:44px}
+}
+@media(forced-colors:active){.mind-adjustment>.mind-track{appearance:auto}}
 .mind-choice{min-width:0;border:0;margin:0;padding:0}
 .mind-choice legend{padding:0;margin:0 0 6px}
 .mind-choice-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px}
@@ -3289,7 +3312,6 @@ details.font-picker>summary{
 .custom-properties summary:focus-visible{outline-offset:-2px}
 .custom-properties[open]>summary{font-weight:600;color:var(--head);background:var(--well)}
 .custom-properties>.transform-fields{padding:10px;--label:66px}
-.custom-properties[data-custom=map-geometry]>.transform-fields{grid-template-columns:minmax(0,1fr)}
 .geometry-properties{--row:34px;min-width:0;padding-bottom:12px;border-bottom:1px solid var(--line);margin:0}
 /* Let the group own the divider. Only an expanded section needs an inner rule. */
 .mc-panel>.geometry-properties{margin:10px 16px 0;padding-bottom:10px;display:grid;gap:8px;grid-template-columns:minmax(0,1fr)}
@@ -3413,8 +3435,6 @@ details.font-picker>summary{
 .windows-workspace #mind-panel-fields .mind-choice-card{background:var(--surface);font-size:12px;gap:5px}
 .windows-workspace #mind-panel-fields .mind-choice-grid input:checked+.mind-choice-card{background:var(--soft);border-color:var(--focus);box-shadow:none}
 .windows-workspace #mind-panel-fields .mind-choice-grid input:checked+.mind-choice-card>.mind-layout-glyph{color:var(--accent-ink)}
-.windows-workspace #mind-panel-fields .mind-stepper{height:var(--row);grid-template-columns:var(--row) 54px var(--row);border:0}
-.windows-workspace #mind-panel-fields .mind-numbers{padding-top:4px;gap:8px}
 .windows-workspace #mind-panel-fields [data-topic-group=structure] .transform-fields.appearance-fields>label{grid-template-columns:auto minmax(0,1fr);gap:8px}
 .windows-workspace #mind-panel-fields [data-topic-group=layout] .mind-choice .transform-fields>label{grid-column:auto;grid-template-columns:20px minmax(0,1fr);background:var(--well);padding-inline:10px}
 @media(prefers-reduced-motion:no-preference){
@@ -4253,10 +4273,10 @@ html:not([data-board-mode=preview]) #workspace[data-zen]{
   #tool-hand,#toggle-creation,#customize-dock,#customize-compact-dock,#tool-element-notes,
   #tool-table,.table-tool-group,.phone-quick-tools,.dock-history,#creation-tools .tool-sep,
   #tool-document,#tool-section,#tool-interactions,#tool-image,#tool-path,#main-tools .dock-key,
-  #mind-workbench:not([data-open]),#mind-quick-panel,#component-drawer,#component-shelf,#component-properties,.mc-edit,#inspector,
+  #mind-workbench:not([data-open]),#mind-quick-panel,#component-drawer,#component-shelf,#component-properties,.mc-edit,#inspector:not([data-options=mind-density]),
   #project-export-markdown,#project-export-html,#project-export-editable,#project-export-png,
   #drag-snap,#toggle-layers,#layers-panel,#path-tools,#frame-meter,#document-tools,#connect-tools,
-  #mind-grid-column-control,#mind-add-time,#mind-schedule,#mind-outline,#mind-import-file,#mind-format-tools,
+  #mind-grid-column-control,#mind-add-time,#mind-schedule,#mind-outline,#mind-import-file,#mind-format-tools:not(:has([data-menu=mind-density])),
   #ink-custom,#shape-triangle,#shape-line,#shape-arrow,#flow-help){display:none!important}
 #workspace[data-mode=lite]:is(:not([data-android]),[data-phone]) #tool-multi{display:none!important}
 #workspace[data-mode=lite] #main-tools{display:flex;width:max-content;align-items:center;justify-content:center;
@@ -4280,11 +4300,22 @@ html:not([data-board-mode=preview]) #workspace[data-zen]{
 #workspace[data-mode=lite][data-zen] #main-tools{display:none}
 #workspace[data-mode=lite] #text-format-bar .lite-line-label{width:9em;max-width:28vw;height:28px;min-width:0}
 #workspace[data-mode=lite] #text-format-bar .format-extras .button{padding-inline:7px;font-size:13px;white-space:nowrap}
-#workspace[data-mode=lite] .mind-dock-group:not(:first-child){display:none}
+#workspace[data-mode=lite] .mind-dock-group:not(:first-child):not(:has([data-menu=mind-density])){display:none}
+#workspace[data-mode=lite] #viewport:has(#mind-workbench:not([data-open])) #mind-tools{--switch-width:0px}
+#inspector[data-options=mind-density] .mind-adjustments{margin-top:0;padding-top:0;border-top:0}
+#inspector[data-options=mind-density]{width:min(320px,calc(100% - 20px))}
+#inspector[data-options=mind-density] .context-properties-close{position:absolute;top:9px;right:10px}
+#inspector[data-options=mind-density] .property-choice{display:block}
+#inspector[data-options=mind-density] .property-choice legend{float:none;margin-bottom:10px;line-height:22px;color:var(--head)}
 #workspace[data-mode=lite] .mind-dock-group:first-child{border:0;padding:0}
 #workspace[data-mode=lite] #ink-tools .ink-swatch:nth-child(n+6){display:none}
 #workspace[data-mode=lite] #sticky-palette .sticky-swatch:nth-child(n+6):not([data-color=transparent]){display:none}
 @media(max-width:560px){
+  #workspace[data-mode=lite] #mind-tools:has([data-menu=mind-density]) .tool{
+    grid-template-columns:18px;min-width:clamp(40px,12vw,44px);align-content:center;padding:0
+  }
+  #workspace[data-mode=lite] #mind-tools:has([data-menu=mind-density]) .tool>span{position:absolute;clip-path:inset(50%);width:1px;height:1px}
+  #workspace[data-mode=lite] #mind-tools .dock-key{display:none}
   #workspace[data-mode=lite] #main-tools :is(.tool,.tool>span){font-size:11px}
   #workspace[data-mode=lite] #main-tools .tool{width:clamp(40px,14vw,46px)}
   #workspace[data-mode=lite] #main-tools .tool>span{max-width:100%;overflow:hidden;text-overflow:ellipsis}

@@ -1,5 +1,5 @@
 import {ZOOM} from "../core/geometry.ts";
-import {isPoint} from "../core/document.ts";
+import {isMindDensitySettings,isPoint,type MindDensitySettings} from "../core/document.ts";
 import {isValidatedHistoryDocument,readHistoryInput} from "../core/history.ts";
 import { assertDocument, connectorHeads, connectorPatterns, freezeData, isBranchColors, isCard, isFlowLabelDirection, isMindBranchStructure, isRecord, isStructuredMindLayout, isTextAlign, objectById, validElementNote, validFlowLabelSize } from "../core/document.ts";
 import type { BoardDocument, BoardObject, Connector, Id, MindBranchStructure, MindMap, StructuredMindLayout, TextObject, Topic, ValidatedDocument } from "../core/document.ts";
@@ -127,18 +127,19 @@ function unpackFishboneDirections(doc:BoardDocument,stored:unknown):BoardDocumen
   }
   return freezeData({...doc,objects});
 }
-function unpackStructureOptions(doc:BoardDocument,stored:unknown):BoardDocument{
+function unpackMapOptions<K extends "structureOptions"|"density">(doc:BoardDocument,stored:unknown,key:K,
+    valid:(value:unknown)=>value is NonNullable<MindMap[K]>):BoardDocument{
   if(stored===undefined)return doc;
-  const error="工程中的脑图结构设置无效。";
+  const error=key==="density"?"工程中的脑图布局密度无效。":"工程中的脑图结构设置无效。";
   if(!isRecord(stored))throw new Error(error);
   const objects={...doc.objects};
   for(const [id,options] of Object.entries(stored)){
     const map=objectById(doc,id);
-    if(map?.kind!=="mindmap"||!isMindStructureOptions(options))throw new Error(error);
-    const prior=map.structureOptions;
-    if(prior&&(Object.keys(prior).length!==Object.keys(options).length||Object.entries(prior).some(([key,value])=>options[key as keyof MindStructureOptions]!==value)))
+    if(map?.kind!=="mindmap"||!valid(options))throw new Error(error);
+    const prior=map[key];
+    if(prior&&(Object.keys(prior).length!==Object.keys(options).length||Object.entries(prior).some(([k,v])=>options[k as keyof typeof options]!==v)))
       throw new Error(error);
-    objects[id]={...map,structureOptions:options};
+    objects[id]={...map,[key]:options};
   }
   return freezeData({...doc,objects});
 }
@@ -279,10 +280,17 @@ function encodeSnapshot(source:BoardDocument,captured:ReadonlyMap<Id,Uint8Array>
   const mindLayouts:Record<Id,StructuredMindLayout>=Object.create(null);
   const fishboneDirections:Record<Id,NonNullable<MindMap["fishboneDirection"]>>=Object.create(null);
   const mindStructureOptions:Record<Id,MindStructureOptions>=Object.create(null);
+  const mindDensities:Record<Id,MindDensitySettings>=Object.create(null);
   // v9 requires a v9 reader. Keep columns with their topics so references resolve
   // before the compatibility fields of older projects are unpacked.
-  const document=doc.schemaVersion>=9?doc:projectObjects(doc,object=>{
+  const document=projectObjects(doc,object=>{
     let item=object;
+    // Older readers reject unknown object fields even in v9+ documents.
+    if(item.kind==="mindmap"&&item.density!==undefined){
+      const {density,...base}=item;
+      mindDensities[item.id]=density;item=base;
+    }
+    if(doc.schemaVersion>=9)return item;
     if((item.kind==="shape"||item.kind==="connector")&&item.labelFontSize!==undefined){
       const {labelFontSize,...rest}=item;flowLabelSizes[item.id]=labelFontSize;item=rest;
     }
@@ -350,6 +358,7 @@ function encodeSnapshot(source:BoardDocument,captured:ReadonlyMap<Id,Uint8Array>
     ...(Object.keys(topicNotes).length?{topicNotes}:{}),...(Object.keys(flowNotes).length?{flowNotes}:{}),
     ...(Object.keys(fishboneDirections).length?{fishboneDirections}:{}),
     ...(Object.keys(mindStructureOptions).length?{mindStructureOptions}:{}),
+    ...(Object.keys(mindDensities).length?{mindDensities}:{}),
     ...(uneditedConnectors.length?{uneditedConnectors}:{}),...(shadowlessImages.length?{shadowlessImages}:{}),...(portCurves.length?{portCurves}:{}),
     ...(autoFrom.length?{autoFrom}:{}),...(autoTo.length?{autoTo}:{})});
   if(!fitsProjectBytes(result))throw new Error("项目过大。");
@@ -379,7 +388,8 @@ export function decodeProject(json:string):ProjectPackage {
   const nodes=unpackFlowNodeStyles(directed,"flowNodeStyles" in data?data.flowNodeStyles:undefined);
   const layouts=unpackMindLayouts(nodes,"mindLayouts" in data?data.mindLayouts:undefined);
   const fishbone=unpackFishboneDirections(layouts,"fishboneDirections" in data?data.fishboneDirections:undefined);
-  const styles=unpackStructureOptions(fishbone,"mindStructureOptions" in data?data.mindStructureOptions:undefined);
+  const structures=unpackMapOptions(fishbone,"mindStructureOptions" in data?data.mindStructureOptions:undefined,"structureOptions",isMindStructureOptions);
+  const styles=unpackMapOptions(structures,"mindDensities" in data?data.mindDensities:undefined,"density",isMindDensitySettings);
   const completed=unpackTopicField(styles,"topicCompletions" in data?data.topicCompletions:undefined,"completed",(value,topic)=>typeof value==="boolean"&&(!value||!topic.task?.progress),"工程中的脑图完成记录无效。");
   const dated=unpackTopicField(completed,"topicDates" in data?data.topicDates:undefined,"date",value=>calendarDay(value)!==undefined,"工程中的脑图日期无效。");
   const ranged=unpackTopicField(dated,"topicEndDates" in data?data.topicEndDates:undefined,"endDate",(value,topic)=>validDateRange(topic.date,value),"工程中的脑图结束日期无效。");

@@ -1,5 +1,5 @@
 import {arrangeSchema,contentOperationDetails,operationFields} from "../features/board-commands.ts";
-import {isRecord,MIND_LAYOUTS} from "../core/document.ts";
+import {isRecord,MIND_DENSITIES,MIND_LAYOUTS} from "../core/document.ts";
 import {CommandError} from "../features/command-error.ts";
 import {MAX_IMAGE_BYTES,MAX_TOTAL_ASSET_BYTES} from "../features/image-assets.ts";
 
@@ -64,7 +64,7 @@ const details={
   rebindInteraction:{"required":["id","slot","target"],"optional":["group"],"limits":"Use primary, after, alias.NAME or action.ID from inspectInteraction. Use stable axis keys for table cells.","example":{"op":"rebindInteraction","id":"box","slot":"primary","target":{"id":"map","topicId":"prep"}}},
   triggerInteraction:{"required":["id"],"optional":["input","end","group"],"limits":"Apply one ordinary control. No script or window commands. Disk does not run automatic rules.","example":{"op":"triggerInteraction","id":"box"}},
   setInteractionEnabled:{"required":["id","enabled"],"optional":["group"],"limits":"Persist a control's enabled flag. Does not grant script consent.","example":{"op":"setInteractionEnabled","id":"box","enabled":false}},
-  mindmap:{required:["x","y","markdown"],optional:["id","rootId","layout"],layout:MIND_LAYOUTS,limits:"Integer world coordinates for the root. Supply id and rootId when adding topics in the same batch."},
+  mindmap:{required:["x","y","markdown"],optional:["id","rootId","layout","density"],layout:MIND_LAYOUTS,density:MIND_DENSITIES,limits:"Integer world coordinates for the root. Supply id and rootId when adding topics in the same batch. Density applies to left, right and balanced only."},
   flowchart:{required:[],optional:["mermaid","graph","origin"],limits:"Exactly one of mermaid or graph. Specify origin on a nonempty board. Use the returned nodeIdMap and edgeIdMap."},
   create:{required:["value"],limits:"Complete native object with unused ID. Reuse an existing asset by its assetId. Use inspect --id to see full fields."},
   update:{required:["id","fields"],optional:["group"],limits:"Supply only changed native fields. Nested fields replace the whole old field except calendar date labels (holidays), which merge by YYYY-MM-DD (single-line label up to 32 UTF-16 units, empty string or null clears it). Use note:null to remove a note. Grouped objects need the immediate group ID."},
@@ -94,7 +94,7 @@ const details={
       result:"topicId (created), parentId, zero-based position, actual text and displayed side"},
     deleteTopic:{required:["id","topicId"],optional:["group"],limits:"Explicit non-root branch only, including all collapsed descendants. Protected targets are refused.",
       result:"parentId and removedIds in tree order"},
-    setMapLayout:{required:["id","layout"],optional:["group"],layout:MIND_LAYOUTS,result:"layout and changed; stored branch side preferences are retained"},
+    setMapLayout:{required:["id","layout"],optional:["group","density"],layout:MIND_LAYOUTS,density:MIND_DENSITIES,limits:"Density applies to left, right and balanced only. Omit it to preserve the profile.",result:"layout, changed and optional density. Stored branch side preferences are retained."},
     setBranchSide:{required:["id","topicId","side"],optional:["group"],side:["left","right"],limits:"Direct child of the root only. Changing sides in a directional layout enables balanced layout. In a structured layout, it stores the preference for balanced layout. Same side is a no-op.",result:"layout, side and changed"},
     addDownstream:{required:["id"],optional:["nodeId","connectorId","group"],limits:"One visible, unlocked source shape. Supply its current group ID for a member. Uses Tab placement around visible non-connectors, process preset and facing port. New node is ungrouped; no free slot rejects the batch.",
       result:"nodeId, connectorId, node at and bound from/to endpoints"},

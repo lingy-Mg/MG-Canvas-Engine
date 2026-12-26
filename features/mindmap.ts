@@ -6,6 +6,7 @@ import {scheduleRows,withSchedule} from "./mindmap-schedule.ts";
 import type {ScheduledAddition,TopicDates} from "./mindmap-schedule.ts";
 import {validStructureOption} from "../core/mind-structure.ts";
 import type {MindStructureOptions} from "../core/mind-structure.ts";
+import {withMindSpacing} from "./mindmap-density.ts";
 import { allocateId } from "../core/id.ts";
 import type { BoardDocument,Id,MindMap,Topic,TopicAppearance } from "../core/document.ts";
 import type { Point } from "../core/geometry.ts";
@@ -424,11 +425,12 @@ export function withMindStyle(map:MindMap,layout:MindMap["layout"],theme:string|
   if(theme!==map.theme&&!MIND_THEMES.some(value=>value===theme))return;
   const laidOut=withMindLayout(map,layout);
   if(!laidOut)return;
-  const next={...laidOut,...(theme!==map.theme?{theme}:{}),...style};
-  if(next.spacing!==undefined&&(!Number.isFinite(next.spacing)||next.spacing<4||next.spacing>80)||
-    next.scale!==undefined&&(!Number.isFinite(next.scale)||next.scale<.5||next.scale>2)||
-    next.skin!==undefined&&!["rounded","square","capsule"].includes(next.skin))return;
-  return next;
+  const {spacing,...appearance}=style??{};
+  const next=spacing===undefined?laidOut:withMindSpacing(laidOut,spacing);
+  if(!next||appearance.scale!==undefined&&(!Number.isFinite(appearance.scale)||appearance.scale<.5||appearance.scale>2)||
+    appearance.skin!==undefined&&!["rounded","square","capsule"].includes(appearance.skin))return;
+  if(theme===map.theme&&!Object.keys(appearance).length)return next;
+  return {...next,...(theme!==map.theme?{theme}:{}),...appearance};
 }
 /** Build the canonical edit; temporary tree expansion belongs to the view. */
 export function withTopicAppearance(map:MindMap,id:Id,style?:TopicAppearance):MindMap|undefined{

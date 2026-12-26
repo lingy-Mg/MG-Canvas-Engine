@@ -1,5 +1,5 @@
 import {validCardStyle} from "../core/card.ts";
-import {connectorHeads,connectorPatterns,isCard,isFlowLabelDirection,isFlowNodeStyle,isHexPaint,
+import {connectorHeads,connectorPatterns,isCard,isFlowLabelDirection,isFlowNodeStyle,isHexPaint,isMindDensitySettings,
   MAX_CONNECTOR_STROKE,MAX_PATH_STROKE,MAX_SHAPE_STROKE,validFlowLabelSize} from "../core/document.ts";
 import type {BoardObject,CardObject,Connector,ImageObject,MindMap,ShapeObject,VectorPath} from "../core/document.ts";
 import {SECTION_COLORS,type SectionObject} from "../core/section.ts";
@@ -17,7 +17,7 @@ export type CreationStyles=Readonly<Partial<{
   text:CardPaint; sticky:CardPaint; markdown:CardPaint;
   rect:NodeStyle; diamond:NodeStyle; triangle:NodeStyle;
   connector:Pick<Connector,"routing"|"stroke"|"strokeWidth"|"linePattern"|"arrow"|"arrowhead"|"labelFontSize"|"labelFontWeight">;
-  mindmap:Pick<MindMap,"theme"|"skin"|"scale"|"spacing">;
+  mindmap:Pick<MindMap,"theme"|"skin"|"scale"|"spacing"|"density">;
   section:Pick<SectionObject,"color">;
   table:CellStyle; image:Pick<ImageObject,"lockAspect"|"shadow">;
   path:PathStyle; closedPath:PathStyle;
@@ -61,8 +61,8 @@ export function captureStyle(item:BoardObject,cell?:{row:number;col:number}):Cre
     }
     case "table":return {table:{...item.style,...(cell&&item.cells[cell.row]?.[cell.col]?.style)}};
     case "mindmap":{
-      const {theme,skin,spacing,scale}=item;
-      return {mindmap:{theme,skin,spacing,scale}};
+      const {theme,skin,spacing,scale,density}=item;
+      return {mindmap:{theme,skin,spacing,scale,...(density?{density}:{})}};
     }
     case "section":return {section:{color:item.color}};
     case "image":return {image:{shadow:item.shadow,lockAspect:item.lockAspect}};
@@ -97,7 +97,8 @@ function validStyle(key:StyleKey,v:Fields){
     case "image":return only("shadow","lockAspect")&&Object.values(v).every(value=>value===false);
     case "table":return validCellStyle(v);
     case "section":return only("color")&&oneOf(v.color,SECTION_COLORS);
-    case "mindmap":return only("theme","skin","spacing","scale")&&(!("theme" in v)||typeof v.theme==="string"&&v.theme.length<=100)&&
+    case "mindmap":return only("theme","skin","spacing","scale","density")&&(!("density" in v)||isMindDensitySettings(v.density))&&
+      (!("theme" in v)||typeof v.theme==="string"&&v.theme.length<=100)&&
       (!("skin" in v)||oneOf(v.skin,["rounded","square","capsule"]))&&(!("spacing" in v)||range(v.spacing,4,80))&&(!("scale" in v)||range(v.scale,.5,2));
     case "pen":case "pencil":case "fountain":case "brush":case "marker":case "highlighter":
       return only("color","baseWidth")&&validInkBrush(v as Brush);
