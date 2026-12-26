@@ -2476,6 +2476,105 @@ def verify_snap_feedback(context, url):
     print("Verified grips on constrained drag, both external tiny-gap labels and matching drop/undo.")
 
 
+def verify_property_transitions(context, url):
+    page = context.new_page()
+    page.set_viewport_size({"width": 1740, "height": 1135})
+    page.goto(url)
+    project = dict(format="mg-canvas.project", version=3, id="property-transitions", objects=[
+        dict(id="chart", kind="gantt", at=dict(x=0, y=0), width=920, height=228, title="排期", tasks=[
+            dict(id="draft", text="书稿", date="2027-03-01", endDate="2027-03-03"),
+            dict(id="delivery", text="交稿", date="2027-03-05")]),
+        dict(id="table", kind="table", at=dict(x=0, y=265), width=300, height=132, cells=[["A", "B"], ["C", "D"]]),
+        dict(id="node", kind="shape", at=dict(x=0, y=458), width=145, height=64, label="流程"),
+        dict(id="button", kind="shape", at=dict(x=213, y=458), width=164, height=48, label="按钮",
+             interaction=dict(version=1, kind="button", value="false")),
+        {"id": "line", "kind": "connector", "routing": "orthogonal", "waypoints": [dict(x=168, y=555)],
+         "from": dict(kind="free", point=dict(x=0, y=586)), "to": dict(kind="free", point=dict(x=350, y=586))},
+        dict(id="calendar", kind="calendar", at=dict(x=462, y=252), width=560, height=418,
+             month="2027-03", entries={"2027-03-01": "会议"}),
+        dict(id="calc", kind="shape", at=dict(x=0, y=724), width=238, height=132,
+             content=dict(kind="calculator", title="计算"), label="1+2")])
+    page.locator("#project-picker").set_input_files({
+        "name": "properties.mgcanvas", "mimeType": "application/json", "buffer": json.dumps(project).encode()})
+    expect(page.locator("#status")).to_contain_text("项目已打开")
+    page.locator("#fit").click()
+    panel = page.locator("#mind-quick-panel")
+    title = panel.locator("#mind-panel-title")
+    day = panel.locator("#property-day-slot #calendar-editor")
+
+    def read():
+        return page.evaluate("async () => (await mgCanvasTools.callTool('canvas_read',{detail:'full'})).structuredContent")
+
+    def move(x, y):
+        view, bounds = read()["viewport"], page.locator("#canvas").bounding_box()
+        page.mouse.move(bounds["x"] + view["offset"]["x"] + x * view["zoom"],
+                        bounds["y"] + view["offset"]["y"] + y * view["zoom"])
+
+    # Hold through a painted frame. Checking the final click misses a transient parent or an empty day slot.
+    def press(held):
+        page.mouse.down()
+        page.evaluate("() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
+        visible = day if held in ("日期", "日程") else title
+        assert visible.is_visible() and title.inner_text() == held, (held, title.inner_text())
+
+    def pick(x, y, final, held=None):
+        move(x, y)
+        if held:
+            press(held)
+        else:
+            page.mouse.down()
+        page.mouse.up()
+        expect(title).to_have_text(final)
+
+    pick(825, 127, "甘特图任务", "甘特图任务")
+    pick(85, 165, "里程碑", "甘特图任务")
+    page.locator("#gantt-cell-editor").fill("交付")
+    pick(95, 290, "单元格", "里程碑")
+    pick(224, 355, "单元格", "单元格")
+    expect(panel.locator("#mind-panel-topic")).to_contain_text("B2")
+    pick(52, 493, "流程节点属性")
+    panel.locator('[data-scope="label"]').click()
+    pick(168, 555, "连接线属性", "节点文字")
+    panel.locator('[data-scope="ends"]').click()
+    pick(52, 493, "流程节点属性", "端点与拐点")
+    pick(52, 493, "节点文字")
+    page.locator(".inline-text").fill("更新节点")
+    pick(85, 790, "计算卡片算式", "节点文字")
+    pick(95, 290, "单元格", "计算卡片算式")
+
+    pick(510, 355, "日程")
+    day.get_by_role("textbox", name="单条日程").fill("会议改期")
+    pick(564, 344, "日期", "日程")
+    pick(648, 344, "日期", "日期")
+    expect(panel.locator("#mind-panel-topic")).to_have_text("2027-03-03")
+    page.locator(".mc-widget[data-id=button] .mc-grip").hover()
+    press("日期")
+    page.mouse.up()
+    expect(page.locator(".mc-panel")).to_be_visible()
+    expect(panel).to_be_hidden()
+    objects = {row["id"]: row["object"] for row in read()["objects"]}
+    assert objects["chart"]["tasks"][1]["text"] == "交付"
+    assert objects["calendar"]["entries"]["2027-03-01"] == "会议改期"
+    assert objects["node"]["label"] == "更新节点"
+
+    pick(564, 344, "日期")
+    move(648, 344)
+    press("日期")
+    page.locator("#canvas").dispatch_event("pointercancel", {"pointerId": 1, "pointerType": "mouse"})
+    expect(title).to_have_text("日历")
+    expect(day).to_be_hidden()
+    page.mouse.up()
+    pick(95, 290, "单元格")
+    move(825, 127)
+    press("甘特图任务")
+    move(860, 127)
+    page.mouse.up()
+    expect(title).to_have_text("甘特图")
+    chart = next(row["object"] for row in read()["objects"] if row["id"] == "chart")
+    assert chart["tasks"][0]["date"] != "2027-03-01"
+    page.close()
+
+
 def verify_topic_wrapping(context, url):
     page = context.new_page()
     page.set_viewport_size({"width": 1000, "height": 800})
@@ -5796,6 +5895,7 @@ def verify_web(browser):
             with professional_context(browser, accept_downloads=True, reduced_motion="reduce") as context:
                 verify_topic_wrapping(context, address)
                 verify_topic_connect(context, address)
+                verify_property_transitions(context, address)
             with professional_context(browser, reduced_motion="reduce") as context:
                 verify_object_snap(context, address)
                 verify_layout_guides(context, address)

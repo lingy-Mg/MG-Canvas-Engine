@@ -52,7 +52,8 @@ export function calendarProperties(editor:EditorSession,item:CalendarObject,enab
 
 /** Keep the native multiline editor at screen scale. Only confirmed text enters history. */
 export function calendarEditor(editor:EditorSession,panel:HTMLElement,canvas:HTMLCanvasElement,signal:AbortSignal,
-  changed:()=>void,refresh:()=>void,pickDay:(event:PointerEvent,id:string)=>string|undefined,links:ReturnType<typeof taskInspector>,dock?:()=>HTMLElement|undefined){
+  changed:()=>void,refresh:()=>void,pickDay:(event:PointerEvent,id:string)=>string|undefined,links:ReturnType<typeof taskInspector>,
+  dock?:()=>HTMLElement|undefined,holdDock?:(clear:()=>void)=>boolean){
   const find=<T extends HTMLElement=HTMLElement>(selector:string)=>panel.querySelector<T>(selector)!;
   const host=panel.parentElement!,home=host.parentElement!;
   const context=find(".day-context strong"),quickDone=find<HTMLInputElement>("[data-quick-done]");
@@ -190,7 +191,12 @@ export function calendarEditor(editor:EditorSession,panel:HTMLElement,canvas:HTM
     }catch(error){message(error instanceof Error?error.message:tr("未能保存日程"));}
   }
   function close(){
-    draft=undefined;composing=false;panel.hidden=true;input.value=accepted=keyword.value=holiday.value=name="";
+    draft=undefined;composing=false;
+    if(!panel.hasAttribute("data-docked")||!holdDock?.(clearPanel))clearPanel();
+  }
+  function clearPanel(){
+    if(draft)return;
+    panel.hidden=true;input.value=accepted=keyword.value=holiday.value=name="";
     attach();
     lastChange=undefined;source=previous=lineField.value="";month.replaceChildren();
     list.replaceChildren();results.replaceChildren();find(".day-transfer strong").textContent="";
@@ -505,6 +511,7 @@ export function calendarEditor(editor:EditorSession,panel:HTMLElement,canvas:HTM
     if(leavingTransfer||panel.hasAttribute("data-docked"))refresh();
   }
   function show(item:CalendarObject,day:string,view:Mode,restore?:TextDraft,startPage:number|"last"=0){
+    if(!draft&&!panel.hidden)clearPanel();
     list.scrollTop=0;
     const before=item.entries[day]??"";
     pageStart=startPage==="last"?lastPage(appointments(item,day).length+noteLines(before).length):startPage;

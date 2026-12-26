@@ -499,7 +499,11 @@ const dayEditor=calendarEditor(editor,required("calendar-editor"),canvas,lifetim
   ()=>{updateStatus();if(desktop)syncEditingTarget();invalidate();},(event,id)=>{
     const item=editor.doc.objects[id],p=local(event);
     if(item?.kind==="calendar"&&targetAt(p)===id)return calendarHit(item,screenToWorld(p,editor.camera))?.day;
-  },taskLinks.inspector,()=>desktop&&!mindPanel.hidden&&mindPanel.getClientRects().length?required("property-day-slot"):undefined);
+  },taskLinks.inspector,()=>desktop&&!mindPanel.hidden&&mindPanel.getClientRects().length?required("property-day-slot"):undefined,
+  clear=>{
+    if(!propertyPress)return false;
+    propertyPress.clearDay=clear;return true;
+  });
 const textOverlay=new TextOverlay(viewport,copyCode,placeOverlay,{
   open:url=>void activateStickyLink(url,true),wiki:obsidian?.follow,
   blob:id=>{
@@ -1281,6 +1285,30 @@ function localSelection(includePanel=true){
     flow.selectedWaypoint||paths.mode==="anchors"||activeNote()||textOverlay.active);
 }
 let mountedEditingTarget="";
+// Editors save on pointerdown, but most canvas picks resolve on pointerup. Keep
+// the outgoing detail visible while its owner would otherwise briefly reappear.
+let propertyPress:{id:number;selection:readonly string[];detail:boolean;pending:boolean;clearDay?:()=>void}|undefined;
+function endPropertyPress(refresh=true){
+  const press=propertyPress;
+  if(!press)return;
+  propertyPress=undefined;
+  press.clearDay?.();
+  if(refresh&&press.selection===editor.selectedIds){
+    if(press.detail)desktopProperties?.leaveDetail();
+    if(press.pending)updateSelectionControls();
+  }
+}
+listen(window,"pointerdown",event=>{
+  if(!desktop||event.button!==0||space)return;
+  if(event.target!==canvas&&!(event.target instanceof Element&&event.target.closest(".mc-widget,.element-note-bubble")))return;
+  endPropertyPress();
+  const detail=event.target===canvas&&!dragAlt(event)&&!!desktopProperties?.detail;
+  if(event.isPrimary&&(mountedEditingTarget||detail)&&!editor.busy&&editor.tool==="select")
+    propertyPress={id:event.pointerId,selection:editor.selectedIds,detail,pending:false};
+},true);
+for(const type of ["pointerup","pointercancel","lostpointercapture"] as const)listen(window,type,event=>{
+  if(propertyPress?.id===event.pointerId)endPropertyPress();
+});
 function editingTarget(){
   const day=dayEditor.target,pin=flow.selectedWaypoint;
   if(day)return day.entry?"event":"date";
@@ -1347,8 +1375,16 @@ function centerPropertySelection(){
   editor.pan({x:unobstructedCenter()-(a.x+b.x)/2,y:(height-76-a.y-b.y)/2});
 }
 function updateSelectionControls(change?:ChangeSet) {
+  const target=editingTarget();
+  if(propertyPress){
+    // Saving a dirty field can publish the document before the editor closes.
+    if(propertyPress.selection===editor.selectedIds&&(!target||target===mountedEditingTarget)&&!editor.preview&&!editor.marquee){
+      propertyPress.pending=true;return;
+    }
+    endPropertyPress(false);
+  }
   outlinePropertiesPending=false;
-  mountedEditingTarget=editingTarget();
+  mountedEditingTarget=target;
   creation.syncSelection();
   releaseProperties();resetPropertyPanel(editor);
   mindPanel.removeAttribute("data-day");
@@ -3791,7 +3827,7 @@ function extendCellSelection(drag:CellDrag,p:Point,pointerId:number){
 function startCanvasPointer(event:PointerEvent,finishedText:boolean){
   if(event.pointerType==="pen"?event.button!==0&&!penEraser(event):event.button!==0&&event.button!==1)return;
   resetInspectorForCanvas();
-  if(event.button===0&&!space)desktopProperties?.leaveDetail();
+  if(event.button===0&&!space&&!propertyPress)desktopProperties?.leaveDetail();
   if(ganttSelection.current&&event.button===0&&!space)selectGanttChart();
   if(inkDown(event))return;
   if(textOverlay.active)return;
@@ -3949,12 +3985,15 @@ function startCanvasPointer(event:PointerEvent,finishedText:boolean){
         const task=chart.tasks[cell.index];
         nodeTap={id:event.pointerId,start:p,fixed:cell.kind!=="bar"||!canEditChart(editor,chart,task?.id),finish:()=>{
           if(!currentChart(editor,chart)||editor.selection!==item.id||editor.busy)return;
-          if(task)selectGanttRow(item.id,task.id);
+          if(task&&ganttSelection.current?.id!==task.id)selectGanttRow(item.id,task.id);
           if(cell.kind==="open"&&isGantt(item)&&item.interaction.command==="script")expandChart(item);
           else chartEditor.tap(chart,cell);
         }};
         if(cell.kind==="bar"&&canEditChart(editor,chart,task.id)){
+          // The session selects the chart on down. Keep the task visible until a real drag starts.
           editor.down(event.pointerId,event.pointerType,p,item.id,false,false,{id:item.id,range:cell.drag});
+          selectGanttRow(item.id,task.id);
+          if(desktop)nodeTap.beginDrag=selectGanttChart;
           captureCanvas(event);return;
         }
       }
@@ -4271,6 +4310,7 @@ listen(canvas,"pointerup",event=>{
   }
 });
 const cancelPointer=(event:PointerEvent)=>{
+  if(propertyPress?.id===event.pointerId)endPropertyPress();
   taskLinks.cancel();
   if(filesOnCanvas.drag?.id===event.pointerId){filesOnCanvas.drag=undefined;return;}
   if(touchMenuPress?.id===event.pointerId)touchMenuPress=undefined;
@@ -5342,6 +5382,7 @@ function hasContact(){
   return Boolean(filesOnCanvas.drag||editor.busy||ink.drawing||rightPress||paths.pointer||flow.pointer||textPointer||mind.pointer||outlineEditor.dragging);
 }
 function interruptCanvas(forget:boolean){
+  endPropertyPress();
   stickers.hidePreview();
   zoomMotion.cancel();
   filesOnCanvas.drag=undefined;
