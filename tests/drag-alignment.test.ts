@@ -306,6 +306,30 @@ test("same anchors use wider CSS acquisition and release bands at every zoom",()
     check(alignment(),t-span,[[4.1,false],[4,true],[8,true],[8.1,false],[4.1,false],[3.9,true]]);
   }
 });
+test("close columns switch on deliberate approach, not on jitter around the midpoint",()=>{
+  for(const zoom of [.66,1,2]){
+    const rows=[shape("a",224,0,638,154),shape("b",220,242,638,154),shape("c",550,556,638,154)];
+    const scene=new SceneProjection(board(rows));
+    const drag=scene.prepareDrag(["c"],view,zoom).alignment!;
+    const at=(x:number)=>550+drag.resolve(p(x-550,-72)).x;
+    assert.equal(at(224),224);
+    for(const x of [222,221.8,222.2,221.9])assert.equal(at(x),224);
+    assert.equal(at(220),220);
+    for(const x of [222,222.1,221.9])assert.equal(at(x),220);
+    assert.equal(at(224),224);
+    for(let step=1;step<=22;step++)at(550-330*step/22);
+    assert.equal(at(220),220);
+    assert.deepEqual(drag.guides.filter(g=>g.kind==="spacing").map(g=>g.label),["88","88"]);
+  }
+});
+test("a tiny repeated gap can take over from a touching edge without oscillating",()=>{
+  const d=new DragAlignment(rect(0,0,100,50),view,1,()=>[target("a",0,0,100,50),target("b",103,0,100,50)]);
+  assert.equal(d.resolve(p(203,0)).x,203);
+  assert.equal(d.resolve(p(204,0)).x,203);
+  assert.equal(d.resolve(p(206,0)).x,206);
+  assert.deepEqual(d.guides.filter(g=>g.kind==="spacing").map(g=>g.label),["3","3"]);
+  assert.equal(d.resolve(p(205,0)).x,206);
+});
 test("anchor ties are deterministic and the two axes choose independently",()=>{
   const first=target("z",100,45),second=target("a",108,45),raw=p(84,31);
   for(const list of [[first,second],[second,first]]){

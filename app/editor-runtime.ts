@@ -1956,20 +1956,29 @@ function gridHint(){
   if(!grid)return "";
   return (grid.pattern==="lines"?chromeText.snapLines:grid.pattern==="isometric"?chromeText.snapIsometric:chromeText.snapGrid)+chromeText.step+grid.step;
 }
+function displayedGuides():EditorSession["alignmentGuides"]{
+  const feedback=avoidance?.displayFeedback;
+  return feedback?feedback.guides:editor.alignmentGuides;
+}
 function resizeHint(box:{width:number;height:number}){
-  const matched=(axis:"x"|"y")=>editor.alignmentGuides?.some(g=>g.kind==="size"&&g.axis===axis);
-  const size=(matched("x")?chromeText.matchedWidth:chromeText.width)+box.width+" · "+(matched("y")?chromeText.matchedHeight:chromeText.height)+box.height;
+  if(avoidance?.constrainedDrop&&avoidance.displayFeedback&&!avoidance.displayFeedback.preview.objects.size)
+    return tr("此处无法放置")+keyHint("cancel",chromeText.cancel);
+  const matched=(axis:"x"|"y")=>displayedGuides()?.some(g=>g.kind==="size"&&g.axis===axis);
+  const size=(matched("x")?chromeText.matchedWidth:chromeText.width)+Number(box.width.toFixed(2))+" · "+
+    (matched("y")?chromeText.matchedHeight:chromeText.height)+Number(box.height.toFixed(2));
   const grid=gridHint();
   const mode=!snapMoves&&!grid?"":editor.alignmentBypassed?chromeText.paused:(grid?" · "+grid:"")+chromeText.pauseHint;
   return size+mode+keyHint("cancel",chromeText.cancel);
 }
 function dragSnapHint():string{
-  const grid=gridHint();
-  if(!snapMoves&&!grid)return editor.draggingCopies?chromeText.dragCopies+keyHint("cancel",chromeText.cancel):chromeText.dragFree+keyHint("cancel",chromeText.cancel);
+  const constrained=avoidance?.constrainedDrop&&avoidance.displayFeedback;
+  const grid=constrained?"":gridHint();
+  if(!snapMoves&&!grid&&!constrained)return editor.draggingCopies?chromeText.dragCopies+keyHint("cancel",chromeText.cancel):chromeText.dragFree+keyHint("cancel",chromeText.cancel);
   if(editor.alignmentBypassed)return chromeText.resume+keyHint("cancel",chromeText.cancel);
   const labels:string[]=grid?[grid]:[];
+  if(constrained)labels.push(constrained.preview.objects.size?tr("已避让"):tr("此处无法放置"));
   const gaps=new Set<string>(),english=language()==="en";
-  for(const guide of editor.alignmentGuides??[]){
+  for(const guide of displayedGuides()??[]){
     const {axis}=guide;
     if(guide.kind==="spacing")gaps.add((axis==="x"?chromeText.horizontalGap:chromeText.verticalGap)+guide.label);
     else if(guide.kind==="alignment"){
@@ -1983,6 +1992,7 @@ function dragSnapHint():string{
   }
   labels.push(...gaps);
   const alignment=labels.join(" · ")||chromeText.noSnap;
+  if(labels.length>1)return (editor.draggingCopies?chromeText.copyHint:"")+alignment+keyHint("cancel",chromeText.cancel);
   const mode=editor.alignmentCentersOnly?chromeText.centers:chromeText.shiftCenters;
   const tips=editor.draggingCopies?chromeText.copyHint+alignment:alignment+chromeText.pause;
   return tips+(snapMoves&&!grid?" · "+mode:"")+keyHint("cancel",chromeText.cancel);
@@ -2002,6 +2012,7 @@ function mindDockSelection(){
   return editor.selectedIds.length>0&&editor.selectedIds.every(id=>editor.doc.objects[id]?.kind==="mindmap");
 }
 let editingPath=false;
+let frameSnapHint=false;
 function updateChrome() {
   if(android)workspaceRoot.toggleAttribute("data-node-editing",!!textOverlay.nodeBox);
   const hint=lite()&&!editor.doc.order.length&&!reopening&&!textOverlay.active&&!textArmed&&!mind.armed&&
@@ -2094,14 +2105,16 @@ function updateChrome() {
   const selectedObject=editor.selectedIds.length===1&&editor.selection?editor.doc.objects[editor.selection]:undefined;
   const editingNote=activeNote()?.entry;
   ui.patch("tool-element-notes",noteToolState(editor,selectedNoteRef(),editingNote?.ref));
+  // The avoidance solver runs at paint time. Do not publish the raw pointer's
+  // measurements to the toolbar while the canvas is showing a different pose.
   const guidance=editingNote?editingNote.readOnly?chromeText.noteReadOnly:touchLayout.matches?chromeText.noteTouch:
     chromeText.noteLine+(shortcuts().apple?"⌘":"Ctrl")+chromeText.noteSave:
     multiSelect?chromeText.multiHint:hand||space?chromeText.pan:downstream.hint??(textOverlay.active?chromeText.finishText:
     drawing?(paths.points.length===MAX_PATH_VERTICES?chromeText.maxVertices:chromeText.drawPath+keyHint("path-finish",chromeText.finishPath)+chromeText.closePath+keyHint("path-cancel",chromeText.cancel)):
     paths.inserting?chromeText.insertHere+keyHint("path-finish",chromeText.midpoint)+keyHint("path-cancel",chromeText.cancel):
     editingAnchors?chromeText.editPath+keyHint("path-insert",chromeText.insertPoint):
-    editor.draggingObjects&&editor.preview?dragSnapHint():
-    editor.resizingObject&&box&&box.kind!=="path"&&box.kind!=="text"?resizeHint(box):
+    editor.draggingObjects&&editor.preview?(avoidance?null:dragSnapHint()):
+    editor.resizingObject&&box&&box.kind!=="path"&&box.kind!=="text"?(avoidance&&editor.preview?null:resizeHint(box)):
     editor.resizingText&&box?.kind==="text"?`${chromeText.lineWidth}${Number(box.width.toFixed(2))}${chromeText.release}`:
     editor.groupTransform?(editor.groupTransform.scaling?
       chromeText.scaleGroup+Math.round(editor.groupTransform.scale*100)+chromeText.cancelScale:
@@ -2163,8 +2176,9 @@ function updateChrome() {
   updateSelectionActions();
   const passive=desktop&&!editingNote&&!!selectedObject&&!editor.selectionLocked&&!hand&&!space&&!inkArmed&&!textArmed&&!mind.armed&&!paths.mode&&
     !flow.working&&!flow.mode&&!editor.busy&&!textOverlay.active&&!downstream.hint&&!selectedPin&&!editor.editingGroup;
-  ui.patch("flow-help",{hidden:!guidance||passive,caption:guidance});
-  if(desktop)ui.patch("mind-panel-title",{title:passive?guidance:undefined});
+  frameSnapHint=guidance===null;
+  if(guidance!==null)ui.patch("flow-help",{hidden:!guidance||passive,caption:guidance});
+  if(desktop)ui.patch("mind-panel-title",{title:passive&&guidance!==null?guidance:undefined});
   setPressed("tool-document",cardArmed==="markdown");
   setPressed("tool-sticky",cardArmed==="sticky");
   ui.patch("document-tools",{hidden:cardArmed!=="markdown"});
@@ -2413,7 +2427,8 @@ function selectionBox(){
   }
   if(ids.length!==1||editor.isLocked(ids[0])||editor.selectedGroup)return;
   const id=ids[0];
-  const item=editor.preview?.objects.get(id)??motion.objects.get(id)??objectById(editor.doc,id);
+  const preview=avoidance?.displayFeedback?.preview??editor.preview;
+  const item=preview?.objects.get(id)??motion.objects.get(id)??objectById(editor.doc,id);
   if(isGantt(item))return chartFor(editor,item);
   if(resizable(item))return isNodeBox(item)?view.selectionNode(item):item;
   if(item?.kind==="text"&&!flow.mode)return {...item,...textFrame(item)};
@@ -2611,6 +2626,11 @@ function displayFrame(timestamp:number,firstFrame=false){
     const outlined=endpoints||connecting||!marquee&&(tables.range||ganttSelection.current||dayEditor.active||paths.mode==="anchors")?[]:ranges.size?selected.filter(id=>!ranges.has(id)):selected;
     const mindDecor=taskLinks.pick.active||textOverlay.active||copying||inkArmed||ink.drawing?undefined:mind.decor(marquee?.topics??visibleBranch());
     const resize=taskLinks.pick.active||downstream.scope||editor.marquee||ink.drawing?undefined:selectionBox();
+    const guides=displayedGuides();
+    if(frameSnapHint&&editor.preview){
+      const caption=editor.draggingObjects?dragSnapHint():resize?resizeHint(resize):"";
+      ui.patch("flow-help",{hidden:!caption,caption});
+    }
     const camera=editor.camera,old=priorPaint;
     const stable=old?.doc===editor.doc&&old.visibility===editor.visibilityRevision&&old.width===width&&old.height===height&&
       old.ratio===ratio&&old.theme===activeTheme;
@@ -2629,7 +2649,7 @@ function displayFrame(timestamp:number,firstFrame=false){
     }
     const simpleContent=!taskLinks.pick.active&&!editor.editingGroup&&!nativeFaces.size&&!motion.active&&!editing&&!paths.mode&&!ink.drawing&&!erasedInk.size&&!mind.pointer&&
       (passive||!flowDecor)&&!downstream.patch;
-    const canDamage=simpleContent&&!editor.marquee&&!editor.alignmentGuides?.length&&!mindDecor?.range?.length&&!mindDecor?.drop;
+    const canDamage=simpleContent&&!editor.marquee&&!guides?.length&&!mindDecor?.range?.length&&!mindDecor?.drop;
     const cachedBitmap=(image:Id,owner:Id)=>animations.frame(owner,image)??imageCache.get(image);
     const sampleBitmap=(image:Id,owner:Id,box?:Box)=>{
       // Selection, shadows and the scene query margin can extend past the actual viewport.
@@ -2780,7 +2800,8 @@ function displayFrame(timestamp:number,firstFrame=false){
       opacity:(id:Id)=>editor.isInEditingScope(id)?1:fade,
     }:undefined;
     const frame=view.draw(painted,camera,downstream.scope??outlined,editor.marquee,sampleBitmap,editing,passive?undefined:flowDecor,
-      mindDecor,resize,ink.preview,paths.decor(),avoidance?.constrainedDrop?undefined:editor.alignmentGuides,motion.active?motion.paint:undefined,{isolation,content,objects,zooming,damage,selectionCamera,
+      mindDecor,resize,ink.preview,paths.decor(),guides,motion.active?motion.paint:undefined,{isolation,content,objects,zooming,damage,selectionCamera,
+        measurements:guides?.some(g=>g.kind!=="alignment")?measurementSpace():undefined,
         calendarCell:nodeTap?.note?.target?calendarCell(nodeTap.note.item,nodeTap.note.target):
           calendar?.kind==="calendar"&&selectedDay?calendarCell(calendar,selectedDay):ganttSelection.current?.box,
         outlineGroup:!resize&&!downstream.scope&&editor.doc.flowGroups?id=>editor.outlineGroup(id):undefined});
@@ -3151,6 +3172,18 @@ function unobstructedWidth(canvasWidth=width){
   if(!overlay)return canvasWidth;
   const edge=overlay.getBoundingClientRect().left-viewport.getBoundingClientRect().left;
   return edge>canvasWidth/2&&edge<canvasWidth?edge:canvasWidth;
+}
+function measurementSpace(){
+  const {safeInsets,usableWidth,occlusions}=canvasViewport();
+  const controls=[...occlusions??[]],origin=viewport.getBoundingClientRect();
+  for(const element of [inspector,required("flow-help")]){
+    const r=element.getClientRects()[0];
+    if(r)controls.push({id:element.id,edge:"top",left:r.left-origin.left,right:r.right-origin.left,
+      top:r.top-origin.top,bottom:r.bottom-origin.top});
+  }
+  return {left:safeInsets?.left??0,right:Math.min(usableWidth??width,width-(safeInsets?.right??0)),
+    top:safeInsets?.top??0,bottom:height-(safeInsets?.bottom??0),occlusions:controls,
+    widthLabel:chromeText.matchedWidth,heightLabel:chromeText.matchedHeight};
 }
 function canvasViewport(revealCanvas=false):CanvasViewport{
   if(portable&&root.inert){

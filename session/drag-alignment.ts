@@ -18,8 +18,12 @@ type AnchorMatch=Pose & {kind:"alignment";target:Target;edge:Anchor;acrossGap:nu
 type Slot="before"|"between"|"after";
 type SpacingMatch=Pose & {kind:"spacing";first:Target;second:Target;slot:Slot;gap:number;lane:Span};
 type Match=AnchorMatch|SpacingMatch;
+type Matches=Partial<Record<Axis,Match>>;
 type Query=(neighborhood:Rect,strips:readonly Rect[],area?:Rect,editingGroup?:Id)=>readonly Target[];
 const ALIGN_ACQUIRE=10,ALIGN_RELEASE=20,PRECISE_ACQUIRE=4,PRECISE_RELEASE=8;
+// Hand off only when the pointer is almost exactly on a competing placement.
+// Keep a dead band around the midpoint so subpixel jitter cannot alternate locks.
+const SWITCH_NEAR=1.25,SWITCH_LEAD=1.5;
 const axes=["x","y"] as const;
 const anchors:readonly Anchor[]=[0,1,2];
 const centerAnchor:readonly Anchor[]=[1];
@@ -202,7 +206,8 @@ function spacingMatches(axis:Axis,box:Rect,targets:readonly Target[],view:Rect,c
 /** Exists only for one ordinary drag. All coordinates are in world space.
  * The raw pose always comes from the initial grab, including after bypass. */
 export class DragAlignment{
-  private held:Partial<Record<Axis,Match>>={};
+  private held:Matches={};
+  private sample?:{box:Rect;targets:readonly Target[];centersOnly:boolean};
   guides:readonly AlignmentGuide[]=[];
   private source:Rect;
   private viewport:Rect;
@@ -215,14 +220,14 @@ export class DragAlignment{
   }
   private choose(axis:Axis,box:Rect,raw:Point,targets:readonly Target[],centersOnly:boolean,grid?:CanvasGrid,area?:Rect):Match|undefined{
     const prior=this.held[axis],across=other(axis),view=this.viewport,z=this.zoom;
-    let best:Match|undefined,latched=false;
+    let best:Match|undefined,latch:Match|undefined;
     const consider=(match:Match)=>{
       // Keep coincident guides, but never pull a snapped axis off the visible grid.
       if(grid&&(axis==="y"||grid.pattern!=="lines")&&match.delta!==0)return;
       const held=sameMatch(match,prior),sameAnchor=match.kind==="alignment"&&match.source===match.edge;
       const acquire=sameAnchor?ALIGN_ACQUIRE:PRECISE_ACQUIRE,release=sameAnchor?ALIGN_RELEASE:PRECISE_RELEASE;
       const distance=Math.abs(match.delta)*z;
-      if(distance>(held?release:acquire)||!held&&latched||match.at<view.min[axis]||match.at>view.max[axis]||
+      if(distance>(held?release:acquire)||match.at<view.min[axis]||match.at>view.max[axis]||
         (!held&&!centersOnly&&!raw[axis]&&match.delta!==0))return;
       // moveObjects commits a whole-world-unit translation. Never promise equal
       // gutters it cannot produce, or show an alignment line visibly off the object.
@@ -234,7 +239,8 @@ export class DragAlignment{
       // Discard an impossible snap on this axis before it can suppress a
       // valid alignment along the other edge of the section.
       if(area&&(this.source.min[axis]+move<area.min[axis]||this.source.max[axis]+move>area.max[axis]))return;
-      if((held&&!latched)||!best||preferred(match,best)){best=match;latched=held;}
+      if(held&&(!latch||preferred(match,latch)))latch=match;
+      if(!best||preferred(match,best))best=match;
     };
     const candidates=centersOnly?centerAnchor:anchors;
     for(const target of targets){
@@ -245,8 +251,12 @@ export class DragAlignment{
         if(Math.abs(delta)*z<=ALIGN_RELEASE)consider({kind:"alignment",target,source:i,edge:j,at,delta,acrossGap});
       }
     }
-    if(!centersOnly&&!latched)spacingMatches(axis,box,targets,view,consider);
-    return best;
+    if(!centersOnly)spacingMatches(axis,box,targets,view,consider);
+    if(!latch||!best||latch===best)return latch??best;
+    const competing=best.kind==="spacing"||best.kind==="alignment"&&latch.kind==="alignment"&&
+      best.target.id!==latch.target.id&&best.source===best.edge&&latch.source===latch.edge;
+    return competing&&Math.abs(best.delta)*z<=SWITCH_NEAR&&
+      (Math.abs(latch.delta)-Math.abs(best.delta))*z>=SWITCH_LEAD?best:latch;
   }
   private targetSpan(box:Rect,axis:Axis):Span{
     const pad=ALIGN_ACQUIRE/this.zoom,view=this.viewport,prior=this.held[axis];
@@ -258,7 +268,7 @@ export class DragAlignment{
     return {min:Math.max(view.min[axis],min),max:Math.min(view.max[axis],max)};
   }
   resolve(raw:Point,bypass=false,centersOnly=false,grid?:CanvasGrid,editingGroup?:Id):Point{
-    this.guides=[];
+    this.guides=[];this.sample=undefined;
     const box=shifted(this.source,raw),view=this.viewport;
     if(bypass||(!raw.x&&!raw.y)||!Number.isFinite(raw.x)||!Number.isFinite(raw.y)||
       apart(box,view,"x")||apart(box,view,"y")){
@@ -290,14 +300,50 @@ export class DragAlignment{
       }
     }
     if(this.region?.(final)!==area){this.held={};return raw;}
+    if(x||y){
+      this.sample={box:final,targets,centersOnly};
+      this.guides=this.describe(final,targets,centersOnly,this.held);
+    }
+    return delta;
+  }
+  /** Avoidance can shorten a drag, push references or ease them back. Reuse
+   * the gesture's bounded candidate list, without changing its locks or pose. */
+  displayedGuides(correction:Point,offset:(id:Id)=>Point|undefined):readonly AlignmentGuide[]{
+    if(!this.sample||!this.guides.length)return [];
+    const {box,targets,centersOnly}=this.sample,final=shifted(box,correction);
+    if(this.region?.(final)!==this.priorArea)return [];
+    const visible:Target[]=[],locks:Matches={};
+    for(const target of targets){
+      const d=offset(target.id);
+      const next=d?{id:target.id,bounds:shifted(target.bounds,d)}:target;
+      if(d&&(this.region?.(next.bounds)!==this.priorArea||apart(next.bounds,this.viewport,"x")||apart(next.bounds,this.viewport,"y")))continue;
+      visible.push(next);
+      for(const axis of axes){
+        const lock=this.held[axis];
+        if(lock?.kind!=="alignment"||lock.target!==target)continue;
+        const at=value(next.bounds,axis,lock.edge);
+        if(Math.abs(at-value(final,axis,lock.source))<1e-7&&at>=this.viewport.min[axis]&&at<=this.viewport.max[axis])
+          locks[axis]={...lock,at,target:next};
+      }
+    }
+    for(const axis of axes)if(this.held[axis]&&!locks[axis]&&!centersOnly){
+      spacingMatches(axis,final,visible,this.viewport,m=>{
+        const current=locks[axis];
+        if(Math.abs(m.delta)<1e-7&&(!current||preferred(m,current)))locks[axis]=m;
+      });
+    }
+    return this.describe(final,visible,centersOnly,locks);
+  }
+  private describe(final:Rect,targets:readonly Target[],centersOnly:boolean,locks:Matches):AlignmentGuide[]{
+    const view=this.viewport;
     const lines:Record<Axis,Aligned[]>={x:[],y:[]};
     for(const axis of axes){
-      const match=this.held[axis];
+      const match=locks[axis];
       if(match)lines[axis]=alignedLines(axis,match,final,targets,centersOnly,view,this.zoom);
     }
     const rulers:SpacingGuide[]=[];
     for(const axis of axes){
-      const lock=this.held[axis];
+      const lock=locks[axis];
       if(!lock||centersOnly)continue;
       let match=lock.kind==="spacing"?lock:undefined;
       // An already latched edge can arrive at the very same position as a
@@ -317,7 +363,7 @@ export class DragAlignment{
     }
     const guides:AlignmentGuide[]=[];
     for(const axis of axes)for(const {source,edge,at,peers,paired} of lines[axis]){
-      const match=this.held[axis]!;
+      const match=locks[axis]!;
       const across=other(axis),margin=paired?0:4/this.zoom;
       let from=final.min[across],to=final.max[across];
       for(const {bounds} of peers){from=Math.min(from,bounds.min[across]);to=Math.max(to,bounds.max[across]);}
@@ -326,6 +372,6 @@ export class DragAlignment{
       if(from<=to)guides.push({kind:"alignment",axis,at,from,to,targetId:target.id,
         source,edge,...(paired&&{paired}),count:peers.length+1,runs:alignmentRuns(axis,at,from,to,final,targets,rulers,this.zoom,paired)});
     }
-    this.guides=[...guides,...rulers];return delta;
+    return [...guides,...rulers];
   }
 }

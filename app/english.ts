@@ -1817,6 +1817,8 @@ export const english={
   "对齐":" aligned",
   "贴":" to ",
   "未吸附":"No snap",
+  "已避让":"Kept clear",
+  "此处无法放置":"Cannot place here",
   "仅吸附中心线":"Centers only",
   "Shift 中心线":"Shift for centers",
   "拖动副本 · ":"Dragging copies · ",

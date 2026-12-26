@@ -49,6 +49,8 @@ export class ObjectAvoidance{
   private time=0;
   private arranging=false;
   private rendered?:MovePreview;
+  private waiting?:MovePreview;
+  private feedback?:{preview:MovePreview;guides:EditorSession["alignmentGuides"]};
   private constrained=false;
   private corridor?:{plan:MovePlan;check:ReturnType<typeof selectionCorridor>};
   private visibility?:EditorSession["visibilityRevision"];
@@ -66,12 +68,19 @@ export class ObjectAvoidance{
   }
   get displayed(){return this.shown;}
   get constrainedDrop(){return this.constrained;}
+  get displayFeedback(){
+    if(this.waiting&&this.waiting===this.editor.preview&&this.rendered)return {preview:this.rendered,guides:[]};
+    if(!this.rendered||this.raw!==this.editor.preview||this.rendered===this.raw)return;
+    if(this.feedback?.preview!==this.rendered)
+      this.feedback={preview:this.rendered,guides:this.editor.guidesForPreview(this.rendered)};
+    return this.feedback;
+  }
   reset(){
     if(this.source)this.host.discardGeometryCopy(this.source);
     this.prep=undefined;
     this.corridor=undefined;this.preparedFor=undefined;this.row=undefined;this.viewport=undefined;
     this.source=undefined;this.goal=undefined;this.shown=undefined;this.raw=undefined;
-    this.animating=false;this.constrained=false;this.time=0;this.rendered=undefined;
+    this.animating=false;this.constrained=false;this.time=0;this.rendered=undefined;this.feedback=undefined;this.waiting=undefined;
   }
   private prepareFrame(raw:MovePreview){
     const {doc,visibilityRevision,lockRevision}=this.editor;
@@ -314,6 +323,7 @@ export class ObjectAvoidance{
   preview(raw:MovePreview,now:number,animate:boolean,viewport?:Rect):MovePreview{
     const {doc}=this.editor;
     this.prepareFrame(raw);
+    this.waiting=undefined;
     const movedView=this.viewport?.min.x!==viewport?.min.x||this.viewport?.min.y!==viewport?.min.y||
       this.viewport?.max.x!==viewport?.max.x||this.viewport?.max.y!==viewport?.max.y;
     if(!movedView&&raw===this.raw&&this.rendered&&(!this.animating||now-this.time<2))return this.rendered;
@@ -330,8 +340,8 @@ export class ObjectAvoidance{
     if(raw!==this.raw||movedView){
       const row=drag&&this.contactRow(drag);
       if(row&&!row.ready(performance.now()+1)){
-        this.animating=true;
-        return this.rendered??{ids:raw.ids,objects:new Map()};
+        this.animating=true;this.waiting=raw;
+        return this.rendered??={ids:raw.ids,objects:new Map()};
       }
       this.raw=raw;this.viewport=viewport;
       const solved=row&&drag&&row.accepts(drag.delta)?this.rowPreview(row,drag.delta,raw.objects,viewport):this.resolve(raw.objects);

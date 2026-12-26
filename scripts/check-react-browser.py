@@ -2390,6 +2390,74 @@ def verify_scoped_snap(context, url):
     print("Verified cross-section snapping, isolated member drag and resize, and undo.")
 
 
+def verify_snap_feedback(context, url):
+    # Check rendered pixels as well as the final coordinates. The orange grips
+    # used to stay on the locked card while the solver moved the selected one.
+    for locked in (True, False):
+        page = context.new_page()
+        page.set_viewport_size({"width": 1360, "height": 900})
+        page.add_init_script("""for (const [key,value] of Object.entries({
+            'drag-snap':'on','grid-snap':'off','object-avoidance':%s,'theme':'light'
+        })) localStorage.setItem('mg-canvas:workspace-'+key,value)""" % ("'on'" if locked else "'off'"))
+        page.goto(url)
+
+        def note(key, x, y):
+            return dict(id=key, kind="shape", shape="rect", at=dict(x=x, y=y), width=260 if locked else 638,
+                        height=120 if locked else 154, rotation=0, cornerRadius=3, fill="#f9e7a6",
+                        stroke="#be9b50", label=key, content=dict(kind="sticky", fontSize=19))
+
+        nodes = [note("a", 460, 80), note("c", 50, 80)] if locked else [
+            note("a", 220, 0), note("b", 220, 172), note("c", 550, 556)]
+        doc = dict(id="snap-feedback", schemaVersion=8 if locked else 1, theme="paper", assets={},
+                   order=[obj["id"] for obj in nodes], objects={obj["id"]: obj for obj in nodes})
+        if locked:
+            doc["layerLocks"] = dict(baseVersion=1, ids=["a"])
+        data = dict(format="mg-canvas.project", version=1, assets={}, document=doc,
+                    view=dict(zoom=1 if locked else .66, center=dict(x=560, y=320)))
+        page.locator("#project-picker").set_input_files({"name": "snap.mgcanvas", "mimeType": "application/json",
+                                                        "buffer": json.dumps(data).encode()})
+        expect(page.locator("#status")).to_contain_text("项目已打开")
+        canvas, hint = page.locator("#canvas"), page.locator("#flow-help")
+
+        def read():
+            return page.evaluate("""async ()=>(await mgCanvasTools.callTool('canvas_read',
+              {detail:'full',ids:['c']})).structuredContent""")
+
+        view, bounds = read()["viewport"], canvas.bounding_box()
+        start = nodes[-1]["at"]
+
+        def grab(x, y):
+            return tuple(bounds[k] + view["offset"][k] + n * view["zoom"] for k, n in (("x", x+80), ("y", y+72)))
+
+        page.mouse.move(*grab(**start))
+        page.mouse.down()
+        page.mouse.move(*grab(457, 80) if locked else grab(220, 344))
+        expect(hint).to_contain_text("已避让" if locked else "垂直间距 18")
+        if locked:
+            expect(hint).not_to_contain_text("左右边对齐")
+        page.wait_for_function("""({locked,view:{offset,zoom}}) => {
+          const canvas=document.querySelector('#canvas'),ctx=canvas.getContext('2d'),r=canvas.width/canvas.clientWidth;
+          function count(x,y,dx,dy,radius,orange) {
+            const px=Math.round((offset.x+x*zoom+dx)*r),py=Math.round((offset.y+y*zoom+dy)*r);
+            const d=Math.ceil(radius*r),bytes=ctx.getImageData(px-d,py-d,2*d,2*d).data;
+            let total=0;
+            for(let i=0;i<bytes.length;i+=4) {
+              if(orange ? bytes[i]>bytes[i+1]+65 && bytes[i+2]<85 :
+                 bytes[i]<120 && bytes[i+1]<120 && bytes[i+2]<145)total++;
+            }
+            return total;
+          }
+          if(locked)return count(188,80,0,0,7,true)>12 && count(460,80,0,0,7,true)<4;
+          return count(858,335,24,0,10,false)>125 && count(858,163,24,0,10,false)<4;
+        }""", arg={"locked": locked, "view": view})
+        page.mouse.up()
+        assert read()["objects"][0]["object"]["at"] == (dict(x=188, y=80) if locked else dict(x=220, y=344))
+        canvas.press("Control+z")
+        assert read()["objects"][0]["object"]["at"] == start
+        page.close()
+    print("Verified grips on constrained drag, one external tiny-gap label and matching drop/undo.")
+
+
 def verify_topic_wrapping(context, url):
     page = context.new_page()
     page.set_viewport_size({"width": 1000, "height": 800})
@@ -5683,6 +5751,7 @@ def verify_web(browser):
                 verify_object_snap(context, address)
                 verify_layout_guides(context, address)
                 verify_scoped_snap(context, address)
+                verify_snap_feedback(context, address)
             with professional_context(browser, reduced_motion="reduce", device_scale_factor=1.5) as context:
                 verify_grid_snap(context, address)
             with professional_context(browser, accept_downloads=True, reduced_motion="reduce") as context:

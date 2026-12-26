@@ -23,6 +23,16 @@ export class ResizeAlignment {
   constructor(view:Rect,zoom:number,query:ResizeAlignment["query"],region?:SnapRegion){
     this.view=view;this.zoom=zoom;this.query=query;this.region=region;
   }
+  displayedGuides(item:Resizable,displayed:(id:Id)=>Resizable|undefined):SizeGuide[]{
+    const box=frame(item);
+    if(this.region?.(box)!==this.priorArea)return [];
+    return this.guides.flatMap(guide=>{
+      const other=displayed(guide.targetId),dim=guide.axis==="x"?"width":"height";
+      const reference=other?frame(other):guide.reference;
+      if(this.region?.(reference)!==this.priorArea||item[dim]!==guide.size||other&&other[dim]!==guide.size)return [];
+      return [{...guide,box,reference}];
+    });
+  }
   resolve(item:Resizable,corner:ResizeHandle,delta:Point,bypass:boolean,grid?:CanvasGrid,editingGroup?:Id){
     const prior=this.guides;
     this.guides=[];

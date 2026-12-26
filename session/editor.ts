@@ -295,6 +295,30 @@ export class EditorSession {
     const g=this.gesture;
     if(g?.kind==="pending")return g.drag?.alignment?.guides??g.resize?.alignment?.guides;
   }
+  /** Describe only relationships still true on the displayed avoidance frame.
+   * The original preview remains the input for the next pointer sample and commit. */
+  guidesForPreview(shown:MovePreview){
+    const raw=this.preview,g=this.gesture;
+    if(!raw||g?.kind!=="pending"||!this.alignmentGuides?.length||shown===raw)return this.alignmentGuides;
+    if(g.resize?.alignment){
+      const item=shown.objects.get(g.resize.id);
+      return resizable(item)?g.resize.alignment.displayedGuides(item,id=>{
+        const ref=shown.objects.get(id);
+        return resizable(ref)?ref:undefined;
+      }):[];
+    }
+    const drag=g.drag;
+    if(!drag?.alignment||!shown.objects.size)return [];
+    const mover=drag.plan.movers[0],requested=mover&&raw.objects.get(mover.id),visible=mover&&shown.objects.get(mover.id);
+    const a=requested&&objectOrigin(requested),b=visible&&objectOrigin(visible);
+    if(!a||!b)return [];
+    return drag.alignment.displayedGuides(sub(b,a),id=>{
+      const moved=shown.objects.get(id);
+      if(!moved)return;
+      const old=this.doc.objects[id],start=old&&objectOrigin(old),end=objectOrigin(moved);
+      if(start&&end)return sub(end,start);
+    });
+  }
   get alignmentBypassed(){return this.gesture?.kind==="pending"&&this.gesture.bypass===true;}
   get alignmentCentersOnly(){return this.gesture?.kind==="pending"&&this.gesture.centersOnly===true;}
   get rotating(): boolean { return this.gesture?.kind==="rotate"; }

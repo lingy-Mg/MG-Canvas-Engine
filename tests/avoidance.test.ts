@@ -22,7 +22,8 @@ const chain=()=>[rect("a",0),rect("b",130),rect("c",260),rect("far",5000)];
 function setup(items:BoardObject[]=chain(),enabled=true){
   const doc:BoardDocument={id:"test-board",schemaVersion:1,theme:"paper",order:items.map(o=>o.id),
     assets:{},objects:Object.fromEntries(items.map(o=>[o.id,o]))};
-  const e=new EditorSession(doc,camera,(ids,c)=>scene.prepareDrag(ids,{min:point(-100),max:point(1000,800)},c.zoom));
+  const view={min:point(-100,-100),max:point(1000,800)};
+  const e=new EditorSession(doc,camera,(ids,c)=>scene.prepareDrag(ids,view,c.zoom),(id,c)=>scene.prepareResize(id,view,c.zoom));
   const scene=new SceneProjection(e.doc),messages:string[]=[];
   e.setSnapping(false,"none");
   const solver=new ObjectAvoidance(e,scene,message=>messages.push(message),avoidanceHost(),async()=>{});
@@ -167,6 +168,65 @@ test("a locked wall constrains a translation and hidden elements are never pushe
   assert.deepEqual(pos("a"),point(18));assert.equal(pos("b").x,130);
   e.setLayerVisibility(["b"],false);drag(50);
   assert.equal(pos("a").x,68);assert.equal(pos("b").x,130);
+});
+test("avoidance feedback follows the painted card through wall contact, pushing, easing back and release",()=>{
+  for(const locked of [true,false])for(const animate of [true,false]){
+    const {e,solver,pos}=setup(chain().slice(0,2));
+    e.setSnapping(true,"none");
+    if(locked)e.setLayerLocks(["b"],true);
+    const initial=e.doc;
+    e.down(1,"mouse",point(30,10),"a",false);
+    const end=point(157,10);
+    e.move(1,end);
+    const raw=e.preview!;
+    assert.equal(objectOrigin(raw.objects.get("a")!)!.x,130);
+    const sample=(time:number)=>{
+      const preview=solver.preview(e.preview!,time,animate);
+      const feedback=solver.displayFeedback;
+      assert.equal(feedback?.preview??e.preview,preview);
+      const x=(id:string)=>objectOrigin(preview.objects.get(id)??e.doc.objects[id])!.x;
+      const guides=feedback?.guides??e.alignmentGuides!;
+      assert.deepEqual(guides.map(g=>g.kind==="alignment"&&[g.axis,g.at]),[["y",0],["y",48]]);
+      for(const guide of guides)if(guide.kind==="alignment"){
+        assert(guide.runs.length>0);
+        for(const {min,max} of guide.runs)assert(min>=x("a")+100&&max<=x("b"));
+      }
+      assert.equal(e.doc,initial);
+      return [x("a"),x("b")];
+    };
+    for(let t=1;t<330;t+=16)sample(t);
+    assert.deepEqual(sample(340),locked?[18,130]:[130,242]);
+    assert.equal(solver.constrainedDrop,locked);
+    assert.equal(e.preview,raw);assert(e.alignmentGuides!.some(g=>g.axis==="x"));
+    e.move(1,point(41,10));
+    for(let t=356;t<700;t+=16)sample(t);
+    assert.deepEqual(sample(720),[11,130]);
+    e.move(1,end);sample(736);e.up(1,end);
+    assert.deepEqual([pos("a").x,pos("b").x],locked?[18,130]:[130,242]);
+    assert(!solver.displayFeedback&&!e.alignmentGuides);
+    assert.equal(e.history.past.length,1);e.undo();assert.equal(e.doc,initial);
+    e.redo();assert.deepEqual([pos("a").x,pos("b").x],locked?[18,130]:[130,242]);
+  }
+});
+test("a rejected resize has no measurements and a displaced size reference follows its own visible box",()=>{
+  const {e,solver}=setup([rect("a",0),{...rect("b",130),width:160}]);
+  e.setSnapping(true,"none");
+  for(const locked of [false,true]){
+    if(locked)e.setLayerLocks(["b"],true);
+    e.select("a");
+    e.down(1,"mouse",point(100,24),"a",false,false,{id:"a",corner:"e",lockRatio:false});
+    e.move(1,point(157,24));
+    assert.equal(e.alignmentGuides!.length,1);
+    const preview=solver.preview(e.preview!,20,false);
+    if(locked){
+      assert(!preview.objects.size);assert.deepEqual(solver.displayFeedback?.guides,[]);
+    }else{
+      const size=solver.displayFeedback?.guides?.[0];
+      assert(size?.kind==="size");
+      assert.equal(size.reference.min.x,172);assert.equal(size.box.max.x,160);
+    }
+    e.pointerCancelled(1);assert(!solver.displayFeedback);solver.reset();
+  }
 });
 test("a single fast pointerup cannot pass through an intervening row or locked wall",()=>{
   const {drag,pos}=setup();drag(400);
