@@ -2526,6 +2526,9 @@ def verify_property_transitions(context, url):
     def press(held):
         page.mouse.down()
         page.evaluate("() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
+        if held is None:
+            assert not panel.is_visible()
+            return
         visible = day if held in ("日期", "日程") else title
         assert visible.is_visible() and title.inner_text() == held, (held, title.inner_text())
 
@@ -2551,8 +2554,16 @@ def verify_property_transitions(context, url):
     pick(52, 493, "流程节点属性", "端点与拐点")
     pick(52, 493, "节点文字")
     page.locator(".inline-text").fill("更新节点")
-    pick(85, 790, "计算卡片算式", "节点文字")
-    pick(95, 290, "单元格", "计算卡片算式")
+    move(85, 790)
+    press("节点文字")
+    page.mouse.up()
+    expect(page.get_by_role("textbox", name="计算卡片算式")).to_be_focused()
+    expect(panel).to_be_hidden()
+    move(95, 290)
+    press(None)
+    page.mouse.up()
+    expect(title).to_be_visible()
+    expect(title).to_have_text("单元格")
 
     pick(510, 355, "日程")
     day.get_by_role("textbox", name="单条日程").fill("会议改期")

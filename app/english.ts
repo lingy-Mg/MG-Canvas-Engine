@@ -643,7 +643,6 @@ export const english={
   "修改卡片标题":"Rename card",
   "添加计算卡片":"Add calculator",
   "删除计算卡片":"Delete calculator",
-  "编辑算式":"Edit expressions",
   "复制算式":"Copy expressions",
   "语法与单位速查":"Syntax and units",
   "点外部收起":"Click outside to close",

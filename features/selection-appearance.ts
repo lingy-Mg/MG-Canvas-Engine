@@ -20,6 +20,7 @@ export type AppearanceField = Readonly<{key:AppearanceKey; label:string; numeric
 type Edits = ReadonlyMap<AppearanceKey, PaintValue>;
 
 function member(item:BoardObject, field:AppearanceKey):Member|undefined {
+  if(isCard(item)&&item.content.kind==="calculator")return;
   switch(field){
     case "lineColor":
       if(item.kind==="shape"||item.kind==="connector"||item.kind==="path")return {key:"stroke",value:item.stroke};

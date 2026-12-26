@@ -1197,6 +1197,12 @@ if(panelUI){
   },{signal:lifetime.signal});
   panelUI.observe();
 }
+function onlyCalculators(){
+  return editor.selectedIds.length>0&&editor.selectedIds.every(id=>{
+    const item=editor.doc.objects[id];
+    return isCard(item)&&item.content.kind==="calculator";
+  });
+}
 function syncMindPanel(){
   const view=mindPanelView();
   // Keep the user's panel preference while making room for the on-canvas input.
@@ -1211,7 +1217,7 @@ function syncMindPanel(){
   }
   present(()=>{
     ui.patch("mind-quick-panel",{hidden:!open});
-    ui.patch("toggle-mind-properties",{hidden:!desktop&&!available,disabled:!available&&!componentAvailable,
+    ui.patch("toggle-mind-properties",{hidden:!available&&(!desktop||onlyCalculators()),disabled:!available&&!componentAvailable,
       "aria-controls":componentOwned&&componentInspector?componentInspector.root.id:"mind-quick-panel",
       "aria-expanded":panelUI?panelUI.visible("properties"):open||!!(componentAvailable&&componentInspector?.visible())});
   });
@@ -1416,7 +1422,9 @@ function updateSelectionControls(change?:ChangeSet) {
   // layout selections. Never create a second set of live property bindings.
   const hadComponents=componentOwned;
   componentOwned=editor.doc.schemaVersion>=9&&!!componentSelection(editor);
-  if(componentOwned){
+  if(hadComponents&&!componentOwned)componentInspector?.reset();
+  // Calculators use their own header. Skip both the inspector and floating format actions.
+  if(componentOwned||onlyCalculators()){
     mindPanelAvailable=false;
     desktopProperties?.clear();
     mindPanelFields.replaceChildren();delete mindPanelFields.dataset.context;
@@ -1424,7 +1432,7 @@ function updateSelectionControls(change?:ChangeSet) {
     formatBar.configure(JSON.stringify(editor.selectedIds),[],[],false);
     syncMindPanel();return;
   }
-  if(hadComponents){componentInspector?.reset();syncMindPanel();}
+  if(hadComponents)syncMindPanel();
   const item = editor.selectedIds.length===1 && editor.selection ? objectById(editor.doc,editor.selection) : undefined;
   const sections:{key:string;label:string;parts:HTMLElement[]}[]=[],direct:HTMLElement[]=[];
   const inside=node("div",undefined,"object-field-pages");
@@ -1536,7 +1544,7 @@ function updateSelectionControls(change?:ChangeSet) {
           else add("structure",tables.axis==="row"?tr("行操作"):tables.axis==="col"?tr("列操作"):tr("行列"),...commands);
           shortcut("edit",tr("编辑单元格"),()=>tables.startEdit());
           if(tables.range)shortcut("table",tr("选择整表"),()=>{tables.select();canvas.focus({preventScroll:true});});
-        }else if(item.kind!=="table"&&!textOverlay.active)shortcut("edit",item.content.kind==="calculator"?tr("编辑算式"):item.content.kind==="sticky"?tr("编辑便签"):tr("编辑文档"),()=>{
+        }else if(item.kind!=="table"&&!textOverlay.active)shortcut("edit",item.content.kind==="sticky"?tr("编辑便签"):tr("编辑文档"),()=>{
           const value=editor.doc.objects[item.id];if(isCard(value))startCard(value);
         });
       }

@@ -128,6 +128,25 @@ test("clearing a mixed selection's fill removes only sticky borders and undoes i
   e.undo();assert.strictEqual(e.doc,before);
 });
 
+test("calculators have no shared appearance fields but still move with a selection",()=>{
+  const e=new EditorSession(demo,camera);
+  const original=newCard("calculator",{x:0,y:0},"人数 = 30");
+  const calc={...original,content:{...original.content,fontSize:28}};
+  const other=newCard("calculator",{x:0,y:500},"1 + 2"),note=newCard("sticky",{x:900,y:0},"说明");
+  assert(e.commitEdit({label:"fixture",patches:[calc,other,note].map(value=>({op:"putObject",value}))},e.generation));
+  const doc=e.doc;
+  for(const ids of [[calc.id,other.id],[note.id,calc.id],[calc.id,"flow-heading"]]){
+    const form=pick(e,...ids);
+    assert.deepEqual(keys(form),[]);
+    assert(!form.apply(edits(["fontSize",32])));
+    assert(!form.apply(edits(["fill","#ffbb00"])));
+    assert.equal(e.doc,doc);
+  }
+  assert(pick(e,note.id,calc.id).apply(edits(),{x:10}));
+  assert.deepEqual(e.doc.objects[calc.id],{...calc,at:{x:10,y:0}});
+  e.undo();assert.equal(e.doc,doc);
+});
+
 test("shared font size reflows the selected text and cards in a single undoable edit",()=>{
   const e=new EditorSession(demo,camera),note=newCard("sticky",{x:0,y:0},"长内容".repeat(32));
   const doc=newCard("markdown",{x:100,y:0},"# 标题");

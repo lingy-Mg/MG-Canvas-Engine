@@ -3,7 +3,6 @@ import {isCard,isHexPaint} from "../core/document.ts";
 import type {BoardDocument,BoardObject,CardObject} from "../core/document.ts";
 import type {CellStyle,TableObject} from "../core/table.ts";
 import {cardInk,fittedCard,isPlainSticky} from "../features/card-content.ts";
-import {hasFont} from "../features/object-font.ts";
 import {changeCells,formatCells,rangeEdges,tableLimits} from "../features/table.ts";
 import {tableGrid,sizeTableBands} from "../features/table-geometry.ts";
 import {tableBands} from "../features/table-arrange.ts";
@@ -118,11 +117,9 @@ export function contentAppearance(editor:EditorSession,item:CardObject|TableObje
       d=>tables.range===range?changeCells(d.objects[item.id] as TableObject,range,cell=>cell.text===field.value?cell:{...cell,text:field.value}):undefined);
     parts.push(grid.parentElement!);
   }
-  if(hasFont(item)){
-    const family=fontPicker(live.form,read(doc()).fontFamily??"system",el=>live.write(el,"修改字体",d=>change(d,{fontFamily:family.value}),false));
-    live.watch(()=>family.set(mixed(doc(),"fontFamily")?undefined:read(doc()).fontFamily??"system"));
-    parts.push(family.details);
-  }
+  const family=fontPicker(live.form,read(doc()).fontFamily??"system",el=>live.write(el,"修改字体",d=>change(d,{fontFamily:family.value}),false));
+  live.watch(()=>family.set(mixed(doc(),"fontFamily")?undefined:read(doc()).fontFamily??"system"));
+  parts.push(family.details);
   function section(title:string){
     const grid=propertySection(live.form,title);
     grid.classList.add("content-appearance");
@@ -142,13 +139,10 @@ export function contentAppearance(editor:EditorSession,item:CardObject|TableObje
       {allowTransparent:true,placeholder:tr("不同值")});
   }
   if(sticky&&!editing)paper();
-  const grid=section(!table&&item.content.kind==="calculator"?tr("计算卡片算式"):sticky?tr("便签文字"):table?(!range?tr("整表文字"):target?.part==="cell"?tr("单元格文字"):tr("选区文字")):tr("整篇文字"));
+  const grid=section(sticky?tr("便签文字"):table?(!range?tr("整表文字"):target?.part==="cell"?tr("单元格文字"):tr("选区文字")):tr("整篇文字"));
   const fontSize=(d:BoardDocument)=>mixed(d,"fontSize")?undefined:read(d).fontSize;
   const resize=(d:BoardDocument,fontSize:number)=>change(d,{fontSize});
   numberPresets(grid,live,editor,tr("字号"),[12,16,20,24,32],fontSize,resize);
-  if(!table&&item.content.kind==="calculator"){
-    return {parts,syncDraft,syncTheme(next:WorkspaceTheme){theme=next;live.sync();}};
-  }
   const faces=propertyWidget(grid,{kind:"faces"});
   for(const key of ["fontWeight","italic","underline","strike"] as const){
     const name=key==="fontWeight"?"Bold":key[0].toUpperCase()+key.slice(1);

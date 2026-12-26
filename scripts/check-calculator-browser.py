@@ -55,6 +55,15 @@ def verify(page, url, pictures):
         expect(reference).to_contain_text("36 km/h 转 m/s")
         assert reference.evaluate("e => e.scrollWidth <= e.clientWidth")
 
+    panel = page.locator("#mind-quick-panel")
+    toggle = page.locator("#toggle-mind-properties")
+
+    def check_no_formatting():
+        expect(panel).to_be_hidden()
+        expect(toggle).to_be_hidden()
+        expect(page.locator("#text-format-bar")).to_be_hidden()
+        expect(panel.locator("#mind-panel-fields > *")).to_have_count(0)
+
     def reopen(data):
         page.locator("#project-picker").set_input_files({
             "name": "周末读书会.mgcanvas", "mimeType": "application/octet-stream", "buffer": data})
@@ -67,6 +76,24 @@ def verify(page, url, pictures):
     expect(page.locator("#status")).to_contain_text("已复制")
     assert clipboard() == "76.67"
     expect(field).to_have_count(0)
+    # The calculator must neither inherit the sticky's inspector nor change the user's panel preference.
+    page.mouse.click(1020, 485)
+    expect(panel).to_be_visible()
+    expect(panel.locator(".font-picker")).to_be_visible()
+    page.mouse.click(340, 226)
+    check_no_formatting()
+    page.mouse.click(1020, 485)
+    expect(panel).to_be_visible()
+    toggle.click()
+    expect(panel).to_be_hidden()
+    page.mouse.click(340, 226)
+    check_no_formatting()
+    page.mouse.click(1020, 485)
+    expect(toggle).to_be_enabled()
+    expect(panel).to_be_hidden()
+    toggle.click()
+    expect(panel).to_be_visible()
+
     # The header selects the card. Dragging its body must not open the editor.
     page.mouse.click(340, 226)
     expect(field).to_have_count(0)
@@ -77,23 +104,16 @@ def verify(page, url, pictures):
     expect(reference).to_have_count(0)
     expect(field).to_have_count(0)
     check_icons()
-    panel = page.locator("#mind-quick-panel")
-    if not panel.is_visible():
-        page.locator("#toggle-mind-properties").click()
-    sizes = panel.get_by_role("group", name="字号预设")
-    expect(sizes).to_be_visible()
-    expect(panel.locator(".font-picker")).to_have_count(0)
-    size = sizes.get_by_role("button", name="字号 24", exact=True)
-    size.click()
-    expect(size).to_have_attribute("aria-pressed", "true")
-    page.locator("#canvas").press("Control+z")
-    expect(size).to_have_attribute("aria-pressed", "false")
+    page.locator("#canvas").press("Alt+F10")
+    check_no_formatting()
+    picture("no-panel-selected")
     page.locator("#canvas").press("F2")
     expect(field).to_be_focused()
-    expect(sizes).to_be_visible()
-    expect(panel.locator(".font-picker")).to_have_count(0)
+    field.press("Alt+F10")
+    check_no_formatting()
+    expect(field).to_be_focused()
     field.press("Escape")
-    page.locator("#toggle-mind-properties").click()
+    check_no_formatting()
     bulk.click()
     assert clipboard() == "餐费\t1500\n合计\t2300\n人均\t76.67"
     expect(bulk.locator(".calc-receipt use")).to_have_attribute("href", "#glyph-check")
@@ -106,6 +126,7 @@ def verify(page, url, pictures):
     page.mouse.click(925, 760)
     page.mouse.click(340, 333)
     expect(field).to_be_focused()
+    check_no_formatting()
     check_icons()
     assert field.evaluate("e => e.selectionStart < e.value.indexOf('\\n')")
     expect(results).to_have_text(["1,500", "2,300", "76.67"])
@@ -197,6 +218,7 @@ def verify(page, url, pictures):
     page.locator("#tool-calculator").click()
     page.mouse.click(275, 182)
     expect(field).to_be_focused()
+    check_no_formatting()
     expect(field).to_have_value("")
     # The raw expression stays editable until a real newline. Formatting and the
     # line break share one undo entry and leave the caret on the new line.
@@ -292,6 +314,7 @@ def verify(page, url, pictures):
     submenu = open_menu_group(page, "在此添加")
     submenu.get_by_role("menuitem", name="添加计算卡片").click()
     expect(field).to_have_value("")
+    check_no_formatting()
     page.keyboard.insert_text("人数 + 1")
     expect(page.locator(".calc-error")).to_have_text("请先定义「人数」")
     field.press("Enter")
@@ -487,6 +510,7 @@ def verify(page, url, pictures):
     assert not errors, errors
     print("Verified implicit products, spreadsheet formulas, Ans, amounts, reopening and excluded sentence and clock syntax.")
     print("Verified scientific notation, mixed units, decimal precision, tea procurement, correction, dates, trig, stats, clipboard and reopened formulas.")
+    print("Verified calculator selection and editing skip the inspector and format bar without changing sticky panel preferences.")
     print("Verified the syntax and units reference on selected and edited cards, including dismissal and text selection.")
     print("Verified direct editing, drag, compact copy controls and last-line formatting on click-away, Ctrl+Enter and Esc.")
     print("Verified grouped and full-width input, percentages, narrow values, offscreen errors and row reuse.")
