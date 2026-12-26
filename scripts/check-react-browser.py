@@ -2481,6 +2481,37 @@ def verify_topic_wrapping(context, url):
         edge = box["x"] + (box["width"] if side == "left" else 0)
         return (edge - canvas.bounding_box()["x"] - camera["offset"]["x"]) / camera["zoom"]
 
+    def press_root():
+        origin = page.evaluate(read)["viewport"]["offset"]
+        bounds = canvas.bounding_box()
+        x, y = bounds["x"] + origin["x"], bounds["y"] + origin["y"]
+        page.mouse.move(x, y)
+        page.mouse.down()
+        return x, y
+
+    page.locator("#fit").click()
+    panel = page.locator("#mind-quick-panel")
+    heading = panel.locator("#mind-panel-title")
+    x, y = press_root()
+    # A completed click alone misses a whole-map inspector shown only while pressed.
+    expect(heading).to_have_text("中心主题")
+    expect(panel.locator('[name="mindLayout"]')).to_have_count(0)
+    page.mouse.up()
+    expect(heading).to_have_text("中心主题")
+    expect(field).to_be_hidden()
+    page.mouse.click(x, y)
+    expect(field).to_have_value("计划")
+    field.press("Escape")
+
+    canvas.click(position={"x": 100, "y": 140})
+    x, y = press_root()
+    page.mouse.move(x + 80, y + 30, steps=4)
+    page.mouse.up()
+    expect(heading).to_have_text("脑图")
+    assert page.evaluate(read)["objects"][0]["object"]["origin"] != {"x": 0, "y": 0}
+    canvas.press("Control+z")
+    assert page.evaluate(read)["objects"][0]["object"]["origin"] == {"x": 0, "y": 0}
+
     for side in ("left", "right"):
         page.locator("#fit").click()
         canvas.click(position=page.evaluate(read)["viewport"]["offset"])

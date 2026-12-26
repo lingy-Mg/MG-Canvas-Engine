@@ -461,7 +461,7 @@ let cardArmed:CardKind|undefined;
 let textPointer:{ id:number; type:string; start:Point; current:Point; moved?:boolean }|undefined;
 type NoteDrag={item:CalendarObject;day:string;index:number;key?:string;dragging:boolean;target?:string};
 type CellDrag={id:Id;anchor:CellAddress;dragging:boolean};
-let nodeTap:{id:number;start:Point;note?:NoteDrag;cells?:CellDrag;fixed?:boolean;finish:(release:PointerEvent)=>void}|undefined;
+let nodeTap:{id:number;start:Point;note?:NoteDrag;cells?:CellDrag;fixed?:boolean;beginDrag?:()=>void;finish:(release:PointerEvent)=>void}|undefined;
 let vault=new AssetVault();
 const webPages=webLayer(editor,viewport,canvas,()=>vault,lifetime.signal,showCanvasNotice,invalidate,()=>openMindPanel(),
   nativeWorkspace||android&&"__TAURI_INTERNALS__" in window?
@@ -3891,10 +3891,17 @@ function startCanvasPointer(event:PointerEvent,finishedText:boolean){
     nodeTap=timelineTap??{id:event.pointerId,start:p,finish:()=>enterMind(topic)};
     editor.down(event.pointerId,"touch",p,undefined,true);
   }else if(root&&!event.shiftKey){
-    // Root tap focuses the topic, but a root drag translates the whole map
-    // through the usual editor gesture and its single undo transaction.
-    if(editor.selectedIds.length!==1||editor.selection!==root.mapId)editor.select(root.mapId);
-    nodeTap=timelineTap??{id:event.pointerId,start:p,finish:()=>{enterMind(root);if(renameOnTap&&sameTopic)requestTopic();}};
+    // Publish a new map selection with its root already focused. A drag still moves
+    // the whole map, and dragging within the current map keeps its prior selection.
+    const changeMap=editor.selectedIds.length!==1||editor.selection!==root.mapId;
+    if(changeMap){
+      if(timelineTap)editor.select(root.mapId);
+      else enterMind(root);
+    }
+    nodeTap=timelineTap??{id:event.pointerId,start:p,beginDrag:changeMap?exitMind:undefined,finish:()=>{
+      if(!changeMap)enterMind(root);
+      if(renameOnTap&&sameTopic)requestTopic();
+    }};
     editor.down(event.pointerId,event.pointerType,p,root.mapId,false);
   }else if(mindPress&&mind.down(event.pointerId,event.pointerType,p,event.shiftKey)){
     if(timelineTap)nodeTap=timelineTap;
@@ -4060,7 +4067,7 @@ function moveOnCanvas(event:PointerEvent,p:Point,bounds:DOMRect){
       return;
     }
     if(nodeTap.fixed)return;
-    if(moved)nodeTap=undefined;
+    if(moved){const tap=nodeTap;nodeTap=undefined;tap.beginDrag?.();}
   }
   if(mind.move(event.pointerId,p)){
     const press=mind.pointer;
@@ -4203,6 +4210,7 @@ listen(canvas,"pointerup",event=>{
   const tap=nodeTap?.id===event.pointerId?nodeTap:undefined;
   if(tap)nodeTap=undefined;
   const finishTap=tap&&Math.hypot(p.x-tap.start.x,p.y-tap.start.y)<(event.pointerType==="touch"?8:3)?tap.finish:undefined;
+  if(tap&&!finishTap)tap.beginDrag?.();
   if(tap?.cells&&(tap.cells.dragging||!finishTap)){
     extendCellSelection(tap.cells,p,event.pointerId);updateChrome();invalidate();return;
   }
