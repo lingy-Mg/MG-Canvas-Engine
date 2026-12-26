@@ -1014,6 +1014,8 @@ def object_contrast(page):
     color = pdf(page,"objects",1)
     page.click("#print-style [value=mono]")
     assert pdf(page,"objects-mono",1,mono=True)==color
+    ink = page.locator("#print-pages [data-paper-role=ink]")
+    assert ink.count() >= 5 and ink.locator("path:visible").count() == ink.count()
     assert all(label in color[0][0] for label in ("打印检查","区域与对象","预算","1,500","重点内容","05:00","状态"))
     assert page.locator("#print-pages [data-paper-role=active] .paper-dark").count() == 2
     with pymupdf.open(OUT / "objects-mono.pdf") as doc:
@@ -1035,6 +1037,26 @@ def object_contrast(page):
             assert min(sample(810,397+i*30,104,24)) < 80
     page.click("#print-style [value=color]")
     assert pdf(page,"objects-back",1)==color
+
+
+def highlights(page):
+    objects = [card("Marks",0,0),card("Last",850,608)]
+    for i in range(12):
+        objects.append(dict(id=f"mark{i}",kind="ink",brushVersion=2,at=dict(x=70,y=88+40*i),
+                            baseWidth=16,color="#ffdd25",samples=[[0,0,.5],[390,6,.7],[845,0,.5]]))
+    load(page,dict(format="mg-canvas.project",version=3,id="strokes",objects=objects))
+    page.keyboard.press("Control+p")
+    color=pdf(page,"highlights",1)
+    page.click("#print-style [value=mono]")
+    assert pdf(page,"highlights-mono",1,mono=True)==color
+    with pymupdf.open(OUT / "highlights-mono.pdf") as doc:
+        # The old full-page clip expanded 12 strokes to over 60 MB of PDF
+        # drawing commands. Bound actual PDF work, independent of clock speed.
+        stream = doc[0].read_contents()
+        assert len(stream) < 1_000_000, len(stream)
+        paths = doc[0].get_drawings()
+        assert sum(len(p["items"]) for p in paths) < 15000
+        assert not doc[0].get_images()
 
 
 def timer_state(page):
@@ -1247,7 +1269,7 @@ if __name__ == "__main__":
                 for case in (architecture, sparse, dense, diagonal, viewport, huge_crop, crop_navigation, cell_marks, rotated_table,
                              rotated_image, partial(rotated_image, with_label=True), transparent,
                              mixed, direct_image, pictures, placement, detail_samples, controls, control_styles, readable_tiles, seam_type,
-                             object_contrast, timer_state, agenda, partial(agenda, calendar=True), svg_image, partial(svg_image, styled=True)):
+                             object_contrast, highlights, timer_state, agenda, partial(agenda, calendar=True), svg_image, partial(svg_image, styled=True)):
                     with browser.new_context(viewport=VIEWPORT) as context:
                         exercise(context, address, case)
                 with browser.new_context(viewport=VIEWPORT) as context:

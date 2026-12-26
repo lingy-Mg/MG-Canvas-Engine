@@ -46,7 +46,7 @@ function reinforceRule(rule:SVGRectElement,mm:number){
 }
 
 // Apply to detached SVG copies, leaving scene items and clipboard exports intact.
-export function preparePaper(svg:SVGSVGElement,mmPerUnit:number,enhance=false,prefix="paper-"){
+export function preparePaper(svg:SVGSVGElement,mmPerUnit:number,enhance=false){
   svg.setAttribute("text-rendering","geometricPrecision");
   svg.querySelector(":scope > rect")?.setAttribute("fill",white);
   for(const el of svg.querySelectorAll<SVGElement>("g [stroke],g [fill],g [color]")){
@@ -115,44 +115,8 @@ export function preparePaper(svg:SVGSVGElement,mmPerUnit:number,enhance=false,pr
       el.classList.add("paper-stroke");
     }
   }
-  highlightHatching(svg,mmPerUnit,prefix);
   if(enhance)for(const rule of svg.querySelectorAll<SVGRectElement>("g[fill=currentColor] > rect:not([rx]),[data-paper-row] > rect"))
     reinforceRule(rule,mmPerUnit);
-}
-
-// A highlighter consists of many overlapping discs. Stroking each disc
-// obscures text. Clip a single vector hatch to the original ink instead.
-// Chrome can rasterize an SVG pattern at screen resolution when printing.
-function highlightHatching(svg:SVGSVGElement,mm:number,prefix:string){
-  const paths=svg.querySelectorAll<SVGPathElement>('[data-paper-role="highlight"] > path');
-  if(!paths.length)return;
-  const ns="http://www.w3.org/2000/svg",defs=document.createElementNS(ns,"defs");
-  const hatch=document.createElementNS(ns,"path");
-  hatch.id=prefix+"hatch";
-  const {x,y,width,height}=svg.viewBox.baseVal;
-  // Align both the diagonal and its 1 mm dash cycle in world coordinates
-  // so the same mark has matching ink in the overlap of adjacent tiles.
-  const period=1/(mm*Math.SQRT2),top=Math.floor(y/period)*period,span=height+(y-top);
-  const pitch=Math.max(2.8/mm,(width+span)/1800),start=Math.floor((x+top)/pitch);
-  const lines=[];
-  for(let i=0;i<=Math.ceil((width+span)/pitch)+1;i++){
-    lines.push(`M ${(start+i)*pitch-top} ${top} l ${-span} ${span}`);
-  }
-  hatch.setAttribute("d",lines.join(" "));
-  hatch.setAttribute("fill","none");hatch.setAttribute("stroke",black);
-  hatch.setAttribute("stroke-width",String(minimumLineMm/mm));
-  hatch.setAttribute("stroke-dasharray",.35/mm+" "+.65/mm);
-  defs.append(hatch);
-  paths.forEach((path,i)=>{
-    const clip=document.createElementNS(ns,"clipPath"),outline=document.createElementNS(ns,"path");
-    clip.id=prefix+"marker-"+i;
-    outline.setAttribute("d",path.getAttribute("d")!);clip.append(outline);defs.append(clip);
-    const use=document.createElementNS(ns,"use");
-    use.setAttribute("href","#"+hatch.id);
-    use.setAttribute("clip-path","url(#"+clip.id+")");
-    path.after(use);
-  });
-  svg.prepend(defs);
 }
 
 // Measure in the original local space, before rotation and before clipping to

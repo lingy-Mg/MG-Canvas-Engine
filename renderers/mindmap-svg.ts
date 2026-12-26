@@ -5,6 +5,8 @@ import {fontChoice,standaloneFont,topicMeasureContext} from "../platform/text-me
 import {canvasThemes,standaloneInk} from "../platform/theme.ts";
 import {cardInk} from "../features/card-content.ts";
 import {inkSegmentHull,type InkPoint} from "../features/ink.ts";
+import {highlightDashes} from "../features/print-highlight.ts";
+import {minimumLineMm} from "../features/print-detail.ts";
 import {graphite,inkRibbons,pigment} from "./ink-material.ts";
 import type {DrawGroup,Primitive,Scene} from "../scene/board.ts";
 import {NodeLabelPainter} from "./canvas2d/node-text.ts";
@@ -255,6 +257,9 @@ export function renderSceneSvg(scene:Scene,title:string,x:number,y:number,width:
   const context=topicMeasureContext();
   if(!context)throw new Error("无法测量文字。");
   const markup:string[]=[],defs:string[]=[],labels=new NodeLabelPainter(),images=new Map<string,string>();
+  // A crop overview can span millions of world units at a nominal scale.
+  // Bound its hatch density without changing the physical scale of paper tiles.
+  const hatchMm=sheet?Math.min(sheet.mmPerUnit,1200/Math.max(width,height)):0;
   const pencils=new Map<string,string>();
   function grain(color:string){
     // Print the pressure layers as paths. A tiled screen texture causes
@@ -282,7 +287,7 @@ export function renderSceneSvg(scene:Scene,title:string,x:number,y:number,width:
     if(sheet&&source.editorOnly)continue;
     const item:PaintedItem=colors?paintedItem(colors,group.drawing!,source):source;
     const role=sheet&&(source.chartRole??(source.kind==="box"&&source.rule?"grid":
-      source.kind==="ink"?inkRole(source,group,sheet.mmPerUnit):undefined));
+      source.kind==="ink"?inkRole(source,group,hatchMm):undefined));
     if(role)markup.push(`<g data-paper-role="${role}">`);
     if(item.kind==="box")markup.push(frame&&group.drawing?frame(item,group.drawing,group.id):svgBox(item));
     else if(item.kind==="path"){
@@ -302,7 +307,17 @@ export function renderSceneSvg(scene:Scene,title:string,x:number,y:number,width:
       const limit=sheet&&item.maxWidth?` data-paper-width="${item.maxWidth}"`:sheet&&group.drawing==="connector"?' data-paper-caption=""':"";
       markup.push(`<text${limit} x="${coordinate(item.at.x)}" y="${coordinate(item.at.y)}" text-anchor="${anchor[item.align]}" dominant-baseline="central" `+
         `fill="${svgText(item.color)}" font-size="${coordinate(item.size)}" font-weight="${item.weight}"${svgFamily(item.fontFamily,lettering(style,item.fontFamily))}>${svgText(item.text)}</text>`);
-    }else if(item.kind==="ink")markup.push(svgInk(item,grain));
+    }else if(item.kind==="ink"){
+      markup.push(svgInk(item,grain));
+      if(sheet&&role==="highlight"){
+        const dashes:string[]=[];
+        highlightDashes(item.points,{min:{x,y},max:{x:x+width,y:y+height}},hatchMm,(a,b,step)=>{
+          const d=coordinate(step);
+          if(d)dashes.push(`M${coordinate(a)} ${coordinate(b)}l-${d} ${d}`);
+        });
+        markup.push(`<path class="paper-hatch" display="none" stroke-width="${minimumLineMm/hatchMm}" d="${dashes.join("")}"/>`);
+      }
+    }
     else if(item.kind==="tableGrid")markup.push(svgGrid(item,!!sheet));
     else if(item.kind==="image"){
       const {box,assetId}=item;

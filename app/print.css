@@ -188,10 +188,12 @@
 :is(#print-pages,#print-source).mono .paper-dark {stroke-width:var(--mono-width)}
 :is(#print-pages,#print-source).mono g[fill=currentColor]>rect[opacity] {opacity:1}
 :is(#print-pages,#print-source).mono g[fill=currentColor]>rect[rx][opacity] {fill:white}
-:is(#print-pages,#print-source).mono [data-paper-role=ink] path {opacity:1;fill:black}
-:is(#print-pages,#print-source) [data-paper-role=highlight] use,
-:is(#print-pages,#print-source).mono [data-paper-role=highlight] > path {display:none}
-:is(#print-pages,#print-source).mono [data-paper-role=highlight] use {display:inline}
+/* The first pass covers the entire nib. Opaque black pressure layers and
+   bristles inside it would only duplicate paths in the PDF. */
+:is(#print-pages,#print-source).mono [data-paper-role=ink] > path:first-child {opacity:1;fill:black}
+:is(#print-pages,#print-source).mono [data-paper-role=ink] > path ~ path {display:none}
+:is(#print-pages,#print-source).mono [data-paper-role=highlight] > .paper-ink {display:none}
+:is(#print-pages,#print-source).mono .paper-hatch {display:inline;stroke:black;fill:none}
 :is(#print-pages,#print-source).mono :is([data-paper-role=guide],[data-paper-role=disabled]) .paper-stroke {stroke-dasharray:var(--guide-dash);stroke-linecap:butt}
 :is(#print-pages,#print-source).mono .paper-track {stroke-dasharray:var(--track-dash);stroke-linecap:butt}
 @media screen and (max-width:800px) {

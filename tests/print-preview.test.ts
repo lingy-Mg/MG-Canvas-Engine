@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import {test} from "node:test";
 import {printPlan} from "../features/print-layout.ts";
 import {printDot,printLightness,paperStroke,readablePercent,typeGrowth,typeRoom} from "../features/print-detail.ts";
+import {highlightDashes} from "../features/print-highlight.ts";
+import {hitInk,type InkPoint} from "../features/ink.ts";
 import {paperPath,paperPrimitive} from "../app/print-artwork.ts";
 import {connectorArrows} from "../scene/connector-arrows.ts";
 import {adjustCrop,cropPoint,cropWindow,span} from "../features/print-crop.ts";
@@ -57,6 +59,43 @@ test("paper strokes retain weight, dash semantics and arrow ports without mutati
   near(printed.points[0].radius*2*mm,.2);
   assert.ok(printed.points[1].radius>printed.points[0].radius);
   assert.equal(ink.points[0].radius,.3);
+});
+
+function hatches(points:readonly InkPoint[],area:ReturnType<typeof bounds>,mm:number){
+  const out:{x:number;y:number;step:number}[]=[];
+  highlightDashes(points,area,mm,(x,y,step)=>out.push({x,y,step}));
+  return out.sort((a,b)=>a.x-b.x||a.y-b.y);
+}
+
+test("highlighter PDF geometry follows the pressure envelope and only emits visible dashes",()=>{
+  const points=[{x:-64,y:7,radius:3},{x:52,y:-13,radius:6},{x:26,y:14,radius:4}];
+  const page=bounds(-100,-60,200,120);
+  for(const mm of [.13,.25,1]){
+    const all=hatches(points,page,mm);
+    assert.ok(all.length>4);
+    assert.deepEqual(hatches(points,bounds(-500,-300,1000,600),mm),all);
+    for(const {x,y,step} of all){
+      assert.ok(step>0&&step*mm*Math.SQRT2<=.350001);
+      for(const t of [0,.5,1])assert.ok(hitInk(points,{x:x-step*t,y:y+step*t},1e-6));
+    }
+    // Preserve the phase across sheets at negative and positive coordinates.
+    const middle=({x,y,step}:typeof all[number])=>x-step>-10&&x<10&&y>-20&&y+step<20;
+    const left=hatches(points,bounds(-80,-20,90,40),mm);
+    const right=hatches(points,bounds(-10,-20,90,40),mm);
+    assert.ok(all.some(middle));
+    assert.deepEqual(left.filter(middle),all.filter(middle));
+    assert.deepEqual(right.filter(middle),all.filter(middle));
+  }
+  assert.equal(hatches(points,bounds(80,80,50,50),1).length,0);
+});
+
+test("a marker crossing a huge board only draws the current tile, once even on retrace",()=>{
+  const a={x:-1_000_000,y:0,radius:4},b={...a,x:1_000_000};
+  const tile=bounds(-50,-50,100,100);
+  const dashes=hatches([a,b],tile,.25);
+  assert.ok(dashes.length>5&&dashes.length<50);
+  assert.deepEqual(hatches([a,b,a,b],tile,.25),dashes);
+  assert.ok(dashes.every(({x,y,step})=>x<=50&&x-step>=-50&&y>=-4&&y+step<=4));
 });
 
 test("zoom at the pointer and pan the print map independently of the crop",()=>{

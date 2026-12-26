@@ -149,7 +149,7 @@ export class PrintArtwork{
       const font=node.style.font;
       node.removeAttribute("style");node.style.font=font;
     }
-    preparePaper(svg,mmPerUnit,enhance,prefix);
+    preparePaper(svg,mmPerUnit,enhance);
     // The workbench paints native controls above the drawing layer. Keep
     // their own theme, corners and fills out of the generic paper restyling.
     for(const control of controls)svg.append(control);
