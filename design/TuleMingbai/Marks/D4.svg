@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="768" height="768" viewBox="0 0 256 256">
+<defs>
+<linearGradient id="c0" gradientUnits="userSpaceOnUse" x1="8" y1="154" x2="246" y2="152"><stop offset="0.0" stop-color="#152388"/><stop offset="0.5" stop-color="#5424C3"/><stop offset="1.0" stop-color="#E3299A"/></linearGradient>
+<linearGradient id="c1" gradientUnits="userSpaceOnUse" x1="8" y1="154" x2="246" y2="152"><stop offset="0.0" stop-color="#151EA4"/><stop offset="0.5" stop-color="#9122DA"/><stop offset="1.0" stop-color="#FB3A87"/></linearGradient>
+<linearGradient id="c2" gradientUnits="userSpaceOnUse" x1="8" y1="154" x2="246" y2="152"><stop offset="0.0" stop-color="#7507CB"/><stop offset="0.5" stop-color="#F02DA2"/><stop offset="1.0" stop-color="#FE774E"/></linearGradient>
+<linearGradient id="c3" gradientUnits="userSpaceOnUse" x1="82" y1="107" x2="151" y2="29"><stop offset="0.0" stop-color="#BA22F8"/><stop offset="0.5" stop-color="#FF444F"/><stop offset="1.0" stop-color="#FFA82D"/></linearGradient>
+</defs>
+<g transform="translate(0 19) rotate(0) scale(1)"><path fill="url(#c1)" d="M18 124 L102 82 Q128 70 154 82 L238 124 Q256 133 238 142 L154 184 Q128 196 102 184 L18 142 Q0 133 18 124Z" />
+<path fill="url(#c0)" d="M18 124 Q10 128 10 133 V159 Q10 166 18 170 L102 212 Q128 224 154 212 L238 170 Q246 166 246 159 V133 Q246 138 238 142 L154 184 Q128 196 102 184 L18 142 Q2 134 18 124Z" />
+</g>
+<g transform="translate(0 -24) rotate(0) scale(1)"><path fill="url(#c2)" d="M18 124 L102 82 Q128 70 154 82 L238 124 Q256 133 238 142 L154 184 Q128 196 102 184 L18 142 Q0 133 18 124Z" />
+<path fill="url(#c1)" d="M18 124 Q10 128 10 133 V159 Q10 166 18 170 L102 212 Q128 224 154 212 L238 170 Q246 166 246 159 V133 Q246 138 238 142 L154 184 Q128 196 102 184 L18 142 Q2 134 18 124Z" />
+</g>
+<g transform="translate(0 -67) rotate(0) scale(1)"><path fill="url(#c3)" d="M18 124 L102 82 Q128 70 154 82 L238 124 Q256 133 238 142 L154 184 Q128 196 102 184 L18 142 Q0 133 18 124Z" />
+<path fill="url(#c2)" d="M18 124 Q10 128 10 133 V159 Q10 166 18 170 L102 212 Q128 224 154 212 L238 170 Q246 166 246 159 V133 Q246 138 238 142 L154 184 Q128 196 102 184 L18 142 Q2 134 18 124Z" />
+</g>
+<path fill="#FFFFFF" d="M49 66 C49 40 90 31 128 57 C168 31 207 40 207 66 C207 92 167 102 128 75 C88 102 49 92 49 66Z M71 66 C71 78 89 80 113 66 C89 52 71 54 71 66Z M143 66 C167 80 185 78 185 66 C185 54 167 52 143 66Z" fill-rule="evenodd"/>
+
+</svg>

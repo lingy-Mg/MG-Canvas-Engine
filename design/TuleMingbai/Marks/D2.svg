@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="768" height="768" viewBox="0 0 256 256">
+<g transform="rotate(-12 128 128)"><defs>
+<linearGradient id="c0" gradientUnits="userSpaceOnUse" x1="33" y1="188" x2="195" y2="62"><stop offset="0.0" stop-color="#3312AF"/><stop offset="0.5" stop-color="#7353FE"/><stop offset="1.0" stop-color="#D54AFF"/></linearGradient>
+<linearGradient id="c1" gradientUnits="userSpaceOnUse" x1="33" y1="188" x2="195" y2="62"><stop offset="0.0" stop-color="#FA38CA"/><stop offset="0.5" stop-color="#8B33FF"/><stop offset="1.0" stop-color="#6809AC"/></linearGradient>
+<linearGradient id="c2" gradientUnits="userSpaceOnUse" x1="33" y1="188" x2="195" y2="62"><stop offset="0.0" stop-color="#133BC5"/><stop offset="0.5" stop-color="#3475FF"/><stop offset="1.0" stop-color="#20C6FF"/></linearGradient>
+<linearGradient id="c3" gradientUnits="userSpaceOnUse" x1="33" y1="188" x2="195" y2="62"><stop offset="0.0" stop-color="#9554FF"/><stop offset="0.5" stop-color="#5718DB"/><stop offset="1.0" stop-color="#2EAAFF"/></linearGradient>
+<linearGradient id="c4" gradientUnits="userSpaceOnUse" x1="33" y1="188" x2="195" y2="62"><stop offset="0.0" stop-color="#004CBE"/><stop offset="0.5" stop-color="#00C5FF"/><stop offset="1.0" stop-color="#34FEEF"/></linearGradient>
+<linearGradient id="c5" gradientUnits="userSpaceOnUse" x1="33" y1="188" x2="195" y2="62"><stop offset="0.0" stop-color="#405DFE"/><stop offset="0.5" stop-color="#2184FE"/><stop offset="1.0" stop-color="#22BBFF"/></linearGradient>
+</defs>
+<path fill="url(#c0)" d="M24 159 V79 Q24 24 79 24 H177 Q232 24 232 79 V177 Q232 232 177 232 H139 L176 195 Q195 195 195 176 V81 Q195 61 175 61 H81 Q61 61 61 81 V126Z" />
+<path fill="url(#c1)" d="M24 158 L61 124 V173 Q61 195 82 195 H176 L139 232 H79 Q24 232 24 177Z" />
+<g transform="translate(65.28 65.28) rotate(0) scale(0.49)"><path fill="url(#c2)" d="M24 159 V79 Q24 24 79 24 H177 Q232 24 232 79 V177 Q232 232 177 232 H139 L176 195 Q195 195 195 176 V81 Q195 61 175 61 H81 Q61 61 61 81 V126Z" />
+<path fill="url(#c3)" d="M24 158 L61 124 V173 Q61 195 82 195 H176 L139 232 H79 Q24 232 24 177Z" />
+</g>
+<g transform="translate(101.12 101.12) rotate(0) scale(0.21)"><path fill="url(#c4)" d="M24 159 V79 Q24 24 79 24 H177 Q232 24 232 79 V177 Q232 232 177 232 H139 L176 195 Q195 195 195 176 V81 Q195 61 175 61 H81 Q61 61 61 81 V126Z" />
+<path fill="url(#c5)" d="M24 158 L61 124 V173 Q61 195 82 195 H176 L139 232 H79 Q24 232 24 177Z" />
+</g>
+</g>
+</svg>

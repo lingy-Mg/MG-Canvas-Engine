@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="768" height="768" viewBox="0 0 256 256">
+<defs><linearGradient id="B2case" x1="0" y1="0" x2="1" y2="1"><stop offset="0.0" stop-color="#25EDBC"/><stop offset="0.333" stop-color="#00C698"/><stop offset="0.667" stop-color="#047D89"/><stop offset="1.0" stop-color="#004F6A"/></linearGradient>
+<linearGradient id="B2side" x1="0" y1="0" x2="0" y2="1"><stop offset="0.0" stop-color="#09CBB1"/><stop offset="0.5" stop-color="#00A187"/><stop offset="1.0" stop-color="#007586"/></linearGradient>
+<linearGradient id="B2board" x1="0" y1="0" x2="1" y2="1"><stop offset="0.0" stop-color="#FFFFFF"/><stop offset="0.5" stop-color="#F3FFFF"/><stop offset="1.0" stop-color="#ACE8DB"/></linearGradient>
+<linearGradient id="B2sun" x1="0" y1="0" x2="1" y2="1"><stop offset="0.0" stop-color="#FFF34C"/><stop offset="0.5" stop-color="#FFB913"/><stop offset="1.0" stop-color="#FF6B00"/></linearGradient>
+<linearGradient id="B2hot" x1="0" y1="0" x2="1" y2="1"><stop offset="0.0" stop-color="#FF8B56"/><stop offset="0.5" stop-color="#FF442A"/><stop offset="1.0" stop-color="#E6075C"/></linearGradient>
+<linearGradient id="B2cold" x1="0" y1="0" x2="1" y2="1"><stop offset="0.0" stop-color="#69FDFF"/><stop offset="0.5" stop-color="#1286FF"/><stop offset="1.0" stop-color="#1549D4"/></linearGradient></defs>
+<rect fill="url(#B2case)" x="16" y="33" width="224" height="178" rx="47" />
+<rect fill="url(#B2board)" x="34" y="51" width="188" height="139" rx="29" />
+<path fill="#FFFFFF" d="M16 80 Q16 33 63 33 H177 Q30 33 16 152Z" opacity=".23"/>
+<path fill="url(#B2side)" d="M91 184 H165 Q176 184 180 193 L194 216 Q198 225 188 225 H68 Q58 225 62 216 L76 193 Q80 184 91 184Z" />
+<rect fill="#005571" x="88" y="197" width="80" height="9" rx="5" />
+<rect fill="#86FDE2" x="88" y="207" width="80" height="4" rx="2" />
+<path fill="none" stroke="#04676C" stroke-width="14" stroke-linecap="round" stroke-linejoin="round" d="M77 134 C108 134 98 93 128 93 C158 93 146 134 180 134" />
+<circle fill="#125374" cx="75" cy="140" r="24" opacity=".23"/>
+<circle fill="url(#B2cold)" cx="75" cy="134" r="24" />
+<path fill="#FFFFFF" d="M57 134 q3 -16 19 -17 q-14 4 -19 17" opacity=".72"/>
+<circle fill="#125374" cx="128" cy="99" r="24" opacity=".23"/>
+<circle fill="url(#B2sun)" cx="128" cy="93" r="24" />
+<path fill="#FFFFFF" d="M110 93 q3 -16 19 -17 q-14 4 -19 17" opacity=".72"/>
+<circle fill="#125374" cx="181" cy="140" r="24" opacity=".23"/>
+<circle fill="url(#B2hot)" cx="181" cy="134" r="24" />
+<path fill="#FFFFFF" d="M163 134 q3 -16 19 -17 q-14 4 -19 17" opacity=".72"/>
+</svg>

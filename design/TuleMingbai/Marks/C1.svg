@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="768" height="768" viewBox="0 0 256 256">
+<defs>
+<linearGradient id="c0" gradientUnits="userSpaceOnUse" x1="36" y1="42" x2="187" y2="208"><stop offset="0.0" stop-color="#B4D9CB"/><stop offset="0.5" stop-color="#275952"/><stop offset="1.0" stop-color="#051A19"/></linearGradient>
+<linearGradient id="c1" gradientUnits="userSpaceOnUse" x1="40" y1="30" x2="175" y2="198"><stop offset="0.0" stop-color="#166257"/><stop offset="0.5" stop-color="#063D37"/><stop offset="1.0" stop-color="#042928"/></linearGradient>
+<linearGradient id="c2" gradientUnits="userSpaceOnUse" x1="37" y1="0" x2="37" y2="29"><stop offset="0.0" stop-color="#FFF78A"/><stop offset="0.5" stop-color="#FFD438"/><stop offset="1.0" stop-color="#FFAB0D"/></linearGradient>
+</defs>
+<rect x="18" y="41" width="214" height="177" rx="35" fill="url(#c0)" opacity="1"/>
+<rect x="18" y="35" width="214" height="175" rx="35" fill="url(#c1)" opacity="1"/>
+<path d="M18 139 V70 Q18 35 53 35 H197 Q230 35 232 67 Q152 42 18 139Z" fill="#DFFFFD" opacity="0.085"/>
+<path d="M49 151 C108 108 115 70 91 73 C58 77 65 148 99 146 C122 144 144 99 144 126 C144 150 156 146 190 108" stroke="#AEDECA" stroke-width="18" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+<path d="M48 149 C107 106 114 68 90 71 C57 75 64 146 98 144 C121 142 143 97 143 124 C143 148 155 144 189 106" stroke="#FBFFF5" stroke-width="16" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+<g transform="translate(172 94) rotate(-50) scale(1)"><rect x="0" y="0" width="85" height="29" rx="7.25" fill="url(#c2)" opacity="1"/>
+<path d="M0 14.5 H85 V20.299999999999997 Q85 29 76.3 29 H8.7 Q0 29 0 20.299999999999997 Z" fill="#FF9D0A" opacity="0.7"/>
+<ellipse cx="5" cy="14.5" rx="5" ry="14.5" fill="#FF9D0A"/></g>
+<rect x="55" y="188" width="144" height="12" rx="6" fill="#00201E" opacity="1"/>
+<rect x="55" y="186" width="144" height="8" rx="4" fill="#548A78" opacity="1"/>
+<rect x="113" y="174" width="55" height="12" rx="5" fill="#FAFFF7" opacity="1"/>
+</svg>

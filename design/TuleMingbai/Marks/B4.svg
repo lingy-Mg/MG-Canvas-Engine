@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="768" height="768" viewBox="0 0 256 256">
+<defs><linearGradient id="B4rim" x1="0" y1="0" x2="1" y2="1"><stop offset="0.0" stop-color="#FFD015"/><stop offset="0.333" stop-color="#FF7261"/><stop offset="0.667" stop-color="#FE2C70"/><stop offset="1.0" stop-color="#B70B8C"/></linearGradient>
+<linearGradient id="B4back" x1="0" y1="0" x2="1" y2="1"><stop offset="0.0" stop-color="#FFE347"/><stop offset="0.5" stop-color="#FF9340"/><stop offset="1.0" stop-color="#FB3C16"/></linearGradient>
+<linearGradient id="B4glass" x1="0" y1="0" x2="1" y2="1"><stop offset="0.0" stop-color="#FFFFFF"/><stop offset="0.5" stop-color="#FFFBF8"/><stop offset="1.0" stop-color="#FFD3BC"/></linearGradient>
+<linearGradient id="B4edge" x1="0" y1="0" x2="1" y2="1"><stop offset="0.0" stop-color="#FFE4A7"/><stop offset="0.5" stop-color="#FF9F98"/><stop offset="1.0" stop-color="#FD5C88"/></linearGradient>
+<linearGradient id="B4ink" x1="0" y1="0" x2="1" y2="1"><stop offset="0.0" stop-color="#FFC033"/><stop offset="0.333" stop-color="#FF5A25"/><stop offset="0.667" stop-color="#FD2260"/><stop offset="1.0" stop-color="#AF049C"/></linearGradient>
+<linearGradient id="B4btn" x1="0" y1="0" x2="1" y2="1"><stop offset="0.0" stop-color="#4C1781"/><stop offset="1.0" stop-color="#9C0076"/></linearGradient></defs>
+<g transform="rotate(16 128 128)">
+<rect fill="url(#B4back)" x="37" y="43" width="189" height="162" rx="33" />
+</g>
+<g transform="rotate(3 128 128)">
+<rect fill="url(#B4rim)" x="30" y="40" width="196" height="175" rx="34" />
+</g>
+<g transform="rotate(-10 128 128)">
+<rect fill="url(#B4edge)" x="23" y="36" width="209" height="176" rx="35" />
+<rect fill="url(#B4glass)" x="33" y="46" width="189" height="156" rx="27" />
+<path fill="#FFFFFF" d="M34 95 Q36 46 61 46 H183 Q94 70 34 145Z" opacity=".9"/>
+<path fill="url(#B4ink)" d="M53 154 C49 116 63 84 86 84 C107 84 111 118 122 118 C136 118 148 61 171 61 C196 61 193 111 208 128 C185 123 182 97 171 97 C157 97 150 155 125 155 C106 155 101 117 91 117 C82 117 77 144 75 155 Q73 167 64 166 Q54 165 53 154Z" />
+<rect fill="url(#B4rim)" x="140" y="183" width="68" height="16" rx="8" />
+<rect fill="url(#B4btn)" x="188" y="183" width="21" height="16" rx="6" />
+<path fill="#FFFFFF" d="M52 138 Q62 62 95 88 C71 76 67 135 52 138Z" opacity=".2"/>
+</g>
+</svg>

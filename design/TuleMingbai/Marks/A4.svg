@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="768" height="768" viewBox="0 0 256 256">
+<defs>
+<linearGradient id="c0" gradientUnits="userSpaceOnUse" x1="52" y1="42" x2="213" y2="221"><stop offset="0.0" stop-color="#FE7924"/><stop offset="0.333" stop-color="#FD451E"/><stop offset="0.667" stop-color="#E91126"/><stop offset="1.0" stop-color="#AF0924"/></linearGradient>
+<linearGradient id="c1" gradientUnits="userSpaceOnUse" x1="21" y1="88" x2="211" y2="29"><stop offset="0.0" stop-color="#F21C1A"/><stop offset="0.5" stop-color="#FF5B15"/><stop offset="1.0" stop-color="#FF9F27"/></linearGradient>
+</defs>
+<g transform="translate(19.2 19.2) rotate(0) scale(0.85)"><path fill="url(#c0)" d="M66 21 H185 Q235 21 235 71 V185 Q235 235 185 235 H71 Q21 235 21 185 V72 Q21 21 66 21Z" />
+<path fill="#FFFFFF" d="M113 39 L140 46 L128 62 H182 Q205 62 192 82 Q180 101 151 119 Q174 130 223 134 L211 159 C174 155 144 146 124 135 Q90 153 44 160 L33 137 Q82 128 100 118 L80 101 Q68 111 58 115 L39 94 Q78 75 113 39Z M101 84 Q117 99 127 105 Q143 96 155 84Z" fill-rule="evenodd"/>
+<path fill="#FFFFFF" d="M110 150 L162 161 L152 179 L96 167Z M80 178 L187 198 L172 217 L63 197Z" />
+<path fill="url(#c1)" d="M21 88 L21 72 Q21 21 66 21 H185 Q226 21 233 56 C211 37 188 38 152 38 L113 39 Q78 75 39 94 L21 125Z" />
+</g>
+<rect x="16" y="16" width="224" height="224" rx="48" fill="none" stroke="#C71525" stroke-width="12"/>
+
+</svg>

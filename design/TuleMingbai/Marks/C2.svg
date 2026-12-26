@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="768" height="768" viewBox="0 0 256 256">
+<defs>
+<linearGradient id="c0" gradientUnits="userSpaceOnUse" x1="35" y1="19" x2="148" y2="243"><stop offset="0.0" stop-color="#47678B"/><stop offset="0.5" stop-color="#1C3350"/><stop offset="1.0" stop-color="#06152A"/></linearGradient>
+<linearGradient id="c1" gradientUnits="userSpaceOnUse" x1="63" y1="18" x2="227" y2="242"><stop offset="0.0" stop-color="#0B162A"/><stop offset="0.5" stop-color="#1D2A3E"/><stop offset="1.0" stop-color="#0C1C34"/></linearGradient>
+<linearGradient id="c2" gradientUnits="userSpaceOnUse" x1="10" y1="1" x2="11" y2="19"><stop offset="0.0" stop-color="#B0FFFA"/><stop offset="1.0" stop-color="#5FFAFF"/></linearGradient>
+<linearGradient id="c3" gradientUnits="userSpaceOnUse" x1="8" y1="2" x2="7" y2="26"><stop offset="0.0" stop-color="#FFD560"/><stop offset="1.0" stop-color="#FF5B47"/></linearGradient>
+</defs>
+<rect x="24" y="22" width="208" height="212" rx="49" fill="url(#c0)" opacity="1"/>
+<rect x="34" y="32" width="188" height="192" rx="39" fill="url(#c1)" opacity="1"/>
+<path d="M87 57 H116 L108 68 H188 V84 Q174 100 151 112 Q171 119 210 121 L198 143 Q164 140 128 125 Q99 140 58 144 L45 123 Q77 121 103 112 Q91 105 84 98 Q77 105 62 110 L47 92 Q73 81 87 57Z M104 85 Q114 95 128 101 Q143 95 154 85 Z" fill="#FBFEFF" opacity="1"/>
+<g transform="translate(91 139) rotate(7) scale(1)"><rect x="0" y="0" width="79" height="18" rx="4.5" fill="url(#c2)" opacity="1"/>
+<path d="M0 9.0 H79 V12.6 Q79 18 73.6 18 H5.3999999999999995 Q0 18 0 12.6 Z" fill="#49B7E0" opacity="0.7"/>
+<ellipse cx="5" cy="9.0" rx="5" ry="9.0" fill="#49B7E0"/></g>
+<g transform="translate(72 168) rotate(7) scale(1)"><rect x="0" y="0" width="116" height="22" rx="5.5" fill="url(#c3)" opacity="1"/>
+<path d="M0 11.0 H116 V15.399999999999999 Q116 22 109.4 22 H6.6 Q0 22 0 15.399999999999999 Z" fill="#F84936" opacity="0.7"/>
+<ellipse cx="5" cy="11.0" rx="5" ry="11.0" fill="#F84936"/></g>
+</svg>

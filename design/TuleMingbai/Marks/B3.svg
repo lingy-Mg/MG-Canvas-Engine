@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="768" height="768" viewBox="0 0 256 256">
+<defs><linearGradient id="B3board" x1="0" y1="0" x2="1" y2="1"><stop offset="0.0" stop-color="#5FD2FF"/><stop offset="0.333" stop-color="#164AFF"/><stop offset="0.667" stop-color="#052DCB"/><stop offset="1.0" stop-color="#00146B"/></linearGradient>
+<linearGradient id="B3ink" x1="0" y1="0" x2="1" y2="1"><stop offset="0.0" stop-color="#16DEEA"/><stop offset="0.5" stop-color="#00B7F2"/><stop offset="1.0" stop-color="#153EFF"/></linearGradient>
+<linearGradient id="B3nib" x1="0" y1="0" x2="1" y2="1"><stop offset="0.0" stop-color="#FFFFFF"/><stop offset="0.5" stop-color="#E3F8FF"/><stop offset="1.0" stop-color="#7CBCFF"/></linearGradient>
+<linearGradient id="B3side" x1="0" y1="0" x2="1" y2="1"><stop offset="0.0" stop-color="#243BBD"/><stop offset="1.0" stop-color="#001876"/></linearGradient>
+<linearGradient id="B3candy" x1="0" y1="0" x2="1" y2="1"><stop offset="0.0" stop-color="#81FFCE"/><stop offset="0.5" stop-color="#00EDC4"/><stop offset="1.0" stop-color="#009BDA"/></linearGradient></defs>
+<g transform="translate(1 7)">
+<path fill="url(#B3board)" d="M18 72 Q18 31 60 31 H171 L144 60 H65 Q47 60 47 78 V170 Q47 187 65 187 H156 Q173 187 173 169 V125 L202 95 V178 Q202 216 164 216 H61 Q18 216 18 174Z" />
+<path fill="url(#B3side)" d="M18 167 Q18 216 59 216 H163 Q202 216 202 174 V134 Q175 199 91 198 Q28 198 18 167Z" />
+<rect fill="url(#B3ink)" x="64" y="204" width="93" height="24" rx="11" />
+<path fill="url(#B3ink)" d="M62 166 L81 113 L183 11 Q196 0 208 11 L230 33 Q244 47 233 59 L131 161 L73 177 Q57 181 62 166Z" />
+<path fill="url(#B3candy)" d="M165 29 L183 11 Q196 0 208 11 L230 33 Q244 47 233 59 L215 77Z" />
+<path fill="#0C42BE" d="M141 151 L91 103 L82 112 L132 160Z" opacity=".45"/>
+<path fill="url(#B3nib)" d="M81 113 L132 160 L77 175 L62 166Z" />
+<path fill="url(#B3side)" d="M62 166 L69 146 L95 171 L73 177 Q57 181 62 166Z" />
+<path fill="#FFFFFF" d="M165 29 L215 77 L209 83 L159 35Z" />
+<path fill="#FFFFFF" d="M81 113 L183 11 Q196 0 208 11 L212 15 Q199 11 187 23Z" opacity=".24"/>
+</g>
+</svg>

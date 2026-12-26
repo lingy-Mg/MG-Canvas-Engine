@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="512" height="512"><defs>
+<linearGradient id="bg" gradientUnits="userSpaceOnUse" x1="53" y1="12" x2="162" y2="248"><stop offset="0" stop-color="#FFFFFF"/><stop offset=".5" stop-color="#F9FCFF"/><stop offset="1" stop-color="#E6EDFC"/></linearGradient>
+</defs>
+<rect x="7" y="7" width="242" height="242" rx="55" fill="url(#bg)" stroke="#7890AE" stroke-opacity=".35" stroke-width="2"/>
+<rect x="9" y="9" width="238" height="238" rx="53" fill="none" stroke="#FFFFFF" stroke-width="2" opacity=".7"/>
+<g transform="translate(131 128) scale(0.808) translate(-128 -128)">
+<defs><linearGradient id="B1rim" x1="0" y1="0" x2="1" y2="1"><stop offset="0.0" stop-color="#75BEFF"/><stop offset="0.333" stop-color="#5D6BFF"/><stop offset="0.667" stop-color="#7007EE"/><stop offset="1.0" stop-color="#34059A"/></linearGradient>
+<linearGradient id="B1face" x1="0" y1="0" x2="1" y2="1"><stop offset="0.0" stop-color="#FFFFFF"/><stop offset="0.333" stop-color="#FFFFFF"/><stop offset="0.667" stop-color="#E4E4FF"/><stop offset="1.0" stop-color="#A2B8FF"/></linearGradient>
+<linearGradient id="B1fold" x1="0" y1="0" x2="0" y2="1"><stop offset="0.0" stop-color="#D9FAFF"/><stop offset="0.5" stop-color="#80CDFF"/><stop offset="1.0" stop-color="#805BFE"/></linearGradient>
+<linearGradient id="B1ribbon" x1="0" y1=".2" x2=".6" y2=".5"><stop offset="0.0" stop-color="#23E3FF"/><stop offset="0.5" stop-color="#2464FF"/><stop offset="1.0" stop-color="#6504C6"/></linearGradient>
+<linearGradient id="B1tail" x1="0" y1=".3" x2=".1" y2="1"><stop offset="0.0" stop-color="#EE65FC"/><stop offset="0.5" stop-color="#AB2DF7"/><stop offset="1.0" stop-color="#5F0BDD"/></linearGradient></defs>
+<g transform="rotate(-6 128 128)">
+<path fill="url(#B1rim)" d="M20 74 Q20 29 67 29 H188 Q236 29 236 75 V139 Q236 160 218 178 L186 210 Q168 228 145 228 H67 Q20 228 20 184Z" />
+<path fill="url(#B1face)" d="M40 79 Q40 49 71 49 H186 Q216 49 216 77 V139 Q216 153 202 167 L173 196 Q161 208 146 208 H70 Q40 208 40 178Z" />
+<path fill="#330D98" d="M135 209 C185 200 125 127 216 122 V144 Q216 154 198 175 L168 202 Q160 210 135 209Z" opacity=".24"/>
+<path fill="url(#B1fold)" d="M108 208 C187 208 110 133 216 133 Q216 149 201 164 L171 194 Q159 208 143 208Z" />
+<path fill="#FFFFFF" d="M108 208 C187 208 110 133 216 133 C119 139 187 208 108 208Z" opacity=".9"/>
+<rect fill="#4722C1" x="74" y="188" width="44" height="11" rx="5" />
+<path fill="url(#B1ribbon)" d="M13 135 C40 110 110 47 137 72 C158 94 106 140 109 149 L84 157 C65 131 118 85 108 95 Q57 130 26 149 C13 159 3 144 13 135Z" />
+<path fill="url(#B1tail)" d="M84 157 C100 184 143 142 180 102 Q185 96 177 89 Q170 82 162 90 C115 135 91 153 83 136 Q77 150 84 157Z" />
+</g>
+</g></svg>

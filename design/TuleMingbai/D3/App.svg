@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="512" height="512"><defs>
+<linearGradient id="bg" gradientUnits="userSpaceOnUse" x1="53" y1="12" x2="162" y2="248"><stop offset="0" stop-color="#FFFFFF"/><stop offset=".5" stop-color="#F9FCFF"/><stop offset="1" stop-color="#E6EDFC"/></linearGradient>
+</defs>
+<rect x="7" y="7" width="242" height="242" rx="55" fill="url(#bg)" stroke="#7890AE" stroke-opacity=".35" stroke-width="2"/>
+<rect x="9" y="9" width="238" height="238" rx="53" fill="none" stroke="#FFFFFF" stroke-width="2" opacity=".7"/>
+<g transform="translate(130 128) scale(0.851) translate(-128 -128)">
+<g transform="rotate(-20 128 128)"><defs>
+<linearGradient id="c0" gradientUnits="userSpaceOnUse" x1="31" y1="177" x2="210" y2="92"><stop offset="0.0" stop-color="#13C7BB"/><stop offset="0.25" stop-color="#0078D5"/><stop offset="0.5" stop-color="#0D41AC"/><stop offset="0.75" stop-color="#2031C4"/><stop offset="1.0" stop-color="#34A7FF"/></linearGradient>
+<linearGradient id="c1" gradientUnits="userSpaceOnUse" x1="35" y1="63" x2="186" y2="168"><stop offset="0.0" stop-color="#10CFB1"/><stop offset="0.333" stop-color="#02E3C0"/><stop offset="0.667" stop-color="#04BAE5"/><stop offset="1.0" stop-color="#095BF0"/></linearGradient>
+<linearGradient id="c2" gradientUnits="userSpaceOnUse" x1="148" y1="155" x2="207" y2="209"><stop offset="0.0" stop-color="#158BF5"/><stop offset="0.5" stop-color="#0C58E6"/><stop offset="1.0" stop-color="#121486"/></linearGradient>
+<linearGradient id="c3" gradientUnits="userSpaceOnUse" x1="218" y1="109" x2="233" y2="141"><stop offset="0.0" stop-color="#FFE081"/><stop offset="0.5" stop-color="#FFA00B"/><stop offset="1.0" stop-color="#FF541E"/></linearGradient>
+</defs>
+<path d="M26 129 C26 185 69 212 128 128 C189 41 226 77 226 127" fill="none" stroke="url(#c0)" stroke-width="37" stroke-linecap="round" stroke-linejoin="round" />
+<path d="M26 129 C26 79 66 43 128 128 Q151 163 178 175" fill="none" stroke="url(#c1)" stroke-width="37" stroke-linecap="round" stroke-linejoin="round" />
+<path fill="url(#c2)" d="M159 144 L201 157 L217 214 L158 199 L140 166Z" />
+<path d="M180 179 L216 214" fill="none" stroke="#FFFFFF" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" />
+<circle cx="179" cy="178" r="8" fill="#FFFFFF"/>
+<circle cx="226" cy="127" r="19" fill="url(#c3)"/>
+</g>
+</g></svg>
