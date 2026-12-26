@@ -16,7 +16,7 @@ def check_table_picker(page, canvas, export, reopen, shots):
     arrow = page.locator("#table-picker")
     arrow.click()
     expect(picker).to_be_in_viewport(ratio=1)
-    expect(picker.locator("strong")).to_have_text(["表格", "甘特图", "日历"])
+    expect(picker.locator("strong")).to_have_text(["表格", "甘特图", "日历", "计算卡片", "计时器", "贴画"])
     expect(page.locator("#place-table")).to_be_focused()
     if shots:
         picker.screenshot(path=shots / "table-picker.png")
@@ -123,6 +123,7 @@ def check_placement(page, canvas, controls, export, empty, shots):
     origin = canvas.bounding_box()
     x, y = origin["x"] + 250, origin["y"] + 220
     tool.click()
+    page.locator("#place-table").click()
     expect(ghost).to_be_hidden()
     page.mouse.move(x, y)
     expect(ghost).to_be_visible()
@@ -153,6 +154,7 @@ def check_placement(page, canvas, controls, export, empty, shots):
     expect(ghost).to_be_hidden()
 
     tool.click()
+    page.locator("#place-table").click()
     page.mouse.move(x, y)
     page.keyboard.down("Control")
     page.mouse.wheel(0, -95)
@@ -543,6 +545,7 @@ def check(page, context, preview, shots):
     print("Verified sorting, multi-band edits, fill, fitting, distribution, clear formatting and single-step undo.")
     open_bytes(json.dumps(empty).encode())
     page.locator("#tool-table").click()
+    page.locator("#place-table").click()
     canvas.click(position={"x": 250, "y": 220})
     expect(chrome).to_be_visible()
     expect(bar).to_be_visible()

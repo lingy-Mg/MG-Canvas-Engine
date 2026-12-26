@@ -92,6 +92,7 @@ def check(page, context, preview, screenshots):
     assert export_board() == doc
 
     page.locator("#tool-table").click()
+    page.locator("#place-table").click()
     page.mouse.click(left + 100, top + 105)
     for col, row, value in [(0, 0, "审批事项"), (1, 0, "负责人"), (0, 1, "预算复核"), (1, 1, "财务组")]:
         page.mouse.dblclick(left + 140 + 144 * col, top + 128 + 48 * row)

@@ -2061,8 +2061,8 @@ function updateChrome() {
     ui.patch("connect-snap",{selected:opts.snap,disabled});
     for(const [key] of connectionMenus)ui.patch("connect-"+key,{value:opts[key],disabled:disabled||key==="arrowhead"&&opts.arrow==="none"});
   }
-  const choosingShape=Boolean(flow.shapeTool)||stickers.active;
-  ui.patch("shape-stickers",{selected:stickers.active,"aria-expanded":stickers.active&&!stickers.armed});
+  const choosingShape=Boolean(flow.shapeTool)||lite()&&stickers.active;
+  ui.patch(lite()?"shape-stickers":"tool-stickers",{selected:stickers.active,"aria-expanded":stickers.active&&!stickers.armed});
   ui.patch("tool-shapes",{selected:choosingShape,"aria-expanded":choosingShape});
   ui.patch("shape-palette",{hidden:!choosingShape||!!stickers.armed});
   for(const kind of shapeModes)setPressed("shape-"+kind,flow.mode===kind);
@@ -2168,7 +2168,7 @@ function updateChrome() {
   setPressed("tool-document",cardArmed==="markdown");
   setPressed("tool-sticky",cardArmed==="sticky");
   ui.patch("document-tools",{hidden:cardArmed!=="markdown"});
-  setPressed("tool-table",!!tableTool||cardArmed==="calculator");
+  setPressed("tool-table",!!tableTool||cardArmed==="calculator"||!lite()&&stickers.active);
   setPressed("tool-calculator",cardArmed==="calculator");
   setPressed("place-table",tableTool==="table");
   setPressed("tool-gantt",tableTool==="gantt");
@@ -5935,10 +5935,11 @@ for(const [key,,values] of connectionMenus)ui.on("connect-"+key,"change",event=>
   updateChrome();invalidate();
 });
 ui.on("tool-shapes","click",()=>{
-  setFlowMode(flow.shapeTool||stickers.active?undefined:"process");
+  setFlowMode(flow.shapeTool||lite()&&stickers.active?undefined:"process");
   canvas.focus({preventScroll:true});
 });
-ui.on("shape-stickers","click",()=>{
+for(const id of ["tool-stickers","shape-stickers"])ui.on(id,"click",()=>{
+  hidePopup(tableOptions);
   if(stickers.active){stickers.close();return;}
   if(lockControlsBusy()||textOverlay.active)return;
   activateSelectionTool();stickers.show();
@@ -6082,7 +6083,7 @@ function openCalendarDay(id:Id){
 }
 function positionTableOptions(){
   if(workspaceRoot.hasAttribute("data-layout-active")){
-    const target=tablePicker.getClientRects().length?tablePicker:required("tool-table");
+    const target=tablePicker.getClientRects().length?tablePicker.parentElement!:required("tool-table");
     const rect=target.getBoundingClientRect(),up=rect.top>innerHeight/2;
     const top=rect.height?rect.bottom+8:innerHeight/2;
     tableOptions.style.setProperty("--table-anchor",(rect.width?rect.left+rect.width/2:innerWidth/2)+"px");
@@ -6096,14 +6097,14 @@ function positionTableOptions(){
   tableOptions.style.removeProperty("max-height");
   // In compact mode the creation sheet closes before the picker opens.
   const dock=mainDock.getBoundingClientRect();
-  const anchor=compactTools.matches?dock:(android?required("tool-table"):tablePicker).getBoundingClientRect();
+  const anchor=compactTools.matches?dock:(android?required("tool-table"):tablePicker.parentElement!).getBoundingClientRect();
   tableOptions.style.setProperty("--table-anchor",anchor.left+anchor.width/2+"px");
   tableOptions.style.setProperty("--table-bottom",innerHeight-dock.top+8+"px");
 }
 listen(tableOptions,"beforetoggle",event=>{
   const open=(event as ToggleEvent).newState==="open";
   if(open)positionTableOptions();
-  if(android||compactTools.matches)ui.patch("tool-table",{"aria-expanded":open});
+  ui.patch("tool-table",{"aria-expanded":open});
 });
 listen(window,"resize",()=>{if(tableOptions.matches(openPopover))positionTableOptions();});
 listen(tableOptions,"toggle",()=>{
@@ -6111,12 +6112,24 @@ listen(tableOptions,"toggle",()=>{
   (tableOptions.querySelector<HTMLElement>("[aria-pressed=true]")??required("place-table")).focus({preventScroll:true});
 });
 listen(tableOptions,"keydown",event=>{
-  if(!["ArrowLeft","ArrowRight","Home","End"].includes(event.key))return;
+  if(!["ArrowLeft","ArrowRight","ArrowUp","ArrowDown","Home","End"].includes(event.key))return;
   event.preventDefault();
-  const choices=Array.from(tableOptions.querySelectorAll("button"));
+  const choices=Array.from(tableOptions.querySelectorAll("button:enabled")).filter(button=>button.getClientRects().length);
+  if(!choices.length)return;
   const i=choices.findIndex(b=>b===event.target);
+  if(event.key==="ArrowUp"||event.key==="ArrowDown"){
+    const current=choices[i]?.getBoundingClientRect();
+    if(!current)return;
+    const direction=event.key==="ArrowUp"?-1:1;
+    const candidates=choices.map(button=>({button,rect:button.getBoundingClientRect()}))
+      .filter(({rect})=>direction*(rect.top-current.top)>1);
+    const dx=(r:DOMRect)=>Math.abs(r.left+r.width/2-current.left-current.width/2);
+    candidates.sort((a,b)=>direction*(a.rect.top-b.rect.top)||dx(a.rect)-dx(b.rect));
+    candidates[0]?.button.focus();
+    return;
+  }
   const next=event.key==="Home"?0:event.key==="End"?choices.length-1:(i+(event.key==="ArrowLeft"?-1:1)+choices.length)%choices.length;
-  choices[next].focus({preventScroll:true});
+  choices[next].focus();
 });
 ui.on("board-gantt","click",()=>{
   hidePopup(tableOptions);activateSelectionTool();openBoardGantt(screenToWorld({x:unobstructedCenter(),y:height/2},editor.camera));
@@ -6124,13 +6137,15 @@ ui.on("board-gantt","click",()=>{
 for(const [id,tool] of [["place-table","table"],["tool-gantt","gantt"],["tool-calendar","calendar"],["tool-calculator","calculator"],["tool-timer","timer"],["place-task-gantt","task-gantt"]] as const)ui.on(id,"click",()=>{
   hidePopup(tableOptions);armText(true,tool);canvas.focus({preventScroll:true});
 });
-ui.on("tool-table","click",()=>{
-  if(android||creationOpen()){
-    if(creationOpen())setCreationTools(false,true);
-    showPopup(tableOptions,required("tool-table"));
-    return;
+ui.on("tool-table","click",event=>{
+  // Preserve existing user-assigned shortcuts for placing a table directly.
+  if(event instanceof KeyboardEvent){
+    armText(tableTool!=="table","table");canvas.focus({preventScroll:true});return;
   }
-  armText(tableTool!=="table","table");canvas.focus({preventScroll:true});
+  if(creationOpen())setCreationTools(false,true);
+  // The main button and its arrow use popovertarget, including native light dismissal.
+  // Phone shortcuts and the Zen menu dispatch the command from a different button.
+  if(!(event.target instanceof Element&&event.target.closest("#tool-table")))showPopup(tableOptions,required("tool-table"));
 });
 ui.on("tool-section","click",()=>{armText(!sectionArmed,"section");canvas.focus({preventScroll:true});});
 function armText(active:boolean,kind?:TableTool|"section"|CardKind){

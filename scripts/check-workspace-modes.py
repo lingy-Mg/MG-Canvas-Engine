@@ -177,6 +177,7 @@ def check_switch(page, desktop):
     expect(settings.locator("[data-setting]")).to_have_count(0)
     expect(gear).to_be_focused()
     page.locator("#tool-table").click()
+    page.locator("#place-table").click()
     change(page, "lite")
     canvas.click(position={"x": 630, "y": 230})
     assert objects(page) == [row["object"] for row in initial["objects"]]
@@ -421,6 +422,7 @@ def check_sounds(browser):
     assert one() == finish
     change(page, "pro")
     page.locator("#tool-table").click()
+    page.locator("#place-table").click()
     page.mouse.click(330, 420)
     assert one() == place
     canvas.press("F2")

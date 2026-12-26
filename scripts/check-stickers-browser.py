@@ -33,9 +33,10 @@ def start(context, errors, data=None):
 
 
 def pick(page):
-    page.locator("#tool-shapes").click()
-    expect(page.locator("#table-options #shape-stickers")).to_have_count(0)
-    page.locator("#shape-palette #shape-stickers").click()
+    page.locator("#table-picker").click()
+    page.locator("#table-options #tool-stickers").click()
+    expect(page.locator("#table-options")).to_be_hidden()
+    expect(page.locator("#shape-palette")).to_be_hidden()
     panel = page.locator("#sticker-picker")
     expect(panel).to_be_visible()
     return panel
@@ -58,10 +59,22 @@ def button(root, name):
 
 
 def check_stamps(page):
-    panel = pick(page)
+    page.locator("#tool-shapes").click()
+    expect(page.locator("#shape-palette #shape-stickers")).to_have_count(0)
     page.locator("#shape-decision").click()
     expect(page.locator("#shape-decision")).to_have_attribute("aria-pressed", "true")
-    page.locator("#shape-stickers").click()
+    toolbox = page.locator("#tool-table")
+    expect(toolbox).to_have_accessible_name("工具箱")
+    toolbox.click()
+    menu = page.locator("#table-options")
+    expect(menu).to_be_in_viewport(ratio=1)
+    expect(menu.locator("strong")).to_have_text(["表格", "甘特图", "日历", "计算卡片", "计时器", "贴画"])
+    expect(toolbox).to_have_attribute("aria-expanded", "true")
+    toolbox.click()
+    expect(menu).to_be_hidden()
+    panel = pick(page)
+    expect(toolbox).to_have_attribute("aria-pressed", "true")
+    expect(page.locator("#tool-shapes")).to_have_attribute("aria-pressed", "false")
     cards = panel.locator(".st-card")
     expect(cards).to_have_count(12)
     button(panel, "五角星").click(button="right")
@@ -265,13 +278,16 @@ def verify(browser):
     with professional_context(browser, viewport={"width":390,"height":780}) as context:
         page = start(context, errors)
         page.locator("#toggle-creation").click()
-        page.locator("#tool-shapes").click()
-        page.locator("#shape-arrow").focus()
-        page.keyboard.press("Tab")
-        expect(page.locator("#shape-stickers")).to_be_focused()
-        expect(page.locator("#shape-stickers")).to_be_in_viewport(ratio=1)
+        page.locator("#tool-table").press("Enter")
+        expect(page.locator("#place-table")).to_be_focused()
+        page.keyboard.press("ArrowRight")
+        page.keyboard.press("ArrowRight")
+        page.keyboard.press("ArrowDown")
+        expect(page.locator("#tool-stickers")).to_be_focused()
+        expect(page.locator("#tool-stickers")).to_be_in_viewport(ratio=1)
         page.keyboard.press("Enter")
-        expect(page.locator("#sticker-picker")).to_be_visible()
+        expect(page.locator("#sticker-picker")).to_be_in_viewport(ratio=1)
+        expect(page.locator(".st-tabs [aria-pressed=true]")).to_be_focused()
         page.keyboard.press("Escape")
         expect(page.locator("#sticker-picker")).to_have_count(0)
     with browser.new_context(locale="zh-CN", has_touch=True, viewport={"width":390,"height":844}, color_scheme="light") as context:

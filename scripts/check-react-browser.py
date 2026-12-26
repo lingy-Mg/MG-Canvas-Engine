@@ -1043,6 +1043,7 @@ def verify_right_pan(page):
 
     tool = page.locator("#tool-table")
     tool.click()
+    page.locator("#place-table").click()
     expect(tool).to_have_attribute("aria-pressed", "true")
     before = read()
     camera = before["viewport"]
@@ -1359,7 +1360,7 @@ def verify_dock_layouts(page):
     name.press("Escape")
     expect(layout).to_be_visible()
     apply.click()
-    ordered = ["图片", "文档", "便签", "表格", "手写"]
+    ordered = ["图片", "文档", "便签", "工具箱", "手写"]
     expect(tools).to_have_text(ordered)
     assert all(button.evaluate("el => el.isConnected") for button in original)
     page.reload()

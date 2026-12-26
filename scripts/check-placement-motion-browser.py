@@ -204,6 +204,7 @@ def check(page, preview):
     assert page.evaluate("storeWrites")==baseline
     assert export()["document"]["objects"]=={}
     page.locator("#tool-table").click()
+    page.locator("#place-table").click()
     page.mouse.move(408,272)
     page.mouse.down()
     page.mouse.move(512,298)

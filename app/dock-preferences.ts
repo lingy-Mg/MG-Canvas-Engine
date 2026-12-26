@@ -8,7 +8,8 @@ export const creationSections=localized(()=>([
   ],[
     {id:"document",label:tr("文档"),icon:"document",title:tr("放置 Markdown 文档")},
     {id:"sticky",label:tr("便签"),icon:"sticky",title:tr("单击放置浅黄便签，拖动指定大小，选「无底色」写文字"),controls:"sticky-palette"},
-    {id:"table",label:tr("表格"),icon:"table",title:tr("表格、甘特图、日历、计算卡片与计时器"),controls:"table-options"},
+    // Keep the saved layout key while the toolbox grows beyond tables.
+    {id:"table",label:tr("工具箱"),icon:"toolbox",title:tr("表格、甘特图、日历、计算卡片、计时器与贴画"),controls:"table-options"},
     {id:"interactions",label:tr("组件"),icon:"interactions",title:tr("组件库"),controls:"component-shelf"},
     {id:"section",label:tr("区域框"),icon:"section",title:tr("绘制区域框")},
   ],[

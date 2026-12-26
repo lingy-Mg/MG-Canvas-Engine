@@ -11,8 +11,8 @@ import {defaultPenColor,inkButtons,inkOptions} from "../ink-toolbar.ts";
 import {gridColumnChoices} from "../mind-structure-options.ts";
 import {HeaderGlyph} from "./HeaderCanvasActions.tsx";
 
-function TableOptions(){
-  return <div id="table-options" {...autoPopup} role="group" aria-label={tr("表格、甘特图、日历、计算卡片与计时器")}>
+function Toolbox(){
+  return <div id="table-options" {...autoPopup} role="group" aria-label={tr("工具箱")}>
     <Control as="button" id="place-table" type="button" aria-label={tr("表格")}>
       <svg aria-hidden="true" viewBox="0 0 64 40">
         <rect x="3" y="3" width="58" height="34" rx="4"/>
@@ -54,8 +54,19 @@ function TableOptions(){
       </svg>
       <strong>{tr("计时器")}</strong><small>{tr("正计时与倒计时")}</small>
     </Control>
-    <Control as="button" id="place-task-gantt" type="button">{tr("插入甘特图 · 全板任务")}</Control>
-    <Control as="button" id="board-gantt" type="button">{tr("查看全板甘特图")}</Control>
+    <Control as="button" id="tool-stickers" type="button" aria-label={tr("贴画")} aria-controls="sticker-picker" aria-expanded={false}>
+      <svg aria-hidden="true" viewBox="0 0 64 40">
+        <path d="M34 36H23A15 15 0 0 1 8 21 15 15 0 0 1 23 6h9a14 14 0 0 1 14 14v4Z"/>
+        <path className="sample-head" d="M34 36v-7q0-5 5-5h7Z"/>
+        <path d="M20 16v2m12-2v2m-12 5q6 7 12 0" strokeWidth="2"/>
+        <path fill="var(--brand)" stroke="none" d="m49 1 2.6 5.5 6 .8-4.4 4.2 1.1 6-5.3-2.9-5.3 2.9 1.1-6-4.4-4.2 6-.8Z"/>
+      </svg>
+      <strong>{tr("贴画")}</strong><small>{tr("表情与自定义贴画")}</small>
+    </Control>
+    <div className="toolbox-tasks">
+      <Control as="button" id="place-task-gantt" type="button">{tr("插入甘特图 · 全板任务")}</Control>
+      <Control as="button" id="board-gantt" type="button">{tr("查看全板甘特图")}</Control>
+    </div>
   </div>;
 }
 
@@ -82,7 +93,8 @@ function CreationButton({tool,omitted}:{tool:typeof creationSections[number][num
   const shortLabel=lite&&language()==="en"?shortEnglishLabels[id]:undefined;
   const button=<Control as="button" id={"tool-"+id} type="button" className="tool" title={title}
     data-omitted={omitted||undefined} aria-controls={"controls" in tool?tool.controls:undefined}
-    aria-expanded={id==="shapes"?false:undefined} aria-pressed={id==="image"||id==="interactions"?undefined:false}>
+    popoverTarget={id==="table"?"table-options":undefined}
+    aria-expanded={id==="shapes"||id==="table"?false:undefined} aria-pressed={id==="image"||id==="interactions"?undefined:false}>
     {id==="ink"?<>
       <svg aria-hidden="true" viewBox="0 0 24 24"><Control as="use" id="ink-main-icon" href="#glyph-ink-pen"/></svg>
       {lite?<span>{tr("画笔")}</span>:<Control as="span" id="ink-main-label">{tr("手写")}</Control>}<Control as="i" id="ink-main-color" aria-hidden="true"/>
@@ -91,7 +103,7 @@ function CreationButton({tool,omitted}:{tool:typeof creationSections[number][num
   if(id!=="table")return button;
   return <div className="table-tool-group">
     {button}
-    <button type="button" id="table-picker" popoverTarget="table-options" aria-label={title} title={title}>
+    <button type="button" id="table-picker" popoverTarget="table-options" tabIndex={-1} aria-label={title} title={title}>
       <svg aria-hidden="true" viewBox="0 0 16 16"><path d="m4 10 4-4 4 4"/></svg>
     </button>
   </div>;
@@ -244,9 +256,9 @@ export function ToolDock({phoneMenus=false}:{phoneMenus?:boolean}){
       <Control as="button" id="shape-triangle" className="tool" type="button"><svg className="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#glyph-triangle"/></svg><span>{tr("三角形")}</span></Control>
       <Control as="button" id="shape-line" className="tool" type="button"><svg className="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#glyph-line"/></svg><span>{tr("自由直线")}</span></Control>
       <Control as="button" id="shape-arrow" className="tool" type="button"><svg className="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#glyph-arrow"/></svg><span>{tr("箭头")}</span></Control>
-      <Control as="button" id="shape-stickers" className="tool" type="button" aria-controls="sticker-picker" aria-expanded={false}>
+      {lite&&<Control as="button" id="shape-stickers" className="tool" type="button" aria-controls="sticker-picker" aria-expanded={false}>
         <svg className="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#glyph-sticker"/></svg><span>{tr("贴画")}</span>
-      </Control>
+      </Control>}
     </Control>
     <StickerPanel/>
     <Control as="div" id="ink-tools" deferChildren className="tool-strip secondary-tools ink-tools" role="group" aria-label={tr("手写工具设置")} hidden>
@@ -321,7 +333,7 @@ export function ToolDock({phoneMenus=false}:{phoneMenus?:boolean}){
       </div>
       {!phone&&<CustomizeDock/>}
     </DockRail>
-    <TableOptions/>
+    <Toolbox/>
     <CalendarSurface/>
 </>
   );

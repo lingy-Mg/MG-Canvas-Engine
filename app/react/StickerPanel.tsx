@@ -64,6 +64,7 @@ function Tile({item,view,favorite,more}:{item:Sticker;view:StickerView;favorite:
 
 function Picker({view}:{view:StickerView}){
   const {tool,armed,repeat}=view;
+  const lite=useView(useWorkspace().mode)==="lite";
   const panel=useRef<HTMLDivElement>(null);
   const [last]=useState(readPreferences);
   const [library,setLibrary]=useState(emptyStickers);
@@ -88,14 +89,20 @@ function Picker({view}:{view:StickerView}){
     return ()=>{mounted=false;window.removeEventListener("focus",reload);};
   },[armed]);
   useLayoutEffect(()=>{
-    const node=panel.current,anchor=document.getElementById("shape-stickers"),bar=document.getElementById("shape-palette");
-    if(!node||!anchor||!bar||!node.offsetParent)return;
+    const node=panel.current;
+    if(!node||!node.offsetParent)return;
+    // The compact creation menu and the toolbox have already closed. Anchor
+    // to the visible dock control, including a relocated desktop toolbar.
+    const triggers=(lite?["shape-stickers","tool-shapes"]:["tool-table","phone-table","toggle-creation","zen-tool-picker"])
+      .map(id=>document.getElementById(id)).filter((el):el is HTMLElement=>!!el);
     const parent=node.offsetParent;
     function position(){
-      const box=parent.getBoundingClientRect(),button=anchor!.getBoundingClientRect(),strip=bar!.getBoundingClientRect();
-      const above=strip.top-box.top>box.bottom-strip.bottom;
-      const gap=above?box.bottom-strip.top+8:strip.bottom-box.top+8;
-      const center=button.left-box.left+button.width/2;
+      const anchor=triggers.find(el=>el.getClientRects().length);
+      const bar=anchor?.closest<HTMLElement>("#shape-palette,[data-layout-zone],#main-tools")??anchor;
+      const box=parent.getBoundingClientRect(),button=anchor?.getBoundingClientRect(),strip=bar?.getBoundingClientRect();
+      const above=!strip||strip.top-box.top>box.bottom-strip.bottom;
+      const gap=!strip?12:above?box.bottom-strip.top+8:strip.bottom-box.top+8;
+      const center=button?button.left-box.left+button.width/2:box.width/2;
       const compact=box.height-gap<315;
       Object.assign(node!.style,{
         left:Math.max(8,Math.min(center-node!.offsetWidth/2,box.width-node!.offsetWidth-8))+"px",
@@ -104,10 +111,14 @@ function Picker({view}:{view:StickerView}){
       });
     }
     position();
+    node.querySelector<HTMLButtonElement>(".st-tabs [aria-pressed=true]")?.focus({preventScroll:true});
     const observer=new ResizeObserver(position);
-    observer.observe(bar);observer.observe(parent);bar.addEventListener("scroll",position);
-    return ()=>{observer.disconnect();bar.removeEventListener("scroll",position);};
-  },[!!armed]);
+    observer.observe(parent);
+    for(const trigger of triggers)observer.observe(trigger);
+    const rail=triggers[0]?.closest("#shape-palette,[data-layout-zone],#main-tools");
+    rail?.addEventListener("scroll",position);
+    return ()=>{observer.disconnect();rail?.removeEventListener("scroll",position);};
+  },[!!armed,lite]);
   const actions:StickerActions={library,items,error,busy,edit:async(action,files)=>{
     setBusy(true);setError("");
     try{

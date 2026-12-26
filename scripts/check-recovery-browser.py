@@ -915,6 +915,7 @@ def test_text_targets(chromium, root, channel, entry):
     p.reload()
     latest(p, "s.doc.objects[" + json.dumps(doc_id) + "]?.label==='' && !s.head.draft")
     p.locator("#tool-table").click()
+    p.locator("#place-table").click()
     canvas.click(position={"x": 440, "y": 510})
     canvas.press("F2")
     field.fill("单元格草稿")

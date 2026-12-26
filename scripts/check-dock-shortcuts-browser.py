@@ -157,7 +157,7 @@ def check(browser, preview, output, narrow=False, apple=False):
         click_tool("tool-shapes")
         expect(p.locator("#shape-palette")).to_be_visible()
         if narrow:
-            walk_focus(p,"shape-palette",["shape-process","shape-decision","shape-triangle","shape-line","shape-arrow","shape-stickers"])
+            walk_focus(p,"shape-palette",["shape-process","shape-decision","shape-triangle","shape-line","shape-arrow"])
         for id in ("shape-process","shape-line"):
             item=p.locator("#"+id)
             item.scroll_into_view_if_needed()
