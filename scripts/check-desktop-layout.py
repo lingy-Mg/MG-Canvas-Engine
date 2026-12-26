@@ -167,6 +167,22 @@ def verify_apply(page, other):
         expect(item(zone(window, "topLeft"), "theme")).to_be_visible()
         expect(item(window, "cmd:duplicate")).to_be_disabled()
 
+    # The ratio and +/- keys can move independently. A changing label must not shift the next click.
+    page.bring_to_front()
+    corner = zone(page, "topRight")
+    reset = item(corner, "zoom-reset")
+    reset.click()
+    original = corner.bounding_box()
+    reset.hover()
+    page.mouse.wheel(0, -100)
+    expect(reset).not_to_have_text("100%")
+    for name, limit in (("zoom-in", "1600%"), ("zoom-out", "5%")):
+        item(corner, name).evaluate("el => {for(let i=0;i<16;i++) el.click()}")
+        expect(reset).to_have_text(limit)
+        assert corner.bounding_box() == original
+        reset.click()
+        expect(reset).to_have_text("100%")
+
 
 def verify_shortcuts(page):
     page.bring_to_front()

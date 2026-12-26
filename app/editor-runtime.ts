@@ -73,8 +73,8 @@ import type { BoardDocument,BoardObject,Connector,Id,ImageObject,MindMap,ShapeOb
 import {SmoothZoom} from "./smooth-zoom.ts";
 import {CameraResolution} from "./camera-resolution.ts";
 import {wheelZoomFactor} from "../session/navigation.ts";
-import {wheelPreference,wheelIntent,webkitPinch} from "./canvas-navigation.ts";
-import { boxBounds,boxIntersectsRect,clientToScreen,normalizeWheel,panBy,portWorld,PORT_IDS,rectBetween,screenToWorld,worldToScreen } from "../core/geometry.ts";
+import {bindZoomWheel,isCanvasNavigation,wheelPreference,wheelIntent,webkitPinch,zoomLabel,zoomStep} from "./canvas-navigation.ts";
+import { boxBounds,boxIntersectsRect,clientToScreen,normalizeWheel,panBy,portWorld,PORT_IDS,rectBetween,screenToWorld,worldToScreen,ZOOM } from "../core/geometry.ts";
 import type { Box,Camera,Point,Rect } from "../core/geometry.ts";
 import {flowGroupOf,groupUnit,selectionGroupOf} from "../core/flow-groups.ts";
 import { EditorSession } from "../session/editor.ts";
@@ -341,7 +341,6 @@ listen(window,"storage",event=>{
   ui.shortcuts.set(new Shortcuts(previous.platform,previous.apple,event.newValue));
 });
 const segmentPicker=required<HTMLInputElement>("path-segment");
-const fitButton=ui.android?null:required<HTMLButtonElement>("fit");
 const bridgePage=source.kind==="cli";
 const embeddedProject=source.kind==="local"?source.embeddedProject:undefined;
 const portable=source.kind==="local"?source.portable:undefined;
@@ -2092,6 +2091,7 @@ function mindDockSelection(){
 }
 let editingPath=false;
 let frameSnapHint=false;
+let displayedZoom:number|undefined;
 function updateChrome() {
   if(android)workspaceRoot.toggleAttribute("data-node-editing",!!textOverlay.nodeBox);
   const hint=lite()&&!editor.doc.order.length&&!reopening&&!textOverlay.active&&!textArmed&&!mind.armed&&
@@ -2290,7 +2290,12 @@ function updateChrome() {
     ui.patch("layer-unlock",{hidden:!editor.selectionLocked,disabled:restricted});
     ui.patch("layer-lock",{hidden:ids.length>0&&editor.lockedSelectionCount===ids.length,disabled:!ids.length||restricted});
   }
-  ui.patch("zoom-read",{caption:editor.camera.zoom<.01?"<1%":Math.round(editor.camera.zoom*100)+"%"});
+  if(displayedZoom!==editor.camera.zoom){
+    displayedZoom=editor.camera.zoom;
+    ui.patch("zoom-read",{caption:zoomLabel(displayedZoom)});
+    ui.patch("zoom-out",{disabled:displayedZoom<=ZOOM.min});
+    ui.patch("zoom-in",{disabled:displayedZoom>=ZOOM.max});
+  }
   outlineEditor.sync();
   if(ganttDialog.open)syncGantt();
   if(desktop&&ui.desktopMenu.read())refreshDesktopMenu();
@@ -5157,6 +5162,11 @@ function matchingControl(host:HTMLElement,control:HTMLElement){
     control.getAttribute("aria-label")?el.getAttribute("aria-label")===control.getAttribute("aria-label"):el.textContent===control.textContent);
 }
 function finishForControl(event:Event){
+  // Pointer navigation must not commit a text draft or take the canvas keyboard focus.
+  if(isCanvasNavigation(event.target)){
+    if(event.type==="pointerdown"&&(textOverlay.active||document.activeElement===canvas))event.preventDefault();
+    return;
+  }
   if(event.target instanceof Element&&event.target.closest("#zen-mode,[data-zen-command=zen-mode]")){
     if(textOverlay.inComposition||composingLayerSearch){event.preventDefault();event.stopPropagation();return;}
     if(textOverlay.active&&event.type==="pointerdown")event.preventDefault();
@@ -5165,7 +5175,7 @@ function finishForControl(event:Event){
   if(event.target instanceof Node&&(formatBar.root.contains(event.target)||inspector.contains(event.target)))return;
   if(!textOverlay.active||desktop&&reopening)return;
   // The dock can hide or remount Redo, including on a cold start in Pro mode.
-  if(event.target instanceof Element&&(fitButton?.contains(event.target)||event.target.closest("#redo")||
+  if(event.target instanceof Element&&(event.target.closest("#redo")||
     desktop&&required("desktop-theme-toggle").contains(event.target))){
     if(event.type==="pointerdown")event.preventDefault();
     return;
@@ -5231,7 +5241,7 @@ listen(document,"focusin",event=>{
 // Keyboard and accessibility activation can click a control without a pointerdown.
 listen(document,"click",event=>{if(event.detail===0&&finishOutsideNote(event))finishForControl(event);},true);
 listen(document,"wheel",event=>{
-  if(event.target===canvas||textOverlay.inComposition)return;
+  if(event.target===canvas||textOverlay.inComposition||isCanvasNavigation(event.target))return;
   if(outlineEditor.active&&event.target instanceof Node&&outlineEditor.root.contains(event.target))return;
   if(!(event.target instanceof Node&&(formatBar.root.contains(event.target)||inspector.contains(event.target))))textOverlay.finishOutside(event.target);
 },{capture:true,passive:true});
@@ -5400,6 +5410,36 @@ function zoomInput(point:Point,factor:number,reset=false){
   zoomMotion.push(editor.camera,point,factor,performance.now(),reset);
   if(zoomMotion.active)requestDisplay();
 }
+function zoomBy(factor:number,reset=false){
+  if(navigatingLocked()||workspaceRoot.hasAttribute("data-layout-editing"))return;
+  const {left,right,top,bottom}=overlayViewport(viewport.getBoundingClientRect());
+  zoomInput({x:(left+right)/2,y:(top+bottom)/2},factor,reset);
+}
+const navigationActions={
+  fit:()=>{if(!navigatingLocked())fit();},
+  "zoom-in":()=>zoomBy(zoomStep),
+  "zoom-out":()=>zoomBy(1/zoomStep),
+  "zoom-reset":()=>zoomBy(1,true),
+};
+for(const [id,run] of Object.entries(navigationActions)){
+  ui.on(id,"click",event=>{
+    run();
+    if(event.detail&&!textOverlay.active&&document.activeElement!==canvas)canvas.focus({preventScroll:true});
+  });
+  ui.on(id,"keydown",event=>{
+    if(event.defaultPrevented||event.isComposing||event.keyCode===229||textOverlay.active||
+      event.key==="Enter"||event.key===" "||event.key==="Tab"||workspaceRoot.hasAttribute("data-layout-editing"))return;
+    if(event.key==="Escape"){
+      event.preventDefault();canvas.focus({preventScroll:true});return;
+    }
+    const action=shortcuts().match(event);
+    if(action&&Object.hasOwn(navigationActions,action)){
+      event.preventDefault();
+      if(!event.repeat)controlShortcut(action,event);
+    }
+  });
+}
+bindZoomWheel(root,()=>({x:width,y:height}),zoomBy,lifetime.signal);
 const webkitZoom=webkitPinch(canvas,navigatingLocked,zoomInput,lifetime.signal);
 listen(viewport,"wheel",event=>{
   if(event.target!==canvas&&!(event.target instanceof Element&&event.target.closest(".canvas-code-copies .code-copy,.topic-quick-add,.element-note-bubble,.mc-widget")))return;
@@ -6484,7 +6524,6 @@ function changeHistory(redo:boolean){
 }
 ui.on("undo","click",()=>outlineEditor.active?outlineEditor.history(false):changeHistory(false));
 ui.on("redo","click",()=>outlineEditor.active?outlineEditor.history(true):changeHistory(true));
-ui.on("fit","click",fit);
 bindCanvasSwitch(ui,lifetime.signal,"settings-grid-snap",enabled=>{
   snapGrid=enabled;
   syncSnapping();
@@ -6533,12 +6572,6 @@ ui.on("drag-snap","click",event=>{
   toggleSnap(event);
   if(!nativeWorkspace)canvas.focus({preventScroll:true});
 });
-function zoomBy(factor:number,reset=false){
-  if(!navigatingLocked())zoomInput({x:width/2,y:height/2},factor,reset);
-}
-ui.on("zoom-in","click",()=>zoomBy(1.25));
-ui.on("zoom-out","click",()=>zoomBy(.8));
-ui.on("zoom-reset","click",()=>zoomBy(1,true));
 const toggleFullscreen=android||obsidian?undefined:bindFullscreen(ui,lifetime.signal,nativeWorkspace,message=>clipboardStatus(message,true));
 function leaveZenView(){
   if(ui.control("fullscreen").read()["aria-pressed"])void toggleFullscreen?.();

@@ -751,6 +751,11 @@ def verify_html_export(browser, url):
             expect(scale).to_have_text(f"{fit_scale}%")
             navigation.get_by_role("button", name="缩放比例，恢复 100%").click()
             expect(scale).to_have_text("100%")
+            scale.hover()
+            viewer.mouse.wheel(0, -100)
+            expect(scale).not_to_have_text("100%")
+            assert int(scale.inner_text().rstrip("%")) > 100
+            expect(viewer.locator("#viewer-wheel")).to_have_attribute("aria-pressed", "false")
             fit.click()
             expect(scale).to_have_text(f"{fit_scale}%")
             canvas.evaluate("""board => {
@@ -890,6 +895,35 @@ def verify_canvas_focus(page):
     expect(page.locator("#tool-hand")).to_have_attribute("aria-pressed", "true")
     canvas.press("v")
     expect(page.locator("#tool-select")).to_have_attribute("aria-pressed", "true")
+
+
+def verify_canvas_zoom(page):
+    canvas, bar = page.locator("#canvas"), page.locator("#canvas-navigation")
+    smaller, ratio, larger = (bar.locator("#zoom-" + key) for key in ("out", "reset", "in"))
+    ratio.click()
+    expect(canvas).to_be_focused()
+    expect(ratio).to_have_text("100%")
+    box = bar.bounding_box()
+    assert box["width"] <= 140 and box["height"] == 32, box
+    larger.click()
+    expect(canvas).to_be_focused()
+    page.keyboard.press("Control+0")
+    expect(ratio).to_have_text("100%")
+    smaller.press("Enter")
+    expect(ratio).to_have_text("80%")
+    expect(smaller).to_be_focused()
+    page.keyboard.press("Control+=")
+    expect(ratio).to_have_text("100%")
+    page.keyboard.press("Escape")
+    expect(canvas).to_be_focused()
+    for button, limit in ((larger, "1600%"), (smaller, "5%")):
+        button.evaluate("el => {for(let i=0;i<16;i++) el.click()}")
+        expect(ratio).to_have_text(limit)
+        expect(button).to_be_disabled()
+        assert bar.bounding_box() == box
+        ratio.click()
+        expect(ratio).to_have_text("100%")
+        expect(button).to_be_enabled()
 
 
 def verify_fullscreen(page, native=False):
@@ -1851,6 +1885,7 @@ def verify(context, url):
         if custom.is_visible():
             custom.click()
     verify_canvas_focus(page)
+    verify_canvas_zoom(page)
     verify_fullscreen(page)
     verify_zen(page, native=desktop_layout)
     verify_right_pan(page)
@@ -2948,7 +2983,7 @@ def verify_native_shell(page):
     zoom_out.click()
     expect(ratio).to_have_text("80%")
     page.mouse.move(window["width"] / 2, window["height"] / 2)
-    expect(navigation).to_have_css("opacity", "0.65")
+    expect(navigation).to_have_css("opacity", "1")
     fit.press("Tab")
     expect(zoom_out).to_be_focused()
     expect(navigation).to_have_css("opacity", "1")
@@ -3152,7 +3187,8 @@ def verify_native_shell(page):
         corner = announcement.bounding_box()
         past = history.bounding_box()
         side, navigation_box = page.locator("#toggle-mind-properties").bounding_box(), navigation.bounding_box()
-        assert corner["height"] == toggle_box["height"] == past["height"] == side["height"] == navigation_box["height"]
+        assert corner["height"] == toggle_box["height"] == past["height"]
+        assert side["height"] == navigation_box["height"] == 32
         assert side["y"] == navigation_box["y"] and side["x"] + side["width"] + 8 == navigation_box["x"]
         assert corner["x"] >= 0 and corner["y"] == toggle_box["y"] == past["y"]
         assert corner["x"] + corner["width"] + 8 == past["x"]
@@ -3257,6 +3293,21 @@ def verify_windows_toolbar_commands(context, url, invoke_on, encoded):
     inline.press("Escape")
     label += "x"
     assert read()["objects"][0]["label"] == label
+
+    # With the inspector open the usable canvas center stays fixed during a toolbar zoom.
+    expect(page.locator("#mind-quick-panel")).to_be_visible()
+    before = read()
+    view = before["viewport"]
+    assert 0 < view["usableWidth"] < view["width"]
+    page.locator("#zoom-in").click()
+    after = read()
+    assert after["revision"] == before["revision"] and after["selection"] == before["selection"]
+    enlarged = after["viewport"]
+    assert enlarged["zoom"] > view["zoom"]
+    for axis, center in (("x", view["usableWidth"] / 2), ("y", view["height"] / 2)):
+        anchor = (center - view["offset"][axis]) / view["zoom"]
+        assert abs(anchor * enlarged["zoom"] + enlarged["offset"][axis] - center) < 1e-6
+    page.locator("#zoom-out").click()
 
     tools.get_by_role("button", name="保存到工程文件").click()
     page.wait_for_function("() => desktopTestFiles.saves.length === 1")
@@ -5836,6 +5887,8 @@ def verify_windows_touch_controls(context, url):
         for selector in ("#canvas-navigation", "#toggle-mind-properties", "#desktop-announcement-toggle",
                          "#desktop-theme-toggle", "#desktop-history"):
             assert page.locator(selector).bounding_box()["height"] == 44, (width, selector)
+        assert page.locator("#canvas-navigation button").evaluate_all(
+            "buttons => buttons.every(b => b.offsetWidth >= 44 && b.offsetHeight >= 44)")
     page.close()
 
 

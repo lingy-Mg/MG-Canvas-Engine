@@ -1,5 +1,32 @@
 import {normalizeWheel} from "../core/geometry.ts";
 import type {Point} from "../core/geometry.ts";
+import {wheelZoomFactor} from "../session/navigation.ts";
+
+export const zoomStep=1.25;
+export function zoomLabel(zoom:number){
+  // A whole-board fit may go well below the manual zoom floor.
+  if(zoom<.0001)return "<0.01%";
+  const precision=zoom<.01?100:zoom<.1?10:1;
+  return Math.round(zoom*100*precision)/precision+"%";
+}
+
+const zoomButtons="#zoom-in,#zoom-out,#zoom-reset";
+export function isCanvasNavigation(target:EventTarget|null){
+  return target instanceof Element&&!!target.closest(".canvas-zoom-bar,#fit,"+zoomButtons);
+}
+
+// Bind the buttons themselves. Custom layouts can move them to different corners.
+export function bindZoomWheel(root:ParentNode,page:()=>Point,zoomBy:(factor:number)=>void,signal?:AbortSignal){
+  const scroll=(event:WheelEvent)=>{
+    if(event.defaultPrevented)return;
+    const intent=wheelIntent(event,page(),"zoom");
+    if(!intent?.zoom)return;
+    event.preventDefault();
+    zoomBy(wheelZoomFactor(intent.delta.y));
+  };
+  for(const button of root.querySelectorAll<HTMLElement>(zoomButtons))
+    button.addEventListener("wheel",scroll,{passive:false,signal});
+}
 
 export type WheelMode="pan"|"zoom";
 export function wheelPreference(surface:"editor"|"viewer"){

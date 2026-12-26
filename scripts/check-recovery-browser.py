@@ -209,7 +209,7 @@ def test_find_content(chromium, root, channel, entry, evidence_dir=None):
         btn = p.get_by_role("button", name="适配画布", exact=True)
         expect(btn).to_be_visible()
         expect(btn).to_have_attribute("aria-keyshortcuts", "0")
-        expect(p.locator("#zoom-reset #zoom-read")).to_have_text(re.compile(r"^(?:<1|\d+)%$"))
+        expect(p.locator("#zoom-reset #zoom-read")).to_have_text(re.compile(r"^(?:<0\.01|\d+(?:\.\d{1,2})?)%$"))
         leave_board()
         far = camera(canvas_tool(p)["viewport"])
         canvas_tool(p, "canvas_edit", baseRevision=first["revision"], operationId="away-from-board",
@@ -318,9 +318,11 @@ def test_local_fit(chromium, root, channel, entry, results, evidence_dir):
         assert canvas_tool(p)["board"]["id"] == "find-local-content" and not p.locator("#viewport").is_visible()
         p.set_viewport_size({"width": 375, "height": 740})
         p.locator("#viewport").evaluate("el=>el.style.removeProperty('display')")
-        expect(p.locator("#zoom-read")).to_have_text("<1%")
+        expect(p.locator("#zoom-read")).to_have_text(re.compile(r"^0\.\d{1,2}%$"))
         r = fitted_board(p)
-        assert r["viewport"]["zoom"] < .05 and not r["canUndo"]
+        assert r["viewport"]["zoom"] < .01 and not r["canUndo"]
+        assert abs(float(p.locator("#zoom-read").inner_text()[:-1]) - r["viewport"]["zoom"] * 100) <= .005
+        expect(p.locator("#zoom-out")).to_be_disabled()
         results["localCopyAfterLayout"] = camera(r["viewport"])
         select(p, "east")
         if not p.locator("#layers-panel").is_visible():

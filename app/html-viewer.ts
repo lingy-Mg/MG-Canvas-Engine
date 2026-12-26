@@ -1,4 +1,4 @@
-import {wheelPreference} from "./canvas-navigation.ts";
+import {bindZoomWheel,wheelPreference,zoomLabel,zoomStep} from "./canvas-navigation.ts";
 import {bindViewerGestures} from "./viewer-gestures.ts";
 import {panBy,screenToWorld,ZOOM} from "../core/geometry.ts";
 import type {Point} from "../core/geometry.ts";
@@ -53,8 +53,7 @@ async function openBoard(){
     frame=0;
     view.size(width,height,window.devicePixelRatio||1);
     view.draw(scene,camera,[],undefined,id=>bitmaps.get(id));
-    const percent=camera.zoom*100;
-    zoomRead.textContent=percent<1?"<1%":Math.round(percent)+"%";
+    zoomRead.textContent=zoomLabel(camera.zoom);
     zoomOut.disabled=camera.zoom<=minZoom();
     zoomIn.disabled=camera.zoom>=ZOOM.max;
   };
@@ -79,8 +78,9 @@ async function openBoard(){
     camera=followingFit?fit:panBy(camera,{x:after.x-before.x,y:after.y-before.y});
     redraw();
   };
-  zoomOut.onclick=()=>magnify(camera.zoom/1.25);
-  zoomIn.onclick=()=>magnify(camera.zoom*1.25);
+  zoomOut.onclick=()=>magnify(camera.zoom/zoomStep);
+  zoomIn.onclick=()=>magnify(camera.zoom*zoomStep);
+  bindZoomWheel(document,()=>({x:width,y:height}),factor=>magnify(camera.zoom*factor));
   actualSize.onclick=()=>magnify(1);
   fitButton.onclick=fitBoard;
   new ResizeObserver(resize).observe(canvas);
@@ -98,8 +98,8 @@ async function openBoard(){
   window.addEventListener("keydown",event=>{
     if(event.ctrlKey||event.metaKey||event.altKey)return;
     switch(event.key){
-      case "+":case "=":magnify(camera.zoom*1.25);break;
-      case "-":magnify(camera.zoom/1.25);break;
+      case "+":case "=":magnify(camera.zoom*zoomStep);break;
+      case "-":magnify(camera.zoom/zoomStep);break;
       case "0":fitBoard();break;
       case "1":magnify(1);break;
       case "ArrowLeft":pan({x:48,y:0});break;

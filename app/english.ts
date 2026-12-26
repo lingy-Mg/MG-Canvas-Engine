@@ -817,7 +817,7 @@ export const english={
   "上下方向键调节，也可粘贴分秒，如 03:30":"Use ↑/↓ to adjust or paste a time like 03:30",
   "适配画布":"Fit canvas",
   "缩放比例，恢复 100%":"Zoom level, reset to 100%",
-  "恢复 100%":"Reset to 100%",
+  "滚轮缩放，点击恢复 100%":"Scroll to zoom, click to reset to 100%",
   "画布设置":"Canvas settings",
   "向左滚动格式栏":"Scroll formatting tools left",
   "快捷操作":"Quick actions",

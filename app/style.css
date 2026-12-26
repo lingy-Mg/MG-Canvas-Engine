@@ -495,16 +495,15 @@ input.desktop-file-name{width:280px;user-select:text;background:var(--surface);b
 /* html-viewer:start */
 #canvas-controls{
   --command-width:var(--canvas-utility-size);--header-inset:var(--space);
+  --zoom-height:32px;--zoom-width:26px;--zoom-padding:2px;
   position:absolute;z-index:6;inset-block-start:var(--space);inset-inline:var(--space);
   display:flex;align-items:flex-start;justify-content:flex-end;gap:6px;pointer-events:none
 }
 #canvas-controls>*{pointer-events:auto}
-#canvas-utilities,#canvas-navigation,.canvas-zoom{display:flex;align-items:center}
-#canvas-utilities,#canvas-navigation{flex:none;gap:6px}
-#canvas-utilities{position:relative}
+#canvas-utilities{position:relative;display:flex;align-items:center;flex:none;gap:6px}
 #canvas-utilities .header-disclosure{position:static}
 #canvas-utilities .header-disclosure>summary{display:flex}
-#canvas-utilities>.workspace-command,#canvas-utilities>details>summary,#canvas-navigation>.workspace-command,.canvas-zoom{
+#canvas-utilities>.workspace-command,#canvas-utilities>details>summary,#viewer-wheel{
   min-height:var(--canvas-utility-size);border:1px solid var(--line);border-radius:9px;
   background:var(--surface);box-shadow:0 2px 5px var(--shadow-xs)
 }
@@ -516,19 +515,6 @@ input.desktop-file-name{width:280px;user-select:text;background:var(--surface);b
   color:var(--accent-ink);background:var(--soft);border-color:color-mix(in srgb,var(--focus) 22%,var(--line))
 }
 #canvas-utilities .workspace-command .ui-icon{width:17px;height:17px}
-#canvas-navigation{opacity:.65}
-#canvas-navigation:is(:hover,:has(:focus-visible)){opacity:1}
-#canvas-navigation>.workspace-command:hover{background:var(--hover)}
-.canvas-zoom{overflow:hidden}
-.canvas-zoom>.workspace-command{border-radius:0;padding-inline:7px}
-.canvas-zoom>.workspace-command+.workspace-command{border-inline-start-color:var(--line)}
-.canvas-zoom #zoom-read{min-width:40px}
-@media(prefers-reduced-motion:no-preference){
-  #canvas-navigation{transition:opacity .15s ease-out}
-}
-@media(forced-colors:active){
-  #canvas-navigation{opacity:1}
-}
 #canvas-notice{position:absolute;inset-block-start:var(--space);inset-inline-start:var(--space);z-index:5;max-width:calc(100% - 120px);
   padding:6px 10px;border:1px solid var(--line);border-radius:var(--radius-control);background:var(--surface);color:var(--warning);overflow-wrap:anywhere}
 #canvas-controls>#canvas-notice{position:static;min-width:0;max-width:none;margin-inline-end:auto}
@@ -545,7 +531,36 @@ input.desktop-file-name{width:280px;user-select:text;background:var(--surface);b
   color:var(--accent-ink);background:var(--soft);border-color:color-mix(in srgb,var(--focus) 22%,var(--line))
 }
 .workspace-command:focus-visible{outline-offset:-2px}
-#zoom-read{min-width:38px;text-align:center;font-size:12px;color:var(--head);font-variant-numeric:tabular-nums}
+/* The workbench and read-only viewer share one solid surface over arbitrary artwork. */
+.canvas-zoom-bar,.canvas-zoom{display:flex;flex:none;align-items:center}
+.canvas-zoom-bar{
+  height:var(--zoom-height);padding:var(--zoom-padding);border-radius:10px;
+  background:var(--surface);box-shadow:inset 0 0 0 1px var(--line),0 2px 4px var(--shadow-xs),0 3px 10px var(--shadow-sm);
+  user-select:none
+}
+.canvas-zoom{height:100%}
+.canvas-zoom::before{content:"";height:16px;margin-inline:2px;border-inline-start:1px solid var(--line)}
+.canvas-zoom-bar .workspace-command{
+  min-width:var(--zoom-width);height:100%;padding:0;border:0;border-radius:7px;color:var(--secondary)
+}
+.canvas-zoom-bar .ui-icon{width:16px;height:16px;stroke-width:1.9}
+.canvas-zoom-bar #fit .ui-icon{stroke-width:1.65}
+/* The readout can be detached from the bar in a custom layout. Keep its slot stable. */
+#zoom-reset{width:46px;padding-inline:0;color:var(--head)}
+#zoom-read{font-size:12px;line-height:1;font-variant-numeric:tabular-nums}
+.canvas-zoom-bar .workspace-command:disabled{background:transparent}
+.canvas-zoom-bar .workspace-command:enabled:active,.canvas-zoom-bar #zoom-reset:is(:hover,:focus-visible){
+  background:var(--soft);color:var(--accent-ink)
+}
+@media(any-pointer:coarse){
+  #canvas-controls{--zoom-height:44px;--zoom-width:44px;--zoom-padding:0px}
+  .canvas-zoom-bar .ui-icon{width:18px;height:18px}
+  .canvas-zoom-bar #zoom-reset{min-width:54px}
+}
+@media(forced-colors:active){
+  .canvas-zoom-bar{outline:1px solid ButtonText}
+  .canvas-zoom-bar .workspace-command:disabled{color:GrayText;opacity:1}
+}
 /* html-viewer:end */
 .header-disclosure{position:relative}
 .header-disclosure>summary{list-style:none}
@@ -2038,7 +2053,6 @@ details.font-picker>summary{
 @media(pointer:coarse){.arrange-menu button,.arrange-menu button[data-quick]{min-height:44px;font-size:15px}}
 
 @media(max-width:720px){.workspace-command{padding-inline:6px}}
-@media(max-width:430px){#zoom-read{min-width:34px}}
 .phone-canvas-bar,#phone-history,#phone-canvas-safe-area,.main-tools .phone-quick-tools{display:none}
 .phone-canvas-bar,#phone-history,.phone-sheet{-webkit-tap-highlight-color:transparent}
 #workspace.windows-workspace[data-android]{
@@ -2864,20 +2878,19 @@ details.font-picker>summary{
 }
 .windows-workspace #canvas-controls{gap:var(--corner-gap)}
 .canvas-panel-toggle{display:flex;flex:none}
-.windows-workspace .canvas-panel-toggle>button{min-width:var(--corner-size)}
-.windows-workspace :is(#desktop-history,#canvas-navigation){
+#canvas-controls>.canvas-panel-toggle{--corner-size:var(--zoom-height);--toolbar-radius:10px}
+#canvas-controls>.canvas-panel-toggle>button{min-width:var(--corner-size)}
+.windows-workspace #desktop-history{
   display:flex;align-items:center;height:var(--corner-size);padding:var(--corner-padding);gap:2px;
   border-radius:var(--toolbar-radius);background:var(--surface);
   box-shadow:inset 0 0 0 1px var(--line),var(--toolbar-shadow)
 }
-.windows-workspace :is(#desktop-history,#canvas-navigation) :is(.workspace-command,.canvas-zoom){
-  height:100%;min-height:0;border:0;border-radius:calc(var(--toolbar-radius) - var(--corner-padding));box-shadow:none
-}
-.windows-workspace :is(#desktop-history,#canvas-navigation) .workspace-command{
+.windows-workspace #desktop-history .workspace-command{
+  height:100%;border:0;border-radius:calc(var(--toolbar-radius) - var(--corner-padding));
   min-width:calc(var(--corner-size) - 2 * var(--corner-padding));padding-inline:5px
 }
-.windows-workspace :is(#desktop-history,#canvas-navigation) .workspace-command:enabled:hover{background:var(--hover);color:var(--head)}
-.windows-workspace :is(#desktop-history,#canvas-navigation) .workspace-command:disabled{background:transparent;color:var(--secondary);cursor:default}
+.windows-workspace #desktop-history .workspace-command:enabled:hover{background:var(--hover);color:var(--head)}
+.windows-workspace #desktop-history .workspace-command:disabled{background:transparent;color:var(--secondary);cursor:default}
 .windows-workspace :is(#desktop-theme-toggle,#desktop-history,.canvas-panel-toggle) .ui-icon{width:18px;height:18px;stroke-width:1.75}
 #desktop-announcement-toggle .ui-icon{width:20px;height:20px;stroke-width:1.75}
 .windows-workspace :is(#desktop-theme-toggle,.canvas-panel-toggle>button):enabled:is(:hover,:focus-visible),
@@ -2900,7 +2913,6 @@ details.font-picker>summary{
 @media(any-pointer:coarse){
   .windows-workspace{--corner-size:44px;--corner-padding:0px}
   #viewport{--announcement-size:44px}
-  .windows-workspace #canvas-navigation{opacity:1}
 }
 #desktop-announcement{
   --panel-bottom:var(--above-dock,max(calc(var(--dock-bottom) + var(--dock-height) + 8px),calc(var(--announcement-bottom) + var(--announcement-size) + 8px)));
