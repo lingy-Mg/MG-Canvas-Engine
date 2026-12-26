@@ -2,7 +2,9 @@
 
 启动图标和菜单共用橙色笑脸。工具栏以亮橙底标出当前工具，打开的选项使用淡橙底。[界面与触控规范](Design.md#交互与布局)
 
-需要 Android 9 或更新版本和已更新的 Android System WebView。画板可以离线编辑。在不支持原生弹出菜单的 WebView 上，设置、公告与表格工具使用兼容菜单。手机在 WebView 144 及更新版本上使用边到边画布，顶部状态栏和底部系统导航仍然可见。较早的 WebView 会在系统安全区内显示画布。
+需要 Android 9 或更新版本和已更新的 Android System WebView。ARM64 手机和平板选择文件名以 `android-arm64.apk` 结尾的安装包。x86_64 模拟器和设备选择 `android-x86_64.apk`。两个包都支持离线编辑和手写字体。
+
+在不支持原生弹出菜单的 WebView 上，设置、公告与表格工具使用兼容菜单。手机在 WebView 144 及更新版本上使用边到边画布，顶部状态栏和底部系统导航仍然可见。较早的 WebView 会在系统安全区内显示画布。
 
 - 手机左上角的悬浮入口显示画板名称和保存状态。点「菜单」可查看编辑和导出操作，点「返回画板」或按安卓返回键可回到画布。窄屏可在菜单中查看完整标题和状态。
 - 手机底栏优先显示图形、便签、连接和脑图，隐藏后会补入其他已启用的工具。点「便签 → 无底色」即可写没有边框和背景的文字。「添加」中可以找到全部已启用的创作工具。可从左上角菜单打开「备注」。
@@ -42,13 +44,27 @@
 
 ```sh
 npm ci
-rustup target add aarch64-linux-android x86_64-linux-android
-npm run android:build -- --target aarch64 x86_64 -- --locked
+rustup target add aarch64-linux-android
+npm run android:build
 ```
 
-构建输出会打印 APK 的位置，通常位于 `src-tauri/gen/android/app/build/outputs/apk/universal/debug/`。生成的调试 APK 可用 `adb install -r <APK 路径>` 安装到已连接的 ARM64 设备或 x86_64 模拟器。需要 32 位设备时可加 `armv7` 构建目标，并先安装 `armv7-linux-androideabi` Rust 目标。
+默认只构建 ARM64 Release。需要 x86_64 模拟器包时，单独运行以下命令。
 
-Android 应用版本由 Gradle 从 `src-tauri/Cargo.toml` 的 `[package].version` 读取。正式标签构建会生成包含 ARM64 和 x86_64 的签名 APK。签名配置、分支试跑与下载文件名见[发版手册](Releasing.md#android-签名配置)。
+```sh
+rustup target add x86_64-linux-android
+npm run android:build:emulator
+```
+
+两条命令都启用 Release 优化，使用本机 Android 调试证书签名。构建结束时会打印 APK 路径。可用 `adb install -r <APK 路径>` 安装。覆盖旧版需要签名一致，签名不同时请先在旧版导出重要画板，卸载会移除应用内数据。
+
+| 设备 | 相对于 `src-tauri/gen/android/app/build/outputs/apk/` 的文件 |
+| --- | --- |
+| ARM64 手机、平板或模拟器 | `arm64/release/app-arm64-release.apk` |
+| x86_64 模拟器或设备 | `x86_64/release/app-x86_64-release.apk` |
+
+需要附加调试器时可执行 `npm run tauri -- android build --ci --debug --apk --split-per-abi --target aarch64 -- --locked`，按需将目标换成 `x86_64`。要构建 32 位 ARM 调试包，先安装 `armv7-linux-androideabi` Rust 目标，再将目标换成 `armv7`。
+
+Android 应用版本由 Gradle 从 `src-tauri/Cargo.toml` 的 `[package].version` 读取。正式标签构建会按架构生成两个 APK，并使用正式证书分别签名。本地试用包无法覆盖签名不同的正式版。签名配置、分支试跑与下载文件名见[发版手册](Releasing.md#android-签名配置)。
 
 ## 验证
 

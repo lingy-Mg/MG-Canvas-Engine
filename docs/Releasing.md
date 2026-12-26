@@ -1,11 +1,12 @@
 # Windows、Android 和 macOS 发版
 
-正式仓库是 `lingy-Mg/MG-Canvas-Engine`，默认分支是 `main`。三个平台共用 `src-tauri/Cargo.toml` 的 `[package].version`。推送 `vX.Y.Z` 标签后，[GitHub Actions 工作流](../.github/workflows/windows.yml) 并行构建以下三个包。全部验收通过后，发布作业再次核对标签指向和三个 SHA-256 校验值，将安装包及各自的 `.sha256` 文件放入同一条 Release。
+正式仓库是 `lingy-Mg/MG-Canvas-Engine`，默认分支是 `main`。三个平台共用 `src-tauri/Cargo.toml` 的 `[package].version`。推送 `vX.Y.Z` 标签后，[GitHub Actions 工作流](../.github/workflows/windows.yml) 并行构建以下四个包。全部验收通过后，发布作业再次核对标签指向和每个包的 SHA-256 校验值，将安装包及各自的 `.sha256` 文件放入同一条 Release。
 
 | 平台 | 下载文件 | 自动检查 |
 | --- | --- | --- |
 | Windows x64 | `Map-It-Out-X.Y.Z-windows-x64-setup.exe` | 安装、桌面 CLI 和 PNG 自检 |
-| Android 9 及以上 | `Map-It-Out-X.Y.Z-android-universal.apk` | ARM64 和 x86_64 原生库、包名、版本、对齐和签名 |
+| Android 9 及以上，ARM64 手机和平板 | `Map-It-Out-X.Y.Z-android-arm64.apk` | 仅含 arm64-v8a 原生库，核对包名、版本、对齐和签名 |
+| Android 9 及以上，x86_64 模拟器或设备 | `Map-It-Out-X.Y.Z-android-x86_64.apk` | 仅含 x86_64 原生库，核对包名、版本、对齐和签名 |
 | macOS | `Map-It-Out-X.Y.Z-macos-universal.dmg` | 只读挂载，检查应用签名、版本和 Apple 芯片、Intel 两种架构 |
 
 macOS 目前采用 [Tauri 临时签名](https://v2.tauri.app/distribute/sign/macos/#ad-hoc-signing)，未经 Apple 公证。首次打开时系统可能提示无法验证开发者。Mac 版使用本机副本和菜单导入、导出，Windows 专用 CLI、工程文件关联和共享功能不在 Mac 版验收范围内。
@@ -32,9 +33,9 @@ gh secret set ANDROID_KEY_ALIAS --body map-it-out --repo $repo
 gh secret set ANDROID_KEYSTORE_PASSWORD --repo $repo
 ```
 
-正式签名在独立作业中使用 [apksigner](https://developer.android.com/tools/apksigner) 完成。密钥缺失或签名失败会中止整次发布。补齐配置后可重跑失败作业。
+本地试用按[安卓构建与安装](Android.md#构建与安装)操作。正式构建直接调用 Tauri 的 `--split-per-abi`，由独立作业使用 [apksigner](https://developer.android.com/tools/apksigner) 为两个未签名 APK 签名。密钥缺失或任一包签名失败会中止整次发布。补齐配置后可重跑失败作业。
 
-如需提前试跑，在 Actions 中选择「Windows, Android & macOS → Run workflow」，选择分支。可下载 `android-universal` 和 `macos-universal` 产物。分支试跑使用一次性 Android 测试签名，不能覆盖安装正式版，也不会创建 Release。不要分发中间产物 `android-unsigned`。在标签上手动运行会按正式流程发布。
+如需提前试跑，在 Actions 中选择「Windows, Android & macOS → Run workflow」，选择分支。可下载 `android-apks` 和 `macos-universal` 产物。前者包含两个单架构安装包及各自的校验文件。分支试跑使用一次性 Android 测试签名，不能覆盖安装正式版，也不会创建 Release。不要分发中间产物 `android-unsigned`。在标签上手动运行会按正式流程发布。
 
 ## 版本号与本地打包
 

@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { parseRemoteRefs, validatePackageVersion } from "../scripts/publish.mjs";
+import { androidBuildArgs } from "../scripts/build-android.mjs";
 import { editAnnouncements, validateAnnouncements } from "../scripts/announcements.mjs";
 import announcements from "../app/announcements.json" with {type:"json"};
 
@@ -17,6 +18,48 @@ test("release versions fit Android version codes without overlapping the next mi
 });
 
 const bash = process.platform === "win32" ? join(process.env.ProgramFiles ?? "C:\\Program Files", "Git", "bin", "bash.exe") : "/bin/bash";
+const workflow = readFileSync(new URL("../.github/workflows/windows.yml", import.meta.url), "utf8").replaceAll("\r\n", "\n");
+
+test("local Android builds select one release ABI and keep local signing out of CI", () => {
+  const scripts = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).scripts;
+  for (const [command, target] of [["android:build", "aarch64"], ["android:build:emulator", "x86_64"]]) {
+    assert.equal(scripts[command], "node scripts/build-android.mjs " + target);
+    assert.deepEqual(androidBuildArgs(target),
+      ["android", "build", "--ci", "--apk", "--split-per-abi", "--target", target, "--", "--locked"]);
+  }
+  assert.throws(() => androidBuildArgs("aarch64 x86_64"));
+  assert.match(workflow, /npm run tauri -- android build --ci --apk --split-per-abi --target aarch64 x86_64 -- --locked/);
+  assert.doesNotMatch(workflow, /MG_CANVAS_LOCAL_APK|npm run android:build|android-universal/);
+});
+
+test("the signing job rejects mixed architectures, swapped APKs and debuggable builds", {skip: !existsSync(bash)}, () => {
+  const check = workflow.split("\n  sign-android:\n")[1].split('echo "$tools" >>')[0];
+  const script = check.slice(check.indexOf("for arch in ")).replaceAll('"$tools/aapt"', "aapt").replaceAll('"$tools/zipalign"', "zipalign");
+  const run = (arm: string, x86: string, extra = "") => spawnSync(bash, ["--noprofile", "--norc", "-eo", "pipefail"], {
+    encoding:"utf8",
+    input: `GITHUB_REF_TYPE=tag
+VERSION=1.2.3
+zipalign() { :; }
+aapt() {
+  echo "package: name='app.mgcanvas.desktop' versionCode='1002003' versionName='1.2.3'"
+  case "$3" in
+    unsigned-arm64.apk) echo "native-code: ${arm}" ;;
+    unsigned-x86_64.apk) echo "native-code: ${x86}" ;;
+    *) exit 1 ;;
+  esac
+  echo "${extra}"
+}
+${script}
+`
+  });
+  const ok = run("'arm64-v8a'", "'x86_64'");
+  assert.equal(ok.status, 0, ok.stderr);
+  assert.notEqual(run("'arm64-v8a' 'x86_64'", "'x86_64'").status, 0);
+  assert.notEqual(run("'x86_64'", "'arm64-v8a'").status, 0);
+  assert.notEqual(run("'arm64-v8a'", "'arm64-v8a'").status, 0);
+  assert.notEqual(run("'arm64-v8a'", "'x86_64'", "application-debuggable").status, 0);
+});
+
 test("only the Windows installer requests the mgcanvas CLI binary and size profile", () => {
   const read = (name: string) => readFileSync(new URL("../" + name, import.meta.url), "utf8");
   assert.match(read("src-tauri/Cargo.toml"), /name = "mgcanvas"\s+path = "src\/bin\/mgcanvas.rs"\s+required-features = \["windows-cli"\]/);
@@ -27,14 +70,13 @@ test("only the Windows installer requests the mgcanvas CLI binary and size profi
   const profile = read("src-tauri/windows/release.toml");
   assert.match(profile, /\[profile\.release\]\s+opt-level = "s"\s+lto = "fat"\s+codegen-units = 1\s+strip = "symbols"/);
   assert.doesNotMatch(profile, /panic\s*=\s*"abort"/);
-  const mac = read(".github/workflows/windows.yml").match(/^ +npm run tauri -- build .*universal-apple-darwin.*$/m)?.[0] ?? "";
+  const mac = workflow.match(/^ +npm run tauri -- build .*universal-apple-darwin.*$/m)?.[0] ?? "";
   assert.match(mac, /--no-default-features/);
   assert.doesNotMatch(mac, /windows-cli|windows\/release\.toml/);
 });
 
-test("release job requires three matching packages and checksums before creating one release",
+test("release job requires both Android APKs and both desktop packages with matching checksums",
   {skip: !existsSync(bash)}, t => {
-    const workflow = readFileSync(new URL("../.github/workflows/windows.yml", import.meta.url), "utf8").replaceAll("\r\n", "\n");
     const publish = workflow.split("\n  publish:\n")[1];
     assert.doesNotMatch(workflow, /^\s*sdkmanager\s/m, "Ubuntu runners do not put sdkmanager on PATH");
     assert.match(workflow, /ANDROID_NDK_HOME/);
@@ -42,7 +84,7 @@ test("release job requires three matching packages and checksums before creating
     const script = publish.split("        run: |\n")[1].replace(/^          /gm, "");
     const cwd = mkdtempSync(join(tmpdir(), "mg-release-"));
     t.after(() => rmSync(cwd, {recursive:true, force:true}));
-    const files = ["windows-x64-setup.exe", "android-universal.apk", "macos-universal.dmg"]
+    const files = ["windows-x64-setup.exe", "android-arm64.apk", "android-x86_64.apk", "macos-universal.dmg"]
       .map(suffix => "Map-It-Out-1.2.3-" + suffix);
     const run = () => spawnSync(bash, ["--noprofile", "--norc", "-eo", "pipefail"], {
       cwd, encoding:"utf8",
@@ -61,13 +103,15 @@ ${script}`
     }
     const success = run();
     assert.equal(success.status, 0, success.stderr + success.stdout);
-    assert.deepEqual(success.stdout.split(/\r?\n/).slice(0, 10),
+    assert.deepEqual(success.stdout.split(/\r?\n/).slice(0, 4 + files.length * 2),
       ["release", "create", "v1.2.3", ...files.flatMap(file => [file, file + ".sha256"]), "--verify-tag"]);
-    writeFileSync(join(cwd, files[1]), "corrupt");
-    assert.notEqual(run().status, 0);
-    writeFileSync(join(cwd, files[1]), files[1]);
-    rmSync(join(cwd, files[2]));
-    assert.notEqual(run().status, 0);
+    for (const file of files) {
+      writeFileSync(join(cwd, file), "corrupt");
+      assert.notEqual(run().status, 0);
+      rmSync(join(cwd, file));
+      assert.notEqual(run().status, 0);
+      writeFileSync(join(cwd, file), file);
+    }
   });
 
 test("the offline announcement archive retains the earliest and recent desktop updates", () => {

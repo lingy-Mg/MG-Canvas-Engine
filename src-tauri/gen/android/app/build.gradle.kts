@@ -34,6 +34,10 @@ android {
             isMinifyEnabled = false
         }
         getByName("release") {
+            // Keep release optimizations and allow upgrades from this machine's debug APK.
+            if (providers.environmentVariable("MG_CANVAS_LOCAL_APK").orNull == "1") {
+                signingConfig = signingConfigs.getByName("debug")
+            }
             optimization {
                enable = true
             }
