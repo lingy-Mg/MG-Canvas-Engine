@@ -9244,8 +9244,13 @@ ui.on("project-print","click",async()=>{
       (await import("./interaction-workbench.ts")).printControls(editor,canvas):undefined;
     if(!current()||!canUseMindMapFile()||root.querySelector("dialog[open]"))return;
     const selection=selectionScene(doc,selectedIds,mask??hiddenIds,ranges,projector);
-    ui.printSource.set({title:currentBoardTitle(),theme:doc.theme,all:projector.all(),selection,view:printView,control,
-      query:area=>projector.query(area),asset:id=>vault.get(id),current,finish:()=>{
+    // Capture live timer faces once. Changing the crop or the page batch must
+    // not reset a paused clock or advance the time between sheets.
+    const scene=projector.all();
+    const faces=new Map(timers.paint(scene.filter(g=>doc.objects[g.id]?.kind==="timer")).map(g=>[g.id,g]));
+    const snapshot=(groups:readonly DrawGroup[])=>faces.size?groups.map(g=>faces.get(g.id)??g):groups;
+    ui.printSource.set({title:currentBoardTitle(),theme:doc.theme,all:snapshot(scene),selection:snapshot(selection),view:printView,control,
+      query:area=>snapshot(projector.query(area)),asset:id=>vault.get(id),current,finish:()=>{
         ui.printSource.set(undefined);
         if(!lifetime.signal.aborted)canvas.focus({preventScroll:true});
       }});

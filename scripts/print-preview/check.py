@@ -702,17 +702,20 @@ def svg_image(page, styled=False):
     resource = dict(id="icon", mime="image/svg+xml", pixelWidth=24, pixelHeight=24,
                     base64=base64.b64encode(source.encode()).decode())
     img = dict(id="logo", kind="image", assetId="icon", at=dict(x=0, y=0), width=650, height=650)
+    # The first placement is intentionally tiny. Both placements must use
+    # the resolution required for the large one, regardless of drawing order.
+    thumb = [dict(img,id="thumb",at=dict(x=200,y=710),width=30,height=30)] if styled else []
     load(page, dict(format="mg-canvas.project", version=3, title="SVG", id="diagram",
-                    objects=[card("Label", 0, 710), img], assets=[resource]))
+                    objects=[card("Label", 0, 710), *thumb, img], assets=[resource]))
     page.keyboard.press("Control+p")
     prefix = "styled-svg" if styled else "icon"
     color = pdf(page, prefix, 1, (210, 297))
     page.click("#print-style [value=mono]")
-    assert pdf(page, prefix+"-mono", 1, (210, 297), mono=True, images=int(styled)) == color
+    assert pdf(page, prefix+"-mono", 1, (210, 297), mono=True, images=2*int(styled)) == color
     assert "PPI" not in page.inner_text("#print-caption")
     if styled:
         with pymupdf.open(OUT / (prefix+"-mono.pdf")) as doc:
-            image = doc[0].get_image_info()[0]
+            image = max(doc[0].get_image_info(),key=lambda im:pymupdf.Rect(im["bbox"]).width)
             assert image["width"] * 72 / pymupdf.Rect(image["bbox"]).width > 290
 
 
@@ -979,6 +982,94 @@ def readable_tiles(page):
     assert page.locator(".print-sheet:not(.skip)").count() == 1
 
 
+def object_contrast(page):
+    # Check ink over text, a filled closed path, a pale logo, overlapping dark
+    # fills, and live vs. static timer faces on the same sheet as a section.
+    objects = [
+        dict(id="area",kind="section",title="打印检查",description="区域与对象",at=dict(x=0,y=0),width=960,height=560),
+        dict(id="clock",kind="timer",at=dict(x=30,y=82),seconds=300,audible=False),
+        dict(id="calc",kind="shape",at=dict(x=408,y=82),width=516,height=204,
+             content=dict(kind="calculator",title="预算",fontSize=18),label="人数 = 30\n人数 * 50"),
+        dict(id="label",kind="text",at=dict(x=418,y=328),text="重点内容",fontSize=26,width=300),
+        dict(id="dot",kind="ink",brushVersion=2,at=dict(x=826,y=344),baseWidth=3,
+             color="#ffe135",samples=[[0,0,.5]]),
+        dict(id="marker",kind="ink",brushVersion=2,at=dict(x=408,y=344),baseWidth=22,
+             color="#ffe135",samples=[[i*4,0,.5] for i in range(101)]),
+        dict(id="closed",kind="path",at=dict(x=428,y=396),vertices=[dict(x=0,y=80),dict(x=58,y=0),dict(x=116,y=80)],
+             closed=True,stroke="#4466bb",strokeWidth=2,fill="#aadaff"),
+        dict(card("状态",606,398),id="state",shape="diamond",height=114,fill="#172965",stroke="#446699"),
+    ]
+    for i, brush in enumerate(range(4,9)):
+        objects.append(dict(id=f"pen{i}",kind="ink",brushVersion=brush,at=dict(x=806,y=397+i*30),baseWidth=8,
+                            color="#428792",samples=[[0,0,.4],[20,3,.6],[50,18,.8],[85,2,.6],[110,5,.3]]))
+    assets = []
+    for i, art in enumerate(['<path fill="#fff799" d="M0 0H100L50 100Z"/>',
+                             '<rect width="100" height="100" fill="#18348a"/><circle cx="50" cy="50" r="30" fill="#13682b"/><path d="M36 50H64" fill="none" stroke="#641712" stroke-width="5"/>']):
+        source = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="100" height="100">'+art+'</svg>'
+        key = f"icon{i}"
+        assets.append(dict(id=key,mime="image/svg+xml",pixelWidth=100,pixelHeight=100,base64=base64.b64encode(source.encode()).decode()))
+        objects.append(dict(id=f"img{i}",kind="image",assetId=key,at=dict(x=60+i*160,y=392),width=116,height=116))
+    load(page, dict(format="mg-canvas.project",version=3,id="objects",objects=objects,assets=assets))
+    page.keyboard.press("Control+p")
+    color = pdf(page,"objects",1)
+    page.click("#print-style [value=mono]")
+    assert pdf(page,"objects-mono",1,mono=True)==color
+    assert all(label in color[0][0] for label in ("打印检查","区域与对象","预算","1,500","重点内容","05:00","状态"))
+    assert page.locator("#print-pages [data-paper-role=active] .paper-dark").count() == 2
+    with pymupdf.open(OUT / "objects-mono.pdf") as doc:
+        sheet = doc[0]
+        frame = next(p["rect"] for p in sheet.get_drawings() if p["color"])
+        unit = frame.width/960
+        def sample(x,y,w,h):
+            left, top = frame.x0+x*unit, frame.y0+y*unit
+            return sheet.get_pixmap(matrix=pymupdf.Matrix(5,5), colorspace=pymupdf.csGRAY,
+                                    clip=pymupdf.Rect(left,top,left+w*unit,top+h*unit)).samples
+        assert max(sample(105,420,20,16)) < 10  # pale triangle is now ink
+        assert min(sample(187,417,10,10)) > 245
+        assert max(sample(269,405,12,27)) > 235 and min(sample(269,405,12,27)) < 20
+        assert max(sample(269,438,12,21)) > 235 and min(sample(269,438,12,21)) < 20
+        assert min(sample(823,341,6,6)) < 20  # a single tap cannot fall between hatch lines
+        stripe = sample(600,338,120,10)
+        assert .015 < sum(v<150 for v in stripe)/len(stripe) < .18
+        for i in range(5):
+            assert min(sample(810,397+i*30,104,24)) < 80
+    page.click("#print-style [value=color]")
+    assert pdf(page,"objects-back",1)==color
+
+
+def timer_state(page):
+    load(page, dict(format="mg-canvas.project",version=3,id="round",objects=[
+        dict(id="clock",kind="timer",at=dict(x=0,y=0),seconds=300,audible=False),
+        card("Clock",380,0)]))
+    camera = page.evaluate("async()=>(await mgCanvasTools.callTool('canvas_read',{})).structuredContent.viewport")
+    canvas = page.locator("#canvas")
+    def point(x,y):
+        canvas.click(position=dict(x=camera["offset"]["x"]+x*camera["zoom"],y=camera["offset"]["y"]+y*camera["zoom"]))
+    point(24,24)
+    def action(command):
+        el = page.locator(f'.timer-controls [data-timer-action="{command}"]')
+        b = el.bounding_box()
+        page.mouse.click(b["x"]+b["width"]/2,b["y"]+b["height"]/2)
+    action("start")
+    action("less")
+    action("pause")
+    digits=page.locator('.timer-controls [role="timer"]').inner_text()
+    assert digits != "05:00"
+    page.keyboard.press("Escape")
+    page.keyboard.press("Control+p")
+    ready(page)
+    color = pdf(page,"timer",1)
+    assert digits in color[0][0] and "已暂停" in color[0][0] and "继续" in color[0][0]
+    page.click("#print-style [value=mono]")
+    assert pdf(page,"timer-mono",1,mono=True)==color
+    page.click("#print-mode [value=tiles]")
+    page.select_option("#print-ratio",label="100%")
+    ready(page)
+    assert digits in page.inner_text("#print-pages")
+    progress = page.locator('#print-pages [data-paper-role=value] rect[height="5"]')
+    assert progress.count()==1 and progress.evaluate("e=>getComputedStyle(e).fill")== "rgb(0, 0, 0)"
+
+
 def agenda(page, calendar=False):
     source = dict(format="mg-canvas.project",version=3,id="calendar",
                   objects=[dict(kind="calendar",id="month",at=dict(x=0,y=0),month="2026-12",
@@ -994,9 +1085,17 @@ def agenda(page, calendar=False):
     assert ("场地踏勘" if calendar else "空间设计") in color[0][0]
     page.click("#print-style [value=mono]")
     assert pdf(page,name+"-mono",1,mono=True) == color
+    assert page.locator("#print-pages .mono-weekend:visible").count() >= 2
     if calendar:
         assert page.locator('#print-pages [data-paper-role=grid] rect.paper-ink').count()>=10
     else:
+        guides=page.locator('#print-pages [data-paper-role=guide] .paper-stroke')
+        assert guides.count()>10 and guides.evaluate_all("es=>es.every(e=>getComputedStyle(e).strokeDasharray!=='none')")
+        captions=page.locator('#print-pages [data-paper-role=caption] text')
+        assert captions.count()>4 and captions.evaluate_all("""es=>es.every(el=>{
+            const r=el.previousElementSibling,b=el.getBoundingClientRect(),p=r.getBoundingClientRect();
+            return getComputedStyle(r).fill==="rgb(255, 255, 255)" && p.left<=b.left && p.right>=b.right;
+        })""")
         values=page.locator('#print-pages [data-paper-role=value] rect')
         assert values.count()>4 and values.evaluate_all("es=>es.every(e=>getComputedStyle(e).fill==='rgb(0, 0, 0)')")
 
@@ -1146,7 +1245,7 @@ if __name__ == "__main__":
                 for case in (architecture, sparse, dense, diagonal, viewport, huge_crop, crop_navigation, cell_marks, rotated_table,
                              rotated_image, partial(rotated_image, with_label=True), transparent,
                              mixed, direct_image, pictures, placement, detail_samples, controls, control_styles, readable_tiles, seam_type,
-                             agenda, partial(agenda, calendar=True), svg_image, partial(svg_image, styled=True)):
+                             object_contrast, timer_state, agenda, partial(agenda, calendar=True), svg_image, partial(svg_image, styled=True)):
                     with browser.new_context(viewport=VIEWPORT) as context:
                         exercise(context, address, case)
                 with browser.new_context(viewport=VIEWPORT) as context:

@@ -7,8 +7,15 @@ const nativeMm=25.4/96;
 // Ordered black dots retain midtone detail in photos. Anchor the screen
 // to the source image, independent of page position, batch and strip size.
 const dots=[0,8,2,10,12,4,14,6,3,11,1,9,15,7,13,5];
+// Saturated yellow and blue should not vanish against pure white or black.
+// Keep neutrals neutral and reserve the ends of the screen for near-paper
+// white and near-solid black.
+export function printLightness(r:number,g:number,b:number){
+  const luma=(54*r+183*g+19*b+128)>>8;
+  return Math.round((luma*6+Math.min(r,g,b)+Math.max(r,g,b))/8);
+}
 export function printDot(light:number,x:number,y:number){
-  return light<45+12*dots[(y&3)*4+(x&3)]?0:255;
+  return light<8+16*dots[(y&3)*4+(x&3)]?0:255;
 }
 
 // When reducing a drawing, retain some of the difference between heavy and

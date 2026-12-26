@@ -46,7 +46,7 @@ function reinforceRule(rule:SVGRectElement,mm:number){
 }
 
 // Apply to detached SVG copies, leaving scene items and clipboard exports intact.
-export function preparePaper(svg:SVGSVGElement,mmPerUnit:number,enhance=false){
+export function preparePaper(svg:SVGSVGElement,mmPerUnit:number,enhance=false,prefix="paper-"){
   svg.setAttribute("text-rendering","geometricPrecision");
   svg.querySelector(":scope > rect")?.setAttribute("fill",white);
   for(const el of svg.querySelectorAll<SVGElement>("g [stroke],g [fill],g [color]")){
@@ -65,6 +65,21 @@ export function preparePaper(svg:SVGSVGElement,mmPerUnit:number,enhance=false){
       }
       continue;
     }
+    if(role==="weekend"&&el instanceof SVGRectElement){
+      // A border around the whole tinted column doubles the grid lines.
+      // Mark only its top edge, even on narrow daily Gantt columns.
+      el.classList.add("paper-fill");
+      const bar=document.createElementNS("http://www.w3.org/2000/svg","rect");
+      const w=el.width.baseVal.value,span=Math.min(w*.64,5/mm);
+      bar.setAttribute("x",String(el.x.baseVal.value+(w-span)/2));
+      bar.setAttribute("y",String(el.y.baseVal.value));
+      bar.setAttribute("width",String(span));
+      bar.setAttribute("height",String(.48/mm));
+      bar.setAttribute("fill",black);bar.classList.add("mono-weekend");
+      el.after(bar);
+      continue;
+    }
+    if(role==="guide"||role==="disabled")el.style.setProperty("--guide-dash",.28/mm+" "+.85/mm);
     if(role==="track"){
       el.classList.add("paper-track");
       el.style.setProperty("--track-dash",.35/mm+" "+.8/mm);
@@ -84,7 +99,7 @@ export function preparePaper(svg:SVGSVGElement,mmPerUnit:number,enhance=false){
     // replaced with white. Keep its original color view borderless.
     if(border&&width===0)el.setAttribute("stroke","none");
     if(visible(stroke)&&width>0||border){
-      const floor=frame||role==="grid" ? minimumLineMm : .25;
+      const floor=frame||role==="grid"||role==="guide" ? minimumLineMm : .25;
       // Formula paths have their own nested coordinate systems. Never apply
       // a world-space hairline directly to font outlines.
       const formula=el.closest("[data-paper-math]");
@@ -92,16 +107,52 @@ export function preparePaper(svg:SVGSVGElement,mmPerUnit:number,enhance=false){
       if(!formula){
         const weight=Math.max(adjusted,floor/mm);
         el.setAttribute("stroke-width",String(weight));
-        if(dark){
+        if(dark||role==="active"){
           el.classList.add("paper-dark");
-          el.style.setProperty("--mono-width",String(Math.max(weight,width*1.5,.4/mm)));
+          el.style.setProperty("--mono-width",String(Math.max(weight,width*1.5,(role==="active"?.55:.4)/mm)));
         }
       }
       el.classList.add("paper-stroke");
     }
   }
+  highlightHatching(svg,mmPerUnit,prefix);
   if(enhance)for(const rule of svg.querySelectorAll<SVGRectElement>("g[fill=currentColor] > rect:not([rx]),[data-paper-row] > rect"))
     reinforceRule(rule,mmPerUnit);
+}
+
+// A highlighter consists of many overlapping discs. Stroking each disc
+// obscures text. Clip a single vector hatch to the original ink instead.
+// Chrome can rasterize an SVG pattern at screen resolution when printing.
+function highlightHatching(svg:SVGSVGElement,mm:number,prefix:string){
+  const paths=svg.querySelectorAll<SVGPathElement>('[data-paper-role="highlight"] > path');
+  if(!paths.length)return;
+  const ns="http://www.w3.org/2000/svg",defs=document.createElementNS(ns,"defs");
+  const hatch=document.createElementNS(ns,"path");
+  hatch.id=prefix+"hatch";
+  const {x,y,width,height}=svg.viewBox.baseVal;
+  // Align both the diagonal and its 1 mm dash cycle in world coordinates
+  // so the same mark has matching ink in the overlap of adjacent tiles.
+  const period=1/(mm*Math.SQRT2),top=Math.floor(y/period)*period,span=height+(y-top);
+  const pitch=Math.max(2.8/mm,(width+span)/1800),start=Math.floor((x+top)/pitch);
+  const lines=[];
+  for(let i=0;i<=Math.ceil((width+span)/pitch)+1;i++){
+    lines.push(`M ${(start+i)*pitch-top} ${top} l ${-span} ${span}`);
+  }
+  hatch.setAttribute("d",lines.join(" "));
+  hatch.setAttribute("fill","none");hatch.setAttribute("stroke",black);
+  hatch.setAttribute("stroke-width",String(minimumLineMm/mm));
+  hatch.setAttribute("stroke-dasharray",.35/mm+" "+.65/mm);
+  defs.append(hatch);
+  paths.forEach((path,i)=>{
+    const clip=document.createElementNS(ns,"clipPath"),outline=document.createElementNS(ns,"path");
+    clip.id=prefix+"marker-"+i;
+    outline.setAttribute("d",path.getAttribute("d")!);clip.append(outline);defs.append(clip);
+    const use=document.createElementNS(ns,"use");
+    use.setAttribute("href","#"+hatch.id);
+    use.setAttribute("clip-path","url(#"+clip.id+")");
+    path.after(use);
+  });
+  svg.prepend(defs);
 }
 
 // Measure in the original local space, before rotation and before clipping to
@@ -157,6 +208,20 @@ export function fitPaperType(host:HTMLElement,mmPerUnit:number,enhance:boolean){
     });
   }
   for(const change of changes)change();
+
+  // Mask the timeline only under the final text, including the transform
+  // applied above. Painting an SVG stroke on glyphs would outline the type
+  // in the PDF and can make it impossible to search.
+  const captions=Array.from(host.querySelectorAll<SVGTextElement>('[data-paper-role="caption"] text'),
+    el=>({el,box:el.getBBox(),pad:.25/(mmPerUnit*localScale(el))}));
+  for(const {el,box,pad} of captions){
+    const bg=document.createElementNS("http://www.w3.org/2000/svg","rect");
+    bg.setAttribute("fill",white);
+    bg.setAttribute("x",String(box.x-pad));bg.setAttribute("y",String(box.y));
+    bg.setAttribute("width",String(box.width+2*pad));bg.setAttribute("height",String(box.height));
+    if(el.hasAttribute("transform"))bg.setAttribute("transform",el.getAttribute("transform")!);
+    el.before(bg);
+  }
 }
 
 // Get the smallest type on the actual crop. Ignore labels in the same group

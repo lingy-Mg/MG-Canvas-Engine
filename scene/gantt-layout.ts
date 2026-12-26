@@ -43,19 +43,19 @@ function draw(item:GanttObject,source:GanttObject|undefined,layout:ReturnType<ty
     for(let i=out.length-count;i<out.length;i++)out[i]={...out[i],editorOnly:true};
   }
   const pos=(x:number,y:number)=>({x:item.at.x+x*sx,y:item.at.y+y*sy});
-  function box(x:number,y:number,w:number,h:number,tone:Tone,radius=0,stroke?:Tone,shape:"rect"|"diamond"="rect",value=false){
+  function box(x:number,y:number,w:number,h:number,tone:Tone,radius=0,stroke?:Tone,shape:"rect"|"diamond"="rect",role?:Primitive["chartRole"]){
     if(w<=0||h<=0)return;
     out.push({kind:"box",box:{at:pos(x,y),width:w*sx,height:h*sy,rotation:0},shape,radius:radius*k,
       fill:tone[0],darkFill:tone[1],stroke:stroke?.[0]??"transparent",darkStroke:stroke?.[1],strokeWidth:stroke?k:0,
-      ...(value?{chartRole:"value" as const}:{})});
+      ...(role?{chartRole:role}:{})});
   }
-  const barFill=(x:number,y:number,w:number,h:number,tone:Tone,radius=0)=>box(x,y,w,h,tone,radius,undefined,"rect",true);
-  function text(x:number,y:number,label:string,size=13,tone:Tone=ink,weight=500,align:"left"|"center"|"right"="left",limit?:number){
-    out.push({kind:"text",at:pos(x,y),text:label,size:size*k,color:tone[0],darkColor:tone[1],weight,align,maxWidth:limit&&limit*sx});
+  const barFill=(x:number,y:number,w:number,h:number,tone:Tone,radius=0)=>box(x,y,w,h,tone,radius,undefined,"rect","value");
+  function text(x:number,y:number,label:string,size=13,tone:Tone=ink,weight=500,align:"left"|"center"|"right"="left",limit?:number,caption=false){
+    out.push({kind:"text",at:pos(x,y),text:label,size:size*k,color:tone[0],darkColor:tone[1],weight,align,maxWidth:limit&&limit*sx,...(caption?{chartRole:"caption" as const}:{})});
   }
   function line(points:number[][],tone:Tone=light,weight=1){
     out.push({kind:"path",points:points.map(([x,y])=>pos(x,y)),width:weight*k,color:tone[0],darkColor:tone[1],
-      ...(tone===light||tone===border?{chartRole:"grid" as const}:{})});
+      ...(tone===light?{chartRole:"guide" as const}:tone===border?{chartRole:"grid" as const}:{})});
   }
   const short=(value:string,n:number)=>{
     const full=value.replace(/[\n\r\t]/gu," "),start=graphemePrefix(full,n);
@@ -89,7 +89,7 @@ function draw(item:GanttObject,source:GanttObject|undefined,layout:ReturnType<ty
   for(const tick of ticks){
     const a=at(tick.day),w=at(tick.end)-a;
     const now=tick.day<=today&&tick.end>today;
-    if(tick.weekend)box(a,82,w,bottom-82,["#f6f8fb","#202c3d"]);
+    if(tick.weekend)box(a,82,w,bottom-82,["#f6f8fb","#202c3d"],0,undefined,"rect","weekend");
     if(now&&axis.zoom>=20)box(a,82,w,26,["#dbe9ff","#314d77"]);
     const label=tick.end-tick.day===1?tick.label.split(" ")[0]:tick.label;
     if(w>=label.length*6+3)text(a+w/2,95,label,12,now?accent:muted,now?700:500,"center",w-2);
@@ -147,7 +147,7 @@ function draw(item:GanttObject,source:GanttObject|undefined,layout:ReturnType<ty
     const y=yAt(i),{x,width:w,milestone}=bar,n=r.branch%branchColors.length;
     const tone=[branchColors[n],darkBars[n]],fill=[paleBars[n],dimBars[n]],edge=r.conflicts.length?alert:tone;
     if(compact){box(x,y-10,w,20,tone);continue;}
-    if(milestone)box(x,y-8,16,16,tone,0,edge,"diamond",true);
+    if(milestone)box(x,y-8,16,16,tone,0,edge,"diamond","value");
     else if(r.summary){
       barFill(x,y-4,w,5,tone,2);barFill(x,y-2,4,8,tone,1);barFill(x+w-4,y-2,4,8,tone,1);
     }else{
@@ -160,12 +160,12 @@ function draw(item:GanttObject,source:GanttObject|undefined,layout:ReturnType<ty
       }
     }
     const caption=short(r.topic.text,10),need=caption.length*12;
-    if(!r.summary&&x+w+need+12<right)text(x+w+8,y,caption,12,muted,500,"left",right-x-w-10);
-    else if(!r.summary&&!r.topic.task?.predecessors?.length&&x-left>need+12)text(x-8,y,caption,12,muted,500,"right",x-left-10);
+    if(!r.summary&&x+w+need+12<right)text(x+w+8,y,caption,12,muted,500,"left",right-x-w-10,true);
+    else if(!r.summary&&!r.topic.task?.predecessors?.length&&x-left>need+12)text(x-8,y,caption,12,muted,500,"right",x-left-10,true);
   }
   line([[0,bottom],[width,bottom]],border);
   text(18,bottom+22,"＋  新增任务",14,accent,600);controls(1);
-  box(219,bottom+16,12,12,muted,0,undefined,"diamond",true);text(238,bottom+22,"里程碑",12,muted);
+  box(219,bottom+16,12,12,muted,0,undefined,"diamond","value");text(238,bottom+22,"里程碑",12,muted);
   barFill(311,bottom+19,21,3,muted);barFill(311,bottom+19,3,7,muted);barFill(329,bottom+19,3,7,muted);
   text(340,bottom+22,"汇总",12,muted);
   text(left+4,bottom+22,plan.rows.length?"拖动任务条改期    ·    拖两端调工期    ·    空白处拖出排期":"暂无任务，点「新增任务」开始排期",12,muted,500,"left",width-left-218);controls(1);

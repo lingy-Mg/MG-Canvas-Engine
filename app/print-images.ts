@@ -1,24 +1,24 @@
 import {isImageAsset,type ImageAsset} from "../core/document.ts";
 import {inspectImage,type AssetPayload} from "../features/image-assets.ts";
 import {tr} from "./i18n.ts";
-import {printDot} from "../features/print-detail.ts";
+import {printDot,printLightness} from "../features/print-detail.ts";
 
 export type ReadPrintAsset=(id:string)=>AssetPayload|undefined;
-type Resource={meta:ImageAsset;url:string};
+type Resource={meta:ImageAsset;url:string;sampleScale?:number};
 
-const lightness=(r:number,g:number,b:number)=>(54*r+183*g+19*b+128)>>8;
 const staticElements=new Set(["svg","g","defs","title","desc","path","rect","ellipse","circle","line","polygon",
   "polyline","text","tspan","textPath","symbol","use","clipPath","marker","pattern"]);
 
 // Keep icons and diagrams as isolated SVG images. Never insert imported markup
 // into the workspace. Complex styles are resolved in an isolated image.
-function monoVector(bytes:Uint8Array):Blob|undefined{
+function monoVector(bytes:Uint8Array,widthMm:number,heightMm:number):Blob|undefined{
   if(bytes.length>2_000_000)return;
   const source=new TextDecoder().decode(bytes);
   if(/<!DOCTYPE|<\?xml-stylesheet|\u0000/i.test(source))return;
   const doc=new DOMParser().parseFromString(source,"image/svg+xml");
   if(doc.documentElement.localName!=="svg")return;
-  const paints=new Map<string,string>();
+  const paints=new Map<string,{light:number;alpha:number}>();
+  const attributes:{el:Element;key:string;value:string}[]=[];
   const pixel=document.createElement("canvas");pixel.width=pixel.height=1;
   const ctx=pixel.getContext("2d",{willReadFrequently:true});
   if(!ctx)return;
@@ -27,15 +27,69 @@ function monoVector(bytes:Uint8Array):Blob|undefined{
     for(const key of ["fill","stroke","color","stop-color","text-decoration-color"]){
       const value=el.getAttribute(key)?.trim();
       if(!value||/^(none|currentColor|inherit|url\(#[\w.-]+\))$/i.test(value))continue;
-      let replacement=paints.get(value);
-      if(!replacement){
+      if(!paints.has(value)){
         if(!/^(#[\da-f]{3,8}|[a-z]+|(?:rgba?|hsla?)\([\d.,%+\-/\s]+\))$/i.test(value)||!CSS.supports("color",value))return;
         ctx.clearRect(0,0,1,1);ctx.fillStyle=value;ctx.fillRect(0,0,1,1);
-        const [r,g,b,a]=ctx.getImageData(0,0,1,1).data,v=lightness(r,g,b)<175?0:255;
-        replacement=`rgba(${v},${v},${v},${a/255})`;paints.set(value,replacement);
+        const [r,g,b,a]=ctx.getImageData(0,0,1,1).data;
+        paints.set(value,{light:printLightness(r,g,b),alpha:a/255});
       }
-      el.setAttribute(key,replacement);
+      attributes.push({el,key,value});
     }
+  }
+
+  // Inspect the palette before assigning black/white. A lone yellow or
+  // white symbol on transparent paper needs ink, even at high lightness.
+  const root=doc.querySelector("svg")!;
+  const view=root.viewBox.baseVal;
+  const w=view.width||root.width.baseVal.value,h=view.height||root.height.baseVal.value;
+  const edge=Math.min(Math.min(w,h)*.025,.45*Math.max(w/widthMm,h/heightMm));
+  const shapes=Array.from(root.querySelectorAll("rect,circle,ellipse,polygon,path,polyline,line,text"));
+  const inherited=(el:Element,key:string)=>el.closest("["+key+"]")?.getAttribute(key)?.trim()??(key==="fill"?"black":"none");
+  const implicit=shapes.some(el=>el.localName!=="line"&&!el.closest("[fill]"));
+  const palette=[...paints.values()].filter(p=>p.alpha);
+  // When a whole icon falls on one side of the normal threshold, use
+  // its own range so that e.g. a green check on navy stays distinct.
+  let low=implicit?0:255,high=0;
+  for(const p of palette){low=Math.min(low,p.light);high=Math.max(high,p.light);}
+  const flatLight=low>=175;
+  const split=(high<175||flatLight)&&high-low>=12?(high+low)/2:175;
+  const dark=palette.filter(p=>p.light<split).length+Number(implicit);
+  const multiple=palette.length+Number(implicit)>1;
+  const hasBackdrop=shapes.some(el=>el.localName!=="line"&&inherited(el,"fill")!=="none");
+  for(const {el,key,value} of attributes){
+    const {light,alpha}=paints.get(value)!;
+    const v=light<split||flatLight&&(palette.length===1||key==="stroke"||!hasBackdrop)?0:255;
+    el.setAttribute(key,`rgba(${v},${v},${v},${alpha})`);
+  }
+
+  // Adjacent hues in the same band would become one solid block. Give
+  // flat filled shapes a fine opposite edge behind the original geometry.
+  // Leave clips and reusable definitions alone.
+  if(edge>0&&multiple)for(const el of shapes){
+    if(el.closest("defs,clipPath,pattern,marker,symbol"))continue;
+    const stroke=inherited(el,"stroke");
+    if(stroke!=="none"){
+      // For strokes over a like-coloured background, keep the centre line
+      // intact and separate it from the fill with a narrow opposite halo.
+      if(!hasBackdrop||!el.matches("path,polyline,polygon,line,circle,ellipse,rect"))continue;
+      const white=stroke==="rgba(255,255,255,1)";
+      if(!white&&(dark<=1||stroke!=="rgba(0,0,0,1)"))continue;
+      const width=Number(el.closest("[stroke-width]")?.getAttribute("stroke-width")??1);
+      if(!(width>0))continue;
+      const halo=el.cloneNode(false) as Element;
+      halo.removeAttribute("id");halo.setAttribute("fill","none");
+      halo.setAttribute("stroke",white?"black":"white");
+      halo.setAttribute("stroke-width",String(width+edge));
+      el.before(halo);
+      continue;
+    }
+    const fill=inherited(el,"fill");
+    const white=fill==="rgba(255,255,255,1)";
+    if(!white&&(dark<=1||fill!=="rgba(0,0,0,1)"&&fill!=="black"))continue;
+    el.setAttribute("stroke",white?"black":"white");
+    el.setAttribute("stroke-width",String(edge));
+    el.setAttribute("stroke-linejoin","round");
+    el.setAttribute("paint-order","stroke fill");
   }
   return new Blob([new XMLSerializer().serializeToString(doc.documentElement)],{type:"image/svg+xml"});
 }
@@ -61,7 +115,7 @@ async function snapshot(blob:Blob,mono:boolean,signal:AbortSignal,size?:{width:n
       for(let y=0;y<h;y+=128){
         const strip=ctx.getImageData(0,y,w,Math.min(128,h-y)),p=strip.data;
         for(let i=0;i<p.length;i+=4){
-          const light=lightness(p[i],p[i+1],p[i+2]),index=i/4;
+          const light=printLightness(p[i],p[i+1],p[i+2]),index=i/4;
           p[i]=p[i+1]=p[i+2]=printDot(light,index%w,y+Math.floor(index/w));
         }
         ctx.putImageData(strip,0,y);
@@ -83,11 +137,17 @@ async function snapshot(blob:Blob,mono:boolean,signal:AbortSignal,size?:{width:n
 export class PrintImages{
   private resources=new Map<string,Resource>();
   private pixels=0;
+  private previousUrls:string[]=[];
   private read:ReadPrintAsset;
   constructor(read:ReadPrintAsset){this.read=read;}
   async get(id:string,mono:boolean,signal:AbortSignal,widthMm:number,heightMm:number):Promise<Resource>{
     const key=(mono?"mono:":"color:")+id,cached=this.resources.get(key);
-    if(cached)return cached;
+    // A styled SVG may be reused as both a thumbnail and a large diagram.
+    // Only sampled images need upgrading. Earlier pages keep their own URL.
+    const scaleFor=(w:number,h:number)=>Math.min(8192/Math.max(w,h),Math.sqrt(16_000_000/(w*h)),
+      Math.max(1,300/25.4*Math.max(widthMm/w,heightMm/h)));
+    if(cached&&(!cached.sampleScale||cached.sampleScale>=scaleFor(cached.meta.pixelWidth,cached.meta.pixelHeight)))return cached;
+    let sampleScale:number|undefined;
     const data=this.read(id);
     if(!data||!isImageAsset(data.meta))throw Error(tr("找不到所选图片的原始数据。"));
     const {meta,bytes}=data;
@@ -98,15 +158,14 @@ export class PrintImages{
     };
     if(meta.mime==="image/svg+xml"){
       if(mono){
-        const vector=monoVector(bytes);
+        const vector=!cached&&monoVector(bytes,widthMm,heightMm);
         if(vector)blob=vector;
         else{
           // Only this image needs sampling. Aim for 300 dpi at the paper
           // size and bound memory even when a poster spans thousands of tiles.
           const w=meta.pixelWidth,h=meta.pixelHeight;
-          const scale=Math.min(8192/Math.max(w,h),Math.sqrt(16_000_000/(w*h)),
-            Math.max(1,300/25.4*Math.max(widthMm/w,heightMm/h)));
-          const size={width:Math.ceil(w*scale),height:Math.ceil(h*scale)};
+          sampleScale=scaleFor(w,h);
+          const size={width:Math.ceil(w*sampleScale),height:Math.ceil(h*sampleScale)};
           reserve(size.width*size.height);
           blob=await snapshot(blob,true,signal,size);
         }
@@ -116,12 +175,15 @@ export class PrintImages{
       if(mono||inspectImage(bytes).animated)blob=await snapshot(blob,mono,signal);
     }
     signal.throwIfAborted();
-    const item={meta,url:URL.createObjectURL(blob)};
+    if(cached)this.previousUrls.push(cached.url);
+    const item={meta,url:URL.createObjectURL(blob),sampleScale};
     this.resources.set(key,item);
     return item;
   }
   release(){
     for(const {url} of this.resources.values())URL.revokeObjectURL(url);
+    for(const url of this.previousUrls)URL.revokeObjectURL(url);
+    this.previousUrls.length=0;
     this.resources.clear();
   }
 }

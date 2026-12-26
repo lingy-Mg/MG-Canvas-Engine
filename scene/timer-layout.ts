@@ -24,9 +24,9 @@ export function timerFace(timer:TimerObject,round?:Round,t=identity){
   const cx=width/2,cy=height/2;
   const x=(n:number)=>cx+(n-176)*scale,y=(n:number)=>cy+(n-132)*scale;
   const point=(a:number,b:number)=>({x:at.x+x(a),y:at.y+y(b)});
-  function box(a:number,b:number,w:number,h:number,r:number,fill:string[],border=fill){
+  function box(a:number,b:number,w:number,h:number,r:number,fill:string[],role?:Primitive["chartRole"]){
     items.push({kind:"box",shape:"rect",box:{at:point(a,b),width:w*scale,height:h*scale,rotation:0},radius:r*scale,
-      fill:fill[0],darkFill:fill[1],stroke:border[0],darkStroke:border[1],strokeWidth:border===fill?0:scale});
+      fill:fill[0],darkFill:fill[1],stroke:fill[0],darkStroke:fill[1],strokeWidth:0,...(role?{chartRole:role}:{})});
   }
   function text(label:string,a:number,b:number,size:number,color=ink,weight=600,maxWidth=308){
     items.push({kind:"text",at:point(a,b),text:label,size:size*scale,align:"center",weight,
@@ -38,7 +38,7 @@ export function timerFace(timer:TimerObject,round?:Round,t=identity){
   function button(command:TimerCommand,label:string,a:number,b:number,w:number,h:number,style:"main"|"normal"|"quiet"|"active"|"danger"|"disabled"="normal"){
     const fill=style==="main"?brand:style==="active"?soft:style==="quiet"?surface:well;
     if(style!=="disabled")target(command,label,a,b,w,h);
-    if(style!=="quiet")box(a,b,w,h,9,fill);
+    if(style!=="quiet")box(a,b,w,h,9,fill,style==="active"||style==="disabled"?style:undefined);
     text(label,a+w/2,b+h/2+1,h>40?16:14,style==="main"?black:style==="active"?accent:style==="danger"?danger:
       style==="disabled"?["#beb8b3","#79746e"]:style==="quiet"?muted:ink,style==="main"?700:600,w-10);
   }
@@ -48,7 +48,7 @@ export function timerFace(timer:TimerObject,round?:Round,t=identity){
   const face={at,width,height,rotation:0};
   items.push({kind:"box",box:face,shape:"rect",radius:18*scale,fill:surface[0],darkFill:surface[1],
     stroke:line[0],darkStroke:line[1],strokeWidth:1.5*scale});
-  for(const col of [20,26])for(const row of [28,34,40])box(col,row,2.8,2.8,1.4,muted);
+  for(const col of [20,26])for(const row of [28,34,40])box(col,row,2.8,2.8,1.4,muted,"value");
   if(!round){
     button("countdown",t("倒计时"),42,16,97,38,countdown?"active":"quiet");
     button("stopwatch",t("正计时"),141,16,98,38,countdown?"quiet":"active");
@@ -80,7 +80,7 @@ export function timerFace(timer:TimerObject,round?:Round,t=identity){
   }else{
     if(round.duration!==null){
       box(18,143,316,5,2.5,line);
-      box(18,143,316*(1-round.elapsed/round.duration),5,2.5,paused?muted:brand);
+      box(18,143,316*(1-round.elapsed/round.duration),5,2.5,paused?muted:brand,"value");
       button("less","− "+duration(minute),18,157,84,36,canAdjust(round,"less")?"normal":"disabled");
       text(t("共 ")+duration(round.duration),176,176,14,muted,500,132);
       button("more","+ "+duration(minute),250,157,84,36,canAdjust(round,"more")?"normal":"disabled");

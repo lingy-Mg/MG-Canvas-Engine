@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import {test} from "node:test";
 import {printPlan} from "../features/print-layout.ts";
-import {printDot,paperStroke,readablePercent,typeGrowth,typeRoom} from "../features/print-detail.ts";
+import {printDot,printLightness,paperStroke,readablePercent,typeGrowth,typeRoom} from "../features/print-detail.ts";
 import {paperPath,paperPrimitive} from "../app/print-artwork.ts";
 import {connectorArrows} from "../scene/connector-arrows.ts";
 import {adjustCrop,cropPoint,cropWindow,span} from "../features/print-crop.ts";
@@ -250,7 +250,11 @@ test("invalid regions, scales and paper geometry are rejected before pagination"
 
 test("monochrome photos retain detail using only black and white dots anchored to the original pixels",()=>{
   const tile=(light:number,offset=0)=>Array.from({length:16},(_,i)=>printDot(light,i%4,offset+Math.floor(i/4)));
-  assert.ok(tile(30).every(v=>v===0)&&tile(235).every(v=>v===255));
+  assert.ok(tile(0).every(v=>v===0)&&tile(255).every(v=>v===255));
+  for(const light of [30,235,printLightness(255,255,128),printLightness(0,0,180)]){
+    assert.deepEqual(new Set(tile(light)),new Set([0,255]));
+  }
+  assert.ok(printLightness(255,255,0)<220&&printLightness(0,0,255)>30);
   assert.deepEqual(new Set(tile(130)),new Set([0,255]));
   assert.deepEqual(tile(130),tile(130,128));
   assert.ok(tile(100).filter(Boolean).length<tile(180).filter(Boolean).length);

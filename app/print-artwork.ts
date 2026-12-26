@@ -33,7 +33,7 @@ type Line=Extract<Primitive,{kind:"path"}>;
 // Recompute the dashes and head/shaft join from the same reinforced width.
 // The route and the tips of the arrows remain at their original coordinates.
 export function paperPath(line:Line,mm:number):Line{
-  const width=paperStroke(line.width,mm,line.chartRole==="grid"?minimumLineMm:.25);
+  const width=paperStroke(line.width,mm,line.chartRole==="grid"||line.chartRole==="guide"?minimumLineMm:.25);
   if(width===line.width)return line;
   const arrows=line.arrow&&line.arrows?connectorArrows(line.points,width,line.arrow,line.arrowhead):line.arrows;
   return {...line,width,arrows};
@@ -99,6 +99,7 @@ export class PrintArtwork{
   async render(groups:Scene,clip:Rect,prefix:string,mmPerUnit:number,mono:boolean,signal:AbortSignal,enhance=false){
     const byGroup=new Map<DrawGroup,readonly Primitive[]>(),urls=new Map<string,string>();
     const controls:SVGForeignObjectElement[]=[];
+    const placements=new Map<string,{width:number;height:number}>();
     let ppi=Infinity,files=false;
     const excess=()=>Error(tr("此范围内容过多，请按比例拼页、减少每批页数或框选局部。"));
     if(groups.length>this.remaining)throw excess();
@@ -122,19 +123,24 @@ export class PrintArtwork{
         if(item.kind==="cardText")this.remaining-=item.layout.glyphs.length;
         if(item.kind==="ink")this.remaining-=Math.ceil(item.points.length/10);
         if(item.kind==="image"){
-          const {url,meta}=await this.images.get(item.assetId,mono,signal,mm*item.box.width,mm*item.box.height);
-          urls.set(item.assetId,url);
-          if(meta.mime!=="image/svg+xml")
-            ppi=Math.min(ppi,Math.min(meta.pixelWidth/item.box.width,meta.pixelHeight/item.box.height)*25.4/mm);
+          const previous=placements.get(item.assetId);
+          placements.set(item.assetId,{width:Math.max(previous?.width??0,mm*item.box.width),
+            height:Math.max(previous?.height??0,mm*item.box.height)});
         }
       }
       if(this.remaining<0)throw excess();
       byGroup.set(group,enhance?items.map(item=>paperPrimitive(item,mm)):items);
     }
+    for(const [id,{width,height}] of placements){
+      signal.throwIfAborted();
+      const {url,meta}=await this.images.get(id,mono,signal,width,height);
+      urls.set(id,url);
+      if(meta.mime!=="image/svg+xml")ppi=Math.min(ppi,25.4*Math.min(meta.pixelWidth/width,meta.pixelHeight/height));
+    }
     signal.throwIfAborted();
     const {min,max}=clip;
     const markup=renderSceneSvg(groups,this.source.title,min.x,min.y,max.x-min.x,max.y-min.y,
-      id=>urls.get(id)!,this.source.theme,{prefix,items:g=>byGroup.get(g)!});
+      id=>urls.get(id)!,this.source.theme,{prefix,mmPerUnit,items:g=>byGroup.get(g)!});
     const xml=new DOMParser().parseFromString(markup,"image/svg+xml");
     if(xml.querySelector("parsererror"))throw Error(tr("无法生成打印预览。"));
     const svg=document.importNode(xml.querySelector("svg")!,true);
@@ -143,7 +149,7 @@ export class PrintArtwork{
       const font=node.style.font;
       node.removeAttribute("style");node.style.font=font;
     }
-    preparePaper(svg,mmPerUnit,enhance);
+    preparePaper(svg,mmPerUnit,enhance,prefix);
     // The workbench paints native controls above the drawing layer. Keep
     // their own theme, corners and fills out of the generic paper restyling.
     for(const control of controls)svg.append(control);

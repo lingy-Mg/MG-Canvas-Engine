@@ -56,7 +56,7 @@ export type Bounds = Rect;
 type Underline="joined"|"left"|"right";
 // Preserve semantic roles when geometry is flattened for drawing and HTML.
 // No palette or typography decisions are stored on the board.
-export type ChartRole="grid"|"track"|"value";
+export type ChartRole="grid"|"track"|"value"|"guide"|"caption"|"weekend"|"active"|"disabled";
 export type Primitive = Readonly<{topicAlpha?:number;editorOnly?:true;topicDepth?:number;branch?:number;calendarTone?:import("./calendar-layout.ts").CalendarTone;chartRole?:ChartRole}>&(
   | Readonly<{kind:"cardText";box:CardObject;layout:CardLayout}>
   | Readonly<{kind:"tableGrid";box:Box;rowEdges:readonly number[];columnEdges:readonly number[];backgrounds:readonly {box:Box;color:string}[]}>

@@ -243,18 +243,28 @@ function penFrames(pen:DrawingPen,defs:string[]){
   };
 }
 
-type PrintSheet={prefix:string;items:(group:DrawGroup)=>readonly Primitive[]};
+type PrintSheet={prefix:string;mmPerUnit:number;items:(group:DrawGroup)=>readonly Primitive[]};
+
+function inkRole(ink:Extract<Primitive,{kind:"ink"}>,group:DrawGroup,mm:number){
+  if(!ink.highlighter)return "ink";
+  // A dot or hairline can lie entirely in a gap between hatch lines.
+  const {min,max}=group.bounds;
+  return Math.max(max.x-min.x,max.y-min.y)*mm<3||ink.points.every(p=>p.radius*mm<.3)?"ink":"highlight";
+}
 export function renderSceneSvg(scene:Scene,title:string,x:number,y:number,width:number,height:number,imageUrl?:(id:string)=>string,token="paper",sheet?:PrintSheet):string{
   const context=topicMeasureContext();
   if(!context)throw new Error("无法测量文字。");
   const markup:string[]=[],defs:string[]=[],labels=new NodeLabelPainter(),images=new Map<string,string>();
   const pencils=new Map<string,string>();
   function grain(color:string){
+    // Print the pressure layers as paths. A tiled screen texture causes
+    // Chromium to embed a page-sized, low-resolution bitmap in the PDF.
+    if(sheet)return svgText(color);
     const previous=pencils.get(color);
     if(previous)return previous;
     const tile=graphite(color);
     if(!tile||!("toDataURL" in tile))return svgText(color);
-    const id=(sheet?.prefix??"")+"paper-grain-"+pencils.size,fill="url(#"+id+")";
+    const id="paper-grain-"+pencils.size,fill="url(#"+id+")";
     const size=`width="${tile.width}" height="${tile.height}"`;
     defs.push(`<pattern id="${id}" patternUnits="userSpaceOnUse" ${size}><image ${size} href="${tile.toDataURL()}"/></pattern>`);
     pencils.set(color,fill);
@@ -271,8 +281,8 @@ export function renderSceneSvg(scene:Scene,title:string,x:number,y:number,width:
     for(const source of sheet?sheet.items(group):matrix?placement!.local.items:group.items){
     if(sheet&&source.editorOnly)continue;
     const item:PaintedItem=colors?paintedItem(colors,group.drawing!,source):source;
-    const role=sheet&&(source.kind==="box"||source.kind==="path")&&
-      (source.chartRole??(source.kind==="box"&&source.rule?"grid":undefined));
+    const role=sheet&&(source.chartRole??(source.kind==="box"&&source.rule?"grid":
+      source.kind==="ink"?inkRole(source,group,sheet.mmPerUnit):undefined));
     if(role)markup.push(`<g data-paper-role="${role}">`);
     if(item.kind==="box")markup.push(frame&&group.drawing?frame(item,group.drawing,group.id):svgBox(item));
     else if(item.kind==="path"){

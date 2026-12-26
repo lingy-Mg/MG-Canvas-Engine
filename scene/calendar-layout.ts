@@ -80,7 +80,9 @@ export function calendarLayout(item:CalendarObject){
       const tone=calendarTone==="sheet"?"paper":calendarTone==="done"?"weekend":calendarTone;
       items.push({kind:"box",calendarTone,...(calendarTone==="sheet"?{calendarHeader:head}:{}),box:{at:pos(x,y),width,height,rotation:0},shape:"rect",radius:radius*u,
         fill:ink??light[tone],darkFill:darkInk??dark[tone],stroke:border?light.edge:"transparent",darkStroke:border?dark.edge:"transparent",
-        strokeWidth:border?u:0,decoration:true,...(eventDot?{eventDot:true as const}:{}),...(tone==="edge"?{rule:true as const}:{})});
+        strokeWidth:border?u:0,decoration:true,...(eventDot?{eventDot:true as const}:{}),...(tone==="edge"?{rule:true as const}:{}),
+        ...(calendarTone==="weekend"?{chartRole:"weekend" as const}:
+          calendarTone==="accent"&&width<height?{chartRole:"value" as const}:{})});
     }
     type Caption=Extract<Primitive,{kind:"text"}>;
     function label(text:string,x:number,y:number,size:number,calendarTone:Paint|"heading"="ink",weight=500,align:"left"|"center"="left",maxWidth?:number,

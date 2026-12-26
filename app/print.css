@@ -178,7 +178,8 @@
   #print-picker .print-pick-header,#print-picker .print-map-tools {margin-bottom:6px}
   #print-source {margin:9px auto}
 }
-:is(#print-pages,#print-source) .mono-mark {display:none}
+:is(#print-pages,#print-source) :is(.mono-mark,.mono-weekend) {display:none}
+:is(#print-pages,#print-source).mono .mono-weekend {display:inline}
 :is(#print-pages,#print-source).mono.with-marks .mono-mark {display:inline}
 :is(#print-pages,#print-source).mono .paper-fill {fill:white}
 :is(#print-pages,#print-source).mono .paper-text {color:black}
@@ -187,7 +188,11 @@
 :is(#print-pages,#print-source).mono .paper-dark {stroke-width:var(--mono-width)}
 :is(#print-pages,#print-source).mono g[fill=currentColor]>rect[opacity] {opacity:1}
 :is(#print-pages,#print-source).mono g[fill=currentColor]>rect[rx][opacity] {fill:white}
-:is(#print-pages,#print-source).mono .paper-ink[opacity="0.4"] {opacity:1;stroke:black;fill:none}
+:is(#print-pages,#print-source).mono [data-paper-role=ink] path {opacity:1;fill:black}
+:is(#print-pages,#print-source) [data-paper-role=highlight] use,
+:is(#print-pages,#print-source).mono [data-paper-role=highlight] > path {display:none}
+:is(#print-pages,#print-source).mono [data-paper-role=highlight] use {display:inline}
+:is(#print-pages,#print-source).mono :is([data-paper-role=guide],[data-paper-role=disabled]) .paper-stroke {stroke-dasharray:var(--guide-dash);stroke-linecap:butt}
 :is(#print-pages,#print-source).mono .paper-track {stroke-dasharray:var(--track-dash);stroke-linecap:butt}
 @media screen and (max-width:800px) {
   #print-dialog main {display:block;height:auto}
