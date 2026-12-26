@@ -1,165 +1,214 @@
 /** Per-card arithmetic. Only earlier definitions are in scope. No script or host bindings. */
-export type CalculationToken=Readonly<{kind:"name"|"number"|"op"|"invalid"|"comment";text:string;at:number}>;
-export type CalculationIssue=Readonly<{kind:"missing"|"waiting"|"syntax"|"zero"|"range"|"depth";token?:CalculationToken}>;
+import {calendarDay} from "../core/calendar-date.ts";
+import {baseConversion,callFunction,constant,copyQuantity,displayQuantity,factorial} from "./calculator-math.ts";
+import {operation,scan,type CalculationToken} from "./calculator-syntax.ts";
+import {add,ArithmeticError,combineUnits,convert,exponent,finite,multiply,namedUnit,power,poweredUnit,scalar,superscript,withUnit,
+  type ArithmeticIssue,type Quantity,type Unit} from "./calculator-units.ts";
+export {formatCalculationLine,type CalculationToken} from "./calculator-syntax.ts";
+export {resultText} from "./calculator-math.ts";
+
+export type CalculationIssue=Readonly<{kind:"missing"|"waiting"|"syntax"|"depth"|ArithmeticIssue;token?:CalculationToken;detail?:string}>;
 export type CalculationRow=Readonly<{
   text:string;start:number;tokens:readonly CalculationToken[];name?:string;value?:number;
-  result?:string;issue?:CalculationIssue;
+  quantity?:Quantity;result?:string;issue?:CalculationIssue;
 }>;
 
-const operators:Record<string,string>={"×":"*","÷":"/","−":"-","＋":"+","－":"-","＊":"*","／":"/","（":"(","）":")","＝":"=","％":"%"};
-const times=/[xXｘＸ]/;
-function operation(token:CalculationToken|undefined){
-  if(token?.kind!=="op")return "";
-  return times.test(token.text)?"*":operators[token.text]??token.text;
-}
-function endsValue(token:CalculationToken|undefined){
-  return token?.kind==="number"||token?.kind==="name"||operation(token)===")"||operation(token)==="%";
-}
-function tokenize(text:string,source=text):CalculationToken[]{
-  const tokens:CalculationToken[]=[];
-  // Accept grouping only in threes. Keep the exact typed characters and UTF-16 offsets.
-  const pattern=/([#＃].*)|([\p{L}_][\p{L}\p{M}\p{N}_]*)|((?:[\d０-９]{1,3}(?:[,，][\d０-９]{3})+|[\d０-９]+)(?:[.．][\d０-９]*)?|[.．][\d０-９]+)|([()+\-*/%=×÷−＋－＊／（）％＝])|\S/gu;
-  for(const m of text.matchAll(pattern)){
-    tokens.push({text:source.slice(m.index,m.index+m[0].length),at:m.index,kind:m[1]?"comment":m[2]?"name":m[3]?"number":m[4]?"op":"invalid"});
-  }
-  return tokens;
-}
-// A typed x can be a variable, part of a name or multiplication. Only split a
-// compact name like aXb when its operands are known. An exact name wins.
-function scan(text:string,scope:ReadonlyMap<string,number|undefined>){
-  const tokens=tokenize(text);
-  if(!times.test(text))return tokens;
-  const operand=(s:string)=>scope.has(s)||/^[\d０-９]+$/.test(s);
-  let chars:string[]|undefined;
-  const mark=(at:number)=>{(chars??=text.split(""))[at]="×";};
-  for(const [i,token] of tokens.entries()){
-    if(token.kind!=="name"||!times.test(token.text))continue;
-    const word=token.text,next=tokens[i+1];
-    if(!i&&operation(next)==="=")continue;
-    const prev=tokens[i-1];
-    const leading=times.test(word[0])&&endsValue(prev)&&chars?.[prev.at+prev.text.length-1]!=="×";
-    if(!leading&&scope.has(word))continue;
-    const following=next?.kind==="name"||next?.kind==="number"||["(","+","-"].includes(operation(next));
-    const trailing=following&&times.test(word.at(-1)!)&&scope.has(word.slice(0,-1));
-    if(leading&&(word.length>1||following))mark(token.at);
-    if(trailing&&word.length>1)mark(token.at+word.length-1);
-    const from=Number(leading),body=word.slice(from,word.length-Number(trailing));
-    if(scope.has(body)||body.length<3)continue;
-    // A single-case separator can preserve the x in names such as maxXtaxRate.
-    for(const separator of [times,/[XＸ]/,/[xｘ]/]){
-      const parts=body.split(separator);
-      if(parts.length<2||!parts.every(operand))continue;
-      let at=token.at+from;
-      for(const part of parts.slice(0,-1)){at+=part.length;mark(at++);}
-      break;
-    }
-  }
-  // Lex again to keep decimals and grouped amounts intact (e.g. 3x1,200.50).
-  return chars?tokenize(chars.join(""),text):tokens;
-}
-
-/** Format a completed line only. Keep authored names, numbers and comments verbatim. */
-export function formatCalculationLine(row:CalculationRow){
-  if(row.issue?.kind==="syntax"||row.tokens.some(t=>t.kind==="invalid"))return row.text;
-  let result="",tight=false,previous:CalculationToken|undefined;
-  for(const token of row.tokens){
-    if(token.kind==="comment"){
-      if(!previous)return row.text;
-      const gap=row.text.slice(previous.at+previous.text.length,token.at);
-      return result+(gap||"  ")+token.text;
-    }
-    const op=operation(token);
-    const sign=(op==="+"||op==="-")&&!endsValue(previous);
-    if(previous&&!tight&&op!==")"&&op!=="%")result+=" ";
-    result+=op==="*"?"×":op==="/"?"÷":op==="-"?"−":op||token.text;
-    tight=sign||op==="(";
-    previous=token;
-  }
-  return previous?result:row.text;
-}
-const format=new Intl.NumberFormat("en-US",{maximumFractionDigits:2});
-export function resultText(value:number){
-  const text=format.format(value);
-  return text==="-0"?"0":text;
-}
-function line(text:string,start:number,scope:Map<string,number|undefined>):CalculationRow{
+const radices=new Map([["二进制",2],["八进制",8],["十进制",10],["十六进制",16]]);
+function line(text:string,start:number,scope:Map<string,Quantity|undefined>):CalculationRow{
   const tokens=scan(text,scope),row={text,start,tokens};
   const end=tokens.length-Number(tokens.at(-1)?.kind==="comment");
   if(!end)return row;
-  let i=0;
+  const name=tokens[0].kind==="name"&&operation(tokens[1])==="="?tokens[0].text:undefined;
+  const from=name?2:0;
+  let i=from,mark=tokens[0],science=false,literal=false;
   const op=()=>i<end?operation(tokens[i]):"";
-  const name=tokens[0].kind==="name"&&/^[=＝]$/.test(tokens[1]?.text)?tokens[0].text:undefined;
-  if(name)i=2;
-  // A literal assignment already displays its value in the input column.
-  const literal=!!name&&tokens[end-1].kind==="number"&&(end===3||end===4&&["+","-"].includes(op()));
+  const word=()=>i<end&&tokens[i].kind==="name"?tokens[i].text:"";
   function fail(kind:CalculationIssue["kind"],token=tokens[Math.min(i,end-1)]):never{
     throw {kind,token} satisfies CalculationIssue;
   }
-  function finite(n:number,token:CalculationToken){
-    if(!Number.isFinite(n))fail("range",token);
-    return n;
+  function check(depth:number){if(depth>64)fail("depth");}
+
+  // A unit follows a number or an explicit conversion. Elsewhere even a short
+  // unit symbol (m, s, g, ...) can be a local variable.
+  function unitPart():Unit{
+    const token=tokens[i],unit=namedUnit(word());
+    if(!unit)fail("unit");
+    mark=token;token.role=token.text==="°"&&tokens[i-1]?.role!=="conversion"?"postfix":"unit";i++;
+    let p=1;
+    if(tokens[i]?.kind==="power")p=exponent(tokens[i++].text);
+    else if(op()==="^"){
+      i++;
+      const negative=op()==="-";
+      if(negative||op()==="+")i++;
+      if(tokens[i]?.kind!=="number"||!/^[\d０-９]+$/.test(tokens[i].text))fail("power");
+      p=Number(tokens[i++].text.normalize("NFKC"))*(negative?-1:1);
+    }
+    if(p===1)return unit;
+    if(!Number.isInteger(p)||p===0||Math.abs(p)>64)fail("power",token);
+    return poweredUnit(unit,p,true)??fail("power",token);
   }
-  function atom(depth:number):number{
-    if(depth>64)fail("depth");
-    let sign=1;
-    while(op()==="+"||op()==="-"){if(op()==="-")sign=-sign;i++;}
+  function readUnit(target=false){
+    let unit=unitPart();
+    while((op()==="*"||op()==="/")&&tokens[i+1]?.kind==="name"&&namedUnit(tokens[i+1].text)){
+      const next=tokens[i+1],divide=op()==="/";
+      // Explicit arithmetic with a named variable wins over a spaced compound unit.
+      const joined=tokens[i].at+1===next.at&&["/","·","*"].includes(tokens[i].text);
+      if(!target&&(!joined&&scope.has(next.text)||operation(tokens[i+2])==="("))break;
+      tokens[i].role="join";tokens[i++].pretty=divide?"/":"·";
+      const part=unitPart();
+      unit=combineUnits(unit,part,divide,true)??fail("unit",next);
+    }
+    return unit;
+  }
+
+  function primary(depth:number):Quantity{
+    check(depth);
     if(i>=end)fail("syntax");
-    const token=tokens[i];
-    if(op()==="("){
-      i++;const n=sum(depth+1);
+    const token=tokens[i],operator=op();
+    if(operator==="("){
+      i++;
+      const q=sum(depth+1);
       if(op()!==")")fail("syntax");
-      i++;return sign*n;
+      i++;return q;
+    }
+    if(operator==="√"||operator==="∛"){
+      science=true;i++;
+      const q=primary(depth+1);
+      mark=token;return power(q,operator==="√"?0.5:1/3);
+    }
+    if(token.kind==="date"){
+      const n=calendarDay(token.text);
+      if(n===undefined)fail("date");
+      i++;literal=i===end&&i===from+1;
+      return {n,date:true};
     }
     if(token.kind==="number"){
-      i++;
-      const digits=token.text.normalize("NFKC").replaceAll(",","");
-      return sign*finite(Number(digits),token);
+      i++;mark=token;
+      const digits=token.text.normalize("NFKC").replaceAll(",","").replace("−","-");
+      const radix=/^0[xob]/i.test(digits);
+      const notation=!radix&&digits.match(/^(.+)[eE]([+-]?\d+)$/);
+      let n=finite(Number(digits));
+      if(radix&&!Number.isSafeInteger(n))fail("integer",token);
+      if(notation){
+        science=true;
+        if(n===0&&/[1-9]/.test(notation[1]))fail("range",token);
+        // Only expand a standalone number. In 1 / 2e3 the exponent belongs to the divisor.
+        const unit=namedUnit(word());
+        if((i===end||unit&&unit.offset===undefined)&&token===tokens[from]&&Number(notation[1])*10**Number(notation[2])===n)
+          token.pretty=notation[1]+" × 10"+superscript(+notation[2]);
+      }
+      const plain=!radix&&!notation&&(i===from+1||i===from+2&&["-","+"].includes(operation(tokens[from])));
+      const suffix=word();
+      if(suffix==="万"||suffix==="亿"||suffix==="折"){
+        tokens[i++].role="postfix";
+        if(suffix==="折"&&(n<0||n>100))fail("domain",token);
+        n=finite(n*(suffix==="万"?1e4:suffix==="亿"?1e8:n>10?0.01:0.1));
+      }
+      if(word()&&!namedUnit(word())&&word()!=="转"&&word()!=="to")fail("unit");
+      literal=plain&&(!suffix||!!namedUnit(suffix));
+      return {n};
     }
     if(token.kind!=="name")fail("syntax");
-    const value=scope.get(token.text);
-    if(value===undefined)fail(scope.has(token.text)?"waiting":"missing");
-    i++;return sign*value;
+    i++;
+    if(op()==="("){
+      token.role="fn";science=true;i++;
+      const args:Quantity[]=[];
+      if(op()!==")")for(;;){
+        args.push(sum(depth+1));
+        if(op()!==",")break;
+        i++;
+      }
+      if(op()!==")")fail("syntax");
+      i++;mark=token;
+      return callFunction(token.text,args);
+    }
+    if(scope.has(token.text)){
+      const q=scope.get(token.text);
+      if(!q)fail("waiting",token);
+      if(q.science)science=true;
+      return q;
+    }
+    const c=constant(token.text);
+    if(!c)fail("missing",token);
+    token.role="constant";science=true;
+    const symbol=token.text==="pi"?"π":token.text==="g0"?"g₀":token.text==="c0"?"c₀":"";
+    if(symbol&&!scope.has(symbol))token.pretty=symbol;
+    return c;
   }
-  // A postfix percentage is a ratio. It applies to a single operand or a parenthesized sum.
-  function factor(depth:number){
-    const value=atom(depth);
-    if(op()!=="%")return value;
-    i++;return value/100;
+
+  // Powers associate to the right and bind more tightly than the leading sign.
+  function factor(depth:number,allowUnit=true):Quantity{
+    check(depth);
+    let negative=false;
+    while(op()==="+"||op()==="-"){if(op()==="-")negative=!negative;i++;}
+    let q=primary(depth);
+    if(op()==="!"){mark=tokens[i++];q=factorial(q);science=true;literal=false;}
+    if(tokens[i]?.kind==="power"||op()==="^"){
+      const token=tokens[i++];
+      const p=token.kind==="power"?exponent(token.text):scalar(factor(depth+1,false));
+      mark=token;science=true;q=power(q,p);literal=false;
+    }
+    if(op()==="%"){i++;q=multiply(q,{n:100},true);literal=false;}
+    if(negative){
+      if(q.date)fail("date");
+      q={...q,n:-q.n};
+    }
+    // Bind the unit to the entire signed value, including -10 °C and 10^8 m/s.
+    if(allowUnit&&namedUnit(word())){
+      const unit=readUnit();
+      science=true;q=withUnit(scalar(q),unit);
+    }
+    if(i<end)literal=false;
+    return q;
   }
   function product(depth:number){
-    let n=factor(depth);
+    let q=factor(depth);
     while(op()==="*"||op()==="/"){
       const divide=op()==="/",token=tokens[i++],operand=tokens[i],right=factor(depth);
-      if(divide&&right===0)fail("zero",operand);
-      n=finite(divide?n/right:n*right,token);
+      mark=divide&&right.n===0?operand:token;
+      q=multiply(q,right,divide);
     }
-    return n;
+    return q;
   }
   function sum(depth:number){
-    let n=product(depth);
+    let q=product(depth);
     while(op()==="+"||op()==="-"){
       const minus=op()==="-",token=tokens[i++],right=product(depth);
-      n=finite(minus?n-right:n+right,token);
+      mark=token;q=add(q,right,minus);
     }
-    return n;
+    return q;
   }
   try{
-    const value=sum(0);
+    let q=sum(0);
+    if(word()==="转"||word()==="to"||op()==="→"){
+      tokens[i++].role="conversion";
+      const radix=radices.get(word());
+      if(radix){
+        mark=tokens[i++];mark.role="conversion";q=baseConversion(q,radix);
+      }else{
+        const target=readUnit(true);
+        q=convert(q,target);
+      }
+    }
     if(i!==end)fail("syntax");
-    return {...row,name,value,result:literal?undefined:resultText(value)};
+    if(science&&!q.science)q={...q,science:true};
+    // A literal assignment already displays its value in the input column.
+    const result=name&&literal?undefined:displayQuantity(q);
+    return {...row,name,value:q.n,quantity:q,result};
   }catch(issue){
+    if(issue instanceof ArithmeticError)return {...row,name,issue:{kind:issue.kind,token:mark,detail:issue.detail}};
     if(issue instanceof Error)throw issue;
     return {...row,name,issue:issue as CalculationIssue};
   }
 }
 export function calculate(source:string,previous:readonly CalculationRow[]=[]):CalculationRow[]{
-  const scope=new Map<string,number|undefined>(),changed=new Set<string>();
+  const scope=new Map<string,Quantity|undefined>(),changed=new Set<string>();
   let start=0,namesChanged=false;
   return source.split("\n").map((text,i)=>{
     const old=previous[i];
     // Reuse the original tokens and result only while all of the row's inputs still agree.
     // A newly defined name may change how an unspaced x is interpreted.
-    const reuse=old?.text===text&&!(namesChanged&&times.test(text))&&!old.tokens.some(t=>t.kind==="name"&&changed.has(t.text));
+    const reuse=old?.text===text&&!(namesChanged&&/[xXｘＸπ₀]|\b(?:pi|c0|g0)\b/.test(text))&&!old.tokens.some(t=>t.kind==="name"&&changed.has(t.text));
     const row=reuse?(old.start===start?old:{...old,start}):line(text,start,scope);
     if(previous.length){
       if(old?.name!==row.name){
@@ -168,12 +217,14 @@ export function calculate(source:string,previous:readonly CalculationRow[]=[]):C
       }
       if(row.name){
         // A later assignment can hide a changed definition, ending its effect here.
-        if(old?.name===row.name&&old.value===row.value)changed.delete(row.name);
+        if(old?.name===row.name&&old.value===row.value&&
+          old.quantity?.unit?.symbol===row.quantity?.unit?.symbol&&old.quantity?.unit?.scale===row.quantity?.unit?.scale&&
+          old.quantity?.science===row.quantity?.science&&old.quantity?.date===row.quantity?.date&&old.quantity?.radix===row.quantity?.radix)changed.delete(row.name);
         else changed.add(row.name);
       }
     }
     // A broken assignment must mask any previous value of the same name.
-    if(row.name)scope.set(row.name,row.value);
+    if(row.name)scope.set(row.name,row.quantity);
     start+=text.length+1;
     return row;
   });
@@ -189,9 +240,12 @@ export function calculationTarget(rows:readonly CalculationRow[],index:number){
   const start=row.start+token.at;
   return {index,start,end:start+token.text.length};
 }
+export function calculationCopy(row:CalculationRow){
+  return row.result&&row.quantity?copyQuantity(row.result,row.quantity):"";
+}
 export function calculatedTSV(rows:readonly CalculationRow[]){
   if(rows.some(r=>r.issue))return "";
-  return rows.filter(r=>r.result!==undefined).map(r=>(r.name??"")+"\t"+r.result!.replaceAll(",","")).join("\n");
+  return rows.filter(r=>r.result!==undefined).map(r=>(r.name??"")+"\t"+calculationCopy(r)).join("\n");
 }
 export function calculationMessage(issue:CalculationIssue,english=false){
   const name=issue.token?.text??"";
@@ -200,6 +254,15 @@ export function calculationMessage(issue:CalculationIssue,english=false){
     case "waiting":return english?"Waiting for “"+name+"”":"等待「"+name+"」";
     case "zero":return english?"Cannot divide by zero":"除数不能为零";
     case "range":return english?"Number out of range":"数值超出范围";
+    case "dimension":return english?"Incompatible units":issue.detail??"单位不匹配";
+    case "unit":return english?"Check the unit":"请检查单位";
+    case "power":return english?"Check the unit power":"请检查单位指数";
+    case "date":return english?"Check the date or days":"请检查日期或天数";
+    case "temperature":return english?"Check the temperature":"请检查温度运算";
+    case "domain":return english?"Outside the domain":"超出函数定义域";
+    case "integer":return english?"Check the integer":"请检查整数范围";
+    case "args":return english?"Check the arguments":"请检查函数参数";
+    case "function":return english?"Unknown function":"未知函数";
     case "depth":return english?"Too many nested brackets":"括号嵌套过深";
     case "syntax":return english?"Check the expression":"请检查算式";
   }

@@ -62,7 +62,7 @@ test("formatting operators on a completed line preserves amounts, signs, comment
   assert.ok(!again.some(r=>r.issue));
   assert.deepEqual(again.map(formatCalculationLine),formatted);
   assert.deepEqual(again.map(r=>r.value),rows.map(r=>r.value));
-  for(const raw of ["  # x=2*3","", "a=1+","2..2","1,23*2","a=2**3"]){
+  for(const raw of ["  # x=2*3","", "a=1+","2..2","1,23*2","a=2***3"]){
     assert.equal(formatCalculationLine(calculate(raw)[0]),raw);
   }
 });
@@ -155,11 +155,126 @@ test("the reading budget recomputes dependent results, invalidates stale values 
 test("invalid arithmetic stays on the offending line, including divide by zero, deep input and incomplete edits",()=>{
   const rows=calculate("x = 3\nx = 7 / 0\ny = x + 1\nz = y * 2\n2+4\nx=5\nx*2");
   assert.deepEqual(rows.map(r=>r.issue?.kind??r.value),[3,"zero","waiting","waiting",6,5,10]);
-  for(const source of ["(","1+","n =","1 2","3?4","1..2","()","5 - )","x=1;alert(1)","globalThis.location","1e5"]){
+  for(const source of ["(","1+","n =","1 2","3?4","1..2","()","5 - )","x=1;alert(1)","globalThis.location","1e5e5"]){
     assert.ok(calculate(source)[0].issue,source);
   }
   assert.equal(calculate("(".repeat(5000)+"1"+")".repeat(5000))[0].issue?.kind,"depth");
   assert.equal(calculate("9".repeat(350))[0].issue?.kind,"range");
+});
+
+test("scientific operators obey precedence and round trip through compact entry and committed notation",()=>{
+  const lines=["2**3","2^3^2","-2^2","(-2)^2","2^-3","sqrt(16)","√2","cbrt(-27)","∛8","ln(e)","log(100)",
+    "log(8,2)","abs(-5)","5!","sin(30°)","cos(pi)","tan(π/4)","mod(10,3)","pi*5^2","round(3.14159,2)",
+    "2.99e8","2.99E8","2.99×10^8","2.99 × 10⁸ m/s","1/2e3","0.000001","1e5","g0","光速","pow(4,0.5)"];
+  const rows=calculate(lines.join("\n"));
+  assert.deepEqual(rows.map(r=>r.result),["8","512","-4","4","0.125","4","1.414214","-3","2","1","2","3","5","120",
+    "0.5","-1","1","1","78.539816","3.14","2.99 × 10⁸","2.99 × 10⁸","2.99 × 10⁸","2.99 × 10⁸ m/s","0.0005",
+    "1 × 10⁻⁶","100,000","9.80665 m/s²","2.99792458 × 10⁸ m/s","2"]);
+  const pretty=rows.map(formatCalculationLine),again=calculate(pretty.join("\n"));
+  assert.deepEqual(pretty.slice(0,6),["2³","2^3²","−2²","(−2)²","2⁻³","√16"]);
+  assert.equal(pretty[18],"π × 5²");
+  assert.deepEqual(again.map(formatCalculationLine),pretty);
+  assert.deepEqual(again.map(row=>row.result),rows.map(row=>row.result));
+  assert.deepEqual(again.map(row=>row.value),rows.map(row=>row.value));
+  assert.equal(calculatedTSV(calculate("速率=2.99×10^8 m/s\n微量=1e-6")),"速率\t299000000 m/s\n微量\t0.000001");
+  for(const input of ["2^7折","2^3%","2⁻³","1/2e3","2.99e8 m/s","2**-3","2^(1+2)"]){
+    const before=calculate(input)[0],after=calculate(formatCalculationLine(before))[0];
+    assert.equal(before.issue,undefined,input);
+    assert.equal(after.value,before.value,input);
+  }
+});
+
+test("the editable science board reopens with four independent calculators and does not persist derived results",()=>{
+  const file=readFileSync(new URL("../docs/fixtures/Calculator-Science.mgcanvas",import.meta.url),"utf8");
+  const sample=decodeProject(file),wire=encodeProject(sample.document,new AssetVault(sample.assets),{},"editable");
+  assert(!wire.includes("6.666667"));
+  const reopened=decodeProject(wire).document;
+  for(const id of ["tea","science","math","daily"]){
+    const item=reopened.objects[id];assert(isCard(item));
+    const rows=calculate(item.label);
+    assert.equal(rows.some(r=>r.issue),false,id);
+    assert.equal(rows.map(formatCalculationLine).join("\n"),item.label);
+    assert.deepEqual(cardLayout(item).glyphs.flatMap(g=>g.result?[g.result]:[]),
+      calculatedTSV(rows).split("\n").map(t=>t.split("\t")[1]));
+  }
+});
+
+test("unit algebra derives, simplifies and converts quantities with English or Chinese suffixes",()=>{
+  const samples=[
+    ["1 m + 30 cm","1.3 m"],["2kg + 500g","2.5 kg"],["3公里+500米","3.5 km"],["2小时 + 45分钟","2.75 h"],
+    ["3m*4m","12 m²"],["3cm*4cm","12 cm²"],["sqrt(9 cm²)","3 cm"],["1cm^3 转 mL","1 mL"],
+    ["1 L 转 m³","0.001 m³"],["12 km ÷ 30 min","24 km/h"],["100 m ÷ 20 s","5 m/s"],["36km/h 转 m/s","10 m/s"],
+    ["2 m / 50 cm","4"],["3 cm/m","0.03"],["1 min² 转 s²","3,600 s²"],["9.8m/s^2*2s","19.6 m/s"],
+    ["1 kg·m/s² 转 N","1 N"],["10 kg * 9.8 m/s²","98 N"],["1N/2m²","0.5 Pa"],["1 N * 4 m","4 J"],
+    ["2V*3A","6 W"],["6V/2A","3 Ω"],["2kW*1h","2 kWh"],["1 kWh 转 J","3,600,000 J"],
+    ["0.25 mol 转 mmol","250 mmol"],["1t 转 kg","1,000 kg"],["1000mg 转 g","1 g"],["1天 转 ms","86,400,000 ms"],
+    ["0℃ 转 K","273.15 K"],["32°F 转 °C","0 °C"],["-40 °C 转 °F","-40 °F"],["100°C 转 华氏度","212 °F"],
+    ["1 GiB 转 MB","1,073.741824 MB"],["1GB 转 KB","1,000,000 KB"],["1 KiB 转 B","1,024 B"],
+    ["180° 转 rad","π rad"],["π rad 转 °","180°"],["acos(-1) 转 度","180°"],["1.5万+3000","18,000"],
+    ["80*8折","64"],["120 × 8.5折","102"],["2亿","2 × 10⁸"],
+  ];
+  for(const [input,output] of samples){
+    const row=calculate(input)[0],formatted=formatCalculationLine(row);
+    assert.equal(row.result,output,input);
+    assert.equal(calculate(formatted)[0].result,output,formatted);
+    assert.equal(formatCalculationLine(calculate(formatted)[0]),formatted,input);
+  }
+});
+
+test("tea procurement updates through unit changes, errors and shadowed names even when digits are unchanged",()=>{
+  const recipe="# 茶水\n人数=30\n用量=250mL\n茶水=人数*用量\n容量=1.5L\n瓶数=ceil(茶水/容量)\n花费=瓶数*6";
+  const rows=calculate(recipe);
+  assert.equal(calculatedTSV(rows),"茶水\t7.5 L\n瓶数\t5\n花费\t30");
+  assert.equal(calculatedTSV(calculate(recipe.replace("30","31"),rows)),"茶水\t7.75 L\n瓶数\t6\n花费\t36");
+  const source="路程=12 km\n耗时=30 min\n速度=路程/耗时\n速度 转 m/s\n1+1";
+  let earlier=calculate(source);
+  for(const next of [source.replace("min","s"),source.replace("12 km","12000 m"),source.replace("min","m"),source]){
+    const updated=calculate(next,earlier);
+    assert.deepEqual(updated,calculate(next));
+    assert.equal(updated[4].tokens,earlier[4].tokens);
+    earlier=updated;
+  }
+  assert.deepEqual(results("m=10\ns=2\nmin=8\nm/s\n25 m/s\nmin(5,6)\nmin + 2"),["5","25 m/s","5","10"]);
+  assert.deepEqual(results("pi=4\ne=3\nπ=8\npi+e+π\nc0=10\nc0*2"),["15","20"]);
+  const same="x=1m\ny=x+1m\nz=y/2";
+  const invalid=calculate(same.replace("1m","1kg"),calculate(same));
+  assert.equal(calculationMessage(calculate("3m+2kg")[0].issue!),"长度和质量不能相加");
+  assert.equal(invalid[1].issue?.kind,"dimension");
+  assert.equal(invalid[2].issue?.kind,"waiting");
+  assert.equal(calculatedTSV(invalid),"");
+  assert.equal(calculationTarget(invalid,2)?.index,1);
+  assert.equal(calculatedTSV(calculate(same,invalid)),"y\t2 m\nz\t1 m");
+});
+
+test("dates are independent of local time, statistics accept compatible units and radix output is reversible",()=>{
+  assert.deepEqual(results("开始=2026-12-25\n结束=开始+7天\n结束-开始\n2024-03-01-1天\n2024-02-28 + 24h"),
+    ["2027-01-01","7 d","2024-02-29","2024-02-29"]);
+  assert.deepEqual(results("sum(1,2,3)\nmin(-2,5)\nmax(2,3)\navg(1,2,4)\nmedian(8,4,7,2)\nstd(2,4,4,4,5,5,7,9)\nceil(2.1)\nfloor(-1.2)"),
+    ["6","-2","3","2.333333","5.5","2","3","-2"]);
+  assert.deepEqual(results("avg(1m,50cm)\nmin(2kg,100g)\nround(1.005,2)\nsum(1,200)\n1,200+5"),
+    ["0.75 m","0.1 kg","1.01","201","1,205"]);
+  assert.deepEqual(results("0xFF\n0b1010+0o10\n255 转 十六进制\nbin(10)\ndec(0x10)\noct(8)"),
+    ["255","18","0xFF","0b1010","16","0o10"]);
+});
+
+test("invalid scientific expressions give local diagnostics, bounded recursion and recoverable dependencies",()=>{
+  for(const expr of ["3 m + 2 kg","1m 转 s","1kg 转 xx","sin(1m)","sqrt(3m)","log(-3)","log(8,1)","sqrt(-1)",
+    "(-1)!","171!","2^1024","0^-2","1e999","1e-999","2026-02-29","2024-01-01+3h","9999-12-31+1天",
+    "min()","sum(2kg,3m)","avg(1,,3)","0 K 转 秒","-300°C","30°C*2","tan(90°)","unknown(1)","1m^0","bin(1.5)"]){
+    const rows=calculate("a="+expr+"\nb=a+1\n3*3");
+    assert.ok(rows[0].issue,expr);
+    assert.ok(calculationMessage(rows[0].issue,true),expr);
+    assert.equal(rows[1].issue?.kind,"waiting",expr);
+    assert.equal(rows[2].result,"9",expr);
+  }
+  for(const source of ["2^".repeat(2000)+"3","√".repeat(2000)+"2","sin(".repeat(2000)+"1"+")".repeat(2000)]){
+    assert.equal(calculate(source)[0].issue?.kind,"depth");
+  }
+  const narrow=newCard("calculator",{x:0,y:0},"光速\n2026-12-25+7天\n180° 转 rad\n1.23456e-8 m/s",undefined,336);
+  const output=calculatorMetrics(336,22).output;
+  const glyphs=cardLayout(narrow).glyphs.filter(x=>x.result);
+  assert.deepEqual(glyphs.map(x=>x.result),["299792458 m/s","2027-01-01","π rad","1.23456e-8 m/s"]);
+  for(const g of glyphs)assert.ok(!g.text.includes("NaN")&&g.width<=output,g.text);
 });
 
 test("title and source persist as a card, and computed glyphs stay out of the file, clipboard and other cards",()=>{

@@ -1,12 +1,13 @@
 import type {CardObject} from "../core/document.ts";
 import {standaloneFont,topicMeasureContext} from "../platform/text-metrics.ts";
 import type {CardGlyphs,CardLayout} from "./card-content.ts";
-import {calculate,calculationMessage,type CalculationRow} from "./calculator.ts";
+import {calculate,calculationCopy,calculationMessage,type CalculationRow} from "./calculator.ts";
+import {exponent,superscript} from "./calculator-units.ts";
 import {estimatedTextWidth,textRows} from "./text-layout.ts";
 
 // The calculator glyph follows the workbench icon's 24-unit view box.
 const icon="M6.5 2.5h11A2.5 2.5 0 0 1 20 5v14a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 19V5a2.5 2.5 0 0 1 2.5-2.5ZM8 7h8M8 12h.25M12 12h.25M8 16.5h.25M12 16.5h.25M16 12v4.5";
-export const calcColors={number:"#166751",muted:"#596579",danger:"#b02940"};
+export const calcColors={number:"#166751",muted:"#596579",heading:"#395a84",danger:"#b02940"};
 export function calculatorMetrics(width:number,size:number){
   const narrow=width<500,pad=narrow?14:36;
   const output=Math.min(width*(narrow ? .29 : .33),Math.max(144,7*size));
@@ -15,7 +16,7 @@ export function calculatorMetrics(width:number,size:number){
 
 // Fit the same number in the canvas, editor and exports. Never abbreviate by dropping digits at the end.
 export function calculatorResult(value:string,output:number,size:number,ctx=topicMeasureContext()){
-  const limit=Math.max(1,output-4),base=size*1.1,min=Math.min(base,12);
+  const limit=Math.max(1,output-4),base=size*1.1,min=Math.min(base,output>=140&&value.includes(" × 10")?16:12);
   const measure=(s:string,px:number)=>{
     if(!ctx)return estimatedTextWidth(s,px);
     ctx.font=standaloneFont(px,{fontWeight:700});
@@ -26,7 +27,29 @@ export function calculatorResult(value:string,output:number,size:number,ctx=topi
   let text=value;
   if(measure(text,min)>limit){
     text=value.replaceAll(",","");
-    if(measure(text,min)>limit)text="≈"+Number(text).toExponential(3);
+    if(measure(text,min)>limit){
+      // Retain the unit even at the narrowest size. Dates and symbolic results
+      // such as π rad are not decimal numbers and must never become NaN.
+      const match=/^≈?(-?\d+(?:\.\d+)?)(?: × 10([⁰¹²³⁴⁵⁶⁷⁸⁹⁻]+))?( [^\s]+|°)?$/.exec(text);
+      if(match){
+        const suffix=match[3]??"",n=Number(match[1]+(match[2]?"e"+exponent(match[2]):""));
+        if(Number.isFinite(n)){
+          for(let digits=7;digits>=2;digits--){
+            const [mantissa,order]=n.toExponential(digits).split("e");
+            const short=Number(mantissa)+"e"+Number(order);
+            const prefix=Number(short)===n&&!value.startsWith("≈")?"":"≈";
+            const power=prefix+Number(mantissa)+" × 10"+superscript(Number(order))+suffix;
+            if(measure(power,min)<=limit){text=power;break;}
+            const compact=prefix+short+suffix;
+            const current=measure(text,min);
+            if(current>limit&&measure(compact,min)<current)text=compact;
+            // Prefer typeset powers on regular cards. Narrow cards can fit
+            // more significant digits in the shorter E notation.
+            if(output<140&&measure(text,min)<=limit)break;
+          }
+        }
+      }
+    }
   }
   const width=text===value?natural:measure(text,base);
   const px=width<=limit?base:Math.max(1,Math.floor(2*base*limit/width)/2);
@@ -99,8 +122,9 @@ export function calculatorLayout(item:Pick<CardObject,"content"|"width"|"label">
         const to=Math.min(end,inside?token.at+token.text.length:token?.at??end);
         const text=row.text.slice(at,to),w=measure(text);
         const bad=inside&&row.issue?.token===token&&row.issue.kind!=="waiting";
-        const color=bad?calcColors.danger:!inside||token.kind==="name"?undefined:
-          token.kind==="number"?calcColors.number:calcColors.muted;
+        const color=bad?calcColors.danger:!inside||token.kind==="name"&&!token.role?undefined:
+          token.kind==="comment"&&row.tokens.length===1?calcColors.heading:
+          token.kind==="number"||token.kind==="date"||token.kind==="power"||token.role==="constant"?calcColors.number:calcColors.muted;
         glyphs.push({text,at:row.start+at,x,baseline,width:w,font,size,color,underline:bad});
         at=to;x+=w;
         if(token&&at===token.at+token.text.length)tokenIndex++;
@@ -114,7 +138,7 @@ export function calculatorLayout(item:Pick<CardObject,"content"|"width"|"label">
       const text=fitted?.text??textRows(calculationMessage(issue!),output,px,{measure:t=>measure(t,face,px),maxLines:1})[0];
       const w=fitted?.width??measure(text,face,px),x=width-pad-w,baseline=bottom-line/2+px*.34;
       glyphs.push({text,marker:true,at:row.start,x,baseline,width:w,font:face,size:px,
-        color:waiting?calcColors.muted:issue?calcColors.danger:calcColors.number,result:row.result?.replaceAll(",","")});
+        color:waiting?calcColors.muted:issue?calcColors.danger:calcColors.number,result:row.result?calculationCopy(row):undefined});
       if(!issue&&x-lastX>48)bands.push({kind:"leader",x:lastX+18,y:bottom-line/2+2,width:x-lastX-36,height:1});
     }
     top=bottom;

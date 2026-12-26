@@ -68,7 +68,7 @@ python -X utf8 $tool --repo . inspect $board --kind taskLink
 [{"op":"create","value":{"kind":"timer","id":"discussion","at":{"x":80,"y":60},"width":352,"height":264,"rotation":0,"mode":"countdown","seconds":300,"audible":true}}]
 ```
 
-用 `card` 建[计算卡片](Editing.md#计算卡片)时，`kind` 选 `calculator`，可附单行 `title` 和至少 336 的 `width`。`text` 每行写一个算式或局部变量定义，保存后用 `fields.label` 改原文。可写 `场地费 = 1,200 × 90%`，也支持全角数字和运算符。例如将以下数组交给 `--ops` 可建立[读书会预算](fixtures/Reading-Budget.mgcanvas)中的计算卡片。
+用 `card` 建[计算卡片](Editing.md#计算卡片)时，`kind` 选 `calculator`，可附单行 `title` 和至少 336 的 `width`。`text` 每行写一个算式或局部变量定义，保存后用 `fields.label` 改原文。可写 `场地费 = 1,200 × 90%`，也支持全角数字和运算符。数学函数、科学计数、日期和单位换算直接写入 `text`，如 `速度 = 12 km / 30 min\n速度 转 m/s`。画布根据原文计算，无需写入结果。参见[常用算式与换算](Editing.md#常用算式与换算)。例如将以下数组交给 `--ops` 可建立[读书会预算](fixtures/Reading-Budget.mgcanvas)中的计算卡片。
 
 ```json
 [

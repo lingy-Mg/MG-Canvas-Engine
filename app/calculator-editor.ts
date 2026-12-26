@@ -1,7 +1,7 @@
 import {MAX_CALCULATOR_TITLE} from "../core/card.ts";
 import type {CardObject} from "../core/document.ts";
 import {localToWorld,worldToScreen,type Camera} from "../core/geometry.ts";
-import {calculatedTSV,calculationMessage,calculationTarget,type CalculationRow} from "../features/calculator.ts";
+import {calculatedTSV,calculationCopy,calculationMessage,calculationTarget,type CalculationRow} from "../features/calculator.ts";
 import {calculatorMetrics,calculatorResult,calculatorRows} from "../features/calculator-layout.ts";
 import {language,tr} from "./i18n.ts";
 import type {CopyCode} from "./code-copy-button.ts";
@@ -180,9 +180,10 @@ export class CalculatorEditor{
     }
     this.highlight();this.scroll();
   }
-  private result(button:HTMLButtonElement,value:string){
-    button.value=value.replaceAll(",","");
-    button.title=value;
+  private result(button:HTMLButtonElement,row:CalculationRow){
+    const value=row.result!;
+    button.value=calculationCopy(row);
+    button.title=value.includes(" × 10")?button.value:value;
     button.setAttribute("aria-label",tr("复制结果")+" "+value);
     button.querySelector(".calc-receipt")?.remove();
     const display=calculatorResult(value,this.output,this.size);
@@ -197,11 +198,12 @@ export class CalculatorEditor{
   // dependent results. Rebuild on structural edits and error transitions.
   private updateRow(line:HTMLElement,old:CalculationRow,row:CalculationRow){
     if(old.issue||row.issue||!!old.result!==!!row.result||old.tokens.length!==row.tokens.length)return false;
+    if(row.text===old.text&&row.tokens.some((t,i)=>t.role!==old.tokens[i].role||t.kind!==old.tokens[i].kind))return false;
     if(row.text!==old.text){
       let before=0,after=0;
       for(let i=0;i<row.tokens.length;i++){
         const a=old.tokens[i],b=row.tokens[i];
-        if(a.kind!==b.kind||a.kind!=="number"&&a.text!==b.text||
+        if(a.kind!==b.kind||a.role!==b.role||a.kind!=="number"&&a.text!==b.text||
           old.text.slice(before,a.at)!==row.text.slice(after,b.at))return false;
         before=a.at+a.text.length;after=b.at+b.text.length;
       }
@@ -211,9 +213,9 @@ export class CalculatorEditor{
         if(old.tokens[i].text!==row.tokens[i].text)spans[i].firstChild!.nodeValue=row.tokens[i].text;
       }
     }
-    if(row.result&&old.result!==row.result){
+    if(row.result&&(old.result!==row.result||row.value!==old.value)){
       const button=line.lastElementChild as HTMLButtonElement;
-      this.result(button,row.result);
+      this.result(button,row);
       button.classList.add("changed");
     }
     return true;
@@ -226,6 +228,8 @@ export class CalculatorEditor{
     for(const token of row.tokens){
       const span=document.createElement("span");
       if(token===issue?.token&&!waiting)span.className="calc-invalid";
+      else if(token.role)span.className="calc-"+token.role;
+      else if(token.kind==="comment"&&row.tokens.length===1)span.className="calc-heading";
       else if(token.kind==="name"){
         if(token!==row.tokens[0]||!row.name){
           span.className="calc-ref";
@@ -258,7 +262,7 @@ export class CalculatorEditor{
       });
       button.className="calc-value";
       button.onanimationend=()=>button.classList.remove("changed");
-      this.result(button,row.result);
+      this.result(button,row);
       if(old&&old.result!==row.result)button.classList.add("changed");
       line.append(button);
     }
