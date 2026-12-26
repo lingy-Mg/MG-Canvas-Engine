@@ -100,9 +100,14 @@ export function openProgramStudio(host:Host,runtime:Session,selected?:string){
     name.value=module??"";
     languages.value=p?.language??"ts";
     const item=id?doc.objects[id]:undefined;
-    events.value=p?.event??(item?.interaction&&item.interaction.kind!=="gantt"?item.interaction.kind==="button"?"press":"change":"manual");
+    const web=item?.kind==="attachment"&&!!item.web;
+    events.replaceChildren(...choose(web?{web:tr("网页事件"),message:tr("网页消息"),click:tr("网页点击"),
+      change:tr("值改变"),load:tr("网页加载"),manual:tr("手动运行")}:{manual:tr("手动运行"),press:tr("点击按钮"),change:tr("值改变")}).options);
+    if(p?.event&&![...events.options].some(o=>o.value===p.event))events.add(new Option(p.event,p.event));
+    events.value=p?.event??(web?"web":item?.interaction&&item.interaction.kind!=="gantt"?item.interaction.kind==="button"?"press":"change":"manual");
     code.value=module!==undefined?doc.automation?.modules?.[module]??"":p?.source??"";
     code.placeholder=module!==undefined?"export const double = (n: number) => n * 2":
+      web?'// load · click · change · message\nconsole.log(event.type, event.name, event.data)\nif (event.type === "message") {\n  self.send("reply", event.data)\n}':
       id?"self.data.count = (self.data.count ?? 0) + 1\nconsole.log(self.data.count)":"globals.currency = 'CNY'\nconsole.log(globals.currency)";
     variableFields.length=0;table.replaceChildren();
     const labels=row(el("small",tr("变量名")),el("small",tr("当前值")),...(id?[el("small",tr("默认值"))]:[]),el("span"));
@@ -160,12 +165,12 @@ export function openProgramStudio(host:Host,runtime:Session,selected?:string){
         const automation={...doc.automation};
         if(id===null)automation.program=change.value.program;
         else automation.nodes={...automation.nodes,[id]:change.value};
-        const {report}=automationCommand({...doc,automation},{op:"previewAutomation",id},access);
-        message(tr("仅预演 · ")+report.writes+tr(" 项更改\n")+((report.logs as string[])??[]).join("\n"));
+        const {report}=automationCommand({...doc,automation},{op:"previewAutomation",id},access,{},host.web);
+        message(tr("仅预演 · ")+report.writes+tr(" 项更改\n")+(report.webActions?report.webActions+tr(" 项网页操作\n"):"")+((report.logs as string[])??[]).join("\n"));
       }else{
         if(dirty&&!commit())return;
         const result=await runtime.fire(id,events.value);
-        load();message(tr("已运行 · ")+(result?.writes??0)+tr(" 项更改\n")+((result?.logs as string[])??[]).join("\n"));
+        load();message(tr("已运行 · ")+(result?.writes??0)+tr(" 项更改\n")+(result?.webActions?result.webActions+tr(" 项网页操作\n"):"")+((result?.logs as string[])??[]).join("\n"));
         if(result?.clock)d.close();
       }
     }catch(error){d.error(error);}

@@ -32,6 +32,7 @@ const styleIcon:Record<string,string>={
 };
 
 const marks={
+  web:"M2 4h20v16H2zM2 8h20M5 6h.1M8 6h.1M9 11l-3 3 3 3M15 11l3 3-3 3M13 11l-2 6",
   left:"M3 4h18v16H3zM9 4v16",
   bottom:"M3 4h18v16H3zM3 14h18",
   more:"M5 12h.1M12 12h.1M19 12h.1",

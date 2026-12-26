@@ -12,6 +12,7 @@ export type WebActions={
   editSource:(source:HtmlSource)=>void;
   save:(draft:WebDraft)=>void;
   play:()=>void;
+  program?:{number:string;open:()=>void};
   home:()=>void;
   notify:(message:string)=>void;
 };
@@ -177,6 +178,13 @@ export function webProperties(item:WebObject,actions:WebActions){
   }
   status.setAttribute("role","status");apply.className="web-apply";
   root.append(element("strong",tr("内容来源")),tabs,views.url,views.html,views.project,apply,status,controls);
+  if(actions.program){
+    const row=element("div"),id=element("code",actions.program.number);
+    row.className="web-row";
+    id.title='canvas.get("'+actions.program.number+'")';
+    row.append(id,button(tr("网页事件")+" · F4",actions.program.open));
+    root.append(row);
+  }
   choose(mode);
   return root;
 }

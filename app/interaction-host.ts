@@ -44,7 +44,7 @@ export function workbenchHost(source:WorkbenchSource):Host{
   return {editor,canvas,signal,notify,hit,mask,native,showGantt:source.showGantt,ready:source.ready,nativeFaces:source.nativeFaces,covered:source.covered,
     workspaceMode:source.workspaceMode,reserveDrawer:source.reserveDrawer,componentDock:source.componentDock,prepareComponentDrag:source.prepareComponentDrag,
     componentGeometry:source.componentGeometry,componentInspector:source.componentInspector,componentBitmap:source.componentBitmap,componentVault:source.componentVault,
-    animation:source.animation,copyPackage:source.copyPackage,sampleFrames:source.sampleFrames,placeWeb:source.placeWeb,
+    animation:source.animation,copyPackage:source.copyPackage,sampleFrames:source.sampleFrames,placeWeb:source.placeWeb,web:source.web,
     componentMenu:source.componentMenu,guard:action=>selectionGuard(source,action),
     outline(ref,query){
       if(!ref.topicId)return;

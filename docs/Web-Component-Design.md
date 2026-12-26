@@ -19,7 +19,7 @@
 | 网页链接 | 识别浏览器拖出的网页链接，固定为导航入口，在组件内加载。普通文字粘贴仍沿用原有行为 |
 | 一个 `.html` 或 `.htm` 文件 | 作为单文件显示。若还引用外部文件，可直接补入项目目录 |
 | 整个文件夹或一组包含 HTML 的文件 | 保留目录结构，放成一个 HTML 项目。优先打开根目录的 `index.html`，其次是 `index.htm`，否则打开唯一的 HTML |
-| 「组件 → 素材库 → 全部 → Web 组件」 | 在落点放空框，展开右侧「内容来源」。也可把链接、文件或文件夹拖进空框 |
+| 「组件 → 可编程控件 → Web 组件」 | 在落点放空框，展开右侧「内容来源」。也可把链接、文件或文件夹拖进空框。关闭编程后入口保留在「素材库 → 全部」 |
 
 没有明确首页时，右侧列出候选页及完整相对路径。没有 HTML 的普通文件夹沿用原导入逻辑。带网站首页和 README 的目录优先按网页识别。单个 Markdown 文档连同配图仍按[已有逻辑](../app/markdown-files.ts)导入。
 
@@ -73,6 +73,28 @@ islands/
 1. **排版。** 单击选中，拖主体移动，拖边角改尺寸。滚轮和手势交给画布。缩放画布时整个网页等比缩放，改变组件宽高时网页重新排版。
 2. **操作网页。** 双击或点选框外的「操作网页」。触屏点选后用同一个按钮。输入、滚动和文字选择交给网页。一次只操作一页。
 3. **返回画布。** 点网页外侧常驻的「返回画布」或点画布空白处。工作台能收到 Esc 时也可退出。保留当前页和输入状态。项目内的导航历史与画布撤销分开，「回到首页」恢复指定入口。
+
+## 网址模式的消息接口
+
+本地 HTML 和项目内置 `window.mgCanvas`，见[画布与网页联动](Programming.md#让网页和画布互相传递消息)。外部网址由网站自己接入。工作台在框架加载后把一个新的 `MessagePort` 交给当前页。页面监听下面的连接请求，并通过该端口发送字符串 `ready`。之后双方只通过该端口传递 JSON 字符串。示例只处理一个公开的计数值。
+
+```js
+window.addEventListener("message", e => {
+  if (e.source !== parent || e.data?.type !== "mg-web:connect" || !e.ports[0]) return
+  const port = e.ports[0]
+  port.onmessage = ({ data }) => {
+    const packet = JSON.parse(data)
+    if (packet.name !== "add" || !Number.isFinite(packet.data)) return
+    const output = document.querySelector("#count")
+    const count = Number(output.value) + packet.data
+    output.value = count
+    port.postMessage(JSON.stringify({ type: "message", name: "count", data: { count } }))
+  }
+  port.postMessage("ready")
+})
+```
+
+网站可按部署环境限制允许嵌入它的父页面。接入请求不包含画板内容。网址可能重定向，`ready` 只说明当前页面已接入，不能证明网站身份。画布脚本无法读取跨域网页 DOM，也不会自动获得网站内的点击、表单值或浏览历史。页面可以主动发送 `message`、`click` 或 `change`，画板程序应检查消息名称和数据类型再使用。
 
 ## 工程与运行
 

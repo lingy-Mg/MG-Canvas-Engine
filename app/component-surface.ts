@@ -5,6 +5,7 @@ import type {Point} from "../core/geometry.ts";
 import type {Reference} from "../core/interactions.ts";
 import {allocateId} from "../core/id.ts";
 import {fromLibrary,type LibraryItem} from "../features/component-library.ts";
+import {webSize} from "../features/web-component.ts";
 import {families,matchFamily,componentName,type Family} from "../features/component-catalog.ts";
 import {controlGlyph,panelGlyph,panelSearch} from "./component-glyphs.ts";
 import {isComponent,type Component} from "../features/components.ts";
@@ -36,7 +37,8 @@ export function componentSurface(host:Host,actions:ComponentActions){
   shelf.setAttribute("role","toolbar");shelf.setAttribute("aria-label",tr("插入组件"));
   canvas.after(layer);
   view.append(ghost,message);ghost.hidden=message.hidden=true;
-  let pending:LibraryItem|undefined,previewItem:{width:number;height:number}|undefined;
+  type Entry=LibraryItem|{kind:"web";category:"展示";label:"Web 组件"};
+  let pending:Entry|undefined,previewItem:{width:number;height:number}|undefined;
   const enabled=e.programmingEnabled,canAuthor=()=>host.workspaceMode.read()==="pro";
   const active=(id:string)=>enabled&&isComponent(e.doc.objects[id]);
   const cells=new Map<string,{node:HTMLElement;item:Component}>();
@@ -66,13 +68,13 @@ export function componentSurface(host:Host,actions:ComponentActions){
     cancel();more.open=false;dismissShelf(host);
   }
   function toggle(){openComponents(host);}
-  function arm(entry:LibraryItem,b:HTMLElement){
+  function arm(entry:Entry,b:HTMLElement){
     if(!canAuthor())return;
     cancel();host.prepareComponentDrag?.();
     // Keep a covered inspector mounted so a new drag does not shift the shared tabs.
     if(host.componentDock.desktop?.visible("properties")!==false)panel.hide();
     pending=entry;view.dataset.componentPick=entry.kind;
-    previewItem=fromLibrary(entry,"preview",{x:0,y:0});
+    previewItem=entry.kind==="web"?webSize:fromLibrary(entry,"preview",{x:0,y:0});
     b.setAttribute("aria-pressed","true");
     layer.inert=true;if(shelf.contains(b))tip(tr("在画布上放置")+b.title);
     ghost.textContent=b.title;
@@ -92,7 +94,11 @@ export function componentSurface(host:Host,actions:ComponentActions){
     if(!pending||!inside(p))return;
     if(!host.ready()){cancel();return;}
     const {width:w,height:h}=previewItem!,pos=screenToWorld(p,e.camera);
-    const item=fromLibrary(pending,allocateId("control"),{x:Math.round(pos.x-w/2),y:Math.round(pos.y-h/2)});
+    const at={x:Math.round(pos.x-w/2),y:Math.round(pos.y-h/2)};
+    if(pending.kind==="web"){
+      hideShelf();host.placeWeb?.(at);canvas.focus({preventScroll:true});return;
+    }
+    const item=fromLibrary(pending,allocateId("control"),at);
     const purpose=componentName(item.interaction);
     // New labels describe the purpose even after a switch from stars to hearts.
     const placed=pending.variant==="default"||pending.label!==item.label?item:{...item,label:purpose};
@@ -106,7 +112,8 @@ export function componentSurface(host:Host,actions:ComponentActions){
   const search=input("","search",tr("搜索组件或属性")),counter=el("span","","mc-found");
   search.setAttribute("aria-label",tr("搜索组件或属性"));
   counter.setAttribute("role","status");
-  type Card={family:Family;entry:LibraryItem;button:HTMLButtonElement;hint:HTMLElement};
+  type Card={family:{entry:Entry;label:string;common:boolean};entry:Entry;button:HTMLButtonElement;hint:HTMLElement;
+    find:(needle:string)=>Entry|undefined};
   const cards:Card[]=[];
   let currentCategory="常用";
   const empty=el("span",tr("未找到组件，试试“下拉”或“评分”"),"mc-none");
@@ -119,7 +126,7 @@ export function componentSurface(host:Host,actions:ComponentActions){
     let count=0;
     for(const card of cards){
       const {button,family,hint}=card;
-      const match=needle?findControl(family,needle):
+      const match=needle?card.find(needle):
         (group==="常用"?family.common:family.entry.category===group)?family.entry:undefined;
       button.hidden=!match;
       if(!match)continue;
@@ -151,13 +158,22 @@ export function componentSurface(host:Host,actions:ComponentActions){
       const b=btn("",()=>{arm(card.entry,b);canvas.focus({preventScroll:true});});
       const svg=controlGlyph(k,variant);
       const hint=el("small");
-      const card:Card={family,entry,button:b,hint};
+      const card:Card={family,entry,button:b,hint,find:q=>findControl(family,q)};
       b.append(svg,el("span",optionLabel(label)),hint);b.setAttribute("aria-pressed","false");
       if(variant==="default")b.dataset.component=k;
       else b.dataset.preset=k+"."+variant;
       cards.push(card);
       strip.append(b);
       enableDrag(b,()=>arm(card.entry,b));
+    }
+    if(host.placeWeb){
+      const entry:Entry={kind:"web",category:"展示",label:"Web 组件"};
+      const button=btn("",()=>{arm(entry,button);canvas.focus({preventScroll:true});}),hint=el("small");
+      button.dataset.component="web";button.setAttribute("aria-pressed","false");
+      button.append(panelGlyph("web"),el("span",tr("Web 组件")),hint);
+      cards.push({family:{entry,label:entry.label,common:true},entry,button,hint,
+        find:q=>("web 组件 html iframe 网页 网址 网站 项目 展示 "+tr("Web 组件")).toLowerCase().includes(q)?entry:undefined});
+      strip.append(button);enableDrag(button,()=>arm(entry,button));
     }
   }
   function enableDrag(b:HTMLElement,begin:()=>void,drawer?:HTMLElement){
@@ -214,7 +230,7 @@ export function componentSurface(host:Host,actions:ComponentActions){
       b.setAttribute("aria-pressed","false");
       section.append(b);enableDrag(b,begin,container.parentElement!);
       return (q:string)=>{
-        const match=q?findControl(family,q):family.entry;
+        const match=q?card.find(q):family.entry;
         b.hidden=!match;
         if(match){entry=match;b.title=optionLabel(family.label)+(match!==family.entry?" · "+optionLabel(match.label):"");}
       };

@@ -5,6 +5,7 @@ import {automationCommand} from "../features/automation-commands.ts";
 import {executeJS,scriptInput,editable,type Clock,type Values} from "../features/automation-runtime.ts";
 import {initJSEngine} from "../features/js-engine.ts";
 import {parentScope} from "../features/automation-scopes.ts";
+import type {WebEvent} from "../features/web-program.ts";
 import type {Host} from "./interaction-ui.ts";
 
 type Track={
@@ -83,19 +84,23 @@ export function automationSession(host:Host){
   // Init once. Queue consecutive clicks so that an event cannot clobber the
   // preceding event on a cold WASM start or leak into a newly opened document.
   let pending=Promise.resolve();
-  function fire(id:string|null,event:string,value?:string){
+  function fire(id:string|null,event:string,value?:string,web?:WebEvent,valid?:()=>boolean){
     const requested=e.generation,source=automationNode(e.doc,id).program;
     const actual=async()=>{
       await initJSEngine();
-      if(host.signal.aborted||e.generation!==requested)return;
+      if(host.signal.aborted||e.generation!==requested||valid&&!valid())return;
       const doc=e.doc,p=automationNode(doc,id).program;
       if(p!==source)throw Error(tr("程序已改变，请重新操作"));
       if(id&&doc.objects[id]?.interaction?.disabled)throw Error(tr("控件已停用"));
       const key=id?parentScope(doc,id)??null:null,track=tracks.get(key);
       const current=states.get(id)??{};
-      const result=automationCommand(doc,{op:"runAutomation",id,event,value,time:track?.time??0,playing:track?.playing??false},available,current);
+      const result=automationCommand(doc,{op:"runAutomation",id,event,value,time:track?.time??0,playing:track?.playing??false},
+        available,current,host.web&&{status:host.web.status,event:web});
+      const send=result.web&&host.web?.prepare(result.web);
+      if(result.web&&!send)throw Error(tr("请先在画布上加载网页。"));
       if(result.changes.length&&!e.commitEdit({label:tr("运行程序"),patches:result.changes},requested))
         throw Error(tr("无法应用程序结果，请检查锁定或隐藏的对象"));
+      send?.();
       const state=result.state??{};
       states.set(id,state);
       if(track?.owner===id)track.state=state;
@@ -107,6 +112,11 @@ export function automationSession(host:Host){
     pending=job.then(()=>{},()=>{});
     return job;
   }
+  host.web?.subscribe((id,event,valid)=>{
+    const handler=automationNode(e.doc,id).program?.event;
+    if((handler==="web"||handler===event.type)&&valid())
+      void fire(id,handler,undefined,event,valid).catch(error=>report((error as Error).message));
+  },host.signal);
   function handle(id:string,inline?:string){
     const c=e.doc.objects[id]?.interaction,node=automationNode(e.doc,id);
     if(!c)return false;

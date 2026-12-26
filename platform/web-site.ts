@@ -77,8 +77,51 @@ export function moduleSource(source:string,base:string){
 }
 
 // Serialized into the sandbox. No references to parent globals or app APIs.
-function guest(files:Record<string,string>,address:string,redirect:string,delay:number){
+function guest(files:Record<string,string>,address:string,redirect:string,delay:number,token:string){
   const current=new URL(address),root=current.origin;
+  // This function is serialized into the sandbox. Only the guest end of a
+  // fresh port survives here. There is no reference to the editor or its DOM.
+  if(token){
+    const channel=new MessageChannel(),port=channel.port1;
+    type Listener=(data:unknown)=>void;
+    const listeners=new Map<string,Set<Listener>>();
+    function publish(type:string,name:string,data:unknown){
+      if(typeof name!=="string"||!name.trim()||name.length>128)throw Error("Invalid event name");
+      const packet=JSON.stringify({type,name,data});
+      if(packet.length>65536)throw Error("Message too large");
+      port.postMessage(packet);
+    }
+    Object.defineProperty(window,"mgCanvas",{value:Object.freeze({
+      emit(name:string,data:unknown=null){publish("message",name,data);},
+      postMessage(data:unknown){publish("message","message",data);},
+      on(name:string,listener:Listener){
+        const handlers=listeners.get(name)??new Set<Listener>();
+        listeners.set(name,handlers);handlers.add(listener);
+        return ()=>{handlers.delete(listener);if(!handlers.size)listeners.delete(name);};
+      }
+    })});
+    port.onmessage=e=>{
+      const {name,data}=JSON.parse(e.data);
+      for(const listener of [...listeners.get(name)??[]])listener(data);
+    };
+    addEventListener("DOMContentLoaded",()=>parent.postMessage({webConnect:token},"*",[channel.port2]),{once:true});
+    addEventListener("click",e=>{
+      if(!e.isTrusted||!(e.target instanceof Element))return;
+      const el=e.target.closest("[data-mg-event],button,a,input[type=button],input[type=submit]");
+      if(!el||el instanceof HTMLInputElement&&["password","file","hidden"].includes(el.type))return;
+      const name=el.getAttribute("data-mg-event")||el.id||el.getAttribute("name")||el.localName;
+      if(name.length<=128)publish("click",name,el.getAttribute("value")??null);
+    },true);
+    addEventListener("change",e=>{
+      const el=e.target;
+      if(!e.isTrusted||!(el instanceof HTMLInputElement||el instanceof HTMLSelectElement||el instanceof HTMLTextAreaElement))return;
+      if(el instanceof HTMLInputElement&&["password","file","hidden"].includes(el.type))return;
+      const name=el.getAttribute("data-mg-event")||el.id||el.name;
+      const value=el instanceof HTMLInputElement&&el.type==="checkbox"?el.checked:
+        el instanceof HTMLSelectElement&&el.multiple?Array.from(el.selectedOptions,o=>o.value):el.value;
+      if(name.trim()&&name.length<=128&&JSON.stringify(value).length<=64000)publish("change",name,value);
+    },true);
+  }
   function resolve(input:string){
     const url=new URL(input,document.baseURI);
     if(url.origin!==root)return;
@@ -155,7 +198,7 @@ function guest(files:Record<string,string>,address:string,redirect:string,delay:
   }
 }
 
-export function sitePage(files:ReadonlyMap<string,Uint8Array>,address:string,missing?:(path:string)=>void){
+export function sitePage(files:ReadonlyMap<string,Uint8Array>,address:string,missing?:(path:string)=>void,token=""){
   const path=projectPath(address),page=path&&files.get(path);
   if(!path||!htmlPath(path)||!page)throw new Error("未找到网页文件 · "+(path||""));
   const doc=document.implementation.createHTMLDocument("");
@@ -228,7 +271,7 @@ export function sitePage(files:ReadonlyMap<string,Uint8Array>,address:string,mis
   const baseElement=doc.createElement("base");baseElement.href=base;
   const map=doc.createElement("script");map.type="importmap";map.textContent=JSON.stringify({imports}).replaceAll("<","\\u003c");
   const startup=doc.createElement("script");
-  const args=JSON.stringify([encoded,address,redirect?.[2]??"",Number(redirect?.[1]??0)*1000]).replaceAll("<","\\u003c");
+  const args=JSON.stringify([encoded,address,redirect?.[2]??"",Number(redirect?.[1]??0)*1000,token]).replaceAll("<","\\u003c");
   startup.textContent="("+guest.toString()+")(..."+args+")";
   // Assemble the base element only in the serialized guest. Even an inert
   // document constructed by the native workbench inherits its base-uri policy.

@@ -294,7 +294,7 @@ export function openComponents(host:Host,saveSelection=false,restore=false){
     list.replaceChildren();
     const tiles=el("div","","mc-catalog-grid");
     const matches=(name:string)=>name.toLowerCase().includes(search.value.trim().toLowerCase());
-    if(host.placeWeb&&local===undefined&&matches("Web HTML 网页 "+tr("Web 组件"))){
+    if(host.placeWeb&&!host.browseControls&&local===undefined&&matches("Web HTML 网页 "+tr("Web 组件"))){
       const button=el("button","","web-tile"),icon=el("img");
       button.type="button";icon.alt="";icon.draggable=false;
       icon.src=webIcon;

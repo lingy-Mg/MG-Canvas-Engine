@@ -5,9 +5,10 @@ import {automationNode,automationPatches,type Variables,type Program,type Automa
 import {createHistory,dispatch,type Patch} from "../core/history.ts";
 import {scriptObjects} from "./script-objects.ts";
 import {parentScope,scopeMembers} from "./automation-scopes.ts";
-import {editable,executeJS,objectFields,programFor,setFields,type Access,type Values,type Clock} from "./automation-runtime.ts";
+import {editable,executeJS,objectFields,programFor,scriptInput,setFields,type Access,type Values,type Clock} from "./automation-runtime.ts";
+import type {WebAction,WebContext} from "./web-program.ts";
 
-type Output={changes:Patch[];report:Values;clock?:Clock|null;state?:Values};
+type Output={changes:Patch[];report:Values;clock?:Clock|null;state?:Values;web?:WebAction[]};
 function inspect(doc:BoardDocument,id:string|null,op:Values,available:Access){
   const node=automationNode(doc,id),p=node.program,index=scriptObjects(doc);
   const members=scopeMembers(doc,id).filter(available);
@@ -42,7 +43,7 @@ function validateModule(doc:BoardDocument,name:unknown,source:unknown){
   return changes;
 }
 
-export function automationCommand(doc:BoardDocument,op:Values,access:Access,state:Values={}):Output{
+export function automationCommand(doc:BoardDocument,op:Values,access:Access,state:Values={},context?:WebContext):Output{
   const id=op.id===undefined?null:op.id;
   if(id!==null&&typeof id!=="string")throw Error("对象编号无效");
   editable(doc,id,access);
@@ -62,6 +63,7 @@ export function automationCommand(doc:BoardDocument,op:Values,access:Access,stat
     return {changes,report:{id,refs:program?.refs,modules:program?.moduleNames}};
   }
   const rebound=new Map<string,Bindings>();
+  let web:WebAction[]=[];
   const changes:Patch[]=[],fields=new Map<string,BoardObject>(),data=new Map<string|null,Variables>();
   let clock:Clock|null|undefined,logs:string[]=[],next=state,bindings=node.bindings,hidden:Set<string>|undefined;
   if(op.op==="setVariables"){
@@ -98,7 +100,9 @@ export function automationCommand(doc:BoardDocument,op:Values,access:Access,stat
     }
     if(p){
       const value=op.value===undefined&&kind==="change"&&id?doc.objects[id]?.interaction?.value:op.value;
-      const result=executeJS(before,id,p,access,{type:kind,value,time:op.time??0,playing:!!op.playing},state);
+      const event={type:kind,value,time:op.time??0,playing:!!op.playing,...context?.event};
+      const result=executeJS(before,id,p,access,event,state,scriptInput(before,p,access,context));
+      web=result.web;
       for(const [key,value] of result.fields)fields.set(key,value);
       for(const [key,value] of result.data)data.set(key,value);
       for(const [key,edits] of Object.entries(result.bindings)){
@@ -157,5 +161,6 @@ export function automationCommand(doc:BoardDocument,op:Values,access:Access,stat
     }
   }
   return {changes:op.op==="previewAutomation"?[]:changes,clock,state:next,
-    report:{id,writes:changes.length,...(op.watch?{watch}:{}),...(clock?{clock}:{}),...(logs.length?{logs}:{})}};
+    ...(web.length&&op.op==="runAutomation"?{web}:{}),
+    report:{id,writes:changes.length,...(web.length?{webActions:web.length}:{}),...(op.watch?{watch}:{}),...(clock?{clock}:{}),...(logs.length?{logs}:{})}};
 }

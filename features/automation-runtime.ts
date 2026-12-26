@@ -7,6 +7,7 @@ import {scriptObjects} from "./script-objects.ts";
 import {runJS,checkJS,staticObjectRefs,importedModules} from "./js-engine.ts";
 import {transformed} from "./interaction-animation.ts";
 import {shapePreset} from "./flow.ts";
+import {webActions,type WebContext} from "./web-program.ts";
 
 export type Access=(key:string)=>boolean;
 export type Values=Record<string,unknown>;
@@ -104,10 +105,26 @@ for(const k of ["x","y","width","height","rotation","text","fill","stroke","stro
     set(v){const raw=__raw[this.id];if(raw[k]!==v){raw[k]=v;(__writes[this.id]??={})[k]=v}}
   });
 }
+const __web=[];
+class __Web extends __Node {
+  get source(){return __raw[this.id].source}
+  get entry(){return __raw[this.id].entry}
+  get ready(){return __raw[this.id].ready===true}
+  get canGoBack(){return __raw[this.id].canGoBack===true}
+  get url(){return __raw[this.id].url??""}
+  set url(url){this.navigate(url)}
+  send(name,data=null){__web.push({id:this.id,action:"send",name,data});return this}
+  postMessage(data){return this.send("message",data)}
+  navigate(url){__web.push({id:this.id,action:"navigate",url});return this}
+  home(){__web.push({id:this.id,action:"home"});return this}
+  back(){__web.push({id:this.id,action:"back"});return this}
+  reload(){__web.push({id:this.id,action:"reload"});return this}
+}
 function __node(id){
   if(id===null)return {id:null,data:globals,get:n=>__lookup(n,null)};
   if(!Object.hasOwn(__raw,id))throw Error("引用已失效 · "+id);
-  return __nodes[id]??=new __Node(id,__raw[id]);
+  const Node=__raw[id].kind==="web"?__Web:__Node;
+  return __nodes[id]??=new Node(id,__raw[id]);
 }
 const canvas={
   get(name,bound){
@@ -127,7 +144,7 @@ const canvas={
 const self=__node(input.id), parent=self.parent??self, scope=parent;
 `;
 const postlude=`
-return {bindings:__bindings,fields:__writes,created:__created,data:__data,globals:__globals,clock:__clock,state};
+return {bindings:__bindings,fields:__writes,created:__created,data:__data,globals:__globals,clock:__clock,state,web:__web};
 `;
 const preamble={prelude,postlude,bindObjects:true};
 
@@ -136,7 +153,8 @@ function modulesFor(doc:BoardDocument,p:Program){
 }
 export function programFor(doc:BoardDocument,id:string|null,source:string,options:Values):Program{
   const old=automationNode(doc,id).program,language=options.language??old?.language??"js";
-  const event=options.event??old?.event??(id&&doc.objects[id]?.interaction?.kind==="button"?"press":"manual");
+  const item=id?doc.objects[id]:undefined;
+  const event=options.event??old?.event??(item?.kind==="attachment"&&item.web?"web":item?.interaction?.kind==="button"?"press":"manual");
   if(language!=="js"&&language!=="ts"||typeof event!=="string"||!event)throw Error("请指定 js 或 ts 和事件");
   const refs:Record<string,string|null>=Object.create(null);
   const rebind=options.refs;
@@ -170,7 +188,7 @@ export function programFor(doc:BoardDocument,id:string|null,source:string,option
 }
 
 type InputRow=Values&{parent:string|null};
-export function scriptInput(doc:BoardDocument,p:Program,access:Access){
+export function scriptInput(doc:BoardDocument,p:Program,access:Access,web?:WebContext){
   const parents=scopeParents(doc),index=scriptObjects(doc),objects:Record<string,InputRow>=Object.create(null);
   const used=new Set(Object.values(p.refs??{}));
   for(const id of [...doc.order,...Object.keys(doc.flowGroups?.members??{}),...Object.keys(doc.automation?.nodes??{}).filter(k=>doc.automation!.nodes![k].members)]){
@@ -178,6 +196,7 @@ export function scriptInput(doc:BoardDocument,p:Program,access:Access){
     const o=doc.objects[id],entry=o&&index.identify({id}),node=automationNode(doc,id);
     const row:InputRow={id,parent:parents.get(id)??null,name:entry?.name??id,number:entry?.id??id,
       ...(o?objectFields(o):{kind:"group"}),...(node.data?{data:node.data}:{})};
+    if(row.kind==="web")Object.assign(row,web?.status(id));
     if(o?.kind==="table"&&(used.has(id)||o.cells.length*o.cells[0].length<=4096))row.table=o.cells.map(r=>r.map(c=>c.text));
     objects[id]=row;
   }
@@ -240,7 +259,12 @@ export function executeJS(doc:BoardDocument,id:string|null,p:Program,access:Acce
   if(clock&&(!["play","pause","stop","seek","resume"].includes(clock.action)||
       clock.action==="play"&&(!Number.isFinite(clock.seconds)||!(clock.seconds!>0&&clock.seconds!<=86400)||!Number.isFinite(clock.speed)||!(clock.speed!>0&&clock.speed!<=100))||
       clock.action==="seek"&&(!Number.isFinite(clock.time)||clock.time!<0)))throw Error("时间轴参数无效");
-  if(event.type==="frame"&&(data.size||clock||Object.keys(value.bindings).length))
-    throw Error("动画帧只能修改临时画面，不能写入数据、绑定或时钟");
-  return {fields,data,logs,clock,state:value.state,hidden,bindings:value.bindings};
+  const web=webActions(value.web,key=>{
+    editable(doc,key,access);
+    const target=doc.objects[key];
+    if(target?.kind!=="attachment"||!target.web)throw Error("目标不是 Web 组件");
+  });
+  if(event.type==="frame"&&(data.size||clock||web.length||Object.keys(value.bindings).length))
+    throw Error("动画帧只能修改临时画面，不能写入数据、绑定、时钟或操作网页");
+  return {fields,data,logs,clock,state:value.state,hidden,bindings:value.bindings,web};
 }

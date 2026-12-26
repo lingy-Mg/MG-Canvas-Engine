@@ -165,6 +165,7 @@ import {commitWeb,isWeb,webSize,type WebDraft,type WebObject} from "../features/
 import {htmlPath} from "../core/web.ts";
 import {webLayer} from "./web-layer.ts";
 import {webProperties} from "./web-properties.ts";
+import {scriptObjects} from "../features/script-objects.ts";
 import {openWebSource} from "./web-source.ts";
 import {droppedWebData,webFromDrop} from "./web-files.ts";
 import {previewFormat,projectPreviewButton} from "../features/file-preview.ts";
@@ -1518,6 +1519,10 @@ function updateSelectionControls(change?:ChangeSet) {
           if(!enabled()||editor.selection!==item.id||!putWeb(draft,item,generation))
             throw new Error(tr("画板或组件已变化，请重新选择。"));
         },
+        program:!lite()&&editor.programmingEnabled?{
+          number:scriptObjects(editor.doc).identify({id:item.id})!.id,
+          open:()=>openInteractions(false,"automation",item.id)
+        }:undefined,
         play:()=>webPages.show(item,true),home:()=>webPages.show(item,false,true)});
       add("web",tr("Web 组件"),fields);inside.append(fields);
     }else if(item.kind==="attachment"){
@@ -4536,7 +4541,7 @@ function openInteractions(palette=false,kind?:import("./interaction-ui.ts").Requ
         priorPaint=undefined;invalidate();
       },
       animation:presentScriptedFrame,
-      reserveDrawer,componentDock,prepareComponentDrag:activateSelectionTool,componentVault:()=>vault,placeWeb,
+      reserveDrawer,componentDock,prepareComponentDrag:activateSelectionTool,componentVault:()=>vault,placeWeb,web:webPages,
       componentBitmap:(image,owner)=>animations.frame(owner,image)??imageCache.get(image),
       covered:id=>interactionMask?.has(id)??false,
       async sampleFrames(args,signal){
@@ -5950,11 +5955,13 @@ function attachComponents(change?:{added:readonly Id[];updated:readonly Id[]}){
     dockSession=editor.generation;
     if(componentDock.pinned&&!panelUI?.hidden("components"))openInteractions(false,"restore");
   }
-  if(componentSession===editor.generation||editor.doc.schemaVersion<9||checkedBoard===editor.doc)return;
+  if(componentSession===editor.generation||checkedBoard===editor.doc||
+     editor.doc.schemaVersion<9&&!editor.doc.automation?.nodes)return;
   checkedBoard=editor.doc;
   const has=(id:Id)=>{
     const c=editor.doc.objects[id]?.interaction;
-    return editor.programmingEnabled&&!!c&&c.kind!=="gantt";
+    return editor.programmingEnabled&&(editor.doc.schemaVersion>=9&&!!c&&c.kind!=="gantt"||
+      isWeb(editor.doc.objects[id])&&!!editor.doc.automation?.nodes?.[id]?.program);
   };
   if(change?!change.added.some(has)&&!change.updated.some(has):!editor.doc.order.some(has))return;
   componentSession=editor.generation;

@@ -17,6 +17,12 @@
 
 `defineComponent` 传 `{"op":"defineComponent","name":"图例","id":"card","members":["icon","caption"],"generic":true}`，`id` 是选区内一个对象，`members` 是其余对象。单张图可省略 `members`，不需要主按钮。`insertComponent` 传 `{"op":"insertComponent","name":"图例","newId":"card2","x":600,"y":40}`，取回新的对象映射，勿拼接副本 ID。`inspectComponents` 列定义，`renameComponent` 传 `name,newName`，`removeComponent` 移除模板。CLI 和实时批次只操作项目库。全局库通过工作台「组件 → 素材库」管理，存于同一应用来源。旧 `app()` 需要保留参数和跟随更新时，按[旧式交互指南](interactions.md)操作。
 
+## 网页事件
+
+专业模式在「组件 → 可编程控件」拖入 Web 组件。使用实际编程编号，旧工程可能保留附件编号。对已有网页设置 `setProgram` 的 `event:"web"`，用 `event.type` 区分 `load`、`message`、`click` 和 `change`，读取 `event.name`、`event.data` 或 `event.value`。例如 HTML 调用 `mgCanvas.emit("pick", {id:7})`，网页自己的画布程序可在 `event.type==="message" && event.name==="pick"` 时读取 `event.data.id`。
+
+按钮程序可用 `const web=canvas.get("Web01")`，连接后调用 `web.send("show",7)`，本地页面用 `mgCanvas.on("show",callback)` 接收。`web.navigate("next.html")`、`web.back()`、`web.home()` 和 `web.reload()` 仅改变当前会话。打开工程后由用户加载网页。CLI 和 MCP 中 `previewAutomation` 不发消息，`runAutomation` 拒绝包含网页操作的事务。
+
 ## 从零建立两张订单
 
 [可执行操作数组](../examples/scope-orders.json)从空板建立两份带可点击控件的订单，金额和按钮放在同一组。源码中 `canvas.get("amount")` 通过引用表绑定，副本也能独立结算。示例的最后一项预演副本并观察原订单保持为零。检查副本的金额时先从 `inspectAutomation` 的 `refs.amount` 读到副本真实 ID。

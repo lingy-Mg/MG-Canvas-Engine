@@ -12,6 +12,7 @@ export type Host={
   browseControls?:(container:HTMLElement,signal:AbortSignal)=>{layout:(left:boolean)=>void;cancel:()=>void;menu:HTMLDetailsElement};
   prepareComponentDrag?:()=>void;
   placeWeb?:(at?:Point)=>void;
+  web?:Pick<ReturnType<typeof import("./web-layer.ts").webLayer>,"subscribe"|"status"|"prepare">;
   native:NativePlan;ready:()=>boolean;nativeFaces:(ids:ReadonlySet<string>)=>void;covered:(id:string)=>boolean;
   copyPackage?:(doc:import("../core/document.ts").BoardDocument)=>Promise<void>;
   componentVault?:()=>import("../features/image-assets.ts").AssetVault;

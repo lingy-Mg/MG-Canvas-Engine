@@ -47,7 +47,7 @@ if (existing) card.move(20, 0)
 console.log("位置", card.x, card.y)
 ```
 
-普通图形、表格和脑图可以存变量、供脚本读写，也可在工作台手动运行程序。只有交互控件响应用户操作。一个入口保存一段程序，可选手动、点击或值改变。多段逻辑可以组织成函数，或在「＋ 新建模块」中保存共享函数。打开工程、查看代码、复制、截图原稿均不会自动运行事件。仅运行自己信任的程序。
+普通图形、表格和脑图可以存变量、供脚本读写，也可在工作台手动运行程序。一个入口保存一段程序，可选手动、点击、值改变或[网页事件](#让网页和画布互相传递消息)。多段逻辑可以组织成函数，或在「＋ 新建模块」中保存共享函数。打开工程、查看代码、复制、截图原稿均不会自动运行事件。仅运行自己信任的程序。
 
 在一个组的「变量」中设置 `count` 为 0、`step` 为 3、`price` 为 12。在组内放一个按钮和一个名为「金额」的显示控件。创建模块 `price.ts`，保存 `export const total = (n: number, p: number) => (n*p).toFixed(2)`。给按钮设置点击程序。
 
@@ -86,6 +86,59 @@ scope.get("数量显示").bind("value", parent, "qty")
 ```
 
 用 `scope.get("数量输入").unbind("value")` 解除绑定。输入控件改变时从 `event.value` 取值，显式转换数字和布尔值。不要用程序循环互相触发事件。
+
+## 让网页和画布互相传递消息
+
+打开「组件 → 可编程控件」，搜索 Web 并拖到画布上。也可直接拖入 HTML 文件或网站目录。选中网页，右侧「网页事件 · F4」旁显示编程 ID。新建网页从 `Web01` 开始，已有编号的旧画板保留 `附件01` 等原编号。下例按实际编号替换。
+
+1. 在 Web 组件的「HTML 文件 → 编辑源码」中填入以下内容并应用。网页通过 `mgCanvas.on` 接收数据，用 `mgCanvas.emit` 回传事件。`on` 返回取消监听的函数。
+
+```html
+<output id="count">0</output>
+<script>
+  const output = document.querySelector("#count")
+  mgCanvas.on("add", step => {
+    const count = Number(output.value) + step
+    output.value = count
+    mgCanvas.emit("count", { count })
+  })
+</script>
+```
+
+2. 拖入一个画布按钮，按 F4，在「点击按钮」中保存以下程序。
+
+```js
+const web = canvas.get("Web01")
+if (web.ready) web.send("add", 1)
+```
+
+3. 选中 Web 组件，按 F4，选择「网页事件」并保存以下程序。现在每点一次画布按钮，网页加一，按钮也会显示新数字。
+
+```js
+if (event.type === "message" && event.name === "count") {
+  canvas.get("按钮01").text = "已加到 " + event.data.count
+}
+```
+
+| 操作 | 用法 |
+| --- | --- |
+| 取网页 | 在网页自己的程序中用 `self`，其他程序中用 `canvas.get("Web01")` 或 `scope.get("名称")`。`canvas.query({kind:"web"})` 返回可访问的网页 |
+| 读状态 | `source` 为 `empty`、`html`、`project` 或 `url`，`entry` 是本地入口文件。`ready` 表示消息通道已连接，`url` 是工作台打开的页地址，`canGoBack` 表示可返回 |
+| 发消息 | `send(name, data)` 给连接的页面发送命名消息。`postMessage(data)` 等价于 `send("message", data)`。页面也可用 `mgCanvas.postMessage(data)` 回传 |
+| 换页 | `navigate("../b/index.html?q=1#map")` 或给 `url` 赋值。项目按当前页面解析，网址只允许同源地址。`back()`、`home()`、`reload()` 分别返回上一页、打开入口和刷新。换页后等下一次 `load` 再发消息 |
+
+「网页事件」接收下面四类事件，也可以只选其中一类。`event.url` 是组件打开的页地址。网页只能向自己的入口提供数据，只有画板程序可以操作其他对象。
+
+| `event.type` | `event.name` 与数据 |
+| --- | --- |
+| `load` | 连接完成，名称为 `load`。适合在这里用 `self.send` 初始化页面 |
+| `message` | 网页调用 `mgCanvas.emit("pick", {id:7})` 时，名称为 `pick`，读取 `event.data.id` 得到 7 |
+| `click` | 本地网页中的按钮、链接或带 `data-mg-event` 的元素。名称优先取该属性，其次是 `id`、`name`、标签名。`event.value` 取元素的 `value` 属性 |
+| `change` | 有上述标识的本地输入框、下拉框和文本域。`event.value` 是新值，复选框为布尔值，多选框为数组。密码、文件和隐藏输入框不自动上报 |
+
+重新打开工程后，先点「加载网页」。预演只报告计划的网页操作数量，运行时先检查所有目标和消息，再提交画布修改和发送消息。撤销只恢复画板数据，无法撤回已发送的消息。网页导航不改工程入口。动画帧不能操作网页。消息用 JSON，单条序列化后上限 65,536 个字符，嵌套最多 16 层。每次程序最多 32 个网页操作，每个网页每秒最多处理 32 个事件。
+
+网址模式需要网站主动接入[网页消息接口](Web-Component-Design.md#网址模式的消息接口)。只把允许目标页面收到的数据发给它。
 
 ## 画面与时间轴
 

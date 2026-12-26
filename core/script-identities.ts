@@ -15,9 +15,10 @@ const controls={button:"按钮",checkbox:"复选框",switch:"开关",select:"下
   text:"输入框",textarea:"多行输入",number:"数字框",range:"滑块",date:"日期",dates:"日期范围",
   task:"任务",progress:"进度条",display:"动态文本",variable:"共享变量",form:"表单"
 } satisfies Record<Exclude<ControlKind,"hotspot">,string>;
-const types=new Set([...Object.values(kinds),...Object.values(controls),"甘特图","便签","文档","主题"]);
+const types=new Set([...Object.values(kinds),...Object.values(controls),"甘特图","便签","文档","主题","Web"]);
 
 export function scriptType(item:BoardObject){
+  if(item.kind==="attachment"&&item.web)return "Web";
   if(item.kind==="shape"){
     if(item.content)return item.content.kind==="calculator"?"计算卡片":item.content.kind==="sticky"?"便签":"文档";
     if(item.assetId)return "图片";
@@ -60,14 +61,18 @@ export function validScriptIdentities(doc:BoardDocument){
   const book=doc.scriptObjects;
   if(!record(book)||!record(book.last)||!record(book.ids)||Object.keys(book).some(k=>!["ids","last","names"].includes(k)))return false;
   for(const [type,n] of Object.entries(book.last))if(!types.has(type)||!validNumber(n))return false;
+  // Web01 was a legal custom name before the Web number range was reserved.
+  const legacyName=(name:unknown)=>typeof name==="string"&&/^Web\d{2,117}$/.test(name);
   if("names" in book&&(!record(book.names)||Object.entries(book.names).some(([key,name])=>
-    !Object.hasOwn(book.ids,key)||!validScriptName(name))))return false;
+    !Object.hasOwn(book.ids,key)||!validScriptName(name)&&!legacyName(name))))return false;
   const seen=new Set<string>();
   for(const {type,key} of scriptMembers(doc)){
     const id=book.ids[key];
     if(typeof id!=="string"||seen.has(id))return false;
-    const n=Number(id.slice(type.length));
-    if(!validNumber(n)||!Object.hasOwn(book.last,type)||n>book.last[type]||id!==format(type,n))return false;
+    // Web objects in existing boards can already be referenced by their original attachment number.
+    const prefix=type==="Web"&&id.startsWith("附件")?"附件":type;
+    const n=Number(id.slice(prefix.length));
+    if(!validNumber(n)||!Object.hasOwn(book.last,prefix)||n>book.last[prefix]||id!==format(prefix,n))return false;
     seen.add(id);
   }
   return Object.keys(book.ids).length===seen.size;
@@ -77,14 +82,18 @@ export function validScriptIdentities(doc:BoardDocument){
  * permanent keys, retaining the high water mark even after the last deletion. */
 export function numberScriptObjects(doc:BoardDocument,previous?:ScriptIdentities):ScriptIdentities{
   const last={...previous?.last},ids:Record<string,string>={},names:Record<string,string>={};
+  let reserved:Set<string>|undefined;
   let same=!!previous,count=0;
   for(const {type,key} of scriptMembers(doc)){
     const old=previous?.ids[key];
-    if(old&&old.replace(/\d+$/,"")===type)ids[key]=old;
+    if(old&&(old.replace(/\d+$/,"")===type||type==="Web"&&old.startsWith("附件")))ids[key]=old;
     else{
       same=false;
-      last[type]=(last[type]??0)+1;
-      if(!Number.isSafeInteger(last[type]))throw new Error("对象编号已超出上限");
+      if(type==="Web")reserved??=new Set(Object.values(previous?.names??{}));
+      do{
+        last[type]=(last[type]??0)+1;
+        if(!Number.isSafeInteger(last[type]))throw new Error("对象编号已超出上限");
+      }while(type==="Web"&&reserved!.has(format(type,last[type])));
       ids[key]=format(type,last[type]);
     }
     const name=previous?.names?.[key];
@@ -98,9 +107,9 @@ export function numberScriptObjects(doc:BoardDocument,previous?:ScriptIdentities
 
 export function maintainScriptObjects(before:BoardDocument,after:BoardDocument,renames:ReadonlyMap<string,string>):BoardDocument{
   let book=before.scriptObjects;
-  if(!book&&!renames.size&&!after.automation&&![before,after].some(doc=>doc.schemaVersion>=9&&doc.order.some(id=>{
-    const c=doc.objects[id].interaction;
-    return c&&c.kind!=="hotspot";
+  if(!book&&!renames.size&&!after.automation&&![before,after].some(doc=>doc.order.some(id=>{
+    const item=doc.objects[id];
+    return item.kind==="attachment"&&item.web||doc.schemaVersion>=9&&item.interaction&&item.interaction.kind!=="hotspot";
   })))return after;
   if(!book)book=numberScriptObjects(before);
   if(before.objects!==after.objects)book=numberScriptObjects(after,book);

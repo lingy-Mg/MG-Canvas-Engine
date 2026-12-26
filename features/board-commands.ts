@@ -467,7 +467,8 @@ function prepare(editor: EditorSession, input: unknown,detachEdgesOnRemove:boole
     if(["setVariables","setProgram","setJSModule","inspectAutomation","previewAutomation","runAutomation"].includes(name)){
       if(!interactionCommands)reject("INVALID","Interaction tools have not loaded");
       const current=stagedDocument(),hidden=editor.hiddenIdsFor(current);
-      const {changes,report}=interactionCommands.automationCommand(current,op,id=>!hidden.has(id)&&!editor.isLocked(id));
+      const {changes,report,web}=interactionCommands.automationCommand(current,op,id=>!hidden.has(id)&&!editor.isLocked(id));
+      if(web?.length)throw Error("网页操作需要在工作台运行，可先使用 previewAutomation 预演");
       for(const patch of changes)if(patch.op==="putObject")put(patch.value);else patches.push(patch);
       results.push({index,op:name,...report});
       return;

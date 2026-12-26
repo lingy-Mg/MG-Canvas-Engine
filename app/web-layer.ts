@@ -1,4 +1,6 @@
 import {worldToScreen,type Camera} from "../core/geometry.ts";
+import {htmlPath} from "../core/web.ts";
+import {webEvent,type WebAction,type WebEvent,type WebStatus} from "../features/web-program.ts";
 import type {EditorSession} from "../session/editor.ts";
 import type {DrawGroup} from "../scene/board.ts";
 import type {AssetVault} from "../features/image-assets.ts";
@@ -12,9 +14,25 @@ type Page={
   history:string[];
   files?:Map<string,Uint8Array>;
   pending?:{token:string;html:string};
+  token?:string;
+  port?:MessagePort;
+  ready?:boolean;
+  home:string;
+  since:number;
+  count:number;
   redirects:number;
   visible:boolean;
 };
+type Listener=(id:string,event:WebEvent,current:()=>boolean)=>void;
+function disconnect(page:Page){
+  page.port?.close();page.port=undefined;page.token=undefined;page.ready=false;page.pending=undefined;
+}
+function pageURL(page:Page){
+  const address=page.history.at(-1)!;
+  if(!page.files)return address;
+  const url=new URL(address);
+  return url.pathname+url.search+url.hash;
+}
 function sameSource(a:WebObject,b:WebObject){
   return a.assetId===b.assetId&&(a.web===b.web||JSON.stringify(a.web)===JSON.stringify(b.web));
 }
@@ -24,8 +42,40 @@ export function webLayer(editor:EditorSession,viewport:HTMLElement,canvas:HTMLCa
   const pages=new Map<string,Page>(),layer=document.createElement("div"),bar=document.createElement("div");
   layer.className="web-layer";bar.className="web-bar";bar.hidden=true;layer.append(bar);viewport.append(layer);
   let generation=editor.generation,active:string|undefined,trusted=new WeakSet<WebObject>();
+  let receive:Listener|undefined;
+  function subscribe(listener:Listener,lifetime:AbortSignal){
+    receive=listener;
+    lifetime.addEventListener("abort",()=>{if(receive===listener)receive=undefined;},{once:true});
+  }
+  function connect(page:Page,port:MessagePort){
+    disconnect(page);
+    page.port=port;
+    const id=page.item.id;
+    const current=()=>page.port===port&&pages.get(id)===page&&generation===editor.generation&&
+      editor.programmingEnabled&&!editor.isLocked(id)&&!editor.isHidden(id);
+    function emit(event:WebEvent){
+      if(!current()||!receive)return;
+      const now=performance.now();
+      if(now-page.since>=1000){page.since=now;page.count=0;}
+      if(++page.count<=32)receive(id,event,current);
+      else if(page.count===33)notify(tr("网页事件过于频繁，已暂时限流。"));
+    }
+    function ready(){
+      page.ready=true;
+      emit({type:"load",name:"load",url:pageURL(page),data:null,value:null});
+    }
+    port.onmessage=e=>{
+      if(page.port!==port)return;
+      if(!page.ready){if(e.data==="ready")ready();return;}
+      if(!current()||!receive)return;
+      const event=webEvent(e.data,pageURL(page));
+      if(event)emit(event);
+    };
+    if(page.files)ready();
+  }
   function close(id:string){
-    pages.get(id)?.view.remove();pages.delete(id);
+    const page=pages.get(id);
+    if(page){disconnect(page);page.view.remove();pages.delete(id);}
     if(id===active)active=undefined;
   }
   function clear(){for(const id of pages.keys())close(id);bar.hidden=true;}
@@ -51,16 +101,18 @@ export function webLayer(editor:EditorSession,viewport:HTMLElement,canvas:HTMLCa
     active=undefined;refresh();
   }
   function navigate(page:Page,address:string,replace=false){
-    if(!page.files||!projectPath(address))return;
     try{
       let missing:string|undefined;
-      const html=sitePage(page.files,address,key=>{missing??=key;});
+      const token=crypto.getRandomValues(new Uint32Array(4)).join("-");
+      const html=page.files?sitePage(page.files,address,key=>{missing??=key;},token):undefined;
       if(missing)notify(tr("缺少网页资源")+" · "+missing);
+      disconnect(page);
+      page.token=token;
       if(replace)page.history.pop();
       page.history.push(address);
       if(page.history.length>100)page.history.shift();
-      if(nativeFrame){
-        const token=crypto.randomUUID();
+      if(html===undefined)page.view.src=address;
+      else if(nativeFrame){
         page.pending={token,html};
         page.view.src=nativeFrame+"?page="+token+"#"+token;
       }else page.view.srcdoc=html;
@@ -76,11 +128,19 @@ export function webLayer(editor:EditorSession,viewport:HTMLElement,canvas:HTMLCa
     view.className="web-view";view.referrerPolicy="no-referrer";view.title=item.name;
     view.setAttribute("sandbox","allow-scripts");view.inert=true;
     view.setAttribute("allow","camera 'none'; microphone 'none'; geolocation 'none'; clipboard-read 'none'; clipboard-write 'none'");
-    const page:Page={item,view,history:[],visible:false,redirects:0};
+    const page:Page={item,view,history:[],visible:false,redirects:0,home:"",count:0,since:0};
     if(source.kind==="url"){
       const url=webLink(source.value);
       if(!url)throw new Error(tr("网页链接无效。"));
-      view.src=url;
+      page.home=url;
+      // A remote page must explicitly accept its own port. No canvas data
+      // travels in the handshake, including across redirects.
+      view.onload=()=>{
+        if(pages.get(item.id)!==page)return;
+        const channel=new MessageChannel();
+        connect(page,channel.port1);
+        view.contentWindow?.postMessage({type:"mg-web:connect"},"*",[channel.port2]);
+      };
     }else{
       const files=new Map<string,Uint8Array>();
       const resources=source.kind==="project"?source.files:[{path:source.path??"index.html",assetId:item.assetId}];
@@ -91,8 +151,9 @@ export function webLayer(editor:EditorSession,viewport:HTMLElement,canvas:HTMLCa
         files.set(file.path,payload.bytes);
       }
       page.files=files;
-      navigate(page,projectURL(source.kind==="project"?source.entry:source.path??"index.html"));
+      page.home=projectURL(source.kind==="project"?source.entry:source.path??"index.html");
     }
+    navigate(page,page.home);
     trusted.add(item);pages.set(item.id,page);layer.insertBefore(view,bar);
     return page;
   }
@@ -116,8 +177,10 @@ export function webLayer(editor:EditorSession,viewport:HTMLElement,canvas:HTMLCa
       if(page.view.contentWindow!==event.source||!page.files)continue;
       if(page.pending&&event.data.webReady===page.pending.token&&event.ports.length===1){
         event.ports[0].postMessage(page.pending.html);event.ports[0].close();page.pending=undefined;
+      }else if(!page.pending&&page.token&&event.data.webConnect===page.token&&event.ports.length===1){
+        connect(page,event.ports[0]);
       }else if(event.data.webExit===true&&active===page.item.id){leave();canvas.focus({preventScroll:true});}
-      else if(!page.pending&&typeof event.data.webPage==="string"&&event.data.webPage.length<=8192){
+      else if(!page.pending&&typeof event.data.webPage==="string"&&event.data.webPage.length<=8192&&projectPath(event.data.webPage)){
         page.redirects=event.data.webReplace?page.redirects+1:0;
         if(page.redirects>12){notify(tr("网页重定向次数过多。"));break;}
         navigate(page,event.data.webPage,!!event.data.webReplace);
@@ -125,6 +188,46 @@ export function webLayer(editor:EditorSession,viewport:HTMLElement,canvas:HTMLCa
       break;
     }
   },{signal});
+  function status(id:string):WebStatus|undefined{
+    const page=pages.get(id);
+    if(page?.history.length)return {url:pageURL(page),ready:!!page.ready,canGoBack:page.history.length>1};
+  }
+  // Validate every target before committing any document patches. Navigation
+  // is session state and must not change a project's saved entry or files.
+  function prepare(actions:WebAction[]){
+    const jobs=actions.map(action=>{
+      const id=action.id,page=pages.get(id);
+      if(!page?.history.length||!editor.programmingEnabled||editor.isLocked(id)||editor.isHidden(id))
+        throw Error(tr("请先在画布上加载网页。"));
+      if(action.action==="send"){
+        const port=page.port;
+        if(!page.ready||!port)throw Error(tr("网页尚未连接，请等待加载或检查消息接口。"));
+        const packet=JSON.stringify({name:action.name,data:action.data});
+        return ()=>port.postMessage(packet);
+      }
+      let address=page.history.at(-1)!;
+      if(action.action==="home")address=page.home;
+      if(action.action==="back"){
+        const last=page.history.at(-2);
+        if(!last)throw Error(tr("没有上一页。"));
+        address=last;
+      }
+      if(action.action==="navigate"){
+        const url=new URL(action.url,address);
+        if(url.origin!==new URL(page.home).origin||!webLink(url.href))throw Error(tr("只能在当前项目或同源网站内跳转。"));
+        address=url.href;
+      }
+      if(page.files){
+        const path=projectPath(address);
+        if(!path||!htmlPath(path)||!page.files.has(path))throw Error(tr("未找到网页文件")+" · "+(path??""));
+      }
+      return ()=>{
+        if(action.action==="back")page.history.pop();
+        navigate(page,address,action.action==="reload"||action.action==="back");
+      };
+    });
+    return ()=>{for(const job of jobs)job();};
+  }
   document.addEventListener("pointerdown",e=>{
     if(active&&!bar.contains(e.target as Node))leave();
   },{capture:true,signal});
@@ -185,5 +288,5 @@ export function webLayer(editor:EditorSession,viewport:HTMLElement,canvas:HTMLCa
     }
     for(const page of pages.values())page.view.hidden=!page.visible;
   }
-  return {show,sync,place,get mounted(){return pages.size>0;}};
+  return {show,sync,place,subscribe,status,prepare,get mounted(){return pages.size>0;}};
 }

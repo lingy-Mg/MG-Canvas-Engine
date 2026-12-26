@@ -3,6 +3,11 @@ import {isGantt,isRecord} from "./document.ts";
 type Values=Record<string,unknown>;
 export function objectFields(o:BoardObject){
   const row:Values={kind:o.kind};
+  if(o.kind==="attachment"&&o.web){
+    const source=o.web;
+    Object.assign(row,{kind:"web",control:"web",source:source.kind,
+      entry:source.kind==="project"?source.entry:source.kind==="html"?source.path??"index.html":""});
+  }
   if("at" in o)Object.assign(row,{x:o.at.x,y:o.at.y});
   for(const key of ["width","height","rotation","fill","stroke","strokeWidth","color","fontSize","transparent"] as const)
     if(key in o)row[key]=o[key as keyof BoardObject];
