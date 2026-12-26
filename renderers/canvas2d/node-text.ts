@@ -1,5 +1,5 @@
 import type {Primitive} from "../../scene/board.ts";
-import {estimatedTextWidth,textRows,verticalTextRows} from "../../features/text-layout.ts";
+import {estimatedTextWidth,FLOW_LABEL_LINE_HEIGHT,flowLabelCapacity,textRows,verticalTextRows} from "../../features/text-layout.ts";
 import {inkWidth,nodeFont} from "../../platform/text-metrics.ts";
 import type {InkMetrics} from "../../platform/text-metrics.ts";
 
@@ -113,8 +113,8 @@ export class NodeLabelPainter{
       if(item.rows){
         runs=nodeTextRuns(item.rows,fontSize,fontSize*1.35,measure,item);
       }else{
-        const lineHeight=fontSize*1.28;
-        const capacity=Math.max(1,Math.floor((b.height-fontSize)/lineHeight)+1);
+        const lineHeight=fontSize*FLOW_LABEL_LINE_HEIGHT;
+        const capacity=flowLabelCapacity(b.height,fontSize);
         let cap=vertical?capacity:Math.min(maxLines,capacity);
         do{
           const rows=vertical?verticalTextRows(text,cap,glyph=>inkWidth(measure(glyph))<=b.width):nodeTextRows(text,b.width,cap,measure);

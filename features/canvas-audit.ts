@@ -42,8 +42,8 @@ function inspectContent(item:BoardObject,g:DrawGroup,zoom:number,minFontPx:numbe
       if(item.kind!=="shape"||p.rows||p.vertical)continue;
       const lines=textRows(p.text,p.box.width,p.fontSize,{flowLabel:true,maxLines:p.maxLines+1,
         measure:t=>plainTextWidth(t,p.fontSize,{fontWeight:700})});
-      if(lines.length>p.maxLines||p.box.height+1<p.fontSize*(1+1.28*(lines.length-1))||p.box.width<p.fontSize*.5)
-        emit({...base,code:"TEXT_OVERFLOW",hint:"Widen the label area or shorten the text. Inspect the node at 100%."});
+      if(lines.length>p.maxLines||p.box.height+1<p.fontSize||p.box.width<p.fontSize*.5)
+        emit({...base,code:"TEXT_OVERFLOW",hint:"Enlarge the label area or shorten the text. Inspect the node at 100%."});
     }
   }
   if(smallest*zoom<minFontPx)emit({...base,code:"SMALL_TEXT",sizePx:round(smallest*zoom),hint:"Inspect at the intended zoom. Enlarge essential text or use a detail view."});

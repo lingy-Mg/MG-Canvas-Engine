@@ -6,6 +6,7 @@ import {localToWorld} from "../core/geometry.ts";
 import { nodeTextRuns,nodeTextRows,NodeLabelPainter } from "../renderers/canvas2d/node-text.ts";
 import { renderMindMapSvg } from "../renderers/mindmap-svg.ts";
 import { layoutMap } from "../features/mindmap-layout.ts";
+import { auditDocument } from "../features/canvas-audit.ts";
 
 const fake=(text:string)=>{
   const cjk=/\p{Script=Han}/u.test(text);
@@ -78,6 +79,54 @@ test("node wrapping has strict measured width, line cap, ellipsis, and intact gr
   assert.deepEqual(nodeTextRows("é中文",10,3,fake),["é","中","文"]);
   assert.deepEqual(nodeTextRows("任务A\n完成",35,2,fake),["任务A","完成"]);
   assert.deepEqual(nodeTextRows("审批",1,1,fake),[]);
+});
+
+test("flow labels keep blank lines after editing and only truncate when the node is too short",()=>{
+  const base=demo.objects["flow-source"];assert(base.kind==="shape");
+  const label="123321\n1231231\n\n\n\n1231231\n\n\n123123";
+  const painter=new NodeLabelPainter(),context={measureText:fake} as unknown as CanvasRenderingContext2D;
+  function render(height:number){
+    const shape={...base,width:440,height,label};
+    const doc={...demo,order:[shape.id],objects:{[shape.id]:shape}};
+    const item=buildScene(doc)[0].items.find(p=>p.kind==="nodeLabel");assert(item);
+    const runs=painter.runs(context,item);
+    const overflow=auditDocument(doc,{}).counts.TEXT_OVERFLOW??0;
+    return {runs,overflow};
+  }
+  const full=render(374);
+  assert.deepEqual(full.runs.map(r=>r.text),["123321","1231231","1231231","123123"]);
+  const [a,b,c,d]=full.runs.map(r=>r.baseline);
+  assert(Math.abs(c-b-4*(b-a))<1e-6&&Math.abs(d-c-3*(b-a))<1e-6);
+  assert.equal(full.overflow,0);
+  const small=render(66);
+  assert.deepEqual(small.runs.map(r=>r.text),["123321","1231231","…"]);
+  assert.equal(small.overflow,1);
+  assert.deepEqual(render(374),full);
+});
+
+test("wrapped flow labels use the available width, height and font size",()=>{
+  const base=demo.objects["flow-source"];assert(base.kind==="shape");
+  const painter=new NodeLabelPainter(),context={measureText:fake} as unknown as CanvasRenderingContext2D;
+  const rows=(labelFontSize:number)=>{
+    const shape={...base,width:36,height:88,label:"甲乙丙丁戊己庚辛",labelFontSize};
+    const item=buildScene({...demo,order:[shape.id],objects:{[shape.id]:shape}})[0].items.find(p=>p.kind==="nodeLabel");
+    assert(item);
+    return painter.runs(context,item).map(r=>r.text);
+  };
+  assert.deepEqual(rows(13),["甲乙","丙丁","戊己","庚辛"]);
+  assert.deepEqual(rows(20),["甲乙","丙丁","戊…"]);
+});
+
+test("multiline captions below a flow image keep their blank rows and leave room for the image",()=>{
+  const base=demo.objects["flow-source"];assert(base.kind==="shape");
+  const image={id:"photo",mime:"image/png",pixelWidth:100,pixelHeight:200} as const;
+  const shape={...base,width:220,height:220,assetId:image.id,label:"交换机\r\nA 区\r\n\r\n端口 26\r\n在线"};
+  const [group]=buildScene({...demo,order:[shape.id],objects:{[shape.id]:shape},assets:{[image.id]:image}});
+  const photo=group.items.find(p=>p.kind==="image"),label=group.items.find(p=>p.kind==="nodeLabel");
+  assert(photo&&label);
+  assert(photo.box.at.y+photo.box.height<label.box.at.y);
+  const runs=new NodeLabelPainter().runs({measureText:fake} as unknown as CanvasRenderingContext2D,label);
+  assert.deepEqual(runs.map(r=>r.text),["交换机","A 区","端口 26","在线"]);
 });
 
 test("smooth zoom warms text once, keeps its ink centered and restores native glyphs when stopped",t=>{

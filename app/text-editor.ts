@@ -12,7 +12,7 @@ import type {CardLinks} from "./atomic-markdown.ts";
 import {CardEditor} from "./card-editor.ts";
 import type {CopyCode} from "./code-copy-button.ts";
 import type {DraftTarget,TextDraft} from "../platform/workspace-store.ts";
-import {overflowEdit} from "../features/text-layout.ts";
+import {FLOW_LABEL_LINE_HEIGHT,overflowEdit} from "../features/text-layout.ts";
 import { editKey, topicEditKey,textBoxWithSize,textHeight,MAX_LABEL_LENGTH,MAX_TOPIC_LENGTH,MAX_TEXT_LENGTH } from "../features/plain-text.ts";
 type NodeStyle=Readonly<{fill:string;weight:number}&({kind:"label";multiline:boolean;darkFill?:string;vertical?:boolean;nodeStyle?:FlowNodeStyle;backdrop?:()=>string|undefined}|{kind:"topic";darkFill:string;darkColor:string;layout:(value:string)=>Box;present?:()=>Box|undefined})>
   | Readonly<{kind:"cell";next?:(step:number)=>void;maxLength?:number}>;
@@ -254,7 +254,7 @@ export class TextOverlay {
       return;
     }
     if(current.node){
-      const lineHeight=current.node.kind==="topic"?1.35:1.28;
+      const lineHeight=current.node.kind==="topic"?1.35:FLOW_LABEL_LINE_HEIGHT;
       const topic=current.node.kind==="topic";
       const vertical=current.node.kind==="label"&&current.node.vertical;
       // The minimum legible font must not magnify the projected node bounds.

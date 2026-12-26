@@ -22,7 +22,7 @@ function makeShape(node:DrawingNode):ShapeObject{
   const measureSize=drawingNodeSize*1.12,lines=label.split("\n"),longest=Math.max(...lines.map(s=>estimatedTextWidth(s,measureSize)));
   const factor=shape==="diamond"?.82:shape==="triangle"?.56:shape==="circle"?.70:1;
   let inner=Math.max(72,shape==="diamond"?longest:Math.min(longest,204));
-  // Native rectangles can show three rows and diamonds one. Grow before reaching the native ellipsis.
+  // Keep generated diagrams compact by widening nodes until the imported label fits in three rows.
   while(textRows(label,inner,measureSize).length>3)inner*=1.25;
   const rows=textRows(label,inner,measureSize).length;
   let width=even(Math.max(shape==="diamond"?112:96,(inner+20)/factor));

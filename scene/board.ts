@@ -31,6 +31,7 @@ import type { InkNib,InkPoint } from "../features/ink.ts";
 import type {TextFace,TextPaint} from "../core/text-style.ts";
 import {automaticTextColor} from "../core/text-style.ts";
 import { plainTextWidth,textBoxWithSize,textFrame,wrapPlainText } from "../features/plain-text.ts";
+import {flowLabelCapacity,normalizeBreaks} from "../features/text-layout.ts";
 import { flowLabelAnchor } from "../features/flow.ts";
 import {connectorRoutes} from "../features/flow-ports.ts";
 import { layoutGroups,layoutIndex,layoutMap,previousTaskLayout,topicCornerRadius,topicHorizontalPadding,topicTableSource,topicTextAlign,topicTier,topicUnderlined,TOPIC_CHECK_SPACE } from "../features/mindmap-layout.ts";
@@ -102,7 +103,7 @@ function imageNodeContent(shape:ShapeObject,caption:boolean){
     const size=Math.min(w*.33,font*1.4);
     return {image:{x,y,w:w-size-gap,h},label:withinShape(shape,x+w-size,y,size,h)};
   }
-  const rows=shape.shape==="diamond"?1:Math.min(3,shape.label.split("\n",3).length);
+  const rows=shape.shape==="diamond"?1:normalizeBreaks(shape.label).split("\n").length;
   const size=Math.min(h*.5,font*1.4*rows);
   return {image:{x,y,w,h:h-size-gap},label:withinShape(shape,x,y+h-size,w,size)};
 }
@@ -248,15 +249,18 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
         if(asset&&isImageAsset(asset))items.push({kind:"image",box:flowImageBox(object,asset),assetId:asset.id,shadow:false});
         const caption=action?controlLayout(id,object,action,lookup,(points,color,width,chartRole)=>
           line(points,color,width,undefined,false,false,0,{chartRole})):object.label;
-        if(caption)items.push({kind:"nodeLabel",box:flowLabelBox(object),fontFamily:object.fontFamily,text:caption,
-          fontSize:object.labelFontSize??flowLabelDefaults.shape.size,weight:object.labelFontWeight??flowLabelDefaults.shape.weight,
-          color:object.nodeStyle?.textColor??diagramInk(object.fill,"light"),
-          ...(object.nodeStyle?.align&&{align:object.nodeStyle.align}),
-          ...(object.nodeStyle?.verticalAlign&&{verticalAlign:object.nodeStyle.verticalAlign}),
-          ...(object.labelDirection==="vertical"?{vertical:true as const}:{}),
-          ...(object.nodeStyle?.textColor?{shapeFill:object.fill}:{labelFill:object.fill}),
-          ...(dark&&dark.fill!=="transparent"&&!object.nodeStyle?.keepFill&&!object.nodeStyle?.textColor&&{darkColor:canvasThemes.dark.ink}),
-          maxLines:object.shape==="diamond"?1:3});
+        if(caption){
+          const labelBox=flowLabelBox(object),fontSize=object.labelFontSize??flowLabelDefaults.shape.size;
+          items.push({kind:"nodeLabel",box:labelBox,fontFamily:object.fontFamily,text:caption,
+            fontSize,weight:object.labelFontWeight??flowLabelDefaults.shape.weight,
+            color:object.nodeStyle?.textColor??diagramInk(object.fill,"light"),
+            ...(object.nodeStyle?.align&&{align:object.nodeStyle.align}),
+            ...(object.nodeStyle?.verticalAlign&&{verticalAlign:object.nodeStyle.verticalAlign}),
+            ...(object.labelDirection==="vertical"?{vertical:true as const}:{}),
+            ...(object.nodeStyle?.textColor?{shapeFill:object.fill}:{labelFill:object.fill}),
+            ...(dark&&dark.fill!=="transparent"&&!object.nodeStyle?.keepFill&&!object.nodeStyle?.textColor&&{darkColor:canvasThemes.dark.ink}),
+            maxLines:object.shape==="diamond"?1:flowLabelCapacity(labelBox.height,fontSize)});
+        }
       }
     } else if (object.kind === "connector") {
       const path=route(object);

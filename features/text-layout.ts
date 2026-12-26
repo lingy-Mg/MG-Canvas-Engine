@@ -7,6 +7,12 @@ const BACKTRACK=8;
 export const normalizeBreaks=(text:string)=>text.replace(/\r\n?/g,"\n");
 export const isTextKey=(key:string):boolean=>Boolean(key)&&!/[\u0000-\u001f\u007f]/u.test(key)&&segmenter.segment(key).containing(0)?.segment===key;
 
+export const FLOW_LABEL_LINE_HEIGHT=1.28;
+/** Leave one em for the first row. The painter checks the actual ink bounds. */
+export function flowLabelCapacity(height:number,fontSize:number):number{
+  return Math.max(1,Math.floor((height-fontSize)/(fontSize*FLOW_LABEL_LINE_HEIGHT))+1);
+}
+
 /** Stack intact graphemes in one column. Explicit line breaks already advance to the next glyph. */
 export function verticalTextRows(text:string,maxRows:number,fits:(glyph:string)=>boolean):string[]{
   const rows:string[]=[];
