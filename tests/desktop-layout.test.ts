@@ -7,6 +7,7 @@ import {
 import {creationSections,dockStorageKey} from "../app/dock-preferences.ts";
 import {applyLanguage} from "../app/i18n.ts";
 import {arrangeCommands} from "../features/arrange.ts";
+import {placeLayoutItem,hideLayoutItem} from "../app/layout-editor.ts";
 import {visibleItems} from "../app/layout-slots.ts";
 
 test("overflow reserves settings before taking the longest prefix in the saved order",()=>{
@@ -55,12 +56,46 @@ test("the seven zones contain one copy of each persistent control, and the movab
   assert.deepEqual(defaultLayout().hidden,[]);
   const ids=desktopItems().map(item=>item.id);
   assert.equal(new Set(ids).size,ids.length);
-  assert.deepEqual(Object.values(layout.zones).flat().sort(),ids.filter(id=>!id.startsWith("cmd:")).sort());
+  assert.deepEqual([...Object.values(layout.zones).flat(),...layout.toolbox].sort(),ids.filter(id=>!id.startsWith("cmd:")).sort());
   assert(!ids.some(id=>/^(desktop-(minimize|maximize|close)|cmd:window-close)$/.test(id)));
   for(const id of [...arrangeCommands,"copy","topic-align-left","project-export-png","open-project"])
     assert(ids.includes("cmd:"+id),id);
   layout.zones.menuRight.splice(0);
   assert(defaultLayout().zones.menuRight.includes("settings"));
+});
+
+test("toolbox moves keep one command, allow every surrounding tool and reopen across windows and presets",async t=>{
+  const {records}=profile(t),initial=defaultLayout();
+  const all=(layout:typeof initial)=>[...Object.values(layout.zones).flat(),...layout.toolbox];
+  for(const id of initial.zones.center.filter(id=>id!=="tool-table")){
+    const boxed=placeLayoutItem(initial,id,"toolbox","tool-stickers");
+    assert.equal(boxed.toolbox[boxed.toolbox.indexOf("tool-stickers")-1],id);
+    assert.deepEqual(all(boxed).sort(),all(initial).sort());
+    assert(!boxed.hidden.includes(id));
+  }
+  for(const id of initial.toolbox){
+    const pinned=placeLayoutItem(initial,id,"center","tool-mind");
+    assert(!pinned.toolbox.includes(id));
+    assert.deepEqual(all(pinned).sort(),all(initial).sort());
+  }
+  for(const id of ["settings","tool-table","status","filename"])assert.equal(placeLayoutItem(initial,id,"toolbox"),initial);
+  let layout=placeLayoutItem(hideLayoutItem(initial,"tool-table"),"tool-interactions","toolbox","tool-gantt");
+  assert(!layout.hidden.includes("tool-table"));
+  layout=placeLayoutItem(layout,"tool-stickers","topRight");
+  layout=placeLayoutItem(layout,"cmd:duplicate","toolbox");
+  layout=hideLayoutItem(layout,"tool-timer");
+  assert.equal(await saveLayout(layout,0),"ok");
+  assert.deepEqual(readLayout().layout,layout);
+  readLayoutPresets();
+  assert(saveLayoutPresets([{name:"学习",layout}]));
+  assert.deepEqual(readLayoutPresets()[0].layout,layout);
+  const damaged=structuredClone(layout);
+  damaged.toolbox.push("tool-table","tool-stickers","tool-gantt","settings","unknown");
+  records.set(layoutKey,JSON.stringify({version:1,layout:damaged}));
+  assert.deepEqual(readLayout().layout,layout);
+  const old={...initial,toolbox:undefined};
+  records.set(layoutKey,JSON.stringify({version:1,layout:old}));
+  assert.deepEqual(readLayout().layout,initial);
 });
 
 test("language changes only affect labels, with a shipped glyph for every item",t=>{

@@ -39,6 +39,7 @@ def open_settings(page):
     page.locator("#customize-interface").click()
     expect(page.locator("#layout-editor")).to_be_visible()
     expect(page.locator("#desktop-settings")).to_be_hidden()
+    page.locator("[data-le-tab=tools]").click()
 
 
 def apply(page):
@@ -47,8 +48,11 @@ def apply(page):
 
 
 def reset(page):
+    previous = saved(page)
     page.locator("#layout-editor .le-reset").click()
-    expect(page.locator("#layout-editor")).to_have_count(0)
+    expect(page.locator("#layout-editor")).to_be_visible()
+    assert saved(page) == previous
+    apply(page)
 
 
 def verify_cancel(page, other):
@@ -56,6 +60,34 @@ def verify_cancel(page, other):
     page.locator("#customize-dock").click()
     expect(page.locator("#layout-editor")).to_be_visible()
     expect(page.locator("[data-layout-zone]")).to_have_count(7)
+    expect(page.locator('[data-le-tab=organize]')).to_have_attribute("aria-pressed", "true")
+    panel = page.locator("#layout-editor")
+    card = lambda name: panel.locator(f'[data-organize-id="{name}"]')
+    at = lambda tray, name: panel.locator(f'[data-tray="{tray}"] [data-organize-id="{name}"]')
+    expect(at("box", "tool-stickers")).to_be_visible()
+    expect(at("rail", "tool-interactions")).to_be_visible()
+    card("tool-stickers").drag_to(card("tool-sticky"), steps=7)
+    expect(at("rail", "tool-stickers")).to_be_visible()
+    expect(item(zone(page, "center"), "tool-stickers")).to_be_visible()
+    card("tool-interactions").drag_to(card("tool-gantt"), steps=7)
+    expect(at("box", "tool-interactions")).to_be_visible()
+    expect(page.locator("#table-options #tool-interactions")).to_have_count(1)
+    card("tool-image").press("ArrowDown")
+    expect(at("box", "tool-image")).to_be_focused()
+    card("tool-image").press("Delete")
+    expect(at("hidden", "tool-image")).to_be_visible()
+    panel.locator("[data-move=rail]").click()
+    expect(at("rail", "tool-image")).to_be_visible()
+    item(zone(page, "center"), "tool-shapes").drag_to(card("tool-timer"), steps=7)
+    expect(at("box", "tool-shapes")).to_be_visible()
+    card("tool-timer").drag_to(item(zone(page, "center"), "tool-sticky"), steps=7)
+    expect(at("rail", "tool-timer")).to_be_visible()
+    for _ in range(7):
+        page.keyboard.press("Control+z")
+    expect(at("box", "tool-stickers")).to_be_visible()
+    expect(at("rail", "tool-shapes")).to_be_visible()
+    expect(page.locator("#table-options #tool-interactions")).to_have_count(0)
+    page.locator("[data-le-tab=tools]").click()
     expect(page.locator('[data-le-quick="settings"]')).to_be_disabled()
     page.locator('[data-le-tool="settings"]').press("Delete")
     expect(item(page, "settings")).to_be_visible()
@@ -233,6 +265,9 @@ def verify_conflict_and_recovery(page, other):
     other.bring_to_front()
     expect(item(zone(other, "bottomRight"), "theme")).to_be_visible()
     other.locator(".le-reset").click()
+    expect(other.locator(".le-status")).to_be_hidden()
+    assert saved(page) == snapshot
+    other.locator(".le-primary").click()
     expect(other.locator(".le-status button")).to_be_visible()
     expect(item(zone(other, "bottomRight"), "theme")).to_be_visible()
     assert saved(page) == snapshot
@@ -314,7 +349,7 @@ def verify_drop_targets(page, other):
     select = page.locator("#layout-editor .le-inspector select")
     options = select.locator("option:enabled").evaluate_all("items => items.map(o => o.value)")
     assert sorted(options) == sorted(["menuLeft", "menuRight", "topLeft", "topCenter", "topRight",
-                                      "bottomLeft", "bottomCenter", "bottomRight"]), options
+                                      "bottomLeft", "bottomCenter", "bottomRight", "toolbox"]), options
     bar = zone(page, "center")
     expect(bar).to_have_attribute("data-layout-edge", "bottom")
     for edge in ("top", "bottom"):
@@ -422,6 +457,40 @@ def verify_legacy(page):
     assert page.evaluate("localStorage.getItem('mg-canvas:workspace-dock')") == legacy
 
 
+def verify_toolbox(page):
+    # Move a built-in item out, put two unrelated tools in, then use all three.
+    page.locator("#customize-dock").click()
+    def chip(name):
+        return page.locator(f'[data-organize-id="{name}"]')
+    chip("tool-stickers").drag_to(chip("tool-sticky"), steps=8)
+    chip("tool-shapes").drag_to(chip("tool-table"), steps=8)
+    chip("tool-interactions").click()
+    page.locator('[data-move="box"]').click()
+    apply(page)
+    for restart in (False, True):
+        if restart:
+            page.reload()
+        expect(zone(page, "center").locator("#tool-stickers")).to_be_visible()
+        expect(page.locator("#table-options #tool-stickers")).to_have_count(0)
+        page.locator("#tool-stickers").click()
+        expect(page.locator("#sticker-picker")).to_be_in_viewport()
+        page.keyboard.press("Escape")
+        page.locator("#tool-table").click()
+        page.locator("#table-options #tool-shapes").click()
+        expect(page.locator("#table-options")).to_be_hidden()
+        expect(page.locator("#shape-palette")).to_be_visible()
+        expect(page.locator("#tool-table")).to_have_attribute("aria-pressed", "true")
+        page.keyboard.press("Escape")
+        expect(page.locator("#tool-table")).to_have_attribute("aria-pressed", "false")
+        page.locator("#table-picker").click()
+        expect(page.locator("#table-options #tool-interactions")).to_be_visible()
+        page.keyboard.press("Escape")
+    open_settings(page)
+    reset(page)
+    expect(page.locator("#main-tools #tool-interactions")).to_be_visible()
+    expect(page.locator("#table-options #tool-stickers")).to_have_count(1)
+
+
 def verify_desktop_layout(context, url):
     checks.install_windows_bridge(context)
     errors, assets = [], []
@@ -459,6 +528,7 @@ def verify_desktop_layout(context, url):
     verify_moved_fields(other)
     page.close()
     verify_legacy(other)
+    verify_toolbox(other)
     assert not errors, errors
 
 

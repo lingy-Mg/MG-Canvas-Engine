@@ -24,6 +24,7 @@ def drag_panels(browser):
         page.locator("#customize-interface").click()
         editor = page.locator("#layout-editor")
         expect(editor).to_be_visible()
+        editor.locator("[data-le-tab=layout]").click()
         handles = page.locator("[data-layout-panel]")
         expect(handles).to_have_count(2)
         properties = page.locator("[data-layout-panel=properties]")

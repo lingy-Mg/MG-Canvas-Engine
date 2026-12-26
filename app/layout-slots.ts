@@ -1,4 +1,5 @@
 import {hidePopup,openPopover,popupAttribute} from "./popovers.ts";
+import {defaultToolbox,sameOrder} from "./toolbox.ts";
 import {language,tr} from "./i18n.ts";
 import {desktopItems,zoneIds,type DesktopLayout,type LayoutItem,type ZoneId} from "./desktop-layout.ts";
 
@@ -93,6 +94,8 @@ export function createLayoutSlots(workspace:HTMLElement,signal:AbortSignal,chang
   const viewport=workspace.querySelector<HTMLElement>("#viewport")!;
   const bar=workspace.querySelector<HTMLElement>(".desktop-toolbar")!;
   const drag=bar.querySelector<HTMLElement>(".desktop-toolbar-project")!;
+  const toolbox=workspace.querySelector<HTMLElement>("#table-options")!;
+  const tasks=toolbox.querySelector<HTMLElement>(".toolbox-tasks")!;
   const hidden=document.createElement("div");hidden.hidden=true;hidden.className="layout-storage";
   const slots=Object.fromEntries(zoneIds.map(id=>[id,slot(id)])) as Record<ZoneId,Slot>;
   const all=zoneIds.map(k=>slots[k]),{menuLeft,menuRight,topLeft,topRight,bottomLeft,bottomRight,center}=slots;
@@ -129,13 +132,14 @@ export function createLayoutSlots(workspace:HTMLElement,signal:AbortSignal,chang
   },true);
   const submenus=()=>workspace.querySelectorAll<HTMLDetailsElement>("details[data-desktop-menu]");
   function dismiss(){
-    hidePopup(announcement);
+    hidePopup(announcement);hidePopup(toolbox);
     for(const {menu} of all)hidePopup(menu);
     for(const detail of submenus())detail.open=false;
   }
   function restore(){
     if(!active)return;
     active=false;dismiss();
+    toolbox.removeAttribute("data-arranged");
     for(const [node,placeholder] of origins){
       placeholder.after(node);
       delete node.dataset.layoutId;
@@ -273,23 +277,38 @@ export function createLayoutSlots(workspace:HTMLElement,signal:AbortSignal,chang
     const items=new Map(desktopItems().map(item=>[item.id,item]));
     const used=new Set<string>();
     shortcuts.clear();
+    const box=layout.toolbox.filter(id=>!layout.hidden.includes(id));
+    const arranged=!sameOrder(box,defaultToolbox);
+    toolbox.toggleAttribute("data-arranged",arranged);
+    function take(id:string){
+      const item=items.get(id);
+      if(!item||used.has(id)||layout.hidden.includes(id)&&id!=="settings")return;
+      let node=control(id);
+      if(id.startsWith("cmd:")){
+        if(!node){
+          node=commandButton(item);nodes.set(id,node);
+          node.addEventListener("click",e=>run(id.slice(4),e),{signal});
+        }
+        const button=node as HTMLButtonElement;shortcuts.set(id.slice(4),button);
+        button.setAttribute("aria-label",item.label);button.title=item.label;button.querySelector("span")!.textContent=item.label;
+      }
+      if(!node)return;
+      used.add(id);node.dataset.layoutLabel=item.label;
+      return node;
+    }
+    for(const id of box){
+      const node=take(id);
+      if(!node)continue;
+      delete node.dataset.layoutId;
+      if(!arranged&&(id==="place-task-gantt"||id==="board-gantt"))tasks.append(node);
+      else toolbox.insertBefore(node,tasks);
+    }
     for(const s of all){
       s.nodes=[];
       for(const id of layout.zones[s.key]){
-        const item=items.get(id);
-        if(!item||used.has(id)||layout.hidden.includes(id)&&id!=="settings")continue;
-        const command=id.startsWith("cmd:");
-        let node=control(id);
-        if(command){
-          if(!node){
-            node=commandButton(item);nodes.set(id,node);
-            node.addEventListener("click",e=>run(id.slice(4),e),{signal});
-          }
-          const button=node as HTMLButtonElement;shortcuts.set(id.slice(4),button);
-          button.setAttribute("aria-label",item.label);button.title=item.label;button.querySelector("span")!.textContent=item.label;
-        }
+        const node=take(id);
         if(!node)continue;
-        used.add(id);node.dataset.layoutId=id;node.dataset.layoutLabel=item.label;
+        node.dataset.layoutId=id;
         s.nodes.push(node);
         s.el.insertBefore(node,s.more);
       }

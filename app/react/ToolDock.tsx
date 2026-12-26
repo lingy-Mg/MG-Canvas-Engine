@@ -1,8 +1,9 @@
+import {defaultToolbox,sameOrder} from "../toolbox.ts";
 import {autoPopup} from "../popovers.ts";
 import {language,tr} from "../i18n.ts";
 import {useLayoutEffect,useRef,useState} from "react";
 import {createPortal} from "react-dom";
-import {creationSections,orderedTools,phoneTools} from "../dock-preferences.ts";
+import {allCreationTools,commandOf,creationSections,dockBox,dockCommands,isDockHidden,primaryTools,phoneTools,toolboxTools} from "../dock-preferences.ts";
 import {Control,useView,useWorkspace} from "./Controls.tsx";
 import {ConnectorTools} from "./ConnectorTools.tsx";
 import {StickerPanel} from "./StickerPanel.tsx";
@@ -11,62 +12,69 @@ import {defaultPenColor,inkButtons,inkOptions} from "../ink-toolbar.ts";
 import {gridColumnChoices} from "../mind-structure-options.ts";
 import {HeaderGlyph} from "./HeaderCanvasActions.tsx";
 
-function Toolbox(){
-  return <div id="table-options" {...autoPopup} role="group" aria-label={tr("工具箱")}>
-    <Control as="button" id="place-table" type="button" aria-label={tr("表格")}>
-      <svg aria-hidden="true" viewBox="0 0 64 40">
+function ToolboxArt({id}:{id:string}){
+  switch(id){
+    case "place-table":return <svg className="toolbox-art" aria-hidden="true" viewBox="0 0 64 40">
         <rect x="3" y="3" width="58" height="34" rx="4"/>
         <path className="sample-head" d="M3 7q0-4 4-4h50q4 0 4 4v6H3Z"/>
         <path d="M3 13h58M3 25h58M23 13v24M42 13v24"/>
-      </svg>
-      <strong>{tr("表格")}</strong><small>{tr("整理数据")}</small>
-    </Control>
-    <Control as="button" id="tool-gantt" type="button" aria-label={tr("甘特图")}>
-      <svg aria-hidden="true" viewBox="0 0 64 40">
+      </svg>;
+    case "tool-gantt":return <svg className="toolbox-art" aria-hidden="true" viewBox="0 0 64 40">
         <rect x="3" y="3" width="58" height="34" rx="4"/>
         <path d="M20 3v34M34 3v34M48 3v34M8 11h7M8 20h7M8 29h7"/>
         <path className="sample-bars" d="M25 11h11M31 20h17M45 29h10"/>
-      </svg>
-      <strong>{tr("甘特图")}</strong><small>{tr("项目任务")}</small>
-    </Control>
-    <Control as="button" id="tool-calendar" type="button" aria-label={tr("日历")}>
-      <svg aria-hidden="true" viewBox="0 0 64 40">
+      </svg>;
+    case "tool-calendar":return <svg className="toolbox-art" aria-hidden="true" viewBox="0 0 64 40">
         <rect x="6" y="5" width="52" height="32" rx="4"/>
         <path className="sample-head" d="M6 9q0-4 4-4h44q4 0 4 4v6H6Z"/>
         <path d="M17 2v7M47 2v7M6 15h52M15 22h2m9 0h1m10 0h1m9 0h2M15 30h2m9 0h1m20 0h2"/>
         <circle cx="37.5" cy="30" r="3"/>
-      </svg>
-      <strong>{tr("日历")}</strong><small>{tr("记录日程")}</small>
-    </Control>
-    <Control as="button" id="tool-calculator" type="button" aria-label={tr("计算卡片")}>
-      <svg aria-hidden="true" viewBox="0 0 64 40">
+      </svg>;
+    case "tool-calculator":return <svg className="toolbox-art" aria-hidden="true" viewBox="0 0 64 40">
         <rect x="7" y="3" width="50" height="34" rx="4"/>
         <path d="M14 12h12m-12 8h17m-17 8h22M38 11h5m-5 3h5m-5 6h5m-5 3h5"/>
         <path className="sample-bars" d="M48 13h2m-2 9h2m-5 7h5"/>
-      </svg>
-      <strong>{tr("计算卡片")}</strong><small>{tr("逐行计算")}</small>
-    </Control>
-    <Control as="button" id="tool-timer" type="button" aria-label={tr("计时器")}>
-      <svg aria-hidden="true" viewBox="0 0 64 40">
+      </svg>;
+    case "tool-timer":return <svg className="toolbox-art" aria-hidden="true" viewBox="0 0 64 40">
         <path d="M27 3h10m-5 0v6m10 4 4-4M32 9a14 14 0 1 1 0 28 14 14 0 1 1 0-28Z"/>
         <path d="M32 14v9l6 3" stroke="var(--brand)" strokeWidth="2.5"/>
         <circle cx="32" cy="23" r="2"/>
-      </svg>
-      <strong>{tr("计时器")}</strong><small>{tr("正计时与倒计时")}</small>
-    </Control>
-    <Control as="button" id="tool-stickers" type="button" aria-label={tr("贴画")} aria-controls="sticker-picker" aria-expanded={false}>
-      <svg aria-hidden="true" viewBox="0 0 64 40">
+      </svg>;
+    case "tool-stickers":return <svg className="toolbox-art" aria-hidden="true" viewBox="0 0 64 40">
         <path d="M34 36H23A15 15 0 0 1 8 21 15 15 0 0 1 23 6h9a14 14 0 0 1 14 14v4Z"/>
         <path className="sample-head" d="M34 36v-7q0-5 5-5h7Z"/>
         <path d="M20 16v2m12-2v2m-12 5q6 7 12 0" strokeWidth="2"/>
         <path fill="var(--brand)" stroke="none" d="m49 1 2.6 5.5 6 .8-4.4 4.2 1.1 6-5.3-2.9-5.3 2.9 1.1-6-4.4-4.2 6-.8Z"/>
-      </svg>
-      <strong>{tr("贴画")}</strong><small>{tr("表情与自定义贴画")}</small>
-    </Control>
-    <div className="toolbox-tasks">
-      <Control as="button" id="place-task-gantt" type="button">{tr("插入甘特图 · 全板任务")}</Control>
-      <Control as="button" id="board-gantt" type="button">{tr("查看全板甘特图")}</Control>
-    </div>
+      </svg>;
+  }
+}
+
+function ToolboxItem({tool,omitted}:{tool:typeof toolboxTools[number];omitted:boolean}){
+  const {command,label,icon,title}=tool;
+  return <Control as="button" id={command} data-omitted={omitted||undefined} className="tool toolbox-item" type="button" aria-label={command==="board-gantt"||command==="place-task-gantt"?title:label} title={title}
+    aria-controls={"controls" in tool?tool.controls:undefined} aria-expanded={command==="tool-stickers"?false:undefined}>
+    <HeaderGlyph name={icon}/><span>{label}</span>
+    <ToolboxArt id={command}/>{command!=="board-gantt"&&command!=="place-task-gantt"&&<strong>{label}</strong>}<small>{title}</small>
+  </Control>;
+}
+function Toolbox(){
+  const layout=useActiveDock(),ui=useWorkspace();
+  // Windows projects these same controls out of their original DOM slots.
+  const commands=ui.desktop?defaultToolbox:dockBox(layout).filter(id=>!isDockHidden(layout,id));
+  const standard=sameOrder(commands,defaultToolbox);
+  function item(id:string){
+    const tool=allCreationTools.find(t=>commandOf(t)===id);
+    if(tool)return <CreationButton key={id} tool={tool} omitted={false}/>;
+    const action=dockCommands.find(t=>t.id===id);
+    return action&&<Control as="button" id={id} key={id} type="button" className="tool" title={action.label}>
+      <HeaderGlyph name={action.icon}/><span>{action.label}</span>
+    </Control>;
+  }
+  return <div id="table-options" {...autoPopup} role="group" aria-label={tr("工具箱")} tabIndex={-1}
+    data-arranged={!standard||undefined}>
+    {(standard?commands.slice(0,6):commands).map(item)}
+    <div className="toolbox-tasks">{standard&&commands.slice(6).map(item)}</div>
+    <p className="toolbox-empty">{tr("工具箱已空，可在「自定义」中添加工具。")}</p>
   </div>;
 }
 
@@ -84,12 +92,13 @@ function CustomizeDock({compact=false}:{compact?:boolean}){
   </button>;
 }
 
-const shortEnglishLabels:Partial<Record<typeof creationSections[number][number]["id"],string>>={
+const shortEnglishLabels:Partial<Record<typeof allCreationTools[number]["id"],string>>={
   sticky:"Note",shapes:"Shape",mind:"Mind",connect:"Link",
 };
-function CreationButton({tool,omitted}:{tool:typeof creationSections[number][number];omitted:boolean}){
+function CreationButton({tool,omitted}:{tool:typeof allCreationTools[number];omitted:boolean}){
   const {id,label,icon,title}=tool;
   const lite=useView(useWorkspace().mode)==="lite";
+  if("command" in tool)return <ToolboxItem tool={tool} omitted={omitted}/>;
   const shortLabel=lite&&language()==="en"?shortEnglishLabels[id]:undefined;
   const button=<Control as="button" id={"tool-"+id} type="button" className="tool" title={title}
     data-omitted={omitted||undefined} aria-controls={"controls" in tool?tool.controls:undefined}
@@ -110,10 +119,10 @@ function CreationButton({tool,omitted}:{tool:typeof creationSections[number][num
 }
 
 function CreationTools(){
-  const {hidden,order}=useActiveDock();
+  const layout=useActiveDock(),{hidden,order}=layout;
   // The Windows layout manager can temporarily move these DOM nodes into slots.
   const desktop=useWorkspace().desktop;
-  const sections=order.length&&!desktop?[orderedTools(order)]:creationSections;
+  const sections=(order.length||layout.toolbox)&&!desktop?[primaryTools(layout)]:creationSections;
   const visible=sections.map(section=>section.some(tool=>!hidden.includes(tool.id)));
   // Keep one keyed list across section boundaries. The editor holds DOM references to the picker and component opener.
   const buttons=sections.flatMap((section,index)=>{
@@ -127,8 +136,8 @@ function CreationTools(){
   </Control>;
 }
 
-function PhoneQuickTool({tool}:{tool:typeof creationSections[number][number]}){
-  const ui=useWorkspace(),command="tool-"+tool.id,state=useView(ui.control(command));
+function PhoneQuickTool({tool}:{tool:typeof allCreationTools[number]}){
+  const ui=useWorkspace(),command=commandOf(tool),state=useView(ui.control(command));
   return <button id={"phone-"+tool.id} type="button" className="tool" title={tool.label} disabled={state.disabled}
     aria-pressed={state.selected??state["aria-pressed"]} aria-expanded={state["aria-expanded"]}
     aria-controls={"controls" in tool?tool.controls:undefined}
@@ -138,7 +147,7 @@ function PhoneQuickTool({tool}:{tool:typeof creationSections[number][number]}){
 }
 
 function PhoneQuickTools(){
-  const tools=phoneTools(useActiveDock());
+  const layout=useActiveDock(),tools=phoneTools(layout);
   const host=useRef<HTMLDivElement>(null);
   const [count,setCount]=useState(0);
   useLayoutEffect(()=>{
@@ -165,7 +174,7 @@ function PhoneQuickTools(){
     for(const button of reserved)observer.observe(button);
     measure();
     return ()=>observer.disconnect();
-  },[]);
+  },[layout]);
   return <div ref={host} className="phone-quick-tools">
     {tools.slice(0,count).map(tool=><PhoneQuickTool key={tool.id} tool={tool}/>)}
   </div>;
@@ -182,7 +191,8 @@ function PhoneCanvasCommand({command,label}:{
 }
 
 function PhoneCanvasChrome(){
-  const ui=useWorkspace(),{hidden}=useView(ui.dockPreferences);
+  const ui=useWorkspace(),layout=useView(ui.dockPreferences);
+  const history=(id:"undo"|"redo")=>!dockBox(layout).includes(id)&&!isDockHidden(layout,id);
   const title=useView(ui.control("project-title")).caption??tr("画板");
   const status=useView(ui.control("status"));
   return <>
@@ -200,18 +210,19 @@ function PhoneCanvasChrome(){
         </span>
       </Control>
     </div>
-    <div id="phone-history" className="phone-canvas-controls" role="group" aria-label={tr("编辑历史")} hidden={hidden.includes("history")} data-canvas-bottom>
-      <PhoneCanvasCommand command="undo" label={tr("撤销")}/>
-      <PhoneCanvasCommand command="redo" label={tr("重做")}/>
+    <div id="phone-history" className="phone-canvas-controls" role="group" aria-label={tr("编辑历史")} hidden={!history("undo")&&!history("redo")} data-canvas-bottom>
+      {history("undo")&&<PhoneCanvasCommand command="undo" label={tr("撤销")}/>}
+      {history("redo")&&<PhoneCanvasCommand command="redo" label={tr("重做")}/>}
     </div>
   </>;
 }
 
 export function ToolDock({phoneMenus=false}:{phoneMenus?:boolean}){
-  const ui=useWorkspace(),{hidden}=useActiveDock(),lite=useView(ui.mode)==="lite";
+  const ui=useWorkspace(),layout=useActiveDock(),{hidden}=layout,lite=useView(ui.mode)==="lite";
   const phone=useView(ui.phone);
   const creationLabel=ui.desktop||ui.android&&!phone?tr("更多"):tr("创作工具");
-  const empty=creationSections.flat().every(tool=>hidden.includes(tool.id));
+  const outside=(id:string)=>ui.desktop||!dockBox(layout).includes(id)&&!isDockHidden(layout,id);
+  const empty=primaryTools(layout).every(tool=>hidden.includes(tool.id));
   return (
 <>
     {phoneMenus&&<PhoneCanvasChrome/>}
@@ -298,18 +309,18 @@ export function ToolDock({phoneMenus=false}:{phoneMenus?:boolean}){
     </Control>
     <DockRail>
       <div className="dock-group dock-navigation" role="group" aria-label={tr("导航")}>
-        <Control as="button" id="tool-select" className="tool selected" type="button" title={lite?tr("按住右键拖动画布"):tr("选择")} aria-pressed="true">
+        {(lite||outside("tool-select"))&&<Control as="button" id="tool-select" className="tool selected" type="button" title={lite?tr("按住右键拖动画布"):tr("选择")} aria-pressed="true">
           <HeaderGlyph name="pointer"/>
           <span>{tr("选择")}</span>
-        </Control>
-        <Control as="button" id="tool-hand" className="tool" type="button" title={tr("平移")} aria-pressed="false" data-omitted={!phoneMenus&&hidden.includes("hand")||undefined}>
+        </Control>}
+        {(lite&&phoneMenus||outside("tool-hand"))&&<Control as="button" id="tool-hand" className="tool" type="button" title={tr("平移")} aria-pressed="false">
           <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M8 13V6a1.5 1.5 0 0 1 3 0v4-5a1.5 1.5 0 0 1 3 0v5-3a1.5 1.5 0 0 1 3 0v4-2a1.5 1.5 0 0 1 3 0v5a6 6 0 0 1-6 6h-1a5 5 0 0 1-4-2l-3-4a1.5 1.5 0 0 1 2-2.1l2 1.4"/></svg>
           <span>{tr("平移")}</span>
-        </Control>
+        </Control>}
       </div>
-      <Control as="button" id="tool-multi" className="tool" type="button" aria-pressed="false" title={tr("多选")}>
+      {outside("tool-multi")&&<Control as="button" id="tool-multi" className="tool" type="button" aria-pressed="false" title={tr("多选")}>
         <HeaderGlyph name="select"/><span>{tr("多选")}</span>
-      </Control>
+      </Control>}
       {phoneMenus&&<PhoneQuickTools/>}
       <Control as="button" id="toggle-creation" className="tool" type="button" aria-expanded={empty?undefined:false}
         aria-controls={empty?undefined:"creation-tools"} aria-haspopup={empty?"dialog":undefined} title={empty?tr("自定义底部工具栏"):creationLabel}>
@@ -318,18 +329,18 @@ export function ToolDock({phoneMenus=false}:{phoneMenus?:boolean}){
         <span>{empty?tr("自定义"):phone?tr("添加"):creationLabel}</span>
       </Control>
       <CreationTools/>
-      <Control as="button" id="tool-element-notes" className="tool" type="button" disabled aria-controls="element-note-editor" hidden={hidden.includes("element-notes")}>
+      {outside("tool-element-notes")&&<Control as="button" id="tool-element-notes" className="tool" type="button" disabled aria-controls="element-note-editor">
         <HeaderGlyph name="note"/><span>{tr("备注")}</span>
-      </Control>
-      <div className="dock-group dock-history" role="group" aria-label={tr("编辑历史")} hidden={hidden.includes("history")}>
-        <Control as="button" id="undo" className="tool" type="button" title={tr("撤销")} disabled>
+      </Control>}
+      <div className="dock-group dock-history" role="group" aria-label={tr("编辑历史")} hidden={!outside("undo")&&!outside("redo")}>
+        {outside("undo")&&<Control as="button" id="undo" className="tool" type="button" title={tr("撤销")} disabled>
           <HeaderGlyph name="undo"/>
           <span>{tr("撤销")}</span>
-        </Control>
-        <Control as="button" id="redo" className="tool" type="button" title={tr("重做")} disabled>
+        </Control>}
+        {outside("redo")&&<Control as="button" id="redo" className="tool" type="button" title={tr("重做")} disabled>
           <HeaderGlyph name="redo"/>
           <span>{tr("重做")}</span>
-        </Control>
+        </Control>}
       </div>
       {!phone&&<CustomizeDock/>}
     </DockRail>

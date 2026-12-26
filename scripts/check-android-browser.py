@@ -1147,7 +1147,19 @@ def check(browser, width, height, pen_only=False, gestures=False, calendar=False
                     expect(preview.first).to_have_attribute("data-drop", "before")
                     session.send("Input.dispatchTouchEvent", {"type": end, "touchPoints": []})
                     expect(preview.first).to_have_attribute("data-tool", first)
+                # Drag between the two groups, return by tap, then undo both changes.
+                for event, command in (("touchStart", "tool-stickers"), ("touchMove", "tool-shapes")):
+                    rect = dialog.locator(f'[data-organize-id="{command}"]').bounding_box()
+                    point = {"x": rect["x"] + rect["width"] / 2, "y": rect["y"] + rect["height"] / 2}
+                    session.send("Input.dispatchTouchEvent", {"type": event, "touchPoints": [point]})
+                session.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
                 session.detach()
+                expect(dialog.locator("[data-tray=rail] [data-organize-id=tool-stickers]")).to_be_visible()
+                dialog.locator("[data-move=box]").tap()
+                expect(dialog.locator("[data-tray=box] [data-organize-id=tool-stickers]")).to_be_visible()
+                for _ in range(2):
+                    dialog.get_by_role("button", name="撤销调整").tap()
+                expect(preview.first).to_have_attribute("data-tool", "interactions")
                 dialog.get_by_role("button", name="应用", exact=True).tap()
                 component = dock.locator("#phone-interactions")
                 component.tap()
@@ -1158,6 +1170,7 @@ def check(browser, width, height, pen_only=False, gestures=False, calendar=False
                 page.locator("#toggle-creation").tap()
                 page.locator("#customize-compact-dock").tap()
                 dialog.get_by_role("button", name="恢复默认").tap()
+                dialog.locator("[data-dock-tab=layouts]").tap()
                 dialog.locator("[data-preset=notes]").tap()
                 dialog.locator(".dock-preview button[data-tool=image]").tap()
                 dialog.locator("[data-move=first]").tap()
@@ -1173,7 +1186,9 @@ def check(browser, width, height, pen_only=False, gestures=False, calendar=False
                     ["图片", "文档", "便签", "工具箱", "手写"])
                 assert all(button.evaluate("el => el.isConnected") for button in original)
                 page.locator("#customize-compact-dock").tap()
+                dialog.locator("[data-dock-tab=layouts]").tap()
                 dialog.locator("[data-preset=all]").tap()
+                dialog.locator("[data-dock-tab=display]").tap()
                 for group in dialog.locator("section .flat").all():
                     group.tap()
                 dialog.get_by_role("button", name="应用", exact=True).tap()
@@ -1207,6 +1222,7 @@ def check(browser, width, height, pen_only=False, gestures=False, calendar=False
             page.locator("#toggle-creation").tap()
             page.locator("#customize-compact-dock").tap()
         dialog = page.locator("#dock-settings")
+        dialog.locator("[data-dock-tab=display]").tap()
         option = dialog.locator("[data-option=history]")
         expect(option).not_to_be_checked()
         option.tap()

@@ -18,7 +18,7 @@ export function DockEntry({label}:{label:string}){
   if(ui.desktop)return <button type="button" className="settings-row dock-entry" id="customize-interface"
     onClick={()=>ui.customizeInterface()}><HeaderGlyph name="sliders"/>{label}<span><HeaderGlyph name="chevron"/></span></button>;
   const name=settings.layouts.find(layout=>sameDockLayout(layout,settings))?.name??
-    (!settings.order.length&&currentPreset(settings.hidden)?.label||tr("自定义"));
+    (!settings.order.length&&!settings.toolbox&&currentPreset(settings.hidden)?.label||tr("自定义"));
   return <button type="button" className="settings-row dock-entry" aria-haspopup="dialog" aria-label={label}
     onClick={event=>{
       const menu=event.currentTarget.closest<HTMLDetailsElement>("#diagnostics");
@@ -49,13 +49,13 @@ function DockEditor(){
   const saved=useView(ui.dockPreferences);
   const [history,setHistory]=useState<{steps:DockSettings[];at:number}>();
   const {steps,at}=history??{steps:[saved],at:0};
-  const draft=steps[at],{hidden,layouts}=draft,selected=currentPreset(hidden);
+  const draft=steps[at],{hidden,layouts}=draft,selected=draft.toolbox?undefined:currentPreset(hidden);
   const [personal,setPersonal]=useState(false);
+  const [tab,setTab]=useState<"organize"|"display"|"layouts">("organize");
   const [editor,setEditor]=useState<SavedDockLayout|null>();
   const editing=editor!==undefined;
   const [failed,setFailed]=useState(false);
   const conflict=steps[0]!==saved;
-  const count=dockTools.filter(tool=>!hidden.includes(tool.id)).length;
   useLayoutEffect(()=>{
     const el=dialog.current!;
     el.showModal();
@@ -97,11 +97,11 @@ function DockEditor(){
     requestAnimationFrame(()=>dialog.current?.querySelector<HTMLButtonElement>(next||personal?"[data-library=personal]":"[data-save-layout]")?.focus());
   }
   function option(id:DockKey,label:string,icon:string){
-    const visible=!hidden.includes(id);
+    const visible=!hidden.includes(id)&&(id!=="history"||!hidden.includes("undo")||!hidden.includes("redo"));
     return <button key={id} type="button" className="view-snap" role="switch" aria-checked={visible}
-      data-option={id} onClick={()=>change({hidden:setDockVisible(hidden,[id],!visible)})}>
+      data-option={id} onClick={()=>change({hidden:setDockVisible(hidden,
+        id==="history"&&!visible?["history","undo","redo"]:[id],!visible)})}>
       <HeaderGlyph name={icon}/><span>{label}
-        {id==="table"&&<small>{tr("表格、甘特图、日历、计算卡片、计时器与贴画")}</small>}
         {android&&id==="element-notes"&&<small>{tr("仅平板底栏")}</small>}
       </span>
       <span className="view-switch" aria-hidden="true"/>
@@ -111,17 +111,20 @@ function DockEditor(){
     aria-labelledby="dock-title" onClose={()=>ui.dockDialog.set(false)} onKeyDown={key}
     onCancel={e=>{if(editing){e.preventDefault();finish();}}}>
     <header>
-      <div><h2 id="dock-title"><span>{tr("自定义")}</span>{tr("底部工具栏")}</h2>
-        <p>{android?tr("拖动调整顺序，点按可移动或隐藏。"):tr("隐藏按钮不影响快捷键，也不会改变画板内容。")}</p>
-      </div>
+      <h2 id="dock-title">{tr("自定义底部工具栏")}</h2>
       <div className="dock-edit-history">
         <button type="button" className="icon-button" aria-label={tr("撤销调整")} title={tr("撤销调整")} disabled={editing||!at} onClick={()=>step(-1)}><HeaderGlyph name="undo"/></button>
         <button type="button" className="icon-button" aria-label={tr("重做调整")} title={tr("重做调整")} disabled={editing||at===steps.length-1} onClick={()=>step(1)}><HeaderGlyph name="redo"/></button>
         <button type="button" className="icon-button" aria-label={tr("关闭工具栏设置")} onClick={()=>dialog.current?.close()}><HeaderGlyph name="close"/></button>
       </div>
     </header>
-    <div className="dock-body" data-editing={editing||undefined}>
-      <div className="dock-stage" inert={editing}><DockPreview layout={draft} change={change}/></div>
+    <nav inert={editing}>
+      <button type="button" data-dock-tab="organize" aria-pressed={tab==="organize"} onClick={()=>setTab("organize")}>{tr("工具栏")}</button>
+      <button type="button" data-dock-tab="display" aria-pressed={tab==="display"} onClick={()=>setTab("display")}>{tr("显示设置")}</button>
+      <button type="button" data-dock-tab="layouts" aria-pressed={tab==="layouts"} onClick={()=>setTab("layouts")}>{tr("我的方案")}</button>
+    </nav>
+    {tab==="organize"&&<DockPreview layout={draft} change={change}/>}
+    <div className="dock-body" hidden={tab!=="layouts"} data-editing={editing||undefined}>
       <div className="dock-heading" inert={editing}>
         <div className="dock-library" role="group" aria-label={tr("工具方案")}>
           <button type="button" className="flat" data-library="builtin" aria-pressed={!personal} onClick={()=>setPersonal(false)}>{tr("内置方案")}</button>
@@ -129,18 +132,19 @@ function DockEditor(){
           </button>
         </div>
         <button type="button" className="flat" data-save-layout="" onClick={()=>openEditor(null)}><HeaderGlyph name="plus"/>{tr("保存方案")}</button>
-        <span role="status">{tr("已选 ")}{count} / {dockTools.length}{tr(" 项")}</span>
       </div>
       {editing?<LayoutForm settings={draft} original={editor} finish={finish}/>:
-        personal?<DockLayouts settings={draft} edit={openEditor} load={({hidden,order})=>change({hidden,order})}/>:
+        personal?<DockLayouts settings={draft} edit={openEditor} load={({hidden,order,toolbox})=>{change({hidden,order,toolbox});setTab("organize");}}/>:
         <div className="dock-presets" role="group" aria-label={tr("内置方案")}>
           {dockPresets.map(preset=><button key={preset.id} type="button" data-preset={preset.id}
-            aria-pressed={selected===preset} onClick={()=>change({hidden:applyDockPreset(hidden,preset.tools)})}>
+            aria-pressed={selected===preset} onClick={()=>{change({hidden:applyDockPreset(hidden,preset.tools),order:[],toolbox:undefined});setTab("organize");}}>
             <PresetArt id={preset.id}/>{preset.label}
             {selected===preset&&<HeaderGlyph name="check"/>}
           </button>)}
         </div>}
-      <div className="dock-columns" inert={editing}>
+    </div>
+    <div className="dock-body" hidden={tab!=="display"}>
+      <div className="dock-columns">
         {dockGroups.map(group=>{
           const all=group.tools.every(id=>!hidden.includes(id)),action=all?tr("全关"):tr("全开");
           return <section key={group.label} aria-label={group.label}>
@@ -167,7 +171,7 @@ function DockEditor(){
       <button className="flat" type="button" onClick={()=>setHistory({steps:[saved,draft],at:1})}>{tr("保留当前草稿")}</button>
     </div>:failed&&<div role="alert">{tr("无法保存到本机。可选择仅在当前窗口应用。")}</div>}
     <footer>
-      <button type="button" className="flat" disabled={editing} onClick={()=>change(defaultDockLayout(android))}><HeaderGlyph name="history"/>{tr("恢复默认")}</button>
+      <button type="button" className="flat" disabled={editing} onClick={()=>{change({...defaultDockLayout(android),toolbox:undefined});setTab("organize");}}><HeaderGlyph name="history"/>{tr("恢复默认")}</button>
       <button type="button" className="button" onClick={()=>dialog.current?.close()}>{tr("取消")}</button>
       <button type="button" className="button primary" disabled={editing||conflict} onClick={apply}>{failed?tr("仅本次应用"):tr("应用")}</button>
     </footer>

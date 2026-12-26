@@ -93,7 +93,7 @@ function Picker({view}:{view:StickerView}){
     if(!node||!node.offsetParent)return;
     // The compact creation menu and the toolbox have already closed. Anchor
     // to the visible dock control, including a relocated desktop toolbar.
-    const triggers=(lite?["shape-stickers","tool-shapes"]:["tool-table","phone-table","toggle-creation","zen-tool-picker"])
+    const triggers=(lite?["shape-stickers","tool-shapes"]:["tool-stickers","phone-stickers","tool-table","phone-table","toggle-creation","zen-tool-picker"])
       .map(id=>document.getElementById(id)).filter((el):el is HTMLElement=>!!el);
     const parent=node.offsetParent;
     function position(){

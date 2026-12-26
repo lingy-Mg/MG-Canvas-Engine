@@ -2186,7 +2186,6 @@ function updateChrome() {
   setPressed("tool-document",cardArmed==="markdown");
   setPressed("tool-sticky",cardArmed==="sticky");
   ui.patch("document-tools",{hidden:cardArmed!=="markdown"});
-  setPressed("tool-table",!!tableTool||cardArmed==="calculator"||!lite()&&stickers.active);
   setPressed("tool-calculator",cardArmed==="calculator");
   setPressed("place-table",tableTool==="table");
   setPressed("tool-gantt",tableTool==="gantt");
@@ -6148,6 +6147,13 @@ function positionTableOptions(){
   tableOptions.style.setProperty("--table-anchor",anchor.left+anchor.width/2+"px");
   tableOptions.style.setProperty("--table-bottom",innerHeight-dock.top+8+"px");
 }
+// The launcher follows the active tool even when its button is moved by a
+// workspace preset. Re-evaluate on membership and selection changes only.
+const syncToolboxSelection=()=>setPressed("tool-table",!!tableOptions.querySelector('button[aria-pressed="true"]'));
+const toolboxSelection=new MutationObserver(syncToolboxSelection);
+toolboxSelection.observe(tableOptions,{childList:true,subtree:true,attributeFilter:["aria-pressed"]});
+syncToolboxSelection();
+cleanups.push(()=>toolboxSelection.disconnect());
 listen(tableOptions,"beforetoggle",event=>{
   const open=(event as ToggleEvent).newState==="open";
   if(open)positionTableOptions();
@@ -6156,7 +6162,11 @@ listen(tableOptions,"beforetoggle",event=>{
 listen(window,"resize",()=>{if(tableOptions.matches(openPopover))positionTableOptions();});
 listen(tableOptions,"toggle",()=>{
   if(!tableOptions.matches(openPopover))return;
-  (tableOptions.querySelector<HTMLElement>("[aria-pressed=true]")??required("place-table")).focus({preventScroll:true});
+  const active=tableOptions.querySelector<HTMLElement>("button:enabled[aria-pressed=true]");
+  (active??tableOptions.querySelector<HTMLElement>("button:enabled")??tableOptions).focus();
+});
+listen(tableOptions,"click",event=>{
+  if(event.target instanceof Element&&event.target.closest("button:enabled"))hidePopup(tableOptions);
 });
 listen(tableOptions,"keydown",event=>{
   if(!["ArrowLeft","ArrowRight","ArrowUp","ArrowDown","Home","End"].includes(event.key))return;

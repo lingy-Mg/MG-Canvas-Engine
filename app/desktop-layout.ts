@@ -1,12 +1,14 @@
 import {isTauri} from "@tauri-apps/api/core";
 import {englishMode,tr} from "./i18n.ts";
-import {dockStorageKey,dockTools,loadDockPreferences,orderedTools,type DockLayout} from "./dock-preferences.ts";
+import {commandOf,dockBox,dockStorageKey,dockTools,loadDockPreferences,parseDockPreferences,primaryTools,toolboxTools,type DockLayout} from "./dock-preferences.ts";
+import {canBox,defaultToolbox} from "./toolbox.ts";
 import {geometryArrangeGroups,layerArrangeGroup,type DesktopMenuCommand} from "./desktop-menus.ts";
 
 export const zoneIds=["menuLeft","menuRight","topLeft","topRight","bottomLeft","bottomRight","center"] as const;
 export type ZoneId=typeof zoneIds[number];
 export type DesktopLayout={
   zones:Record<ZoneId,string[]>;
+  toolbox:string[];
   hidden:string[];
   edge:"top"|"bottom";
   panels:{components:"left"|"right";properties:"left"|"right";hideComponents:boolean;hideProperties:boolean};
@@ -49,6 +51,7 @@ function registry(){
     ["tool-select",tr("选择"),"pointer"],["tool-hand",tr("平移"),"hand"],["tool-multi",tr("多选"),"select"],
     ...dockTools.map(tool=>["tool-"+tool.id,tool.label,tool.icon] as const),
   ]);
+  add(tr("工具箱"),toolboxTools.map(t=>[t.command,t.label,t.icon] as const));
   add(tr("文件"),[
     ["cmd:project-new",tr("新建画板"),"plus"],["cmd:open-project",tr("打开文件"),"file"],
     ["cmd:project-open",tr("导入为副本"),"import"],["cmd:desktop-save-as",tr("另存为…"),"save"],
@@ -91,6 +94,7 @@ export function defaultLayout():DesktopLayout{
       bottomLeft:["announcement","undo","redo"],bottomRight:["theme"],
       center:["tool-select","tool-hand","tool-multi",...dockTools.map(tool=>"tool-"+tool.id),"customize"],
     },
+    toolbox:[...defaultToolbox],
     hidden:touch?[]:["tool-multi"],edge:"bottom",
     panels:{components:"left",properties:"right",hideComponents:false,hideProperties:false},
     labels:true,keys:true,
@@ -117,13 +121,21 @@ function migrate(old:unknown):LayoutSnapshot{
   layout.labels=!hidden.includes("labels");
   layout.keys=!hidden.includes("keys");
   let custom=layout.hidden.length!==hiddenCount||!layout.labels||!layout.keys;
-  if(record(old)&&Array.isArray(old.order)&&old.order.length){
-    const ids=orderedTools(old.order).map(tool=>"tool-"+tool.id);
-    const start=layout.zones.center.indexOf("tool-"+dockTools[0].id);
-    if(ids.some((id,index)=>id!==layout.zones.center[index+start])){
-      layout.zones.center.splice(start,ids.length,...ids);
-      custom=true;
+  if(record(old)){
+    const prefs=parseDockPreferences(JSON.stringify(old)),box=dockBox(prefs);
+    const ids=primaryTools(prefs).map(commandOf);
+    const row=layout.zones.center;
+    row.splice(row.indexOf("tool-"+dockTools[0].id),dockTools.length-1,...ids);
+    layout.zones.center=row.filter(id=>!box.includes(id));
+    layout.zones.bottomLeft=layout.zones.bottomLeft.filter(id=>!box.includes(id));
+    layout.toolbox=[...box];
+    if(box.includes("tool-multi")&&!prefs.hidden.includes("multi"))layout.hidden=layout.hidden.filter(id=>id!=="tool-multi");
+    for(const tool of toolboxTools)if(prefs.hidden.includes(tool.id))layout.hidden.push(tool.command);
+    for(const id of ["select","multi","undo","redo"] as const)if(prefs.hidden.includes(id)){
+      const key=id==="select"||id==="multi"?"tool-"+id:id;
+      if(!layout.hidden.includes(key))layout.hidden.push(key);
     }
+    custom=JSON.stringify(layout)!==JSON.stringify(defaultLayout());
   }
   return {layout,custom,revision:0};
 }
@@ -142,7 +154,19 @@ function repair(raw:unknown):DesktopLayout{
     }
     zones[key]=accepted;
   }
+  // The box has no separate desktop row. Older snapshots only know the
+  // seven workspace zones, so their missing toolbox gets its full contents.
+  const box:string[]=[];
+  if(Array.isArray(raw.toolbox))for(const id of raw.toolbox){
+    if(!ids.has(id)||seen.has(id)||!canBox(id))continue;
+    seen.add(id);box.push(id);
+  }
   const hidden=new Set<string>();
+  for(const id of defaultToolbox)if(!seen.has(id)){
+    box.push(id);seen.add(id);
+    if(Array.isArray(raw.toolbox))hidden.add(id);
+  }
+  result.toolbox=box;
   if(Array.isArray(raw.hidden))for(const id of raw.hidden)if(seen.has(id)&&id!=="settings")hidden.add(id);
   // Preserve deliberately empty regions. Absent controls stay recoverable in the
   // editor, while missing or damaged regions get their usual controls back.

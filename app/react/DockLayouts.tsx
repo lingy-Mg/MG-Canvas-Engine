@@ -1,6 +1,6 @@
 import {tr} from "../i18n.ts";
 import {useState} from "react";
-import {dockTools,orderedTools,sameDockLayout,type DockSettings,type SavedDockLayout} from "../dock-preferences.ts";
+import {dockRows,primaryTools,sameDockLayout,type DockSettings,type SavedDockLayout} from "../dock-preferences.ts";
 import {HeaderGlyph} from "./GlyphLibrary.tsx";
 
 type Props={
@@ -14,9 +14,9 @@ export function DockLayouts({settings,edit,load}:Props){
     <HeaderGlyph name="layers"/>{tr("用「保存方案」记住当前工具、顺序和显示设置。")}</div>;
   return <div className="dock-saved" role="group" aria-label={tr("我的方案")}>
     {settings.layouts.map(layout=>{
-      const {name,hidden,order}=layout;
-      const first=orderedTools(order).filter(tool=>!hidden.includes(tool.id)).slice(0,3);
-      const count=dockTools.filter(tool=>!hidden.includes(tool.id)).length;
+      const {name,hidden}=layout;
+      const first=primaryTools(layout).filter(tool=>!hidden.includes(tool.id)).slice(0,3);
+      const count=dockRows(layout).rail.length;
       const match=sameDockLayout(layout,settings);
       return <div key={name} data-current={match||undefined}>
         <button type="button" data-layout={name} aria-pressed={match} onClick={()=>load(layout)} title={name}>
@@ -39,8 +39,8 @@ export function LayoutForm({settings,original,finish}:{
   const canReplace=original&&!sameDockLayout(original,settings);
   function save(){
     if(!name||duplicate)return;
-    const {hidden,order}=original&&!replace?original:settings;
-    const next={name,hidden,order};
+    const {hidden,order,toolbox}=original&&!replace?original:settings;
+    const next={name,hidden,order,toolbox};
     finish(original?settings.layouts.map(layout=>layout===original?next:layout):[next,...settings.layouts]);
   }
   return <form className="dock-layout-form" onSubmit={e=>{e.preventDefault();save();}}>

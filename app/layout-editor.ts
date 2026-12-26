@@ -1,3 +1,5 @@
+import {toolOrganizer} from "./tool-organizer.ts";
+import {canBox} from "./toolbox.ts";
 import type {DesktopLayout,LayoutItem,ZoneId} from "./desktop-layout.ts";
 
 type Preset={name:string;layout:DesktopLayout};
@@ -19,22 +21,26 @@ type Panel="components"|"properties";
 const zones:ZoneId[]=["menuLeft","menuRight","topLeft","topRight","bottomLeft","bottomRight","center"];
 export const layoutPositions=["topLeft","topCenter","topRight","bottomLeft","bottomCenter","bottomRight","menuLeft","menuRight"] as const;
 type Position=typeof layoutPositions[number];
-function positionOf(layout:DesktopLayout,zone:ZoneId):Position{
+type Destination=ZoneId|"toolbox";
+function contents(layout:DesktopLayout,zone:Destination){return zone==="toolbox"?layout.toolbox:layout.zones[zone];}
+function positionOf(layout:DesktopLayout,zone:Destination):Position|"toolbox"{
   return zone==="center"?(layout.edge==="top"?"topCenter":"bottomCenter"):zone;
 }
-// A reset applies immediately. Keep one way back in this window without
+// After applying a reset, keep one way back in this window without
 // persisting an extra layout or changing any of the user's named presets.
 const beforeReset=new WeakMap<HTMLElement,DesktopLayout>();
-function zoneOf(layout:DesktopLayout,id:string){return zones.find(zone=>layout.zones[zone].includes(id));}
+function zoneOf(layout:DesktopLayout,id:string):Destination|undefined{
+  return layout.toolbox.includes(id)?"toolbox":zones.find(zone=>layout.zones[zone].includes(id));
+}
 
 // An insertion is relative to a visible neighbour, even when the source
 // precedes that neighbour, or the stored order contains hidden items.
-export function placeLayoutItem(layout:DesktopLayout,id:string,destination:ZoneId|Position,before?:string):DesktopLayout{
-  if(id===before)return layout;
+export function placeLayoutItem(layout:DesktopLayout,id:string,destination:Destination|Position,before?:string):DesktopLayout{
+  if(id===before||destination==="toolbox"&&!canBox(id))return layout;
   const next=structuredClone(layout),from=zoneOf(next,id);
   // The two center targets share one ordered toolbar. Moving an existing
   // member to the opposite edge keeps its neighbours and takes one undo.
-  let zone:ZoneId;
+  let zone:Destination;
   if(destination==="topCenter"||destination==="bottomCenter"){
     zone="center";
     next.edge=destination==="topCenter"?"top":"bottom";
@@ -43,8 +49,12 @@ export function placeLayoutItem(layout:DesktopLayout,id:string,destination:ZoneI
       return next;
     }
   }else zone=destination;
-  if(from)next.zones[from].splice(next.zones[from].indexOf(id),1);
-  const row=next.zones[zone],at=before?row.indexOf(before):-1;
+  if(from){
+    const old=contents(next,from);
+    old.splice(old.indexOf(id),1);
+  }
+  if(zone==="toolbox")next.hidden=next.hidden.filter(key=>key!=="tool-table");
+  const row=contents(next,zone),at=before?row.indexOf(before):-1;
   row.splice(at<0?row.length:at,0,id);
   next.hidden=next.hidden.filter(key=>key!==id);
   return next;
@@ -88,7 +98,8 @@ export function openLayoutEditor(host:LayoutEditorHost):()=>void{
   const {workspace}=host,life=new AbortController(),{signal}=life;
   const t=(cn:string,en:string)=>host.english?en:cn;
   const items=new Map(host.items.map(item=>[item.id,item]));
-  const positionNames:Record<Position,string>={
+  const positionNames:Record<Position|"toolbox",string>={
+    toolbox:t("工具箱","Toolbox"),
     menuLeft:t("菜单栏左侧","Menu left"),menuRight:t("菜单栏右侧","Menu right"),
     topLeft:t("左上角","Top left"),topRight:t("右上角","Top right"),
     bottomLeft:t("左下角","Bottom left"),bottomRight:t("右下角","Bottom right"),
@@ -111,7 +122,13 @@ export function openLayoutEditor(host:LayoutEditorHost):()=>void{
   const visibilityKey={components:"hideComponents",properties:"hideProperties"} as const;
   let draft=host.layout,history=[draft],index=0;
   let selected="",filter=false,busy=false;
-  type Section="tools"|"layout"|"presets";
+  type Section="organize"|"tools"|"layout"|"presets";
+  const organizer=toolOrganizer({items:host.items,liveRail:centerBar,english:host.english,move(id,drop){
+    selected=id;
+    change(drop.tray==="hidden"?hideLayoutItem(draft,id):
+      placeLayoutItem(draft,id,drop.tray==="box"?"toolbox":"center",drop.before));
+  }});
+  const organize=organizer.root;
   const dialog=node("section");
   dialog.id="layout-editor";
   dialog.setAttribute("role","dialog");
@@ -121,10 +138,11 @@ export function openLayoutEditor(host:LayoutEditorHost):()=>void{
   const undo=button(t("撤销调整","Undo change"),()=>step(-1),"le-icon","undo");
   const redo=button(t("重做调整","Redo change"),()=>step(1),"le-icon","redo");
   const collapse=button(t("收起编辑器","Collapse"),()=>compact(!collapsed()),"le-icon le-collapse","chevron");
-  header.append(node("i","le-grip"),title,undo,redo,collapse);
+  const close=button(t("关闭","Close"),exit,"le-icon","close");
+  header.append(node("i","le-grip"),title,undo,redo,collapse,close);
   const nav=node("nav"),tools=node("section","le-tools"),layout=node("section","le-layout"),library=node("section","le-presets");
-  const parts:Record<Section,HTMLElement>={tools,layout,presets:library};
-  const tabNames={tools:t("工具与命令","Tools"),layout:t("工具栏与面板","Docking"),presets:t("我的方案","My layouts")};
+  const parts:Record<Section,HTMLElement>={organize,tools,layout,presets:library};
+  const tabNames={organize:t("工具栏","Toolbar"),tools:t("菜单与命令","Commands"),layout:t("布局与显示","Display"),presets:t("我的方案","Layouts")};
   for(const key of Object.keys(parts) as Section[]){
     const tab=button(tabNames[key],()=>show(key));
     tab.dataset.leTab=key;
@@ -135,7 +153,10 @@ export function openLayoutEditor(host:LayoutEditorHost):()=>void{
     if(collapsed())compact(false);
     for(const [name,section] of Object.entries(parts))section.hidden=name!==key;
     for(const b of nav.querySelectorAll("button"))b.setAttribute("aria-pressed",String(b.dataset.leTab===key));
+    dialog.dataset.section=key;
+    workspace.toggleAttribute("data-organizing",key==="organize");
     if(key==="presets")refreshPresets();
+    fit();
   }
   const status=node("div","le-status"),message=node("span"),reload=button(t("载入最新布局","Reload latest"),()=>{
     if(!host.latest)return;
@@ -150,13 +171,13 @@ export function openLayoutEditor(host:LayoutEditorHost):()=>void{
     reload.hidden=!(host.latest&&conflict);
     if(text&&collapsed())compact(false);
   }
-  const footer=node("footer"),reset=button(t("一键重置","Reset now"),()=>commit(true),"le-reset","history");
-  reset.title=t("立即将所有窗口恢复为默认布局，保留画板和个人方案","Restore the default layout in all windows now. Keep your boards and saved layouts.");
+  const footer=node("footer"),reset=button(t("恢复默认","Reset"),()=>{selected="";change(host.defaults);show("organize");},"le-reset","history");
+  reset.title=t("预览默认布局，可撤销。应用后在本机生效。","Preview defaults. Undo or apply to all windows.");
   const cancel=button(t("取消","Cancel"),exit,"le-cancel");
-  const apply=button(t("应用","Apply"),()=>commit(false),"le-primary");
+  const apply=button(t("应用","Apply"),()=>commit(),"le-primary");
   apply.title=t("应用到所有窗口","Apply to all windows");
   footer.append(reset,cancel,apply);
-  dialog.append(header,nav,tools,layout,library,status,footer);
+  dialog.append(header,nav,organize,tools,layout,library,status,footer);
 
   function activate(){
     draft=history[index];
@@ -174,14 +195,14 @@ export function openLayoutEditor(host:LayoutEditorHost):()=>void{
     history.push(next);
     index++;activate();
   }
-  async function commit(resetting:boolean){
+  async function commit(){
     if(busy||signal.aborted)return;
     busy=true;dialog.inert=true;dialog.setAttribute("aria-busy","true");
     const failed=t("保存失败，草稿已保留，请重试。","Couldn’t save. Your draft is intact. Try again.");
     try{
       // Apply directly so a conflict or write failure leaves the draft intact.
-      if(await host.apply(resetting?host.defaults:draft)){
-        if(resetting&&JSON.stringify(history[0])!==JSON.stringify(host.defaults)){
+      if(await host.apply(draft)){
+        if(JSON.stringify(draft)===JSON.stringify(host.defaults)&&JSON.stringify(history[0])!==JSON.stringify(host.defaults)){
           beforeReset.set(workspace,history[0]);
         }
         dispose();return;
@@ -193,7 +214,7 @@ export function openLayoutEditor(host:LayoutEditorHost):()=>void{
       busy=false;
       if(!signal.aborted){
         dialog.inert=false;dialog.removeAttribute("aria-busy");
-        (resetting?reset:apply).focus({preventScroll:true});
+        apply.focus({preventScroll:true});
       }
     }
   }
@@ -240,6 +261,7 @@ export function openLayoutEditor(host:LayoutEditorHost):()=>void{
   const placeholder=new Option(t("添加到…","Add to…"),"");placeholder.disabled=true;position.add(placeholder);
   position.title=t("选择上中或下中会一起移动居中工具栏","Choosing a center position moves the entire toolbar");
   for(const key of layoutPositions)position.add(new Option(positionNames[key],key));
+  const boxOption=new Option(positionNames.toolbox,"toolbox");position.add(boxOption);
   const prev=button(t("前移","Move earlier"),()=>nudge(-1),"le-icon le-prev","chevron");
   const next=button(t("后移","Move later"),()=>nudge(1),"le-icon le-next","chevron");
   const visibility=button("",()=>toggle(selected),"le-visibility");
@@ -247,7 +269,7 @@ export function openLayoutEditor(host:LayoutEditorHost):()=>void{
   tools.append(filters,list,hint,inspector);
   search.oninput=()=>{selected="";refresh();list.scrollTop=0;};
   position.onchange=()=>{
-    if(selected&&position.value)assign(selected,position.value as Position);
+    if(selected&&position.value)assign(selected,position.value as Position|"toolbox");
   };
   function pickVisible(id:string){
     const row=rows.get(id);
@@ -261,7 +283,7 @@ export function openLayoutEditor(host:LayoutEditorHost):()=>void{
     if(rows.get(id)?.entry.hidden){filter=false;search.value="";}
     refresh();pickVisible(id);
   }
-  function assign(id:string,zone:ZoneId|Position,before?:string){
+  function assign(id:string,zone:Destination|Position,before?:string){
     const nextDraft=placeLayoutItem(draft,id,zone,before);
     selected=id;filter=false;
     if(rows.get(id)?.entry.hidden)search.value="";
@@ -276,7 +298,7 @@ export function openLayoutEditor(host:LayoutEditorHost):()=>void{
       if(filter)hidden.focus();
     }else change(hideLayoutItem(draft,id));
   }
-  function visible(zone:ZoneId){return draft.zones[zone].filter(id=>!draft.hidden.includes(id));}
+  function visible(zone:Destination){return contents(draft,zone).filter(id=>!draft.hidden.includes(id));}
   function nudge(delta:number){
     const zone=zoneOf(draft,selected);
     if(!zone||draft.hidden.includes(selected))return;
@@ -297,6 +319,7 @@ export function openLayoutEditor(host:LayoutEditorHost):()=>void{
     }
     chosen.textContent=chosen.title=item.label;
     const order=on?visible(zone):[];
+    boxOption.disabled=!canBox(selected);
     position.value=on?positionOf(draft,zone):"";
     prev.disabled=!on||order[0]===selected;
     next.disabled=!on||order.at(-1)===selected;
@@ -459,6 +482,9 @@ export function openLayoutEditor(host:LayoutEditorHost):()=>void{
   editPreset();
   function refresh(){
     undo.disabled=index===0;redo.disabled=index===history.length-1;
+    organizer.update({rail:visible("center"),box:visible("toolbox"),hidden:draft.hidden.filter(id=>{
+      const zone=zoneOf(draft,id);return zone==="center"||zone==="toolbox";
+    })});
     refreshRows();refreshSelection();refreshLayout();
     if(!library.hidden)refreshPresets();
   }
@@ -508,7 +534,7 @@ export function openLayoutEditor(host:LayoutEditorHost):()=>void{
   function stopDrag(){
     const prev=drag;drag=undefined;
     if(prev&&dialog.hasPointerCapture(prev.pointer))dialog.releasePointerCapture(prev.pointer);
-    ghost.remove();marker.remove();side.remove();hide.remove();
+    ghost.remove();marker.remove();side.remove();hide.remove();organizer.clearMark();
     dialog.removeAttribute("data-dragging");
     for(const el of workspace.querySelectorAll("[data-layout-over]"))el.removeAttribute("data-layout-over");
   }
@@ -566,7 +592,7 @@ export function openLayoutEditor(host:LayoutEditorHost):()=>void{
         ghost.textContent=target.kind==="panel"?panelNames[target.panel]:items.get(target.id)!.label;
         document.body.append(ghost);
       }
-      if(target.kind==="item"&&target.id!=="settings"&&zoneOf(draft,target.id)&&!draft.hidden.includes(target.id)){
+      if(organize.hidden&&target.kind==="item"&&target.id!=="settings"&&zoneOf(draft,target.id)&&!draft.hidden.includes(target.id)){
         dialog.append(hide);
       }
     }
@@ -581,7 +607,8 @@ export function openLayoutEditor(host:LayoutEditorHost):()=>void{
       document.body.append(side);return;
     }
     hide.toggleAttribute("data-over",document.elementFromPoint(x,y)===hide);
-    const over=insertion(x,y,target.id);
+    const destination=!organize.hidden&&organizer.hit(target.id,x,y);
+    const over=destination?undefined:insertion(x,y,target.id);
     for(const el of workspace.querySelectorAll("[data-layout-over]"))if(el!==over?.zone)el.removeAttribute("data-layout-over");
     if(!over){marker.remove();return;}
     over.zone.setAttribute("data-layout-over","");
@@ -600,7 +627,8 @@ export function openLayoutEditor(host:LayoutEditorHost):()=>void{
     // The translucent palette accepts drops on its hide target only.
     // Hit-test before restoring its pointer events in narrow windows.
     const remove=active&&document.elementFromPoint(x,y)===hide;
-    const hit=active&&target.kind==="item"&&!remove?insertion(x,y,target.id):undefined;
+    const drop=active&&target.kind==="item"&&!organize.hidden?organizer.hit(target.id,x,y):undefined;
+    const hit=active&&target.kind==="item"&&!remove&&!drop?insertion(x,y,target.id):undefined;
     stopDrag();
     e.stopImmediatePropagation();
     if(target.kind==="dialog")return;
@@ -610,10 +638,12 @@ export function openLayoutEditor(host:LayoutEditorHost):()=>void{
     }
     if(!active){
       if(e.target instanceof Node&&workspace.contains(e.target)){
-        selectItem(target.id);rows.get(target.id)?.pick.focus({preventScroll:true});
+        if(!organize.hidden&&["center","toolbox"].includes(zoneOf(draft,target.id)??""))organizer.select(target.id);
+        else{selectItem(target.id);rows.get(target.id)?.pick.focus({preventScroll:true});}
       }
       return;
     }
+    if(drop){organizer.commit(target.id,drop);return;}
     if(remove){
       selectItem(target.id);change(hideLayoutItem(draft,target.id));
     }else if(hit)assign(target.id,hit.key,hit.before);
@@ -638,6 +668,7 @@ export function openLayoutEditor(host:LayoutEditorHost):()=>void{
     const el=e.target;
     if(!(el instanceof Element)||el.closest(".desktop-window-controls"))return;
     if(!dialog.contains(el)&&!workspace.contains(el)&&el!==document.body)return;
+    if(organize.contains(el)&&!e.ctrlKey&&!e.metaKey&&e.key!=="Escape"&&e.key!=="Tab")return;
     e.stopImmediatePropagation();
     if(e.isComposing||e.keyCode===229||e.getModifierState("AltGraph"))return;
     const field=el instanceof HTMLInputElement&&el.type!=="checkbox";
@@ -690,7 +721,7 @@ export function openLayoutEditor(host:LayoutEditorHost):()=>void{
   }
   function dispose(){
     if(signal.aborted)return;
-    stopDrag();life.abort();dialog.remove();
+    stopDrag();life.abort();organizer.dispose();dialog.remove();workspace.removeAttribute("data-organizing");
     centerDrop.remove();
     centerBar.setAttribute("aria-label",barLabel);
     for(const el of workspace.querySelectorAll("[data-layout-selected]"))el.removeAttribute("data-layout-selected");
@@ -713,7 +744,7 @@ export function openLayoutEditor(host:LayoutEditorHost):()=>void{
   for(const event of ["click","dblclick","contextmenu","dragstart","wheel","mousedown","pointerenter","cut","paste","copy"]){
     window.addEventListener(event,blockWorkspace,{...capture,passive:false});
   }
-  document.body.append(dialog);refreshCenter();compact(false);show("tools");refresh();
+  document.body.append(dialog);refreshCenter();compact(false);show("organize");refresh();
   collapse.focus({preventScroll:true});
   return dispose;
 }

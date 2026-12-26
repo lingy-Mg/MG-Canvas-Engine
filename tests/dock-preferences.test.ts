@@ -2,7 +2,7 @@ import {test} from "node:test";
 import assert from "node:assert/strict";
 import {
   applyDockPreset,creationSections,dockGroups,dockPresets,dockStorageKey,dockTools,loadDockPreferences,
-  moveDockTool,orderedTools,parseDockPreferences,phoneTools,sameDockLayout,saveDockPreferences,setDockVisible,
+  commandOf,dockRows,placeDockCommand,moveDockTool,orderedTools,parseDockPreferences,phoneTools,sameDockLayout,saveDockPreferences,setDockVisible,
   type CreationId,type DockSettings,
 } from "../app/dock-preferences.ts";
 
@@ -48,6 +48,32 @@ test("old hidden arrays migrate without changing the default phone shortcuts",()
   const legacy='["keys","select","customize","ink","ink",null,5,["mind"],"__proto__","tool-image"]';
   assert.deepEqual(parseDockPreferences(legacy),{...defaults,hidden:["ink","keys"]});
   assert.deepEqual(parseDockPreferences('{"hidden":["ink"]}'),{...defaults,hidden:["ink"]});
+});
+
+test("phone and web layouts move, reorder, hide and restore toolbox commands without duplicates",()=>{
+  const pin=placeDockCommand(defaults,"tool-stickers",{tray:"rail",before:"tool-shapes"});
+  const moved=placeDockCommand(pin,"tool-interactions",{tray:"box",before:"tool-gantt"});
+  const ordered=placeDockCommand(moved,"tool-timer",{tray:"box",before:"place-table"});
+  assert.deepEqual(dockRows(ordered).box.slice(0,4),["tool-timer","place-table","tool-interactions","tool-gantt"]);
+  assert.equal(phoneTools(ordered).map(commandOf)[0],"tool-stickers");
+  assert(!dockRows(ordered).rail.includes("tool-interactions"));
+  const hidden=placeDockCommand(ordered,"tool-timer",{tray:"hidden"});
+  assert(dockRows(hidden).hidden.includes("tool-timer"));
+  assert(!dockRows(hidden).box.includes("tool-timer"));
+  const restored=placeDockCommand(hidden,"tool-timer",{tray:"box",before:"place-table"});
+  assert(sameDockLayout(restored,ordered));
+  assert.equal(placeDockCommand(ordered,"tool-table",{tray:"box"}),ordered);
+  const read=parseDockPreferences(JSON.stringify({...ordered,layouts:[{...hidden,name:"工作"}]}));
+  assert(sameDockLayout(read,ordered));
+  assert(sameDockLayout(read.layouts[0],hidden));
+  for(const id of dockRows(defaults).rail.filter(id=>id!=="tool-table")){
+    const next=placeDockCommand(defaults,id,{tray:"box"});
+    assert(dockRows(next).box.includes(id));
+    assert.equal(Object.values(dockRows(next)).flat().filter(key=>key===id).length,1);
+    assert(sameDockLayout(parseDockPreferences(JSON.stringify(next)),next));
+  }
+  const empty=dockRows(defaults).box.reduce((layout,id)=>placeDockCommand(layout,id,{tray:"rail"}),defaults as import("../app/dock-preferences.ts").DockLayout);
+  assert.deepEqual(dockRows(parseDockPreferences(JSON.stringify(empty))).box,[]);
 });
 
 test("phone shortcuts use enabled tools in default or manual order, limited to four",()=>{

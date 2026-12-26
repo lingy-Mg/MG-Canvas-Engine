@@ -1,7 +1,7 @@
 /* Only loaded by the Windows customization surface. */
 #layout-editor {
-  --le-height:clamp(332px,calc(100dvh - 216px),584px);
-  --le-width:min(416px,calc(100vw - 16px));
+  --le-height:clamp(360px,calc(100dvh - 204px),686px);
+  --le-width:min(800px,calc(100vw - 20px));
   --le-hit:32px;
   position:fixed;z-index:1100;left:calc((100vw - var(--le-width))/2);top:calc((100dvh - var(--le-height))/2 + 17px);
   width:var(--le-width);height:var(--le-height);max-height:calc(100dvh - 12px);
@@ -23,22 +23,54 @@
 #layout-editor button:focus-visible{outline-offset:-2px}
 #layout-editor button.le-icon{width:var(--le-hit);padding-inline:0;flex:none}
 #layout-editor .ui-icon{height:17px;width:17px}
-#layout-editor header{height:49px;padding:5px 12px 4px 16px;gap:3px;cursor:move;touch-action:none}
-#layout-editor h2{flex:1;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;margin:0 5px;font-size:16px;font-weight:650;color:var(--head)}
+#layout-editor header{height:58px;padding:8px 16px 4px 22px;gap:3px;cursor:move;touch-action:none}
+#layout-editor h2{flex:1;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;margin:0 5px;font-size:19px;font-weight:650;color:var(--head)}
 #layout-editor .le-grip{display:block;flex:none;width:9px;height:16px;background:radial-gradient(currentColor 1px,transparent 1.45px) 0 0/4.5px 5px;color:var(--muted);touch-action:none}
 #layout-editor .le-collapse{margin-left:4px}
 #layout-editor .le-collapse svg{transform:rotate(180deg)}
 #layout-editor[data-collapsed]{height:auto;top:calc(50dvh - 25px)}
 #layout-editor[data-collapsed]>:not(header,.le-hide-drop){display:none}
 #layout-editor[data-collapsed] .le-collapse svg{transform:none}
-#layout-editor nav{padding:0 15px;gap:16px;border-bottom:1px solid var(--line)}
+#layout-editor nav{padding:0 22px;gap:24px;border-bottom:1px solid var(--line);font-size:14px;overflow-x:auto;scrollbar-width:none}
+#layout-editor nav button{flex:none}
+#layout-editor[data-section=organize]{--le-height:clamp(332px,100dvh - 158px,664px);border-radius:18px}
+@media(max-height:810px) and (min-width:710px){
+  #layout-editor[data-section=organize] header{height:45px;padding-block:4px}
+  #layout-editor .org-scroll{padding:10px 20px 0}
+  #layout-editor .org-well{padding-bottom:8px}
+  #layout-editor .org-well+.org-well{padding-top:8px}
+  #layout-editor .org-head{margin-bottom:6px}
+  #layout-editor button.org-tool{gap:4px;min-height:54px;padding-block:5px}
+  #layout-editor .org-grid{row-gap:5px}
+  #layout-editor .org-well[data-tray=hidden] .org-grid{min-height:42px;padding-block:3px}
+  #layout-editor .org-actions{min-height:42px;padding-block:4px}
+}
+#layout-editor .organizer{font-size:14px}
+#layout-editor .org-actions button:disabled{opacity:.4}
+#layout-editor[data-section=organize][data-dragging]{opacity:1;pointer-events:auto}
+#layout-editor:is([data-section=layout],[data-section=presets])>section{width:100%;max-width:600px;margin-inline:auto}
+#workspace[data-organizing] :is(.le-center-drop,.desktop-panel-tabs:has([data-layout-panel]),[data-layout-zone]:not(:has([data-layout-id]))){display:none!important}
+#workspace[data-organizing] [data-layout-zone]{outline:none}
+#workspace[data-organizing] [data-landing]{outline:2px solid var(--brand);background:var(--soft)}
+#workspace[data-organizing] #canvas{opacity:.45}
+#layout-editor .le-tools .le-list{padding-inline:16px}
+@media(min-width:720px){
+  #layout-editor .le-list section{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:20px}
+  #layout-editor .le-list section h3{grid-column:1/-1}
+  #layout-editor .le-inspector select{width:180px}
+}
+@media(max-width:520px){
+  #layout-editor nav{font-size:13px;gap:10px;padding-inline:12px}
+  #layout-editor nav button{font-size:inherit}
+  #layout-editor header{padding-inline:12px}
+}
 #layout-editor nav button{position:relative;min-height:max(var(--le-hit),36px);padding:2px 3px 6px;font-weight:500}
 #layout-editor nav button[aria-pressed=true]{background:none;color:var(--accent-ink)}
 #layout-editor nav button[aria-pressed=true]::after{content:"";position:absolute;bottom:-1px;left:0;right:0;height:3px;background:var(--brand);border-radius:3px}
 #layout-editor :is(.le-tools,.le-layout,.le-presets){flex:1;min-height:0}
 #layout-editor .le-tools{display:flex;flex-direction:column}
 #layout-editor :is(.le-list,.le-layout,.le-presets,.le-status){overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:var(--line) transparent}
-#layout-editor .le-filters{padding:12px 16px 7px;gap:8px}
+#layout-editor .le-filters{padding:15px 20px 7px;gap:10px}
 #layout-editor .le-filters label{flex:1;min-width:0;display:flex;align-items:center;gap:8px;padding:0 9px;background:var(--well);border:1px solid var(--line);color:var(--muted);border-radius:var(--radius-control)}
 #layout-editor .le-filters label:focus-within{box-shadow:0 0 0 2px var(--focus)}
 #layout-editor :is(input,select){border:1px solid var(--line);border-radius:var(--radius-control);height:var(--le-hit);background:var(--surface);min-width:0;color:var(--text);padding:0 8px}
