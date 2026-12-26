@@ -1,8 +1,10 @@
-import {compatible,dateText,fault,finite,inUnit,isAngle,isMoney,namedUnit,power,scalar,superscript,withUnit,type Quantity} from "./calculator-units.ts";
+import {additiveUnit,compatible,dateText,fault,finite,inUnit,isAngle,isMoney,namedUnit,power,scalar,superscript,withUnit,type Quantity} from "./calculator-units.ts";
 import {arithmetic,roundDecimal} from "./calculator-decimal.ts";
 
 const unary=new Set(["sqrt","cbrt","ln","abs","sin","cos","tan","asin","acos","atan","floor","ceil","exp","log10","log2","bin","oct","dec","hex"]);
-const multiple=new Set(["sum","avg","mean","median","min","max","std","stdev","mod","pow","round","log","hypot"]);
+const statistics=new Set(["sum","avg","mean","median","min","max","std","stdev"]);
+const multiple=new Set([...statistics,"mod","pow","round","log","hypot"]);
+export function isStatistic(name:string){return statistics.has(functionName(name));}
 function functionName(name:string){return name.toLowerCase()==="lg"?"log10":name.toLowerCase();}
 export function knownFunction(name:string){
   const fn=functionName(name);
@@ -36,10 +38,12 @@ function stats(fn:string,values:Quantity[]):Quantity{
   if(!first||first.date)fault("args");
   if(first.unit?.offset!==undefined&&fn==="sum")fault("temperature");
   // Online population variance avoids subtracting the squares of two large totals.
+  let basis=first;
   let mean=0,m2=0,total=0,min=Infinity,max=-Infinity;
   for(let i=0;i<values.length;i++){
     const q=values[i];
-    compatible(first,q);
+    const unit=additiveUnit(basis,q);
+    if(unit!==basis.unit)basis={n:0,unit};
     const delta=q.n-mean;
     mean+=delta/(i+1);
     m2+=delta*(q.n-mean);
@@ -60,11 +64,11 @@ function stats(fn:string,values:Quantity[]):Quantity{
     n=Math.sqrt(m2/values.length);
     if(first.unit?.offset!==undefined)return withUnit(finite(n),namedUnit("K")!);
   }
-  return {n:finite(n),unit:first.unit};
+  return {n:finite(n),unit:basis.unit};
 }
 export function callFunction(name:string,args:Quantity[]):Quantity{
   const fn=functionName(name),[a,b]=args;
-  if(["min","max","sum","avg","mean","median","std","stdev"].includes(fn))return stats(fn,args);
+  if(isStatistic(fn))return stats(fn,args);
   if(!a||args.length>2)fault("args");
   if(fn==="hypot"){
     if(!b||a.date)fault("args");

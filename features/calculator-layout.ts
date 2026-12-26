@@ -1,7 +1,7 @@
 import type {CardObject} from "../core/document.ts";
 import {standaloneFont,topicMeasureContext} from "../platform/text-metrics.ts";
 import type {CardGlyphs,CardLayout} from "./card-content.ts";
-import {calculate,calculationCopy,calculationMessage,type CalculationRow} from "./calculator.ts";
+import {calculate,calculationCopy,calculationSummary,type CalculationRow} from "./calculator.ts";
 import {exponent,superscript} from "./calculator-units.ts";
 import {estimatedTextWidth,textRows} from "./text-layout.ts";
 
@@ -121,7 +121,7 @@ export function calculatorLayout(item:Pick<CardObject,"content"|"width"|"label">
         const token=row.tokens[tokenIndex],inside=token&&token.at<=at;
         const to=Math.min(end,inside?token.at+token.text.length:token?.at??end);
         const text=row.text.slice(at,to),w=measure(text);
-        const bad=inside&&row.issue?.token===token&&row.issue.kind!=="waiting";
+        const bad=inside&&token.invalid;
         const color=bad?calcColors.danger:!inside||token.kind==="name"&&!token.role?undefined:
           token.kind==="comment"&&row.tokens.length===1?calcColors.heading:
           token.kind==="number"||token.kind==="date"||token.kind==="power"||token.role==="constant"?calcColors.number:calcColors.muted;
@@ -135,7 +135,7 @@ export function calculatorLayout(item:Pick<CardObject,"content"|"width"|"label">
     if(row.result||issue){
       const fitted=row.result?calculatorResult(row.result,output,size,ctx):undefined;
       const px=fitted?.size??15,face=fitted?.font??standaloneFont(px,{fontWeight:400});
-      const text=fitted?.text??textRows(calculationMessage(issue!),output,px,{measure:t=>measure(t,face,px),maxLines:1})[0];
+      const text=fitted?.text??textRows(calculationSummary(row),output,px,{measure:t=>measure(t,face,px),maxLines:1})[0];
       const w=fitted?.width??measure(text,face,px),x=width-pad-w,baseline=bottom-line/2+px*.34;
       glyphs.push({text,marker:true,at:row.start,x,baseline,width:w,font:face,size:px,
         color:waiting?calcColors.muted:issue?calcColors.danger:calcColors.number,result:row.result?calculationCopy(row):undefined});

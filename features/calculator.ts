@@ -1,9 +1,9 @@
 /** Per-card arithmetic. Only earlier definitions are in scope. No script or host bindings. */
 import {calendarDay} from "../core/calendar-date.ts";
 import {arithmetic,decimalPower} from "./calculator-decimal.ts";
-import {baseConversion,callFunction,constant,copyQuantity,displayQuantity,factorial,knownFunction} from "./calculator-math.ts";
+import {baseConversion,callFunction,constant,copyQuantity,displayQuantity,factorial,isStatistic,knownFunction} from "./calculator-math.ts";
 import {operation,scan,type CalculationToken} from "./calculator-syntax.ts";
-import {add,ArithmeticError,combineUnits,convert,exponent,finite,isMoney,multiply,namedUnit,power,poweredUnit,scalar,superscript,withUnit,yuan,
+import {add,additiveUnit,ArithmeticError,combineUnits,convert,exponent,finite,isMoney,multiply,namedUnit,power,poweredUnit,scalar,superscript,withUnit,yuan,
   type ArithmeticIssue,type Quantity,type Unit} from "./calculator-units.ts";
 export {formatCalculationLine,type CalculationToken} from "./calculator-syntax.ts";
 export {resultText} from "./calculator-math.ts";
@@ -11,11 +11,16 @@ export {resultText} from "./calculator-math.ts";
 export type CalculationIssue=Readonly<{kind:"missing"|"waiting"|"syntax"|"depth"|ArithmeticIssue;token?:CalculationToken;detail?:string}>;
 export type CalculationRow=Readonly<{
   text:string;start:number;tokens:readonly CalculationToken[];name?:string;value?:number;
-  quantity?:Quantity;result?:string;issue?:CalculationIssue;
+  quantity?:Quantity;result?:string;issue?:CalculationIssue;issues?:readonly CalculationIssue[];
 }>;
 
 const radices=new Map([["二进制",2],["八进制",8],["十进制",10],["十六进制",16]]);
 const answerName=(word:string)=>/^ans$/i.test(word);
+function asIssue(error:unknown,token:CalculationToken):CalculationIssue{
+  if(error instanceof ArithmeticError)return {kind:error.kind,token,detail:error.detail};
+  if(error instanceof Error)throw error;
+  return error as CalculationIssue;
+}
 function line(text:string,start:number,scope:Map<string,Quantity|undefined>,last?:CalculationRow):CalculationRow{
   const tokens=scan(text,scope),row={text,start,tokens};
   let end=tokens.length-Number(tokens.at(-1)?.kind==="comment");
@@ -27,6 +32,7 @@ function line(text:string,start:number,scope:Map<string,Quantity|undefined>,last
   if(!name&&from)tokens[0].role="wrapper";
   if(end>from+1&&operation(tokens[end-1])==="=")tokens[--end].role="wrapper";
   let i=from,mark=tokens[0],science=false,literal=false;
+  const issues:CalculationIssue[]=[];
   const op=()=>i<end?operation(tokens[i]):"";
   const word=()=>i<end&&tokens[i].kind==="name"?tokens[i].text:"";
   const reference=(s:string)=>scope.has(s)||answerName(s)||!!constant(s);
@@ -39,6 +45,27 @@ function line(text:string,start:number,scope:Map<string,Quantity|undefined>,last
     throw {kind,token} satisfies CalculationIssue;
   }
   function check(depth:number){if(depth>64)fail("depth");}
+  function report(error:unknown,token=mark){
+    const issue=asIssue(error,token);
+    if(issue.kind==="depth")throw issue;
+    issues.push(issue);
+  }
+  // Only revisit a failed sum. Use the explicit amount as the reference even if
+  // it occurred later, so a bare price never gets blamed for an unrelated unit.
+  type Term={value:Quantity;token:CalculationToken;minus?:boolean};
+  function reportUnits(terms:Term[]){
+    const base=terms.find(({value})=>value.unit&&isMoney(value.unit))??terms[0];
+    let marked=false;
+    for(const term of terms){
+      if(term===base)continue;
+      const later=term.token.at>base.token.at?term:base;
+      try{additiveUnit(base.value,term.value,later.minus);}
+      catch(error){
+        if(!marked)report(error,base.token);
+        marked=true;report(error,term.token);
+      }
+    }
+  }
 
   // A unit follows a number or an explicit conversion. Elsewhere even a short
   // unit symbol (m, s, g, ...) can be a local variable.
@@ -73,7 +100,7 @@ function line(text:string,start:number,scope:Map<string,Quantity|undefined>,last
     return unit;
   }
 
-  function primary(depth:number):Quantity{
+  function primary(depth:number):Quantity|undefined{
     check(depth);
     if(i>=end)fail("syntax");
     const token=tokens[i],operator=op();
@@ -86,7 +113,7 @@ function line(text:string,start:number,scope:Map<string,Quantity|undefined>,last
     if(operator==="√"||operator==="∛"){
       science=true;i++;
       const q=primary(depth+1);
-      mark=token;return power(q,operator==="√"?0.5:1/3);
+      mark=token;return q&&power(q,operator==="√"?0.5:1/3);
     }
     if(token.kind==="date"){
       const n=calendarDay(token.text);
@@ -125,15 +152,22 @@ function line(text:string,start:number,scope:Map<string,Quantity|undefined>,last
     i++;
     if(op()==="("&&(knownFunction(token.text)||!reference(token.text))){
       token.role="fn";science=true;i++;
-      const args:Quantity[]=[];
+      const args:Quantity[]=[],locations:CalculationToken[]=[],before=issues.length;
       if(op()!==")")for(;;){
-        args.push(expression(depth+1));
+        const start=i,arg=expression(depth+1);
+        if(arg){args.push(arg);locations.push(termToken(start));}
         if(op()!==",")break;
         i++;
       }
       if(op()!==")")fail("syntax");
       i++;mark=token;
-      return callFunction(token.text,args);
+      if(issues.length!==before)return;
+      try{return callFunction(token.text,args);}
+      catch(error){
+        if(!(error instanceof ArithmeticError)||error.kind!=="dimension"||!isStatistic(token.text))throw error;
+        reportUnits(args.map((value,index)=>({value,token:locations[index]})));
+        return;
+      }
     }
     const previous=!scope.has(token.text)&&answerName(token.text);
     if(previous||scope.has(token.text)){
@@ -155,7 +189,7 @@ function line(text:string,start:number,scope:Map<string,Quantity|undefined>,last
   }
 
   // Powers associate to the right and bind more tightly than the leading sign.
-  function factor(depth:number,allowUnit=true):Quantity{
+  function factor(depth:number,allowUnit=true):Quantity|undefined{
     check(depth);
     let negative=false;
     while(op()==="+"||op()==="-"){if(op()==="-")negative=!negative;i++;}
@@ -167,11 +201,13 @@ function line(text:string,start:number,scope:Map<string,Quantity|undefined>,last
     }
     const start=i;
     let q=primary(depth);
+    if(!q)return;
     if(op()==="!"){mark=tokens[i++];q=factorial(q);science=true;literal=false;}
     if(tokens[i]?.kind==="power"||op()==="^"){
       const token=tokens[i++];
-      const p=token.kind==="power"?exponent(token.text):scalar(factor(depth+1,false));
-      mark=token;science=true;q=power(q,p);literal=false;
+      const p=token.kind==="power"?{n:exponent(token.text)}:factor(depth+1,false);
+      if(!p)return;
+      mark=token;science=true;q=power(q,scalar(p));literal=false;
     }
     if(op()==="‰"||op()==="%"){
       const scale=op()==="‰"?1000:100;
@@ -197,6 +233,7 @@ function line(text:string,start:number,scope:Map<string,Quantity|undefined>,last
       // Treat descending mixed units as one signed operand: 2 × 1 h 30 min = 3 h.
       while(single&&tokens[i]?.kind==="number"){
         const next=primary(depth),part=readUnit();
+        if(!next)return;
         const amount=withUnit(scalar(next),part);
         if(unit.offset!==undefined||part.offset!==undefined)fail("temperature",mark);
         q=add(q,amount,negative);
@@ -207,8 +244,17 @@ function line(text:string,start:number,scope:Map<string,Quantity|undefined>,last
     if(i<end)literal=false;
     return q;
   }
+  // Resume at an independent operand without substituting a value for a failed one.
+  // A closing bracket or comma belongs to the caller.
+  function operand(depth:number){
+    try{
+      const q=factor(depth);
+      if(q)return q;
+    }catch(error){report(error);}
+    while(i<end&&!["+","-","*","/",")",","].includes(op()))i++;
+  }
   function product(depth:number){
-    let q=factor(depth);
+    let q=operand(depth);
     while(i<end){
       const operator=op(),token=tokens[i],divide=operator==="/",mod=infixMod();
       if(operator==="*"||divide||mod){
@@ -219,30 +265,65 @@ function line(text:string,start:number,scope:Map<string,Quantity|undefined>,last
         // An implicit product has exactly the same precedence as the printed ×.
         token.implicit=true;
       }else break;
-      const operand=tokens[i],right=factor(depth);
-      mark=(divide||mod)&&right.n===0?operand:token;
-      q=mod?callFunction("mod",[q,right]):multiply(q,right,divide);
+      const start=tokens[i],right=operand(depth);
+      if(!q||!right){
+        if((divide||mod)&&right?.n===0&&!right.date)issues.push({kind:"zero",token:start});
+        q=undefined;continue;
+      }
+      mark=(divide||mod)&&right.n===0?start:token;
+      try{q=mod?callFunction("mod",[q,right]):multiply(q,right,divide);}
+      catch(error){report(error);q=undefined;}
     }
     return q;
   }
   function sum(depth:number){
-    let q=product(depth);
+    const before=issues.length;
+    let start=i,q=product(depth),left=termToken(start);
+    let conflict:Term[]|undefined;
     while(op()==="+"||op()==="-"){
-      const minus=op()==="-",token=tokens[i++],right=product(depth);
-      mark=token;q=add(q,right,minus);
+      const minus=op()==="-",token=tokens[i++];
+      start=i;
+      const right=product(depth);
+      if(!right)continue;
+      if(conflict){
+        conflict.push({value:right,token:termToken(start),minus});continue;
+      }
+      if(!q){q=right;left=termToken(start);continue;}
+      try{
+        if(!q.unit&&right.unit&&isMoney(right.unit))left=termToken(start);
+        q=add(q,right,minus);
+      }catch(error){
+        if(error instanceof ArithmeticError&&error.kind==="dimension"){
+          conflict=[{value:q,token:left},{value:right,token:termToken(start),minus}];
+        }else{report(error,token);q=undefined;}
+      }
     }
-    return q;
+    if(conflict)reportUnits(conflict);
+    return issues.length===before?q:undefined;
+  }
+  function termToken(start:number){
+    const last=tokens[i-1];
+    if(last?.role==="unit")return last;
+    if(last?.kind==="power"&&tokens[i-2]?.role==="unit")return last;
+    while(start<i-1&&["+","-","("].includes(operation(tokens[start])))start++;
+    return tokens[start];
   }
   function expression(depth:number){
     let q=sum(depth);
     if(word()==="转"||word()==="to"||op()==="→"){
       tokens[i++].role="conversion";
-      const radix=radices.get(word());
-      if(radix){
-        mark=tokens[i++];mark.role="conversion";q=baseConversion(q,radix);
-      }else{
-        const target=readUnit(true);
-        q=convert(q,target);
+      try{
+        const radix=radices.get(word());
+        if(radix){
+          mark=tokens[i++];mark.role="conversion";if(q)q=baseConversion(q,radix);
+        }else{
+          const target=readUnit(true);
+          if(q)q=convert(q,target);
+        }
+      }catch(error){
+        report(error);
+        while(i<end&&op()!==")"&&op()!==",")i++;
+        return;
       }
     }
     return q;
@@ -250,15 +331,18 @@ function line(text:string,start:number,scope:Map<string,Quantity|undefined>,last
   try{
     let q=expression(0);
     if(i!==end)fail("syntax");
-    if(science&&!q.science)q={...q,science:true};
-    // A literal assignment already displays its value in the input column.
-    const result=name&&literal?undefined:displayQuantity(q);
-    return {...row,name,value:q.n,quantity:q,result};
-  }catch(issue){
-    if(issue instanceof ArithmeticError)return {...row,name,issue:{kind:issue.kind,token:mark,detail:issue.detail}};
-    if(issue instanceof Error)throw issue;
-    return {...row,name,issue:issue as CalculationIssue};
-  }
+    if(q){
+      if(science&&!q.science)q={...q,science:true};
+      // A literal assignment already displays its value in the input column.
+      const result=name&&literal?undefined:displayQuantity(q);
+      return {...row,name,value:q.n,quantity:q,result};
+    }
+  }catch(error){issues.push(asIssue(error,mark));}
+  // Show each location once. A direct error takes precedence over waiting for another row.
+  const unique=issues.sort((a,b)=>Number(a.kind==="waiting")-Number(b.kind==="waiting")||
+    (a.token?.at??0)-(b.token?.at??0)).filter((issue,j)=>!j||issue.token!==issues[j-1].token);
+  for(const issue of unique)if(issue.token&&issue.kind!=="waiting")issue.token.invalid=true;
+  return {...row,name,issues:unique,issue:unique[0]};
 }
 export function calculate(source:string,previous:readonly CalculationRow[]=[]):CalculationRow[]{
   const scope=new Map<string,Quantity|undefined>(),changed=new Set<string>();
@@ -294,16 +378,18 @@ export function calculate(source:string,previous:readonly CalculationRow[]=[]):C
   });
 }
 /** Walk upstream only on demand. Each lookup stops at the last definition before use. */
-export function calculationTarget(rows:readonly CalculationRow[],index:number){
-  while(rows[index]?.issue?.kind==="waiting"){
-    const source=rows[index].issue!.token;
+export function calculationTarget(rows:readonly CalculationRow[],index:number,position=0){
+  let issue=rows[index]?.issues?.[position];
+  while(issue?.kind==="waiting"){
+    const source=issue.token;
     if(source?.role==="previous"){
       do{index--;}while(index>=0&&!rows[index].issue&&!rows[index].quantity);
     }else{
       do{index--;}while(index>=0&&rows[index].name!==source?.text);
     }
+    issue=rows[index]?.issue;
   }
-  const row=rows[index],token=row?.issue?.token;
+  const row=rows[index],token=issue?.token;
   if(!token)return;
   const start=row.start+token.at;
   return {index,start,end:start+token.text.length};
@@ -314,6 +400,19 @@ export function calculationCopy(row:CalculationRow){
 export function calculatedTSV(rows:readonly CalculationRow[]){
   if(rows.some(r=>r.issue))return "";
   return rows.filter(r=>r.result!==undefined).map(r=>(r.name??"")+"\t"+calculationCopy(r)).join("\n");
+}
+export function calculationSummary(row:CalculationRow,english=false){
+  const {issue,issues}=row;
+  if(!issue)return "";
+  if(!issues||issues.length===1)return calculationMessage(issue,english);
+  const count=issues.length;
+  if(issues.every(i=>i.kind==="dimension")){
+    if(count===2&&issue.detail&&issue.detail===issues[1].detail)return calculationMessage(issue,english);
+    return count+(english?" conflicting units":" 项单位冲突");
+  }
+  if(issues.every(i=>i.kind==="missing"))return count+(english?" undefined names":" 处未定义");
+  if(issues.every(i=>i.kind==="waiting"))return count+(english?" pending":" 项待计算");
+  return count+(english?" issues":" 处问题");
 }
 export function calculationMessage(issue:CalculationIssue,english=false){
   const name=issue.token?.text??"";

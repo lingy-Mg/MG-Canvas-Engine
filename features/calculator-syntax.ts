@@ -8,6 +8,7 @@ export type CalculationToken={
   role?:"unit"|"join"|"fn"|"postfix"|"constant"|"conversion"|"previous"|"wrapper"|"infix";
   implicit?:boolean;
   pretty?:string;
+  invalid?:true;
 };
 
 const operators:Record<string,string>={"×":"*","÷":"/","−":"-","＋":"+","－":"-","＊":"*","／":"/","（":"(","）":")","％":"%","＝":"=",
@@ -122,7 +123,7 @@ function multipliers(text:string,tokens:CalculationToken[],scope:ReadonlyMap<str
 
 /** Normalize on line break or commit. Never change spelling inside a name or a comment. */
 export function formatCalculationLine(row:CalculationRow){
-  if(row.issue?.kind==="syntax"||row.tokens.some(t=>t.kind==="invalid"))return row.text;
+  if(row.issues?.some(issue=>issue.kind==="syntax")||row.tokens.some(t=>t.kind==="invalid"))return row.text;
   const tokens=row.tokens;
   let result="",tight=false;
   for(let i=0;i<tokens.length;i++){

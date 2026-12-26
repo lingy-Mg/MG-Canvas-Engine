@@ -99,9 +99,18 @@ export function compatible(a:Quantity,b:Quantity,subtract?:boolean){
   if(a.unit&&b.unit&&subtract!==undefined){
     const name=(unit:Unit)=>dimensionNames.find(([dim])=>same(dim,unit.dim))?.[1];
     const left=name(a.unit),right=name(b.unit);
-    if(left&&right)error.detail=left+"和"+right+(subtract?"不能相减":"不能相加");
+    const pair=left&&right?left+"和"+right:a.unit.symbol+"与"+b.unit.symbol;
+    error.detail=pair+(subtract?"不能相减":"不能相加");
   }
   throw error;
+}
+// A bare summand in a yuan amount is already in base units. Keep this local
+// to totals so a count or divisor remains dimensionless in other operations.
+export function additiveUnit(a:Quantity,b:Quantity,subtract?:boolean){
+  const unit=a.unit??b.unit;
+  if(unit&&(!a.unit||!b.unit)&&!a.date&&!b.date&&isMoney(unit))return yuan;
+  compatible(a,b,subtract);
+  return a.unit;
 }
 function label(symbol:string,power:number){return power===1?symbol:symbol+superscript(power);}
 function derived(dim:Dimension){
@@ -191,13 +200,13 @@ export function add(a:Quantity,b:Quantity,subtract:boolean):Quantity{
     dateText(n);
     return {n,date:true};
   }
-  compatible(a,b,subtract);
+  const unit=additiveUnit(a,b,subtract);
   const n=finite(arithmetic(a.n,subtract?-b.n:b.n,"+"));
-  if(a.unit&&same(a.unit.dim,temperature)){
+  if(unit&&same(unit.dim,temperature)){
     if(!subtract)fault("temperature");
     return {n,unit:names.get("K")};
   }
-  return {n,unit:a.unit};
+  return {n,unit};
 }
 export function multiply(a:Quantity,b:Quantity,divide:boolean):Quantity{
   if(a.date||b.date)fault("date");

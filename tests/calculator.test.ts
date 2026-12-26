@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {validCardStyle} from "../core/card.ts";
 import {isCard,type BoardObject} from "../core/document.ts";
-import {calculate,calculatedTSV,calculationMessage,calculationTarget,formatCalculationLine} from "../features/calculator.ts";
+import {calculate,calculatedTSV,calculationMessage,calculationSummary,calculationTarget,formatCalculationLine} from "../features/calculator.ts";
 import {cardLayout,cardOffsetAt,cardTitle,fittedCard,newCard} from "../features/card-content.ts";
 import {calculatorLayout,calculatorMetrics,calculatorResult} from "../features/calculator-layout.ts";
 import {arithmetic,roundDecimal} from "../features/calculator-decimal.ts";
@@ -203,6 +203,74 @@ test("the editable science board reopens with four independent calculators and d
     assert.deepEqual(cardLayout(item).glyphs.flatMap(g=>g.result?[g.result]:[]),
       calculatedTSV(rows).split("\n").map(t=>t.split("\t")[1]));
   }
+});
+
+test("a mixed expense total treats bare prices as yuan without changing their definitions",()=>{
+  const source="火锅 = 200 元\nktv = 3000\n洗脚 = 2000\n今日消费 = 火锅 + ktv + 洗脚";
+  const rows=calculate(source);
+  assert.equal(rows[3].result,"5,200 元");
+  assert.equal(calculatedTSV(rows),"今日消费\t5200 元");
+  assert.equal(rows[1].quantity?.unit,undefined);
+  assert.equal(rows[2].quantity?.unit,undefined);
+  const extra=["Ans / 2","ktv+火锅+洗脚","ktv+(洗脚+火锅)","ktv+洗脚+火锅","ktv-火锅","火锅-ktv","ktv/洗脚",
+    "sum(洗脚,火锅,ktv)","avg(ktv,火锅)","0.1 + ¥0.2","1万元+20","20+1千元","100 - 30 CNY","2人民币 + 4 转 千元"];
+  assert.deepEqual(results([source,...extra].join("\n")),["5,200 元","2,600 元","5,200 元","5,200 元","5,200 元","2,800 元",
+    "-2,800 元","1.5","5,200 元","1,600 元","0.3 元","10,020 元","1,020 元","70 元","0.006 千元"]);
+  for(const expr of ["1元+2kg","¥20-3h","1元+2026-12-25","2m+3","5转元","mod(4元,2)","sum(2,1元,3m)"]){
+    assert.ok(calculate(expr)[0].issue,expr);
+  }
+  const bare=source.replace(" 元",""),plain=calculate(bare,rows);
+  assert.equal(plain[3].result,"5,200");
+  assert.deepEqual(calculate(source,plain),rows);
+  assert.deepEqual(calculate(rows.map(formatCalculationLine).join("\n")),rows);
+});
+
+test("a power on a unit stays distinct from a power on an amount and reports both units",()=>{
+  const source="火锅 = 200 元²\nktv = 3000 元\n洗脚 = 2000²\n今日消费 = 火锅 + ktv + 洗脚";
+  const rows=calculate(source);
+  assert.equal(rows[0].quantity?.unit?.symbol,"元²");
+  assert.equal(rows[0].value,200);
+  assert.equal(rows[2].result,"4,000,000");
+  assert.equal(calculationSummary(rows[3]),"元与元²不能相加");
+  assert.deepEqual(rows[3].issues?.map(e=>e.token?.text),["火锅","ktv"]);
+  assert.equal(calculatedTSV(rows),"");
+  const corrected=calculate(source.replace("200 元²","200² 元"),rows);
+  assert.equal(corrected[0].result,"40,000 元");
+  assert.equal(corrected[3].result,"4,043,000 元");
+  assert.deepEqual(results("¥200²\n200^2 元\n200 元^2\n(200 元)²\n200 m²"),["40,000 元","40,000 元","200 元²","40,000 元²","200 m²"]);
+});
+
+test("independent problems are marked together, individually selectable and never yield partial totals",()=>{
+  for(const [expr,marks] of [
+    ["甲+乙+丙",["甲","乙","丙"]],["sum(甲,乙,丙)",["甲","乙","丙"]],["甲*乙/丙",["甲","乙","丙"]],
+    ["sqrt(-1)+10/0+漏项",["sqrt","0","漏项"]],["1元+3kg-4h",["元","kg","h"]],
+    ["sum(1元,3kg,4h)",["元","kg","h"]],["1坏+2错+3误",["坏","错","误"]],
+    ["(1m转s)+(2m转h)+(3m转kg)",["s","h","kg"]]
+  ] as const){
+    const text="总计 = "+expr+"\n翻倍 = 总计*2\n3+4",rows=calculate(text),first=rows[0];
+    assert.deepEqual(first.issues?.map(issue=>issue.token?.text),marks,expr);
+    assert.deepEqual(first.tokens.filter(token=>token.invalid).map(token=>token.text),marks,expr);
+    assert.match(calculationSummary(first),/^3 /);
+    assert.match(calculationSummary(first,true),/^3 /);
+    assert.equal(first.quantity,undefined);
+    assert.equal(rows[1].issue?.kind,"waiting");
+    assert.equal(rows[2].result,"7");
+    assert.equal(calculatedTSV(rows),"");
+    for(const [i,expected] of marks.entries()){
+      const target=calculationTarget(rows,0,i)!;
+      assert.equal(text.slice(target.start,target.end),expected);
+    }
+    assert.deepEqual(calculationTarget(rows,1),calculationTarget(rows,0));
+    const {glyphs}=cardLayout(newCard("calculator",{x:0,y:0},text));
+    assert.deepEqual(glyphs.filter(g=>g.underline).map(g=>g.text),marks);
+    assert.ok(glyphs.some(g=>g.marker&&g.text===calculationSummary(first)));
+  }
+  const broken="甲=1/0\n乙=2/0\n丙=3/0\n合计=甲+乙+丙",rows=calculate(broken);
+  assert.equal(calculationSummary(rows[3]),"3 项待计算");
+  for(let i=0;i<3;i++)assert.equal(calculationTarget(rows,3,i)?.index,i);
+  const fixed=broken.replaceAll("/0","");
+  assert.deepEqual(calculate(fixed,rows),calculate(fixed));
+  assert.equal(calculate(fixed,rows)[3].result,"6");
 });
 
 test("unit algebra derives, simplifies and converts quantities with English or Chinese suffixes",()=>{

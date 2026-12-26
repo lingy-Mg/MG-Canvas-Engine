@@ -11,6 +11,8 @@ export function calculatorReference(en:boolean){
       [en?"Powers":"乘方与根","2^3","2**3","2³","2⁻³","√9","∛8"],
       [en?"Constants":"常数","π (pi)","e","c₀ (c0)","g₀ (g0)"],
       [en?"Numbers":"数字与金额","1,200.50","2.99e8","1.5万","¥50 × 85%"],
+      [en?"Yuan totals":"金额合计","200 元 + 3000 + 2000","sum(¥50, 30)"],
+      [en?"Square the number":"数值平方","200² 元","¥200²"],
       [en?"Dates":"日期与时长","2026-12-25 + 7d","1h30min"],
     ]},
     {title:en?"Functions":"函数",example:"round(1.235, 2)",rows:[

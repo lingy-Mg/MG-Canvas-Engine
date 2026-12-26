@@ -1,7 +1,7 @@
 import {MAX_CALCULATOR_TITLE} from "../core/card.ts";
 import type {CardObject} from "../core/document.ts";
 import {localToWorld,worldToScreen,type Camera} from "../core/geometry.ts";
-import {calculatedTSV,calculationCopy,calculationMessage,calculationTarget,type CalculationRow} from "../features/calculator.ts";
+import {calculatedTSV,calculationCopy,calculationMessage,calculationSummary,calculationTarget,type CalculationRow} from "../features/calculator.ts";
 import {calculatorMetrics,calculatorResult,calculatorRows} from "../features/calculator-layout.ts";
 import {showCalculatorReference} from "./calculator-reference.ts";
 import {language,tr} from "./i18n.ts";
@@ -179,14 +179,15 @@ export class CalculatorEditor{
       if(this.rows[i].name===name)break;
     }
   }
-  private locate(line:HTMLElement){
+  private locate(line:HTMLElement,position:number){
     if(this.sheet.parentElement?.hasAttribute("data-composing"))return;
-    const target=calculationTarget(this.rows,this.indices.indexOf(line));
+    const target=calculationTarget(this.rows,this.indices.indexOf(line),position);
     if(!target)return;
     const field=this.field,source=this.indices[target.index];
     field.focus({preventScroll:true});
     field.setSelectionRange(target.start,target.end);
-    const token=source.querySelector<HTMLElement>(".calc-invalid");
+    const row=this.rows[target.index],at=target.start-row.start;
+    const token=source.firstElementChild!.children[row.tokens.findIndex(t=>t.at===at)] as HTMLElement|undefined;
     const top=source.offsetTop+(token?.offsetTop??0),height=token?.offsetHeight??source.offsetHeight;
     if(top<field.scrollTop||top+height>field.scrollTop+field.clientHeight){
       field.scrollTop=Math.max(0,top-(field.clientHeight-height)/2);
@@ -240,7 +241,7 @@ export class CalculatorEditor{
     let at=0;
     for(const token of row.tokens){
       const span=document.createElement("span");
-      if(token===issue?.token&&!waiting)span.className="calc-invalid";
+      if(token.invalid)span.className="calc-invalid";
       else if(token.role)span.className="calc-"+token.role;
       else if(token.kind==="comment"&&row.tokens.length===1)span.className="calc-heading";
       else if(token.kind==="name"){
@@ -260,13 +261,27 @@ export class CalculatorEditor{
       line.classList.toggle("problem",!waiting);
       const why=document.createElement("button"),message=document.createElement("span");
       why.type="button";why.className=waiting?"calc-waiting":"calc-error";
-      const reason=calculationMessage(issue,language()==="en"),quote=reason.indexOf("「");
+      const english=language()==="en",issues=row.issues??[issue];
+      const reasons=issues.map(item=>calculationMessage(item,english));
+      const reason=calculationSummary(row,english),quote=reason.indexOf("「");
       if(quote>0)message.append(reason.slice(0,quote),document.createElement("wbr"),reason.slice(quote));
       else message.textContent=reason;
-      why.title=message.textContent+" · "+tr("定位到出错处");
+      why.title=reasons.length===1?reason+" · "+tr("定位到出错处"):
+        [english?"Click to cycle through issues":"点击依次定位",...reasons.map((reason,i)=>{
+          const {kind,token}=issues[i];
+          const label=token&&kind!=="missing"&&kind!=="waiting"?token.text+" · ":"";
+          return (i+1)+". "+label+reason;
+        })].join("\n");
       why.setAttribute("aria-label",why.title);
       why.onpointerdown=e=>{if(e.button===0)e.preventDefault();};
-      why.onclick=()=>this.locate(line);
+      let position=0;
+      why.onclick=()=>{
+        this.locate(line,position);
+        if(reasons.length>1){
+          message.textContent=(position+1)+"/"+reasons.length+" "+reasons[position];
+          position=(position+1)%reasons.length;
+        }
+      };
       why.append(message);line.append(why);
     }else if(row.result){
       const button=action("copy",row.result,async()=>{
