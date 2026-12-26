@@ -83,6 +83,7 @@ node --test tests/diagram-skill.test.ts tests/ai-cli.test.ts tests/canvas-tools.
 | 纯逻辑或事务 | 先跑上表对应 `node --test tests/文件名.test.ts`。影响广时跑 `npm test`。关注失败前后的文档、选择、资源、历史与代次 |
 | 工作台和前端 | `npm run build` 后按需跑 `npm run check:ui-smoke`、`check:storage-smoke`、`check:clipboard-smoke` 或 `check:atomic`。语言、窄窗、轻量与专业都可能改变入口 |
 | 控件和素材库 | 构建后执行 `python -X utf8 scripts/check-components-browser.py` 验证控件联动、甘特图、离线编辑和重开。执行 `python -X utf8 scripts/check-component-catalog.py` 验证专业模式侧栏、模拟安卓横条、项目及全局素材拖放 |
+| 空闲与后台 | 构建后运行 `python -X utf8 scripts/bench-workspace-idle.py --check`，检查空板、轻量和专业模式、关闭编程、打开组件库和切回普通图。可加 `--seconds 65` 跨过一分钟。隐藏状态由脚本模拟，保留浏览器执行回调的能力。分别看应用的定时器、绘制与 Chrome 进程 CPU 时间。原生窗口最小化另测宿主和 WebView2 子进程。文件监听与恢复的单测见 `tests/desktop-project-watch.test.ts` 和 `tests/viewport-lifecycle.test.ts` |
 | 画布性能 | `node scripts/bench-workbench.ts` 比较视口连续平移、随机跳转、算式与笔迹。用 `python -X utf8 scripts/bench-workbench.py --dist 旧版构建目录 新版构建目录 --runs 3 --out dist/qa/workbench/results.jsonl` 交替测量两个构建，两目录均需含独立预览 HTML。比较相同场景的多轮中位数，并核对控件实际位置、样式写入次数和素材缩略图创建次数 |
 | AI 与网页 | 构建后运行 `python -X utf8 scripts/check-ai-browser.py`。按需加 `--png --arrange` 或单独用 `--runtime`。页面工具见 `scripts/check-canvas-tools-browser.py`，[更多检查](AI-Sessions.md#复测) |
 | 打印 | 构建后用 `python -X utf8 scripts/print-preview/check.py` 验证 Chrome 和 PDF，需要 Playwright 与 PyMuPDF。实体打印机另验 |

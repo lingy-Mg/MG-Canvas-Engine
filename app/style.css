@@ -4187,6 +4187,7 @@ html:not([data-board-mode=preview]) #workspace[data-zen]{
 @media(prefers-reduced-motion:no-preference){
   .tl-dialog[open],.tl-hint:not([hidden]){animation:task-show .14s ease-out}
   .tl-layer>svg path{animation:task-flow 1s linear infinite}
+  [data-viewport-paused] .tl-layer>svg path{animation-play-state:paused}
   @keyframes task-show{from{opacity:.1;transform:translateY(5px)}}
   @keyframes task-flow{to{stroke-dashoffset:-22}}
 }

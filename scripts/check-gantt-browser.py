@@ -22,6 +22,51 @@ def shot(board, name):
     board.p.screenshot(path=QA / (name + ".png"))
 
 
+def date_refresh(board):
+    page = board.p
+    page.set_viewport_size(dict(width=1590, height=926))
+    board.open(json.loads((ROOT / "docs/fixtures/Gantt-Opening.mgcanvas").read_bytes()))
+    board.label("冬日书房 · 开馆计划")
+
+    def noon(day):
+        page.clock.set_fixed_time(page.evaluate("day=>new Date(2026,11,day,12).getTime()/1000", day))
+
+    noon(16)
+    page.evaluate("""()=>{
+      const delay=window.setTimeout,clear=window.clearTimeout,repeat=window.setInterval;
+      const alarms=new Map();
+      window.setTimeout=(cb,ms,...args)=>{
+        const id=delay(cb,ms,...args);
+        if(ms>60000)alarms.set(id,{cb,ms});
+        return id;
+      };
+      window.clearTimeout=id=>{alarms.delete(id);clear(id)};
+      window.setInterval=(cb,ms,...args)=>{
+        if(ms===60000)throw Error('Unexpected minute polling');
+        return repeat(cb,ms,...args);
+      };
+      window.dayAlarms=()=>[...alarms.values()].map(a=>a.ms);
+      window.advanceDay=()=>alarms.values().next().value.cb();
+    }""")
+    page.locator("#mind-gantt").click()
+    dialog = page.locator("#mind-gantt-dialog")
+    dialog.get_by_role("button", name="日", exact=True).click()
+    today = dialog.locator("[data-today=true]")
+    expect(today).to_have_attribute("title", "2026-12-16")
+    assert page.evaluate("dayAlarms()") == [43200000]
+    noon(17)
+    page.evaluate("advanceDay()")
+    expect(today).to_have_attribute("title", "2026-12-17")
+    page.evaluate("window.__MGCANVAS_MINIMIZED__=true;dispatchEvent(new Event('mgcanvas-window-visibility'))")
+    assert not page.evaluate("dayAlarms()")
+    noon(18)
+    page.evaluate("window.__MGCANVAS_MINIMIZED__=false;dispatchEvent(new Event('mgcanvas-window-visibility'))")
+    expect(today).to_have_attribute("title", "2026-12-18")
+    assert page.evaluate("dayAlarms()") == [43200000]
+    dialog.get_by_role("button", name="关闭甘特图").click()
+    page.wait_for_function("!dayAlarms().length")
+
+
 def opening(board):
     page = board.p
     sample = json.loads((ROOT / "docs/fixtures/Gantt-Opening.mgcanvas").read_bytes())
@@ -416,7 +461,7 @@ def schedule(board):
 if __name__ == "__main__":
     QA.mkdir(exist_ok=True, parents=True)
     with sync_playwright() as pw, pw.chromium.launch(channel="chrome", headless=True) as browser:
-        for check in (opening, long_plan, insert, board_tasks, schedule):
+        for check in (date_refresh, opening, long_plan, insert, board_tasks, schedule):
             with helpers["desktop_context"](browser, ROOT / "dist/desktop") as context:
                 errors = []
                 context.on("weberror", lambda error: errors.append(str(error.error)))

@@ -6,6 +6,7 @@ import type {GanttSource} from "../../features/gantt.ts";
 import {ganttFilters,ganttPlan,resolveDependencies,visibleGanttRows,type GanttAction,type GanttFilter,type GanttRow} from "../../features/gantt.ts";
 import {ganttScales,type GanttScale} from "../../features/gantt-calendar.ts";
 import {ganttCsv,ganttSvg} from "../../platform/gantt-export.ts";
+import {observeViewportVisibility} from "../viewport-lifecycle.ts";
 import {useView,useWorkspace} from "./Controls.tsx";
 import {GanttGrid} from "./GanttGrid.tsx";
 import {GanttTaskDialog,type EditTarget} from "./GanttTaskDialog.tsx";
@@ -56,8 +57,27 @@ function Gantt({view}:{view:GanttView}){
   },[map,resolving]);
   const filtering=!!query.trim()||filter!=="全部任务",selected=rows.find(row=>row.topic.id===active);
   const groups=plan.rows.filter(row=>row.topic.childIds.length);
-  useEffect(()=>{const timer=setInterval(()=>setToday(localToday()),60000);return ()=>clearInterval(timer);},[]);
-  useEffect(()=>{const timer=setTimeout(()=>setMessage(""),5000);return ()=>clearTimeout(timer);},[message]);
+  useEffect(()=>{
+    const lifetime=new AbortController();
+    let timer:number|undefined,suspended=false;
+    function refresh(){
+      clearTimeout(timer);
+      if(suspended)return;
+      setToday(localToday());
+      // Advance the local calendar date, including 23- and 25-hour days.
+      const next=new Date();
+      next.setHours(24,0,0,0);
+      timer=window.setTimeout(refresh,Math.max(0,next.getTime()-Date.now()));
+    }
+    observeViewportVisibility(hidden=>{suspended=hidden;refresh();},lifetime.signal);
+    window.addEventListener("focus",refresh,{signal:lifetime.signal});
+    return ()=>{lifetime.abort();clearTimeout(timer);};
+  },[]);
+  useEffect(()=>{
+    if(!message)return;
+    const timer=setTimeout(()=>setMessage(""),5000);
+    return ()=>clearTimeout(timer);
+  },[message]);
   function fold(id:string){
     const next=new Set(folded);
     if(!next.delete(id))next.add(id);

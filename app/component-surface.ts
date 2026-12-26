@@ -1,6 +1,7 @@
 import {language,optionLabel,subscribeLanguage,tr} from "./i18n.ts";
 import {screenToWorld,worldToScreen,localToWorld} from "../core/geometry.ts";
 import {componentPlayback} from "./component-playback.ts";
+import {observeViewportVisibility} from "./viewport-lifecycle.ts";
 import type {Point} from "../core/geometry.ts";
 import type {Reference} from "../core/interactions.ts";
 import {allocateId} from "../core/id.ts";
@@ -469,7 +470,14 @@ export function componentSurface(host:Host,actions:ComponentActions){
     if(enabled&&canAuthor()&&!pending&&!e.busy&&!view.querySelector("#component-shelf")&&arrange?.hidden!==false)panel.sync();
     painted=e.doc;dirty=false;
   }
-  function schedule(){if(!frame)frame=requestAnimationFrame(sync);}
+  let suspended=false;
+  function schedule(){
+    if(frame||suspended||signal.aborted)return;
+    // Opening a library or the program editor need not put any controls on
+    // the board. Once the last face has been removed, stop following pans.
+    if(!controls.size&&!cells.size&&!dirty&&panel.root.hidden){painted=e.doc;return;}
+    frame=requestAnimationFrame(sync);
+  }
   const unsub=e.listen(change=>{
     if(doc!==e.doc||generation!==e.generation)near=undefined;
     if(generation!==e.generation)playback.clear();
@@ -492,5 +500,10 @@ export function componentSurface(host:Host,actions:ComponentActions){
     unsub();resize.disconnect();cancelAnimationFrame(frame);cancel();host.nativeFaces(new Set());
     for(const node of [layer,panel.root,shelf,message,ghost])node.remove();
   },{once:true});
-  sync();return {toggle,playback,face:(id:string)=>cells.get(id)?.node};
+  observeViewportVisibility(hidden=>{
+    suspended=hidden;
+    if(hidden){cancelAnimationFrame(frame);frame=0;}
+    else sync();
+  },signal);
+  return {toggle,playback,face:(id:string)=>cells.get(id)?.node};
 }

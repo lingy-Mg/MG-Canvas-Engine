@@ -11,6 +11,7 @@ import {appendHistory,traceMetadata,type History} from "./runtime-history.ts";
 import {compileExtended} from "./interaction-runner.ts";
 import {refreshReadout} from "./component-face.ts";
 import {btn,dialog,el,type Host} from "./interaction-ui.ts";
+import {observeViewportVisibility} from "./viewport-lifecycle.ts";
 
 type Track=ReturnType<typeof prepareTimeline>;
 type Instance={
@@ -33,6 +34,7 @@ export function componentPlayback(host:Host,face:(id:string)=>HTMLElement|undefi
   const active=new Map<string,Instance>(),opening=new Map<string,Opening>();
   const errors=new Map<string,{message:string;history?:History}>(),routes=new WeakMap<Interaction,ReturnType<typeof timelineRoutes>>();
   let routed:Map<string,Route[]>|undefined,merged:AnimationFrame|undefined,raf=0,recent:string|undefined;
+  let suspended=false;
   const available=(id:string)=>!!e.doc.objects[id]&&!e.isLocked(id)&&!e.isHidden(id)&&!host.covered(id);
   const usable=(id:string,c?:Interaction)=>!!c&&available(id)&&!c.disabled&&!c.settings?.readOnly&&
     c.settings?.feedback!=="loading"&&enabled(lookup(e.doc),id,c);
@@ -91,7 +93,7 @@ export function componentPlayback(host:Host,face:(id:string)=>HTMLElement|undefi
     return frame;
   }
   function schedule(){
-    if(!raf&&!document.hidden&&[...active.values()].some(p=>p.playing))raf=requestAnimationFrame(tick);
+    if(!raf&&!suspended&&[...active.values()].some(p=>p.playing))raf=requestAnimationFrame(tick);
   }
   function syncControls(){
     for(const p of active.values()){
@@ -171,7 +173,7 @@ export function componentPlayback(host:Host,face:(id:string)=>HTMLElement|undefi
     active.clear();publish();
   }
   function tick(now:number){
-    raf=0;if(document.hidden)return;
+    raf=0;if(suspended)return;
     let changed=false;
     for(const p of active.values()){
       if(!p.playing)continue;
@@ -401,11 +403,13 @@ export function componentPlayback(host:Host,face:(id:string)=>HTMLElement|undefi
     return {track:p?.track,time:p?.time??0,playing:p?.playing??false,error:err?.message,history:p?.history??err?.history};
   }
   signal.addEventListener("abort",clear,{once:true});
-  document.addEventListener("visibilitychange",()=>{
+  observeViewportVisibility(hidden=>{
+    suspended=hidden;
     cancelAnimationFrame(raf);raf=0;
+    if(hidden)return;
     for(const p of active.values())p.last=performance.now();
     schedule();
-  },{signal});
+  },signal);
   window.addEventListener("keydown",ev=>{
     if(ev.key!=="Escape"||ev.isComposing||e.busy||document.querySelector("dialog[open]")||
       (ev.target as Element)?.closest?.("textarea,input:not([type=range]),[contenteditable=true]"))return;

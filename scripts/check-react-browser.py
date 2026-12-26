@@ -4954,6 +4954,9 @@ def verify_mixed_tools(page, invoke):
     expect(panel).to_be_visible()
     for tool in ("sticky", "document", "table", "connect", "ink", "path"):
         page.locator("#tool-" + tool).click()
+        if tool == "table":
+            page.locator("#table-options #place-table").click()
+            expect(page.locator("#place-table")).to_have_attribute("aria-pressed", "true")
         expect(panel).to_be_hidden()
         expect(bar).to_be_hidden()
         expect(page.locator("#main-tools .tool[aria-pressed=true]")).to_have_count(1)

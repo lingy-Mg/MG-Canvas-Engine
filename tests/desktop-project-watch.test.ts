@@ -63,6 +63,69 @@ test("disabling cancels retries and invalidates pending work even when the same 
   assert.equal(probes,2);
 });
 
+test("hidden windows suspend fallback polling and probe once on restore",async t=>{
+  t.mock.timers.enable({apis:["setTimeout"]});
+  const controller=new AbortController(),files:string[]=[];
+  const bind=watchDesktopProject(controller.signal,async id=>{files.push(id);return false;},async()=>{});
+  bind("a");
+  t.mock.timers.tick(0);
+  await setImmediate();
+  bind("a",true);
+  t.mock.timers.tick(600000);
+  assert.deepEqual(files,["a"]);
+  bind("a");bind("a");
+  t.mock.timers.tick(0);
+  await setImmediate();
+  assert.deepEqual(files,["a","a"]);
+  t.mock.timers.tick(750);
+  await setImmediate();
+  assert.equal(files.length,3);
+  bind("a",true);
+  bind("b",true);
+  t.mock.timers.tick(0);
+  await setImmediate();
+  t.mock.timers.tick(600000);
+  assert.deepEqual(files,["a","a","a","b"]);
+  bind(undefined,true);
+  bind(undefined);
+  t.mock.timers.tick(600000);
+  assert.equal(files.length,4);
+});
+
+test("native notifications stay live while minimized without duplicate waits or retries",async t=>{
+  t.mock.timers.enable({apis:["setTimeout"]});
+  const controller=new AbortController(),wake=Promise.withResolvers<void>(),probe=Promise.withResolvers<boolean>();
+  let probes=0,waits=0;
+  const bind=watchDesktopProject(controller.signal,async()=>{
+    probes++;
+    return probes===1?true:probe.promise;
+  },async()=>{waits++;await wake.promise;});
+  bind("a");
+  t.mock.timers.tick(0);
+  await setImmediate();
+  bind("a",true);bind("a");bind("a",true);
+  t.mock.timers.tick(600000);
+  await setImmediate();
+  assert.deepEqual([probes,waits],[1,1]);
+  wake.resolve();
+  await setImmediate();
+  assert.equal(probes,2);
+  bind("a");bind("a",true);
+  probe.resolve(false);
+  await setImmediate();
+  t.mock.timers.tick(600000);
+  assert.equal(probes,2);
+  bind("a");
+  t.mock.timers.tick(0);
+  await setImmediate();
+  assert.deepEqual([probes,waits],[3,1]);
+  bind("a",true);
+  controller.abort();
+  bind("a");
+  t.mock.timers.tick(600000);
+  assert.equal(probes,3);
+});
+
 test("switch, wait failure and unmount do not revive a stale project or overlap checks",async t=>{
   t.mock.timers.enable({apis:["setTimeout"]});
   const controller=new AbortController(),first=Promise.withResolvers<void>(),last=Promise.withResolvers<void>();

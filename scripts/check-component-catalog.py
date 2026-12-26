@@ -114,6 +114,37 @@ def check(browser, url):
     def button(root, name):
         return root.get_by_role("button", name=name, exact=True)
 
+    def background_playback(key):
+        request = {"detail": "runtime", "ids": [key]}
+        wait_for_read(request, "data => data.instances.some(t=>t.playing && t.time > 0)")
+        # Keep Chrome rendering while emulating WebView2's minimize notification.
+        # Relying on Chrome's own rAF throttling would hide a missing pause.
+        page.evaluate("""()=>{
+          window.__MGCANVAS_MINIMIZED__=true;
+          dispatchEvent(new Event('mgcanvas-window-visibility'));
+        }""")
+
+        def position():
+            return page.evaluate("""async request=>(await mgCanvasTools.callTool('canvas_read',request))
+                .structuredContent.instances[0].time""", request)
+
+        initial = position()
+        page.wait_for_timeout(280)
+        assert position() == initial
+        page.evaluate("""()=>{
+          Object.defineProperty(document,'hidden',{configurable:true,value:true});
+          document.dispatchEvent(new Event('visibilitychange'));
+          window.__MGCANVAS_MINIMIZED__=false;
+          dispatchEvent(new Event('mgcanvas-window-visibility'));
+        }""")
+        page.wait_for_timeout(220)
+        assert position() == initial
+        page.evaluate("""()=>{
+          delete document.hidden;
+          document.dispatchEvent(new Event('visibilitychange'));
+        }""")
+        wait_for_read(request, f"data => data.instances.some(t=>t.playing && t.time > {initial})")
+
     def save_as(path):
         with page.expect_download() as download:
             export_action(page, "project-export").click()
@@ -410,10 +441,13 @@ def check(browser, url):
         expect(add).to_have_count(1)
         add.click()
         wait_for_read({"detail":"full","ids":["due"]}, 'data => data.objects[0].object.text==="¥ 24.00"')
+        picker.set_input_files(ROOT/"docs/fixtures/Native-Launch.mgcanvas")
+        page.locator(".mc-widget[data-id=run] .mc-action").click()
+        background_playback("run")
         picker.set_input_files(ROOT/"docs/fixtures/Dawn-10.mgcanvas")
         launch=page.locator(".mc-widget[data-id=launch] .mc-action")
         launch.click()
-        wait_for_read({"detail":"runtime","ids":["launch"]}, "data => data.instances.some(t=>t.playing)")
+        background_playback("launch")
         switch(False)
         expect(launch).to_have_count(0)
         assert not page.evaluate("""async () => (await mgCanvasTools.callTool("canvas_read",

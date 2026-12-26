@@ -246,7 +246,7 @@ import type { BlockReason } from "../platform/live-commands.ts";
 
 import {flushSync} from "react-dom";
 import {bindPropertyForm,propertyWidget} from "./property-view.ts";
-import {createViewportFrameRequest,observeViewportSize} from "./viewport-lifecycle.ts";
+import {createViewportFrameRequest,observeViewportSize,observeViewportVisibility} from "./viewport-lifecycle.ts";
 import {chooseRecovery as chooseDialog} from "./recovery-dialog.ts";
 import {BoardDownloads} from "./board-downloads.ts";
 import {BOARD_PNG_SCALES,boardPngFrame} from "./png-render.ts";
@@ -359,7 +359,6 @@ const mac=nativeWorkspace&&isMacApp();
 const nativeWrite=android||mac?writeNativeClipboard:undefined;
 let localPlace=android?tr("此设备"):tr("此浏览器");
 let viewportPaused=false;
-const nativeWindow=window as Window&{__MGCANVAS_MINIMIZED__?:boolean};
 const newNativeWindow=nativeWorkspace&&isNewNativeWindow();
 function emptyBoard():BoardDocument{
   const untitledBoardId=allocateId("board");
@@ -556,7 +555,7 @@ function syncProjectWatch(){
   if(!watchExternalChanges||!desktopFileId){watchProject?.(undefined);return;}
   watchProject??=watchDesktopProject(lifetime.signal,refreshDesktopProject,
     fileId=>desktopProjectUpdate(fileId,{kind:"wait"}));
-  watchProject(desktopFileId);
+  watchProject(desktopFileId,viewportPaused);
 }
 function setDesktopFileId(fileId:string|undefined){
   desktopFileId=fileId;
@@ -1416,7 +1415,7 @@ function updateSelectionControls(change?:ChangeSet) {
   // Controls are stored as shapes, but their editor owns both single and
   // layout selections. Never create a second set of live property bindings.
   const hadComponents=componentOwned;
-  componentOwned=!!componentSelection(editor);
+  componentOwned=editor.doc.schemaVersion>=9&&!!componentSelection(editor);
   if(componentOwned){
     mindPanelAvailable=false;
     desktopProperties?.clear();
@@ -5446,10 +5445,11 @@ listen(window,"blur",()=>{
   if(!choosingColor)resetInspectorForCanvas();
   space=false;interruptCanvas(true);
 });
-function updateViewportVisibility(){
-  const paused=document.hidden||windows&&nativeWindow.__MGCANVAS_MINIMIZED__===true;
+function updateViewportVisibility(paused:boolean){
+  viewport.toggleAttribute("data-viewport-paused",paused);
   if(paused===viewportPaused)return;
   viewportPaused=paused;
+  if(watchProject)syncProjectWatch();
   timers?.suspend(paused);
   if(paused){animations.suspend();animationDamage=undefined;}
   frameDebug?.meter.setPaused(paused);
@@ -5465,14 +5465,12 @@ function updateViewportVisibility(){
   if(!windows&&!recovery&&!textOverlay.inComposition)textOverlay.finishOutside(null);
   resetInspectorForCanvas();space=false;interruptCanvas(true);
 }
+observeViewportVisibility(updateViewportVisibility,lifetime.signal);
 listen(document,"visibilitychange",()=>{
-  updateViewportVisibility();
   if(!document.hidden)return;
   recovery?.flush(true);
   if(desktopAutosave&&!saving&&!reopening&&!closingDesktop)void desktopAutosave.flush();
 });
-if(windows)listen(window,"mgcanvas-window-visibility",updateViewportVisibility);
-updateViewportVisibility();
 function ignoreShortcut(target:EventTarget|null){
   return target instanceof Element&&(target===searchClear||Boolean(target.closest("input,textarea,select"))||
     (target as HTMLElement).isContentEditable);
@@ -6122,33 +6120,45 @@ let dockSession:symbol|undefined;
 let componentSession:symbol|undefined,checkedBoard:typeof editor.doc|undefined;
 function attachComponents(change?:{added:readonly Id[];updated:readonly Id[]}){
   if(desktopEncrypted||securityBusy)return;
-  if(dockSession!==editor.generation){
+  const switched=dockSession!==editor.generation;
+  if(switched){
     dockSession=editor.generation;
-    if(componentDock.pinned&&!panelUI?.hidden("components"))openInteractions(false,"restore");
+    checkedBoard=undefined;
   }
-  if(componentSession===editor.generation||checkedBoard===editor.doc||
-     editor.doc.schemaVersion<9&&!editor.doc.automation?.nodes)return;
+  if(componentSession===editor.generation||checkedBoard===editor.doc)return;
   checkedBoard=editor.doc;
   const has=(id:Id)=>{
     const c=editor.doc.objects[id]?.interaction;
-    return editor.programmingEnabled&&(editor.doc.schemaVersion>=9&&!!c&&c.kind!=="gantt"||
-      isWeb(editor.doc.objects[id])&&!!editor.doc.automation?.nodes?.[id]?.program);
+    return editor.doc.schemaVersion>=9&&!!c&&c.kind!=="gantt"||
+      isWeb(editor.doc.objects[id])&&!!editor.doc.automation?.nodes?.[id]?.program;
   };
-  if(change?!change.added.some(has)&&!change.updated.some(has):!editor.doc.order.some(has))return;
+  const needed=editor.programmingEnabled&&(editor.doc.schemaVersion>=9||editor.doc.automation?.nodes)&&
+    (change&&!switched?change.added.some(has)||change.updated.some(has):editor.doc.order.some(has));
+  // A workbench mounted by a previous project owns listeners, drafts and a
+  // separate animation frame. Keep an open library, not an unused runtime.
+  if(switched){
+    if(!needed&&readRuntime&&!componentDrawer&&!viewport.querySelector("#component-shelf"))releaseComponents();
+    if(componentDock.pinned&&!panelUI?.hidden("components"))openInteractions(false,"restore");
+  }
+  if(!needed)return;
   componentSession=editor.generation;
   openInteractions();
 }
 let componentLifetime=new AbortController();
 let programmingPreference=editor.programmingEnabled;
+function releaseComponents(){
+  componentLifetime.abort();
+  componentLifetime=new AbortController();
+  readRuntime=undefined;componentInspector=undefined;panelUI?.control();
+  componentSession=undefined;
+  nativeFaces=new Set();priorPaint=undefined;
+}
 function setProtectedBoard(value:boolean){
   if(value===desktopEncrypted)return;
   desktopEncrypted=value;
   selectionClipboard.dispose();
-  componentLifetime.abort();
-  componentLifetime=new AbortController();
-  readRuntime=undefined;componentInspector=undefined;panelUI?.control();
-  dockSession=checkedBoard=componentSession=undefined;
-  nativeFaces=new Set();priorPaint=undefined;
+  releaseComponents();
+  dockSession=checkedBoard=undefined;
   editor.programmingEnabled=!value&&programmingPreference;
   ui.patch("programmable-controls",{disabled:value,"aria-checked":editor.programmingEnabled});
   ui.patch("desktop-share",{disabled:value});
@@ -6165,12 +6175,9 @@ if(obsidian){
   programmingPreference=enabled;
   if(desktopEncrypted){ui.patch("programmable-controls",{disabled:true,"aria-checked":false});return;}
   if(editor.programmingEnabled===enabled)return;
-  componentLifetime.abort();
-  componentLifetime=new AbortController();
+  releaseComponents();
   editor.programmingEnabled=enabled;
-  readRuntime=undefined;componentInspector=undefined;panelUI?.control();
-  dockSession=checkedBoard=componentSession=undefined;
-  nativeFaces=new Set();priorPaint=undefined;
+  dockSession=checkedBoard=undefined;
   attachComponents();syncMindPanel();invalidate();
 });
 cleanups.push(editor.listen(attachComponents));

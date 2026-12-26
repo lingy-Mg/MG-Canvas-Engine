@@ -1,13 +1,35 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type {TestContext} from "node:test";
-import {createViewportFrameRequest,observeViewportSize} from "../app/viewport-lifecycle.ts";
+import {createViewportFrameRequest,observeViewportSize,observeViewportVisibility} from "../app/viewport-lifecycle.ts";
 
 function browserGlobal(t:TestContext,name:string,value:unknown){
   const original=Object.getOwnPropertyDescriptor(globalThis,name);
   Object.defineProperty(globalThis,name,{configurable:true,value});
   t.after(()=>{if(original)Object.defineProperty(globalThis,name,original);else Reflect.deleteProperty(globalThis,name);});
 }
+
+test("neither restoring a minimized window nor showing a tab overrides the other pause",t=>{
+  const win=Object.assign(new EventTarget(),{__MGCANVAS_MINIMIZED__:true});
+  const doc=Object.assign(new EventTarget(),{hidden:false});
+  browserGlobal(t,"window",win);
+  browserGlobal(t,"document",doc);
+  const lifetime=new AbortController(),states:boolean[]=[];
+  const windowState=(value:boolean)=>{
+    win.__MGCANVAS_MINIMIZED__=value;win.dispatchEvent(new Event("mgcanvas-window-visibility"));
+  };
+  const tab=(value:boolean)=>{doc.hidden=value;doc.dispatchEvent(new Event("visibilitychange"));};
+  observeViewportVisibility(hidden=>states.push(hidden),lifetime.signal);
+  tab(true);windowState(false);
+  assert.deepEqual(states,[true]);
+  tab(false);tab(false);windowState(true);tab(true);tab(false);
+  assert.deepEqual(states,[true,false,true]);
+  windowState(false);
+  lifetime.abort();
+  observeViewportVisibility(()=>assert.fail("unmounted view"),lifetime.signal);
+  tab(true);windowState(true);
+  assert.deepEqual(states,[true,false,true,false]);
+});
 
 test("pointer bursts share a frame; an unmount cancels only its own outstanding draw",t=>{
   let next=0;

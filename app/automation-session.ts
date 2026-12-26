@@ -7,6 +7,7 @@ import {initJSEngine} from "../features/js-engine.ts";
 import {parentScope} from "../features/automation-scopes.ts";
 import type {WebEvent} from "../features/web-program.ts";
 import type {Host} from "./interaction-ui.ts";
+import {observeViewportVisibility} from "./viewport-lifecycle.ts";
 
 type Track={
   owner:string|null;program:Program;time:number;duration:number;playing:boolean;
@@ -17,17 +18,19 @@ export function automationSession(host:Host){
   const e=host.editor,tracks=new Map<string|null,Track>(),states=new Map<string|null,Values>();
   const available=(key:string)=>!e.isHidden(key)&&!e.isLocked(key);
   const report=(message:string)=>host.notify(message,true);
-  let scheduled=0,shown=false,generation=e.generation;
+  let scheduled=0,shown=false,generation=e.generation,suspended=false;
   function clear(){
     cancelAnimationFrame(scheduled);scheduled=0;tracks.clear();states.clear();
     if(shown)host.animation();shown=false;
   }
-  function schedule(){
-    if(!scheduled&&[...tracks.values()].some(t=>t.playing))scheduled=requestAnimationFrame(paint);
+  function schedule(refresh=false){
+    if(suspended||scheduled||host.signal.aborted)return;
+    if(refresh||[...tracks.values()].some(t=>t.playing))scheduled=requestAnimationFrame(paint);
   }
   function paint(now=performance.now()){
     if(scheduled)cancelAnimationFrame(scheduled);scheduled=0;
     if(host.signal.aborted||generation!==e.generation){clear();return;}
+    if(suspended)return;
     const doc=e.doc,objects=new Map<string,BoardObject>(),hidden=new Set<string>();
     for(const [scope,t] of tracks)try{
       const p=automationNode(doc,t.owner).program;
@@ -128,8 +131,16 @@ export function automationSession(host:Host){
   }
   const unsub=e.listen(()=>{
     if(generation!==e.generation){clear();generation=e.generation;}
-    else if(tracks.size&&!scheduled)scheduled=requestAnimationFrame(paint);
+    else if(tracks.size)schedule(true);
   });
+  observeViewportVisibility(hidden=>{
+    suspended=hidden;
+    if(hidden){cancelAnimationFrame(scheduled);scheduled=0;return;}
+    if(!tracks.size&&!shown)return;
+    const now=performance.now();
+    for(const t of tracks.values())t.last=now;
+    schedule(true);
+  },host.signal);
   host.signal.addEventListener("abort",()=>{unsub();clear();},{once:true});
   document.addEventListener("keydown",event=>{
     if(event.key==="Escape"&&tracks.size&&!event.defaultPrevented&&!document.querySelector("dialog[open]"))clear();

@@ -3,11 +3,12 @@
 export function watchDesktopProject(signal:AbortSignal,
     probe:(fileId:string,active:()=>boolean)=>Promise<boolean|undefined>,wait:(fileId:string)=>Promise<unknown>){
   let timer:ReturnType<typeof setTimeout>|undefined;
-  let current:{id:string}|undefined;
+  let current:{id:string;retry:boolean}|undefined,hidden=false;
   async function check(){
     timer=undefined;
     const file=current;
     if(!file||signal.aborted)return;
+    file.retry=false;
     const active=()=>!signal.aborted&&current===file;
     try{
       while(active()){
@@ -17,13 +18,27 @@ export function watchDesktopProject(signal:AbortSignal,
         try{await wait(file.id);}catch{return;}
       }
     }finally{
-      if(active())timer=setTimeout(check,750);
+      if(active()){
+        file.retry=true;
+        if(!hidden)timer=setTimeout(check,750);
+      }
     }
   }
   signal.addEventListener("abort",()=>clearTimeout(timer),{once:true});
-  return (fileId:string|undefined)=>{
-    if(current?.id===fileId)return;
-    current=fileId?{id:fileId}:undefined;
+  return (fileId:string|undefined,paused=false)=>{
+    if(current?.id===fileId){
+      if(hidden===paused)return;
+      hidden=paused;
+      // Leave a native directory wait or an in-flight probe alone. Only the
+      // fallback loop sleeps, with one catch-up probe when the view returns.
+      if(current?.retry&&!signal.aborted){
+        clearTimeout(timer);
+        timer=hidden?undefined:setTimeout(check,0);
+      }
+      return;
+    }
+    hidden=paused;
+    current=fileId?{id:fileId,retry:false}:undefined;
     clearTimeout(timer);
     // Let the current open/save finish binding before the initial probe.
     if(current&&!signal.aborted)timer=setTimeout(check,0);
