@@ -16,7 +16,7 @@ import {actionIcon,drawSummary,dateShortcuts} from "./component-extras.ts";
 
 export type FaceContext={
   root:HTMLElement;box:HTMLDivElement;title:HTMLSpanElement;item:Component;c:Component["interaction"];
-  caption:string;host:Host;value:string;blocked:boolean;
+  caption:string;host:Pick<Host,"canvas">;value:string;blocked:boolean;
   named:<T extends HTMLElement>(field:T,name?:string)=>T;
   submit:(next?:string,end?:string)=>void;
   bindInput:(entry:HTMLInputElement|HTMLTextAreaElement)=>void;
@@ -39,7 +39,8 @@ export function refreshReadout(root:HTMLElement,item:Component){
   return true;
 }
 
-export function drawFace(root:HTMLElement,item:Component,host:Host,actions:ComponentActions,edit:()=>void){
+export function drawFace(root:HTMLElement,item:Component,host:Pick<Host,"editor"|"canvas"|"ready">,
+  actions:Pick<ComponentActions,"runtime"|"intercept"|"run">,edit:()=>void){
   if(item.fontFamily&&item.fontFamily!=="system")root.style.setProperty("--component-font",fontChoice(item.fontFamily).stack);
   else root.style.removeProperty("--component-font");
   const {editor:e}=host,{id}=item,projected=actions.runtime?.projection(id);

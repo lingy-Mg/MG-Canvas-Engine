@@ -250,7 +250,7 @@ export const english={
   "打印样式":"Print style",
   "彩色":"Color",
   "黑白":"Black & white",
-  "保留配色，淡化深底，加深浅色字和细线。":"Lighten dark backgrounds and strengthen faint text and lines.",
+  "保留画板原有配色和控件样式。":"Keep the original board colors and control styles.",
   "用框顶短线区分原有色系":"Distinguish colors with edge marks",
   "纸张":"Paper",
   "纸张大小":"Paper size",

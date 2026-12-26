@@ -15,6 +15,7 @@ import {tr} from "./i18n.ts";
 
 export type PrintSource={
   title:string;theme:string;all:Scene;selection:Scene;view:Rect;query:(area:Rect)=>Scene;
+  control?:(id:string)=>SVGForeignObjectElement|undefined;
   asset:ReadPrintAsset;current:()=>boolean;finish:()=>void;
 };
 
@@ -97,12 +98,20 @@ export class PrintArtwork{
   }
   async render(groups:Scene,clip:Rect,prefix:string,mmPerUnit:number,mono:boolean,signal:AbortSignal,enhance=false){
     const byGroup=new Map<DrawGroup,readonly Primitive[]>(),urls=new Map<string,string>();
-    const filters=new Set<string>();
+    const controls:SVGForeignObjectElement[]=[];
     let ppi=Infinity,files=false;
     const excess=()=>Error(tr("此范围内容过多，请按比例拼页、减少每批页数或框选局部。"));
     if(groups.length>this.remaining)throw excess();
     for(const group of groups){
       signal.throwIfAborted();
+      const control=this.source.control?.(group.id);
+      if(control){
+        this.remaining-=1+control.querySelectorAll("*").length;
+        if(this.remaining<0)throw excess();
+        controls.push(control);
+        byGroup.set(group,[]);
+        continue;
+      }
       const items=this.items(group,clip);
       if(group.filePreview)files=true;
       this.remaining-=items.length;
@@ -113,9 +122,8 @@ export class PrintArtwork{
         if(item.kind==="cardText")this.remaining-=item.layout.glyphs.length;
         if(item.kind==="ink")this.remaining-=Math.ceil(item.points.length/10);
         if(item.kind==="image"){
-          const {url,meta,filter}=await this.images.get(item.assetId,mono,signal);
+          const {url,meta}=await this.images.get(item.assetId,mono,signal,mm*item.box.width,mm*item.box.height);
           urls.set(item.assetId,url);
-          if(filter)filters.add(url);
           if(meta.mime!=="image/svg+xml")
             ppi=Math.min(ppi,Math.min(meta.pixelWidth/item.box.width,meta.pixelHeight/item.box.height)*25.4/mm);
         }
@@ -136,10 +144,10 @@ export class PrintArtwork{
       node.removeAttribute("style");node.style.font=font;
     }
     preparePaper(svg,mmPerUnit,enhance);
-    try{await Promise.all([...svg.querySelectorAll("image")].map(node=>{
-      if(filters.has(node.href.baseVal))node.style.filter="grayscale(1)";
-      return node.decode();
-    }));}
+    // The workbench paints native controls above the drawing layer. Keep
+    // their own theme, corners and fills out of the generic paper restyling.
+    for(const control of controls)svg.append(control);
+    try{await Promise.all([...svg.querySelectorAll("image")].map(node=>node.decode()));}
     catch{throw Error(tr("无法准备打印图片。"));}
     signal.throwIfAborted();
     return {svg,ppi,files};

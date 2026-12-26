@@ -9170,9 +9170,11 @@ ui.on("project-print","click",async()=>{
   preparingPrint=true;
   try{
     await prepareWriting(doc.theme);await document.fonts.ready;
+    const control=editor.programmingEnabled&&doc.schemaVersion>=9&&doc.order.some(id=>isComponent(doc.objects[id]))?
+      (await import("./interaction-workbench.ts")).printControls(editor,canvas):undefined;
     if(!current()||!canUseMindMapFile()||root.querySelector("dialog[open]"))return;
     const selection=selectionScene(doc,selectedIds,mask??hiddenIds,ranges,projector);
-    ui.printSource.set({title:currentBoardTitle(),theme:doc.theme,all:projector.all(),selection,view:printView,
+    ui.printSource.set({title:currentBoardTitle(),theme:doc.theme,all:projector.all(),selection,view:printView,control,
       query:area=>projector.query(area),asset:id=>vault.get(id),current,finish:()=>{
         ui.printSource.set(undefined);
         if(!lifetime.signal.aborted)canvas.focus({preventScroll:true});

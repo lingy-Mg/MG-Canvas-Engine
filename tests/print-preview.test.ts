@@ -1,13 +1,12 @@
 import assert from "node:assert/strict";
 import {test} from "node:test";
 import {printPlan} from "../features/print-layout.ts";
-import {paperStroke,readablePercent,typeGrowth,typeRoom} from "../features/print-detail.ts";
+import {printDot,paperStroke,readablePercent,typeGrowth,typeRoom} from "../features/print-detail.ts";
 import {paperPath,paperPrimitive} from "../app/print-artwork.ts";
 import {connectorArrows} from "../scene/connector-arrows.ts";
 import {adjustCrop,cropPoint,cropWindow,span} from "../features/print-crop.ts";
 import {boxIntersectsRect} from "../core/geometry.ts";
-import {familyMarks,paperColor} from "../app/print-paper.ts";
-import {contrastRatio} from "../platform/theme.ts";
+import {familyMarks} from "../app/print-paper.ts";
 import {marqueeHit,pathBounds} from "../scene/board.ts";
 
 const sheet={width:297,height:210,margin:10,overlap:0,scale:1};
@@ -249,18 +248,12 @@ test("invalid regions, scales and paper geometry are rejected before pagination"
   assert.throws(()=>printPlan(bounds(0,0,1e16,1e16),sheet),RangeError);
 });
 
-test("print colors keep pale backgrounds and contrast even when the original label was white",()=>{
-  const inks=["#fff","#eef3fc","#594726","#aaa","#000","#ff6000","#fcfcfc"];
-  for(const raw of ["#000","#303035","#ffdfc8","#0000ff","#ffee22","#fff"]){
-    const fill=paperColor(raw,"fill");
-    assert.ok(contrastRatio(fill,"#000")!>=contrastRatio("#dedede","#000")!);
-    for(const ink of inks){
-      assert.ok(contrastRatio(paperColor(ink,"text"),fill)!>=7);
-      assert.ok(contrastRatio(paperColor(ink,"line"),fill)!>=3.5);
-    }
-  }
-  assert.equal(paperColor("#ffdfc8","fill"),"#ffdfc8");
-  assert.equal(paperColor("#1d2b43","text"),"#1d2b43");
+test("monochrome photos retain detail using only black and white dots anchored to the original pixels",()=>{
+  const tile=(light:number,offset=0)=>Array.from({length:16},(_,i)=>printDot(light,i%4,offset+Math.floor(i/4)));
+  assert.ok(tile(30).every(v=>v===0)&&tile(235).every(v=>v===255));
+  assert.deepEqual(new Set(tile(130)),new Set([0,255]));
+  assert.deepEqual(tile(130),tile(130,128));
+  assert.ok(tile(100).filter(Boolean).length<tile(180).filter(Boolean).length);
 });
 
 test("monochrome family markers treat neutral cards separately and match across pages",()=>{

@@ -35,7 +35,7 @@ def ready(page):
     assert page.locator("#print-submit").is_enabled(), page.inner_text("#print-status")
 
 
-def pdf(page, name, count, paper=(297, 210), *, mono=False, images=0, pixels=None, vectors=True, svg=False):
+def pdf(page, name, count, paper=(297, 210), *, mono=False, images=0, pixels=None, vectors=True, widgets=False):
     ready(page)
     page.screenshot(path=OUT / f"{name}.png")
     data = page.pdf(path=OUT / f"{name}.pdf", prefer_css_page_size=True, print_background=not mono)
@@ -56,7 +56,7 @@ def pdf(page, name, count, paper=(297, 210), *, mono=False, images=0, pixels=Non
                 for paint in (path.get("fill"), path.get("color")):
                     if paint:
                         colors.add(tuple(round(component * 255) for component in paint))
-                if path.get("color"):
+                if path.get("color") and not widgets:
                     assert path["width"] * 25.4 / 72 >= .199, (name, path["width"])
             for block in sheet.get_text("dict", flags=pymupdf.TEXTFLAGS_TEXT)["blocks"]:
                 for line in block["lines"]:
@@ -71,7 +71,7 @@ def pdf(page, name, count, paper=(297, 210), *, mono=False, images=0, pixels=Non
             for item in info:
                 if pixels:
                     assert (item["width"], item["height"]) == pixels, (name, item)
-            for xref, *_ in sheet.get_images():
+            for xref, mask, *_ in sheet.get_images():
                 if xref in pictures:
                     continue
                 pictures.add(xref)
@@ -81,13 +81,19 @@ def pdf(page, name, count, paper=(297, 210), *, mono=False, images=0, pixels=Non
                 gray = pix.n == 1 or raw[0::3] == raw[1::3] == raw[2::3]
                 if mono or name.startswith(("mixed", "transparent", "poster")):
                     assert gray == mono, (name, xref, gray)
-                if name.startswith("mixed"):
+                if mono:
+                    # Chrome can write arbitrary RGB underneath fully transparent pixels.
+                    channel = raw[::pix.n]
+                    if mask:
+                        alpha = pymupdf.Pixmap(document, mask).samples
+                        assert len(alpha) == len(channel)
+                        channel = (v for v, a in zip(channel, alpha) if a)
+                    assert set(channel) <= {0,255}, (name,"nonbinary monochrome image")
+                elif name.startswith("mixed"):
                     assert len(set(raw[::pix.n])) > 32, (name, "lost image tones")
             result.append((text, sheet.get_text("words")))
     assert draws == images and bool(pictures) == bool(images), (name, draws, images)
-    if mono and svg:
-        assert all(len(set(c)) == 1 for c in colors) and len(colors) >= 4, (name, colors)
-    elif mono:
+    if mono:
         assert colors <= {(0, 0, 0), (255, 255, 255)}, (name, colors)
     elif vectors and not name.startswith("selected"):
         assert any(len(set(c)) > 1 for c in colors), (name, colors)
@@ -702,7 +708,7 @@ def svg_image(page, styled=False):
     prefix = "styled-svg" if styled else "icon"
     color = pdf(page, prefix, 1, (210, 297))
     page.click("#print-style [value=mono]")
-    assert pdf(page, prefix+"-mono", 1, (210, 297), mono=True, images=int(styled), svg=not styled) == color
+    assert pdf(page, prefix+"-mono", 1, (210, 297), mono=True, images=int(styled)) == color
     assert "PPI" not in page.inner_text("#print-caption")
     if styled:
         with pymupdf.open(OUT / (prefix+"-mono.pdf")) as doc:
@@ -775,7 +781,7 @@ def board_detail():
     return dict(format="mg-canvas.project",version=3,id="details",objects=[
         dict(card("Roomy",20,20),labelFontSize=16,strokeWidth=2,width=240,height=84),
         dict(card("TwoLines",360,20),label="保留\n两行",strokeWidth=2,labelFontSize=16,height=84,rotation=.12),
-        dict(card("Tight",610,20),label="会议室预约清单",width=130,labelFontSize=16),
+        dict(card("Tight",610,20),label="会议室预约清单",width=130,labelFontSize=16,fill="#8cd4fa",strokeWidth=0),
         dict(id="wire",kind="connector",routing="straight",label="Check",strokeWidth=2,linePattern="dashed",**{
             "from":dict(kind="free",point=dict(x=10,y=190)),"to":dict(kind="free",point=dict(x=760,y=190))}),
         dict(id="plain",kind="text",at=dict(x=20,y=260),width=240,height=68,heightMode="fixed",text="Text",fontSize=16),
@@ -818,6 +824,8 @@ def detail_samples(page):
     ready(page)
     adjusted = data()
     color = pdf(page, "detail-enhanced", 1)
+    panel = page.locator('#print-pages rect[fill="#8cd4fa" i]')
+    assert panel.evaluate("e=>getComputedStyle(e).stroke") == "none"
     # Text stays searchable and the two original lines stay on separate baselines.
     enhanced, weight = sizes("detail-enhanced")
     assert 7.96 < enhanced["Roomy"] < 8.04 and 7.96 < enhanced["Text"] < 8.04
@@ -834,6 +842,7 @@ def detail_samples(page):
     page.click("#print-more")
     page.click("#print-style [value=mono]")
     assert pdf(page, "detail-mono", 1, mono=True) == color
+    assert panel.evaluate("e=>getComputedStyle(e).stroke") == "rgb(0, 0, 0)"
     page.uncheck("#print-enhance")
     ready(page)
     original = data()
@@ -861,18 +870,93 @@ def detail_samples(page):
 
 def controls(page):
     project = json.loads((OUT / "controls.mgcanvas").read_bytes())
+    # A changed option, a selected radio option and a rotated switch must survive
+    # detached rendering even when the canvas has dropped every native face.
+    objects = {o["id"]:o for o in project["objects"]}
+    objects["control-select"]["interaction"]["value"] = "已完成"
+    objects["control-switch"]["rotation"] = .08
     load(page, project)
+    page.wait_for_selector(".mc-layer .mc-widget")
+    for _ in range(11):
+        page.click("#zoom-out")
+    page.wait_for_selector(".mc-layer .mc-widget", state="detached")
     page.keyboard.press("Control+p")
     ready(page)
     page.click("#print-mode [value=tiles]")
     page.select_option("#print-ratio", label="50%")
-    color = pdf(page, "controls", 1)
-    count = len(project["objects"])-1
-    assert page.locator("text[data-paper-box][data-paper-scale]").count() == count
-    assert "60" in color[0][0] and "12" in color[0][0]
+    color = pdf(page, "controls", 1, widgets=True)
+    panels = page.locator("#print-pages .paper-control")
+    assert panels.count() == len(project["objects"])-2  # section and drawing hotspot
+    assert not panels.locator(".mc-edit,[name],[id]").count()
+    assert panels.locator('.mc-widget:not([inert])').count() == 0
+    assert panels.locator('input[role=switch]:checked').count() == 1
+    assert panels.locator('input[type=radio]:checked').count() == 1
+    assert panels.locator("select").input_value() == "已完成"
+    assert panels.locator('input[type=range]').input_value() == "50"
+    assert panels.locator("progress").evaluate("el=>el.value") == 60
+    assert page.locator("#print-pages .paper-control[transform]").count() == 1
+    button = panels.locator("[data-kind=button] .mc-action")
+    face = "el=>[getComputedStyle(el).backgroundColor,getComputedStyle(el).color,getComputedStyle(el).borderRadius]"
+    original = button.evaluate(face)
+    assert original == ["rgb(255, 96, 0)", "rgb(0, 0, 0)", "10px"]
+    assert all(text in color[0][0] for text in ("60%", "12", "已完成", "开发", "测试"))
     page.click("#print-style [value=mono]")
-    assert pdf(page, "controls-mono", 1, mono=True) == color
-    assert page.locator(".paper-track").evaluate("e=>getComputedStyle(e).strokeDasharray!=='none'")
+    assert button.evaluate(face) == ["rgb(255, 255, 255)", "rgb(0, 0, 0)", "10px"]
+    assert pdf(page, "controls-mono", 1, mono=True, widgets=True) == color
+    page.click("#print-style [value=color]")
+    page.uncheck("#print-enhance")
+    ready(page)
+    assert button.evaluate(face) == original
+    assert panels.locator("select").input_value() == "已完成"
+
+
+def control_styles(page):
+    project = json.loads((OUT / "control-styles.mgcanvas").read_bytes())
+    count = len(project["objects"])
+    toggle = next(o for o in project["objects"] if o["interaction"]["kind"]=="switch")
+    button = next(o for o in project["objects"] if o["interaction"]["kind"]=="button")
+    button.update(fill="#013488",stroke="#011241",cornerRadius=2)
+    button["interaction"].update(target={"id":toggle["id"]},field="value",command="toggle")
+    load(page, project)
+    page.wait_for_function("n=>document.querySelectorAll('.mc-layer .mc-widget').length===n", arg=count)
+    page.mouse.move(1,1)
+    page.keyboard.press("Control+p")
+    ready(page)
+    # Compare actual layouts, not just captions. The dialog's nav, button
+    # and label rules must not override any of the library variants.
+    layout = """root=>{
+        const props=['width','height','borderRadius','backgroundColor','color','fontSize',
+                     'fontWeight','fontFamily','padding','margin','display','fill','stroke','accentColor'];
+        const snapshot=widget=>[...widget.querySelectorAll('.mc-face,.mc-face *:not(.mc-pick-list *,.mc-pick-list),.mc-feedback')]
+          .map(el=>[el.localName,el.type,el.value,el.checked,...props.map(k=>getComputedStyle(el)[k])]);
+        return Object.fromEntries([...document.querySelectorAll(root+' .mc-widget')]
+          .map(w=>[w.dataset.kind+'/'+w.querySelector('.mc-face').dataset.variant,snapshot(w)]));
+    }"""
+    live = page.evaluate(layout, ".mc-layer")
+    assert len(live) == count and live == page.evaluate(layout, "#print-pages")
+    for mode in ("color","mono"):
+        page.click(f"#print-style [value={mode}]")
+        ready(page)
+        pressed = page.locator('#print-pages .mc-action[aria-pressed=true]')
+        style = pressed.evaluate("e=>[getComputedStyle(e).backgroundColor,getComputedStyle(e).color,getComputedStyle(e).borderRadius]")
+        assert style == ["rgb(1, 52, 136)" if mode=="color" else "rgb(0, 0, 0)", "rgb(255, 255, 255)", "2px"]
+        path = OUT / ("control-styles-"+mode+".pdf")
+        page.pdf(path=path,prefer_css_page_size=True,print_background=mode=="color")
+        with pymupdf.open(path) as doc:
+            assert len(doc)==1
+            sheet=doc[0]
+            assert all(text in sheet.get_text() for text in ["按钮","步骤条","标签页","60%"])
+            if mode=="mono":
+                for p in sheet.get_drawings():
+                    for color in [p.get("fill"),p.get("color")]:
+                        assert not color or color in [(0,0,0),(1,1,1)], color
+                for b in sheet.get_text("dict",flags=pymupdf.TEXTFLAGS_TEXT)["blocks"]:
+                    for ln in b["lines"]:
+                        assert all(s["color"] in [0,0xffffff] for s in ln["spans"])
+        print("Checked",count,"control styles in",mode,"preview and PDF")
+    page.click("#print-close")
+    page.wait_for_selector("#print-dialog",state="detached")
+    assert live == page.evaluate(layout, ".mc-layer")
 
 
 def readable_tiles(page):
@@ -1061,7 +1145,7 @@ if __name__ == "__main__":
                 assert address.startswith("http://127.0.0.1:")
                 for case in (architecture, sparse, dense, diagonal, viewport, huge_crop, crop_navigation, cell_marks, rotated_table,
                              rotated_image, partial(rotated_image, with_label=True), transparent,
-                             mixed, direct_image, pictures, placement, detail_samples, controls, readable_tiles, seam_type,
+                             mixed, direct_image, pictures, placement, detail_samples, controls, control_styles, readable_tiles, seam_type,
                              agenda, partial(agenda, calendar=True), svg_image, partial(svg_image, styled=True)):
                     with browser.new_context(viewport=VIEWPORT) as context:
                         exercise(context, address, case)

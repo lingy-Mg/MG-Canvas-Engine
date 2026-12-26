@@ -7,6 +7,7 @@ import {automationSession} from "./automation-session.ts";
 import {openProgramStudio} from "./program-studio.ts";
 import {openComponents} from "./component-drawer.ts";
 import {componentSurface} from "./component-surface.ts";
+import {printFace} from "./print-component.ts";
 import {timelineScript} from "../features/interaction-animation.ts";
 import {isComponent,isComponentOrGantt} from "../features/components.ts";
 import {isGantt} from "../core/document.ts";
@@ -51,13 +52,28 @@ function applyFields({editor:e}:Host,commit?:(tx:Transaction)=>void):Apply{
     return true;
   };
 }
-export function openWorkbench(source:WorkbenchSource,request:Request){
+function installStyles(){
   if(!installed){
     const sheet=new CSSStyleSheet();
     sheet.replaceSync(__INTERACTION_STYLES__);
     document.adoptedStyleSheets=[...document.adoptedStyleSheets,sheet];
     installed=true;
   }
+}
+
+// The print path may run before the first component frame. It can load
+// the face styles without creating a program session or starting automation.
+export function printControls(editor:Host["editor"],canvas:HTMLCanvasElement){
+  installStyles();
+  const surface=workbenches.get(editor)?.surface;
+  return (id:string)=>{
+    const item=editor.doc.objects[id];
+    if(isComponent(item))return printFace(item,editor,canvas,surface?.face(id),surface?.playback);
+  };
+}
+
+export function openWorkbench(source:WorkbenchSource,request:Request){
+  installStyles();
   let workbench=workbenches.get(source.editor);
   // Only legacy windows with an explicit open script need the preview runtime.
   const item=request.id?source.editor.doc.objects[request.id]:undefined;
@@ -424,5 +440,5 @@ function mount(host:Host){
     else if(request.kind==="restore")openComponents(host,false,true);
     else if(request.palette)surface.toggle();
   }
-  return {open,read:(ids?:readonly string[])=>[...surface.playback.read(ids),...automation.read(ids)]};
+  return {open,surface,read:(ids?:readonly string[])=>[...surface.playback.read(ids),...automation.read(ids)]};
 }

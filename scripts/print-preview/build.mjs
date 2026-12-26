@@ -4,6 +4,7 @@ import {resolve} from "node:path";
 import {preview} from "../ai/files.mjs";
 import {controls} from "../../core/interactions.ts";
 import {newComponent,presets} from "../../features/components.ts";
+import {fromLibrary,library} from "../../features/component-library.ts";
 
 const board=await readFile("docs/fixtures/Book-Swap.mgcanvas","utf8");
 const dir=resolve("dist/qa/print-preview");
@@ -29,5 +30,9 @@ objects.unshift({kind:"section",id:"panel",title:"控件打印检查",descriptio
   at:{x:0,y:0},width:1620,height:762});
 await writeFile(resolve(dir,"controls.mgcanvas"),JSON.stringify({
   format:"mg-canvas.project",version:3,id:"controls",title:"控件打印检查",objects
+}));
+const variants=library.map((entry,i)=>fromLibrary(entry,"variant-"+i,{x:i%10*450,y:Math.floor(i/10)*230}));
+await writeFile(resolve(dir,"control-styles.mgcanvas"),JSON.stringify({
+  format:"mg-canvas.project",version:3,id:"control-styles",title:"可编程控件样式",objects:variants
 }));
 console.log(resolve(dir,"preview.html"));

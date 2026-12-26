@@ -53,7 +53,7 @@ function PrintDialog({source}:{source:PrintSource}){
             <div className="print-bar" id="print-style" role="group" aria-labelledby="print-style-label">
               <button value="color">{tr("彩色")}</button><button value="mono">{tr("黑白")}</button>
             </div>
-            <p id="print-style-hint">{tr("保留配色，淡化深底，加深浅色字和细线。")}</p>
+            <p id="print-style-hint">{tr("保留画板原有配色和控件样式。")}</p>
             <label id="print-marks" hidden><input type="checkbox" id="print-distinguish" defaultChecked/> {tr("用框顶短线区分原有色系")}</label>
           </div>
           <div className="print-field"><h2>{tr("纸张")}</h2>

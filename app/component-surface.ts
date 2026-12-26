@@ -415,5 +415,5 @@ export function componentSurface(host:Host,actions:ComponentActions){
     unsub();resize.disconnect();cancelAnimationFrame(frame);cancel();host.nativeFaces(new Set());
     for(const node of [layer,panel.root,shelf,message,ghost])node.remove();
   },{once:true});
-  sync();return {toggle,playback};
+  sync();return {toggle,playback,face:(id:string)=>cells.get(id)?.node};
 }

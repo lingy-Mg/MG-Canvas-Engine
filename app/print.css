@@ -3,19 +3,19 @@
   color:var(--text);background:var(--surface);border:0;border-radius:10px;font-size:14px;
 }
 #print-dialog::backdrop,#print-picker::backdrop {background:#20170f80}
-#print-dialog :is(h1,h2,p) {margin:0}
+#print-dialog :is(h1,h2,p):not(:where(.paper-control *)) {margin:0}
 #print-dialog h1 {font-size:18px;white-space:nowrap}
 #print-dialog h2 {font-size:15px;margin-bottom:8px}
-#print-dialog :is(small,p) {font-size:13px;color:var(--muted)}
-#print-dialog :is(header,nav,footer,.print-row,.print-bar),#print-batch {display:flex;align-items:center;gap:9px}
-#print-dialog header {height:56px;padding:0 21px;border-bottom:1px solid var(--line)}
+#print-dialog :is(small,p):not(:where(.paper-control *)) {font-size:13px;color:var(--muted)}
+#print-dialog :is(header,nav,footer,.print-row,.print-bar):not(:where(.paper-control *)),#print-batch {display:flex;align-items:center;gap:9px}
+#print-dialog>header {height:56px;padding:0 21px;border-bottom:1px solid var(--line)}
 .print-name {min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:var(--secondary)}
 #print-dialog main {display:grid;height:calc(100% - 56px);grid-template-columns:minmax(0,1fr) 328px}
-#print-dialog section {min-width:0;min-height:0;display:flex;flex-direction:column;background:var(--well)}
-#print-dialog :is(nav,footer) {justify-content:space-between;padding:11px 20px;flex-wrap:wrap}
-#print-dialog :where(button,select,input:not([type=checkbox])) {color:inherit;font:inherit;cursor:pointer;border:1px solid var(--line);background:var(--surface);border-radius:8px;padding:7px 10px;min-width:0}
-#print-dialog :is(button,select):hover {background:var(--hover)}
-#print-dialog nav button,#print-batch :is(input,button,select) {padding:4px 9px}
+#print-dialog main>section {min-width:0;min-height:0;display:flex;flex-direction:column;background:var(--well)}
+#print-dialog :is(nav,footer):not(:where(.paper-control *)) {justify-content:space-between;padding:11px 20px;flex-wrap:wrap}
+#print-dialog :where(button,select,input:not([type=checkbox])):not(:where(.paper-control *)) {color:inherit;font:inherit;cursor:pointer;border:1px solid var(--line);background:var(--surface);border-radius:8px;padding:7px 10px;min-width:0}
+#print-dialog :is(button,select):not(:where(.paper-control *)):hover {background:var(--hover)}
+#print-dialog section>nav button,#print-batch :is(input,button,select) {padding:4px 9px}
 #print-dialog #print-close {margin-left:auto;font-size:21px;font-weight:500;line-height:1}
 #print-dialog aside {display:flex;flex-direction:column;min-height:0;overflow:auto;background:var(--surface);border-left:1px solid var(--line)}
 #print-fields {overflow:auto;min-height:160px;padding:0 20px}
@@ -69,19 +69,84 @@
 #print-stage {flex:1;overflow:auto;min-height:0;display:flex;padding:18px}
 #print-stage.pannable {cursor:grab;user-select:none}
 #print-stage.dragging {cursor:grabbing}
-#print-stage .print-sheet label {cursor:pointer}
+#print-stage .print-sheet>label {cursor:pointer}
 #print-pages {display:grid;gap:20px;margin:auto;flex:none}
 #print-batch {justify-content:center;flex-wrap:wrap;padding:4px 8px;font-size:13px}
 #print-dialog #print-first {width:7em;cursor:text}
 .print-sheet {position:relative;background:white;box-shadow:0 2px 10px #1c130f18,0 0 0 1px #1c130f0a}
 .print-sheet>svg {position:absolute;overflow:hidden}
-.print-sheet label {position:absolute;left:6px;top:-14px;font-size:12px;border-radius:6px;padding:2px 7px 2px 4px;background:var(--surface);box-shadow:0 1px 6px #24160230;cursor:pointer}
-#print-dialog input[type=checkbox] {accent-color:var(--focus);vertical-align:-2px}
-.print-sheet.skip svg {opacity:.2}
+.print-sheet>label {position:absolute;left:6px;top:-14px;font-size:12px;border-radius:6px;padding:2px 7px 2px 4px;background:var(--surface);box-shadow:0 1px 6px #24160230;cursor:pointer}
+#print-dialog input[type=checkbox]:not(:where(.paper-control *)) {accent-color:var(--focus);vertical-align:-2px}
+.print-sheet.skip>svg {opacity:.2}
+.paper-control,.paper-control * {pointer-events:none!important;animation:none!important;transition:none!important}
+.paper-control .mc-grip {visibility:hidden}
+.paper-control .mc-grip::before {content:none}
+:root[data-workspace-theme=dark] .paper-control {color-scheme:dark}
+/* Keep the layout of the original controls. In monochrome convey state
+   with outlines, solid areas and marks. A filter would flatten the text. */
+:is(#print-pages,#print-source).mono .paper-control {
+  color-scheme:light;--text:black;--head:black;--surface:white;--well:white;--line:black;--brand:black;--on-brand:white;
+  --soft:white;--muted:black;--secondary:black;--accent-ink:black;--accent-line:black;--success:black;--danger:black;
+  & .mc-widget {
+    --mc-fill:white!important;--mc-ink:black!important;--mc-accent:black!important;--mc-edge:black!important;
+    --mc-text-accent:black!important;--message:black
+  }
+  & .mc-face {color-scheme:light!important;filter:none}
+  & :is(.mc-face,.mc-label,.mc-indicator-text,.mc-counted small,.mc-pagination button,.mc-feedback) {opacity:1}
+  & :is(input,select,textarea,button) {accent-color:black;box-shadow:none}
+  & :is(input,textarea)::placeholder {color:black;opacity:1}
+  & .mc-action {background:white;color:black;border:1px solid black}
+  & [data-variant=dashed] .mc-action {border-style:dashed}
+  & :is(.mc-action[aria-pressed=true],.mc-pagination button[aria-current],.mc-segment label:has(:checked),
+    .mc-navigation button[aria-selected=true],.mc-tree [aria-selected=true]) {background:black;color:white;box-shadow:none}
+  & :is(.mc-chip,.mc-picker-tags button,.mc-avatar,.mc-bones i) {background:white;color:black;outline:1px solid;outline-offset:-1px}
+  & :is(.mc-options label,.mc-toggle) {border-color:black}
+  & :is([data-variant=buttons],[data-variant=pills]) .mc-options label:has(:checked),
+  & :is([data-variant=button],[data-variant=chip]) .mc-toggle:has(:checked) {background:black;color:white}
+  & :is([data-variant=tile],[data-variant=card],[data-variant=cards]) :is(.mc-toggle,.mc-options label):has(:checked) {
+    background:white;color:black;outline:1px solid;outline-offset:-3px
+  }
+  & [data-field-style=filled] :is(input,textarea,select,.mc-picker) {background:white;border-color:black}
+  & .mc-listbox option:checked {background:black!important;color:white!important}
+  & .mc-clear {background:white;outline:1px solid black;outline-offset:-1px}
+  & input[type=color]::-webkit-color-swatch {background:white!important;border:1px solid black}
+  & input:is([type=radio],[type=checkbox]):not([role=switch]) {
+    appearance:none;display:grid;place-items:center;flex-shrink:0;background:white;border:1.5px solid black;border-radius:3px
+  }
+  & input[type=radio] {border-radius:50%!important}
+  & input[type=radio]:checked::before {content:"";width:9px;height:9px;border-radius:50%;background:black}
+  & input[type=checkbox]:not([role=switch]):is(:checked,:indeterminate) {background:black}
+  & input[type=checkbox]:not([role=switch]):checked::before {
+    content:"";width:5px;height:9px;border:solid white;border-width:0 2px 2px 0;transform:translateY(-1px) rotate(45deg)
+  }
+  & input[type=checkbox]:indeterminate::before {content:"";width:9px;height:2px;background:white}
+  & [data-variant=circle] input[type=checkbox] {border-radius:50%!important}
+  & [data-variant=circle] input[type=checkbox]::after {content:none}
+  & input[role=switch] {background:white;outline:1px solid black;outline-offset:-1px}
+  & input[role=switch]::before {background:black;box-shadow:none}
+  & input[role=switch]:checked {background:black}
+  & input[role=switch]:checked::before {background:white}
+  & input[role=switch]:not(:checked)::after {color:black}
+  & input[role=switch]:checked::after {color:white}
+  & .mc-rating {--mc-accent:black}
+  & .mc-gauge path:first-child {stroke-dasharray:2 10;stroke-width:2}
+  & [data-variant=ring] .mc-amount {--line:white;outline:1px solid black;outline-offset:-1px}
+  & [data-variant=ring] .mc-amount span {outline:1px solid black}
+  & progress::-webkit-progress-bar {background:white;outline:1px solid black;outline-offset:-1px}
+  & progress::-webkit-progress-value {background:black}
+  & [data-variant=striped] progress::-webkit-progress-value {background:repeating-linear-gradient(-45deg,black 0 5px,white 5px 7px)}
+  & input[type=range] {appearance:none;background:transparent}
+  & input[type=range]::-webkit-slider-runnable-track {
+    block-size:6px;box-sizing:border-box;border:1px solid black;border-radius:3px;background:white
+  }
+  & input[type=range]::-webkit-slider-thumb {
+    appearance:none;width:16px;height:16px;margin-block-start:-6px;border-radius:50%;background:black
+  }
+}
 .print-sheet:after {content:"";position:absolute;inset:var(--my) var(--mx);border:1px dashed #b9aea266;pointer-events:none}
 #print-picker {background:var(--surface);color:var(--text);border:0;border-radius:14px;padding:20px;max-width:95vw}
 #print-source {position:relative;margin:14px auto;cursor:crosshair;overflow:hidden;touch-action:none;user-select:none;background:white;outline:1px solid var(--line)}
-#print-source :is(svg,canvas) {display:block;width:100%;height:100%;pointer-events:none}
+#print-source>:is(svg,canvas) {display:block;width:100%;height:100%;pointer-events:none}
 #print-crop {position:absolute;outline:2px solid #b54200;box-shadow:0 0 0 100vmax #34281e55;pointer-events:none;cursor:move}
 #print-source.editing #print-crop {pointer-events:auto}
 #print-crop i {position:absolute;display:block;transform:translate(-50%,-50%);width:18px;height:18px;left:50%;top:50%;pointer-events:auto}
@@ -119,14 +184,18 @@
 :is(#print-pages,#print-source).mono .paper-text {color:black}
 :is(#print-pages,#print-source).mono .paper-ink {fill:black}
 :is(#print-pages,#print-source).mono .paper-stroke {stroke:black}
+:is(#print-pages,#print-source).mono .paper-dark {stroke-width:var(--mono-width)}
+:is(#print-pages,#print-source).mono g[fill=currentColor]>rect[opacity] {opacity:1}
+:is(#print-pages,#print-source).mono g[fill=currentColor]>rect[rx][opacity] {fill:white}
+:is(#print-pages,#print-source).mono .paper-ink[opacity="0.4"] {opacity:1;stroke:black;fill:none}
 :is(#print-pages,#print-source).mono .paper-track {stroke-dasharray:var(--track-dash);stroke-linecap:butt}
 @media screen and (max-width:800px) {
   #print-dialog main {display:block;height:auto}
-  #print-dialog section {height:57dvh}
+  #print-dialog main>section {height:57dvh}
   #print-dialog aside {border:0;overflow:visible}
   #print-fields {overflow:visible}
-  #print-dialog header {padding:0 12px}
-  #print-dialog :is(nav,footer) {padding:7px 11px;font-size:12px}
+  #print-dialog>header {padding:0 12px}
+  #print-dialog :is(nav,footer):not(:where(.paper-control *)) {padding:7px 11px;font-size:12px}
   #print-stage {padding:16px}
 }
 @media print {
@@ -134,7 +203,7 @@
     display:block!important;width:auto!important;height:auto!important;overflow:visible!important;
     padding:0!important;margin:0!important;background:white!important;color-scheme:light
   }
-  body:has(>#print-pages)>:not(#print-pages),#print-dialog,.print-sheet label,.print-sheet:after,.print-sheet.skip {display:none!important}
+  body:has(>#print-pages)>:not(#print-pages),#print-dialog,.print-sheet>label,.print-sheet:after,.print-sheet.skip {display:none!important}
   .print-sheet {width:var(--w);height:var(--h);box-shadow:none;break-inside:avoid;break-after:page;print-color-adjust:exact}
   .print-sheet:last-child {break-after:auto}
 }

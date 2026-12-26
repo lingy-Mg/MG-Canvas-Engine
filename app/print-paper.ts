@@ -1,27 +1,7 @@
-import {contrastRatio,mixHexColor,labelSurface} from "../platform/theme.ts";
+import {contrastRatio} from "../platform/theme.ts";
 import {minimumLineMm,paperStroke,smallTypePt,typeGrowth,typeRoom} from "../features/print-detail.ts";
 
-// Output targets independent of the display theme and DPI.
-const black="#000000",white="#ffffff",darkestPaper="#dedede";
-
-// Adjust as little as possible. Comparing ink against the darkest allowed tint
-// keeps it readable even when a shape behind it belongs to another group.
-function adjust(color:string,to:string,accept:(sample:string)=>boolean){
-  if(accept(color))return color;
-  let low=0,high=100;
-  while(high-low>1){
-    const mid=Math.floor((low+high)/2);
-    if(accept(mixHexColor(color,to,mid/100)))high=mid;
-    else low=mid;
-  }
-  return mixHexColor(color,to,high/100);
-}
-export function paperColor(color:string,role:"fill"|"text"|"line"){
-  if(contrastRatio(color,white)===undefined)color=labelSurface(color,"light");
-  if(role==="fill")return adjust(color,white,c=>contrastRatio(c,black)!>=contrastRatio(darkestPaper,black)!);
-  if(role==="text"&&contrastRatio(color,white)!<1.5)return "#171717";
-  return adjust(color,black,c=>contrastRatio(c,darkestPaper)!>=(role==="text"?7:3.5));
-}
+const black="#000000",white="#ffffff";
 
 // A short marker on the top edge differentiates families of tinted cards on
 // monochrome printers without changing the dash pattern of any connector.
@@ -69,12 +49,6 @@ function reinforceRule(rule:SVGRectElement,mm:number){
 export function preparePaper(svg:SVGSVGElement,mmPerUnit:number,enhance=false){
   svg.setAttribute("text-rendering","geometricPrecision");
   svg.querySelector(":scope > rect")?.setAttribute("fill",white);
-  const palette=new Map<string,string>();
-  function ink(color:string,role:"fill"|"text"|"line"){
-    const key=role+color;
-    if(!palette.has(key))palette.set(key,paperColor(color,role));
-    return palette.get(key)!;
-  }
   for(const el of svg.querySelectorAll<SVGElement>("g [stroke],g [fill],g [color]")){
     const fill=el.getAttribute("fill"),stroke=el.getAttribute("stroke"),color=el.getAttribute("color");
     if(stroke==="transparent")el.setAttribute("stroke","none");
@@ -84,9 +58,8 @@ export function preparePaper(svg:SVGSVGElement,mmPerUnit:number,enhance=false){
     // bar. Turning either into an outlined card would erase its meaning.
     if((role==="value"||role==="grid")&&visible(fill)){
       if(role==="grid"&&el instanceof SVGRectElement)reinforceRule(el,mm);
-      el.setAttribute("fill",ink(fill,"line"));el.classList.add("paper-ink");
+      el.classList.add("paper-ink");
       if(visible(stroke)&&Number(el.getAttribute("stroke-width"))>0){
-        el.setAttribute("stroke",ink(stroke,"line"));
         el.setAttribute("stroke-width",String(paperStroke(Number(el.getAttribute("stroke-width")),mm)));
         el.classList.add("paper-stroke");
       }
@@ -99,26 +72,31 @@ export function preparePaper(svg:SVGSVGElement,mmPerUnit:number,enhance=false){
     const frame=el.matches("rect[stroke],polygon[stroke],rect[fill]")||visible(fill)&&el.matches("path[stroke],polyline[stroke]");
     const dark=frame&&visible(fill)&&(contrastRatio(fill,white)??1)>=4.5;
     if(visible(color)){
-      el.setAttribute("color",ink(color,"text"));
       el.classList.add("paper-text");
     }
     if(visible(fill)&&fill!=="currentColor"){
-      const role=frame?"fill":el.matches("text,tspan")?"text":"line";
-      el.setAttribute("fill",ink(fill,role));
       el.classList.add(frame?"paper-fill":"paper-ink");
       if(frame&&el instanceof SVGRectElement)addMarker(el,familyMarks(fill),mm);
     }
     const width=Number(el.getAttribute("stroke-width")??1);
     const border=frame&&visible(fill)&&fill!==white&&el.matches("rect[stroke],polygon[stroke]");
+    // A borderless tinted panel only needs the outline when its fill is
+    // replaced with white. Keep its original color view borderless.
+    if(border&&width===0)el.setAttribute("stroke","none");
     if(visible(stroke)&&width>0||border){
-      const floor=dark ? .4 : frame||role==="grid" ? minimumLineMm : .25;
+      const floor=frame||role==="grid" ? minimumLineMm : .25;
       // Formula paths have their own nested coordinate systems. Never apply
       // a world-space hairline directly to font outlines.
       const formula=el.closest("[data-paper-math]");
-      const weight=dark?width*1.5:width;
-      const adjusted=enhance&&el.matches("rect,polygon")?paperStroke(weight,mm,floor):weight;
-      if(!formula)el.setAttribute("stroke-width",String(Math.max(adjusted,floor/mm)));
-      if(stroke!=="currentColor")el.setAttribute("stroke",ink(dark||!visible(stroke)?fill!:stroke,"line"));
+      const adjusted=enhance&&el.matches("rect,polygon")?paperStroke(width,mm,floor):width;
+      if(!formula){
+        const weight=Math.max(adjusted,floor/mm);
+        el.setAttribute("stroke-width",String(weight));
+        if(dark){
+          el.classList.add("paper-dark");
+          el.style.setProperty("--mono-width",String(Math.max(weight,width*1.5,.4/mm)));
+        }
+      }
       el.classList.add("paper-stroke");
     }
   }
@@ -195,6 +173,17 @@ export function paperTypeSizes(svg:SVGSVGElement,mmPerUnit:number){
     const pt=parseFloat(getComputedStyle(text).fontSize)*scale*mmPerUnit*72/25.4;
     const growth=Number(text.closest<SVGElement>("[data-paper-scale]")?.dataset.paperScale??1);
     smallest=Math.min(smallest,pt);original=Math.min(original,pt/growth);
+  }
+  // A control has a fixed field layout. Measure its actual type for the
+  // tiling suggestion instead of enlarging individual labels inside it.
+  for(const el of svg.querySelectorAll<HTMLElement>(".paper-control .mc-widget *")){
+    if(!(el instanceof HTMLElement)||el.matches("option,progress"))continue;
+    const field=el.matches("textarea,select,input:not([type=checkbox],[type=radio],[type=color],[type=range])");
+    if(!field&&!Array.from(el.childNodes).some(n=>n.nodeType===Node.TEXT_NODE&&n.textContent?.trim()))continue;
+    const b=el.getBoundingClientRect();
+    if(!b.width||!b.height||b.right<=rect.left||b.bottom<=rect.top||b.left>=rect.right||b.top>=rect.bottom)continue;
+    const pt=parseFloat(getComputedStyle(el).fontSize)*mmPerUnit*72/25.4;
+    smallest=Math.min(smallest,pt);original=Math.min(original,pt);
   }
   return {smallest,original};
 }
