@@ -19,6 +19,8 @@
 
 ## 网页事件
 
+从网址、单文件或多文件项目建板，见 [Web 组件制作与验收](web.md)。[联动示例](../examples/web-events.mgcanvas)可以直接在随包工作台打开。
+
 专业模式在「组件 → 可编程控件」拖入 Web 组件。使用实际编程编号，旧工程可能保留附件编号。对已有网页设置 `setProgram` 的 `event:"web"`，用 `event.type` 区分 `load`、`message`、`click` 和 `change`，读取 `event.name`、`event.data` 或 `event.value`。例如 HTML 调用 `mgCanvas.emit("pick", {id:7})`，网页自己的画布程序可在 `event.type==="message" && event.name==="pick"` 时读取 `event.data.id`。
 
 按钮程序可用 `const web=canvas.get("Web01")`，连接后调用 `web.send("show",7)`，本地页面用 `mgCanvas.on("show",callback)` 接收。`web.navigate("next.html")`、`web.back()`、`web.home()` 和 `web.reload()` 仅改变当前会话。打开工程后由用户加载网页。CLI 和 MCP 中 `previewAutomation` 不发消息，`runAutomation` 拒绝包含网页操作的事务。
@@ -33,7 +35,7 @@ python -X utf8 skills/mg-canvas-diagrams/examples/mgcanvas.py --repo . read orde
 ```
 
 - `setVariables` 传 `id,data,defaults`，按键合并。只给 `defaults` 会初始化缺失的键。`reset:true` 从默认值开始，再应用传入的 `data`，同时传入 `defaults` 会整体替换默认值。省略 `id` 只设画板 `data`。普通复制保留当前值，模板放置优先使用已声明的默认值。用 `{"$ref":"amount"}` 表示要跟随副本的对象引用，别把普通字符串改成 ID。
-- `setJSModule` 传 `name,source`，仅导入本地模块。`setProgram` 传 `id,language:"ts",event:"press",source`。程序是函数体，可 `import {amount} from "./price"`。无 `id` 就是画板程序。手动用 `manual`，按钮用 `press`，输入和开关用 `change`。只有控件接收用户输入事件。`event.value` 是本次值。空源码移除程序或未被使用的模块。同步执行，TS 仅移除类型语法，没有 DOM、文件、网络、npm 或定时器。
+- `setJSModule` 传 `name,source`，仅导入本地模块。`setProgram` 传 `id,language:"ts",event:"press",source`。程序是函数体，可 `import {amount} from "./price"`。无 `id` 就是画板程序。手动用 `manual`，按钮用 `press`，输入和开关用 `change`。Web 组件用 `web` 接收网页事件。`event.value` 是本次值。空源码移除程序或未被使用的模块。同步执行，TS 仅移除类型语法，没有 DOM、文件、网络、npm 或定时器。
 - 临时值用 `let` 和 `const`。`state` 只在工作台会话中保留。持久值放 `self.data` 或 `parent.data`。组优先于区域框，组外使用最小完整包含区域。画板直属对象的上一级是全局。`globals` 留给跨区域数据。区域框设 `transparent:true` 可去底色。解组后已有的逻辑作用域可以继续使用。
 - 固定引用用 `canvas.get("amount")`。复制时更新 `refs`，保留源码。跨板时选区外的静态引用会失效，可重发 `setProgram` 配 `refs:{"amount":"新对象ID"}`。随副本带走用到的模块，目标板有同名模块也不会接管。动态 `canvas.get(name)` 按运行时值全板查找，重名会失败。`scope.get("金额")` 只在上级的直接成员中查找。`self.children`、`self.parent` 和 `canvas.query({kind:"shape"})` 用于遍历。
 - 字段视对象而定。`text`、`value`、`disabled`、`x`、`y`、`width`、`height`、`fill`、`stroke`、`transparent`，以及 `move(dx,dy)`。`canvas.create("card",{x:20,y:20,width:80,height:40})` 创建矩形。表格使用字面量引用 `canvas.get("sales").cell(1,1).value`，行列从 1 开始。大表格通过静态引用带入。

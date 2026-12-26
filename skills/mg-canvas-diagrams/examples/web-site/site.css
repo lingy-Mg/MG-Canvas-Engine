@@ -1,0 +1,9 @@
+body { margin: 0; background: #eaf6f3; color: #153d43; font: 16px/1.7 "Microsoft YaHei", sans-serif }
+main { padding: 32px }
+small, a, #reply { color: #12665e }
+h1 { font-size: 32px; margin: 14px 0 }
+section { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; background: white; padding: 18px; border-radius: 14px }
+output { font-size: 28px; font-weight: bold }
+button, select { font: inherit; padding: 7px 12px; border: 1px solid #c6dedb; border-radius: 9px; color: inherit; background: white }
+button { background: #126762; color: white; cursor: pointer }
+select { margin-left: 12px }

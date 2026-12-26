@@ -524,6 +524,51 @@ function run(script: string, ...args: string[]) {
   return runPython(join(examples, script), ...args);
 }
 
+test("the skill packs Web sources, lists relative dependencies and wires the portable two-way example",async t=>{
+  const folder=mkdtempSync(join(tmpdir(),"mg-web-skill-"));
+  t.after(()=>rmSync(folder,{recursive:true,force:true}));
+  const tool=(...args:string[])=>{
+    const result=run("mgcanvas.py","--repo",join(examples,"../../.."),...args);
+    assert.equal(result.status,0,result.stderr);return result.stdout;
+  };
+  const site=join(examples,"web-site"),page=join(site,"guide/index.html");
+  for(const [kind,args] of [
+    ["url",["--url","https://example.org/"]],
+    ["html",["--html",page]],
+    ["project",["--project",site,"--entry","guide/index.html"]]
+  ] as const){
+    const path=join(folder,kind+".mgcanvas");
+    const result=run("web-component.py",...args,"--out",path);
+    assert.equal(result.status,0,result.stderr);
+    const {document,assets}=await readProjectInput(readFileSync(path));
+    const web=document.objects.page;
+    assert.ok(web.kind==="attachment"&&web.web?.kind===kind);
+    assert.equal(assets.length,kind==="project"?4:1);
+    assert.notEqual(run("web-component.py",...args,"--out",path).status,0);
+    if(kind!=="project")continue;
+    assert.match(tool("read",path,"--ids"),/guide\/index\.html · 4 个文件 \[page\]/);
+    const refs=tool("read",path,"--assets");
+    assert.match(refs,/Web 入口 guide\/index\.html/);
+    assert.match(refs,/Web 资源 route\/index\.html/);
+    assert.doesNotMatch(refs,/无对象引用/);
+    const {revision}=JSON.parse(tool("verify",path));
+    const report=JSON.parse(tool("apply",path,"--rev",revision,"--ops",join(examples,"web-events.json")));
+    assert.equal(report.results.at(-1).webActions,1);
+    const saved=(await readProjectInput(readFileSync(path))).document;
+    const example=(await readProjectInput(readFileSync(join(examples,"web-events.mgcanvas")))).document;
+    assert.deepEqual(saved.automation,example.automation);
+    assert.equal(saved.automation?.nodes?.page.program?.event,"web");
+    assert.equal(saved.automation?.nodes?.add.program?.refs?.Web01,"page");
+    assert.equal(saved.scriptObjects?.ids.page,"Web01");
+  }
+  for(const args of [["--url","file:///private"],["--url","https://user:pass@example.org/"],
+    ["--project",site],["--project",site,"--entry","../guide/index.html"]]){
+    const out=join(folder,"invalid.mgcanvas");
+    assert.notEqual(run("web-component.py",...args,"--out",out).status,0);
+    assert(!existsSync(out));
+  }
+});
+
 test("the portable skill resolves its own examples and references without a repository", () => {
   const root = new URL("../skills/mg-canvas-diagrams/", import.meta.url);
   const pages = new Set([new URL("SKILL.md", root).href]);

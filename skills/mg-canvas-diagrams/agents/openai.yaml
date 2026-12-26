@@ -1,4 +1,4 @@
 interface:
   display_name: "图个明白 · 可编辑画板"
-  short_description: "创建、编辑和检查原生流程图、脑图、图文资料与联动排期画板"
+  short_description: "制作流程图、脑图、图文资料、排期画板与可编程 Web 组件"
   default_prompt: "用 $mg-canvas-diagrams 把我的资料做成可编辑的 .mgcanvas 画板，检查布局并在对话中展示，方便我继续编辑和另存。"

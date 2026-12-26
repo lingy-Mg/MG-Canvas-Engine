@@ -107,6 +107,12 @@ def overview(objects, maps, show_ids):
             if len(branches) > 6:
                 labels.append(f"另 {len(branches) - 6} 支")
             yield "- " + short(topics[root]["text"]) + suffix + ((" · " + " / ".join(labels)) if labels else "")
+        elif item["kind"] == "attachment" and item.get("web"):
+            web = item["web"]
+            entry = web.get("entry") or web.get("path")
+            title = f" · {short(entry)}" if entry else ""
+            count = f" · {len(web['files'])} 个文件" if web.get("kind") == "project" else ""
+            yield f"- Web 组件 · {web['kind']}{title}{count}{suffix}"
         elif item["kind"] == "gantt":
             yield "- 甘特图 · " + short(item["title"]) + suffix + f" · {len(item['tasks'])} 行"
         elif item["kind"] == "calendar":
@@ -165,7 +171,12 @@ def asset_lines(document, objects):
     metas = document.get("assets", {})
     owners = defaultdict(list)
     for item in objects:
-        if item.get("assetId"):
+        if item.get("web", {}).get("files"):
+            web = item["web"]
+            for file in web["files"]:
+                mark = "入口" if file["path"] == web["entry"] else "资源"
+                owners[file["assetId"]].append(item["id"] + " · Web " + mark + " " + short(file["path"]))
+        elif item.get("assetId"):
             name = item.get("name") or item.get("label")
             owners[item["assetId"]].append(item["id"] + (" " + short(name) if name else ""))
         for media in card_media(item):

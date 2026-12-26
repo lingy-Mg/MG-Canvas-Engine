@@ -1,0 +1,11 @@
+[
+  {"op":"control","id":"status","x":-232,"y":30,"label":"画布回执","width":208,"height":64,"config":{"version":2,"kind":"display","value":"请先加载网页"}},
+  {"op":"control","id":"add","x":-232,"y":110,"label":"加一位","width":208,"height":54,"config":{"version":2,"kind":"button"}},
+  {"op":"control","id":"route","x":-232,"y":188,"label":"查看路线","width":208,"height":54,"config":{"version":2,"kind":"button"}},
+  {"op":"control","id":"back","x":-232,"y":266,"label":"上一页","width":208,"height":54,"config":{"version":2,"kind":"button"}},
+  {"op":"setProgram","id":"add","language":"js","event":"press","source":"const web = canvas.get(\"Web01\")\nif (web.ready) web.send(\"add\", 1)"},
+  {"op":"setProgram","id":"route","language":"js","event":"press","source":"canvas.get(\"Web01\").navigate(\"/route/index.html\")"},
+  {"op":"setProgram","id":"back","language":"js","event":"press","source":"const web = canvas.get(\"Web01\")\nif (web.canGoBack) web.back()"},
+  {"op":"setProgram","id":"page","language":"js","event":"web","source":"const receipt = canvas.get(\"status\")\nif (event.type === \"load\") receipt.value = event.url.includes(\"/route/\") ? \"步行路线\" : \"已连接\"\nif (event.type === \"message\" && event.name === \"count\") {\n  receipt.value = event.data.people + \" 人同行\"\n  self.send(\"reply\", \"画布已收到 · \" + receipt.value)\n}\nif (event.type === \"change\" && event.name === \"time\") receipt.value = event.value + \" 出发\"\nif (event.type === \"click\" && event.name === \"confirm\") {\n  receipt.value = \"行程已确认\"\n  self.send(\"reply\", receipt.value)\n}"},
+  {"op":"previewAutomation","id":"route"}
+]
