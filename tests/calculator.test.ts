@@ -14,6 +14,7 @@ import {AssetVault} from "../features/image-assets.ts";
 import {decodeProject,encodeProject} from "../platform/project.ts";
 import {EditorSession} from "../session/editor.ts";
 import {professionalObject} from "../app/workspace-mode.ts";
+import {calculatorReference} from "../app/calculator-reference.ts";
 
 const fixture=decodeProject(readFileSync(new URL("../docs/fixtures/Reading-Budget.mgcanvas",import.meta.url),"utf8"));
 const card=fixture.document.objects.budget;
@@ -396,6 +397,14 @@ test("each documented function and unit spelling works in a card, including the 
   }
   const functions=cells("全部函数",1).flat();
   assert.equal(new Set(functions).size,33);
+  for(const english of [false,true]){
+    const [,fn,unit]=calculatorReference(english);
+    const names=new Set(fn.rows.flatMap(row=>row.slice(1)));
+    const symbols=new Set(unit.rows.flatMap(row=>row.slice(1)));
+    for(const name of functions)assert.ok(names.has(name),name);
+    for(const [symbol] of groups)assert.ok(symbols.has(symbol),symbol);
+    assert.equal(calculate(unit.example)[0].result,"10 m/s");
+  }
   for(const name of functions){
     assert.ok(knownFunction(name),name);
     const args=["mod","pow","hypot"].includes(name)?"3,2":"1";

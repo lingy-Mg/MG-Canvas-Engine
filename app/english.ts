@@ -645,6 +645,8 @@ export const english={
   "删除计算卡片":"Delete calculator",
   "编辑算式":"Edit expressions",
   "复制算式":"Copy expressions",
+  "语法与单位速查":"Syntax and units",
+  "点外部收起":"Click outside to close",
   "复制结果":"Copy result",
   "定位到出错处":"Go to the error",
   "复制全部结果":"Copy all results",

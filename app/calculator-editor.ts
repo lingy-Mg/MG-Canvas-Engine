@@ -3,6 +3,7 @@ import type {CardObject} from "../core/document.ts";
 import {localToWorld,worldToScreen,type Camera} from "../core/geometry.ts";
 import {calculatedTSV,calculationCopy,calculationMessage,calculationTarget,type CalculationRow} from "../features/calculator.ts";
 import {calculatorMetrics,calculatorResult,calculatorRows} from "../features/calculator-layout.ts";
+import {showCalculatorReference} from "./calculator-reference.ts";
 import {language,tr} from "./i18n.ts";
 import type {CopyCode} from "./code-copy-button.ts";
 
@@ -43,14 +44,26 @@ function controls(copy:CopyCode,source:()=>string,rename:()=>void){
     if(data&&await copy(data,"calculator")&&calculatedTSV(rows)===data)copied(all);
   },true);
   const menu=document.createElement("div");menu.className="calc-menu";
-  const toggle=(open:boolean)=>{menu.hidden=!open;more.setAttribute("aria-expanded",String(open));};
+  const toggle=(open:boolean)=>{
+    menu.hidden=!open;more.setAttribute("aria-expanded",String(open));
+    if(!open)return;
+    menu.classList.remove("above","from-left");
+    const box=menu.getBoundingClientRect(),anchor=group.getBoundingClientRect();
+    if(box.bottom>innerHeight-8&&anchor.top>box.height+8)menu.classList.add("above");
+    if(box.left<8&&anchor.left+box.width<innerWidth-8)menu.classList.add("from-left");
+  };
   const more=action("more",tr("更多操作"),()=>toggle(!!menu.hidden),true);
   const raw=action("copy",tr("复制算式"),async()=>{
     toggle(false);
     if(await copy(source(),"calculator"))copied(more);
   });
   const name=action("edit",tr("修改卡片标题"),()=>{toggle(false);rename();});
-  menu.append(name,raw);toggle(false);
+  const reference=action("document",tr("语法与单位速查"),()=>{
+    if(menu.contains(document.activeElement))more.focus({preventScroll:true});
+    toggle(false);showCalculatorReference(group);
+  });
+  reference.setAttribute("aria-haspopup","dialog");
+  menu.append(name,raw,reference);toggle(false);
   group.append(all,more,menu);
   group.addEventListener("focusout",event=>{if(!group.contains(event.relatedTarget as Node|null))toggle(false);});
   group.addEventListener("keydown",event=>{

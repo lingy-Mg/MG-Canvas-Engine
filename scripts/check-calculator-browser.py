@@ -43,6 +43,18 @@ def verify(page, url, pictures):
         expect(bulk.locator("svg use").first).to_have_attribute("href", "#glyph-copy")
         expect(page.locator('.calc-actions > button[aria-label="更多操作"]')).to_be_visible()
 
+    reference = page.get_by_role("dialog", name="语法与单位速查")
+
+    def open_reference():
+        actions = page.locator(".calc-actions")
+        actions.get_by_role("button", name="更多操作", exact=True).click()
+        actions.get_by_role("button", name="语法与单位速查", exact=True).click()
+        expect(reference).to_be_visible()
+        expect(reference.locator("button")).to_have_count(0)
+        expect(reference.locator("h3")).to_contain_text(["常用写法", "函数", "单位"])
+        expect(reference).to_contain_text("36 km/h 转 m/s")
+        assert reference.evaluate("e => e.scrollWidth <= e.clientWidth")
+
     def reopen(data):
         page.locator("#project-picker").set_input_files({
             "name": "周末读书会.mgcanvas", "mimeType": "application/octet-stream", "buffer": data})
@@ -59,6 +71,11 @@ def verify(page, url, pictures):
     page.mouse.click(340, 226)
     expect(field).to_have_count(0)
     expect(page.locator(".calc-selection")).to_be_visible()
+    check_icons()
+    open_reference()
+    page.mouse.click(30, 435)
+    expect(reference).to_have_count(0)
+    expect(field).to_have_count(0)
     check_icons()
     panel = page.locator("#mind-quick-panel")
     if not panel.is_visible():
@@ -94,6 +111,19 @@ def verify(page, url, pictures):
     expect(results).to_have_text(["1,500", "2,300", "76.67"])
     original = field.input_value()
     select("30")
+    open_reference()
+    picture("reference-open")
+    reference.get_by_text("round(1.235, 2)", exact=True).dblclick()
+    page.keyboard.press("Escape")
+    expect(reference).to_have_count(0)
+    expect(field).to_be_focused()
+    assert field.evaluate("e => e.value.slice(e.selectionStart, e.selectionEnd)") == "30"
+    open_reference()
+    page.mouse.click(30, 435)
+    expect(reference).to_have_count(0)
+    expect(field).to_be_focused()
+    expect(field).to_have_value(original)
+    check_icons()
     field.press("Control+c")
     assert clipboard() == "30"
     field.press("ArrowRight")
@@ -457,6 +487,7 @@ def verify(page, url, pictures):
     assert not errors, errors
     print("Verified implicit products, spreadsheet formulas, Ans, amounts, reopening and excluded sentence and clock syntax.")
     print("Verified scientific notation, mixed units, decimal precision, tea procurement, correction, dates, trig, stats, clipboard and reopened formulas.")
+    print("Verified the syntax and units reference on selected and edited cards, including dismissal and text selection.")
     print("Verified direct editing, drag, compact copy controls and last-line formatting on click-away, Ctrl+Enter and Esc.")
     print("Verified grouped and full-width input, percentages, narrow values, offscreen errors and row reuse.")
     print("Verified 2300 / 76.67, 2000 / 83.33, missing discount, 1920 / 80, IME, clipboard, undo/redo and reopen.")
