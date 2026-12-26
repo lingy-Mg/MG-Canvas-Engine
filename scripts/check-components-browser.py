@@ -10,6 +10,7 @@ from urllib.request import urlopen
 from urllib.error import HTTPError
 
 from playwright.sync_api import expect, sync_playwright
+from workspace_browser_controls import export_action, professional_context
 
 ROOT = Path(__file__).resolve().parents[1]
 EXAMPLES = ROOT / "skills/mg-canvas-diagrams/examples"
@@ -21,7 +22,7 @@ def run(*cmd):
 
 
 def exercise(browser, url, folder, offline=False):
-    page = browser.new_page(viewport={"width": 1440, "height": 920})
+    page = professional_context(browser, viewport={"width": 1440, "height": 920}).new_page()
     page.set_default_timeout(4200)
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
@@ -66,11 +67,18 @@ def exercise(browser, url, folder, offline=False):
     page.locator("#toggle-layers").click()
     page.locator('#layers [data-id="gantt"]').click()
     page.locator("#close-layers").click()
-    page.get_by_role("button", name="打开甘特图", exact=True).click()
+    page.locator("#mind-quick-panel").get_by_role("button", name="展开甘特图", exact=True).click()
+    chart = page.locator("#mind-gantt-dialog")
+    chart.get_by_role("button", name="全览", exact=True).click()
+    chart.locator(".gantt-bar").click()
+    task = page.get_by_role("dialog", name="编辑任务")
+    expect(task.get_by_label("任务名称")).to_have_value("移动端验收")
+    expect(task.get_by_label("结束日期")).to_have_value("2027-01-18")
+    task.get_by_label("开始日期").fill("2027-01-12")
+    task.get_by_role("button", name="应用", exact=True).click()
+    chart.get_by_role("button", name="关闭甘特图").click()
+    page.locator("#close-mind-properties").click()
     dialog = page.get_by_role("dialog")
-    expect(dialog.get_by_label("移动端验收 · 结束日")).to_have_value("2027-01-18")
-    dialog.get_by_label("移动端验收 · 开始日").fill("2027-01-12")
-    dialog.get_by_role("button",name="关闭",exact=True).last.click()
     expect(face("dates").get_by_label("验收周期开始")).to_have_value("2027-01-12")
     face("task").get_by_role("checkbox").check()
     expect(stage).to_have_value("done")
@@ -109,28 +117,28 @@ def exercise(browser, url, folder, offline=False):
     stage.select_option("blocked")
     if offline:
         assert not errors, errors
-        page.close()
+        page.context.close()
         return
     button = page.locator("#tool-interactions")
     button.click()
-    shelf = page.locator("#component-shelf")
-    expect(shelf).to_be_visible()
-    expect(shelf.locator("[data-component]")).to_have_count(16)
-    expect(shelf.locator('[data-component="gantt"]')).to_have_count(0)
-    expect(shelf.locator('[data-component="variable"]')).to_have_count(0)
-    expect(shelf.locator('[data-component="select"]')).to_be_visible()
-    expect(shelf.locator('[data-component="button"]')).to_be_visible()
+    drawer = page.locator("#component-drawer")
+    expect(drawer).to_be_visible()
+    expect(drawer.locator(".mc-control-entry")).to_have_count(35)
+    expect(drawer.locator('[data-component="gantt"],[data-component="variable"]')).to_have_count(0)
+    select = drawer.locator('[data-family="下拉框"]')
+    preset = drawer.locator('[data-family="按钮"]')
+    expect(select).to_be_visible()
+    expect(preset).to_be_visible()
     expect(page.locator("dialog[open]")).to_have_count(0)
-    page.screenshot(path=OUT/"shelf.png")
-    shelf.locator('[data-component="select"]').click()
+    page.screenshot(path=OUT/"drawer.png")
     canvas = page.locator("#canvas")
     b = canvas.bounding_box()
-    x,y=b["x"]+715,b["y"]+147
-    page.mouse.move(x,y)
-    page.mouse.click(x,y)
+    select.drag_to(canvas, target_position={"x":715,"y":147}, steps=8)
     panel=page.locator(".mc-panel")
     expect(panel).to_be_visible()
-    expect(shelf).to_be_hidden()
+    expect(drawer).to_be_visible()
+    drawer.get_by_role("button", name="关闭", exact=True).click()
+    expect(drawer).to_be_hidden()
     cid = page.locator('.mc-widget.selected[data-kind="select"]').get_attribute("data-id")
     control = page.evaluate("""id => mgCanvasTools.callTool('canvas_read',{detail:'full',ids:[id]})
                             .then(r => r.structuredContent.objects[0].object)""", cid)
@@ -195,20 +203,24 @@ def exercise(browser, url, folder, offline=False):
     expect(menu).not_to_contain_text("甘特")
     page.keyboard.press("Escape")
     button.click()
-    preset = shelf.locator('[data-component="button"]')
+    preset.scroll_into_view_if_needed()
     expect(preset).to_be_visible()
     source = preset.bounding_box()
     page.mouse.move(source["x"]+source["width"]/2, source["y"]+source["height"]/2)
     page.mouse.down()
-    page.mouse.move(b["x"]+975,b["y"]+93,steps=8)
+    page.mouse.move(b["x"]+760,b["y"]+50,steps=8)
     page.mouse.up()
     placed = page.locator('.mc-widget.selected[data-kind="button"]')
     expect(placed).to_have_count(1)
+    new_button = face(placed.get_attribute("data-id"))
+    drawer.get_by_role("button", name="关闭", exact=True).click()
     panel.locator(".mc-open-studio").click()
     panel.get_by_label("组件脚本").fill('task.complete(object("移动端验收"))')
     panel.get_by_role("button",name="保存",exact=True).click()
     expect(panel.locator(".mc-code")).to_be_hidden()
-    placed.locator(".mc-action").click()
+    panel.get_by_role("button", name="关闭组件属性").click()
+    page.locator("#fit").click()
+    new_button.locator(".mc-action").click()
     page.get_by_role("button",name="确认应用").click()
     expect(stage).to_have_value("done")
     expect(page.locator("dialog[open]")).to_have_count(0)
@@ -222,18 +234,18 @@ def exercise(browser, url, folder, offline=False):
     page.screenshot(path=OUT/"panel-clear.png")
     panel.get_by_role("button",name="关闭组件属性").click()
     with page.expect_download() as download:
-        page.locator("#project-export").evaluate("b=>b.click()")
+        export_action(page, "project-export").click()
     reopened=folder/"reopened.mgcanvas"
     download.value.save_as(reopened)
-    page2 = browser.new_page()
+    page2 = professional_context(browser).new_page()
     page2.goto((folder/"offline.html").as_uri())
     page2.on("dialog",lambda dialog:dialog.accept())
     page2.locator("#project-picker").set_input_files(reopened)
     expect(page2.locator(f'.mc-widget[data-id="{cid}"] select')).to_have_value("待审核")
     expect(page2.locator('.mc-widget[data-id="device"] input:checked')).to_have_count(3)
-    page2.close()
+    page2.context.close()
     assert not errors, errors
-    page.close()
+    page.context.close()
 
 
 def programming(browser,folder):
@@ -243,7 +255,7 @@ def programming(browser,folder):
     assert report["verified"] and report["audit"]["total"]==0
     offline=folder/"code.html"
     run("node","scripts/mgcanvas.mjs","preview","--file",project,"--out",offline)
-    page=browser.new_page(viewport={"width":1440,"height":920})
+    page=professional_context(browser, viewport={"width":1440,"height":920}).new_page()
     page.set_default_timeout(4200)
     page.context.set_offline(True)
     errors=[]
@@ -315,7 +327,7 @@ def programming(browser,folder):
     code.fill('bind(object("验收结果").completed)')
     panel.get_by_role("button",name="保存",exact=True).click()
     assert not errors,errors
-    page.close()
+    page.context.close()
 
 
 def galleries(browser,folder):
@@ -328,7 +340,7 @@ def galleries(browser,folder):
         assert result["verified"] and result["audit"]["total"]==0, result["audit"]
         offline=folder/(name+".html")
         run("node","scripts/mgcanvas.mjs","preview","--file",project,"--out",offline)
-        page=browser.new_page(viewport={"width": 1760 if args else 1440,"height": 1060 if args else 920})
+        page=professional_context(browser, viewport={"width": 1760 if args else 1440,"height": 1060 if args else 920}).new_page()
         page.context.set_offline(True)
         page.set_default_timeout(4200)
         page.goto(offline.as_uri())
@@ -369,7 +381,7 @@ def galleries(browser,folder):
             choice.select_option("进行中")
             choice.select_option("")
             expect(choice).to_have_value("")
-        page.close()
+        page.context.close()
 
 
 def check():

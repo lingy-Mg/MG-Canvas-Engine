@@ -1,6 +1,6 @@
 [
   {"op":"create","value":{"id":"headline","kind":"text","at":{"x":0,"y":0},"width":480,"height":46,"text":"版本发布  /  验收工作台","fontSize":29,"fontWeight":700,"colorMode":"auto","color":"#193B56","align":"left","rotation":0}},
-  {"op":"create","value":{"id":"guide","kind":"text","at":{"x":495,"y":10},"width":546,"height":32,"text":"直接修改选项或拖动滑块，查看排期和进度。共 17 种组件。","fontSize":15,"fontWeight":500,"colorMode":"auto","color":"#193B56","align":"left","rotation":0}},
+  {"op":"create","value":{"id":"guide","kind":"text","at":{"x":495,"y":10},"width":546,"height":32,"text":"直接修改选项或拖动滑块，查看下方排期和进度。","fontSize":15,"fontWeight":500,"colorMode":"auto","color":"#193B56","align":"left","rotation":0}},
   {"op":"create","value":{"id":"a","kind":"text","at":{"x":0,"y":76},"width":286,"height":30,"text":"01    验收信息","fontSize":19,"fontWeight":700,"colorMode":"auto","color":"#193B56","align":"left","rotation":0}},
   {"op":"create","value":{"id":"b","kind":"text","at":{"x":336,"y":76},"width":286,"height":30,"text":"02    任务跟踪","fontSize":19,"fontWeight":700,"colorMode":"auto","color":"#193B56","align":"left","rotation":0}},
   {"op":"create","value":{"id":"c","kind":"text","at":{"x":662,"y":76},"width":286,"height":30,"text":"03    排期与发布","fontSize":19,"fontWeight":700,"colorMode":"auto","color":"#193B56","align":"left","rotation":0}},
@@ -17,10 +17,10 @@
   {"op":"control","id":"number","x":323,"y":380,"width":294,"height":48,"label":"复测次数","config":{"version":1,"kind":"number","value":"2","min":0,"max":10}},
   {"op":"control","id":"notify","x":323,"y":444,"width":294,"height":48,"label":"提醒负责人","config":{"version":1,"kind":"switch","value":"true"}},
   {"op":"control","id":"checked","x":323,"y":510,"width":294,"height":48,"label":"交付材料已齐全","config":{"version":1,"kind":"checkbox","value":"false"}},
-  {"op":"control","id":"dates","x":649,"y":124,"width":395,"height":48,"label":"验收周期","config":{"version":1,"kind":"dates","target":{"id":"task"},"field":"date"}},
-  {"op":"control","id":"gantt","x":662,"y":188,"width":358,"height":155,"label":"任务排期","config":{"version":1,"kind":"gantt","target":{"id":"task"},"field":"date","settings":{"scale":"day"}}},
-  {"op":"control","id":"build","x":649,"y":380,"width":395,"height":48,"label":"版本号","config":{"version":1,"kind":"text","value":"v2.4.0"}},
-  {"op":"control","id":"result","x":649,"y":444,"width":395,"height":48,"label":"动态摘要","config":{"version":1,"kind":"display","target":{"id":"task"},"field":"status","aliases":{"build":{"id":"build"}},"settings":{"format":"{build.value}   /   {target.owner}   ·   {target.status}   {target.progress}%"}}},
-  {"op":"control","id":"finish","x":649,"y":510,"width":395,"height":48,"label":"标为已完成","config":{"version":1,"kind":"button","target":{"id":"task"},"field":"completed","command":"complete"}},
+  {"op":"control","id":"dates","x":649,"y":124,"width":395,"height":84,"label":"验收周期","config":{"version":1,"kind":"dates","target":{"id":"task"},"field":"date"}},
+  {"op":"control","id":"gantt","x":-13,"y":582,"width":1057,"height":220,"label":"任务排期","config":{"version":1,"kind":"gantt","target":{"id":"task"},"field":"date","settings":{"scale":"day"}}},
+  {"op":"control","id":"build","x":649,"y":224,"width":395,"height":84,"label":"版本号","config":{"version":1,"kind":"text","value":"v2.4.0"}},
+  {"op":"control","id":"result","x":649,"y":324,"width":395,"height":130,"label":"动态摘要","config":{"version":1,"kind":"display","target":{"id":"task"},"field":"status","aliases":{"build":{"id":"build"}},"settings":{"format":"{build.value}   /   {target.owner}   ·   {target.status}   {target.progress}%"}}},
+  {"op":"control","id":"finish","x":649,"y":470,"width":395,"height":88,"label":"标为已完成","config":{"version":1,"kind":"button","target":{"id":"task"},"field":"completed","command":"complete"}},
   {"op":"update","id":"finish","fields":{"fill":"#FF6000","stroke":"#FF6000"}}
 ]

@@ -7,6 +7,7 @@ import runpy
 from zipfile import ZipFile
 
 from playwright.sync_api import expect, sync_playwright
+from workspace_browser_controls import export_action, professional_context, history_action
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "dist/qa/component-catalog"
@@ -25,9 +26,60 @@ def source():
     ], groups={"media": ["photo", "sheet"]})
 
 
+def check_shelf(browser, url):
+    """The bottom strip and its side switch belong to the Android layout."""
+    android = runpy.run_path(str(ROOT / "scripts/check-android-browser.py"))
+    context = professional_context(browser, viewport={"width": 1420, "height": 940}, user_agent=android["USER_AGENT"])
+    context.add_init_script(android["IPC"])
+    page = context.new_page()
+    page.set_default_timeout(6000)
+    errors = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    try:
+        page.goto(url)
+        canvas = page.locator("#canvas")
+        shelf = page.locator("#component-shelf")
+        drawer = page.locator("#component-drawer")
+        opener = page.locator("#tool-interactions")
+        opener.click()
+        expect(shelf).to_be_visible()
+        expect(shelf.locator("[data-component]")).to_have_count(17)
+        expect(shelf.locator('[data-component="web"]')).to_have_count(1)
+        expect(shelf.locator('[data-component="gantt"],[data-component="variable"]')).to_have_count(0)
+        expect(shelf.locator('[data-component="button"]')).to_be_visible()
+        shelf.screenshot(path=OUT / "shelf.png")
+        shelf.locator('[data-component="select"]').click()
+        canvas.click(position={"x":715, "y":210})
+        expect(shelf).to_be_hidden()
+        expect(page.locator('.mc-widget.selected[data-kind="select"]')).to_be_visible()
+        opener.click()
+        shelf.get_by_role("button", name="切换到左侧面板").click()
+        expect(shelf).to_have_count(0)
+        drawer.get_by_label("搜索控件或属性").fill("开关")
+        drawer.get_by_role("button", name="切换到底部横条").click()
+        expect(shelf.get_by_role("searchbox")).to_have_value("开关")
+        expect(shelf.locator(".mc-strip button:visible")).to_have_count(1)
+        shelf.get_by_role("button", name="切换到左侧面板").click()
+        expect(drawer.get_by_label("搜索控件或属性")).to_have_value("开关")
+        drawer.get_by_role("button", name="素材库", exact=True).click()
+        drawer.get_by_role("button", name="保存为组件", exact=True).click()
+        drawer.get_by_label("保存名称").fill("测试下拉框")
+        drawer.get_by_role("button", name="保存到项目", exact=True).click()
+        drawer.get_by_label("搜索素材").fill("测试")
+        drawer.get_by_role("button", name="切换到底部横条").click()
+        expect(drawer).to_have_count(0)
+        expect(shelf.get_by_label("搜索素材")).to_have_value("测试")
+        expect(shelf.locator(".mc-tile")).to_have_count(1)
+        shelf.get_by_role("button", name="切换到左侧面板").click()
+        expect(drawer.get_by_label("搜索素材")).to_have_value("测试")
+        assert not errors, errors
+    finally:
+        context.close()
+
+
 def check(browser, url):
     errors = []
-    context = browser.new_context(viewport={"width": 1420, "height": 940})
+    context = professional_context(browser, viewport={"width": 1420, "height": 940})
     page = context.new_page()
     page.set_default_timeout(6000)
     page.on("pageerror", lambda e: errors.append(str(e)))
@@ -45,20 +97,31 @@ def check(browser, url):
     def status():
         return page.evaluate("""async () => (await mgCanvasTools.callTool("canvas_read",{detail:"status"})).structuredContent""")
 
+    def wait_for_read(request, test):
+        # wait_for_function treats a pending Promise as truthy. Await each tool
+        # result before deciding whether the edit has actually finished.
+        page.evaluate("""async request => {
+            const matches = """ + test + """;
+            const end = performance.now() + 5000;
+            do {
+                const {structuredContent:data} = await mgCanvasTools.callTool("canvas_read", request);
+                if (matches(data)) return;
+                await new Promise(requestAnimationFrame);
+            } while (performance.now() < end);
+            throw Error("Timed out reading " + request.detail);
+        }""", request)
+
     def button(root, name):
         return root.get_by_role("button", name=name, exact=True)
 
     def save_as(path):
-        page.locator("#file-history > summary").click()
         with page.expect_download() as download:
-            page.locator("#project-export").click()
+            export_action(page, "project-export").click()
         download.value.save_as(path)
 
     def library():
         page.locator("#tool-interactions").click()
         expect(dialog).to_be_visible()
-        if shelf.is_visible():
-            button(shelf, "切换到左侧面板").click()
         expect(page.locator("#component-drawer")).to_be_visible()
         expect(shelf).to_have_count(0)
         button(dialog,"素材库").click()
@@ -72,8 +135,7 @@ def check(browser, url):
         expect(dialog).to_have_count(0)
         opener = page.locator("#tool-interactions")
         opener.click()
-        expect(shelf).to_be_visible()
-        button(shelf, "切换到左侧面板").click()
+        expect(page.locator("#component-drawer")).to_be_visible()
         expect(shelf).to_have_count(0)
         expect(dialog).to_have_count(1)
         expect(opener).to_have_attribute("aria-expanded","true")
@@ -108,11 +170,10 @@ def check(browser, url):
         assert status()["board"]["objectCount"] == 2
         expect(dialog).to_be_visible()
         dialog.get_by_label("搜索素材").fill("单图")
-        button(dialog,"切换到底部横条").click()
-        expect(page.locator("#component-drawer")).to_have_count(0)
-        expect(shelf.get_by_label("搜索素材")).to_have_value("单图")
-        expect(shelf.locator(".mc-tile")).to_have_count(1)
-        button(shelf,"切换到左侧面板").click()
+        button(dialog,"可编程控件").click()
+        button(dialog,"素材库").click()
+        expect(dialog.get_by_label("搜索素材")).to_have_value("单图")
+        expect(dialog.locator(".mc-tile")).to_have_count(1)
         dialog.get_by_label("搜索素材").fill("")
         page.keyboard.press("Escape")
         expect(page.locator("#component-drawer")).to_be_visible()
@@ -155,25 +216,32 @@ def check(browser, url):
         dialog.screenshot(path=snapshot_controls)
         # Every family must drag from the same compact drawer to its own inspector.
         entries = dialog.locator(".mc-control-entry")
-        expect(entries).to_have_count(34)
+        expect(entries).to_have_count(35)
+        assert len(set(entries.evaluate_all("nodes => nodes.map(n => n.dataset.family)"))) == 35
         inspector = page.locator("#component-properties")
         for entry in entries.all():
             name = entry.get_attribute("data-family")
             entry.drag_to(canvas, target_position={"x":700,"y":205}, steps=8)
+            if name == "Web 组件":
+                expect(page.locator(".web-properties")).to_be_visible()
+                expect(page.locator(".web-bar button").last).to_have_text("设置内容")
+                history_action(page, "undo")
+                expect(page.locator(".web-bar")).to_be_hidden()
+                assert status()["board"]["objectCount"] == 2
+                continue
             expect(inspector.locator("header strong").first).to_have_text(name)
             assert inspector.evaluate("p=>p.scrollWidth<=p.clientWidth+1"), name
             if name == "多选组":
                 inspector.screenshot(path=OUT/"multi-properties.png")
                 inspector.get_by_label("排列", exact=True).select_option("column")
                 expect(inspector.get_by_label("排列", exact=True)).to_have_value("column")
-                page.locator("#undo").click()
-            page.locator("#undo").click()
+                history_action(page, "undo")
+            history_action(page, "undo")
             expect(page.locator(".mc-widget")).to_have_count(0)
         dialog.get_by_label("搜索控件或属性").fill("开关")
-        button(dialog,"切换到底部横条").click()
-        expect(shelf.get_by_role("searchbox")).to_have_value("开关")
-        expect(shelf.locator(".mc-strip button:visible")).to_have_count(1)
-        button(shelf,"切换到左侧面板").click()
+        button(dialog,"素材库").click()
+        button(dialog,"可编程控件").click()
+        expect(dialog.locator(".mc-control-entry:visible")).to_have_count(1)
         expect(dialog.get_by_label("搜索控件或属性")).to_have_value("开关")
         control = dialog.locator(".mc-control-entry:visible").first
         control.click()
@@ -182,12 +250,17 @@ def check(browser, url):
         page.set_viewport_size({"width":390,"height":740})
         control.drag_to(canvas,target_position={"x":340,"y":230},steps=8)
         expect(page.locator(".mc-widget")).to_have_count(1)
-        expect(inspector).to_be_visible()
+        tabs = page.locator(".desktop-panel-tabs [role=tab]")
         for width in (390, 690):
             page.set_viewport_size({"width":width,"height":740})
+            expect(tabs).to_have_count(2)
+            tabs.first.click()
             expect(dialog).to_be_visible()
-            rect=dialog.bounding_box()
-            assert rect["y"]+rect["height"] <= inspector.bounding_box()["y"], width
+            expect(inspector).to_be_hidden()
+            expect(dialog.get_by_label("搜索控件或属性")).to_have_value("开关")
+            tabs.last.click()
+            expect(inspector).to_be_visible()
+            expect(dialog).to_be_hidden()
         button(inspector,"关闭组件属性").click()
         expect(dialog).to_be_visible()
         page.set_viewport_size({"width":1420,"height":940})
@@ -224,12 +297,12 @@ def check(browser, url):
         expect(tile).to_be_visible()
         tile.drag_to(page.locator("#canvas"), target_position={"x": 420, "y": 270}, steps=6)
         expect(shelf).to_be_hidden()
-        page.wait_for_function("""async () => (await mgCanvasTools.callTool('canvas_read',
-            {detail:'status'})).structuredContent.board.objectCount===2""")
+        wait_for_read({"detail":"status"}, """({board,selection}) =>
+            board.id==='second' && board.objectCount===2 && selection.ids.length===2""")
         assert len(status()["selection"]["ids"]) == 2
-        page.locator("#undo").click()
+        history_action(page, "undo")
         assert status()["board"]["objectCount"] == 0
-        page.locator("#redo").click()
+        history_action(page, "redo")
         assert status()["board"]["objectCount"] == 2
         expect(dialog).to_be_visible()
         button(dialog, "删除 演示素材").click()
@@ -245,7 +318,7 @@ def check(browser, url):
         button(dialog, "保存到项目").click()
         page.set_viewport_size({"width":390, "height":740})
         snapshot("narrow")
-        dialog.locator(".mc-catalog-thumb").drag_to(canvas,target_position={"x":216,"y":280},steps=8)
+        dialog.locator(".mc-catalog-thumb").drag_to(canvas,target_position={"x":344,"y":405},steps=8)
         assert status()["board"]["objectCount"] == 4
         expect(page.locator("#component-drawer")).to_be_visible()
         page.set_viewport_size({"width":1420,"height":940})
@@ -269,13 +342,13 @@ def check(browser, url):
         assert status()["board"]["objectCount"] == 6
         # A local switch must actually stop the runtime, not only conceal the menu.
         def switch(enabled):
-            page.locator("#diagnostics-toggle").click()
-            settings=page.locator("#view-settings")
+            page.locator("#desktop-settings-open").click()
+            settings=page.locator("#desktop-settings")
             button(settings,"创作与输入").click()
             toggle=settings.locator("#programmable-controls")
             toggle.click()
             expect(toggle).to_have_attribute("aria-checked",str(enabled).lower())
-            page.locator("#view-settings-close").click()
+            page.keyboard.press("Escape")
 
         picker.set_input_files(ROOT/"docs/fixtures/Counter-10.mgcanvas")
         add=page.locator(".mc-widget[data-id=counter] .mc-action")
@@ -300,8 +373,7 @@ def check(browser, url):
         def due():
             return page.evaluate("""async () => (await mgCanvasTools.callTool("canvas_read",
               {detail:"full",ids:["due"]})).structuredContent.objects[0].object.text""")
-        page.wait_for_function("""async () => (await mgCanvasTools.callTool("canvas_read",
-              {detail:"full",ids:["due"]})).structuredContent.objects[0].object.text==="¥ 12.00" """)
+        wait_for_read({"detail":"full","ids":["due"]}, 'data => data.objects[0].object.text==="¥ 12.00"')
         library()
         button(dialog, "可编程控件").click()
         switch(False)
@@ -332,13 +404,11 @@ def check(browser, url):
         assert status()["programmingEnabled"] is True
         expect(add).to_have_count(1)
         add.click()
-        page.wait_for_function("""async () => (await mgCanvasTools.callTool("canvas_read",
-              {detail:"full",ids:["due"]})).structuredContent.objects[0].object.text==="¥ 24.00" """)
+        wait_for_read({"detail":"full","ids":["due"]}, 'data => data.objects[0].object.text==="¥ 24.00"')
         picker.set_input_files(ROOT/"docs/fixtures/Dawn-10.mgcanvas")
         launch=page.locator(".mc-widget[data-id=launch] .mc-action")
         launch.click()
-        page.wait_for_function("""async () => (await mgCanvasTools.callTool("canvas_read",
-          {detail:"runtime",ids:["launch"]})).structuredContent.instances.some(t=>t.playing)""")
+        wait_for_read({"detail":"runtime","ids":["launch"]}, "data => data.instances.some(t=>t.playing)")
         switch(False)
         expect(launch).to_have_count(0)
         assert not page.evaluate("""async () => (await mgCanvasTools.callTool("canvas_read",
@@ -362,6 +432,7 @@ if __name__ == "__main__":
     with serve() as preview, sync_playwright() as pw:
         chrome = pw.chromium.launch(channel="chrome", headless=True)
         try:
+            check_shelf(chrome, preview)
             check(chrome, preview)
         finally:
             chrome.close()
