@@ -14,7 +14,8 @@ export type PropertyWidget=
   | {kind:"select";name:string;caption:string;values:readonly (readonly [string,string])[]}
   | {kind:"textarea";name:string;caption:string;maxLength?:number}
   | {kind:"mind-adjustment";name:string;caption:string;slider:string;min:number;max:number;percent:boolean}
-  | {kind:"mind-choice";setting:"layout"|"skin"|"theme";name:string;caption:string;values:Record<string,string>}
+  | {kind:"topic-measure";name:string;caption:string;min:number;max:number;presets:readonly number[];stroke:boolean}
+  | {kind:"mind-choice";name:string;caption:string;values:Record<string,string>}
   | {kind:"action";label:string;glyph?:string;disabled?:boolean;className?:string;title?:string;run?:()=>void};
 
 export type PropertyOutlet={widget:(form:HTMLElement,parent:HTMLElement,spec:PropertyWidget)=>HTMLElement;release:(form:HTMLElement)=>void};

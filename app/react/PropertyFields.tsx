@@ -77,8 +77,12 @@ function MindLayoutGlyph({layout}:{layout:string}){
 
 function MindSwatches({theme}:{theme:string}){
   const light=mindPalette(theme).branches,dark=mindPalette(theme,"dark").branches;
-  return <span className="mind-swatches" aria-hidden="true">{light.map((branch,i)=><span key={i}
-    style={{"--swatch-light":branch.line,"--swatch-dark":dark[i].line} as CSSProperties}/>)}</span>;
+  return <i className="mind-swatches" aria-hidden="true">{light.map((branch,i)=><i key={i}
+    style={{"--swatch-light":branch.line,"--swatch-dark":dark[i].line} as CSSProperties}/>)}</i>;
+}
+
+function MindReset(){
+  return <button type="button" className="mind-reset"><HeaderGlyph name="reset"/></button>;
 }
 
 /** Uncontrolled field values are synchronized by the current document transaction or the native IME. */
@@ -109,6 +113,8 @@ export const PropertyField=memo(function PropertyField({field:f}:{field:Property
           {["textAlign","topicAlign","contentAlign","nodeAlign"].includes(f.name)&&<HeaderGlyph name={"topic-align-"+value}/>}
           {f.name==="nodeVerticalAlign"&&<HeaderGlyph name={value}/>}
           {f.name==="section-color"&&<SectionColor color={value as keyof typeof sectionColors}/>}
+          {f.name==="mindSkin"&&<i className="mind-skin-icon" data-skin={value} aria-hidden="true"/>}
+          {f.name==="mindPalette"&&<MindSwatches theme={value}/>}
           {title}</span></label>)}</div></fieldset>;
     case "color":return <div className="appearance-paint"><label><span>{f.caption}</span><input type="text" name={f.name} spellCheck={false}
       autoComplete="off" placeholder={f.placeholder??"#RRGGBB"} title={f.allowTransparent?tr("输入六位十六进制颜色或 transparent，或使用选色器"):tr("输入六位十六进制颜色，或使用选色器")}
@@ -173,16 +179,24 @@ export const PropertyField=memo(function PropertyField({field:f}:{field:Property
         <input id={"field-"+f.name} name={f.name} type="number" required aria-label={f.caption} min={f.min} max={f.max} step="1" inputMode="numeric"/>
         {f.percent&&<span aria-hidden="true">%</span>}
       </label>
-      <button type="button" className="mind-reset">
-        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-          <path d="M3.5 5v5h5M4 10a8.3 8.3 0 1 1 1.8 7.5"/>
-        </svg>
-      </button>
+      <MindReset/>
+    </div>;
+    case "topic-measure":return <div className="mind-adjustment topic-measure">
+      <label htmlFor={"field-"+f.name}>{f.caption}</label>
+      <div className="topic-presets" role="group" aria-label={f.caption+tr("预设")}>
+        {f.presets.map(n=><button key={n} type="button" value={n} title={f.caption+" "+n} aria-label={f.caption+" "+n}>
+          {f.stroke?<i aria-hidden="true" style={{height:n}}/>:n}
+        </button>)}
+      </div>
+      <div className="mind-value">
+        <input id={"field-"+f.name} name={f.name} type="number" aria-label={f.caption} min={f.min} max={f.max}
+          step={f.stroke?"any":1} inputMode={f.stroke?"decimal":"numeric"}/>
+      </div>
+      <MindReset/>
     </div>;
     case "mind-choice":return <fieldset className="mind-choice"><legend>{f.caption}</legend><div className="mind-choice-grid">
       {Object.entries(f.values).map(([v,title])=><label key={v}><input type="radio" name={f.name} value={v}/><span className="mind-choice-card">
-        {f.setting==="theme"?<MindSwatches theme={v}/>:f.setting==="layout"?<MindLayoutGlyph layout={v}/>:
-          <span className="mind-skin-icon" data-skin={v} aria-hidden="true"/>}<span>{title}</span></span></label>)}</div></fieldset>;
+        <MindLayoutGlyph layout={v}/><span>{title}</span></span></label>)}</div></fieldset>;
     case "actions":return <>{f.actions.map(action=><button key={action.label} type="button" className="button"
       data-action={action.destructive?"delete":undefined} disabled={action.disabled} onClick={action.run}>{action.label}</button>)}</>;
     case "action":return <button type="button" className={f.className??"button"} disabled={f.disabled} title={f.title} aria-label={f.title} onClick={f.run}>

@@ -118,8 +118,8 @@ export class TextFormatBar{
     },{capture:true,signal});
     document.addEventListener("keydown",event=>{
       if(event.key==="Escape"&&this.open&&!event.isComposing&&event.keyCode!==229&&!this.target?.composing){
-        // Let a number field discard its draft before dismissing the layout popup.
-        if(event.target instanceof HTMLInputElement&&event.target.closest(".mind-value"))return;
+        // Let a field discard its draft before dismissing the popup.
+        if(event.target instanceof HTMLInputElement&&event.target.matches(".mind-value input,.topic-paint input[type=text]"))return;
         event.preventDefault();event.stopPropagation();
         if(this.open.key==="link"){
           const address=this.popup.querySelector<HTMLInputElement>('input[name="url"]');
