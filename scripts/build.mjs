@@ -149,7 +149,7 @@ async function buildEditor(outfile,plugins=[],deferredImports=[]){
 }
 const latex=await buildLatex(browserModuleOptions);
 await latex.write("dist/app/latex");
-// CodeMirror and Atomic are needed only while a Markdown card is being edited.
+// Share one deferred editor bundle for Markdown cards and plain HTML source.
 const atomicEntry="./atomic-markdown.js";
 const atomicStyles=await build({entryPoints:["app/atomic-markdown.css"],bundle:true,minify:true,write:false});
 const atomic=await build({...browserModuleOptions,entryPoints:["app/atomic-markdown.ts"],supported:{"inline-script":true},
@@ -216,7 +216,7 @@ const inlineWriting=writing.map(({name,json})=>
   `<script type="application/json" id="mgcanvas-${name}">${json}</script>`).join("");
 const writingLoaders=writing.map(({name})=>["./"+name+".js",`export default JSON.parse(document.getElementById("mgcanvas-${name}").textContent)`]);
 const loadWorkbench=lazyLoader("mgcanvas-interactions",exports);
-const atomicLoader=lazyLoader("mgcanvas-atomic",["mountMarkdown"]);
+const atomicLoader=lazyLoader("mgcanvas-atomic",["mountMarkdown","mountPlainText"]);
 const embedded=[[atomicEntry,atomicLoader],[interactionEntry,loadWorkbench],[avoidanceEntry,avoidance],[layoutEntry,layoutBytes],...writingLoaders].map(([key,bytes])=>
   JSON.stringify(key)+':"data:text/javascript;base64,'+Buffer.from(bytes).toString("base64")+'",').join("");
 const inlineModules=latex.importMap.replace('{"imports":{','{"imports":{'+embedded);

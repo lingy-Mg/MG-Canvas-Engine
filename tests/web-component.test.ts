@@ -67,6 +67,29 @@ test("directory drops drain all batches and preserve relative roots when adding 
   assert.deepEqual(await webFromDrop({files:[],roots:[],link:"https://example.org/"}),{kind:"url",value:"https://example.org/"});
 });
 
+test("single-file source changes keep the filename, undo once and reopen with the edited bytes",async()=>{
+  const {editor,vault,put}=setup();
+  const first={kind:"html",path:"导览.htm",value:"<h1>入口</h1>\r\n<!--原稿-->"} as const;
+  const page=put(first),doc=editor.doc;
+  assert.equal(put(first,page),page);
+  assert.equal(editor.doc,doc);
+  assert.throws(()=>put({...first,value:"  "},page),/HTML/);
+  assert.equal(editor.doc,doc);
+  const draft={...first,value:"<h1>更新</h1>\n<!--"+"x".repeat(65536)+"-->"};
+  const next=put(draft,page);
+  assert.equal(next.id,page.id);
+  assert.deepEqual(next.web,{kind:"html",path:first.path});
+  assert.deepEqual(readWeb(next,vault),draft);
+  assert.throws(()=>put(first,page),/画板或组件已变化/);
+  editor.undo();
+  assert.deepEqual(editor.doc.objects[page.id],page);
+  assert.deepEqual(readWeb(page,vault),first);
+  editor.redo();
+  const reopened=await readProjectInput(await encodeProjectArchive(editor.doc,vault));
+  assert.deepEqual(reopened.document.objects[next.id],next);
+  assert.deepEqual(reopened.assets[0].bytes,new TextEncoder().encode(draft.value));
+});
+
 test("file list edits replace only exact paths, undo deletion and reject stale writes",()=>{
   const {editor,vault,put}=setup();
   const empty=put({kind:"empty"});

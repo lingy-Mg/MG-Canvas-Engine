@@ -1,12 +1,15 @@
 import {htmlPath} from "../core/web.ts";
+import {attachmentSizeLabel} from "../features/attachments.ts";
 import {MAX_TOTAL_ASSET_BYTES} from "../features/image-assets.ts";
 import {defaultEntry,mergeWebFiles,readWeb,type WebObject,type WebDraft,type WebResource} from "../features/web-component.ts";
 import type {AssetVault} from "../features/image-assets.ts";
 import {tr} from "./i18n.ts";
 import {droppedWebData,webFiles,type WebDrop} from "./web-files.ts";
+import type {HtmlSource} from "./web-source.ts";
 
 export type WebActions={
   vault:()=>AssetVault;
+  editSource:(source:HtmlSource)=>void;
   save:(draft:WebDraft)=>void;
   play:()=>void;
   home:()=>void;
@@ -22,19 +25,23 @@ function button(label:string,click:()=>void){
 export function webProperties(item:WebObject,actions:WebActions){
   const root=element("div"),tabs=element("div"),status=element("output"),controls=element("div");
   root.className="web-properties";tabs.className="web-tabs";controls.className="web-row";
-  const source=readWeb(item,actions.vault());
-  const url=element("input"),html=element("textarea"),entry=element("select"),list=element("div");
+  const source=item.web;
+  const url=element("input"),entry=element("select"),list=element("div");
   url.type="url";url.placeholder="https://";url.autocomplete="off";
-  html.spellcheck=false;html.rows=8;html.placeholder="<html>…</html>";
-  url.setAttribute("aria-label",tr("导航链接"));html.setAttribute("aria-label",tr("HTML 代码"));
+  url.setAttribute("aria-label",tr("导航链接"));
   entry.setAttribute("aria-label",tr("入口页"));list.className="web-files";
-  if(source.kind==="url")url.value=source.value;
-  if(source.kind==="html")html.value=source.value;
-  let singlePath=source.kind==="html"?source.path:undefined;
+  // vault.get copies the entire asset. Resolve HTML only on explicit edit.
+  function readValue(){
+    const draft=readWeb(item,actions.vault());
+    return "value" in draft?draft.value:"";
+  }
+  if(source.kind==="url")url.value=readValue();
+  let pending:File|undefined;
+  const path=()=>pending?pending.name:source.kind==="html"?source.path:undefined;
   const files:readonly WebResource[]=source.kind==="project"?source.files:[];
   let mode=source.kind==="empty"?"url":source.kind,reading=false;
   const views={url:element("div"),html:element("div"),project:element("div")};
-  const labels={url:tr("网址"),html:tr("HTML 代码"),project:tr("项目文件")};
+  const labels={url:tr("网址"),html:tr("HTML 文件"),project:tr("项目文件")};
   function fail(error:unknown){
     status.textContent=error instanceof Error?error.message:String(error);
   }
@@ -47,15 +54,23 @@ export function webProperties(item:WebObject,actions:WebActions){
       if(next&&scroll)next.scrollTop=scroll;
     }catch(error){fail(error);}
   }
-  const apply=button(tr("应用到画布"),()=>{
-    if(mode==="html")save({kind:"html",path:singlePath,value:html.value});
-    else if(mode==="url")save({kind:"url",value:url.value});
+  const apply=button(tr("应用到画布"),async()=>{
+    if(mode==="url")return save({kind:"url",value:url.value});
+    if(mode!=="html"||!pending)return;
+    const file=pending;
+    apply.disabled=edit.disabled=true;
+    status.textContent=tr("正在读取文件…");
+    try{
+      const value=await file.text();
+      if(file===pending&&mode==="html")save({kind:"html",path:file.name,value});
+    }catch(error){if(file===pending&&mode==="html")fail(error);}
+    finally{apply.disabled=edit.disabled=false;}
   });
   function choose(key:keyof typeof views){
     mode=key;status.textContent="";
     for(const [name,pane] of Object.entries(views))pane.hidden=name!==key;
     for(const b of tabs.children)b.setAttribute("aria-pressed",String((b as HTMLElement).dataset.mode===key));
-    apply.hidden=key==="project";
+    apply.hidden=key==="project"||key==="html"&&!pending;
   }
   for(const key of Object.keys(labels) as (keyof typeof views)[]){
     const b=button(labels[key],()=>choose(key));b.dataset.mode=key;tabs.append(b);
@@ -71,9 +86,8 @@ export function webProperties(item:WebObject,actions:WebActions){
       try{
         if(kind==="html"){
           if(selected[0].size>MAX_TOTAL_ASSET_BYTES)throw new Error(tr("网页文件合计超过画板的 48 MiB 上限。"));
-          html.value=await selected[0].text();
-          singlePath=htmlPath(selected[0].name)?selected[0].name:undefined;
-          html.focus();
+          if(!htmlPath(selected[0].name))throw new Error(tr("请选择 .html 或 .htm 文件。"));
+          pending=selected[0];showFile();choose("html");
         }
         else await add({files:selected,roots:[]});
       }catch(error){fail(error);}
@@ -102,7 +116,31 @@ export function webProperties(item:WebObject,actions:WebActions){
   }
   url.onkeydown=e=>{if(e.key==="Enter"&&!e.isComposing){e.preventDefault();apply.click();}};
   views.url.append(element("label",tr("导航链接")),url);
-  views.html.append(html,picker(tr("选择 HTML 文件"),"html"));
+  const info=element("div"),name=element("span"),size=element("small"),row=element("div");
+  const pick=picker(tr("选择 HTML 文件"),"html");
+  const reset=button("×",()=>{pending=undefined;showFile();choose("html");});
+  reset.title=tr("取消选择文件");reset.setAttribute("aria-label",reset.title);
+  const edit=button(tr("编辑源码"),()=>{
+    const file=pending,singlePath=path(),existing=!file&&source.kind==="html";
+    actions.editSource({
+      name:singlePath??"index.html",existing,
+      read:()=>file?file.text():existing?readValue():"",
+      apply:value=>actions.save({kind:"html",path:singlePath,value}),
+    });
+  });
+  edit.setAttribute("aria-haspopup","dialog");edit.title=tr("全屏编辑源码");
+  function showFile(){
+    const hasFile=!!pending||source.kind==="html";
+    info.hidden=!hasFile;reset.hidden=!pending;
+    pick.textContent=hasFile?tr("更换文件"):tr("选择 HTML 文件");
+    if(!hasFile)return;
+    name.textContent=name.title=path()??"index.html";
+    const meta=actions.vault().metadata(item.assetId);
+    const bytes=pending?.size??(meta&&"byteLength" in meta?meta.byteLength:undefined);
+    size.textContent=bytes===undefined?"":attachmentSizeLabel(bytes);
+  }
+  info.className="web-html-info";row.className="web-row";
+  info.append(name,size,reset);row.append(pick,edit);views.html.append(info,row);showFile();
   const filesBar=element("div");filesBar.className="web-row";
   filesBar.append(picker(tr("导入文件夹"),"folder"),picker(tr("添加多个文件"),"files"));
   const current=source.kind==="project"?source.entry:"";

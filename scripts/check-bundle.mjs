@@ -37,7 +37,8 @@ assert(!Object.hasOwn(map.imports,"./english.js"));
 assert.equal(map.imports["./avoidance.js"],"data:text/javascript;base64,"+readFileSync("dist/app/avoidance.js").toString("base64"));
 const atomicLoader=map.imports["./atomic-markdown.js"];
 assert(bundle.includes('import("./atomic-markdown.js")')&&!bundle.includes("cm-atomic-table"));
-assert(atomicLoader.length<4096&&Buffer.from(atomicLoader.split(",")[1],"base64").toString().includes("mountMarkdown"));
+assert(atomicLoader.length<4096);
+for(const name of ["mountMarkdown","mountPlainText"])assert(Buffer.from(atomicLoader.split(",")[1],"base64").toString().includes(name));
 assert.equal(html.match(/<script type="application\/octet-stream" id="mgcanvas-atomic">\n([\s\S]*?)\n<\/script>/)?.[1],
   readFileSync("dist/app/atomic-markdown.js","utf8"));
 const interactionLoader=map.imports["./interactions.js"];

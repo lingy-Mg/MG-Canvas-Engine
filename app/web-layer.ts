@@ -68,7 +68,9 @@ export function webLayer(editor:EditorSession,viewport:HTMLElement,canvas:HTMLCa
     }catch(error){notify(String(error));}
   }
   function mount(item:WebObject){
-    const source=readWeb(item,vault());
+    // sitePage consumes bytes. Avoid decoding and re-encoding a large HTML
+    // file just to put it in the same resource map as a multi-file site.
+    const source=item.web.kind==="html"?item.web:readWeb(item,vault());
     if(source.kind==="empty"||source.kind==="project"&&!source.entry)return;
     const view=document.createElement("iframe");
     view.className="web-view";view.referrerPolicy="no-referrer";view.title=item.name;
@@ -81,14 +83,13 @@ export function webLayer(editor:EditorSession,viewport:HTMLElement,canvas:HTMLCa
       view.src=url;
     }else{
       const files=new Map<string,Uint8Array>();
-      if(source.kind==="project"){
-        checkWebSize(source.files,vault());
-        for(const file of source.files){
-          const payload=vault().get(file.assetId);
-          if(!payload)throw new Error(tr("缺少网页资源")+" · "+file.path);
-          files.set(file.path,payload.bytes);
-        }
-      }else files.set(source.path??"index.html",new TextEncoder().encode(source.value));
+      const resources=source.kind==="project"?source.files:[{path:source.path??"index.html",assetId:item.assetId}];
+      checkWebSize(resources,vault());
+      for(const file of resources){
+        const payload="assetId" in file&&vault().get(file.assetId);
+        if(!payload)throw new Error(tr("缺少网页资源")+" · "+file.path);
+        files.set(file.path,payload.bytes);
+      }
       page.files=files;
       navigate(page,projectURL(source.kind==="project"?source.entry:source.path??"index.html"));
     }

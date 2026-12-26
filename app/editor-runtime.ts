@@ -165,6 +165,7 @@ import {commitWeb,isWeb,webSize,type WebDraft,type WebObject} from "../features/
 import {htmlPath} from "../core/web.ts";
 import {webLayer} from "./web-layer.ts";
 import {webProperties} from "./web-properties.ts";
+import {openWebSource} from "./web-source.ts";
 import {droppedWebData,webFromDrop} from "./web-files.ts";
 import {previewFormat,projectPreviewButton} from "../features/file-preview.ts";
 import {FilePreviews} from "./file-previews.ts";
@@ -460,10 +461,11 @@ const webPages=webLayer(editor,viewport,canvas,()=>vault,lifetime.signal,showCan
   nativeWorkspace||android&&"__TAURI_INTERNALS__" in window?
     location.protocol==="tauri:"?"mgweb://localhost/":location.protocol+"//mgweb.localhost/":undefined);
 function putWeb(draft:WebDraft,target:Point|WebObject,expected: symbol){
-  if(reopening||closingDesktop||lifetime.signal.aborted||editor.generation!==expected)return;
+  if(reopening||closingDesktop||lifetime.signal.aborted||editor.generation!==expected)return false;
   const item=commitWeb(editor,vault,draft,target,expected);
   webPages.show(item,false,true);
   if(!("id" in target)||draft.kind==="project"&&!draft.entry)openMindPanel();
+  return true;
 }
 function placeWeb(at?:Point){
   if(reopening||closingDesktop||editor.busy)return;
@@ -1511,7 +1513,11 @@ function updateSelectionControls(change?:ChangeSet) {
     }else if(isWeb(item)){
       const generation=editor.generation;
       const fields=webProperties(item,{vault:()=>vault,notify:showCanvasNotice,
-        save:draft=>{if(enabled()&&editor.selection===item.id)putWeb(draft,item,generation);},
+        editSource:source=>void openWebSource(root,editor,lifetime.signal,source),
+        save:draft=>{
+          if(!enabled()||editor.selection!==item.id||!putWeb(draft,item,generation))
+            throw new Error(tr("画板或组件已变化，请重新选择。"));
+        },
         play:()=>webPages.show(item,true),home:()=>webPages.show(item,false,true)});
       add("web",tr("Web 组件"),fields);inside.append(fields);
     }else if(item.kind==="attachment"){

@@ -8,6 +8,7 @@ import type {BoundRef} from "../features/markdown-media.ts";
 import type {CardMedia} from "../core/card.ts";
 import type {Formula} from "../platform/formulas.ts";
 import type {CardBlock} from "../features/card-content.ts";
+export {mountPlainText} from "./plain-text.ts";
 
 declare const __ATOMIC_CSS__:string;
 type Range={start:number;end:number};

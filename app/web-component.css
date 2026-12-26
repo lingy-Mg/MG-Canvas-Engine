@@ -8,9 +8,32 @@
 .web-layer [hidden],.web-properties [hidden]{display:none!important}
 #workspace[data-mode=lite] #mind-quick-panel:not([hidden]):has(.web-properties){display:flex!important}
 .web-properties{display:grid;gap:10px;min-width:0;grid-template-columns:minmax(0,1fr);padding:12px 0;font-size:13px;line-height:1.5}
-.web-properties :is(button,select,input,textarea){box-sizing:border-box;min-width:0;max-width:100%;font-size:13px}
-.web-properties :is(select,input,textarea){width:100%;padding:7px 8px;background:var(--well);border:1px solid var(--line);border-radius:7px;color:var(--text)}
-.web-properties textarea{display:block;min-height:136px;resize:vertical;font-family:Consolas,monospace;margin-bottom:6px;user-select:text}
+.web-properties :is(button,select,input){box-sizing:border-box;min-width:0;max-width:100%;font-size:13px}
+.web-properties :is(select,input){width:100%;padding:7px 8px;background:var(--well);border:1px solid var(--line);border-radius:7px;color:var(--text)}
+.web-html-info{display:flex;align-items:center;gap:8px;margin-bottom:8px;min-height:28px}
+.web-html-info span,.web-source header span{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.web-html-info small{font-size:12px;color:var(--muted);white-space:nowrap}
+.web-html-info button{font-size:18px;line-height:1;background:transparent}
+.web-source{position:fixed;inset:0;width:100%;height:100%;height:100dvh;max-width:none;max-height:none;margin:0;
+  border:0;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  overflow:hidden;background:var(--surface);color:var(--text)}
+.web-source[open]{display:flex;flex-direction:column}
+.web-source header{display:flex;align-items:center;gap:10px;padding:10px 16px;border-bottom:1px solid var(--line)}
+.web-source header strong{font-size:15px;color:var(--head);white-space:nowrap}
+.web-source header span{color:var(--muted)}
+.web-source header button{padding-inline:16px}
+.web-source output{padding:8px 16px;color:var(--warning);overflow-wrap:anywhere}
+.web-source output:empty{display:none}
+.web-source>div{flex:1;min-height:0}
+.web-source .cm-editor{height:100%;outline:none}
+.web-source .cm-scroller{overflow:auto;overscroll-behavior:contain;font:15px/1.6 Consolas,"Liberation Mono",monospace}
+.web-source .cm-content{padding:14px 12px;user-select:text}
+.web-source .cm-editor .cm-content{caret-color:currentColor}
+@media(max-width:540px){
+  .web-source header{gap:6px;padding:8px}
+  .web-source header button{padding-inline:9px}
+  .web-source .cm-content{padding:10px 4px}
+}
 .web-properties label{display:block;margin:4px 0;color:var(--secondary)}
 .web-tabs,.web-row{display:flex;gap:5px;align-items:center}
 .web-tabs{padding:3px;background:var(--well);border-radius:9px;gap:1px}
@@ -31,4 +54,4 @@
 .web-tile{width:100%;display:flex;gap:10px;align-items:center;cursor:grab;touch-action:none;margin-bottom:8px}
 .web-tile img{width:45px;height:32px}
 #component-shelf .web-tile{width:140px;min-width:140px;align-self:center;margin:0 8px 0 0}
-@media(pointer:coarse){.web-properties button,.web-bar button{min-height:44px}}
+@media(pointer:coarse){.web-properties button,.web-bar button,.web-source button{min-height:44px}}
