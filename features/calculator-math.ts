@@ -1,5 +1,14 @@
-import {compatible,dateText,fault,finite,inUnit,isAngle,namedUnit,power,scalar,superscript,withUnit,type Quantity} from "./calculator-units.ts";
+import {compatible,dateText,fault,finite,inUnit,isAngle,isMoney,namedUnit,power,scalar,superscript,withUnit,type Quantity} from "./calculator-units.ts";
 import {arithmetic,roundDecimal} from "./calculator-decimal.ts";
+
+const unary=new Set(["sqrt","cbrt","ln","abs","sin","cos","tan","asin","acos","atan","floor","ceil","exp","log10","log2","bin","oct","dec","hex"]);
+const multiple=new Set(["sum","avg","mean","median","min","max","std","stdev","mod","pow","round","log","hypot"]);
+function functionName(name:string){return name.toLowerCase()==="lg"?"log10":name.toLowerCase();}
+export function knownFunction(name:string){
+  const fn=functionName(name);
+  return unary.has(fn)||multiple.has(fn);
+}
+export function multipleArguments(name:string){return multiple.has(functionName(name));}
 
 export function constant(name:string):Quantity|undefined{
   switch(name){
@@ -54,9 +63,15 @@ function stats(fn:string,values:Quantity[]):Quantity{
   return {n:finite(n),unit:first.unit};
 }
 export function callFunction(name:string,args:Quantity[]):Quantity{
-  const fn=name.toLowerCase(),[a,b]=args;
+  const fn=functionName(name),[a,b]=args;
   if(["min","max","sum","avg","mean","median","std","stdev"].includes(fn))return stats(fn,args);
   if(!a||args.length>2)fault("args");
+  if(fn==="hypot"){
+    if(!b||a.date)fault("args");
+    compatible(a,b);
+    if(a.unit?.offset!==undefined||b.unit?.offset!==undefined)fault("temperature");
+    return {n:finite(Math.hypot(a.n,b.n)),unit:a.unit};
+  }
   if(fn==="pow"||fn==="mod"){
     if(!b)fault("args");
     if(fn==="pow")return power(a,scalar(b));
@@ -95,9 +110,9 @@ export function callFunction(name:string,args:Quantity[]):Quantity{
       if(Number.isNaN(radians))fault("domain");
       return withUnit(radians,namedUnit("rad")!);
     }
-    case "ln":case "log":case "log10":{
+    case "ln":case "log":case "log10":case "log2":{
       if(x<=0)fault("domain");
-      if(!b)return {n:fn==="ln"?Math.log(x):Math.log10(x)};
+      if(!b)return {n:fn==="ln"?Math.log(x):fn==="log2"?Math.log2(x):Math.log10(x)};
       const base=scalar(b);
       if(base<=0||base===1)fault("domain");
       return {n:finite(Math.log(x)/Math.log(base))};
@@ -143,7 +158,7 @@ export function displayQuantity(q:Quantity){
       }
     }
   }
-  return resultText(value,!!unit||q.science,q.digits)+(unit?(unit.symbol==="°"?"":" ")+unit.symbol:"");
+  return resultText(value,unit?!isMoney(unit):q.science,q.digits)+(unit?(unit.symbol==="°"?"":" ")+unit.symbol:"");
 }
 // A scientific display can be rounded for readability. Copy an ungrouped numeric value.
 export function copyQuantity(result:string,q:Quantity){

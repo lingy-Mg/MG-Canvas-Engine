@@ -2,7 +2,7 @@ import {calendarDate,calendarDay,MAX_CALENDAR_DATE,MIN_CALENDAR_DATE} from "../c
 import {arithmetic,decimalPower} from "./calculator-decimal.ts";
 
 // Values stay in base units. A preferred unit only controls display and explicit conversions.
-// The last two dimensions keep angles and data separate from plain numbers.
+// Angles, data and money each have their own dimension.
 type Dimension=readonly number[];
 export type Unit=Readonly<{symbol:string;dim:Dimension;scale:number;offset?:number}>;
 export type Quantity=Readonly<{n:number;unit?:Unit;date?:boolean;science?:boolean;radix?:number;digits?:number}>;
@@ -24,13 +24,13 @@ export function superscript(n:number|string){
 export function exponent(s:string){
   return Number(s.replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹⁻⁺]/g,c=>c==="⁻"?"-":c==="⁺"?"+":String(superDigits.indexOf(c))));
 }
-const bases=["kg","m","s","A","K","mol","rad","B"];
+const bases=["kg","m","s","A","K","mol","rad","B","元"];
 const dimension=(...powers:number[])=>bases.map((_,i)=>powers[i]??0);
 const mass=dimension(1),length=dimension(0,1),time=dimension(0,0,1),area=dimension(0,2),volume=dimension(0,3);
 const temperature=dimension(0,0,0,0,1),angle=dimension(0,0,0,0,0,0,1),data=dimension(0,0,0,0,0,0,0,1);
-const speed=dimension(0,1,-1),energy=dimension(1,2,-2);
+const speed=dimension(0,1,-1),energy=dimension(1,2,-2),money=dimension(0,0,0,0,0,0,0,0,1);
 const dimensionNames=[[mass,"质量"],[length,"长度"],[time,"时间"],[area,"面积"],[volume,"体积"],
-  [temperature,"温度"],[speed,"速度"],[energy,"能量"],[angle,"角度"],[data,"数据量"]] as const;
+  [temperature,"温度"],[speed,"速度"],[energy,"能量"],[angle,"角度"],[data,"数据量"],[money,"金额"]] as const;
 const names=new Map<string,Unit>(),preferred=new Map<string,Unit>();
 function register(words:string,dim:Dimension,scale=1,offset?:number){
   const keys=words.split(" "),symbol=keys[0],unit={symbol,dim,scale,offset};
@@ -42,10 +42,13 @@ register("kg 千克 公斤",mass);
 register("g 克",mass,1e-3);
 register("mg 毫克",mass,1e-6);
 register("t 吨",mass,1e3);
-for(const [symbol,cn,scale] of [["mm","毫米",.001],["cm","厘米",.01],["m","米",1],["km","千米",1000]] as const){
+register("斤 市斤",mass,.5);
+register("两 市两",mass,.05);
+for(const [symbol,cn,scale] of [["mm","毫米",.001],["cm","厘米",.01],["m","米",1],["km","千米",1000],
+  ["in","英寸",.0254],["ft","英尺",.3048],["mi","英里",1609.344]] as const){
   register(symbol+" "+cn+(symbol==="km"?" 公里":""),length,scale);
-  register(symbol+"² 平方"+cn+(symbol==="km"?" 平方公里":""),area,scale**2);
-  register(symbol+"³ 立方"+cn,volume,decimalPower(scale,3));
+  register(symbol+"² 平方"+cn+(symbol==="km"?" 平方公里":""),area,decimalPower(scale,2));
+  register(symbol+"³ 立方"+cn+(symbol==="km"?" 立方公里":""),volume,decimalPower(scale,3));
 }
 const litre=register("L l 升",volume,.001);
 register("mL ml 毫升",volume,.000001);
@@ -54,6 +57,11 @@ register("s 秒",time);
 register("min 分 分钟",time,60);
 register("h 时 小时",time,3600);
 const day=register("d 天 日",time,86400);
+register("周",time,7*day.scale);
+export const yuan=register("元 人民币 CNY",money);
+register("千元",money,1e3);
+register("万元",money,1e4);
+register("亿元",money,1e8);
 register("A 安 安培",dimension(0,0,0,1));
 register("K 开尔文",temperature);
 register("°C ℃ 摄氏度",temperature,1,273.15);
@@ -83,6 +91,7 @@ for(const [i,prefix] of ["K","M","G","T"].entries()){
 export function namedUnit(name:string){return names.get(name);}
 function same(a:Dimension,b:Dimension){return a===b||a.every((v,i)=>v===b[i]);}
 export function isAngle(q:Quantity){return !!q.unit&&same(q.unit.dim,angle);}
+export function isMoney(unit:Unit){return same(unit.dim,money);}
 export function compatible(a:Quantity,b:Quantity,subtract?:boolean){
   if(!!a.date!==!!b.date)fault("dimension");
   if(a.unit===b.unit||a.unit&&b.unit&&same(a.unit.dim,b.unit.dim))return;

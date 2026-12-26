@@ -2478,7 +2478,8 @@ details.font-picker>summary{
   content:"";position:absolute;width:100%;margin-left:18px;
   bottom:.5lh;border-bottom:1px dotted #cdd3dc
 }
-.calc-op,.calc-comment,.calc-waiting,.calc-unit,.calc-join,.calc-fn,.calc-postfix,.calc-conversion{color:var(--calc-muted)}
+.calc-op,.calc-comment,.calc-waiting,.calc-unit,.calc-join,.calc-fn,.calc-postfix,.calc-conversion,
+.calc-wrapper,.calc-previous,.calc-infix{color:var(--calc-muted)}
 .calc-heading{color:#395a84}
 .calc-number,.calc-date,.calc-power,.calc-constant,.calc-value{color:var(--calc-number)}
 .calc-ref.referenced{background:#ffebdd;box-shadow:0 0 0 2px #ffebdd;border-radius:3px;color:#923500}

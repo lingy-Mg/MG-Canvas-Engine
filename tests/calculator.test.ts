@@ -7,6 +7,8 @@ import {calculate,calculatedTSV,calculationMessage,calculationTarget,formatCalcu
 import {cardLayout,cardOffsetAt,cardTitle,fittedCard,newCard} from "../features/card-content.ts";
 import {calculatorLayout,calculatorMetrics,calculatorResult} from "../features/calculator-layout.ts";
 import {arithmetic,roundDecimal} from "../features/calculator-decimal.ts";
+import {knownFunction} from "../features/calculator-math.ts";
+import {namedUnit} from "../features/calculator-units.ts";
 import {captureClipboard,decodeClipboard,encodeClipboard,pasteClipboard} from "../features/clipboard.ts";
 import {AssetVault} from "../features/image-assets.ts";
 import {decodeProject,encodeProject} from "../platform/project.ts";
@@ -318,6 +320,89 @@ test("tea procurement updates through unit changes, errors and shadowed names ev
   assert.equal(calculatedTSV(invalid),"");
   assert.equal(calculationTarget(invalid,2)?.index,1);
   assert.equal(calculatedTSV(calculate(same,invalid)),"y\t2 m\nz\t1 m");
+});
+
+test("implicit products, operator letters and spreadsheet equals round trip without changing assignments",()=>{
+  const source=["x=4","r=5cm","人数=30","2x+3","2x^2+3x+5","2x3","2x(3+4)","2人数","2(3+4)","(2+1)(4+3)",
+    "2πr","πr²","3√9","3sqrt(4)","2sin(30°)","2min(4,5)","=SUM(1,2,3)","＝（３＋４）＊２＝","总计=人数*50=  # 餐费"];
+  const rows=calculate(source.join("\n")),pretty=rows.map(formatCalculationLine);
+  assert.deepEqual(rows.slice(3).map(row=>row.result),["11","49","6","56","60","14","21","31.415927 cm",
+    "78.539816 cm²","9","6","1","8","6","14","1,500"]);
+  assert.equal(pretty[3],"2 × x + 3");
+  assert.equal(pretty[9],"(2 + 1) × (4 + 3)");
+  assert.equal(pretty[11],"π × r²");
+  assert.equal(pretty[16],"SUM(1, 2, 3)");
+  assert.equal(pretty.at(-1),"总计 = 人数 × 50  # 餐费");
+  const again=calculate(pretty.join("\n"));
+  assert.deepEqual(again.map(formatCalculationLine),pretty);
+  assert.deepEqual(again.map(r=>r.value),rows.map(r=>r.value));
+  const original="r=5\nπr=8\nπr²";
+  assert.equal(calculate(original.replace("πr=8","n=8"),calculate(original))[2].result,"78.539816");
+  assert.deepEqual(results("m=4\n2m\n2*m\n2×m"),["2 m","8","8"]);
+  for(const s of ["=","a=","2==","1+2=3","a==4","1 2","3..5"])assert.ok(calculate(s)[0].issue,s);
+});
+
+test("Ans follows the last calculation across comments and never jumps past an error",()=>{
+  const input="人数=30\n餐费=人数*￥50\n# 场地\n\n合计=Ans+800元\n人均=ans/人数\n独立=3+4";
+  const rows=calculate(input);
+  assert.equal(calculatedTSV(rows),"餐费\t1500 元\n合计\t2300 元\n人均\t76.67 元\n独立\t7");
+  let prior=rows;
+  for(const text of [input.replace("30","24"),input.replace("￥50","单价"),input.replace("# 场地","¥100"),input]){
+    const next=calculate(text,prior);
+    assert.deepEqual(next,calculate(text));
+    assert.equal(next[6].tokens,prior[6].tokens);
+    if(text.includes("24"))assert.equal(next[5].result,"83.33 元");
+    if(text.includes("单价")){
+      assert.equal(next[5].issue?.kind,"waiting");
+      assert.equal(calculatedTSV(next),"");
+      const target=calculationTarget(next,5)!;
+      assert.equal(text.slice(target.start,target.end),"单价");
+    }
+    prior=next;
+  }
+  assert.deepEqual(results("1/3\nans*3\nAns=7\n2+3\nAns+1"),["0.33","1","5","8"]);
+  assert.equal(calculationMessage(calculate("# 注释\nAns")[1].issue!),"上方还没有结果");
+  assert.equal(calculate("Ans")[0].issue?.kind,"missing");
+});
+
+test("formal inputs support rates, amounts, units and math functions without colloquial or clock parsing",()=>{
+  const lines=["17 mod 5","17mod5","17 mod 0","3‰*1000","lg(100)","log2(32)","hypot(3cm,40mm)",
+    "1.5万元转元","￥１，２００×８５％","¥50*30+800元","1斤2两转克","1mi转km","3ft2in转厘米","2ft*3ft","2周转天"];
+  const rows=calculate(lines.join("\n"));
+  assert.deepEqual(rows.map(r=>r.result??r.issue?.kind),["2","2","zero","3","2","5","5 cm","15,000 元",
+    "1,020 元","2,300 元","600 g","1.609344 km","96.52 cm","6 ft²","14 d"]);
+  assert.deepEqual(calculate(rows.map(formatCalculationLine).join("\n")).map(r=>r.value),rows.map(r=>r.value));
+  for(const expr of ["原价打85折","原价涨10%","原价降10%","原价的20%","17:30-14:00","17：30－14：00","¥12kg","¥20+3m"]){
+    const row=calculate("原价=200\n"+expr)[1];
+    assert.ok(row.issue,expr);
+    assert.equal(row.result,undefined,expr);
+  }
+  assert.deepEqual(results("原价=200\n原价*85%\n原价*(1+10%)\n3h+30min"),["170","220","3.5 h"]);
+});
+
+test("each documented function and unit spelling works in a card, including the reference budget",()=>{
+  const doc=readFileSync(new URL("../docs/Calculator.md",import.meta.url),"utf8").replaceAll("\r\n","\n");
+  const cells=(title:string,column:number)=>doc.split("## "+title)[1].split("## ")[0].split("\n")
+    .filter(s=>s.startsWith("|")).slice(2).map(s=>Array.from(s.split("|")[column].matchAll(/`([^`]+)`/g),m=>m[1]));
+  const groups=cells("全部内置单位",2);
+  assert.equal(groups.length,68);
+  assert.equal(new Set(groups.flat()).size,147);
+  for(const group of groups)for(const name of group){
+    assert.ok(namedUnit(name),name);
+    assert.equal(namedUnit(name),namedUnit(group[0]),name);
+    const row=calculate("1 "+name)[0];
+    assert.ok(row.result,name);
+    assert.equal(calculate(formatCalculationLine(row))[0].result,row.result,name);
+  }
+  const functions=cells("全部函数",1).flat();
+  assert.equal(new Set(functions).size,33);
+  for(const name of functions){
+    assert.ok(knownFunction(name),name);
+    const args=["mod","pow","hypot"].includes(name)?"3,2":"1";
+    assert.ok(calculate(name+"("+args+")")[0].result,name);
+  }
+  const example=doc.split("```text\n")[1].split("```")[0];
+  assert.deepEqual(results(example),["1,500 元","2,300 元","76.67 元"]);
 });
 
 test("dates are independent of local time, statistics accept compatible units and radix output is reversible",()=>{
