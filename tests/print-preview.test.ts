@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import {test} from "node:test";
-import {printPlan} from "../features/print-layout.ts";
+import {printLineRuns,printPlan,printRows} from "../features/print-layout.ts";
 import {printDot,printLightness,paperStroke,readablePercent,typeGrowth,typeRoom} from "../features/print-detail.ts";
 import {highlightDashes} from "../features/print-highlight.ts";
 import {hitInk,type InkPoint} from "../features/ink.ts";
-import {paperPath,paperPrimitive} from "../app/print-artwork.ts";
+import {paperPath,paperPrimitive,printExtents} from "../app/print-artwork.ts";
 import {connectorArrows} from "../scene/connector-arrows.ts";
 import {adjustCrop,cropPoint,cropWindow,span} from "../features/print-crop.ts";
 import {boxIntersectsRect} from "../core/geometry.ts";
@@ -96,6 +96,39 @@ test("a marker crossing a huge board only draws the current tile, once even on r
   assert.ok(dashes.length>5&&dashes.length<50);
   assert.deepEqual(hatches([a,b,a,b],tile,.25),dashes);
   assert.ok(dashes.every(({x,y,step})=>x<=50&&x-step>=-50&&y>=-4&&y+step<=4));
+});
+
+test("clipped paths retain joins and the original dash phase after leaving and re-entering a tile",()=>{
+  const path=[{x:-200,y:0},{x:0,y:0},{x:0,y:100},{x:5,y:100},{x:5,y:-80}];
+  const groups=printLineRuns(path,bounds(-10,-10,20,20),2);
+  assert.equal(groups.length,2);
+  assert.deepEqual(groups[0].points,[{x:-12,y:0},{x:0,y:0},{x:0,y:12}]);
+  near(groups[0].distance,188);
+  near(groups[1].distance,393);
+  near(groups[1].points[0].y,12);
+  near(groups[1].points[1].y,-12);
+  assert.deepEqual(printLineRuns(path,bounds(40,40,60,10),1),[]);
+});
+
+test("large rotated documents use all four page corners for their visible row range",()=>{
+  const range=printRows({at:{x:0,y:0},width:100,height:100,rotation:Math.PI/4},bounds(40,40,20,20));
+  near(range.top,50-10*Math.SQRT2);near(range.bottom,50+10*Math.SQRT2);
+});
+
+test("sparse diagonal ink and open vector paths skip empty sheets inside their bounding box",()=>{
+  const points=[{x:0,y:0,radius:3},{x:1_000_000,y:1_000_000,radius:6}];
+  const plan=printPlan(bounds(-10,-10,1_000_020,1_000_020),sheet);
+  const base={id:"sweep",picks:[],bounds:bounds(-6,-6,1_000_012,1_000_012)};
+  for(const group of [
+    {...base,items:[{kind:"ink",points,color:"#000000"}]},
+    {...base,drawing:"path",items:[{kind:"path",points,width:2,color:"#000000",
+      segments:[{from:points[0],to:points[1]}]}]}
+  ] as const){
+    const parts=Array.from(printExtents([group],"paper",plan.mmPerUnit,true));
+    assert.equal(plan.nextContent(0,parts),0);
+    assert.ok(plan.nextContent(2,parts)!>=plan.columns);
+    assert.equal(plan.nextContent(plan.count-1,parts),plan.count-1);
+  }
 });
 
 test("zoom at the pointer and pan the print map independently of the crop",()=>{

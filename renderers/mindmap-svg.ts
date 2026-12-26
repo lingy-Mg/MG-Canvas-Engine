@@ -1,12 +1,14 @@
 import {topicPlacement} from "../scene/topic-placement.ts";
 import {DEFAULT_SHAPE_STROKE} from "../core/document.ts";
-import type {Box,Point} from "../core/geometry.ts";
+import type {Box,Point,Rect} from "../core/geometry.ts";
 import {fontChoice,standaloneFont,topicMeasureContext} from "../platform/text-metrics.ts";
 import {canvasThemes,standaloneInk} from "../platform/theme.ts";
 import {cardInk} from "../features/card-content.ts";
 import {inkSegmentHull,type InkPoint} from "../features/ink.ts";
 import {highlightDashes} from "../features/print-highlight.ts";
-import {minimumLineMm} from "../features/print-detail.ts";
+import {minimumLineMm,smallTypePt} from "../features/print-detail.ts";
+import {printInkPath,inkOutside} from "./print-ink.ts";
+import {printLineRuns,printRows} from "../features/print-layout.ts";
 import {graphite,inkRibbons,pigment} from "./ink-material.ts";
 import type {DrawGroup,Primitive,Scene} from "../scene/board.ts";
 import {NodeLabelPainter} from "./canvas2d/node-text.ts";
@@ -40,19 +42,34 @@ function pathData(trace:(path:PenPath)=>void){
   });
   return commands.join(" ");
 }
-function svgPath(item:Extract<Primitive,{kind:"path"}>,route?:string,heads?:string){
+function svgPath(item:Extract<Primitive,{kind:"path"}>,route?:string,heads?:string,view?:Rect,mm=1){
   const color=paint(item.color),width=coordinate(item.width);
   const fill=item.closed&&item.fill?svgText(item.fill):"none";
   const style=`fill="${fill}" stroke="${color}" stroke-width="${width}"`;
   if(item.arrow!==undefined){
     const shaft=item.arrows?.shaft??item.points,dash=dashLengths(shaft,item.width,item.linePattern);
-    const pattern=dash?` stroke-dasharray="${dash.map(coordinate).join(" ")}"`:"";
-    const start=route?`<path d="${route}"`:`<polyline points="${shaft.map(point).join(" ")}"`;
-    return `${start} ${style}${pattern} stroke-linecap="${item.arrows&&!dash?"butt":"round"}" stroke-linejoin="round"/>`+
+    const pattern=dash?.map(coordinate);
+    const period=pattern?.reduce((sum,v)=>sum+v,0);
+    const attrs=style+(pattern?` stroke-dasharray="${pattern.join(" ")}"`:"")+
+      ` stroke-linecap="${item.arrows&&!dash?"butt":"round"}" stroke-linejoin="round"/>`;
+    const body=route?`<path d="${route}" ${attrs}`:view&&period?
+      printLineRuns(shaft,view,Math.max(item.width,1/mm)).map(run=>
+        `<polyline points="${run.points.map(point).join(" ")}" stroke-dashoffset="${coordinate(run.distance%period)}" ${attrs}`).join(""):
+      `<polyline points="${shaft.map(point).join(" ")}" ${attrs}`;
+    return body+
       (heads?`<path d="${heads}" fill="${color}"/>`:(item.arrows?.heads??[]).map(head=>`<polygon points="${head.map(point).join(" ")}" fill="${color}"/>`).join(""));
+  }
+  if(view&&item.chartRole==="guide"&&!route){
+    return printLineRuns(item.points,view,Math.max(item.width,1/mm)).map(run=>
+      `<polyline points="${run.points.map(point).join(" ")}" stroke-dashoffset="${run.distance}" ${style} stroke-linecap="round" stroke-linejoin="round"/>`).join("");
   }
   if(route&&!item.junction)return `<path d="${route}" ${style} fill-rule="evenodd" stroke-linecap="round" stroke-linejoin="round"/>`;
   if(item.segments?.length){
+    if(view&&!item.closed&&item.segments.length>8&&item.segments.every(s=>!s.controls)){
+      const points=[item.segments[0].from,...item.segments.map(s=>s.to)];
+      const d=printLineRuns(points,view,Math.max(item.width,1/mm)).map(run=>"M"+run.points.map(point).join(" ")).join("");
+      return `<path d="${d}" ${style} stroke-linecap="round" stroke-linejoin="round"/>`;
+    }
     const commands=item.segments.map(({to,controls})=>controls?`C ${point(controls.c1)} ${point(controls.c2)} ${point(to)}`:`L ${point(to)}`);
     return `<path d="M ${point(item.segments[0].from)} ${commands.join(" ")}${item.closed?" Z":""}" ${style} fill-rule="evenodd" stroke-linecap="round" stroke-linejoin="round"/>`;
   }
@@ -118,7 +135,12 @@ function paperBox(box:Box,align="center",vertical="middle"){
 const rect=(x:number,y:number,w:number,h:number,attrs="")=>
   `<rect x="${x}" y="${y}" width="${w}" height="${h}" ${attrs}/>`;
 
-function svgInkPath(points:readonly InkPoint[],fill:string,opacity:number){
+function svgInkPath(points:readonly InkPoint[],fill:string,opacity:number,view?:Rect){
+  if(view){
+    const {d,width}=printInkPath(points,view);
+    const paint=width?`fill="none" stroke="${fill}" stroke-width="${width}" stroke-linecap="round" stroke-linejoin="round"`:`fill="${fill}"`;
+    return `<path d="${d}" ${paint} opacity="${opacity}"/>`;
+  }
   const contours:string[]=[];
   for(const [i,p] of points.entries()){
     const r=p.radius,arc=`A ${r} ${r} 0 1 1`;
@@ -129,13 +151,25 @@ function svgInkPath(points:readonly InkPoint[],fill:string,opacity:number){
   return `<path d="${contours.join(" ")}" fill="${fill}" opacity="${opacity}"/>`;
 }
 
-function svgInk({points,color,highlighter,nib}:Extract<Primitive,{kind:"ink"}>,grain:(color:string)=>string){
+function svgInk({points,color,highlighter,nib}:Extract<Primitive,{kind:"ink"}>,grain:(color:string)=>string,view?:Rect){
   const fill=svgText(color);
-  if(!nib||highlighter)return svgInkPath(points,fill,highlighter?.4:1);
-  const strokes=pigment(points,nib).map(layer=>svgInkPath(layer.points,layer.grain?grain(color):fill,layer.opacity));
+  if(!nib||highlighter)return svgInkPath(points,fill,highlighter?.4:1,view);
+  const strokes=pigment(points,nib).map(layer=>svgInkPath(layer.points,layer.grain?grain(color):fill,layer.opacity,view));
   const contours:string[]=[];
+  // Keep the pressure and direction history of every bristle. Collapse
+  // only consecutive vertices entirely on the same side of the clip.
+  let previous=0,tail=0;
   const opacity=inkRibbons(points,nib,{
-    moveTo:(x,y)=>contours.push("M"+point({x,y})),lineTo:(x,y)=>contours.push("L"+point({x,y})),closePath:()=>contours.push("Z")
+    moveTo:(x,y)=>{
+      previous=0;tail=view?inkOutside(view,x,y,.01):0;contours.push("M"+point({x,y}));
+    },
+    lineTo:(x,y)=>{
+      const code=view?inkOutside(view,x,y,.01):0;
+      if(previous&tail&code)contours.pop();
+      else previous=tail;
+      tail=code;contours.push("L"+point({x,y}));
+    },
+    closePath:()=>contours.push("Z")
   });
   if(opacity)strokes.push(`<path d="${contours.join("")}" fill="${fill}" opacity="${opacity}"/>`);
   return strokes.join("");
@@ -190,7 +224,7 @@ function svgCard({box,layout,mark,bullet}:Extract<PaintedItem,{kind:"cardText"}>
   return `<g color="${svgText(ink??cardInk(box,"light"))}" fill="currentColor" text-anchor="start">${parts.join("")}</g>`;
 }
 
-function svgTextBlock(item:Extract<PaintedItem,{kind:"textBlock"}>,context:CanvasRenderingContext2D,pen?:DrawingPen,print=false){
+function svgTextBlock(item:Extract<PaintedItem,{kind:"textBlock"}>,context:CanvasRenderingContext2D,pen?:DrawingPen,print=false,view?:Rect,mm=1){
   const {box:{width,height},textAlign,fontSize,lines,background,clip}=item;
   const font=letteredFont(standaloneFont(fontSize*(item.letterScale??1),item),lettering(pen,item.fontFamily,item.face)),x=textAlign==="right"?width:textAlign==="center"?width/2:0;
   context.font=font;
@@ -198,7 +232,13 @@ function svgTextBlock(item:Extract<PaintedItem,{kind:"textBlock"}>,context:Canva
   const baseline=(step+(metrics.fontBoundingBoxAscent??fontSize*.8)-(metrics.fontBoundingBoxDescent??fontSize*.2))/2;
   const decoration=[item.strike&&"line-through",item.underline&&"underline"].filter(Boolean).join(" ")||"none";
   const runs:string[]=[];
-  for(let i=0;i<lines.length&&(!clip||i*step<height);i++){
+  // Small type uses the bounding box of the entire block for enhancement.
+  // Preserve that measurement even when only part of it is printed.
+  const visible=view&&lines.length>8&&fontSize*(item.letterScale??1)*mm*72/25.4>=smallTypePt?
+    printRows(item.box,view):undefined;
+  const first=visible?Math.max(0,Math.floor(visible.top/step)-2):0;
+  const end=visible?Math.min(lines.length,Math.ceil(visible.bottom/step)+2):lines.length;
+  for(let i=first;i<end&&(!clip||i*step<height);i++){
     const row=lines[i],text=row.endsWith(" ")&&context.measureText(row).width>width?row.trimEnd():row;
     const fit=width>=fontSize&&context.measureText(text).width>width?` textLength="${width}" lengthAdjust="spacingAndGlyphs"`:"";
     runs.push(`<tspan x="${x}" y="${i*step+baseline}"${fit}>${svgText(text)}</tspan>`);
@@ -259,8 +299,9 @@ export function renderSceneSvg(scene:Scene,title:string,x:number,y:number,width:
   const markup:string[]=[],defs:string[]=[],labels=new NodeLabelPainter(),images=new Map<string,string>();
   // A crop overview can span millions of world units at a nominal scale.
   // Bound its hatch density without changing the physical scale of paper tiles.
+  const tile=sheet?{min:{x,y},max:{x:x+width,y:y+height}}:undefined;
   const hatchMm=sheet?Math.min(sheet.mmPerUnit,1200/Math.max(width,height)):0;
-  const pencils=new Map<string,string>();
+  const pencils=new Map<string,string>(),clips=new Map<string,string>();
   function grain(color:string){
     // Print the pressure layers as paths. A tiled screen texture causes
     // Chromium to embed a page-sized, low-resolution bitmap in the PDF.
@@ -282,6 +323,7 @@ export function renderSceneSvg(scene:Scene,title:string,x:number,y:number,width:
     const colors=group.drawing?palette:undefined;
     if(colors)paper=colors.paper;
     const placement=topicPlacement(group),matrix=placement?.origin.transform?.matrix;
+    const view=matrix?undefined:tile;
     if(matrix)markup.push(`<g transform="matrix(${matrix.join(" ")})">`);
     for(const source of sheet?sheet.items(group):matrix?placement!.local.items:group.items){
     if(sheet&&source.editorOnly)continue;
@@ -294,7 +336,7 @@ export function renderSceneSvg(scene:Scene,title:string,x:number,y:number,width:
       const variant=style?penVariant(group.id):0;
       const heads=style?.heads;
       markup.push(svgPath(item,style?pathData(p=>style.line(p,item,variant)):undefined,
-        heads&&item.arrows?pathData(p=>heads(p,item,variant)):undefined));
+        heads&&item.arrows?pathData(p=>heads(p,item,variant)):undefined,view,sheet?.mmPerUnit));
     }
     else if(item.kind==="nodeLabel"){
       const {box,fontSize,weight}=item,cx=box.at.x+box.width/2,cy=box.at.y+box.height/2;
@@ -308,7 +350,7 @@ export function renderSceneSvg(scene:Scene,title:string,x:number,y:number,width:
       markup.push(`<text${limit} x="${coordinate(item.at.x)}" y="${coordinate(item.at.y)}" text-anchor="${anchor[item.align]}" dominant-baseline="central" `+
         `fill="${svgText(item.color)}" font-size="${coordinate(item.size)}" font-weight="${item.weight}"${svgFamily(item.fontFamily,lettering(style,item.fontFamily))}>${svgText(item.text)}</text>`);
     }else if(item.kind==="ink"){
-      markup.push(svgInk(item,grain));
+      markup.push(svgInk(item,grain,view));
       if(sheet&&role==="highlight"){
         const dashes:string[]=[];
         highlightDashes(item.points,{min:{x,y},max:{x:x+width,y:y+height}},hatchMm,(a,b,step)=>{
@@ -333,10 +375,16 @@ export function renderSceneSvg(scene:Scene,title:string,x:number,y:number,width:
       }
       markup.push(rotate(box,`<use href="#${id}" transform="translate(${point(box.at)}) scale(${box.width} ${box.height})"/>`));
     }else{
-      const {box}=item,id=(sheet?.prefix??"")+"clip-"+defs.length,clip=item.kind==="cardText"||item.clip;
-      if(clip)defs.push(`<clipPath id="${id}">${rect(0,0,box.width,box.height)}</clipPath>`);
+      const {box}=item,clip=item.kind==="cardText"||item.clip;
+      const key=box.width+" "+box.height;
+      let id=sheet?clips.get(key):undefined;
+      if(clip&&!id){
+        id=(sheet?.prefix??"")+"clip-"+defs.length;
+        defs.push(`<clipPath id="${id}">${rect(0,0,box.width,box.height)}</clipPath>`);
+        if(sheet)clips.set(key,id);
+      }
       // The grid has already painted the entire cell, including its print marker.
-      const content=item.kind==="cardText"?svgCard(item,context,style,colors?.ink,!!sheet):svgTextBlock(item,context,style,!!sheet);
+      const content=item.kind==="cardText"?svgCard(item,context,style,colors?.ink,!!sheet):svgTextBlock(item,context,style,!!sheet,view,sheet?.mmPerUnit);
       markup.push(rotate(box,`<g transform="translate(${point(box.at)})"${clip?` clip-path="url(#${id})"`:""}>${content}</g>`));
     }
     if(role)markup.push("</g>");

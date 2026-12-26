@@ -721,11 +721,24 @@ def svg_image(page, styled=False):
 
 def pictures(page):
     load(page, "M5AE-Image-Cache")
+    page.evaluate("""() => {
+        const encode = HTMLCanvasElement.prototype.toBlob;
+        window.photoEncodes = 0;
+        HTMLCanvasElement.prototype.toBlob = function(...args) {
+            if (this.width === 1500 && this.height === 1000) window.photoEncodes++;
+            return encode.apply(this, args);
+        };
+    }""")
     page.keyboard.press("Control+p")
     for mode in ("color", "mono"):
         page.click(f"#print-style [value={mode}]")
         pdf(page, "pictures-"+mode, 1, images=45, pixels=(1500, 1000), mono=mode=="mono", vectors=False)
         assert page.locator("#print-pages image").evaluate_all("els=>new Set(els.map(el=>el.getAttribute('href'))).size") == 22
+    assert page.evaluate("photoEncodes") == 22
+    for mode in ("color", "mono"):
+        page.click(f"#print-style [value={mode}]")
+        ready(page)
+    assert page.evaluate("photoEncodes") == 22
 
 
 def placement(page):
@@ -1059,6 +1072,59 @@ def highlights(page):
         assert not doc[0].get_images()
 
 
+def pressure_outline(page):
+    # Compare the browser's actual nonzero winding to the editor's continuous
+    # ink sweep. Include a U-turn, a nested disk and off-sheet re-entry.
+    code = """
+        import {hitInk} from './features/ink.ts';
+        import {printInkPath} from './renderers/print-ink.ts';
+        const points = [[-25,3,6],[24,43,3],[46,21,8],[24,43,3],[24,43,9],
+                        [70,58,2],[88,18,7],[9,11,3],[46,21,8]].map(([x,y,radius])=>({x,y,radius}));
+        const {d} = printInkPath(points, {min:{x:0,y:0},max:{x:60,y:60}});
+        const inner = points.map(p=>({...p,radius:p.radius-.05})), tests = [];
+        for(let y=.5;y<60;y++) for(let x=.5;x<60;x++){
+            const full = hitInk(points,{x,y},.05);
+            if(full === hitInk(inner,{x,y})) tests.push([x,y,full]);
+        }
+        console.log(JSON.stringify({d,tests}));
+    """
+    sample = json.loads(run(["node", "--input-type=module", "-e", code], cwd=ROOT, stdout=PIPE, check=True).stdout)
+    assert len(sample["tests"]) > 3000
+    mismatch = page.evaluate("""({d, tests}) => {
+        const ctx = document.createElement("canvas").getContext("2d"), path = new Path2D(d);
+        return tests.find(([x,y,hit]) => ctx.isPointInPath(path,x,y) !== hit);
+    }""", sample)
+    assert mismatch is None, mismatch
+
+
+def poster_paths(page):
+    pressure_outline(page)
+    # The first 12 sheets cross a very long dashed connector, ink and a
+    # document whose other rows are several pages below the current band.
+    objects = [
+        dict(id="wire",kind="connector",linePattern="dashed",routing="straight",strokeWidth=2,
+             **{"from":dict(kind="free",point=dict(x=0,y=450)),
+                "to":dict(kind="free",point=dict(x=48000,y=510))}),
+        dict(id="doc",kind="shape",at=dict(x=0,y=0),width=530,height=18000,
+             content=dict(kind="markdown",fontSize=16),
+             label="\n".join(f"**Row{i}** details" for i in range(500))),
+        dict(id="pen",kind="ink",brushVersion=1,baseWidth=6,color="#345699",
+             at=dict(x=0,y=590),samples=[[j*4,round(20*math.sin(j*.08)),.5] for j in range(1600)]),
+    ]
+    large(page, objects)
+    assert page.locator("#print-pages [data-paper-row]").count() < 60
+    assert "Row0" in page.inner_text("#print-pages") and "Row499" not in page.inner_text("#print-pages")
+    for mode in ("color", "mono"):
+        page.click(f"#print-style [value={mode}]")
+        name = "poster-paths-"+mode
+        pdf(page,name,12,mono=mode=="mono",vectors=False)
+        with pymupdf.open(OUT / (name+".pdf")) as doc:
+            assert sum(len(s.read_contents()) for s in doc) < 2_000_000
+            for sheet in doc:
+                assert not sheet.get_images()
+                assert min(sheet.get_pixmap(colorspace=pymupdf.csGRAY).samples)<200
+
+
 def timer_state(page):
     load(page, dict(format="mg-canvas.project",version=3,id="round",objects=[
         dict(id="clock",kind="timer",at=dict(x=0,y=0),seconds=300,audible=False),
@@ -1269,7 +1335,7 @@ if __name__ == "__main__":
                 for case in (architecture, sparse, dense, diagonal, viewport, huge_crop, crop_navigation, cell_marks, rotated_table,
                              rotated_image, partial(rotated_image, with_label=True), transparent,
                              mixed, direct_image, pictures, placement, detail_samples, controls, control_styles, readable_tiles, seam_type,
-                             object_contrast, highlights, timer_state, agenda, partial(agenda, calendar=True), svg_image, partial(svg_image, styled=True)):
+                             object_contrast, highlights, poster_paths, timer_state, agenda, partial(agenda, calendar=True), svg_image, partial(svg_image, styled=True)):
                     with browser.new_context(viewport=VIEWPORT) as context:
                         exercise(context, address, case)
                 with browser.new_context(viewport=VIEWPORT) as context:

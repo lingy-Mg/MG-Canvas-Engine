@@ -114,9 +114,12 @@ async function snapshot(blob:Blob,mono:boolean,signal:AbortSignal,size?:{width:n
       let last=performance.now();
       for(let y=0;y<h;y+=128){
         const strip=ctx.getImageData(0,y,w,Math.min(128,h-y)),p=strip.data;
-        for(let i=0;i<p.length;i+=4){
-          const light=printLightness(p[i],p[i+1],p[i+2]),index=i/4;
-          p[i]=p[i+1]=p[i+2]=printDot(light,index%w,y+Math.floor(index/w));
+        for(let row=0,i=0;row<strip.height;row++){
+          for(let x=0;x<w;x++,i+=4){
+            if(!p[i+3])continue;
+            const light=printLightness(p[i],p[i+1],p[i+2]);
+            p[i]=p[i+1]=p[i+2]=printDot(light,x,y+row);
+          }
         }
         ctx.putImageData(strip,0,y);
         if(performance.now()-last>12){
@@ -134,12 +137,37 @@ async function snapshot(blob:Blob,mono:boolean,signal:AbortSignal,size?:{width:n
   }
 }
 
+// A single preview may revisit the same image on successive pages, or
+// switch color modes repeatedly. Retain only encoded, size-specific PNGs.
+// Object URLs, decoded surfaces and the pixel budget still belong to a batch.
+export class PrintSnapshots{
+  private entries=new Map<string,Blob>();
+  private bytes=0;
+  async get(id:string,blob:Blob,mono:boolean,signal:AbortSignal,size?:{width:number;height:number}){
+    const key=(size?size.width+"x"+size.height+":":"")+id;
+    const cached=this.entries.get(key);
+    if(cached)return cached;
+    const image=await snapshot(blob,mono,signal,size);
+    signal.throwIfAborted();
+    const limit=16*1024*1024;
+    if(image.size<=limit){
+      while(this.bytes+image.size>limit){
+        const [old,value]=this.entries.entries().next().value!;
+        this.entries.delete(old);this.bytes-=value.size;
+      }
+      this.entries.set(key,image);this.bytes+=image.size;
+    }
+    return image;
+  }
+}
+
 export class PrintImages{
   private resources=new Map<string,Resource>();
   private pixels=0;
   private previousUrls:string[]=[];
   private read:ReadPrintAsset;
-  constructor(read:ReadPrintAsset){this.read=read;}
+  private snapshots:PrintSnapshots;
+  constructor(read:ReadPrintAsset,snapshots=new PrintSnapshots()){this.read=read;this.snapshots=snapshots;}
   async get(id:string,mono:boolean,signal:AbortSignal,widthMm:number,heightMm:number):Promise<Resource>{
     const key=(mono?"mono:":"color:")+id,cached=this.resources.get(key);
     // A styled SVG may be reused as both a thumbnail and a large diagram.
@@ -167,12 +195,12 @@ export class PrintImages{
           sampleScale=scaleFor(w,h);
           const size={width:Math.ceil(w*sampleScale),height:Math.ceil(h*sampleScale)};
           reserve(size.width*size.height);
-          blob=await snapshot(blob,true,signal,size);
+          blob=await this.snapshots.get(key,blob,true,signal,size);
         }
       }
     }else{
       reserve(meta.pixelWidth*meta.pixelHeight);
-      if(mono||inspectImage(bytes).animated)blob=await snapshot(blob,mono,signal);
+      if(mono||inspectImage(bytes).animated)blob=await this.snapshots.get(key,blob,mono,signal);
     }
     signal.throwIfAborted();
     if(cached)this.previousUrls.push(cached.url);

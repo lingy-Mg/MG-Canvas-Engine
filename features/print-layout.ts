@@ -1,4 +1,4 @@
-import {boxIntersectsRect,shapeOutlinePoints,type Box,type Point,type Rect} from "../core/geometry.ts";
+import {boxIntersectsRect,shapeOutlinePoints,worldToLocal,type Box,type Point,type Rect} from "../core/geometry.ts";
 
 // World coordinates in, physical millimetres out.
 export const printBatchSize=12;
@@ -18,6 +18,39 @@ function interval(a:number,b:number,min:number,max:number){
   if(a===b)return [0,1];
   const u=(min-a)/(b-a),v=(max-a)/(b-a);
   return [Math.max(0,Math.min(u,v)),Math.min(1,Math.max(u,v))];
+}
+
+// A clip on the SVG alone does not keep Chromium from writing every dash
+// of a poster-length line on every page. Keep joins inside the margin and
+// the distance from the original start, including the invisible segments.
+export function printLineRuns(points:readonly Point[],{min,max}:Rect,pad:number){
+  type Run={points:Point[];distance:number};
+  const runs:Run[]=[];
+  let run:Run|undefined,distance=0;
+  for(let i=1;i<points.length;i++){
+    const a=points[i-1],b=points[i],dx=b.x-a.x,dy=b.y-a.y,length=Math.hypot(dx,dy);
+    const x=interval(a.x,b.x,min.x-pad,max.x+pad);
+    const y=interval(a.y,b.y,min.y-pad,max.y+pad);
+    const from=x&&y?Math.max(x[0],y[0]):1,to=x&&y?Math.min(x[1],y[1]):0;
+    if(from<=to){
+      if(!run){
+        run={distance:distance+from*length,points:[from?{x:a.x+from*dx,y:a.y+from*dy}:a]};
+        runs.push(run);
+      }
+      run.points.push(to===1?b:{x:a.x+to*dx,y:a.y+to*dy});
+    }
+    if(to<1)run=undefined;
+    distance+=length;
+  }
+  return runs;
+}
+
+// A rotated document can enter the tile from any corner. Return local
+// vertical bounds without changing its line breaks or its original origin.
+export function printRows(box:Box,{min,max}:Rect){
+  if(!box.rotation)return {top:min.y-box.at.y,bottom:max.y-box.at.y};
+  const ys=[min,max,{x:min.x,y:max.y},{x:max.x,y:min.y}].map(p=>worldToLocal(p,box).y);
+  return {top:Math.min(...ys),bottom:Math.max(...ys)};
 }
 
 // Project the portion of the box inside a strip. Extrema lie on clipped

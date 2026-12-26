@@ -6,6 +6,7 @@ import {wheelIntent} from "./canvas-navigation.ts";
 import {wheelZoomFactor} from "../session/navigation.ts";
 import {fitPaperType,paperTypeSizes} from "./print-paper.ts";
 import {readablePercent,smallTypePt} from "../features/print-detail.ts";
+import {PrintSnapshots} from "./print-images.ts";
 import {PrintArtwork,paddedBounds,inRegion,printExtents,type PrintSource} from "./print-artwork.ts";
 
 const sheets=(n:number)=>n+(englishMode&&n===1?" sheet":tr(" 页"));
@@ -21,7 +22,7 @@ export function mountPrintPreview(root:HTMLDialogElement,source:PrintSource){
   const enhance=$<HTMLInputElement>("enhance");
   const whole=paddedBounds(source.all),selected=paddedBounds(source.selection);
   const lifetime=new AbortController(),{signal}=lifetime;
-  const rule=new CSSStyleSheet();
+  const rule=new CSSStyleSheet(),snapshots=new PrintSnapshots();
   let scope=selected?"selected":"all",mode="fit",zoom=1,region:Rect|undefined,mono=false;
   let plan:ReturnType<typeof printPlan>,start=0,end=0,columns=1,rows=1;
   let render:AbortController|undefined,art:PrintArtwork|undefined,ready=false,printing=false,images=false;
@@ -152,7 +153,7 @@ export function mountPrintPreview(root:HTMLDialogElement,source:PrintSource){
   function refresh(offset=0,change:"layout"|"batch"|"style"="layout",direct=false){
     render?.abort();art?.release();
     const job=render=new AbortController();
-    const current=art=new PrintArtwork(source);
+    const current=art=new PrintArtwork(source,snapshots);
     if(change==="layout")choices.clear();
     if(change!=="style"){scroll=[0,0];zoom=1;}
     else if(ready)scroll=[stage.scrollLeft,stage.scrollTop];

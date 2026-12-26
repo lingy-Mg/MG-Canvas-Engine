@@ -192,7 +192,8 @@
    bristles inside it would only duplicate paths in the PDF. */
 :is(#print-pages,#print-source).mono [data-paper-role=ink] > path:first-child {opacity:1;fill:black}
 :is(#print-pages,#print-source).mono [data-paper-role=ink] > path ~ path {display:none}
-:is(#print-pages,#print-source).mono [data-paper-role=highlight] > .paper-ink {display:none}
+:is(#print-pages,#print-source).mono [data-paper-role=ink] > path:first-child[stroke] {fill:none}
+:is(#print-pages,#print-source).mono [data-paper-role=highlight] > path:first-child {display:none}
 :is(#print-pages,#print-source).mono .paper-hatch {display:inline;stroke:black;fill:none}
 :is(#print-pages,#print-source).mono :is([data-paper-role=guide],[data-paper-role=disabled]) .paper-stroke {stroke-dasharray:var(--guide-dash);stroke-linecap:butt}
 :is(#print-pages,#print-source).mono .paper-track {stroke-dasharray:var(--track-dash);stroke-linecap:butt}

@@ -3,14 +3,14 @@ import {groupBounds,pathBounds,type DrawGroup,type Primitive,type Scene} from ".
 import {connectorLabelBounds} from "../scene/connector-labels.ts";
 import {connectorArrows} from "../scene/connector-arrows.ts";
 import {minimumLineMm,paperStroke} from "../features/print-detail.ts";
-import type {PrintExtent} from "../features/print-layout.ts";
+import {printRows,type PrintExtent} from "../features/print-layout.ts";
 import {drawingTheme} from "../renderers/drawing-theme.ts";
 import {localRect,topicPlacement} from "../scene/topic-placement.ts";
 import {tablePrimitives} from "../scene/table-layout.ts";
 import {TopicViewport} from "../renderers/canvas2d/topic-viewport.ts";
 import {renderSceneSvg} from "../renderers/mindmap-svg.ts";
 import {preparePaper} from "./print-paper.ts";
-import {PrintImages,type ReadPrintAsset} from "./print-images.ts";
+import {PrintImages,type PrintSnapshots,type ReadPrintAsset} from "./print-images.ts";
 import {tr} from "./i18n.ts";
 
 export type PrintSource={
@@ -41,9 +41,33 @@ export function paperPath(line:Line,mm:number):Line{
 
 export function paperPrimitive(item:Primitive,mm:number):Primitive{
   if(item.kind==="path")return paperPath(item,mm);
-  // Ink is a filled pressure envelope, not an SVG stroke.
+  // Compensate the contact radii once, before generating the stroke or filled outline.
   if(item.kind==="ink")return {...item,points:item.points.map(p=>({...p,radius:paperStroke(2*p.radius,mm)/2}))};
   return item;
+}
+
+// Layout belongs to the complete document. Keep the full row and its
+// neighbours for type fitting, including inline formulas sharing a baseline.
+function paperCard(item:Extract<Primitive,{kind:"cardText"}>,view:Rect){
+  const {layout,box}=item,{glyphs}=layout;
+  if(glyphs.length<8)return item;
+  const {top,bottom}=printRows(box,view);
+  if(top<=0&&bottom>=box.height)return item;
+  let first=glyphs.length,last=-1;
+  for(const [i,g] of glyphs.entries()){
+    const pad=g.size*2+(g.formula?g.formula.height*g.width/g.formula.width:0);
+    if(g.baseline+pad>=top&&g.baseline-pad<=bottom){
+      first=Math.min(first,i);last=i;
+    }
+  }
+  if(last>=0)for(let i=0;i<2;i++){
+    const a=glyphs[first].baseline,b=glyphs[last].baseline;
+    while(first>0&&glyphs[first-1].baseline===a)first--;
+    while(last+1<glyphs.length&&glyphs[last+1].baseline===b)last++;
+    if(i===0){first=Math.max(0,first-1);last=Math.min(glyphs.length-1,last+1);}
+  }
+  const bands=layout.bands.filter(b=>b.y+b.height+2>=top&&b.y-2<=bottom);
+  return {...item,layout:{...layout,glyphs:glyphs.slice(first,last+1),bands}};
 }
 
 // Long diagonal and elbow connectors can cover millions of empty tiles with
@@ -61,8 +85,27 @@ export function* printExtents(groups:Scene,theme:string,mmPerUnit:number,enhance
       }else yield group;
       continue;
     }
-    if(!group.drawing&&!group.section&&group.items[0]?.kind==="image"){
-      yield {box:group.items[0].box};continue;
+    if(!group.drawing&&!group.section){
+      const first=group.items[0];
+      if(first?.kind==="image"){yield {box:first.box};continue;}
+      if(first?.kind==="ink"){
+        let last=first.points[0];
+        for(const point of first.points){
+          const radius=Math.max(last.radius,point.radius);
+          const pad=enhance?paperStroke(2*radius,mmPerUnit)/2:radius;
+          yield {from:last,to:point,pad};
+          last=point;
+        }
+        continue;
+      }
+    }
+    if(!pen&&group.drawing==="path"){
+      const line=group.items[0];
+      if(line?.kind==="path"&&!line.closed&&line.segments?.length&&line.segments.every(s=>!s.controls)){
+        const width=enhance?paperPath(line,mmPerUnit).width:line.width;
+        for(const {from,to} of line.segments)yield {from,to,pad:Math.max(width/2,.125/mmPerUnit)};
+        continue;
+      }
     }
     if(pen||group.drawing!=="connector"){yield group;continue;}
     const source=group.items[0];
@@ -82,7 +125,7 @@ export class PrintArtwork{
   private images:PrintImages;
   private source:PrintSource;
   private remaining=80000;
-  constructor(source:PrintSource){this.source=source;this.images=new PrintImages(source.asset);}
+  constructor(source:PrintSource,snapshots?:PrintSnapshots){this.source=source;this.images=new PrintImages(source.asset,snapshots);}
   release(){this.images.release();}
   private items(group:DrawGroup,clip:Rect){
     const origin=topicPlacement(group),local=origin?.origin.transform?origin:undefined;
@@ -92,9 +135,9 @@ export class PrintArtwork{
     if(g.topicCount)return this.topics.items(g,area);
     // A nearby caption or other object can make this a printable sheet even
     // when the image itself misses the clip. Don't decode it or count its PPI.
-    if(g.items.some(item=>item.kind==="image"&&!boxIntersectsRect(item.box,area)))
-      return g.items.filter(item=>item.kind!=="image"||boxIntersectsRect(item.box,area));
-    return g.items;
+    if(!g.items.some(item=>item.kind==="image"||item.kind==="cardText"))return g.items;
+    return g.items.filter(item=>item.kind!=="image"||boxIntersectsRect(item.box,area))
+      .map(item=>item.kind==="cardText"?paperCard(item,area):item);
   }
   async render(groups:Scene,clip:Rect,prefix:string,mmPerUnit:number,mono:boolean,signal:AbortSignal,enhance=false){
     const byGroup=new Map<DrawGroup,readonly Primitive[]>(),urls=new Map<string,string>();

@@ -54,6 +54,12 @@ export function preparePaper(svg:SVGSVGElement,mmPerUnit:number,enhance=false){
     if(stroke==="transparent")el.setAttribute("stroke","none");
     const mm=mmPerUnit*localScale(el);
     const role=el.dataset.paperRole??el.parentElement?.dataset.paperRole;
+    // Pressure compensation was applied to the ink contact radii before
+    // deriving the pigment layers. Preserve the relative widths of the layers.
+    if((role==="ink"||role==="highlight")&&visible(stroke)){
+      el.classList.add("paper-stroke");
+      continue;
+    }
     // A calendar separator is a filled sliver. A progress value is a solid
     // bar. Turning either into an outlined card would erase its meaning.
     if((role==="value"||role==="grid")&&visible(fill)){
