@@ -77,10 +77,14 @@ node --test tests/diagram-skill.test.ts tests/ai-cli.test.ts tests/canvas-tools.
 
 ## 怎么选验证
 
+默认用 `npm test` 跑 `tests/core.test.ts`，检查文档、编辑历史和画布坐标。需要前端构建时直接用 `npm run verify`，它已包含基础测试、构建和打包一致性检查。仅打包或更新本机时，按[本地打包步骤](Releasing.md#版本号与本地打包)核对公告、版本和安装结果。
+
+下表供按改动选择专项检查。只有用户明确要求完整回归时，才手动运行 `npm run test:full`（全部 Node 用例）或 `npm run verify:full`（语法、全部 Node 用例、前端构建、打包一致性检查、Obsidian 编译打包和界面冒烟）。
+
 | 改动范围 | 验证路径 |
 | --- | --- |
 | 文档或技能 | 查相对链接和锚点，执行涉及的示例。技能测试检查操作目录、实时输入、工程重开、独立分发和资源引用 |
-| 纯逻辑或事务 | 先跑上表对应 `node --test tests/文件名.test.ts`。影响广时跑 `npm test`。关注失败前后的文档、选择、资源、历史与代次 |
+| 纯逻辑或事务 | 用 `node --test tests/文件名.test.ts` 验证改动涉及的行为。关注失败前后的文档、选择、资源、历史与代次 |
 | 工作台和前端 | `npm run build` 后按需跑 `npm run check:ui-smoke`、`check:storage-smoke`、`check:clipboard-smoke` 或 `check:atomic`。语言、窄窗、轻量与专业都可能改变入口 |
 | 控件和素材库 | 构建后执行 `python -X utf8 scripts/check-components-browser.py` 验证控件联动、甘特图、离线编辑和重开。执行 `python -X utf8 scripts/check-component-catalog.py` 验证专业模式侧栏、模拟安卓横条、项目及全局素材拖放 |
 | 空闲与后台 | 构建后运行 `python -X utf8 scripts/bench-workspace-idle.py --check`，检查空板、轻量和专业模式、关闭编程、打开组件库和切回普通图。可加 `--seconds 65` 跨过一分钟。隐藏状态由脚本模拟，保留浏览器执行回调的能力。分别看应用的定时器、绘制与 Chrome 进程 CPU 时间。原生窗口最小化另测宿主和 WebView2 子进程。文件监听与恢复的单测见 `tests/desktop-project-watch.test.ts` 和 `tests/viewport-lifecycle.test.ts` |
@@ -88,7 +92,6 @@ node --test tests/diagram-skill.test.ts tests/ai-cli.test.ts tests/canvas-tools.
 | AI 与网页 | 构建后运行 `python -X utf8 scripts/check-ai-browser.py`。按需加 `--png --arrange` 或单独用 `--runtime`。页面工具见 `scripts/check-canvas-tools-browser.py`，[更多检查](AI-Sessions.md#复测) |
 | 打印 | 构建后用 `python -X utf8 scripts/print-preview/check.py` 验证 Chrome 和 PDF，需要 Playwright 与 PyMuPDF。实体打印机另验 |
 | 桌面前端与任务拖放 | `npm run desktop:assets` 后运行 `npm run check:desktop` 或 `python -X utf8 scripts/check-task-links-browser.py`。Chrome 模拟宿主不能证明 WebView2 或原生命令正常 |
-| 全项目 | `npm run verify` 依次做语法、Node 回归、Web 构建、包检查、Obsidian 编译打包和界面冒烟。插件完整验证另跑 `npm run obsidian:verify` |
 | 原生命令、设备或交付 | 查看[设备验收](Device-Testing.md)、[安卓](Android.md)及[发版手册](Releasing.md)。只有 Windows 交付打包才按约定提版本和归档。普通开发不发布 |
 
 长期样例在 `docs/fixtures/`，Node 共用数据在 `tests/fixtures/`。一次性文件放系统临时目录，需留存的截图与报告放 `dist/qa/主题/`。提交前按[公告和 Git 约定](../AGENTS.md#ai-维护软件内公告)核对待发布条目、差异与暂存范围。交接说明修改了什么、如何验证、未覆盖的平台和本地短提交号。

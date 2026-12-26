@@ -91,10 +91,14 @@ The React entry point is `app/main.tsx`. The browser, CLI exports and Tauri desk
 
 ## Verification and cleanup
 
+Daily checks use the basic suite. For a local Windows build, follow the [packaging steps](docs/Releasing.md#版本号与本地打包). After updating, run `mgcanvas.exe self-test` from the installation folder. Run full regressions manually when needed.
+
 | Command | What it checks |
 | --- | --- |
-| `npm test` | Node regressions for older project files, edit transactions, undo and clipboard operations |
-| `npm run verify` | Syntax, Node regressions, the build, bundle consistency and browser UI smoke tests |
+| `npm test` | Document round trips and validation, editing, undo and redo, canvas coordinates and zoom |
+| `npm run verify` | Basic tests, frontend build and bundle consistency |
+| `npm run test:full` | All Node regression tests, run manually |
+| `npm run verify:full` | Manual check of syntax, all Node tests, frontend build, bundle consistency, Obsidian build and browser UI smoke tests |
 | `npm run check:storage-smoke` | Browser autosave, conflicts and recovery after building |
 | `npm run desktop:assets`, then `npm run check:desktop` | Builds desktop assets and checks them in Chrome with Tauri's content security policy |
 | `npm run clean` | Clears `dist/`, test reports and Python caches. Add `-- --native` to also clear Rust build output and generated Tauri schemas |

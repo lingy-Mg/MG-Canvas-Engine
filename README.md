@@ -114,10 +114,14 @@ React 入口为 `app/main.tsx`。浏览器、CLI 导出和 Tauri 桌面前端共
 
 ## 验证与清理
 
+日常开发默认只做基础检查。仅打包 Windows 版时，按[本地打包步骤](docs/Releasing.md#版本号与本地打包)核对版本并构建。更新本机后运行安装目录里的 `mgcanvas.exe self-test`。完整回归需手动启动。
+
 | 命令 | 用途 |
 | --- | --- |
-| `npm test` | 运行 Node 回归，包含旧工程读取、编辑事务、撤销和剪贴板 |
-| `npm run verify` | 运行语法检查、Node 回归、构建、打包一致性检查和浏览器界面冒烟 |
+| `npm test` | 基础测试，检查文档读写与校验、编辑与撤销重做、画布坐标和缩放 |
+| `npm run verify` | 运行基础测试、前端构建和打包一致性检查 |
+| `npm run test:full` | 手动运行全部 Node 回归 |
+| `npm run verify:full` | 手动运行语法检查、全部 Node 回归、前端构建、打包一致性检查、Obsidian 编译打包和浏览器界面冒烟 |
 | `npm run check:storage-smoke` | 构建后验证浏览器自动保存、冲突与恢复 |
 | `npm run desktop:assets`、`npm run check:desktop` | 生成桌面前端并在 Chrome 中按 Tauri 的内容安全策略验证 |
 | `npm run clean` | 清空 `dist/`、测试报告和 Python 缓存。加 `-- --native` 可一并清理 Rust 构建缓存与 Tauri 生成的 schema |

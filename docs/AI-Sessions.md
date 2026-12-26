@@ -190,13 +190,9 @@ node scripts/mgcanvas.mjs set-layer --session $session --id flow-submit --rev $l
 
 ## 复测
 
+日常检查用 `npm run verify`。需要完整复测时，手动运行 `npm run verify:full`，再按需要选择下列专项检查。
+
 ```powershell
-npm run check:syntax
-npm test
-npm run build
-npm run check:bundle
-npm run obsidian:bundle
-npm run check:ui-smoke
 npm run check:storage-smoke
 npm run check:clipboard-smoke
 python scripts/check-ai-browser.py

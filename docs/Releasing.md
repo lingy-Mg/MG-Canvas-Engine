@@ -42,9 +42,12 @@ gh secret set ANDROID_KEYSTORE_PASSWORD --repo $repo
 每次交付打包都先使用一个更高且未交付过的版本号。本地试用包、便携包、单独交付的桌面 EXE 和正式安装包都适用。默认递增补丁号，例如 `0.2.0` 到 `0.2.1`。同一次交付的安装包和便携包共用一个版本号。
 
 1. 更新 `src-tauri/Cargo.toml` 的 `[package].version` 和 `Cargo.lock` 中 `mg-canvas-desktop` 的锁定版本。各平台 Tauri 配置沿用 Cargo 版本。Android 版本码按 `主版本 × 1000000 + 次版本 × 1000 + 补丁号` 计算，主版本小于 2100，次版本和补丁号均小于 1000。
-2. 按下节归档软件内公告，核对版本号。
+2. [归档软件内公告](#归档软件内公告)，用 `node scripts/publish.mjs --check-version X.Y.Z` 核对版本号。
 3. 从更新后的源码执行 `npm run desktop:build`。若本地试用窗口占用目标 EXE，核对可执行文件的完整路径后正常关闭该构建目录的开发版窗口。遇到保存提示时先保留编辑内容，不强制结束进程。便携包使用同次构建生成的桌面和 CLI 程序。
 4. 在包名里带上新版本号。检查安装包和桌面 EXE 的 Windows 文件属性，以及 `mgcanvas.exe --version`，确认三者都显示新版本。
+5. 如需更新本机，沿用原安装目录，核对安装记录和已安装程序的版本，再从该目录运行 [`mgcanvas.exe self-test`](Device-Testing.md#安装版后台自检)。
+
+以上是本地打包和更新的默认检查。桌面构建已生成所需的前端资源。无需额外执行 `npm run verify`、浏览器、插件或 Rust 测试。下列专项检查按改动选用，完整回归仅在明确要求时手动运行。
 
 从 0.2.17 起，对外交付文件名为 `Map-It-Out-X.Y.Z-windows-x64-setup.exe`，系统显示名为「图个明白 · Map It Out」。在干净的 Windows 测试账户中，给 `scripts/check-installed-desktop.ps1` 同时传入 `-PreviousInstaller` 和 `-Installer` 可验证旧安装目录、唯一卸载记录、文件关联和版本。
 
@@ -52,7 +55,7 @@ gh secret set ANDROID_KEYSTORE_PASSWORD --repo $repo
 
 界面颜色和状态遵循 [品牌与界面设计规范](Design.md)。更新母版后，在已安装 Pillow 的 Windows 环境运行 `python scripts/generate-brand-assets.py`，同步生成工作台和浏览器共用的 `app/brand-icon.png`、Windows 多尺寸 ICO、PNG、安装向导位图、Android 各密度启动图标与中英文首页横幅。运行 `python scripts/generate-brand-assets.py --check` 核对资源。重新构建后，复查明暗两种主题、Android 圆形遮罩、README 中的工作台和大纲截图，以及新版本安装向导的实际截图。
 
-`npm run desktop:build` 先编译独立的 x64 缩略图 DLL，再通过 `windows/thumbnail.json` 与三款工程图标一起打包。安装后检查橙色分支默认值、图标切换、打开和关闭缩略图后保存同一画板的效果，以及覆盖升级后两项偏好是否保留。资源管理器需允许显示缩略图。只运行便携版或测试实例时，文件关联设置不可用。
+`npm run desktop:build` 先编译独立的 x64 缩略图 DLL，再通过 `windows/thumbnail.json` 与三款工程图标一起打包。修改文件关联或缩略图功能后，检查橙色分支默认值、图标切换、打开和关闭缩略图后保存同一画板的效果，以及覆盖升级后两项偏好是否保留。资源管理器需允许显示缩略图。只运行便携版或测试实例时，文件关联设置不可用。
 
 Windows 打包通过 `src-tauri/windows/release.toml` 对缩略图 DLL 和两个程序启用 Rust 体积优化、完整 LTO、单个代码生成单元和符号剥离，保留 panic 展开。NSIS 使用 32 MiB 字典做 LZMA 固实压缩。可用 `7z l` 检查安装包的 `LZMA:25` 标记，并用 `7z t` 校验。
 
@@ -78,11 +81,10 @@ gh api repos/lingy-Mg/MG-Canvas-Engine/releases/tags/handwriting-v1 --jq '.asset
 
 ```sh
 node scripts/announcements.mjs archive "版本标题"
-node --test tests/publish.test.ts
 node scripts/publish.mjs --check-version X.Y.Z
 ```
 
-归档读取 Cargo 版本，把累计的说明放到 `history` 首位并清空 `pending`。旧公告保留原文，同一版本的其他产物复用这次归档。将公告数据随版本号提交。正式发布和标签检查都会核对最新公告版本，并拒绝遗留的待发布条目。
+归档读取 Cargo 版本，把累计的说明放到 `history` 首位并清空 `pending`。旧公告保留原文，同一版本的其他产物复用这次归档。将公告数据随版本号提交。正式发布和标签检查都会核对最新公告版本，并拒绝遗留的待发布条目。修改公告或发布逻辑时，另跑 `node --test tests/publish.test.ts`。
 
 ## 准备版本并发布
 
@@ -120,7 +122,7 @@ gh release view vX.Y.Z --repo lingy-Mg/MG-Canvas-Engine --json body,assets,url
 
 ## Windows 验收
 
-普通分支推送和 PR 仅执行 Windows 只读构建与验收。正式标签推送和在该标签上的手动重跑也会执行这些检查。Windows 验收会执行 `npm run verify`、桌面资源检查、Rust release 单元测试和 `npm run desktop:build`，再对实际生成的安装程序运行 `scripts/check-installed-desktop.ps1`。安装日志可从对应 Actions 运行下载。[GitHub Actions 事件与手动运行](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_dispatch)
+GitHub Actions 在普通分支推送和 PR 上执行 Windows 只读构建与验收。正式标签推送和在该标签上的手动重跑也会执行这些检查。工作流通过 `npm run verify` 进行基础检查，另外执行桌面资源与界面检查、Rust release 单元测试和 `npm run desktop:build`，再对生成的安装包运行 `scripts/check-installed-desktop.ps1`。安装日志可从对应 Actions 运行下载。[GitHub Actions 事件与手动运行](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_dispatch)
 
 ## 更新 Rust 依赖许可清单
 

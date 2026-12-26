@@ -21,10 +21,12 @@
 
 ## 本地验证
 
+- **默认只做基础检查。** 日常开发用 `npm test` 检查文档、编辑历史和画布坐标。需要验证前端构建时用 `npm run verify`，它已包含基础测试、构建和打包一致性检查。按改动选择直接相关的专项用例。
+- **仅打包或更新本机 Windows 版**时，按[发版手册](docs/Releasing.md#版本号与本地打包)核对公告和版本、构建安装包并检查内嵌版本。更新本机后用安装目录的 `mgcanvas.exe self-test` 自检。无需另跑网页构建、全量回归、浏览器、插件或 Rust 测试。
+- **完整回归仅在用户明确要求时手动运行。** `npm run test:full` 运行全部 Node 用例。`npm run verify:full` 包含全部 Node 用例、语法检查、前端构建、打包一致性检查、Obsidian 编译打包和浏览器界面冒烟。基础检查失败时，先定位并复测失败项。
 - 纯前端改动（React、HTML、CSS、画布交互、渲染和组件）优先在脱离 Tauri 的浏览器中开发、调试和验收。不要为每次改动编译 Rust、重新打包或要求安装桌面版。`npm run build` 后运行 `npm run preview -- --file "画板.mgcanvas"`，打开终端输出的网址。改完前端仅重新运行 `npm run build` 并刷新页面。也可用 `node scripts/mgcanvas.mjs preview --file "画板.mgcanvas" --out "带数据的编辑器.html"` 交付自带数据的离线编辑器。保存改动请导出工程再用原生格式重开。见 [纯前端与画板数据](docs/Device-Testing.md#纯前端与画板数据)。
 - 涉及 Tauri 命令、系统集成、WebView2 兼容性、真实设备或 Windows 打包时才按需编译并实测对应原生入口。日常桌面使用仍可直接启动现有 `mg-canvas-desktop.exe`。
 - 需要 Node.js 24.3 或更新版本。首次运行 `npm ci` 安装锁定依赖。调试网页入口时先运行 `npm run build`，再运行 `npm run preview`，打开终端显示的本地地址。React 入口为 `app/main.tsx`，构建导出本地 bundle，浏览器加载不依赖 CDN。
-- `npm run verify` 依次执行语法检查、Node 回归、前端构建、打包一致性检查、Obsidian 编译打包和界面冒烟。界面冒烟使用 Python Playwright 和 Chrome。按改动补充保存恢复、剪贴板、插件或真实设备回归。
 - Windows 后台截图和安装版自检分别使用 `mgcanvas.exe png` 和 `mgcanvas.exe self-test`，直接查看生成的图片文件。网页专项回归使用无头浏览器。人工验收、真实设备或需要可见窗口的原生行为按对应流程验证。
 - 离线对照 M5AS 基线时，可打开冻结预览 `preview/Canvas-M5AS-Preview.html`。
 
@@ -47,7 +49,7 @@
 - 每次完成用户能感知的新增、改进或修复，负责修改的 AI 主动根据实际差异和验证结果，用简体中文写一条给使用者看的更新说明。写清能做什么、入口或修复的现象，必要时注明平台。纯内部重构、测试、文档和打包操作无需凑条目。
 - 提交前先读 `app/announcements.json` 的 `pending`，执行 `node scripts/announcements.mjs add "更新说明"` 累计写入，同一功能的后续调整合并到已有待发布条目。保留其他任务的记录，随功能一起提交。不要写入原始提示词、对话、私有路径、密钥、提交号或未经核实的计划。
 - 每次 Windows 交付提升版本号后、构建前，AI 对照上次打包以来的提交补齐遗漏，提炼简短标题，执行 `node scripts/announcements.mjs archive "版本标题"`。脚本采用 Cargo 版本，将全部待发布条目归入一条新公告，保留历次公告。同一版本只归档一次，未打包时保持待发布，不提前占用版本号。
-- 运行 `node --test tests/publish.test.ts` 验证公告。交付前按 [Windows 发版手册](docs/Releasing.md) 核对公告与版本，提交归档。后续 AI 继续遵循本节，累计内容只写入公告数据。
+- 归档后用 `node scripts/publish.mjs --check-version X.Y.Z` 核对公告与版本，随版本提交。修改公告或发布逻辑时才运行 `node --test tests/publish.test.ts`。后续 AI 继续遵循本节，累计内容只写入公告数据。
 
 ## GitHub 发布说明
 

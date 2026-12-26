@@ -14,7 +14,7 @@
 
 ## 回归验证
 
-运行 `node --test tests/language.test.ts` 检查语言白名单、存储失败、同步切换、文案编译、搜索缓存和快捷键。运行 `npm run build` 和 `python scripts/check-language.py` 检查网页与离线入口、首次显示的语言、网络请求、切换前后画板和历史、组件工具栏及窄屏。两项检查均纳入 `npm run verify`。
+运行 `node --test tests/language.test.ts` 检查语言白名单、存储失败、同步切换、文案编译、搜索缓存和快捷键。运行 `npm run build` 和 `python scripts/check-language.py` 检查网页与离线入口、首次显示的语言、网络请求、切换前后画板和历史、组件工具栏及窄屏。手动运行 `npm run verify:full` 也会执行这两项检查。
 
 ### 启动对照
 
