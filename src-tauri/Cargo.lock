@@ -1776,7 +1776,7 @@ dependencies = [
 
 [[package]]
 name = "mg-canvas-desktop"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "argon2",
  "base64 0.22.1",
