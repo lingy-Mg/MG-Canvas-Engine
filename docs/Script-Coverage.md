@@ -18,8 +18,8 @@
 | 工作台 | 61 | 63 | 脚本可以发起独立请求，平台处理实际操作，用户仍可取消 |
 | 部分 | 3 | 3 | 能实现部分效果，目标类型、批量、选区或参数存在差距 |
 | 待补 | 0 | 0 | 尚无直接等价操作，按使用场景决定补领域命令或工作台请求 |
-| 手动 | 62 | 66 | 保留人工控制，含导航、工具会话、保护和窗口操作 |
-| 合计 | 299 | 308 | `desktop` 299、`web` 294、`native` 286、`android` 291 个 ID |
+| 手动 | 67 | 71 | 保留人工控制，含导航、工具会话、保护和窗口操作 |
+| 合计 | 304 | 313 | `desktop` 304、`web` 299、`native` 291、`android` 296 个 ID |
 
 同一个动作在不同平台可以有不同 ID，多个预设也可共用一条脚本命令。表中数量仅用于定位和检查遗漏，不能当成功能完成率或自动化通过率。这里核对了源码注册项。属性面板、菜单专有操作、手势和平台文件对话框还需单独核对。建议先检查表格编辑、连线、脑图属性、甘特图和资源管理，再覆盖其他面板。
 
@@ -69,7 +69,7 @@
 | 脚本 | `path-edit path-insert path-convert path-close image-ratio image-restore image-shadow` | `path.vertex`、`path.insert`、`path.curve`、`path.close` 修改路径。`image.ratio`、`image.restore`、`image.shadow` 修改图片。 |
 | 脚本 | `image-rotate paper-*` | `element.rotate` 用角度设置支持旋转的图片，`style.set` 用颜色设置便签底色。 |
 | 工作台 | `ink-pen ink-thin ink-thick ink-swatch-*` | `ink.pen`、`ink.thin`、`ink.thick`、`ink.颜色十六进制值` 选择工具栏预设。编辑已有笔迹用 `ink.style`。 |
-| 手动 | `path-finish path-cancel ink-highlighter ink-eraser ink-finger` | 暂留在绘制会话。若需擦除已有笔迹，应按几何范围生成可预演的编辑。 |
+| 手动 | `path-finish path-cancel ink-pencil ink-fountain ink-brush ink-marker ink-highlighter ink-eraser ink-laser ink-finger` | 在绘制会话中切换笔型、橡皮和手指书写。激光笔的演示轨迹仅在当前窗口显示。 |
 | 工作台 | `open` | `import.project` 由平台提供文件选择。 |
 | 脚本 | `layer-lock layer-hide layer-locate` | `element.lock`、`view.hide`、`view.locate` 作用于明确目标。 |
 | 工作台 | `layer-show-all` | `view.showAll` 恢复当前窗口全部隐藏图层。 |

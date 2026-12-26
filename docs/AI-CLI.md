@@ -42,6 +42,8 @@ python -X utf8 $tool --repo . tools --op taskLink
 
 `read` 各模式分开用。`--calendar` 省略月份可跨月读取，按有内容的日期分页。`--assets` 列出图片、文件框、Markdown 文档引用和项目组件定义。只提取指定原件用 `read 文件 --asset 资源ID --out 新路径`。续读 `inspect` 时用返回的 `nextOffset` 和 `--rev` 固定同一修订。[工程读写](../skills/mg-canvas-diagrams/references/project.md) · [备注检索](../skills/mg-canvas-diagrams/references/project.md#元素备注)
 
+创建原生 `ink` 笔迹时，`brushVersion` 用 1、4、5、6、7、8 分别表示普通笔、铅笔、钢笔、画笔、马克笔、斜头荧光笔。旧版 2 和 3 保留回放。同一 `baseWidth` 在不同笔型上有不同的接触宽度。磁盘和实时工具直接使用 `samples` 的压力值。激光笔和橡皮指示圈仅在界面中显示。见[手写与笔压](Ink.md)。
+
 ## 批量建图与校验
 
 下面从空板创建[冬季书市](../skills/mg-canvas-diagrams/examples/linked-plan.json)。临时目录可重复运行，交付文件应另存到工作目录。

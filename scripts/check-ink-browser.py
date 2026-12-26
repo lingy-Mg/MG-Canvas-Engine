@@ -8,7 +8,7 @@ from pathlib import Path
 
 from project_test_utils import project_payload
 from playwright.sync_api import expect, sync_playwright
-from workspace_browser_controls import open_header_disclosure
+from workspace_browser_controls import export_action, history_action, professional_context
 
 ROOT = Path(__file__).resolve().parents[1]
 HOOK = """(() => {
@@ -174,9 +174,9 @@ def pen_direct(page):
 
 def pressure_controls(page, read, pen):
     def settings(target):
-        open_header_disclosure(target, "diagnostics")
-        target.locator('#view-settings [data-settings-page="creation"]').click()
-        target.locator("#view-settings .pressure-entry").click()
+        target.locator("#desktop-settings-open").click()
+        target.locator('[data-settings-page="creation"]').click()
+        target.locator(".pressure-entry").click()
         panel = target.get_by_role("dialog", name="手写压感曲线")
         expect(panel).to_be_visible()
         return panel
@@ -217,7 +217,9 @@ def pressure_controls(page, read, pen):
     expect(middle).to_have_attribute("aria-valuenow", "64")
     expect(panel.get_by_role("button", name="自定义")).to_have_attribute("aria-pressed", "true")
     page.keyboard.press("Escape")
-    expect(page.locator("#diagnostics-toggle")).to_be_focused()
+    expect(page.locator(".pressure-entry")).to_be_focused()
+    page.keyboard.press("Escape")
+    expect(page.locator("#desktop-settings-open")).to_be_focused()
     assert read()["revision"] == before["revision"]
     pen("mousePressed", 400, 400, .25)
     pen("mouseMoved", 425, 405, .5)
@@ -231,7 +233,7 @@ def pressure_controls(page, read, pen):
     second = settings(other)
     expect(second.get_by_role("slider").nth(2)).to_have_attribute("aria-valuenow", "64")
     second.get_by_role("button", name="等宽").click()
-    expect(page.locator("#view-settings .pressure-entry span")).to_have_text("等宽")
+    expect(other.locator(".pressure-entry span")).to_have_text("等宽")
     pen("mousePressed", 500, 400, .25)
     pen("mouseMoved", 525, 405, .75)
     pen("mouseReleased", 550, 405, 0)
@@ -241,7 +243,7 @@ def pressure_controls(page, read, pen):
     second.get_by_role("button", name="自定义").click()
     expect(second.get_by_role("slider").nth(2)).to_have_attribute("aria-valuenow", "64")
     second.get_by_role("button", name="恢复默认").click()
-    expect(page.locator("#view-settings .pressure-entry span")).to_have_text("默认")
+    expect(other.locator(".pressure-entry span")).to_have_text("默认")
     other.close()
 
 
@@ -258,8 +260,7 @@ def mouse_pan(page):
 
     def export():
         with page.expect_download() as download:
-            open_header_disclosure(page, "file-history")
-            page.locator("#project-export").click()
+            export_action(page, "project-export").click()
         return download.value.path().read_bytes()
 
     def frame():
@@ -305,12 +306,12 @@ def mouse_pan(page):
     assert len(strokes)==1
     zoom=page.evaluate("inkQA.zoom")
     mark=strokes[0]
-    assert mark["brushVersion"]==2 and mark["subpixel"] and all(s[2]==.5 for s in mark["samples"])
+    assert mark["brushVersion"]==8 and mark["subpixel"] and all(s[2]==.5 for s in mark["samples"])
     first,last=mark["samples"][0],mark["samples"][-1]
     assert abs((last[0]-first[0])*zoom-112)<.001 and all(abs(s[1]-first[1])<.001 for s in mark["samples"])
-    page.locator("#undo").click()
+    history_action(page, "undo")
     assert export()==original
-    page.locator("#redo").click()
+    history_action(page, "redo")
     assert export()==mixed
     page.wait_for_function("baseline=>inkQA.writes>baseline",arg=writes)
     open_board(mixed)
@@ -347,7 +348,7 @@ def mouse_pan(page):
     (a0,a1),(b0,b1)=ends(a),ends(b)
     assert abs((a1[0]-a0[0])*zoom-65)<.001 and abs((b1[0]-b0[0])*zoom-34)<.001
     assert (b0[0]-a1[0])*zoom>200 and abs(b["samples"][0][2]-.3)<1e-5
-    page.locator("#undo").click()
+    history_action(page, "undo")
     after_undo=project_payload(export())
     assert after_undo["document"]==edited and after_undo["assets"]==reopened["assets"]
 
@@ -396,8 +397,7 @@ def capture_zooms(page, url):
 
     def export():
         with page.expect_download() as waiting:
-            open_header_disclosure(page, "file-history")
-            page.locator("#project-export").click()
+            export_action(page, "project-export").click()
         return waiting.value.path().read_bytes()
 
     saved=export()
@@ -417,7 +417,7 @@ def editor_page(context, file):
     page.add_init_script(HOOK)
     page.on("dialog",lambda dialog:dialog.accept())
     page.goto(file.resolve().as_uri())
-    page.locator("#ink-swatch-223344").wait_for(state="attached")
+    page.locator("#tool-ink").wait_for()
     page.wait_for_function("!document.querySelector('#status').textContent.includes('正在检查')")
     return page
 
@@ -436,7 +436,7 @@ def main():
     baseline=args.baseline or ROOT/"preview"/("Canvas-M5AZ-Preview.html" if args.capture_zoom else "Canvas-M5AX-Preview.html")
     with sync_playwright() as pw:
         browser=pw.chromium.launch(channel=None if args.chrome else "chrome",executable_path=args.chrome,headless=True)
-        context=browser.new_context(viewport={"width":1280,"height":820},device_scale_factor=1.5)
+        context=professional_context(browser,viewport={"width":1280,"height":820},device_scale_factor=1.5)
         page=editor_page(context,args.current)
         pen_direct(page)
         ui=mouse_pan(page)

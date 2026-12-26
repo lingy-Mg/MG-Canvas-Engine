@@ -2,8 +2,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   FIXED_INK_PRESSURE,InkAccumulator,inkBounds,inkPoints,inkRadius,inkSegmentHull,hitInk,
-  normalizeInkPressure,validInkGeometry,
+  normalizeInkPressure,validInkGeometry,inkVersions,nibScale,
 } from "../features/ink.ts";
+import {pigment} from "../renderers/ink-material.ts";
 import type { InkDevice } from "../features/ink.ts";
 import { InkInput } from "../features/ink-input.ts";
 import {linearPressure,mapInkPressure,movePressurePoint,validPressureCurve,type InkPressureCurve} from "../features/ink-pressure.ts";
@@ -34,6 +35,90 @@ test("pen and touch use normalized pressure and mice always use the chosen base 
   assert.equal(inkRadius(10,.5),5);
   assert(inkRadius(10,.05)>0);
   assert(inkRadius(10,.05)<inkRadius(10,.9));
+});
+
+test("speed-based tips use input timing, restore real pressure and honor the fixed curve",()=>{
+  for(const brushVersion of [4,5,6] as const){
+    const brush={...opts.brush,brushVersion};
+    const capture=(zoom:number,dt:number)=>{
+      const path=new InkAccumulator("mouse",pt(0),brush,.5,100,{zoom,timeStamp:0});
+      for(let i=1;i<=8;i++)path.append(pt(8*i/zoom),.5,dt*i);
+      const preview=structuredClone(path.draft);
+      assert.deepEqual(path.finish(pt(64/zoom),dt*9),preview);
+      return preview.samples.map(s=>s[2]);
+    };
+    const slow=capture(1,40),fast=capture(1,4);
+    assert(slow.at(-1)!>.6&&fast.at(-1)!<.4);
+    assert.deepEqual(capture(8,4),fast);
+    const pen=new InkAccumulator("pen",pt(0),brush,.5,100,{timeStamp:0});
+    pen.append(pt(35),.5,12);assert(pen.draft.samples[1][2]<.5);
+    pen.append(pt(65),.8,15);
+    assert.deepEqual(pen.finish()!.samples.map(s=>s[2]),[.5,.5,.8]);
+    const fixed=new InkAccumulator("mouse",pt(0),brush,.5,100,{timeStamp:0,pressureCurve:[.5,.5,.5,.5,.5]});
+    fixed.append(pt(40),.5,10);assert(fixed.finish()!.samples.every(s=>s[2]===.5));
+  }
+});
+
+test("at the same dial setting the tips have distinct contact widths and pressure ranges",()=>{
+  const {pencil,fountain,pen,brush,marker,highlighter}=inkVersions;
+  const scales=[pencil,fountain,pen,brush,marker,highlighter].map(v=>nibScale(v));
+  assert.deepEqual(scales,[...scales].sort((a,b)=>a-b));
+  assert.equal(new Set(scales).size,6);
+  const response=[pencil,highlighter,marker,fountain,brush].map(v=>{
+    const widths=Array.from({length:101},(_,i)=>nibScale(v,i/100));
+    assert(widths.every((w,i)=>w>0&&(!i||w>=widths[i-1])));
+    return widths.at(-1)!/widths[0];
+  });
+  assert.equal(response[0],1);
+  assert(response[1]<1.05&&response[2]<1.12&&response[3]<2&&response[4]>10);
+  assert(response.every((r,i)=>!i||r>response[i-1]));
+  const old=inkPoints({...opts.brush,brushVersion:2,at:pt(0),samples:[[0,0,.5],[80,0,.5]]});
+  assert.deepEqual(old.map(p=>p.radius),[5,5]);
+});
+
+test("a graphite lead darkens across the full contact without swelling as pressure changes",()=>{
+  const nib={brushVersion:inkVersions.pencil,baseWidth:10};
+  const points=inkPoints({...nib,color:"#123456",at:pt(0),
+    samples:[[0,0,.2],[20,0,.01],[40,0,.5],[60,0,1],[80,0,.1],[100,0,.9]]});
+  const body=points.filter(p=>p.x>=20&&p.x<=80);
+  assert(body.every(p=>p.radius===2.6));
+  for(const p of [points[0],points.at(-1)!])assert(p.radius<2.6&&p.radius>2.6*.83);
+  const layers=pigment(points,nib);
+  const deposits=(x:number)=>layers.filter(layer=>hitInk(layer.points,pt(x,2.55),0)).length;
+  assert(deposits(20)<deposits(40)&&deposits(40)<deposits(60));
+});
+
+test("directional tips distinguish angle, brush flicks taper, taps and pressure changes remain finite",()=>{
+  const profile=(brushVersion:4|5|6|7|8,end=pt(120),pressure=.5)=>{
+    const path=new InkAccumulator("pen",pt(0),{...opts.brush,brushVersion},pressure);
+    path.append(end,pressure);return inkPoints(path.finish()!);
+  };
+  const widest=(points:ReturnType<typeof inkPoints>)=>Math.max(...points.map(p=>p.radius));
+  assert(widest(profile(5,pt(0,120)))>widest(profile(5))*1.4);
+  assert(widest(profile(7))>widest(profile(7,pt(0,120)))*1.3);
+  assert(widest(profile(8))>widest(profile(8,pt(0,120)))*1.6);
+  const brush=profile(6);
+  assert(brush.length>2&&brush[0].radius<brush[2].radius&&brush.at(-1)!.radius<widest(brush)*.1);
+  for(const tip of [4,5,6,7,8] as const){
+    const tap=profile(tip,pt(0));assert.equal(tap.length,1);assert.equal(tap[0].radius,5*nibScale(tip));
+    if(tip!==4)assert(widest(profile(tip,pt(0),.8))>widest(profile(tip,pt(0),.1)));
+    const input=new InkAccumulator("pen",pt(0),{...opts.brush,brushVersion:tip},.1);
+    input.append(pt(0),.7);input.append(pt(15),.8);input.append(pt(0),.3);
+    assert(inkPoints(input.finish()!).every(p=>p.radius>0&&Number.isFinite(p.radius)));
+  }
+});
+
+test("the eraser cursor follows the owning pointer at its actual swept screen diameter",()=>{
+  for(const zoom of [.05,1,8]){
+    const tool=new InkInput();
+    const actions=tool.down(pointer(5,"pen",25,80),{...opts,camera:{zoom,offset:pt(4)},eraserDiameterCss:512});
+    const sweep=actions[1];assert(sweep.kind==="erase-sweep");assert.equal(sweep.radius*zoom,256);
+    assert.deepEqual(tool.eraserPreview,{at:pt(25,80),diameter:512});
+    tool.down(pointer(3,"touch",101),finger);tool.move(3,[{at:pt(220)}]);
+    assert.deepEqual(tool.eraserPreview?.at,pt(25,80));
+    tool.move(5,[{at:pt(42,31)}]);assert.deepEqual(tool.eraserPreview?.at,pt(42,31));
+    tool.cancel(5);assert.equal(tool.eraserPreview,undefined);
+  }
 });
 
 test("ink pressure curves interpolate all five anchors without overshoot and preserve a linear default",()=>{

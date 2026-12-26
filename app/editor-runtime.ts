@@ -52,8 +52,9 @@ import {PathInput} from "../features/path-input.ts";
 import {MAX_PATH_VERTICES} from "../core/document.ts";
 import type {VectorPath} from "../core/document.ts";
 import { InkInput } from "../features/ink-input.ts";
-import { eraserHitsInk,HIGHLIGHTER_BRUSH_VERSION } from "../features/ink.ts";
+import { eraserHitsInk,isHighlighter } from "../features/ink.ts";
 import { inkToolbar } from "./ink-toolbar.ts";
+import { LaserPointer } from "./laser-pointer.ts";
 import {parsePressureSettings,pressureStorageKey,selectedCurve} from "./ink-pressure.ts";
 import {bindLatex,latexStorageKey,parseLatexSettings} from "./latex.ts";
 import {dockStorageKey,parseDockPreferences} from "./dock-preferences.ts";
@@ -430,6 +431,9 @@ listen(window,"storage",event=>{
 const paths=new PathInput(editor);
 let inkArmed=false,fingerInk=false,inkGeneration:symbol|undefined;
 const inkTools=inkToolbar(ui,focusCanvas=>{updateChrome();if(focusCanvas)canvas.focus({preventScroll:true});});
+const eraserRing=required("ink-eraser-ring"),laserDot=required("ink-laser-dot"),laser=new LaserPointer(viewport);
+cleanups.push(()=>laser.clear());
+let inkHover:Point|undefined;
 const erasedInk=new Map<Id,BoardObject>();
 let mindDraft:TopicDraft|undefined;
 let committingTopic:MindMap|undefined;
@@ -2011,7 +2015,7 @@ function updateChrome() {
   }
   if(mind.armed)placement.arm("mind");
   else if(textArmed)placement.arm(sectionArmed?"section":tableTool??cardArmed);
-  else if(inkArmed&&!inkTools.eraser)placement.arm("ink",inkTools.brush());
+  else if(inkArmed&&!inkTools.eraser&&!inkTools.laser)placement.arm("ink",inkTools.brush());
   else if(paths.mode==="draw"&&!paths.points.length)placement.arm("path");
   else placement.arm(flow.shapeTool??(flow.mode==="connect"&&!flow.working?"connector":undefined));
   syncEditingTarget();
@@ -2106,8 +2110,10 @@ function updateChrome() {
     editor.rotating&&box?`${chromeText.rotate}${Math.round(box.rotation*180/Math.PI)}${chromeText.angleStep}`:
     ink.panning?chromeText.panInk:
     stickers.armed?tr("点击画布放置贴画")+keyHint("cancel",chromeText.exit):
-    inkArmed?(ink.erasing||inkTools.eraser?chromeText.erase+keyHint("cancel",chromeText.cancel):
-      ui.inkPressure.read().mode==="fixed"?chromeText.fixedWidth:chromeText.pressure)+chromeText.middlePan+(fingerInk?chromeText.finger:chromeText.touch):
+    inkArmed?(inkTools.laser&&!ink.erasing?tr("按住拖动指示，末段保留到下一笔"):
+      (ink.erasing||inkTools.eraser?chromeText.erase+keyHint("cancel",chromeText.cancel):
+      inkTools.tipHint?ui.inkPressure.read().mode==="fixed"?tr("笔压固定，保留笔尖形状"):inkTools.tipHint:
+      ui.inkPressure.read().mode==="fixed"?chromeText.fixedWidth:chromeText.pressure)+chromeText.middlePan+(fingerInk?chromeText.finger:chromeText.touch)):
     mind.armed?chromeText.placeMap:
     scope?.layout==="matrix"?chromeText.matrix+keyHint("mind-edit",chromeText.editTopic):
     timeline?chromeText.timeline:
@@ -2177,7 +2183,8 @@ function updateChrome() {
   }
   ui.patch("layers-panel",{inert:ink.drawing});
   const tableAxis=editor.resizingTableAxis;
-  canvas.style.cursor=tableAxis?(tableAxis==="row"?"row-resize":"col-resize"):rightPress?.lastPanPoint||ink.panning?"grabbing":editor.draggingCopies?"copy":paths.mode?(paths.pointer&&editingAnchors&&!paths.inserting?"grabbing":"crosshair"):editor.resizingText&&box?.kind==="text"?textWidthCursor(box.rotation):editor.transforming?"grabbing":inkArmed?inkTools.cursor:sectionArmed||tableTool?"crosshair":textArmed?"text":mind.armed||flow.mode||flow.pointer?"crosshair":editor.preview?"move":editor.tool==="hand"||space?"grab":"default";
+  canvas.style.cursor=tableAxis?(tableAxis==="row"?"row-resize":"col-resize"):rightPress?.lastPanPoint||ink.panning?"grabbing":editor.draggingCopies?"copy":paths.mode?(paths.pointer&&editingAnchors&&!paths.inserting?"grabbing":"crosshair"):editor.resizingText&&box?.kind==="text"?textWidthCursor(box.rotation):editor.transforming?"grabbing":inkArmed||sectionArmed||tableTool?"crosshair":textArmed?"text":mind.armed||flow.mode||flow.pointer?"crosshair":editor.preview?"move":editor.tool==="hand"||space?"grab":"default";
+  paintInkCursor();
   if(stickers.armed&&!space&&!editor.busy&&!rightPress)canvas.style.cursor="crosshair";
   const undoDisabled=!editor.canUndo&&!textOverlay.active,redoDisabled=!editor.canRedo||textOverlay.active;
   const scopeHint=editor.editingGroup?tr("隔离中只能撤销或重做当前组内未锁定的更改。"):undefined;
@@ -2544,6 +2551,7 @@ function displayFrame(timestamp:number,firstFrame=false){
       }
     }finally{flushingPreview=false;}
     if(refreshCameraChrome){refreshCameraChrome=false;updateChrome();}
+    laser.sync(editor.camera);
     timelineFeedback.draw(mind.pointer,hoverPoint,editor.camera,mind.pointer?.timeline?unobstructedWidth():width,height,map=>!reopening&&
       getMap(editor,map.id)===map&&!editor.isLocked(map.id)&&!editor.isHidden(map.id)&&!editor.groupAt(map.id));
     const frameRequest=debug?.meter.started();
@@ -3453,6 +3461,22 @@ function timelineAt(screen:Point,touch=false){
   const {mapId}=pick.target;
   if(!editor.groupAt(mapId)&&!editor.isLocked(mapId)&&!editor.isHidden(mapId))return pick;
 }
+// Use the owning contact, including temporary pen-tail erasers. The overlay
+// lives in CSS pixels outside the document, exports and tool-preview setting.
+function paintInkCursor(){
+  const active=ink.eraserPreview;
+  const hover=inkArmed&&!ink.drawing&&!rightPress&&!textOverlay.active&&!reopening?inkHover:undefined;
+  const tip=ink.laserTip??(inkTools.laser?hover:undefined);
+  if(tip)laserDot.style.transform="translate3d("+tip.x+"px,"+tip.y+"px,0)";
+  if(laserDot.hidden===!!tip)laserDot.hidden=!tip;
+  const at=active?.at??(inkTools.eraser?hover:undefined);
+  if(!at){if(!eraserRing.hidden)eraserRing.hidden=true;return;}
+  const diameter=active?.diameter??inkTools.eraserDiameter,radius=diameter/2;
+  const style=eraserRing.style;
+  if(style.width!==diameter+"px")style.width=style.height=diameter+"px";
+  style.transform="translate3d("+(at.x-radius)+"px,"+(at.y-radius)+"px,0)";
+  if(eraserRing.hidden)eraserRing.hidden=false;
+}
 function sweepEraser(points:readonly Point[],radius:number){
   updateScene();
   for(let i=points.length===1?0:1;i<points.length;i++){
@@ -3460,7 +3484,7 @@ function sweepEraser(points:readonly Point[],radius:number){
     const bounds={min:{x:Math.min(from.x,to.x)-radius,y:Math.min(from.y,to.y)-radius},
       max:{x:Math.max(from.x,to.x)+radius,y:Math.max(from.y,to.y)+radius}};
     for(const group of projector.query(bounds)){
-      if(!editor.isInEditingScope(group.id)||erasedInk.has(group.id)||editor.isLocked(group.id)||editor.groupAt(group.id))continue;
+      if(!editor.isInEditingScope(group.id)||erasedInk.has(group.id)||editor.isHidden(group.id)||editor.isLocked(group.id)||editor.groupAt(group.id))continue;
       const item=objectById(editor.doc,group.id);
       if(item?.kind!=="ink")continue;
       const shape=group.items[0];
@@ -3483,12 +3507,17 @@ function applyInkActions(actions:readonly InkAction[]){
     else if(action.kind==="pan-start"||action.kind==="pan-end"){
       if(action.kind==="pan-start")soundPlayer.liftPen();
       updateChrome();
+    }else if(action.kind==="laser-motion"){
+      laser.move(action.points,editor.camera);
+    }else if(action.kind==="laser-start"||action.kind==="laser-cancel"||action.kind==="laser-end"){
+      if(action.kind!=="laser-end")laser.clear();
+      update=true;
     }else if(action.kind==="stroke-start"||action.kind==="stroke-update"){
-      if(action.kind==="stroke-start"){erasedInk.clear();inkGeneration=editor.generation;update=true;}
+      if(action.kind==="stroke-start"){laser.clear();erasedInk.clear();inkGeneration=editor.generation;update=true;}
       // Only use accepted pen samples, after palm rejection and raw/move deduplication.
       if(soundPlayer.inkEnabled&&!ink.erasing&&!reopening){
         const draft=ink.draft,sample=draft?.samples.at(-1);
-        if(draft&&sample)soundPlayer.write(sample,editor.camera.zoom,draft.brushVersion===HIGHLIGHTER_BRUSH_VERSION?"marker":"pen",ink.sampleTime);
+        if(draft&&sample)soundPlayer.write(sample,editor.camera.zoom,isHighlighter(draft.brushVersion)?"marker":"pen",ink.sampleTime);
       }
     }
     else if(action.kind==="erase-sweep"){
@@ -3533,7 +3562,7 @@ function applyInkActions(actions:readonly InkAction[]){
   }
   if(update){
     if("onpointerrawupdate" in canvas){
-      if(ink.ownerId!==undefined&&!ink.erasing)listen(canvas,"pointerrawupdate",onRawInkMotion,{passive:true});
+      if(ink.draft)listen(canvas,"pointerrawupdate",onRawInkMotion,{passive:true});
       else canvas.removeEventListener("pointerrawupdate",onRawInkMotion);
     }
     // Pointer cancellation can leave the same selected stroke and history in place.
@@ -3541,7 +3570,7 @@ function applyInkActions(actions:readonly InkAction[]){
     if(editor.doc===before&&editor.selectedIds.length===1&&editor.doc.objects[editor.selectedIds[0]]?.kind==="ink")updateSelectionControls();
     updateChrome();
   }
-  if(actions.length)invalidate();
+  if(actions.length&&actions[0].kind!=="laser-motion")invalidate();
 }
 function refreshPath(){updateChrome();invalidate();}
 function beginPathMode(item?:VectorPath){
@@ -3616,7 +3645,7 @@ function middleInkPan(event:PointerEvent,phase:"down"|"move"|"up",point?:Point):
     try{canvas.setPointerCapture(mouse.id);}catch{applyInkActions(ink.cancel(mouse.id));}
   }else{
     applyInkActions(ink.panTo(mouse));
-    if(!middle)applyInkActions(ink.endPan(mouse,{camera:editor.camera,fingerInk,brush:inkTools.brush(),
+    if(!middle)applyInkActions(ink.endPan(mouse,{camera:editor.camera,fingerInk,laser:inkArmed&&inkTools.laser,brush:inkTools.brush(),
       eraserDiameterCss:inkTools.eraser?inkTools.eraserDiameter:undefined}));
   }
   return true;
@@ -3641,7 +3670,7 @@ function inkDown(event:PointerEvent):boolean{
   }
   const pointer:InkPointer={id,device,at:local(event),primaryTip:event.button===0||hardwareEraser,pressure:event.pressure,timeStamp:event.timeStamp};
   applyInkActions(ink.down(pointer,{camera:editor.camera,fingerInk,pressureCurve:selectedCurve(ui.inkPressure.read()),
-    brush:inkTools.brush(),eraserDiameterCss:eraser?inkTools.eraserDiameter:undefined}));
+    brush:inkTools.brush(),laser:inkArmed&&inkTools.laser,eraserDiameterCss:eraser?inkTools.eraserDiameter:undefined}));
   if(ink.owns(id)){
     if(device!=="touch")canvas.focus({preventScroll:true});
     event.preventDefault();captureCanvas(event);
@@ -3664,6 +3693,7 @@ function endRightPan(){
   if(press.lastPanPoint)updateChrome();
 }
 listen(canvas,"pointerdown",event=>{
+  inkHover=undefined;paintInkCursor();
   if(taskLinks.dragging)taskLinks.cancel();
   zoomMotion.cancel();
   penCanvasPress=event.pointerType==="pen";
@@ -3944,6 +3974,7 @@ function onRawInkMotion(raw:Event){
 }
 listen(canvas,"pointerenter",event=>{
   const point=local(event);
+  if(event.pointerType!=="touch"&&!event.buttons){inkHover=point;paintInkCursor();}
   if(event.pointerType==="mouse"&&!event.buttons){hoverPoint=point;requestPointerFeedback();}
   rememberPastePointer(event,point);
 });
@@ -3951,6 +3982,8 @@ listen(canvas,"pointermove",event=>{
   const bounds=canvas.getBoundingClientRect(),point=local(event,bounds);
   if(touchMenuPress?.id===event.pointerId&&Math.hypot(point.x-touchMenuPress.point.x,point.y-touchMenuPress.point.y)>=8)touchMenuPress=undefined;
   moveOnCanvas(event,point,bounds);
+  if(!ink.drawing)inkHover=event.pointerType!=="touch"&&!event.buttons?point:undefined;
+  paintInkCursor();
   rememberPastePointer(event,point);
 });
 function moveOnCanvas(event:PointerEvent,p:Point,bounds:DOMRect){
@@ -4048,6 +4081,7 @@ function moveOnCanvas(event:PointerEvent,p:Point,bounds:DOMRect){
   requestPointerFeedback();
 }
 listen(canvas,"pointerleave",()=>{
+  inkHover=undefined;paintInkCursor();
   taskLinks.calendarHover();
   filesOnCanvas.hover();
   hoverPoint=undefined;canvas.removeAttribute("title");paths.leave();flow.clearHover();
@@ -4066,6 +4100,8 @@ listen(canvas,"pointerup",event=>{
   const held=press&&event.timeStamp-press.time>=500&&Math.hypot(p.x-press.point.x,p.y-press.point.y)<8;
   if(filesOnCanvas.move(event.pointerId,p)){filesOnCanvas.drag=undefined;if(!held)return;}
   const overCanvas=event.pointerType==="mouse"&&!event.buttons&&document.elementFromPoint(event.clientX,event.clientY)===canvas;
+  if(overCanvas||event.pointerType==="pen"&&!event.buttons&&document.elementFromPoint(event.clientX,event.clientY)===canvas)inkHover=p;
+  paintInkCursor();
   if(overCanvas){
     hoverPoint=p;placement.track(p);requestPointerFeedback();
   }
@@ -4194,7 +4230,7 @@ const cancelPointer=(event:PointerEvent)=>{
   if(filesOnCanvas.drag?.id===event.pointerId){filesOnCanvas.drag=undefined;return;}
   if(touchMenuPress?.id===event.pointerId)touchMenuPress=undefined;
   if(pendingPreview?.id===event.pointerId)pendingPreview=undefined;
-  if(event.type==="pointercancel"){hoverPoint=undefined;placement.track();stickers.hidePreview();requestPointerFeedback();}
+  if(event.type==="pointercancel"){inkHover=undefined;paintInkCursor();hoverPoint=undefined;placement.track();stickers.hidePreview();requestPointerFeedback();}
   if(rightPress?.id===event.pointerId){endRightPan();return;}
   if(paths.pointer?.id===event.pointerId){paths.cancelPointer();refreshPath();return;}
   if(ink.owns(event.pointerId)){applyInkActions(ink.cancel(event.pointerId));return;}
@@ -5271,6 +5307,7 @@ function interruptCanvas(forget:boolean){
   updateChrome();invalidate();
 }
 function pauseImagePlayback(){
+  inkHover=undefined;
   windowFocused=false;animations.suspend();animationDamage=undefined;
 }
 function resumeImagePlayback(){
@@ -7724,7 +7761,7 @@ function adopt(project:ProjectPackage,saved:boolean,names:ProjectNames=project,d
   dismissArrange();
   timelineDialog.close();ganttDialog.close();chartEditor.cancel();ui.chartTask.set(undefined);
   root.querySelector<HTMLDialogElement>(".project-viewer[open]")?.close();
-  applyInkActions(ink.interrupt(true));setInkMode(false);
+  applyInkActions(ink.interrupt(true));setInkMode(false);laser.clear();
   taskLinks.reset();dayEditor.reset();textOverlay.close();armText(false);setFlowMode();exitMind();animations.retain();animationDamage=undefined;imageCache.reset();
   filesOnCanvas.clear();
   importedVersion=saved?undefined:project.document.schemaVersion;

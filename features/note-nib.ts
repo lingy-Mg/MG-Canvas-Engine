@@ -9,7 +9,7 @@ function ease(value:number):number {
 
 /** Round gentle changes of direction with a local quadratic. A right angle,
  * reversal, or the current contact point stays exactly where the writer put it. */
-function roundJoins(raw:readonly InkPoint[],width:number):InkPoint[] {
+export function roundJoins(raw:readonly InkPoint[],width:number):InkPoint[] {
   const line:InkPoint[]=[raw[0]];
   let a=raw[0];
   for(let i=1;i<raw.length-1;i++){
@@ -38,8 +38,7 @@ function roundJoins(raw:readonly InkPoint[],width:number):InkPoint[] {
   return line;
 }
 
-/** Reproduce the outline of saved version-3 strokes from their recorded
- * pressures. New input uses the ordinary pen or highlighter. */
+/** Reproduce the outline of saved version-3 strokes from their recorded pressures. */
 export function noteNib(raw:readonly InkPoint[],width:number,endPressure:number):readonly InkPoint[] {
   if(raw.length<2)return raw;
   const line=roundJoins(raw,width);

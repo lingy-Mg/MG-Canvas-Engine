@@ -26,8 +26,8 @@ import { DEFAULT_CONNECTOR_STROKE,DEFAULT_SHAPE_STROKE,flowLabelDefaults } from 
 import {closestSegment,insideVector,mapSegment,pathSegments,segmentDistance,vectorBounds} from "../core/path-geometry.ts";
 import type {PathSegment} from "../core/path-geometry.ts";
 import { boxBounds, localToWorld, shapeOutlinePoints, worldToLocal } from "../core/geometry.ts";
-import { HIGHLIGHTER_BRUSH_VERSION,hitInk,inkBounds,inkPoints,inkSegmentHull } from "../features/ink.ts";
-import type { InkPoint } from "../features/ink.ts";
+import { hitInk,inkBounds,inkPoints,inkSegmentHull,inkVersions,isHighlighter } from "../features/ink.ts";
+import type { InkNib,InkPoint } from "../features/ink.ts";
 import type {TextFace,TextPaint} from "../core/text-style.ts";
 import {automaticTextColor} from "../core/text-style.ts";
 import { plainTextWidth,textBoxWithSize,textFrame,wrapPlainText } from "../features/plain-text.ts";
@@ -64,7 +64,7 @@ export type Primitive = Readonly<{topicAlpha?:number;editorOnly?:true;topicDepth
   | Readonly<Pick<TextFace,"fontFamily">&{ kind:"text"; calendarDate?:"day"|"event"|"compact"|"compactEvent"; calendarFit?:{at:Point;size:number}; at:Point; text:string; color:string; darkColor?:string; size:number; align:"left"|"center"|"right"; weight:number; maxWidth?:number }>
   | Readonly<{ kind:"path"; points:readonly Point[]; color:string; darkColor?:string; width:number; segments?:readonly PathSegment[]; curved?:boolean; sampled?:true; closed?:boolean; fill?:string; arrow?:Connector["arrow"]; arrowhead?:Connector["arrowhead"]; linePattern?:Connector["linePattern"]; arrows?:ConnectorArrows; junction?:UnderlineJunction }>
   | Readonly<{ kind:"image"; box:Box; assetId:Id;shadow?:false }>
-  | Readonly<{ kind:"ink"; points:readonly InkPoint[]; color:string; highlighter?:true; subpixel?:true }>
+  | Readonly<{ kind:"ink"; points:readonly InkPoint[]; color:string; highlighter?:true; subpixel?:true; nib?:InkNib }>
   | Readonly<Pick<TextFace,"fontFamily">&{ kind:"nodeLabel"; box:Box; topicId?:Id; text:string; rows?:readonly string[]; align?:TopicAppearance["align"]; verticalAlign?:"top"|"middle"|"bottom"; fontSize:number; color:string; darkColor?:string; weight:number; maxLines:number; labelFill?:string; shapeFill?:string; vertical?:true }>
   | Readonly<TextFace & TextPaint & { kind:"textBlock"; box:Box; lines:readonly string[]; textAlign:"left"|"center"|"right"; fontSize:number;clip?:true;cell?:CellAddress;strike?:boolean;underline?:boolean }>);
 export type ScenePick = Readonly<{ shape:ShapeKind; box:Box; radius?:number } | { points:readonly Point[]; hitPad?:number } | {segments:readonly PathSegment[];hitPad:number;filled:boolean} | { ink:readonly InkPoint[] }>;
@@ -455,7 +455,8 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
       const b=vectorBounds(segments);bounds={min:point(b.min.x-pad,b.min.y-pad),max:point(b.max.x+pad,b.max.y+pad)};
     } else if(object.kind==="ink"){
       const points=inkPoints(object);
-      items.push({kind:"ink",points,color:object.color,...(object.brushVersion===HIGHLIGHTER_BRUSH_VERSION?{highlighter:true as const}:{}),
+      items.push({kind:"ink",points,color:object.color,...(isHighlighter(object.brushVersion)?{highlighter:true as const}:{}),
+        ...(object.brushVersion>=inkVersions.pencil?{nib:{brushVersion:object.brushVersion,baseWidth:object.baseWidth}}:{}),
         ...(object.subpixel?{subpixel:true as const}:{})});
       picks.push({ink:points});bounds=inkBounds(points);
     } else if(object.kind==="attachment"&&object.web){

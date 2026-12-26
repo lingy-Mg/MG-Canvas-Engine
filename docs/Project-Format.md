@@ -140,7 +140,7 @@ Web 组件沿用 `attachment` 的尺寸和附件资源，增加可选 `web` 字�
 | `section` | 写 `at`、`width`、`height`。宽高最小为 `96 × 80`，各自最大为 `1000000`。`title` 为单行标题，最多 120 个 UTF-16 代码单元，默认「未命名区域」。`description` 默认为空，最多 400 个 UTF-16 代码单元。`color` 可写 `slate`、`blue`、`teal`、`amber` 或 `violet`，默认 `blue`。 |
 | `image` | 写 `at`、`assetId`、`width` 和 `height`。图片的 `shadow:false` 等属性直接写在对象上。 |
 | `attachment` | 写 `at`、`assetId` 和 `name`。`name` 是下载时使用的文件名。直接编写易读 JSON 时默认宽高为 `272 × 54`。支持预览的文件框至少需要 `228 × 174`，正文由工作台解码。磁盘批次 `addAttachmentFile` 可按扩展名自动选择[预览尺寸](../skills/mg-canvas-diagrams/references/media-groups.md#动图与文件框验收)。 |
-| `path`、`ink` | 沿用原生路径顶点、曲柄和笔压采样字段。可以先导出已有对象作为精确编写模板。 |
+| `path`、`ink` | 路径沿用原生顶点与曲柄。笔迹 `brushVersion` 的 1、4、5、6、7、8 分别对应普通笔、铅笔、钢笔、画笔、马克笔、斜头荧光笔。保留旧版 2 的圆头荧光笔和 3 的模拟笔迹。笔压和偏移保存在 `samples`，激光笔不产生对象。见[笔迹格式](Ink.md#项目和版本)。 |
 
 文字、普通形状（含控件）、连线、区域框、附件标签和日历使用可选的 `fontFamily`。脑图主题写在 `appearance`，便签和文档写在 `content`，表格和单元格写在 `style`。省略沿用原有字体。黑体、宋体、楷体和微软雅黑分别为 `simhei`、`simsun`、`kaiti`、`yahei`。本机字体写成 `local:字体家族名`，工程不包含字体文件或设备字体列表。旧版可能无法识别新增字段或字体名。
 

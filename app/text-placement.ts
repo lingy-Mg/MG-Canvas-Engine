@@ -7,7 +7,7 @@ import {gridPoint,screenToWorld,worldToScreen} from "../core/geometry.ts";
 import type {Camera,Point} from "../core/geometry.ts";
 import {cardPadding,defaultMarkdownFill,defaultStickyFill,initialCardFontSizes,initialPlainStickyBox,initialStickyBox} from "../features/card-content.ts";
 import {flowPresets,isFlowPreset} from "../features/flow.ts";
-import type {InkBrush} from "../features/ink.ts";
+import {nibScale,type InkBrush} from "../features/ink.ts";
 import type {CreationStyles} from "../features/creation-styles.ts";
 import {mindPlacement,placementBox} from "../features/placement.ts";
 import type {PlacementTool} from "../features/placement.ts";
@@ -140,7 +140,7 @@ export class PlacementPreview{
   get active(){return Boolean(this.tool);}
   get stickyTool(){return this.color==="transparent"?"text":"sticky";}
   arm(tool?:PreviewTool,brush?:InkBrush){
-    if(tool===this.tool&&brush?.color===this.brush?.color&&brush?.baseWidth===this.brush?.baseWidth)return;
+    if(tool===this.tool&&brush?.color===this.brush?.color&&brush?.baseWidth===this.brush?.baseWidth&&brush?.brushVersion===this.brush?.brushVersion)return;
     this.tool=tool;this.brush=brush;this.dimensions=undefined;
     this.ui.patch("sticky-palette",{hidden:tool!=="sticky"});
     const frame=this.frame;
@@ -182,7 +182,7 @@ export class PlacementPreview{
     let x:number,y:number;
     if(tool==="path"||tool==="connector"||tool==="ink"){
       const center=tool==="ink"?point:worldToScreen(gridPoint(screenToWorld(point,camera)),camera);
-      const size=this.brush?this.brush.baseWidth*camera.zoom:tool==="path"?8:12;
+      const size=this.brush?this.brush.baseWidth*nibScale(this.brush.brushVersion)*camera.zoom:tool==="path"?8:12;
       style.width=style.height=size+"px";
       style.borderRadius=tool==="path"?"1px":"50%";
       x=center.x-size/2;y=center.y-size/2;

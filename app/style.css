@@ -1507,11 +1507,50 @@ input.desktop-file-name{width:280px;user-select:text;background:var(--surface);b
 .ink-tools{gap:2px}
 .ink-tools .tool{width:var(--toolbar-control-height);min-height:var(--toolbar-control-height);padding:3px;border-radius:var(--toolbar-control-radius)}
 .ink-tools .tool svg{width:19px;height:19px}
+.ink-tool span,.ink-size>span,.ink-weight circle{display:none}
+@media(min-width:1100px){
+  .ink-tools .ink-tool:has(span){display:flex;width:auto;padding-inline:7px;gap:4px;align-items:center}
+  .ink-tool span{display:inline}
+}
 .ink-weight svg{stroke-width:1.7}.ink-weight.thick svg{stroke-width:4.5}
 .ink-size,.ink-swatches{display:inline-flex;align-items:center;gap:2px}
-.ink-size{padding-inline:3px;color:var(--secondary);font-size:11px;font-variant-numeric:tabular-nums}
-#ink-width{width:49px;margin:0;accent-color:var(--accent-ink);cursor:pointer}
+.ink-size{padding-inline:3px;color:var(--secondary);font-size:12px;font-variant-numeric:tabular-nums;white-space:nowrap}
+#ink-width{width:76px;margin:0;accent-color:var(--accent-ink);cursor:pointer;touch-action:none}
 #ink-width-value{min-width:2ch;text-align:center}
+#ink-tools[data-erasing] :is(.ink-swatches,.ink-custom,.ink-palette-sep,.ink-weight use){display:none}
+#ink-tools[data-erasing] .ink-weight circle{display:block;stroke-width:1.7}
+#ink-tools[data-erasing] .ink-size>span{display:inline;margin-inline-end:4px}
+#ink-tools[data-erasing] #ink-width{width:clamp(90px,22vw,210px)}
+#ink-tools[data-erasing] #ink-width-value{min-width:6ch}
+#ink-tools[data-laser]>:not(.ink-tool),#ink-tools[data-laser]>#ink-finger{display:none}
+@media(max-width:650px){
+  #ink-tools{--tip-width:min(var(--toolbar-control-height),calc((100vw - 54px) / 8))}
+  #ink-tools .ink-tool{width:var(--tip-width)}
+  #ink-tools[data-erasing]{display:grid;grid-template-columns:repeat(8,var(--tip-width));justify-items:center}
+  #ink-tools[data-erasing] .tool-sep{display:none}
+  #ink-tools[data-erasing] .ink-size{grid-column:3/8}
+  #ink-tools[data-erasing] .ink-size>span{display:none}
+  #ink-tools[data-erasing] #ink-width{width:calc(5 * var(--tip-width) - 54px)}
+  .windows-workspace #viewport:has(#ink-tools[data-erasing]:not([hidden])) .flow-help{margin-top:calc(var(--toolbar-control-height) + 4px)}
+}
+#ink-eraser-ring{
+  position:absolute;top:0;left:0;z-index:1;pointer-events:none;border-radius:50%;
+  background:rgb(224 111 77 / 7%);box-shadow:0 0 0 1px #263449,0 0 0 2px #fff,inset 0 0 0 1px #fff
+}
+#ink-eraser-ring::after{
+  content:"";position:absolute;top:50%;left:50%;width:3px;height:3px;transform:translate(-50%,-50%);
+  border-radius:50%;background:#263449;box-shadow:0 0 0 1px #fff
+}
+#ink-laser-trail,#ink-laser-dot{position:absolute;top:0;left:0;pointer-events:none;z-index:1}
+#ink-laser-trail{width:100%;height:100%;overflow:hidden}
+#ink-laser-trail g{filter:drop-shadow(0 0 1px white) drop-shadow(0 0 2px #ff1a32a6)}
+#ink-laser-trail path{vector-effect:non-scaling-stroke;fill:none;stroke:#ff2237;stroke-width:3.5;stroke-linejoin:round;stroke-linecap:round}
+#ink-laser-dot{
+  width:12px;height:12px;margin:-6px;border-radius:50%;z-index:2;
+  background:radial-gradient(circle,#fff 0 13%,#ffacac 20%,#ff1730 40%,#ee0016 76%);
+  box-shadow:0 0 0 1px #ffeded,0 0 6px 3px #ff142a9c,0 0 14px 6px #ff182f42
+}
+#viewport:has(>:is(#ink-eraser-ring,#ink-laser-dot):not([hidden])) #canvas{cursor:none!important}
 .ink-swatch,.ink-custom{position:relative;display:inline-grid;place-items:center;width:var(--toolbar-control-height);height:var(--toolbar-control-height);padding:0;border:0;border-radius:var(--toolbar-control-radius);background:transparent;flex:none}
 .ink-swatch:hover,.ink-custom:hover{background:var(--hover)}
 .ink-swatch span,.ink-custom>span{width:17px;height:17px;border-radius:4px;border:1px solid color-mix(in srgb,var(--text) 28%,transparent)}
@@ -4117,7 +4156,7 @@ html:not([data-board-mode=preview]) #workspace[data-zen]{
   #project-export-markdown,#project-export-html,#project-export-editable,#project-export-png,
   #drag-snap,#toggle-layers,#layers-panel,#path-tools,#frame-meter,#document-tools,#connect-tools,
   #mind-grid-column-control,#mind-add-time,#mind-schedule,#mind-outline,#mind-import-file,#mind-format-tools,
-  #ink-custom,.ink-size,#ink-highlighter,#shape-triangle,#shape-line,#shape-arrow,#flow-help){display:none!important}
+  #ink-custom,#shape-triangle,#shape-line,#shape-arrow,#flow-help){display:none!important}
 #workspace[data-mode=lite]:is(:not([data-android]),[data-phone]) #tool-multi{display:none!important}
 #workspace[data-mode=lite] #main-tools{display:flex;width:max-content;align-items:center;justify-content:center;
   height:60px;gap:3px;padding:5px;overflow:visible;max-width:calc(100% - 8px)}

@@ -23,15 +23,18 @@ export type InkAction =
   | Readonly<{kind:"stroke-cancel";reason:CancelReason}>
   | Readonly<{kind:"erase-sweep";points:readonly Point[];radius:number}>
   | Readonly<{kind:"erase-commit"}>
+  | Readonly<{kind:"laser-start"|"laser-end"|"laser-cancel"}>
+  | Readonly<{kind:"laser-motion";points:readonly Point[]}>
   | Readonly<{kind:"nav-reset"}>
   | Readonly<{kind:"nav";phase:"down"|"move"|"up"|"cancel";pointer:InkPointer}>;
 
-type InkOptions={brush:InkBrush;camera:Camera;fingerInk:boolean;eraserDiameterCss?:number;pressureCurve?:InkPressureCurve};
+type InkOptions={brush:InkBrush;camera:Camera;fingerInk:boolean;laser?:boolean;eraserDiameterCss?:number;pressureCurve?:InkPressureCurve};
 type MotionSource="raw"|"move";
 type MotionTick={time:number;seen:InkMotion[];raw:number;move:number};
 type Owner={pointer:InkPointer;camera:Camera}&(
-  {path:InkAccumulator;radius?:undefined;tick?:MotionTick}|
-  {path?:undefined;radius:number;pressureCurve:InkPressureCurve;reportedPressure:boolean}
+  {path:InkAccumulator;radius?:undefined;tick?:MotionTick;laser?:false}|
+  {path?:undefined;radius:number;pressureCurve:InkPressureCurve;reportedPressure:boolean;laser?:false}|
+  {path?:undefined;radius?:undefined;laser:true}
 );
 // Like a pen stroke, an eraser may report only the browser's default 0 or 0.5.
 function reportsPressure(p?:number){
@@ -88,6 +91,11 @@ export class InkInput {
   }
   get panning():boolean {return Boolean(this.pan);}
   get erasing():boolean {return this.owner?.radius!==undefined;}
+  get laserTip(){return this.owner?.laser&&!this.pan?this.owner.pointer.at:undefined;}
+  get eraserPreview(){
+    const owner=this.owner;
+    if(owner?.radius!==undefined&&!this.pan)return {at:owner.pointer.at,diameter:owner.radius*2*owner.camera.zoom};
+  }
   get sampleTime(){return this.owner?.pointer.timeStamp;}
   get eraserPressure(){
     const owner=this.owner;
@@ -124,6 +132,10 @@ export class InkInput {
     if(!writer)return owner?[...actions,...this.up(owner.pointer.id)]:actions;
     const resume={...writer,timeStamp:mouse.timeStamp??writer.timeStamp};
     if(!owner)return [...actions,...this.down(resume,options)];
+    if(owner.laser){
+      owner.pointer=resume;owner.camera={zoom:options.camera.zoom,offset:copyPoint(options.camera.offset)};
+      return actions;
+    }
     const pausedAt=screenToWorld(owner.pointer.at,owner.camera),resumedAt=screenToWorld(resume.at,options.camera);
     if(owner.path&&pan.writer&&Math.hypot(resumedAt.x-pausedAt.x,resumedAt.y-pausedAt.y)*options.camera.zoom<1e-6){
       // The page travelled with the mouse. Resume the same path at the same
@@ -136,7 +148,7 @@ export class InkInput {
     }
     const remaining=owner.path?.remainingCapacity??this.maxSamples;
     if(owner.path&&remaining<1)return [...actions,this.abandon("sample-limit",true)];
-    const next=this.prepare(resume,{...options,brush:owner.path?.draft??options.brush,
+    const next=this.prepare(resume,{...options,laser:false,brush:owner.path?.draft??options.brush,
       pressureCurve:owner.path?owner.path.pressureCurve:owner.pressureCurve,
       eraserDiameterCss:owner.radius===undefined?undefined:owner.radius*2*owner.camera.zoom},
       owner.path?owner.path.hasReportedPressure:owner.reportedPressure,remaining);
@@ -176,7 +188,7 @@ export class InkInput {
       if(active||Array.from(this.ignored.values()).includes("touch")){
         this.ignored.set(pointer.id,"touch");return [];
       }
-      if(this.navigation.size||!options.fingerInk){
+      if(this.navigation.size||!options.fingerInk&&!options.laser){
         this.navigation.set(pointer.id,copyPointer(pointer));return [nav("down",pointer)];
       }
     }else if(active||this.navigation.size){
@@ -186,6 +198,7 @@ export class InkInput {
     return this.owner?this.startActions(this.owner):[];
   }
   private startActions(owner:Owner):InkAction[]{
+    if(owner.laser)return [{kind:"laser-start"}];
     const actions:InkAction[]=[{kind:"stroke-start"}];
     if(owner.radius!==undefined)actions.push({kind:"erase-sweep",points:[screenToWorld(owner.pointer.at,owner.camera)],radius:owner.radius});
     return actions;
@@ -211,11 +224,12 @@ export class InkInput {
           if(!sanePoint(world))continue;
           points.push(world);
           const p=active.pointer;
-          if(p.device!=="mouse"&&reportsPressure(pressure))active.reportedPressure=true;
+          if(!active.laser&&p.device!=="mouse"&&reportsPressure(pressure))active.reportedPressure=true;
           active.pointer={...p,at:copyPoint(at),timeStamp,
             pressure:pressure!==undefined&&pressure>=0&&pressure<=1?pressure:p.pressure};
         }
-        return points.length>1?[{kind:"erase-sweep",points,radius:active.radius}]:[];
+        if(points.length===1)return [];
+        return active.laser?[{kind:"laser-motion",points}]:[{kind:"erase-sweep",points,radius:active.radius}];
       }
       let changed=false;
       let latest:InkMotion|undefined;
@@ -245,7 +259,7 @@ export class InkInput {
       if(!active.path){
         const final=this.move(id,[{at:end}]);
         this.owner=undefined;
-        return [...final,{kind:"erase-commit"}];
+        return [...final,{kind:active.laser?"laser-end":"erase-commit"}];
       }
       const stroke=active.path.finish(screenToWorld(end,active.camera),timeStamp);
       const preceding=this.parts.map(piece=>piece.finish()!);this.parts=[];
@@ -281,7 +295,7 @@ export class InkInput {
     if(forgetContacts)this.ignored.clear();
     return actions;
   }
-  private prepare(pointer:InkPointer,{camera,brush,eraserDiameterCss,pressureCurve}:InkOptions,reportedPressure=false,capacity=this.maxSamples):Owner|undefined {
+  private prepare(pointer:InkPointer,{camera,brush,eraserDiameterCss,pressureCurve,laser}:InkOptions,reportedPressure=false,capacity=this.maxSamples):Owner|undefined {
     if(!sanePoint(camera.offset)||!Number.isFinite(camera.zoom)||camera.zoom<=0)return;
     const stable={offset:copyPoint(camera.offset),zoom:camera.zoom};
     const at=screenToWorld(pointer.at,stable);
@@ -292,6 +306,7 @@ export class InkInput {
         pressureCurve:pressureCurve??linearPressure,reportedPressure:pointer.device!=="mouse"&&(reportedPressure||reportsPressure(pointer.pressure))};
       return;
     }
+    if(laser)return {pointer:copyPointer(pointer),camera:stable,laser:true};
     try{
       const path=new InkAccumulator(pointer.device,at,brush,pointer.pressure,capacity,{zoom:stable.zoom,timeStamp:pointer.timeStamp,reportedPressure,pressureCurve});
       return {pointer:copyPointer(pointer),camera:stable,path};
@@ -300,10 +315,10 @@ export class InkInput {
     }
   }
   private abandon(reason:CancelReason,keep:boolean):InkAction {
-    const p=this.owner!.pointer;
+    const {pointer:p,laser}=this.owner!;
     this.owner=undefined;this.parts=[];
     if(keep)this.ignored.set(p.id,p.device);
-    return {kind:"stroke-cancel",reason};
+    return laser?{kind:"laser-cancel"}:{kind:"stroke-cancel",reason};
   }
   private resetNavigation(keep:boolean):InkAction {
     if(keep)for(const p of this.navigation.values())this.ignored.set(p.id,p.device);

@@ -6,11 +6,11 @@ import {useView,useWorkspace} from "./Controls.tsx";
 import {PressurePad} from "./PressurePad.tsx";
 
 const modes:Record<PressureMode,[string,string]>=localized(()=>({
-  linear:[tr("默认"),tr("线宽随笔压均匀变化。")],
+  linear:[tr("默认"),tr("保留设备笔压，各笔型分别控制粗细或深浅。")],
   soft:[tr("轻压"),tr("轻轻用力就能写出较粗的线条。")],
   firm:[tr("重压"),tr("轻写时保持细线，用力时才明显变粗。")],
   contrast:[tr("S 形"),tr("放大中段变化，让轻笔和重笔的对比更明显。")],
-  fixed:[language()==="en"?"Fixed width":"等宽",tr("忽略笔压，始终使用选定的笔宽。")],
+  fixed:[language()==="en"?"Fixed width":"等宽",tr("固定笔压，保留笔尖形状和收锋。")],
   custom:[tr("自定义"),tr("切换预设后，仍可回到这条自定义曲线。")],
 }));
 const percent=(value:number)=>Math.round(value*100)+"%";

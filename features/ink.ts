@@ -1,13 +1,21 @@
 import type { Point, Rect } from "../core/geometry.ts";
 import { gridPoint, roundWorld } from "../core/geometry.ts";
 import {noteNib} from "./note-nib.ts";
+import {expressiveNib,inkVersions,SpeedPressure} from "./ink-nibs.ts";
 import {InkCenterline} from "./ink-centerline.ts";
 import {linearPressure,mapInkPressure,type InkPressureCurve} from "./ink-pressure.ts";
 
-export const INK_BRUSH_VERSION = 1;
-export const HIGHLIGHTER_BRUSH_VERSION = 2;
+export {inkVersions};
+export {nibScale} from "./ink-nibs.ts";
+export const INK_BRUSH_VERSION = inkVersions.pen;
+export const HIGHLIGHTER_BRUSH_VERSION = inkVersions.highlighter;
+export const ROUND_HIGHLIGHTER_VERSION = 2;
+export const isHighlighter=(version:InkBrushVersion)=>version===HIGHLIGHTER_BRUSH_VERSION||version===ROUND_HIGHLIGHTER_VERSION;
 export const NOTE_BRUSH_VERSION = 3;
-export type InkBrushVersion = typeof INK_BRUSH_VERSION | typeof HIGHLIGHTER_BRUSH_VERSION | typeof NOTE_BRUSH_VERSION;
+export type InkTool=keyof typeof inkVersions;
+export const inkTools=Object.keys(inkVersions) as InkTool[];
+export type InkBrushVersion = typeof inkVersions[InkTool] | typeof ROUND_HIGHLIGHTER_VERSION | typeof NOTE_BRUSH_VERSION;
+const versions=new Set<InkBrushVersion>([...Object.values(inkVersions),ROUND_HIGHLIGHTER_VERSION,NOTE_BRUSH_VERSION]);
 export const MAX_INK_SAMPLES = 16_384;
 export const MIN_INK_WIDTH = 0.25;
 export const MAX_INK_WIDTH = 128;
@@ -22,7 +30,8 @@ export type InkBrush = Readonly<{ color:string; baseWidth:number; brushVersion?:
 export type InkGeometry = InkBrush & Readonly<{
   at:Point; brushVersion:InkBrushVersion; samples:readonly InkSample[]; subpixel?:true;
 }>;
-export type InkPoint = Point & Readonly<{ radius:number }>;
+export type InkPoint = Point & Readonly<{ radius:number;pressure?:number }>;
+export type InkNib=Pick<InkGeometry,"brushVersion"|"baseWidth">;
 export type InkQuad = readonly [Point, Point, Point, Point];
 
 /** Bring imported coordinates onto the document's world grid. */
@@ -52,7 +61,7 @@ export function inkRadius(baseWidth:number,pressure:number):number {
   return baseWidth*(0.2+1.6*clamp01(pressure))/2;
 }
 export function validInkBrush(brush:InkBrush):boolean {
-  return (brush.brushVersion===undefined||brush.brushVersion===INK_BRUSH_VERSION||brush.brushVersion===HIGHLIGHTER_BRUSH_VERSION||brush.brushVersion===NOTE_BRUSH_VERSION)&&
+  return (brush.brushVersion===undefined||versions.has(brush.brushVersion))&&
     typeof brush.color==="string"&&/^#[0-9a-f]{6}$/i.test(brush.color)&&Number.isFinite(brush.baseWidth)&&brush.baseWidth>=MIN_INK_WIDTH&&brush.baseWidth<=MAX_INK_WIDTH;
 }
 export function validInkGeometry(value:unknown):value is InkGeometry {
@@ -118,6 +127,7 @@ export class InkAccumulator {
   private readonly device:InkDevice;
   private readonly capacity:number;
   private readonly centerline:InkCenterline;
+  private speed?:SpeedPressure;
   readonly pressureCurve:InkPressureCurve;
   private lastReading=FIXED_INK_PRESSURE;
   // Until a distinctive contact reading arrives, 0.5 could be either the
@@ -139,9 +149,12 @@ export class InkAccumulator {
       max:{x:MAX_INK_COORDINATE-this.origin.x,y:MAX_INK_COORDINATE-this.origin.y},
     });
     // Version 3 is only a playback format for strokes saved with a simulated nib.
-    const brushVersion=brush.brushVersion===HIGHLIGHTER_BRUSH_VERSION?HIGHLIGHTER_BRUSH_VERSION:INK_BRUSH_VERSION;
+    const brushVersion=brush.brushVersion===NOTE_BRUSH_VERSION?INK_BRUSH_VERSION:brush.brushVersion??INK_BRUSH_VERSION;
     this.brush=Object.freeze({color:brush.color,baseWidth:brush.baseWidth,brushVersion});
-    this.append(at,pressure);
+    if(!this.hasReportedPressure&&this.pressureCurve[0]!==this.pressureCurve[4]&&
+      (brushVersion===inkVersions.brush||brushVersion===inkVersions.fountain||brushVersion===inkVersions.pencil))
+      this.speed=new SpeedPressure(zoom);
+    this.append(at,pressure,capture.timeStamp);
   }
   /** Borrowed read-only view for RAF; rendering must not retain as committed data. */
   get draft():InkGeometry {
@@ -161,8 +174,9 @@ export class InkAccumulator {
       if(p!==mapped)this.points[i]=Object.freeze([x,y,mapped]);
     }
     this.pendingReadings=undefined;
+    this.speed=undefined;
   }
-  append(at:Point,pressure?:number,_timeStamp?:number):InkAppend {
+  append(at:Point,pressure?:number,timeStamp?:number):InkAppend {
     if(this.overflowed)return "overflow";
     if(!finitePoint(at))return "ignored";
     const {x,y}=at;
@@ -173,7 +187,7 @@ export class InkAccumulator {
     const last=this.points.at(-1);
     const reported=normalizeInkPressure(this.device,observed,this.lastReading);
     this.lastReading=reported;
-    const p=this.hasReportedPressure?mapInkPressure(this.pressureCurve,reported):FIXED_INK_PRESSURE;
+    const p=this.hasReportedPressure?mapInkPressure(this.pressureCurve,reported):this.speed?.sample(at,timeStamp)??FIXED_INK_PRESSURE;
     const dx=x-this.origin.x,dy=y-this.origin.y;
     if(last&&sameSample(last,dx,dy,p)){
       if(!this.pendingReadings||this.pendingReadings.at(-1)===reported){
@@ -194,8 +208,8 @@ export class InkAccumulator {
   }
   /** A paused piece already ends on its last sample. A release may add a
    * position, but its zero pressure is never a contact reading. */
-  finish(at?:Point,_timeStamp?:number):InkGeometry|undefined {
-    if(this.overflowed||at&&this.append(at)==="overflow")return;
+  finish(at?:Point,timeStamp?:number):InkGeometry|undefined {
+    if(this.overflowed||at&&this.append(at,undefined,timeStamp)==="overflow")return;
     const samples=this.pendingReadings&&this.pendingCoincidentChange
       ?this.points.filter(([x,y,p],i)=>i===0||!sameSample(this.points[i-1],x,y,p))
       :this.points.slice();
@@ -203,7 +217,8 @@ export class InkAccumulator {
   }
 }
 export function inkPoints(stroke:InkGeometry):readonly InkPoint[] {
-  const marker=stroke.brushVersion===HIGHLIGHTER_BRUSH_VERSION;
+  if(stroke.brushVersion>=inkVersions.pencil)return expressiveNib(stroke);
+  const marker=stroke.brushVersion===ROUND_HIGHLIGHTER_VERSION;
   const points=stroke.samples.map(([x,y,p])=>({x:x+stroke.at.x,y:y+stroke.at.y,
     radius:marker?stroke.baseWidth*(0.8+0.4*p)/2:inkRadius(stroke.baseWidth,p)}));
   return stroke.brushVersion===NOTE_BRUSH_VERSION&&points.length?noteNib(points,stroke.baseWidth,stroke.samples[stroke.samples.length-1][2]):points;

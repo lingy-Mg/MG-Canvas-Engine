@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { EditorSession } from "../session/editor.ts";
 import { setSelectedInkStyle } from "../features/standalone.ts";
 import { INK_BRUSH_VERSION,inkBounds,inkPoints,transformCompletedInk } from "../features/ink.ts";
+import {inkTools,inkVersions,InkAccumulator,eraserHitsInk} from "../features/ink.ts";
 import type { InkObject } from "../core/document.ts";
 import { demo } from "../app/demo.ts";
 import {inkToolbar} from "../app/ink-toolbar.ts";
@@ -23,6 +24,52 @@ test("the pen starts red and keeps its chosen color independently of the highlig
   press("ink-swatch-697d99");
   press("ink-highlighter");assert.equal(tools.brush().color,"#e9bb57");
   press("ink-pen");assert.equal(tools.brush().color,"#697d99");
+});
+
+test("switching a tip, laser or temporary eraser preserves independent color and width defaults",()=>{
+  const ui=new WorkspaceUI(),tools=inkToolbar(ui,()=>{});
+  const press=(id:string)=>{ui.dispatch("ink-"+id,"click",new Event("click"));tools.sync();};
+  tools.setDefaults({pencil:{color:"#ff9900",baseWidth:11}},{});
+  for(const key of inkTools){
+    press(key);
+    const style=tools.brush();
+    if(key==="pencil")assert.deepEqual(style,{color:"#ff9900",baseWidth:11,brushVersion:4});
+    assert.equal(style.brushVersion,inkVersions[key]);
+    tools.sync(true);assert.equal(ui.control("ink-width").read().max,"512");
+    tools.sync();assert.equal(ui.control("ink-width").read().value,String(style.baseWidth));
+    press("eraser");press("thick");assert.equal(tools.eraserDiameter,192);
+    press("laser");assert(tools.laser);assert.deepEqual(tools.brush(),style);
+    press(key);assert.deepEqual(tools.brush(),style);
+  }
+});
+
+test("every new tip reopens and copies with the same sampled geometry, footprint and material",()=>{
+  const strokes=([4,5,6,7,8] as const).map(brushVersion=>{
+    const input=new InkAccumulator("pen",{x:20.25,y:40.125},{color:"#234567",baseWidth:12,brushVersion},.25);
+    input.append({x:75,y:74},.9);
+    input.append({x:155,y:60},.15);
+    const stroke={kind:"ink" as const,id:"tip-"+brushVersion,...input.finish()!};
+    assert.deepEqual(inkPoints(input.draft),inkPoints(stroke));
+    return stroke;
+  });
+  const vault=new AssetVault(),ids=strokes.map(s=>s.id);
+  const raw=encodeProject({...demo,schemaVersion:2,order:ids,objects:Object.fromEntries(strokes.map(s=>[s.id,s]))},vault);
+  const doc=decodeProject(raw).document;
+  assert.equal(encodeProject(doc,vault),raw);
+  const copy=captureClipboard(doc,ids,vault)!.document;
+  const scene=buildScene(copy);
+  for(const stroke of strokes){
+    const saved=copy.objects[stroke.id];assert(saved.kind==="ink");
+    assert.deepEqual(saved,stroke);
+    const group=scene.find(g=>g.id===stroke.id)!,item=group.items[0];
+    assert(item.kind==="ink");
+    assert.equal(item.nib?.brushVersion,stroke.brushVersion);
+    assert.equal(!!item.highlighter,stroke.brushVersion===inkVersions.highlighter);
+    assert.deepEqual(item.points,inkPoints(stroke));
+    assert.equal(hitTest([group],{x:75,y:74},0),stroke.id);
+    assert(eraserHitsInk(item.points,{x:50,y:0},{x:50,y:100},.1));
+    assert(!eraserHitsInk(item.points,{x:50,y:0},{x:50,y:20},1));
+  }
 });
 
 test("selected ink appearance is undoable and round trips without changing the pressure path",()=>{

@@ -1,7 +1,7 @@
 import {tr} from "./i18n.ts";
 import {geometryArrangeGroups,layerArrangeGroup} from "./desktop-menus.ts";
 import {connectionMenus} from "./connector-options.ts";
-import {inkColors} from "./ink-toolbar.ts";
+import {inkButtons,inkColors,inkOptions} from "./ink-toolbar.ts";
 import {paperColors,paperControlId} from "./text-placement.ts";
 import {mindLayoutLabels} from "./mind-structure-options.ts";
 
@@ -149,7 +149,7 @@ export function shortcutCommands(platform:ShortcutPlatform){
     ["image-ratio",tr("锁定或解锁比例")],["image-restore",tr("恢复原始比例")],["image-shadow",tr("切换图片阴影")],["image-rotate",tr("旋转 90°")],
   ]);
   add(tr("手写"),[
-    ["ink-pen",tr("普通笔")],["ink-highlighter",tr("荧光笔")],["ink-eraser",tr("笔迹橡皮")],["ink-thin",tr("细笔触")],["ink-thick",tr("粗笔触")],
+    ...inkButtons.map(tool=>["ink-"+tool,inkOptions[tool].name] as const),["ink-thin",tr("细笔触")],["ink-thick",tr("粗笔触")],
     ["ink-finger",tr("手指书写")],...inkColors.map(([name,color])=>["ink-swatch-"+color.slice(1),tr("笔色 · ")+name] as const),
   ]);
   add(tr("便签"),paperColors.map(([name,color])=>[paperControlId(color),tr("纸色 · ")+name] as const));

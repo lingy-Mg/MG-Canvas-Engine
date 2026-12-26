@@ -7,7 +7,7 @@ import {Control,useView,useWorkspace} from "./Controls.tsx";
 import {ConnectorTools} from "./ConnectorTools.tsx";
 import {StickerPanel} from "./StickerPanel.tsx";
 import {DockRail,InkSwatches,PaperSwatches,useActiveDock} from "./DockPalettes.tsx";
-import {defaultPenColor} from "../ink-toolbar.ts";
+import {defaultPenColor,inkButtons,inkOptions} from "../ink-toolbar.ts";
 import {gridColumnChoices} from "../mind-structure-options.ts";
 import {HeaderGlyph} from "./HeaderCanvasActions.tsx";
 
@@ -250,19 +250,29 @@ export function ToolDock({phoneMenus=false}:{phoneMenus?:boolean}){
     </Control>
     <StickerPanel/>
     <Control as="div" id="ink-tools" deferChildren className="tool-strip secondary-tools ink-tools" role="group" aria-label={tr("手写工具设置")} hidden>
-      <Control as="button" id="ink-pen" className="tool ink-tool" type="button" title={tr("普通笔")} aria-label={tr("普通笔")} aria-pressed="true"><svg aria-hidden="true" viewBox="0 0 24 24"><use href="#glyph-ink-pen"/></svg></Control>
-      <Control as="button" id="ink-highlighter" className="tool ink-tool" type="button" title={tr("荧光笔")} aria-label={tr("荧光笔")} aria-pressed="false"><svg aria-hidden="true" viewBox="0 0 24 24"><use href="#glyph-marker"/></svg></Control>
-      <Control as="button" id="ink-eraser" className="tool ink-tool" type="button" title={tr("笔迹橡皮（擦除整笔）")} aria-label={tr("笔迹橡皮")} aria-pressed="false"><svg aria-hidden="true" viewBox="0 0 24 24"><use href="#glyph-ink-eraser"/></svg></Control>
+      {inkButtons.map(tool=>{
+        const {name,icon}=inkOptions[tool];
+        return <Control key={tool} as="button" id={"ink-"+tool} className="tool ink-tool" type="button"
+          title={tool==="eraser"?tr("笔迹橡皮（擦除整笔）"):tool==="laser"?name+" · "+tr("按住拖动指示，末段保留到下一笔"):name}
+          aria-label={name} aria-pressed={tool==="pen"}>
+          <svg aria-hidden="true" viewBox="0 0 24 24"><use href={"#"+icon}/></svg><span>{name}</span>
+        </Control>;
+      })}
       <span className="tool-sep" aria-hidden="true"></span>
-      <Control as="button" id="ink-thin" className="tool ink-weight" type="button" aria-label={tr("细笔触")} title={tr("细笔触")} aria-pressed="true"><svg aria-hidden="true" viewBox="0 0 24 24"><use href="#glyph-ink-stroke"/></svg></Control>
-      <Control as="button" id="ink-thick" className="tool ink-weight thick" type="button" aria-label={tr("粗笔触")} title={tr("粗笔触")} aria-pressed="false"><svg aria-hidden="true" viewBox="0 0 24 24"><use href="#glyph-ink-stroke"/></svg></Control>
-      <label className="ink-size"><Control as="input" id="ink-width" type="range" min="1" max="32" step="1" defaultValue="4" aria-label={tr("笔触粗细")}/><Control as="output" id="ink-width-value" htmlFor="ink-width">4</Control></label>
-      <span className="tool-sep" aria-hidden="true"></span>
+      {["ink-thin","ink-thick"].map((id,i)=><Control key={id} as="button" id={id} className={i?"tool ink-weight thick":"tool ink-weight"} type="button">
+        <svg aria-hidden="true" viewBox="0 0 24 24"><use href="#glyph-ink-stroke"/><circle cx="12" cy="12" r={i?9:4}/></svg>
+      </Control>)}
+      <label className="ink-size"><span>{tr("直径")}</span>
+        <Control as="input" id="ink-width" type="range" min="1" step="1" defaultValue="4" aria-label={tr("笔触粗细")}/>
+        <Control as="output" id="ink-width-value" htmlFor="ink-width">4</Control></label>
+      <span className="tool-sep ink-palette-sep" aria-hidden="true"></span>
       <Control as="div" id="ink-swatches" className="ink-swatches" role="group" aria-label={tr("预设颜色")}><InkSwatches/></Control>
       <Control as="label" id="ink-custom" className="ink-custom" title={tr("自选颜色")}><Control as="span" id="ink-custom-chip" aria-hidden="true"></Control><Control as="input" id="ink-color" type="color" defaultValue={defaultPenColor} aria-label={tr("自选颜色")}/></Control>
       <span className="tool-sep" aria-hidden="true"></span>
       <Control as="button" id="ink-finger" className="tool ink-tool" type="button" title={tr("手指书写")} aria-label={tr("手指书写")} aria-pressed="false"><svg aria-hidden="true" viewBox="0 0 24 24"><use href="#glyph-hand"/></svg></Control>
     </Control>
+    <div id="ink-eraser-ring" hidden aria-hidden="true"/>
+    <div id="ink-laser-dot" hidden aria-hidden="true"/>
     <div id="placement-preview" aria-hidden="true" hidden>
       <svg className="placement-shape" viewBox="0 0 100 100" preserveAspectRatio="none" focusable="false">
         <rect width="100" height="100" vectorEffect="non-scaling-stroke"/>

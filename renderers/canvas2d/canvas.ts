@@ -1,8 +1,9 @@
 import { canvasStroke,canvasThemes,contrastInk,contrastRatio,diagramInk,labelSurface,standaloneInk } from "../../platform/theme.ts";
 import type { CanvasBackground,WorkspaceTheme } from "../../platform/theme.ts";
 import { DEFAULT_SHAPE_STROKE,type ShapeObject } from "../../core/document.ts";
-import { HIGHLIGHTER_BRUSH_VERSION,inkPoints,inkSegmentHull } from "../../features/ink.ts";
-import type { InkGeometry,InkPoint } from "../../features/ink.ts";
+import { inkPoints,inkSegmentHull,inkVersions,isHighlighter } from "../../features/ink.ts";
+import type { InkGeometry,InkNib,InkPoint } from "../../features/ink.ts";
+import {graphite,inkRibbons,pigment} from "../ink-material.ts";
 import { boxBounds,worldToScreen } from "../../core/geometry.ts";
 import type { Box,Camera, Point, Rect } from "../../core/geometry.ts";
 import {nodeFont,standaloneFont} from "../../platform/text-metrics.ts";
@@ -91,6 +92,7 @@ type InkPath={ox:number;oy:number;width?:number;body:Path2D;halo?:Path2D};
 // The sharp viewport and a transparent object layer trace the same immutable
 // samples. Each path also checks the viewport-local origin before reuse.
 const inkPaths=new WeakMap<readonly InkPoint[],InkPath>();
+const ribbonPaths=new WeakMap<readonly InkPoint[],{ox:number;oy:number;path:Path2D;opacity:number}>();
 
 export function traceInk(path:CanvasPath,points:readonly InkPoint[],ox:number,oy:number,width:number|undefined,pad=0){
   if(width!==undefined){
@@ -498,7 +500,7 @@ export class CanvasView {
       if(pick&&"box" in pick)textOutline=pick.box;
     }
     if(draft)for(const piece of "samples" in draft?[draft]:draft)
-      this.drawInk(inkPoints(piece),piece.color,piece.brushVersion===HIGHLIGHTER_BRUSH_VERSION,piece.subpixel);
+      this.drawInk(inkPoints(piece),piece.color,isHighlighter(piece.brushVersion),piece.subpixel,piece);
     if(flow)paintFlowDraft(c,flow,camera,r,palette);
     let selectionFrame:Rect|undefined;
     const multiple=selected.length+(mind?.range?.length??0)>1;
@@ -780,7 +782,7 @@ export class CanvasView {
       const scale=this.motionPreview?this.detailScale:this.pixelsPerUnit;
       const width=overview&&(overview.maxRadius-overview.minRadius)*scale<=(this.motionPreview ? .8 : .6)?
         overview.minRadius+overview.maxRadius:undefined;
-      this.drawInk(overview?.points??item.points,item.color,item.highlighter,item.subpixel,width,!this.motionPreview);
+      this.drawInk(overview?.points??item.points,item.color,item.highlighter,item.subpixel,item.nib,width,!this.motionPreview);
     } else if(item.kind==="image"||item.kind==="textBlock"){
       const b=item.box,w=b.width,h=b.height;
       // Small moving photos don't need per-image shadow masks or a local transform.
@@ -963,10 +965,9 @@ export class CanvasView {
     overviewInk.set(points,cached?[result,cached[0]]:[result]);
     return result;
   }
-  private drawInk(points:readonly InkPoint[],color:string,highlighter=false,subpixel=false,centerlineWidth?:number,committed=false){
+  private drawInk(points:readonly InkPoint[],color:string,highlighter=false,subpixel=false,nib?:InkNib,centerlineWidth?:number,committed=false){
     const c=this.ctx;
-    const first=points[0];
-    if(!first)return;
+    if(!points.length)return;
     // Pass viewport-local coordinates to the rasterizer. At large world
     // offsets a float32 path can otherwise lose several pixels at high zoom.
     const scale=this.pixelsPerUnit;
@@ -974,6 +975,34 @@ export class CanvasView {
     if(subpixel){
       c.save();c.setTransform(scale,0,0,scale,ox*scale+this.pixelOriginX,oy*scale+this.pixelOriginY);
     }
+    const paint=(line:readonly InkPoint[],fill:string|CanvasPattern,pad=0)=>
+      this.paintInkPath(line,fill,ox,oy,subpixel,committed,centerlineWidth,pad);
+    if(!highlighter&&this.theme==="dark"&&this.ink(color).contrast<2.4)paint(points,canvasThemes[this.theme].halo,1);
+    if(nib&&!highlighter&&nib.brushVersion>=inkVersions.pencil&&nib.brushVersion!==inkVersions.fountain&&!this.motionPreview){
+      const alpha=c.globalAlpha;
+      const tile=nib.brushVersion===inkVersions.pencil&&graphite(color);
+      const grain=tile?c.createPattern(tile,"repeat"):undefined;
+      if(grain&&tile)grain.setTransform({e:-ox%tile.width,f:-oy%tile.height});
+      for(const layer of pigment(points,nib)){
+        c.globalAlpha=alpha*layer.opacity;
+        paint(layer.points,layer.grain&&grain?grain:color);
+      }
+      if(nib.brushVersion!==inkVersions.pencil&&points.length>1){
+        let cached=committed?ribbonPaths.get(points):undefined;
+        if(committed&&typeof Path2D!=="undefined"&&(!cached||cached.ox!==ox||cached.oy!==oy)){
+          const path=new Path2D(),opacity=inkRibbons(points,nib,path,ox,oy)!;
+          cached={ox,oy,path,opacity};ribbonPaths.set(points,cached);
+        }
+        c.fillStyle=color;
+        if(cached){c.globalAlpha=alpha*cached.opacity;c.fill(cached.path);}
+        else{c.beginPath();c.globalAlpha=alpha*inkRibbons(points,nib,c,ox,oy)!;c.fill();}
+      }
+      c.globalAlpha=alpha;
+    }else paint(points,highlighter?color+"66":color);
+    if(subpixel)c.restore();
+  }
+  private paintInkPath(points:readonly InkPoint[],drawColor:string|CanvasPattern,ox:number,oy:number,subpixel:boolean,committed:boolean,centerlineWidth:number|undefined,pad:number){
+    const c=this.ctx,first=points[0];
     const retain=committed&&subpixel&&this.inkStep>0&&typeof Path2D!=="undefined";
     let cached=retain?inkPaths.get(points):undefined;
     if(cached&&(cached.ox!==ox||cached.oy!==oy))cached=undefined;
@@ -985,23 +1014,18 @@ export class CanvasView {
       cached={ox,oy,width,body};inkPaths.set(points,cached);
     }
     if(width!==undefined){c.lineJoin="round";c.lineCap="round";c.setLineDash([]);}
-    const paint=(drawColor:string,pad=0)=>{
-      if(width!==undefined){c.strokeStyle=drawColor;c.lineWidth=width+pad*2;}
-      else c.fillStyle=drawColor;
-      let path=cached?.body;
-      if(cached&&pad&&width===undefined){
-        if(!cached.halo){cached.halo=new Path2D();traceInk(cached.halo,points,ox,oy,width,pad);}
-        path=cached.halo;
-      }
-      if(!path){c.beginPath();traceInk(c,points,ox,oy,width,pad);}
-      if(width!==undefined){
-        if(path)c.stroke(path);else c.stroke();
-      }else{
-        if(path)c.fill(path);else c.fill();
-      }
-    };
-    if(!highlighter&&this.theme==="dark"&&this.ink(color).contrast<2.4)paint(canvasThemes[this.theme].halo,1);
-    paint(highlighter?color+"66":color);
-    if(subpixel)c.restore();
+    if(width!==undefined){c.strokeStyle=drawColor;c.lineWidth=width+pad*2;}
+    else c.fillStyle=drawColor;
+    let path=cached?.body;
+    if(cached&&pad&&width===undefined){
+      if(!cached.halo){cached.halo=new Path2D();traceInk(cached.halo,points,ox,oy,width,pad);}
+      path=cached.halo;
+    }
+    if(!path){c.beginPath();traceInk(c,points,ox,oy,width,pad);}
+    if(width!==undefined){
+      if(path)c.stroke(path);else c.stroke();
+    }else{
+      if(path)c.fill(path);else c.fill();
+    }
   }
 }

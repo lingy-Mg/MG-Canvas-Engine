@@ -5,7 +5,7 @@ import type {BoardObject,CardObject,Connector,ImageObject,MindMap,ShapeObject,Ve
 import {SECTION_COLORS,type SectionObject} from "../core/section.ts";
 import {validCellStyle,type CellStyle} from "../core/table.ts";
 import {automaticTextColor,isTextWeight} from "../core/text-style.ts";
-import {HIGHLIGHTER_BRUSH_VERSION,NOTE_BRUSH_VERSION,validInkBrush,type InkBrush} from "./ink.ts";
+import {inkTools,inkVersions,isHighlighter,NOTE_BRUSH_VERSION,validInkBrush,type InkBrush,type InkTool} from "./ink.ts";
 import {isPlainSticky} from "./card-content.ts";
 
 type FramePaint=Pick<ShapeObject,"fill"|"stroke"|"strokeWidth"|"cornerRadius">;
@@ -20,13 +20,13 @@ export type CreationStyles=Readonly<Partial<{
   mindmap:Pick<MindMap,"theme"|"skin"|"scale"|"spacing">;
   section:Pick<SectionObject,"color">;
   table:CellStyle; image:Pick<ImageObject,"lockAspect"|"shadow">;
-  pen:Brush; highlighter:Brush; path:PathStyle; closedPath:PathStyle;
-}>>;
+  path:PathStyle; closedPath:PathStyle;
+}&Record<InkTool,Brush>>>;
 export type StyleKey=keyof CreationStyles;
 export const styleNames:Record<StyleKey,string>={
   text:"无底色文字",sticky:"便签",markdown:"Markdown 文档",rect:"矩形",diamond:"菱形",triangle:"三角形",
   connector:"连线",table:"表格",section:"区域框",mindmap:"脑图",image:"图片",path:"开放路径",closedPath:"闭合路径",
-  pen:"普通笔",highlighter:"荧光笔"
+  pen:"普通笔",pencil:"铅笔",fountain:"钢笔",brush:"画笔",marker:"马克笔",highlighter:"荧光笔"
 };
 export const styleKeys=Object.keys(styleNames) as StyleKey[];
 
@@ -35,7 +35,7 @@ export function styleKey(item:BoardObject):StyleKey|undefined{
   switch(item.kind){
     case "shape":return item.shape;
     case "path":return item.closed?"closedPath":"path";
-    case "ink":return item.brushVersion===NOTE_BRUSH_VERSION?undefined:item.brushVersion===HIGHLIGHTER_BRUSH_VERSION?"highlighter":"pen";
+    case "ink":return isHighlighter(item.brushVersion)?"highlighter":inkTools.find(key=>inkVersions[key]===item.brushVersion);
     case "timer":case "attachment":return;
     default:return item.kind;
   }
@@ -99,7 +99,8 @@ function validStyle(key:StyleKey,v:Fields){
     case "section":return only("color")&&oneOf(v.color,SECTION_COLORS);
     case "mindmap":return only("theme","skin","spacing","scale")&&(!("theme" in v)||typeof v.theme==="string"&&v.theme.length<=100)&&
       (!("skin" in v)||oneOf(v.skin,["rounded","square","capsule"]))&&(!("spacing" in v)||range(v.spacing,4,80))&&(!("scale" in v)||range(v.scale,.5,2));
-    case "pen":case "highlighter":return only("color","baseWidth")&&validInkBrush(v as Brush);
+    case "pen":case "pencil":case "fountain":case "brush":case "marker":case "highlighter":
+      return only("color","baseWidth")&&validInkBrush(v as Brush);
     case "path":case "closedPath":return only("stroke","strokeWidth","fill")&&isHexPaint(v.stroke)&&range(v.strokeWidth,.25,MAX_PATH_STROKE)&&
       (!("fill" in v)||key==="closedPath"&&isHexPaint(v.fill));
     case "connector":return only("routing","stroke","strokeWidth","arrow","linePattern","arrowhead",...labels)&&label()&&

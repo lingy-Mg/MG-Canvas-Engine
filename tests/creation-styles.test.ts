@@ -23,7 +23,7 @@ test("local creation styles separate cards, flow shapes and brushes without copy
     mixed.objects["shape-start"],mixed.objects["shape-choice"],shapePreset("triangle",origin),
     mixed.objects["link-main"],{...mixed.objects.picture,shadow:false},{...mixed.objects["map-a"],skin:"square",spacing:22},
     createSection({at:origin,width:400,height:300}),createTable(origin),path,{...path,closed:true,fill:"#654321"},
-    pen,{...pen,brushVersion:2,baseWidth:24});
+    pen,{...pen,brushVersion:2,baseWidth:24},...([4,5,6,7] as const).map(brushVersion=>({...pen,brushVersion,baseWidth:brushVersion})));
   assert.deepEqual(Object.keys(styles).sort(),[...styleKeys].sort());
   assert.equal(styles.sticky?.fill,"#cde5fd");
   assert.equal(styles.text?.content.fontWeight,700);
@@ -32,6 +32,7 @@ test("local creation styles separate cards, flow shapes and brushes without copy
   assert.deepEqual(styles.image,{shadow:false});
   assert.deepEqual(styles.mindmap,{skin:"square",spacing:22});
   assert.equal(styles.pen?.baseWidth,12);assert.equal(styles.highlighter?.baseWidth,24);
+  assert.deepEqual([styles.pencil,styles.fountain,styles.brush,styles.marker].map(style=>style?.baseWidth),[4,5,6,7]);
   assert.doesNotMatch(JSON.stringify(styles),/机密|源文|提交预约|objectId|childIds|assetId|samples|vertices|"at"|"width"|"height"|"id"|waypoints/);
   assert.equal(styleKey(mixed.objects.note),"text");
   assert.deepEqual(captureStyle({...createTable(origin),style:{align:"center"},cells:[[{text:"正文",style:{fontSize:32}}]]},{row:0,col:0}),

@@ -4,7 +4,8 @@ import type {Box,Point} from "../core/geometry.ts";
 import {fontChoice,standaloneFont,topicMeasureContext} from "../platform/text-metrics.ts";
 import {canvasThemes,standaloneInk} from "../platform/theme.ts";
 import {cardInk} from "../features/card-content.ts";
-import {inkSegmentHull} from "../features/ink.ts";
+import {inkSegmentHull,type InkPoint} from "../features/ink.ts";
+import {graphite,inkRibbons,pigment} from "./ink-material.ts";
 import type {DrawGroup,Primitive,Scene} from "../scene/board.ts";
 import {NodeLabelPainter} from "./canvas2d/node-text.ts";
 import {dashLengths} from "./canvas2d/connector.ts";
@@ -115,7 +116,7 @@ function paperBox(box:Box,align="center",vertical="middle"){
 const rect=(x:number,y:number,w:number,h:number,attrs="")=>
   `<rect x="${x}" y="${y}" width="${w}" height="${h}" ${attrs}/>`;
 
-function svgInk({points,color,highlighter}:Extract<Primitive,{kind:"ink"}>){
+function svgInkPath(points:readonly InkPoint[],fill:string,opacity:number){
   const contours:string[]=[];
   for(const [i,p] of points.entries()){
     const r=p.radius,arc=`A ${r} ${r} 0 1 1`;
@@ -123,7 +124,19 @@ function svgInk({points,color,highlighter}:Extract<Primitive,{kind:"ink"}>){
     const hull=points[i+1]&&inkSegmentHull(p,points[i+1]);
     if(hull)contours.push(`M ${hull.map(point).join(" ")} Z`);
   }
-  return `<path d="${contours.join(" ")}" fill="${svgText(color)}" opacity="${highlighter?.4:1}"/>`;
+  return `<path d="${contours.join(" ")}" fill="${fill}" opacity="${opacity}"/>`;
+}
+
+function svgInk({points,color,highlighter,nib}:Extract<Primitive,{kind:"ink"}>,grain:(color:string)=>string){
+  const fill=svgText(color);
+  if(!nib||highlighter)return svgInkPath(points,fill,highlighter?.4:1);
+  const strokes=pigment(points,nib).map(layer=>svgInkPath(layer.points,layer.grain?grain(color):fill,layer.opacity));
+  const contours:string[]=[];
+  const opacity=inkRibbons(points,nib,{
+    moveTo:(x,y)=>contours.push("M"+point({x,y})),lineTo:(x,y)=>contours.push("L"+point({x,y})),closePath:()=>contours.push("Z")
+  });
+  if(opacity)strokes.push(`<path d="${contours.join("")}" fill="${fill}" opacity="${opacity}"/>`);
+  return strokes.join("");
 }
 
 function svgCard({box,layout,mark,bullet}:Extract<PaintedItem,{kind:"cardText"}>,context:CanvasRenderingContext2D,pen?:DrawingPen,ink?:string,print=false){
@@ -235,6 +248,18 @@ export function renderSceneSvg(scene:Scene,title:string,x:number,y:number,width:
   const context=topicMeasureContext();
   if(!context)throw new Error("无法测量文字。");
   const markup:string[]=[],defs:string[]=[],labels=new NodeLabelPainter(),images=new Map<string,string>();
+  const pencils=new Map<string,string>();
+  function grain(color:string){
+    const previous=pencils.get(color);
+    if(previous)return previous;
+    const tile=graphite(color);
+    if(!tile||!("toDataURL" in tile))return svgText(color);
+    const id=(sheet?.prefix??"")+"paper-grain-"+pencils.size,fill="url(#"+id+")";
+    const size=`width="${tile.width}" height="${tile.height}"`;
+    defs.push(`<pattern id="${id}" patternUnits="userSpaceOnUse" ${size}><image ${size} href="${tile.toDataURL()}"/></pattern>`);
+    pencils.set(color,fill);
+    return fill;
+  }
   const {pen,palette}=drawingTheme(token),frame=!sheet&&pen&&penFrames(pen,defs);
   let paper:string=canvasThemes.light.bg;
   for(const group of scene){
@@ -267,7 +292,7 @@ export function renderSceneSvg(scene:Scene,title:string,x:number,y:number,width:
       const limit=sheet&&item.maxWidth?` data-paper-width="${item.maxWidth}"`:sheet&&group.drawing==="connector"?' data-paper-caption=""':"";
       markup.push(`<text${limit} x="${coordinate(item.at.x)}" y="${coordinate(item.at.y)}" text-anchor="${anchor[item.align]}" dominant-baseline="central" `+
         `fill="${svgText(item.color)}" font-size="${coordinate(item.size)}" font-weight="${item.weight}"${svgFamily(item.fontFamily,lettering(style,item.fontFamily))}>${svgText(item.text)}</text>`);
-    }else if(item.kind==="ink")markup.push(svgInk(item));
+    }else if(item.kind==="ink")markup.push(svgInk(item,grain));
     else if(item.kind==="tableGrid")markup.push(svgGrid(item,!!sheet));
     else if(item.kind==="image"){
       const {box,assetId}=item;
