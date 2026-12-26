@@ -1,6 +1,6 @@
 ---
 name: mg-canvas-diagrams
-description: 用图个明白（Map It Out）创建、修改、读取和验收可编辑的 .mgcanvas 画板。在 Codex 中预览、编辑并另存，也能连接已打开的 Windows 工作台。适用于流程与架构、脑图、截图标注、图文资料、表格、甘特图与日历联动、Web 组件、HTML 项目、网页双向事件和画板程序。
+description: 用图个明白（Map It Out）创建、修改、读取和验收可编辑的 .mgcanvas 画板。在 Codex 中预览、编辑并另存，也能连接已打开的 Windows 工作台。适用于复杂业务架构、多组件混排、流程图、脑图、截图标注、图文资料、表格、甘特图与日历联动、Web 组件、HTML 项目、网页双向事件和画板程序。
 license: LicenseRef-MG-Canvas-NonCommercial-1.0
 ---
 
@@ -39,14 +39,17 @@ python -X utf8 $tool --repo . inspect 书市.mgcanvas --kind taskLink
 
 ## 按内容选择对象
 
-优先保留原生结构、可编辑文字和原件。先安排阅读顺序、留白和跨区走线。默认采用清晰的现代风格，指定风格时用 `theme`。无限画布可分区，保留完整关系。自动避让只影响工作台交互，生成时按实际坐标留出空间。
+**复杂架构、全景图和功能分析先画清系统怎样运转。** 新建或重排时先读[在无限画布上组织复合图](references/flow.md#在无限画布上组织复合图)。让人能从入口沿核心流程或关键依赖走到结果，分支和支撑能力接到实际发生处。用原生区域框分组铺开，按关系组合节点、绑定线、局部脑图、表格和短注。给各区和走线留足空间，避免为塞进首屏缩字、堆备注或层层嵌套。
+
+保留原生结构、可编辑文字和原件。默认用清晰简洁的现代风格，尊重指定图种与已有风格。自动避让只影响工作台交互。用[实际预览](references/review.md#大图与混排复查)检查全图能辨主次、局部能读懂分支、放大能查细节。
 
 **画脑图时先想读者要用它做什么。** 让人看得出重点、跟得上关系、找得到细节。按[阅读任务](references/mindmap.md#按阅读任务排版)决定布局、详略和视觉风格。示例用于理解做法，层数、分支数量和外观都可随内容变化。
 
 | 任务 | 推荐做法和示例 |
 | --- | --- |
 | 网页、HTML 单文件、多文件站点、跨页跳转、网页与画布联动 | 用 [web-component.py](examples/web-component.py) 从网址、HTML 或目录建板。交互用 `canvas.get("Web01")`、`mgCanvas.on` 和 `mgCanvas.emit`。[制作与验收](references/web.md) · [可运行示例](examples/web-events.mgcanvas) |
-| 流程、架构、网络拓扑 | `new 文件 --mermaid 流程.mmd` 自动排流程。精确布局用 `shape`、`connector` 和 `section`。[分支示例](examples/branch-flow.mmd) · [端点和分区](references/flow.md) |
+| 跨模块架构与业务全景 | 用 `section`、`shape` 和 `connector` 组织主线与分区，就近放置明细。见[工具借还与检修](examples/tool-loan.mgcanvas) |
+| 单一流程、网络拓扑 | `new 文件 --mermaid 流程.mmd` 自动排流程。精确布局用原生节点与绑定线。[分支示例](examples/branch-flow.mmd) · [端点和分区](references/flow.md) |
 | 层级、时间轴、矩阵、大纲 | `new 文件 --markdown 提纲.md` 建主题树，`read 文件 --map 图名 --tasks --ids` 查分支。用 `topic` 改局部，`setTopicCompletion` 影响整支。[十二种布局与混排](references/mindmap.md) |
 | 项目排期、跨图任务、按月日程 | 独立项目用 `create` 建 `gantt`，改行用 `ganttTask`。沿用脑图排期改主题。`taskLink` 同步任务，日历普通文字和日期标注分开更新。[四处同步示例](examples/linked-plan.json) · [选图、改期与核验](references/gantt.md) |
 | 独立计时器 | 用 `create` 建 `kind:"timer"`，写入 `id`、`at`、宽高、`rotation:0`、`mode`（`countdown` 或 `stopwatch`）、`seconds`（1–5999 的整数）和布尔值 `audible`。可写单行 `title`。用 `inspect --kind timer` 核对。新建时省略 `progress`，修改已有计时器时保留其中的已用毫秒数及分段。重开时暂停，开始和记段在窗口内操作，不附脚本。 |
