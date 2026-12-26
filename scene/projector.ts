@@ -17,6 +17,7 @@ import type {MovePlan,ObjectCopies} from "../session/transform.ts";
 import type { DrawGroup,Scene } from "./board.ts";
 import type {PaintedTopic} from "./mindmap-motion.ts";
 import {SceneGrid} from "./spatial-grid.ts";
+import {SnapSections,type SnapRegion} from "./snap-sections.ts";
 import type {GridQueryWork} from "./spatial-grid.ts";
 import {defaultFont} from "../platform/text-metrics.ts";
 
@@ -42,6 +43,7 @@ export class SceneProjection {
   private controls?:Dependencies<Id>;
   private hidden:ReadonlySet<Id>=new Set();
   private grid=new SceneGrid();
+  private sections=new SnapSections();
   private visibleLabels=0;
   private rank=new Map<Id,number>();
   private previous?:ReturnType<SceneProjection["snapshot"]>|{doc:BoardDocument;hidden:ReadonlySet<Id>;swap:()=>void};
@@ -50,12 +52,13 @@ export class SceneProjection {
   constructor(doc:BoardDocument, empty=false){this.doc=doc;if(!empty)this.reset(doc);}
   private snapshot(){
     const {doc,identity,ordered,adjacency,hidden,grid,visibleLabels,rank}=this;
-    return {doc,identity,ordered,adjacency,hidden,grid,visibleLabels,rank,controls:this.controls};
+    return {doc,identity,ordered,adjacency,hidden,grid,visibleLabels,rank,controls:this.controls,sections:this.sections};
   }
   private restore(state:ReturnType<SceneProjection["snapshot"]>):void{
     this.doc=state.doc;this.identity=state.identity;this.ordered=state.ordered;
     this.adjacency=state.adjacency;this.grid=state.grid;this.visibleLabels=state.visibleLabels;this.rank=state.rank;
     this.hidden=state.hidden;
+    this.sections=state.sections;
     this.controls=state.controls;
   }
   usePrepared(prepared:SceneProjection,doc:BoardDocument):void{
@@ -75,7 +78,7 @@ export class SceneProjection {
   private reset(doc:BoardDocument):ProjectionUpdate{
     this.family=defaultFont();
     this.doc=doc;this.identity=new Map();this.adjacency=new Map();this.grid=new SceneGrid();
-    this.visibleLabels=0;this.rank=new Map();this.ordered=undefined;
+    this.visibleLabels=0;this.rank=new Map();this.ordered=undefined;this.sections=new SnapSections();
     const steps=this.build();
     let step=steps.next();
     while(!step.done)step=steps.next();
@@ -126,6 +129,7 @@ export class SceneProjection {
     if(!this.hidden.has(group.id))this.indexGroup(group);
   }
   private indexGroup(group:DrawGroup):void{
+    if(group.section)this.sections.add(group.id,group.bounds);
     if(hasConnectorLabel(group))this.visibleLabels++;
     this.grid.add(group.id,labelIndexBounds(group));
   }
@@ -135,6 +139,7 @@ export class SceneProjection {
     this.identity.delete(id);
   }
   private unindexGroup(group:DrawGroup):void{
+    if(group.section)this.sections.remove(group.id,group.bounds);
     if(hasConnectorLabel(group))this.visibleLabels--;
     this.grid.remove(group.id,labelIndexBounds(group));
   }
@@ -403,7 +408,9 @@ export class SceneProjection {
     return sectionsBehind([...scene.map(group=>patch.get(group.id)??group),...[...patch.values()].filter(group=>!this.hidden.has(group.id)&&!this.identity.has(group.id))]);
   }
   /** Search nearby first, then use the tile directory to reach across sparse strips. */
-  private alignmentTargets(near:Rect,strips:readonly Rect[],excluded:ReadonlySet<Id>,audit?:(work:AlignmentQueryWork)=>void){
+  private alignmentTargets(near:Rect,strips:readonly Rect[],excluded:ReadonlySet<Id>,
+      scope:{region?:SnapRegion;area?:Rect;editingGroup?:Id;frames:boolean},audit?:(work:AlignmentQueryWork)=>void){
+    const {region,area,editingGroup,frames}=scope;
     const targets:{id:Id;bounds:Rect}[]=[];
     let cells=0,memberships=0,objects=0;
     const finish=(limited=false)=>{
@@ -412,38 +419,50 @@ export class SceneProjection {
     };
     const ids=new Set<Id>(),searched:Rect[]=[];
     const collect=(rect:Rect)=>{
+      if(area)rect={min:{x:Math.max(rect.min.x,area.min.x),y:Math.max(rect.min.y,area.min.y)},
+        max:{x:Math.min(rect.max.x,area.max.x),y:Math.min(rect.max.y,area.max.y)}};
       const complete=this.grid.collect(rect,this.identity.size,ids,work=>{
         cells+=work.tiles+work.fineProbes;memberships+=work.memberships;
       },{probes:SNAP_PROBES-cells,memberships:SNAP_ENTRIES-memberships});
       if(complete)searched.push(rect);
       return complete;
     };
-    if(!collect(near))return finish(true);
     let limited=false;
-    for(const strip of strips)if(!collect(strip))limited=true;
+    const members=editingGroup&&groupUnit(this.doc,editingGroup);
+    const direct=members&&members.length<=SNAP_ENTRIES;
+    // A small isolated group remains editable even on top of a dense background.
+    if(direct){
+      for(const id of members)if(!this.hidden.has(id))ids.add(id);
+      searched.push(near,...strips);memberships=members.length;
+    }else{
+      if(!collect(near))return finish(true);
+      for(const strip of strips)if(!collect(strip))limited=true;
+    }
     for(const id of ids){
-      if(excluded.has(id))continue;
+      if(excluded.has(id)||!direct&&editingGroup&&!insideGroup(this.doc,id,editingGroup))continue;
       const group=this.identity.get(id);
-      if(!group||!searched.some(rect=>overlaps(group.bounds,rect)))continue;
+      if(!group||!!group.section!==frames||!searched.some(rect=>overlaps(group.bounds,rect)))continue;
       const item=this.doc.objects[id];objects++;
       if(item.kind==="connector")continue;
       const bounds=alignmentBounds(item,group.bounds);
-      if(finite(bounds)&&searched.some(rect=>overlaps(bounds,rect)))targets.push({id,bounds});
+      if(finite(bounds)&&searched.some(rect=>overlaps(bounds,rect))&&region?.(bounds)===area)targets.push({id,bounds});
     }
     return finish(limited);
   }
 
-  private dragAlignment(source:Rect|undefined,viewport:Rect,zoom:number,excluded:ReadonlySet<Id>,audit?:(work:AlignmentQueryWork)=>void){
+  private dragAlignment(source:Rect|undefined,viewport:Rect,zoom:number,excluded:ReadonlySet<Id>,frames:boolean,audit?:(work:AlignmentQueryWork)=>void){
     if(!source||!finite(source)||!finite(viewport)||zoom<=0||!Number.isFinite(zoom))return;
-    const doc=this.doc;
-    return new DragAlignment(source,viewport,zoom,(near,strips)=>this.doc===doc?this.alignmentTargets(near,strips,excluded,audit):[]);
+    const doc=this.doc,region=this.sections.resolver(this.rank,excluded,frames);
+    return new DragAlignment(source,viewport,zoom,(near,strips,area,editingGroup)=>this.doc===doc?
+      this.alignmentTargets(near,strips,excluded,{region,area,editingGroup,frames},audit):[],region);
   }
   prepareResize(id:Id,viewport:Rect,zoom:number){
     const doc=this.doc,excluded=new Set([id]);
-    return new ResizeAlignment(viewport,zoom,area=>{
+    const frames=doc.objects[id]?.kind==="section",region=this.sections.resolver(this.rank,excluded,frames);
+    return new ResizeAlignment(viewport,zoom,(near,area,editingGroup)=>{
       if(this.doc!==doc)return [];
-      return this.alignmentTargets(area,[],excluded).map(t=>doc.objects[t.id]).filter(resizable);
-    });
+      return this.alignmentTargets(near,[],excluded,{region,area,editingGroup,frames}).map(t=>doc.objects[t.id]).filter(resizable);
+    },region);
   }
   /** Split a contiguous run of freely moving objects from its static surroundings.
    * Backdrop-dependent drawing and connector routing still use the live projection. */
@@ -480,7 +499,7 @@ export class SceneProjection {
       if(item.kind!=="connector")source=mergeBounds(source,alignmentBounds(item,group.bounds));
     }
     // Original objects remain available as committed alignment and spacing targets.
-    return {copies,plan,alignment:this.dragAlignment(source,viewport,zoom,new Set(copies.ids))};
+    return {copies,plan,alignment:this.dragAlignment(source,viewport,zoom,new Set(copies.ids),items.some(item=>item.kind==="section"))};
   }
   prepareDrag(selected:readonly Id[],viewport:Rect,zoom:number,audit?:(work:AlignmentQueryWork)=>void,
     display?:ReadonlyMap<Id,BoardObject>,patch?:ReadonlyMap<Id,DrawGroup>){
@@ -506,7 +525,7 @@ export class SceneProjection {
       });
       plan={...plan,movers,connectors};
     }
-    return {plan,alignment:this.dragAlignment(source,viewport,zoom,excluded,audit)};
+    return {plan,alignment:this.dragAlignment(source,viewport,zoom,excluded,plan.movers.some(item=>item.kind==="section"),audit)};
   }
   query(rect:Rect,patch:ReadonlyMap<Id,DrawGroup>=EMPTY,include:readonly Id[]=[],audit?:(work:GridQueryWork)=>void):Scene{
     const candidates=new Set<Id>(),always=new Set(include);

@@ -111,6 +111,8 @@ export const chromeText=localized(()=>({
   resume:tr("吸附已暂停 · 松开 Alt / Option 恢复"),
   horizontalGap:tr("水平间距 "),
   verticalGap:tr("垂直间距 "),
+  bothX:tr("左右边对齐"),
+  bothY:tr("上下边对齐"),
   left:tr("左边"),
   middleX:tr("竖直中线"),
   right:tr("右边"),

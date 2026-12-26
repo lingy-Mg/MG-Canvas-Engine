@@ -1793,6 +1793,8 @@ export const english={
   "吸附已暂停 · 松开 Alt / Option 恢复":"Snapping paused · Release Alt / Option to resume",
   "水平间距 ":"Horizontal gap ",
   "垂直间距 ":"Vertical gap ",
+  "左右边对齐":"Left and right edges aligned",
+  "上下边对齐":"Top and bottom edges aligned",
   "左边":"Left",
   "竖直中线":"Vertical center",
   "右边":"Right",

@@ -4,6 +4,7 @@ import {readFileSync} from "node:fs";
 import type {BoardDocument,Connector,ShapeObject} from "../core/document.ts";
 import {resolveEndpoint} from "../core/document.ts";
 import {prepareDragCopies} from "../features/clipboard.ts";
+import {createSection} from "../features/sections.ts";
 import {AssetVault} from "../features/image-assets.ts";
 import {topicBox} from "../features/mindmap-layout.ts";
 import {decodeProject,encodeProject} from "../platform/project.ts";
@@ -43,6 +44,22 @@ test("drag copies have stable preview IDs, keep both drawings visible and snap t
   e.up(1,point(157,0));assert.deepEqual(e.selectedIds,[copy]);assert.equal(e.history.past.length,1);
   assert.deepEqual(e.doc.objects.a,a);assert.deepEqual(e.doc.objects.b,b);assert.deepEqual((e.doc.objects[copy] as ShapeObject).at,point(160,0));
   const result=e.doc;e.undo();assert.equal(e.doc,original);e.redo();assert.equal(e.doc,result);
+});
+
+test("a drag copy follows the preview into a section and filters the originals by the editing group",()=>{
+  const a={...plain.objects.a as ShapeObject,at:point(0,0),width:120,height:80};
+  const b={...a,id:"b",at:point(650,14)},out={...a,id:"out",at:point(800,10)};
+  const frame={...createSection({at:point(300,-100),width:660,height:420}),id:"frame"};
+  const doc:BoardDocument={...plain,schemaVersion:7,objects:{a,b,out,frame},order:["frame","a","b","out"],
+    flowGroups:{baseVersion:7,members:{group:["a","b"]}}};
+  const {editor:e}=setup(doc);assert(e.enterGroup("a"));
+  copyDown(e,"a");
+  const pose=()=>(e.preview!.objects.get(e.preview!.ids[0]) as ShapeObject).at;
+  e.move(1,point(155,2));assert.equal(pose().y,0);
+  e.move(1,point(235,9));assert.equal(pose().y,9);assert.deepEqual(e.alignmentGuides,[]);
+  e.move(1,point(400,10));assert.equal(pose().y,14);
+  assert.deepEqual(e.alignmentGuides!.map(g=>g.targetId),["b","b"]);
+  e.pointerCancelled(1);assert(!e.preview&&!e.alignmentGuides&&!e.history.past.length);
 });
 
 test("a locked flow group can be copied atomically with fresh group and endpoint IDs, including connectors with no move patch",()=>{

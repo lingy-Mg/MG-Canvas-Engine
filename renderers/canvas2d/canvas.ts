@@ -171,10 +171,10 @@ function drawSnapGuides(c:CanvasRenderingContext2D,guides:readonly SnapGuide[],c
     c.beginPath();
     if(guide.kind==="alignment"){
       if(!guide.runs.length)continue;
-      c.strokeStyle=palette.guide;c.lineWidth=1;c.setLineDash([4,3]);
+      c.strokeStyle=palette.guide;c.lineWidth=guide.paired?1.4:1;c.setLineDash([4,3]);
       for(const run of guide.runs)segment(offset+run.min*z,offset+run.max*z);
       c.stroke();
-      if(guide.count>2){
+      if(guide.paired||guide.count>2){
         c.setLineDash([]);c.beginPath();
         for(const run of guide.runs)if((run.max-run.min)*z>=6)for(const end of [run.min,run.max]){
           const p=offset+end*z;

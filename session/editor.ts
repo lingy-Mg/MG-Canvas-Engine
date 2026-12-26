@@ -940,7 +940,7 @@ export class EditorSession {
         const grid=bypass?undefined:this.gestureGrid,skip=bypass||!this.snapObjects;
         const delta=grid&&resizable(item)?gridResizeDelta(item,corner,raw,grid):raw;
         if(!skip&&!lockRatio&&resizable(item)&&item.rotation===0)g.resize.alignment??=this.prepareResize?.(id,this.camera);
-        const next=g.resize.alignment&&resizable(item)?g.resize.alignment.resolve(item,corner,delta,skip,grid):resizeObject(item,corner,delta,lockRatio);
+        const next=g.resize.alignment&&resizable(item)?g.resize.alignment.resolve(item,corner,delta,skip,grid,this.groupScope):resizeObject(item,corner,delta,lockRatio);
         this.preview=next&&next!==item?{ids:[id],objects:new Map([[id,next]])}:undefined;
         this.emit();return;
       }
@@ -968,7 +968,7 @@ export class EditorSession {
         const origin=g.gridOrigin??=moveGridOrigin(plan);
         if(origin)travel=sub(gridTarget({x:origin.x+raw.x,y:origin.y+raw.y},grid),origin);
       }
-      const delta=gridPoint(alignment?.resolve(travel,bypass||!this.snapObjects,snap,grid)??travel);
+      const delta=gridPoint(alignment?.resolve(travel,bypass||!this.snapObjects,snap,grid,this.groupScope)??travel);
       if(!modified&&g.delta?.x===delta.x&&g.delta.y===delta.y&&priorGuides===alignment?.guides)return;
       g.delta=delta;
       // A cached drag only needs the displacement. Materialize the immutable

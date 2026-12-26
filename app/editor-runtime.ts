@@ -1964,17 +1964,20 @@ function dragSnapHint():string{
   if(!snapMoves&&!grid)return editor.draggingCopies?chromeText.dragCopies+keyHint("cancel",chromeText.cancel):chromeText.dragFree+keyHint("cancel",chromeText.cancel);
   if(editor.alignmentBypassed)return chromeText.resume+keyHint("cancel",chromeText.cancel);
   const labels:string[]=grid?[grid]:[];
-  for(const axis of ["x","y"] as const){
-    const guide=editor.alignmentGuides?.find(g=>g.axis===axis);
-    if(!guide)continue;
-    if(guide.kind==="spacing")labels.push((axis==="x"?chromeText.horizontalGap:chromeText.verticalGap)+guide.label);
+  const gaps=new Set<string>(),english=language()==="en";
+  for(const guide of editor.alignmentGuides??[]){
+    const {axis}=guide;
+    if(guide.kind==="spacing")gaps.add((axis==="x"?chromeText.horizontalGap:chromeText.verticalGap)+guide.label);
     else if(guide.kind==="alignment"){
+      if(guide.paired&&guide.source===2)continue;
       const anchors=axis==="x"?[chromeText.left,chromeText.middleX,chromeText.right]:[chromeText.top,chromeText.middleY,chromeText.bottom];
-      const count=guide.count>2?guide.count+chromeText.objects:"";
-      const aligned=guide.source===1?anchors[guide.source]:anchors[guide.source][0];
-      labels.push(guide.source===guide.edge?count+aligned+chromeText.aligned:anchors[guide.source]+chromeText.snapTo+anchors[guide.edge]);
+      const count=guide.count>2||guide.paired?guide.count+chromeText.objects+(english?" · ":""):"";
+      const aligned=english||guide.source===1?anchors[guide.source]:anchors[guide.source][0];
+      if(guide.paired)labels.push(count+(axis==="x"?chromeText.bothX:chromeText.bothY));
+      else labels.push(guide.source===guide.edge?count+aligned+chromeText.aligned:anchors[guide.source]+chromeText.snapTo+anchors[guide.edge]);
     }
   }
+  labels.push(...gaps);
   const alignment=labels.join(" · ")||chromeText.noSnap;
   const mode=editor.alignmentCentersOnly?chromeText.centers:chromeText.shiftCenters;
   const tips=editor.draggingCopies?chromeText.copyHint+alignment:alignment+chromeText.pause;

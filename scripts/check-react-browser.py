@@ -2295,8 +2295,22 @@ def verify_layout_guides(context, url):
     page.mouse.move(*xy(155, 380))
     page.mouse.down()
     page.mouse.move(*xy(75+3/zoom, 322+2/zoom))
-    expect(hint).to_contain_text("3 个元素左对齐")
+    expect(hint).to_contain_text("3 个元素左右边对齐")
     expect(hint).to_contain_text("垂直间距 44")
+    # Check the painted edge runs in both gutters. Text alone used to pass
+    # even when a covering section or a ruler consumed an entire guide.
+    page.wait_for_function("""({zoom, offset}) => {
+        const canvas=document.querySelector('#canvas'), ctx=canvas.getContext('2d');
+        const r=canvas.width/canvas.clientWidth;
+        return [0,300].every(x=>[100,244].every(y=>{
+            const start=Math.round((offset.x+x*zoom)*r)-2;
+            const top=Math.round((offset.y+(y+8)*zoom)*r);
+            const data=ctx.getImageData(start,top,5,Math.round(28*zoom*r)).data;
+            let pixels=0;
+            for(let i=0;i<data.length;i+=4)if(data[i]>data[i+1]+38 && data[i+2]>data[i+1]+20)pixels++;
+            return pixels>=4;
+        }));
+    }""", arg=view)
     page.screenshot(path=shots / "column.png")
     page.mouse.up()
     assert geometry()[-1] == (0, 288, 300, 100)
@@ -2311,7 +2325,68 @@ def verify_layout_guides(context, url):
     canvas.press("Control+z")
     assert geometry() == original
     page.close()
-    print("Verified matching dimensions, Alt bypass, three shared edges, equal gaps and one-step column layout.")
+    print("Verified matching dimensions, Alt bypass, both column edges, equal gaps and one-step column layout.")
+
+
+def verify_scoped_snap(context, url):
+    def section(key, x):
+        return dict(id=key, kind="section", at=dict(x=x, y=0), width=460, height=500, rotation=0,
+                    title=key, description="", color="blue", transparent=True)
+
+    def note(key, x, y, width=120, height=80):
+        return dict(id=key, kind="shape", shape="rect", at=dict(x=x, y=y), width=width, height=height,
+                    rotation=0, cornerRadius=3, fill="#f9e7a6", stroke="#be9b50", label=key,
+                    content=dict(kind="sticky", fontSize=19))
+
+    nodes = [section("west", 0), section("east", 500), note("a", 30, 180),
+             note("b", 760, 194), note("c", 80, 330)]
+    for isolate in (False, True):
+        page = context.new_page()
+        page.set_viewport_size({"width": 1360, "height": 900})
+        page.add_init_script("localStorage.setItem('mg-canvas:workspace-drag-snap','on')")
+        page.goto(url)
+        items = nodes + ([note("other", 275, 350, 180, 120)] if isolate else [])
+        doc = dict(id="regions", schemaVersion=7, theme="paper", assets={},
+                   order=[obj["id"] for obj in items], objects={obj["id"]: obj for obj in items})
+        if isolate:
+            doc["flowGroups"] = dict(baseVersion=7, members=dict(team=["a", "c"]))
+        data = dict(format="mg-canvas.project", version=1, assets={}, document=doc,
+                    view=dict(zoom=1, center=dict(x=480, y=250)))
+        page.locator("#project-picker").set_input_files({"name": "regions.mgcanvas", "mimeType": "application/json",
+                                                        "buffer": json.dumps(data).encode()})
+        expect(page.locator("#status")).to_contain_text("项目已打开")
+        canvas, hint = page.locator("#canvas"), page.locator("#flow-help")
+
+        def read():
+            return page.evaluate("""async ()=>(await mgCanvasTools.callTool('canvas_read',
+              {detail:'full',ids:['c']})).structuredContent""")
+
+        view, bounds = read()["viewport"], canvas.bounding_box()
+
+        def xy(x, y):
+            return tuple(bounds[k] + view["offset"][k] + n * view["zoom"] for k, n in (("x", x), ("y", y)))
+
+        if isolate:
+            page.mouse.dblclick(*xy(122, 375))
+            expect(page.locator(".isolation-path")).to_be_visible()
+            page.mouse.move(*xy(200, 410))
+            page.mouse.down()
+            page.mouse.move(*xy(255, 445))
+            expect(hint).to_contain_text("宽 175 · 高 115")
+            page.keyboard.press("Escape")
+            page.mouse.up()
+        page.mouse.move(*xy(122, 375))
+        page.mouse.down()
+        for x, y, label in [(260, 184, "上下边对齐"), (380, 190, "未吸附"),
+                            (565, 191, "未吸附" if isolate else "上下边对齐")]:
+            page.mouse.move(*xy(x+42, y+45))
+            expect(hint).to_contain_text(label)
+        page.mouse.up()
+        assert read()["objects"][0]["object"]["at"] == dict(x=565, y=191 if isolate else 194)
+        canvas.press("Control+z")
+        assert read()["objects"][0]["object"]["at"] == dict(x=80, y=330)
+        page.close()
+    print("Verified cross-section snapping, isolated member drag and resize, and undo.")
 
 
 def verify_topic_wrapping(context, url):
@@ -5606,6 +5681,7 @@ def verify_web(browser):
             with professional_context(browser, reduced_motion="reduce") as context:
                 verify_object_snap(context, address)
                 verify_layout_guides(context, address)
+                verify_scoped_snap(context, address)
             with professional_context(browser, reduced_motion="reduce", device_scale_factor=1.5) as context:
                 verify_grid_snap(context, address)
             with professional_context(browser, accept_downloads=True, reduced_motion="reduce") as context:

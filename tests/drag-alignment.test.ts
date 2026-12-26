@@ -12,6 +12,7 @@ import type {BoardDocument,BoardObject,Connector,MindMap,ShapeObject} from "../c
 import {resolveEndpoint} from "../core/document.ts";
 import {decodeProject,encodeProject} from "../platform/project.ts";
 import {AssetVault} from "../features/image-assets.ts";
+import {createSection} from "../features/sections.ts";
 import {largeBoard} from "./fixtures/large-board.ts";
 import {verifyLowZoomAccess} from "./fixtures/drag-alignment-access.ts";
 
@@ -54,7 +55,7 @@ test("grid takes precedence over off-grid neighbors but preserves coincident gui
   e.setSnapping(true,"dots");e.down(1,"mouse",p(13,15),"a",false);e.move(1,end);
   const pose=()=>(e.preview!.objects.get("a") as ShapeObject).at;
   assert.deepEqual(pose(),p(88,132));
-  assert.deepEqual(e.alignmentGuides?.map(g=>g.axis),["y"]);
+  assert.deepEqual(e.alignmentGuides?.map(g=>g.kind==="alignment"&&[g.axis,g.at,g.paired]),[["y",132,true],["y",182,true]]);
   e.setSnapping(true,"lines");assert.deepEqual(pose(),p(93,132));
   e.setSnapping(false,"lines");assert.deepEqual(pose(),p(88,132));
   e.pointerCancelled(1);assert(!e.preview&&!e.history.past.length);
@@ -84,7 +85,7 @@ test("a column highlights every visible left edge and every equal gap, even for 
   const drag=scene.prepareDrag(["moving"],view,1).alignment!;
   assert.deepEqual(drag.resolve(p(137,270)),p(140,268));
   const guide=drag.guides[0];assert(guide.kind==="alignment");
-  assert.deepEqual([guide.source,guide.edge,guide.at,guide.count,guide.from,guide.to],[0,0,140,4,6,328]);
+  assert.deepEqual([guide.source,guide.edge,guide.at,guide.count,guide.from,guide.to],[0,0,140,4,10,324]);
   assert.deepEqual(drag.guides.filter(g=>g.kind==="spacing").map(g=>g.label),["30","30","30"]);
   drag.resolve(p(138,270),false,true);
   assert.deepEqual(drag.guides.map(g=>g.kind==="alignment"&&[g.source,g.edge,g.count]),[[1,1,4]]);
@@ -92,6 +93,166 @@ test("a column highlights every visible left edge and every equal gap, even for 
   uneven.resolve(p(50,250));
   const shared=uneven.guides[0];assert(shared.kind==="alignment");
   assert.deepEqual([shared.at,shared.count,shared.from],[50,3,6]);
+});
+
+const frame=(id:string,x:number,y:number,w:number,h:number)=>({...createSection({at:p(x,y),width:w,height:h}),id,transparent:true});
+const framed=(rows:BoardObject[]):BoardDocument=>({...board(rows),schemaVersion:7});
+test("both edges stay visible alongside 88-unit rulers, regardless of an offset first card or a transparent frame",()=>{
+  for(const vertical of [true,false])for(const offset of [0,4])for(const zoom of [.66,1,2]){
+    const note=(id:string,x:number,y:number)=>vertical?shape(id,x,y,638,154):shape(id,y,x,154,638);
+    const row=[note("a",220+offset,0),note("b",220,242),note("c",550,556)];
+    const doc=framed([frame("outer",-50,-50,1400,1400),...row]);
+    const d=new SceneProjection(doc).prepareDrag(["c"],rect(-100,-100,1600,1600),zoom).alignment!;
+    const delta=vertical?p(-330,-72):p(-72,-330);
+    assert.deepEqual(d.resolve(delta),delta);
+    const lines=d.guides.filter(g=>g.kind==="alignment"),gaps=d.guides.filter(g=>g.kind==="spacing");
+    assert.deepEqual(lines.map(g=>[g.axis,g.at,g.source,g.edge,g.count,g.paired]),[0,2].map(i=>
+      [vertical?"x":"y",i?858:220,i,i,offset?2:3,true]));
+    assert.deepEqual(gaps.map(g=>[g.from,g.to,g.label]),[[154,242,"88"],[396,484,"88"]]);
+    for(const line of lines){
+      assert(line.runs.some(run=>run.min<440&&run.max>440));
+      assert.equal(line.runs.some(run=>run.min<198&&run.max>198),!offset);
+      assert(gaps.every(g=>Math.abs(g.at-line.at)*zoom>=12));
+    }
+    d.resolve(delta,false,true);
+    assert.deepEqual(d.guides.map(g=>g.kind==="alignment"&&g.source),[1]);
+    d.resolve(delta,true);assert.deepEqual(d.guides,[]);
+  }
+});
+test("the same placement shows the adjacent row and the spacing even when the row latched first",()=>{
+  const rows=[shape("a",220,0,638,154),shape("b",220,242,638,154),shape("c",550,556,638,154),shape("d",1010,484,360,154)];
+  const scene=new SceneProjection(board(rows));
+  const solve=(viaRow:boolean)=>{
+    const d=scene.prepareDrag(["c"],rect(-100,-100,2000,1000),.66).alignment!;
+    if(viaRow)d.resolve(p(360,-72));
+    assert.deepEqual(d.resolve(p(-330,-72)),p(-330,-72));
+    return d.guides.map(g=>g.kind==="alignment"?[g.axis,g.at,g.count]:[g.axis,g.label]);
+  };
+  const expected=[["x",220,3],["x",858,3],["y",484,2],["y",638,2],["y","88"],["y","88"]];
+  assert.deepEqual(solve(true),expected);assert.deepEqual(solve(false),expected);
+  const unequal=new SceneProjection(board([{...rows[0],width:500},...rows.slice(1,3)]));
+  const d=unequal.prepareDrag(["c"],view,1).alignment!;d.resolve(p(-330,-72));
+  assert.deepEqual(d.guides.filter(g=>g.kind==="alignment").map(g=>[g.at,g.count,!!g.paired]),[[220,3,false],[858,2,false]]);
+});
+test("a selection changes region only when fully inside, clears locks across skipped borders, and never pulls itself out",()=>{
+  const a=frame("A",0,0,460,500),b=frame("B",500,0,460,500);
+  const rows=[a,b,shape("a",30,180,120,80),shape("b",760,194,120,80),shape("c",80,330,120,80)];
+  const doc=framed(rows),scene=new SceneProjection(doc);
+  const drag=()=>scene.prepareDrag(["c"],view,1).alignment!;
+  for(const skip of [false,true]){
+    const d=drag(),at=(x:number,y:number,expected:number,id?:string)=>{
+      assert.deepEqual(d.resolve(p(x-80,y-330)),p(x-80,expected-330));
+      assert.deepEqual([...new Set(d.guides.map(g=>g.targetId))],id?[id]:[]);
+    };
+    at(260,184,180,"a");
+    if(!skip)at(380,190,190);
+    at(565,191,194,"b");
+    if(!skip)at(455,182,182);
+    at(260,183,180,"a");
+    at(340,181,180,"a");at(341,181,181);
+    at(500,192,194,"b");at(499,192,192);
+    at(-160,183,183);
+  }
+  const multi=scene.prepareDrag(["a","c"],view,1).alignment!;
+  assert.deepEqual(multi.resolve(p(370,12)),p(370,12));assert.deepEqual(multi.guides,[]);
+  const edge=new SceneProjection(framed([a,shape("edge",424,42,32,40),shape("c",80,330,120,80)]));
+  const near=edge.prepareDrag(["c"],view,1).alignment!;
+  // Extending the existing 97-unit gap would put the moving card past the right border.
+  const chain=new SceneProjection(framed([a,shape("u",3,120,50,80),shape("v",150,120,100,80),rows[4]]));
+  const outside=chain.prepareDrag(["c"],view,.5).alignment!;
+  assert.deepEqual(outside.resolve(p(260,-207)),p(260,-210));assert(!outside.guides.some(g=>g.kind==="spacing"));
+  assert(outside.guides.some(g=>g.axis==="y"));
+  assert.equal(near.resolve(p(257,-50)).x,256);
+});
+test("adjacent indexed sections use the entire grid-snapped selection and release it to the open canvas",()=>{
+  const frames=Array.from({length:24},(_,i)=>frame("f"+i,i*440,0,440,528));
+  const doc=framed([...frames,shape("a",44,176,132,88),shape("b",704,198,132,88),
+    shape("c",88,352,132,88),shape("outside",-352,182,132,88)]);
+  const e=setup(doc);
+  e.setSnapping(true,"dots");
+  e.down(1,"mouse",p(100,364),"c",false);
+  const move=(x:number,y:number,expected:Point,id?:string)=>{
+    e.move(1,p(x+12,y+12));
+    assert.deepEqual((e.preview!.objects.get("c") as ShapeObject).at,expected);
+    assert.deepEqual([...new Set(e.alignmentGuides?.map(g=>g.targetId))],id?[id]:[]);
+  };
+  move(310,179,p(308,176),"a");
+  move(395,179,p(396,176));
+  move(435,179,p(440,176));
+  e.pointerCancelled(1);e.setSnapping(true,"none");
+  e.down(2,"mouse",p(100,364),"c",false);e.move(2,p(-125,196));
+  assert.deepEqual((e.preview!.objects.get("c") as ShapeObject).at,p(-137,182));
+  assert.deepEqual([...new Set(e.alignmentGuides?.map(g=>g.targetId))],["outside"]);
+  e.pointerCancelled(2);
+});
+test("nested, hidden and reprojected sections change the scope of both movable and stationary references",()=>{
+  const outer=frame("outer",0,0,900,720),inner=frame("inner",120,80,500,540);
+  const c=shape("c",210,200,100,50),local=shape("local",300,110,100,50),other=shape("other",307,650,100,50);
+  const doc=framed([outer,inner,c,local,other]),scene=new SceneProjection(doc);
+  const x=()=>scene.prepareDrag(["c"],view,1).alignment!.resolve(p(96,150)).x;
+  assert.equal(x(),90);
+  scene.setHidden(new Set(["inner"]));assert.equal(x(),97);
+  scene.setHidden(new Set());assert.equal(x(),90);
+  const e=new EditorSession(doc,cam);
+  e.listen(change=>{if(change)scene.update(e.doc,change);});
+  assert(e.commitEdit({label:"调整边界",patches:[{op:"putObject",value:{...inner,height:630}}]},e.generation));
+  assert.equal(x(),97);e.undo();assert.equal(x(),90);e.redo();assert.equal(x(),97);
+  const frames=new SceneProjection(framed([inner,frame("peer",-600,90,500,540),c,local,other]));
+  const sub=frames.prepareDrag(["inner"],view,1);
+  assert.deepEqual(sub.plan.movers.map(item=>item.id).sort(),["c","inner","local"]);
+  assert.equal(sub.alignment!.resolve(p(-40,8)).y,10);
+  assert(sub.alignment!.guides.every(g=>g.targetId==="peer"));
+});
+test("only the intersection of the current group and the current frame can affect a drag",()=>{
+  const a=shape("a",220,0,300,100),b=shape("b",220,188,300,100),c=shape("c",130,530,300,100);
+  const out=shape("out",217,-300,300,100),masked=shape("masked",216,690,300,100);
+  const section=frame("frame",0,-70,800,900);
+  const doc:BoardDocument={...framed([section,a,b,c,out,masked]),schemaVersion:8,
+    flowGroups:{baseVersion:7,members:{outer:["inner","a"],inner:["b","c","out"]}}};
+  const e=setup(doc),original=e.doc;
+  assert(e.enterGroup("c")&&e.enterGroup("c"));assert.equal(e.editingGroup,"inner");
+  const start=p(150,560),end=p(236,403);
+  e.down(1,"mouse",start,"c",false);e.move(1,end);
+  const preview=()=>(e.preview!.objects.get("c") as ShapeObject).at;
+  assert.deepEqual(preview(),p(220,373));
+  assert.deepEqual(e.alignmentGuides?.map(g=>g.kind==="alignment"&&[g.targetId,g.count]),[["b",2],["b",2]]);
+  e.setMoveCenterSnap(true);assert.deepEqual(e.alignmentGuides?.map(g=>g.targetId),["b"]);
+  e.setMoveBypass(true);assert.deepEqual(preview(),p(216,373));assert.deepEqual(e.alignmentGuides,[]);
+  e.up(1,end);assert.deepEqual((e.doc.objects.c as ShapeObject).at,p(220,373));e.undo();assert.equal(e.doc,original);
+  assert(e.leaveGroup());assert.equal(e.editingGroup,"outer");
+  e.select("a");e.down(2,"mouse",p(250,30),"a",false);e.move(2,p(246,114));
+  assert(e.alignmentGuides!.some(g=>g.targetId==="b"));assert(!e.alignmentGuides!.some(g=>g.targetId==="masked"));
+  e.pointerCancelled(2);assert(!e.preview&&!e.alignmentGuides);
+});
+test("a group outsider cannot cover the ruler, extend the run or exhaust the isolated query budget",()=>{
+  const items=[shape("a",100,0,100,60),shape("b",100,100,100,60),shape("c",0,300,100,60),
+    shape("extra",100,-100,100,60),...Array.from({length:600},(_,i)=>shape("block"+i,100,165,100,30))];
+  const e=setup({...board(items),schemaVersion:5,flowGroups:{baseVersion:1,members:{g:["a","b","c"]}}});
+  assert(e.enterGroup("c"));
+  e.down(1,"mouse",p(10,310),"c",false);e.move(1,p(108,207));
+  assert.deepEqual((e.preview!.objects.get("c") as ShapeObject).at,p(100,200));
+  assert.deepEqual(e.alignmentGuides?.filter(g=>g.kind==="spacing").map(g=>[g.from,g.to]),[[60,100],[160,200]]);
+  assert(e.alignmentGuides!.every(g=>["a","b"].includes(g.targetId)));
+  e.up(1,p(108,207));e.undo();assert.equal(e.history.past.length,0);
+});
+test("size guides exclude other regions and other groups and release when the resized edge crosses a border",()=>{
+  const c=shape("c",440,330,180,100),local=shape("local",440,120,250,154);
+  const abroad=shape("abroad",755,330,245,149),outside=shape("outside",100,330,245,149);
+  const doc:BoardDocument={...framed([frame("box",0,0,695,600),c,local,abroad,outside]),
+    flowGroups:{baseVersion:7,members:{g:["c","local","abroad"]}}};
+  const e=setup(doc),original=e.doc;assert(e.enterGroup("c"));
+  e.down(1,"mouse",p(620,430),"c",false,false,{id:"c",corner:"se",lockRatio:false});
+  const size=()=>{const item=e.preview!.objects.get("c") as ShapeObject;return [item.width,item.height];};
+  e.move(1,p(685,479));assert.deepEqual(size(),[250,154]);assert.deepEqual(e.alignmentGuides?.map(g=>g.targetId),["local","local"]);
+  e.move(1,p(696,479));assert.deepEqual(size(),[256,149]);assert.deepEqual(e.alignmentGuides,[]);
+  e.move(1,p(685,479));assert.deepEqual(size(),[250,154]);e.up(1,p(685,479));e.undo();assert.equal(e.doc,original);
+  const narrow=framed([frame("frame",0,0,687,600),c,{...local,at:p(400,120)}]);
+  const align=new SceneProjection(narrow).prepareResize("c",view,1);
+  const next=align.resolve(c,"e",p(65,0),false);
+  assert(next?.kind==="shape");assert.equal(next.width,245);assert.deepEqual(align.guides,[]);
+  const diagonal=align.resolve(c,"se",p(65,49),false);
+  assert(diagonal?.kind==="shape");assert.deepEqual([diagonal.width,diagonal.height],[245,154]);
+  assert.deepEqual(align.guides.map(g=>g.axis),["y"]);
 });
 test("resize matches editable dimensions with the opposite corner fixed, Alt bypass, undo and cancellation",()=>{
   const a=shape("a",80,15,160,90),b=shape("b",100,160,120,70);
@@ -182,7 +343,7 @@ test("unequal-size objects snap before, between and after adjacent neighbors on 
         const drag=new DragAlignment(box(0,20),view,1,()=>targets);
         assert.deepEqual(drag.resolve(oriented(axis,ideal-3,0)),oriented(axis,ideal,0));
         assert.deepEqual(drag.guides.filter(g=>g.kind==="spacing").map(g=>[g.axis,g.from,g.to,g.at]),
-          spans.map(([from,to])=>[axis,from,to,16]));
+          spans.map(([from,to])=>[axis,from,to,12])); // Split the 24 px lane between the two edge guides.
       }
     }
   }
