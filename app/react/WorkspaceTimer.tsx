@@ -2,8 +2,8 @@ import {useLayoutEffect,useRef,useState} from "react";
 import type {KeyboardEvent} from "react";
 import {tr} from "../i18n.ts";
 import {clockText,countdownFields,minute,parseCountdown,reading,stepCountdown} from "../../features/timer.ts";
-import type {TimerView} from "../workspace-timer.ts";
-import {useView,useWorkspace} from "./Controls.tsx";
+import type {TimerState,TimerView} from "../workspace-timer.ts";
+import {useView} from "./Controls.tsx";
 
 function DurationEditor({view}:{view:TimerView}){
   const [fields,setFields]=useState(()=>countdownFields(view.item.seconds*1000));
@@ -107,7 +107,7 @@ function TimerSelection({view}:{view:TimerView}){
   </div>;
 }
 
-export function TimerControls(){
-  const view=useView(useWorkspace().timer);
+export function TimerControls({state}:{state:TimerState}){
+  const view=useView(state);
   return view?<TimerSelection key={view.item.id} view={view}/>:null;
 }

@@ -8,7 +8,7 @@ import {language,optionLabel,tr} from "./i18n.ts";
 import {propertySection} from "./property-choices.ts";
 import {liveProperties} from "./property-draft.ts";
 import {propertyWidget} from "./property-view.ts";
-import type {WorkspaceUI} from "./react/workspace-ui.ts";
+import {ViewState} from "./react/workspace-ui.ts";
 import {synthesizeSound} from "./sound-effects.ts";
 
 export type TimerView={
@@ -18,7 +18,9 @@ export type TimerView={
   finish:(seconds?:number,restoreFocus?:boolean)=>void;
 };
 
-export function timerProperties(editor:EditorSession,item:TimerObject,enabled:()=>boolean,ui:WorkspaceUI){
+export type TimerState=ViewState<TimerView|undefined>;
+
+export function timerProperties(editor:EditorSession,item:TimerObject,enabled:()=>boolean,state:TimerState){
   const form=document.createElement("form");form.className="transform";
   const live=liveProperties(editor,form,enabled);
   const grid=propertySection(form,tr("计时设置"));
@@ -28,7 +30,7 @@ export function timerProperties(editor:EditorSession,item:TimerObject,enabled:()
   const soundField=propertyWidget(grid,{kind:"switch",name:"timer-sound",caption:tr("到时提醒音")},form);
   const sound=soundField.querySelector("input")!;
   function run(command:TimerCommand){
-    const view=ui.timer.read();
+    const view=state.read();
     if(live.current()&&view?.item.id===item.id)view.activate(command);
   }
   const edit=propertyWidget(grid,{kind:"action",label:tr("设置时长"),run:()=>run("edit")},form) as HTMLButtonElement;
@@ -36,7 +38,7 @@ export function timerProperties(editor:EditorSession,item:TimerObject,enabled:()
   sound.addEventListener("change",()=>run("sound"));
   let last:TimerObject|undefined,disabled:boolean|undefined;
   function sync(){
-    const view=ui.timer.read(),selected=view?.item.id===item.id;
+    const view=state.read(),selected=view?.item.id===item.id;
     const active=selected?view.item:undefined;
     const fixed=!selected||!!view?.round;
     if(last===active&&fixed===disabled)return;
@@ -48,7 +50,7 @@ export function timerProperties(editor:EditorSession,item:TimerObject,enabled:()
     sound.disabled=!selected||soundField.hidden;
     edit.disabled=mode.disabled||sound.disabled;
   }
-  const release=ui.timer.subscribe(sync);
+  const release=state.subscribe(sync);
   live.watch(sync);
   return {...live,dispose(){release();live.dispose();}};
 }
@@ -83,9 +85,11 @@ function createAlarm(){
   return {arm,close,ring};
 }
 
-export function boardTimers(editor:EditorSession,ui:WorkspaceUI,canvas:HTMLCanvasElement,signal:AbortSignal,
+export function boardTimers(editor:EditorSession,canvas:HTMLCanvasElement,
     repaint:(id:string,box:Rect,cacheOnly?:boolean)=>void){
   type Run={item:TimerObject;round:Round;bounds:Rect;visible:boolean};
+  const state=new ViewState<TimerView|undefined>(undefined);
+  let disposed=false;
   const runs=new Map<string,Run>();
   const faces=new WeakMap<DrawGroup,{round?:Round;english:boolean;face:DrawGroup}>();
   const alarm=createAlarm();
@@ -143,7 +147,7 @@ export function boardTimers(editor:EditorSession,ui:WorkspaceUI,canvas:HTMLCanva
   function sync(){
     if(generation!==editor.generation){
       generation=editor.generation;
-      editing=undefined;runs.clear();alarm.close();ui.timer.set(undefined);clearTimeout(wake);
+      editing=undefined;runs.clear();alarm.close();state.set(undefined);clearTimeout(wake);
       return;
     }
     if(editing&&(editor.doc.objects[editing.id]!==editing||!available(editing)))editing=undefined;
@@ -166,7 +170,7 @@ export function boardTimers(editor:EditorSession,ui:WorkspaceUI,canvas:HTMLCanva
     }
   }
   function available(item:TimerObject){
-    return !signal.aborted&&editor.generation===generation&&editor.doc.objects[item.id]===item&&
+    return !disposed&&editor.generation===generation&&editor.doc.objects[item.id]===item&&
       editor.selectedIds.length===1&&editor.selection===item.id&&!editor.selectionLocked&&!editor.isHidden(item.id)&&!editor.groupAt(item.id);
   }
   function configure(item:TimerObject,changes:Partial<Pick<TimerObject,"mode"|"seconds"|"audible">>){
@@ -216,13 +220,13 @@ export function boardTimers(editor:EditorSession,ui:WorkspaceUI,canvas:HTMLCanva
   function place(camera:Camera,usable:boolean){
     const item=editor.selection?editor.doc.objects[editor.selection]:undefined;
     if(!usable||item?.kind!=="timer"||!available(item)){
-      editing=undefined;ui.timer.set(undefined);return;
+      editing=undefined;state.set(undefined);return;
     }
     const {x,y}=worldToScreen(item.at,camera),zoom=camera.zoom;
-    const round=runs.get(item.id)?.round,prev=ui.timer.read();
+    const round=runs.get(item.id)?.round,prev=state.read();
     if(prev?.item===item&&prev.round===round&&prev.x===x&&prev.y===y&&prev.zoom===zoom&&prev.editing===(editing===item))return;
     const controls=prev?.item===item&&prev.round===round?prev.controls:timerFace(item,round,optionLabel).controls;
-    ui.timer.set({item,round,x,y,zoom,editing:editing===item,controls,
+    state.set({item,round,x,y,zoom,editing:editing===item,controls,
       activate:command=>activate(item,command),finish:(seconds,restoreFocus=true)=>{
         if(editing!==item||!available(item))return;
         editing=undefined;
@@ -231,7 +235,7 @@ export function boardTimers(editor:EditorSession,ui:WorkspaceUI,canvas:HTMLCanva
       }});
   }
   function paint(scene:Scene):Scene{
-    if(editor.doc.schemaVersion!==14||!scene.length)return scene;
+    if(!scene.length)return scene;
     const english=language()==="en";
     if(!runs.size&&!english)return scene;
     let result:DrawGroup[]|undefined,now:number|undefined;
@@ -255,9 +259,10 @@ export function boardTimers(editor:EditorSession,ui:WorkspaceUI,canvas:HTMLCanva
     }
     return result??scene;
   }
-  window.addEventListener("pageshow",()=>{if(runs.size)tick();},{signal});
-  signal.addEventListener("abort",()=>{clearTimeout(wake);runs.clear();alarm.close();ui.timer.set(undefined);},{once:true});
-  return {sync,paint,place,activate,suspend,viewChanged,
+  function dispose(){
+    disposed=true;clearTimeout(wake);runs.clear();alarm.close();state.set(undefined);
+  }
+  return {state,dispose,sync,paint,place,activate,suspend,viewChanged,
     running:(id:string)=>runs.get(id)?.round.phase==="running",
     hit:(item:TimerObject,world:import("../core/geometry.ts").Point)=>timerHit(item,world,runs.get(item.id)?.round),
     canEdit:(item:TimerObject)=>item.mode==="countdown"&&!runs.has(item.id)

@@ -254,6 +254,7 @@ import {selectionScene} from "../scene/selection.ts";
 import {copySelectionImage,scenePng,selectionSvg} from "./selection-image.ts";
 import {copyThroughEvent,SelectionClipboard} from "./selection-clipboard.ts";
 import type {WorkspaceUI,LayerEntry,MenuEntry} from "./react/workspace-ui.ts";
+import type {CanvasViewportElements} from "./react/CanvasViewport.tsx";
 
 import type {WorkspaceSource} from "./workspace-source.ts";
 
@@ -264,7 +265,7 @@ const copyLabels=localized(()=>({timer:tr("计时器副本"),gantt:tr("任务画
 const groupLabels:Record<GroupAction,string>=localized(()=>({group:tr("创建分组"),ungroup:tr("取消分组"),enter:tr("编辑分组"),leave:tr("退出隔离")}));
 const selectionCommands=localized(()=>({...groupLabels,lock:tr("锁定所选对象"),unlock:tr("解锁所选对象")}));
 
-export function startEditor(hosts:{viewport:HTMLElement;canvas:HTMLCanvasElement;feedback:HTMLCanvasElement},ui:WorkspaceUI,source:WorkspaceSource){
+export function startEditor(hosts:CanvasViewportElements,ui:WorkspaceUI,source:WorkspaceSource){
 const root=hosts.viewport.closest<HTMLElement>("#workspace")!.parentElement!;
 const lifetime=new AbortController();
 bindDefaultFont(lifetime.signal);
@@ -673,7 +674,7 @@ function prepareSelectedLayer(ids:readonly Id[]){
     }
     const layer=job.layer!;
     if(!dragRaster.paint(camera,width,height,ratio,activeTheme,region=>
-      timers.paint(projector.query(region).filter(group=>layer.ids.has(group.id))),id=>imageCache.get(id),false,undefined,until)){
+      rasterGroups(region,layer.ids),id=>imageCache.get(id),false,undefined,until)){
       job.frame=requestAnimationFrame(next);
     }
   }
@@ -720,7 +721,8 @@ const createImageCache=()=>new ImageCache(assetPaintChanged,()=>{
 });
 let imageCache=createImageCache();
 let animationDamage:Rect|undefined,windowFocused=document.hasFocus();
-const timers=boardTimers(editor,ui,canvas,lifetime.signal,(id,bounds,cacheOnly)=>{
+let timers:ReturnType<typeof boardTimers>|undefined;
+function repaintTimer(id:Id,bounds:Rect,cacheOnly?:boolean){
   cameraRaster.invalidateContent(id,bounds);
   stationaryRaster.invalidateContent(id,bounds);
   dragRaster.invalidateContent(id,bounds);
@@ -731,7 +733,26 @@ const timers=boardTimers(editor,ui,canvas,lifetime.signal,(id,bounds,cacheOnly)=
   if(bounds.min.x>max.x||bounds.min.y>max.y||bounds.max.x<min.x||bounds.max.y<min.y)return;
   animationDamage=mergeBounds(animationDamage,bounds);
   requestPointerFeedback();
-});
+}
+// Schema 14 is present exactly while the document owns at least one timer.
+// This also covers paste, project replacement, and undo of the last deletion.
+function updateTimerPresence(){
+  if(editor.doc.schemaVersion===14){
+    if(timers)return;
+    timers=boardTimers(editor,canvas,repaintTimer);
+    if(viewportPaused)timers.suspend(true);
+  }else{
+    if(!timers)return;
+    timers.dispose();timers=undefined;
+  }
+  hosts.setTimerState(timers?.state);
+}
+if(editor.doc.schemaVersion===14)updateTimerPresence();
+function rasterGroups(region:Rect,ids?:ReadonlySet<Id>){
+  const scene=projector.query(region);
+  const groups=ids?scene.filter(group=>ids.has(group.id)):scene;
+  return timers?.paint(groups)??groups;
+}
 const animations=new CanvasAnimations(viewport,bounds=>{
   if(!bounds){invalidate();return;}
   cameraRaster.clear();clearInteractionRaster();
@@ -1526,8 +1547,8 @@ function updateSelectionControls(change?:ChangeSet) {
       inspectorDraft=ganttProperties(editor,item,enabled,()=>openInteractions(false,"gantt-settings",item.id),()=>expandChart(item));
       add("gantt",tr("甘特图"),inspectorDraft.form);
       shortcut("edit",tr("展开甘特图"),()=>expandChart(item));
-    }else if(item.kind==="timer"){
-      inspectorDraft=timerProperties(editor,item,enabled,ui);
+    }else if(item.kind==="timer"&&timers){
+      inspectorDraft=timerProperties(editor,item,enabled,timers.state);
       add("timer",tr("计时设置"),inspectorDraft.form);
     }else if(item.kind==="calendar"){
       inspectorDraft=calendarProperties(editor,item,enabled);
@@ -2200,7 +2221,7 @@ function updateChrome() {
     tableTool==="task-gantt"?tr("插入甘特图 · 全板任务")+keyHint("cancel",chromeText.cancel):
     tableTool==="gantt"?chromeText.placeGantt+keyHint("cancel",chromeText.cancel):
     tableTool==="table"?chromeText.placeTable:
-    box?.kind==="timer"?(timers.canEdit(box)?tr("点数字设置时长 · 拖动空白处移动计时器"):tr("拖动空白处移动计时器")):
+    box?.kind==="timer"?(timers?.canEdit(box)?tr("点数字设置时长 · 拖动空白处移动计时器"):tr("拖动空白处移动计时器")):
     box?.kind==="calendar"?chromeText.calendar:
     isChart(box)?tr("点单元格编辑 · 拖任务条改期 · 拖两端调工期 · 拖标题栏移动"):
     box?.kind==="table"?(tables.range?chromeText.editCell:chromeText.resizeTable):
@@ -2295,7 +2316,8 @@ cleanups.push(ui.shortcuts.subscribe(()=>{
   updateChrome();
 }));
 cleanups.push(editor.listen((change,origin)=>{
-  timers.sync();
+  if(previousDoc.schemaVersion!==editor.doc.schemaVersion)updateTimerPresence();
+  timers?.sync();
   webPages.sync(change&&(origin==="undo"||origin==="redo")?[...change.added,...change.updated]:undefined);
   if(previousDoc!==editor.doc){
     // Empty sticky notes are already visible before the first keystroke stores them.
@@ -2676,7 +2698,7 @@ function displayFrame(timestamp:number,firstFrame=false){
     const cameraChanged=old?.camera!==camera;
     const moving=stable&&cameraChanged;
     const fileView={min:screenToWorld({x:0,y:0},camera),max:screenToWorld({x:width,y:height},camera)};
-    timers.viewChanged(fileView);
+    timers?.viewChanged(fileView);
     if(filesOnCanvas.hasFrames){
       if(moving)movingFiles=true;
       // Even a cached pan or a partial object drag can take a file out of view.
@@ -2714,7 +2736,7 @@ function displayFrame(timestamp:number,firstFrame=false){
       cameraRaster.clear();
       const underlay=stationaryRaster.paint(camera,width,height,ratio,activeTheme,region=>{
         if(layer&&layer.ids.size+layer.foreground.size===editor.doc.order.length)return [];
-        const scene=timers.paint(projector.query(region));
+        const scene=rasterGroups(region);
         return layer?scene.filter(group=>!layer.ids.has(group.id)&&!layer.foreground.has(group.id)):scene;
       },cachedBitmap);
       if(layer&&translation&&underlay){
@@ -2725,9 +2747,9 @@ function displayFrame(timestamp:number,firstFrame=false){
           context.drawImage(pixels,offset.x-camera.offset.x,offset.y-camera.offset.y,pixels.width/ratio,pixels.height/ratio);
           return [];
         }:dragRaster.paint(selectionCamera,width,height,ratio,activeTheme,region=>
-          timers.paint(projector.query(region).filter(group=>layer.ids.has(group.id))),cachedBitmap);
+          rasterGroups(region,layer.ids),cachedBitmap);
         const above=layer.foreground.size?foregroundRaster.paint(camera,width,height,ratio,activeTheme,region=>
-          timers.paint(projector.query(region).filter(group=>layer.foreground.has(group.id))),cachedBitmap):undefined;
+          rasterGroups(region,layer.foreground),cachedBitmap):undefined;
         if(paint&&(!layer.foreground.size||above)){
           content=context=>{const sections=underlay(context);paint(context);above?.(context);return sections;};
           usedRaster=dragRaster;extraRasterGroups=stationaryRaster.queriedGroups+foregroundRaster.queriedGroups;
@@ -2742,7 +2764,7 @@ function displayFrame(timestamp:number,firstFrame=false){
       // Bound the temporary moving surface on high-DPI displays. The settled frame uses full resolution.
       const movingRatio=movingFiles?Math.min(ratio,Math.sqrt(4_800_000/(width*height))):ratio;
       const clean=old.clean&&camera.zoom>old.camera.zoom?{canvas,camera:old.camera,ratio}:undefined;
-      content=cameraRaster.paint(camera,width,height,movingRatio,activeTheme,region=>timers.paint(projector.query(region)),cachedBitmap,animatingZoom,clean);
+      content=cameraRaster.paint(camera,width,height,movingRatio,activeTheme,rasterGroups,cachedBitmap,animatingZoom,clean);
     }
     const traceCache=debug?performance.now():0;
     if(!content&&large&&canDamage&&stable&&!cameraChanged&&old.canDamage&&old.selection===editor.selectedIds&&editor.draggingObjects&&editor.preview){
@@ -2774,8 +2796,9 @@ function displayFrame(timestamp:number,firstFrame=false){
       min:screenToWorld({x:damage.min.x-32,y:damage.min.y-32},camera),
       max:screenToWorld({x:damage.max.x+32,y:damage.max.y+32},camera)
     },scenePatch,include):selectionCamera&&layer?layer.groups:content?include.flatMap(id=>projector.group(id,scenePatch)??[]):visibleScene(include,downstream.patch);
-    const displayed=timers.paint(motion.active?motion.drawList(visible,id=>projector.paintOrder(id)):visible);
-    timers.place(camera,!editor.busy&&!space&&!flow.mode&&!inkArmed&&!textOverlay.active&&!textArmed&&!mind.armed&&!paths.mode&&editor.tool==="select");
+    const groups=motion.active?motion.drawList(visible,id=>projector.paintOrder(id)):visible;
+    const displayed=timers?.paint(groups)??groups;
+    timers?.place(camera,!editor.busy&&!space&&!flow.mode&&!inkArmed&&!textOverlay.active&&!textArmed&&!mind.armed&&!paths.mode&&editor.tool==="select");
     if(!partialAnimation)webPages.place(webPages.mounted&&(content||damage)?visibleScene(selected):displayed,camera,width,height,
       !editor.busy&&!flow.mode&&!inkArmed&&!textOverlay.active&&!textArmed&&!mind.armed&&editor.tool!=="hand");
     // Defer opening readers until motion stops, including a pan from a blank area.
@@ -2802,7 +2825,7 @@ function displayFrame(timestamp:number,firstFrame=false){
       displayed.length===editor.doc.order.length&&displayed.every(({id,bounds:{min,max}})=>{
         const item=editor.doc.objects[id];
         return (item.kind==="image"||item.kind==="attachment"||item.kind==="ink"||
-          item.kind==="timer"&&!timers.running(item.id)||item.kind==="shape"&&!item.content&&item.fill!=="transparent")&&
+          item.kind==="timer"&&!timers?.running(item.id)||item.kind==="shape"&&!item.content&&item.fill!=="transparent")&&
           min.x*camera.zoom+camera.offset.x>=16&&min.y*camera.zoom+camera.offset.y>=16&&
           max.x*camera.zoom+camera.offset.x<=width-16&&max.y*camera.zoom+camera.offset.y<=height-16;
       })){
@@ -3953,9 +3976,9 @@ function startCanvasPointer(event:PointerEvent,finishedText:boolean){
     const hit=targetAt(p,touch),item=hit?editor.doc.objects[hit]:undefined;
     if(item?.kind==="timer"&&renameOnTap&&!mind.armed&&!flow.mode&&!editor.groupAt(item.id)&&!editor.isLocked(item.id)&&
       (editor.selectedIds.length<=1||!editor.selectedIds.includes(item.id))){
-      const command=timers.hit(item,screenToWorld(p,editor.camera));
+      const command=timers?.hit(item,screenToWorld(p,editor.camera));
       if(command!==undefined)nodeTap={id:event.pointerId,start:p,finish:()=>{
-        if(editor.generation===generation&&!reopening)timers.activate(item,command);
+        if(editor.generation===generation&&!reopening)timers?.activate(item,command);
       }};
     }
     if(item?.kind==="calendar"&&renameOnTap&&!mind.armed&&!flow.mode&&!editor.groupAt(item.id)&&!editor.isLocked(item.id)&&
@@ -4145,7 +4168,7 @@ function moveOnCanvas(event:PointerEvent,p:Point,bounds:DOMRect){
       const link=canPoint&&noteLinkAt(p);
       const chart=canEdit&&editor.doc.schemaVersion>=9?editor.doc.objects[targetAt(p)??""]:undefined;
       const timerAction=chart?.kind==="timer"&&!editor.isLocked(chart.id)&&!editor.groupAt(chart.id)?
-        timers.hit(chart,screenToWorld(p,editor.camera)):undefined;
+        timers?.hit(chart,screenToWorld(p,editor.camera)):undefined;
       const chartPointer=isChart(chart)&&!editor.isLocked(chart.id)&&!editor.groupAt(chart.id)?
         chartCursor(chartHit(chartFor(editor,chart),screenToWorld(p,editor.camera))):undefined;
       const timeline=canEdit&&!link?timelineAt(p):undefined;
@@ -4382,7 +4405,7 @@ listen(canvas,"dblclick",event=>{
   if(item&&(event.ctrlKey||event.metaKey)&&noteLinkAt(point,item.id)){event.preventDefault();return;}
   if(item?.kind==="timer"&&!flow.mode&&!space&&!editor.isLocked(item.id)){
     event.preventDefault();
-    if(item.mode==="countdown"&&timers.hit(item,screenToWorld(point,editor.camera))===undefined)timers.activate(item,"edit");
+    if(item.mode==="countdown"&&timers&&timers.hit(item,screenToWorld(point,editor.camera))===undefined)timers.activate(item,"edit");
     return;
   }
   if(isWeb(item)&&!flow.mode&&!space&&!editor.isLocked(item.id)){
@@ -4979,7 +5002,7 @@ function objectMenu(id:Id,pasteAt?:Point,pinIndex?:number):MenuEntry[]{
       if(single.kind==="shape"&&!single.content&&!single.assetId&&!single.interaction&&!editor.groupAt(id))
         options.push(command("task-link",tr("绑定任务…"),()=>taskLinks.inspector.overview({id,key:flowKey})));
     if(isChart(single))edit.unshift(command("edit",tr("展开甘特图"),()=>expandChart(single)));
-      if(single.kind==="timer"&&timers.canEdit(single))edit.unshift(command("edit",tr("设置时长"),()=>timers.activate(single,"edit")));
+      if(single.kind==="timer"&&timers?.canEdit(single))edit.unshift(command("edit",tr("设置时长"),()=>timers?.activate(single,"edit")));
       if(single.kind==="calendar"||single.kind==="section")
         edit.unshift(command("edit",single.kind==="calendar"?tr("编辑日程"):tr("编辑区域信息"),()=>editCaption(single)));
       if(single.kind==="path")edit.push(command("path-edit",tr("编辑顶点"),()=>beginPathMode(single)));
@@ -5401,7 +5424,7 @@ function resumeImagePlayback(){
   if(vault.hasAnimations)invalidate();
 }
 listen(window,"focus",resumeImagePlayback);
-listen(window,"pageshow",resumeImagePlayback);
+listen(window,"pageshow",()=>{resumeImagePlayback();timers?.suspend(viewportPaused);});
 listen(window,"pagehide",()=>{pauseImagePlayback();interruptCanvas(true);if(menuDrop)dismissArrange();recovery?.protectExit();});
 listen(window,"blur",()=>{
   soundPlayer.stop();
@@ -5416,7 +5439,7 @@ function updateViewportVisibility(){
   const paused=document.hidden||windows&&nativeWindow.__MGCANVAS_MINIMIZED__===true;
   if(paused===viewportPaused)return;
   viewportPaused=paused;
-  timers.suspend(paused);
+  timers?.suspend(paused);
   if(paused){animations.suspend();animationDamage=undefined;}
   frameDebug?.meter.setPaused(paused);
   if(!paused){invalidate();return;}
@@ -5479,7 +5502,7 @@ function controlShortcut(id:string,event:KeyboardEvent){
 }
 function editCaption(item:BoardObject){
     if(isChart(item))expandChart(item);
-  else if(item.kind==="timer")timers.activate(item,"edit");
+  else if(item.kind==="timer")timers?.activate(item,"edit");
   else if(item.kind==="calendar")openCalendarDay(item.id);
   else if(item.kind==="section")editSection(item);
   else if(item.kind==="shape")startFlowLabel(item);
@@ -5675,8 +5698,9 @@ listen(document,"keydown",event=>{
     if(action)event.preventDefault();
     return;
   }
-  if(cancel&&onCanvas&&ui.timer.read()?.round?.phase==="stopping"){
-    event.preventDefault();ui.timer.read()!.activate("cancel");return;
+  const timer=cancel&&onCanvas?timers?.state.read():undefined;
+  if(timer?.round?.phase==="stopping"){
+    event.preventDefault();timer.activate("cancel");return;
   }
   if(cancel&&onCanvas&&editor.navigating){
     event.preventDefault();interruptCanvas(false);return;
@@ -9345,8 +9369,8 @@ ui.on("project-print","click",async()=>{
     // Capture live timer faces once. Changing the crop or the page batch must
     // not reset a paused clock or advance the time between sheets.
     const scene=projector.all();
-    const faces=new Map(timers.paint(scene.filter(g=>doc.objects[g.id]?.kind==="timer")).map(g=>[g.id,g]));
-    const snapshot=(groups:readonly DrawGroup[])=>faces.size?groups.map(g=>faces.get(g.id)??g):groups;
+    const faces=timers?new Map(timers.paint(scene.filter(g=>doc.objects[g.id]?.kind==="timer")).map(g=>[g.id,g])):undefined;
+    const snapshot=(groups:readonly DrawGroup[])=>faces?.size?groups.map(g=>faces.get(g.id)??g):groups;
     ui.printSource.set({title:currentBoardTitle(),theme:doc.theme,all:snapshot(scene),selection:snapshot(selection),view:printView,control,
       query:area=>snapshot(projector.query(area)),asset:id=>vault.get(id),current,finish:()=>{
         ui.printSource.set(undefined);
@@ -10007,6 +10031,7 @@ return ()=>{
   boardDownloads.dispose();
   pictureImports.cancel();
   calculatorSelection.clear();canvasCodeCopies.dispose();animations.dispose();
+  if(timers){timers.dispose();hosts.setTimerState(undefined);}
   elementNoteBubbles.dispose();
   lifetime.abort();
   for(const dispose of cleanups.reverse())dispose();

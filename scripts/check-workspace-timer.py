@@ -8,7 +8,7 @@ from project_test_utils import project_payload
 from workspace_browser_controls import export_action, professional_context
 
 
-def verify(page, url, out):
+def open_editor(page, url):
     page.clock.install()
     page.add_init_script("""{
       localStorage.setItem("mg-canvas:programmable-controls", "off");
@@ -21,6 +21,10 @@ def verify(page, url, out):
     }""")
     page.on("dialog", lambda d: d.accept())
     page.goto(url)
+
+
+def verify(page, url, out):
+    open_editor(page, url)
     canvas = page.locator("#canvas")
     panel = page.locator(".timer-controls")
     digits = panel.get_by_role("timer")
@@ -305,6 +309,54 @@ def verify(page, url, out):
     assert read()["board"]["objectCount"] == len(shapes)
 
 
+def verify_lite(page, url):
+    # No Pro commands are needed to run a timer received in a project.
+    open_editor(page, url)
+    expect(page.locator("#workspace")).to_have_attribute("data-mode", "lite")
+    panel = page.locator(".timer-controls")
+    art = page.locator("#tool-timer .toolbox-art")
+    expect(panel).to_have_count(0)
+    expect(art).to_have_count(0)
+    canvas = page.locator("#canvas")
+    project = dict(format="mg-canvas.project", version=3, id="round", objects=[
+        dict(id="watch", kind="timer", at=dict(x=-176, y=-132), seconds=20, audible=True)])
+    page.locator("#project-picker").set_input_files({
+        "name": "计时.mgcanvas", "mimeType": "application/octet-stream", "buffer": json.dumps(project).encode()})
+    expect(page.locator("#status")).to_contain_text("项目已打开")
+    view = page.evaluate("""async()=> (await mgCanvasTools.callTool('canvas_read',{}))
+        .structuredContent.viewport""")
+
+    def select():
+        canvas.click(position={axis: view["offset"][axis] + delta * view["zoom"]
+                               for axis, delta in (("x", -150), ("y", -108))})
+        expect(panel.get_by_role("timer")).to_have_text("00:20")
+
+    select()
+    for _ in range(2):
+        panel.locator('[data-timer-action="start"]').press("Enter")
+        expect(panel.locator('[data-timer-action="pause"]')).to_have_count(1)
+        canvas.press("Delete")
+        expect(panel).to_have_count(0)
+        page.clock.fast_forward(22000)
+        assert page.evaluate("alarms") == 0
+        canvas.press("Control+z")
+        select()
+
+    # Keep the same DOM anchor when the desktop layout switches modes.
+    page.evaluate("window.timerAnchor=document.getElementById('tool-timer')")
+    change = importlib.import_module("check-workspace-modes").change
+    for mode in ("pro", "lite"):
+        change(page, mode)
+        expect(art).to_have_count(int(mode == "pro"))
+        assert page.evaluate("!!timerAnchor && timerAnchor===document.getElementById('tool-timer')")
+    select()
+    panel.locator('[data-timer-action="start"]').press("Enter")
+    expect(panel.locator('[data-timer-action="pause"]')).to_have_count(1)
+    page.clock.fast_forward(20000)
+    expect(panel.get_by_role("status")).to_have_text("时间到")
+    assert page.evaluate("alarms") == 1
+
+
 if __name__ == "__main__":
     out = Path(__file__).resolve().parents[1] / "dist/qa/timer"
     out.mkdir(parents=True, exist_ok=True)
@@ -323,4 +375,11 @@ if __name__ == "__main__":
                 except Exception:
                     page.screenshot(path=out / "failure.png")
                     raise
-    print("Verified canvas timers, concurrent rounds, input focus, history, reminders and project reopening.")
+            with browser.new_context(offline=True, reduced_motion="reduce", locale="zh-CN",
+                                     viewport={"width": 1440, "height": 900}) as context:
+                page = context.new_page()
+                page.set_default_timeout(5000)
+                page.on("pageerror", lambda error: errors.append(str(error)))
+                verify_lite(page, url)
+                assert not errors, errors
+    print("Verified Lite and Pro timers, last timer removal and undo, input focus, reminders and project reopening.")

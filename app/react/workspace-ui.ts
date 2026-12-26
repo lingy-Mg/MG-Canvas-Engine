@@ -108,7 +108,6 @@ export class WorkspaceUI {
   readonly layers=new ViewState<readonly LayerEntry[]>([]);
   readonly searchVersion=new ViewState(0);
   readonly topics=new ViewState<TopicTreeView|undefined>(undefined);
-  readonly timer=new ViewState<import("../workspace-timer.ts").TimerView|undefined>(undefined);
   readonly chartTask=new ViewState<GanttTaskProps|undefined>(undefined);
   readonly gantt=new ViewState<GanttView|undefined>(undefined);
   readonly timeline=new ViewState<TimelineView|undefined>(undefined);

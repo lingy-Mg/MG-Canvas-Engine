@@ -49,8 +49,11 @@ function ToolboxArt({id}:{id:string}){
   }
 }
 
-function ToolboxItem({tool,omitted}:{tool:typeof toolboxTools[number];omitted:boolean}){
+function ToolboxItem({tool,omitted,lite}:{tool:typeof toolboxTools[number];omitted:boolean;lite:boolean}){
   const {command,label,icon,title}=tool;
+  // The layout manager needs the same button across mode switches.
+  // Lite never opens the toolbox, so defer its artwork and labels.
+  if(lite)return <Control as="button" id={command} className="tool toolbox-item" type="button" aria-label={label} title={title}/>;
   return <Control as="button" id={command} data-omitted={omitted||undefined} className="tool toolbox-item" type="button" aria-label={command==="board-gantt"||command==="place-task-gantt"?title:label} title={title}
     aria-controls={"controls" in tool?tool.controls:undefined} aria-expanded={command==="tool-stickers"?false:undefined}>
     <HeaderGlyph name={icon}/><span>{label}</span>
@@ -98,7 +101,7 @@ const shortEnglishLabels:Partial<Record<typeof allCreationTools[number]["id"],st
 function CreationButton({tool,omitted}:{tool:typeof allCreationTools[number];omitted:boolean}){
   const {id,label,icon,title}=tool;
   const lite=useView(useWorkspace().mode)==="lite";
-  if("command" in tool)return <ToolboxItem tool={tool} omitted={omitted}/>;
+  if("command" in tool)return <ToolboxItem tool={tool} omitted={omitted} lite={lite}/>;
   const shortLabel=lite&&language()==="en"?shortEnglishLabels[id]:undefined;
   const button=<Control as="button" id={"tool-"+id} type="button" className="tool" title={title}
     data-omitted={omitted||undefined} aria-controls={"controls" in tool?tool.controls:undefined}

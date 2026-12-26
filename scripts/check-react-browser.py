@@ -934,6 +934,8 @@ def verify_fullscreen(page, native=False):
     expect(button).to_have_attribute("title", "进入全屏（F8）")
     page.keyboard.press("Escape")
     expect(canvas).to_be_focused()
+    # Focus returns before the dialog close event releases its shortcut handler.
+    expect(keys).to_have_count(0)
     canvas.press("F8")
     expect(button).to_have_attribute("aria-pressed", "true")
     button.click()
