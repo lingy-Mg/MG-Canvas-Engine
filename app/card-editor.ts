@@ -165,7 +165,7 @@ export class CardEditor{
     plain.style.lineHeight=String(cardLineHeight);
     if(item.content.kind==="calculator"){
       this.calculator=new CalculatorEditor(frame,this.sheet,plain,{
-        finish:()=>{if(!this.composing)this.commit(false);},copy,
+        copy,
         title:title=>{
           if((this.item.content.title??"")===title)return;
           this.record({...this.item,content:{...this.item.content,title}},this.selection());this.changed();
@@ -428,5 +428,14 @@ export class CardEditor{
     if(this.composing)this.input.blur();
     this.commit(true);return true;
   }
-  result(){return fittedCard(this.item);}
+  result(original:CardObject){
+    const {item}=this;
+    // Normalize the edited sheet once on commit, including pasted rows and the last line.
+    // A title change alone must leave a previously saved calculation untouched.
+    if(this.calculator&&item.label!==original.label){
+      const label=calculatorRows(item).map(formatCalculationLine).join("\n");
+      if(label!==item.label&&label.length<=MAX_CARD_TEXT)return fittedCard({...item,label});
+    }
+    return fittedCard(item);
+  }
 }

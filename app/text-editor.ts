@@ -95,7 +95,7 @@ export class TextOverlay {
       // not write the projected height back to the project.
       const unchanged=card.item===item&&item.content.kind==="markdown";
       this.onEditing?.(save?"finish":"cancel");
-      this.clearDraft();finish(save?(unchanged?item:card.result()):undefined,outside);
+      this.clearDraft();finish(save?(unchanged?item:card.result(item)):undefined,outside);
     };
     this.endCard=end;
     this.lastCardItem=item;

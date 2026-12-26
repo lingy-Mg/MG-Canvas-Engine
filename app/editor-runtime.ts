@@ -24,6 +24,7 @@ import {FILE_ASSET_MIME,IMAGE_MIMES,flowLabelDefaults,isCard,isGantt,isImageAsse
 import type {CardObject} from "../core/document.ts";
 import {MAX_CARD_TEXT} from "../core/card.ts";
 import {CalculatorSelection} from "./calculator-editor.ts";
+import {calculatorMetrics} from "../features/calculator-layout.ts";
 import type {CardKind} from "../core/card.ts";
 import {cardPatches,commitResources} from "../features/card-resources.ts";
 import {droppedNote,fileInsertion,noteResources,type Bundle} from "./markdown-files.ts";
@@ -512,10 +513,10 @@ textOverlay.onEditing=(phase,target)=>{
   else sounds.cue(target?.kind==="map"?"place":"edit");
 };
 bindFieldSounds(lifetime.signal,sounds.cue);
-const calculatorSelection=new CalculatorSelection(viewport,(item,rename)=>{
+const calculatorSelection=new CalculatorSelection(viewport,item=>{
   if(editor.doc.objects[item.id]!==item||editor.selection!==item.id||!canvasCodeCopiesActive())return;
   startCard(item);
-  if(rename)textOverlay.card?.calculator?.rename();
+  textOverlay.card?.calculator?.rename();
 },copyCode);
 const canvasCodeCopies=new CanvasCodeCopies(viewport,source=>canvasCodeCopiesActive()?copyCode(source):Promise.resolve(false));
 const elementNoteBubbles=new ElementNoteBubbles(viewport,{
@@ -3771,7 +3772,8 @@ function startCanvasPointer(event:PointerEvent,finishedText:boolean){
     !mind.armed&&!flow.working&&(!flow.mode||flow.mode==="connect")?targetAt(p,touch):undefined;
   const topic=mindPress&&!mind.armed?mind.at(p,touch):undefined;
   const root=topic&&getMap(editor,topic.mapId)?.rootId===topic.topicId?topic:undefined;
-  const renameOnTap=mindPress&&!finishedText&&!event.shiftKey&&!event.altKey&&!event.ctrlKey&&!event.metaKey;
+  const plainTap=mindPress&&!event.shiftKey&&!event.altKey&&!event.ctrlKey&&!event.metaKey;
+  const renameOnTap=plainTap&&!finishedText;
   const attachment=renameOnTap&&!handle&&!mind.armed&&!flow.mode?attachmentActionAt(p):undefined;
   const scroll=renameOnTap&&!handle&&!mind.armed&&!flow.mode?fileScrollAt(p):undefined;
   if(touch&&renameOnTap&&!handle&&!mind.armed&&!flow.mode){
@@ -3890,14 +3892,20 @@ function startCanvasPointer(event:PointerEvent,finishedText:boolean){
       }};
     }
     const link=mindPress&&!mind.armed&&!flow.mode&&!finishedText&&!event.shiftKey&&!event.altKey&&hit&&noteLinkAt(p,hit);
-    if(renameOnTap&&isCard(item)&&item.content.kind==="calculator"&&!editor.groupAt(item.id)){
+    if(plainTap&&!mind.armed&&!flow.mode&&isCard(item)&&item.content.kind==="calculator"&&!editor.groupAt(item.id)&&
+       (editor.selectedIds.length<=1||!editor.selectedIds.includes(item.id))){
       const point=worldToLocal(screenToWorld(p,editor.camera),item);
       const result=cardLayout(item).glyphs.find(g=>g.result&&point.x>=g.x-12&&point.x<=g.x+g.width+12&&
         point.y>=g.baseline-g.size*1.15&&point.y<=g.baseline+g.size*.45)?.result;
       if(result)nodeTap={id:event.pointerId,start:p,finish:()=>{
         if(editor.doc.objects[item.id]===item)void copyCode(result,"calculator");
       }};
-      else if(touch&&item.id===editor.selection&&!editor.isLocked(item.id))nodeTap={id:event.pointerId,start:p,finish:()=>startCard(item,p)};
+      // Keep the header for selection and dragging. A tap on the body places the caret on release.
+      else if(point.y>=calculatorMetrics(item.width,item.content.fontSize).header&&!editor.isLocked(item.id)){
+        nodeTap={id:event.pointerId,start:p,finish:()=>{
+          if(editor.doc.objects[item.id]===item&&editor.selection===item.id)startCard(item,p);
+        }};
+      }
     }else if(link&&item){
       const open=event.ctrlKey||event.metaKey;
       nodeTap={id:event.pointerId,start:p,finish:release=>{

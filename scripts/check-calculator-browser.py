@@ -36,6 +36,13 @@ def verify(page, url, pictures):
     def clipboard():
         return page.evaluate("navigator.clipboard.readText()").replace("\r\n", "\n")
 
+    def check_icons():
+        expect(page.locator(".calc-actions > button")).to_have_count(2)
+        expect(bulk).to_have_attribute("title", "复制全部结果")
+        expect(bulk).to_have_text("")
+        expect(bulk.locator("svg use").first).to_have_attribute("href", "#glyph-copy")
+        expect(page.locator('.calc-actions > button[aria-label="更多操作"]')).to_be_visible()
+
     def reopen(data):
         page.locator("#project-picker").set_input_files({
             "name": "周末读书会.mgcanvas", "mimeType": "application/octet-stream", "buffer": data})
@@ -48,15 +55,27 @@ def verify(page, url, pictures):
     expect(page.locator("#status")).to_contain_text("已复制")
     assert clipboard() == "76.67"
     expect(field).to_have_count(0)
-    page.mouse.click(340, 333)
+    # The header selects the card. Dragging its body must not open the editor.
+    page.mouse.click(340, 226)
     expect(field).to_have_count(0)
     expect(page.locator(".calc-selection")).to_be_visible()
+    check_icons()
     if page.locator("#mind-quick-panel").is_visible():
         page.locator("#toggle-mind-properties").click()
     bulk.click()
     assert clipboard() == "餐费\t1500\n合计\t2300\n人均\t76.67"
-    page.locator("#canvas").press("F2")
+    expect(bulk.locator(".calc-receipt use")).to_have_attribute("href", "#glyph-check")
+    page.mouse.move(340, 333)
+    page.mouse.down()
+    page.mouse.move(398, 372, steps=8)
+    page.mouse.up()
+    expect(field).to_have_count(0)
+    page.locator("#canvas").press("Control+z")
+    page.mouse.click(925, 760)
+    page.mouse.click(340, 333)
     expect(field).to_be_focused()
+    check_icons()
+    assert field.evaluate("e => e.selectionStart < e.value.indexOf('\\n')")
     expect(results).to_have_text(["1,500", "2,300", "76.67"])
     original = field.input_value()
     select("30")
@@ -113,9 +132,9 @@ def verify(page, url, pictures):
     expect(field).to_have_value(original)
     field.press("Escape")
     page.keyboard.press("Control+y")
-    page.mouse.dblclick(332, 328)
+    page.mouse.click(332, 328)
     expect(field).to_have_value(corrected)
-    page.locator(".calc-actions > button").first.click()
+    page.mouse.click(925, 760)
     expect(field).to_have_count(0)
     with page.expect_download() as download:
         export_action(page, "project-export").click()
@@ -123,7 +142,7 @@ def verify(page, url, pictures):
     budget = project_payload(data)["document"]["objects"]["budget"]
     assert budget["label"] == corrected and budget["content"]["title"] == "活动预算（元）"
     reopen(data)
-    page.mouse.dblclick(342, 331)
+    page.mouse.click(342, 331)
     expect(results).to_have_text(["720", "1,200", "1,920", "80"])
     page.mouse.click(925, 760)
     expect(field).to_have_count(0)
@@ -151,20 +170,47 @@ def verify(page, url, pictures):
     expect(field).to_have_value("a = 123\nb = 321\nc=a*b")
     field.press("Control+y")
     expect(field).to_have_value("a = 123\nb = 321\nc = a × b\n")
+    # No trailing Enter. Copying must not commit, move the caret or add a blank row.
+    field.press("Control+z")
+    bulk.click()
+    assert clipboard() == "c\t39483"
+    expect(field).to_be_focused()
+    expect(field).to_have_value("a = 123\nb = 321\nc=a*b")
+    box = field.bounding_box()
+    page.mouse.click(40, 755)
+    expect(field).to_have_count(0)
+    page.mouse.click(box["x"] + 14, box["y"] + 25)
+    expect(field).to_have_value("a = 123\nb = 321\nc = a × b")
+    expect(results).to_have_text(["39,483"])
+    field.press("Control+End")
+    if pictures:
+        page.locator(".card-editor").screenshot(path=ROOT / "dist/qa/calculator/last-line.png",
+                                                animations="disabled", caret="initial")
+    field.press("Enter")
     page.keyboard.insert_text("d=aXb")
     expect(results).to_have_text(["39,483", "39,483"])
-    field.press("Enter")
-    expect(field).to_have_value("a = 123\nb = 321\nc = a × b\nd = a × b\n")
     page.locator(".calc-value").last.click()
     assert clipboard() == "39483"
-    field.press("Escape")
+    field.press("Control+Enter")
+    expect(field).to_have_count(0)
+    completed = "a = 123\nb = 321\nc = a × b\nd = a × b"
     with page.expect_download() as exported:
         export_action(page, "project-export").click()
     saved = project_payload(exported.value.path().read_bytes())["document"]["objects"]
-    assert any(obj.get("label") == "a = 123\nb = 321\nc = a × b\nd = a × b\n" for obj in saved.values())
+    assert any(obj.get("label") == completed for obj in saved.values())
     assert saved["budget"]["label"] == corrected
     page.locator("#canvas").press("F2")
-    expect(field).to_have_value("a = 123\nb = 321\nc = a × b\nd = a × b\n")
+    expect(field).to_have_value(completed)
+    field.press("Control+a")
+    page.evaluate("s=>navigator.clipboard.writeText(s)", "a=2\nb=3\n\n# 1/2\nc=a*b\n错=2+\n余=c/2")
+    field.press("Control+v")
+    field.press("Escape")
+    page.locator("#canvas").press("F2")
+    expect(field).to_have_value("a = 2\nb = 3\n\n# 1/2\nc = a × b\n错=2+\n余 = c ÷ 2")
+    field.press("Escape")
+    page.keyboard.press("Control+z")
+    page.locator("#canvas").press("F2")
+    expect(field).to_have_value(completed)
     field.fill("x=4\n税费=x/2# 保留 x/2\n末行=1+2")
     select("保留 x/2")
     field.press("ArrowRight")
@@ -184,8 +230,8 @@ def verify(page, url, pictures):
     selected = page.locator(".calc-selection")
     selected.get_by_role("button", name="更多操作").click()
     selected.get_by_role("button", name="复制算式").click()
-    expect(selected.locator(".calc-receipt")).to_have_text("已复制")
-    assert clipboard() == "人数 = 0\n12 / 人数\n8 + 3"
+    expect(selected.locator(".calc-receipt")).to_have_attribute("aria-label", "已复制")
+    assert clipboard() == "人数 = 0\n12 ÷ 人数\n8 + 3"
     selected.get_by_role("button", name="更多操作").click()
     selected.get_by_role("button", name="修改卡片标题").click()
     title = page.locator(".calc-title")
@@ -213,7 +259,17 @@ def verify(page, url, pictures):
     card["width"] = 336
     card["label"] = "人数＝２，０００\n场地费＝８００\n餐费＝人数 × ５０\n总价 = 场地费 + 餐费\n人均 = 总价 ÷ 人数"
     reopen(json.dumps(small, ensure_ascii=False).encode())
-    page.mouse.dblclick(266, 330)
+    page.mouse.click(266, 232)
+    check_icons()
+    button = bulk.bounding_box()
+    selected.get_by_role("button", name="更多操作").click()
+    selected.get_by_role("button", name="修改卡片标题").click()
+    title.fill("共读会预算")
+    title.press("Escape")
+    page.mouse.click(266, 330)
+    expect(field).to_have_value(card["label"])  # Renaming alone must not rewrite old expressions.
+    check_icons()
+    assert abs(bulk.bounding_box()["x"] - button["x"]) < 1
     expect(results).to_have_text(["100,000", "100,800", "50.4"])
     assert results.evaluate_all("labels => labels.every(l => l.clientWidth >= l.scrollWidth)")
     picture("narrow")
@@ -248,6 +304,7 @@ def verify(page, url, pictures):
     assert middle.evaluate("e=>e.isConnected")
     field.press("Escape")
     assert not errors, errors
+    print("Verified direct editing, drag, compact copy controls and last-line formatting on click-away, Ctrl+Enter and Esc.")
     print("Verified grouped and full-width input, percentages, narrow values, offscreen errors and row reuse.")
     print("Verified 2300 / 76.67, 2000 / 83.33, missing discount, 1920 / 80, IME, clipboard, undo/redo and reopen.")
 

@@ -12,11 +12,13 @@ function glyph(id:string){
   use.setAttribute("href","#glyph-"+id);svg.setAttribute("class","ui-icon");
   svg.setAttribute("aria-hidden","true");svg.append(use);return svg;
 }
-function action(icon:string,label:string,run:()=>void){
+function action(icon:string,label:string,run:()=>void,iconOnly=false){
   const el=document.createElement("button");
   el.type="button";el.title=label;el.setAttribute("aria-label",label);
-  const span=document.createElement("span");span.textContent=label;
-  el.append(glyph(icon),span);
+  el.append(glyph(icon));
+  if(!iconOnly){
+    const span=document.createElement("span");span.textContent=label;el.append(span);
+  }
   el.onpointerdown=e=>{if(e.button===0)e.preventDefault();};
   el.onclick=run;
   return el;
@@ -24,33 +26,32 @@ function action(icon:string,label:string,run:()=>void){
 function copied(button:HTMLButtonElement){
   if(!button.isConnected)return;
   const receipt=document.createElement("span");
-  receipt.className="calc-receipt";receipt.role="status";receipt.textContent=tr("已复制");
+  receipt.className="calc-receipt";receipt.role="status";
+  if(button.closest(".calc-actions")){
+    receipt.setAttribute("aria-label",tr("已复制"));receipt.append(glyph("check"));
+  }else receipt.textContent=tr("已复制");
   button.closest(".card-editor,.calc-selection")?.querySelector(".calc-receipt")?.remove();
   button.append(receipt);
   setTimeout(()=>receipt.remove(),1400);
 }
-function controls(editing:boolean,finish:()=>void,copy:CopyCode,source:()=>string,rename:()=>void){
+function controls(copy:CopyCode,source:()=>string,rename:()=>void){
   const group=document.createElement("div");
   group.className="calc-actions";
-  const main=action(editing?"check":"edit",editing?tr("完成"):tr("编辑"),finish);
-  if(!editing){
-    const key=document.createElement("kbd");key.textContent="F2";main.append(key);
-  }
   let tsv="";
   const all=action("copy",tr("复制全部结果"),async()=>{
     const data=tsv;
     if(data&&await copy(data,"calculator")&&tsv===data)copied(all);
-  });
+  },true);
   const menu=document.createElement("div");menu.className="calc-menu";
   const toggle=(open:boolean)=>{menu.hidden=!open;more.setAttribute("aria-expanded",String(open));};
-  const more=action("more",tr("更多操作"),()=>toggle(!!menu.hidden));
+  const more=action("more",tr("更多操作"),()=>toggle(!!menu.hidden),true);
   const raw=action("copy",tr("复制算式"),async()=>{
     toggle(false);
     if(await copy(source(),"calculator"))copied(more);
   });
   const name=action("edit",tr("修改卡片标题"),()=>{toggle(false);rename();});
   menu.append(name,raw);toggle(false);
-  group.append(main,all,more,menu);
+  group.append(all,more,menu);
   group.addEventListener("focusout",event=>{if(!group.contains(event.relatedTarget as Node|null))toggle(false);});
   group.addEventListener("keydown",event=>{
     if(event.key==="Escape"&&!menu.hidden){event.stopPropagation();event.preventDefault();toggle(false);more.focus();}
@@ -67,16 +68,16 @@ export class CalculatorSelection{
   private item?:CardObject;
   private tools?:ReturnType<typeof controls>;
   private viewport:HTMLElement;
-  private begin:(item:CardObject,rename:boolean)=>void;
+  private rename:(item:CardObject)=>void;
   private copy:CopyCode;
-  constructor(viewport:HTMLElement,begin:(item:CardObject,rename:boolean)=>void,copy:CopyCode){
-    this.viewport=viewport;this.begin=begin;this.copy=copy;
+  constructor(viewport:HTMLElement,rename:(item:CardObject)=>void,copy:CopyCode){
+    this.viewport=viewport;this.rename=rename;this.copy=copy;
   }
   place(item:CardObject|undefined,camera:Camera){
     if(!item||camera.zoom<.55){this.clear();return;}
     if(item!==this.item){
       this.clear();this.item=item;
-      this.tools=controls(false,()=>this.begin(item,false),this.copy,()=>item.label,()=>this.begin(item,true));
+      this.tools=controls(this.copy,()=>item.label,()=>this.rename(item));
       this.tools.update(calculatorRows(item));
       this.tools.group.classList.add("calc-selection");
       this.viewport.append(this.tools.group);
@@ -84,14 +85,13 @@ export class CalculatorSelection{
     const {width,rotation}=item,{header}=calculatorMetrics(width,item.content.fontSize);
     const anchor=worldToScreen(localToWorld({x:width-12,y:header/2},item),camera);
     const group=this.tools!.group;
-    group.classList.toggle("calc-small",width<500);
     group.style.background=item.fill;
     group.style.transform="translate("+anchor.x+"px,"+anchor.y+"px) rotate("+rotation+"rad) scale("+camera.zoom+") translate(-100%,-50%)";
   }
   clear(){this.tools?.group.remove();this.tools=undefined;this.item=undefined;}
 }
 
-type Hooks={finish:()=>void;title:(value:string)=>void;copy:CopyCode;example:()=>void};
+type Hooks={title:(value:string)=>void;copy:CopyCode;example:()=>void};
 export class CalculatorEditor{
   private tools:ReturnType<typeof controls>;
   private title=document.createElement("input");
@@ -119,7 +119,7 @@ export class CalculatorEditor{
       if(e.key==="Enter"){e.preventDefault();e.stopPropagation();field.focus();}
       if((e.ctrlKey||e.metaKey)&&!["s","z","y"].includes(e.key.toLowerCase()))e.stopPropagation();
     };
-    this.tools=controls(true,hooks.finish,hooks.copy,()=>field.value,()=>this.rename());
+    this.tools=controls(hooks.copy,()=>field.value,()=>this.rename());
     header.append(glyph("calculator"),title,this.tools.group);
     this.mirror.className="calc-lines";
     this.hint=action("insert",tr("插入预算示例"),hooks.example);
