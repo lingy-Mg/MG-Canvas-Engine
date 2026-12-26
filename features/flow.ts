@@ -12,7 +12,7 @@ import type { Patch } from "../core/history.ts";
 import {incidentConnectorIds} from "../core/history.ts";
 import type { EditorSession } from "../session/editor.ts";
 import {releaseObjectAssets} from "./image-assets.ts";
-import {anchoredFlowPath,detachEndpoints,missingTopic,resolveFlowEndpoint,shapePorts} from "./flow-ports.ts";
+import {anchoredFlowPath,detachEndpoints,isFlowNode,missingTopic,resolveFlowEndpoint,shapePorts} from "./flow-ports.ts";
 import type {Port,TopicRows} from "./flow-ports.ts";
 export {anchoredFlowPath,pickPort,shapePorts} from "./flow-ports.ts";
 export {flowPath} from "./flow-route.ts";
@@ -258,12 +258,14 @@ export function removedEndpointPatches(doc:BoardDocument,ids:ReadonlySet<Id>,map
   for(const id of [...ids,...(maps?.keys()??[])]){
     for(const key of incidentConnectorIds(doc,id))if(!ids.has(key))lines.add(key);
   }
-  // Only untouched flow links use automatic removal. Annotations on other
-  // objects, including lines attached to an auto-removed link, stay in place.
+  // A link between flow nodes belongs to both, even after rerouting or editing.
+  // Annotations attached to a removed link only lose that binding.
   for(const key of lines){
     const item=doc.objects[key] as Connector;
-    const ends=[item.from,item.to].filter(e=>e.kind==="anchor"&&(ids.has(e.objectId)||missingTopic(e,maps?.get(e.objectId))));
-    if(ends.length&&ends.every(e=>e.kind==="anchor"&&e.portId&&!e.topicId)&&isUneditedStraightLink(doc,item)){
+    const ends=[item.from,item.to];
+    const lost=ends.filter(e=>e.kind==="anchor"&&(ids.has(e.objectId)||missingTopic(e,maps?.get(e.objectId))));
+    if(!lost.length||!lost.every(e=>e.kind==="anchor"&&e.portId&&!e.topicId))continue;
+    if(ends.every(e=>e.kind==="anchor"&&e.portId&&isFlowNode(doc.objects[e.objectId]))||isUneditedStraightLink(doc,item)){
       removed.add(key);
       patches.push({op:"removeObject",id:key});
       for(const child of incidentConnectorIds(doc,key))if(!ids.has(child))lines.add(child);

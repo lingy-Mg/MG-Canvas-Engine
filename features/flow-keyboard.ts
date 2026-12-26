@@ -64,7 +64,7 @@ export function planDownstream(doc:BoardDocument,source:ShapeObject,occupied:Occ
     const dx=port.x-source.at.x-source.width/2,dy=port.y-source.at.y-source.height/2,d=Math.hypot(dx,dy);
     const center=searchSide(port,{x:dx/d,y:dy/d},size,occupied);
     const plan=center&&planConnectedNode(doc,{kind:"anchor",objectId:source.id,portId},center,"process",nodeId,connectorId,style);
-    if(plan)return {...plan,line:{...plan.line,label,autoPorts:decision?"to" as const:"both" as const}};
+    if(plan)return {...plan,line:{...plan.line,label,autoPorts:"both" as const}};
     return;
   }
   // Use the same process geometry for obstacle search and for the committed node.

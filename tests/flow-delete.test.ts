@@ -5,6 +5,7 @@ import {assertDocument, resolveEndpoint} from "../core/document.ts";
 import {captureClipboard, decodeClipboard, encodeClipboard, pasteClipboard} from "../features/clipboard.ts";
 import {FlowInput} from "../features/flow-input.ts";
 import {addDownstream} from "../features/flow-keyboard.ts";
+import {resolveFlowEndpoint} from "../features/flow-ports.ts";
 import {addWaypoint, connectFlow, deleteBoardSelection, deleteFlowSelection, detachConnectorEnd, free,
   removeWaypoint, setConnectorEnd, shapePreset, styleConnector} from "../features/flow.ts";
 import {AssetVault} from "../features/image-assets.ts";
@@ -38,7 +39,28 @@ test("deleting either bound node removes its untouched unbent route in one undoa
   }
 });
 
-test("mixed deletion classifies each incident edge using its full current path, including automated bends",()=>{
+test("deleting a Tab parent or child removes just its incident links, even after manual edits and reopening",()=>{
+  for(const removeParent of [true,false]){
+    const e=fixture(),source=e.doc.objects.a;assert(source.kind==="shape");
+    const edge=addDownstream(e,source,()=>false)!,child=e.doc.objects[e.selection!];assert(child.kind==="shape");
+    const sibling=addDownstream(e,source,()=>false,{x:0,y:-200})!;
+    const next=addDownstream(e,child,()=>false)!;
+    assert(setConnectorEnd(e,edge.id,"from",{kind:"anchor",objectId:source.id,portId:"south"}));
+    assert(setConnectorEnd(e,edge.id,"to",{kind:"anchor",objectId:child.id,portId:"north"}));
+    assert(addWaypoint(e,edge.id,{x:90,y:85}));
+    const note=connectFlow(e,{kind:"anchor",objectId:edge.id,along:.4},free({x:-40,y:130}))!;
+    const opened=new EditorSession(decodeProject(encodeProject(e.doc,vault)).document,camera),before=opened.doc;
+    const point=resolveFlowEndpoint(before,note.from)!;
+    opened.select(removeParent?source.id:child.id);assert(deleteBoardSelection(opened));
+    assert(!opened.doc.objects[edge.id]);assert(!opened.doc.objects[removeParent?sibling.id:next.id]);
+    assert(opened.doc.objects[removeParent?next.id:sibling.id]);assert(opened.doc.objects[removeParent?child.id:source.id]);
+    assert.deepEqual(lineAt(opened.doc,note.id).from,free(point));
+    const after=opened.doc;assert.equal(opened.history.past.length,1);
+    opened.undo();assert.strictEqual(opened.doc,before);opened.redo();assert.strictEqual(opened.doc,after);
+  }
+});
+
+test("mixed deletion removes flow links regardless of bends and preserves unrelated annotations",()=>{
   const e=fixture(),straight=connectFlow(e,from,to,"orthogonal")!,loose=connectFlow(e,from,free({x:280,y:0}))!;
   const bent=connectFlow(e,from,anchor("c","west"))!,wrongSide=connectFlow(e,from,anchor("b","east"))!;
   const legacyCurve=(id:string,to:Endpoint):Connector=>{
@@ -54,27 +76,25 @@ test("mixed deletion classifies each incident edge using its full current path, 
   const unrelated=connectFlow(e,anchor("b","east"),anchor("c","west"))!,before=e.doc;
   const point=resolveEndpoint(before,from)!;
   e.select("a");e.select("d",true);e.select(straight.id,true);assert(deleteBoardSelection(e));
-  for(const id of ["a","d",straight.id,loose.id,collinear.id])assert(!e.doc.objects[id]);
-  for(const {id} of [bent,wrongSide,curve,pinned,doublesBack]){
-    assert.deepEqual(lineAt(e.doc,id),{...lineAt(before,id),from:free(point)});
-  }
+  for(const id of ["a","d",straight.id,loose.id,collinear.id,bent.id,wrongSide.id,curve.id,pinned.id])assert(!e.doc.objects[id]);
+  assert.deepEqual(lineAt(e.doc,doublesBack.id),{...lineAt(before,doublesBack.id),from:free(point)});
   assert.strictEqual(e.doc.objects[unrelated.id],before.objects[unrelated.id]);
   const after=e.doc;e.undo();assert.strictEqual(e.doc,before);e.redo();assert.strictEqual(e.doc,after);
   e.undo();e.select("a");e.select("b",true);assert(deleteBoardSelection(e));
   assert(!e.doc.objects[straight.id]);
-  assert.equal(lineAt(e.doc,pinned.id).from.kind,"free");assert.equal(lineAt(e.doc,pinned.id).to.kind,"free");
+  assert(!e.doc.objects[pinned.id]);
 });
 
-test("displaying a small automatic jog as one segment never changes which saved links are deleted",()=>{
+test("a small automatic jog cannot leave a dangling link",()=>{
   const e=fixture();e.select("b");assert(e.moveSelection({x:0,y:2}));
-  const edge=connectFlow(e,from,to,"orthogonal")!,before=e.doc,p=resolveEndpoint(before,from)!;
+  const edge=connectFlow(e,from,to,"orthogonal")!,before=e.doc;
   e.select("a");assert(deleteBoardSelection(e));
-  assert.deepEqual(lineAt(e.doc,edge.id),{...edge,from:free(p)});
+  assert(!e.doc.objects[edge.id]);
   e.undo();assert.strictEqual(e.doc,before);
 });
 
-test("restoring a pin, endpoint, route, label or paint to its initial value still protects the line after reopening",()=>{
-  const e=fixture(),make=()=>connectFlow(e,from,to,"orthogonal")!;
+test("restoring a pin, endpoint, route, label or paint still protects a one-ended annotation after reopening",()=>{
+  const e=fixture(),origin=free({x:60,y:0}),make=()=>connectFlow(e,origin,to,"orthogonal")!;
   const pin=make(),end=make(),route=make(),label=make(),paint=make(),otherPaint=make();
   assert(addWaypoint(e,pin.id,{x:185,y:95}));assert(removeWaypoint(e,pin.id,0));
   assert(detachConnectorEnd(e,end.id,"to"));assert(setConnectorEnd(e,end.id,"to",to));
@@ -90,11 +110,11 @@ test("restoring a pin, endpoint, route, label or paint to its initial value stil
   }
   reopened.select("b");assert(deleteBoardSelection(reopened));assert(!reopened.doc.objects[fresh.id]);
   for(const line of [pin,end,route,label,paint,otherPaint]){
-    const kept=lineAt(reopened.doc,line.id);assert.deepEqual(kept.from,from);assert.equal(kept.to.kind,"free");
+    const kept=lineAt(reopened.doc,line.id);assert.deepEqual(kept.from,origin);assert.equal(kept.to.kind,"free");
   }
 });
 
-test("automatic Yes and No labels stay eligible while a manually restored Yes stays bound at its surviving end",()=>{
+test("both decision branches follow the parent even when a label has been edited",()=>{
   const e=fixture(true),source=e.doc.objects.a;assert(source.kind==="shape");
   const yes=addDownstream(e,source,()=>false)!,no=addDownstream(e,source,()=>false)!;
   assert.equal(yes.label,"Yes");assert.equal(no.label,"No");
@@ -102,8 +122,7 @@ test("automatic Yes and No labels stay eligible while a manually restored Yes st
   assert(!e.doc.objects[yes.id]&&!e.doc.objects[no.id]);e.undo();assert.strictEqual(e.doc,both);
   assert(styleConnector(e,yes.id,{...yes,label:"是"}));assert(styleConnector(e,yes.id,yes));
   const before=e.doc;e.select("a");assert(deleteBoardSelection(e));
-  assert(!e.doc.objects[no.id]);const kept=lineAt(e.doc,yes.id);
-  assert.equal(kept.label,"Yes");assert.equal(kept.from.kind,"free");assert.deepEqual(kept.to,yes.to);
+  assert(!e.doc.objects[no.id]&&!e.doc.objects[yes.id]);
   const after=e.doc;e.undo();assert.strictEqual(e.doc,before);e.redo();assert.strictEqual(e.doc,after);
 });
 
@@ -116,22 +135,24 @@ test("moving nodes, cancelling an endpoint drag and applying no change leave cre
   assert(!e.commitEdit({label:"原样应用",patches:[{op:"putObject",value:fields}]},e.generation));
   assert(!setConnectorEnd(e,line.id,"to",to));assert(!removeWaypoint(e,line.id,0));assert.strictEqual(e.doc,original);
   e.select("b");assert(e.moveSelection({x:0,y:100}));const bent=e.doc;
-  e.select("a");assert(deleteBoardSelection(e));assert.equal(lineAt(e.doc,line.id).from.kind,"free");
+  e.select("a");assert(deleteBoardSelection(e));assert(!e.doc.objects[line.id]);
   e.undo();assert.strictEqual(e.doc,bent);
   e.select("b");assert(e.moveSelection({x:0,y:-100}));
   e.select("a");assert(deleteBoardSelection(e));assert(!e.doc.objects[line.id]);
 });
 
-test("v1 and grouped v5 files with no edit history keep even identical old straight connectors",()=>{
+test("v1 and grouped v5 files without edit history still distinguish flow links from free annotations",()=>{
   const e=fixture(),line=connectFlow(e,from,to)!;
+  const annotation=connectFlow(e,from,free({x:200,y:0}),"straight")!;
   const file=JSON.parse(encodeProject(e.doc,vault));
-  assert.deepEqual(file.uneditedConnectors,[line.id]);assert(!("unedited" in file.document.objects[line.id]));
+  assert.deepEqual(file.uneditedConnectors,[line.id,annotation.id]);assert(!("unedited" in file.document.objects[line.id]));
   delete file.uneditedConnectors;
   for(const schemaVersion of [1,5]){
     const document={...file.document,schemaVersion,...(schemaVersion===5?{flowGroups:{baseVersion:1,members:{group:["b","c"]}}}:{})};
     const old=decodeProject(JSON.stringify({...file,document})).document;
     const opened=new EditorSession(decodeProject(encodeProject(old,vault)).document,camera);
-    opened.select("a");assert(deleteBoardSelection(opened));assert.equal(lineAt(opened.doc,line.id).from.kind,"free");
+    opened.select("a");assert(deleteBoardSelection(opened));assert(!opened.doc.objects[line.id]);
+    assert.equal(lineAt(opened.doc,annotation.id).from.kind,"free");
     opened.undo();assert.deepEqual(opened.doc,old);
   }
   assert.throws(()=>decodeProject(JSON.stringify({...file,uneditedConnectors:["missing"]})));

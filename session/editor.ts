@@ -1,6 +1,7 @@
 import {GroupTransform} from "./group-transform.ts";
 import type {MarqueeRule} from "../scene/board.ts";
 import {transformCompletedInk} from "../features/ink.ts";
+import {rotatedFlowLinks,rotatedFlowNode} from "../features/flow-ports.ts";
 import type {CreationStyles} from "../features/creation-styles.ts";
 import {pinchDelta,wheelZoomFactor} from "./navigation.ts";
 import {LayerVisibility} from "./layer-visibility.ts";
@@ -34,7 +35,7 @@ import {planBoardMove} from "../scene/section-move.ts";
 import type {DragAlignment} from "./drag-alignment.ts";
 import type {ResizeAlignment} from "./resize-alignment.ts";
 import type { MovePlan, MovePreview, ObjectCopies } from "./transform.ts";
-import type { BoardDocument,Id,TextObject,VectorPath } from "../core/document.ts";
+import type { BoardDocument,BoardObject,Id,TextObject,VectorPath } from "../core/document.ts";
 import type { ValidatedDocument } from "../core/document.ts";
 import type { Box,Camera, Point, Rect } from "../core/geometry.ts";
 import type { ChangeSet, History, HistoryResult, ReplayChange, Transaction } from "../core/history.ts";
@@ -62,7 +63,7 @@ type Gesture = GroupTransform
       shift:boolean; tapSelect:boolean; moved:boolean; copy?:boolean; bypass?:boolean; centersOnly?:boolean; marqueeMode?:MarqueeMode;
       dragIds?:readonly Id[]; drag?:DragSetup; delta?:Point; gridOrigin?:Point; resize?:ResizeOptions&{item:Resizable|TextObject|VectorPath;alignment?:ResizeAlignment} }
   | { kind: "pinch"; ids: [number, number] }
-  | { kind: "rotate"; id:number; item:Extract<Resizable,{kind:"shape"|"image"}>; pivot:Point; start:Point; rawAngle:number; moved:boolean }
+  | { kind: "rotate"; id:number; item:Extract<Resizable,{kind:"shape"|"image"}>; pivot:Point; start:Point; rawAngle:number; moved:boolean; preview?:MovePreview }
   | { kind:"pathTransform"; id:number; item:VectorPath; frame:PathFrame; box:Box; pivot:Point; start:Point;
       axis?:Point; moved:boolean; rawAngle:number; angle:number; scale:number }
   | { kind:"textWidth"; id:number; item:TextObject; edge:TextEdge; start:Point; moved:boolean }
@@ -611,6 +612,17 @@ export class EditorSession {
     }
   }
   permitsEdit(transaction:Transaction):boolean{return !this.busy&&(!this.groupScope&&!this.locked.size&&!this.hiddenIds.size||Boolean(this.proposal(transaction)));}
+  private rotationRoutes(objects:ReadonlyMap<Id,BoardObject|undefined>){
+    return rotatedFlowLinks(this.doc,objects,id=>!this.isLocked(id)&&!this.isHidden(id)&&this.isInEditingScope(id));
+  }
+  private rotationPreview(raw?:MovePreview):MovePreview|undefined{
+    if(!raw)return;
+    const routes=this.rotationRoutes(raw.objects);
+    if(!routes.length)return raw;
+    const objects=new Map(raw.objects);
+    for(const line of routes)objects.set(line.id,line);
+    return {...raw,objects};
+  }
   private apply(transaction:Transaction,translation?:Point):ChangeSet|undefined{
     if(this.prepareAvoidance){
       const planned=this.prepareAvoidance(transaction);
@@ -618,6 +630,17 @@ export class EditorSession {
       // A constrained drag can end short of the requested translation.
       if(planned!==transaction)translation=undefined;
       transaction=planned;
+    }
+    // Resolve from the final geometry, including numeric property edits and avoidance.
+    if(transaction.patches.some(p=>p.op==="putObject"&&rotatedFlowNode(this.doc,p.value))){
+      const objects=new Map<Id,BoardObject|undefined>();
+      for(const patch of transaction.patches){
+        if(patch.op==="putObject")objects.set(patch.value.id,patch.value);
+        if(patch.op==="removeObject")objects.set(patch.id,undefined);
+      }
+      const routes=this.rotationRoutes(objects);
+      if(routes.length)transaction={...transaction,patches:[...transaction.patches,
+        ...routes.map(value=>({op:"putObject" as const,value,automaticRoute:true as const}))]};
     }
     const result=this.proposal(transaction,true);if(!result)return;
     if(result.lostBindings&&this.confirmLostBindings&&!this.confirmLostBindings(result.lostBindings))return;
@@ -889,7 +912,7 @@ export class EditorSession {
     }else if(g.kind==="groupTransform"&&g.id===id){
       if(!g.moved&&dist(g.start,screen)<(old.type==="touch"?8:3))return;
       g.moved=true;
-      if(g.update(screen,snap)){this.preview=g.preview;this.emit();}
+      if(g.update(screen,snap)){this.preview=g.scaling?g.preview:this.rotationPreview(g.preview);this.emit();}
     } else if(g.kind==="gantt"&&g.id===id){
       const travel=(screen.x-g.start.x)*Math.cos(g.item.rotation)+(screen.y-g.start.y)*Math.sin(g.item.rotation);
       if(!g.moved&&Math.abs(travel)<(old.type==="touch"?8:3))return;
@@ -945,7 +968,8 @@ export class EditorSession {
       const rotation=constrainRotation(g.rawAngle,g.item.rotation,snap);
       const previous=this.preview?.objects.get(g.item.id);
       if(rotation===(resizable(previous)?previous.rotation:g.item.rotation))return;
-      this.preview=rotation===g.item.rotation?undefined:{ids:[g.item.id],objects:new Map([[g.item.id,{...g.item,rotation}]])};
+      g.preview=rotation===g.item.rotation?undefined:{ids:[g.item.id],objects:new Map([[g.item.id,{...g.item,rotation}]])};
+      this.preview=this.rotationPreview(g.preview);
       this.emit();
     } else if (g.kind==="pending"&&g.id === id) {
       const distance = dist(g.start, screen);
@@ -1117,7 +1141,10 @@ export class EditorSession {
             const patches=boardDatePatches(this,g.item,new Map([[task.id,task]]));
             if(patches.length)change=this.apply({label,patches});
           }catch(error){this.onTaskLinkError?.(error instanceof Error?error.message:String(error));}
-        }else change=this.apply({label,patches:movePatches(this.preview.objects)},g.kind==="pending"?g.delta:undefined);
+        }else{
+          const raw=g.kind==="rotate"||g.kind==="groupTransform"?g.preview!:this.preview;
+          change=this.apply({label,patches:movePatches(raw.objects)},g.kind==="pending"?g.delta:undefined);
+        }
         if(change&&g.kind==="groupTransform")this.rememberFrame(g.group,g.box);
       } else if (g.kind==="pending"&&g.action==="marquee" && this.marquee) {
         const result=this.marqueeSelection(hitMarquee??emptyMarquee)!;

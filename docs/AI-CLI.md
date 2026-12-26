@@ -62,6 +62,8 @@ python -X utf8 $tool --repo . inspect $board --kind taskLink
 
 `--ops` 接收 1–1000 项的 UTF-8 JSON 数组或标准输入 `-`。单独使用 `--markdown 提纲.md` 建脑图，`--mermaid 流程.mmd` 建流程。放 Markdown 正文请用 `card`。[操作数组](AI-Batches.md#用一批操作生成混合画板) · [Mermaid 与紧凑图](AI-Flow-Drawing.md) · [CSV 和 TSV](../skills/mg-canvas-diagrams/references/reports.md#已有-csv-或-tsv)
 
+`addDownstream` 与画布上的 Tab 共用创建规则。在工作台旋转节点时，自动端口就近换边，手动拖过的端点单独固定。实时 `canvas_edit` 用 `remove` 删除流程节点时，也会删除它与其他流程节点之间的端口连线。磁盘 `apply` 仍需在同一批次显式删除、解绑或改绑关联线。
+
 要在画布展示 JSON，用 `card` 的 `kind:"markdown"`，在 `text` 中写带 `json` 语言标记的围栏代码块。可将标记写成 `json tree` 或 `json table` 指定视图。自动识别并缩进纯文本是[画布粘贴](Editing.md#在画布上查看-json)的行为，磁盘批次和实时工具保留传入的 Markdown 原文。
 
 用 `create` 放置[计时器](Editing.md#正计时与倒计时)，用 `inspect 文件 --kind timer` 核对保存的配置、名称和进度。下例创建 5 分钟倒计时。将 `mode` 改为 `stopwatch` 即为正计时。可用 `title` 命名。新计时器通常省略 `progress`，带[进度和分段](Project-Format.md)的计时器打开时暂停。开始、记段、贴为便签和响铃由当前窗口处理。

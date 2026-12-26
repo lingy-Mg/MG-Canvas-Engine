@@ -9,6 +9,7 @@ import {layoutIndex,layoutMap,parentIndex,topicCornerRadius,topicSidePort,topicU
 import type {LocalTopic} from "./mindmap-layout.ts";
 import {routedFlowPath} from "./flow-route.ts";
 import {textFrame} from "./plain-text.ts";
+import {isComponentOrGantt} from "./components.ts";
 
 export type Port=Readonly<{end:PortAnchor;point:Point}>;
 export type SnapTarget=Readonly<{end:Anchor;point:Point}>;
@@ -38,6 +39,9 @@ export function surfacePorts(surface:PortSurface):Port[]{
 /** Cards share the shape model, but only flow nodes offer fixed connection ports. */
 export function hasShapePorts(item:BoardObject|undefined):item is ShapeObject & {content?:never}{
   return item?.kind==="shape"&&item.content===undefined;
+}
+export function isFlowNode(item:BoardObject|undefined):item is ShapeObject & {content?:never}{
+  return hasShapePorts(item)&&!isComponentOrGantt(item);
 }
 export function shapePorts(shape:ShapeObject):Port[]{return hasShapePorts(shape)?surfacePorts(shapeSurface(shape)):[];}
 
@@ -165,6 +169,49 @@ export function endpointPoint(end:Endpoint,lookup:Lookup,topicRows?:TopicRows):P
 }
 export function resolveFlowEndpoint(doc:BoardDocument,end:Endpoint,topicRows?:TopicRows):Point|undefined{
   return endpointPoint(end,id=>objectById(doc,id),topicRows);
+}
+
+export function rotatedFlowNode(doc:BoardDocument,item:BoardObject|undefined){
+  if(!isFlowNode(item))return;
+  const old=doc.objects[item.id];
+  if(old?.kind==="shape"&&old.rotation!==item.rotation)return item;
+}
+
+/** A visible manual bend determines the approach instead of the far end.
+ * Compare world positions and keep the current port on ties. */
+function nearestRotatedPort(line:Connector,field:"from"|"to",node:ShapeObject,current:PortId,far:Point){
+  const pin=line.routing==="straight"?undefined:line.waypoints.at(field==="from"?0:-1);
+  const target=pin??far;
+  let portId=current,best=Infinity;
+  for(const side of PORT_IDS){
+    const point=portWorld(node,node.shape,side);
+    if(zeroLengthConnector(point,far,line.routing,line.waypoints))continue;
+    const distance=Math.hypot(point.x-target.x,point.y-target.y);
+    if(distance<best-1e-8||side===current&&distance<=best+1e-8){portId=side;best=distance;}
+  }
+  return portId;
+}
+
+/** Explicit line edits take precedence. A group turning as a unit keeps its internal ports. */
+export function rotatedFlowLinks(doc:BoardDocument,objects:ReadonlyMap<Id,BoardObject|undefined>,editable:(id:Id)=>boolean){
+  const routes:Connector[]=[],lookup=(id:Id)=>objects.has(id)?objects.get(id):doc.objects[id];
+  for(const item of objects.values()){
+    const node=rotatedFlowNode(doc,item);
+    if(!node)continue;
+    for(const id of incidentConnectorIds(doc,node.id)){
+      const line=doc.objects[id];
+      if(line.kind!=="connector"||!line.autoPorts||objects.has(id)||!editable(id))continue;
+      const field=line.from.kind==="anchor"&&line.from.objectId===node.id?"from":"to";
+      if(line.autoPorts!=="both"&&line.autoPorts!==field)continue;
+      const end=line[field],other=field==="from"?line.to:line.from;
+      if(end.kind!=="anchor"||!end.portId||other.kind==="anchor"&&rotatedFlowNode(doc,objects.get(other.objectId)))continue;
+      const far=endpointPoint(other,lookup);
+      if(!far)continue;
+      const portId=nearestRotatedPort(line,field,node,end.portId,far);
+      if(portId!==end.portId)routes.push({...line,[field]:{...end,portId}});
+    }
+  }
+  return routes;
 }
 
 /** Detaching a derived port turns it into a stored grid point. Keep the surviving end fixed. */

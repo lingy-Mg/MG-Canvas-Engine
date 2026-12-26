@@ -929,12 +929,11 @@ test("one batch creates native bindings and one history step, guarded retries ca
   const move=batch(b.revision(),"move",[update("A",{at:{x:99,y:101},label:"moved"})]);
   await b.call("canvas_edit",move);assert.deepEqual(b.editor.doc.objects.line.to,line.to);
   const removed=await b.call("canvas_edit",batch(b.revision(),"remove",[{op:"remove",id:"A"}]));
-  assert.ok((removed.removedIds as string[]).includes("A"));
-  const remaining=b.editor.doc.objects.line;
-  if(remaining){assert.ok(remaining.kind==="connector");assert.equal(remaining.from.kind,"free");assert.deepEqual(remaining.to,line.to);}
+  assert.deepEqual(new Set(removed.removedIds as string[]),new Set(["A","line"]));
+  assert(!b.editor.doc.objects.line);
   assert.equal(b.editor.doc.objects.B.id,"B");
   await b.call("canvas_history",{baseRevision:b.revision(),operationId:"restore",action:"undo"});
-  assert.deepEqual(b.editor.doc.objects.line.from,line.from);
+  assert.deepEqual(b.editor.doc.objects.line,line);
 });
 
 test("bad operations, locked and busy editors, aborted and stale in-flight work preserve prior state",async()=>{

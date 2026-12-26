@@ -127,21 +127,20 @@ test("whole-group arrangement is rigid, layer order is stable and member-level a
   assert.deepEqual(e.doc.order.filter(id=>previous.includes(id)),previous);e.undo();
   e.select("a");assert(e.enterGroup("a"));e.select("b",true);assert(canArrange(e,"left"));assert(arrangeSelection(e,"left"));assert.equal(shape(e.doc,"a").at.x,shape(e.doc,"b").at.x);
 });
-test("whole delete removes internal connectors, preserves detached cross-route geometry and undo restores both groups",()=>{
-  const e=editor(),original=bytes(e.doc),cross=line(grouped,"cross"),point=resolveEndpoint(grouped,cross.from);
+test("whole delete removes the internal and crossing flow links and undo restores both groups",()=>{
+  const e=editor(),original=bytes(e.doc);
   e.select("internal");assert(deleteBoardSelection(e));assert.deepEqual(groups(e),[B]);
-  for(const id of ["a","b","target","internal"])assert(!Object.hasOwn(e.doc.objects,id));
-  assert.deepEqual(line(e.doc,"cross").from,{kind:"free",point});assert.deepEqual(line(e.doc,"cross").to,cross.to);
-  assert.deepEqual(line(e.doc,"cross").waypoints,cross.waypoints);assert.deepEqual(e.doc.objects["review-link"],grouped.objects["review-link"]);
+  for(const id of ["a","b","target","internal","cross"])assert(!Object.hasOwn(e.doc.objects,id));
+  assert.deepEqual(e.doc.objects["review-link"],grouped.objects["review-link"]);
   assert.equal(e.history.past.length,1);e.undo();assert.equal(bytes(e.doc),original);e.redo();assert(!e.doc.objects.a);
 });
 test("member delete prunes a larger group, dissolves its last pair, and both undo steps restore exact membership",()=>{
   const e=editor(),original=bytes(e.doc);e.select("target");assert(e.enterGroup("target"));assert(deleteBoardSelection(e));
   assert.deepEqual(e.doc.flowGroups!.members[A],["a","b"]);const first=bytes(e.doc);
   e.select("b");assert.equal(e.editingGroup,A);
-  assert(!deleteBoardSelection(e),"detaching the external crossing wire requires a full-canvas edit");
-  assert(e.leaveGroup());assert(e.selectDirect("b"));assert(deleteBoardSelection(e));assert.deepEqual(groups(e),[B]);assert(e.doc.objects.a&&e.doc.objects.internal);
-  assert.equal(line(e.doc,"internal").to.kind,"free");assert.equal(line(e.doc,"cross").from.kind,"free");assert.equal(e.history.past.length,2);
+  assert(!deleteBoardSelection(e),"removing the external crossing wire requires a full-canvas edit");
+  assert(e.leaveGroup());assert(e.selectDirect("b"));assert(deleteBoardSelection(e));assert.deepEqual(groups(e),[B]);assert(e.doc.objects.a);
+  assert(!e.doc.objects.internal&&!e.doc.objects.cross);assert.equal(e.history.past.length,2);
   e.undo();assert.equal(bytes(e.doc),first);e.undo();assert.equal(bytes(e.doc),original);
 });
 test("clipboard, duplicate and cut remap both node and group IDs, retain z-order and detach a pasted outside endpoint",async()=>{
