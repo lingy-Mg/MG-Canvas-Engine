@@ -38,6 +38,50 @@ test("warm padded low-zoom paint queries have the same ordered groups and bounds
   assert.deepEqual(boundary.map(r=>r.grid?.memberships),local.map(r=>r.grid?.memberships));
 });
 
+test("repeated cell ranges clip each new edge and forget cached paint order after visibility, reordering and staged moves",()=>{
+  const a=box("a",10,40),b=box("b",280,40),c=box("c",320,40);
+  const h=createHistory(documentOf([a,b,c])),index=new SceneProjection(h.doc);
+  const left=rect(1,1,120,160),right=rect(220,1,460,160);
+  function warm(area:Rect,expected:string[]){
+    for(let i=0;i<3;i++)assert.deepEqual(ids(index.query(area)),expected);
+  }
+  warm(left,["a"]);
+  warm(right,["b","c"]);
+  assert.deepEqual(ids(index.query(right,undefined,["a"])),["a","b","c"]);
+  const patch=index.overlay({objects:new Map([["b",{...b,at:{x:80,y:40}}]])});
+  assert.deepEqual(ids(index.query(right,patch)),["c"]);
+  index.setHidden(new Set(["c"]));warm(right,["b"]);
+  index.setHidden(new Set());warm(right,["b","c"]);
+  const raised=dispatch(h,{label:"raise",patches:[{op:"setOrder",ids:["a","c","b"]}]});
+  index.update(raised.state.doc,raised.changeSet);warm(right,["c","b"]);
+  const move=dispatch(raised.state,{label:"move",patches:[{op:"putObject",value:{...b,at:{x:60,y:40}}}]});
+  const staged=index.prepareShapeMoves(raised.state.doc,move.state.doc,move.changeSet);
+  let step=staged.next();
+  while(!step.done)step=staged.next();
+  assert(step.value);warm(right,["c","b"]);
+  step.value();warm(right,["c"]);warm(left,["a","b"]);
+  const back=undo(move.state);
+  index.update(back.state.doc,back.changeSet);warm(left,["a"]);warm(right,["c","b"]);
+  index.usePrepared(new SceneProjection(h.doc),h.doc);warm(right,["b","c"]);
+});
+
+test("indexed rank sorting keeps sections behind shapes, including reordered, hidden and forced objects",()=>{
+  const section={kind:"section",color:"blue",at:{x:12,y:12},width:320,height:260,title:"分区",description:"",rotation:0} as const;
+  const rows=Array.from({length:24},(_,i)=>box("n"+i,20+i%6*47,30+Math.floor(i/6)*41));
+  const doc={...documentOf([{...section,id:"first"},...rows,box("far",2048,20),{...section,id:"last"}]),schemaVersion:7} as const;
+  const index=new SceneProjection(doc),area=rect(1,1,450,400),hidden=new Set(["n12"]);
+  index.setHidden(hidden);
+  const check=(current:BoardDocument)=>{
+    const scene=buildScene(current).filter(g=>!hidden.has(g.id));
+    const expected=ids(bruteScene(scene,area));
+    for(let i=0;i<3;i++)assert.deepEqual(ids(index.query(area)),expected);
+    checked(index,scene,area,undefined,["far","n12"]);
+  };
+  check(doc);
+  const edit=dispatch(createHistory(doc),{label:"reverse",patches:[{op:"setOrder",ids:[...doc.order].reverse()}]});
+  index.update(edit.state.doc,edit.changeSet);check(edit.state.doc);
+});
+
 test("signed tile/fine boundaries and inclusive edge touches agree with brute drawing, topmost hit and cross-cell marquee",()=>{
   const rows=[box("below",-8260,-8220,150,120),box("above",-8192,-8192,109,95,"rgba(215,65,45,.52)"),
     box("fine",490,-543,44,77),box("zero",-5,-5,10,10),box("east",8192,8192,170,90)];

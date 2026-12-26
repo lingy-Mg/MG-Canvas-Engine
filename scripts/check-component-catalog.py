@@ -169,7 +169,12 @@ def check(browser, url):
         thumb.drag_to(canvas,target_position={"x":720,"y":285},steps=8)
         assert status()["board"]["objectCount"] == 2
         expect(dialog).to_be_visible()
+        image = thumb.locator("img").element_handle()
+        dialog.get_by_label("搜索素材").fill("不存在")
+        expect(dialog.locator(".mc-tile")).to_have_count(0)
         dialog.get_by_label("搜索素材").fill("单图")
+        expect(thumb).to_be_visible()
+        assert image.evaluate("img => img === document.querySelector('.mc-catalog-thumb img')")
         button(dialog,"可编程控件").click()
         button(dialog,"素材库").click()
         expect(dialog.get_by_label("搜索素材")).to_have_value("单图")

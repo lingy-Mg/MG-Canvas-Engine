@@ -57,22 +57,32 @@ async function renderThumbnail(host:Host,def:ComponentDefinition){
   }finally{for(const image of images.values())image.close();}
 }
 
-export function tile(host:Host,name:string,source:ComponentDefinition|string){
-  const image=document.createElement("img");
-  image.alt=name;image.draggable=false;
-  if(typeof source==="string"){
-    if(source.startsWith("data:image/png;base64,"))image.src=source;
-  }else{
-    // Do not build every scene when a library or a shelf is opened.
-    const observer=new IntersectionObserver(entries=>{
-      if(entries.some(entry=>entry.isIntersecting)){
-        observer.disconnect();
-        void previewOf(host,source).then(url=>image.src=url).catch(()=>{image.alt=tr("暂无预览");});
-      }else if(!image.isConnected)observer.disconnect();
-    });
-    observer.observe(image);
+export function catalogThumbnails(host:Host,signal:AbortSignal){
+  const pending=new WeakMap<HTMLImageElement,ComponentDefinition>();
+  // Filtering can temporarily detach a card. Keep observing unpainted cards
+  // until they come back into view, or until this library snapshot is replaced.
+  const observer=new IntersectionObserver(entries=>{
+    for(const entry of entries){
+      if(!entry.isIntersecting||!entry.target.isConnected)continue;
+      const image=entry.target as HTMLImageElement,source=pending.get(image);
+      if(!source)continue;
+      pending.delete(image);observer.unobserve(image);
+      void previewOf(host,source).then(url=>image.src=url).catch(()=>{image.alt=tr("暂无预览");});
+    }
+  });
+  const reset=()=>observer.disconnect();
+  signal.addEventListener("abort",reset,{once:true});
+  function tile(name:string,source:ComponentDefinition|string){
+    const image=document.createElement("img");
+    image.alt=name;image.draggable=false;
+    if(typeof source==="string"){
+      if(source.startsWith("data:image/png;base64,"))image.src=source;
+    }else{
+      pending.set(image,source);observer.observe(image);
+    }
+    return image;
   }
-  return image;
+  return {tile,reset};
 }
 
 export async function copyToLocal(host:Host,doc:BoardDocument,name:string,def:ComponentDefinition){
@@ -106,8 +116,9 @@ export function canvasDropTarget(canvas:HTMLCanvasElement,target:Element|null){
 export function dragFromCatalogue(host:Host,dialog:HTMLElement,thumb:HTMLElement,
                                   size:()=>{width:number;height:number},drop:(position:Point)=>void){
   let start:Point|undefined,pointer:number|undefined,ghost:HTMLImageElement|undefined;
+  let extent:ReturnType<typeof size>|undefined;
   function clear(){
-    ghost?.remove();ghost=undefined;
+    ghost?.remove();ghost=undefined;extent=undefined;
     dialog.classList.remove("mc-dragging");pointer=undefined;start=undefined;
   }
   thumb.onpointerdown=evt=>{
@@ -121,7 +132,8 @@ export function dragFromCatalogue(host:Host,dialog:HTMLElement,thumb:HTMLElement
     if(!ghost){
       if(Math.hypot(evt.clientX-start.x,evt.clientY-start.y)<7)return;
       host.prepareComponentDrag?.();
-      const {width,height}=size(),zoom=host.editor.camera.zoom;
+      extent=size();
+      const {width,height}=extent,zoom=host.editor.camera.zoom;
       ghost=thumb.querySelector("img")!.cloneNode() as HTMLImageElement;
       ghost.className="mc-catalog-drag";
       ghost.style.width=Math.max(8,width*zoom)+"px";
@@ -134,14 +146,14 @@ export function dragFromCatalogue(host:Host,dialog:HTMLElement,thumb:HTMLElement
   };
   thumb.onpointerup=evt=>{
     if(evt.pointerId!==pointer)return;
-    const dragging=!!ghost;
+    const dragging=extent;
     const target=document.elementFromPoint(evt.clientX,evt.clientY);
     clear();
     if(!dragging||!dialog.isConnected||!canvasDropTarget(host.canvas,target))return;
     const rect=host.canvas.getBoundingClientRect();
     if(evt.clientX<rect.left||evt.clientY<rect.top||evt.clientX>=rect.right||evt.clientY>=rect.bottom)return;
     const p=screenToWorld({x:evt.clientX-rect.left,y:evt.clientY-rect.top},host.editor.camera);
-    const {width,height}=size();
+    const {width,height}=dragging;
     drop({x:Math.round(p.x-width/2),y:Math.round(p.y-height/2)});
   };
   thumb.onpointercancel=thumb.onlostpointercapture=clear;

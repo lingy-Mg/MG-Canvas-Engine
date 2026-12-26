@@ -122,7 +122,14 @@ class Editor:
         return self.p.evaluate("async () => (await mgCanvasTools.callTool('canvas_read',{detail:'full'})).structuredContent")
 
     def objects(self):
-        return {x["id"]:x["object"] for x in self.read()["objects"]}
+        result = self.read()
+        rows = result["objects"]
+        while result["nextOffset"] is not None:
+            result = self.p.evaluate("""async args => (await mgCanvasTools.callTool('canvas_read',args)).structuredContent""",
+                                     dict(detail="full", baseRevision=result["revision"], offset=result["nextOffset"]))
+            assert result["ok"], result
+            rows.extend(result["objects"])
+        return {x["id"]:x["object"] for x in rows}
 
     def key(self, key):
         self.canvas.focus()

@@ -494,7 +494,9 @@ const taskLinks=taskOverlay(editor,viewport,canvas,lifetime.signal,(message,bad)
   updateChrome();invalidate();
   const current=editor.doc.objects[ref.id];
   if(day&&current?.kind==="calendar"&&day.startsWith(current.month))dayEditor.locateTask(current,day,ref.key);
-},()=>{hoverPoint=undefined;updateChrome();invalidate();},map=>mind.displayMap(map));
+},()=>{hoverPoint=undefined;updateChrome();invalidate();},map=>mind.displayMap(map),
+  point=>editor.doc.order.length<=64||editor.editingGroup||motion.topics.active||mind.revealed||interactionMask?
+    editor.doc.order:flowCandidates({min:point,max:point}));
 const dayEditor=calendarEditor(editor,required("calendar-editor"),canvas,lifetime.signal,
   ()=>{if(windows)desktopEdited();else recovery?.changed();updateStatus();},
   ()=>{updateStatus();if(desktop)syncEditingTarget();invalidate();},(event,id)=>{
@@ -2320,6 +2322,7 @@ cleanups.push(editor.listen((change,origin)=>{
   timers?.sync();
   webPages.sync(change&&(origin==="undo"||origin==="redo")?[...change.added,...change.updated]:undefined);
   if(previousDoc!==editor.doc){
+    taskLinks.index.changed(previousDoc,editor.doc,change);
     // Empty sticky notes are already visible before the first keystroke stores them.
     const firstInput=textOverlay.card&&change?.added.includes(textOverlay.card.item.id);
     // Drawing and erasing have motion-only audio, even when those cues are off.

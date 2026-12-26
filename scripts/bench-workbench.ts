@@ -33,6 +33,11 @@ const scene=new SceneProjection(doc);
 measure("overview",32,i=>scene.query({min:{x:i,y:0},max:{x:9600+i,y:6000}}).length);
 measure("pan",32,i=>scene.query({min:{x:1200+i*10,y:1000},max:{x:6800+i*10,y:4200}}).length);
 measure("local",128,i=>scene.query({min:{x:i*27,y:1020},max:{x:i*27+300,y:1260}}).length);
+measure("visible",128,i=>scene.query({min:{x:960+i*2,y:720},max:{x:2400+i*2,y:1620}}).length);
+measure("jump",128,i=>{
+  const x=i*1873%8100,y=i*1213%5100;
+  return scene.query({min:{x,y},max:{x:x+1440,y:y+900}}).length;
+});
 measure("bounds",8,()=>{
   let width=0;
   for(const item of items)if(item.kind==="timer"||item.kind==="shape")width+=boxBounds(item).max.x;

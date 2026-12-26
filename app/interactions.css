@@ -56,7 +56,7 @@
 .mi-panel .mc-tabs button{flex:1;min-width:80px;text-align:center;border:none;background:transparent;color:var(--muted)}
 .mi-panel .mc-tabs button[aria-pressed=true]{background:var(--surface);box-shadow:var(--toolbar-shadow);color:var(--head)}
 /* Native controls sit in world space. Their exposed left edge belongs to the canvas. */
-.mc-layer,.mc-widget,.mc-ghost{position:absolute;inset:0;pointer-events:none;transform-origin:0 0}
+.mc-layer,.mc-plane,.mc-widget,.mc-ghost{position:absolute;inset:0;pointer-events:none;transform-origin:0 0}
 .mc-layer{overflow:hidden;z-index:1}
 .mc-widget,.mc-panel,.mc-shelf,.mc-tip,.mc-ghost{font:13px/1.4 var(--workspace-font,system-ui,sans-serif);color:var(--text);box-sizing:border-box}
 :is(.mc-widget,.mc-panel,.mc-shelf,.mc-tip) *{box-sizing:border-box;min-width:0}

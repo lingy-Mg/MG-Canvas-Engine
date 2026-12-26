@@ -1,11 +1,20 @@
+export function roundDecimal(value:number,digits:number){
+  const text=String(Math.abs(value)),e=text.indexOf("e");
+  const shifted=e<0?Number(text+"e"+digits):Number(text.slice(0,e)+"e"+(+text.slice(e+1)+digits));
+  if(!Number.isFinite(shifted)||shifted>=Number.MAX_SAFE_INTEGER)return value;
+  return decimal(Math.sign(value)*Math.round(shifted),-digits);
+}
+
 // Keep common decimal operations exact while their integer coefficients fit.
 // Fall back to native arithmetic for long mantissas or widely separated orders.
 // Do not round every result to a fixed precision or discard small differences.
 function parts(value:number){
   if(Number.isSafeInteger(value))return {coefficient:value,order:0};
-  const [digits,exponent="0"]=String(value).split("e");
+  const text=String(value),e=text.indexOf("e");
+  const digits=e<0?text:text.slice(0,e),exponent=e<0?0:+text.slice(e+1);
   const dot=digits.indexOf(".");
-  return {coefficient:Number(digits.replace(".","")),order:+exponent-(dot<0?0:digits.length-dot-1)};
+  if(dot<0)return {coefficient:Number(digits),order:exponent};
+  return {coefficient:Number(digits.slice(0,dot)+digits.slice(dot+1)),order:exponent-(digits.length-dot-1)};
 }
 function decimal(coefficient:number,order:number){
   return order?Number(coefficient+"e"+order):coefficient;
@@ -34,13 +43,6 @@ export function arithmetic(a:number,b:number,op:Operator){
     if(Number.isSafeInteger(n))return decimal(n,order);
   }
   return apply(a,b,op);
-}
-
-export function roundDecimal(value:number,digits:number){
-  const [mantissa,order="0"]=String(Math.abs(value)).split("e");
-  const shifted=Number(mantissa+"e"+(+order+digits));
-  if(!Number.isFinite(shifted)||shifted>=Number.MAX_SAFE_INTEGER)return value;
-  return decimal(Math.sign(value)*Math.round(shifted),-digits);
 }
 
 export function decimalPower(value:number,p:number){

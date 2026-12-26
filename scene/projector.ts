@@ -16,7 +16,7 @@ import {planBoardMove} from "./section-move.ts";
 import type {MovePlan,ObjectCopies} from "../session/transform.ts";
 import type { DrawGroup,Scene } from "./board.ts";
 import type {PaintedTopic} from "./mindmap-motion.ts";
-import {SceneGrid} from "./spatial-grid.ts";
+import {cellRange,SceneGrid} from "./spatial-grid.ts";
 import {SnapSections,type SnapRegion} from "./snap-sections.ts";
 import type {GridQueryWork} from "./spatial-grid.ts";
 import {defaultFont} from "../platform/text-metrics.ts";
@@ -28,6 +28,11 @@ export type ProjectionUpdate=Readonly<{mode:"none"|"full"|"incremental"|"reuse";
 const SNAP_PROBES=256,SNAP_ENTRIES=512;
 const finite=(b:Rect)=>[b.min.x,b.min.y,b.max.x,b.max.y].every(Number.isFinite);
 const overlaps=(a:Rect,b:Rect)=>a.min.x<=b.max.x&&b.min.x<=a.max.x&&a.min.y<=b.max.y&&b.min.y<=a.max.y;
+function intersecting(groups:Scene,rect:Rect):Scene{
+  const result:DrawGroup[]=[];
+  for(const group of groups)if(overlaps(group.bounds,rect))result.push(group);
+  return result;
+}
 function endpoints(connector:Connector):Set<Id>{
   const result=new Set<Id>();
   if(connector.from.kind==="anchor")result.add(connector.from.objectId);
@@ -39,6 +44,11 @@ export class SceneProjection {
   private identity=new Map<Id,DrawGroup>();
   private doc:BoardDocument;
   private ordered:Scene|undefined;
+  private window?:{cells:ReturnType<typeof cellRange>;groups?:Scene};
+  private invalidateOrder(){
+    this.ordered=undefined;
+    this.window=undefined;
+  }
   private adjacency=new Map<Id,Set<Id>>();
   private controls?:Dependencies<Id>;
   private hidden:ReadonlySet<Id>=new Set();
@@ -55,6 +65,7 @@ export class SceneProjection {
     return {doc,identity,ordered,adjacency,hidden,grid,visibleLabels,rank,controls:this.controls,sections:this.sections};
   }
   private restore(state:ReturnType<SceneProjection["snapshot"]>):void{
+    this.window=undefined;
     this.doc=state.doc;this.identity=state.identity;this.ordered=state.ordered;
     this.adjacency=state.adjacency;this.grid=state.grid;this.visibleLabels=state.visibleLabels;this.rank=state.rank;
     this.hidden=state.hidden;
@@ -78,7 +89,7 @@ export class SceneProjection {
   private reset(doc:BoardDocument):ProjectionUpdate{
     this.family=defaultFont();
     this.doc=doc;this.identity=new Map();this.adjacency=new Map();this.grid=new SceneGrid();
-    this.visibleLabels=0;this.rank=new Map();this.ordered=undefined;this.sections=new SnapSections();
+    this.visibleLabels=0;this.rank=new Map();this.invalidateOrder();this.sections=new SnapSections();
     const steps=this.build();
     let step=steps.next();
     while(!step.done)step=steps.next();
@@ -198,7 +209,7 @@ export class SceneProjection {
    * Only paintable groups occupy viewport and snap candidate budgets. */
   setHidden(ids:ReadonlySet<Id>):void{
     if(ids===this.hidden)return;
-    const previous=this.hidden;this.hidden=ids;this.ordered=undefined;
+    const previous=this.hidden;this.hidden=ids;this.invalidateOrder();
     if(this.previous?.hidden!==ids)this.previous=undefined;
     const changed:DrawGroup[]=[];
     for(const id of ids)if(!previous.has(id)){const g=this.identity.get(id);if(g){this.unindexGroup(g);changed.push(g);}}
@@ -265,7 +276,7 @@ export class SceneProjection {
         this.identity.set(g.id,g);
       }
       this.previous={doc:this.doc,hidden,swap};
-      this.ordered=undefined;this.doc=this.doc===before?after:before;
+      this.invalidateOrder();this.doc=this.doc===before?after:before;
     };
     return ()=>{
       if(this.doc===before&&this.hidden===hidden&&this.grid===grid)swap();
@@ -321,7 +332,7 @@ export class SceneProjection {
     }
     this.doc=doc;
     if(change.orderChanged)this.resetRank();
-    if(dirty.size||change.orderChanged)this.ordered=undefined;
+    if(dirty.size||change.orderChanged)this.invalidateOrder();
     return this.reproject([...dirty]);
   }
   /** Invalidate only formula cards, including a projection prepared while
@@ -333,7 +344,7 @@ export class SceneProjection {
     const ids=this.doc.order.filter(id=>this.doc.objects[id].kind==="shape"&&
       this.identity.get(id)?.items.some(item=>item.kind==="cardText"&&item.layout.hasMath));
     if(!ids.length)return;
-    this.ordered=undefined;
+    this.invalidateOrder();
     this.reproject(ids);
   }
   private reproject(dirty:readonly Id[]):ProjectionUpdate{
@@ -527,19 +538,48 @@ export class SceneProjection {
     }
     return {plan,alignment:this.dragAlignment(source,viewport,zoom,excluded,plan.movers.some(item=>item.kind==="section"),audit)};
   }
+  private sortGroups(groups:DrawGroup[],canonical:boolean){
+    // In an unpatched scene every group has a unique document rank. Sort
+    // numeric ranks so comparisons don't look up both ids over and over.
+    if(canonical&&groups.length>=16){
+      const order=this.doc.order;
+      const ranks=groups.map(group=>this.rank.get(group.id)!-(group.section?order.length:0));
+      ranks.sort((a,b)=>a-b);
+      for(let i=0;i<ranks.length;i++){
+        const rank=ranks[i];
+        groups[i]=this.identity.get(order[rank<0?rank+order.length:rank])!;
+      }
+      return groups;
+    }
+    if(groups.length>1)groups.sort((a,b)=>Number(Boolean(b.section))-Number(Boolean(a.section))||
+      (this.rank.get(a.id)??this.doc.order.length)-(this.rank.get(b.id)??this.doc.order.length));
+    return groups;
+  }
   query(rect:Rect,patch:ReadonlyMap<Id,DrawGroup>=EMPTY,include:readonly Id[]=[],audit?:(work:GridQueryWork)=>void):Scene{
+    // A small pan often visits exactly the same grid cells. Cache their ordered
+    // candidates, never the clipped result: either edge can reveal a new object.
+    const cells=cellRange(rect),cacheable=cells.safe&&!patch.size&&!include.length&&!audit;
+    let repeat:typeof this.window;
+    if(cacheable){
+      const last=this.window;
+      if(last&&last.cells.x1===cells.x1&&last.cells.x2===cells.x2&&last.cells.y1===cells.y1&&last.cells.y2===cells.y2){
+        if(last.groups)return intersecting(last.groups,rect);
+        repeat=last;
+      }else this.window={cells};
+    }
     const candidates=new Set<Id>(),always=include.length?new Set(include):undefined;
     const count=Math.max(0,this.identity.size-this.hidden.size);
     // For a few hundred or thousand objects the ordinary 2048-membership
     // floor can cost more than walking the whole, already ordered snapshot.
     const budget=count<=3072?{probes:Infinity,memberships:Math.max(256,count*.25)}:undefined;
-    if(!this.grid.collect(rect,count,candidates,audit,budget)){
+    if(!this.grid.collectCells(cells,count,candidates,audit,budget)){
       // A crowded/very broad query is cheaper in paint order, without deduplication or a sort.
-      const result:DrawGroup[]=[];
       if(!patch.size&&!always){
-        for(const group of this.all())if(overlaps(group.bounds,rect))result.push(group);
-        return result;
+        const groups=this.all();
+        if(cacheable)this.window={cells,groups};
+        return intersecting(groups,rect);
       }
+      const result:DrawGroup[]=[];
       for(const original of this.all()){
         const group=patch.get(original.id)??original;
         if(always?.has(group.id)||overlaps(group.bounds,rect))result.push(group);
@@ -550,6 +590,16 @@ export class SceneProjection {
     }
     const result:DrawGroup[]=[];
     if(!patch.size&&!always){
+      // Only sort the unclipped candidates on a repeat visit. Random jumps
+      // and single point hits continue to sort only their actual matches.
+      if(repeat&&candidates.size<=1024){
+        for(const id of candidates){
+          const group=this.identity.get(id);
+          if(group)result.push(group);
+        }
+        repeat.groups=this.sortGroups(result,true);
+        return intersecting(result,rect);
+      }
       // The grid already excludes hidden objects. Only explicit additions
       // below can introduce a hidden id or replace the indexed bounds.
       for(const id of candidates){
@@ -565,10 +615,7 @@ export class SceneProjection {
         if(group&&(always?.has(id)||overlaps(group.bounds,rect)))result.push(group);
       }
     }
-    if(result.length<2)return result;
-    result.sort((a,b)=>Number(Boolean(b.section))-Number(Boolean(a.section))||
-      (this.rank.get(a.id)??this.doc.order.length)-(this.rank.get(b.id)??this.doc.order.length));
-    return result;
+    return this.sortGroups(result,!patch.size);
   }
 }
 const EMPTY:ReadonlyMap<Id,DrawGroup>=new Map();

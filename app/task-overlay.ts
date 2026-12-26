@@ -8,6 +8,7 @@ import {layoutMap,topicAt,topicBox} from "../features/mindmap-layout.ts";
 import {linkedPoints,type Destination} from "../features/task-linking.ts";
 import type {EditorSession} from "../session/editor.ts";
 import {taskPick} from "./task-pick.ts";
+import {TaskOverlayIndex} from "./task-overlay-index.ts";
 import {button,chain,element,taskInspector} from "./task-inspector.ts";
 
 type Target={to:Destination;box:Box;hint:string};
@@ -15,7 +16,8 @@ type Drag={ref:TaskPoint;id:number;start:Point;only:boolean;moved:boolean;genera
 
 /** Screen layer for link handles and gesture hints. The canvas retains normal selection and move behavior. */
 export function taskOverlay(editor:EditorSession,viewport:HTMLElement,canvas:HTMLCanvasElement,signal:AbortSignal,
-  inform:(text:string,bad?:boolean)=>void,focus:(p:TaskPoint)=>void,redraw:()=>void,displayMap:(map:MindMap)=>MindMap){
+  inform:(text:string,bad?:boolean)=>void,focus:(p:TaskPoint)=>void,redraw:()=>void,displayMap:(map:MindMap)=>MindMap,
+  nearby:(point:Point)=>readonly string[]){
   const layer=element("div","tl-layer");
   const pick=taskPick(editor,layer,canvas,signal,rect,redraw,displayMap);
   const inspector=taskInspector(editor,viewport,signal,inform,focus,pick.start);
@@ -30,19 +32,9 @@ export function taskOverlay(editor:EditorSession,viewport:HTMLElement,canvas:HTM
   const badgeSources=new WeakMap<HTMLDivElement,BoardObject>();
   const maps=new WeakMap<MindMap,{rows:ReturnType<typeof layoutMap>;boxes:{ref:TaskPoint;box:Box}[]}>();
   let pan={x:0,y:0};
-  let drag:Drag|undefined,hover:TaskPoint|undefined,lastDoc:typeof editor.doc|undefined;
-  let charts:string[]=[],hasCalendar=false,linked:string[]=[],holding=false;
+  let drag:Drag|undefined,hover:TaskPoint|undefined,holding=false;
+  const index=new TaskOverlayIndex();
   const locked=(id:string)=>editor.isLocked(id)||editor.isHidden(id)||!!editor.groupAt(id);
-  function refresh(){
-    if(lastDoc===editor.doc)return;
-    lastDoc=editor.doc;charts=[];linked=[];hasCalendar=false;
-    for(const id of editor.doc.order){
-      const o=editor.doc.objects[id];
-      if(o.kind==="calendar")hasCalendar=true;
-      if(o.kind==="calendar"||o.kind==="gantt")charts.push(id);
-      if(o.taskLinks)linked.push(id);
-    }
-  }
   function rect(ref:TaskPoint){
     const o=editor.doc.objects[ref.id];
     if(!o||editor.isHidden(o.id))return;
@@ -118,10 +110,10 @@ export function taskOverlay(editor:EditorSession,viewport:HTMLElement,canvas:HTM
   function position(selected:TaskPoint|undefined,hide:boolean){
     if(pick.active){pick.update();return;}
     if(editor.doc.schemaVersion<11&&!selected&&!badges.size)return;
-    refresh();
     const hidden=hide||!!drag?.moved;
     if(handles.hidden!==hidden)handles.hidden=hidden;
     if(hidden)return;
+    const {linked}=index.read(editor.doc);
     // A board containing only timers and shapes also has a recent schema.
     // Do not force a canvas layout read on each pan if it has no task badges.
     const chosen=editor.selectedIds.length===1?editor.doc.objects[editor.selection??""]:undefined;
@@ -205,14 +197,13 @@ export function taskOverlay(editor:EditorSession,viewport:HTMLElement,canvas:HTM
   }
   function arm(e:PointerEvent,start:Point,ref:TaskPoint,only=false){
     if(!only&&editor.doc.schemaVersion<11)return;
-    refresh();
-    if(locked(ref.id)||!taskHost(editor.doc.objects[ref.id])||!only&&!charts.length)return;
+    if(locked(ref.id)||!taskHost(editor.doc.objects[ref.id])||!only&&!index.read(editor.doc).charts.length)return;
     if(e.pointerType==="touch"&&!only&&editor.selection!==ref.id)return;
     drag={ref,id:e.pointerId,start,only,moved:false,generation:editor.generation};
   }
   function destination(d:Drag,p:Point):Target|undefined{
     const point=screenToWorld(p,editor.camera);
-    const ids=d.only?editor.doc.order:charts;
+    const ids=d.only?nearby(point):index.read(editor.doc).charts;
     for(let i=ids.length-1;i>=0;i--){
       const id=ids[i],o=editor.doc.objects[id];
       if(id===d.ref.id||!o||!taskHost(o)||locked(id))continue;
@@ -246,7 +237,7 @@ export function taskOverlay(editor:EditorSession,viewport:HTMLElement,canvas:HTM
     handles.hidden=true;hint.hidden=!t&&!d.only;glow.hidden=!t;
     wires.replaceChildren();
     if(t||d.only){
-      line(d.start,p);hint.textContent=t?.hint??(hasCalendar?"拖到日历日期或其他任务":"拖到另一项任务");
+      line(d.start,p);hint.textContent=t?.hint??(index.read(editor.doc).hasCalendar?"拖到日历日期或其他任务":"拖到另一项任务");
       hint.style.left=Math.max(8,Math.min(canvas.clientWidth-245,p.x-88))+"px";
       hint.style.top=(p.y<62?p.y+26:p.y-54)+"px";
       if(t){
@@ -279,10 +270,10 @@ export function taskOverlay(editor:EditorSession,viewport:HTMLElement,canvas:HTM
   }
   const reset=()=>{
     pick.cancel();cancel();inspector.dialog.close();
-    handles.replaceChildren();badges.clear();lastDoc=undefined;
+    handles.replaceChildren();badges.clear();
   };
   window.addEventListener("blur",cancel,{signal});
   window.addEventListener("keydown",e=>{if(e.key==="Escape"&&drag)cancel();},{signal,capture:true});
   signal.addEventListener("abort",()=>layer.remove(),{once:true});
-  return {inspector,position,arm,move,release,cancel,reset,rect,calendarHover,pick,get dragging(){return !!drag;}};
+  return {index,inspector,position,arm,move,release,cancel,reset,rect,calendarHover,pick,get dragging(){return !!drag;}};
 }

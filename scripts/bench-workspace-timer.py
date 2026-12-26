@@ -58,7 +58,10 @@ MOTION = """async ([action,steps,selector])=>{
     ctrlKey:z,deltaX:z?0:d*1.7,deltaY:d,clientX:b.left+b.width/2,clientY:b.top+b.height/2}));
   // A DOM overlay can leave the main context at the identity transform.
   const pos=()=>{
-    if(selector)return document.querySelector(selector).style.transform;
+    if(selector){
+      const box=document.querySelector(selector).getBoundingClientRect();
+      return z?box.width:box.left;
+    }
     const m=ctx.getTransform();return (z?m.a:m.e)/c.width
   };
   await next();

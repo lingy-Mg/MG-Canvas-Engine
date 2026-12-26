@@ -14,7 +14,11 @@ helpers = run_path(str(ROOT / "scripts/check-editor-interactions-browser.py"))
 def check(board):
     page = board.p
     page.set_viewport_size(dict(width=1980, height=960))
-    board.open(json.loads((ROOT / "docs/fixtures/Task-Links.mgcanvas").read_text(encoding="utf-8")))
+    source = json.loads((ROOT / "docs/fixtures/Task-Links.mgcanvas").read_text(encoding="utf-8"))
+    # Exercise indexed link drops with additional flow nodes behind the Gantt chart.
+    source["objects"][:0] = [dict(id=f"under{i}", kind="shape", label=str(i), width=65, height=30,
+                                  at=dict(x=50+i%10*90, y=405+i//10*40)) for i in range(80)]
+    board.open(source)
     page.locator("#desktop-theme-toggle").click()
     board.frame()
     dialog = page.locator("#task-connections")

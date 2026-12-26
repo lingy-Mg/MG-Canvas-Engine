@@ -35,6 +35,8 @@ function findControl(family:Family,needle:string){
 export function componentSurface(host:Host,actions:ComponentActions){
   const {editor:e,canvas,signal}=host,view=canvas.parentElement!;
   const layer=el("div","","mc-layer"),shelf=el("div","","mc-shelf"),strip=el("div","","mc-strip");
+  const plane=el("div","","mc-plane");
+  layer.append(plane);
   const message=el("div","","mc-tip"),ghost=el("div","","mc-ghost");
   const openers="#tool-interactions,#phone-interactions";
   layer.setAttribute("aria-label",tr("画布组件"));
@@ -45,7 +47,8 @@ export function componentSurface(host:Host,actions:ComponentActions){
   let pending:Entry|undefined,previewItem:{width:number;height:number}|undefined;
   const enabled=e.programmingEnabled,canAuthor=()=>host.workspaceMode.read()==="pro";
   const active=(id:string)=>enabled&&isComponent(e.doc.objects[id]);
-  const cells=new Map<string,{node:HTMLElement;item:Component}>();
+  type Cell={node:HTMLElement;item:Component;width?:number;height?:number;x?:number;y?:number;angle?:number};
+  const cells=new Map<string,Cell>();
   const controls=new Set(e.doc.order.filter(active));
   const playback=componentPlayback(host,id=>cells.get(id)?.node,redraw,controls,()=>panel.inspect());
   const faceActions=enabled?{...actions,intercept:playback.intercept,runtime:playback}:actions;
@@ -381,6 +384,7 @@ export function componentSurface(host:Host,actions:ComponentActions){
     return !!(c.target&&changed(c.target)||c.aliases&&Object.values(c.aliases).some(changed));
   }
   let moving:typeof e.dragTranslation,movers=new Set<string>();
+  let base:Point={x:0,y:0};
   let near:{left:number;right:number;top:number;bottom:number;ids:string[]}|undefined;
   let selection:readonly string[]=[],selected:Set<string>|undefined;
   // Retain a margin around the viewport for ordinary pan/zoom. Membership,
@@ -418,13 +422,24 @@ export function componentSurface(host:Host,actions:ComponentActions){
       selection=e.selectedIds;
       selected=selection.length>32?new Set(selection):undefined;
     }
+    // The layer clips in screen pixels. Move its contents as one unit, keeping
+    // widget coordinates close to zero even on boards far from the origin.
+    if(showFaces){
+      let p=worldToScreen(base,camera);
+      if(!cells.size||Math.abs(p.x)>4096||Math.abs(p.y)>4096){
+        base=screenToWorld({x:0,y:0},camera);
+        p=worldToScreen(base,camera);
+      }
+      plane.style.transform="translate("+p.x+"px,"+p.y+"px) scale("+z+")";
+    }
     if(showFaces)for(const id of candidates(w,h)){
       const item=e.doc.objects[id];
       if(!isComponent(item)||!e.isInEditingScope(id)||e.isHidden(id)||host.covered(id))continue;
       const preview=drag?undefined:e.preview?.objects.get(id);
       const box=isComponent(preview)?preview:item;
       const {width,height,rotation}=box,origin=rotation?localToWorld({x:0,y:0},box):box.at;
-      const at=worldToScreen(drag&&movers.has(id)?{x:origin.x+drag.delta.x,y:origin.y+drag.delta.y}:origin,camera);
+      const point=drag&&movers.has(id)?{x:origin.x+drag.delta.x,y:origin.y+drag.delta.y}:origin;
+      const at=worldToScreen(point,camera);
       const radius=rotation?Math.hypot(width,height)*z:0;
       if(at.x-radius>w||at.y-radius>h||at.x+width*z+radius<0||at.y+height*z+radius<0)continue;
       faces.add(id);
@@ -432,7 +447,7 @@ export function componentSurface(host:Host,actions:ComponentActions){
       if(!cell){
         const node=el("div","","mc-widget");
         node.dataset.id=id;
-        layer.append(node);cell={node,item};cells.set(id,cell);
+        plane.append(node);cell={node,item};cells.set(id,cell);
       }
       const node=cell.node;
       if(!node.childElementCount||item!==cell.item||dirty||sourceChanged(item)&&!node.querySelector("textarea:focus,input:focus:not([type=checkbox],[type=radio],[type=range],[role=combobox])")){
@@ -440,7 +455,13 @@ export function componentSurface(host:Host,actions:ComponentActions){
         drawFace(node,item,host,faceActions,edit);cell.item=item;
       }
       node.classList.toggle("selected",selected?.has(id)??selection.includes(id));
-      Object.assign(node.style,{width:width+"px",height:height+"px",transform:"translate("+at.x+"px,"+at.y+"px) rotate("+rotation+"rad) scale("+z+")"});
+      if(cell.width!==width){node.style.width=width+"px";cell.width=width;}
+      if(cell.height!==height){node.style.height=height+"px";cell.height=height;}
+      const x=point.x-base.x,y=point.y-base.y;
+      if(cell.x!==x||cell.y!==y||cell.angle!==rotation){
+        node.style.transform="translate("+x+"px,"+y+"px) rotate("+rotation+"rad)";
+        cell.x=x;cell.y=y;cell.angle=rotation;
+      }
     }
     for(const [id,{node}] of cells)if(!faces.has(id)){node.remove();cells.delete(id);}
     host.nativeFaces(faces);

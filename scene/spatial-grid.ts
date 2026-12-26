@@ -8,7 +8,7 @@ const key=(x:number,y:number)=>x+":"+y;
 export function cellRange(box:Rect,size=CELL){
   const x1=Math.floor(box.min.x/size), y1=Math.floor(box.min.y/size);
   const x2=Math.floor(box.max.x/size), y2=Math.floor(box.max.y/size);
-  const safe=[x1,y1,x2,y2].every(Number.isSafeInteger)&&x1<=x2&&y1<=y2;
+  const safe=Number.isSafeInteger(x1)&&Number.isSafeInteger(y1)&&Number.isSafeInteger(x2)&&Number.isSafeInteger(y2)&&x1<=x2&&y1<=y2;
   return {x1,y1,x2,y2,safe,count:(x2-x1+1)*(y2-y1+1)};
 }
 
@@ -110,14 +110,20 @@ export class SceneGrid{
 
   /** False requests an exact paint-order scan. A budget never truncates visible results. */
   collect(rect:Rect,groupCount:number,out:Set<Id>,audit?:(work:GridQueryWork)=>void,budget?:GridQueryBudget):boolean{
+    return this.collectCells(cellRange(rect),groupCount,out,audit,budget);
+  }
+  collectCells(fine:ReturnType<typeof cellRange>,groupCount:number,out:Set<Id>,audit?:(work:GridQueryWork)=>void,budget?:GridQueryBudget):boolean{
     let tiles=0,fineProbes=0,memberships=0;
     const finish=(mode:GridQueryWork["mode"])=>{
       audit?.({mode,tiles,fineProbes,memberships});
       return mode==="indexed";
     };
-    const fine=cellRange(rect),broad=cellRange(rect,TILE_SIZE);
-    if(!fine.safe||!broad.safe||broad.count>Math.min(MAX_QUERY_TILES,budget?.probes??Infinity))return finish("extent");
-    const fineBudget=budget?Math.min(MAX_FINE_PROBES,budget.probes-broad.count):MAX_FINE_PROBES;
+    if(!fine.safe)return finish("extent");
+    const left=Math.floor(fine.x1/TILE_SIDE),right=Math.floor(fine.x2/TILE_SIDE);
+    const top=Math.floor(fine.y1/TILE_SIDE),bottom=Math.floor(fine.y2/TILE_SIDE);
+    const tileCount=(right-left+1)*(bottom-top+1);
+    if(tileCount>Math.min(MAX_QUERY_TILES,budget?.probes??Infinity))return finish("extent");
+    const fineBudget=budget?Math.min(MAX_FINE_PROBES,budget.probes-tileCount):MAX_FINE_PROBES;
     const membershipBudget=budget?.memberships??Math.max(2048,Math.min(32768,Math.ceil(groupCount*.65)));
     const take=(ids:ReadonlySet<Id>)=>{
       if(memberships+ids.size>membershipBudget)return false;
@@ -126,7 +132,7 @@ export class SceneGrid{
       return true;
     };
     if(!take(this.oversized))return finish("density");
-    for(let ty=broad.y1;ty<=broad.y2;ty++)for(let tx=broad.x1;tx<=broad.x2;tx++){
+    for(let ty=top;ty<=bottom;ty++)for(let tx=left;tx<=right;tx++){
       const tile=this.tiles.get(key(tx,ty));tiles++;
       if(!tile)continue;
       if(!take(tile.large))return finish("density");

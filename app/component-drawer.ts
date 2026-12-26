@@ -5,7 +5,7 @@ import {panelGlyph,panelSearch} from "./component-glyphs.ts";
 import {allocateId} from "../core/id.ts";
 import type {ComponentDefinition} from "../core/document.ts";
 import type {Point} from "../core/geometry.ts";
-import {boundsOf,copyToLocal,tile,useLocal,dragFromCatalogue} from "./component-catalog-ui.ts";
+import {boundsOf,catalogThumbnails,copyToLocal,useLocal,dragFromCatalogue} from "./component-catalog-ui.ts";
 import {componentName} from "../core/script-library.ts";
 import {localComponents,deleteLocalComponent,readLocalComponent,addLocalComponent,type LocalComponentLabel} from "../platform/component-catalog.ts";
 import {componentPatches,insertComponent,removeComponent,selectionDefinition} from "../features/component-definitions.ts";
@@ -135,6 +135,7 @@ export function openComponents(host:Host,saveSelection=false,restore=false){
     return;
   }
   const d=drawer(host,saveSelection);
+  const thumbnails=catalogThumbnails(host,d.signal);
   const webIcon=URL.createObjectURL(new Blob(['<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 44"><rect x="1" y="1" width="62" height="42" rx="6" fill="#ffebdd" stroke="#b54200"/><path d="M1 11h62M8 6h3m4 0h3m8 13-7 7 7 7m12-14 7 7-7 7m-4-15-4 16" fill="none" stroke="#923500" stroke-width="2"/></svg>'],{type:"image/svg+xml"}));
   d.signal.addEventListener("abort",()=>URL.revokeObjectURL(webIcon),{once:true});
   const available=(id:string)=>!!e.doc.objects[id]&&!e.isHidden(id)&&!e.isLocked(id)&&!host.covered(id);
@@ -219,7 +220,7 @@ export function openComponents(host:Host,saveSelection=false,restore=false){
     else if(!e.commitEdit({label:tr("保存选区为组件"),patches:[{op:"setComponentDefinition",name,value:def}]},e.generation,selection))
       throw new Error(tr("未能保存，请重新选择组件"));
     capture.hidden=true;captureButton.setAttribute("aria-expanded","false");field.value=search.value="";
-    if(local)await reload();else render();
+    if(local)await reload();else filter();
     success(tr("已保存「")+name+"」");
   });
   const saveButton=btn(tr("保存到项目"),save,"primary");
@@ -256,14 +257,14 @@ export function openComponents(host:Host,saveSelection=false,restore=false){
     const meta=(local===undefined?(def?tr("项目 · "):tr("全局 · ")):"")+count+tr(" 个对象");
     const caption=el("span","","mc-tile-caption");
     caption.append(el("strong",name),el("small",meta));
-    thumb.append(tile(host,name,def??record!.preview),caption);
+    thumb.append(thumbnails.tile(name,def??record!.preview),caption);
     dragFromCatalogue(host,d.panel,thumb,()=>def?boundsOf(def.members):record!,point=>void drop(point)());
     const remove=btn("",safe(async()=>{
       if(def){
         const doc=e.doc,revision=e.generation;
         if(doc.componentDefinitions?.[name]!==def)return;
         if(!e.commitEdit({label:tr("删除项目组件"),patches:removeComponent(doc,name)},revision))throw new Error(tr("未能删除组件"));
-        render();success(tr("已删除，可撤销"));
+        success(tr("已删除，可撤销"));
       }else if(record){
         const stored=await readLocalComponent(name);
         await deleteLocalComponent(name);
@@ -283,6 +284,35 @@ export function openComponents(host:Host,saveSelection=false,restore=false){
     group.append(thumb,remove);
     return group;
   }
+  // Retain cards only for the current tab and library snapshot. Project and
+  // device components may share a name but have different actions and images.
+  type Entry={key:string;make:()=>HTMLElement;node?:HTMLElement};
+  const entries:Entry[]=[],tiles=el("div","","mc-catalog-grid"),empty=el("p","","mc-empty-catalog");
+  let web:HTMLButtonElement|undefined;
+  function filter(){
+    const query=search.value.trim().toLowerCase();
+    if(web){
+      if(("Web HTML 网页 "+tr("Web 组件")).toLowerCase().includes(query)){
+        if(!web.parentNode)list.prepend(web);
+      }else web.remove();
+    }
+    let previous:HTMLElement|undefined;
+    for(const entry of entries){
+      if(!entry.key.includes(query)){entry.node?.remove();continue;}
+      const node=entry.node??=entry.make();
+      if(!node.parentNode)tiles.insertBefore(node,previous?previous.nextSibling:tiles.firstChild);
+      previous=node;
+    }
+    if(previous){
+      if(!tiles.parentNode)list.append(tiles);
+    }else tiles.remove();
+    if(previous||web?.parentNode)empty.remove();
+    else{
+      empty.textContent=query?tr("没有匹配的素材"):local?tr("选中素材后保存到全局，即可跨画板复用。"):
+        tr("选中画布上的元素，点「＋ 保存」加入素材库。");
+      list.append(empty);
+    }
+  }
   function render(){
     undo.hidden=local===false||!undo.onclick;
     saveButton.textContent=local?tr("保存到全局"):tr("保存到项目");
@@ -291,10 +321,9 @@ export function openComponents(host:Host,saveSelection=false,restore=false){
     localTab.setAttribute("aria-pressed",String(local===true));
     note.textContent=tr("将素材拖到画布");
     const doc=e.doc;
-    list.replaceChildren();
-    const tiles=el("div","","mc-catalog-grid");
-    const matches=(name:string)=>name.toLowerCase().includes(search.value.trim().toLowerCase());
-    if(host.placeWeb&&!host.browseControls&&local===undefined&&matches("Web HTML 网页 "+tr("Web 组件"))){
+    thumbnails.reset();
+    list.replaceChildren();tiles.replaceChildren();entries.length=0;web=undefined;
+    if(host.placeWeb&&!host.browseControls&&local===undefined){
       const button=el("button","","web-tile"),icon=el("img");
       button.type="button";icon.alt="";icon.draggable=false;
       icon.src=webIcon;
@@ -303,17 +332,15 @@ export function openComponents(host:Host,saveSelection=false,restore=false){
       dragFromCatalogue(host,d.panel,button,()=>webSize,p=>{moved=true;host.placeWeb?.(p);dismissShelf(host);});
       button.addEventListener("pointerdown",()=>moved=false);
       button.onclick=e=>{if(!moved||!e.detail){host.placeWeb?.();dismissShelf(host);}};
-      list.append(button);
+      web=button;
     }
     if(!local)for(const [name,def] of Object.entries(doc.componentDefinitions??{})){
-      if(matches(name))tiles.append(card(name,def));
+      entries.push({key:name.toLowerCase(),make:()=>card(name,def)});
     }
-    if(local!==false)for(const entry of rows)if(matches(entry.name))tiles.append(card(entry.name,undefined,entry));
-    if(tiles.childElementCount||!list.childElementCount)list.append(tiles.childElementCount?tiles:el("p",search.value?tr("没有匹配的素材"):local?
-        tr("选中素材后保存到全局，即可跨画板复用。"):
-        tr("选中画布上的元素，点「＋ 保存」加入素材库。"),"mc-empty-catalog"));
+    if(local!==false)for(const row of rows)entries.push({key:row.name.toLowerCase(),make:()=>card(row.name,undefined,row)});
+    filter();
   }
-  search.oninput=render;
+  search.oninput=filter;
   d.body.append(tools,capture,list);d.foot.append(note,undo);
   {
     let definitions=e.doc.componentDefinitions;

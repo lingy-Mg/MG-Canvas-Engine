@@ -6,6 +6,7 @@ import {isCard,type BoardObject} from "../core/document.ts";
 import {calculate,calculatedTSV,calculationMessage,calculationTarget,formatCalculationLine} from "../features/calculator.ts";
 import {cardLayout,cardOffsetAt,cardTitle,fittedCard,newCard} from "../features/card-content.ts";
 import {calculatorLayout,calculatorMetrics,calculatorResult} from "../features/calculator-layout.ts";
+import {arithmetic,roundDecimal} from "../features/calculator-decimal.ts";
 import {captureClipboard,decodeClipboard,encodeClipboard,pasteClipboard} from "../features/clipboard.ts";
 import {AssetVault} from "../features/image-assets.ts";
 import {decodeProject,encodeProject} from "../platform/project.ts";
@@ -266,6 +267,15 @@ test("a compact quantity points back to the bad suffix and preserves digits, 转
   assert.equal(before[2].result,"7");
   assert.equal(after[2].result,"120 min");
   assert.deepEqual(calculate(shadow,after),before);
+});
+
+test("decimal coefficients and rounding handle signed fractions and scientific exponents",()=>{
+  assert.equal(arithmetic(1e-8,2e-8,"+"),3e-8);
+  assert.equal(arithmetic(-1.25e-8,0.4,"*"),-5e-9);
+  assert.equal(arithmetic(1.5e21,0.5,"/"),3e21);
+  assert.equal(roundDecimal(-1.235e-8,10),-1.24e-8);
+  assert.equal(roundDecimal(1.25e21,-20),1.3e21);
+  assert.equal(roundDecimal(Number.MAX_VALUE,2),Number.MAX_VALUE);
 });
 
 test("decimal amounts cancel without suppressing small measurements or rounding copied results twice",()=>{

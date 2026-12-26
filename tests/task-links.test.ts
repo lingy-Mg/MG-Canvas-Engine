@@ -14,6 +14,7 @@ import {calendarLayout} from "../scene/calendar-layout.ts";
 import {createBoardGantt} from "../features/gantt-chart.ts";
 import {scheduleRows} from "../features/task-view.ts";
 import {LayerSearch} from "../app/layer-search.ts";
+import {TaskOverlayIndex} from "../app/task-overlay-index.ts";
 import {appointments,searchCalendar} from "../features/calendar-notes.ts";
 import {taskTree,taskTrail} from "../features/task-finder.ts";
 import {transactionFor,lookup} from "../features/interaction-edits.ts";
@@ -30,6 +31,37 @@ const calendar=group(sample).find(r=>r.id==="month")!;
 const state=(doc:BoardDocument)=>group(doc).map(p=>requireTask(doc.objects[p.id],p.key));
 const vault=new AssetVault();
 function replace(doc:BoardDocument,value:BoardObject){return {...doc,objects:{...doc.objects,[value.id]:value}};}
+
+test("task overlay retains its lists for edits, then follows link membership, paint order, undo and board switches",()=>{
+  const ed=e(),index=new TaskOverlayIndex();
+  let before=ed.doc;
+  ed.listen(change=>{
+    if(before===ed.doc)return;
+    index.changed(before,ed.doc,change);
+    before=ed.doc;
+  });
+  const current=()=>{
+    const doc=ed.doc,entries=index.read(doc);
+    assert.deepEqual(entries.linked,doc.order.filter(id=>doc.objects[id].taskLinks));
+    assert.deepEqual(entries.charts,doc.order.filter(id=>["calendar","gantt"].includes(doc.objects[id].kind)));
+    assert.equal(entries.hasCalendar,entries.charts.includes("month"));
+    return entries;
+  };
+  const first=current();
+  assert(ed.commitEdit(reviseTask(ed.doc,calendar,{...state(ed.doc)[0],progress:55}),ed.generation));
+  assert.equal(current(),first);
+  const source={id:"setup",key:"node"};
+  assert(ed.commitEdit(bindTask(ed.doc,source,{kind:"calendar",id:"month",day:"2026-12-19"}),ed.generation));
+  assert(current().linked.includes("setup"));
+  ed.undo();assert(!current().linked.includes("setup"));
+  ed.redo();assert(current().linked.includes("setup"));
+  assert(ed.commitEdit({label:"重排",patches:[{op:"setOrder",ids:[...ed.doc.order].reverse()}]},ed.generation));
+  current();
+  assert(ed.commitEdit({label:"删除",patches:[{op:"removeObject",id:"month"}]},ed.generation));
+  assert(!current().hasCalendar);
+  ed.undo();assert(current().hasCalendar);
+  assert.deepEqual(index.read(sample),first);
+});
 
 test("native task group reconciles every source in the original transaction without controls or scripts",()=>{
   const ed=e();

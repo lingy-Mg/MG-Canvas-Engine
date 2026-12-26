@@ -2,6 +2,7 @@
 import argparse
 import json
 import math
+import re
 import statistics
 from pathlib import Path
 from runpy import run_path
@@ -112,6 +113,71 @@ def catalog(page):
     return dict(families=families, mutations=changes)
 
 
+def materials(page):
+    open_board(page, json.dumps(controls(False, 1)).encode())
+    result = page.evaluate("""async () => {
+      const read = await mgCanvasTools.callTool('canvas_read',{detail:'status'});
+      const operations=Array.from({length:48},(_,i)=>({op:'defineComponent',id:'source',
+        name:(i%2?'图例':'图表')+i,generic:true}));
+      return (await mgCanvasTools.callTool('canvas_edit',{baseRevision:read.structuredContent.revision,
+        operationId:'library',operations})).structuredContent;
+    }""")
+    assert result["ok"], result.get("message")
+    page.locator("#tool-interactions").click()
+    drawer = page.locator("#component-drawer")
+    drawer.get_by_role("button", name="素材库", exact=True).click()
+    drawer.get_by_role("button", name="项目组件").click()
+    tiles = drawer.locator(".mc-tile")
+    expect(tiles).to_have_count(48)
+    field = drawer.get_by_label("搜索素材")
+    field.fill("图例")
+    expect(tiles).to_have_count(24)
+    expect(tiles.first.locator("img")).to_have_attribute("src", re.compile("^data:image/png"))
+    data = field.evaluate("""field=>{
+      const list=document.querySelector('.mc-saved-list'),first=list.querySelector('img');
+      const create=document.createElement,times=[],begin=performance.now();
+      let images=0;
+      document.createElement=function(name,...args){
+        if(name==='img')images++;
+        return create.call(this,name,...args);
+      };
+      try{
+        for(let i=0;i<40;i++){
+          field.value=i%2?'图例':'图';
+          const start=performance.now();
+          field.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'insertText'}));
+          const labels=[...list.querySelectorAll('.mc-tile strong')].map(n=>n.textContent);
+          times.push(performance.now()-start);
+          if(labels.length!==(i%2?24:48)||labels.some(s=>!s.startsWith(field.value)))throw Error('Stale results');
+        }
+      }finally{document.createElement=create}
+      return {times,retained:first.isConnected,images,elapsed:performance.now()-begin};
+    }""")
+    field.fill("不存在")
+    expect(tiles).to_have_count(0)
+    field.fill("")
+    expect(tiles).to_have_count(48)
+    expect(tiles.first.locator("strong")).to_have_text("图表0")
+    tiles.last.scroll_into_view_if_needed()
+    expect(tiles.last.locator("img")).to_have_attribute("src", re.compile("^data:image/png"))
+    return dict(**summary(data["times"]), retained=data["retained"], newImages=data["images"],
+                totalMs=round(data["elapsed"], 2))
+
+
+def check_position(page, key):
+    error = page.evaluate("""async id=>{
+      const read=await mgCanvasTools.callTool('canvas_read',{detail:'full',ids:[id]});
+      const {objects,viewport:{offset,zoom}}=read.structuredContent;
+      const {at,width,height}=objects[0].object;
+      const canvas=document.querySelector('#canvas').getBoundingClientRect();
+      const box=document.querySelector('.mc-widget[data-id="'+id+'"]').getBoundingClientRect();
+      return Math.max(Math.abs(box.left-canvas.left-offset.x-at.x*zoom),
+        Math.abs(box.top-canvas.top-offset.y-at.y*zoom),
+        Math.abs(box.width-width*zoom),Math.abs(box.height-height*zoom));
+    }""", key)
+    assert error < .1, (key, error)
+
+
 def motion(page, case):
     if case == "web":
         open_board(page, timer["fixture"]("plain", 1320))
@@ -131,7 +197,21 @@ def motion(page, case):
         assert 1 < len(ids) < 200
         selector = '.mc-widget[data-id="a861"]'
         expect(page.locator(selector)).to_be_visible()
+        check_position(page, "a861")
     page.wait_for_timeout(400)
+    page.evaluate("""() => {
+      window.widgetWrites=0;
+      const observer=new MutationObserver(records=>{
+        for(const r of records)if(r.target.matches('.mc-widget'))widgetWrites++;
+      });
+      const layer=document.querySelector('.mc-layer');
+      const begin=window.beginSample,end=window.endSample;
+      window.beginSample=()=>{
+        if(layer)observer.observe(layer,{attributes:true,attributeFilter:['style'],subtree:true});
+        return begin();
+      };
+      window.endSample=()=>{observer.disconnect();return end()};
+    }""")
     metrics = page.context.new_cdp_session(page)
     metrics.send("Performance.enable")
 
@@ -140,8 +220,9 @@ def motion(page, case):
                     if m["name"] == "ScriptDuration") * 1000
 
     start = cpu()
-    sample = page.evaluate(timer["MOTION"], ["pan", 64, selector])
+    sample = page.evaluate(timer["MOTION"], ["zoom" if case == "zoom" else "pan", 64, selector])
     elapsed = cpu() - start
+    writes = page.evaluate("widgetWrites")
     page.wait_for_timeout(250)
     if case == "web":
         expect(frame).to_be_visible()
@@ -149,16 +230,18 @@ def motion(page, case):
         expect(frame.content_frame.locator("h1")).to_have_text("Local")
     else:
         assert ids == set(widgets.evaluate_all("nodes=>nodes.map(n=>n.dataset.id)"))
+        check_position(page, "a861")
         page.evaluate("""async()=>await mgCanvasTools.callTool("canvas_view",{action:"fit",ids:["a0"]})""")
         expect(page.locator('.mc-widget[data-id="a0"]')).to_be_visible()
-    return dict(**summary(sample["paints"]), scriptMs=round(elapsed, 2), frames=len(sample["paints"]))
+        check_position(page, "a0")
+    return dict(**summary(sample["paints"]), scriptMs=round(elapsed, 2), frames=len(sample["paints"]), widgetWrites=writes)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dist", type=Path, nargs="+", default=[ROOT / "dist"])
     parser.add_argument("--runs", type=int, default=1)
-    cases = ["calculator", "stickers", "catalog", "web", "controls"]
+    cases = ["calculator", "stickers", "catalog", "materials", "web", "controls", "zoom"]
     parser.add_argument("--cases", nargs="+", default=cases, choices=cases)
     parser.add_argument("--out", type=Path, default=ROOT / "dist/qa/recent-perf/browser.jsonl")
     args = parser.parse_args()
@@ -177,7 +260,7 @@ if __name__ == "__main__":
                         page.on("pageerror", lambda e: errors.append(str(e)))
                         page.on("dialog", lambda d: d.accept())
                         page.set_default_timeout(8000)
-                        if case in ("web", "controls"):
+                        if case in ("web", "controls", "zoom"):
                             page.add_init_script("if(top===window){(" + timer["TRACE"] + ")();" +
                                                  "localStorage.removeItem('mg-canvas:programmable-controls')}")
                         page.goto(next(dist.resolve().glob("Canvas-*-Preview.html")).as_uri())
@@ -187,6 +270,8 @@ if __name__ == "__main__":
                             data = stickers(page)
                         elif case == "catalog":
                             data = catalog(page)
+                        elif case == "materials":
+                            data = materials(page)
                         else:
                             data = motion(page, case)
                         assert not errors, errors
