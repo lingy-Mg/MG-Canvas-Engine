@@ -2,6 +2,7 @@ import { screenToWorld } from "../core/geometry.ts";
 import type { Camera,Point } from "../core/geometry.ts";
 import { FIXED_INK_PRESSURE,InkAccumulator,MAX_INK_SAMPLES } from "./ink.ts";
 import type { InkBrush,InkDevice,InkGeometry } from "./ink.ts";
+import type { LaserSample } from "./laser-trail.ts";
 import { linearPressure,mapInkPressure,type InkPressureCurve } from "./ink-pressure.ts";
 
 export type InkPointer = Readonly<{
@@ -24,7 +25,7 @@ export type InkAction =
   | Readonly<{kind:"erase-sweep";points:readonly Point[];radius:number}>
   | Readonly<{kind:"erase-commit"}>
   | Readonly<{kind:"laser-start"|"laser-end"|"laser-cancel"}>
-  | Readonly<{kind:"laser-motion";points:readonly Point[]}>
+  | Readonly<{kind:"laser-motion";points:readonly LaserSample[]}>
   | Readonly<{kind:"nav-reset"}>
   | Readonly<{kind:"nav";phase:"down"|"move"|"up"|"cancel";pointer:InkPointer}>;
 
@@ -217,10 +218,14 @@ export class InkInput {
     if(source==="raw"&&(!active?.path||active.pointer.id!==id))return [];
     if(active?.pointer.id===id){
       if(!active.path){
-        const points=[screenToWorld(active.pointer.at,active.camera)];
+        const position=(at:Point,timeStamp?:number):LaserSample=>{
+          const world=screenToWorld(at,active.camera);
+          return active.laser&&timeStamp!==undefined?{...world,timeStamp}:world;
+        };
+        const points=[position(active.pointer.at,active.pointer.timeStamp)];
         for(const {at,pressure,timeStamp} of samples){
           if(!sanePoint(at)||(at.x===active.pointer.at.x&&at.y===active.pointer.at.y))continue;
-          const world=screenToWorld(at,active.camera);
+          const world=position(at,timeStamp);
           if(!sanePoint(world))continue;
           points.push(world);
           const p=active.pointer;
@@ -257,7 +262,7 @@ export class InkInput {
       if(this.pan){this.pan.writer=undefined;return [];}
       const end=at&&sanePoint(at)?at:active.pointer.at;
       if(!active.path){
-        const final=this.move(id,[{at:end}]);
+        const final=this.move(id,[{at:end,timeStamp}]);
         this.owner=undefined;
         return [...final,{kind:active.laser?"laser-end":"erase-commit"}];
       }

@@ -678,7 +678,7 @@ export const english={
   "钢笔":"Fountain pen",
   "马克笔":"Marker",
   "激光笔":"Laser",
-  "按住拖动指示，末段保留到下一笔":"Drag to point. The end stays until the next stroke.",
+  "按住拖动指示，松开后轨迹自动消失":"Drag to point. The trail fades after you release.",
   "铅笔线身等宽，重写颜色更深":"Pencil width stays steady. Press harder for darker lines.",
   "钢笔随方向变宽窄，重按稍加粗":"Fountain pen width follows direction and increases slightly with pressure.",
   "画笔轻触出细线，重按铺开，提笔收尖":"Use a light touch for fine lines, press to spread the brush and lift to taper.",

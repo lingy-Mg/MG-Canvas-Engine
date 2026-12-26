@@ -279,7 +279,7 @@ export function ToolDock({phoneMenus=false}:{phoneMenus?:boolean}){
       {inkButtons.map(tool=>{
         const {name,icon}=inkOptions[tool];
         return <Control key={tool} as="button" id={"ink-"+tool} className="tool ink-tool" type="button"
-          title={tool==="eraser"?tr("笔迹橡皮（擦除整笔）"):tool==="laser"?name+" · "+tr("按住拖动指示，末段保留到下一笔"):name}
+          title={tool==="eraser"?tr("笔迹橡皮（擦除整笔）"):tool==="laser"?name+" · "+tr("按住拖动指示，松开后轨迹自动消失"):name}
           aria-label={name} aria-pressed={tool==="pen"}>
           <svg aria-hidden="true" viewBox="0 0 24 24"><use href={"#"+icon}/></svg><span>{name}</span>
         </Control>;

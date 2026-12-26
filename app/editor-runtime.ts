@@ -2228,7 +2228,7 @@ function updateChrome() {
     editor.rotating&&box?`${chromeText.rotate}${Math.round(box.rotation*180/Math.PI)}${chromeText.angleStep}`:
     ink.panning?chromeText.panInk:
     stickers.armed?tr("点击画布放置贴画")+keyHint("cancel",chromeText.exit):
-    inkArmed?(inkTools.laser&&!ink.erasing?tr("按住拖动指示，末段保留到下一笔"):
+    inkArmed?(inkTools.laser&&!ink.erasing?tr("按住拖动指示，松开后轨迹自动消失"):
       (ink.erasing||inkTools.eraser?chromeText.erase+keyHint("cancel",chromeText.cancel):
       inkTools.tipHint?ui.inkPressure.read().mode==="fixed"?tr("笔压固定，保留笔尖形状"):inkTools.tipHint:
       ui.inkPressure.read().mode==="fixed"?chromeText.fixedWidth:chromeText.pressure)+chromeText.middlePan+(fingerInk?chromeText.finger:chromeText.touch)):
@@ -2677,7 +2677,7 @@ function displayFrame(timestamp:number,firstFrame=false){
       }
     }finally{flushingPreview=false;}
     if(refreshCameraChrome){refreshCameraChrome=false;updateChrome();}
-    laser.sync(editor.camera);
+    laser.sync(editor.camera,width,height);
     timelineFeedback.draw(mind.pointer,hoverPoint,editor.camera,mind.pointer?.timeline?unobstructedWidth():width,height,map=>!reopening&&
       getMap(editor,map.id)===map&&!editor.isLocked(map.id)&&!editor.isHidden(map.id)&&!editor.groupAt(map.id));
     const frameRequest=debug?.meter.started();
@@ -3658,12 +3658,13 @@ function applyInkActions(actions:readonly InkAction[]){
     }else if(action.kind==="nav-reset")editor.resetPointers();
     else if(action.kind==="pan")editor.pan(action.delta);
     else if(action.kind==="pan-start"||action.kind==="pan-end"){
-      if(action.kind==="pan-start")soundPlayer.liftPen();
+      if(action.kind==="pan-start"){soundPlayer.liftPen();laser.end();}
       updateChrome();
     }else if(action.kind==="laser-motion"){
-      laser.move(action.points,editor.camera);
+      laser.move(action.points);
     }else if(action.kind==="laser-start"||action.kind==="laser-cancel"||action.kind==="laser-end"){
-      if(action.kind!=="laser-end")laser.clear();
+      if(action.kind==="laser-end"){laser.end();inkHover=undefined;}
+      if(action.kind==="laser-cancel")laser.cancel();
       update=true;
     }else if(action.kind==="stroke-start"||action.kind==="stroke-update"){
       if(action.kind==="stroke-start"){laser.clear();erasedInk.clear();inkGeneration=editor.generation;update=true;}

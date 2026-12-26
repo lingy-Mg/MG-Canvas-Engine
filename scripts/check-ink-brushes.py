@@ -26,32 +26,34 @@ def check_laser(page):
     expect(page.locator("#ink-width")).to_be_hidden()
     dot = page.locator("#ink-laser-dot")
     trail = page.locator("#ink-laser-trail")
-    held = trail.locator("[data-held]")
+    paths = trail.locator("path")
     before = workspace.read(page)
     page.mouse.move(300, 340)
     expect(dot).to_be_visible()
-    assert dot.bounding_box() == dict(x=294, y=334, width=12, height=12)
+    assert dot.bounding_box() == dict(x=298, y=338, width=4, height=4)
+    assert dot.evaluate("e=>getComputedStyle(e).boxShadow") == "none"
     expect(trail).to_have_count(0)
     page.mouse.down()
+    page.wait_for_timeout(180)  # The stationary press must fall outside the moving tail.
     for i in range(50):
         page.mouse.move(300+(i+1)*12, 340-75*math.sin((i+1)*math.pi/25))
-    page.mouse.up()
-    page.mouse.move(938, 314)
-    length = held.evaluate("e=>e.getTotalLength()")
-    assert abs(length - 72) < .02, length
-    fading = trail.locator("path:not([data-held])")
-    assert fading.count() > 1
+    expect(paths).to_have_count(1)
+    expect(paths).to_be_visible()
+    page.wait_for_function("""() => {
+      const r=document.querySelector('#ink-laser-trail path')?.getBoundingClientRect();
+      return r && r.x>300 && Math.abs(r.right-902)<1;
+    }""")
+    assert paths.evaluate("e=>getComputedStyle(e).fill") == "rgb(204, 0, 0)"
     page.screenshot(path=shots / "laser.png")
-    expect(fading).to_have_count(0, timeout=3500)
-    page.mouse.move(840, 490)
-    expect(held).to_be_visible()
-    assert held.evaluate("e=>e.getTotalLength()") == length
-    page.screenshot(path=shots / "laser-end.png")
-    page.mouse.down()
-    expect(trail).to_have_count(0)
-    page.mouse.move(867, 490)
     page.mouse.up()
-    assert held.evaluate("e=>e.getTotalLength()") == 27
+    expect(dot).to_be_hidden()
+    page.mouse.move(840, 490)
+    page.mouse.down()
+    page.mouse.move(1000, 490, steps=6)
+    page.mouse.up()
+    expect(paths).to_have_count(2)
+    page.screenshot(path=shots / "laser-end.png")
+    expect(trail).to_have_count(0, timeout=1800)
     page.mouse.move(400, 200)
     session = page.context.new_cdp_session(page)
     touch(session, "Start", (650, 315))
@@ -60,13 +62,16 @@ def check_laser(page):
     touch(session, "Move", (690, 345))
     touch(session, "End")
     expect(dot).to_be_hidden()
-    assert abs(held.evaluate("e=>e.getTotalLength()") - 50) < .02
+    expect(paths).to_be_visible()
+    touch(session, "Start", (540, 410))
+    touch(session, "Move", (590, 470))
+    expect(paths).to_have_count(2)
+    touch(session, "Cancel")
+    expect(paths).to_have_count(1)
     page.locator("#tool-select").click()
     expect(dot).to_be_hidden()
-    expect(held).to_be_visible()
+    expect(trail).to_have_count(0, timeout=1800)
     page.locator("#tool-ink").click()
-    page.locator("#ink-brush").click()
-    expect(held).to_be_visible()
     page.locator("#ink-laser").click()
     page.mouse.click(500, 350)
     expect(trail).to_have_count(0)
@@ -180,4 +185,4 @@ if __name__ == "__main__":
             page.screenshot(path=shots / "failure.png")
             raise
         browser.close()
-    print("Verified laser fading and retention, six tips, pressure, eraser size, hover, cancellation, undo and zoom.")
+    print("Verified tapered laser trails, independent fade-out, six tips, pressure, eraser size, hover, cancellation, undo and zoom.")

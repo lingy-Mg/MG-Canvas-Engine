@@ -1,69 +1,94 @@
-import {worldToScreen,type Camera,type Point} from "../core/geometry.ts";
-import {LaserTail,type LaserSegment} from "../features/laser-trail.ts";
+import type {Camera,Rect} from "../core/geometry.ts";
+import {LaserTail,type LaserSample} from "../features/laser-trail.ts";
+import {printInkPath} from "../renderers/print-ink.ts";
 
 const svg="http://www.w3.org/2000/svg";
-const lifetime=1600;
+type Stroke={tail:LaserTail;path:SVGPathElement;released?:number};
 
-/** This transient SVG never enters the scene or the history. The last path
- * stays still after release, without a running timer or canvas redraw. */
+/** A single temporary SVG, independent of canvas repaints and document history. */
 export class LaserPointer {
   private readonly layer=document.createElementNS(svg,"svg");
-  private readonly group=document.createElementNS(svg,"g");
-  private readonly held=document.createElementNS(svg,"path");
   private readonly viewport:HTMLElement;
-  private tail=new LaserTail();
-  private origin?:Point;
-  private batch?:{path:SVGPathElement;time:number;d:string};
+  private readonly strokes=new Set<Stroke>();
+  private active?:Stroke;
+  private frame?:number;
   private camera?:Camera;
+  private bounds:Rect={min:{x:0,y:0},max:{x:0,y:0}};
+
   constructor(viewport:HTMLElement){
     this.viewport=viewport;
-    this.layer.id="ink-laser-trail";this.layer.setAttribute("aria-hidden","true");
-    this.held.setAttribute("data-held","");
-    this.layer.append(this.group);this.group.append(this.held);
+    this.layer.id="ink-laser-trail";
+    this.layer.setAttribute("aria-hidden","true");
   }
+
   clear(){
-    if(!this.origin)return;
+    if(this.frame!==undefined)cancelAnimationFrame(this.frame);
+    this.frame=undefined;
+    this.active=undefined;
+    this.strokes.clear();
+    this.layer.replaceChildren();
     this.layer.remove();
-    this.group.replaceChildren(this.held);this.held.removeAttribute("d");
-    this.origin=this.camera=this.batch=undefined;
-    this.tail=new LaserTail();
   }
-  sync(camera:Camera){
-    if(!this.origin||this.camera===camera)return;
-    const at=worldToScreen(this.origin,camera);
-    this.group.setAttribute("transform",`translate(${at.x} ${at.y}) scale(${camera.zoom})`);
+
+  sync(camera:Camera,width:number,height:number){
+    if(this.camera===camera&&this.bounds.max.x===width&&this.bounds.max.y===height)return;
     this.camera=camera;
+    this.bounds={min:{x:0,y:0},max:{x:width,y:height}};
+    if(this.strokes.size)this.paint();
   }
-  private trace(segments:readonly LaserSegment[]){
-    const origin=this.origin!;
-    const xy=(p:Point)=>(p.x-origin.x)+" "+(p.y-origin.y);
-    let d="",last:Point|undefined;
-    for(const {from,to} of segments){
-      if(last?.x!==from.x||last.y!==from.y)d+="M"+xy(from);
-      d+="L"+xy(to);last=to;
-    }
-    return d;
-  }
-  move(points:readonly Point[],camera:Camera){
-    if(!this.origin){
-      this.origin=points[0];
-      this.viewport.append(this.layer);
-    }
-    this.sync(camera);
-    const fading=this.tail.append(points,camera.zoom);
-    this.held.setAttribute("d",this.trace(this.tail.held));
-    if(!fading.length)return;
-    const time=performance.now();
-    // Group adjacent updates so a 240 Hz pen never creates hundreds of
-    // independently animated nodes. Idle time can't consume the held part.
-    if(!this.batch||time-this.batch.time>=36){
+
+  move(samples:readonly LaserSample[]){
+    if(!this.active){
       const path=document.createElementNS(svg,"path");
-      this.group.insertBefore(path,this.held);
-      const fade=path.animate([{opacity:1},{opacity:0}],{duration:lifetime,easing:"ease-out",fill:"forwards"});
-      fade.onfinish=()=>path.remove();
-      this.batch={path,time,d:""};
+      this.active={path,tail:new LaserTail()};
+      this.strokes.add(this.active);
+      this.layer.append(path);
+      if(!this.layer.parentNode)this.viewport.append(this.layer);
     }
-    this.batch.d+=this.trace(fading);
-    this.batch.path.setAttribute("d",this.batch.d);
+    this.active.tail.append(samples,performance.now());
+    this.schedule();
+  }
+
+  end(){
+    if(!this.active)return;
+    this.active.released=performance.now();
+    this.active=undefined;
+    this.schedule();
+  }
+
+  cancel(){
+    if(!this.active)return;
+    this.active.path.remove();
+    this.strokes.delete(this.active);
+    this.active=undefined;
+    if(!this.strokes.size)this.clear();
+  }
+
+  private schedule(){
+    if(this.frame===undefined)this.frame=requestAnimationFrame(()=>{
+      this.frame=undefined;
+      this.paint();
+    });
+  }
+
+  private paint(){
+    if(!this.camera)return;
+    const now=performance.now();
+    for(const stroke of this.strokes){
+      const {tail,path,released}=stroke,elapsed=released===undefined?0:now-released;
+      const points=tail.frame(this.camera,elapsed);
+      if(!points.length){
+        path.remove();
+        this.strokes.delete(stroke);
+        continue;
+      }
+      const {d,width}=printInkPath(points,this.bounds);
+      path.setAttribute("d",d);
+      path.setAttribute("fill",width?"none":"currentColor");
+      path.setAttribute("stroke",width?"currentColor":"none");
+      if(width)path.setAttribute("stroke-width",String(width));
+      if(released!==undefined)this.schedule();
+    }
+    if(!this.strokes.size)this.layer.remove();
   }
 }

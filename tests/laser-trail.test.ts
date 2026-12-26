@@ -1,36 +1,66 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {InkInput} from "../features/ink-input.ts";
-import {LaserTail,LASER_HOLD_PX} from "../features/laser-trail.ts";
+import {LaserTail,LASER_RELEASE_MS} from "../features/laser-trail.ts";
 
 const pt=(x:number,y=0)=>({x,y});
 const options={camera:{zoom:2,offset:pt(40)},brush:{color:"#123456",baseWidth:4},laser:true,fingerInk:false};
 const touch=(id:number)=>({id,device:"touch" as const,at:pt(60),primaryTip:true});
 
-test("keep the last 72 CSS pixels along the curve, including a cut inside a sparse sample",()=>{
-  for(const zoom of [.25,1,8]){
+const camera={zoom:1,offset:pt(0)};
+const sample=(x:number,timeStamp:number)=>({...pt(x),timeStamp});
+
+test("the tail follows velocity and clips inside sparse samples, with a fine tail and a round 4px tip",()=>{
+  for(const speed of [.25,1,2]){
     const tail=new LaserTail();
-    const a=pt(0),b=pt(42/zoom),c=pt(42/zoom,30/zoom),d=pt(-90/zoom,30/zoom);
-    assert.deepEqual(tail.append([a,b],zoom),[]);
-    assert.deepEqual(tail.append([b,c],zoom),[]);
-    assert.equal(tail.held.length,2);
-    const fading=tail.append([c,d],zoom);
-    assert.deepEqual(fading.map(s=>s.length),[42,30,60]);
-    assert.deepEqual(tail.held,[{from:pt(-18/zoom,30/zoom),to:d,length:LASER_HOLD_PX}]);
-    assert.deepEqual(tail.append([d,d],zoom),[]);
-    assert.equal(tail.held[0].length,72);
+    tail.append([sample(0,0),sample(100*speed,100)],100);
+    tail.append([sample(100*speed,100),sample(200*speed,200)],200);
+    const line=tail.frame(camera);
+    assert.equal(line[0].x,40*speed);
+    assert.equal(line[0].radius,0);
+    assert.deepEqual(line.at(-1),{...pt(200*speed),radius:2});
+    assert(line.some(p=>p.radius>.5&&p.radius<1.5));
+    assert(line.every((p,i)=>!i||p.radius>=line[i-1].radius));
+    for(const zoom of [.25,8]){
+      const view=tail.frame({zoom,offset:pt(-35,7)});
+      assert.deepEqual(view.at(-1),{...pt(200*speed*zoom-35,7),radius:2});
+      assert.deepEqual(view.map(p=>p.radius),line.map(p=>p.radius));
+    }
   }
 });
 
-test("a coalesced laser burst releases the entire prefix and only splits the boundary sample",()=>{
-  const points=Array.from({length:4097},(_,i)=>pt(i*5));
-  const tail=new LaserTail(),fading=tail.append(points,1);
-  assert.equal(fading.length,4082);
-  assert.equal(fading.at(-1)?.length,3);
-  assert.equal(tail.held.length,15);
-  assert.deepEqual(fading.at(-1)?.to,tail.held[0].from);
-  assert.equal(tail.held.reduce((sum,s)=>sum+s.length,0),LASER_HOLD_PX);
-  assert.deepEqual(tail.held.at(-1)?.to,points.at(-1));
+test("a released trail holds briefly, thins from the back and disappears without another stroke",()=>{
+  const tail=new LaserTail();
+  tail.append([sample(0,0),sample(160,160)],160);
+  const initial=tail.frame(camera),held=tail.frame(camera,300),leaving=tail.frame(camera,850);
+  assert(held.at(-1)!.radius>1.98);
+  assert(leaving.length<initial.length);
+  assert.deepEqual(leaving.slice(1).map(({x,y})=>pt(x,y)),initial.slice(1-leaving.length).map(({x,y})=>pt(x,y)));
+  assert.equal(leaving[0].x,30);
+  assert.equal(leaving[0].radius,0);
+  assert(leaving.at(-1)!.radius>0&&leaving.at(-1)!.radius<1.1);
+  assert.deepEqual(tail.frame(camera,LASER_RELEASE_MS),[]);
+});
+
+test("coalesced pen readings include contact and lift times and behave like separate moves",()=>{
+  const input=new InkInput(),tail=new LaserTail(),batched=new LaserTail();
+  input.down({...touch(1),device:"pen",timeStamp:10},options);
+  const [move]=input.move(1,[{at:pt(80),timeStamp:50},{at:pt(100),timeStamp:150}]);
+  const [lift]=input.up(1,pt(120),190);
+  assert(move.kind==="laser-motion"&&lift.kind==="laser-motion");
+  assert.deepEqual(move.points,[sample(10,10),sample(20,50),sample(30,150)]);
+  assert.deepEqual(lift.points,[sample(30,150),sample(40,190)]);
+  batched.append([...move.points,...lift.points],300);
+  tail.append(move.points,160);tail.append(lift.points,200);
+  assert.deepEqual(tail.frame(camera),batched.frame(camera));
+});
+
+test("a burst of same-tick positions is bounded and preserves the latest tip",()=>{
+  const tail=new LaserTail();
+  tail.append(Array.from({length:4097},(_,i)=>pt(i)),10);
+  const line=tail.frame(camera);
+  assert(line.length<600);
+  assert.deepEqual(line.at(-1),{...pt(4096),radius:2});
 });
 
 test("laser gestures have no ink draft or commit and resume after a pan without bridging the gap",()=>{
