@@ -14,7 +14,7 @@ export function layerName(item:BoardObject):string{
   if(isCard(item))return cardTitle(item);
   if(item.kind==="section")return item.title.trim()||DEFAULT_SECTION_TITLE;
   if(item.kind==="gantt")return tr("甘特图")+" · "+item.title;
-  if(item.kind==="timer")return tr("计时器")+" · "+(item.mode==="countdown"?tr("倒计时"):tr("正计时"));
+  if(item.kind==="timer")return tr("计时器")+" · "+(item.title??(item.mode==="countdown"?tr("倒计时"):tr("正计时")));
   if(item.kind==="calendar")return tr("日历 · ")+item.month;
   if(item.kind==="table")return tr("表格 · ")+item.cells.length+tr(" 行 × ")+item.cells[0].length+tr(" 列");
   if(item.kind==="shape"||item.kind==="connector")return item.label||kindNames[item.kind];

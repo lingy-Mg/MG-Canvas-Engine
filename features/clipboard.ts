@@ -288,6 +288,10 @@ function remapObject(item:BoardObject,id:Id,objects:ReadonlyMap<Id,Id>,assets:Re
   if(item.kind==="shape"&&item.content?.media)return {...item,id,at:shift(item.at,delta),
     content:{...item.content,media:item.content.media.map(m=>({...m,assetId:assets.get(m.assetId)!}))}};
   if(item.kind==="shape"&&item.assetId)return {...item,id,assetId:assets.get(item.assetId)!,at:shift(item.at,delta)};
+  if(item.kind==="timer"){
+    const {progress,...settings}=item;
+    return {...settings,id,at:shift(item.at,delta)};
+  }
   return {...item,id,at:shift(item.at,delta)};
 }
 /** Allocate identities once, in source paint order. An in-board drag can then

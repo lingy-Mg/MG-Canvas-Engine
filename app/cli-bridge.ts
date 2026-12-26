@@ -23,7 +23,7 @@ export function watchInspector(inspector:HTMLElement,signal:AbortSignal) {
   };
 }
 
-type Hooks = {signal?:AbortSignal;editor:EditorSession; tools:CanvasTools; vault:()=>AssetVault; busy:()=>readonly BlockReason[]; focusedTopic:()=>{mapId:string;topicId:string}|undefined; open:(project:ProjectPackage,saved:boolean)=>void; hint:(value:string)=>void};
+type Hooks = {signal?:AbortSignal;editor:EditorSession; tools:CanvasTools; vault:()=>AssetVault; busy:()=>readonly BlockReason[]; focusedTopic:()=>{mapId:string;topicId:string}|undefined; open:(project:ProjectPackage,saved:boolean)=>void; hint:(value:string)=>void;capture?:()=>EditorSession["doc"]};
 export async function attachBridge(hooks:Hooks) {
   await Promise.resolve();
   hooks.signal?.throwIfAborted();
@@ -36,7 +36,7 @@ export async function attachBridge(hooks:Hooks) {
   // The new editor has a new local history. Reject retries against a previous mount's revision.
   page.mounts++;
   const epoch=page.mounts===1?initial.epoch:initial.epoch+".mount"+page.mounts;
-  const live=createLiveCommands({editor:hooks.editor,vault:hooks.vault(),names:project,encoding:project.encoding,epoch,busy:hooks.busy,focusedTopic:hooks.focusedTopic,
+  const live=createLiveCommands({editor:hooks.editor,vault:hooks.vault(),capture:hooks.capture,names:project,encoding:project.encoding,epoch,busy:hooks.busy,focusedTopic:hooks.focusedTopic,
     save:async(encoded,revision)=>{
       hooks.signal?.throwIfAborted();
       const document=hooks.editor.doc;

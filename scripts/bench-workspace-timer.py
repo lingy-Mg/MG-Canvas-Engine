@@ -116,11 +116,20 @@ def run(browser, file, case, args):
             'canvas_read',{detail:'full',ids:['n0']})).structuredContent.viewport""")
         origin = c.bounding_box()
         panel = page.locator(".timer-controls")
+        play_y = 112
         for i in range(8 if case == "many" else int(case in ("running", "paused", "outside", "hidden", "bulk"))):
             # Click face buttons using board coordinates even when the card was not selected.
-            x, y = -504 + i % 4 * 238 + 112, -203 + i//4 * 194 + 144
+            x, y = -504 + i % 4 * 238 + 112, -203 + i//4 * 194 + play_y
             page.mouse.click(origin["x"]+view["offset"]["x"]+x*view["zoom"],
                              origin["y"]+view["offset"]["y"]+y*view["zoom"])
+            if not i:
+                # Older builds use the full face at 224 × 168, with the button farther down.
+                expect(panel).to_have_count(1)
+                start = panel.locator('[data-timer-action="start"]')
+                if start.count():
+                    rect = start.bounding_box()
+                    play_y = 144
+                    page.mouse.click(rect["x"]+rect["width"]/2, rect["y"]+rect["height"]/2)
             expect(panel.locator('[data-timer-action="pause"]')).to_have_count(1)
             if case == "paused":
                 p = panel.locator('[data-timer-action="pause"]').bounding_box()

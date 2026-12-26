@@ -13,6 +13,7 @@ type Options = {
   editor:EditorSession; vault:AssetVault; epoch:string; busy:()=>boolean|readonly BlockReason[];
   names?:ProjectNames;
   encoding?:ProjectEncoding;
+  capture?:()=>EditorSession["doc"];
   focusedTopic?:()=>{mapId:string;topicId:string}|undefined;
   save?:(project:string, revision:string)=>Promise<{diskRevision:string}>;
 };
@@ -29,7 +30,7 @@ async function fingerprint(value:unknown) {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(canonical));
   return Array.from(new Uint8Array(digest), b=>b.toString(16).padStart(2,"0")).join("");
 }
-export function createLiveCommands({editor,vault,epoch,busy,focusedTopic,save,names,encoding}:Options) {
+export function createLiveCommands({editor,vault,epoch,busy,focusedTopic,save,names,encoding,capture}:Options) {
   const opened = editor.generation, receipts = new Map<string,Receipt>();
   let saving = false;
   const revision = () => epoch + "." + editor.history.revision;
@@ -45,7 +46,7 @@ export function createLiveCommands({editor,vault,epoch,busy,focusedTopic,save,na
     return {source:"session",revision:revision(),dirty:editor.dirty,busy:blockers(skipSaving).length>0,canUndo:editor.canUndo,canRedo:editor.canRedo};
   }
   function snapshot(projectNames=names,projectEncoding=encoding) {
-    return {...status(),project:encodeProject(editor.doc,vault,projectNames,projectEncoding)};
+    return {...status(),project:encodeProject(capture?.()??editor.doc,vault,projectNames,projectEncoding)};
   }
   function layer(id:string){
     const item=objectById(editor.doc,id);
@@ -153,7 +154,7 @@ export function createLiveCommands({editor,vault,epoch,busy,focusedTopic,save,na
         const captured=editor.history.revision, appliedRevision=revision();
         saving=true;
         try {
-          const stored=await save(encodeProject(editor.doc,vault,names,encoding),appliedRevision);
+          const stored=await save(encodeProject(capture?.()??editor.doc,vault,names,encoding),appliedRevision);
           editor.markSaved(opened,captured);
           return {...status(true),appliedRevision,...stored};
         } finally { saving=false; }

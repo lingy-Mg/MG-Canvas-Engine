@@ -18,6 +18,7 @@ import {projectDownload,readProjectForOpen} from "./project-transfer.ts";
 type Load=Extract<ToBoard,{type:"load"}>;
 type Actions={
   editor:EditorSession;
+  capture?:()=>EditorSession["doc"];
   vault:AssetVault;
   title:()=>string;
   rename:(title:string)=>void;
@@ -87,7 +88,9 @@ async function initializeBoard(port:MessagePort,embedded:boolean){
   const initial=await readProjectForOpen(bytes,new AbortController().signal);
   send({type:"rendering"});
   const encoding=archive?"archive":initial.encoding??"legacy";
+  let timerChanged:(()=>void)|undefined;
   return {
+    timerChanged(){timerChanged?.();},
     initial,preview,mode:mode==="pro"?"pro" as const:"lite" as const,
     renderError(error:unknown){fail(error);},
     rememberMode(mode:WorkspaceMode){if(!preview)send({type:"mode",mode});},
@@ -107,13 +110,17 @@ async function initializeBoard(port:MessagePort,embedded:boolean){
       const {editor,vault}=actions,generation=editor.generation;
       actions.theme(pending.dark,pending.theme);
       if(pending.title)actions.rename(pending.title);
-      let revision=editor.history.revision;
+      let history=editor.history.revision,revision=history;
+      // The host tracks saves as well as edits. Timer checkpoints do not add undo frames.
+      timerChanged=()=>{
+        if(!preview&&generation===editor.generation)send({type:"changed",revision:++revision});
+      };
       const off=editor.listen(()=>{
-        if(preview||generation!==editor.generation||revision===editor.history.revision)return;
-        revision=editor.history.revision;
-        send({type:"changed",revision});
+        if(preview||generation!==editor.generation||history===editor.history.revision)return;
+        history=editor.history.revision;
+        send({type:"changed",revision:++revision});
       });
-      signal.addEventListener("abort",()=>{off();port.close();},{once:true});
+      signal.addEventListener("abort",()=>{timerChanged=undefined;off();port.close();},{once:true});
       if(embedded&&!preview){
         const capture={capture:true,signal};
         let composing=false;
@@ -141,8 +148,7 @@ async function initializeBoard(port:MessagePort,embedded:boolean){
           if(preview)return;
           switch(msg.type){
             case "saved":
-              editor.markSaved(generation,msg.revision);
-              if(msg.revision===revision)actions.status(msg.message);
+              if(msg.revision===revision){editor.markSaved(generation,history);actions.status(msg.message);}
               break;
             case "snapshot":{
               // A normal autosave must not blur a field or interrupt IME composition.
@@ -150,7 +156,7 @@ async function initializeBoard(port:MessagePort,embedded:boolean){
               const captured=revision;
               const title=actions.title();
               const names=initial.fileName?{title,fileName:title+".mgcanvas"}:{title};
-              const blob=await projectDownload(editor.doc,vault,names,encoding,signal);
+              const blob=await projectDownload(actions.capture?.()??editor.doc,vault,names,encoding,signal);
               const data=await blob.arrayBuffer();
               if(!signal.aborted)send({type:"snapshot",id:msg.id,data,revision:captured});
               break;

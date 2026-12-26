@@ -552,7 +552,7 @@ function validateStructure(input: unknown,owned=false): readonly ValidationIssue
           ("fontWeight" in obj && !isTextWeight(obj.fontWeight)) || ("italic" in obj && typeof obj.italic!=="boolean")) add(path,"invalid text object");
     } else if (obj.kind === "timer") {
       hasTimer=true;
-      reportUnknownFields(obj,["kind","id","at","width","height","rotation","mode","seconds","audible"],path,add);
+      reportUnknownFields(obj,["kind","id","at","width","height","rotation","mode","seconds","audible","title","progress"],path,add);
       if(!isBox(obj)||!validTimer(obj)||"interaction" in raw||"taskLinks" in raw)add(path,"计时器设置无效");
     } else if (obj.kind === "calendar") {
       hasCalendar=true;

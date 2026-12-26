@@ -10,6 +10,7 @@ import {pruneGroups,reuseGroupIndex} from "./flow-groups.ts";
 import { cloneForGeometry,assertDocument, DocumentValidationError,isRecord,contentVersion, freezeData, has, isBox,isPoint,objectById,readDocument,resolveEndpoint,organization,validateOrganization,baseSchema,validBoardTransform,validPathGeometry,validSectionBox,zeroLengthConnector } from "./document.ts";
 import {MAX_CONNECTOR_STROKE,MAX_PATH_STROKE,MAX_SHAPE_STROKE,validFlowLabelSize} from "./document.ts";
 import {validCardStyle} from "./card.ts";
+import {validTimer,type TimerProgress} from "./timer.ts";
 import {componentName,moduleName} from "./script-library.ts";
 import {validCellStyle,validTableCells} from "./table.ts";
 import type {TableObject} from "./table.ts";
@@ -542,6 +543,23 @@ function withGeometry(doc:BoardDocument,updates:Iterable<BoardObject>):BoardDocu
   const next=Object.freeze({...doc,objects:cloneForGeometry(doc,updates)});
   reuseGroupIndex(doc,next);
   return next;
+}
+/** A save-only snapshot. Validate just the new relative times so large, already
+ * checked boards can still use the worker encoder without an extra history step. */
+export function withTimerProgress(doc:BoardDocument,changes:ReadonlyMap<Id,TimerProgress|undefined>):BoardDocument{
+  if(!changes.size)return doc;
+  const updates:BoardObject[]=[];
+  for(const [id,progress] of changes){
+    const item=objectById(doc,id);
+    if(item?.kind!=="timer")throw new Error("计时器不存在");
+    const {progress:previous,...settings}=item;
+    const next=progress===undefined?settings:{...settings,progress:freezeData(structuredClone(progress))};
+    if(!validTimer(next))throw new Error("计时进度无效");
+    updates.push(Object.freeze(next));
+  }
+  const snapshot=Object.freeze({...doc,objects:cloneForGeometry(doc,updates)});
+  if(isValidatedHistoryDocument(doc))checkedDocuments.set(snapshot,"published");
+  return snapshot;
 }
 function geometryDispatch(state:History,transaction:Transaction):HistoryResult|undefined{
   const result=validatedGeometry(state.doc,transaction.patches);

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import {test} from "node:test";
 import {readFileSync} from "node:fs";
 import {assertDocument,type BoardDocument} from "../core/document.ts";
+import {isValidatedHistoryDocument,withTimerProgress} from "../core/history.ts";
 import {localToWorld} from "../core/geometry.ts";
 import {timerDefaults,type TimerObject} from "../core/timer.ts";
 import {captureClipboard,decodeClipboard,encodeClipboard,pasteClipboard} from "../features/clipboard.ts";
@@ -19,7 +20,8 @@ import {SceneProjection} from "../scene/projector.ts";
 import {timerFace,timerHit} from "../scene/timer-layout.ts";
 import {EditorSession} from "../session/editor.ts";
 import {resizeObject} from "../session/resize.ts";
-import {canAdjust,clockText,countdownFields,maxCountdown,minute,nextRoundAt,parseCountdown,reading,startRound,stepCountdown,updateRound} from "../features/timer.ts";
+import {canAdjust,clockText,countdownFields,maxCountdown,minute,nextRoundAt,parseCountdown,reading,restoreRound,snapshotTimers,
+  splitRows,startRound,stepCountdown,timerNote,timerProgress,updateRound} from "../features/timer.ts";
 
 const card:TimerObject={...timerDefaults,id:"time",kind:"timer",at:{x:-80,y:60},audible:false,seconds:215};
 const board:BoardDocument={id:"board",theme:"paper",schemaVersion:14,order:[card.id],objects:{time:card},assets:{}};
@@ -50,11 +52,11 @@ test("only visible running clocks need per-second wake-ups, without losing the d
     }
   }
   const expired=updateRound(timer,"tick",120201);
-  assert.equal(nextRoundAt(expired,true),Infinity);
+  assert.equal(nextRoundAt(expired,true),121200);
   assert.equal(nextRoundAt(expired,false),Infinity);
 });
 
-test("timer boards store configuration alone and reject scripts, task links and live state",async()=>{
+test("legacy timer boards without checkpoints still reject scripts, task links and live state",async()=>{
   assertDocument(board);
   assert.equal(hasFont(card),false);
   assert.equal(styleKey(card),undefined);assert.deepEqual(captureStyle(card),{});
@@ -72,8 +74,9 @@ test("timer boards store configuration alone and reject scripts, task links and 
   assert(buildScene(board)[0].items.some(p=>p.kind==="text"&&p.text==="03:35"));
 });
 
-test("timer copies get new IDs and coexist with Gantt tasks, grouping, delete and undo",()=>{
-  const data=decodeClipboard(encodeClipboard(captureClipboard(board,[card.id],vault)!))!;
+test("timer copies retain settings but no progress and coexist with Gantt tasks, grouping, delete and undo",()=>{
+  const source={...board,objects:{time:{...card,title:"问答",progress:{durationSeconds:180,elapsedMs:3500}}}};
+  const data=decodeClipboard(encodeClipboard(captureClipboard(source,[card.id],vault)!))!;
   for(const name of ["M5X-Flow-Groups","Canvas-Gantt"]){
     const start=decodeProject(readFileSync(new URL("../docs/fixtures/"+name+".mgcanvas",import.meta.url),"utf8")).document;
     const editor=new EditorSession(start,camera);
@@ -81,6 +84,7 @@ test("timer copies get new IDs and coexist with Gantt tasks, grouping, delete an
     const copy=editor.doc.objects[editor.selection!];
     assert(copy.kind==="timer"&&copy.id!==card.id);
     assert.equal(copy.seconds,215);assert.equal(copy.audible,false);
+    assert.equal(copy.title,"问答");assert.equal(copy.progress,undefined);
     assert.equal(editor.doc.schemaVersion,14);
     if(start.flowGroups)assert.equal(editor.doc.flowGroups!.baseVersion,14);
     assertDocument(editor.doc);
@@ -130,12 +134,82 @@ test("countdown recovers missed ticks and finishes only at its deadline",()=>{
   assert.equal(reading(updateRound(start,"tick",156_100)),"07:24");
   assert.equal(reading(updateRound(start,"tick",600_099)),"00:01");
   const expired=updateRound(start,"tick",2_000_000);
-  assert.deepEqual(expired,{phase:"finished",elapsed:600_000,duration:600_000,deadline:600_100});
-  assert.equal(reading(expired),"00:00");
+  assert.deepEqual(expired,{phase:"finished",elapsed:1_999_900,duration:600_000,deadline:600_100});
+  assert.equal(reading(expired),"+23:19");
   for(const action of ["pause","more","tick","stop"] as const){
-    assert.deepEqual(updateRound(start,action,600_100),expired);
-    assert.equal(updateRound(expired,action,3_000_000),expired);
+    assert.equal(reading(updateRound(start,action,600_100)),"00:00");
+    assert.equal(reading(updateRound(expired,action,3_000_000)),"+39:59");
   }
+});
+
+test("running and adjusted clocks reopen paused with exact fractions in every project encoding",async()=>{
+  const watch={...card,id:"watch",mode:"stopwatch" as const,title:"讨论"};
+  const doc={...board,objects:{time:card,watch},order:[card.id,watch.id]};
+  const timer=updateRound(startRound(215000,100),"more",300);
+  const split=updateRound(startRound(null,100),"split",3700);
+  const saved=snapshotTimers(doc,new Map([[card.id,{item:card,round:timer}],["watch",{item:watch,round:split}]]),new Set(),10555);
+  assert.equal(card.progress,undefined);
+  const archive=await readProjectArchive(await encodeProjectArchive(saved,vault));
+  for(const project of [archive,...(["legacy","editable"] as const).map(enc=>decodeProject(encodeProject(saved,vault,{},enc)))]){
+    const {time,watch}=project.document.objects;
+    assert(time.kind==="timer"&&watch.kind==="timer");
+    assert.deepEqual(time.progress,{durationSeconds:275,elapsedMs:10455});
+    assert.deepEqual(watch.progress,{elapsedMs:10455,splitsMs:[3600]});
+    const paused=restoreRound(time.progress!),readingBefore=reading(paused);
+    assert.equal(readingBefore,"04:25");
+    assert.equal(nextRoundAt(paused,true),Infinity);
+    assert.equal(updateRound(paused,"tick",9e8),paused);
+    assert.equal(reading(updateRound(updateRound(paused,"resume",9e8),"tick",9e8+545)),"04:24");
+    const cleared=snapshotTimers(project.document,new Map(),new Set(["watch"]),1);
+    assert.deepEqual(cleared.objects.watch,{...card,id:"watch",mode:"stopwatch",title:"讨论"});
+    assert.equal(cleared.objects.time,time);
+  }
+});
+
+test("stopwatch keeps splits through pause, stop, continue and posting a note",()=>{
+  const watch={...card,mode:"stopwatch" as const,title:"阅读"};
+  const first=updateRound(startRound(null,0),"split",5150);
+  const paused=updateRound(first,"pause",7050);
+  const resumed=updateRound(restoreRound(timerProgress(paused,100000)),"resume",200000);
+  const next=updateRound(resumed,"split",203000);
+  const stop=updateRound(next,"stop",205000);
+  assert.equal(stop.phase,"result");
+  assert.equal(nextRoundAt(stop,true),Infinity);
+  assert.deepEqual(splitRows(stop).map(row=>row.time),["00:05","00:05","00:02"]);
+  assert.equal(timerNote(watch,stop),"阅读　00:12\n第 1 段　00:05\n第 2 段　00:05\n第 3 段　00:02");
+  assert.equal(updateRound(stop,"resume",700000).elapsed,12050);
+  assert.equal(restoreRound(timerProgress(stop,1500000)).phase,"paused");
+  assert.deepEqual(timerFace(watch,stop).controls.map(c=>c.command),["clear","resume","details","note","start"]);
+  assert.deepEqual(timerFace({...watch,...minimumTimerBox},first).controls.map(c=>c.command),["pause"]);
+});
+
+test("only validated timer checkpoints can use the worker save path, without changing history",()=>{
+  const editor=new EditorSession(board,camera);
+  const history=editor.history;
+  const times={durationSeconds:215,elapsedMs:5123};
+  const doc=withTimerProgress(editor.doc,new Map([[card.id,times]]));
+  times.elapsedMs++;
+  assert(isValidatedHistoryDocument(doc));
+  assert(doc.objects.time.kind==="timer"&&doc.objects.time.progress?.elapsedMs===5123);
+  assert(Object.isFrozen(doc.objects.time.progress));
+  assert.equal(editor.history,history);
+  assert.equal(editor.doc.objects.time.kind==="timer"&&editor.doc.objects.time.progress,undefined);
+  assert.throws(()=>withTimerProgress(doc,new Map([["unknown",times]])));
+  assert.throws(()=>withTimerProgress(doc,new Map([[card.id,{...times,durationSeconds:0}]])));
+  assert(!isValidatedHistoryDocument(withTimerProgress(board,new Map([[card.id,times]]))));
+});
+
+test("expired checkpoints never rearm, and invalid checkpoints cannot inject live state",()=>{
+  const saved=timerProgress(startRound(10000,200),15250);
+  const over=restoreRound(saved);
+  assert.equal(reading(over),"+00:05");
+  assert.equal(nextRoundAt(over,true),Infinity);
+  assert.equal(updateRound(over,"resume",1e6).phase,"finished");
+  for(const changes of [{title:"  "},{title:"x".repeat(41)},{progress:{elapsedMs:0}},{progress:{...saved,deadline:1}},
+    {progress:{...saved,elapsedMs:-1}},{progress:{...saved,durationSeconds:0}},{progress:{...saved,splitsMs:[500]}},
+    {mode:"stopwatch",progress:saved},{mode:"stopwatch",progress:{elapsedMs:5000,splitsMs:[2000,2000]}},
+    {mode:"stopwatch",progress:{elapsedMs:5000,splitsMs:[5001]}}])
+    assert.throws(()=>assertDocument({...board,objects:{time:{...card,...changes}}}));
 });
 
 test("stopwatch ignores paused intervals, keeps fractions and supports hours",()=>{

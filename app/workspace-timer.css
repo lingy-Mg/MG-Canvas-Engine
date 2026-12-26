@@ -1,5 +1,4 @@
-/* The visible face belongs to the board renderer. Only duration editing
-   uses DOM input. Keyboard targets follow the selected object's geometry. */
+/* The board draws the face. Keyboard targets follow the selected object's geometry. */
 .timer-selection,.timer-controls,.timer-controls button{position:absolute;pointer-events:none}
 .timer-selection{inset:0;overflow:hidden;z-index:2}
 .timer-controls span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
@@ -32,4 +31,23 @@
 .timer-actions button:hover{background:var(--hover)}
 .timer-actions button[type=submit]{background:var(--brand);color:var(--on-brand);border-color:transparent}
 .timer-actions button[type=submit]:enabled:hover{background:var(--brand-hover)}
+.timer-editor{width:332px}
+.timer-editor>input{font:inherit;width:100%;min-width:0;min-height:40px;padding:8px;color:var(--text);background:var(--surface);border:1px solid var(--line);border-radius:var(--radius-control)}
+.timer-panel-title,.timer-reminder,.timer-reminder button{display:flex;align-items:center;gap:10px}
+.timer-panel-title{justify-content:space-between}
+.timer-splits{overflow:auto;max-height:min(280px,46vh);overscroll-behavior:contain}
+.timer-splits table{width:100%;font-variant-numeric:tabular-nums;border-collapse:collapse}
+.timer-splits :is(td,th){text-align:right;padding:7px 3px;border-bottom:1px solid var(--line)}
+.timer-splits th{position:sticky;top:0;background:var(--surface);color:var(--secondary);font-size:13px}
+.timer-splits :is(td,th):first-child{text-align:left}
+.timer-reminder{
+  position:absolute;z-index:4;left:50%;top:14px;transform:translateX(-50%);max-width:calc(100% - 28px);padding:4px;
+  gap:2px;background:var(--surface);color:var(--head);border:1px solid var(--line);border-radius:var(--radius-panel);
+  box-shadow:var(--toolbar-shadow);pointer-events:auto
+}
+.timer-reminder button{background:none;border:0;color:inherit;padding:0 10px;min-height:36px;white-space:nowrap}
+.timer-reminder button:first-child{min-width:0}
+.timer-reminder button:hover{background:var(--hover)}
+.timer-reminder span{overflow:hidden;text-overflow:ellipsis;max-width:32ch}
+.timer-reminder strong{color:var(--head)}
 @media(any-pointer:coarse){.timer-actions button{min-height:44px}}

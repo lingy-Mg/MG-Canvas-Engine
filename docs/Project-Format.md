@@ -133,7 +133,7 @@ Web 组件沿用 `attachment` 的尺寸和附件资源，增加可选 `web` 字�
 | `connector` | 写 `from`、`to`。纯 ID 分别使用东侧出口和西侧入口。自选端口写 `{"kind":"anchor","objectId":"request","portId":"south"}`，自由端写 `{"kind":"free","point":{"x":0,"y":0}}`。默认直角路由 `orthogonal`、末端箭头 `end` 和空拐点列表。说明文字写入 `label`，手动拐点写入 `waypoints`。 |
 | `mindmap` | 写 `origin` 和 `topics` 数组。根主题写 `id` 和 `text`，子主题增加 `parentId`。同一父主题下的顺序由数组顺序决定。主题可直接带 `collapsed`、`side`、`appearance` 和 `date`。`date` 是 `YYYY-MM-DD` 格式的日历日期。脑图的 `layout` 默认 `balanced`。 |
 | `text` | 写 `at` 和 `text`。默认宽高 `240 × 24`、字号 16、左对齐。可直接写其他尺寸和文字样式。 |
-| `timer` | 写 `at`。默认宽高 `352 × 264`、`rotation:0`、`mode:"countdown"`、`seconds:600`、`audible:true`。可改为 `mode:"stopwatch"`。两种模式均保留 1 至 5999 的整数秒数，供倒计时使用。 |
+| `timer` | 写 `at`。默认宽高 `352 × 264`、`rotation:0`、`mode:"countdown"`、`seconds:600`、`audible:true`。可改为 `mode:"stopwatch"`。两种模式均保留 1 至 5999 的整数秒数，供倒计时使用。可选 `title` 为非空单行名称，最长 40 个 UTF-16 码元。可选 `progress` 见下文。 |
 | `calendar` | 写 `at`、`month`（如 `"2026-12"`）和 `entries`（如 `{"2026-12-09":"会议\n取件"}`）。默认宽高 `840 × 620`，`rotation` 为 0。 |
 | `gantt` | 独立甘特图，写 `at`、`width`、`height`、`title` 和有序的 `tasks` 数组。[示例](fixtures/Canvas-Gantt.mgcanvas) |
 | `table` | 写 `at` 和等宽的二维 `cells`。普通单元格直接写字符串，单独设置样式时用 `{"text":"待办","style":{"fontWeight":700}}`。默认宽高 `288 × 96`。 |
@@ -190,7 +190,13 @@ node scripts/mgcanvas.mjs export --file readable.mgcanvas --format legacy --out 
 
 ### 独立甘特图
 
-含 `timer` 的文档和组织关系使用版本 14。计时器不带脚本、`interaction` 或 `taskLinks`，不存运行状态、已用时间或截止时间。浏览器手动保存使用独立的计时器副本。删除最后一个计时器后，文档按其余内容确定版本。旧版本可能无法打开带计时器的画板，请保留原件。
+含 `timer` 的文档和组织关系使用版本 14。计时器不带脚本、`interaction` 或 `taskLinks`。无 `progress` 时待机，有进度时一律暂停打开。文件不含起始时刻、截止时刻或自动运行指令。
+
+- `progress.elapsedMs` 必填，为本轮已计的毫秒数，取非负安全整数。
+- 倒计时还须写 `durationSeconds`，表示本轮实际总秒数（1 至 5999 的整数），与下轮预设 `seconds` 分开。`elapsedMs` 可以超过总时长，差值表示超时。
+- 正计时可写 `splitsMs`，最多 1000 个严格递增的正整数，表示每次记段时的累计毫秒数，不能大于 `elapsedMs`。例如 `"progress":{"elapsedMs":82000,"splitsMs":[30000,65000]}` 表示已记两段，本段已用 17 秒。
+
+浏览器手动保存使用独立的计时器副本。删除最后一个计时器后，文档按其余内容确定版本。旧版软件可能无法打开带新字段的画板，请保留原件。
 
 未含计时器且含独立 `gantt` 或 `taskLinks` 的文档使用 `schemaVersion:13`，混合分组和锁定的 `baseVersion` 同为 13。移除最后一项相关数据后，文档按剩余内容确定版本。易读工程外层仍为版本 3，桌面 ZIP 和旧式 JSON 均可保存。浏览器手动保存使用独立的任务画板副本。旧版软件可能拒绝此对象，请保留原件。
 
