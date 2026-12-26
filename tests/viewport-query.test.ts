@@ -119,6 +119,11 @@ test("a medium board changes from indexed local hits to ordered scans without dr
   const doc=documentOf(rows),index=new SceneProjection(doc),full=buildScene(doc);
   const small=rect(0,0,25,25),wide=rect(1200,1000,6800,4200);
   assert.equal(checked(index,full,small).work.mode,"indexed");
+    index.setHidden(new Set([rows[0].id]));
+    assert.deepEqual(index.query(small),[]);
+    assert.deepEqual(index.query(small,undefined,[rows[0].id]),[]);
+    index.setHidden(new Set());
+    assert.deepEqual(ids(index.query(small)),[rows[0].id]);
   const pan=checked(index,full,wide);
   assert.equal(pan.work.mode,"density");assert(pan.work.memberships<=300);
   const hidden=pan.result[0].id;

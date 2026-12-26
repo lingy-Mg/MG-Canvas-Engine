@@ -548,14 +548,24 @@ export class SceneProjection {
         if(!this.hidden.has(id)&&!this.identity.has(id)&&(always?.has(id)||overlaps(group.bounds,rect)))result.push(group);
       return patch.size?sectionsBehind(result):result;
     }
-    for(const id of patch.keys())candidates.add(id);
-    for(const id of include)candidates.add(id);
     const result:DrawGroup[]=[];
-    for(const id of candidates){
-      if(this.hidden.has(id))continue;
-      const group=patch.get(id)??this.identity.get(id);
-      if(group&&(always?.has(id)||overlaps(group.bounds,rect)))result.push(group);
+    if(!patch.size&&!always){
+      // The grid already excludes hidden objects. Only explicit additions
+      // below can introduce a hidden id or replace the indexed bounds.
+      for(const id of candidates){
+        const group=this.identity.get(id);
+        if(group&&overlaps(group.bounds,rect))result.push(group);
+      }
+    }else{
+      for(const id of patch.keys())candidates.add(id);
+      for(const id of include)candidates.add(id);
+      for(const id of candidates){
+        if(this.hidden.has(id))continue;
+        const group=patch.get(id)??this.identity.get(id);
+        if(group&&(always?.has(id)||overlaps(group.bounds,rect)))result.push(group);
+      }
     }
+    if(result.length<2)return result;
     result.sort((a,b)=>Number(Boolean(b.section))-Number(Boolean(a.section))||
       (this.rank.get(a.id)??this.doc.order.length)-(this.rank.get(b.id)??this.doc.order.length));
     return result;

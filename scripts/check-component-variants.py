@@ -7,6 +7,7 @@ import sys
 import tempfile
 
 from playwright.sync_api import expect, sync_playwright
+from workspace_browser_controls import professional_context
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "dist/qa/components"
@@ -115,26 +116,29 @@ def check():
         assert report["verified"] and report["audit"]["total"]==0, report["audit"]
         run("node","scripts/mgcanvas.mjs","preview","--file",project,"--out",offline)
         browser=pw.chromium.launch(channel="chrome",headless=True)
-        page=browser.new_page(viewport={"width":2400,"height":1570})
+        editor=professional_context(browser,viewport={"width":2400,"height":1570},offline=True)
+        page=editor.new_page()
         errors=[]
         page.on("pageerror",lambda error: errors.append(str(error)))
         page.set_default_timeout(4500)
-        page.context.set_offline(True)
         # A laptop-sized window fits the full board at about 28%. Verify that
         # it still shows the actual widgets, including their current values.
-        overview=browser.new_page(viewport={"width":1280,"height":720})
-        overview.context.set_offline(True)
+        small=professional_context(browser,viewport={"width":1280,"height":720},offline=True)
+        overview=small.new_page()
         overview.on("pageerror",lambda error: errors.append(str(error)))
         overview.goto(offline.as_uri())
         expect(overview.locator(".mc-widget")).to_have_count(86,timeout=5000)
-        expect(overview.locator('#view-zoom')).to_contain_text(re.compile(r"(?:1[5-9]|2[0-9]|3[0-4])%"))
+        zoom=overview.evaluate("""async()=> (await mgCanvasTools.callTool(
+            "canvas_read",{detail:"full",ids:["switch0"]})).structuredContent.viewport.zoom""")
+        assert .15<=zoom<.35, zoom
         expect(overview.locator('.mc-widget[data-id="multicolumn1"]').get_by_label("图")).to_be_checked()
         expect(overview.locator('.mc-widget[data-id="switch0"]').get_by_role("switch")).to_be_visible()
         overview.screenshot(path=OUT/"variants-overview.png")
-        overview.close()
+        small.close()
         page.goto(offline.as_uri())
         exercise(page,{op["id"]:op["config"] for op in ops if op["op"]=="control"})
         assert not errors, errors
+        editor.close()
         browser.close()
         print("Verified 86 native controls, 66 base variants, linked version fields, row/column/grid bindings, stepper, form, naming and appearance")
 

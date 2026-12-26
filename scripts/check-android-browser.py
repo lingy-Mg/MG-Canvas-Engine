@@ -396,6 +396,10 @@ def check_gestures(page, phone):
     # Reload before placing test objects so both screen sizes start at 100%.
     def reload():
         page.reload()
+        # The pro dock may start with both history commands hidden. Its
+        # runtime must mount without requiring a dedicated Redo element.
+        expect(page.locator("#workspace")).to_have_attribute("data-mode", "pro")
+        expect(page.locator("#canvas")).to_be_visible()
         expect(page.locator("#status:is([data-workspace=ready],[data-workspace=saved])")).to_be_attached()
 
     def settings():

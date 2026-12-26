@@ -340,7 +340,7 @@ listen(window,"storage",event=>{
   ui.shortcuts.set(new Shortcuts(previous.platform,previous.apple,event.newValue));
 });
 const segmentPicker=required<HTMLInputElement>("path-segment");
-const fitButton=ui.android?null:required<HTMLButtonElement>("fit"),redoButton=required<HTMLButtonElement>("redo");
+const fitButton=ui.android?null:required<HTMLButtonElement>("fit");
 const bridgePage=source.kind==="cli";
 const embeddedProject=source.kind==="local"?source.embeddedProject:undefined;
 const portable=source.kind==="local"?source.portable:undefined;
@@ -5145,7 +5145,8 @@ function finishForControl(event:Event){
   }
   if(event.target instanceof Node&&(formatBar.root.contains(event.target)||inspector.contains(event.target)))return;
   if(!textOverlay.active||desktop&&reopening)return;
-  if(event.target instanceof Node&&(fitButton?.contains(event.target)||redoButton.contains(event.target)||
+  // The dock can hide or remount Redo, including on a cold start in Pro mode.
+  if(event.target instanceof Element&&(fitButton?.contains(event.target)||event.target.closest("#redo")||
     desktop&&required("desktop-theme-toggle").contains(event.target))){
     if(event.type==="pointerdown")event.preventDefault();
     return;
