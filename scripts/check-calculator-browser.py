@@ -134,6 +134,47 @@ def verify(page, url, pictures):
     page.mouse.click(275, 182)
     expect(field).to_be_focused()
     expect(field).to_have_value("")
+    # The raw expression stays editable until a real newline. Formatting and the
+    # line break share one undo entry and leave the caret on the new line.
+    for raw, formatted in [("a=123", "a = 123"), ("b=321", "b = 321"), ("c=a*b", "c = a × b")]:
+        previous = field.input_value()
+        field.press_sequentially(raw)
+        expect(field).to_have_value(previous + raw)
+        field.press("Enter")
+        expect(field).to_have_value(previous + formatted + "\n")
+        assert field.evaluate("e=>e.selectionStart===e.selectionEnd && e.selectionEnd===e.value.length")
+    expect(results).to_have_text(["39,483"])
+    if pictures:
+        page.locator(".card-editor").screenshot(path=ROOT / "dist/qa/calculator/formatted.png",
+                                                animations="disabled", caret="initial")
+    field.press("Control+z")
+    expect(field).to_have_value("a = 123\nb = 321\nc=a*b")
+    field.press("Control+y")
+    expect(field).to_have_value("a = 123\nb = 321\nc = a × b\n")
+    page.keyboard.insert_text("d=aXb")
+    expect(results).to_have_text(["39,483", "39,483"])
+    field.press("Enter")
+    expect(field).to_have_value("a = 123\nb = 321\nc = a × b\nd = a × b\n")
+    page.locator(".calc-value").last.click()
+    assert clipboard() == "39483"
+    field.press("Escape")
+    with page.expect_download() as exported:
+        export_action(page, "project-export").click()
+    saved = project_payload(exported.value.path().read_bytes())["document"]["objects"]
+    assert any(obj.get("label") == "a = 123\nb = 321\nc = a × b\nd = a × b\n" for obj in saved.values())
+    assert saved["budget"]["label"] == corrected
+    page.locator("#canvas").press("F2")
+    expect(field).to_have_value("a = 123\nb = 321\nc = a × b\nd = a × b\n")
+    field.fill("x=4\n税费=x/2# 保留 x/2\n末行=1+2")
+    select("保留 x/2")
+    field.press("ArrowRight")
+    field.press("Enter")
+    expect(field).to_have_value("x=4\n税费 = x ÷ 2  # 保留 x/2\n\n末行=1+2")
+    select("1+2")
+    field.press("ArrowLeft")
+    field.press("Enter")
+    expect(field).to_have_value("x=4\n税费 = x ÷ 2  # 保留 x/2\n\n末行=\n1+2")
+    field.fill("")
     page.locator(".calc-example").click()
     expect(results).to_have_text(["1,500", "2,300", "76.67"])
     field.fill("人数 = 0\n12 / 人数\n8 + 3")

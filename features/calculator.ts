@@ -7,14 +7,75 @@ export type CalculationRow=Readonly<{
 }>;
 
 const operators:Record<string,string>={"×":"*","÷":"/","−":"-","＋":"+","－":"-","＊":"*","／":"/","（":"(","）":")","＝":"=","％":"%"};
-function scan(text:string):CalculationToken[]{
+const times=/[xXｘＸ]/;
+function operation(token:CalculationToken|undefined){
+  if(token?.kind!=="op")return "";
+  return times.test(token.text)?"*":operators[token.text]??token.text;
+}
+function endsValue(token:CalculationToken|undefined){
+  return token?.kind==="number"||token?.kind==="name"||operation(token)===")"||operation(token)==="%";
+}
+function tokenize(text:string,source=text):CalculationToken[]{
   const tokens:CalculationToken[]=[];
   // Accept grouping only in threes. Keep the exact typed characters and UTF-16 offsets.
   const pattern=/([#＃].*)|([\p{L}_][\p{L}\p{M}\p{N}_]*)|((?:[\d０-９]{1,3}(?:[,，][\d０-９]{3})+|[\d０-９]+)(?:[.．][\d０-９]*)?|[.．][\d０-９]+)|([()+\-*/%=×÷−＋－＊／（）％＝])|\S/gu;
   for(const m of text.matchAll(pattern)){
-    tokens.push({text:m[0],at:m.index,kind:m[1]?"comment":m[2]?"name":m[3]?"number":m[4]?"op":"invalid"});
+    tokens.push({text:source.slice(m.index,m.index+m[0].length),at:m.index,kind:m[1]?"comment":m[2]?"name":m[3]?"number":m[4]?"op":"invalid"});
   }
   return tokens;
+}
+// A typed x can be a variable, part of a name or multiplication. Only split a
+// compact name like aXb when its operands are known. An exact name wins.
+function scan(text:string,scope:ReadonlyMap<string,number|undefined>){
+  const tokens=tokenize(text);
+  if(!times.test(text))return tokens;
+  const operand=(s:string)=>scope.has(s)||/^[\d０-９]+$/.test(s);
+  let chars:string[]|undefined;
+  const mark=(at:number)=>{(chars??=text.split(""))[at]="×";};
+  for(const [i,token] of tokens.entries()){
+    if(token.kind!=="name"||!times.test(token.text))continue;
+    const word=token.text,next=tokens[i+1];
+    if(!i&&operation(next)==="=")continue;
+    const prev=tokens[i-1];
+    const leading=times.test(word[0])&&endsValue(prev)&&chars?.[prev.at+prev.text.length-1]!=="×";
+    if(!leading&&scope.has(word))continue;
+    const following=next?.kind==="name"||next?.kind==="number"||["(","+","-"].includes(operation(next));
+    const trailing=following&&times.test(word.at(-1)!)&&scope.has(word.slice(0,-1));
+    if(leading&&(word.length>1||following))mark(token.at);
+    if(trailing&&word.length>1)mark(token.at+word.length-1);
+    const from=Number(leading),body=word.slice(from,word.length-Number(trailing));
+    if(scope.has(body)||body.length<3)continue;
+    // A single-case separator can preserve the x in names such as maxXtaxRate.
+    for(const separator of [times,/[XＸ]/,/[xｘ]/]){
+      const parts=body.split(separator);
+      if(parts.length<2||!parts.every(operand))continue;
+      let at=token.at+from;
+      for(const part of parts.slice(0,-1)){at+=part.length;mark(at++);}
+      break;
+    }
+  }
+  // Lex again to keep decimals and grouped amounts intact (e.g. 3x1,200.50).
+  return chars?tokenize(chars.join(""),text):tokens;
+}
+
+/** Format a completed line only. Keep authored names, numbers and comments verbatim. */
+export function formatCalculationLine(row:CalculationRow){
+  if(row.issue?.kind==="syntax"||row.tokens.some(t=>t.kind==="invalid"))return row.text;
+  let result="",tight=false,previous:CalculationToken|undefined;
+  for(const token of row.tokens){
+    if(token.kind==="comment"){
+      if(!previous)return row.text;
+      const gap=row.text.slice(previous.at+previous.text.length,token.at);
+      return result+(gap||"  ")+token.text;
+    }
+    const op=operation(token);
+    const sign=(op==="+"||op==="-")&&!endsValue(previous);
+    if(previous&&!tight&&op!==")"&&op!=="%")result+=" ";
+    result+=op==="*"?"×":op==="/"?"÷":op==="-"?"−":op||token.text;
+    tight=sign||op==="(";
+    previous=token;
+  }
+  return previous?result:row.text;
 }
 const format=new Intl.NumberFormat("en-US",{maximumFractionDigits:2});
 export function resultText(value:number){
@@ -22,11 +83,11 @@ export function resultText(value:number){
   return text==="-0"?"0":text;
 }
 function line(text:string,start:number,scope:Map<string,number|undefined>):CalculationRow{
-  const tokens=scan(text),row={text,start,tokens};
+  const tokens=scan(text,scope),row={text,start,tokens};
   const end=tokens.length-Number(tokens.at(-1)?.kind==="comment");
   if(!end)return row;
   let i=0;
-  const op=()=>i<end&&tokens[i].kind==="op"?(operators[tokens[i].text]??tokens[i].text):"";
+  const op=()=>i<end?operation(tokens[i]):"";
   const name=tokens[0].kind==="name"&&/^[=＝]$/.test(tokens[1]?.text)?tokens[0].text:undefined;
   if(name)i=2;
   // A literal assignment already displays its value in the input column.
@@ -93,14 +154,18 @@ function line(text:string,start:number,scope:Map<string,number|undefined>):Calcu
 }
 export function calculate(source:string,previous:readonly CalculationRow[]=[]):CalculationRow[]{
   const scope=new Map<string,number|undefined>(),changed=new Set<string>();
-  let start=0;
+  let start=0,namesChanged=false;
   return source.split("\n").map((text,i)=>{
     const old=previous[i];
     // Reuse the original tokens and result only while all of the row's inputs still agree.
-    const reuse=old?.text===text&&!old.tokens.some(t=>t.kind==="name"&&changed.has(t.text));
+    // A newly defined name may change how an unspaced x is interpreted.
+    const reuse=old?.text===text&&!(namesChanged&&times.test(text))&&!old.tokens.some(t=>t.kind==="name"&&changed.has(t.text));
     const row=reuse?(old.start===start?old:{...old,start}):line(text,start,scope);
     if(previous.length){
-      if(old?.name&&old.name!==row.name)changed.add(old.name);
+      if(old?.name!==row.name){
+        namesChanged=true;
+        if(old?.name)changed.add(old.name);
+      }
       if(row.name){
         // A later assignment can hide a changed definition, ending its effect here.
         if(old?.name===row.name&&old.value===row.value)changed.delete(row.name);

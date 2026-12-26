@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {validCardStyle} from "../core/card.ts";
 import {isCard,type BoardObject} from "../core/document.ts";
-import {calculate,calculatedTSV,calculationMessage,calculationTarget} from "../features/calculator.ts";
+import {calculate,calculatedTSV,calculationMessage,calculationTarget,formatCalculationLine} from "../features/calculator.ts";
 import {cardLayout,cardOffsetAt,cardTitle,fittedCard,newCard} from "../features/card-content.ts";
 import {calculatorMetrics,calculatorResult} from "../features/calculator-layout.ts";
 import {captureClipboard,decodeClipboard,encodeClipboard,pasteClipboard} from "../features/clipboard.ts";
@@ -28,6 +28,40 @@ test("calculator evaluates rows in order with local Chinese and English names, o
   assert.equal(calculate("y = x\nx = 5")[0].issue?.kind,"missing");
   assert.deepEqual(results("a=1.005\na\n0.1+0.2\n9999+.5"),["1.01","0.3","9,999.5"]);
   assert.deepEqual(results("constructor = 3\n__proto__ = 2\nconstructor + __proto__"),["5"]);
+});
+
+test("formatting operators on a completed line preserves amounts, signs, comments and results",()=>{
+  const source=["a=123","b=321","c=a*b","d=aXb","e=axb","2x3X4","f=2 x (b+1)/-2",
+    "总价＝（２，３００．５０－５０）＊９０％  # X * / 不改","a  +  - b","+3/-(-2)","2x1,200.50","(2+3)Ｘ4",
+    "人数=30","餐费=人数x50","2*3# 2*3"].join("\n");
+  const rows=calculate(source),formatted=rows.map(formatCalculationLine);
+  assert.deepEqual(formatted,["a = 123","b = 321","c = a × b","d = a × b","e = a × b","2 × 3 × 4",
+    "f = 2 × (b + 1) ÷ −2","总价 = (２，３００．５０ − ５０) × ９０%  # X * / 不改","a + −b","+3 ÷ −(−2)",
+    "2 × 1,200.50","(2 + 3) × 4","人数 = 30","餐费 = 人数 × 50","2 × 3  # 2*3"]);
+  assert.equal(rows[2].result,"39,483");
+  const again=calculate(formatted.join("\n"));
+  assert.ok(!again.some(r=>r.issue));
+  assert.deepEqual(again.map(formatCalculationLine),formatted);
+  assert.deepEqual(again.map(r=>r.value),rows.map(r=>r.value));
+  for(const raw of ["  # x=2*3","", "a=1+","2..2","1,23*2","a=2**3"]){
+    assert.equal(formatCalculationLine(calculate(raw)[0]),raw);
+  }
+});
+
+test("x as a multiplier respects local names, assignments, raw offsets and changes to scope",()=>{
+  const source="x=4\nX=2\nmax=10\ntaxRate=5%\nx1=6\nx*x1+X\nmax*taxRate\na=3\nb=5\naxb=a*b+2\naxb/x\na x x";
+  const rows=calculate(source);
+  assert.deepEqual(rows.map(formatCalculationLine),["x = 4","X = 2","max = 10","taxRate = 5%","x1 = 6",
+    "x × x1 + X","max × taxRate","a = 3","b = 5","axb = a × b + 2","axb ÷ x","a × x"]);
+  assert.equal(rows[10].result,"4.25");
+  assert.equal(rows[11].result,"12");
+  assert.deepEqual(results("max=10\ntaxRate=0.2\nmaxXtaxRate"),["2"]);
+  assert.deepEqual(results("x=3\nX=7\nxXx\nXxX"),["9","49"]);
+  const before=calculate("a=3\nb=2\naxb=7\naxb");
+  const changed=calculate("a=3\nb=2\nother=7\naxb",before);
+  assert.equal(changed[3].result,"6");
+  assert.deepEqual(changed[3].tokens.map(t=>[t.text,t.at]),[["a",0],["x",1],["b",2]]);
+  assert.deepEqual(calculate("a=3\nb=2\naxb=7\naxb",changed),before);
 });
 
 test("full-width input, grouped amounts and percentage discounts preserve source and calculation order",()=>{

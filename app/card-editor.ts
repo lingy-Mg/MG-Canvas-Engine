@@ -1,5 +1,7 @@
 import {cardHints} from "./chrome-text.ts";
 import {CalculatorEditor} from "./calculator-editor.ts";
+import {formatCalculationLine} from "../features/calculator.ts";
+import {calculatorRows} from "../features/calculator-layout.ts";
 import {language,tr} from "./i18n.ts";
 import type {CardLinks} from "./atomic-markdown.ts";
 import {objectEditingView} from "./object-editing-view.ts";
@@ -223,7 +225,12 @@ export class CardEditor{
         else this.changed();
         if(this.pendingFormulaRefresh)this.refreshFormulas();
       });
-      if(field===plain)field.addEventListener("input",event=>{if(!this.composing&&!(event as InputEvent).isComposing)this.sync();});
+      if(field===plain)field.addEventListener("input",event=>{
+        const e=event as InputEvent;
+        if(this.composing||e.isComposing)return;
+        if(this.calculator&&(e.inputType==="insertLineBreak"||e.inputType==="insertParagraph"))this.formatCompletedLine();
+        this.sync();
+      });
     }
     plain.addEventListener("select",()=>{
       if(this.composing||this.formatted)return;
@@ -260,6 +267,19 @@ export class CardEditor{
     if(!gesture||this.gesture!==gesture)this.past.push(this.last);
     this.gesture=gesture;if(this.past.length>80)this.past.shift();this.future=[];
     this.item=item;this.last={item,...range};
+  }
+  // Let the native field insert the break first. Keep it and the formatting in
+  // one undo step, without intercepting Enter during IME candidate selection.
+  private formatCompletedLine(){
+    const {plain,item}=this,at=plain.selectionStart-1;
+    if(plain.value.length!==item.label.length+1||plain.value[at]!=="\n"||
+      at<0||at<item.label.length&&item.label[at]!=="\n")return;
+    const row=calculatorRows(item).findLast(r=>r.start<=at);
+    if(!row)return;
+    const formatted=formatCalculationLine(row);
+    if(formatted===row.text||plain.value.length-row.text.length+formatted.length>MAX_CARD_TEXT)return;
+    plain.setRangeText(formatted,row.start,at,"preserve");
+    this.revealField=true;
   }
   private sync(){
     const data={source:this.plain.value,selection:this.selection()};
