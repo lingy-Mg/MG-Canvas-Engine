@@ -41,6 +41,8 @@ python -X utf8 $tool --repo . inspect 书市.mgcanvas --kind taskLink
 
 优先保留原生结构、可编辑文字和原件。先安排阅读顺序、留白和跨区走线。默认采用清晰的现代风格，指定风格时用 `theme`。无限画布可分区，保留完整关系。自动避让只影响工作台交互，生成时按实际坐标留出空间。
 
+**内容密集的脑图**先按[分层排版](references/mindmap.md#内容密集的脑图)组织。新建总览时，首屏优先显示「中心主题 → 模块 → 短标题」，把规则和例子留在可展开的子主题里。只调版式时保留原文和层级。参考[可展开的预约脑图](examples/layered-mindmap.mgcanvas)。
+
 | 任务 | 推荐做法和示例 |
 | --- | --- |
 | 网页、HTML 单文件、多文件站点、跨页跳转、网页与画布联动 | 用 [web-component.py](examples/web-component.py) 从网址、HTML 或目录建板。交互用 `canvas.get("Web01")`、`mgCanvas.on` 和 `mgCanvas.emit`。[制作与验收](references/web.md) · [可运行示例](examples/web-events.mgcanvas) |

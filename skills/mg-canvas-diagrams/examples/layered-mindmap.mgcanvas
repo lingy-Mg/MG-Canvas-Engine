@@ -1,0 +1,53 @@
+{
+  "format": "mg-canvas.project",
+  "version": 3,
+  "id": "layered-mindmap",
+  "title": "社区活动室预约",
+  "objects": [
+    {
+      "kind": "mindmap",
+      "id": "booking",
+      "origin": {"x":0,"y":0},
+      "layout": "balanced",
+      "skin": "rounded",
+      "spacing": 23,
+      "scale": 1.28,
+      "branchColors": [1,2,0,3],
+      "topics": [
+        {"id":"root","text":"社区活动室预约","appearance":{"fill":"#1C304D","textColor":"#FFFFFF","strokeWidth":0}},
+        {"id":"policy","parentId":"root","text":"预约条件","side":"left","appearance":{"width":122,"fill":"#7051B2","textColor":"#FFFFFF","strokeWidth":0}},
+        {"id":"people","parentId":"policy","text":"适用人群","collapsed":true,"appearance":{"width":144,"fill":"#F4F0FC","textColor":"#483075","strokeWidth":0}},
+        {"id":"people-1","parentId":"people","text":"社区居民和已登记的社团可以预约","appearance":{"align":"left","textColor":"#483075"}},
+        {"id":"hours","parentId":"policy","text":"开放时段","collapsed":true,"appearance":{"width":144,"fill":"#F4F0FC","textColor":"#483075","strokeWidth":0}},
+        {"id":"hours-1","parentId":"hours","text":"周二至周日开放，周一闭馆","appearance":{"align":"left","textColor":"#483075"}},
+        {"id":"joint","parentId":"policy","text":"连续预约","collapsed":true,"appearance":{"width":144,"fill":"#F4F0FC","textColor":"#483075","strokeWidth":0}},
+        {"id":"joint-1","parentId":"joint","text":"连订多个时段时，逐段核对可预约资格","appearance":{"align":"left","textColor":"#483075"}},
+        {"id":"joint-2","parentId":"joint","text":"任一时段不符合条件时，提示具体时段","appearance":{"align":"left","textColor":"#483075"}},
+        {"id":"approval","parentId":"root","text":"预约审批","side":"left","appearance":{"width":122,"fill":"#11796F","textColor":"#FFFFFF","strokeWidth":0}},
+        {"id":"direct","parentId":"approval","text":"免审预约","collapsed":true,"appearance":{"width":144,"fill":"#E7F6F3","textColor":"#12584F","strokeWidth":0}},
+        {"id":"direct-1","parentId":"direct","text":"免审场地核对时段后直接确认","appearance":{"align":"left","textColor":"#12584F"}},
+        {"id":"review","parentId":"approval","text":"人工审批","collapsed":true,"appearance":{"width":144,"fill":"#E7F6F3","textColor":"#12584F","strokeWidth":0}},
+        {"id":"review-1","parentId":"review","text":"需审批的申请先进入待审批状态","appearance":{"align":"left","textColor":"#12584F"}},
+        {"id":"review-2","parentId":"review","text":"管理员通过或驳回申请，只有通过后才确认预约","appearance":{"align":"left","textColor":"#12584F"}},
+        {"id":"notice","parentId":"approval","text":"结果通知","collapsed":true,"appearance":{"width":144,"fill":"#E7F6F3","textColor":"#12584F","strokeWidth":0}},
+        {"id":"notice-1","parentId":"notice","text":"将审批结果发给申请人，驳回时附上原因","appearance":{"align":"left","textColor":"#12584F"}},
+        {"id":"room","parentId":"root","text":"场地信息","side":"right","appearance":{"width":122,"fill":"#3967B7","textColor":"#FFFFFF","strokeWidth":0}},
+        {"id":"capacity","parentId":"room","text":"容纳人数","appearance":{"width":144,"fill":"#EDF3FF","textColor":"#234D8A","strokeWidth":0}},
+        {"id":"devices","parentId":"room","text":"可用设备","appearance":{"width":144,"fill":"#EDF3FF","textColor":"#234D8A","strokeWidth":0}},
+        {"id":"accessible","parentId":"room","text":"无障碍设施","appearance":{"width":144,"fill":"#EDF3FF","textColor":"#234D8A","strokeWidth":0}},
+        {"id":"entry","parentId":"root","text":"入场凭证","side":"right","appearance":{"width":122,"fill":"#AD4768","textColor":"#FFFFFF","strokeWidth":0}},
+        {"id":"code","parentId":"entry","text":"预约码","collapsed":true,"appearance":{"width":144,"fill":"#FCEFF3","textColor":"#8F3756","strokeWidth":0}},
+        {"id":"code-1","parentId":"code","text":"预约成功后在预约详情中领取","appearance":{"align":"left","textColor":"#8F3756"}},
+        {"id":"code-2","parentId":"code","text":"预约开始前 5 分钟生效","appearance":{"align":"left","textColor":"#8F3756"}},
+        {"id":"code-3","parentId":"code","text":"例如，14:00 开始，13:55 起可用","appearance":{"align":"left","textColor":"#8F3756"}},
+        {"id":"code-4","parentId":"code","text":"仅限所约场地，预约结束时失效","appearance":{"align":"left","textColor":"#8F3756"}},
+        {"id":"badge","parentId":"entry","text":"工作证","collapsed":true,"appearance":{"width":144,"fill":"#FCEFF3","textColor":"#8F3756","strokeWidth":0}},
+        {"id":"badge-1","parentId":"badge","text":"服务台发放，限本人在值班区域使用","appearance":{"align":"left","textColor":"#8F3756"}},
+        {"id":"badge-2","parentId":"badge","text":"离岗后停用","appearance":{"align":"left","textColor":"#8F3756"}},
+        {"id":"visitor","parentId":"entry","text":"访客证","collapsed":true,"appearance":{"width":144,"fill":"#FCEFF3","textColor":"#8F3756","strokeWidth":0}},
+        {"id":"visitor-1","parentId":"visitor","text":"前台登记后领取，仅限当日使用","appearance":{"align":"left","textColor":"#8F3756"}},
+        {"id":"visitor-2","parentId":"visitor","text":"离场时交回，再次来访需重新登记","appearance":{"align":"left","textColor":"#8F3756"}}
+      ]
+    }
+  ]
+}
