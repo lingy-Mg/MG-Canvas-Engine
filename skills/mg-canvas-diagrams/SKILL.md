@@ -6,6 +6,8 @@ license: LicenseRef-MG-Canvas-NonCommercial-1.0
 
 # 图个明白 · Map It Out
 
+`read` 只需要 Python 3。磁盘编辑与校验用 `tools` 检查后端能力。Windows PNG 或工作台控制使用配套 CLI。[安装与使用指南](https://github.com/lingy-Mg/MG-Canvas-Engine/blob/main/docs/AI-Quickstart.md)
+
 ## 选对画板
 
 遇到加密画板，请用户在 Windows 工作台中自行解锁。磁盘 CLI 和实时工具均不能处理加密画板，包括已经解锁的会话。不要索取密码或覆盖加密文件。

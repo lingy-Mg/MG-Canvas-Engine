@@ -2,9 +2,9 @@
 
 # ![Map It Out · 图个明白](docs/images/map-it-out.png)
 
-**Map It Out** is an infinite canvas for Windows and Android. Start with a sticky note, branch an idea into a mind map, then draw a flowchart to show what happens next. Text, images, tables and pressure-sensitive ink share the same board. Save it all in one editable `.mgcanvas` file.
+**Map It Out** is an infinite canvas for Windows, Android and macOS. Start with a sticky note, branch an idea into a mind map, then draw a flowchart to show what happens next. Text, images, tables and pressure-sensitive ink share the same board. Save it all in one editable `.mgcanvas` file.
 
-[Download for Windows x64](https://github.com/lingy-Mg/MG-Canvas-Engine/releases) · [Build for Android phones and tablets](docs/Android.md) · [Download the bilingual sample board](docs/fixtures/Book-Swap.mgcanvas?raw=true) · [Read the license](LICENSE)
+[Download for Windows, Android and macOS](https://github.com/lingy-Mg/MG-Canvas-Engine/releases/latest) · [Android guide](docs/Android.md) · [Download the bilingual sample board](docs/fixtures/Book-Swap.mgcanvas?raw=true) · [Read the license](LICENSE)
 
 Open **设置** (Settings) with the gear button, then choose **English** under **语言** (Language) in Lite mode or **常用设置 → 界面语言** (General → Interface language) in Pro mode. This preference stays on the device. Your board text and undo history stay intact.
 
@@ -40,6 +40,8 @@ The in-depth guides are in Chinese. [Canvas controls and shortcuts](docs/Editing
 
 ## Download and license
 
+For Android 9 or later, choose the ARM64 or x86_64 APK for your device. Some earlier releases provide a universal APK. The universal macOS DMG supports Apple Silicon and Intel. It uses an ad-hoc signature and has not been notarized by Apple. macOS may warn that the developer cannot be verified.
+
 Download `Map-It-Out-VERSION-windows-x64-setup.exe` from the releases page. Use the accompanying `.sha256` file to verify the download. The per-user installer includes the workbench and `mgcanvas.exe`. Starting with 0.2.17, the installer, Start menu and Windows Installed apps list display “图个明白 · Map It Out”. Upgrades from MG Canvas use the existing installation directory. [Windows releases](https://github.com/lingy-Mg/MG-Canvas-Engine/releases)
 
 Starting with 0.2.19, setup uses the WebView2 Runtime already on the PC and downloads it from Microsoft only if missing. On offline PCs, install the Evergreen Standalone Installer before running Map It Out setup. [Get Microsoft WebView2](https://developer.microsoft.com/microsoft-edge/webview2/#download-section)
@@ -54,6 +56,8 @@ Starting with 0.2.19, setup uses the WebView2 Runtime already on the PC and down
 The source is publicly available under the **MG Canvas Engine Non-Commercial Software License 1.0**. Individuals and organizations may use, study, modify and redistribute the software for non-commercial purposes under the license terms. Commercial use, paid distribution and paid hosting require prior written permission. You retain your rights to the boards and exports you create. Third-party components retain their own licenses. [Full license](LICENSE) · [Third-party notices](THIRD-PARTY-NOTICES.md)
 
 ## Install the AI diagramming skill
+
+Use the latest Windows release for native project creation, editing, verification, and PNG export. The skill can read `.mgcanvas` boards with Python 3 alone. For changes in a running workbench, connect the local MCP server. [Complete setup and AI workflows (Chinese)](docs/AI-Quickstart.md) · [Skill on skills.sh](https://skills.sh/lingy-mg/mg-canvas-engine/mg-canvas-diagrams)
 
 The [linked schedule example](docs/AI-CLI.md#批量建图与校验) keeps one task in sync across a mind map, a flowchart, a Gantt chart and a calendar. The [visitor guide](skills/mg-canvas-diagrams/examples/field-note.mgcanvas) embeds an illustration and a downloadable attachment in Markdown. See the [operation index](skills/mg-canvas-diagrams/references/operations.md) for more examples.
 
@@ -104,6 +108,10 @@ Daily checks use the basic suite. For a local Windows build, follow the [packagi
 | `npm run clean` | Clears `dist/`, test reports and Python caches. Add `-- --native` to also clear Rust build output and generated Tauri schemas |
 
 Browser checks require Python Playwright and Google Chrome. Screenshots and reports go to `dist/qa/` or the system temporary directory. Keep boards you want to retain outside `dist/`. For an installed copy, run `mgcanvas.exe self-test` and add `--out` to save a sample PNG. [Installed-app self-test](docs/Device-Testing.md#安装版后台自检)
+
+## Support and contributions
+
+Include your app version, operating system, steps to reproduce, and a sample board you can share when reporting a problem. [GitHub Issues](https://github.com/lingy-Mg/MG-Canvas-Engine/issues) · [Development guide](AGENTS.md)
 
 ## Guides and architecture
 

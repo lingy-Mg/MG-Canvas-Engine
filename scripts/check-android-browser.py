@@ -1353,6 +1353,7 @@ def check(browser, width, height, pen_only=False, gestures=False, calendar=False
             expect(menu.get_by_role("menuitem", name="设为无底色", exact=True)).to_be_visible()
             trigger = menu.get_by_role("menuitem", name="图层顺序", exact=True)
             trigger.evaluate("el=>{el.dataset.activations=0; el.addEventListener('click',()=>el.dataset.activations++)}")
+            trigger.scroll_into_view_if_needed()
             trigger.tap()
             expect(submenu.locator("[data-arrange]:visible")).to_have_count(4)
             expect(menu.locator("[data-activations]")).to_have_attribute("data-activations", "1")

@@ -8,6 +8,8 @@
 
 ## 配置连接
 
+第一次用 Codex 或 Claude Code 配置时，按[连接当前工作台](AI-Quickstart.md#连接当前工作台)执行客户端命令。本页提供通用 stdio 配置和工具参数。
+
 安装图个明白后，打开工作台并载入要编辑的画板。在支持本地 MCP stdio 的客户端中加入以下配置，将 `command` 换成实际安装目录中 `mgcanvas.exe` 的绝对路径。示例使用全新安装的默认目录，从 MG Canvas 升级的用户可继续使用原来的 CLI 路径。
 
 ```json

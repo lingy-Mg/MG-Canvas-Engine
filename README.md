@@ -8,9 +8,9 @@ Windows 版可以从[设置里的「自定义界面」](docs/Editing.md#windows-
 
 # ![图个明白 · Map It Out](docs/images/map-it-out.png)
 
-**图个明白**是一款适用于 Windows 和 Android 的无限画布工具。你可以先贴一张便签记下想法，拉出一棵思维导图拆解任务，再把办事顺序连成流程。文字、图片、表格和压感笔迹都可以放在同一张画板上，存成一个能继续编辑的 `.mgcanvas` 文件。
+**图个明白**是一款适用于 Windows、Android 和 macOS 的无限画布工具。你可以先贴一张便签记下想法，拉出一棵思维导图拆解任务，再把办事顺序连成流程。文字、图片、表格和压感笔迹都可以放在同一张画板上，存成一个能继续编辑的 `.mgcanvas` 文件。
 
-[下载 Windows x64 版](https://github.com/lingy-Mg/MG-Canvas-Engine/releases) · [Android 手机和平板](docs/Android.md) · [下载双语示例画板](docs/fixtures/Book-Swap.mgcanvas?raw=true) · [查看使用许可](LICENSE)
+[下载 Windows、Android 和 macOS 版](https://github.com/lingy-Mg/MG-Canvas-Engine/releases/latest) · [AI 安装与使用](docs/AI-Quickstart.md) · [Android 使用指南](docs/Android.md) · [下载示例画板](docs/fixtures/Book-Swap.mgcanvas?raw=true) · [使用许可](LICENSE)
 
 Windows、网页版和安卓平板共用工作台。默认打开**轻量模式**。双击画布写字，拖入或粘贴图片。底栏提供选择、便签、图形、连线、脑图和画笔，安卓平板还可点「多选」拖框选择。左上角的橙色笑脸可以打开最近画板。点右上角「设置」调整外观和语言，或切换到**专业模式**。手机从「菜单 → 设置」进入。
 
@@ -55,6 +55,8 @@ Windows、网页版和安卓平板共用工作台。默认打开**轻量模式**
 
 ## 下载与许可
 
+Android 9 及以上设备请按设备架构选择 ARM64 或 x86_64 安装包。旧版若仅提供通用 APK，可直接使用。Mac 用户可下载通用 DMG（Apple 芯片和 Intel）。Mac 版采用临时签名，未经 Apple 公证，首次打开时系统可能提示无法验证开发者。
+
 在发行页下载 `Map-It-Out-版本-windows-x64-setup.exe`，用同页的 `.sha256` 文件校验。安装包按当前用户安装，包含桌面工作台和 `mgcanvas.exe`。从 0.2.17 起，安装向导、开始菜单和 Windows「已安装的应用」均显示「图个明白 · Map It Out」。从 MG Canvas 升级会沿用原安装目录。[Windows 发行版本](https://github.com/lingy-Mg/MG-Canvas-Engine/releases)
 
 从 0.2.19 起，安装向导会使用电脑上已有的 WebView2，仅在缺失时联网从微软下载。离线电脑可以先安装微软的 Evergreen 独立安装程序，再运行图个明白安装包。[微软 WebView2 下载](https://developer.microsoft.com/microsoft-edge/webview2/#download-section)
@@ -70,6 +72,8 @@ Windows、网页版和安卓平板共用工作台。默认打开**轻量模式**
 
 ## 安装 AI 绘图技能
 
+先按[完整安装指南](docs/AI-Quickstart.md)安装桌面版、Python 3 和技能。只读 `.mgcanvas` 可直接使用技能内的 Python 工具。Windows 桌面版提供完整的制图、编辑、校验、PNG 导出和当前窗口 MCP。
+
 **没有源码也可以画。** 拿到技能包后，将解压出的整个 `mg-canvas-diagrams` 文件夹放进 `~/.agents/skills/`。在 Codex App 新对话里选择 `$mg-canvas-diagrams`，试试这句话。
 
 > 用 $mg-canvas-diagrams 画一张周末出游流程图，依次是乘船、登岛、午餐。
@@ -84,7 +88,7 @@ Windows、网页版和安卓平板共用工作台。默认打开**轻量模式**
 npx skills add lingy-Mg/MG-Canvas-Engine --skill mg-canvas-diagrams -a codex -a claude-code --copy
 ```
 
-从本地克隆安装时，将仓库名换成源码目录路径。在源码根目录可先运行 `npx skills add . --list` 查看技能。也可以将完整的 `skills/mg-canvas-diagrams/` 复制到项目的 `.agents/skills/` 或个人的 `~/.agents/skills/`，保留示例、参考文件及许可。在 Codex 中用 `$mg-canvas-diagrams` 选用。[技能与示例](skills/mg-canvas-diagrams/SKILL.md) · [安装选项与版本固定](https://github.com/vercel-labs/skills/blob/main/docs/commands.md#skills-add)
+从本地克隆安装时，将仓库名换成源码目录路径。在源码根目录可先运行 `npx skills add . --list` 查看技能。也可以将完整的 `skills/mg-canvas-diagrams/` 复制到项目的 `.agents/skills/` 或个人的 `~/.agents/skills/`，保留示例、参考文件及许可。在 Codex 中用 `$mg-canvas-diagrams` 选用，在 Claude Code 中可请助手使用 `mg-canvas-diagrams`。试用时，读取技能自带的 `examples/mixed-layout.mgcanvas` 并展开「上线排期」。[技能与示例](skills/mg-canvas-diagrams/SKILL.md) · [skills.sh 技能页](https://skills.sh/lingy-mg/mg-canvas-engine/mg-canvas-diagrams) · [安装选项与版本固定](https://github.com/vercel-labs/skills/blob/main/docs/commands.md#skills-add)
 
 安装配套的 Windows 桌面工具后，可在其安装目录运行以下命令，在后台将示例渲染为 PNG。将工程路径换成实际下载位置。实时编辑可连接已打开的工作台。[CLI 与 MCP](docs/AI-CLI.md) · [用 Mermaid 创建流程图](docs/AI-Flow-Drawing.md)
 
@@ -127,6 +131,10 @@ React 入口为 `app/main.tsx`。浏览器、CLI 导出和 Tauri 桌面前端共
 | `npm run clean` | 清空 `dist/`、测试报告和 Python 缓存。加 `-- --native` 可一并清理 Rust 构建缓存与 Tauri 生成的 schema |
 
 浏览器检查需要 Python Playwright 和 Google Chrome。测试截图和报告写入 `dist/qa/` 或系统临时目录，长期保存的画板请放在 `dist/` 之外。安装 Windows 版后，可用 `mgcanvas.exe self-test` 后台自检，加 `--out` 保存样例 PNG。[安装版自检](docs/Device-Testing.md#安装版后台自检)
+
+## 反馈与参与
+
+遇到安装或画图问题，可提交应用版本、系统、复现步骤和可公开的最小示例。参与开发前可先查看项目开发指南与架构说明。[GitHub Issues](https://github.com/lingy-Mg/MG-Canvas-Engine/issues) · [开发指南](AGENTS.md)
 
 ## 使用与架构
 

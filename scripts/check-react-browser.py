@@ -4086,6 +4086,7 @@ def verify_desktop_bridge(context, url):
     # delay, at which point this bridge deliberately holds the next disk write.
     expect(page.locator("#status")).to_contain_text("已自动保存恢复文件")
     checkpoint = page.evaluate("desktopTestFiles.checkpoints.findLast(item => item.fileId === 'original-file' && item.encoded)")
+    assert checkpoint, "The project did not write a full recovery checkpoint."
     downloads = []
     page.on("download", lambda download: downloads.append(download.suggested_filename))
     page.evaluate("desktopTestFiles.cancelNextExport = true")
@@ -4124,7 +4125,8 @@ def verify_desktop_bridge(context, url):
     assert html.startswith("<!doctype html>") and expected["assets"]["asset-1"] in html
     assert not downloads, downloads
     assert latest_revision == read()["revision"]
-    assert checkpoint["fileId"] == "original-file" and project_payload(checkpoint["encoded"])["document"] == latest["document"]
+    recovered = project_payload(checkpoint["encoded"])
+    assert recovered["document"] == latest["document"] and recovered["assets"] == latest["assets"]
     page.evaluate("bytes => localStorage.setItem('mg-canvas-engine:m1:board', bytes)", encoded)
     page.reload()
     assert not project_payload(invoke("snapshot")["encoded"])["document"]["order"]

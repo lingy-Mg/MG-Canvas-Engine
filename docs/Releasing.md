@@ -122,7 +122,7 @@ gh release view vX.Y.Z --repo lingy-Mg/MG-Canvas-Engine --json body,assets,url
 
 ## Windows 验收
 
-GitHub Actions 在普通分支推送和 PR 上执行 Windows 只读构建与验收。正式标签推送和在该标签上的手动重跑也会执行这些检查。工作流通过 `npm run verify` 进行基础检查，另外执行桌面资源与界面检查、Rust release 单元测试和 `npm run desktop:build`，再对生成的安装包运行 `scripts/check-installed-desktop.ps1`。安装日志可从对应 Actions 运行下载。[GitHub Actions 事件与手动运行](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_dispatch)
+GitHub Actions 在普通分支推送和 PR 上执行 Windows 只读构建与验收。正式标签推送和在该标签上的手动重跑也会执行这些检查。工作流通过 `npm run verify` 进行基础检查，另外执行桌面资源与界面检查、Rust release 单元测试和 `npm run desktop:build`，再对生成的安装包运行 `scripts/check-installed-desktop.ps1`。安装版验收会按[AI 使用指南](AI-Quickstart.md)创建脑图与流程图，检查分支、备注、文件校验和 PNG 导出，并用 MCP 读取工作台。安装日志和示例文件可从对应 Actions 运行下载。[GitHub Actions 事件与手动运行](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_dispatch)
 
 ## 更新 Rust 依赖许可清单
 

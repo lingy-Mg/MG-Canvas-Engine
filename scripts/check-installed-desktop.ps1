@@ -241,6 +241,10 @@ try {
   Assert-Png $filePng $file
   Write-Host "PASS: standalone project PNG rendered without a workbench ($($file.width)x$($file.height))."
 
+  $aiEvidence = Join-Path $evidence 'ai-workflow'
+  python -B (Join-Path $PSScriptRoot 'check-installed-ai.py') --install-dir $installDir --evidence $aiEvidence
+  Assert-Canvas ($LASTEXITCODE -eq 0) 'Installed AI workflow failed.'
+
   # Without a pre-existing default, omit the class to exercise the same lookup as double-click.
   $shellClass = if (!$testDefault) { $progId }
   $coldHandle = [MgCanvasShell]::Open($coldFile, $shellClass)
@@ -256,6 +260,24 @@ try {
   }
   $tools = Invoke-Canvas -Arguments @('tools')
   Assert-Canvas ($tools.tools.name -contains 'canvas_edit' -and $tools.tools.name -contains 'canvas_history') 'CLI tool discovery is incomplete.'
+  $mcpRequests = @(
+    @{jsonrpc='2.0'; id=1; method='initialize'; params=@{
+      protocolVersion='2025-06-18'; capabilities=@{}; clientInfo=@{name='installed-smoke'; version='1'}
+    }}
+    @{jsonrpc='2.0'; method='notifications/initialized'}
+    @{jsonrpc='2.0'; id=2; method='tools/list'}
+    @{jsonrpc='2.0'; id=3; method='tools/call'; params=@{name='canvas_read'; arguments=@{ids=@('flow-submit')}}}
+  )
+  $mcpLines = @($mcpRequests | ForEach-Object { ConvertTo-Json -InputObject $_ -Depth 10 -Compress })
+  $mcpOutput = @($mcpLines | & $cli mcp --stdio)
+  Assert-Canvas ($LASTEXITCODE -eq 0 -and $mcpOutput.Count -eq 3) 'Installed MCP did not return the three requested replies.'
+  $mcp = @($mcpOutput | ForEach-Object { ConvertFrom-Json -InputObject $_ -AsHashtable })
+  Assert-Canvas ((($mcp.id) -join ',') -eq '1,2,3' -and
+    $mcp[0].result.protocolVersion -eq '2025-06-18' -and
+    $mcp[1].result.tools.name -contains 'canvas_draw_flow' -and
+    $mcp[2].result.structuredContent.objects[0].id -eq 'flow-submit') 'Installed MCP did not discover the tools or read the active project.'
+  Write-Host 'PASS: installed MCP initialized, listed the tools and read the open board.'
+
   $invalidFile = Join-Path $scratch '无效 工程.mgcanvas'
   '{}' | Set-Content -LiteralPath $invalidFile -Encoding utf8
   $invalid = Invoke-Canvas -Arguments @('open', $invalidFile) -AllowFailure

@@ -16,6 +16,8 @@
 | 调试网页、对照同版源码与工具 | [Node CLI 和授权页面](AI-Sessions.md) | `--file` 用磁盘修订，`--session` 写授权页面，`save` 再保存 |
 | 直接生成可编辑的纯 JSON | [易读 v3](Project-Format.md#易读-json-工程) · [图文卡样例](../skills/mg-canvas-diagrams/examples/field-note.mgcanvas) | 新文件交工作台打开。已有工程优先使用受校验批次 |
 
+首次安装、聊天提示词和完整流程见[安装和使用 AI 绘图](AI-Quickstart.md)。本页提供磁盘工具、实时工作台和源码 CLI 的命令参考。
+
 在 Windows 工作台中，点顶部「文件」，再点左侧「AI」，可查看技能安装、试用提示词和本机 MCP 说明，并复制命令或指南链接。
 
 ## Python 与原生 CLI

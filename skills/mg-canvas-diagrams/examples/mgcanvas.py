@@ -538,16 +538,27 @@ def main():
             elif args.id:
                 report = invoke([*engine,"inspect","--file",args.file,"--id",args.id])
                 report["objects"] = [{"id":args.id,"object":report.pop("data")}]
-            elif context:
-                command = [*engine,"context","--file",args.file,"--limit",args.limit,"--offset",args.offset]
-                for key, value in context.items():
-                    command.extend(["--" + key, value])
-                report = invoke(command)
             else:
-                command = [*engine, "outline", "--file", args.file, "--ids", "true"]
-                for key, value in options.items():
-                    command.extend(["--" + key, str(value)])
-                report = invoke(command)
+                commands = capabilities(engine, native)["commands"]
+                if context:
+                    if "context" not in commands:
+                        raise ValueError("此 Node CLI 不支持上下文搜索。请用 read 查目录和备注，或通过 --cli 指定新版工具。")
+                    command = [*engine,"context","--file",args.file,"--limit",args.limit,"--offset",args.offset]
+                    for key, value in context.items():
+                        command.extend(["--" + key, value])
+                    report = invoke(command)
+                elif "outline" in commands:
+                    command = [*engine, "outline", "--file", args.file, "--ids", "true"]
+                    for key, value in options.items():
+                        command.extend(["--" + key, str(value)])
+                    report = invoke(command)
+                else:
+                    if args.branch or args.offset or args.limit != 80:
+                        raise ValueError("此 Node CLI 不支持分支分页。请用 read 查大纲，或通过 --cli 指定新版工具。")
+                    command = [*engine, "inspect", "--file", args.file]
+                    if args.map:
+                        command.extend(["--map", args.map])
+                    report = invoke(command)
             if args.rev and args.rev != report["revision"]:
                 print(json.dumps({"ok":False,"code":"STALE","message":"Read the first page again."}), file=sys.stderr)
                 return 3
