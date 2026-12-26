@@ -131,6 +131,14 @@ test("each supported appearance belongs to one component, and each component has
   assert.deepEqual(find("邮箱"),["单行输入"]);
   assert.deepEqual(find("单行输入"),["单行输入"]);
   assert.deepEqual(find("仪表盘"),["进度条"]);
+  const text=families.find(f=>f.label==="单行输入")!;
+  const a={...text.entry,label:"备用邮箱",variant:"email-backup"};
+  const b={...text.entry,label:"邮箱",variant:"email"};
+  const variants={...text,modes:[{name:"内部",entries:[a]},{name:"外部",entries:[b]}]};
+  assert.equal(matchFamily(variants," EMAIL "),b);
+  assert.equal(matchFamily(variants,"邮箱"),b);
+  assert.equal(matchFamily(variants,"邮"),a);
+  assert.equal(matchFamily(variants,"输入备用"),a);
   assert.deepEqual(find("共享变量"),[]);
   assert.deepEqual(find("variable"),[]);
   assert.deepEqual(find("甘特"),[]);

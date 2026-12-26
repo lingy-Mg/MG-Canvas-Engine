@@ -224,6 +224,9 @@ def verify_narrow(page):
 def verify_submenus(page):
     page.bring_to_front()
     page.set_viewport_size({"width": 400, "height": 420})
+    # The previous check leaves a wide viewport. Wait until the resize
+    # observer has actually moved tools before choosing the menu branch.
+    expect(zone(page, "center").locator(".layout-more")).to_be_visible()
     more = zone(page, "menuLeft").locator(".layout-more")
     menu = item(zone(page, "menuLeft"), "arrange")
     in_overflow = not menu.is_visible()

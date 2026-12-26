@@ -2799,8 +2799,15 @@ function displayFrame(timestamp:number,firstFrame=false){
     const groups=motion.active?motion.drawList(visible,id=>projector.paintOrder(id)):visible;
     const displayed=timers?.paint(groups)??groups;
     timers?.place(camera,!editor.busy&&!space&&!flow.mode&&!inkArmed&&!textOverlay.active&&!textArmed&&!mind.armed&&!paths.mode&&editor.tool==="select");
-    if(!partialAnimation)webPages.place(webPages.mounted&&(content||damage)?visibleScene(selected):displayed,camera,width,height,
-      !editor.busy&&!flow.mode&&!inkArmed&&!textOverlay.active&&!textArmed&&!mind.armed&&editor.tool!=="hand");
+    if(!partialAnimation){
+      // During a cached pan the ordered projection stays fixed. Drag, erase
+      // and other previews still need the live, filtered scene for occlusion.
+      const cachedWeb=webPages.mounted&&content&&simpleContent&&!scenePatch.size&&!editor.preview;
+      const groups=cachedWeb?projector.all():webPages.mounted&&(content||damage)?visibleScene(selected):displayed;
+      webPages.place(groups,camera,width,height,
+        !editor.busy&&!flow.mode&&!inkArmed&&!textOverlay.active&&!textArmed&&!mind.armed&&editor.tool!=="hand",
+        cachedWeb?selected:undefined);
+    }
     // Defer opening readers until motion stops, including a pan from a blank area.
     if(moving&&!content&&!movingFiles)movingFiles=filesOnCanvas.hasVisible(visible,fileView,camera.zoom*ratio);
     const zooming=moving&&zoomMotion.active&&!content&&simpleContent&&!scenePatch.size;

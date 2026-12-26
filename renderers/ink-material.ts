@@ -103,19 +103,30 @@ export function inkRibbons(points:readonly InkPoint[],nib:InkNib,path:Pick<Canva
     }
     return {x:p.x-ox,y:p.y-oy,dx:p.radius*nx,dy:p.radius*ny,arc,load:Math.min(1,p.radius*1.8/nib.baseWidth)};
   });
+  // Each pair of edges shares one load and bend sample. Keep only the
+  // return distance and replay it in reverse to preserve the closed path.
+  const back=brush?new Float64Array(frames.length):undefined;
   for(const [offset,spread] of brush?tufts:edges){
     // Vary the spacing and the pigment independently as the hairs splay,
     // run dry or bunch back together. Arc length keeps this stable on replay.
-    const side=(i:number,edge:number)=>{
-      const f=frames[i],phase=offset*23;
-      const bend=brush?Math.sin(f.arc*2.7+phase)*.68+Math.cos(f.arc*5.6-phase)*.32:0;
-      const load=brush ? .38+.58*f.load+.4*Math.cos(f.arc*3.1+phase)+.26*Math.sin(f.arc*9.3-phase) : 1;
-      const d=Math.max(-1,Math.min(1,offset+.045*bend+edge*spread*Math.max(0,load)));
+    const phase=offset*23;
+    for(let i=0;i<frames.length;i++){
+      const f=frames[i];
+      let d=offset+spread;
+      if(back){
+        const bend=Math.sin(f.arc*2.7+phase)*.68+Math.cos(f.arc*5.6-phase)*.32;
+        const load=.38+.58*f.load+.4*Math.cos(f.arc*3.1+phase)+.26*Math.sin(f.arc*9.3-phase);
+        const center=offset+.045*bend,half=spread*Math.max(0,load);
+        d=Math.max(-1,Math.min(1,center+half));
+        back[i]=Math.max(-1,Math.min(1,center-half));
+      }
       const x=f.x+f.dx*d,y=f.y+f.dy*d;
-      if(!i&&edge===1)path.moveTo(x,y);else path.lineTo(x,y);
-    };
-    for(let i=0;i<frames.length;i++)side(i,1);
-    for(let i=frames.length-1;i>=0;i--)side(i,-1);
+      if(!i)path.moveTo(x,y);else path.lineTo(x,y);
+    }
+    for(let i=frames.length-1;i>=0;i--){
+      const f=frames[i],d=back?back[i]:offset-spread;
+      path.lineTo(f.x+f.dx*d,f.y+f.dy*d);
+    }
     path.closePath();
   }
   return brush ? .86 : .32;

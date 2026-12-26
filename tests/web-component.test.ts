@@ -13,6 +13,20 @@ import {encodeProject} from "../platform/project.ts";
 import {encodeProjectArchive,readProjectInput} from "../platform/project-archive.ts";
 import {moduleSource,projectPath,projectURL} from "../platform/web-site.ts";
 import {EditorSession} from "../session/editor.ts";
+import {webCovered} from "../app/web-layer.ts";
+import type {DrawGroup} from "../scene/board.ts";
+
+test("cached Web views use the same paint order, viewport padding and forced inclusions as normal painting",()=>{
+  const rect=(x:number,w:number)=>({min:{x,y:0},max:{x:x+w,y:200}});
+  const group=(id:string,x:number,w:number):DrawGroup=>({id,bounds:rect(x,w),picks:[],items:[]});
+  const layer=[group("behind",25,100),group("web",0,800),group("touching",800,100),group("cover",730,40)];
+  assert.equal(webCovered(layer,1),true);
+  assert.equal(webCovered(layer,1,rect(-32,700)),false);
+  assert.equal(webCovered(layer,1,rect(-32,700),["cover"]),true);
+  assert.equal(webCovered(layer,1,rect(730,20)),true);
+  assert.equal(webCovered(layer.slice(0,3),1),false);
+  assert.equal(webCovered(layer,3),false);
+});
 
 const at={x:0,y:0},camera={offset:at,zoom:1};
 const file=(path:string,text:string)=>({path,bytes:new TextEncoder().encode(text)});

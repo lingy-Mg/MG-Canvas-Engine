@@ -15,6 +15,11 @@ const groups=():StickerEdit[]=>[{kind:"addGroup",id:"a",name:"  周例会 "},{ki
 
 test("stickers include distinct office and study phrases with optional labels",async()=>{
   const words=builtInStickers(true),plain=builtInStickers(false);
+  const again=builtInStickers(true);
+  words.forEach(({sticker,group},i)=>{
+    assert.equal(again[i].sticker.preview,sticker.preview);
+    assert.equal(plain[i].sticker.preview===sticker.preview,group==="faces");
+  });
   assert.equal(new Set(presetIds).size,28);
   assert.deepEqual(words.filter(p=>p.group==="office").map(p=>p.sticker.name),
     ["收到","待确认","进行中","已完成","请修改","卡住了","快到期","辛苦了"]);

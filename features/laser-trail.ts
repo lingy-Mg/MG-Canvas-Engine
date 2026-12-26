@@ -17,18 +17,20 @@ export class LaserTail {
       this.distance+=length;
     }
     const fading:LaserSegment[]=[];
-    while(this.segments.length&&this.distance>LASER_HOLD_PX){
-      const first=this.segments[0],excess=this.distance-LASER_HOLD_PX;
+    let consumed=0;
+    while(consumed<this.segments.length&&this.distance>LASER_HOLD_PX){
+      const first=this.segments[consumed],excess=this.distance-LASER_HOLD_PX;
       if(first.length<=excess){
-        fading.push(first);this.distance-=first.length;this.segments.shift();
+        fading.push(first);this.distance-=first.length;consumed++;
       }else{
         const {from,to,length}=first,t=excess/length;
         const cut={x:from.x+(to.x-from.x)*t,y:from.y+(to.y-from.y)*t};
         fading.push({from,to:cut,length:excess});
-        this.segments[0]={from:cut,to,length:length-excess};
+        this.segments[consumed]={from:cut,to,length:length-excess};
         this.distance=LASER_HOLD_PX;
       }
     }
+    if(consumed)this.segments.splice(0,consumed);
     return fading;
   }
 }

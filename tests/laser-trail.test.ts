@@ -22,6 +22,17 @@ test("keep the last 72 CSS pixels along the curve, including a cut inside a spar
   }
 });
 
+test("a coalesced laser burst releases the entire prefix and only splits the boundary sample",()=>{
+  const points=Array.from({length:4097},(_,i)=>pt(i*5));
+  const tail=new LaserTail(),fading=tail.append(points,1);
+  assert.equal(fading.length,4082);
+  assert.equal(fading.at(-1)?.length,3);
+  assert.equal(tail.held.length,15);
+  assert.deepEqual(fading.at(-1)?.to,tail.held[0].from);
+  assert.equal(tail.held.reduce((sum,s)=>sum+s.length,0),LASER_HOLD_PX);
+  assert.deepEqual(tail.held.at(-1)?.to,points.at(-1));
+});
+
 test("laser gestures have no ink draft or commit and resume after a pan without bridging the gap",()=>{
   const input=new InkInput(),mouse={...touch(2),device:"mouse" as const,at:pt(20)};
   assert.deepEqual(input.down({...touch(1),device:"pen"},options),[{kind:"laser-start"}]);

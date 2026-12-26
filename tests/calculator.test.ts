@@ -5,7 +5,7 @@ import {validCardStyle} from "../core/card.ts";
 import {isCard,type BoardObject} from "../core/document.ts";
 import {calculate,calculatedTSV,calculationMessage,calculationTarget,formatCalculationLine} from "../features/calculator.ts";
 import {cardLayout,cardOffsetAt,cardTitle,fittedCard,newCard} from "../features/card-content.ts";
-import {calculatorMetrics,calculatorResult} from "../features/calculator-layout.ts";
+import {calculatorLayout,calculatorMetrics,calculatorResult} from "../features/calculator-layout.ts";
 import {captureClipboard,decodeClipboard,encodeClipboard,pasteClipboard} from "../features/clipboard.ts";
 import {AssetVault} from "../features/image-assets.ts";
 import {decodeProject,encodeProject} from "../platform/project.ts";
@@ -20,6 +20,25 @@ const fewer=budget.replace("30","24");
 const incomplete=fewer.replace("场地费 = 800\n","\n场地费 = 800 × 折扣");
 const fixed=incomplete.replace("\n\n","\n折扣 = 0.9\n");
 const results=(source:string)=>calculate(source).filter(line=>line.result).map(line=>line.result);
+
+test("editing a long calculator remeasures changed rows and keeps paper and narrow editor offsets identical to cold layout",()=>{
+  let reads=0;
+  const context=(scale:number)=>({font:"",measureText(s:string){reads++;return {width:s.length*scale};}} as CanvasRenderingContext2D);
+  const ctx=context(13),content={kind:"calculator",fontSize:22} as const;
+  const middle=Array.from({length:250},(_,i)=>"项目"+i+" = "+i+" × 3 + 25").join("\n");
+  const sources=["价 = 3","价 = 30","价 = 0","价 = 2 +","价 = 1 + 2 + 3 + 4 + 5 + 6 + 7 + 8","新价 = 21","价 = 9"]
+    .map(first=>[first,"金额 = 33 ÷ 价",middle,"合计 = 金额 + 项目0","合计 ÷ 3"].join("\n"));
+  for(const [i,label] of sources.entries())for(const width of [660,340]){
+    const item={label,width,content};
+    reads=0;
+    const hot=calculatorLayout(item,ctx);
+    if(i===1)assert(reads<100,"unrelated rows were remeasured");
+    assert.deepEqual(hot,calculatorLayout({...item,content:{...content}},ctx));
+    assert.equal(hot,calculatorLayout(item,ctx));
+  }
+  const item={label:sources.at(-1)!,width:660,content},other=context(18);
+  assert.deepEqual(calculatorLayout(item,other),calculatorLayout({...item,content:{...content}},other));
+});
 
 test("calculator evaluates rows in order with local Chinese and English names, operators and full precision",()=>{
   assert.deepEqual(results("人数＝3\nfee_1 = 2.5 # 元\n(人数 + 1) × fee_1\n-2 + +3 * 4 / (1 + 1)\n# 空行\n\n10 ÷ 3"),["10","4","3.33"]);

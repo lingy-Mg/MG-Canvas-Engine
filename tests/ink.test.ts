@@ -4,12 +4,33 @@ import {
   FIXED_INK_PRESSURE,InkAccumulator,inkBounds,inkPoints,inkRadius,inkSegmentHull,hitInk,
   normalizeInkPressure,validInkGeometry,inkVersions,nibScale,
 } from "../features/ink.ts";
-import {pigment} from "../renderers/ink-material.ts";
+import {inkRibbons,pigment} from "../renderers/ink-material.ts";
 import type { InkDevice } from "../features/ink.ts";
 import { InkInput } from "../features/ink-input.ts";
 import {linearPressure,mapInkPressure,movePressurePoint,validPressureCurve,type InkPressureCurve} from "../features/ink-pressure.ts";
 import {defaultPressure,parsePressureSettings,selectedCurve} from "../app/ink-pressure.ts";
 import type { InkAction,InkPointer } from "../features/ink-input.ts";
+
+test("brush and marker ribbon edges close in reverse sample order with stable tip spacing",()=>{
+  const points=Array.from({length:16},(_,i)=>({x:100+i,y:40,radius:2}));
+  for(const version of [inkVersions.marker,inkVersions.brush]){
+    const paths:number[][]=[];
+    const opacity=inkRibbons(points,{brushVersion:version,baseWidth:4},{
+      moveTo(x,y){paths.push([x,y]);},
+      lineTo(x,y){paths.at(-1)!.push(x,y);},
+      closePath(){assert.equal(paths.at(-1)!.length,64);}
+    },100,40);
+    const brush=version===inkVersions.brush;
+    assert.equal(opacity,brush?.86:.32);
+    assert.equal(paths.length,brush?12:2);
+    for(const path of paths)for(let i=0;i<16;i++){
+      const back=62-i*2;
+      assert.equal(path[i*2],i);assert.equal(path[back],i);
+      assert(path[i*2+1]>=path[back+1]&&path[i*2+1]<=2&&path[back+1]>=-2);
+      if(!brush)assert(Math.abs(path[i*2+1]-path[back+1]-.28)<1e-10);
+    }
+  }
+});
 const pt=(x:number,y=0)=>({x,y});
 const opts={brush:{color:"#223344",baseWidth:10},camera:{offset:pt(0),zoom:1},fingerInk:false};
 const finger={...opts,fingerInk:true};

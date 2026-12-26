@@ -1,4 +1,4 @@
-import {useEffect,useLayoutEffect,useMemo,useRef,useState} from "react";
+import {memo,useCallback,useEffect,useLayoutEffect,useMemo,useRef,useState} from "react";
 import {allocateId} from "../../core/id.ts";
 import {emptyStickers,StickerEditError,stickerSets,ungroupedStickers,type StickerSet} from "../../features/sticker-library.ts";
 import {loadStickers,saveStickers} from "../../platform/sticker-store.ts";
@@ -27,10 +27,10 @@ export function StickerPanel(){
   return view?<Picker view={view}/>:null;
 }
 
-function Tile({item,view,favorite,more}:{item:Sticker;view:StickerView;favorite:boolean;more:()=>void}){
+const Tile=memo(function Tile({item,tool,favorite,showMore}:{item:Sticker;tool:StickerView["tool"];favorite:boolean;showMore:(item:Sticker)=>void}){
   const press=useRef<{id:number;x:number;y:number;at:number;dragging:boolean}|undefined>(undefined);
   const skip=useRef(false);
-  const {tool}=view;
+  const more=()=>showMore(item);
   return <div className="st-tile" data-sticker={item.id} onContextMenu={e=>{e.preventDefault();skip.current=true;more();}}>
     <button type="button" className="st-card" aria-label={item.name} title={item.name}
       onPointerDown={e=>{
@@ -60,7 +60,7 @@ function Tile({item,view,favorite,more}:{item:Sticker;view:StickerView;favorite:
     {favorite&&<span className="st-fav"><Icon name="sticker-starred"/></span>}
     <button type="button" className="st-icon st-more" aria-label={item.name+" · "+tr("更多")} onClick={more}><Icon name="more"/></button>
   </div>;
-}
+});
 
 function Picker({view}:{view:StickerView}){
   const {tool,armed,repeat}=view;
@@ -73,8 +73,14 @@ function Picker({view}:{view:StickerView}){
   const [selected,select]=useState<Sticker>(),[busy,setBusy]=useState(false),[error,setError]=useState("");
   const locale=language(),presets=useMemo(()=>builtInStickers(words),[words,locale]);
   const items=useMemo(()=>new Map<string,Sticker>([...presets.map(p=>p.sticker),...library.uploads].map(s=>[s.id,s])),[presets,library.uploads]);
+  const categories=useMemo(()=>new Map<string,StickerSet>(presets.map(p=>[p.sticker.id,p.group])),[presets]);
+  const favorites=useMemo(()=>new Set(library.favorites),[library.favorites]);
+  const showMore=useCallback((item:Sticker)=>{select(item);setError("");setDialog("quick");},[]);
+  const grid=useRef<HTMLDivElement>(null);
   const current=library.groups.find(g=>g.id===group);
   const scope=current?.id??(group==="ungrouped"?group:"");
+  const search=query.trim().toLowerCase();
+  useLayoutEffect(()=>{if(grid.current)grid.current.scrollTop=0;},[search,tab,scope]);
   useEffect(()=>{
     try{localStorage.setItem(preference,JSON.stringify({tab,group,words}));}catch{/* Session only. */}
   },[tab,group,words]);
@@ -143,14 +149,13 @@ function Picker({view}:{view:StickerView}){
     <button type="button" className="st-flat" onClick={()=>tool.close()}><Icon name="check"/>{tr("完成")}</button>
   </div>;
   const labels={recent:tr("最近"),favorites:tr("收藏"),faces:tr("表情"),office:tr("办公"),study:tr("学习"),mine:tr("我的")};
-  const search=query.trim().toLowerCase(),match=(s:string)=>s.toLowerCase().includes(search);
+  const match=(s:string)=>s.toLowerCase().includes(search);
   const matchingGroups=search?new Set(library.groups.filter(g=>match(g.name)).flatMap(g=>g.items)):undefined;
   const ids=search?[...items.values()].filter(s=>match(s.name)||match(s.keywords??"")||matchingGroups?.has(s.id)||
-    presets.some(p=>p.sticker===s&&match(labels[p.group]))).map(s=>s.id):
+    categories.has(s.id)&&match(labels[categories.get(s.id)!])).map(s=>s.id):
     tab==="mine"?current?.items??(scope?ungroupedStickers(library):library.uploads.map(s=>s.id)):
     tab==="recent"||tab==="favorites"?library[tab]:stickerSets[tab];
-  const favorites=new Set(library.favorites);
-  const phrases=presets.filter(p=>p.group!=="faces").some(p=>ids.some(id=>id===p.sticker.id));
+  const phrases=ids.some(id=>categories.has(id)&&categories.get(id)!=="faces");
   const empty=search?tr("没有找到贴画"):tab==="favorites"?tr("长按或右键点贴画即可收藏"):
     tab==="recent"?tr("用过的贴画会显示在这里"):tr("还没有贴画");
   return <>
@@ -182,10 +187,10 @@ function Picker({view}:{view:StickerView}){
         <button className="st-flat" type="button" onClick={()=>open("new")}><Icon name="plus"/>{tr("新建分组")}</button>
       </div>}
       {error&&!dialog&&<p className="st-error" role="alert">{error}</p>}
-      <div className="st-grid" key={search+"."+tab+"."+scope}>
+      <div className="st-grid" ref={grid}>
         {ids.map(id=>{
           const item=items.get(id);
-          return item&&<Tile key={id} item={item} view={view} favorite={favorites.has(id)} more={()=>{select(item);open("quick");}}/>;
+          return item&&<Tile key={id} item={item} tool={tool} favorite={favorites.has(id)} showMore={showMore}/>;
         })}
         {!ids.length&&<div className="st-empty">{empty}
           {!search&&tab==="mine"&&<button className="st-flat" type="button" onClick={()=>open("upload")}><Icon name="upload"/>{tr("上传贴画")}</button>}

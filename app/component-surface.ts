@@ -18,6 +18,10 @@ import {componentPanel,type ComponentActions} from "./component-panel.ts";
 import {drawFace} from "./component-face.ts";
 import {componentGestures} from "./component-gestures.ts";
 
+function setHidden(node:HTMLElement,hidden:boolean){
+  if(node.hidden!==hidden)node.hidden=hidden;
+}
+
 function findControl(family:Family,needle:string){
   const match=matchFamily(family,needle);
   if(match||language()!=="en")return match;
@@ -60,7 +64,7 @@ export function componentSurface(host:Host,actions:ComponentActions){
     delete view.dataset.componentPick;
     ghost.hidden=message.hidden=true;
     layer.inert=!host.ready();
-    for(const b of view.querySelectorAll(".mc-strip button,.mc-control-entry"))b.setAttribute("aria-pressed","false");
+    for(const b of view.querySelectorAll('.mc-strip button[aria-pressed="true"],.mc-control-entry[aria-pressed="true"]'))b.setAttribute("aria-pressed","false");
   }
   const unsubscribeMode=host.workspaceMode.subscribe(()=>{if(!canAuthor()){cancel();panel.hide();}});
   signal.addEventListener("abort",unsubscribeMode,{once:true});
@@ -128,12 +132,14 @@ export function componentSurface(host:Host,actions:ComponentActions){
       const {button,family,hint}=card;
       const match=needle?card.find(needle):
         (group==="常用"?family.common:family.entry.category===group)?family.entry:undefined;
-      button.hidden=!match;
+      setHidden(button,!match);
       if(!match)continue;
       count++;card.entry=match;
       const detail=match!==family.entry?optionLabel(match.label):"";
-      hint.textContent=detail;hint.hidden=!detail;
-      button.title=optionLabel(family.label)+(detail?" · "+detail:"");
+      if(hint.textContent!==detail)hint.textContent=detail;
+      setHidden(hint,!detail);
+      const title=optionLabel(family.label)+(detail?" · "+detail:"");
+      if(button.title!==title)button.title=title;
     }
     counter.textContent=count+tr(" 项");empty.hidden=!!count;strip.scrollLeft=0;
     updateArrows();
@@ -231,15 +237,23 @@ export function componentSurface(host:Host,actions:ComponentActions){
       section.append(b);enableDrag(b,begin,container.parentElement!);
       return (q:string)=>{
         const match=q?card.find(q):family.entry;
-        b.hidden=!match;
-        if(match){entry=match;b.title=optionLabel(family.label)+(match!==family.entry?" · "+optionLabel(match.label):"");}
+        setHidden(b,!match);
+        if(!match)return;
+        entry=match;
+        const title=optionLabel(family.label)+(match!==family.entry?" · "+optionLabel(match.label):"");
+        if(b.title!==title)b.title=title;
+        return section;
       };
     });
     function filterLeft(){
-      cancel();
-      for(const filter of entries)filter(find.value.trim().toLowerCase());
-      for(const s of sections.values())s.hidden=!s.querySelector(".mc-control-entry:not([hidden])");
-      none.hidden=!!result.querySelector(".mc-control-entry:not([hidden])");
+      if(pending)cancel();
+      const query=find.value.trim().toLowerCase(),matches=new Set<HTMLElement>();
+      for(const filter of entries){
+        const section=filter(query);
+        if(section)matches.add(section);
+      }
+      for(const s of sections.values())setHidden(s,!matches.has(s));
+      setHidden(none,!!matches.size);
       result.scrollTop=0;
     };
     find.oninput=filterLeft;
@@ -348,7 +362,7 @@ export function componentSurface(host:Host,actions:ComponentActions){
     if(event.button!==0||!event.isPrimary){cancel();return;}
     place(local(event));
   },opts);
-  canvas.addEventListener("pointermove",ev=>preview(local(ev)),{signal});
+  canvas.addEventListener("pointermove",ev=>{if(pending)preview(local(ev));},{signal});
   canvas.addEventListener("pointerleave",()=>{ghost.hidden=true;},{signal});
   canvas.addEventListener("pointercancel",cancel,{signal});
   layer.addEventListener("input",event=>{
@@ -367,24 +381,49 @@ export function componentSurface(host:Host,actions:ComponentActions){
     return !!(c.target&&changed(c.target)||c.aliases&&Object.values(c.aliases).some(changed));
   }
   let moving:typeof e.dragTranslation,movers=new Set<string>();
+  let near:{left:number;right:number;top:number;bottom:number;ids:string[]}|undefined;
+  let selection:readonly string[]=[],selected:Set<string>|undefined;
+  // Retain a margin around the viewport for ordinary pan/zoom. Membership,
+  // rotations, scope and the exact screen edges are still checked in sync.
+  function candidates(width:number,height:number){
+    if(controls.size<=192||e.preview||moving)return controls;
+    const a=screenToWorld({x:0,y:0},e.camera),b=screenToWorld({x:width,y:height},e.camera);
+    if(near&&a.x>=near.left&&a.y>=near.top&&b.x<=near.right&&b.y<=near.bottom)return near.ids;
+    const dx=(b.x-a.x)/2,dy=(b.y-a.y)/2;
+    const left=a.x-dx,right=b.x+dx,top=a.y-dy,bottom=b.y+dy,ids:string[]=[];
+    for(const id of controls){
+      const item=e.doc.objects[id];
+      if(!isComponent(item))continue;
+      const {at,width:w,height:h,rotation}=item;
+      if(rotation||at.x<=right&&at.y<=bottom&&at.x+w>=left&&at.y+h>=top)ids.push(id);
+    }
+    near={left,right,top,bottom,ids};
+    return ids;
+  }
   function sync(){
     frame=0;
-    layer.inert=!!pending||!host.ready();
+    const inert=!!pending||!host.ready();
+    if(layer.inert!==inert)layer.inert=inert;
     // Follow the drag in DOM without materializing the large-selection preview.
     const drag=e.dragTranslation;
     if(drag?.plan!==moving?.plan)movers=new Set(drag?.plan.movers.map(item=>item.id));
     moving=drag;
-    const camera=e.camera,z=camera.zoom,w=canvas.clientWidth,h=canvas.clientHeight;
+    const camera=e.camera,z=camera.zoom;
     const faces=new Set<string>();
     // Keep actual faces in a fit-to-window overview of a form or style sheet.
     // A dense dashboard still switches to the lighter canvas pass before zooming out.
-    const showFaces=z>=.35||(z>=.15&&controls.size<=192);
-    if(showFaces)for(const id of controls){
+    const showFaces=controls.size&&(z>=.35||(z>=.15&&controls.size<=192));
+    const w=showFaces?canvas.clientWidth:0,h=showFaces?canvas.clientHeight:0;
+    if(selection!==e.selectedIds){
+      selection=e.selectedIds;
+      selected=selection.length>32?new Set(selection):undefined;
+    }
+    if(showFaces)for(const id of candidates(w,h)){
       const item=e.doc.objects[id];
       if(!isComponent(item)||!e.isInEditingScope(id)||e.isHidden(id)||host.covered(id))continue;
       const preview=drag?undefined:e.preview?.objects.get(id);
       const box=isComponent(preview)?preview:item;
-      const {width,height,rotation}=box,origin=localToWorld({x:0,y:0},box);
+      const {width,height,rotation}=box,origin=rotation?localToWorld({x:0,y:0},box):box.at;
       const at=worldToScreen(drag&&movers.has(id)?{x:origin.x+drag.delta.x,y:origin.y+drag.delta.y}:origin,camera);
       const radius=rotation?Math.hypot(width,height)*z:0;
       if(at.x-radius>w||at.y-radius>h||at.x+width*z+radius<0||at.y+height*z+radius<0)continue;
@@ -400,7 +439,7 @@ export function componentSurface(host:Host,actions:ComponentActions){
         const edit=()=>{if(enabled&&canAuthor()&&!e.isLocked(id)){e.select(id);panel.show(item,true);}};
         drawFace(node,item,host,faceActions,edit);cell.item=item;
       }
-      node.classList.toggle("selected",e.selectedIds.includes(id));
+      node.classList.toggle("selected",selected?.has(id)??selection.includes(id));
       Object.assign(node.style,{width:width+"px",height:height+"px",transform:"translate("+at.x+"px,"+at.y+"px) rotate("+rotation+"rad) scale("+z+")"});
     }
     for(const [id,{node}] of cells)if(!faces.has(id)){node.remove();cells.delete(id);}
@@ -411,6 +450,7 @@ export function componentSurface(host:Host,actions:ComponentActions){
   }
   function schedule(){if(!frame)frame=requestAnimationFrame(sync);}
   const unsub=e.listen(change=>{
+    if(doc!==e.doc||generation!==e.generation)near=undefined;
     if(generation!==e.generation)playback.clear();
     else if(doc!==e.doc||locks!==e.lockRevision||visibility!==e.visibilityRevision)
       playback.reconcile(locks!==e.lockRevision||visibility!==e.visibilityRevision);

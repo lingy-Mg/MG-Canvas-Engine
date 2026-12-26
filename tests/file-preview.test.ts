@@ -188,6 +188,21 @@ test("worksheet tabs follow the current page and leave the scroll thumb above th
   }
 });
 
+test("worksheet navigation only visits nearby tabs and logarithmically many page starts",()=>{
+  let reads=0;
+  const sheets=Array.from({length:1024},(_,i)=>({name:"表"+i,get page(){reads++;return i*3;}}));
+  const source={count:3072,aspect:1.5,sheets};
+  const box={at:{x:0,y:0},width:550,height:220,rotation:0};
+  const initial=pageLayout(box,source,0);
+  for(const page of [0,1,2,3,1400,3071]){
+    reads=0;
+    const layout=pageLayout(box,source,pagePosition(initial,page));
+    const tabs=pageControls(box,source,layout);
+    assert.equal(tabs.find(b=>b.active)?.key,Math.floor(page/3));
+    assert(reads<=16);
+  }
+});
+
 test("CSV and TSV keep quoted cells, Chinese, literal formulas and row numbers across pages",async()=>{
   const input='姓名,备注,原值\r\n"李,四","第一行\r\n""引号""",=1+2\r\n';
   assert.deepEqual(delimitedRows(input,","),[{number:1,cells:["姓名","备注","原值"]},

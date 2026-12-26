@@ -70,6 +70,9 @@ def check_document_layout(page,frame):
         copy=page.locator(".markdown-field .code-copy").bounding_box()
         code=rich.locator(".mg-code-start").bounding_box()
         assert code["y"]<=copy["y"] and copy["y"]+copy["height"]<=code["y"]+code["height"]
+    # The active heading reveals its Markdown prefix. Put the caret on the
+    # final plain line so both screenshots compare the rendered heading.
+    rich.press("Control+End")
     page.mouse.move(1150,620)
     frame()
     clip=rich.bounding_box()

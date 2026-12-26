@@ -7,6 +7,7 @@ import sys
 import tempfile
 
 from playwright.sync_api import expect, sync_playwright
+from workspace_browser_controls import professional_context
 
 ROOT = Path(__file__).resolve().parents[1]
 EXAMPLES = ROOT / "skills/mg-canvas-diagrams/examples"
@@ -18,7 +19,8 @@ def center(node):
 
 
 def exercise(browser, uri):
-    page = browser.new_page(viewport={"width": 1440, "height": 920}, has_touch=True)
+    context = professional_context(browser, viewport={"width": 1440, "height": 920}, has_touch=True)
+    page = context.new_page()
     page.set_default_timeout(4000)
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
@@ -130,7 +132,7 @@ def exercise(browser, uri):
         page.screenshot(path=shots / (key + ".png"))
     expect(widget("device").locator("input:checked")).to_have_count(2)
     assert not errors, errors
-    page.close()
+    context.close()
 
 
 if __name__ == "__main__":

@@ -37,10 +37,10 @@ function copied(button:HTMLButtonElement){
 function controls(copy:CopyCode,source:()=>string,rename:()=>void){
   const group=document.createElement("div");
   group.className="calc-actions";
-  let tsv="";
+  let rows:readonly CalculationRow[]=[];
   const all=action("copy",tr("复制全部结果"),async()=>{
-    const data=tsv;
-    if(data&&await copy(data,"calculator")&&tsv===data)copied(all);
+    const data=calculatedTSV(rows);
+    if(data&&await copy(data,"calculator")&&calculatedTSV(rows)===data)copied(all);
   },true);
   const menu=document.createElement("div");menu.className="calc-menu";
   const toggle=(open:boolean)=>{menu.hidden=!open;more.setAttribute("aria-expanded",String(open));};
@@ -56,10 +56,12 @@ function controls(copy:CopyCode,source:()=>string,rename:()=>void){
   group.addEventListener("keydown",event=>{
     if(event.key==="Escape"&&!menu.hidden){event.stopPropagation();event.preventDefault();toggle(false);more.focus();}
   });
-  return {group,hide:()=>toggle(false),update(rows:readonly CalculationRow[]){
-    const next=calculatedTSV(rows);
-    if(tsv!==next)all.querySelector(".calc-receipt")?.remove();
-    tsv=next;all.disabled=!tsv;raw.disabled=!source();
+  return {group,hide:()=>toggle(false),update(next:readonly CalculationRow[]){
+    const receipt=all.querySelector(".calc-receipt");
+    if(receipt&&calculatedTSV(rows)!==calculatedTSV(next))receipt.remove();
+    rows=next;
+    all.disabled=rows.some(r=>r.issue)||!rows.some(r=>r.result!==undefined);
+    raw.disabled=!source();
   }};
 }
 
@@ -98,6 +100,8 @@ export class CalculatorEditor{
   private mirror=document.createElement("div");
   private rows:CalculationRow[]=[];
   private indices:HTMLElement[]=[];
+  private references=new WeakMap<HTMLElement,{name:string;span:HTMLElement}[]>();
+  private highlighted:HTMLElement[]=[];
   private current=-1;
   private sheet:HTMLElement;
   private field:HTMLTextAreaElement;
@@ -139,19 +143,28 @@ export class CalculatorEditor{
   private highlight(){
     if(this.field.value!==this.last)return;
     const pos=this.field.selectionDirection==="backward"?this.field.selectionStart:this.field.selectionEnd;
-    const active=this.rows.findLastIndex(row=>row.start<=pos);
+    let low=0,high=this.rows.length;
+    while(low<high){
+      const mid=(low+high)>>>1;
+      if(this.rows[mid].start<=pos)low=mid+1;
+      else high=mid;
+    }
+    const active=low-1;
     if(this.current===active)return;
     this.indices[this.current]?.classList.remove("current");
     this.current=active;this.indices[active]?.classList.add("current");
     const name=this.rows[active]?.name;
-    let visible=true;
-    this.indices.forEach((line,index)=>{
-      const applies=visible&&index>active&&!!name;
-      for(const span of line.querySelectorAll<HTMLElement>(".calc-ref")){
-        span.classList.toggle("referenced",applies&&span.textContent===name);
+    for(const span of this.highlighted)span.classList.remove("referenced");
+    this.highlighted.length=0;
+    if(!name)return;
+    for(let i=active+1;i<this.rows.length;i++){
+      const refs=this.references.get(this.indices[i]);
+      if(refs)for(const ref of refs)if(ref.name===name){
+        ref.span.classList.add("referenced");
+        this.highlighted.push(ref.span);
       }
-      if(applies&&this.rows[index].name===name)visible=false;
-    });
+      if(this.rows[i].name===name)break;
+    }
   }
   private locate(line:HTMLElement){
     if(this.sheet.parentElement?.hasAttribute("data-composing"))return;
@@ -167,6 +180,44 @@ export class CalculatorEditor{
     }
     this.highlight();this.scroll();
   }
+  private result(button:HTMLButtonElement,value:string){
+    button.value=value.replaceAll(",","");
+    button.title=value;
+    button.setAttribute("aria-label",tr("复制结果")+" "+value);
+    button.querySelector(".calc-receipt")?.remove();
+    const display=calculatorResult(value,this.output,this.size);
+    const label=button.querySelector("span")!;
+    // Keep the text node. Replacing it also invalidates structural selectors
+    // on a sheet that may have thousands of siblings.
+    label.firstChild!.nodeValue=display.text;label.style.font=display.font;
+    button.classList.toggle("tight",display.width+64>this.output);
+  }
+  // Replacing even one row can make the browser recompute styles across
+  // all its siblings. Keep the existing token nodes for digit edits and
+  // dependent results. Rebuild on structural edits and error transitions.
+  private updateRow(line:HTMLElement,old:CalculationRow,row:CalculationRow){
+    if(old.issue||row.issue||!!old.result!==!!row.result||old.tokens.length!==row.tokens.length)return false;
+    if(row.text!==old.text){
+      let before=0,after=0;
+      for(let i=0;i<row.tokens.length;i++){
+        const a=old.tokens[i],b=row.tokens[i];
+        if(a.kind!==b.kind||a.kind!=="number"&&a.text!==b.text||
+          old.text.slice(before,a.at)!==row.text.slice(after,b.at))return false;
+        before=a.at+a.text.length;after=b.at+b.text.length;
+      }
+      if(old.text.slice(before)!==row.text.slice(after))return false;
+      const spans=line.firstElementChild!.children;
+      for(let i=0;i<row.tokens.length;i++){
+        if(old.tokens[i].text!==row.tokens[i].text)spans[i].firstChild!.nodeValue=row.tokens[i].text;
+      }
+    }
+    if(row.result&&old.result!==row.result){
+      const button=line.lastElementChild as HTMLButtonElement;
+      this.result(button,row.result);
+      button.classList.add("changed");
+    }
+    return true;
+  }
   private row(row:CalculationRow,old?:CalculationRow){
     const line=document.createElement("div"),text=document.createElement("div");
     line.className="calc-row";text.className="calc-source";text.setAttribute("aria-hidden","true");
@@ -175,7 +226,14 @@ export class CalculatorEditor{
     for(const token of row.tokens){
       const span=document.createElement("span");
       if(token===issue?.token&&!waiting)span.className="calc-invalid";
-      else if(token.kind==="name")span.className=token===row.tokens[0]&&row.name?"":"calc-ref";
+      else if(token.kind==="name"){
+        if(token!==row.tokens[0]||!row.name){
+          span.className="calc-ref";
+          let refs=this.references.get(line);
+          if(!refs)this.references.set(line,refs=[]);
+          refs.push({name:token.text,span});
+        }
+      }
       else span.className="calc-"+token.kind;
       span.textContent=token.text;
       text.append(row.text.slice(at,token.at),span);at=token.at+token.text.length;
@@ -194,13 +252,13 @@ export class CalculatorEditor{
       why.onclick=()=>this.locate(line);
       why.append(message);line.append(why);
     }else if(row.result){
-      const value=row.result.replaceAll(",","");
-      const button=action("copy",row.result,async()=>{if(await this.copy(value,"calculator"))copied(button);});
-      button.className="calc-value";button.setAttribute("aria-label",tr("复制结果")+" "+row.result);
-      const display=calculatorResult(row.result,this.output,this.size);
-      const label=button.querySelector("span")!;
-      label.textContent=display.text;label.style.font=display.font;
-      button.classList.toggle("tight",display.width+64>this.output);
+      const button=action("copy",row.result,async()=>{
+        const value=button.value;
+        if(await this.copy(value,"calculator")&&button.value===value)copied(button);
+      });
+      button.className="calc-value";
+      button.onanimationend=()=>button.classList.remove("changed");
+      this.result(button,row.result);
       if(old&&old.result!==row.result)button.classList.add("changed");
       line.append(button);
     }
@@ -221,21 +279,25 @@ export class CalculatorEditor{
       this.output=output;this.size=item.content.fontSize;
       const rows=calculatorRows(item),previous=this.indices;
       this.indices[this.current]?.classList.remove("current");
-      const batch=rows.length!==previous.length||resized?document.createDocumentFragment():undefined;
+      // Appending a newline must not detach and reinsert the entire sheet.
+      const batch=resized?document.createDocumentFragment():undefined;
+      const added=document.createDocumentFragment();
       this.indices=rows.map((row,i)=>{
         const old=this.rows[i];
-        if(!resized&&old?.tokens===row.tokens){
-          batch?.append(previous[i]);
-          return previous[i];
-        }
+        if(!resized&&old&&(old.tokens===row.tokens||this.updateRow(previous[i],old,row)))return previous[i];
         const next=this.row(row,old);
         if(batch)batch.append(next);
-        else previous[i].replaceWith(next);
+        else if(previous[i])previous[i].replaceWith(next);
+        else added.append(next);
         return next;
       });
       if(batch)this.mirror.replaceChildren(batch);
+      else{
+        for(let i=rows.length;i<previous.length;i++)previous[i].remove();
+        if(added.firstChild)this.mirror.append(added);
+      }
       this.rows=rows;this.current=-1;this.last=item.label;
-      this.hint.hidden=!!item.label;
+      if(this.hint.hidden!==!!item.label)this.hint.hidden=!!item.label;
       this.tools.update(rows);
     }
     this.highlight();

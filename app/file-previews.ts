@@ -131,17 +131,16 @@ export class FilePreviews{
   sync(scene:Scene,doc:BoardDocument,vault:AssetVault,scale:number,view:Rect){
     if(this.vault&&this.vault!==vault)this.clear();
     this.vault=vault;
-    if(!this.active.size&&!this.hasVisible(scene,view,scale))return;
-    const keep=new Set<Id>();
+    let keep:Set<Id>|undefined;
     // Prioritize the topmost files, including the one just dropped.
-    for(let i=scene.length-1;i>=0&&keep.size<MAX_READERS;i--){
+    for(let i=scene.length-1;i>=0&&(keep?.size??0)<MAX_READERS;i--){
       const {id,filePreview:box}=scene[i];
       if(!box||!inView(box,view,scale))continue;
       const file=doc.objects[id];
       if(file?.kind!=="attachment")continue;
       const format=previewFormat(file.name);
       if(!format)continue;
-      keep.add(id);
+      (keep??=new Set()).add(id);
       const width=Math.min(1536,Math.ceil(box.width*scale*1.5/384)*384);
       let entry=this.active.get(id);
       if(!entry||entry.assetId!==file.assetId||entry.format!==format){
@@ -157,6 +156,7 @@ export class FilePreviews{
         entry.width=width;discardPages(entry);
       }
     }
+    if(!keep){this.suspend();return;}
     for(const [id,entry] of this.active)if(!keep.has(id))this.release(entry);
     this.fill();
   }

@@ -8,10 +8,16 @@ import {stickerArt} from "./sticker-art.ts";
 export type Sticker={id:string;name:string;preview:Blob;hash?:string;size:number;words?:boolean;keywords?:string};
 export type StickerChoice={sticker:Sticker;group:StickerSet};
 const sharedArt={done:"check",thanks:"cup",question:"cloud",idea:"bulb"} as const;
+// The preset list and caption translations are finite. Never retain uploads
+// or object URLs here. The mounting image owns its URL and revokes it.
+const previews=new Map<string,Blob>();
 
 // Only the bundled illustrations and translated preset labels enter these SVGs.
 // Uploaded files and editable names are never interpreted as markup.
 function illustration(id:PresetId,caption?:string){
+  const cacheKey=caption?language()+":"+id+":"+caption:id;
+  const existing=previews.get(cacheKey);
+  if(existing)return existing;
   const key=id in sharedArt?sharedArt[id as keyof typeof sharedArt]:id as keyof typeof stickerArt;
   const art=stickerArt[key];
   let body:string=art;
@@ -23,9 +29,11 @@ function illustration(id:PresetId,caption?:string){
         stroke-linejoin="round" paint-order="stroke fill" font-family="Noto Sans SC,Microsoft YaHei,sans-serif"
         font-weight="900" font-size="${size}" transform="rotate(-3 80 130)">${text}</text>`;
   }
-  return new Blob([`<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="-5 -5 170 170">
+  const preview=new Blob([`<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="-5 -5 170 170">
     <defs><filter id="edge" x="-10%" y="-10%" width="120%" height="120%"><feDropShadow dx="0" dy="1.8" stdDeviation="1.5" flood-color="#261532" flood-opacity=".2"/></filter></defs>
     <g filter="url(#edge)">${body}</g></svg>`],{type:"image/svg+xml"});
+  previews.set(cacheKey,preview);
+  return preview;
 }
 
 export function builtInStickers(withWords:boolean):StickerChoice[]{

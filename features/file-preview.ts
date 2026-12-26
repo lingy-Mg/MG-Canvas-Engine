@@ -78,7 +78,14 @@ export function pageControls(box:Box,source:PageInfo,layout:ReturnType<typeof pa
   }
   const sheets=source.sheets;
   if(tabHeight&&sheets){
-    const selected=sheets.findLastIndex(sheet=>sheet.page<=current);
+    // The Office reader emits sheet starts in increasing page order.
+    let low=0,high=sheets.length;
+    while(low<high){
+      const mid=(low+high)>>>1;
+      if(sheets[mid].page<=current)low=mid+1;
+      else high=mid;
+    }
+    const selected=low-1;
     const count=Math.min(5,Math.max(3,Math.floor(box.width/100)),sheets.length);
     const first=Math.max(0,Math.min(selected-Math.floor(count/2),sheets.length-count));
     const step=Math.min(144,(box.width-8)/count);

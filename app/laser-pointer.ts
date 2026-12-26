@@ -13,7 +13,7 @@ export class LaserPointer {
   private readonly viewport:HTMLElement;
   private tail=new LaserTail();
   private origin?:Point;
-  private batch?:{path:SVGPathElement;time:number};
+  private batch?:{path:SVGPathElement;time:number;d:string};
   private camera?:Camera;
   constructor(viewport:HTMLElement){
     this.viewport=viewport;
@@ -61,9 +61,9 @@ export class LaserPointer {
       this.group.insertBefore(path,this.held);
       const fade=path.animate([{opacity:1},{opacity:0}],{duration:lifetime,easing:"ease-out",fill:"forwards"});
       fade.onfinish=()=>path.remove();
-      this.batch={path,time};
+      this.batch={path,time,d:""};
     }
-    const {path}=this.batch;
-    path.setAttribute("d",(path.getAttribute("d")??"")+this.trace(fading));
+    this.batch.d+=this.trace(fading);
+    this.batch.path.setAttribute("d",this.batch.d);
   }
 }

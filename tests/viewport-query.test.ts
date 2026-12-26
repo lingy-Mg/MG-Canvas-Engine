@@ -114,6 +114,23 @@ test("updating and deleting at all three footprint sizes prune former bucket ref
   assert.deepEqual(ids(index.query(views[0])),["replacement"]);
 });
 
+test("a medium board changes from indexed local hits to ordered scans without dropping previews or hidden state",()=>{
+  const rows=Array.from({length:1200},(_,i)=>box("tile"+i,i%40*240,Math.floor(i/40)*200,200,160));
+  const doc=documentOf(rows),index=new SceneProjection(doc),full=buildScene(doc);
+  const small=rect(0,0,25,25),wide=rect(1200,1000,6800,4200);
+  assert.equal(checked(index,full,small).work.mode,"indexed");
+  const pan=checked(index,full,wide);
+  assert.equal(pan.work.mode,"density");assert(pan.work.memberships<=300);
+  const hidden=pan.result[0].id;
+  index.setHidden(new Set([hidden]));
+  const remaining=full.filter(g=>g.id!==hidden);
+  const moved={...rows[0],at:{x:1400,y:1200}};
+  const patch=index.overlay({objects:new Map([[moved.id,moved]])});
+  checked(index,remaining,wide,patch,[hidden,rows[1].id]);
+  index.setHidden(new Set());
+  checked(index,full,wide);
+});
+
 test("a truly crowded view uses a complete paint-order result for drawing, overlays, forced inclusion and marquee",()=>{
   const doc=denseBoard(4200),idx=new SceneProjection(doc),scene=buildScene(doc),area=viewportRect();
   const result=checked(idx,scene,area);assert.equal(result.work.mode,"density");assert.equal(result.result.length,4200);

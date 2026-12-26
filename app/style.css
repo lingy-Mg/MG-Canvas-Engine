@@ -2462,7 +2462,7 @@ details.font-picker>summary{
 }
 .card-editor[data-kind=calculator] .card-input::selection{background:#699ef555}
 .card-editor[data-kind=calculator] .card-input::placeholder{color:var(--calc-muted);opacity:1}
-.calc-lines{position:absolute;left:0;top:0;width:100%;pointer-events:none;padding:4px 0}
+.calc-lines{position:absolute;left:0;top:0;width:100%;pointer-events:none;padding:4px 0;content-visibility:auto}
 .calc-row{
   position:relative;display:grid;align-items:end;grid-template-columns:minmax(0,1fr) var(--calc-output);gap:12px;
   padding:0 var(--calc-pad)

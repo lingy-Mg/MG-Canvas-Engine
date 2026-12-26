@@ -72,9 +72,13 @@ export function matchFamily(f:Family,query:string){
   const {entry}=f;
   if(!needle||f.label.includes(needle)||entry.category.includes(needle)||
     entry.variant==="default"&&entry.kind===needle)return entry;
-  const entries=f.modes.flatMap(m=>m.entries);
-  return entries.find(e=>e.variant===needle||e.label===needle)??
-    entries.find(e=>e.label.includes(needle)||e.variant.includes(needle)||f.label.concat(e.label).includes(needle));
+  // Prefer an exact match in any mode over an earlier partial match.
+  let partial:LibraryItem|undefined;
+  for(const mode of f.modes)for(const e of mode.entries){
+    if(e.variant===needle||e.label===needle)return e;
+    if(!partial&&(e.label.includes(needle)||e.variant.includes(needle)||f.label.concat(e.label).includes(needle)))partial=e;
+  }
+  return partial;
 }
 
 // Old files store plain field styles directly in variant. For a specialized

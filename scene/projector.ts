@@ -528,25 +528,33 @@ export class SceneProjection {
     return {plan,alignment:this.dragAlignment(source,viewport,zoom,excluded,plan.movers.some(item=>item.kind==="section"),audit)};
   }
   query(rect:Rect,patch:ReadonlyMap<Id,DrawGroup>=EMPTY,include:readonly Id[]=[],audit?:(work:GridQueryWork)=>void):Scene{
-    const candidates=new Set<Id>(),always=new Set(include);
-    if(!this.grid.collect(rect,Math.max(0,this.identity.size-this.hidden.size),candidates,audit)){
+    const candidates=new Set<Id>(),always=include.length?new Set(include):undefined;
+    const count=Math.max(0,this.identity.size-this.hidden.size);
+    // For a few hundred or thousand objects the ordinary 2048-membership
+    // floor can cost more than walking the whole, already ordered snapshot.
+    const budget=count<=3072?{probes:Infinity,memberships:Math.max(256,count*.25)}:undefined;
+    if(!this.grid.collect(rect,count,candidates,audit,budget)){
       // A crowded/very broad query is cheaper in paint order, without deduplication or a sort.
       const result:DrawGroup[]=[];
+      if(!patch.size&&!always){
+        for(const group of this.all())if(overlaps(group.bounds,rect))result.push(group);
+        return result;
+      }
       for(const original of this.all()){
         const group=patch.get(original.id)??original;
-        if(always.has(group.id)||overlaps(group.bounds,rect))result.push(group);
+        if(always?.has(group.id)||overlaps(group.bounds,rect))result.push(group);
       }
       for(const [id,group] of patch)
-        if(!this.hidden.has(id)&&!this.identity.has(id)&&(always.has(id)||overlaps(group.bounds,rect)))result.push(group);
+        if(!this.hidden.has(id)&&!this.identity.has(id)&&(always?.has(id)||overlaps(group.bounds,rect)))result.push(group);
       return patch.size?sectionsBehind(result):result;
     }
     for(const id of patch.keys())candidates.add(id);
-    for(const id of always)candidates.add(id);
+    for(const id of include)candidates.add(id);
     const result:DrawGroup[]=[];
     for(const id of candidates){
       if(this.hidden.has(id))continue;
       const group=patch.get(id)??this.identity.get(id);
-      if(group&&(always.has(id)||overlaps(group.bounds,rect)))result.push(group);
+      if(group&&(always?.has(id)||overlaps(group.bounds,rect)))result.push(group);
     }
     result.sort((a,b)=>Number(Boolean(b.section))-Number(Boolean(a.section))||
       (this.rank.get(a.id)??this.doc.order.length)-(this.rank.get(b.id)??this.doc.order.length));

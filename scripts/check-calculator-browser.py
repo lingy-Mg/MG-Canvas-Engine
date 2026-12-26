@@ -313,10 +313,17 @@ def verify(page, url, pictures):
     expect(page.locator(".calc-waiting,.calc-error")).to_have_count(0)
     expect(results.last).to_have_text("83.33")
     assert middle.evaluate("e=>e.isConnected"), "replaced an unrelated row"
+    edited = page.locator(".calc-row").first.element_handle()
+    dependent = page.locator(".calc-value").last.element_handle()
     select("24")
     page.keyboard.insert_text("30")
     expect(results.last).to_have_text("76.67")
     assert middle.evaluate("e=>e.isConnected")
+    assert edited.evaluate("e=>e.isConnected && e.textContent.includes('30')")
+    assert dependent.evaluate("b=>b.isConnected && b.title==='76.67' && b.value==='76.67'")
+    field.press("Control+End")
+    page.locator(".calc-value").last.click()
+    assert clipboard() == "76.67"
     field.press("Escape")
     assert not errors, errors
     print("Verified direct editing, drag, compact copy controls and last-line formatting on click-away, Ctrl+Enter and Esc.")

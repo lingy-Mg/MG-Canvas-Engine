@@ -1,4 +1,4 @@
-import {worldToScreen,type Camera} from "../core/geometry.ts";
+import {screenToWorld,worldToScreen,type Camera,type Rect} from "../core/geometry.ts";
 import {htmlPath} from "../core/web.ts";
 import {webEvent,type WebAction,type WebEvent,type WebStatus} from "../features/web-program.ts";
 import type {EditorSession} from "../session/editor.ts";
@@ -35,6 +35,19 @@ function pageURL(page:Page){
 }
 function sameSource(a:WebObject,b:WebObject){
   return a.assetId===b.assetId&&(a.web===b.web||JSON.stringify(a.web)===JSON.stringify(b.web));
+}
+
+// A cached camera frame supplies the full, ordered scene. Apply the same
+// padded viewport and selection exceptions as the normal scene query.
+export function webCovered(groups:readonly DrawGroup[],index:number,view?:Rect,include?:readonly string[]){
+  const {min,max}=groups[index].bounds;
+  for(let i=index+1;i<groups.length;i++){
+    const group=groups[i],b=group.bounds;
+    if(b.min.x>=max.x||b.min.y>=max.y||b.max.x<=min.x||b.max.y<=min.y)continue;
+    if(!view||b.max.x>=view.min.x&&b.min.x<=view.max.x&&b.max.y>=view.min.y&&b.min.y<=view.max.y||
+      include?.includes(group.id))return true;
+  }
+  return false;
 }
 
 export function webLayer(editor:EditorSession,viewport:HTMLElement,canvas:HTMLCanvasElement,vault:()=>AssetVault,
@@ -250,25 +263,33 @@ export function webLayer(editor:EditorSession,viewport:HTMLElement,canvas:HTMLCa
     else if(item&&isWeb(item))show(item,true);
   };
   bar.append(back,settings,toggle);
-  function place(groups:readonly DrawGroup[],camera:Camera,width:number,height:number,usable:boolean){
+  const webIndices=new WeakMap<readonly DrawGroup[],number[]>();
+  function place(groups:readonly DrawGroup[],camera:Camera,width:number,height:number,usable:boolean,include?:readonly string[]){
     const selection=editor.selection&&editor.doc.objects[editor.selection];
-    if(!pages.size&&(!selection||!isWeb(selection))){bar.hidden=true;return;}
+    if(!pages.size&&(!selection||!isWeb(selection))){if(!bar.hidden)bar.hidden=true;return;}
     const zoom=camera.zoom;
-    bar.hidden=true;
+    let toolbar=false;
     for(const page of pages.values())page.visible=false;
-    for(let i=0;i<groups.length;i++){
+    const view=include?{min:screenToWorld({x:-32,y:-32},camera),max:screenToWorld({x:width+32,y:height+32},camera)}:undefined;
+    let indices=include&&webIndices.get(groups);
+    if(include&&!indices){
+      indices=[];
+      for(let i=0;i<groups.length;i++)if(isWeb(editor.doc.objects[groups[i].id]))indices.push(i);
+      webIndices.set(groups,indices);
+    }
+    for(let n=0;n<(indices?.length??groups.length);n++){
+      const i=indices?indices[n]:n;
       const group=groups[i],id=group.id,item=editor.doc.objects[id];
       if(!isWeb(item))continue;
       const page=pages.get(id),using=id===active;
+      if(!page&&selection!==item)continue;
       const bounds=group.bounds,origin=worldToScreen(bounds.min,camera),right=worldToScreen(bounds.max,camera);
       if(right.x<=0||right.y<=0||origin.x>=width||origin.y>=height)continue;
       const selected=usable&&editor.selectedIds.length===1&&editor.selection===id&&!editor.selectionLocked&&!editor.groupAt(id);
-      if(page){
+      if(page&&!item.rotation&&zoom>.12){
         // A DOM document can't participate in Canvas 2D's paint order. Restore the
         // static face while covered, without throwing away the running document.
-        const covered=!using&&groups.slice(i+1).some(g=>g.bounds.min.x<bounds.max.x&&g.bounds.min.y<bounds.max.y&&
-          g.bounds.max.x>bounds.min.x&&g.bounds.max.y>bounds.min.y);
-        if(!covered&&!item.rotation&&zoom>.12){
+        if(using||!webCovered(groups,i,view,include)){
           const view=page.view,inset=selected?5:1;
           page.visible=true;
           view.style.width=Math.max(1,(right.x-origin.x-2*inset)/zoom)+"px";
@@ -277,16 +298,20 @@ export function webLayer(editor:EditorSession,viewport:HTMLElement,canvas:HTMLCa
         }
       }
       if(selected||using){
-        bar.hidden=false;
-        back.hidden=!page||page.history.length<2;
+        toolbar=true;
+        const noBack=!page||page.history.length<2;
+        if(back.hidden!==noBack)back.hidden=noBack;
         const empty=item.web.kind==="empty"||item.web.kind==="project"&&!item.web.entry;
-        settings.hidden=using||empty||!!viewport.querySelector("#mind-quick-panel:not([hidden]) .web-properties");
-        toggle.textContent=using?tr("返回画布"):empty?tr("设置内容"):page?tr("操作网页"):tr("加载网页");
+        const hideSettings=using||empty||!!viewport.querySelector("#mind-quick-panel:not([hidden]) .web-properties");
+        if(settings.hidden!==hideSettings)settings.hidden=hideSettings;
+        const label=using?tr("返回画布"):empty?tr("设置内容"):page?tr("操作网页"):tr("加载网页");
+        if(toggle.textContent!==label)toggle.textContent=label;
         bar.style.left=Math.min(Math.max(8,origin.x+8),Math.max(8,width-160))+"px";
         bar.style.top=Math.min(height-46,origin.y>54?origin.y-48:Math.max(6,origin.y+8))+"px";
       }
     }
-    for(const page of pages.values())page.view.hidden=!page.visible;
+    if(bar.hidden===toolbar)bar.hidden=!toolbar;
+    for(const page of pages.values())if(page.view.hidden===page.visible)page.view.hidden=!page.visible;
   }
   return {show,sync,place,subscribe,status,prepare,get mounted(){return pages.size>0;}};
 }

@@ -130,6 +130,14 @@ export function preparePaper(svg:SVGSVGElement,mmPerUnit:number,enhance=false){
 // Collect reads before writes so a large table only needs one layout pass.
 export function fitPaperType(host:HTMLElement,mmPerUnit:number,enhance:boolean){
   const changes:(()=>void)[]=[];
+  // Each line is also the previous/next line for its two neighbours.
+  // Reuse measurements only in the read pass, before applying transforms.
+  const rowBoxes=new Map<SVGGraphicsElement,DOMRect>();
+  function rowBox(el:SVGGraphicsElement){
+    let box=rowBoxes.get(el);
+    if(!box){box=el.getBBox();rowBoxes.set(el,box);}
+    return box;
+  }
   for(const el of host.querySelectorAll<SVGGraphicsElement>("[data-paper-box],[data-paper-row],[data-paper-width],[data-paper-caption]")){
     const {paperBox,paperRow,paperWidth}=el.dataset;
     if(!enhance&&!paperWidth)continue;
@@ -137,7 +145,7 @@ export function fitPaperType(host:HTMLElement,mmPerUnit:number,enhance:boolean){
     const size=row?Number(row[2]):parseFloat(getComputedStyle(el).fontSize);
     const pt=size*mmPerUnit*localScale(el)*72/25.4;
     if(!paperWidth&&pt>=smallTypePt)continue;
-    const b=el.getBBox();
+    const b=row?rowBox(el):el.getBBox();
     if(!b.width||!b.height)continue;
     let x=b.x+b.width/2,y=b.y+b.height/2,roomX=1,roomY=1,cap=1.35;
     if(paperBox||row){
@@ -148,11 +156,11 @@ export function fitPaperType(host:HTMLElement,mmPerUnit:number,enhance:boolean){
         ax=Number(row[3]);ay=.5;cap=1.10;
         const prev=el.previousElementSibling,next=el.nextElementSibling;
         if(prev instanceof SVGGElement&&prev.hasAttribute("data-paper-row")){
-          const above=prev.getBBox();
+          const above=rowBox(prev);
           top=(above.y+above.height+b.y)/2;
         }
         if(next instanceof SVGGElement&&next.hasAttribute("data-paper-row"))
-          height=Math.min(height,(b.y+b.height+next.getBBox().y)/2);
+          height=Math.min(height,(b.y+b.height+rowBox(next).y)/2);
         height-=top;
       }
       const across=typeRoom(b.x,b.width,left,left+width,ax);

@@ -96,15 +96,14 @@ export function boxIntersectsRect(box:Box,{min,max}:Rect):boolean {
     Math.abs(x*c+y*s)<a+w*u+h*v&&Math.abs(y*c-x*s)<b+w*v+h*u;
 }
 export function boxBounds(box: Box): Readonly<{ min: Point; max: Point }> {
-  const corners = [
-    localToWorld({ x: 0, y: 0 }, box),
-    localToWorld({ x: box.width, y: 0 }, box),
-    localToWorld({ x: box.width, y: box.height }, box),
-    localToWorld({ x: 0, y: box.height }, box),
-  ];
+  // Project the half axes once. Keep the addition order of localToWorld so
+  // a fractional edge on a grid boundary stays in the same cells.
+  const a=box.width/2,b=box.height/2,x=box.at.x+a,y=box.at.y+b;
+  const c=Math.cos(box.rotation),s=Math.sin(box.rotation);
+  const xx=Math.abs(a*c),xy=Math.abs(a*s),yx=Math.abs(b*s),yy=Math.abs(b*c);
   return {
-    min: { x: Math.min(...corners.map(p => p.x)), y: Math.min(...corners.map(p => p.y)) },
-    max: { x: Math.max(...corners.map(p => p.x)), y: Math.max(...corners.map(p => p.y)) },
+    min:{x:x-xx-yx,y:y-xy-yy},
+    max:{x:x+xx+yx,y:y+xy+yy},
   };
 }
 

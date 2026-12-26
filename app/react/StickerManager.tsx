@@ -1,4 +1,4 @@
-import {useRef,useState,type DragEvent} from "react";
+import {useMemo,useRef,useState,type DragEvent} from "react";
 import {allocateId} from "../../core/id.ts";
 import {presetIds,ungroupedStickers,type StickerEdit,type StickerGroup} from "../../features/sticker-library.ts";
 import {tr} from "../i18n.ts";
@@ -16,6 +16,8 @@ export function StickerManager({actions,initial,close}:{actions:StickerActions;i
   const [scope,setScope]=useState(initial),[selected,select]=useState<string[]>([]),[query,search]=useState("");
   const [modal,setModal]=useState<Modal>(),[over,setOver]=useState("");
   const drag=useRef<Drag|undefined>(undefined);
+  const chosen=useMemo(()=>new Set(selected),[selected]);
+  const favoriteIds=useMemo(()=>new Set(library.favorites),[library.favorites]);
   const filters=[
     {id:"presets",name:tr("内置贴画"),icon:"sticker",items:presetIds},
     {id:"uploads",name:tr("我上传的"),icon:"upload",items:library.uploads.map(s=>s.id)},
@@ -30,9 +32,9 @@ export function StickerManager({actions,initial,close}:{actions:StickerActions;i
     group??filters.find(f=>f.id===scope)??filters[1];
   const ids=current.items;
   const single=selected.length===1?library.uploads.find(s=>s.id===selected[0]):undefined;
-  const favorites=selected.every(id=>library.favorites.includes(id));
+  const favorites=selected.every(id=>favoriteIds.has(id));
   const own=scope==="uploads"&&!term&&selected.every(id=>items.get(id)?.hash);
-  const affected=modal==="delete"?library.groups.filter(g=>g.items.some(id=>selected.includes(id))).map(g=>g.name):[];
+  const affected=modal==="delete"?library.groups.filter(g=>g.items.some(id=>chosen.has(id))).map(g=>g.name):[];
   const dismiss=()=>setModal(undefined);
   function navigate(to:string){
     select([]);search("");setScope(to);dismiss();
@@ -100,7 +102,7 @@ export function StickerManager({actions,initial,close}:{actions:StickerActions;i
         <div className="st-scroll" key={scope}>
           <div className="st-grid">
             {ids.map(id=>{
-              const item=items.get(id),checked=selected.includes(id);
+              const item=items.get(id),checked=chosen.has(id);
               return item&&<label className="st-pick" key={id} data-over={over===id} data-active={checked} title={item.name}
                 draggable onDragStart={e=>start(e,{kind:"item",id})} onDragEnd={finish}
                 onDragOver={e=>hover(e,id)} onDrop={e=>drop(e,id)}>

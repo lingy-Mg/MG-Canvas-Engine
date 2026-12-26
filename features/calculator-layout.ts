@@ -43,12 +43,24 @@ export function calculatorRows({content,label}:Pick<CardObject,"content"|"label"
   return rows;
 }
 
+// A narrow editor alternates between the paper width and the available
+// screen width. Keep just the latest two layouts per immutable style.
+type SheetView={
+  width:number;font:string;ctx?:CanvasRenderingContext2D;
+  rows:CalculationRow[];offsets:Uint32Array;layout:CardLayout;
+};
+const views=new WeakMap<CardObject["content"],SheetView[]>();
+
 /** The same card glyphs feed the canvas, exports and click-to-copy hit testing. */
 export function calculatorLayout(item:Pick<CardObject,"content"|"width"|"label">,ctx?:CanvasRenderingContext2D):CardLayout{
   const {width,content:style}=item,size=style.fontSize,{pad,source,output,line,header}=calculatorMetrics(width,size);
   const glyphs:CardGlyphs[]=[],blocks:{start:number;top:number;bottom:number}[]=[];
   const bands:CardLayout["bands"][number][]=[{kind:"rule",x:0,y:header-1,width,height:1}];
   const font=standaloneFont(size,{...style,fontWeight:style.fontWeight??400});
+  const rows=calculatorRows(item),prior=views.get(style);
+  const previous=prior?.find(view=>view.width===width&&view.font===font&&view.ctx===ctx);
+  if(previous?.rows===rows)return previous.layout;
+  const offsets=new Uint32Array(2*(rows.length+1));
   const measure=(text:string,face=font,px=size)=>{
     if(!ctx)return estimatedTextWidth(text,px);
     ctx.font=face;return ctx.measureText(text).width;
@@ -59,7 +71,22 @@ export function calculatorLayout(item:Pick<CardObject,"content"|"width"|"label">
   bands.push({kind:"icon",path:icon,x:pad-3,y:header/2-12,width:24,height:24});
   glyphs.push({text:title,marker:true,at:0,x:pad+34,baseline:header/2+titleSize*.34,size:titleSize,font:titleFont,width:measure(title,titleFont,titleSize)});
   let top=header+20;
-  for(const row of calculatorRows(item)){
+  for(let i=0;i<rows.length;i++){
+    const row=rows[i],atIndex=i*2;
+    offsets[atIndex]=glyphs.length;offsets[atIndex+1]=bands.length;
+    // calculate retains the token array only when the expression and all
+    // its inputs agree. A changed line above can still shift source offsets.
+    if(previous&&previous.rows[i]?.tokens===row.tokens&&previous.layout.blocks[i].top===top){
+      const {layout,offsets:old}=previous,block=layout.blocks[i],shift=row.start-block.start;
+      blocks.push(shift?{...block,start:row.start}:block);
+      for(let j=old[atIndex];j<old[atIndex+2];j++){
+        const run=layout.glyphs[j];
+        glyphs.push(shift?{...run,at:run.at+shift}:run);
+      }
+      for(let j=old[atIndex+1];j<old[atIndex+3];j++)bands.push(layout.bands[j]);
+      top=block.bottom;
+      continue;
+    }
     const parts=textRows(row.text,source,size,{measure:t=>measure(t),wordWrap:"keep-all"});
     const bottom=top+parts.length*line;
     blocks.push({start:row.start,top,bottom});
@@ -92,5 +119,10 @@ export function calculatorLayout(item:Pick<CardObject,"content"|"width"|"label">
     }
     top=bottom;
   }
-  return {glyphs,blocks,bands,height:top+24};
+  offsets[rows.length*2]=glyphs.length;offsets[rows.length*2+1]=bands.length;
+  const layout={glyphs,blocks,bands,height:top+24};
+  const next={width,font,ctx,rows,offsets,layout};
+  const other=prior?.find(view=>view!==previous&&view.font===font&&view.ctx===ctx);
+  views.set(style,other?[next,other]:[next]);
+  return layout;
 }

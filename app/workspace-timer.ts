@@ -98,12 +98,15 @@ export function boardTimers(editor:EditorSession,canvas:HTMLCanvasElement,
       if(item.audible&&round.duration!==null&&(round.phase==="running"||round.phase==="stopping"&&round.resume))return false;
     return true;
   }
-  let generation=editor.generation,wake:number|undefined,editing:TimerObject|undefined;
+  let generation=editor.generation,wake:number|undefined,wakeAt=Infinity,editing:TimerObject|undefined;
   let viewport:Rect|undefined,visibility=editor.visibilityRevision,suspended=false;
-  function schedule(){
-    clearTimeout(wake);
+  function schedule(inFrame=false){
     let next=Infinity;
     for(const run of runs.values())next=Math.min(next,nextRoundAt(run.round,run.visible&&!suspended));
+    // Reuse the alarm across viewport crossings only. A resumed page must
+    // reconcile its timeout with wall time even if the deadline is unchanged.
+    if(inFrame&&next===wakeAt)return;
+    clearTimeout(wake);wakeAt=next;
     if(Number.isFinite(next))wake=window.setTimeout(tick,Math.max(0,next-Date.now()));
   }
   function tick(inFrame=false){
@@ -122,7 +125,7 @@ export function boardTimers(editor:EditorSession,canvas:HTMLCanvasElement,
     }
     if(ring)alarm.ring(silent);
     else if(expired&&silent())alarm.close();
-    schedule();
+    schedule(inFrame);
   }
   function suspend(value:boolean){
     suspended=value;
@@ -147,7 +150,7 @@ export function boardTimers(editor:EditorSession,canvas:HTMLCanvasElement,
   function sync(){
     if(generation!==editor.generation){
       generation=editor.generation;
-      editing=undefined;runs.clear();alarm.close();state.set(undefined);clearTimeout(wake);
+      editing=undefined;runs.clear();alarm.close();state.set(undefined);clearTimeout(wake);wakeAt=Infinity;
       return;
     }
     if(editing&&(editor.doc.objects[editing.id]!==editing||!available(editing)))editing=undefined;

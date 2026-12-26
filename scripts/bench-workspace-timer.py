@@ -50,13 +50,17 @@ TRACE = """() => {
   }
 }"""
 
-MOTION = """async ([action,steps])=>{
+MOTION = """async ([action,steps,selector])=>{
   const c=document.getElementById('canvas'),b=c.getBoundingClientRect(),ctx=c.getContext('2d');
   const next=()=>new Promise(requestAnimationFrame);
   const z=action==='zoom';
   const fire=d=>c.dispatchEvent(new WheelEvent('wheel',{bubbles:true,cancelable:true,
     ctrlKey:z,deltaX:z?0:d*1.7,deltaY:d,clientX:b.left+b.width/2,clientY:b.top+b.height/2}));
-  const pos=()=>{const m=ctx.getTransform();return (z?m.a:m.e)/c.width};
+  // A DOM overlay can leave the main context at the identity transform.
+  const pos=()=>{
+    if(selector)return document.querySelector(selector).style.transform;
+    const m=ctx.getTransform();return (z?m.a:m.e)/c.width
+  };
   await next();
   for(let i=0;i<12;i++){fire((i<6?-1:1)*(z?12:4));await next()}
   const stats=beginSample();
@@ -65,7 +69,7 @@ MOTION = """async ([action,steps])=>{
     fire((i%16<8?-1:1)*(z?12:4));
     await next();
     const now=performance.now(),v=pos();
-    if(Math.abs(v-p)<1e-8)throw Error('Camera did not move: '+action+' at step '+i);
+    if(selector?v===p:Math.abs(v-p)<1e-8)throw Error('Camera did not move: '+action+' at step '+i);
     stats.frames.push(+(now-last).toFixed(3));last=now;p=v;
   }
   return endSample();

@@ -36,7 +36,7 @@ export function toolOrganizer({items,english,move,fixed=[],liveRail}:Options){
   const buttons=new Map<string,HTMLButtonElement>();
   const life=new AbortController(),{signal}=life;
   let rows:Rows={rail:[],box:[],hidden:[]},selected="",drag:Drag|undefined,skipClick=false,focusAfter="";
-  let scrollFrame=0;
+  let scrollFrame=0,previewFrame=0;
   const ghost=el("div","org-ghost"),hint=el("span","org-hint");
   ghost.setAttribute("aria-hidden","true");hint.setAttribute("role","status");
   root.append(scroll,actions);
@@ -102,6 +102,7 @@ export function toolOrganizer({items,english,move,fixed=[],liveRail}:Options){
     }
   }
   function cancel(){
+    if(previewFrame){cancelAnimationFrame(previewFrame);previewFrame=0;}
     const active=drag;drag=undefined;
     if(active){
       const button=buttons.get(active.id);
@@ -170,10 +171,19 @@ export function toolOrganizer({items,english,move,fixed=[],liveRail}:Options){
       buttons.get(id)!.dataset.source="";
       (root.closest("dialog")??document.body).append(ghost);
     }
-    const drop=hit(id,e.clientX,e.clientY);
-    ghost.textContent=lookup.get(id)!.label+(drop?"  →  "+names[drop.tray]:"");
-    ghost.style.left=Math.max(4,Math.min(innerWidth-ghost.offsetWidth-4,e.clientX+12))+"px";
-    ghost.style.top=Math.max(4,Math.min(innerHeight-ghost.offsetHeight-4,e.clientY+14))+"px";
+    // Combine high-frequency pointer samples. Release still hit-tests at
+    // the final coordinates, even if this preview has not run yet.
+    drag.x=e.clientX;drag.y=e.clientY;
+    if(!previewFrame)previewFrame=requestAnimationFrame(()=>{
+      previewFrame=0;
+      if(!drag)return;
+      const {x,y}=drag,drop=hit(id,x,y);
+      const label=lookup.get(id)!.label+(drop?"  →  "+names[drop.tray]:"");
+      if(ghost.textContent!==label)ghost.textContent=label;
+      const width=ghost.offsetWidth,height=ghost.offsetHeight;
+      ghost.style.left=Math.max(4,Math.min(innerWidth-width-4,x+12))+"px";
+      ghost.style.top=Math.max(4,Math.min(innerHeight-height-4,y+14))+"px";
+    });
   }
   function tile(item:Item){
     const {id,label}=item,button=el("button","org-tool");

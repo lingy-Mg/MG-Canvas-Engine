@@ -162,6 +162,17 @@ test("rotated shape transforms are inverse and anchors follow shape-specific geo
   approx(bounds.max, { x: 50, y: 80 });
 });
 
+test("projected half axes match every corner at fractional, tile and distant coordinates",()=>{
+  for(const rotation of [0,-.71,Math.PI/2,Math.PI,3.97]){
+    for(const x of [-1e9,-8192,-.3,0,512,1e9]){
+      const box={at:{x,y:x+1/3},width:100.2,height:72.7,rotation};
+      const corners=[0,box.width].flatMap(x=>[0,box.height].map(y=>localToWorld({x,y},box)));
+      const xs=corners.map(p=>p.x),ys=corners.map(p=>p.y);
+      assert.deepEqual(boxBounds(box),{min:{x:Math.min(...xs),y:Math.min(...ys)},max:{x:Math.max(...xs),y:Math.max(...ys)}});
+    }
+  }
+});
+
 test("camera and derived topic coordinates are rejected as persistent fields", () => {
   const map = mixed.objects["map-a"];
   const bad = {
