@@ -1,4 +1,5 @@
 import {compatible,dateText,fault,finite,inUnit,isAngle,namedUnit,power,scalar,superscript,withUnit,type Quantity} from "./calculator-units.ts";
+import {arithmetic,roundDecimal} from "./calculator-decimal.ts";
 
 export function constant(name:string):Quantity|undefined{
   switch(name){
@@ -33,17 +34,18 @@ function stats(fn:string,values:Quantity[]):Quantity{
     const delta=q.n-mean;
     mean+=delta/(i+1);
     m2+=delta*(q.n-mean);
-    total+=q.n;
+    if(fn==="sum"||fn==="mean"||fn==="avg")total=arithmetic(total,q.n,"+");
     min=Math.min(min,q.n);max=Math.max(max,q.n);
   }
   let n=mean;
   if(fn==="min")n=min;
   if(fn==="max")n=max;
   if(fn==="sum")n=total;
+  if((fn==="avg"||fn==="mean")&&Number.isFinite(total))n=arithmetic(total,values.length,"/");
   if(fn==="median"){
     const sorted=values.map(q=>q.n).sort((a,b)=>a-b);
     const i=Math.floor(sorted.length/2);
-    n=sorted.length%2?sorted[i]:sorted[i-1]/2+sorted[i]/2;
+    n=sorted.length%2?sorted[i]:arithmetic(sorted[i-1]/2,sorted[i]/2,"+");
   }
   if(fn==="std"||fn==="stdev"){
     n=Math.sqrt(m2/values.length);
@@ -61,7 +63,8 @@ export function callFunction(name:string,args:Quantity[]):Quantity{
     compatible(a,b);
     if(a.date)fault("date");
     if(!b.n)fault("zero");
-    return {n:a.n%b.n,unit:a.unit};
+    if(a.unit?.offset!==undefined||b.unit?.offset!==undefined)fault("temperature");
+    return {n:arithmetic(a.n,b.n,"%"),unit:a.unit};
   }
   if(b&&fn!=="round"&&fn!=="log")fault("args");
   if(fn==="sqrt"||fn==="cbrt")return power(a,fn==="sqrt"?0.5:1/3);
@@ -73,10 +76,10 @@ export function callFunction(name:string,args:Quantity[]):Quantity{
     // Avoid counting an extra container when unit conversion gives 5.000000000000001.
     const nearest=Math.round(value);
     const v=nearest&&Math.abs(value-nearest)<Math.abs(value)*Number.EPSILON*4?nearest:value;
-    const scale=10**digits;
     const n=fn==="abs"?Math.abs(value):fn==="ceil"?Math.ceil(v):fn==="floor"?Math.floor(v):
-      Math.round(Number((value*scale).toPrecision(15)))/scale;
-    return a.unit?withUnit(n,a.unit):{n:finite(n)};
+      roundDecimal(value,digits);
+    const result=a.unit?withUnit(n,a.unit):{n:finite(n)};
+    return fn==="round"?{...result,digits}:result;
   }
   if(fn==="sin"||fn==="cos"||fn==="tan"){
     const v=isAngle(a)?a.n:scalar(a);
@@ -106,26 +109,32 @@ export function callFunction(name:string,args:Quantity[]):Quantity{
 
 const money=new Intl.NumberFormat("en-US",{maximumFractionDigits:2});
 const precise=new Intl.NumberFormat("en-US",{maximumFractionDigits:6});
+const roundedDecimal=new Intl.NumberFormat("en-US",{maximumFractionDigits:15});
 const tiny=new Intl.NumberFormat("en-US",{maximumSignificantDigits:7});
-export function resultText(n:number,science=false){
+export function resultText(n:number,science=false,digits?:number){
   const magnitude=Math.abs(n);
   if(magnitude>=1e8||magnitude>0&&magnitude<1e-4){
-    const rounded=Number(n.toPrecision(9)),[mantissa,order]=(Number.isFinite(rounded)?rounded:n).toExponential().split("e");
-    const approx=Number.isFinite(rounded)&&rounded!==Number(n.toPrecision(15));
+    const rounded=digits===undefined?Number(n.toPrecision(9)):n;
+    const [mantissa,order]=(Number.isFinite(rounded)?rounded:n).toExponential().split("e");
+    const approx=digits===undefined&&Number.isFinite(rounded)&&rounded!==Number(n.toPrecision(15));
     return (approx?"≈":"")+mantissa+" × 10"+superscript(Number(order));
   }
-  const format=magnitude<.01?tiny:science?precise:money;
+  const format=digits!==undefined?roundedDecimal:magnitude<.01?tiny:science?precise:money;
   const text=format.format(n);
   return text==="-0"?"0":text;
 }
+function outputValue(q:Quantity){
+  const value=inUnit(q);
+  return q.digits!==undefined&&q.unit?roundDecimal(value,q.digits):value;
+}
 export function displayQuantity(q:Quantity){
   if(q.date)return dateText(q.n);
-  const value=inUnit(q),unit=q.unit;
+  const value=outputValue(q),unit=q.unit;
   if(q.radix&&q.radix!==10){
     const prefix=q.radix===16?"0x":q.radix===8?"0o":"0b";
     return (value<0?"-":"")+prefix+Math.abs(value).toString(q.radix).toUpperCase();
   }
-  if(unit?.symbol==="rad"&&value){
+  if(unit?.symbol==="rad"&&value&&q.digits===undefined){
     for(const denominator of [1,2,3,4,6,8,12]){
       const k=value*denominator/Math.PI;
       if(Math.abs(k-Math.round(k))<1e-12&&Math.round(k)&&Math.abs(k)<100){
@@ -134,11 +143,11 @@ export function displayQuantity(q:Quantity){
       }
     }
   }
-  return resultText(value,!!unit||q.science)+(unit?(unit.symbol==="°"?"":" ")+unit.symbol:"");
+  return resultText(value,!!unit||q.science,q.digits)+(unit?(unit.symbol==="°"?"":" ")+unit.symbol:"");
 }
 // A scientific display can be rounded for readability. Copy an ungrouped numeric value.
 export function copyQuantity(result:string,q:Quantity){
   if(!result.includes(" × 10"))return result.replaceAll(",","");
-  const n=inUnit(q);
+  const n=outputValue(q);
   return String(n)+(q.unit?" "+q.unit.symbol:"");
 }

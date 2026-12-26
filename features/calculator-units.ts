@@ -1,10 +1,11 @@
 import {calendarDate,calendarDay,MAX_CALENDAR_DATE,MIN_CALENDAR_DATE} from "../core/calendar-date.ts";
+import {arithmetic,decimalPower} from "./calculator-decimal.ts";
 
 // Values stay in base units. A preferred unit only controls display and explicit conversions.
 // The last two dimensions keep angles and data separate from plain numbers.
 type Dimension=readonly number[];
 export type Unit=Readonly<{symbol:string;dim:Dimension;scale:number;offset?:number}>;
-export type Quantity=Readonly<{n:number;unit?:Unit;date?:boolean;science?:boolean;radix?:number}>;
+export type Quantity=Readonly<{n:number;unit?:Unit;date?:boolean;science?:boolean;radix?:number;digits?:number}>;
 export type ArithmeticIssue="unit"|"dimension"|"temperature"|"date"|"domain"|"args"|"range"|"zero"|"power"|"integer"|"function";
 export class ArithmeticError extends Error{
   kind:ArithmeticIssue;
@@ -44,7 +45,7 @@ register("t 吨",mass,1e3);
 for(const [symbol,cn,scale] of [["mm","毫米",.001],["cm","厘米",.01],["m","米",1],["km","千米",1000]] as const){
   register(symbol+" "+cn+(symbol==="km"?" 公里":""),length,scale);
   register(symbol+"² 平方"+cn+(symbol==="km"?" 平方公里":""),area,scale**2);
-  register(symbol+"³ 立方"+cn,volume,scale**3);
+  register(symbol+"³ 立方"+cn,volume,decimalPower(scale,3));
 }
 const litre=register("L l 升",volume,.001);
 register("mL ml 毫升",volume,.000001);
@@ -122,7 +123,7 @@ export function poweredUnit(unit:Unit,power:number,explicit=false){
     if(exact)return exact;
   }
   if(explicit){
-    const scale=finite(unit.scale**power);
+    const scale=finite(decimalPower(unit.scale,power));
     if(!scale)fault("range");
     return {symbol:label(unit.symbol,power),dim,scale};
   }
@@ -136,10 +137,13 @@ export function combineUnits(a:Unit,b:Unit,divide:boolean,explicit=false):Unit|u
   const symbol=a.symbol+(divide?"/":"·")+b.symbol;
   const exact=names.get(symbol);
   if(exact)return exact;
-  if(!divide&&a.symbol===b.symbol&&a.dim===length)return poweredUnit(a,2);
+  // Preserve a shared length scale, e.g. cm × cm × cm and cm³ ÷ cm.
+  const stem=a.symbol.replace(/[²³]$/,"");
+  if(stem===b.symbol.replace(/[²³]$/,"")&&names.get(stem)?.dim===length&&dim[1]>0&&dim[1]<=3)
+    return names.get(label(stem,dim[1]));
   if(!divide&&a.symbol==="kW"&&b.symbol==="h")return names.get("kWh");
   if(explicit){
-    const scale=finite(divide?a.scale/b.scale:a.scale*b.scale);
+    const scale=finite(arithmetic(a.scale,b.scale,divide?"/":"*"));
     if(!scale)fault("range");
     if(base?.scale===scale)return base;
     return {symbol,dim,scale};
@@ -149,14 +153,14 @@ export function combineUnits(a:Unit,b:Unit,divide:boolean,explicit=false):Unit|u
 }
 
 export function withUnit(value:number,unit:Unit):Quantity{
-  const n=finite(value*unit.scale+(unit.offset??0));
+  const n=finite(arithmetic(arithmetic(value,unit.scale,"*"),unit.offset??0,"+"));
   if(unit.dim.every(p=>p===0))return {n};
   if(same(unit.dim,temperature)&&n<0)fault("temperature");
   return {n,unit};
 }
 export function inUnit(q:Quantity){
   if(!q.unit)return q.n;
-  const v=finite((q.n-(q.unit.offset??0))/q.unit.scale);
+  const v=finite(arithmetic(arithmetic(q.n,-(q.unit.offset??0),"+"),q.unit.scale,"/"));
   // Subtracting the two temperature origins can leave a few ulps at zero.
   return q.unit.offset!==undefined&&Math.abs(v)<1e-12?0:v;
 }
@@ -179,7 +183,7 @@ export function add(a:Quantity,b:Quantity,subtract:boolean):Quantity{
     return {n,date:true};
   }
   compatible(a,b,subtract);
-  const n=finite(a.n+(subtract?-b.n:b.n));
+  const n=finite(arithmetic(a.n,subtract?-b.n:b.n,"+"));
   if(a.unit&&same(a.unit.dim,temperature)){
     if(!subtract)fault("temperature");
     return {n,unit:names.get("K")};
@@ -191,7 +195,7 @@ export function multiply(a:Quantity,b:Quantity,divide:boolean):Quantity{
   if(divide&&!b.n)fault("zero");
   if(a.unit)linear(a.unit);
   if(b.unit)linear(b.unit);
-  const n=finite(divide?a.n/b.n:a.n*b.n);
+  const n=finite(arithmetic(a.n,b.n,divide?"/":"*"));
   let unit=a.unit&&b.unit?combineUnits(a.unit,b.unit,divide):
     divide&&b.unit?poweredUnit(b.unit,-1):a.unit??b.unit;
   if(unit?.symbol==="mL"&&Math.abs(n)>=litre.scale)unit=litre;
@@ -205,7 +209,7 @@ export function power(q:Quantity,p:number):Quantity{
   if(q.date)fault("date");
   if(q.n===0&&p<0)fault("zero");
   const unit=q.unit?poweredUnit(q.unit,p):undefined;
-  const n=p===1/3?Math.cbrt(q.n):Math.pow(q.n,p);
+  const n=p===1/3?Math.cbrt(q.n):decimalPower(q.n,p);
   if(Number.isNaN(n))fault("domain");
   return {n:finite(n),unit};
 }

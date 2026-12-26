@@ -75,6 +75,7 @@ test("x as a multiplier respects local names, assignments, raw offsets and chang
   assert.equal(rows[10].result,"4.25");
   assert.equal(rows[11].result,"12");
   assert.deepEqual(results("max=10\ntaxRate=0.2\nmaxXtaxRate"),["2"]);
+  assert.deepEqual(results("ma=5\nhe=20\nmax(2,3)\nhex(255)\nmax(2cm,15mm)转mm"),["3","0xFF","20 mm"]);
   assert.deepEqual(results("x=3\nX=7\nxXx\nXxX"),["9","49"]);
   const before=calculate("a=3\nb=2\naxb=7\naxb");
   const changed=calculate("a=3\nb=2\nother=7\naxb",before);
@@ -187,12 +188,13 @@ test("scientific operators obey precedence and round trip through compact entry 
 test("the editable science board reopens with four independent calculators and does not persist derived results",()=>{
   const file=readFileSync(new URL("../docs/fixtures/Calculator-Science.mgcanvas",import.meta.url),"utf8");
   const sample=decodeProject(file),wire=encodeProject(sample.document,new AssetVault(sample.assets),{},"editable");
-  assert(!wire.includes("6.666667"));
+  assert(!wire.includes("6.66666667"));
   const reopened=decodeProject(wire).document;
   for(const id of ["tea","science","math","daily"]){
     const item=reopened.objects[id];assert(isCard(item));
     const rows=calculate(item.label);
     assert.equal(rows.some(r=>r.issue),false,id);
+    if(id==="science")assert.deepEqual(rows.filter(r=>r.result).map(r=>r.result).slice(0,3),["1.5 h","24 km/h","6.66666667 m/s"]);
     assert.equal(rows.map(formatCalculationLine).join("\n"),item.label);
     assert.deepEqual(cardLayout(item).glyphs.flatMap(g=>g.result?[g.result]:[]),
       calculatedTSV(rows).split("\n").map(t=>t.split("\t")[1]));
@@ -219,6 +221,68 @@ test("unit algebra derives, simplifies and converts quantities with English or C
     assert.equal(calculate(formatted)[0].result,output,formatted);
     assert.equal(formatCalculationLine(calculate(formatted)[0]),formatted,input);
   }
+});
+
+test("mixed units are one signed operand and compact conversions survive formatting",()=>{
+  const samples=[
+    ["2小时45分钟转分钟","165 min"],["１小时３０分转秒","5,400 s"],["1天12小时30分20秒转秒","131,420 s"],
+    ["2×1h30min","3 h"],["3km/1h30min","2 km/h"],["3h-1h30min","1.5 h"],["-1h30min","-1.5 h"],
+    ["1h30.5min 转秒","5,430 s"],["1米20厘米+3米50厘米","4.7 m"],["1.5L250mL转mL","1,750 mL"],
+    ["3公里转米","3,000 m"],["2kg 50g转 克","2,050 g"],["3cmX4cmx2cm","24 cm³"],
+    ["24cm³/6cm²","4 cm"],["4mm*4mm*4mm","64 mm³"],["200cmＸ10.2cm","2,040 cm²"],
+    ["0xFF转十进制","255"],["15转十六进制","0xF"],["(1m转cm)+50cm","150 cm"],
+    ["round(12km/30min转m/s,8)","6.66666667 m/s"],["光速转km/s","299,792.458 km/s"],
+    ["2.99e8 km/h","2.99 × 10⁸ km/h"],["1.5e3m²30cm²","1,500.003 m²"],["2e-1°C","0.2 °C"],
+  ];
+  for(const [source,expected] of samples){
+    const row=calculate(source)[0],pretty=formatCalculationLine(row),again=calculate(pretty)[0];
+    assert.equal(row.result,expected,source);
+    assert.equal(again.value,row.value,pretty);
+    assert.equal(again.result,expected,pretty);
+    assert.equal(formatCalculationLine(again),pretty,source);
+    for(const t of row.tokens)assert.equal(source.slice(t.at,t.at+t.text.length),t.text,source);
+  }
+  for(const source of ["1h30","1m30千克","1cm2m","1h2h","1°C2°F","1m转英克","1 2"])
+    assert.ok(calculate(source)[0].issue,source);
+});
+
+test("a compact quantity points back to the bad suffix and preserves digits, 转 and x in names",()=>{
+  const input="时段2=1小时30分钟\n转场=20分钟\n总时长=时段2+转场\n总时长转分钟  # 转秒 X 2\n盒子=3cmx4cmX2cm";
+  const rows=calculate(input);
+  assert.equal(formatCalculationLine(rows[3]),"总时长 转 分钟  # 转秒 X 2");
+  assert.equal(formatCalculationLine(rows[4]),"盒子 = 3 cm × 4 cm × 2 cm");
+  assert.equal(rows[3].result,"110 min");
+  for(const bad of ["千克","分鈡"]){
+    const broken=input.replace("30分钟","30"+bad),errors=calculate(broken,rows);
+    assert.equal(errors[3].issue?.kind,"waiting");
+    assert.equal(errors[4].tokens,rows[4].tokens);
+    assert.equal(calculatedTSV(errors),"");
+    const range=calculationTarget(errors,3)!;
+    assert.equal(broken.slice(range.start,range.end),bad);
+    assert.deepEqual(calculate(input,errors),rows);
+  }
+  const shadow="时间=2h\n时间转分钟=7\n时间转分钟",plain=shadow.replace("时间转分钟=7","别名=7");
+  const before=calculate(shadow),after=calculate(plain,before);
+  assert.equal(before[2].result,"7");
+  assert.equal(after[2].result,"120 min");
+  assert.deepEqual(calculate(shadow,after),before);
+});
+
+test("decimal amounts cancel without suppressing small measurements or rounding copied results twice",()=>{
+  for(const expr of ["0.1+0.2-0.3","1-0.9-0.1","0.29*100-29","0.3/0.1-3","0.1^2-0.01","0.1^3-0.001",
+      "19.98*10*8折-159.84","mod(0.3,0.1)","mod(30cm,0.1m)","0.1m+0.2m-30cm","0.1L+0.2L-300mL",
+      "sum(0.1,0.2,-0.3)","avg(0.1,0.2)-0.15","median(0.1,0.2)-0.15"]){
+    assert.equal(calculate(expr)[0].value,0,expr);
+  }
+  assert.deepEqual(results("1e-16\n1.000000000000001-1\n1e15+1-1e15\nround(-1.005,2)\nround(1234,-2)"),
+    ["1 × 10⁻¹⁶","1 × 10⁻¹⁵","1","-1.01","1,200"]);
+  const input="精度=round(1.23456789,8)\n读数=精度\n浓度=round(0.000012345678912,15)\n微量=2.34e-8mm";
+  const rows=calculate(input);
+  assert.equal(calculatedTSV(rows),"精度\t1.23456789\n读数\t1.23456789\n浓度\t0.000012345678912\n微量\t2.34e-8 mm");
+  const ordinary=input.replace("round(1.23456789,8)","abs(1.23456789)");
+  const updated=calculate(ordinary,rows);
+  assert.equal(updated[1].result,"1.234568");
+  assert.deepEqual(calculate(input,updated),rows);
 });
 
 test("tea procurement updates through unit changes, errors and shadowed names even when digits are unchanged",()=>{

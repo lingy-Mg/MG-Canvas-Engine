@@ -1,4 +1,4 @@
-import {superscript} from "./calculator-units.ts";
+import {namedUnit,superscript} from "./calculator-units.ts";
 import type {CalculationRow} from "./calculator.ts";
 
 export type CalculationToken={
@@ -42,10 +42,48 @@ function tokenize(text:string,source=text){
   }
   return tokens;
 }
-// A typed x can be a variable, part of a name or multiplication. Only split a
-// compact name like aXb when its operands are known. An exact name wins.
+// A name may contain digits or 转. Insert temporary token boundaries only in
+// unit contexts, leaving a complete local name and the left of = untouched.
 export function scan(text:string,scope:ReadonlyMap<string,unknown>){
   const tokens=tokenize(text);
+  const cuts:number[]=[];
+  for(const [i,token] of tokens.entries()){
+    if(token.kind!=="name"||!i&&operation(tokens[1])==="=")continue;
+    const word=token.text,previous=tokens[i-1];
+    if(previous?.kind!=="number"&&scope.has(word))continue;
+    const to=word.lastIndexOf("转"),target=word.slice(to+1),left=to<0?word:word.slice(0,to);
+    const convert=to>=0&&(to>0||endsValue(previous))&&
+      (!target||namedUnit(left)||scope.has(left)||namedUnit(target)||target.endsWith("进制"));
+    const prefix=convert?left:word;
+    if(previous?.kind==="number"&&/[\d０-９xXｘＸ]/.test(prefix)){
+      // 1小时30分, 3cmx4cm. Lex the numbers again to include decimals and full-width digits.
+      for(const part of prefix.matchAll(/[^\d０-９xXｘＸ]+/g)){
+        const end=part.index+part[0].length;
+        if(end<prefix.length&&namedUnit(part[0]))cuts.push(token.at+end);
+      }
+    }
+    if(convert){
+      if(to)cuts.push(token.at+to);
+      if(target)cuts.push(token.at+to+1);
+    }
+  }
+  if(!cuts.length)return multipliers(text,tokens,scope);
+  let at=0,spaced="";
+  for(const cut of cuts){spaced+=text.slice(at,cut)+" ";at=cut;}
+  spaced+=text.slice(at);
+  const result=multipliers(spaced,tokenize(spaced),scope);
+  // Remove each inserted space from the subsequent UTF-16 offsets.
+  let shift=0;
+  for(const token of result){
+    while(shift<cuts.length&&cuts[shift]+shift<token.at)shift++;
+    token.at-=shift;
+  }
+  return result;
+}
+
+// A typed x can be a variable, part of a name or multiplication. Only split a
+// compact name like aXb when its operands are known. An exact name wins.
+function multipliers(text:string,tokens:CalculationToken[],scope:ReadonlyMap<string,unknown>){
   if(!times.test(text))return tokens;
   const operand=(s:string)=>scope.has(s)||/^[\d０-９]+$/.test(s);
   let chars:string[]|undefined;
@@ -53,7 +91,7 @@ export function scan(text:string,scope:ReadonlyMap<string,unknown>){
   for(const [i,token] of tokens.entries()){
     if(token.kind!=="name"||!times.test(token.text))continue;
     const word=token.text,next=tokens[i+1];
-    if(!i&&operation(next)==="=")continue;
+    if(!i&&operation(next)==="="||operation(next)==="("&&/^(max|hex)$/i.test(word))continue;
     const prev=tokens[i-1];
     const leading=times.test(word[0])&&endsValue(prev)&&chars?.[prev.at+prev.text.length-1]!=="×";
     if(!leading&&scope.has(word))continue;

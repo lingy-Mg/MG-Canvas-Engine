@@ -349,6 +349,37 @@ def verify(page, url, pictures):
     select("min")
     page.keyboard.insert_text("s")
     expect(results).to_have_text(["1,440 km/h", "400 m/s"])
+    title.fill("读书会 · 骑行与物资")
+    field.fill("# 日程\n里程=36km\n时长=1小时30分钟")
+    field.press("Control+End")
+    field.press("Enter")
+    expect(field).to_have_value("# 日程\n里程=36km\n时长 = 1 小时 30 分钟\n")
+    page.keyboard.insert_text("速度=里程/时长\n秒速=round(速度转m/s,8)\n# 书签盒\n体积=3cmX4cmx2cm")
+    quantities = ["1.5 h", "24 km/h", "6.66666667 m/s", "24 cm³"]
+    expect(results).to_have_text(quantities)
+    select("30 分钟")
+    page.keyboard.insert_text("15分钟")
+    expect(results).to_have_text(["1.25 h", "28.8 km/h", "8 m/s", "24 cm³"])
+    select("15分钟")
+    page.keyboard.insert_text("30千克")
+    expect(bulk).to_be_disabled()
+    expect(results).to_have_text(["24 cm³"])
+    page.locator(".calc-waiting").last.click()
+    assert field.evaluate("e=>e.value.slice(e.selectionStart,e.selectionEnd)") == "千克"
+    page.keyboard.insert_text("分钟")
+    expect(results).to_have_text(quantities)
+    page.mouse.click(925, 760)
+    page.mouse.click(340, 333)
+    expect(field).to_have_value("# 日程\n里程 = 36 km\n时长 = 1 小时 30 分钟\n速度 = 里程 ÷ 时长\n"
+                                "秒速 = round(速度 转 m/s, 8)\n# 书签盒\n体积 = 3 cm × 4 cm × 2 cm")
+    expect(results).to_have_text(quantities)
+    picture("mixed-units")
+    page.locator(".calc-value").nth(2).click()
+    assert clipboard() == "6.66666667 m/s"
+    bulk.click()
+    assert clipboard() == "时长\t1.5 h\n速度\t24 km/h\n秒速\t6.66666667 m/s\n体积\t24 cm³"
+    field.fill("0.1+0.2-0.3\nmod(0.3,0.1)\n1e-16")
+    expect(results).to_have_text(["0", "0", "1 × 10⁻¹⁶"])
     field.fill("sin(30°)\nlog(8,2)\nmedian(2,4,9)\n0xFF\n2026-12-25 + 7天")
     expect(results).to_have_text(["0.5", "3", "4", "255", "2027-01-01"])
     field.press("Escape")
@@ -383,7 +414,7 @@ def verify(page, url, pictures):
     assert clipboard() == "76.67"
     field.press("Escape")
     assert not errors, errors
-    print("Verified scientific notation, units, tea procurement, correction, dates, trig, stats, clipboard and reopened formulas.")
+    print("Verified scientific notation, mixed units, decimal precision, tea procurement, correction, dates, trig, stats, clipboard and reopened formulas.")
     print("Verified direct editing, drag, compact copy controls and last-line formatting on click-away, Ctrl+Enter and Esc.")
     print("Verified grouped and full-width input, percentages, narrow values, offscreen errors and row reuse.")
     print("Verified 2300 / 76.67, 2000 / 83.33, missing discount, 1920 / 80, IME, clipboard, undo/redo and reopen.")

@@ -1,5 +1,6 @@
 /** Per-card arithmetic. Only earlier definitions are in scope. No script or host bindings. */
 import {calendarDay} from "../core/calendar-date.ts";
+import {arithmetic,decimalPower} from "./calculator-decimal.ts";
 import {baseConversion,callFunction,constant,copyQuantity,displayQuantity,factorial} from "./calculator-math.ts";
 import {operation,scan,type CalculationToken} from "./calculator-syntax.ts";
 import {add,ArithmeticError,combineUnits,convert,exponent,finite,multiply,namedUnit,power,poweredUnit,scalar,superscript,withUnit,
@@ -67,7 +68,7 @@ function line(text:string,start:number,scope:Map<string,Quantity|undefined>):Cal
     const token=tokens[i],operator=op();
     if(operator==="("){
       i++;
-      const q=sum(depth+1);
+      const q=expression(depth+1);
       if(op()!==")")fail("syntax");
       i++;return q;
     }
@@ -94,7 +95,8 @@ function line(text:string,start:number,scope:Map<string,Quantity|undefined>):Cal
         if(n===0&&/[1-9]/.test(notation[1]))fail("range",token);
         // Only expand a standalone number. In 1 / 2e3 the exponent belongs to the divisor.
         const unit=namedUnit(word());
-        if((i===end||unit&&unit.offset===undefined)&&token===tokens[from]&&Number(notation[1])*10**Number(notation[2])===n)
+        if(token===tokens[from]&&(i===end||unit)&&
+            arithmetic(Number(notation[1]),decimalPower(10,+notation[2]),"*")===n)
           token.pretty=notation[1]+" × 10"+superscript(+notation[2]);
       }
       const plain=!radix&&!notation&&(i===from+1||i===from+2&&["-","+"].includes(operation(tokens[from])));
@@ -102,7 +104,7 @@ function line(text:string,start:number,scope:Map<string,Quantity|undefined>):Cal
       if(suffix==="万"||suffix==="亿"||suffix==="折"){
         tokens[i++].role="postfix";
         if(suffix==="折"&&(n<0||n>100))fail("domain",token);
-        n=finite(n*(suffix==="万"?1e4:suffix==="亿"?1e8:n>10?0.01:0.1));
+        n=finite(arithmetic(n,suffix==="万"?1e4:suffix==="亿"?1e8:n>10?0.01:0.1,"*"));
       }
       if(word()&&!namedUnit(word())&&word()!=="转"&&word()!=="to")fail("unit");
       literal=plain&&(!suffix||!!namedUnit(suffix));
@@ -114,7 +116,7 @@ function line(text:string,start:number,scope:Map<string,Quantity|undefined>):Cal
       token.role="fn";science=true;i++;
       const args:Quantity[]=[];
       if(op()!==")")for(;;){
-        args.push(sum(depth+1));
+        args.push(expression(depth+1));
         if(op()!==",")break;
         i++;
       }
@@ -141,6 +143,7 @@ function line(text:string,start:number,scope:Map<string,Quantity|undefined>):Cal
     check(depth);
     let negative=false;
     while(op()==="+"||op()==="-"){if(op()==="-")negative=!negative;i++;}
+    const start=i;
     let q=primary(depth);
     if(op()==="!"){mark=tokens[i++];q=factorial(q);science=true;literal=false;}
     if(tokens[i]?.kind==="power"||op()==="^"){
@@ -155,8 +158,24 @@ function line(text:string,start:number,scope:Map<string,Quantity|undefined>):Cal
     }
     // Bind the unit to the entire signed value, including -10 °C and 10^8 m/s.
     if(allowUnit&&namedUnit(word())){
-      const unit=readUnit();
+      const single=tokens[start].kind==="number"&&i===start+1;
+      let unit=readUnit();
+      // (2.99 × 10⁸) km/h applies the conversion exactly once to the original number.
+      const first=tokens[start];
+      if(single&&first.pretty){
+        if(tokens[i]?.kind==="number")delete first.pretty;
+        else if(unit.scale!==1||unit.offset!==undefined)first.pretty="("+first.pretty+")";
+      }
       science=true;q=withUnit(scalar(q),unit);
+      // Treat descending mixed units as one signed operand: 2 × 1 h 30 min = 3 h.
+      while(single&&tokens[i]?.kind==="number"){
+        const next=primary(depth),part=readUnit();
+        const amount=withUnit(scalar(next),part);
+        if(unit.offset!==undefined||part.offset!==undefined)fail("temperature",mark);
+        q=add(q,amount,negative);
+        if(part.scale>=unit.scale)fail("unit",mark);
+        unit=part;literal=false;
+      }
     }
     if(i<end)literal=false;
     return q;
@@ -178,8 +197,8 @@ function line(text:string,start:number,scope:Map<string,Quantity|undefined>):Cal
     }
     return q;
   }
-  try{
-    let q=sum(0);
+  function expression(depth:number){
+    let q=sum(depth);
     if(word()==="转"||word()==="to"||op()==="→"){
       tokens[i++].role="conversion";
       const radix=radices.get(word());
@@ -190,6 +209,10 @@ function line(text:string,start:number,scope:Map<string,Quantity|undefined>):Cal
         q=convert(q,target);
       }
     }
+    return q;
+  }
+  try{
+    let q=expression(0);
     if(i!==end)fail("syntax");
     if(science&&!q.science)q={...q,science:true};
     // A literal assignment already displays its value in the input column.
@@ -208,7 +231,7 @@ export function calculate(source:string,previous:readonly CalculationRow[]=[]):C
     const old=previous[i];
     // Reuse the original tokens and result only while all of the row's inputs still agree.
     // A newly defined name may change how an unspaced x is interpreted.
-    const reuse=old?.text===text&&!(namesChanged&&/[xXｘＸπ₀]|\b(?:pi|c0|g0)\b/.test(text))&&!old.tokens.some(t=>t.kind==="name"&&changed.has(t.text));
+    const reuse=old?.text===text&&!(namesChanged&&/[转xXｘＸπ₀]|\b(?:pi|c0|g0)\b/.test(text))&&!old.tokens.some(t=>t.kind==="name"&&changed.has(t.text));
     const row=reuse?(old.start===start?old:{...old,start}):line(text,start,scope);
     if(previous.length){
       if(old?.name!==row.name){
@@ -219,7 +242,8 @@ export function calculate(source:string,previous:readonly CalculationRow[]=[]):C
         // A later assignment can hide a changed definition, ending its effect here.
         if(old?.name===row.name&&old.value===row.value&&
           old.quantity?.unit?.symbol===row.quantity?.unit?.symbol&&old.quantity?.unit?.scale===row.quantity?.unit?.scale&&
-          old.quantity?.science===row.quantity?.science&&old.quantity?.date===row.quantity?.date&&old.quantity?.radix===row.quantity?.radix)changed.delete(row.name);
+          old.quantity?.science===row.quantity?.science&&old.quantity?.date===row.quantity?.date&&
+          old.quantity?.radix===row.quantity?.radix&&old.quantity?.digits===row.quantity?.digits)changed.delete(row.name);
         else changed.add(row.name);
       }
     }

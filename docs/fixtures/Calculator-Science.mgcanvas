@@ -6,7 +6,7 @@
   "view": {"center":{"x":682,"y":316},"zoom":0.92},
   "objects": [
     {"id":"tea","kind":"shape","at":{"x":0,"y":0},"width":660,"height":640,"label":"# 周末读书会\n人数 = 30    # 含 2 位领读人\n每人用量 = 250 mL\n茶水 = 人数 × 每人用量\n每瓶容量 = 1.5 L\n瓶数 = ceil(茶水 ÷ 每瓶容量)\n# 费用（元）\n单价 = 6\n总费用 = 瓶数 × 单价\n人均 = 总费用 ÷ 人数","content":{"kind":"calculator","title":"读书会 · 茶水采购","fontSize":22}},
-    {"id":"science","kind":"shape","at":{"x":704,"y":0},"width":660,"height":640,"label":"# 骑行速度\n路程 = 12 km\n时间 = 30 min\n速度 = 路程 ÷ 时间\n速度 转 m/s\n# 力与加速度\n质量 = 10 kg\n加速度 = 9.8 m/s²\n力 = 质量 × 加速度\n光速","content":{"kind":"calculator","title":"共读笔记 · 运动与力","fontSize":22}},
+    {"id":"science","kind":"shape","at":{"x":704,"y":0},"width":660,"height":640,"label":"# 骑行速度\n路程 = 36 km\n时间 = 1 小时 30 分钟\n速度 = 路程 ÷ 时间\nround(速度 转 m/s, 8)\n# 力与加速度\n质量 = 10 kg\n加速度 = 9.8 m/s²\n力 = 质量 × 加速度\n光速","content":{"kind":"calculator","title":"共读笔记 · 运动与力","fontSize":22}},
     {"id":"math","kind":"shape","at":{"x":0,"y":836},"width":660,"height":640,"label":"# 圆与三角形\n半径 = 5 cm\n面积 = π × 半径²\n斜边 = √(3² + 4²)\nsin(30°)\n180° 转 rad\n# 指数和对数\n2.99 × 10⁸\nlog(8, 2)\nln(e)","content":{"kind":"calculator","title":"数学 · 公式与函数","fontSize":22}},
     {"id":"daily","kind":"shape","at":{"x":704,"y":836},"width":660,"height":640,"label":"# 下次见面\n本周 = 2026-12-25\n下次 = 本周 + 7 天\n# 阅读时长（分钟）\n平均 = avg(30, 45, 60, 75)\n中位数 = median(30, 45, 60, 75)\n标准差 = std(30, 45, 60, 75)\n# 阅读资料\n1 GiB 转 MB\n0xFF 转 二进制","content":{"kind":"calculator","title":"共读记录 · 日期与统计","fontSize":22}}
   ],
