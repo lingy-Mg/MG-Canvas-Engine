@@ -10,6 +10,7 @@ import {isTextFamily} from "../core/text-style.ts";
 import {createCalendar} from "../features/calendar.ts";
 import {newCard} from "../features/card-content.ts";
 import {newComponent,presets,type InsertKind} from "../features/components.ts";
+import {createBoardGantt,createGantt} from "../features/gantt-chart.ts";
 import {AssetVault} from "../features/image-assets.ts";
 import {hasFont,mindFontTopics,planSelectionFont,selectionFamily} from "../features/object-font.ts";
 import {createSection} from "../features/sections.ts";
@@ -91,6 +92,28 @@ test("attachments have no font option and old attachment font overrides are disc
     assert.ok(marks.length>=2);
     assert.ok(marks.every(mark=>mark.kind!=="text"||mark.fontFamily===undefined));
   }
+});
+
+test("calculator cards and both Gantt sources stay out of font selection and mixed edits",()=>{
+  const card=newCard("calculator",at,"1 + 2");
+  const calculator={...card,content:{...card.content,fontFamily:"kaiti" as const}};
+  const fixed=[calculator,createGantt(at),createBoardGantt(at)];
+  const note=newCard("sticky",at,"说明"),items=[...fixed,note],ids=fixed.map(item=>item.id);
+  const doc:BoardDocument={...demo,schemaVersion:13,order:items.map(item=>item.id),
+    objects:Object.fromEntries(items.map(item=>[item.id,item]))};
+  for(const item of fixed)assert.equal(hasFont(item),false,item.id);
+  assert.equal(selectionFamily(doc,ids,all),undefined);
+  assert.equal(planSelectionFont(doc,ids,all,"simhei")!.size,0);
+  assert.equal(selectionFamily(doc,doc.order,all),"system");
+  const changes=planSelectionFont(doc,doc.order,all,"simhei")!;
+  assert.deepEqual([...changes.keys()],[note.id]);
+  const e=new EditorSession(doc);
+  assert.ok(e.commitEdit({label:"修改字体",patches:movePatches(changes)},e.generation));
+  assert.equal(selectionFamily(e.doc,e.doc.order,all),"simhei");
+  for(const item of fixed)assert.deepEqual(e.doc.objects[item.id],item);
+  assertDocument(e.doc);
+  roundTrip(e.doc);
+  e.undo();assert.deepEqual(e.doc,doc);
 });
 
 test("font shortcuts are personal, unique and reorder without mutating the defaults",()=>{

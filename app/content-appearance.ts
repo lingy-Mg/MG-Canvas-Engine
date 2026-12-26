@@ -3,6 +3,7 @@ import {isCard,isHexPaint} from "../core/document.ts";
 import type {BoardDocument,BoardObject,CardObject} from "../core/document.ts";
 import type {CellStyle,TableObject} from "../core/table.ts";
 import {cardInk,fittedCard,isPlainSticky} from "../features/card-content.ts";
+import {hasFont} from "../features/object-font.ts";
 import {changeCells,formatCells,rangeEdges,tableLimits} from "../features/table.ts";
 import {tableGrid,sizeTableBands} from "../features/table-geometry.ts";
 import {tableBands} from "../features/table-arrange.ts";
@@ -117,9 +118,11 @@ export function contentAppearance(editor:EditorSession,item:CardObject|TableObje
       d=>tables.range===range?changeCells(d.objects[item.id] as TableObject,range,cell=>cell.text===field.value?cell:{...cell,text:field.value}):undefined);
     parts.push(grid.parentElement!);
   }
-  const family=fontPicker(live.form,read(doc()).fontFamily??"system",el=>live.write(el,"修改字体",d=>change(d,{fontFamily:family.value}),false));
-  live.watch(()=>family.set(mixed(doc(),"fontFamily")?undefined:read(doc()).fontFamily??"system"));
-  parts.push(family.details);
+  if(hasFont(item)){
+    const family=fontPicker(live.form,read(doc()).fontFamily??"system",el=>live.write(el,"修改字体",d=>change(d,{fontFamily:family.value}),false));
+    live.watch(()=>family.set(mixed(doc(),"fontFamily")?undefined:read(doc()).fontFamily??"system"));
+    parts.push(family.details);
+  }
   function section(title:string){
     const grid=propertySection(live.form,title);
     grid.classList.add("content-appearance");
