@@ -22,6 +22,37 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- Some providers expose only a numeric content URI and a generic MIME type.
+                 Check DISPLAY_NAME and validate the project before adopting it. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <action android:name="android.intent.action.EDIT" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" />
+                <data android:mimeType="application/octet-stream" />
+                <data android:mimeType="application/x-mgcanvas" />
+                <data android:mimeType="application/vnd.mgcanvas" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <action android:name="android.intent.action.EDIT" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" android:host="*" android:mimeType="*/*" />
+                <data android:pathSuffix=".mgcanvas" />
+                <data android:pathPattern=".*\\.mgcanvas" />
+                <data android:pathPattern=".*\\..*\\.mgcanvas" />
+                <data android:pathPattern=".*\\..*\\..*\\.mgcanvas" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <action android:name="android.intent.action.EDIT" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" android:host="*" />
+                <data android:pathSuffix=".mgcanvas" />
+                <data android:pathPattern=".*\\.mgcanvas" />
+                <data android:pathPattern=".*\\..*\\.mgcanvas" />
+                <data android:pathPattern=".*\\..*\\..*\\.mgcanvas" />
+            </intent-filter>
         </activity>
 
         <provider

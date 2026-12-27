@@ -33,7 +33,7 @@ export async function androidLibrary(factory:IDBFactory){
     }),
     save:(item:AndroidBoard,frame:WorkspaceFrame)=>run(true,tx=>{
       const {id}=item;
-      const head={version:1,token:id,camera:frame.camera,names:frame.names,draft:frame.draft};
+      const head={version:1,token:id,camera:frame.camera,names:frame.names,draft:frame.draft,androidOrigin:frame.androidOrigin};
       tx.objectStore("projects").put({head,doc:frame.doc,assets:imageRows(frame)},id);
       tx.objectStore("recent").put(item,id);
       return ()=>undefined;

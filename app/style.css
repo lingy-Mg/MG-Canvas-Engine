@@ -2332,6 +2332,11 @@ details.font-picker>summary{
 .phone-back{margin-inline-start:-8px}
 .phone-settings-entry{margin-inline-end:-8px}
 #phone-menu-share{margin-inline-start:auto;color:var(--accent-ink)}
+.android-original{display:grid;gap:6px;margin-block:12px;padding:12px;border:1px solid var(--line);border-radius:12px;overflow-wrap:anywhere;color:var(--head);font-size:14px}
+.android-original small{font-size:13px;color:var(--secondary);line-height:1.5}
+.android-original div{display:flex;gap:8px;flex-wrap:wrap}
+.android-original button{min-height:42px;border:1px solid var(--line);border-radius:9px;background:var(--hover);color:var(--head);font:inherit;padding:6px 10px;cursor:pointer}
+.android-original button:disabled{opacity:.55;cursor:default}
 .android-boards{border-block:1px solid var(--line);padding-block:4px}
 .android-boards summary,.android-boards button{display:flex;align-items:center;gap:8px;padding:10px;min-height:44px;color:var(--head);cursor:pointer}
 .android-boards summary{font-size:14px;font-weight:600}

@@ -89,7 +89,8 @@ function PhoneOverview(){
       <PhoneMenuDocument/>
       <div className="phone-file-actions">
         <PhoneAction command="project-new" label={tr("新建画板")} icon="plus"/>
-        <PhoneAction command="project-open" label={tr("打开文件")} icon="file"/>
+        <PhoneAction command="android-pick" label={tr("打开原文件")} icon="file"/>
+        <PhoneAction command="project-open" label={tr("导入为副本")} icon="import"/>
         {useView(useWorkspace().mode)==="lite"&&<PhoneAction command="tool-image" label={tr("插入图片")} icon="image"/>}
       </div>
     </section>

@@ -33,6 +33,7 @@ class SaveRequest {
   lateinit var path: String
   lateinit var name: String
   lateinit var mime: String
+  var copyOnly: Boolean = false
 }
 
 @Keep
@@ -64,6 +65,40 @@ class ClipboardFileRequest {
 @Keep
 @TauriPlugin(permissions = [Permission(strings = ["android.permission.ACCESS_LOCAL_NETWORK"], alias = "lan")])
 class AndroidFiles(@Volatile private var activity: Activity) : Plugin(activity) {
+  private val documents = BoardDocuments(activity.applicationContext)
+
+  @Command
+  fun document(invoke: Invoke) {
+    val args = invoke.parseArgs(DocumentRequest::class.java)
+    if (args.kind != "pick") return documents.request(invoke, args)
+    try {
+      val picker = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+        addCategory(Intent.CATEGORY_OPENABLE)
+        type = "*/*"
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+          Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+      }
+      startActivityForResult(invoke, picker, "pickDocumentResult")
+    } catch (_: Exception) {
+      invoke.reject("无法打开系统文件选择器。")
+    }
+  }
+
+  @ActivityCallback
+  fun pickDocumentResult(invoke: Invoke, result: ActivityResult) {
+    val data = result.data
+    when {
+      result.resultCode == Activity.RESULT_CANCELED -> invoke.resolve(JSObject())
+      result.resultCode != Activity.RESULT_OK || data == null -> invoke.reject("无法读取所选文件。")
+      else -> documents.picked(invoke, data)
+    }
+  }
+
+  @Command
+  fun commitDocument(invoke: Invoke) {
+    documents.commit(invoke, invoke.parseArgs(CommitRequest::class.java))
+  }
+
   // The plugin can outlive the Activity it was originally created with.
   override fun onResume(activity: AppCompatActivity) {
     this.activity = activity
@@ -270,6 +305,12 @@ class AndroidFiles(@Volatile private var activity: Activity) : Plugin(activity) 
       try {
         val args = invoke.parseArgs(SaveRequest::class.java)
         val resolver = activity.contentResolver
+        // Some system pickers return an existing document when it is tapped
+        // explicitly. An export must not bypass the original's conflict check.
+        if (args.copyOnly && resolver.openInputStream(uri)?.use { it.read() } != -1) {
+          invoke.reject("COPY_REQUIRES_NEW_FILE")
+          return@thread
+        }
         val output = resolver.openOutputStream(uri, "wt") ?: throw IOException()
         output.use { target ->
           File(args.path).inputStream().use { it.copyTo(target) }

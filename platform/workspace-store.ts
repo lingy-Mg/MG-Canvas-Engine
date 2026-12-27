@@ -1,4 +1,5 @@
 import {DOCUMENT_SCHEMA_VERSIONS,isId,isPoint,isRecord,readDocument} from "../core/document.ts";
+import {validOrigin,type AndroidOrigin} from "./android-document.ts";
 import type {BoardDocument} from "../core/document.ts";
 import {validCellStyle} from "../core/table.ts";
 import {calendarDay} from "../core/calendar-date.ts";
@@ -26,9 +27,9 @@ export type DraftTarget =
   | {kind:"map";mapId:string;id:string;at:Point};
 export type DraftStyle=TextFace&TextPaint&Readonly<{fontSize:number;align:"left"|"center"|"right"}>;
 export type TextDraft = Readonly<{target:DraftTarget;value:string;start:number;end:number;style?:DraftStyle}>;
-export type WorkspaceHead = Readonly<{version:1;token:string;camera:Camera;draft?:TextDraft;lineage?:BoardDocument["schemaVersion"];names?:ProjectNames;androidBoardId?:string}>;
+export type WorkspaceHead = Readonly<{version:1;token:string;camera:Camera;draft?:TextDraft;lineage?:BoardDocument["schemaVersion"];names?:ProjectNames;androidBoardId?:string;androidOrigin?:AndroidOrigin}>;
 export type WorkspaceData = Readonly<{head:WorkspaceHead;project:ProjectPackage}>;
-export type WorkspaceFrame = Readonly<{doc:BoardDocument;vault:AssetVault;camera:Camera;draft?:TextDraft;lineage?:BoardDocument["schemaVersion"];names?:ProjectNames;androidBoardId?:string}>;
+export type WorkspaceFrame = Readonly<{doc:BoardDocument;vault:AssetVault;camera:Camera;draft?:TextDraft;lineage?:BoardDocument["schemaVersion"];names?:ProjectNames;androidBoardId?:string;androidOrigin?:AndroidOrigin}>;
 export type WorkspaceChanges = Readonly<{document:boolean;assets:boolean}>;
 export interface WorkspaceStore {
   read():Promise<WorkspaceData|undefined>;
@@ -54,6 +55,7 @@ function validTarget(t:unknown):t is DraftTarget {
 }
 export function checkedHead(value:unknown):WorkspaceHead {
   if(!isRecord(value)||value.version!==1||value.androidBoardId!==undefined&&!isId(value.androidBoardId)||!isId(value.token)||!isRecord(value.camera)||!isPoint(value.camera.offset)||
+    value.androidOrigin!==undefined&&!validOrigin(value.androidOrigin)||
     typeof value.camera.zoom!=="number"||!(value.camera.zoom>0&&value.camera.zoom<=ZOOM.max)||
     value.lineage!==undefined&&(typeof value.lineage!=="number"||!DOCUMENT_SCHEMA_VERSIONS.some(version=>version===value.lineage)))throw new Error("自动保存的现场信息无效。");
   const draft=value.draft;

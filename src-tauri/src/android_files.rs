@@ -45,7 +45,14 @@ pub(crate) enum Export {
         offset: usize,
         data: String,
     },
-    Finish,
+    Finish {
+        #[serde(default, rename = "copyOnly")]
+        copy_only: bool,
+    },
+    Commit {
+        key: String,
+        expected: String,
+    },
     Clipboard {
         parts: Vec<(String, usize)>,
     },
@@ -68,11 +75,26 @@ struct SaveRequest<'a> {
     path: &'a std::path::Path,
     name: &'a str,
     mime: &'a str,
+    #[serde(rename = "copyOnly")]
+    copy_only: bool,
 }
 
 #[derive(Deserialize)]
 struct SavedFile {
     name: Option<String>,
+}
+
+// The renderer can only address a picker/intent grant by opaque ID. File paths for
+// writes are issued here, never deserialized from the renderer.
+#[tauri::command]
+pub(crate) async fn android_document(
+    plugin: State<'_, PluginHandle<Wry>>,
+    request: serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    plugin
+        .run_mobile_plugin_async("document", request)
+        .await
+        .map_err(|error| error.to_string())
 }
 
 #[derive(Deserialize, Serialize)]
@@ -177,7 +199,7 @@ pub(crate) async fn android_export(
             state.0.lock().unwrap().take();
             Ok(None)
         }
-        Export::Finish | Export::Clipboard { .. } => {
+        Export::Finish { .. } | Export::Commit { .. } | Export::Clipboard { .. } => {
             let staged = state
                 .0
                 .lock()
@@ -186,6 +208,16 @@ pub(crate) async fn android_export(
                 .ok_or("导出已取消，请重试。")?;
             if staged.written != staged.size {
                 return Err("文件数据不完整，请重试。".into());
+            }
+            if let Export::Commit { key, expected } = request {
+                let result: SavedFile = plugin
+                    .run_mobile_plugin_async(
+                        "commitDocument",
+                        serde_json::json!({"key":key,"expected":expected,"path":staged.file.path()}),
+                    )
+                    .await
+                    .map_err(|error| error.to_string())?;
+                return Ok(result.name);
             }
             if let Export::Clipboard { parts } = request {
                 if parts.is_empty()
@@ -220,6 +252,7 @@ pub(crate) async fn android_export(
                         path: staged.file.path(),
                         name: &staged.name,
                         mime: &staged.mime,
+                        copy_only: matches!(request, Export::Finish { copy_only: true }),
                     },
                 )
                 .await

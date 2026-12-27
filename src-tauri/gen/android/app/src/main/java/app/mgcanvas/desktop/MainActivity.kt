@@ -1,5 +1,6 @@
 package app.mgcanvas.desktop
 
+import android.content.Intent
 import android.graphics.Color
 import android.os.Bundle
 import android.view.MotionEvent
@@ -81,7 +82,17 @@ class MainActivity : TauriActivity() {
     }
   }
 
+  override fun onNewIntent(intent: Intent) {
+    super.onNewIntent(intent)
+    if (BoardDocuments.receive(intent)) {
+      workbench?.evaluateJavascript("window.dispatchEvent(new Event('mgcanvas-document'))", null)
+    }
+  }
+
   override fun onCreate(savedInstanceState: Bundle?) {
+    if (savedInstanceState == null && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) {
+      BoardDocuments.receive(intent)
+    }
     // M144 reports system bars and cutouts to CSS even in resized WebViews.
     val webViewMajor = WebView.getCurrentWebViewPackage()?.versionName?.substringBefore('.')?.toIntOrNull() ?: 0
     webSafeArea = webViewMajor >= 144 && WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)

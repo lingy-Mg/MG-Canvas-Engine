@@ -24,7 +24,7 @@ async function publish(data:Record<string,Blob>,signal:AbortSignal){
       const text=await data["text/plain"]?.text()??"",html=await data["text/html"]?.text();
       signal.throwIfAborted();
       await androidClipboard({text,html});
-    }else await saveAndroidFile(body,"clipboard",signal,parts);
+    }else await saveAndroidFile(body,"clipboard",signal,{parts});
     return;
   }
   const bytes=await body.arrayBuffer();

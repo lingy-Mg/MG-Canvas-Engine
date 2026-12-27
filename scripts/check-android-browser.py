@@ -30,6 +30,10 @@ let staging;
 window.__TAURI_INTERNALS__ = {
   invoke: async (cmd, {request,text,html,action} = {}) => {
     if (cmd === "desktop_share") return window.shareTest(action);
+    if (cmd === "android_document") {
+      if (window.documentTest) return window.documentTest(request);
+      if (request.kind === "next") return {};
+    }
     if (cmd === "plugin:app|version") return "0.3.1";
     if (cmd === "android_clipboard") {
       if (typeof text === "string") {
@@ -57,6 +61,11 @@ window.__TAURI_INTERNALS__ = {
       window.androidClipboardText=new TextDecoder().decode(parts["text/plain"]);
       window.androidClipboardHtml=new TextDecoder().decode(parts["text/html"]);
       staging=undefined;
+    } else if (request.kind === "commit") {
+      if (staging.size !== staging.sizeWritten) throw new Error("Incomplete document");
+      const write=window.documentTest(request,staging);
+      staging=undefined;
+      return write;
     } else if (request.kind === "finish") {
       if (staging.size !== staging.sizeWritten) throw new Error("Incomplete export");
       const file = staging;
@@ -772,7 +781,107 @@ def check_sharing(context, width):
     assert not errors, errors
 
 
-def check(browser, width, height, pen_only=False, gestures=False, calendar=False, gantt=False, legacy=False, node_editing=False, sharing=False):
+def check_documents(context, width):
+    context.add_init_script("""
+      const key="a".repeat(64);
+      const original={format:"mg-canvas.project",version:3,id:"vault-board",title:"Vault",objects:[]};
+      const saved=JSON.parse(localStorage.getItem("source")||"null");
+      const source=window.source=saved||{hash:"b".repeat(64),data:btoa(JSON.stringify(original)),writable:false};
+      window.commits=0;
+      window.documentTest=(request,stage)=>{
+        const meta={key,name:"Vault.mgcanvas",hash:source.hash,writable:source.writable,persisted:source.writable,backup:source.backup};
+        switch(request.kind){
+          case "next":
+            if(!window.incoming)return {};
+            window.incoming=false;
+            return {...meta,token:"incoming",size:atob(source.data).length};
+          case "pick":case "reopen":
+            return {...meta,token:"opened",size:atob(source.data).length};
+          case "backup":return {...meta,name:"Recovery.mgcanvas",token:"backup",size:atob(source.data).length};
+          case "recovered":
+            if(request.key!==key||request.token!==source.hash)throw Error("Incorrect recovery receipt");
+            source.recovered=true;
+            return {};
+          case "chunk":return {data:source.data};
+          case "release":return {};
+          case "probe":return source.lost?{error:"UNAVAILABLE"}:meta;
+          case "commit":
+            window.commits++;
+            if(!source.writable||request.key!==key||request.expected!==source.hash)return "conflict";
+            source.data=btoa(stage.chunks.map(c=>atob(c)).join(""));
+            source.hash="c".repeat(64);
+            localStorage.setItem("source",JSON.stringify(source));
+            return source.hash;
+          default:throw Error(request.kind);
+        }
+      };
+    """)
+    page = context.new_page()
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.goto(ORIGIN + "/index.html")
+    phone = width <= 720
+    status = page.locator("#status")
+    def menu():
+        page.locator("#phone-menu-open" if phone else "#desktop-file").tap()
+    expect(status).to_have_attribute("data-workspace", "ready")
+    # Some WebViews omit the click on the first tap after a pinch.
+    page.locator("#phone-menu-open" if phone else "#desktop-file").evaluate("""button => {
+        const {x,y,width,height}=button.getBoundingClientRect();
+        const point=new Touch({identifier:7,target:button,clientX:x+width/2,clientY:y+height/2});
+        for(const type of ["touchstart","touchend"])button.dispatchEvent(new TouchEvent(type,{
+            bubbles:true,cancelable:true,touches:type==="touchstart"?[point]:[],changedTouches:[point]
+        }));
+    }""")
+    page.locator('[data-command="android-pick"]:visible' if phone else '[data-workbench-command="android-pick"]:visible').tap()
+    expect(status).to_contain_text("原文件只读")
+    add_input_node(page, "offline")
+    expect(status).to_contain_text("已保存到应用内")
+    assert page.evaluate("commits") == 0
+    menu()
+    page.evaluate("source.writable=true")
+    page.locator('[data-command="android-authorize"]:visible').tap()
+    expect(status).to_contain_text("已写回原文件")
+    assert page.evaluate("commits") == 1
+    payload = project_payload(base64.b64decode(page.evaluate("source.data")))
+    assert payload["document"]["order"] == ["offline"] and "androidOrigin" not in payload
+    page.reload()
+    expect(status).to_contain_text("原文件已连接")
+    assert canvas_tool(page)["objects"][0]["id"] == "offline"
+    page.evaluate('source.hash="d".repeat(64)')
+    add_input_node(page, "conflicting")
+    expect(status).to_contain_text("原文件已更改")
+    assert page.evaluate("commits") == 1
+    menu()
+    page.locator('[data-command="android-reopen"]:visible').tap()
+    expect(status).to_contain_text("原文件已连接")
+    assert [o["id"] for o in canvas_tool(page)["objects"]] == ["offline"]
+    page.evaluate('source.lost=true;window.dispatchEvent(new Event("focus"))')
+    expect(status).to_contain_text("无法访问原文件")
+    add_input_node(page, "noGrant")
+    expect(status).to_contain_text("已保存到应用内")
+    assert page.evaluate("commits") == 1
+    menu()
+    if phone:
+        page.locator(".android-boards summary:visible").tap()
+    page.locator(".android-boards button:not([data-remove]):visible").first.tap()
+    page.wait_for_function("""async()=> (await mgCanvasTools.callTool("canvas_read",{})).structuredContent
+        .objects.some(o=>o.id==="conflicting")""")
+    expect(status).to_contain_text("已保存到应用内")
+    page.evaluate("""() => {
+        source.lost=false;source.backup=true;window.incoming=true;
+        window.dispatchEvent(new Event("mgcanvas-document"));
+    }""")
+    expect(status).to_contain_text("可恢复写入前版本")
+    menu()
+    page.locator('[data-command="android-backup"]:visible').tap()
+    page.wait_for_function("() => source.recovered")
+    assert page.evaluate("commits") == 1
+    assert [o["id"] for o in canvas_tool(page)["objects"]] == ["offline"]
+    assert not errors, errors
+
+
+def check(browser, width, height, pen_only=False, gestures=False, calendar=False, gantt=False, legacy=False, node_editing=False, sharing=False, documents=False):
     config = json.loads((ROOT / "src-tauri/tauri.android.conf.json").read_text("utf-8"))
     csp = config["app"]["security"]["csp"]
     # Mirror the nonce Tauri assigns to the editor's style element at runtime.
@@ -803,6 +912,9 @@ def check(browser, width, height, pen_only=False, gestures=False, calendar=False
         context.route(ORIGIN + "/**", serve)
         context.grant_permissions(["clipboard-read", "clipboard-write"], origin=ORIGIN)
         context.add_init_script(IPC)
+        if documents:
+            check_documents(context, width)
+            return
         if sharing:
             install_share_bus(context)
             check_sharing(context, width)
@@ -1109,7 +1221,7 @@ def check(browser, width, height, pen_only=False, gestures=False, calendar=False
             sheet.get_by_role("button", name="返回菜单").tap()
             bounds = sheet.bounding_box()
             assert bounds == {"x": 0, "y": 0, "width": width, "height": height}
-            primary = sheet.locator('button[data-command="project-new"],button[data-command="project-open"]')
+            primary = sheet.locator('button[data-command="project-new"],button[data-command="android-pick"]')
             expect(primary).to_have_count(2)
             for entry in primary.all():
                 box = entry.bounding_box()
@@ -1381,11 +1493,18 @@ if __name__ == "__main__":
     parser.add_argument("--pen-only", action="store_true", help="Run pen and touch arbitration on a phone and a tablet.")
     parser.add_argument("--gestures-only", action="store_true", help="Only check gesture transitions and input preferences.")
     parser.add_argument("--legacy-only", action="store_true", help="Check menus without native Popover support.")
+    parser.add_argument("--documents-only", action="store_true", help="Check original document saves and conflicts.")
     args = parser.parse_args()
     viewports = ((390, 844), (721, 768)) if args.pen_only else (
         (280, 650), (320, 720), (390, 844), (844, 390), (721, 768), (1024, 768),
     )
     with sync_playwright() as playwright, playwright.chromium.launch(channel="chrome") as browser:
+        if args.documents_only or not (args.pen_only or args.gestures_only or args.legacy_only):
+            for viewport in ((390, 844), (1024, 768)):
+                check(browser, *viewport, documents=True)
+            print("Android document grants, saves, restoration and conflicts verified.")
+            if args.documents_only:
+                raise SystemExit(0)
         if args.legacy_only or not (args.pen_only or args.gestures_only):
             for viewport in ((390, 844), (1024, 768)):
                 check(browser, *viewport, legacy=True, gantt=True)

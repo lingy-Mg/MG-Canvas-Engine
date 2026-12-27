@@ -208,7 +208,8 @@ function FileCenterContent({page}:{page:DesktopFilePage}){
             <h1 id="desktop-file-title">{pages[page].title}</h1>
             {page==="start"&&<div className="desktop-file-actions">
               {!lite&&ui.windows&&<DesktopAction command="project-open" label={tr("导入为副本")} glyph="import"/>}
-              <DesktopAction command="open-project" label={tr("打开文件")} glyph="file"/>
+              {ui.android&&<DesktopAction command="android-pick" label={tr("打开原文件")} glyph="file"/>}
+              <DesktopAction command="open-project" label={ui.android?tr("导入为副本"):tr("打开文件")} glyph={ui.android?"import":"file"}/>
               {(ui.windows||ui.offline||ui.android)&&<DesktopAction command="project-new" label={tr("新建画板")} glyph="plus"/>}
             </div>}
           </header>

@@ -140,6 +140,7 @@ pub fn run_android() {
         .invoke_handler(tauri::generate_handler![
             desktop_share,
             android_files::android_export,
+            android_files::android_document,
             android_files::android_clipboard,
             android_files::open_sticky_link
         ])
