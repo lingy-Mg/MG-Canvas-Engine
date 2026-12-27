@@ -33,7 +33,7 @@
 
 圆和胶囊是创建预设，重开后仍按圆角矩形编辑。沿用 Shift 拖角等比缩放，单独拉宽圆形可以变成胶囊。已有工程只保存数值圆角，放大后圆角可能小于短边的一半。首版在矩形圆角旁提供「全圆角」，一键按当前尺寸重算，避免靠猜测修改旧矩形。若需要每次变形都保持正圆，或任意拉出椭圆，再单独设计持久化尺寸约束。
 
-基础图形首版不增加工程字段、CLI 或 MCP 命令。实现时核对 [AI 入口](AI-CLI.md)与[绘图技能](../skills/mg-canvas-diagrams/SKILL.md)中的原生图形表示。下一步可在专业模式把这些图形装入浏览器、手机或 Windows 窗口，添加表单和页面跳转。见[产品原型规划](Product-Prototype-Design.md)和[可试用的三页预约流程](prototypes/product-prototype.html)。
+基础图形首版不增加工程字段、CLI 或 MCP 命令。实现时核对 [AI 入口](AI-CLI.md)与[绘图技能](../skills/mg-canvas-diagrams/SKILL.md)中的原生图形表示。专业模式已有[浏览器、手机和 Windows 窗口外框](Programming.md#原型外框)，可直接在框中画低保真原型图。
 
 ## 交付验收
 

@@ -7,6 +7,7 @@ import type {Reference} from "../core/interactions.ts";
 import {allocateId} from "../core/id.ts";
 import {fromLibrary,type LibraryItem} from "../features/component-library.ts";
 import {webSize} from "../features/web-component.ts";
+import {insertWireframe,wireframes,type Wireframe} from "../features/wireframes.ts";
 import {isTodo} from "../features/todo.ts";
 import {families,matchFamily,componentName,type Family} from "../features/component-catalog.ts";
 import {controlGlyph,panelGlyph,panelSearch} from "./component-glyphs.ts";
@@ -45,7 +46,7 @@ export function componentSurface(host:Host,actions:ComponentActions){
   shelf.setAttribute("role","toolbar");shelf.setAttribute("aria-label",tr("插入组件"));
   canvas.after(layer);
   view.append(ghost,message);ghost.hidden=message.hidden=true;
-  type Entry=LibraryItem|{kind:"web";category:"展示";label:"Web 组件"};
+  type Entry=LibraryItem|Wireframe|{kind:"web";category:"展示";label:"Web 组件"};
   let pending:Entry|undefined,previewItem:{width:number;height:number}|undefined;
   const enabled=e.programmingEnabled,canAuthor=()=>host.workspaceMode.read()==="pro";
   const active=(id:string)=>enabled&&isComponent(e.doc.objects[id]);
@@ -94,7 +95,7 @@ export function componentSurface(host:Host,actions:ComponentActions){
     // Keep a covered inspector mounted so a new drag does not shift the shared tabs.
     if(host.componentDock.desktop?.visible("properties")!==false)panel.hide();
     pending=entry;view.dataset.componentPick=entry.kind;
-    previewItem=entry.kind==="web"?webSize:fromLibrary(entry,"preview",{x:0,y:0});
+    previewItem=entry.kind==="web"?webSize:entry.kind==="frame"?entry:fromLibrary(entry,"preview",{x:0,y:0});
     b.setAttribute("aria-pressed","true");
     layer.inert=true;if(shelf.contains(b))tip(tr("在画布上放置")+b.title);
     ghost.textContent=b.title;
@@ -117,6 +118,12 @@ export function componentSurface(host:Host,actions:ComponentActions){
     const at={x:Math.round(pos.x-w/2),y:Math.round(pos.y-h/2)};
     if(pending.kind==="web"){
       hideShelf();host.placeWeb?.(at);canvas.focus({preventScroll:true});return;
+    }
+    if(pending.kind==="frame"){
+      const frame=pending;
+      hideShelf();
+      if(!insertWireframe(e,frame,at,tr("添加")+optionLabel(frame.label)))host.notify(tr("未能放置组件"),true);
+      canvas.focus({preventScroll:true});return;
     }
     const item=fromLibrary(pending,allocateId("control"),at);
     const todo=pending.variant==="todo",generation=e.generation;
@@ -165,7 +172,7 @@ export function componentSurface(host:Host,actions:ComponentActions){
     counter.textContent=count+tr(" 项");empty.hidden=!!count;strip.scrollLeft=0;
     updateArrows();
   }
-  for(const family of ["常用","输入","选择","日期时间","数值","操作","导航","展示"]){
+  for(const family of ["常用","原型外框","输入","选择","日期时间","数值","操作","导航","展示"]){
     const tab=btn(optionLabel(family),()=>filter(family));
     tab.dataset.category=family;tabs.append(tab);
   }
@@ -180,6 +187,14 @@ export function componentSurface(host:Host,actions:ComponentActions){
   };
   bar.append(tabs,search,counter);
   function buildStrip(){
+    for(const entry of wireframes){
+      const button=btn("",()=>{arm(entry,button);canvas.focus({preventScroll:true});}),hint=el("small");
+      button.dataset.frame=entry.variant;button.setAttribute("aria-pressed","false");
+      button.append(panelGlyph(entry.variant),el("span",optionLabel(entry.label)),hint);
+      cards.push({family:{entry,label:entry.label,common:false},entry,button,hint,
+        find:q=>[entry.label,entry.category,entry.keywords,optionLabel(entry.label),"wireframe"].some(s=>s.toLowerCase().includes(q))?entry:undefined});
+      strip.append(button);enableDrag(button,()=>arm(entry,button));
+    }
     for(const family of families){
       const {entry,label}=family,{kind:k,variant}=entry;
       const b=btn("",()=>{arm(card.entry,b);canvas.focus({preventScroll:true});});

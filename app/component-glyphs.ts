@@ -33,6 +33,9 @@ const styleIcon:Record<string,string>={
 };
 
 const marks={
+  browser:"M2 4h20v16H2zM2 10h20M5 7h.1M8 7h.1M12 7h7",
+  phone:"M8 2h8a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2M11 5h2M10 19h4",
+  windows:"M2 4h20v16H2zM2 10h20M10 7h1M14 7h1M18 7h.1",
   web:"M2 4h20v16H2zM2 8h20M5 6h.1M8 6h.1M9 11l-3 3 3 3M15 11l3 3-3 3M13 11l-2 6",
   left:"M3 4h18v16H3zM9 4v16",
   bottom:"M3 4h18v16H3zM3 14h18",

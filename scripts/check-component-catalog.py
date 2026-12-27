@@ -49,6 +49,15 @@ def check_shelf(browser, url):
         expect(shelf.locator('[data-component="button"]')).to_be_visible()
         expect(shelf.locator('[data-preset="textarea.todo"]')).to_be_visible()
         shelf.screenshot(path=OUT / "shelf.png")
+        shelf.get_by_role("button",name="原型外框",exact=True).click()
+        expect(shelf.locator("[data-frame]:visible")).to_have_count(3)
+        shelf.locator('[data-frame="browser"]').click()
+        canvas.click(position={"x":710,"y":420})
+        expect(shelf).to_be_hidden()
+        expect(page.locator(".mc-widget")).to_have_count(0)
+        page.keyboard.press("Control+z")
+        opener.click()
+        shelf.get_by_role("button",name="常用",exact=True).click()
         shelf.locator('[data-component="select"]').click()
         canvas.click(position={"x":715, "y":210})
         expect(shelf).to_be_hidden()
@@ -251,14 +260,21 @@ def check(browser, url):
         expect(dialog.locator(".mc-control-entry").first).to_be_visible()
         snapshot_controls = OUT / "control-library.png"
         dialog.screenshot(path=snapshot_controls)
-        # Every family must drag from the same compact drawer to its own inspector.
+        # Static frames use ordinary path groups. Interactive controls open an inspector.
         entries = dialog.locator(".mc-control-entry")
-        expect(entries).to_have_count(36)
-        assert len(set(entries.evaluate_all("nodes => nodes.map(n => n.dataset.family)"))) == 36
+        expect(entries).to_have_count(39)
+        assert len(set(entries.evaluate_all("nodes => nodes.map(n => n.dataset.family)"))) == 39
         inspector = page.locator("#component-properties")
         for entry in entries.all():
             name = entry.get_attribute("data-family")
             entry.drag_to(canvas, target_position={"x":700,"y":205}, steps=8)
+            if name in ("浏览器外框","手机外框","Windows 窗口"):
+                state = status()
+                assert len(state["selection"]["ids"]) == state["board"]["objectCount"] - 2 > 1
+                expect(page.locator(".mc-widget")).to_have_count(0)
+                history_action(page, "undo")
+                assert status()["board"]["objectCount"] == 2
+                continue
             if name == "Web 组件":
                 expect(page.locator(".web-properties")).to_be_visible()
                 expect(page.locator(".web-bar button").last).to_have_text("设置内容")
@@ -275,6 +291,8 @@ def check(browser, url):
                 history_action(page, "undo")
             history_action(page, "undo")
             expect(page.locator(".mc-widget")).to_have_count(0)
+        dialog.get_by_label("搜索控件或属性").fill("wireframe")
+        expect(dialog.locator(".mc-control-entry:visible")).to_have_count(3)
         dialog.get_by_label("搜索控件或属性").fill("todo")
         expect(dialog.locator(".mc-control-entry:visible")).to_have_text("待办清单")
         dialog.get_by_label("搜索控件或属性").fill("开关")
