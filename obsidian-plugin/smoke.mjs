@@ -170,6 +170,11 @@ async function checkBoards(page) {
   });
   assert.equal(await page.evaluate(()=>localStorage.getItem("mg-canvas:workspace-grid-snap")),null);
   await page.locator(".mgc-panel:visible").screenshot({path:"dist/qa/obsidian/pro.png"});
+  // Closing the dialog unmounts its controls. Keep the first board's switch
+  // mounted while checking that changes from a second tab reach it.
+  await gear.click();
+  await canvasSettings.click();
+  assert.equal(await snap.getAttribute("aria-checked"),"true");
   const firstBoard=await (await page.locator(".mgc-view:visible iframe").elementHandle()).contentFrame();
   await open("Plan.mgcanvas");
   await loaded();
@@ -185,6 +190,7 @@ async function checkBoards(page) {
   await closeSettings.click();
   await page.evaluate(() => window.app.workspace.activeLeaf.detach());
   await page.waitForFunction(path=>window.app.workspace.getActiveFile()?.path===path,example);
+  await closeSettings.click();
   await waitFor(async()=>(await prefs())?.preferences?.["mg-canvas:workspace-grid-snap"]==="on");
   console.log("Open boards share vault preferences");
   await page.evaluate(() => window.app.workspace.activeLeaf.detach());
