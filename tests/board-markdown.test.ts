@@ -80,6 +80,15 @@ test("a blank board exports a readable heading without empty sections",()=>{
   assert.equal(encodeBoardMarkdown({...mixed,order:[],objects:{},assets:{}},"  "),"# 未命名画板\n\n（空白画板）\n");
 });
 
+test("todo controls export complete Markdown task lists with escaped titles and no duplicate flow nodes",()=>{
+  const list={...start,label:"出发前",interaction:{version:1,kind:"textarea",settings:{variant:"todo"},
+    value:"- [x] 确认 *车次*\n- [ ] 带证件\n带证件\n锁门\n- [x] 取票"} as const};
+  const doc:BoardDocument={...mixed,schemaVersion:9,objects:{[list.id]:list},order:[list.id],assets:{}};
+  assertDocument(doc);
+  const source=encodeBoardMarkdown(doc,"旅行");
+  assert.equal(source,"# 旅行\n\n## 待办清单\n\n### 出发前\n\n- [x] 确认 \\*车次\\*\n- [ ] 带证件\n- [ ] 带证件\n- [ ] 锁门\n- [x] 取票\n");
+});
+
 test("very deep branches keep their parent references in a bounded Markdown list",()=>{
   const count=16_000,topics:Record<string,Topic>={};
   for(let i=0;i<count;i++){

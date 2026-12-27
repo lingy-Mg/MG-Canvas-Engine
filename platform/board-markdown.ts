@@ -12,6 +12,8 @@ import {normalizeBreaks} from "../features/text-layout.ts";
 import {calendarHoliday} from "../features/calendar-holidays.ts";
 import {bindMedia} from "../features/markdown-media.ts";
 import {cardBlocks} from "../features/card-content.ts";
+import {formatTodos,isTodo,parseTodos} from "../features/todo.ts";
+import {controlField,controlSource,readField} from "../features/interaction-values.ts";
 import {encodeBase64} from "./project.ts";
 import {DEFAULT_SECTION_TITLE} from "../core/section.ts";
 
@@ -64,10 +66,10 @@ function mindMapSection(map:MindMap,title:string,picture:(image:TopicImage)=>str
 
 const arrows={none:"—",start:"←",end:"→",both:"↔"} as const;
 const shapeNames={rect:"矩形",triangle:"三角形",diamond:"菱形"} as const;
-function flowSection(doc:BoardDocument,shapes:readonly ShapeObject[],links:readonly Connector[],mindLabels:ReadonlyMap<Id,ReadonlyMap<Id,string>>){
+function flowSection(doc:BoardDocument,shapes:readonly Extract<BoardObject,ShapeObject>[],links:readonly Connector[],mindLabels:ReadonlyMap<Id,ReadonlyMap<Id,string>>){
   const bound=new Set<Id>();
   for(const link of links)for(const endpoint of [link.from,link.to])if(endpoint.kind==="anchor")bound.add(endpoint.objectId);
-  const nodes=shapes.filter(shape=>!shape.content||bound.has(shape.id)||flowGroupOf(doc,shape.id));
+  const nodes=shapes.filter(({id,content,interaction})=>(!content&&!isTodo(interaction))||bound.has(id)||flowGroupOf(doc,id));
   const labels=itemLabels(nodes.map(({id,content,label})=>[id,content?
     (content.kind==="calculator"?"计算卡片":content.kind==="sticky"?"便签":"Markdown 文档")+(label.trim()?`「${firstLine(label)}」`:""):label.trim()]),"节点");
   function endpointLabel(endpoint:Endpoint){
@@ -191,6 +193,12 @@ export function encodeBoardMarkdown(doc:BoardDocument,title:string,media?:Markdo
   }));
 
   const shapes=positioned.filter(item=>item.kind==="shape");
+  section("待办清单",shapes.flatMap(({interaction:c,id,label})=>{
+    if(!c||!isTodo(c))return [];
+    const value=readField(key=>doc.objects[key],controlSource(id,c),controlField(c));
+    const rows=parseTodos(value??"").map(row=>({...row,text:inline(row.text)}));
+    return ["### "+(inline(label)||"待办清单")+"\n\n"+(formatTodos(rows)||"（空白）")];
+  }));
   section("流程与连线",flowSection(doc,shapes,objects.filter(item=>item.kind==="connector"),mindLabels));
   section("文字、便签与文档",positioned.flatMap(item=>{
     if(item.kind==="text")return ["### 文字\n\n"+(plainMarkdown(item.text)||"（空白）")];

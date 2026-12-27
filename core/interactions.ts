@@ -29,7 +29,7 @@ export const componentVariants:Readonly<Record<ControlKind,readonly string[]>>={
   button:[...actions,...buttonStyles],form:[...actions,...buttonStyles],
   checkbox:[...toggles,"tile","chip"],task:[...toggles,"tile","chip"],switch:[...basicVariants.switch,"check","ios"],
   text:[...fieldsWithCaption,"search","email","url","tel","time","datetime","month","week","color","otp","tags"],
-  textarea:[...fieldsWithCaption,"count","code"],
+  textarea:[...fieldsWithCaption,"count","code","todo"],
   select:[...fieldsWithCaption,"combobox","listbox","tabs","steps","breadcrumb","tree","cascader"],
   radio:[...choices,"segmented"],multi:[...choices,"segmented","dropdown","transfer"],
   number:[...basicVariants.number,"rating","hearts","pagination","pager"],

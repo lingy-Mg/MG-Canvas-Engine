@@ -3,11 +3,12 @@ from datetime import date, timedelta
 from pathlib import Path
 import json
 import re
+import runpy
 import subprocess
 import sys
 import tempfile
 from playwright.sync_api import expect, sync_playwright
-from workspace_browser_controls import professional_context
+from workspace_browser_controls import professional_context, history_action
 
 ROOT=Path(__file__).resolve().parents[1]
 OUT=ROOT/"dist/qa/controls-plus"
@@ -467,8 +468,8 @@ def shelf(page):
     page.locator("#tool-interactions").click()
     tray=page.locator("#component-shelf")
     expect(tray).to_be_visible()
-    buttons=tray.locator(".mc-strip button:visible")
-    expect(buttons).to_have_count(13)
+    buttons=tray.locator('.mc-strip button:visible:not([data-component="web"])')
+    expect(buttons).to_have_count(14)
     expect(tray.locator("[data-component=variable]")).to_have_count(0)
     expect(tray.locator("[data-component=gantt]")).to_have_count(0)
     seen=set()
@@ -478,16 +479,16 @@ def shelf(page):
         assert len(set(titles))==len(titles) and not set(titles)&seen
         seen.update(titles)
         if group=="输入":
-            assert titles==["单行输入","多行输入","标签输入","取色器","分格码"],titles
+            assert titles==["单行输入","多行输入","待办清单","标签输入","取色器","分格码"],titles
             tray.screenshot(path=OUT/"shelf-input.png")
-    assert len(seen)==34 and "甘特窗口" not in seen,seen
+    assert len(seen)==35 and "甘特窗口" not in seen,seen
     query=tray.get_by_role("searchbox")
     for word in ("共享变量","variable","甘特","gantt","没有此控件"):
         query.fill(word)
         expect(tray.locator(".mc-none")).to_be_visible()
     query.press("Escape")
     expect(tray.get_by_role("button",name="展示",exact=True)).to_have_attribute("aria-pressed","true")
-    for word in ["单行输入","邮箱","下拉多选","仪表盘","爱心","评分"]:
+    for word in ["单行输入","邮箱","下拉多选","仪表盘","待办清单","todo","爱心","评分"]:
         query.fill(word)
         expect(buttons).to_have_count(1)
     tray.screenshot(path=OUT/"shelf-rating.png")
@@ -563,9 +564,18 @@ def shelf(page):
 
 
 
+def shelf_page(browser, **options):
+    # The desktop editor uses the side panel. Exercise the strip in the
+    # same Android layout as check-component-catalog.py.
+    android=runpy.run_path(str(ROOT/"scripts/check-android-browser.py"))
+    context=professional_context(browser, user_agent=android["USER_AGENT"], **options)
+    context.add_init_script(android["IPC"])
+    return context.new_page()
+
+
 def touch_shelf(browser,html):
     for width,height in [(390,844),(860,680),(1280,720)]:
-        page=professional_context(browser, viewport={"width":width,"height":height}, has_touch=True, offline=True).new_page()
+        page=shelf_page(browser, viewport={"width":width,"height":height}, has_touch=True, offline=True)
         page.set_default_timeout(5000)
         page.goto(html.as_uri())
         expect(page.locator(".mc-widget")).to_have_count(9)
@@ -618,7 +628,7 @@ def review(browser,folder):
     expect(phase.get_by_role("tab",name="验收")).to_have_attribute("aria-selected","true")
     expect(widget(page,"percent").get_by_role("slider")).to_have_value("90")
     expect(widget(page,"summary").locator("progress")).to_have_attribute("value","90")
-    page.locator("#undo").click()
+    history_action(page,"undo")
     expect(phase.get_by_role("tab",name="开发")).to_have_attribute("aria-selected","true")
     expect(widget(page,"summary").locator("progress")).to_have_attribute("value","80")
     assert not errors,errors
@@ -648,23 +658,24 @@ def check():
         review(browser,folder)
         for theme in ["dark","light"]:
             errors=[]
-            def gallery():
+            def gallery(strip=False):
                 # A reload restores the draft, including controls placed in shelf().
-                page=professional_context(browser, viewport={"width":2220,"height":1670}, color_scheme=theme, offline=True).new_page()
+                options=dict(viewport={"width":2220,"height":1670}, color_scheme=theme, offline=True)
+                page=shelf_page(browser,**options) if strip else professional_context(browser,**options).new_page()
                 page.set_default_timeout(5000)
                 page.on("pageerror",lambda error:errors.append(str(error)))
                 page.goto(offline.as_uri())
-                expect(page.locator(".mc-widget")).to_have_count(80)
+                expect(page.locator(".mc-widget")).to_have_count(81)
                 expect(page.locator('[data-state="invalid"]')).to_have_count(0)
                 return page
             page=gallery()
             page.screenshot(path=OUT/f"all-{theme}.png")
-            for fn in [states,actions,shelf]:
+            for fn in [states,actions]:
                 fn(page)
                 print(theme,fn.__name__,"OK",flush=True)
-            for exercise in (inputs, choices, indicators):
+            for exercise in (shelf, inputs, choices, indicators):
                 page.context.close()
-                page=gallery()
+                page=gallery(exercise is shelf)
                 exercise(page)
                 print(theme,exercise.__name__,"OK",flush=True)
             assert not errors,errors

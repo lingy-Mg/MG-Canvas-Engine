@@ -107,13 +107,18 @@ export function componentSurface(host:Host,actions:ComponentActions){
       hideShelf();host.placeWeb?.(at);canvas.focus({preventScroll:true});return;
     }
     const item=fromLibrary(pending,allocateId("control"),at);
-    const purpose=componentName(item.interaction);
+    const todo=pending.variant==="todo",generation=e.generation;
+    const purpose=todo?tr("待办清单"):componentName(item.interaction);
     // New labels describe the purpose even after a switch from stars to hearts.
     const placed=pending.variant==="default"||pending.label!==item.label?item:{...item,label:purpose};
     hideShelf();
-    if(e.commitEdit({label:tr("添加")+purpose,patches:[{op:"putObject",value:placed}]},e.generation,[placed.id])){
+    if(e.commitEdit({label:tr("添加")+purpose,patches:[{op:"putObject",value:placed}]},generation,[placed.id])){
       // A placement updates the inspector without stealing the library tab.
       panel.show(placed,!host.componentDock.desktop);canvas.focus({preventScroll:true});
+      if(todo)requestAnimationFrame(()=>{
+        if(!signal.aborted&&document.activeElement===canvas&&e.selection===placed.id&&e.generation===generation)
+          cells.get(placed.id)?.node.querySelector<HTMLTextAreaElement>(".mc-todo-add textarea")?.focus({preventScroll:true});
+      });
     }else host.notify(tr("未能放置组件"),true);
   }
   const bar=el("div","","mc-filters"),tabs=el("div","","mc-families");

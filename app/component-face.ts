@@ -283,7 +283,7 @@ export function drawFace(root:HTMLElement,item:Component,host:Pick<Host,"editor"
   const focusable='button,input,select,textarea,.mc-face[tabindex="0"]';
   const focused=root.contains(document.activeElement)?Array.from(root.querySelectorAll(focusable)).indexOf(document.activeElement!):-1;
   const activeField=document.activeElement;
-  const cursor=p?.liveInput&&focused>=0&&(activeField instanceof HTMLInputElement||activeField instanceof HTMLTextAreaElement)?
+  const cursor=(p?.liveInput||p?.variant==="todo")&&focused>=0&&(activeField instanceof HTMLInputElement||activeField instanceof HTMLTextAreaElement)?
     [activeField.selectionStart,activeField.selectionEnd,activeField.selectionDirection] as const:undefined;
   root.replaceChildren(grip,box,gear);
   if(p?.feedback){

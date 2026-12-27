@@ -32,6 +32,7 @@ export const families=[
   family("multi","多选组",{选项组:["default","pills","buttons","cards","segmented"],下拉多选:["dropdown"]},true),
   family("text","单行输入",{普通文本:field,搜索:["search"],邮箱:["email"],网址:["url"],电话:["tel"]},true),
   family("textarea","多行输入",{普通文本:field,字数统计:["count"],代码:["code"]},true),
+  family("textarea","待办清单",["todo"],true),
   family("number","数字框",[...field,"stepper"],true),
   family("range","滑块",undefined,true),
   family("date","日期",undefined,true),

@@ -123,7 +123,7 @@ def exercise(browser, url, folder, offline=False):
     button.click()
     drawer = page.locator("#component-drawer")
     expect(drawer).to_be_visible()
-    expect(drawer.locator(".mc-control-entry")).to_have_count(35)
+    expect(drawer.locator(".mc-control-entry")).to_have_count(36)
     expect(drawer.locator('[data-component="gantt"],[data-component="variable"]')).to_have_count(0)
     select = drawer.locator('[data-family="下拉框"]')
     preset = drawer.locator('[data-family="按钮"]')

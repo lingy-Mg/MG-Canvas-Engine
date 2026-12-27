@@ -3,7 +3,7 @@ import {componentVariants,type ControlKind,type Interaction} from "../core/inter
 const labels:Record<string,string>={
   dashed:"虚线",link:"链接",round:"胶囊",leading:"图标与文字",icon:"图标按钮",tile:"块状",chip:"勾选标签",check:"对勾开关",ios:"圆轨",
   search:"搜索框",email:"邮箱",url:"网址",tel:"电话",time:"时间",datetime:"日期时间",month:"月份",week:"周选择",
-  color:"取色器",otp:"分格码",tags:"标签输入",count:"字数统计",code:"代码编辑",
+  color:"取色器",otp:"分格码",tags:"标签输入",count:"字数统计",code:"代码编辑",todo:"待办清单",
   combobox:"可搜索下拉",listbox:"列表框",tabs:"标签页",steps:"步骤条",breadcrumb:"面包屑",tree:"树形选择",cascader:"级联选择",
   segmented:"分段选择",dropdown:"下拉多选",transfer:"穿梭框",rating:"星级评分",hearts:"爱心评分",pagination:"分页",pager:"简易翻页",
   ticks:"刻度滑块",vertical:"竖向滑块",dashboard:"仪表盘",striped:"条纹进度",badge:"徽标",alert:"提醒",avatar:"文字头像",
@@ -27,7 +27,7 @@ export function layoutsFor(kind:ControlKind,variant?:string):Record<string,strin
 // The initial footprint is shared by drag placement, the inspector and AI-created controls.
 const footprints:Record<string,[number,number]>={
   search:[300,54],email:[310,54],url:[340,54],tel:[280,54],time:[254,54],datetime:[338,56],month:[256,54],week:[280,54],
-  color:[274,54],otp:[336,56],tags:[356,80],count:[340,114],code:[356,136],
+  color:[274,54],otp:[336,56],tags:[356,80],count:[340,114],code:[356,136],todo:[320,220],
   combobox:[320,56],listbox:[320,144],tabs:[376,56],steps:[450,68],breadcrumb:[380,56],tree:[320,210],cascader:[450,66],
   segmented:[362,58],dropdown:[380,62],transfer:[448,192],rating:[282,56],hearts:[282,56],pagination:[385,58],
   pager:[270,56],ticks:[330,74],vertical:[138,220],dashboard:[252,122],striped:[274,56],badge:[200,52],alert:[314,72],

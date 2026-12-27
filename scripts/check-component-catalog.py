@@ -47,6 +47,7 @@ def check_shelf(browser, url):
         expect(shelf.locator('[data-component="web"]')).to_have_count(1)
         expect(shelf.locator('[data-component="gantt"],[data-component="variable"]')).to_have_count(0)
         expect(shelf.locator('[data-component="button"]')).to_be_visible()
+        expect(shelf.locator('[data-preset="textarea.todo"]')).to_be_visible()
         shelf.screenshot(path=OUT / "shelf.png")
         shelf.locator('[data-component="select"]').click()
         canvas.click(position={"x":715, "y":210})
@@ -252,8 +253,8 @@ def check(browser, url):
         dialog.screenshot(path=snapshot_controls)
         # Every family must drag from the same compact drawer to its own inspector.
         entries = dialog.locator(".mc-control-entry")
-        expect(entries).to_have_count(35)
-        assert len(set(entries.evaluate_all("nodes => nodes.map(n => n.dataset.family)"))) == 35
+        expect(entries).to_have_count(36)
+        assert len(set(entries.evaluate_all("nodes => nodes.map(n => n.dataset.family)"))) == 36
         inspector = page.locator("#component-properties")
         for entry in entries.all():
             name = entry.get_attribute("data-family")
@@ -274,6 +275,8 @@ def check(browser, url):
                 history_action(page, "undo")
             history_action(page, "undo")
             expect(page.locator(".mc-widget")).to_have_count(0)
+        dialog.get_by_label("搜索控件或属性").fill("todo")
+        expect(dialog.locator(".mc-control-entry:visible")).to_have_text("待办清单")
         dialog.get_by_label("搜索控件或属性").fill("开关")
         button(dialog,"素材库").click()
         button(dialog,"可编程控件").click()

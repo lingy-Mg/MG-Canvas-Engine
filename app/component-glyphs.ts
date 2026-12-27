@@ -16,6 +16,7 @@ const icons:Record<InsertKind,string>={
   form:"M5 3h14v18H5zM8 7h8M8 11h8M8 16h4"
 };
 const styleIcon:Record<string,string>={
+  todo:"M3 6l2 2 4-4M13 6h8M3 14h6v6H3zM13 17h8",
   rating:"m12 2 3 7 7 1-5 5 1 7-6-4-6 4 1-7-5-5 7-1Z",
   color:"M12 2Q4 11 4 14a8 8 0 0 0 16 0Q20 11 12 2ZM8 14q0 3 3 4",
   time:"M21 12a9 9 0 1 0-18 0 9 9 0 1 0 18 0M12 6v6l4 2",datetime:"M3 5h18v8M3 5v16h9M3 10h12M8 3v4M16 3v4M22 17a5 5 0 1 0-10 0 5 5 0 0 0 10 0M17 14v3l2 1",

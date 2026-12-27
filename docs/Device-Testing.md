@@ -17,7 +17,9 @@ npm run preview -- --file "docs/fixtures/Interaction-Table.mgcanvas"
 
 运行 `npm run desktop:assets` 后，用 `python -B -X utf8 scripts/check-gantt-browser.py` 一次检查脑图和画布甘特图。脚本在无头 Chrome 中模拟桌面文件操作，覆盖长计划、插入、任务编辑、排期和导出。截图及导出文件统一写入 `dist/qa/gantt/`。
 
-运行 `python -B -X utf8 scripts/check-component-library.py` 会重建并离线打开两张工程，测试 60 项新增预设、状态和排列共 80 个实例，以及 9 个控件与表格共享字段的双向写入。它还会检查 34 个组件入口不重名、按属性搜索、输入类型与样式独立切换、必填多选、明暗主题、键盘输入和实时工具的一次撤销。截图在 `dist/qa/controls-plus/`。`node scripts/component-library.mjs` 可单独生成批次。基础样式和新增样式的集合由 `tests/component-variants.test.ts` 对照实际目录检查。
+运行 `python -B -X utf8 scripts/check-component-library.py` 会重建并离线打开两张工程，测试 61 项新增预设、状态和排列共 81 个实例，以及 9 个控件与表格共享字段的双向写入。它还会检查 35 个控件入口不重名、按属性搜索、输入类型与样式独立切换、必填多选、明暗主题、键盘输入和实时工具的一次撤销。截图在 `dist/qa/controls-plus/`。`node scripts/component-library.mjs` 可单独生成批次。基础样式和新增样式的集合由 `tests/component-variants.test.ts` 对照实际目录检查。
+
+运行 `python -B -X utf8 scripts/check-todo-browser.py` 检查待办清单的拖放、连续输入、粘贴、勾选、撤销、滚动、只读和导出重开。明暗主题截图与工程在 `dist/qa/todo/`。
 
 修改前端后，在另一个终端运行 `npm run build`，刷新原地址即可。每次刷新都会重读磁盘工程和最新前端，先导出想保留的改动。用「文件」导出工程后重新打开，核对内容、附件与组件绑定。`Ctrl+C` 停止服务。`--file` 不与 `--lan` 混用。
 

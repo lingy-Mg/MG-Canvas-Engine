@@ -28,3 +28,42 @@
 .mc-face .mc-tags input[type=text]{order:1;flex:1 0 70px;height:24px;min-height:24px;background:transparent;border:none;outline:none;padding:0 2px}
 .mc-chip{display:inline-flex;align-items:center;gap:3px;height:24px;max-width:100%;padding:1px 2px 1px 8px;background:color-mix(in srgb,currentColor 9%,transparent);font-size:13px;border-radius:6px}
 .mc-chip>span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+/* The title doubles as a drag handle. Keep the list independently scrollable. */
+.mc-widget:has(>.mc-face[data-variant=todo]) .mc-grip{position:absolute;inset:0 auto 0 0;width:14px;margin:0;z-index:1}
+.mc-widget:has(>.mc-face[data-variant=todo]) .mc-grip::before{left:2px;opacity:0}
+.mc-widget:has(>.mc-face[data-variant=todo]):hover .mc-grip::before{opacity:.55}
+.mc-widget .mc-face[data-variant=todo]{
+  --todo-rule:color-mix(in srgb,currentColor 11%,transparent);
+  flex-direction:column;align-items:stretch;gap:0;height:100%;margin:0;padding:0;
+  border:1px solid var(--mc-edge);color:var(--mc-ink);background:var(--mc-fill)
+}
+.mc-todo-head,.mc-todo-add,.mc-todo-row{display:flex;align-items:center;flex:none;padding-inline:10px}
+.mc-todo-head{height:44px;margin-inline:17px;gap:10px;padding:0;cursor:grab;user-select:none;touch-action:none;border-bottom:1px solid var(--todo-rule)}
+.mc-widget[data-kind=textarea] .mc-todo-head .mc-label{margin:0;align-self:center;max-width:none;flex:1;font-size:1.14em;font-weight:650}
+.mc-todo-count{font-size:.88em;opacity:.68;font-variant-numeric:tabular-nums;white-space:nowrap}
+.mc-widget:not(.mc-tinted) .mc-todo-count.complete{opacity:1;color:var(--accent-ink)}
+.mc-todo-list{min-height:0;overflow:auto;scrollbar-width:thin;overscroll-behavior:contain;touch-action:pan-y}
+.mc-widget:is([data-state=readonly],[data-state=disabled]) .mc-todo-list{pointer-events:auto}
+.mc-todo-row{min-height:34px;align-items:flex-start}
+.mc-todo-row label,.mc-face[data-variant=todo] button{flex:0 0 32px;height:34px;display:grid;place-items:center;cursor:pointer}
+.mc-todo-row input[type=checkbox]{appearance:none;display:grid;place-items:center;color:inherit;border:1.5px solid color-mix(in srgb,currentColor 45%,transparent);border-radius:5px}
+.mc-todo-row input:checked{border-color:var(--mc-accent);background:var(--mc-accent)}
+.mc-todo-row input:checked::before{content:"";width:4px;height:8px;transform:translateY(-1px) rotate(45deg);border:solid white;border-width:0 2px 2px 0}
+.mc-widget.mc-tinted .mc-todo-row input:checked{border-color:var(--mc-ink);background:var(--mc-ink)}
+.mc-widget.mc-tinted .mc-todo-row input:checked::before{border-color:var(--mc-fill)}
+.mc-face[data-variant=todo] :is(.mc-todo-row,.mc-todo-add) textarea{
+  field-sizing:content;flex:1;height:auto;min-height:34px;max-height:6em;padding:7px 4px;
+  border:0;border-radius:5px;line-height:20px;background:transparent;overflow-wrap:anywhere
+}
+.mc-face[data-variant=todo] textarea:focus-visible{outline:0;background:color-mix(in srgb,currentColor 5%,transparent)}
+.mc-todo-row:has(:checked) textarea:not(:focus){text-decoration:line-through;opacity:.56}
+.mc-face[data-variant=todo] button svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round}
+.mc-todo-row button{opacity:.62}
+@media(hover:hover){.mc-todo-row:not(:hover,:focus-within) button{opacity:0;pointer-events:none}}
+.mc-todo-row button:is(:hover,:focus-visible){opacity:1;background:var(--todo-rule)}
+.mc-todo-add{order:1;padding-block:2px}
+.mc-widget:not(.mc-tinted) .mc-todo-add button{color:var(--accent-ink)}
+.mc-todo-add button:hover{background:var(--todo-rule)}
+.mc-todo-add textarea::placeholder{color:currentColor;opacity:.62}
+.paper-control .mc-face[data-variant=todo] :is(.mc-todo-add,button){display:none}

@@ -183,6 +183,8 @@ codex mcp add mg_canvas -- python -B -X utf8 "$HOME/.agents/skills/mg-canvas-dia
 
 [控件、表格映射与稳定键](AI-Programs.md#联动与任务控件)。`previewInteraction` 和 `previewScript` 只检查影响，自动执行权限留在工作台。
 
+在磁盘批次或实时编辑中用 `control` 建[待办清单](../skills/mg-canvas-diagrams/references/interactions.md#待办清单)。用 `tools --script variants.textarea` 确认后端支持 `todo`。每行一项，勾选状态保存在 `value`，无需脚本。
+
 ### 应用脚本与可重复验收
 
 [事件序列与回放](AI-Programs.md#应用脚本与可重复验收)。`replay` 和 `canvas_plan.trialsOnly` 用于隔离试算。已运行的实例状态用 `canvas_read` 的 `runtime` 查。

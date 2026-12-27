@@ -1,6 +1,8 @@
 import {localized,tr} from "./i18n.ts";
 import type {FaceContext} from "./component-face.ts";
 import {btn,el,input} from "./interaction-ui.ts";
+import {isTodo} from "../features/todo.ts";
+import {drawTodo} from "./component-todo.ts";
 
 const nativeFields:Record<string,string>=localized(()=>({
   search:tr("搜索"),email:"name@example.com",url:"https://example.com",tel:tr("电话号码"),
@@ -11,6 +13,7 @@ const nativeFields:Record<string,string>=localized(()=>({
 export function drawInputs(ctx:FaceContext):boolean{
   const {box,title,c,named,value,bindInput}=ctx,variant=c.settings?.variant;
   if(!variant)return false;
+  if(isTodo(c)){drawTodo(ctx);return true;}
   if(c.kind==="textarea"&&(variant==="count"||variant==="code")){
     const area=named(el("textarea"));
     area.value=value;area.placeholder=c.settings?.help||(variant==="code"?tr("输入代码"):tr("请输入"));

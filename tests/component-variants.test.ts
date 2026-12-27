@@ -14,6 +14,7 @@ import {controlWrites,validateValue} from "../features/interaction-edits.ts";
 import {scriptHelp,makeControl} from "../features/interaction-ai.ts";
 import {library,fromLibrary} from "../features/component-library.ts";
 import {appearance,componentName,families,matchFamily,ownerOf,switchAppearance} from "../features/component-catalog.ts";
+import {formatTodos,parseTodos} from "../features/todo.ts";
 import {libraryExamples} from "../scripts/component-library.mjs";
 import {variantExamples} from "../scripts/component-variants.mjs";
 
@@ -94,7 +95,7 @@ test("all supported variants share the AI directory, validate and survive an edi
     if(c.value)validateValue(c,c.value,c.options??[]);
     return item;
   });
-  assert.equal(library.length,126);
+  assert.equal(library.length,127);
   assert(!("gantt" in catalogue));
   assert(!("variable" in catalogue));
   assert.throws(()=>scriptHelp("variants.variable"));
@@ -104,6 +105,44 @@ test("all supported variants share the AI directory, validate and survive an edi
   assert.deepEqual(parseDocument(JSON.stringify(doc)).objects,doc.objects);
   const auto=makeControl("a",{x:0,y:0,label:"评分",config:{kind:"number",version:1,settings:{variant:"rating",feedback:"warning"}}});
   assert(auto.kind==="shape"&&auto.width>=282&&auto.height>=80);
+});
+
+test("the todo list has its own searchable entry, without joining the default form",()=>{
+  const matches=families.filter(f=>matchFamily(f," ToDo "));
+  assert.equal(matches.length,1);
+  const [todo]=matches;
+  assert(todo.common);
+  assert.equal(todo.label,"待办清单");
+  assert.equal(matchFamily(todo,"待办"),todo.entry);
+  assert.equal(todo.entry.category,"输入");
+  const item=fromLibrary(todo.entry,"list",{x:50,y:80});
+  assert.equal(item.label,todo.label);
+  assert.equal(item.interaction.kind,"textarea");
+  assert.equal(item.interaction.value,"");
+  assert.deepEqual(item.interaction.settings,{variant:"todo"});
+  assert(!validInteraction({...item.interaction,kind:"text"}));
+  const ai=makeControl("list",{...item.at,label:item.label,config:item.interaction});
+  assert(ai.kind==="shape");
+  assert.deepEqual([ai.width,ai.height],[item.width,item.height]);
+  assert.deepEqual([item.width,item.height],[320,220]);
+});
+
+test("to-do lines keep order, duplicates and literal brackets through edits and a project round trip",async()=>{
+  const items=parseTodos(" \r\n带钥匙\r\n * [X] 带钥匙\n[ ] [x] 是标记\r- [ ] \n[x]归档\n");
+  assert.deepEqual(items,[
+    {text:"带钥匙",done:false},{text:"带钥匙",done:true},{text:"[x] 是标记",done:false},{text:"[x]归档",done:false}
+  ]);
+  assert.deepEqual(parseTodos(formatTodos(items)),items);
+  assert.equal(formatTodos(parseTodos("\n   \n")),"");
+  const input=formatTodos(items.slice(1));
+  const operations=[
+    {op:"control",id:"list",label:"准备",x:40,y:20,config:{kind:"textarea",version:1,settings:{variant:"todo"}}},
+    {op:"triggerInteraction",id:"list",input}
+  ];
+  const created=await runDiskTool("new",{arguments:{operations}},new Uint8Array());
+  const {document:doc}=await readProjectInput(await created.output!.bytes());
+  assert.equal(doc.schemaVersion,9);
+  assert.deepEqual(parseTodos(doc.objects.list.interaction!.value!),items.slice(1));
 });
 
 test("each supported appearance belongs to one component, and each component has one button",()=>{

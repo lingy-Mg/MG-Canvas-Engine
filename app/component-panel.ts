@@ -7,6 +7,7 @@ import {componentIcons,feedbackLabels} from "../features/component-library.ts";
 import {appearance,componentName,ownerOf,switchAppearance} from "../features/component-catalog.ts";
 import {controlField,controlSource,readField,parameterLabel} from "../features/interaction-values.ts";
 import {layoutsFor,variantHeight,footprint} from "../features/component-variants.ts";
+import {isTodo} from "../features/todo.ts";
 import {lookup,validateValue} from "../features/interaction-edits.ts";
 import {scriptObjects} from "../features/script-objects.ts";
 import type {Program} from "../features/interaction-script.ts";
@@ -117,7 +118,7 @@ export function componentPanel(host:Host,actions:ComponentActions){
     layout?.dispose();layout=undefined;multiple=closedMultiple=undefined;
     closed=undefined;
     const {id,label,interaction:c}=item,{kind,settings:p}=c,generation=e.generation;
-    const opening=current?.id!==id,owner=ownerOf(c),title=optionLabel(componentName(c));
+    const opening=current?.id!==id,owner=ownerOf(c),title=optionLabel(componentName(c)),todo=isTodo(c);
     current=item;
     const oldScroll=root.scrollTop;
     visible(true);
@@ -233,7 +234,7 @@ export function componentPanel(host:Host,actions:ComponentActions){
       icon.onchange=()=>setSettings({icon:icon.value as keyof typeof componentIcons});
       body.append(labelled(tr("图标"),icon));
     }
-    if(["text","textarea","variable","number","select","radio","multi","dates","date","checkbox","switch"].includes(kind)){
+    if(!todo&&["text","textarea","variable","number","select","radio","multi","dates","date","checkbox","switch"].includes(kind)){
       const required=input("","checkbox");required.checked=!!p?.required;
       required.onchange=()=>setSettings({required:required.checked||undefined});
       flags.append(labelled(kind==="switch"||kind==="checkbox"?tr("必须勾选"):tr("必填"),required));
@@ -286,17 +287,18 @@ export function componentPanel(host:Host,actions:ComponentActions){
       }
       body.append(limits);
     }
-    if(!c.target&&kind==="display"&&p?.variant==="timeline"){
+    if(!c.target&&(todo||kind==="display"&&p?.variant==="timeline")){
       const lines=el("textarea");
       lines.rows=4;lines.value=c.value??"";
       lines.onchange=()=>update({value:lines.value});
-      body.append(labelled(tr("时间线内容（每行一项）"),lines));
+      body.append(labelled(todo?tr("待办内容（每行一项）"):tr("时间线内容（每行一项）"),lines));
+      if(todo)body.append(el("p",tr("在行首写 [x] 表示已完成。")));
     }else if(!c.target&&(kind==="progress"||kind==="display"&&p?.variant!=="skeleton"&&!(p?.variant==="divider"&&!p.hideLabel&&label.trim())))
       field(kind==="progress"?tr("进度（0–100）"):tr("显示内容"),c.value??"",v=>{
         if(kind==="progress"&&(!v||!Number.isFinite(+v)||+v<0||+v>100))return warn(tr("请填写 0 到 100 之间的进度"));
         update({value:v});
       },kind==="progress"?"number":"text");
-    if(!["task","button","display","progress"].includes(kind)){
+    if(!todo&&!["task","button","display","progress"].includes(kind)){
       const members=kind!=="form"?[]:e.doc.order.filter(key=>{
         const x=e.doc.objects[key];
         return isComponent(x)&&x.interaction.settings?.group===p?.group&&x.interaction.kind!=="form";
@@ -309,7 +311,7 @@ export function componentPanel(host:Host,actions:ComponentActions){
     }
     if(["text","textarea","variable","number"].includes(kind))
       field(tr("占位提示"),p?.help??"",v=>setSettings({help:v||undefined}));
-    if(["text","textarea","variable"].includes(kind)){
+    if(!todo&&["text","textarea","variable"].includes(kind)){
       const digits=p?.variant==="otp";
       const limit=field(digits?tr("位数（4–8）"):tr("最多字数"),String(p?.limit??(digits?6:"")),v=>{
         if(!v&&!digits)return setSettings({limit:undefined});
@@ -318,7 +320,7 @@ export function componentPanel(host:Host,actions:ComponentActions){
       },"number");
       limit.min=digits?"4":"1";limit.max=digits?"8":"12000";limit.placeholder=tr("不限");
     }
-    if(["text","textarea","variable"].includes(kind)&&!["otp","tags"].includes(p?.variant??"")){
+    if(["text","textarea","variable"].includes(kind)&&!["otp","tags","todo"].includes(p?.variant??"")){
       const timing=choose({commit:tr("回车或移开焦点"),live:tr("输入停顿时同步")},p?.liveInput?"live":"commit");
       timing.onchange=()=>setSettings({liveInput:timing.value==="live"?true:undefined});
       body.append(labelled(tr("更新时机"),timing));

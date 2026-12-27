@@ -11,7 +11,7 @@ const perColumn=[
 ];
 const headings=["输入与日期","选择与导航","数值与反馈","操作与状态"];
 const examples={time:"14:30",datetime:"2027-03-10T14:30",month:"2027-03",week:"2027-W10",tags:"设计、开发",
-  count:"在下方核对字符数",code:"const ready = true",email:"hello@example.org",url:"https://example.org",tel:"010 1234 5678",
+  count:"在下方核对字符数",code:"const ready = true",todo:"- [x] 确认需求\n- [ ] 设计界面\n- [ ] 检查交互",email:"hello@example.org",url:"https://example.org",tel:"010 1234 5678",
   today:"2027-03-10",periods:"2027-03-10/2027-03-16",ticks:"60",vertical:"60",dashboard:"68",striped:"68"};
 function text(id,label,x,y,width,size){
   ops.push({op:"create",value:{id,kind:"text",at:{x,y},width,height:size+18,text:label,fontSize:size,

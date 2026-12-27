@@ -284,7 +284,7 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
           bounds=boxBounds(object);
         }else box(object,object.shape,object.cornerRadius,object.fill,object.stroke,object.strokeWidth,undefined,dark);
         if(asset)items.push({kind:"image",box:flowImageBox(object,asset),assetId:asset.id,shadow:false});
-        const caption=only?"":action?controlLayout(id,object,action,lookup,(points,color,width,chartRole)=>
+        const caption=only?"":action?controlLayout(id,object,action,lookup,items,(points,color,width,chartRole)=>
           line(points,color,width,undefined,false,false,0,{chartRole})):object.label;
         if(caption){
           const labelBox=flowLabelBox(object,asset),fontSize=object.labelFontSize??flowLabelDefaults.shape.size;

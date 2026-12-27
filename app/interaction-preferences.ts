@@ -8,7 +8,8 @@ export function preferences(p:Preferences={}){
   required.checked=!!p.required;readOnly.checked=!!p.readOnly;hide.checked=!!p.hide;
   const limit=input(String(p.limit??""),"number"),order=input(String(p.order??""),"number");
   const format=input(p.format,"text",tr("例如 {target.text} · {target.progress}%")),when=input(p.when);
-  const initial=input(p.defaultValue),replace=input(p.replace),accent=input(p.accent,"text","#FFE9DA");
+  const initial=p.variant==="todo"?el("textarea"):input(),replace=input(p.replace),accent=input(p.accent,"text","#FFE9DA");
+  initial.value=p.defaultValue??"";
   const content=el("div","","mi-block");
   content.append(row(labelled(tr("表单组名"),group),labelled(tr("表单与键盘顺序"),order)),
     row(labelled(tr("必填"),required),labelled(tr("只读"),readOnly),labelled(tr("最大字数"),limit),labelled(tr("单位"),unit)),

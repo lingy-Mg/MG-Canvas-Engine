@@ -46,6 +46,22 @@ const write=(field:Field,value:string,ref:Reference=target)=>({target:ref,field,
 const read=(e:EditorSession,field:Field,ref:Reference=target)=>readField(lookup(e.doc),ref,field);
 const send=(e:EditorSession,...writes:ReturnType<typeof write>[])=>e.commitEdit(transactionFor(lookup(e.doc),writes),e.generation);
 
+test("static todo frames preserve the full count, checked rows and rotation without exporting a control",()=>{
+  const item={...mixed.objects["shape-start"],width:320,height:220,rotation:Math.PI/2,label:"交付前",
+    interaction:{version:1,kind:"textarea",settings:{variant:"todo"},
+      value:"- [x] 发布预览\n- [ ] 查错字\n检查链接\n打印\n封存\n- [x] 归档"} as const};
+  const doc={...board,objects:{[item.id]:item},order:[item.id]};
+  assert.deepEqual(validateDocument(doc),[]);
+  const [group]=buildScene(doc);
+  const labels=group.items.filter(p=>p.kind==="textBlock");
+  assert.deepEqual(labels.map(p=>p.lines[0]),["交付前","2/6","发布预览","查错字","检查链接","打印","+2"]);
+  assert.deepEqual(labels.filter(p=>p.strike).map(p=>p.lines[0]),["发布预览"]);
+  assert(labels.every(p=>p.box.rotation===item.rotation));
+  assert.equal(group.items.filter(p=>p.kind==="path").length,1);
+  assert.equal(group.picks.length,1);
+  assert.doesNotMatch(JSON.stringify(group),/interaction|归档/);
+});
+
 test("change scripts need local consent, run with old and new values, and share native undo without replay",()=>{
   const config:Interaction={...interaction,trigger:"change",effects:[],aliases:{note},parameters:{message:"盖章"},
     script:'if event.value && !event.old { content.set(note, param.message) } else { content.set(note,"等待") }'};
