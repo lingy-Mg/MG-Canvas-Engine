@@ -1220,7 +1220,8 @@ def check(browser, width, height, pen_only=False, gestures=False, calendar=False
             else:
                 page.locator("#desktop-settings-open").tap()
             expect(page.locator("#quick-settings")).to_be_visible()
-            expect(page.locator("#quick-settings [data-setting]:visible")).to_have_count(4)
+            expect(page.locator("#quick-settings [data-setting]:visible")).to_have_count(5)
+            expect(page.locator("#quick-settings #delete-connected-lines")).to_be_checked()
             expect(page.locator("#quick-settings #theme-system")).to_be_checked()
 
         if legacy:

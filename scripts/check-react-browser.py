@@ -2897,7 +2897,20 @@ def verify_topic_connect(context, url):
     camera = page.evaluate(read)["viewport"]
     root_x, root_y = local(0, 0)
     root = {"x": root_x, "y": root_y}
-    for key in ("Delete", "Backspace", None):
+
+    def toggle_connected_lines(enabled):
+        page.locator("#desktop-settings-open").click()
+        settings = page.locator("#desktop-settings")
+        settings.get_by_role("button", name="操作与性能").click()
+        switch = settings.get_by_role("switch", name="删除对象时一并删除连线")
+        expect(switch).to_have_attribute("aria-checked", "false" if enabled else "true")
+        switch.click()
+        expect(switch).to_have_attribute("aria-checked", "true" if enabled else "false")
+        settings.locator(".settings-close button").click()
+
+    for key, follow in (("Delete", True), ("Backspace", True), (None, True), ("Delete", False)):
+        if not follow:
+            toggle_connected_lines(False)
         canvas.click(position=root, button="left" if key else "right")
         if key:
             page.keyboard.press(key)
@@ -2911,13 +2924,19 @@ def verify_topic_connect(context, url):
         assert page.evaluate(read, "mindmap")["objects"] == []
         step, = page.evaluate(read, "shape")["objects"]
         assert step["id"] == "step"
-        detached, = page.evaluate(read, "connector")["objects"]
-        assert detached["from"]["kind"] == "free" and detached["to"] == step_anchor
+        lines = page.evaluate(read, "connector")["objects"]
+        if follow:
+            assert lines == []
+        else:
+            detached, = lines
+            assert detached["id"] == reopened["id"]
+            assert detached["from"]["kind"] == "free" and detached["to"] == step_anchor
         expect(canvas).to_be_focused()
         page.keyboard.press("Control+z")
         restored, = page.evaluate(read, "mindmap")["objects"]
         assert restored["id"] == "map"
         assert page.evaluate(read, "connector")["objects"] == [reopened]
+    toggle_connected_lines(True)
     page.close()
 
 

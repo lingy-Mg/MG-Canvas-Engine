@@ -439,7 +439,7 @@ export class MindOutlineEditor{
         return;
       }
       const cut=action==="cut";
-      const plan=cut?prepareBranchDeletion(this.editor,map,this.targets(body),"剪切脑图分支"):undefined;
+      const plan=cut?prepareBranchDeletion(this.editor,map,this.targets(body),"cut"):undefined;
       const group=cut?plan:branchSelection(map,this.targets(body));
       if(!group)return;
       await this.actions.write(map,group.all,cut);

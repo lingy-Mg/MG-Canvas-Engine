@@ -52,6 +52,10 @@ const catalog=localized(()=>([
       {id:"avoidance",label:tr("对象自动避让"),terms:"碰撞 防重叠 挤开 膨胀 留白",hint:tr("移动、放大或展开内容时，附近的对象会平滑让开。锁定对象保持原位。")},
       {id:"placement",label:tr("放置预览"),terms:"浅淡 标准 清晰 关闭 透明度",hint:tr("调整新元素跟随指针移动时的预览效果。")},
     ]},
+    {title:tr("连线"),items:[
+      {id:"deleteConnectedLines",label:tr("删除对象时一并删除连线"),terms:"连线 连接线 箭头 跟随删除 落单 悬空 断开 解绑 delete connectors dangling lines",
+        hint:tr("连线两端都已绑定时，删除任一端的对象会同时删除连线。关闭后保留连线并解除对应绑定。")},
+    ]},
     {title:tr("显示与性能"),items:[
       {id:"motion",label:tr("减少编辑动效"),terms:"动画 过渡 重排 减少动态效果 motion",hint:tr("跳过元素和脑图的过渡动画。关闭时跟随系统。")},
       {id:"performance",label:tr("帧率调试"),terms:"最大帧率 限帧 刷新率 FPS 30 60 120 140 170 无限制",hint:tr("显示近 6 秒最低帧率，开启后可设置最大帧率。")},
@@ -156,7 +160,7 @@ function subset(all:Catalog,ids:Setting["id"][]):Catalog{
     .filter(group=>group.items.length)})).filter(page=>page.groups.length);
 }
 export function quickSettingsFor(surface:SettingsSurface){
-  return subset(settingsFor(surface),["theme","dockStyle","language","sounds","boardView","windowSize","windowPosition"])
+  return subset(settingsFor(surface),["theme","dockStyle","language","sounds","deleteConnectedLines","boardView","windowSize","windowPosition"])
     .flatMap(page=>page.groups);
 }
 export function recoverySettings(all:Catalog):Catalog{

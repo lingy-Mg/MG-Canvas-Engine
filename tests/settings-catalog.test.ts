@@ -39,6 +39,8 @@ test("settings expose only the controls available on the current surface",()=>{
     assert.deepEqual(results(surface,"横线"),["background","gridSnap"]);
     assert.deepEqual(results(surface,"网格对齐"),["gridSnap"]);
     assert.deepEqual(results(surface,"平滑缩放"),["smoothZoom"]);
+    for(const term of ["删除 连线","跟随删除","落单","悬空","delete connectors"])
+      assert.deepEqual(results(surface,term),["deleteConnectedLines"],term);
     for(const term of ["音效","静音","音量","风铃","音效丰富度","极简","逐项设置","纸笔音效","纸笔音量","手写摩擦声","橡皮擦声","擦除","eraser","sound","pixel","minimal"])
       assert.deepEqual(results(surface,term),["sounds"]);
     assert.deepEqual(results(surface,"过渡 动画"),["motion"]);
@@ -76,12 +78,12 @@ test("settings reuse the index and only reveal the requested groups",()=>{
   assert.deepEqual([...found.matches.values()].flat(),[...found.items]);
 });
 
-test("Lite reuses available General and reopening controls, without exposing Pro tools",()=>{
+test("Lite shares general, connector deletion and reopening controls without exposing Pro tools",()=>{
   for(const surface of ["windows","android","web","native","offline"] as const){
     const pages=settingsFor(surface),quick=quickSettingsFor(surface);
     const keys=quick.flatMap(group=>group.items.map(item=>item.id));
     const restore=surface==="windows"?["boardView","windowSize","windowPosition"]:[];
-    assert.deepEqual(keys,["theme","dockStyle","language","sounds",...restore]);
+    assert.deepEqual(keys,["theme","dockStyle","language","sounds","deleteConnectedLines",...restore]);
     assert.deepEqual(quick.filter(group=>group.fold).flatMap(group=>group.items.map(item=>item.id)),restore);
     assert(quick.every(group=>group.items.every(item=>pages.some(page=>page.groups.some(g=>g.items.includes(item))))));
     assert(visibleSettings(pages,"appearance","").items.has("sounds"));
@@ -135,6 +137,16 @@ test("canvas preferences restore legacy values, sync without echo and tolerate u
     assert.equal(ui.control("smooth-zoom").read()["aria-checked"],true);
     storage("mg-canvas:workspace-smooth-zoom","off");
     assert.deepEqual(zoom,[false,true,false]);
+    const deletion:boolean[]=[],key="mg-canvas:workspace-delete-connected-lines";
+    bindCanvasSwitch(ui,lifetime.signal,"delete-connected-lines",enabled=>deletion.push(enabled));
+    assert.equal(ui.control("delete-connected-lines").read()["aria-checked"],true);
+    ui.dispatch("delete-connected-lines","click",new Event("click"));
+    assert.equal(ui.control("delete-connected-lines").read()["aria-checked"],false);
+    assert.equal(writes.pop(),key+"=off");
+    storage(key,"on");
+    storage(key,"off");
+    storage(key,null);
+    assert.deepEqual(deletion,[true,false,true,false,true]);
     bindCanvasBackground(ui,lifetime.signal,pattern=>patterns.push(pattern));
     const styles:string[]=[];
     const noteKey="mg-canvas:workspace-note-style";

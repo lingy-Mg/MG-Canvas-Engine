@@ -13,6 +13,7 @@ const switches={
   "programmable-controls":{key:"mg-canvas:programmable-controls",initial:true,on:"on",off:"off"},
   "smooth-zoom":{key:"mg-canvas:workspace-smooth-zoom",initial:false,on:"on",off:"off"},
   "object-avoidance":{key:"mg-canvas:workspace-object-avoidance",initial:false,on:"on",off:"off"},
+  "delete-connected-lines":{key:"mg-canvas:workspace-delete-connected-lines",initial:true,on:"on",off:"off"},
   "reduce-motion":{key:"mg-canvas:workspace-reduce-motion",initial:false,on:"on",off:"off"},
   "settings-drag-snap":{key:"mg-canvas:workspace-drag-snap",initial:false,on:"on",off:"off"},
   "settings-grid-snap":{key:"mg-canvas:workspace-grid-snap",initial:false,on:"on",off:"off"},

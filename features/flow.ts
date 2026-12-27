@@ -9,12 +9,11 @@ import { gridEndpoint } from "../core/document-grid.ts";
 import type { BoardDocument, Connector, Endpoint, Id, MindMap, ShapeObject } from "../core/document.ts";
 import type { Box, Point } from "../core/geometry.ts";
 import type { Patch } from "../core/history.ts";
-import {incidentConnectorIds} from "../core/history.ts";
 import type { EditorSession } from "../session/editor.ts";
 import {releaseObjectAssets} from "./image-assets.ts";
-import {anchoredFlowPath,detachEndpoints,isFlowNode,missingTopic,resolveFlowEndpoint,shapePorts} from "./flow-ports.ts";
+import {detachEndpoints,removedEndpointPatches,resolveFlowEndpoint,shapePorts} from "./flow-ports.ts";
 import type {Port,TopicRows} from "./flow-ports.ts";
-export {anchoredFlowPath,pickPort,shapePorts} from "./flow-ports.ts";
+export {anchoredFlowPath,pickPort,removedEndpointPatches,shapePorts} from "./flow-ports.ts";
 export {flowPath} from "./flow-route.ts";
 export type {Port} from "./flow-ports.ts";
 
@@ -203,26 +202,6 @@ export function pickFlowHandle(handles:readonly FlowHandle[],point:Point,toleran
   return found;
 }
 
-/** An automatic orthogonal route can have several collinear segments or a real turn. */
-function isUneditedStraightLink(doc:BoardDocument,line:Connector):boolean{
-  if(!line.unedited||line.waypoints.length)return false;
-  if(line.routing==="straight")return true;
-  const from=resolveFlowEndpoint(doc,line.from)!,to=resolveFlowEndpoint(doc,line.to)!;
-  const length=distance(from,to);
-  if(!Number.isFinite(length)||length===0)return false;
-  // A display-only simplification must not make an existing link newly eligible for deletion.
-  const path=anchoredFlowPath(from,to,line.routing,line.waypoints,line.from,line.to,id=>objectById(doc,id),{portCurve:line.portCurve,straightenSmallOffsets:false});
-  const dx=(to.x-from.x)/length,dy=(to.y-from.y)/length;
-  const epsilon=Math.min(1e-6,16*Number.EPSILON*Math.max(1,length,Math.abs(from.x),Math.abs(from.y),Math.abs(to.x),Math.abs(to.y)));
-  let previous=0;
-  for(const point of path){
-    const x=point.x-from.x,y=point.y-from.y,along=x*dx+y*dy;
-    if(!(Math.abs(x*dy-y*dx)<=epsilon&&along>=previous-epsilon))return false;
-    previous=along;
-  }
-  return true;
-}
-
 export function deleteFlowSelection(editor:EditorSession):boolean{
   const ids=new Set(editor.selectedIds);
   if(!ids.size)return false;
@@ -248,35 +227,9 @@ export function deleteBoardSelection(editor:EditorSession):boolean{
     patches.push({op:"removeObject",id});
   }
   if(!patches.length)return false;
-  patches.push(...removedEndpointPatches(editor.doc,removed,maps));
+  patches.push(...removedEndpointPatches(editor.doc,removed,editor.deleteConnectedLines,maps));
   patches.push(...releaseObjectAssets(editor.doc,removed));
   return editor.commitEdit({label:"删除所选对象",patches},editor.generation,[]);
-}
-export function removedEndpointPatches(doc:BoardDocument,ids:ReadonlySet<Id>,maps?:ReadonlyMap<Id,MindMap>):Patch[]{
-  const patches:Patch[]=[];
-  const removed=new Set(ids),lines=new Set<Id>();
-  for(const id of [...ids,...(maps?.keys()??[])]){
-    for(const key of incidentConnectorIds(doc,id))if(!ids.has(key))lines.add(key);
-  }
-  // A link between flow nodes belongs to both, even after rerouting or editing.
-  // Annotations attached to a removed link only lose that binding.
-  for(const key of lines){
-    const item=doc.objects[key] as Connector;
-    const ends=[item.from,item.to];
-    const lost=ends.filter(e=>e.kind==="anchor"&&(ids.has(e.objectId)||missingTopic(e,maps?.get(e.objectId))));
-    if(!lost.length||!lost.every(e=>e.kind==="anchor"&&e.portId&&!e.topicId))continue;
-    if(ends.every(e=>e.kind==="anchor"&&e.portId&&isFlowNode(doc.objects[e.objectId]))||isUneditedStraightLink(doc,item)){
-      removed.add(key);
-      patches.push({op:"removeObject",id:key});
-      for(const child of incidentConnectorIds(doc,key))if(!ids.has(child))lines.add(child);
-    }
-  }
-  for(const key of lines)if(!removed.has(key)){
-    const item=doc.objects[key] as Connector;
-    const next=detachEndpoints(doc,item,end=>removed.has(end.objectId)||missingTopic(end,maps?.get(end.objectId)));
-    if(next!==item)patches.push({op:"putObject",value:next,automaticDetach:true});
-  }
-  return patches;
 }
 
 function labelBesideSegment(a:Point,b:Point,p:Point,size:number){

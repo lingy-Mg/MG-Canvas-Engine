@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { executeBatch } from "../features/board-commands.ts";
 import { addDownstream } from "../features/flow-keyboard.ts";
+import { connectFlow } from "../features/flow.ts";
 import { AssetVault } from "../features/image-assets.ts";
 import { getMap, topSide } from "../features/mindmap.ts";
 import { createLiveCommands } from "../platform/live-commands.ts";
@@ -41,6 +42,24 @@ test("branch creation, direction, side and deletion follow the UI tree, editor t
   const applied=e.doc;e.undo();assert.equal(e.doc,original);e.redo();assert.equal(e.doc,applied);
   const folded={op:"topic",id:mapId,topicId:"beta",fields:{collapsed:true}};
   executeBatch(e,vault,[folded,add("beta","child","expanded","x")]);assert.equal(getMap(e,mapId)!.topics.beta.collapsed,false);
+});
+test("live topic removal updates staged connectors while a disk batch keeps the detached line",()=>{
+  const {e,vault}=fresh(),topicId="topic-booking";
+  const line=connectFlow(e,{kind:"anchor",objectId:mapId,topicId,portId:"east"},
+    {kind:"anchor",objectId:"flow-submit",portId:"west"})!;
+  const original=e.doc,live={detachEdgesOnRemove:true};
+  const relabel={op:"update",id:line.id,fields:{label:"保留"}};
+  assert.throws(()=>executeBatch(e,vault,[drop(topicId),relabel],"live",live),{code:"NOT_FOUND",operationIndex:1});
+  assert.strictEqual(e.doc,original);
+  executeBatch(e,vault,[drop(topicId)],"live",live);assert(!e.doc.objects[line.id]);
+  e.undo();assert.strictEqual(e.doc,original);
+  for(const {options,enabled} of [{options:{},enabled:true},{options:live,enabled:false}]){
+    e.deleteConnectedLines=enabled;
+    executeBatch(e,vault,[drop(topicId),relabel],"keep",options);
+    const kept=e.doc.objects[line.id];assert(kept.kind==="connector");
+    assert.equal(kept.label,"保留");assert.equal(kept.from.kind,"free");assert.deepEqual(kept.to,line.to);
+    e.undo();assert.strictEqual(e.doc,original);
+  }
 });
 test("downstream matches the page Tab command, stages occupied slots and keeps one transaction",()=>{
   const {e,vault}=fresh(),ui=fresh().e,source=ui.doc.objects["flow-submit"];assert.ok(source.kind==="shape");

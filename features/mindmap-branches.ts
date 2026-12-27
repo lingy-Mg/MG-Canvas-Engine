@@ -46,16 +46,21 @@ export function branchMove(map:MindMap,roots:readonly Id[],drop:TopicDrop):MindM
   return next===map?undefined:next;
 }
 
-export function prepareBranchDeletion(editor:EditorSession,map:MindMap,selected:ReadonlySet<Id>,label="删除脑图分支"){
+export function prepareBranchDeletion(editor:EditorSession,map:MindMap,selected:ReadonlySet<Id>,action:"delete"|"cut"="delete"){
   if(getMap(editor,map.id)!==map||editor.isLocked(map.id)||editor.isHidden(map.id)||editor.busy)return;
   if(selected.has(map.rootId))return;
   const group=branchSelection(map,selected);
   if(!group)return;
   const next=withoutSelectedTopics(map,group.all);
   if(!next||next===map)return;
-  const tx={label,patches:[{op:"putObject" as const,value:next},...removedTopicEndpointPatches(editor.doc,next)]};
+  // A cut must not discard external connectors that are absent from the clipboard.
+  const follow=action==="delete"&&editor.deleteConnectedLines;
+  const lines=removedTopicEndpointPatches(editor.doc,next,follow);
+  const tx={label:action==="cut"?"剪切脑图分支":"删除脑图分支",patches:[{op:"putObject" as const,value:next},...lines]};
   if(!editor.permitsEdit(tx))return;
   const {generation,history,lockRevision,visibilityRevision}=editor;
-  return {...group,commit:()=>editor.history===history&&lockRevision===editor.lockRevision&&visibilityRevision===editor.visibilityRevision&&
+  const removedLines=lines.filter(patch=>patch.op==="removeObject").length;
+  return {...group,removedLines,commit:()=>editor.history===history&&lockRevision===editor.lockRevision&&visibilityRevision===editor.visibilityRevision&&
+    (action==="cut"||editor.deleteConnectedLines===follow)&&
     editor.commitEdit(tx,generation,[map.id])};
 }

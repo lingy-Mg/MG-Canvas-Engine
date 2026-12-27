@@ -242,7 +242,11 @@ def check_switch(page, desktop):
     gear.click()
     panel = page.locator("#quick-settings")
     expect(panel).to_be_focused()
-    expect(panel.locator("[data-setting]:visible")).to_have_count(4)
+    expect(panel.locator("[data-setting]:visible")).to_have_count(5)
+    delete_lines = panel.get_by_role("switch", name="删除对象时一并删除连线")
+    expect(delete_lines).to_be_checked()
+    delete_lines.click()
+    expect(delete_lines).not_to_be_checked()
     expect(panel.get_by_role("button", name="轻量模式", exact=True)).to_have_attribute("aria-pressed", "true")
     if desktop:
         panel.locator(".settings-disclosure").click()
@@ -263,6 +267,7 @@ def check_switch(page, desktop):
     expect(page.locator("html")).to_have_attribute("data-workspace-theme", "dark")
     panel.locator("#quick-language").select_option("en")
     expect(panel.locator("#switch-workspace-mode")).to_have_accessible_name("Switch to Pro mode")
+    expect(panel.get_by_role("switch", name="Delete connectors with objects")).not_to_be_checked()
     assert page.locator("#zoom-reset").get_attribute("title").startswith("Scroll to zoom, click to reset to 100%")
     panel.locator("#quick-language").select_option("zh-CN")
     page.keyboard.press("Escape")
@@ -312,7 +317,7 @@ def check_switch(page, desktop):
     expect(panel).to_have_count(0)
     expect(settings.locator("#theme-dark")).to_be_checked()
     expect(settings.locator("#switch-workspace-mode")).to_be_in_viewport()
-    sections = {"appearance": 6, "canvas": 3, "interaction": 7, "selection": 4, "creation": 8}
+    sections = {"appearance": 6, "canvas": 3, "interaction": 8, "selection": 4, "creation": 8}
     if desktop:
         sections.update(project=10, save=2, share=1)
     nav = settings.locator("[data-settings-page]")
@@ -320,6 +325,11 @@ def check_switch(page, desktop):
     seen = []
     for key, count in sections.items():
         settings.locator(f"[data-settings-page={key}]").click()
+        if key == "interaction":
+            delete_lines = settings.get_by_role("switch", name="删除对象时一并删除连线")
+            expect(delete_lines).not_to_be_checked()
+            delete_lines.click()
+            expect(delete_lines).to_be_checked()
         if key == "project":
             expect(settings.locator("[data-setting=windowPosition]")).to_have_count(0)
             settings.locator(".settings-disclosure").click()

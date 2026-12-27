@@ -105,7 +105,12 @@ test("arrows bind both arbitrary card interiors and off-center borders through d
   const copied=line(editor.selectedIds.find(id=>editor.doc.objects[id].kind==="connector"));
   assert.deepEqual(copied.from,free(p(70,102)));assert.deepEqual(point(copied.to),p(266,155));
   assert(copied.to.kind==="anchor"&&copied.to.objectId!==doc.id);
+  editor.select(note.id);assert(deleteBoardSelection(editor));
+  assert(!editor.doc.objects[edge.id]);assert.deepEqual(line(copied.id),copied);
+  editor.undo();assert.deepEqual(line(edge.id),edge);
+  editor.deleteConnectedLines=false;
   editor.select(note.id);assert(deleteBoardSelection(editor));assert.deepEqual(line(edge.id).from,free(p(60,80)));
+  assert.deepEqual(line(edge.id).to,edge.to);
   editor.undo();assert.deepEqual(line(edge.id),edge);
 });
 
@@ -508,6 +513,24 @@ test("mixed connectors follow topic reflow, drag previews, folding and saved pro
   assert.equal(flow.decor().markers.length,4);
 });
 
+test("a mixed deletion affects only the removed topics and objects, even for branches attached to a line",()=>{
+  const map=mindViewportBoard(5,"tree").objects.map as MindMap;
+  const {editor,line}=setup([map,box("step",800,35),box("other",800,300)]);
+  const primary=connectFlow(editor,topicAnchor("t1","east"),anchor("step","west"))!;
+  const branch=connectFlow(editor,topicAnchor("t2","east"),along(primary.id,.5))!;
+  const keep=connectFlow(editor,topicAnchor("t2","east"),anchor("other","west"))!;
+  const before=editor.doc;
+  editor.select("step");editor.toggleTopic(map.id,"t1");
+  assert(deleteBoardSelection(editor));
+  assert(!editor.doc.objects.step&&!editor.doc.objects[primary.id]&&!editor.doc.objects[branch.id]);
+  assert.deepEqual(line(keep.id),keep);
+  editor.undo();assert.strictEqual(editor.doc,before);
+  editor.deleteConnectedLines=false;
+  editor.select("step");editor.toggleTopic(map.id,"t1");assert(deleteBoardSelection(editor));
+  assert.equal(line(primary.id).from.kind,"free");assert.equal(line(primary.id).to.kind,"free");
+  assert.deepEqual(line(branch.id),branch);assert.deepEqual(line(keep.id),keep);
+});
+
 test("copying, cutting and deleting topics keep surviving connector ends valid",()=>{
   const map=mindViewportBoard(5,"tree").objects.map as MindMap;
   const {editor,line,point}=setup([map,box("step",800,35)]);
@@ -536,6 +559,10 @@ test("copying, cutting and deleting topics keep surviving connector ends valid",
   assert.deepEqual(line(wire.id).from,free(end));assert.deepEqual(line(wire.id).to,to);
   editor.undo();
   assert.deepEqual(line(wire.id).from,from);
+  assert.equal(deleteTopic(editor,ref),map.rootId);
+  assert(!editor.doc.objects[wire.id]);assert.deepEqual(line(copy.id),copy);
+  editor.undo();assert.deepEqual(line(wire.id),wire);
+  editor.deleteConnectedLines=false;
   assert.equal(deleteTopic(editor,ref),map.rootId);
   assert.deepEqual(line(wire.id).from,free(end));
   editor.undo();

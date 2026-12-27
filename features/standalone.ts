@@ -97,7 +97,7 @@ export function deleteStandalone(editor:EditorSession):boolean{
   if(!ids.size)return false;
   for(const id of ids){const item=editor.doc.objects[id];if(item?.kind!=="text"&&item?.kind!=="image"&&item?.kind!=="ink")return false;}
   const patches:Patch[]=[...ids].map(id=>({op:"removeObject",id}));
-  patches.push(...removedEndpointPatches(editor.doc,ids));
+  patches.push(...removedEndpointPatches(editor.doc,ids,editor.deleteConnectedLines));
   patches.push(...releaseObjectAssets(editor.doc,ids));
   return editor.commitEdit({label:"删除独立对象",patches},editor.generation,[]);
 }

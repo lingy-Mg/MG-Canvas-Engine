@@ -76,6 +76,8 @@ const dist = (a: Point, b: Point): number => Math.hypot(a.x-b.x,a.y-b.y);
 export class EditorSession {
   /** Local defaults are consulted only by interactive creation tools. */
   creationStyles:CreationStyles={};
+  /** Workspace preference. It never travels with the board or its undo history. */
+  deleteConnectedLines=true;
   private state:History;
   private temporaryLocks=new Set<Id>();
   private lockCache?:{saved:readonly Id[];revision:number;ids:ReadonlySet<Id>};
@@ -257,6 +259,7 @@ export class EditorSession {
   programmingEnabled=true;
   forkForPlan(){
     const fork=new EditorSession(this.doc,this.camera);
+    fork.deleteConnectedLines=this.deleteConnectedLines;
     fork.programmingEnabled=this.programmingEnabled;fork.groupScope=this.groupScope;
     fork.temporaryLocks=new Set(this.temporaryLocks);
     fork.visibility.set(this.doc,[...this.hiddenIds].filter(id=>this.isDirectlyHidden(id)),false);

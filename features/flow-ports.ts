@@ -228,12 +228,64 @@ export function detachEndpoints(doc:BoardDocument,line:Connector,detach:(end:Anc
 export function missingTopic(end:Anchor,map:MindMap|undefined):boolean{
   return end.topicId!==undefined&&map!==undefined&&!Object.hasOwn(map.topics,end.topicId);
 }
-export function removedTopicEndpointPatches(doc:BoardDocument,map:MindMap):Extract<Patch,{op:"putObject"}>[]{
-  const patches:Extract<Patch,{op:"putObject"}>[]=[];
-  for(const id of incidentConnectorIds(doc,map.id)){
-    const line=doc.objects[id] as Connector;
-    const next=detachEndpoints(doc,line,end=>end.objectId===map.id&&missingTopic(end,map));
+
+/** An automatic orthogonal route can have several collinear segments or a real turn. */
+function isUneditedStraightLink(doc:BoardDocument,line:Connector):boolean{
+  if(!line.unedited||line.waypoints.length)return false;
+  if(line.routing==="straight")return true;
+  const from=resolveFlowEndpoint(doc,line.from)!,to=resolveFlowEndpoint(doc,line.to)!;
+  const length=Math.hypot(to.x-from.x,to.y-from.y);
+  if(!Number.isFinite(length)||length===0)return false;
+  // A display-only simplification must not make an existing link newly eligible for deletion.
+  const path=anchoredFlowPath(from,to,line.routing,line.waypoints,line.from,line.to,id=>objectById(doc,id),{portCurve:line.portCurve,straightenSmallOffsets:false});
+  const dx=(to.x-from.x)/length,dy=(to.y-from.y)/length;
+  const epsilon=Math.min(1e-6,16*Number.EPSILON*Math.max(1,length,Math.abs(from.x),Math.abs(from.y),Math.abs(to.x),Math.abs(to.y)));
+  let previous=0;
+  for(const point of path){
+    const x=point.x-from.x,y=point.y-from.y,along=x*dx+y*dy;
+    if(!(Math.abs(x*dy-y*dx)<=epsilon&&along>=previous-epsilon))return false;
+    previous=along;
+  }
+  return true;
+}
+
+function followsRemoval(doc:BoardDocument,line:Connector):boolean{
+  if(line.from.kind==="anchor"&&line.to.kind==="anchor")return true;
+  // Keep the existing cleanup of untouched straight stubs from a shape port.
+  const end=line.from.kind==="anchor"?line.from:line.to;
+  return end.kind==="anchor"&&!!end.portId&&!end.topicId&&isUneditedStraightLink(doc,line);
+}
+
+type EndpointPatch=Extract<Patch,{op:"putObject"|"removeObject"}>;
+/** Only visit bindings lost by this edit. Resolve any surviving annotations against the original routes. */
+export function removedEndpointPatches(doc:BoardDocument,ids:ReadonlySet<Id>,deleteConnectedLines=true,maps?:ReadonlyMap<Id,MindMap>):EndpointPatch[]{
+  const patches:EndpointPatch[]=[],removed=new Set(ids),lines=new Set<Id>();
+  const collect=(id:Id)=>{
+    for(const key of incidentConnectorIds(doc,id))if(!removed.has(key))lines.add(key);
+  };
+  for(const id of ids)collect(id);
+  for(const [id,map] of maps??[]){
+    for(const key of incidentConnectorIds(doc,id)){
+      if(removed.has(key))continue;
+      const line=doc.objects[key] as Connector;
+      if([line.from,line.to].some(end=>end.kind==="anchor"&&end.objectId===id&&missingTopic(end,map)))lines.add(key);
+    }
+  }
+  // The set doubles as a queue for connectors bound to other connectors.
+  if(deleteConnectedLines)for(const key of lines){
+    if(!followsRemoval(doc,doc.objects[key] as Connector))continue;
+    removed.add(key);
+    patches.push({op:"removeObject",id:key});
+    collect(key);
+  }
+  for(const key of lines)if(!removed.has(key)){
+    const line=doc.objects[key] as Connector;
+    const next=detachEndpoints(doc,line,end=>removed.has(end.objectId)||missingTopic(end,maps?.get(end.objectId)));
     if(next!==line)patches.push({op:"putObject",value:next,automaticDetach:true});
   }
   return patches;
+}
+
+export function removedTopicEndpointPatches(doc:BoardDocument,map:MindMap,deleteConnectedLines:boolean){
+  return removedEndpointPatches(doc,new Set(),deleteConnectedLines,new Map([[map.id,map]]));
 }

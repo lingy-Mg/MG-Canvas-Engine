@@ -251,7 +251,7 @@ export function createCanvasTools(h:Hooks):CanvasTools{
   // Retain only validated inputs, never a fork or uncommitted assets. Applying still
   // goes through the original revision/lock checks, transaction and receipt log.
   const plans=new WeakMap<Live,Map<string,{state:string;expires:number;json:string}>>();
-  const state=(live:Live)=>[live.status().revision,h.editor.lockRevision,h.editor.visibilityRevision,h.editor.programmingEnabled].join("/");
+  const state=(live:Live)=>[live.status().revision,h.editor.lockRevision,h.editor.visibilityRevision,h.editor.programmingEnabled,h.editor.deleteConnectedLines].join("/");
   function retained(live:Live){
     let entries=plans.get(live);
     if(!entries){entries=new Map();plans.set(live,entries);}

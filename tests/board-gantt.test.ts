@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {assertDocument,type BoardDocument,type GanttObject as BoardView,type MindMap} from "../core/document.ts";
 import {boardSource,canEditChart,chartFor,projectBoardChart} from "../features/board-gantt.ts";
 import {newComponent} from "../features/components.ts";
+import {connectFlow} from "../features/flow.ts";
 import {cellAction,createBoardGantt,type ChartAction} from "../features/gantt-chart.ts";
 import {chartHit,chartLayout} from "../features/gantt-geometry.ts";
 import {commitChart,ganttPlan} from "../features/gantt.ts";
@@ -90,6 +91,22 @@ test("row locks, hidden objects and stale forms are respected in both placed and
   assert.equal(e.doc.order.length,3);
   assert.throws(()=>commitChart(e,temporary,e.generation,{kind:"complete",id:"plan/a",complete:false}),/已更新/);
   e.undo();assert(!map(e).topics.a.completed);
+});
+
+test("deleting either a collapsed topic or an independent task through a chart follows the connector preference",()=>{
+  for(const id of ["plan/a","ticket/"]){
+    const e=session(),line=connectFlow(e,{kind:"anchor",objectId:"plan",topicId:"a",portId:"east"},
+      {kind:"anchor",objectId:"ticket",portId:"west"})!;
+    const before=e.doc;
+    save(e,{kind:"delete",id});assert(!e.doc.objects[line.id]);
+    e.undo();assert.strictEqual(e.doc,before);
+    e.deleteConnectedLines=false;
+    save(e,{kind:"delete",id});
+    const kept=e.doc.objects[line.id];assert(kept.kind==="connector");
+    assert.equal(kept.from.kind,id==="plan/a"?"free":"anchor");
+    assert.equal(kept.to.kind,id==="ticket/"?"free":"anchor");
+    e.undo();assert.strictEqual(e.doc,before);
+  }
 });
 
 test("adding a task in a scoped chart preserves its scope, adjusts height and undoes the source and binding together",()=>{

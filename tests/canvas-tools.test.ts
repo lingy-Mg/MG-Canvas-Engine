@@ -687,7 +687,15 @@ test("canvas_edit can pin a connector to an object or another line and rejects i
     await b.call("canvas_edit",batch(b.revision(),"invalid-"+index,[update("note",{label:"修改"}),update("main",{to})]),"INVALID");
     assert.equal(b.editor.doc,before);
   }
-  await b.call("canvas_edit",batch(b.revision(),"detach",[{op:"remove",id:"note"}]));
+  const baseRevision=b.revision(),operations=[{op:"remove",id:"note"}];
+  const plan=await b.call("canvas_plan",{baseRevision,operations,retain:true});
+  assert.deepEqual(new Set(plan.removedIds as string[]),new Set(["note","main","side"]));
+  assert.strictEqual(b.editor.doc,before);
+  b.editor.deleteConnectedLines=false;
+  await b.call("canvas_edit",{baseRevision,operationId:"stale-removal",planId:plan.planId},"STALE");
+  const keep=await b.call("canvas_plan",{baseRevision,operations,retain:true});
+  assert.deepEqual(keep.removedIds,["note"]);assert.deepEqual(keep.updatedIds,["main"]);
+  await b.call("canvas_edit",{baseRevision,operationId:"detach",planId:keep.planId});
   const detached=b.editor.doc.objects.main;
   assert(detached.kind==="connector"&&detached.to.kind==="free");
   assert.deepEqual(b.editor.doc.objects.side,side);

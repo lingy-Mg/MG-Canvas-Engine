@@ -120,7 +120,7 @@ export function commitBoardChart(e:EditorSession,chart:GanttObject,generation:sy
       if(action.kind==="delete"){
         const next=planTopicDeletion(item,key);
         if(!next)throw new Error("不能在甘特图中删除中心主题。");
-        return commit([put(next.map),...removedTopicEndpointPatches(doc,next.map)],"删除脑图分支",taskKey({id:ref.id,topicId:next.parentId}));
+        return commit([put(next.map),...removedTopicEndpointPatches(doc,next.map,e.deleteConnectedLines)],"删除脑图分支",taskKey({id:ref.id,topicId:next.parentId}));
       }
       const parent=item.topics[parentIndex(item).get(key)??""];
       const target=parent?.childIds[parent.childIds.indexOf(key)+action.delta];
@@ -131,7 +131,7 @@ export function commitBoardChart(e:EditorSession,chart:GanttObject,generation:sy
     if(action.kind==="reorder")throw new Error("全板顶层任务按画板顺序排列。");
     if(item.kind!=="shape"||!item.interaction?.task)throw new Error(stale);
     const removed=new Set([item.id]);
-    return commit([{op:"removeObject",id:item.id},...removedEndpointPatches(doc,removed),...releaseObjectAssets(doc,removed)],"删除独立任务","");
+    return commit([{op:"removeObject",id:item.id},...removedEndpointPatches(doc,removed,e.deleteConnectedLines),...releaseObjectAssets(doc,removed)],"删除独立任务","");
   }
 
   const {input,add}=action;

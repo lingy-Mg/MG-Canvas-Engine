@@ -120,12 +120,14 @@ function Summaries({commands,body}:Props){
 
 function DeleteDialog({commands,body}:Props){
   const dialog=useRef<HTMLDialogElement>(null);
-  const {roots,all}=body.removal!;
+  const {roots,all,removedLines}=body.removal!;
   useLayoutEffect(()=>{dialog.current!.showModal();},[]);
   return <dialog ref={dialog} className="workspace-dialog outline-dialog outline-delete" aria-labelledby="outline-delete-title"
     onKeyDown={e=>e.stopPropagation()} onCancel={e=>{e.preventDefault();commands.confirmRemoval(false);}}>
     <h2 id="outline-delete-title">{tr("删除")}{roots.length>1?tr("所选分支"):tr("此分支")}？</h2>
-    <p>{roots.length===1?"「"+body.map.topics[roots[0]].text.slice(0,64)+"」":roots.length+tr(" 个分支")}{tr("及其后代，共 ")}{all.size}{tr(" 个主题，含已折叠或隐藏的主题。关联连线会解除对应的端点绑定。可撤销。")}</p>
+    <p>{roots.length===1?"「"+body.map.topics[roots[0]].text.slice(0,64)+"」":roots.length+tr(" 个分支")}{tr("及其后代，共 ")}{all.size}{tr(" 个主题，含已折叠或隐藏的主题。")}
+      {removedLines===1?tr("同时删除 1 条关联连线。"):removedLines>1&&tr("同时删除 {n} 条关联连线。").replace("{n}",String(removedLines))}
+      {tr("可撤销。")}</p>
     <div className="workspace-dialog-actions">
       <button className="button" type="button" onClick={()=>commands.confirmRemoval(false)}>{tr("取消")}</button>
       <button className="button" type="button" onClick={()=>commands.confirmRemoval(true)}>{tr("删除 ")}{all.size}{tr(" 个主题")}</button>

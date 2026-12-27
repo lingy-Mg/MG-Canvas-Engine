@@ -71,7 +71,7 @@ test("a pending branch cut cannot remove anything after locking, a concurrent ed
   assert.deepEqual(source(),map);
   assert.equal(e.history.past.length,0);
 });
-test("a moved branch keeps its endpoints and topic details, deletion detaches only removed ends and undo restores them",()=>{
+test("deleting a moved outline branch follows the current preference while cutting keeps its external line",()=>{
   const wire:Connector={id:"wire",kind:"connector",routing:"orthogonal",waypoints:[],label:"关联",arrow:"end",stroke:"#357fb3",
     from:{kind:"anchor",objectId:map.id,topicId:"dup-a",portId:"east"},
     to:{kind:"anchor",objectId:map.id,topicId:"cafe",portId:"west"}};
@@ -85,7 +85,17 @@ test("a moved branch keeps its endpoints and topic details, deletion detaches on
   assert.deepEqual(source().topics["dup-a"],detail);
   assert.deepEqual(connector(),wire);
   assert.deepEqual(decodeProject(encodeProject(e.doc,vault)).document,structuredClone(e.doc));
-  assert(prepareBranchDeletion(e,source(),new Set(["desk","dup-b"]))?.commit());
+  const ids=new Set(["desk","dup-b"]),plan=prepareBranchDeletion(e,source(),ids)!;
+  assert.equal(plan.removedLines,1);assert(plan.commit());assert(!connector());
+  e.undo();assert.deepEqual(connector(),wire);assert.deepEqual(source(),moved);
+  assert(prepareBranchDeletion(e,source(),ids,"cut")?.commit());
+  assert.equal(connector().from.kind,"free");assert.deepEqual(connector().to,wire.to);
+  e.undo();
+  const stale=prepareBranchDeletion(e,source(),ids)!;
+  e.deleteConnectedLines=false;
+  assert(!stale.commit());assert.deepEqual(connector(),wire);
+  const detach=prepareBranchDeletion(e,source(),ids)!;
+  assert.equal(detach.removedLines,0);assert(detach.commit());
   assert.equal(connector().from.kind,"free");assert.deepEqual(connector().to,wire.to);
   e.undo();assert.deepEqual(connector(),wire);assert.deepEqual(source(),moved);
   e.undo();assert.deepEqual(source(),original);

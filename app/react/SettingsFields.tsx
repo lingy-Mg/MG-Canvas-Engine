@@ -348,6 +348,7 @@ const FieldControl=memo(function FieldControl({item,surface,compact,searching}:F
     case "smoothZoom":return <Toggle id="smooth-zoom" label={label} hint={item.hint}/>;
     case "programming":return <Toggle id="programmable-controls" label={label} hint={item.hint}/>;
     case "avoidance":return <Toggle id="object-avoidance" label={label} hint={item.hint}/>;
+    case "deleteConnectedLines":return <Toggle id="delete-connected-lines" label={label} hint={item.hint}/>;
     case "snap":return <Toggle id="settings-drag-snap" label={label} hint={surface==="android"?undefined:surface==="native"?item.hint.replace("Alt","Option"):item.hint}/>;
     case "placement":return <Choice id="placement-level" label={label} hint={item.hint}>
       {placementLevels.map(({value,label})=><option key={value} value={value}>{label}</option>)}

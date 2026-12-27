@@ -3778,7 +3778,7 @@ function applyInkActions(actions:readonly InkAction[]){
         writingInk=true;
         const ids=new Set(targets.map(item=>item.id));
         try{editor.commitEdit({label:"擦除手写笔迹",patches:[
-          ...targets.map(item=>({op:"removeObject" as const,id:item.id})),...removedEndpointPatches(editor.doc,ids)
+          ...targets.map(item=>({op:"removeObject" as const,id:item.id})),...removedEndpointPatches(editor.doc,ids,editor.deleteConnectedLines)
         ]},generation);}
         finally{writingInk=false;}
       }
@@ -6694,6 +6694,9 @@ function changeHistory(redo:boolean){
 }
 ui.on("undo","click",()=>outlineEditor.active?outlineEditor.history(false):changeHistory(false));
 ui.on("redo","click",()=>outlineEditor.active?outlineEditor.history(true):changeHistory(true));
+bindCanvasSwitch(ui,lifetime.signal,"delete-connected-lines",enabled=>{
+  editor.deleteConnectedLines=enabled;
+});
 bindCanvasSwitch(ui,lifetime.signal,"settings-grid-snap",enabled=>{
   snapGrid=enabled;
   syncSnapping();

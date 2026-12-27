@@ -140,6 +140,10 @@ test("matrix row headers and cell values are independent, with real editable cel
   const {editor}=setup(doc),before=editor.doc;
   assert(commitMindTableChange(editor,changeMatrixRow(map,"root","remove",id),"删除矩阵行",true));
   assert.equal(getMap(editor,map.id)?.topics.detail,undefined);
+  assert(!editor.doc.objects[wire.id]);assert(!editor.doc.objects[foldedWire.id]);
+  editor.undo();assert.strictEqual(editor.doc,before);
+  editor.deleteConnectedLines=false;
+  assert(commitMindTableChange(editor,changeMatrixRow(map,"root","remove",id),"删除矩阵行",true));
   assert.equal((editor.doc.objects[wire.id] as Connector).from.kind,"free");
   editor.undo();assert.strictEqual(editor.doc,before);
 });

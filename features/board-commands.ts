@@ -170,7 +170,7 @@ function newId(value:unknown,prefix:string,exists:(id:string)=>boolean):string {
   return id;
 }
 function planStructure(editor:EditorSession,doc:BoardDocument,name:StructureOperation,op:Record<string,unknown>,
-    put:(value:BoardObject,automaticDetach?:true)=>void):Record<string,unknown> {
+    put:(value:BoardObject)=>void,removeTopicLinks:(next:MindMap)=>void):Record<string,unknown> {
   const id=string(op.id,"object ID"),item=objectById(doc,id);
   if(!item)reject("NOT_FOUND","Unknown object: " + id);
   const hidden=editor.hiddenIdsFor(doc);
@@ -286,7 +286,7 @@ function planStructure(editor:EditorSession,doc:BoardDocument,name:StructureOper
     const plan=planTopicDeletion(item,topicId);
     if(!plan)reject("INVALID","The root cannot be deleted as a branch");
     put(plan.map);
-    for(const patch of removedTopicEndpointPatches(doc,plan.map))put(patch.value,true);
+    removeTopicLinks(plan.map);
     return {id,topicId,parentId:plan.parentId,removedIds:plan.removedIds};
   }
   if(op.side!=="left"&&op.side!=="right")reject("INVALID","Expected side left or right");
@@ -451,10 +451,18 @@ function prepare(editor: EditorSession, input: unknown,detachEdgesOnRemove:boole
     }
     return staged.doc;
   }
-  const put = (value: BoardObject,automaticDetach?:true) => {
+  const put = (value: BoardObject) => {
     for(const asset of objectAssetIds(objects.get(value.id)))released.add(asset);
-    objects.set(value.id, value); patches.push({op:"putObject",value,...(automaticDetach?{automaticDetach}:{})});
+    objects.set(value.id, value); patches.push({op:"putObject",value});
   };
+  function applyEndpointPatches(changes:ReturnType<typeof removedEndpointPatches>){
+    for(const patch of changes){
+      const linked=patch.op==="putObject"?patch.value.id:patch.id;
+      if(editor.isLocked(linked)||editor.isHidden(linked))reject("CONFLICT","An incident connector is locked or hidden: "+linked);
+      if(patch.op==="putObject")objects.set(linked,patch.value);else objects.delete(linked);
+      patches.push(patch);
+    }
+  }
   function planOperation(raw:unknown,index:number){
     const op = record(raw), name = string(op.op, "op") as keyof typeof operationFields;
     if (!Object.hasOwn(operationFields, name)) reject("INVALID", "Unknown operation: " + name);
@@ -715,8 +723,9 @@ function prepare(editor: EditorSession, input: unknown,detachEdgesOnRemove:boole
       put(imported);results.push({index,op:name,id,rootId,...(op.density===undefined?{}:{density:mindDensity(imported)})});return;
     }
     if (Object.hasOwn(structureFields,name)) {
-      const opName=name as StructureOperation;
-      const result=planStructure(editor,stagedDocument(),opName,op,put);
+      const opName=name as StructureOperation,current=stagedDocument();
+      const result=planStructure(editor,current,opName,op,put,next=>
+        applyEndpointPatches(removedTopicEndpointPatches(current,next,detachEdgesOnRemove&&editor.deleteConnectedLines)));
       results.push({index,op:opName,...result});
       return;
     }
@@ -783,15 +792,7 @@ function prepare(editor: EditorSession, input: unknown,detachEdgesOnRemove:boole
     if (!current) reject("NOT_FOUND", "Unknown object: " + id);
     if(editor.isLocked(id)||editor.isHidden(id))reject("CONFLICT","The target is locked or hidden: "+id);
     if (name === "remove") {
-      if(detachEdgesOnRemove){
-        for(const patch of removedEndpointPatches(stagedDocument(),new Set([id]))){
-          const linked=patch.op==="putObject"?patch.value.id:patch.op==="removeObject"?patch.id:undefined;
-          if(!linked)continue;
-          if(editor.isLocked(linked)||editor.isHidden(linked))reject("CONFLICT","An incident connector is locked or hidden: "+linked);
-          if(patch.op==="putObject")objects.set(linked,patch.value);else objects.delete(linked);
-          patches.push(patch);
-        }
-      }
+      if(detachEdgesOnRemove)applyEndpointPatches(removedEndpointPatches(stagedDocument(),new Set([id]),editor.deleteConnectedLines));
       for(const asset of objectAssetIds(current))released.add(asset);
       objects.delete(id); patches.push({op:"removeObject", id}); return;
     }

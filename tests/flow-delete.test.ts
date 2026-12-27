@@ -93,6 +93,49 @@ test("a small automatic jog cannot leave a dangling link",()=>{
   e.undo();assert.strictEqual(e.doc,before);
 });
 
+test("turning follow-delete off retains routes and labels, including when both ends disappear",()=>{
+  const e=fixture(),wire=connectFlow(e,from,to,"orthogonal")!;
+  const stub=connectFlow(e,from,free({x:210,y:0}),"straight")!;
+  const explicit=connectFlow(e,from,anchor("c","west"))!;
+  assert(addWaypoint(e,wire.id,{x:215,y:70}));
+  assert(styleConnector(e,wire.id,{...wire,label:"保留"}));
+  const before=e.doc,line=lineAt(before,wire.id),past=e.history.past.length;
+  const start=free(resolveFlowEndpoint(before,from)!),end=free(resolveFlowEndpoint(before,to)!);
+  e.deleteConnectedLines=false;
+  e.select("a");e.select("b",true);e.select(explicit.id,true);assert(deleteBoardSelection(e));
+  const after=e.doc;
+  assert.equal(e.history.past.length,past+1);
+  assert.deepEqual(lineAt(after,wire.id),{...line,from:start,to:end});
+  assert.deepEqual(lineAt(after,stub.id),{...stub,from:start});
+  assert(!after.objects[explicit.id]);
+  assert.deepEqual(decodeProject(encodeProject(after,vault)).document,structuredClone(after));
+  e.deleteConnectedLines=true;
+  e.undo();assert.strictEqual(e.doc,before);
+  e.redo();assert.strictEqual(e.doc,after);
+  e.undo();e.select("b");assert(deleteFlowSelection(e));
+  assert(!e.doc.objects[wire.id]);assert(e.doc.objects[stub.id]);
+});
+
+test("follow-delete walks line bindings once, keeping free annotations and respecting protected dependants",()=>{
+  const e=fixture(),along=(objectId:string):Endpoint=>({kind:"anchor",objectId,along:.5});
+  const main=connectFlow(e,from,to)!,branch=connectFlow(e,along(main.id),anchor("c","west"))!;
+  const cross=connectFlow(e,along(branch.id),along(main.id))!;
+  const note=connectFlow(e,along(cross.id),free({x:15,y:285}))!;
+  const unrelated=connectFlow(e,free({x:20,y:30}),free({x:200,y:30}))!;
+  const before=e.doc,past=e.history.past.length,position=free(resolveFlowEndpoint(before,note.from)!);
+  e.select("a");
+  e.setLayerLocks([cross.id],true);assert(!deleteBoardSelection(e));assert.strictEqual(e.doc,before);
+  e.setLayerLocks([cross.id],false);
+  e.setLayerVisibility([branch.id],false);assert(!deleteBoardSelection(e));assert.strictEqual(e.doc,before);
+  e.setLayerVisibility([branch.id],true);
+  assert(deleteBoardSelection(e));
+  assert.equal(e.history.past.length,past+1);
+  for(const id of ["a",main.id,branch.id,cross.id])assert(!e.doc.objects[id]);
+  for(const id of ["b","c",unrelated.id])assert.strictEqual(e.doc.objects[id],before.objects[id]);
+  assert.deepEqual(lineAt(e.doc,note.id),{...note,from:position});
+  const after=e.doc;e.undo();assert.strictEqual(e.doc,before);e.redo();assert.strictEqual(e.doc,after);
+});
+
 test("restoring a pin, endpoint, route, label or paint still protects a one-ended annotation after reopening",()=>{
   const e=fixture(),origin=free({x:60,y:0}),make=()=>connectFlow(e,origin,to,"orthogonal")!;
   const pin=make(),end=make(),route=make(),label=make(),paint=make(),otherPaint=make();

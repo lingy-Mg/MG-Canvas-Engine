@@ -234,7 +234,7 @@ export function commitMindTableChange(editor:EditorSession,map:MindMap,label:str
   if(before?.summaries&&map.topics!==before.topics)map=pruneMindSummaries(before,map,summaryAnchor);
   if(!before||map===before)return false;
   if(!removedTopics)return editMap(editor,map,label);
-  const patches=[{op:"putObject" as const,value:map},...removedTopicEndpointPatches(editor.doc,map)];
+  const patches=[{op:"putObject" as const,value:map},...removedTopicEndpointPatches(editor.doc,map,editor.deleteConnectedLines)];
   return editor.commitEdit({label,patches},editor.generation,[map.id]);
 }
 
@@ -512,7 +512,7 @@ export function deleteTopic(editor:EditorSession,ref:TopicRef):Id|undefined{
   const map=getMap(editor,ref.mapId);
   const plan=map&&planTopicDeletion(map,ref.topicId);
   if(!plan)return;
-  const patches=[{op:"putObject" as const,value:plan.map},...removedTopicEndpointPatches(editor.doc,plan.map)];
+  const patches=[{op:"putObject" as const,value:plan.map},...removedTopicEndpointPatches(editor.doc,plan.map,editor.deleteConnectedLines)];
   if(editor.commitEdit({label:"删除脑图分支",patches},editor.generation,[ref.mapId]))return plan.parentId;
 }
 export function planTopicDeletion(map:MindMap,topicId:Id) {

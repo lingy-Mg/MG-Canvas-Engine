@@ -12,7 +12,7 @@ import {scopeContents} from "./automation-scopes.ts";
 import {app,appMembers,independentInteraction} from "./app-members.ts";
 import {getMap,planTopicPaste,selectedTopicTrees,withoutSelectedTopics} from "./mindmap.ts";
 import type {TopicRef} from "./mindmap.ts";
-import {detachEndpoints,missingTopic} from "./flow-ports.ts";
+import {detachEndpoints,removedEndpointPatches} from "./flow-ports.ts";
 import type { Anchor, BoardAsset, BoardDocument, BoardObject, Endpoint, Id, MindMap, Topic } from "../core/document.ts";
 import type { Point } from "../core/geometry.ts";
 import { gridPoint } from "../core/geometry.ts";
@@ -481,11 +481,8 @@ export function prepareClipboardCut(editor:EditorSession,vault:AssetVault,focuse
     }
     removed.add(id);patches.push({op:"removeObject",id});
   }
-  for(const item of Object.values(before.objects)){
-    if(item.kind!=="connector"||removed.has(item.id))continue;
-    const next=detachEndpoints(before,item,end=>removed.has(end.objectId)||missingTopic(end,maps.get(end.objectId)));
-    if(next!==item)patches.push({op:"putObject",value:next,automaticDetach:true});
-  }
+  // Unselected connectors are not in the clipboard. Leave them on the board.
+  patches.push(...removedEndpointPatches(before,removed,false,maps));
   patches.push(...releaseObjectAssets(before,removed));
   const transaction={label:focused?"剪切脑图节点":"剪切所选对象",patches};
   if(!editor.permitsEdit(transaction))return;
