@@ -225,7 +225,8 @@ import {attachDesktopBridge,bindDesktopProject,cancelDesktopQuit,checkpointDeskt
 import {copyDesktopImage,desktopMaximized,isPracticeWindow,minimizeDesktopWindow,openNativeStickyLink,toggleDesktopMaximized} from "./desktop-bridge.ts";
 import {alternateCopyButtons,type DesktopFilePage} from "./react/workspace-ui.ts";
 import type {DesktopOpen,DesktopPreferenceChange,DesktopRecovery,DesktopSavedProject,DesktopSaveMode} from "./desktop-bridge.ts";
-import {androidDocumentStatus,probeAndroidDocument,readAndroidDocument,recoveredAndroidBackup,saveAndroidFile,type AndroidOpen} from "./android-files.ts";
+import {acceptAndroidDocument,androidDocumentChanged,androidDocumentStatus,probeAndroidDocument,readAndroidDocument,
+  recoveredAndroidBackup,releaseAndroidDocument,saveAndroidFile,type AndroidOpen} from "./android-files.ts";
 import {AndroidDocument,validDigest,type AndroidOrigin,type DocumentAccess} from "../platform/android-document.ts";
 import {isMacApp,readNativeClipboard,saveMacFile,writeNativeClipboard,writeNativeText} from "./native-clipboard.ts";
 import {abortOnEither} from "../platform/abort-signal.ts";
@@ -7930,6 +7931,7 @@ function bindAndroidDocument(origin:AndroidOrigin,access?:DocumentAccess){
   let prior:string|undefined;
   const session=new AndroidDocument(origin,{
     probe:probeAndroidDocument,
+    changed:androidDocumentChanged,
     async write(target,signal){
       const frame={doc:projectSnapshot(),vault,camera:boardCamera(),names:projectNames,draft:activeDraft(),androidOrigin:target};
       const {generation,history:{revision}}=editor;
@@ -7962,24 +7964,24 @@ function androidOpenBusy(){
   return choosingDesktopFile||keepingBoard||storageRead==="checking"||ui.shareButton.read().active||
     canvasBlockers().some(reason=>reason!=="PATH_TOOL");
 }
-async function openAndroidDocument(kind:AndroidOpen){
+async function openAndroidDocument(kind:AndroidOpen,stale?:()=>boolean){
   if(!android||lifetime.signal.aborted)return false;
   if(androidOpenBusy()){
     if(kind!=="next")clipboardStatus(tr("请先结束当前编辑或文件操作。"),true);
     return false;
   }
   const current=original,{generation,history:{revision}}=editor;
-  const changed=()=>generation!==editor.generation||revision!==editor.history.revision||current!==original||
+  const changed=()=>stale?.()||generation!==editor.generation||revision!==editor.history.revision||current!==original||
     textOverlay.active||dayEditor.active||ui.shareButton.read().active;
   choosingDesktopFile=true;
   if(kind!=="next")updateStatus();
   let received=false;
+  let data:Awaited<ReturnType<typeof readAndroidDocument>>;
   try{
     if(kind!=="next")await current?.flush();
     let backupKey=kind==="backup"?current?.origin.key:undefined;
-    let data=await readAndroidDocument(kind,lifetime.signal,current?.origin.key);
+    data=await readAndroidDocument(kind,lifetime.signal,current?.origin.key,()=>{received=true;});
     if(!data||lifetime.signal.aborted)return false;
-    received=true;
     if(changed()){showCanvasNotice(tr("已有新修改，未切换画板"));return received;}
     if(data.unconfirmed){
       if(current&&current.origin.key===data.unconfirmed){
@@ -8003,16 +8005,26 @@ async function openAndroidDocument(kind:AndroidOpen){
       }
       if(!access.writable){showCanvasNotice(tr("原文件只读 · 仅在应用内编辑"));return false;}
       if(access.key!==current.origin.key&&!window.confirm(tr("文件名和内容相同，但系统文件标识不同。确认将当前及后续修改写入刚选中的文件？")))return received;
-      bindAndroidDocument({...current.origin,key:access.key},access);
+      const accepted=await acceptAndroidDocument(access);
+      if(changed()){showCanvasNotice(tr("已有新修改，未切换画板"));return received;}
+      bindAndroidDocument({...current.origin,key:access.key},accepted);
       recovery?.changed();recovery?.flush(true);
       await original?.flush();
-    }else if(current&&current.origin.key===access.key&&(kind==="next"||kind==="pick"&&current.origin.dirty)){
-      // Selecting the same URI can upgrade access. Keep unsent local edits in place.
+    }else if(current&&current.origin.key===access.key&&(kind==="next"||kind==="pick"&&
+        (current.origin.dirty||current.origin.hash===access.hash))){
+      // Preserve undo, camera and unsent edits. A different digest is not a new grant.
+      if(current.origin.hash===access.hash)await acceptAndroidDocument(access);
       await current.check(true);
       await current.flush();
     }else{
-      const result=await importProject(file.name,()=>file,undefined,backupKey?undefined:access);
+      const link=!backupKey&&!access.shared;
+      const result=await importProject(file.name,()=>file,undefined,link?access:undefined);
       if(!result.ok){showCanvasNotice(result.message);return received;}
+      if(link&&kind!=="reopen"&&original?.origin.key===access.key){
+        const opened=original;
+        try{opened.persisted=(await acceptAndroidDocument(access)).persisted;}
+        catch{await opened.check(true);}
+      }
       if(backupKey&&await keepAndroidBoard(true)){
         await recoveredAndroidBackup(backupKey,access.hash);
         showCanvasNotice(tr("已将写入前的备份保存到应用内。"));
@@ -8021,8 +8033,9 @@ async function openAndroidDocument(kind:AndroidOpen){
     return received;
   }catch(error){
     if(!lifetime.signal.aborted)showCanvasNotice(error instanceof Error?error.message:tr("无法读取原文件，请检查授权或重新选择文件。"));
-    return false;
+    return received;
   }finally{
+    if(data?.access?.token)await releaseAndroidDocument(data.access.token);
     choosingDesktopFile=false;
     if(!lifetime.signal.aborted)updateStatus();
   }
@@ -8031,15 +8044,23 @@ function watchAndroidDocuments(){
   const {signal}=lifetime;
   if(signal.aborted)return;
   let queued=false,draining=false;
+  let stale:(()=>boolean)|undefined;
   let retry:ReturnType<typeof setTimeout>;
   async function drain(){
-    if(draining||signal.aborted||document.hidden)return;
+    if(draining||signal.aborted)return;
+    // Remember edits made while waiting for a dialog, or while rejecting a prior
+    // intent in this batch. Do not switch behind the user's next edit.
+    const {generation,history:{revision}}=editor;
+    stale??=()=>generation!==editor.generation||revision!==editor.history.revision;
+    if(document.hidden)return;
+    clearTimeout(retry);
     if(androidOpenBusy()||root.querySelector("dialog[open]")){
-      clearTimeout(retry);retry=setTimeout(drain,800);return;
+      retry=setTimeout(drain,800);return;
     }
     draining=true;queued=false;
-    const more=await openAndroidDocument("next");
+    const more=await openAndroidDocument("next",stale);
     draining=false;
+    if(!more&&!queued||generation!==editor.generation)stale=undefined;
     if(more||queued)void drain();
   }
   function check(){
@@ -8052,7 +8073,9 @@ function watchAndroidDocuments(){
   },{signal});
   listen(document,"visibilitychange",()=>{if(!document.hidden){check();void drain();}});
   listen(window,"focus",check);
-  const poll=setInterval(check,30000);
+  const poll=setInterval(()=>{
+    if(!document.hidden&&!choosingDesktopFile&&!reopening)void original?.poll();
+  },30000);
   cleanups.push(()=>{clearInterval(poll);clearTimeout(retry);});
   void drain();
 }
@@ -9520,8 +9543,13 @@ async function importProject(fileName:string,read:()=>ProjectInput|undefined|Pro
       await startupPlacement;
       if(fileId)localView=native?.placement?.fileId===fileId?native.placement.view:await restoreDesktop(true);
     }
+    let recentId:string|undefined;
     if(android){
       if(!await keepAndroidBoard(false,!!original&&access?.key===original.origin.key))return {ok:false,code:"BUSY",message:tr("应用内保存失败，请检查可用空间或导出工程。")};
+      if(library&&access){
+        const recent=await library.list();
+        recentId=recent.find(item=>item.source===access.key+":"+access.hash)?.id;
+      }
       if(!stillCurrent())return changed();
     }
     startupPreview=undefined;
@@ -9537,7 +9565,10 @@ async function importProject(fileName:string,read:()=>ProjectInput|undefined|Pro
       present(install);
       size();displayFrame(performance.now(),true);
     }else install();
-    if(android&&access)bindAndroidDocument({key:access.key,hash:access.hash,dirty:false},access);
+    if(android&&access){
+      if(recentId)androidBoardId=recentId;
+      bindAndroidDocument({key:access.key,hash:access.hash,dirty:false},access);
+    }
     if(fileId&&!useRecovery&&native?.tailSave)desktopTailBase={fileId,resources:savedResources(editor.doc,vault)};
     refreshThumbnail=Boolean(fileId&&thumbnails&&!desktopEncrypted);
     if(native?.warning&&fileId===native.fileId)showCanvasNotice(tr("恢复记录与工程不匹配，原记录已保留。请另存加密副本。"));
@@ -9564,7 +9595,7 @@ async function importProject(fileName:string,read:()=>ProjectInput|undefined|Pro
     desktopAutosave?.schedule();updateStatus();
   }
 }
-const boardDownloads=new BoardDownloads(android?(file,name)=>saveAndroidFile(file,name,lifetime.signal,{copyOnly:!!original}):
+const boardDownloads=new BoardDownloads(android?(file,name)=>saveAndroidFile(file,name,lifetime.signal):
   mac?(file,name)=>saveMacFile(file,name,lifetime.signal):undefined);
 function previewProject(id:Id){
   const item=objectById(editor.doc,id);
@@ -9612,7 +9643,7 @@ async function exportProjectFile(encoding:"archive"|"editable",plain=false){
   if(reopening||textOverlay.active||nativePicker&&(choosingDesktopFile||saving||importsBusy()||closingDesktop))return;
   const {generation}=editor,source=editor.doc,doc=projectSnapshot(),{title}=projectNames,revision=editor.history.revision;
   const boardTitle=currentBoardTitle();
-  const metadata={title,view:windows&&preference("boardView")==="file"?currentView():undefined};
+  const metadata={title,view:android?projectNames.view:windows&&preference("boardView")==="file"?currentView():undefined};
   const key=JSON.stringify([encoding,metadata]),name=(android||mac||ui.offline?exportFileStem(boardTitle)||tr("画板"):doc.id)+".mgcanvas";
   if(nativePicker){choosingDesktopFile=true;savedHint=undefined;updateStatus();}
   try{

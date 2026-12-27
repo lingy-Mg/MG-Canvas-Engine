@@ -12,6 +12,7 @@ export function validOrigin(value:unknown):value is AndroidOrigin {
 
 type Operations={
   probe:(key:string)=>Promise<DocumentAccess>;
+  changed?:(key:string)=>Promise<boolean>;
   write:(origin:AndroidOrigin,signal:AbortSignal)=>Promise<string>;
   notify:(checkpoint:boolean)=>void;
 };
@@ -26,6 +27,7 @@ export class AndroidDocument {
   private firstEdit=0;
   private timer?:ReturnType<typeof setTimeout>;
   private operation?:Promise<void>;
+  private polling=false;
   private controller=new AbortController();
   private ops:Operations;
   constructor(origin:AndroidOrigin,ops:Operations,access?:DocumentAccess){
@@ -64,6 +66,17 @@ export class AndroidDocument {
       if(!this.disposed){this.schedule();this.ops.notify(false);}
     });
     return this.operation;
+  }
+  async poll(){
+    // Idle metadata never advances the digest, authorizes a write or unblocks a conflict.
+    if(this.disposed||this.polling||this.operation||!this.ops.changed||this.origin.dirty||
+      this.state!=="linked"&&this.state!=="saved")return;
+    this.polling=true;
+    const origin=this.origin;
+    try{
+      const changed=await this.ops.changed(origin.key).catch(()=>true);
+      if(changed&&this.origin===origin&&!this.blocked)await this.check();
+    }finally{this.polling=false;}
   }
   check(retry=false){
     if(this.disposed||this.operation||!retry&&(this.state==="failed"||this.state==="backup"))return this.operation;

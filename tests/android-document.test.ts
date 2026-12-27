@@ -17,6 +17,45 @@ test("a fresh Android open, local checkpoint and focus do not rewrite the origin
   doc.dispose();
 });
 
+test("idle Android checks use metadata only and never authorize writes or clear a conflict",async()=>{
+  let hints=0,reads=0,writes=0,modified=false;
+  const doc=new AndroidDocument(origin,{
+    changed:async id=>{assert.equal(id,key);hints++;return modified;},
+    probe:async()=>{reads++;return {...access,hash:next};},
+    write:async()=>{writes++;return latest;},notify(){},
+  },access);
+  await doc.poll();await doc.poll();
+  assert.deepEqual([hints,reads,writes],[2,0,0]);
+  modified=true;
+  await doc.poll();
+  assert.equal(doc.state,"conflict");
+  assert.deepEqual(doc.origin,origin);
+  doc.changed();await doc.poll();await doc.flush();
+  assert.deepEqual([hints,reads,writes],[3,1,0]);
+  doc.dispose();
+});
+
+test("a stale Android metadata hint cannot suppress focus checks, delay saves or change another session",async()=>{
+  for(const mode of ["focus","edit","close"]){
+    const pending=Promise.withResolvers<boolean>();
+    let hints=0,reads=0,writes=0;
+    const doc=new AndroidDocument(origin,{
+      changed:()=>{hints++;return pending.promise;},
+      probe:async()=>{reads++;return {...access,hash:next};},
+      write:async target=>{assert.equal(target.hash,hash);writes++;return "conflict";},notify(){},
+    },access);
+    const poll=doc.poll();
+    await doc.poll();
+    if(mode==="focus")await doc.check();
+    if(mode==="edit"){doc.changed();await doc.flush();}
+    if(mode==="close")doc.dispose();
+    pending.resolve(true);await poll;
+    assert.deepEqual([hints,reads,writes],[1,mode==="focus"?1:0,mode==="edit"?1:0]);
+    assert.equal(doc.state,mode==="close"?"linked":"conflict");
+    doc.dispose();
+  }
+});
+
 test("Android checks an interrupted dirty session before retrying, including same-length replacements",async()=>{
   for(const kind of ["changed","missing","readonly","backup","same"]){
     let writes=0;

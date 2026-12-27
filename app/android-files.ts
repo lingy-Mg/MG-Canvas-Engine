@@ -17,8 +17,8 @@ export async function androidClipboard(contents?:ClipboardContents){
 const CHUNK_BYTES=256*1024;
 let exporting:Promise<void>|undefined;
 
-type Destination={parts?:[string,number][];origin?:AndroidOrigin;copyOnly?:boolean};
-export async function saveAndroidFile(file:Blob,name:string,signal:AbortSignal,{parts,origin,copyOnly=false}:Destination={}):Promise<string|null>{
+type Destination={parts?:[string,number][];origin?:AndroidOrigin};
+export async function saveAndroidFile(file:Blob,name:string,signal:AbortSignal,{parts,origin}:Destination={}):Promise<string|null>{
   // Automatic writes share the bounded native transfer slot with exports and large clipboard data.
   while(exporting&&origin)await exporting;
   if(exporting)throw new Error(tr("正在传输文件，请稍后重试。"));
@@ -35,34 +35,43 @@ export async function saveAndroidFile(file:Blob,name:string,signal:AbortSignal,{
       await send({kind:"append",offset,data:encodeBase64(chunk)});
     }
     signal.throwIfAborted();
-    return await send(origin?{kind:"commit",key:origin.key,expected:origin.hash}:parts?{kind:"clipboard",parts}:{kind:"finish",copyOnly});
+    return await send(origin?{kind:"commit",key:origin.key,expected:origin.hash}:parts?{kind:"clipboard",parts}:{kind:"finish"});
   }catch(error){
     await send({kind:"cancel"}).catch(()=>{});
-    if(String(error).includes("COPY_REQUIRES_NEW_FILE"))throw new Error(tr("另存副本请选择新文件名，不能覆盖已有文件。"));
+    if(String(error).includes("COPY_REQUIRES_NEW_FILE"))throw new Error(tr("导出请选择新文件名，不能覆盖已有文件。"));
+    if(String(error).includes("EXPORT_UNVERIFIED"))throw new Error(tr("无法确认导出文件完整，请换个位置重新导出。"));
     throw error;
   }finally{exporting=undefined;release();}
 }
 
 export type AndroidOpen="next"|"pick"|"reopen"|"backup"|"authorize";
-type Response=DocumentAccess&{error?:string;token?:string;size:number;name:string;data?:string};
-async function documentRequest(request:Record<string,unknown>){
+type Response=DocumentAccess&{error?:string;token?:string;size:number;name:string;data?:string;changed?:boolean;shared?:boolean};
+async function documentRequest(request:Record<string,unknown>,dequeued?:()=>void){
   const result=await invoke<Response>("android_document",{request});
+  // A native error consumes one intent. A failed IPC call consumes none that we can confirm.
+  if(result.error||result.token||result.backup)dequeued?.();
   if(result.error==="NOT_BOARD")throw new Error(tr("请选择 .mgcanvas 画板文件。"));
   if(result.error==="TOO_LARGE")throw new Error(tr("项目文件过大。"));
   if(result.error)throw new Error(tr("无法读取原文件，请检查授权或重新选择文件。"));
   return result;
 }
 export const probeAndroidDocument=(key:string)=>documentRequest({kind:"probe",key});
+export const androidDocumentChanged=async(key:string)=>(await documentRequest({kind:"hint",key})).changed===true;
 export const recoveredAndroidBackup=(key:string,hash:string)=>documentRequest({kind:"recovered",key,token:hash});
+export const releaseAndroidDocument=(token:string)=>documentRequest({kind:"release",token}).catch(()=>{});
+export async function acceptAndroidDocument(info:Response){
+  const {persisted}=await documentRequest({kind:"accept",token:info.token,key:info.key});
+  return {...info,persisted};
+}
 
-export async function readAndroidDocument(kind:AndroidOpen,signal:AbortSignal,key?:string){
-  const info=await documentRequest({kind:kind==="authorize"?"pick":kind,key});
+export async function readAndroidDocument(kind:AndroidOpen,signal:AbortSignal,key?:string,dequeued?:()=>void){
+  const info=await documentRequest({kind:kind==="authorize"?"pick":kind,key},dequeued);
   const {token,size,name}=info;
   if(!token&&kind!=="backup"&&info.backup&&validDigest(info.key))return {unconfirmed:info.key};
   if(!token)return;
   try{
     if(!Number.isSafeInteger(size)||size<=0||size>MAX_PROJECT_CHARS||!validDigest(info.hash)||
-      kind!=="backup"&&!validDigest(info.key))throw new Error(tr("无法打开工程。"));
+      kind!=="backup"&&!info.shared&&!validDigest(info.key))throw new Error(tr("无法打开工程。"));
     const chunks:Uint8Array<ArrayBuffer>[]=[];
     for(let offset=0;offset<size;offset+=CHUNK_BYTES){
       signal.throwIfAborted();
@@ -72,7 +81,7 @@ export async function readAndroidDocument(kind:AndroidOpen,signal:AbortSignal,ke
       chunks.push(bytes as Uint8Array<ArrayBuffer>);
     }
     return {file:new File(chunks,name),access:info};
-  }finally{await documentRequest({kind:"release",token}).catch(()=>{});}
+  }catch(error){await releaseAndroidDocument(token);throw error;}
 }
 
 export function androidDocumentStatus(state:DocumentState,persisted:boolean){

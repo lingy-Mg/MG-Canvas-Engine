@@ -789,15 +789,29 @@ def check_documents(context, width):
       const saved=JSON.parse(localStorage.getItem("source")||"null");
       const source=window.source=saved||{hash:"b".repeat(64),data:btoa(JSON.stringify(original)),writable:false};
       window.commits=0;
+      window.accepted=[];
+      window.released=[];
+      window.queue=[];
+      window.nextCalls=0;
       window.documentTest=(request,stage)=>{
         const meta={key,name:"Vault.mgcanvas",hash:source.hash,writable:source.writable,persisted:source.writable,backup:source.backup};
         switch(request.kind){
           case "next":
+            window.nextCalls++;
+            if(queue.length){
+              const item=queue.shift();
+              if(item==="slow")return new Promise(resolve=>{window.finishRead=()=>resolve({error:"UNAVAILABLE"});});
+              if(item==="invalid")return {...meta,token:"bad",size:1};
+              if(item==="offline")throw Error("Disconnected");
+              if(item==="shared")return {shared:true,name:meta.name,hash:meta.hash,token:"shared",size:atob(source.data).length};
+              return {error:item};
+            }
             if(!window.incoming)return {};
             window.incoming=false;
             if(source.backup)return {key,backup:true};
             return {...meta,token:"incoming",size:atob(source.data).length};
           case "pick":case "reopen":
+            window.released=released.filter(token=>token!=="opened");
             if(source.backup)return {key,backup:true};
             if(source.twin)return {...meta,key:"e".repeat(64),writable:true,token:"twin",size:atob(source.data).length};
             return {...meta,token:"opened",size:atob(source.data).length};
@@ -809,8 +823,13 @@ def check_documents(context, width):
             source.backup=false;
             source.recovered=true;
             return {};
-          case "chunk":return {data:source.data};
-          case "release":return {};
+          case "chunk":return {data:request.token==="bad"?btoa("{"):source.data};
+          case "release":released.push(request.token);return {};
+          case "accept":
+            if(released.includes(request.token))throw Error("Expired snapshot");
+            accepted.push(request.token);
+            return {persisted:source.writable};
+          case "hint":return {changed:false};
           case "probe":return source.lost?{error:"UNAVAILABLE"}:meta;
           case "commit":
             window.commits++;
@@ -843,6 +862,8 @@ def check_documents(context, width):
     pick = page.locator('[data-command="android-pick"]:visible' if phone else '[data-workbench-command="android-pick"]:visible')
     pick.tap()
     expect(status).to_contain_text("原文件只读")
+    page.wait_for_function('() => released.includes("opened")')
+    assert page.evaluate("accepted") == ["opened"]
     add_input_node(page, "offline")
     expect(status).to_contain_text("已保存到应用内")
     assert page.evaluate("commits") == 0
@@ -861,6 +882,8 @@ def check_documents(context, width):
     page.locator('[data-command="android-authorize"]:visible').tap()
     expect(status).to_contain_text("原文件只读")
     assert len(dialogs) == 1 and "文件标识不同" in dialogs[0] and page.evaluate("commits") == 0
+    page.wait_for_function('() => released.includes("twin")')
+    assert page.evaluate("accepted") == []
     menu()
     page.evaluate("source.twin=false;source.writable=true")
     if phone:
@@ -872,6 +895,22 @@ def check_documents(context, width):
     payload = project_payload(base64.b64decode(page.evaluate("source.data")))
     assert payload["document"]["order"] == ["offline"] and "androidOrigin" not in payload
     assert payload.get("view") == {"center": {"x": 765, "y": 321}, "zoom": 1.75}, payload.get("view")
+    # Re-selecting the active original must keep the session and not archive another full copy.
+    session = canvas_tool(page)
+    menu()
+    before = page.locator(".android-boards button[data-remove]").count()
+    page.evaluate("window.released=[]")
+    pick.tap()
+    page.wait_for_function('() => released.includes("opened")')
+    menu()
+    assert page.locator(".android-boards button[data-remove]").count() == before
+    page.evaluate("window.cancelExport=false")
+    page.locator('.android-original [data-command="project-export"]:visible').tap()
+    page.wait_for_function("() => exports.length===1")
+    copy = project_payload(base64.b64decode(page.evaluate('btoa(exports[0].chunks.map(atob).join(""))')))
+    assert copy["view"] == payload["view"] and copy["document"] == payload["document"]
+    assert session["revision"] == canvas_tool(page)["revision"]
+    assert session["viewport"] == canvas_tool(page)["viewport"]
     page.reload()
     expect(status).to_contain_text("原文件已连接")
     assert canvas_tool(page)["objects"][0]["id"] == "offline"
@@ -882,6 +921,10 @@ def check_documents(context, width):
     menu()
     pick.tap()
     expect(status).to_contain_text("原文件已更改")
+    assert any(o["id"] == "conflicting" for o in canvas_tool(page)["objects"])
+    page.locator("#canvas").press("Control+z")
+    assert not any(o["id"] == "conflicting" for o in canvas_tool(page)["objects"])
+    page.locator("#canvas").press("Control+y")
     assert any(o["id"] == "conflicting" for o in canvas_tool(page)["objects"])
     menu()
     page.locator('[data-command="android-reopen"]:visible').tap()
@@ -924,6 +967,42 @@ def check_documents(context, width):
     page.locator('[data-command="android-backup"]:visible').tap()
     page.wait_for_function("() => source.recovered")
     assert page.evaluate("commits") == 1
+    # Bad native grants, oversize and malformed snapshots must not strand the following intent.
+    page.evaluate("""() => {
+        window.queue=["UNAVAILABLE","TOO_LARGE","NOT_BOARD","invalid"];
+        window.released=[];window.accepted=[];window.incoming=true;
+        window.dispatchEvent(new Event("mgcanvas-document"));
+    }""")
+    page.wait_for_function('() => released.includes("incoming")')
+    expect(status).to_contain_text("原文件已连接")
+    assert page.evaluate("[released,accepted]") == [["bad","incoming"],["incoming"]]
+    page.evaluate("""() => {
+        window.queue=["shared"];
+        window.dispatchEvent(new Event("mgcanvas-document"));
+    }""")
+    page.wait_for_function('() => released.includes("shared")')
+    expect(status).not_to_contain_text("原文件已连接")
+    assert page.evaluate("accepted") == ["incoming"]
+    # Editing during a slow failed request also supersedes the other intents already waiting.
+    page.evaluate("""() => {
+        window.released=[];window.queue=["slow"];window.incoming=true;
+        window.dispatchEvent(new Event("mgcanvas-document"));
+    }""")
+    page.wait_for_function("() => !!window.finishRead")
+    page.locator("#canvas").dblclick(position={"x": 50, "y": 220})
+    page.keyboard.type("Keep this edit")
+    page.locator("#canvas").tap(position={"x": 50, "y": 420})
+    page.evaluate("finishRead()")
+    page.wait_for_function('() => released.includes("incoming")')
+    assert page.evaluate("accepted") == ["incoming"]
+    assert "Keep this edit" in json.dumps(canvas_tool(page, detail="full"))
+    page.evaluate("""() => {
+        window.nextCalls=0;window.queue=["offline"];
+        window.dispatchEvent(new Event("mgcanvas-document"));
+    }""")
+    page.wait_for_function("() => nextCalls>0")
+    page.wait_for_timeout(120)
+    assert page.evaluate("nextCalls") == 1
     assert not errors, errors
 
 

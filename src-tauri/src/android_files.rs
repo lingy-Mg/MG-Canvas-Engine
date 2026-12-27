@@ -45,10 +45,7 @@ pub(crate) enum Export {
         offset: usize,
         data: String,
     },
-    Finish {
-        #[serde(default, rename = "copyOnly")]
-        copy_only: bool,
-    },
+    Finish,
     Commit {
         key: String,
         expected: String,
@@ -75,8 +72,6 @@ struct SaveRequest<'a> {
     path: &'a std::path::Path,
     name: &'a str,
     mime: &'a str,
-    #[serde(rename = "copyOnly")]
-    copy_only: bool,
 }
 
 #[derive(Deserialize)]
@@ -199,7 +194,7 @@ pub(crate) async fn android_export(
             state.0.lock().unwrap().take();
             Ok(None)
         }
-        Export::Finish { .. } | Export::Commit { .. } | Export::Clipboard { .. } => {
+        Export::Finish | Export::Commit { .. } | Export::Clipboard { .. } => {
             let staged = state
                 .0
                 .lock()
@@ -252,7 +247,6 @@ pub(crate) async fn android_export(
                         path: staged.file.path(),
                         name: &staged.name,
                         mime: &staged.mime,
-                        copy_only: matches!(request, Export::Finish { copy_only: true }),
                     },
                 )
                 .await

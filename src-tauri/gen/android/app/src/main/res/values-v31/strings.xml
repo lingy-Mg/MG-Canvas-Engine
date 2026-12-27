@@ -1,0 +1,4 @@
+<resources>
+    <!-- Advanced matching now covers extensionless IDs without matching unrelated suffixes. -->
+    <string name="legacy_document_path" translatable="false">/document/</string>
+</resources>

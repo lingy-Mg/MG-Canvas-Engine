@@ -22,13 +22,10 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-            <!-- Some providers expose only a numeric content URI and a generic MIME type.
-                 Check DISPLAY_NAME and validate the project before adopting it. -->
+            <!-- A shared single stream is always imported as a detached copy. -->
             <intent-filter>
-                <action android:name="android.intent.action.VIEW" />
-                <action android:name="android.intent.action.EDIT" />
+                <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />
-                <data android:scheme="content" />
                 <data android:mimeType="application/octet-stream" />
                 <data android:mimeType="application/x-mgcanvas" />
                 <data android:mimeType="application/vnd.mgcanvas" />
@@ -37,7 +34,43 @@
                 <action android:name="android.intent.action.VIEW" />
                 <action android:name="android.intent.action.EDIT" />
                 <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" />
+                <data android:mimeType="application/x-mgcanvas" />
+                <data android:mimeType="application/vnd.mgcanvas" />
+            </intent-filter>
+            <!-- Opaque content IDs do not have the board's suffix. Limit generic
+                 types to extensionless paths, then check DISPLAY_NAME and decode. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <action android:name="android.intent.action.EDIT" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" android:host="*" />
+                <!-- Preserve generic stream handling on older systems without advanced patterns. -->
+                <data android:mimeType="application/octet-stream" />
+                <data android:pathAdvancedPattern="/[^.]*" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <action android:name="android.intent.action.EDIT" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" android:host="*" />
+                <data android:mimeType="application/zip" />
+                <data android:mimeType="application/x-zip-compressed" />
+                <data android:mimeType="application/json" />
+                <data android:pathAdvancedPattern="/[^.]*" />
+                <data android:pathPattern="@string/legacy_document_path" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <action android:name="android.intent.action.EDIT" />
+                <category android:name="android.intent.category.DEFAULT" />
                 <data android:scheme="content" android:host="*" android:mimeType="*/*" />
+                <data android:pathSuffix=".MGCANVAS" />
+                <data android:pathPattern=".*\\.MGCANVAS" />
+                <data android:pathPattern=".*\\..*\\.MGCANVAS" />
+                <data android:pathAdvancedPattern="/[^.]*[.][mM][gG][cC][aA][nN][vV][aA][sS]" />
+                <data android:pathAdvancedPattern="/[^.]*[.][^.]*[.][mM][gG][cC][aA][nN][vV][aA][sS]" />
+                <data android:pathAdvancedPattern="/[^.]*[.][^.]*[.][^.]*[.][mM][gG][cC][aA][nN][vV][aA][sS]" />
                 <data android:pathSuffix=".mgcanvas" />
                 <data android:pathPattern=".*\\.mgcanvas" />
                 <data android:pathPattern=".*\\..*\\.mgcanvas" />
@@ -48,6 +81,14 @@
                 <action android:name="android.intent.action.EDIT" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:scheme="content" android:host="*" />
+                <data android:pathAdvancedPattern="/[^.]*" />
+                <data android:pathPattern="@string/legacy_document_path" />
+                <data android:pathSuffix=".MGCANVAS" />
+                <data android:pathPattern=".*\\.MGCANVAS" />
+                <data android:pathPattern=".*\\..*\\.MGCANVAS" />
+                <data android:pathAdvancedPattern="/[^.]*[.][mM][gG][cC][aA][nN][vV][aA][sS]" />
+                <data android:pathAdvancedPattern="/[^.]*[.][^.]*[.][mM][gG][cC][aA][nN][vV][aA][sS]" />
+                <data android:pathAdvancedPattern="/[^.]*[.][^.]*[.][^.]*[.][mM][gG][cC][aA][nN][vV][aA][sS]" />
                 <data android:pathSuffix=".mgcanvas" />
                 <data android:pathPattern=".*\\.mgcanvas" />
                 <data android:pathPattern=".*\\..*\\.mgcanvas" />

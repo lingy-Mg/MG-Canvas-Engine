@@ -1,4 +1,6 @@
 <resources>
+    <!-- Before API 31 only simple glob paths are supported by intent filters. -->
+    <string name="legacy_document_path" translatable="false">/document/.*</string>
     <string name="app_name">"图个明白 · Map It Out"</string>
     <string name="main_activity_title">"图个明白 · Map It Out"</string>
 </resources>

@@ -1,6 +1,6 @@
 import {checkedHead,checkedProject,imageRows,type WorkspaceData,type WorkspaceFrame} from "./workspace-store.ts";
 
-export type AndroidBoard=Readonly<{id:string;title:string;time:number}>;
+export type AndroidBoard=Readonly<{id:string;title:string;time:number;source?:string}>;
 
 // Private to the app's WebView. A board from a peer may have the same document
 // id as a local board, so only a locally allocated library id can select a slot.
@@ -35,7 +35,10 @@ export async function androidLibrary(factory:IDBFactory){
       const {id}=item;
       const head={version:1,token:id,camera:frame.camera,names:frame.names,draft:frame.draft,androidOrigin:frame.androidOrigin};
       tx.objectStore("projects").put({head,doc:frame.doc,assets:imageRows(frame)},id);
-      tx.objectStore("recent").put(item,id);
+      // Only a clean, draft-free snapshot can be reused on a fresh external open.
+      const origin=frame.androidOrigin;
+      const source=origin&&!origin.dirty&&!frame.draft?origin.key+":"+origin.hash:undefined;
+      tx.objectStore("recent").put({...item,source},id);
       return ()=>undefined;
     }),
     read:(id:string)=>run<WorkspaceData>(false,tx=>{

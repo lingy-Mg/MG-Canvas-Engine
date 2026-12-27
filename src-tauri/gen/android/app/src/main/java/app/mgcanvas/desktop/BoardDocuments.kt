@@ -15,6 +15,7 @@ import app.tauri.annotation.InvokeArg
 import app.tauri.plugin.Invoke
 import app.tauri.plugin.JSObject
 import java.io.File
+import java.io.FileDescriptor
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
@@ -43,23 +44,34 @@ class CommitRequest {
 // Only Android supplies URIs. No file paths, URI strings or privileges come from board data.
 internal class BoardDocuments(private val context: Context) {
   private data class Grant(val uri: Uri, val writable: Boolean, val persisted: Boolean)
-  private data class Snapshot(val token: String, val file: File)
+  private data class Stamp(val size: Long?, val modified: Long?)
+  private data class Candidate(val grant: Grant, val persistable: Boolean, val stamp: Stamp?)
+  private data class Snapshot(val token: String, val file: File, val candidate: Candidate?)
   private val resolver = context.contentResolver
   private val worker = Executors.newSingleThreadExecutor()
   private val grants = mutableMapOf<String, Grant>()
+  private val stamps = mutableMapOf<String, Stamp?>()
   private var snapshot: Snapshot? = null
 
   companion object {
     private const val LIMIT = 72L * 1024 * 1024
     private const val READ = Intent.FLAG_GRANT_READ_URI_PERMISSION
     private const val WRITE = Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-    private val pending = java.util.ArrayDeque<Pair<Uri, Int>>()
+    private data class Incoming(val uri: Uri, val flags: Int, val shared: Boolean)
+    private val pending = java.util.ArrayDeque<Incoming>()
 
+    @Suppress("DEPRECATION")
     @Synchronized fun receive(intent: Intent): Boolean {
-      if (intent.action != Intent.ACTION_VIEW && intent.action != Intent.ACTION_EDIT) return false
-      val uri = intent.data ?: return false
+      val shared = intent.action == Intent.ACTION_SEND
+      val uri = when (intent.action) {
+        Intent.ACTION_VIEW, Intent.ACTION_EDIT -> intent.data
+        Intent.ACTION_SEND -> runCatching {
+          intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM) ?: intent.clipData?.takeIf { it.itemCount == 1 }?.getItemAt(0)?.uri
+        }.getOrNull()
+        else -> null
+      } ?: return false
       if (uri.scheme != "content" || pending.size >= 8) return false
-      pending.addLast(Pair(uri, intent.flags))
+      pending.addLast(Incoming(uri, intent.flags, shared))
       return true
     }
 
@@ -73,7 +85,7 @@ internal class BoardDocuments(private val context: Context) {
     return File(context.noBackupFilesDir, "previous-$key.mgcanvas")
   }
 
-  private fun digest(input: InputStream, copy: OutputStream? = null): String = input.use {
+  private fun digest(input: InputStream, copy: OutputStream? = null, limit: Long = LIMIT): String = input.use {
     val hash = MessageDigest.getInstance("SHA-256")
     val buffer = ByteArray(65536)
     var total = 0L
@@ -81,7 +93,7 @@ internal class BoardDocuments(private val context: Context) {
       val n = input.read(buffer)
       if (n < 0) break
       total += n
-      if (total > LIMIT) throw IOException("TOO_LARGE")
+      if (total > limit) throw IOException("TOO_LARGE")
       hash.update(buffer, 0, n)
       copy?.write(buffer, 0, n)
     }
@@ -92,13 +104,25 @@ internal class BoardDocuments(private val context: Context) {
   private fun allowed(uri: Uri, mode: Int) =
     context.checkUriPermission(uri, Process.myPid(), Process.myUid(), mode) == PackageManager.PERMISSION_GRANTED
 
+  private fun displayName(uri: Uri) = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+    if (it.moveToFirst()) it.getString(0) else null
+  }
+
   private fun name(uri: Uri): String {
-    val display = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
-      if (it.moveToFirst()) it.getString(0) else null
-    } ?: uri.lastPathSegment?.substringAfterLast('/') ?: throw IOException("NOT_BOARD")
+    val display = displayName(uri) ?: uri.lastPathSegment?.substringAfterLast('/') ?: throw IOException("NOT_BOARD")
     if (!display.endsWith(".mgcanvas", ignoreCase = true)) throw IOException("NOT_BOARD")
     return display
   }
+
+  // Only a hint for foreground idle checks. Never authorize a write using metadata.
+  private fun stamp(uri: Uri): Stamp? = runCatching {
+    val columns = arrayOf(OpenableColumns.SIZE, DocumentsContract.Document.COLUMN_LAST_MODIFIED)
+    resolver.query(uri, columns, null, null, null)?.use { cursor ->
+      if (!cursor.moveToFirst()) return@use null
+      fun value(column: String) = cursor.getColumnIndex(column).takeIf { it >= 0 && !cursor.isNull(it) }?.let { cursor.getLong(it) }
+      Stamp(value(columns[0]), value(columns[1]))
+    }
+  }.getOrNull()
 
   private fun writable(uri: Uri): Boolean {
     if (!allowed(uri, WRITE)) return false
@@ -126,13 +150,13 @@ internal class BoardDocuments(private val context: Context) {
     put("backup", backup(key).isFile)
   }
 
-  private fun snapshot(input: InputStream, result: JSObject): JSObject {
+  private fun snapshot(input: InputStream, result: JSObject, candidate: Candidate? = null): JSObject {
     snapshot?.file?.delete()
     val file = File.createTempFile("board-", ".tmp", context.cacheDir)
     try {
       val hash = file.outputStream().use { digest(input, it) }
       val token = UUID.randomUUID().toString()
-      snapshot = Snapshot(token, file)
+      snapshot = Snapshot(token, file, candidate)
       return result.apply {
         put("token", token)
         put("size", file.length())
@@ -144,16 +168,15 @@ internal class BoardDocuments(private val context: Context) {
     }
   }
 
-  private fun acquire(uri: Uri, flags: Int): JSObject {
+  private fun acquire(uri: Uri, flags: Int, shared: Boolean = false): JSObject {
     if (uri.scheme != "content" || uri.authority.isNullOrBlank() ||
       uri.authority == context.packageName + ".fileprovider" || !allowed(uri, READ)) throw IOException()
-    name(uri)
-    val canWrite = flags and WRITE != 0 && writable(uri)
-    if (flags and Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION != 0) {
-      try {
-        resolver.takePersistableUriPermission(uri, if (canWrite) READ or WRITE else READ)
-      } catch (_: SecurityException) { /* A temporary grant can still be used while the activity lives. */ }
+    // Sharing sends a copy. Even a pre-existing writable grant must not link it.
+    if (shared) {
+      val result = JSObject().put("name", name(uri)).put("shared", true)
+      return snapshot(open(uri), result)
     }
+    val canWrite = flags and WRITE != 0 && writable(uri)
     val saved = resolver.persistedUriPermissions.firstOrNull { it.uri == uri && it.isReadPermission }
     val key = id(uri)
     val grant = Grant(uri, canWrite || saved?.isWritePermission == true,
@@ -161,9 +184,29 @@ internal class BoardDocuments(private val context: Context) {
     val result = describe(key, grant)
     // A failed write may leave the original empty, malformed or unreadable.
     // Let the editor offer the independent backup before opening those bytes.
-    if (!backup(key).isFile) snapshot(open(uri), result)
-    grants[key] = grant
-    return result
+    if (backup(key).isFile) return result
+    val candidate = Candidate(grant, flags and Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION != 0, stamp(uri))
+    return snapshot(open(uri), result, candidate)
+  }
+
+  private fun accept(handle: Snapshot, key: String): JSObject {
+    val candidate = handle.candidate ?: throw IOException()
+    val grant = candidate.grant
+    val uri = grant.uri
+    if (id(uri) != key || !allowed(uri, READ)) throw IOException()
+    // Only an adopted project or a confirmed reauthorization may retain access.
+    // Discarded snapshots never touch any existing permission, even for this URI.
+    if (candidate.persistable && !grant.persisted) {
+      try {
+        resolver.takePersistableUriPermission(uri, if (grant.writable) READ or WRITE else READ)
+      } catch (_: SecurityException) { /* Temporary access may still be usable. */ }
+    }
+    val persisted = resolver.persistedUriPermissions.any {
+      it.uri == uri && it.isReadPermission && (!grant.writable || it.isWritePermission)
+    }
+    grants[key] = grant.copy(persisted = persisted)
+    stamps[key] = candidate.stamp
+    return JSObject().put("persisted", persisted)
   }
 
   private fun run(invoke: Invoke, block: () -> JSObject) {
@@ -183,15 +226,25 @@ internal class BoardDocuments(private val context: Context) {
 
   fun request(invoke: Invoke, args: DocumentRequest) = run(invoke) {
     when (args.kind) {
-      "next" -> next()?.let { acquire(it.first, it.second) } ?: JSObject()
+      "next" -> next()?.let { acquire(it.uri, it.flags, it.shared) } ?: JSObject()
+      "hint" -> {
+        val grant = grant(args.key)
+        val uri = grant.uri
+        val changed = backup(args.key).exists() || !allowed(uri, READ) ||
+          (grant.writable && !allowed(uri, WRITE)) || stamp(uri) != stamps[args.key]
+        JSObject().put("changed", changed)
+      }
       "probe", "reopen" -> {
         if (backup(args.key).isFile) {
           return@run JSObject().put("key", args.key).put("backup", true)
         }
         val grant = grant(args.key)
         val result = describe(args.key, grant)
+        val before = stamp(grant.uri)
         if (args.kind == "reopen") snapshot(open(grant.uri), result)
-        else result.apply { put("hash", digest(open(grant.uri))) }
+        else result.put("hash", digest(open(grant.uri)))
+        stamps[args.key] = before
+        result
       }
       "backup" -> snapshot(backup(args.key).inputStream(), JSObject().put("name", "Recovery.mgcanvas"))
       "recovered" -> {
@@ -201,8 +254,9 @@ internal class BoardDocuments(private val context: Context) {
         if (digest(previous.inputStream()) != args.token || !previous.delete()) throw IOException()
         JSObject()
       }
-      "chunk", "release" -> {
+      "chunk", "accept", "release" -> {
         val handle = snapshot?.takeIf { it.token == args.token } ?: throw IOException()
+        if (args.kind == "accept") return@run accept(handle, args.key)
         if (args.kind == "release") {
           handle.file.delete()
           snapshot = null
@@ -226,6 +280,58 @@ internal class BoardDocuments(private val context: Context) {
     require(file.length() in 1..LIMIT)
     val receipt = replace(args.key, args.expected, file)
     JSObject().put("name", receipt)
+  }
+
+  private fun writeAll(fd: FileDescriptor, staged: File, buffer: ByteArray) {
+    staged.inputStream().use { source ->
+      while (true) {
+        val count = source.read(buffer)
+        if (count < 0) break
+        var pos = 0
+        while (pos < count) {
+          val written = Os.write(fd, buffer, pos, count - pos)
+          if (written <= 0) throw IOException()
+          pos += written
+        }
+      }
+    }
+  }
+
+  // ACTION_CREATE_DOCUMENT may also return a tapped existing file. No manual
+  // export (including attachments) has a trusted baseline for replacing it.
+  fun exportNew(invoke: Invoke, uri: Uri) {
+    worker.execute {
+      try {
+        val args = invoke.parseArgs(SaveRequest::class.java)
+        if (uri.scheme != "content" || uri.authority == context.packageName + ".fileprovider") throw IOException()
+        val staged = File(args.path)
+        val expected = digest(staged.inputStream(), limit = staged.length())
+        val key = id(uri)
+        if (key in grants || backup(key).exists() || resolver.persistedUriPermissions.any { it.uri == uri } ||
+          open(uri).use { it.read() } != -1) {
+          invoke.reject("COPY_REQUIRES_NEW_FILE")
+          return@execute
+        }
+        resolver.openFileDescriptor(uri, "rw")?.use { handle ->
+          val fd = handle.fileDescriptor
+          val stat = Os.fstat(fd)
+          if (!OsConstants.S_ISREG(stat.st_mode)) throw IOException()
+          Os.lseek(fd, 0, OsConstants.SEEK_SET)
+          val buffer = ByteArray(65536)
+          if (stat.st_size != 0L || Os.read(fd, buffer, 0, 1) != 0) {
+            invoke.reject("COPY_REQUIRES_NEW_FILE")
+            return@execute
+          }
+          writeAll(fd, staged, buffer)
+          Os.fsync(fd)
+        } ?: throw IOException()
+        if (digest(open(uri), limit = staged.length()) != expected) throw IOException()
+        val name = runCatching { displayName(uri) }.getOrNull() ?: args.name
+        invoke.resolve(JSObject().put("name", name))
+      } catch (_: Exception) {
+        invoke.reject("EXPORT_UNVERIFIED")
+      }
+    }
   }
 
   // SAF has no universal compare-and-swap operation. Never use "wt" here: it can
@@ -262,22 +368,13 @@ internal class BoardDocuments(private val context: Context) {
         if (hex(hash.digest()) != expected) return "conflict"
         Os.lseek(fd, 0, OsConstants.SEEK_SET)
         if (!temp.renameTo(previous)) throw IOException()
-        staged.inputStream().use { source ->
-          while (true) {
-            val count = source.read(buffer)
-            if (count < 0) break
-            var pos = 0
-            while (pos < count) {
-              val written = Os.write(fd, buffer, pos, count - pos)
-              if (written <= 0) throw IOException()
-              pos += written
-            }
-          }
-        }
+        writeAll(fd, staged, buffer)
         Os.ftruncate(fd, staged.length())
         Os.fsync(fd)
       } ?: throw IOException()
+      val before = stamp(uri)
       if (digest(open(uri)) != nextHash) return "backup"
+      stamps[key] = before
       previous.delete()
       return nextHash
     } catch (e: Exception) {
