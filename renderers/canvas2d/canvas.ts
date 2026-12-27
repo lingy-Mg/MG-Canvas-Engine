@@ -189,6 +189,7 @@ export class CanvasView {
   private nodeFrame?:{item:ShapeObject;paper:DrawingPalette;box:ShapeObject};
   /** Mirror the active drawing style without changing the document radius. */
   selectionNode(item:ShapeObject):ShapeObject{
+    if(item.imageSettings?.only)return {...item,shape:"rect",cornerRadius:0};
     const paper=this.paper;
     if(!paper||item.shape!=="rect")return item;
     if(this.nodeFrame?.item===item&&this.nodeFrame.paper===paper)return this.nodeFrame.box;
@@ -358,6 +359,8 @@ export class CanvasView {
       // subpixel. Keep the regular fast overview paths and skip textures.
       const pen=group.drawing&&this.detailScale>=.25?this.pen:undefined;
       const colors=group.drawing?paper:undefined;
+      // Transformed maps paint in local coordinates. The bitmap cache tests visibility in world space.
+      const readBitmap:BitmapLookup|undefined=transform&&bitmap?(asset,owner,box)=>bitmap(asset,owner,transform.box(box)):bitmap;
       const replaced=summary?.map.id===group.id?summary.summary.id:undefined;
       for(const source of items){
         if(replaced!==undefined&&source.summaryId===replaced)continue;
@@ -392,7 +395,7 @@ export class CanvasView {
         }
         const faded=item.topicAlpha!==undefined&&item.topicAlpha<1;
         if(faded){c.save();c.globalAlpha*=item.topicAlpha!;}
-        this.drawItem(effect&&effect.reveal<1?revealPrimitive(item,effect.reveal):item,group.id,bitmap,backdrop,pen,group.drawing,colors);
+        this.drawItem(effect&&effect.reveal<1?revealPrimitive(item,effect.reveal):item,group.id,readBitmap,backdrop,pen,group.drawing,colors);
         if(editing?.nodeEditing&&group.id===editing.objectId&&item.kind==="box"&&item.topicId===editing.topicId){
           // Follow the real silhouette, including rotated shapes and moving mind-map topics.
           const b=item.box,scale=z*(transform?.scale??1);

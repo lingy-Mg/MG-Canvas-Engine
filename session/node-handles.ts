@@ -5,7 +5,7 @@ import {isComponentOrGantt} from "../features/components.ts";
 import type {ResizeHandle} from "./resize.ts";
 
 /** Flow nodes only. Cards share kind:"shape" but have their own editing grips. */
-export type NodeBox=Box&{kind:"shape";shape:ShapeKind;cornerRadius:number;content?:never};
+export type NodeBox=Box&{kind:"shape";shape:ShapeKind;cornerRadius:number;content?:never;imageSettings?:ShapeObject["imageSettings"]};
 export function isNodeBox(box:Box&{kind?:string;content?:unknown}):box is NodeBox{
   return box.kind==="shape"&&box.content===undefined&&!isComponentOrGantt(box as ShapeObject);
 }

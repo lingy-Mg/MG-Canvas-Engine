@@ -144,6 +144,7 @@ function mapStyleControls(editor:EditorSession,map:MindMap,live:LiveProperties,s
 }
 
 type TopicActions=Readonly<{
+  picture?:(parent:HTMLElement,ref:TopicRef)=>void;
   desktopScopes?:boolean;
   note?:(ref:TopicRef)=>void;
   hasTopicActions?:boolean;
@@ -251,6 +252,7 @@ export function mindProperties(editor:EditorSession,map:MindMap,ref:TopicRef|und
       live.input(field,tr("编辑主题文字"),d=>(d.objects[map.id] as MindMap).topics[topic.id].text,
         d=>withTopicInput(d.objects[map.id] as MindMap,topic.id,field.value,false));
     }
+    if(!actions.editing&&!actions.outlineMode)actions.picture?.(appearance,ref);
     topicAppearanceControls(editor,new Map([[map.id,[ref.topicId]]]),live,appearance,{ref,row,theme:()=>workspace},desktop);
   }
   const structure=section("structure",root?tr("脑图操作"):tr("分支操作"));

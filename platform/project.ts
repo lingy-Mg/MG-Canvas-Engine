@@ -8,7 +8,7 @@ import {calendarDay,validDateRange} from "../core/calendar-date.ts";
 import {isMindStructureData,isMindStructureOptions} from "../core/mind-structure.ts";
 import type {MindStructureData,MindStructureOptions} from "../core/mind-structure.ts";
 import {MAX_CARD_TEXT,validCardStyle} from "../core/card.ts";
-import {isFlowNodeStyle,type FlowLabelDirection,type FlowNodeStyle,type ShapeObject} from "../core/document.ts";
+import {isFlowNodeStyle,isTopicImage,type FlowLabelDirection,type FlowNodeStyle,type ShapeObject,type TopicImage} from "../core/document.ts";
 import {isTextWeight} from "../core/text-style.ts";
 import type {TextWeight} from "../core/text-style.ts";
 import { assertAsset, assetByteLimit, AssetVault, MAX_TOTAL_ASSET_BYTES } from "../features/image-assets.ts";
@@ -80,7 +80,7 @@ function packTopicFields(map:MindMap,completions:TopicValues<boolean>,dates:Topi
   }
   return topics?{...map,topics}:map;
 }
-function unpackTopicField(doc:BoardDocument,stored:unknown,field:"completed"|"date"|"endDate"|"task"|"structureData"|"branchStructure"|"note"|"align",valid:(value:unknown,topic:Topic)=>boolean,error:string):BoardDocument{
+function unpackTopicField(doc:BoardDocument,stored:unknown,field:"completed"|"date"|"endDate"|"task"|"structureData"|"branchStructure"|"note"|"align"|"image",valid:(value:unknown,topic:Topic)=>boolean,error:string):BoardDocument{
   if(stored===undefined)return doc;
   if(!isRecord(stored))throw new Error(error);
   const objects={...doc.objects};
@@ -267,6 +267,8 @@ function encodeSnapshot(source:BoardDocument,captured:ReadonlyMap<Id,Uint8Array>
   const flowLabelWeights:Record<Id,TextWeight>=Object.create(null);
   const flowLabelDirections:Record<Id,FlowLabelDirection>=Object.create(null);
   const flowNodeStyles:Record<Id,FlowNodeStyle>=Object.create(null);
+  const flowImages:Record<Id,Pick<ShapeObject,"imageSettings"|"imageFrame">>=Object.create(null);
+  const topicImages:TopicValues<TopicImage>=Object.create(null);
   const topicCompletions:TopicValues<boolean>=Object.create(null);
   const topicTasks:TopicValues<TopicTask>=Object.create(null);
   const topicDates:TopicValues<string>=Object.create(null);
@@ -286,6 +288,20 @@ function encodeSnapshot(source:BoardDocument,captured:ReadonlyMap<Id,Uint8Array>
   const document=projectObjects(doc,object=>{
     let item=object;
     // Older readers reject unknown object fields even in v9+ documents.
+    if(item.kind==="shape"&&item.imageSettings){
+      const {imageSettings,imageFrame,...base}=item;
+      flowImages[item.id]={imageSettings,imageFrame};item=base;
+    }
+    if(item.kind==="mindmap"){
+      let topics:Record<Id,Topic>|undefined;
+      for(const topic of Object.values(item.topics)){
+        if(!topic.image)continue;
+        const {image,...base}=topic;
+        (topicImages[item.id]??=Object.create(null))[topic.id]=image;
+        (topics??={...item.topics})[topic.id]=base;
+      }
+      if(topics)item={...item,topics};
+    }
     if(item.kind==="mindmap"&&item.density!==undefined){
       const {density,...base}=item;
       mindDensities[item.id]=density;item=base;
@@ -348,6 +364,8 @@ function encodeSnapshot(source:BoardDocument,captured:ReadonlyMap<Id,Uint8Array>
     ...(Object.keys(flowLabelWeights).length?{flowLabelWeights}:{}),
     ...(Object.keys(flowLabelDirections).length?{flowLabelDirections}:{}),
     ...(Object.keys(flowNodeStyles).length?{flowNodeStyles}:{}),
+    ...(Object.keys(flowImages).length?{flowImages}:{}),
+    ...(Object.keys(topicImages).length?{topicImages}:{}),
     ...(Object.keys(topicCompletions).length?{topicCompletions}:{}),...(Object.keys(mindLayouts).length?{mindLayouts}:{}),
     ...(Object.keys(topicDates).length?{topicDates}:{}),
     ...(Object.keys(topicTasks).length?{topicTasks}:{}),
@@ -399,9 +417,26 @@ export function decodeProject(json:string):ProjectPackage {
   const branches=unpackTopicField(table,"topicBranchStructures" in data?data.topicBranchStructures:undefined,"branchStructure",isMindBranchStructure,"工程中的子分支结构无效。");
   const noted=unpackTopicField(branches,"topicNotes" in data?data.topicNotes:undefined,"note",validElementNote,"工程中的主题备注无效。");
   const aligned=unpackTopicField(noted,"topicAlignments" in data?data.topicAlignments:undefined,"align",isTextAlign,"工程中的主题文字对齐无效。");
-  const lines=unpackConnectorStyles(aligned,"connectorStyles" in data?data.connectorStyles:undefined);
+  const pictured=unpackTopicField(aligned,"topicImages" in data?data.topicImages:undefined,"image",value=>isTopicImage(value,aligned.assets),"工程中的脑图图片或资源引用无效。");
+  const shapes=unpackFlowImages(pictured,"flowImages" in data?data.flowImages:undefined);
+  const lines=unpackConnectorStyles(shapes,"connectorStyles" in data?data.connectorStyles:undefined);
   const doc=unpackFlowNotes(lines,"flowNotes" in data?data.flowNotes:undefined);
   return {document:doc,assets:readAssets(doc,data.assets as Record<Id,unknown>),...readProjectNames(data)};
+}
+function unpackFlowImages(doc:BoardDocument,stored:unknown):BoardDocument{
+  if(stored===undefined)return doc;
+  const error="工程中的流程节点图片设置或对象引用无效。";
+  if(!isRecord(stored))throw new Error(error);
+  const objects={...doc.objects};
+  for(const [id,settings] of Object.entries(stored)){
+    const item=objectById(doc,id);
+    if(item?.kind!=="shape"||item.imageSettings||!isRecord(settings)||!("imageSettings" in settings)||
+      Object.keys(settings).some(key=>key!=="imageSettings"&&key!=="imageFrame"))throw new Error(error);
+    objects[id]={...item,...settings};
+  }
+  const next={...doc,objects};
+  assertDocument(next);
+  return freezeData(next);
 }
 function unpackConnectorStyles(doc:BoardDocument,styles:unknown):BoardDocument{
   if(styles===undefined)return doc;

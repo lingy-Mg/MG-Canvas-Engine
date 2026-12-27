@@ -7,10 +7,12 @@ import {branchColors,calendarTicks,calendarZoom,dayMax,dayMin,dependencyPath,gan
   type Axis,type GanttScale} from "../../features/gantt-calendar.ts";
 import type {EditTarget} from "./GanttTaskDialog.tsx";
 import {HeaderGlyph} from "./GlyphLibrary.tsx";
+import {tr} from "../i18n.ts";
 
 type Props={
   plan:GanttPlan;rows:GanttRow[];folded:ReadonlySet<string>;filtering:boolean;locked:boolean;
   editable?:(id:string)=>boolean;refs?:ReadonlyMap<string,{topicId?:string}>;
+  picture?:(assetId:string)=>void;
   scale:GanttScale;links:boolean;focus:{day:number;id?:string};active?:string;
   select:(id:string)=>void;locate:(row:GanttRow)=>void;fold:(id:string)=>void;
   edit:(target:EditTarget)=>void;commit:(action:GanttAction)=>void;notice:(text:string)=>void;
@@ -151,6 +153,7 @@ export function GanttGrid(props:Props){
     const filled=bar?Math.max(0,Math.min(clipEnd,bar.x+bar.width*progress/100)-clipX):0;
     const extent=clipEnd-clipX;
     const label=extent>=name(row).length*13+60?name(row)+"　"+progress+"%":progress+"%";
+    const image=plan.map.kind==="mindmap"?plan.map.topics[id].image:undefined;
     return <div key={id} className="gantt-row" data-task={id} data-parent={branch||undefined} data-active={id===active||undefined}
       style={{top:index*height,"--branch":color} as CSSProperties} onClick={()=>select(id)}>
       <div className="gantt-columns" title={tip}>
@@ -161,6 +164,8 @@ export function GanttGrid(props:Props){
           <input type="checkbox" aria-label={"完成 "+name(row)} checked={done} disabled={locked}
             onChange={()=>commit({kind:"complete",id,complete:!done})}/>
           <button className="gantt-title" onClick={()=>locked?locate(row):edit({id})}>{name(row)}</button>
+          {image&&props.picture&&<button type="button" aria-label={tr("查看原图")+" · "+name(row)} title={tr("查看原图")}
+            onClick={()=>props.picture?.(image.assetId)}><HeaderGlyph name="image"/></button>}
           {(conflict||late||!!row.waiting.length)&&<span className="gantt-flag" aria-label={conflict?"依赖冲突":late?"已逾期":"待补日期"}>{conflict?"!":late?"逾":"?"}</span>}
           {!locked&&(!props.refs||props.refs.get(id)?.topicId)&&<button className="gantt-child" aria-label={"新增子任务 "+name(row)} title="新增子任务" onClick={()=>edit({id,add:true})}><HeaderGlyph name="plus"/></button>}
         </div>

@@ -14,6 +14,7 @@ import {HeaderGlyph} from "./GlyphLibrary.tsx";
 
 export type GanttView={
   editable?:(id:string)=>boolean;
+  picture?:(assetId:string)=>void;
   map:GanttSource;resolve?:boolean;generation:symbol;initial?:string;locked:boolean;canUndo:boolean;canRedo:boolean;
   locate:(id:string)=>boolean;close:()=>void;history:(redo:boolean)=>void;commit:(map:GanttSource,action:GanttAction)=>string;
   save:()=>Promise<string>;project:()=>Promise<string>;download:(format:"svg"|"csv",content:string)=>Promise<string|null>;
@@ -204,7 +205,7 @@ function Gantt({view}:{view:GanttView}){
       <button onClick={()=>setResolving(false)}>取消</button>
       {typeof changes!=="string"&&changes.size>0&&<button className="gantt-add" onClick={()=>apply({kind:"resolve"})}>确认顺延</button>}
     </div>}
-    <GanttGrid {...{plan,rows,folded,filtering,locked,scale,links,focus,active,select:setActive,locate,fold,edit:setTask,commit:apply,notice:setMessage,editable:view.editable,refs:source?.refs}}/>
+    <GanttGrid {...{plan,rows,folded,filtering,locked,scale,links,focus,active,select:setActive,locate,fold,edit:setTask,commit:apply,notice:setMessage,editable:view.editable,refs:source?.refs,picture:view.picture}}/>
     <footer className="gantt-footer">
       <span>{rows.length} / {plan.rows.length} 行</span>
       <span className="gantt-legend"><i/>任务 <b/>里程碑 <em/>汇总</span>

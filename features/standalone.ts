@@ -1,7 +1,9 @@
 import { transformCompletedInk } from "./ink.ts";
 import type { InkBrush } from "./ink.ts";
 import { allocateId as draftId } from "../core/id.ts";
-import type { BoardObject, Id, ImageAsset, ImageObject, InkObject, ShapeObject, TextObject } from "../core/document.ts";
+import type { BoardObject, Id, ImageAsset, ImageObject, InkObject, MindMap, ShapeObject, TextObject } from "../core/document.ts";
+import {imageOptions,withFlowPicture,withoutPictureFrame,withTopicImage} from "./node-picture.ts";
+import {isComponentOrGantt} from "./components.ts";
 import {isBox,isCard,isHexPaint,isPoint} from "../core/document.ts";
 import {automaticTextColor,DEFAULT_TEXT_COLOR,isTextFamily} from "../core/text-style.ts";
 import type {TextFace} from "../core/text-style.ts";
@@ -156,7 +158,7 @@ export function newStandaloneImage(asset:ImageAsset,at:Point,size?:ImagePlacemen
 }
 function editableImageNode(editor:EditorSession,id:Id):ShapeObject|undefined{
   const item=editor.doc.objects[id];
-  if(item?.kind==="shape"&&!isCard(item)&&!editor.isLocked(id)&&!editor.isHidden(id))return item;
+  if(item?.kind==="shape"&&!isCard(item)&&!isComponentOrGantt(item)&&!editor.isLocked(id)&&!editor.isHidden(id))return item;
 }
 export function importFlowImage<T>(options:ImageImport<T>,id?:Id){
   const {editor,at}=options;
@@ -165,21 +167,37 @@ export function importFlowImage<T>(options:ImageImport<T>,id?:Id){
   id===undefined?"创建图片流程节点":"设置节点图片",(asset):ShapeObject=>{
     if(id!==undefined){
       const node=editableImageNode(editor,id)!;
-      return node.assetId===asset.id?node:{...node,assetId:asset.id};
+      if(node.assetId===asset.id)return node;
+      const settings=node.imageSettings??{};
+      return settings.only?withFlowPicture(node,asset,settings):{...node,assetId:asset.id,imageSettings:settings};
     }
     const size=imagePlacement(asset),width=gridCeiling(Math.max(72,size.width+24)),height=gridCeiling(Math.max(52,size.height+24));
     const box=gridBox({at:{x:at.x-width/2,y:at.y-height/2},width,height,rotation:0});
-    return {...shapePreset("process",at),...editor.creationStyles.rect,...box,assetId:asset.id,label:""};
+    return {...shapePreset("process",at),...editor.creationStyles.rect,...box,assetId:asset.id,imageSettings:{},label:""};
   });
 }
 export function clearFlowImage(editor:EditorSession,id:Id):boolean{
   const node=editableImageNode(editor,id);
   if(!node?.assetId)return false;
-  const {assetId,...value}=node;
+  const {assetId,imageSettings,...value}=withoutPictureFrame(node);
   return editor.commitEdit({label:"移除节点图片",patches:[{op:"putObject",value},...releaseObjectAssets(editor.doc,new Set([id]))]},editor.generation);
 }
 
-async function importImageAsset<T,O extends ShapeObject|ImageObject>(options:ImageImport<T>,label:string,place:(asset:ImageAsset)=>O){
+export function importTopicImage<T>(options:ImageImport<T>,id:Id,topicId:Id){
+  const {editor}=options;
+  const editable=()=>{
+    const map=editor.doc.objects[id];
+    if(map?.kind==="mindmap"&&Object.hasOwn(map.topics,topicId)&&!editor.isLocked(id)&&!editor.isHidden(id))return map;
+  };
+  return importImageAsset({...options,isCurrent:()=>!!editable()&&(options.isCurrent?.()??true)},"设置主题图片",(asset):MindMap=>{
+    const map=editable()!,previous=map.topics[topicId].image;
+    if(previous?.assetId===asset.id)return map;
+    return withTopicImage(map,topicId,{assetId:asset.id,pixelWidth:asset.pixelWidth,pixelHeight:asset.pixelHeight,
+      ...imageOptions(previous??{})});
+  });
+}
+
+async function importImageAsset<T,O extends ShapeObject|ImageObject|MindMap>(options:ImageImport<T>,label:string,place:(asset:ImageAsset)=>O){
   const {editor,vault,expected}=options;
   const current=()=>editor.generation===expected&&(options.isCurrent?.()??true);
   if(!current())return;

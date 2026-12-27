@@ -22,13 +22,13 @@ const centerX=(b:Box)=>b.at.x+b.width/2;
 const centerY=(b:Box)=>b.at.y+b.height/2;
 const edgeY=(b:Box,bottom:boolean)=>b.at.y+(bottom?b.height:0);
 
-export function mindBranchOrigin(map:MindMap,parent:Box,node:Pick<LocalTopic,"depth"|"side"|"branch">):Point{
+export function mindBranchOrigin(map:MindMap,parent:Box,node:Pick<LocalTopic,"depth"|"side"|"branch"|"parent">):Point{
   const axes=structureAxes(map);
   if(axes==="normal")return canonicalBranchOrigin(map,parent,node);
   return structurePoint(canonicalBranchOrigin(map,structureBox(parent,axes),{...node,side:"right"}),axes);
 }
 
-function canonicalBranchOrigin(map:MindMap,parent:Box,node:Pick<LocalTopic,"depth"|"side"|"branch">):Point{
+function canonicalBranchOrigin(map:MindMap,parent:Box,node:Pick<LocalTopic,"depth"|"side"|"branch"|"parent">):Point{
   if(map.layout==="tree"||map.layout==="matrix"){
     const indent=map.layout==="matrix"?matrixIndent:treeIndent;
     const inset=indent(map.scale??1,map.spacing??DEFAULT_TOPIC_GAP)/2;
@@ -44,7 +44,7 @@ function canonicalBranchOrigin(map:MindMap,parent:Box,node:Pick<LocalTopic,"dept
   }
   if(map.layout==="org"||map.layout==="grid")return point(centerX(parent),parent.at.y+parent.height);
   if(map.layout==="tree-table")return topicSidePort(parent,true);
-  return topicSidePort(parent,node.side==="left",topicUnderlined(map.layout,node.depth-1));
+  return topicSidePort(parent,node.side==="left",topicUnderlined(map.layout,node.depth-1,node.parent?map.topics[node.parent]:undefined));
 }
 
 function fishboneJoin(map:MindMap,root:Box,node:Box):number{
@@ -71,7 +71,7 @@ function mindBranch(map:MindMap,parent:LocalTopic,node:LocalTopic,previous?:Loca
     }
     return {points:[a,point(a.x,y),point(b.x,y),b],width,curved:false};
   }
-  const b=topicSidePort(node.box,node.side==="right",topicUnderlined(map.layout,node.depth));
+  const b=topicSidePort(node.box,node.side==="right",topicUnderlined(map.layout,node.depth,node.topic));
   if(map.layout==="fishbone"&&node.depth===1){
     return {points:[point(fishboneJoin(map,parent.box,node.box),a.y),b],width,curved:false};
   }
@@ -86,8 +86,8 @@ function mindBranch(map:MindMap,parent:LocalTopic,node:LocalTopic,previous?:Loca
     return {points:[a,entry,b],segments:[{from:a,to:entry,controls:{c1,c2}},{from:entry,to:b}],width,curved:true};
   }
   const points=[a,c1,c2,b];
-  const junction:UnderlineJunction|undefined=node.depth<3?undefined:{
-    start:parent.depth>=3?parent.topic.appearance?.strokeWidth??width:undefined,
+  const junction:UnderlineJunction|undefined=node.depth<3||node.topic.image?.only?undefined:{
+    start:parent.depth>=3&&!parent.topic.image?.only?parent.topic.appearance?.strokeWidth??width:undefined,
     end:node.topic.appearance?.strokeWidth??width,
   };
   return {points,width:(junction?.start??width)||junction?.end||width,curved:true,junction};

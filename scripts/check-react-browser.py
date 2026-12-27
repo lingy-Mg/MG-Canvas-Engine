@@ -597,7 +597,7 @@ def verify_flow_images(context, url):
     chooser.value.set_files({"name": "badge.svg", "mimeType": "image/svg+xml", "buffer": svg})
     expect(page.locator("#status")).to_contain_text("节点图片已更新")
     node, attached_link = selection()
-    assert node.pop("assetId") and node == original and attached_link == link
+    assert node.pop("assetId") and node.pop("imageSettings") == {} and node == original and attached_link == link
     page.wait_for_function("""() => {
       const canvas = document.querySelector('#canvas'), ctx = canvas.getContext('2d');
       const data = ctx.getImageData(0, 0, canvas.width, canvas.height).data;

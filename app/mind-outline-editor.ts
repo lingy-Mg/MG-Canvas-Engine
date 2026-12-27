@@ -23,6 +23,7 @@ type OutlineActions={
   history:(redo:boolean)=>void;
   menu:(source:HTMLElement,ref:TopicRef,kind:"row"|"more"|"markdown",point?:Point)=>void;
   note:(ref:TopicRef,source:HTMLElement)=>void;
+  picture:(ref:TopicRef)=>void;
   write:(map:MindMap,ids:ReadonlySet<Id>,cut:boolean)=>Promise<void>;
   read:()=>Promise<ClipboardContents>;
   paste:(ref:TopicRef,contents:ClipboardContents)=>void;
@@ -198,6 +199,10 @@ export class MindOutlineEditor{
   note(id:Id,source:HTMLElement){
     const ref=this.ref(id);
     if(ref&&!this.draft&&this.select(id))this.actions.note(ref,this.row(id)??source);
+  }
+  picture(id:Id){
+    const ref=this.ref(id);
+    if(ref&&!this.draft)this.actions.picture(ref);
   }
   private resetSelection(){
     this.picked=undefined;this.anchor=undefined;this.multi=false;

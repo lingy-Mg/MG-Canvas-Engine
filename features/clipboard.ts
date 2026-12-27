@@ -98,6 +98,7 @@ export function selectionDocument(doc:BoardDocument,selected:readonly Id[],hidde
       copiedTopics.set(id,owners);
       for(const tree of selectedTopicTrees(item,id=>range.has(id),split)){
         order.push(tree.id);objects[tree.id]=tree;
+        for(const asset of objectAssetIds(tree))assets[asset]=doc.assets[asset];
         for(const topicId of Object.keys(tree.topics))owners.set(topicId,tree.id);
       }
       continue;
@@ -233,9 +234,11 @@ export function captureTopicClipboard(doc:BoardDocument,ref:TopicRef,vault:Asset
   return captureClipboard(doc,[ref.mapId],vault,hidden,new Map([[ref.mapId,new Set([ref.topicId])]]));
 }
 function clipboardTopicTrees({document,assets}:ProjectPackage):MindMap[]|undefined{
-  if(assets.length||!document.order.length)return;
+  if(!document.order.length)return;
   const maps=document.order.map(id=>document.objects[id]);
-  if(maps.every((map):map is MindMap=>map?.kind==="mindmap"))return maps;
+  if(!maps.every((map):map is MindMap=>map?.kind==="mindmap"))return;
+  const used=new Set(maps.flatMap(objectAssetIds));
+  if(used.size===assets.length&&assets.every(payload=>used.has(payload.meta.id)))return maps;
 }
 const singleClipboardTopic=(trees:readonly MindMap[])=>trees.length===1&&!trees[0].topics[trees[0].rootId].childIds.length;
 
@@ -280,6 +283,20 @@ function pasteDelta(fragment:ClipboardFragment,position:PastePosition):Point|und
   }
   return position.delta?gridPoint(position.delta):nudge;
 }
+function remapTopicImage(topic:Topic,assets:ReadonlyMap<Id,Id>):Topic{
+  if(!topic.image)return topic;
+  const assetId=assets.get(topic.image.assetId);
+  if(!assetId)throw new Error("找不到脑图主题图片资源。");
+  return assetId===topic.image.assetId?topic:{...topic,image:{...topic.image,assetId}};
+}
+export function remapTopicImages(map:MindMap,assets:ReadonlyMap<Id,Id>):MindMap{
+  let topics:Record<Id,Topic>|undefined;
+  for(const topic of Object.values(map.topics)){
+    const copy=remapTopicImage(topic,assets);
+    if(copy!==topic)(topics??={...map.topics})[topic.id]=copy;
+  }
+  return topics?{...map,topics}:map;
+}
 function remapObject(item:BoardObject,id:Id,objects:ReadonlyMap<Id,Id>,assets:ReadonlyMap<Id,Id>,
   mapTopics:ReadonlyMap<Id,ReadonlyMap<Id,Id>>,delta:Point,allocate:(kind:string)=>Id):BoardObject{
   if(item.kind==="connector"){
@@ -293,7 +310,7 @@ function remapObject(item:BoardObject,id:Id,objects:ReadonlyMap<Id,Id>,assets:Re
     const topics:Record<Id,Topic>=Object.create(null);
     for(const topic of Object.values(item.topics)){
       const id=topicIds.get(topic.id)!;
-      topics[id]={...remapPredecessors(topic,topicIds),id,childIds:topic.childIds.map(child=>topicIds.get(child)!)};
+      topics[id]={...remapPredecessors(remapTopicImage(topic,assets),topicIds),id,childIds:topic.childIds.map(child=>topicIds.get(child)!)};
     }
     return {...item,id,origin:shift(item.origin,delta),rootId:topicIds.get(item.rootId)!,topics,
       ...(item.summaries?{summaries:remapMindSummaries(item.summaries,topicIds,allocate)}:{})};
@@ -394,11 +411,8 @@ export function prepareDragCopies(editor:EditorSession,ids:readonly Id[],vault:A
   return {...copies,outlineGroups};
 }
 
-function paste(editor:EditorSession,vault:AssetVault,fragment:ClipboardFragment,position:PastePosition,label:string):boolean{
-  const expected=position.expected??editor.generation;
-  if(editor.busy||editor.generation!==expected||!fragment.document.order.length)return false;
-  const payloads=checkedAssets(fragment),delta=pasteDelta(fragment,position);
-  if(!delta||!Number.isFinite(delta.x)||!Number.isFinite(delta.y))return false;
+function withClipboardAssets<T>(editor:EditorSession,vault:AssetVault,payloads:ReadonlyMap<Id,AssetPayload>,
+    commit:(assetIds:ReadonlyMap<Id,Id>,patches:Patch[])=>T):T{
   const before=editor.doc;
   const assetIds=new Map<Id,Id>(),patches:Patch[]=[],assetPatches=new Set<Id>();
   const beforeAssets=payloads.size?new Set(vault.assetIds()):undefined;
@@ -413,12 +427,7 @@ function paste(editor:EditorSession,vault:AssetVault,fragment:ClipboardFragment,
         assetPatches.add(asset.id);patches.push({op:"putAsset",value:asset});
       }
     }
-    const copies=cloneFragment(before,localizeClipboard(before,fragment.document),assetIds,delta);
-    if(!copies)return false;
-    for(const patch of movePatches(copies.objects))patches.push(patch);
-    if(copies.groupPatch)patches.push(copies.groupPatch);
-    if(copies.automationPatches)patches.push(...copies.automationPatches);
-    return editor.commitEdit({label,patches},expected,copies.ids);
+    return commit(assetIds,patches);
   }finally{
     // If the edit never committed, roll back only the assets we staged.
     // A listener that throws *after* commit must not roll back live bytes.
@@ -426,17 +435,38 @@ function paste(editor:EditorSession,vault:AssetVault,fragment:ClipboardFragment,
   }
 }
 
+function paste(editor:EditorSession,vault:AssetVault,fragment:ClipboardFragment,position:PastePosition,label:string):boolean{
+  const expected=position.expected??editor.generation;
+  if(editor.busy||editor.generation!==expected||!fragment.document.order.length)return false;
+  const payloads=checkedAssets(fragment),delta=pasteDelta(fragment,position);
+  if(!delta||!Number.isFinite(delta.x)||!Number.isFinite(delta.y))return false;
+  const before=editor.doc;
+  return withClipboardAssets(editor,vault,payloads,(assetIds,patches)=>{
+    const copies=cloneFragment(before,localizeClipboard(before,fragment.document),assetIds,delta);
+    if(!copies)return false;
+    for(const patch of movePatches(copies.objects))patches.push(patch);
+    if(copies.groupPatch)patches.push(copies.groupPatch);
+    if(copies.automationPatches)patches.push(...copies.automationPatches);
+    return editor.commitEdit({label,patches},expected,copies.ids);
+  });
+}
+
 export function pasteClipboard(editor:EditorSession,vault:AssetVault,fragment:ClipboardFragment,position:PastePosition={}):boolean{
   return paste(editor,vault,fragment,position,"粘贴所选对象");
 }
-export function pasteTopicClipboard(editor:EditorSession,fragment:ClipboardFragment,target:TopicRef):TopicRef|undefined{
+export function pasteTopicClipboard(editor:EditorSession,fragment:ClipboardFragment,target:TopicRef,vault?:AssetVault):TopicRef|undefined{
   if(!fragment.topic||editor.busy||editor.isLocked(target.mapId)||editor.isHidden(target.mapId))return;
   const map=getMap(editor,target.mapId),trees=clipboardTopicTrees(fragment);
   if(!map||!trees)return;
-  const plan=planTopicPaste(map,target.topicId,trees,fragment.splitSummaries);
-  if(!plan)return;
-  if(editor.commitEdit({label:"粘贴脑图子节点",patches:[{op:"putObject",value:plan.map}]},editor.generation,[map.id]))
-    return {mapId:map.id,topicId:plan.topicId};
+  const commit=(sources:MindMap[],patches:Patch[])=>{
+    const plan=planTopicPaste(map,target.topicId,sources,fragment.splitSummaries);
+    if(!plan)return;
+    patches.push({op:"putObject",value:plan.map});
+    if(editor.commitEdit({label:"粘贴脑图子节点",patches},editor.generation,[map.id]))return {mapId:map.id,topicId:plan.topicId};
+  };
+  if(!fragment.assets.length)return commit(trees,[]);
+  if(vault)return withClipboardAssets(editor,vault,checkedAssets(fragment),(ids,patches)=>
+    commit(trees.map(tree=>remapTopicImages(tree,ids)),patches));
 }
 export function duplicateClipboardSelection(editor:EditorSession,vault:AssetVault):boolean {
   const fragment=captureClipboard(editor.doc,editor.selectedIds,vault,editor.hiddenIds,editor.selectedTopics);

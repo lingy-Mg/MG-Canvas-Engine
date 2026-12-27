@@ -31,7 +31,7 @@ export function footprint(item:BoardObject,g:DrawGroup,geometry:Geometry,cache?:
   const {boxBounds,shapeOutlinePoints}=geometry;
   const parts:Footprint[]=[];
   if(item.kind==="mindmap"&&(g.topicCount??0)<=4096){
-    for(const p of g.items)if(p.kind==="box"||p.kind==="nodeLabel"&&!p.topicId||p.kind==="tableGrid"){
+    for(const p of g.items)if(p.kind==="box"||p.kind==="image"||p.kind==="nodeLabel"&&!p.topicId||p.kind==="tableGrid"){
       const r=boxBounds(p.box);
       const pad=p.kind==="box"?(p.strokeWidth??0)/2:0;
       parts.push(pad?shiftedBounds(r,{x:0,y:0},pad):r);

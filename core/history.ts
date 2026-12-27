@@ -8,7 +8,7 @@ import {maintainScriptObjects,scriptType} from "./script-identities.ts";
 export {incidentConnectorIds} from "./connection-index.ts";
 import {pruneGroups,reuseGroupIndex} from "./flow-groups.ts";
 import { cloneForGeometry,assertDocument, DocumentValidationError,isRecord,contentVersion, freezeData, has, isBox,isPoint,objectById,readDocument,resolveEndpoint,organization,validateOrganization,baseSchema,validBoardTransform,validPathGeometry,validSectionBox,zeroLengthConnector } from "./document.ts";
-import {MAX_CONNECTOR_STROKE,MAX_PATH_STROKE,MAX_SHAPE_STROKE,validFlowLabelSize} from "./document.ts";
+import {MAX_CONNECTOR_STROKE,MAX_PATH_STROKE,MAX_SHAPE_STROKE,objectAssetIds,validFlowLabelSize} from "./document.ts";
 import {validCardStyle} from "./card.ts";
 import {validTimer,type TimerProgress} from "./timer.ts";
 import {componentName,moduleName} from "./script-library.ts";
@@ -359,6 +359,7 @@ export function dispatch(state: History, transaction: Transaction, syncBindings=
       assertDocument(next);
     }
   }
+  if(objects)next=releaseTopicImages(doc,next,transaction.patches);
   // Only validated trees may be visited. Field and geometry edits retain the
   // existing number table, including ordinary edits to very large tables.
   if(renames.size||programs.length&&!doc.scriptObjects||!equal(order,doc.order)||transaction.patches.some(p=>{
@@ -377,6 +378,32 @@ export function dispatch(state: History, transaction: Transaction, syncBindings=
     changeSet,...(losses?{lostBindings:[...losses]}:{}),
   };
 }
+/** A single map replacement can remove any number of topics. Inspect the final
+ * transaction so moves between maps and shared component images stay live.
+ * Undo snapshots keep the prior asset table and bytes. */
+function releaseTopicImages(before:BoardDocument,next:BoardDocument,patches:readonly Patch[]):BoardDocument{
+  const candidates=new Set<Id>();
+  for(const patch of patches){
+    if(patch.op!=="putObject"&&patch.op!=="removeObject")continue;
+    const id=patch.op==="putObject"?patch.value.id:patch.id,old=before.objects[id],updated=next.objects[id];
+    if(old?.kind!=="mindmap"||updated?.kind==="mindmap"&&updated.topics===old.topics)continue;
+    for(const topic of Object.values(old.topics)){
+      const key=topic.image?.assetId;
+      if(key&&has(next.assets,key)&&(updated?.kind!=="mindmap"||updated.topics[topic.id]?.image?.assetId!==key))candidates.add(key);
+    }
+  }
+  if(!candidates.size)return next;
+  for(const item of Object.values(next.objects)){
+    for(const id of objectAssetIds(item))candidates.delete(id);
+    if(!candidates.size)return next;
+  }
+  for(const def of Object.values(next.componentDefinitions??{}))for(const id of Object.keys(def.members.assets))candidates.delete(id);
+  if(!candidates.size)return next;
+  const assets={...next.assets};
+  for(const id of candidates)delete assets[id];
+  return {...next,assets:Object.freeze(assets)};
+}
+
 /** An isolated label or task update cannot change document membership, schema,
  * aggregate script quota, assets, ports or bounds. Validate changed labels against
  * the same document validator, without traversing unrelated trees and tables. */
@@ -714,7 +741,7 @@ function dimsChanged(before: BoardObject | undefined, after: BoardObject | undef
   if(before.kind==="text"&&after.kind==="text"&&(before.heightMode!=="fixed"||after.heightMode!=="fixed"))return true;
   if(!("width" in before)||!("width" in after))return false;
   return before.width!==after.width||before.height!==after.height||before.rotation!==after.rotation||
-    before.kind==="shape"&&after.kind==="shape"&&before.shape!==after.shape;
+    before.kind==="shape"&&after.kind==="shape"&&(before.shape!==after.shape||before.imageSettings?.only!==after.imageSettings?.only);
 }
 /** Authoritative general diff for structural and non-geometry commands. */
 export function diffDocuments(before: BoardDocument, after: BoardDocument): ChangeSet {

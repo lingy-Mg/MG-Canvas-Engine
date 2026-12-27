@@ -92,7 +92,7 @@ export function constrainRotation(raw:number,initial:number,snap:boolean):number
   const rotation=snap?raw-remainder+Math.round(remainder/step)*step:raw;
   return Math.abs(Math.sin((rotation-initial)/2))<1e-12?initial:rotation;
 }
-export function resizeAroundOpposite(box:Box,corner:ResizeHandle,delta:Point,lockRatio:boolean,minimum={width:8,height:8}):Box{
+export function resizeAroundOpposite(box:Box,corner:ResizeHandle,delta:Point,lockRatio:boolean,minimum={width:8,height:8},lockSides=false):Box{
   if(!Number.isFinite(delta.x)||!Number.isFinite(delta.y)||(!delta.x&&!delta.y))return box;
   const fixed=cornerPoint(box,corner,true), moving=cornerPoint(box,corner),sign=signs(corner);
   const dx=moving.x+delta.x-fixed.x,dy=moving.y+delta.y-fixed.y;
@@ -100,15 +100,17 @@ export function resizeAroundOpposite(box:Box,corner:ResizeHandle,delta:Point,loc
   const requestedWidth=sign.x*(dx*c+dy*s),requestedHeight=sign.y*(-dx*s+dy*c);
   const max=1_000_000;
   let width=Math.min(max,Math.max(minimum.width,requestedWidth)),height=Math.min(max,Math.max(minimum.height,requestedHeight));
-  if(lockRatio&&!isResizeSide(corner)){
+  const proportional=lockRatio&&(lockSides||!isResizeSide(corner));
+  if(proportional){
     const w=box.width,h=box.height,diagonal=Math.hypot(w,h);
-    const ratio=(requestedWidth*(w/diagonal)+requestedHeight*(h/diagonal))/diagonal;
+    const ratio=!sign.x?requestedHeight/h:!sign.y?requestedWidth/w:
+      (requestedWidth*(w/diagonal)+requestedHeight*(h/diagonal))/diagonal;
     if(!Number.isFinite(ratio))return box;
     const floor=Math.min(1,Math.max(minimum.width/w,minimum.height/h)),ceil=Math.max(1,Math.min(max/w,max/h));
     const scale=Math.min(ceil,Math.max(floor,ratio));
     width=w*scale;height=h*scale;
   }
-  width=sign.x?gridSize(width):box.width;height=sign.y?gridSize(height):box.height;
+  width=sign.x||proportional?gridSize(width):box.width;height=sign.y||proportional?gridSize(height):box.height;
   if(width===box.width&&height===box.height)return box;
   const x=sign.x*width/2,y=sign.y*height/2;
   return {at:gridPoint({x:fixed.x+x*c-y*s-width/2,y:fixed.y+x*s+y*c-height/2}),width,height,rotation:box.rotation};
@@ -135,7 +137,8 @@ export function resizeObject(item:Resizable|VectorPath|TextObject,corner:ResizeH
     return box===frame?item:{...item,...box,heightMode:"fixed"};
   }
   const minimum=minimumSize(item);
-  let geometry=resizeAroundOpposite(item,corner,delta,lockRatio,minimum);
+  const only=item.kind==="shape"&&item.imageSettings?.only;
+  let geometry=resizeAroundOpposite(item,corner,delta,!!only||lockRatio,minimum,!!only);
   if(isCard(item)&&geometry!==item){
     const height=cardLayout({...item,width:geometry.width}).height;
     if(height>geometry.height){
@@ -153,5 +156,9 @@ export function resizeObject(item:Resizable|VectorPath|TextObject,corner:ResizeH
       }else geometry=resizeAroundOpposite(item,corner,delta,lockRatio,{width:minimum.width,height});
     }
   }
-  return geometry===item?item:{...item,at:geometry.at,width:geometry.width,height:geometry.height};
+  if(geometry===item)return item;
+  const changed={...item,at:geometry.at,width:geometry.width,height:geometry.height};
+  if(only&&changed.kind==="shape")return {...changed,imageSettings:Math.max(changed.width,changed.height)<=1600?
+    {only:true,width:changed.width}:{only:true}};
+  return changed;
 }

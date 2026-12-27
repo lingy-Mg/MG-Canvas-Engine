@@ -1,5 +1,7 @@
 # AI 画板 CLI
 
+工作台可在单个流程节点或脑图主题中粘贴图片。读取、复制和导出时保留形状的 `assetId`、`imageSettings`、`imageFrame` 和主题的 `image` 引用。图片设置中的 `only:true` 会隐藏标题，文字内容仍保留。工具可用的写入操作以当前后端的操作目录为准。
+
 轻量和专业模式只控制工作台上的操作入口。磁盘 CLI 和实时 MCP 仍按各自的命令与授权规则运行。用轻量模式打开高级工程时，画板内容保留。若需要在界面上新建表格、甘特图或控件，点「设置 → 专业模式」。
 
 [内置绘图技能](../skills/mg-canvas-diagrams/SKILL.md) · [按任务查操作](../skills/mg-canvas-diagrams/references/operations.md) · [开发项目](AI-Development.md)

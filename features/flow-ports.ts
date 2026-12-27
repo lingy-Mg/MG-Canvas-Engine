@@ -2,6 +2,7 @@ import {objectAnchorPoint,objectById,TOPIC_PORT_IDS,zeroLengthConnector} from ".
 import type {Anchor,BoardDocument,BoardObject,Connector,Endpoint,Id,MindMap,PortAnchor,ShapeObject} from "../core/document.ts";
 import {gridPoint,PORT_IDS,portWorld} from "../core/geometry.ts";
 import type {Box,Point,PortId,Rect,ShapeKind} from "../core/geometry.ts";
+import {similarity} from "../core/similarity.ts";
 import {restoreConnectorSpan} from "../core/document-grid.ts";
 import {incidentConnectorIds} from "../core/history.ts";
 import type {Patch} from "../core/history.ts";
@@ -17,12 +18,13 @@ export type TopicRows=(id:Id)=>readonly LocalTopic[]|undefined;
 export type PortSurface=Readonly<{objectId:Id;topicId?:Id;box:Box;shape:ShapeKind;cornerRadius:number;underlined?:boolean}>;
 
 function shapeSurface(shape:ShapeObject):PortSurface{
+  if(shape.imageSettings?.only)return {objectId:shape.id,box:shape,shape:"rect",cornerRadius:0};
   return {objectId:shape.id,box:shape,shape:shape.shape,cornerRadius:shape.cornerRadius};
 }
 function topicSurface(map:MindMap,row:LocalTopic):PortSurface{
-  const underlined=topicUnderlined(row.scopeLayout??map.layout,row.depth);
+  const underlined=topicUnderlined(row.scopeLayout??map.layout,row.depth,row.topic);
   return {objectId:map.id,topicId:row.topic.id,box:topicWorldBox(map,row.box),shape:"rect",underlined,
-    cornerRadius:underlined?0:topicCornerRadius(map,row)};
+    cornerRadius:underlined||row.topic.image?.only?0:topicCornerRadius(map,row)};
 }
 function portPoint(surface:PortSurface,portId:PortId):Point{
   return surface.topicId===undefined?portWorld(surface.box,surface.shape,portId):
@@ -49,10 +51,13 @@ export function shapePorts(shape:ShapeObject):Port[]{return hasShapePorts(shape)
 export function* portSurfaces(item:BoardObject|undefined,area?:Rect,rows?:readonly LocalTopic[]):Iterable<PortSurface>{
   if(hasShapePorts(item)){yield shapeSurface(item);return;}
   if(item?.kind!=="mindmap")return;
-  const local=rows??layoutMap(item),{x,y}=item.origin;
+  const local=rows??layoutMap(item),pose=item.boardTransform;
+  // The candidate window must be in the same axes as the unprojected topic rows.
+  const bounds=area&&pose?similarity(item.origin,pose.rotation,pose.scale).bounds(area,true):area;
+  const x=pose?0:item.origin.x,y=pose?0:item.origin.y;
   for(let i=local.length-1;i>=0;i--){
     const row=local[i],{at,width,height}=row.box;
-    if(area&&(at.x+x>area.max.x||at.y+y>area.max.y||at.x+x+width<area.min.x||at.y+y+height<area.min.y))continue;
+    if(bounds&&(at.x+x>bounds.max.x||at.y+y>bounds.max.y||at.x+x+width<bounds.min.x||at.y+y+height<bounds.min.y))continue;
     yield topicSurface(item,row);
   }
 }
@@ -184,7 +189,7 @@ function nearestRotatedPort(line:Connector,field:"from"|"to",node:ShapeObject,cu
   const target=pin??far;
   let portId=current,best=Infinity;
   for(const side of PORT_IDS){
-    const point=portWorld(node,node.shape,side);
+    const point=portWorld(node,node.imageSettings?.only?"rect":node.shape,side);
     if(zeroLengthConnector(point,far,line.routing,line.waypoints))continue;
     const distance=Math.hypot(point.x-target.x,point.y-target.y);
     if(distance<best-1e-8||side===current&&distance<=best+1e-8){portId=side;best=distance;}

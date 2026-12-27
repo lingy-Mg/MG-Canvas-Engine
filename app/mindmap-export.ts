@@ -2,7 +2,10 @@ import {tr} from "./i18n.ts";
 import type {BoardDocument,Id} from "../core/document.ts";
 import {CanvasView} from "../renderers/canvas2d/canvas.ts";
 import {prepareWriting} from "./handwriting.ts";
-import {renderMindMapSvg} from "../renderers/mindmap-svg.ts";
+import {selectionSvg} from "./selection-image.ts";
+import {pngImages} from "./png-render.ts";
+import {MAX_CACHE_PIXELS} from "./image-cache.ts";
+import type {AssetPayload} from "../features/image-assets.ts";
 import {buildScene} from "../scene/board.ts";
 import {topicPlacement} from "../scene/topic-placement.ts";
 
@@ -43,7 +46,7 @@ async function powerPointMindMap(canvas:HTMLCanvasElement,title:string,backgroun
   return new Uint8Array(binary);
 }
 
-export async function renderMindMapExport(doc:BoardDocument,id:Id,format:MindMapExportFormat){
+export async function renderMindMapExport(doc:BoardDocument,id:Id,format:MindMapExportFormat,asset:(id:Id)=>AssetPayload|undefined){
   const map=doc.objects[id];
   if(map?.kind!=="mindmap")throw new Error(tr("找不到要导出的脑图。"));
   await Promise.all([document.fonts.ready,prepareWriting(doc.theme)]);
@@ -52,7 +55,10 @@ export async function renderMindMapExport(doc:BoardDocument,id:Id,format:MindMap
   const title=map.topics[map.rootId].text.toWellFormed().replace(/[\u0000-\u001f\ufffe\uffff]/g," ").trim()||tr("脑图");
   const {min,max}=group.bounds,x=Math.floor(min.x)-PADDING,y=Math.floor(min.y)-PADDING;
   const width=Math.ceil(max.x)+PADDING-x,height=Math.ceil(max.y)+PADDING-y;
-  if(format==="svg")return {title,bytes:new TextEncoder().encode(renderMindMapSvg(group,title,x,y,width,height,doc.theme))};
+  if(format==="svg"){
+    const svg=selectionSvg([group],title,{width,height,bounds:group.bounds,scale:1,offset:{x:-x,y:-y},drawingTheme:doc.theme},asset);
+    return {title,bytes:new TextEncoder().encode(svg)};
+  }
 
   const scale=Math.min(3,4096/Math.max(width,height),Math.sqrt(8_000_000/(width*height)));
   const canvas=document.createElement("canvas");
@@ -60,7 +66,9 @@ export async function renderMindMapExport(doc:BoardDocument,id:Id,format:MindMap
     const view=new CanvasView(canvas,{background:"none"});
     view.setDrawingTheme(doc.theme);
     view.size(Math.ceil(width*scale),Math.ceil(height*scale),1);
-    view.draw([group],{zoom:scale,offset:{x:-x*scale,y:-y*scale}});
+    const images=await pngImages([group],asset,undefined,MAX_CACHE_PIXELS);
+    try{view.draw([group],{zoom:scale,offset:{x:-x*scale,y:-y*scale}},[],undefined,images.get);}
+    finally{images.release();}
     const bytes=format==="pdf"?await pdfMindMap(canvas,title,width,height):await powerPointMindMap(canvas,title,view.backgroundColor);
     return {title,bytes};
   }finally{canvas.width=canvas.height=1;}

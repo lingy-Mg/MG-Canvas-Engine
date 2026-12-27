@@ -28,7 +28,7 @@ export function placeTopics(local:DrawGroup,offset:Point,pose?:Similarity,pivot?
       case "box":next={...item,box:box(item.box),radius:item.radius*scale,
         ...(item.strokeWidth!==undefined?{strokeWidth:item.strokeWidth*scale}:{})};break;
       case "nodeLabel":case "textBlock":next={...item,box:box(item.box),fontSize:item.fontSize*scale};break;
-      case "tableGrid":next={...item,box:box(item.box)};break;
+      case "image":case "tableGrid":next={...item,box:box(item.box)};break;
       case "text":next={...item,at:move(item.at),size:item.size*scale};break;
       case "path":{
         next={...item,width:item.width*scale,points:item.points.map(move),

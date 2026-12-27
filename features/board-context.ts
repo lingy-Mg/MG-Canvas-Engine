@@ -23,7 +23,7 @@ function objectEntry(doc:BoardDocument,item:BoardObject):Entry{
   const {id,kind}=item,group=flowGroupOf(doc,id),base={id,kind,...(group?{group}:{})};
   switch(item.kind){
     case "shape":return {...base,shape:item.shape,text:item.label,...(item.content?{contentKind:item.content.kind}:{}),
-      ...(item.assetId?{assetId:item.assetId}:{})};
+      ...(item.assetId?{assetId:item.assetId}:{}),...(item.imageSettings?{imageSettings:item.imageSettings}:{})};
     case "connector":return {...base,text:item.label,from:item.from,to:item.to,arrow:item.arrow};
     case "mindmap":return {...base,rootId:item.rootId,layout:item.layout,text:item.topics[item.rootId].text,
       ...(item.density?{density:mindDensity(item),spacing:mindSpacing(item)}:{})};
@@ -88,6 +88,7 @@ function* contextEntries(doc:BoardDocument,ids:readonly Id[],kind:ContextKind|un
       const completed=completedTopicIds(item);
       for(const {topic,parentId,depth,position} of walkTopics(item)){
         yield {kind:"topic",id,topicId:topic.id,parentId,depth,position,collapsed:topic.collapsed,
+          ...(topic.image?{image:topic.image}:{}),
           completed:completed.has(topic.id),...(topic.date?{date:topic.date}:{}),...(topic.endDate?{endDate:topic.endDate}:{}),...(topic.note?{hasNote:true}:{}),
           ...(topic.work?{work:topic.work}:{}),...(topic.task?{task:topic.task}:{}),childCount:topic.childIds.length,text:topic.text};
       }

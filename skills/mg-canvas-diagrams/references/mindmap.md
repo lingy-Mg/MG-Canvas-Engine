@@ -1,5 +1,7 @@
 # 创建与补改原生脑图
 
+主题上的 `image` 引用工程内的图片。修改或复制时保留原件、尺寸和显示设置。`only:true` 仅隐藏标题和外框，原文仍在。工作台中可单选主题后粘贴图片，拖图片的角等比缩放，双击查看原图。流程节点在 `assetId` 和 `imageSettings` 中保存图片与设置。
+
 阅读已有脑图时，先按[磁盘读取示例](project.md#先读目录再展开分支)取目标图的一层大纲或所问分支。纯文字需求可直接用这份 Markdown 回答。要判断左右分支、日期、表格内容或节点外观，再读取相关字段或局部渲染图。
 
 新脑图默认用[磁盘工具](project.md)从 Markdown 创建原生主题树。现有窗口支持 `mindmap` 操作时，可在 `canvas_edit` 提供新 `id`、空区的整数 `x`、`y` 与 `markdown`。局部修改用 `topic`、`addTopic`、`deleteTopic` 或 `moveTopic`，布局和侧别用 `setMapLayout`、`setBranchSide`。公开范围以当前磁盘操作目录或实时工具 Schema 为准。[种子示例](#创建并选择正确的画板)可用于不支持结构操作的旧版本。

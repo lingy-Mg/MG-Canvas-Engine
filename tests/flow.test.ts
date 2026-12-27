@@ -39,7 +39,7 @@ test("flow pictures keep node geometry and links, and travel with the project an
   const options=(data:Uint8Array)=>({editor,vault,expected:editor.generation,at:p(0,0),read:async()=>data,
     decode:async(_bytes:Uint8Array,{width,height}:{width:number;height:number})=>({width,height,handle:null}),dispose:()=>{}});
   const first=await importFlowImage(options(svg),id);
-  assert(first);assert.deepEqual(first.image,{...original,assetId:first.asset.id});
+  assert(first);assert.deepEqual(first.image,{...original,assetId:first.asset.id,imageSettings:{}});
   assert.deepEqual(lineAt(editor,line.id),line);
   const items=buildScene(editor.doc).find(group=>group.id===id)!.items;
   assert.deepEqual(items.map(item=>item.kind),["box","image","nodeLabel"]);

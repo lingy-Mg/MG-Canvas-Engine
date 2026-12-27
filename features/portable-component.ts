@@ -3,7 +3,7 @@ import {mapWebFiles} from "../core/web.ts";
 import {assertDocument,isId,objectAssetId,type BoardAsset,type BoardDocument,type ComponentDefinition} from "../core/document.ts";
 import type {Patch} from "../core/history.ts";
 import {componentName} from "../core/script-library.ts";
-import {clipboardLibrary,localizeClipboard} from "./clipboard.ts";
+import {clipboardLibrary,localizeClipboard,remapTopicImages} from "./clipboard.ts";
 import {assertAsset,AssetVault,type AssetPayload,MAX_TOTAL_ASSET_BYTES,sameAssetMetadata} from "./image-assets.ts";
 
 /** No paths to other projects, no implicit dependency on an installed library.
@@ -77,6 +77,7 @@ export function stageComponent(doc:BoardDocument,name:string,value:PortableCompo
     const objects={...members.objects};
     for(const id of members.order){
       const item=objects[id],assetId=objectAssetId(item);
+      if(item.kind==="mindmap")objects[id]=remapTopicImages(item,mapping);
       if(item.kind==="shape"&&item.content?.media)
         objects[id]={...item,content:{...item.content,media:item.content.media.map(m=>({...m,assetId:mapping.get(m.assetId)!}))}};
       if(assetId&&(item.kind==="shape"||item.kind==="image"||item.kind==="attachment"))

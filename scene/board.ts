@@ -32,9 +32,10 @@ import type {TextFace,TextPaint} from "../core/text-style.ts";
 import {automaticTextColor} from "../core/text-style.ts";
 import { plainTextWidth,textBoxWithSize,textFrame,wrapPlainText } from "../features/plain-text.ts";
 import {flowLabelCapacity,normalizeBreaks} from "../features/text-layout.ts";
+import {flowPictureLayout,pictureSize as topicPictureSize} from "../features/node-picture.ts";
 import { flowLabelAnchor } from "../features/flow.ts";
 import {connectorRoutes} from "../features/flow-ports.ts";
-import { layoutGroups,layoutIndex,layoutMap,previousTaskLayout,topicCornerRadius,topicHorizontalPadding,topicTableSource,topicTextAlign,topicTier,topicUnderlined,TOPIC_CHECK_SPACE } from "../features/mindmap-layout.ts";
+import { layoutGroups,layoutIndex,layoutMap,previousTaskLayout,topicCornerRadius,topicHorizontalPadding,topicTableSource,topicTextAlign,topicTier,topicUnderlined,TOPIC_CHECK_SPACE,TOPIC_IMAGE_GAP } from "../features/mindmap-layout.ts";
 import type {LocalTopic} from "../features/mindmap-layout.ts";
 import {TIMELINE_TICK_FONT,timelineCaption} from "../features/mindmap-timeline.ts";
 import {timelineDecoration} from "./timeline-decoration.ts";
@@ -111,13 +112,21 @@ function imageNodeContent(shape:ShapeObject,caption:boolean){
   const size=Math.min(h*.5,font*1.4*rows);
   return {image:{x,y,w,h:h-size-gap},label:withinShape(shape,x,y+h-size,w,size)};
 }
-function flowImageBox(shape:ShapeObject,asset:ImageAsset):Box{
+export function flowImageBox(shape:ShapeObject,asset:ImageAsset):Box{
+  if(shape.imageSettings){
+    const {x,y,width,height}=flowPictureLayout(shape,asset).image;
+    return withinShape(shape,x,y,width,height);
+  }
   const {x,y,w,h}=imageNodeContent(shape,Boolean(shape.label.trim())).image;
   const scale=Math.min(w/asset.pixelWidth,h/asset.pixelHeight);
   const width=asset.pixelWidth*scale,height=asset.pixelHeight*scale;
   return withinShape(shape,x+(w-width)/2,y+(h-height)/2,width,height);
 }
-export function flowLabelBox(shape:ShapeObject):Box{
+export function flowLabelBox(shape:ShapeObject,asset?:ImageAsset):Box{
+  if(asset&&shape.imageSettings){
+    const label=flowPictureLayout(shape,asset).label;
+    if(label)return withinShape(shape,label.x,label.y,label.width,label.height);
+  }
   if(shape.assetId)return imageNodeContent(shape,true).label!;
   const triangle=shape.shape==="triangle",diamond=shape.shape==="diamond";
   const center=localToWorld(point(shape.width/2,shape.height*(triangle?.66:.5)),shape);
@@ -125,10 +134,28 @@ export function flowLabelBox(shape:ShapeObject):Box{
   const height=Math.max(0,shape.height*(triangle?.48:diamond?.34:1)-(diamond?8:10));
   return {at:point(center.x-width/2,center.y-height/2),width,height,rotation:shape.rotation};
 }
-export function topicLabelBox({topic,box,depth,checkLabelWidth,timelineDateHeight=0}:LocalTopic,scale=1):Box{
+export function topicContentBoxes({topic,box,depth,checkLabelWidth,timelineDateHeight=0}:LocalTopic,scale:number):{label:Box;picture?:Box}{
+  const image=topic.image;
+  // Table cells and animated outlines can be taller or narrower than the measured image.
+  if(image?.only){
+    const fit=topicPictureSize(image,image,box.width/scale,box.height/scale);
+    const w=fit.width*scale,h=fit.height*scale;
+    return {label:box,picture:orientChild(box,makeBox(point(box.at.x+(box.width-w)/2,box.at.y+(box.height-h)/2),w,h))};
+  }
   const completed=checkLabelWidth!==undefined,check=completed?TOPIC_CHECK_SPACE*scale:0;
   const x=topicHorizontalPadding(topic.appearance?.width,depth,completed)*scale,y=topicTier(depth).padY*scale;
-  return orientChild(box,makeBox(point(box.at.x+x+check,box.at.y+y),box.width-2*x-check,box.height-2*y-timelineDateHeight));
+  const left=box.at.x+x+check,top=box.at.y+y;
+  const width=Math.max(0,box.width-2*x-check),height=Math.max(0,box.height-2*y-timelineDateHeight);
+  if(!image)return {label:orientChild(box,makeBox(point(left,top),width,height))};
+  // Timeline dates can widen a fixed topic. Retain the measured picture so its caption still fits.
+  const maxWidth=Math.min(box.width/scale,topic.appearance?.width??Infinity)-(2*x+check)/scale;
+  const fit=topicPictureSize(image,image,Math.max(0,maxWidth),Math.max(0,height/scale-TOPIC_IMAGE_GAP));
+  const w=fit.width*scale,h=fit.height*scale,offset=h+TOPIC_IMAGE_GAP*scale;
+  return {picture:orientChild(box,makeBox(point(left+(width-w)/2,top),w,h)),
+    label:orientChild(box,makeBox(point(left,top+offset),width,Math.max(0,height-offset)))};
+}
+export function topicLabelBox(row:LocalTopic,scale=1):Box{
+  return topicContentBoxes(row,scale).label;
 }
 function topicColors(theme:string|undefined,workspace:WorkspaceTheme,slot:number,depth:number,noFrame:boolean,style?:TopicAppearance){
   const palette=mindPalette(theme,workspace),branch=palette.branches[slot%palette.branches.length];
@@ -151,7 +178,7 @@ export function topicPaint(map:MindMap,topic:Topic,placement:LocalTopic|"left"|"
   const row=typeof placement==="string"?layoutIndex(layoutMap(map)).get(topic.id):placement;
   const depth=row?.depth??(topic.id===map.rootId?0:1),style=topic.appearance;
   const slot=branchSlot(map,row);
-  const layout=row?.scopeLayout??map.layout,underline=topicUnderlined(layout,depth);
+  const layout=row?.scopeLayout??map.layout,underline=topicUnderlined(layout,depth,topic);
   const plain=layout==="bracket"&&depth>=2||layout==="matrix"&&depth===2||
     (layout==="tree"||layout==="logic")&&depth>=3;
   const dark=topicColors(map.theme,"dark",slot,depth,underline||plain,style);
@@ -248,13 +275,17 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
         }
       }else{
         const dark=darkFlowPaint(object);
-        box(object,object.shape,object.cornerRadius,object.fill,object.stroke,object.strokeWidth,undefined,dark);
-        const asset=object.assetId&&doc.assets[object.assetId];
-        if(asset&&isImageAsset(asset))items.push({kind:"image",box:flowImageBox(object,asset),assetId:asset.id,shadow:false});
-        const caption=action?controlLayout(id,object,action,lookup,(points,color,width,chartRole)=>
+        const media=object.assetId&&doc.assets[object.assetId],asset=media&&isImageAsset(media)?media:undefined;
+        const only=asset&&object.imageSettings?.only;
+        if(only){
+          picks.push({box:object,shape:"rect"});
+          bounds=boxBounds(object);
+        }else box(object,object.shape,object.cornerRadius,object.fill,object.stroke,object.strokeWidth,undefined,dark);
+        if(asset)items.push({kind:"image",box:flowImageBox(object,asset),assetId:asset.id,shadow:false});
+        const caption=only?"":action?controlLayout(id,object,action,lookup,(points,color,width,chartRole)=>
           line(points,color,width,undefined,false,false,0,{chartRole})):object.label;
         if(caption){
-          const labelBox=flowLabelBox(object),fontSize=object.labelFontSize??flowLabelDefaults.shape.size;
+          const labelBox=flowLabelBox(object,asset),fontSize=object.labelFontSize??flowLabelDefaults.shape.size;
           items.push({kind:"nodeLabel",box:labelBox,fontFamily:object.fontFamily,text:caption,
             fontSize,weight:object.labelFontWeight??flowLabelDefaults.shape.weight,
             color:object.nodeStyle?.textColor??diagramInk(object.fill,"light"),
@@ -357,9 +388,9 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
       let topicCount=0,previousIndex=branchCount;
       for (const node of local) {
         if(reuse&&prior){
-          // Directional layouts have one box/label pair and optional check and fold marks.
+          // Image-only topics emit a single bitmap. Captions may include a check, fold and picture.
           const row=prior[topicCount],start=previousIndex;
-          previousIndex+=2+Number(row.checkLabelWidth!==undefined)+Number(row.topic.collapsed&&row.topic.childIds.length>0);
+          previousIndex+=row.topic.image?.only?1:2+Number(!!row.topic.image)+Number(row.checkLabelWidth!==undefined)+Number(row.topic.collapsed&&row.topic.childIds.length>0);
           const item=reuse.group.items[start];
           if(node===row&&row.checkLabelWidth===undefined&&item.kind==="box"&&
             (item.strokeWidth??0)<=DEFAULT_SHAPE_STROKE){
@@ -376,7 +407,11 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
         const underline=paint.underline?(node.topic.collapsed||!node.topic.childIds.length?node.side:"joined"):undefined;
         const topicDepth=node.depth,branch=branchSlot(object,node);
         const side=(node.scopeLayout?isDirectionalMindLayout(node.scopeLayout):directional)?node.side:undefined;
-        box(node.box,"rect",radius,paint.fill,paint.stroke,paint.strokeWidth,underline,{fill:paint.darkFill,stroke:paint.darkStroke},
+        const image=node.topic.image;
+        if(image?.only){
+          picks.push({shape:"rect",box:node.box});
+          bounds=mergeBounds(bounds,boxBounds(node.box));
+        }else box(node.box,"rect",radius,paint.fill,paint.stroke,paint.strokeWidth,underline,{fill:paint.darkFill,stroke:paint.darkStroke},
           {topicId:node.topic.id,topicDepth,branch,topicSide:side});
         if(node.retiring)picks.pop();
         else{
@@ -388,7 +423,12 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
             topicIds.push(node.topic.id);
           }
         }
-        const scale=(node.retiring??object).scale??1,textBox=topicLabelBox(node,scale);
+        const scale=(node.retiring??object).scale??1,{label:textBox,picture}=topicContentBoxes(node,scale);
+        if(image&&picture){
+          items.push({kind:"image",box:picture,assetId:image.assetId,shadow:false,topicDepth,branch,
+            ...(node.alpha!==undefined&&node.alpha<1?{topicAlpha:node.alpha}:{})});
+          if(image.only)continue;
+        }
         const tone=paint.darkColor!==paint.textColor?{darkColor:paint.darkColor}:{};
         const cell=node.depth===2&&node.matrixAddress!==undefined;
         items.push({kind:"nodeLabel",topicDepth,branch,box:textBox,fontFamily:node.topic.appearance?.fontFamily,topicId:node.topic.id,text:cell?node.topic.text:node.topic.text||"未命名",rows:node.lines,fontSize:node.fontSize,

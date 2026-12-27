@@ -1,4 +1,4 @@
-import type {BoardDocument,BoardObject,Connector,Endpoint,Id,MindMap,ShapeObject} from "../core/document.ts";
+import type {BoardDocument,BoardObject,Connector,Endpoint,Id,MindMap,ShapeObject,TopicImage} from "../core/document.ts";
 import {isImageAsset,objectAssetId} from "../core/document.ts";
 import {flowGroupOf} from "../core/flow-groups.ts";
 import type {MindStructureData} from "../core/mind-structure.ts";
@@ -29,7 +29,7 @@ function itemLabels(entries:readonly (readonly [Id,string])[],kind:string):Map<I
     counts.get(label)===1?label:`${label}（${kind} ${i+1}）`]));
 }
 
-function mindMapSection(map:MindMap,title:string){
+function mindMapSection(map:MindMap,title:string,picture:(image:TopicImage)=>string){
   const rows=[...walkTopics(map)],completed=completedTopicIds(map);
   const labels=itemLabels(rows.slice(1).map(({topic})=>[topic.id,topic.text.trim()]),"主题");
   labels.set(map.rootId,title);
@@ -40,6 +40,7 @@ function mindMapSection(map:MindMap,title:string){
     columns[depth]=data?.columns??columns[depth-1];
     matrixRows[depth]=data?.rows??matrixRows[depth-1];
     const details:string[]=[];
+    if(topic.image)details.push(picture(topic.image));
     // Very deep trees can exhaust a Markdown parser's stack or repeat huge amounts of indentation.
     if(parentId!==null&&depth>maxListIndent+1)details.push("上级主题："+inline(labels.get(parentId)!));
     if(topic.date)details.push(topic.endDate?topic.date+" 至 "+topic.endDate:topic.date);
@@ -139,6 +140,20 @@ export function encodeBoardMarkdown(doc:BoardDocument,title:string,media?:Markdo
     definitions.push(`[${key}]: data:${mime};base64,${encodeBase64(bytes)}`);
     return key;
   };
+  const imageReference=(assetId:Id,name:string)=>{
+    let key=imageRefs.get(assetId);
+    if(!key){
+      const bytes=media?.images.get(assetId);
+      if(!bytes)throw new Error("画板中的图片原始数据缺失。");
+      key=reference(name,doc.assets[assetId].mime,bytes);
+      imageRefs.set(assetId,key);
+    }
+    return key;
+  };
+  function topicPicture({assetId,pixelWidth,pixelHeight}:TopicImage){
+    const label=`主题图片（${pixelWidth} × ${pixelHeight}）`;
+    return media?`![${label}][${imageReference(assetId,"topic-"+(imageRefs.size+1))}]`:label;
+  }
   function documentSource(item:ShapeObject){
     if(!media||!item.content?.media)return item.label;
     let result="",last=0;
@@ -146,12 +161,7 @@ export function encodeBoardMarkdown(doc:BoardDocument,title:string,media?:Markdo
       const {assetId,name}=r.media,asset=doc.assets[assetId];
       result+=item.label.slice(last,r.from);last=r.to;
       if(r.embed&&isImageAsset(asset)){
-        let key=imageRefs.get(assetId);
-        if(!key){
-          const bytes=media.images.get(assetId);
-          if(!bytes)throw new Error("画板中的图片原始数据缺失。");
-          key=reference("document-"+(imageRefs.size+1),asset.mime,bytes);imageRefs.set(assetId,key);
-        }
+        const key=imageReference(assetId,"document-"+(imageRefs.size+1));
         result+="!["+inline(name)+"]["+key+"]";
       }else result+="（附件："+inline(name)+"）";
     }
@@ -175,7 +185,7 @@ export function encodeBoardMarkdown(doc:BoardDocument,title:string,media?:Markdo
   const mapTitles=itemLabels(maps.map(map=>[map.id,map.topics[map.rootId].text.trim()]),"脑图");
   const mindLabels=new Map<Id,ReadonlyMap<Id,string>>();
   section("思维导图",maps.map(map=>{
-    const {labels,markdown}=mindMapSection(map,mapTitles.get(map.id)!);
+    const {labels,markdown}=mindMapSection(map,mapTitles.get(map.id)!,topicPicture);
     mindLabels.set(map.id,labels);
     return markdown;
   }));
@@ -220,16 +230,11 @@ export function encodeBoardMarkdown(doc:BoardDocument,title:string,media?:Markdo
     const assetId=objectAssetId(item),asset=assetId?doc.assets[assetId]:undefined;
     return isImageAsset(asset)?[{item,asset}]:[];
   });
-  section("图片",pictures.map(({item,asset:{id:assetId,pixelWidth,pixelHeight,mime}},i)=>{
+  section("图片",pictures.map(({item,asset:{id:assetId,pixelWidth,pixelHeight}},i)=>{
     const name=item.kind==="shape"?"节点图片"+(item.label.trim()?" · "+inline(singleLine(item.label)):""):`图片 ${i+1}`;
     const label=`${name}（${pixelWidth} × ${pixelHeight}）`;
     if(!media)return "- "+label;
-    let key=imageRefs.get(assetId);
-    if(!key){
-      const bytes=media.images.get(assetId);
-      if(!bytes)throw new Error("画板中的图片原始数据缺失。");
-      key=reference(`image-${i+1}`,mime,bytes);imageRefs.set(assetId,key);
-    }
+    const key=imageReference(assetId,`image-${i+1}`);
     return `![${label}][${key}]`;
   }));
   section("附件",positioned.filter(item=>item.kind==="attachment").map(item=>"- "+inline(item.name)));

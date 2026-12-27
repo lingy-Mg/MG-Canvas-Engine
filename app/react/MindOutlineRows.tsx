@@ -71,6 +71,8 @@ const TopicRow=memo(function TopicRow({commands,row,depth,open,locked,selected,c
     {!editing&&checkLabel&&progress&&<span className="mind-outline-progress" data-partial={mixed?"":undefined}
       title={progressText}>{progress.done}/{progress.total}</span>}
     {!editing&&!filtered&&open===false&&<span className="mind-outline-hidden" title={tr("收起的主题数")}>+{row.end-row.start-1}</span>}
+    {!editing&&topic.image&&<button type="button" className="mind-outline-note" aria-label={tr("查看原图")+" · "+caption}
+      title={tr("查看原图")} onClick={()=>commands.picture(id)}><HeaderGlyph name="image"/></button>}
     {!editing&&topic.note&&<button type="button" className="mind-outline-note" tabIndex={-1} aria-label={tr("查看备注 · ")+caption}
       title={tr("查看备注")} onClick={e=>commands.note(id,e.currentTarget)}><HeaderGlyph name="note"/></button>}
     {!editing&&<button type="button" className="mind-outline-more" tabIndex={-1} aria-haspopup="menu"

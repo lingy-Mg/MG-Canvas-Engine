@@ -162,6 +162,8 @@ Web 组件沿用 `attachment` 的尺寸和附件资源，增加可选 `web` 字�
 
 普通流程形状可以同时设置 `label` 和 `assetId`。添加图片后的节点仍为 `kind:"shape"`，连线使用原来的节点 ID 与端口。读取带节点图片或新增图片格式的工程需要支持相应功能的版本。
 
+带图形状的 `imageSettings` 缺省时保持旧排版，空对象使用自适应图文排版。主题的 `image` 包含 `assetId`、`pixelWidth`、`pixelHeight`，尺寸必须与资源一致。两种图片都可以设置 `size`（`small`、`medium` 或 `large`），或用 `width` 指定等比宽度，二者互斥。设置 `only:true` 隐藏节点底色、轮廓和标题，标题原文仍保留。仅图片的流程节点可用 `imageFrame` 保存原外框宽高。JSON v1 的 `topicImages` 与 `flowImages` 单独存储这些扩展。分支复制、组件和资源回收需要遍历每个主题的图片引用。
+
 普通流程形状、连线和脑图主题可选填 `note`，用于保存多行纯文字备注，最多 4000 个 UTF-16 代码单元。换行写为 `\n`，没有备注时省略字段。ZIP 和易读 JSON 直接保存 `note`。兼容 JSON 的 `flowNotes` 按对象 ID 保存流程节点和连线的备注，`topicNotes` 按脑图 ID、主题 ID 两级保存主题备注。旧版读取兼容 JSON 时可打开图形和标题，备注需要支持该字段的版本。
 
 脑图主题的 `appearance.align` 可选 `left`、`center` 或 `right`。省略时所有层级的节点文字均居中。ZIP 和易读 JSON 直接保存该字段，兼容 JSON 的 `topicAlignments` 按脑图 ID、主题 ID 两级保存手动设置的值。

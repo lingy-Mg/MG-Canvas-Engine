@@ -7,6 +7,7 @@ import {moveObjects,planMove} from "../session/transform.ts";
 import {free} from "./flow.ts";
 import {endpointPoint} from "./flow-ports.ts";
 import {withBranchLayout,withMindStyle,withTopicAppearance} from "./mindmap.ts";
+import {withFlowPicture,withoutPictureFrame} from "./node-picture.ts";
 import {createSection,sectionAround} from "./sections.ts";
 import {withPathVertex,withInsertedVertex,withSegmentKind,interiorSplit} from "./vector-path.ts";
 import type {Operation} from "./interaction-catalog.ts";
@@ -112,11 +113,16 @@ export function drawingEdit(name:Operation,item:BoardObject,a:ScriptArgs,access:
     }
   }
   if(name==="node.image"&&item.kind==="shape"&&!item.content){
-    const {assetId,...rest}=item;
-    if(a.size===1)return rest;
+    if(a.size===1){
+      const {assetId,imageSettings,...rest}=withoutPictureFrame(item);
+      return rest;
+    }
     const target=access(a.handle(1).ref);
     if(target.kind!=="image"&&target.kind!=="shape"||!target.assetId)throw new Error("请选择已有图片");
-    return {...rest,assetId:target.assetId};
+    if(item.assetId===target.assetId)return item;
+    const asset=doc.assets[target.assetId];
+    if(!isImageAsset(asset))throw new Error("请选择已有图片");
+    return item.imageSettings?withFlowPicture(item,asset,item.imageSettings):{...item,assetId:target.assetId};
   }
   if(item.kind==="image"){
     if(name==="image.restore"){
