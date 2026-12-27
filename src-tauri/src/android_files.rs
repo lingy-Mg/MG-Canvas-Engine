@@ -156,6 +156,7 @@ pub(crate) async fn android_export(
             }
             let mime = match mime.split(';').next() {
                 Some("image/png") => "image/png",
+                Some("application/zip") if name.ends_with(".zip") => "application/zip",
                 Some("image/svg+xml") => "image/svg+xml",
                 Some("text/markdown") => "text/markdown",
                 Some("text/html") => "text/html",

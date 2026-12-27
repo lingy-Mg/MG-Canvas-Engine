@@ -254,6 +254,7 @@ import {chooseRecovery as chooseDialog} from "./recovery-dialog.ts";
 import {BoardDownloads} from "./board-downloads.ts";
 import {boardPngFrame} from "../features/png-layout.ts";
 import {exportPng,type PngSource} from "./png-export.ts";
+import {inRegion} from "./print-artwork.ts";
 import {selectionScene} from "../scene/selection.ts";
 import {copySelectionImage,scenePng,selectionSvg} from "./selection-image.ts";
 import {copyThroughEvent,SelectionClipboard} from "./selection-clipboard.ts";
@@ -9739,6 +9740,13 @@ ui.on("project-export","click",()=>exportProjectFile("archive"));
 ui.on("project-export-editable","click",()=>exportProjectFile("editable"));
 ui.on("project-export-markdown","click",()=>void exportBoardMarkdownFile());
 ui.on("project-export-html","click",()=>void exportBoardHtmlFile());
+// Freeze the exposed canvas before loading fonts. The backing canvas extends
+// underneath docked panels and the editor camera may still be in motion.
+function exportViewport(){
+  zoomMotion.cancel();
+  const {left,top,right,bottom}=overlayViewport(viewport.getBoundingClientRect());
+  return {min:screenToWorld({x:left,y:top},editor.camera),max:screenToWorld({x:right,y:bottom},editor.camera)};
+}
 let preparingPrint=false;
 ui.on("project-print","click",async()=>{
   if(desktopEncrypted&&!window.confirm(tr("将生成不受密码保护的内容。")+"\n"+tr("任何拿到导出内容的人都能查看。确定继续吗？")))return;
@@ -9747,11 +9755,7 @@ ui.on("project-print","click",async()=>{
   if(!canUseMindMapFile())return;
   dismissArrange(false);
   for(const popover of headerPopovers)(popover.parentElement as HTMLDetailsElement).open=false;
-  // Freeze the same exposed canvas rectangle before font or image preparation.
-  // The backing canvas extends underneath docked panels.
-  zoomMotion.cancel();
-  const {left,top,right,bottom}=overlayViewport(viewport.getBoundingClientRect());
-  const printView={min:screenToWorld({x:left,y:top},editor.camera),max:screenToWorld({x:right,y:bottom},editor.camera)};
+  const printView=exportViewport();
   const {doc,generation,hiddenIds,selectedIds,selectedTopics}=editor,mask=interactionMask;
   const topic=singleTopicSelection(),ranges=topic?new Map([[topic.mapId,new Set([topic.topicId])]]):selectedTopics;
   const current=()=>!lifetime.signal.aborted&&generation===editor.generation&&editor.doc===doc&&editor.hiddenIds===hiddenIds&&mask===interactionMask;
@@ -9776,28 +9780,43 @@ ui.on("project-print","click",async()=>{
   finally{preparingPrint=false;}
 });
 
-function openPngDialog(scene:ReturnType<typeof buildScene>,selectionKey?:string){
-  if(ui.pngSource.read())return;
-  const {doc,generation,hiddenIds}=editor;
-  const title=currentBoardTitle()+(selectionKey?tr("-选区"):"");
-  const file=(exportFileStem(title)||tr("画板"))+".png";
-  const current=()=>!lifetime.signal.aborted&&editor.generation===generation&&editor.doc===doc&&editor.hiddenIds===hiddenIds;
+async function openPngDialog(initial:PngSource["initial"]){
+  const available=()=>canUseMindMapFile()&&!importsBusy()&&!ui.pngSource.read()&&!root.querySelector("dialog[open]");
+  if(!available())return;
+  const view=exportViewport(),mask=interactionMask;
+  const {doc,generation,hiddenIds,selectedIds,selectedTopics}=editor,topic=singleTopicSelection();
+  const ranges=topic?new Map([[topic.mapId,new Set([topic.topicId])]]):selectedTopics;
+  const hidden=mask??hiddenIds;
+  const current=()=>!lifetime.signal.aborted&&editor.generation===generation&&editor.doc===doc&&
+    editor.hiddenIds===hiddenIds&&mask===interactionMask;
+  await prepareWriting(doc.theme);await document.fonts.ready;
+  if(!current()||!available())return;
+  const selection=selectionScene(doc,selectedIds,hidden,ranges,projector);
+  if(initial==="selected"&&!selection.length)throw new Error(tr("请先选中可见对象。"));
+  const all=buildScene(hidden.size?{...doc,order:doc.order.filter(id=>!hidden.has(id))}:doc);
+  const selectionKey=[selectedIds,Array.from(ranges,([id,range])=>[id,[...range]])];
   const source:PngSource={
-    scene,selection:!!selectionKey,theme:activeTheme,pattern:ui.canvasBackground.read(),drawingTheme:doc.theme,
+    initial,title:currentBoardTitle(),view,all,selection,query:area=>inRegion(all,area),
+    label:id=>ranges.has(id)?names.mindmap:title(doc.objects[id]),
+    workspaceTheme:activeTheme,pattern:ui.canvasBackground.read(),theme:doc.theme,
     current,asset:id=>vault.get(id),
     finish(){
       if(ui.pngSource.read()!==source)return;
       ui.pngSource.set(undefined);
       if(!lifetime.signal.aborted)canvas.focus({preventScroll:true});
     },
-    async save(options,signal,progress,saving){
+    async save(plan,signal,progress,saving){
       if(choosingDesktopFile)return;
       const check=()=>{
         signal.throwIfAborted();
         if(!current())throw new Error(tr("画板内容已更新，请关闭窗口后重新导出。"));
       };
       check();
-      const key=JSON.stringify(["png",selectionKey??[...hiddenIds],options]);
+      const {batch,items}=plan,{target}=items[0];
+      const format=batch?"zip":"png";
+      const stem=source.title+(batch?"-PNG":target.kind==="all"?"":target.kind==="selected"?tr("-选区"):"-"+target.name);
+      const file=(exportFileStem(stem)||tr("画板"))+"."+format;
+      const key=JSON.stringify([format,[...hidden],selectionKey,items.map(({target,options})=>[target.id,target.name,options])]);
       choosingDesktopFile=true;updateStatus();
       try{
         let name:string|null;
@@ -9806,15 +9825,15 @@ function openPngDialog(scene:ReturnType<typeof buildScene>,selectionKey?:string)
           if(android||mac)saving();
           name=await repeat;
         }else{
-          const png=await exportPng(source,options,signal,progress,android);
+          const blob=await exportPng(source,plan,signal,progress,android);
           check();
           if(windows){
-            const bytes=new Uint8Array(await png.arrayBuffer());
+            const bytes=new Uint8Array(await blob.arrayBuffer());
             check();saving();
-            name=await exportToDisk(bytes,"png",title);
+            name=await exportToDisk(bytes,format,stem);
           }else{
             if(android||mac)saving();
-            name=await boardDownloads.download(doc,key,"image/png",file,()=>png);
+            name=await boardDownloads.download(doc,key,blob.type,file,()=>blob);
           }
         }
         if(name&&current()){
@@ -9859,12 +9878,11 @@ async function selectionImage(action:"copy"|"export",format:"png"|"svg"){
       if(current())clipboardStatus(message,true);
       return;
     }
-    const key=JSON.stringify([selectedIds,Array.from(ranges,([id,range])=>[id,[...range]]),[...hiddenIds]]);
     if(format==="png"){
-      const scene=await prepare();
-      if(canUseMindMapFile()&&!root.querySelector("dialog[open]"))openPngDialog(scene,key);
+      await openPngDialog("selected");
       return;
     }
+    const key=JSON.stringify([selectedIds,Array.from(ranges,([id,range])=>[id,[...range]]),[...hiddenIds]]);
     choosingDesktopFile=true;updateStatus();
     try{
       const svg=await render();
@@ -9878,15 +9896,9 @@ async function selectionImage(action:"copy"|"export",format:"png"|"svg"){
     if(current())clipboardFailure((action==="copy"?tr("复制"):tr("导出"))+tr("选区失败"),error,true);
   }
 }
-ui.on("project-export-png","click",async ()=>{
-  if(!canUseMindMapFile()||importsBusy()||root.querySelector("dialog[open]"))return;
-  const {generation,doc,hiddenIds:hidden}=editor;
-  await prepareWriting(doc.theme);await document.fonts.ready;
-  if(lifetime.signal.aborted||generation!==editor.generation||doc!==editor.doc||hidden!==editor.hiddenIds||
-    !canUseMindMapFile()||importsBusy()||root.querySelector("dialog[open]"))return;
-  const scene=buildScene(hidden.size?{...doc,order:doc.order.filter(id=>!hidden.has(id))}:doc);
-  openPngDialog(scene);
-});
+ui.on("project-export-png","click",()=>openPngDialog("all").catch(error=>{
+  if(!lifetime.signal.aborted)showCanvasNotice(tr("导出 PNG 失败 · ")+String(error));
+}));
 
 const exportFileStem=(title:string)=>Array.from(title).slice(0,120).join("").replace(/[<>:"/\\|?*\u0000-\u001f]/g,"_").replace(/^[. ]+|[. ]+$/g,"");
 async function exportBoardHtmlFile(){

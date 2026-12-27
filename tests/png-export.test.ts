@@ -2,7 +2,10 @@ import assert from "node:assert/strict";
 import {test} from "node:test";
 import {crc32,inflateSync} from "node:zlib";
 import {BOARD_PNG_SCALES,boardPngFrame} from "../app/png-render.ts";
-import {fitPngSize,pngFits,previewPngFrame,tilePng} from "../features/png-layout.ts";
+import {PNG_LONG_EDGES,fitPngSize,pngFits,previewPngFrame,tilePng} from "../features/png-layout.ts";
+import {validPngPreset} from "../app/png-presets.ts";
+import {pngEntryName,writePngArchive} from "../platform/png-archive.ts";
+import {BlobReader,ZipReader,Uint8ArrayWriter} from "@zip.js/zip.js/lib/zip-core-custom.js";
 import {encodePngStrips} from "../platform/png-stream.ts";
 
 test("PNG export multiplies the full frame and preserves placement at every scale",()=>{
@@ -22,6 +25,62 @@ test("PNG export keeps large board dimensions at the requested scale",()=>{
     const {width,height}=boardPngFrame(bounds,scale);
     assert.deepEqual([width,height],[10106*scale,7069*scale]);
   }
+});
+
+test("long-edge presets resolve per image including padding, portrait, square and blank frames",()=>{
+  for(const long of PNG_LONG_EDGES){
+    for(const [x,y] of [[400,240],[240,400],[300,300]]){
+      const frame=boardPngFrame({min:{x:0,y:0},max:{x,y}},{long},"paper",10);
+      assert.equal(Math.max(frame.width,frame.height),long);
+      assert.equal(frame.width,Math.ceil(long*(x+20)/(Math.max(x,y)+20)));
+      assert.equal(frame.height,Math.ceil(long*(y+20)/(Math.max(x,y)+20)));
+    }
+    assert.equal(boardPngFrame(undefined,{long}).width,long);
+  }
+  const tiny={min:{x:-2,y:1.5},max:{x:-.75,y:3.25}};
+  const crop=boardPngFrame(tiny,{long:1400},"paper",0,true);
+  assert.deepEqual([crop.width,crop.height,crop.scale],[1000,1400,800]);
+  assert.equal(fitPngSize(tiny,0,true,true).axis,"height");
+  const settings={name:"幻灯片",size:{long:2560},kind:"transparent" as const,padding:8,color:"#ffffff",grid:true};
+  assert.ok(validPngPreset(settings));
+  for(const size of [0,7,{long:2.5},{long:131073},{axis:"width" as const,pixels:0}]){
+    assert.ok(!validPngPreset({...settings,size}));
+  }
+  assert.ok(!validPngPreset({...settings,padding:4097}));
+  assert.ok(!validPngPreset({...settings,color:"red"}));
+});
+
+test("PNG archive uses unique flat names, keeps payloads intact and respects cancellation and total bytes",async()=>{
+  const names=["../a\\b:*|?\n","CON","同名","同名","📷".repeat(500)];
+  const outputs=names.map((name,index)=>pngEntryName(index,name));
+  assert.equal(new Set(outputs).size,names.length);
+  for(const name of outputs){
+    assert.doesNotMatch(name,/[\\/:*|?\n]/);
+    assert.ok(Buffer.byteLength(name)<255);
+  }
+  const stop=new AbortController(),order:number[]=[];
+  const render=async(i:number)=>{order.push(i);return new Blob([String(i)]);};
+  const archive=await writePngArchive(names,render,stop.signal,2048);
+  assert.equal(archive.type,"application/zip");
+  assert.deepEqual(order,[0,1,2,3,4]);
+  const zip=new ZipReader(new BlobReader(archive),{useWebWorkers:false});
+  try{
+    const entries=await zip.getEntries();
+    assert.deepEqual(entries.map(e=>e.filename),outputs);
+    for(const [index,entry] of entries.entries()){
+      assert.ok(!entry.directory);
+      assert.equal(entry.compressionMethod,0);
+      assert.equal(new TextDecoder().decode(await entry.getData(new Uint8ArrayWriter(),{checkSignature:true})),String(index));
+    }
+  }finally{await zip.close();}
+  await assert.rejects(writePngArchive([],render,stop.signal,2048),/PNG_EMPTY/);
+  await assert.rejects(writePngArchive(names,render,stop.signal,archive.size-1),/PNG_ARCHIVE_SIZE/);
+  order.length=0;
+  await assert.rejects(writePngArchive(names,i=>{
+    if(i===1)stop.abort();
+    return render(i);
+  },stop.signal,2048),{name:"AbortError"});
+  assert.deepEqual(order,[0,1]);
 });
 
 test("pixel input keeps its exact axis through changes of padding, including downscaling",()=>{

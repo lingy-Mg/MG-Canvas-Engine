@@ -1,4 +1,4 @@
-import {useLayoutEffect,useRef} from "react";
+import {useLayoutEffect,useRef,type Ref} from "react";
 import {englishMode,tr} from "../i18n.ts";
 import {mountPrintPreview} from "../print-controller.ts";
 import type {PrintSource} from "../print-artwork.ts";
@@ -99,9 +99,16 @@ function PrintDialog({source}:{source:PrintSource}){
         </div>
       </aside>
     </main>
-    <dialog id="print-picker" aria-labelledby="print-pick">
+    <RegionPicker title={tr("拖框选取打印区域")}/>
+  </dialog>;
+}
+
+// Printing and PNG export are mutually exclusive. Both use the same map
+// navigation, pointer capture and eight handles, with their own lifetime.
+export function RegionPicker({title,picker}:{title:string;picker?:Ref<HTMLDialogElement>}){
+  return <dialog id="print-picker" ref={picker} aria-labelledby="print-pick">
       <div className="print-row print-pick-header">
-        <h2 id="print-pick">{tr("拖框选取打印区域")}</h2>
+        <h2 id="print-pick">{title}</h2>
         <label><input id="print-crop-view" type="checkbox"/> {tr("仅在当前视口框选")}</label>
       </div>
       <div className="print-row print-map-tools">
@@ -126,6 +133,5 @@ function PrintDialog({source}:{source:PrintSource}){
         <small id="print-crop-empty" hidden>{tr("此范围没有可打印的内容。")}</small>
         <button id="print-cancel">{tr("取消")}</button><button id="print-apply" className="print-primary">{tr("使用此区域")}</button>
       </div>
-    </dialog>
-  </dialog>;
+    </dialog>;
 }

@@ -9,7 +9,7 @@ type Drag={id:number;action:CropAction|"pan";start:Point;box:Rect;view:Rect;edit
 const center={x:.5,y:.5};
 
 export function mountPrintCrop(picker:HTMLDialogElement,source:PrintSource,whole:Rect,signal:AbortSignal,
-  hasContent:(area:Rect)=>boolean,accept:(area:Rect)=>void){
+  hasContent:(area:Rect)=>boolean,accept:(area:Rect,inView:boolean)=>void){
   const $=<T extends HTMLElement=HTMLElement>(name:string)=>picker.querySelector<T>("#print-"+name)!;
   const map=$("source"),frame=$("crop"),cropView=$<HTMLInputElement>("crop-view"),apply=$<HTMLButtonElement>("apply");
   const fit=$("map-fit"),locate=$<HTMLButtonElement>("map-locate"),pan=$("pan"),draw=$("draw");
@@ -187,11 +187,12 @@ export function mountPrintCrop(picker:HTMLDialogElement,source:PrintSource,whole
   $("cancel").onclick=()=>picker.close();
   apply.onclick=()=>{
     saved={region:draft,inView:cropView.checked,at:cropPoint(view,center),scale:zoom()};
-    picker.close();accept(draft);
+    picker.close();accept(draft,cropView.checked);
   };
-  return (scope:string,selected?:Rect)=>{
+  return (scope:string,selected?:Rect,prior?:{region:Rect;inView:boolean})=>{
     picker.showModal();
-    if(scope==="crop"&&saved)reset(saved.inView,saved.region,saved);
+    if(prior)reset(prior.inView,prior.region);
+    else if(scope==="crop"&&saved)reset(saved.inView,saved.region,saved);
     else reset(scope==="view",scope==="selected"?selected:undefined);
   };
 }

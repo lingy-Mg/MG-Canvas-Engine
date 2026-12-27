@@ -21,6 +21,7 @@ pub enum DocumentExportFormat {
     PowerPoint,
     Markdown,
     Png,
+    PngArchive,
     Html,
     ProjectArchive,
     EditableProject,
@@ -35,6 +36,7 @@ impl DocumentExportFormat {
             "pptx" => Some(Self::PowerPoint),
             "md" => Some(Self::Markdown),
             "png" => Some(Self::Png),
+            "zip" => Some(Self::PngArchive),
             "html" => Some(Self::Html),
             "mgcanvas" => Some(Self::ProjectArchive),
             "mgcanvas-editable" => Some(Self::EditableProject),
@@ -50,6 +52,7 @@ impl DocumentExportFormat {
             Self::PowerPoint => "pptx",
             Self::Markdown => "md",
             Self::Png => "png",
+            Self::PngArchive => "zip",
             Self::Html => "html",
             Self::ProjectArchive | Self::EditableProject => "mgcanvas",
             Self::Attachment => "",
@@ -96,6 +99,12 @@ impl DocumentExportFormat {
                 w!("PNG 图像 (*.png)"),
                 w!("*.png"),
             ),
+            Self::PngArchive => (
+                w!("批量导出 PNG"),
+                w!("zip"),
+                w!("ZIP 压缩包 (*.zip)"),
+                w!("*.zip"),
+            ),
             Self::Html => (
                 w!("导出画板为 HTML"),
                 w!("html"),
@@ -126,6 +135,7 @@ impl DocumentExportFormat {
     pub fn valid_bytes(self, bytes: &[u8]) -> bool {
         let limit = match self {
             Self::Png => usize::MAX,
+            Self::PngArchive => 512 * 1024 * 1024,
             Self::Markdown | Self::Html => 2 * PROJECT_LIMIT,
             Self::ProjectArchive | Self::EditableProject => PROJECT_LIMIT,
             _ => MAX_EXPORT_BYTES,
@@ -134,7 +144,7 @@ impl DocumentExportFormat {
             && match self {
                 Self::Pdf => bytes.starts_with(b"%PDF-"),
                 Self::Svg => bytes.starts_with(b"<?xml ") && bytes.ends_with(b"</svg>\n"),
-                Self::PowerPoint => bytes.starts_with(b"PK\x03\x04"),
+                Self::PowerPoint | Self::PngArchive => bytes.starts_with(b"PK\x03\x04"),
                 Self::Markdown => !bytes.is_empty() && std::str::from_utf8(bytes).is_ok(),
                 Self::Png => bytes.starts_with(b"\x89PNG\r\n\x1a\n"),
                 Self::Html => std::str::from_utf8(bytes).is_ok_and(|text| {
@@ -146,6 +156,15 @@ impl DocumentExportFormat {
                 Self::Attachment => true,
             }
     }
+}
+
+#[test]
+fn png_archive_export_uses_a_separate_zip_target() {
+    let format = DocumentExportFormat::parse("zip").unwrap();
+    assert_eq!(format.extension(), "zip");
+    assert_eq!(format.project_copy_suffix(), None);
+    assert!(format.valid_bytes(b"PK\x03\x04"));
+    assert!(!format.valid_bytes(b"\x89PNG\r\n\x1a\n"));
 }
 
 pub fn read_mindmap_file(path: &Path) -> Result<Vec<u8>, Failure> {

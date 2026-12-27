@@ -260,7 +260,7 @@ export function copyDesktopImage(bytes:Uint8Array,mime:string,fileId?:string){
   if(fileId)headers["x-mgcanvas-owner"]=fileId;
   return invoke<void>("desktop_copy_image",bytes,{headers});
 }
-export function saveDesktopExport(bytes:Uint8Array,format:MindMapExportFormat|"md"|"png"|"html"|"mgcanvas"|"mgcanvas-editable"|"attachment",title:string,
+export function saveDesktopExport(bytes:Uint8Array,format:MindMapExportFormat|"md"|"png"|"zip"|"html"|"mgcanvas"|"mgcanvas-editable"|"attachment",title:string,
     release?:{fileId:string;password?:string}){
   const name=title.toWellFormed();
   const suggestedName=format==="attachment"?name:Array.from(name).slice(0,120).join("");

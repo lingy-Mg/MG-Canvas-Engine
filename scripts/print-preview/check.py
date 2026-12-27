@@ -126,7 +126,12 @@ def book_swap(page):
         };
     }""")
     v = page.evaluate("async()=>(await mgCanvasTools.callTool('canvas_read',{})).structuredContent.viewport")
-    page.locator("#canvas").click(position=dict(x=v["offset"]["x"]+395*v["zoom"], y=v["offset"]["y"]+218*v["zoom"]))
+    objects = {obj["id"]: obj for obj in json.loads((ROOT / "docs/fixtures/Book-Swap.mgcanvas").read_bytes())["objects"]}
+
+    def screen_point(at, dx=0, dy=0):
+        return {k: v["offset"][k] + (at[k] + delta)*v["zoom"] for k, delta in (("x", dx), ("y", dy))}
+
+    page.locator("#canvas").click(position=screen_point(objects["prep"]["origin"]))
     page.click("#desktop-start")
     page.click('[data-workbench-command="project-print"]')
     capture = partial(pdf, page)
@@ -174,7 +179,8 @@ def book_swap(page):
     page.keyboard.press("Escape")
     page.wait_for_selector("#print-dialog", state="detached")
     # Editing a label commits the latest text before taking the print snapshot.
-    page.locator("#canvas").dblclick(position=dict(x=v["offset"]["x"]+80*v["zoom"], y=v["offset"]["y"]+444*v["zoom"]))
+    deposit = objects["deposit"]
+    page.locator("#canvas").dblclick(position=screen_point(deposit["at"], deposit["width"]/2, deposit["height"]/2))
     page.keyboard.press("Control+a")
     page.keyboard.insert_text("新书交接")
     page.keyboard.press("Control+p")

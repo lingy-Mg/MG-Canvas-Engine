@@ -3,10 +3,12 @@ import argparse
 import base64
 from io import BytesIO
 import json
+import math
 from pathlib import Path
 import struct
 import subprocess
 import zlib
+from zipfile import ZipFile
 
 from PIL import Image, ImageChops
 from playwright.sync_api import expect, sync_playwright
@@ -104,6 +106,156 @@ def settings(page):
     expect(page.locator("#png-export-dialog")).to_be_hidden()
 
 
+def viewport_and_presets(page):
+    q = page.locator
+    load(page, [shape("left", -3000, -26), shape("center", -55, -26), shape("right", 2890, -26)])
+    q("#zoom-in").click()
+    q("#zoom-in").click()
+    read = "async () => (await mgCanvasTools.callTool('canvas_read')).structuredContent.viewport"
+    view = page.evaluate(read)
+    bounds = view["bounds"]
+    expected = tuple(math.ceil(bounds["max"][k]-bounds["min"][k]) for k in ("x", "y"))
+    open_export(page)
+    q("#png-scope-view").click()
+    expect(q("#png-export-padding")).to_have_value("0")
+    q("#png-scope-crop").click()
+    expect(q("#print-crop-view")).to_be_checked()
+    page.keyboard.press("Escape")
+    expect(q("#png-scope-view")).to_have_attribute("aria-pressed", "true")
+    q("#png-background-transparent").click()
+    page.set_viewport_size({"width": 850, "height": 680})
+    im = pixels(page)
+    assert im.size == expected, (im.size, expected)
+    left, top, right, bottom = im.getbbox()
+    assert 110 <= right-left <= 116 and 52 <= bottom-top <= 58
+    page.set_viewport_size({"width": 924, "height": 779})
+
+    open_export(page)
+    q("#png-background-solid").click()
+    q("#png-export-color").fill("#fedcba")
+    q("#png-export-padding").fill("16")
+    q("#png-export-scale").select_option("long-1920")
+    q(".png-preset-label button").click()
+    q("#png-preset-name").fill("项目配图")
+    q("#png-preset-name").press("Enter")
+    expect(q("#png-preset-name")).to_have_count(0)
+    page.keyboard.press("Escape")
+    load(page, [shape("a", 0, 0), shape("b", 0, 400)])
+    open_export(page)
+    q("#png-export-scale").select_option(label="项目配图")
+    expect(q("#png-export-color")).to_have_value("#fedcba")
+    expect(q("#png-export-padding")).to_have_value("16")
+    expect(q("#png-export-height")).to_have_value("1920")
+    q(".png-preset-label button").click()
+    q(".png-save-preset").get_by_role("button", name="删除").click()
+    expect(q("#png-export-scale option", has_text="项目配图")).to_have_count(0)
+    im = pixels(page)
+    assert im.size == (math.ceil(1920*142/484), 1920) and im.getpixel((0, 0)) == (254, 220, 186, 255)
+
+
+def crop_and_batch(page, downloads):
+    q = page.locator
+    def section(name, x, w, h):
+        return {"kind": "section", "id": name, "title": "同名", "at": {"x": x, "y": -50},
+                "width": w, "height": h}
+
+    load(page, [section("one", -100, 400, 240), section("two", 340, 240, 400),
+                shape("A", 60, 50), shape("B", 390, 170), shape("crossing", 260, 110)])
+    read = "async () => (await mgCanvasTools.callTool('canvas_read')).structuredContent"
+    before = page.evaluate(read)
+
+    def draw(x, y, x2, y2):
+        svg = q("#print-source svg")
+        expect(svg).to_be_visible()
+        ox, oy, w, h = map(float, svg.get_attribute("viewBox").split())
+        box = q("#print-source").bounding_box()
+        for i, (a, b) in enumerate([(x, y), (x2, y2)]):
+            page.mouse.move(box["x"]+(a-ox)*box["width"]/w, box["y"]+(b-oy)*box["height"]/h)
+            if not i:
+                page.mouse.down()
+        page.mouse.up()
+        q("#print-apply").click()
+        expect(q("#print-picker")).to_be_hidden()
+
+    open_export(page)
+    q("#png-scope-crop").click()
+    draw(112, 94, 72, 58)
+    q("#png-export-padding").fill("10")
+    q("#png-background-transparent").click()
+    size = q("#png-export-size").inner_text()
+    q("#png-reframe").click()
+    q("#print-map-more").click()
+    q("#print-cancel").click()
+    expect(q("#png-export-size")).to_have_text(size)
+    im = pixels(page)
+    assert 59 <= im.width <= 61 and 55 <= im.height <= 57
+    # Fractional world edges round out to a whole pixel, but never reveal more content.
+    left, top, right, bottom = im.getbbox()
+    assert (left, top) == (10, 10) and 10 <= im.width-right <= 11 and 10 <= im.height-bottom <= 11
+    after = page.evaluate(read)
+    for key in ("revision", "selection", "viewport"):
+        assert before[key] == after[key]
+
+    open_export(page)
+    q("#png-scope-batch").click()
+    expect(q(".png-batch-row input:checked")).to_have_count(2)
+    q("#png-background-transparent").click()
+    q("#png-export-scale").select_option("long-1920")
+    expect(q("#png-export-size")).to_have_text("1920 × 1152 像素")
+    q('[data-id="section:two"] [aria-pressed]').click()
+    expect(q("#png-export-size")).to_have_text("1152 × 1920 像素")
+    q("#png-batch-add").click()
+    draw(385, 165, 505, 227)
+    q("#png-entry-name").fill("../局部")
+    expect(q(".png-batch-row input:checked")).to_have_count(3)
+    page.screenshot(path=QA / "batch.png")
+    with ZipFile(download(page)) as archive:
+        assert archive.testzip() is None
+        assert archive.namelist() == ["001-同名.png", "002-同名.png", "003-_局部.png"]
+        a, b, c = [Image.open(BytesIO(archive.read(name))).convert("RGBA") for name in archive.namelist()]
+        assert (a.size, b.size, c.width) == ((1920, 1152), (1152, 1920), 1920)
+        # A transparent PNG still contains the section's own translucent fill.
+        assert 0 < c.getpixel((0, 0))[3] < 255 and c.getpixel((200, 200))[3] == 255
+
+    open_export(page)
+    q("#png-scope-batch").click()
+    q('[data-id="section:one"] input').uncheck()
+    q('[data-id="section:two"] input').uncheck()
+    expect(q("#png-export-submit")).to_be_disabled()
+    q('[data-id="section:two"] input').check()
+    q("#png-export-padding").fill("12")
+    q("#png-background-transparent").click()
+    q("#png-export-width").fill("40000")
+    expect(q("#png-export-submit")).to_be_disabled()
+    q("#png-export-width").fill("26000")
+    count = len(downloads)
+    q("#png-export-submit").click()
+    expect(q("#png-export-status progress")).to_be_visible()
+    q("#png-export-cancel").click()
+    expect(q("#png-export-submit")).to_be_enabled()
+    assert len(downloads) == count
+    q("#png-export-scale").select_option("1")
+    with ZipFile(download(page)) as archive:
+        assert archive.namelist() == ["001-同名.png"]
+        im = Image.open(BytesIO(archive.read(archive.namelist()[0]))).convert("RGBA")
+        assert im.size == (264, 424)
+        # Padding must not expose the shape crossing the left edge of this section.
+        assert im.getpixel((7, 182))[3] == 0 and im.getpixel((17, 182))[3] == 255
+
+    load(page, [shape("first", 0, 0), shape("second", 240, 0)])
+    q("#canvas").focus()
+    page.keyboard.press("Control+a")
+    open_export(page)
+    q("#png-scope-selected").click()
+    expect(q("#png-export-size")).to_have_text("398 × 100 像素")
+    q("#png-scope-batch").click()
+    q("#png-export-scale").select_option("2")
+    with ZipFile(download(page)) as archive:
+        assert archive.namelist() == ["001-first.png", "002-second.png"]
+        for name in archive.namelist():
+            assert Image.open(BytesIO(archive.read(name))).size == (220, 104)
+
+
 def seams(page):
     # One cut crosses the text and another bisects a translucent image with a shadow.
     data = BytesIO()
@@ -171,20 +323,22 @@ def verify(browser, large):
         page.goto((ROOT / "dist" / filename).as_uri())
         settings(page)
         assert len(downloads) == 5
+        QA.mkdir(parents=True, exist_ok=True)
+        viewport_and_presets(page)
+        crop_and_batch(page, downloads)
         seams(page)
         if large:
             huge(page)
         page.locator("#project-picker").set_input_files(ROOT / "docs/fixtures/Book-Swap.mgcanvas")
         expect(page.locator("#status")).to_contain_text("项目已打开")
         open_export(page)
-        QA.mkdir(parents=True, exist_ok=True)
         page.screenshot(path=QA / "board.png")
         page.locator("#png-background-transparent").click()
         page.set_viewport_size({"width": 375, "height": 705})
         page.screenshot(path=QA / "mobile.png")
         assert page.locator(".png-body").evaluate("e=>e.scrollWidth===e.clientWidth")
         assert not errors, errors
-        print("Verified PNG backgrounds, preview, sizing, limits, cancellation, seams and narrow layout.")
+        print("Verified PNG backgrounds, viewport, crop, presets, batch ZIP, clipping, cancellation, seams and narrow layout.")
 
 
 if __name__ == "__main__":

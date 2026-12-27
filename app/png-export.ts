@@ -1,29 +1,56 @@
 import type {Id} from "../core/document.ts";
-import type {AssetPayload} from "../features/image-assets.ts";
+import type {Rect} from "../core/geometry.ts";
 import {pngFits,previewPngFrame,tilePng,type PngFrame} from "../features/png-layout.ts";
+import {writePngArchive} from "../platform/png-archive.ts";
 import {encodePngStrips} from "../platform/png-stream.ts";
 import {contrastInk,type CanvasBackground,type WorkspaceTheme} from "../platform/theme.ts";
 import {CanvasView} from "../renderers/canvas2d/canvas.ts";
-import type {Scene} from "../scene/board.ts";
+import {groupBounds,type Scene} from "../scene/board.ts";
 import {tr} from "./i18n.ts";
 import {MAX_CACHE_PIXELS} from "./image-cache.ts";
 import {pngImages} from "./png-render.ts";
+import type {PrintSource} from "./print-artwork.ts";
 
 export type PngBackground=
   |{kind:"current";theme:WorkspaceTheme;pattern:CanvasBackground}
   |{kind:"solid";color:string}
   |{kind:"transparent";theme:WorkspaceTheme};
-export type PngOptions={frame:PngFrame;background:PngBackground};
-export type PngSource={
-  scene:Scene;asset:(id:Id)=>AssetPayload|undefined;selection:boolean;
-  drawingTheme:string;theme:WorkspaceTheme;pattern:CanvasBackground;
-  current:()=>boolean;finish:()=>void;
-  save:(options:PngOptions,signal:AbortSignal,progress:(fraction:number)=>void,saving:()=>void)=>Promise<void>;
+export type PngTarget={id:string;name:string}&(
+  |{kind:"all"|"selected"|"object";bounds:Rect|undefined;scene:Scene}
+  |{kind:"section"|"view"|"crop";bounds:Rect;inView?:boolean}
+);
+export type PngOptions={frame:PngFrame;background:PngBackground;clip?:Rect};
+export type PngItem={target:PngTarget;options:PngOptions};
+export type PngPlan={batch:boolean;items:readonly PngItem[]};
+export type PngSource=PrintSource&{
+  initial:"selected"|"all";label:(id:Id)=>string;workspaceTheme:WorkspaceTheme;pattern:CanvasBackground;
+  save:(plan:PngPlan,signal:AbortSignal,progress:(fraction:number)=>void,saving:()=>void)=>Promise<void>;
 };
 type Images=Awaited<ReturnType<typeof pngImages>>;
 
-function pngView(canvas:HTMLCanvasElement,{background,frame}:PngOptions){
+export function pngTargets(source:PngSource){
+  const {all,selection,view}=source;
+  const targets:PngTarget[]=[
+    {id:"all",kind:"all",name:tr("整张画板"),bounds:groupBounds(all),scene:all},
+    {id:"view",kind:"view",name:tr("当前视口"),bounds:view},
+  ];
+  if(selection.length)targets.push({id:"selected",kind:"selected",name:tr("选中对象"),bounds:groupBounds(selection),scene:selection});
+  for(const {id,section,bounds} of all)if(section)
+    targets.push({id:"section:"+id,kind:"section",name:source.label(id),bounds});
+  if(selection.length>1)for(const group of selection)
+    targets.push({id:"object:"+group.id,kind:"object",name:source.label(group.id),bounds:group.bounds,scene:[group]});
+  return targets;
+}
+
+// Only resolve the active region. Keeping a filtered copy of the scene per
+// section can otherwise multiply memory on boards with overlapping frames.
+export function pngScene(source:PngSource,target:PngTarget){
+  return "scene" in target?target.scene:source.query(target.bounds);
+}
+
+function pngView(canvas:HTMLCanvasElement,{background,frame,clip}:PngOptions){
   const view=new CanvasView(canvas,{
+    contentClip:clip,
     background:background.kind==="current"?background.pattern:"none",
     solidBackground:background.kind==="solid"?background.color:undefined,
     transparentBackground:background.kind==="transparent",
@@ -56,18 +83,39 @@ export function pngAvailability(frame:PngFrame){
   return "";
 }
 
-export async function exportPng(source:PngSource,options:PngOptions,signal:AbortSignal,
+export async function exportPng(source:PngSource,{items,batch}:PngPlan,signal:AbortSignal,
+    progress:(fraction:number)=>void,android:boolean){
+  for(const {options} of items){
+    const issue=pngAvailability(options.frame);
+    if(issue)throw new Error(issue);
+  }
+  const render=async(index:number)=>{
+    const {target,options}=items[index];
+    const file=await renderPng(source,pngScene(source,target),options,signal,
+      fraction=>progress((index+fraction)/items.length),android);
+    progress((index+1)/items.length);
+    return file;
+  };
+  if(!batch)return render(0);
+  try{
+    return await writePngArchive(items.map(item=>item.target.name),render,signal,(android?128:512)*1024*1024);
+  }catch(error){
+    if(error instanceof RangeError&&error.message==="PNG_ARCHIVE_SIZE")
+      throw new Error(tr("压缩包过大，请减少图片数量或降低尺寸。"));
+    throw error;
+  }
+}
+
+async function renderPng(source:PngSource,scene:Scene,options:PngOptions,signal:AbortSignal,
     progress:(fraction:number)=>void,android:boolean){
   const {frame}=options,{width,height,scale,offset}=frame;
-  const issue=pngAvailability(frame);
-  if(issue)throw new Error(issue);
   const check=()=>{
     signal.throwIfAborted();
     if(!source.current())throw new Error(tr("画板内容已更新，请关闭窗口后重新导出。"));
   };
   check();
   const canvas=document.createElement("canvas");
-  const images=await pngImages(source.scene,source.asset,signal,MAX_CACHE_PIXELS);
+  const images=await pngImages(scene,source.asset,signal,MAX_CACHE_PIXELS);
   try{
     check();
     const tiled=tilePng(frame),ratio=pixelRatio(scale);
@@ -77,7 +125,7 @@ export async function exportPng(source:PngSource,options:PngOptions,signal:Abort
     if(!ctx)throw new Error(tr("无法创建图片预览。"));
     const view=pngView(canvas,options);
     if(!tiled){
-      paint(view,source.scene,images,frame,ratio);
+      paint(view,scene,images,frame,ratio);
       const png=await new Promise<Blob|null>(resolve=>canvas.toBlob(resolve,"image/png"));
       check();
       if(!png)throw new Error(tr("无法生成图片，请减小尺寸后重试。"));
@@ -89,7 +137,7 @@ export async function exportPng(source:PngSource,options:PngOptions,signal:Abort
     let lastYield=performance.now();
     return await encodePngStrips(width,height,async({y,rows,bytes,stride})=>{
       const top=y-bleed,bottom=y+rows+bleed;
-      const band=source.scene.filter(({bounds})=>bounds.max.y*scale+offset.y>=top&&bounds.min.y*scale+offset.y<=bottom);
+      const band=scene.filter(({bounds})=>bounds.max.y*scale+offset.y>=top&&bounds.min.y*scale+offset.y<=bottom);
       for(let x=0;x<width;x+=4096){
         if(performance.now()-lastYield>32){
           await new Promise<void>(resolve=>setTimeout(resolve,0));

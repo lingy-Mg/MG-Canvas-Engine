@@ -90,7 +90,7 @@ node --test tests/diagram-skill.test.ts tests/ai-cli.test.ts tests/canvas-tools.
 | 空闲与后台 | 构建后运行 `python -X utf8 scripts/bench-workspace-idle.py --check`，检查空板、轻量和专业模式、关闭编程、打开组件库和切回普通图。可加 `--seconds 65` 跨过一分钟。隐藏状态由脚本模拟，保留浏览器执行回调的能力。分别看应用的定时器、绘制与 Chrome 进程 CPU 时间。原生窗口最小化另测宿主和 WebView2 子进程。文件监听与恢复的单测见 `tests/desktop-project-watch.test.ts` 和 `tests/viewport-lifecycle.test.ts` |
 | 画布性能 | `node scripts/bench-workbench.ts` 比较视口连续平移、随机跳转、算式与笔迹。用 `python -X utf8 scripts/bench-workbench.py --dist 旧版构建目录 新版构建目录 --runs 3 --out dist/qa/workbench/results.jsonl` 交替测量两个构建，两目录均需含独立预览 HTML。比较相同场景的多轮中位数，并核对控件实际位置、样式写入次数和素材缩略图创建次数 |
 | AI 与网页 | 构建后运行 `python -X utf8 scripts/check-ai-browser.py`。按需加 `--png --arrange` 或单独用 `--runtime`。页面工具见 `scripts/check-canvas-tools-browser.py`，[更多检查](AI-Sessions.md#复测) |
-| 工作台 PNG | 构建后用 `python -X utf8 scripts/check-png-export.py` 检查文件像素与接缝，加 `--large` 验证 40424 × 28276 的整张图片。需要 Chrome、Playwright 和 Pillow |
+| 工作台 PNG | 构建后用 `python -X utf8 scripts/check-png-export.py` 检查视口、框选、预设、批量 ZIP、像素与接缝，加 `--large` 验证 40424 × 28276 的整张图片。需要 Chrome、Playwright 和 Pillow。改动共用框选器时另验打印 |
 | 打印 | 构建后用 `python -X utf8 scripts/print-preview/check.py` 验证 Chrome 和 PDF，需要 Playwright 与 PyMuPDF。实体打印机另验 |
 | 桌面前端与任务拖放 | `npm run desktop:assets` 后运行 `npm run check:desktop` 或 `python -X utf8 scripts/check-task-links-browser.py`。Chrome 模拟宿主不能证明 WebView2 或原生命令正常 |
 | 原生命令、设备或交付 | 查看[设备验收](Device-Testing.md)、[安卓](Android.md)及[发版手册](Releasing.md)。只有 Windows 交付打包才按约定提版本和归档。普通开发不发布 |

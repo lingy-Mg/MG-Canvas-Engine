@@ -204,9 +204,10 @@ export class CanvasView {
   private width=1;
   private height=1;
   private readonly transparentBackground:boolean;
+  private readonly contentClip?:Rect;
   private readonly solidBackground?:string;
   private readonly fileFrame?:FileFrameLookup;
-  constructor(canvas:HTMLCanvasElement|OffscreenCanvas,options:{interactive?:boolean;cardPlaceholders?:boolean|CardHints;overviewDetail?:boolean;motionPreview?:boolean;deferSectionTitles?:boolean;background?:CanvasBackground;transparentBackground?:boolean;solidBackground?:string;fileFrame?:FileFrameLookup}={}) {
+  constructor(canvas:HTMLCanvasElement|OffscreenCanvas,options:{interactive?:boolean;cardPlaceholders?:boolean|CardHints;overviewDetail?:boolean;motionPreview?:boolean;deferSectionTitles?:boolean;background?:CanvasBackground;transparentBackground?:boolean;solidBackground?:string;contentClip?:Rect;fileFrame?:FileFrameLookup}={}) {
     this.motionPreview=Boolean(options.motionPreview);
     this.fileFrame=options.fileFrame;
     const ctx=canvas.getContext("2d") as CanvasRenderingContext2D|null;
@@ -216,6 +217,7 @@ export class CanvasView {
     this.overviewDetail=Boolean(options.overviewDetail);this.background=options.background??"dots";
     this.deferSectionTitles=Boolean(options.deferSectionTitles);
     this.transparentBackground=Boolean(options.transparentBackground);
+    this.contentClip=options.contentClip;
     this.solidBackground=options.solidBackground;
   }
   setBackground(pattern:CanvasBackground){this.background=pattern;}
@@ -281,6 +283,12 @@ export class CanvasView {
       }
     }
     c.setTransform(z*r,0,0,z*r,o.x*r,o.y*r);
+    // Keep the original paths and arrowheads. Clip only the artwork so the
+    // paper extends into export padding without exposing nearby objects.
+    if(this.contentClip){
+      const {min,max}=this.contentClip;
+      c.save();c.beginPath();c.rect(min.x,min.y,max.x-min.x,max.y-min.y);c.clip();
+    }
     let textOutline:Box|undefined,topicWindow:Rect|undefined;
     const trackPainted=detailScale>=.25||Boolean(editing)||resize?.kind==="text";
     let paintedLeft=Infinity,paintedTop=Infinity,paintedRight=-Infinity,paintedBottom=-Infinity;
@@ -609,6 +617,7 @@ export class CanvasView {
     if(guides?.length){
       c.setTransform(r,0,0,r,0,0);drawSnapGuides(c,guides,camera,this.theme,w,h,reuse?.measurements,resize,scene);
     }
+    if(this.contentClip)c.restore();
     if(damage)c.restore();
     return marquee??selectionFrame;
   }
