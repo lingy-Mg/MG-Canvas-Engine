@@ -781,7 +781,7 @@ def check_sharing(context, width):
     assert not errors, errors
 
 
-def check_documents(context, width):
+def install_document_provider(context):
     context.add_init_script("""
       const key="a".repeat(64);
       const original={format:"mg-canvas.project",version:3,id:"vault-board",title:"Vault",objects:[],
@@ -842,6 +842,10 @@ def check_documents(context, width):
         }
       };
     """)
+
+
+def check_documents(context, width):
+    install_document_provider(context)
     page = context.new_page()
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
@@ -1006,7 +1010,141 @@ def check_documents(context, width):
     assert not errors, errors
 
 
-def check(browser, width, height, pen_only=False, gestures=False, calendar=False, gantt=False, legacy=False, node_editing=False, sharing=False, documents=False):
+def check_document_stop(context, fault):
+    install_document_provider(context)
+    context.add_init_script("""
+      // Emulate a process death with no reliable unload or hidden notification.
+      for(const event of ["pagehide","beforeunload","blur","visibilitychange","freeze"])
+        window.addEventListener(event,e=>e.stopImmediatePropagation(),true);
+      const transaction=IDBDatabase.prototype.transaction;
+      IDBDatabase.prototype.transaction=function(stores,mode,...args){
+        if(this.name==="mg-canvas-workspaces" && mode==="readwrite" && window.fault){
+          window.blocked=true;
+          if(window.fault==="delay")return {objectStore:()=>({get:()=>({})})};
+          throw new DOMException("Full","QuotaExceededError");
+        }
+        return transaction.call(this,stores,mode,...args);
+      };
+      window.rows=(name,store)=>new Promise((resolve,reject)=>{
+        const db=indexedDB.open(name);
+        db.onsuccess=()=>{
+          const query=db.result.transaction(store).objectStore(store).getAll();
+          query.onsuccess=()=>{resolve(query.result);db.result.close()};
+          query.onerror=()=>reject(query.error);
+        };
+        db.onerror=()=>reject(db.error);
+      });
+      window.sessions=()=>rows("mg-canvas-workspaces","sessions");
+      window.copies=()=>rows("mg-canvas-android-boards","projects");
+    """)
+    def start():
+        page = context.new_page()
+        page.set_default_timeout(8000)
+        page.goto(ORIGIN + "/index.html")
+        return page
+
+    page = start()
+    expect(page.locator("#status")).to_have_attribute("data-workspace", "ready")
+    page.evaluate("source.writable=true;localStorage.setItem('source',JSON.stringify(source))")
+    page.locator("#phone-menu-open").tap()
+    page.locator("[data-command=android-pick]:visible").tap()
+    page.wait_for_function("async()=>released.includes('opened')&&(await sessions()).some(s=>s.androidOrigin)")
+    expect(page.locator("#status")).to_contain_text("原文件已连接")
+    page.evaluate("new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)))")
+    if fault in ("delay", "quota", "legacy"):
+        page.evaluate("""fault=>{
+          window.fault=fault;source.hash="d".repeat(64);
+          localStorage.setItem("source",JSON.stringify(source));
+        }""", fault)
+        add_input_node(page, "LocalUnsynced")
+        page.wait_for_function("()=>window.blocked && commits===1")
+        expect(page.locator("#status")).to_have_attribute("data-workspace", "conflict")
+        assert has_detached_copy(page)
+        if fault == "legacy":
+            # Reproduce the previous build's same-slot snapshot before upgrading.
+            page.evaluate("""async()=>{
+              const head=(await sessions()).find(s=>s.androidOrigin),id=head.androidBoardId;
+              const [copy]=await copies();
+              await new Promise((resolve,reject)=>{
+                const db=indexedDB.open("mg-canvas-android-boards");
+                db.onsuccess=()=>{
+                  const tx=db.result.transaction(["recent","projects"],"readwrite");
+                  for(const table of ["recent","projects"])tx.objectStore(table).clear();
+                  tx.objectStore("recent").put({id,title:"Legacy",time:Date.now()},id);
+                  copy.head={...copy.head,token:id,androidOrigin:{...head.androidOrigin,dirty:true}};
+                  tx.objectStore("projects").put(copy,id);
+                  tx.oncomplete=()=>{db.result.close();resolve()};tx.onabort=()=>reject(tx.error);
+                };
+              });
+            }""")
+        page.close(run_before_unload=False)
+        page = start()
+        expect(page.locator("#status")).to_contain_text("原文件已更改")
+        page.locator("#phone-menu-open").tap()
+        expect(page.locator(".android-boards button:not([data-remove])")).to_have_count(1)
+        page.locator("[data-command=project-new]:visible").tap()
+        expect(page.locator("#phone-menu-open")).to_be_visible()
+        page.wait_for_function("async()=>(await copies()).length>=2")
+        assert has_detached_copy(page)
+        page.locator("#phone-menu-open").tap()
+        page.locator(".android-boards summary:visible").tap()
+        page.locator(".android-boards button:not([data-remove]):visible").filter(
+            has_text="Legacy" if fault == "legacy" else "恢复副本").tap()
+        page.wait_for_function("""async()=> (await mgCanvasTools.callTool("canvas_read",{})).structuredContent
+            .objects.some(o=>o.id==="LocalUnsynced")""")
+        assert page.evaluate("commits===0 && source.hash==='d'.repeat(64)")
+        return
+    x, y = add_input_node(page, "BeforeCrash")
+    expect(page.locator("#status")).to_contain_text("已写回原文件")
+    before = node_position(page, "BeforeCrash")
+    if fault == "drag":
+        page.mouse.move(x, y)
+        page.mouse.down()
+        page.mouse.move(x + 75, y + 60, steps=6)
+        page.mouse.up()
+        # A read queued at pointerup must already see the new transaction.
+        saved = page.evaluate("async()=>(await sessions()).find(s=>s.order).objects.BeforeCrash.at")
+        assert saved != before, (saved, before)
+    else:
+        page.mouse.click(x, y)
+        page.locator("#canvas").press("F2")
+        field = page.locator(".node-editor textarea")
+        expect(field).to_be_focused()
+        field.evaluate("""field=>{
+          field.dispatchEvent(new CompositionEvent("compositionstart",{bubbles:true}));
+          field.value="未确认候选";field.setSelectionRange(2,4);
+          field.dispatchEvent(new InputEvent("input",{isComposing:true,bubbles:true}));
+        }""")
+        assert page.evaluate("async()=>(await sessions()).some(s=>s.draft?.value==='未确认候选')")
+        if fault == "cancel":
+            field.evaluate("""field=>{
+              field.value="BeforeCrash";
+              field.dispatchEvent(new CompositionEvent("compositionend",{bubbles:true}));
+            }""")
+            page.wait_for_function("async()=>!(await sessions()).some(s=>s.draft)")
+    page.close(run_before_unload=False)
+    page = start()
+    if fault == "drag":
+        expect(page.locator("#status")).to_contain_text("已写回原文件")
+        assert node_position(page, "BeforeCrash") == saved
+    else:
+        field = page.locator(".node-editor textarea")
+        if fault == "ime":
+            expect(field).to_have_value("未确认候选")
+        else:
+            expect(page.locator("#status")).to_contain_text("原文件已连接")
+            expect(field).to_have_count(0)
+        assert page.evaluate("commits") == 0
+        payload = project_payload(base64.b64decode(page.evaluate("source.data")))
+        assert payload["document"]["objects"]["BeforeCrash"]["label"] == "BeforeCrash"
+
+
+def has_detached_copy(page):
+    return page.evaluate("""async()=>(await copies()).some(row=>
+        !row.head.androidOrigin && row.doc.order.includes("LocalUnsynced"))""")
+
+
+def check(browser, width, height, pen_only=False, gestures=False, calendar=False, gantt=False, legacy=False, node_editing=False, sharing=False, documents=False, stop=None):
     config = json.loads((ROOT / "src-tauri/tauri.android.conf.json").read_text("utf-8"))
     csp = config["app"]["security"]["csp"]
     # Mirror the nonce Tauri assigns to the editor's style element at runtime.
@@ -1037,6 +1175,9 @@ def check(browser, width, height, pen_only=False, gestures=False, calendar=False
         context.route(ORIGIN + "/**", serve)
         context.grant_permissions(["clipboard-read", "clipboard-write"], origin=ORIGIN)
         context.add_init_script(IPC)
+        if stop:
+            check_document_stop(context, stop)
+            return
         if documents:
             check_documents(context, width)
             return
@@ -1625,6 +1766,9 @@ if __name__ == "__main__":
     )
     with sync_playwright() as playwright, playwright.chromium.launch(channel="chrome") as browser:
         if args.documents_only or not (args.pen_only or args.gestures_only or args.legacy_only):
+            for fault in ("drag", "ime", "cancel", "delay", "quota", "legacy"):
+                check(browser, 390, 844, stop=fault)
+                print("Android process stop verified:", fault, flush=True)
             for viewport in ((390, 844), (1024, 768)):
                 check(browser, *viewport, documents=True)
             print("Android document grants, saves, restoration and conflicts verified.")

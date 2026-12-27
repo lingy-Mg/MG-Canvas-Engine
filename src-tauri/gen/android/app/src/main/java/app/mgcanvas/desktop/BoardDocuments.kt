@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.ParcelFileDescriptor
 import android.os.Process
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
@@ -48,12 +49,13 @@ internal class BoardDocuments(private val context: Context) {
   private data class Candidate(val grant: Grant, val persistable: Boolean, val stamp: Stamp?)
   private data class Snapshot(val token: String, val file: File, val candidate: Candidate?)
   private val resolver = context.contentResolver
-  private val worker = Executors.newSingleThreadExecutor()
   private val grants = mutableMapOf<String, Grant>()
   private val stamps = mutableMapOf<String, Stamp?>()
   private var snapshot: Snapshot? = null
 
   companion object {
+    // Activity recreation must not create a second backup/commit writer.
+    private val worker = Executors.newSingleThreadExecutor()
     private const val LIMIT = 72L * 1024 * 1024
     private const val READ = Intent.FLAG_GRANT_READ_URI_PERMISSION
     private const val WRITE = Intent.FLAG_GRANT_WRITE_URI_PERMISSION
@@ -341,7 +343,6 @@ internal class BoardDocuments(private val context: Context) {
     val uri = grant.uri
     name(uri)
     if (!grant.writable || !writable(uri)) return "readonly"
-    val nextHash = digest(staged.inputStream())
     val previous = backup(key)
     if (previous.exists()) return "backup"
     val temp = File.createTempFile("before-", ".tmp", context.noBackupFilesDir)
@@ -350,32 +351,54 @@ internal class BoardDocuments(private val context: Context) {
         digest(open(uri), out).also { out.fd.sync() }
       }
       if (baseline != expected) return "conflict"
+      val patch = GuardedBoardWrite.plan(temp, staged) ?: return "copy"
+      val nextHash = hex(patch.digest)
       if (baseline == nextHash) return nextHash
       resolver.openFileDescriptor(uri, "rw")?.use { handle ->
         val fd = handle.fileDescriptor
         if (!OsConstants.S_ISREG(Os.fstat(fd).st_mode)) return "readonly"
-        Os.lseek(fd, 0, OsConstants.SEEK_SET)
-        val hash = MessageDigest.getInstance("SHA-256")
-        val buffer = ByteArray(65536)
-        var size = 0L
-        while (true) {
-          val count = Os.read(fd, buffer, 0, buffer.size)
-          if (count == 0) break
-          size += count
-          if (size > LIMIT) return "conflict"
-          hash.update(buffer, 0, count)
+        if (Os.fcntlInt(fd, OsConstants.F_GETFL, 0) and OsConstants.O_APPEND != 0) return "copy"
+        ParcelFileDescriptor.AutoCloseOutputStream(ParcelFileDescriptor.dup(fd)).use { stream ->
+          // Cooperative exclusion only. Recheck the actual bytes even under lock.
+          val lock = try { stream.channel.tryLock() } catch (_: IOException) { return "copy" }
+          if (lock == null) return "conflict"
+          lock.use {
+            val initial = Os.fstat(fd)
+            Os.lseek(fd, 0, OsConstants.SEEK_SET)
+            val hash = MessageDigest.getInstance("SHA-256")
+            val buffer = ByteArray(65536)
+            var size = 0L
+            while (true) {
+              val count = Os.read(fd, buffer, 0, buffer.size)
+              if (count == 0) break
+              size += count
+              if (size > LIMIT) return "conflict"
+              hash.update(buffer, 0, count)
+            }
+            if (hex(hash.digest()) != expected) return "conflict"
+            if (!temp.renameTo(previous)) throw IOException()
+            val directory = Os.open(context.noBackupFilesDir.path, OsConstants.O_RDONLY, 0)
+            try { Os.fsync(directory) } finally { Os.close(directory) }
+            val applied = patch.apply(object : GuardedBoardWrite.Target {
+              override fun size(): Long {
+                val current = Os.fstat(fd)
+                if (current.st_mtim != initial.st_mtim || current.st_ctim != initial.st_ctim) return -1L
+                return current.st_size
+              }
+              override fun read(offset: Long, bytes: ByteArray, start: Int, count: Int) =
+                Os.pread(fd, bytes, start, count, offset)
+              override fun write(offset: Long, bytes: ByteArray) =
+                Os.pwrite(fd, bytes, 0, bytes.size, offset)
+            })
+            if (!applied) return if (previous.delete()) "conflict" else "backup"
+            Os.fsync(fd)
+          }
         }
-        if (hex(hash.digest()) != expected) return "conflict"
-        Os.lseek(fd, 0, OsConstants.SEEK_SET)
-        if (!temp.renameTo(previous)) throw IOException()
-        writeAll(fd, staged, buffer)
-        Os.ftruncate(fd, staged.length())
-        Os.fsync(fd)
       } ?: throw IOException()
       val before = stamp(uri)
       if (digest(open(uri)) != nextHash) return "backup"
       stamps[key] = before
-      previous.delete()
+      if (!previous.delete()) return "backup"
       return nextHash
     } catch (e: Exception) {
       // Never roll back over another writer. Offer the pre-write bytes as a separate board.

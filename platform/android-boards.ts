@@ -31,6 +31,27 @@ export async function androidLibrary(factory:IDBFactory){
       const recent=tx.objectStore("recent").getAll();
       return ()=>(recent.result as AndroidBoard[]).sort((a,b)=>b.time-a.time);
     }),
+    // Older versions could save a newer, dirty copy under the workspace's own
+    // library id. Never hide or overwrite it if the two histories diverge.
+    separate:(id:string,workspace:WorkspaceData)=>run(true,tx=>{
+      const projects=tx.objectStore("projects"),recent=tx.objectStore("recent");
+      const item=recent.get(id);
+      let separate=false;
+      item.onsuccess=()=>{
+        if(!item.result||item.result.source)return;
+        const record=projects.get(id);
+        record.onsuccess=()=>{
+          const row=record.result,head=checkedHead(row.head);
+          if(JSON.stringify(row.doc)===JSON.stringify(workspace.project.document)&&
+            JSON.stringify(head.draft)===JSON.stringify(workspace.head.draft)&&
+            JSON.stringify(head.names)===JSON.stringify(workspace.head.names)&&
+            JSON.stringify(head.androidOrigin)===JSON.stringify(workspace.head.androidOrigin))return;
+          separate=true;
+          if(head.androidOrigin)projects.put({...row,head:{...head,androidOrigin:undefined}},id);
+        };
+      };
+      return ()=>separate;
+    }),
     save:(item:AndroidBoard,frame:WorkspaceFrame)=>run(true,tx=>{
       const {id}=item;
       const head={version:1,token:id,camera:frame.camera,names:frame.names,draft:frame.draft,androidOrigin:frame.androidOrigin};

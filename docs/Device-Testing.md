@@ -120,6 +120,14 @@ python -X utf8 scripts/check-desktop-layout-windows.py "新版/mg-canvas-desktop
 - 拖动中放下第二指，验证预览消失。双指移动和缩放后抬起一指，再平移、重新捏合，确认没有新对象或额外撤销步骤。绘制路径或分两次点按连线时重复上述操作，检查已确认的顶点或起点仍在。
 - 双指操作时切到后台再返回，确认画布可再次响应。在 Android 上另测系统返回键。切换横竖屏并唤起中文键盘，检查节点编辑、工具栏焦点和项目文件导出重开。可使用同一份会议室工程比较不同设备的结果。[会议室样例](fixtures/Meeting-Room-Mobile-QA.mgcanvas)
 
+### 安卓进程中断和多端写回
+
+使用隔离模拟器与专用测试文件。运行 `npm run desktop:assets` 和 `python scripts/check-android-browser.py --documents-only`，验证拖动、输入法组合与取消、工作区写入卡住或空间不足、升级后同编号的副本。浏览器使用真实 IndexedDB 和模拟文件桥。安装 JDK 后运行 `node --test tests/android-write.test.ts tests/android-document.test.ts tests/workspace-recovery.test.ts tests/obsidian-storage.test.ts`，对原生尾部修改逻辑注入短写、同步改尾和截断，检查缩小后的 ZIP 仍可打开。
+
+- 在模拟器用系统选择器打开含大附件的工程。移动节点松手后立即按 Home 并强停，再冷启动。检查新位置、原件回读结果和附件摘要。另测输入法候选仍可见时强停，重启需保留草稿，确认前原件摘要不变。
+- 分别准备同长度的外部版本、仅尾部变化的版本及需要重排大附件的旧版。在原件写回前换入外部版本，检查冲突提示、原件摘要和独立本机副本。需要大范围改写时检查应用停止写回，另存后重开。
+- 在写回过程中强停，检查旧版备份及本机编辑都能独立打开。恢复操作不应自动覆盖外部文件。不要在个人资料或真实同步库中执行故障注入。
+
 ## 视口性能复验
 
 运行 `npm run build` 后，执行 `node scripts/bench-viewport.mjs` 测量视口查询耗时、对象访问次数和绘制顺序。执行 `python scripts/bench-overview.py dist/Canvas-M5BE-Preview.html --runs 1` 测量 Chrome 在 5% 缩放下的平移和缩放。加 `--check-camera` 可核对平移和缩放后的缓存与画面。

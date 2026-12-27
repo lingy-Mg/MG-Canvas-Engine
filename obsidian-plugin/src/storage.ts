@@ -121,7 +121,10 @@ export class BoardStorage {
     const dir = this.original.parent?.path;
     const folder = dir && this.vault.getAbstractFileByPath(dir) === this.original.parent ? dir : "/";
     const name = Array.from(this.original.basename).slice(0, 60).join("") + " - " + reason;
-    this.target = await createBoard(this.vault, folder, name, () => data);
+    const copy = await createBoard(this.vault, folder, name, () => data);
+    if (!equal(await readBoard(this.vault, copy), data) || !this.exists(copy))
+      throw new Error("无法确认副本完整，请检查保存位置。");
+    this.target = copy;
     this.baseline = data;
     return this.target;
   }
@@ -133,7 +136,7 @@ export class BoardStorage {
     const file = this.target;
     return ordered(file, async () => {
       if (!this.exists(file)) return this.copy(data, "冲突副本");
-      const current = requirePlainBoard(await this.vault.readBinary(file));
+      const current = await readBoard(this.vault, file);
       if (!this.exists(file)) return this.copy(data, "冲突副本");
       if (!equal(current, data)) {
         if (!equal(current, this.baseline)) return this.copy(data, "冲突副本");
@@ -142,6 +145,11 @@ export class BoardStorage {
         try {
           await this.vault.modifyBinary(file, data);
           if (!this.exists(file)) return this.copy(data, "冲突副本");
+          // A provider can acknowledge a partial write or deliver another
+          // device's version before the promise settles. Do not publish the
+          // proposed bytes to the index or advance the baseline in either case.
+          const written = await readBoard(this.vault, file);
+          if (!this.exists(file) || !equal(written, data)) return this.copy(data, "冲突副本");
           write.confirmed = true;
         } finally {
           if (!write.confirmed || !write.stamp) localWrites.delete(file);

@@ -35,6 +35,8 @@ export class WorkspaceRecovery {
   private retryJournal=false;
   private timer?:ReturnType<typeof setTimeout>;
   private first=0;
+  private eager=false;
+  private queued=false;
   private prefix:string;
   private ownKey:string;
   private storage?:Storage;
@@ -91,9 +93,9 @@ export class WorkspaceRecovery {
       }
     }catch(error){if(this.disposed)return;this.status("unavailable");throw error;}
   }
-  activate(restored:boolean,edited=false){
+  activate(restored:boolean,edited=false,eager=false){
     if(this.disposed||!this.store||this.state==="unavailable")return;
-    this.armed=true;
+    this.armed=true;this.eager=eager;
     if(restored&&!this.retryJournal)this.last=this.capture();
     this.status(restored?"saved":"ready");
     if(edited||this.retryJournal)this.changed();
@@ -104,7 +106,15 @@ export class WorkspaceRecovery {
     if(this.disposed||!this.armed)return;
     this.serial++;this.status("pending");
     this.first||=Date.now();
-    if(!this.writing)this.schedule(Math.max(0,Math.min(delay,this.first+maxDelay-Date.now())));
+    if(!this.writing)this.scheduleEdit();
+  }
+  private scheduleEdit(){
+    if(!this.eager){this.schedule(Math.max(0,Math.min(delay,this.first+maxDelay-Date.now())));return;}
+    // Let the synchronous edit finish installing its assets, origin and draft.
+    // A phone may be stopped before even a short debounce timer gets to run.
+    if(this.queued)return;
+    this.queued=true;
+    queueMicrotask(()=>{this.queued=false;if(!this.disposed)this.flush();});
   }
   private schedule(ms:number){clearTimeout(this.timer);this.timer=setTimeout(()=>this.flush(),ms);}
   private head(frame:WorkspaceFrame):WorkspaceHead {
@@ -137,7 +147,10 @@ export class WorkspaceRecovery {
         // A previous write may have been holding the final edit behind it when the viewport left.
         if(this.armed&&serial!==this.serial&&this.pending)this.flush(true);
         if(!this.writing)this.closeStore();
-      }else if(this.armed&&this.pending&&this.quotaSerial!==this.serial)this.schedule(this.state==="failed"?5000:delay);
+      }else if(this.armed&&this.pending&&this.quotaSerial!==this.serial){
+        if(this.state==="failed"&&serial===this.serial)this.schedule(5000);
+        else this.scheduleEdit();
+      }
     });
   }
   private closeStore(){
@@ -170,7 +183,14 @@ export class WorkspaceRecovery {
         const base=changes(frame,this.last),active=this.writing;
         const flight=active?changes(frame,active.frame):undefined;
         if(active)parents.push(active.head.token);
-        const data=base.assets||flight?.assets?{project:encodeProject(frame.doc,frame.vault)}:
+        // Never expand a large attachment into base64 on the lifecycle thread.
+        // A delta against an in-flight asset set is valid only if that write lands.
+        let includeAssets=base.assets||flight?.assets;
+        if(includeAssets&&frame.vault.byteLength>3*1024*1024){
+          if(!active||flight?.assets){this.flush(true);return false;}
+          parents.shift();includeAssets=false;
+        }
+        const data=includeAssets?{project:encodeProject(frame.doc,frame.vault)}:
           base.document||flight?.document?{document:frame.doc}:{};
         this.storage.setItem(this.ownKey,JSON.stringify({parents,head,time:Date.now(),...data}));
         this.journal={serial:this.serial,parents};written=true;

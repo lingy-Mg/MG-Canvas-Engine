@@ -118,6 +118,7 @@ export class CardEditor{
   private last:Snapshot;
   private gesture?:FormatGesture;
   composing=false;private endedAt=-Infinity;
+  onPreedit?:(active:boolean)=>void;
   item:CardObject;
   private changed:()=>void;
   private commit:(outside:boolean)=>void;
@@ -221,12 +222,13 @@ export class CardEditor{
       field.addEventListener("compositionstart",()=>{this.last={item:this.item,...this.selection()};this.composing=true;frame.dataset.composing="true";});
       field.addEventListener("compositionend",()=>{
         this.composing=false;delete frame.dataset.composing;this.endedAt=performance.now();this.imeEdited=false;
-        if(field===plain){this.sync();this.mountRich();}
+        if(field===plain){this.sync();this.mountRich();this.onPreedit?.(false);}
         else this.changed();
         if(this.pendingFormulaRefresh)this.refreshFormulas();
       });
       if(field===plain)field.addEventListener("input",event=>{
         const e=event as InputEvent;
+        if(this.composing)this.onPreedit?.(true);
         if(this.composing||e.isComposing)return;
         if(this.calculator&&(e.inputType==="insertLineBreak"||e.inputType==="insertParagraph"))this.formatCompletedLine();
         this.sync();
@@ -263,6 +265,10 @@ export class CardEditor{
     return this.formatted?this.rich!.selection():{start:this.plain.selectionStart,end:this.plain.selectionEnd};
   }
   get snapshot():Snapshot{return this.composing?this.last:{item:this.item,...this.selection()};}
+  get localSnapshot():Snapshot{
+    if(!this.composing||this.formatted||this.plain.value.length>MAX_CARD_TEXT)return this.snapshot;
+    return {item:{...this.item,label:this.plain.value},...this.selection()};
+  }
   private record(item:CardObject,range:SourceRange,gesture?:FormatGesture){
     if(!gesture||this.gesture!==gesture)this.past.push(this.last);
     this.gesture=gesture;if(this.past.length>80)this.past.shift();this.future=[];

@@ -20,7 +20,7 @@ function AndroidOriginal(){
         action("android-authorize",tr("授权写回"))}
       {state==="conflict"&&action("android-reopen",tr("保留本地副本并重读原件"))}
       {state==="backup"&&action("android-backup",tr("打开写入前的备份"))}
-      {(state==="unavailable"||state==="failed")&&action("android-retry",tr("重新检查"))}
+      {(state==="unavailable"||state==="failed"||state==="copy")&&action("android-retry",tr("重新检查"))}
       {action("project-export",tr("另存副本"))}
     </div>
   </section>;

@@ -514,12 +514,16 @@ def test_browser(chromium, root, channel, entry):
     field = p.locator("textarea.inline-text")
     expect(field).to_have_value("刷新前的最后几个字")
     field.press("End")
-    # Chromium's native composition event sequence. Unconfirmed candidates stay with the IME.
+    # Chromium's live IME string may survive a reload only as a private draft.
     ime = ctx.new_cdp_session(p)
     ime.send("Input.imeSetComposition", {"text": "pin", "selectionStart": 3, "selectionEnd": 3})
     expect(field).to_have_value(re.compile("pin$"))
     p.reload()
-    expect(field).to_have_value("刷新前的最后几个字")
+    expect(field).to_have_value("刷新前的最后几个字pin")
+    restored = latest(p, "s.head.draft?.value==='刷新前的最后几个字pin'")
+    assert restored["doc"]["objects"]["flow-submit"]["label"] == "first committed"
+    # Discard the unconfirmed syllable before submitting the restored draft.
+    field.fill("刷新前的最后几个字")
     p.locator("textarea.inline-text").press("Escape")
     state = latest(p, "!s.head.draft && " + label_is("刷新前的最后几个字"))
     # A fresh process restores the document and frames it using the actual startup viewport.
@@ -544,6 +548,12 @@ def test_browser(chromium, root, channel, entry):
     placed = d["doc"]["objects"][target["id"]]
     assert placed["at"] == target["at"] and placed["label"] == ""
     assert placed["fill"] == "transparent" and placed["strokeWidth"] == 0
+    p.locator("textarea.card-input").press("End")
+    ctx.new_cdp_session(p).send("Input.imeSetComposition", {"text": "候选", "selectionStart": 2, "selectionEnd": 2})
+    card_draft = latest(p, "s.head.draft?.value === 'new uncommitted note候选'")
+    assert card_draft["doc"]["objects"][target["id"]]["label"] == ""
+    p.reload()
+    expect(p.locator("textarea.card-input")).to_have_value("new uncommitted note候选")
     p.locator("textarea.card-input").fill("last text before close")
     p.close(run_before_unload=True)
     ctx.close()

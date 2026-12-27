@@ -118,11 +118,14 @@ export function calendarEditor(editor:EditorSession,panel:HTMLElement,canvas:HTM
     const item=editor.doc.objects[draft.id];
     if(item?.kind==="calendar"&&!editor.isLocked(item.id)&&!editor.isHidden(item.id))return item;
   }
-  function recoverable():TextDraft|undefined{
-    if(!draft||draft.before===accepted&&draft.beforeHoliday===name)return;
+  function recoverable(local=false):TextDraft|undefined{
+    const live=local&&composing&&input.value.length<=MAX_DAY_TEXT;
+    const value=live?input.value:accepted;
+    const label=local&&composing&&validHolidayName(holiday.value.trim())?holiday.value.trim():name;
+    if(!draft||draft.before===value&&draft.beforeHoliday===label)return;
     const {id,day,before,beforeHoliday}=draft;
-    return {target:{kind:"calendar",id,day,before,...(name!==beforeHoliday?{beforeHoliday,holiday:name}:{})},value:accepted,
-      start:composing?start:input.selectionStart,end:composing?end:input.selectionEnd};
+    return {target:{kind:"calendar",id,day,before,...(label!==beforeHoliday?{beforeHoliday,holiday:label}:{})},value,
+      start:composing&&!live?start:input.selectionStart,end:composing&&!live?end:input.selectionEnd};
   }
   function counts(){
     const tasks=draft&&current()?appointments(current()!,draft.day):[];
@@ -151,8 +154,8 @@ export function calendarEditor(editor:EditorSession,panel:HTMLElement,canvas:HTM
   }
   input.addEventListener("beforeinput",()=>{if(!composing)remember();},{signal});
   input.addEventListener("compositionstart",()=>{remember();composing=true;},{signal});
-  input.addEventListener("compositionend",()=>{composing=false;accept();},{signal});
-  input.addEventListener("input",e=>{if(!(e as InputEvent).isComposing)accept();},{signal});
+  input.addEventListener("compositionend",()=>{composing=false;accept();changed();},{signal});
+  input.addEventListener("input",e=>{if(composing)changed();else if(!(e as InputEvent).isComposing)accept();},{signal});
   function acceptHoliday(){
     if(!draft||composing)return;
     const next=holiday.value.trim();
@@ -163,8 +166,8 @@ export function calendarEditor(editor:EditorSession,panel:HTMLElement,canvas:HTM
     name=next;resetHoliday.disabled=!name;counts();message();changed();
   }
   holiday.addEventListener("compositionstart",()=>{composing=true;},{signal});
-  holiday.addEventListener("compositionend",()=>{composing=false;acceptHoliday();},{signal});
-  holiday.addEventListener("input",e=>{if(!(e as InputEvent).isComposing)acceptHoliday();},{signal});
+  holiday.addEventListener("compositionend",()=>{composing=false;acceptHoliday();changed();},{signal});
+  holiday.addEventListener("input",e=>{if(composing)changed();else if(!(e as InputEvent).isComposing)acceptHoliday();},{signal});
   resetHoliday.addEventListener("click",()=>{
     if(!draft)return;
     holiday.value="";acceptHoliday();holiday.focus();
@@ -630,5 +633,5 @@ export function calendarEditor(editor:EditorSession,panel:HTMLElement,canvas:HTM
       return day?.startsWith(item.month)?day:undefined;
     },
     get target(){return draft&&{id:draft.id,day:draft.day,entry:mode==="quick"||mode==="transfer",docked:panel.hasAttribute("data-docked")};},
-    get recoverable(){return recoverable();},get active(){return !!draft;}};
+    get recoverable(){return recoverable();},get localDraft(){return recoverable(true);},get active(){return !!draft;}};
 }

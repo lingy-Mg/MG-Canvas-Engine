@@ -90,7 +90,7 @@ test("Obsidian concurrent panes serialize comparison and follow their own confli
   assert.equal(await b.changed(), false);
 });
 
-test("Obsidian 2 MiB save checks disk once across two panes and a transferable index copy", async () => {
+test("Obsidian 2 MiB save shares the preflight and readback across panes and a transferable index copy", async () => {
   const {vault, file, files, open} = fixture();
   const size = 2 * 1024 * 1024;
   await vault.modifyBinary(file, new ArrayBuffer(size));
@@ -115,7 +115,7 @@ test("Obsidian 2 MiB save checks disk once across two panes and a transferable i
   assert(source && source !== data.buffer);
   assert.equal(new Uint8Array(structuredClone(source, {transfer:[source]}))[size - 1], 7);
   assert.equal(data.byteLength, size);
-  assert.equal(reads, 1);
+  assert.equal(reads, 2);
   // A later external edit can reuse both timestamp and size. Its notification
   // must retire the saved bytes and force a fresh content comparison.
   const other = data.slice();
@@ -124,11 +124,26 @@ test("Obsidian 2 MiB save checks disk once across two panes and a transferable i
   assert.equal(boardModified(file), undefined);
   assert.equal(transfer?.(), undefined);
   assert.equal(await writer.changed(), true);
-  assert.equal(reads, 2);
+  assert.equal(reads, 3);
   const copy = await writer.write(data.buffer);
   assert.notEqual(copy, file);
   assert.equal(files.get(file), other.buffer);
-  assert.equal(reads, 3);
+  assert.equal(reads, 5);
+});
+
+test("Obsidian verifies a same-size peer replacement, partial success and the recovery copy itself", async () => {
+  for(const actual of ["other","lo"]){
+    const {vault,file,open,files,read}=fixture(),store=open();
+    vault.modifyBinary=async()=>{files.set(file,bytes(actual));};
+    const copy=await store.write(bytes("local"));
+    assert.notEqual(copy,file);
+    assert.equal(read(copy),"local");assert.equal(read(file),actual);
+    const create=vault.createBinary;
+    vault.createBinary=path=>create(path,bytes("partial"));
+    await assert.rejects(store.copy(bytes("next"),"恢复副本"),/无法确认副本/);
+    assert.equal(store.target,copy);
+    assert.equal(await store.changed(),false);
+  }
 });
 
 test("Obsidian failed writes and ambiguous events do not publish proposed bytes", async () => {
@@ -154,9 +169,9 @@ test("Obsidian failed writes and ambiguous events do not publish proposed bytes"
     };
     const result = store.write(bytes("local"));
     if (scenario === "failure") await assert.rejects(result, /write failed/);
-    else assert.equal((await result) === file, scenario !== "replace");
+    else assert.equal((await result) === file, scenario === "rename");
     assert.equal(transfer?.(), undefined, scenario);
-    assert.equal(await changed, scenario === "failure" || scenario === "two changes", scenario);
+    assert.equal(await changed, scenario === "failure", scenario);
   }
 });
 

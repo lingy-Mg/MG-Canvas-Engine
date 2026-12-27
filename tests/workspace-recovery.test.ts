@@ -116,6 +116,46 @@ function memoryBackend(){
   return {store,calls};
 }
 
+test("phone checkpoints coalesce one edit and immediately drain new drafts queued behind a write",async t=>{
+  t.mock.timers.enable({apis:["setTimeout","Date"],now:10000});
+  const {store,calls}=memoryBackend(),gate=Promise.withResolvers<void>();
+  let f=frame(),started=0;
+  const w=new WorkspaceRecovery("/phone",memoryStorage(),()=>f,()=>{},()=>false);
+  await w.prepare(Promise.resolve({...store,write:async(...args)=>{
+    started++;await gate.promise;return store.write(...args);
+  }}));
+  w.activate(false,false,true);
+  w.changed();w.changed();await turn();
+  assert.equal(started,1);
+  f={...f,draft:{target:{kind:"label",id:"label"},value:"候选",start:0,end:2}};
+  w.changed();gate.resolve();await turn();
+  assert.equal(started,2);
+  assert.deepEqual(calls,[{document:true,assets:true},{document:false,assets:false}]);
+  assert.deepEqual((await store.read())?.head.draft,f.draft);
+  w.dispose();
+});
+
+test("hidden phone exit journal survives death with a stuck checkpoint and does not replace a peer",async()=>{
+  for(const peer of [false,true]){
+    const {store}=memoryBackend(),storage=memoryStorage();
+    let f=frame();
+    const w=new WorkspaceRecovery("/phone",storage,()=>f,()=>{},()=>false);
+    await w.prepare(Promise.resolve({...store,write:(...args)=>args[0]===null?store.write(...args):new Promise<boolean>(()=>{})}));
+    w.activate(false,false,true);w.changed();await turn();
+    const saved=await store.read();
+    f={...f,doc:{...f.doc,id:"moved"}};
+    w.changed();await turn();
+    f={...f,draft:{target:{kind:"label",id:"label"},value:"候选",start:0,end:2}};
+    w.changed();assert(w.protectExit());
+    if(peer)await store.write(saved!.head.token,{...saved!.head,token:"peer"},frame(),{document:true,assets:true});
+    const restarted=new WorkspaceRecovery("/phone",storage,()=>f,()=>{},()=>false);
+    const recovered=await restarted.prepare(Promise.resolve(store));
+    assert.equal(recovered?.project.document.id,peer?frame().doc.id:"moved");
+    assert.deepEqual(recovered?.head.draft,peer?undefined:f.draft);
+    restarted.dispose();
+  }
+});
+
 test("a quota error preserves the committed checkpoint without polling until another edit",async t=>{
   t.mock.timers.enable({apis:["setTimeout","Date"],now:10000});
   const backend=memoryBackend();

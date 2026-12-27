@@ -1,7 +1,7 @@
 // Kept only in device recovery metadata. Never serialize an Android grant into a project.
 export type AndroidOrigin=Readonly<{key:string;hash:string;dirty:boolean}>;
 export type DocumentAccess=Readonly<{key:string;hash:string;writable:boolean;persisted:boolean;backup?:boolean}>;
-export type DocumentProblem="conflict"|"readonly"|"unavailable"|"backup"|"failed";
+export type DocumentProblem="conflict"|"readonly"|"unavailable"|"backup"|"failed"|"copy";
 export type DocumentState=DocumentProblem|"checking"|"linked"|"pending"|"writing"|"saved";
 export const validDigest=(value:unknown):value is string=>typeof value==="string"&&/^[a-f0-9]{64}$/.test(value);
 export function validOrigin(value:unknown):value is AndroidOrigin {
@@ -37,7 +37,7 @@ export class AndroidDocument {
   }
   get blocked(){
     return this.state==="readonly"||this.state==="conflict"||this.state==="backup"||
-      this.state==="unavailable"||this.state==="failed";
+      this.state==="unavailable"||this.state==="failed"||this.state==="copy";
   }
   private get disposed(){return this.controller.signal.aborted;}
   dispose(){clearTimeout(this.timer);this.controller.abort();}
@@ -79,7 +79,7 @@ export class AndroidDocument {
     }finally{this.polling=false;}
   }
   check(retry=false){
-    if(this.disposed||this.operation||!retry&&(this.state==="failed"||this.state==="backup"))return this.operation;
+    if(this.disposed||this.operation||!retry&&(this.state==="failed"||this.state==="backup"||this.state==="copy"))return this.operation;
     return this.run(async()=>{
       try{
         const data=await this.ops.probe(this.origin.key);
@@ -104,7 +104,7 @@ export class AndroidDocument {
           this.origin={...this.origin,hash:receipt,dirty};
           this.state=dirty?"pending":"saved";
           this.ops.notify(true);
-        }else this.state=receipt==="conflict"||receipt==="readonly"||receipt==="backup"?receipt:"failed";
+        }else this.state=receipt==="conflict"||receipt==="readonly"||receipt==="backup"||receipt==="copy"?receipt:"failed";
       }catch{if(!this.disposed)this.state="failed";}
     });
   }

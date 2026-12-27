@@ -525,6 +525,7 @@ const textOverlay=new TextOverlay(viewport,copyCode,placeOverlay,{
   download:media=>void downloadResource(media),insert:insertDocumentFiles
 });
 const activeDraft=()=>dayEditor.recoverable??textOverlay.recoverable;
+const localDraft=()=>dayEditor.localDraft??textOverlay.localDraft;
 const soundPlayer=bindSounds(ui,lifetime.signal);
 const sounds=editorSounds(soundPlayer,()=>mounted&&!reopening&&!lifetime.signal.aborted);
 textOverlay.onEditing=(phase,target)=>{
@@ -1978,7 +1979,7 @@ function updateStatus() {
   const manualLockHint=selected==="fallback"&&localCopies?.fallbackReadOnly()?chromeText.noLock:undefined;
   const auto=recovery?.state==="saved"?(android?tr("已保存到应用内"):chromeText.autosavedTo+localPlace):recovery?.state==="pending"?chromeText.autosaving:undefined;
   const linked=original&&androidDocumentStatus(original.state,original.persisted);
-  const fileStatus=linked&&(original?.blocked?linked+(auto?" · "+auto:""):activeDraft()?tr("输入草稿仅保存在应用内"):linked);
+  const fileStatus=linked&&(original?.blocked?linked+(auto?" · "+auto:""):localDraft()?tr("输入草稿仅保存在应用内"):linked);
   const journal=desktopAutosave;
   const diskNotice=desktopDiskState==="deleted"?desktopSaveError??chromeText.fileDeleted:
     desktopDiskState&&(hasUnsavedDesktopContent()?(desktopDiskState==="changed"?chromeText.fileChanged:chromeText.cannotLoad)+chromeText.saveAsAdvice:
@@ -5579,6 +5580,7 @@ listen(window,"blur",()=>{
   const choosingColor=focused?.type==="color"&&(inspector.contains(focused)||mindPanel.contains(focused));
   if(!choosingColor)resetInspectorForCanvas();
   space=false;interruptCanvas(true);
+  if(android)recovery?.protectExit();
 });
 function updateViewportVisibility(paused:boolean){
   viewport.toggleAttribute("data-viewport-paused",paused);
@@ -5601,10 +5603,11 @@ function updateViewportVisibility(paused:boolean){
   resetInspectorForCanvas();space=false;interruptCanvas(true);
 }
 observeViewportVisibility(updateViewportVisibility,lifetime.signal);
+document.addEventListener("freeze",()=>recovery?.protectExit(),{signal:lifetime.signal});
 listen(document,"visibilitychange",()=>{
   if(!document.hidden)return;
   if(recovery)checkpointClocks();
-  recovery?.flush(true);
+  recovery?.protectExit();
   void original?.flush();
   if(desktopAutosave&&!saving&&!reopening&&!closingDesktop)void desktopAutosave.flush();
 });
@@ -7645,7 +7648,7 @@ function publishDesktopCheckpoint(){
 }
 async function writeDesktopCheckpoint():Promise<string|null>{
   const generation=editor.generation,revision=editor.history.revision,source=editor.doc,doc=projectSnapshot();
-  const fileId=desktopFileId,draftId=desktopDraftId,draft=activeDraft();
+  const fileId=desktopFileId,draftId=desktopDraftId,draft=localDraft();
   if(desktopChanged)projectNames=desktopSaveNames(true);
   const names=projectNames,assets=vault;
   const resources=savedResources(doc,assets);
@@ -7944,18 +7947,22 @@ let library:Awaited<ReturnType<typeof androidLibrary>>|undefined;
 let keepingBoard=false;
 function bindAndroidDocument(origin:AndroidOrigin,access?:DocumentAccess){
   original?.dispose();
-  let prior:string|undefined;
+  let prior:string|undefined,rescueId:string|undefined;
   const session=new AndroidDocument(origin,{
     probe:probeAndroidDocument,
     changed:androidDocumentChanged,
     async write(target,signal){
-      const frame={doc:projectSnapshot(),vault,camera:boardCamera(),names:projectNames,draft:activeDraft(),androidOrigin:target};
+      const frame={doc:projectSnapshot(),vault,camera:boardCamera(),names:projectNames,draft:localDraft()};
       const {generation,history:{revision}}=editor;
       const pinned=vault.captureSnapshot(frame.doc);
       // An interrupted provider write must never be the only copy of an edit.
       if(recovery?.state!=="saved"){
-        if(!library||!androidBoardId)return "failed";
-        await library.save({id:androidBoardId,title:currentBoardTitle(),time:Date.now()},frame);
+        if(!library)return "failed";
+        // One detached slot per session. A stale workspace cannot overwrite
+        // this copy on restart or silently retry its edits against the provider.
+        rescueId??=allocateId("board");
+        await library.save({id:rescueId,title:currentBoardTitle()+tr("（恢复副本）"),time:Date.now()},frame);
+        void listAndroidBoards().catch(()=>{});
       }
       signal.throwIfAborted();
       const blob=await projectDownload(frame.doc,frame.vault,projectMetadata(frame.names),"archive",signal,pinned);
@@ -8103,7 +8110,7 @@ async function listAndroidBoards(){
 async function keepAndroidBoard(force=false,detach=false){
   if(!android)return true;
   if(keepingBoard||storageRead==="checking"||!androidBoardId)return false;
-  const {doc,generation}=editor,draft=activeDraft();
+  const {doc,generation}=editor,draft=localDraft();
   if(!force&&!doc.order.length&&!editor.history.revision&&!projectNames.title&&!projectNames.fileName&&!draft)return true;
   keepingBoard=true;
   try{
@@ -8165,7 +8172,7 @@ async function startBrowserWorkspace(){
   if(path){
     const entry=embeddedProject||newNativeWindow?path+"#"+editor.doc.id:path;
     const prepared=prepareBrowserRecovery(window,entry,()=>({
-      doc:projectSnapshot(),vault,camera:boardCamera(),draft:activeDraft(),names:projectNames,androidBoardId,androidOrigin:original?.origin,
+      doc:projectSnapshot(),vault,camera:boardCamera(),draft:localDraft(),names:projectNames,androidBoardId,androidOrigin:original?.origin,
       lineage:importedVersion??copyVersion(activeCopy),
     }),updateStatus,()=>ink.drawing||editor.draggingObjects||editor.transforming||Boolean(paths.pointer||flow.pointer||mind.pointer),writeCheckpoint);
     recovery=prepared.recovery;
@@ -8176,8 +8183,11 @@ async function startBrowserWorkspace(){
     android?androidLibrary(window.indexedDB).catch(()=>undefined):undefined]);
   if(lifetime.signal.aborted){boards?.close();return;}
   library=boards;
+  const savedId=android&&stored?.head.androidBoardId;
+  const separate=savedId&&stored&&(!boards||await boards.separate(savedId,stored).catch(()=>true));
+  if(lifetime.signal.aborted)return;
   if(android&&!stored)void listAndroidBoards().catch(()=>{});
-  const edited=editor.generation!==generation||editor.history.revision!==0||Boolean(activeDraft());
+  const edited=editor.generation!==generation||editor.history.revision!==0||Boolean(localDraft());
   const canRestore=!edited&&!textOverlay.active&&!dayEditor.active&&(!editor.busy||editor.navigating)&&!reopening&&!paths.mode&&!ink.drawing&&!importsBusy();
   storageRead=copies?"ready":"failed";
   let manual:ProjectPackage|undefined;
@@ -8196,15 +8206,21 @@ async function startBrowserWorkspace(){
   if(stored){
     if(!canRestore){recovery!.conflict("startup-edited");return;}
     adopt(stored.project,true,stored.head.names,stored.head.draft);
-    if(android&&stored.head.androidBoardId)androidBoardId=stored.head.androidBoardId;
-    if(android&&stored.head.androidOrigin)bindAndroidDocument(stored.head.androidOrigin);
+    if(savedId&&!separate)androidBoardId=savedId;
+    const origin=stored.head.androidOrigin;
+    // Do not retry an older unsent edit automatically when two versions exist.
+    if(android&&origin&&!(separate&&origin.dirty))bindAndroidDocument(origin);
     importedVersion=stored.head.lineage??stored.project.document.schemaVersion;
-    recovery!.activate(true);return;
+    recovery!.activate(!separate,Boolean(separate),android);
+    if(separate){
+      showCanvasNotice(tr("恢复记录不一致，请在「最近画板」检查保留的副本。"));
+    }
+    return;
   }
   if(manual&&!embeddedProject&&!newNativeWindow&&canRestore){adopt(manual,true);unopenedLocalBoard=false;}
   // Manual copies have their own keys and explicit overwrite checks. New edits can be
   // recovered even while the user decides between old copies or retries a manual read.
-  recovery?.activate(false,edited);
+  recovery?.activate(false,edited,android);
 }
 
 function canReplace(message:string):boolean {

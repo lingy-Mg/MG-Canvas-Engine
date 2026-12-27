@@ -39,6 +39,8 @@ export class TextOverlay {
   card?:CardEditor;
   private lastCardItem?:CardObject;
   private edited=false;
+  private preediting=false;
+  private budget=0;
   private endCard?:(save:boolean,outside:boolean)=>void;
   private session?:{item:TextObject;box:Box;layoutValue:string;node?:NodeStyle;frame:HTMLElement;actions?:HTMLElement;input:HTMLTextAreaElement;unmount:()=>void;finish:Finish;target?:DraftTarget;styled?:boolean;inline?:boolean};
   private composing=false;
@@ -53,20 +55,27 @@ export class TextOverlay {
   onEditing?:(phase:"start"|"finish"|"cancel",target?:DraftTarget)=>void;
   private editDraft(){this.edited=true;this.onDraftChange?.();}
   private clearDraft(){
-    if(this.edited){this.edited=false;this.onDraftChange?.();}
+    if(this.edited||this.preediting){this.edited=this.preediting=false;this.onDraftChange?.();}
   }
-  get recoverable():TextDraft|undefined{
-    if(!this.edited)return;
+  private preedit(active:boolean){
+    if(active||this.preediting){this.preediting=active;this.onDraftChange?.();}
+  }
+  get recoverable(){return this.draft(false);}
+  // Only the private recovery record may contain an unconfirmed IME candidate.
+  get localDraft(){return this.draft(true);}
+  private draft(local:boolean):TextDraft|undefined{
+    if(!this.edited&&!(local&&this.preediting))return;
     if(this.card){
-      const {item,start,end}=this.card.snapshot;
+      const {item,start,end}=local?this.card.localSnapshot:this.card.snapshot;
       return {target:{kind:"card",id:item.id,at:item.at,content:item.content,fill:item.fill,sourceMode:this.card.editingSource},value:item.label,start,end};
     }
     const s=this.session;if(!s?.target)return;
-    const value=this.composing?this.beforeComposition.value:s.input.value;
+    const previous=this.composing&&(!local||s.input.value.length>this.budget);
+    const value=previous?this.beforeComposition.value:s.input.value;
     const {fontSize,align,color,colorMode,background,fontFamily,fontWeight,italic}=s.item;
     const style=s.styled&&s.target.kind==="text"?{fontSize,align,color,colorMode,background,fontFamily,fontWeight,italic}:undefined;
-    return {target:s.target,value,start:this.composing?this.beforeComposition.start:s.input.selectionStart??value.length,
-      end:this.composing?this.beforeComposition.end:s.input.selectionEnd??value.length,style};
+    return {target:s.target,value,start:previous?this.beforeComposition.start:s.input.selectionStart??value.length,
+      end:previous?this.beforeComposition.end:s.input.selectionEnd??value.length,style};
   }
   restoreDraft(draft:TextDraft){
     if(this.card&&draft.target.kind==="card"){
@@ -111,6 +120,7 @@ export class TextOverlay {
         this.editDraft();
       }
     },outside=>end(this.edited,outside),this.copyCode,offset,this.links);
+    this.card.onPreedit=active=>this.preedit(active);
     this.onEditing?.("start");
     if(creating)this.editDraft();
   }
@@ -133,7 +143,8 @@ export class TextOverlay {
     if(draft&&inline)input.value=draft.value;
     const budget=node?.kind==="cell"?node.maxLength??MAX_TEXT_LENGTH:
       mode==="topic"?MAX_TOPIC_LENGTH:mode==="label"?MAX_LABEL_LENGTH:MAX_TEXT_LENGTH;
-    const limit=limitTextInput(input,Math.max(item.text.length,budget));
+    this.budget=Math.max(item.text.length,budget);
+    const limit=limitTextInput(input,this.budget);
     if(node&&!inline){frame.dataset.value=input.value;frame.style.color=item.color;}
     if((node?.kind==="topic"||node?.kind==="label")&&!inline)frame.style.textAlign=item.align;
     this.composing=false;this.endedAt=-Infinity;
@@ -145,6 +156,7 @@ export class TextOverlay {
     });
     input.addEventListener("input",()=>{
       if(!this.composing)untouchedTopic=false;
+      else if(this.session?.input===input)this.preedit(true);
       this.refreshInput(input);
     });
     input.addEventListener("compositionstart",()=>{
@@ -159,6 +171,7 @@ export class TextOverlay {
       if(event.data)untouchedTopic=false;
       this.refreshInput(input,false);
       if(input.value!==this.beforeComposition.value)this.editDraft();
+      this.preedit(false);
     });
     frame.addEventListener("keydown",event=>{
       event.stopPropagation();

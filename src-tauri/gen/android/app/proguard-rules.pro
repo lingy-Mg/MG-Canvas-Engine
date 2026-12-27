@@ -19,3 +19,9 @@
 # If you keep the line number information, uncomment this to
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
+
+# Android starts the plugin bridge from native code. A reused Cargo build
+# can omit the generated proguard-tauri.pro in a fresh Gradle directory.
+-keep class app.mgcanvas.desktop.TauriActivity {
+    public app.tauri.plugin.PluginManager getPluginManager();
+}

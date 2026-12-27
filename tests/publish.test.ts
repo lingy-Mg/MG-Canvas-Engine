@@ -28,6 +28,10 @@ test("local Android builds select one release ABI and keep local signing out of 
       ["android", "build", "--ci", "--apk", "--split-per-abi", "--target", target, "--", "--locked"]);
   }
   assert.throws(() => androidBuildArgs("aarch64 x86_64"));
+  // A cached native build may not regenerate Tauri's R8 rules. JNI still
+  // resolves this method by its exact name on every cold start.
+  const rules = readFileSync(new URL("../src-tauri/gen/android/app/proguard-rules.pro", import.meta.url), "utf8");
+  assert.match(rules, /^-keep class app\.mgcanvas\.desktop\.TauriActivity\s*\{\s*public app\.tauri\.plugin\.PluginManager getPluginManager\(\);/m);
   assert.match(workflow, /npm run tauri -- android build --ci --apk --split-per-abi --target aarch64 x86_64 -- --locked/);
   assert.doesNotMatch(workflow, /MG_CANVAS_LOCAL_APK|npm run android:build|android-universal/);
 });

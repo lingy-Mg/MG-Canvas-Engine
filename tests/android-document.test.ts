@@ -8,6 +8,21 @@ const key="a".repeat(64),hash="b".repeat(64),next="c".repeat(64),latest="d".repe
 const origin={key,hash,dirty:false};
 const access:DocumentAccess={...origin,writable:true,persisted:true};
 
+test("unsafe Android overwrites keep the original baseline and require explicit recheck",async()=>{
+  let writes=0;
+  const doc=new AndroidDocument(origin,{
+    probe:async()=>({...access,hash:next}),write:async()=>{writes++;return "copy";},notify(){},
+  },access);
+  doc.changed();await doc.flush();
+  assert.equal(doc.state,"copy");assert(doc.blocked);
+  doc.changed();await doc.check();await doc.flush();
+  assert.equal(writes,1);
+  assert.deepEqual(doc.origin,{...origin,dirty:true});
+  await doc.check(true);await doc.flush();
+  assert.equal(doc.state,"conflict");assert.equal(writes,1);
+  doc.dispose();
+});
+
 test("a fresh Android open, local checkpoint and focus do not rewrite the original",async()=>{
   let writes=0;
   const doc=new AndroidDocument(origin,{probe:async()=>access,write:async()=>{writes++;return next;},notify(){}},access);

@@ -245,6 +245,7 @@ export class AssetVault {
     return fork;
   }
   get revision(){return this.version;}
+  get byteLength(){return this.bytes;}
   get hasAnimations(){return this.animated.size>0;}
   isAnimated(id:Id){return this.animated.has(id);}
   assetIds():readonly Id[]{return [...this.data.keys()];}

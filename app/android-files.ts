@@ -95,6 +95,7 @@ export function androidDocumentStatus(state:DocumentState,persisted:boolean){
     case "unavailable":return tr("无法访问原文件 · 已暂停写回");
     case "conflict":return tr("原文件已更改 · 已暂停写回");
     case "backup":return tr("写回未确认 · 可恢复写入前版本");
+    case "copy":return tr("无法安全写回 · 原文件未改动，请另存副本");
     case "failed":return tr("写回失败 · 请重试或另存副本");
   }
 }
