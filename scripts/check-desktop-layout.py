@@ -167,8 +167,16 @@ def verify_apply(page, other):
         expect(item(zone(window, "topLeft"), "theme")).to_be_visible()
         expect(item(window, "cmd:duplicate")).to_be_disabled()
 
-    # The ratio and +/- keys can move independently. A changing label must not shift the next click.
     page.bring_to_front()
+    hand = zone(page, "center").locator("#tool-hand")
+    hand.hover()
+    hint = page.locator("#dock-hint")
+    expect(hint.locator("strong")).to_have_text("平移")
+    expect(hint).to_be_in_viewport(ratio=1)
+    assert hint.bounding_box()["y"] >= hand.bounding_box()["y"] + hand.bounding_box()["height"]
+    page.keyboard.press("Escape")
+    expect(hint).to_be_hidden()
+    # The ratio and +/- keys can move independently. A changing label must not shift the next click.
     corner = zone(page, "topRight")
     reset = item(corner, "zoom-reset")
     reset.click()

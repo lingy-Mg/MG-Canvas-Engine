@@ -1214,10 +1214,10 @@ input.desktop-file-name{width:280px;user-select:text;background:var(--surface);b
   align-self:stretch;min-width:24px;padding:0 2px;border:0;border-radius:6px;background:transparent;color:var(--secondary);cursor:pointer
 }
 #table-picker svg{width:16px;height:16px;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;fill:none}
-#table-picker:hover,#workspace:has(#table-options:is(:popover-open,[data-popup-open])) #table-picker{
+#table-picker:hover,#tool-table[aria-expanded=true]+#table-picker{
   background:var(--soft);color:var(--accent-ink)
 }
-#workspace:has(#table-options:is(:popover-open,[data-popup-open])) #table-picker svg{transform:rotate(180deg)}
+#tool-table[aria-expanded=true]+#table-picker svg{transform:rotate(180deg)}
 [data-popup-fallback] [data-popup]:not([data-popup-open]){display:none!important}
 [data-popup-fallback] [data-popup-open]{position:fixed;z-index:1000}
 [data-popup-fallback] :is(#quick-settings,.mc-pick-list)[data-popup-open]{display:block}
@@ -1454,11 +1454,6 @@ input.desktop-file-name{width:280px;user-select:text;background:var(--surface);b
 .tool-strip :is(button,select,input):focus-visible{outline:2px solid var(--focus);outline-offset:-2px}
 .main-tools .tool[aria-pressed=true] .dock-key{color:inherit}
 .main-tools .tool[aria-pressed=true] .glyph-surface{fill:color-mix(in srgb,currentColor 22%,transparent)}
-#dock-hint{
-  position:fixed;z-index:5;max-width:calc(100vw - 16px);padding:5px 10px;border-radius:7px;
-  background:var(--text);color:var(--surface);box-shadow:0 2px 6px var(--shadow-sm);
-  font-size:12px;font-weight:550;line-height:18px;pointer-events:none
-}
 .tool-strip :focus-visible{outline-offset:-2px}.tool-strip>*{flex:none}
 .tool-sep{width:1px;height:24px;margin:0 1px;background:var(--line)}
 #mind-tools{gap:0;scrollbar-width:thin}
@@ -3549,9 +3544,6 @@ details.font-picker>summary{
   #main-tools[data-no-keys] .tool>svg{margin-inline-end:0}
   #workspace:not(.native-workspace,.android-workspace) #main-tools[data-icons-only] .tool{grid-template-rows:26px 12px}
 }
-#workspace #main-tools[data-icons-only] .tool:not(#creation-tools[data-open] .tool)>span{
-  position:absolute;width:1px;height:1px;clip-path:inset(50%);overflow:hidden
-}
 #workspace:is(.windows-workspace,.android-workspace) #main-tools[data-icons-only] .tool:not(#creation-tools[data-open] .tool),
 #workspace #main-tools[data-icons-only][data-no-keys] .tool:not(#creation-tools[data-open] .tool){grid-template-rows:auto}
 #workspace #main-tools[data-icons-only] .tool:not(#creation-tools[data-open] .tool)>.dock-key{grid-row:2}
@@ -4313,7 +4305,7 @@ html:not([data-board-mode=preview]) #workspace[data-zen]{
   display:flex;flex-direction:column;justify-content:center;align-items:center;gap:3px;padding:2px;border-radius:9px
 }
 #workspace[data-mode=lite] #main-tools .tool[data-omitted],
-#workspace[data-mode=lite] #main-tools .tool::after,#workspace[data-mode=lite] #ink-main-color{display:none!important}
+#workspace[data-mode=lite] #main-tools .tool::after{display:none!important}
 #workspace[data-mode=lite] #main-tools .tool>span{position:static;clip-path:none;overflow:visible;width:auto;height:auto;font-size:12px;line-height:15px}
 #workspace[data-mode=lite] #main-tools .tool>svg{width:20px;height:20px;margin:0}
 #workspace[data-mode=lite] #main-tools .dock-navigation{display:flex}

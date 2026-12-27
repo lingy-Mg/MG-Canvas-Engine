@@ -22,7 +22,7 @@ def walk_focus(page, strip_id, ids, output=None):
         edges=control.evaluate("""(e,id)=>{
           const strip=document.getElementById(id),rail=strip.getBoundingClientRect(),r=e.getBoundingClientRect();
           const l=rail.left+strip.clientLeft,t=rail.top+strip.clientTop;
-          const k=e.querySelector('kbd')?.getBoundingClientRect()??r;
+          const k=e.querySelector('kbd')?.getClientRects()[0]??r;
           return {start:Math.min(r.left,k.left)-l,end:l+strip.clientWidth-Math.max(r.right,k.right),
             top:Math.min(r.top,k.top)-t,bottom:t+strip.clientHeight-Math.max(r.bottom,k.bottom),
             outline:getComputedStyle(e).outlineStyle,width:r.width};
@@ -32,8 +32,14 @@ def walk_focus(page, strip_id, ids, output=None):
         if strip_id=="main-tools":
             hint=page.locator("#dock-hint")
             expect(hint).to_be_visible()
-            expect(hint).to_have_text(control.get_attribute("title"))
-            assert hint.evaluate("e=>{const r=e.getBoundingClientRect();return r.left>=0&&r.right<=innerWidth}")
+            name=control.locator(":scope > span").text_content()
+            if control.get_attribute("data-current-tool") or control.get_attribute("data-box-command"):
+                name=control.get_attribute("aria-label")
+            expect(hint.locator("strong")).to_have_text(name)
+            key=control.locator(".dock-key")
+            if key.count():
+                expect(hint.locator("kbd")).to_contain_text(key.text_content())
+            assert hint.evaluate("e=>{const r=e.getBoundingClientRect();return r.left>=0&&r.right<=innerWidth&&r.top>=0&&r.bottom<=innerHeight}")
         if output and (index==len(ids)-1 or index==2*len(ids)-2):
             rail=page.locator("#"+strip_id).bounding_box()
             page.screenshot(path=output/f"tab-{id}-390.png",
@@ -47,7 +53,7 @@ def check_touch(browser,preview):
     url="http://127.0.0.1/mg-touch-dock"
     p.route(url,lambda r:r.fulfill(path=preview,content_type="text/html; charset=utf-8"))
     p.goto(url)
-    p.locator("#status[data-workspace=ready]").wait_for()
+    p.locator("#status[data-workspace=ready]").wait_for(state="attached")
     cdp=ctx.new_cdp_session(p)
     def tap(control):
         box=control.bounding_box()
@@ -72,7 +78,7 @@ def check_touch(browser,preview):
 
 
 def check(browser, preview, output, narrow=False, apple=False):
-    width = 390 if narrow else 1002
+    width = 390 if narrow else 1280
     ctx = professional_context(browser, viewport={"width":width,"height":780},device_scale_factor=1,reduced_motion="reduce")
     if apple:
         ctx.add_init_script("""Object.defineProperty(navigator,'platform',{get:()=>'MacIntel'});
@@ -81,7 +87,7 @@ def check(browser, preview, output, narrow=False, apple=False):
     p.set_default_timeout(6500)
     p.on("dialog",lambda d:d.accept())
     p.goto(preview.as_uri())
-    p.locator("#status[data-workspace=ready]").wait_for()
+    p.locator("#status[data-workspace=ready]").wait_for(state="attached")
     doc={"schemaVersion":1,"id":"dock-qa","theme":"paper","order":[],"objects":{},"assets":{}}
     p.locator("#project-picker").set_input_files({"name":"dock.mgcanvas","mimeType":"application/json","buffer":json.dumps(doc).encode()})
     expect(p.locator("#status")).to_contain_text("项目已打开")
@@ -109,14 +115,25 @@ def check(browser, preview, output, narrow=False, apple=False):
         assert [len(group.locator("button.tool").all()) for group in groups.all()]==[2,12,2]
         expect(p.locator("#customize-dock")).to_be_visible(visible=not narrow)
         expect(p.locator("#table-picker")).to_be_visible(visible=not narrow)
+        expect(p.locator("#tool-table")).to_have_attribute("aria-controls","table-options")
         expect(p.locator("#tool-sticky")).to_have_attribute("aria-keyshortcuts","T")
         expect(redo).to_have_attribute("aria-keyshortcuts","Meta+Shift+Z" if apple else "Control+Y Control+Shift+Z")
-        expect(redo).to_have_attribute("title","重做（⇧⌘Z）" if apple else "重做（Ctrl+Y 或 Ctrl+Shift+Z）")
+        expect(redo).to_have_attribute("data-dock-hint","重做（⇧⌘Z）" if apple else "重做（Ctrl+Y 或 Ctrl+Shift+Z）")
+        hand=p.locator("#tool-hand")
+        hand.hover()
+        hint=p.locator("#dock-hint")
+        expect(hint).to_be_visible(timeout=750)
+        expect(hint).to_contain_text("平移")
+        expect(hint).to_contain_text("H")
+        p.mouse.move(1,1)
+        expect(hint).to_be_hidden()
         if narrow:
             p.locator("#toggle-creation").click()
             expect(p.locator("#customize-compact-dock")).to_be_visible()
-        for id,name in (("tool-shapes","图形"),("tool-image","图片"),("redo","重做")):
+        for id,name in (("tool-shapes","图形"),("tool-image","图片"),("tool-table","工具箱")):
             expect(p.locator("#"+id)).to_have_accessible_name(name)
+        if redo.is_visible():
+            expect(redo).to_have_accessible_name("重做")
         if narrow:
             p.locator("#toggle-creation").click()
         for id in ("tool-table","tool-document","tool-path","tool-image","shape-triangle","shape-decision"):
@@ -161,8 +178,10 @@ def check(browser, preview, output, narrow=False, apple=False):
         for id in ("shape-process","shape-line"):
             item=p.locator("#"+id)
             item.scroll_into_view_if_needed()
+            # The desktop shape palette places the key beside the caption.
             assert item.evaluate("""e=>{const r=e.getBoundingClientRect(),l=e.querySelector('span').getBoundingClientRect(),
-                k=e.querySelector('kbd').getBoundingClientRect();return r.height>=44&&l.bottom<=k.top+1&&k.right<=r.right}""")
+                k=e.querySelector('kbd').getBoundingClientRect();
+                return r.height>=32&&l.right<=k.left&&k.width>0&&k.right<=r.right&&k.top>=r.top&&k.bottom<=r.bottom}""")
         if not narrow and not apple:
             set_workspace_theme(p, "light")
             p.locator("#shape-process").hover()
@@ -234,9 +253,9 @@ def check(browser, preview, output, narrow=False, apple=False):
               const box=e=>{const b=e.getBoundingClientRect();return {x:b.x,y:b.y,w:b.width,h:b.height};};
               const rows=Array.from(dock.querySelectorAll('button.tool')).filter(b=>b.getClientRects().length).map(b=>{
                 const hint=b.querySelector('kbd'), chip=b.querySelector('i');
-                const icon=b.querySelector('svg'), label=b.querySelector('span');
+                const icon=b.querySelector(':scope > svg.ui-icon.dock-symbol'), label=b.querySelector(':scope > span');
                 return {id:b.id,button:box(b),icon:box(icon),captionClip:getComputedStyle(label).clipPath,
-                  disabled:b.disabled,tip:b.title || (b.disabled && b.getAttribute("aria-label")),hint:hint&&box(hint),hintBorder:hint&&getComputedStyle(hint).borderTopWidth,
+                  disabled:b.disabled,tip:b.dataset.dockHint,title:b.title,keyVisible:!!hint?.getClientRects().length,
                   chip:chip&&box(chip)};
               });
               const upper=document.querySelector('#ink-tools');
@@ -247,31 +266,21 @@ def check(browser, preview, output, narrow=False, apple=False):
             assert rects["vertical"]==[0,0],(width,rects["vertical"])
             gap=rects["dock"]["y"]-rects["upper"]["y"]-rects["upper"]["h"]
             assert gap>=5,(theme,gap)
-            assert len({r["icon"]["y"] for r in rects["rows"] if r["id"]!="toggle-creation"})==1
             for row in rects["rows"]:
-                k,icon,b=row["hint"],row["icon"],row["button"]
+                icon,b=row["icon"],row["button"]
                 assert b["h"]>=44 and b["w"]>=44,(row["id"],b)
-                if row["id"]=="toggle-creation":
-                    assert narrow and icon["w"]==icon["h"]==17 and row["captionClip"]=="none"
-                    continue
-                size,clip=(26,"inset(50%)") if narrow else (20,"none")
-                assert icon["w"]==icon["h"]==size and row["captionClip"]==clip and row["tip"],row["id"]
-                if k:
-                    assert row["hintBorder"]=="0px"
-                    assert k["x"]>=b["x"]-1 and k["x"]+k["w"]<=b["x"]+b["w"]+1
-                    assert k["y"]>=icon["y"]+icon["h"]-1 and k["y"]+k["h"]<=b["y"]+b["h"]
-                    if narrow:
-                        assert abs((b["x"]+b["w"])-(k["x"]+k["w"])-5)<1
-                        assert abs((b["y"]+b["h"])-(k["y"]+k["h"])-4)<1
-                    else:
-                        assert abs((b["x"]+b["w"]/2)-(k["x"]+k["w"]/2))<1
+                assert icon["w"]==icon["h"]>=21 and row["captionClip"]=="inset(50%)",row
+                assert row["tip"] and not row["title"] and not row["keyVisible"],row
+                for pos,size in (("x","w"),("y","h")):
+                    assert abs(icon[pos]+icon[size]/2-b[pos]-b[size]/2)<=2,row
                 if row["chip"]:
-                    assert row["chip"]["x"]+row["chip"]["w"]<=b["x"]+b["w"]
-                    assert row["chip"]["y"]+row["chip"]["h"]<=k["y"]
+                    chip=row["chip"]
+                    assert chip["w"]>0 and chip["h"]>0 and b["x"]<=chip["x"] and b["y"]<=chip["y"],row
+                    assert chip["x"]+chip["w"]<=b["x"]+b["w"] and chip["y"]+chip["h"]<=b["y"]+b["h"],row
             if narrow:
                 widths=walk_focus(p,"main-tools",[row["id"] for row in rects["rows"] if not row["disabled"]],output if theme=="dark" else None)
-                print(theme,"390px Tab / Shift+Tab verified",len(widths),"buttons, redo fully visible",widths["redo"],"px",flush=True)
-                for id in ("tool-select","redo","ink-pen","ink-finger"):
+                print(theme,"390px Tab / Shift+Tab verified",len(widths),"buttons",flush=True)
+                for id in ("tool-select","toggle-creation","ink-pen","ink-finger"):
                     e=p.locator("#"+id)
                     e.scroll_into_view_if_needed()
                     assert e.evaluate("e=>{let r=e.getBoundingClientRect();return r.x>=0&&r.right<=innerWidth}")
@@ -304,7 +313,7 @@ def check(browser, preview, output, narrow=False, apple=False):
                         "e=>[e.scrollWidth-e.clientWidth,e.scrollHeight-e.clientHeight]")
                     assert vertical==0,(test_width,brush,vertical)
                     assert horizontal==0,(test_width,brush,horizontal)
-                    assert p.locator("#ink-main-color").is_visible()==(test_width>800 and brush!="eraser")
+                    assert p.locator("#ink-main-color").is_visible()==(p.locator("#tool-ink").is_visible() and brush!="eraser")
         print(width,"Mac legend" if apple else "Windows", "dock width",round(rects["dock"]["w"]),
               "scroll overshoot",rects["scroll"],"gap",gap,flush=True)
     finally:

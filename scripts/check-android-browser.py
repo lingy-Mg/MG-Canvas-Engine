@@ -1361,7 +1361,7 @@ def check(browser, width, height, pen_only=False, gestures=False, calendar=False
             visible_tools = dock.locator("button.tool:visible")
             expect(visible_tools).to_have_count(count)
             rail = dock.bounding_box()
-            assert rail["height"] == (64 if phone else 58 if page.viewport_size["width"] <= 900 else 60)
+            assert rail["height"] == (64 if phone else 56)
             for control in visible_tools.all():
                 bounds = control.bounding_box()
                 assert bounds["width"] >= 44 and bounds["height"] >= 44, (control, bounds)
@@ -1370,7 +1370,12 @@ def check(browser, width, height, pen_only=False, gestures=False, calendar=False
                     const {left,top,width,height}=button.getBoundingClientRect();
                     return button.contains(document.elementFromPoint(left+width/2,top+height/2));
                 }"""), control
-                assert control.locator("span").evaluate("label => label.getBoundingClientRect().height >= 12")
+                assert control.evaluate("""button => {
+                    const icon = button.querySelector(":scope > svg.ui-icon.dock-symbol");
+                    const label = button.querySelector(":scope > span");
+                    return icon && icon.getBoundingClientRect().width >= 21 && label?.textContent.trim() &&
+                        getComputedStyle(label).clipPath === "inset(50%)" && !button.querySelector("kbd")?.getClientRects().length;
+                }"""), control
 
         check_dock(default_tools)
         if not phone:

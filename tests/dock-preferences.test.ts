@@ -8,13 +8,18 @@ import {
 
 const tools=dockTools.map(tool=>tool.id);
 const creation=creationSections.flat(),ids=creation.map(tool=>tool.id);
-const defaults:DockSettings={hidden:[],order:[],layouts:[]};
+const defaults:DockSettings={hidden:["labels","keys"],order:[],layouts:[]};
 
-test("Android hides history by default and respects an explicitly saved layout",()=>{
-  assert.deepEqual(parseDockPreferences(null,true).hidden,["history"]);
-  assert.deepEqual(parseDockPreferences("bad",true).hidden,["history"]);
-  assert.deepEqual(parseDockPreferences('{"hidden":[]}',true).hidden,[]);
-  assert.deepEqual(parseDockPreferences(null).hidden,[]);
+test("new docks use icons only, Android hides history and explicit display choices survive reopening",()=>{
+  for(const android of [true,false]){
+    for(const raw of [null,"bad","[]",'["unknown"]','{"hidden":"labels"}','{"hidden":[null]}']){
+      assert.deepEqual(parseDockPreferences(raw,android).hidden,android?["history","labels","keys"]:["labels","keys"]);
+    }
+    for(const hidden of [[],["labels"],["keys"],["labels","keys"]]){
+      const saved={hidden,order:[],layouts:[{name:"常用",hidden,order:[]}]};
+      assert.deepEqual(parseDockPreferences(JSON.stringify(saved),android),saved);
+    }
+  }
 });
 
 test("dock groups cover each tool once and presets retain independent display options",()=>{
@@ -135,8 +140,8 @@ test("personal layouts trim names, keep the first duplicate and independently re
   ]}));
   assert.deepEqual(settings.layouts,[
     {name:"笔记",hidden:["connect","element-notes"],order:["image",...ids.slice(0,-1)]},
-    {name:longName,hidden:[],order:ids},
-    {name:"速写",hidden:[],order:[]},
+    {name:longName,hidden:defaults.hidden,order:ids},
+    {name:"速写",hidden:defaults.hidden,order:[]},
   ]);
   assert.ok(sameDockLayout(settings,settings.layouts[2]));
   assert.ok(!sameDockLayout(settings,settings.layouts[1]));

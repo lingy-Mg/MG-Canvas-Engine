@@ -331,7 +331,7 @@ def verify_element_notes(context, url):
     expect(tool).to_be_enabled()
     tool.hover()
     expect(hint).to_be_visible()
-    expect(hint).to_have_text("在画布上添加备注")
+    expect(hint).to_contain_text("在画布上添加备注")
     tool.click()
     expect(hint).to_be_hidden()
     expect(notes).to_be_hidden()
@@ -1426,6 +1426,7 @@ def verify_dock_layouts(page):
     image_at(0)
     keys = dialog.locator("[data-option=keys]")
     dialog.locator("[data-dock-tab=display]").click()
+    expect(keys).not_to_be_checked()
     keys.click()
     dialog.locator("[data-dock-tab=layouts]").click()
     dialog.locator('[data-edit-layout="图片速记"]').click()
@@ -1435,11 +1436,11 @@ def verify_dock_layouts(page):
     updated = dialog.locator('[data-layout="素材整理"]')
     expect(updated).to_have_attribute("aria-pressed", "true")
     dialog.get_by_role("button", name="恢复默认", exact=True).click()
-    expect(keys).to_be_checked()
+    expect(keys).not_to_be_checked()
     dialog.locator("[data-dock-tab=layouts]").click()
     updated.click()
     image_at(0)
-    expect(keys).not_to_be_checked()
+    expect(keys).to_be_checked()
     dialog.locator("[data-dock-tab=layouts]").click()
     dialog.locator('[data-edit-layout="素材整理"]').click()
     dialog.locator("[data-delete-layout]").click()
@@ -1519,8 +1520,11 @@ def verify_dock_customization(context, url):
     page.bring_to_front()
     opener.click()
     dialog.locator("[data-dock-tab=display]").click()
-    for name in ("shapes", "table", "hand", "keys", "labels", "history"):
+    for name in ("shapes", "table", "hand", "history"):
         expect(option(name)).to_be_checked()
+        option(name).click()
+    for name in ("keys", "labels"):
+        expect(option(name)).not_to_be_checked()
         option(name).click()
     expect(peer.locator("#tool-shapes")).to_be_visible()
     apply.click()
@@ -1537,9 +1541,11 @@ def verify_dock_customization(context, url):
     peer.close()
     page.reload()
     expect(dock.locator("#tool-select")).to_be_visible()
-    hidden = ("#tool-shapes", "#tool-table", "#table-picker", "#tool-hand", "#tool-select .dock-key", "#undo", "#redo")
+    hidden = ("#tool-shapes", "#tool-table", "#table-picker", "#tool-hand", "#undo", "#redo")
     for selector in hidden:
         expect(dock.locator(selector)).to_be_hidden()
+    expect(dock.locator("#tool-select .dock-key")).to_be_visible()
+    expect(dock.locator("#tool-select > span")).to_have_css("clip-path", "none")
 
     # A hidden command remains usable from the canvas until the tool exits.
     canvas = page.locator("#canvas")
@@ -1561,12 +1567,14 @@ def verify_dock_customization(context, url):
     page.locator("#desktop-settings-open").click()
     page.locator("#desktop-settings").get_by_role("searchbox").fill("工具栏")
     page.locator(".settings-field[data-setting=dock] button").click()
-    expect(option("labels")).not_to_be_checked()
+    expect(option("labels")).to_be_checked()
     dialog.get_by_role("button", name="恢复默认", exact=True).click()
     expect(preview).to_be_visible()
     apply.click()
     for selector in hidden:
         expect(dock.locator(selector)).to_be_visible()
+    expect(dock.locator("#tool-select .dock-key")).to_be_hidden()
+    expect(dock.locator("#tool-select > span")).to_have_css("clip-path", "inset(50%)")
 
     verify_dock_layouts(page)
 
@@ -2918,6 +2926,19 @@ def native_menu(page, action):
 
 
 def verify_dock_keys(page, strip, labels):
+    if strip == "main-tools":
+        # The main rail keeps shortcut bindings accessible without permanent keycaps.
+        keys = page.locator("#main-tools button.tool:visible > .dock-key")
+        expect(keys).to_have_text(labels)
+        for key in keys.all():
+            assert key.evaluate("""key => {
+                const button = key.closest("button");
+                return key.getAttribute("aria-hidden") === "true" &&
+                    button.getAttribute("aria-keyshortcuts").split(" ")[0] === key.textContent &&
+                    button.dataset.dockHint.includes(key.textContent) && !button.title;
+            }"""), (key.text_content(), page.viewport_size)
+        expect(page.locator("#main-tools button:not(#creation-tools[data-open] button) > .dock-key:visible")).to_have_count(0)
+        return
     keys = page.locator(f"#{strip} .dock-key:visible")
     expect(keys).to_have_text(labels)
     # A visible DOM node can still sit outside a scrolled toolbar or cover its icon or caption.
@@ -3100,7 +3121,8 @@ def verify_native_shell(page):
     page.locator("#tool-select").press("Enter")
     page.keyboard.press("Tab")
     expect(page.locator("#tool-hand")).to_be_focused()
-    expect(page.locator("#dock-hint")).to_have_text("平移（H）")
+    expect(page.locator("#dock-hint strong")).to_have_text("平移")
+    expect(page.locator("#dock-hint kbd")).to_have_text("H")
 
     reset.click()
     expect(ratio).to_have_text("100%")

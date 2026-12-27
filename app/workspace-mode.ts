@@ -16,7 +16,7 @@ export function rememberMode(mode:WorkspaceMode){
 }
 const order:DockLayout["order"]=["sticky","shapes","connect","mind","ink"];
 export const liteDock:DockLayout={
-  order,hidden:["hand","element-notes","keys",...creationSections.flat().map(tool=>tool.id).filter(id=>!order.includes(id))],
+  order,hidden:["hand","element-notes","labels","keys",...creationSections.flat().map(tool=>tool.id).filter(id=>!order.includes(id))],
 };
 const basicTools=new Set(["select","hand","multi","text","image",...liteDock.order]);
 const professional=new Set([

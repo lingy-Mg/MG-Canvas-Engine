@@ -6388,7 +6388,10 @@ function positionTableOptions(){
 }
 // The launcher follows the active tool even when its button is moved by a
 // workspace preset. Re-evaluate on membership and selection changes only.
-const syncToolboxSelection=()=>setPressed("tool-table",!!tableOptions.querySelector('button[aria-pressed="true"]'));
+function syncToolboxSelection(){
+  const active=tableOptions.querySelector('button[aria-pressed="true"]');
+  ui.patch("tool-table",{selected:!!active,"data-box-command":active?.id});
+}
 const toolboxSelection=new MutationObserver(syncToolboxSelection);
 toolboxSelection.observe(tableOptions,{childList:true,subtree:true,attributeFilter:["aria-pressed"]});
 syncToolboxSelection();

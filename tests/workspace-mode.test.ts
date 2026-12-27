@@ -25,6 +25,17 @@ test("workspace preference defaults to Lite and does not follow another live win
   assert.equal(rememberMode("pro"),false);
 });
 
+test("the Lite rail and the stock desktop and web rails start without labels or keycaps",t=>{
+  Object.assign(globalThis,{__DESKTOP_LAYOUT__:true});
+  t.after(()=>{Reflect.deleteProperty(globalThis,"__DESKTOP_LAYOUT__");});
+  assert(liteDock.hidden.includes("labels")&&liteDock.hidden.includes("keys"));
+  for(const platform of ["web","offline","desktop"] as const){
+    const ui=new WorkspaceUI(platform);
+    assert.equal(ui.desktop,platform!=="web");
+    assert.deepEqual(ui.dockPreferences.read().hidden,["labels","keys"]);
+  }
+});
+
 test("commands from the toolbar, custom shortcuts and overflow use the same mode",()=>{
   const ui=new WorkspaceUI(),actions:string[]=[];
   assert.deepEqual(liteDock.order,["sticky","shapes","connect","mind","ink"]);

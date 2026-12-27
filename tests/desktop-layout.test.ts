@@ -47,6 +47,8 @@ test("the seven zones contain one copy of each persistent control, and the movab
   assert.deepEqual(Object.keys(layout.zones),zoneIds);
   assert.equal(zoneIds.length,7);
   assert.equal(layout.edge,"bottom");
+  assert.equal(layout.labels,false);
+  assert.equal(layout.keys,false);
   assert.deepEqual(layout.panels,{components:"left",properties:"right",hideComponents:false,hideProperties:false});
   assert.deepEqual(layout.zones.topRight,["properties","fit","zoom-out","zoom-reset","zoom-in"]);
   assert.deepEqual(layout.zones.bottomLeft,["announcement","undo","redo"]);
@@ -141,6 +143,26 @@ test("old hidden arrays and ordered tool layouts migrate without writing, includ
   assert.equal(records.get(dockStorageKey),old);
   records.set(dockStorageKey,JSON.stringify({order:creationSections.flat().map(t=>t.id),layouts:[{name:"测试"}]}));
   assert.equal(readLayout().custom,false);
+});
+
+test("stock icon-only layouts skip projection, while saved display choices still project",async t=>{
+  const {records}=profile(t),stock=defaultLayout();
+  for(const old of [[],{},["labels","keys"],["unknown"],{hidden:false},{hidden:["labels","keys"]}]){
+    records.set(dockStorageKey,JSON.stringify(old));
+    assert.deepEqual(readLayout(),{layout:stock,custom:false,revision:0});
+  }
+  records.set(dockStorageKey,JSON.stringify({hidden:[]}));
+  assert.deepEqual(readLayout(),{layout:{...stock,labels:true,keys:true},custom:true,revision:0});
+  for(const layout of [stock,{...stock,labels:"false",keys:1},null,{}]){
+    records.set(layoutKey,JSON.stringify({version:1,revision:3,layout}));
+    assert.deepEqual(readLayout(),{layout:stock,custom:false,revision:3});
+  }
+  let revision=3;
+  for(const [labels,keys] of [[true,false],[false,true],[true,true],[false,false]]){
+    const layout={...stock,labels,keys};
+    assert.equal(await saveLayout(layout,revision),"ok");
+    assert.deepEqual(readLayout(),{layout,custom:labels||keys,revision:++revision});
+  }
 });
 
 test("an applied snapshot is isolated from later draft changes, reads only the active layout and blocks stale edits",async t=>{

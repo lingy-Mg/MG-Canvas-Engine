@@ -163,8 +163,14 @@ export function sameDockLayout(a:DockLayout,b:DockLayout):boolean{
 function isRecord(value:unknown):value is Record<string,unknown>{
   return value!==null&&typeof value==="object"&&!Array.isArray(value);
 }
-function parseLayout({hidden,order,toolbox}:Record<string,unknown>):DockLayout{
-  const layout:DockLayout={hidden:Array.isArray(hidden)?dockKeys.filter(key=>hidden.includes(key)):[],order:parseOrder(order)};
+export function parseDockLayout(value:unknown,android=false):DockLayout{
+  // In saved layouts an explicit empty hidden list means "show everything".
+  // Empty legacy arrays and damaged lists have no usable display preference.
+  const legacy=Array.isArray(value)?value.filter(id=>!["select","multi","undo","redo"].includes(id)):undefined;
+  const {hidden,order,toolbox}=isRecord(value)?value:{hidden:legacy};
+  const known=Array.isArray(hidden)?dockKeys.filter(key=>hidden.includes(key)):[];
+  const explicit=known.length>0||!legacy&&Array.isArray(hidden)&&hidden.length===0;
+  const layout:DockLayout={hidden:explicit?known:defaultDockLayout(android).hidden,order:parseOrder(order)};
   if(!Array.isArray(toolbox)){
     layout.order=layout.order.filter(id=>!toolboxTools.some(tool=>tool.id===id));
     return layout;
@@ -181,23 +187,20 @@ function parseLayout({hidden,order,toolbox}:Record<string,unknown>):DockLayout{
 
 export const dockStorageKey="mg-canvas:workspace-dock";
 export function defaultDockLayout(android:boolean):DockLayout{
-  return {hidden:android?["history"]:[],order:[]};
+  return {hidden:android?["history","labels","keys"]:["labels","keys"],order:[]};
 }
 export function parseDockPreferences(raw:string|null,android=false):DockSettings{
   let value:unknown;
   try{if(raw)value=JSON.parse(raw);}catch{/* Fall back to the platform defaults. */}
-  if(!isRecord(value)&&!Array.isArray(value))return {...defaultDockLayout(android),layouts:[]};
-  // Earlier versions stored just the array of hidden keys.
-  const data:Record<string,unknown>=isRecord(value)?value:{hidden:value.filter(id=>!["select","multi","undo","redo"].includes(id))};
   const layouts:SavedDockLayout[]=[],names=new Set<string>();
-  if(Array.isArray(data.layouts))for(const item of data.layouts){
+  if(isRecord(value)&&Array.isArray(value.layouts))for(const item of value.layouts){
     if(!isRecord(item)||typeof item.name!=="string")continue;
     const name=item.name.trim();
     if(!name||names.has(name))continue;
     names.add(name);
-    layouts.push({name,...parseLayout(item)});
+    layouts.push({name,...parseDockLayout(item,android)});
   }
-  return {...parseLayout(data),layouts};
+  return {...parseDockLayout(value,android),layouts};
 }
 export function loadDockPreferences(android=false):DockSettings{
   try{return parseDockPreferences(window.localStorage.getItem(dockStorageKey),android);}

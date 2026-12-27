@@ -49,6 +49,9 @@ def check_lite(page):
         .map(el=>el.id.slice(5))""") == ["select", "sticky", "shapes", "connect", "mind", "ink"]
     for button in tools.all():
         expect(button).to_be_in_viewport(ratio=1)
+        expect(button.locator(":scope > svg.ui-icon.dock-symbol")).to_be_visible()
+        expect(button.locator(":scope > span")).to_have_css("clip-path", "inset(50%)")
+    expect(page.locator("#main-tools .dock-key:visible")).to_have_count(0)
 
 
 def chrome(page, mode):
@@ -107,13 +110,16 @@ def check_bottom_bar(browser):
                     })"""), width
                 if width in (924, 840, expanded):
                     checks.verify_dock_keys(page, "main-tools", ["V", "H", "R", "C", "M", "T", "P"])
-                    page.locator("#tool-table").click()
+                    toolbox = page.locator("#tool-table")
+                    toolbox.click()
+                    expect(toolbox).to_have_attribute("aria-expanded", "true")
                     menu = page.locator("#table-options")
                     expect(menu).to_be_in_viewport(ratio=1)
                     box = menu.bounding_box()
                     assert box["y"] + box["height"] < rail["y"]
                     page.keyboard.press("Escape")
                     expect(menu).to_be_hidden()
+                    expect(toolbox).to_have_attribute("aria-expanded", "false")
             page.locator("#tool-shapes").focus()
             page.set_viewport_size({"width": expanded - 1, "height": 779})
             expect(more).to_be_focused()
@@ -121,6 +127,67 @@ def check_bottom_bar(browser):
             expect(page.locator("#tool-shapes")).to_be_focused()
             page.keyboard.press("Escape")
             expect(more).to_be_focused()
+
+
+def check_dock_interactions(browser):
+    with professional_context(browser, has_touch=True, offline=True, reduced_motion="reduce",
+                              viewport={"width": 1280, "height": 720}) as context:
+        page = context.new_page()
+        page.goto(checks.preview_file().as_uri())
+        select, hand, more, hint = (page.locator("#" + name) for name in
+                                    ("tool-select", "tool-hand", "toggle-creation", "dock-hint"))
+        select.press("ArrowRight")
+        expect(hand).to_be_focused()
+        expect(hint.locator("kbd")).to_have_text("H")
+        expect(select).to_have_attribute("aria-pressed", "true")
+        hand.press("End")
+        expect(page.locator("#customize-dock")).to_be_focused()
+        page.keyboard.press("ArrowLeft")
+        expect(page.locator("#tool-image")).to_be_focused()  # skip disabled notes
+        page.keyboard.press("Home")
+        expect(select).to_be_focused()
+        page.keyboard.press("Escape")
+        expect(hint).to_be_hidden()
+        # A real touch sequence produces a compatibility click after pointerup.
+        # Holding a tool must not activate it. The next short tap still should.
+        cdp = context.new_cdp_session(page)
+        box = hand.bounding_box()
+        point = {"x": box["x"] + box["width"] / 2, "y": box["y"] + box["height"] / 2}
+        cdp.send("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [point]})
+        expect(hint.locator("strong")).to_be_visible()
+        expect(hint.locator("strong")).to_have_text("平移")
+        cdp.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+        expect(hint).to_be_hidden()
+        expect(select).to_have_attribute("aria-pressed", "true")
+        hand.tap()
+        expect(hand).to_have_attribute("aria-pressed", "true")
+        select.tap()
+        page.locator("#tool-table").press("ArrowUp")
+        expect(page.locator("#place-table")).to_be_focused()
+        page.locator("#tool-calendar").click()
+        expect(page.locator("#tool-table use")).to_have_attribute("href", "#dock-calendar")
+        page.set_viewport_size({"width": 390, "height": 720})
+        expect(more.locator("use")).to_have_attribute("href", "#dock-calendar")
+        expect(more).to_have_accessible_name("更多 · 日历")
+        more.press("ArrowUp")
+        expect(page.locator("#tool-shapes")).to_be_focused()
+        page.keyboard.press("ArrowDown")
+        expect(page.locator("#tool-document")).to_be_focused()
+        page.keyboard.press("ArrowRight")
+        page.keyboard.press("ArrowRight")
+        expect(page.locator("#tool-table")).to_be_focused()
+        page.keyboard.press("ArrowUp")
+        expect(page.locator("#tool-mind")).to_be_focused()
+        page.keyboard.press("Escape")
+        expect(more).to_be_focused()
+        page.locator("#canvas").press("p")
+        expect(more.locator("use")).to_have_attribute("href", "#glyph-ink-pen")
+        page.locator("#ink-brush").click()
+        expect(more.locator("use")).to_have_attribute("href", "#glyph-ink-brush")
+        page.locator("#canvas").press("Escape")
+        expect(more.locator("use")).to_have_attribute("href", "#dock-more")
+        page.set_viewport_size({"width": 1280, "height": 720})
+        expect(page.locator("#tool-table use")).to_have_attribute("href", "#dock-toolbox")
 
 
 def check_switch(page, desktop):
@@ -967,6 +1034,7 @@ if __name__ == "__main__":
         browser = playwright.chromium.launch(channel="chrome", headless=True)
         if "--desktop" not in sys.argv:
             check_bottom_bar(browser)
+            check_dock_interactions(browser)
             check_sounds(browser)
             check_ink_sounds(browser)
         run(browser, "--desktop" in sys.argv)

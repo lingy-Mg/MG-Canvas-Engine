@@ -86,6 +86,10 @@ def check(browser, url):
         switch(page, "en")
         expect(page.locator("#tool-shapes")).to_contain_text("Shapes")
         expect(page.locator("#tool-mind")).to_contain_text("Mind map")
+        page.locator("#tool-mind").hover()
+        expect(page.locator("#dock-hint strong")).to_have_text("Mind map")
+        expect(page.locator("#dock-hint kbd")).to_have_text("M")
+        page.mouse.move(1, 1)
         expect(page.locator("#project-title")).to_have_text(title)
         after = read(page)
         for key in ["revision", "objects", "selection", "canUndo", "canRedo"]:

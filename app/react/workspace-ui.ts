@@ -4,7 +4,7 @@ import type {SettingsPage} from "../settings-catalog.ts";
 import type {CanvasBackground} from "../../platform/theme.ts";
 import {loadPressureSettings} from "../ink-pressure.ts";
 import {loadLatexSettings} from "../latex.ts";
-import {loadDockPreferences,type DockSettings} from "../dock-preferences.ts";
+import {defaultDockLayout,loadDockPreferences,type DockSettings} from "../dock-preferences.ts";
 import {liteCommand,readMode} from "../workspace-mode.ts";
 import type {ShortcutPlatform} from "../shortcut-commands.ts";
 import type {FrameMeterView} from "../frame-meter.ts";
@@ -101,7 +101,7 @@ export class WorkspaceUI {
     this.phone=new ViewState(!!this.phoneView?.matches);
     this.desktop=(platform==="desktop"||this.offline)&&typeof __DESKTOP_LAYOUT__!=="undefined"&&__DESKTOP_LAYOUT__;
     // Windows loads the active workspace snapshot separately from the preset library.
-    this.dockPreferences=new ViewState<DockSettings>(this.desktop?{hidden:[],order:[],layouts:[]}:loadDockPreferences(this.android));
+    this.dockPreferences=new ViewState<DockSettings>(this.desktop?{...defaultDockLayout(false),layouts:[]}:loadDockPreferences(this.android));
   }
   readonly androidBoards=new ViewState<readonly import("../../platform/android-boards.ts").AndroidBoard[]>([]);
   readonly shareButton=new ViewState<{caption:string;active?:boolean;panel?:ReactNode}>({caption:tr("共享")});

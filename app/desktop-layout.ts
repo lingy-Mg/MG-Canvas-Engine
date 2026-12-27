@@ -1,6 +1,6 @@
 import {isTauri} from "@tauri-apps/api/core";
 import {englishMode,tr} from "./i18n.ts";
-import {commandOf,dockBox,dockStorageKey,dockTools,loadDockPreferences,parseDockPreferences,primaryTools,toolboxTools,type DockLayout} from "./dock-preferences.ts";
+import {commandOf,dockBox,dockStorageKey,dockTools,loadDockPreferences,parseDockLayout,primaryTools,toolboxTools,type DockLayout} from "./dock-preferences.ts";
 import {canBox,defaultToolbox} from "./toolbox.ts";
 import {geometryArrangeGroups,layerArrangeGroup,type DesktopMenuCommand} from "./desktop-menus.ts";
 
@@ -97,7 +97,7 @@ export function defaultLayout():DesktopLayout{
     toolbox:[...defaultToolbox],
     hidden:touch?[]:["tool-multi"],edge:"bottom",
     panels:{components:"left",properties:"right",hideComponents:false,hideProperties:false},
-    labels:true,keys:true,
+    labels:false,keys:false,
   };
 }
 
@@ -107,22 +107,23 @@ function record(value:unknown):value is Record<string,unknown>{
 function parse(raw:string|null):unknown{
   if(raw)try{return JSON.parse(raw);}catch{/* An unreadable record must not strand the settings button. */}
 }
+function isCustom(layout:DesktopLayout){
+  return JSON.stringify(layout)!==JSON.stringify(defaultLayout());
+}
 
 // Use only the active legacy selection. Named presets share its old JSON envelope
 // but are not validated, converted, or written until the layout editor needs them.
 function migrate(old:unknown):LayoutSnapshot{
   const layout=defaultLayout();
   if(!old)return {layout,custom:false,revision:0};
-  const hiddenCount=layout.hidden.length;
-  const hidden=Array.isArray(old)?old:record(old)&&Array.isArray(old.hidden)?old.hidden:[];
+  const prefs=parseDockLayout(old),{hidden}=prefs;
   if(hidden.includes("hand"))layout.hidden.push("tool-hand");
   if(hidden.includes("history"))layout.hidden.push("undo","redo");
   for(const {id} of dockTools)if(hidden.includes(id))layout.hidden.push("tool-"+id);
   layout.labels=!hidden.includes("labels");
   layout.keys=!hidden.includes("keys");
-  let custom=layout.hidden.length!==hiddenCount||!layout.labels||!layout.keys;
   if(record(old)){
-    const prefs=parseDockPreferences(JSON.stringify(old)),box=dockBox(prefs);
+    const box=dockBox(prefs);
     const ids=primaryTools(prefs).map(commandOf);
     const row=layout.zones.center;
     row.splice(row.indexOf("tool-"+dockTools[0].id),dockTools.length-1,...ids);
@@ -135,9 +136,8 @@ function migrate(old:unknown):LayoutSnapshot{
       const key=id==="select"||id==="multi"?"tool-"+id:id;
       if(!layout.hidden.includes(key))layout.hidden.push(key);
     }
-    custom=JSON.stringify(layout)!==JSON.stringify(defaultLayout());
   }
-  return {layout,custom,revision:0};
+  return {layout,custom:isCustom(layout),revision:0};
 }
 
 function repair(raw:unknown):DesktopLayout{
@@ -189,8 +189,8 @@ function repair(raw:unknown):DesktopLayout{
     result.panels.hideComponents=raw.panels.hideComponents===true;
     result.panels.hideProperties=raw.panels.hideProperties===true;
   }
-  result.labels=raw.labels!==false;
-  result.keys=raw.keys!==false;
+  result.labels=raw.labels===true;
+  result.keys=raw.keys===true;
   return result;
 }
 
@@ -205,8 +205,8 @@ export function readLayout(legacy?:DockLayout):LayoutSnapshot{
   try{
     const store=window.localStorage,saved=current(store,layoutKey);
     if(saved.version===1){
-      const custom=saved.layout!==null;
-      return {layout:custom?repair(saved.layout):defaultLayout(),revision:revision(saved.revision),custom};
+      const layout=repair(saved.layout);
+      return {layout,revision:revision(saved.revision),custom:saved.layout!==null&&isCustom(layout)};
     }
     return migrate(legacy??parse(store.getItem(dockStorageKey)));
   }catch{return migrate(legacy);}
@@ -217,7 +217,7 @@ export async function saveLayout(layout:DesktopLayout,expectedRevision:number):P
     const snapshot=repair(layout);
     // A reset still supersedes older revisions and legacy preferences. A small
     // tombstone also lets the next launch use the stock controls without projection.
-    const active=JSON.stringify(snapshot)===JSON.stringify(defaultLayout())?null:snapshot;
+    const active=isCustom(snapshot)?snapshot:null;
     return await window.navigator.locks.request<"ok"|"conflict"|"error">(layoutKey,()=>{
       const store=window.localStorage,saved=current(store,layoutKey);
       // A downgrade must never replace data it does not understand.

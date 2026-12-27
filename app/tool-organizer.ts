@@ -17,7 +17,9 @@ function el<K extends keyof HTMLElementTagNameMap>(tag:K,cls:string,text=""){
 function glyph(name:string){
   const ns="http://www.w3.org/2000/svg",svg=document.createElementNS(ns,"svg"),use=document.createElementNS(ns,"use");
   svg.setAttribute("viewBox","0 0 24 24");svg.setAttribute("aria-hidden","true");svg.classList.add("ui-icon");
-  use.setAttribute("href","#glyph-"+name);svg.append(use);return svg;
+  const symbol=document.getElementById("dock-"+name);
+  use.setAttribute("href",symbol instanceof SVGSymbolElement?"#"+symbol.id:"#glyph-"+name);
+  svg.append(use);return svg;
 }
 
 // Shared by the lazy Windows workspace editor and the web/Android dialog.

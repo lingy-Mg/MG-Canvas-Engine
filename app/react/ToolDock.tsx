@@ -1,6 +1,6 @@
 import {defaultToolbox,sameOrder} from "../toolbox.ts";
 import {autoPopup} from "../popovers.ts";
-import {language,tr} from "../i18n.ts";
+import {tr} from "../i18n.ts";
 import {useLayoutEffect,useRef,useState} from "react";
 import {createPortal} from "react-dom";
 import {allCreationTools,commandOf,creationSections,dockBox,dockCommands,isDockHidden,primaryTools,phoneTools,toolboxTools} from "../dock-preferences.ts";
@@ -11,6 +11,72 @@ import {DockRail,InkSwatches,PaperSwatches,useActiveDock} from "./DockPalettes.t
 import {defaultPenColor,inkButtons,inkOptions} from "../ink-toolbar.ts";
 import {gridColumnChoices} from "../mind-structure-options.ts";
 import {HeaderGlyph} from "./HeaderCanvasActions.tsx";
+
+function DockSymbol({name}:{name:string}){
+  const shared=name==="undo"||name==="redo"||name==="plus"||name==="ink-pen";
+  return <svg className="ui-icon dock-symbol" aria-hidden="true" viewBox="0 0 24 24">
+    <use href={(shared?"#glyph-":"#dock-")+name}/>
+  </svg>;
+}
+
+// Mirrors have no command IDs of their own. The original controls keep their
+// subscriptions when a phone shortcut or the collapsed rail represents them.
+function InkMirror(){
+  const ui=useWorkspace(),tip=useView(ui.control("ink-main-icon")),chip=useView(ui.control("ink-main-color"));
+  return <><svg className="ui-icon dock-symbol" aria-hidden="true" viewBox="0 0 24 24">
+    <use href={tip.href??"#glyph-ink-pen"}/>
+  </svg><i className="ink-mirror" aria-hidden="true" hidden={chip.hidden} style={chip.style}/></>;
+}
+
+function MirroredSymbol({icon}:{icon:string}){
+  return icon==="ink-pen"?<InkMirror/>:<DockSymbol name={icon}/>;
+}
+
+function ToolboxLauncher({omitted,label,title}:{omitted:boolean;label:string;title:string}){
+  const state=useView(useWorkspace().control("tool-table"));
+  const current=dockCommands.find(item=>item.id===state["data-box-command"]);
+  const name=current?label+" · "+current.label:label;
+  return <div className="table-tool-group">
+    <Control as="button" dock id="tool-table" type="button" className="tool" data-omitted={omitted||undefined}
+      aria-controls="table-options" popoverTarget="table-options" aria-expanded={false} aria-pressed={false}
+      title={current?name:title} aria-label={name}>
+      <MirroredSymbol icon={current?.icon??"toolbox"}/><span>{label}</span>
+    </Control>
+    <button type="button" id="table-picker" popoverTarget="table-options" tabIndex={-1} aria-label={title} data-dock-hint={title}>
+      <svg aria-hidden="true" viewBox="0 0 16 16"><path d="m4 10 4-4 4 4"/></svg>
+    </button>
+  </div>;
+}
+
+function CreationToggle({empty,phone,label}:{empty:boolean;phone:boolean;label:string}){
+  const ui=useWorkspace(),mode=useView(ui.mode),host=useRef<HTMLSpanElement>(null);
+  const [active,setActive]=useState<string>();
+  useLayoutEffect(()=>{
+    const rail=host.current?.closest("#main-tools"),workspace=rail?.closest("#workspace");
+    if(!rail||!workspace||mode==="lite")return;
+    // Keep the launcher informative only when the selected command is folded
+    // away. A visible phone shortcut already carries its own active state.
+    function update(){
+      const compact=workspace!.hasAttribute("data-compact-tools")||workspace!.hasAttribute("data-phone");
+      const current=compact&&!rail!.querySelector('.phone-quick-tools [aria-pressed=true]')?
+        rail!.querySelector('#creation-tools .tool[aria-pressed=true]'):null;
+      setActive(current?.getAttribute("data-box-command")??current?.id);
+    }
+    const observer=new MutationObserver(update);
+    observer.observe(workspace,{attributeFilter:["data-compact-tools","data-phone"]});
+    observer.observe(rail,{subtree:true,attributeFilter:["aria-pressed","data-box-command"],childList:true});
+    update();
+    return ()=>observer.disconnect();
+  },[mode]);
+  const tool=active?dockCommands.find(t=>t.id===active):undefined;
+  const name=empty?tr("自定义"):phone?tr("添加"):label;
+  return <Control as="button" dock id="toggle-creation" className="tool" type="button" aria-expanded={empty?undefined:false}
+    aria-controls={empty?undefined:"creation-tools"} aria-haspopup={empty?"dialog":undefined} data-current-tool={active}
+    aria-label={tool?name+" · "+tool.label:name} title={empty?tr("自定义底部工具栏"):tool?name+" · "+tool.label:label}>
+    <MirroredSymbol icon={empty?"sliders":tool?tool.icon:phone?"plus":"more"}/>
+    <span ref={host}>{name}</span>
+  </Control>;
+}
 
 function ToolboxArt({id}:{id:string}){
   switch(id){
@@ -53,10 +119,10 @@ function ToolboxItem({tool,omitted,lite}:{tool:typeof toolboxTools[number];omitt
   const {command,label,icon,title}=tool;
   // The layout manager needs the same button across mode switches.
   // Lite never opens the toolbox, so defer its artwork and labels.
-  if(lite)return <Control as="button" id={command} className="tool toolbox-item" type="button" aria-label={label} title={title}/>;
-  return <Control as="button" id={command} data-omitted={omitted||undefined} className="tool toolbox-item" type="button" aria-label={command==="board-gantt"||command==="place-task-gantt"?title:label} title={title}
+  if(lite)return <Control as="button" dock id={command} className="tool toolbox-item" type="button" aria-label={label} title={title}/>;
+  return <Control as="button" dock id={command} data-omitted={omitted||undefined} className="tool toolbox-item" type="button" aria-label={command==="board-gantt"||command==="place-task-gantt"?title:label} title={title}
     aria-controls={"controls" in tool?tool.controls:undefined} aria-expanded={command==="tool-stickers"?false:undefined}>
-    <HeaderGlyph name={icon}/><span>{label}</span>
+    <DockSymbol name={icon}/><span>{label}</span>
     <ToolboxArt id={command}/>{command!=="board-gantt"&&command!=="place-task-gantt"&&<strong>{label}</strong>}<small>{title}</small>
   </Control>;
 }
@@ -69,8 +135,8 @@ function Toolbox(){
     const tool=allCreationTools.find(t=>commandOf(t)===id);
     if(tool)return <CreationButton key={id} tool={tool} omitted={false}/>;
     const action=dockCommands.find(t=>t.id===id);
-    return action&&<Control as="button" id={id} key={id} type="button" className="tool" title={action.label}>
-      <HeaderGlyph name={action.icon}/><span>{action.label}</span>
+    return action&&<Control as="button" dock id={id} key={id} type="button" className="tool" title={action.label}>
+      <DockSymbol name={action.icon}/><span>{action.label}</span>
     </Control>;
   }
   return <div id="table-options" {...autoPopup} role="group" aria-label={tr("工具箱")} tabIndex={-1}
@@ -85,40 +151,29 @@ function CustomizeDock({compact=false}:{compact?:boolean}){
   const ui=useWorkspace();
   const label=ui.desktop?tr("自定义界面"):tr("自定义底部工具栏");
   return <button type="button" className="tool" id={compact?"customize-compact-dock":"customize-dock"}
-    aria-haspopup={ui.desktop?undefined:"dialog"} aria-label={label} title={label}
+    aria-haspopup={ui.desktop?undefined:"dialog"} aria-label={label} data-dock-hint={label}
     onClick={event=>{
       // The compact menu closes when the dialog opens. Restore focus to its lasting trigger.
       if(compact)event.currentTarget.closest("#main-tools")?.querySelector<HTMLElement>("#toggle-creation")?.focus({preventScroll:true});
       ui.customizeInterface();
     }}>
-    <HeaderGlyph name="sliders"/><span>{tr("自定义")}</span>
+    <DockSymbol name="sliders"/><span>{tr("自定义")}</span>
   </button>;
 }
 
-const shortEnglishLabels:Partial<Record<typeof allCreationTools[number]["id"],string>>={
-  sticky:"Note",shapes:"Shape",mind:"Mind",connect:"Link",
-};
 function CreationButton({tool,omitted}:{tool:typeof allCreationTools[number];omitted:boolean}){
   const {id,label,icon,title}=tool;
   const lite=useView(useWorkspace().mode)==="lite";
   if("command" in tool)return <ToolboxItem tool={tool} omitted={omitted} lite={lite}/>;
-  const shortLabel=lite&&language()==="en"?shortEnglishLabels[id]:undefined;
-  const button=<Control as="button" id={"tool-"+id} type="button" className="tool" title={title}
+  if(id==="table")return <ToolboxLauncher omitted={omitted} label={label} title={title}/>;
+  return <Control as="button" dock id={"tool-"+id} type="button" className="tool" title={title}
     data-omitted={omitted||undefined} aria-controls={"controls" in tool?tool.controls:undefined}
-    popoverTarget={id==="table"?"table-options":undefined}
-    aria-expanded={id==="shapes"||id==="table"?false:undefined} aria-pressed={id==="image"||id==="interactions"?undefined:false}>
+    aria-expanded={id==="shapes"?false:undefined} aria-pressed={id==="image"||id==="interactions"?undefined:false}>
     {id==="ink"?<>
-      <svg aria-hidden="true" viewBox="0 0 24 24"><Control as="use" id="ink-main-icon" href="#glyph-ink-pen"/></svg>
+      <svg className="ui-icon dock-symbol" aria-hidden="true" viewBox="0 0 24 24"><Control as="use" id="ink-main-icon" href="#glyph-ink-pen"/></svg>
       {lite?<span>{tr("画笔")}</span>:<Control as="span" id="ink-main-label">{tr("手写")}</Control>}<Control as="i" id="ink-main-color" aria-hidden="true"/>
-    </>:<><HeaderGlyph name={icon}/><span>{shortLabel??(lite&&id==="connect"?tr("连线"):label)}</span></>}
+    </>:<><DockSymbol name={icon}/><span>{lite&&id==="connect"?tr("连线"):label}</span></>}
   </Control>;
-  if(id!=="table")return button;
-  return <div className="table-tool-group">
-    {button}
-    <button type="button" id="table-picker" popoverTarget="table-options" tabIndex={-1} aria-label={title} title={title}>
-      <svg aria-hidden="true" viewBox="0 0 16 16"><path d="m4 10 4-4 4 4"/></svg>
-    </button>
-  </div>;
 }
 
 function CreationTools(){
@@ -141,11 +196,14 @@ function CreationTools(){
 
 function PhoneQuickTool({tool}:{tool:typeof allCreationTools[number]}){
   const ui=useWorkspace(),command=commandOf(tool),state=useView(ui.control(command));
-  return <button id={"phone-"+tool.id} type="button" className="tool" title={tool.label} disabled={state.disabled}
+  const current=dockCommands.find(item=>item.id===state["data-box-command"]);
+  const name=current?tool.label+" · "+current.label:undefined;
+  return <button id={"phone-"+tool.id} type="button" className="tool" aria-label={name}
+    data-box-command={current?.id} data-dock-hint={name??state.title??tool.title} disabled={state.disabled}
     aria-pressed={state.selected??state["aria-pressed"]} aria-expanded={state["aria-expanded"]}
     aria-controls={"controls" in tool?tool.controls:undefined}
     onClick={event=>ui.dispatch(command,"click",event.nativeEvent)}>
-    <HeaderGlyph name={tool.icon}/><span>{tool.label}</span>
+    <MirroredSymbol icon={current?.icon??tool.icon}/><span>{tool.label}</span>
   </button>;
 }
 
@@ -312,36 +370,31 @@ export function ToolDock({phoneMenus=false}:{phoneMenus?:boolean}){
     </Control>
     <DockRail>
       <div className="dock-group dock-navigation" role="group" aria-label={tr("导航")}>
-        {(lite||outside("tool-select"))&&<Control as="button" id="tool-select" className="tool selected" type="button" title={lite?tr("按住右键拖动画布"):tr("选择")} aria-pressed="true">
-          <HeaderGlyph name="pointer"/>
+        {(lite||outside("tool-select"))&&<Control as="button" dock id="tool-select" className="tool selected" type="button" title={lite?tr("按住右键拖动画布"):tr("选择")} aria-pressed="true">
+          <DockSymbol name="pointer"/>
           <span>{tr("选择")}</span>
         </Control>}
-        {(lite&&phoneMenus||outside("tool-hand"))&&<Control as="button" id="tool-hand" className="tool" type="button" title={tr("平移")} aria-pressed="false">
-          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M8 13V6a1.5 1.5 0 0 1 3 0v4-5a1.5 1.5 0 0 1 3 0v5-3a1.5 1.5 0 0 1 3 0v4-2a1.5 1.5 0 0 1 3 0v5a6 6 0 0 1-6 6h-1a5 5 0 0 1-4-2l-3-4a1.5 1.5 0 0 1 2-2.1l2 1.4"/></svg>
+        {(lite&&phoneMenus||outside("tool-hand"))&&<Control as="button" dock id="tool-hand" className="tool" type="button" title={tr("平移")} aria-pressed="false">
+          <DockSymbol name="hand"/>
           <span>{tr("平移")}</span>
         </Control>}
       </div>
-      {outside("tool-multi")&&<Control as="button" id="tool-multi" className="tool" type="button" aria-pressed="false" title={tr("多选")}>
-        <HeaderGlyph name="select"/><span>{tr("多选")}</span>
+      {outside("tool-multi")&&<Control as="button" dock id="tool-multi" className="tool" type="button" aria-pressed="false" title={tr("多选")}>
+        <DockSymbol name="select"/><span>{tr("多选")}</span>
       </Control>}
       {phoneMenus&&<PhoneQuickTools/>}
-      <Control as="button" id="toggle-creation" className="tool" type="button" aria-expanded={empty?undefined:false}
-        aria-controls={empty?undefined:"creation-tools"} aria-haspopup={empty?"dialog":undefined} title={empty?tr("自定义底部工具栏"):creationLabel}>
-        {empty?<HeaderGlyph name="sliders"/>:phone?<HeaderGlyph name="plus"/>:
-          <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.4"/><rect x="14" y="3" width="7" height="7" rx="1.4"/><rect x="3" y="14" width="7" height="7" rx="1.4"/><path d="M17.5 14v7m-3.5-3.5h7"/></svg>}
-        <span>{empty?tr("自定义"):phone?tr("添加"):creationLabel}</span>
-      </Control>
+      <CreationToggle empty={empty} phone={phone} label={creationLabel}/>
       <CreationTools/>
-      {outside("tool-element-notes")&&<Control as="button" id="tool-element-notes" className="tool" type="button" disabled aria-controls="element-note-editor">
-        <HeaderGlyph name="note"/><span>{tr("备注")}</span>
+      {outside("tool-element-notes")&&<Control as="button" dock id="tool-element-notes" className="tool" type="button" disabled aria-controls="element-note-editor">
+        <DockSymbol name="note"/><span>{tr("备注")}</span>
       </Control>}
       <div className="dock-group dock-history" role="group" aria-label={tr("编辑历史")} hidden={!outside("undo")&&!outside("redo")}>
-        {outside("undo")&&<Control as="button" id="undo" className="tool" type="button" title={tr("撤销")} disabled>
-          <HeaderGlyph name="undo"/>
+        {outside("undo")&&<Control as="button" dock id="undo" className="tool" type="button" title={tr("撤销")} disabled>
+          <DockSymbol name="undo"/>
           <span>{tr("撤销")}</span>
         </Control>}
-        {outside("redo")&&<Control as="button" id="redo" className="tool" type="button" title={tr("重做")} disabled>
-          <HeaderGlyph name="redo"/>
+        {outside("redo")&&<Control as="button" dock id="redo" className="tool" type="button" title={tr("重做")} disabled>
+          <DockSymbol name="redo"/>
           <span>{tr("重做")}</span>
         </Control>}
       </div>

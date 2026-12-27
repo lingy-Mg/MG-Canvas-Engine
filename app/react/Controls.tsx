@@ -28,9 +28,9 @@ function StripContents({hidden,children}:{hidden:boolean;children:ReactNode}){
   if(!mounted&&!hidden)setMounted(true);
   return mounted?children:null;
 }
-type Props=HTMLAttributes<HTMLElement>&{as?:ElementType;id:string;children?:ReactNode;deferChildren?:boolean;[name:string]:unknown};
+type Props=HTMLAttributes<HTMLElement>&{as?:ElementType;id:string;children?:ReactNode;deferChildren?:boolean;dock?:boolean;[name:string]:unknown};
 /** Session commands run from React events. Each control subscribes only to its own presentation. */
-export function Control({as:Tag="div",id,children,className,deferChildren,...initial}:Props){
+export function Control({as:Tag="div",id,children,className,deferChildren,dock,...initial}:Props){
   const ui=useWorkspace(),{caption,selected,shortcut,...state}=useView(ui.control(id));
   const binding=useShortcut(id,Tag==="button"&&shortcut!==false);
   const props:Record<string,unknown>={...initial,...state,id,className,...ui.controlEvents};
@@ -46,6 +46,7 @@ export function Control({as:Tag="div",id,children,className,deferChildren,...ini
   if(caption!==undefined){
     content=isTool?Children.map(children,child=>isValidElement<{children?:ReactNode}>(child)&&child.type==="span"?cloneElement(child,{},caption):child):caption;
   }
+  const detail=props.title??props["data-dock-hint"];
   if(Tag==="button"&&binding&&shortcut!==false){
     const span=Children.toArray(children).find(child=>isValidElement(child)&&child.type==="span") as ReactElement<{children?:ReactNode}>|undefined;
     const label=props.title??caption??props["aria-label"]??span?.props.children??children;
@@ -53,6 +54,14 @@ export function Control({as:Tag="div",id,children,className,deferChildren,...ini
     props["aria-keyshortcuts"]=binding.keys;
     if(isTool&&(binding.keycap.length<=5||!ui.shortcuts.read().changed(binding.id)))
       content=<>{content}<kbd className="dock-key" aria-hidden="true">{binding.keycap}</kbd></>;
+  }
+  if(dock){
+    // The rail supplies one tooltip for mouse, keyboard and touch. Leave the
+    // actual shortcut on the control even when its permanent keycap is off.
+    props["data-dock-hint"]=props.title??detail;
+    props["data-dock-detail"]=detail;
+    props["data-dock-key"]=binding?.label;
+    delete props.title;
   }
   return createElement(Tag,props,deferChildren?<StripContents hidden={!!props.hidden}>{content}</StripContents>:content);
 }
