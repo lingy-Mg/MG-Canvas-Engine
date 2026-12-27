@@ -1,0 +1,449 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>产品原型 · 图个明白交互草图</title>
+<style>
+*{box-sizing:border-box}
+:root{--line:#e5e4e1;--hint:#676662;--ink:#22221f;--soft:#ffebdd;--accent:#923500}
+body{margin:0;color:var(--ink);font:14px/1.5 system-ui,"Microsoft YaHei",sans-serif;background:#fff}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer;border:none;background:none;padding:0}
+button:disabled{cursor:default;opacity:.45}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid #b54200;outline-offset:2px}
+button:hover:not(:disabled){background:#f4f3f1}
+svg.icon{display:block;flex:none;width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+header,.row,header button,.center,.list button,.switcher,.frames,.tools,.caption{display:flex;align-items:center;gap:8px}
+header{height:60px;border-bottom:1px solid var(--line);padding:0 20px;gap:12px}
+header h1{font-size:16px;margin:0;white-space:nowrap}
+header small{color:var(--hint);border-left:1px solid #ddd;padding-left:12px}
+header button{min-height:36px;justify-content:center;padding:0 13px;border-radius:9px}
+.push{margin-left:auto}
+#run,#run:hover{background:#ff6000;color:#171614;font-weight:600;padding:0 16px}
+#run:hover{background:#ff792f}
+main{display:grid;grid-template-columns:222px minmax(0,1fr) 238px;height:calc(100dvh - 60px)}
+aside{overflow:auto;padding:0 16px 20px;scrollbar-width:thin}
+aside section{padding:18px 0}
+aside section+section{border-top:1px solid var(--line)}
+h2{font-size:14px;margin:0 0 14px}
+aside small,.hint,.caption{font-size:12px;color:var(--hint)}
+.frames{gap:5px}
+.frames button{flex:1;border:1px solid var(--line);height:72px;border-radius:9px;display:grid;place-items:center;align-content:center;gap:6px;font-size:12px}
+.frames svg.icon{width:26px;height:26px;stroke-width:1.5}
+.frames button[aria-pressed=true],.list button[aria-pressed=true]{background:var(--soft);color:var(--accent);border-color:#f59159;font-weight:600}
+.list button{width:100%;min-height:40px;border-radius:8px;text-align:left;padding:6px 10px}
+.list b{font-size:11px;font-weight:500;color:var(--hint);font-variant-numeric:tabular-nums}
+.list span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.list button[aria-pressed=true] b{color:inherit}
+.tools{flex-wrap:wrap;gap:6px}
+.tools button{display:flex;align-items:center;gap:5px;padding:7px 8px;border:1px solid var(--line);border-radius:8px;font-size:13px}
+.tools button[aria-pressed=true]{background:var(--soft);color:var(--accent);border-color:#f59159}
+.hint{margin:12px 0 0;line-height:1.75}
+#properties label{display:block;font-size:12px;color:var(--hint);margin:12px 0 5px}
+#properties input,#properties select{display:block;width:100%;font-size:13px;min-height:36px;background:#f8f8f7;border:1px solid var(--line);border-radius:7px;padding:6px 8px}
+.switcher{background:#f1f0ee;padding:3px;border-radius:9px;gap:3px}
+.switcher button{flex:1;padding:5px 4px;border-radius:6px;font-size:13px;min-height:31px}
+.switcher button[aria-pressed=true]{background:white;box-shadow:0 1px 4px #0002;font-weight:600}
+#colors{display:flex;gap:12px;padding:3px}
+#colors button{background:var(--swatch);height:24px;width:24px;border-radius:50%}
+#colors button[aria-pressed=true]{box-shadow:0 0 0 2px white,0 0 0 4px var(--swatch)}
+#canvas{min-width:0;min-height:0;display:flex;flex-direction:column;align-items:center;overflow:hidden;
+  background:radial-gradient(#d3d3d8 .85px, transparent 1px) center/21px 21px,#f5f5f6;
+  border-inline:1px solid var(--line)}
+.caption{padding:14px 10px;justify-content:center}
+.caption span,#note{background:#f5f5f6;padding:2px 8px;border-radius:6px}
+#space{flex:1;min-height:0;min-width:0;width:100%;display:grid;place-items:center;position:relative}
+#note{margin:14px 10px 18px;color:var(--hint);font-size:12px;text-align:center}
+#device{position:absolute;display:flex;flex-direction:column;overflow:hidden;background:#fff;border:1px solid #c5c7c9;
+  border-radius:13px;box-shadow:0 20px 40px -16px #16252833,0 3px 7px #1625280a;transform-origin:center}
+#bar{color:#454849;background:#e6eaef;font-size:13px;flex:none}
+.tabs{height:40px;padding:5px 16px 0;display:flex;align-items:center;gap:15px}
+.tab{background:white;border-radius:11px 11px 0 0;display:flex;align-items:center;gap:9px;padding:0 12px;width:220px;height:100%}
+.truncate{white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.dot{width:14px;height:14px;border-radius:4px;background:var(--tone);flex:none}
+.address{display:flex;align-items:center;gap:16px;padding:8px 16px;background:white;border-bottom:1px solid var(--line)}
+.url{min-width:0;flex:1;background:#f0f3f6;padding:5px 12px;border-radius:18px;display:flex;gap:8px;align-items:center}
+#bar .icon{width:17px;height:17px}
+#device.windows{border-radius:9px;box-shadow:0 18px 50px -10px #22344744}
+.titlebar{height:44px;display:flex;gap:10px;align-items:center;padding:0 17px;background:#eff2f6;border-bottom:1px solid #ddd}
+.titlebar.dark{background:#27292f;color:white;border-color:#444}
+.titlebar .icon{margin-left:18px}
+#device.phone{border:9px solid #1b1c1e;border-radius:47px;outline:2px solid #636363}
+#device.phone.classic{border-radius:35px;border-bottom-width:48px;border-top-width:34px}
+.status{height:40px;display:flex;align-items:center;gap:6px;background:white;color:#1d1e1f;font-weight:650;padding:0 23px}
+.island{position:absolute;width:93px;height:24px;top:7px;left:50%;transform:translateX(-50%);background:#131415;border-radius:20px}
+.classic .status{height:26px}
+#bottom{display:none}
+.phone #bottom{display:grid;place-items:center;height:24px;flex:none}
+.phone #bottom:before{content:"";background:#191a1c;width:112px;height:5px;border-radius:4px}
+.phone.classic #bottom{display:none}
+#screen{overflow:auto;min-height:0;flex:1;color:#182523;scrollbar-width:thin;scrollbar-color:#c9cdcb transparent;background:#fbfcfb;--pale:color-mix(in srgb,var(--tone) 9%,white)}
+.brand{display:flex;align-items:center;gap:10px;padding:15px 6%;border-bottom:1px solid #e9edeb;background:white;font-weight:700;font-size:18px}
+.logo{display:grid;place-items:center;width:30px;height:30px;background:var(--tone);color:white;border-radius:10px}
+.brand small{font-size:13px;font-weight:450;color:#5f6b66}
+.content{padding:28px 6% 30px}
+.step{color:var(--tone);font-size:12px;font-weight:650;letter-spacing:.08em}
+#screen h3{font-size:26px;line-height:1.3;margin:6px 0 22px;overflow-wrap:anywhere}
+.grid{display:grid;grid-template-columns:1fr 1.14fr;gap:32px;align-items:start}
+.card{background:white;border:1px solid #e1e6e3;border-radius:17px;overflow:hidden}
+.art{display:block;width:100%;height:168px;background:#d9e8dc}
+.room{padding:17px 18px}
+.room strong{font-size:18px}
+.muted{font-size:14px;color:#62716b;margin-top:5px}
+.date{margin:0 0 12px;font-size:16px;font-weight:600}
+.slots{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-bottom:15px}
+#screen button{min-height:42px;border:1px solid #d8dfdc;border-radius:9px;background:white;font-size:15px;padding:6px}
+#screen button:hover{border-color:var(--tone)}
+#screen button[aria-pressed=true]{border-color:var(--tone);color:var(--tone);background:var(--pale);font-weight:650}
+#screen .primary{background:var(--tone);border-color:var(--tone);color:white;font-weight:600;font-size:16px;padding:10px 16px;min-height:46px;flex:1;overflow-wrap:anywhere}
+#screen .primary.outline{background:#fff;color:var(--tone)}
+#screen .primary.pill{border-radius:30px}
+#screen .primary:hover{filter:brightness(.94)}
+#screen .back{min-width:74px}
+#screen input:not([type=checkbox]){display:block;width:100%;background:white;border:1px solid #d8dfdc;min-height:42px;padding:8px 12px;border-radius:8px;margin-top:6px;font-size:16px}
+#screen input[type=checkbox]{accent-color:var(--tone);width:18px;height:18px}
+#screen label{display:block;margin-top:12px}
+#screen label.row{display:flex}
+.summary{background:var(--pale);border-radius:10px;padding:12px 16px;font-size:15px;overflow-wrap:anywhere}
+#screen .actions{margin-top:18px}
+#screen .error{color:#ae3026;font-size:13px;margin-top:5px}
+.check{border-radius:50%;width:54px;height:54px;margin-bottom:14px;background:var(--pale);color:var(--tone);display:grid;place-items:center}
+.check .icon{width:30px;height:30px}
+.phone .grid{display:block}
+.phone .brand{padding:10px 20px;font-size:17px}
+.phone .content{padding:20px}
+.phone #screen h3{font-size:23px;margin:4px 0 15px}
+.phone .art{height:127px}
+.phone .room{padding:12px 15px}
+.phone .card{margin-bottom:19px}
+.phone .room strong{font-size:16px}
+.phone .muted{margin-top:2px;font-size:13px}
+.phone .success .card{display:none}
+.play main{grid-template-columns:1fr}
+.play aside,.play #reset,.play #panels{display:none}
+#panels{display:none}
+[hidden]{display:none!important}
+@media(max-width:1020px){
+  header{padding:0 12px;gap:7px}
+  header small{display:none}
+  main{grid-template-columns:1fr;position:relative}
+  aside{display:none;position:absolute;z-index:2;background:white;top:0;bottom:0;width:min(295px,92vw);box-shadow:0 4px 22px #0002}
+  #properties{right:0}
+  main[data-open=library] #library,main[data-open=properties] #properties{display:block}
+  #panels{display:flex;gap:3px}
+  #panels button{min-height:40px;padding-inline:10px}
+  #panels button[aria-expanded=true]{background:var(--soft);color:var(--accent)}
+  #note{margin-block:8px}
+  .caption{padding-block:7px}
+}
+@media(max-width:600px){
+  header{height:54px;padding:0 8px;gap:4px}
+  header h1{font-size:14px}
+  header>svg,#reset{display:none}
+  header button,#run,#panels button{padding:0 8px;font-size:13px}
+  main{height:calc(100dvh - 54px)}
+  #note{font-size:11px}
+  .caption{padding:5px 0}
+  aside button,#properties input,#properties select{min-height:42px}
+  #colors button{min-height:24px}
+}
+</style>
+<header>
+  <svg width="30" height="30" viewBox="0 0 28 28" aria-hidden="true">
+    <rect width="28" height="28" rx="8" fill="#ff6000"/>
+    <circle cx="9" cy="10" r="2"/><circle cx="19" cy="10" r="2"/>
+    <path d="M7 16 Q14 26 21 16" stroke="#171614" stroke-width="2" fill="none"/>
+    <circle cx="21" cy="16" r="2.5" fill="white"/>
+  </svg>
+  <h1>产品原型</h1><small>交互草图 · 会议室预约</small>
+  <div class="push"></div>
+  <div id="panels"><button aria-controls="library">组件</button><button aria-controls="properties">属性</button></div>
+  <button id="reset">恢复示例</button><button id="restart" hidden>重新开始</button><button id="run"></button>
+</header>
+<main>
+  <aside id="library">
+    <section>
+      <small>组件 / 可编程控件</small>
+      <h2 style="margin-top:6px">原型容器</h2>
+      <div class="frames" id="frames"></div>
+    </section>
+    <section>
+      <h2>原型页面</h2>
+      <div class="list" id="pages"></div>
+    </section>
+    <section>
+      <h2>本页控件</h2>
+      <div class="tools" id="extras"></div>
+      <p class="hint">点一下添加，再点移除。控件值会跟随本次预约，预览结束后还原。</p>
+    </section>
+    <section>
+      <a href="basic-shapes.html" style="color:#923500;text-decoration:none">试画基础图形 ↗</a>
+      <p class="hint">草图仅在本页试用，刷新后恢复初始示例。</p>
+    </section>
+  </aside>
+  <div id="canvas">
+    <div class="caption"><span id="caption"></span></div>
+    <div id="space">
+      <div id="device">
+        <div id="bar" aria-hidden="true"></div>
+        <div id="screen"></div>
+        <div id="bottom"></div>
+      </div>
+    </div>
+    <div id="note" role="status"></div>
+  </div>
+  <aside id="properties">
+    <section>
+      <h2>容器样式</h2>
+      <div class="switcher" id="skins"></div>
+      <div id="titleField"><label for="title">窗口标题</label><input id="title" maxlength="42"></div>
+      <div id="urlField"><label for="url">地址栏文字</label><input id="url" maxlength="66" spellcheck="false"></div>
+    </section>
+    <section>
+      <h2>页面内容</h2>
+      <label for="heading">页面标题</label><input id="heading" maxlength="24">
+      <label for="cta">按钮文字</label><input id="cta" maxlength="16">
+      <label for="target">点击按钮后</label><select id="target"></select>
+    </section>
+    <section>
+      <h2>全局样式</h2>
+      <label>主按钮</label><div class="switcher" id="buttons"></div>
+      <label style="margin:17px 0 9px">主题色</label><div id="colors"></div>
+    </section>
+  </aside>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const icons={
+  browser:'<rect x="2" y="3" width="20" height="18" rx="3"/><path d="M2 9h20M6 6h.1M9 6h.1"/>',
+  phone:'<rect x="5" y="1.5" width="14" height="21" rx="3"/><path d="M10 4h4M10 20h4"/>',
+  windows:'<rect x="2" y="4" width="20" height="16" rx="1"/><path d="M2 10h20M16 7h.1M19 7h.1M13 7h.1"/>',
+  left:'<path d="M20 12H4m7-7-7 7 7 7"/>',right:'<path d="M4 12h16m-7-7 7 7-7 7"/>',
+  reload:'<path d="M20 11a8 8 0 1 0-2 7M20 5v6h-6"/>',
+  lock:'<rect x="5" y="10" width="14" height="11" rx="3"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/>',
+  wifi:'<path d="M2 8q10-9 20 0M6 12q6-6 12 0m-9 4q3-3 6 0m-3 3h.1"/>',
+  power:'<rect x="1" y="6" width="19" height="12" rx="2"/><path d="M23 10v4"/><rect x="4" y="9" width="12" height="6" fill="currentColor" stroke="none"/>',
+  min:'<path d="M5 12h14"/>',max:'<rect x="5" y="5" width="14" height="14" rx="1"/>',
+  close:'<path d="M5 5l14 14M19 5 5 19"/>',add:'<path d="M12 4v16M4 12h16"/>',
+  check:'<path d="m4 13 5 5L20 6"/>',play:'<path d="M6 3 21 12 6 21Z" fill="currentColor"/>',
+  logo:'<path d="M3 20V9L12 3l9 6v11H3Zm6 0v-8h6v8M3 9h18"/>'
+};
+const icon=key=>'<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">'+icons[key]+'</svg>';
+const frames=[
+  {id:"browser",label:"浏览器",skins:["标准","仅地址栏"],w:880,h:594},
+  {id:"phone",label:"手机",skins:["全面屏","经典"],w:368,h:750},
+  {id:"windows",label:"Windows",skins:["浅色标题栏","深色标题栏"],w:880,h:556}
+];
+const tones=["#086957","#3658be","#7653aa","#b54c1b","#363838"];
+const labels=["选择时段","确认预约","预约成功"];
+const extras=["人数","提醒","备注"];
+function initial(){
+  return {frame:innerWidth<660?1:0,skins:[0,0,0],title:"青屿空间 · 会议室预约",url:"rooms.example/booking",
+    button:0,tone:0,pages:[
+      {heading:labels[0],cta:"下一步",target:1,fields:[]},
+      {heading:labels[1],cta:"确认预约",target:2,fields:[1]},
+      {heading:labels[2],cta:"再约一次",target:0,fields:[]}
+    ]};
+}
+const fresh=()=>({time:"10:00",name:"",count:4,remind:true,memo:""});
+let design=initial(),page=0,play=false,values=fresh(),historyStack=[],saved;
+function options(id,choices,selected,choose){
+  const box=$(id);
+  box.replaceChildren();
+  choices.forEach((label,i)=>{
+    const b=document.createElement("button");
+    b.innerHTML=label;
+    b.setAttribute("aria-pressed",selected instanceof Array?selected.includes(i):i===selected);
+    b.onclick=()=>{
+      choose(i);
+      if(!b.isConnected)box.children[i]?.focus({preventScroll:true});
+    };
+    box.append(b);
+  });
+}
+function properties(){
+  const cfg=design.pages[page],f=frames[design.frame];
+  options("frames",frames.map(v=>icon(v.id)+v.label),design.frame,i=>{
+    design.frame=i;panel();draw();
+  });
+  options("pages",labels.map((s,i)=>'<b>0'+(i+1)+'</b><span>'+s+'</span>'),page,i=>{
+    historyStack=[];page=i;panel();draw();
+  });
+  options("extras",extras.map((s,i)=>icon(cfg.fields.includes(i)?"check":"add")+s),cfg.fields,i=>{
+    cfg.fields=cfg.fields.includes(i)?cfg.fields.filter(v=>v!==i):[...cfg.fields,i];
+    panel();draw();
+    $("screen").scrollTop=$("screen").scrollHeight;
+  });
+  options("skins",f.skins,design.skins[design.frame],i=>{design.skins[design.frame]=i;draw();});
+  options("buttons",["实心","描边","胶囊"],design.button,i=>{design.button=i;draw();});
+  options("colors",tones.map(()=>""),design.tone,i=>{design.tone=i;draw();});
+  [...$("colors").children].forEach((el,i)=>{
+    el.style.setProperty("--swatch",tones[i]);
+    el.setAttribute("aria-label",["松绿","靛蓝","紫罗兰","赤陶","石墨"][i]);
+  });
+  $("titleField").hidden=design.frame===1||design.frame===0&&design.skins[0]===1;
+  $("urlField").hidden=design.frame!==0;
+  for(const k of ["title","url","heading","cta"]){
+    const obj=k in design?design:cfg;
+    $(k).value=obj[k];
+    $(k).oninput=e=>{obj[k]=e.target.value;renderBar();screenContent();};
+  }
+  $("target").replaceChildren(...labels.map((v,i)=>new Option("前往 · "+v,i)),new Option("返回上一页",-1),new Option("停留当前页",-2));
+  $("target").value=cfg.target;
+  $("target").onchange=e=>{cfg.target=Number(e.target.value);};
+}
+function renderBar(){
+  const k=design.frame,skin=design.skins[k],bar=$("bar");
+  $("device").className=frames[k].id+(skin?" classic":"");
+  $("device").style.setProperty("--tone",tones[design.tone]);
+  const title='<span class="dot"></span><span class="truncate" id="windowTitle"></span>';
+  if(k===0){
+    bar.innerHTML=(skin?'':'<div class="tabs"><div class="tab">'+title+'<span class="push">'+icon("close")+'</span></div>'+icon("add")+'</div>')+
+      '<div class="address">'+icon("left")+icon("right")+icon("reload")+
+      '<div class="url">'+icon("lock")+'<span class="truncate" id="address"></span></div>•••</div>';
+    $("address").textContent=design.url;
+  }else if(k===1){
+    bar.innerHTML='<div class="status">9:41'+(skin?'':'<span class="island"></span>')+
+      '<span class="push"></span>'+icon("wifi")+icon("power")+'</div>';
+  }else{
+    bar.innerHTML='<div class="titlebar '+(skin?'dark':'')+'">'+title+'<span class="push"></span>'+icon("min")+icon("max")+icon("close")+'</div>';
+  }
+  if($("windowTitle"))$("windowTitle").textContent=design.title;
+}
+const art=`<svg class="art" viewBox="0 0 360 170" preserveAspectRatio="xMidYMid slice" role="img" aria-label="青屿会议室插画">
+  <defs>
+    <linearGradient id="glass" x2="0" y2="1"><stop stop-color="#a8ccc7"/><stop offset="1" stop-color="#eef2d1"/></linearGradient>
+    <g id="seat"><path d="M-12 0v53m32-53v53" stroke="#31504a" stroke-width="4"/>
+      <path d="M-19 13h46v8h-46z" fill="#375d52"/><rect x="-19" y="-20" width="46" height="30" rx="6" fill="#52796a"/></g>
+  </defs>
+  <path fill="#d9e5d7" d="M0 0H360V170H0Z"/>
+  <path fill="#b5cfc0" d="M0 0L52 0V134L0 170Z"/>
+  <path fill="#e5dbc6" d="M0 170L52 125H360V170Z"/>
+  <path fill="#f6f2da" d="M52 126H213L153 170H0Z"/>
+  <rect x="74" y="0" width="210" height="103" fill="url(#glass)"/>
+  <circle cx="230" cy="32" r="18" fill="#fff4d7"/>
+  <path fill="#7fab99" d="M74 74Q120 24 180 66T284 44V103H74Z"/>
+  <path fill="#67917b" d="M74 78Q148 105 207 70T284 80V103H74Z"/>
+  <path d="M74 0v103h210V0M144 0v103M214 0v103" stroke="#faf5de" stroke-width="6" fill="none"/>
+  <path d="M159 0v26" stroke="#274841" stroke-width="2"/><path d="M135 39q24-32 48 0Z" fill="#29483f"/>
+  <ellipse cx="177" cy="149" rx="124" ry="11" fill="#9f937a" opacity=".24"/>
+  <use href="#seat" x="115" y="84"/><use href="#seat" x="213" y="84"/>
+  <path d="M93 109L81 158M264 109l12 49M144 104l2 38M219 104v38" stroke="#5d5243" stroke-width="6"/>
+  <path d="M66 108L107 91H245L290 108v8H66Z" fill="#a46d44"/>
+  <path d="M66 108L107 91H245L290 108Z" fill="#d3a16b"/>
+  <use href="#seat" x="108" y="118"/><use href="#seat" x="230" y="118"/>
+  <path fill="#fcfaf3" d="M160 78h38l-3 20h-32z"/><circle cx="179" cy="88" r="2" fill="#b5b8ac"/>
+  <path d="M320 114Q284 73 300 56Q319 64 320 114M320 111Q317 54 336 33Q351 62 320 111M320 111Q340 70 364 78Q354 103 320 111" fill="#386451"/>
+  <path d="M300 108H341L334 147H306Z" fill="#be6c45"/>
+</svg>`;
+function screenContent(){
+  const cfg=design.pages[page],screen=$("screen");
+  const day='6 月 18 日 · '+values.time+' 开始';
+  const room='<div class="card">'+art+'<div class="room"><strong>青屿 · 会议室 A</strong><div class="muted">3 层东侧　/　6 人　/　支持投屏</div></div></div>';
+  let body;
+  if(page===0){
+    body='<div class="date">6 月 18 日 · 每场 1 小时</div><div class="slots" id="slots"></div><div class="muted">选择开始时间</div>';
+  }else if(page===1){
+    body='<div class="summary">'+day+' · 1 小时</div><label>预约人<input id="name" placeholder="输入示例昵称" maxlength="18" autocomplete="off"></label><div class="error" id="error" role="alert"></div>';
+  }else{
+    body='<div class="check">'+icon("check")+'</div><div class="summary" id="result"></div><p class="muted">本次为原型演示，没有实际预约。</p>';
+  }
+  const fields=[
+    '<label>参会人数<input type="number" id="count" min="1" max="6" required></label>',
+    '<label class="row"><input type="checkbox" id="remind">提前 15 分钟提醒</label>',
+    '<label>备注<input id="memo" maxlength="42" placeholder="例如，需要白板"></label>'
+  ];
+  body+=cfg.fields.map(i=>fields[i]).join("");
+  const canBack=historyStack.length||page!==0&&!play;
+  screen.innerHTML='<div class="brand"><span class="logo">'+icon("logo")+'</span>青屿空间<small class="push">会议室预约</small></div>'+
+    '<div class="content '+(page===2?'success':'')+'"><div class="step">0'+(page+1)+' / 03</div><h3 id="screenTitle"></h3>'+
+    '<div class="grid">'+room+'<div>'+body+'<div class="actions row">'+(canBack?'<button class="back" id="back">返回</button>':'')+
+    '<button id="go" class="primary '+["","outline","pill"][design.button]+'"></button></div></div></div></div>';
+  $("screenTitle").textContent=cfg.heading||"未命名页面";
+  $("go").textContent=cfg.cta||"按钮";
+  if($("slots"))slots();
+  function result(){
+    if(!$("result"))return;
+    $("result").textContent=(values.name.trim()||"访客")+" · "+day+" · 会议室 A"+
+      (design.pages.some(p=>p.fields.includes(0))?" · "+values.count+" 人":"")+
+      (design.pages.some(p=>p.fields.includes(1))&&values.remind?" · 已开启提醒":"")+
+      (design.pages.some(p=>p.fields.includes(2))&&values.memo?" · "+values.memo:"");
+  }
+  result();
+  for(const key of ["name","count","remind","memo"]){
+    const input=$(key);
+    if(!input)continue;
+    const prop=key==="remind"?"checked":"value";
+    input[prop]=values[key];
+    input.oninput=()=>{
+      values[key]=input[prop];
+      result();
+      if($("error"))$("error").textContent="";
+    };
+  }
+  $("go").onclick=()=>{
+    if(cfg.target===-1){back();return;}
+    if($("count")&&!$("count").reportValidity()){$("count").focus();return;}
+    if(page===1&&!values.name.trim()){
+      $("error").textContent="请填写预约人";$("name").focus();return;
+    }
+    if(cfg.target===-2||cfg.target===page){$("note").textContent="已触发按钮，停留当前页";return;}
+    if(page===2&&cfg.target===0){values=fresh();historyStack=[];}
+    else historyStack.push(page);
+    page=cfg.target;draw();
+  };
+  if($("back"))$("back").onclick=back;
+}
+function slots(){
+  const times=["09:00","10:00","11:00","14:00","15:00","16:00"];
+  options("slots",times,times.indexOf(values.time),i=>{values.time=times[i];slots();});
+  $("slots").children[2].disabled=true;
+}
+function back(){
+  if(historyStack.length)page=historyStack.pop();
+  else if(!play&&page)page--;
+  else{$("note").textContent="已在起始页，没有上一步";return;}
+  draw();
+}
+function fit(){
+  const f=frames[design.frame],box=$("space");
+  const scale=Math.min(1,(box.clientWidth-24)/f.w,(box.clientHeight-12)/f.h);
+  Object.assign($("device").style,{width:f.w+"px",height:f.h+"px",transform:"scale("+scale+")"});
+  $("caption").textContent=f.label+"　"+f.w+" × "+f.h+"　·　"+Math.round(scale*100)+"%";
+}
+function panel(id){
+  const main=document.querySelector("main");
+  main.dataset.open=id&&main.dataset.open!==id?id:"";
+  for(const button of $("panels").children)button.setAttribute("aria-expanded",button.getAttribute("aria-controls")===main.dataset.open);
+}
+for(const button of $("panels").children)button.onclick=()=>panel(button.getAttribute("aria-controls"));
+$("canvas").onpointerdown=()=>panel();
+function draw(){
+  document.body.classList.toggle("play",play);
+  $("run").innerHTML=play?icon("close")+"退出预览":icon("play")+"预览";
+  $("restart").hidden=!play;
+  if(!play)properties();
+  renderBar();screenContent();fit();
+  $("screen").scrollTop=0;
+  $("note").textContent=play?"演示中 · 可操作页面内容，Esc 退出预览":"可直接试用页面 · 外框仅作示意 · 预览从第一页开始";
+}
+function restart(){
+  page=0;historyStack=[];values=fresh();panel();draw();
+}
+$("restart").onclick=restart;
+$("reset").onclick=()=>{
+  if(confirm("恢复三页示例？本次调整会被清除。")){design=initial();restart();}
+};
+$("run").onclick=()=>{
+  play=!play;
+  if(play){saved={page,values,historyStack};restart();}
+  else{({page,values,historyStack}=saved);draw();}
+};
+document.onkeydown=e=>{
+  if(e.key!=="Escape"||e.isComposing)return;
+  if(play)$("run").click();else panel();
+};
+new ResizeObserver(fit).observe($("space"));
+panel();draw();
+</script>
+</html>
