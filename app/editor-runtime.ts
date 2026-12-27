@@ -219,7 +219,6 @@ import {ElementNoteBubbles,noteAnchor,noteEditorPosition,noteOverlapsMindBranche
 import { layoutGroups,layoutMap,topicBox,topicStructureView,topicTier } from "../features/mindmap-layout.ts";
 import { demo,demoTitle } from "./demo.ts";
 import {createBookSwapPractice,practiceParent,welcomeHiddenKey,welcomeSeen,welcomeSeenKey} from "./book-swap-practice.ts";
-import {placePracticeGuide} from "./practice-guide-placement.ts";
 import { attachBridge, watchInspector } from "./cli-bridge.ts";
 import {attachDesktopBridge,bindDesktopProject,cancelDesktopQuit,checkpointDesktop,closeDesktopProject,desktopProjectPreferences,desktopProjectUpdate,isNewNativeWindow,listDesktopDrafts,newDesktopProject,openDesktopFile,openDesktopMindMap,readDesktopDraft,readDesktopProjectData,saveDesktopExport,saveDesktopProject,setDesktopTheme,showDesktopOpeningProject,usesNativeWorkspace,usesWindowsProjectFiles} from "./desktop-bridge.ts";
 import {copyDesktopImage,desktopMaximized,isPracticeWindow,minimizeDesktopWindow,openNativeStickyLink,toggleDesktopMaximized} from "./desktop-bridge.ts";
@@ -377,6 +376,7 @@ function emptyBoard():BoardDocument{
 let practice=windows&&isPracticeWindow()?createBookSwapPractice():undefined;
 const practiceTarget=root.querySelector<HTMLElement>("#practice-target");
 let centerPracticeOnOpen=Boolean(practice);
+let practiceCamera:Camera|undefined;
 const standalone=embeddedProject!==undefined||!!document.querySelector("script[data-mgcanvas-editor]");
 const startingBoard=practice?.document??(windows||standalone||newNativeWindow||android||webJoin||lite()&&!bridgePage?emptyBoard():demo);
 ui.patch("project-new",{hidden:bridgePage||!!portable});
@@ -405,7 +405,9 @@ function syncMotion(){
   if(!motionAllowed()&&motion.active){motion.clear();scenePatchDirty=true;invalidate();}
 }
 listen(motionPreference,"change",syncMotion);
-bindCanvasSwitch(ui,lifetime.signal,"reduce-motion",enabled=>{reduceMotion=enabled;syncMotion();});
+bindCanvasSwitch(ui,lifetime.signal,"reduce-motion",enabled=>{
+  reduceMotion=enabled;workspaceRoot.toggleAttribute("data-reduce-motion",enabled);syncMotion();
+});
 const editor = new EditorSession(startingBoard,{ offset:{ x:0,y:0 },zoom:1 },prepareObjectDrag,
   (id,camera)=>projector.prepareResize(id,visibleWorld(camera),camera.zoom));
 let projectNames:ProjectNames=practice?{title:"换书日练习"}:{};
@@ -1260,7 +1262,8 @@ function syncMindPanel(){
   compactTextEditing=desktop&&compactMindPanel.matches&&(textOverlay.active||!!activeNote());
   const available=mindPanelAvailable&&!selectionToolsPaused&&!compactTextEditing;
   const componentAvailable=componentOwned&&!!componentInspector&&!selectionToolsPaused&&!compactTextEditing;
-  const open=(!lite()||!!editor.selection&&isWeb(editor.doc.objects[editor.selection]))&&available&&(zen?zenProperties:mindPanelPreference[view]??(view==="canvas"&&!compactMindPanel.matches));
+  const autoOpen=view==="canvas"&&!compactMindPanel.matches&&!practice?.visible;
+  const open=(!lite()||!!editor.selection&&isWeb(editor.doc.objects[editor.selection]))&&available&&(zen?zenProperties:mindPanelPreference[view]??autoOpen);
   if(open&&outlinePropertiesPending){updateSelectionControls();return;}
   if(mindPanel.hidden===open){
     if(desktop)formatBar.inspectorOpen=open&&(!panelUI||panelUI.visible("properties"));
@@ -3030,16 +3033,22 @@ function displayFrame(timestamp:number,firstFrame=false){
     if(motion.active||avoidance?.animating)invalidate();
 }
 let componentDrawer:HTMLElement|undefined;
+function practiceGutter(){
+  // The practice card floats over the canvas on wide screens. The first fit
+  // precedes its React mount, so read its reserved width from the workspace.
+  return practice?.visible&&!zen?parseFloat(getComputedStyle(workspaceRoot).getPropertyValue("--practice-gutter"))||0:0;
+}
 function canvasSafeInsets(rect:DOMRect):CanvasInsets|undefined{
+  const guide=practiceGutter();
   if(panelUI){
     const {left,right}=panelUI.insets(rect.width);
-    return left||right?{left,right,top:0,bottom:0}:undefined;
+    return guide||left||right?{left:Math.max(guide,left),right,top:0,bottom:0}:undefined;
   }
   const safe=phoneSafeArea?.getClientRects()[0];
   const dock=rect.width>=720?componentDrawer?.getClientRects()[0]:undefined;
-  if(!safe&&!dock)return;
+  if(!safe&&!dock&&!guide)return;
   return {
-    left:Math.max(0,(safe?.left??rect.left)-rect.left,dock?dock.right-rect.left+12:0),
+    left:Math.max(guide,(safe?.left??rect.left)-rect.left,dock?dock.right-rect.left+12:0),
     right:safe?Math.max(0,rect.right-safe.right):0,
     top:safe?Math.max(0,safe.top-rect.top):0,bottom:safe?Math.max(0,rect.bottom-safe.bottom):0,
   };
@@ -3100,7 +3109,6 @@ function placeOverlay(previewingConnection=false){
       const {min,max}=boxBounds(row.box),a=worldToScreen(min,editor.camera),b=worldToScreen(max,editor.camera);
       Object.assign(practiceTarget.style,{left:(a.x-4)+"px",top:(a.y-4)+"px",width:(b.x-a.x+8)+"px",height:(b.y-a.y+8)+"px"});
     }
-    if(practice?.visible)placePracticeGuide(root);
   }
 }
 function practiceParentRow(){
@@ -3111,7 +3119,8 @@ function centerPracticeParent(){
   const row=practiceParentRow();
   if(!row)return;
   const {at,width:topicWidth,height:topicHeight}=row.box;
-  editor.setCamera({zoom:1,offset:{x:(width-topicWidth)/2-at.x,y:(height-topicHeight)/2-at.y}});
+  const {left=0,right=0}=canvasSafeInsets(viewport.getBoundingClientRect())??{};
+  editor.setCamera({zoom:1,offset:{x:(width+left-right-topicWidth)/2-at.x,y:(height-topicHeight)/2-at.y}});
 }
 let noteOrigin:ReturnType<ElementNoteBubbles["editOrigin"]>;
 function placeNoteEditor(){
@@ -3321,7 +3330,7 @@ function placeFormattingOverlay(previewingConnection=false){
 }
 listen(window.visualViewport,"resize",()=>placeOverlay());
 listen(window.visualViewport,"scroll",()=>placeOverlay());
-function unobstructedLeft(canvasWidth=width){return panelUI?.insets(canvasWidth).left??0;}
+function unobstructedLeft(canvasWidth=width){return Math.max(practiceGutter(),panelUI?.insets(canvasWidth).left??0);}
 function unobstructedCenter(canvasWidth=width){return (unobstructedLeft(canvasWidth)+unobstructedWidth(canvasWidth))/2;}
 function unobstructedWidth(canvasWidth=width){
   if(panelUI)return canvasWidth-panelUI.insets(canvasWidth).right;
@@ -3383,6 +3392,11 @@ function size(initial?:{width:number;height:number}){
   const w=initial?.width??viewport.clientWidth,h=initial?.height??viewport.clientHeight,dpr=window.devicePixelRatio || 1;
   if(!w||!h)return;
   const resized=w!==width||h!==height;
+  // The compact guide takes a row after the first render. Refit it on resize
+  // only while the user has kept the opening camera.
+  if(resized&&practice?.visible&&editor.camera===practiceCamera&&!editor.busy&&!textOverlay.active&&!pendingView){
+    centerPracticeOnOpen=true;fitPending=true;
+  }
   if(resized||ratio!==dpr){
     zoomMotion.cancel();
     if(resized&&hasContact())interruptCanvas(false);
@@ -3411,8 +3425,9 @@ function size(initial?:{width:number;height:number}){
     const area=panelUI&&!groups.length&&!draft
       ?{width:w,height:h,safeInsets:{...panelUI.insets(w),top:0,bottom:0}}:canvasViewport(true);
     const fitted=fitCanvas(groups,area,draft&&boxBounds(draft));
-    if(centerPracticeOnOpen&&fitted.zoom<.85)centerPracticeParent();
+    if(centerPracticeOnOpen&&fitted.zoom<.63)centerPracticeParent();
     else editor.setCamera(fitted);
+    if(centerPracticeOnOpen)practiceCamera=editor.camera;
     if(desktopFileId)openingView??=captureView(editor.camera,w,h);
     centerPracticeOnOpen=false;
   }
@@ -8233,7 +8248,7 @@ function adopt(project:ProjectPackage,saved:boolean,names:ProjectNames=project,d
   original?.dispose();original=undefined;
   selectionClipboard.dispose();
   if(hasContact())interruptCanvas(true);
-  chooseFirstPath=false;practice=undefined;centerPracticeOnOpen=false;ui.onboarding.set(undefined);
+  chooseFirstPath=false;practice=undefined;centerPracticeOnOpen=false;practiceCamera=undefined;ui.onboarding.set(undefined);
   const selection=refreshAssets&&editor.doc.id===project.document.id?editor.selectedIds:undefined;
   pictureImports.cancel();pictureBackpressure=false;
   activeNote()?.finish("cancel",false);
@@ -8944,7 +8959,7 @@ if(windows||ui.offline){
     centerPracticeParent();enterMind(practiceParent);
   });
   ui.on("practice-dismiss","click",()=>{
-    if(practice)practice.visible=false;
+    if(practice){practice.visible=false;syncMindPanel();}
     ui.onboarding.set(undefined);invalidate();canvas.focus({preventScroll:true});
   });
   ui.on("practice-hide-welcome","click",()=>{

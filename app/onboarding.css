@@ -1,0 +1,179 @@
+/* A bookshop at dusk. Only the workbench owns the guide and its focus marks. */
+#workspace:has(#desktop-file-center[open]) :is(.practice-welcome,.practice-guide){visibility:hidden}
+#workspace:has(.practice-guide) #flow-help,
+.windows-workspace:has(.practice-guide) #mind-tools,
+.windows-workspace:has(.practice-guide) #mind-workbench:not([data-open]){display:none}
+.practice-welcome,.practice-guide{
+  grid-area:viewport;position:relative;z-index:3;min-width:0;min-height:0;overflow:auto;
+  background:var(--surface);color:var(--text);border-radius:20px;isolation:isolate;
+  box-shadow:0 0 0 1px var(--line),0 4px 12px var(--shadow-xs),0 18px 50px -14px var(--shadow-lg)
+}
+.practice-art{position:relative;overflow:hidden;background:#102d43;pointer-events:none;user-select:none}
+.practice-art svg{display:block;width:100%;height:100%;position:absolute;inset:0;overflow:visible}
+.practice-welcome h2,.practice-guide h2{margin:0;font-weight:700;color:var(--head);line-height:1.35;text-wrap:balance}
+.practice-welcome p,.practice-guide p{color:var(--secondary);line-height:1.68;margin:0;text-wrap:pretty}
+.practice-actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+:is(.practice-welcome,.practice-guide) button{
+  display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:35px;padding:6px 12px;
+  font-weight:550;border:1px solid var(--line);border-radius:10px;background:var(--surface)
+}
+:is(.practice-welcome,.practice-guide) button:not(:disabled):hover{background:var(--hover)}
+:is(.practice-welcome,.practice-guide) .practice-primary{background:var(--brand);border-color:transparent;color:var(--on-brand);font-weight:650}
+:is(.practice-welcome,.practice-guide) .practice-primary:not(:disabled):hover{background:var(--brand-hover)}
+:is(.practice-welcome,.practice-guide) .practice-quiet{
+  color:var(--muted);font-size:12px;font-weight:500;background:transparent;border-color:transparent;padding-inline:8px
+}
+.practice-actions .ui-icon,.practice-progress .ui-icon{width:16px;height:16px;stroke-width:1.9}
+.practice-welcome{
+  display:grid;grid-template-columns:46% 1fr;place-self:center;width:min(740px,calc(100% - 64px));
+  max-height:calc(100% - 184px);margin-block-end:20px;border-radius:24px
+}
+.practice-intro{padding:36px 40px 22px;min-width:0}
+.practice-byline{display:flex;align-items:center;gap:7px;color:var(--secondary);font-size:13px;font-weight:600}
+.practice-byline .brand-mark{width:28px;height:28px}
+.practice-byline span{margin-left:auto;font-size:12px;font-weight:450;color:var(--muted)}
+.practice-intro h2{margin:23px 0 10px;font-size:clamp(26px,3vw,32px);letter-spacing:-.035em}
+.practice-intro p{font-size:14px;line-height:1.8;text-wrap:balance}
+.practice-intro .practice-actions{display:grid;margin-top:26px;gap:10px}
+.practice-intro .practice-actions button{min-height:44px;font-size:14px}
+.practice-intro .practice-actions .ui-icon{transform:rotate(90deg);width:18px;height:18px}
+#practice-hide-welcome{display:flex;margin:10px auto 0}
+@media(max-width:740px){
+  .practice-welcome{grid-template-columns:minmax(0,1fr);width:min(388px,calc(100% - 32px));max-height:calc(100% - 108px);margin-bottom:54px}
+  .practice-intro{padding:18px 24px 12px}
+  .practice-intro h2{margin:12px 0 6px}
+  .practice-intro .practice-actions{margin-top:16px}
+  .practice-welcome .practice-art{height:clamp(124px,23vh,204px)}
+  .practice-welcome .practice-art svg{height:162%;top:-31%}
+}
+@media(max-height:615px){
+  .practice-welcome{max-height:calc(100% - 96px);margin-bottom:64px}
+  .practice-intro{padding:16px 22px 10px}
+  .practice-intro h2{margin:10px 0 6px;font-size:24px}
+  .practice-intro .practice-actions{margin-top:12px;gap:7px}
+  #practice-hide-welcome{margin-top:4px}
+}
+@media(max-width:740px) and (max-height:615px){
+  .practice-welcome .practice-art{height:92px}
+  .practice-welcome .practice-art svg{height:147%;top:-23.5%}
+  .practice-intro{padding:12px 16px 8px}
+  .practice-intro p{font-size:13px;line-height:1.5}
+  .practice-intro .practice-actions{grid-template-columns:1fr 1.35fr}
+  .practice-intro .practice-actions button{padding:5px;font-size:13px;gap:3px}
+}
+@media(max-height:489px),(max-width:360px) and (max-height:530px){
+  .practice-welcome{grid-template-columns:minmax(0,1fr);width:min(400px,calc(100% - 28px))}
+  .practice-welcome .practice-art{display:none}
+}
+
+/* The initial camera and Locate use the same gutter as this card. */
+#workspace{--practice-gutter:332px}
+@media(min-width:1440px){#workspace{--practice-gutter:364px}}
+.practice-guide{
+  width:calc(var(--practice-gutter) - 2 * var(--space));place-self:center start;margin-inline-start:var(--space);
+  margin-block-end:54px;max-height:calc(100% - 140px);overflow-wrap:anywhere
+}
+.practice-guide .practice-art{aspect-ratio:1.92}
+.practice-copy{min-width:0;padding:19px 20px 18px}
+.practice-progress{display:flex;align-items:center;gap:7px;color:var(--accent-ink);font-weight:650;font-size:12px}
+.practice-steps{list-style:none;margin:19px 0 0;padding:0}
+.practice-steps li{
+  display:grid;grid-template-columns:26px minmax(0,1fr);gap:12px;align-items:start;
+  position:relative;color:var(--muted);font-size:14px;line-height:26px;font-weight:500
+}
+.practice-steps li:not(:last-child){padding-bottom:19px}
+.practice-steps li:not(:last-child)::before{
+  content:"";position:absolute;top:30px;bottom:4px;left:12px;border-left:1px dashed var(--line)
+}
+.practice-index{
+  display:grid;place-items:center;width:26px;height:26px;border-radius:50%;
+  font-size:13px;line-height:1;font-weight:650;background:var(--well);border:1px solid var(--line);font-variant-numeric:tabular-nums
+}
+.practice-steps [data-complete] .practice-index{background:color-mix(in srgb,var(--success) 11%,var(--surface));border-color:transparent;color:var(--success)}
+.practice-index .ui-icon{width:15px;height:15px;stroke-width:2.6}
+.practice-steps [aria-current] .practice-index{background:var(--brand);color:var(--on-brand);border-color:transparent;box-shadow:0 0 0 4px var(--soft)}
+.practice-copy h2{font-size:17px;line-height:26px}
+.practice-copy p{font-size:13px;font-weight:400;margin-top:5px;text-wrap:balance}
+.practice-steps p{min-height:3.36em}
+.practice-guide kbd{
+  font:600 12px/1.4 var(--workspace-font,system-ui,sans-serif);padding:1px 5px;margin:0 2px;border-radius:5px;
+  color:var(--text);border:1px solid var(--line);border-bottom-width:2px;background:var(--well);box-decoration-break:clone
+}
+.practice-guide .practice-actions{margin:0 20px;border-top:1px solid var(--line);padding:13px 0 15px}
+.practice-guide #practice-dismiss{margin-inline-start:auto}
+.practice-guide .practice-assist{background:var(--soft);border-color:transparent;color:var(--accent-ink)}
+.practice-guide .practice-assist:not(:disabled):hover{background:var(--soft);border-color:var(--accent-line)}
+.practice-cancel{display:inline-flex;align-items:center;gap:5px;color:var(--muted);font-size:12px}
+.practice-result h2{font-size:21px;margin-top:13px}
+[data-practice-step=done] .practice-progress{color:var(--success)}
+[data-practice-step=done] .practice-progress .ui-icon{stroke-width:2.6}
+#practice-saved-path{
+  display:block;max-height:4.5em;overflow:auto;user-select:text;margin-top:10px;
+  font-size:12px;color:var(--secondary);font-variant-numeric:tabular-nums
+}
+#practice-target{
+  position:absolute;pointer-events:none;z-index:1;border:2px solid var(--brand);border-radius:12px;
+  outline:2px solid var(--surface);box-shadow:0 0 0 7px color-mix(in srgb,var(--brand) 23%,transparent)
+}
+#practice-target::after{
+  content:"";position:absolute;right:0;bottom:-20px;width:23px;height:27px;
+  background:var(--brand);clip-path:polygon(0 0,100% 48%,60% 56%,83% 88%,64% 100%,40% 66%,14% 93%)
+}
+#workspace:has([data-practice-step=add]) #topic-quick-child{
+  outline:2px solid var(--brand);outline-offset:2px;box-shadow:0 0 0 8px color-mix(in srgb,var(--brand) 23%,transparent)
+}
+#workspace:has([data-practice-step=add]) #topic-quick-child .ui-icon{background:var(--brand);color:var(--on-brand)}
+#practice-target::before,#workspace:has([data-practice-step=add]) #topic-quick-child::before{
+  content:"";position:absolute;pointer-events:none;inset:-6px;border:2px solid var(--brand);opacity:0;border-radius:inherit
+}
+@media(any-pointer:coarse){
+  :is(.practice-welcome,.practice-guide) button{min-height:44px}
+}
+@media(max-width:1139px),(max-height:659px){
+  #workspace{--practice-gutter:0px}
+  #workspace.windows-workspace:not([data-zen]):has(.practice-guide){
+    grid-template-areas:"header" "guide" "viewport";grid-template-rows:var(--desktop-toolbar-height) auto minmax(0,1fr)
+  }
+  .practice-guide{
+    grid-area:guide;place-self:stretch;display:flex;align-items:center;gap:16px;margin:0;
+    width:auto;max-height:43dvh;padding:10px var(--space);border-radius:0;border-bottom:1px solid var(--line);box-shadow:none
+  }
+  .practice-guide .practice-art{flex:none;width:138px;align-self:stretch;aspect-ratio:auto;border-radius:10px}
+  .practice-copy{flex:1;padding:0}
+  .practice-steps{margin:0}
+  .practice-steps li:not([aria-current]),.practice-steps li::before,.practice-index{display:none}
+  .practice-steps li[aria-current]{display:block;padding:0}
+  .practice-copy h2{font-size:15px;line-height:1.45;margin:3px 0 0}
+  .practice-copy p,#practice-saved-path{margin:1px 0 0;line-height:1.5}
+  .practice-steps p{min-height:0;text-wrap:pretty}
+  .practice-guide .practice-actions{margin:0;padding:0;border:0;flex-shrink:0;max-width:40%;justify-content:end}
+}
+@media(max-width:730px){
+  .practice-guide .practice-art,.practice-cancel{display:none}
+  .practice-guide{gap:8px}
+  .practice-guide .practice-actions{flex-direction:column;gap:2px}
+  .practice-guide .practice-actions button{font-size:12px;padding-inline:7px}
+  .practice-guide #practice-dismiss{margin:0}
+}
+@media(max-height:400px){
+  .practice-guide{padding-block:5px}
+  .practice-guide .practice-progress,.practice-guide .practice-art{display:none}
+}
+@media(prefers-reduced-motion:no-preference){
+  #workspace:not([data-reduce-motion]) .practice-plane{animation:practice-flight 1s cubic-bezier(.2,.72,.18,1) both}
+  #workspace:not([data-reduce-motion]) .practice-stars{animation:practice-glint 1.8s ease-in-out 2}
+  #workspace:not([data-reduce-motion]) .practice-seal{animation:practice-stamp .55s cubic-bezier(.2,.78,.42,1.35)}
+  #workspace:not([data-reduce-motion]) :is(.practice-steps p,.practice-result){animation:practice-appear .26s ease-out}
+  #workspace:not([data-reduce-motion]):has(.practice-guide) :is(#practice-target,#topic-quick-child)::before{animation:practice-ring 1.5s ease-out 3}
+  #workspace:not([data-reduce-motion]) #practice-target::after{animation:practice-tap 1.5s ease-in-out 3}
+}
+@keyframes practice-flight{from{opacity:0;transform:translate(-42px,24px)}}
+@keyframes practice-stamp{from{opacity:0;transform:rotate(-24deg) scale(.45)}}
+@keyframes practice-glint{50%{opacity:.3}}
+@keyframes practice-appear{from{opacity:0;transform:translateY(4px)}}
+@keyframes practice-ring{from{opacity:.8}to{opacity:0;inset:-17px}}
+@keyframes practice-tap{0%,100%{transform:translate(4px,5px)}45%,55%{transform:translate(-2px,-2px)}}
+@media(forced-colors:active){
+  .practice-welcome,.practice-guide,#practice-target,.practice-steps [aria-current] .practice-index{border:2px solid Highlight}
+  #practice-target::after{display:none}
+}

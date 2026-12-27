@@ -27,7 +27,7 @@ const noteText=localized(()=>({
 type BubbleSize={width:number;height:number;text:string};
 type BubbleTarget={ref:ElementNoteRef;name:string;note:string;area:ScreenArea};
 const bubbleSides=[["right","left"],["top","bottom"],["left","right"],["bottom","top"]] as const;
-// Notes prefer the space below their owner. The onboarding guide still starts at the right.
+// Notes prefer the space below their owner.
 const noteSides=[bubbleSides[3],...bubbleSides.slice(0,3)];
 type TailSide=typeof bubbleSides[number][1];
 type BubblePlacement={area:ScreenArea;from:Point;to:Point;tail:TailSide;size:BubbleSize};

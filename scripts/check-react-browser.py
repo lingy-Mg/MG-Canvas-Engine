@@ -3717,6 +3717,7 @@ def verify_desktop_onboarding(page, url, invoke_on):
     expect(page.locator("#desktop-file-return")).to_have_count(0)
     assert page.evaluate("[desktopTestFiles.settingsReads, desktopTestFiles.versionReads]") == [1, 0]
     expect(page.locator(".practice-welcome .brand-mark")).to_have_js_property("naturalWidth", 128)
+    expect(page.locator(".practice-welcome .practice-art svg")).to_be_visible()
     page.screenshot(path=shots / "welcome.png")
     with page.expect_popup() as popup:
         page.get_by_role("button", name="开始练习").click()
@@ -3727,16 +3728,26 @@ def verify_desktop_onboarding(page, url, invoke_on):
     expect(page.locator(".practice-welcome")).to_have_count(0)
     target = practice.locator("#practice-target")
     expect(target).to_be_visible()
-    expect(practice.locator(".practice-guide[data-tail]")).to_be_visible()
+    expect(guide.locator("li")).to_have_count(3)
+    expect(guide.locator("[aria-current=step]")).to_contain_text("选中「人手」分支")
+    assert guide.evaluate("el => el.scrollHeight <= el.clientHeight")
+    edge = guide.bounding_box()["x"] + guide.bounding_box()["width"]
+    assert edge < target.bounding_box()["x"]
     practice.screenshot(path=shots / "select-people.png")
     box = target.bounding_box()
     practice.mouse.click(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
     expect(guide).to_have_attribute("data-practice-step", "add")
     expect(guide).to_contain_text("第 2 步，共 3 步")
+    expect(guide.locator("[data-complete]")).to_have_count(1)
+    expect(guide.locator("kbd")).to_have_text("Tab")
+    assert edge < practice.locator("#topic-quick-child").bounding_box()["x"]
     practice.screenshot(path=shots / "add-child.png")
     practice.locator("#topic-quick-child").click()
     field = practice.locator("textarea.inline-text")
     expect(guide).to_have_attribute("data-practice-step", "write")
+    expect(guide.locator("[aria-current=step] kbd")).to_have_text("Enter")
+    expect(field).to_be_focused()
+    assert edge < field.bounding_box()["x"]
     field.dispatch_event("compositionstart")
     field.fill("补充书券")
     field.press("Enter")
@@ -3747,7 +3758,8 @@ def verify_desktop_onboarding(page, url, invoke_on):
     expect(guide).to_have_attribute("data-practice-step", "save")
     expect(guide).to_contain_text("第 3 步，共 3 步")
     expect(practice.locator("#flow-help")).to_be_hidden()
-    expect(guide).to_have_attribute("data-tail", "top")
+    expect(guide.locator("[data-complete]")).to_have_count(2)
+    expect(guide.locator(".practice-seal")).to_have_count(0)
     page.evaluate("localStorage.setItem('mg-canvas:workspace-theme', 'light')")
     expect(practice.locator("html")).to_have_attribute("data-workspace-theme", "light")
     practice.screenshot(path=shots / "save-practice.png")
@@ -3760,6 +3772,7 @@ def verify_desktop_onboarding(page, url, invoke_on):
     assert practice.evaluate("desktopTestFiles.saves[0].mode") == "choose"
     practice.evaluate("desktopTestFiles.finish(null)")
     expect(guide).to_have_attribute("data-practice-step", "save")
+    expect(guide.locator(".practice-seal")).to_have_count(0)
     expect(save).to_be_enabled()
     practice.keyboard.press("Control+s")
     practice.wait_for_function("() => desktopTestFiles.saves.length === 2")
@@ -3768,6 +3781,8 @@ def verify_desktop_onboarding(page, url, invoke_on):
     practice.evaluate("path => desktopTestFiles.finish({fileId:'practice-file',fileName:'换书日练习.mgcanvas',filePath:path})", path)
     expect(guide).to_have_attribute("data-practice-step", "done")
     expect(guide).to_contain_text(path)
+    expect(guide.locator(".practice-seal")).to_be_visible()
+    practice.screenshot(path=shots / "practice-complete.png")
     with practice.expect_popup() as popup:
         practice.get_by_role("button", name="新建自己的画板").click()
     blank = popup.value
@@ -3786,6 +3801,13 @@ def verify_desktop_onboarding(page, url, invoke_on):
     guide = replay.locator(".practice-guide")
     expect(guide).to_have_attribute("data-practice-step", "select")
     replay.set_viewport_size({"width": 400, "height": 500})
+    replay.wait_for_function("""() => {
+        const target = document.querySelector('#practice-target').getBoundingClientRect();
+        const guide = document.querySelector('.practice-guide').getBoundingClientRect();
+        return target.top > guide.bottom && target.left >= 0 && target.right <= innerWidth &&
+          guide.bottom <= document.querySelector('#viewport').getBoundingClientRect().top;
+    }""")
+    expect(guide.locator("li:visible")).to_have_count(1)
     replay.get_by_role("button", name="定位到人手").click()
     expect(guide).to_have_attribute("data-practice-step", "add")
     replay.screenshot(path=shots / "narrow-guide.png")
@@ -3793,7 +3815,8 @@ def verify_desktop_onboarding(page, url, invoke_on):
     expect(guide).to_have_attribute("data-practice-step", "write")
     replay.locator("textarea.inline-text").press("Escape")
     expect(guide).to_have_attribute("data-practice-step", "add")
-    replay.locator("#canvas").press("Tab")
+    guide.get_by_role("button", name="新增子主题").click()
+    expect(guide).to_have_attribute("data-practice-step", "write")
     replay.locator("textarea.inline-text").fill("放弃练习的修改")
     replay.locator("textarea.inline-text").press("Enter")
     expect(guide).to_have_attribute("data-practice-step", "save")
