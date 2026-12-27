@@ -1,0 +1,551 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>脑图概要 · 图个明白交互原型</title>
+<style>
+  :root {color-scheme:light dark}
+  body {background:light-dark(#f6f5f3,#171719);color:light-dark(#22201d,#f8f6f4);margin:0;
+    font:15px/1.65 system-ui,"Microsoft YaHei",sans-serif}
+  main {width:min(1000px,94%);margin:clamp(20px,6vh,68px) auto 32px}
+  header {display:flex;gap:12px;align-items:center;margin-bottom:18px;flex-wrap:wrap}
+  h1 {font-size:25px;line-height:1.4;margin:0;letter-spacing:.02em}
+  header span {font-size:13px;color:light-dark(#72685e,#bfb7ac)}
+  header p {margin:0;flex-basis:100%}
+  footer {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(230px,100%),1fr));gap:24px;margin:22px 4px}
+  footer p {font-size:14px;margin:4px 0;color:light-dark(#605b54,#c8c3bd)}
+</style>
+<main>
+  <header>
+    <h1>脑图概要</h1><span>图个明白 · 交互原型</span>
+    <p>「异裂」和「消除反应」来自两个分支。它们可以共用一条概要，中间的「加成反应」仍留在原处。</p>
+  </header>
+  <!-- demo -->
+<div id="mind-summary" lang="zh-CN" class="viz-dotted-background">
+  <style>
+    #mind-summary .ms-app {
+      --paper:light-dark(#f9f9fa,#161619);--grid:light-dark(#dcdce1,#34343b);
+      --ink:light-dark(#222121,#f4f3f1);--muted:light-dark(#625f5c,#c6c0bb);
+      --surface:light-dark(#fff,#242326);--well:light-dark(#f2f1ef,#39383b);
+      --line:light-dark(#e2dfdc,#484549);--brand:#ff6000;--focus:light-dark(#b54200,#ff994d);
+      --hover:light-dark(#ffeadd,#493224);--wire:light-dark(#635e8f,#bcb5ef);
+      --summary:light-dark(#34304f,#f0edff);--label:light-dark(#f6f5ff,#302d44);
+      --shade:light-dark(#231f1910,#0003);
+      container-type:inline-size;position:relative;overflow:hidden;
+      background:var(--surface);color:var(--ink);border:1px solid var(--line);border-radius:16px;
+      box-shadow:0 3px 12px var(--shade);font:14px/1.4 system-ui,"Microsoft YaHei",sans-serif;
+    }
+    #mind-summary *,#mind-summary *::before,#mind-summary *::after {box-sizing:border-box}
+    #mind-summary [hidden] {display:none!important}
+    #mind-summary button,#mind-summary textarea {font:inherit;color:inherit;margin:0}
+    #mind-summary button {appearance:none;display:inline-flex;gap:6px;align-items:center;justify-content:center;
+      min-height:34px;padding:0 10px;background:transparent;border:0;border-radius:8px;
+      white-space:nowrap;user-select:none;touch-action:manipulation}
+    #mind-summary button:disabled {opacity:.4}
+    #mind-summary button:not(:disabled):hover {background:var(--well)}
+    #mind-summary button svg {height:17px;width:17px;fill:none;stroke:currentColor;stroke-width:1.8;
+      stroke-linecap:round;stroke-linejoin:round;flex:none}
+    #mind-summary .ms-top,#mind-summary .ms-bottom,#mind-summary .ms-actions,#mind-summary .ms-tools {
+      display:flex;align-items:center;gap:4px;flex-wrap:wrap}
+    #mind-summary .ms-top,#mind-summary .ms-bottom {justify-content:space-between;padding:10px 14px;gap:10px}
+    #mind-summary .ms-top {border-bottom:1px solid var(--line)}
+    #mind-summary .ms-bottom {border-top:1px solid var(--line);min-height:62px}
+    #mind-summary .ms-top nav {display:flex;gap:2px;background:var(--well);padding:3px;border-radius:10px}
+    #mind-summary nav button {font-size:13px;color:var(--muted);min-height:31px}
+    #mind-summary nav button[aria-pressed=true] {background:var(--surface);color:var(--ink);font-weight:650;
+      box-shadow:0 1px 4px var(--shade)}
+    #mind-summary .ms-tools {gap:0}
+    #mind-summary .ms-icon {width:34px;padding:0}
+    #mind-summary .ms-icon svg {width:18px;height:18px}
+    #mind-summary .ms-tools i {height:17px;border-left:1px solid var(--line);margin:0 7px}
+    #mind-summary .ms-bottom button {font-size:13px}
+    #mind-summary button.ms-primary {background:var(--brand);color:#171614;font-weight:600;padding:0 14px}
+    #mind-summary button.ms-primary:not(:disabled):hover {background:#ff792f}
+    #mind-summary button[data-action=remove]:hover {background:light-dark(#fff0ed,#4d262b);color:light-dark(#a11b30,#ffa0aa)}
+    #mind-summary .ms-count {display:flex;gap:7px;align-items:center;color:var(--muted);font-size:13px;min-height:28px}
+    #mind-summary .ms-count svg {width:19px;height:19px;fill:none;stroke:var(--wire);stroke-width:1.8;stroke-linecap:round}
+    #mind-summary .ms-board {position:relative;isolation:isolate;background-color:var(--paper);
+      background-image:radial-gradient(circle,var(--grid) 1px,transparent 1.2px);background-size:18px 18px;
+      background-position:center center;user-select:none}
+    #mind-summary .ms-graph {position:absolute;inset:0;width:100%;height:100%;overflow:visible;
+      stroke-linecap:round;stroke-linejoin:round;fill:none;pointer-events:none}
+    #mind-summary .ms-arm1 {--arm:light-dark(#e58b43,#ed9956);--parent:light-dark(#ffb67b,#85451f);
+      --child:light-dark(#ffead8,#492f23);--text:light-dark(#78390e,#ffd3b2);--strong:light-dark(#53260b,#fff3e8)}
+    #mind-summary .ms-arm2 {--arm:light-dark(#459fca,#5dbae2);--parent:light-dark(#83d1f3,#205977);
+      --child:light-dark(#dff2fc,#213b4b);--text:light-dark(#135477,#b9e7fc);--strong:light-dark(#103f57,#e0f6ff)}
+    #mind-summary .ms-tree {stroke:var(--arm);stroke-width:2}
+    #mind-summary .ms-root,#mind-summary .ms-board button,#mind-summary .ms-input {
+      position:absolute;transform:translateY(-50%);text-align:center;line-height:1.35}
+    #mind-summary .ms-root {border-radius:11px;background:light-dark(#2d3036,#e2e6ee);
+      color:light-dark(#fff,#1f2225);font-size:16px;font-weight:650;padding:14px 0}
+    #mind-summary .ms-board .ms-parent {background:var(--parent);color:var(--strong);font-weight:650;
+      padding:0 4px;gap:3px;height:46px;font-size:15px;border-radius:10px}
+    #mind-summary .ms-board .ms-parent:hover {background:var(--parent);box-shadow:0 0 0 2px var(--arm)}
+    #mind-summary .ms-parent svg {height:15px;width:15px}
+    #mind-summary .ms-board .ms-leaf {display:flex;flex-direction:column;gap:1px;padding:0 4px;
+      background:var(--child);color:var(--text);height:48px;font-weight:560;border-radius:8px;font-size:15px}
+    #mind-summary .ms-leaf small {font-size:11px;font-weight:450;letter-spacing:.01em}
+    #mind-summary .ms-board .ms-leaf:is(:hover,:disabled) {background:var(--child);opacity:1}
+    #mind-summary .ms-board .ms-leaf:not(:disabled):hover {box-shadow:0 0 0 1.5px var(--arm)}
+    #mind-summary .ms-board button.ms-leaf[aria-pressed=true]:enabled,#mind-summary .ms-lit .ms-leaf[data-member=yes] {
+      box-shadow:0 0 0 2px var(--paper),0 0 0 4px var(--focus)}
+    #mind-summary .ms-board .ms-leaf[aria-pressed=true]::after {content:"✓";position:absolute;top:-8px;
+      inset-inline-start:-8px;background:var(--brand);color:#171614;font-size:12px;font-weight:700;
+      width:18px;height:18px;line-height:18px;border-radius:50%}
+    #mind-summary .ms-reverse .ms-leaf[aria-pressed=true]::after {inset-inline-start:auto;inset-inline-end:-8px}
+    #mind-summary .ms-board .ms-proxy {background:var(--surface);border:1px dashed var(--wire);
+      font-size:13px;color:var(--summary);padding:0;min-height:38px}
+    #mind-summary .ms-join {stroke:var(--wire);stroke-width:var(--weight,2px)}
+    #mind-summary .ms-join circle {fill:var(--wire);stroke:none}
+    #mind-summary .ms-hit {pointer-events:stroke;stroke:transparent;stroke-width:12}
+    #mind-summary .ms-preview .ms-join path {stroke-dasharray:5 5}
+    #mind-summary .ms-lit .ms-join {stroke:var(--focus)}
+    #mind-summary .ms-lit .ms-join circle {fill:var(--focus)}
+    #mind-summary .ms-board .ms-title,#mind-summary .ms-input {background:var(--label);color:var(--summary);
+      font-size:16px;font-weight:600;padding:12px 8px;border:1.8px solid var(--wire);border-radius:9px;
+      min-height:48px;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere;touch-action:none;display:block}
+    #mind-summary .ms-board .ms-title {box-shadow:0 2px 5px var(--shade);cursor:grab;max-height:85%;overflow:auto;
+      text-wrap:balance}
+    #mind-summary .ms-board .ms-title:hover {background:var(--label)}
+    #mind-summary .ms-board .ms-title:active {cursor:grabbing}
+    #mind-summary .ms-board.ms-lit .ms-title {box-shadow:0 0 0 2px var(--paper),0 0 0 4px var(--focus)}
+    #mind-summary .ms-board.ms-preview .ms-title {border-style:dashed;cursor:default;opacity:1}
+    #mind-summary .ms-board .ms-input {resize:none;user-select:text;touch-action:auto;padding:10px 6px;
+      border:2px solid var(--focus);background:var(--surface);height:52px;max-height:80%;overflow:auto}
+    #mind-summary .ms-board .ms-input::placeholder {color:var(--muted);font-weight:400;font-size:14px}
+    @container (max-width:610px) {
+      #mind-summary .ms-top,#mind-summary .ms-bottom {padding:9px;gap:6px}
+      #mind-summary .ms-board .ms-leaf {font-size:14px}
+      #mind-summary .ms-board .ms-parent {font-size:14px}
+      #mind-summary .ms-tools i {margin:0 2px}
+      #mind-summary nav button {padding:0 8px}
+      #mind-summary .ms-bottom button {padding:0 8px}
+    }
+    @container (max-width:485px) {
+      #mind-summary .ms-top nav {width:100%;justify-content:space-between}
+      #mind-summary nav button {flex:1;padding:0 3px;font-size:12px}
+      #mind-summary .ms-tools {width:100%;justify-content:flex-end}
+      #mind-summary .ms-tools button:first-child {margin-right:auto;font-size:13px}
+      #mind-summary .ms-tools i {display:none}
+      #mind-summary .ms-count {width:100%;justify-content:center}
+      #mind-summary .ms-actions {width:100%;justify-content:center}
+      #mind-summary .ms-board .ms-parent {font-size:13px;padding:0;gap:0}
+      #mind-summary .ms-board .ms-leaf {font-size:13px;height:40px;padding:0}
+      #mind-summary .ms-board .ms-leaf small {display:none}
+      #mind-summary .ms-board .ms-title {font-size:13px;padding:10px 3px}
+      #mind-summary .ms-board .ms-proxy {font-size:12px}
+    }
+    @media (pointer:coarse) {
+      #mind-summary .ms-app button {min-height:44px}
+      #mind-summary .ms-app .ms-icon {width:44px}
+    }
+    @media (forced-colors:active) {
+      #mind-summary .ms-tree,#mind-summary .ms-join {stroke:CanvasText}
+      #mind-summary .ms-board button {border:1px solid ButtonText}
+    }
+  </style>
+  <section class="ms-app" aria-label="脑图概要">
+    <div class="ms-top">
+      <nav aria-label="概要示例">
+        <button data-preset="0">跨分支</button>
+        <button data-preset="1">同级连续</button>
+        <button data-preset="2">混合选择</button>
+        <button data-preset="3">自己创建</button>
+      </nav>
+      <div class="ms-tools">
+        <button data-action="flip"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h17l-4-4m5 14H4l4 4"/></svg><span>向左展开</span></button>
+        <i aria-hidden="true"></i>
+        <button class="ms-icon" data-action="undo" aria-label="撤销" title="撤销"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5 4 10l5 5M4 10h10a6 6 0 0 1 6 6v2"/></svg></button>
+        <button class="ms-icon" data-action="redo" aria-label="重做" title="重做"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5 5 5-5 5m5-5H10a6 6 0 0 0-6 6v2"/></svg></button>
+      </div>
+    </div>
+    <div class="ms-board" role="group" aria-label="有机化学脑图">
+      <svg class="ms-graph" aria-hidden="true"><g class="ms-branches"></g><g class="ms-join"></g><g class="ms-hit"></g></svg>
+      <div class="ms-root">有机化学</div>
+      <button class="ms-arm1 ms-parent" data-arm="0">断键方式<svg viewBox="0 0 18 18" aria-hidden="true"><circle cx="9" cy="9" r="7"/><path d="M6 9h6M9 6v6"/></svg></button>
+      <button class="ms-arm2 ms-parent" data-arm="1">反应类型<svg viewBox="0 0 18 18" aria-hidden="true"><circle cx="9" cy="9" r="7"/><path d="M6 9h6M9 6v6"/></svg></button>
+      <button class="ms-arm1 ms-leaf" data-topic="0">均裂<small>Homolysis</small></button>
+      <button class="ms-arm1 ms-leaf" data-topic="1">异裂<small>Heterolysis</small></button>
+      <button class="ms-arm2 ms-leaf" data-topic="2">加成反应<small>Addition</small></button>
+      <button class="ms-arm2 ms-leaf" data-topic="3">消除反应<small>Elimination</small></button>
+      <button class="ms-arm2 ms-leaf" data-topic="4">取代反应<small>Substitution</small></button>
+      <button class="ms-arm2 ms-leaf" data-topic="5">水解反应<small>Hydrolysis</small></button>
+      <button class="ms-proxy" data-expand="0" hidden></button>
+      <button class="ms-proxy" data-expand="1" hidden></button>
+      <button class="ms-title" aria-label="概要"></button>
+      <textarea class="ms-input" aria-label="概要文字" rows="1" maxlength="48" placeholder="输入概要" hidden></textarea>
+    </div>
+    <div class="ms-bottom">
+      <div class="ms-count" role="status" aria-live="polite">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3c7 0 2 9 9 9-7 0-2 9-9 9M12 12h9"/></svg>
+        <span></span>
+      </div>
+      <div class="ms-actions">
+        <button data-action="cancel">取消</button>
+        <button data-action="auto">自动位置</button>
+        <button data-action="rename"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 15-1 6 6-1L21 8l-5-5ZM13 6l5 5"/></svg>修改文字</button>
+        <button class="ms-icon" data-action="remove" title="删除概要" aria-label="删除概要"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16m-14 0 1 15h10l1-15M9 6V3h6v3m-5 4v7m4-7v7"/></svg></button>
+        <button class="ms-primary" data-action="edit"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h3c6 0 3 8 9 8-6 0-3 8-9 8H4m12-8h5"/></svg>编辑来源</button>
+        <button class="ms-primary" data-action="create">添加概要</button>
+        <button class="ms-primary" data-action="apply">完成</button>
+      </div>
+    </div>
+  </section>
+</div>
+<script>
+(() => {
+  const root = document.getElementById("mind-summary");
+  const find = selector => root.querySelector(selector);
+  const all = selector => Array.from(root.querySelectorAll(selector));
+  const app = find(".ms-app"), board = find(".ms-board"), title = find(".ms-title"), input = find(".ms-input");
+  const leaves = all(".ms-leaf"), parents = all(".ms-parent"), proxies = all(".ms-proxy");
+  const actions = Object.fromEntries(all("[data-action]").map(el => [el.dataset.action, el]));
+  const groups = [[0,1], [2,3,4,5]];
+  const examples = [
+    {members:[1,3], text:"考前易错点"},
+    {members:[2,3,4], text:"常见反应类型"},
+    {members:[1,2,3], text:"本周复习重点"},
+    {members:[], text:""}
+  ];
+  const pages = examples.map(item => ({
+    data:{...item, offset:0, folded:[false,false], reverse:false}, past:[], future:[], picks:[]
+  }));
+  const theme = {weight:2, radius:9};
+  let index = 0, mode = "view", selected = false, drag = null, anchorY = 0;
+  const page = () => pages[index];
+  const data = () => page().data;
+  const picking = () => mode === "sources" || mode === "new";
+  const members = () => picking() || mode === "create" ? page().picks : data().members;
+  const typing = () => mode === "create" || mode === "rename";
+  const position = (el,x,y,width) => {
+    el.style.width = width + "px";
+    el.style.left = (data().reverse ? board.clientWidth - x - width : x) + "px";
+    el.style.top = y + "px";
+  };
+  const cap = (value,min,max) => Math.max(min,Math.min(max,value));
+  const center = (a,b) => (a+b)/2;
+  const branch = (x,y,end,b) => {
+    const gap = (end-x)*.52;
+    return "M"+x+" "+y+" C"+(x+gap)+" "+y+" "+(end-gap)+" "+b+" "+end+" "+b;
+  };
+  const svg = (parent,tag,attrs) => {
+    const el = document.createElementNS("http://www.w3.org/2000/svg",tag);
+    for (const [key,value] of Object.entries(attrs)) el.setAttribute(key,value);
+    parent.appendChild(el);
+    return el;
+  };
+
+  // Every run contains consecutive siblings only. Its leading and trailing edges
+  // are computed after folding, independently of the order in which users click.
+  function layout() {
+    const w = board.clientWidth;
+    if (!w) return;
+    const small = w <= 485, narrow = w < 640, step = small ? 56 : 66;
+    const h = step * 6 + (small ? 44 : 66), gap = small ? 16 : 24;
+    const margin = Math.max(8, Math.round(w * .027));
+    const rootW = Math.round(w*.131), parentW = narrow ? Math.min(111,Math.max(72,Math.round(w*.213))) : Math.round(w*.15);
+    const leafW = Math.round(w * (narrow ? .213 : .17));
+    const parentX = narrow ? margin : Math.round(w*.23);
+    const leafX = narrow ? Math.max(Math.round(w*.32),parentX+parentW+18) : Math.round(w*.458);
+    const labelW = Math.max(76,Math.round(w*(narrow ? .246 : .202))), labelX = w-margin-labelW;
+    const edge = leafX+leafW, space = labelX-edge, branches = find(".ms-branches");
+    const join = find(".ms-join"), hit = find(".ms-hit"), list = members();
+    board.style.height = h+"px";
+    board.style.setProperty("--weight", theme.weight+"px");
+    title.style.borderRadius = theme.radius+"px";
+    board.classList.toggle("ms-reverse",data().reverse);
+    for (const layer of [branches,join,hit]) {
+      layer.replaceChildren();
+      layer.setAttribute("transform", data().reverse ? "translate("+w+" 0) scale(-1 1)" : "");
+    }
+    const rows = groups.map((ids,g) => data().folded[g] ? 1 : ids.length);
+    let y = (h-(rows[0]+rows[1]-1)*step-gap)/2;
+    const runs = [], parentYs = [];
+    groups.forEach((ids,g) => {
+      const folded = data().folded[g], parent = parents[g], proxy = proxies[g];
+      const py = y+(rows[g]-1)*step/2;
+      parentYs.push(py);
+      position(parent,parentX,py,parentW);
+      parent.setAttribute("aria-expanded", String(!folded));
+      parent.setAttribute("aria-label",(folded?"展开":"收起")+parent.firstChild.textContent);
+      parent.querySelector("path").setAttribute("d",folded?"M6 9h6M9 6v6":"M6 9h6");
+      parent.style.flexDirection = data().reverse ? "row-reverse" : "row";
+      const tree = svg(branches,"g",{class:"ms-tree ms-arm"+(g+1)});
+      const count = ids.filter(id => list.includes(id)).length;
+      proxy.hidden = !(folded && count);
+      if (!proxy.hidden) {
+        position(proxy,leafX,py,leafW);
+        proxy.textContent = "折叠 "+count+" 项";
+        proxy.setAttribute("aria-label","展开"+parent.firstChild.textContent+"中的 "+count+" 个来源");
+        svg(tree,"path",{d:branch(parentX+parentW,py,leafX,py),"stroke-dasharray":"3 4"});
+        runs.push({top:py,bottom:py});
+      }
+      let current = null;
+      ids.forEach((id,i) => {
+        const leaf = leaves[id], active = list.includes(id), cy = y+i*step;
+        leaf.hidden = folded;
+        leaf.disabled = typing();
+        leaf.dataset.member = active ? "yes" : "no";
+        if (picking()) leaf.setAttribute("aria-pressed",String(active));
+        else leaf.removeAttribute("aria-pressed");
+        if (folded) return;
+        position(leaf,leafX,cy,leafW);
+        svg(tree,"path",{d:branch(parentX+parentW,py,leafX,cy)});
+        if (!active) current = null;
+        else if (current) current.bottom = cy;
+        else { current = {top:cy,bottom:cy}; runs.push(current); }
+      });
+      y += rows[g]*step+gap;
+    });
+    const rootNode = find(".ms-root"), rootY = center(...parentYs);
+    rootNode.hidden = narrow;
+    if (!narrow) {
+      position(rootNode,margin,rootY,rootW);
+      parentYs.forEach((py,g) => svg(branches,"path",{
+        class:"ms-tree ms-arm"+(g+1),d:branch(margin+rootW,rootY,parentX,py)
+      }));
+    }
+    const preview = picking(), show = list.length >= 2;
+    title.hidden = !show || typing();
+    input.hidden = !typing();
+    board.classList.toggle("ms-preview",preview);
+    title.disabled = preview;
+    if (!show) return;
+    const box = typing() ? input : title;
+    if (box === title) {
+      title.textContent = data().text || "概要";
+      title.setAttribute("aria-label","概要 "+title.textContent);
+    }
+    position(box,labelX,h/2,labelW);
+    if (box === input) {
+      input.style.height = "auto";
+      input.style.height = Math.max(52,input.scrollHeight+4)+"px";
+    }
+    const inset = box.offsetHeight/2+12;
+    anchorY = center(runs[0].top,runs.at(-1).bottom);
+    const cy = cap(anchorY+(drag ? drag.offset : data().offset),inset,h-inset);
+    position(box,labelX,cy,labelW);
+    const junction = labelX-Math.min(22,space*.21);
+    function line(d) {
+      svg(join,"path",{d});
+      if (mode === "view") svg(hit,"path",{d});
+    }
+    for (const run of runs) {
+      const y0 = center(run.top,run.bottom), start = edge + Math.min(12,space*.14);
+      let tail = start;
+      if (run.top === run.bottom) {
+        svg(join,"circle",{cx:start,cy:y0,r:2.8});
+      } else {
+        const top = run.top-16, bottom = run.bottom+16;
+        const r = Math.min(12,space*.145), rail = start+r;
+        tail = rail+r;
+        line("M"+start+" "+top+" q"+r+" 0 "+r+" "+r+" V"+(y0-r)+
+          " q0 "+r+" "+r+" "+r+" q-"+r+" 0 -"+r+" "+r+" V"+(bottom-r)+" q0 "+r+" -"+r+" "+r);
+      }
+      line(branch(tail,y0,junction,cy));
+    }
+    line("M"+junction+" "+cy+" H"+labelX);
+  }
+
+  function highlight(on) {
+    board.classList.toggle("ms-lit",mode==="view" && (selected || on));
+  }
+  function render() {
+    const count = members().length, p = page();
+    all("[data-preset]").forEach((button,i) => button.setAttribute("aria-pressed",String(i===index)));
+    actions.flip.querySelector("span").textContent = data().reverse ? "向右展开" : "向左展开";
+    actions.undo.disabled = !p.past.length || typing() || mode==="sources";
+    actions.redo.disabled = !p.future.length || typing() || mode==="sources";
+    actions.flip.disabled = typing() || mode==="sources";
+    [...parents,...proxies].forEach(button => button.disabled = typing());
+    const shown = mode==="view" ? ["edit","remove","rename",...(data().offset ? ["auto"] : [])] :
+      mode==="new" ? ["create"] : ["cancel","apply"];
+    for (const button of all(".ms-actions button")) button.hidden = !shown.includes(button.dataset.action);
+    actions.apply.disabled = typing() ? !input.value.trim() : count < 2;
+    actions.create.disabled = count<2;
+    find(".ms-count span").textContent = typing() ? (mode==="create"?"新建概要":"修改概要") :
+      picking() ? "已选 "+count+" 项"+(count<2 ? "，还需选择 "+(2-count)+" 项" : "") :
+      "概要 · "+count+" 个来源";
+    highlight(false);
+    layout();
+  }
+  function updatePage(change) {
+    const p = page(), next = {...p.data,...change};
+    if (JSON.stringify(next)!==JSON.stringify(p.data)) {
+      p.past.push(p.data);
+      p.future = [];
+      p.data = next;
+    }
+    render();
+    root.dispatchEvent(new Event("summarychange"));
+  }
+  function view() {
+    selected = false;
+    drag = null;
+    mode = data().text ? "view" : "new";
+  }
+  function historyStep(undo) {
+    const p = page(), from = undo ? p.past : p.future, to = undo ? p.future : p.past;
+    if (!from.length || typing() || mode==="sources") return;
+    to.push(p.data);
+    p.data = from.pop();
+    p.picks = [];
+    view();
+    render();
+    root.dispatchEvent(new Event("summarychange"));
+  }
+  function editText() {
+    mode = data().text ? "rename" : "create";
+    input.value = data().text;
+    render();
+    input.focus({preventScroll:true});
+    input.select();
+  }
+  function cancel() {
+    if (drag) drag = null;
+    else view();
+    render();
+    if (mode==="view") title.focus({preventScroll:true});
+    else actions.create.focus({preventScroll:true});
+  }
+  function apply() {
+    if (members().length < 2) return;
+    const text = typing() ? input.value.trim() : data().text;
+    if (!text) return cancel();
+    const ids = [...members()].sort((a,b) => a-b);
+    mode = "view";
+    selected = true;
+    updatePage({text,members:ids});
+    title.focus({preventScroll:true});
+  }
+  function toggle(id) {
+    if (typing()) return;
+    if (!picking()) {
+      mode = "sources";
+      page().picks = [...data().members];
+    }
+    const picks = page().picks;
+    page().picks = picks.includes(id) ? picks.filter(n => n!==id) : [...picks,id];
+    render();
+  }
+  function fold(n) {
+    const folded = [...data().folded];
+    folded[n] = !folded[n];
+    updatePage({folded});
+  }
+  function remove() {
+    if (mode!=="view") return;
+    page().picks = [];
+    selected = false;
+    mode = "new";
+    updatePage({members:[],text:"",offset:0});
+    actions.undo.focus({preventScroll:true});
+  }
+  root.addEventListener("click",event => {
+    const button = event.target.closest("button");
+    if (button?.disabled) return;
+    if (!button) {
+      if (event.target.closest(".ms-hit")) {
+        selected = true;
+        title.focus({preventScroll:true});
+      } else if (event.target === board) {
+        if (typing()) return apply();
+        selected = false;
+      }
+      highlight(false);
+      return;
+    }
+    const {preset,topic,arm,expand,action} = button.dataset;
+    if (preset!==undefined) {
+      if (typing()) apply();
+      index = Number(preset);
+      view();
+      render();
+      root.dispatchEvent(new Event("summarychange"));
+    } else if (topic!==undefined) toggle(Number(topic));
+    else if (arm!==undefined || expand!==undefined) fold(Number(arm ?? expand));
+    else if (button===title) { selected = true; highlight(true); }
+    else if (action==="flip") updatePage({reverse:!data().reverse});
+    else if (action==="undo" || action==="redo") historyStep(action==="undo");
+    else if (action==="auto") updatePage({offset:0});
+    else if (action==="edit") {
+      mode = "sources";
+      page().picks = [...data().members];
+      render();
+      [...leaves,...proxies].find(item => !item.hidden)?.focus({preventScroll:true});
+    } else if (action==="cancel") cancel();
+    else if (action==="apply") apply();
+    else if (action==="create" || action==="rename") editText();
+    else if (action==="remove") remove();
+  });
+  input.addEventListener("input",() => {
+    actions.apply.disabled = !input.value.trim();
+    layout();
+  });
+  root.addEventListener("keydown",event => {
+    if (event.isComposing || event.keyCode===229) return;
+    const key = event.key;
+    if (key==="Escape" && drag) cancel();
+    else if (typing()) {
+      if (key==="Escape" || key==="Enter" && !event.shiftKey) apply();
+      else return;
+    } else if (key==="Escape" && mode==="sources") cancel();
+    else if (key==="Escape") { selected = false; highlight(false); }
+    else if (key==="Enter" && mode==="sources" && event.target.matches(".ms-leaf")) apply();
+    else if ((event.ctrlKey || event.metaKey) && key.toLowerCase()==="z") historyStep(!event.shiftKey);
+    else if (event.target===title && key==="F2") editText();
+    else if (event.target===title && (key==="Backspace" || key==="Delete")) remove();
+    else if (event.target===title && (key==="ArrowUp" || key==="ArrowDown")) {
+      const limit = title.offsetHeight/2+12;
+      const next = cap(title.offsetTop+(key==="ArrowUp"?-8:8),limit,board.clientHeight-limit);
+      updatePage({offset:next-anchorY});
+    } else return;
+    event.preventDefault();
+  });
+  for (const el of [title,find(".ms-hit")]) {
+    el.addEventListener("pointerenter",() => highlight(true));
+    el.addEventListener("pointerleave",() => highlight(false));
+  }
+  title.addEventListener("focus",() => highlight(true));
+  title.addEventListener("blur",() => highlight(false));
+  title.addEventListener("dblclick",editText);
+  title.addEventListener("pointerdown",event => {
+    if (mode!=="view" || event.button!==0 || drag) return;
+    drag = {pointer:event.pointerId,y:event.clientY,offset:data().offset,start:title.offsetTop};
+    title.setPointerCapture(event.pointerId);
+  });
+  title.addEventListener("pointermove",event => {
+    if (drag?.pointer!==event.pointerId) return;
+    const delta = event.clientY-drag.y;
+    if (Math.abs(delta)<3 && drag.offset===data().offset) return;
+    const inset = title.offsetHeight/2+12;
+    const offset = cap(drag.start+delta,inset,board.clientHeight-inset)-anchorY;
+    drag.offset = Math.abs(offset)<6 ? 0 : Math.round(offset);
+    layout();
+  });
+  title.addEventListener("pointerup",event => {
+    if (drag?.pointer!==event.pointerId) return;
+    const {offset} = drag;
+    drag = null;
+    updatePage({offset});
+  });
+  function abortDrag() {
+    if (!drag) return;
+    drag = null;
+    layout();
+  }
+  title.addEventListener("lostpointercapture",abortDrag);
+  title.addEventListener("pointercancel",abortDrag);
+  window.addEventListener("blur",abortDrag);
+  new ResizeObserver(layout).observe(app);
+  render();
+})();
+</script>
+  <!-- /demo -->
+  <footer>
+    <div><strong>改范围</strong><p>点「编辑来源」，逐项增减。橙色勾表示已选，虚线预览确认后的范围。</p></div>
+    <div><strong>看折叠效果</strong><p>点「反应类型」收起分支。点「折叠 1 项」重新展开，概要仍指向原主题。</p></div>
+    <div><strong>改标题和位置</strong><p>双击概要改字，按 Enter 确认。上下拖动标题可调整位置，点「自动位置」回到中间。</p></div>
+  </footer>
+</main>
+</html>
