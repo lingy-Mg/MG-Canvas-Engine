@@ -16,7 +16,8 @@ import {actionIcon,drawSummary,dateShortcuts} from "./component-extras.ts";
 
 export type FaceContext={
   root:HTMLElement;box:HTMLDivElement;title:HTMLSpanElement;item:Component;c:Component["interaction"];
-  caption:string;host:Pick<Host,"canvas">;value:string;blocked:boolean;
+  caption:string;host:Pick<Host,"canvas"|"editor">;value:string;blocked:boolean;
+  focusTarget?:HTMLElement;
   named:<T extends HTMLElement>(field:T,name?:string)=>T;
   submit:(next?:string,end?:string)=>void;
   bindInput:(entry:HTMLInputElement|HTMLTextAreaElement)=>void;
@@ -273,7 +274,8 @@ export function drawFace(root:HTMLElement,item:Component,host:Pick<Host,"editor"
   gear.title=tr("编辑组件 (F2)");gear.setAttribute("aria-label",tr("编辑")+caption);
   gear.hidden=locked(id)||!e.programmingEnabled;
   gear.tabIndex=box.tabIndex===0||box.querySelector("input:enabled,button:enabled,select:enabled,textarea:enabled")?-1:0;
-  if(!gear.hidden)for(const field of box.querySelectorAll("input,select,textarea,button"))field.setAttribute("aria-keyshortcuts","F2");
+  if(!gear.hidden)for(const field of box.querySelectorAll("input,select,textarea,button"))
+    field.setAttribute("aria-keyshortcuts",((field.getAttribute("aria-keyshortcuts")??"")+" F2").trim());
   box.onkeydown=event=>{
     if(clickable&&!blocked&&!event.isComposing&&(event.key==="Enter"||event.key===" ")){
       event.preventDefault();event.stopPropagation();if(!event.repeat)submit();return;
@@ -293,7 +295,7 @@ export function drawFace(root:HTMLElement,item:Component,host:Pick<Host,"editor"
     for(const field of box.querySelectorAll("input,textarea,select,button"))field.setAttribute("aria-describedby",message.id);
     root.append(message);
   }
-  const replacement=focused>=0?root.querySelectorAll<HTMLElement>(focusable)[focused]:undefined;
+  const replacement=focused>=0?context.focusTarget??root.querySelectorAll<HTMLElement>(focusable)[focused]:undefined;
   replacement?.focus({preventScroll:true});
   if(cursor&&cursor[0]!==null&&cursor[1]!==null&&(replacement instanceof HTMLInputElement||replacement instanceof HTMLTextAreaElement))
     replacement.setSelectionRange(cursor[0],cursor[1],cursor[2]??undefined);

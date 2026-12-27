@@ -7,6 +7,7 @@ import type {Reference} from "../core/interactions.ts";
 import {allocateId} from "../core/id.ts";
 import {fromLibrary,type LibraryItem} from "../features/component-library.ts";
 import {webSize} from "../features/web-component.ts";
+import {isTodo} from "../features/todo.ts";
 import {families,matchFamily,componentName,type Family} from "../features/component-catalog.ts";
 import {controlGlyph,panelGlyph,panelSearch} from "./component-glyphs.ts";
 import {isComponent,type Component} from "../features/components.ts";
@@ -52,7 +53,18 @@ export function componentSurface(host:Host,actions:ComponentActions){
   const cells=new Map<string,Cell>();
   const controls=new Set(e.doc.order.filter(active));
   const playback=componentPlayback(host,id=>cells.get(id)?.node,redraw,controls,()=>panel.inspect());
-  const faceActions=enabled?{...actions,intercept:playback.intercept,runtime:playback}:actions;
+  const faceActions=enabled?{...actions,intercept:playback.intercept,runtime:playback,run}:actions;
+  function run(id:string,value?:string,end?:string){
+    const before=e.doc;
+    actions.run(id,value,end);
+    // A second key event can arrive before the next animation frame. Refresh
+    // a focused list after a write so that event edits the new value.
+    const cell=cells.get(id),item=e.doc.objects[id];
+    if(e.doc!==before&&cell&&isComponent(item)&&isTodo(item.interaction)&&cell.node.contains(document.activeElement)){
+      cell.item=item;
+      redraw(id);
+    }
+  }
   const panel=componentPanel(host,faceActions),arrange=document.getElementById("arrange-menu");
   function redraw(id:string){
     const cell=cells.get(id),item=e.doc.objects[id];

@@ -20,3 +20,21 @@ export function parseTodos(value:string):Todo[]{
 export function formatTodos(items:readonly Todo[]){
   return items.map(({text,done})=>`- [${done?"x":" "}] ${text}`).join("\n");
 }
+
+export function todosFit(value:string,limit?:number){
+  return value.length<=12000&&(!limit||Array.from(value).length<=limit);
+}
+
+// Both indices refer to the full list. When filtering, only redistribute
+// visible items. Hidden rows keep their slots even across a long drag.
+export function moveTodo(items:readonly Todo[],from:number,to:number,openOnly=false):readonly Todo[]{
+  const visible=(item:Todo)=>!openOnly||!item.done;
+  if(from===to||!items[from]||!items[to]||!visible(items[from])||!visible(items[to]))return items;
+  const next=items.slice(),step=to>from?1:-1;
+  let gap=from;
+  for(let i=from+step;i!==to+step;i+=step){
+    if(visible(items[i])){next[gap]=items[i];gap=i;}
+  }
+  next[to]=items[from];
+  return next;
+}

@@ -10,6 +10,101 @@ OUT = ROOT / "dist/qa/todo"
 serve = runpy.run_path(str(ROOT / "scripts/check-interactions-browser.py"))["serve"]
 
 
+def export_list(page, name):
+    with page.expect_download() as download:
+        export_action(page, "project-export").click()
+    path = OUT / name
+    download.value.save_as(path)
+    return path
+
+
+def reorder_and_filter(page, todo):
+    rows = todo.get_by_role("listitem")
+    count = todo.locator(".mc-todo-count")
+    toggle = todo.locator(".mc-todo-filter")
+    draft = todo.get_by_role("textbox", name="添加待办")
+    original = ["订好车票", "给相机充电", "查天气", "订民宿"]
+
+    def visible(names):
+        expect(rows).to_have_count(len(names))
+        for i, text in enumerate(names):
+            expect(rows.nth(i).get_by_role("textbox")).to_have_value(text)
+
+    def drag_last_to_top():
+        rows.last.hover()
+        grip = rows.last.locator(".mc-todo-grip")
+        grip.hover()
+        start, target = grip.bounding_box(), rows.first.bounding_box()
+        page.mouse.down()
+        page.mouse.move(start["x"] + start["width"]/2, target["y"] + 5, steps=10)
+        expect(todo.locator(".mc-todo-before")).to_be_visible()
+
+    set_workspace_theme(page, "light")
+    visible(original)
+    before = todo.bounding_box()
+    drag_last_to_top()
+    # Include the floating component edit handle above the frame.
+    page.screenshot(path=OUT / "reorder.png", clip={
+        "x": before["x"]-32, "y": before["y"]-32,
+        "width": before["width"]+64, "height": before["height"]+64})
+    page.keyboard.press("Escape")
+    page.mouse.up()
+    expect(todo.locator(".mc-todo-before,.mc-todo-moving")).to_have_count(0)
+    visible(original)
+    drag_last_to_top()
+    page.mouse.up()
+    moved = [original[-1], *original[:-1]]
+    visible(moved)
+    assert todo.bounding_box() == before
+    history_action(page, "undo")
+    visible(original)
+    history_action(page, "redo")
+    visible(moved)
+
+    # The two completed rows between the visible tasks keep their slots.
+    expect(toggle).to_have_attribute("aria-pressed", "false")
+    count.click()
+    expect(toggle).to_have_attribute("aria-pressed", "true")
+    visible(["订民宿", "查天气"])
+    first = rows.first.get_by_role("textbox")
+    first.focus()
+    first.evaluate("field => field.setSelectionRange(1, 2)")
+    first.press("Alt+ArrowDown")
+    visible(["查天气", "订民宿"])
+    all_fields = todo.locator(".mc-todo-row textarea")
+    assert all_fields.evaluate_all("fields => fields.map(f => f.value)") == ["查天气", "订好车票", "给相机充电", "订民宿"]
+    last = rows.last.get_by_role("textbox")
+    expect(last).to_be_focused()
+    assert last.evaluate("field => [field.selectionStart, field.selectionEnd]") == [1, 2]
+    last.press("Alt+ArrowUp")
+    visible(["订民宿", "查天气"])
+    expect(first).to_be_focused()
+    first.press("Control+Enter")
+    visible(["查天气"])
+    draft.fill("收拾行李")
+    draft.press("Enter")
+    expect(count).to_have_text("3 / 5")
+    visible(["查天气", "收拾行李"])
+    page.locator("#canvas").click(position={"x": 380, "y": 150})
+    todo.screenshot(path=OUT / "filtered.png")
+    path = export_list(page, "filtered.mgcanvas")
+    rows.last.get_by_role("textbox").press("Meta+Enter")
+    visible(["查天气"])
+    rows.first.get_by_role("checkbox").click()
+    visible([])
+    expect(count).to_have_text("5 / 5")
+    expect(todo.get_by_text("待办已全部完成", exact=True)).to_be_visible()
+    page.locator("#project-picker").set_input_files(path)
+    expect(toggle).to_have_attribute("aria-pressed", "false")
+    visible([*moved, "收拾行李"])
+    expect(count).to_have_text("3 / 5")
+    expect(todo.locator(".mc-todo-row input:checked")).to_have_count(3)
+    count.click()
+    visible(["查天气", "收拾行李"])
+    count.click()
+    visible([*moved, "收拾行李"])
+
+
 def exercise(page, url):
     page.goto(url)
     canvas = page.locator("#canvas")
@@ -93,10 +188,7 @@ def exercise(page, url):
         set_workspace_theme(page, theme)
         page.mouse.move(380, 150)
         todo.screenshot(path=OUT / (theme+".png"))
-    with page.expect_download() as download:
-        export_action(page, "project-export").click()
-    path = OUT / "todo.mgcanvas"
-    download.value.save_as(path)
+    path = export_list(page, "todo.mgcanvas")
     paste("\n".join("第"+str(i)+"项" for i in range(10)))
     expect(count).to_have_text("2 / 14")
     listing = todo.get_by_role("list")
@@ -110,18 +202,41 @@ def exercise(page, url):
     rows.first.get_by_role("checkbox").uncheck()
     expect(count).to_have_text("1 / 14")
     assert listing.evaluate("n => n.scrollTop === 0")
+    draft.focus()
+    quick = ["快速"+str(i) for i in range(10)]
+    for text in quick:
+        page.keyboard.insert_text(text)
+        page.keyboard.press("Enter")
+    expect(count).to_have_text("1 / 24")
+    expect(draft).to_be_focused()
+    assert listing.locator("textarea").evaluate_all("fields => fields.slice(-10).map(f => f.value)") == quick
+    draft.fill("长文字"*80)
+    draft.press("Enter")
+    expect(count).to_have_text("1 / 25")
+    assert rows.last.get_by_role("textbox").evaluate("f => f.clientHeight === f.scrollHeight")
+    assert listing.evaluate("l => Math.abs(l.lastElementChild.offsetTop-l.scrollTop) <= 1")
+    listing.evaluate("l => l.scrollTop = l.scrollHeight")
+    expect(rows.last.get_by_role("checkbox")).to_be_in_viewport()
+    rows.last.get_by_role("checkbox").click()
+    expect(count).to_have_text("2 / 25")
+    assert listing.evaluate("l => Math.abs(l.scrollHeight-l.clientHeight-l.scrollTop) <= 1")
     page.locator("#project-picker").set_input_files(path)
     expect(count).to_have_text("2 / 4")
     expect(rows.nth(1).get_by_role("textbox")).to_have_value("给相机充电")
     expect(rows.nth(1).get_by_role("checkbox")).to_be_checked()
     expect(rows.nth(2).get_by_role("textbox")).to_have_value("查天气")
     expect(rows.last.get_by_role("checkbox")).not_to_be_checked()
+    reorder_and_filter(page, todo)
     todo.locator(".mc-todo-head").click()
     batch = panel.get_by_label("待办内容（每行一项）")
     batch.fill("一\n[x] 二\n三")
     batch.blur()
     expect(count).to_have_text("1 / 3")
     expect(rows.nth(1).get_by_role("checkbox")).to_be_checked()
+    batch.fill("x"*5995+"\n"+"y"*5995)
+    batch.blur()
+    expect(panel.get_by_text("清单过长，请缩短内容后再试", exact=True)).to_be_visible()
+    assert listing.locator("textarea").evaluate_all("fields => fields.map(f => f.value)") == ["一", "二", "三"]
     draft.fill("长"*12000)
     draft.press("Enter")
     expect(count).to_have_text("1 / 3")
@@ -131,6 +246,13 @@ def exercise(page, url):
     expect(rows.first.get_by_role("checkbox")).to_be_disabled()
     expect(draft).to_be_hidden()
     expect(rows.first.get_by_role("button")).to_be_hidden()
+    expect(todo.locator(".mc-todo-filter")).to_be_disabled()
+    expect(rows.first.locator(".mc-todo-grip")).to_be_hidden()
+    readonly = rows.first.get_by_role("textbox")
+    readonly.press("Alt+ArrowDown")
+    readonly.press("Control+Enter")
+    expect(readonly).to_have_value("一")
+    expect(count).to_have_text("1 / 3")
 
 
 def touch(browser, url):
@@ -149,6 +271,17 @@ def touch(browser, url):
     expect(todo.locator(".mc-todo-count")).to_have_text("3 / 5")
     todo.get_by_role("button", name="Delete to-do Camera").tap()
     expect(todo.locator(".mc-todo-count")).to_have_text("2 / 4")
+    rows = todo.get_by_role("listitem")
+    grip = rows.nth(1).locator(".mc-todo-grip").bounding_box()
+    x, y = grip["x"] + grip["width"]/2, grip["y"] + grip["height"]/2
+    end = rows.first.bounding_box()["y"] + 5
+    session = context.new_cdp_session(page)
+    for kind, pos in (("touchStart", y), ("touchMove", (y+end)/2), ("touchMove", end), ("touchEnd", None)):
+        points = [] if pos is None else [{"x": x, "y": pos}]
+        session.send("Input.dispatchTouchEvent", {"type": kind, "touchPoints": points})
+    expect(rows.first.get_by_role("textbox")).to_have_value("给相机充电")
+    todo.locator(".mc-todo-filter").tap()
+    expect(rows).to_have_count(2)
     context.close()
 
 
@@ -165,7 +298,7 @@ if __name__ == "__main__":
             exercise(page, preview)
             touch(browser, preview)
             assert not errors, errors
-            print("OK blank list, IME, add, cancel, edit, toggle, undo, paste, remove, scroll, themes, reopen, read-only, touch, English")
+            print("OK blank list, IME, quick add, edit, limits, toggle, undo, paste, remove, scroll, themes, drag, cancel, shortcuts, filter, reopen, read-only, touch, English")
         except Exception:
             page.screenshot(path=OUT / "failure.png")
             print(errors)

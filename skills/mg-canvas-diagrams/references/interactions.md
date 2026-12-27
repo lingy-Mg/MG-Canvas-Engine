@@ -164,6 +164,8 @@ python -X utf8 examples/mgcanvas.py inspect 发布验收台.mgcanvas --kind bind
 
 每行一项，普通文字视为未完成。保留顺序和重名事项。用 `inspect 文件 --id packing` 或 `canvas_read` 的 `detail:"full"` 读出完整值。用 `{"op":"triggerInteraction","id":"packing","input":"- [x] 订好车票\n- [x] 带上相机"}` 一次提交完整清单。各行只记录文字和勾选状态，不参加跨图任务绑定。
 
+画板上可拖动行右侧的六个点排序，或点完成数暂时隐藏已完成项。筛选不写入工程。通过工具重新排序时，先回读完整清单，调整行顺序后连同已完成项一起写回。
+
 ## 表格与任务
 
 `mapRecords` 用 `id` 指定表格，`row,col` 使用当前零基行列。树型表格改用 `topicId,treeRoot,columnId`。组内对象给直接父组 `group`，跨组任务给 `taskGroup`。先核对锁定和隐藏状态。普通表格的引用对象 `{id,row,col}` 用单元格上下文中的 `rowKey,colKey` 填入稳定键，无键时用零基位置。脚本内的 `table.cell(grid,2,1)` 使用从 1 开始的行列。试算依赖点击或选区时，传零基 `clicked:{id,row,col}` 或 `selection:{id,row,col,endRow,endCol}`，不改变实际选区。

@@ -4,9 +4,10 @@ import type {Point} from "../core/geometry.ts";
 import {localToWorld} from "../core/geometry.ts";
 import type {Lookup} from "../features/interaction-values.ts";
 import {controlField,controlLabel,controlSource,readField} from "../features/interaction-values.ts";
-import {textRows} from "../features/text-layout.ts";
+import {graphemePrefix,textRows} from "../features/text-layout.ts";
 import {isTodo,parseTodos} from "../features/todo.ts";
 import {canvasThemes,diagramInk} from "../platform/theme.ts";
+import {standaloneFont,topicMeasureContext} from "../platform/text-metrics.ts";
 import type {Primitive} from "./board.ts";
 
 const point=(x:number,y:number)=>({x,y});
@@ -44,25 +45,41 @@ function todoLayout(object:ShapeObject,action:Interaction,value:string,items:Pri
   };
   const color=diagramInk(object.fill,"light");
   const colorMode=object.nodeStyle?.keepFill||color!==canvasThemes.light.ink?"custom":"auto";
-  function label(text:string,x:number,y:number,w:number,size:number,weight:400|600=400,strike=false,right=false){
-    items.push({kind:"textBlock",box:box(x,y,w,size*1.4),fontFamily:object.fontFamily,fontWeight:weight,
-      lines:textRows(text,w,size,{maxLines:1}),fontSize:size*scale,color,colorMode,
+  function label(lines:readonly string[],x:number,y:number,w:number,size:number,weight:400|600=400,strike=false,right=false){
+    // y stays at the first line's center, aligned with its checkbox.
+    const step=size*1.4,frame=box(x,y+(lines.length-1)*step/2,w,lines.length*step);
+    items.push({kind:"textBlock",box:frame,fontFamily:object.fontFamily,fontWeight:weight,
+      lines,fontSize:size*scale,color,colorMode,
       textAlign:right?"right":"left",strike,clip:true});
   }
   const showTitle=!action.settings?.hideLabel&&object.label.trim();
   const header=showTitle?48:10;
   if(showTitle){
-    label(object.label,18,24,width-118,16,600);
-    label(count,width-92,24,74,12,600,false,true);
+    const titleWidth=width-118;
+    label(textRows(object.label,titleWidth,16,{maxLines:1}),18,24,titleWidth,16,600);
+    label([count],width-92,24,74,12,600,false,true);
   }
-  const room=height-header;
-  const shown=rows.length*36<=room?rows.length:Math.floor((room-24)/36);
-  for(let i=0;i<shown;i++){
-    const {done,text}=rows[i],y=header+18+i*36;
+  const size=14,step=size*1.4,rowWidth=width-64;
+  const context=topicMeasureContext();
+  if(context)context.font=standaloneFont(size,{fontFamily:object.fontFamily,fontWeight:400});
+  const measure=context?(s:string)=>context.measureText(s).width:undefined;
+  let top=header,shown=0;
+  for(const {done,text} of rows){
+    // Keep space for +N unless this is the last task. Bound segmentation
+    // of long pasted text by the visible area and keep graphemes intact.
+    const room=height-top-(shown+1<rows.length?24:0);
+    if(room<36)break;
+    const maxLines=1+Math.floor((room-36)/step);
+    const prefix=graphemePrefix(text,Math.ceil(rowWidth*maxLines));
+    const lines=textRows(prefix,rowWidth,size,{maxLines,measure,wordWrap:true,truncated:prefix.length<text.length});
+    if(shown&&maxLines===1&&lines[0]!==text)break;
+    const y=top+18;
     items.push({kind:"box",box:box(18,y,17,17),decoration:true,shape:"rect",radius:5*scale,
       fill:done?"#ff6000":"transparent",stroke:done?"transparent":"#928e8a",strokeWidth:1.4*scale});
     if(done)items.push({kind:"path",points:[at(22,y),at(25,y+3),at(31,y-3)],color:"#ffffff",width:2*scale});
-    label(text,46,y,width-64,14,400,done);
+    label(lines,46,y,rowWidth,size,400,done);
+    top+=36+(lines.length-1)*step;
+    shown++;
   }
-  if(rows.length>shown)label("+"+(rows.length-shown),18,header+12+shown*36,width-36,12,600);
+  if(rows.length>shown)label(["+"+(rows.length-shown)],18,top+12,width-36,12,600);
 }

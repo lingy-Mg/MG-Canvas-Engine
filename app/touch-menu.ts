@@ -8,7 +8,7 @@ export function bindTouchMenu(root:HTMLElement,selector:string,signal:AbortSigna
     reset();
     const target=event.target;
     if(event.pointerType==="touch"&&event.isPrimary&&event.button===0&&target instanceof Element&&
-      target.closest(selector)&&!target.closest('textarea,select,input:not([type=checkbox],[type=radio]),[contenteditable=true],.mc-edit,.mind-outline-grip'))
+      target.closest(selector)&&!target.closest('textarea,select,input:not([type=checkbox],[type=radio]),[contenteditable=true],.mc-edit,.mind-outline-grip,.mc-todo-grip'))
       press=event;
   },options);
   root.addEventListener("pointermove",event=>{

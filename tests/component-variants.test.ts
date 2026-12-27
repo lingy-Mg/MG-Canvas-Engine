@@ -14,7 +14,7 @@ import {controlWrites,validateValue} from "../features/interaction-edits.ts";
 import {scriptHelp,makeControl} from "../features/interaction-ai.ts";
 import {library,fromLibrary} from "../features/component-library.ts";
 import {appearance,componentName,families,matchFamily,ownerOf,switchAppearance} from "../features/component-catalog.ts";
-import {formatTodos,parseTodos} from "../features/todo.ts";
+import {formatTodos,moveTodo,parseTodos,todosFit} from "../features/todo.ts";
 import {libraryExamples} from "../scripts/component-library.mjs";
 import {variantExamples} from "../scripts/component-variants.mjs";
 
@@ -143,6 +143,29 @@ test("to-do lines keep order, duplicates and literal brackets through edits and 
   const {document:doc}=await readProjectInput(await created.output!.bytes());
   assert.equal(doc.schemaVersion,9);
   assert.deepEqual(parseTodos(doc.objects.list.interaction!.value!),items.slice(1));
+});
+
+test("reordering open to-dos keeps completed slots fixed, including repeated titles",()=>{
+  const items=parseTodos("买票\n[x] 买票\n入住\n[x] 打包\n退房\n买票");
+  const [a,b,c,d,e,f]=items;
+  const moved=moveTodo(items,0,5,true);
+  assert.deepEqual(moved,[c,b,e,d,f,a]);
+  assert.equal(moved[5],a);
+  assert.equal(moved[4],f);
+  assert.deepEqual(moveTodo(moved,5,0,true),items);
+  assert.deepEqual(moveTodo(items,3,0),[d,a,b,c,e,f]);
+  assert.equal(moveTodo(items,1,0,true),items);
+  assert.equal(moveTodo(items,0,3,true),items);
+  assert.equal(moveTodo(items,2,2),items);
+  assert.equal(moveTodo(items,0,-1),items);
+  assert.deepEqual(items,[a,b,c,d,e,f]);
+});
+
+test("to-do limits include Markdown markers, even for a plain-text paste",()=>{
+  assert(todosFit(formatTodos(parseTodos("x".repeat(11994)))));
+  assert(!todosFit(formatTodos(parseTodos("x".repeat(11995)))));
+  assert(todosFit("- [x] 🧭",7));
+  assert(!todosFit("- [x] 🧭",6));
 });
 
 test("each supported appearance belongs to one component, and each component has one button",()=>{

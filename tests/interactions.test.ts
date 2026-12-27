@@ -23,6 +23,8 @@ import {applyRevision,revisionBetween} from "../core/revision.ts";
 import {diffDocuments,isValidatedHistoryDocument} from "../core/history.ts";
 import type {BoardDocument,BoardObject,MindMap,Topic} from "../core/document.ts";
 import {isGantt,validateDocument} from "../core/document.ts";
+import {worldToLocal} from "../core/geometry.ts";
+import {center} from "../core/similarity.ts";
 import type {Field,Interaction,Reference} from "../core/interactions.ts";
 import {captureClipboard,decodeClipboard,encodeClipboard,pasteClipboard} from "../features/clipboard.ts";
 import {AssetVault} from "../features/image-assets.ts";
@@ -60,6 +62,41 @@ test("static todo frames preserve the full count, checked rows and rotation with
   assert.equal(group.items.filter(p=>p.kind==="path").length,1);
   assert.equal(group.picks.length,1);
   assert.doesNotMatch(JSON.stringify(group),/interaction|归档/);
+});
+
+test("static todo rows wrap within rotated frames and leave space for an overflow count",()=>{
+  function draw(value:string,width=320,height=220){
+    const item={...mixed.objects["shape-start"],width,height,rotation:Math.PI/3,label:"出发前",
+      interaction:{version:1,kind:"textarea",settings:{variant:"todo"},value} as const};
+    const [group]=buildScene({...board,objects:{[item.id]:item},order:[item.id]});
+    const tasks=group.items.filter(p=>p.kind==="textBlock").slice(2);
+    const checks=group.items.filter(p=>p.kind==="box").slice(1);
+    let bottom=0;
+    for(const [i,{box,lines}] of tasks.entries()){
+      const {x,y}=worldToLocal(center(box),item);
+      const top=y-box.height/2;
+      assert(top>bottom&&x>=box.width/2&&x+box.width/2<=width);
+      bottom=top+box.height;
+      assert(bottom<=height);
+      if(checks[i]){
+        const check=worldToLocal(center(checks[i].box),item);
+        assert(Math.abs(check.y-(top+box.height/lines.length/2))<1e-6);
+      }
+    }
+    return tasks;
+  }
+  const long="确认集合时间和地点，最后一班车十七点整发车，请准时到达。";
+  const [first,next]=draw("- [x] "+long+"\n查天气");
+  assert(first.strike&&first.lines.length>1);
+  assert.equal(first.lines.join(""),long);
+  assert.deepEqual(next.lines,["查天气"]);
+  assert.deepEqual(draw("查天气\n"+long,320,130).map(p=>p.lines),[["查天气"],["+1"]]);
+  const large="👩‍💻".repeat(2300)+"\n购票\n带证件";
+  for(const [width,height] of [[320,220],[80,56]]){
+    const [visible,more]=draw(large,width,height);
+    assert.match(visible.lines.join(""),/^(?:👩‍💻)+…$/u);
+    assert.deepEqual(more.lines,["+2"]);
+  }
 });
 
 test("change scripts need local consent, run with old and new values, and share native undo without replay",()=>{

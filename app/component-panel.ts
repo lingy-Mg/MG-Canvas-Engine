@@ -7,7 +7,7 @@ import {componentIcons,feedbackLabels} from "../features/component-library.ts";
 import {appearance,componentName,ownerOf,switchAppearance} from "../features/component-catalog.ts";
 import {controlField,controlSource,readField,parameterLabel} from "../features/interaction-values.ts";
 import {layoutsFor,variantHeight,footprint} from "../features/component-variants.ts";
-import {isTodo} from "../features/todo.ts";
+import {formatTodos,isTodo,parseTodos,todosFit} from "../features/todo.ts";
 import {lookup,validateValue} from "../features/interaction-edits.ts";
 import {scriptObjects} from "../features/script-objects.ts";
 import type {Program} from "../features/interaction-script.ts";
@@ -290,7 +290,12 @@ export function componentPanel(host:Host,actions:ComponentActions){
     if(!c.target&&(todo||kind==="display"&&p?.variant==="timeline")){
       const lines=el("textarea");
       lines.rows=4;lines.value=c.value??"";
-      lines.onchange=()=>update({value:lines.value});
+      lines.onchange=()=>{
+        // Leave room for every checkbox when plain lines become Markdown.
+        if(todo&&(lines.value.length>12000||!todosFit(formatTodos(parseTodos(lines.value)),p?.limit)))
+          return warn(tr("清单过长，请缩短内容后再试"));
+        warn("");update({value:lines.value});
+      };
       body.append(labelled(todo?tr("待办内容（每行一项）"):tr("时间线内容（每行一项）"),lines));
       if(todo)body.append(el("p",tr("在行首写 [x] 表示已完成。")));
     }else if(!c.target&&(kind==="progress"||kind==="display"&&p?.variant!=="skeleton"&&!(p?.variant==="divider"&&!p.hideLabel&&label.trim())))
