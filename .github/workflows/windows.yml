@@ -171,14 +171,15 @@ jobs:
             "$tools/zipalign" -c -P 16 4 "$apk"
             badging=$("$tools/aapt" dump badging "$apk")
             package=$(grep '^package: ' <<< "$badging")
-            [[ "$package" == "package: name='app.mgcanvas.desktop' "* ]]
-            [[ "$badging" != *application-debuggable* ]]
+            # Bash 3.2 on macOS does not apply errexit to a failed [[ ... ]] here.
+            [[ "$package" == "package: name='app.mgcanvas.desktop' "* ]] || exit 1
+            [[ "$badging" != *application-debuggable* ]] || exit 1
             abi=${arch/arm64/arm64-v8a}
-            [[ "$(grep '^native-code: ' <<< "$badging")" == "native-code: '$abi'" ]]
+            [[ "$(grep '^native-code: ' <<< "$badging")" == "native-code: '$abi'" ]] || exit 1
             if [[ "$GITHUB_REF_TYPE" == tag ]]; then
               IFS=. read -r major minor patch <<< "$VERSION"
               code=$((major * 1000000 + minor * 1000 + patch))
-              [[ -n "$VERSION" && "$package" == *"versionCode='$code' versionName='$VERSION'"* ]]
+              [[ -n "$VERSION" && "$package" == *"versionCode='$code' versionName='$VERSION'"* ]] || exit 1
             fi
           done
           echo "$tools" >> "$GITHUB_PATH"
