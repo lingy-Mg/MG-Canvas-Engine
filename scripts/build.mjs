@@ -335,6 +335,7 @@ if(!process.argv.includes("--desktop")){
   for(const asset of [...nativeEditor,...exportAssets])await writeFile(asset.path,asset.contents);
   // Only the Windows CLI hosts the private PNG page. Keep it outside frontendDist.
   if(process.platform==="darwin"){
+    await import("./build-macos.mjs");
     // Ship the same disk command engine without a source checkout or node_modules.
     // Keep it out of the webview assets and the Windows CLI renderer.
     await build({entryPoints:["scripts/mgcanvas.mjs"],outfile:"dist/macos-cli.mjs",

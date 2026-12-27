@@ -52,6 +52,10 @@ mod macos;
 mod macos_project;
 #[cfg(target_os = "macos")]
 mod macos_share;
+#[cfg(target_os = "macos")]
+mod macos_login;
+#[cfg(target_os = "macos")]
+mod macos_standby;
 
 // Keep names created on either desktop usable on Windows.
 #[cfg(any(windows, target_os = "macos"))]
@@ -2361,16 +2365,28 @@ fn main() {
     }
     let builder = mg_canvas_desktop::with_web_pages(tauri::Builder::default());
     #[cfg(target_os = "macos")]
+    let background = std::env::args_os().nth(1).is_some_and(|arg| arg == "--prewarm");
+    #[cfg(target_os = "macos")]
     let builder = builder
+        .activate_ignoring_other_apps(!background)
+        .manage(macos_standby::Standby::default())
         .manage(macos_mcp::Bridge::default())
         .manage(macos_project::Projects::default())
         .manage(macos_share::Shares::default())
         .manage(workbench_menu::Closing::default())
         .manage(std::sync::Mutex::new(workbench_menu::MenuPreferences::default()))
-        .setup(|app| {
+        .setup(move |app| {
             use tauri::Manager;
             let file = app.path().app_local_data_dir().ok().map(|dir| dir.join("project-settings.json"));
-            app.manage(desktop_settings::ProjectSettings::load(file));
+            let settings = desktop_settings::ProjectSettings::for_app(file, app.path().home_dir().ok());
+            if background && !settings.preferences().prewarm {
+                app.handle().exit(0);
+                return Ok(());
+            }
+            app.manage(settings);
+            if background {
+                macos_standby::park(app.handle(), "main".into())?;
+            }
             macos::install_quit(app.handle());
             macos_mcp::start(app.handle());
             Ok(())
@@ -2407,6 +2423,7 @@ fn main() {
         // job and acknowledging it. Keep background work rate-limited but live.
         // Additional project windows clone this same configuration.
         for window in &mut context.config_mut().app.windows {
+            if background { window.create = false; }
             window.background_throttling = Some(tauri::utils::config::BackgroundThrottlingPolicy::Throttle);
         }
         context
@@ -2416,14 +2433,18 @@ fn main() {
         .expect("工作台启动失败。 / Could not start Map It Out.")
         .run(|_app, _event| {
             #[cfg(target_os = "macos")]
-            if let tauri::RunEvent::Exit = _event {
-                macos_mcp::shutdown(_app);
-            }
-            #[cfg(target_os = "macos")]
-            if let tauri::RunEvent::Opened { urls } = _event {
-                let (links, files) = urls.into_iter().partition(|url| url.scheme() == "mgcanvas");
-                macos_share::opened(_app, links);
-                macos_project::opened(_app, files);
+            match _event {
+                tauri::RunEvent::Exit => macos_mcp::shutdown(_app),
+                tauri::RunEvent::ExitRequested { code: None, api, .. } => {
+                    if macos_standby::last_closed(_app) { api.prevent_exit(); }
+                }
+                tauri::RunEvent::Reopen { .. } => { macos_standby::wake(_app, true); }
+                tauri::RunEvent::Opened { urls } => {
+                    let (links, files) = urls.into_iter().partition(|url| url.scheme() == "mgcanvas");
+                    macos_share::opened(_app, links);
+                    macos_project::opened(_app, files);
+                }
+                _ => {}
             }
         });
 }

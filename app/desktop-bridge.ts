@@ -27,7 +27,7 @@ type CheckpointSaved=Readonly<{warning:string|null;checkpoint:string|null;needsA
 type DesktopProjectUpdate={kind:"current";watch?:boolean}|{kind:"deleted"}|{kind:"changed";revision:string;hasData?:boolean}|{kind:"invalid";revision:string};
 type DesktopProjectUpdateRequest={kind:"wait"}|{kind:"probe";read:boolean;rejected?:string}|{kind:"accept";revision:string};
 export type DesktopProjectPreferences=Readonly<{openMode:"newWindow"|"reuseWindow";startup:"blank"|"lastProject";prewarm:boolean;watchExternalChanges:boolean;blankStart:boolean;recentProjects?:readonly string[];
-  trayActive:boolean;startAtLogin:boolean|null;loginError?:string|null;
+  trayActive:boolean;startAtLogin:boolean|null;loginApproval?:boolean;loginMoved?:boolean;loginError?:string|null;
   fileIcon:"branch"|"face"|"tag";thumbnails:boolean;fileDisplayInstalled:boolean}>;
 export type DesktopPreferenceChange=
   {key:"fileIcon";value:DesktopProjectPreferences["fileIcon"]}|

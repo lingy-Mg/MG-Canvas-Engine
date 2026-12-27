@@ -595,13 +595,22 @@ pub async fn desktop_project_settings(
     let (settings, changed) = run(webview, move |s, _| {
         let settings = host.state::<ProjectSettings>();
         let changed = match change {
-            Some(PreferenceChange::Prewarm(_)) => return Err("当前系统不支持此设置。".into()),
             Some(value) => settings.change(value)?,
             None => false,
         };
         let mut result = serde_json::to_value(settings.preferences()).map_err(message)?;
+        let login = settings.login_status();
+        result["startAtLogin"] = json!(login.registered());
+        result["loginApproval"] = json!(login == super::macos_login::Status::Approval);
+        result["loginMoved"] = json!(login == super::macos_login::Status::Moved);
+        if login == super::macos_login::Status::Unavailable {
+            result["loginError"] = json!("loginUnavailable");
+        }
+        result["trayActive"] = json!(false);
+        result["fileDisplayInstalled"] = json!(objc2::available!(macos = 10.15));
         result["recentProjects"] = json!(settings.recent_projects());
-        result["blankStart"] = json!(s.pending.is_none() && s.current.is_none() && settings.startup_project().is_none()
+        result["blankStart"] = json!(!host.state::<super::macos_standby::Standby>().inactive()
+            && s.pending.is_none() && s.current.is_none() && settings.startup_project().is_none()
             && host.state::<Projects>().opened.lock().unwrap().is_empty());
         Ok((result, changed))
     }).await?;
@@ -703,6 +712,11 @@ pub fn opened(app: &tauri::AppHandle, urls: Vec<tauri::Url>) {
         .filter(|path| is_project(path)).collect();
     if paths.is_empty() { return; }
     let projects = app.state::<Projects>();
+    if let Some(label) = app.state::<super::macos_standby::Standby>().parked() {
+        projects.opened.lock().unwrap().entry(label).or_default().extend(paths);
+        super::macos_standby::wake(app, false);
+        return;
+    }
     let active = projects.active.lock().unwrap().clone();
     let window = app.webview_windows().into_values().find(|w| w.is_focused().unwrap_or(false))
         .or_else(|| app.get_webview_window(&active)).or_else(|| app.get_webview_window("main"))
@@ -729,7 +743,10 @@ async fn requested_projects(webview: Webview) -> Result<Value, String> {
     }
     let target = label.clone();
     let (mut result, reuse, paths) = run(webview, move |s, others| {
-        let startup = label == "main" && !s.ready;
+        let Some((startup, restore)) = host.state::<super::macos_standby::Standby>()
+            .startup(&label, label == "main" && !s.ready) else {
+            return Ok((Value::Null, false, Vec::new()));
+        };
         s.ready = true;
         let paths = host.state::<Projects>().opened.lock().unwrap().remove(&label).unwrap_or_default();
         let settings = host.state::<ProjectSettings>();
@@ -739,7 +756,7 @@ async fn requested_projects(webview: Webview) -> Result<Value, String> {
         // editor receives a wakeup only, never the URL or the session key.
         if host.state::<super::macos_share::Shares>().ready(&label) && result.is_null() {
             result = json!({"invitation":true});
-        } else if startup && paths.is_empty() && s.current.is_none() && s.pending.is_none() {
+        } else if restore && paths.is_empty() && s.current.is_none() && s.pending.is_none() {
             if let Some(path) = settings.startup_project().filter(|p| is_project(p) && p.is_file()) {
                 available(others, &path)?;
                 result = s.select(path)?;

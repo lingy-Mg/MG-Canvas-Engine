@@ -6,6 +6,9 @@
     "macOS": {
       "signingIdentity": "-",
       "files": {
+        "Library/LoginItems/MGLogin.app": "../dist/macos/MGLogin.app",
+        "PlugIns/MGThumbnail.appex": "../dist/macos/MGThumbnail.appex",
+        "PlugIns/MGPreview.appex": "../dist/macos/MGPreview.appex",
         "Resources/ai-tools/scripts/ai/mgcanvas.mjs": "../dist/macos-cli.mjs",
         "Resources/ai-tools/scripts/ai/archive.py": "../scripts/ai/archive.py",
         "Resources/ai-tools/scripts/ai/render_png.py": "../scripts/ai/render_png.py",

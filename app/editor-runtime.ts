@@ -224,7 +224,7 @@ import { attachBridge, watchInspector } from "./cli-bridge.ts";
 import {attachDesktopBridge,bindDesktopProject,cancelDesktopQuit,checkpointDesktop,closeDesktopProject,desktopProjectPreferences,desktopProjectUpdate,isNewNativeWindow,listDesktopDrafts,newDesktopProject,openMacProject,printMacDocument,syncMacMenu,openDesktopFile,openDesktopMindMap,readDesktopDraft,readDesktopProjectData,saveDesktopExport,saveDesktopProject,setDesktopTheme,showDesktopOpeningProject,usesNativeWorkspace,usesWindowsProjectFiles} from "./desktop-bridge.ts";
 import {copyDesktopImage,desktopMaximized,isPracticeWindow,minimizeDesktopWindow,openNativeStickyLink,toggleDesktopMaximized} from "./desktop-bridge.ts";
 import {alternateCopyButtons,type DesktopFilePage} from "./react/workspace-ui.ts";
-import type {DesktopOpen,DesktopPreferenceChange,DesktopRecovery,DesktopSavedProject,DesktopSaveMode} from "./desktop-bridge.ts";
+import type {DesktopOpen,DesktopPreferenceChange,DesktopProjectPreferences,DesktopRecovery,DesktopSavedProject,DesktopSaveMode} from "./desktop-bridge.ts";
 import {saveAndroidFile} from "./android-files.ts";
 import {isMacApp,readNativeClipboard,saveMacFile,writeNativeClipboard,writeNativeText} from "./native-clipboard.ts";
 import {abortOnEither} from "../platform/abort-signal.ts";
@@ -8811,6 +8811,18 @@ for(const [id,value] of [["close-to-desktop","desktop"],["close-choose-path","ch
   scheduleDesktopNaming();
 });
 listen(window,"storage",event=>{if(desktopFiles&&event.key===DESKTOP_CLOSE_SETTING){readDesktopCloseMode();scheduleDesktopNaming();}});
+function desktopLoginHint(p:DesktopProjectPreferences){
+  if(p.loginError)return mac?tr("登录项不可用。请将完整的应用移入「应用程序」后重试。"):p.loginError;
+  if(!p.prewarm)return tr("需先开启后台预热。关闭后台预热时会一并取消开机预热。");
+  if(!mac)return p.startAtLogin?
+    tr("已登记登录启动项。若未生效，请在 Windows「设置 → 应用 → 启动」中检查。"):
+    tr("登录 Windows 后只在托盘准备空画板，不弹出窗口或打开工程。");
+  if(p.loginApproval)return tr("已登记，需在「系统设置 → 通用 → 登录项与扩展」中允许。");
+  if(p.loginMoved)return tr("应用位置已更改，请关闭后重新开启登录预热。");
+  return p.startAtLogin?
+    tr("已设置登录预热。可在「系统设置 → 通用 → 登录项与扩展」中检查权限。"):
+    tr("登录 Mac 时只在后台准备空画板，不打开工程或显示窗口。");
+}
 let projectSettingsTask=Promise.resolve();
 function syncDesktopProjectSettings(change?:DesktopPreferenceChange,initial?:ReturnType<typeof desktopProjectPreferences>){
   projectSettingsTask=projectSettingsTask.then(async()=>{
@@ -8822,20 +8834,17 @@ function syncDesktopProjectSettings(change?:DesktopPreferenceChange,initial?:Ret
       ui.patch("desktop-startup",{value:preferences.startup});
       setProjectWatch(preferences.watchExternalChanges!==false);
       ui.desktopRecent.set(preferences.recentProjects??[]);
-      if(mac)return;
       const resident=preferences.prewarm===true,registered=preferences.startAtLogin===true;
       ui.patch("desktop-prewarm",{"aria-checked":resident,disabled:false});
       ui.patch("desktop-prewarm-hint",{caption:!resident?
         tr("关闭最后一个窗口后准备空画板，加快下次打开。会占用内存。"):
+        mac?tr("关窗后点程序坞图标可重新打开，按 ⌘Q 完全退出。"):
         preferences.trayActive?tr("托盘图标已启用。关窗后继续预热，右击可退出。找不到时请展开隐藏图标。"):
         tr("托盘图标未就绪。若持续无法显示，请关闭后重新开启预热。")});
       ui.patch("desktop-start-login",{"aria-checked":registered,disabled:!resident||!!preferences.loginError});
-      ui.patch("desktop-login-hint",{caption:preferences.loginError||(!resident?
-        tr("需先开启后台预热。关闭后台预热时会一并取消开机预热。"):registered?
-        tr("已登记登录启动项。若未生效，请在 Windows「设置 → 应用 → 启动」中检查。"):
-        tr("登录 Windows 后只在托盘准备空画板，不弹出窗口或打开工程。"))});
+      ui.patch("desktop-login-hint",{caption:desktopLoginHint(preferences)});
       const installed=preferences.fileDisplayInstalled;
-      for(const icon of ["face","branch","tag"])ui.patch("file-icon-"+icon,{
+      if(!mac)for(const icon of ["face","branch","tag"])ui.patch("file-icon-"+icon,{
         checked:preferences.fileIcon===icon,disabled:!installed});
       const enabled=installed&&preferences.thumbnails;
       if(thumbnails!==enabled){
@@ -8845,7 +8854,8 @@ function syncDesktopProjectSettings(change?:DesktopPreferenceChange,initial?:Ret
         if(desktopFileId&&desktopChanged)desktopAutosave?.changed();
       }
       ui.patch("file-thumbnails",{"aria-checked":thumbnails,disabled:!installed});
-      ui.patch("file-display-hint",{caption:installed?
+      ui.patch("file-display-hint",{caption:mac?
+        tr("保存时嵌入预览，可在访达中按空格键快速查看。加密画板不含预览。"):installed?
         tr("保存时嵌入画板预览，小图标沿用上方样式。"):tr("请在 Windows 安装版中更改文件显示方式。")});
       if(change)ui.patch("file-display-error",{hidden:true});
     }catch(error){
@@ -8861,8 +8871,10 @@ function syncDesktopProjectSettings(change?:DesktopPreferenceChange,initial?:Ret
         return;
       }
       if(!lifetime.signal.aborted&&!ui.desktopRecent.read())ui.desktopRecent.set([]);
+      const reason=mac&&String(error)==="loginChangeFailed"?tr("请检查「系统设置 → 通用 → 登录项与扩展」中的权限。"):
+        mac&&String(error)==="请先开启后台预热。"?tr("需先开启后台预热。关闭后台预热时会一并取消开机预热。"):String(error);
       if(desktopSettings.open&&!lifetime.signal.aborted)ui.patch("desktop-settings-status",{
-        hidden:false,caption:(change?tr("无法保存设置 · "):tr("无法读取设置 · "))+String(error)});
+        hidden:false,caption:(change?tr("无法保存设置 · "):tr("无法读取设置 · "))+reason});
     }
   });
 }
@@ -8874,6 +8886,7 @@ if(desktopFiles){
     listen(window,"storage",sync);
   }
   listen(window,"focus",checkDesktopDisplay);
+  if(mac)listen(window,"focus",()=>{if(desktopSettings.open)syncDesktopProjectSettings();});
   ui.on("desktop-open-mode","change",event=>{
     const value=(event.target as HTMLSelectElement).value;
     if(value==="newWindow"||value==="reuseWindow")syncDesktopProjectSettings({key:"openMode",value});

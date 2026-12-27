@@ -295,6 +295,14 @@ pub fn dispatch(app: &AppHandle, event: MenuEvent) {
         "desktop-settings-open" => "desktop-settings-open",
         _ => return,
     };
+    #[cfg(target_os = "macos")]
+    if app.state::<super::macos_standby::Standby>().parked().is_some() {
+        if !matches!(action, "project-new" | "open-project" | "desktop-settings-open" | "desktop-drafts-open" | "desktop-share") {
+            return;
+        }
+        super::macos_standby::wake(app, false);
+        if action == "project-new" { return; }
+    }
     if action == "project-new" {
         let _ = new_project(app, &next_label(""));
         return;
@@ -333,6 +341,13 @@ pub struct Closing(Mutex<Option<String>>);
 
 #[cfg(target_os = "macos")]
 pub fn quit(app: &AppHandle) {
+    let standby = app.state::<super::macos_standby::Standby>();
+    if standby.parked().is_some() {
+        standby.quitting();
+        super::macos::finish_quit(false);
+        app.exit(0);
+        return;
+    }
     if app.state::<Closing>().0.lock().unwrap().is_none() {
         close_next(app, None);
     }
@@ -353,6 +368,7 @@ fn close_next(app: &AppHandle, closed: Option<&str>) {
     if let Some(label) = closed { windows.remove(label); }
     let Some(view) = windows.values().find(|view| view.is_focused().unwrap_or(false))
         .or_else(|| windows.values().next()) else {
+        app.state::<super::macos_standby::Standby>().quitting();
         super::macos::finish_quit(false);
         return;
     };

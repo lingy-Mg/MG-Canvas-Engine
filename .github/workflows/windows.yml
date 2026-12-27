@@ -259,8 +259,17 @@ jobs:
           [[ ! -e "${apps[0]}/Contents/MacOS/mgcanvas" ]]
           plist="${apps[0]}/Contents/Info.plist"
           executable=$(plutil -extract CFBundleExecutable raw "$plist")
-          lipo "${apps[0]}/Contents/MacOS/$executable" -verify_arch arm64
-          lipo "${apps[0]}/Contents/MacOS/$executable" -verify_arch x86_64
+          for binary in "MacOS/$executable" \
+            Library/LoginItems/MGLogin.app/Contents/MacOS/MGLogin \
+            PlugIns/MGThumbnail.appex/Contents/MacOS/MGThumbnail \
+            PlugIns/MGPreview.appex/Contents/MacOS/MGPreview; do
+            lipo "${apps[0]}/Contents/$binary" -verify_arch arm64
+            lipo "${apps[0]}/Contents/$binary" -verify_arch x86_64
+          done
+          xcrun clang -fobjc-arc -mmacosx-version-min=12.0 -framework Foundation \
+            -framework ImageIO -framework CoreGraphics -framework QuickLookUI \
+            src-tauri/macos/QuickLookTests.m -o "$RUNNER_TEMP/quick-look-tests"
+          "$RUNNER_TEMP/quick-look-tests" app/brand-icon.png
           version=$(plutil -extract CFBundleShortVersionString raw "$plist")
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           [[ "$GITHUB_REF_TYPE" != tag || "$GITHUB_REF_NAME" == "v$version" ]]

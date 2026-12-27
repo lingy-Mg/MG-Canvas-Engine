@@ -1,3 +1,5 @@
+#[cfg(target_os = "macos")]
+use crate::macos_login::{Login, Status};
 #[cfg(windows)]
 use crate::{
     desktop_login::Login,
@@ -40,6 +42,8 @@ pub struct ProjectPreferences {
     pub open_mode: OpenMode,
     pub startup: Startup,
     pub prewarm: bool,
+    #[cfg(target_os = "macos")]
+    pub thumbnails: bool,
     pub watch_external_changes: bool,
 }
 
@@ -51,6 +55,8 @@ impl Default for ProjectPreferences {
             open_mode: OpenMode::default(),
             startup: Startup::default(),
             prewarm: false,
+            #[cfg(target_os = "macos")]
+            thumbnails: false,
             watch_external_changes: true,
         }
     }
@@ -61,12 +67,10 @@ impl Default for ProjectPreferences {
 pub enum PreferenceChange {
     #[cfg(windows)]
     FileIcon(FileIcon),
-    #[cfg(windows)]
     Thumbnails(bool),
     OpenMode(OpenMode),
     Startup(Startup),
     Prewarm(bool),
-    #[cfg(windows)]
     StartAtLogin(bool),
     WatchExternalChanges(bool),
 }
@@ -117,7 +121,6 @@ struct SettingsState {
 #[derive(Default)]
 pub struct ProjectSettings {
     file: Option<PathBuf>,
-    #[cfg(windows)]
     login: Option<Login>,
     state: Mutex<SettingsState>,
     writes: Mutex<()>,
@@ -146,7 +149,6 @@ impl ProjectSettings {
         }
         Self {
             file,
-            #[cfg(windows)]
             login: None,
             state: Mutex::new(SettingsState {
                 durable: stored.clone(),
@@ -160,7 +162,18 @@ impl ProjectSettings {
         self.state.lock().unwrap().stored.preferences
     }
 
-    #[cfg(windows)]
+    #[cfg(target_os = "macos")]
+    pub fn for_app(file: Option<PathBuf>, home: Option<PathBuf>) -> Self {
+        let mut settings = Self::load(file);
+        settings.login = home.and_then(Login::current);
+        settings
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn login_status(&self) -> Status {
+        self.login.as_ref().map_or(Status::Unavailable, Login::status)
+    }
+
     fn login(&self) -> Result<&Login, String> {
         self.login
             .as_ref()
@@ -195,7 +208,6 @@ impl ProjectSettings {
             PreferenceChange::OpenMode(value) => candidate.preferences.open_mode = value,
             PreferenceChange::Startup(value) => candidate.preferences.startup = value,
             PreferenceChange::Prewarm(value) => candidate.preferences.prewarm = value,
-            #[cfg(windows)]
             PreferenceChange::StartAtLogin(value) => {
                 if value && !before.prewarm {
                     return Err("请先开启后台预热。".into());
@@ -207,6 +219,8 @@ impl ProjectSettings {
             }
             #[cfg(windows)]
             PreferenceChange::FileIcon(value) => candidate.preferences.display.icon = value,
+            #[cfg(target_os = "macos")]
+            PreferenceChange::Thumbnails(value) => candidate.preferences.thumbnails = value,
             #[cfg(windows)]
             PreferenceChange::Thumbnails(value) => candidate.preferences.display.thumbnails = value,
         }
@@ -223,7 +237,6 @@ impl ProjectSettings {
         }
         // Serialize both switches with settings writes. If saving fails, leave
         // the user's previous login choice intact.
-        #[cfg(windows)]
         let removed = before.prewarm
             && !candidate.preferences.prewarm
             && self
@@ -233,7 +246,6 @@ impl ProjectSettings {
                 .transpose()?
                 .unwrap_or(false);
         if let Err(error) = self.write(&candidate) {
-            #[cfg(windows)]
             if removed {
                 self.login()?.set(true)?;
             }
@@ -342,7 +354,6 @@ mod tests {
         assert!(!settings.preferences().prewarm);
         #[cfg(windows)]
         assert!(!settings.start_at_login().unwrap());
-        #[cfg(windows)]
         assert!(settings
             .change(PreferenceChange::StartAtLogin(true))
             .is_err());
@@ -367,6 +378,20 @@ mod tests {
             .change(PreferenceChange::OpenMode(OpenMode::NewWindow))
             .unwrap();
         assert_eq!(ProjectSettings::load(file).startup_project(), Some(project));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn finder_previews_are_opt_in_and_independent_of_prewarm() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = Some(directory.path().join("工程 偏好.json"));
+        let settings = ProjectSettings::load(path.clone());
+        assert!(!settings.preferences().thumbnails);
+        assert!(settings.change(PreferenceChange::Thumbnails(true)).unwrap());
+        assert!(!settings.change(PreferenceChange::Thumbnails(true)).unwrap());
+        let reopened = ProjectSettings::load(path);
+        assert!(reopened.preferences().thumbnails);
+        assert!(!reopened.preferences().prewarm);
     }
 
     #[test]

@@ -57,6 +57,8 @@ Windows、网页版和安卓平板共用工作台。默认打开**轻量模式**
 
 Android 9 及以上设备请按设备架构选择 ARM64 或 x86_64 安装包。旧版若仅提供通用 APK，可直接使用。Mac 用户可下载通用 DMG（Apple 芯片和 Intel）。Mac 版采用临时签名，未经 Apple 公证，首次打开时系统可能提示无法验证开发者。
 
+Mac 版请先把应用拖到「应用程序」。在专业模式的「设置 → 工程与启动」里可以开启后台预热和登录预热。开启「显示画板缩略图」并保存后，选中工程按空格键可在访达快速查看。加密画板不含预览。[Mac 预热与快速查看](docs/Editing.md#mac-预热与快速查看)
+
 在发行页下载 `Map-It-Out-版本-windows-x64-setup.exe`，用同页的 `.sha256` 文件校验。安装包按当前用户安装，包含桌面工作台和 `mgcanvas.exe`。从 0.2.17 起，安装向导、开始菜单和 Windows「已安装的应用」均显示「图个明白 · Map It Out」。从 MG Canvas 升级会沿用原安装目录。[Windows 发行版本](https://github.com/lingy-Mg/MG-Canvas-Engine/releases)
 
 从 0.2.19 起，安装向导会使用电脑上已有的 WebView2，仅在缺失时联网从微软下载。离线电脑可以先安装微软的 Evergreen 独立安装程序，再运行图个明白安装包。[微软 WebView2 下载](https://developer.microsoft.com/microsoft-edge/webview2/#download-section)

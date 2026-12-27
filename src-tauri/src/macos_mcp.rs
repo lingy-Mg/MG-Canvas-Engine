@@ -133,6 +133,9 @@ async fn dispatch(app: &AppHandle, command: Request) -> Result<Value, Failure> {
                 ("call", json!({"name":name,"arguments":arguments})),
         _ => return Err(Failure::new("INVALID", "Expected a canvas tool request")),
     };
+    if app.state::<super::macos_standby::Standby>().inactive() {
+        return Err(closed_workbench());
+    }
     let label = macos_project::active_label(app);
     let check = || {
         if macos_project::is_private(app, &label) {

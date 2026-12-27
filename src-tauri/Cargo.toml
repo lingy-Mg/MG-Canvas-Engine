@@ -55,6 +55,7 @@ windows-sys = { version = "0.61", features = [
 ] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+plist = "1"
 argon2 = { version = "0.5", default-features = false, features = ["alloc", "zeroize"] }
 unicode-normalization = "0.1"
 zeroize = "1"

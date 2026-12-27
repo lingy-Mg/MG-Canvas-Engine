@@ -91,13 +91,15 @@ const catalog=localized(()=>([
       {id:"windowSize",label:tr("窗口大小"),hint:tr("包括最大化状态。窗口设置只保存在本机。"),terms:"最大化 全局共享 按文件"},
       {id:"windowPosition",label:tr("窗口位置"),hint:tr("显示器断开时，窗口会移回可用屏幕。"),terms:"多显示器 全局共享 按文件"},
     ]},
-    {title:tr("系统托盘"),items:[
-      {id:"prewarm",only:["windows"],label:tr("后台预热"),terms:"快速启动 常驻 驻留 退出 关闭窗口 空画板 内存 开机自启 自动预热"},
+    {title:tr("系统托盘"),macTitle:tr("后台与登录"),items:[
+      {id:"prewarm",only:["windows","mac"],label:tr("后台预热"),terms:"快速启动 常驻 驻留 退出 关闭窗口 空画板 内存 开机自启 自动预热"},
       {id:"startAtLogin",only:["windows"],label:tr("开机自动预热"),terms:"登录 Windows 自启动 开机自启 随系统启动"},
+      {id:"startAtLogin",only:["mac"],label:tr("登录时自动预热"),terms:"登录项 自动启动 开机自启 随系统启动 Login Items"},
     ]},
-    {title:tr("资源管理器"),items:[
+    {title:tr("资源管理器"),macTitle:tr("访达与快速查看"),items:[
       {id:"icons",only:["windows"],label:tr("工程文件图标"),terms:"品牌笑脸 橙色分支 MG 文件签 ico"},
       {id:"thumbnails",only:["windows"],label:tr("显示画板缩略图"),terms:"文件预览 大图标"},
+      {id:"thumbnails",only:["mac"],label:tr("显示画板缩略图"),terms:"文件预览 大图标 Quick Look Finder 空格键"},
     ]},
   ]},
   {id:"save",title:tr("保存与恢复"),short:tr("保存"),summary:tr("自动保存与草稿"),icon:"save",windowsOnly:true,groups:[
@@ -125,9 +127,12 @@ function buildCatalog(surface:SettingsSurface){
   return pages.map(page=>{
     const groups=page.groups.map(group=>{
       const available=group.items.filter(item=>!("only" in item)||item.only.some(mode=>mode===surface));
+      // The search index is cached per item and includes its group title.
+      if(surface==="mac"&&"macTitle" in group)
+        return {...group,title:group.macTitle,items:available.map(item=>({...item}))};
       return {...group,items:available};
     });
-    const summary=surface==="mac"&&page.id==="project"?tr("画布视野、窗口大小与位置"):page.summary;
+    const summary=surface==="mac"&&page.id==="project"?tr("窗口、登录与快速查看"):page.summary;
     return {...page,summary,groups:groups.filter(group=>group.items.length)};
   }).filter(page=>page.groups.length);
 }

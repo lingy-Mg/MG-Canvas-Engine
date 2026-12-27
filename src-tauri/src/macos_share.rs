@@ -59,6 +59,15 @@ impl Shares {
 
 fn open(app: &AppHandle, invite: Invite, launch: bool) -> Result<(), String> {
     let shares = app.state::<Shares>();
+    if launch {
+        if let Some(label) = app.state::<super::macos_standby::Standby>().parked() {
+            let room = Arc::new(Sharing::default());
+            room.invite(invite);
+            shares.0.lock().unwrap().rooms.insert(label, room);
+            super::macos_standby::wake(app, false);
+            return Ok(());
+        }
+    }
     let label = shares.reserve(invite, launch);
     if label != "main" {
         if let Err(error) = new_project(app, &label) {
