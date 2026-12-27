@@ -4,13 +4,13 @@ import {assertDocument,contentVersion,organization,readDocument,type BoardDocume
 import {timerDefaults,type TimerObject} from "../core/timer.ts";
 import {captureClipboard,decodeClipboard,encodeClipboard,pasteClipboard,pasteTopicClipboard} from "../features/clipboard.ts";
 import {AssetVault} from "../features/image-assets.ts";
-import {deleteTopic,getMap,planTopicAddition,planTopicMove,withoutSelectedTopics} from "../features/mindmap.ts";
+import {commitMindTableChange,deleteTopic,getMap,planTopicAddition,planTopicMove,withoutSelectedTopics} from "../features/mindmap.ts";
 import {putMindSummary,removeMindSummary} from "../features/mindmap-summary.ts";
 import {copyVersion} from "../platform/local-board-copies.ts";
 import {decodeProject,encodeProject} from "../platform/project.ts";
 import {encodeProjectArchive,readProjectArchive} from "../platform/project-archive.ts";
 import {checkedHead} from "../platform/workspace-store.ts";
-import {summaryAnchor} from "../scene/mindmap-summary.ts";
+import {layoutMindSummaries,summaryAnchor} from "../scene/mindmap-summary.ts";
 import {EditorSession} from "../session/editor.ts";
 
 const node=(id:string,...childIds:string[]):Topic=>({id,text:id,childIds,collapsed:false});
@@ -64,6 +64,17 @@ test("summary validation rejects invalid references, coordinates, stale versions
   assert.throws(()=>readDocument({...board(map),schemaVersion:15}));
   assert(!commit(e,{...marked,summaries:[{...summary,topicIds:["a2","missing"]}]}));
   assert.strictEqual(e.doc,before);assert.equal(e.history.past.length,0);
+});
+
+test("removing a table row cleans summary sources and keeps the text in the same undo step",()=>{
+  const editor=new EditorSession(board(marked),camera),start=editor.doc;
+  const before=getMap(editor,map.id)!;
+  const {a2,b2,...topics}=before.topics;
+  topics.a=node("a","a1");topics.b=node("b","b1","b3");
+  assert(commitMindTableChange(editor,{...before,topics},"删除行"));
+  const saved=getMap(editor,map.id)!.summaries![0];
+  assert.deepEqual(saved,{id:summary.id,text:summary.text,topicIds:[],anchor:summaryAnchor(before,summary.id)});
+  editor.undo();assert.strictEqual(editor.doc,start);
 });
 
 test("deleting branches or individual sources keeps an editable title and its last local position",()=>{
@@ -139,4 +150,26 @@ test("whole maps and partial trees remap summaries without retaining references 
   assert.throws(()=>encodeClipboard(invalid));
   assert.equal(pasteTopicClipboard(e,invalid,{mapId:"chem",topicId:"b"}),undefined);
   assert.strictEqual(e.doc,before);
+});
+
+test("balanced root paste keeps linked branches visible without changing unrelated sides",()=>{
+  const linked=putMindSummary(marked,{id:"overlap",text:"另一条概要",topicIds:["b2","b1"]});
+  const paste=(range:string[],target:MindMap)=>{
+    const fragment=decodeClipboard(encodeClipboard(captureClipboard(board(linked),["chem"],vault,undefined,
+      new Map([["chem",new Set(range)]]))!))!;
+    const e=new EditorSession(board(target),camera),before=e.doc;
+    assert(pasteTopicClipboard(e,fragment,{mapId:"chem",topicId:"r"}));
+    const pasted=getMap(e,"chem")!,ids=pasted.topics.r.childIds.slice(target.topics.r.childIds.length);
+    assert.deepEqual(ids.map(id=>pasted.topics[id].text),range);
+    assert.equal(layoutMindSummaries(pasted).length,fragment.splitSummaries?.length??0);
+    e.undo();assert.strictEqual(e.doc,before);
+    return ids.map(id=>pasted.topics[id].side);
+  };
+  const empty:MindMap={...map,layout:"balanced",topics:{r:node("r")}};
+  assert.deepEqual(paste(["a2","b2"],empty),["right","right"]);
+  const odd={...empty,topics:{r:node("r","old"),old:node("old")}};
+  assert.deepEqual(paste(["a2","b2"],odd),["left","left"]);
+  assert.deepEqual(paste(["a1","a2","b1","b2","b3"],empty),["right","left","left","left","right"]);
+  assert.deepEqual(paste(["a1","b1","b3"],empty),["right","left","right"]);
+  assert.deepEqual(paste(["a2","b2"],{...empty,layout:"left"}),["left","left"]);
 });

@@ -111,6 +111,42 @@ test("shared bracket ranges have independent rails and ignore distant, unrelated
   assert.equal(geometry(deep).box.at.x,left.box.at.x);
 });
 
+test("a distant folded summary uses its own columns without displacing a short local summary",()=>{
+  const upper=summary("uniform","uneven"),lower={...summary("addition","elimination"),id:"lower"};
+  const map=folded({...source,summaries:[upper,lower]},"reaction");
+  const [a,b]=layoutMindSummaries(map);
+  assert.equal(b.proxies.length,1);
+  assert.deepEqual(a.box,geometry({...map,summaries:[upper]}).box);
+  assert.deepEqual(b.box,geometry({...map,summaries:[lower]}).box);
+});
+
+test("shared leads follow the final title order and clicks choose the nearest stroke even when tolerance overlaps",()=>{
+  const summaries=Array.from({length:6},(_,i)=>({...summary("uneven","elimination"),id:"s"+i}));
+  const map={...source,summaries};
+  const layouts=[...layoutMindSummaries(map)].sort((a,b)=>center(a.box).y-center(b.box).y);
+  for(const [i,item] of layouts.entries()){
+    const point=item.dots[0];
+    if(i)assert.ok(point.y>layouts[i-1].dots[0].y);
+    const world={x:point.x+map.origin.x,y:point.y+map.origin.y};
+    assert.equal(hitMindSummary(map,world,14)?.layout.summary.id,item.summary.id);
+  }
+  const collapsed=layoutMindSummaries(folded(map,"root"));
+  for(const a of collapsed)for(const b of collapsed)if(a!==b){
+    const badge=boxBounds(b.proxies[0].box);
+    for(const path of a.paths)for(const segment of path)assert.ok(segmentDistance(segment,badge,1)>1);
+  }
+});
+
+test("four or more overlapping braces stay on separate rails and clear the folded badge column",()=>{
+  const ranges=Array.from({length:5},(_,i)=>({...summary("addition","elimination"),id:"brace"+i}));
+  const map=folded({...source,summaries:[...ranges,summary("uniform","substitution")]},"bond");
+  const layouts=layoutMindSummaries(map),group=layouts.slice(0,-1);
+  assert.equal(new Set(group.map(item=>item.paths[0][0].from.x)).size,ranges.length);
+  const badge=boxBounds(layouts.at(-1)!.proxies[0].box);
+  for(const item of group)for(const path of item.paths)for(const segment of path)
+    assert.ok(segmentDistance(segment,badge,1)>1);
+});
+
 test("summary picks and world bounds agree after movement, scale and rotation, without adding marquee topic IDs",()=>{
   const map:MindMap={...mapOf("uneven","elimination"),scale:1.8,boardTransform:{scale:2,rotation:Math.PI/3}};
   const {box,paths}=geometry(map),doc=board(map);

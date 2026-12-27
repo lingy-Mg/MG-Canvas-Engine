@@ -100,6 +100,14 @@ def check(board, desktop):
         button("sources").click()
         board.label("消除反应")
         expect(button("apply")).to_be_disabled()
+        expect(button("hint")).to_contain_text("还需选择 1 项")
+        board.key("Control+z")
+        expect(button("apply")).to_be_enabled()
+        board.key("Control+z")
+        expect(button("count")).to_contain_text("2")
+        assert set(summary()["topicIds"]) == {"b", "d"}
+        board.key("Control+y")
+        expect(button("apply")).to_be_disabled()
         board.key("Escape")
         assert set(summary()["topicIds"]) == {"b", "d"}
         button("sources").click()
@@ -124,8 +132,53 @@ def check(board, desktop):
         page.locator("#fit").click()
         board.frame()
         shot("folded")
-        board.label("折叠 2 项")
+        # Search can edit folded sources without expanding the original tree.
+        board.label("本周复习重点")
+        button("sources").click()
+        button("count").click()
+        picker = page.locator("#mind-source-picker")
+        search = picker.get_by_role("searchbox")
+        expect(search).to_be_visible()
+        expect(picker.locator("[data-summary-topic]")).to_have_count(8)
+        picker.locator(".summary-picker-filter button").last.click()
+        expect(picker.locator("[data-summary-topic]")).to_have_count(3)
+        expect(picker.locator('[data-summary-topic="d"]')).to_contain_text("已折叠")
+        shot("picker")
+        picker.locator(".summary-picker-filter button").first.click()
+        search.fill("水解")
+        expect(picker.locator("[data-summary-topic]")).to_have_count(1)
+        search.dispatch_event("keydown", {"key": "Enter", "isComposing": True})
+        expect(picker.locator('[data-summary-topic="f"]')).to_have_attribute("aria-pressed", "false")
+        search.press("Enter")
+        expect(button("count")).to_contain_text("4")
+        row = picker.locator('[data-summary-topic="f"]')
+        row.press("Control+z")
+        expect(row).to_have_attribute("aria-pressed", "false")
+        row.press("Control+Shift+z")
+        expect(row).to_have_attribute("aria-pressed", "true")
+        assert set(summary()["topicIds"]) == {"b", "c", "d"}
+        picker.get_by_role("button", name="完成").click()
+        expect(picker).not_to_be_visible()
+        assert mind()["topics"]["reaction"]["collapsed"]
+        assert set(summary()["topicIds"]) == {"b", "c", "d", "f"}
+        board.key("Control+z")
+        assert set(summary()["topicIds"]) == {"b", "c", "d"}
+        assert mind()["topics"]["reaction"]["collapsed"]
+        board.frame()
+        board.label("本周复习重点")
+        button("sources").click()
+        button("count").click()
+        picker.locator('[data-summary-topic="f"]').click()
+        search.press("Escape")
+        expect(picker).not_to_be_visible()
+        expect(button("count")).to_contain_text("4")
+        board.label("折叠 3 项")
         assert not mind()["topics"]["reaction"]["collapsed"]
+        board.key("Control+z")
+        expect(button("count")).to_contain_text("3")
+        board.key("Escape")
+        board.key("Escape")
+        assert set(summary()["topicIds"]) == {"b", "c", "d"}
         if desktop:
             saved = project_payload(export("mgcanvas"))
             assert saved["document"]["schemaVersion"] == 15

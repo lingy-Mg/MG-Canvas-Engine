@@ -2,7 +2,7 @@ import {MAX_TOPIC_LENGTH} from "./plain-text.ts";
 import {boundedTextEdit,normalizeBreaks} from "./text-layout.ts";
 import { isDirectionalMindLayout,isMindLayout,isTextAlign,isTopicAppearance,objectById } from "../core/document.ts";
 import {prunePredecessors,remapPredecessors} from "./topic-task.ts";
-import {projectedSummaries,pruneMindSummaries,remapMindSummaries,validSplitSummaries,type SplitSummary} from "./mindmap-summary.ts";
+import {projectedSummaries,pruneMindSummaries,remapMindSummaries,summaryPasteSlots,validSplitSummaries,type SplitSummary} from "./mindmap-summary.ts";
 import {summaryAnchor} from "../scene/mindmap-summary.ts";
 import {scheduleRows,withSchedule} from "./mindmap-schedule.ts";
 import type {ScheduledAddition,TopicDates} from "./mindmap-schedule.ts";
@@ -231,6 +231,7 @@ export function addMatrixColumn(map:MindMap,rootId:Id):MindMap{
 
 export function commitMindTableChange(editor:EditorSession,map:MindMap,label:string,removedTopics=false):boolean{
   const before=getMap(editor,map.id);
+  if(before?.summaries&&map.topics!==before.topics)map=pruneMindSummaries(before,map,summaryAnchor);
   if(!before||map===before)return false;
   if(!removedTopics)return editMap(editor,map,label);
   const patches=[{op:"putObject" as const,value:map},...removedTopicEndpointPatches(editor.doc,map)];
@@ -242,7 +243,8 @@ export function planTopicPaste(map:MindMap,targetId:Id,trees:readonly MindMap[],
   const parent=map.topics[targetId],childIds=[...parent.childIds],topics={...map.topics};
   const used=new Set(Object.keys(topics));
   const summaries=[...map.summaries??[]],owners=new Map<Id,Map<Id,Id>>();
-  for(const tree of trees){
+  const slots=split&&targetId===map.rootId&&map.layout==="balanced"?summaryPasteSlots(trees,split):undefined;
+  for(const [i,tree] of trees.entries()){
     const ids=new Map<Id,Id>();
     for(const oldId of Object.keys(tree.topics)){
       let id=allocateId("topic");while(used.has(id))id=allocateId("topic");
@@ -250,7 +252,8 @@ export function planTopicPaste(map:MindMap,targetId:Id,trees:readonly MindMap[],
     }
     if(split)owners.set(tree.id,ids);
     if(tree.summaries)for(const s of remapMindSummaries(tree.summaries,ids))summaries.push(s);
-    const rootId=ids.get(tree.rootId)!,side=targetId===map.rootId?newRootSide(map,childIds.length):undefined;
+    const slot=slots?parent.childIds.length+slots[i]:childIds.length;
+    const rootId=ids.get(tree.rootId)!,side=targetId===map.rootId?newRootSide(map,slot):undefined;
     childIds.push(rootId);
     for(const {side:_side,...source} of Object.values(tree.topics)){
       const id=ids.get(source.id)!;

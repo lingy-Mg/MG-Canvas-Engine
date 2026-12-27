@@ -1,6 +1,6 @@
 import {isDirectionalMindLayout,type Id,type MindMap,type MindSummary} from "../core/document.ts";
 import type {Box,Point,Rect} from "../core/geometry.ts";
-import {closestSegment,type PathSegment} from "../core/path-geometry.ts";
+import {segmentDistance,type PathSegment} from "../core/path-geometry.ts";
 import {center} from "../core/similarity.ts";
 import {layoutIndex,layoutMap,mapLocalPoint,parentIndex,type LocalTopic} from "../features/mindmap-layout.ts";
 import {estimatedTextWidth,textRows} from "../features/text-layout.ts";
@@ -78,7 +78,7 @@ function measureSummary(summary:MindSummary,scale:number){
 }
 
 type Entry={row:LocalTopic;hidden:number;y:number;port:number;badgeY?:number};
-type Run={first:Entry;last:Entry;edge:number;port:number};
+type Run={first:Entry;last:Entry;edge:number;port:number;leadY:number};
 type Plan={summary:MindSummary;side:Side;entries:Entry[];mid:number};
 const cy=(row:LocalTopic)=>row.box.at.y+row.box.height/2;
 const edge=(row:LocalTopic,sign:number)=>sign===1?row.box.at.x+row.box.width:-row.box.at.x;
@@ -86,7 +86,6 @@ const leaf=(row:LocalTopic)=>row.topic.collapsed||!row.topic.childIds.length;
 
 function plansFor(map:MindMap,rows:Rows){
   const plans:Plan[]=[],resolve=resolver(map,rows);
-  const attachments=new Map<LocalTopic,Entry[]>();
   for(const summary of map.summaries!){
     const entries:Entry[]=[],folded=new Map<Id,Entry>();
     let side:Side|undefined;
@@ -105,21 +104,24 @@ function plansFor(map:MindMap,rows:Rows){
     const mid=entries.length?(entries[0].y+entries.at(-1)!.y)/2:(summary.anchor?.y??0)*(map.scale??1);
     plans.push({summary,side:side??((summary.anchor?.x??0)<0?"left":"right"),entries,mid});
   }
-  // Separate shared ports in title order, while preserving document paint order.
-  const target=(plan:Plan)=>plan.mid+(plan.summary.offsetY??0)*(map.scale??1);
-  for(const plan of [...plans].sort((a,b)=>target(a)-target(b)))for(const entry of plan.entries){
+  return plans;
+}
+
+// Use final title order. A third coincident title can land above the first two.
+function assignPorts(slots:readonly {entries:Entry[];y:number}[],scale:number){
+  const attachments=new Map<LocalTopic,Entry[]>();
+  for(const plan of [...slots].sort((a,b)=>a.y-b.y))for(const entry of plan.entries){
     const group=attachments.get(entry.row);
     if(group)group.push(entry);
     else attachments.set(entry.row,[entry]);
   }
   for(const [row,group] of attachments)if(group.length>1){
-    const step=Math.min(9*(map.scale??1),row.box.height*.66/(group.length-1));
+    const step=Math.min(9*scale,row.box.height*.66/(group.length-1));
     group.forEach((entry,i)=>{
       entry.port=i;
       entry.y+=step*(i-(group.length-1)/2);
     });
   }
-  return plans;
 }
 
 // Prefer the requested center. If occupied, find the nearest clear position above or below it.
@@ -162,51 +164,81 @@ function layoutSide(rows:Rows,plans:Plan[],side:Side,scale:number,result:Map<Min
     parent.top=Math.min(parent.top,child.top);
     parent.bottom=Math.max(parent.bottom,child.bottom);
   }
-  const labels:Box[]=[],badges:Box[]=[];
-  const hasFold=plans.some(plan=>plan.entries.some(entry=>entry.hidden));
-  // A folded parent can itself be a source. Keep its own leader clear of the descendant badge.
-  if(hasFold){
-    for(const plan of plans)for(const entry of plan.entries)
-      if(!entry.hidden&&entry.row.topic.collapsed)badges.push(frame(0,entry.y,0,6*scale));
-    badges.sort((a,b)=>a.at.y-b.at.y);
-  }
-  // A deep, unrelated branch above or below these sources must not push the title off screen.
-  let low=Infinity,high=-Infinity;
+  const labels:Box[]=[],badges:Box[]=[],folded:Entry[]=[];
   const slots=plans.map(({summary,entries,mid})=>{
     const {width,height,lines}=measureSummary(summary,scale);
     const desired=mid+(summary.offsetY??0)*scale;
     const y=availableY(labels,desired,height,12*scale);
     labels.push(frame(0,y,width,height));labels.sort((a,b)=>a.at.y-b.at.y);
-    low=Math.min(low,y-height/2);high=Math.max(high,y+height/2);
+    return {summary,entries,mid,width,height,lines,y,runs:[] as Run[],low:y-height/2,high:y+height/2};
+  });
+  assignPorts(slots,scale);
+  for(const slot of slots){
+    const {entries,runs,mid}=slot;
     for(const entry of entries){
       const {top,bottom}=subtree.get(entry.row.topic.id)!;
-      low=Math.min(low,top-4*scale);high=Math.max(high,bottom+4*scale);
-      if(entry.hidden){
-        const position=availableY(badges,entry.y,30*scale,6*scale);
-        badges.push(frame(0,position,94*scale,30*scale));badges.sort((a,b)=>a.at.y-b.at.y);
-        entry.badgeY=position;
-        low=Math.min(low,position-15*scale);high=Math.max(high,position+15*scale);
-      }
-    }
-    return {summary,entries,mid,width,height,lines,y};
-  });
-  let outer=0;
-  for(const row of rows)if(row.box.at.y<=high&&row.box.at.y+row.box.height>=low)
-    outer=Math.max(outer,edge(row,sign));
-  const rail=outer+(hasFold?118:0)*scale;
-  for(const {summary,entries,mid,width,height,lines,y} of slots){
-    const left=summary.anchor?summary.anchor.x*sign*scale-width/2:rail+112*scale;
-    const box=frame(left,y,width,height);
-    const paths:PathSegment[][]=[],dots:Point[]=[],proxies:Proxy[]=[];
-    const runs:Run[]=[];
-    for(const entry of entries){
+      slot.low=Math.min(slot.low,top-4*scale);slot.high=Math.max(slot.high,bottom+4*scale);
       const prior=runs.at(-1),row=entry.row;
       if(prior&&!entry.hidden&&!prior.last.hidden&&leaf(row)&&leaf(prior.last.row)&&previous.get(row)===prior.last.row){
         prior.last=entry;
         prior.edge=Math.max(prior.edge,edge(row,sign));
         prior.port=Math.max(prior.port,entry.port);
-      }else runs.push({first:entry,last:entry,edge:edge(row,sign),port:entry.port});
+        prior.leadY=(prior.first.y+entry.y)/2;
+      }else{
+        const leadY=leaf(row)?entry.y:entry.y<=mid?top-3*scale:bottom+3*scale;
+        runs.push({first:entry,last:entry,edge:edge(row,sign),port:entry.port,leadY});
+      }
+      if(entry.hidden)folded.push(entry);
     }
+  }
+  if(folded.length){
+    // Keep the badge column clear of every horizontal leader, including bracket tips.
+    for(const slot of slots)for(const run of slot.runs)
+      if(!run.first.hidden)badges.push(frame(0,run.leadY,0,6*scale));
+    badges.sort((a,b)=>a.at.y-b.at.y);
+    folded.sort((a,b)=>a.y-b.y);
+    const centers=folded.map(entry=>{
+      const position=availableY(badges,entry.y,30*scale,6*scale);
+      badges.push(frame(0,position,94*scale,30*scale));badges.sort((a,b)=>a.at.y-b.at.y);
+      return position;
+    }).sort((a,b)=>a-b);
+    folded.forEach((entry,i)=>entry.badgeY=centers[i]);
+    for(const slot of slots)for(const {badgeY} of slot.entries)if(badgeY!==undefined){
+      slot.low=Math.min(slot.low,badgeY-15*scale);slot.high=Math.max(slot.high,badgeY+15*scale);
+    }
+  }
+  // Only vertically overlapping ranges need common columns. A folded or
+  // very deep branch elsewhere must not push every title outwards.
+  type Band={low:number;high:number;outer:number;brace:number;fold:boolean;members:typeof slots};
+  const bands:Band[]=[];
+  for(const slot of [...slots].sort((a,b)=>a.low-b.low)){
+    let band=bands.at(-1);
+    if(!band||slot.low>band.high+6*scale){
+      band={low:slot.low,high:slot.high,outer:0,brace:0,fold:false,members:[]};
+      bands.push(band);
+    }
+    band.members.push(slot);
+    band.high=Math.max(band.high,slot.high);
+    for(const run of slot.runs){
+      if(run.first.hidden)band.fold=true;
+      if(run.first!==run.last)band.brace=Math.max(band.brace,run.edge+(34+run.port*24)*scale);
+    }
+  }
+  for(const row of rows){
+    const top=row.box.at.y,bottom=top+row.box.height;
+    let i=0,end=bands.length;
+    while(i<end){
+      const mid=(i+end)>>1;
+      if(bands[mid].high<top)i=mid+1;else end=mid;
+    }
+    for(;i<bands.length&&bands[i].low<=bottom;i++)bands[i].outer=Math.max(bands[i].outer,edge(row,sign));
+  }
+  for(const band of bands)for(const {summary,runs,width,height,lines,y} of band.members){
+    const outer=Math.max(band.outer,band.brace-8*scale);
+    const rail=band.fold?outer+118*scale:Math.max(band.outer,band.brace-38*scale);
+    const left=summary.anchor?summary.anchor.x*sign*scale-width/2:rail+112*scale;
+    const box=frame(left,y,width,height);
+    const paths:PathSegment[][]=[],dots:Point[]=[],proxies:Proxy[]=[];
     const junction=p(left-18*scale,y);
     function join(x:number,fromY:number){
       const start=Math.max(x,rail+38*scale),half=(start+left-18*scale)/2;
@@ -215,7 +247,7 @@ function layoutSide(rows:Rows,plans:Plan[],side:Side,scale:number,result:Map<Min
       path.push({from:p(start,fromY),to:junction,controls:{c1:p(half,fromY),c2:p(half,y)}});
       paths.push(path);
     }
-    for(const {first,last,edge:boundary,port} of runs){
+    for(const {first,last,edge:boundary,port,leadY} of runs){
       const {row}=first;
       if(first.hidden){
         const py=first.badgeY!;
@@ -225,9 +257,9 @@ function layoutSide(rows:Rows,plans:Plan[],side:Side,scale:number,result:Map<Min
           {from:p(outer+6*scale,first.y),to:p(outer+16*scale,py)}]);
         join(outer+110*scale,py);
       }else if(first!==last){
-        const a=boundary+(12+Math.min(48,port*24))*scale,b=a+11*scale,c=b+11*scale;
+        const a=boundary+(12+port*24)*scale,b=a+11*scale,c=b+11*scale;
         const top=first.y-Math.min(16*scale,row.box.height/2),bottom=last.y+Math.min(16*scale,last.row.box.height/2);
-        const middle=(top+bottom)/2,r=Math.min(11*scale,(bottom-top)/4);
+        const middle=leadY,r=Math.min(11*scale,(bottom-top)/4);
         paths.push([
           {from:p(a,top),to:p(b,top+r),controls:{c1:p(b,top),c2:p(b,top+r*.5)}},
           {from:p(b,top+r),to:p(b,middle-r)},
@@ -242,11 +274,9 @@ function layoutSide(rows:Rows,plans:Plan[],side:Side,scale:number,result:Map<Min
         dots.push(p(x,first.y));
         if(leaf(row))join(x,first.y);
         else{
-          const {top,bottom}=subtree.get(row.topic.id)!;
-          const exit=first.y<=mid?top-3*scale:bottom+3*scale;
           const turn=x+5*scale;
-          paths.push([{from:p(x,first.y),to:p(turn,first.y)},{from:p(turn,first.y),to:p(turn,exit)}]);
-          join(turn,exit);
+          paths.push([{from:p(x,first.y),to:p(turn,first.y)},{from:p(turn,first.y),to:p(turn,leadY)}]);
+          join(turn,leadY);
         }
       }
     }
@@ -290,13 +320,17 @@ export function summaryAnchor(map:MindMap,id:Id):Point|undefined{
 export function hitSummaryLayouts(layouts:readonly SummaryLayout[],point:Point,margin:number):SummaryHit|undefined{
   const {x,y}=point;
   const inside=({at,width,height}:Box)=>x>=at.x&&x<=at.x+width&&y>=at.y&&y<=at.y+height;
-  let line:SummaryHit|undefined;
+  const area={min:point,max:point};
+  let line:SummaryHit|undefined,distance=margin;
   for(let i=layouts.length-1;i>=0;i--){
     const layout=layouts[i],{min,max}=layout.bounds;
     if(x<min.x-margin||x>max.x+margin||y<min.y-margin||y>max.y+margin)continue;
     if(inside(layout.box))return {layout,part:"title"};
     for(const proxy of layout.proxies)if(inside(proxy.box))return {layout,part:"proxy",topicId:proxy.topicId};
-    if(!line&&layout.paths.some(path=>closestSegment(path,point,margin)!==undefined))line={layout,part:"line"};
+    for(const path of layout.paths)for(const segment of path){
+      const d=segmentDistance(segment,area,distance);
+      if(d<distance||!line&&d===distance){line={layout,part:"line"};distance=d;}
+    }
   }
   return line;
 }

@@ -2366,11 +2366,12 @@ function updateChrome() {
   canvas.style.cursor=tableAxis?(tableAxis==="row"?"row-resize":"col-resize"):rightPress?.lastPanPoint||ink.panning?"grabbing":editor.draggingCopies?"copy":paths.mode?(paths.pointer&&editingAnchors&&!paths.inserting?"grabbing":"crosshair"):editor.resizingText&&box?.kind==="text"?textWidthCursor(box.rotation):editor.transforming?"grabbing":inkArmed||sectionArmed||tableTool?"crosshair":textArmed?"text":mind.armed||flow.mode||flow.pointer?"crosshair":editor.preview?"move":editor.tool==="hand"||space?"grab":"default";
   paintInkCursor();
   if(stickers.armed&&!space&&!editor.busy&&!rightPress)canvas.style.cursor="crosshair";
-  const undoDisabled=!editor.canUndo&&!textOverlay.active,redoDisabled=!editor.canRedo||textOverlay.active;
+  const undoDisabled=summaries.picking?!summaries.canUndo:!editor.canUndo&&!textOverlay.active;
+  const redoDisabled=summaries.picking?!summaries.canRedo:!editor.canRedo||textOverlay.active;
   const scopeHint=editor.editingGroup?tr("隔离中只能撤销或重做当前组内未锁定的更改。"):undefined;
-  ui.patch("undo",{disabled:undoDisabled,title:undoDisabled&&editor.history.past.length?scopeHint??chromeText.undoLocked:chromeText.undo});
+  ui.patch("undo",{disabled:undoDisabled,title:summaries.picking?tr("撤销来源选择"):undoDisabled&&editor.history.past.length?scopeHint??chromeText.undoLocked:chromeText.undo});
   const redoHint=textOverlay.active?chromeText.redoText:scopeHint??chromeText.redoLocked;
-  ui.patch("redo",{disabled:redoDisabled,title:redoDisabled&&editor.history.future.length?redoHint:chromeText.redo});
+  ui.patch("redo",{disabled:redoDisabled,title:summaries.picking?tr("重做来源选择"):redoDisabled&&editor.history.future.length?redoHint:chromeText.redo});
   if(layers){
     const restricted=lockControlsBusy()||desktop&&localSelection(),ids=editor.selectedIds;
     ui.patch("layer-hide",{disabled:restricted||!ids.length});
@@ -4032,7 +4033,7 @@ function startCanvasPointer(event:PointerEvent,finishedText:boolean){
     const hit=editor.doc.schemaVersion>=15?pickArea(p,touch).hit:undefined;
     if(summaries.picking){
       const topic=mind.at(p,touch);
-      if(hit?.summary?.part==="proxy"){summaries.expand(hit.group.id,hit.summary);return;}
+      if(!topic&&summaries.expandDraftBadge(p))return;
       if(topic)nodeTap={id:event.pointerId,start:p,finish:()=>summaries.toggle(topic)};
       editor.down(event.pointerId,event.pointerType,p,undefined,true);
       captureCanvas(event);return;
@@ -6682,6 +6683,7 @@ function startFlowLabel(item:ShapeObject,screen?:Point,draft?:TextDraft){
 
 function changeHistory(redo:boolean){
   if(textOverlay.active||ink.drawing)return;
+  if(summaries.picking){summaries.history(redo);return;}
   const editing=paths.mode==="anchors",id=editing?paths.pointer?.id:undefined;
   flow.cancel();mind.cancelPointer();paths.history(redo);
   releasePathPointer(id);if(editing)canvas.focus({preventScroll:true});refreshPath();

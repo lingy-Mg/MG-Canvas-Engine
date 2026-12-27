@@ -31,6 +31,7 @@ export function removeMindSummary(map:MindMap,id:Id):MindMap{
 /** Deleting a topic never silently discards user-authored summary text. */
 export function pruneMindSummaries(before:MindMap,after:MindMap,position?:(map:MindMap,id:Id)=>Point|undefined):MindMap{
   if(!before.summaries)return after;
+  if(before.summaries===after.summaries&&before.summaries.every(s=>s.topicIds.every(id=>Object.hasOwn(after.topics,id))))return after;
   const summaries=before.summaries.map(s=>{
     const topicIds=s.topicIds.filter(id=>Object.hasOwn(after.topics,id));
     if(topicIds.length===s.topicIds.length)return s;
@@ -48,6 +49,27 @@ export function remapMindSummaries(summaries:readonly MindSummary[],ids:Readonly
 /** A topic selection may project one map into several standalone trees.
  * Keep shared annotations outside those trees until they are pasted together. */
 export type SplitSummary=Readonly<{summary:MindSummary;owners:readonly Id[]}>;
+
+/** A balanced root alternates sides by insertion slot. Trees linked by one or
+ * more summaries share the first such slot, without shifting unrelated trees. */
+export function summaryPasteSlots(trees:readonly MindMap[],split:readonly SplitSummary[]):number[]{
+  const indices=new Map(trees.map((tree,i)=>[tree.id,i]));
+  const slots=trees.map((_,i)=>i);
+  function first(i:number):number{
+    while(slots[i]!==i){slots[i]=slots[slots[i]];i=slots[i];}
+    return i;
+  }
+  for(const {owners} of split){
+    let slot=first(indices.get(owners[0])!);
+    for(const id of owners){
+      const other=first(indices.get(id)!);
+      slots[Math.max(slot,other)]=Math.min(slot,other);
+      slot=Math.min(slot,other);
+    }
+  }
+  return slots.map((_,i)=>first(i));
+}
+
 export function projectedSummaries(map:MindMap,trees:readonly MindMap[],split?:SplitSummary[]):MindMap[]{
   const owner=new Map<Id,MindMap>(),local=new Map<MindMap,MindSummary[]>();
   if(map.summaries){

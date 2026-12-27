@@ -6,7 +6,7 @@ import {getMap,revealTopicPath,visibleTopic,type TopicRef} from "../features/min
 import {mapLocalPoint,topicWorldBox} from "../features/mindmap-layout.ts";
 import {putMindSummary,removeMindSummary} from "../features/mindmap-summary.ts";
 import type {SummaryDecor} from "../renderers/canvas2d/mindmap-summary.ts";
-import {layoutMindSummaries,summarySide,type SummaryHit} from "../scene/mindmap-summary.ts";
+import {hitSummaryLayouts,layoutMindSummaries,summarySide,type SummaryHit} from "../scene/mindmap-summary.ts";
 import {summaryColors} from "../scene/mindmap-summary-paint.ts";
 import type {EditorSession} from "../session/editor.ts";
 import {tr} from "./i18n.ts";
@@ -21,6 +21,10 @@ type Host={
 };
 type Selection={map:MindMap;summary:MindSummary;generation:symbol};
 type Drag={id:number;type:string;start:Point;current:Point;offset:number};
+export type SourcePickerView=Readonly<{
+  map:MindMap;ids:readonly Id[];error?:string;
+  toggle:(id:Id)=>string|undefined;finish:()=>void;focusCanvas:()=>void;history:(redo:boolean)=>void;
+}>;
 
 function sourceError(map:MindMap,ids:readonly Id[]){
   if(!isDirectionalMindLayout(map.layout))return tr("请在向左、向右或双向脑图中添加概要");
@@ -35,6 +39,10 @@ export class MindSummaryEditor {
   private draft?:SummaryDecor;
   private hover?:SummaryDecor;
   private drag?:Drag;
+  // Picking is a draft. Even an extra undo at its start must leave the board alone.
+  private past:(readonly Id[])[]=[];
+  private future:(readonly Id[])[]=[];
+  private toolsVisible=false;
   private lastTouch?:{id:Id;time:number};
   constructor(private editor:EditorSession,private ui:WorkspaceUI,private canvas:HTMLCanvasElement,
     private overlay:TextOverlay,private host:Host){
@@ -50,6 +58,8 @@ export class MindSummaryEditor {
   }
   get pointer(){return this.drag;}
   get picking(){return this.draft?.mode==="sources";}
+  get canUndo(){return !!this.past.length;}
+  get canRedo(){return !!this.future.length;}
   get active(){return !!this.selection;}
   get decor(){return this.draft??this.hover;}
   private editable(map:MindMap){
@@ -91,6 +101,7 @@ export class MindSummaryEditor {
   private focus(){this.canvas.focus({preventScroll:true});}
   private select(s:Selection,reveal=false){
     if(!this.current(s))return;
+    this.endPicking();
     this.host.prepare();
     this.editor.selectObjects([]);
     this.selection=s;
@@ -105,7 +116,12 @@ export class MindSummaryEditor {
   clear(){
     if(!this.selection&&!this.hover)return;
     this.selection=undefined;this.draft=undefined;this.hover=undefined;this.drag=undefined;
+    this.endPicking();
     this.host.invalidate();
+  }
+  private endPicking(){
+    this.past=[];this.future=[];
+    this.ui.summarySources.set(undefined);
   }
   sync(enabled:boolean){
     if(this.hover&&(!enabled||!this.editable(this.hover.map)||this.hover.mode==="preview"&&!this.hasRange()))this.hover=undefined;
@@ -121,17 +137,28 @@ export class MindSummaryEditor {
     const s=this.selection,show=enabled&&s&&this.draft?.mode!=="text";
     const add=enabled&&!s&&this.hasRange(),map=enabled&&!s&&!add?this.selectedMap():undefined;
     const list=map?.summaries?.length??0,pick=!!show&&this.picking,edit=!!show&&!pick;
-    const count=this.draft?.summary.topicIds.length??0;
+    const active=!!(add||list||show);
+    if(!active&&!this.toolsVisible)return false;
+    this.toolsVisible=active;
+    const ids=pick?this.draft?.summary.topicIds:undefined,count=ids?.length??0;
     const available={add,list:!!list,sources:edit,rename:edit,reset:edit&&!!s?.summary.offsetY,
       copy:edit,delete:edit,apply:pick,close:!!show};
     for(const [name,visible] of Object.entries(available))this.ui.patch("mind-summary-"+name,{hidden:!visible});
     if(list)this.ui.patch("mind-summary-list",{caption:tr("概要")+" ("+list+")"});
-    const error=pick&&s&&this.draft?sourceError(s.map,this.draft.summary.topicIds):undefined;
+    const previous=this.ui.summarySources.read();
+    const error=s&&ids?sourceError(s.map,ids):undefined;
+    if(s&&ids&&(previous?.ids!==ids||previous.map!==s.map||previous.error!==error)){
+      this.ui.summarySources.set({map:s.map,ids,error,
+        toggle:id=>this.selection===s?this.toggle({mapId:s.map.id,topicId:id}):undefined,
+        history:redo=>{if(this.selection===s)this.history(redo,false);},
+        finish:()=>{if(this.selection===s)this.applySources();},focusCanvas:()=>this.focus()});
+    }else if(!ids&&previous)this.ui.summarySources.set(undefined);
     this.ui.patch("mind-summary-apply",{disabled:count<2||!!error});
-    this.ui.patch("mind-summary-count",{hidden:!pick,caption:error??(count<2?
-      tr("已选 {n} 项，还需选择 {more} 项").replace("{more}",String(2-count)):tr("已选 {n} 项")).replace("{n}",String(count))});
+    this.ui.patch("mind-summary-count",{hidden:!pick,caption:tr("已选 {n} 项").replace("{n}",String(count))});
+    this.ui.patch("mind-summary-hint",{hidden:!pick||count>=2&&!error,caption:error??
+      tr("还需选择 {n} 项").replace("{n}",String(Math.max(0,2-count)))});
     this.ui.patch("mind-summary-close",{caption:pick?tr("取消"):tr("关闭"),title:pick?tr("取消"):tr("关闭")});
-    return !!(add||list||show);
+    return active;
   }
   menu():MenuEntry|undefined{
     if(!this.hasRange())return;
@@ -271,18 +298,34 @@ export class MindSummaryEditor {
     if(!isDirectionalMindLayout(s.map.layout)){this.host.notice(tr("当前布局隐藏了概要连线"));return;}
     this.draft=this.paint(s,"sources");this.host.refresh();this.focus();
   }
-  toggle(ref:TopicRef){
+  toggle(ref:TopicRef):string|undefined{
     const s=this.selection;
     if(!s||this.draft?.mode!=="sources"||!this.current(s))return;
     if(ref.mapId!==s.map.id){this.host.notice(tr("请选择同一张脑图里的主题"));return;}
     const ids=new Set(this.draft.summary.topicIds);
     if(!ids.delete(ref.topicId)){
       ids.add(ref.topicId);
-      const error=sourceError(s.map,[...ids]);if(error){this.host.notice(error);return;}
+      const error=sourceError(s.map,[...ids]);if(error){this.host.notice(error);return error;}
     }
+    this.past.push(this.draft.summary.topicIds);
+    if(this.past.length>64)this.past.shift();
+    this.future=[];
+    this.previewSources(s,[...ids]);
+  }
+  private previewSources(s:Selection,topicIds:readonly Id[]){
     const {anchor,...summary}=s.summary;
-    this.draft=this.paint(s,"sources",{...summary,topicIds:[...ids]});
+    this.draft=this.paint(s,"sources",{...summary,topicIds});
     this.host.refresh();
+  }
+  history(redo:boolean,focus=true){
+    const s=this.selection,d=this.draft;
+    if(!s||d?.mode!=="sources"||!this.current(s))return;
+    const ids=(redo?this.future:this.past).pop();
+    if(ids){
+      (redo?this.past:this.future).push(d.summary.topicIds);
+      this.previewSources(s,ids);
+    }
+    if(focus)this.focus();
   }
   private applySources(){
     const s=this.selection,d=this.draft;
@@ -293,21 +336,33 @@ export class MindSummaryEditor {
     const s=this.selection;
     if(!s)return;
     if(this.picking||this.drag){
+      this.endPicking();
       this.drag=undefined;this.draft=this.paint(s,"selected");
     }else this.clear();
     this.host.refresh();this.focus();
   }
-  expand(mapId:Id,hit:SummaryHit){
+  // Adding a folded source can move the badge or create one that does not yet exist in the document.
+  expandDraftBadge(point:Point){
+    const d=this.draft;
+    if(d?.mode!=="sources"||!d.layout?.proxies.length)return false;
+    const local=mapLocalPoint(d.map,screenToWorld(point,this.editor.camera));
+    const hit=hitSummaryLayouts([d.layout],local,0);
+    if(hit?.part!=="proxy")return false;
+    this.expand(d.map.id,hit);
+    return true;
+  }
+  private expand(mapId:Id,hit:SummaryHit){
     const map=getMap(this.editor,mapId);
     if(!map||!this.editable(map)||!hit.topicId)return;
     let next=map;
     for(const id of hit.layout.summary.topicIds)if(visibleTopic(map,id)===hit.topicId)next=revealTopicPath(next,id);
     if(next===map)return;
-    const s=this.selection,d=this.draft;
+    const s=this.selection,d=this.draft,{past,future}=this;
     this.clear();
     if(this.editor.commitEdit({label:"展开概要来源",patches:[{op:"putObject",value:next}]},this.editor.generation,[])&&s&&d&&s.map===map){
       const updated=getMap(this.editor,map.id);
       if(updated){
+        this.past=past;this.future=future;
         this.selection={...s,map:updated};this.draft=this.paint(this.selection,d.mode,d.summary);
       }
     }
