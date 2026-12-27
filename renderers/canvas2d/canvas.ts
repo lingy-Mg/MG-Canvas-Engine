@@ -23,6 +23,7 @@ import {paintedItem,type DrawingPalette,type PaintedItem} from "../drawing-palet
 import {paintFlowDraft,paintFlowMarkers} from "./flow-decor.ts";
 import {traceShape} from "./shape-outline.ts";
 import {paintNodeOutline} from "./node-selection.ts";
+import {paintSummaryDecor,type SummaryDecor} from "./mindmap-summary.ts";
 import {isNodeBox} from "../../session/node-handles.ts";
 import {revealPrimitive} from "./reveal.ts";
 import type {MotionPaint} from "../../scene/motion.ts";
@@ -252,7 +253,8 @@ export class CanvasView {
     if (this.canvas.width!==w) this.canvas.width=w;
     if (this.canvas.height!==h) this.canvas.height=h;
   }
-  draw(scene:Scene,camera:Camera,selected:readonly string[]=[],marquee?:Rect & {directional?:boolean;rule?:MarqueeRule},bitmap?:BitmapLookup,editing?:{objectId:string;topicId?:string;cell?:CellAddress;card?:boolean;nodeEditing?:boolean},flow?:FlowDecor,mind?:MindDecor,resize?:Box & {kind?:string;outline?:Box},draft?:InkGeometry|readonly InkGeometry[],vector?:PathDecor,guides?:readonly SnapGuide[],motion?:ReadonlyMap<string,MotionPaint>,reuse?:{measurements?:MeasurementSpace;isolation?:{bounds?:Rect;opacity:(id:string)=>number};calendarCell?:Box;damage?:Rect;append?:boolean;objects?:OffscreenCanvas;zooming?:boolean;selectionCamera?:Camera;outlineGroup?:(id:string)=>string|undefined;content?:(context:CanvasRenderingContext2D)=>Scene}) {
+  draw(scene:Scene,camera:Camera,selected:readonly string[]=[],marquee?:Rect & {directional?:boolean;rule?:MarqueeRule},bitmap?:BitmapLookup,editing?:{objectId:string;topicId?:string;cell?:CellAddress;card?:boolean;nodeEditing?:boolean},flow?:FlowDecor,mind?:MindDecor,resize?:Box & {kind?:string;outline?:Box},draft?:InkGeometry|readonly InkGeometry[],vector?:PathDecor,guides?:readonly SnapGuide[],motion?:ReadonlyMap<string,MotionPaint>,reuse?:{summary?:SummaryDecor;measurements?:MeasurementSpace;isolation?:{bounds?:Rect;opacity:(id:string)=>number};calendarCell?:Box;damage?:Rect;append?:boolean;objects?:OffscreenCanvas;zooming?:boolean;selectionCamera?:Camera;outlineGroup?:(id:string)=>string|undefined;content?:(context:CanvasRenderingContext2D)=>Scene}) {
+    const summary=typeof __PAINT_ONLY__!=="undefined"&&__PAINT_ONLY__?undefined:reuse?.summary;
     const c=this.ctx,r=this.ratio,w=this.width,h=this.height,z=camera.zoom,o=camera.offset,palette=canvasThemes[this.theme];
     const paper=this.paper,bg=this.backgroundColor;
     this.pixelsPerUnit=z*r;this.pixelOriginX=o.x*r;this.pixelOriginY=o.y*r;
@@ -356,7 +358,9 @@ export class CanvasView {
       // subpixel. Keep the regular fast overview paths and skip textures.
       const pen=group.drawing&&this.detailScale>=.25?this.pen:undefined;
       const colors=group.drawing?paper:undefined;
+      const replaced=summary?.map.id===group.id?summary.summary.id:undefined;
       for(const source of items){
+        if(replaced!==undefined&&source.summaryId===replaced)continue;
         if(source.editorOnly&&!this.interactive)continue;
         if(place&&source.kind==="nodeLabel"&&source.fontSize*this.detailScale<readableText){
           if(this.zooming)this.drawItem(source,group.id,bitmap);
@@ -433,6 +437,11 @@ export class CanvasView {
         });
       }
       c.restore();
+    }
+    if(summary){
+      this.detailScale=detailScale*(summary.map.boardTransform?.scale??1);
+      paintSummaryDecor(c,summary,this.theme,z,item=>this.drawItem(item,summary.map.id));
+      this.detailScale=detailScale;
     }
     if(reuse?.isolation?.bounds){
       const {min,max}=reuse.isolation.bounds,a=worldToScreen(min,camera),b=worldToScreen(max,camera);

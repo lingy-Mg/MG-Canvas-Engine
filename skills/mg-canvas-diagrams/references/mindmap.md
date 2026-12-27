@@ -54,6 +54,8 @@
 
 ## 大纲、完成状态与交付
 
+**概要。** 当前工作台可多选同图同侧的分支主题，点「添加概要」。同父连续主题共用括号，跨分支或跳选用分段引线。磁盘批次和实时工具没有专门的概要编辑命令。检查原生对象的 `summaries` 时保留来源 `topicIds`，不要复制来源或改写原有父子关系来模拟概要。含概要的工程需要支持文档版本 15 的工作台。
+
 - 需要控制展开状态时，可查[折叠字段示例](../examples/layered-mindmap.mgcanvas)。易读 v3 的 `collapsed` 写在父主题上。`addTopic` 会展开父级，需要收起时在新增子主题后再设 `topic.fields.collapsed`。静态交付时确认读者无需操作就能看到所需信息。
 - 用 `inspect <文件> --kind topic --query <标题或主题ID>` 找到 `id` 和 `topicId`。去掉 `--query` 可分页查看全部主题。实时用 `canvas_read` 的 `detail:"context",kind:"topic"`，可用 `ids` 限定脑图。读取结果的 `completed` 包含折叠后代，日期保存在 `date`，有备注时带 `hasNote:true`。旧后端没有返回状态时，读取整图计算，不能把缺失当成未完成。
 - 对[检查画板](../examples/review-ops.json)执行 `{"op":"setTopicCompletion","id":"review","topicId":"qa","completed":false}` 可重开「功能验收」整个分支。设为 `true` 表示完成。只改一项时用叶主题 ID，根 ID 会影响整张图。优先用显式状态，重复调用不会反转。工作台默认快捷键 Ctrl+Enter 是切换操作。

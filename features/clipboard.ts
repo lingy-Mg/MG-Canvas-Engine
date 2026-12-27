@@ -2,6 +2,7 @@ import { assertDocument, contentVersion, freezeData, objectAssetIds, organizatio
 import {pruneLinks,setMembers} from "../core/task-links.ts";
 import {mapWebFiles} from "../core/web.ts";
 import {remapPredecessors} from "./topic-task.ts";
+import {remapMindSummaries,validSplitSummaries,type SplitSummary} from "./mindmap-summary.ts";
 import {groupUnit,selectionGroupOf} from "../core/flow-groups.ts";
 import {mapReferences} from "../core/interactions.ts";
 import type {Reference} from "../core/interactions.ts";
@@ -30,10 +31,11 @@ import type { AssetPayload } from "./image-assets.ts";
 const CLIP_HEADER="MG-CANVAS-CLIPBOARD/1";
 const TOPIC_CLIP_HEADER="MG-CANVAS-CLIPBOARD/TOPIC/1";
 const TOPIC_RANGE_CLIP_HEADER="MG-CANVAS-CLIPBOARD/TOPICS/1";
+const TOPIC_SUMMARY_CLIP_HEADER="MG-CANVAS-CLIPBOARD/TOPICS/2";
 export const isCanvasClipboardText=(text:string):boolean=>text.startsWith("MG-CANVAS-CLIPBOARD/");
 const nudge={x:18,y:18};
 const shift=(p:Point,d:Point):Point=>({x:p.x+d.x,y:p.y+d.y});
-export type ClipboardFragment=ProjectPackage&Readonly<{topic?:true}>;
+export type ClipboardFragment=ProjectPackage&Readonly<{topic?:true;splitSummaries?:readonly SplitSummary[]}>;
 export type PastePosition=Readonly<{anchor?:Point;delta?:Point;expected?:symbol}>;
 
 function checkedAssets(fragment:ClipboardFragment):Map<Id,AssetPayload>{
@@ -67,7 +69,7 @@ function rewire(item:BoardObject,remap:(r:Reference)=>Reference):BoardObject{
   const interaction=mapReferences(item.interaction,remap);
   return interaction===item.interaction?item:{...item,interaction};
 }
-export function selectionDocument(doc:BoardDocument,selected:readonly Id[],hidden?:ReadonlySet<Id>,ranges?:ReadonlyMap<Id,ReadonlySet<Id>>):BoardDocument|undefined{
+export function selectionDocument(doc:BoardDocument,selected:readonly Id[],hidden?:ReadonlySet<Id>,ranges?:ReadonlyMap<Id,ReadonlySet<Id>>,split?:SplitSummary[]):BoardDocument|undefined{
   const ids=new Set(hidden?.size?selected.filter(id=>!hidden.has(id)):selected),members:Record<Id,readonly Id[]>=Object.create(null);
   if(doc.flowGroups){
     const rows=doc.flowGroups.members,complete=new Map<Id,boolean>();
@@ -94,7 +96,7 @@ export function selectionDocument(doc:BoardDocument,selected:readonly Id[],hidde
     if(item.kind==="mindmap"&&range&&range.size<Object.keys(item.topics).length){
       const owners=new Map<Id,Id>();
       copiedTopics.set(id,owners);
-      for(const tree of selectedTopicTrees(item,id=>range.has(id))){
+      for(const tree of selectedTopicTrees(item,id=>range.has(id),split)){
         order.push(tree.id);objects[tree.id]=tree;
         for(const topicId of Object.keys(tree.topics))owners.set(topicId,tree.id);
       }
@@ -151,7 +153,7 @@ function independentApps(doc:BoardDocument,fragment:BoardDocument,available:(id:
 
 /** Ctrl+C, Ctrl+D and drag-copy share one expansion rule. Explicit package
  * creation still uses selectionDocument directly and chooses its own linkage. */
-function copyDocument(doc:BoardDocument,selected:readonly Id[],hidden?:ReadonlySet<Id>,ranges?:ReadonlyMap<Id,ReadonlySet<Id>>){
+function copyDocument(doc:BoardDocument,selected:readonly Id[],hidden?:ReadonlySet<Id>,ranges?:ReadonlyMap<Id,ReadonlySet<Id>>,split?:SplitSummary[]){
   const available=(id:Id)=>Object.hasOwn(doc.objects,id)&&!hidden?.has(id);
   const members=new Set<Id>();
   for(const id of selected){
@@ -171,8 +173,8 @@ function copyDocument(doc:BoardDocument,selected:readonly Id[],hidden?:ReadonlyS
       members.add(key);
     }
   }
-  if(!members.size)return selectionDocument(doc,selected,hidden,ranges);
-  const fragment=selectionDocument(doc,[...selected,...members],hidden,ranges);
+  if(!members.size)return selectionDocument(doc,selected,hidden,ranges,split);
+  const fragment=selectionDocument(doc,[...selected,...members],hidden,ranges,split);
   return fragment&&independentApps(doc,fragment,available);
 }
 
@@ -211,7 +213,8 @@ export function localizeClipboard(doc:BoardDocument,source:BoardDocument){
   return {...source,objects};
 }
 export function captureClipboard(doc:BoardDocument,selected:readonly Id[],vault:AssetVault,hidden?:ReadonlySet<Id>,ranges?:ReadonlyMap<Id,ReadonlySet<Id>>):ClipboardFragment|undefined{
-  const selectedDoc=copyDocument(doc,selected,hidden,ranges);
+  const split:SplitSummary[]=[];
+  const selectedDoc=copyDocument(doc,selected,hidden,ranges,split);
   if(!selectedDoc)return;
   const source=clipboardLibrary(doc,selectedDoc);
   const payloads=Object.keys(source.assets).map(id=>{
@@ -219,7 +222,8 @@ export function captureClipboard(doc:BoardDocument,selected:readonly Id[],vault:
     return payload;
   });
   const topic=ranges?.size&&selected.every(id=>hidden?.has(id)||doc.objects[id]?.kind==="mindmap"&&ranges.has(id));
-  const fragment:ClipboardFragment={document:freezeData(structuredClone(source)),assets:payloads,...(topic?{topic:true}:{})};
+  const fragment:ClipboardFragment={document:freezeData(structuredClone(source)),assets:payloads,...(topic?{topic:true}:{}),
+    ...(topic&&split.length?{splitSummaries:freezeData(structuredClone(split))}:{})};
   checkedAssets(fragment);
   return fragment;
 }
@@ -242,19 +246,29 @@ export function encodeClipboard(fragment:ClipboardFragment):string {
     const trees=clipboardTopicTrees(fragment);
     if(!trees)throw new Error("剪贴板必须包含脑图节点。");
     header=singleClipboardTopic(trees)?TOPIC_CLIP_HEADER:TOPIC_RANGE_CLIP_HEADER;
+    if(fragment.splitSummaries){
+      if(!validSplitSummaries(fragment.splitSummaries,trees))throw new Error("剪贴板中的概要来源无效。");
+      header=TOPIC_SUMMARY_CLIP_HEADER+"\n"+JSON.stringify(fragment.splitSummaries);
+    }
   }
   return header+"\n"+encodeProject(fragment.document,new AssetVault(fragment.assets));
 }
 export function decodeClipboard(text:string):ClipboardFragment|undefined{
   if(!isCanvasClipboardText(text))return;
   const end=text.indexOf("\n"),header=end<0?"":text.slice(0,end).replace(/\r$/,"");
-  if(header!==CLIP_HEADER&&header!==TOPIC_CLIP_HEADER&&header!==TOPIC_RANGE_CLIP_HEADER)
+  if(header!==CLIP_HEADER&&header!==TOPIC_CLIP_HEADER&&header!==TOPIC_RANGE_CLIP_HEADER&&header!==TOPIC_SUMMARY_CLIP_HEADER)
     throw new Error("不支持此画布剪贴板版本。");
   if(text.length-end-1>MAX_PROJECT_CHARS)throw new Error("画布剪贴板内容过大。");
-  const fragment=decodeProject(text.slice(end+1));
+  const metaEnd=header===TOPIC_SUMMARY_CLIP_HEADER?text.indexOf("\n",end+1):end;
+  const fragment=decodeProject(text.slice(metaEnd+1));
   if(header===CLIP_HEADER)return fragment;
   const trees=clipboardTopicTrees(fragment);
   if(!trees||header===TOPIC_CLIP_HEADER&&!singleClipboardTopic(trees))throw new Error("剪贴板中的脑图节点无效。");
+  if(metaEnd!==end){
+    const splitSummaries:unknown=JSON.parse(text.slice(end+1,metaEnd));
+    if(!validSplitSummaries(splitSummaries,trees))throw new Error("剪贴板中的概要来源无效。");
+    return {...fragment,topic:true,splitSummaries:freezeData(splitSummaries)};
+  }
   return {...fragment,topic:true};
 }
 
@@ -267,7 +281,7 @@ function pasteDelta(fragment:ClipboardFragment,position:PastePosition):Point|und
   return position.delta?gridPoint(position.delta):nudge;
 }
 function remapObject(item:BoardObject,id:Id,objects:ReadonlyMap<Id,Id>,assets:ReadonlyMap<Id,Id>,
-  mapTopics:ReadonlyMap<Id,ReadonlyMap<Id,Id>>,delta:Point):BoardObject{
+  mapTopics:ReadonlyMap<Id,ReadonlyMap<Id,Id>>,delta:Point,allocate:(kind:string)=>Id):BoardObject{
   if(item.kind==="connector"){
     const endpoint=(end:Endpoint):Endpoint=>end.kind==="free"?{kind:"free",point:shift(end.point,delta)}:
       end.topicId===undefined?{...end,objectId:objects.get(end.objectId)!}:
@@ -281,7 +295,8 @@ function remapObject(item:BoardObject,id:Id,objects:ReadonlyMap<Id,Id>,assets:Re
       const id=topicIds.get(topic.id)!;
       topics[id]={...remapPredecessors(topic,topicIds),id,childIds:topic.childIds.map(child=>topicIds.get(child)!)};
     }
-    return {...item,id,origin:shift(item.origin,delta),rootId:topicIds.get(item.rootId)!,topics};
+    return {...item,id,origin:shift(item.origin,delta),rootId:topicIds.get(item.rootId)!,topics,
+      ...(item.summaries?{summaries:remapMindSummaries(item.summaries,topicIds,allocate)}:{})};
   }
   if(item.kind==="image"||item.kind==="attachment")return {...item,id,assetId:assets.get(item.assetId)!,at:shift(item.at,delta),
     ...(item.kind==="attachment"&&item.web?{web:mapWebFiles(item.web,assets)}:{})};
@@ -312,7 +327,7 @@ export function cloneFragment(before:BoardDocument,source:BoardDocument,assetIds
   const linkIds=new Map<string,string>();
   for(const [old,id] of ids){
     const original=source.objects[old];
-    let copy=remapObject(options.defaults?initializeCopy(source,original):original,id,ids,assetIds,mapTopics,delta);
+    let copy=remapObject(options.defaults?initializeCopy(source,original):original,id,ids,assetIds,mapTopics,delta,allocate);
     if(copy.taskLinks)copy=setMembers(copy,copy.taskLinks.map(m=>{
       const key=mapTopics.get(old)?.get(m.key)??m.key;
       if(!m.group)return {...m,key};
@@ -418,7 +433,7 @@ export function pasteTopicClipboard(editor:EditorSession,fragment:ClipboardFragm
   if(!fragment.topic||editor.busy||editor.isLocked(target.mapId)||editor.isHidden(target.mapId))return;
   const map=getMap(editor,target.mapId),trees=clipboardTopicTrees(fragment);
   if(!map||!trees)return;
-  const plan=planTopicPaste(map,target.topicId,trees);
+  const plan=planTopicPaste(map,target.topicId,trees,fragment.splitSummaries);
   if(!plan)return;
   if(editor.commitEdit({label:"粘贴脑图子节点",patches:[{op:"putObject",value:plan.map}]},editor.generation,[map.id]))
     return {mapId:map.id,topicId:plan.topicId};

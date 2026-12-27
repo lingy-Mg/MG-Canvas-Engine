@@ -142,6 +142,8 @@ function frame(p:DrawingPalette,role:DrawingRole,item:Frame):PaintedItem{
     stroke=sticky?p.noteBorder??(tinted?p.accent:border):border;
     if(!clear&&sticky&&w>62&&h>42&&p.tape)mark=tape(w,p.tape);
     if(p.cardStripe&&w>30&&h>30)mark={fill:stroke,path:`M0 0H${w}V4H0Z`};
+  }else if(role==="mindmap"&&item.summaryId!==undefined){
+    fill=item.decoration?p.ink:p.card;stroke=p.ink;
   }else if(role==="mindmap"&&depth!==undefined){
     fill=depth===0?p.root:depth===1?p.solidBranchInk?tone:primary:secondary;
     stroke=depth===0?(tinted?p.root:p.ink):tone;

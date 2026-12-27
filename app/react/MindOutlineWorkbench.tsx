@@ -1,7 +1,8 @@
 import {tr} from "../i18n.ts";
 import {createPortal} from "react-dom";
-import {useRef,useLayoutEffect} from "react";
+import {useRef,useLayoutEffect,useMemo,useState} from "react";
 import type {MindOutlineEditor,OutlineBody} from "../mind-outline-editor.ts";
+import {TopicOutline} from "../topic-outline.ts";
 import {Control,useView,useWorkspace} from "./Controls.tsx";
 import {HeaderGlyph} from "./GlyphLibrary.tsx";
 import {MindOutlineRows} from "./MindOutlineRows.tsx";
@@ -82,6 +83,41 @@ function Selection({commands,body}:Props){
   </div>;
 }
 
+// Keep references outside the tree. Collapsed topics remain reachable without creating
+// additional task rows, changing a fold in the document or participating in a selection.
+function Summaries({commands,body}:Props){
+  const {map}=body,[open,setOpen]=useState(false);
+  const outline=useMemo(()=>open?new TopicOutline(map):undefined,[open,map.topics]);
+  function locate(id:string){
+    if(body.unfinished&&body.completed.has(id))commands.toggleUnfinished();
+    commands.select(id);
+  }
+  return <details className="mind-outline-summaries" onToggle={e=>setOpen(e.currentTarget.open)}
+    style={{width:"min(100%,var(--outline-width))",margin:"0 auto 8px",padding:"3px 10px",
+      border:"1px solid var(--line)",borderRadius:12,background:"var(--surface)",color:"var(--text)"}}>
+    <summary style={{lineHeight:"max(32px,var(--outline-hit))",fontSize:13,fontWeight:600}}>
+      {tr("脑图概要")} <span style={{color:"var(--muted)"}}>{map.summaries!.length}</span>
+    </summary>
+    {outline&&map.summaries!.map(({id,text,topicIds})=><div key={id} style={{borderTop:"1px solid var(--line)",padding:"8px 3px 4px"}}>
+      <strong style={{display:"block",whiteSpace:"pre-wrap",overflowWrap:"anywhere",fontSize:14}}>{text}</strong>
+      {!topicIds.length&&<span style={{fontSize:12,color:"var(--muted)"}}>{tr("暂无来源")}</span>}
+      {topicIds.map(source=>{
+        const row=outline.byId.get(source);
+        if(!row)return null;
+        const context=outline.context(row,true);
+        return <button key={source} type="button" className="flat" title={tr("定位来源")}
+          aria-current={body.cursor===source?"location":undefined} disabled={!!body.editing}
+          onClick={()=>locate(source)}
+          style={{width:"100%",height:"auto",justifyContent:"flex-start",minHeight:"max(32px,var(--outline-hit))",fontSize:12,
+            textAlign:"start",whiteSpace:"normal",padding:"4px 6px",color:body.cursor===source?"var(--accent-ink)":"var(--secondary)"}}>
+          <HeaderGlyph name="fit"/>
+          <span style={{overflowWrap:"anywhere",minWidth:0}}>{context&&context+" › "}<b>{row.caption}</b></span>
+        </button>;
+      })}
+    </div>)}
+  </details>;
+}
+
 function DeleteDialog({commands,body}:Props){
   const dialog=useRef<HTMLDialogElement>(null);
   const {roots,all}=body.removal!;
@@ -148,6 +184,7 @@ export function MindOutlineWorkbench({desktop=false}:{desktop?:boolean}){
       </div>}
       <div className="mind-outline-scroll">
         <Control as="output" id="mind-workbench-status" role="status" aria-live="polite" hidden/>
+        {!!body.map.summaries?.length&&!batch&&!body.search&&<Summaries key={body.map.id} commands={commands} body={body}/>}
         <div className="mind-outline-document" role="tree" aria-label={tr("脑图大纲主题")} aria-readonly={body.locked} aria-multiselectable="true"
           onPaste={e=>{
             if(!(e.target instanceof HTMLElement&&e.target.dataset.outlineTopic))return;

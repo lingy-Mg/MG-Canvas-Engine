@@ -2,6 +2,8 @@ import {MAX_TOPIC_LENGTH} from "./plain-text.ts";
 import {boundedTextEdit,normalizeBreaks} from "./text-layout.ts";
 import { isDirectionalMindLayout,isMindLayout,isTextAlign,isTopicAppearance,objectById } from "../core/document.ts";
 import {prunePredecessors,remapPredecessors} from "./topic-task.ts";
+import {projectedSummaries,pruneMindSummaries,remapMindSummaries,validSplitSummaries,type SplitSummary} from "./mindmap-summary.ts";
+import {summaryAnchor} from "../scene/mindmap-summary.ts";
 import {scheduleRows,withSchedule} from "./mindmap-schedule.ts";
 import type {ScheduledAddition,TopicDates} from "./mindmap-schedule.ts";
 import {validStructureOption} from "../core/mind-structure.ts";
@@ -85,7 +87,7 @@ function keepBranchColors(before:MindMap,after:MindMap):MindMap{
   const {branchColors:_colors,...natural}=after;return natural;
 }
 /** Project the chosen topics into trees, retaining their nearest chosen ancestor and sibling order. */
-export function selectedTopicTrees(map:MindMap,include:(id:Id)=>boolean):MindMap[]{
+export function selectedTopicTrees(map:MindMap,include:(id:Id)=>boolean,split?:SplitSummary[]):MindMap[]{
   type Tree={rootId:Id;topics:Record<Id,Topic>};
   const trees:Tree[]=[];
   const pending:Array<{id:Id;tree?:Tree;children?:Id[]}>=[{id:map.rootId}];
@@ -100,7 +102,7 @@ export function selectedTopicTrees(map:MindMap,include:(id:Id)=>boolean):MindMap
     }
     for(let i=topic.childIds.length-1;i>=0;i--)pending.push({id:topic.childIds[i],tree,children});
   }
-  return trees.map(({rootId,topics},i)=>{
+  const projected=trees.map(({rootId,topics},i)=>{
     const box=rootId!==map.rootId?topicBox(map,rootId)?.box:undefined;
     const origin=box?gridPoint({x:box.at.x+box.width/2,y:box.at.y+box.height/2}):map.origin;
     const {branchColors:_colors,...base}=map;
@@ -108,12 +110,13 @@ export function selectedTopicTrees(map:MindMap,include:(id:Id)=>boolean):MindMap
     const tree={...base,id:i?allocateId("map"):map.id,rootId,origin,topics};
     return rootId===map.rootId?keepBranchColors(map,tree):tree;
   });
+  return map.summaries?projectedSummaries(map,projected,split):projected;
 }
 /** A partial marquee can delete individual topics. Its surviving children stay in the tree. */
 export function withoutSelectedTopics(map:MindMap,selected:ReadonlySet<Id>):MindMap|undefined{
   if(selected.size===Object.keys(map.topics).length)return;
   if(!selected.size||selected.size===1&&selected.has(map.rootId))return map;
-  const remaining=selectedTopicTrees(map,id=>id===map.rootId||!selected.has(id))[0];
+  const remaining=pruneMindSummaries(map,selectedTopicTrees(map,id=>id===map.rootId||!selected.has(id))[0],summaryAnchor);
   const previous=map.topics[map.rootId].childIds,children=remaining.topics[map.rootId].childIds;
   if(map.layout==="left"||map.layout==="right"||children.length===previous.length&&children.every((id,i)=>id===previous[i]))return remaining;
   const topics=stabilizeRootSides(map,{...remaining.topics}),prior=new Set(previous);
@@ -205,7 +208,7 @@ export function matrixCellDraft(editor:EditorSession,ref:MatrixCellRef,recoverId
 }
 
 export function planTopicAddition(map:MindMap,targetId:Id,relation:TopicRelation,id:Id) {
-  if(!Object.hasOwn(map.topics,targetId)||Object.hasOwn(map.topics,id))return;
+  if(!Object.hasOwn(map.topics,targetId)||Object.hasOwn(map.topics,id)||map.summaries?.some(s=>s.id===id))return;
   const target=map.topics[targetId];
   const parent=relation==="child"?target:map.topics[parentIndex(map).get(target.id)??""];
   if(!parent)return;
@@ -234,16 +237,19 @@ export function commitMindTableChange(editor:EditorSession,map:MindMap,label:str
   return editor.commitEdit({label,patches},editor.generation,[map.id]);
 }
 
-export function planTopicPaste(map:MindMap,targetId:Id,trees:readonly MindMap[]){
-  if(!trees.length||!Object.hasOwn(map.topics,targetId))return;
+export function planTopicPaste(map:MindMap,targetId:Id,trees:readonly MindMap[],split?:readonly SplitSummary[]){
+  if(!trees.length||!Object.hasOwn(map.topics,targetId)||split&&!validSplitSummaries(split,trees))return;
   const parent=map.topics[targetId],childIds=[...parent.childIds],topics={...map.topics};
   const used=new Set(Object.keys(topics));
+  const summaries=[...map.summaries??[]],owners=new Map<Id,Map<Id,Id>>();
   for(const tree of trees){
     const ids=new Map<Id,Id>();
     for(const oldId of Object.keys(tree.topics)){
       let id=allocateId("topic");while(used.has(id))id=allocateId("topic");
       used.add(id);ids.set(oldId,id);
     }
+    if(split)owners.set(tree.id,ids);
+    if(tree.summaries)for(const s of remapMindSummaries(tree.summaries,ids))summaries.push(s);
     const rootId=ids.get(tree.rootId)!,side=targetId===map.rootId?newRootSide(map,childIds.length):undefined;
     childIds.push(rootId);
     for(const {side:_side,...source} of Object.values(tree.topics)){
@@ -256,6 +262,11 @@ export function planTopicPaste(map:MindMap,targetId:Id,trees:readonly MindMap[])
     }
   }
   topics[targetId]={...parent,childIds,collapsed:false};
+  for(const {summary,owners:keys} of split??[]){
+    const topicIds=summary.topicIds.map((id,i)=>owners.get(keys[i])!.get(id)!);
+    summaries.push({...summary,id:allocateId("summary"),topicIds});
+  }
+  if(summaries.length)map={...map,summaries};
   const next=keepBranchColors(map,{...map,topics:targetId===map.rootId?stabilizeRootSides(map,topics):topics});
   return {map:next,topicId:childIds[parent.childIds.length]};
 }
@@ -515,7 +526,8 @@ export function planTopicDeletion(map:MindMap,topicId:Id) {
     delete topics[id];
   }
   prunePredecessors(topics);
-  return {map:keepBranchColors(map,{...map,topics:parentId===map.rootId?stabilizeRootSides(map,topics):topics}),parentId,removedIds};
+  const next=keepBranchColors(map,{...map,topics:parentId===map.rootId?stabilizeRootSides(map,topics):topics});
+  return {map:pruneMindSummaries(map,next,summaryAnchor),parentId,removedIds};
 }
 /** A legal drop already at its destination returns the original map. */
 export function planTopicMove(map:MindMap,id:Id,drop:TopicDrop):MindMap|undefined{

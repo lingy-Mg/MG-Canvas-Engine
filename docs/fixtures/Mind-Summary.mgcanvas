@@ -1,0 +1,103 @@
+{
+  "format": "mg-canvas.project",
+  "version": 1,
+  "document": {
+    "id": "organic-review",
+    "schemaVersion": 15,
+    "theme": "paper",
+    "assets": {},
+    "order": [
+      "map"
+    ],
+    "objects": {
+      "map": {
+        "id": "map",
+        "kind": "mindmap",
+        "layout": "right",
+        "rootId": "root",
+        "origin": {
+          "x": 0,
+          "y": 0
+        },
+        "topics": {
+          "root": {
+            "id": "root",
+            "text": "有机化学",
+            "childIds": [
+              "breaking",
+              "reaction"
+            ],
+            "collapsed": false
+          },
+          "breaking": {
+            "id": "breaking",
+            "text": "断键方式",
+            "childIds": [
+              "a",
+              "b"
+            ],
+            "collapsed": false
+          },
+          "a": {
+            "id": "a",
+            "text": "均裂",
+            "childIds": [],
+            "collapsed": false
+          },
+          "b": {
+            "id": "b",
+            "text": "异裂",
+            "childIds": [],
+            "collapsed": false
+          },
+          "reaction": {
+            "id": "reaction",
+            "text": "反应类型",
+            "childIds": [
+              "c",
+              "d",
+              "e",
+              "f"
+            ],
+            "collapsed": false
+          },
+          "c": {
+            "id": "c",
+            "text": "加成反应",
+            "childIds": [],
+            "collapsed": false
+          },
+          "d": {
+            "id": "d",
+            "text": "消除反应",
+            "childIds": [],
+            "collapsed": false
+          },
+          "e": {
+            "id": "e",
+            "text": "取代反应",
+            "childIds": [],
+            "collapsed": false
+          },
+          "f": {
+            "id": "f",
+            "text": "水解反应",
+            "childIds": [],
+            "collapsed": false
+          }
+        },
+        "summaries": [
+          {
+            "id": "study-notes",
+            "text": "考前易错点",
+            "topicIds": [
+              "b",
+              "d"
+            ]
+          }
+        ]
+      }
+    }
+  },
+  "assets": {}
+}

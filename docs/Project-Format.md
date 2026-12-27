@@ -166,6 +166,22 @@ Web 组件沿用 `attachment` 的尺寸和附件资源，增加可选 `web` 字�
 
 脑图主题的 `appearance.align` 可选 `left`、`center` 或 `right`。省略时所有层级的节点文字均居中。ZIP 和易读 JSON 直接保存该字段，兼容 JSON 的 `topicAlignments` 按脑图 ID、主题 ID 两级保存手动设置的值。
 
+### 脑图概要
+
+脑图可选填 `summaries` 数组，每条概要在同一张脑图里引用原主题。例如，要概括「异裂」和「消除反应」，可以在已有这两个主题的脑图对象上加入以下字段。
+
+```json
+{
+  "summaries": [
+    {"id":"review","text":"考前易错点","topicIds":["heterolysis","elimination"],"offsetY":12}
+  ]
+}
+```
+
+- `id` 在图内唯一，不能与主题 ID 重复。`text` 为非空纯文字，可换行，最多 800 个 UTF-16 码元。`topicIds` 引用同图现有的非根主题，不能重复。创建或调整范围时至少选择两项。引用不改变原有父子关系，位置变化和折叠不改写引用。
+- `offsetY` 可省略，表示标题在自动位置基础上的纵向偏移。删除来源后允许剩余一项或零项。仅当 `topicIds` 为空时，必须另存 `anchor`，例如 `{"x":380,"y":72}`，标明标题中心相对脑图原点的位置。以上数值均为未经脑图缩放的局部坐标。首次保留最后位置时已计入原偏移，后续手调才再次写入偏移。括号、引线、折叠标记和编辑状态均不写入文件。
+- ZIP、易读 JSON 与兼容 JSON 均保留这些字段。含概要时内部文档和分组、锁定的底层版本为 v15，需用支持概要的版本打开。浏览器手动保存使用独立的脑图概要副本。删除最后一条概要时省略 `summaries`，按剩余内容重新推导版本。
+
 ## 用 CLI 新建、转换和验证
 
 ```powershell
@@ -192,7 +208,7 @@ node scripts/mgcanvas.mjs export --file readable.mgcanvas --format legacy --out 
 
 ### 独立甘特图
 
-含 `timer` 的文档和组织关系使用版本 14。计时器不带脚本、`interaction` 或 `taskLinks`。无 `progress` 时待机，有进度时一律暂停打开。文件不含起始时刻、截止时刻或自动运行指令。
+含 `timer` 的文档和组织关系至少使用版本 14。计时器不带脚本、`interaction` 或 `taskLinks`。无 `progress` 时待机，有进度时一律暂停打开。文件不含起始时刻、截止时刻或自动运行指令。
 
 - `progress.elapsedMs` 必填，为本轮已计的毫秒数，取非负安全整数。
 - 倒计时还须写 `durationSeconds`，表示本轮实际总秒数（1 至 5999 的整数），与下轮预设 `seconds` 分开。`elapsedMs` 可以超过总时长，差值表示超时。
@@ -200,7 +216,7 @@ node scripts/mgcanvas.mjs export --file readable.mgcanvas --format legacy --out 
 
 浏览器手动保存使用独立的计时器副本。删除最后一个计时器后，文档按其余内容确定版本。旧版软件可能无法打开带新字段的画板，请保留原件。
 
-未含计时器且含独立 `gantt` 或 `taskLinks` 的文档使用 `schemaVersion:13`，混合分组和锁定的 `baseVersion` 同为 13。移除最后一项相关数据后，文档按剩余内容确定版本。易读工程外层仍为版本 3，桌面 ZIP 和旧式 JSON 均可保存。浏览器手动保存使用独立的任务画板副本。旧版软件可能拒绝此对象，请保留原件。
+不含计时器、脑图概要且含独立 `gantt` 或 `taskLinks` 的文档使用 `schemaVersion:13`，混合分组和锁定的 `baseVersion` 同为 13。移除最后一项相关数据后，文档按剩余内容确定版本。易读工程外层仍为版本 3，桌面 ZIP 和旧式 JSON 均可保存。浏览器手动保存使用独立的任务画板副本。旧版软件可能拒绝此对象，请保留原件。
 
 标题为非空单行，最多 160 个 UTF-16 代码单元。每图至多 5000 项任务。任务有本图唯一的 `id` 和非空 `text`（最多 2000 个 UTF-16 代码单元），子任务以 `parentId` 指向前面的父任务，各分支按深度优先顺序连续排列。允许没有任务的空图。
 

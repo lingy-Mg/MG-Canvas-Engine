@@ -10,6 +10,7 @@ import {StickerPanel} from "./StickerPanel.tsx";
 import {DockRail,InkSwatches,PaperSwatches,useActiveDock} from "./DockPalettes.tsx";
 import {defaultPenColor,inkButtons,inkOptions} from "../ink-toolbar.ts";
 import {gridColumnChoices} from "../mind-structure-options.ts";
+import {MindSummaryTools} from "./MindSummaryTools.tsx";
 import {HeaderGlyph} from "./HeaderCanvasActions.tsx";
 
 function DockSymbol({name}:{name:string}){
@@ -298,6 +299,7 @@ export function ToolDock({phoneMenus=false}:{phoneMenus?:boolean}){
     </Control>
     <Control as="div" id="mind-tools" className="tool-strip secondary-tools" role="group" aria-label={tr("脑图主题操作")} hidden>
       <div className="mind-dock-group" role="group" aria-label={tr("编辑主题")}>
+        <MindSummaryTools/>
         <Control as="button" id="mind-child" className="tool" type="button" title={tr("添加子主题")}><HeaderGlyph name="child"/><span>{tr("子主题")}</span></Control>
         <Control as="button" id="mind-sibling" className="tool" type="button" title={tr("添加同级主题")}><HeaderGlyph name="sibling"/><span>{tr("同级主题")}</span></Control>
         <Control as="button" id="mind-edit" className="tool" type="button" title={tr("编辑主题文字")}><HeaderGlyph name="edit"/><span>{tr("编辑文字")}</span></Control>

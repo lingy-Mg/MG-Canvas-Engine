@@ -116,10 +116,14 @@ export function isMindBranchStructure(value:unknown):value is MindBranchStructur
   return isRecord(value)&&allowedKeys(value,["layout","options"])&&isMindLayout(value.layout)&&
     (!("options" in value)||isMindStructureOptions(value.options));
 }
+/** Independent annotations. topicIds never establish ownership or affect layout of the tree. */
+export type MindSummary = Readonly<{id:Id;text:string;topicIds:readonly Id[];offsetY?:number;anchor?:Point}>;
+export const MAX_MIND_SUMMARY_LENGTH=800;
 export type MindMap = Readonly<{
   kind: "mindmap"; id: Id; origin: Point; boardTransform?:import("./similarity.ts").Similarity; rootId: Id; layout: MindLayout;
   fishboneDirection?: "left" | "right";
   structureOptions?:MindStructureOptions;
+  summaries?:readonly MindSummary[];
   topics: Readonly<Record<Id, Topic>>; theme?: string; spacing?:number; density?:MindDensitySettings; scale?:number; skin?:MindSkin;branchColors?:readonly number[];
 }>;
 export type InkObject = InkGeometry & Readonly<{ kind:"ink"; id:Id }>;
@@ -139,7 +143,7 @@ export function objectAssetIds(item:BoardObject|undefined):readonly Id[]{
   const id=objectAssetId(item);
   return id?[id]:[];
 }
-export const DOCUMENT_SCHEMA_VERSIONS=[1,2,3,4,5,6,7,8,9,10,11,12,13,14] as const;
+export const DOCUMENT_SCHEMA_VERSIONS=[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15] as const;
 export type ObjectVersion=Exclude<typeof DOCUMENT_SCHEMA_VERSIONS[number],5|8>;
 export type GroupMembers=Readonly<Record<Id,readonly Id[]>>;
 export type FlowGroups=Readonly<{baseVersion:ObjectVersion;members:GroupMembers}>;
@@ -168,7 +172,9 @@ function hasWork(topics:MindMap["topics"]){
 export function contentVersion(objects:Iterable<BoardObject>):ObjectVersion{
   let version:ObjectVersion=1;
   for(const item of objects){
-    if(item.kind==="timer")return 14;
+    if(item.kind==="mindmap"&&item.summaries)return 15;
+    if(item.kind==="timer")version=14;
+    if(version===14)continue;
     if(item.kind==="gantt"||item.taskLinks)version=13;
     if(version===13)continue;
     if(item.kind==="calendar"){
@@ -504,7 +510,7 @@ function validateStructure(input: unknown,owned=false): readonly ValidationIssue
   }
   let inkSamples=0,pathVertices=0,hasCurves=false,hasTable=false,hasSection=false;
   const linked=input.schemaVersion>=9;
-  let extendedScripts=false,hasCalendar=false,hasHolidayNames=false,hasPlan=false,hasTimer=false;
+  let extendedScripts=false,hasCalendar=false,hasHolidayNames=false,hasPlan=false,hasTimer=false,hasSummaries=false;
   let interactions=0,scriptBytes=0,work=false;
   const keys=Object.keys(objects);
   for (const id of keys) {
@@ -611,7 +617,8 @@ function validateStructure(input: unknown,owned=false): readonly ValidationIssue
     } else if (obj.kind === "connector") {
       connectors.push([id, obj]);
     } else if (obj.kind === "mindmap") {
-      reportUnknownFields(obj,["id", "kind", "origin", "boardTransform", "rootId", "layout", "topics", "theme","spacing","density","scale","skin","branchColors","fishboneDirection","structureOptions"],path,add);
+      reportUnknownFields(obj,["id", "kind", "origin", "boardTransform", "rootId", "layout", "topics", "theme","spacing","density","scale","skin","branchColors","fishboneDirection","structureOptions","summaries"],path,add);
+      if("summaries" in obj)hasSummaries=true;
       if("boardTransform" in obj&&!validBoardTransform(obj.boardTransform))add(path+".boardTransform","脑图画布变换无效");
       if (!isPoint(obj.origin) || !isMindLayout(obj.layout) || (obj.theme !== undefined && typeof obj.theme !== "string") ||
         obj.fishboneDirection!==undefined&&!inList(obj.fishboneDirection,["left","right"])||
@@ -630,13 +637,14 @@ function validateStructure(input: unknown,owned=false): readonly ValidationIssue
     try{checkLinks(objects as Record<string,BoardObject>);}
     catch(error){add("taskLinks",error instanceof Error?error.message:"任务绑定无效");}
   }
-  if(hasTimer!==(input.schemaVersion===14))add("schemaVersion","计时器使用版本 14");
-  if(!hasTimer&&hasPlan!==(input.schemaVersion===13))add("schemaVersion","任务绑定和画布甘特图使用版本 13");
-  if(!hasTimer&&!hasPlan&&(hasCalendar!==(input.schemaVersion>=11)||hasHolidayNames!==(input.schemaVersion===12)))
+  if(hasSummaries!==(input.schemaVersion===15))add("schemaVersion","脑图概要使用版本 15");
+  if(!hasSummaries&&hasTimer!==(input.schemaVersion===14))add("schemaVersion","计时器使用版本 14");
+  if(!hasSummaries&&!hasTimer&&hasPlan!==(input.schemaVersion===13))add("schemaVersion","任务绑定和画布甘特图使用版本 13");
+  if(!hasSummaries&&!hasTimer&&!hasPlan&&(hasCalendar!==(input.schemaVersion>=11)||hasHolidayNames!==(input.schemaVersion===12)))
     add("schemaVersion","日历使用版本 11，日期标注使用版本 12");
-  if((!hasTimer&&!hasPlan&&!hasCalendar&&((work||Boolean(interactions))!==linked||extendedScripts!==(input.schemaVersion===10)))||interactions>10000||scriptBytes>2*1024*1024)
+  if((!hasSummaries&&!hasTimer&&!hasPlan&&!hasCalendar&&((work||Boolean(interactions))!==linked||extendedScripts!==(input.schemaVersion===10)))||interactions>10000||scriptBytes>2*1024*1024)
     add("schemaVersion","联动使用版本 9，扩展脚本与表格映射使用版本 10，每板最多一万个控件和 2 MiB 脚本");
-  if(input.schemaVersion>=5)validateOrganization(input,hasTimer?14:hasPlan?13:hasHolidayNames?12:hasCalendar?11:extendedScripts?10:work||interactions?9:hasSection?7:hasTable?6:hasCurves?4:pathVertices?3:inkSamples?2:1,add);
+  if(input.schemaVersion>=5)validateOrganization(input,hasSummaries?15:hasTimer?14:hasPlan?13:hasHolidayNames?12:hasCalendar?11:extendedScripts?10:work||interactions?9:hasSection?7:hasTable?6:hasCurves?4:pathVertices?3:inkSamples?2:1,add);
   if(input.schemaVersion===4&&!hasCurves)add("schemaVersion","版本 4 必须含有三次贝塞尔段");
   if(input.schemaVersion===3&&pathVertices===0)add("schemaVersion","version 3 requires a vector path");
   if(pathVertices>MAX_BOARD_PATH_VERTICES)add("objects","path vertex budget exceeded");
@@ -734,6 +742,19 @@ export function zeroLengthConnector(from:Point,to:Point,route:Connector["routing
 export function isBranchColors(value:unknown,count:number):value is readonly number[]{
   return Array.isArray(value)&&value.length===count&&value.every(n=>Number.isSafeInteger(n)&&n>=0)&&new Set(value).size===count;
 }
+export function isMindSummary(value:unknown,topics:object,rootId:Id):value is MindSummary{
+  if(!isRecord(value)||!allowedKeys(value,["id","text","topicIds","offsetY","anchor"])||
+    !isId(value.id)||has(topics,value.id)||typeof value.text!=="string"||value.text.length>MAX_MIND_SUMMARY_LENGTH||!value.text.trim()||
+    "offsetY" in value&&!inRange(value.offsetY,-1e9,1e9)||!Array.isArray(value.topicIds))return false;
+  const ids=new Set<Id>();
+  for(const id of value.topicIds){
+    if(!isId(id)||id===rootId||!has(topics,id)||ids.has(id))return false;
+    ids.add(id);
+  }
+  // A title survives deletion of its last source. Only then does it need a fallback position.
+  if(ids.size)return !("anchor" in value);
+  return isPoint(value.anchor)&&Math.abs(value.anchor.x)<=1e9&&Math.abs(value.anchor.y)<=1e9;
+}
 function validateTree(map: RecordValue, path: string, add: (path: string, msg: string) => void) {
   let work=false;
   const { topics, rootId } = map;
@@ -742,6 +763,15 @@ function validateTree(map: RecordValue, path: string, add: (path: string, msg: s
     return;
   }
   const root=topics[rootId];
+  if("summaries" in map){
+    const used=new Set<Id>();
+    if(!Array.isArray(map.summaries)||!map.summaries.length)add(path+".summaries","脑图概要列表无效");
+    else for(const [index,summary] of map.summaries.entries()){
+      if(!isMindSummary(summary,topics,rootId)||used.has(summary.id))
+        add(path+".summaries."+index,"脑图概要的标识、来源、文字或位置无效");
+      else used.add(summary.id);
+    }
+  }
   if(map.branchColors!==undefined&&(!isRecord(root)||!Array.isArray(root.childIds)||!isBranchColors(map.branchColors,root.childIds.length)))
     add(path+".branchColors","invalid branch palette assignments");
   let checkTasks=false,validTopics=true;

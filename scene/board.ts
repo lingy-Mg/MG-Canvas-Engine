@@ -41,6 +41,8 @@ import {timelineDecoration} from "./timeline-decoration.ts";
 import type {PaintedTopic} from "./mindmap-motion.ts";
 import {darkFlowPaint} from "./flow-palette.ts";
 import {mindPalette} from "./mindmap-palette.ts";
+import {hitSummaryLayouts,layoutMindSummaries,type SummaryHit,type SummaryLayout} from "./mindmap-summary.ts";
+import {summaryLanguage,summaryPrimitives} from "./mindmap-summary-paint.ts";
 import {mindBranches,mindBranchWidth} from "./mindmap-branches.ts";
 import type {UnderlineJunction} from "./mindmap-branches.ts";
 import {registerMatrixPicks} from "./matrix-picks.ts";
@@ -58,7 +60,7 @@ type Underline="joined"|"left"|"right";
 // Preserve semantic roles when geometry is flattened for drawing and HTML.
 // No palette or typography decisions are stored on the board.
 export type ChartRole="grid"|"track"|"value"|"guide"|"caption"|"weekend"|"active"|"disabled";
-export type Primitive = Readonly<{topicAlpha?:number;editorOnly?:true;topicDepth?:number;branch?:number;calendarTone?:import("./calendar-layout.ts").CalendarTone;chartRole?:ChartRole}>&(
+export type Primitive = Readonly<{summaryId?:Id;topicAlpha?:number;editorOnly?:true;topicDepth?:number;branch?:number;calendarTone?:import("./calendar-layout.ts").CalendarTone;chartRole?:ChartRole}>&(
   | Readonly<{kind:"cardText";box:CardObject;layout:CardLayout}>
   | Readonly<{kind:"tableGrid";box:Box;rowEdges:readonly number[];columnEdges:readonly number[];backgrounds:readonly {box:Box;color:string}[]}>
   | Readonly<{ kind:"box"; box:Box; shape:ShapeKind; radius:number; fill:string; darkFill?:string; stroke:string; darkStroke?:string; strokeWidth?:number; darkStrokeWidth?:number; underline?:Underline; decoration?:true; rule?:true; topicId?:Id; topicSide?:"left"|"right"; calendarHeader?:number;eventDot?:true }>
@@ -82,7 +84,9 @@ export function sectionsBehind(scene:Scene):Scene{
   return [...scene.filter(group=>group.section),...scene.filter(group=>!group.section)];
 }
 const point = (x:number,y:number):Point => ({ x,y });
-const topicGeometry=new WeakMap<ReturnType<typeof layoutMap>,{id:Id;theme:MindMap["theme"];skin:MindMap["skin"];colors:MindMap["branchColors"];group:DrawGroup;branchCount:number;branchBounds?:Bounds}>();
+const topicGeometry=new WeakMap<ReturnType<typeof layoutMap>,{id:Id;theme:MindMap["theme"];skin:MindMap["skin"];colors:MindMap["branchColors"];
+  summaries?:MindMap["summaries"];language?:string;group:DrawGroup;branchCount:number;branchBounds?:Bounds}>();
+const summaryTargets=new WeakMap<DrawGroup,readonly SummaryLayout[]>();
 const monochromeLayouts=new Set<MindMap["layout"]>(["tree","org","bracket","fishbone","timeline"]);
 const makeBox = (at:Point,width:number,height:number):Box => ({ at,width,height,rotation:0 });
 
@@ -278,7 +282,9 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
         color:canvasThemes.light.mutedInk,darkColor:canvasThemes.dark.mutedInk});
     } else if (object.kind === "mindmap") {
       const local:readonly PaintedTopic[]=preview?.topicLayouts?.get(id)??layoutMap(object),cached=topicGeometry.get(local);
-      if(cached?.id===id&&cached.theme===object.theme&&cached.skin===object.skin&&cached.colors===object.branchColors){groups.push(placeTopics(cached.group,object.origin,object.boardTransform));continue;}
+      const language=object.summaries&&summaryLanguage();
+      if(cached?.id===id&&cached.theme===object.theme&&cached.skin===object.skin&&cached.colors===object.branchColors&&
+        cached.summaries===object.summaries&&cached.language===language){groups.push(placeTopics(cached.group,object.origin,object.boardTransform));continue;}
       const light=mindPalette(object.theme),dark=mindPalette(object.theme,"dark");
       const prior=previousTaskLayout(local),geometry=prior&&topicGeometry.get(prior);
       const reuse=geometry?.id===id&&geometry.theme===object.theme&&geometry.skin===object.skin&&geometry.colors===object.branchColors?geometry:undefined;
@@ -408,10 +414,19 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
         if(node.alpha!==undefined&&node.alpha<1)for(let i=first;i<items.length;i++)items[i]={...items[i],topicAlpha:node.alpha};
       }
       if(bounds){
+        // Keep summary hit targets separate from the one-to-one topic marquee index.
+        const summaries=object.summaries&&layoutMindSummaries(object,local);
+        if(summaries)for(const layout of summaries){
+          for(const primitive of summaryPrimitives(layout,object.scale??1))items.push(primitive);
+          bounds=mergeBounds(bounds,layout.bounds);
+        }
         const group:DrawGroup={id,drawing:"mindmap",items,picks,bounds,topicCount,topicIds};
+        if(summaries?.length)summaryTargets.set(group,summaries);
         if(matrixScopes.length)registerMatrixPicks(group,matrixScopes);
         if(tracks.length)registerTimelinePicks(group,tracks,dateBoxes);
-        topicGeometry.set(local,{id,theme:object.theme,skin:object.skin,colors:object.branchColors,group,branchCount,branchBounds});groups.push(placeTopics(group,object.origin,object.boardTransform));
+        topicGeometry.set(local,{id,theme:object.theme,skin:object.skin,colors:object.branchColors,
+          summaries:object.summaries,language,group,branchCount,branchBounds});
+        groups.push(placeTopics(group,object.origin,object.boardTransform));
       }
       continue;
     } else if (object.kind === "timer") {
@@ -510,7 +525,7 @@ function hitShape(p:Point,range:Box,shape:ShapeKind):boolean {
   if (shape === "triangle") return y>=0 && y<=1 && Math.abs(x-.5)<=y*.5;
   return x>=0 && x<=1 && y>=0 && y<=1;
 }
-export type SceneHit=Readonly<{group:DrawGroup;target:ScenePick;topicId?:Id;origin?:Point}>;
+export type SceneHit=Readonly<{group:DrawGroup;target:ScenePick;topicId?:Id;origin?:Point;summary?:SummaryHit}>;
 const topicPickGrids=new WeakMap<DrawGroup,SceneGrid>();
 function nearbyTopics(source:DrawGroup,region:Rect){
   if(!source.topicIds||source.topicIds.length<128)return;
@@ -535,6 +550,15 @@ export function hitDetail(scene:Scene, world:Point,tolerance:number,zoom=1):Scen
         return pose?.origin.transform&&"box" in target?
           {group,target:{...target,box:pose.origin.transform.box(target.box)},topicId:source.topicIds?.[index]}:
           {group,target,topicId:source.topicIds?.[index],origin:pose?.origin};
+    }
+    const summaries=source.topicIds&&summaryTargets.get(source);
+    if(summaries){
+      const transform=pose?.origin.transform;
+      const summary=hitSummaryLayouts(summaries,point,Math.max(tolerance,6/zoom)/(transform?.scale??1));
+      if(summary){
+        const box=summary.layout.proxies.find(p=>p.topicId===summary.topicId)?.box??summary.layout.box;
+        return {group,summary,target:{shape:"rect",box:transform?transform.box(box):box},origin:transform?undefined:pose?.origin};
+      }
     }
   }
 }

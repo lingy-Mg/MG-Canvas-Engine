@@ -7,7 +7,7 @@ import {appointments} from "../features/calendar-notes.ts";
 import {ganttPlan} from "../features/gantt.ts";
 import {localToday} from "../features/gantt-chart.ts";
 import {completedTopicIds} from "../features/mindmap-completion.ts";
-import {escapeMarkdownLine} from "../features/mindmap-markdown.ts";
+import {escapeMarkdownLine,summaryMarkdownRows} from "../features/mindmap-markdown.ts";
 import {normalizeBreaks} from "../features/text-layout.ts";
 import {calendarHoliday} from "../features/calendar-holidays.ts";
 import {bindMedia} from "../features/markdown-media.ts";
@@ -57,6 +57,7 @@ function mindMapSection(map:MindMap,title:string){
     if(depth===0)lines.push("### "+label+(completed.has(topic.id)?" · 已完成":""),"");
     else lines.push("  ".repeat(Math.min(depth-1,maxListIndent))+"- "+(completed.has(topic.id)?"[x] ":"")+label);
   }
+  for(const part of summaryMarkdownRows(map,map.rootId,Infinity,false,labels))lines.push(part.trimEnd());
   return {labels,markdown:lines.join("\n").trimEnd()};
 }
 

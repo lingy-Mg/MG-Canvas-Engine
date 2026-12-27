@@ -1,6 +1,7 @@
 import {Lexer} from "marked";
 import type {Token,Tokens} from "marked";
 import type {Id,MindMap} from "../core/document.ts";
+import {walkTopics} from "../core/topic-tree.ts";
 import {MindMapOutline} from "./mindmap-outline.ts";
 import {normalizeBreaks} from "./text-layout.ts";
 
@@ -76,6 +77,38 @@ export function escapeMarkdownLine(text:string){
     .replace(/^(\d{1,9})([.)])(?=\s|$)/,"$1\\$2");
 }
 
+const inline=(text:string)=>normalizeBreaks(text).trim().split("\n").map(line=>escapeMarkdownLine(line.trim())).join("<br>");
+
+export function summaryTopicPaths(map:MindMap,rootId=map.rootId,maxDepth=Infinity,includeIds=false,labels?:ReadonlyMap<Id,string>){
+  const parents=new Map<Id,Id|null>();
+  for(const {topic,parentId,depth} of walkTopics({...map,rootId}))if(depth<=maxDepth)parents.set(topic.id,parentId);
+  return (id:Id)=>{
+    if(!parents.has(id))return;
+    const names:string[]=[];
+    for(let key:Id|null=id;key!==null;key=parents.get(key)!)
+      names.push(inline(labels?.get(key)??map.topics[key].text)||"未命名");
+    return names.reverse().join(" › ")+(includeIds?" ["+id+"]":"");
+  };
+}
+
+export function summaryMarkdownLine(text:string,paths:readonly string[],first:boolean){
+  return (first?"\n> **概要**\n":"")+">\n> **"+inline(text)+"** · "+(paths.length?paths.join("、"):"暂无来源")+"\n";
+}
+
+/** Keep references out of the task list and the topic hierarchy when re-imported. */
+export function* summaryMarkdownRows(map:MindMap,rootId=map.rootId,maxDepth=Infinity,includeIds=false,labels?:ReadonlyMap<Id,string>){
+  if(!map.summaries?.length)return;
+  const path=summaryTopicPaths(map,rootId,maxDepth,includeIds,labels);
+  let first=true;
+  for(const {text,topicIds} of map.summaries){
+    // A branch export cannot reveal unrelated branches or imply a partial reference.
+    const paths=topicIds.map(path);
+    if(!topicIds.length&&rootId!==map.rootId||!paths.every((s):s is string=>s!==undefined))continue;
+    yield summaryMarkdownLine(text,paths,first);
+    first=false;
+  }
+}
+
 /** Follow the stored tree order, including children of folded topics. */
 export function* mindMapMarkdownRows(map:MindMap,rootId=map.rootId,maxDepth=Infinity,includeIds=false){
   if(!Object.hasOwn(map.topics,rootId))throw new Error("找不到要复制的脑图主题。");
@@ -97,6 +130,7 @@ export function* mindMapMarkdownRows(map:MindMap,rootId=map.rootId,maxDepth=Infi
     yield prefix+label+(includeIds?" ["+id+"]":"")+(asHeading&&topic.childIds.length&&maxDepth>0?"\n\n":"\n");
     if(depth<maxDepth)for(let i=topic.childIds.length-1;i>=0;i--)pending.push({id:topic.childIds[i],depth:depth+1});
   }
+  yield* summaryMarkdownRows(map,rootId,maxDepth,includeIds);
 }
 
 export function mindMapMarkdown(map:MindMap,rootId=map.rootId,limit=Infinity):string{

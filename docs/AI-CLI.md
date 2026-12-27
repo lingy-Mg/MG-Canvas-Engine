@@ -149,6 +149,10 @@ codex mcp add mg_canvas -- python -B -X utf8 "$HOME/.agents/skills/mg-canvas-dia
 
 实时先用 `canvas_read {"detail":"status"}` 确认画板、修订、选区及阻塞。`canvas_plan` 可保留预演，确认后用 `canvas_edit`、同一 `baseRevision`、新 `operationId` 和 `planId` 提交。`STALE` 需重读重算，`BUSY` 保留草稿。结果未知先查证，原会话同一次请求才可用原 ID 原样重发。[工具参数](AI-Sessions.md#页面画布工具) · [预演与重试](Desktop-MCP.md#减少实时调用和传输量)
 
+## 脑图概要
+
+在工作台多选同图、同侧的分支主题，点「添加概要」。磁盘批次和实时命令没有单独的概要编辑操作。用 `inspect` 按脑图 ID 查看原生对象，实时读取可用 `canvas_read` 的完整详情。已有 `summaries` 按主题 ID 引用来源，调整主题时保留这些 ID。不要把同一主题重复写进多个父主题的 `childIds`。参见[操作说明](Editing.md#跨分支添加概要)与[工程格式](Project-Format.md#脑图概要)。
+
 ## 进阶操作
 
 ### 动图和文件框

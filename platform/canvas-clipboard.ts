@@ -3,7 +3,7 @@ import type {ClipboardFragment} from "../features/clipboard.ts";
 import {walkTopics} from "../core/topic-tree.ts";
 import type {TopicOutlineRow} from "../features/mindmap.ts";
 import {MindMapOutline} from "../features/mindmap-outline.ts";
-import {mindMapMarkdown} from "../features/mindmap-markdown.ts";
+import {mindMapMarkdown,summaryMarkdownLine,summaryTopicPaths} from "../features/mindmap-markdown.ts";
 import {encodeBoardMarkdown} from "./board-markdown.ts";
 import {MAX_IMAGE_BYTES,inspectImage} from "../features/image-assets.ts";
 import {decodeBase64,MAX_PROJECT_CHARS} from "./project.ts";
@@ -14,14 +14,19 @@ const nativeAttribute="data-mgcanvas-clipboard";
 const xmindAttribute="xmind-vk-document-fragment-id";
 const xmindMarker=new RegExp(xmindAttribute,"i");
 
-function canvasClipboardText({document:doc}:ClipboardFragment):string{
+function canvasClipboardText({document:doc,splitSummaries}:ClipboardFragment):string{
   const items=doc.order.map(id=>doc.objects[id]),single=items.length===1?items[0]:undefined;
   if(single?.kind==="text")return single.text;
   if(single?.kind==="shape"&&(single.content||single.label))return single.label;
-  if(single?.kind==="mindmap"&&!single.topics[single.rootId].childIds.length)return single.topics[single.rootId].text;
-  if(items.length&&items.every(item=>item.kind==="mindmap")&&items.every(map=>Array.from(walkTopics(map)).every(row=>row.depth<=24)))
-    return items.map(map=>mindMapMarkdown(map)).join("\n");
-  return encodeBoardMarkdown(doc,"所选对象");
+  if(single?.kind==="mindmap"&&!single.topics[single.rootId].childIds.length&&!single.summaries&&!splitSummaries)
+    return single.topics[single.rootId].text;
+  const text=items.length&&items.every(item=>item.kind==="mindmap")&&items.every(map=>Array.from(walkTopics(map)).every(row=>row.depth<=24))
+    ?items.map(map=>mindMapMarkdown(map)).join("\n"):encodeBoardMarkdown(doc,"所选对象");
+  if(!splitSummaries)return text;
+  // Cross-branch clipboard ranges become separate trees. Name only the copied paths.
+  const paths=new Map(items.filter(item=>item.kind==="mindmap").map(map=>[map.id,summaryTopicPaths(map)]));
+  return text+splitSummaries.map(({summary,owners},index)=>summaryMarkdownLine(summary.text,
+    summary.topicIds.map((id,i)=>paths.get(owners[i])!(id)!),index===0)).join("");
 }
 
 export function canvasClipboardContents(fragment:ClipboardFragment,payload=encodeClipboard(fragment)):ClipboardContents{

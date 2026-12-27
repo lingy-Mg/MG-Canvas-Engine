@@ -39,6 +39,7 @@ export function professionalObject(item:BoardObject){
 }
 
 const basicItems=new Set([
+  "mind-summary-add","mind-summary-sources","mind-summary-rename","mind-summary-copy","mind-summary-reset",
   "left","center","right","top","middle","bottom","distribute-x","distribute-y",
   "select-table","chart","select-connector","copy-selection",
   "copy","cut","paste","lock","unlock","unlock-all","duplicate","delete-selection","delete-topic","pin",
@@ -55,7 +56,7 @@ export function liteMenu(entries:readonly MenuEntry[],advanced=false):MenuEntry[
       const children=liteMenu(item.children,advanced);
       if(children.length===1)result.push(children[0]);
       else if(children.length)result.push({...item,children});
-    }else if(item.dropNode||item.quick||item.group||item.danger||basicItems.has(item.key)){
+    }else if(item.dropNode||item.quick||item.group||item.danger||basicItems.has(item.key)||item.key.startsWith("mind-summary-open-")){
       if(advanced&&(item.key==="duplicate"||item.key==="edit"||item.key==="cut"))continue;
       result.push(item);
     }
