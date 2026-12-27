@@ -178,7 +178,7 @@ export class CanvasView {
   private editingSurface?:{id:string;color:string};
   private editingInk?:string;
   get editorColors(){return this.paper&&{palette:this.paper,ink:this.editingInk};}
-  get backgroundColor(){return this.paper?.paper??canvasThemes[this.theme].bg;}
+  get backgroundColor(){return this.solidBackground??this.paper?.paper??canvasThemes[this.theme].bg;}
   labelBackdrop(id:string){return this.editingSurface?.id===id?this.editingSurface.color:undefined;}
   private topics:TopicViewport;
   private backdrop=new BackgroundPainter();
@@ -204,8 +204,9 @@ export class CanvasView {
   private width=1;
   private height=1;
   private readonly transparentBackground:boolean;
+  private readonly solidBackground?:string;
   private readonly fileFrame?:FileFrameLookup;
-  constructor(canvas:HTMLCanvasElement|OffscreenCanvas,options:{interactive?:boolean;cardPlaceholders?:boolean|CardHints;overviewDetail?:boolean;motionPreview?:boolean;deferSectionTitles?:boolean;background?:CanvasBackground;transparentBackground?:boolean;fileFrame?:FileFrameLookup}={}) {
+  constructor(canvas:HTMLCanvasElement|OffscreenCanvas,options:{interactive?:boolean;cardPlaceholders?:boolean|CardHints;overviewDetail?:boolean;motionPreview?:boolean;deferSectionTitles?:boolean;background?:CanvasBackground;transparentBackground?:boolean;solidBackground?:string;fileFrame?:FileFrameLookup}={}) {
     this.motionPreview=Boolean(options.motionPreview);
     this.fileFrame=options.fileFrame;
     const ctx=canvas.getContext("2d") as CanvasRenderingContext2D|null;
@@ -215,6 +216,7 @@ export class CanvasView {
     this.overviewDetail=Boolean(options.overviewDetail);this.background=options.background??"dots";
     this.deferSectionTitles=Boolean(options.deferSectionTitles);
     this.transparentBackground=Boolean(options.transparentBackground);
+    this.solidBackground=options.solidBackground;
   }
   setBackground(pattern:CanvasBackground){this.background=pattern;}
   setDrawingTheme(token:string){
@@ -236,7 +238,15 @@ export class CanvasView {
     this.width=Math.max(1,width);
     this.height=Math.max(1,height);
     this.ratio=ratio;
-    const w=Math.ceil(this.width*ratio), h=Math.ceil(this.height*ratio);
+    this.resizeSurface(Math.ceil(this.width*ratio),Math.ceil(this.height*ratio));
+  }
+  // An export has exact pixel dimensions. A fractional scale must not round
+  // a tile up by a pixel, or force a one-pixel strip to a full CSS unit.
+  sizePixels(width:number,height:number,ratio:number){
+    this.width=width/ratio;this.height=height/ratio;this.ratio=ratio;
+    this.resizeSurface(width,height);
+  }
+  private resizeSurface(w:number,h:number){
     if (this.canvas.width!==w) this.canvas.width=w;
     if (this.canvas.height!==h) this.canvas.height=h;
   }

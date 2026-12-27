@@ -12,13 +12,13 @@ export function releaseBitmap(image:Bitmap):void {
 }
 const MAX_BITMAP_PIXELS=1_500_000;
 export const MAX_CACHE_PIXELS=30_000_000;
-function renderShape(width:number,height:number):[number,number]{
-  const scale=Math.min(1,Math.sqrt(MAX_BITMAP_PIXELS/(width*height)));
-  const side=(length:number)=>Math.min(MAX_BITMAP_PIXELS,Math.max(1,Math.floor(length*scale)));
+function renderShape(width:number,height:number,limit=MAX_BITMAP_PIXELS):[number,number]{
+  const scale=Math.min(1,Math.sqrt(limit/(width*height)));
+  const side=(length:number)=>Math.min(limit,Math.max(1,Math.floor(length*scale)));
   return [side(width),side(height)];
 }
-function reduceBitmap(source:Bitmap,width:number,height:number,freeze=false):Bitmap{
-  const [w,h]=renderShape(width,height);
+function reduceBitmap(source:Bitmap,width:number,height:number,freeze=false,limit?:number):Bitmap{
+  const [w,h]=renderShape(width,height,limit);
   if(w===width&&h===height&&!freeze)return source;
   const canvas=document.createElement("canvas");canvas.width=w;canvas.height=h;
   const ctx=canvas.getContext("2d");
@@ -28,7 +28,7 @@ function reduceBitmap(source:Bitmap,width:number,height:number,freeze=false):Bit
 }
 // File validation, direct import and viewport demand use one native decoder at a time.
 let decoderReady:Promise<void>=Promise.resolve();
-type DecodeOptions={signal?:AbortSignal;exportRaster?:boolean;scaler?:PreviewScaler};
+type DecodeOptions={signal?:AbortSignal;exportRaster?:boolean;scaler?:PreviewScaler;pixelLimit?:number};
 export function decodeBrowserImage(bytes:Uint8Array,header:ImageHeader,options:DecodeOptions={}):Promise<Decoded<Bitmap>>{
   const result=decoderReady.then(()=>{
     options.signal?.throwIfAborted();
@@ -37,12 +37,12 @@ export function decodeBrowserImage(bytes:Uint8Array,header:ImageHeader,options:D
   decoderReady=result.then(()=>{},()=>{});
   return result;
 }
-function pngPreviewSize(bytes:Uint8Array,header:ImageHeader):ImageBitmapOptions|undefined {
-  if(header.mime!=="image/png"||header.width*header.height<=MAX_BITMAP_PIXELS)return;
+function pngPreviewSize(bytes:Uint8Array,header:ImageHeader,limit=MAX_BITMAP_PIXELS):ImageBitmapOptions|undefined {
+  if(header.mime!=="image/png"||header.width*header.height<=limit)return;
   const png=inspectImage(bytes);
   // An unrotated PNG has authoritative dimensions in IHDR. Keep native dimensions for EXIF.
   if(png.exif||png.width!==header.width||png.height!==header.height)return;
-  const [resizeWidth,resizeHeight]=renderShape(png.width,png.height);
+  const [resizeWidth,resizeHeight]=renderShape(png.width,png.height,limit);
   return {resizeWidth,resizeHeight,resizeQuality:"high"};
 }
 // In Chromium, createImageBitmap can run its high-quality resize on the calling thread.
@@ -85,12 +85,12 @@ class PreviewScaler {
     this.unavailable=true;this.close();
   }
 }
-async function decodeBitmap(bytes:Uint8Array,header:ImageHeader,{signal,exportRaster,scaler}:DecodeOptions):Promise<Decoded<Bitmap>>{
+async function decodeBitmap(bytes:Uint8Array,header:ImageHeader,{signal,exportRaster,scaler,pixelLimit}:DecodeOptions):Promise<Decoded<Bitmap>>{
   const blobBytes=bytes.buffer instanceof ArrayBuffer?bytes as Uint8Array<ArrayBuffer>:Uint8Array.from(bytes);
   const source=new Blob([blobBytes],{type:header.mime});
   const vector=header.mime==="image/svg+xml";
   if(!vector&&typeof createImageBitmap==="function"){
-    const resize=exportRaster?undefined:pngPreviewSize(bytes,header);
+    const resize=exportRaster?undefined:pngPreviewSize(bytes,header,pixelLimit);
     const scaled=resize&&scaler?await scaler.scale(source,resize,signal):undefined;
     if(scaled===null)throw new Error("图片解码失败。");
     if(!scaled)signal?.throwIfAborted();
@@ -100,9 +100,9 @@ async function decodeBitmap(bytes:Uint8Array,header:ImageHeader,{signal,exportRa
     if(resize&&width===resize.resizeWidth&&height===resize.resizeHeight){
       return {width:header.width,height:header.height,handle:image};
     }
-    return {width,height,handle:reduceBitmap(image,width,height)};
+    return {width,height,handle:reduceBitmap(image,width,height,false,pixelLimit)};
   }
-  const url=URL.createObjectURL(source), image=vector?new Image(...renderShape(header.width,header.height)):new Image();
+  const url=URL.createObjectURL(source), image=vector?new Image(...renderShape(header.width,header.height,pixelLimit)):new Image();
   try{
     // Decoding SVG as an image keeps its document out of the workspace DOM and retains vector drawing.
     image.src=url;
@@ -110,7 +110,7 @@ async function decodeBitmap(bytes:Uint8Array,header:ImageHeader,{signal,exportRa
     signal?.throwIfAborted();
     if(vector)return {width:header.width,height:header.height,handle:image};
     const {naturalWidth:width,naturalHeight:height}=image;
-    return {width,height,handle:reduceBitmap(image,width,height,header.mime==="image/gif"||header.mime==="image/webp"||header.mime==="image/avif")};
+    return {width,height,handle:reduceBitmap(image,width,height,header.mime==="image/gif"||header.mime==="image/webp"||header.mime==="image/avif",pixelLimit)};
   }catch(error){releaseBitmap(image);throw error;}
   finally{URL.revokeObjectURL(url);}
 }

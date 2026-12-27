@@ -1,6 +1,7 @@
 import { isId,isImageAsset,isRecord,objectById } from "../core/document.ts";
 import type {BoardDocument,Id} from "../core/document.ts";
 import type {AssetPayload} from "../features/image-assets.ts";
+import {PNG_PADDING as padding,type PngFrame} from "../features/png-layout.ts";
 import {readProjectInput} from "../platform/project-archive.ts";
 import { buildScene, groupBounds } from "../scene/board.ts";
 import type {Scene} from "../scene/board.ts";
@@ -9,20 +10,7 @@ import {prepareWriting} from "./handwriting.ts";
 import { decodeBrowserImage, MAX_CACHE_PIXELS, releaseBitmap } from "./image-cache.ts";
 import type { Bitmap } from "./image-cache.ts";
 
-const padding=24;
-export const BOARD_PNG_SCALES=[1,2,3,4] as const;
-export type BoardPngScale=(typeof BOARD_PNG_SCALES)[number];
-type PngFrame={
-  width:number;height:number;scale:number;offset:{x:number;y:number};bounds:ReturnType<typeof groupBounds>;drawingTheme:string;
-};
-
-export function boardPngFrame(bounds:PngFrame["bounds"],scale:BoardPngScale,drawingTheme="paper"){
-  const baseWidth=bounds?Math.max(1,Math.ceil(bounds.max.x-bounds.min.x))+2*padding:256;
-  const baseHeight=bounds?Math.max(1,Math.ceil(bounds.max.y-bounds.min.y))+2*padding:192;
-  const width=baseWidth*scale,height=baseHeight*scale;
-  const offset=bounds?{x:(padding-bounds.min.x)*scale,y:(padding-bounds.min.y)*scale}:{x:width/2,y:height/2};
-  return {width,height,scale,offset,bounds,drawingTheme};
-}
+export {BOARD_PNG_SCALES,boardPngFrame} from "../features/png-layout.ts";
 
 export class RenderFailure extends Error {
   code:string;
@@ -82,31 +70,45 @@ export async function paintBoardPng(canvas:HTMLCanvasElement,scene:Scene,
     if(writing)await writing;
     view.setDrawingTheme(drawingTheme);
   }
+  const images=await pngImages(scene,asset,signal);
+  try{
+    view.setTheme("light");view.sizePixels(width,height,ratio);
+    if(canvas.width!==width||canvas.height!==height)throw new Error("Canvas cannot allocate the requested PNG dimensions");
+    view.draw(scene,{zoom:scale/ratio,offset:{x:offset.x/ratio,y:offset.y/ratio}},[],undefined,images.get);
+    const png=await new Promise<Blob|null>(resolve=>canvas.toBlob(resolve,"image/png"));
+    if(!png)throw new Error("Canvas PNG encoding failed");
+    return {png,metadata:{width,height,scale,offset,bounds:bounds??null,background:view.backgroundColor,
+      objectCount:scene.length,imageCount:images.count}};
+  }finally{images.release();}
+}
+
+/** Freeze each image once for the entire render. For file exports give small
+ * sources their native size first, then divide the remaining budget equally.
+ * CLI and clipboard callers retain their existing per-bitmap sampling. */
+export async function pngImages(scene:Scene,asset:(id:Id)=>AssetPayload|undefined,signal?:AbortSignal,budget?:number){
   const needed=new Set<string>();
   for(const group of scene)for(const item of group.items)if(item.kind==="image")needed.add(item.assetId);
   const images=[...needed].map(id=>{
     const source=asset(id);
     if(!source||!isImageAsset(source.meta))throw new RenderFailure("INVALID","Missing image data for "+id);
-    return {meta:source.meta,bytes:source.bytes};
+    return {meta:source.meta,bytes:source.bytes,pixels:source.meta.pixelWidth*source.meta.pixelHeight};
   });
+  if(budget!==undefined)images.sort((a,b)=>a.pixels-b.pixels);
   const bitmaps=new Map<string,Bitmap>();
+  const release=()=>{for(const bitmap of bitmaps.values())releaseBitmap(bitmap);bitmaps.clear();};
   try{
     let pixels=0;
     for(const {meta,bytes} of images){
-      const decoded=await decodeBrowserImage(bytes,{mime:meta.mime,width:meta.pixelWidth,height:meta.pixelHeight},{exportRaster:true,signal});
+      const pixelLimit=budget===undefined?undefined:Math.max(1,Math.floor((budget-pixels)/(images.length-bitmaps.size)));
+      const decoded=await decodeBrowserImage(bytes,{mime:meta.mime,width:meta.pixelWidth,height:meta.pixelHeight},
+        {exportRaster:budget===undefined,signal,pixelLimit});
       bitmaps.set(meta.id,decoded.handle);
       if(decoded.width!==meta.pixelWidth||decoded.height!==meta.pixelHeight)throw new RenderFailure("INVALID","Decoded image dimensions differ for "+meta.id);
       pixels+=decoded.handle.width*decoded.handle.height;
       if(pixels>MAX_CACHE_PIXELS)throw new RenderFailure("TOO_LARGE","Image bitmap budget exceeded. Render an individual object.");
     }
-    view.setTheme("light");view.size(width/ratio,height/ratio,ratio);
-    if(canvas.width!==width||canvas.height!==height)throw new Error("Canvas cannot allocate the requested PNG dimensions");
-    view.draw(scene,{zoom:scale/ratio,offset:{x:offset.x/ratio,y:offset.y/ratio}},[],undefined,id=>bitmaps.get(id));
-    const png=await new Promise<Blob|null>(resolve=>canvas.toBlob(resolve,"image/png"));
-    if(!png)throw new Error("Canvas PNG encoding failed");
-    return {png,metadata:{width,height,scale,offset,bounds:bounds??null,background:view.backgroundColor,
-      objectCount:scene.length,imageCount:bitmaps.size}};
-  }finally{for(const bitmap of bitmaps.values())releaseBitmap(bitmap);}
+    return {get:(id:Id)=>bitmaps.get(id),count:bitmaps.size,release};
+  }catch(error){release();throw error;}
 }
 export function renderPngFailure(error:unknown) {
   return {ok:false,code:error instanceof RenderFailure?error.code:"RENDER_FAILED",

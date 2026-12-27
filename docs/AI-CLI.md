@@ -142,6 +142,7 @@ codex mcp add mg_canvas -- python -B -X utf8 "$HOME/.agents/skills/mg-canvas-dia
 | 仓库中的 Node CLI | [桥接到指定页面](AI-Sessions.md#在打开的-html-中编辑) · [stdio](AI-Sessions.md#通过-mcp-stdio-连接授权页) · [磁盘、会话和重试](AI-Sessions.md#磁盘会话和重试) |
 | 源码 PNG | `npm run build` 后用 `node scripts/mgcanvas.mjs png --file 工程.mgcanvas --out 新图.png`。依赖 Python Playwright 和本机浏览器，可加 `--id` 或 `--scale`。[坐标换算](AI-Batches.md#让-ai-读取画布-png) |
 | Windows PNG | `mgcanvas.exe png --file 工程.mgcanvas --region X,Y,W,H --out 局部.png`。普通 `mgcanvas.py png` 仍使用桌面渲染器，`--repo .` 不会把普通 PNG 切换到 Node。`--frames` 另有源码路径 |
+| 工作台 PNG | [整板或选区导出](Editing.md#导出画板为-png)可指定背景、像素宽高、留白，自动分块生成大图。这些选项仅在导出窗口提供。CLI 和实时截图仍使用各自的范围和尺寸限制 |
 | 打印、只读 HTML、脑图 PDF 或幻灯片 | [按平台选择交付方式](../skills/mg-canvas-diagrams/references/workbench.md#选择交付物)。需要继续编辑时保留工程 |
 
 ### 页面画布工具

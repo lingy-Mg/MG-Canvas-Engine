@@ -139,7 +139,7 @@ function ExportProjects(){
       <DesktopAction command="project-export" label={tr("导出工程文件")} glyph="file" description={tr("含画板、图片和附件的 .mgcanvas 工程副本")} primary/>
       <DesktopAction command="project-export-editable" label={tr("导出易读工程")} glyph="file" description={tr("可用文本编辑器查看的 .mgcanvas 工程")}/>
       <DesktopAction command="project-export-markdown" label={tr("导出为 Markdown")} glyph="upload" description={tr("将整板内容写入 Markdown 文档")}/>
-      <DesktopAction command="project-export-png" label={tr("导出画板为 PNG")} glyph="upload" description={tr("选择倍率，保存整板图像")}/>
+      <DesktopAction command="project-export-png" label={tr("导出画板为 PNG")} glyph="upload" description={tr("预览并设置背景、尺寸和留白")}/>
       <DesktopAction command="project-export-html" label={tr("导出画板为 HTML")} glyph="upload" description={tr("离线打开，可缩放的只读画板")}/>
     </div>
     <section className="desktop-file-section" aria-labelledby="desktop-mind-export-title">

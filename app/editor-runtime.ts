@@ -253,7 +253,8 @@ import {bindPropertyForm,propertyWidget} from "./property-view.ts";
 import {createViewportFrameRequest,observeViewportSize,observeViewportVisibility} from "./viewport-lifecycle.ts";
 import {chooseRecovery as chooseDialog} from "./recovery-dialog.ts";
 import {BoardDownloads} from "./board-downloads.ts";
-import {BOARD_PNG_SCALES,boardPngFrame} from "./png-render.ts";
+import {boardPngFrame} from "../features/png-layout.ts";
+import {exportPng,type PngSource} from "./png-export.ts";
 import {selectionScene} from "../scene/selection.ts";
 import {copySelectionImage,scenePng,selectionSvg} from "./selection-image.ts";
 import {copyThroughEvent,SelectionClipboard} from "./selection-clipboard.ts";
@@ -311,7 +312,6 @@ let topControls=root.querySelectorAll<HTMLElement>(topSelector);
 const phoneSafeArea=root.querySelector<HTMLElement>("#phone-canvas-safe-area");
 const layers=root.querySelector<HTMLElement>("#layers");
 const inspector=required("inspector"),propertyContent=inspector.querySelector<HTMLElement>("[data-property-content]")!;
-const pngDialog=required<HTMLDialogElement>("png-export-dialog");
 const notesDialog=required<HTMLDialogElement>("element-notes");
 const noteEditor=required("element-note-editor");
 const desktopFileCenter=root.querySelector<HTMLDialogElement>("#desktop-file-center");
@@ -5349,7 +5349,7 @@ listen(document,"keydown",event=>{
     }
     return;
   }
-  if(event.target===canvas||event.defaultPrevented||ui.shortcutDialog.read()||ui.latexDialog.read()||ui.dockDialog.read()||notesDialog.open||pngDialog.open||
+  if(event.target===canvas||event.defaultPrevented||ui.shortcutDialog.read()||ui.latexDialog.read()||ui.dockDialog.read()||notesDialog.open||ui.pngSource.read()||
     ganttDialog.open||timelineDialog.open||textOverlay.inComposition||event.isComposing||event.keyCode===229)return;
   if(!event.ctrlKey&&!event.metaKey&&!event.altKey&&!/^F\d+$/.test(event.key)&&
     !(outlineEditor.active&&event.target instanceof HTMLElement&&event.target.dataset.outlineTopic))return;
@@ -5765,7 +5765,7 @@ function selectionShortcut(action:string,event:KeyboardEvent){
 const nativeClipboardKeys:Record<string,string>={c:"copy",x:"cut",v:"paste"};
 let panCode="";
 listen(document,"keydown",event=>{
-  if(ui.printSource.read()||ui.shortcutDialog.read()||ui.latexDialog.read()||ui.dockDialog.read()||pngDialog.open||desktopFileCenter?.open||notesDialog.open)return;
+  if(ui.printSource.read()||ui.shortcutDialog.read()||ui.latexDialog.read()||ui.dockDialog.read()||ui.pngSource.read()||desktopFileCenter?.open||notesDialog.open)return;
   if(event.defaultPrevented||textOverlay.active||!arrangeMenu.hidden)return;
   const onCanvas=event.target===canvas;
   if(onCanvas&&stickers.visible&&!event.isComposing&&event.keyCode!==229&&
@@ -9742,17 +9742,62 @@ ui.on("project-print","click",async()=>{
   finally{preparingPrint=false;}
 });
 
-const pngScale=required<HTMLSelectElement>("png-export-scale");
-let pngPlan:{doc:BoardDocument;scene:ReturnType<typeof buildScene>;bounds:ReturnType<typeof groupBounds>;hidden:ReadonlySet<Id>;selectionKey?:string}|undefined;
 function openPngDialog(scene:ReturnType<typeof buildScene>,selectionKey?:string){
-  pngPlan={doc:editor.doc,scene,bounds:groupBounds(scene),hidden:editor.hiddenIds,selectionKey};
-  pngScale.value="1";
-  present(()=>{
-    ui.patch("png-export-title",{caption:selectionKey?tr("导出选区为 PNG"):tr("导出画板为 PNG")});
-    showPngSize();
-  });
-  pngDialog.showModal();
-  pngScale.focus();
+  if(ui.pngSource.read())return;
+  const {doc,generation,hiddenIds}=editor;
+  const title=currentBoardTitle()+(selectionKey?tr("-选区"):"");
+  const file=(exportFileStem(title)||tr("画板"))+".png";
+  const current=()=>!lifetime.signal.aborted&&editor.generation===generation&&editor.doc===doc&&editor.hiddenIds===hiddenIds;
+  const source:PngSource={
+    scene,selection:!!selectionKey,theme:activeTheme,pattern:ui.canvasBackground.read(),drawingTheme:doc.theme,
+    current,asset:id=>vault.get(id),
+    finish(){
+      if(ui.pngSource.read()!==source)return;
+      ui.pngSource.set(undefined);
+      if(!lifetime.signal.aborted)canvas.focus({preventScroll:true});
+    },
+    async save(options,signal,progress,saving){
+      if(choosingDesktopFile)return;
+      const check=()=>{
+        signal.throwIfAborted();
+        if(!current())throw new Error(tr("画板内容已更新，请关闭窗口后重新导出。"));
+      };
+      check();
+      const key=JSON.stringify(["png",selectionKey??[...hiddenIds],options]);
+      choosingDesktopFile=true;updateStatus();
+      try{
+        let name:string|null;
+        const repeat=windows?undefined:boardDownloads.repeat(doc,key,file);
+        if(repeat){
+          if(android||mac)saving();
+          name=await repeat;
+        }else{
+          const png=await exportPng(source,options,signal,progress,android);
+          check();
+          if(windows){
+            const bytes=new Uint8Array(await png.arrayBuffer());
+            check();saving();
+            name=await exportToDisk(bytes,"png",title);
+          }else{
+            if(android||mac)saving();
+            name=await boardDownloads.download(doc,key,"image/png",file,()=>png);
+          }
+        }
+        if(name&&current()){
+          source.finish();
+          savedHint=tr("已导出 PNG · ")+name;
+          showCanvasNotice(savedHint);
+        }
+      }finally{
+        choosingDesktopFile=false;
+        if(!lifetime.signal.aborted){
+          if(editor.generation!==generation)source.finish();
+          updateStatus();
+        }
+      }
+    }
+  };
+  ui.pngSource.set(source);
 }
 async function selectionImage(action:"copy"|"export",format:"png"|"svg"){
   if(!canUseMindMapFile()||importsBusy()||root.querySelector("dialog[open]"))return;
@@ -9799,85 +9844,14 @@ async function selectionImage(action:"copy"|"export",format:"png"|"svg"){
     if(current())clipboardFailure((action==="copy"?tr("复制"):tr("导出"))+tr("选区失败"),error,true);
   }
 }
-function selectedPngFrame(){
-  const scale=BOARD_PNG_SCALES.find(scale=>String(scale)===pngScale.value);
-  return scale&&pngPlan?boardPngFrame(pngPlan.bounds,scale,pngPlan.doc.theme):undefined;
-}
-function pngExportStatus(caption=""){ui.patch("png-export-status",{caption,hidden:!caption});}
-function showPngSize(){
-  const frame=selectedPngFrame();
-  if(!frame)return;
-  ui.patch("png-export-size",{caption:`${frame.width} × ${frame.height}${tr(" 像素")}`});
-  pngExportStatus();
-}
 ui.on("project-export-png","click",async ()=>{
   if(!canUseMindMapFile()||importsBusy()||root.querySelector("dialog[open]"))return;
-  const generation=editor.generation;
-  await document.fonts.ready;
-  if(lifetime.signal.aborted||generation!==editor.generation||!canUseMindMapFile()||importsBusy()||root.querySelector("dialog[open]"))return;
-  const {doc,hiddenIds:hidden}=editor;
+  const {generation,doc,hiddenIds:hidden}=editor;
+  await prepareWriting(doc.theme);await document.fonts.ready;
+  if(lifetime.signal.aborted||generation!==editor.generation||doc!==editor.doc||hidden!==editor.hiddenIds||
+    !canUseMindMapFile()||importsBusy()||root.querySelector("dialog[open]"))return;
   const scene=buildScene(hidden.size?{...doc,order:doc.order.filter(id=>!hidden.has(id))}:doc);
   openPngDialog(scene);
-});
-ui.on("png-export-scale","change",showPngSize);
-ui.on("png-export-cancel","click",()=>pngDialog.close());
-listen(pngDialog,"cancel",event=>{if(choosingDesktopFile)event.preventDefault();});
-listen(pngDialog,"close",()=>{if(!pngDialog.open)pngPlan=undefined;});
-listen(required("png-export-form"),"submit",async event=>{
-  event.preventDefault();
-  const plan=pngPlan,frame=selectedPngFrame();
-  if(!pngDialog.open||!plan||!frame||choosingDesktopFile)return;
-  const {doc,scene,hidden}=plan;
-  if(doc!==editor.doc||hidden!==editor.hiddenIds){
-    pngExportStatus(tr("画板内容已更新，请关闭窗口后重新导出。"));
-    return;
-  }
-  const generation=editor.generation,title=currentBoardTitle()+(plan.selectionKey?tr("-选区"):"");
-  const isCurrent=()=>!lifetime.signal.aborted&&generation===editor.generation;
-  const key=plan.selectionKey?"png-selection:"+frame.scale+":"+plan.selectionKey:JSON.stringify(["png",frame.scale,...hidden]);
-  const file=(exportFileStem(title)||tr("画板"))+".png";
-  choosingDesktopFile=true;
-  ui.patch("png-export-scale",{disabled:true});
-  ui.patch("png-export-cancel",{disabled:true});
-  ui.patch("png-export-submit",{disabled:true});
-  pngExportStatus(tr("正在生成 PNG…"));updateStatus();
-  try{
-    let name:string|null=null;
-    const repeat=windows?undefined:boardDownloads.repeat(doc,key,file);
-    if(repeat)name=await repeat;
-    else{
-      const png=await scenePng(scene,frame,id=>vault.get(id),!plan.selectionKey);
-      if(windows){
-        const bytes=new Uint8Array(await png.arrayBuffer());
-        if(!isCurrent())return;
-        pngExportStatus(tr("请选择保存位置。"));
-        name=await exportToDisk(bytes,"png",title);
-      }else if(isCurrent()){
-        if(android||mac)pngExportStatus(tr("请选择保存位置。"));
-        name=await boardDownloads.download(doc,key,"image/png",file,()=>png);
-      }
-    }
-    if(!isCurrent())return;
-    if(name){
-      pngDialog.close();
-      savedHint=tr("已导出 PNG · ")+name;
-      showCanvasNotice(savedHint);
-    }else pngExportStatus();
-  }catch(error){
-    if(isCurrent())pngExportStatus(tr("导出 PNG 失败 · ")+(error instanceof Error?error.message:String(error)));
-  }finally{
-    choosingDesktopFile=false;
-    if(!lifetime.signal.aborted){
-      if(!isCurrent())pngDialog.close();
-      present(()=>{
-        ui.patch("png-export-scale",{disabled:false});
-        ui.patch("png-export-cancel",{disabled:false});
-        ui.patch("png-export-submit",{disabled:false});
-      });
-      if(pngDialog.open)pngScale.focus();
-      updateStatus();
-    }
-  }
 });
 
 const exportFileStem=(title:string)=>Array.from(title).slice(0,120).join("").replace(/[<>:"/\\|?*\u0000-\u001f]/g,"_").replace(/^[. ]+|[. ]+$/g,"");
@@ -10087,7 +10061,7 @@ if(phoneView){
   const actions=new Set([...fileActions,"tool-image","project-new","practice-start","desktop-settings-open","desktop-drafts-open","view-options","fit","zoom-in","zoom-out","zoom-reset","undo","redo","window-close"]);
   function runWorkbenchCommand(action:string,event?:Event){
     if(securityBusy||document.querySelector("dialog.board-security[open]"))return;
-    if(pngDialog.open||root.querySelector("#mind-timeline-dialog[open]"))return;
+    if(ui.pngSource.read()||root.querySelector("#mind-timeline-dialog[open]"))return;
     if(!actions.has(action)||reopening||closingDesktop)return;
     if(desktop&&root.querySelector("dialog[open]:not(#desktop-file-center)"))return;
     if(fileActions.has(action)&&!(windows&&action==="open-project")){

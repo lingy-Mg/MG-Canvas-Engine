@@ -72,6 +72,7 @@ export class WorkspaceUI {
   refreshSettings?:(resource:"project"|"drafts")=>void;
   readonly shortcutDialog=new ViewState(false);
   readonly printSource=new ViewState<import("../print-artwork.ts").PrintSource|undefined>(undefined);
+  readonly pngSource=new ViewState<import("../png-export.ts").PngSource|undefined>(undefined);
   readonly dockPreferences:ViewState<DockSettings>;
   readonly desktop:boolean;
   readonly offline:boolean;

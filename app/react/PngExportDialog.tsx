@@ -1,24 +1,195 @@
+import {useEffect,useLayoutEffect,useMemo,useRef,useState} from "react";
+import {BOARD_PNG_SCALES,MAX_PNG_EDGE,MAX_PNG_PADDING,PNG_PADDING,boardPngFrame,fitPngSize,tilePng} from "../../features/png-layout.ts";
+import {canvasThemes} from "../../platform/theme.ts";
+import {drawingTheme} from "../../renderers/drawing-theme.ts";
+import {groupBounds} from "../../scene/board.ts";
 import {tr} from "../i18n.ts";
-import {BOARD_PNG_SCALES} from "../png-render.ts";
-import {Control} from "./Controls.tsx";
+import {paintPngPreview,pngAvailability,type PngBackground,type PngOptions,type PngSource} from "../png-export.ts";
+import {pngImages} from "../png-render.ts";
+import {backgrounds} from "../settings-catalog.ts";
+import {useView,useWorkspace} from "./Controls.tsx";
+
+type Size={scale:number}|{axis:"width"|"height";value:string};
+type Matte="checker"|"white"|"black";
+const icon=(name:string)=><svg className="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><use href={"#glyph-"+name}/></svg>;
 
 export function PngExportDialog(){
-  return <dialog id="png-export-dialog" className="workspace-dialog" aria-labelledby="png-export-title">
-    <form id="png-export-form">
-      <div className="workspace-dialog-heading"><Control as="h2" id="png-export-title">{tr("导出画板为 PNG")}</Control></div>
-      <div className="transform-fields appearance-fields">
-        <label><span>{tr("导出倍率")}</span>
-          <Control as="select" id="png-export-scale" className="style-select" defaultValue={1} aria-describedby="png-export-size">
-            {BOARD_PNG_SCALES.map(scale=><option key={scale} value={scale}>{scale*100}%（{scale}×）</option>)}
-          </Control>
-        </label>
+  const source=useView(useWorkspace().pngSource);
+  return source?<ExportDialog source={source}/>:null;
+}
+
+function Preview({source,options,matte,fit}:{source:PngSource;options?:PngOptions;matte:Matte;fit?:()=>void}){
+  const target=useRef<HTMLCanvasElement>(null);
+  const [images,setImages]=useState<Awaited<ReturnType<typeof pngImages>>>();
+  const [error,setError]=useState(false);
+  useEffect(()=>{
+    const stop=new AbortController();
+    let active:typeof images;
+    pngImages(source.scene,source.asset,stop.signal,4_194_304).then(result=>{
+      if(stop.signal.aborted)result.release();
+      else{active=result;setImages(result);}
+    },()=>{if(!stop.signal.aborted)setError(true);});
+    return ()=>{stop.abort();active?.release();};
+  },[source]);
+  useEffect(()=>{
+    if(!options||!images)return;
+    const id=requestAnimationFrame(()=>{
+      try{paintPngPreview(target.current!,source.scene,images,options);setError(false);}
+      catch{setError(true);}
+    });
+    return ()=>cancelAnimationFrame(id);
+  },[source,images,options]);
+  return <div className="png-stage">
+    <canvas id="png-preview" ref={target} hidden={!images||error||!options} aria-label={tr("导出预览")}
+      data-matte={options?.background.kind==="transparent"?matte:undefined}/>
+    {fit?<button type="button" id="png-export-fit" className="button" onClick={fit}>{tr("缩至上限")}</button>:
+      error?tr("无法创建图片预览。"):!options?tr("预览"):!images?tr("正在准备预览…"):null}
+  </div>;
+}
+
+function ExportDialog({source}:{source:PngSource}){
+  const dialog=useRef<HTMLDialogElement>(null),scale=useRef<HTMLSelectElement>(null);
+  const width=useRef<HTMLInputElement>(null),job=useRef<AbortController|null>(null);
+  const bounds=useMemo(()=>groupBounds(source.scene),[source]);
+  const paper=drawingTheme(source.drawingTheme).palette;
+  const pattern=source.pattern==="dots"?paper?.dots??source.pattern:source.pattern;
+  const initialKind=source.selection?"solid":"current";
+  const initialColor=source.selection?(paper?.paper??canvasThemes.light.bg):"#ffffff";
+  const [kind,setKind]=useState<PngBackground["kind"]>(initialKind);
+  const [grid,setGrid]=useState(true),[color,setColor]=useState(initialColor);
+  const [matte,setMatte]=useState<Matte>("checker");
+  const [size,setSize]=useState<Size>({scale:1}),[padding,setPadding]=useState(String(PNG_PADDING));
+  const [error,setError]=useState(""),[progress,setProgress]=useState<number>(),[saving,setSaving]=useState(false);
+  const busy=progress!==undefined;
+  const hex=/^#?[0-9a-f]{6}$/i.test(color)?"#"+color.slice(-6).toLowerCase():undefined;
+  const validPadding=padding!==""&&Number.isInteger(+padding)&&+padding>=0&&+padding<=MAX_PNG_PADDING;
+  const validSize="scale" in size||Number.isSafeInteger(+size.value)&&+size.value>0;
+  const frame=useMemo(()=>boardPngFrame(bounds,"scale" in size?size.scale:validSize?{axis:size.axis,pixels:+size.value}:1,
+    source.drawingTheme,validPadding?+padding:PNG_PADDING),[bounds,size,validSize,source,padding,validPadding]);
+  const limit=validPadding&&validSize?pngAvailability(frame):"";
+  const issue=!validPadding?tr("留白请输入 0 至 4096 的整数。"):!validSize?tr("宽高请输入正整数。"):
+    limit||(kind==="solid"&&!hex?tr("请输入六位色值，例如 #FFFFFF。"):"");
+  const options=useMemo<PngOptions|undefined>(()=>issue?undefined:{frame,background:
+    kind==="current"?{kind,pattern:grid?source.pattern:"none",theme:source.theme}:
+    kind==="solid"?{kind,color:hex!}:{kind,theme:source.theme}},[frame,source,kind,grid,hex,issue]);
+  const tiled=tilePng(frame);
+  useLayoutEffect(()=>{
+    const node=dialog.current!;
+    node.showModal();scale.current!.focus({preventScroll:true});
+    return ()=>{job.current?.abort();node.close();};
+  },[]);
+  const reset=()=>{
+    setSize({scale:1});setPadding(String(PNG_PADDING));setKind(initialKind);
+    setColor(initialColor);setGrid(true);setMatte("checker");setError("");
+  };
+  const fit=()=>{
+    const {axis,pixels}=fitPngSize(bounds,+padding,typeof CompressionStream!=="undefined");
+    setSize({axis,value:String(pixels)});setError("");
+  };
+  const cancel=()=>{
+    if(saving)return;
+    if(job.current)job.current.abort();
+    else source.finish();
+  };
+  const submit=async()=>{
+    if(!options||job.current)return;
+    const controller=new AbortController();
+    job.current=controller;setError("");setProgress(0);
+    try{
+      await source.save(options,controller.signal,setProgress,()=>setSaving(true));
+    }catch(reason){
+      if(!controller.signal.aborted)setError(tr("导出 PNG 失败 · ")+(reason instanceof Error?reason.message:String(reason)));
+    }finally{
+      job.current=null;setProgress(undefined);setSaving(false);
+    }
+  };
+  const dimension=(axis:"width"|"height",label:string)=><label className="png-number">
+    <span>{label}</span>
+    <input ref={axis==="width"?width:undefined} id={"png-export-"+axis} type="number" min={1} max={MAX_PNG_EDGE}
+      inputMode="numeric" aria-label={axis==="width"?tr("宽度"):tr("高度")} value={"axis" in size&&size.axis===axis?size.value:validSize?frame[axis]:""}
+      onChange={e=>setSize({axis,value:e.target.value})}/>
+    <span>px</span>
+  </label>;
+  return <dialog ref={dialog} id="png-export-dialog" className="workspace-dialog" aria-labelledby="png-export-title"
+    onCancel={event=>{event.preventDefault();cancel();}}>
+    <form id="png-export-form" noValidate onSubmit={e=>{e.preventDefault();void submit();}} onChange={()=>setError("")}>
+      <header className="workspace-dialog-heading">
+        <h2 id="png-export-title">{source.selection?tr("导出选区为 PNG"):tr("导出画板为 PNG")}</h2>
+        <button type="button" className="png-reset" disabled={busy} onClick={reset}>{icon("reset")}{tr("恢复默认")}</button>
+      </header>
+      <div className="png-body">
+        <div className="png-proof">
+          <Preview source={source} options={options} matte={matte} fit={limit?fit:undefined}/>
+          <div className="png-caption">
+            {icon("image")}<strong id="png-export-size" role="status">{validSize&&validPadding?
+              frame.width+" × "+frame.height+tr(" 像素"):"—"}</strong>
+            {tiled&&!issue?<span>{tr("分块生成单张 PNG")}</span>:!bounds?<span>{tr("空白画板")}</span>:null}
+          </div>
+        </div>
+        <fieldset className="png-fields" disabled={busy}>
+          <section>
+            <h3 id="png-background-label">{tr("背景")}</h3>
+            <div className="png-modes" role="group" aria-labelledby="png-background-label">
+              {([["current",tr("当前背景")],["solid",tr("纯色")],["transparent",tr("透明")]] as const).map(([value,label])=>
+                <button key={value} id={"png-background-"+value} type="button" aria-pressed={kind===value}
+                  onClick={()=>{setKind(value);setError("");}}>
+                  <i aria-hidden="true" data-matte={value==="transparent"?"checker":undefined}
+                    data-pattern={value==="current"?pattern:undefined} style={{backgroundColor:value==="current"?
+                      paper?.paper??canvasThemes[source.theme].bg:value==="solid"?hex:undefined}}/>{label}
+                </button>)}
+            </div>
+            <div className="png-context">
+              {kind==="current"?(pattern==="none"?tr("当前画布没有背景图案。"):
+                <label><input type="checkbox" id="png-export-grid" checked={grid} onChange={e=>setGrid(e.target.checked)}/>
+                  {tr("保留背景图案")} · {backgrounds.find(([key])=>key===pattern)?.[1]}</label>):
+              kind==="solid"?<>
+                <label className="png-picker"><input type="color" value={hex??"#ffffff"} aria-label={tr("选择自定义背景色")}
+                  onChange={e=>setColor(e.target.value)}/></label>
+                <input type="text" id="png-export-color" aria-label={tr("背景色")} spellCheck={false} maxLength={7}
+                  value={color} onChange={e=>setColor(e.target.value)} onBlur={()=>{if(hex)setColor(hex.toUpperCase());}}/>
+                {["#ffffff","#fff6e2","#dceeff","#191919"].map(value=><button key={value} className="png-color" type="button"
+                  aria-label={value} style={{backgroundColor:value}} onClick={()=>{setError("");setColor(value.toUpperCase());}}/>)}
+              </>:<>
+                <span>{tr("预览底色")}</span>
+                {([["checker",tr("棋盘格")],["white",tr("白色")],["black",tr("黑色")]] as const).map(([value,label])=>
+                  <button className="png-color" type="button" key={value} aria-label={label} title={label} data-matte={value}
+                    aria-pressed={matte===value} onClick={()=>setMatte(value)}/>)}
+                <span>{tr("仅预览")}</span>
+              </>}
+            </div>
+          </section>
+          <section className="png-resolution">
+            <label htmlFor="png-export-scale">{tr("导出倍率")}</label>
+            <select id="png-export-scale" ref={scale} aria-describedby="png-export-size" value={"scale" in size?size.scale:"custom"}
+              onChange={e=>{
+                if(e.target.value==="custom"){setSize({axis:"width",value:String(frame.width)});width.current?.select();}
+                else setSize({scale:Number(e.target.value)});
+              }}>
+              {BOARD_PNG_SCALES.map(n=><option key={n} value={n}>{n*100}%（{n}×）</option>)}
+              <option value="custom">{tr("自定尺寸")}</option>
+            </select>
+            <div className="png-dimensions">
+              {dimension("width",tr("宽"))}<span title={tr("锁定比例")}>{icon("lock")}</span>{dimension("height",tr("高"))}
+            </div>
+          </section>
+          <section>
+            <div className="png-margin">
+              <label htmlFor="png-export-padding">{tr("四周留白")}</label>
+              <label className="png-number"><input id="png-export-padding" value={padding} disabled={!bounds}
+                type="number" inputMode="numeric" min={0} max={MAX_PNG_PADDING} onChange={e=>setPadding(e.target.value)}/><span>px</span></label>
+            </div>
+            <small>{bounds?tr("按 1× 设置，随导出倍率一起缩放。"):tr("空白画板可直接设置宽高。")}</small>
+          </section>
+        </fieldset>
       </div>
-      <Control as="p" id="png-export-size" role="status"/>
-      <Control as="p" id="png-export-status" role="status" hidden/>
-      <div className="workspace-dialog-actions">
-        <Control as="button" id="png-export-cancel" className="button" type="button">{tr("取消")}</Control>
-        <Control as="button" id="png-export-submit" className="button primary" type="submit">{tr("导出…")}</Control>
-      </div>
+      <footer className="workspace-dialog-actions">
+        <div id="png-export-status" role="status" data-error={!!(error||issue)}>
+          {saving?tr("请选择保存位置。"):busy?<>{tr("正在生成 PNG…")}{tiled&&" "+Math.floor(progress*100)+"%"}
+            <progress value={tiled?progress:undefined} max={1}/></>:issue||error}
+        </div>
+        <button id="png-export-cancel" className="button" type="button" disabled={saving} onClick={cancel}>{busy?tr("停止"):tr("取消")}</button>
+        <button id="png-export-submit" className="button primary" disabled={busy||!options} type="submit">{tr("导出…")}</button>
+      </footer>
     </form>
   </dialog>;
 }
