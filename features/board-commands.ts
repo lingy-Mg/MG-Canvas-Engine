@@ -1,5 +1,5 @@
-import { DocumentValidationError, FILE_ASSET_MIME, isId, isRecord, MIND_LAYOUTS, objectAssetIds, objectById, validAttachmentName } from "../core/document.ts";
-import type { BoardDocument, BoardObject, GroupMembers, Topic } from "../core/document.ts";
+import { DocumentValidationError, FILE_ASSET_MIME, isId, isMindLayout, isRecord, MIND_LAYOUTS, objectAssetIds, objectById, validAttachmentName } from "../core/document.ts";
+import type { BoardDocument, BoardObject, GroupMembers, MindMap, Topic } from "../core/document.ts";
 import { walkTopics } from "../core/topic-tree.ts";
 import { dissolvedMembers, expandGroupSelection, flowGroupOf, groupedMembers, groupUnit, insideGroup } from "../core/flow-groups.ts";
 import {similarity} from "../core/similarity.ts";
@@ -8,7 +8,7 @@ import {moveObjects,planMove} from "../session/transform.ts";
 import { SceneProjection } from "../scene/projector.ts";
 import { planFlowLayout } from "./flow-layout.ts";
 import { acceptsGap, arrangeCommands, isArrangeCommand, planArrange } from "./arrange.ts";
-import { newMindDraft, planTopicAddition, planTopicDeletion, planTopicMove, topSide, withBranchSide, withMindLayout, withTopicInput, withTopicRows } from "./mindmap.ts";
+import { beforeTopicRename, newMindDraft, planTopicAddition, planTopicDeletion, planTopicMove, topSide, withBranchSide, withMindLayout, withTopicInput, withTopicRows } from "./mindmap.ts";
 import {markdownOutline} from "./mindmap-markdown.ts";
 import {mindDensity,withMindDensity} from "./mindmap-density.ts";
 import {bindTask,detachTask,requireTask,reviseTask} from "./task-linking.ts";
@@ -39,6 +39,18 @@ import { removedEndpointPatches } from "./flow.ts";
 import { removedTopicEndpointPatches } from "./flow-ports.ts";
 
 export function reject(code: string, message: string): never { throw new CommandError(code, message); }
+// Native projects accept historical layouts. Raw tool writes may preserve an
+// existing branch in a whole-topic replacement, but cannot assign it elsewhere.
+function checkBranchLayout(branch:unknown,previous?:Topic){
+  if(isRecord(branch)&&!isMindLayout(branch.layout)&&branch.layout!==previous?.branchStructure?.layout)
+    reject("INVALID","Expected a branch layout: "+MIND_LAYOUTS.join(", "));
+}
+function checkMapLayouts(fields:Record<string,unknown>,previous?:MindMap){
+  if(fields.layout!==undefined&&!isMindLayout(fields.layout))reject("INVALID","Expected a mind map layout: "+MIND_LAYOUTS.join(", "));
+  if(isRecord(fields.topics))for(const [id,topic] of Object.entries(fields.topics)){
+    if(isRecord(topic))checkBranchLayout(topic.branchStructure,previous?.topics?.[id]);
+  }
+}
 function operationError(error:unknown,index:number):CommandError{
   const result=error instanceof CommandError?error:new CommandError("INVALID",error instanceof Error?error.message:String(error));
   result.operationIndex??=index;
@@ -246,7 +258,7 @@ function planStructure(editor:EditorSession,doc:BoardDocument,name:StructureOper
   }
   if(item.kind!=="mindmap")reject("INVALID","Expected a mind map: " + id);
   if(name==="setMapLayout"){
-    const laidOut=withMindLayout(item,op.layout);
+    const laidOut=isMindLayout(op.layout)&&withMindLayout(item,op.layout);
     if(!laidOut)reject("INVALID","Expected a mind map layout: "+MIND_LAYOUTS.join(", "));
     const next=op.density===undefined?laidOut:withMindDensity(laidOut,op.density);
     if(!next)reject("INVALID","Expected compact, default or loose density on a directional mind map");
@@ -313,7 +325,7 @@ export const contentOperationDetails={
     example:{op:"transformGroup",groupId:"media",scale:1.25,degrees:15,dx:40,dy:0}},
   addImage:{required:["assetId","base64","value"],limits:"Raw Base64, no data URL. Use a complete image or regular shape with the same assetId. GIF, animated WebP and AVIF retain original bytes. Max 8 MiB and 24 MP per image, 48 MiB total assets."},
   addAttachment:{required:["assetId","base64","value"],limits:"Raw Base64. value requires id, kind:attachment, matching assetId, at and name including extension. Omit width, height and rotation for workbench defaults. Max 48 MiB total assets."},
-  topic:{required:["id","topicId","fields"],optional:["group"],limits:"Supply the immediate group of a grouped map. Use date YYYY-MM-DD and optional endDate >= date. Use endDate:null for a milestone or date:null to clear both. Use note:null to remove a note. task:{owner (1-64 characters),progress (1-99),predecessors (1-100 distinct IDs, same map, acyclic)} replaces task details. Keys optional, task:null clears details. Use setTopicCompletion for 100% or reopening. Nested fields replace the entire previous field."},
+  topic:{required:["id","topicId","fields"],optional:["group"],branchStructure:{layout:MIND_LAYOUTS},limits:"Supply the immediate group of a grouped map. Use date YYYY-MM-DD and optional endDate >= date. Use endDate:null for a milestone or date:null to clear both. Use note:null to remove a note. task:{owner (1-64 characters),progress (1-99),predecessors (1-100 distinct IDs, same map, acyclic)} replaces task details. Keys optional, task:null clears details. Use setTopicCompletion for 100% or reopening. Nested fields replace the entire previous field."},
   setGroupLocked:{required:["groupId","locked"],limits:"Submit alone. Set saved locks on every current descendant object including implicit internal connectors. Unlock only with explicit authorization.",
     example:{op:"setGroupLocked",groupId:"media",locked:true}},
   setLocked:{required:["ids","locked"],limits:"One operation per batch. Explicit object IDs only. Saved in the project, independent of temporary session locks.",
@@ -755,6 +767,7 @@ function prepare(editor: EditorSession, input: unknown,detachEdgesOnRemove:boole
     }
     if (name === "create" || name === "addImage" || name === "addAttachment") {
       let value = record(op.value);
+      if(value.kind==="mindmap")checkMapLayouts(value);
       if(Object.hasOwn(value,"taskLinks"))reject("INVALID","Use taskLink to link native tasks");
       if(Object.hasOwn(value,"interaction"))reject("INVALID","Create standalone controls using control and bind tables with mapRecords");
       const id = string(value.id, "object ID");
@@ -823,7 +836,9 @@ function prepare(editor: EditorSession, input: unknown,detachEdgesOnRemove:boole
     if (name === "topic") {
       const topicId = string(op.topicId, "topicId");
       if (current.kind !== "mindmap" || !Object.hasOwn(current.topics, topicId)) reject("NOT_FOUND", "Unknown map/topic");
-      const topic = {...current.topics[topicId], ...fields} as Record<string,unknown>;
+      checkBranchLayout(fields.branchStructure);
+      const base=typeof fields.text==="string"&&fields.text!==current.topics[topicId].text?beforeTopicRename(current,topicId):current;
+      const topic = {...base.topics[topicId], ...fields} as Record<string,unknown>;
       if(fields.date===null){
         delete topic.date;
         if(fields.endDate===undefined)delete topic.endDate;
@@ -831,7 +846,7 @@ function prepare(editor: EditorSession, input: unknown,detachEdgesOnRemove:boole
       if(fields.endDate===null)delete topic.endDate;
       if(fields.task===null)delete topic.task;
       if(fields.note===null)delete topic.note;
-      put({...current, topics:{...current.topics, [topicId]:topic as Topic}});
+      put({...base, topics:{...base.topics, [topicId]:topic as Topic}});
     } else {
       if(current.kind==="calendar"&&Object.hasOwn(fields,"holidays")){
         const {holidays,...other}=fields;
@@ -839,6 +854,7 @@ function prepare(editor: EditorSession, input: unknown,detachEdgesOnRemove:boole
         put({...calendar,...other} as BoardObject);
         return;
       }
+      if(current.kind==="mindmap")checkMapLayouts(fields,current);
       const next={...current,...fields};
       if(fields.note===null&&(next.kind==="shape"||next.kind==="connector"))delete next.note;
       put(next as BoardObject);

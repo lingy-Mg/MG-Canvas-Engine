@@ -11,6 +11,7 @@ import {DockRail,InkSwatches,PaperSwatches,useActiveDock} from "./DockPalettes.t
 import {defaultPenColor,inkButtons,inkOptions} from "../ink-toolbar.ts";
 import {gridColumnChoices} from "../mind-structure-options.ts";
 import {MindSummaryTools} from "./MindSummaryTools.tsx";
+import {MindCreateButton,MindCreateMenu} from "./MindCreation.tsx";
 import {HeaderGlyph} from "./HeaderCanvasActions.tsx";
 
 function DockSymbol({name}:{name:string}){
@@ -284,6 +285,13 @@ function PhoneCanvasChrome(){
   </>;
 }
 
+function MindDockAction({id,glyph,label,compact=label,title=label,hidden}:{
+  id:string;glyph:string;label:string;compact?:string;title?:string;hidden?:boolean;
+}){
+  return <Control as="button" id={id} className="tool" type="button" title={title} aria-label={label}
+    data-mind-caption={compact} hidden={hidden}><HeaderGlyph name={glyph}/><span>{label}</span></Control>;
+}
+
 export function ToolDock({phoneMenus=false}:{phoneMenus?:boolean}){
   const ui=useWorkspace(),layout=useActiveDock(),{hidden}=layout,lite=useView(ui.mode)==="lite";
   const phone=useView(ui.phone);
@@ -302,30 +310,36 @@ export function ToolDock({phoneMenus=false}:{phoneMenus?:boolean}){
       <Control as="button" id="path-close" className="tool" type="button"><svg className="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#glyph-loop"/></svg><span>{tr("闭合路径")}</span></Control>
       <Control as="button" id="path-cancel" className="tool" type="button"><svg className="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#glyph-close"/></svg><span>{tr("取消")}</span></Control>
     </Control>
+    <MindCreateMenu/>
     <Control as="div" id="mind-tools" className="tool-strip secondary-tools" role="group" aria-label={tr("脑图主题操作")} hidden>
       <div className="mind-dock-group" role="group" aria-label={tr("编辑主题")}>
         <MindSummaryTools/>
-        <Control as="button" id="mind-child" className="tool" type="button" title={tr("添加子主题")}><HeaderGlyph name="child"/><span>{tr("子主题")}</span></Control>
-        <Control as="button" id="mind-sibling" className="tool" type="button" title={tr("添加同级主题")}><HeaderGlyph name="sibling"/><span>{tr("同级主题")}</span></Control>
-        <Control as="button" id="mind-edit" className="tool" type="button" title={tr("编辑主题文字")}><HeaderGlyph name="edit"/><span>{tr("编辑文字")}</span></Control>
-        <Control as="button" id="mind-fold" className="tool" type="button"><HeaderGlyph name="fold"/><span>{tr("折叠")}</span></Control>
+        <MindCreateButton/>
+        <Control as="label" id="mind-example-control" className="dock-control" hidden>
+          <Control as="input" id="mind-use-example" type="checkbox" defaultChecked={false}/>{tr("带示例")}
+        </Control>
+        <MindDockAction id="mind-child" glyph="child" title={tr("添加子主题")} label={tr("子主题")}/>
+        <MindDockAction id="mind-sibling" glyph="sibling" title={tr("添加同级主题")} label={tr("同级主题")} compact={tr("同级")}/>
+        <MindDockAction id="mind-add-column" glyph="plus" label={tr("新增数据列")} compact={tr("加列")} hidden/>
         <Control as="label" id="mind-grid-column-control" className="dock-control" hidden>
           <span>{tr("网格")}</span>
           <Control as="select" id="mind-grid-columns" value="" aria-label={tr("网格列数")}>
             {gridColumnChoices.map(([value,label])=><option key={value} value={value}>{label}</option>)}
           </Control>
         </Control>
-        <Control as="button" id="mind-add-time" className="tool" type="button" hidden><HeaderGlyph name="plus"/><span>{tr("新增时间点")}</span></Control>
-        <Control as="button" id="mind-schedule" className="tool" type="button" hidden><HeaderGlyph name="calendar"/><span>{tr("排期管理")}</span></Control>
+        <MindDockAction id="mind-add-time" glyph="plus" label={tr("新增时间点")} compact={tr("加时间点")} hidden/>
+        <MindDockAction id="mind-schedule" glyph="calendar" label={tr("排期管理")} compact={tr("排期")} hidden/>
+        <MindDockAction id="mind-edit" glyph="edit" title={tr("编辑主题文字")} label={tr("编辑文字")} compact={tr("编辑")}/>
+        <Control as="button" id="mind-fold" className="tool" type="button"><HeaderGlyph name="fold"/><span>{tr("折叠")}</span></Control>
       </div>
       <div className="mind-dock-group" role="group" aria-label={tr("脑图属性")}>
         <div id="mind-panel-toggle-slot"/>
         <Control id="mind-format-tools" hidden/>
       </div>
       <div className="mind-dock-group" role="group" aria-label={tr("导入与退出")}>
-        <Control as="button" id="mind-outline" className="tool" type="button" title={tr("粘贴导入脑图")}><HeaderGlyph name="import"/><span>{tr("粘贴导入")}</span></Control>
-        <Control as="button" id="mind-import-file" className="tool" type="button" title={tr("从 Markdown、OPML 或 Word 创建脑图")}><HeaderGlyph name="file"/><span>{tr("从文件导入…")}</span></Control>
-        <Control as="button" id="mind-done" className="tool" type="button" title={tr("退出脑图编辑")}><HeaderGlyph name="check"/><span>{tr("退出编辑")}</span></Control>
+        <MindDockAction id="mind-outline" glyph="import" title={tr("粘贴导入脑图")} label={tr("粘贴导入")} compact={tr("粘贴")}/>
+        <MindDockAction id="mind-import-file" glyph="file" title={tr("从 Markdown、OPML 或 Word 创建脑图")} label={tr("从文件导入…")} compact={tr("导入")}/>
+        <MindDockAction id="mind-done" glyph="check" title={tr("退出脑图编辑")} label={tr("退出编辑")} compact={tr("退出")}/>
       </div>
     </Control>
     <ConnectorTools/>
@@ -365,6 +379,7 @@ export function ToolDock({phoneMenus=false}:{phoneMenus?:boolean}){
     <div id="ink-eraser-ring" hidden aria-hidden="true"/>
     <div id="ink-laser-dot" hidden aria-hidden="true"/>
     <div id="placement-preview" aria-hidden="true" hidden>
+      <canvas className="mind-example-preview" hidden/>
       <svg className="placement-shape" viewBox="0 0 100 100" preserveAspectRatio="none" focusable="false">
         <rect width="100" height="100" vectorEffect="non-scaling-stroke"/>
         <polygon className="diamond" points="50,0 100,50 50,100 0,50" vectorEffect="non-scaling-stroke"/>

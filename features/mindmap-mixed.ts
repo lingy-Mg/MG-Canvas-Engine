@@ -35,8 +35,9 @@ function envelope(view:MindMap,rows:readonly LocalTopic[],margin:number):Rect{
   const include=(left:number,top:number,right:number,bottom:number)=>{
     minX=Math.min(minX,left);minY=Math.min(minY,top);maxX=Math.max(maxX,right);maxY=Math.max(maxY,bottom);
   };
-  for(const {box,depth:level} of rows){
+  for(const {box,depth:level,gridRail} of rows){
     include(box.at.x,box.at.y,box.at.x+box.width,box.at.y+box.height);depth=Math.max(depth,level);
+    if(gridRail!==undefined)minX=Math.min(minX,box.at.x+box.width/2+gridRail);
   }
   if(view.layout==="tree-table"){
     const attached=root.treeTableLayout;
@@ -58,7 +59,7 @@ function envelope(view:MindMap,rows:readonly LocalTopic[],margin:number):Rect{
 const translated=(box:Box,offset:Point):Box=>({...box,at:{x:box.at.x+offset.x,y:box.at.y+offset.y}});
 
 /** Each nested structure reserves space in the parent before either set of branches is painted. */
-export function mixedLayout(map:MindMap,place:(view:MindMap,proxySize:(topic:Topic)=>TopicSize|undefined)=>readonly LocalTopic[]){
+export function mixedLayout(map:MindMap,place:(view:MindMap,proxySize:(topic:Topic)=>TopicSize|undefined,outerTimeline:boolean)=>readonly LocalTopic[]){
   function make(view:MindMap,parent?:Scope):Scope{
     const topics:Record<Id,Topic>=Object.create(null);
     return {view:{...view,topics},topics,children:new Map(),parent,rows:[],envelope:{min:zero,max:zero},offset:zero,attachments:new Map()};
@@ -67,7 +68,8 @@ export function mixedLayout(map:MindMap,place:(view:MindMap,proxySize:(topic:Top
   while(pending.length){
     const {id,scope}=pending.pop()!,topic=map.topics[id];
     let owner=scope;
-    if(id!==map.rootId&&topic.branchStructure&&!topic.collapsed&&topic.childIds.length){
+    const ownTable=topic.branchStructure?.layout==="tree-table"&&topic.structureData?.columns?.length;
+    if(id!==map.rootId&&topic.branchStructure&&(ownTable||!topic.collapsed&&topic.childIds.length)){
       owner=make(branchStructureView(map,topic),scope);
       scope.children.set(id,owner);scopes.push(owner);
       scope.topics[id]={...topic,childIds:[]};
@@ -75,16 +77,16 @@ export function mixedLayout(map:MindMap,place:(view:MindMap,proxySize:(topic:Top
     owner.topics[id]=topic;
     if(!topic.collapsed)for(let i=topic.childIds.length-1;i>=0;i--)pending.push({id:topic.childIds[i],scope:owner});
   }
-  if(scopes.length===1)return place(map,()=>undefined);
+  if(scopes.length===1)return place(map,()=>undefined,false);
   for(let i=scopes.length-1;i>=0;i--){
     const scope=scopes[i];
     scope.rows=place(scope.view,topic=>{
       const child=scope.children.get(topic.id);
       if(!child)return;
       const {min,max}=child.envelope,row=child.rows[0];
-      return {width:max.x-min.x,height:max.y-min.y,lines:row.lines,fontSize:row.fontSize,
-        branchCenterY:row.box.at.y+row.box.height/2-min.y};
-    });
+      return {width:max.x-min.x,height:max.y-min.y,lines:row.lines,fontSize:row.fontSize,branchWidth:row.box.width,
+        branchCenterX:row.box.at.x+row.box.width/2-min.x,branchCenterY:row.box.at.y+row.box.height/2-min.y};
+    },scope.parent?.view.layout==="timeline");
     scope.envelope=envelope(scope.view,scope.rows,halfGridGap(18*(map.scale??1)));
   }
   for(const scope of scopes)for(const row of scope.rows){
@@ -104,7 +106,7 @@ export function mixedLayout(map:MindMap,place:(view:MindMap,proxySize:(topic:Top
     const outer=row.depth===0?scope.outer:undefined;
     rows.push({...row,box:translated(row.box,scope.offset),scopeRoot:scope.view.rootId,scopeLayout:scope.view.layout,
       scopeOffset:scope.offset,...(outer?{parent:outer.parent,gridRow:outer.gridRow,outerSide:outer.side,
-        outerDepth:outer.depth,outerMatrixAddress:outer.matrixAddress}:{})});
+        outerDepth:outer.depth,outerBranch:outer.branch,outerMatrixAddress:outer.matrixAddress}:{})});
   }
   storedGroups.set(rows,scopes);
   return rows;

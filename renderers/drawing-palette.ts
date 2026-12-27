@@ -205,7 +205,7 @@ function applyPalette(p:DrawingPalette,role:DrawingRole,item:Primitive):PaintedI
   if(item.kind==="text"||item.kind==="nodeLabel"){
     let color=role==="calendar"?calendarColor(p,item.calendarTone):role==="section"&&p.outline==="tinted"?p.root:p.ink;
     if(role==="mindmap"){
-      if(item.kind==="nodeLabel"&&item.shapeFill==="transparent")color=p.ink;
+      if(item.shapeFill==="transparent")color=p.ink;
       else if(item.topicDepth===0)color=p.onRoot;
       else if(item.topicDepth===1&&p.solidBranchInk)color=p.solidBranchInk;
       else if(item.topicDepth&&((p.outline==="flat"&&item.topicDepth>=2)||(p.outline==="tinted"&&item.topicDepth===1)))color=groupColor(p,item)[0];

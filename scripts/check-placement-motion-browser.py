@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 from project_test_utils import project_payload
 from playwright.sync_api import expect, sync_playwright
-from workspace_browser_controls import set_workspace_theme
+from workspace_browser_controls import export_action, history_action, professional_context, set_workspace_theme
 
 
 def project(items):
@@ -50,7 +50,7 @@ def check(page, preview):
     }""")
     page.goto(preview.resolve().as_uri())
     canvas=page.locator("#canvas")
-    expect(page.locator("#layers .layer").first).to_be_attached()
+    expect(canvas).to_be_visible()
 
     def frame():
         page.evaluate("new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)))")
@@ -58,14 +58,16 @@ def check(page, preview):
     def open_board(data):
         page.locator("#project-picker").set_input_files(dict(name="交互验证.mgcanvas",mimeType="application/json",
                                                             buffer=json.dumps(data,ensure_ascii=False).encode()))
-        expect(page.locator("#layers .layer")).to_have_count(len(data["document"]["order"]))
         expect(page.locator("#status")).to_contain_text("项目已打开")
+        ids=page.evaluate("""async ()=>(await mgCanvasTools.callTool('canvas_read',{detail:'full'}))
+                           .structuredContent.objects.map(item=>item.object.id)""")
+        assert ids==data["document"]["order"],ids
         page.locator("#fit").click()
         frame()
 
     def export():
         with page.expect_download() as event:
-            page.locator("#project-export").evaluate("e=>e.click()")
+            export_action(page, "project-export").click()
         return project_payload(Path(event.value.path()).read_bytes())
 
     def select_tool(kind):
@@ -73,14 +75,18 @@ def check(page, preview):
         page.locator("#shape-"+kind).click()
 
     ghost=page.locator("#placement-preview")
-    undo=page.locator("#undo")
+    undo=page.locator("#desktop-history [data-workbench-command=undo]")
     level=page.locator("#placement-level")
+    def settings(section):
+        page.locator("#desktop-settings-open").click()
+        page.locator(f'[data-settings-page="{section}"]').click()
+
     def set_level(value):
-        page.locator("#diagnostics-toggle").click()
+        settings("interaction")
         level.select_option(value)
         page.keyboard.press("Escape")
     def check_level(value):
-        page.locator("#diagnostics-toggle").click()
+        settings("interaction")
         expect(level).to_have_value(value)
         page.keyboard.press("Escape")
     check_level("standard")
@@ -89,7 +95,7 @@ def check(page, preview):
     check_level("off")
     open_board(project({}))
     def toggle(control):
-        page.locator("#diagnostics-toggle").click()
+        settings("canvas" if control.startswith("#background-") else "interaction")
         page.locator(control).click()
         page.keyboard.press("Escape")
         frame()
@@ -236,7 +242,7 @@ def check(page, preview):
     assert obj["kind"]=="mindmap" and len(obj["topics"])==1
     for axis,span in [("x","width"),("y","height")]:
         assert abs(cam[axis]+obj["origin"][axis]*cam["k"]-bounds[axis]-bounds[span]/2)<.06,(obj,bounds)
-    undo.click()
+    history_action(page, "undo")
     expect(undo).to_be_disabled()
     set_level("standard")
     for kind,shape,drag in [("process","rect",False),("decision","diamond",True),("triangle","triangle",True)]:
@@ -257,7 +263,7 @@ def check(page, preview):
         assert max(abs(actual[k]-bounds[k]) for k in actual)<.06,(actual,bounds)
         if not drag:
             assert (obj["width"],obj["height"])==(132,66)
-        undo.click()
+        history_action(page, "undo")
         expect(undo).to_be_disabled()
         assert not export()["document"]["order"]
 
@@ -270,6 +276,10 @@ def check(page, preview):
     original=project({"tree":dict(kind="mindmap",id="tree",rootId="root",origin=dict(x=250,y=220),layout="balanced",theme="spectrum",topics=topics)})
     open_board(original)
     def select(text):
+        # Following a newly inserted descendant can pan the opposite branch off screen.
+        if not page.evaluate("text=>paints[text] && document.elementFromPoint(...paints[text])?.id==='canvas'",text):
+            page.locator("#fit").click()
+            frame()
         page.wait_for_function("text=>!!paints[text]",arg=text)
         xy=page.evaluate("text=>paints[text]",text)
         assert page.evaluate("xy=>document.elementFromPoint(...xy)?.id",xy)=="canvas",(text,xy)
@@ -392,9 +402,9 @@ def check(page, preview):
     page.wait_for_function("() => paints['AI 第二行']?.[1] < paints['手动第三行']?.[1]")
     edited_project = export()
     assert edited_project["document"]["objects"]["map"]["topics"]["root"]["text"] == ai_text + "\n手动第三行"
-    page.locator("#undo").click()
+    history_action(page, "undo")
     page.wait_for_function("() => !!paints['AI 第二行'] && !paints['手动第三行']")
-    page.locator("#redo").click()
+    history_action(page, "redo")
     page.wait_for_function("() => !!paints['手动第三行']")
     open_board(edited_project)
     page.wait_for_function("() => paints['AI 第二行']?.[1] < paints['手动第三行']?.[1]")
@@ -409,4 +419,5 @@ if __name__=="__main__":
     parser.add_argument("preview",type=Path)
     args=parser.parse_args()
     with sync_playwright() as pw, pw.chromium.launch(channel="chrome") as browser:
-        check(browser.new_page(viewport={"width":1440,"height":900}),args.preview)
+        with professional_context(browser, viewport={"width":1440,"height":900}) as context:
+            check(context.new_page(),args.preview)

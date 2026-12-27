@@ -3,7 +3,7 @@ import type {Box,Point} from "../core/geometry.ts";
 import type {TopicRef} from "../features/mindmap.ts";
 import {timelineDateAt} from "../features/mindmap-timeline.ts";
 import type {TimelineAxis} from "../features/mindmap-timeline.ts";
-import type {TimelineGrip} from "../features/timeline-drag.ts";
+import {timelineTickAt,type TimelineGrip,type TimelineTick} from "../features/timeline-drag.ts";
 import type {DrawGroup,Scene,SceneHit} from "./board.ts";
 import {localPoint,topicPlacement} from "./topic-placement.ts";
 
@@ -11,7 +11,7 @@ export type TimelineTarget=TopicRef&({kind:"edit"}|{kind:"add";date?:string;endD
 export type TimelinePick={target:TimelineTarget;grip?:TimelineGrip};
 export type TimelineTrack={
   rootId:Id;along:"x"|"y";cross:number;offset:number;scale:number;axis?:TimelineAxis;
-  rails:{start:number;end:number}[];marks:{at:number;topicId:Id;radius?:number}[];ticks:{at:number;box:Box}[];
+  rails:{start:number;end:number}[];marks:{at:number;cross?:number;topicId:Id;radius?:number}[];ticks:TimelineTick[];
   bars:{box:Box;topicId:Id;start:number;end:number}[];
 };
 const picks=new WeakMap<DrawGroup,{tracks:readonly TimelineTrack[];dates:ReadonlyMap<Id,Box>}>();
@@ -33,29 +33,30 @@ function hitTrack(track:TimelineTrack,point:Point,tolerance:number,mapId:Id,pref
     const middle=along==="x"?box.at.y+box.height/2:box.at.x+box.width/2;
     return {target:{kind:"edit",mapId,topicId},grip:{axis,along,offset,cross:middle,bar:true,resizable,mode}};
   }
-  const across=Math.abs(point[along==="x"?"y":"x"]-cross);
+  const lateral=point[along==="x"?"y":"x"],across=Math.abs(lateral-cross);
   // A printed tick is an exact target even when a nearby marker's screen tolerance reaches it.
-  let tick:number|undefined;
-  for(const {at,box} of track.ticks){
-    if(inside(point,box)&&(tick===undefined||Math.abs(position-at)<Math.abs(position-tick)))tick=at;
-  }
-  const at=tick??position;
-  let topicId:Id|undefined,best=Infinity;
+  const tick=timelineTickAt(track.ticks,along,point),at=tick??position;
+  let chosen:TimelineTrack["marks"][number]|undefined,best=Infinity;
   for(const mark of track.marks){
-    const distance=Math.abs(mark.at-at);
+    const x=mark.at-at,y=tick===undefined?(mark.cross??cross)-lateral:0,distance=x*x+y*y;
     const limit=tick===undefined?Math.max(tolerance+2*scale,mark.radius??0):0;
-    if(distance>limit||tick===undefined&&across>limit)continue;
+    if(distance>limit*limit)continue;
     if(distance<best||distance===best&&mark.topicId===preferred){
-      topicId=mark.topicId;best=distance;
+      chosen=mark;best=distance;
     }
   }
-  if(topicId){
+  if(chosen){
+    const {topicId,at:anchor}=chosen;
     const target:TimelineTarget={kind:"edit",mapId,topicId};
     // A shared marker must never silently reschedule an arbitrary sibling.
     if(tick!==undefined||!axis)return {target};
-    const chosen=track.marks.find(mark=>mark.topicId===topicId)!;
-    if(preferred!==topicId&&track.marks.some(mark=>mark!==chosen&&mark.at===chosen.at))return {target};
-    return {target,grip:{axis,along,offset,cross,mode:"move"}};
+    if(preferred!==topicId&&track.marks.some(mark=>mark!==chosen&&mark.at===anchor))return {target};
+    if(axis.undated&&anchor>=offset+axis.undated.start){
+      const padding=Math.max(20*scale,tolerance*2);
+      return {target,grip:{axis,along,offset,cross,mode:"assign",
+        drop:{min:cross-padding,max:cross+Math.max(padding,(along==="x"?30:94)*scale),ticks:track.ticks}}};
+    }
+    return {target,grip:{axis,along,offset,cross:chosen.cross??cross,mode:"move"}};
   }
   if(tick===undefined&&across>tolerance+1.2*scale)return;
   const rail=track.rails.findIndex(({start,end})=>at>=start&&at<=end);

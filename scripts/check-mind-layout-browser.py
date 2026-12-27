@@ -12,6 +12,9 @@ from playwright.sync_api import expect, sync_playwright
 
 ROOT = Path(__file__).resolve().parents[1]
 LAYOUTS = (
+    ("left", "编写草案", "ArrowRight", "实施步骤"),
+    ("balanced", "项目计划", "ArrowLeft", "项目评审"),
+    ("right", "编写草案", "ArrowLeft", "实施步骤"),
     ("tree", "项目计划", "ArrowDown", "实施步骤"),
     ("logic", "实施步骤", "ArrowRight", "编写草案"),
     ("org", "实施步骤", "ArrowDown", "编写草案"),
@@ -20,7 +23,6 @@ LAYOUTS = (
     ("grid", "实施步骤", "ArrowDown", "编写草案"),
     ("fishbone", "实施步骤", "ArrowLeft", "编写草案"),
     ("timeline", "项目计划", "ArrowRight", "实施步骤"),
-    ("matrix", "方案 A", "ArrowDown", "成本"),
 )
 helpers = run_path(str(ROOT / "scripts/check-editor-interactions-browser.py"))
 SVG = {"svg": "http://www.w3.org/2000/svg"}
@@ -36,7 +38,7 @@ def branch_strokes(svg):
     return strokes
 
 
-def project_fixture(matrix=False):
+def project_fixture():
     topics = {}
     for key, title, children in (
         ("root", "项目计划", ["steps", "review", "archive"]),
@@ -51,10 +53,6 @@ def project_fixture(matrix=False):
         ("space", "释放空间", []),
     ):
         topics[key] = {"id": key, "text": title, "childIds": children, "collapsed": key == "review"}
-    if matrix:
-        for key, title in {"steps": "方案 A", "archive": "方案 B", "draft": "成本",
-                           "release": "交付", "summary": "交付", "space": "成本"}.items():
-            topics[key]["text"] = title
     mind = {"id": "map", "kind": "mindmap", "layout": "right", "rootId": "root",
             "origin": {"x": 0, "y": 0}, "topics": topics}
     wire = {"id": "wire", "kind": "connector", "from": {"kind": "anchor", "objectId": "map",
@@ -120,7 +118,9 @@ def verify(browser, assets, shots):
         prior = {}
         monochrome_strokes = set()
         for layout, start, key, target in LAYOUTS:
-            project = project_fixture(layout == "matrix")
+            project = project_fixture()
+            previous = "left" if layout == "right" else "right"
+            mind(project)["layout"] = previous
             load(project)
             choose_layout(layout)
             expect(panel).to_be_visible()
@@ -129,7 +129,7 @@ def verify(browser, assets, shots):
             mind(project)["layout"] = layout
             assert saved["document"] == project["document"]
             menu("undo")
-            assert mind(snapshot())["layout"] == "right"
+            assert mind(snapshot())["layout"] == previous
             menu("redo")
             assert snapshot() == saved
             load(saved)
@@ -137,16 +137,16 @@ def verify(browser, assets, shots):
             if layout == "bracket":
                 braces = exported.findall(".//svg:path", SVG)
                 assert len(braces) == 4 and all(brace.attrib["d"].count(" C ") == 4 for brace in braces)
+            elif layout in {"left", "right", "balanced"}:
+                assert exported.find(".//svg:path", SVG) is not None
             else:
                 assert exported.find(".//svg:polyline", SVG) is not None
-            if layout in {"tree", "org", "bracket", "fishbone", "timeline"}:
+            if layout in {"tree", "org", "grid", "bracket", "fishbone", "timeline"}:
                 strokes = branch_strokes(exported)
                 assert len(strokes) == 1, (layout, strokes)
                 monochrome_strokes.update(strokes)
             labels = ["".join(label.itertext()) for label in exported.findall(".//svg:text", SVG)]
             assert "隐藏条目" not in labels and "细化检查" in labels
-            if layout == "matrix":
-                assert labels.count("成本") == 3 and labels.count("交付") == 3, labels
             prior[layout] = exported.attrib["viewBox"]
             pdf = export("pdf")
             assert pdf.startswith(b"%PDF-") and b"/Subtype /Image" in pdf
@@ -333,80 +333,50 @@ def verify(browser, assets, shots):
         assert table_data["steps"]["cells"] == {column_id: "王明"}
         assert table_data["release"]["cells"] == {column_id: "李欣"}
         menu("fit")
-        # A leaf has no branch tab, so the cell editor is in the topic panel.
+        # Cell and heading editors follow the actual painted table, including
+        # leaf and root rows that do not have a branch tab.
         page.wait_for_function("() => document.elementFromPoint(...(paintedLabels['李欣'] ?? [-1,-1]))?.id === 'canvas'")
-        page.mouse.dblclick(*page.evaluate("paintedLabels['李欣']"))
-        expect(value).to_be_focused()
-        svg = export("svg").decode()
-        assert "王明" in svg and "李欣" in svg
-
-        load(project_fixture(matrix=True))
-        choose_layout("matrix")
-        map_fields()
-        panel.get_by_role("button", name="新增矩阵行").click()
-        panel.get_by_role("button", name="新增矩阵列").click()
-        panel.get_by_label("行标题").fill("预算基准")
-        panel.get_by_label("行标题").press("Tab")
-        matrix_project = snapshot()
-        assert topic_values(matrix_project, "structureData")["root"]["rows"][0]["title"] == "预算基准"
-        assert "预算基准" in export("svg").decode()
-        load(matrix_project)
-        select("项目计划")
-        expect(map_fields().get_by_label("行标题")).to_have_value("预算基准")
-
-        load(project_fixture())
-        choose_layout("matrix")
-        before_matrix = snapshot()
-        compact = ET.fromstring(export("svg"))
-        captions = ["".join(label.itertext()) for label in compact.findall(".//svg:text", SVG)]
-        assert captions.count("编写草案") == 1 and "第 2 行" in captions and "第 3 行" not in captions
-
-        def click_blank_cell():
-            board.frame()
-            page.wait_for_function("""() => paintedLabels['项目评审'] && paintedLabels['第 2 行'] &&
-                document.elementFromPoint(paintedLabels['项目评审'][0],paintedLabels['第 2 行'][1])?.id === 'canvas'""")
-            page.mouse.click(*page.evaluate("() => [paintedLabels['项目评审'][0],paintedLabels['第 2 行'][1]]"))
-
-        click_blank_cell()
-        cell = page.locator(".node-editor textarea")
-        expect(cell).to_have_value("")
-        cell.press("Escape")
-        expect(cell).to_be_hidden()
-        assert snapshot() == before_matrix
-        menu("fit")
-        click_blank_cell()
+        page.mouse.click(*page.evaluate("paintedLabels['李欣']"))
+        cell = page.locator(".table-cell-editor textarea")
         expect(cell).to_be_focused()
-        cell.fill("复验通过")
-        cell.press("Escape")
-        expect(cell).to_be_hidden()
-        edited_matrix = snapshot()
-        topics = mind(edited_matrix)["topics"]
-        cell_id = topics["review"]["childIds"][-1]
-        row_id = topic_values(edited_matrix, "structureData")["root"]["rows"][1]["id"]
-        assert topics[cell_id]["text"] == "复验通过"
-        assert topic_values(edited_matrix, "structureData")[cell_id]["rowId"] == row_id
+        expect(cell).to_have_value("李欣")
+        cell.fill("李欣\n周四复核")
+        cell.press("Tab")
+        expect(cell).to_be_focused()
+        cell.press("Shift+Tab")
+        expect(cell).to_have_value("李欣\n周四复核")
+        cell.press("Enter")
+        assert topic_values(snapshot(), "structureData")["release"]["cells"][column_id] == "李欣\n周四复核"
         menu("undo")
-        assert snapshot() == before_matrix
-        menu("redo")
-        assert snapshot() == edited_matrix
+        assert topic_values(snapshot(), "structureData") == table_data
+        menu("fit")
+        page.mouse.click(*page.evaluate("paintedLabels['负责人']"))
+        expect(cell).to_have_value("负责人")
+        cell.fill("复核人")
+        cell.press("Tab")
+        expect(cell).to_have_value("")
+        cell.fill("项目组")
+        cell.press("Enter")
+        changed_table = snapshot()
+        root_data = topic_values(changed_table, "structureData")["root"]
+        assert root_data["columns"][0]["title"] == "复核人" and root_data["cells"][column_id] == "项目组"
+        load(changed_table)
+        svg = export("svg").decode()
+        assert all(text in svg for text in ("王明", "李欣", "复核人", "项目组"))
 
-        load(edited_matrix)
-        select("第 2 行")
-        heading = page.locator(".table-cell-editor textarea")
-        expect(heading).to_have_value("第 2 行")
-        heading.fill("现场校验")
-        heading.press("Escape")
-        expect(heading).to_be_hidden()
-        retitled = snapshot()
-        assert topic_values(retitled, "structureData")["root"]["rows"][1] == {"id": row_id, "title": "现场校验"}
-        assert mind(retitled)["topics"][cell_id]["text"] == "复验通过"
-        load(retitled)
-        select("现场校验")
-        expect(heading).to_have_value("现场校验")
-        heading.press("Escape")
-        if shots:
-            page.screenshot(path=shots / "matrix-direct-edit.png")
-        assert "复验通过" in export("svg").decode()
+        # Legacy files still render their row titles and values. The retired
+        # layout is absent from the authoring controls and keyboard commands.
+        legacy = project_fixture()
+        old = mind(legacy)
+        old["layout"] = "matrix"
+        old["topics"]["root"]["structureData"] = {"rows": [{"id": "cost", "title": "预算基准"}]}
+        old["topics"]["draft"]["structureData"] = {"rowId": "cost"}
+        load(legacy)
+        assert "预算基准" in export("svg").decode()
+        choose_layout("logic")
+        expect(panel.locator('input[name="mindLayout"][value="matrix"]')).to_have_count(0)
+        menu("undo")
+        assert mind(snapshot()) == old
 
         load(project_fixture())
         choose_layout("logic")
@@ -475,9 +445,9 @@ def verify(browser, assets, shots):
         page.set_viewport_size({"width": 430, "height": 760})
         page.emulate_media(color_scheme="dark")
         expect(page.locator("html")).to_have_attribute("data-workspace-theme", "dark")
-        load(project_fixture(matrix=True))
-        choose_layout("matrix")
-        assert mind(snapshot())["layout"] == "matrix"
+        load(project_fixture())
+        choose_layout("org")
+        assert mind(snapshot())["layout"] == "org"
         expect(panel).to_be_visible()
         assert panel.bounding_box()["width"] < canvas.bounding_box()["width"]
         toggle = page.locator("#toggle-mind-properties")
@@ -488,7 +458,7 @@ def verify(browser, assets, shots):
         expect(panel).to_be_visible()
         assert not errors, errors
         print(f"Verified the chooser, undo/redo, topic navigation, shared outline, reopen and SVG/PDF/PPTX export for {len(LAYOUTS)} layouts.")
-        print("Verified calendar dates and on-canvas editing, grid settings, editable matrix and tree-table data, and independently configured nested layouts.")
+        print("Verified calendar dates and on-canvas editing, grid settings, tree-table editing, legacy compatibility, and independently configured nested layouts.")
 
 
 if __name__ == "__main__":

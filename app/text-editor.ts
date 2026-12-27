@@ -260,7 +260,7 @@ export class TextOverlay {
       const wrapWidth=Math.max(1,(cellW-2*paddingX)*item.fontSize/font);
       const linesHeight=textHeight(current.input.value,wrapWidth,item.fontSize,item)*font/item.fontSize;
       Object.assign(style,{left:Math.max(left,Math.min(origin.x,right-cellW))+"px",top:Math.max(top,Math.min(origin.y,bottom-cellH))+"px",
-        width:cellW+"px",height:cellH+"px",font:standaloneFont(font,item),lineHeight:"1.4",
+        width:cellW+"px",height:cellH+"px",font:standaloneFont(font,item),lineHeight:"1.4",transform:box.rotation?"rotate("+box.rotation+"rad)":"",
         color:standaloneInk(item,theme),backgroundColor:item.background??canvasThemes[theme].table});
       Object.assign(current.input.style,{textAlign:item.align,paddingLeft:paddingX+"px",paddingRight:paddingX+"px",
         paddingTop:Math.max(paddingY,(cellH-linesHeight)/2)+"px",paddingBottom:paddingY+"px"});
@@ -287,6 +287,7 @@ export class TextOverlay {
       const centerY=origin.y+boxH/2+offset;
       const y=constrained?Math.max(top+8+fieldHeight/2,Math.min(centerY,bottom-8-fieldHeight/2)):centerY;
       style.left=x+"px";style.top=y+"px";
+      if(topic)style.transform=box.rotation?"translateY(-50%) rotate("+box.rotation+"rad)":"";
       if(current.node.kind==="label"){
         const shift=constrained?"":edge==="top"?" translateY(calc(50% - "+boxH/2+"px))":
           edge==="bottom"?" translateY(calc("+boxH/2+"px - 50%))":"";

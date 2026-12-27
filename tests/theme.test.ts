@@ -131,8 +131,8 @@ test("tree and logic layouts drop the frame after the second level and respect e
   }
 });
 
-test("five structured layouts use one stroke in each workspace with any branch palette",()=>{
-  const layouts=["tree","org","bracket","fishbone","timeline"] as const;
+test("shared trunks use one stroke in each workspace with any branch palette",()=>{
+  const layouts=["tree","org","bracket","grid","fishbone","timeline"] as const;
   for(const theme of MIND_THEMES){
     const sample={...sampleMap(),theme};
     const dated=withTopicDate(withTopicDate(sample,"root","2026-06-01")!,"branch-0","2026-06-12")!;

@@ -3,6 +3,8 @@ import {test} from "node:test";
 import {demo} from "../app/demo.ts";
 import {boardPngFrame} from "../app/png-render.ts";
 import {clipboardPngFrame,selectionSvg} from "../app/selection-image.ts";
+import {MIND_LAYOUTS} from "../core/document.ts";
+import type {MindMap,Topic} from "../core/document.ts";
 import {newCard} from "../features/card-content.ts";
 import {createTable} from "../features/table.ts";
 import {buildScene,groupBounds} from "../scene/board.ts";
@@ -51,6 +53,59 @@ test("partial topics stay in place with their internal branches and without unre
   assert.ok(only.bounds.min.x>full.bounds.min.x);
   assert.deepEqual(subset(["missing"]),[]);
   assert.deepEqual(subset(["root-a","child-a","child-b"])[0].items,full.items);
+});
+
+const topic=(id:string,childIds:string[]=[],extra?:Partial<Topic>):Topic=>({id,text:id,childIds,collapsed:false,...extra});
+const sample:MindMap={id:"map",kind:"mindmap",origin:{x:87,y:41},rootId:"root",layout:"timeline",theme:"mint",topics:{
+  root:topic("root",["a","omit"]),a:topic("a",["detail","other"],{date:"2026-03-01",endDate:"2026-03-03"}),
+  detail:topic("detail"),other:topic("other"),omit:topic("omit",[],{date:"2026-03-09",endDate:"2026-04-07"}),
+}};
+const board=(map:MindMap)=>({...demo,order:[map.id],objects:{[map.id]:map}});
+const selected=(map:MindMap,...ids:string[])=>selectionScene(board(map),[map.id],new Set(),new Map([[map.id,new Set(ids)]]))[0];
+const titles=(group:DrawGroup)=>group.items.flatMap(item=>item.kind==="nodeLabel"?[item.text]:[]);
+
+test("partial mixed structures preserve the selected topics' original positions and local branch axes",()=>{
+  for(const layout of MIND_LAYOUTS)for(const nested of MIND_LAYOUTS){
+    const map:MindMap={...sample,layout,topics:{...sample.topics,
+      a:{...sample.topics.a,branchStructure:{layout:nested}}}};
+    const text=layout+" / "+nested,full=buildScene(board(map))[0],part=selected(map,"root","a","detail");
+    const boxes=(group:DrawGroup)=>group.items.filter(item=>item.kind==="box"&&item.topicId&&["root","a","detail"].includes(item.topicId));
+    assert.deepEqual(boxes(part),boxes(full),text);
+    assert.equal(boxes(part).length,3,text);
+    assert.ok(!titles(part).some(value=>value==="omit"||value==="other"),text);
+    for(const point of [part.bounds.min,part.bounds.max,...part.items.flatMap(item=>item.kind==="path"?item.points:[])]){
+      assert.ok(Number.isFinite(point.x)&&Number.isFinite(point.y),text);
+    }
+    if(layout==="timeline")assert.ok(titles(part).some(value=>value.startsWith("2026-03-01 – 03-03")),text);
+  }
+});
+
+test("a partial timeline retains selected dates and durations without adding a bogus ruler or exposing other dates",()=>{
+  for(const timelineFlow of ["vertical","horizontal","off-axis"] as const){
+    const map:MindMap={...sample,structureOptions:{timelineFlow,timelineScale:"equal"}};
+    const card=selected(map,"a"),branch=selected(map,"a","detail"),withRoot=selected(map,"root","a");
+    assert.deepEqual(titles(card),["a","2026-03-01 – 03-03  ·  3 天"]);
+    assert.equal(card.items.some(item=>item.kind==="path"),false);
+    assert.equal(branch.items.filter(item=>item.kind==="path").length,1);
+    assert.equal(withRoot.items.filter(item=>item.kind==="box"&&item.decoration).length,2);
+    assert.doesNotMatch(titles(withRoot).join(" "),/omit|03-09|04-07/);
+    assert.equal(selected(map,"root").items.some(item=>item.kind==="path"),false);
+  }
+});
+
+test("cropped tree-table rows keep just their own wrapped values, including in a transformed nested table",()=>{
+  const map:MindMap={...sample,layout:"left",boardTransform:{rotation:.2,scale:1.2},topics:{...sample.topics,
+    a:topic("a",["detail","other"],{branchStructure:{layout:"tree-table"},
+      structureData:{columns:[{id:"status",title:"进度"}],cells:{status:"根值"}}}),
+    detail:topic("detail",[],{structureData:{cells:{status:"选中行\n下一行"}}}),
+    other:topic("other",[],{structureData:{cells:{status:"排除的值"}}}),
+  }};
+  const [full]=buildScene(board(map)),row=selected(map,"detail"),range=selected(map,"a","detail");
+  assert.deepEqual(titles(row),["选中行\n下一行","detail"]);
+  const value=(group:DrawGroup)=>group.items.find(item=>item.kind==="nodeLabel"&&item.text.startsWith("选中行"));
+  assert.deepEqual(value(row),value(full));
+  assert.ok(titles(range).includes("进度")&&titles(range).includes("根值"));
+  assert.doesNotMatch(titles(range).join(" "),/排除的值|other|omit/);
 });
 
 test("SVG exports actual scene vectors, escaped text, handwriting and only referenced image data",t=>{

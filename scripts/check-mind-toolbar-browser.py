@@ -7,7 +7,7 @@ from subprocess import check_output
 
 from project_test_utils import project_payload
 from playwright.sync_api import expect, sync_playwright
-from workspace_browser_controls import open_menu_group, open_mind_section, open_object_menu, set_workspace_theme
+from workspace_browser_controls import export_action, history_action, open_menu_group, open_object_menu, professional_context, set_workspace_theme
 
 
 def check(page, preview, shots, quick_add_only=False):
@@ -35,7 +35,7 @@ def check(page, preview, shots, quick_add_only=False):
       };
     }""")
     page.goto(preview.resolve().as_uri())
-    expect(page.locator("#layers .layer").first).to_be_attached()
+    expect(page.locator("#canvas")).to_be_visible()
     root = Path(__file__).resolve().parents[1]
     data = json.loads((root / "docs/fixtures/M5AI-Topic-Tree.mgcanvas").read_text(encoding="utf8"))
     map_id = "booking-map"
@@ -53,7 +53,7 @@ def check(page, preview, shots, quick_add_only=False):
 
     def project():
         with page.expect_download() as download:
-            page.locator("#project-export").evaluate("e => e.click()")
+            export_action(page, "project-export").click()
         return project_payload(Path(download.value.path()).read_bytes())
 
     def current():
@@ -78,11 +78,11 @@ def check(page, preview, shots, quick_add_only=False):
         frame()
         return x, y
 
-    def select_map():
+    def select_map(*, keep_layers_open=False):
         if not page.locator("#layers-panel").is_visible():
             page.locator("#toggle-layers").click()
         page.locator(f'#layers [data-id="{map_id}"]').click()
-        if page.locator("#layers-panel").is_visible():
+        if not keep_layers_open and page.locator("#layers-panel").is_visible():
             page.locator("#close-layers").click()
         frame()
 
@@ -92,15 +92,31 @@ def check(page, preview, shots, quick_add_only=False):
             subject = page if target is None else target
             subject.screenshot(path=shots / (name + ".png"))
 
+    def properties(scope):
+        if not panel.is_visible():
+            page.locator("#toggle-mind-properties").click()
+        expect(panel).to_be_visible()
+        if scope == "map":
+            parent = panel.locator("#property-parent")
+            if parent.is_visible():
+                parent.click()
+            expect(panel.locator("#mind-panel-title")).to_have_text("脑图")
+            expect(panel.locator('[name="topicText"]')).to_have_count(0)
+        else:
+            switch = panel.locator(f'button[data-scope="{scope}"]')
+            if switch.is_visible() and switch.get_attribute("aria-pressed") != "true":
+                switch.click()
+        return panel
+
     def show(group, field):
-        open_mind_section(page, group)
+        properties(group)
         expect(field).to_be_visible()
         return field
 
     def number(group, name, value):
         field = show(group, page.locator(f'input[name="{name}"]'))
         field.fill(str(value))
-        field.press("Tab")
+        field.press("Enter")
 
     def choice(group, name, value):
         radio = show(group, page.locator(f'input[name="{name}"][value="{value}"]'))
@@ -112,17 +128,21 @@ def check(page, preview, shots, quick_add_only=False):
         frame()
 
     def action(group, name):
-        open_mind_section(page, group).get_by_role("button", name=name, exact=True).click()
+        properties(group).get_by_role("button", name=name, exact=True).click()
 
     bar = page.locator("#text-format-bar")
     dock = page.locator("#mind-tools")
     panel = page.locator("#mind-quick-panel")
-    rail = panel.locator(".mind-panel-section > summary")
+    layout = theme = "map"
+    look, structure = "appearance", "structure"
 
     def floating(text):
         frame()
         expect(bar).to_be_hidden()
-        expect(panel.locator("#mind-panel-topic")).to_have_text(text)
+        expect(panel.locator("#mind-panel-topic")).to_contain_text(text)
+        expect(panel.locator("#mind-panel-title")).to_have_text("中心主题")
+        expect(panel.locator('[name="topicText"]')).to_have_value(text)
+        expect(panel.locator('[name="mindLayout"]')).to_have_count(0)
         canvas_bounds = page.locator("#canvas").bounding_box()
         box = panel.bounding_box()
         assert canvas_bounds["width"] == page.viewport_size["width"]
@@ -130,14 +150,13 @@ def check(page, preview, shots, quick_add_only=False):
 
     def branch_toolbar():
         frame()
-        expect(panel).to_be_hidden()
         expect(bar).to_be_hidden()
         expect(dock).to_be_visible()
         main = page.locator("#main-tools").bounding_box()
         row = dock.bounding_box()
-        assert 0 <= main["y"]-row["y"]-row["height"] <= 10
-        for label in [structure, look]:
-            expect(dock.get_by_role("button", name=label, exact=True)).to_be_visible()
+        assert 0 <= row["y"] and row["y"] + row["height"] <= main["y"]
+        for selector in ("#mind-child", "#mind-sibling", "#mind-edit", "#mind-done"):
+            expect(dock.locator(selector)).to_be_visible()
         expect(page.locator('[name="mindLayout"]')).to_have_count(0)
 
     keyboard_project = deepcopy(data)
@@ -186,7 +205,7 @@ def check(page, preview, shots, quick_add_only=False):
     after = current()
     child_id = after["topics"]["booking"]["childIds"][-1]
     assert after["topics"][child_id]["text"] == "现场登记"
-    page.locator("#undo").click()
+    history_action(page, "undo")
     assert current() == before
 
     spacing_project = deepcopy(keyboard_project)
@@ -231,11 +250,11 @@ def check(page, preview, shots, quick_add_only=False):
         assert after["topics"]["root"]["childIds"] == order[:index] + [sibling_id] + order[index:]
         assert after["topics"][sibling_id]["text"] == text
         assert after["topics"][sibling_id]["side"] == "right"
-        page.locator("#undo").click()
+        history_action(page, "undo")
         assert current() == before
-        page.locator("#redo").click()
+        history_action(page, "redo")
         assert current() == after
-        page.locator("#undo").click()
+        history_action(page, "undo")
         topic("会议室预约")
         check_peer_buttons("中间主题", True, True)
 
@@ -271,14 +290,20 @@ def check(page, preview, shots, quick_add_only=False):
     expect(quick_after).to_be_hidden()
     workbench.get_by_role("button", name="脑图", exact=True).click()
     expect(quick_child).to_be_visible()
-    page.locator("#toggle-layers").click()
+    select_map(keep_layers_open=True)
     page.locator("#layer-lock").click()
+    expect(page.locator("#layer-unlock")).to_be_enabled()
+    page.locator("#close-layers").click()
+    topic("预约管理")
     expect(quick_child).to_be_hidden()
     expect(quick_before).to_be_hidden()
     expect(quick_after).to_be_hidden()
+    select_map(keep_layers_open=True)
     page.locator("#layer-unlock").click()
     if page.locator("#layers-panel").is_visible():
         page.locator("#close-layers").click()
+    topic("预约管理")
+    expect(quick_child).to_be_visible()
 
     viewport = page.viewport_size
     prior_theme = page.locator("html").get_attribute("data-workspace-theme")
@@ -342,9 +367,6 @@ def check(page, preview, shots, quick_add_only=False):
 
     load(data)
     topic("会议室预约")
-    layout, theme = "整图布局", "主题与配色"
-    root_look, look, structure = "根节点外观", "节点外观", "分支操作"
-    expect(rail).to_have_text([layout, theme, root_look, "脑图操作"])
     expect(page.locator('[name="mindPalette"]:visible')).to_have_count(0)
     floating("会议室预约")
     screenshot("root-panel")
@@ -354,9 +376,12 @@ def check(page, preview, shots, quick_add_only=False):
     choice(theme, "mindSkin", "capsule")
     choice(theme, "mindPalette", "mint")
     screenshot("root-theme")
-    number(layout, "x", 155)
-    number(layout, "y", 174)
-    number(root_look, "topicWidth", 144)
+    for axis, value in (("x", 155), ("y", 174)):
+        if not panel.locator("#property-geometry-fields").is_visible():
+            panel.locator("#property-geometry").click()
+        number(layout, "geometry-" + axis, value)
+    action(layout, "选择中心主题")
+    number(look, "topicWidth", 144)
     styled = current()
     assert styled["layout"] == "balanced"
     assert styled["origin"] == {"x":155,"y":174} and styled["topics"]["root"]["appearance"]["width"] == 144
@@ -368,7 +393,7 @@ def check(page, preview, shots, quick_add_only=False):
     for name, val in [("topicFill","#315589"),("topicInk","#ffffff"),("topicStroke","#293f64")]:
         field = show(look, page.locator(f'[name="{name}"]'))
         field.fill(val)
-        field.press("Tab")
+        field.press("Enter")
     number(look, "topicStrokeWidth", 3)
     appearance = current()["topics"]["booking"]["appearance"]
     assert appearance == {"width":130,"fill":"#315589","textColor":"#ffffff","stroke":"#293f64","strokeWidth":3}
@@ -381,8 +406,11 @@ def check(page, preview, shots, quick_add_only=False):
     close_options()
     before = current()
     action(structure, "下移")
-    assert current()["topics"]["root"]["childIds"][:2] == ["archive", "booking"]
-    page.locator("#undo").click()
+    # In a balanced layout Down moves past the next sibling on the same side.
+    moved = current()["topics"]
+    assert moved["root"]["childIds"] == ["archive", "closed-other", "booking"]
+    assert [moved[k]["side"] for k in moved["root"]["childIds"]] == ["left", "right", "right"]
+    history_action(page, "undo")
     assert current() == before
     topic("分时预约")
     branch_toolbar()
@@ -401,20 +429,19 @@ def check(page, preview, shots, quick_add_only=False):
     line = show(look, page.locator('[name="topicStroke"]'))
     expect(line).to_have_attribute("aria-label", "下划线颜色")
     line.fill("#36855e")
-    line.press("Tab")
+    line.press("Enter")
     screenshot("deep-appearance")
     changed = current()
     assert changed["topics"]["dup-a"]["appearance"]["stroke"] == "#36855e"
-    page.locator("#undo").click()
+    history_action(page, "undo")
     assert "stroke" not in current()["topics"]["dup-a"]["appearance"]
-    page.locator("#redo").click()
+    history_action(page, "redo")
     assert current() == changed
     topic("现场")
     action(structure,"折叠分支")
     assert current()["topics"]["desk"]["collapsed"]
-    branch = open_mind_section(page, structure)
-    dock.get_by_role("button", name=structure, exact=True).click()
-    expect(branch).to_be_hidden()
+    properties(look)
+    expect(panel.get_by_role("button", name="展开分支")).to_be_hidden()
     page.evaluate("delete topicPoints['分时预约']")
     action(structure, "展开分支")
     assert not current()["topics"]["desk"]["collapsed"]
@@ -423,7 +450,7 @@ def check(page, preview, shots, quick_add_only=False):
     topic("分时预约")
     action(structure,"删除此分支")
     assert "dup-a" not in current()["topics"]
-    page.locator("#undo").click()
+    history_action(page, "undo")
     saved = project()
     assert saved["document"]["objects"][map_id] == changed
     assert saved["document"]["objects"]["archive-map"] == original_other
@@ -439,19 +466,18 @@ def check(page, preview, shots, quick_add_only=False):
     expect(show(look, page.locator('[name="topicStroke"]'))).to_have_value("#36855e")
     close_options()
     select_map()
-    expect(rail.filter(has_text=root_look)).to_have_count(0)
-    action("脑图操作","编辑脑图")
-    expect(rail.filter(has_text=root_look)).to_be_visible()
-    action("脑图操作","折叠脑图")
+    action(layout, "折叠脑图")
     assert current()["topics"]["root"]["collapsed"]
-    action("脑图操作","展开脑图")
-    action("脑图操作","编辑节点文字")
+    action(layout, "展开脑图")
+    action(layout, "选择中心主题")
+    floating("会议室预约")
+    dock.locator("#mind-edit").click()
     field = page.locator(".node-editor textarea")
     expect(field).to_be_focused()
     field.fill("会议室计划")
     field.press("Enter")
     assert current()["topics"]["root"]["text"] == "会议室计划"
-    page.locator("#undo").click()
+    history_action(page, "undo")
     assert current()["topics"]["root"]["text"] == "会议室预约"
     set_workspace_theme(page, "dark")
     frame()
@@ -465,7 +491,7 @@ def check(page, preview, shots, quick_add_only=False):
     page.keyboard.up("Shift")
     batch = show(look, page.locator('[name="topicInk"]'))
     batch.fill("#ffeecc")
-    batch.press("Tab")
+    batch.press("Enter")
     batch_map = current()
     assert [batch_map["topics"][key]["appearance"]["textColor"] for key in ["booking", "archive"]] == ["#ffeecc"] * 2
     assert "appearance" not in batch_map["topics"]["closed-other"]
@@ -473,9 +499,9 @@ def check(page, preview, shots, quick_add_only=False):
     aligned = current()["topics"]
     for key in ("booking", "archive"):
         assert aligned[key]["appearance"] == {"textColor":"#ffeecc", "align":"left"}
-    page.locator("#undo").click()
+    history_action(page, "undo")
     assert current() == batch_map
-    page.locator("#undo").click()
+    history_action(page, "undo")
     assert all("appearance" not in current()["topics"][key] for key in ["booking", "archive"])
     close_options()
     source, target = position("预约管理"), position("其他")
@@ -485,7 +511,7 @@ def check(page, preview, shots, quick_add_only=False):
     page.mouse.up()
     moved = current()
     assert moved["topics"]["closed-other"]["childIds"] == ["unrelated", "booking", "archive"]
-    page.locator("#undo").click()
+    history_action(page, "undo")
     topic("预约管理")
     topic("预约管理", button="right")
     page.get_by_role("menuitem", name="复制节点").click()
@@ -495,14 +521,14 @@ def check(page, preview, shots, quick_add_only=False):
     new_id = pasted["topics"]["closed-other"]["childIds"][-1]
     assert new_id not in batch_map["topics"]
     assert pasted["topics"][new_id]["text"] == "预约管理" and not pasted["topics"][new_id]["childIds"]
-    page.locator("#undo").click()
+    history_action(page, "undo")
     topic("预约管理", button="right")
     page.get_by_role("menuitem", name="剪切节点").click()
     expect(page.locator("#status")).to_contain_text("已剪切脑图节点")
     cut = current()
     assert "booking" not in cut["topics"]
     assert cut["topics"]["root"]["childIds"][:2] == ["desk", "calendar"]
-    page.locator("#undo").click()
+    history_action(page, "undo")
     topic("其他")
     action(structure, "粘贴导入")
     importer = page.get_by_role("dialog", name="粘贴导入脑图")
@@ -517,7 +543,7 @@ def check(page, preview, shots, quick_add_only=False):
     children = [imported[key] for key in imported[server]["childIds"]]
     assert [child["text"] for child in children] == ["Linux 环境", "迁移"]
     assert imported[children[1]["childIds"][0]]["text"] == "完成验证"
-    page.locator("#undo").click()
+    history_action(page, "undo")
     page.locator("#canvas").press("M")
     page.locator("#mind-outline").click()
     expect(outline).to_be_focused()
@@ -535,7 +561,7 @@ def check(page, preview, shots, quick_add_only=False):
     whole_doc = project()["document"]
     added_map = whole_doc["objects"][whole_doc["order"][-1]]
     assert added_map["topics"][added_map["rootId"]]["text"] == "独立脑图"
-    page.locator("#undo").click()
+    history_action(page, "undo")
 
     load(data)
     original = current()
@@ -551,7 +577,7 @@ def check(page, preview, shots, quick_add_only=False):
     assert page.evaluate("navigator.clipboard.readText()").startswith("# 预约管理\n")
     close_options()
     topic("会议室预约")
-    action("脑图操作", "转换为 Markdown 文档")
+    action(layout, "转换为 Markdown 文档")
     expect(page.locator("#status")).to_contain_text("已转换为 Markdown 文档")
     card = current()
     assert card["kind"] == "shape" and card["label"] == markdown
@@ -568,14 +594,14 @@ def check(page, preview, shots, quick_add_only=False):
 
     restored = current()
     assert outline(restored, restored["rootId"]) == outline(original, original["rootId"])
-    page.locator("#undo").click()
+    history_action(page, "undo")
     assert current() == card
     page.locator("#canvas").press("Shift+F10")
     page.get_by_role("menuitem", name="转换为脑图", exact=True).click()
     expect(page.locator("#status")).to_contain_text("已转换为脑图")
     assert outline(current(), current()["rootId"]) == outline(original, original["rootId"])
 
-    # Every layout exposed by the document model uses the same side panel.
+    # Exercise all selectable layouts. Legacy matrix documents are display-only.
     layouts = json.loads(check_output(["node", "--input-type=module", "-e",
         "import {MIND_LAYOUTS} from './core/document.ts'; console.log(JSON.stringify(MIND_LAYOUTS));"], cwd=root))
     layout_project = deepcopy(data)
@@ -584,7 +610,10 @@ def check(page, preview, shots, quick_add_only=False):
     for i, variant in enumerate(layouts):
         set_workspace_theme(page, "dark" if i % 2 else "light")
         select_map()
-        expect(rail).to_have_text([layout, theme, "脑图操作"])
+        expect(panel.locator("#mind-panel-title")).to_have_text("脑图")
+        expect(panel.locator('[name="mindSkin"]')).to_have_count(3)
+        expect(panel.locator('[name="mindPalette"]')).to_have_count(4)
+        expect(panel.locator('[name="mindLayout"][value="matrix"]')).to_have_count(0)
         radio = page.locator(f'[name="mindLayout"][value="{variant}"]')
         show(layout, radio).check()
         expect(page.locator('[name="mindLayout"]')).to_have_count(len(layouts))
@@ -607,22 +636,23 @@ def check(page, preview, shots, quick_add_only=False):
         if i < 2:
             screenshot("layouts-dark" if i else "layouts-light")
             screenshot("layout-icons-dark" if i else "layout-icons-light", choices)
-        close_options()
-        page.locator("#fit").click()
-
-        topic("会议室预约")
-        expect(rail).to_have_text([layout, theme, root_look, "脑图操作"])
         choice(theme, "mindSkin", ("rounded", "square", "capsule")[i % 3])
         close_options()
+        page.evaluate("window.topicPoints = {}")
+        page.locator("#fit").click()
+        topic("会议室预约")
+        floating("会议室预约")
         if shots:
             screenshot(f"root-{variant}")
-        floating("会议室预约")
 
         topic("预约管理")
+        focused("booking")
         branch_toolbar()
+        expect(panel.locator('button[data-scope="structure"]')).to_be_visible()
         expect(show(look, page.locator('[name="topicFill"]'))).to_be_visible()
         close_options()
         topic("分时预约")
+        focused("dup-a")
         branch_toolbar()
         underlined = variant in ("left", "right", "balanced")
         stroke = show(look, page.locator('[name="topicStroke"]'))
@@ -633,36 +663,42 @@ def check(page, preview, shots, quick_add_only=False):
         page.keyboard.down("Shift")
         topic("预约管理")
         page.keyboard.up("Shift")
-        expect(dock.get_by_role("button", name=look, exact=True)).to_be_visible()
-        expect(rail.filter(has_text=structure)).to_have_count(0)
+        expect(panel.locator("#mind-panel-title")).to_have_text("主题选区")
+        expect(panel.locator("#mind-panel-topic")).to_have_text("2 个主题")
+        expect(panel.locator('[name="topicInk"]')).to_be_visible()
+        expect(panel.locator('button[data-scope="structure"]')).to_have_count(0)
     select_map()
     page.locator("#canvas").press("Control+a")
-    expect(panel).to_be_hidden()
-    expect(dock.get_by_role("button", name=look, exact=True)).to_be_visible()
-    expect(dock.get_by_role("button", name=layout, exact=True)).to_have_count(0)
+    assert set(selection()["selection"]["ids"]) == {map_id, "archive-map"}
+    expect(panel.locator("#mind-panel-title")).to_have_text("选区属性")
+    expect(panel.locator('[name="topicInk"]')).to_be_visible()
+    expect(panel.locator('[name="mindLayout"]')).to_have_count(0)
 
     page.set_viewport_size({"width":390,"height":780})
     set_workspace_theme(page, "dark")
     load(saved)
     select_map()
-    action("脑图操作", "编辑脑图")
-    switch = page.get_by_role("toolbar", name="脑图视图切换")
-    hint = page.locator("#flow-help")
-    switch_box = switch.bounding_box()
-    assert hint.bounding_box()["y"] >= switch_box["y"] + switch_box["height"] + 4
     expect(show(theme,page.locator('[name="mindPalette"][value="mint"]'))).to_be_checked()
     expect(bar).to_be_hidden()
     box=panel.bounding_box()
     assert box["x"]>0 and box["x"]+box["width"]<=391 and box["y"]>=0 and box["y"]+box["height"]<=781,box
     screenshot("narrow-dark-theme")
-    close_options()
+    action(layout, "选择中心主题")
+    switch = page.get_by_role("group", name="脑图与大纲视图")
+    expect(switch).to_be_visible()
+    switch_box = switch.bounding_box()
+    navigation = page.locator("#canvas-navigation").bounding_box()
+    assert switch_box["x"] + switch_box["width"] <= navigation["x"]
+    assert switch_box["y"] + switch_box["height"] <= dock.bounding_box()["y"]
     page.locator("#close-mind-properties").click()
     page.locator("#canvas").press("ArrowRight")
     focused("booking")
     branch_toolbar()
     page.locator("#canvas").focus()
     page.keyboard.press("Alt+F10")
-    expect(dock.locator("#mind-format-tools :focus")).to_have_count(1)
+    expect(panel.locator(":focus")).to_have_count(1)
+    expect(panel.locator("#mind-panel-topic")).to_contain_text("预约管理")
+    page.locator("#close-mind-properties").click()
     canvas = page.locator("#canvas")
     zoom = page.locator("#zoom-read")
     prior_zoom = zoom.inner_text()
@@ -673,7 +709,8 @@ def check(page, preview, shots, quick_add_only=False):
     box = dock.bounding_box()
     assert 0 <= box["x"] and box["x"] + box["width"] <= 391
     screenshot("narrow-dark-branch")
-    canvas.click(position={"x": 20, "y": 80})
+    canvas.click(position={"x": 20, "y": 194})
+    expect(dock).to_be_hidden()
     expect(panel).to_be_hidden()
     expect(bar).to_be_hidden()
     assert not errors, errors
@@ -688,4 +725,5 @@ if __name__ == "__main__":
     parser.add_argument("--quick-add-only", action="store_true")
     args = parser.parse_args()
     with sync_playwright() as pw, pw.chromium.launch(channel="chrome") as browser:
-        check(browser.new_page(viewport={"width":1440,"height":900}), args.preview, args.shots, args.quick_add_only)
+        with professional_context(browser, viewport={"width":1440,"height":900}) as context:
+            check(context.new_page(), args.preview, args.shots, args.quick_add_only)

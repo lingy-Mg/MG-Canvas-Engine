@@ -1,6 +1,6 @@
-import {DOCUMENT_SCHEMA_VERSIONS,isId,isPoint,isRecord,readDocument} from "../core/document.ts";
+import {DOCUMENT_SCHEMA_VERSIONS,isId,isMindLayout,isPoint,isRecord,readDocument} from "../core/document.ts";
 import {validOrigin,type AndroidOrigin} from "./android-document.ts";
-import type {BoardDocument} from "../core/document.ts";
+import type {BoardDocument,MindLayout} from "../core/document.ts";
 import {validCellStyle} from "../core/table.ts";
 import {calendarDay} from "../core/calendar-date.ts";
 import {MAX_DAY_TEXT,validHolidayName} from "../core/calendar.ts";
@@ -12,6 +12,7 @@ import {onGrid,ZOOM} from "../core/geometry.ts";
 import type {Camera,Point} from "../core/geometry.ts";
 import {assertAsset,AssetVault,MAX_TOTAL_ASSET_BYTES,sameAssetMetadata} from "../features/image-assets.ts";
 import type {AssetPayload} from "../features/image-assets.ts";
+import type {LegacyMatrixDraftTarget} from "../features/mindmap-legacy-draft.ts";
 import {decodeProject,encodeProject,readProjectNames} from "./project.ts";
 import type {ProjectNames,ProjectPackage} from "./project.ts";
 
@@ -21,10 +22,12 @@ export type DraftTarget =
   | {kind:"calendar";id:string;day:string;before:string;holiday?:string;beforeHoliday?:string}
   | {kind:"card";id:string;at:Point;content:CardStyle;fill:string;sourceMode?:boolean}
   | {kind:"cell";id:string;row:number;col:number;style?:CellStyle}
-  | {kind:"matrix-cell";id:string;mapId:string;rootId:string;columnId:string;rowSlot:number}
+  | LegacyMatrixDraftTarget
+  | {kind:"tree-cell";id:string;mapId:string;rootId:string;columnId:string;header:boolean}
   | {kind:"topic";mapId:string;id:string}
-  | {kind:"child"|"sibling";mapId:string;id:string;relativeTo:string;before?:true}
-  | {kind:"map";mapId:string;id:string;at:Point};
+  | {kind:"child";mapId:string;id:string;relativeTo:string;side?:"left"|"right"}
+  | {kind:"sibling";mapId:string;id:string;relativeTo:string;before?:true}
+  | {kind:"map";mapId:string;id:string;at:Point;layout?:MindLayout};
 export type DraftStyle=TextFace&TextPaint&Readonly<{fontSize:number;align:"left"|"center"|"right"}>;
 export type TextDraft = Readonly<{target:DraftTarget;value:string;start:number;end:number;style?:DraftStyle}>;
 export type WorkspaceHead = Readonly<{version:1;token:string;camera:Camera;draft?:TextDraft;lineage?:BoardDocument["schemaVersion"];names?:ProjectNames;androidBoardId?:string;androidOrigin?:AndroidOrigin}>;
@@ -49,9 +52,10 @@ function validTarget(t:unknown):t is DraftTarget {
   if(t.kind==="text")return t.at===undefined||isPoint(t.at)&&onGrid(t.at);
   if(!isId(t.mapId))return false;
   if(t.kind==="matrix-cell")return isId(t.rootId)&&isId(t.columnId)&&Number.isSafeInteger(t.rowSlot)&&Number(t.rowSlot)>=0;
-  return t.kind==="topic"||t.kind==="child"&&isId(t.relativeTo)||
+  if(t.kind==="tree-cell")return isId(t.rootId)&&isId(t.columnId)&&typeof t.header==="boolean"&&(!t.header||t.id===t.rootId);
+  return t.kind==="topic"||t.kind==="child"&&isId(t.relativeTo)&&(t.side===undefined||t.side==="left"||t.side==="right")||
     t.kind==="sibling"&&isId(t.relativeTo)&&(t.before===undefined||t.before===true)||
-    t.kind==="map"&&isPoint(t.at)&&onGrid(t.at);
+    t.kind==="map"&&isPoint(t.at)&&onGrid(t.at)&&(t.layout===undefined||isMindLayout(t.layout));
 }
 export function checkedHead(value:unknown):WorkspaceHead {
   if(!isRecord(value)||value.version!==1||value.androidBoardId!==undefined&&!isId(value.androidBoardId)||!isId(value.token)||!isRecord(value.camera)||!isPoint(value.camera.offset)||

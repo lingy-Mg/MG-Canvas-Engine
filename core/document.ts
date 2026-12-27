@@ -98,14 +98,20 @@ export type TopicAppearance = Readonly<{fontFamily?:TextFamily;fill?:string;text
 export type Topic = ElementNote & Readonly<{ id: Id; text: string; childIds: readonly Id[]; collapsed: boolean; side?: "left" | "right"; appearance?:TopicAppearance; image?:TopicImage; completed?:boolean; date?:string; endDate?:string; work?:Work; task?:TopicTask; structureData?:MindStructureData; branchStructure?:MindBranchStructure }>;
 export type MindSkin="rounded"|"square"|"capsule";
 export const DIRECTIONAL_MIND_LAYOUTS=["left","right","balanced"] as const;
-export const STRUCTURED_MIND_LAYOUTS=["tree","logic","org","bracket","tree-table","grid","fishbone","timeline","matrix"] as const;
+export const STRUCTURED_MIND_LAYOUTS=["tree","logic","org","bracket","tree-table","grid","fishbone","timeline"] as const;
 export const MIND_LAYOUTS=[...DIRECTIONAL_MIND_LAYOUTS,...STRUCTURED_MIND_LAYOUTS] as const;
 export type DirectionalMindLayout=typeof DIRECTIONAL_MIND_LAYOUTS[number];
-export type StructuredMindLayout=typeof STRUCTURED_MIND_LAYOUTS[number];
-export type MindLayout=typeof MIND_LAYOUTS[number];
+// Matrix was retired as an authoring layout. Existing files still carry its
+// row keys, branch references and geometry, which must survive a round trip.
+export type StructuredMindLayout=typeof STRUCTURED_MIND_LAYOUTS[number]|"matrix";
+export type SelectableMindLayout=typeof MIND_LAYOUTS[number];
+/** Authoring default. Keep the serialized fallback for older projects independent. */
+export const DEFAULT_MIND_LAYOUT="right" as const satisfies SelectableMindLayout;
+export type MindLayout=SelectableMindLayout|"matrix";
 export const isDirectionalMindLayout=(value:unknown):value is DirectionalMindLayout=>inList(value,DIRECTIONAL_MIND_LAYOUTS);
-export const isStructuredMindLayout=(value:unknown):value is StructuredMindLayout=>inList(value,STRUCTURED_MIND_LAYOUTS);
-export const isMindLayout=(value:unknown):value is MindLayout=>inList(value,MIND_LAYOUTS);
+export const isStructuredMindLayout=(value:unknown):value is StructuredMindLayout=>value==="matrix"||inList(value,STRUCTURED_MIND_LAYOUTS);
+export const isMindLayout=(value:unknown):value is SelectableMindLayout=>inList(value,MIND_LAYOUTS);
+export const isStoredMindLayout=(value:unknown):value is MindLayout=>value==="matrix"||isMindLayout(value);
 export const MIND_DENSITIES=["compact","default","loose"] as const;
 export type MindDensity=typeof MIND_DENSITIES[number];
 export type MindDensitySettings=Readonly<{mode?:Exclude<MindDensity,"default">;compact?:number;loose?:number}>;
@@ -116,7 +122,7 @@ export function isMindDensitySettings(value:unknown):value is MindDensitySetting
 }
 export type MindBranchStructure=Readonly<{layout:MindLayout;options?:MindStructureOptions}>;
 export function isMindBranchStructure(value:unknown):value is MindBranchStructure{
-  return isRecord(value)&&allowedKeys(value,["layout","options"])&&isMindLayout(value.layout)&&
+  return isRecord(value)&&allowedKeys(value,["layout","options"])&&isStoredMindLayout(value.layout)&&
     (!("options" in value)||isMindStructureOptions(value.options));
 }
 /** Independent annotations. topicIds never establish ownership or affect layout of the tree. */
@@ -646,7 +652,7 @@ function validateStructure(input: unknown,owned=false): readonly ValidationIssue
       reportUnknownFields(obj,["id", "kind", "origin", "boardTransform", "rootId", "layout", "topics", "theme","spacing","density","scale","skin","branchColors","fishboneDirection","structureOptions","summaries"],path,add);
       if("summaries" in obj)hasSummaries=true;
       if("boardTransform" in obj&&!validBoardTransform(obj.boardTransform))add(path+".boardTransform","脑图画布变换无效");
-      if (!isPoint(obj.origin) || !isMindLayout(obj.layout) || (obj.theme !== undefined && typeof obj.theme !== "string") ||
+      if (!isPoint(obj.origin) || !isStoredMindLayout(obj.layout) || (obj.theme !== undefined && typeof obj.theme !== "string") ||
         obj.fishboneDirection!==undefined&&!inList(obj.fishboneDirection,["left","right"])||
         obj.structureOptions!==undefined&&!isMindStructureOptions(obj.structureOptions)||
         obj.density!==undefined&&!isMindDensitySettings(obj.density)||
@@ -858,7 +864,12 @@ function validateTree(map: RecordValue, path: string, add: AddIssue,assets:Recor
   }
   for (const [id, info] of Object.entries(topics)) {
     if (!reachable.has(id)) add(path + ".topics." + id, "topic unreachable from root");
-    if (isRecord(info) && info.side !== undefined && parent.get(id) !== rootId) add(path + ".topics." + id, "side applies only to first-level branches");
+    // An independent sublayout owns its own set of primary branches. Keep
+    // their preferences when the user temporarily chooses another layout.
+    if (isRecord(info) && info.side !== undefined && parent.get(id) !== rootId) {
+      const owner=topics[parent.get(id)??""];
+      if (!isRecord(owner)||!isMindBranchStructure(owner.branchStructure)) add(path + ".topics." + id, "side applies only to first-level branches");
+    }
   }
   if(Object.isFrozen(topics))workTrees.set(topics as MindMap["topics"],work);
   return work;

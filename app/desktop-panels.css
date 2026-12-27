@@ -61,9 +61,22 @@
 .windows-workspace #viewport:has(#mind-workbench[data-open]){
   --panel-edge-top:var(--space);--panel-edge-bottom:var(--space)
 }
-@media(min-width:881px){
+@media(min-width:540px) and (max-width:719px) and (max-height:480px){
+  .windows-workspace #viewport:has(>#mind-workbench[data-open]){--desktop-side-width:min(320px,44%)}
+}
+@media(min-width:720px),(min-width:540px) and (max-height:480px){
   .windows-workspace #viewport:has(#mind-quick-panel:not([hidden])) #mind-workbench[data-open]{
     padding-inline-start:var(--layout-panel-left,0px);padding-inline-end:var(--layout-panel-right,0px)
+  }
+}
+/* A manually opened inspector stays open on resize. On small screens give
+   the list and the form separate scroll areas so Find and Close stay usable. */
+@media(max-width:539px),(max-width:719px) and (min-height:481px){
+  .windows-workspace #viewport:has(>#mind-workbench[data-open]):has(>#mind-quick-panel:not([hidden],[data-panel-covered])){
+    --panel-edge-top:max(144px,50%);--desktop-side-width:calc(100% - 2 * var(--space))
+  }
+  .windows-workspace #viewport:has(>#mind-quick-panel:not([hidden],[data-panel-covered])) #mind-workbench[data-open]{
+    bottom:calc(100% - var(--panel-edge-top))
   }
 }
 @media(max-width:880px){

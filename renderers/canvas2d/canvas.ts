@@ -9,6 +9,7 @@ import { boxBounds,worldToScreen } from "../../core/geometry.ts";
 import type { Box,Camera, Point, Rect } from "../../core/geometry.ts";
 import {nodeFont,standaloneFont} from "../../platform/text-metrics.ts";
 import {plainTextWidth} from "../../features/plain-text.ts";
+import {foldPill} from "../../features/mindmap-fold.ts";
 import { NodeLabelPainter } from "./node-text.ts";
 import {MIN_INDEXED_TOPICS,TopicViewport} from "./topic-viewport.ts";
 import { BackgroundPainter } from "./background.ts";
@@ -542,7 +543,12 @@ export class CanvasView {
         const color=valid?palette.valid:palette.invalid;
         if(drop.place==="child")outline(box,color);
         else{
-          const a=worldToScreen(box.at,camera),before=drop.place==="before";
+          const a=worldToScreen(box.at,camera),before=(drop.place==="before")!==!!mind.drop.reverse;
+          c.save();
+          if(box.rotation){
+            const cx=a.x+box.width*z/2,cy=a.y+box.height*z/2;
+            c.translate(cx,cy);c.rotate(box.rotation);c.translate(-cx,-cy);
+          }
           c.strokeStyle=color;c.lineWidth=2.3;c.beginPath();
           if(axis==="x"){
             const x=a.x+(before?-5:box.width*z+5);
@@ -551,7 +557,7 @@ export class CanvasView {
             const y=a.y+(before?-5:box.height*z+5);
             c.moveTo(a.x-4,y);c.lineTo(a.x+box.width*z+4,y);
           }
-          c.stroke();
+          c.stroke();c.restore();
         }
       }
     }
@@ -717,6 +723,11 @@ export class CanvasView {
       const ink=this.theme==="dark"?item.darkColor??item.color:item.color;
       c.font=letteredFont(nodeFont(item.size,item.weight,item.fontFamily),lettering(pen?.style,item.fontFamily));
       c.fillStyle=ink; c.textAlign=item.align; c.textBaseline="middle";
+      if(item.foldWidth){
+        const {x,y,width,height}=foldPill(item.at,item.size,item.foldWidth);
+        c.save();c.globalAlpha*=.14;
+        c.beginPath();c.roundRect(x,y,width,height,height/2);c.fill();c.restore();
+      }
       if (item.maxWidth && item.maxWidth>0) c.fillText(item.text,item.at.x,item.at.y,item.maxWidth);
       else c.fillText(item.text,item.at.x,item.at.y);
     } else if(item.kind==="tableGrid"){

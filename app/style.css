@@ -815,6 +815,8 @@ input.desktop-file-name{width:280px;user-select:text;background:var(--surface);b
 .timeline-picker input[type=date]{position:absolute;inset:0;height:100%;opacity:0;cursor:pointer}
 .timeline-picker input::-webkit-calendar-picker-indicator{position:absolute;inset:0;width:100%;height:100%;margin:0;cursor:pointer}
 .timeline-quick{margin-top:12px;gap:6px;flex-wrap:wrap}
+.timeline-quick label{display:inline-flex;align-items:center;gap:4px;font-size:12px;color:var(--secondary)}
+.timeline-dialog .timeline-quick input[type=number]{width:86px;padding:5px 6px}
 .timeline-quick button{font-size:12px;border-color:var(--line)}
 .timeline-error:not(:empty){margin-block-start:8px;color:var(--warning)}
 .schedule-dialog{width:min(900px,calc(100vw - 28px))}
@@ -1102,6 +1104,12 @@ input.desktop-file-name{width:280px;user-select:text;background:var(--surface);b
 /* The desktop inspector opens on the right. Leave its controls and zoom reachable. */
 .windows-workspace #layers-panel{justify-self:start}
 .windows-workspace:has(#mind-quick-panel[data-panel-side=left]:not([hidden])) #layers-panel{justify-self:end;margin-top:var(--below-tools)}
+/* Layer search keeps its results open when a topic is selected. Reserve the
+   same toolbar rows for the results and the inspector on either side. */
+#workspace.windows-workspace:has(#mind-workbench:not([hidden],[data-open])) #layers-panel{
+  --secondary-space:calc(var(--below-second-row,var(--below-tools)) - var(--space));
+  margin-top:var(--below-second-row,var(--below-tools))
+}
 #workspace:has(.secondary-tools:not([hidden])) .floating-panel{--secondary-space:70px}
 #workspace:has(.ink-tools:not([hidden])) .floating-panel{--secondary-space:56px}
 #workspace:has(#creation-tools[data-open]) .floating-panel{visibility:hidden}
@@ -1186,6 +1194,8 @@ input.desktop-file-name{width:280px;user-select:text;background:var(--surface);b
   position:absolute;left:0;top:0;z-index:0;pointer-events:none;user-select:none;
   fill:none;stroke:var(--focus);line-height:1.35;white-space:nowrap
 }
+#placement-preview[data-example] .placement-shape{display:none}
+#placement-preview .mind-example-preview{width:100%;height:100%;pointer-events:none}
 .placement-shape{
   position:absolute;inset:0;width:100%;height:100%;overflow:visible;
   stroke-width:1.5;stroke-linejoin:round;stroke-linecap:round;stroke-dasharray:5 4
@@ -1528,6 +1538,81 @@ input.desktop-file-name{width:280px;user-select:text;background:var(--surface);b
   #mind-summary-hint{max-width:7em;white-space:normal}
 }
 
+#mind-tools #mind-create-layout{gap:5px;min-width:0;white-space:nowrap}
+#mind-create-layout .mind-layout-glyph{width:35px;height:22px;color:inherit}
+#mind-example-control{cursor:pointer;gap:5px;color:var(--head)}
+#mind-example-control input{width:15px;height:15px;margin:0}
+#mind-create-menu{
+  position:fixed;inset:auto;margin:0;width:min(374px,calc(100vw - 16px));overflow:auto;
+  grid-template-columns:repeat(3,minmax(0,1fr));gap:5px;padding:8px;border:1px solid var(--line);
+  background:var(--surface);border-radius:var(--radius-panel);box-shadow:0 8px 28px var(--shadow-sm);
+}
+#mind-create-menu:is(:popover-open,[data-popup-open]){display:grid}
+#mind-create-menu .mind-choice-card{pointer-events:auto;cursor:pointer;min-height:62px;font-size:12px;gap:6px}
+#mind-create-menu .mind-choice-card:hover{border-color:var(--muted);background:var(--hover)}
+#mind-create-menu .mind-choice-card[aria-pressed=true]{background:var(--soft);border-color:var(--focus);color:var(--accent-ink);font-weight:650}
+#mind-create-menu [aria-pressed=true] .mind-layout-glyph{color:inherit}
+#mind-create-menu button:focus-visible{outline:2px solid var(--focus);outline-offset:1px}
+#mind-create-menu[data-compact] .mind-choice-card{min-height:48px;padding-block:2px;gap:2px}
+@media(min-width:420px){
+  #mind-create-menu[data-compact]{width:min(468px,calc(100vw - 16px));grid-template-columns:repeat(4,minmax(0,1fr))}
+}
+/* Keep the actual button names in the accessibility tree when the command strip is tight. */
+@media(max-width:1100px){
+  #workspace #mind-tools .dock-key{display:none}
+}
+@media(max-width:580px),(min-width:761px) and (max-width:1030px){
+  #workspace #mind-tools .tool{grid-template-columns:18px;align-content:center;min-width:44px;padding:0}
+  #workspace #mind-tools .tool>span{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+}
+@media(max-width:580px){
+  #workspace #mind-tools .mind-dock-group{gap:1px}
+  #workspace #mind-tools .mind-dock-group~.mind-dock-group{margin-inline-start:2px;padding-inline-start:2px}
+  #workspace #mind-tools:lang(zh) :is([data-mind-caption],#mind-fold){grid-template:18px 14px/max-content;justify-items:center;row-gap:2px}
+  #workspace #mind-tools:lang(zh) [data-mind-caption]::after{content:attr(data-mind-caption)}
+  #workspace #mind-tools:lang(zh) [data-mind-caption]::after,#workspace #mind-tools:lang(zh) #mind-fold>span{
+    grid-area:2/1;position:static;clip-path:none;width:auto;height:auto;white-space:nowrap;font-size:11px;line-height:14px
+  }
+}
+@media(max-width:359px){
+  #workspace #mind-tools{padding-inline:0}
+  #workspace #mind-tools .mind-dock-group{gap:0}
+  #workspace #mind-tools .mind-dock-group~.mind-dock-group{margin-inline-start:0;padding-inline-start:0}
+}
+@media(max-width:760px){
+  #workspace #mind-tools :is(.tool,.dock-control,.mind-dock-opener){min-height:44px}
+  #workspace.windows-workspace:not(:has(#mind-workbench[data-open])):has(#mind-tools:not([hidden])){
+    --below-second-row:calc(var(--below-tools) + 44px + 2 * var(--toolbar-padding) + 2px + var(--canvas-popup-gap))
+  }
+}
+@media(max-width:400px),(max-width:450px) and (any-pointer:coarse){
+  #workspace #mind-tools #mind-create-layout{gap:2px;padding-inline:4px}
+  #mind-create-layout>span{display:none}
+  #workspace #mind-tools #mind-create-layout:lang(zh){
+    display:grid;grid-template:20px 14px/minmax(44px,max-content) 12px;place-items:center;align-content:center
+  }
+  #mind-create-layout:lang(zh)>span{display:block;grid-area:2/1;font-size:11px;line-height:14px}
+  #mind-create-layout:lang(zh) .ui-icon{grid-area:1/2/3/3}
+  #mind-tools #mind-example-control{padding-inline:4px;max-width:84px;white-space:normal;line-height:1.2}
+  #mind-example-control input{flex:none}
+  .windows-workspace #viewport #mind-tools{left:var(--space);max-width:calc(100% - 2 * var(--space))}
+  .windows-workspace #viewport:has(#mind-tools:not([hidden])) #mind-workbench:not([data-open]){top:var(--space)}
+  .windows-workspace #viewport:has(#mind-tools:not([hidden])) #mind-workbench:not([data-open]) .mind-view-switch{
+    width:142px;gap:0;padding-inline:2px
+  }
+  .windows-workspace #viewport #mind-workbench:not([data-open]) .mind-view-switch button{min-width:44px;padding-inline:0;white-space:normal;line-height:1.1}
+}
+/* When even the compact view switch cannot share the zoom row, reserve its own row. */
+@media(max-width:350px),(max-width:450px) and (any-pointer:coarse){
+  #workspace.windows-workspace:not([data-mode=lite]):has(#mind-tools:not([hidden])):has(#mind-workbench:not([hidden],[data-open])){
+    --mind-row:calc(44px + 2 * var(--toolbar-padding) + 2px + var(--canvas-popup-gap));
+    --below-second-row:calc(var(--below-tools) + var(--tool-row) + var(--canvas-popup-gap) + var(--mind-row))
+  }
+  .windows-workspace #viewport:has(#mind-tools:not([hidden])) #mind-workbench:not([data-open]){top:var(--below-tools)}
+  .windows-workspace:not([data-mode=lite]) #viewport:has(#mind-workbench:not([hidden],[data-open])) #mind-tools{
+    top:calc(var(--below-tools) + var(--tool-row) + var(--canvas-popup-gap))
+  }
+}
 .mind-dock-group,#mind-format-tools{display:flex;align-items:center;gap:2px}
 .mind-dock-group:not(:has(> :is(button,label):not([hidden]),#toggle-mind-properties:not([hidden]),#mind-format-tools:not([hidden]) .format-opener)){display:none}
 .mind-dock-group:has(> :is(button,label):not([hidden]),#toggle-mind-properties:not([hidden]),#mind-format-tools:not([hidden]) .format-opener) ~ .mind-dock-group{
@@ -1945,6 +2030,11 @@ details.font-picker>summary{
 [data-topic-group=structure] .topic-section-body{grid-template-columns:repeat(2,minmax(0,1fr))}
 .topic-count{grid-column:1/-1;color:var(--secondary);font-size:12px}
 .mind-commands>*{grid-column:1/-1}
+.mind-levels{display:flex;grid-column:1/-1;align-items:center;gap:8px;flex-wrap:wrap}
+.mind-style .mind-levels>.transform-fields{display:block;flex:1;min-width:min(165px,100%)}
+.mind-style .mind-levels label{display:flex;flex-direction:row;align-items:center;justify-content:space-between;gap:6px}
+.mind-style .mind-levels label span{white-space:nowrap}
+.mind-style .mind-levels select{width:auto;min-width:0;max-width:66%;flex:1}
 [data-topic-group=structure] .topic-section-body>.button:only-child{grid-column:1/-1}
 .mind-commands h3{display:flex;align-items:center;justify-content:space-between;gap:6px}
 .mind-commands .topic-count{color:var(--muted);font-weight:400}
@@ -2724,7 +2814,7 @@ details.font-picker>summary{
 @container outline-bar (max-width:655px){
   .mind-workbench-bar .format-strip .outline-secondary{display:none}
 }
-@container outline-bar (max-width:456px){
+@container outline-bar (max-width:510px){
   .mind-outline-commands button span{display:none}
   .mind-workbench-bar .format-strip button{min-width:var(--outline-hit);padding-inline:5px}
   .mind-view-switch,.mind-outline-commands{padding-inline:3px;gap:1px}
@@ -2734,6 +2824,15 @@ details.font-picker>summary{
 @container mind-outline (max-width:349px){
   .mind-workbench-bar{flex-wrap:wrap}
   .mind-outline-commands{min-width:185px}
+}
+@media(pointer:coarse){
+  @container outline-bar (max-width:710px){
+    .mind-workbench-bar .format-strip .outline-secondary{display:none}
+  }
+  @container mind-outline (min-width:350px) and (max-width:415px){
+    .mind-workbench-bar{flex-wrap:wrap}
+    .mind-outline-commands{min-width:185px}
+  }
 }
 .mind-outline-nav,.mind-outline-search{
   display:flex;align-items:center;gap:6px;flex:none;min-width:0;width:var(--outline-content);margin:9px auto 0;
@@ -3135,7 +3234,7 @@ details.font-picker>summary{
 .windows-workspace #viewport:has(#mind-workbench:not([hidden])) #mind-tools{--switch-width:188px}
 .windows-workspace #mind-tools .dock-control{height:32px;min-height:32px}
 .windows-workspace #viewport:has(:is(#path-tools,#ink-tools,#mind-tools,#text-format-bar):not([hidden])) .flow-help{top:var(--below-second-row,var(--below-tools))}
-.windows-workspace #viewport:has(#mind-quick-panel:not([hidden])) #mind-grid-column-control[data-in-panel]{display:none}
+.windows-workspace #viewport:has(#mind-quick-panel:not([hidden]) .property-section:not([data-scope-hidden]) .appearance-fields:not([hidden]) [name$="gridColumns"]) #mind-grid-column-control{display:none}
 /* The inspector shares one fixed header and one scrollport across all selection types. */
 .windows-workspace #mind-quick-panel{
   --mind-panel-top:var(--below-tools);--mind-panel-bottom:var(--above-dock);
@@ -3570,7 +3669,7 @@ details.font-picker>summary{
   .windows-workspace :is(#mind-tools,#path-tools,#ink-tools,#text-format-bar){
     top:var(--below-tools);left:var(--space);max-width:calc(100% - 2 * var(--space))
   }
-  .windows-workspace #viewport:not(:has(#mind-workbench[data-open])):has(:is(#mind-tools,#path-tools,#ink-tools,#text-format-bar):not([hidden])){
+  .windows-workspace:not(:has(#mind-workbench[data-open])):has(:is(#mind-tools,#path-tools,#ink-tools,#text-format-bar):not([hidden])){
     --below-second-row:calc(var(--below-tools) + var(--tool-row) + var(--canvas-popup-gap))
   }
   .windows-workspace #viewport .flow-help{top:var(--below-second-row,var(--below-tools))}
@@ -3611,7 +3710,7 @@ details.font-picker>summary{
 }
 @media(max-width:400px),(max-width:450px) and (any-pointer:coarse){
   .windows-workspace #mind-workbench:not([data-open]){top:var(--below-tools)}
-  .windows-workspace #viewport:has(#mind-workbench:not([hidden],[data-open])){
+  .windows-workspace:has(#mind-workbench:not([hidden],[data-open])){
     --below-second-row:calc(var(--below-tools) + var(--tool-row) + var(--canvas-popup-gap))
   }
   .windows-workspace #mind-tools{
@@ -4440,6 +4539,9 @@ html:not([data-board-mode=preview]) #workspace[data-zen]{
 #workspace[data-mode=lite] .mind-dock-group:not(:first-child):not(:has([data-menu=mind-density])){display:none}
 #workspace[data-mode=lite] #viewport:has(#mind-workbench:not([data-open])) #mind-tools{--switch-width:0px}
 #inspector[data-options=mind-density] .mind-adjustments{margin-top:0;padding-top:0;border-top:0}
+#inspector[data-options=mind-density] .mind-layout-select{display:block;margin:0 32px 10px 0}
+#inspector[data-options=mind-density] .mind-layout-select label{display:flex;align-items:center;justify-content:space-between;gap:8px}
+#inspector[data-options=mind-density] .mind-layout-select select{width:auto;max-width:65%;min-width:110px}
 #inspector[data-options=mind-density]{width:min(320px,calc(100% - 20px))}
 #inspector[data-options=mind-density] .context-properties-close{position:absolute;top:9px;right:10px}
 #inspector[data-options=mind-density] .property-choice{display:block}

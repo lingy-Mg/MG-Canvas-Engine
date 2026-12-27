@@ -4,7 +4,7 @@ import type {CSSProperties} from "react";
 import type {PropertyWidget} from "../property-view.ts";
 import {ConnectorSample} from "./ConnectorTools.tsx";
 import {HeaderGlyph} from "./HeaderCanvasActions.tsx";
-import {isMindLayout,type MindLayout} from "../../core/document.ts";
+import {isMindLayout,type SelectableMindLayout} from "../../core/document.ts";
 import {textFamilies} from "../../core/text-style.ts";
 import {defaultQuickFonts,quickFontName} from "../font-presets.ts";
 import {fontChoices} from "../../platform/text-metrics.ts";
@@ -13,7 +13,7 @@ import {sectionColors} from "../../scene/section-layout.ts";
 
 type GlyphTopic=[x:number,y:number,width:number,height:number];
 
-const layoutGlyphs:Record<MindLayout,{structure?:string;topics:GlyphTopic[]}>={
+const layoutGlyphs:Record<SelectableMindLayout,{structure?:string;topics:GlyphTopic[]}>={
   left:{
     structure:"M25 10h-5q-3 0-4-3t-5-3h-1 M20 10q-3 0-4 3t-5 3h-1",
     topics:[[25,7,8,6],[5,2.5,6,3],[5,14.5,6,3]],
@@ -51,20 +51,15 @@ const layoutGlyphs:Record<MindLayout,{structure?:string;topics:GlyphTopic[]}>={
     topics:[[5,3,12,5],[21,3,12,5],[5,12,12,5],[21,12,12,5]],
   },
   fishbone:{
-    structure:"M5 10h22 M10 3l6 7 M12 17l6-7 M20 3l6 7",
-    topics:[[27,7,6,6]],
+    structure:"M4 10h23 M7 3l6 7-6 7 M18 3l6 7-6 7 M5 6h4 M16 14h4",
+    topics:[[27,7,8,6],[4,1,5,3],[15,1,5,3],[4,16,5,3],[15,16,5,3]],
   },
   timeline:{
     structure:"M5 10h28 M10 10V4 M19 10v6 M28 10V4",
     topics:[[10,2.5,5,3],[19,14.5,5,3],[28,2.5,5,3]],
   },
-  matrix:{
-    topics:[[5,2,8,4],[15,2,8,4],[25,2,8,4],
-      [5,8,8,4],[15,8,8,4],[25,8,8,4],
-      [5,14,8,4],[15,14,8,4],[25,14,8,4]],
-  },
 };
-function MindLayoutGlyph({layout}:{layout:string}){
+export function MindLayoutGlyph({layout}:{layout:string}){
   if(!isMindLayout(layout))return null;
   const {structure,topics}=layoutGlyphs[layout];
   return <svg className="mind-layout-glyph" width="46" height="24" viewBox="0 0 38 20" aria-hidden="true">

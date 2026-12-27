@@ -1,6 +1,6 @@
 import {MAX_TOPIC_LENGTH} from "./plain-text.ts";
 import {boundedTextEdit,normalizeBreaks} from "./text-layout.ts";
-import { isDirectionalMindLayout,isMindLayout,isTextAlign,isTopicAppearance,objectById } from "../core/document.ts";
+import { DEFAULT_MIND_LAYOUT,isDirectionalMindLayout,isMindLayout,isTextAlign,isTopicAppearance,objectById } from "../core/document.ts";
 import {prunePredecessors,remapPredecessors} from "./topic-task.ts";
 import {projectedSummaries,pruneMindSummaries,remapMindSummaries,summaryPasteSlots,validSplitSummaries,type SplitSummary} from "./mindmap-summary.ts";
 import {summaryAnchor} from "../scene/mindmap-summary.ts";
@@ -10,7 +10,7 @@ import {validStructureOption} from "../core/mind-structure.ts";
 import type {MindStructureOptions} from "../core/mind-structure.ts";
 import {withMindSpacing} from "./mindmap-density.ts";
 import { allocateId } from "../core/id.ts";
-import type { BoardDocument,Id,MindMap,Topic,TopicAppearance } from "../core/document.ts";
+import type { BoardDocument,Id,MindMap,SelectableMindLayout,Topic,TopicAppearance } from "../core/document.ts";
 import type { Point } from "../core/geometry.ts";
 import { gridPoint, roundWorld } from "../core/geometry.ts";
 import type { EditorSession } from "../session/editor.ts";
@@ -18,7 +18,10 @@ import {inheritTopicParents,parentIndex,topicBox,topicStructureView,topicTextAli
 import {removedTopicEndpointPatches} from "./flow-ports.ts";
 export {parentIndex} from "./mindmap-layout.ts";
 import {topicCompletionLabel,withTopicCompletion} from "./mindmap-completion.ts";
-import {fillMatrixColumn,materializeMatrixRows,matrixCellTopic,withMatrixCellRow} from "./mindmap-table-data.ts";
+import {pastedTableTree,projectLegacyFragment} from "./mindmap-table-paste.ts";
+import {pinLegacyRows} from "./mindmap-table-data.ts";
+import {branchStructureView} from "./mindmap-mixed.ts";
+import {canvasOrder,timelineSiblings} from "./mindmap-navigation.ts";
 
 export type TopicRef=Readonly<{mapId:Id;topicId:Id}>;
 export type TopicRelation="child"|"sibling"|"sibling-before";
@@ -26,9 +29,8 @@ export type TopicDrop=Readonly<{target:Id;place:"child"|"before"|"after";side?:T
 export const MIND_THEMES=["spectrum","indigo","mint","warm"] as const;
 export {MAX_TOPIC_LENGTH} from "./plain-text.ts";
 export type MindTheme=typeof MIND_THEMES[number];
-export type MatrixCellRef=Readonly<{mapId:Id;rootId:Id;columnId:Id;rowSlot:number}>;
 export type TopicDraft=Readonly<{generation:symbol;before?:MindMap;map:MindMap;topicId:Id;newTopic:boolean;
-  addition?:{relativeTo:Id;relation:TopicRelation};matrixCell?:MatrixCellRef}>;
+  addition?:{relativeTo:Id;relation:TopicRelation;side?:Topic["side"]}}>;
 export function getMap(editor:EditorSession,id:Id):MindMap|undefined{
   const item=objectById(editor.doc,id);return item?.kind==="mindmap"?item:undefined;
 }
@@ -46,9 +48,18 @@ export function topSide(map:MindMap,id:Id):Topic["side"]|undefined{
 export function withBranchSide(map:MindMap,id:Id,side:"left"|"right"):MindMap|undefined{
   return withBranchSides(map,new Set([id]),side);
 }
-function withBranchSides(map:MindMap,moved:ReadonlySet<Id>,side:"left"|"right"):MindMap|undefined{
-  const children=map.topics[map.rootId].childIds;
-  const fixed=map.layout==="left"||map.layout==="right"?map.layout:undefined;
+// The children of a mixed-layout root have their own side preferences.
+// A setting on the root itself belongs to its parent layout.
+function rootLayout(map:MindMap,id:Id){
+  return id===map.rootId?map.layout:map.topics[id]?.branchStructure?.layout;
+}
+function childSide(map:MindMap,parent:Id,id:Id,index:number){
+  const layout=rootLayout(map,parent);
+  return layout==="left"||layout==="right"?layout:map.topics[id].side??(index%2?"left":"right");
+}
+function withBranchSides(map:MindMap,moved:ReadonlySet<Id>,side:"left"|"right",rootId=map.rootId):MindMap|undefined{
+  const children=map.topics[rootId].childIds,layout=rootLayout(map,rootId);
+  const fixed=layout==="left"||layout==="right"?layout:undefined;
   const priorSide=(id:Id,index:number)=>fixed??map.topics[id].side??(index%2?"left":"right");
   if(!children.some((id,i)=>moved.has(id)&&priorSide(id,i)!==side))return;
   const topics={...map.topics};
@@ -57,15 +68,18 @@ function withBranchSides(map:MindMap,moved:ReadonlySet<Id>,side:"left"|"right"):
     const next=moved.has(child)?side:priorSide(child,index);
     if(current.side!==next)topics[child]={...current,side:next};
   });
+  if(rootId!==map.rootId)return withBranchLayout({...map,topics},rootId,"balanced");
   return {...map,layout:isDirectionalMindLayout(map.layout)?"balanced":map.layout,topics};
 }
 /** Change the side and the visible sibling slot as a single tree transaction. */
-export function planPrimaryDrop(map:MindMap,ids:readonly Id[],drop:TopicDrop):MindMap|undefined{
-  const children=map.topics[map.rootId].childIds,moved=new Set(ids);
-  if(!isDirectionalMindLayout(map.layout)||!drop.side||moved.has(drop.target))return;
-  const switched=withBranchSides(map,moved,drop.side)??map;
-  if(drop.place==="child")return drop.target===map.rootId&&switched!==map?switched:undefined;
-  const peers=children.filter((child,i)=>switched.layout!=="balanced"||(switched.topics[child].side??(i%2?"left":"right"))===drop.side);
+export function planPrimaryDrop(map:MindMap,ids:readonly Id[],drop:TopicDrop,rootId=map.rootId):MindMap|undefined{
+  const moved=new Set(ids);
+  if(!isDirectionalMindLayout(rootLayout(map,rootId))||!drop.side||moved.has(drop.target)||!ids.length||
+    ids.length!==moved.size||ids.some(id=>parentIndex(map).get(id)!==rootId))return;
+  const children=map.topics[rootId].childIds;
+  const switched=withBranchSides(map,moved,drop.side,rootId)??map;
+  if(drop.place==="child")return drop.target===rootId&&switched!==map?switched:undefined;
+  const peers=children.filter((child,i)=>childSide(switched,rootId,child,i)===drop.side);
   const remaining=peers.filter(id=>!moved.has(id)),targetPos=remaining.indexOf(drop.target);
   if(targetPos<0)return;
   remaining.splice(targetPos+(drop.place==="after"?1:0),0,...ids);
@@ -90,25 +104,26 @@ function keepBranchColors(before:MindMap,after:MindMap):MindMap{
 export function selectedTopicTrees(map:MindMap,include:(id:Id)=>boolean,split?:SplitSummary[]):MindMap[]{
   type Tree={rootId:Id;topics:Record<Id,Topic>};
   const trees:Tree[]=[];
-  const pending:Array<{id:Id;tree?:Tree;children?:Id[]}>=[{id:map.rootId}];
+  const pending:Array<{id:Id;tree?:Tree;children?:Id[];primary?:boolean}>=[{id:map.rootId}];
   while(pending.length){
     const entry=pending.pop()!,topic=map.topics[entry.id];
-    let {tree,children}=entry;
+    let {tree,children,primary}=entry;
     if(include(topic.id)){
       if(!tree){tree={rootId:topic.id,topics:Object.create(null)};trees.push(tree);}
       children?.push(topic.id);children=[];
       const {side,...data}=topic;
-      tree.topics[topic.id]={...data,childIds:children,...(side&&tree.rootId!==topic.id?{side}:{})};
+      tree.topics[topic.id]={...data,childIds:children,...(side&&primary?{side}:{})};
+      primary=tree.rootId===topic.id||!!topic.branchStructure;
     }
-    for(let i=topic.childIds.length-1;i>=0;i--)pending.push({id:topic.childIds[i],tree,children});
+    for(let i=topic.childIds.length-1;i>=0;i--)pending.push({id:topic.childIds[i],tree,children,primary});
   }
   const projected=trees.map(({rootId,topics},i)=>{
     const box=rootId!==map.rootId?topicBox(map,rootId)?.box:undefined;
     const origin=box?gridPoint({x:box.at.x+box.width/2,y:box.at.y+box.height/2}):map.origin;
-    const {branchColors:_colors,...base}=map;
+    const {branchColors:_colors,...base}=rootId===map.rootId?map:branchStructureView(map,topics[rootId]);
     prunePredecessors(topics);
     const tree={...base,id:i?allocateId("map"):map.id,rootId,origin,topics};
-    return rootId===map.rootId?keepBranchColors(map,tree):tree;
+    return rootId===map.rootId?keepBranchColors(map,tree):projectLegacyFragment(map,tree);
   });
   return map.summaries?projectedSummaries(map,projected,split):projected;
 }
@@ -116,24 +131,36 @@ export function selectedTopicTrees(map:MindMap,include:(id:Id)=>boolean,split?:S
 export function withoutSelectedTopics(map:MindMap,selected:ReadonlySet<Id>):MindMap|undefined{
   if(selected.size===Object.keys(map.topics).length)return;
   if(!selected.size||selected.size===1&&selected.has(map.rootId))return map;
-  const remaining=pruneMindSummaries(map,selectedTopicTrees(map,id=>id===map.rootId||!selected.has(id))[0],summaryAnchor);
+  const index=parentIndex(map),parents=new Set<Id>();
+  for(const id of selected){
+    const parent=index.get(id);
+    if(parent&&!selected.has(parent))parents.add(parent);
+  }
+  const projection=pruneMindSummaries(map,selectedTopicTrees(map,id=>id===map.rootId||!selected.has(id))[0],summaryAnchor);
+  const remaining={...projection,topics:{...projection.topics}};
+  for(const id of parents)if(id!==map.rootId&&rootLayout(map,id)==="balanced"){
+    stabilizeRootSides(map,remaining.topics,selected,id);
+  }
   const previous=map.topics[map.rootId].childIds,children=remaining.topics[map.rootId].childIds;
   if(map.layout==="left"||map.layout==="right"||children.length===previous.length&&children.every((id,i)=>id===previous[i]))return remaining;
-  const topics=stabilizeRootSides(map,{...remaining.topics}),prior=new Set(previous);
+  const topics=stabilizeRootSides(map,remaining.topics),prior=new Set(previous);
   for(const id of children)if(!prior.has(id))topics[id]={...topics[id],side:topSide(map,id)};
   return {...remaining,topics};
 }
 // Pin imported/legacy implicit sides when changing root order; untouched branches
 // must not flip from left to right just because an earlier sibling was moved.
-function stabilizeRootSides(previous:MindMap,topics:Record<Id,Topic>,except?:ReadonlySet<Id>):Record<Id,Topic>{
-  previous.topics[previous.rootId].childIds.forEach((id,i)=>{
+function stabilizeRootSides(previous:MindMap,topics:Record<Id,Topic>,except?:ReadonlySet<Id>,rootId=previous.rootId):Record<Id,Topic>{
+  if(rootId!==previous.rootId&&rootLayout(previous,rootId)!=="balanced")return topics;
+  previous.topics[rootId].childIds.forEach((id,i)=>{
     const topic=topics[id];
     if(!except?.has(id)&&topic&&!topic.side)topics[id]={...topic,side:i%2?"left":"right"};
   });
   return topics;
 }
-function newRootSide(map:MindMap,i:number):Topic["side"]{
-  return map.layout==="left"||map.layout==="right"?map.layout:i%2?"left":"right";
+function newRootSide(map:MindMap,i:number,parent=map.rootId):Topic["side"]{
+  const layout=rootLayout(map,parent);
+  if(parent!==map.rootId&&layout!=="balanced")return;
+  return layout==="left"||layout==="right"?layout:i%2?"left":"right";
 }
 export function visibleTopic(map:MindMap,id:Id):Id{
   if(!Object.hasOwn(map.topics,id))return map.rootId;
@@ -162,49 +189,26 @@ export function revealTopicPath(map:MindMap,id:Id):MindMap{
 }
 export function initialMindMap(origin:Point,id:Id,rootId:Id):MindMap{
   return {
-    id,kind:"mindmap",origin:gridPoint(origin),rootId,layout:"balanced",theme:"spectrum",
+    id,kind:"mindmap",origin:gridPoint(origin),rootId,layout:DEFAULT_MIND_LAYOUT,theme:"spectrum",
     topics:{[rootId]:{id:rootId,text:"中心主题",collapsed:false,childIds:[]}},
   };
 }
 export function newMindDraft(editor:EditorSession,origin:Point,id=allocateId("map"),rootId=allocateId("topic")):TopicDraft{
   return {generation:editor.generation,topicId:rootId,newTopic:true,map:initialMindMap(origin,id,rootId)};
 }
-export function topicDraft(editor:EditorSession,ref:TopicRef,relation?:TopicRelation,newId?:Id):TopicDraft|undefined{
+export function timelineDraft(editor:EditorSession,ref:TopicRef):TopicDraft|undefined{
+  return topicDraft(editor,ref);
+}
+export function topicDraft(editor:EditorSession,ref:TopicRef,relation?:TopicRelation,newId?:Id,side?:Topic["side"]):TopicDraft|undefined{
   const map=getMap(editor,ref.mapId);
   if(!map||!Object.hasOwn(map.topics,ref.topicId))return;
   const target=map.topics[ref.topicId];
-  if(!relation){
-    const parents=parentIndex(map),column=map.topics[parents.get(target.id)??""],scope=column&&parents.get(column.id);
-    const matrix=scope&&!column.branchStructure&&isMatrixRoot(map,scope)?materializeMatrixRows(map,scope):map;
-    return {generation:editor.generation,before:map,map:matrix,topicId:target.id,newTopic:false};
-  }
+  if(!relation)return {generation:editor.generation,before:map,map,topicId:target.id,newTopic:false};
   const id=newId??allocateId("topic"), planned=planTopicAddition(map,target.id,relation,id);
-  if(planned)return {generation:editor.generation,before:map,map:planned.map,topicId:id,newTopic:true,addition:{relativeTo:target.id,relation}};
-}
-
-function isMatrixRoot(map:MindMap,rootId:Id):boolean{
-  return (rootId===map.rootId?map.layout:map.topics[rootId]?.branchStructure?.layout)==="matrix";
-}
-
-export function matrixCellDraft(editor:EditorSession,ref:MatrixCellRef,recoverId?:Id):TopicDraft|undefined{
-  const {mapId,rootId,columnId,rowSlot}=ref,before=getMap(editor,mapId);
-  if(!before||editor.isLocked(mapId)||editor.isHidden(mapId)||!isMatrixRoot(before,rootId))return;
-  const root=before.topics[rootId],column=before.topics[columnId];
-  if(root.collapsed||!column||column.branchStructure||!root.childIds.includes(columnId))return;
-  const prepared=materializeMatrixRows(before,rootId),row=prepared.topics[rootId].structureData?.rows?.[rowSlot];
-  if(!row)return;
-  const existing=matrixCellTopic(prepared,columnId,row.id);
-  if(existing){
-    if(recoverId!==undefined&&existing.id!==recoverId)return;
-    const map=column.collapsed?{...prepared,topics:{...prepared.topics,[columnId]:{...prepared.topics[columnId],collapsed:false}}}:prepared;
-    return {generation:editor.generation,before,map,topicId:existing.id,newTopic:false,matrixCell:ref};
-  }
-  let id=recoverId??allocateId("topic");
-  while(recoverId===undefined&&Object.hasOwn(prepared.topics,id))id=allocateId("topic");
-  const inserted=planTopicAddition(prepared,columnId,"child",id);
-  if(!inserted)return;
-  const map=withMatrixCellRow(withTopicInput(inserted.map,id,"",false),id,row.id);
-  return {generation:editor.generation,before,map,topicId:id,newTopic:true,matrixCell:ref};
+  if(!planned)return;
+  const directed=side&&relation==="child"?withTopicSide(planned.map,id,side):undefined;
+  return {generation:editor.generation,before:map,map:directed??planned.map,topicId:id,newTopic:true,
+    addition:{relativeTo:target.id,relation,...(directed?{side}:{})}};
 }
 
 export function planTopicAddition(map:MindMap,targetId:Id,relation:TopicRelation,id:Id) {
@@ -215,27 +219,18 @@ export function planTopicAddition(map:MindMap,targetId:Id,relation:TopicRelation
   const children=[...parent.childIds];
   const position=relation==="child"?children.length:children.indexOf(target.id)+(relation==="sibling"?1:0);
   children.splice(position,0,id);
-  const side=parent.id!==map.rootId?undefined:relation==="child"?newRootSide(map,parent.childIds.length):topSide(map,target.id);
+  const side=relation==="child"?newRootSide(map,parent.childIds.length,parent.id):
+    parent.id===map.rootId||rootLayout(map,parent.id)==="balanced"?childSide(map,parent.id,target.id,parent.childIds.indexOf(target.id)):undefined;
   const newTopic:Topic={id,text:"新主题",childIds:[],collapsed:false,...(side?{side}:{})};
   const topics={...map.topics,[parent.id]:{...parent,childIds:children,collapsed:false},[id]:newTopic};
-  const next=keepBranchColors(map,{...map,topics:parent.id===map.rootId?stabilizeRootSides(map,topics):topics});
+  const next=keepBranchColors(map,{...map,topics:stabilizeRootSides(map,topics,undefined,parent.id)});
   return {map:next,parentId:parent.id,position};
 }
 
-export function addMatrixColumn(map:MindMap,rootId:Id):MindMap{
-  const withRows=materializeMatrixRows(map,rootId);
-  let id=allocateId("topic");while(Object.hasOwn(withRows.topics,id))id=allocateId("topic");
-  const added=planTopicAddition(withRows,rootId,"child",id);
-  return added?fillMatrixColumn(added.map,rootId,id):map;
-}
-
-export function commitMindTableChange(editor:EditorSession,map:MindMap,label:string,removedTopics=false):boolean{
+export function commitMindTableChange(editor:EditorSession,map:MindMap,label:string):boolean{
   const before=getMap(editor,map.id);
   if(before?.summaries&&map.topics!==before.topics)map=pruneMindSummaries(before,map,summaryAnchor);
-  if(!before||map===before)return false;
-  if(!removedTopics)return editMap(editor,map,label);
-  const patches=[{op:"putObject" as const,value:map},...removedTopicEndpointPatches(editor.doc,map,editor.deleteConnectedLines)];
-  return editor.commitEdit({label,patches},editor.generation,[map.id]);
+  return !!before&&map!==before&&editMap(editor,map,label);
 }
 
 export function planTopicPaste(map:MindMap,targetId:Id,trees:readonly MindMap[],split?:readonly SplitSummary[]){
@@ -244,7 +239,9 @@ export function planTopicPaste(map:MindMap,targetId:Id,trees:readonly MindMap[],
   const used=new Set(Object.keys(topics));
   const summaries=[...map.summaries??[]],owners=new Map<Id,Map<Id,Id>>();
   const slots=split&&targetId===map.rootId&&map.layout==="balanced"?summaryPasteSlots(trees,split):undefined;
-  for(const [i,tree] of trees.entries()){
+  const local=trees.some(tree=>tree.id===map.id);
+  for(const [i,item] of trees.entries()){
+    const tree=pastedTableTree(item,map,targetId,local);
     const ids=new Map<Id,Id>();
     for(const oldId of Object.keys(tree.topics)){
       let id=allocateId("topic");while(used.has(id))id=allocateId("topic");
@@ -253,15 +250,17 @@ export function planTopicPaste(map:MindMap,targetId:Id,trees:readonly MindMap[],
     if(split)owners.set(tree.id,ids);
     if(tree.summaries)for(const s of remapMindSummaries(tree.summaries,ids))summaries.push(s);
     const slot=slots?parent.childIds.length+slots[i]:childIds.length;
-    const rootId=ids.get(tree.rootId)!,side=targetId===map.rootId?newRootSide(map,slot):undefined;
+    const rootId=ids.get(tree.rootId)!,side=newRootSide(map,slot,targetId);
+    const inherited=tree.topics[tree.rootId].branchStructure?undefined:new Set(tree.topics[tree.rootId].childIds);
     childIds.push(rootId);
-    for(const {side:_side,...source} of Object.values(tree.topics)){
+    for(const {side:storedSide,...source} of Object.values(tree.topics)){
       const id=ids.get(source.id)!;
       const after=source.work?.after;
       const previous=after&&!after.lost&&after.id===tree.id&&after.topicId?ids.get(after.topicId):undefined;
       topics[id]={...remapPredecessors(source,ids),id,childIds:source.childIds.map(child=>ids.get(child)!),
         ...(after?{work:{...source.work,after:previous?{id:map.id,topicId:previous}:{...after,lost:true as const}}}:{}),
-        collapsed:source.collapsed&&source.childIds.length>0,...(id===rootId&&side?{side}:{})};
+        collapsed:source.collapsed&&source.childIds.length>0,...(id===rootId?side?{side}:{}:
+          storedSide&&!inherited?.has(source.id)?{side:storedSide}:{})};
     }
   }
   topics[targetId]={...parent,childIds,collapsed:false};
@@ -270,14 +269,14 @@ export function planTopicPaste(map:MindMap,targetId:Id,trees:readonly MindMap[],
     summaries.push({...summary,id:allocateId("summary"),topicIds});
   }
   if(summaries.length)map={...map,summaries};
-  const next=keepBranchColors(map,{...map,topics:targetId===map.rootId?stabilizeRootSides(map,topics):topics});
+  const next=keepBranchColors(map,{...map,topics:stabilizeRootSides(map,topics,undefined,targetId)});
   return {map:next,topicId:childIds[parent.childIds.length]};
 }
 
-export function importTopicOutline(editor:EditorSession,text:string,origin:Point,target?:TopicRef):TopicRef|undefined{
+export function importTopicOutline(editor:EditorSession,text:string,origin:Point,target?:TopicRef,layout?:SelectableMindLayout):TopicRef|undefined{
   if(editor.busy||target&&(editor.isLocked(target.mapId)||editor.isHidden(target.mapId)))return;
   if(target&&!Object.hasOwn(getMap(editor,target.mapId)?.topics??{},target.topicId))return;
-  return importTopicRows(editor,parseTopicOutline(text),origin,{target,label:"粘贴导入脑图"});
+  return importTopicRows(editor,parseTopicOutline(text),origin,{target,layout,label:"粘贴导入脑图"});
 }
 export function parseTopicOutline(text:string):readonly TopicOutlineRow[]{
   const rows:{text:string;depth:number;parent?:number}[]=[],stack:number[]=[];
@@ -299,9 +298,9 @@ export function parseTopicOutline(text:string):readonly TopicOutlineRow[]{
 
 export type TopicOutlineRow=Readonly<{text:string;parent?:number}>;
 export function importTopicRows(editor:EditorSession,rows:readonly TopicOutlineRow[],origin:Point,
-  {target,rootTitle,label="导入脑图文件"}:{target?:TopicRef;rootTitle?:string;label?:string}={}):TopicRef|undefined{
-  if(!rows.length||editor.busy||target&&(editor.isLocked(target.mapId)||editor.isHidden(target.mapId)))return;
-  const map=target?getMap(editor,target.mapId):newMindDraft(editor,origin).map;
+  {target,rootTitle,label="导入脑图文件",layout=DEFAULT_MIND_LAYOUT}:{target?:TopicRef;rootTitle?:string;label?:string;layout?:SelectableMindLayout}={}):TopicRef|undefined{
+  if(!rows.length||!isMindLayout(layout)||editor.busy||target&&(editor.isLocked(target.mapId)||editor.isHidden(target.mapId)))return;
+  const map=target?getMap(editor,target.mapId):{...newMindDraft(editor,origin).map,...editor.creationStyles.mindmap,layout};
   if(!map)return;
   const next=withTopicRows(map,rows,target?.topicId,rootTitle);
   if(next&&editor.commitEdit({label,patches:[{op:"putObject",value:next}]},editor.generation,[map.id]))return {mapId:map.id,topicId:target?.topicId??map.rootId};
@@ -329,27 +328,34 @@ export function withTopicRows(map:MindMap,rows:readonly TopicOutlineRow[],target
     used.add(id);ids.push(id);
     const parentRow=row.parent===undefined?undefined:additions.get(ids[row.parent]);
     const children=parentRow?.childIds??childIds;
-    const side=!parentRow&&parentId===map.rootId?newRootSide(map,children.length):undefined;
+    const side=!parentRow?newRootSide(map,children.length,parentId):undefined;
     children.push(id);additions.set(id,{id,text:row.text,collapsed:false,childIds:[],...(side?{side}:{})});
   }
   const topics={...map.topics,...Object.fromEntries(additions),[parentId]:{...parent,childIds,collapsed:false,
     text:useFirstAsRoot?rows[0].text:!target&&rootTitle?rootTitle:parent.text}};
-  return keepBranchColors(map,{...map,topics:parentId===map.rootId?stabilizeRootSides(map,topics):topics});
+  const next=keepBranchColors(map,{...map,topics:stabilizeRootSides(map,topics,undefined,parentId)});
+  return next;
 }
 export function finishTopicDraft(editor:EditorSession,draft:TopicDraft,input:string):boolean{
   if(editor.generation!==draft.generation||objectById(editor.doc,draft.map.id)!==draft.before)return false;
   const topic=draft.map.topics[draft.topicId];
   if(!draft.newTopic&&normalizeBreaks(input)===normalizeBreaks(topic.text))return false;
-  if(draft.newTopic&&draft.matrixCell&&!input.trim())return false;
   const map=withTopicInput(draft.map,topic.id,input,draft.newTopic);
-  const label=draft.matrixCell?"编辑矩阵单元格":draft.newTopic?(draft.before?"新增脑图主题":"创建脑图"):"修改脑图主题";
+  const label=draft.newTopic?(draft.before?"新增脑图主题":"创建脑图"):"修改脑图主题";
   return editor.commitEdit({label,patches:[{op:"putObject",value:map}]},draft.generation,[map.id]);
+}
+export function beforeTopicRename(map:MindMap,id:Id):MindMap{
+  const parents=parentIndex(map),column=parents.get(id),root=column&&parents.get(column);
+  return root&&column&&!map.topics[column].branchStructure&&rootLayout(map,root)==="matrix"?
+    pinLegacyRows(map,root):map;
 }
 export function withTopicInput(map:MindMap,id:Id,input:string,newTopic:boolean):MindMap {
   const topic=map.topics[id],before=newTopic?"":normalizeBreaks(topic.text);
   const entered=boundedTextEdit(before,normalizeBreaks(input),Math.max(MAX_TOPIC_LENGTH,before.length));
   const text=newTopic&&!entered?topic.text:entered;
-  return text===topic.text?map:{...map,topics:{...map.topics,[id]:{...topic,text}}};
+  if(text===topic.text)return map;
+  const base=newTopic?map:beforeTopicRename(map,id);
+  return {...base,topics:{...base.topics,[id]:{...base.topics[id],text}}};
 }
 export function withTopicDate(map:MindMap,id:Id,date:string|undefined,endDate?:string):MindMap|undefined{
   return withSchedule(map,new Map([[id,{date,endDate}]]));
@@ -390,8 +396,8 @@ export function setTopicCompletion(editor:EditorSession,ref:TopicRef,complete:bo
   return next!==map&&editMap(editor,next,topicCompletionLabel(map,topic,complete));
 }
 export function withMindLayout(map:MindMap,layout:unknown):MindMap|undefined {
-  if(!isMindLayout(layout))return;
-  return layout===map.layout?map:{...map,layout};
+  if(layout===map.layout)return map;
+  return isMindLayout(layout)?{...map,layout}:undefined;
 }
 export function withFishboneDirection(map:MindMap,value:unknown):MindMap|undefined{
   if(map.layout!=="fishbone"||value!=="left"&&value!=="right")return;
@@ -401,6 +407,7 @@ export function withFishboneDirection(map:MindMap,value:unknown):MindMap|undefin
 }
 export function withMindStructureOption<K extends keyof MindStructureOptions>(map:MindMap,key:K,value:MindStructureOptions[K]):MindMap|undefined{
   if(value!==undefined&&!validStructureOption(key,value))return;
+  if(key==="fishboneDirection")return withFishboneDirection(map,value??"left");
   const {structureOptions,...base}=map;
   if(structureOptions?.[key]===value)return map;
   const options={...structureOptions,[key]:value};
@@ -408,7 +415,8 @@ export function withMindStructureOption<K extends keyof MindStructureOptions>(ma
   return Object.keys(options).length?{...base,structureOptions:options}:base;
 }
 export function withTopicSide(map:MindMap,id:Id,side:Topic["side"]):MindMap|undefined{
-  if(map.layout!=="balanced"||!map.topics[map.rootId].childIds.includes(id)||side!==undefined&&side!=="left"&&side!=="right")return;
+  const parent=parentIndex(map).get(id);
+  if(!parent||rootLayout(map,parent)!=="balanced"||side!==undefined&&side!=="left"&&side!=="right")return;
   const {side:previous,...topic}=map.topics[id];
   if(side===previous)return map;
   return {...map,topics:{...map.topics,[id]:side===undefined?topic:{...topic,side}}};
@@ -417,7 +425,12 @@ export function withBranchLayout(map:MindMap,id:Id,layout:unknown):MindMap|undef
   if(id===map.rootId||!Object.hasOwn(map.topics,id)||layout!==undefined&&!isMindLayout(layout))return;
   const {branchStructure,...topic}=map.topics[id];
   if(branchStructure?.layout===layout)return map;
-  return {...map,topics:{...map.topics,[id]:layout===undefined?topic:{...topic,branchStructure:{...branchStructure,layout}}}};
+  const topics={...map.topics,[id]:layout===undefined?topic:{...topic,branchStructure:{...branchStructure,layout}}};
+  if(layout===undefined)for(const child of topic.childIds){
+    if(!topics[child].side)continue;
+    const {side,...inherited}=topics[child];topics[child]=inherited;
+  }
+  return {...map,topics};
 }
 export function withBranchOption<K extends keyof MindStructureOptions>(map:MindMap,id:Id,key:K,value:MindStructureOptions[K]):MindMap|undefined{
   const topic=Object.hasOwn(map.topics,id)?map.topics[id]:undefined;
@@ -529,7 +542,7 @@ export function planTopicDeletion(map:MindMap,topicId:Id) {
     delete topics[id];
   }
   prunePredecessors(topics);
-  const next=keepBranchColors(map,{...map,topics:parentId===map.rootId?stabilizeRootSides(map,topics):topics});
+  const next=keepBranchColors(map,{...map,topics:stabilizeRootSides(map,topics,undefined,parentId)});
   return {map:pruneMindSummaries(map,next,summaryAnchor),parentId,removedIds};
 }
 /** A legal drop already at its destination returns the original map. */
@@ -554,6 +567,9 @@ export function planTopicMoves(map:MindMap,ids:readonly Id[],drop:TopicDrop,pres
     const parent=index.get(id);if(!parent)return;
     oldParents.add(parent);
   }
+  if(ids.length>1)for(const parent of oldParents){
+    for(let id:Id|undefined=parent;id;id=index.get(id))if(moved.has(id))return;
+  }
   const nextParentId = drop.place==="child"?drop.target:index.get(drop.target);
   if(!nextParentId)return;
   for(let cursor:Id|undefined=nextParentId;cursor;cursor=index.get(cursor))if(moved.has(cursor))return;
@@ -566,17 +582,20 @@ export function planTopicMoves(map:MindMap,ids:readonly Id[],drop:TopicDrop,pres
   }
   nextKids.splice(slot,0,...ids);
   const sameOrder=nextKids.length===parent.childIds.length&&nextKids.every((child,i)=>child===parent.childIds[i]);
-  function sideOf(topic:Topic):Topic["side"]{
-    if(nextParentId!==map.rootId)return;
-    if(preserveSides)return sameOrder?topic.side:topic.side??topSide(map,topic.id);
-    if(drop.side)return drop.side;
+  const layout=rootLayout(map,nextParentId);
+  const sideOf=(topic:Topic):Topic["side"]=>{
+    if(nextParentId!==map.rootId&&layout!=="balanced")return;
     const staysAtRoot=index.get(topic.id)===nextParentId;
-    if(staysAtRoot&&!isDirectionalMindLayout(map.layout))return sameOrder?topic.side:topSide(map,topic.id);
-    return drop.place==="child"?(staysAtRoot?topic.side:undefined):topSide(map,drop.target);
-  }
-  const nextParent={...parent,childIds:nextKids,...(drop.place==="child"?{collapsed:false}:{})};
+    if(preserveSides&&staysAtRoot)return sameOrder?topic.side:topic.side??childSide(map,nextParentId,topic.id,parent.childIds.indexOf(topic.id));
+    if(drop.side)return drop.side;
+    if(staysAtRoot&&!isDirectionalMindLayout(layout))return sameOrder?topic.side:topSide(map,topic.id);
+    if(drop.place!=="child")return childSide(map,nextParentId,drop.target,parent.childIds.indexOf(drop.target));
+    return staysAtRoot?topic.side:undefined;
+  };
   if(oldParents.size===1&&oldParents.has(nextParentId)&&sameOrder&&
-    nextParent.collapsed===parent.collapsed&&ids.every(id=>sideOf(map.topics[id])===map.topics[id].side))return map;
+    (drop.place!=="child"||!parent.collapsed)&&ids.every(id=>sideOf(map.topics[id])===map.topics[id].side))return map;
+  const parents=new Set([...oldParents,nextParentId]);
+  const nextParent={...map.topics[nextParentId],childIds:nextKids,...(drop.place==="child"?{collapsed:false}:{})};
   const topics={...map.topics,[nextParentId]:nextParent};
   for(const id of oldParents){
     if(id===nextParentId)continue;
@@ -588,7 +607,7 @@ export function planTopicMoves(map:MindMap,ids:readonly Id[],drop:TopicDrop,pres
     const {side:_oldSide,...withoutSide}=topic;
     topics[id]=side?{...withoutSide,side}:withoutSide;
   }
-  if(oldParents.has(map.rootId)||nextParentId===map.rootId)stabilizeRootSides(map,topics,moved);
+  for(const id of parents)stabilizeRootSides(map,topics,moved,id);
   return keepBranchColors(map,{...map,topics});
 }
 export function dropPlan(map:MindMap,id:Id,drop:TopicDrop):MindMap|undefined{
@@ -599,12 +618,28 @@ export function moveTopic(editor:EditorSession,ref:TopicRef,drop:TopicDrop):bool
   const map=getMap(editor,ref.mapId),next=map&&dropPlan(map,ref.topicId,drop);
   return next?editMap(editor,next,"调整脑图层级或顺序"):false;
 }
-export function reorderTopic(editor:EditorSession,ref:TopicRef,delta:-1|1):boolean{
+/** The outline owns stored order. Canvas moves follow the visible side,
+ * date group and direction of the selected sibling. */
+export function canvasSiblings(map:MindMap,id:Id){
+  const parent=parentIndex(map).get(id);
+  if(!parent)return [];
+  const peers=map.topics[parent].childIds;
+  if(rootLayout(map,parent)==="balanced"){
+    const side=childSide(map,parent,id,peers.indexOf(id));
+    return peers.filter((peer,i)=>childSide(map,parent,peer,i)===side);
+  }
+  if(canvasOrder(map,id).reverse)return [...peers].reverse();
+  return timelineSiblings(map,id)??peers;
+}
+export function reorderTopic(editor:EditorSession,ref:TopicRef,delta:-1|1,outline=false):boolean{
   const map=getMap(editor,ref.mapId);
   if(!map)return false;
-  const parent=map.topics[parentIndex(map).get(ref.topicId)??""];
+  const parent=parentIndex(map).get(ref.topicId);
   if(!parent)return false;
-  const position=parent.childIds.indexOf(ref.topicId),target=parent.childIds[position+delta];
+  const stored=map.topics[parent].childIds,peers=outline?stored:canvasSiblings(map,ref.topicId);
+  const target=peers[peers.indexOf(ref.topicId)+delta];
   if(!target)return false;
-  return moveTopic(editor,ref,{target,place:delta<0?"before":"after",side:topSide(map,ref.topicId)});
+  const place=stored.indexOf(target)<stored.indexOf(ref.topicId)?"before":"after";
+  const next=planTopicMoves(map,[ref.topicId],{target,place},true);
+  return !!next&&next!==map&&editMap(editor,next,"调整脑图层级或顺序");
 }

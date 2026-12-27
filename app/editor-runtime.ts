@@ -13,7 +13,6 @@ import {canvasClipboardContents,clipboardAnimation,readCanvasClipboard,readClipb
 import type {CanvasClipboardData,ClipboardContents} from "../platform/canvas-clipboard.ts";
 import { allocateId } from "../core/id.ts";
 import {scheduleRows} from "../features/mindmap-schedule.ts";
-import {MAX_MIND_DIMENSION_TITLE,validDimensionTitle} from "../core/mind-structure.ts";
 import {cellAt,cellRange,createTable,type CellAddress} from "../features/table.ts";
 import {isComponent,isComponentOrGantt} from "../features/components.ts";
 import {ganttProperties,GanttSelection,taskProperties} from "./gantt-properties.ts";
@@ -72,7 +71,9 @@ import { arrangeSelection, canArrange, isArrangeCommand } from "../features/arra
 import {alignDesktopTopics,desktopMenuSections,geometryArrangeGroups,layerArrangeGroup} from "./desktop-menus.ts";
 import {menuBranch,menuGroups,selectionMenu} from "./context-menu.ts";
 import type {ArrangeMenuCommand,DesktopMenuCommand,DesktopMenuKind} from "./desktop-menus.ts";
-import { isDirectionalMindLayout,objectById } from "../core/document.ts";
+import { DEFAULT_MIND_LAYOUT,MIND_LAYOUTS,objectById } from "../core/document.ts";
+import {mindExample} from "./mind-examples.ts";
+import {localToday} from "../features/gantt-chart.ts";
 import type { ChangeSet } from "../core/history.ts";
 import type { BoardDocument,BoardObject,Connector,Id,ImageObject,MindMap,ShapeObject,TextObject } from "../core/document.ts";
 import {SmoothZoom} from "./smooth-zoom.ts";
@@ -113,7 +114,7 @@ import {calendarHoliday} from "../features/calendar-holidays.ts";
 import {gridTarget} from "../scene/canvas-grid.ts";
 import {sectionProperties} from "./section-properties.ts";
 import type {MovePlan} from "../session/transform.ts";
-import {mindLayoutAdjustments,mindProperties} from "./topic-properties.ts";
+import {liteMindLayoutControls,mindProperties} from "./topic-properties.ts";
 import {overlapsArea,placeTopicQuickAdd,topicQuickAddAreas} from "./topic-quick-add.ts";
 import {connectionMenus} from "./connector-options.ts";
 import {connectorProperties} from "./connector-properties.ts";
@@ -125,8 +126,11 @@ import {PointerFeedback,hitOutline,type HoverOutline} from "../renderers/canvas2
 import {textFrame} from "../features/plain-text.ts";
 import type { DrawGroup,MarqueeRule,SceneHit } from "../scene/board.ts";
 import {buildScene,groupBounds,projectGeometry} from "../scene/board.ts";
-import {hitMatrix} from "../scene/matrix-picks.ts";
-import type {MatrixTarget} from "../scene/matrix-picks.ts";
+import {hitTreeTable,treeTableTarget,type TreeTableTarget} from "../scene/tree-table-picks.ts";
+import {openTreeTableEdit} from "./tree-table-edit.ts";
+import {MAX_MIND_TABLE_COLUMNS} from "../core/mind-structure.ts";
+import {changeTreeTableColumn} from "../features/mindmap-table-data.ts";
+import {changeTopicLevel,levelDrop} from "../features/mindmap-levels.ts";
 import {pickTimeline} from "../scene/timeline-picks.ts";
 import {TimelineFeedback,timelineCursor} from "./timeline-feedback.ts";
 import type {TimelineTarget} from "../scene/timeline-picks.ts";
@@ -213,8 +217,8 @@ import { addWaypoint, createFlowNode, deleteBoardSelection, deleteFlowSelection,
 import { MindMapInput } from "../features/mindmap-input.ts";
 import { deleteTopic,finishSchedule,finishTimelineDraft,finishTopicDraft,foldTopic,getMap,importTopicOutline,importTopicRows,newMindDraft,parentIndex,parseTopicOutline,reorderTopic,setTopicCompletion,topicDraft,withTopicInput } from "../features/mindmap.ts";
 import type { TopicDraft,TopicRelation,TopicRef } from "../features/mindmap.ts";
-import {commitMindTableChange,matrixCellDraft,withBranchOption,withMindStructureOption,withBranchLayout,withMindStyle} from "../features/mindmap.ts";
-import {renameMatrixRowAt} from "../features/mindmap-table-data.ts";
+import {recoverLegacyMatrixDraft} from "../features/mindmap-legacy-draft.ts";
+import {timelineDraft,withBranchOption,withMindStructureOption,withBranchLayout,withMindStyle} from "../features/mindmap.ts";
 import {convertMarkdownToMindMap,convertMindMapToMarkdown} from "../features/mindmap-conversion.ts";
 import {mindMapMarkdown} from "../features/mindmap-markdown.ts";
 import {topicCompletionAction} from "../features/mindmap-completion.ts";
@@ -223,7 +227,7 @@ import type {ElementNoteRef} from "../features/element-notes.ts";
 import {boardNoteEntries,noteEntry,noteToolState} from "./element-note-view.ts";
 import type {NoteAction} from "./element-note-view.ts";
 import {ElementNoteBubbles,noteAnchor,noteEditorPosition,noteOverlapsMindBranches} from "./element-note-bubbles.ts";
-import { layoutGroups,layoutMap,topicBox,topicStructureView,topicTier } from "../features/mindmap-layout.ts";
+import { hitTopicFold,layoutGroups,layoutMap,topicBox,topicStructureView,topicTier } from "../features/mindmap-layout.ts";
 import { demo,demoTitle } from "./demo.ts";
 import {createBookSwapPractice,practiceParent,welcomeHiddenKey,welcomeSeen,welcomeSeenKey} from "./book-swap-practice.ts";
 import { attachBridge, watchInspector } from "./cli-bridge.ts";
@@ -324,13 +328,14 @@ const noteEditor=required("element-note-editor");
 const desktopFileCenter=root.querySelector<HTMLDialogElement>("#desktop-file-center");
 const mindPanel=required("mind-quick-panel"),mindPanelFields=required("mind-panel-fields");
 const quickAddGroup=required("topic-quick-add");
-const quickAddRelations=["child","sibling-before","sibling"] as const;
+const quickAddRelations=["child","child-left","sibling-before","sibling"] as const;
 const quickAddButtons={
   child:required<HTMLButtonElement>("topic-quick-child"),
+  "child-left":required<HTMLButtonElement>("topic-quick-child-left"),
   "sibling-before":required<HTMLButtonElement>("topic-quick-sibling-before"),
   sibling:required<HTMLButtonElement>("topic-quick-sibling"),
 };
-let quickAddTarget:TopicRef|undefined;
+let quickAddTarget:(TopicRef&{directed?:boolean})|undefined;
 const ganttDialog=required<HTMLDialogElement>("mind-gantt-dialog");
 const timelineDialog=required<HTMLDialogElement>("mind-timeline-dialog");
 const compactMindPanel=window.matchMedia("(max-width: 880px)");
@@ -440,7 +445,9 @@ updateProjectHeading();
 const currentBoardTitle=()=>ui.control("project-title").read().caption||editor.doc.id;
 const flow = new FlowInput(editor,targetAt,flowCandidates,id=>motion.topics.liveRows(id));
 let menuDrop:ConnectionDrop|undefined;
-const mind = new MindMapInput(editor,targetAt,startTopic,topicAppearanceMap,id=>motion.topics.liveRows(id));
+const mind = new MindMapInput(editor,targetAt,placeMindMap,topicAppearanceMap,id=>motion.topics.liveRows(id));
+let creationLayout:typeof MIND_LAYOUTS[number]=DEFAULT_MIND_LAYOUT,useMindExample=false;
+const creationMenu=required("mind-create-menu");
 editor.onMarqueeCommit=()=>mind.reset();
 const ink=new InkInput();
 listen(window,"storage",event=>{
@@ -482,6 +489,10 @@ let textPointer:{ id:number; type:string; start:Point; current:Point; moved?:boo
 type NoteDrag={item:CalendarObject;day:string;index:number;key?:string;dragging:boolean;target?:string};
 type CellDrag={id:Id;anchor:CellAddress;dragging:boolean};
 let nodeTap:{id:number;start:Point;note?:NoteDrag;cells?:CellDrag;fixed?:boolean;beginDrag?:()=>void;finish:(release:PointerEvent)=>void}|undefined;
+let expandedBadge:{at:Point;time:number}|undefined;
+function repeatBadgeTap(p:Point,time:number){
+  return expandedBadge&&time-expandedBadge.time<500&&Math.hypot(p.x-expandedBadge.at.x,p.y-expandedBadge.at.y)<5;
+}
 let vault=new AssetVault();
 const pictureGrips=createPictureGrips({viewport,canvas,signal:lifetime.signal,source:id=>{
   const src=vault.get(id);
@@ -931,7 +942,7 @@ const topicTree=treeHost&&new TopicTree(treeHost,model=>present(()=>ui.topics.se
   shortcuts,
   choose:chooseTreeTopic,
   history:redo=>{if(!lockControlsBusy())changeHistory(redo);},
-  reorder:(ref,delta)=>{if(!lockControlsBusy()&&mind.selected?.mapId===ref.mapId&&mind.selected.topicId===ref.topicId)reorderTopic(editor,ref,delta);},
+  reorder:(ref,delta)=>{if(!lockControlsBusy()&&mind.selected?.mapId===ref.mapId&&mind.selected.topicId===ref.topicId)reorderTopic(editor,ref,delta,true);},
   edit:(ref,action)=>{if(chooseTreeTopic(ref))requestTopic(action==="rename"?undefined:action,true,true);},
   search:()=>searchInput?.focus({preventScroll:true}),
   clear:()=>{clearLayerInput();applyLayerSearch("");},
@@ -1494,6 +1505,18 @@ function updateSelectionControls(change?:ChangeSet) {
   }
   outlinePropertiesPending=false;
   mountedEditingTarget=target;
+  // Rebuilding a layout must not send the next arrow or Enter to the canvas
+  // while the user is still choosing a structure with the keyboard.
+  const previousControl=document.activeElement;
+  if(previousControl?.closest(".mind-style")&&previousControl.matches("input[type=radio],select,button")){
+    const owner=editor.selection,chosen=previousControl instanceof HTMLSelectElement?previousControl.name:"";
+    queueMicrotask(()=>{
+      if(previousControl.isConnected||document.activeElement!==document.body||textOverlay.active||outlineEditor.active)return;
+      const replacement=chosen&&owner===editor.selection&&root.querySelector<HTMLSelectElement>('.mind-style select[name="'+CSS.escape(chosen)+'"]');
+      if(replacement&&replacement.getClientRects().length)replacement.focus({preventScroll:true});
+      else canvas.focus({preventScroll:true});
+    });
+  }
   creation.syncSelection();
   releaseProperties();resetPropertyPanel(editor);
   mindPanel.removeAttribute("data-day");
@@ -1537,12 +1560,12 @@ function updateSelectionControls(change?:ChangeSet) {
   // selection. Keep the image controls, which also own aspect-ratio behavior.
   if(lite()&&item?.kind!=="image"&&!isWeb(item)){
     if(!textOverlay.active&&item&&!editor.selectionLocked&&!professionalObject(item)){
-      if(item.kind==="mindmap"&&isDirectionalMindLayout(item.layout)){
+      if(item.kind==="mindmap"){
         const form=node("form",undefined,"mind-style");
         const live=liveProperties(editor,form,()=>enabled()&&!mindDraft);
         auxiliaryProperties.push(live.dispose);
         inside.append(form);
-        mindLayoutAdjustments(editor,item,live,form);
+        liteMindLayoutControls(editor,item,live,form,revealMindLayout);
         add("mind-density",tr("整图布局"),form);
       }else if(item.kind==="shape"&&!isCard(item)){
         shortcut("edit",tr("编辑文字"),()=>startFlowLabel(editor.doc.objects[item.id] as ShapeObject));
@@ -1781,11 +1804,7 @@ function updateSelectionControls(change?:ChangeSet) {
           picture:(parent,ref)=>pictureActions(parent,inside,{kind:"topic",id:ref.mapId,topicId:ref.topicId}),
           focus:enterMind,rename:ref=>{enterMind(ref);requestTopic();},remove:deleteFocusedTopic,pasteOutline:openMindOutline,complete:changeTopicCompletion,
           add:(ref,relation)=>{enterMind(ref);requestTopic(relation);},
-          reveal:ref=>{
-            if(outlineEditor.active)return;
-            const map=getMap(editor,ref.mapId),topic=map&&topicBox(map,ref.topicId);
-            if(topic)keepTopicVisible(topic.box);
-          },
+          reveal:revealMindTopic,revealLayout:revealMindLayout,
           copyMarkdown:ref=>void copyAsMarkdown(ref.mapId,ref.topicId),toMarkdown:id=>convertMarkdownObject(id,"markdown"),
           selectMap:ref=>{
             exitMind();editor.select(ref.mapId);
@@ -2253,16 +2272,19 @@ function updateChrome() {
   ui.patch("shape-palette",{hidden:!choosingShape});
   for(const kind of shapeModes)setPressed("shape-"+kind,flow.mode===kind);
   setPressed("tool-mind",mind.armed||!desktop&&mind.active);
-  const focused=mind.selected,layoutRef=focused??gridOwner(),map=layoutRef&&getMap(editor,layoutRef.mapId);
+  const focused=mind.selected,layoutRef=mind.armed?undefined:focused??gridOwner(),map=layoutRef&&getMap(editor,layoutRef.mapId);
   const topic=map&&focused?map.topics[focused.topicId]:undefined;
   const scope=map&&layoutRef?topicStructureView(map,layoutRef.topicId):undefined;
-  const grid=scope?.layout==="grid"&&(!desktop||!focused||scope.rootId===focused.topicId&&scope.rootId!==map?.rootId);
+  const grid=scope?.layout==="grid"&&!lite();
   const timeline=scope?.layout==="timeline";
   const summaryTools=summaries.tools(editor.tool==="select"&&!mind.armed&&!inkArmed&&!textArmed&&!paths.mode&&!stickers.armed&&
     !flow.mode&&!textOverlay.active&&!reopening&&!outlineEditor.active&&!taskLinks.pick.active,focused);
   const mindDock=editor.tool==="select"&&!inkArmed&&!textArmed&&!paths.mode&&!stickers.armed&&(!flow.mode||flow.mode==="connect")&&
     (mindSelection&&!selectionToolsPaused&&(!desktop||mind.active||grid||lite()&&formatBar.hasTools)||mind.armed);
   ui.patch("mind-tools",{hidden:!mindDock&&!summaryTools});
+  ui.patch("mind-create-layout",{hidden:!mind.armed,value:creationLayout});
+  ui.patch("mind-example-control",{hidden:!mind.armed});
+  if(!mind.armed)hidePopup(creationMenu);
   if(desktop){
     ui.patch("mind-outline",{hidden:!mind.armed});
     ui.patch("mind-import-file",{hidden:!mind.armed});
@@ -2270,12 +2292,14 @@ function updateChrome() {
     ui.patch("mind-outline",{hidden:summaries.active||lite()});
     ui.patch("mind-import-file",{hidden:summaries.active||lite()});
   }
-  ui.patch("mind-format-tools",{hidden:textOverlay.active||!mindSelection});
+  ui.patch("mind-format-tools",{hidden:mind.armed||textOverlay.active||!mindSelection});
   ui.patch("mind-done",{hidden:!mind.active&&!mind.armed});
   for(const id of ["mind-child","mind-edit"])ui.patch(id,{hidden:!topic});
   ui.patch("mind-sibling",{hidden:!topic||topic.id===map?.rootId});
+  ui.patch("mind-add-column",{hidden:scope?.layout!=="tree-table"||!focused,disabled:textOverlay.active||
+    !!scope&&(scope.topics[scope.rootId].structureData?.columns?.length??0)>=MAX_MIND_TABLE_COLUMNS});
   // A nested grid can belong to an ancestor branch that the current panel cannot edit.
-  ui.patch("mind-grid-column-control",{hidden:!grid,"data-in-panel":grid&&(scope.rootId===map?.rootId||scope.rootId===topic?.id)?"":undefined});
+  ui.patch("mind-grid-column-control",{hidden:!grid});
   ui.patch("mind-grid-columns",{value:String(scope?.structureOptions?.gridColumns??""),disabled:textOverlay.active});
   ui.patch("mind-add-time",{hidden:!timeline});
   ui.patch("mind-schedule",{hidden:!timeline});
@@ -2307,9 +2331,9 @@ function updateChrome() {
       (ink.erasing||inkTools.eraser?chromeText.erase+keyHint("cancel",chromeText.cancel):
       inkTools.tipHint?ui.inkPressure.read().mode==="fixed"?tr("笔压固定，保留笔尖形状"):inkTools.tipHint:
       ui.inkPressure.read().mode==="fixed"?chromeText.fixedWidth:chromeText.pressure)+chromeText.middlePan+(fingerInk?chromeText.finger:chromeText.touch)):
-    mind.armed?chromeText.placeMap:
-    scope?.layout==="matrix"?chromeText.matrix+keyHint("mind-edit",chromeText.editTopic):
+    mind.armed?useMindExample?tr("点画布放置可编辑的示例脑图"):lite()?tr("点画布放置脑图，可先选择排列方式"):chromeText.placeMap:
     timeline?chromeText.timeline:
+    scope?.layout==="tree-table"?tr("新增数据列后，点表头改名，点单元格填写内容"):
     mind.active&&topic?.id===map?.rootId?chromeText.root:
     grid?chromeText.grid:
     mind.active?chromeText.topic:
@@ -2440,6 +2464,16 @@ cleanups.push(editor.listen((change,origin)=>{
   timers?.sync(change);
   webPages.sync(change&&(origin==="undo"||origin==="redo")?[...change.added,...change.updated]:undefined);
   if(previousDoc!==editor.doc){
+    if((origin==="undo"||origin==="redo")&&editor.selection){
+      const before=previousDoc.objects[editor.selection],after=getMap(editor,editor.selection),ref=mind.selected;
+      if(before?.kind==="mindmap"&&after&&before!==after&&
+        (before.layout!==after.layout||before.structureOptions!==after.structureOptions||before.fishboneDirection!==after.fishboneDirection||
+         ref&&before.topics[ref.topicId]?.branchStructure!==after.topics[ref.topicId]?.branchStructure)){
+        revealMindLayout(ref&&ref.mapId===after.id&&after.topics[ref.topicId]?ref:{mapId:after.id,topicId:after.rootId});
+      }else if(before?.kind==="mindmap"&&after&&ref?.mapId===after.id&&before.topics[ref.topicId]?.side!==after.topics[ref.topicId]?.side){
+        avoidMindControls(ref);
+      }
+    }
     taskLinks.index.changed(previousDoc,editor.doc,change);
     // Empty sticky notes are already visible before the first keystroke stores them.
     const firstInput=textOverlay.card&&change?.added.includes(textOverlay.card.item.id);
@@ -3240,9 +3274,18 @@ function placeTopicQuickAdds(){
         if(occupied.some(box=>overlapsArea(area,box)))return true;
         const region={min:screenToWorld({x:area.left,y:area.top},camera),max:screenToWorld({x:area.right,y:area.bottom},camera)};
         return marqueeHit(projector.query(region,scenePatch),region,new Map()).length>0;
-      });
+      },row.parent?topicStructureView(map,row.parent):undefined);
+    const labels={top:tr("在上方添加同级主题"),bottom:tr("在下方添加同级主题"),
+      left:tr("在左侧添加同级主题"),right:tr("在右侧添加同级主题")};
+    function label(id:string,title:string){ui.patch(id,{title,"aria-label":title});}
+    const undated=areas.orderLabel==="undated";
+    if(areas.beforeEdge)label("topic-quick-sibling-before",undated?tr("在大纲前面添加同级主题（未排期）"):
+      areas.orderLabel?tr("在前面添加同级主题"):labels[areas.beforeEdge]);
+    if(areas.afterEdge)label("topic-quick-sibling",undated?tr("在大纲后面添加同级主题（未排期）"):
+      areas.orderLabel?tr("在后面添加同级主题"):labels[areas.afterEdge]);
+    label("topic-quick-child",areas.directed?tr("在右侧添加子主题"):tr("添加子主题"));
   }
-  quickAddTarget=quickAddRelations.some(relation=>areas[relation])?ref:undefined;
+  quickAddTarget=ref&&quickAddRelations.some(relation=>areas[relation])?{...ref,directed:areas.directed}:undefined;
   quickAddGroup.hidden=!quickAddTarget;
   for(const relation of quickAddRelations)placeTopicQuickAdd(quickAddButtons[relation],areas[relation]);
 }
@@ -3698,9 +3741,10 @@ function fileScrollAt(screen:Point){
   if(hit&&editor.groupAt(hit.group.id))return;
   return filesOnCanvas.hit(hit?.group,point);
 }
-function matrixAt(screen:Point,touch=false){
-  const {near,point,hit}=pickArea(screen,touch),target=hitMatrix(near,point,hit);
-  if(target&&!editor.groupAt(target.mapId)&&!editor.isLocked(target.mapId)&&!editor.isHidden(target.mapId))return target;
+function mindTableAt(screen:Point,touch=false){
+  const {near,point,hit}=pickArea(screen,touch);
+  const target=hitTreeTable(near,point,hit);
+  if(target&&editor.isInEditingScope(target.mapId)&&!editor.groupAt(target.mapId)&&!editor.isLocked(target.mapId)&&!editor.isHidden(target.mapId))return target;
 }
 function timelineAt(screen:Point,touch=false){
   const {near,point,tolerance,hit}=pickArea(screen,touch);
@@ -4090,15 +4134,18 @@ function startCanvasPointer(event:PointerEvent,finishedText:boolean){
     captureCanvas(event);return;
   }
   const sameTopic=topic&&mind.selected?.mapId===topic.mapId&&mind.selected.topicId===topic.topicId;
-  const datePick=renameOnTap&&!mind.armed&&!flow.mode&&!handle?timelineAt(p,touch):undefined;
+  const foldMap=renameOnTap&&topic&&!topic.columnId&&!flow.mode&&!handle&&!multiSelect?getMap(editor,topic.mapId):undefined;
+  const foldTarget=foldMap&&topic&&hitTopicFold(mind.displayMap(foldMap),topic.topicId,screenToWorld(p,editor.camera),motion.topics.liveRows(foldMap.id))?topic:undefined;
+  const repeating=renameOnTap&&repeatBadgeTap(p,event.timeStamp);
+  const datePick=renameOnTap&&!mind.armed&&!flow.mode&&!handle&&!foldTarget?timelineAt(p,touch):undefined;
   const dateTarget=datePick?.target;
-  const matrixTarget=renameOnTap&&!mind.armed&&!flow.mode&&!handle&&!dateTarget?matrixAt(p,touch):undefined;
-  if(!lite()&&renameOnTap&&!handle&&!mind.armed&&!flow.mode&&!dateTarget&&!matrixTarget&&editor.selectedIds.length<=1){
+  const cellTarget=renameOnTap&&!mind.armed&&!flow.mode&&!handle&&!dateTarget?mindTableAt(p,touch):undefined;
+  if(!lite()&&renameOnTap&&!handle&&!mind.armed&&!flow.mode&&!dateTarget&&!cellTarget&&!foldTarget&&!repeating&&editor.selectedIds.length<=1){
     const id=topic?.mapId??targetAt(p,touch),o=id&&editor.doc.objects[id];
     if(topic)taskLinks.arm(event,p,{id:topic.mapId,key:topic.topicId});
     else if(o&&o.kind==="shape")taskLinks.arm(event,p,{id:o.id,key:flowKey});
   }
-  const matrixSource=matrixTarget&&getMap(editor,matrixTarget.mapId);
+  const cellSource=cellTarget&&getMap(editor,cellTarget.mapId);
   const generation=editor.generation;
   const timelineTap=dateTarget?{id:event.pointerId,start:p,finish:()=>{
     if(generation===editor.generation)openTimelineEditor(dateTarget);
@@ -4114,9 +4161,19 @@ function startCanvasPointer(event:PointerEvent,finishedText:boolean){
     const expected=editor.generation;
     nodeTap={id:event.pointerId,start:p,finish:()=>{if(expected===editor.generation)attachment.run(attachment.id);}};
     editor.down(event.pointerId,event.pointerType,p,attachment.id,false);
-  }else if(matrixTarget&&matrixSource){
+  }else if(foldTarget&&foldMap||repeating){
+    nodeTap={id:event.pointerId,start:p,fixed:true,finish:release=>{
+      if(repeating||!foldTarget||!foldMap||generation!==editor.generation||getMap(editor,foldMap.id)!==foldMap||
+        editor.isLocked(foldMap.id)||editor.isHidden(foldMap.id))return;
+      expandedBadge={at:p,time:release.timeStamp};
+      enterMind(foldTarget);
+      if(foldTopic(editor,foldTarget))revealMindTopic(foldTarget);
+    }};
+    editor.down(event.pointerId,event.pointerType,p,undefined,false);
+  }else if(cellTarget&&cellSource){
     nodeTap={id:event.pointerId,start:p,finish:()=>{
-      if(getMap(editor,matrixTarget.mapId)===matrixSource)startMatrixEdit(matrixTarget);
+      if(generation!==editor.generation||getMap(editor,cellTarget.mapId)!==cellSource)return;
+      startTreeTableEdit(cellTarget);
     }};
     editor.down(event.pointerId,event.pointerType,p,undefined,false);
   }else if(dateTarget&&datePick?.grip&&(!touch||mind.selected?.mapId===dateTarget.mapId)&&
@@ -4241,7 +4298,7 @@ function startCanvasPointer(event:PointerEvent,finishedText:boolean){
     }
     editor.down(event.pointerId,event.pointerType,p,hit,space||event.button===1,event.shiftKey&&!extendTable);
   }
-  if(plainTap&&!handle&&!flow.working&&!mind.armed&&!multiSelect&&!matrixTarget&&!dateTarget){
+  if(plainTap&&!handle&&!flow.working&&!mind.armed&&!multiSelect&&!foldTarget&&!cellTarget&&!dateTarget){
     const photo=pictureHit(p);
     if(photo)nodeTap={id:event.pointerId,start:p,finish:()=>{
       if(generation===editor.generation&&editablePictureTarget(editor,photo)){
@@ -4370,7 +4427,7 @@ function moveOnCanvas(event:PointerEvent,p:Point,bounds:DOMRect){
       canvas.style.cursor=handle?handleCursor(handle):flow.mode||flow.overButton?"crosshair":link||canEdit&&fileScrollAt(p)?.track?"pointer":
         timeline&&map?timelineFeedback.track(timeline,map,p,editor.camera):
         summaryHit?.summary?(summaryHit.summary.part==="title"?"grab":"pointer"):
-        preview||action||timerAction!==undefined?"pointer":canEdit&&matrixAt(p)?"text":chartPointer??"default";
+        preview||action||timerAction!==undefined?"pointer":canEdit&&mindTableAt(p)?"text":chartPointer??"default";
     }
   }
   requestPointerFeedback();
@@ -4551,6 +4608,7 @@ listen(canvas,"dblclick",event=>{
   if(timelineDialog.open||textOverlay.active||textArmed||mind.armed||(flow.mode&&flow.mode!=="connect")||flow.working||editor.tool==="hand")return;
   const b=canvas.getBoundingClientRect();
   const point={x:event.clientX-b.left,y:event.clientY-b.top};
+  if(repeatBadgeTap(point,event.timeStamp)){event.preventDefault();return;}
   const {outside,hit}=pickArea(point,false);
   if(summaries.picking||hit?.summary){
     event.preventDefault();
@@ -4581,17 +4639,11 @@ listen(canvas,"dblclick",event=>{
       const link=text&&obsidian.inlineTarget(text);
       if(link){event.preventDefault();obsidian.follow(link);return;}
     }
-    event.preventDefault();enterMind(topic);
+    event.preventDefault();
     if(topic.columnId){
-      if(!openMindPanel()){
-        placeOverlay();
-        formatBar.openObjectSection("structure");
-      }
-      desktopProperties?.show("structure");
-      const section=mindPanelFields.querySelector<HTMLDetailsElement>('details[data-section="structure"]');
-      if(section)section.open=true;
-      (section??propertyHost).querySelector<HTMLTextAreaElement>(`textarea[name="${CSS.escape("treeValue-"+topic.columnId)}"]`)?.focus();
-    }else requestTopic();
+      const target=mindTableAt(point);
+      if(target)startTreeTableEdit(target);
+    }else{enterMind(topic);requestTopic();}
     return;
   }
   const item=editor.doc.objects[member??""];
@@ -5001,6 +5053,12 @@ function openTopicMenu(ref:TopicRef,client:Point,anchor:"pointer"|"control"="poi
       {key:"select-map",label:tr("选择整图"),hidden:!desktop,run:runOnTopic(()=>{exitMind();editor.select(ref.mapId);refreshMind();})},
       {key:"child-topic",label:tr("新增子主题"),shortcut:shortcutLabel("mind-child"),run:runOnTopic(()=>requestTopic("child"))},
       {key:"sibling-topic",label:tr("新增同级主题"),hidden:root,shortcut:shortcutLabel("mind-sibling"),run:runOnTopic(()=>requestTopic("sibling"))},
+      {key:"topic-parent",label:tr("返回上级主题"),hidden:root||copyRange,shortcut:shortcutLabel("mind-parent"),
+        run:runOnTopic(()=>focusAncestor(ref,false))},
+      {key:"topic-indent",label:tr("降级为子主题"),hidden:root||copyRange,disabled:!levelDrop(map,topic.id,true),
+        shortcut:shortcutLabel("outline-indent"),run:runOnTopic(()=>adjustTopicLevel(ref,true))},
+      {key:"topic-outdent",label:tr("提升一级"),hidden:root||copyRange,disabled:!levelDrop(map,topic.id,false),
+        shortcut:shortcutLabel("outline-outdent"),run:runOnTopic(()=>adjustTopicLevel(ref,false))},
       noteMenuItem({objectId:ref.mapId,topicId:ref.topicId},topic.note),
       {key:"task-link",label:tr("绑定任务…"),hidden:!!copyRange||!!editor.groupAt(map.id),run:runOnTopic(()=>taskLinks.inspector.overview({id:map.id,key:topic.id}))},
       {key:"completion",label:completion.label,hidden:desktop&&root,shortcut:shortcutLabel("mind-complete"),run:runOnTopic(()=>changeTopicCompletion(ref,completion.complete))},
@@ -5717,6 +5775,10 @@ function ignoreShortcut(target:EventTarget|null){
   return target instanceof Element&&(target===searchClear||Boolean(target.closest("input,textarea,select"))||
     (target as HTMLElement).isContentEditable);
 }
+function mindHistoryControl(target:EventTarget|null){
+  return target instanceof Element&&target.matches('button,select,input[type="radio"],input[type="range"]')&&
+    target.closest("#mind-quick-panel,#mind-tools,.mind-style")&&editor.selection&&getMap(editor,editor.selection);
+}
 function keyboardLayer(target:EventTarget|null):HTMLElement|undefined{
   const row=target instanceof Element?target.closest<HTMLElement>(".layer"):null;
   if(row?.dataset.id&&row.parentElement===layers&&layerRows.has(row.dataset.id)&&editor.isInEditingScope(row.dataset.id))return row;
@@ -5887,6 +5949,10 @@ listen(document,"keydown",event=>{
     typeIntoSelection();return;
   }
   if(event.isComposing||event.keyCode===229||event.getModifierState?.("AltGraph"))return;
+  if(!onCanvas&&mindHistoryControl(event.target)){
+    const entry=shortcuts().match(event);
+    if(entry==="undo"||entry==="redo"){event.preventDefault();changeHistory(entry==="redo");return;}
+  }
   if(!onCanvas&&event.target instanceof Element&&event.target.closest(".mc-widget")&&
     !event.target.matches('textarea,input:not([type=checkbox],[type=radio],[type=range],[type=color])')){
     const action=shortcuts().match(event);
@@ -6156,8 +6222,20 @@ listen(document,"keydown",event=>{
     return;
   }
   if(onCanvas&&!flow.working){
+    if(mind.selected&&(action==="outline-indent"||action==="outline-outdent"||action==="mind-parent"||action==="mind-root")){
+      event.preventDefault();
+      if(!panning&&!event.repeat&&!lockControlsBusy()){
+        if(action==="mind-parent"||action==="mind-root")focusAncestor(mind.selected,action==="mind-root");
+        else adjustTopicLevel(mind.selected,action==="outline-indent");
+      }
+      return;
+    }
     if(action==="mind-up"||action==="mind-down"){
-      if(!panning&&mind.selected){event.preventDefault();reorderTopic(editor,mind.selected,action==="mind-up"?-1:1);}
+      if(!panning&&mind.selected){
+        event.preventDefault();
+        const ref=mind.selected;
+        if(reorderTopic(editor,ref,action==="mind-up"?-1:1))revealMindTopic(ref);
+      }
       return;
     }
     if(action.startsWith("topic-")&&!action.startsWith("topic-align-")){
@@ -7125,6 +7203,47 @@ for(const strip of root.querySelectorAll<HTMLElement>(".tool-strip,[data-canvas-
   },{passive:false});
 }
 
+function creationMap(map:MindMap){
+  const blank={...map,layout:creationLayout};
+  return useMindExample?mindExample(blank,language()==="en",localToday()):blank;
+}
+function refreshMindCreation(){
+  const sample=newMindDraft(editor,{x:0,y:0},"preview-map","preview-root");
+  placement.setMindMap(creationMap({...sample.map,...editor.creationStyles.mindmap}));
+  ui.patch("mind-use-example",{checked:useMindExample});
+  ui.patch("mind-create-layout",{value:creationLayout});
+}
+function placeMindMap(draft:TopicDraft){
+  const map=creationMap(draft.map);
+  if(!useMindExample){startTopic({...draft,map});return;}
+  if(!editor.commitEdit({label:tr("新建脑图"),patches:[{op:"putObject",value:map}]},draft.generation,[map.id]))return;
+  const generation=editor.generation;
+  enterMind({mapId:map.id,topicId:map.rootId});
+  // The creation strip and the selected topic's tools occupy different rows.
+  // Use the latter once mounted, after the selection's own reveal callback.
+  requestAnimationFrame(()=>{
+    if(lifetime.signal.aborted||editor.busy||mind.pointer||textOverlay.active||outlineEditor.active||
+      mind.selected?.mapId!==map.id||mind.selected.topicId!==map.rootId||editor.generation!==generation)return;
+    updateScene();
+    const group=projector.group(map.id,scenePatch);
+    if(group)editor.setCamera(fitCanvas([group],canvasViewport(),undefined,editor.camera));
+  });
+}
+for(const layout of MIND_LAYOUTS)ui.on("mind-create-"+layout,"click",()=>{
+  if(!mind.armed)return;
+  creationLayout=layout;hidePopup(creationMenu);refreshMindCreation();
+  canvas.focus({preventScroll:true});invalidate();
+});
+ui.on("mind-use-example","change",event=>{
+  if(!mind.armed)return;
+  useMindExample=(event.target as HTMLInputElement).checked;
+  refreshMindCreation();updateChrome();invalidate();
+});
+for(const id of ["mind-create-layout","mind-use-example"])ui.on(id,"keydown",event=>{
+  if(event.key==="Escape"&&mind.armed&&!creationMenu.matches(openPopover)){
+    event.preventDefault();event.stopPropagation();armMind(false);canvas.focus({preventScroll:true});
+  }
+});
 ui.on("tool-mind","click",()=>armMind(!mind.armed));
 ui.on("mind-child","click",()=>requestTopic("child"));
 ui.on("mind-sibling","click",()=>requestTopic("sibling"));
@@ -7133,9 +7252,20 @@ for(const relation of quickAddRelations){
   ui.on(button.id,"click",()=>{
     const ref=quickTopicSelection();
     if(button.hidden||!ref||ref.mapId!==quickAddTarget?.mapId||ref.topicId!==quickAddTarget.topicId)return;
-    requestTopic(relation,false,false,ref);
+    const side=relation==="child-left"?"left":relation==="child"&&quickAddTarget.directed?"right":undefined;
+    requestTopic(relation==="child-left"?"child":relation,false,false,ref,side);
   });
 }
+ui.on("mind-add-column","click",()=>{
+  const ref=mind.selected,map=ref&&getMap(editor,ref.mapId);
+  if(!ref||!map||lockControlsBusy()||textOverlay.active||editor.isLocked(map.id)||editor.isHidden(map.id))return;
+  const {rootId,layout}=topicStructureView(map,ref.topicId);
+  if(layout!=="tree-table")return;
+  const next=changeTreeTableColumn(map,rootId,"add"),column=next.topics[rootId].structureData?.columns?.at(-1);
+  if(next===map||!column||!editor.commitEdit({label:tr("新增数据列"),patches:[{op:"putObject",value:next}]},editor.generation))return;
+  const target=treeTableTarget(next,{mapId:map.id,rootId,topicId:rootId,columnId:column.id,header:true});
+  if(target)startTreeTableEdit(target);
+});
 ui.on("mind-add-time","click",()=>{
   const ref=mind.selected,map=ref&&getMap(editor,ref.mapId);
   if(!ref||!map)return;
@@ -7154,14 +7284,18 @@ ui.on("mind-grid-columns","change",()=>{
   const ref=mind.selected??gridOwner(),map=ref&&getMap(editor,ref.mapId);
   if(!ref||!map||lockControlsBusy()||textOverlay.active||editor.isLocked(map.id)||editor.isHidden(map.id))return;
   const scope=topicStructureView(map,ref.topicId);
-  if(scope.layout!=="grid"||desktop&&mind.selected&&(scope.rootId===map.rootId||scope.rootId!==ref.topicId))return;
+  if(scope.layout!=="grid"||lite())return;
   const columns=mindGridColumns.value?Number(mindGridColumns.value):undefined;
   const next=scope.rootId===map.rootId?withMindStructureOption(map,"gridColumns",columns):
     withBranchOption(map,scope.rootId,"gridColumns",columns);
-  if(next&&next!==map)editor.commitEdit({label:"修改网格列数",patches:[{op:"putObject",value:next}]},editor.generation);
+  if(next&&next!==map&&editor.commitEdit({label:"修改网格列数",patches:[{op:"putObject",value:next}]},editor.generation))
+    revealMindLayout(ref);
 });
 ui.on("mind-outline","click",()=>openMindOutline(mind.selected));
-ui.on("mind-fold","click",()=>{if(mind.selected)foldTopic(editor,mind.selected);});
+ui.on("mind-fold","click",()=>{
+  const ref=mind.selected;
+  if(ref&&foldTopic(editor,ref))revealMindTopic(ref);
+});
 for(const event of ["pointerover","focusin","pointerout","focusout"] as const)listen(root,event,e=>{
   const trigger=e.target instanceof Element&&e.target.closest('#mind-summary-add,[data-menu-key="mind-summary-add"]');
   if(trigger&&!(e.relatedTarget instanceof Node&&trigger.contains(e.relatedTarget)))
@@ -7170,10 +7304,42 @@ for(const event of ["pointerover","focusin","pointerout","focusout"] as const)li
 ui.on("mind-done","click",()=>{exitMind();canvas.focus({preventScroll:true});});
 function refreshMind(){
   updateSelectionControls();updateChrome();invalidate();
+  if(mind.selected)avoidMindControls(mind.selected);
+}
+// Selection mounts extra tools and may open a side panel. Keep the topic
+// stationary unless one of those surfaces actually covers it.
+function avoidMindControls(ref:TopicRef){
+  if(android||outlineEditor.active||!desktop&&!compactProperties.matches)return;
+  requestAnimationFrame(()=>{
+    if(lifetime.signal.aborted||mind.selected?.mapId!==ref.mapId||mind.selected.topicId!==ref.topicId||
+      mind.pointer||editor.busy||textOverlay.active||outlineEditor.active)return;
+    const dock=required("mind-tools").getClientRects()[0];
+    const panel=mindPanel.getClientRects()[0];
+    const views=outlineEditor.root.getClientRects()[0];
+    if(!dock&&!panel&&!views)return;
+    const map=getMap(editor,ref.mapId),row=map&&topicBox(mind.displayMap(map),ref.topicId);
+    if(!row)return;
+    const rect=viewport.getBoundingClientRect(),bounds=boxBounds(row.box);
+    const a=worldToScreen(bounds.min,editor.camera),b=worldToScreen(bounds.max,editor.camera);
+    const box={left:rect.left+a.x,right:rect.left+b.x,top:rect.top+a.y,bottom:rect.top+b.y};
+    let x=0,y=0;
+    if(panel&&overlapsArea(box,panel)){
+      const room=box.right-box.left+24;
+      if(panel.left-rect.left>=room)x=panel.left-24-box.right;
+      else if(rect.right-panel.right>=room)x=panel.right+24-box.left;
+    }
+    for(const row of [views,dock]){
+      if(row&&overlapsArea({left:box.left+x,right:box.right+x,top:box.top+y,bottom:box.bottom+y},row))
+        y=row.bottom+8-box.top;
+    }
+    if(x||y)editor.pan({x,y});
+  });
 }
 function armMind(active:boolean){
   if(textOverlay.active)return;
-  if(active)stickers.dismiss();
+  if(active){
+    stickers.dismiss();formatBar.close();creationLayout=DEFAULT_MIND_LAYOUT;useMindExample=false;refreshMindCreation();
+  }
   setInkMode(false);
   armText(false);setFlowMode();editor.cancel();editor.setTool("select");
   mind.armCreate(active);dismissCanvasPanel();refreshMind();
@@ -7255,7 +7421,8 @@ listen(required("mind-outline-form"),"submit",event=>{
     ui.patch("mind-outline-status",{caption:tr("脑图已变化，请重新选择粘贴位置。")});return;
   }
   try{
-    const imported=importTopicOutline(editor,outlineText.value,screenToWorld({x:unobstructedCenter(),y:height/2},editor.camera),ref);
+    const imported=importTopicOutline(editor,outlineText.value,screenToWorld({x:unobstructedCenter(),y:height/2},editor.camera),ref,
+      mind.armed?creationLayout:undefined);
     if(!imported){ui.patch("mind-outline-status",{caption:tr("当前节点无法导入主题。")});return;}
     outlineDialog.close();
     if(!ref)fit();
@@ -7353,7 +7520,7 @@ listen(ganttDialog,"close",()=>{
 });
 function openTimelineEditor(target:TimelineTarget|TopicRef&{kind:"schedule"}){
   if(lockControlsBusy()||textOverlay.active||timelineDialog.open||editor.groupAt(target.mapId)||editor.isLocked(target.mapId)||editor.isHidden(target.mapId))return;
-  const draft=topicDraft(editor,target,target.kind==="add"?"child":undefined);
+  const draft=target.kind==="add"?topicDraft(editor,target,"child"):timelineDraft(editor,target);
   if(!draft)return;
   const {map,topicId}=draft,topic=map.topics[topicId],focused=mind.selected;
   if(target.kind!=="schedule")enterMind(target);
@@ -7383,7 +7550,7 @@ function openTimelineEditor(target:TimelineTarget|TopicRef&{kind:"schedule"}){
         endDate:target.kind==="add"?target.endDate:topic.endDate,close,
         save:(selected,date,endDate,text)=>{
           if(!current()||getMap(editor,map.id)!==draft.before)return false;
-          const entry=selected===topicId?draft:peers.some(item=>item.id===selected)&&topicDraft(editor,{mapId:map.id,topicId:selected});
+          const entry=selected===topicId?draft:peers.some(item=>item.id===selected)&&timelineDraft(editor,{mapId:map.id,topicId:selected});
           if(!entry||!finishTimelineDraft(editor,entry,date,text,endDate))return false;
           close();enterMind({mapId:map.id,topicId:selected});
           const updated=getMap(editor,map.id),row=updated&&topicBox(mind.displayMap(updated),selected);
@@ -7539,42 +7706,26 @@ ui.on("tool-element-notes","click",()=>{
   if(note)note.finish("save");
   else openElementNotes(ref);
 });
-function requestTopic(relation?:TopicRelation,rootRename=false,fromTree=false,focused=mind.selected){
+function requestTopic(relation?:TopicRelation,rootRename=false,fromTree=false,focused=mind.selected,side?:"left"|"right"){
   const map=focused&&getMap(editor,focused.mapId);
   if(!focused||!map||editor.busy||textOverlay.active||mind.pointer)return;
   if(relation==="sibling"&&focused.topicId===map.rootId){
     if(!rootRename)return;
     relation=undefined;
   }
-  const draft=topicDraft(editor,focused,relation);
+  const draft=topicDraft(editor,focused,relation,undefined,side);
   if(draft)startTopic(draft,fromTree);
 }
-function startMatrixEdit(target:MatrixTarget){
-  if(lockControlsBusy()||textOverlay.active||editor.isLocked(target.mapId)||editor.isHidden(target.mapId))return;
-  if(target.kind==="topic"){enterMind(target);requestTopic();return;}
-  const map=getMap(editor,target.mapId);
-  if(!map)return;
-  if(target.kind==="cell"){
-    const draft=matrixCellDraft(editor,target);
-    if(draft){enterMind({mapId:target.mapId,topicId:target.columnId});startTopic(draft);}
-    return;
-  }
-  const {rootId,rowSlot,box,title,fontSize}=target,generation=editor.generation;
-  enterMind({mapId:target.mapId,topicId:rootId});
-  keepTopicVisible(box);
-  const item:TextObject={...box,kind:"text",id:rootId,text:title,fontSize,align:"center",color:canvasThemes.light.ink,colorMode:"auto"};
-  textOverlay.show(item,(value,_follow,outside)=>{
-    if(value!==undefined&&value!==title&&generation===editor.generation&&getMap(editor,map.id)===map){
-      const heading=value.replace(/\s+/gu," ").trim();
-      if(validDimensionTitle(heading))commitMindTableChange(editor,renameMatrixRowAt(map,rootId,rowSlot,heading),"修改矩阵行标题");
-      else{savedHint=tr("请输入 1 到 80 个字符的行标题");updateStatus();}
-    }
-    if(!outside)canvas.focus({preventScroll:true});
-    updateChrome();invalidate();
-  },{kind:"cell",maxLength:MAX_MIND_DIMENSION_TITLE},true);
-  updateChrome();placeOverlay();invalidate();
+function startTreeTableEdit(target:TreeTableTarget){
+  if(lockControlsBusy()||textOverlay.active)return;
+  resetInspectorForCanvas();
+  openTreeTableEdit(editor,textOverlay,target,{
+    focus:enterMind,reveal:keepTopicVisible,restore:()=>canvas.focus({preventScroll:true}),
+    refresh:()=>{updateChrome();placeOverlay();invalidate();},
+    invalid:()=>{savedHint=tr("请输入 1 到 80 个字符的列标题");updateStatus();},
+  });
 }
-function startTopic(draft:TopicDraft,fromTree=false){
+function startTopic(draft:TopicDraft,fromTree=false,recovery?:DraftTarget){
   if(reopening||textOverlay.active||draft.generation!==editor.generation||editor.isLocked(draft.map.id))return;
   resetInspectorForCanvas();
   const frame=topicBox(mind.displayMap(draft.map,draft.topicId),draft.topicId);
@@ -7603,10 +7754,10 @@ function startTopic(draft:TopicDraft,fromTree=false){
     invalidate();return row?topicLabelBox(row,(map.scale??1)*(map.boardTransform?.scale??1)):labelBox;
   }
   const addition=draft.addition;
-  const target:DraftTarget=draft.matrixCell?{...draft.matrixCell,kind:"matrix-cell",id:draft.topicId}:
-    !draft.before?{kind:"map",id:draft.topicId,mapId:draft.map.id,at:draft.map.origin}:
+  const target:DraftTarget=!draft.before?{kind:"map",id:draft.topicId,mapId:draft.map.id,at:draft.map.origin,layout:draft.map.layout}:
     addition?{id:draft.topicId,mapId:draft.map.id,relativeTo:addition.relativeTo,
-      ...(addition.relation==="sibling-before"?{kind:"sibling",before:true} as const:{kind:addition.relation})}:
+      ...(addition.relation==="child"?{kind:"child",...(addition.side?{side:addition.side}:{})} as const:
+        {kind:"sibling",...(addition.relation==="sibling-before"?{before:true}:{})} as const)}:
     {kind:"topic",id:draft.topicId,mapId:draft.map.id};
   textOverlay.show(item,(text,follow,outside)=>{
     endNodeFocus();
@@ -7633,19 +7784,61 @@ function startTopic(draft:TopicDraft,fromTree=false){
     present:()=>{
       const rows=motion.topics.liveRows(draft.map.id),row=rows&&topicBox(draft.map,draft.topicId,rows);
       return row?topicLabelBox(row,(draft.map.scale??1)*(draft.map.boardTransform?.scale??1)):undefined;
-    }},draft.newTopic,target,inline?outlineEditor.mount(draft):undefined);
+    }},draft.newTopic,recovery??target,inline?outlineEditor.mount(draft):undefined);
   updateChrome();placeOverlay();invalidate();
 }
-function keepTopicVisible(box:Box){
-  const position=worldToScreen(box.at,editor.camera);
-  const zoom=editor.camera.zoom, padding=24, bottom=height-151;
+function revealMindLayout(ref:TopicRef){
+  const map=getMap(editor,ref.mapId);
+  if(!map||outlineEditor.active)return;
+  // Measure after the new tools have mounted. A changed layout may extend
+  // behind the sidebar even when the same tree previously fit on screen.
+  requestAnimationFrame(()=>{
+    if(lifetime.signal.aborted||outlineEditor.active||editor.busy||map!==getMap(editor,map.id)||editor.selection!==map.id)return;
+    const group=projector.group(map.id);
+    if(!group)return;
+    const zoom=editor.camera.zoom;
+    const fitted=fitCanvas([group],canvasViewport(),undefined,editor.camera);
+    if(fitted.zoom<=zoom&&fitted.zoom>=Math.min(.45,zoom*.5)){
+      editor.setCamera(fitted);return;
+    }
+    // A very large map would become unreadable at full fit. Keep the edited
+    // branch and its first visible child together when they fit at this scale.
+    const shown=mind.displayMap(map),row=topicBox(shown,ref.topicId);
+    const first=row&&!row.topic.collapsed&&row.topic.childIds[0];
+    const child=first&&topicBox(shown,first);
+    if(row&&child){
+      const {min,max}=mergeBounds(boxBounds(row.box),boxBounds(child.box));
+      if((max.x-min.x)*zoom<unobstructedWidth()-unobstructedLeft()-48&&(max.y-min.y)*zoom<height-205){
+        keepTopicVisible({at:min,width:max.x-min.x,height:max.y-min.y,rotation:0},24,80);return;
+      }
+    }
+    revealMindTopic(ref);
+  });
+}
+function revealMindTopic(ref:TopicRef){
+  if(outlineEditor.active)return;
+  const map=getMap(editor,ref.mapId),row=map&&topicBox(mind.displayMap(map),ref.topicId);
+  if(row)keepTopicVisible(row.box,38,76);
+}
+function keepTopicVisible(box:Box,padding=24,top=padding){
+  const {min,max}=boxBounds(box);
+  const position=worldToScreen(min,editor.camera);
+  const zoom=editor.camera.zoom,bottom=height-151;
   const right=unobstructedWidth()-padding;
   // A growing topic can exceed the viewport. Let its editor scroll without alternating between edges.
   const shift=(start:number,size:number,limit:number,near=padding)=>{
     const far=limit-size*zoom;
     return Math.max(Math.min(near,far),Math.min(start,Math.max(near,far)))-start;
   };
-  const x=shift(position.x,box.width,right,unobstructedLeft()+padding),y=shift(position.y,box.height,bottom);
+  const x=shift(position.x,max.x-min.x,right,unobstructedLeft()+padding);
+  if(compactProperties.matches&&!android){
+    const dock=required("mind-tools").getClientRects()[0];
+    if(dock){
+      const rect=viewport.getBoundingClientRect(),left=rect.left+position.x+x;
+      if(left<dock.right&&left+(max.x-min.x)*zoom>dock.left)top=Math.max(top,dock.bottom+8-rect.top);
+    }
+  }
+  const y=shift(position.y,max.y-min.y,bottom,top);
   if(x||y)editor.pan({x,y});
 }
 function changeTopicCompletion(ref:TopicRef,complete:boolean){
@@ -7667,6 +7860,19 @@ function deleteFocusedTopic(current=mind.selected){
   }
   const parent=deleteTopic(editor,current);
   if(parent){mind.focus(current.mapId,parent);refreshMind();}
+}
+function focusAncestor(ref:TopicRef,root:boolean){
+  const map=getMap(editor,ref.mapId);
+  if(!map)return;
+  const topicId=root?map.rootId:parentIndex(map).get(ref.topicId);
+  if(topicId&&mind.focus(map.id,topicId)){
+    revealMindTopic({mapId:map.id,topicId});refreshMind();canvas.focus({preventScroll:true});
+  }
+}
+function adjustTopicLevel(ref:TopicRef,indent:boolean){
+  if(changeTopicLevel(editor,ref,indent)){
+    mind.focus(ref.mapId,ref.topicId);revealMindTopic(ref);refreshMind();
+  }
 }
 function navigateTopic(key:string):boolean{
   const focused=singleTopicSelection();
@@ -8041,17 +8247,23 @@ function restoreTextDraft(draft:TextDraft){
     }
   }else if(t.kind==="cell"){
     if(objectById(editor.doc,t.id)?.kind==="table"){editor.select(t.id);tables.startEdit({row:t.row,col:t.col},t.style);}
+  }else if(t.kind==="tree-cell"){
+    const map=getMap(editor,t.mapId),cell=map&&treeTableTarget(map,{...t,topicId:t.id});
+    if(cell)startTreeTableEdit(cell);
   }else if(t.kind==="matrix-cell"){
-    const plan=matrixCellDraft(editor,t,t.id);
-    if(plan&&mind.focus(t.mapId,t.columnId,true))startTopic(plan);
+    const plan=recoverLegacyMatrixDraft(editor,t);
+    if(plan&&mind.focus(t.mapId,t.columnId,true))startTopic(plan,false,t);
   }else if(t.kind==="label"){
     const item=objectById(editor.doc,t.id);if(item?.kind==="shape")startFlowLabel(item,undefined,draft);
     return;
   }else if(t.kind==="map"){
-    if(!objectById(editor.doc,t.mapId))startTopic(newMindDraft(editor,t.at,t.mapId,t.id));
+    if(!objectById(editor.doc,t.mapId)){
+      const next=newMindDraft(editor,t.at,t.mapId,t.id);
+      startTopic({...next,map:{...next.map,...editor.creationStyles.mindmap,layout:t.layout??next.map.layout}});
+    }
   }else{
     const ref={mapId:t.mapId,topicId:t.kind==="topic"?t.id:t.relativeTo};
-    const plan=t.kind==="topic"?topicDraft(editor,ref):topicDraft(editor,ref,t.kind==="sibling"&&t.before?"sibling-before":t.kind,t.id);
+    const plan=t.kind==="topic"?topicDraft(editor,ref):topicDraft(editor,ref,t.kind==="sibling"&&t.before?"sibling-before":t.kind,t.id,t.kind==="child"?t.side:undefined);
     if(plan&&mind.focus(ref.mapId,ref.topicId,true))startTopic(plan);
   }
   textOverlay.restoreDraft(draft);
@@ -8462,6 +8674,7 @@ ui.on("mind-file-picker","change",()=>{
 async function importMindMapFile(read:()=>File|undefined|Promise<File|undefined>){
   if(importsBusy()||!canUseMindMapFile())return;
   const generation=editor.generation;
+  const layout=mind.armed?creationLayout:undefined;
   const origin=screenToWorld({x:unobstructedCenter(),y:height/2},editor.camera);
   const isCurrent=()=>!lifetime.signal.aborted&&generation===editor.generation;
   importing++;savedHint=undefined;updateStatus();
@@ -8471,7 +8684,7 @@ async function importMindMapFile(read:()=>File|undefined|Promise<File|undefined>
     const {readMindMapOutline}=await import("../platform/mindmap-import.ts");
     const {rows,rootTitle}=await readMindMapOutline(file);
     if(!isCurrent()||!canUseMindMapFile())return;
-    const imported=importTopicRows(editor,rows,origin,{rootTitle});
+    const imported=importTopicRows(editor,rows,origin,{rootTitle,layout});
     if(!imported)throw new Error(tr("当前画板无法添加脑图。"));
     paths.cancel();enterMind(imported);
     updateScene();
@@ -8777,7 +8990,7 @@ listen(viewport,"drop",e=>{
     void importMarkdown(suppliedFiles(files),at);
   }else if(files.length===1&&pictureFile(file)){
     const {hit,near,point}=pickArea(screen,false);
-    const target=hit&&!hitMatrix(near,point,hit)&&pictureTarget(editor.doc.objects[hit.group.id],hit.topicId);
+    const target=hit&&!hitTreeTable(near,point,hit)&&pictureTarget(editor.doc.objects[hit.group.id],hit.topicId);
     importPicture(file,target||{kind:"standalone",at});
   }else importCanvasFiles(files,at,"fit");
 });
@@ -8887,7 +9100,12 @@ function convertMarkdownObject(id:Id,target:"markdown"|"mindmap"){
       const ref=convertMarkdownToMindMap(editor,id);
       if(!ref)throw new Error(tr("当前文档无法转换。"));
       enterMind(ref);
-    }else if(!convertMindMapToMarkdown(editor,id))throw new Error(tr("当前脑图无法转换。"));
+    }else{
+      const map=getMap(editor,id);
+      if(map&&Object.values(map.topics).some(t=>t.structureData||t.date||t.task||t.work||t.note||t.completed||t.branchStructure)&&
+        !window.confirm(tr("转换会用文字大纲替换脑图，表格数据、日期、任务状态和分支设置等不会保留。只想导出文字可选「复制为 Markdown」。继续转换吗？")))return;
+      if(!convertMindMapToMarkdown(editor,id))throw new Error(tr("当前脑图无法转换。"));
+    }
     formatBar.close();canvas.focus({preventScroll:true});
     clipboardStatus(target==="mindmap"?tr("已转换为脑图"):tr("已转换为 Markdown 文档"));
   }catch(error){clipboardFailure(tr("转换失败"),error);}
@@ -10368,7 +10586,8 @@ if(phoneView){
     if(action==="window-close"){if(windows)void requestDesktopClose();return;}
     if(action==="view-options"){openSettings();return;}
     if(action==="undo"||action==="redo"){
-      if(textOverlay.active||ignoreShortcut(document.activeElement))return;
+      const active=document.activeElement;
+      if(textOverlay.active||!mindHistoryControl(active)&&ignoreShortcut(active))return;
       if(outlineEditor.active){outlineEditor.history(action==="redo");return;}
     }
     ui.dispatch(id,"click",event??new Event("click"));

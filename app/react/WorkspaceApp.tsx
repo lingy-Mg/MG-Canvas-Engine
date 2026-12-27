@@ -117,6 +117,10 @@ export function WorkspaceApp({source}:{source:WorkspaceSource}){
         </div>
         {desktop&&<span id="practice-target" aria-hidden="true" hidden/>}
         <div id="topic-quick-add" role="group" aria-label={tr("脑图快捷添加")} hidden>
+          <Control as="button" id="topic-quick-child-left" className="topic-quick-add" type="button"
+            aria-label={tr("在左侧添加子主题")} title={tr("在左侧添加子主题")} hidden>
+            <svg className="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#glyph-plus"/></svg>
+          </Control>
           <Control as="button" id="topic-quick-child" className="topic-quick-add" type="button"
             aria-label={tr("添加子主题")} title={tr("添加子主题")} hidden>
             <svg className="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#glyph-plus"/></svg>

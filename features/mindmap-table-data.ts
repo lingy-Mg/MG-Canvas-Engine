@@ -1,5 +1,4 @@
 import type {Id,MindMap,Topic} from "../core/document.ts";
-import {prunePredecessors} from "./topic-task.ts";
 import {allocateId} from "../core/id.ts";
 import {MAX_MIND_DIMENSION_TITLE,MAX_MIND_TABLE_COLUMNS,validDimensionTitle,validMindCellValue} from "../core/mind-structure.ts";
 import type {MindDimension,MindStructureData} from "../core/mind-structure.ts";
@@ -32,11 +31,15 @@ function renameDimension(dimensions:readonly MindDimension[],id:Id,title:string)
 }
 
 export function changeTreeTableColumn(map:MindMap,rootId:Id,action:"add"|"rename"|"left"|"right"|"remove",id?:Id,title?:string):MindMap{
-  const columns=map.topics[rootId].structureData?.columns??[];
+  const root=map.topics[rootId];
+  if(!root)return map;
+  const columns=root.structureData?.columns??[];
   if(action==="add"){
     if(columns.length>=MAX_MIND_TABLE_COLUMNS)return map;
     const key=nextId("column",id=>columns.some(column=>column.id===id));
-    return mapData(map,rootId,"columns",[...columns,{id:key,title:`第 ${columns.length+1} 列`}]);
+    const names=new Set(columns.map(column=>column.title));
+    let n=columns.length+1;while(names.has(`第 ${n} 列`))n++;
+    return mapData(map,rootId,"columns",[...columns,{id:key,title:`第 ${n} 列`}]);
   }
   if(!id||!columns.some(column=>column.id===id))return map;
   if(action==="rename")return mapData(map,rootId,"columns",renameDimension(columns,id,title??""));
@@ -45,6 +48,8 @@ export function changeTreeTableColumn(map:MindMap,rootId:Id,action:"add"|"rename
   topics[rootId]=topicData(topics[rootId],"columns",remaining.length?remaining:undefined);
   while(pending.length){
     const topic=topics[pending.pop()!];
+    // Pasted subtrees can own a separate table with the same local column key.
+    if(topic.id!==rootId&&topic.structureData?.columns?.some(column=>column.id===id))continue;
     for(const child of topic.childIds)pending.push(child);
     const cells=topic.structureData?.cells;
     if(!cells||!Object.hasOwn(cells,id))continue;
@@ -55,7 +60,20 @@ export function changeTreeTableColumn(map:MindMap,rootId:Id,action:"add"|"rename
 }
 
 export function withTreeTableValue(map:MindMap,rootId:Id,topicId:Id,columnId:Id,value:string):MindMap{
-  if(!validMindCellValue(value)||!map.topics[rootId].structureData?.columns?.some(column=>column.id===columnId))return map;
+  if(!validMindCellValue(value)||!map.topics[topicId]||!map.topics[rootId]?.structureData?.columns?.some(column=>column.id===columnId))return map;
+  if(topicId!==rootId){
+    const pending=[rootId];
+    let found=false;
+    while(pending.length&&!found){
+      for(const child of map.topics[pending.pop()!].childIds){
+        const nested=map.topics[child];
+        if(nested.structureData?.columns?.some(column=>column.id===columnId))continue;
+        if(child===topicId){found=true;break;}
+        pending.push(child);
+      }
+    }
+    if(!found)return map;
+  }
   const topic=map.topics[topicId],next=withTreeCell(topic,columnId,value);
   if(next===topic)return map;
   return {...map,topics:{...map.topics,[topic.id]:next}};
@@ -109,82 +127,26 @@ export function matrixBands(map:MindMap,rootId:Id){
       byTopic.set(topic.id,index);used.add(index);
     }
   }
-  if(!bands.length&&columns.length)bands.push({title:rowTitle(0)});
+  // Older matrices may include an implicit first row, or an explicitly empty list.
+  if(!bands.length&&columns.length&&!root.structureData?.rows)bands.push({title:rowTitle(0)});
   return {bands,byTopic};
 }
 
-export function materializeMatrixRows(map:MindMap,rootId:Id):MindMap{
-  const explicit=map.topics[rootId].structureData?.rows,{bands,byTopic}=matrixBands(map,rootId);
-  if((explicit?.length??0)===bands.length&&Array.from(byTopic).every(([id,index])=>map.topics[id].structureData?.rowId===bands[index].id))return map;
-  const occupied=new Set(explicit?.map(row=>row.id)),rows:MindDimension[]=bands.map(row=>{
-    if(row.id)return {id:row.id,title:row.title};
-    const id=nextId("row",id=>occupied.has(id));occupied.add(id);
-    const title=graphemePrefix(row.title.replace(/\s+/gu," ").trim(),MAX_MIND_DIMENSION_TITLE)||"未命名";
-    return {id,title};
+/** Older files sometimes infer row identities from matching cell text.
+ * Freeze the previous addresses as part of the edit that changes that text. */
+export function pinLegacyRows(map:MindMap,rootId:Id,{bands,byTopic}=matrixBands(map,rootId)):MindMap{
+  const root=map.topics[rootId],occupied=new Set(root.structureData?.rows?.map(row=>row.id));
+  const rows=bands.map(band=>{
+    if(band.id)return {id:band.id,title:band.title};
+    const id=nextId("row",key=>occupied.has(key));
+    occupied.add(id);
+    return {id,title:graphemePrefix(band.title.replace(/\s+/gu," ").trim(),MAX_MIND_DIMENSION_TITLE)||"未命名"};
   });
-  const topics={...map.topics,[rootId]:topicData(map.topics[rootId],"rows",rows)};
-  for(const [id,index] of byTopic)topics[id]=topicData(topics[id],"rowId",rows[index].id);
-  return {...map,topics};
-}
-
-export function matrixCellTopic(map:MindMap,columnId:Id,rowId:Id):Topic|undefined{
-  return map.topics[columnId].childIds.map(id=>map.topics[id]).find(topic=>topic.structureData?.rowId===rowId);
-}
-
-export function withMatrixCellRow(map:MindMap,topicId:Id,rowId:Id):MindMap{
-  return mapData(map,topicId,"rowId",rowId);
-}
-
-export function renameMatrixRowAt(map:MindMap,rootId:Id,slot:number,title:string):MindMap{
-  const band=matrixBands(map,rootId).bands[slot];
-  if(!band||band.title===title||!validDimensionTitle(title))return map;
-  const prepared=materializeMatrixRows(map,rootId),row=prepared.topics[rootId].structureData!.rows![slot];
-  return changeMatrixRow(prepared,rootId,"rename",row.id,title);
-}
-
-function addCells(topics:Record<Id,Topic>,columnId:Id,rows:readonly MindDimension[]){
-  const column=topics[columnId],childIds=[...column.childIds];
-  for(const row of rows){
-    const id=nextId("topic",id=>Object.hasOwn(topics,id));
-    topics[id]={id,text:"",childIds:[],collapsed:false,structureData:{rowId:row.id}};
-    childIds.push(id);
+  let topics:Record<Id,Topic>|undefined;
+  if(rows.length!==root.structureData?.rows?.length)topics={...map.topics,[rootId]:topicData(root,"rows",rows)};
+  for(const [id,index] of byTopic){
+    const before=map.topics[id],next=topicData(before,"rowId",rows[index].id);
+    if(before!==next)(topics??={...map.topics})[id]=next;
   }
-  topics[columnId]={...column,childIds};
-}
-
-export function fillMatrixColumn(map:MindMap,rootId:Id,columnId:Id):MindMap{
-  const rows=map.topics[rootId].structureData?.rows??[];
-  const topics={...map.topics,[columnId]:{...map.topics[columnId],text:"新列"}};
-  addCells(topics,columnId,rows);
-  return {...map,topics};
-}
-
-export function changeMatrixRow(input:MindMap,rootId:Id,action:"add"|"rename"|"up"|"down"|"remove",id?:Id,title?:string):MindMap{
-  const map=action==="add"?materializeMatrixRows(input,rootId):input;
-  const root=map.topics[rootId],rows=root.structureData?.rows??[];
-  if(action==="add"){
-    const row={id:nextId("row",id=>rows.some(row=>row.id===id)),title:rowTitle(rows.length)};
-    const topics={...map.topics,[rootId]:topicData(root,"rows",[...rows,row])};
-    for(const column of root.childIds)if(!topics[column].branchStructure)addCells(topics,column,[row]);
-    return {...map,topics};
-  }
-  if(!id||!rows.some(row=>row.id===id))return map;
-  if(action==="rename")return mapData(map,rootId,"rows",renameDimension(rows,id,title??""));
-  if(action==="up"||action==="down")return mapData(map,rootId,"rows",shiftDimension(rows,id,action==="up"?-1:1));
-  const topics={...map.topics,[rootId]:topicData(root,"rows",rows.filter(row=>row.id!==id))};
-  for(const columnId of root.childIds){
-    const column=topics[columnId],pending:Id[]=[],childIds=column.childIds.filter(child=>{
-      if(topics[child].structureData?.rowId!==id)return true;
-      pending.push(child);return false;
-    });
-    if(!pending.length)continue;
-    topics[columnId]={...column,childIds};
-    while(pending.length){
-      const item=pending.pop()!;
-      for(const child of topics[item].childIds)pending.push(child);
-      delete topics[item];
-    }
-  }
-  prunePredecessors(topics);
-  return {...map,topics};
+  return topics?{...map,topics}:map;
 }

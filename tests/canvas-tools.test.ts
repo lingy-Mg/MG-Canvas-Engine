@@ -12,7 +12,7 @@ import {captureClipboard,decodeClipboard,encodeClipboard,pasteClipboard} from ".
 import {shapePreset} from "../features/flow.ts";
 import {scriptObjects} from "../features/script-objects.ts";
 import {animatedGif} from "./fixtures/images.ts";
-import {canvasToolDefinitions} from "../platform/canvas-tools.ts";
+import {canvasToolDefinitions,type ToolSchema} from "../platform/canvas-tools.ts";
 import {createLiveCommands} from "../platform/live-commands.ts";
 import type {BlockReason} from "../platform/live-commands.ts";
 import {decodeProject,encodeProject} from "../platform/project.ts";
@@ -42,6 +42,39 @@ const node=(id:string,x=0,y=0)=>({op:"node",id,x,y,label:id});
 const edge=(id:string,from:string,to:string)=>({op:"edge",id,from,to});
 const update=(id:string,fields:Record<string,unknown>)=>({op:"update",id,fields});
 const batch=(baseRevision:string,operationId:string,operations:unknown[])=>({baseRevision,operationId,operations});
+
+test("live mind-map creation, layout edits and branch overrides offer the same eleven choices and reject retired writes atomically",async()=>{
+  const b=board(),catalog=await b.call("canvas_read",{detail:"status",ops:["mindmap","setMapLayout","topic","create","update"]});
+  const layouts=["left","right","balanced","tree","logic","org","bracket","tree-table","grid","fishbone","timeline"];
+  const {mindmap,setMapLayout,topic,create,update}=catalog.schemas as Record<string,ToolSchema>;
+  for(const schema of [mindmap.properties?.layout,setMapLayout.properties?.layout,topic.properties?.fields.properties?.branchStructure.properties?.layout,
+    create.properties?.value.properties?.layout,update.properties?.fields.properties?.layout])assert.deepEqual(schema?.enum,layouts);
+  const root={id:"r",text:"主题",collapsed:false,childIds:["a"]},a={id:"a",text:"内容",collapsed:false,childIds:[]};
+  const topics={r:root,a},mixed={r:root,a:{...a,branchStructure:{layout:"matrix"}}};
+  const map={kind:"mindmap",id:"map",rootId:"r",origin:{x:0,y:0},layout:"right",topics};
+  const seed={op:"create",value:map},before=b.editor.doc;
+  const invalid=[
+    {op:"mindmap",id:"other",x:0,y:0,markdown:"# 示例",layout:"matrix"},
+    {op:"create",value:{...map,id:"other",layout:"matrix"}},
+    {op:"create",value:{...map,id:"other",topics:mixed}},
+    {op:"setMapLayout",id:"map",layout:"matrix"},
+    {op:"update",id:"map",fields:{layout:"matrix"}},
+    {op:"update",id:"map",fields:{topics:mixed}},
+    {op:"topic",id:"map",topicId:"a",fields:{branchStructure:{layout:"matrix"}}},
+  ];
+  for(const [i,op] of invalid.entries()){
+    const operations=[seed,op],baseRevision=b.revision();
+    await b.call("canvas_plan",{baseRevision,operations},"INVALID");
+    await b.call("canvas_edit",batch(baseRevision,"invalid-"+i,operations),"INVALID");
+    assert.equal(b.editor.doc,before);
+  }
+  await b.call("canvas_edit",batch(b.revision(),"available",[seed,...layouts.flatMap(layout=>[
+    {op:"setMapLayout",id:"map",layout},
+    {op:"topic",id:"map",topicId:"a",fields:{branchStructure:{layout}}},
+  ])]));
+  const saved=b.editor.doc.objects.map;
+  assert.ok(saved.kind==="mindmap"&&saved.layout==="timeline"&&saved.topics.a.branchStructure?.layout==="timeline");
+});
 
 const runtimeExample=(name:string)=>JSON.parse(readFileSync(new URL("../skills/mg-canvas-diagrams/examples/runtime-"+name+".json",import.meta.url),"utf8"));
 test("a short MCP patch changes one anchor, preserves the source and is guarded by line, revision and undo",async()=>{
@@ -766,6 +799,19 @@ test("desktop tools create a Markdown mind map, page folded branches and edit th
   await b.call("canvas_read",{...args,baseRevision:first.revision},"STALE");
   await b.call("canvas_history",{operationId:"undo-tree",baseRevision:b.revision(),action:"undo"});
   assert.equal((await b.call("canvas_read",{detail:"outline",map:"需求"})).markdown,shallow.markdown);
+});
+
+test("revealing a new map preserves its drop position unless tools, a panel or the dock actually cover it",()=>{
+  const groups=[{id:"map",items:[],picks:[],bounds:{min:{x:0,y:0},max:{x:400,y:360}}}];
+  const top:CanvasControl={id:"tools",edge:"top",left:0,right:760,top:6,bottom:82};
+  const dock:CanvasControl={id:"dock",edge:"bottom",left:20,right:740,top:322,bottom:390};
+  const view={width:760,height:400,occlusions:[top,dock]};
+  const down={offset:{x:50,y:94},zoom:.5};
+  assert.deepEqual(fitCanvas(groups,view,undefined,down),down);
+  const shifted=fitCanvas(groups,{...view,safeInsets:{left:210,top:0,right:0,bottom:0}},undefined,down);
+  assert.deepEqual(shifted,{zoom:.5,offset:{x:218,y:94}});
+  const fitted=fitCanvas(groups,view,undefined,{zoom:1,offset:{x:60,y:0}});
+  assert.ok(fitted.zoom<1&&fitted.offset.y>=90&&fitted.offset.y+360*fitted.zoom<=314);
 });
 
 test("camera fit translates clear of the dock at the original zoom and shrinks only between overlapping controls",()=>{

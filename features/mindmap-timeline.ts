@@ -11,6 +11,7 @@ export type TimelineAxis=Readonly<{
   stops?:readonly number[];
   ranges:readonly {topicId:Id;start:number;end:number;lane:number}[];
   rangeHeight:number;
+  markerOffsets?:ReadonlyMap<number,number>;markerHeight?:number;
 }>;
 export const TIMELINE_DATE_HEIGHT=21;
 export const TIMELINE_TICK_FONT=11;
@@ -23,13 +24,24 @@ export function timelineCaption(topic:Topic):string{
 }
 export const branchLane=(branch:number)=>branch%2===0?-1:1;
 export const timelineSide=(flow:MindStructureOptions["timelineFlow"],branch:number)=>flow==="horizontal"?-1:branchLane(branch);
+export const timelineMarkerSize=(label:string,scale:number)=>(label?Math.max(22,label.length*7+8):11)*scale;
 
 /** Extrapolate the first/last interval during drags. A click stays on the printed ruler. */
-export function timelineDayAt(axis:TimelineAxis,coordinate:number):number{
+function dayPosition(axis:TimelineAxis,coordinate:number):number{
   const fraction=(coordinate-axis.start)/(axis.end-axis.start);
   const stops=axis.stops??[axis.firstDay,axis.lastDay],position=fraction*(stops.length-1);
   const i=Math.max(0,Math.min(stops.length-2,Math.floor(position)));
-  return stops[i]+Math.round((position-i)*(stops[i+1]-stops[i]));
+  return stops[i]+(position-i)*(stops[i+1]-stops[i]);
+}
+export function timelineDayAt(axis:TimelineAxis,coordinate:number):number{
+  return Math.round(dayPosition(axis,coordinate));
+}
+/** Round the distance once. Grabbing a bar just short of noon must not turn
+ * a tiny motion across the boundary into an entire day of rescheduling. */
+export function timelineDayDelta(axis:TimelineAxis,grab:number,displacement:number):number{
+  const delta=dayPosition(axis,grab+displacement)-dayPosition(axis,grab);
+  const days=Math.round(Math.abs(delta));
+  return days===0?0:delta<0?-days:days;
 }
 
 export function timelineCoordinate(axis:TimelineAxis,day:number):number{
@@ -124,7 +136,7 @@ function timelineDates(rows:readonly MeasuredTopic[]){
   return {entries,first,last,rootDay,stops};
 }
 
-type Slot={row:MeasuredTopic;anchor:number};
+type Slot={row:MeasuredTopic;anchor:number;minimum:number;lead:number};
 /** Minimize displacement from true dates. After subtracting card widths and gaps,
  * non-overlap is just a non-decreasing sequence of offsets (pooled adjacent means). */
 function packLane(slots:Slot[],start:number,end:number,gap:number){
@@ -146,18 +158,26 @@ function packLane(slots:Slot[],start:number,end:number,gap:number){
   }
 }
 
-/** Reuse the earliest finishing track, including for a large group of overlapping tasks. */
-function rangeTracks(rows:MeasuredTopic[],xAt:(day:number)=>number,scale:number){
-  const ranges:TimelineAxis["ranges"][number][]=[],heap:{lane:number;end:number}[]=[];
-  for(const row of rows){
-    const {id,date,endDate}=row.topic;
-    if(!date||!endDate)continue;
-    const start=xAt(calendarDay(date)!),end=xAt(calendarDay(endDate)!);
-    ranges.push({topicId:id,start,end,lane:0});
+/** The two sides share a reading order. A very wide early card can otherwise
+ * overtake a short card on the opposite side. The forward minimums reserve
+ * room for all earlier cards, then this pass only moves cards that need it. */
+function keepDateOrder(band:Slot[],start:number,end:number,gap:number){
+  const edges=[end,end];
+  let latest=end;
+  for(let i=band.length-1;i>=0;i--){
+    const {row,minimum,lead}=band[i],width=row.size.width,lane=row.timelineSide===1?1:0;
+    row.x=Math.max(start+minimum-width/2,Math.min(row.x,edges[lane]-width,latest-width/2));
+    latest=row.x+width/2-lead;
+    edges[lane]=row.x-gap;
   }
+}
+
+/** Reuse the earliest finishing track, including for a large group of overlapping tasks. */
+function assignTracks(ranges:{lane:number;start:number;end:number}[],gap:number){
+  const heap:{lane:number;end:number}[]=[];
   ranges.sort((a,b)=>a.start-b.start||a.end-b.end);
   for(const range of ranges){
-    const reuse=heap.length&&heap[0].end+12*scale<=range.start;
+    const reuse=heap.length&&heap[0].end+gap<=range.start;
     range.lane=reuse?heap[0].lane:heap.length;
     let i=reuse?0:heap.length;
     if(reuse){
@@ -172,40 +192,87 @@ function rangeTracks(rows:MeasuredTopic[],xAt:(day:number)=>number,scale:number)
     }
     heap[i]=range;
   }
-  return {ranges,rangeHeight:heap.length*TIMELINE_LANE*scale};
+  return heap.length;
+}
+
+function rangeTracks(rows:MeasuredTopic[],xAt:(day:number)=>number,scale:number){
+  const ranges:TimelineAxis["ranges"][number][]=[];
+  for(const row of rows){
+    const {id,date,endDate}=row.topic;
+    if(!date||!endDate)continue;
+    const start=xAt(calendarDay(date)!),end=xAt(calendarDay(endDate)!);
+    ranges.push({topicId:id,start,end,lane:0});
+  }
+  return {ranges,rangeHeight:assignTracks(ranges,12*scale)*TIMELINE_LANE*scale};
+}
+
+/** Keep every date at its true position on the ruler. Only lift a badge
+ * when it would cover another date. All topics on one day share that badge. */
+function markerTracks(rows:readonly MeasuredTopic[],scale:number){
+  const counts=new Map<number,number>();
+  for(const {timelineMark:x} of rows)if(x!==undefined)counts.set(x,(counts.get(x)??0)+1);
+  const gap=4*scale,raised:{x:number;radius:number;start:number;end:number;lane:number}[]=[];
+  const radii=[0];
+  let next=-Infinity;
+  for(const [x,count] of [...counts].sort(([a],[b])=>a-b)){
+    const radius=timelineMarkerSize(count>1?String(count):"",scale)/2;
+    if(x-radius<next)raised.push({x,radius,start:x-radius,end:x+radius,lane:0});
+    else{radii[0]=Math.max(radii[0],radius);next=x+radius+gap;}
+  }
+  // The ruler leaves 11 units for a badge before the first label or bar.
+  const base=Math.max(0,radii[0]-11*scale);
+  if(!raised.length&&!base)return {};
+  assignTracks(raised,gap);
+  for(const {lane,radius} of raised)radii[lane+1]=Math.max(radii[lane+1]??0,radius);
+  const offsets=[base],markerOffsets=new Map<number,number>();
+  for(let i=1;i<radii.length;i++)offsets[i]=offsets[i-1]+radii[i-1]+gap+radii[i];
+  if(base)for(const x of counts.keys())markerOffsets.set(x,base);
+  for(const {x,lane} of raised)markerOffsets.set(x,offsets[lane+1]);
+  return {markerOffsets,markerHeight:offsets.at(-1)!+radii.at(-1)!-11*scale};
 }
 
 export function placeTimeline(rows:MeasuredTopic[],scale:number,spacing:number,options:MindStructureOptions={}){
   const {timelineFlow:flow,timelineScale,timelineTicks}=options;
-  const root=rows[0],dated=timelineDates(rows),heights:number[]=[],gap=halfGridGap((14+spacing)*scale),cardGap=halfGridGap((24+spacing)*scale);
-  for(const {depth,size} of rows)heights[depth]=Math.max(heights[depth]??0,size.height);
+  const root=rows[0],dated=timelineDates(rows),gap=halfGridGap((14+spacing)*scale),cardGap=halfGridGap((24+spacing)*scale);
   root.x=-root.size.width/2;root.y=-root.size.height/2;
   if(!dated){
     let left=root.size.width/2+cardGap;
     for(const row of rows.slice(1)){row.x=left;left+=row.size.width+cardGap;}
   }else{
     const {entries,first,last,rootDay,stops}=dated;
-    const start=root.size.width/2+64*scale,lanes=new Map<number,Slot[]>(),widths=new Map<number,number>();
+    const start=root.size.width/2+64*scale,lanes=new Map<number,Slot[]>(),bands=new Map<number,Slot[]>();
+    // Alternate visible primary branches in chronological order, including
+    // undated branches last. Keep the outline branch index for stable colors.
+    const sides=new Map<number,-1|1>();
+    for(const {row} of entries)if(row.depth===1)sides.set(row.branch,timelineSide(flow,sides.size));
     let width=560*scale;
     for(const {row,day,hasDate} of entries){
+      row.timelineSide=sides.get(row.branch)!;
       if(day===undefined)continue;
-      const lane=timelineSide(flow,row.branch)*row.depth;
-      const span=(widths.get(lane)??0)+row.size.width+cardGap;
-      widths.set(lane,span);width=Math.max(width,span);
-      if(!lanes.has(lane))lanes.set(lane,[]);
-      lanes.get(lane)!.push({row,anchor:day});
+      const key=row.timelineSide*row.depth;
+      if(!lanes.has(key))lanes.set(key,[]);
+      if(!bands.has(row.depth))bands.set(row.depth,[]);
+      const lane=lanes.get(key)!,band=bands.get(row.depth)!,prior=lane.at(-1),previous=band.at(-1);
+      const half=row.size.width/2,lead=previous&&previous.anchor!==day?8*scale:0;
+      const left=prior?prior.minimum+prior.row.size.width/2+cardGap:0;
+      const minimum=Math.max(left+half,(previous?.minimum??0)+lead);
+      const slot={row,anchor:day,minimum,lead};
+      width=Math.max(width,minimum+half+cardGap);
+      lane.push(slot);band.push(slot);
       if(hasDate)row.timelineMark=day;
     }
     const {xAt,...ruler}=timelineScale==="equal"&&stops.size>1?equalRuler(stops,start,width,(flow==="vertical"?48:112)*scale):
       calendarRuler(first,last,start,width,scale,timelineScale==="equal"?undefined:timelineTicks);
     if(rootDay!==undefined)root.timelineMark=xAt(rootDay);
+    const min=start-24*scale,max=ruler.end+24*scale;
     for(const lane of lanes.values()){
       for(const slot of lane){
         slot.anchor=xAt(slot.anchor);
         if(slot.row.timelineMark!==undefined)slot.row.timelineMark=slot.anchor;
       }
-      packLane(lane,start-24*scale,ruler.end+24*scale,cardGap);
+      packLane(lane,min,max,cardGap);
     }
+    for(const [depth,band] of bands)if(lanes.has(depth)&&lanes.has(-depth))keepDateOrder(band,min,max,cardGap);
     const tracks=rangeTracks(rows,xAt,scale);
     const undatedStart=ruler.end+94*scale;
     let left=undatedStart;
@@ -214,15 +281,24 @@ export function placeTimeline(rows:MeasuredTopic[],scale:number,spacing:number,o
       if(day===undefined){row.x=left;left+=row.size.width+cardGap;}
       rows.push(row);
     }
-    root.timelineAxis={...ruler,...tracks,...(left>undatedStart?{undated:{start:undatedStart,end:left}}:{})};
+    root.timelineAxis={...ruler,...tracks,...markerTracks(rows,scale),...(left>undatedStart?{undated:{start:undatedStart,end:left}}:{})};
   }
-  const offsets=[0,heights[1]/2];
-  for(let i=2;i<heights.length;i++)offsets[i]=offsets[i-1]+(heights[i-1]+heights[i])/2+gap;
-  for(const row of rows.slice(1)){
-    const side=timelineSide(flow,row.branch),depth=row.depth;
+  // Each side has independent depth bands. A tall card or nested structure
+  // on one side must not open a matching hole in the other side.
+  for(const side of [-1,1] as const){
+    const heights:number[]=[],offsets=[0];
+    const lane=rows.filter(row=>row.depth&&(row.timelineSide??timelineSide(flow,row.branch))===side);
+    if(!lane.length)continue;
+    for(const {depth,size} of lane)heights[depth]=Math.max(heights[depth]??0,size.height);
+    offsets[1]=heights[1]/2;
+    for(let i=2;i<heights.length;i++)offsets[i]=offsets[i-1]+(heights[i-1]+heights[i])/2+gap;
     const margin=dated?(side>0&&flow==="vertical"?110:56):36;
-    const base=halfGridGap((margin+spacing)*scale)+(side<0?root.timelineAxis?.rangeHeight??0:0);
-    row.y=side*(base+offsets[depth])-row.size.height/2;
-    if(depth>1)row.timelineRail=side*(base+offsets[depth-1]+heights[depth-1]/2+gap/2);
+    const tracks=root.timelineAxis;
+    const base=halfGridGap((margin+spacing)*scale)+(side<0&&tracks?tracks.rangeHeight+(tracks.markerHeight??0):0);
+    for(const row of lane){
+      const {depth}=row;
+      row.y=side*(base+offsets[depth])-row.size.height/2;
+      if(depth>1)row.timelineRail=side*(base+offsets[depth-1]+heights[depth-1]/2+gap/2);
+    }
   }
 }

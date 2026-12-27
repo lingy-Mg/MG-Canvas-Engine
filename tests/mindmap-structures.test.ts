@@ -8,19 +8,18 @@ import {resolveFlowEndpoint} from "../features/flow-ports.ts";
 import {AssetVault} from "../features/image-assets.ts";
 import {MindMapInput} from "../features/mindmap-input.ts";
 import {layoutGroups,layoutIndex,layoutMap,topicAt,topicBox} from "../features/mindmap-layout.ts";
-import {addMatrixColumn,commitMindTableChange,finishTimelineDraft,finishTopicDraft,foldTopic,getMap,planTopicMove,setMindStyle,topicDraft,topSide,
-  withBranchLayout,withBranchOption,withFishboneDirection,withMindLayout,withMindStructureOption,withTopicDate,withTopicInput,withTopicSide} from "../features/mindmap.ts";
-import {finishSchedule,matrixCellDraft} from "../features/mindmap.ts";
+import {commitMindTableChange,finishTimelineDraft,finishTopicDraft,foldTopic,getMap,planTopicMove,setMindStyle,topicDraft,topSide,
+  withBranchLayout,withBranchOption,withFishboneDirection,withMindLayout,withMindStructureOption,withTopicDate,withTopicSide} from "../features/mindmap.ts";
+import {finishSchedule} from "../features/mindmap.ts";
 import {durationDays,parseSchedule,reschedule,scheduleOverview,scheduleRows,scheduleStatus,withSchedule} from "../features/mindmap-schedule.ts";
 import {timelineCaption,timelineDateAt,timelineDayAt,timelineCoordinate} from "../features/mindmap-timeline.ts";
 import {beginTimelineDrag,previewTimelineDrag} from "../features/timeline-drag.ts";
 import {calendarDay} from "../core/calendar-date.ts";
-import {changeMatrixRow,changeTreeTableColumn,materializeMatrixRows,renameMatrixRowAt,withTreeTableValue} from "../features/mindmap-table-data.ts";
+import {changeTreeTableColumn,withTreeTableValue} from "../features/mindmap-table-data.ts";
 import {decodeProject,encodeProject} from "../platform/project.ts";
 import {buildScene,hitDetail,hitTest} from "../scene/board.ts";
 import type {DrawGroup} from "../scene/board.ts";
 import {SceneProjection} from "../scene/projector.ts";
-import {hitMatrix} from "../scene/matrix-picks.ts";
 import {hitTimeline,pickTimeline} from "../scene/timeline-picks.ts";
 import {EditorSession} from "../session/editor.ts";
 import {mindViewportBoard} from "./fixtures/mind-viewport.ts";
@@ -124,28 +123,23 @@ test("tree table data columns render multiline editing values, retain the row hi
   editor.undo();assert.equal(getMap(editor,map.id)?.topics.a.structureData?.cells?.[first.id],"王明\n协助人：李珊");
 });
 
-test("matrix row headers and cell values are independent, with real editable cells and atomic removal",()=>{
-  let map=materializeMatrixRows({...source,layout:"matrix"},"root");
-  const id=map.topics.a1.structureData!.rowId!;
-  map=changeMatrixRow(map,"root","rename",id,"预估工期");
-  map=withTopicInput(map,"a1","4 人日",false);
-  const layout=layoutMap(map),address=layoutIndex(layout).get("a1")?.matrixAddress;
-  assert.equal(layout[0].matrixLayout!.labels[address!.row-1].lines.join(""),"预估工期");
-  assert.equal(map.topics.a1.text,"4 人日");
-  map=addMatrixColumn(changeMatrixRow(map,"root","add"),"root");
-  const column=map.topics[map.topics.root.childIds.at(-1)!];
-  assert(column.childIds.some(cell=>map.topics[cell].structureData?.rowId===id&&map.topics[cell].text===""));
+test("retired matrix is absent from creation and switching, but existing rows and nested references still reopen",()=>{
+  assert.equal(MIND_LAYOUTS.length,11);
+  assert.equal(withMindLayout(source,"matrix"),undefined);
+  assert.equal(withBranchLayout(source,"a","matrix"),undefined);
+  const map:MindMap={...source,layout:"matrix",structureOptions:{matrixBorders:"headers"},topics:{...source.topics,
+    root:{...source.topics.root,structureData:{rows:[{id:"effort",title:"预估工期"}]}},
+    a1:{...source.topics.a1,text:"4 人日",structureData:{rowId:"effort"}},
+    c:{...source.topics.c,branchStructure:{layout:"matrix"}},
+  }};
   const doc={...board,objects:{...board.objects,map}};
-  assert.deepEqual(decodeProject(encodeProject(doc,new AssetVault())).document.objects.map,map);
-  const {editor}=setup(doc),before=editor.doc;
-  assert(commitMindTableChange(editor,changeMatrixRow(map,"root","remove",id),"删除矩阵行",true));
-  assert.equal(getMap(editor,map.id)?.topics.detail,undefined);
-  assert(!editor.doc.objects[wire.id]);assert(!editor.doc.objects[foldedWire.id]);
-  editor.undo();assert.strictEqual(editor.doc,before);
-  editor.deleteConnectedLines=false;
-  assert(commitMindTableChange(editor,changeMatrixRow(map,"root","remove",id),"删除矩阵行",true));
-  assert.equal((editor.doc.objects[wire.id] as Connector).from.kind,"free");
-  editor.undo();assert.strictEqual(editor.doc,before);
+  assert.equal(layoutMap(map)[0].matrixLayout!.labels[0].title,"预估工期");
+  assert(layoutGroups(map,layoutMap(map)).some(({view})=>view.rootId==="c"&&view.layout==="matrix"));
+  for(const encoding of ["legacy","editable"] as const)assert.deepEqual(decodeProject(encodeProject(doc,new AssetVault(),undefined,encoding)).document.objects.map,map);
+  const {editor}=setup(doc);
+  assert(setMindStyle(editor,"map","balanced",map.theme));
+  assert.deepEqual(getMap(editor,"map")!.topics,map.topics);
+  editor.undo();assert.deepEqual(getMap(editor,"map"),map);
 });
 
 test("every structure can own a nested branch without covering adjacent native topics",()=>{
@@ -473,9 +467,9 @@ test("dropping on a grid card's center moves the sibling into that row in either
   }
 });
 
-test("table, grid, axis and matrix layouts keep a deep tree editable without truncating its layout",()=>{
+test("table, grid, fishbone and timeline layouts keep a deep tree editable without truncating its layout",()=>{
   const deep=mindViewportBoard(220);
-  for(const layout of ["tree-table","grid","fishbone","timeline","matrix"] as const){
+  for(const layout of ["tree-table","grid","fishbone","timeline"] as const){
     const map={...deep.objects.map as MindMap,layout};
     const editor=new EditorSession({...deep,objects:{map}},camera);
     const id="t219",last=topicBox(map,id)!;
@@ -492,7 +486,7 @@ test("table, grid, axis and matrix layouts keep a deep tree editable without tru
   }
 });
 
-test("fishbone places diagonal ribs on alternating sides of a shared shaft and preserves nested branches",()=>{
+test("fishbone pairs diagonal ribs on a shared shaft and attaches causes along each rib",()=>{
   const map={...source,layout:"fishbone"} as const,rows=layoutMap(map);
   const [group]=buildScene({...board,objects:{map},order:[map.id]});
   const [shaft,...branches]=incoming(group),root=topicBox(map,"root")!.box,y=center(root).y;
@@ -505,16 +499,24 @@ test("fishbone places diagonal ribs on alternating sides of a shared shaft and p
   for(const [i,rib] of ribs.entries()){
     const [join,tip]=rib.points,box=topicBox(map,source.topics.root.childIds[i])!.box;
     assert.equal(join.y,y);
-    assert(tail.x<join.x&&join.x<previous&&tip.x<join.x);
+    assert(tail.x<join.x&&tip.x<join.x);
+    if(i%2)assert.equal(join.x,previous);
+    else assert(join.x<previous);
     assert.deepEqual(tip,{x:box.at.x+box.width,y:center(box).y});
     assert.equal(Math.sign(tip.y-y),i%2?1:-1);
     previous=join.x;
   }
   const child=topicBox(map,"a1")!.box,parent=topicBox(map,"a")!.box;
-  assert(child.at.y+child.height<parent.at.y&&child.at.x+child.width<parent.at.x+parent.width);
-  const [start,bend,end]=branches[1].points;
-  assert.equal(start.y,parent.at.y);
-  assert(start.x===bend.x&&bend.y===end.y&&end.x===child.at.x+child.width);
+  assert(parent.at.y+parent.height<child.at.y&&child.at.y+child.height<y);
+  const [join,tip]=ribs[0].points,[start,end]=branches[1].points;
+  const t=(start.y-join.y)/(tip.y-join.y);
+  assert(t>0&&t<1&&Math.abs(start.x-(join.x+t*(tip.x-join.x)))<1e-8);
+  assert(start.x>end.x&&start.y===end.y);
+  assert.deepEqual(end,{x:child.at.x+child.width,y:center(child).y});
+  const detail=topicBox(map,"detail")!.box;
+  assert(detail.at.x+detail.width<child.at.x);
+  assert.deepEqual(branches[2].points[0],{x:child.at.x,y:center(child).y});
+  assert.deepEqual(branches[2].points.at(-1),{x:detail.at.x+detail.width,y:center(detail).y});
   const {editor,mind}=setup();
   assert(setMindStyle(editor,source.id,"fishbone",source.theme));
   assert(mind.focus(source.id,"a"));
@@ -933,7 +935,7 @@ const matrixMap:MindMap={...source,layout:"matrix",topics:{...source.topics,
 }};
 const matrixBoard:BoardDocument={...board,objects:{...board.objects,map:matrixMap}};
 
-test("matrix aligns matching dimensions across columns while preserving duplicate and deeply nested topics",()=>{
+test("legacy matrix rendering aligns matching dimensions across columns while preserving duplicate and deeply nested topics",()=>{
   const layout=layoutMap(matrixMap),index=layoutIndex(layout);
   const {columns,rows,labels}=index.get("root")!.matrixLayout!;
   assert.deepEqual(labels.map(label=>label.lines.join("\n")),["成本","交付","成本","第 4 行"]);
@@ -960,88 +962,20 @@ test("matrix aligns matching dimensions across columns while preserving duplicat
   assert.equal(hitDetail([group],center(topicBox(matrixMap,"detail")!.box))?.topicId,"detail");
 });
 
-test("matrix data compacts by column order and edits any cell without moving other values",()=>{
-  const map={...source,layout:"matrix"} as const,rows=layoutMap(map),grid=rows[0].matrixLayout!;
-  assert.deepEqual(grid.labels.map(label=>label.title),["第 1 行","第 2 行"]);
-  assert.equal(layoutIndex(rows).get("a1")!.matrixAddress!.row,layoutIndex(rows).get("c1")!.matrixAddress!.row);
-  const doc:BoardDocument={...board,objects:{map},order:[map.id]},scene=buildScene(doc);
-  const point={x:map.origin.x+(grid.columns[2]+grid.columns[3])/2,y:map.origin.y+(grid.rows[2]+grid.rows[3])/2};
-  const blank=hitMatrix(scene,point,hitDetail(scene,point,0));
-  assert.deepEqual(blank,{kind:"cell",mapId:map.id,rootId:"root",columnId:"b",rowSlot:1});
-  assert(blank?.kind==="cell");
-
-  const {editor}=setup(doc),before=editor.doc;
-  const typed=topicDraft(editor,ref("a1"))!;
-  assert(finishTopicDraft(editor,typed,source.topics.c2.text));
-  assert.equal(layoutIndex(layoutMap(getMap(editor,map.id)!)).get("a1")!.matrixAddress!.row,1);
-  editor.undo();assert.strictEqual(editor.doc,before);
-  const draft=matrixCellDraft(editor,blank,"matrix-edit")!;
-  assert.equal(draft.map.topics[draft.topicId].text,"");
-  assert(!finishTopicDraft(editor,draft," "));
-  assert.strictEqual(editor.doc,before);
-  assert(finishTopicDraft(editor,draft,"检查完成"));
-  const edited=getMap(editor,map.id)!;
-  assert.equal(edited.topics["matrix-edit"].text,"检查完成");
-  assert.equal(edited.topics.b.collapsed,false);
-  assert.equal(edited.topics.hidden.text,source.topics.hidden.text);
-  assert.equal(layoutIndex(layoutMap(edited)).get("matrix-edit")!.matrixAddress!.row,2);
-
-  const renamed=renameMatrixRowAt(edited,"root",blank.rowSlot,"执行记录");
-  assert(commitMindTableChange(editor,renamed,"修改矩阵行标题"));
-  assert.equal(layoutMap(renamed)[0].matrixLayout!.labels[1].title,"执行记录");
-  assert.equal(renamed.topics["matrix-edit"].text,"检查完成");
-  for(const encoding of ["legacy","editable"] as const){
-    const file=encodeProject(editor.doc,new AssetVault(),undefined,encoding);
-    assert.deepEqual(decodeProject(file).document.objects.map,renamed);
-  }
-  editor.undo();assert.strictEqual(getMap(editor,map.id),edited);
-  editor.undo();assert.strictEqual(editor.doc,before);
-});
-
-test("matrix gap picks work in embedded scopes and respect objects in front",()=>{
-  const map=withBranchLayout({...source,layout:"logic"},"a","matrix")!,rows=layoutMap(map);
-  const scope=layoutGroups(map,rows).find(({view})=>view.rootId==="a")!,grid=scope.rows[0].matrixLayout!;
-  const here={x:map.origin.x+scope.offset.x+(grid.columns[2]+grid.columns[3])/2,
-    y:map.origin.y+scope.offset.y+(grid.rows[1]+grid.rows[2])/2};
-  const doc:BoardDocument={...board,objects:{map},order:[map.id]},scene=buildScene(doc);
-  assert.deepEqual(hitMatrix(scene,here,hitDetail(scene,here,0)),{kind:"cell",mapId:map.id,rootId:"a",columnId:"a2",rowSlot:0});
-  const covering={...shape,at:{x:here.x-20,y:here.y-20},width:40,height:40,rotation:0};
-  const covered=buildScene({...doc,objects:{map,[shape.id]:covering},order:[map.id,shape.id]});
-  assert.equal(hitMatrix(covered,here,hitDetail(covered,here,0)),undefined);
-});
-
-test("matrix arrows cross blank columns and body drag reorders a cell's topic in the native tree",()=>{
-  const {editor,mind}=setup(matrixBoard);
-  assert(mind.focus(source.id));
-  for(const [key,id] of [["arrowright","a"],["arrowdown","a1"],["arrowright","c2"],["arrowdown","c1"],
-    ["arrowdown","c3"],["arrowleft","a3"]]){
-    assert(mind.navigate(key));assert.deepEqual(mind.selected,ref(id));
-  }
-  const before=editor.doc,target=topicBox(matrixMap,"a1")!.box;
-  const destination={x:center(target).x,y:target.at.y+1};
-  assert(mind.down(1,"mouse",center(topicBox(matrixMap,"a3")!.box)));
-  assert(mind.move(1,destination));
-  assert.equal(mind.decor().drop?.axis,"y");
-  assert.deepEqual(mind.decor().drop?.drop,{target:"a1",place:"before"});
-  assert(mind.up(1,destination));
-  assert.deepEqual(getMap(editor,source.id)?.topics.a.childIds,["a3","a1","a2"]);
-  editor.undo();assert.strictEqual(editor.doc,before);
-});
-
 test("structured layouts navigate, edit, fold and keep root branch preferences on reorder",()=>{
   for(const layout of STRUCTURED_MIND_LAYOUTS){
     const {editor,mind}=setup();
     const fishbone=layout==="fishbone",vertical=layout==="org"||layout==="grid"||layout==="timeline";
-    const matrix=layout==="matrix",reading=layout==="tree"||layout==="tree-table"||layout==="timeline"||matrix;
+    const reading=layout==="tree"||layout==="tree-table"||layout==="timeline";
     assert(setMindStyle(editor,source.id,layout,source.theme));
     assert(mind.focus(source.id,"a"));
-    assert(mind.navigate(fishbone?"arrowleft":vertical||matrix?"arrowdown":"arrowright"));
+    assert(mind.navigate(fishbone?"arrowleft":vertical?"arrowdown":"arrowright"));
     assert.deepEqual(mind.selected,ref("a1"));
     assert(mind.navigate(vertical?"arrowright":"arrowdown"));
     assert.deepEqual(mind.selected,ref(reading?"detail":"a2"));
     assert(mind.navigate(vertical?"arrowleft":"arrowup"));
     assert.deepEqual(mind.selected,ref("a1"));
-    assert(mind.navigate(fishbone?"arrowright":vertical||matrix?"arrowup":"arrowleft"));
+    assert(mind.navigate(fishbone?"arrowright":vertical?"arrowup":"arrowleft"));
     assert.deepEqual(mind.selected,ref("a"));
     const draft=topicDraft(editor,ref("a1"))!;
     assert(finishTopicDraft(editor,draft,"已更新的主题"));
@@ -1065,7 +999,7 @@ test("dragging at a near edge reorders sibling topics along the displayed layout
     const {editor,mind}=setup();
     assert(setMindStyle(editor,source.id,layout,source.theme));
     const map=getMap(editor,source.id)!,before=editor.doc,target=topicBox(map,"a")!.box;
-    const axis=layout==="org"||layout==="grid"||layout==="timeline"||layout==="matrix"?"x":"y";
+    const axis=layout==="org"||layout==="grid"||layout==="timeline"?"x":"y";
     const point={...center(target),[axis]:target.at[axis]+2};
     assert(mind.down(1,"mouse",center(topicBox(map,"c")!.box)));
     assert(mind.move(1,point));

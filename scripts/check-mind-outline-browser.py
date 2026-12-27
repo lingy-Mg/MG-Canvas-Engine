@@ -5,7 +5,18 @@ from pathlib import Path
 
 from project_test_utils import project_payload
 from playwright.sync_api import expect, sync_playwright
-from workspace_browser_controls import professional_context, open_header_disclosure, open_menu_group, open_mind_section, set_workspace_theme
+from workspace_browser_controls import export_action, open_menu_group, professional_context, set_workspace_theme
+
+
+def branch_panel(page):
+    panel = page.locator("#mind-quick-panel")
+    if not panel.is_visible():
+        page.locator("#toggle-mind-properties").click()
+    expect(panel).to_be_visible()
+    scope = panel.locator('button[data-scope="structure"]')
+    if scope.is_visible() and scope.get_attribute("aria-pressed") != "true":
+        scope.click()
+    return panel
 
 
 def check(page, preview, shots):
@@ -48,9 +59,8 @@ def check(page, preview, shots):
         expect(page.locator("#status")).to_contain_text("项目已打开")
 
     def project():
-        open_header_disclosure(page, "file-history")
         with page.expect_download() as download:
-            page.locator("#project-export").click()
+            export_action(page, "project-export").click()
         return project_payload(Path(download.value.path()).read_bytes())
 
     def current():
@@ -67,8 +77,22 @@ def check(page, preview, shots):
             shots.mkdir(parents=True, exist_ok=True)
             page.screenshot(path=shots / (name + ".png"))
 
+    def frame():
+        page.evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
+
+    def reachable(control):
+        return control.evaluate("""b => {
+          const r=b.getBoundingClientRect(), y=r.y+r.height/2;
+          return r.width>0 && r.height>0 && r.left>=0 && r.right<=innerWidth && r.top>=0 && r.bottom<=innerHeight &&
+            [r.left+4, r.x+r.width/2, r.right-4].every(x=>b.contains(document.elementFromPoint(x,y)));
+        }""")
+
     def enter():
-        button("大纲").click()
+        # Selecting a layer or a search result must leave the view switch clickable.
+        frame()
+        switch = button("大纲")
+        assert reachable(switch), (switch.bounding_box(), page.locator("#layers-panel").bounding_box())
+        switch.click()
         expect(tree).to_be_visible()
         expect(canvas).to_be_hidden()
         toolbar = workbench.get_by_role("toolbar", name="大纲工具栏")
@@ -79,8 +103,9 @@ def check(page, preview, shots):
 
     def select_map():
         layer = page.locator('#layers [data-id="' + map_id + '"]')
-        if not layer.is_visible():
+        if not page.locator("#layers-panel").is_visible():
             page.locator("#toggle-layers").click()
+        page.locator("#layer-search").clear()
         layer.click()
         expect(button("大纲")).to_be_visible()
 
@@ -114,6 +139,8 @@ def check(page, preview, shots):
     select_map()
     page.locator("#layer-search").fill("复核")
     page.locator('#topic-tree-list [data-topic-id="dup-a"]').click()
+    expect(page.locator("#layers-panel")).to_be_visible()
+    screenshot("layer-switch")
     enter()
     row("desk").locator(".mind-outline-caret").click()
     expect(row("desk")).to_have_attribute("aria-expanded", "false")
@@ -200,7 +227,7 @@ def check(page, preview, shots):
     assert current() == sample["document"]["objects"][map_id]
     row("booking").click()
     for accept in (False, True):
-        open_mind_section(page, "分支操作").get_by_role("button", name="粘贴导入", exact=True).click()
+        branch_panel(page).get_by_role("button", name="粘贴导入", exact=True).click()
         dialog = page.locator("#mind-outline-dialog")
         if accept:
             dialog.locator("textarea").fill("临时任务\n  子任务")
@@ -208,7 +235,7 @@ def check(page, preview, shots):
         expect(row("booking")).to_be_focused()
     row("booking").press("Control+z")
     expect(tree.get_by_text("临时任务", exact=True)).to_have_count(0)
-    open_mind_section(page, "分支操作").get_by_role("button", name="删除此分支", exact=True).click()
+    branch_panel(page).get_by_role("button", name="删除整个分支 (5)", exact=True).click()
     confirmation = workbench.get_by_role("dialog", name="删除此分支？")
     expect(confirmation).to_contain_text("共 5 个主题")
     confirmation.get_by_role("button", name="删除 5 个主题").click()
@@ -220,8 +247,7 @@ def check(page, preview, shots):
     if panel.is_visible():
         page.locator("#close-mind-properties").click()
     button("脑图").click()
-    if not page.locator("#layer-lock").is_visible():
-        page.locator("#toggle-layers").click()
+    select_map()
     page.locator("#layer-lock").click()
     enter()
     row("desk").click()
@@ -258,8 +284,7 @@ def check(page, preview, shots):
         page.keyboard.press(key)
     expect(row("dup-a")).to_be_visible()
     button("脑图").click()
-    if not page.locator("#layer-unlock").is_visible():
-        page.locator("#toggle-layers").click()
+    select_map()
     page.locator("#layer-unlock").click()
     enter()
     expect(row("dup-a")).to_have_count(0)
@@ -276,15 +301,19 @@ def check(page, preview, shots):
     select_map()
     enter()
     # Measure the list after the first frame.
-    page.evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
+    frame()
     tree_box = tree.bounding_box()
     page.locator("#toggle-mind-properties").click()
     expect(panel).to_be_visible()
-    assert tree.bounding_box() == tree_box, (tree_box, tree.bounding_box())
+    # A wide outline recenters in the space left by the inspector. Rows
+    # should neither rewrap nor move vertically, and the panel must be clear.
+    shifted, inspector = tree.bounding_box(), panel.bounding_box()
+    assert all(shifted[k] == tree_box[k] for k in ("y", "width", "height")), (tree_box, shifted)
+    assert 0 <= shifted["x"] < tree_box["x"] and shifted["x"] + shifted["width"] <= inspector["x"], (shifted, inspector)
     panel.locator("summary").first.press("Escape")
     expect(panel).to_be_hidden()
-    row("booking").click()
-    open_mind_section(page, "分支操作").get_by_role("button", name="编辑节点文字", exact=True).click()
+    assert tree.bounding_box() == tree_box
+    row("booking").locator(".mind-outline-caption").dblclick()
     expect(panel).to_be_hidden()
     expect(field).to_be_focused()
     field.dispatch_event("compositionstart")
@@ -382,7 +411,7 @@ def check(page, preview, shots):
     expect(canvas).to_be_focused()
     assert page.evaluate("""async()=> (await mgCanvasTools.callTool('canvas_read',{scope:'selection'}))
       .structuredContent.selection.focusedTopic""") == {"mapId": map_id, "topicId": "archive"}
-    open_mind_section(page, "分支操作").get_by_role("button", name="重开整个分支", exact=True).click()
+    branch_panel(page).get_by_role("button", name="重开整个分支", exact=True).click()
     enter()
     expect(row("archive").get_by_role("checkbox")).not_to_be_checked()
     row("archive").get_by_role("button", name="展开 归档").click()
@@ -412,19 +441,40 @@ def check(page, preview, shots):
     expect(row("archive")).to_have_css("outline-style", "solid")
     screenshot("outline-high-contrast")
     page.emulate_media(forced_colors="none")
+    commands = workbench.locator(".mind-outline-commands")
+
+    def check_bar():
+        assert workbench.evaluate("e => e.scrollWidth <= e.clientWidth + 1")
+        assert commands.evaluate("e => e.scrollWidth <= e.clientWidth + 1"), page.viewport_size
+        for name in ("脑图", "大纲", "子主题", "同级主题", "查找", "更多"):
+            assert reachable(button(name)), (page.viewport_size, name, panel.bounding_box())
+
     for width in (1280, 820, 768, 480, 390, 360, 320):
         page.set_viewport_size({"width": width, "height": 760})
-        assert workbench.evaluate("e => e.scrollWidth <= e.clientWidth + 1")
-        for name in ("脑图", "大纲", "子主题", "同级主题", "查找"):
-            assert button(name).evaluate("""b => {
-              const r=b.getBoundingClientRect();
-              return r.width>0 && r.left>=0 && r.right<=innerWidth && b.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
-            }"""), (width, name)
+        frame()
+        if not panel.is_visible():
+            page.locator("#toggle-mind-properties").click()
+        expect(panel).to_be_visible()
+        frame()
+        check_bar()
+        button("查找").click()
+        expect(search).to_be_focused()
+        frame()
+        assert reachable(search), (width, search.bounding_box(), panel.bounding_box())
+        search.click()
+        search.fill("预约管理已调整")
+        expect(workbench.locator(".mind-outline-matches")).to_have_text("1 / 1")
+        if width in (820, 390):
+            screenshot(f"outline-search-{width}")
+        search.press("Escape")
+        expect(search).to_be_hidden()
+        if panel.is_visible():
+            page.locator("#close-mind-properties").click()
+        frame()
+        check_bar()
     page.set_viewport_size({"width":390,"height":760})
     set_workspace_theme(page, "dark")
-    assert workbench.evaluate("e => e.scrollWidth <= e.clientWidth + 1")
-    commands = workbench.locator(".mind-outline-commands")
-    assert commands.evaluate("e => e.scrollWidth <= e.clientWidth + 1")
+    check_bar()
     button("大纲").focus()
     for selector in ("#mind-gantt", "#toggle-mind-properties"):
         page.keyboard.press("Tab")
@@ -630,7 +680,7 @@ def check_branches(page, workbench, tree, row, button, current, drag, screenshot
     row("archive").click()
     page.keyboard.press("Alt+ArrowRight")
     expect(row("archive")).to_have_attribute("aria-level", "2")
-    editor = open_mind_section(page, "分支操作")
+    editor = branch_panel(page)
     for name in ("上移", "下移"):
         expect(editor.get_by_role("button", name=name, exact=True)).to_be_disabled()
     page.locator("#close-mind-properties").click()
@@ -658,7 +708,7 @@ def check_branches(page, workbench, tree, row, button, current, drag, screenshot
     expect(selected).to_have_count(3)
     assert not page.evaluate("getSelection().toString()")
     screenshot("selected")
-    editor = open_mind_section(page, "分支操作")
+    editor = branch_panel(page)
     expect(editor.get_by_role("button", name="删除此分支", exact=True)).to_be_disabled()
     page.locator("#close-mind-properties").click()
     row("cafe").focus()

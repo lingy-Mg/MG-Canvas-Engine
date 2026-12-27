@@ -166,7 +166,6 @@ export const chromeText=localized(()=>({
   finger:tr("单指书写，双指缩放"),
   touch:tr("手指平移/缩放"),
   placeMap:tr("点画布放置脑图，或粘贴导入缩进文本"),
-  matrix:tr("点空单元格输入 · 点行标题改名"),
   editTopic:tr("修改主题"),
   timeline:tr("点轴线新增时间点，拖出时间段 · 拖动圆点或工期条改期，拖两端调整工期"),
   root:tr("点 + 添加分支 · 直接输入改名 · 拖动根节点移动整图"),

@@ -17,8 +17,7 @@ const initialBoxes={timer:timerDefaults,calculator:initialCalculatorBox,sticky:i
 export type PlacementTool=keyof typeof initialBoxes|"mind";
 
 // Measure the same single root as a new draft, without allocating a document ID on hover.
-function measureMindRoot(){
-  const sample=initialMindMap({x:0,y:0},"preview-map","preview-root");
+export function measureMindRoot(sample=initialMindMap({x:0,y:0},"preview-map","preview-root")){
   const [root]=layoutMap(sample);
   return {box:root.box,label:root.topic.text,theme:sample.theme,radius:topicCornerRadius(sample,root),
     fontSize:root.fontSize,weight:topicTier(root.depth).weight} as const;

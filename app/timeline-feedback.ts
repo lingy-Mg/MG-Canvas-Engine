@@ -16,6 +16,9 @@ const timelineText=localized(()=>({
   original:tr("原日期"),
   period:tr("拖出时间段"),
   drag:tr("拖动改期"),
+  assign:tr("拖到轴上排期"),
+  milestone:tr("里程碑"),
+  undated:tr("未排期"),
   to:tr(" 至 "),
 }));
 
@@ -24,7 +27,7 @@ const labels=localized(()=>({move:tr("移动"),start:tr("调整开始"),end:tr("
 
 export function timelineCursor(map:MindMap,grip:TimelineGrip,moving=false){
   if(grip.mode==="create")return "crosshair";
-  if(grip.mode==="move")return moving?"grabbing":"grab";
+  if(grip.mode==="move"||grip.mode==="assign")return moving?"grabbing":"grab";
   const angle=(map.boardTransform?.rotation??0)+(grip.along==="y"?Math.PI/2:0);
   return ["ew-resize","nwse-resize","ns-resize","nesw-resize"][(Math.round(angle*4/Math.PI)%4+4)%4];
 }
@@ -71,13 +74,15 @@ export class TimelineFeedback{
     this.root.hidden=false;
     this.root.dataset.moving=String(moving);
     this.root.dataset.mode=mode;
+    this.guide.hidden=mode==="assign"&&moving&&!preview.assign;
     this.guide.style.width=length+"px";
     this.guide.style.transform="translate("+a.x+"px,"+a.y+"px) rotate("+Math.atan2(b.y-a.y,b.x-a.x)+"rad)";
     this.guide.dataset.ends=String(length>0&&(moving||grip.resizable));
     const name=mode==="create"?timelineText.create:map.topics[topicId].text||timelineText.untitled;
     const change=delta>0?timelineText.later+delta+timelineText.days:delta<0?timelineText.earlier+-delta+timelineText.days:timelineText.original;
-    const action=moving?(mode==="move"?change:labels[mode]):mode==="create"?timelineText.period:mode==="move"?timelineText.drag:labels[mode];
-    const dates=endDate?date+timelineText.to+endDate+" · "+days+timelineText.days:date;
+    const action=mode==="assign"?(preview.assign?timelineText.milestone:timelineText.assign):
+      mode==="move"?(moving?change:timelineText.drag):mode==="create"&&!moving?timelineText.period:labels[mode];
+    const dates=endDate?date+timelineText.to+endDate+" · "+days+timelineText.days:date??timelineText.undated;
     if(this.title.textContent!==name)this.title.textContent=name;
     if(this.action.textContent!==action)this.action.textContent=action;
     if(this.dates.textContent!==dates)this.dates.textContent=dates;

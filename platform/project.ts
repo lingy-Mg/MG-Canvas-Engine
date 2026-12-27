@@ -60,15 +60,23 @@ function unpackMapStyle(map:MindMap):MindMap{
 type TopicValues<T>=Record<Id,Record<Id,T>>;
 // Keep the v1 project readable by releases that validate the original topic keys.
 function packTopicFields(map:MindMap,completions:TopicValues<boolean>,dates:TopicValues<string>,endDates:TopicValues<string>,tasks:TopicValues<TopicTask>,tables:TopicValues<MindStructureData>,
-  branches:TopicValues<MindBranchStructure>,notes:TopicValues<string>,alignments:TopicValues<TextObject["align"]>):MindMap{
+  branches:TopicValues<MindBranchStructure>,sides:TopicValues<NonNullable<Topic["side"]>>,notes:TopicValues<string>,alignments:TopicValues<TextObject["align"]>):MindMap{
   let topics:Record<Id,Topic>|undefined;
+  let primary:Set<Id>|undefined;
   for(const topic of Object.values(map.topics)){
     const {completed,date,endDate,task,structureData,branchStructure,note,...base}=topic;
+    // The v1 tree has no nested structures, so only its own direct children
+    // may have a side until the branch definitions have been restored.
+    const nestedSide=base.side&&!(primary??=new Set(map.topics[map.rootId].childIds)).has(topic.id)?base.side:undefined;
+    if(nestedSide){
+      (sides[map.id]??=Object.create(null))[topic.id]=nestedSide;
+      delete base.side;
+    }
     if(base.appearance?.align!==undefined){
       const {align,...appearance}=base.appearance;
       (alignments[map.id]??=Object.create(null))[topic.id]=align;
       if(Object.keys(appearance).length)base.appearance=appearance;else delete base.appearance;
-    }else if(completed===undefined&&date===undefined&&task===undefined&&structureData===undefined&&branchStructure===undefined&&note===undefined)continue;
+    }else if(!nestedSide&&completed===undefined&&date===undefined&&task===undefined&&structureData===undefined&&branchStructure===undefined&&note===undefined)continue;
     if(completed!==undefined)(completions[map.id]??=Object.create(null))[topic.id]=completed;
     if(date!==undefined)(dates[map.id]??=Object.create(null))[topic.id]=date;
     if(task)(tasks[map.id]??=Object.create(null))[topic.id]=task;
@@ -80,7 +88,7 @@ function packTopicFields(map:MindMap,completions:TopicValues<boolean>,dates:Topi
   }
   return topics?{...map,topics}:map;
 }
-function unpackTopicField(doc:BoardDocument,stored:unknown,field:"completed"|"date"|"endDate"|"task"|"structureData"|"branchStructure"|"note"|"align"|"image",valid:(value:unknown,topic:Topic)=>boolean,error:string):BoardDocument{
+function unpackTopicField(doc:BoardDocument,stored:unknown,field:"completed"|"date"|"endDate"|"task"|"structureData"|"branchStructure"|"side"|"note"|"align"|"image",valid:(value:unknown,topic:Topic)=>boolean,error:string):BoardDocument{
   if(stored===undefined)return doc;
   if(!isRecord(stored))throw new Error(error);
   const objects={...doc.objects};
@@ -88,8 +96,9 @@ function unpackTopicField(doc:BoardDocument,stored:unknown,field:"completed"|"da
     const map=objectById(doc,mapId);
     if(map?.kind!=="mindmap"||!isRecord(states))throw new Error(error);
     const topics={...map.topics};
+    const primary=field==="side"?new Set([map.rootId,...map.topics[map.rootId].childIds]):undefined;
     for(const [id,value] of Object.entries(states)){
-      if(!Object.hasOwn(map.topics,id)||!valid(value,map.topics[id]))throw new Error(error);
+      if(primary?.has(id)||!Object.hasOwn(map.topics,id)||!valid(value,map.topics[id]))throw new Error(error);
       const topic=map.topics[id];
       const previous=field==="align"?topic.appearance?.align:topic[field];
       if(previous!==undefined&&JSON.stringify(previous)!==JSON.stringify(value))throw new Error(error);
@@ -275,6 +284,7 @@ function encodeSnapshot(source:BoardDocument,captured:ReadonlyMap<Id,Uint8Array>
   const topicEndDates:TopicValues<string>=Object.create(null);
   const topicStructureData:TopicValues<MindStructureData>=Object.create(null);
   const topicBranchStructures:TopicValues<MindBranchStructure>=Object.create(null);
+  const topicBranchSides:TopicValues<NonNullable<Topic["side"]>>=Object.create(null);
   const topicNotes:TopicValues<string>=Object.create(null);
   const topicAlignments:TopicValues<TextObject["align"]>=Object.create(null);
   const flowNotes:Record<Id,string>=Object.create(null);
@@ -329,7 +339,7 @@ function encodeSnapshot(source:BoardDocument,captured:ReadonlyMap<Id,Uint8Array>
         mindLayouts[item.id]=item.layout;
         item={...item,layout:legacyMindLayout};
       }
-      return packTopicFields(packMapStyle(item),topicCompletions,topicDates,topicEndDates,topicTasks,topicStructureData,topicBranchStructures,topicNotes,topicAlignments);
+      return packTopicFields(packMapStyle(item),topicCompletions,topicDates,topicEndDates,topicTasks,topicStructureData,topicBranchStructures,topicBranchSides,topicNotes,topicAlignments);
     }
     if(item.kind==="shape"){
       if(item.nodeStyle!==undefined){
@@ -372,6 +382,7 @@ function encodeSnapshot(source:BoardDocument,captured:ReadonlyMap<Id,Uint8Array>
     ...(Object.keys(topicEndDates).length?{topicEndDates}:{}),
     ...(Object.keys(topicStructureData).length?{topicStructureData}:{}),
     ...(Object.keys(topicBranchStructures).length?{topicBranchStructures}:{}),
+    ...(Object.keys(topicBranchSides).length?{topicBranchSides}:{}),
     ...(Object.keys(topicAlignments).length?{topicAlignments}:{}),
     ...(Object.keys(topicNotes).length?{topicNotes}:{}),...(Object.keys(flowNotes).length?{flowNotes}:{}),
     ...(Object.keys(fishboneDirections).length?{fishboneDirections}:{}),
@@ -415,7 +426,9 @@ export function decodeProject(json:string):ProjectPackage {
   if("topicTasks" in data)assertDocument(tasks);
   const table=unpackTopicField(tasks,"topicStructureData" in data?data.topicStructureData:undefined,"structureData",isMindStructureData,"工程中的脑图表格数据无效。");
   const branches=unpackTopicField(table,"topicBranchStructures" in data?data.topicBranchStructures:undefined,"branchStructure",isMindBranchStructure,"工程中的子分支结构无效。");
-  const noted=unpackTopicField(branches,"topicNotes" in data?data.topicNotes:undefined,"note",validElementNote,"工程中的主题备注无效。");
+  const sided=unpackTopicField(branches,"topicBranchSides" in data?data.topicBranchSides:undefined,"side",value=>value==="left"||value==="right","工程中的子分支方向无效。");
+  if("topicBranchSides" in data)assertDocument(sided);
+  const noted=unpackTopicField(sided,"topicNotes" in data?data.topicNotes:undefined,"note",validElementNote,"工程中的主题备注无效。");
   const aligned=unpackTopicField(noted,"topicAlignments" in data?data.topicAlignments:undefined,"align",isTextAlign,"工程中的主题文字对齐无效。");
   const pictured=unpackTopicField(aligned,"topicImages" in data?data.topicImages:undefined,"image",value=>isTopicImage(value,aligned.assets),"工程中的脑图图片或资源引用无效。");
   const shapes=unpackFlowImages(pictured,"flowImages" in data?data.flowImages:undefined);

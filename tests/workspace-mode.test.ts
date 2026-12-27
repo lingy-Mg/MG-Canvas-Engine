@@ -55,6 +55,8 @@ test("commands from the toolbar, custom shortcuts and overflow use the same mode
 });
 
 test("nested menus omit advanced creation and never cut an object that cannot be pasted",()=>{
+  const hierarchy=["topic-parent","topic-indent","topic-outdent"];
+  assert.deepEqual(liteMenu(hierarchy.map(key=>({key}))).map(item=>item.key),hierarchy);
   const entries=[{key:"start",separator:true},{key:"copy",quick:"copy" as const},{key:"cut",quick:"cut" as const},
     {key:"sub",children:[{key:"duplicate"},{key:"board-program"}]},{key:"sep",separator:true},
     {key:"more",children:[{key:"wrap-section"},{key:"save-component"}]}];

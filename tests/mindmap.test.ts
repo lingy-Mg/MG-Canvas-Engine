@@ -343,7 +343,7 @@ test("directional layouts keep siblings compact and separate neighboring subtree
 test("top-level reorder pins legacy implicit sides so unrelated branches do not flip",()=>{
   const {e}=env();
   const draft=newMindDraft(e,p(200,100));
-  const map:MindMap={...draft.map,topics:{
+  const map:MindMap={...draft.map,layout:"balanced",topics:{
     [draft.topicId]:{...draft.map.topics[draft.topicId],childIds:["one","two","three"]},
     one:{id:"one",text:"一",collapsed:false,childIds:[]},two:{id:"two",text:"二",collapsed:false,childIds:[]},three:{id:"three",text:"三",collapsed:false,childIds:[]},
   }};

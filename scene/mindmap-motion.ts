@@ -20,7 +20,11 @@ function frame(step:Step,t:number):PaintedTopic{
   const {from,to,row}=step;
   const box=from===to?to:{at:{x:mix(from.at.x,to.at.x,t),y:mix(from.at.y,to.at.y,t)},
     width:mix(from.width,to.width,t),height:mix(from.height,to.height,t),rotation:0};
-  return {...row,box,alpha:mix(step.alpha,step.endAlpha,t)};
+  // Wait for the title and its badge to fit side by side or on separate lines.
+  // A sampled row also supplies the click target, so hidden marks are inert.
+  const tolerance=row.fontSize/5;
+  const fold=row.fold&&(box.width+tolerance<row.box.width||box.height+tolerance<row.box.height)?undefined:row.fold;
+  return {...row,box,fold,alpha:mix(step.alpha,step.endAlpha,t)};
 }
 
 /** Local topic poses are sampled by the same display clock as all other objects. */
@@ -53,7 +57,8 @@ export class MindLayoutMotion{
     }
     if(track?.goal===after)return;
     const target=layoutMap(after),priorGoal=layoutMap(track?.goal??before);
-    if(target[0]?.timelineAxis||priorGoal[0]?.timelineAxis||target[0]?.scopeRoot||priorGoal[0]?.scopeRoot){this.forget(id);return;}
+    // Table cells and chart axes have their own hit geometry. They must move with their topics.
+    if([target[0],priorGoal[0]].some(row=>row?.timelineAxis||row?.treeTableLayout||row?.scopeRoot)){this.forget(id);return;}
     const structural=!sameTree(priorGoal,target);
     if(!structural&&!track)return;
     if(track&&target===priorGoal){track.goal=after;return;}

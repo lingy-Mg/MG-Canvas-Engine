@@ -5425,7 +5425,7 @@ def verify_mindmap_completion(page, invoke):
     expect(panel.locator("#mind-panel-topic")).to_contain_text("5 个主题")
     expect(panel.locator("#property-parent")).to_be_hidden()
     expect(panel.locator("#property-geometry")).to_be_visible()
-    expect(panel.locator('input[name="mindLayout"]')).to_have_count(12)
+    expect(panel.locator('input[name="mindLayout"]')).to_have_count(11)
     expect(panel.locator('input[name="mindSkin"]')).to_have_count(3)
     expect(panel.locator('input[name="mindPalette"]')).to_have_count(4)
     panel.get_by_role("button", name="折叠脑图", exact=True).click()
@@ -5686,8 +5686,9 @@ def verify_mindmap_completion(page, invoke):
     click_topic(216, 28.5)
     panel.locator("#property-parent").click()
     choices = panel.locator('input[name="mindLayout"]')
-    expect(choices).to_have_count(12)
+    expect(choices).to_have_count(11)
     layouts = choices.evaluate_all("inputs => inputs.map(input => input.value)")
+    assert set(layouts) == {"left","right","balanced","tree","logic","org","bracket","tree-table","grid","fishbone","timeline"}
     for layout in layouts:
         choice = panel.locator(f'input[name="mindLayout"][value="{layout}"]')
         choice.check()

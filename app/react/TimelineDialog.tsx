@@ -2,7 +2,7 @@ import {language,tr} from "../i18n.ts";
 import {useRef,useState} from "react";
 import {calendarDay,MAX_CALENDAR_DATE,MIN_CALENDAR_DATE,offsetCalendarDate,validDateRange} from "../../core/calendar-date.ts";
 import type {Id,Topic} from "../../core/document.ts";
-import {durationDays} from "../../features/mindmap-schedule.ts";
+import {durationDays,scheduleEnd} from "../../features/mindmap-schedule.ts";
 import type {ScheduledAddition,ScheduleRow,TopicDates} from "../../features/mindmap-schedule.ts";
 import {MAX_TOPIC_LENGTH} from "../../features/plain-text.ts";
 import {Control,useView,useWorkspace} from "./Controls.tsx";
@@ -32,18 +32,23 @@ export function TimelineDialog(){
 
 function TimePoint({view,today,status}:{view:PointView;today:string;status:(message:string)=>void}){
   const add=view.kind==="add",startRef=useRef<HTMLInputElement>(null),endRef=useRef<HTMLInputElement>(null);
+  const daysRef=useRef<HTMLInputElement>(null),[days,setDays]=useState<string>();
   const [start,setStart]=useState(view.date??""),[end,setEnd]=useState(view.endDate??""),[title,setTitle]=useState("");
   const [invalid,setInvalid]=useState(""),[range,setRange]=useState(!!view.endDate);
   const [selected,setSelected]=useState(view.topicId);
   const original=selected===view.topicId?view:view.peers.find(topic=>topic.id===selected)!;
-  const date=start.trim(),endDate=range?end.trim():undefined,duration=durationDays({date,endDate});
-  const dirty=date!==(view.date??"")||endDate!==original.endDate||title!=="";
+  const date=start.trim(),finish=days===undefined?end:scheduleEnd(date,Number(days))??"";
+  const endDate=range?finish.trim():undefined,duration=durationDays({date,endDate});
+  const dirty=date!==(original.date??"")||endDate!==original.endDate||title!=="";
   function update(value:string,until=false){
-    if(until)setEnd(value);else setStart(value);
+    if(until){setDays(undefined);setEnd(value);}else setStart(value);
     status("");setInvalid("");
   }
+  function setDuration(value:string){
+    setDays(value);setInvalid("");status("");
+  }
   function setMode(span:boolean){
-    if(span&&!end)update(offsetCalendarDate(date||today,6)??date,true);
+    if(span&&!end&&days===undefined)update(scheduleEnd(date||today,7)??date,true);
     if(span&&!start)update(today);
     setRange(span);setInvalid("");status("");
   }
@@ -52,6 +57,10 @@ function TimePoint({view,today,status}:{view:PointView;today:string;status:(mess
       if(calendarDay(date)===undefined){
         status(tr("请输入有效日期，格式为 YYYY-MM-DD。"));setInvalid("start");startRef.current?.focus();return;
       }
+      if(range&&days!==undefined&&!finish){
+        status(Number.isSafeInteger(Number(days))&&Number(days)>0?tr("日期超出范围"):tr("工期至少为 1 天，请填写整数。"));
+        setInvalid("days");daysRef.current?.focus();return;
+      }
       if(!validDateRange(date,endDate)){
         status(tr("请填写有效的结束日期，不能早于开始日期。"));setInvalid("end");endRef.current?.focus();return;
       }
@@ -59,7 +68,7 @@ function TimePoint({view,today,status}:{view:PointView;today:string;status:(mess
     if(!view.save(selected,clear?undefined:date,clear?undefined:endDate,title))status(tr("主题当前无法编辑，请关闭后重试。"));
   }
   function field(until:boolean){
-    const label=until?tr("结束日期"):range?tr("开始日期"):tr("日期"),value=until?end:start;
+    const label=until?tr("结束日期"):range?tr("开始日期"):tr("日期"),value=until?finish:start;
     const id=until?"mind-timeline-end":"mind-timeline-date";
     return <div className="timeline-field">
       <label htmlFor={id}>{label}</label>
@@ -96,7 +105,10 @@ function TimePoint({view,today,status}:{view:PointView;today:string;status:(mess
         placeholder={tr("新主题")} autoComplete="off" maxLength={MAX_TOPIC_LENGTH}/></label>}
     <div className="timeline-quick" role="group" aria-label={range?tr("设置工期"):tr("快速选择日期")}>
       {range?<>{[1,3,7,14,30].map(n=><button type="button" key={n} aria-pressed={duration===n}
-        disabled={!offsetCalendarDate(date,n-1)} onClick={()=>update(offsetCalendarDate(date,n-1)!,true)}>{n}{tr(" 天")}</button>)}</>:
+        disabled={!scheduleEnd(date,n)} onClick={()=>setDuration(String(n))}>{n}{tr(" 天")}</button>)}
+        <label>{tr("工期 ")}<input type="number" min={1} max={durationDays({date,endDate:MAX_CALENDAR_DATE})}
+          aria-label={tr("工期天数")} ref={daysRef} aria-invalid={invalid==="days"} aria-describedby="mind-timeline-status"
+          value={days??duration??""} onChange={e=>setDuration(e.target.value)}/>{tr(" 天")}</label></>:
         [tr("今天"),tr("明天"),tr("一周后")].map((label,i)=><button type="button" key={label}
           onClick={()=>update(offsetCalendarDate(today,[0,1,7][i])!)}>{label}</button>)}
     </div>

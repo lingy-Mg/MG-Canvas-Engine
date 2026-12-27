@@ -20,6 +20,8 @@ const schemaObject=(properties:Record<string,ToolSchema>,required:string[]=[]):T
   type:"object",properties,required,additionalProperties:false,
 });
 const choice=(...values:string[]):ToolSchema=>({type:"string",enum:values});
+const mapLayout=choice(...MIND_LAYOUTS);
+const branchStructure=schemaObject({layout:mapLayout,options:{type:"object"}},["layout"]);
 const mapDensity={...choice(...MIND_DENSITIES),description:"Only on left, right and balanced mind maps. Omit to preserve the current profile."};
 const text=(maxLength:number):ToolSchema=>({type:"string",maxLength});
 const stableId:ToolSchema={type:"string",pattern:"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$",description:"Stable document ID."};
@@ -52,10 +54,11 @@ const endpoint:ToolSchema={oneOf:[
 const note:ToolSchema={type:["string","null"],maxLength:MAX_ELEMENT_NOTE,minLength:1,description:"Nonblank note or null to clear."};
 const holidays:ToolSchema={type:"object",additionalProperties:{type:["string","null"],maxLength:MAX_HOLIDAY_NAME},
   description:"Calendar only. Merge date labels by YYYY-MM-DD independently of schedules. Set a single-line label or clear it with an empty string or null."};
-const updateFields:ToolSchema={type:"object",properties:{at:point,origin:point,width:size,height:size,labelFontSize,labelDirection,from:endpoint,to:endpoint,note,holidays},
+const updateFields:ToolSchema={type:"object",properties:{at:point,origin:point,width:size,height:size,labelFontSize,labelDirection,from:endpoint,to:endpoint,note,holidays,layout:mapLayout},
   description:"Changed native fields only, e.g. {label}, {at:{x,y}} or {text}. To rewire a connector, set from or to to {kind:'anchor',objectId,portId}. For a mind-map port, use the map as objectId, add topicId, and choose east or west. Use canvas_read detail full to inspect other fields."};
 const group={...stableId,description:"Immediate parent group ID from context. Required for a grouped object."};
-const nativeObject:ToolSchema={type:"object",required:["id","kind"],properties:{id:stableId,
+const nativeObject:ToolSchema={type:"object",required:["id","kind"],properties:{id:stableId,layout:mapLayout,
+  topics:{type:"object",additionalProperties:{type:"object",properties:{branchStructure}}},
   kind:choice("shape","connector","text","mindmap","ink","image","attachment","path","table","calendar","gantt","timer","section")},
   description:"Complete native object. Inspect a similar object with detail:full. Supply a fresh id and preserve required geometry and references."};
 const configFields:ToolSchema={type:"object",required:["version","kind"],
@@ -128,11 +131,11 @@ const editOperation:ToolSchema={oneOf:[
     width:{...size,minimum:84,description:"World width. Minimum 84 for sticky, 160 for markdown, 336 for calculator."},
     fill:{type:"string",pattern:"^(#[0-9a-fA-F]{6}|transparent)$",description:"Use transparent for a borderless sticky."}},
     ["id","kind","x","y","text"]),
-  op("mindmap",{id:stableId,rootId:stableId,x:integer,y:integer,markdown:text(100000),layout:choice(...MIND_LAYOUTS),density:mapDensity},["id","x","y","markdown"]),
+  op("mindmap",{id:stableId,rootId:stableId,x:integer,y:integer,markdown:text(100000),layout:mapLayout,density:mapDensity},["id","x","y","markdown"]),
   op("addTopic",{id:stableId,topicId:stableId,group,newId:stableId,relation:choice("child","sibling"),text:text(MAX_TOPIC_LENGTH)},["id","topicId","relation"]),
   op("deleteTopic",{id:stableId,topicId:stableId,group},["id","topicId"]),
   op("moveTopic",{id:stableId,topicId:stableId,group,targetId:stableId,place:choice("child","before","after"),side:choice("left","right")},["id","topicId","targetId","place"]),
-  op("setMapLayout",{id:stableId,group,layout:choice(...MIND_LAYOUTS),density:mapDensity},["id","layout"]),
+  op("setMapLayout",{id:stableId,group,layout:mapLayout,density:mapDensity},["id","layout"]),
   op("setBranchSide",{id:stableId,topicId:stableId,group,side:choice("left","right")},["id","topicId","side"]),
   op("control",{id:stableId,x:integer,y:integer,width:size,height:size,label,config:configFields},["id","x","y","label","config"]),
   op("upgradePrograms",{},[]),
@@ -217,7 +220,7 @@ const editOperation:ToolSchema={oneOf:[
   op("update",{id:stableId,group,fields:updateFields},["id","fields"]),
   op("remove",{id:stableId,group},["id"]),
   op("topic",{id:stableId,topicId:stableId,group,fields:schemaObject({text:text(MAX_TOPIC_LENGTH),collapsed:{type:"boolean"},
-    appearance:{type:"object"},branchStructure:{type:"object"},structureData:{type:"object"},note,
+    appearance:{type:"object"},branchStructure,structureData:{type:"object"},note,
     task:{...schemaObject({owner:{...text(MAX_OWNER_LENGTH),minLength:1},progress:{type:"integer",minimum:1,maximum:99},
       predecessors:{...ids,maxItems:MAX_PREDECESSORS}}),type:["object","null"],
       description:"Replace task details, or null to remove them. Predecessor IDs must be acyclic in this map. Leaf progress defaults to 0. Use setTopicCompletion for 100% or reopening."},

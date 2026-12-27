@@ -11,6 +11,7 @@ import {portableAutomation,copyAutomation,initializeCopy} from "./automation-cop
 import {scopeContents} from "./automation-scopes.ts";
 import {app,appMembers,independentInteraction} from "./app-members.ts";
 import {getMap,planTopicPaste,selectedTopicTrees,withoutSelectedTopics} from "./mindmap.ts";
+import {projectTreeTableRows} from "./mindmap-table-paste.ts";
 import type {TopicRef} from "./mindmap.ts";
 import {detachEndpoints,removedEndpointPatches} from "./flow-ports.ts";
 import type { Anchor, BoardAsset, BoardDocument, BoardObject, Endpoint, Id, MindMap, Topic } from "../core/document.ts";
@@ -97,7 +98,7 @@ export function selectionDocument(doc:BoardDocument,selected:readonly Id[],hidde
       const owners=new Map<Id,Id>();
       copiedTopics.set(id,owners);
       for(const tree of selectedTopicTrees(item,id=>range.has(id),split)){
-        order.push(tree.id);objects[tree.id]=tree;
+        order.push(tree.id);objects[tree.id]=projectTreeTableRows(item,tree);
         for(const asset of objectAssetIds(tree))assets[asset]=doc.assets[asset];
         for(const topicId of Object.keys(tree.topics))owners.set(topicId,tree.id);
       }

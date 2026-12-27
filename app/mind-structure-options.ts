@@ -1,5 +1,5 @@
 import {localized,tr} from "./i18n.ts";
-import type {BoardDocument,MindMap} from "../core/document.ts";
+import type {BoardDocument,MindMap,SelectableMindLayout} from "../core/document.ts";
 import {MAX_MIND_GRID_COLUMNS,STRUCTURE_CHOICES} from "../core/mind-structure.ts";
 import type {MindStructureOptions} from "../core/mind-structure.ts";
 import type {EditorSession} from "../session/editor.ts";
@@ -9,8 +9,8 @@ import {propertyWidget} from "./property-view.ts";
 export const mindLayoutLabels=localized(()=>({
   left:tr("向左"),balanced:tr("双向"),right:tr("向右"),tree:tr("树形图"),logic:tr("逻辑图"),
   org:tr("组织结构图"),bracket:tr("括号图"),"tree-table":tr("树型表格"),grid:tr("网格"),
-  fishbone:tr("鱼骨图"),timeline:tr("时间轴"),matrix:tr("矩阵图"),
-} satisfies Record<MindMap["layout"],string>));
+  fishbone:tr("鱼骨图"),timeline:tr("时间轴"),
+} satisfies Record<SelectableMindLayout,string>));
 
 export const gridColumnChoices=localized(()=>([
   ["",tr("自动")],...Array.from({length:MAX_MIND_GRID_COLUMNS},(_,i)=>[String(i+1),`${i+1}${tr(" 列")}`] as const),
@@ -18,12 +18,16 @@ export const gridColumnChoices=localized(()=>([
 
 type Key=keyof MindStructureOptions;
 export function structureOptionControls(editor:EditorSession,live:LiveProperties,parent:HTMLElement,
-  read:(doc:BoardDocument)=>MindMap|undefined,write:(doc:BoardDocument,key:Key,value:MindStructureOptions[Key])=>MindMap|undefined,prefix=""){
+  read:(doc:BoardDocument)=>MindMap|undefined,write:(doc:BoardDocument,key:Key,value:MindStructureOptions[Key])=>MindMap|undefined,
+  reveal:()=>void,prefix=""){
+  function change(field:HTMLElement,label:string,key:Key,value:MindStructureOptions[Key]){
+    if(live.write(field,label,d=>write(d,key,value),false))reveal();
+  }
   function setting<K extends keyof typeof STRUCTURE_CHOICES>(layout:MindMap["layout"],key:K,caption:string,labels:readonly string[]){
     const values=STRUCTURE_CHOICES[key].map((value,i)=>[value,labels[i]] as const),fallback=values[0][0];
     const currentValue=(map:MindMap|undefined)=>key==="fishboneDirection"?map?.fishboneDirection:map?.structureOptions?.[key];
     const group=propertyWidget(parent,{kind:"radio",name:prefix+key,caption,values,initial:currentValue(read(editor.doc))??fallback,
-      change:input=>{if(input.checked)live.write(input,"修改"+caption,d=>write(d,key,input.value===fallback?undefined:input.value as MindStructureOptions[K]),false);}});
+      change:input=>{if(input.checked)change(input,"修改"+caption,key,input.value===fallback?undefined:input.value as MindStructureOptions[K]);}});
     live.watch(()=>{
       const current=read(editor.doc);group.hidden=current?.layout!==layout;
       const value=currentValue(current)??fallback;
@@ -40,19 +44,18 @@ export function structureOptionControls(editor:EditorSession,live:LiveProperties
   const tickField=document.createElement("div");tickField.className="transform-fields appearance-fields";parent.append(tickField);
   const ticks=propertyWidget(tickField,{kind:"select",name:prefix+"timelineTicks",caption:tr("日历刻度"),
     values:[["auto",tr("自动")],["day",tr("按日")],["week",tr("按周")],["month",tr("按月")],["quarter",tr("按季度")],["year",tr("按年")]]}).querySelector("select")!;
-  ticks.addEventListener("change",()=>live.write(ticks,"修改日历刻度",d=>write(d,"timelineTicks",
-    ticks.value==="auto"?undefined:ticks.value as MindStructureOptions["timelineTicks"]),false));
+  ticks.addEventListener("change",()=>change(ticks,"修改日历刻度","timelineTicks",
+    ticks.value==="auto"?undefined:ticks.value as MindStructureOptions["timelineTicks"]));
   live.watch(()=>{
     const current=read(editor.doc);
     tickField.hidden=current?.layout!=="timeline"||current.structureOptions?.timelineScale==="equal";
     ticks.value=current?.structureOptions?.timelineTicks??"auto";
   });
   setting("grid","gridAlignment",tr("网格对齐"),[tr("居中"),tr("左对齐"),tr("右对齐")]);
-  setting("matrix","matrixBorders",tr("矩阵边框"),[tr("全部边框"),tr("表头与外框")]);
   const gridSection=document.createElement("div");gridSection.className="transform-fields appearance-fields";parent.append(gridSection);
   const columns=propertyWidget(gridSection,{kind:"select",name:prefix+"gridColumns",caption:tr("网格列数"),
     values:gridColumnChoices}).querySelector("select")!;
-  columns.addEventListener("change",()=>live.write(columns,"修改网格列数",d=>write(d,"gridColumns",columns.value?Number(columns.value):undefined),false));
+  columns.addEventListener("change",()=>change(columns,"修改网格列数","gridColumns",columns.value?Number(columns.value):undefined));
   live.watch(()=>{
     const current=read(editor.doc);gridSection.hidden=current?.layout!=="grid";
     columns.value=String(current?.structureOptions?.gridColumns??"");

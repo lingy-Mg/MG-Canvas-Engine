@@ -44,6 +44,7 @@ const basicItems=new Set([
   "select-table","chart","select-connector","copy-selection",
   "copy","cut","paste","lock","unlock","unlock-all","duplicate","delete-selection","delete-topic","pin",
   "edit","edit-topic","child-topic","sibling-topic","select-map","completion","convert-text","image-ratio",
+  "topic-parent","topic-indent","topic-outdent",
   "image-restore","download-attachment","copy-selection-png","select-all","all","fit","write","insert-image",
   "group-group","group-ungroup","group-enter","group-leave","switch-mode","clear-cells",
 ]);

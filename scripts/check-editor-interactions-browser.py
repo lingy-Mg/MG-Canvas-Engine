@@ -283,32 +283,36 @@ def connector_drop(board):
             "dragCancelledByEscape":True,"validBindings":1,"freeEnds":1}
 
 
-def matrix_escape(board):
+def tree_table_escape(board):
     p = board.p
-    board.open(project(mind("matrix")))
+    table = mind("tree-table")
+    table["topics"]["root"]["structureData"] = {"columns":[{"id":"status","title":"状态栏"}]}
+    table["topics"]["second"]["structureData"] = {"cells":{"status":"待确认"}}
+    board.open(project(table))
     initial = board.objects()["map"]
-    x, y = p.evaluate("() => [paintedLabels['分支二'][0], paintedLabels['第 1 行'][1]]")
-    p.mouse.click(x,y)
-    field = p.locator(".node-editor textarea")
-    expect(field).to_have_value("")
+    board.label("待确认")
+    field = p.locator(".table-cell-editor textarea")
+    expect(field).to_have_value("待确认")
+    field.press("Escape")
+    expect(board.canvas).to_be_focused()
+    assert board.objects()["map"] == initial
+    board.label("待确认")
     field.fill("待复核")
     field.press("Escape")
     expect(board.canvas).to_be_focused()
     edited = board.objects()["map"]
-    cell, = edited["topics"]["second"]["childIds"]
-    assert edited["topics"][cell]["text"] == "待复核"
-    board.label("第 1 行")
-    heading = p.locator(".table-cell-editor textarea")
-    heading.fill("验收节点")
-    heading.press("Escape")
+    assert edited["topics"]["second"]["structureData"]["cells"]["status"] == "待复核"
+    board.label("状态栏")
+    field.fill("验收节点")
+    field.press("Escape")
     expect(board.canvas).to_be_focused()
     renamed = board.objects()["map"]
-    assert renamed["topics"]["root"]["structureData"]["rows"][0]["title"] == "验收节点"
+    assert renamed["topics"]["root"]["structureData"]["columns"] == [{"id":"status","title":"验收节点"}]
     board.key("Control+z")
     assert board.objects()["map"] == edited
     board.key("Control+z")
     assert board.objects()["map"] == initial
-    return {"cell":True,"rowHeading":True,"independentUndoSteps":2}
+    return {"cell":True,"columnHeading":True,"independentUndoSteps":2}
 
 
 def touch_navigation(board):
@@ -640,6 +644,22 @@ def timeline_schedule(board):
     schedule = p.get_by_role("dialog",name="排期管理")
     p.locator("#mind-schedule").click()
     expect(schedule.get_by_role("searchbox")).to_be_focused()
+    schedule.get_by_label("排期顺序").select_option("date")
+    expect(schedule.locator(".schedule-title button").nth(2)).to_have_text("测量展墙")
+    schedule.get_by_role("searchbox").fill("2027-03-03")
+    expect(schedule.locator(".schedule-title")).to_have_count(3)
+    schedule.get_by_label("测量展墙 开始日期").fill("2027-02-26")
+    schedule.get_by_label("确认参观动线 开始日期").fill("2027-03-10")
+    schedule.get_by_label("选择 场地勘察").check()
+    schedule.get_by_label("批量操作").select_option("rollup")
+    schedule.get_by_text("应用到所选").click()
+    expect(schedule.get_by_label("场地勘察 开始日期")).to_have_value("2027-02-26")
+    expect(schedule.get_by_label("场地勘察 结束日期")).to_have_value("2027-03-10")
+    schedule.get_by_label("场地勘察 结束日期").fill("2027-02-01")
+    schedule.get_by_role("searchbox").fill("正式开幕")
+    schedule.get_by_text("确定",exact=True).click()
+    expect(schedule.get_by_label("场地勘察 结束日期")).to_be_focused()
+    schedule.get_by_text("重置",exact=True).click()
     schedule.get_by_label("筛选排期").select_option(label="时间段")
     expect(schedule.locator(".schedule-title")).to_have_count(4)
     schedule.get_by_label("全选筛选结果").check()
@@ -699,6 +719,11 @@ def timeline_schedule(board):
     dialog = p.get_by_role("dialog",name="新增时间点")
     dialog.get_by_label("日期",exact=True).fill("2028-02-28")
     dialog.get_by_text("时间段",exact=True).click()
+    dialog.get_by_label("工期天数").fill("11")
+    expect(dialog.get_by_label("结束日期",exact=True)).to_have_value("2028-03-09")
+    dialog.get_by_label("工期天数").fill("0")
+    dialog.get_by_text("确定",exact=True).click()
+    expect(dialog.get_by_role("status")).to_contain_text("至少为 1 天")
     dialog.get_by_role("button",name="3 天",exact=True).click()
     expect(dialog.get_by_label("结束日期",exact=True)).to_have_value("2028-03-01")
     dialog.get_by_label("主题",exact=True).fill("来年回访")
@@ -783,6 +808,17 @@ def timeline_drag(board):
     undo()
     board.drag(at(15),at(17))
     assert board.objects()["launch"]["topics"]["invite"]["date"]=="2027-03-17"
+    undo()
+    # Editing opened the properties panel over the far end of the ruler.
+    p.locator("#fit").click()
+    board.frame()
+    # The waiting-area marker schedules the original topic without adding a copy.
+    waiting=(p.evaluate("paintedLabels['观众回访'][0]"),at(12)[1])
+    p.mouse.move(*waiting)
+    expect(preview).to_contain_text("拖到轴上排期")
+    board.drag(waiting,at(12),before_release=lambda:expect(preview).to_contain_text("2027-03-12"))
+    scheduled=board.objects()["launch"]["topics"]
+    assert scheduled["review"]["date"]=="2027-03-12" and len(scheduled)==len(original["topics"])
     undo()
     board.drag(at(10,32),at(13,32),before_release=cancel)
     board.drag(at(10,32),at(13,32),before_release=lambda:p.evaluate("window.dispatchEvent(new Event('blur'))"))
@@ -1545,7 +1581,7 @@ CASES = {
     "shortcuts":custom_shortcuts,"desktop-shortcuts":custom_shortcuts,
     "redo-draft":redo_draft, "connector-drop":connector_drop, "timeline-close":timeline_close,
     "touch-navigation":touch_navigation,
-    "topic-repeat":topic_repeat, "matrix-escape":matrix_escape, "ime-zoom":ime_zoom, "hand-mode":hand_mode,
+    "topic-repeat":topic_repeat, "tree-table-escape":tree_table_escape, "ime-zoom":ime_zoom, "hand-mode":hand_mode,
     "number-wheel":number_wheel, "dock-wheel":dock_wheel,
     "wheel-limits":wheel_limits, "mind-export-notice":mind_export_notice,
     "select-all-focus":select_all_focus, "select-all-fields":select_all_fields,

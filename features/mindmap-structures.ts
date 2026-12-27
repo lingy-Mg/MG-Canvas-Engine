@@ -1,4 +1,4 @@
-import type {Id,MindMap,StructuredMindLayout,Topic} from "../core/document.ts";
+import {MAX_TOPIC_STROKE,type Id,type MindMap,type StructuredMindLayout,type Topic} from "../core/document.ts";
 import type {Box,Point} from "../core/geometry.ts";
 import {halfGridGap} from "../core/grid-metrics.ts";
 import type {MindStructureOptions} from "../core/mind-structure.ts";
@@ -12,7 +12,7 @@ import {measureTreeTable} from "./mindmap-tree-table.ts";
 export type MeasuredTopic={
   topic:Topic;size:TopicSize;depth:number;branch:number;parent?:Id;
   children:MeasuredTopic[];x:number;y:number;gridRow?:number;gridRail?:number;matrixAddress?:MatrixAddress;
-  timelineRail?:number;timelineMark?:number;timelineAxis?:TimelineAxis;
+  timelineRail?:number;timelineMark?:number;timelineAxis?:TimelineAxis;timelineSide?:-1|1;
 };
 type Measure=(topic:Topic,depth:number)=>TopicSize;
 
@@ -34,8 +34,8 @@ function visibleTree(map:MindMap,measure:Measure):MeasuredTopic[]{
 export const treeIndent=(scale:number,spacing:number)=>halfGridGap((27+spacing/3)*scale);
 export const treeTableStep=(scale:number,spacing:number)=>(16+spacing/5)*scale;
 export const gridLevelGap=(scale:number,spacing:number)=>halfGridGap((30+spacing)*scale);
-export const fishboneRun=(scale:number,spacing:number)=>halfGridGap((58+spacing*.85)*scale);
-export const fishboneIndent=(scale:number,spacing:number)=>halfGridGap((28+spacing/4)*scale);
+export const orgLevelGap=(scale:number,spacing:number)=>halfGridGap((26+spacing)*scale);
+export const fishboneRun=(rise:number)=>rise/2;
 export const logicLevelGap=(scale:number,spacing:number)=>halfGridGap((36+spacing)*scale);
 
 type StructureAxes="normal"|"reverse-x"|"reverse-y"|"vertical";
@@ -71,13 +71,19 @@ function placeRows(rows:readonly MeasuredTopic[],indent:number,gap:number){
   }
 }
 
-/** Allocate disjoint space for sibling subtrees along their shared axis. */
-function placeSubtrees(rows:readonly MeasuredTopic[],cross:"x"|"y",gap:number,center:"span"|"median"|"ends"){
+// An embedded structure occupies its entire frame but connects at the visible root.
+function anchor({size}:MeasuredTopic,cross:"x"|"y"){
+  return cross==="x"?size.branchCenterX??size.width/2:size.branchCenterY??size.height/2;
+}
+
+/** Pack siblings around the middle child (logic) or the outer two child anchors. */
+function subtreeSpans(rows:readonly MeasuredTopic[],cross:"x"|"y",gap:number,median=false,minDepth=0){
   const across=cross==="x"?"width":"height";
-  const anchor=(row:MeasuredTopic)=>center==="ends"?(row.size.branchCenterY??row.size.height/2):row.size[across]/2;
   const spans=new Map<MeasuredTopic,{before:number;after:number}>();
   for(let i=rows.length-1;i>=0;i--){
-    const row=rows[i],children=row.children,here=anchor(row);
+    const row=rows[i];
+    if(row.depth<minDepth)continue;
+    const children=row.children,here=anchor(row,cross);
     let end=0;
     for(const child of children){
       const {before,after}=spans.get(child)!;
@@ -85,26 +91,26 @@ function placeSubtrees(rows:readonly MeasuredTopic[],cross:"x"|"y",gap:number,ce
       end+=before+after+gap;
     }
     const span=children.length?end-gap:0;
-    let middle=span/2;
-    if(center==="ends"&&children.length){
-      middle=(children[0][cross]+children.at(-1)![cross])/2;
-    }else if(center==="median"&&children.length){
-      const index=(children.length-1)/2;
-      middle=(children[Math.floor(index)][cross]+children[Math.ceil(index)][cross])/2;
-    }
+    const inset=median?Math.floor((children.length-1)/2):0;
+    const middle=children.length?(children[inset][cross]+children[children.length-1-inset][cross])/2:0;
     for(const child of children)child[cross]-=middle;
     spans.set(row,{before:Math.max(here,middle),after:Math.max(row.size[across]-here,span-middle)});
   }
+  return spans;
+}
+
+function placeSubtrees(rows:readonly MeasuredTopic[],cross:"x"|"y",gap:number,median=false){
+  subtreeSpans(rows,cross,gap,median);
   for(const row of rows){
     const mid=row[cross];
-    row[cross]=mid-anchor(row);
+    row[cross]=mid-anchor(row,cross);
     for(const child of row.children)child[cross]+=mid;
   }
 }
 
-function placeLevels(rows:readonly MeasuredTopic[],vertical:boolean,levelGap:number,gap:number,centerOnChildren=false){
+function placeLevels(rows:readonly MeasuredTopic[],vertical:boolean,levelGap:number,gap:number){
   const along=vertical?"height":"width",axis=vertical?"y":"x",cross=vertical?"x":"y";
-  placeSubtrees(rows,cross,gap,centerOnChildren?"median":"span");
+  placeSubtrees(rows,cross,gap,!vertical);
   const bands:number[]=[];
   for(const {depth,size} of rows)bands[depth]=Math.max(bands[depth]??0,size[along]);
   const starts=[-bands[0]/2];
@@ -112,15 +118,15 @@ function placeLevels(rows:readonly MeasuredTopic[],vertical:boolean,levelGap:num
   for(const row of rows)row[axis]=starts[row.depth];
 }
 
-function placeBrackets(rows:readonly MeasuredTopic[],scale:number,spacing:number){
-  placeSubtrees(rows,"y",spacing*scale,"ends");
-  const root=rows[0],gap=gridLevelGap(scale,spacing);
+function placeBrackets(rows:readonly MeasuredTopic[],gap:number,siblingGap:number){
+  placeSubtrees(rows,"y",siblingGap);
+  const root=rows[0];
   root.x=-root.size.width/2;
   for(const row of rows)for(const child of row.children)child.x=row.x+row.size.width+gap;
 }
 
 type GridCell={x:number;y:number;row:number};
-type GridBlock={width:number;height:number;cells:GridCell[];rail?:number};
+type GridBlock={width:number;height:number;anchor:number;cells:GridCell[];rail?:number};
 function cellStarts(sizes:readonly number[],gap:number){
   const starts=[0];
   for(const size of sizes)starts.push(starts.at(-1)!+size+gap);
@@ -132,15 +138,19 @@ function placeGrid(rows:readonly MeasuredTopic[],scale:number,spacing:number,set
   const align=settings?.gridAlignment==="left"?0:settings?.gridAlignment==="right"?1:.5;
   for(let i=rows.length-1;i>=0;i--){
     const parent=rows[i],children=parent.children;
-    if(!children.length){blocks.set(parent,{width:parent.size.width,height:parent.size.height,cells:[]});continue;}
+    const edge=anchor(parent,"x")+(parent.size.branchWidth??parent.size.width)*(align-.5);
+    if(!children.length){blocks.set(parent,{width:parent.size.width,height:parent.size.height,anchor:edge,cells:[]});continue;}
     const columns=Math.min(children.length,settings?.gridColumns??Math.min(4,Math.ceil(Math.sqrt(children.length))));
-    const widths:number[]=[],heights:number[]=[];
+    // Align the cards, even when descendants make their reserved blocks wider.
+    const leading:number[]=[],trailing:number[]=[],heights:number[]=[];
     const childBlocks=children.map(child=>blocks.get(child)!);
     childBlocks.forEach((child,j)=>{
       const col=j%columns,row=Math.floor(j/columns);
-      widths[col]=Math.max(widths[col]??0,child.width);
+      leading[col]=Math.max(leading[col]??0,child.anchor);
+      trailing[col]=Math.max(trailing[col]??0,child.width-child.anchor);
       heights[row]=Math.max(heights[row]??0,child.height);
     });
+    const widths=leading.map((left,i)=>left+trailing[i]);
     const xs=cellStarts(widths,horizontalGap),ys=cellStarts(heights,verticalGap);
     const gridWidth=xs.at(-1)!-horizontalGap,railSize=heights.length>1?horizontalGap:0;
     const width=Math.max(parent.size.width,gridWidth+railSize),height=parent.size.height+ys.at(-1)!;
@@ -148,9 +158,9 @@ function placeGrid(rows:readonly MeasuredTopic[],scale:number,spacing:number,set
     const rail=railSize?start-railSize/2-width/2:undefined;
     const cells=childBlocks.map((child,j)=>{
       const column=j%columns,row=Math.floor(j/columns);
-      return {x:start+xs[column]+(widths[column]-child.width)*align,y:parent.size.height+verticalGap+ys[row],row};
+      return {x:start+xs[column]+leading[column]-child.anchor,y:parent.size.height+verticalGap+ys[row],row};
     });
-    blocks.set(parent,{width,height,cells,rail});
+    blocks.set(parent,{width,height,anchor:(width-parent.size.width)/2+edge,cells,rail});
   }
   const root=rows[0];
   root.x=-root.size.width/2;root.y=-root.size.height/2;
@@ -165,20 +175,48 @@ function placeGrid(rows:readonly MeasuredTopic[],scale:number,spacing:number,set
   }
 }
 
-function placeFishbone(rows:readonly MeasuredTopic[],scale:number,spacing:number){
-  const root=rows[0],run=fishboneRun(scale,spacing),indent=fishboneIndent(scale,spacing);
-  const gap=halfGridGap((36+spacing)*scale),lift=halfGridGap((46+spacing*.75)*scale);
+/** A category caps each diagonal. Its causes tap the rib, with their own subtrees growing towards the tail. */
+function placeFishbone(rows:readonly MeasuredTopic[],scale:number,spacing:number,gap:number){
+  const root=rows[0],pairGap=logicLevelGap(scale,spacing),step=gridLevelGap(scale,spacing);
+  const clearance=halfGridGap((20+spacing/2)*scale),lift=halfGridGap((70+spacing)*scale);
+  const spans=subtreeSpans(rows,"y",gap,false,2);
   root.x=-root.size.width/2;root.y=-root.size.height/2;
-  let axis=root.x-gap,out=lift,branch=0,extent=0;
+  let left=root.x,limit=root.x,join=left;
   for(let i=1;i<rows.length;i++){
-    const row=rows[i],{width,height}=row.size,inset=(row.depth-1)*indent;
-    if(row.branch!==branch){
-      axis-=run+extent+gap;out=lift;branch=row.branch;extent=0;
+    const row=rows[i],{width,height}=row.size,here=anchor(row,"y");
+    if(row.depth===1){
+      const lane=branchLane(row.branch);
+      if(lane<0){
+        // A tall cap protrudes past its diagonal on the side facing the head.
+        // Either its projection or the previous pair's left edge is enough.
+        const below=root.children[row.branch+1];
+        const overhang=Math.max(here,below?below.size.height-anchor(below,"y"):0);
+        join=Math.max(left,limit-fishboneRun(overhang))-pairGap;
+      }
+      let out=clearance;
+      // The first cause is nearest its category. Reserve room for all descendants
+      // before setting the angle and the height of the category label.
+      for(let j=row.children.length-1;j>=0;j--){
+        const child=row.children[j],{before,after}=spans.get(child)!;
+        child.y=lane<0?-out-after:out+before;
+        out+=before+after;
+        child.x=join-fishboneRun(out)-clearance-child.size.width;
+        out+=gap;
+      }
+      const rise=Math.max(lift,out+(lane<0?height-here:here));
+      row.x=join-fishboneRun(rise)-width;
+      row.y=lane*rise-here;
+    }else{
+      for(const child of row.children){
+        child.x=row.x-step-child.size.width;
+        child.y+=row.y;
+      }
+      row.y-=here;
     }
-    row.x=axis-run-inset-width;
-    row.y=branchLane(branch)<0?-out-height:out;
-    out+=height+(row.children.length?halfGridGap(spacing*scale):spacing*scale);
-    extent=Math.max(extent,inset+width);
+    // Project the nearest corner back onto the shaft. The next pair clears both
+    // sides without paying for the full horizontal run of a long diagonal.
+    left=Math.min(left,row.x);
+    limit=Math.min(limit,row.x+fishboneRun(Math.min(Math.abs(row.y),Math.abs(row.y+height))));
   }
 }
 
@@ -189,25 +227,29 @@ export function structuredLayout(map:MindMap,layout:StructuredMindLayout,measure
   }:measure);
   let matrixLayout:MatrixLayout|undefined;
   const treeTable=layout==="tree-table"?measureTreeTable(rows,scale):undefined;
+  // Custom stroke widths are in canvas units, including on a half-size map.
+  const gap=spacing*scale>=MAX_TOPIC_STROKE+scale?spacing*scale:
+    rows.reduce((n,row)=>Math.max(n,(row.topic.appearance?.strokeWidth??0)+scale),spacing*scale);
   switch(layout){
-    case "tree":placeRows(rows,treeIndent(scale,spacing),spacing*scale);break;
-    case "logic":placeLevels(rows,false,logicLevelGap(scale,spacing),spacing*scale,true);break;
-    case "org":placeLevels(rows,true,halfGridGap((26+spacing)*scale),spacing*scale);break;
-    case "bracket":placeBrackets(rows,scale,spacing);break;
+    case "tree":placeRows(rows,treeIndent(scale,spacing),gap);break;
+    case "logic":placeLevels(rows,false,logicLevelGap(scale,spacing),gap);break;
+    case "org":placeLevels(rows,true,orgLevelGap(scale,spacing),gap);break;
+    case "bracket":placeBrackets(rows,gridLevelGap(scale,spacing),gap);break;
     case "tree-table":placeRows(rows,0,(18+spacing/2)*scale);break;
     case "grid":placeGrid(rows,scale,spacing,map.structureOptions);break;
-    case "fishbone":placeFishbone(rows,scale,spacing);break;
+    case "fishbone":placeFishbone(rows,scale,spacing,gap);break;
     case "timeline":placeTimeline(rows,scale,spacing,map.structureOptions);break;
     case "matrix":matrixLayout=placeMatrix(rows,source,scale,spacing);break;
   }
   const fishbone=layout==="fishbone",mirror=fishbone&&map.fishboneDirection==="right";
   const treeTableLayout=treeTable?.();
-  return rows.map(({topic,depth,branch,parent,x,y,gridRow,gridRail,matrixAddress,timelineRail,timelineMark,timelineAxis,size:{width,height,lines,fontSize,checkLabelWidth,timelineDateHeight}})=>({
+  return rows.map(({topic,depth,branch,parent,x,y,gridRow,gridRail,matrixAddress,timelineRail,timelineMark,timelineAxis,timelineSide,size:{width,height,lines,fontSize,checkLabelWidth,fold,timelineDateHeight}})=>({
     topic,depth,branch,parent,side:depth>0&&(fishbone&&!mirror||axes==="reverse-x"||axes==="reverse-y")?"left":"right",
-    box:structureBox({at:{x:mirror?-x-width:x,y},width,height,rotation:0},axes),lines,fontSize,checkLabelWidth,gridRow,gridRail,
+    box:structureBox({at:{x:mirror?-x-width:x,y},width,height,rotation:0},axes),lines,fontSize,checkLabelWidth,fold,gridRow,gridRail,
     ...(matrixAddress?{matrixAddress}:{}),...(matrixLayout&&!depth?{matrixLayout}:{}),
     ...(treeTableLayout&&!depth?{treeTableLayout}:{}),
     ...(timelineRail===undefined?{}:{timelineRail}),
+    ...(timelineSide===undefined?{}:{timelineSide}),
     ...(timelineMark===undefined?{}:{timelineMark}),...(timelineAxis?{timelineAxis}:{}),
     ...(timelineDateHeight===undefined?{}:{timelineDateHeight}),
   }));

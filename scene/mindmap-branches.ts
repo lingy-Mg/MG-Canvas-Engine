@@ -3,12 +3,12 @@ import type {Id,MindMap} from "../core/document.ts";
 import type {Box,Point} from "../core/geometry.ts";
 import {mapSegment} from "../core/path-geometry.ts";
 import type {PathSegment} from "../core/path-geometry.ts";
-import {DEFAULT_TOPIC_GAP,layoutIndex,topicSidePort,topicUnderlined} from "../features/mindmap-layout.ts";
+import {DEFAULT_TOPIC_GAP,layoutIndex,topicCornerRadius,topicSidePort,topicUnderlined} from "../features/mindmap-layout.ts";
 import type {LocalTopic} from "../features/mindmap-layout.ts";
 import {matrixIndent} from "../features/mindmap-matrix.ts";
 import type {MatrixLayout} from "../features/mindmap-matrix.ts";
-import {fishboneIndent,fishboneRun,gridLevelGap,logicLevelGap,structureAxes,structureBox,structurePoint,treeIndent,treeTableStep} from "../features/mindmap-structures.ts";
-import {branchLane,TIMELINE_LANE,timelineSide} from "../features/mindmap-timeline.ts";
+import {fishboneRun,gridLevelGap,logicLevelGap,orgLevelGap,structureAxes,structureBox,structurePoint,treeIndent,treeTableStep} from "../features/mindmap-structures.ts";
+import {TIMELINE_LANE,timelineSide} from "../features/mindmap-timeline.ts";
 import type {TimelineAxis} from "../features/mindmap-timeline.ts";
 import type {BranchAttachment} from "../features/mindmap-mixed.ts";
 
@@ -22,25 +22,29 @@ const centerX=(b:Box)=>b.at.x+b.width/2;
 const centerY=(b:Box)=>b.at.y+b.height/2;
 const edgeY=(b:Box,bottom:boolean)=>b.at.y+(bottom?b.height:0);
 
-export function mindBranchOrigin(map:MindMap,parent:Box,node:Pick<LocalTopic,"depth"|"side"|"branch"|"parent">):Point{
+type BranchPosition=Pick<LocalTopic,"depth"|"side"|"branch"|"timelineSide"|"parent">;
+const timelineLane=(map:MindMap,node:BranchPosition)=>node.timelineSide??timelineSide(map.structureOptions?.timelineFlow,node.branch);
+
+export function mindBranchOrigin(map:MindMap,parent:Box,node:BranchPosition):Point{
   const axes=structureAxes(map);
   if(axes==="normal")return canonicalBranchOrigin(map,parent,node);
   return structurePoint(canonicalBranchOrigin(map,structureBox(parent,axes),{...node,side:"right"}),axes);
 }
 
-function canonicalBranchOrigin(map:MindMap,parent:Box,node:Pick<LocalTopic,"depth"|"side"|"branch"|"parent">):Point{
+function canonicalBranchOrigin(map:MindMap,parent:Box,node:BranchPosition):Point{
   if(map.layout==="tree"||map.layout==="matrix"){
     const indent=map.layout==="matrix"?matrixIndent:treeIndent;
-    const inset=indent(map.scale??1,map.spacing??DEFAULT_TOPIC_GAP)/2;
-    return point(parent.at.x+Math.min(parent.width/2,inset),edgeY(parent,true));
+    const inset=Math.min(parent.width/2,indent(map.scale??1,map.spacing??DEFAULT_TOPIC_GAP)/2);
+    // A trunk starting near the corner of a capsule must reach its outline.
+    const topic=node.parent?map.topics[node.parent]:undefined,style=topic?.appearance;
+    const rounded=map.layout==="tree"&&(node.depth<=3||style?.stroke||style?.fill);
+    const radius=rounded?Math.min(parent.width/2,parent.height/2,topicCornerRadius(map,{box:parent,depth:node.depth-1,topic})):0;
+    const cut=inset<radius?radius-Math.sqrt(inset*(2*radius-inset)):0;
+    return point(parent.at.x+inset,edgeY(parent,true)-cut);
   }
-  if(map.layout==="fishbone"&&node.depth>1){
-    const inset=fishboneIndent(map.scale??1,map.spacing??DEFAULT_TOPIC_GAP)/2;
-    const offset=Math.min(parent.width/2,inset);
-    return point(parent.at.x+(node.side==="left"?parent.width-offset:offset),edgeY(parent,branchLane(node.branch)>0));
-  }
+  if(map.layout==="fishbone"&&node.depth===2)return topicSidePort(parent,node.side==="right");
   if(map.layout==="timeline"&&node.depth>1){
-    return point(centerX(parent),edgeY(parent,timelineSide(map.structureOptions?.timelineFlow,node.branch)>0));
+    return point(centerX(parent),edgeY(parent,timelineLane(map,node)>0));
   }
   if(map.layout==="org"||map.layout==="grid")return point(centerX(parent),parent.at.y+parent.height);
   if(map.layout==="tree-table")return topicSidePort(parent,true);
@@ -48,22 +52,37 @@ function canonicalBranchOrigin(map:MindMap,parent:Box,node:Pick<LocalTopic,"dept
 }
 
 function fishboneJoin(map:MindMap,root:Box,node:Box):number{
-  const run=fishboneRun(map.scale??1,map.spacing??DEFAULT_TOPIC_GAP);
+  const run=fishboneRun(Math.abs(centerY(node)-centerY(root)));
   return map.fishboneDirection==="right"?Math.max(root.at.x+root.width,node.at.x-run):
     Math.min(root.at.x,node.at.x+node.width+run);
+}
+
+function fishboneBranch(map:MindMap,root:Box,parent:Box,node:LocalTopic):BranchLine{
+  const right=node.side==="right",b=topicSidePort(node.box,right),width=mindBranchWidth(map),y=centerY(root);
+  if(node.depth===1)return {points:[point(fishboneJoin(map,root,node.box),y),b],width:width*1.2,curved:false};
+  if(node.depth===2){
+    // Derive the tap from the displayed rib, including while a branch is animating.
+    const tip=topicSidePort(parent,right),join=fishboneJoin(map,root,parent);
+    const tap=Math.max(Math.min(y,tip.y),Math.min(Math.max(y,tip.y),b.y));
+    const t=tip.y===y?0:(tap-y)/(tip.y-y);
+    return {points:[point(join+t*(tip.x-join),tap),b],width,curved:false};
+  }
+  const a=topicSidePort(parent,!right),x=(a.x+b.x)/2;
+  return {points:a.y===b.y?[a,b]:[a,point(x,a.y),point(x,b.y),b],width,curved:false};
 }
 
 function mindBranch(map:MindMap,parent:LocalTopic,node:LocalTopic,previous?:LocalTopic,entryX?:number):BranchLine{
   const a=canonicalBranchOrigin(map,parent.box,node);
   const width=mindBranchWidth(map);
   if(map.layout==="timeline"){
-    const b=point(centerX(node.box),edgeY(node.box,timelineSide(map.structureOptions?.timelineFlow,node.branch)<0));
+    const b=point(centerX(node.box),edgeY(node.box,timelineLane(map,node)<0));
     if(node.depth===1)return {points:[point(b.x,a.y),b],width,curved:false};
     const y=Math.max(Math.min(a.y,b.y),Math.min(Math.max(a.y,b.y),node.timelineRail!));
     return {points:[a,point(a.x,y),point(b.x,y),b],width,curved:false};
   }
   if(map.layout==="org"||map.layout==="grid"){
-    const b=point(centerX(node.box),node.box.at.y),y=(a.y+b.y)/2;
+    const b=point(centerX(node.box),node.box.at.y),mid=(a.y+b.y)/2;
+    const y=map.layout==="org"?Math.max(mid,b.y-orgLevelGap(map.scale??1,map.spacing??DEFAULT_TOPIC_GAP)/2):mid;
     if(node.gridRow&&parent.gridRail!==undefined){
       const half=gridLevelGap(map.scale??1,map.spacing??DEFAULT_TOPIC_GAP)/2;
       const head=Math.min(y,a.y+half),tail=Math.max(y,b.y-half),rail=a.x+parent.gridRail;
@@ -72,10 +91,7 @@ function mindBranch(map:MindMap,parent:LocalTopic,node:LocalTopic,previous?:Loca
     return {points:[a,point(a.x,y),point(b.x,y),b],width,curved:false};
   }
   const b=topicSidePort(node.box,node.side==="right",topicUnderlined(map.layout,node.depth,node.topic));
-  if(map.layout==="fishbone"&&node.depth===1){
-    return {points:[point(fishboneJoin(map,parent.box,node.box),a.y),b],width,curved:false};
-  }
-  if(map.layout==="tree"||map.layout==="fishbone"||map.layout==="matrix"){
+  if(map.layout==="tree"||map.layout==="matrix"){
     const from=previous?point(a.x,centerY(previous.box)):a;
     return {points:[from,point(a.x,b.y),b],width,curved:false};
   }
@@ -107,12 +123,12 @@ function directionalEntries(rows:readonly BranchTopic[]){
 }
 
 type SiblingGroup={first:BranchTopic;left:number;firstCenter:number;lastCenter:number;alpha:number};
-function siblingGroups(rows:readonly BranchTopic[],retiring:boolean,attachments?:ReadonlyMap<Id,BranchAttachment>){
+function siblingGroups(rows:readonly BranchTopic[],retiring:boolean){
   const groups=new Map<Id,SiblingGroup>();
   for(const node of rows){
     if(!node.parent||Boolean(node.retiring)!==retiring)continue;
     const {at}=node.box,group=groups.get(node.parent),alpha=node.alpha??1;
-    const center=centerY(attachments?.get(node.topic.id)?.root??node.box);
+    const center=centerY(node.box);
     if(group){
       group.left=Math.min(group.left,at.x);group.alpha=Math.max(group.alpha,alpha);
       group.firstCenter=Math.min(group.firstCenter,center);group.lastCenter=Math.max(group.lastCenter,center);
@@ -125,7 +141,8 @@ function bracketBrace(map:MindMap,parent:BranchTopic,siblings:SiblingGroup):Pain
   const right=parent.box.at.x+parent.box.width,gap=siblings.left-right,scale=map.scale??1;
   if(gap<=0)return;
   const rail=right+gap/2,halfWidth=Math.min(9*scale,gap/4),cap=rail+halfWidth,pointX=rail-halfWidth;
-  const middle=centerY(parent.box),top=Math.min(siblings.firstCenter,middle-14*scale),bottom=Math.max(siblings.lastCenter,middle+14*scale);
+  const half=siblings.firstCenter===siblings.lastCenter?Math.max(14*scale,siblings.first.box.height/2-7*scale):14*scale;
+  const middle=centerY(parent.box),top=Math.min(siblings.firstCenter,middle-half),bottom=Math.max(siblings.lastCenter,middle+half);
   const upper=Math.min(8*scale,(middle-top)*.45),lower=Math.min(8*scale,(bottom-middle)*.45);
   const start=point(cap,top),upperCap=point(rail,top+upper),upperBend=point(rail,middle-upper);
   const tip=point(pointX,middle),lowerBend=point(rail,middle+lower),lowerCap=point(rail,bottom-lower),end=point(cap,bottom);
@@ -163,7 +180,7 @@ function* treeTableRules(map:MindMap,rows:readonly BranchTopic[],table:ReturnTyp
   yield {...rule,points:[point(divider,top),point(divider,bottom)]};
   const details=rows[0].treeTableLayout;
   if(details){
-    yield {...rule,width:1.5*scale,points:[point(left,details.headerBottom),point(right,details.headerBottom)]};
+    if(details.headerBottom>top)yield {...rule,width:1.5*scale,points:[point(left,details.headerBottom),point(right,details.headerBottom)]};
     for(const x of details.edges.slice(0,-1))yield {...rule,points:[point(x,top),point(x,bottom)]};
   }
   let previous=rows[0].box;
@@ -173,13 +190,15 @@ function* treeTableRules(map:MindMap,rows:readonly BranchTopic[],table:ReturnTyp
     if(row.box.at.y>edge)yield {...rule,points:[point(left,y),point(right,y)]};
     previous=row.box;
   }
-  const rootY=centerY(rows[0].box);
-  yield {map,branch:-1,width:mindBranchWidth(map),curved:false,points:[point(rail-step/5,rootY),point(rail,rootY)]};
+  if(!rows[0].depth){
+    const rootY=centerY(rows[0].box);
+    yield {map,branch:-1,width:mindBranchWidth(map),curved:false,points:[point(rail-step/5,rootY),point(rail,rootY)]};
+  }
 }
 
 function layoutAxis(map:MindMap,rows:readonly BranchTopic[]):PaintedBranch|undefined{
   const fishbone=map.layout==="fishbone";
-  if(fishbone?rows.length<=1:map.layout!=="timeline"||!rows.length)return;
+  if(rows[0]?.depth||(fishbone?rows.length<=1:map.layout!=="timeline"||!rows.length))return;
   const root=rows[0].box,scale=map.scale??1;
   const left=fishbone&&map.fishboneDirection!=="right",start=topicSidePort(root,left);
   let end=rows.length===1?start.x+84*scale:start.x,alpha=rows.length===1?1:0;
@@ -202,7 +221,7 @@ function* calendarLines(map:MindMap,root:BranchTopic,axis:TimelineAxis):Iterable
   if(axis.undated)yield {...line,timelineRail:true,rule:true,points:[point(axis.undated.start,y),point(axis.undated.end,y)]};
   for(const {x} of axis.ticks)yield {...line,width:scale,points:[point(x,y),point(x,y+5*scale)]};
   for(const {start,lane} of axis.ranges){
-    yield {...line,width:scale,points:[point(start,y),point(start,y-(18+lane*TIMELINE_LANE)*scale)]};
+    yield {...line,width:scale,points:[point(start,y),point(start,y-(axis.markerHeight??0)-(18+lane*TIMELINE_LANE)*scale)]};
   }
 }
 
@@ -218,14 +237,14 @@ function crossesDateLabel(axis:TimelineAxis,x:number,vertical:boolean,scale:numb
 }
 
 function* calendarMilestone(map:MindMap,node:BranchTopic,y:number,axis:TimelineAxis):Iterable<PaintedBranch>{
-  const scale=map.scale??1,flow=map.structureOptions?.timelineFlow,side=timelineSide(flow,node.branch),b=point(centerX(node.box),edgeY(node.box,side<0));
+  const scale=map.scale??1,flow=map.structureOptions?.timelineFlow,side=timelineLane(map,node),b=point(centerX(node.box),edgeY(node.box,side<0));
   const x=node.timelineMark??b.x,dated=node.timelineMark!==undefined;
   const line={map,branch:node.branch,width:mindBranchWidth(map),curved:false};
   const vertical=flow==="vertical",labelBand=vertical?95:31;
   // A deeper card already has a tree connector. A second stem would cut across its ancestors.
   if(node.depth===1){
     const start=side>0&&crossesDateLabel(axis,x,vertical,scale)?labelBand*scale:0;
-    const elbow=side>0?labelBand*scale:-axis.rangeHeight-10*scale;
+    const elbow=side>0?labelBand*scale:-axis.rangeHeight-(axis.markerHeight??0)-10*scale;
     const turn=elbow+side*(side>0&&vertical?14:24)*scale;
     const points=[point(x,y+start)];
     if(x!==b.x){
@@ -234,7 +253,11 @@ function* calendarMilestone(map:MindMap,node:BranchTopic,y:number,axis:TimelineA
     }
     yield {...line,target:node.topic.id,points:[...points,b]};
   }
-  if(dated||node.depth===1)yield {...line,width:4*scale,timelinePoint:node.topic.id,points:[point(x,y-2*scale),point(x,y+2*scale)]};
+  if(dated||node.depth===1){
+    const lift=axis.markerOffsets?.get(x);
+    yield {...line,width:lift?scale:4*scale,timelinePoint:node.topic.id,
+      points:[point(x,y-(lift||2*scale)),point(x,y+2*scale)]};
+  }
 }
 
 function* matrixRules(map:MindMap,{columns,rows}:MatrixLayout):Iterable<PaintedBranch>{
@@ -261,7 +284,11 @@ function attachedRoute(from:Point,{frame,root,entry}:BranchAttachment):Point[]{
   const project=(p:Point,side:number)=>[point(p.x,top),point(right,p.y),point(p.x,bottom),point(left,p.y)][side];
   const port=[point(centerX(root),root.at.y),point(root.at.x+root.width,centerY(root)),
     point(centerX(root),root.at.y+root.height),point(root.at.x,centerY(root))][target];
-  const path=[from,project(from,side)],clockwise=(target-side+4)%4<=2;
+  const path=[from,project(from,side)],turns=(target-side+4)%4;
+  // Opposite entries can go either way. Avoid circling a tall or wide subtree
+  // via its far side when the two ports are close to the same pair of corners.
+  const distance=(p:Point,corner:number)=>Math.abs(p.x-corners[corner%4].x)+Math.abs(p.y-corners[corner%4].y);
+  const clockwise=turns===1||turns===2&&distance(from,side+1)+distance(port,target)<=distance(from,side)+distance(port,target+1);
   while(side!==target){
     path.push(corners[(side+(clockwise?1:0))%4]);
     side=(side+(clockwise?1:3))%4;
@@ -272,9 +299,19 @@ function attachedRoute(from:Point,{frame,root,entry}:BranchAttachment):Point[]{
 
 export function* mindBranches(map:MindMap,rows:readonly BranchTopic[],attachments?:ReadonlyMap<Id,BranchAttachment>):Iterable<PaintedBranch>{
   const axes=structureAxes(map);
-  const canonical=axes==="normal"?rows:rows.map(row=>({...row,side:"right" as const,box:structureBox(row.box,axes)}));
+  const vertical=map.layout==="org"||map.layout==="grid";
+  const align=attachments?.size&&(vertical||map.layout==="tree"||map.layout==="bracket"||map.layout==="logic"||map.layout==="fishbone");
+  const canonical:readonly BranchTopic[]=axes==="normal"&&!align?rows:rows.map(row=>{
+    const child=align?attachments?.get(row.topic.id)?.root:undefined;
+    const box=row.box;
+    // Meet the reserved frame level with the real root. The continuation then
+    // enters directly, or follows the perimeter if the nested map faces away.
+    const entry=!child?box:vertical?{...box,at:{...box.at,x:child.at.x},width:child.width}:
+      {...box,at:{...box.at,y:child.at.y},height:child.height};
+    return {...row,side:axes==="normal"?row.side:"right",box:structureBox(entry,axes)};
+  });
   const pose=(point:Point)=>structurePoint(point,axes);
-  for(const item of canonicalBranches(map,canonical,attachments)){
+  for(const item of canonicalBranches(map,canonical)){
     const points=axes==="normal"?item.points:item.points.map(pose);
     yield axes==="normal"?item:{...item,points,...(item.segments?{segments:item.segments.map(segment=>mapSegment(segment,pose))}:{})};
     const attachment=item.target&&attachments?.get(item.target);
@@ -282,13 +319,13 @@ export function* mindBranches(map:MindMap,rows:readonly BranchTopic[],attachment
   }
 }
 
-function* canonicalBranches(map:MindMap,rows:readonly BranchTopic[],attachments?:ReadonlyMap<Id,BranchAttachment>):Iterable<PaintedBranch>{
+function* canonicalBranches(map:MindMap,rows:readonly BranchTopic[]):Iterable<PaintedBranch>{
   const index=layoutIndex(rows),treeTails=new Map<Id,LocalTopic>();
   // Siblings curve through the same horizontal interval, then continue straight to their own ports.
   const entries=isDirectionalMindLayout(map.layout)?directionalEntries(rows):undefined;
-  const bracket=map.layout==="bracket",groupAttachments=bracket?attachments:undefined;
-  const activeGroups=bracket||map.layout==="logic"?siblingGroups(rows,false,groupAttachments):undefined;
-  const retiringGroups=activeGroups&&siblingGroups(rows,true,groupAttachments);
+  const bracket=map.layout==="bracket";
+  const activeGroups=bracket||map.layout==="logic"?siblingGroups(rows,false):undefined;
+  const retiringGroups=activeGroups&&siblingGroups(rows,true);
   const table=map.layout==="tree-table"?treeTableBounds(map,rows):undefined;
   if(table)yield* treeTableRules(map,rows,table);
   const matrix=rows[0]?.matrixLayout;
@@ -324,6 +361,10 @@ function* canonicalBranches(map:MindMap,rows:readonly BranchTopic[],attachments?
       }
       const b=topicSidePort(node.box,true);
       yield {map:style,branch:node.branch,alpha:node.alpha,width,curved:false,target:node.topic.id,points:[point(x,b.y),b]};
+    }else if(style.layout==="fishbone"){
+      // A cropped branch still joins the original shaft at local y = 0.
+      const head=root.depth?{at:point(0,0),width:0,height:0,rotation:0}:root.box;
+      yield {map:style,branch:node.branch,alpha:node.alpha,target:node.topic.id,...fishboneBranch(style,head,parent.box,node)};
     }else if(table){
       const x=table.rail+parent.depth*table.step,y=centerY(node.box),fromY=centerY((previous??parent).box);
       yield {map:style,branch:node.branch,alpha:node.alpha,width:mindBranchWidth(style),curved:false,
@@ -340,6 +381,6 @@ function* canonicalBranches(map:MindMap,rows:readonly BranchTopic[],attachments?
           points:[point(x,y-2*scale),point(x,y+2*scale)]};
       }
     }
-    if((style.layout==="tree"||style.layout==="fishbone"||table||matrix)&&!node.retiring)treeTails.set(parentId,node);
+    if((style.layout==="tree"||table||matrix)&&!node.retiring)treeTails.set(parentId,node);
   }
 }

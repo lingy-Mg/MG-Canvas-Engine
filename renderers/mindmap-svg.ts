@@ -5,6 +5,7 @@ import {fontChoice,standaloneFont,topicMeasureContext} from "../platform/text-me
 import {canvasThemes,contrastInk,standaloneInk} from "../platform/theme.ts";
 import {darkJsonInk} from "../features/json-layout.ts";
 import {cardInk} from "../features/card-content.ts";
+import {foldPill} from "../features/mindmap-fold.ts";
 import {inkSegmentHull,type InkPoint} from "../features/ink.ts";
 import {highlightDashes} from "../features/print-highlight.ts";
 import {minimumLineMm,smallTypePt} from "../features/print-detail.ts";
@@ -350,6 +351,10 @@ export function renderSceneSvg(scene:Scene,title:string,x:number,y:number,width:
       markup.push(rotate(box,`<text${bounds} fill="${svgText(item.color)}" font-size="${coordinate(fontSize)}" font-weight="${weight}"${svgFamily(item.fontFamily,stack)}>${lines.join("")}</text>`));
     }else if(item.kind==="text"){
       if(item.mark)markup.push(svgMark(item.mark));
+      if(item.foldWidth){
+        const {x,y,width,height}=foldPill(item.at,item.size,item.foldWidth);
+        markup.push(rect(x,y,width,height,`rx="${height/2}" fill="${svgText(item.color)}" fill-opacity=".14"`));
+      }
       const limit=sheet&&item.maxWidth?` data-paper-width="${item.maxWidth}"`:sheet&&group.drawing==="connector"?' data-paper-caption=""':"";
       markup.push(`<text${limit} x="${coordinate(item.at.x)}" y="${coordinate(item.at.y)}" text-anchor="${anchor[item.align]}" dominant-baseline="central" `+
         `fill="${svgText(item.color)}" font-size="${coordinate(item.size)}" font-weight="${item.weight}"${svgFamily(item.fontFamily,lettering(style,item.fontFamily))}>${svgText(item.text)}</text>`);

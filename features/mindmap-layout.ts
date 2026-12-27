@@ -11,6 +11,7 @@ import type { Box,Point } from "../core/geometry.ts";
 import {localToWorld} from "../core/geometry.ts";
 import {completedTopicIds} from "./mindmap-completion.ts";
 import {pictureSize} from "./node-picture.ts";
+import {FOLD_FONT,foldedCount,foldPill,measureFold,type TopicFold} from "./mindmap-fold.ts";
 import {structuredLayout} from "./mindmap-structures.ts";
 import type {MatrixAddress,MatrixLayout} from "./mindmap-matrix.ts";
 import {TIMELINE_DATE_HEIGHT,TIMELINE_TICK_FONT,timelineCaption} from "./mindmap-timeline.ts";
@@ -20,13 +21,13 @@ import {branchStructureView,mixedLayout,mixedLayoutGroups} from "./mindmap-mixed
 import type {MeasureTopic,MindLayoutGroup} from "./mindmap-mixed.ts";
 
 export type LocalTopic=Readonly<{topic:Topic;box:Box;depth:number;branch:number;side:"left"|"right";parent?:Id;
-  lines:readonly string[];fontSize:number;checkLabelWidth?:number;gridRow?:number;gridRail?:number;
+  lines:readonly string[];fontSize:number;checkLabelWidth?:number;fold?:TopicFold;gridRow?:number;gridRail?:number;
   matrixAddress?:MatrixAddress;matrixLayout?:MatrixLayout;treeTableLayout?:TreeTableLayout;
-  timelineRail?:number;timelineMark?:number;timelineAxis?:TimelineAxis;timelineDateHeight?:number;
+  timelineRail?:number;timelineMark?:number;timelineAxis?:TimelineAxis;timelineDateHeight?:number;timelineSide?:-1|1;
   scopeRoot?:Id;scopeLayout?:MindMap["layout"];scopeOffset?:Point;
-  outerSide?:"left"|"right";outerDepth?:number;outerMatrixAddress?:MatrixAddress}>;
-export type TopicSize=Readonly<{width:number;height:number;lines:readonly string[];fontSize:number;checkLabelWidth?:number;
-  pictureHeight?:number;timelineDateHeight?:number;branchCenterY?:number}>;
+  outerSide?:"left"|"right";outerDepth?:number;outerBranch?:number;outerMatrixAddress?:MatrixAddress}>;
+export type TopicSize=Readonly<{width:number;height:number;lines:readonly string[];fontSize:number;checkLabelWidth?:number;fold?:TopicFold;
+  pictureHeight?:number;timelineDateHeight?:number;branchCenterX?:number;branchCenterY?:number;branchWidth?:number}>;
 const layouts=new WeakMap<MindMap["topics"],{context?:CanvasRenderingContext2D;entries:Map<string,readonly LocalTopic[]>}>();
 const MAX_LAYOUT_VARIANTS=4;
 const reusedRows=new WeakMap<readonly LocalTopic[],WeakRef<readonly LocalTopic[]>>();
@@ -74,7 +75,7 @@ export function topicSidePort(box:Box,left:boolean,underlined=false):Point{
 export function topicUnderlined(layout:MindMap["layout"],depth:number,topic?:Topic):boolean{
   return !topic?.image?.only&&depth>=3&&isDirectionalMindLayout(layout);
 }
-export function topicCornerRadius(map:MindMap,row:LocalTopic):number{
+export function topicCornerRadius(map:MindMap,row:Pick<LocalTopic,"depth"|"box">&{topic?:Topic}):number{
   const scale=map.scale??1;
   if(row.topic?.image?.only)return 0;
   if(map.skin!=="capsule")return map.skin==="square"?2:(row.depth===0?12:8)*scale;
@@ -92,29 +93,33 @@ export function topicWorldBox(map:MindMap,box:Box):Box{
   if(t)return similarity(map.origin,t.rotation,t.scale).box(box);
   return {...box,at:point(box.at.x+map.origin.x,box.at.y+map.origin.y)};
 }
-function size(topic:Topic,depth:number,completed:boolean,context?:CanvasRenderingContext2D):TopicSize{
+function size(topic:Topic,depth:number,completed:boolean,hidden:number,context?:CanvasRenderingContext2D):TopicSize{
   const role=Math.min(depth,tiers.length-1),tier=tiers[role];
   let cached=measurements.get(topic);
   if(!cached||cached.context!==context){cached={context,tiers:[]};measurements.set(topic,cached);}
-  const key=role*2+Number(completed),previous=cached.tiers[key];if(previous)return previous;
+  const key=role*2+Number(completed),previous=cached.tiers[key];
+  // Editing a grandchild need not replace the folded topic object.
+  if(previous&&(previous.fold?.count??0)===hidden)return previous;
   const {fontSize,weight,minWidth,minHeight,padX,padY}=tier;
   const image=topic.image;
   if(image?.only)return cached.tiers[key]={...pictureSize(image,image),lines:[],fontSize};
   const original=normalizeBreaks(topic.text||"未命名"),text=graphemePrefix(original,MAX_TOPIC_LENGTH);
   const display=text.length<original.length?text+"…":text;
-  if(context)context.font=nodeFont(fontSize,weight,topic.appearance?.fontFamily);
-  const measure=context?(s:string)=>inkWidth(context.measureText(s)):undefined;
   const fixed=topic.appearance?.width;
   const check=completed?TOPIC_CHECK_SPACE:0;
+  const padding=topicHorizontalPadding(fixed,depth,completed);
+  const fold=hidden?measureFold(topic,hidden,(fixed??MAX_AUTO_TOPIC_WIDTH)-2*padding-check,fontSize,context):undefined;
+  const adornments=check+(fold?.spaceX??0);
+  if(context)context.font=nodeFont(fontSize,weight,topic.appearance?.fontFamily);
+  const measure=context?(s:string)=>inkWidth(context.measureText(s)):undefined;
   const lineWidth=measure??((s:string)=>estimatedTextWidth(s,fontSize));
   const longest=(rows:readonly string[])=>Math.max(...rows.map(lineWidth));
   const paragraphs=display.split("\n");
   const natural=fixed===undefined?longest(paragraphs):0;
-  const padding=topicHorizontalPadding(fixed,depth,completed);
-  const picture=image&&pictureSize(image,image,fixed===undefined?undefined:fixed-2*padding-check);
-  const textWidth=Math.min(MAX_AUTO_TOPIC_WIDTH,gridCeiling(Math.max(minWidth,Math.ceil(natural)+2*padX+2+check)));
-  const width=fixed??(picture?Math.max(textWidth,gridCeiling(picture.width+2*padding+check)):textWidth);
-  const available=width-2*padding-check;
+  const picture=image&&pictureSize(image,image,fixed===undefined?undefined:fixed-2*padding-adornments);
+  const textWidth=Math.min(MAX_AUTO_TOPIC_WIDTH,gridCeiling(Math.max(minWidth,Math.ceil(natural)+2*padX+2+adornments)));
+  const width=fixed??(picture?Math.max(textWidth,gridCeiling(picture.width+2*padding+adornments)):textWidth);
+  const available=width-2*padding-adornments;
   const lines=fixed===undefined&&natural<=available?paragraphs:paragraphs.flatMap(paragraph=>{
     const wrap=(limit:number)=>textRows(paragraph,limit,fontSize,{measure,wordWrap:fixed===undefined});
     const rows=wrap(available);
@@ -126,10 +131,10 @@ function size(topic:Topic,depth:number,completed:boolean,context?:CanvasRenderin
     const balanced=wrap(Math.min(available,lineWidth(paragraph)/rows.length+fontSize));
     return balanced.length===rows.length&&lineWidth(balanced.at(-1)!)>last?balanced:rows;
   });
-  const height=gridCeiling(Math.max(minHeight,Math.ceil(lines.length*fontSize*1.35)+2*padY))+
+  const height=gridCeiling(Math.max(minHeight,Math.ceil(lines.length*fontSize*1.35)+2*padY)+(fold?.spaceY??0))+
     (picture?picture.height+TOPIC_IMAGE_GAP:0);
   const checkLabelWidth=completed?Math.min(available,lines===paragraphs?natural:longest(lines)):undefined;
-  return cached.tiers[key]={width,height,lines,fontSize,checkLabelWidth,...(picture?{pictureHeight:picture.height}:undefined)};
+  return cached.tiers[key]={width,height,lines,fontSize,checkLabelWidth,fold,...(picture?{pictureHeight:picture.height}:undefined)};
 }
 // Leave text measurements shared across layouts. Only discard the extra grid
 // rounding when the original line, padding and decorations fit in 1.5 cells.
@@ -155,8 +160,9 @@ export function layoutMap(map:MindMap):readonly LocalTopic[]{
     return previous;
   }
   const completed=completedTopicIds(map);
-  function measure(topic:Topic,depth:number,layout:MindMap["layout"]):TopicSize{
-    const base=size(topic,depth,completed.has(topic.id),context),dated=layout==="timeline"&&topic.date!==undefined;
+  function measure(topic:Topic,depth:number,layout:MindMap["layout"],outerTimeline=false):TopicSize{
+    const base=size(topic,depth,completed.has(topic.id),foldedCount(map.topics,topic),context);
+    const dated=(layout==="timeline"||outerTimeline)&&topic.date!==undefined;
     const display=layout==="matrix"&&depth===2&&topic.text===""?{...base,lines:[""]}:base;
     const height=mode==="compact"&&isDirectionalMindLayout(layout)?compactHeight(base,topic,depth):base.height;
     const scaled=scale===1&&height===base.height?display:{...display,width:base.width*scale,height:height*scale,fontSize:base.fontSize*scale};
@@ -167,8 +173,8 @@ export function layoutMap(map:MindMap):readonly LocalTopic[]{
     return {...scaled,width:Math.max(scaled.width,gridCeiling(dateWidth+30)*scale),height:scaled.height+gridCeiling(TIMELINE_DATE_HEIGHT)*scale,
       timelineDateHeight:TIMELINE_DATE_HEIGHT*scale};
   }
-  function place(view:MindMap,proxySize?:(topic:Topic)=>TopicSize|undefined){
-    const measureTopic:MeasureTopic=(topic,depth)=>proxySize?.(topic)??measure(topic,depth,view.layout);
+  function place(view:MindMap,proxySize?:(topic:Topic)=>TopicSize|undefined,outerTimeline=false){
+    const measureTopic:MeasureTopic=(topic,depth)=>proxySize?.(topic)??measure(topic,depth,view.layout,outerTimeline&&!depth);
     return isDirectionalMindLayout(view.layout)?directionalLayout(view,view.layout,measureTopic,scale,gap,mode):
       structuredLayout(view,view.layout,measureTopic,scale,spacing,map);
   }
@@ -214,7 +220,7 @@ function refreshTaskRows(map:MindMap,rows:readonly LocalTopic[],completed:Readon
       if(row.side==="left"&&x+size.width!==edge)return;
       box={...box,width:size.width,at:{x,y:box.at.y}};
     }
-    (next??=rows.slice())[i]={...row,box,topic,lines:size.lines,checkLabelWidth:size.checkLabelWidth};
+    (next??=rows.slice())[i]={...row,box,topic,lines:size.lines,checkLabelWidth:size.checkLabelWidth,fold:size.fold};
   }
   return next??rows;
 }
@@ -265,7 +271,8 @@ function directionalLayout(map:MindMap,layout:DirectionalMindLayout,measure:(top
   }
   const rootSize=dimensions.get(root.id)!;
   const output:LocalTopic[]=[{topic:root,box:box(point(-rootSize.width/2,-rootSize.height/2),rootSize.width,rootSize.height),
-    depth:0,branch:-1,side:"right",lines:rootSize.lines,fontSize:rootSize.fontSize,checkLabelWidth:rootSize.checkLabelWidth}];
+    depth:0,branch:-1,side:"right",lines:rootSize.lines,fontSize:rootSize.fontSize,checkLabelWidth:rootSize.checkLabelWidth,
+    fold:rootSize.fold,...(rootSize.timelineDateHeight?{timelineDateHeight:rootSize.timelineDateHeight}:{})}];
   if(!root.collapsed){
     const sides:{left:Id[];right:Id[]}={left:[],right:[]};
     const branchIndex=new Map<Id,number>();
@@ -293,7 +300,7 @@ function directionalLayout(map:MindMap,layout:DirectionalMindLayout,measure:(top
       const entry=r.parentEdge+sign*gap;
       const x=r.side==="left"?entry-d.width:entry;
       output.push({topic,box:box(point(x,r.y-d.height/2),d.width,d.height),depth:r.depth,branch:r.branch,side:r.side,parent:r.parent,
-        lines:d.lines,fontSize:d.fontSize,checkLabelWidth:d.checkLabelWidth});
+        lines:d.lines,fontSize:d.fontSize,checkLabelWidth:d.checkLabelWidth,fold:d.fold});
       if(!topic.collapsed)enqueue(topic.childIds,r.depth+1,r.y,r.side,topic.id,entry+sign*d.width,r.branch);
     }
   }
@@ -326,6 +333,23 @@ export function layoutIndex(rows:readonly LocalTopic[]):ReadonlyMap<Id,LocalTopi
   let index=topicIndexes.get(rows);
   if(!index){index=new Map(rows.map(row=>[row.topic.id,row]));topicIndexes.set(rows,index);}
   return index;
+}
+export function topicFoldBadge(row:LocalTopic,scale:number){
+  const {fold,box,side,topic,depth,checkLabelWidth,timelineDateHeight=0}=row;
+  if(!fold)return;
+  const pad=topicHorizontalPadding(topic.appearance?.width,depth,checkLabelWidth!==undefined);
+  const inset=(pad+fold.width/2)*scale,body=box.height-timelineDateHeight;
+  const x=fold.spaceY?box.width/2:side==="left"?inset:box.width-inset;
+  const y=fold.spaceY?body-fold.spaceY*scale/2:body/2;
+  return {at:point(box.at.x+x,box.at.y+y),size:FOLD_FONT*scale,foldWidth:fold.width,text:fold.text};
+}
+export function hitTopicFold(map:MindMap,topicId:Id,world:Point,rows=layoutMap(map)):boolean{
+  if(!map.topics[topicId]?.collapsed)return false;
+  const row=layoutIndex(rows).get(topicId),scale=map.scale??1;
+  const marker=row&&topicFoldBadge(row,scale);
+  if(!marker)return false;
+  const {x,y}=mapLocalPoint(map,world),pill=foldPill(marker.at,marker.size,marker.foldWidth),pad=2*scale;
+  return x>=pill.x-pad&&x<=pill.x+pill.width+pad&&y>=pill.y-pad&&y<=pill.y+pill.height+pad;
 }
 export function topicBox(map:MindMap,id:Id,rows=layoutMap(map)):LocalTopic|undefined{
   const row=layoutIndex(rows).get(id);

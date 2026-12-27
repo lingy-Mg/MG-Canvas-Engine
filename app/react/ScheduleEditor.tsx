@@ -1,8 +1,8 @@
 import {localized,optionLabel,tr} from "../i18n.ts";
-import {useMemo,useState} from "react";
+import {useLayoutEffect,useMemo,useRef,useState} from "react";
 import type {Id} from "../../core/document.ts";
 import {MAX_CALENDAR_DATE,MIN_CALENDAR_DATE,validDateRange} from "../../core/calendar-date.ts";
-import {durationDays,parseSchedule,reschedule,scheduleStatus,scheduleOverview} from "../../features/mindmap-schedule.ts";
+import {durationDays,parseSchedule,reschedule,scheduleStatus,scheduleOverview,visibleScheduleRows} from "../../features/mindmap-schedule.ts";
 import type {ScheduleAction,ScheduleRow,TopicDates} from "../../features/mindmap-schedule.ts";
 import {Control} from "./Controls.tsx";
 import {HeaderGlyph} from "./GlyphLibrary.tsx";
@@ -14,6 +14,7 @@ const modes=localized(()=>({
   sequence:[tr("按大纲排期"),tr("按大纲先后安排开始日期，保留工期。")],
   chain:[tr("按工期顺排"),tr("按大纲顺序，上一项结束后再排下一项。工期含周末，里程碑占 1 天。")],
   duration:[tr("统一工期"),tr("保留开始日期，跳过未排期主题。工期包含首尾两天。")],
+  rollup:[tr("汇总子项排期"),tr("按子项最早开始和最晚结束安排所选父项，跳过没有排期的分支。")],
   milestone:[tr("改为里程碑"),tr("保留开始日期，移除结束日期。")],
   clear:[tr("清除排期"),tr("清除开始和结束日期，保留主题。")],
 } as const));
@@ -34,34 +35,33 @@ export function ScheduleEditor({view,today,status}:{view:ScheduleView;today:stri
   },[paste]);
   const initial=useMemo(()=>scheduleOverview(rows,new Map(),today),[rows,today]);
   const overview=useMemo(()=>draft.size?scheduleOverview(rows,draft,today):initial,[draft,rows,today,initial]);
-  const {count,done,overdue,changed,first,last,invalid,inherited}=overview;
+  const {count,done,overdue,changed,first,last,invalid,inherited,unscheduled}=overview;
+  const list=useRef<HTMLDivElement>(null),errorField=useRef<HTMLInputElement>(null);
   // Keep rows in place during typing, even if an edit changes their status or start day.
-  const visible=useMemo(()=>{
-    const text=query.trim().toLowerCase();
-    const list=rows.filter(({topic,completed})=>{
-      if(text&&![topic.text,topic.date,topic.endDate].some(value=>value?.toLowerCase().includes(text)))return false;
-      if(filter==="全部")return true;
-      if(filter==="未排期")return !topic.date&&!initial.inherited.has(topic.id);
-      if(filter==="随父项")return initial.inherited.has(topic.id);
-      if(filter==="已排期")return !!topic.date;
-      if(filter==="里程碑")return !!topic.date&&!topic.endDate;
-      if(filter==="时间段")return !!topic.endDate;
-      return scheduleStatus(topic,completed,today)===filter;
-    });
-    if(byDate)list.sort((a,b)=>{
-      const x=a.topic.date??"~",y=b.topic.date??"~";
-      return x===y?0:x<y?-1:1;
-    });
-    return list;
-  },[rows,filter,query,byDate,today,initial]);
+  const visible=useMemo(()=>visibleScheduleRows(rows,initial.inherited,{query,filter,byDate,today}),
+    [rows,filter,query,byDate,today,initial]);
+  useLayoutEffect(()=>{if(list.current)list.current.scrollTop=0;},[visible,page]);
   const current=({topic}:ScheduleRow)=>draft.get(topic.id)??topic;
   const all=!!visible.length&&selected.size===visible.length,dirty=!!changed||!!paste.trim();
   function reset(){setPage(0);setSelected(new Set());status("");}
   function update(id:Id,dates:TopicDates){
     setDraft(new Map(draft).set(id,dates));status("");
   }
+  function revealError(row:ScheduleRow){
+    setPane("list");
+    let i=visible.indexOf(row);
+    if(i<0){
+      setQuery("");setFilter("全部");setByDate(false);setSelected(new Set());i=rows.indexOf(row);
+    }
+    setPage(Math.floor(i/pageSize));
+    status("「"+row.topic.text.slice(0,24)+tr("」结束日期不能早于开始日期。"));
+    requestAnimationFrame(()=>{
+      errorField.current?.scrollIntoView({block:"center"});
+      errorField.current?.focus({preventScroll:true});
+    });
+  }
   function batch(){
-    const command:ScheduleAction=action==="clear"||action==="milestone"?{kind:action}:
+    const command:ScheduleAction=action==="clear"||action==="milestone"||action==="rollup"?{kind:action}:
       action==="chain"?{kind:action,start,days:days(gap),weekdayStart}:
       action==="sequence"?{kind:action,start,days:days(interval)}:
       {kind:action,days:days(action==="shift"?shift:duration)};
@@ -71,13 +71,16 @@ export function ScheduleEditor({view,today,status}:{view:ScheduleView;today:stri
     if(command.kind==="duration"&&(!Number.isSafeInteger(command.days)||command.days<1)){
       status(tr("工期至少为 1 天，请填写整数。"));return;
     }
+    if(command.kind==="rollup"&&invalid){revealError(invalid);return;}
     const result=reschedule(rows,draft,selected,command);
-    if(!result){status(tr("无法批量修改。请检查日期和天数，排期需在 0001 至 9999 年内。"));return;}
+    if(!result){
+      status(command.kind==="rollup"?tr("所选主题下没有已排期的子项。"):tr("无法批量修改。请检查日期和天数，排期需在 0001 至 9999 年内。"));return;
+    }
     setDraft(result);status("");
   }
   function save(){
     if(preview.error){setPane("paste");status(preview.error);return;}
-    if(invalid){setPane("list");status("「"+invalid.topic.text.slice(0,24)+tr("」结束日期不能早于开始日期。"));return;}
+    if(invalid){revealError(invalid);return;}
     if(!view.save(draft,preview.entries??[]))status(missed());
   }
   function entry(row:ScheduleRow){
@@ -93,11 +96,11 @@ export function ScheduleEditor({view,today,status}:{view:ScheduleView;today:stri
           onClick={()=>{if(!view.locate(id))status(missed());}} dir="auto">{label}</button>
         {depth>1&&<small dir="auto">{follows?tr("随父项 · ")+follows:parent||tr("未命名主题")}</small>}
       </div>
-      <span className="schedule-state" data-state={state}>{optionLabel(follows&&state==="未排期"?"随父项":state)}</span>
+      <span className="schedule-state" data-state={state}>{state==="日期有误"?tr("日期有误"):optionLabel(follows&&state==="未排期"?"随父项":state)}</span>
       <input type="date" aria-label={label+tr(" 开始日期")} min={MIN_CALENDAR_DATE} max={MAX_CALENDAR_DATE} value={date??""}
         onChange={e=>{if(!e.target.validity.badInput)update(id,e.target.value?{date:e.target.value,endDate}:{});}}/>
       <input type="date" aria-label={label+tr(" 结束日期")} min={date||MIN_CALENDAR_DATE} max={MAX_CALENDAR_DATE} disabled={!date}
-        aria-invalid={!validDateRange(date,endDate)} value={endDate??""}
+        ref={invalid===row?errorField:undefined} aria-invalid={!validDateRange(date,endDate)} value={endDate??""}
         onChange={e=>{if(!e.target.validity.badInput)update(id,{date,endDate:e.target.value||undefined});}}/>
       <span className="schedule-duration">{duration?duration+tr(" 天"):date&&!endDate?tr("里程碑"):"—"}</span>
     </div>;
@@ -113,7 +116,7 @@ export function ScheduleEditor({view,today,status}:{view:ScheduleView;today:stri
     <div className="schedule-summary">
       <strong>{first?first+(last===first?"":tr(" 至 ")+last):tr("尚无日期")}</strong>
       <span>{tr("已排期 ")}<b>{count}</b></span><span>{tr("随父项 ")}<b>{inherited.size}</b></span>
-      <span>{tr("未排期 ")}<b>{rows.length-count-inherited.size}</b></span>
+      <span>{tr("未排期 ")}<b>{unscheduled}</b></span>
       <span data-late={!!overdue}>{tr("已逾期 ")}<b>{overdue}</b></span><span>{tr("已完成 ")}<b>{done}/{rows.length}</b></span>
     </div>
     {pane==="list"?<>
@@ -127,7 +130,7 @@ export function ScheduleEditor({view,today,status}:{view:ScheduleView;today:stri
           <option value="outline">{tr("大纲顺序")}</option><option value="date">{tr("日期顺序")}</option>
         </select>
       </div>
-      <div className="schedule-list">
+      <div className="schedule-list" ref={list}>
         <div className="schedule-row schedule-head">
           <input type="checkbox" aria-label={tr("全选筛选结果")} checked={all} ref={el=>{if(el)el.indeterminate=!!selected.size&&!all;}}
             onChange={e=>setSelected(new Set(e.target.checked?visible.map(({topic})=>topic.id):[]))}/>

@@ -35,8 +35,9 @@ import {flowLabelCapacity,normalizeBreaks} from "../features/text-layout.ts";
 import {flowPictureLayout,pictureSize as topicPictureSize} from "../features/node-picture.ts";
 import { flowLabelAnchor } from "../features/flow.ts";
 import {connectorRoutes} from "../features/flow-ports.ts";
-import { layoutGroups,layoutIndex,layoutMap,previousTaskLayout,topicCornerRadius,topicHorizontalPadding,topicTableSource,topicTextAlign,topicTier,topicUnderlined,TOPIC_CHECK_SPACE,TOPIC_IMAGE_GAP } from "../features/mindmap-layout.ts";
+import { layoutGroups,layoutIndex,layoutMap,previousTaskLayout,topicCornerRadius,topicFoldBadge,topicHorizontalPadding,topicTableSource,topicTextAlign,topicTier,topicUnderlined,TOPIC_CHECK_SPACE,TOPIC_IMAGE_GAP } from "../features/mindmap-layout.ts";
 import type {LocalTopic} from "../features/mindmap-layout.ts";
+import type {MindLayoutGroup} from "../features/mindmap-mixed.ts";
 import {TIMELINE_TICK_FONT,timelineCaption} from "../features/mindmap-timeline.ts";
 import {timelineDecoration} from "./timeline-decoration.ts";
 import type {PaintedTopic} from "./mindmap-motion.ts";
@@ -46,8 +47,8 @@ import {hitSummaryLayouts,layoutMindSummaries,type SummaryHit,type SummaryLayout
 import {summaryLanguage,summaryPrimitives} from "./mindmap-summary-paint.ts";
 import {mindBranches,mindBranchWidth} from "./mindmap-branches.ts";
 import type {UnderlineJunction} from "./mindmap-branches.ts";
-import {registerMatrixPicks} from "./matrix-picks.ts";
-import type {MatrixLayout} from "../features/mindmap-matrix.ts";
+import {registerTreeTablePicks} from "./tree-table-picks.ts";
+import type {TreeTableLayout} from "../features/mindmap-tree-table.ts";
 import {registerTimelinePicks} from "./timeline-picks.ts";
 import type {TimelineTrack} from "./timeline-picks.ts";
 import {ganttLayout} from "./gantt-layout.ts";
@@ -65,20 +66,19 @@ export type Primitive = Readonly<{summaryId?:Id;topicAlpha?:number;editorOnly?:t
   | Readonly<{kind:"cardText";box:CardObject;layout:CardLayout}>
   | Readonly<{kind:"tableGrid";box:Box;rowEdges:readonly number[];columnEdges:readonly number[];backgrounds:readonly {box:Box;color:string}[]}>
   | Readonly<{ kind:"box"; box:Box; shape:ShapeKind; radius:number; fill:string; darkFill?:string; stroke:string; darkStroke?:string; strokeWidth?:number; darkStrokeWidth?:number; underline?:Underline; decoration?:true; rule?:true; topicId?:Id; topicSide?:"left"|"right"; calendarHeader?:number;eventDot?:true }>
-  | Readonly<Pick<TextFace,"fontFamily">&{ kind:"text"; calendarDate?:"day"|"event"|"compact"|"compactEvent"; calendarFit?:{at:Point;size:number}; at:Point; text:string; color:string; darkColor?:string; size:number; align:"left"|"center"|"right"; weight:number; maxWidth?:number }>
+  | Readonly<Pick<TextFace,"fontFamily">&{ kind:"text"; calendarDate?:"day"|"event"|"compact"|"compactEvent"; calendarFit?:{at:Point;size:number}; at:Point; text:string; color:string; darkColor?:string; size:number; align:"left"|"center"|"right"; weight:number; maxWidth?:number; foldWidth?:number; shapeFill?:string }>
   | Readonly<{ kind:"path"; points:readonly Point[]; color:string; darkColor?:string; width:number; segments?:readonly PathSegment[]; curved?:boolean; sampled?:true; closed?:boolean; fill?:string; arrow?:Connector["arrow"]; arrowhead?:Connector["arrowhead"]; linePattern?:Connector["linePattern"]; arrows?:ConnectorArrows; junction?:UnderlineJunction }>
   | Readonly<{ kind:"image"; box:Box; assetId:Id;shadow?:false }>
   | Readonly<{ kind:"ink"; points:readonly InkPoint[]; color:string; highlighter?:true; subpixel?:true; nib?:InkNib }>
   | Readonly<Pick<TextFace,"fontFamily">&{ kind:"nodeLabel"; box:Box; topicId?:Id; text:string; rows?:readonly string[]; align?:TopicAppearance["align"]; verticalAlign?:"top"|"middle"|"bottom"; fontSize:number; color:string; darkColor?:string; weight:number; maxLines:number; labelFill?:string; shapeFill?:string; vertical?:true }>
   | Readonly<TextFace & TextPaint & { kind:"textBlock"; box:Box; lines:readonly string[]; textAlign:"left"|"center"|"right"; fontSize:number;clip?:true;cell?:CellAddress;strike?:boolean;underline?:boolean }>);
 export type ScenePick = Readonly<{ shape:ShapeKind; box:Box; radius?:number } | { points:readonly Point[]; hitPad?:number } | {segments:readonly PathSegment[];hitPad:number;filled:boolean} | { ink:readonly InkPoint[] }>;
-type Pick=ScenePick;
 const outlineRadii=new WeakMap<Box,number>();
 export function outlineRadius(box:Box){return outlineRadii.get(box)??0;}
 // Opt in by visual role before discarding executable data. A control can
 // consist entirely of boxes and paths, just like a drawing.
 export type DrawingRole="shape"|"card"|"sticky"|"text"|"connector"|"path"|"mindmap"|"section"|"calendar";
-export type DrawGroup = Readonly<{ id:Id; drawing?:DrawingRole; items:readonly Primitive[]; picks:readonly Pick[]; bounds:Bounds; table?:TableObject; calendar?:ReturnType<typeof calendarLayout>; gantt?:ReturnType<typeof ganttLayout>; filePreview?:Box; section?:SectionOverview; topicCount?:number; topicIds?:readonly Id[] }>;
+export type DrawGroup = Readonly<{ id:Id; drawing?:DrawingRole; items:readonly Primitive[]; picks:readonly ScenePick[]; bounds:Bounds; table?:TableObject; calendar?:ReturnType<typeof calendarLayout>; gantt?:ReturnType<typeof ganttLayout>; filePreview?:Box; section?:SectionOverview; topicCount?:number; topicIds?:readonly Id[] }>;
 export type Scene = readonly DrawGroup[];
 export function sectionsBehind(scene:Scene):Scene{
   if(!scene.some(group=>group.section))return scene;
@@ -88,7 +88,7 @@ const point = (x:number,y:number):Point => ({ x,y });
 const topicGeometry=new WeakMap<ReturnType<typeof layoutMap>,{id:Id;theme:MindMap["theme"];skin:MindMap["skin"];colors:MindMap["branchColors"];
   summaries?:MindMap["summaries"];language?:string;group:DrawGroup;branchCount:number;branchBounds?:Bounds}>();
 const summaryTargets=new WeakMap<DrawGroup,readonly SummaryLayout[]>();
-const monochromeLayouts=new Set<MindMap["layout"]>(["tree","org","bracket","fishbone","timeline"]);
+const monochromeLayouts=new Set<MindMap["layout"]>(["tree","org","grid","bracket","fishbone","timeline"]);
 const makeBox = (at:Point,width:number,height:number):Box => ({ at,width,height,rotation:0 });
 
 function withinShape(shape:ShapeObject,x:number,y:number,width:number,height:number):Box{
@@ -134,7 +134,7 @@ export function flowLabelBox(shape:ShapeObject,asset?:ImageAsset):Box{
   const height=Math.max(0,shape.height*(triangle?.48:diamond?.34:1)-(diamond?8:10));
   return {at:point(center.x-width/2,center.y-height/2),width,height,rotation:shape.rotation};
 }
-export function topicContentBoxes({topic,box,depth,checkLabelWidth,timelineDateHeight=0}:LocalTopic,scale:number):{label:Box;picture?:Box}{
+export function topicContentBoxes({topic,box,depth,side,fold,checkLabelWidth,timelineDateHeight=0}:LocalTopic,scale:number):{label:Box;picture?:Box}{
   const image=topic.image;
   // Table cells and animated outlines can be taller or narrower than the measured image.
   if(image?.only){
@@ -144,11 +144,12 @@ export function topicContentBoxes({topic,box,depth,checkLabelWidth,timelineDateH
   }
   const completed=checkLabelWidth!==undefined,check=completed?TOPIC_CHECK_SPACE*scale:0;
   const x=topicHorizontalPadding(topic.appearance?.width,depth,completed)*scale,y=topicTier(depth).padY*scale;
-  const left=box.at.x+x+check,top=box.at.y+y;
-  const width=Math.max(0,box.width-2*x-check),height=Math.max(0,box.height-2*y-timelineDateHeight);
+  const extra=(fold?.spaceX??0)*scale,below=(fold?.spaceY??0)*scale;
+  const left=box.at.x+x+check+(side==="left"?extra:0),top=box.at.y+y;
+  const width=Math.max(0,box.width-2*x-check-extra),height=Math.max(0,box.height-2*y-timelineDateHeight-below);
   if(!image)return {label:orientChild(box,makeBox(point(left,top),width,height))};
   // Timeline dates can widen a fixed topic. Retain the measured picture so its caption still fits.
-  const maxWidth=Math.min(box.width/scale,topic.appearance?.width??Infinity)-(2*x+check)/scale;
+  const maxWidth=Math.min(box.width/scale,topic.appearance?.width??Infinity)-(2*x+check+extra)/scale;
   const fit=topicPictureSize(image,image,Math.max(0,maxWidth),Math.max(0,height/scale-TOPIC_IMAGE_GAP));
   const w=fit.width*scale,h=fit.height*scale,offset=h+TOPIC_IMAGE_GAP*scale;
   return {picture:orientChild(box,makeBox(point(left+(width-w)/2,top),w,h)),
@@ -200,7 +201,8 @@ export function alignmentBounds(item:BoardObject,projected:Rect):Rect{
   if(item.kind!=="shape"||item.shape==="rect")return projected;
   return pathBounds(shapeOutlinePoints(item,item.shape));
 }
-type Preview=Readonly<{objects:ReadonlyMap<Id,BoardObject>;extra?:readonly Id[];topicLayouts?:ReadonlyMap<Id,readonly PaintedTopic[]>}>;
+type Preview=Readonly<{objects:ReadonlyMap<Id,BoardObject>;extra?:readonly Id[];topicLayouts?:ReadonlyMap<Id,readonly PaintedTopic[]>;
+  topicGroups?:ReadonlyMap<Id,readonly MindLayoutGroup[]>}>;
 export function buildScene(doc:BoardDocument,preview?:Preview,ids?:readonly Id[]):Scene{
   if(ids?.some(id=>{const item=preview?.objects.get(id)??doc.objects[id];return item?.kind==="connector"&&item.label;})){
     // An individual PNG uses the same label position as the full board.
@@ -233,7 +235,7 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
     // local geometry for rendering, and expose projected bounds for queries.
     const oriented=(source.kind==="table"||source.kind==="calendar"||source.kind==="attachment"||source.kind==="gantt")&&source.rotation!==0;
     const object=oriented?{...source,rotation:0}:source;
-    const items: Primitive[] = [], picks: Pick[] = [];
+    const items: Primitive[] = [], picks: ScenePick[] = [];
     let bounds: Bounds|undefined;
     const box = (range:Box, shape:ShapeKind, radius:number, fill:string, stroke:string, strokeWidth?:number,underline?:Underline,
       dark?:{fill:string;stroke:string;strokeWidth?:number},topic?:{topicId:Id;topicDepth:number;branch:number;topicSide?:"left"|"right"}) => {
@@ -323,15 +325,15 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
         for(let i=0;i<reuse.branchCount;i++)items.push(reuse.group.items[i]);
         bounds=reuse.branchBounds;
       }
-      const matrixScopes:{rootId:Id;layout:MatrixLayout;offset:Point}[]=[];
+      const treeTableScopes:{rootId:Id;layout:TreeTableLayout;offset:Point}[]=[];
       const tracks:TimelineTrack[]=[],dateBoxes=new Map<Id,Box>();
-      if(!reuse)for(const scope of layoutGroups(object,local)){
+      if(!reuse)for(const scope of preview?.topicGroups?.get(id)??layoutGroups(object,local)){
         const {view,rows,offset,attachments}=scope;
         const shift=({x,y}:Point)=>point(x+offset.x,y+offset.y);
         const shiftBox=(box:Box):Box=>offset.x||offset.y?{...box,at:shift(box.at)}:box;
         const style=view.rootId===object.rootId?object:{...view,theme:object.theme,skin:object.skin};
         const root=rows[0],axis=root?.timelineAxis,scale=object.scale??1,vertical=style.structureOptions?.timelineFlow==="vertical";
-        if(root?.matrixLayout)matrixScopes.push({rootId:root.topic.id,layout:root.matrixLayout,offset});
+        if(root?.treeTableLayout)treeTableScopes.push({rootId:root.topic.id,layout:root.treeTableLayout,offset});
         const along=vertical?"y":"x",cross=vertical?"x":"y";
         const track:TimelineTrack|undefined=root&&style.layout==="timeline"?{
           rootId:root.topic.id,along,offset:offset[along],scale,axis,
@@ -356,18 +358,18 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
           if(timelinePoint)track?.marks.push({at:placed[0][along],topicId:timelinePoint});
         }
         for(const {box,lines,fontSize} of root?.matrixLayout?.labels??[]){
-          items.push({kind:"nodeLabel",fontFamily:object.topics[object.rootId].appearance?.fontFamily,box:shiftBox(box),rows:lines,text:lines.join("\n"),fontSize,weight:topicTier(2).weight,
+          items.push({kind:"nodeLabel",fontFamily:root.topic.appearance?.fontFamily,box:shiftBox(box),rows:lines,text:lines.join("\n"),fontSize,weight:topicTier(2).weight,
             color:canvasThemes.light.mutedInk,darkColor:canvasThemes.dark.mutedInk,maxLines:lines.length});
         }
         for(const {box,lines,fontSize,header} of root?.treeTableLayout?.labels??[]){
-          items.push({kind:"nodeLabel",fontFamily:object.topics[object.rootId].appearance?.fontFamily,box:shiftBox(box),rows:lines,text:lines.join("\n"),fontSize,weight:header?700:500,
+          items.push({kind:"nodeLabel",fontFamily:root.topic.appearance?.fontFamily,box:shiftBox(box),rows:lines,text:lines.join("\n"),fontSize,weight:header?700:500,
             color:canvasThemes.light.mutedInk,darkColor:canvasThemes.dark.mutedInk,maxLines:lines.length});
         }
         if(axis&&track){
           const edge=track.cross-offset[cross]+12*scale;
           function tickLabel(coordinate:number,text:string){
             const box=makeBox(shift(vertical?point(edge,coordinate-7.5*scale):point(coordinate-39*scale,edge)),78*scale,15*scale);
-            items.push({kind:"nodeLabel",fontFamily:object.topics[object.rootId].appearance?.fontFamily,box,text,rows:[text],fontSize:TIMELINE_TICK_FONT*scale,weight:560,maxLines:1,
+            items.push({kind:"nodeLabel",fontFamily:root.topic.appearance?.fontFamily,box,text,rows:[text],fontSize:TIMELINE_TICK_FONT*scale,weight:560,maxLines:1,
               color:canvasThemes.light.mutedInk,darkColor:canvasThemes.dark.mutedInk});
             bounds=mergeBounds(bounds,boxBounds(box));
             track!.ticks.push({at:coordinate+offset[along],box});
@@ -390,7 +392,7 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
         if(reuse&&prior){
           // Image-only topics emit a single bitmap. Captions may include a check, fold and picture.
           const row=prior[topicCount],start=previousIndex;
-          previousIndex+=row.topic.image?.only?1:2+Number(!!row.topic.image)+Number(row.checkLabelWidth!==undefined)+Number(row.topic.collapsed&&row.topic.childIds.length>0);
+          previousIndex+=row.topic.image?.only?1:2+Number(!!row.topic.image)+Number(row.checkLabelWidth!==undefined)+Number(!!row.fold);
           const item=reuse.group.items[start];
           if(node===row&&row.checkLabelWidth===undefined&&item.kind==="box"&&
             (item.strokeWidth??0)<=DEFAULT_SHAPE_STROKE){
@@ -401,7 +403,6 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
           }
         }
         const at=node.box.at;
-        const left=node.side==="left";
         const first=items.length,paint=topicPaint(node.retiring??object,node.topic,node);
         const radius=topicCornerRadius(object,node);
         const underline=paint.underline?(node.topic.collapsed||!node.topic.childIds.length?node.side:"joined"):undefined;
@@ -447,10 +448,9 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
           line([point(x-15*scale,y),point(x-12*scale,y+3*scale),point(x-6*scale,y-3*scale)],
             paint.textColor,1.8*scale,undefined,false,false,.9*scale,{topicDepth,branch,darkColor:paint.darkColor});
         }
-        if(node.topic.collapsed&&node.topic.childIds.length){
-          const x=at.x+(left?5:node.box.width-5),y=at.y+7;
-          items.push({kind:"text",topicDepth,branch,at:point(x,y),text:"+",size:10,color:paint.textColor,align:"center",weight:700,...tone});
-        }
+        const badge=topicFoldBadge(node,scale);
+        if(badge)items.push({kind:"text",topicDepth,branch,...badge,fontFamily:node.topic.appearance?.fontFamily,
+          color:paint.textColor,align:"center",weight:700,...tone,...(topicDepth<=1&&paint.fill==="transparent"?{shapeFill:paint.fill}:{})});
         if(node.alpha!==undefined&&node.alpha<1)for(let i=first;i<items.length;i++)items[i]={...items[i],topicAlpha:node.alpha};
       }
       if(bounds){
@@ -462,7 +462,7 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
         }
         const group:DrawGroup={id,drawing:"mindmap",items,picks,bounds,topicCount,topicIds};
         if(summaries?.length)summaryTargets.set(group,summaries);
-        if(matrixScopes.length)registerMatrixPicks(group,matrixScopes);
+        if(treeTableScopes.length)registerTreeTablePicks(group,treeTableScopes);
         if(tracks.length)registerTimelinePicks(group,tracks,dateBoxes);
         topicGeometry.set(local,{id,theme:object.theme,skin:object.skin,colors:object.branchColors,
           summaries:object.summaries,language,group,branchCount,branchBounds});

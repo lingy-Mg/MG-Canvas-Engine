@@ -8,8 +8,9 @@ export type CanvasInsets={left:number;right:number;top:number;bottom:number};
 export type CanvasViewport={width:number;height:number;usableWidth?:number;windowWidth?:number;windowHeight?:number;
   safeInsets?:CanvasInsets;occlusions?:readonly CanvasControl[]};
 
-/** Keep the normal fit when possible. Only objects under a control's horizontal span need to clear it. */
-export function fitCanvas(groups:Scene,view:CanvasViewport,draft?:Rect):Camera{
+/** Only objects under a control's horizontal span need to clear it.
+ * When revealing an edit, keep the current zoom and drop point if they fit. */
+export function fitCanvas(groups:Scene,view:CanvasViewport,draft?:Rect,current?:Camera):Camera{
   const {safeInsets,occlusions=[]}=view;
   const safeLeft=safeInsets?.left??0,safeTop=safeInsets?.top??0;
   const right=Math.min(view.usableWidth??view.width,view.width-(safeInsets?.right??0));
@@ -17,11 +18,11 @@ export function fitCanvas(groups:Scene,view:CanvasViewport,draft?:Rect):Camera{
   const centerOfView={x:safeLeft+width/2,y:safeTop+height/2};
   const board=groupBounds(groups),box=draft?mergeBounds(board,draft):board,fit=fitBounds(box,width,height);
   const original={zoom:fit.zoom,offset:{x:fit.offset.x+safeLeft,y:fit.offset.y+safeTop}};
-  if(!box||!occlusions.length)return original;
+  if(!box||!occlusions.length&&!current)return original;
   const frames=draft?[...groups,{bounds:draft}]:groups;
   const {min,max}=box,centerX=(min.x+max.x)/2,centerY=(min.y+max.y)/2;
   const gap=8;
-  function atX(zoom:number,x:number):Camera|undefined{
+  function atX(zoom:number,x:number,preferredY=centerOfView.y-centerY*zoom):Camera|undefined{
     let low=safeTop+gap-min.y*zoom,high=safeTop+height-gap-max.y*zoom;
     for(const {bounds} of frames){
       const left=x+bounds.min.x*zoom,right=x+bounds.max.x*zoom;
@@ -32,7 +33,7 @@ export function fitCanvas(groups:Scene,view:CanvasViewport,draft?:Rect):Camera{
       }
       if(low>high)return;
     }
-    const y=Math.min(high,Math.max(low,centerOfView.y-centerY*zoom));
+    const y=Math.min(high,Math.max(low,preferredY));
     return {zoom,offset:{x,y}};
   }
   function placement(zoom:number,refine=false):Camera|undefined{
@@ -52,6 +53,13 @@ export function fitCanvas(groups:Scene,view:CanvasViewport,draft?:Rect):Camera{
         }
       }
       return side;
+    }
+  }
+  if(current){
+    const {zoom,offset}=current,left=safeLeft+gap-min.x*zoom,right=safeLeft+width-gap-max.x*zoom;
+    if(left<=right){
+      const translated=atX(zoom,Math.min(right,Math.max(left,offset.x)),offset.y)??placement(zoom,true);
+      if(translated)return translated;
     }
   }
   const normal=placement(original.zoom,true);

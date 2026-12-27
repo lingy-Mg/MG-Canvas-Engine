@@ -2,6 +2,7 @@ import {localRect,topicPlacement} from "../../scene/topic-placement.ts";
 import {DEFAULT_SHAPE_STROKE} from "../../core/document.ts";
 import type {Rect} from "../../core/geometry.ts";
 import {nodeFont} from "../../platform/text-metrics.ts";
+import {foldPill} from "../../features/mindmap-fold.ts";
 import type {DrawGroup,Primitive} from "../../scene/board.ts";
 import {nodeTextRuns} from "./node-text.ts";
 
@@ -11,7 +12,6 @@ type Span=Extent&{first:number;end:number};
 type Branch=Extent&{start:number;limit:number;lo?:Branch;hi?:Branch};
 type Index={spans:Span[];root:Branch};
 type TopicLabel=Extract<Primitive,{kind:"nodeLabel"}>;
-type Marker=Extract<Primitive,{kind:"text"}>;
 export type TopicPaintWork={mode:"full"|"indexed"|"fallback";built:boolean;branches:number;spans:number;primitives:number};
 const rect=(left:number,top:number,right:number,bottom:number):Extent=>({left,top,right,bottom});
 const empty=()=>rect(Infinity,Infinity,-Infinity,-Infinity);
@@ -53,7 +53,6 @@ function pathExtent(item:Extract<Primitive,{kind:"path"}>):Extent{
 export class TopicViewport{
   private indexes=new WeakMap<DrawGroup,Index|null>();
   private labels=new WeakMap<readonly string[],{font:string;align:TopicLabel["align"];width:number;bounds:Extent}>();
-  private plus?:Extent;
   private context:CanvasRenderingContext2D;
   constructor(context:CanvasRenderingContext2D){this.context=context;}
 
@@ -75,14 +74,6 @@ export class TopicViewport{
       include(bounds,translate(ink(measured.get(run.text))!,run.x,run.baseline));
     this.labels.set(rows,{font,align:label.align,width:label.box.width,bounds});return translate(bounds,x,y);
   }
-  private markerBounds(mark:Marker):Extent|undefined{
-    if(mark.text!=="+"||mark.size!==10||mark.weight!==700||mark.align!=="center"||mark.maxWidth)return;
-    if(!this.plus){
-      const c=this.context;c.font=nodeFont(mark.size,mark.weight,mark.fontFamily);c.textAlign="center";c.textBaseline="middle";
-      this.plus=ink(c.measureText("+"));
-    }
-    if(this.plus)return translate(this.plus,mark.at.x,mark.at.y);
-  }
   private build(items:readonly Primitive[]):Index|null{
     const spans:Span[]=[];
     for(let i=0;i<items.length;){
@@ -102,9 +93,14 @@ export class TopicViewport{
         if(items[i]?.kind==="image")i++;
         const label=items[i++];if(label?.kind!=="nodeLabel")return null;
         const text=this.labelBounds(label);if(!text)return null;include(bounds,text);
+        const date=items[i];
+        if(date?.kind==="nodeLabel"&&date.topicId===undefined&&date.topicDepth!==undefined){
+          const caption=this.labelBounds(date);if(!caption)return null;include(bounds,caption);i++;
+        }
         const check=items[i];if(check?.kind==="path"&&!check.curved&&check.points.length===3){include(bounds,pathExtent(check));i++;}
-        const marker=items[i];if(marker?.kind==="text"){
-          const mark=this.markerBounds(marker);if(!mark)return null;include(bounds,mark);i++;
+        const marker=items[i];if(marker?.kind==="text"&&marker.foldWidth){
+          const {x,y,width,height}=foldPill(marker.at,marker.size,marker.foldWidth);
+          include(bounds,rect(x,y,x+width,y+height));i++;
         }
       }else return null;
       if(!finite(bounds))return null;

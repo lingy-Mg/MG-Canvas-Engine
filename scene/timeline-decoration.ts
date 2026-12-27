@@ -1,7 +1,7 @@
 import type {Id,MindMap} from "../core/document.ts";
 import type {Box} from "../core/geometry.ts";
 import {layoutIndex,type LocalTopic} from "../features/mindmap-layout.ts";
-import {TIMELINE_LANE} from "../features/mindmap-timeline.ts";
+import {TIMELINE_LANE,timelineMarkerSize} from "../features/mindmap-timeline.ts";
 import {canvasThemes} from "../platform/theme.ts";
 import {mindPalette} from "./mindmap-palette.ts";
 import type {Primitive} from "./board.ts";
@@ -27,7 +27,7 @@ export function timelineDecoration(map:MindMap,rows:readonly LocalTopic[],track:
       stroke,darkStroke,strokeWidth:(solid?0:2)*scale});
   }
   for(const {topicId,start,end,lane} of axis?.ranges??[]){
-    const mid=cross-(18+lane*TIMELINE_LANE)*scale;
+    const mid=cross-(axis?.markerHeight??0)-(18+lane*TIMELINE_LANE)*scale;
     const box=frame(offset+(start+end)/2,mid,end-start+8*scale,8*scale);
     badge(box,topicId,true);
     track.bars.push({topicId,start:offset+start,end:offset+end,
@@ -39,11 +39,13 @@ export function timelineDecoration(map:MindMap,rows:readonly LocalTopic[],track:
   for(const mark of marks){
     const {at,topicId}=mark,count=counts.get(at)!;
     const number=axis?count>1?String(count):"":String(index.get(topicId)!.branch+1);
-    const size=(number?Math.max(22,number.length*7+8):11)*scale;
+    const size=timelineMarkerSize(number,scale);
+    const date=index.get(topicId)!.timelineMark;
+    mark.cross=cross-(date===undefined?0:axis?.markerOffsets?.get(date)??0);
     mark.radius=size/2;
     if(seen.has(at))continue;
     seen.add(at);
-    const box=frame(at,cross,size,size);
+    const box=frame(at,mark.cross,size,size);
     badge(box,topicId,!!number);
     if(number)add({kind:"nodeLabel",box,text:number,rows:[number],fontSize:11*scale,weight:700,maxLines:1,
       color:"#ffffff",darkColor:canvasThemes.dark.bg});

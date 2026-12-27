@@ -1,7 +1,7 @@
 import {cardHints} from "./chrome-text.ts";
 import {language,localized,tr} from "./i18n.ts";
 import type {WorkspaceUI} from "./react/workspace-ui.ts";
-import {flowLabelDefaults} from "../core/document.ts";
+import {flowLabelDefaults,type MindMap} from "../core/document.ts";
 import {DEFAULT_SECTION_TITLE} from "../core/section.ts";
 import {gridPoint,screenToWorld,worldToScreen} from "../core/geometry.ts";
 import type {Camera,Point} from "../core/geometry.ts";
@@ -9,11 +9,12 @@ import {cardPadding,defaultMarkdownFill,defaultStickyFill,initialCardFontSizes,i
 import {flowPresets,isFlowPreset} from "../features/flow.ts";
 import {nibScale,type InkBrush} from "../features/ink.ts";
 import type {CreationStyles} from "../features/creation-styles.ts";
-import {mindPlacement,placementBox} from "../features/placement.ts";
+import {measureMindRoot,mindPlacement,placementBox} from "../features/placement.ts";
+import {previewExample} from "./mind-placement.ts";
 import type {PlacementTool} from "../features/placement.ts";
 import {SECTION_HEADER_HEIGHT} from "../features/sections.ts";
 import {mindPalette} from "../scene/mindmap-palette.ts";
-import type {CanvasGrid} from "../scene/canvas-grid.ts";
+import {gridTarget,type CanvasGrid} from "../scene/canvas-grid.ts";
 import {canvasThemes,type WorkspaceTheme} from "../platform/theme.ts";
 import {darkFlowPaint} from "../scene/flow-palette.ts";
 export {placementBox} from "../features/placement.ts";
@@ -70,6 +71,8 @@ export class PlacementPreview{
   }
   private tool?:PreviewTool;
   private brush?:InkBrush;
+  private mindRoot?:ReturnType<typeof measureMindRoot>;
+  private example?:{map:MindMap;box:ReturnType<typeof previewExample>};
   private enabled=true;
   private dimensions?:{width:number;height:number;zoom:number};
   private theme:WorkspaceTheme="light";
@@ -136,11 +139,25 @@ export class PlacementPreview{
     if(this.theme===theme)return;
     this.theme=theme;
     this.colors();
+    if(this.example)this.setMindMap(this.example.map);
+  }
+  setMindMap(map?:MindMap){
+    const canvas=this.frame.querySelector("canvas");
+    this.mindRoot=map?measureMindRoot(map):undefined;
+    this.example=map&&canvas&&map.topics[map.rootId].childIds.length?{map,box:previewExample(canvas,map,this.theme)}:undefined;
+    this.dimensions=undefined;
+    this.frame.toggleAttribute("data-example",!!this.example);
+    if(canvas){
+      canvas.hidden=!this.example;
+      if(!this.example)canvas.width=canvas.height=1;
+    }
+    delete this.frame.dataset.hint;
   }
   get active(){return Boolean(this.tool);}
   get stickyTool(){return this.color==="transparent"?"text":"sticky";}
   arm(tool?:PreviewTool,brush?:InkBrush){
     if(tool===this.tool&&brush?.color===this.brush?.color&&brush?.baseWidth===this.brush?.baseWidth&&brush?.brushVersion===this.brush?.brushVersion)return;
+    if(this.tool==="mind"&&tool!=="mind")this.setMindMap();
     this.tool=tool;this.brush=brush;this.dimensions=undefined;
     this.ui.patch("sticky-palette",{hidden:tool!=="sticky"});
     const frame=this.frame;
@@ -159,7 +176,7 @@ export class PlacementPreview{
     this.dimensions={width,height,zoom};
     const style=this.frame.style,px=(n:number)=>n*zoom+"px";
     style.width=px(width);style.height=px(height);
-    const content=frameContent(tool,this.styles,this.color==="transparent");
+    const content=tool==="mind"&&this.mindRoot?this.mindRoot:frameContent(tool,this.styles,this.color==="transparent");
     if(content.label)this.frame.dataset.hint=content.label;
     const radius=Math.min(width/2,height/2,content.radius);
     style.borderRadius=px(radius);
@@ -186,9 +203,15 @@ export class PlacementPreview{
       style.width=style.height=size+"px";
       style.borderRadius=tool==="path"?"1px":"50%";
       x=center.x-size/2;y=center.y-size/2;
+    }else if(tool==="mind"&&this.mindRoot){
+      const origin=gridTarget(screenToWorld(point,camera),grid);
+      const {at,width,height}=this.example?.box??this.mindRoot.box;
+      if(this.example){
+        style.width=width*camera.zoom+"px";style.height=height*camera.zoom+"px";
+      }else this.size(tool,width,height,camera.zoom);
+      ({x,y}=worldToScreen({x:origin.x+at.x,y:origin.y+at.y},camera));
     }else{
-      const box=placementBox(tool==="sticky"?this.stickyTool:tool,point,camera,gesture?.dragged?gesture.start:undefined,grid,
-        tool==="task-gantt"?this.frame.parentElement?.clientWidth:undefined);
+      const box=placementBox(tool==="sticky"?this.stickyTool:tool,point,camera,gesture?.dragged?gesture.start:undefined,grid);
       this.size(tool,box.width,box.height,camera.zoom);
       ({x,y}=worldToScreen(box.at,camera));
     }
