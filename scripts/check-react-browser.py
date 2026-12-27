@@ -3016,6 +3016,28 @@ def verify_windows_announcement(page):
     expect(panel).to_be_hidden()
 
 
+def verify_bottom_corners(page, touch=False):
+    width = page.viewport_size["width"]
+    dock = page.locator("#main-tools").bounding_box()
+    boxes = []
+    for name, threshold in (("desktop-announcement-toggle", 840), ("desktop-history", 924),
+                            ("main-tools", 0), ("desktop-theme-toggle", 840)):
+        box = page.locator("#" + name).bounding_box()
+        assert (box is not None) == (width >= threshold), (width, name, box)
+        if box:
+            if name != "main-tools":
+                assert box["height"] == (44 if touch else 38), (width, name, box)
+            boxes.append(box)
+    assert len({b["y"] + b["height"] / 2 for b in boxes}) == 1, (width, boxes)
+    assert all(a["x"] + a["width"] + 4 <= b["x"] for a, b in zip(boxes, boxes[1:])), (width, boxes)
+    assert boxes[0]["x"] >= 0 and boxes[-1]["x"] + boxes[-1]["width"] <= width
+    if width < 924:
+        assert abs(dock["x"] * 2 + dock["width"] - width) < 1, (width, dock)
+    else:
+        assert boxes[0]["x"] + boxes[0]["width"] + 8 == boxes[1]["x"]
+    return dock
+
+
 def verify_native_shell(page):
     expect(page.locator(".native-workspace #viewport")).to_be_visible()
     expect(page.locator(".header, #layers-panel, #toggle-layers, #save")).to_have_count(0)
@@ -3031,10 +3053,10 @@ def verify_native_shell(page):
     ratio = reset.locator("#zoom-read")
     fit = navigation.locator("#fit")
     main_keys = ["V", "H", "R", "C", "M", "T", "P"]
-    for width in (1280, 801, 800, 480, 400, 320):
+    for width in (1280, 801, 800, 700, 699, 480, 400, 320):
         page.set_viewport_size({"width": width, "height": 420 if width <= 480 else window["height"]})
-        verify_dock_keys(page, "main-tools", main_keys if width > 800 else ["V", "H"])
-        if width > 800:
+        verify_dock_keys(page, "main-tools", main_keys if width >= 700 else ["V", "H"])
+        if width >= 700:
             expect(page.locator("#main-tools .tool:visible")).to_have_count(15)
             expect(page.locator("#customize-dock")).to_be_visible()
             expect(page.locator("#main-tools .dock-history")).to_be_hidden()
@@ -3287,19 +3309,15 @@ def verify_native_shell(page):
         for label in ("最小化", "最大化", "关闭窗口"):
             box = caption.get_by_role("button", name=label).bounding_box()
             assert box and box["y"] == 0 and box["x"] + box["width"] <= size["width"], (size, label, boxes)
-        toggle_box, dock = theme.bounding_box(), page.locator("#main-tools").bounding_box()
-        announcement = page.locator("#desktop-announcement-toggle")
-        corner = announcement.bounding_box()
-        past = history.bounding_box()
+        dock = verify_bottom_corners(page)
         side, navigation_box = page.locator("#toggle-mind-properties").bounding_box(), navigation.bounding_box()
-        assert corner["height"] == toggle_box["height"] == past["height"]
         assert side["height"] == navigation_box["height"] == 32
         assert side["y"] == navigation_box["y"] and side["x"] + side["width"] + 8 == navigation_box["x"]
-        assert corner["x"] >= 0 and corner["y"] == toggle_box["y"] == past["y"]
-        assert corner["x"] + corner["width"] + 8 == past["x"]
-        assert past["x"] + past["width"] + 4 <= dock["x"] or past["y"] + past["height"] + 4 <= dock["y"], (size, past, dock)
         if size["width"] <= 400:
-            announcement.click()
+            # An already open announcement remains usable as its launcher disappears.
+            page.set_viewport_size({"width": 960, "height": size["height"]})
+            page.locator("#desktop-announcement-toggle").click()
+            page.set_viewport_size(size)
             panel = page.locator("#desktop-announcement")
             expect(panel).to_be_visible()
             assert panel.evaluate("e => e.scrollWidth <= e.clientWidth")
@@ -3310,15 +3328,11 @@ def verify_native_shell(page):
             verify_announcement_history(panel)
             page.keyboard.press("Escape")
             expect(panel).to_be_hidden()
-        assert toggle_box["x"] + toggle_box["width"] <= size["width"]
-        assert toggle_box["y"] >= size["height"] - 140
-        assert toggle_box["x"] >= dock["x"] + dock["width"] or toggle_box["y"] + toggle_box["height"] <= dock["y"], (size, toggle_box, dock)
-        if size["width"] <= 400:
             for mode in ("shapes", "sticky"):
                 page.locator("#toggle-creation").click()
                 page.locator("#tool-" + mode).click()
                 palette = page.locator(".secondary-tools:visible").bounding_box()
-                assert palette["y"] + palette["height"] + 4 <= past["y"], (size, palette, past)
+                assert palette["y"] + palette["height"] + 4 <= dock["y"], (size, palette, dock)
                 canvas.press("Escape")
         settings_toggle.click()
         expect(settings).to_be_visible()
@@ -6072,8 +6086,8 @@ def verify_windows_touch_controls(context, url):
     for width in (1280, 1221, 1121, 901, 800, 631, 560, 452, 430, 400, 360, 320):
         page.set_viewport_size({"width": width, "height": 720})
         check_tool_spacing(page)
-        for selector in ("#canvas-navigation", "#toggle-mind-properties", "#desktop-announcement-toggle",
-                         "#desktop-theme-toggle", "#desktop-history"):
+        verify_bottom_corners(page, touch=True)
+        for selector in ("#canvas-navigation", "#toggle-mind-properties"):
             assert page.locator(selector).bounding_box()["height"] == 44, (width, selector)
         assert page.locator("#canvas-navigation button").evaluate_all(
             "buttons => buttons.every(b => b.offsetWidth >= 44 && b.offsetHeight >= 44)")

@@ -2969,25 +2969,27 @@ details.font-picker>summary{
 #desktop-announcement-toggle[aria-expanded=true]{color:var(--accent-ink);background:var(--soft);border-color:var(--accent-line)}
 :root[data-workspace-theme=dark] #desktop-theme-toggle svg:last-child,
 :root:not([data-workspace-theme=dark]) #desktop-theme-toggle svg:first-child{display:none}
-/* Keep the dock centered until the history buttons need the space on its left. */
-@media(min-width:441px) and (not (any-pointer:coarse)),(min-width:521px){
-  .windows-workspace[data-mode=pro]:not([data-android]) #main-tools{
-    --dock-end:calc(2 * var(--corner-inset) + var(--corner-size));
-    --history-width:calc(2 * (var(--history-button) + var(--corner-padding)) + var(--history-gap));
-    --dock-start:calc(var(--dock-end) + var(--corner-gap) + var(--history-width));
-    max-width:calc(100% - var(--dock-start) - var(--dock-end));
-    transform:translateX(max(-50%,var(--dock-start) - 50vw))
-  }
+/* Give space back to the main tools before switching to the creation sheet.
+   Personalized layouts have their own overflow menus. */
+.windows-workspace[data-mode=pro]:not([data-android],[data-layout-active]) #main-tools{
+  --dock-end:calc(2 * var(--corner-inset) + var(--corner-size));
+  --history-width:calc(2 * (var(--history-button) + var(--corner-padding)) + var(--history-gap));
+  --dock-start:calc(var(--dock-end) + var(--corner-gap) + var(--history-width));
+  max-width:calc(100% - var(--dock-start) - var(--dock-end));
+  transform:translateX(max(-50%,var(--dock-start) - 50vw))
 }
-/* Only the narrowest windows need a second row above the compact dock. */
+@media(max-width:923px){
+  .windows-workspace[data-mode=pro]:not([data-android],[data-layout-active]) #desktop-history{display:none}
+  .windows-workspace[data-mode=pro]:not([data-android],[data-layout-active]) #main-tools{--dock-start:var(--dock-end)}
+}
+@media(max-width:839px){
+  .windows-workspace[data-mode=pro]:not([data-android],[data-layout-active]) :is(#desktop-announcement-toggle,#desktop-theme-toggle){display:none}
+  .windows-workspace[data-mode=pro]:not([data-android],[data-layout-active]) #main-tools{--dock-end:min(var(--space),12px)}
+}
+/* Lite keeps its announcement button above the tools on narrow windows. */
 @media(max-width:440px),(max-width:520px) and (any-pointer:coarse){
-  .windows-workspace{--corner-bottom:calc(var(--dock-bottom) + var(--dock-height) + var(--corner-gap));--corner-size:34px}
-  .windows-workspace #frame-meter{inset-block-end:var(--above-dock)}
-  .windows-workspace :is(#shape-palette,#sticky-palette,#connect-tools,#document-tools){bottom:var(--above-dock)}
-  .windows-workspace .main-tools .dock-creation[data-open]{
-    bottom:calc(100% + 6px + var(--corner-size) + var(--corner-gap));
-    max-height:min(236px,calc(100dvh - 174px - var(--corner-size) - var(--corner-gap)))
-  }
+  .windows-workspace:where([data-mode=lite]){--corner-bottom:calc(var(--dock-bottom) + var(--dock-height) + var(--corner-gap));--corner-size:34px}
+  .windows-workspace[data-mode=lite] :is(#shape-palette,#sticky-palette){bottom:var(--above-dock)}
 }
 @media(any-pointer:coarse){
   .windows-workspace{--corner-size:44px;--corner-padding:0px}
@@ -3625,16 +3627,14 @@ details.font-picker>summary{
 }
 /* Share the remaining width across the expanded tools, including nested groups.
    The toolbox button opens the same menu as the separate arrow on wide screens. */
-@media(min-width:801px) and (max-width:1120px) and (not (any-pointer:coarse)),
-      (min-width:924px) and (max-width:1220px) and (any-pointer:coarse){
-  .windows-workspace[data-mode=pro]:not([data-android]){
-    --corner-inset:clamp(6px,(100vw - 780px) / 4,var(--space))
-  }
-  @media(any-pointer:coarse){
-    .windows-workspace[data-mode=pro]:not([data-android]){
-      --corner-inset:clamp(6px,(100vw - 900px) / 4,var(--space))
-    }
-  }
+@media(any-pointer:coarse) and (min-width:924px){
+  .windows-workspace[data-mode=pro]:not([data-android]){--corner-inset:clamp(6px,(100vw - 900px) / 4,var(--space))}
+}
+@media(any-pointer:coarse) and (max-width:923px){
+  .windows-workspace[data-mode=pro]:not([data-android]){--corner-inset:clamp(8px,(100vw - 804px) / 4,var(--space))}
+}
+@media(min-width:700px) and (max-width:1120px) and (not (any-pointer:coarse)),
+      (min-width:740px) and (max-width:1220px) and (any-pointer:coarse){
   .windows-workspace[data-mode=pro]:not([data-android]) #main-tools{gap:0;--toolbox-arrow:""}
   .windows-workspace[data-mode=pro]:not([data-android]) #main-tools :is(.dock-group,.table-tool-group,.tool){
     flex-shrink:1;min-width:0;gap:0;padding:0;border:0

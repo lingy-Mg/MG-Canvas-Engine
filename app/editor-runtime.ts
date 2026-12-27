@@ -354,10 +354,11 @@ const windows=nativeWorkspace&&usesWindowsProjectFiles();
 const android=ui.android;
 let original:AndroidDocument|undefined;
 const desktopShell=!!desktopFileCenter;
-// The desktop row has 16 tools and four corner buttons on touch screens.
-// Keep 44px per target plus 44px for spacing. Other hosts have fewer buttons.
-const touchCompactMax=desktopShell&&!android?923:900;
-const compactTools=window.matchMedia(`(max-width: 800px), (max-width: ${touchCompactMax}px) and (any-pointer: coarse)`);
+// The default desktop dock sheds its corner controls first. Keep 15 tools
+// (16 with touch multi-select) at 44px plus the frame and outer margins.
+const compactTools=window.matchMedia(desktopShell&&!android
+  ?"(max-width: 699px), (max-width: 739px) and (any-pointer: coarse)"
+  :"(max-width: 800px), (max-width: 900px) and (any-pointer: coarse)");
 workspaceRoot.toggleAttribute("data-compact-tools",compactTools.matches);
 let desktop=desktopShell&&!ui.phone.read();
 const panelUI=__DESKTOP_LAYOUT__&&ui.desktop?desktopPanelSession(workspaceRoot,lifetime.signal):undefined;

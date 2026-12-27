@@ -85,25 +85,19 @@ def check_corner_announcement(page):
 
 def check_bottom_bar(browser):
     url = checks.preview_file().as_uri()
-    for touch, expanded, single_row in ((False, 801, 441), (True, 924, 521)):
+    for touch, expanded in ((False, 700), (True, 740)):
         with professional_context(browser, has_touch=touch, offline=True,
                                   viewport={"width": 924, "height": 779}) as context:
             page = context.new_page()
             page.goto(url)
             dock = page.locator("#main-tools")
             more = page.locator("#toggle-creation")
-            for width in (924, 1440, single_row - 1, single_row, expanded - 1, expanded, 1024):
+            for width in (1440, 924, 923, 840, 839, expanded, expanded - 1, 320, expanded, 840, 924, 1024):
                 page.set_viewport_size({"width": width, "height": 779})
                 expect(more).to_be_visible(visible=width < expanded)
                 count = 15 if width >= expanded else 4
                 expect(dock.locator("button.tool:visible")).to_have_count(count + int(touch))
-                boxes = [page.locator("#" + name).bounding_box() for name in
-                         ("desktop-announcement-toggle", "desktop-history", "main-tools", "desktop-theme-toggle")]
-                if width < single_row:
-                    assert boxes[1]["y"] + boxes[1]["height"] + 4 <= boxes[2]["y"], boxes
-                    continue
-                assert len({b["y"] + b["height"] / 2 for b in boxes}) == 1, (width, boxes)
-                assert all(a["x"] + a["width"] + 4 <= b["x"] for a, b in zip(boxes, boxes[1:])), boxes
+                rail = checks.verify_bottom_corners(page, touch)
                 assert dock.evaluate("e => e.scrollWidth === e.clientWidth && e.scrollHeight === e.clientHeight")
                 if touch:
                     assert dock.locator("button.tool:visible").evaluate_all("""buttons => buttons.every(b => {
@@ -111,13 +105,13 @@ def check_bottom_bar(browser):
                         return r.width >= 44 && r.height >= 44 && b.contains(document.elementFromPoint(
                             r.x + r.width / 2, r.y + r.height / 2));
                     })"""), width
-                if width == 924:
+                if width in (924, 840, expanded):
                     checks.verify_dock_keys(page, "main-tools", ["V", "H", "R", "C", "M", "T", "P"])
                     page.locator("#tool-table").click()
                     menu = page.locator("#table-options")
                     expect(menu).to_be_in_viewport(ratio=1)
                     box = menu.bounding_box()
-                    assert box["y"] + box["height"] < boxes[2]["y"]
+                    assert box["y"] + box["height"] < rail["y"]
                     page.keyboard.press("Escape")
                     expect(menu).to_be_hidden()
             page.locator("#tool-shapes").focus()
