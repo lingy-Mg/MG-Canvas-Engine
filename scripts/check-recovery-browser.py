@@ -116,8 +116,10 @@ def ready(page):
     expect(page.locator("#status, .desktop-save-state").first).to_have_attribute("data-workspace", re.compile("^(ready|saved|pending|unavailable|conflict)$"))
 
 
-def save_button(page):
-    return page.locator('.desktop-toolbar [data-workbench-command="save"]')
+def check_save(page, enabled=True):
+    page.locator("#desktop-file").click()
+    expect(page.locator('#desktop-file-center [data-workbench-command="save"]')).to_be_enabled(enabled=enabled)
+    page.keyboard.press("Escape")
 
 
 def history_button(page, command):
@@ -389,7 +391,7 @@ def test_project_names(chromium, root, channel, entry, screenshot=None):
         untitled = {key: value for key, value in project.items() if key != "title"}
         open_bytes("流程校对.v2.MGCANVAS", json.dumps(untitled).encode())
         expect(heading).to_have_text("流程校对.v2")
-        save_button(page).click()
+        page.locator("#canvas").press("Control+s")
         expect(local_copy(page)).to_be_enabled()
         page.keyboard.press("Escape")
         named = {**project, "title": "项目 <A> & B"}
@@ -786,22 +788,22 @@ def test_manual_copy_conflicts(chromium, root, channel, entry):
             else:
                 first.locator("#project-picker").set_input_files(fixture)
                 latest(first, "s.doc.id==='meeting-room-mobile-qa'")
-                expect(save_button(first)).to_be_enabled()
+                check_save(first)
                 first.locator("#canvas").press("Control+s")
                 saved_copy(json.loads(original)["document"]["objects"]["flow-submit"]["label"])
             stale = ctx.new_page()
             observe(stale)
             stale.goto(entry)
             ready(stale)
-            expect(save_button(first)).to_be_enabled()
-            expect(save_button(stale)).to_be_enabled()
+            check_save(first)
+            check_save(stale)
             edit_label(first, "manual winner")
             first.locator("#canvas").press("Control+s")
             committed = saved_copy("manual winner")
             edit_label(stale, "manual stale")
             stale.locator("#canvas").press("Control+s")
             expect(stale.locator("#status")).to_contain_text("另一标签页已更新本地副本")
-            expect(save_button(stale)).to_be_disabled()
+            check_save(stale, False)
             assert stale.evaluate(read, [local, key]) == committed, backend
 
             edit_label(first, "manual winner again")
@@ -810,7 +812,7 @@ def test_manual_copy_conflicts(chromium, root, channel, entry):
             assert json.loads(committed)["assets"] == json.loads(original)["assets"]
             local_copy(stale).click()
             expect(stale.locator('#layers [data-id="flow-submit"]')).to_have_attribute("aria-label", "manual winner again")
-            expect(save_button(stale)).to_be_enabled()
+            check_save(stale)
             print(f"Manual {backend} copy protected the stale tab, saved the latest tab twice, and reopened its copy.")
         finally:
             ctx.close()

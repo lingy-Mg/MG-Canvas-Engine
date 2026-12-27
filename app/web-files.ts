@@ -3,7 +3,7 @@ import {MAX_TOTAL_ASSET_BYTES} from "../features/image-assets.ts";
 import {defaultEntry,webLink,type WebDraft,type WebResource} from "../features/web-component.ts";
 import {tr} from "./i18n.ts";
 
-type Entry={path:string;read:()=>Promise<File>};
+export type DroppedEntry={path:string;read:()=>Promise<File>;file?:File};
 type Handle=FileSystemFileHandle|FileSystemDirectoryHandle;
 export type WebDrop={files:File[];roots:FileSystemEntry[];link?:string;handles?:Promise<(Handle|null)[]>};
 export function droppedWebData(data:DataTransfer):WebDrop{
@@ -19,8 +19,8 @@ export function droppedWebData(data:DataTransfer):WebDrop{
   return {files,roots,handles,link:webLink(link)};
 }
 async function entries(drop:WebDrop,append:boolean){
-  const entries:Entry[]=[];
-  function add(path:string,read:Entry["read"]){
+  const entries:DroppedEntry[]=[];
+  function add(path:string,read:DroppedEntry["read"]){
     if(!webPath(path)||entries.length>=maxWebFiles)throw new Error(tr("网页项目路径无效或文件超过 4096 个。"));
     entries.push({path,read});
   }
@@ -65,9 +65,10 @@ async function entries(drop:WebDrop,append:boolean){
   return entries;
 }
 
-export async function webFiles(drop:WebDrop,append=false,detect=false):Promise<WebResource[]|undefined>{
-  const paths=await entries(drop,append);
-  if(detect&&!paths.some(f=>htmlPath(f.path)))return;
+export async function webFiles(drop:WebDrop,append=false){
+  return readWebFiles(await entries(drop,append));
+}
+async function readWebFiles(paths:DroppedEntry[]):Promise<WebResource[]>{
   if(!paths.length)throw new Error(tr("没有可导入的文件。"));
   const result:WebResource[]=[];
   let total=0;
@@ -80,12 +81,15 @@ export async function webFiles(drop:WebDrop,append=false,detect=false):Promise<W
   return result;
 }
 
-export async function webFromDrop(drop:WebDrop):Promise<WebDraft|undefined>{
+export async function webFromDrop(drop:WebDrop):Promise<WebDraft|{kind:"files";entries:DroppedEntry[]}|undefined>{
   if(!drop.files.length&&!drop.roots.length)return drop.link?{kind:"url",value:drop.link}:undefined;
   if(!drop.roots.some(e=>e.isDirectory)&&drop.files.length===1&&htmlPath(drop.files[0].name)){
     if(drop.files[0].size>MAX_TOTAL_ASSET_BYTES)throw new Error(tr("网页文件合计超过画板的 48 MiB 上限。"));
     return {kind:"html",path:drop.files[0].name,value:await drop.files[0].text()};
   }
-  const files=await webFiles(drop,false,true);
-  if(files)return {kind:"project",entry:defaultEntry(files),files};
+  const paths=await entries(drop,false);
+  // Keep the same directory handles and relative paths for Markdown imports.
+  if(!paths.some(f=>htmlPath(f.path)))return {kind:"files",entries:paths};
+  const files=await readWebFiles(paths);
+  return {kind:"project",entry:defaultEntry(files),files};
 }

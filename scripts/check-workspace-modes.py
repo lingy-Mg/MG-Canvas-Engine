@@ -54,8 +54,7 @@ def chrome(page, mode):
     toolbar = page.locator(".desktop-toolbar")
     expect(toolbar).to_be_visible()
     expect(toolbar.locator("#desktop-file, #desktop-export, #desktop-settings-open")).to_have_count(3)
-    expect(toolbar.locator("[data-workbench-command]")).to_have_count(1)
-    expect(toolbar.locator('[data-workbench-command="save"]')).to_be_visible()
+    expect(toolbar.locator('[data-workbench-command="save"]')).to_have_count(0)
     expect(page.locator("#desktop-history:visible")).to_have_count(0 if mode == "lite" else 1)
     expect(page.locator("#desktop-announcement-toggle")).to_be_in_viewport(ratio=1)
     expect(toolbar.locator("[data-desktop-menu]:visible")).to_have_count(0 if mode == "lite" else 2)
@@ -753,7 +752,8 @@ def check_drawing(page):
 def check_offline_files(page):
     # Browser saves must remain local even though the menu uses the desktop controls.
     before = objects(page)
-    page.locator('.desktop-toolbar [data-workbench-command="save"]').click()
+    page.locator("#desktop-file").click()
+    page.locator('#desktop-file-center [data-workbench-command="save"]').click()
     page.locator("#desktop-file").click()
     expect(page.locator("#open")).to_be_enabled()
     page.locator('[data-workbench-command="project-new"]').click()

@@ -3944,7 +3944,7 @@ html:not([data-board-mode=preview]) #workspace[data-zen]{
 #zen-tools kbd{margin-inline-start:auto;font:inherit;font-size:12px;color:var(--muted);overflow:hidden;text-overflow:ellipsis}
 #zen-toolbar #zen-tools .zen-actions{display:none}
 @media(max-width:480px){
-  #zen-toolbar>.zen-actions,#zen-toolbar>[data-zen-command=save]{display:none}
+  #zen-toolbar>.zen-actions{display:none}
   #zen-toolbar #zen-tools .zen-actions{display:contents}
 }
 @media(any-pointer:coarse){

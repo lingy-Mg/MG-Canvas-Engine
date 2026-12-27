@@ -1,42 +1,23 @@
-import {MAX_CARD_MEDIA} from "../core/card.ts";
+import {MAX_CARD_MEDIA,MAX_CARD_TEXT} from "../core/card.ts";
 import {MAX_TOTAL_ASSET_BYTES} from "../features/image-assets.ts";
 import {mediaResolver} from "../features/markdown-media.ts";
 import {cardTargets,type Resource} from "../features/card-resources.ts";
+import type {ImportedNote} from "../features/attachments.ts";
+import {normalizeBreaks} from "../features/text-layout.ts";
 import {decodeBase64} from "../platform/project.ts";
+import {MAX_PROJECT_ARCHIVE_BYTES} from "../platform/project-format.ts";
+import type {DroppedEntry} from "./web-files.ts";
+import {tr} from "./i18n.ts";
 
-type Entry={path:string;read:()=>Promise<File>};
-export type Bundle={note:File;path:string;entries:Entry[]};
+const markdownPath=(path:string)=>/\.(md|markdown)$/i.test(path);
+export const markdownFile=(file:File)=>markdownPath(file.name)||file.type==="text/markdown";
+export const suppliedFiles=(files:File[]):DroppedEntry[]=>files.map(file=>({
+  path:file.webkitRelativePath||file.name,read:async()=>file,file
+}));
 
-const supplied=(file:File):Entry=>({path:file.webkitRelativePath||file.name,read:async()=>file});
-export async function droppedNote(files:File[],roots:FileSystemEntry[]):Promise<Bundle|undefined>{
-  const entries:Entry[]=[],dirs=roots.filter(e=>e.isDirectory);
-  const visit=async(entry:FileSystemEntry)=>{
-    if(entry.name.startsWith("."))return;
-    if(entries.length>=20000)throw new Error("文件夹过大，请仅拖入文档及相关资源");
-    if(entry.isFile){
-      entries.push({path:entry.fullPath.slice(1),read:()=>new Promise((ok,no)=>(entry as FileSystemFileEntry).file(ok,no))});
-    }else{
-      const reader=(entry as FileSystemDirectoryEntry).createReader();
-      for(;;){
-        const batch=await new Promise<FileSystemEntry[]>((ok,no)=>reader.readEntries(ok,no));
-        if(!batch.length)break;
-        for(const child of batch)await visit(child);
-      }
-    }
-  };
-  if(dirs.length){for(const root of roots)await visit(root);}
-  else entries.push(...files.map(supplied));
-  const notes=entries.filter(e=>/\.(md|markdown)$/i.test(e.path));
-  if(notes.length!==1){
-    if(dirs.length)throw new Error("请拖入一份 Markdown 文档与它的附件文件夹");
-    return;
-  }
-  const note=notes[0];
-  return {note:await note.read(),path:note.path,entries};
-}
 type Bridge={postMessageWithAdditionalObjects?:(data:string,files:File[])=>void};
 function siblings(file:File,paths:string[]):Promise<Resource[]>{
-  const host=(window as Window&{chrome?:{webview?:Bridge}}).chrome?.webview;
+  const host=(globalThis as typeof globalThis&{chrome?:{webview?:Bridge}}).chrome?.webview;
   if(!paths.length||!host?.postMessageWithAdditionalObjects)return Promise.resolve([]);
   const key=crypto.randomUUID();
   return new Promise(resolve=>{
@@ -53,25 +34,54 @@ function siblings(file:File,paths:string[]):Promise<Resource[]>{
     try{host.postMessageWithAdditionalObjects!(JSON.stringify({mg_markdown:key,paths}),[file]);}catch{done([]);}
   });
 }
-export async function noteResources(text:string,note:File,bundle?:Bundle){
-  const paths=[...cardTargets(text)],files:Resource[]=[],missing:string[]=[];
-  if(paths.length>MAX_CARD_MEDIA)throw new Error("文档附件过多");
-  const resolve=bundle&&mediaResolver(bundle.entries,bundle.path);
-  const cache=new Map<Entry,Uint8Array>();
-  let bytes=0;
-  for(const path of paths){
-    const entry=resolve?.(path);
-    if(!entry||entry.path===bundle?.path){missing.push(path);continue;}
-    const file=await entry.read();
-    if(!cache.has(entry)){
-      bytes+=file.size;
-      if(bytes>MAX_TOTAL_ASSET_BYTES)throw new Error("文档附件超过 48 MiB");
-      cache.set(entry,new Uint8Array(await file.arrayBuffer()));
-    }
-    files.push({path,name:file.name,bytes:cache.get(entry)!});
+// Resolve paths relative to each note, but read shared attachments only once per drop.
+export async function readMarkdownDrop(entries:readonly DroppedEntry[],current:()=>boolean){
+  const notes=entries.filter(e=>e.file?markdownFile(e.file):markdownPath(e.path));
+  if(!notes.length)throw new Error(tr("请拖入 Markdown 文档及相关附件"));
+  const resolve=mediaResolver(entries),cache=new Map<DroppedEntry,Resource>();
+  const documents:ImportedNote[]=[];
+  let bytes=0,noteBytes=0,missing=0,linked=0;
+  function reserve(size:number){
+    bytes+=size;
+    if(bytes>MAX_TOTAL_ASSET_BYTES)throw new Error(tr("这些文件超过画板 48 MiB 的容量。"));
   }
-  files.push(...await siblings(note,missing));
-  return {files,missing:paths.length-files.length};
+  for(const entry of notes){
+    if(!current())return;
+    const note=await entry.read();
+    if(note.size>MAX_CARD_TEXT*4)throw new Error(tr("文件超过文档框可容纳的大小"));
+    noteBytes+=note.size;
+    if(noteBytes>MAX_PROJECT_ARCHIVE_BYTES)throw new Error(tr("工程超出单文件容量。"));
+    const markdown=normalizeBreaks((await note.text()).replace(/^\uFEFF/,""));
+    if(markdown.length>MAX_CARD_TEXT)throw new Error(tr("文件超过文档框可容纳的大小"));
+    const paths=cardTargets(markdown),files:Resource[]=[],unresolved:string[]=[];
+    if(paths.size>MAX_CARD_MEDIA)throw new Error(tr("文档附件过多"));
+    for(const path of paths){
+      if(!current())return;
+      const target=resolve(path,entry.path);
+      if(!target||target===entry){unresolved.push(path);continue;}
+      let item=cache.get(target);
+      if(!item){
+        const file=await target.read();
+        reserve(file.size);
+        item={path,name:file.name,bytes:new Uint8Array(await file.arrayBuffer())};
+        cache.set(target,item);
+      }
+      files.push({...item,path});
+    }
+    if(!current())return;
+    for(const item of await siblings(note,unresolved)){reserve(item.bytes.length);files.push(item);}
+    documents.push({markdown,files});
+    missing+=paths.size-files.length;linked+=files.length;
+  }
+  // Only explicitly dropped extras become standalone objects. Never import a whole resource tree.
+  const loose:File[]=[];
+  for(const entry of entries){
+    if(!current())return;
+    if(cache.has(entry)||(entry.file?markdownFile(entry.file):markdownPath(entry.path)||entry.path.includes("/")))continue;
+    const file=await entry.read();
+    reserve(file.size);loose.push(file);
+  }
+  return {documents,loose,missing,linked,name:notes[0].path.split("/").pop()!};
 }
 export async function fileInsertion(files:File[],taken:Set<string>){
   if(files.length>MAX_CARD_MEDIA||files.reduce((n,f)=>n+f.size,0)>MAX_TOTAL_ASSET_BYTES)throw new Error("文档附件过多或超过 48 MiB");

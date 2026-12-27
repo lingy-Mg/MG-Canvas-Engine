@@ -92,7 +92,7 @@ export function WorkspaceApp({source}:{source:WorkspaceSource}){
   return <WorkspaceContext.Provider value={ui}>
     <div id="workspace" data-mode={mode} data-phone={phone||undefined} data-android={android||undefined}
       className={phone?"android-workspace":desktop?"native-workspace windows-workspace":"native-workspace"}>
-      {desktop&&<DesktopWorkspaceChrome onPreview={source.kind==="local"?source.portable?.preview:undefined}/>}
+      {desktop&&<DesktopWorkspaceChrome cli={source.kind==="cli"} onPreview={source.kind==="local"?source.portable?.preview:undefined}/>}
       {!android&&!obsidian&&<ZenToolbar desktop={desktop}/>}
       {(windows||offline)&&<DesktopOnboarding/>}
       {!native&&<LayersPanel/>}

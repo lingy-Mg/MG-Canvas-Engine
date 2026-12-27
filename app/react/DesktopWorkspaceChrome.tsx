@@ -284,7 +284,7 @@ function ProjectName(){
   return <span id={ui.android?"project-title":undefined} className="desktop-file-name" dir="auto">{title}</span>;
 }
 
-export function DesktopWorkspaceChrome({onPreview}:{onPreview?:()=>void}){
+export function DesktopWorkspaceChrome({cli,onPreview}:{cli:boolean;onPreview?:()=>void}){
   const ui=useWorkspace(),status=useView(ui.control("status"));
   const lite=useView(ui.mode)==="lite";
   const fullscreen=useView(ui.control("fullscreen"))["aria-pressed"]===true;
@@ -301,7 +301,7 @@ export function DesktopWorkspaceChrome({onPreview}:{onPreview?:()=>void}){
       </nav>
       <div className="desktop-toolbar-tools" role="group" aria-label={tr("快捷操作")}>
         {onPreview&&<button className="workspace-command" type="button" onClick={onPreview}>{tr("预览")}</button>}
-        <DesktopAction command="save" label={onPreview?tr("另存为"):ui.android?tr("保存到应用内"):ui.offline?tr("保存到 ")+tr("此浏览器"):tr("保存到工程文件")} glyph="save" icon/>
+        {(onPreview||cli)&&<DesktopAction command="save" label={onPreview?tr("另存为"):tr("保存到工程文件")} glyph="save" icon/>}
         <Control as="button" id="desktop-export" className="workspace-command desktop-icon" type="button"
           title={lite?tr("导出图片"):tr("导出")} aria-label={lite?tr("导出图片"):tr("导出")} aria-haspopup="dialog" aria-controls={lite?"png-export-dialog":"desktop-file-center"}><HeaderGlyph name="upload"/></Control>
       </div>

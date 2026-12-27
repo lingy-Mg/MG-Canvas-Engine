@@ -1007,7 +1007,7 @@ def verify_zen(page, native=False):
                      "#canvas-controls", "#desktop-history", "#desktop-theme-toggle", "#frame-meter", "#flow-help"):
         expect(page.locator(selector)).to_be_hidden()
     assert bar.bounding_box()["height"] == 37
-    expect(bar.get_by_role("button")).to_have_count(7 if native else 6)
+    expect(bar.get_by_role("button")).to_have_count(6 if native else 5)
     canvas.dispatch_event("keydown", {"key": "F11", "shiftKey": True, "repeat": True})
     expect(bar).to_be_visible()
     canvas.press("F11")
@@ -2139,6 +2139,61 @@ def verify_stalled_desktop_close(context, url, invoke_on):
     page.close()
 
 
+def toggle_thumbnails(page, enabled):
+    page.locator("#desktop-settings-open").click()
+    settings = page.get_by_role("dialog", name="设置")
+    settings.get_by_role("button", name="工程与启动").click()
+    switch = settings.get_by_role("switch", name="显示画板缩略图")
+    switch.click()
+    expect(switch).to_be_checked(checked=enabled)
+    settings.get_by_role("button", name="关闭设置").click()
+
+
+def thumbnail(encoded):
+    with zipfile.ZipFile(BytesIO(base64.b64decode(encoded.split("\n")[1]))) as board:
+        if not board.comment:
+            return None
+        assert board.comment.startswith(b"MGCANVAS-PNG/1:")
+        png = base64.b64decode(board.comment.split(b":", 1)[1], validate=True)
+        assert max(png_size(png)) == 256
+        return png
+
+
+def verify_autosave_thumbnails(context, url, invoke_on):
+    page = context.new_page()
+    page.goto(url + "?window=project-previews")
+    binding = dict(fileId="preview-file", fileName=FIXTURE.name, tailSave=True)
+    opened = invoke_on(page, "open", encoded=FIXTURE.read_text(encoding="utf-8"), **binding)
+    assert opened["ok"]
+    toggle_thumbnails(page, True)
+
+    def published(count):
+        page.wait_for_function("n => desktopTestFiles.saves.length === n", arg=count, timeout=12000)
+        save = page.evaluate("desktopTestFiles.saves.at(-1)")
+        assert save["checkpoint"] and save["mode"] == "current"
+        assert page.evaluate("desktopTestFiles.checkpoints.at(-1).manifest")
+        return save["encoded"]
+
+    initial = thumbnail(published(1))
+    assert initial and invoke_on(page, "snapshot")["revision"] == opened["revision"]
+    page.evaluate("result=>desktopTestFiles.finish(result)", binding)
+    expect(page.locator("#status")).to_have_text("已保存到工程文件")
+    edit = invoke_on(page, "call", name="canvas_edit", arguments={
+        "baseRevision": opened["revision"], "operationId": "preview-edit",
+        "operations": [{"op":"update","id":"flow-submit","fields":{"label":"修改后的流程节点","fill":"#f52c38"}}],
+    })
+    assert edit["ok"], edit
+    updated = published(2)
+    assert thumbnail(updated) not in (None, initial)
+    # Switching off during a write must schedule a new checkpoint, even without another edit.
+    toggle_thumbnails(page, False)
+    page.evaluate("result=>desktopTestFiles.finish(result)", binding)
+    assert thumbnail(published(3)) is None
+    page.evaluate("result=>desktopTestFiles.finish(result)", binding)
+    expect(page.locator("#status")).to_have_text("已保存到工程文件")
+    page.close()
+
+
 def verify_editable_desktop_save(context, url, invoke_on):
     page = context.new_page()
     page.goto(url)
@@ -3202,13 +3257,14 @@ def verify_native_shell(page):
     expect(meter).to_have_count(0)
     settings.get_by_role("button", name="关闭设置").click()
     tools = page.get_by_role("group", name="快捷操作")
-    save, export = tools.get_by_role("button").all()
+    expect(tools.locator('[data-workbench-command="save"]')).to_have_count(0)
+    export, = tools.get_by_role("button").all()
     expect(export).to_have_accessible_name("导出")
     expect(export).to_have_attribute("title", "导出")
     expect(export).to_have_text("")
     history = page.locator("#desktop-history")
-    for button, (label, key) in zip([save, *history.get_by_role("button").all()], (
-        ("保存到工程文件", "S"), ("撤销", "Z"), ("重做", "Y"),
+    for button, (label, key) in zip(history.get_by_role("button").all(), (
+        ("撤销", "Z"), ("重做", "Y"),
     ), strict=True):
         expect(button).to_have_accessible_name(label)
         expect(button).to_have_attribute("title", f"{label}（Ctrl+{key}）")
@@ -3358,7 +3414,10 @@ def verify_windows_toolbar_commands(context, url, invoke_on, encoded):
         assert abs(anchor * enlarged["zoom"] + enlarged["offset"][axis] - center) < 1e-6
     page.locator("#zoom-out").click()
 
-    tools.get_by_role("button", name="保存到工程文件").click()
+    page.locator("#desktop-file").click()
+    manual = page.locator('#desktop-file-center [data-workbench-command="save"]')
+    expect(manual).to_have_attribute("aria-keyshortcuts", "Control+S")
+    manual.click()
     page.wait_for_function("() => desktopTestFiles.saves.length === 1")
     save = page.evaluate("desktopTestFiles.saves[0]")
     assert save["fileId"] == "toolbar-file" and save["mode"] == "current", save
@@ -3393,6 +3452,8 @@ def verify_zen_editing(page, read, label):
     assert read()["objects"][0]["label"] == label
     bar.get_by_role("button", name="重做").click()
     assert read()["objects"][0]["label"] == "沉浸编辑"
+    expect(bar.locator(":scope > [data-zen-command=save]")).to_have_count(0)
+    page.locator("#zen-tool-picker").click()
     bar.get_by_role("button", name="保存").click()
     page.wait_for_function("() => desktopTestFiles.saves.length === 2")
     saved = page.evaluate("desktopTestFiles.saves.at(-1).encoded")
@@ -4031,6 +4092,7 @@ def verify_desktop_bridge(context, url):
     verify_calendar_desktop(context, url)
     verify_new_desktop_project(page, invoke_on)
     verify_editable_desktop_save(context, url, invoke_on)
+    verify_autosave_thumbnails(context, url, invoke_on)
     assert snapshot() == (revision, project)
     assert invoke("open", fileName="invalid.mgcanvas", encoded="{}")["code"] == "INVALID"
     # Preserve PNG container framing but corrupt its compressed image payload.
@@ -5619,6 +5681,7 @@ def verify_auto_named_desktop(main, invoke):
     canvas = project.locator("#canvas")
     title, status = project.locator("#project-title"), project.locator("#status")
     expect(canvas).to_be_visible()
+    toggle_thumbnails(project, True)
     if project.locator("#toggle-creation").is_visible():
         project.locator("#toggle-creation").click()
     project.locator("#tool-mind").click()
@@ -5631,6 +5694,7 @@ def verify_auto_named_desktop(main, invoke):
     project.wait_for_function("() => desktopTestFiles.saves.length === 1")
     initial = project.evaluate("desktopTestFiles.saves[0]")
     assert initial["mode"] == "automatic" and initial["suggestedName"] == "会议室预约"
+    assert thumbnail(initial["encoded"])
     assert initial.get("fileId") is None
     document = project_payload(initial["encoded"])["document"]
     mind = document["objects"][document["order"][0]]
@@ -5787,10 +5851,7 @@ def verify_new_desktop_project(main, invoke):
     calls = project.evaluate("desktopTestFiles.saves")
     assert calls[0].get("fileId") is None and calls[0]["suggestedName"] == "独立窗口草稿" and calls[0]["mode"] == "choose"
     assert project_payload(calls[0]["encoded"])["document"]["objects"]["flow-submit"]["label"] == "独立窗口草稿"
-    with zipfile.ZipFile(BytesIO(base64.b64decode(calls[0]["encoded"].split("\n")[1]))) as board:
-        assert board.comment.startswith(b"MGCANVAS-PNG/1:")
-        png = base64.b64decode(board.comment.split(b":", 1)[1], validate=True)
-        assert png.startswith(b"\x89PNG") and max(struct.unpack(">II", png[16:24])) == 256
+    assert thumbnail(calls[0]["encoded"])
     project.evaluate("desktopTestFiles.finish(null)")
     expect(status).to_contain_text("已取消选择保存位置")
     expect(title).to_have_text("未命名")

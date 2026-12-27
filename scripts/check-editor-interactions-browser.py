@@ -1381,7 +1381,7 @@ def custom_shortcuts(board):
     record("path-insert", "F3")
     if desktop:
         assert p.evaluate("testFiles.saves.length")==0
-        expect(p.locator('[data-workbench-command="save"]:visible')).to_have_attribute("aria-keyshortcuts","F9")
+        expect(p.locator('.desktop-toolbar [data-workbench-command="save"]')).to_have_count(0)
     dialog.get_by_label("功能分类").select_option("changed")
     expect(dialog.locator(".shortcut-row")).to_have_count(13)
     shots = ROOT/"dist/qa/shortcuts"
@@ -1438,6 +1438,9 @@ def custom_shortcuts(board):
     if desktop:
         # Check explicit save before edits can trigger an automatic one.
         assert p.evaluate("testFiles.saves.length") == 0
+        p.locator("#desktop-file").click()
+        expect(p.locator('#desktop-file-center [data-workbench-command="save"]')).to_have_attribute("aria-keyshortcuts","F9")
+        p.keyboard.press("Escape")
         board.key("F9")
         p.wait_for_function("() => testFiles.saves.length === 1")
         expect(board.status).to_have_text("已保存到工程文件")

@@ -120,10 +120,8 @@ MEASURE = """async ([label,auto]) => {
     if(auto)return {recovery:(await wait("已自动保存恢复文件"))-start};
     await new Promise(requestAnimationFrame);
     if(status.textContent.startsWith("已保存到工程文件"))throw Error("Missing unsaved state");
-    const save=document.querySelector('.desktop-toolbar-tools [data-workbench-command="save"]');
-    if(save.disabled)throw Error("Save disabled");
     const clicked=performance.now();
-    save.click();
+    window.dispatchEvent(new CustomEvent("mgcanvas-menu",{detail:"save"}));
     return {edit,save:(await wait("已保存到工程文件"))-clicked};
 }"""
 

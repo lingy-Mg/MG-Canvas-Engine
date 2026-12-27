@@ -165,6 +165,39 @@ def failed_load(browser, url):
         expect(source).to_have_value(SAMPLE+"离线编辑")
 
 
+def markdown_batch(browser, url):
+    from project_test_utils import project_payload
+    from workspace_browser_controls import export_action
+    with professional_context(browser, accept_downloads=True) as context:
+        page = context.new_page()
+        page.goto(url)
+        canvas = page.locator("#canvas")
+        canvas.evaluate("""el=>{
+          const t=new DataTransfer();
+          for(const [name,text] of [["甲.md","# 甲\\n[附件](共用.pdf)"],["共用.pdf","original"],
+            ["乙.MARKDOWN","乙\\n![[共用.pdf]]"],["另附.txt","extra"]])t.items.add(new File([text],name));
+          el.dispatchEvent(new DragEvent("drop",{bubbles:true,cancelable:true,dataTransfer:t,clientX:450,clientY:200}));
+        }""")
+        expect(page.locator("#status")).to_contain_text("2 份 Markdown 文档 · 2 个关联文件")
+
+        def snapshot():
+            with page.expect_download() as dl:
+                export_action(page,"project-export").click()
+            return project_payload(Path(dl.value.path()).read_bytes())["document"]
+
+        imported = snapshot()
+        a, b, extra = [imported["objects"][key] for key in imported["order"][-3:]]
+        assert a["content"]["kind"] == b["content"]["kind"] == "markdown"
+        assert a["content"]["media"][0]["assetId"] == b["content"]["media"][0]["assetId"]
+        assert a["at"]["y"] + a["height"] <= b["at"]["y"]
+        assert extra["kind"] == "attachment" and extra["name"] == "另附.txt"
+        canvas.press("Control+z")
+        assert snapshot()["order"] == imported["order"][:-3]
+        canvas.press("Control+y")
+        assert snapshot() == imported
+    print("Verified one drop, two Markdown documents, a shared PDF, an extra file and batch undo/redo.")
+
+
 def document_media(browser,url):
     import base64
     from project_test_utils import project_payload
@@ -278,6 +311,7 @@ if __name__ == "__main__":
         cold_input(browser, url, close=True)
         failed_load(browser, url)
         markdown_controls(browser, url)
+        markdown_batch(browser,url)
         document_media(browser,url)
         browser.close()
     print("No editor on startup/import. One module per page, one view per edit. Cold edits and long-document offsets preserved.")

@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import {test} from "node:test";
 import {demo} from "../app/demo.ts";
+import {readMarkdownDrop,suppliedFiles} from "../app/markdown-files.ts";
+import {commitCanvasFiles} from "../features/attachments.ts";
 import {assertDocument,type CardObject} from "../core/document.ts";
 import {cardBlocks,cardLayout,newCard} from "../features/card-content.ts";
 import {cardPatches,commitResources} from "../features/card-resources.ts";
@@ -58,6 +60,61 @@ test("import is atomic, shared bytes survive save, cross-board paste, removal an
   editor.undo();assert.equal(Object.keys(editor.doc.assets).length,2);
   editor.undo();assert.equal(Object.keys(editor.doc.assets).length,0);
   editor.redo();assert.equal(Object.keys(editor.doc.assets).length,2);
+});
+
+test("a folder of Markdown notes resolves each relative path and commits one undoable batch",async()=>{
+  const reads=new Map<string,number>();
+  function entry(path:string,data:string|Uint8Array){
+    return {path,read:async()=>{
+      reads.set(path,(reads.get(path)??0)+1);
+      return new File([data],path.split("/").pop()!);
+    }};
+  }
+  const notes=await readMarkdownDrop([
+    entry("甲/笔记.md","\uFEFF甲\r\n![图](../共用.png)\n[一](附件.pdf)"),
+    entry("乙/笔记.MARKDOWN","乙\n![[共用.png]]\n[二](附件.pdf)\n[缺](缺失.pdf)"),
+    entry("甲/附件.pdf","first"),entry("乙/附件.pdf","second"),entry("共用.png",image),
+    entry("乙/无关.dat","skip")
+  ],()=>true);
+  assert(notes);
+  assert.equal(notes.missing,1);
+  assert.equal(notes.linked,4);
+  assert.equal(reads.get("共用.png"),1);
+  assert(!reads.has("乙/无关.dat"));
+  const editor=new EditorSession(demo),vault=new AssetVault(),before=editor.doc;
+  assert(commitCanvasFiles(editor,vault,notes.documents,{x:22,y:36},editor.generation));
+  const [first,second]=editor.selectedIds.map(id=>editor.doc.objects[id] as CardObject);
+  assert.equal(editor.selectedIds.length,2);
+  assert(first.label.startsWith("甲\n"));
+  assert(second.at.y>=first.at.y+first.height);
+  assert.equal(first.content.media![0].assetId,second.content.media![0].assetId);
+  const reopened=decodeProject(encodeProject(editor.doc,vault));
+  assert.equal(reopened.assets.length,3);
+  for(const [card,content] of [[first,"first"],[second,"second"]] as const){
+    assert.deepEqual(reopened.document.objects[card.id],card);
+    const attachment=reopened.assets.find(a=>a.meta.id===card.content.media![1].assetId)!;
+    assert.equal(new TextDecoder().decode(attachment.bytes),content);
+  }
+  const after=editor.doc;
+  editor.undo();assert.deepEqual(editor.doc,before);
+  editor.redo();assert.deepEqual(editor.doc,after);
+});
+
+test("mixed drops keep loose files, cancel stale reads and roll back a failed batch",async()=>{
+  const extra=new File(["extra"],"其他.txt");
+  const entries=suppliedFiles([new File(["[记录](表.pdf)"],"一.md"),extra,new File([pdf],"表.pdf"),
+    new File(["第二份"],"未指定后缀",{type:"text/markdown"})]);
+  const batch=await readMarkdownDrop(entries,()=>true);
+  assert(batch);
+  assert.equal(batch.documents.length,2);
+  assert.deepEqual(batch.loose,[extra]);
+  assert.equal(await readMarkdownDrop(entries,()=>false),undefined);
+  const editor=new EditorSession(demo),vault=new AssetVault(),before=editor.doc;
+  assert.throws(()=>commitCanvasFiles(editor,vault,[batch.documents[0],{markdown:"x".repeat(262145),files:[]}],
+    {x:0,y:0},editor.generation));
+  assert.equal(editor.doc,before);
+  assert.deepEqual([...vault.assetIds()],[]);
+  assert(!commitCanvasFiles(editor,vault,batch.documents,{x:0,y:0},Symbol()));
 });
 
 test("scene and Markdown exports preserve mixed image positions without leaking attachment bytes",()=>{

@@ -76,7 +76,9 @@ test("directory drops drain all batches and preserve relative roots when adding 
   assert.deepEqual(site.files.map(f=>f.path),["guide/index.html","guide/img/灯塔.svg","museum/index.html","index.html"]);
   assert.deepEqual(await webFiles({files:[],roots:[guide]},true),site.files.slice(0,2));
   assert.deepEqual(await webFiles({files:[],roots:[guide,museum]}),site.files.slice(0,3));
-  assert.equal(await webFromDrop({files:[],roots:[dir("notes",leaf("README.md"))]}),undefined);
+  const notes=await webFromDrop({files:[],roots:[dir("notes",leaf("README.md"))]});
+  assert(notes?.kind==="files");
+  assert.equal(notes.entries[0].path,"notes/README.md");
   assert.equal((await webFromDrop({files:[new File(["page"],"Page.HTM")],roots:[]}))?.kind,"html");
   assert.deepEqual(await webFromDrop({files:[],roots:[],link:"https://example.org/"}),{kind:"url",value:"https://example.org/"});
 });

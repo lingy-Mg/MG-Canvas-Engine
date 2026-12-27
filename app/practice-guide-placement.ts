@@ -3,7 +3,7 @@ import {overlapsArea} from "./topic-quick-add.ts";
 
 const targets:Record<string,string>={
   select:"#practice-target",add:"#topic-quick-child",write:"textarea.inline-text",
-  save:".desktop-toolbar-tools [data-workbench-command=save]",
+  save:".desktop-toolbar-project",
 };
 
 /** Anchor to the actual screen bounds after the canvas and its floating controls move. */

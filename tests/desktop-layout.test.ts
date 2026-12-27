@@ -206,9 +206,21 @@ test("repair keeps settings reachable without filling empty regions or executing
   assert.deepEqual(readLayout().layout,fixed.layout);
   set({zones:{menuLeft:["settings","file"],menuRight:["settings"],center:null},hidden:["settings"]});
   const repaired=readLayout().layout;
-  assert.deepEqual(repaired.zones.menuLeft,["settings","file","home","edit","arrange","save","export","filename","status"]);
+  assert.deepEqual(repaired.zones.menuLeft,["settings","file","home","edit","arrange","export","filename","status"]);
   assert(!repaired.zones.menuRight.includes("settings")&&!repaired.hidden.includes("settings"));
   assert.deepEqual(repaired.zones.center,defaultLayout().zones.center);
+});
+
+test("autosaving workspaces omit the default save button but keep custom save shortcuts",t=>{
+  const {records}=profile(t),layout=defaultLayout();
+  assert(!layout.zones.menuLeft.includes("save"));
+  assert(desktopItems().some(item=>item.id==="cmd:save"));
+  for(const [zone,expected] of [["menuLeft",false],["topRight",true]] as const){
+    const old=structuredClone(layout);
+    old.zones[zone].push("save");
+    records.set(layoutKey,JSON.stringify({version:1,revision:2,layout:old}));
+    assert.equal(readLayout().layout.zones[zone].includes("cmd:save"),expected);
+  }
 });
 
 test("saved personal layouts never activate themselves or overwrite a newer library revision",async t=>{

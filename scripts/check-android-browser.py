@@ -924,7 +924,7 @@ def check(browser, width, height, pen_only=False, gestures=False, calendar=False
                     workspace.style.setProperty('--phone-safe-' + side, pixels + 'px');
             }""", insets)
         controls = ("#viewport #phone-menu-open", "#toggle-creation") if phone else (
-            ".desktop-toolbar [data-workbench-command=save]", "#desktop-file", "#toggle-layers", "#desktop-settings-open")
+            "#desktop-export", "#desktop-file", "#toggle-layers", "#desktop-settings-open")
         for selector in controls:
             box = page.locator(selector).bounding_box()
             assert box["width"] >= 44 and box["height"] >= 44 and box["x"] + box["width"] <= width, (selector, box)
@@ -1298,7 +1298,8 @@ def check(browser, width, height, pen_only=False, gestures=False, calendar=False
             assert (restored["zoom"], restored["offset"]) == (fitted["zoom"], fitted["offset"]), (fitted, restored)
             file_action("#project-export")
         else:
-            page.locator(".desktop-toolbar [data-workbench-command=save]").click()
+            expect(page.locator(".desktop-toolbar [data-workbench-command=save]")).to_have_count(0)
+            file_action("#save")
             expect(page.locator("#canvas-notice")).to_contain_text("已保存到应用内")
             assert page.evaluate("window.exports.length") == 0
             expect(page.locator("#canvas-notice")).to_be_hidden()

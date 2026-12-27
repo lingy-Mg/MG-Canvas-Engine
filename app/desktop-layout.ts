@@ -37,7 +37,7 @@ function registry(){
   }
   add(tr("主菜单"),[
     ["home",tr("最近打开"),"history"],["file",tr("文件"),"file"],["edit",tr("编辑"),"edit"],
-    ["arrange",tr("排列"),"layers"],["save",tr("保存"),"save"],["export",tr("导出"),"upload"],
+    ["arrange",tr("排列"),"layers"],["export",tr("导出"),"upload"],
     ["filename",tr("文件名"),"document"],["status",tr("保存状态"),"check"],offline?["toggle-layers",tr("图层"),"layers"]:["share",tr("共享"),"people"],
     ["zen",tr("禅模式"),"zen"],["fullscreen",tr("切换全屏"),"fullscreen"],["settings",tr("设置"),"settings"],
   ]);
@@ -54,7 +54,7 @@ function registry(){
   add(tr("工具箱"),toolboxTools.map(t=>[t.command,t.label,t.icon] as const));
   add(tr("文件"),[
     ["cmd:project-new",tr("新建画板"),"plus"],["cmd:open-project",tr("打开文件"),"file"],
-    ["cmd:project-open",tr("导入为副本"),"import"],["cmd:desktop-save-as",tr("另存为…"),"save"],
+    ["cmd:project-open",tr("导入为副本"),"import"],["cmd:save",tr("保存"),"save"],["cmd:desktop-save-as",tr("另存为…"),"save"],
     ["cmd:mind-import-file",tr("导入脑图…"),"mind"],["cmd:desktop-legacy-open",tr("打开旧版现场"),"history"],
     ["cmd:practice-start",tr("入门练习"),"layers"],
   ]);
@@ -88,7 +88,7 @@ export function defaultLayout():DesktopLayout{
   const touch=typeof window!=="undefined"&&window.matchMedia?.("(any-pointer: coarse)").matches;
   return {
     zones:{
-      menuLeft:["home","file","edit","arrange","save","export","filename","status"],
+      menuLeft:["home","file","edit","arrange","export","filename","status"],
       menuRight:[offline?"toggle-layers":"share","zen","fullscreen","settings"],
       topLeft:[],topRight:["properties","fit","zoom-out","zoom-reset","zoom-in"],
       bottomLeft:["announcement","undo","redo"],bottomRight:["theme"],
@@ -147,7 +147,10 @@ function repair(raw:unknown):DesktopLayout{
   const zones={...defaults};
   for(const key of zoneIds){
     const values=raw.zones[key],accepted:string[]=[];
-    if(Array.isArray(values))for(const id of values){
+    if(Array.isArray(values))for(const value of values){
+      // Preserve a save shortcut moved out of the old default toolbar.
+      if(value==="save"&&key==="menuLeft")continue;
+      const id=value==="save"?"cmd:save":value;
       if(!ids.has(id)||seen.has(id))continue;
       seen.add(id);
       accepted.push(id);
@@ -167,7 +170,10 @@ function repair(raw:unknown):DesktopLayout{
     if(Array.isArray(raw.toolbox))hidden.add(id);
   }
   result.toolbox=box;
-  if(Array.isArray(raw.hidden))for(const id of raw.hidden)if(seen.has(id)&&id!=="settings")hidden.add(id);
+  if(Array.isArray(raw.hidden))for(const value of raw.hidden){
+    const id=value==="save"?"cmd:save":value;
+    if(seen.has(id)&&id!=="settings")hidden.add(id);
+  }
   // Preserve deliberately empty regions. Absent controls stay recoverable in the
   // editor, while missing or damaged regions get their usual controls back.
   for(const key of zoneIds)for(const id of defaults[key])if(!seen.has(id)){

@@ -28,7 +28,7 @@ import {CalculatorSelection} from "./calculator-editor.ts";
 import {calculatorMetrics} from "../features/calculator-layout.ts";
 import type {CardKind} from "../core/card.ts";
 import {cardPatches,commitResources} from "../features/card-resources.ts";
-import {droppedNote,fileInsertion,noteResources,type Bundle} from "./markdown-files.ts";
+import {fileInsertion,markdownFile,readMarkdownDrop,suppliedFiles} from "./markdown-files.ts";
 import type {CardMedia} from "../core/card.ts";
 import {cardLayout,cardName,cardInk,cardOffsetAt,changeJsonView,stickyLinkAt,stickyLinkHref,defaultStickyFill,fittedCard,isPlainSticky,newCard,newPastedSticky,withCardPaper} from "../features/card-content.ts";
 import {convertTextAndSticky,textConversionLabels,textConversionTarget} from "../features/text-conversion.ts";
@@ -171,7 +171,7 @@ import {webLayer} from "./web-layer.ts";
 import {webProperties} from "./web-properties.ts";
 import {scriptObjects} from "../features/script-objects.ts";
 import {openWebSource} from "./web-source.ts";
-import {droppedWebData,webFromDrop} from "./web-files.ts";
+import {droppedWebData,webFromDrop,type DroppedEntry} from "./web-files.ts";
 import {previewFormat,projectPreviewButton} from "../features/file-preview.ts";
 import {FilePreviews} from "./file-previews.ts";
 import {showProjectViewer} from "./project-viewer.ts";
@@ -7536,10 +7536,10 @@ let thumbnails=false,refreshThumbnail=false;
 function previewArchive(doc:BoardDocument,archive:Promise<Blob>){
   return thumbnails&&!desktopEncrypted?withBoardThumbnail(archive,doc,editor.hiddenIds,id=>imageCache.get(id)):archive;
 }
-type SavedResources=Readonly<{index:BoardDocument["assets"];vault:AssetVault;revision:number;timerRevision:number}>;
+type SavedResources=Readonly<{index:BoardDocument["assets"];vault:AssetVault;revision:number;timerRevision:number;thumbnails:boolean}>;
 let desktopTailBase:Readonly<{fileId:string;resources:SavedResources}>|undefined;
 let checkpointed:Readonly<{fileId:string;doc:BoardDocument;assets:AssetVault;assetRevision:number;timerRevision:number;names:ProjectNames;receipt:string|null}>|undefined;
-const savedResources=(doc:BoardDocument,assets:AssetVault):SavedResources=>({index:doc.assets,vault:assets,revision:assets.revision,timerRevision});
+const savedResources=(doc:BoardDocument,assets:AssetVault):SavedResources=>({index:doc.assets,vault:assets,revision:assets.revision,timerRevision,thumbnails});
 function canSaveManifest(fileId:string|undefined,resources:SavedResources){
   const base=desktopTailBase?.resources;
   return Boolean(fileId&&desktopTailBase?.fileId===fileId&&base?.index===resources.index&&base.vault===resources.vault&&base.revision===resources.revision);
@@ -7592,6 +7592,9 @@ function acceptDesktopSave(result:DesktopSavedProject,generation:symbol,revision
       ui.patch("practice-saved-path",{caption:result.filePath||result.fileName});
     }
   }
+  // A settings change can land while an earlier automatic write is still in flight.
+  refreshThumbnail=Boolean(!desktopEncrypted&&resources&&resources.thumbnails!==thumbnails);
+  if(refreshThumbnail)desktopEdited();
   updateProjectHeading();editor.markSaved(generation,revision);
   if(practice?.visible)updateChrome();
 }
@@ -7602,25 +7605,23 @@ function publishDesktopCheckpoint(){
   if(!receipt)return;
   if(desktopDiskState||choosingDesktopFile||desktopLabelDraft?.matches(":focus")||
     canvasBlockers().some(reason=>reason!=="PATH_TOOL"&&reason!=="INSPECTOR_FOCUS"))return "busy";
-  const generation=editor.generation,revision=editor.history.revision,preview=thumbnails;
+  const generation=editor.generation,revision=editor.history.revision;
   const resources=savedResources(editor.doc,vault);
   // Publish only this draft-free checkpoint. Native code verifies both disk versions before replacing the file.
   return saveDesktopProject(undefined,fileId,"","current",{checkpoint:receipt}).then(result=>{
     if(lifetime.signal.aborted||generation!==editor.generation||desktopFileId!==fileId)return;
     if(!result)throw new Error(tr("未能写入当前工程。"));
     acceptDesktopSave(result,generation,revision,"current","",resources);
-    if(preview===thumbnails)refreshThumbnail=false;
   });
 }
 async function writeDesktopCheckpoint():Promise<string|null>{
-  const preview=thumbnails;
   const generation=editor.generation,revision=editor.history.revision,source=editor.doc,doc=projectSnapshot();
   const fileId=desktopFileId,draftId=desktopDraftId,draft=activeDraft();
   if(desktopChanged)projectNames=desktopSaveNames(true);
   const names=projectNames,assets=vault;
   const resources=savedResources(doc,assets);
   function acceptCheckpoint(result:Awaited<ReturnType<typeof checkpointDesktop>>){
-    if(fileId&&generation===editor.generation&&preview===thumbnails){
+    if(fileId&&generation===editor.generation&&resources.thumbnails===thumbnails){
       checkpointed=result.warning?undefined:{fileId,doc:source,assets,assetRevision:resources.revision,
         timerRevision:resources.timerRevision,names,receipt:result.checkpoint};
     }
@@ -7689,7 +7690,6 @@ function saveToProjectFile(mode?:Exclude<DesktopSaveMode,"rename">|{rename:strin
         desktopFileId?(target==="automatic"?nodeName??"":fallbackName):chooseFirstPath?fallbackName:nodeName??fallbackName;
       const boundTarget=desktopDiskState!=="deleted"&&(target==="current"||target==="automatic"||target==="rename");
       const fileId=desktopFileId,doc=projectSnapshot(),assets=vault,resources=savedResources(doc,assets);
-      const preview=thumbnails;
       const advancing=timers?.advancing();
       const unchanged=Boolean(fileId&&!advancing&&!desktopChanged&&names===projectNames&&boundTarget&&!refreshThumbnail);
       const receipt=!unchanged&&!advancing&&boundTarget?currentCheckpoint(fileId,editor.doc,assets,names)?.receipt??undefined:undefined;
@@ -7715,7 +7715,6 @@ function saveToProjectFile(mode?:Exclude<DesktopSaveMode,"rename">|{rename:strin
       projectNames={...projectNames,view:names.view};
       acceptDesktopSave(result,generation,revision,target,suggestedName,resources);
       if(!reason&&!closeSignal)sounds.cue("save");
-      if(preview===thumbnails)refreshThumbnail=false;
       if(!desktopChanged)desktopAutosave?.reset();
       return true;
     }catch(error){
@@ -8064,13 +8063,12 @@ const imagePicker=required<HTMLInputElement>("image-picker");
 const projectPicker=required<HTMLInputElement>("project-picker");
 const markdownPicker=required<HTMLInputElement>("markdown-picker");
 const mindFilePicker=required<HTMLInputElement>("mind-file-picker");
-const markdownFile=(file:File)=>/\.(md|markdown)$/i.test(file.name)||file.type==="text/markdown";
 const pictureFile=(file:File)=>!previewFormat(file.name)&&(IMAGE_MIMES.some(mime=>mime===file.type)||/\.(png|jpe?g|webp|avifs?|gif|bmp|svg)$/i.test(file.name));
 ui.on("import-markdown","click",()=>markdownPicker.click());
 function markdownOrigin(){return screenToWorld({x:Math.max(unobstructedLeft()+20,unobstructedCenter()-235*editor.camera.zoom),y:Math.max(20,height/2-130*editor.camera.zoom)},editor.camera);}
 ui.on("markdown-picker","change",()=>{
   const file=markdownPicker.files?.[0];markdownPicker.value="";
-  if(file)void importMarkdown(file,markdownOrigin());
+  if(file)void importMarkdown(suppliedFiles([file]),markdownOrigin());
 });
 async function insertDocumentFiles(files:File[],offset?:number){
   const field=textOverlay.card;
@@ -8096,24 +8094,28 @@ async function insertDocumentFiles(files:File[],offset?:number){
   }catch(error){clipboardFailure(tr("无法插入附件"),error,true);}
   finally{importing--;updateStatus();}
 }
-async function importMarkdown(file:File,at:Point,bundle?:Bundle){
+async function importMarkdown(entries:DroppedEntry[],at:Point){
   if(lite()){proHint();return;}
-  if(reopening||textOverlay.active||ink.drawing)return;
   const generation=editor.generation;
+  const current=()=>generation===editor.generation&&!lifetime.signal.aborted&&!reopening&&!closingDesktop&&!textOverlay.active&&!ink.drawing;
+  if(!current())return;
   importing++;updateStatus();
   try{
-    if(file.size>MAX_CARD_TEXT*4)throw new Error(tr("文件超过文档框可容纳的大小"));
-    const item=newCard("markdown",at,await file.text());
-    const {files,missing}=await noteResources(item.label,file,bundle);
+    const batch=await readMarkdownDrop(entries,current);
+    if(!batch||!current())return;
+    const {documents,linked,loose,missing,name}=batch;
+    const extras=await readCanvasFiles(loose,lifetime.signal,current);
+    if(!extras||!current())return;
     if(lite()){proHint();return;}
-    if(generation!==editor.generation||reopening||textOverlay.active)return;
     activateSelectionTool();
-    if(commitResources(editor,vault,item,files,generation)){
-      savedHint=tr("已导入 ")+file.name+(files.length?" · "+files.length+tr(" 个关联文件"):"")+
+    if(commitCanvasFiles(editor,vault,[...documents,...extras],at,generation,"fit")){
+      savedHint=tr("已导入 ")+(documents.length===1?name:documents.length+tr(" 份 Markdown 文档"))+
+        (linked?" · "+linked+tr(" 个关联文件"):"")+
         (missing?" · "+missing+tr(" 个引用未找到，可将文档与附件一起拖入"):"");
       canvas.focus({preventScroll:true});
+      recovery?.flush();
     }
-  }catch(error){if(generation===editor.generation)savedHint=error instanceof Error?tr("导入失败：")+error.message:tr("无法读取 Markdown 文件");}
+  }catch(error){if(current())clipboardFailure(tr("无法读取 Markdown 文件"),error,true);}
   finally{importing--;updateStatus();}
 }
 function canUseMindMapFile(){
@@ -8205,6 +8207,21 @@ async function readPicture(file:File|Sticker,placement:PicturePlacement,generati
     else if(!reopening)clipboardStatus(tr("图片导入未完成"),!!obsidian);
   }catch(error){if(current())clipboardStatus(tr("导入失败：")+imageFailureReason(error),!!obsidian);}
 }
+async function readCanvasFiles(files:readonly File[],signal:AbortSignal,current:()=>boolean){
+  const imported:ImportedFile[]=[];
+  for(const file of files){
+    if(!current())return;
+    if(pictureFile(file)&&file.size>MAX_IMAGE_BYTES)throw new Error(tr("图片过大：单张最多 8 MiB。"));
+    const bytes=new Uint8Array(await file.arrayBuffer());
+    if(!current())return;
+    if(!pictureFile(file)){imported.push({name:file.name,bytes});continue;}
+    const header=inspectImage(bytes);
+    const decoded=await decodeBrowserImage(bytes,header,{signal});
+    releaseBitmap(decoded.handle);
+    imported.push({name:file.name,bytes,image:{mime:header.mime,pixelWidth:decoded.width,pixelHeight:decoded.height}});
+  }
+  return imported;
+}
 function importCanvasFiles(files:readonly File[],at:Point,imageSize:ImagePlacementSize){
   if(lite()&&!obsidian&&files.some(file=>!pictureFile(file))){proHint();return;}
   if(files.length===1&&pictureFile(files[0])){importPicture(files[0],{kind:"standalone",at,size:imageSize});return;}
@@ -8217,19 +8234,9 @@ function importCanvasFiles(files:readonly File[],at:Point,imageSize:ImagePlaceme
   const expected=editor.generation;
   if(pictureImports.enqueue(size,async signal=>{
     const current=()=>!signal.aborted&&expected===editor.generation&&!reopening&&!textOverlay.active&&!ink.drawing;
-    const imported:ImportedFile[]=[];
     try{
-      for(const file of files){
-        if(!current())return;
-        const bytes=new Uint8Array(await file.arrayBuffer());
-        if(!current())return;
-        if(!pictureFile(file)){imported.push({name:file.name,bytes});continue;}
-        const header=inspectImage(bytes);
-        const decoded=await decodeBrowserImage(bytes,header,{signal});
-        releaseBitmap(decoded.handle);
-        imported.push({name:file.name,bytes,image:{mime:header.mime,pixelWidth:decoded.width,pixelHeight:decoded.height}});
-      }
-      if(current()&&commitCanvasFiles(editor,vault,imported,at,expected,imageSize)){
+      const imported=await readCanvasFiles(files,signal,current);
+      if(imported&&current()&&commitCanvasFiles(editor,vault,imported,at,expected,imageSize)){
         savedHint=imported.length===1?tr("已添加附件"):tr("已添加 ")+imported.length+tr(" 个文件");
         recovery?.flush();
       }
@@ -8283,30 +8290,21 @@ listen(viewport,"drop",e=>{
       {x:at.x-webSize.width/2,y:at.y-webSize.height/2};
     void webFromDrop(drop).then(draft=>{
       if(expected!==editor.generation||reopening||lifetime.signal.aborted)return;
-      if(!draft){importOtherFiles(files,roots,at,screen);return;}
+      if(!draft)return;
+      if(draft.kind==="files"){void importMarkdown(draft.entries,at);return;}
       activateSelectionTool();putWeb(draft,target,expected);
     }).catch(error=>clipboardFailure(tr("无法导入网页"),error,true));
     return;
   }
   if(!file){dropCanvasText(e.dataTransfer.getData("text/plain"),at);return;}
-  importOtherFiles(files,roots,at,screen);
-});
-function importOtherFiles(files:File[],roots:FileSystemEntry[],at:Point,screen:Point){
-  const file=files[0];
-  if(roots.some(r=>r.isDirectory)||files.length>1&&files.filter(markdownFile).length===1){
+  if(files.some(markdownFile)){
     textOverlay.finishOutside(null);
-    const generation=editor.generation;
-    void droppedNote(files,roots).then(bundle=>{
-      if(generation!==editor.generation||reopening)return;
-      if(bundle)void importMarkdown(bundle.note,at,bundle);
-      else importCanvasFiles(files,at,"fit");
-    }).catch(error=>clipboardFailure(tr("无法导入文件夹"),error,true));
-  }else if(files.length===1&&markdownFile(file)){textOverlay.finishOutside(null);void importMarkdown(file,at);}
-  else if(files.length===1&&pictureFile(file)){
+    void importMarkdown(suppliedFiles(files),at);
+  }else if(files.length===1&&pictureFile(file)){
     const id=targetAt(screen);
     importPicture(file,id&&pictureNode(id)?{kind:"node",id}:{kind:"standalone",at});
   }else importCanvasFiles(files,at,"fit");
-}
+});
 // Clipboard shortcuts belong only to the canvas. Property/text fields keep native behavior.
 function canvasClipboardReady(copyOnly=false){
   const preview=editor.preview;
@@ -8790,6 +8788,7 @@ for(const [id,value] of [["close-to-desktop","desktop"],["close-choose-path","ch
 listen(window,"storage",event=>{if(windows&&event.key===DESKTOP_CLOSE_SETTING){readDesktopCloseMode();scheduleDesktopNaming();}});
 let projectSettingsTask=Promise.resolve();
 function syncDesktopProjectSettings(change?:DesktopPreferenceChange,initial?:ReturnType<typeof desktopProjectPreferences>){
+  const target=change?.key==="thumbnails"?desktopFileId:undefined;
   projectSettingsTask=projectSettingsTask.then(async()=>{
     if(lifetime.signal.aborted)return;
     try{
@@ -8823,7 +8822,10 @@ function syncDesktopProjectSettings(change?:DesktopPreferenceChange,initial?:Ret
         thumbnails=enabled;
         checkpointed=undefined;
         refreshThumbnail=Boolean(desktopFileId&&!desktopEncrypted);
-        if(desktopFileId&&desktopChanged)desktopAutosave?.changed();
+        // Only a deliberate toggle in this window can refresh a clean file.
+        // Loading preferences or opening an old board must not rewrite it.
+        if(refreshThumbnail&&target===desktopFileId&&!desktopDiskState&&!reopening)desktopEdited();
+        else if(desktopFileId&&desktopChanged)desktopAutosave?.changed();
       }
       ui.patch("file-thumbnails",{"aria-checked":thumbnails,disabled:!installed});
       ui.patch("file-display-hint",{caption:installed?
@@ -9143,7 +9145,7 @@ ui.on("project-picker","change",()=>{
   if(file){nativeProjectPicker?.close();receiveProjectFile(file);}
 });
 function receiveProjectFile(file:File){
-  if(markdownFile(file))void importMarkdown(file,markdownOrigin());else void openProjectFile(file);
+  if(markdownFile(file))void importMarkdown(suppliedFiles([file]),markdownOrigin());else void openProjectFile(file);
 }
 async function importProtectedCopy(name:string,data:string|Blob){
   if(!windows){showCanvasNotice(tr("请使用支持加密画板的 Windows 工作台打开。"));return;}

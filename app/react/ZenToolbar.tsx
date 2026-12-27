@@ -33,11 +33,10 @@ function Action({command,label,icon,menu=false,active,busy=false}:{
   </button>;
 }
 
-function ZenActions({menu=false,saving=false}:{menu?:boolean;saving?:boolean}){
+function ZenActions({menu=false}:{menu?:boolean}){
   return <div className="zen-actions">
     <Action command="undo" label={tr("撤销")} icon="undo" menu={menu}/>
     <Action command="redo" label={tr("重做")} icon="redo" menu={menu}/>
-    {menu&&<Action command="save" label={tr("保存")} icon="save" menu busy={saving}/>}
   </div>;
 }
 
@@ -72,11 +71,11 @@ function Toolbar({desktop}:{desktop:boolean}){
       }}>
       {tools.filter(item=>!lite||liteCommand("tool-"+item.id)).map(item=><Action key={item.id} command={"tool-"+item.id} label={item.label} icon={item.icon}
         active={item===tool} menu/>)}
-      <ZenActions menu saving={saving["aria-busy"]===true}/>
+      <ZenActions menu/>
+      <Action command="save" label={tr("保存")} icon="save" menu busy={saving["aria-busy"]===true}/>
     </div>
     <ZenActions/>
     <div className="zen-space" data-tauri-drag-region={desktop&&!fullscreen?"":undefined}/>
-    <Action command="save" label={tr("保存")} icon="save" busy={saving["aria-busy"]===true}/>
     <Action command="fullscreen" label={fullscreen?tr("退出全屏"):tr("进入全屏")} icon={fullscreen?"exit-fullscreen":"fullscreen"}/>
     {desktop&&<Action command="desktop-settings-open" label={tr("设置")} icon="settings"/>}
     <Action command="zen-mode" label={tr("退出禅模式")} icon="zen" active/>

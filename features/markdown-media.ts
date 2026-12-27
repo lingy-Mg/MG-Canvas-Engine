@@ -60,15 +60,15 @@ export function mediaSize(ref:BoundRef,room:number){
 const fold=(path:string)=>path.normalize("NFC").toLowerCase();
 // Index by basename once, then prefer paths relative to the source note.
 // An ambiguous wiki basename must never silently pick the wrong document.
-export function mediaResolver<T extends {path:string}>(entries:T[],base:string){
+export function mediaResolver<T extends {path:string}>(entries:readonly T[],base=""){
   const names=new Map<string,T[]>();
   for(const entry of entries){
     const name=fold(entry.path.split("/").pop()!);
     const list=names.get(name);
     if(list)list.push(entry);else names.set(name,[entry]);
   }
-  return (path:string)=>{
-    const parts=base.split("/").slice(0,-1);
+  return (path:string,origin=base)=>{
+    const parts=origin.split("/").slice(0,-1);
     for(const part of path.split("/")){
       if(part===".."){if(!parts.length)return;parts.pop();}
       else if(part&&part!==".")parts.push(part);

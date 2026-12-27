@@ -17,7 +17,7 @@ export function visibleItems(widths:readonly number[],limit:number,settings:numb
 
 const selectors:Record<string,string>={
   home:"#desktop-start",file:"#desktop-file",edit:"[data-desktop-menu=edit]",arrange:"[data-desktop-menu=arrange]",
-  save:'.desktop-toolbar-tools [data-workbench-command="save"]',export:"#desktop-export",
+  export:"#desktop-export",
   filename:".desktop-name-anchor",status:".desktop-save-state",share:"#desktop-share",zen:"#zen-mode",
   fullscreen:"#fullscreen",settings:"#desktop-settings-open",properties:".canvas-panel-toggle",
   undo:'#desktop-history [data-workbench-command="undo"]',redo:'#desktop-history [data-workbench-command="redo"]',
