@@ -1182,33 +1182,31 @@ input.desktop-file-name{width:280px;user-select:text;background:var(--surface);b
 .dock-navigation{padding-inline-end:var(--toolbar-gap);border-inline-end:1px solid var(--line)}
 .dock-history{padding-inline-start:var(--toolbar-gap);border-inline-start:1px solid var(--line)}
 #toggle-creation{display:none}
-/* Touch adds a multi-select button and needs at least 44px per tool. Keep in sync with compactTools. */
-@media(max-width:800px),(max-width:900px) and (any-pointer:coarse){
-  #workspace{--dock-height:58px}
-  .tool-strip.main-tools{overflow:visible}
-  .main-tools .tool{width:44px;height:48px}
-  #toggle-creation{
-    display:flex;width:auto;align-items:center;gap:5px;padding:0 8px;font-size:12px
-  }
-  .main-tools:has(.dock-creation>.tool[aria-pressed=true]) #toggle-creation{color:var(--accent-ink);background:var(--soft);box-shadow:inset 0 0 0 1px var(--focus)}
-  #toggle-creation>svg{width:17px;height:17px}
-  #toggle-creation>span,.main-tools .dock-creation .tool>span{
-    position:static;width:auto;height:auto;overflow:visible;clip-path:none
-  }
-  .main-tools .dock-creation{
-    display:none;position:absolute;bottom:calc(100% + 6px);left:50%;transform:translateX(-50%);
-    width:min(330px,calc(100vw - 20px));max-height:min(236px,calc(100dvh - 174px));
-    grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--toolbar-padding);padding:var(--toolbar-padding);
-    overflow:auto;overscroll-behavior:contain;background:var(--surface);border:1px solid var(--line);
-    border-radius:var(--toolbar-radius);box-shadow:var(--toolbar-shadow)
-  }
-  .main-tools .dock-creation[data-open]{display:grid}
-  #viewport:has(#mind-quick-panel:not([hidden])) #main-tools:has(#creation-tools[data-open]){z-index:6}
-  .main-tools .dock-creation .tool{width:auto;height:auto;min-height:44px;display:flex;gap:5px;padding:4px;font-size:12px}
-  .dock-creation .tool>svg{width:19px;height:19px}
-  .dock-creation :is(.tool-sep,.dock-key){display:none}
-  .main-tools .dock-creation #ink-main-color{top:auto;bottom:3px;right:4px}
+/* The creation sheet and its keyboard and popup handlers share compactTools. */
+#workspace:where([data-compact-tools]):not([data-mode=lite]){--dock-height:58px}
+[data-compact-tools] .tool-strip.main-tools{overflow:visible}
+:where([data-compact-tools]) .main-tools .tool{width:44px;height:48px}
+[data-compact-tools] #toggle-creation{
+  display:flex;width:auto;align-items:center;gap:5px;padding:0 8px;font-size:12px
 }
+.main-tools:has(.dock-creation>.tool[aria-pressed=true]) #toggle-creation{color:var(--accent-ink);background:var(--soft);box-shadow:inset 0 0 0 1px var(--focus)}
+#toggle-creation>svg{width:17px;height:17px}
+#toggle-creation>span,[data-compact-tools] .main-tools .dock-creation .tool>span{
+  position:static;width:auto;height:auto;overflow:visible;clip-path:none
+}
+[data-compact-tools] .main-tools .dock-creation{
+  display:none;position:absolute;bottom:calc(100% + 6px);left:50%;transform:translateX(-50%);
+  width:min(330px,calc(100vw - 20px));max-height:min(236px,calc(100dvh - 174px));
+  grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--toolbar-padding);padding:var(--toolbar-padding);
+  overflow:auto;overscroll-behavior:contain;background:var(--surface);border:1px solid var(--line);
+  border-radius:var(--toolbar-radius);box-shadow:var(--toolbar-shadow)
+}
+[data-compact-tools] .main-tools .dock-creation[data-open]{display:grid}
+#viewport:has(#mind-quick-panel:not([hidden])) #main-tools:has(#creation-tools[data-open]){z-index:6}
+[data-compact-tools] .main-tools .dock-creation .tool{width:auto;height:auto;min-height:44px;display:flex;gap:5px;padding:4px;font-size:12px}
+[data-compact-tools] .dock-creation .tool>svg{width:19px;height:19px}
+:where([data-compact-tools]) .dock-creation :is(.tool-sep,.dock-key){display:none}
+[data-compact-tools] .main-tools .dock-creation #ink-main-color{top:auto;bottom:3px;right:4px}
 @media(pointer:coarse){
   #workspace:has(.secondary-tools:not([hidden])) .floating-panel{--secondary-space:76px}
   #workspace:has(.ink-tools:not([hidden])) .floating-panel{--secondary-space:68px}
@@ -1336,12 +1334,11 @@ input.desktop-file-name{width:280px;user-select:text;background:var(--surface);b
 #table-options .sample-bars{stroke:var(--brand);stroke-width:5}
 #table-options:not([data-arranged]) circle{fill:var(--brand);stroke:none}
 #table-options button:is(:hover,[aria-pressed=true],:focus-visible) svg{color:var(--accent-ink)}
-@media(max-width:800px),(max-width:900px) and (any-pointer:coarse){
-  .table-tool-group{display:contents}
-  #table-picker{display:none}
-}
-[data-android] #tool-table::after,#creation-tools[data-open] #tool-table::after{
-  content:"";position:absolute;top:6px;right:6px;width:5px;height:5px;
+[data-compact-tools] .table-tool-group{display:contents}
+[data-compact-tools] #table-picker{display:none}
+[data-android] #tool-table,#creation-tools[data-open] #tool-table{--toolbox-arrow:""}
+#main-tools #tool-table::after{
+  content:var(--toolbox-arrow,none);position:absolute;top:6px;right:6px;width:5px;height:5px;
   border:solid currentColor;border-width:1.5px 1.5px 0 0;transform:rotate(-45deg)
 }
 #calendar-editor{
@@ -2890,7 +2887,8 @@ details.font-picker>summary{
 :root:has(.windows-workspace){--toolbar-control-height:32px}
 .windows-workspace{
   --corner-size:38px;--corner-gap:8px;--corner-padding:3px;
-  --corner-bottom:var(--dock-bottom);
+  --corner-inset:var(--space);--history-button:calc(var(--corner-size) - 2 * var(--corner-padding));--history-gap:2px;
+  --corner-bottom:calc(var(--dock-bottom) + (var(--dock-height) - var(--corner-size)) / 2);
   --navigation-reserve:214px;
   --tool-row:calc(var(--toolbar-control-height) + 2 * var(--toolbar-padding) + 2px);
   --below-tools:calc(var(--space) + var(--tool-row) + var(--canvas-popup-gap));
@@ -2919,13 +2917,13 @@ details.font-picker>summary{
 }
 @media(max-width:920px){.desktop-save-state{display:none}}
 .windows-workspace #main-tools{border-radius:var(--radius-panel);gap:2px;box-shadow:var(--toolbar-shadow)}
-#desktop-theme-toggle{inset-inline-end:var(--space)}
-#desktop-history{inset-inline-start:calc(var(--space) + var(--corner-size) + var(--corner-gap))}
+#desktop-theme-toggle{inset-inline-end:var(--corner-inset)}
+#desktop-history{inset-inline-start:calc(var(--corner-inset) + var(--corner-size) + var(--corner-gap))}
 :is(#desktop-theme-toggle,#desktop-history){position:absolute;bottom:var(--corner-bottom);z-index:4}
 #viewport{
   --announcement-size:var(--corner-size,38px);
   --announcement-bottom:var(--corner-bottom,calc(var(--dock-bottom) + var(--dock-height) + 8px));
-  --announcement-left:max(var(--space),env(safe-area-inset-left))
+  --announcement-left:max(var(--corner-inset,var(--space)),env(safe-area-inset-left))
 }
 @media(min-width:441px){
   #workspace[data-mode=lite]:not(.windows-workspace,.android-workspace) #viewport{--announcement-bottom:var(--dock-bottom)}
@@ -2953,13 +2951,13 @@ details.font-picker>summary{
 #canvas-controls>.canvas-panel-toggle{--corner-size:var(--zoom-height);--toolbar-radius:10px}
 #canvas-controls>.canvas-panel-toggle>button{min-width:var(--corner-size)}
 .windows-workspace #desktop-history{
-  display:flex;align-items:center;height:var(--corner-size);padding:var(--corner-padding);gap:2px;
+  display:flex;align-items:center;height:var(--corner-size);padding:var(--corner-padding);gap:var(--history-gap);
   border-radius:var(--toolbar-radius);background:var(--surface);
   box-shadow:inset 0 0 0 1px var(--line),var(--toolbar-shadow)
 }
 .windows-workspace #desktop-history .workspace-command{
   height:100%;border:0;border-radius:calc(var(--toolbar-radius) - var(--corner-padding));
-  min-width:calc(var(--corner-size) - 2 * var(--corner-padding));padding-inline:5px
+  min-width:var(--history-button);padding-inline:5px
 }
 .windows-workspace #desktop-history .workspace-command:enabled:hover{background:var(--hover);color:var(--head)}
 .windows-workspace #desktop-history .workspace-command:disabled{background:transparent;color:var(--secondary);cursor:default}
@@ -2971,9 +2969,18 @@ details.font-picker>summary{
 #desktop-announcement-toggle[aria-expanded=true]{color:var(--accent-ink);background:var(--soft);border-color:var(--accent-line)}
 :root[data-workspace-theme=dark] #desktop-theme-toggle svg:last-child,
 :root:not([data-workspace-theme=dark]) #desktop-theme-toggle svg:first-child{display:none}
-/* Make a separate row when the left controls would run into the centered dock. */
-@media(max-width:560px),(max-width:630px) and (any-pointer:coarse),
-      (min-width:801px) and (max-width:1120px),(min-width:901px) and (max-width:1220px) and (any-pointer:coarse){
+/* Keep the dock centered until the history buttons need the space on its left. */
+@media(min-width:441px) and (not (any-pointer:coarse)),(min-width:521px){
+  .windows-workspace[data-mode=pro]:not([data-android]) #main-tools{
+    --dock-end:calc(2 * var(--corner-inset) + var(--corner-size));
+    --history-width:calc(2 * (var(--history-button) + var(--corner-padding)) + var(--history-gap));
+    --dock-start:calc(var(--dock-end) + var(--corner-gap) + var(--history-width));
+    max-width:calc(100% - var(--dock-start) - var(--dock-end));
+    transform:translateX(max(-50%,var(--dock-start) - 50vw))
+  }
+}
+/* Only the narrowest windows need a second row above the compact dock. */
+@media(max-width:440px),(max-width:520px) and (any-pointer:coarse){
   .windows-workspace{--corner-bottom:calc(var(--dock-bottom) + var(--dock-height) + var(--corner-gap));--corner-size:34px}
   .windows-workspace #frame-meter{inset-block-end:var(--above-dock)}
   .windows-workspace :is(#shape-palette,#sticky-palette,#connect-tools,#document-tools){bottom:var(--above-dock)}
@@ -3084,12 +3091,10 @@ details.font-picker>summary{
   border:1px solid var(--line);background:var(--well)
 }
 .windows-workspace .secondary-tools .tool[aria-pressed=true] .dock-key{border-color:var(--accent-line);background:var(--surface)}
-@media(max-width:800px),(max-width:900px) and (any-pointer:coarse){
-  .windows-workspace #creation-tools .tool{width:auto;justify-content:start;padding:4px}
-  .windows-workspace #creation-tools .tool>svg{width:18px;height:18px;margin-inline-end:0}
-  .windows-workspace #creation-tools .dock-key{position:static}
-  .windows-workspace #creation-tools #ink-main-color{inset-inline-start:14px;top:auto;bottom:6px}
-}
+.windows-workspace[data-compact-tools] #creation-tools .tool{width:auto;justify-content:start;padding:4px}
+.windows-workspace[data-compact-tools] #creation-tools .tool>svg{width:18px;height:18px;margin-inline-end:0}
+.windows-workspace[data-compact-tools] #creation-tools .dock-key{position:static}
+.windows-workspace[data-compact-tools] #creation-tools #ink-main-color{inset-inline-start:14px;top:auto;bottom:6px}
 .windows-workspace .secondary-tools:not(.ink-tools) .tool{height:32px;min-height:32px;align-content:center;padding:0 8px}
 @media(max-width:530px){
   .windows-workspace #shape-palette{width:330px;flex-wrap:wrap;justify-content:center}
@@ -3595,9 +3600,7 @@ details.font-picker>summary{
   #workspace:not(.windows-workspace,.android-workspace) #main-tools .tool:not(.dock-creation .tool){width:44px}
   #workspace:not(.windows-workspace,.android-workspace) #toggle-creation>span{position:absolute;clip-path:inset(50%)}
 }
-@media(max-width:800px),(max-width:900px) and (any-pointer:coarse){
-  #main-tools #customize-dock{display:none}
-}
+[data-compact-tools] #main-tools #customize-dock{display:none}
 @media(min-width:801px){
   #workspace:not(.android-workspace) #main-tools[data-no-keys] .tool{grid-template-rows:22px 16px;gap:2px}
   #main-tools[data-no-keys] .tool>svg{margin-inline-end:0}
@@ -3611,17 +3614,41 @@ details.font-picker>summary{
 #workspace #main-tools[data-icons-only] .tool:not(#creation-tools[data-open] .tool)>.dock-key{grid-row:2}
 #workspace #main-tools[data-icons-only] .tool:not(#creation-tools[data-open] .tool)>svg{width:22px;height:22px}
 @media(min-width:801px) and (max-width:960px) and (not (any-pointer:coarse)){
-  #workspace:not(.android-workspace) #main-tools .tool{width:clamp(40px,calc(5.55vw - 4px),48px)}
-  #workspace.windows-workspace #main-tools .tool{width:clamp(44px,5.5vw,49px)}
-  .windows-workspace #main-tools .dock-key{min-width:12px;padding-inline:0;inset-inline-end:1px}
-  #workspace:not(.android-workspace) #main-tools{gap:1px}
-  #workspace:not(.android-workspace) #main-tools .dock-creation{gap:1px}
+  #workspace:not(.windows-workspace,.android-workspace) #main-tools .tool{width:clamp(40px,calc(5.55vw - 4px),48px)}
+  #workspace:not(.windows-workspace,.android-workspace) #main-tools,
+  #workspace:not(.windows-workspace,.android-workspace) #main-tools .dock-creation{gap:1px}
 }
 @media(min-width:901px) and (max-width:1016px) and (any-pointer:coarse){
-  #workspace:not(.android-workspace) #main-tools .tool{width:44px}
-  #workspace:not(.android-workspace) #main-tools{max-width:calc(100% - 16px);gap:1px}
-  #workspace:not(.android-workspace) .dock-creation{gap:1px}
-  .windows-workspace #main-tools .dock-key{min-width:12px;padding-inline:0;inset-inline-end:1px}
+  #workspace:not(.windows-workspace,.android-workspace) #main-tools .tool{width:44px}
+  #workspace:not(.windows-workspace,.android-workspace) #main-tools{max-width:calc(100% - 16px);gap:1px}
+  #workspace:not(.windows-workspace,.android-workspace) .dock-creation{gap:1px}
+}
+/* Share the remaining width across the expanded tools, including nested groups.
+   The toolbox button opens the same menu as the separate arrow on wide screens. */
+@media(min-width:801px) and (max-width:1120px) and (not (any-pointer:coarse)),
+      (min-width:924px) and (max-width:1220px) and (any-pointer:coarse){
+  .windows-workspace[data-mode=pro]:not([data-android]){
+    --corner-inset:clamp(6px,(100vw - 780px) / 4,var(--space))
+  }
+  @media(any-pointer:coarse){
+    .windows-workspace[data-mode=pro]:not([data-android]){
+      --corner-inset:clamp(6px,(100vw - 900px) / 4,var(--space))
+    }
+  }
+  .windows-workspace[data-mode=pro]:not([data-android]) #main-tools{gap:0;--toolbox-arrow:""}
+  .windows-workspace[data-mode=pro]:not([data-android]) #main-tools :is(.dock-group,.table-tool-group,.tool){
+    flex-shrink:1;min-width:0;gap:0;padding:0;border:0
+  }
+  .windows-workspace[data-mode=pro]:not([data-android]) #main-tools .tool{
+    width:54px;grid-template-columns:minmax(0,1fr);row-gap:3px
+  }
+  .windows-workspace[data-mode=pro]:not([data-android]) #main-tools .tool>span{max-width:calc(100% - 3px);text-overflow:ellipsis}
+  .windows-workspace[data-mode=pro]:not([data-android]) #main-tools:lang(en) .tool{font-size:11px}
+  .windows-workspace:not([data-android]) #main-tools .dock-key{min-width:11px;font-size:10px;padding-inline:0;inset-inline-end:1px;top:3px}
+  .windows-workspace:not([data-android]) #main-tools #ink-main-color{inset-inline-start:1px;top:4px;width:8px;height:8px}
+  .windows-workspace:not([data-android]) #main-tools .tool-sep{margin-inline:-.5px;flex:none}
+  .windows-workspace[data-mode=pro]:not([data-android]) #main-tools .dock-navigation{box-shadow:inset -1px 0 0 var(--line)}
+  .windows-workspace:not([data-android]) #main-tools #table-picker{display:none}
 }
 
 /* Dock customization */

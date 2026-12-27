@@ -8,6 +8,7 @@ from pathlib import Path
 from playwright.sync_api import expect, sync_playwright
 
 from project_test_utils import project_payload
+from workspace_browser_controls import professional_context
 
 checks = importlib.import_module("check-react-browser")
 clipboard = importlib.import_module("check-react-clipboard")
@@ -80,6 +81,52 @@ def check_corner_announcement(page):
     expect(panel.locator(".announcement-entries details[open]").first).to_be_visible()
     panel.get_by_role("button", name="关闭公告").click()
     expect(panel).to_be_hidden()
+
+
+def check_bottom_bar(browser):
+    url = checks.preview_file().as_uri()
+    for touch, expanded, single_row in ((False, 801, 441), (True, 924, 521)):
+        with professional_context(browser, has_touch=touch, offline=True,
+                                  viewport={"width": 924, "height": 779}) as context:
+            page = context.new_page()
+            page.goto(url)
+            dock = page.locator("#main-tools")
+            more = page.locator("#toggle-creation")
+            for width in (924, 1440, single_row - 1, single_row, expanded - 1, expanded, 1024):
+                page.set_viewport_size({"width": width, "height": 779})
+                expect(more).to_be_visible(visible=width < expanded)
+                count = 15 if width >= expanded else 4
+                expect(dock.locator("button.tool:visible")).to_have_count(count + int(touch))
+                boxes = [page.locator("#" + name).bounding_box() for name in
+                         ("desktop-announcement-toggle", "desktop-history", "main-tools", "desktop-theme-toggle")]
+                if width < single_row:
+                    assert boxes[1]["y"] + boxes[1]["height"] + 4 <= boxes[2]["y"], boxes
+                    continue
+                assert len({b["y"] + b["height"] / 2 for b in boxes}) == 1, (width, boxes)
+                assert all(a["x"] + a["width"] + 4 <= b["x"] for a, b in zip(boxes, boxes[1:])), boxes
+                assert dock.evaluate("e => e.scrollWidth === e.clientWidth && e.scrollHeight === e.clientHeight")
+                if touch:
+                    assert dock.locator("button.tool:visible").evaluate_all("""buttons => buttons.every(b => {
+                        const r = b.getBoundingClientRect();
+                        return r.width >= 44 && r.height >= 44 && b.contains(document.elementFromPoint(
+                            r.x + r.width / 2, r.y + r.height / 2));
+                    })"""), width
+                if width == 924:
+                    checks.verify_dock_keys(page, "main-tools", ["V", "H", "R", "C", "M", "T", "P"])
+                    page.locator("#tool-table").click()
+                    menu = page.locator("#table-options")
+                    expect(menu).to_be_in_viewport(ratio=1)
+                    box = menu.bounding_box()
+                    assert box["y"] + box["height"] < boxes[2]["y"]
+                    page.keyboard.press("Escape")
+                    expect(menu).to_be_hidden()
+            page.locator("#tool-shapes").focus()
+            page.set_viewport_size({"width": expanded - 1, "height": 779})
+            expect(more).to_be_focused()
+            more.press("Enter")
+            expect(page.locator("#tool-shapes")).to_be_focused()
+            page.keyboard.press("Escape")
+            expect(more).to_be_focused()
 
 
 def check_switch(page, desktop):
@@ -925,6 +972,7 @@ if __name__ == "__main__":
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(channel="chrome", headless=True)
         if "--desktop" not in sys.argv:
+            check_bottom_bar(browser)
             check_sounds(browser)
             check_ink_sounds(browser)
         run(browser, "--desktop" in sys.argv)

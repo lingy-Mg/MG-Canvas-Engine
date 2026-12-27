@@ -301,7 +301,6 @@ const desktopMenus=Array.from(root.querySelectorAll<HTMLDetailsElement>("[data-d
 const tableOptions=required("table-options"),tablePicker=required("table-picker");
 const mainDock=required("main-tools"),creationTools=required("creation-tools"),creationToggle=required("toggle-creation");
 const phoneView=ui.phoneView;
-const compactTools=window.matchMedia("(max-width: 800px), (max-width: 900px) and (any-pointer: coarse)");
 const touchLayout=window.matchMedia("(any-pointer:coarse)");
 const compactProperties=window.matchMedia("(max-width: 760px), (max-height: 520px)");
 const topToolSelector=".windows-workspace :is(#mind-tools,#ink-tools,#path-tools)";
@@ -355,6 +354,11 @@ const windows=nativeWorkspace&&usesWindowsProjectFiles();
 const android=ui.android;
 let original:AndroidDocument|undefined;
 const desktopShell=!!desktopFileCenter;
+// The desktop row has 16 tools and four corner buttons on touch screens.
+// Keep 44px per target plus 44px for spacing. Other hosts have fewer buttons.
+const touchCompactMax=desktopShell&&!android?923:900;
+const compactTools=window.matchMedia(`(max-width: 800px), (max-width: ${touchCompactMax}px) and (any-pointer: coarse)`);
+workspaceRoot.toggleAttribute("data-compact-tools",compactTools.matches);
 let desktop=desktopShell&&!ui.phone.read();
 const panelUI=__DESKTOP_LAYOUT__&&ui.desktop?desktopPanelSession(workspaceRoot,lifetime.signal):undefined;
 const propertyPanel=desktopShell?new DesktopProperties(required("desktop-property-scopes"),mindPanelFields,required("property-geometry-slot")):undefined;
@@ -6969,8 +6973,10 @@ listen(document,"pointerdown",event=>{
   }
 });
 listen(compactTools,"change",()=>{
+  const restoreFocus=compactTools.matches&&creationTools.contains(document.activeElement);
+  workspaceRoot.toggleAttribute("data-compact-tools",compactTools.matches);
   hidePopup(tableOptions);
-  setCreationTools(false,compactTools.matches&&creationTools.contains(document.activeElement));
+  setCreationTools(false,restoreFocus);
 });
 
 for(const strip of root.querySelectorAll<HTMLElement>(".tool-strip,[data-canvas-bottom]")){
