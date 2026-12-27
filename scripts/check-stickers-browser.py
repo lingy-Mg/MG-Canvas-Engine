@@ -33,7 +33,8 @@ def start(context, errors, data=None):
 
 
 def pick(page):
-    page.locator("#table-picker").click()
+    arrow = page.locator("#table-picker")
+    (arrow if arrow.is_visible() else page.locator("#tool-table")).click()
     page.locator("#table-options #tool-stickers").click()
     expect(page.locator("#table-options")).to_be_hidden()
     expect(page.locator("#shape-palette")).to_be_hidden()
@@ -73,7 +74,8 @@ def check_stamps(page):
     toolbox.click()
     expect(menu).to_be_hidden()
     panel = pick(page)
-    expect(toolbox).to_have_attribute("aria-pressed", "true")
+    expect(page.locator("#tool-stickers")).to_have_attribute("aria-expanded", "true")
+    expect(page.locator("#tool-select")).to_have_attribute("aria-pressed", "true")
     expect(page.locator("#tool-shapes")).to_have_attribute("aria-pressed", "false")
     cards = panel.locator(".st-card")
     expect(cards).to_have_count(12)
@@ -88,6 +90,8 @@ def check_stamps(page):
     page.mouse.up()
     star, = images(page, 1)
     assert star["shadow"] is False and star["width"] == 144
+    expect(panel).to_be_visible()
+    expect(panel.locator(".st-card[aria-pressed=true]")).to_have_count(0)
     history_action(page, "undo")
     images(page, 0)
     history_action(page, "redo")
@@ -97,7 +101,7 @@ def check_stamps(page):
     with page.expect_download() as svg:
         page.get_by_role("menuitem", name="导出为 SVG…", exact=True).click()
     assert "data:image/svg+xml" in svg.value.path().read_text(encoding="utf-8")
-    pick(page)
+    expect(panel).to_be_visible()
     button(panel, "最近").click()
     expect(cards).to_have_count(1)
     button(panel, "办公").click()
@@ -108,21 +112,30 @@ def check_stamps(page):
     expect(cards.first.locator("span")).to_have_count(0)
     panel.locator(".st-switch").click()
     button(panel, "已完成").click()
-    page.mouse.click(420, 250)
-    page.mouse.click(600, 250)
+    expect(toolbox).to_have_attribute("aria-pressed", "true")
+    expect(button(panel, "已完成")).to_have_attribute("aria-pressed", "true")
+    page.mouse.click(480, 250)
+    page.mouse.click(660, 250)
     _, a, b = images(page, 3)
     assert a["assetId"] == b["assetId"] and a["at"] != b["at"]
+    expect(button(panel, "已完成")).to_have_attribute("aria-pressed", "true")
+    button(panel, "收到").click()
+    expect(button(panel, "收到")).to_have_attribute("aria-pressed", "true")
     page.keyboard.press("Escape")
-    expect(page.locator(".sticker-armed")).to_have_count(0)
-    pick(page)
+    expect(panel.locator(".st-card[aria-pressed=true]")).to_have_count(0)
+    expect(panel).to_be_visible()
+    panel.locator(".st-switch").click()
     button(panel, "学习").click()
     expect(cards).to_have_count(8)
     panel.get_by_role("searchbox").fill("荧光笔")
     expect(cards).to_have_count(1)
     button(panel, "划重点").click()
-    page.mouse.click(240, 440)
+    page.mouse.click(840, 250)
     images(page, 4)
-    pick(page)
+    expect(panel.get_by_role("searchbox")).to_have_value("荧光笔")
+    expect(button(panel, "划重点")).to_have_attribute("aria-pressed", "false")
+    panel.get_by_role("searchbox").press("Escape")
+    expect(panel.get_by_role("searchbox")).to_have_value("")
     button(panel, "办公").click()
     panel.locator("img").first.evaluate("img=>img.decode()")
     page.screenshot(path=OUT / "office.png")
@@ -154,10 +167,10 @@ def check_library(page):
     button(dialog, "添加 2 张").click()
     expect(panel.locator(".st-card")).to_have_count(2)
     button(panel, "我来读").click()
-    page.mouse.click(420, 440)
+    page.mouse.click(480, 440)
     original = images(page, 5)[-1]
     assert original["width"] == 144 and original["height"] == 90
-    pick(page)
+    expect(panel).to_be_visible()
     button(panel, "管理").click()
     expect(manager.locator(".st-pick")).to_have_count(2)
     button(manager, "重命名分组").click()
@@ -207,7 +220,7 @@ def check_library(page):
     expect(panel.locator(".st-card")).to_have_count(2)
     panel.get_by_role("searchbox").fill("领读")
     button(panel, "领读").click()
-    page.mouse.click(600, 440)
+    page.mouse.click(660, 440)
     assert images(page, 6)[-1]["assetId"] != original["assetId"]
     page.reload()
     pick(page)
@@ -239,8 +252,113 @@ def check_library(page):
     return images(page, 6)
 
 
+def check_window(page):
+    panel = pick(page)
+    grip = panel.locator("h2")
+    initial = panel.bounding_box()
+
+    def drag(dx, dy, cancel=False):
+        rect = grip.bounding_box()
+        x, y = rect["x"] + 25, rect["y"] + 16
+        page.mouse.move(x, y)
+        page.mouse.down()
+        page.mouse.move(x + dx, y + dy, steps=6)
+        if cancel:
+            page.keyboard.press("Escape")
+        page.mouse.up()
+
+    page.mouse.click(640, 330)
+    page.locator("#tool-hand").click()
+    page.locator("#zoom-in").click()
+    page.locator("#tool-select").click()
+    assert panel.bounding_box() == initial
+    drag(60, -110, cancel=True)
+    assert panel.bounding_box() == initial
+    drag(60, -110)
+    moved = panel.bounding_box()
+    assert moved["x"] == initial["x"] + 60 and moved["y"] == initial["y"] - 110
+    button(panel, "固定贴画窗").click()
+    expect(button(panel, "解除固定")).to_have_attribute("aria-pressed", "true")
+    drag(150, 80)
+    assert panel.bounding_box() == moved
+    button(panel, "办公").click()
+    album = panel.bounding_box()
+    assert (album["x"], album["y"]) == (moved["x"], moved["y"])
+    button(panel, "已完成").click()
+    page.locator("#tool-ink").click()
+    expect(page.locator("#tool-ink")).to_have_attribute("aria-pressed", "true")
+    expect(button(panel, "已完成")).to_have_attribute("aria-pressed", "false")
+    # Reusing a pinned panel leaves the other tool and never stamps in parallel with it.
+    panel.locator(".st-switch").click()
+    button(panel, "收到").click()
+    expect(page.locator("#tool-ink")).to_have_attribute("aria-pressed", "false")
+    page.mouse.click(570, 295)
+    button(panel, "已完成").click()
+    page.mouse.click(758, 295)
+    a, b = images(page, 2)
+    assert a["assetId"] != b["assetId"]
+    assert panel.bounding_box() == album
+    page.screenshot(path=OUT / "pinned.png")
+    button(panel, "收起贴画窗").click()
+    expect(panel.locator(".st-grid")).to_be_hidden()
+    assert panel.bounding_box()["height"] < 80
+    button(panel, "完成放置").click()
+    page.keyboard.press("Escape")
+    button(panel, "展开贴画窗").click()
+    expect(button(panel, "办公")).to_have_attribute("aria-pressed", "true")
+    page.set_viewport_size({"width": 390, "height": 540})
+    expect(panel).to_be_in_viewport(ratio=1)
+    expect(button(panel, "关闭")).to_be_in_viewport(ratio=1)
+    page.set_viewport_size({"width": 924, "height": 779})
+    page.wait_for_function("x=>document.querySelector('#sticker-picker').offsetLeft===x", arg=moved["x"])
+    assert panel.bounding_box() == album
+    # A board switch disarms a pending sticker, even when the window stays pinned.
+    button(panel, "收到").click()
+    page.locator("#project-picker").set_input_files({"name": "空白.mgcanvas", "mimeType": "application/octet-stream",
+        "buffer": json.dumps({"format": "mg-canvas.project", "version": 3, "id": "next", "objects": []}).encode()})
+    images(page, 0)
+    expect(button(panel, "收到")).to_have_attribute("aria-pressed", "false")
+    button(panel, "关闭").click()
+    expect(panel).to_have_count(0)
+    expect(page.locator("#canvas")).to_be_focused()
+    page.reload()
+    expect(panel).to_have_count(0)
+    pick(page)
+    assert panel.bounding_box() == album
+    button(panel, "解除固定").click()
+    assert panel.bounding_box() == album
+    grip.press("ArrowRight")
+    assert panel.bounding_box()["x"] == moved["x"] + 10
+    grip.dblclick()
+    button(panel, "表情").click()
+    assert panel.bounding_box() == initial
+    page.locator("#tool-sticky").click()
+    expect(panel).to_have_count(0)
+    pick(page)
+    expect(button(panel, "固定贴画窗")).to_have_attribute("aria-pressed", "false")
+    page.mouse.click(660, 330)
+    page.keyboard.press("Escape")
+    expect(panel).to_have_count(0)
+    # A larger category scrolls in place even if a short result was pinned near the bottom.
+    pick(page)
+    panel.get_by_role("searchbox").fill("五角星")
+    drag(105, 140)
+    button(panel, "固定贴画窗").click()
+    top = grip.bounding_box()["y"]
+    panel.get_by_role("searchbox").press("Escape")
+    expect(panel.locator(".st-card")).to_have_count(12)
+    assert grip.bounding_box()["y"] == top
+    assert panel.locator(".st-grid").evaluate("grid=>grid.scrollHeight>grid.clientHeight")
+    expect(panel).to_be_in_viewport(ratio=1)
+    button(panel, "关闭").click()
+
+
 def verify(browser):
     errors = []
+    with professional_context(browser, viewport={"width": 924, "height": 779}) as context:
+        page = start(context, errors)
+        set_workspace_theme(page, "light")
+        check_window(page)
     with professional_context(browser, viewport={"width": 1440, "height": 900}, color_scheme="light") as context:
         page = start(context, errors)
         set_workspace_theme(page, "light")
@@ -298,9 +416,28 @@ def verify(browser):
         panel = page.locator("#sticker-picker")
         expect(panel).to_be_in_viewport(ratio=1)
         page.screenshot(path=OUT / "touch.png")
+        grip = panel.locator("h2").bounding_box()
+        touch = context.new_cdp_session(page)
+        for end in ("touchCancel", "touchEnd"):
+            for action, dy in (("touchStart", 0), ("touchMove", -90), (end, None)):
+                points = [] if dy is None else [{"x": grip["x"]+22, "y": grip["y"]+22+dy}]
+                touch.send("Input.dispatchTouchEvent", {"type": action, "touchPoints": points})
+            delta = panel.locator("h2").bounding_box()["y"] - grip["y"]
+            assert abs(delta - (0 if end == "touchCancel" else -90)) < 1
+        panel.locator("h2").press("Home")
         button(panel, "学习").tap()
         button(panel, "划重点").tap()
         page.touchscreen.tap(195, 350)
+        images(page, 1)
+        expect(panel).to_be_visible()
+        button(panel, "固定贴画窗").tap()
+        page.locator("#tool-ink").tap()
+        expect(panel).to_be_visible()
+        button(panel, "划重点").tap()
+        page.touchscreen.tap(195, 200)
+        images(page, 2)
+        button(panel, "关闭").tap()
+        page.locator("#canvas").press("Control+z")
         images(page, 1)
         page.keyboard.press("Control+z")
         images(page, 0)

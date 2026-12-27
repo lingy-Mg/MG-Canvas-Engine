@@ -3,12 +3,15 @@ import {stickerSize} from "../features/standalone.ts";
 import type {Sticker} from "./stickers.ts";
 import type {ViewState} from "./react/workspace-ui.ts";
 
-export type StickerView={tool:StickerTool;armed?:Sticker;repeat:boolean};
+export type StickerView={tool:StickerTool;armed?:Sticker;repeat:boolean;pin?:Point};
 type Host={
   view:ViewState<StickerView|undefined>;viewport:HTMLElement;canvas:HTMLCanvasElement;
+  prepare:()=>boolean;
   submit:(sticker:Sticker,point:Point)=>boolean;
-  refresh:()=>void;zoom:()=>number;opacity:()=>number;
+  refresh:(cancelPointer:boolean)=>void;zoom:()=>number;opacity:()=>number;
 };
+
+const pinKey="mg-canvas:sticker-pin";
 
 // Preview geometry follows the camera but never enters the document or export.
 export class StickerTool{
@@ -16,29 +19,73 @@ export class StickerTool{
   private image?:HTMLImageElement;
   private url?:string;
   private source?:Blob;
+  private pin?:Point;
+  onRecent?:(ids:string[])=>void;
   constructor(host:Host){this.host=host;}
-  get active(){return !!this.host.view.read();}
+  get visible(){return !!this.host.view.read();}
   get armed(){return this.host.view.read()?.armed;}
-  show(armed?:Sticker,repeat=this.host.view.read()?.repeat??false){
+  show(){
+    try{
+      const pin=JSON.parse(window.localStorage.getItem(pinKey)??"null");
+      this.pin=Number.isFinite(pin?.x)&&Number.isFinite(pin?.y)?{x:pin.x,y:pin.y}:undefined;
+    }catch{/* The current window can keep its own pin without storage. */}
+    this.host.view.set({tool:this,repeat:false,pin:this.pin});
+    this.host.refresh(false);
+  }
+  setPin(pin?:Point){
+    const view=this.host.view.read();
+    if(!view)return;
+    this.pin=pin;
+    try{
+      if(pin)window.localStorage.setItem(pinKey,JSON.stringify(pin));
+      else window.localStorage.removeItem(pinKey);
+    }catch{/* Session only. */}
+    this.host.view.set({...view,pin});
+  }
+  setRepeat(repeat:boolean){
+    const view=this.host.view.read();
+    if(view)this.host.view.set({...view,repeat});
+  }
+  choose(item:Sticker){
+    if(!this.visible||!this.armed&&!this.host.prepare())return;
+    this.setArmed(this.armed?.id===item.id?undefined:item);
+    this.focus();
+  }
+  setArmed(armed?:Sticker){
+    const view=this.host.view.read();
+    if(!view||view.armed===armed)return;
     this.hidePreview();
-    this.host.view.set({tool:this,armed,repeat});
-    this.host.refresh();
-    if(armed)this.host.canvas.focus({preventScroll:true});
+    this.host.view.set({...view,armed});
+    this.host.refresh(!!view.armed);
+  }
+  // Other creation tools take the canvas, but a pinned library stays available.
+  dismiss(){
+    if(!this.visible)return;
+    if(this.pin)this.setArmed();
+    else this.close(false);
   }
   reset(){
-    if(!this.active)return;
+    if(!this.visible)return;
     this.hidePreview();
     this.host.view.set(undefined);
   }
-  close(){
+  focus(){this.host.canvas.focus({preventScroll:true});}
+  cancel(){
+    if(this.armed){this.setArmed();this.focus();return true;}
+    if(!this.visible||this.pin)return false;
+    this.close();return true;
+  }
+  close(focus=true){
+    const placing=!!this.armed;
     this.reset();
-    this.host.refresh();
-    this.host.canvas.focus({preventScroll:true});
+    this.host.refresh(placing);
+    if(focus)this.focus();
   }
   place(item:Sticker,point:Point){
-    if(!this.active||!this.host.submit(item,point))return;
-    if(this.host.view.read()?.repeat)this.show(item);
-    else this.close();
+    const view=this.host.view.read();
+    if(!view||!view.armed&&!this.host.prepare()||!this.host.submit(item,point))return;
+    this.setArmed(view.repeat?item:undefined);
+    this.focus();
   }
   drag(item:Sticker,clientX:number,clientY:number,finish=false){
     const {canvas}=this.host,box=canvas.getBoundingClientRect();
@@ -50,7 +97,7 @@ export class StickerTool{
   }
   preview(point?:Point,drag?:Sticker){
     const item=drag??this.armed,opacity=drag?0.84:this.host.opacity();
-    if(!this.active||!item||!point||!opacity){
+    if(!this.visible||!item||!point||!opacity){
       if(this.image)this.image.hidden=true;
       return;
     }

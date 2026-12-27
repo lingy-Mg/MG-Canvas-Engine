@@ -2,6 +2,8 @@ import {test} from "node:test";
 import assert from "node:assert/strict";
 import {demo} from "../app/demo.ts";
 import {builtInStickers} from "../app/stickers.ts";
+import {StickerTool,type StickerView} from "../app/sticker-tool.ts";
+import {ViewState} from "../app/react/workspace-ui.ts";
 import {AssetVault,inspectImage,type ImageHeader} from "../features/image-assets.ts";
 import {importSticker} from "../features/standalone.ts";
 import {editStickers,emptyStickers,presetIds,stickerSets,ungroupedStickers,type StickerEdit} from "../features/sticker-library.ts";
@@ -12,6 +14,41 @@ import {png} from "./fixtures/images.ts";
 const upload=(id:string,hash=id)=>({id,name:id,hash,size:1,preview:new Blob([hash])});
 const library=(...changes:StickerEdit[])=>changes.reduce(editStickers,emptyStickers());
 const groups=():StickerEdit[]=>[{kind:"addGroup",id:"a",name:"  周例会 "},{kind:"addGroup",id:"b",name:"读书会"}];
+
+test("placement, repeat and pin have independent lifetimes, even without local storage",()=>{
+  const view=new ViewState<StickerView|undefined>(undefined),point={x:200,y:150};
+  const [{sticker:a},{sticker:b}]=builtInStickers(true);
+  const placed:string[]=[];
+  let ready=false;
+  const tool=new StickerTool({view,viewport:{} as HTMLElement,canvas:{focus(){}} as HTMLCanvasElement,
+    prepare:()=>ready,submit:item=>{if(!ready)return false;placed.push(item.id);return true;},
+    refresh(){},zoom:()=>1,opacity:()=>1});
+  tool.show();
+  tool.choose(a);tool.place(a,point);
+  assert.equal(view.read()?.armed,undefined);
+  ready=true;
+  tool.choose(a);tool.place(a,point);
+  assert.ok(tool.visible&&!tool.armed);
+  tool.setRepeat(true);
+  tool.choose(a);tool.place(a,point);tool.place(a,point);
+  assert.equal(view.read()?.armed,a);
+  tool.choose(b);tool.place(b,point);
+  assert.deepEqual(placed,[a.id,a.id,a.id,b.id]);
+  assert.ok(tool.cancel()&&tool.visible&&!tool.armed);
+  tool.setPin(point);
+  tool.choose(a);tool.dismiss();
+  assert.ok(tool.visible&&!tool.armed);
+  assert.equal(tool.cancel(),false);
+  tool.close();
+  assert.ok(!tool.visible);
+  tool.show();
+  assert.deepEqual(view.read()?.pin,point);
+  assert.equal(view.read()?.repeat,false);
+  tool.setPin();
+  assert.ok(tool.visible);
+  tool.dismiss();
+  assert.ok(!tool.visible);
+});
 
 test("stickers include distinct office and study phrases with optional labels",async()=>{
   const words=builtInStickers(true),plain=builtInStickers(false);

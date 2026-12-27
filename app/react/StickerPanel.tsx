@@ -1,4 +1,5 @@
 import {memo,useCallback,useEffect,useLayoutEffect,useMemo,useRef,useState} from "react";
+import type {Point} from "../../core/geometry.ts";
 import {allocateId} from "../../core/id.ts";
 import {emptyStickers,StickerEditError,stickerSets,ungroupedStickers,type StickerSet} from "../../features/sticker-library.ts";
 import {loadStickers,saveStickers} from "../../platform/sticker-store.ts";
@@ -27,12 +28,79 @@ export function StickerPanel(){
   return view?<Picker view={view}/>:null;
 }
 
-const Tile=memo(function Tile({item,tool,favorite,showMore}:{item:Sticker;tool:StickerView["tool"];favorite:boolean;showMore:(item:Sticker)=>void}){
+// Keep the preferred position in viewport CSS pixels. CSS handles temporary
+// clipping on resize, so a smaller viewport never overwrites a saved pin.
+function useStickerWindow({pin,tool}:StickerView){
+  const panel=useRef<HTMLDivElement>(null),handle=useRef<HTMLHeadingElement>(null);
+  const position=useRef(pin);
+  useLayoutEffect(()=>{
+    const node=panel.current!,grip=handle.current!;
+    let drag:{id:number;x:number;y:number;before?:Point}|undefined;
+    const current=()=>({x:node.offsetLeft,y:node.offsetTop});
+    function move(point?:Point){
+      position.current=point;
+      node.style.setProperty("--st-x",point?point.x+"px":"");
+      node.style.setProperty("--st-y",point?point.y+"px":"");
+    }
+    function cancel(event?:PointerEvent){
+      if(!drag||event&&event.pointerId!==drag.id)return;
+      const {id,before}=drag;
+      drag=undefined;
+      if(grip.hasPointerCapture(id))grip.releasePointerCapture(id);
+      move(before);
+    }
+    const controller=new AbortController(),options={signal:controller.signal};
+    grip.addEventListener("pointerdown",event=>{
+      if(pin||drag||!event.isPrimary||event.button!==0)return;
+      const {x,y}=current();
+      grip.setPointerCapture(event.pointerId);
+      grip.focus({preventScroll:true});
+      drag={id:event.pointerId,x:x-event.clientX,y:y-event.clientY,before:position.current};
+    },options);
+    grip.addEventListener("pointermove",event=>{
+      if(drag?.id===event.pointerId)move({x:drag.x+event.clientX,y:drag.y+event.clientY});
+    },options);
+    grip.addEventListener("pointerup",event=>{
+      if(drag?.id!==event.pointerId)return;
+      drag=undefined;
+      if(position.current)move(current());
+    },options);
+    grip.addEventListener("pointercancel",cancel,options);
+    grip.addEventListener("lostpointercapture",cancel,options);
+    window.addEventListener("blur",()=>cancel(),options);
+    grip.addEventListener("dblclick",()=>{if(!pin)move();},options);
+    grip.addEventListener("keydown",event=>{
+      if(pin||event.isComposing)return;
+      if(event.key==="Escape"&&drag){event.stopPropagation();cancel();return;}
+      if(drag)return;
+      const {x,y}=current(),step=event.shiftKey?1:10;
+      switch(event.key){
+        case "Home":move();break;
+        case "ArrowLeft":move({x:x-step,y});break;
+        case "ArrowRight":move({x:x+step,y});break;
+        case "ArrowUp":move({x,y:y-step});break;
+        case "ArrowDown":move({x,y:y+step});break;
+        default:return;
+      }
+      event.preventDefault();
+    },options);
+    move(pin??position.current);
+    return ()=>controller.abort();
+  },[pin]);
+  const togglePin=()=>{
+    const node=panel.current!;
+    position.current={x:node.offsetLeft,y:node.offsetTop};
+    tool.setPin(pin?undefined:position.current);
+  };
+  return {panel,handle,togglePin};
+}
+
+const Tile=memo(function Tile({item,tool,active,favorite,showMore}:{item:Sticker;tool:StickerView["tool"];active:boolean;favorite:boolean;showMore:(item:Sticker)=>void}){
   const press=useRef<{id:number;x:number;y:number;at:number;dragging:boolean}|undefined>(undefined);
   const skip=useRef(false);
   const more=()=>showMore(item);
   return <div className="st-tile" data-sticker={item.id} onContextMenu={e=>{e.preventDefault();skip.current=true;more();}}>
-    <button type="button" className="st-card" aria-label={item.name} title={item.name}
+    <button type="button" className="st-card" aria-pressed={active} aria-label={item.name} title={item.name}
       onPointerDown={e=>{
         if(e.button!==0||!e.isPrimary)return;
         press.current={x:e.clientX,y:e.clientY,id:e.pointerId,at:e.timeStamp,dragging:false};
@@ -54,7 +122,7 @@ const Tile=memo(function Tile({item,tool,favorite,showMore}:{item:Sticker;tool:S
         if(p.dragging)tool.drag(item,e.clientX,e.clientY,true);
         else if(e.timeStamp-p.at>550){skip.current=true;more();}
       }}
-      onClick={e=>{if(!skip.current||!e.detail)tool.show(item);}}>
+      onClick={e=>{if(!skip.current||!e.detail)tool.choose(item);}}>
       <StickerImage item={item}/>{!item.words&&<span>{item.name}</span>}
     </button>
     {favorite&&<span className="st-fav"><Icon name="sticker-starred"/></span>}
@@ -63,9 +131,9 @@ const Tile=memo(function Tile({item,tool,favorite,showMore}:{item:Sticker;tool:S
 });
 
 function Picker({view}:{view:StickerView}){
-  const {tool,armed,repeat}=view;
-  const lite=useView(useWorkspace().mode)==="lite";
-  const panel=useRef<HTMLDivElement>(null);
+  const {tool,armed,repeat,pin}=view;
+  const {panel,handle,togglePin}=useStickerWindow(view);
+  const [collapsed,setCollapsed]=useState(false);
   const [last]=useState(readPreferences);
   const [library,setLibrary]=useState(emptyStickers);
   const [tab,setTab]=useState(last.tab),[group,setGroup]=useState(last.group),[words,setWords]=useState(last.words);
@@ -80,51 +148,26 @@ function Picker({view}:{view:StickerView}){
   const current=library.groups.find(g=>g.id===group);
   const scope=current?.id??(group==="ungrouped"?group:"");
   const search=query.trim().toLowerCase();
+  useLayoutEffect(()=>{
+    panel.current?.querySelector<HTMLButtonElement>(".st-tabs [aria-pressed=true]")?.focus({preventScroll:true});
+  },[]);
+  useLayoutEffect(()=>{
+    if(armed)tool.setArmed(items.get(armed.id));
+  },[armed,items,tool]);
   useLayoutEffect(()=>{if(grid.current)grid.current.scrollTop=0;},[search,tab,scope]);
   useEffect(()=>{
     try{localStorage.setItem(preference,JSON.stringify({tab,group,words}));}catch{/* Session only. */}
   },[tab,group,words]);
   useEffect(()=>{
-    if(armed)return;
     let mounted=true;
     const reload=()=>loadStickers().then(data=>{if(mounted)setLibrary(data);},()=>{
       if(mounted)setError(tr("无法读取本机贴画库，仍可使用内置贴画"));
     });
     void reload();
+    tool.onRecent=recent=>setLibrary(previous=>({...previous,recent}));
     window.addEventListener("focus",reload);
-    return ()=>{mounted=false;window.removeEventListener("focus",reload);};
-  },[armed]);
-  useLayoutEffect(()=>{
-    const node=panel.current;
-    if(!node||!node.offsetParent)return;
-    // The compact creation menu and the toolbox have already closed. Anchor
-    // to the visible dock control, including a relocated desktop toolbar.
-    const triggers=(lite?["shape-stickers","tool-shapes"]:["tool-stickers","phone-stickers","tool-table","phone-table","toggle-creation","zen-tool-picker"])
-      .map(id=>document.getElementById(id)).filter((el):el is HTMLElement=>!!el);
-    const parent=node.offsetParent;
-    function position(){
-      const anchor=triggers.find(el=>el.getClientRects().length);
-      const bar=anchor?.closest<HTMLElement>("#shape-palette,[data-layout-zone],#main-tools")??anchor;
-      const box=parent.getBoundingClientRect(),button=anchor?.getBoundingClientRect(),strip=bar?.getBoundingClientRect();
-      const above=!strip||strip.top-box.top>box.bottom-strip.bottom;
-      const gap=!strip?12:above?box.bottom-strip.top+8:strip.bottom-box.top+8;
-      const center=button?button.left-box.left+button.width/2:box.width/2;
-      const compact=box.height-gap<315;
-      Object.assign(node!.style,{
-        left:Math.max(8,Math.min(center-node!.offsetWidth/2,box.width-node!.offsetWidth-8))+"px",
-        top:compact||above?"auto":gap+"px",bottom:compact?"8px":above?gap+"px":"auto",
-        maxHeight:(compact?box.height-16:box.height-gap-10)+"px",
-      });
-    }
-    position();
-    node.querySelector<HTMLButtonElement>(".st-tabs [aria-pressed=true]")?.focus({preventScroll:true});
-    const observer=new ResizeObserver(position);
-    observer.observe(parent);
-    for(const trigger of triggers)observer.observe(trigger);
-    const rail=triggers[0]?.closest("#shape-palette,[data-layout-zone],#main-tools");
-    rail?.addEventListener("scroll",position);
-    return ()=>{observer.disconnect();rail?.removeEventListener("scroll",position);};
-  },[!!armed,lite]);
+    return ()=>{mounted=false;tool.onRecent=undefined;window.removeEventListener("focus",reload);};
+  },[tool]);
   const actions:StickerActions={library,items,error,busy,edit:async(action,files)=>{
     setBusy(true);setError("");
     try{
@@ -141,13 +184,10 @@ function Picker({view}:{view:StickerView}){
   const navigate=(key:Tab,id=group)=>{setTab(key);setGroup(id);setQuery("");open();};
   const personal=(id:string)=>navigate("mine",id);
   const toggle=<label className="st-switch"><input type="checkbox" role="switch" checked={repeat}
-    onChange={()=>tool.show(armed,!repeat)}/><i/>{tr("连续贴")}</label>;
-  if(armed)return <div id="sticker-armed" data-sticker-ui="" className="tool-strip secondary-tools sticker-armed">
-    <button type="button" className="st-current" aria-label={tr("更换贴画")} onClick={()=>tool.show()}>
-      <StickerImage item={armed}/><span>{armed.name}</span><Icon name="chevron"/>
-    </button>{toggle}
-    <button type="button" className="st-flat" onClick={()=>tool.close()}><Icon name="check"/>{tr("完成")}</button>
-  </div>;
+    onChange={()=>tool.setRepeat(!repeat)}/><i/>{tr("连续贴")}</label>;
+  const done=<button type="button" className="st-flat" onClick={()=>tool.cancel()}><Icon name="check"/>{tr("完成放置")}</button>;
+  const pinLabel=pin?tr("解除固定"):tr("固定贴画窗");
+  const foldLabel=collapsed?tr("展开贴画窗"):tr("收起贴画窗");
   const labels={recent:tr("最近"),favorites:tr("收藏"),faces:tr("表情"),office:tr("办公"),study:tr("学习"),mine:tr("我的")};
   const match=(s:string)=>s.toLowerCase().includes(search);
   const matchingGroups=search?new Set(library.groups.filter(g=>match(g.name)).flatMap(g=>g.items)):undefined;
@@ -160,12 +200,26 @@ function Picker({view}:{view:StickerView}){
     tab==="recent"?tr("用过的贴画会显示在这里"):tr("还没有贴画");
   return <>
     <div id="sticker-picker" ref={panel} data-sticker-ui="" role="region" aria-label={tr("贴画")}
+      data-pinned={!!pin} data-collapsed={collapsed}
       onKeyDown={e=>{
         e.stopPropagation();
-        if(e.key==="Escape"&&!e.nativeEvent.isComposing){if(query)setQuery("");else tool.close();}
+        if(e.key!=="Escape"||e.nativeEvent.isComposing||e.nativeEvent.keyCode===229)return;
+        e.preventDefault();
+        if(e.repeat)return;
+        if(!collapsed&&query)setQuery("");
+        else if(!tool.cancel())tool.focus();
       }}>
-      <header><h2><Icon name="sticker"/>{tr("贴画")}</h2>{toggle}
-        <button type="button" className="st-icon" aria-label={tr("关闭")} onClick={()=>tool.close()}><Icon name="close"/></button>
+      <header>
+        <h2 ref={handle} tabIndex={pin?undefined:0} title={pin?tr("解除固定后可移动"):tr("拖动或按方向键移动，双击复位")}>
+          <Icon name={pin?"sticker":"sticker-grip"}/>
+          {collapsed&&armed?<><StickerImage item={armed}/><span>{armed.name}</span></>:tr("贴画")}
+        </h2>
+        {collapsed&&armed?done:toggle}
+        <button type="button" className="st-icon st-pin" aria-label={pinLabel} aria-pressed={!!pin}
+          title={pin?pinLabel:tr("固定位置，切换工具时保持打开")} onClick={togglePin}><Icon name="sticker-pin"/></button>
+        <button type="button" className="st-icon st-fold" aria-label={foldLabel} title={foldLabel} aria-expanded={!collapsed}
+          onClick={()=>setCollapsed(!collapsed)}><Icon name="chevron"/></button>
+        <button type="button" className="st-icon" aria-label={tr("关闭")} title={tr("关闭")} onClick={()=>tool.close()}><Icon name="close"/></button>
       </header>
       <div className="st-search">
         <label><Icon name="search"/><input type="search" value={query} placeholder={tr("搜索贴画或分组")}
@@ -190,13 +244,15 @@ function Picker({view}:{view:StickerView}){
       <div className="st-grid" ref={grid}>
         {ids.map(id=>{
           const item=items.get(id);
-          return item&&<Tile key={id} item={item} tool={tool} favorite={favorites.has(id)} showMore={showMore}/>;
+          return item&&<Tile key={id} item={item} tool={tool} active={id===armed?.id} favorite={favorites.has(id)} showMore={showMore}/>;
         })}
         {!ids.length&&<div className="st-empty">{empty}
           {!search&&tab==="mine"&&<button className="st-flat" type="button" onClick={()=>open("upload")}><Icon name="upload"/>{tr("上传贴画")}</button>}
         </div>}
       </div>
-      <footer><span>{tr("点选后再点画布，或直接拖入")}</span>
+      <footer>
+        {armed?<><div className="st-current" role="status"><StickerImage item={armed}/><span>{armed.name}</span></div>{done}</>:
+          <span>{tr("点选后再点画布，或直接拖入")}</span>}
         {phrases&&<label><input type="checkbox" checked={words} onChange={()=>setWords(!words)}/>{tr("带文字")}</label>}
       </footer>
     </div>

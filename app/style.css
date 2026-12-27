@@ -3932,7 +3932,7 @@ html:not([data-board-mode=preview]) #workspace[data-zen]{
 }
 #workspace[data-zen]>:not(#zen-toolbar,#viewport,dialog),
 #workspace[data-zen] #viewport>:not(#canvas,#pointer-feedback,#placement-preview,.mc-layer,.mc-ghost,
-  [data-object-editing-layer],#mind-quick-panel,dialog),
+  [data-object-editing-layer],#mind-quick-panel,#sticker-picker,.sticker-preview,dialog),
 #workspace[data-zen] #text-format-bar,
 #workspace[data-zen] #placement-preview::before{display:none!important}
 #workspace[data-zen] #mind-quick-panel{--mind-panel-top:var(--space);--mind-panel-bottom:var(--space)}

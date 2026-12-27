@@ -584,7 +584,12 @@ const hasUnsavedDesktopContent=()=>editor.dirty||Boolean(activeDraft())||!!timer
 const stickyPalette=required("sticky-palette");
 const placement=new PlacementPreview(required("placement-preview"),ui,()=>canvas.focus({preventScroll:true}));
 const stickers=new StickerTool({view:ui.stickers,viewport,canvas,zoom:()=>editor.camera.zoom,opacity:()=>placement.opacity,
-  refresh:()=>{textPointer=undefined;updateChrome();invalidate();},
+  refresh:cancelPointer=>{if(cancelPointer)textPointer=undefined;updateChrome();invalidate();},
+  prepare:()=>{
+    if(lockControlsBusy()||textOverlay.active||closingDesktop||space||outlineEditor.active)return false;
+    if(!wholePathMode()||multiSelect)activateSelectionTool();
+    return true;
+  },
   submit:(item,point)=>{
     if(lockControlsBusy()||textOverlay.active||closingDesktop||space)return false;
     return importPicture(item,{kind:"standalone",at:screenToWorld(point,editor.camera)});
@@ -930,6 +935,7 @@ const outlineEditor=new MindOutlineEditor(editor,required("mind-workbench"),mode
   ready:()=>!lockControlsBusy()&&!textOverlay.active&&!flow.working&&!closingDesktop&&!(paths.mode==="draw"&&paths.points.length),
   prepare:()=>{
     resetInspectorForCanvas();dismissArrange();dismissCanvasPanel();formatBar.close();
+    stickers.dismiss();
     ui.patch("mind-workbench-status",{hidden:true,caption:""});
     setInkMode(false);
     if(flow.mode||paths.mode)setFlowMode();
@@ -1161,7 +1167,7 @@ function updateLayers(change?:ChangeSet){
   ui.patch("layer-results",{hidden:!message,caption:message});
 }
 function wholePathMode(){
-  return !stickers.active&&!paths.mode&&!inkArmed&&!textArmed&&!textOverlay.active&&!mind.active&&!mind.armed&&
+  return !stickers.armed&&!paths.mode&&!inkArmed&&!textArmed&&!textOverlay.active&&!mind.active&&!mind.armed&&
     !flow.mode&&!flow.working&&!space&&editor.tool==="select";
 }
 function canvasCodeCopiesActive(){
@@ -2150,7 +2156,7 @@ function showZoom(zoom:number){
 }
 function updateEmptyHint(){
   const hint=lite()&&!editor.doc.order.length&&!reopening&&!securityBusy&&!textOverlay.active&&!textArmed&&!mind.armed&&
-    !inkArmed&&!flow.mode&&!stickers.active&&!zen&&!activeNote()&&!startupPreview;
+    !inkArmed&&!flow.mode&&!stickers.visible&&!zen&&!activeNote()&&!startupPreview;
   ui.patch("empty-board-hint",{hidden:!hint,caption:hint?(creation.doubleClick==="text"?
     tr("双击写字，也可以粘贴图片"):tr("双击贴便签，也可以粘贴图片")):""});
 }
@@ -2176,7 +2182,7 @@ function updateChrome() {
     sounds.cue(editingPath?"edit":"finish");
   }
   // Keep the selection for Escape, but do not offer commands against the old object while placing a new one.
-  const pause=desktop&&!textOverlay.active&&(drawing||inkArmed||textArmed||mind.armed||stickers.active||Boolean(flow.mode)||editor.tool==="hand");
+  const pause=desktop&&!textOverlay.active&&(drawing||inkArmed||textArmed||mind.armed||!!stickers.armed||Boolean(flow.mode)||editor.tool==="hand");
   if(selectionToolsPaused!==pause||desktop&&compactMindPanel.matches&&compactTextEditing!==(textOverlay.active||!!activeNote())){
     selectionToolsPaused=pause;
     viewport.toggleAttribute("data-placing",pause);
@@ -2200,7 +2206,7 @@ function updateChrome() {
   const mindSelection=mindDockSelection();
   const multiLabel=multiSelect?chromeText.finishMulti:chromeText.multi;
   ui.patch("tool-multi",{selected:multiSelect,caption:multiSelect?chromeText.done:chromeText.multi,title:multiLabel,"aria-label":multiLabel});
-  setPressed("tool-select",!multiSelect&&editor.tool==="select"&&!drawing&&!inkArmed&&!textArmed&&!flow.mode&&!stickers.active&&!mind.armed&&(desktop||!mind.active));
+  setPressed("tool-select",!multiSelect&&editor.tool==="select"&&!drawing&&!inkArmed&&!textArmed&&!flow.mode&&!stickers.armed&&!mind.armed&&(desktop||!mind.active));
   const hand=editor.tool==="hand"&&!textArmed;
   setPressed("tool-hand",hand);
   setPressed("tool-connect",flow.mode==="connect");
@@ -2210,10 +2216,10 @@ function updateChrome() {
     ui.patch("connect-snap",{selected:opts.snap,disabled});
     for(const [key] of connectionMenus)ui.patch("connect-"+key,{value:opts[key],disabled:disabled||key==="arrowhead"&&opts.arrow==="none"});
   }
-  const choosingShape=Boolean(flow.shapeTool)||lite()&&stickers.active;
-  ui.patch(lite()?"shape-stickers":"tool-stickers",{selected:stickers.active,"aria-expanded":stickers.active&&!stickers.armed});
+  const choosingShape=Boolean(flow.shapeTool);
+  ui.patch(lite()?"shape-stickers":"tool-stickers",{selected:!!stickers.armed,"aria-expanded":stickers.visible});
   ui.patch("tool-shapes",{selected:choosingShape,"aria-expanded":choosingShape});
-  ui.patch("shape-palette",{hidden:!choosingShape||!!stickers.armed});
+  ui.patch("shape-palette",{hidden:!choosingShape});
   for(const kind of shapeModes)setPressed("shape-"+kind,flow.mode===kind);
   setPressed("tool-mind",mind.armed||!desktop&&mind.active);
   const focused=mind.selected,layoutRef=focused??gridOwner(),map=layoutRef&&getMap(editor,layoutRef.mapId);
@@ -2221,7 +2227,7 @@ function updateChrome() {
   const scope=map&&layoutRef?topicStructureView(map,layoutRef.topicId):undefined;
   const grid=scope?.layout==="grid"&&(!desktop||!focused||scope.rootId===focused.topicId&&scope.rootId!==map?.rootId);
   const timeline=scope?.layout==="timeline";
-  const mindDock=editor.tool==="select"&&!inkArmed&&!textArmed&&!paths.mode&&!stickers.active&&(!flow.mode||flow.mode==="connect")&&
+  const mindDock=editor.tool==="select"&&!inkArmed&&!textArmed&&!paths.mode&&!stickers.armed&&(!flow.mode||flow.mode==="connect")&&
     (mindSelection&&!selectionToolsPaused&&(!desktop||mind.active||grid||lite()&&formatBar.hasTools)||mind.armed);
   ui.patch("mind-tools",{hidden:!mindDock});
   if(desktop){
@@ -3357,7 +3363,10 @@ function canvasViewport(revealCanvas=false):CanvasViewport{
   if(popover)measure([popover],"top");
   measure(topControls,"top");
   measure(bottomControls,"bottom");
-  if(stickers.active)measure(viewport.querySelectorAll<HTMLElement>("#sticker-picker,#sticker-armed"),"bottom");
+  if(stickers.visible){
+    const picker=viewport.querySelector<HTMLElement>("#sticker-picker");
+    if(picker)measure([picker],picker.offsetTop+picker.offsetHeight/2<h/2?"top":"bottom");
+  }
   if(creationOpen())measure([creationTools],"bottom");
   return {width:w,height:h,usableWidth,windowWidth:window.innerWidth,windowHeight:window.innerHeight,
     safeInsets:canvasSafeInsets(rect),occlusions};
@@ -3763,6 +3772,7 @@ function applyInkActions(actions:readonly InkAction[]){
 function refreshPath(){updateChrome();invalidate();}
 function beginPathMode(item?:VectorPath){
   if(reopening||textOverlay.active||editor.busy||ink.drawing||item&&(item!==editor.doc.objects[item.id]||editor.isLocked(item.id)))return;
+  stickers.dismiss();
   setInkMode(false);exitMind();setFlowMode();armText(false);editor.setTool("select");editor.select(item?.id);
   paths.start(item);setPanel(undefined);canvas.focus({preventScroll:true});refreshPath();
 }
@@ -3807,6 +3817,7 @@ function setInkMode(active:boolean){
   if(inkArmed===active||active&&(textOverlay.active||reopening))return;
   resetInspectorForCanvas();
   if(active){
+    stickers.dismiss();
     exitMind();setFlowMode();armText(false);nodeTap=undefined;editor.resetPointers();editor.setTool("select");editor.select();
     dismissArrange();canvas.focus({preventScroll:true});
   }
@@ -4446,7 +4457,7 @@ function suppressMiddleDefault(event:MouseEvent){if((inkArmed||ink.drawing)&&eve
 listen(canvas,"mousedown",suppressMiddleDefault);
 listen(canvas,"auxclick",suppressMiddleDefault);
 listen(canvas,"dblclick",event=>{
-  if(stickers.active)return;
+  if(stickers.armed)return;
   if(penCanvasPress||paths.mode||inkArmed||ink.drawing||multiSelect||editor.busy)return;
   if(timelineDialog.open||textOverlay.active||textArmed||mind.armed||(flow.mode&&flow.mode!=="connect")||flow.working||editor.tool==="hand")return;
   const b=canvas.getBoundingClientRect();
@@ -4778,10 +4789,10 @@ function openInteractions(palette=false,kind?:import("./interaction-ui.ts").Requ
       setWorkbenchLanguage=applyLanguage;
       setWorkbenchLanguage(language());
     }
-    if(palette)activateSelectionTool();
+    if(palette){stickers.dismiss();activateSelectionTool();}
     readRuntime=openWorkbench({editor,canvas,tables,ui,desktop,sharing:__DESKTOP_SHARING__,showGantt:openBoardGantt,
       workspaceMode:ui.mode,
-      ready:()=>!multiSelect&&!space&&!inkArmed&&!textArmed&&!mind.armed&&!paths.mode&&!flow.mode&&!tableTool&&!sectionArmed&&
+      ready:()=>!multiSelect&&!space&&!inkArmed&&!textArmed&&!stickers.armed&&!mind.armed&&!paths.mode&&!flow.mode&&!tableTool&&!sectionArmed&&
         !textOverlay.active&&!outlineEditor.active&&editor.tool==="select"&&!lockControlsBusy(),
       nativeFaces:ids=>{
         if(ids.size===nativeFaces.size&&Array.from(ids).every(id=>nativeFaces.has(id)))return;
@@ -5285,10 +5296,6 @@ function finishOutsideNote(event:Event){
   event.preventDefault();event.stopPropagation();return false;
 }
 listen(document,"pointerdown",event=>{
-  if(stickers.active&&event.target instanceof Element&&!(event.target===canvas&&stickers.armed)&&
-    !event.target.closest("[data-sticker-ui],#shape-palette,#tool-shapes,#canvas-controls,#undo,#redo")){
-    stickers.close();
-  }
   if(chartEditor.active&&event.target!==required("gantt-cell-editor")&&!chartEditor.finish()){
     event.preventDefault();event.stopImmediatePropagation();return;
   }
@@ -5760,10 +5767,11 @@ let panCode="";
 listen(document,"keydown",event=>{
   if(ui.printSource.read()||ui.shortcutDialog.read()||ui.latexDialog.read()||ui.dockDialog.read()||pngDialog.open||desktopFileCenter?.open||notesDialog.open)return;
   if(event.defaultPrevented||textOverlay.active||!arrangeMenu.hidden)return;
-  if(stickers.active&&!event.isComposing&&(event.key==="Escape"||event.target===canvas&&shortcuts().match(event)==="cancel")){
-    event.preventDefault();stickers.close();return;
-  }
   const onCanvas=event.target===canvas;
+  if(onCanvas&&stickers.visible&&!event.isComposing&&event.keyCode!==229&&
+    (event.key==="Escape"||shortcuts().match(event)==="cancel")&&!event.repeat&&stickers.cancel()){
+    event.preventDefault();return;
+  }
   if(onCanvas&&mind.pointer?.timeline){
     if(event.key==="Escape"||shortcuts().match(event)==="cancel")interruptCanvas(false);
     event.preventDefault();return;
@@ -6185,12 +6193,12 @@ for(const [key,,values] of connectionMenus)ui.on("connect-"+key,"change",event=>
   updateChrome();invalidate();
 });
 ui.on("tool-shapes","click",()=>{
-  setFlowMode(flow.shapeTool||lite()&&stickers.active?undefined:"process");
+  setFlowMode(flow.shapeTool?undefined:"process");
   canvas.focus({preventScroll:true});
 });
 for(const id of ["tool-stickers","shape-stickers"])ui.on(id,"click",()=>{
   hidePopup(tableOptions);
-  if(stickers.active){stickers.close();return;}
+  if(stickers.visible){stickers.close();return;}
   if(lockControlsBusy()||textOverlay.active)return;
   activateSelectionTool();stickers.show();
 });
@@ -6198,7 +6206,7 @@ for(const mode of shapeModes)ui.on("shape-"+mode,"click",()=>{
   setFlowMode(mode);canvas.focus({preventScroll:true});
 });
 function setFlowMode(mode?:FlowMode){
-  if(stickers.active){stickers.reset();textPointer=undefined;}
+  if(mode)stickers.dismiss();else stickers.setArmed();
   paths.cancel();
   if(mode){setInkMode(false);exitMind();armText(false);}
   flow.setMode(mode);
@@ -6420,7 +6428,7 @@ ui.on("tool-table","click",event=>{
 ui.on("tool-section","click",()=>{armText(!sectionArmed,"section");canvas.focus({preventScroll:true});});
 function armText(active:boolean,kind?:TableTool|"section"|CardKind){
   if(active&&lite()&&kind&&kind!=="sticky"){proHint();return;}
-  if(active)stickers.reset();
+  if(active)stickers.dismiss();
   if(active){paths.cancel();setInkMode(false);}
   if(active&&textOverlay.active)textOverlay.close();
   if(active){editor.cancel();flow.cancel(true);mind.reset();}
@@ -7046,6 +7054,7 @@ function refreshMind(){
 }
 function armMind(active:boolean){
   if(textOverlay.active)return;
+  if(active)stickers.dismiss();
   setInkMode(false);
   armText(false);setFlowMode();editor.cancel();editor.setTool("select");
   mind.armCreate(active);dismissCanvasPanel();refreshMind();
@@ -8216,6 +8225,7 @@ function adopt(project:ProjectPackage,saved:boolean,names:ProjectNames=project,d
   dismissArrange();
   timelineDialog.close();ganttDialog.close();chartEditor.cancel();ui.chartTask.set(undefined);
   root.querySelector<HTMLDialogElement>(".project-viewer[open]")?.close();
+  stickers.dismiss();
   applyInkActions(ink.interrupt(true));setInkMode(false);laser.clear();
   taskLinks.reset();dayEditor.reset();textOverlay.close();armText(false);setFlowMode();exitMind();animations.retain();animationDamage=undefined;imageCache.reset();
   filesOnCanvas.clear();
@@ -8354,7 +8364,7 @@ function removeNodePicture(id:Id){
   if(lockControlsBusy()||textOverlay.active||!pictureNode(id))return;
   if(clearFlowImage(editor,id))canvas.focus({preventScroll:true});
 }
-ui.on("tool-image","click",()=>{if(mind.armed)exitMind();setFlowMode();setInkMode(false);armText(false);openPicturePicker();});
+ui.on("tool-image","click",()=>{stickers.dismiss();if(mind.armed)exitMind();setFlowMode();setInkMode(false);armText(false);openPicturePicker();});
 listen(imagePicker,"cancel",()=>{picturePickerTarget=undefined;});
 ui.on("image-picker","change",()=>{
   const file=imagePicker.files?.[0],target=picturePickerTarget;imagePicker.value="";picturePickerTarget=undefined;
@@ -8386,7 +8396,8 @@ async function readPicture(file:File|Sticker,placement:PicturePlacement,generati
     if(!current()){if(result)releaseBitmap(result.handle);return;}
     if(result){
       imageCache.add(result.asset.id,result.handle);
-      if(sticker)void saveStickers({kind:"used",id:sticker.id}).catch(()=>showCanvasNotice(tr("无法保存最近使用的贴画")));
+      if(sticker)void saveStickers({kind:"used",id:sticker.id}).then(({recent})=>stickers.onRecent?.(recent))
+        .catch(()=>showCanvasNotice(tr("无法保存最近使用的贴画")));
       const message=sticker?tr("已放置贴画"):placement.kind==="standalone"?tr("图片已嵌入"):placement.kind==="node"?tr("节点图片已更新"):tr("已创建图片流程节点");
       savedHint=recovery?message:message+tr("，画板未保存");recovery?.flush();
     }
@@ -10051,7 +10062,7 @@ if(phoneView){
     if(dayEditor.active){dayEditor.finish(true,true);return true;}
     if(tableOptions.matches(openPopover)){hidePopup(tableOptions);return true;}
     if(creationOpen()){setCreationTools(false,true);return true;}
-    if(stickers.active){stickers.close();return true;}
+    if(stickers.cancel())return true;
     if(hasContact()){interruptCanvas(false);return true;}
     if(tableTool){activateSelectionTool();return true;}
     if(multiSelect){activateSelectionTool();return true;}
