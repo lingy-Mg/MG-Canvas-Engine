@@ -32,7 +32,7 @@
 /* The title doubles as a drag handle. Keep the list independently scrollable. */
 .mc-widget:has(>.mc-face[data-variant=todo]) .mc-grip{position:absolute;inset:0 auto 0 0;width:14px;margin:0;z-index:1}
 .mc-widget:has(>.mc-face[data-variant=todo]) .mc-grip::before{left:2px;opacity:0}
-.mc-widget:has(>.mc-face[data-variant=todo]):hover .mc-grip::before{opacity:.55}
+.mc-widget:has(>.mc-face[data-variant=todo]) .mc-grip:hover::before{opacity:.55}
 .mc-widget .mc-face[data-variant=todo]{
   --todo-rule:color-mix(in srgb,currentColor 11%,transparent);
   flex-direction:column;align-items:stretch;gap:0;height:100%;margin:0;padding:0;
@@ -47,6 +47,8 @@
 .mc-todo-empty{padding:12px 18px;min-height:0;overflow:hidden;opacity:.7}
 .mc-widget:is([data-state=readonly],[data-state=disabled]) .mc-todo-list{pointer-events:auto}
 .mc-todo-row{min-height:34px;align-items:flex-start;position:relative}
+.mc-layer .mc-todo-row:has(textarea:focus),.mc-todo-list .mc-todo-add{background:color-mix(in srgb,currentColor 5%,transparent)}
+.mc-todo-space{order:2;flex:1;min-height:0;cursor:text}
 .mc-todo-row label,.mc-face[data-variant=todo] :is(.mc-todo-row,.mc-todo-add) button,.mc-todo-grip{flex:0 0 32px;height:34px;display:grid;place-items:center;cursor:pointer}
 .mc-face[data-variant=todo] button.mc-todo-filter{margin-right:-6px;padding:6px;flex:none;gap:6px}
 .mc-todo-filter svg{opacity:.65}
@@ -64,7 +66,8 @@
   field-sizing:content;flex:1;height:auto;min-height:34px;padding:7px 4px;
   border:0;border-radius:5px;line-height:20px;background:transparent;overflow-wrap:anywhere
 }
-.mc-face[data-variant=todo] textarea:focus-visible{outline:0;background:color-mix(in srgb,currentColor 5%,transparent)}
+.mc-face[data-variant=todo] textarea:focus-visible{outline:0}
+.mc-face[data-variant=todo]>.mc-todo-add textarea:focus-visible{background:color-mix(in srgb,currentColor 5%,transparent)}
 .mc-todo-row:has(:checked) textarea:not(:focus){text-decoration:line-through;opacity:.56}
 .mc-face[data-variant=todo] button svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round}
 .mc-todo-add textarea{max-height:6em}
@@ -74,6 +77,8 @@
 .mc-todo-row :is(label,button,.mc-todo-grip){position:sticky;top:0}
 .mc-todo-row :is(button,.mc-todo-grip){opacity:.62}
 @media(hover:hover){
+  .mc-layer .mc-todo-row:hover:not(:focus-within,.mc-todo-moving){background:color-mix(in srgb,currentColor 3%,transparent)}
+  .mc-todo-row button:hover{color:var(--danger)}
   .mc-todo-row:not(:hover,:focus-within) button,.mc-todo-row:not(:hover,:focus-within,.mc-todo-moving) .mc-todo-grip{opacity:0;pointer-events:none}
 }
 .mc-todo-row :is(button,.mc-todo-grip):is(:hover,:focus-visible){opacity:1;background:var(--todo-rule)}

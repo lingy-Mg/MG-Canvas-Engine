@@ -11,7 +11,7 @@ export function bindTodoDrag(list:HTMLElement,rotation:number,move:(from:number,
     if(!grip||!start.isPrimary||start.button!==0)return;
     start.preventDefault();start.stopPropagation();
     if(held)return;
-    const rows=Array.from(list.children,(node,index)=>({row:node as HTMLElement,index})).filter(x=>!x.row.hidden);
+    const rows=Array.from(list.querySelectorAll<HTMLElement>(".mc-todo-row"),(row,index)=>({row,index})).filter(x=>!x.row.hidden);
     const from=rows.findIndex(x=>x.row.contains(grip));
     if(from<0||rows.length<2)return;
     const source=rows[from],id=start.pointerId,cos=Math.cos(rotation),sin=Math.sin(rotation);
@@ -33,7 +33,7 @@ export function bindTodoDrag(list:HTMLElement,rotation:number,move:(from:number,
       if(!scale||!h)return 0;
       const dx=point.clientX-rect.left-rect.width/2,dy=point.clientY-rect.top-rect.height/2;
       const y=h/2+(dy*cos-dx*sin)/scale;
-      const at=rows[0].row.offsetTop+list.scrollTop+Math.max(0,Math.min(h-1,y));
+      const at=list.scrollTop+Math.max(0,Math.min(h-1,y));
       let low=0,high=rows.length;
       while(low+1<high){
         const mid=(low+high)>>1;
