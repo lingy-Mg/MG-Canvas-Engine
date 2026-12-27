@@ -2,7 +2,7 @@
 
 [按现象定位源码与回归](AI-Development.md#按现象定位) · [工程版本速查](Project-Format.md#先辨认版本) · [AI 工具调用路径](AI-Development.md#修改-ai-工具和技能)
 
-[控件与联动操作手册](Interaction-Guide.md) · [完整设计提案](Interactions.md) · [引擎与性能基线](Interaction-Engine.md) · [对象自动避让设计提案](Collision-Design.md) · [打印预览与矢量分页](Printing-Design.md)
+[控件与联动操作手册](Interaction-Guide.md) · [完整设计提案](Interactions.md) · [引擎与性能基线](Interaction-Engine.md) · [对象自动避让设计提案](Collision-Design.md) · [打印预览与矢量分页](Printing-Design.md) · [基础图形与低保真原型提案](Basic-Shapes-Design.md)
 
 双击 HTML 可打开装入对应工程的离线编辑器。原生工程可直接导入画板，修改卡片文字、移动节点和调整连线。
 

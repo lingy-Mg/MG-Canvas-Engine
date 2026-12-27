@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>基础图形 · 图个明白交互草图</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;height:100dvh;display:flex;flex-direction:column;color:#292723;background:#f5f5f6;
+  font:14px/1.5 system-ui,"Microsoft YaHei",sans-serif;user-select:none}
+header,nav,button{display:flex;align-items:center;gap:6px}
+header{background:white;padding:10px 18px;border-bottom:1px solid #e2dfdc}
+h1{font-size:16px;margin:0 4px}
+small{color:#69645f}
+button{font:inherit;justify-content:center;background:transparent;border:0;color:inherit;
+  padding:8px 12px;min-height:40px;cursor:pointer;border-radius:9px}
+button:hover{background:#efeeec}
+button:focus-visible{outline:2px solid #b54200}
+button:disabled{color:#999;cursor:default;background:none}
+button[aria-pressed=true]{background:#ff6000;color:#171614;font-weight:600;box-shadow:inset 0 0 0 1px #b54200}
+#undo{margin-left:auto}
+main{flex:1;min-height:0;display:flex;flex-direction:column;align-items:center;
+  background:radial-gradient(#d3d3d8 .9px,transparent 1px) center/22px 22px}
+#board{display:block;width:100%;flex:1;min-height:0;touch-action:none}
+#board g{cursor:move}
+#board.draw,#board.draw g{cursor:crosshair}
+#hint{color:#4c4844;background:#f5f5f6;padding:3px 8px;font-size:13px;margin:6px 0 10px;text-align:center}
+nav{background:white;padding:6px;border-radius:17px;margin:0 0 max(20px,env(safe-area-inset-bottom));
+  border:1px solid #e2dfdc;box-shadow:0 4px 16px #2c241815,0 1px 3px #2c241812}
+nav button{flex-direction:column;width:65px;gap:3px;font-size:13px}
+nav svg{width:23px;height:23px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linejoin:round;stroke-linecap:round}
+@media(max-width:540px){
+  header{padding:6px 8px;gap:2px}header button{padding:6px 9px;min-height:44px}
+  small{display:none}nav{width:calc(100% - 12px);gap:0;padding:4px;margin-bottom:10px}
+  nav button{flex:1;padding:7px 0}#hint{font-size:12px}
+}
+@media(max-width:540px) and (min-height:481px){
+  nav{display:grid;grid-template-columns:repeat(4,1fr);gap:4px}
+  nav button{width:100%;min-height:44px}
+  nav button:first-child{grid-row:span 2}
+}
+@media(max-height:480px){#hint{display:none}nav{margin-bottom:4px}nav button{width:auto;min-height:44px}}
+@media(max-height:480px) and (min-width:650px){nav button{flex-direction:row}}
+</style>
+<header>
+  <svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true">
+    <rect width="28" height="28" rx="8" fill="#ff6000"/>
+    <circle cx="9" cy="10" r="2"/><circle cx="19" cy="10" r="2"/>
+    <path d="M7 16 Q14 26 21 16" stroke="#171614" stroke-width="2" fill="none"/>
+    <circle cx="21" cy="16" r="2.5" fill="white"/>
+  </svg>
+  <h1>基础图形</h1><small>交互草图 · 仅供试画</small>
+  <button id="undo" disabled>撤销</button><button id="empty">清空</button><button id="example">载入示例</button>
+</header>
+<main>
+  <svg id="board" aria-label="试画区" xmlns="http://www.w3.org/2000/svg"></svg>
+  <div id="hint" role="status"></div>
+  <nav aria-label="基础图形"></nav>
+</main>
+<script>
+const board=document.querySelector("#board"),nav=document.querySelector("nav"),undo=document.querySelector("#undo");
+const tools=[
+  ["选择",'<path d="M5 3L20 14L13 15L9 21Z"/>'],
+  ["矩形",'<rect x="3" y="5" width="18" height="14"/>',164,88],
+  ["圆形",'<circle cx="12" cy="12" r="9"/>',72,72],
+  ["三角形",'<path d="M12 3L22 20H2Z"/>',80,72],
+  ["胶囊",'<rect x="2" y="7" width="20" height="10" rx="5"/>',132,44],
+  ["直线",'<path d="M4 20L20 4"/>'],
+  ["虚线",'<path d="M4 20L20 4" stroke-dasharray="4 5"/>']
+];
+// A podcast card composed of independent, movable objects.
+const sample=[
+  {k:1,x:60,y:55,w:520,h:290},
+  {k:2,x:94,y:88,w:58,h:58},
+  {k:0,x:170,y:108,label:"城市漫游",size:22},
+  {k:0,x:170,y:136,label:"第 07 期   /   沿着河岸散步",size:15},
+  {k:4,x:446,y:96,w:100,h:42,label:"＋ 关注"},
+  {k:6,x:94,y:174,w:452,h:0},
+  {k:2,x:94,y:208,w:68,h:68},
+  {k:3,x:119,y:227,w:24,h:30,right:true},
+  {k:5,x:192,y:242,w:354,h:0},
+  {k:2,x:305,y:235,w:14,h:14,accent:true},
+  {k:0,x:192,y:273,label:"08:12",size:14},
+  {k:0,x:509,y:273,label:"24:36",size:14},
+  {k:5,x:94,y:309,w:452,h:0}
+];
+let items=sample,tool=0,drag=null,start=null,selected=-1,lastTap=null;
+const past=[];
+function node(parent,tag,attrs){
+  const el=document.createElementNS(board.namespaceURI,tag);
+  for(const [key,value] of Object.entries(attrs))el.setAttribute(key,value);
+  parent.append(el);
+  return el;
+}
+function paint({k,x,y,w,h,label,size,right,accent},i){
+  const g=node(board,"g",{"data-index":i,fill:accent?"#ff6000":"white",
+    stroke:i===selected||i<0?"#b54200":"#363431","stroke-width":2,"stroke-linejoin":"round"});
+  if(k===1||k===4)node(g,"rect",{x,y,width:w,height:h,rx:k===4?Math.min(w,h)/2:0});
+  if(k===2)node(g,"circle",{cx:x+w/2,cy:y+h/2,r:w/2});
+  if(k===3)node(g,"polygon",{points:right?[x,y,x+w,y+h/2,x,y+h]:[x+w/2,y,x+w,y+h,x,y+h]});
+  if(k>=5){
+    const ends={x1:x,y1:y,x2:x+w,y2:y+h};
+    node(g,"line",{...ends,stroke:"transparent","stroke-width":14});
+    node(g,"line",{...ends,"stroke-dasharray":k===6?"8 7":"none"});
+  }
+  if(label)node(g,"text",{x:k?x+w/2:x,y:k?y+h/2:y,stroke:"none",fill:i===selected?"#b54200":"#363431",
+    "font-size":size||17,"font-weight":size===22?650:450,"text-anchor":k?"middle":"start",
+    "dominant-baseline":"central"}).textContent=label;
+}
+function render(){
+  board.replaceChildren();
+  items.forEach((item,i)=>paint(drag?.index===i?drag.preview:item,i));
+  if(drag?.index===-1&&drag.preview)paint(drag.preview,-1);
+  undo.disabled=!past.length;
+  document.querySelector("#hint").textContent=start?"点一下终点，按 Esc 取消":
+    tool>=5?"拖出线段，或依次点两端 · 不吸附对象":tool?"单击放置，拖动定尺寸 · Esc 取消":
+    "选工具试画，拖动可移动对象 · 双击图形改文字";
+}
+function choose(k,index=-1){
+  tool=k;drag=start=lastTap=null;selected=index;
+  board.classList.toggle("draw",k!==0);
+  [...nav.children].forEach((el,i)=>el.setAttribute("aria-pressed",i===k));
+  render();
+}
+tools.forEach(([name,icon],i)=>{
+  const button=document.createElement("button");
+  button.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true">'+icon+'</svg>'+name;
+  button.onclick=()=>choose(i);
+  nav.append(button);
+});
+function commit(next,index=-1){
+  past.push(items);items=next;choose(0,index);
+}
+function position(e){
+  return new DOMPoint(e.clientX,e.clientY).matrixTransform(board.getScreenCTM().inverse());
+}
+function preview(e){
+  const p=position(e),{origin,index}=drag;
+  let w=p.x-origin.x,h=p.y-origin.y;
+  const click=Math.hypot(w,h)*board.getScreenCTM().a<5;
+  if(index>=0){
+    const item=items[index];
+    return click?item:{...item,x:item.x+w,y:item.y+h};
+  }
+  if(tool>=5)return click?null:{k:tool,x:origin.x,y:origin.y,w,h};
+  if(click){
+    const [,,width,height]=tools[tool];
+    return {k:tool,x:p.x-width/2,y:p.y-height/2,w:width,h:height};
+  }
+  const side=Math.max(8,Math.abs(w),Math.abs(h));
+  const width=tool===2?side:Math.max(8,Math.abs(w)),height=tool===2?side:Math.max(8,Math.abs(h));
+  return {k:tool,x:origin.x-(w<0?width:0),y:origin.y-(h<0?height:0),w:width,h:height};
+}
+board.onpointerdown=e=>{
+  if(drag||e.button!==0)return;
+  selected=tool?-1:Number(e.target.closest("g")?.dataset.index??-1);
+  if(!tool&&selected<0){lastTap=null;render();return;}
+  board.setPointerCapture(e.pointerId);
+  drag={id:e.pointerId,index:selected,origin:start||position(e)};
+  drag.preview=preview(e);render();
+};
+board.onpointermove=e=>{
+  if(drag?.id===e.pointerId){drag.preview=preview(e);render();}
+};
+board.onpointerup=e=>{
+  if(drag?.id!==e.pointerId)return;
+  const next=preview(e),{index,origin}=drag;
+  drag=null;
+  if(!next){start=origin;render();}
+  else if(index<0)commit([...items,next],items.length);
+  else if(next!==items[index])commit(items.with(index,next),index);
+  else{
+    render();
+    // Repainting replaces SVG targets, so pair taps by object and screen position.
+    const previous=lastTap;
+    lastTap={index,x:e.clientX,y:e.clientY,time:e.timeStamp};
+    if(previous?.index===index&&e.timeStamp-previous.time<450&&
+      Math.hypot(previous.x-e.clientX,previous.y-e.clientY)<10){
+      lastTap=null;editLabel();
+    }
+  }
+};
+board.onpointercancel=()=>choose(0);
+function editLabel(){
+  const item=items[selected];
+  if(!item||item.k>=5)return;
+  const label=prompt("编辑文字",item.label||"");
+  if(label!==null&&label!==(item.label||""))commit(items.with(selected,{...item,label}),selected);
+}
+undo.onclick=()=>{if(past.length){items=past.pop();choose(0);}};
+document.querySelector("#empty").onclick=()=>commit([]);
+document.querySelector("#example").onclick=()=>commit(sample);
+document.onkeydown=e=>{
+  if(e.key==="Escape")choose(0);
+  if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="z"){e.preventDefault();undo.click();}
+  if(selected>=0&&(e.key==="Delete"||e.key==="Backspace"))commit(items.filter((_,i)=>i!==selected));
+};
+new ResizeObserver(()=>{
+  const scale=Math.min(1.2,board.clientWidth/640,board.clientHeight/400);
+  if(!scale)return;
+  const w=board.clientWidth/scale,h=board.clientHeight/scale;
+  board.setAttribute("viewBox",[320-w/2,200-h/2,w,h].join(" "));
+}).observe(board);
+choose(0);
+</script>
+</html>
