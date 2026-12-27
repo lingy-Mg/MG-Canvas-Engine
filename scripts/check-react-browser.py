@@ -5855,11 +5855,32 @@ def verify_new_desktop_project(main, invoke):
 def verify_macos_frontend(context, url):
     context.add_init_script("""{
       Object.defineProperty(navigator, 'platform', {value: 'MacIntel'});
+      Object.defineProperty(navigator, 'userAgentData', {value: {platform: 'macOS'}});
       window.isTauri = true;
+      const settings={openMode:"reuseWindow",startup:"blank",prewarm:false,startAtLogin:false,
+        thumbnails:false,fileDisplayInstalled:true,watchExternalChanges:true,blankStart:false};
+      const fileId="mac-board", fileName="中文 画板 #1.mgcanvas";
       window.macRead={text:"原生剪贴板"};
       window.__TAURI_INTERNALS__ = {
         metadata: {currentWindow: {label: 'project-macos-qa'}},
         async invoke(command,body,options) {
+          if(command==="desktop_next")return new Promise(()=>{});
+          if(command==="desktop_project_settings"){
+            if(body.menu)return null;
+            if(body.change)settings[body.change.key]=body.change.value;
+            if(!settings.prewarm)settings.startAtLogin=false;
+            return {...settings};
+          }
+          if(command==="desktop_placement")return {bounds:{x:20,y:30,width:980,height:720,maximized:false}};
+          if(command==="desktop_open_project"){
+            if(body.pending||body.release)return null;
+            return {fileId,fileName,hasData:true};
+          }
+          if(command==="desktop_project_data"&&body.fileId===fileId)return Uint8Array.fromBase64(window.macSource).buffer;
+          if(command==="desktop_bind_project"){window.macBound=body.fileId;return;}
+          if(command==="desktop_project_update")return {kind:"current"};
+          if(command==="desktop_checkpoint")return {warning:null,checkpoint:"mac-checkpoint"};
+          if(command==="desktop_drafts")return [];
           if(command==="macos_clipboard"){
             if(!(body instanceof ArrayBuffer))return macRead;
             const parts=window.macParts={}, bytes=new Uint8Array(body);
@@ -5873,6 +5894,7 @@ def verify_macos_frontend(context, url):
           if(command==="macos_export"){
             window.macFile=JSON.parse(options.headers["x-mgcanvas-name"]);
             window.macSize=body.byteLength;
+            window.macExport=new Uint8Array(body).toBase64();
             return macFile;
           }
           throw Error(command);
@@ -5886,15 +5908,30 @@ def verify_macos_frontend(context, url):
     expect(page.locator("#project-title")).to_have_text("未命名")
     native_menu(page, "desktop-settings-open")
     expect(page.locator("#desktop-settings")).to_be_visible()
-    expect(page.locator("#desktop-save-settings")).to_be_hidden()
+    settings = page.locator("#desktop-settings")
+    expect(settings.get_by_role("button", name="保存与恢复")).to_be_visible()
+    settings.get_by_role("button", name="工程与启动").click()
+    expect(settings.locator(".file-icons")).to_have_count(0)
+    resident = settings.get_by_role("switch", name="后台预热")
+    login = settings.get_by_role("switch", name="登录时自动预热")
+    expect(login).to_be_disabled()
+    resident.click()
+    expect(login).to_be_enabled()
+    login.click()
+    expect(login).to_be_checked()
+    resident.click()
+    expect(login).not_to_be_checked()
+    expect(login).to_be_disabled()
+    thumbnails = settings.get_by_role("switch", name="显示画板缩略图")
+    expect(thumbnails).not_to_be_checked()
+    thumbnails.click()
+    expect(thumbnails).to_be_checked()
     page.keyboard.press("Escape")
+    # The native panel returns a file ID. The editor fetches the bytes separately.
+    page.evaluate("encoded => window.macSource = encoded", base64.b64encode(FIXTURE.read_bytes()).decode())
     native_menu(page, "open-project")
-    picker = page.get_by_role("dialog", name="打开工程")
-    expect(picker).to_be_visible()
-    with page.expect_file_chooser() as chosen:
-        picker.get_by_role("button", name="选择文件…").click()
-    chosen.value.set_files(FIXTURE)
-    expect(picker).to_be_hidden()
+    page.wait_for_function("() => window.macBound === 'mac-board'")
+    expect(page.locator("button.desktop-file-name")).to_have_text("中文 画板 #1")
     expect(page.locator("#status")).to_contain_text("项目已打开")
     canvas = page.locator("#canvas")
     canvas.press("Meta+v")
@@ -5917,6 +5954,9 @@ def verify_macos_frontend(context, url):
     native_menu(page, "project-export")
     page.wait_for_function("() => window.macSize>0")
     assert page.evaluate("macFile.endsWith('.mgcanvas')")
+    with zipfile.ZipFile(BytesIO(base64.b64decode(page.evaluate("macExport")))) as board:
+        assert board.comment.startswith(b"MGCANVAS-PNG/1:")
+        assert max(png_size(base64.b64decode(board.comment[15:], validate=True))) <= 256
     assert not errors, errors
 
 
@@ -6058,7 +6098,7 @@ def desktop_route():
 def verify_desktop(browser):
     verify_windows_node_editing(browser)
     request, url = desktop_route()
-    with browser.new_context() as context:
+    with browser.new_context(locale="zh-CN") as context:
         context.route("**/*", request)
         install_windows_bridge(context)
         verify_startup_media(context, url, file_view=True)
