@@ -93,8 +93,12 @@ def check(board, desktop):
             (OUT / "Organic-Review.mgcanvas").write_bytes(export("mgcanvas"))
         board.label("有机化学")
         button("list").click()
-        page.locator('[data-menu-key^="mind-summary-open-"]').click()
+        page.locator('#mind-summary-directory [data-summary-id]').click()
         expect(button("sources")).to_be_visible()
+        expect(button("frame")).to_contain_text("返回原视图")
+        button("frame").click()
+        expect(button("frame")).to_contain_text("查看范围")
+        board.frame()
         board.key("Escape")
         board.label("考前易错点")
         button("sources").click()
@@ -211,6 +215,64 @@ def check(board, desktop):
         page.keyboard.insert_text("反应机理")
         field.press("Enter")
         assert summary()["text"].splitlines() == ["常见考点", "反应机理"]
+
+        data = fixture()
+        data["document"]["schemaVersion"] = 15
+        target = data["document"]["objects"]["map"]
+        target["layout"] = "balanced"
+        target["topics"]["breaking"]["side"] = "left"
+        target["topics"]["reaction"]["side"] = "right"
+        target["topics"]["reaction"]["collapsed"] = True
+        target["summaries"] = [
+            dict(id="cross", text="跨侧复习", topicIds=["b", "d"]),
+            dict(id="first", text="断键对比", topicIds=["a", "b"]),
+            dict(id="second", text="反应条件", topicIds=["c", "d", "e", "f"]),
+            dict(id="repair", text="待整理题目", topicIds=["a"]),
+        ]
+        page.evaluate("window.paintedLabels={}")
+        board.open(data)
+        board.label("异裂")
+        button("list").click()
+        directory = page.locator("#mind-summary-directory")
+        rows = directory.locator("[data-summary-id]")
+        search = directory.get_by_role("searchbox")
+        expect(rows).to_have_count(4)
+        expect(directory.locator('[data-summary-id="second"]')).to_contain_text("折叠 4 项")
+        shot("directory")
+        directory.get_by_role("button", name="本主题 2").click()
+        expect(rows).to_have_count(2)
+        directory.get_by_role("button", name="待补 1", exact=True).click()
+        expect(rows).to_have_count(1)
+        expect(rows).to_contain_text("待整理题目")
+        directory.get_by_role("button", name="全部 4").click()
+        search.fill("水解")
+        expect(rows).to_have_count(1)
+        expect(rows).to_contain_text("水解反应")
+        search.press("Enter")
+        expect(button("frame")).to_contain_text("返回原视图")
+        assert mind() == target
+        button("list").click()
+        directory.get_by_role("button", name="已隐藏 1", exact=True).click()
+        rows.click()
+        expect(button("hidden")).to_contain_text("跨侧复习")
+        board.key("F2")
+        expect(field).to_be_focused()
+        field.fill("换侧后继续复习")
+        field.press("Enter")
+        assert summary() == dict(id="cross", text="换侧后继续复习", topicIds=["b", "d"])
+        expect(button("frame")).to_contain_text("返回原视图")
+        button("sources").click()
+        button("count").click()
+        picker.locator('[data-summary-topic="d"]').click()
+        picker.locator('[data-summary-topic="a"]').click()
+        picker.get_by_role("button", name="完成").click()
+        expect(button("hidden")).not_to_be_visible()
+        assert set(summary()["topicIds"]) == {"a", "b"}
+        expect(button("frame")).to_contain_text("返回原视图")
+        button("frame").click()
+        expect(button("frame")).to_contain_text("查看范围")
+        board.key("Control+z")
+        assert set(summary()["topicIds"]) == {"b", "d"}
     except Exception:
         shot("failed")
         raise

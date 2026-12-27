@@ -12,7 +12,7 @@ import {drawingThemes} from "../renderers/drawing-theme.ts";
 import {renderBoardHtml} from "../app/html-export.ts";
 import {encodeBoardMarkdown} from "../platform/board-markdown.ts";
 import {canvasClipboardContents} from "../platform/canvas-clipboard.ts";
-import {markdownOutline,mindMapMarkdown} from "../features/mindmap-markdown.ts";
+import {markdownOutline,mindMapMarkdown,mindMapMarkdownRows} from "../features/mindmap-markdown.ts";
 import {captureClipboard} from "../features/clipboard.ts";
 import {AssetVault} from "../features/image-assets.ts";
 import {mindViewportBoard} from "./fixtures/mind-viewport.ts";
@@ -110,4 +110,28 @@ test("Markdown groups summaries as quotations and limits clipboard paths to expl
   const {text}=canvasClipboardContents(fragment);
   assert(text.includes("复习要点")&&text.includes("异裂、消除"));
   assert(!text.includes("加成")&&!text.includes("断键"));
+});
+
+test("Markdown disambiguates repeated source and ancestor names within the exported range",t=>{
+  const diagram:MindMap={...map,topics:{...map.topics,
+    bond:topic("bond","反应",["cleave"]),cleave:topic("cleave","消除"),add:topic("add","消除")},
+    summaries:[{...summary,topicIds:["eliminate","cleave"]},{id:"local",text:"对照",topicIds:["add","eliminate"]}]};
+  const full=mindMapMarkdown(diagram);
+  assert(full.includes("化学 › 反应（同名 2） › 消除（同名 2）、化学 › 反应（同名 1） › 消除"));
+  assert.deepEqual(markdownOutline(full),markdownOutline(mindMapMarkdown({...diagram,summaries:undefined})));
+  const branch=mindMapMarkdown(diagram,"reaction");
+  assert(branch.includes("反应 › 消除（同名 1）、反应 › 消除（同名 2）"));
+  assert(!branch.includes("反应（")&&!branch.includes(summary.text)&&!branch.includes("化学"));
+  assert(![...mindMapMarkdownRows(diagram,"root",1)].join("").includes("概要"));
+  const identified=[...mindMapMarkdownRows(diagram,"root",Infinity,true)].join("");
+  assert(identified.includes("消除 [eliminate]")&&!identified.includes("同名"));
+  const board=encodeBoardMarkdown(doc(diagram),"笔记");
+  assert(board.includes("消除（主题 5）")&&!board.includes("同名"));
+  Object.defineProperty(globalThis,"document",{configurable:true,value:{createElement:()=>({setAttribute(){},append(){}})}});
+  t.after(()=>{Reflect.deleteProperty(globalThis,"document");});
+  const fragment=captureClipboard(doc(diagram),["map"],new AssetVault(),undefined,new Map([["map",new Set(summary.topicIds)]]));
+  assert(fragment);
+  const {text}=canvasClipboardContents(fragment);
+  assert(text.includes("消除（同名 2）、消除（同名 1）"));
+  assert(!text.includes("对照")&&!text.includes("反应")&&!text.includes("同名 3"));
 });

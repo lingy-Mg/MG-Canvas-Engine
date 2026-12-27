@@ -881,7 +881,7 @@ const summaries:MindSummaryEditor=new MindSummaryEditor(editor,ui,canvas,textOve
   ready:()=>!lockControlsBusy()&&!flow.working&&!closingDesktop&&!outlineEditor.active,
   prepare:()=>{multiSelect=false;mind.reset();formatBar.close();resetInspectorForCanvas();},
   refresh:()=>{updateChrome();placeOverlay();invalidate();},invalidate,notice:showCanvasNotice,
-  dismiss:()=>dismissArrange(true),showList:items=>showArrange(required("mind-summary-list"),items,tr("脑图概要")),
+  dismiss:()=>dismissArrange(true),frame:bounds=>{zoomMotion.cancel();editor.setCamera(fitCanvas([],canvasViewport(true),bounds));},
   copy:text=>writePlainClipboard(text),endFocus:endNodeFocus,
   reveal:(box,size)=>{if((!size||!focusNode(box,size))&&!android)keepTopicVisible(box);},
 });
@@ -2246,7 +2246,7 @@ function updateChrome() {
   const grid=scope?.layout==="grid"&&(!desktop||!focused||scope.rootId===focused.topicId&&scope.rootId!==map?.rootId);
   const timeline=scope?.layout==="timeline";
   const summaryTools=summaries.tools(editor.tool==="select"&&!mind.armed&&!inkArmed&&!textArmed&&!paths.mode&&!stickers.armed&&
-    !flow.mode&&!textOverlay.active&&!reopening&&!outlineEditor.active&&!taskLinks.pick.active);
+    !flow.mode&&!textOverlay.active&&!reopening&&!outlineEditor.active&&!taskLinks.pick.active,focused);
   const mindDock=editor.tool==="select"&&!inkArmed&&!textArmed&&!paths.mode&&!stickers.armed&&(!flow.mode||flow.mode==="connect")&&
     (mindSelection&&!selectionToolsPaused&&(!desktop||mind.active||grid||lite()&&formatBar.hasTools)||mind.armed);
   ui.patch("mind-tools",{hidden:!mindDock&&!summaryTools});

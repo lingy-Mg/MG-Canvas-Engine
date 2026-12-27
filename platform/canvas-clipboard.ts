@@ -3,7 +3,7 @@ import type {ClipboardFragment} from "../features/clipboard.ts";
 import {walkTopics} from "../core/topic-tree.ts";
 import type {TopicOutlineRow} from "../features/mindmap.ts";
 import {MindMapOutline} from "../features/mindmap-outline.ts";
-import {mindMapMarkdown,summaryMarkdownLine,summaryTopicPaths} from "../features/mindmap-markdown.ts";
+import {mindMapMarkdown,splitSummaryPaths,summaryMarkdownLine} from "../features/mindmap-markdown.ts";
 import {encodeBoardMarkdown} from "./board-markdown.ts";
 import {MAX_IMAGE_BYTES,inspectImage} from "../features/image-assets.ts";
 import {decodeBase64,MAX_PROJECT_CHARS} from "./project.ts";
@@ -24,7 +24,7 @@ function canvasClipboardText({document:doc,splitSummaries}:ClipboardFragment):st
     ?items.map(map=>mindMapMarkdown(map)).join("\n"):encodeBoardMarkdown(doc,"所选对象");
   if(!splitSummaries)return text;
   // Cross-branch clipboard ranges become separate trees. Name only the copied paths.
-  const paths=new Map(items.filter(item=>item.kind==="mindmap").map(map=>[map.id,summaryTopicPaths(map)]));
+  const paths=splitSummaryPaths(items.filter(item=>item.kind==="mindmap"));
   return text+splitSummaries.map(({summary,owners},index)=>summaryMarkdownLine(summary.text,
     summary.topicIds.map((id,i)=>paths.get(owners[i])!(id)!),index===0)).join("");
 }

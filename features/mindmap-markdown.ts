@@ -79,14 +79,42 @@ export function escapeMarkdownLine(text:string){
 
 const inline=(text:string)=>normalizeBreaks(text).trim().split("\n").map(line=>escapeMarkdownLine(line.trim())).join("<br>");
 
-export function summaryTopicPaths(map:MindMap,rootId=map.rootId,maxDepth=Infinity,includeIds=false,labels?:ReadonlyMap<Id,string>){
-  const parents=new Map<Id,Id|null>();
+// Only name collisions among exported siblings need a qualifier. Never count
+// siblings of an exported root that were left out of the selection.
+function duplicateSuffixes(rows:readonly {id:Id;text:string}[]){
+  const first=new Map<string,Id>(),counts=new Map<string,number>(),suffixes=new Map<Id,string>();
+  for(const {id,text} of rows){
+    const name=inline(text).replace(/[ \t]+/g," ")||"未命名",prior=first.get(name);
+    if(prior===undefined){first.set(name,id);continue;}
+    const n=(counts.get(name)??1)+1;
+    if(n===2)suffixes.set(prior,"（同名 1）");
+    counts.set(name,n);suffixes.set(id,"（同名 "+n+"）");
+  }
+  return suffixes;
+}
+
+export function splitSummaryPaths(trees:readonly MindMap[]){
+  const roots=duplicateSuffixes(trees.map(tree=>({id:tree.id,text:tree.topics[tree.rootId].text})));
+  return new Map(trees.map(tree=>[tree.id,summaryTopicPaths(tree,tree.rootId,Infinity,false,undefined,roots.get(tree.id))]));
+}
+
+export function summaryTopicPaths(map:MindMap,rootId=map.rootId,maxDepth=Infinity,includeIds=false,labels?:ReadonlyMap<Id,string>,rootSuffix=""){
+  const parents=new Map<Id,Id|null>(),siblings=new Map<Id,Map<Id,string>>();
   for(const {topic,parentId,depth} of walkTopics({...map,rootId}))if(depth<=maxDepth)parents.set(topic.id,parentId);
+  function suffix(key:Id){
+    if(labels||includeIds)return "";
+    const parent=parents.get(key);
+    if(!parent)return rootSuffix;
+    const ids=map.topics[parent].childIds;
+    if(ids.length<2)return "";
+    if(!siblings.has(parent))siblings.set(parent,duplicateSuffixes(ids.map(id=>map.topics[id])));
+    return siblings.get(parent)!.get(key)??"";
+  }
   return (id:Id)=>{
     if(!parents.has(id))return;
     const names:string[]=[];
     for(let key:Id|null=id;key!==null;key=parents.get(key)!)
-      names.push(inline(labels?.get(key)??map.topics[key].text)||"未命名");
+      names.push((inline(labels?.get(key)??map.topics[key].text)||"未命名")+suffix(key));
     return names.reverse().join(" › ")+(includeIds?" ["+id+"]":"");
   };
 }

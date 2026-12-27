@@ -1,26 +1,30 @@
 import {isDirectionalMindLayout,type Id,type MindMap,type MindSummary} from "../core/document.ts";
-import type {Box,Point} from "../core/geometry.ts";
+import type {Box,Camera,Point,Rect} from "../core/geometry.ts";
 import {screenToWorld} from "../core/geometry.ts";
 import {allocateId} from "../core/id.ts";
 import {getMap,revealTopicPath,visibleTopic,type TopicRef} from "../features/mindmap.ts";
 import {mapLocalPoint,topicWorldBox} from "../features/mindmap-layout.ts";
 import {putMindSummary,removeMindSummary} from "../features/mindmap-summary.ts";
 import type {SummaryDecor} from "../renderers/canvas2d/mindmap-summary.ts";
-import {hitSummaryLayouts,layoutMindSummaries,summarySide,type SummaryHit} from "../scene/mindmap-summary.ts";
+import {hitSummaryLayouts,layoutMindSummaries,measureSummary,summarySide,type SummaryHit} from "../scene/mindmap-summary.ts";
 import {summaryColors} from "../scene/mindmap-summary-paint.ts";
 import type {EditorSession} from "../session/editor.ts";
 import {tr} from "./i18n.ts";
+import {summaryViewBounds} from "./mind-summary-directory.ts";
 import type {MenuEntry,WorkspaceUI} from "./react/workspace-ui.ts";
 import type {TextOverlay} from "./text-editor.ts";
 
 type Host={
   ready:()=>boolean;prepare:()=>void;refresh:()=>void;invalidate:()=>void;
   notice:(message:string)=>void;copy:(text:string)=>Promise<void>|void;
-  showList:(items:MenuEntry[])=>void;dismiss:()=>void;
+  frame:(area:Rect)=>void;dismiss:()=>void;
   reveal:(box:Box,fontSize?:number)=>void;endFocus:()=>void;
 };
 type Selection={map:MindMap;summary:MindSummary;generation:symbol};
 type Drag={id:number;type:string;start:Point;current:Point;offset:number};
+export type SummaryDirectoryView=Readonly<{
+  map:MindMap;topicId?:Id;currentId?:Id;focusCanvas:()=>void;choose:(summary:MindSummary)=>void;
+}>;
 export type SourcePickerView=Readonly<{
   map:MindMap;ids:readonly Id[];error?:string;
   toggle:(id:Id)=>string|undefined;finish:()=>void;focusCanvas:()=>void;history:(redo:boolean)=>void;
@@ -43,11 +47,12 @@ export class MindSummaryEditor {
   private past:(readonly Id[])[]=[];
   private future:(readonly Id[])[]=[];
   private toolsVisible=false;
+  private previousView?:Camera;
   private lastTouch?:{id:Id;time:number};
   constructor(private editor:EditorSession,private ui:WorkspaceUI,private canvas:HTMLCanvasElement,
     private overlay:TextOverlay,private host:Host){
     ui.on("mind-summary-add","click",()=>this.create());
-    ui.on("mind-summary-list","click",()=>this.list());
+    ui.on("mind-summary-frame","click",()=>this.frame());
     ui.on("mind-summary-sources","click",()=>this.editSources());
     ui.on("mind-summary-apply","click",()=>this.applySources());
     ui.on("mind-summary-close","click",()=>this.cancel());
@@ -99,23 +104,38 @@ export class MindSummaryEditor {
     return {map,summary,mode,layout};
   }
   private focus(){this.canvas.focus({preventScroll:true});}
-  private select(s:Selection,reveal=false){
+  private frame(restore=true){
+    const s=this.selection,layout=this.draft?.layout;
+    if(!s||!this.current(s)||this.picking||!this.host.ready())return;
+    if(restore&&this.previousView){
+      const previous=this.previousView;
+      this.previousView=undefined;
+      this.editor.setCamera(previous);
+    }else if(layout){
+      this.previousView??=this.editor.camera;
+      this.host.frame(summaryViewBounds(s.map,layout));
+    }
+    this.host.refresh();this.focus();
+  }
+  private select(s:Selection,reveal=false,previous=this.previousView){
     if(!this.current(s))return;
     this.endPicking();
     this.host.prepare();
     this.editor.selectObjects([]);
     this.selection=s;
+    this.previousView=previous;
     this.hover=undefined;
     this.draft=this.paint(s,"selected");
+    this.host.refresh();this.focus();
     if(reveal){
-      if(this.draft.layout)this.host.reveal(topicWorldBox(s.map,this.draft.layout.box));
+      if(this.draft.layout)this.frame(false);
       else this.host.notice(tr("当前布局隐藏了概要连线"));
     }
-    this.host.refresh();this.focus();
   }
   clear(){
     if(!this.selection&&!this.hover)return;
     this.selection=undefined;this.draft=undefined;this.hover=undefined;this.drag=undefined;
+    this.previousView=undefined;
     this.endPicking();
     this.host.invalidate();
   }
@@ -132,19 +152,30 @@ export class MindSummaryEditor {
     this.clear();
     if(writing&&this.overlay.id===s.summary.id)this.overlay.close();
   }
-  tools(enabled:boolean){
+  tools(enabled:boolean,focused?:TopicRef){
     this.sync(enabled);
     const s=this.selection,show=enabled&&s&&this.draft?.mode!=="text";
-    const add=enabled&&!s&&this.hasRange(),map=enabled&&!s&&!add?this.selectedMap():undefined;
-    const list=map?.summaries?.length??0,pick=!!show&&this.picking,edit=!!show&&!pick;
+    const pick=!!show&&this.picking,edit=!!show&&!pick;
+    const add=enabled&&!s&&this.hasRange(),map=edit?s?.map:enabled&&!s&&!add?this.selectedMap():undefined;
+    const list=map?.summaries?.length??0;
     const active=!!(add||list||show);
     if(!active&&!this.toolsVisible)return false;
     this.toolsVisible=active;
     const ids=pick?this.draft?.summary.topicIds:undefined,count=ids?.length??0;
-    const available={add,list:!!list,sources:edit,rename:edit,reset:edit&&!!s?.summary.offsetY,
+    const available={add,list:!!list,frame:edit&&!!(this.draft?.layout||this.previousView),
+      sources:edit&&!!map&&isDirectionalMindLayout(map.layout),rename:edit,reset:edit&&!!s?.summary.offsetY,
       copy:edit,delete:edit,apply:pick,close:!!show};
     for(const [name,visible] of Object.entries(available))this.ui.patch("mind-summary-"+name,{hidden:!visible});
-    if(list)this.ui.patch("mind-summary-list",{caption:tr("概要")+" ("+list+")"});
+    if(list&&map){
+      this.ui.patch("mind-summary-list",{caption:tr("概要")+" ("+list+")"});
+      const topicId=focused?.mapId===map.id&&focused.topicId!==map.rootId?focused.topicId:undefined;
+      this.directory(map,topicId,s?.summary.id);
+    }else this.ui.summaryDirectory.set(undefined);
+    if(edit){
+      const frame=this.previousView?tr("返回原视图"):tr("查看范围");
+      this.ui.patch("mind-summary-frame",{caption:frame,title:frame,"data-return":this.previousView?"true":undefined});
+    }
+    this.ui.patch("mind-summary-hidden",{hidden:!edit||!!this.draft?.layout,caption:s?.summary.text,title:s?.summary.text});
     const previous=this.ui.summarySources.read();
     const error=s&&ids?sourceError(s.map,ids):undefined;
     if(s&&ids&&(previous?.ids!==ids||previous.map!==s.map||previous.error!==error)){
@@ -185,15 +216,14 @@ export class MindSummaryEditor {
       {...command("delete",tr("删除概要"),()=>this.remove()),danger:true}]);
     return true;
   }
-  private list(){
-    const map=this.selectedMap(),generation=this.editor.generation;
-    if(!map?.summaries?.length)return;
-    const displayed=new Set(layoutMindSummaries(map).map(row=>row.summary.id));
-    this.host.showList(map.summaries.map(summary=>({
-      key:"mind-summary-open-"+summary.id,label:summary.text,
-      description:displayed.has(summary.id)?summary.topicIds.map(id=>map.topics[id].text).join(" · "):tr("当前布局隐藏了概要连线"),
-      run:()=>{this.host.dismiss();this.select({map,summary,generation},true);},
-    })));
+  private directory(map:MindMap,topicId?:Id,currentId?:Id){
+    const view=this.ui.summaryDirectory,prior=view.read(),generation=this.editor.generation;
+    if(prior?.map===map&&prior.topicId===topicId&&prior.currentId===currentId)return;
+    const next:SummaryDirectoryView={map,topicId,currentId,focusCanvas:()=>this.focus(),choose:summary=>{
+      if(view.read()!==next||!this.host.ready()||!map.summaries?.includes(summary))return;
+      this.select({map,summary,generation},true);
+    }};
+    view.set(next);
   }
   preview(on:boolean){
     if(!on){
@@ -228,9 +258,18 @@ export class MindSummaryEditor {
   }
   private editText(s:Selection){
     if(!this.current(s)||!this.host.ready()||this.overlay.active)return;
-    const {summary,map}=s,scale=(map.scale??1)*(map.boardTransform?.scale??1);
+    const {summary,map}=s;
+    // A layout change may temporarily hide the summary. Keep title editing available
+    // at the center of the viewport, without writing a synthetic anchor into the map.
+    const floating=this.selection===s&&!this.draft?.layout;
+    const scale=floating?1/this.editor.camera.zoom:(map.scale??1)*(map.boardTransform?.scale??1);
     const frame=(text:string)=>{
       this.draft=this.paint(s,"text",{...summary,text:text||tr("输入概要…")});
+      if(floating){
+        const {width,height}=measureSummary(this.draft.summary,scale);
+        const center=screenToWorld({x:this.canvas.clientWidth/2,y:this.canvas.clientHeight/2},this.editor.camera);
+        return {at:{x:center.x-width/2,y:center.y-height/2},width,height,rotation:0};
+      }
       const box=this.draft.layout?.box;
       return box&&topicWorldBox(map,box);
     };
@@ -241,21 +280,23 @@ export class MindSummaryEditor {
     }
     this.selection=s;
     const light=summaryColors("light"),dark=summaryColors("dark");
-    this.host.reveal(box,16*scale);
+    if(!floating)this.host.reveal(box,16*scale);
     this.overlay.show({...box,kind:"text",id:summary.id,text:summary.text,fontSize:16*scale,align:"center",color:light.text},
       (text,_follow,outside)=>{
         this.host.endFocus();
         if(this.selection!==s)return;
+        const previous=this.previousView;
         this.clear();
         if(this.current(s)){
-          if(text?.trim())this.store(s,{...summary,text:text.trim()},summary.text?"修改概要":"添加概要",!outside);
-          else if(summary.text&&!outside)this.select(s);
+          if(text?.trim())this.store(s,{...summary,text:text.trim()},summary.text?"修改概要":"添加概要",!outside,previous);
+          else if(summary.text&&!outside)this.select(s,false,previous);
         }
         this.host.refresh();
         if(!outside)this.focus();
       },{kind:"topic",fill:light.fill,darkFill:dark.fill,darkColor:dark.text,weight:600,layout:value=>{
         const next=frame(value)??box;
-        this.host.reveal(next);this.host.invalidate();return next;
+        if(!floating)this.host.reveal(next);
+        this.host.invalidate();return next;
       }});
     if(document.activeElement instanceof HTMLTextAreaElement){
       document.activeElement.placeholder=tr("输入概要…");
@@ -263,9 +304,10 @@ export class MindSummaryEditor {
     }
     this.host.refresh();
   }
-  private store(s:Selection,summary:MindSummary,label:string,select=true){
+  private store(s:Selection,summary:MindSummary,label:string,select=true,previous=this.previousView){
     if(!this.current(s))return;
     const next=putMindSummary(s.map,summary);
+    const refit=next!==s.map&&this.picking&&(!!previous||!layoutMindSummaries(s.map).some(row=>row.summary===s.summary));
     if(next!==s.map){
       this.clear();
       if(!this.editor.commitEdit({label,patches:[{op:"putObject",value:next}]},s.generation,[])){
@@ -274,7 +316,7 @@ export class MindSummaryEditor {
     }
     const map=getMap(this.editor,s.map.id),saved=map?.summaries?.find(row=>row.id===summary.id);
     if(!map||!saved){this.host.notice(tr("无法保存概要，请检查来源并重试"));return;}
-    if(select)this.select({map,summary:saved,generation:s.generation});
+    if(select)this.select({map,summary:saved,generation:s.generation},refit,previous);
   }
   private remove(){
     const s=this.selection;
@@ -357,12 +399,12 @@ export class MindSummaryEditor {
     let next=map;
     for(const id of hit.layout.summary.topicIds)if(visibleTopic(map,id)===hit.topicId)next=revealTopicPath(next,id);
     if(next===map)return;
-    const s=this.selection,d=this.draft,{past,future}=this;
+    const s=this.selection,d=this.draft,{past,future,previousView}=this;
     this.clear();
     if(this.editor.commitEdit({label:"展开概要来源",patches:[{op:"putObject",value:next}]},this.editor.generation,[])&&s&&d&&s.map===map){
       const updated=getMap(this.editor,map.id);
       if(updated){
-        this.past=past;this.future=future;
+        this.past=past;this.future=future;this.previousView=previousView;
         this.selection={...s,map:updated};this.draft=this.paint(this.selection,d.mode,d.summary);
       }
     }

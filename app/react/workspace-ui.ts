@@ -115,6 +115,7 @@ export class WorkspaceUI {
   readonly timeline=new ViewState<TimelineView|undefined>(undefined);
   readonly mindOutline=new ViewState<MindOutlineView|undefined>(undefined);
   readonly summarySources=new ViewState<import("../mind-summary-editor.ts").SourcePickerView|undefined>(undefined);
+  readonly summaryDirectory=new ViewState<import("../mind-summary-editor.ts").SummaryDirectoryView|undefined>(undefined);
   readonly elementNotes=new ViewState<ElementNoteView|undefined>(undefined);
   readonly desktopDrafts=new ViewState<readonly {id:string;modified:number;restore:()=>void}[]|undefined>(undefined);
   readonly desktopFilePage=new ViewState<DesktopFilePage|undefined>(undefined);

@@ -19,6 +19,21 @@ const source:MindMap={kind:"mindmap",id:"map",rootId:"root",origin:{x:280,y:-36}
 }};
 const summary=(...topicIds:Id[]):MindSummary=>({id:"note",text:"考前易错点",topicIds});
 const mapOf=(...ids:Id[]):MindMap=>({...source,summaries:[summary(...ids)]});
+
+test("the two ends of a brace leave a gap for a shared source's neighboring leader",()=>{
+  for(const layout of ["left","right"] as const){
+    const map:MindMap={...source,layout,summaries:[
+      {...summary("uniform","uneven"),id:"upper"},
+      {...summary("uneven","addition"),id:"cross"},
+      {...summary("addition","elimination"),id:"lower"},
+    ]};
+    const rows=layoutMindSummaries(map),byId=(id:string)=>rows.find(r=>r.summary.id===id)!;
+    const [start,end]=byId("cross").dots;
+    const upper=byId("upper").paths[0],lower=byId("lower").paths[0];
+    assert(upper.at(-1)!.to.y<=start.y-5);
+    assert(lower[0].from.y>=end.y+5);
+  }
+});
 const board=(map:MindMap):BoardDocument=>({schemaVersion:15,id:"summary",theme:"light",objects:{map},order:["map"],assets:{}});
 const geometry=(map:MindMap)=>layoutMindSummaries(map)[0];
 const folded=(map:MindMap,id:Id):MindMap=>({...map,topics:{...map.topics,[id]:{...map.topics[id],collapsed:true}}});
@@ -145,6 +160,38 @@ test("four or more overlapping braces stay on separate rails and clear the folde
   const badge=boxBounds(layouts.at(-1)!.proxies[0].box);
   for(const item of group)for(const path of item.paths)for(const segment of path)
     assert.ok(segmentDistance(segment,badge,1)>1);
+});
+
+test("dense folded summaries retain the nearest free title and badge positions, including exact fits",()=>{
+  const count=180,scale=1.25;
+  const summaries=Array.from({length:count},(_,i)=>({
+    ...summary("uniform","addition"),id:"s"+i,text:i%7===6?"双行\n概要":"概要",
+    // Leave exactly one title-sized hole between the first two placements.
+    offsetY:i<3?[0,112,56][i]:((i*79)%41-20)*19,
+  }));
+  const map=folded({...source,scale,summaries},"root"),layouts=layoutMindSummaries(map);
+  const root=layoutMap(map)[0].box,mid=center(root).y;
+  // Independent reference: enumerate all edges and choose the closest valid center.
+  function column(gap:number){
+    const occupied:{top:number;bottom:number}[]=[];
+    return (desired:number,height:number)=>{
+      const half=height/2,blocked=occupied.map(b=>({low:b.top-gap-half,high:b.bottom+gap+half}));
+      const options=[desired,...blocked.flatMap(b=>[b.low,b.high])];
+      options.sort((a,b)=>Math.abs(a-desired)-Math.abs(b-desired)||b-a);
+      const y=options.find(candidate=>blocked.every(b=>candidate<=b.low||candidate>=b.high))!;
+      occupied.push({top:y-half,bottom:y-half+height});
+      return y;
+    };
+  }
+  const title=column(12*scale),badge=column(6*scale);
+  for(const [i,{box}] of layouts.entries()){
+    const expected=title(mid+summaries[i].offsetY*scale,box.height);
+    assert.equal(box.at.y,expected-box.height/2);
+  }
+  const ordered=[...layouts].sort((a,b)=>center(a.box).y-center(b.box).y);
+  const step=root.height*.66/(count-1);
+  const expected=ordered.map((_,i)=>badge(mid+step*(i-(count-1)/2),30*scale)).sort((a,b)=>a-b);
+  assert.deepEqual(ordered.map(layout=>layout.proxies[0].box.at.y),expected.map(y=>y-15*scale));
 });
 
 test("summary picks and world bounds agree after movement, scale and rotation, without adding marquee topic IDs",()=>{
