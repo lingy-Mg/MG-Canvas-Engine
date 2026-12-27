@@ -199,6 +199,8 @@ export const english={
   "另存副本请选择新文件名，不能覆盖已有文件。":"Choose a new name for your copy. Existing files cannot be overwritten.",
   "已将写入前的备份保存到应用内。":"The pre-save backup is now saved in the app.",
   "授权写回":"Grant write access",
+  "上次写回未确认。将写入前的备份作为应用内副本打开？原文件会保持不变。":"The last save could not be verified. Open the pre-save backup as a copy in the app? The original will stay unchanged.",
+  "文件名和内容相同，但系统文件标识不同。确认将当前及后续修改写入刚选中的文件？":"The name and contents match, but the file identifier differs. Save current and future changes to the file you just selected?",
   "另存副本":"Save a copy",
   "保留本地副本并重读原件":"Keep local copy and reload original",
   "打开写入前的备份":"Open pre-save backup",

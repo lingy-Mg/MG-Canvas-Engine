@@ -784,7 +784,8 @@ def check_sharing(context, width):
 def check_documents(context, width):
     context.add_init_script("""
       const key="a".repeat(64);
-      const original={format:"mg-canvas.project",version:3,id:"vault-board",title:"Vault",objects:[]};
+      const original={format:"mg-canvas.project",version:3,id:"vault-board",title:"Vault",objects:[],
+        view:{center:{x:765,y:321},zoom:1.75}};
       const saved=JSON.parse(localStorage.getItem("source")||"null");
       const source=window.source=saved||{hash:"b".repeat(64),data:btoa(JSON.stringify(original)),writable:false};
       window.commits=0;
@@ -794,12 +795,18 @@ def check_documents(context, width):
           case "next":
             if(!window.incoming)return {};
             window.incoming=false;
+            if(source.backup)return {key,backup:true};
             return {...meta,token:"incoming",size:atob(source.data).length};
           case "pick":case "reopen":
+            if(source.backup)return {key,backup:true};
+            if(source.twin)return {...meta,key:"e".repeat(64),writable:true,token:"twin",size:atob(source.data).length};
             return {...meta,token:"opened",size:atob(source.data).length};
-          case "backup":return {...meta,name:"Recovery.mgcanvas",token:"backup",size:atob(source.data).length};
+          case "backup":
+            if(request.key!==key)throw Error("Wrong backup key");
+            return {name:"Recovery.mgcanvas",hash:source.hash,token:"backup",size:atob(source.data).length};
           case "recovered":
             if(request.key!==key||request.token!==source.hash)throw Error("Incorrect recovery receipt");
+            source.backup=false;
             source.recovered=true;
             return {};
           case "chunk":return {data:source.data};
@@ -833,18 +840,38 @@ def check_documents(context, width):
             bubbles:true,cancelable:true,touches:type==="touchstart"?[point]:[],changedTouches:[point]
         }));
     }""")
-    page.locator('[data-command="android-pick"]:visible' if phone else '[data-workbench-command="android-pick"]:visible').tap()
+    pick = page.locator('[data-command="android-pick"]:visible' if phone else '[data-workbench-command="android-pick"]:visible')
+    pick.tap()
     expect(status).to_contain_text("原文件只读")
     add_input_node(page, "offline")
     expect(status).to_contain_text("已保存到应用内")
     assert page.evaluate("commits") == 0
+    # Restart with a read-only original and unsent local edits.
+    page.reload()
+    expect(status).to_contain_text("原文件只读")
+    assert canvas_tool(page)["objects"][0]["id"] == "offline"
+    # A twin in another folder has the same name, bytes and internal board ID.
+    dialogs = []
+    def decline(dialog):
+        dialogs.append(dialog.message)
+        dialog.dismiss()
+    page.once("dialog", decline)
+    page.evaluate("source.twin=true")
     menu()
-    page.evaluate("source.writable=true")
     page.locator('[data-command="android-authorize"]:visible').tap()
+    expect(status).to_contain_text("原文件只读")
+    assert len(dialogs) == 1 and "文件标识不同" in dialogs[0] and page.evaluate("commits") == 0
+    menu()
+    page.evaluate("source.twin=false;source.writable=true")
+    if phone:
+        page.locator('[data-command="android-authorize"]:visible').tap()
+    else:
+        pick.tap()
     expect(status).to_contain_text("已写回原文件")
     assert page.evaluate("commits") == 1
     payload = project_payload(base64.b64decode(page.evaluate("source.data")))
     assert payload["document"]["order"] == ["offline"] and "androidOrigin" not in payload
+    assert payload.get("view") == {"center": {"x": 765, "y": 321}, "zoom": 1.75}, payload.get("view")
     page.reload()
     expect(status).to_contain_text("原文件已连接")
     assert canvas_tool(page)["objects"][0]["id"] == "offline"
@@ -852,6 +879,10 @@ def check_documents(context, width):
     add_input_node(page, "conflicting")
     expect(status).to_contain_text("原文件已更改")
     assert page.evaluate("commits") == 1
+    menu()
+    pick.tap()
+    expect(status).to_contain_text("原文件已更改")
+    assert any(o["id"] == "conflicting" for o in canvas_tool(page)["objects"])
     menu()
     page.locator('[data-command="android-reopen"]:visible').tap()
     expect(status).to_contain_text("原文件已连接")
@@ -868,16 +899,31 @@ def check_documents(context, width):
     page.wait_for_function("""async()=> (await mgCanvasTools.callTool("canvas_read",{})).structuredContent
         .objects.some(o=>o.id==="conflicting")""")
     expect(status).to_contain_text("已保存到应用内")
+    # A truncated original has no readable snapshot. The old bytes are still recoverable.
+    page.once("dialog", decline)
     page.evaluate("""() => {
         source.lost=false;source.backup=true;window.incoming=true;
         window.dispatchEvent(new Event("mgcanvas-document"));
     }""")
+    page.wait_for_function("() => !window.incoming")
+    assert len(dialogs) == 2 and "备份" in dialogs[-1] and not page.evaluate("source.recovered")
+    assert any(o["id"] == "conflicting" for o in canvas_tool(page)["objects"])
+    page.once("dialog", lambda dialog: dialog.accept())
+    menu()
+    pick.tap()
+    page.wait_for_function("() => source.recovered")
+    assert page.evaluate("commits") == 1
+    assert [o["id"] for o in canvas_tool(page)["objects"]] == ["offline"]
+    # The in-session recovery action remains available without switching boards.
+    menu()
+    pick.tap()
+    expect(status).to_contain_text("原文件已连接")
+    page.evaluate('source.recovered=false;source.backup=true;window.dispatchEvent(new Event("focus"))')
     expect(status).to_contain_text("可恢复写入前版本")
     menu()
     page.locator('[data-command="android-backup"]:visible').tap()
     page.wait_for_function("() => source.recovered")
     assert page.evaluate("commits") == 1
-    assert [o["id"] for o in canvas_tool(page)["objects"]] == ["offline"]
     assert not errors, errors
 
 

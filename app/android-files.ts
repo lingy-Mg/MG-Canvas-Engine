@@ -58,6 +58,7 @@ export const recoveredAndroidBackup=(key:string,hash:string)=>documentRequest({k
 export async function readAndroidDocument(kind:AndroidOpen,signal:AbortSignal,key?:string){
   const info=await documentRequest({kind:kind==="authorize"?"pick":kind,key});
   const {token,size,name}=info;
+  if(!token&&kind!=="backup"&&info.backup&&validDigest(info.key))return {unconfirmed:info.key};
   if(!token)return;
   try{
     if(!Number.isSafeInteger(size)||size<=0||size>MAX_PROJECT_CHARS||!validDigest(info.hash)||

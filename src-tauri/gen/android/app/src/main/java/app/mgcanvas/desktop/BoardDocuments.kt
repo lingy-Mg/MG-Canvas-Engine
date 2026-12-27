@@ -159,7 +159,11 @@ internal class BoardDocuments(private val context: Context) {
     val grant = Grant(uri, canWrite || saved?.isWritePermission == true,
       saved != null && (!canWrite || saved.isWritePermission))
     val result = describe(key, grant)
-    return snapshot(open(uri), result).also { grants[key] = grant }
+    // A failed write may leave the original empty, malformed or unreadable.
+    // Let the editor offer the independent backup before opening those bytes.
+    if (!backup(key).isFile) snapshot(open(uri), result)
+    grants[key] = grant
+    return result
   }
 
   private fun run(invoke: Invoke, block: () -> JSObject) {
@@ -181,7 +185,7 @@ internal class BoardDocuments(private val context: Context) {
     when (args.kind) {
       "next" -> next()?.let { acquire(it.first, it.second) } ?: JSObject()
       "probe", "reopen" -> {
-        if (args.kind == "probe" && backup(args.key).isFile) {
+        if (backup(args.key).isFile) {
           return@run JSObject().put("key", args.key).put("backup", true)
         }
         val grant = grant(args.key)

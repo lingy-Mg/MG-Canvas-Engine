@@ -7968,35 +7968,53 @@ async function openAndroidDocument(kind:AndroidOpen){
     if(kind!=="next")clipboardStatus(tr("请先结束当前编辑或文件操作。"),true);
     return false;
   }
-  const current=original,{generation}=editor;
+  const current=original,{generation,history:{revision}}=editor;
+  const changed=()=>generation!==editor.generation||revision!==editor.history.revision||current!==original||
+    textOverlay.active||dayEditor.active||ui.shareButton.read().active;
   choosingDesktopFile=true;
   if(kind!=="next")updateStatus();
   let received=false;
   try{
     if(kind!=="next")await current?.flush();
-    const data=await readAndroidDocument(kind,lifetime.signal,current?.origin.key);
+    let backupKey=kind==="backup"?current?.origin.key:undefined;
+    let data=await readAndroidDocument(kind,lifetime.signal,current?.origin.key);
     if(!data||lifetime.signal.aborted)return false;
     received=true;
-    const {file,access}=data;
-    if(generation!==editor.generation||current!==original||textOverlay.active||dayEditor.active||ui.shareButton.read().active){
-      showCanvasNotice(tr("已有新修改，未切换画板"));return false;
+    if(changed()){showCanvasNotice(tr("已有新修改，未切换画板"));return received;}
+    if(data.unconfirmed){
+      if(current&&current.origin.key===data.unconfirmed){
+        await current.check(true);
+        return received;
+      }
+      if(kind==="authorize"){
+        showCanvasNotice(tr("所选文件与打开时不一致，未写入。请另存副本。"));return received;
+      }
+      if(!window.confirm(tr("上次写回未确认。将写入前的备份作为应用内副本打开？原文件会保持不变。")))return received;
+      backupKey=data.unconfirmed;
+      data=await readAndroidDocument("backup",lifetime.signal,backupKey);
+      if(!data||lifetime.signal.aborted)return received;
+      if(changed()){showCanvasNotice(tr("已有新修改，未切换画板"));return received;}
     }
+    const {file,access}=data;
+    if(!file||!access)return received;
     if(kind==="authorize"&&current){
       if(file.name!==projectNames.fileName||current.origin.hash!==access.hash){
         showCanvasNotice(tr("所选文件与打开时不一致，未写入。请另存副本。"));return false;
       }
       if(!access.writable){showCanvasNotice(tr("原文件只读 · 仅在应用内编辑"));return false;}
+      if(access.key!==current.origin.key&&!window.confirm(tr("文件名和内容相同，但系统文件标识不同。确认将当前及后续修改写入刚选中的文件？")))return received;
       bindAndroidDocument({...current.origin,key:access.key},access);
       recovery?.changed();recovery?.flush(true);
       await original?.flush();
-    }else if(kind==="next"&&current&&current.origin.key===access.key){
-      // A second VIEW for the active URI must not discard a pending edit.
+    }else if(current&&current.origin.key===access.key&&(kind==="next"||kind==="pick"&&current.origin.dirty)){
+      // Selecting the same URI can upgrade access. Keep unsent local edits in place.
       await current.check(true);
+      await current.flush();
     }else{
-      const result=await importProject(file.name,()=>file,undefined,kind==="backup"?undefined:access);
+      const result=await importProject(file.name,()=>file,undefined,backupKey?undefined:access);
       if(!result.ok){showCanvasNotice(result.message);return received;}
-      if(kind==="backup"&&current&&await keepAndroidBoard(true)){
-        await recoveredAndroidBackup(current.origin.key,access.hash);
+      if(backupKey&&await keepAndroidBoard(true)){
+        await recoveredAndroidBackup(backupKey,access.hash);
         showCanvasNotice(tr("已将写入前的备份保存到应用内。"));
       }
     }
@@ -8185,7 +8203,7 @@ function adopt(project:ProjectPackage,saved:boolean,names:ProjectNames=project,d
     void listAndroidBoards().catch(()=>{});
   }
   if(install)install(saved);else editor.open(project.document,saved);
-  projectNames=readProjectNames({...names,view:project.view});updateProjectHeading();
+  projectNames=readProjectNames({...names,view:project.view??names.view});updateProjectHeading();
   if(windows){
     if(!refreshAssets){desktopDraftId=draftId??allocateId("draft");desktopImported=!saved;}
     desktopChanged=false;desktopSaveError=undefined;desktopAutosave?.reset();
