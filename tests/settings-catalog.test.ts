@@ -25,7 +25,8 @@ test("settings expose only the controls available on the current surface",()=>{
     assert.deepEqual(results(surface,"手绘"),["drawingTheme"]);
     assert.deepEqual(results(surface,"excalidraw"),["drawingTheme"]);
     assert.deepEqual(results(surface,"可编程控件"),["programming"]);
-    assert.deepEqual(results(surface,"工具栏"),["dock"]);
+    assert.deepEqual(results(surface,"工具栏"),["dockStyle","dock"]);
+    for(const term of ["旧版","经典图文","纯图标","classic"])assert.deepEqual(results(surface,term),["dockStyle"]);
     assert.deepEqual(results(surface,"自定义界面"),surface==="windows"||surface==="offline"?["dock"]:[]);
     if(surface==="windows"||surface==="offline"){
       assert.equal(ids[0],"theme");
@@ -80,7 +81,7 @@ test("Lite reuses available General and reopening controls, without exposing Pro
     const pages=settingsFor(surface),quick=quickSettingsFor(surface);
     const keys=quick.flatMap(group=>group.items.map(item=>item.id));
     const restore=surface==="windows"?["boardView","windowSize","windowPosition"]:[];
-    assert.deepEqual(keys,["theme","language","sounds",...restore]);
+    assert.deepEqual(keys,["theme","dockStyle","language","sounds",...restore]);
     assert.deepEqual(quick.filter(group=>group.fold).flatMap(group=>group.items.map(item=>item.id)),restore);
     assert(quick.every(group=>group.items.every(item=>pages.some(page=>page.groups.some(g=>g.items.includes(item))))));
     assert(visibleSettings(pages,"appearance","").items.has("sounds"));

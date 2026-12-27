@@ -4,6 +4,7 @@ import {attachDockInteractions} from "../dock-interaction.ts";
 import type {ReactNode} from "react";
 import {inkColors} from "../ink-toolbar.ts";
 import {paperControlId,paperSwatches} from "../text-placement.ts";
+import {dockDisplay} from "../dock-style.ts";
 import {primaryTools} from "../dock-preferences.ts";
 import {liteDock} from "../workspace-mode.ts";
 import {Control,useView,useWorkspace} from "./Controls.tsx";
@@ -23,13 +24,14 @@ export function useActiveDock(){
   return useView(ui.mode)==="lite"?liteDock:prefs;
 }
 export function DockRail({children}:{children:ReactNode}){
-  const layout=useActiveDock(),{hidden}=layout;
+  const ui=useWorkspace(),style=useView(ui.dockStyle);
+  const layout=useActiveDock(),{hidden}=layout,{labels,keys}=dockDisplay(layout,style);
   const enabled=primaryTools(layout).filter(tool=>!hidden.includes(tool.id)).length;
   const rail=useRef<HTMLDivElement>(null),hint=useRef<HTMLDivElement>(null);
-  useLayoutEffect(()=>attachDockInteractions(rail.current!,hint.current!),[layout]);
+  useLayoutEffect(()=>attachDockInteractions(rail.current!,hint.current!),[layout,style]);
   return <>
     <div id="main-tools" ref={rail} className="tool-strip main-tools" role="group" aria-label={tr("画布工具")}
-      data-icons-only={hidden.includes("labels")||undefined} data-no-keys={hidden.includes("keys")||undefined}
+      data-icons-only={!labels||undefined} data-no-keys={!keys||layout===liteDock||ui.android||undefined}
       data-creation-count={enabled}>
       {children}
     </div>

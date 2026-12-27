@@ -97,7 +97,7 @@
 .settings-fields,.settings-disclosure{
   background:var(--surface);border:1px solid var(--line);border-radius:13px;box-shadow:0 1px 2px var(--shadow-xs)
 }
-.settings-group:is([data-group=theme],[data-group=noteStyle],[data-group=drawingTheme])>.settings-fields{
+.settings-group:is([data-group=theme],[data-group=dockStyle],[data-group=noteStyle],[data-group=drawingTheme])>.settings-fields{
   background:none;border:0;box-shadow:none
 }
 .settings-field:not([hidden])~.settings-field:not([hidden]),.settings-field[data-setting=performance] .settings-row+.settings-row{
@@ -236,6 +236,38 @@
 .creation-styles .button{margin:12px var(--row-inset);white-space:normal;max-width:calc(100% - 2 * var(--row-inset))}
 .creation-styles button span+span{font-size:13px;color:var(--accent-ink)}
 .creation-styles button.settings-row{min-height:var(--field-height);font-size:13px;border-radius:7px}
+.dock-style-title{font-size:13px;font-weight:550;color:var(--head);margin:2px 0 8px}
+.settings-themes.dock-styles{grid-template-columns:repeat(2,minmax(0,1fr))}
+.dock-sample{
+  display:grid;place-items:center;height:66px;border-radius:11px 11px 0 0;
+  background:var(--settings-bg);color:var(--head);--dock-accent:var(--brand)
+}
+.dock-sample-rail{
+  display:flex;gap:2px;padding:3px;border-radius:11px;background:var(--surface);border:1px solid var(--line);
+  box-shadow:0 2px 5px var(--shadow-sm);font-size:9px;line-height:12px;font-weight:500
+}
+.dock-sample-rail>span{display:grid;place-items:center;align-content:center;width:32px;height:32px;border-radius:8px}
+.dock-sample-rail>span:first-child{background:var(--brand);color:var(--on-brand);--dock-accent:white}
+.dock-sample-rail .ui-icon{width:20px;height:20px;stroke-width:2}
+.dock-sample[data-style=classic] .dock-sample-rail>span{height:35px;gap:2px}
+.dock-sample[data-style=classic] .dock-sample-rail .ui-icon{width:15px;height:15px;stroke-width:1.75}
+.dock-styles .theme-label{padding-block:6px}
+.dock-sample-rail>span:last-child{display:none}
+@container settings (min-width:500px){
+  .dock-sample{height:76px}
+  .dock-sample-rail{font-size:10px;line-height:13px}
+  .dock-sample-rail>span{width:39px;height:39px}
+  .dock-sample-rail>span:last-child{display:grid}
+  .dock-sample-rail .ui-icon{width:23px;height:23px}
+  .dock-sample[data-style=classic] .dock-sample-rail>span{height:40px}
+  .dock-sample[data-style=classic] .dock-sample-rail .ui-icon{width:18px;height:18px}
+}
+.quick-content .dock-sample{height:60px}
+.quick-content .dock-styles{gap:9px}
+@media(max-width:400px){
+  .dock-sample-rail>span{width:29px}
+  .dock-styles .theme-check{right:2px;top:2px;width:15px;height:15px}
+}
 .settings-themes.note-styles{grid-template-columns:repeat(2,minmax(0,1fr))}
 .note-style-preview{
   position:relative;display:grid;place-items:center;height:66px;color:var(--muted);

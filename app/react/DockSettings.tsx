@@ -1,3 +1,4 @@
+import {classicOverride,dockDisplay} from "../dock-style.ts";
 import {tr} from "../i18n.ts";
 import {useLayoutEffect,useRef,useState,type KeyboardEvent} from "react";
 import {
@@ -46,7 +47,7 @@ export function DockDialog(){
 function DockEditor(){
   const ui=useWorkspace(),dialog=useRef<HTMLDialogElement>(null);
   const platform=ui.shortcuts.read().platform,android=platform==="android";
-  const saved=useView(ui.dockPreferences);
+  const saved=useView(ui.dockPreferences),style=useView(ui.dockStyle);
   const [history,setHistory]=useState<{steps:DockSettings[];at:number}>();
   const {steps,at}=history??{steps:[saved],at:0};
   const draft=steps[at],{hidden,layouts}=draft,selected=draft.toolbox?undefined:currentPreset(hidden);
@@ -96,11 +97,16 @@ function DockEditor(){
     setEditor(undefined);
     requestAnimationFrame(()=>dialog.current?.querySelector<HTMLButtonElement>(next||personal?"[data-library=personal]":"[data-save-layout]")?.focus());
   }
+  const display=dockDisplay(draft,style);
   function option(id:DockKey,label:string,icon:string){
-    const visible=!hidden.includes(id)&&(id!=="history"||!hidden.includes("undo")||!hidden.includes("redo"));
+    const visible=id==="labels"||id==="keys"?display[id]:
+      !hidden.includes(id)&&(id!=="history"||!hidden.includes("undo")||!hidden.includes("redo"));
+    function toggle(){
+      if(style==="classic"&&(id==="labels"||id==="keys"))change({classic:classicOverride({...display,[id]:!visible})});
+      else change({hidden:setDockVisible(hidden,id==="history"&&!visible?["history","undo","redo"]:[id],!visible)});
+    }
     return <button key={id} type="button" className="view-snap" role="switch" aria-checked={visible}
-      data-option={id} onClick={()=>change({hidden:setDockVisible(hidden,
-        id==="history"&&!visible?["history","undo","redo"]:[id],!visible)})}>
+      data-option={id} onClick={toggle}>
       <HeaderGlyph name={icon}/><span>{label}
         {android&&id==="element-notes"&&<small>{tr("仅平板底栏")}</small>}
       </span>
@@ -134,7 +140,7 @@ function DockEditor(){
         <button type="button" className="flat" data-save-layout="" onClick={()=>openEditor(null)}><HeaderGlyph name="plus"/>{tr("保存方案")}</button>
       </div>
       {editing?<LayoutForm settings={draft} original={editor} finish={finish}/>:
-        personal?<DockLayouts settings={draft} edit={openEditor} load={({hidden,order,toolbox})=>{change({hidden,order,toolbox});setTab("organize");}}/>:
+        personal?<DockLayouts settings={draft} edit={openEditor} load={({hidden,order,toolbox,classic})=>{change({hidden,order,toolbox,classic});setTab("organize");}}/>:
         <div className="dock-presets" role="group" aria-label={tr("内置方案")}>
           {dockPresets.map(preset=><button key={preset.id} type="button" data-preset={preset.id}
             aria-pressed={selected===preset} onClick={()=>{change({hidden:applyDockPreset(hidden,preset.tools),order:[],toolbox:undefined});setTab("organize");}}>
@@ -171,7 +177,7 @@ function DockEditor(){
       <button className="flat" type="button" onClick={()=>setHistory({steps:[saved,draft],at:1})}>{tr("保留当前草稿")}</button>
     </div>:failed&&<div role="alert">{tr("无法保存到本机。可选择仅在当前窗口应用。")}</div>}
     <footer>
-      <button type="button" className="flat" disabled={editing} onClick={()=>{change({...defaultDockLayout(android),toolbox:undefined});setTab("organize");}}><HeaderGlyph name="history"/>{tr("恢复默认")}</button>
+      <button type="button" className="flat" disabled={editing} onClick={()=>{change({...defaultDockLayout(android),toolbox:undefined,classic:undefined});setTab("organize");}}><HeaderGlyph name="history"/>{tr("恢复默认")}</button>
       <button type="button" className="button" onClick={()=>dialog.current?.close()}>{tr("取消")}</button>
       <button type="button" className="button primary" disabled={editing||conflict} onClick={apply}>{failed?tr("仅本次应用"):tr("应用")}</button>
     </footer>

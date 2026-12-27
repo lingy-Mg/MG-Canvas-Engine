@@ -1,3 +1,4 @@
+import {classicOverride,type DockAppearance,type DockFlags} from "./dock-style.ts";
 import {isTauri} from "@tauri-apps/api/core";
 import {englishMode,tr} from "./i18n.ts";
 import {commandOf,dockBox,dockStorageKey,dockTools,loadDockPreferences,parseDockLayout,primaryTools,toolboxTools,type DockLayout} from "./dock-preferences.ts";
@@ -6,14 +7,12 @@ import {geometryArrangeGroups,layerArrangeGroup,type DesktopMenuCommand} from ".
 
 export const zoneIds=["menuLeft","menuRight","topLeft","topRight","bottomLeft","bottomRight","center"] as const;
 export type ZoneId=typeof zoneIds[number];
-export type DesktopLayout={
+export type DesktopLayout=DockAppearance&DockFlags&{
   zones:Record<ZoneId,string[]>;
   toolbox:string[];
   hidden:string[];
   edge:"top"|"bottom";
   panels:{components:"left"|"right";properties:"left"|"right";hideComponents:boolean;hideProperties:boolean};
-  labels:boolean;
-  keys:boolean;
 };
 export type LayoutItem={id:string;label:string;group:string;icon?:string};
 export type LayoutPreset={name:string;layout:DesktopLayout};
@@ -122,6 +121,7 @@ function migrate(old:unknown):LayoutSnapshot{
   for(const {id} of dockTools)if(hidden.includes(id))layout.hidden.push("tool-"+id);
   layout.labels=!hidden.includes("labels");
   layout.keys=!hidden.includes("keys");
+  if(prefs.classic)layout.classic=prefs.classic;
   if(record(old)){
     const box=dockBox(prefs);
     const ids=primaryTools(prefs).map(commandOf);
@@ -191,6 +191,8 @@ function repair(raw:unknown):DesktopLayout{
   }
   result.labels=raw.labels===true;
   result.keys=raw.keys===true;
+  const classic=classicOverride(raw.classic);
+  if(classic)result.classic=classic;
   return result;
 }
 

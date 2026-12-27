@@ -1,9 +1,10 @@
+import type {WorkspaceUI} from "./react/workspace-ui.ts";
 import {canBox,type Drop,type Tray} from "./toolbox.ts";
 
 type Item={id:string;label:string;icon?:string};
 type Rows=Record<Tray,readonly string[]>;
 type Options={
-  items:readonly Item[];english:boolean;
+  items:readonly Item[];english:boolean;dockStyle:WorkspaceUI["dockStyle"];
   move:(id:string,drop:Drop)=>void;
   fixed?:readonly string[];
   liveRail?:HTMLElement;
@@ -14,17 +15,17 @@ const trays:Tray[]=["rail","box","hidden"];
 function el<K extends keyof HTMLElementTagNameMap>(tag:K,cls:string,text=""){
   const n=document.createElement(tag);n.className=cls;n.textContent=text;return n;
 }
-function glyph(name:string){
+function glyph(name:string,classic=false){
   const ns="http://www.w3.org/2000/svg",svg=document.createElementNS(ns,"svg"),use=document.createElementNS(ns,"use");
   svg.setAttribute("viewBox","0 0 24 24");svg.setAttribute("aria-hidden","true");svg.classList.add("ui-icon");
-  const symbol=document.getElementById("dock-"+name);
+  const symbol=!classic&&document.getElementById("dock-"+name);
   use.setAttribute("href",symbol instanceof SVGSymbolElement?"#"+symbol.id:"#glyph-"+name);
   svg.append(use);return svg;
 }
 
 // Shared by the lazy Windows workspace editor and the web/Android dialog.
 // Only the owner changes the draft or records a history step, on drop.
-export function toolOrganizer({items,english,move,fixed=[],liveRail}:Options){
+export function toolOrganizer({items,english,dockStyle,move,fixed=[],liveRail}:Options){
   const t=(cn:string,en:string)=>english?en:cn;
   const lookup=new Map(items.map(item=>[item.id,item]));
   const names={rail:t("工具栏","Toolbar"),box:t("工具箱","Toolbox"),hidden:t("已隐藏","Hidden")};
@@ -190,7 +191,7 @@ export function toolOrganizer({items,english,move,fixed=[],liveRail}:Options){
   function tile(item:Item){
     const {id,label}=item,button=el("button","org-tool");
     button.type="button";button.dataset.organizeId=id;button.title=label;
-    button.append(glyph(item.icon??"menu"),el("span","",label));
+    button.append(glyph(item.icon??"menu",dockStyle.read()==="classic"),el("span","",label));
     button.onpointerdown=e=>{
       if(!e.isPrimary||e.button!==0||drag)return;
       skipClick=false;
@@ -247,6 +248,11 @@ export function toolOrganizer({items,english,move,fixed=[],liveRail}:Options){
       focusAfter="";
     }
   }
+  signal.addEventListener("abort",dockStyle.subscribe(()=>{
+    for(const [id,button] of buttons){
+      button.querySelector("svg")?.replaceWith(glyph(lookup.get(id)?.icon??"menu",dockStyle.read()==="classic"));
+    }
+  }),{once:true});
   window.addEventListener("blur",cancel,{signal});
   window.addEventListener("keydown",e=>{
     if(drag&&e.key==="Escape"){e.preventDefault();e.stopImmediatePropagation();cancel();}

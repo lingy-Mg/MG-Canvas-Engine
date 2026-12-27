@@ -5,6 +5,7 @@ import {drawingThemes} from "../renderers/drawing-theme.ts";
 export type SettingsSurface="windows"|"offline"|"native"|"web"|"android";
 
 export const themes=localized(()=>([["light",tr("浅色"),"sun"],["dark",tr("深色"),"moon"],["system",tr("跟随系统"),"display"]] as const));
+export const dockStyles=localized(()=>([["icons",tr("纯图标")],["classic",tr("经典图文")]] as const));
 export const noteStyles=localized(()=>([["margin",tr("无框旁注")],["card",tr("悬浮卡片")]] as const));
 export type NoteStyle=typeof noteStyles[number][0];
 export const backgrounds=localized(()=>([
@@ -15,6 +16,9 @@ const catalog=localized(()=>([
   {id:"appearance",title:tr("常用设置"),short:tr("常用"),summary:tr("主题、语言与音效"),icon:"display",groups:[
     {title:tr("主题"),items:[
       {id:"theme",label:tr("主题"),terms:"界面外观 浅色 深色 跟随系统 外观跟随系统 明暗 亮色 暗色 夜间 颜色 配色 light dark system theme appearance"},
+    ]},
+    {title:tr("工具栏风格"),items:[
+      {id:"dockStyle",label:tr("工具栏风格"),terms:"工具栏 底栏 工具条 纯图标 经典图文 新版 旧版 样式 名称 toolbar dock style icons classic labels"},
     ]},
     {title:tr("工作台"),items:[
       {id:"language",label:tr("界面语言"),terms:"界面语言 简体中文 英语 英文 中英 language english chinese"},
@@ -152,7 +156,7 @@ function subset(all:Catalog,ids:Setting["id"][]):Catalog{
     .filter(group=>group.items.length)})).filter(page=>page.groups.length);
 }
 export function quickSettingsFor(surface:SettingsSurface){
-  return subset(settingsFor(surface),["theme","language","sounds","boardView","windowSize","windowPosition"])
+  return subset(settingsFor(surface),["theme","dockStyle","language","sounds","boardView","windowSize","windowPosition"])
     .flatMap(page=>page.groups);
 }
 export function recoverySettings(all:Catalog):Catalog{

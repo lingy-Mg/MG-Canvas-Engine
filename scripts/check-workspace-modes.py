@@ -190,6 +190,48 @@ def check_dock_interactions(browser):
         expect(page.locator("#tool-table use")).to_have_attribute("href", "#dock-toolbox")
 
 
+def check_dock_styles(browser):
+    with browser.new_context(offline=True, viewport={"width": 1440, "height": 860}) as context:
+        page = context.new_page()
+        url = checks.preview_file().as_uri()
+        page.goto(url)
+        gear = page.locator("#desktop-settings-open")
+        pointer = page.locator("#tool-select")
+        gear.click()
+        expect(page.locator("#dock-style-icons")).to_be_checked()
+        page.locator("#dock-style-icons").press("ArrowRight")
+        expect(page.locator("#dock-style-classic")).to_be_checked()
+        expect(pointer.locator("use")).to_have_attribute("href", "#glyph-pointer")
+        expect(pointer.locator("span")).to_have_css("clip-path", "none")
+        page.locator("#switch-workspace-mode").click()
+        expect(pointer.locator(".dock-key")).to_be_visible()
+        page.reload()
+        expect(pointer.locator("use")).to_have_attribute("href", "#glyph-pointer")
+        expect(page.locator("#workspace")).not_to_have_attribute("data-layout-active", "")
+        page.locator("#customize-dock").click()
+        page.locator("[data-le-tab=layout]").click()
+        keys = page.locator("[data-flag=keys]")
+        expect(keys).to_be_checked()
+        keys.uncheck()
+        expect(page.locator("#workspace")).to_have_attribute("data-layout-keys", "false")
+        page.locator(".le-primary").click()
+        expect(page.locator("#layout-editor")).to_have_count(0)
+        snapshot = page.evaluate("localStorage.getItem('mg-canvas:desktop-layout')")
+        assert snapshot
+        hand = page.locator("#tool-hand")
+        hand.click()
+        peer = context.new_page()
+        peer.goto(url)
+        peer.locator("#desktop-settings-open").click()
+        for style, labels, symbol in [("icons", "false", "dock"), ("classic", "true", "glyph")]:
+            peer.locator("#dock-style-" + style).click()
+            expect(page.locator("#workspace")).to_have_attribute("data-layout-labels", labels)
+            expect(hand.locator("use")).to_have_attribute("href", "#" + symbol + "-hand")
+            expect(hand).to_have_attribute("aria-pressed", "true")
+            expect(hand.locator(".dock-key")).to_be_hidden()
+            assert page.evaluate("localStorage.getItem('mg-canvas:desktop-layout')") == snapshot
+
+
 def check_switch(page, desktop):
     check_lite(page)
     gear = page.locator("#desktop-settings-open")
@@ -200,7 +242,7 @@ def check_switch(page, desktop):
     gear.click()
     panel = page.locator("#quick-settings")
     expect(panel).to_be_focused()
-    expect(panel.locator("[data-setting]:visible")).to_have_count(3)
+    expect(panel.locator("[data-setting]:visible")).to_have_count(4)
     expect(panel.get_by_role("button", name="轻量模式", exact=True)).to_have_attribute("aria-pressed", "true")
     if desktop:
         panel.locator(".settings-disclosure").click()
@@ -270,7 +312,7 @@ def check_switch(page, desktop):
     expect(panel).to_have_count(0)
     expect(settings.locator("#theme-dark")).to_be_checked()
     expect(settings.locator("#switch-workspace-mode")).to_be_in_viewport()
-    sections = {"appearance": 5, "canvas": 3, "interaction": 7, "selection": 4, "creation": 8}
+    sections = {"appearance": 6, "canvas": 3, "interaction": 7, "selection": 4, "creation": 8}
     if desktop:
         sections.update(project=10, save=2, share=1)
     nav = settings.locator("[data-settings-page]")
@@ -1035,6 +1077,7 @@ if __name__ == "__main__":
         if "--desktop" not in sys.argv:
             check_bottom_bar(browser)
             check_dock_interactions(browser)
+            check_dock_styles(browser)
             check_sounds(browser)
             check_ink_sounds(browser)
         run(browser, "--desktop" in sys.argv)

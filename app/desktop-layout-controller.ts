@@ -119,7 +119,7 @@ export function desktopLayoutController(host:Host){
       editing=true;
       applyView(snapshot.layout);
       dispose=openLayoutEditor({
-        workspace,layout:snapshot.layout,defaults:defaultLayout(),items:desktopItems(),
+        workspace,dockStyle:ui.dockStyle,layout:snapshot.layout,defaults:defaultLayout(),items:desktopItems(),
         english:language()==="en",presets:readLayoutPresets(),savePresets:saveLayoutPresets,
         preview:layout=>applyView(layout),cancel:restore,
         latest(){snapshot=readLayout();return snapshot.layout;},

@@ -5,7 +5,7 @@ import {styleKeys,styleNames} from "../../features/creation-styles.ts";
 import {DESKTOP_IDLE_SAVE_MS} from "../desktop-autosave.ts";
 import {frameRates} from "../frame-pace.ts";
 import {placementLevels} from "../text-placement.ts";
-import {backgrounds,noteStyles,themes,type Setting,type SettingsSurface} from "../settings-catalog.ts";
+import {backgrounds,dockStyles,noteStyles,themes,type Setting,type SettingsSurface} from "../settings-catalog.ts";
 import type {CanvasBackground} from "../../platform/theme.ts";
 import {drawingThemes,type DrawingTheme} from "../../renderers/drawing-theme.ts";
 import {onWritingReady,refreshWriting,subscribeWriting,writingState} from "../handwriting.ts";
@@ -64,6 +64,28 @@ function LanguageChoice({label,compact}:{label:string;compact?:boolean}){
       <HeaderGlyph name="chevron"/>
     </span>
   </label>;
+}
+
+function DockStyleChoices({label,compact}:{label:string;compact?:boolean}){
+  const tools=[["pointer",tr("选择")],["hand",tr("平移")],["shapes",tr("图形")],["image",tr("图片")]];
+  return <>
+    {compact&&<div className="dock-style-title">{label}</div>}
+    <div className="settings-themes dock-styles" role="radiogroup" aria-label={label}>
+      {dockStyles.map(([mode,title])=><label key={mode}>
+        <Control as="input" id={"dock-style-"+mode} type="radio" name="dock-style" value={mode}/>
+        <span className="dock-sample" data-style={mode} aria-hidden="true">
+          <span className="dock-sample-rail">
+            {tools.map(([icon,text])=><span key={icon}>
+              <svg className="ui-icon" viewBox="0 0 24 24"><use href={(mode==="classic"?"#glyph-":"#dock-")+icon}/></svg>
+              {mode==="classic"&&text}
+            </span>)}
+          </span>
+          <span className="theme-check"><HeaderGlyph name="check"/></span>
+        </span>
+        <span className="theme-label">{title}</span>
+      </label>)}
+    </div>
+  </>;
 }
 
 function NoteStyleChoices({label}:{label:string}){
@@ -312,6 +334,7 @@ const FieldControl=memo(function FieldControl({item,surface,compact,searching}:F
       <option value="direct">{tr("直接选中元素，保留全画布")}</option>
     </Choice>;
     case "outsideOpacity":return <IsolationOpacity label={label}/>;
+    case "dockStyle":return <DockStyleChoices label={label} compact={compact}/>;
     case "noteStyle":return <NoteStyleChoices label={label}/>;
     case "drawingTheme":return <DrawingChoices label={label} hint={item.hint}/>;
     case "language":return <LanguageChoice label={compact?tr("语言"):label} compact={compact}/>;

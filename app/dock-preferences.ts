@@ -1,3 +1,4 @@
+import {classicOverride,type DockAppearance} from "./dock-style.ts";
 import {localized,tr} from "./i18n.ts";
 import {canBox,defaultToolbox,sameOrder,type Drop} from "./toolbox.ts";
 // The rail and its preview share the same order. The settings list groups by purpose instead.
@@ -49,7 +50,7 @@ export type DockKey=typeof dockKeys[number];
 /** New tools start visible on existing installations. */
 export type DockPreferences=readonly DockKey[];
 /** Empty order keeps the original phone shortcuts. Explicit ordering also sets their priority. */
-export type DockLayout={hidden:DockPreferences;order:readonly CreationId[];toolbox?:readonly string[]};
+export type DockLayout=DockAppearance&{hidden:DockPreferences;order:readonly CreationId[];toolbox?:readonly string[]};
 export type SavedDockLayout=DockLayout&{name:string};
 export type DockSettings=DockLayout&{layouts:readonly SavedDockLayout[]};
 
@@ -139,7 +140,7 @@ export function placeDockCommand(layout:DockLayout,id:string,{tray,before}:Drop)
       before?order.indexOf(commandKeys.get(before) as CreationId):-1;
     order.splice(at<0?order.length:at,0,key as CreationId);
   }
-  return {hidden,order:sameOrder(order,creationTools.map(tool=>tool.id))&&!layout.order.length?[]:order,
+  return {...layout,hidden,order:sameOrder(order,creationTools.map(tool=>tool.id))&&!layout.order.length?[]:order,
     toolbox:sameOrder(box,defaultToolbox)?undefined:box};
 }
 
@@ -156,7 +157,8 @@ export function moveDockTool(layout:DockLayout,from:CreationId,to:CreationId):re
 }
 
 export function sameDockLayout(a:DockLayout,b:DockLayout):boolean{
-  return sameOrder(a.order,b.order)&&sameOrder(dockBox(a),dockBox(b))&&
+  return a.classic?.labels===b.classic?.labels&&a.classic?.keys===b.classic?.keys&&
+    sameOrder(a.order,b.order)&&sameOrder(dockBox(a),dockBox(b))&&
     dockKeys.every(key=>a.hidden.includes(key)===b.hidden.includes(key));
 }
 
@@ -171,6 +173,8 @@ export function parseDockLayout(value:unknown,android=false):DockLayout{
   const known=Array.isArray(hidden)?dockKeys.filter(key=>hidden.includes(key)):[];
   const explicit=known.length>0||!legacy&&Array.isArray(hidden)&&hidden.length===0;
   const layout:DockLayout={hidden:explicit?known:defaultDockLayout(android).hidden,order:parseOrder(order)};
+  const classic=isRecord(value)?classicOverride(value.classic):undefined;
+  if(classic)layout.classic=classic;
   if(!Array.isArray(toolbox)){
     layout.order=layout.order.filter(id=>!toolboxTools.some(tool=>tool.id===id));
     return layout;

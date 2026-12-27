@@ -1220,7 +1220,7 @@ def check(browser, width, height, pen_only=False, gestures=False, calendar=False
             else:
                 page.locator("#desktop-settings-open").tap()
             expect(page.locator("#quick-settings")).to_be_visible()
-            expect(page.locator("#quick-settings [data-setting]:visible")).to_have_count(3)
+            expect(page.locator("#quick-settings [data-setting]:visible")).to_have_count(4)
             expect(page.locator("#quick-settings #theme-system")).to_be_checked()
 
         if legacy:
@@ -1254,6 +1254,12 @@ def check(browser, width, height, pen_only=False, gestures=False, calendar=False
             page.locator("#quick-language").select_option("zh-CN")
         else:
             quick_settings()
+        page.locator("#dock-style-classic").tap()
+        expect(page.locator("#tool-select use")).to_have_attribute("href", "#glyph-pointer")
+        expect(page.locator("#tool-select > span")).to_have_css("clip-path", "none")
+        expect(page.locator("#main-tools .dock-key:visible")).to_have_count(0)
+        page.locator("#dock-style-icons").tap()
+        expect(page.locator("#tool-select use")).to_have_attribute("href", "#dock-pointer")
         sounds = page.locator("#canvas-sounds")
         sounds.tap()
         page.locator("#sound-water").tap()

@@ -1,3 +1,5 @@
+import {classicOverride,dockDisplay} from "./dock-style.ts";
+import type {WorkspaceUI} from "./react/workspace-ui.ts";
 import {toolOrganizer} from "./tool-organizer.ts";
 import {canBox} from "./toolbox.ts";
 import type {DesktopLayout,LayoutItem,ZoneId} from "./desktop-layout.ts";
@@ -5,6 +7,7 @@ import type {DesktopLayout,LayoutItem,ZoneId} from "./desktop-layout.ts";
 type Preset={name:string;layout:DesktopLayout};
 export type LayoutEditorHost={
   workspace:HTMLElement;
+  dockStyle:WorkspaceUI["dockStyle"];
   layout:DesktopLayout;
   defaults:DesktopLayout;
   items:readonly LayoutItem[];
@@ -123,7 +126,7 @@ export function openLayoutEditor(host:LayoutEditorHost):()=>void{
   let draft=host.layout,history=[draft],index=0;
   let selected="",filter=false,busy=false;
   type Section="organize"|"tools"|"layout"|"presets";
-  const organizer=toolOrganizer({items:host.items,liveRail:centerBar,english:host.english,move(id,drop){
+  const organizer=toolOrganizer({items:host.items,dockStyle:host.dockStyle,liveRail:centerBar,english:host.english,move(id,drop){
     selected=id;
     change(drop.tray==="hidden"?hideLayoutItem(draft,id):
       placeLayoutItem(draft,id,drop.tray==="box"?"toolbox":"center",drop.before));
@@ -376,7 +379,11 @@ export function openLayoutEditor(host:LayoutEditorHost):()=>void{
   for(const flag of ["labels","keys"] as const){
     const row=node("label","le-option"),field=node("input");
     field.type="checkbox";field.dataset.flag=flag;
-    field.onchange=()=>change({...draft,[flag]:field.checked});
+    field.onchange=()=>{
+      const style=host.dockStyle.read();
+      if(style==="classic")change({...draft,classic:classicOverride({...dockDisplay(draft,style),[flag]:field.checked})});
+      else change({...draft,[flag]:field.checked});
+    };
     row.append(glyph(flag==="labels"?"text":"keyboard"),node("span","",flags[flag]),field);
     layout.append(row);
   }
@@ -402,7 +409,8 @@ export function openLayoutEditor(host:LayoutEditorHost):()=>void{
   layout.append(node("p","le-note",t("两块面板停靠在同一侧时，用标签切换。","Panels on the same side share tabs.")),minimal);
   function refreshLayout(){
     for(const b of edges.querySelectorAll("button"))b.setAttribute("aria-pressed",String(b.dataset.leEdge===draft.edge));
-    for(const field of layout.querySelectorAll("input"))field.checked=draft[field.dataset.flag as keyof typeof flags];
+    const display=dockDisplay(draft,host.dockStyle.read());
+    for(const field of layout.querySelectorAll("input"))field.checked=display[field.dataset.flag as keyof typeof flags];
     for(const section of layout.querySelectorAll<HTMLElement>("[data-le-panel]")){
       const panel=section.dataset.lePanel as Panel;
       const side=draft.panels[visibilityKey[panel]]?"off":draft.panels[panel];
@@ -744,6 +752,7 @@ export function openLayoutEditor(host:LayoutEditorHost):()=>void{
   for(const event of ["click","dblclick","contextmenu","dragstart","wheel","mousedown","pointerenter","cut","paste","copy"]){
     window.addEventListener(event,blockWorkspace,{...capture,passive:false});
   }
+  signal.addEventListener("abort",host.dockStyle.subscribe(refreshLayout),{once:true});
   document.body.append(dialog);refreshCenter();compact(false);show("organize");refresh();
   collapse.focus({preventScroll:true});
   return dispose;

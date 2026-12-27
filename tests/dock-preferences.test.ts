@@ -1,3 +1,4 @@
+import {dockDisplay} from "../app/dock-style.ts";
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -9,6 +10,26 @@ import {
 const tools=dockTools.map(tool=>tool.id);
 const creation=creationSections.flat(),ids=creation.map(tool=>tool.id);
 const defaults:DockSettings={hidden:["labels","keys"],order:[],layouts:[]};
+
+test("two toolbar styles share command placement but retain independent visibility and named layouts",()=>{
+  const stock={labels:true,keys:true};
+  for(const hidden of [[],["labels"],["keys"],["labels","keys"]]){
+    const current={hidden,order:["mind","shapes"],classic:{labels:true,keys:false}};
+    const saved=parseDockPreferences(JSON.stringify({...current,layouts:[{...current,name:"我的布局"}]}));
+    const icons={labels:!hidden.includes("labels"),keys:!hidden.includes("keys")};
+    assert.deepEqual(dockDisplay(saved,"icons"),icons);
+    assert.deepEqual(dockDisplay(saved,"classic"),current.classic);
+    assert(sameDockLayout(saved,saved.layouts[0]));
+    assert(!sameDockLayout(saved,{...saved,classic:undefined}));
+    assert.deepEqual(dockDisplay(placeDockCommand(saved,"tool-mind",{tray:"box"}),"classic"),current.classic);
+    for(const classic of [null,stock,{},1,{labels:"yes",keys:false}]){
+      const parsed=parseDockPreferences(JSON.stringify({...current,classic}));
+      assert.equal(parsed.classic,undefined);
+      assert.deepEqual(dockDisplay(parsed,"classic"),stock);
+      assert.deepEqual(dockDisplay(parsed,"icons"),icons);
+    }
+  }
+});
 
 test("new docks use icons only, Android hides history and explicit display choices survive reopening",()=>{
   for(const android of [true,false]){

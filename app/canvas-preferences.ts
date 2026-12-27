@@ -1,7 +1,8 @@
+import type {DockStyle} from "./dock-style.ts";
 import type {WorkspaceUI} from "./react/workspace-ui.ts";
 import type {MarqueeMode} from "../session/editor.ts";
 import type {CanvasBackground} from "../platform/theme.ts";
-import {backgrounds,noteStyles,type NoteStyle} from "./settings-catalog.ts";
+import {backgrounds,dockStyles,noteStyles,type NoteStyle} from "./settings-catalog.ts";
 import {matchingPreset,parseSoundSettings,SoundPlayer,soundCues,soundPresetIds,soundPresets,soundStyles} from "./sound-effects.ts";
 
 export type GroupDoubleClickMode="isolate"|"direct";
@@ -102,6 +103,16 @@ export function bindSounds(ui:WorkspaceUI,signal:AbortSignal){
   ui.on("sound-preview-erase","click",()=>player.previewPaper("erase"));
   signal.addEventListener("abort",()=>player.dispose(),{once:true});
   return player;
+}
+
+export function bindDockStyle(ui:WorkspaceUI,signal:AbortSignal,apply:(style:DockStyle)=>void){
+  const pref=preference<DockStyle>(signal,"mg-canvas:workspace-dock-style",
+    raw=>raw==="classic"?"classic":"icons",style=>style,style=>{
+      ui.dockStyle.set(style);
+      for(const [mode] of dockStyles)ui.patch("dock-style-"+mode,{checked:mode===style});
+      apply(style);
+    });
+  for(const [mode] of dockStyles)ui.on("dock-style-"+mode,"change",()=>pref.set(mode));
 }
 
 export function bindNoteStyle(ui:WorkspaceUI,signal:AbortSignal,apply:(style:NoteStyle)=>void){

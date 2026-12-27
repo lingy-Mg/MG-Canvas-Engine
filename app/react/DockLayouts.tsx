@@ -39,8 +39,8 @@ export function LayoutForm({settings,original,finish}:{
   const canReplace=original&&!sameDockLayout(original,settings);
   function save(){
     if(!name||duplicate)return;
-    const {hidden,order,toolbox}=original&&!replace?original:settings;
-    const next={name,hidden,order,toolbox};
+    const {hidden,order,toolbox,classic}=original&&!replace?original:settings;
+    const next={name,hidden,order,toolbox,classic};
     finish(original?settings.layouts.map(layout=>layout===original?next:layout):[next,...settings.layouts]);
   }
   return <form className="dock-layout-form" onSubmit={e=>{e.preventDefault();save();}}>

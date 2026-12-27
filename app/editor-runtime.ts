@@ -40,7 +40,7 @@ import {readComponentDock} from "./component-dock.ts";
 import {desktopPanelSession} from "./desktop-panels.ts";
 import {readLayout} from "./desktop-layout.ts";
 import {desktopLayoutController} from "./desktop-layout-controller.ts";
-import {bindCanvasBackground,bindCanvasSwitch,bindGroupIsolationPreferences,bindNoteStyle,bindSelectionPreferences,bindSounds} from "./canvas-preferences.ts";
+import {bindCanvasBackground,bindCanvasSwitch,bindDockStyle,bindGroupIsolationPreferences,bindNoteStyle,bindSelectionPreferences,bindSounds} from "./canvas-preferences.ts";
 import {bindFieldSounds,editorSounds} from "./editor-sounds.ts";
 import {themes} from "./settings-catalog.ts";
 import {drawingTheme,drawingThemes} from "../renderers/drawing-theme.ts";
@@ -856,6 +856,10 @@ const selectionPreferences=bindSelectionPreferences(ui,lifetime.signal);
 editor.marqueeMode=selectionPreferences.marqueeMode;
 const groupPreferences=bindGroupIsolationPreferences(ui,lifetime.signal,()=>{
   if(mounted){updateChrome();if(editor.editingGroup)assetPaintChanged();}
+});
+bindDockStyle(ui,lifetime.signal,style=>{
+  workspaceRoot.dataset.dockStyle=style;
+  layoutController?.schedule();
 });
 bindNoteStyle(ui,lifetime.signal,style=>{
   viewport.dataset.noteStyle=style;

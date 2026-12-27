@@ -1,5 +1,6 @@
 import {tr} from "../i18n.ts";
 import {loadShortcuts} from "../shortcuts.ts";
+import type {DockStyle} from "../dock-style.ts";
 import type {SettingsPage} from "../settings-catalog.ts";
 import type {CanvasBackground} from "../../platform/theme.ts";
 import {loadPressureSettings} from "../ink-pressure.ts";
@@ -73,6 +74,7 @@ export class WorkspaceUI {
   readonly shortcutDialog=new ViewState(false);
   readonly printSource=new ViewState<import("../print-artwork.ts").PrintSource|undefined>(undefined);
   readonly pngSource=new ViewState<import("../png-export.ts").PngSource|undefined>(undefined);
+  readonly dockStyle=new ViewState<DockStyle>("icons");
   readonly dockPreferences:ViewState<DockSettings>;
   readonly desktop:boolean;
   readonly offline:boolean;

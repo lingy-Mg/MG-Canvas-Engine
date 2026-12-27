@@ -1,6 +1,6 @@
 import {defaultToolbox,sameOrder} from "../toolbox.ts";
 import {autoPopup} from "../popovers.ts";
-import {tr} from "../i18n.ts";
+import {language,tr} from "../i18n.ts";
 import {useLayoutEffect,useRef,useState} from "react";
 import {createPortal} from "react-dom";
 import {allCreationTools,commandOf,creationSections,dockBox,dockCommands,isDockHidden,primaryTools,phoneTools,toolboxTools} from "../dock-preferences.ts";
@@ -14,7 +14,8 @@ import {MindSummaryTools} from "./MindSummaryTools.tsx";
 import {HeaderGlyph} from "./HeaderCanvasActions.tsx";
 
 function DockSymbol({name}:{name:string}){
-  const shared=name==="undo"||name==="redo"||name==="plus"||name==="ink-pen";
+  const classic=useView(useWorkspace().dockStyle)==="classic";
+  const shared=classic&&name!=="more"||name==="undo"||name==="redo"||name==="plus"||name==="ink-pen";
   return <svg className="ui-icon dock-symbol" aria-hidden="true" viewBox="0 0 24 24">
     <use href={(shared?"#glyph-":"#dock-")+name}/>
   </svg>;
@@ -162,9 +163,13 @@ function CustomizeDock({compact=false}:{compact?:boolean}){
   </button>;
 }
 
+const shortEnglishLabels:Partial<Record<typeof allCreationTools[number]["id"],string>>={
+  sticky:"Note",shapes:"Shape",mind:"Mind",connect:"Link",
+};
 function CreationButton({tool,omitted}:{tool:typeof allCreationTools[number];omitted:boolean}){
   const {id,label,icon,title}=tool;
-  const lite=useView(useWorkspace().mode)==="lite";
+  const ui=useWorkspace(),lite=useView(ui.mode)==="lite",style=useView(ui.dockStyle);
+  const shortLabel=lite&&style==="classic"&&language()==="en"?shortEnglishLabels[id]:undefined;
   if("command" in tool)return <ToolboxItem tool={tool} omitted={omitted} lite={lite}/>;
   if(id==="table")return <ToolboxLauncher omitted={omitted} label={label} title={title}/>;
   return <Control as="button" dock id={"tool-"+id} type="button" className="tool" title={title}
@@ -173,7 +178,7 @@ function CreationButton({tool,omitted}:{tool:typeof allCreationTools[number];omi
     {id==="ink"?<>
       <svg className="ui-icon dock-symbol" aria-hidden="true" viewBox="0 0 24 24"><Control as="use" id="ink-main-icon" href="#glyph-ink-pen"/></svg>
       {lite?<span>{tr("画笔")}</span>:<Control as="span" id="ink-main-label">{tr("手写")}</Control>}<Control as="i" id="ink-main-color" aria-hidden="true"/>
-    </>:<><DockSymbol name={icon}/><span>{lite&&id==="connect"?tr("连线"):label}</span></>}
+    </>:<><DockSymbol name={icon}/><span>{shortLabel??(lite&&id==="connect"?tr("连线"):label)}</span></>}
   </Control>;
 }
 

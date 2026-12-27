@@ -1,6 +1,7 @@
 import {hidePopup,openPopover,popupAttribute} from "./popovers.ts";
 import {defaultToolbox,sameOrder} from "./toolbox.ts";
 import {language,tr} from "./i18n.ts";
+import {dockDisplay} from "./dock-style.ts";
 import {desktopItems,zoneIds,type DesktopLayout,type LayoutItem,type ZoneId} from "./desktop-layout.ts";
 
 // Leave room for the menu itself. Settings participates in the saved order but
@@ -113,7 +114,8 @@ export function createLayoutSlots(workspace:HTMLElement,signal:AbortSignal,chang
     node.before(marker);origins.set(node,marker);
   }
   const control=(id:string)=>nodes.get(id);
-  let active=false,editing=false,frame=0,lastWidth=0,lastHeight=0;
+  let active:DesktopLayout|undefined;
+  let editing=false,frame=0,lastWidth=0,lastHeight=0;
   const on=(node:EventTarget,type:string,handler:EventListener,capture=false)=>node.addEventListener(type,handler,{capture,signal});
   const announcement=workspace.querySelector<HTMLElement>("#desktop-announcement");
   function placeAnnouncement(){
@@ -138,7 +140,7 @@ export function createLayoutSlots(workspace:HTMLElement,signal:AbortSignal,chang
   }
   function restore(){
     if(!active)return;
-    active=false;dismiss();
+    active=undefined;dismiss();
     toolbox.removeAttribute("data-arranged");
     for(const [node,placeholder] of origins){
       placeholder.after(node);
@@ -163,6 +165,9 @@ export function createLayoutSlots(workspace:HTMLElement,signal:AbortSignal,chang
     if(frame)cancelAnimationFrame(frame);
     frame=0;
     if(!active||workspace.hasAttribute("data-zen"))return;
+    const {labels,keys}=dockDisplay(active,workspace.dataset.dockStyle==="classic"?"classic":"icons");
+    workspace.dataset.layoutLabels=String(labels);
+    workspace.dataset.layoutKeys=String(keys);
     const focused=document.activeElement instanceof HTMLElement?document.activeElement:null;
     const wasMore=all.find(s=>s.more===focused);
     const saved=focused?.closest<HTMLElement>("[data-layout-id]");
@@ -257,7 +262,6 @@ export function createLayoutSlots(workspace:HTMLElement,signal:AbortSignal,chang
     editing=edit;
     dismiss();
     if(!active){
-      active=true;
       drag.before(menuLeft.el);drag.after(menuRight.el);
       viewport.append(topLeft.el,topRight.el,bottomLeft.el,bottomRight.el,center.el);
       workspace.append(hidden);
@@ -265,8 +269,7 @@ export function createLayoutSlots(workspace:HTMLElement,signal:AbortSignal,chang
     workspace.dataset.layoutActive="";
     control("status")?.removeAttribute("data-tauri-drag-region");
     workspace.toggleAttribute("data-layout-editing",edit);
-    workspace.dataset.layoutLabels=String(layout.labels);
-    workspace.dataset.layoutKeys=String(layout.keys);
+    active=layout;
     workspace.dataset.layoutEdge=layout.edge;
     center.el.dataset.layoutEdge=layout.edge;
     for(const s of [topLeft,topRight,bottomLeft,bottomRight,center]){

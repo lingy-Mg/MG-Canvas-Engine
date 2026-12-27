@@ -145,6 +145,16 @@ test("old hidden arrays and ordered tool layouts migrate without writing, includ
   assert.equal(readLayout().custom,false);
 });
 
+test("classic visibility migrates and round-trips without rewriting the icon preferences",async t=>{
+  const {records}=profile(t),layout=defaultLayout(),classic={labels:true,keys:false};
+  records.set(dockStorageKey,JSON.stringify({hidden:["labels","keys"],classic}));
+  assert.deepEqual(readLayout(),{layout:{...layout,classic},revision:0,custom:true});
+  assert.equal(await saveLayout({...layout,classic},0),"ok");
+  assert.deepEqual(readLayout(),{layout:{...layout,classic},revision:1,custom:true});
+  assert.equal(await saveLayout({...layout,classic:{labels:true,keys:true}},1),"ok");
+  assert.deepEqual(readLayout(),{layout,revision:2,custom:false});
+});
+
 test("stock icon-only layouts skip projection, while saved display choices still project",async t=>{
   const {records}=profile(t),stock=defaultLayout();
   for(const old of [[],{},["labels","keys"],["unknown"],{hidden:false},{hidden:["labels","keys"]}]){
