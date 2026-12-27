@@ -7,7 +7,7 @@ import { decodeProject, MAX_PROJECT_CHARS } from "../../platform/project.ts";
 import { newOutput, preview } from "./files.mjs";
 
 function zip(...args) {
-  return execFileSync("python",[fileURLToPath(new URL("./archive.py",import.meta.url)),...args],{
+  return execFileSync(process.platform==="win32"?"python":"python3",[fileURLToPath(new URL("./archive.py",import.meta.url)),...args],{
     maxBuffer:MAX_PROJECT_CHARS*4+4096, windowsHide:true, stdio:["ignore","pipe","pipe"],
   });
 }

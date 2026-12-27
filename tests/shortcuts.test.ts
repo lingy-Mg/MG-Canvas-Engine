@@ -9,14 +9,15 @@ function key(key:string,mods:Partial<ShortcutEvent>={}):ShortcutEvent{
   return {key,code:"",keyCode:0,isComposing:false,metaKey:false,ctrlKey:false,shiftKey:false,altKey:false,getModifierState:()=>false,...mods};
 }
 test("each command has a stable ID, unambiguous defaults and can be rebound in each supported scope",()=>{
-  for(const platform of ["desktop","web","native","android"] as const){
+  for(const platform of ["desktop","mac","web","native","android"] as const){
     const shortcuts=new Shortcuts(platform);
     const ids=new Set(shortcuts.commands.map(c=>c.id));
     assert.equal(ids.size,shortcuts.commands.length);
     assert.equal(shortcuts.count,0);
     for(const id of [...arrangeCommands,...shapeModes.map(mode=>"shape-"+mode),"tool-multi","tool-sticky","tool-path","tool-document","tool-table","tool-image","tool-element-notes","zoom-in","zoom-out","zoom-reset","project-export-html"])
       assert.ok(ids.has(id),id);
-    assert.equal(ids.has("desktop-save-as"),platform==="desktop");
+    assert.equal(ids.has("desktop-save-as"),platform==="desktop"||platform==="mac");
+    assert.equal(ids.has("desktop-share"),platform==="desktop"||platform==="mac");
     for(const {id,mask,defaults} of shortcuts.commands){
       assert.ok(defaults.every(recordable),id);
       const binding=shortcuts.binding(id);

@@ -1,5 +1,8 @@
 use super::*;
-use mg_canvas_desktop::desktop_control::pipe;
+
+pub(super) fn runtime() -> io::Result<tokio::runtime::Runtime> {
+    tokio::runtime::Builder::new_current_thread().enable_all().build()
+}
 
 #[test]
 fn invitations_cover_both_families_and_reject_unexpected_targets() {
@@ -158,7 +161,7 @@ fn local(port: u16, key: [u8; 32], v6: bool) -> Invite {
 
 #[test]
 fn manual_address_is_validated_before_hosting_and_only_used_for_the_forwarded_link() {
-    pipe::runtime().unwrap().block_on(async {
+    runtime().unwrap().block_on(async {
         let host = Sharing::default();
         let request = |address: &str, local_only| Action::Host {
             id: "manual".into(),
@@ -192,7 +195,7 @@ fn manual_address_is_validated_before_hosting_and_only_used_for_the_forwarded_li
 
 #[test]
 fn pending_links_belong_to_one_window_and_join_through_the_advertised_addresses() {
-    pipe::runtime().unwrap().block_on(async {
+    runtime().unwrap().block_on(async {
         let (host, guest) = (Sharing::default(), Sharing::default());
         let info = host
             .handle(Action::Host {
@@ -231,7 +234,7 @@ fn pending_links_belong_to_one_window_and_join_through_the_advertised_addresses(
 
 #[test]
 fn independent_rooms_authenticate_sync_and_close_in_isolation() {
-    pipe::runtime().unwrap().block_on(async {
+    runtime().unwrap().block_on(async {
         let (a, b) = (Sharing::default(), Sharing::default());
         let first = a
             .start(
@@ -306,7 +309,7 @@ fn independent_rooms_authenticate_sync_and_close_in_isolation() {
 
 #[test]
 fn local_members_require_a_live_host_and_a_single_use_window_invitation() {
-    pipe::runtime().unwrap().block_on(async {
+    runtime().unwrap().block_on(async {
         let (socket, _, _port) = ports::listener(true).unwrap();
         assert!(socket.local_addr().unwrap().ip().is_loopback());
         let (host, guest) = (Sharing::default(), Sharing::default());
@@ -363,7 +366,7 @@ fn local_members_require_a_live_host_and_a_single_use_window_invitation() {
 
 #[test]
 fn preview_fanout_skips_the_author_and_preserves_document_chunks() {
-    pipe::runtime().unwrap().block_on(async {
+    runtime().unwrap().block_on(async {
         let host = Sharing::default();
         host.start(
             "H".into(),
@@ -463,7 +466,7 @@ fn preview_fanout_skips_the_author_and_preserves_document_chunks() {
 
 #[test]
 fn full_room_keeps_a_fast_reader_live_while_the_host_ui_and_other_readers_stall() {
-    pipe::runtime().unwrap().block_on(async {
+    runtime().unwrap().block_on(async {
         let host = Sharing::default();
         host.start(
             "H".into(),

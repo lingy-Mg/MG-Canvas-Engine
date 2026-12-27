@@ -9,7 +9,7 @@ import {ModeSwitch,SettingsSection} from "./SettingsSection.tsx";
 
 export function QuickSettings(){
   const ui=useWorkspace(),anchor=useView(ui.compactSettings);
-  const surface=ui.windows?"windows":ui.android?"android":ui.offline?"offline":"web";
+  const surface=ui.mac?"mac":ui.windows?"windows":ui.android?"android":ui.offline?"offline":"web";
   const ref=useRef<HTMLDivElement>(null);
   useLayoutEffect(()=>{
     const panel=ref.current!;

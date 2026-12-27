@@ -1,6 +1,6 @@
-# 连接 Windows 工作台的 MCP 客户端
+# 连接桌面工作台的 MCP 客户端
 
-要编辑已经打开的 Windows 工作台，使用 `mgcanvas.exe mcp`。对话中展示工程走 [`show_board`](AI-CLI.md#在-codex-app-里画图和另存)，修改授权浏览器页面走 [Node 桥接](AI-Sessions.md)，后台改文件走[磁盘批次](AI-CLI.md#python-与原生-cli)。
+要编辑已打开的工作台，Windows 使用 `mgcanvas.exe mcp`，Mac 使用[应用包内的可执行文件](#mac-工作台)。对话中展示工程走 [`show_board`](AI-CLI.md#在-codex-app-里画图和另存)，修改授权浏览器页面走 [Node 桥接](AI-Sessions.md)，后台改文件走[磁盘批次](AI-CLI.md#python-与原生-cli)。
 
 1. [配置连接](#配置连接)后，先调用 `canvas_read {"detail":"status"}`。多窗口核对画板 ID、修订和选区，切换窗口或换板后重新读取。
 2. [查找对象](#查找和编辑画板内容)，按需[预演并提交](#减少实时调用和传输量)。原生排期用 `ganttTask` 与 `taskLink`，[按日历区分日记与任务](AI-Batches.md#编辑日历)。编程操作先检查[本机开关](#画板程序与通用素材)。
@@ -9,6 +9,25 @@
 ## 配置连接
 
 第一次用 Codex 或 Claude Code 配置时，按[连接当前工作台](AI-Quickstart.md#连接当前工作台)执行客户端命令。本页提供通用 stdio 配置和工具参数。
+
+### Mac 工作台
+
+先打开目标画板，在专业模式的「文件 → AI 使用指南」可复制示例路径。在支持 stdio 的客户端中使用以下配置。应用放在其他位置时，替换为正在运行的那份应用的实际路径。客户端的命令字段只填可执行文件路径，参数单独填写。
+
+~~~json
+{
+  "mcpServers": {
+    "mgcanvas": {
+      "command": "/Applications/图个明白 · Map It Out.app/Contents/MacOS/mg-canvas-desktop",
+      "args": ["mcp", "--stdio"]
+    }
+  }
+}
+~~~
+
+MCP 本身无需 Node 或 Python。客户端通过同一 macOS 用户的本机 Unix 套接字访问最近激活的工作台。启动不同副本时，每个应用路径独立。切换窗口后先读取标题和修订，核对无误再编辑。没有可用窗口时返回 `NO_WINDOW`。截图要求画布可见。等待解锁和解锁后的加密工程均返回 `ENCRYPTED`。
+
+### Windows 工作台
 
 安装图个明白后，打开工作台并载入要编辑的画板。在支持本地 MCP stdio 的客户端中加入以下配置，将 `command` 换成实际安装目录中 `mgcanvas.exe` 的绝对路径。示例使用全新安装的默认目录，从 MG Canvas 升级的用户可继续使用原来的 CLI 路径。
 

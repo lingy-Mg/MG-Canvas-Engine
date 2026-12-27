@@ -104,7 +104,7 @@ export function attachSharing(hooks:Hooks){
       old.review=undefined;
       void command("stop",{id:old.id}).catch(()=>{});
     }
-    pointers.set([]);screens.set(new Map());view.set({...idleShare(ui.android),message:reason});
+    pointers.set([]);screens.set(new Map());view.set({...idleShare(ui.windows),message:reason});
     if(reason&&!signal.aborted)notify(reason);
   }
   function fail(r:Room){
@@ -610,7 +610,7 @@ export function attachSharing(hooks:Hooks){
       if(invitationLink(view.read())!==link)return;
       show();
       dialog.querySelector<HTMLInputElement>("#share-link")?.select();
-      display({copiedLink:undefined,message:ui.android?tr("请长按选中的链接进行复制。"):tr("请按 Ctrl+C 复制选中的链接。")});
+      display({copiedLink:undefined,message:ui.android?tr("请长按选中的链接进行复制。"):ui.mac?tr("请按 ⌘C 复制选中的链接。"):tr("请按 Ctrl+C 复制选中的链接。")});
     }
   });
   signal.addEventListener("abort",()=>{clearTimeout(noticeTimer);stop();dispose();},{once:true});

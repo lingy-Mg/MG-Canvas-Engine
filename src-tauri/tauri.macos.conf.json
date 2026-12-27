@@ -3,7 +3,15 @@
   "bundle": {
     "targets": ["dmg"],
     "icon": ["icons/icon.png"],
-    "fileAssociations": [],
-    "macOS": { "signingIdentity": "-" }
+    "macOS": {
+      "signingIdentity": "-",
+      "files": {
+        "Resources/ai-tools/scripts/ai/mgcanvas.mjs": "../dist/macos-cli.mjs",
+        "Resources/ai-tools/scripts/ai/archive.py": "../scripts/ai/archive.py",
+        "Resources/ai-tools/scripts/ai/render_png.py": "../scripts/ai/render_png.py",
+        "Resources/ai-tools/dist/Canvas-M5BE-Preview.html": "../dist/Canvas-M5BE-Preview.html",
+        "Resources/ai-tools/dist/ai-render.html": "../dist/ai-render.html"
+      }
+    }
   }
 }

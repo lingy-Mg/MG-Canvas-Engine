@@ -16,6 +16,10 @@ import sys
 from tempfile import TemporaryDirectory
 import uuid
 
+# Imports in a signed Mac app must not create __pycache__ inside Resources.
+if sys.platform == "darwin" and Path(__file__).resolve().parent.parent.name == "Resources":
+    sys.dont_write_bytecode = True
+
 from project_file import ASSET_LIMIT, new_output
 
 
@@ -90,7 +94,19 @@ def invoke(command, data=None, *, error_fields=None):
     return report
 
 
+def bundled_engine():
+    script = HERE / "scripts" / "ai" / "mgcanvas.mjs"
+    if sys.platform == "darwin" and script.is_file():
+        node = shutil.which("node")
+        if not node:
+            raise ValueError("Install Node.js 24 to use the Mac app's file tools.")
+        return [node, str(script)]
+    return None
+
+
 def source_cli(repo):
+    if not repo and (bundled := bundled_engine()):
+        return bundled
     roots = [Path(repo)] if repo else [*HERE.parents, Path.cwd(), *Path.cwd().parents]
     for root in roots:
         script = root / "scripts" / "mgcanvas.mjs"
@@ -375,7 +391,7 @@ def main():
         if not isinstance(frames, dict) or not {"owner", "times"}.issubset(frames):
             parser.error("--frames expects an object with owner and times")
         repo = args.repo or (None if args.cli else preferred_source())
-        if not repo and not args.cli and (not cli or "--frames " not in png_usage(cli)):
+        if not repo and not args.cli and (not cli or "--frames " not in png_usage(cli)) and not bundled_engine():
             source = source_cli(None)
             if source:
                 repo = Path(source[-1]).parents[1]
@@ -383,6 +399,16 @@ def main():
         if native and "--frames " not in png_usage(cli):
             parser.error("This CLI lacks --frames. Specify a newer --cli or use current source via --repo.")
         report = invoke([*engine, "png", "--file", args.file, "--out", args.out, "--frames", "-"], frames)
+    elif args.command == "png" and not cli and not args.repo and (engine := bundled_engine()):
+        command = [*engine, "png", "--file", args.file, "--out", args.out]
+        if args.region is not None:
+            read_region(args.region)
+        for flag in ("id", "region", "scale"):
+            if value := getattr(args, flag):
+                command.extend(["--" + flag, value])
+        report = invoke(command)
+        if args.region is not None:
+            report["regionRender"] = "native"
     elif args.command == "png":
         cli = renderer_for(args.file, cli, args.cli, args.repo)
         region = read_region(args.region) if args.region is not None else None
@@ -434,7 +460,7 @@ def main():
             if args.op and args.op not in catalog:
                 parser.error("Unknown operation: " + args.op)
             report = {"operations": {args.op:catalog[args.op]} if args.op else list(catalog),
-                      "backend":str(engine[-1]), "imageImport": image_import, "pngRegion": region_mode(cli),
+                      "backend":str(engine[-1]), "imageImport": image_import, "pngRegion": "native" if not cli and not repo and bundled_engine() else region_mode(cli),
                       "attachmentImport":"path" if "addAttachmentFile" in catalog else "base64" if "addAttachment" in catalog else None}
             if not args.op:
                 report["audit"] = "audit" in info

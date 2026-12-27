@@ -18,6 +18,7 @@ export function ShortcutDialog(){
   return open?<ShortcutEditor/>:null;
 }
 type Confirmation={message:string;next:Shortcuts};
+const searchKey=(text:string)=>text.toLowerCase().replace(/\s+/g,"");
 function ShortcutEditor(){
   const ui=useWorkspace(),bindings=useView(ui.shortcuts);
   const dialog=useRef<HTMLDialogElement>(null),list=useRef<HTMLDivElement>(null);
@@ -35,10 +36,10 @@ function ShortcutEditor(){
   const commands=useMemo(()=>bindings.commands.filter(({id})=>
     (id!=="mind-add-time"&&id!=="fullscreen")||ui.hasAction(id,"click")),[ui,bindings]);
   const groups=[...new Set(commands.map(c=>c.group))];
-  const query=search.trim().toLowerCase().replaceAll(" ","");
+  const query=searchKey(search);
   const visible=commands.filter(({id,label,group})=>
     (!category||category===group||category==="changed"&&bindings.changed(id))&&
-    (!query||[label,group,id,bindings.binding(id)?.label,...bindings.keys(id)].some(s=>s?.toLowerCase().includes(query))));
+    (!query||[label,group,id,bindings.binding(id)?.label,...bindings.keys(id)].some(s=>s&&searchKey(s).includes(query))));
   function apply(next:Shortcuts){
     announce(next.save()?tr("已保存到本机"):tr("本机存储不可用，改动仅在当前窗口生效"));
     ui.shortcuts.set(next);
@@ -53,7 +54,10 @@ function ShortcutEditor(){
   return <dialog ref={dialog} id="shortcut-settings" aria-labelledby="shortcut-heading" className="workspace-dialog workspace-overlay"
     onClose={()=>ui.shortcutDialog.set(false)} onKeyDown={e=>{
       e.stopPropagation();
-      if(e.key==="Escape"&&pending){e.preventDefault();confirm(undefined);}
+      if(e.key!=="Escape"||e.nativeEvent.isComposing||e.keyCode===229)return;
+      e.preventDefault();
+      if(pending)confirm(undefined);
+      else if(!recording)dialog.current?.close();
     }}>
     <div className="overlay-heading">
       <h2 id="shortcut-heading">{tr("自定义快捷键")}</h2>

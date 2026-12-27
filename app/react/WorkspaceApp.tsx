@@ -22,6 +22,7 @@ import {FrameMeterDisplay,HeaderGlyph} from "./HeaderCanvasActions.tsx";
 import {DesktopHistory,DesktopWorkspaceChrome} from "./DesktopWorkspaceChrome.tsx";
 import {CanvasAnnouncement} from "./CanvasAnnouncement.tsx";
 import {ZenToolbar} from "./ZenToolbar.tsx";
+import {isMacApp} from "../native-clipboard.ts";
 import {DesktopOnboarding} from "./DesktopOnboarding.tsx";
 import {MindOutlineWorkbench} from "./MindOutlineWorkbench.tsx";
 import {MindQuickPanel} from "./MindQuickPanel.tsx";
@@ -81,20 +82,21 @@ export function WorkspaceApp({source}:{source:WorkspaceSource}){
   // File access belongs to the host. All full-size editors share one workbench.
   const offline=!native&&!android&&source.kind==="local"&&!source.portable;
   const windows=native&&usesWindowsProjectFiles();
-  const desktop=windows||!native&&!obsidian;
+  const mac=native&&isMacApp();
+  const desktop=windows||mac||!native&&!obsidian;
   const [ui]=useState(()=>{
-    const state=new WorkspaceUI(offline?"offline":windows?"desktop":native?"native":android?"android":"web");
+    const state=new WorkspaceUI(offline?"offline":windows?"desktop":mac?"mac":native?"native":android?"android":"web");
     if(obsidian)state.mode.set(obsidian.mode);
     return state;
   });
   const mode=useView(ui.mode),phone=useView(ui.phone);
   const bind=useCallback<BindCanvasViewport>(hosts=>startEditor(hosts,ui,source),[ui,source]);
   return <WorkspaceContext.Provider value={ui}>
-    <div id="workspace" data-mode={mode} data-phone={phone||undefined} data-android={android||undefined}
+    <div id="workspace" data-mode={mode} data-phone={phone||undefined} data-android={android||undefined} data-mac={mac||undefined}
       className={phone?"android-workspace":desktop?"native-workspace windows-workspace":"native-workspace"}>
       {desktop&&<DesktopWorkspaceChrome onPreview={source.kind==="local"?source.portable?.preview:undefined}/>}
       {!android&&!obsidian&&<ZenToolbar desktop={desktop}/>}
-      {(windows||offline)&&<DesktopOnboarding/>}
+      {(windows||mac||offline)&&<DesktopOnboarding/>}
       {!native&&<LayersPanel/>}
       <CanvasViewport bind={bind}>
         <NativeCanvasControls phone={phone} floatingSettings={!desktop} obsidian={!!obsidian}/>

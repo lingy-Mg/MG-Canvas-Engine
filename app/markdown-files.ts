@@ -34,6 +34,10 @@ export async function droppedNote(files:File[],roots:FileSystemEntry[]):Promise<
   const note=notes[0];
   return {note:await note.read(),path:note.path,entries};
 }
+export type ReadMarkdownFiles=(paths:string[])=>Promise<[string,string][]>;
+const resources=(files:[string,string][])=>files.map(([path,data])=>({
+  path,name:path.split("/").pop()!,bytes:decodeBase64(data,MAX_TOTAL_ASSET_BYTES),
+}));
 type Bridge={postMessageWithAdditionalObjects?:(data:string,files:File[])=>void};
 function siblings(file:File,paths:string[]):Promise<Resource[]>{
   const host=(window as Window&{chrome?:{webview?:Bridge}}).chrome?.webview;
@@ -44,7 +48,7 @@ function siblings(file:File,paths:string[]):Promise<Resource[]>{
     const receive=(e:Event)=>{
       const [id,files]=(e as CustomEvent<[string,[string,string][]]>).detail;
       if(id!==key)return;
-      try{done(files.map(([path,data])=>({path,name:path.split("/").pop()!,bytes:decodeBase64(data,MAX_TOTAL_ASSET_BYTES)})));}
+      try{done(resources(files));}
       catch{done([]);}
     };
     const timer=setTimeout(()=>done([]),15000);
@@ -53,7 +57,7 @@ function siblings(file:File,paths:string[]):Promise<Resource[]>{
     try{host.postMessageWithAdditionalObjects!(JSON.stringify({mg_markdown:key,paths}),[file]);}catch{done([]);}
   });
 }
-export async function noteResources(text:string,note:File,bundle?:Bundle){
+export async function noteResources(text:string,note:File,bundle?:Bundle,read?:ReadMarkdownFiles){
   const paths=[...cardTargets(text)],files:Resource[]=[],missing:string[]=[];
   if(paths.length>MAX_CARD_MEDIA)throw new Error("文档附件过多");
   const resolve=bundle&&mediaResolver(bundle.entries,bundle.path);
@@ -70,7 +74,7 @@ export async function noteResources(text:string,note:File,bundle?:Bundle){
     }
     files.push({path,name:file.name,bytes:cache.get(entry)!});
   }
-  files.push(...await siblings(note,missing));
+  if(missing.length)files.push(...(read?resources(await read(missing)):await siblings(note,missing)));
   return {files,missing:paths.length-files.length};
 }
 export async function fileInsertion(files:File[],taken:Set<string>){

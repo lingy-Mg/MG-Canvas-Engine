@@ -33,7 +33,7 @@ export function bindFullscreen(ui:WorkspaceUI,signal:AbortSignal,native:boolean,
     const active=ui.control("fullscreen").read()["aria-pressed"]===true;
     try{
       if(native){
-        if(ui.windows)await changeDesktopFullscreen(!active,setDesktopFullscreen);
+        if(ui.projectFiles)await changeDesktopFullscreen(!active,setDesktopFullscreen);
         else await setDesktopFullscreen(!active);
         reflect(!active);
       }else if(document.fullscreenElement===root)await document.exitFullscreen();

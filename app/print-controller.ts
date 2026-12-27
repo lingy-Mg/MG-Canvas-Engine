@@ -147,6 +147,12 @@ export function mountPrintPreview(root:HTMLDialogElement,source:PrintSource){
   }
   function place(svg:SVGSVGElement,index:number){
     const {width,height}=plan,tile=plan.page(index);
+    if(source.print){
+      svg.style.setProperty("--tile-x",tile.left+"mm");
+      svg.style.setProperty("--tile-y",tile.top+"mm");
+      svg.style.setProperty("--tile-width",tile.width+"mm");
+      svg.style.setProperty("--tile-height",tile.height+"mm");
+    }
     Object.assign(svg.style,{left:tile.left/width*100+"%",top:tile.top/height*100+"%",
       width:tile.width/width*100+"%",height:tile.height/height*100+"%"});
   }
@@ -326,13 +332,26 @@ export function mountPrintPreview(root:HTMLDialogElement,source:PrintSource){
     scroll=[stage.scrollLeft,stage.scrollTop];
     printing=true;
     document.body.append(pages);
+    if(source.print)pages.dataset.nativePrint="true";
   }
   function after(){if(printing){stage.append(pages);stage.scrollTo(scroll[0],scroll[1]);printing=false;}}
-  window.addEventListener("beforeprint",before,{signal});
-  window.addEventListener("afterprint",after,{signal});
-  submit.onclick=()=>{
+  if(!source.print){
+    window.addEventListener("beforeprint",before,{signal});
+    window.addEventListener("afterprint",after,{signal});
+  }
+  submit.onclick=async()=>{
     if(printing||!root.open||picker.open||!ready||!check())return;
-    try{window.print();}catch{after();status.textContent=tr("此设备无法打开打印对话框。");}
+    try{
+      if(!source.print){window.print();return;}
+      before();
+      if(!printing)return;
+      await source.print(plan.width,plan.height);
+    }catch{
+      if(!source.print)after();
+      if(!signal.aborted)status.textContent=tr("此设备无法打开打印对话框。");
+    }finally{
+      if(source.print)after();
+    }
   };
   root.addEventListener("keydown",e=>{
     if(!e.isComposing&&(e.ctrlKey||e.metaKey)&&!e.altKey&&!e.shiftKey&&e.key.toLowerCase()==="p"){

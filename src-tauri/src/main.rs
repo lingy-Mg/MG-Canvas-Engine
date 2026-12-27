@@ -1,10 +1,10 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 mod collaboration;
 #[cfg(windows)]
 mod desktop_buffer;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 mod markdown_media;
 #[cfg(windows)]
 mod desktop_entry;
@@ -18,18 +18,22 @@ mod desktop_login;
 mod desktop_clipboard;
 #[cfg(windows)]
 mod desktop_documents;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 mod desktop_encryption;
 #[cfg(windows)]
 mod desktop_project;
 #[cfg(windows)]
 mod desktop_project_watch;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 mod desktop_queue;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 mod desktop_recovery;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 mod desktop_settings;
+#[cfg(target_os = "macos")]
+#[path = "workbench/placement.rs"]
+mod placement;
 #[cfg(windows)]
 mod file_display;
 #[cfg(windows)]
@@ -39,10 +43,47 @@ mod desktop_windows;
 #[cfg(not(target_os = "android"))]
 mod workbench_menu;
 #[cfg(target_os = "macos")]
+mod desktop_mcp;
+#[cfg(target_os = "macos")]
+mod macos_mcp;
+#[cfg(target_os = "macos")]
 mod macos;
+#[cfg(target_os = "macos")]
+mod macos_project;
+#[cfg(target_os = "macos")]
+mod macos_share;
+
+// Keep names created on either desktop usable on Windows.
+#[cfg(any(windows, target_os = "macos"))]
+fn windows_file_character(c: char) -> char {
+    if c.is_control() || r#"<>:"/\|?*"#.contains(c) {
+        '_'
+    } else {
+        c
+    }
+}
+
+#[cfg(any(windows, target_os = "macos"))]
+fn reserved_windows_file_name(name: &str) -> bool {
+    let first = name
+        .split('.')
+        .next()
+        .unwrap_or_default()
+        .trim_end()
+        .to_ascii_uppercase();
+    matches!(
+        first.as_str(),
+        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+    ) || (first.starts_with("COM") || first.starts_with("LPT"))
+        && matches!(
+            first.get(3..),
+            Some("1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³")
+        )
+}
 
 #[cfg(windows)]
 mod workbench {
+    use super::{reserved_windows_file_name, windows_file_character};
     pub(crate) mod placement;
     mod standby;
     mod tray;
@@ -736,31 +777,6 @@ mod workbench {
         assert_eq!(result.len(), size);
         assert_eq!(&result[PROJECT_TRANSFER_CHUNK..], b"last part");
         assert!(project_write_bytes(&state, None, Some(id)).is_err());
-    }
-
-    fn windows_file_character(c: char) -> char {
-        if c.is_control() || r#"<>:"/\|?*"#.contains(c) {
-            '_'
-        } else {
-            c
-        }
-    }
-
-    fn reserved_windows_file_name(name: &str) -> bool {
-        let first = name
-            .split('.')
-            .next()
-            .unwrap_or_default()
-            .trim_end()
-            .to_ascii_uppercase();
-        matches!(
-            first.as_str(),
-            "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
-        ) || (first.starts_with("COM") || first.starts_with("LPT"))
-            && matches!(
-                first.get(3..),
-                Some("1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³")
-            )
     }
 
     fn workbench_file_name(suggested_name: &str, extension: &str) -> String {
@@ -2334,19 +2350,82 @@ fn main() {
 
 #[cfg(not(any(windows, target_os = "android")))]
 fn main() {
+    #[cfg(target_os = "macos")]
+    if std::env::args_os().nth(1).is_some_and(|arg| arg == "mcp") {
+        let args = std::env::args_os().skip(2).map(|s| s.to_string_lossy().into_owned()).collect::<Vec<_>>();
+        if let Err(e) = macos_mcp::cli(&args) {
+            eprintln!("{e}");
+            std::process::exit(1);
+        }
+        return;
+    }
     let builder = mg_canvas_desktop::with_web_pages(tauri::Builder::default());
     #[cfg(target_os = "macos")]
-    let builder = builder.invoke_handler(tauri::generate_handler![
-        macos::desktop_fonts,
-        macos::macos_clipboard,
-        macos::macos_export,
-        macos::open_sticky_link
-    ]);
-    builder
-        .menu(workbench_menu::build)
-        .on_menu_event(workbench_menu::dispatch)
-        .run(mg_canvas_desktop::desktop_context())
-        .expect("工作台启动失败。 / Could not start Map It Out.");
+    let builder = builder
+        .manage(macos_mcp::Bridge::default())
+        .manage(macos_project::Projects::default())
+        .manage(macos_share::Shares::default())
+        .manage(workbench_menu::Closing::default())
+        .manage(std::sync::Mutex::new(workbench_menu::MenuPreferences::default()))
+        .setup(|app| {
+            use tauri::Manager;
+            let file = app.path().app_local_data_dir().ok().map(|dir| dir.join("project-settings.json"));
+            app.manage(desktop_settings::ProjectSettings::load(file));
+            macos::install_quit(app.handle());
+            macos_mcp::start(app.handle());
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            macos_mcp::desktop_next,
+            macos_mcp::desktop_complete,
+            macos_share::desktop_share,
+            macos_project::desktop_project_settings,
+            macos_project::desktop_placement,
+            macos_project::desktop_open_project,
+            macos_project::desktop_new_project,
+            macos_project::desktop_project_data,
+            macos_project::desktop_bind_project,
+            macos_project::security::desktop_unlock_project,
+            macos_project::security::desktop_unlock_copy,
+            macos_project::desktop_checkpoint,
+            macos_project::desktop_save_project,
+            macos_project::desktop_project_update,
+            macos_project::desktop_close_project,
+            workbench_menu::desktop_cancel_quit,
+            macos_project::desktop_drafts,
+            macos::desktop_fonts,
+            macos::macos_clipboard,
+            macos::macos_export,
+            macos::desktop_export_document,
+            macos::open_sticky_link
+        ]);
+    let context = mg_canvas_desktop::desktop_context();
+    #[cfg(target_os = "macos")]
+    let context = {
+        let mut context = context;
+        // WebKit can suspend an occluded workbench between receiving an MCP
+        // job and acknowledging it. Keep background work rate-limited but live.
+        // Additional project windows clone this same configuration.
+        for window in &mut context.config_mut().app.windows {
+            window.background_throttling = Some(tauri::utils::config::BackgroundThrottlingPolicy::Throttle);
+        }
+        context
+    };
+    workbench_menu::install(builder)
+        .build(context)
+        .expect("工作台启动失败。 / Could not start Map It Out.")
+        .run(|_app, _event| {
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Exit = _event {
+                macos_mcp::shutdown(_app);
+            }
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Opened { urls } = _event {
+                let (links, files) = urls.into_iter().partition(|url| url.scheme() == "mgcanvas");
+                macos_share::opened(_app, links);
+                macos_project::opened(_app, files);
+            }
+        });
 }
 
 #[cfg(target_os = "android")]

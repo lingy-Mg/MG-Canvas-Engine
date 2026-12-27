@@ -26,6 +26,9 @@ from context_menu_browser import verify_context_menus
 from node_editing_browser import check_node_editing
 
 
+TEXT_START = "Meta+ArrowUp" if sys.platform == "darwin" else "Control+Home"
+TEXT_END = "Meta+ArrowDown" if sys.platform == "darwin" else "Control+End"
+
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = ROOT / "docs/fixtures/Meeting-Room-Mobile-QA.mgcanvas"
 
@@ -137,7 +140,7 @@ def verify_calendar(context, url):
     expect(page.locator("#calendar-edit-day")).to_contain_text("3月1日")
     field.fill("已有日程")
     panel.locator("[data-prev]").click()
-    field.press("Control+Home")
+    field.press(TEXT_START)
     page.keyboard.insert_text("甲" * 4001)
     expect(field).to_have_value(entries["2024-02-29"])
     expect(panel.locator("output")).to_contain_text("已保留原文")
@@ -259,7 +262,7 @@ def verify_calendar(context, url):
     expect(field).to_have_value("尚未确认的日程")
     expect(holiday).to_have_value("标注草稿")
     assert panel.evaluate("e=>e.scrollWidth<=e.clientWidth")
-    field.press("Control+End")
+    field.press(TEXT_END)
     page.keyboard.insert_text("，立即刷新")
     page.reload()
     expect(field).to_have_value("尚未确认的日程，立即刷新")
@@ -1262,7 +1265,7 @@ def verify_card_edges(page):
         expect(field).to_have_value(text + "完成")
         field.press("Control+z")
         expect(field).to_have_value(text)
-        field.press("Control+Home")
+        field.press(TEXT_START)
         field.press("ArrowRight")
         page.keyboard.insert_text("新")
         field.press("Control+z")
@@ -1730,10 +1733,11 @@ def verify_sticky_escape(page):
     expect(field).to_be_focused()
     expect(page.locator(".card-editor")).to_have_css("background-color", "rgba(0, 0, 0, 0)")
     bar = page.locator("#text-format-bar")
+    title_prefix, aria_prefix = ("⌘", "Meta+") if sys.platform == "darwin" else ("Ctrl+", "Control+")
     for label, key in (("粗体", "B"), ("斜体", "I")):
         button = bar.get_by_role("button", name=label, exact=True)
-        expect(button).to_have_attribute("title", f"{label}（Ctrl+{key}）")
-        expect(button).to_have_attribute("aria-keyshortcuts", f"Control+{key}")
+        expect(button).to_have_attribute("title", f"{label}（{title_prefix}{key}）")
+        expect(button).to_have_attribute("aria-keyshortcuts", f"{aria_prefix}{key}")
     bar.get_by_role("button", name="便签纸色 · 天蓝").click()
     expect(page.locator(".card-editor")).to_have_css("background-color", "rgb(205, 229, 253)")
     bar.get_by_role("button", name="便签纸色 · 无底色").click()
@@ -1963,14 +1967,14 @@ def verify(context, url):
     inline.evaluate("el => { const n = el.value.indexOf('\\n'); el.setSelectionRange(n, n + 1) }")
     inline.press("Shift+Enter")
     expect(inline).to_have_value(device["label"])
-    inline.press("Control+End")
+    inline.press(TEXT_END)
     inline.press("Backspace")
     inline.press("7")
     inline.press("Enter")
     expect(inline).to_be_hidden()
     label_section("节点文字")
     expect(label).to_have_value(device["label"].replace("26", "27"))
-    label.press("Control+End")
+    label.press(TEXT_END)
     label.press("Backspace")
     label.press("8")
     label.press("Enter")
@@ -3332,12 +3336,12 @@ def verify_windows_toolbar_commands(context, url, invoke_on, encoded):
     canvas.press("F2")
     inline = page.locator(".node-editor textarea")
     expect(inline).to_be_focused()
-    inline.press("End")
+    inline.press(TEXT_END)
     inline.press("x")
     expect(inline).to_have_value(label + "x")
-    inline.press("Control+z")
+    inline.press("ControlOrMeta+z")
     expect(inline).to_have_value(label)
-    inline.press("Control+y")
+    inline.press("Meta+Shift+z" if sys.platform == "darwin" else "Control+y")
     expect(inline).to_have_value(label + "x")
     inline.press("Escape")
     label += "x"
@@ -3770,6 +3774,9 @@ def verify_desktop_onboarding(page, url, invoke_on):
 def install_windows_bridge(context):
     # Exercise the official Tauri JS wrapper against a queue in this isolated context.
     context.add_init_script("""{
+      // Match the mocked Windows host even when Chrome runs on macOS.
+      Object.defineProperty(navigator, 'platform', {value: 'Win32'});
+      Object.defineProperty(navigator, 'userAgentData', {value: {platform: 'Windows'}});
       const state = {next: null, serial: 0, jobs: [], replies: new Map(), recovery: new Map(),
         preferences: {openMode: "newWindow", startup: "blank", prewarm: false, fileIcon:"branch", thumbnails:false,
           fileDisplayInstalled:true, recentProjects: ["C:/Boards/最近使用的工程.mgcanvas"]}};
@@ -4159,7 +4166,7 @@ def verify_desktop_bridge(context, url):
     expect(draft).to_be_focused()
     first_focus = page.evaluate("window.draftAtFirstFocus")
     assert first_focus == [draft_value, 2, 5, True], first_focus
-    page.keyboard.press("Control+a")
+    page.keyboard.press("ControlOrMeta+a")
     assert draft.evaluate("field => [field.selectionStart, field.selectionEnd]") == [0, len(draft_value)]
     assert snapshot()[1]["assets"] == expected["assets"]
     page.evaluate("window.dispatchEvent(new Event('mgcanvas-close-request'))")
@@ -4782,7 +4789,7 @@ def verify_mixed_tools(page, invoke):
     page.set_viewport_size({"width": 1280, "height": 800})
     expect(panel).to_be_visible()
     page.locator("#fit").click()
-    page.keyboard.press("End")
+    page.keyboard.press(TEXT_END)
     page.keyboard.insert_text("物资")
     theme = page.locator("#desktop-theme-toggle")
     theme.click()
@@ -4794,7 +4801,7 @@ def verify_mixed_tools(page, invoke):
     canvas.press("Control+z")
     assert item("doc")["label"] == card["label"]
     bar.get_by_role("button", name="编辑文档").click()
-    page.keyboard.press("End")
+    page.keyboard.press(TEXT_END)
     page.keyboard.insert_text("确认")
     panel.get_by_role("heading", name="整篇文字").click()
     expect(page.locator(".markdown-field")).to_be_hidden()

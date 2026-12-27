@@ -71,3 +71,15 @@ test("Pro opens the complete catalog by category while Lite file recovery expose
     assert.deepEqual([...visibleSettings(recovery,"save","").items],windows?["drafts"]:[]);
   }
 });
+
+test("Mac exposes sharing in Lite and Pro, including the default name and management search",()=>{
+  const ui=new WorkspaceUI("mac");
+  assert.ok(ui.mac&&ui.projectFiles&&!ui.windows);
+  assert.equal(liteCommand("desktop-share"),true);
+  const pages=settingsFor("mac");
+  assert.deepEqual([...visibleSettings(pages,"share","").items],["name"]);
+  assert.deepEqual([...visibleSettings(pages,undefined,"管理共享").items],["name"]);
+  assert.deepEqual([...visibleSettings(pages,undefined,"默认名称").pages],["share"]);
+  for(const surface of ["offline","native","web"] as const)
+    assert.equal(settingsFor(surface).some(page=>page.id==="share"),false);
+});

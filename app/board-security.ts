@@ -60,6 +60,24 @@ export function securityMenu(encrypted:boolean,signal:AbortSignal){
   });
 }
 
+function securityError(reason:unknown){
+  const message=reason instanceof Error?reason.message:String(reason);
+  switch(message){
+    case "无法解锁，请检查密码或文件是否完整。":return tr("无法解锁，请检查密码或文件是否完整。");
+    case "请先处理恢复文件，再保存加密画板。":return tr("请先处理恢复文件，再保存加密画板。");
+    case "请为加密副本选择新的文件名。":return tr("请为加密副本选择新的文件名。");
+    case "请为导出文件选择新的文件名。":return tr("请为导出文件选择新的文件名。");
+    case "请先停止共享，再加密画板。":return tr("请先停止共享，再加密画板。");
+    case "请先停止共享，再打开加密画板。":return tr("请先停止共享，再打开加密画板。");
+    case "工程或恢复文件已在外部修改，请另存为新文件。":return tr("工程或恢复文件已在外部修改，请另存为新文件。");
+    case "当前工程已切换，请重试。":return tr("当前工程已切换，请重试。");
+    case "无法获取安全随机数，已停止保存。":return tr("无法获取安全随机数，已停止保存。");
+    case "密码过长，最多 4096 字节。":return tr("密码过长，最多 4096 字节。");
+    case "内存不足，无法安全处理画板密码。":return tr("内存不足，无法安全处理画板密码。");
+    default:return message;
+  }
+}
+
 export function requestPassword<T>(mode:Mode,name:string,signal:AbortSignal,run:(input:Credentials)=>Promise<T>){
   return new Promise<T|undefined>(resolve=>{
     if(signal.aborted)return resolve(undefined);
@@ -109,7 +127,7 @@ export function requestPassword<T>(mode:Mode,name:string,signal:AbortSignal,run:
         result=await task;
         dialog.close();
       }catch(reason){
-        error.textContent=reason instanceof Error?reason.message:String(reason);
+        error.textContent=securityError(reason);
         for(const input of fields){input.disabled=false;input.value="";}
         cancel.disabled=confirm.disabled=toggle.disabled=busy=false;
         confirm.textContent=label;fields[0].focus();

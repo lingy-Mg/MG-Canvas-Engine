@@ -370,6 +370,6 @@ const FieldControl=memo(function FieldControl({item,surface,compact,searching}:F
     </Control>;
     case "saveMode":return <SaveMode label={label}/>;
     case "drafts":return <Drafts/>;
-    case "name":return <><ShareName/>{(surface==="windows"||surface==="android")&&<ManageSharing/>}</>;
+    case "name":return <><ShareName/><ManageSharing/></>;
   }
 });

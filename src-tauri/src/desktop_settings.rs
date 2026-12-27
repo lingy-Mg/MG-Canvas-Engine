@@ -1,8 +1,11 @@
+#[cfg(windows)]
 use crate::{
     desktop_login::Login,
     file_display::{FileDisplay, FileIcon},
 };
+#[cfg(windows)]
 pub use mg_canvas_desktop::desktop_control::instance_storage;
+#[cfg(windows)]
 use mg_canvas_desktop::desktop_control::stage_output;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -31,6 +34,7 @@ pub enum Startup {
 #[derive(Clone, Copy, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct ProjectPreferences {
+    #[cfg(windows)]
     #[serde(skip)]
     pub display: FileDisplay,
     pub open_mode: OpenMode,
@@ -42,6 +46,7 @@ pub struct ProjectPreferences {
 impl Default for ProjectPreferences {
     fn default() -> Self {
         Self {
+            #[cfg(windows)]
             display: FileDisplay::default(),
             open_mode: OpenMode::default(),
             startup: Startup::default(),
@@ -54,11 +59,14 @@ impl Default for ProjectPreferences {
 #[derive(Deserialize)]
 #[serde(tag = "key", content = "value", rename_all = "camelCase")]
 pub enum PreferenceChange {
+    #[cfg(windows)]
     FileIcon(FileIcon),
+    #[cfg(windows)]
     Thumbnails(bool),
     OpenMode(OpenMode),
     Startup(Startup),
     Prewarm(bool),
+    #[cfg(windows)]
     StartAtLogin(bool),
     WatchExternalChanges(bool),
 }
@@ -109,12 +117,14 @@ struct SettingsState {
 #[derive(Default)]
 pub struct ProjectSettings {
     file: Option<PathBuf>,
+    #[cfg(windows)]
     login: Option<Login>,
     state: Mutex<SettingsState>,
     writes: Mutex<()>,
 }
 
 impl ProjectSettings {
+    #[cfg(windows)]
     pub fn for_app(directory: Option<PathBuf>) -> Self {
         let mut settings =
             Self::load(instance_storage(directory).map(|dir| dir.join("project-settings.json")));
@@ -136,6 +146,7 @@ impl ProjectSettings {
         }
         Self {
             file,
+            #[cfg(windows)]
             login: None,
             state: Mutex::new(SettingsState {
                 durable: stored.clone(),
@@ -149,12 +160,14 @@ impl ProjectSettings {
         self.state.lock().unwrap().stored.preferences
     }
 
+    #[cfg(windows)]
     fn login(&self) -> Result<&Login, String> {
         self.login
             .as_ref()
             .ok_or_else(|| "无法确定当前程序的启动路径。".into())
     }
 
+    #[cfg(windows)]
     pub fn start_at_login(&self) -> Result<bool, String> {
         if !self.preferences().prewarm {
             return Ok(false);
@@ -182,6 +195,7 @@ impl ProjectSettings {
             PreferenceChange::OpenMode(value) => candidate.preferences.open_mode = value,
             PreferenceChange::Startup(value) => candidate.preferences.startup = value,
             PreferenceChange::Prewarm(value) => candidate.preferences.prewarm = value,
+            #[cfg(windows)]
             PreferenceChange::StartAtLogin(value) => {
                 if value && !before.prewarm {
                     return Err("请先开启后台预热。".into());
@@ -191,12 +205,15 @@ impl ProjectSettings {
             PreferenceChange::WatchExternalChanges(value) => {
                 candidate.preferences.watch_external_changes = value
             }
+            #[cfg(windows)]
             PreferenceChange::FileIcon(value) => candidate.preferences.display.icon = value,
+            #[cfg(windows)]
             PreferenceChange::Thumbnails(value) => candidate.preferences.display.thumbnails = value,
         }
         if before == candidate.preferences {
             return Ok(false);
         }
+        #[cfg(windows)]
         if before.display != candidate.preferences.display {
             candidate.preferences.display.apply(before.display)?;
             let mut state = self.state.lock().unwrap();
@@ -206,6 +223,7 @@ impl ProjectSettings {
         }
         // Serialize both switches with settings writes. If saving fails, leave
         // the user's previous login choice intact.
+        #[cfg(windows)]
         let removed = before.prewarm
             && !candidate.preferences.prewarm
             && self
@@ -215,6 +233,7 @@ impl ProjectSettings {
                 .transpose()?
                 .unwrap_or(false);
         if let Err(error) = self.write(&candidate) {
+            #[cfg(windows)]
             if removed {
                 self.login()?.set(true)?;
             }
@@ -235,6 +254,21 @@ impl ProjectSettings {
         state.stored != state.durable
     }
 
+    #[cfg(target_os = "macos")]
+    pub fn renamed(&self, old: &Path, new: &Path) {
+        let mut state = self.state.lock().unwrap();
+        let stored = &mut state.stored;
+        if stored.last_project.as_deref() == Some(old) {
+            stored.last_project = Some(new.to_owned());
+        }
+        if stored.recent_projects.iter().any(|path| path == old) {
+            stored.recent_projects.retain(|path| path != new);
+            for path in &mut stored.recent_projects {
+                if path == old { *path = new.to_owned(); }
+            }
+        }
+    }
+
     pub fn flush(&self) -> Result<bool, String> {
         let _write = self.writes.lock().unwrap();
         let candidate = {
@@ -253,10 +287,20 @@ impl ProjectSettings {
         let path = self.file.as_ref().ok_or("找不到设置目录。")?;
         fs::create_dir_all(path.parent().unwrap()).map_err(|error| error.to_string())?;
         let bytes = serde_json::to_vec(stored).map_err(|error| error.to_string())?;
+        #[cfg(windows)]
         stage_output(path, &bytes)
             .map_err(|failure| failure.message)?
             .publish(true)
             .map_err(|error| error.to_string())?;
+        #[cfg(target_os = "macos")]
+        {
+            use std::io::Write;
+            let mut temp = tempfile::NamedTempFile::new_in(path.parent().unwrap())
+                .map_err(|error| error.to_string())?;
+            temp.write_all(&bytes).map_err(|error| error.to_string())?;
+            temp.as_file().sync_all().map_err(|error| error.to_string())?;
+            temp.persist(path).map_err(|error| error.to_string())?;
+        }
         Ok(())
     }
 }
@@ -296,7 +340,9 @@ mod tests {
         assert!(settings.preferences().open_mode == OpenMode::NewWindow);
         assert!(settings.preferences().startup == Startup::Blank);
         assert!(!settings.preferences().prewarm);
+        #[cfg(windows)]
         assert!(!settings.start_at_login().unwrap());
+        #[cfg(windows)]
         assert!(settings
             .change(PreferenceChange::StartAtLogin(true))
             .is_err());

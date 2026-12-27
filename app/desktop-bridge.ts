@@ -11,6 +11,7 @@ import {preloadProjectWorker} from "./project-transfer.ts";
 import type {WorkspaceSource} from "./workspace-source.ts";
 import type {MindMapExportFormat} from "./mindmap-export.ts";
 import {isAndroidApp} from "./android-files.ts";
+import {isMacApp,macNameHeader} from "./native-clipboard.ts";
 import type desktopLinks from "./desktop-links.json";
 
 type Job={id:string;action:string;args:unknown;data?:Promise<Blob>;shared?:Promise<ArrayBuffer|undefined>;prefix?:Map<number,Promise<Blob>>;recovery?:Promise<Blob>};
@@ -234,9 +235,30 @@ export const openDesktopLink=(resource:keyof typeof desktopLinks)=>invoke<void>(
 export const openNativeStickyLink=(url:string)=>invoke<void>("open_sticky_link",{url});
 // The existing recovery command can reveal only a window with a pending open.
 export const showDesktopOpeningProject=()=>invoke<void>("desktop_show_project_recovery");
+export const printMacDocument=(widthMm:number,heightMm:number)=>
+  invoke<void>("desktop_export_document",{widthMm,heightMm});
+export const syncMacMenu=(english:boolean,custom:string[])=>
+  invoke<void>("desktop_project_settings",{menu:{english,custom}});
 export const desktopProjectPreferences=(change?:DesktopPreferenceChange)=>
   invoke<DesktopProjectPreferences>("desktop_project_settings",{change});
 export const openDesktopFile=(copy=false,recent?:string)=>invoke<CanvasToolPayload>("desktop_open_project",{copy,recent});
+export async function openMacProject(options:{copy?:boolean;recent?:string;pending?:boolean;markdownOnly?:boolean}={}){
+  type Entry={fileId:string;fileName:string;encrypted?:boolean;hasData?:boolean;warning?:boolean;openError?:string;restoreLast?:boolean;recovery?:{key:string;draft?:unknown;copyOnly:boolean}};
+  const picked=await invoke<{invitation:true}|Entry|null>("desktop_open_project",options);
+  if(!picked)return;
+  if("invitation" in picked)return "invitation" as const;
+  const {fileId,fileName}=picked;
+  const opening=({warning,recovery,hasData}:Entry):DesktopOpen=>({
+    fileId,fileName,warning,restoreLast:picked.restoreLast,encrypted:picked.encrypted,
+    read:hasData===false?undefined:()=>readDesktopProjectData(fileId),
+    recovery:recovery&&{draft:recovery.draft,copyOnly:recovery.copyOnly,read:()=>readDesktopProjectData(fileId,recovery.key,invoke,true)},
+  });
+  return {...opening(picked),openError:picked.openError,
+    unlock:picked.encrypted?async(password:string)=>opening(await invoke<Entry>("desktop_unlock_project",{fileId,password})):undefined,
+    release:()=>invoke<void>("desktop_open_project",{release:fileId}),
+    readMarkdownFiles:(markdownPaths:string[])=>invoke<[string,string][]>("desktop_project_data",{fileId,markdownPaths}),
+  };
+}
 export async function unlockDesktopCopy(data:string|Blob,password:string){
   const secret=new TextEncoder().encode(password),length=new Uint8Array(4);
   new DataView(length.buffer).setUint32(0,secret.length,true);
@@ -265,6 +287,11 @@ export function saveDesktopExport(bytes:Uint8Array,format:MindMapExportFormat|"m
   const name=title.toWellFormed();
   const suggestedName=format==="attachment"?name:Array.from(name).slice(0,120).join("");
   const headers:Record<string,string>={"x-mgcanvas-format":format,"x-mgcanvas-title":encodeURIComponent(suggestedName)};
+  const command=isMacApp()?"macos_export":"desktop_export_document";
+  if(command==="macos_export"){
+    const suffix=format==="attachment"?"":format==="mgcanvas-editable"?".mgcanvas":"."+format;
+    headers["x-mgcanvas-name"]=macNameHeader(suggestedName+suffix);
+  }
   if(release){
     headers["x-mgcanvas-owner"]=release.fileId;
     if(release.password!==undefined){
@@ -272,17 +299,17 @@ export function saveDesktopExport(bytes:Uint8Array,format:MindMapExportFormat|"m
       new DataView(frame.buffer).setUint32(0,secret.length,true);
       frame.set(secret,4);frame.set(bytes,4+secret.length);secret.fill(0);
       headers["x-mgcanvas-plaintext"]="1";
-      return invoke<string|null>("desktop_export_document",frame,{headers}).finally(()=>frame.fill(0));
+      return invoke<string|null>(command,frame,{headers}).finally(()=>frame.fill(0));
     }
     if(format!=="mgcanvas")headers["x-mgcanvas-confirmed"]="1";
   }
-  return invoke<string|null>("desktop_export_document",bytes,{headers});
+  return invoke<string|null>(command,bytes,{headers});
 }
 async function writeNativeProject<T>(command:string,args:Record<string,unknown>,archive?:Blob){
   if(!archive)return invoke<T>(command,args);
   // Bound each WebView2 request. The native side adopts the completed archive
   // only when the corresponding save or checkpoint is admitted.
-  if(archive.size>PROJECT_TRANSFER_CHUNK){
+  if(archive.size>PROJECT_TRANSFER_CHUNK&&!isMacApp()){
     const uploadId=crypto.randomUUID();
     for(let offset=0;offset<archive.size;offset+=PROJECT_TRANSFER_CHUNK){
       const chunk=await archive.slice(offset,offset+PROJECT_TRANSFER_CHUNK).arrayBuffer();
@@ -294,7 +321,10 @@ async function writeNativeProject<T>(command:string,args:Record<string,unknown>,
   const meta=new TextEncoder().encode(JSON.stringify(args)),header=new Uint8Array(4);
   new DataView(header.buffer).setUint32(0,meta.length,true);
   const frame=await new Blob([header,meta,archive]).arrayBuffer();
-  return invoke<T>(command,frame);
+  if(!args.password)return invoke<T>(command,frame);
+  meta.fill(0);
+  try{return await invoke<T>(command,frame);}
+  finally{new Uint8Array(frame).fill(0);}
 }
 export function saveDesktopProject(archive:Blob|undefined,fileId:string|undefined,suggestedName:string,mode:DesktopSaveMode,
     options:{checkpoint?:string;manifest?:boolean;recreateMissing?:boolean;password?:string;oldPassword?:string}={}){

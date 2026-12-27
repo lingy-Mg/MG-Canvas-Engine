@@ -4315,7 +4315,7 @@ html:not([data-board-mode=preview]) #workspace[data-zen]{
 
 #empty-board-hint{pointer-events:none;user-select:none;position:absolute;top:46%;left:50%;transform:translate(-50%,-50%);
   padding:4px 10px;background:var(--canvas);color:var(--muted);font-size:15px;text-align:center;width:max-content;max-width:90%}
-#workspace[data-mode=lite]:not([data-android]) #desktop-share:not([data-active]),
+#workspace[data-mode=lite]:not([data-android],[data-mac]) #desktop-share:not([data-active]),
 #workspace[data-mode=lite] :is([data-desktop-menu],#zen-mode,#fullscreen,
   #desktop-theme-toggle,#desktop-history,#phone-history,.canvas-panel-toggle,#toggle-mind-properties,
   #tool-hand,#toggle-creation,#customize-dock,#customize-compact-dock,#tool-element-notes,

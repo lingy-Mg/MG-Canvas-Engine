@@ -334,6 +334,13 @@ if(!process.argv.includes("--desktop")){
   await copyFile("app/share.css",target+"/app/share.css");
   for(const asset of [...nativeEditor,...exportAssets])await writeFile(asset.path,asset.contents);
   // Only the Windows CLI hosts the private PNG page. Keep it outside frontendDist.
+  if(process.platform==="darwin"){
+    // Ship the same disk command engine without a source checkout or node_modules.
+    // Keep it out of the webview assets and the Windows CLI renderer.
+    await build({entryPoints:["scripts/mgcanvas.mjs"],outfile:"dist/macos-cli.mjs",
+      bundle:true,platform:"node",format:"esm",target:"node24",minify:true,
+      banner:{js:'import {createRequire as localRequire} from "node:module";const require=localRequire(import.meta.url);'}});
+  }
   const cli="dist/desktop-cli";
   const png=await build({
     entryPoints:["app/desktop-png.ts"],outfile:cli+"/desktop-png.js",write:false,

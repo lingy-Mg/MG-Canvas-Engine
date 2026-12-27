@@ -1,4 +1,4 @@
-use mg_canvas_desktop::desktop_control::{Failure, Request, ARGUMENT_LIMIT};
+use mg_canvas_desktop::project_wire::{Failure, Request, ARGUMENT_LIMIT};
 use serde_json::{json, Value};
 use std::io::{self, BufRead, Read, Write};
 

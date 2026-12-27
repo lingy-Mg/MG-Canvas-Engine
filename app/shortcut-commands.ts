@@ -9,14 +9,14 @@ import {mindLayoutLabels} from "./mind-structure-options.ts";
 // A scope is one bit. A command's mask lists the contexts in which it is routed.
 export const scope={canvas:1,shape:2,mind:4,cells:8,path:16,outline:32,multiple:64,attachment:128} as const;
 export type ShortcutScope=typeof scope[keyof typeof scope];
-export type ShortcutPlatform="desktop"|"offline"|"web"|"native"|"android";
+export type ShortcutPlatform="desktop"|"mac"|"offline"|"web"|"native"|"android";
 export type ShortcutCommand={id:string;label:string;group:string;mask:number;defaults:string[]};
 const {canvas,shape,mind,cells,path,outline,multiple,attachment}=scope;
 const board=canvas|shape|mind|cells|multiple|attachment,tools=board|path,all=tools|outline;
 type Entry=readonly [id:string,label:string,keys?:string,mask?:number];
 export function shortcutCommands(platform:ShortcutPlatform){
   const commands:ShortcutCommand[]=[];
-  const desktop=platform==="desktop",offline=platform==="offline",layers=offline||platform==="web"||platform==="android";
+  const desktop=platform==="desktop"||platform==="mac",offline=platform==="offline",layers=offline||platform==="web"||platform==="android";
   function add(group:string,entries:readonly Entry[],scope=board){
     for(const [id,label,keys,mask=scope] of entries)commands.push({id,label,group,mask,defaults:keys?keys.split(" "):[]});
   }
@@ -55,9 +55,11 @@ export function shortcutCommands(platform:ShortcutPlatform){
   ]);
   if(desktop)add(tr("文件"),[
     ["desktop-legacy-open",tr("打开旧版现场")],["desktop-share",tr("共享画板")],["window-close",tr("关闭窗口"),"Ctrl+W"],
-    ["desktop-minimize",tr("最小化窗口")],["desktop-maximize",tr("最大化或还原窗口")],
   ]);
   else add(tr("文件"),[["open",tr("重开最近保存")]]);
+  if(platform==="desktop")add(tr("文件"),[
+    ["desktop-minimize",tr("最小化窗口")],["desktop-maximize",tr("最大化或还原窗口")],
+  ]);
   if(platform==="android")add(tr("文件"),[["project-new",tr("新建画板")]]);
   add(tr("视图"),[
     ["fit",tr("适配画布"),"0"],["zoom-in",tr("放大"),"Ctrl+= Ctrl+Shift+="],["zoom-out",tr("缩小"),"Ctrl+-"],["zoom-reset",tr("实际大小 100%"),"Ctrl+0"],

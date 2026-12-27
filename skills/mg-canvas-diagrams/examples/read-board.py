@@ -3,12 +3,16 @@
 import argparse
 import json
 import re
+import sys
 from collections import Counter, defaultdict
 from heapq import nlargest
 from itertools import islice
 from pathlib import Path
 from unicodedata import normalize
 from zipfile import BadZipFile
+
+if sys.platform == "darwin" and Path(__file__).resolve().parent.parent.name == "Resources":
+    sys.dont_write_bytecode = True
 
 from project_file import export_asset, open_package
 

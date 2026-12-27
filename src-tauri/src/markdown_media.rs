@@ -1,4 +1,4 @@
-//! A real WebView2 File object is the capability for the note's directory.
+//! The capability is a real WebView2 File or the note pending in the Mac picker.
 //! The page cannot supply the absolute source path or request an arbitrary file.
 use base64::{engine::general_purpose::STANDARD, Engine};
 use std::{
@@ -6,7 +6,9 @@ use std::{
     fs,
     path::{Path, PathBuf},
 };
+#[cfg(windows)]
 use tauri::{Manager, Webview};
+#[cfg(windows)]
 use webview2_com::{
     take_pwstr,
     Microsoft::Web::WebView2::Win32::{
@@ -14,8 +16,10 @@ use webview2_com::{
     },
     WebMessageReceivedEventHandler,
 };
+#[cfg(windows)]
 use windows::core::{Interface, PWSTR};
 
+#[cfg(windows)]
 #[derive(serde::Deserialize)]
 struct Request {
     mg_markdown: String,
@@ -98,13 +102,16 @@ fn index_files(root: &Path, names: &HashSet<String>) -> HashMap<String, Option<P
                 continue;
             };
             if kind.is_dir() {
-                use std::os::windows::fs::MetadataExt;
-                if entry
-                    .metadata()
-                    .is_ok_and(|m| m.file_attributes() & 0x400 == 0)
+                // file_type does not follow symlinks. Windows junctions need a
+                // separate reparse-point check as well.
+                #[cfg(windows)]
                 {
-                    dirs.push(entry.path())
+                    use std::os::windows::fs::MetadataExt;
+                    if !entry.metadata().is_ok_and(|m| m.file_attributes() & 0x400 == 0) {
+                        continue;
+                    }
                 }
+                dirs.push(entry.path());
             } else if kind.is_file() && names.contains(&name) {
                 index
                     .entry(name)
@@ -116,7 +123,7 @@ fn index_files(root: &Path, names: &HashSet<String>) -> HashMap<String, Option<P
     index
 }
 
-fn collect(note: &Path, paths: &[String]) -> serde_json::Value {
+pub(super) fn collect(note: &Path, paths: &[String]) -> serde_json::Value {
     let mut files = Vec::new();
     let Some(parent) = note.parent() else {
         return serde_json::json!([]);
@@ -175,6 +182,7 @@ fn collect(note: &Path, paths: &[String]) -> serde_json::Value {
     serde_json::Value::Array(files)
 }
 
+#[cfg(windows)]
 fn respond(app: tauri::AppHandle, label: String, raw: PathBuf, request: Request) {
     let Ok(note) = raw.canonicalize() else { return };
     if !note.is_file()
@@ -202,6 +210,7 @@ fn respond(app: tauri::AppHandle, label: String, raw: PathBuf, request: Request)
     }
 }
 
+#[cfg(windows)]
 pub fn install(webview: &Webview) {
     let app = webview.app_handle().clone();
     let label = webview.label().to_owned();

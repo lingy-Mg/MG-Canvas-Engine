@@ -231,7 +231,7 @@ async function readInput<T extends ProjectPackage>(input:ProjectInput,readLegacy
     return readArchive(bytes,true,signal);
   }
   const prefix=input instanceof Blob?new Uint8Array(await input.slice(0,8).arrayBuffer()):input;
-  if(isEncryptedProject(prefix))throw new Error("请使用支持加密画板的 Windows 工作台打开。");
+  if(isEncryptedProject(prefix))throw new Error("请使用支持加密画板的桌面工作台打开。");
   if((input instanceof Blob?input.size:input.byteLength)>MAX_PROJECT_ARCHIVE_BYTES)throw new Error("项目文件过大。");
   if(input instanceof Blob){
     if(isProjectArchive(prefix))return readProjectArchive(input,signal);

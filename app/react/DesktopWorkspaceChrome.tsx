@@ -20,7 +20,7 @@ function DesktopAction({command,label,glyph,description,icon=false,primary=false
   command:string;label:string;glyph:string;description?:string;icon?:boolean;primary?:boolean;
 }){
   const ui=useWorkspace(),binding=useShortcut(command==="open-project"?"desktop-open":command),shortcut=binding?.keycap;
-  const open=ui.windows?"desktop-open":"project-open";
+  const open=ui.projectFiles?"desktop-open":"project-open";
   const {disabled}=useView(ui.control(command==="open-project"?open:command));
   return <button type="button" className={icon?"workspace-command desktop-icon":description?`desktop-file-card${primary?" primary-card":""}`:"desktop-menu-item"}
     disabled={disabled} data-workbench-command={command} aria-label={icon?label:undefined}
@@ -170,7 +170,7 @@ function FileCenterContent({page}:{page:DesktopFilePage}){
     <span className="desktop-action-glyph"><HeaderGlyph name={pages[id].glyph}/></span><span>{pages[id].label}</span>
   </button>;
   useEffect(()=>{
-    if(ui.windows)void getDesktopVersion().then(setVersion,()=>setVersion(tr("未知")));
+    if(ui.projectFiles)void getDesktopVersion().then(setVersion,()=>setVersion(tr("未知")));
   },[ui]);
   return (
     <div className="desktop-file-layout">
@@ -186,8 +186,8 @@ function FileCenterContent({page}:{page:DesktopFilePage}){
         <div className="desktop-file-secondary">
           <span className="desktop-file-label">{tr("当前画板")}</span>
           <DesktopAction command="save" label={ui.android?tr("保存到应用内"):tr("保存")} glyph="save"/>
-          {(ui.windows||ui.offline||ui.android)&&<DesktopAction command="desktop-save-as" label={tr("另存为…")} glyph="file"/>}
-          {ui.windows&&<DesktopAction command="board-security" label={tr("画板安全")} glyph="lock"/>}
+          {(ui.projectFiles||ui.offline||ui.android)&&<DesktopAction command="desktop-save-as" label={tr("另存为…")} glyph="file"/>}
+          {ui.projectFiles&&<DesktopAction command="board-security" label={tr("画板安全")} glyph="lock"/>}
           {lite?<><DesktopAction command="tool-image" label={tr("插入图片")} glyph="image"/>
             <DesktopAction command="project-export-png" label={tr("导出图片")} glyph="upload"/></>:<>
             <DesktopAction command="mind-import-file" label={tr("导入脑图…")} glyph="mind"/>
@@ -195,10 +195,10 @@ function FileCenterContent({page}:{page:DesktopFilePage}){
           {!ui.android&&<DesktopAction command="project-print" label={tr("打印…")} glyph="print"/>}
         </div>
         <div className="desktop-file-secondary desktop-file-help">
-          {(ui.windows||ui.offline)&&<DesktopAction command="practice-start" label={tr("入门练习")} glyph="layers"/>}
+          {(ui.projectFiles||ui.offline)&&<DesktopAction command="practice-start" label={tr("入门练习")} glyph="layers"/>}
           {!lite&&!ui.android&&link("ai")}
           <DesktopAction command="desktop-settings-open" label={tr("设置")} glyph="settings"/>
-          {ui.windows&&<DesktopAction command="window-close" label={tr("关闭窗口")} glyph="close"/>}
+          {ui.projectFiles&&<DesktopAction command="window-close" label={tr("关闭窗口")} glyph="close"/>}
           {version&&<p className="desktop-app-version">{tr("版本 ")}{version}</p>}
         </div>
       </nav>
@@ -207,12 +207,12 @@ function FileCenterContent({page}:{page:DesktopFilePage}){
           <header className="desktop-file-heading">
             <h1 id="desktop-file-title">{pages[page].title}</h1>
             {page==="start"&&<div className="desktop-file-actions">
-              {!lite&&ui.windows&&<DesktopAction command="project-open" label={tr("导入为副本")} glyph="import"/>}
+              {!lite&&ui.projectFiles&&<DesktopAction command="project-open" label={tr("导入为副本")} glyph="import"/>}
               <DesktopAction command="open-project" label={tr("打开文件")} glyph="file"/>
-              {(ui.windows||ui.offline||ui.android)&&<DesktopAction command="project-new" label={tr("新建画板")} glyph="plus"/>}
+              {(ui.projectFiles||ui.offline||ui.android)&&<DesktopAction command="project-new" label={tr("新建画板")} glyph="plus"/>}
             </div>}
           </header>
-          {(page==="start"||page==="recover")&&(!ui.windows?<BrowserCopies history={page==="recover"}/>:page==="start"?<RecentProjects/>:<RecoverProjects/>)}
+          {(page==="start"||page==="recover")&&(!ui.projectFiles?<BrowserCopies history={page==="recover"}/>:page==="start"?<RecentProjects/>:<RecoverProjects/>)}
           {page==="export"&&<ExportProjects/>}
           {page==="ai"&&<DesktopAiGuide/>}
         </div>
@@ -307,14 +307,14 @@ export function DesktopWorkspaceChrome({onPreview}:{onPreview?:()=>void}){
       </div>
       <div className="desktop-toolbar-project" data-tauri-drag-region={ui.windows&&!fullscreen?"":undefined} title={status.caption}>
         <span className="desktop-name-anchor" style={{display:"contents"}}>
-          {ui.windows||ui.offline?<DesktopFileName/>:<ProjectName/>}
+          {ui.projectFiles||ui.offline?<DesktopFileName/>:<ProjectName/>}
         </span>
         <span id={ui.android?"status":undefined} role="status" data-workspace={status["data-workspace"]} className="desktop-save-state" data-tauri-drag-region={ui.windows&&!fullscreen?"":undefined}>{status["data-save-label"]}</span>
       </div>
       <div className="desktop-toolbar-settings" role="group" aria-label={tr("工作台设置")}>
-        {!ui.windows&&<Control as="button" id="toggle-layers" className="workspace-command desktop-icon" type="button" aria-label={tr("图层")}
+        {!ui.projectFiles&&<Control as="button" id="toggle-layers" className="workspace-command desktop-icon" type="button" aria-label={tr("图层")}
           title={tr("图层")} aria-controls="layers-panel" aria-expanded="false"><HeaderGlyph name="layers"/></Control>}
-        {(ui.windows||ui.android)&&<ShareButton/>}
+        {(ui.projectFiles||ui.android)&&<ShareButton/>}
         {!ui.android&&<><ZenButton/><FullscreenButton/></>}
         <Control as="button" id="desktop-settings-open" type="button" className="workspace-command desktop-icon"
           aria-label={tr("设置")} title={tr("设置")} aria-controls={lite?"quick-settings":"desktop-settings"} aria-haspopup={lite?undefined:"dialog"}><HeaderGlyph name="settings"/></Control>

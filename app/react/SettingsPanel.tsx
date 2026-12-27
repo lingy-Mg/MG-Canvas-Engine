@@ -1,5 +1,6 @@
 import {memo,useEffect,useLayoutEffect,useMemo,useRef,useState,type KeyboardEvent} from "react";
 import {tr} from "../i18n.ts";
+import {isMacApp} from "../native-clipboard.ts";
 import {recoverySettings,settingsFor,visibleSettings,type Setting,type SettingsPage,type SettingsSurface} from "../settings-catalog.ts";
 import {BrandMark} from "./BrandMark.tsx";
 import {Control,useView,useWorkspace} from "./Controls.tsx";
@@ -41,7 +42,7 @@ type PanelProps={surface:SettingsSurface;showProject?:boolean;phone?:boolean};
 
 export function SettingsPanel({surface,showProject=true,phone=false}:PanelProps){
   const ui=useWorkspace(),active=useView(ui.settingsPage),lite=useView(ui.mode)==="lite";
-  const recovery=lite&&surface==="windows"&&active==="save";
+  const recovery=lite&&(surface==="windows"||surface==="native"&&isMacApp())&&active==="save";
   return <div className="settings-layout" data-surface={surface} data-recovery={recovery||undefined}>
     {active&&(!lite||recovery)&&<SettingsSession active={active} surface={surface} phone={phone} recovery={recovery}/>}
     {/* These live outputs also serve the workspace while the dialog is closed. */}
@@ -54,8 +55,8 @@ export function SettingsPanel({surface,showProject=true,phone=false}:PanelProps)
 function SettingsSession({active,surface,phone,recovery}:PanelProps&{active:SettingsPage;recovery:boolean}){
   const ui=useWorkspace(),apple=ui.shortcuts.read().apple;
   const fieldSurface=surface==="native"&&!apple?"web":surface;
-  const all=settingsFor(surface);
-  const pages=useMemo(()=>recovery?recoverySettings(all):all,[all,recovery]);
+  const all=settingsFor(surface==="native"&&isMacApp()?"mac":surface);
+  const pages=useMemo(()=>!recovery?all:surface==="native"?all.filter(page=>page.id==="save"):recoverySettings(all),[all,recovery,surface]);
   const selected=pages.find(page=>page.id===active)??pages[0];
   const search=useRef<HTMLInputElement>(null),body=useRef<HTMLDivElement>(null);
   const offsets=useRef(new Map<SettingsPage,number>()),reveal=useRef<Setting["id"]|undefined>(undefined);

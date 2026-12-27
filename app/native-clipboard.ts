@@ -49,9 +49,16 @@ export async function readNativeClipboard(){
   return transfer;
 }
 
-export async function saveMacFile(file:Blob,name:string,signal:AbortSignal){
+export const macNameHeader=(name:string)=>JSON.stringify(name.toWellFormed()).replace(/[^\x20-\x7e]/g,c=>"\\u"+c.charCodeAt(0).toString(16).padStart(4,"0"));
+
+export async function saveMacFile(file:Blob,name:string,signal:AbortSignal,owner?:string){
   const bytes=await file.arrayBuffer();
   signal.throwIfAborted();
-  const header=JSON.stringify(name.toWellFormed()).replace(/[^\x20-\x7e]/g,c=>"\\u"+c.charCodeAt(0).toString(16).padStart(4,"0"));
-  return invoke<string|null>("macos_export",bytes,{headers:{"x-mgcanvas-name":header}});
+  const headers:Record<string,string>={"x-mgcanvas-name":macNameHeader(name)};
+  if(owner){
+    headers["x-mgcanvas-owner"]=owner;
+    headers["x-mgcanvas-format"]="attachment";
+    headers["x-mgcanvas-confirmed"]="1";
+  }
+  return invoke<string|null>("macos_export",bytes,{headers});
 }

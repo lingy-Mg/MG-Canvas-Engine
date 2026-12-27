@@ -1,4 +1,4 @@
-use mg_canvas_desktop::desktop_control::{
+use mg_canvas_desktop::project_wire::{
     project_disk_bytes, Failure, PROJECT_LIMIT, PROJECT_WIRE_LIMIT,
 };
 use serde_json::Value;
@@ -566,7 +566,7 @@ mod tests {
 
     #[test]
     fn text_recovery_and_text_journal_frames_convert_old_zip_envelopes() {
-        use mg_canvas_desktop::desktop_control::zip_project_wire;
+        use mg_canvas_desktop::project_wire::zip_project_wire;
         let original = b"PK\x03\x04old\x00\xff";
         let changed = b"PK\x03\x04new\n\x80";
         let anchor = zip_project_wire(original);

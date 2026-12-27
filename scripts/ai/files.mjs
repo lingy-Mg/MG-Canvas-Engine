@@ -26,7 +26,7 @@ async function snapshot(path) {
     const bytes=await handle.readFile(), after=await handle.stat({bigint:true});
     await requireFinishedSave(path);
     if (before.mtimeNs!==after.mtimeNs || before.size!==after.size) reject("STALE","File changed while reading");
-    if (isEncryptedProject(bytes)) reject("FORBIDDEN","Encrypted boards require the Windows workbench.");
+    if (isEncryptedProject(bytes)) reject("FORBIDDEN","Open encrypted boards in the Windows or macOS workbench.");
     return {bytes,revision:"disk."+after.ino+"."+after.mtimeNs+"."+sha256(bytes)};
   } finally { await handle.close(); }
 }

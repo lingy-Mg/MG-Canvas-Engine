@@ -16,6 +16,10 @@ def local_browser(chromium):
             return None
         return path
     candidates = []
+    if sys.platform == "darwin":
+        for base in (Path("/Applications"), Path.home() / "Applications"):
+            for app in ("Google Chrome", "Microsoft Edge", "Chromium"):
+                candidates.append(base / f"{app}.app" / "Contents/MacOS" / app)
     for base in ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"):
         if os.environ.get(base):
             for app in ("Google/Chrome/Application/chrome.exe", "Microsoft/Edge/Application/msedge.exe"):
