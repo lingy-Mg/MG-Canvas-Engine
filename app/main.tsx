@@ -10,6 +10,14 @@ const host=document.getElementById("root");
 if(!host)throw new Error("缺少编辑器挂载点");
 bindPopupFallback(host);
 const source=readWorkspaceSource(document);
+declare const __DESKTOP_SHARING__:boolean;
+if(__DESKTOP_SHARING__&&source.kind==="local"&&location.protocol==="http:"&&location.pathname==="/join"){
+  const marker=document.querySelector<HTMLMetaElement>('meta[name="mgcanvas-join"]');
+  if(marker){
+    source.webJoin={version:marker.content,token:location.hash.slice(1)};
+    history.replaceState(null,"",location.pathname);
+  }
+}
 if(usesNativeWorkspace(source)&&usesWindowsProjectFiles())attachDesktopBridge.prime();
 const marker=document.getElementById("mgcanvas-embed");
 if(englishMode)document.documentElement.lang="en";

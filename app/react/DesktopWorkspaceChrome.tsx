@@ -314,7 +314,7 @@ export function DesktopWorkspaceChrome({cli,onPreview}:{cli:boolean;onPreview?:(
       <div className="desktop-toolbar-settings" role="group" aria-label={tr("工作台设置")}>
         {!ui.windows&&<Control as="button" id="toggle-layers" className="workspace-command desktop-icon" type="button" aria-label={tr("图层")}
           title={tr("图层")} aria-controls="layers-panel" aria-expanded="false"><HeaderGlyph name="layers"/></Control>}
-        {(ui.windows||ui.android)&&<ShareButton/>}
+        {(ui.windows||ui.android||ui.webGuest)&&<ShareButton/>}
         {!ui.android&&<><ZenButton/><FullscreenButton/></>}
         <Control as="button" id="desktop-settings-open" type="button" className="workspace-command desktop-icon"
           aria-label={tr("设置")} title={tr("设置")} aria-controls={lite?"quick-settings":"desktop-settings"} aria-haspopup={lite?undefined:"dialog"}><HeaderGlyph name="settings"/></Control>

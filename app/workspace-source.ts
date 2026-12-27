@@ -1,6 +1,7 @@
 import type {EmbeddedWorkspace} from "./embedded-workspace.ts";
 
-export type WorkspaceSource={kind:"local";embeddedProject?:string;portable?:EmbeddedWorkspace}|{kind:"cli"};
+export type WebJoin={version:string;token:string};
+export type WorkspaceSource={kind:"local";embeddedProject?:string;portable?:EmbeddedWorkspace;webJoin?:WebJoin}|{kind:"cli"};
 
 /** Both markers are part of the built HTML entry contract. */
 export function readWorkspaceSource(document:Document):WorkspaceSource{

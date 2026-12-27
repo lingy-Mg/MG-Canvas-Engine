@@ -3,6 +3,7 @@ import {createPortal,flushSync} from "react-dom";
 import {ViewState} from "./workspace-ui.ts";
 import type {WorkspaceUI} from "./workspace-ui.ts";
 import type {ShareView} from "../desktop-sharing.ts";
+import {invitationLink,webAddresses} from "../share-invitation.ts";
 import type {PointerView} from "../share-presence.ts";
 import {memo,useEffect,useRef,useState} from "react";
 import {viewLink} from "../share-views.ts";
@@ -11,12 +12,6 @@ import {memberColor,memberLabel} from "../share-presence.ts";
 import {Control,useView,useWorkspace} from "./Controls.tsx";
 import {HeaderGlyph} from "./HeaderCanvasActions.tsx";
 import {ShareName} from "./ShareName.tsx";
-
-export function invitationLink({manual,mapping,info}:ShareView){
-  if(mapping?.state==="starting"||mapping?.state==="stopping")return;
-  if(manual)return manual.applied?.link;
-  return mapping?.state==="active"?mapping.link:info?.link;
-}
 
 export const idleShare=(android=false):ShareView=>({mode:"idle",people:[],autoMap:!android});
 
@@ -44,7 +39,7 @@ function Icon({name}:{name:keyof typeof icons}){
 
 function Privacy({active=false}:{active?:boolean}){
   return <div className="share-privacy"><Icon name="info"/><div>{tr("邀请含")}<strong>{tr("真实 IP")}</strong>{tr(" 和临时密钥，")}{active?tr("仅限可信成员。停止共享即失效。"):
-      tr("可能包含内网、IPv6 和公网地址。持有链接的人可编辑整张画板，含附件和隐藏图层。")}{tr("成员可见彼此的连接 IP 和视野，可让你跟随其画面，随时可退出。")}</div></div>;
+      tr("可能包含内网、IPv6 和公网地址。持有链接的人可编辑整张画板，含附件和隐藏图层。")}{tr("成员可见彼此的连接 IP 和视野，可让你跟随其画面，随时可退出。")}{tr("网页通过 HTTP 加载，请仅在可信网络使用。")}</div></div>;
 }
 
 function NetworkSettings({state}:{state:ShareView}){
@@ -145,19 +140,37 @@ function StartShare({state,join,setJoin}:{state:ShareView;join:boolean;setJoin:(
   </>;
 }
 
-function HostSettings({state}:{state:ShareView}){
-  const {info,manual,mapping}=state;
-  const [expanded,setExpanded]=useState(!!manual);
-  if(!info||info.localOnly)return null;
-  const link=invitationLink(state),copied=!!link&&state.copiedLink===link;
-  return <>
+function InviteRow({state,web=false}:{state:ShareView;web?:boolean}){
+  const link=invitationLink(state,web),copied=!!link&&state.copiedLink===link;
+  const input=web?"share-web-link":"share-link",addresses=web?webAddresses(state):[];
+  const label=web?tr("网页邀请"):tr("客户端邀请");
+  return <div className="share-invitation">
+    <div className="share-link-title"><label htmlFor={input}>{label}</label>
+      {web&&<span>{state.info?.localOnly?tr("仅限本机浏览器"):tr("浏览器打开，无需安装")}</span>}
+      {addresses.length>1&&<Control as="select" id="share-web-address" aria-label={tr("网页访问地址")}
+        value={addresses.find(address=>address===state.webAddress)??addresses[0]}>
+        {addresses.map(address=><option key={address}>{address}</option>)}
+      </Control>}
+    </div>
     <div className="share-link-row">
-      <input id="share-link" type="text" readOnly value={link??""} aria-label={tr("邀请链接")}
-        placeholder={manual?tr("请先应用外网地址"):tr("正在更新邀请…")} onFocus={e=>e.currentTarget.select()}/>
-      <Control as="button" type="button" id="share-copy" aria-live="polite" disabled={!link} className="button primary">
+      <input id={input} type="text" readOnly value={link??""} spellCheck={false}
+        placeholder={state.manual?tr("请先应用外网地址"):!web||state.mapping?.state==="starting"||state.mapping?.state==="stopping"?tr("正在更新邀请…"):tr("暂无可用的网页地址")} onFocus={e=>e.currentTarget.select()}/>
+      <Control as="button" type="button" id={web?"share-web-copy":"share-copy"} aria-live="polite" aria-label={web?tr("复制网页邀请"):tr("复制客户端邀请")}
+        disabled={!link} className={web?"button primary":"button"}>
         <Icon name={copied?"check":"copy"}/>{copied?tr("已复制"):tr("复制链接")}
       </Control>
     </div>
+  </div>;
+}
+
+function HostSettings({state}:{state:ShareView}){
+  const {info,manual,mapping}=state;
+  const [expanded,setExpanded]=useState(!!manual);
+  if(!info)return null;
+  if(info.localOnly)return info.webToken?<InviteRow state={state} web/>:null;
+  return <>
+    {info.webToken&&<InviteRow state={state} web/>}
+    <InviteRow state={state}/>
     <ConnectionStatus state={state}/>
     <Privacy active/>
     <details className="share-settings" open={expanded} onToggle={event=>setExpanded(event.currentTarget.open)}>
@@ -181,7 +194,7 @@ function ShareDialog({view}:{view:ViewState<ShareView>}){
   const cancel=<Control as="button" type="button" id="share-stop" className="button">{host?tr("停止共享"):guest?tr("离开共享"):tr("取消")}</Control>;
   return <dialog id="desktop-share-panel" className="workspace-dialog" aria-labelledby="share-heading"
     onClose={e=>{
-      if(review||ui.android&&(invitation||joining))ui.dispatch("share-stop","click",e.nativeEvent);
+      if(review||(ui.android||ui.webGuest)&&(invitation||joining))ui.dispatch("share-stop","click",e.nativeEvent);
       if(mode==="idle")switchPage(false);
     }}>
     <div className="workspace-dialog-heading">
@@ -191,7 +204,7 @@ function ShareDialog({view}:{view:ViewState<ShareView>}){
       </div>
       <button type="button" className="workspace-command" title={tr("关闭")} aria-label={tr("关闭共享面板")} onClick={close}><HeaderGlyph name="close"/></button>
     </div>
-    {mode==="idle"&&<StartShare state={state} join={join} setJoin={switchPage}/>}
+    {mode==="idle"&&(ui.webGuest?!message&&<p>{tr("如需加入共享，请打开主持人发来的完整网页邀请。")}</p>:<StartShare state={state} join={join} setJoin={switchPage}/>)}
     {mode==="starting"&&<p role="status">{tr("正在创建邀请…")}</p>}
     {host&&<HostSettings state={state}/>}
     {invitation&&<p>{info?.localOnly?tr("将以独立成员身份加入本机窗口。"):tr("请核对地址，只加入可信的邀请。")}{tr("其他成员可看到你的名称、连接 IP、画板操作和视野，也可让你跟随其画面。平移、缩放或按 Esc 即可退出跟随。")}</p>}
@@ -199,7 +212,8 @@ function ShareDialog({view}:{view:ViewState<ShareView>}){
     {(review||guest)&&state.versionWarning&&<div className="share-version" role="alert"><Icon name="info"/>{state.versionWarning}</div>}
     {invitation&&info?.external&&<div className="share-external">{tr("外网 TCP ")}<code>{info.external.ip}:{info.external.port}</code></div>}
     {invitation&&info?.forward&&<div className="share-external">{tr("优先连接 ")}<code>{info.forward.address}</code>{tr("。中转服务器可看到你的连接 IP。若转发失败，将尝试下列地址。")}</div>}
-    {info&&!review&&<details className="share-addresses" open={invitation}>
+    {ui.webGuest&&invitation&&<div className="share-external"><code>{location.host}</code> · {tr("网页通过 HTTP 加载，请仅在可信网络使用。")}</div>}
+    {info&&!review&&!ui.webGuest&&<details className="share-addresses" open={invitation}>
       <summary><Icon name="link"/>{tr("端口 ")}{info.port} · {info.ips.length}{tr(" 个网络地址")}<Icon name="arrow"/></summary>
       {info.ips.map(ip=><code key={ip}>{ip}</code>)}
     </details>}
@@ -341,6 +355,7 @@ function RosterList({state,me,screens,viewport,control,settings}:RosterProps&{st
   const [picked,pick]=useState<number>();
   const own=people.find(p=>p.id===me)!,current=samples.get(me),target=picked===undefined?undefined:samples.get(picked);
   const invite=invitationLink(state),copied=!!invite&&invite===state.copiedLink;
+  const web=invitationLink(state,true),webCopied=!!web&&web===state.copiedLink;
   function row({id,ip,views,following}:Member){
     const self=id===me,sample=samples.get(id),watching=own.following===id,presenting=following===me;
     const follow=watching?"stop":"follow",present=presenting?"release":"present";
@@ -378,9 +393,12 @@ function RosterList({state,me,screens,viewport,control,settings}:RosterProps&{st
       {mode==="host"&&<div className="share-invite-actions">
         {!ui.android&&<button type="button" onClick={e=>ui.dispatch("share-add-local","click",e.nativeEvent)}>
           <Icon name="add"/>{tr("本机加入")}</button>}
-        {!state.info?.localOnly&&<button type="button" disabled={!invite} title={tr("复制邀请链接，让其他设备加入")}
+        {state.info?.webToken&&<button type="button" disabled={!web} title={tr("复制网页邀请")}
+          onClick={e=>ui.dispatch("share-web-copy","click",e.nativeEvent)}>
+          <Icon name={webCopied?"check":"link"}/>{webCopied?tr("已复制"):tr("网页邀请")}</button>}
+        {!state.info?.localOnly&&<button type="button" disabled={!invite} title={tr("复制客户端邀请")}
           onClick={e=>ui.dispatch("share-copy","click",e.nativeEvent)}>
-          <Icon name={copied?"check":"link"}/>{copied?tr("已复制"):tr("复制邀请")}</button>}
+          <Icon name={copied?"check":"link"}/>{copied?tr("已复制"):tr("客户端邀请")}</button>}
       </div>}
     </div>
   </>;

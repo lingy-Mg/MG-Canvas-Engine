@@ -48,8 +48,13 @@
   border-radius:var(--radius-control);padding:0 11px;background:var(--well);font-size:13px;color:var(--head)}
 #desktop-share-panel .share-link-row button{flex:none}
 #desktop-share-panel .share-link-row [aria-invalid=true]{border-color:var(--danger)}
-#desktop-share-panel #share-link{font-size:12px;color:var(--secondary)}
-#share-copy{min-width:108px}
+.share-invitation{margin-bottom:14px}
+.share-link-title{display:flex;align-items:center;gap:4px 8px;flex-wrap:wrap;margin-bottom:5px}
+.share-link-title label{font-weight:600;color:var(--head)}
+.share-link-title span{font-size:12px;color:var(--muted)}
+#share-web-address{min-width:0;max-width:100%;flex:1 1 130px;font-size:12px;padding:3px;background:var(--well);border:1px solid var(--line);border-radius:6px}
+#desktop-share-panel .share-invitation input{font-size:12px;color:var(--secondary)}
+.share-invitation button{min-width:108px}
 .share-privacy{display:flex;align-items:flex-start;gap:9px;margin:9px 0 16px;padding:11px 12px;border-radius:10px;
   background:var(--well);font-size:12px;color:var(--secondary);line-height:1.65}
 .share-privacy svg{width:16px;height:16px;margin-top:2px;color:var(--muted)}
@@ -87,8 +92,8 @@
   #desktop-share-panel .share-link-row button{padding-inline:10px}
   .share-tabs button{gap:5px;padding-inline:4px}
   .share-settings .share-network{padding-inline:8px}
-  #share-copy{min-width:80px}
-  #share-copy svg{display:none}
+  .share-invitation button{min-width:80px}
+  .share-invitation button svg{display:none}
 }
 @media(max-width:350px){
   #desktop-share-panel .share-link-row{flex-wrap:wrap}
@@ -149,8 +154,8 @@
 .share-ip bdi{color:var(--secondary);overflow-wrap:anywhere;user-select:text}
 .share-ip span{margin-left:auto;color:var(--accent-ink);font-weight:550;overflow-wrap:anywhere}
 .share-range span{margin-left:auto}
-.share-invite-actions{padding:10px;gap:8px;border-top:1px solid var(--line)}
-#shared-roster .share-invite-actions button{flex:1;background:var(--well);min-height:32px;font-weight:550}
+.share-invite-actions{padding:10px;gap:6px;flex-wrap:wrap;border-top:1px solid var(--line)}
+#shared-roster .share-invite-actions button{flex:1 1 auto;background:var(--well);min-height:32px;font-weight:550}
 #shared-roster .share-invite-actions button:last-child{color:var(--accent-ink);background:var(--soft)}
 #shared-roster .share-invite-actions button:hover:enabled{background:var(--hover)}
 #shared-roster[data-avoid-panel]{right:var(--share-inset)}

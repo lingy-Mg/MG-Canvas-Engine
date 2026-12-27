@@ -76,6 +76,7 @@ export class WorkspaceUI {
   readonly desktop:boolean;
   readonly offline:boolean;
   readonly windows:boolean;
+  webGuest=false;
   readonly android:boolean;
   readonly phoneView?:MediaQueryList;
   readonly phone:ViewState<boolean>;

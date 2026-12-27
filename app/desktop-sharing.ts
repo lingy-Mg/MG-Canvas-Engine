@@ -12,7 +12,10 @@ import {EditInbox,ShareStream,withinInboxLimit} from "../platform/share-stream.t
 import {decodeBrowserImage,releaseBitmap} from "./image-cache.ts";
 import type {ProjectPackage} from "../platform/project.ts";
 import type {WorkspaceUI} from "./react/workspace-ui.ts";
-import {idleShare,invitationLink,mountSharing} from "./react/DesktopSharing.tsx";
+import {idleShare,mountSharing} from "./react/DesktopSharing.tsx";
+import {invitationLink} from "./share-invitation.ts";
+import {WebPeer,webToken} from "./web-sharing.ts";
+import type {WebJoin} from "./workspace-source.ts";
 export {sketch} from "./share-presence.ts";
 import {decodePointers,encodePointer,memberLabel,PointerTrack,readPresence} from "./share-presence.ts";
 import type {Presence} from "./share-presence.ts";
@@ -25,12 +28,12 @@ import {ShareFileScroll} from "./share-file-scroll.ts";
 type External={ip:string;port:number};
 type Forward={address:string;port:number};
 type Applied={link:string;forward:Forward};
-type Invitation={link?:string|null;port:number;ips:string[];localOnly:boolean;external?:External;forward?:Forward};
+type Invitation={link?:string|null;webToken?:string;port:number;ips:string[];localOnly:boolean;external?:External;forward?:Forward};
 type Report={state:"active";external:External;protocol:string;link:string}
   |{state:"failed";message:string}|{state:"off";warning?:string};
 export type ShareView={
   mode:"idle"|"starting"|"invitation"|"joining"|"review"|"host"|"guest";
-  versionWarning?:string;replaceBoard?:boolean;
+  versionWarning?:string;replaceBoard?:boolean;webAddress?:string;
   people:Member[];me?:number;info?:Invitation;message?:string;notice?:string;copiedLink?:string;
   autoMap?:boolean;localOnly?:boolean;mapping?:Report|{state:"starting"|"stopping"};
   manual?:{address:string;pending?:boolean;error?:string;applied?:Applied};
@@ -38,6 +41,7 @@ export type ShareView={
 type NativeEvent={kind:"connected";peer:number;realtime:boolean;ip?:string;localIp?:string}|{kind:"left";peer:number}|{kind:"data"|"preview"|"view";peer:number;data:string}
   |{kind:"mapping";report:Report};
 type Hooks=SharedEditor&{
+  webJoin?:WebJoin;
   files:FilePreviews;
   ui:WorkspaceUI;canvas:HTMLCanvasElement;viewport:HTMLElement;signal:AbortSignal;
   copyLink:(link:string)=>Promise<void>;saveBeforeJoin:()=>Promise<boolean>;
@@ -46,6 +50,7 @@ type Hooks=SharedEditor&{
 };
 type Message=Record<string,unknown>;
 type Room={
+  web?:WebPeer;
   files:ShareFileScroll;
   events:AbortController;
   id:string;generation:symbol;host?:HostBoard;guest?:GuestBoard;
@@ -58,7 +63,7 @@ type Room={
 const command=<T=void>(kind:string,args:object={})=>invoke<T>("desktop_share",{action:{kind,...args}});
 
 export function attachSharing(hooks:Hooks){
-  const {ui,editor,signal,canvas}=hooks;
+  const {ui,editor,signal,canvas,webJoin}=hooks;
   const {view,pointers,screens,dispose}=mountSharing(ui,hooks.viewport,control,()=>show());
   const dialog=document.getElementById("desktop-share-panel") as HTMLDialogElement;
   let room:Room|undefined,applying=false,pendingGeneration=editor.generation;
@@ -94,7 +99,8 @@ export function attachSharing(hooks:Hooks){
   };
   function stop(reason?:string){
     const old=room;
-    if(view.read().mode==="invitation"||ui.android&&view.read().mode==="joining")void command("cancel").catch(()=>{});
+    if(webJoin)webJoin.token="";
+    else if(view.read().mode==="invitation"||ui.android&&view.read().mode==="joining")void command("cancel").catch(()=>{});
     room=undefined;clearTimeout(joinTimer);clearTimeout(copyTimer);clearTimeout(noticeTimer);followNotice=false;
     cancelAnimationFrame(pointerFrame);cancelAnimationFrame(paintFrame);pointerFrame=paintFrame=lastSample=0;
     old?.inbox.close();old?.outgoing.clear();
@@ -102,7 +108,8 @@ export function attachSharing(hooks:Hooks){
     for(const stream of old?.streams.values()??[])stream.close();
     if(old){
       old.review=undefined;
-      void command("stop",{id:old.id}).catch(()=>{});
+      if(webJoin)old.web?.close();
+      else void command("stop",{id:old.id}).catch(()=>{});
     }
     pointers.set([]);screens.set(new Map());view.set({...idleShare(ui.android),message:reason});
     if(reason&&!signal.aborted)notify(reason);
@@ -183,7 +190,7 @@ export function attachSharing(hooks:Hooks){
     }
   }
   function connect(r:Room,{peer,realtime,ip,localIp}:Extract<NativeEvent,{kind:"connected"}>){
-    const stream=new ShareStream(data=>command("send",{id:r.id,peer,data}),()=>drop(r,peer),realtime);
+    const stream=new ShareStream(data=>r.web?r.web.send(data):command("send",{id:r.id,peer,data}),()=>drop(r,peer),realtime);
     r.streams.set(peer,stream);
     if(r.host){
       stream.send({kind:"welcome",me:peer,people:[0,...r.streams.keys()],version:r.version,
@@ -350,7 +357,7 @@ export function attachSharing(hooks:Hooks){
   async function mapPort(r:Room,enabled:boolean,manual?:ShareView["manual"]){
     const previous=view.read();
     if(!r.host||previous.info?.localOnly||previous.mapping?.state==="stopping")return;
-    display({autoMap:enabled,manual,mapping:{state:enabled?"starting":"stopping"},message:undefined});
+    display({autoMap:enabled,manual,webAddress:undefined,mapping:{state:enabled?"starting":"stopping"},message:undefined});
     try{await command("mapping",{id:r.id,enabled});}
     catch{
       if(room===r)display({autoMap:!enabled,manual:previous.manual,mapping:previous.mapping,message:tr("更改映射失败，请重试。")});
@@ -361,7 +368,7 @@ export function attachSharing(hooks:Hooks){
     if(previous?.state==="stopping"&&report.state!=="off")return;
     const changed=report.state==="active"&&previous?.state==="active"&&previous.link!==report.link;
     const message=changed?tr("外网地址或端口已更改，请重新复制邀请。"):undefined;
-    display({mapping:report,autoMap:report.state==="active",message});
+    display({mapping:report,autoMap:report.state==="active",message,...changed&&{webAddress:undefined}});
     if(!dialog.open){
       const text=message??(report.state==="failed"?report.message:report.state==="off"?report.warning:undefined);
       if(text)notify(text);
@@ -374,7 +381,7 @@ export function attachSharing(hooks:Hooks){
   async function poll(r:Room){
     try{
       while(room===r){
-        const events=await command<NativeEvent[]>("receive",{id:r.id});
+        const events:NativeEvent[]=await (r.web?r.web.receive():command<NativeEvent[]>("receive",{id:r.id}));
         let deadline=performance.now()+6;
         for(const event of events){
           if(performance.now()>=deadline){
@@ -434,8 +441,13 @@ export function attachSharing(hooks:Hooks){
     const r:Room={id,events,name,generation:editor.generation,streams:new Map(),pointers:new Map(),outgoing:new Map(),
       files:new ShareFileScroll(hooks.files,events.signal),
       views:watchViews({editor,canvas,signal:events.signal,blocked:hooks.blocked,leave:id=>control("stop",id),
-        render:value=>screens.set(value),send:(member,recipients,sample)=>
-          command("view",{id,member,recipients,data:JSON.stringify([member,...sample])}).catch(()=>fail(r))}),
+        render:value=>screens.set(value),send:async(member,recipients,sample)=>{
+          const data=JSON.stringify([member,...sample]);
+          try{
+            if(r.web)r.web.sample("view",data);
+            else await command("view",{id,member,recipients,data});
+          }catch{fail(r);}
+        }}),
       // Reading positions can change during local text input. Keep them behind prior edits
       // from the same stream so a newly added attachment exists before applying its scroll.
       inbox:new EditInbox<Message>({blocked:message=>message.kind!=="fileScroll"&&hooks.blocked(),
@@ -445,6 +457,16 @@ export function attachSharing(hooks:Hooks){
     const autoMap=!ui.android&&!localOnly&&!invitation&&!manual&&!!draft.autoMap;
     display({mode:invitation?"joining":"starting",message:undefined,autoMap,manual});
     try{
+      if(webJoin){
+        const token=webToken(webJoin.token);
+        if(!invitation||!token)return fail(r);
+        webJoin.token="";
+        r.web=new WebPeer(token);
+        r.version=shareVersion(webJoin.version);
+        joinDeadline(r);
+        void poll(r);
+        return;
+      }
       const [info,version]=await Promise.all([
         invitation?command("join",{id}):command<Invitation&{manual?:Applied}>("host",{id,localOnly,forward:manual?.address.trim()}),
         getDesktopVersion().then(shareVersion,()=>undefined),
@@ -477,7 +499,8 @@ export function attachSharing(hooks:Hooks){
     if(busy)return;
     try{
       while(room===r){
-        await command("preview",{id:r.id,member,data});
+        if(r.web)r.web.sample("preview",data);
+        else await command("preview",{id:r.id,member,data});
         const next=r.outgoing.get(member);
         if(!next||next===data)break;
         data=next;
@@ -558,12 +581,13 @@ export function attachSharing(hooks:Hooks){
     if(state.mapping?.state==="stopping"||state.localOnly||state.info?.localOnly)return;
     const manual=state.manual?undefined:{address:""};
     if(room&&state.mode==="host"&&state.autoMap)return void mapPort(room,false,manual);
-    display({manual,autoMap:false,message:undefined,
+    display({manual,autoMap:false,message:undefined,webAddress:undefined,
       mapping:state.mapping?.state==="failed"?undefined:state.mapping});
   });
   ui.on("share-address","change",event=>{
-    if(view.read().manual)display({manual:{address:(event.target as HTMLInputElement).value},message:undefined});
+    if(view.read().manual)display({manual:{address:(event.target as HTMLInputElement).value},message:undefined,webAddress:undefined});
   });
+  ui.on("share-web-address","change",event=>display({webAddress:(event.target as HTMLSelectElement).value,message:undefined}));
   ui.on("share-forward-apply","click",()=>{if(room)void applyForward(room);});
   ui.on("share-add-local","click",async()=>{
     const r=room;
@@ -597,25 +621,31 @@ export function attachSharing(hooks:Hooks){
     },
       ()=>{if(input.isConnected)display({message:tr("无法打开邀请，请检查链接是否完整。")});}).finally(()=>{input.disabled=false;});
   });
-  ui.on("share-copy","click",async()=>{
-    const link=invitationLink(view.read());
+  async function copy(web:boolean){
+    const link=invitationLink(view.read(),web);
     if(!link)return;
     try{
       await hooks.copyLink(link);
-      if(invitationLink(view.read())!==link)return;
+      if(invitationLink(view.read(),web)!==link)return;
       display({copiedLink:link,message:undefined});
       clearTimeout(copyTimer);
       copyTimer=window.setTimeout(()=>display({copiedLink:undefined}),2000);
     }catch{
-      if(invitationLink(view.read())!==link)return;
+      if(invitationLink(view.read(),web)!==link)return;
       show();
-      dialog.querySelector<HTMLInputElement>("#share-link")?.select();
+      dialog.querySelector<HTMLInputElement>(web?"#share-web-link":"#share-link")?.select();
       display({copiedLink:undefined,message:ui.android?tr("请长按选中的链接进行复制。"):tr("请按 Ctrl+C 复制选中的链接。")});
     }
-  });
+  }
+  ui.on("share-copy","click",()=>void copy(false));
+  ui.on("share-web-copy","click",()=>void copy(true));
   signal.addEventListener("abort",()=>{clearTimeout(noticeTimer);stop();dispose();},{once:true});
+  if(webJoin)window.addEventListener("pagehide",()=>stop(),{signal});
   return async (invited:boolean)=>{
-    if(invited){
+    if(invited&&webJoin){
+      if(webToken(webJoin.token))display({mode:"invitation",info:{port:Number(location.port)||80,ips:[location.hostname],localOnly:false}});
+      else display({message:tr("网页邀请不完整，请重新打开主持人发来的链接。")});
+    }else if(invited){
       const info=await command<Invitation|null>("pending");
       if(!info||signal.aborted||room)return;
       pendingGeneration=editor.generation;

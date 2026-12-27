@@ -83,7 +83,8 @@ impl Direction {
             .seal_in_place_separate_tag(nonce, aead::Aad::from(PROTOCOL), &mut frame[4..])
             .map_err(|_| invalid())?;
         frame.extend_from_slice(tag.as_ref());
-        stream.write_all(&frame).await
+        stream.write_all(&frame).await?;
+        stream.flush().await
     }
 
     pub async fn read(&mut self, stream: &mut (impl AsyncRead + Unpin)) -> io::Result<String> {
@@ -120,15 +121,15 @@ fn compress(data: &[u8]) -> Option<Vec<u8>> {
     Some(packed)
 }
 
-pub struct Connection {
-    pub socket: TcpStream,
+pub struct Connection<S = TcpStream> {
+    pub socket: S,
     pub rx: Direction,
     pub tx: Direction,
 }
 
-impl Connection {
+impl<S> Connection<S> {
     pub fn realtime(&self) -> bool {
-        self.tx.realtime
+        self.rx.realtime
     }
 }
 
@@ -207,12 +208,34 @@ fn negotiated_compression_and_mixed_version_connections() {
 }
 
 async fn negotiate(
-    mut socket: TcpStream,
+    socket: TcpStream,
     token: &[u8; 32],
     host: bool,
     offer: bool,
 ) -> io::Result<Connection> {
     socket.set_nodelay(true)?;
+    exchange(socket, token, host, offer).await
+}
+
+pub async fn web_handshake<S: AsyncRead + AsyncWrite + Unpin>(
+    socket: S,
+    token: &[u8; 32],
+) -> io::Result<Connection<S>> {
+    let mut connection = exchange(socket, token, true, true).await?;
+    if !connection.realtime() {
+        return Err(invalid());
+    }
+    // Browsers use the realtime preview channel but don't need a raw DEFLATE decoder.
+    connection.tx.realtime = false;
+    Ok(connection)
+}
+
+async fn exchange<S: AsyncRead + AsyncWrite + Unpin>(
+    mut socket: S,
+    token: &[u8; 32],
+    host: bool,
+    offer: bool,
+) -> io::Result<Connection<S>> {
     let mut challenge = [0; 64];
     if host {
         let mut magic = [0; PROTOCOL.len()];

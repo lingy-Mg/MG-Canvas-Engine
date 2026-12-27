@@ -345,6 +345,7 @@ const segmentPicker=required<HTMLInputElement>("path-segment");
 const bridgePage=source.kind==="cli";
 const embeddedProject=source.kind==="local"?source.embeddedProject:undefined;
 const portable=source.kind==="local"?source.portable:undefined;
+const webJoin=source.kind==="local"?source.webJoin:undefined;
 const obsidian=portable?.obsidian;
 const nativeWorkspace=usesNativeWorkspace(source);
 // The single-file editor shares Windows controls, never its filesystem or window bridge.
@@ -369,12 +370,12 @@ let practice=windows&&isPracticeWindow()?createBookSwapPractice():undefined;
 const practiceTarget=root.querySelector<HTMLElement>("#practice-target");
 let centerPracticeOnOpen=Boolean(practice);
 const standalone=embeddedProject!==undefined||!!document.querySelector("script[data-mgcanvas-editor]");
-const startingBoard=practice?.document??(windows||standalone||newNativeWindow||android||lite()&&!bridgePage?emptyBoard():demo);
+const startingBoard=practice?.document??(windows||standalone||newNativeWindow||android||webJoin||lite()&&!bridgePage?emptyBoard():demo);
 ui.patch("project-new",{hidden:bridgePage||!!portable});
-ui.patch("file-recovery",{hidden:windows||!!portable});
+ui.patch("file-recovery",{hidden:windows||!!portable||!!webJoin});
 for(const id of ["desktop-open","desktop-save-as","desktop-legacy-open"])ui.patch(id,{hidden:!windows});
 if(obsidian)ui.patch("project-open",{hidden:true});
-else if(portable||android)ui.patch("desktop-save-as",{hidden:false});
+else if(portable||android||webJoin)ui.patch("desktop-save-as",{hidden:false});
 function syncImportLabel(){if(windows)ui.patch("project-open",{caption:tr("导入为副本…"),title:tr("导入为未命名画板"), "aria-label":tr("导入为副本")});}
 syncImportLabel();
 let liveCommands: Awaited<ReturnType<typeof attachBridge>>|undefined;
@@ -998,7 +999,7 @@ let importedVersion:BoardDocument["schemaVersion"]|undefined;
 let hasStorage=false, requireChoice=false, unreadableCopy=false;
 let recoveryChoices:CopySlot[]=[];
 let saveConflict=false;
-const localCopies=bridgePage||windows||portable?undefined:openLocalBoardCopies(window,lifetime.signal);
+const localCopies=bridgePage||windows||portable||webJoin?undefined:openLocalBoardCopies(window,lifetime.signal);
 
 async function inspectCopies(startup=false):Promise<Copies>{
   const result=await localCopies!.inspect(startup);
@@ -1982,7 +1983,7 @@ function updateStatus() {
     calendarStatus ?? (savedHint&&auto?savedHint+" · "+auto:savedHint) ?? manualLockHint ?? (
     bridgePage?(editor.dirty?chromeText.cliUnsaved:chromeText.cliSynced):
     obsidian?(editor.dirty?chromeText.unsaved:"Obsidian"):
-    portable?(editor.dirty?chromeText.portableDirty:chromeText.portable):
+    portable||webJoin?(editor.dirty?chromeText.portableDirty:chromeText.portable):
     storageRead==="checking"?chromeText.checking:
     !hasStorage?(android?chromeText.noDeviceStorage:chromeText.noBrowserStorage):
     storageRead==="failed"?chromeText.localError:
@@ -2030,7 +2031,7 @@ function updateStatus() {
   }
   ui.patch("canvas-notice",{hidden:!notice,caption:notice});
   ui.patch("save",{disabled:Boolean(reopening||ink.drawing||(bridgePage?!liveCommands:windows?
-    storageRead==="checking"||saving||importBusy:portable?saving||importBusy:android?choosingDesktopFile||importBusy:!canSaveLocally())),
+    storageRead==="checking"||saving||importBusy:portable||webJoin?saving||importBusy:android?choosingDesktopFile||importBusy:!canSaveLocally())),
     ...(bridgePage||windows?{title:chromeText.saveFile,"aria-label":chromeText.saveFile}:{})});
   const switching=reopening||Boolean((windows||portable)&&saving);
   const labeled=Boolean(alternates.length&&selected);
@@ -7743,6 +7744,7 @@ async function preserveDesktopBeforeOpen():Promise<boolean>{
 }
 
 async function save(){
+  if(webJoin)return exportProjectFile("archive");
   if(obsidian){obsidian.save();return;}
   if(portable){
     if(saving||reopening||importsBusy()||ink.drawing||textOverlay.active)return;
@@ -7957,7 +7959,7 @@ if(android){
   cleanups.push(()=>library?.close());
 }
 async function startBrowserWorkspace(){
-  if(portable){storageRead="ready";return;}
+  if(portable||webJoin){storageRead="ready";return;}
   if(windows){
     storageRead="ready";readDesktopCloseMode();textOverlay.onDraftChange=desktopEdited;
     // The first non-prefetch poll also advertises a parked window as ready.
@@ -9018,7 +9020,7 @@ if(windows)ui.on("board-security","click",async()=>{
 });
 ui.on("desktop-save-as","click",()=>{
   if(portable)void save();
-  else if(ui.offline||android)void exportProjectFile("archive");
+  else if(ui.offline||android||webJoin)void exportProjectFile("archive");
   else if(windows)void saveToProjectFile("choose");
 });
 ui.on("desktop-rename","keydown",()=>canvas.focus({preventScroll:true}));
@@ -10118,7 +10120,7 @@ if(portable){
 if(!bridgePage){
   layoutController?.connect();
   const ready=startBrowserWorkspace().finally(()=>{if(lifetime.signal.aborted)return;updateStatus();if(!obsidian)void exposeCanvasTools(window,document,canvasTools,lifetime.signal);});
-  if(windows||android){
+  if(windows||android||webJoin){
     type OpenPanel=(invited:boolean)=>Promise<void>;
     let panel:Promise<OpenPanel|undefined>|undefined;
     async function openSharing(invited=false){
@@ -10127,7 +10129,7 @@ if(!bridgePage){
         if(__DESKTOP_SHARING__)panel??=import("./desktop-sharing.ts").then(({attachSharing,sketch})=>{
           if(lifetime.signal.aborted)return;
           return attachSharing({
-            ui,editor,canvas,files:filesOnCanvas,viewport:hosts.viewport,signal:lifetime.signal,vault:()=>vault,
+            ui,editor,canvas,webJoin,files:filesOnCanvas,viewport:hosts.viewport,signal:lifetime.signal,vault:()=>vault,
             blocked:()=>storageRead==="checking"||choosingDesktopFile||canvasBlockers().some(reason=>reason!=="PATH_TOOL"),
             blank:()=>!desktopFileId&&!desktopChanged&&!editor.history.revision&&!editor.doc.order.length,
             copyLink:android?writeNativeText:link=>navigator.clipboard.writeText(link),
@@ -10156,6 +10158,7 @@ if(!bridgePage){
       }
     }
     ui.on("desktop-share","click",()=>void openSharing());
+    if(webJoin)void ready.then(()=>openSharing(true));
     if(android)ui.on("phone-menu-share","click",()=>{
       required<HTMLDialogElement>("phone-menu").close();
       void openSharing();

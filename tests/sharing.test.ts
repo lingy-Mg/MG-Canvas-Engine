@@ -12,6 +12,9 @@ import {decodeProject,encodeProject} from "../platform/project.ts";
 import {decodePointers,encodePointer,memberLabel,PointerTrack,projectPointer,readPresence,sketch} from "../app/share-presence.ts";
 import {centered,linkViews,readMembers,readViews,shareVersion,sight,validSight,versionWarning} from "../app/share-views.ts";
 import {shareName,shareNameLimit} from "../app/share-name.ts";
+import {invitationLink,webAddresses} from "../app/share-invitation.ts";
+import {webToken} from "../app/web-sharing.ts";
+import type {ShareView} from "../app/desktop-sharing.ts";
 import {largeBoard} from "./fixtures/large-board.ts";
 import {screenToWorld} from "../core/geometry.ts";
 import {connectFlow,createFlowNode,setFlowNodeLabel} from "../features/flow.ts";
@@ -22,6 +25,33 @@ import type {BoardDocument} from "../core/document.ts";
 import type {ProjectPackage} from "../platform/project.ts";
 
 const origin={x:0,y:0};
+test("web and app invitations stay distinct through port changes and manual edits",()=>{
+  const token=Buffer.alloc(32,255).toString("base64url");
+  assert.deepEqual(webToken(token),new Uint8Array(32).fill(255));
+  for(const invalid of [token+"=",token.slice(1),token.slice(0,-1)+"_",token+"#"])assert.equal(webToken(invalid),undefined);
+  const state:ShareView={mode:"host",people:[],info:{localOnly:false,ips:["fe80::1","10.0.0.2","2001:db8::5"],
+    port:45871,link:"mgcanvas://native",webToken:token}};
+  assert.deepEqual(webAddresses(state),["10.0.0.2:45871","[2001:db8::5]:45871"]);
+  assert.equal(invitationLink(state,true),"http://10.0.0.2:45871/join#"+token);
+  state.webAddress="[2001:db8::5]:45871";
+  assert.equal(invitationLink(state,true),"http://[2001:db8::5]:45871/join#"+token);
+  assert.equal(invitationLink(state),"mgcanvas://native");
+  state.webAddress=undefined;
+  state.mapping={state:"active",protocol:"PCP",link:"mgcanvas://mapped",external:{ip:"198.51.100.1",port:53008}};
+  assert.equal(invitationLink(state,true),"http://198.51.100.1:53008/join#"+token);
+  assert.equal(invitationLink(state),"mgcanvas://mapped");
+  state.mapping={state:"stopping"};
+  assert(!invitationLink(state,true)&&!invitationLink(state));
+  state.mapping={state:"off"};
+  state.manual={address:"relay.example:6000"};
+  assert(!invitationLink(state,true)&&!invitationLink(state));
+  state.manual.applied={link:"mgcanvas://relay",forward:{address:state.manual.address,port:6000}};
+  assert.equal(invitationLink(state,true),"http://relay.example:6000/join#"+token);
+  assert.equal(invitationLink(state),"mgcanvas://relay");
+  const idle:ShareView={mode:"idle",people:[]};
+  assert(!invitationLink(idle,true)&&!invitationLink(idle));
+});
+
 const blank:BoardDocument={schemaVersion:1,id:"board-1",theme:"paper",order:[],objects:{},assets:{}};
 const wire=<T>(value:T):T=>JSON.parse(JSON.stringify(value));
 function session(project:ProjectPackage={document:blank,assets:[]}){

@@ -172,7 +172,7 @@ def install_share_bus(context):
         const id = Number(label.split("-").at(-1));
         const bus = new BroadcastChannel("shared-workbench-test");
         const info = {link: "mgcanvas://join/v1?port=45870&ip=10.0.0.1&token=test", port: 45870,
-                      ips: ["10.0.0.1", "fd00::1"]};
+                      ips: ["10.0.0.1", "fd00::1"], webToken: "A".repeat(43)};
         const external = {ip:"198.51.100.20",port:53008};
         const mapped = {...info,external,link:info.link+"&wan="+external.ip+":"+external.port};
         let active, pending;
@@ -200,7 +200,7 @@ def install_share_bus(context):
           }
           if (kind === "host") {
             active = action.id;
-            return action.localOnly ? {ips:["127.0.0.1"],port:45871,localOnly:true} : info;
+            return action.localOnly ? {ips:["127.0.0.1"],port:45871,localOnly:true,webToken:info.webToken} : info;
           }
           if (kind === "join") {
             if ("link" in action) throw Error("A member must use its native window invitation");
@@ -349,6 +349,14 @@ def verify_shared_workbench(context, url, invoke, encoded):
     expect(host.locator(".share-map-status")).to_contain_text("本机 45870")
     assert "&wan=" in host.locator("#share-link").input_value()
     host.evaluate("Object.defineProperty(navigator.clipboard,'writeText',{value:async text=>{window.copiedInvite=text}})")
+    web = host.locator("#share-web-link")
+    token = "A" * 43
+    expect(web).to_have_value("http://198.51.100.20:53008/join#" + token)
+    host.locator("#share-web-copy").click()
+    expect(host.locator("#share-web-copy")).to_have_text("已复制")
+    assert host.evaluate("window.copiedInvite") == web.input_value()
+    host.locator("#share-web-address").select_option("[fd00::1]:45870")
+    expect(web).to_have_value("http://[fd00::1]:45870/join#" + token)
     host.locator("#share-copy").click()
     expect(host.locator("#share-copy")).to_have_text("已复制")
     assert host.evaluate("window.copiedInvite") == host.locator("#share-link").input_value()
@@ -360,6 +368,8 @@ def verify_shared_workbench(context, url, invoke, encoded):
     expect(host.locator("#share-copy")).to_have_text("复制链接")
     expect(toggle).not_to_be_checked()
     expect(host.locator("#share-copy")).to_be_disabled()
+    expect(host.locator("#share-web-copy")).to_be_disabled()
+    expect(web).to_have_value("")
     expect(host.locator("#share-address")).to_be_focused()
     manual.click()
     local_link = host.locator("#share-link").input_value()
@@ -377,6 +387,7 @@ def verify_shared_workbench(context, url, invoke, encoded):
     field.fill("frp.example.com:6000")
     field.press("Enter")
     expect(host.locator("#share-link")).to_have_value(local_link + "&via=frp.example.com:6000")
+    expect(web).to_have_value("http://frp.example.com:6000/join#" + token)
     expect(host.locator("#share-forward-target")).to_contain_text("localPort = 45870")
     field.fill("http://wrong")
     expect(host.locator("#share-link")).to_have_value("")
@@ -671,6 +682,7 @@ def verify_shared_workbench(context, url, invoke, encoded):
     host.locator("#share-host").click()
     expect(host.locator("#share-heading")).to_have_text("仅本机共享")
     expect(host.locator("#share-link")).to_have_count(0)
+    expect(web).to_have_value("http://127.0.0.1:45871/join#" + token)
     expect(host.locator(".share-addresses code")).to_have_text("127.0.0.1")
     assert "mapping" not in host.evaluate("n=>shareActivity().calls.slice(n)", before)
     host.locator("#share-add-local").click()
@@ -678,7 +690,7 @@ def verify_shared_workbench(context, url, invoke, encoded):
     assert host.evaluate("window.openedMember")
     host.evaluate("window.openedMember=false")
     dock.click()
-    expect(host.locator(".share-invite-actions button")).to_have_count(1)
+    expect(host.locator(".share-invite-actions button")).to_have_count(2)
     host.get_by_role("button", name="本机加入").click()
     assert host.evaluate("window.openedMember")
     for page in [host,guest,second]:

@@ -55,6 +55,8 @@
     "@mathjax/mathjax-mhchem-font-extension": "4.1.3",
     "@mathjax/mathjax-newcm-font": "4.1.3",
     "@mathjax/src": "4.1.3",
+    "@noble/ciphers": "2.5.0",
+    "@noble/hashes": "2.5.1",
     "@tauri-apps/api": "2.12.5",
     "@zip.js/zip.js": "2.25.0",
     "acorn": "8.16.0",

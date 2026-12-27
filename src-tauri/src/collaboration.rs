@@ -6,8 +6,10 @@ mod preview;
 mod router;
 #[cfg(test)]
 mod tests;
+mod web;
 mod wire;
 
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 pub use invite::Invite;
 use preview::Preview;
 use serde::{Deserialize, Serialize};
@@ -23,7 +25,7 @@ use std::{
 };
 use tokio::{
     net::{TcpListener, TcpStream},
-    sync::mpsc,
+    sync::{mpsc, Semaphore},
     task::{JoinHandle, JoinSet},
     time::timeout,
 };
@@ -244,12 +246,14 @@ impl Sharing {
                 let (server, dual, reservation) = ports::listener(local_only)?;
                 let port = reservation.number();
                 let key = wire::random().map_err(|_| "无法生成临时密钥。")?;
+                let web_key = wire::random().map_err(|_| "无法生成临时密钥。")?;
                 let invite = if local_only {
                     Invite::loopback(port, key)
                 } else {
                     Invite::local(port, dual, key)?
                 };
                 let info = json!({"link":(!local_only).then(|| invite.url()),"port":port,
+                                  "webToken":URL_SAFE_NO_PAD.encode(web_key),
                                   "ips":invite.ips,"localOnly":local_only,
                                   "manual":forward.map(|f| forwarded(&invite,f))});
                 let host = Host {
@@ -261,7 +265,7 @@ impl Sharing {
                     mapping: None,
                 };
                 (
-                    tokio::spawn(serve(server, key, peers.clone(), events)),
+                    tokio::spawn(serve(server, key, web_key, peers.clone(), events)),
                     info,
                     Some(host),
                 )
@@ -272,7 +276,8 @@ impl Sharing {
                     if let Ok(Ok(connection)) =
                         timeout(Duration::from_secs(15), connect(invite)).await
                     {
-                        run_peer(0, connection, outgoing, events).await;
+                        let ips = addresses(&connection.socket);
+                        run_peer(0, connection, ips, outgoing, events).await;
                     }
                 });
                 (task, Value::Null, None)
@@ -481,26 +486,65 @@ impl Sharing {
     }
 }
 
-async fn serve(server: TcpListener, key: [u8; 32], peers: Peers, events: mpsc::Sender<Event>) {
+async fn serve(
+    server: TcpListener,
+    key: [u8; 32],
+    web_key: [u8; 32],
+    peers: Peers,
+    events: mpsc::Sender<Event>,
+) {
     let mut clients = JoinSet::new();
+    let members = Arc::new(Semaphore::new(MAX_CONNECTIONS));
     let next_member = Arc::new(AtomicU32::new(1));
     loop {
-        let Ok((socket, _)) = server.accept().await else {
+        let Ok((mut socket, _)) = server.accept().await else {
             return;
         };
         while clients.try_join_next().is_some() {}
-        if clients.len() >= MAX_CONNECTIONS {
+        // Asset downloads and idle browser preconnects aren't room members.
+        if clients.len() >= MAX_CONNECTIONS + 12 {
             continue;
         }
+        let members = members.clone();
         let next_member = next_member.clone();
         let peers = peers.clone();
         let events = events.clone();
         clients.spawn(async move {
-            if let Ok(Ok(connection)) =
+            let ips = addresses(&socket);
+            let request = timeout(HANDSHAKE, async {
+                let mut first = [0];
+                socket.peek(&mut first).await?;
+                match first[0] {
+                    b'M' => Ok(None),
+                    b'G' => web::request(&mut socket).await.map(Some),
+                    _ => Err(io::Error::from(io::ErrorKind::InvalidData)),
+                }
+            })
+            .await;
+            let request = match request {
+                Ok(Ok(Some(request))) if request.uri().path() != "/socket" => {
+                    let _ = timeout(IO_TIMEOUT, web::respond(socket, request)).await;
+                    return;
+                }
+                Ok(Ok(request)) => request,
+                _ => return,
+            };
+            let Ok(_member) = members.try_acquire() else {
+                return;
+            };
+            let next = || next_member.fetch_add(1, Ordering::Relaxed);
+            if let Some(request) = request {
+                let handshake = async {
+                    let stream = web::upgrade(socket, request).await?;
+                    wire::web_handshake(stream, &web_key).await
+                };
+                if let Ok(Ok(connection)) = timeout(HANDSHAKE, handshake).await {
+                    run_peer(next(), connection, ips, peers, events).await;
+                }
+            } else if let Ok(Ok(connection)) =
                 timeout(HANDSHAKE, wire::handshake(socket, &key, true)).await
             {
-                let id = next_member.fetch_add(1, Ordering::Relaxed);
-                run_peer(id, connection, peers, events).await;
+                run_peer(next(), connection, ips, peers, events).await;
             }
         });
     }
@@ -548,19 +592,27 @@ async fn try_endpoints(
     }
 }
 
-async fn run_peer(peer: u32, connection: Connection, peers: Peers, events: mpsc::Sender<Event>) {
+fn addresses(socket: &TcpStream) -> (Option<String>, Option<String>) {
+    let address = |addr: io::Result<std::net::SocketAddr>| {
+        addr.ok().map(|a| a.ip().to_canonical().to_string())
+    };
+    (address(socket.peer_addr()), address(socket.local_addr()))
+}
+
+async fn run_peer<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static>(
+    peer: u32,
+    connection: Connection<S>,
+    (ip, local_ip): (Option<String>, Option<String>),
+    peers: Peers,
+    events: mpsc::Sender<Event>,
+) {
     let realtime = connection.realtime();
     let Connection {
         socket,
         mut rx,
         mut tx,
     } = connection;
-    let address = |addr: io::Result<std::net::SocketAddr>| {
-        addr.ok().map(|a| a.ip().to_canonical().to_string())
-    };
-    let ip = address(socket.peer_addr());
-    let local_ip = address(socket.local_addr());
-    let (mut read, mut write) = socket.into_split();
+    let (mut read, mut write) = tokio::io::split(socket);
     let (out, mut outgoing) = mpsc::channel::<String>(3);
     let preview = realtime.then(|| Arc::new(Preview::new(&out)));
     peers.lock().unwrap().insert(

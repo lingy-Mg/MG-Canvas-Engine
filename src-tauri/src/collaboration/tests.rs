@@ -319,6 +319,11 @@ fn local_members_require_a_live_host_and_a_single_use_window_invitation() {
             .await
             .unwrap();
         assert!(info["link"].is_null());
+        let web_key = URL_SAFE_NO_PAD
+            .decode(info["webToken"].as_str().unwrap())
+            .unwrap();
+        assert_eq!(web_key.len(), 32);
+        assert_ne!(web_key, host.local_member("test").unwrap().key);
         assert!(host
             .handle(Action::Forward {
                 id: "test".into(),
@@ -358,6 +363,120 @@ fn local_members_require_a_live_host_and_a_single_use_window_invitation() {
         host.reset();
         assert!(host.local_member("test").is_err());
         assert_eq!(receive(&guest, "guest").await["kind"], "left");
+    });
+}
+
+#[test]
+fn web_assets_and_native_invites_end_with_the_loopback_room() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    async fn get(port: u16, path: &str) -> String {
+        let mut socket = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        socket
+            .write_all(format!("GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n").as_bytes())
+            .await
+            .unwrap();
+        let mut response = String::new();
+        socket.read_to_string(&mut response).await.unwrap();
+        response
+    }
+    pipe::runtime().unwrap().block_on(async {
+        let host = Sharing::default();
+        let start = || {
+            host.handle(Action::Host {
+                id: "loop".into(),
+                local_only: true,
+                forward: None,
+            })
+        };
+        let first = start().await.unwrap();
+        let old = host.local_member("loop").unwrap();
+        let page = get(old.port, "/join").await;
+        assert!(page.starts_with("HTTP/1.1 200 OK") && page.contains("mgcanvas-join"));
+        assert!(
+            page.contains("Cache-Control: no-store")
+                && !page.contains(first["webToken"].as_str().unwrap())
+        );
+        assert!(get(old.port, "/app/sharing.js")
+            .await
+            .contains("text/javascript"));
+        for path in [
+            "/",
+            "/desktop_share",
+            "/app/../Cargo.toml",
+            "/app/%2e%2e/main.js",
+            "/app/missing.js",
+        ] {
+            assert!(get(old.port, path).await.starts_with("HTTP/1.1 404"));
+        }
+        assert!(host
+            .session
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .peers
+            .lock()
+            .unwrap()
+            .is_empty());
+        let guest = Sharing::default();
+        guest
+            .start("local".into(), Mode::Join(old.clone()))
+            .unwrap();
+        assert_eq!(receive(&host, "loop").await["peer"], 1);
+        assert_eq!(receive(&guest, "local").await["kind"], "connected");
+        host.handle(Action::Stop { id: "loop".into() })
+            .await
+            .unwrap();
+        assert_eq!(receive(&guest, "local").await["kind"], "left");
+        assert!(TcpStream::connect(("127.0.0.1", old.port)).await.is_err());
+        let next = start().await.unwrap();
+        assert_ne!(first["webToken"], next["webToken"]);
+        assert_ne!(old.key, host.local_member("loop").unwrap().key);
+    });
+}
+
+// scripts/check-web-sharing.py drives the real host UI through this test-only
+// stdio channel. No host controls are reachable from the HTTP listener.
+#[test]
+#[ignore = "requires the headless browser harness"]
+fn browser_loopback_host() {
+    use std::io::{BufRead, Write};
+    pipe::runtime().unwrap().block_on(async {
+        let host = Arc::new(Sharing::default());
+        let (tx, mut rx) = mpsc::channel(32);
+        tokio::task::spawn_blocking(move || {
+            for line in io::stdin().lock().lines() {
+                let request: (u64, Action) = serde_json::from_str(&line.unwrap()).unwrap();
+                if tx.blocking_send(request).is_err() {
+                    break;
+                }
+            }
+        });
+        println!("BROWSER {}", env!("CARGO_PKG_VERSION"));
+        io::stdout().flush().unwrap();
+        while let Some((id, action)) = rx.recv().await {
+            assert!(matches!(
+                &action,
+                Action::Host {
+                    local_only: true,
+                    forward: None,
+                    ..
+                } | Action::Send { .. }
+                    | Action::Ready { .. }
+                    | Action::Preview { .. }
+                    | Action::View { .. }
+                    | Action::Receive { .. }
+                    | Action::Disconnect { .. }
+                    | Action::Stop { .. }
+            ));
+            let host = host.clone();
+            tokio::spawn(async move {
+                let result = host.handle(action).await;
+                println!("REPLY {}", json!([id, result]));
+                io::stdout().flush().unwrap();
+            });
+        }
+        host.reset();
     });
 }
 

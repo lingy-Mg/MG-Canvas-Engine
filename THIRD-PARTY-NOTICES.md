@@ -8,6 +8,7 @@
 | [小赖字体](https://github.com/lxgw/kose-font/releases/tag/v3.126)、[Kalam](https://github.com/google/fonts/tree/main/ofl/kalam)、[Caveat Brush](https://github.com/google/fonts/tree/main/ofl/caveatbrush) | [SIL OFL 1.1](assets/handwriting/OFL.txt) | 手绘与荧光手账使用的离线字体子集，分别改名为 MG Notes、MG Draft 和 MG Journal。中文子集调整了字形倾斜和位置。 |
 | [React、React DOM、Scheduler](https://github.com/facebook/react/blob/main/LICENSE) | MIT | 现代浏览器版、Windows 桌面前端及 `docs/fixtures/` 中两个独立 HTML 示例 |
 | [Tauri JavaScript API](https://github.com/tauri-apps/tauri/tree/dev/packages/api) | MIT 或 Apache-2.0 | 桌面前端，随本产品按 MIT 分发 |
+| [@noble/ciphers](https://github.com/paulmillr/noble-ciphers) 和 [@noble/hashes](https://github.com/paulmillr/noble-hashes) | MIT | 网页加入共享时的连接认证与消息加密 |
 | [QuickJS](https://bellard.org/quickjs/) 与 [quickjs-emscripten](https://github.com/justjake/quickjs-emscripten) | MIT | 离线 JavaScript 解释器，含单文件 WASM 和绑定 |
 | [Sucrase](https://github.com/alangpierce/sucrase)、[Acorn](https://github.com/acornjs/acorn)、lines-and-columns 和 @jridgewell 的映射工具 | MIT | TypeScript 转换、语法分析及模块解析 |
 | [ts-interface-checker](https://github.com/gristlabs/ts-interface-checker) | Apache-2.0 | Sucrase 选项校验 |
@@ -38,6 +39,14 @@ Copyright (c) Meta Platforms, Inc. and affiliates.
 MIT License
 
 Copyright (c) 2017 - Present Tauri Apps Contributors
+
+## @noble/ciphers 和 @noble/hashes
+
+MIT License
+
+Copyright (c) 2022 Paul Miller (https://paulmillr.com)
+
+@noble/ciphers 另含 Copyright (c) 2016 Thomas Pornin <pornin@bolet.org>
 
 ## nsis-tauri-utils
 

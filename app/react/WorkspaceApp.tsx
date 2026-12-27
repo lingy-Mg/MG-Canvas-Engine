@@ -79,11 +79,13 @@ export function WorkspaceApp({source}:{source:WorkspaceSource}){
   const android=isAndroidApp();
   const obsidian=source.kind==="local"?source.portable?.obsidian:undefined;
   // File access belongs to the host. All full-size editors share one workbench.
-  const offline=!native&&!android&&source.kind==="local"&&!source.portable;
+  const webGuest=source.kind==="local"&&!!source.webJoin;
+  const offline=!native&&!android&&source.kind==="local"&&!source.portable&&!webGuest;
   const windows=native&&usesWindowsProjectFiles();
   const desktop=windows||!native&&!obsidian;
   const [ui]=useState(()=>{
     const state=new WorkspaceUI(offline?"offline":windows?"desktop":native?"native":android?"android":"web");
+    state.webGuest=webGuest;
     if(obsidian)state.mode.set(obsidian.mode);
     return state;
   });
