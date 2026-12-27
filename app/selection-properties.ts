@@ -8,6 +8,7 @@ import {fillPresets,liveColor,liveSwatches,strokePresets,textPaintControls} from
 import {propertySection} from "./property-choices.ts";
 import {liveProperties} from "./property-draft.ts";
 import {topicAppearanceControls} from "./topic-properties.ts";
+import {mindFontSlot} from "./mind-inspector.ts";
 
 export function selectionProperties(editor:EditorSession,enabled:()=>boolean,topics?:ReadonlyMap<Id,readonly Id[]>,desktop=false,theme:WorkspaceTheme="light"){
   const form=document.createElement("form");form.className="transform";
@@ -19,8 +20,9 @@ export function selectionProperties(editor:EditorSession,enabled:()=>boolean,top
     return value;
   }
   if(topics){
-    form.classList.add("mind-style");
+    form.classList.add("mind-style","mind-inspector");
     const section=propertySection(form,tr("节点外观"));section.className="topic-section-body";
+    if(desktop)mindFontSlot(section,"appearance");
     topicAppearanceControls(editor,topics,live,section,undefined,desktop);
     return live;
   }

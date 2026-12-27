@@ -1557,12 +1557,13 @@ def desktop_page(context):
     return Editor(page)
 
 
-def desktop_context(browser, assets):
+def desktop_context(browser, assets, *, has_touch=False):
     files = {"/index.html":"text/html","/app/main.js":"text/javascript","/app/style.css":"text/css","/brand-icon.png":"image/png"}
     for kind in ("pdf","pptx"):
         files[f"/app/mindmap-{kind}.js"]="text/javascript"
     csp = json.loads((ROOT/"src-tauri/tauri.conf.json").read_bytes())["app"]["security"]["csp"]
-    context = professional_context(browser, viewport=dict(width=1440,height=900), reduced_motion="reduce")
+    context = professional_context(browser, viewport=dict(width=1440,height=900), reduced_motion="reduce",
+                                   has_touch=has_touch)
 
     def respond(route):
         path = route.request.url.removeprefix("http://127.0.0.1:45197").split("?")[0]

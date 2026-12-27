@@ -105,7 +105,7 @@ export const PropertyField=memo(function PropertyField({field:f}:{field:Property
       {f.values.map(([value,title])=><label key={value}><input type="radio" name={f.name} value={value} defaultChecked={value===f.initial}
         onChange={e=>f.change(e.currentTarget)}/><span>
           {f.name.startsWith("connector")&&<ConnectorSample value={value}/>}
-          {["textAlign","topicAlign","contentAlign","nodeAlign"].includes(f.name)&&<HeaderGlyph name={"topic-align-"+value}/>}
+          {["textAlign","topicAlign","branch-topicAlign","contentAlign","nodeAlign"].includes(f.name)&&<HeaderGlyph name={"topic-align-"+value}/>}
           {f.name==="nodeVerticalAlign"&&<HeaderGlyph name={value}/>}
           {f.name==="section-color"&&<SectionColor color={value as keyof typeof sectionColors}/>}
           {f.name==="mindSkin"&&<i className="mind-skin-icon" data-skin={value} aria-hidden="true"/>}

@@ -150,6 +150,7 @@ import { canvasThemes,diagramInk,labelSurface,parseTheme,resolveTheme,standalone
 import {automaticTextColor} from "../core/text-style.ts";
 import {TextFormatBar,standaloneCapabilities,formatSeries} from "./text-format-bar.ts";
 import {DesktopProperties,propertyIcon} from "./desktop-properties.ts";
+import {mindInspectorFont,restoreMindGroups} from "./mind-inspector.ts";
 import {refreshFontPickers,selectionFont} from "./font-picker.ts";
 import {bindDefaultFont,subscribeDefaultFont} from "./default-font.ts";
 import {fontChoice} from "../platform/text-metrics.ts";
@@ -1382,6 +1383,7 @@ function showMindPanel(form:HTMLElement,sections:readonly {key:string;label:stri
   const same=mindPanelFields.dataset.context===context,scroll=same?mindPanelFields.scrollTop:0;
   const focused=document.activeElement instanceof HTMLElement&&mindPanelFields.contains(document.activeElement)?document.activeElement:undefined;
   const open=new Map(same?Array.from(mindPanelFields.querySelectorAll<HTMLDetailsElement>(".mind-panel-section"),d=>[d.dataset.section,d.open] as const):[]);
+  if(same)restoreMindGroups(mindPanelFields,form);
   mindPanelFields.dataset.context=context;
   const ordered=defaultSection==="structure"?[...sections].sort((a,b)=>Number(b.key==="structure")-Number(a.key==="structure")):sections;
   for(const section of ordered){
@@ -1607,6 +1609,7 @@ function updateSelectionControls(change?:ChangeSet) {
     propertyContent.replaceChildren(...(sections.length?[inside]:[]));
     formatBar.configure(owner,sections,direct,sections.length>0);syncMindPanel();return;
   }
+  let font:ReturnType<typeof selectionFont>;
   const batchTopics=editor.selectedElementCount>1&&editor.selectedIds.every(id=>editor.doc.objects[id]?.kind==="mindmap")?
     new Map(editor.selectedIds.map(id=>[id,[...(editor.selectedTopics.get(id)??Object.keys((editor.doc.objects[id] as MindMap).topics))]])):undefined;
   // Marquee selections often include the connecting lines. Label edits still target only the nodes.
@@ -1638,7 +1641,9 @@ function updateSelectionControls(change?:ChangeSet) {
     }
   }else if(!editor.selectionLocked&&(batchTopics||editor.selectedIds.length>1)){
     if(batchTopics)owner=JSON.stringify(editor.selectedIds.map(id=>[id,[...(editor.selectedTopics.get(id)??[])]]));
-    inspectorDraft=selectionProperties(editor,()=>enabled()&&!lockControlsBusy(),batchTopics,desktop,activeTheme);inside.append(inspectorDraft.form);
+    const properties=selectionProperties(editor,()=>enabled()&&!lockControlsBusy(),batchTopics,desktop,activeTheme);
+    if(desktop&&batchTopics)font=mindInspectorFont(editor,properties);
+    inspectorDraft=properties;inside.append(inspectorDraft.form);
     for(const group of Array.from(inspectorDraft.form.children) as HTMLElement[]){
       const title=group.children[0]?.textContent??tr("共同外观");add(title,title,group);
     }
@@ -1810,6 +1815,7 @@ function updateSelectionControls(change?:ChangeSet) {
             exitMind();editor.select(ref.mapId);
             if(outlineEditor.active)outlineEditor.focus();else canvas.focus({preventScroll:true});
           }});
+      if(desktop)font=mindInspectorFont(editor,properties,selected?.topicId);
       inspectorDraft=properties;sections.push(...properties.sections);
     }
     if(inspectorDraft&&!inside.contains(inspectorDraft.form))inside.append(inspectorDraft.form);
@@ -1830,8 +1836,7 @@ function updateSelectionControls(change?:ChangeSet) {
     }
     add("group",tr("分组"),box);inside.append(box);
   }
-  let font:ReturnType<typeof selectionFont>;
-  if(!ganttSelection.current&&!dayEditor.active&&!activeNote()&&!flow.selectedWaypoint&&paths.mode!=="anchors"&&!editor.selectionLocked&&editor.selectedIds.length&&!(item&&(isCard(item)||isChart(item)||item.kind==="text"||item.kind==="table"))){
+  if(!font&&!ganttSelection.current&&!dayEditor.active&&!activeNote()&&!flow.selectedWaypoint&&paths.mode!=="anchors"&&!editor.selectionLocked&&editor.selectedIds.length&&!(item&&(isCard(item)||isChart(item)||item.kind==="text"||item.kind==="table"))){
     const topic=item?.kind==="mindmap"&&!batchTopics?focusedMapTopic(item):undefined;
     const live=liveProperties(editor,node("form",undefined,"font-properties"),()=>enabled()&&!lockControlsBusy()&&!mindDraft);
     const section=desktop?undefined:item?.kind==="mindmap"?

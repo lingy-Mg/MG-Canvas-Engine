@@ -80,6 +80,16 @@ def open_object_section(page, name):
     return fields
 
 
+def mind_action(panel, name):
+    """Open a folded action group through its visible summary before using a command."""
+    caption = re.compile(r"^\s*" + re.escape(name) + r"\s*$")
+    button = panel.page.locator("button").filter(has_text=caption)
+    group = panel.locator("details.mi-fold:not([open]):visible").filter(has=button)
+    if group.count():
+        group.locator(":scope > summary").click()
+    return panel.get_by_role("button", name=name, exact=True)
+
+
 def open_mind_section(page, name):
     panel = page.locator("#mind-quick-panel")
     bar = page.locator("#mind-format-tools")

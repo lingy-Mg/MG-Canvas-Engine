@@ -1,0 +1,293 @@
+/* Keep the scope switch and scrollport shared with the other inspectors. */
+.mind-inspector{
+  --mi-label:74px;
+  --mi-row:var(--row,34px);
+  --mi-gap:8px;
+  --mi-section:14px;
+  min-width:0
+}
+#mind-panel-fields .mind-inspector :is(.topic-section-body,.mind-inspector-body){
+  display:grid;grid-template-columns:minmax(0,1fr);gap:var(--mi-section)
+}
+.mind-inspector .mi-group{
+  grid-column:1/-1;min-width:0;container:mind-block / inline-size
+}
+.mind-inspector .mi-group:not([hidden])~.mi-group{
+  padding-block-start:var(--mi-section);border-block-start:1px solid var(--line)
+}
+.mind-inspector .mi-group:not([hidden])~.mi-group:has(>.mi-fold){padding-block-start:6px}
+.mind-inspector .mi-group:has(>.mi-fold:not([open]))+.mi-group{margin-block-start:calc(6px - var(--mi-section))}
+.mind-inspector .mi-heading,
+#mind-panel-fields .mind-inspector .mi-group .mi-heading{
+  display:flex;align-items:center;gap:8px;min-width:0;margin:0;
+  font-size:14px;font-weight:650;line-height:20px;color:var(--head)
+}
+.mind-inspector .mi-caption{display:flex;align-items:center;gap:7px}
+.mind-inspector .mi-heading .ui-icon{flex:none;width:16px;height:16px;color:var(--secondary)}
+.mind-inspector .mi-subtitle{
+  min-width:0;margin-inline-start:auto;font-size:12px;font-weight:400;
+  color:var(--muted);font-variant-numeric:tabular-nums;overflow-wrap:anywhere;text-align:end
+}
+.mind-inspector .mi-heading .mi-reset{
+  display:inline-flex;align-items:center;gap:4px;min-height:var(--mi-row);
+  border:0;border-radius:var(--radius-control);background:transparent;color:var(--accent-ink);
+  font-size:12px;font-weight:500;white-space:nowrap;padding-inline:6px
+}
+.mind-inspector .mi-caption+.mi-reset{margin-inline-start:auto}
+.mind-inspector .mi-heading .mi-reset .ui-icon{color:inherit}
+.mind-inspector .mi-heading .mi-reset:hover{background:var(--hover)}
+.mind-inspector .mi-fold>summary{
+  min-height:var(--mi-row);border-radius:var(--radius-control);list-style:none;cursor:pointer
+}
+.mind-inspector .mi-fold>summary::-webkit-details-marker{display:none}
+.mind-inspector .mi-fold>summary::after{
+  content:"";flex:none;margin-inline:2px 6px;width:6px;height:6px;color:var(--muted);
+  border-inline-end:1.5px solid;border-block-end:1.5px solid;transform:translateY(-2px) rotate(45deg)
+}
+.mind-inspector .mi-fold>summary:not(:has(.mi-subtitle))::after{margin-inline-start:auto}
+.mind-inspector .mi-fold[open]>summary::after{transform:translateY(2px) rotate(225deg)}
+.mind-inspector .mi-fold>summary:hover{color:var(--accent-ink)}
+.mind-inspector .mi-fold>summary:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+.mind-inspector .mi-fields{
+  display:grid;grid-template-columns:minmax(0,1fr);gap:var(--mi-gap);min-width:0
+}
+.mind-inspector .mi-heading+.mi-fields{margin-block-start:var(--mi-gap)}
+.mind-inspector .mi-font{grid-column:1/-1;min-width:0}
+.mind-inspector .mi-font:empty{display:none}
+.mind-inspector .mi-font .font-picker{border:0;padding:0}
+.mind-inspector .mi-group+.mi-font:not(:empty){
+  border-block-start:1px solid var(--line);padding-block-start:6px;margin-block-end:calc(6px - var(--mi-section))
+}
+.mind-inspector .mi-legacy{
+  margin:0;padding:8px 10px;color:var(--secondary);font-size:12px;line-height:1.5;
+  background:var(--well);border-radius:var(--radius-control)
+}
+.mind-inspector .mi-legacy-picker{position:relative}
+.mind-inspector .mi-legacy-picker select,.mind-inspector .mi-legacy-value{grid-area:1/2}
+.mind-inspector .mi-legacy-picker .mi-legacy-value{
+  position:relative;pointer-events:none;margin-inline:11px 24px;font-size:13px;color:var(--head);
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap
+}
+
+/* Align compact fields at a common edge. Wider legends get a separate row. */
+.mind-inspector .mi-fields :is(.mind-adjustments,.mind-options){
+  --caption:calc(var(--mi-label) - var(--mi-gap));--target:var(--mi-row);gap:var(--mi-gap)
+}
+.mind-inspector .mi-fields .mind-adjustments{margin:0;border:0;padding:0}
+.mind-inspector .mi-fields .mind-adjustment:not(.topic-measure){column-gap:var(--mi-gap)}
+.mind-inspector .mi-fields .branch-structure-options{gap:var(--mi-gap)}
+.mind-inspector .mi-fields .mind-levels{display:grid;grid-template-columns:minmax(0,1fr)}
+.mind-inspector .mi-fields .mind-levels select{width:100%;max-width:none}
+#mind-panel-fields .mind-inspector .mi-fields .transform-fields.appearance-fields>label:not(.mind-cell-input){
+  grid-template-columns:var(--mi-label) minmax(0,1fr);gap:0
+}
+.mind-inspector .mi-fields .property-choice{
+  display:grid;grid-template-columns:var(--mi-label) minmax(0,1fr);align-items:center;gap:0
+}
+.mind-inspector .mi-fields .property-choice legend{
+  float:left;margin:0;padding-inline-end:5px;font-weight:500;line-height:1.4
+}
+.mind-inspector .mi-fields:lang(zh) :is(.property-choice legend,.transform-fields label>span,.mind-cell-input>span){
+  font-size:13px;color:var(--secondary)
+}
+#mind-panel-fields .mind-inspector .mi-fields .choice-strip label>span{
+  min-height:calc(var(--mi-row) - 6px);height:100%;white-space:normal;
+  line-height:1.3;text-align:center;overflow-wrap:anywhere
+}
+.mind-inspector .mi-fields .property-choice:is(:lang(en),[data-mixed],:has(.mind-swatches,.mind-skin-icon)){
+  display:block
+}
+.mind-inspector .mi-fields .property-choice:is(:lang(en),[data-mixed],:has(.mind-swatches,.mind-skin-icon)) legend{
+  float:none;margin-bottom:5px
+}
+.mind-inspector .mi-fields:lang(en) .mind-levels label span{white-space:normal}
+.mind-inspector .mi-fields:lang(en){--mi-label:94px}
+
+/* The compact mode exposes the layout controls in a separate popover. */
+#inspector[data-options=mind-density] .mi-lite{
+  display:grid;grid-template-columns:minmax(0,1fr);gap:var(--mi-section)
+}
+#inspector[data-options=mind-density] .mi-lite [data-mi=layout] .mi-heading{
+  min-height:28px;padding-inline-end:36px
+}
+#inspector[data-options=mind-density] .mi-lite .mind-layout-select{margin:0}
+#inspector[data-options=mind-density] .mi-lite .transform-fields label{
+  display:grid;grid-template-columns:var(--mi-label) minmax(0,1fr);gap:0;background:none;border:0;padding:0
+}
+#inspector[data-options=mind-density] .mi-lite .transform-fields select{
+  width:100%;max-width:none;min-height:var(--mi-row);text-align:start;background:var(--well);border-radius:8px;padding-inline:8px
+}
+#inspector[data-options=mind-density] .mi-lite .property-choice legend{margin-block-end:4px}
+#inspector[data-options=mind-density][data-sheet] .mi-lite{--mi-section:7px;--mi-gap:4px}
+#inspector[data-options=mind-density][data-sheet] .mi-lite:lang(zh) .property-choice{
+  display:grid;grid-template-columns:var(--mi-label) minmax(0,1fr)
+}
+#inspector[data-options=mind-density][data-sheet] .mi-lite:lang(zh) .property-choice legend{
+  float:left;line-height:1.35;margin:0;color:var(--secondary)
+}
+#inspector[data-options=mind-density][data-sheet] .mi-lite [data-mi=levels] .mi-heading{display:none}
+#inspector[data-options=mind-density][data-sheet] .mi-lite [data-mi=levels] .mi-fields{margin:0}
+
+/* Repeated labels are still available to assistive technology. */
+.mind-inspector [data-mi=layout] .mind-choice>legend,
+.mind-inspector [data-mi=content] .mind-cell-input>span{
+  position:absolute;width:1px;height:1px;margin:0;overflow:hidden;clip-path:inset(50%)
+}
+.mind-inspector [data-mi=content]{
+  display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;row-gap:4px
+}
+.mind-inspector [data-mi=content] .mi-fields{display:contents}
+.mind-inspector [data-mi=content] .mind-cell-input{grid-row:2;grid-column:1/-1}
+#mind-panel-fields .mind-inspector [data-mi=content] .mi-fields>.button{
+  grid-area:1/2;padding-inline:6px;border:0;color:var(--accent-ink)
+}
+
+/* Eleven layouts: three columns of related structures and two equal final choices. */
+.mind-inspector .mind-choice-grid{grid-template-columns:repeat(6,minmax(0,1fr));gap:6px}
+.mind-inspector .mind-choice-grid label{grid-column:span 2}
+.mind-inspector .mind-choice-grid label:nth-last-child(-n+2){grid-column:span 3}
+#mind-panel-fields .mind-inspector .mind-choice-card{
+  min-height:50px;height:100%;gap:3px;padding:5px 2px;line-height:16px;text-align:center;
+  background:var(--well);border-color:transparent;color:var(--secondary)
+}
+#mind-panel-fields .mind-inspector .mind-choice-card>.mind-layout-glyph{width:39px;height:20px;color:inherit}
+#mind-panel-fields .mind-inspector .mind-choice-grid label:hover .mind-choice-card{border-color:var(--muted)}
+#mind-panel-fields .mind-inspector .mind-choice-grid input:checked+.mind-choice-card{
+  border-color:var(--focus);background:var(--soft);color:var(--accent-ink)
+}
+.mind-inspector .mi-fields .topic-field-row{align-items:start}
+.mind-inspector .mi-fields .topic-field-reset{align-self:center}
+.mind-inspector .mi-fields .topic-field-row:lang(en){grid-template-columns:minmax(0,1fr)}
+.mind-inspector .mi-fields .topic-field-row:lang(en) .topic-field-reset{justify-self:end}
+.mind-inspector .mi-fields .topic-field-reset:disabled{display:none}
+.mind-inspector .mi-fields .mind-cell-input>span{overflow-wrap:anywhere;line-height:1.4}
+.mind-inspector .mi-fields .topic-paint{--label:var(--mi-label)}
+.mind-inspector .mi-fields .topic-appearance .topic-measure+.topic-measure{
+  margin:0;border:none;padding:0
+}
+
+/* Keep opposite operations on the same row, independent of hidden actions. */
+.mind-inspector :is(.mi-pair,.mi-trio){display:grid;gap:6px;grid-template-columns:repeat(2,minmax(0,1fr))}
+.mind-inspector .mi-trio{grid-template-columns:repeat(3,minmax(0,1fr))}
+#mind-panel-fields .mind-inspector .mi-fields :is(.button,.mind-command){
+  display:flex;align-items:center;justify-content:center;gap:6px;min-width:0;min-height:var(--mi-row);
+  font-size:13px;line-height:1.35;white-space:normal;text-align:center;overflow-wrap:anywhere
+}
+.mind-inspector .mi-fields :is(.button,.mind-command) .ui-icon{flex:none}
+#mind-panel-fields .mind-inspector .mi-fields .mi-trio :is(.button,.mind-command){padding-inline:4px}
+#mind-panel-fields .mind-inspector .mi-trio:lang(en) :is(.button,.mind-command){flex-direction:column;gap:4px}
+#mind-panel-fields .mind-inspector [data-mi=transfer] .mi-fields>:is(.button,.mind-command){
+  justify-content:flex-start;text-align:start;padding-inline:8px;border-color:transparent;background:transparent
+}
+#mind-panel-fields .mind-inspector [data-mi=transfer] .mi-fields>:is(.button,.mind-command):enabled:hover{background:var(--hover)}
+#mind-panel-fields .mind-inspector [data-mi=danger] .button{color:var(--danger)}
+
+/* The column editor is a list. Its controls stay in the same order on touch screens. */
+.mind-inspector .mi-column{
+  display:grid;align-items:center;gap:4px;
+  grid-template-columns:18px minmax(0,1fr) repeat(3,var(--mi-row))
+}
+.mind-inspector .mi-column-num{
+  font-size:12px;font-variant-numeric:tabular-nums;color:var(--muted);text-align:center
+}
+.mind-inspector .mi-column-name{
+  min-width:0;width:100%;min-height:var(--mi-row);border-radius:var(--radius-control);
+  padding-inline:8px;background:var(--well);color:var(--head);border:1px solid transparent;font-size:13px
+}
+.mind-inspector .mi-column-name:focus{outline:2px solid var(--focus);outline-offset:-1px}
+.mind-inspector .mi-column-name:not(:focus){text-overflow:ellipsis}
+.mind-inspector .mi-column-name[aria-invalid=true]{border-color:var(--danger)}
+#mind-panel-fields .mind-inspector .mi-column .button.mi-column-command{
+  padding:0;border:0;background:var(--well)
+}
+.mind-inspector .mi-column-left .ui-icon{transform:rotate(90deg)}
+.mind-inspector .mi-column-right .ui-icon{transform:rotate(-90deg)}
+#mind-panel-fields .mind-inspector .mi-column .button.mi-column-command:enabled:hover{
+  background:var(--hover)
+}
+#mind-panel-fields .mind-inspector .mi-column .button.mi-column-command:disabled{opacity:.45}
+#mind-panel-fields .mind-inspector .mi-columns .button.mi-column-delete{color:var(--danger)}
+#mind-panel-fields .mind-inspector .mi-columns .button.mi-column-delete:enabled:hover{
+  background:color-mix(in srgb,var(--danger) 12%,var(--surface))
+}
+.mind-inspector .mi-column-confirm{
+  display:grid;gap:var(--mi-gap);padding:10px;border-radius:var(--radius-control);
+  color:var(--text);background:var(--well);font-size:12px;line-height:1.5;overflow-wrap:anywhere
+}
+#mind-panel-fields .mind-inspector .mi-row-values .mind-cell-input textarea{
+  line-height:1.45;min-height:var(--mi-row);padding-block:6px
+}
+
+@container mind-block (max-width:255px){
+  .mind-inspector .mi-fields .property-choice:has(label:nth-child(3)){display:block}
+  .mind-inspector .mi-fields .property-choice:has(label:nth-child(3)) legend{float:none;margin-block-end:5px}
+  .mind-inspector .mi-fields .topic-field-row{grid-template-columns:minmax(0,1fr)}
+  .mind-inspector .mi-fields .topic-field-reset{justify-self:end}
+}
+@media(pointer:coarse){
+  .mind-inspector{--mi-row:44px}
+  #mind-panel-fields .mind-inspector .mi-fields .choice-strip label>span{min-height:44px}
+  #mind-panel-fields .mind-inspector .topic-appearance .format-stroke-presets{gap:1px}
+  #mind-panel-fields .mind-inspector .topic-paint .paint-choice{width:44px;height:44px}
+  #mind-panel-fields .mind-inspector .topic-paint .paint-choice input{inset:-1px;width:44px;height:44px}
+  .mind-inspector .mi-fields .topic-measure{grid-template-columns:minmax(0,1fr) 54px 44px;gap:4px}
+  .mind-inspector .mi-fields .topic-measure>label{grid-column:auto}
+  .mind-inspector .mi-fields .topic-presets{grid-column:1/-1;grid-row:2}
+  .mind-inspector .mi-fields .topic-presets button{height:44px}
+  #inspector[data-options=mind-density] .context-properties-close{width:44px;height:44px;top:2px;right:4px}
+  #inspector[data-options=mind-density] .mi-lite .choice-strip label>span{min-height:44px}
+}
+@media(max-height:435px){
+  #inspector[data-options=mind-density][data-sheet] .mi-lite [data-mi=layout] .mi-heading{display:none}
+  #inspector[data-options=mind-density][data-sheet] .mi-lite [data-mi=layout] .mi-heading:has(>.mi-reset:not([hidden])){display:flex}
+  #inspector[data-options=mind-density][data-sheet] .mi-lite .mind-layout-select{margin-inline-end:38px}
+}
+@media(min-height:521px){
+  .windows-workspace #mind-quick-panel:has(.mind-inspector):lang(en) .property-icon{display:none}
+}
+@media(max-height:520px){
+  .mind-inspector{--mi-section:10px;--mi-gap:6px}
+  #mind-panel-fields .mind-inspector .mind-choice-card{min-height:44px;gap:2px;padding-block:2px}
+  /* Use the same row for the scope switch, parent and close controls. */
+  .windows-workspace #mind-quick-panel:is([data-part=topic],[data-part=branch]):has(.mind-inspector)
+    .mind-panel-head:has(+ #desktop-property-scopes:not([hidden])){
+    position:absolute;right:4px;top:4px;padding:0;gap:2px
+  }
+  #mind-quick-panel:has(.mind-inspector) .mind-panel-head:has(+ #desktop-property-scopes:not([hidden])) #property-parent{
+    width:var(--row);min-width:var(--row);padding:0;gap:0;justify-content:center;font-size:0
+  }
+  .windows-workspace #mind-quick-panel:is([data-part=topic],[data-part=branch]):has(.mind-inspector) #desktop-property-scopes{
+    margin:2px calc(2 * var(--row) + 12px) 4px 4px;padding:2px
+  }
+  #mind-quick-panel:has(.mind-inspector) #desktop-property-scopes button{
+    min-width:0;white-space:normal;line-height:1.15;font-size:12px
+  }
+  #mind-quick-panel:has(.mind-inspector) #desktop-property-scopes button[data-scope=structure]{flex:1.45}
+}
+/* On exceptionally short phones the manually opened inspector temporarily
+   takes the two rows of mind-map controls. The close and panel buttons remain. */
+@media(max-width:519px) and (max-height:419px){
+  .windows-workspace:not([data-layout-active],[data-zen]) #viewport:not(:has(>#mind-workbench[data-open]))
+    :is(#mind-quick-panel[data-panel-side]:not([data-panel-tabbed]):has(.mind-inspector)){--panel-offset:var(--below-tools)}
+  .windows-workspace:not([data-layout-active],[data-zen]) #viewport:not(:has(>#mind-workbench[data-open])):has(>#mind-quick-panel[data-panel-side]:not([hidden],[data-panel-tabbed],[data-panel-covered]) .mind-inspector)
+    >:is(#mind-tools,#mind-workbench){visibility:hidden}
+}
+/* Let the inspector and secondary tools share the space under the view bar
+   instead of reducing the fields to a single clipped line in landscape. */
+@media(min-width:520px) and (max-width:760px) and (max-height:435px){
+  .windows-workspace:not([data-layout-active],[data-zen]) #viewport:has(>#mind-tools:not([hidden])):not(:has(>#mind-workbench[data-open]))
+    >#mind-quick-panel[data-panel-side]:not([data-panel-tabbed]):has(.mind-inspector){--panel-offset:var(--below-tools)}
+  .windows-workspace:not([data-layout-active],[data-zen]) #viewport:has(>#mind-quick-panel[data-panel-side]:not([hidden],[data-panel-tabbed],[data-panel-covered]) .mind-inspector){
+    &:has(>#mind-quick-panel[data-panel-side=left])>#mind-tools{left:calc(2 * var(--space) + var(--desktop-side-width))}
+    &>#mind-tools{
+      max-width:calc(100% - 3 * var(--space) - var(--desktop-side-width));
+      & .tool{grid-template-columns:18px;align-content:center;min-width:44px;padding:0}
+      & .tool>span{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+      &:lang(zh) :is([data-mind-caption],#mind-fold){grid-template:18px 14px/max-content;justify-items:center;row-gap:2px}
+      &:lang(zh) [data-mind-caption]::after{content:attr(data-mind-caption)}
+      &:lang(zh) [data-mind-caption]::after,&:lang(zh) #mind-fold>span{
+        grid-area:2/1;position:static;clip-path:none;width:auto;height:auto;white-space:nowrap;font-size:11px;line-height:14px
+      }
+    }
+  }
+}

@@ -348,6 +348,24 @@ export class TextFormatBar{
     const sheet=op.fields&&this.sheet;
     panel.toggleAttribute("data-sheet",sheet);
     panel.style.maxWidth=Math.max(1,v.right-v.left-margin*2)+"px";
+    // In a landscape window the Lite layout button has an empty rail to
+    // its right. A sheet below that button can be shorter than one field.
+    if(sheet&&op.key==="mind-density"&&bar===this.mindDock&&v.bottom-v.top<410){
+      const left=x+bar.getBoundingClientRect().width+8;
+      let right=v.right-margin;
+      for(const r of this.occupied)if(r.left-left>=280+margin)right=Math.min(right,r.left-margin);
+      if(right-left>=280){
+        const width=Math.min(440,right-left);
+        const top=this.occupied.reduce((edge,r)=>left<r.right+margin&&left+width>r.left-margin?
+          Math.max(edge,r.bottom+margin):edge,v.top+margin);
+        if(top<y+barHeight){
+          panel.style.width=width+"px";panel.style.left=left+"px";
+          panel.style.maxHeight=Math.max(1,v.bottom-margin-top)+"px";
+          panel.style.top=top+"px";panel.style.bottom="auto";
+          return;
+        }
+      }
+    }
     panel.style.width=sheet?"440px":"";
     const width=panel.offsetWidth,trigger=op.trigger.getBoundingClientRect(),rail=strip.getBoundingClientRect();
     const origin=bar.getBoundingClientRect();

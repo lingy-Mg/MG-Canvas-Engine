@@ -5,7 +5,7 @@ from pathlib import Path
 
 from project_test_utils import project_payload
 from playwright.sync_api import expect, sync_playwright
-from workspace_browser_controls import export_action, open_menu_group, professional_context, set_workspace_theme
+from workspace_browser_controls import export_action, mind_action, open_menu_group, professional_context, set_workspace_theme
 
 
 def branch_panel(page):
@@ -227,7 +227,7 @@ def check(page, preview, shots):
     assert current() == sample["document"]["objects"][map_id]
     row("booking").click()
     for accept in (False, True):
-        branch_panel(page).get_by_role("button", name="粘贴导入", exact=True).click()
+        mind_action(branch_panel(page), "粘贴导入").click()
         dialog = page.locator("#mind-outline-dialog")
         if accept:
             dialog.locator("textarea").fill("临时任务\n  子任务")
@@ -682,7 +682,7 @@ def check_branches(page, workbench, tree, row, button, current, drag, screenshot
     expect(row("archive")).to_have_attribute("aria-level", "2")
     editor = branch_panel(page)
     for name in ("上移", "下移"):
-        expect(editor.get_by_role("button", name=name, exact=True)).to_be_disabled()
+        expect(mind_action(editor, name)).to_be_disabled()
     page.locator("#close-mind-properties").click()
     row("archive").focus()
     page.keyboard.press("ArrowRight")

@@ -7,7 +7,7 @@ from subprocess import check_output
 
 from project_test_utils import project_payload
 from playwright.sync_api import expect, sync_playwright
-from workspace_browser_controls import export_action, history_action, open_menu_group, open_object_menu, professional_context, set_workspace_theme
+from workspace_browser_controls import export_action, history_action, mind_action, open_menu_group, open_object_menu, professional_context, set_workspace_theme
 
 
 def check(page, preview, shots, quick_add_only=False):
@@ -128,7 +128,7 @@ def check(page, preview, shots, quick_add_only=False):
         frame()
 
     def action(group, name):
-        properties(group).get_by_role("button", name=name, exact=True).click()
+        mind_action(properties(group), name).click()
 
     bar = page.locator("#text-format-bar")
     dock = page.locator("#mind-tools")
@@ -624,7 +624,7 @@ def check(page, preview, shots, quick_add_only=False):
         choices = panel.locator('fieldset.mind-choice:has(input[name="mindLayout"])')
         icons = choices.locator("svg")
         expect(icons).to_have_count(len(layouts))
-        assert all(box == [46, 24] for box in icons.evaluate_all("els => els.map(el => [el.clientWidth, el.clientHeight])"))
+        assert all(box == [39, 20] for box in icons.evaluate_all("els => els.map(el => [el.clientWidth, el.clientHeight])"))
         assert icons.evaluate_all("""els => els.every(el => {
             const topics = [...el.querySelectorAll("rect")];
             const color = getComputedStyle(el).color;

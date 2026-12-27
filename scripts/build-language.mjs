@@ -29,6 +29,7 @@ function optionDictionary(controls){
     ...drawingThemes.map(t=>t.label),...Object.values(styleNames),
     ...noteColors.map(c=>c.name),...inkColors.map(([name])=>name),
     "全部","已排期","随父项","未排期","里程碑","时间段","今天","未开始","进行中","已逾期","已完成",
+    "完成整张脑图","重开整张脑图","完成整个分支","重开整个分支","标记完成","取消完成",
   ];
   const keys=[...new Set(names)].filter(k=>/\p{Script=Han}/u.test(k));
   for(const key of keys)if(!Object.hasOwn(english,key))throw new Error("Missing built-in label: "+key);

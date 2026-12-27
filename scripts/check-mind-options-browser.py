@@ -5,6 +5,7 @@ from runpy import run_path
 
 from playwright.sync_api import expect, sync_playwright
 from project_test_utils import project_payload
+from workspace_browser_controls import mind_action
 
 ROOT = Path(__file__).resolve().parents[1]
 H = run_path(str(ROOT / "scripts/check-editor-interactions-browser.py"))
@@ -254,7 +255,7 @@ def conversion(board):
         else:
             topics["first"].update(date="2027-01-03", endDate="2027-01-09")
         panel = select_scope(board, H["project"](diagram), topics["root"]["text"])
-        button = panel.get_by_role("button", name="转换为 Markdown 文档", exact=True)
+        button = mind_action(panel, "转换为 Markdown 文档")
         revision = board.read()["revision"]
         for confirm in (False, True):
             prompts = []

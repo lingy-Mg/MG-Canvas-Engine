@@ -83,7 +83,7 @@ export function fontPicker(parent:HTMLElement,initial:TextFamily,onChange:(input
     showChoice();
   }
   function set(family?:TextFamily,scope?:string){
-    if(scope)summary.querySelector("span")!.textContent=scope+(language()==="en"?" ":"")+tr("字体");
+    if(scope)summary.querySelector("span")!.textContent=scope+(language()==="en"?" font":tr("字体"));
     selected=family;
     showChoice();
   }
@@ -183,7 +183,7 @@ export function selectionFont(editor:EditorSession,live:LiveProperties,topicId?:
   live.watch(()=>picker.set(read(),label));
   return {setScope(page:PropertyScope){
     scope=page.key==="map"?"map":page.key==="structure"?"branch":"topic";
-    label=page.key==="structure"?tr("分支"):page.label;
+    label=page.key==="structure"?tr("分支"):page.key==="appearance"&&language()==="en"?"Topic":page.label;
     live.sync();
   }};
 }

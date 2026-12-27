@@ -5,6 +5,7 @@ import type {MindStructureOptions} from "../core/mind-structure.ts";
 import type {EditorSession} from "../session/editor.ts";
 import type {LiveProperties} from "./property-draft.ts";
 import {propertyWidget} from "./property-view.ts";
+import {layoutOverrides,resetLayoutOptions} from "./mind-inspector-state.ts";
 
 export const mindLayoutLabels=localized(()=>({
   left:tr("向左"),balanced:tr("双向"),right:tr("向右"),tree:tr("树形图"),logic:tr("逻辑图"),
@@ -22,6 +23,21 @@ export function structureOptionControls(editor:EditorSession,live:LiveProperties
   reveal:()=>void,prefix=""){
   function change(field:HTMLElement,label:string,key:Key,value:MindStructureOptions[Key]){
     if(live.write(field,label,d=>write(d,key,value),false))reveal();
+  }
+  const current=read(editor.doc),heading=parent.closest(".mi-group")?.querySelector<HTMLElement>(".mi-heading");
+  if(current&&heading){
+    const {id,rootId}=current,get=(doc:BoardDocument)=>doc.objects[id] as MindMap;
+    const label=tr("恢复当前布局的默认设置");
+    const reset=propertyWidget(heading,{kind:"action",label:tr("恢复默认"),title:label,glyph:"reset",className:"mi-reset",
+      run:()=>{
+        if(!live.write(reset,label,d=>resetLayoutOptions(get(d),rootId),false))return;
+        reveal();
+        if(reset.hidden){
+          const group=heading.closest(".mi-group");
+          group?.querySelector<HTMLElement>('[name=branchStructure],[name=mindLayout]:checked,select[name=mindLayout]')?.focus({preventScroll:true});
+        }
+      }});
+    live.watch(()=>{reset.hidden=!layoutOverrides(get(editor.doc),rootId).length;});
   }
   function setting<K extends keyof typeof STRUCTURE_CHOICES>(layout:MindMap["layout"],key:K,caption:string,labels:readonly string[]){
     const values=STRUCTURE_CHOICES[key].map((value,i)=>[value,labels[i]] as const),fallback=values[0][0];

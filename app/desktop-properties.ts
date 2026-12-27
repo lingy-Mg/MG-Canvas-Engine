@@ -1,4 +1,5 @@
 import {tr} from "./i18n.ts";
+import {restoreMindGroups} from "./mind-inspector.ts";
 import type {ObjectSection} from "./text-format-bar.ts";
 import type {GeometryProperties} from "./geometry-properties.ts";
 import {isGantt,type BoardObject} from "../core/document.ts";
@@ -86,6 +87,7 @@ export class DesktopProperties{
     const same=this.owner===owner;
     if(same){
       this.scroll.set(this.active,this.fields.scrollTop);
+      if(mind)restoreMindGroups(this.fields,content);
       const open=new Set(Array.from(this.fields.querySelectorAll<HTMLDetailsElement>("details[data-custom][open]"),el=>el.dataset.custom));
       for(const group of content.querySelectorAll<HTMLDetailsElement>("details[data-custom]"))group.open=open.has(group.dataset.custom);
     }else this.scroll.clear();
@@ -122,6 +124,10 @@ export class DesktopProperties{
       const button=document.createElement("button");
       button.type="button";button.textContent=scope.label;button.dataset.scope=scope.key;
       button.setAttribute("aria-controls",this.fields.id);
+      if(this.mind&&scope.key==="structure"){
+        button.title=tr("包含本主题和所有下级，包括已折叠的主题。");
+        button.setAttribute("aria-description",button.title);
+      }
       button.onclick=()=>this.show(scope.key);
       return button;
     }));

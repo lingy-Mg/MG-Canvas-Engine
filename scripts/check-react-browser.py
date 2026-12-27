@@ -5389,6 +5389,8 @@ def verify_mindmap_completion(page, invoke):
     def context_action(x, y, label):
         click_topic(x, y, button="right")
         item = page.get_by_role("menuitem", name=label, exact=True)
+        if not item.is_visible():
+            item = open_menu_group(page, "更多操作").get_by_role("menuitem", name=label, exact=True)
         expect(item.locator("kbd")).to_have_text("Ctrl+Enter")
         item.click()
         expect(canvas).to_be_focused()
@@ -5420,7 +5422,8 @@ def verify_mindmap_completion(page, invoke):
     expect(panel.locator('[name="topicFill"]')).to_have_attribute("placeholder", "不同值")
     canvas.press("Control+z")
     assert project_payload(invoke("snapshot")["encoded"])["document"]["objects"]["map"] == mindmap
-    marquee(-118, 312)
+    bounds = invoke("call", name="canvas_read", arguments={"scope": "selection"})["objects"][0]["bounds"]
+    marquee(bounds["min"]["x"] - 10, bounds["max"]["x"] + 10)
     expect(panel.locator("#mind-panel-title")).to_have_text("脑图")
     expect(panel.locator("#mind-panel-topic")).to_contain_text("5 个主题")
     expect(panel.locator("#property-parent")).to_be_hidden()
