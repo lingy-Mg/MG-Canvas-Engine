@@ -15,7 +15,7 @@ const upload=(id:string,hash=id)=>({id,name:id,hash,size:1,preview:new Blob([has
 const library=(...changes:StickerEdit[])=>changes.reduce(editStickers,emptyStickers());
 const groups=():StickerEdit[]=>[{kind:"addGroup",id:"a",name:"  周例会 "},{kind:"addGroup",id:"b",name:"读书会"}];
 
-test("placement, repeat and pin have independent lifetimes, even without local storage",()=>{
+test("placing one sticker clears the choice and keeps the panel and pin, even without local storage",()=>{
   const view=new ViewState<StickerView|undefined>(undefined),point={x:200,y:150};
   const [{sticker:a},{sticker:b}]=builtInStickers(true);
   const placed:string[]=[];
@@ -29,13 +29,15 @@ test("placement, repeat and pin have independent lifetimes, even without local s
   ready=true;
   tool.choose(a);tool.place(a,point);
   assert.ok(tool.visible&&!tool.armed);
-  tool.setRepeat(true);
-  tool.choose(a);tool.place(a,point);tool.place(a,point);
-  assert.equal(view.read()?.armed,a);
-  tool.choose(b);tool.place(b,point);
-  assert.deepEqual(placed,[a.id,a.id,a.id,b.id]);
-  assert.ok(tool.cancel()&&tool.visible&&!tool.armed);
   tool.setPin(point);
+  tool.choose(a);tool.choose(b);
+  assert.equal(view.read()?.armed,b);
+  tool.place(b,point);
+  assert.deepEqual(placed,[a.id,b.id]);
+  assert.ok(tool.visible&&!tool.armed);
+  assert.deepEqual(view.read()?.pin,point);
+  tool.choose(b);
+  assert.ok(tool.cancel()&&tool.visible&&!tool.armed);
   tool.choose(a);tool.dismiss();
   assert.ok(tool.visible&&!tool.armed);
   assert.equal(tool.cancel(),false);
@@ -43,7 +45,7 @@ test("placement, repeat and pin have independent lifetimes, even without local s
   assert.ok(!tool.visible);
   tool.show();
   assert.deepEqual(view.read()?.pin,point);
-  assert.equal(view.read()?.repeat,false);
+  assert.equal(view.read()?.armed,undefined);
   tool.setPin();
   assert.ok(tool.visible);
   tool.dismiss();

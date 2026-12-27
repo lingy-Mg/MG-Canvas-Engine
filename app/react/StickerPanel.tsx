@@ -131,7 +131,7 @@ const Tile=memo(function Tile({item,tool,active,favorite,showMore}:{item:Sticker
 });
 
 function Picker({view}:{view:StickerView}){
-  const {tool,armed,repeat,pin}=view;
+  const {tool,armed,pin}=view;
   const {panel,handle,togglePin}=useStickerWindow(view);
   const [collapsed,setCollapsed]=useState(false);
   const [last]=useState(readPreferences);
@@ -183,9 +183,7 @@ function Picker({view}:{view:StickerView}){
   const open=(next?:Dialog)=>{setError("");setDialog(next);};
   const navigate=(key:Tab,id=group)=>{setTab(key);setGroup(id);setQuery("");open();};
   const personal=(id:string)=>navigate("mine",id);
-  const toggle=<label className="st-switch"><input type="checkbox" role="switch" checked={repeat}
-    onChange={()=>tool.setRepeat(!repeat)}/><i/>{tr("连续贴")}</label>;
-  const done=<button type="button" className="st-flat" onClick={()=>tool.cancel()}><Icon name="check"/>{tr("完成放置")}</button>;
+  const cancel=<button type="button" className="st-flat" onClick={()=>tool.cancel()}>{tr("取消放置")}</button>;
   const pinLabel=pin?tr("解除固定"):tr("固定贴画窗");
   const foldLabel=collapsed?tr("展开贴画窗"):tr("收起贴画窗");
   const labels={recent:tr("最近"),favorites:tr("收藏"),faces:tr("表情"),office:tr("办公"),study:tr("学习"),mine:tr("我的")};
@@ -214,7 +212,7 @@ function Picker({view}:{view:StickerView}){
           <Icon name={pin?"sticker":"sticker-grip"}/>
           {collapsed&&armed?<><StickerImage item={armed}/><span>{armed.name}</span></>:tr("贴画")}
         </h2>
-        {collapsed&&armed?done:toggle}
+        {collapsed&&armed&&cancel}
         <button type="button" className="st-icon st-pin" aria-label={pinLabel} aria-pressed={!!pin}
           title={pin?pinLabel:tr("固定位置，切换工具时保持打开")} onClick={togglePin}><Icon name="sticker-pin"/></button>
         <button type="button" className="st-icon st-fold" aria-label={foldLabel} title={foldLabel} aria-expanded={!collapsed}
@@ -251,7 +249,7 @@ function Picker({view}:{view:StickerView}){
         </div>}
       </div>
       <footer>
-        {armed?<><div className="st-current" role="status"><StickerImage item={armed}/><span>{armed.name}</span></div>{done}</>:
+        {armed?<><div className="st-current" role="status"><StickerImage item={armed}/><span>{armed.name}</span></div>{!collapsed&&cancel}</>:
           <span>{tr("点选后再点画布，或直接拖入")}</span>}
         {phrases&&<label><input type="checkbox" checked={words} onChange={()=>setWords(!words)}/>{tr("带文字")}</label>}
       </footer>

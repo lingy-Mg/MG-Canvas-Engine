@@ -3,7 +3,7 @@ import {stickerSize} from "../features/standalone.ts";
 import type {Sticker} from "./stickers.ts";
 import type {ViewState} from "./react/workspace-ui.ts";
 
-export type StickerView={tool:StickerTool;armed?:Sticker;repeat:boolean;pin?:Point};
+export type StickerView={tool:StickerTool;armed?:Sticker;pin?:Point};
 type Host={
   view:ViewState<StickerView|undefined>;viewport:HTMLElement;canvas:HTMLCanvasElement;
   prepare:()=>boolean;
@@ -29,7 +29,7 @@ export class StickerTool{
       const pin=JSON.parse(window.localStorage.getItem(pinKey)??"null");
       this.pin=Number.isFinite(pin?.x)&&Number.isFinite(pin?.y)?{x:pin.x,y:pin.y}:undefined;
     }catch{/* The current window can keep its own pin without storage. */}
-    this.host.view.set({tool:this,repeat:false,pin:this.pin});
+    this.host.view.set({tool:this,pin:this.pin});
     this.host.refresh(false);
   }
   setPin(pin?:Point){
@@ -41,10 +41,6 @@ export class StickerTool{
       else window.localStorage.removeItem(pinKey);
     }catch{/* Session only. */}
     this.host.view.set({...view,pin});
-  }
-  setRepeat(repeat:boolean){
-    const view=this.host.view.read();
-    if(view)this.host.view.set({...view,repeat});
   }
   choose(item:Sticker){
     if(!this.visible||!this.armed&&!this.host.prepare())return;
@@ -82,9 +78,8 @@ export class StickerTool{
     if(focus)this.focus();
   }
   place(item:Sticker,point:Point){
-    const view=this.host.view.read();
-    if(!view||!view.armed&&!this.host.prepare()||!this.host.submit(item,point))return;
-    this.setArmed(view.repeat?item:undefined);
+    if(!this.visible||!this.armed&&!this.host.prepare()||!this.host.submit(item,point))return;
+    this.setArmed();
     this.focus();
   }
   drag(item:Sticker,clientX:number,clientY:number,finish=false){

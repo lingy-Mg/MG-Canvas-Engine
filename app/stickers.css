@@ -39,7 +39,7 @@
 [data-sticker-ui] .st-primary{background:var(--brand);border-color:transparent;color:var(--on-brand);font-weight:650;padding-inline:15px}
 [data-sticker-ui] .st-primary:enabled:hover{background:var(--brand-hover)}
 [data-sticker-ui] :is(.ui-icon){width:16px;height:16px}
-[data-sticker-ui] :is(header,h2,footer,.st-heading,.st-search,.st-tabs,.st-switch,.st-find,.st-search label,.st-hint,.st-destination,.st-destination label){
+[data-sticker-ui] :is(header,h2,footer,.st-heading,.st-search,.st-tabs,.st-find,.st-search label,.st-hint,.st-destination,.st-destination label){
   display:flex;align-items:center;gap:9px
 }
 [data-sticker-ui] header{padding:14px 14px 14px 20px;flex:none;min-width:0;border-bottom:1px solid var(--line)}
@@ -64,18 +64,10 @@
 #sticker-picker[data-pinned=false] h2 .ui-icon{color:var(--muted)}
 #sticker-picker h2 img{width:29px;height:29px}
 #sticker-picker h2 span{overflow:hidden;text-overflow:ellipsis;font-size:13px}
-#sticker-picker .st-switch{gap:6px;margin-inline-end:5px}
 #sticker-picker .st-pin[aria-pressed=true]{background:var(--soft);color:var(--accent-ink)}
 .st-pin[aria-pressed=false] svg{transform:rotate(35deg)}
 .st-pin[aria-pressed=true] svg{fill:var(--brand)}
 .st-fold[aria-expanded=true] svg{transform:rotate(180deg)}
-.st-switch{position:relative;min-height:var(--st-size);white-space:nowrap;cursor:pointer}
-.st-switch input{position:absolute;opacity:0}
-.st-switch i{width:32px;height:18px;background:var(--muted);border-radius:20px;padding:3px}
-.st-switch i::before{content:"";display:block;width:12px;height:12px;border-radius:50%;background:var(--surface)}
-.st-switch input:checked+i{background:var(--brand)}
-.st-switch input:checked+i::before{transform:translateX(14px);background:var(--on-brand)}
-.st-switch input:focus-visible+i{outline:2px solid var(--focus);outline-offset:2px}
 .st-search,.st-tabs,#sticker-picker .st-destination{padding:0 12px 9px;flex:none}
 [data-sticker-ui] :is(.st-find,.st-search label){
   flex:auto;min-width:0;gap:6px;padding-left:10px;border:1px solid var(--line);border-radius:var(--radius-control);
@@ -210,7 +202,6 @@
   [data-sticker-ui] .st-tabs button{padding-inline:4px}
   [data-sticker-ui] .st-tabs .ui-icon,.st-search button .ui-icon,.st-file small{display:none}
   #sticker-picker header{gap:1px;padding-inline:5px}
-  #sticker-picker .st-switch{gap:4px;margin-inline-end:2px}
   #sticker-picker h2{gap:3px}
   #sticker-picker footer{font-size:12px}
   .st-file{grid-template-columns:62px minmax(0,1fr) var(--st-size);gap:5px}
