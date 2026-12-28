@@ -14,7 +14,9 @@ import { NodeLabelPainter } from "./node-text.ts";
 import {MIN_INDEXED_TOPICS,TopicViewport} from "./topic-viewport.ts";
 import { BackgroundPainter } from "./background.ts";
 import {PhotoPass} from "./photo-preview.ts";
+import {PreviewBudget} from "./preview-budget.ts";
 import {TextThumbnails} from "./text-thumbnails.ts";
+import {CardPages} from "./card-pages.ts";
 import {drawFileFrame,type FileFrameLookup} from "./file-frame.ts";
 import {topicPlacement} from "../../scene/topic-placement.ts";
 import {tablePrimitives} from "../../scene/table-layout.ts";
@@ -41,6 +43,7 @@ import type { FlowDecor } from "../../features/flow-input.ts";
 import type { DrawGroup, MarqueeRule, Primitive, Scene } from "../../scene/board.ts";
 import {compactSection} from "../../scene/section-layout.ts";
 import {type CardHints,type CardLayout,cardDisplayLayout,cardInk,cardPlaceholderInk} from "../../features/card-content.ts";
+import {cardWindow,formulaVisible,minimumCardSize} from "./card-window.ts";
 declare const __PAINT_ONLY__:boolean;
 import type {Formula,MathShape} from "../../platform/formulas.ts";
 import type {CellAddress} from "../../features/table.ts";
@@ -52,16 +55,26 @@ type CardTile={canvas:OffscreenCanvas|ImageBitmap;ink:string;stack?:string;scale
 /** Share immutable document pixels between the editor and motion surfaces.
  * At reading size the settled view always paints native glyphs. */
 export class CardTiles{
-  readonly thumbnails=new TextThumbnails();
-  labels=new NodeLabelPainter();
+  readonly budget:PreviewBudget;
+  readonly thumbnails:TextThumbnails;
+  readonly pages:CardPages;
+  readonly labels:NodeLabelPainter;
   private tiles=new Map<CardLayout,CardTile>();
   private pixels=0;
+  constructor(budget=new PreviewBudget()){
+    this.budget=budget;
+    this.thumbnails=new TextThumbnails(budget);
+    this.pages=new CardPages(budget);
+    this.labels=new NodeLabelPainter(budget);
+  }
   has(layout:CardLayout){return this.tiles.has(layout);}
   clear(keepThumbnails=false){
-    if(!keepThumbnails){this.thumbnails.clear();this.labels=new NodeLabelPainter();}
+    this.pages.clear();
+    if(!keepThumbnails){this.thumbnails.clear();this.labels.clear();}
     for(const {canvas} of this.tiles.values()){
       if("close" in canvas)canvas.close();else canvas.width=0;
     }
+    this.budget.release(this.pixels);
     this.tiles.clear();this.pixels=0;
   }
   find(layout:CardLayout,ink:string,w:number,h:number,stack?:string){
@@ -75,16 +88,21 @@ export class CardTiles{
     // While idle, pack more neighbouring cards into the same pixel budget.
     const scale=Math.min(warming ? .75 : 1,sharpCardScale.get(layout)??.75);
     const width=Math.ceil(w*scale),height=Math.ceil(h*scale);
-    if(width>2048||height>2048||this.tiles.size>=16||this.pixels+width*height>2_000_000)return;
+    const size=width*height;
+    if(width>2048||height>2048||this.tiles.size>=16||this.pixels+size>2_000_000||!this.budget.fits(size))return;
     const canvas=new OffscreenCanvas(width,height),ctx=canvas.getContext("2d") as unknown as CanvasRenderingContext2D|null;
-    if(!ctx)return;
+    if(!ctx){canvas.width=0;return;}
     ctx.scale(scale,scale);ctx.fillStyle=ink;
     draw(ctx);
-    this.pixels+=width*height;
     // OffscreenCanvas may defer rasterizing all the text until drawImage.
     // Finalize the tile while idle so the first wheel tick can just sample it.
     const pixels=warming&&canvas.transferToImageBitmap?canvas.transferToImageBitmap():canvas;
     if(pixels!==canvas)canvas.width=0;
+    if(!this.budget.reserve(size)){
+      if("close" in pixels)pixels.close();else pixels.width=0;
+      return;
+    }
+    this.pixels+=size;
     const tile={canvas:pixels,ink,stack,scale,width:w,height:h};
     this.tiles.set(layout,tile);
     return tile;
@@ -248,7 +266,7 @@ export class CanvasView {
   private readonly fileFrame?:FileFrameLookup;
   constructor(canvas:HTMLCanvasElement|OffscreenCanvas,options:{interactive?:boolean;cardPlaceholders?:boolean|CardHints;overviewDetail?:boolean;motionPreview?:boolean;cardTiles?:CardTiles;deferSectionTitles?:boolean;background?:CanvasBackground;transparentBackground?:boolean;solidBackground?:string;contentClip?:Rect;fileFrame?:FileFrameLookup}={}) {
     this.motionPreview=Boolean(options.motionPreview);
-    if(this.motionPreview)this.photoPass=new PhotoPass();
+    if(this.motionPreview)this.photoPass=new PhotoPass(options.cardTiles?.budget);
     this.cardTiles=options.cardTiles;
     if(!this.cardTiles)this.localLabels=new NodeLabelPainter();
     this.fileFrame=options.fileFrame;
@@ -299,11 +317,15 @@ export class CanvasView {
     const c=this.ctx,r=this.ratio,w=this.width,h=this.height,z=camera.zoom,o=camera.offset,palette=canvasThemes[this.theme];
     const paper=this.paper,bg=this.backgroundColor;
     this.cardCharacters=0;
-    this.photoPass?.begin();
     this.pixelsPerUnit=z*r;this.pixelOriginX=o.x*r;this.pixelOriginY=o.y*r;
     this.zooming=Boolean(reuse?.zooming);
-    if(this.zooming||this.motionPreview)this.labels.beginZoomFrame();
-    this.cardTiles?.thumbnails.begin();
+    // Appending another batch to one surface must not grant it a new
+    // allocation allowance or evict labels from earlier batches.
+    if(!reuse?.append){
+      this.photoPass?.begin();
+      if(this.zooming||this.motionPreview)this.labels.beginZoomFrame();
+      this.cardTiles?.thumbnails.begin();
+    }
     const detailScale=this.overviewDetail?z:Infinity;
     // Quantize the tolerance so pan and nearby wheel positions reuse the same samples.
     const inkScale=this.motionPreview?z:this.pixelsPerUnit;
@@ -725,18 +747,22 @@ export class CanvasView {
   }
   /** Reuse the immutable layout, without sampling the display or changing the
    * last frame's counters. A different ink or size still misses at paint time. */
-  warmCard(group:DrawGroup,tiles:CardTiles){
+  warmCard(group:DrawGroup,tiles:CardTiles,resolution?:number){
     if(this.paper&&group.drawing||group.table||group.gantt||group.topicCount)return false;
     const item=group.items.find(item=>item.kind==="cardText");
     if(!item||item.box.content.kind!=="markdown"||item.box.label.length<512||tiles.has(item.layout))return false;
     const {box,layout}=item,ink=cardInk(box,this.theme,this.backgroundColor);
     const stack=lettering(group.drawing?this.pen?.style:undefined,box.content.fontFamily);
+    if(resolution&&box.height*.75>2048)
+      return tiles.pages.warm(layout,ink,box.width,box.height,stack,resolution,
+        (ctx,top,bottom)=>this.paintCard(ctx,item,layout,ink,top,bottom,stack,undefined,true));
     return !!tiles.get(layout,ink,box.width,box.height,
       ctx=>this.paintCard(ctx,item,layout,ink,-Infinity,Infinity,stack,undefined,true),true,stack);
   }
-  private paintCard(c:CanvasRenderingContext2D,item:Extract<PaintedItem,{kind:"cardText"}>,layout:CardLayout,ink:string,top:number,bottom:number,stack?:string,colors?:DrawingPalette,warming=false){
+  private paintCard(c:CanvasRenderingContext2D,item:Extract<PaintedItem,{kind:"cardText"}>,layout:CardLayout,ink:string,top:number,bottom:number,stack?:string,colors?:DrawingPalette,warming=false,left=-Infinity,right=Infinity){
     const b=item.box;
     for(const band of layout.bands){
+      if(band.y+band.height+1<top||band.y-1>bottom)continue;
       c.save();
       if(band.kind==="icon"){
         c.translate(band.x,band.y);c.strokeStyle=ink;c.lineWidth=1.7;c.lineCap="round";
@@ -757,13 +783,19 @@ export class CanvasView {
     const syntaxInk=layout.hasJson&&!b.content.color&&!colors;
     const darkPaper=syntaxInk&&contrastInk(ink)==="#000";
     let previousFont:string|undefined;
-    for(const run of layout.glyphs){
+    const range=cardWindow(layout,top,bottom),end=range?.end??layout.glyphs.length;
+    for(let i=range?.start??0;i<end;i++){
+      const run=layout.glyphs[i];
       if(!warming&&run.size*this.detailScale<readableText)continue;
-      if(run.formula){drawFormula(c,run.formula,run.x,run.baseline,run.width);continue;}
+      if(run.formula){
+        if(formulaVisible(run,top,bottom))drawFormula(c,run.formula,run.x,run.baseline,run.width);
+        continue;
+      }
       const baseline=this.overviewDetail?Math.round(run.baseline):run.baseline;
       // The layout owns advances, including whitespace. Skip only invisible
       // ink, retaining a generous margin for ascenders and overhangs.
       if(baseline+run.size*2<top||baseline-run.size*2>bottom)continue;
+      if(run.x+run.width+run.size*2<left||run.x-run.size*2>right)continue;
       if(this.overviewDetail&&b.label&&!run.link&&!run.underline&&!run.strike&&/^[ \t]+$/.test(run.text))continue;
       if(!warming)this.cardCharacters+=run.text.length;
       const font=letteredFont(run.font,stack);
@@ -826,7 +858,7 @@ export class CanvasView {
       const ink=b.label?colors?.ink??cardInk(b,this.theme,backdrop):colors?.muted??cardPlaceholderInk(b,this.theme,backdrop);
       const stack=lettering(pen?.style,b.content.fontFamily);
       c.save();
-      let top=-Infinity,bottom=Infinity;
+      let top=-Infinity,bottom=Infinity,x0=-Infinity,x1=Infinity;
       // The native editor snaps its origin in screen CSS pixels and each line before the zoom transform.
       if(this.overviewDetail){
         const zoom=this.pixelsPerUnit/this.ratio;
@@ -837,12 +869,22 @@ export class CanvasView {
         const left=Math.round(x*r+1e-7)/r,up=Math.round(y*r+1e-7)/r;
         c.translate((left-x)/zoom,(up-y)/zoom);
         if(!b.rotation){
+          x0=((damage?.min.x??0)-left)/zoom;
+          x1=((damage?.max.x??this.width)-left)/zoom;
           top=((damage?.min.y??0)-up)/zoom;
           bottom=((damage?.max.y??this.height)-up)/zoom;
         }
       }
       c.translate(b.at.x+w/2,b.at.y+h/2);c.rotate(b.rotation);c.translate(-w/2,-h/2);
       c.beginPath();c.rect(0,0,w,h);c.clip();c.fillStyle=ink;
+      if(this.motionPreview&&this.cardTiles&&h*.75>2048&&!colors&&!item.mark&&!item.bullet&&
+        b.content.kind==="markdown"&&(miniature||minimumCardSize(layout)*this.detailScale>=readableText)){
+        const page=this.cardTiles.pages.find(layout,ink,w,h,stack,this.pixelsPerUnit);
+        if(page){
+          c.drawImage(page.canvas,0,0,page.canvas.width/page.scale,page.canvas.height/page.scale);
+          c.restore();return;
+        }
+      }
       if(miniature){
         this.cardCharacters+=b.label.length;
         c.imageSmoothingQuality="medium";
@@ -854,13 +896,14 @@ export class CanvasView {
             this.paintCard(ctx,item,layout,ink,-Infinity,Infinity,stack,colors,true);
           };
           const style=[ink,item.bullet,item.mark?.fill,stack].join("|");
-          if(!this.cardTiles?.thumbnails.draw(c,layout,style,w,h,b.content.fontSize,paint))paint(c);
+          if(!this.cardTiles?.thumbnails.draw(c,layout,style,w,h,b.content.fontSize,paint))
+            this.paintCard(c,item,layout,ink,top,bottom,stack,colors,true,x0,x1);
         }
         c.restore();return;
       }
       if(this.overviewDetail&&b.label.length>=512&&b.content.kind==="markdown"&&!colors&&!item.mark&&!item.bullet){
         if(!this.motionPreview&&this.pixelsPerUnit>=.5)sharpCardScale.set(layout,this.pixelsPerUnit);
-        if(this.motionPreview&&this.cardTiles&&this.pixelsPerUnit<.75&&layout.glyphs.every(g=>g.size*this.detailScale>=readableText)){
+        if(this.motionPreview&&this.cardTiles&&this.pixelsPerUnit<.75&&minimumCardSize(layout)*this.detailScale>=readableText){
           const tile=this.cardTiles.get(layout,ink,w,h,ctx=>this.paintCard(ctx,item,layout,ink,-Infinity,Infinity,stack),false,stack);
           if(tile){
             c.drawImage(tile.canvas,0,0,tile.canvas.width/tile.scale,tile.canvas.height/tile.scale);
@@ -868,7 +911,7 @@ export class CanvasView {
           }
         }
       }
-      this.paintCard(c,item,layout,ink,top,bottom,stack,colors);
+      this.paintCard(c,item,layout,ink,top,bottom,stack,colors,false,x0,x1);
       c.restore();
     }else if(item.kind==="nodeLabel"){
       const hidden=item.fontSize*this.detailScale<readableText;

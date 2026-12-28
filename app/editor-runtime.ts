@@ -148,6 +148,7 @@ import {PhotoPass} from "../renderers/canvas2d/photo-preview.ts";
 import { FrameMeter } from "./frame-meter.ts";
 import { FrameTrace } from "./frame-trace.ts";
 import { FramePace,frameRate } from "./frame-pace.ts";
+import {PreviewScheduler} from "./preview-scheduler.ts";
 import type { FrameRate } from "./frame-pace.ts";
 import { canvasThemes,diagramInk,labelSurface,parseTheme,resolveTheme,standaloneInk,THEME_STORAGE_KEY } from "../platform/theme.ts";
 import {automaticTextColor} from "../core/text-style.ts";
@@ -207,6 +208,7 @@ import { MAX_LABEL_LENGTH,MAX_TEXT_LENGTH } from "../features/plain-text.ts";
 import { clearFlowImage,createText,importFlowImage,importStandalone,importTopicImage,planTextStyle,referencedAssetIds,saveText,setTextStyle } from "../features/standalone.ts";
 import type {ImagePlacementSize} from "../features/standalone.ts";
 import { decodeBrowserImage, ImageCache, releaseBitmap } from "./image-cache.ts";
+import {ImageDamage} from "./image-damage.ts";
 import {CanvasAnimations} from "./canvas-animations.ts";
 import {PictureImports} from "./picture-imports.ts";
 import {StickerTool} from "./sticker-tool.ts";
@@ -732,49 +734,49 @@ function trimCameraLevels(){
   cameraTrim=undefined;
   cameraRaster.clearPositions(true);
 }
-let warmIdle:number|undefined;
-function cancelPreviewWarmup(){
-  if(warmIdle!==undefined){window.cancelIdleCallback(warmIdle);warmIdle=undefined;}
-}
-// First-time rasterization can dominate the first wheel sample. Prepare one
-// card or a few nearby photos at a time, only when the editor is idle.
-function prepareMotionPreviews(){
+const previewWarmup=new PreviewScheduler();
+// Prepare immutable text and photo pixels only when there is time between
+// inputs. On dense boards assemble the ordinary first zoom level in batches.
+function prepareMotionPreviews(dense:boolean){
   const tiles=cameraRaster.cards;
   if(!tiles||typeof OffscreenCanvas==="undefined"||!window.requestIdleCallback)return;
-  const photos=new PhotoPass();
-  const scale=rasterRatio(width*1.36,height*1.36,ratio,4_000_000)*editor.camera.zoom;
-  let candidates:readonly DrawGroup[]|undefined,index=0,retries=0;
-  const next=(deadline:IdleDeadline)=>{
-    warmIdle=undefined;
-    if(lifetime.signal.aborted||viewportPaused||editor.busy||repaintMain||!priorPaint||editor.camera!==priorPaint.camera)return;
-    if(deadline.timeRemaining()<3){
-      if(++retries<5)warmIdle=window.requestIdleCallback(next);
-      return;
-    }
-    retries=0;
-    const camera=editor.camera;
+  const photos=new PhotoPass(tiles.budget);
+  const camera=editor.camera,paint=priorPaint;
+  const scale=rasterRatio(width*1.36,height*1.36,ratio,4_000_000)*camera.zoom;
+  let candidates:readonly DrawGroup[]|undefined,index=0;
+  previewWarmup.schedule(shouldYield=>{
+    if(lifetime.signal.aborted||viewportPaused||editor.busy||repaintMain||!paint||paint!==priorPaint||
+      editor.camera!==camera||paint.doc!==editor.doc||paint.visibility!==editor.visibilityRevision)return false;
+    if(dense)return cameraRaster.prepareZoom(camera,width,height,ratio,activeTheme,rasterGroups,id=>imageCache.get(id),shouldYield);
     if(!candidates){
+      tiles.pages.begin();
       const nearby=projector.query({min:screenToWorld({x:-width*.65,y:-height*.65},camera),
         max:screenToWorld({x:width*1.65,y:height*1.65},camera)});
       const centre=screenToWorld({x:width/2,y:height/2},camera);
       const distance=({bounds:{min,max}}:DrawGroup)=>Math.max(0,min.y-centre.y,centre.y-max.y)+Math.max(0,min.x-centre.x,centre.x-max.x);
-      candidates=[...nearby.filter(g=>editor.doc.objects[g.id]?.kind==="shape").sort((a,b)=>distance(a)-distance(b)),
+      candidates=[...nearby.filter(g=>{
+        const obj=editor.doc.objects[g.id];
+        return obj?.kind==="shape"&&obj.content?.kind==="markdown"&&obj.label.length>=512;
+      }).sort((a,b)=>distance(a)-distance(b)),
         ...nearby.filter(g=>editor.doc.objects[g.id]?.kind==="image")];
     }
     photos.begin(3);
     let count=0;
     while(index<candidates.length){
+      if(shouldYield())return true;
       const group=candidates[index++],obj=editor.doc.objects[group.id];
-      if(obj?.kind==="shape"&&view.warmCard(group,tiles))break;
+      if(obj?.kind==="shape"){
+        const result=view.warmCard(group,tiles,scale);
+        if(result==="continue")index--;
+        if(result)break;
+      }
       if(obj?.kind==="image"){
         const source=imageCache.get(obj.assetId);
         if(source&&photos.warm(source,obj.width*scale,obj.height*scale)&&++count>=3)break;
       }
-      if(deadline.timeRemaining()<3)break;
     }
-    if(index<candidates.length)warmIdle=window.requestIdleCallback(next);
-  };
-  warmIdle=window.requestIdleCallback(next);
+    return index<candidates.length;
+  });
 }
 const stationaryRaster=new CameraRaster("stationary",filesOnCanvas.frame),dragRaster=new CameraRaster("translation",filesOnCanvas.frame);
 const foregroundRaster=new CameraRaster("foreground",filesOnCanvas.frame);
@@ -857,16 +859,27 @@ function changeDebugRate(event:Event){
 }
 ui.on("frame-debug","click",()=>setFrameDebug(!frameDebug));
 ui.on("frame-rate","change",changeDebugRate);
-function imagePaintChanged(){
+function imagePaintChanged(decoded?:Id){
   // A decoded image changes the composite, not the immutable text layouts.
   // Retain warmed glyphs while neighbouring images finish one after another.
   cameraRaster.clearPositions();clearInteractionRaster();
-  if(priorPaint)priorPaint={...priorPaint,clean:false,canDamage:false,snapshot:undefined};
-  invalidate();
+  const repair=decoded&&priorPaint?.missing?.loaded(decoded);
+  // Never copy a stale placeholder into a new camera. When all pending
+  // rectangles have landed, the original clean surface is reusable again.
+  if(priorPaint)priorPaint={...priorPaint,restoreClean:!!repair&&(priorPaint.clean||priorPaint.restoreClean),
+    clean:false,canDamage:false,snapshot:undefined};
+  if(repair)requestPointerFeedback();
+  else invalidate();
 }
-const createImageCache=()=>new ImageCache(imagePaintChanged,()=>{
-  showCanvasNotice(tr("图片无法显示，工程仍保留原始文件。"));updateStatus();
-});
+function createImageCache():ImageCache{
+  const cache=new ImageCache(decoded=>{
+    if(cache===imageCache)imagePaintChanged(decoded);
+  },()=>{
+    if(cache!==imageCache)return;
+    showCanvasNotice(tr("图片无法显示，工程仍保留原始文件。"));updateStatus();
+  },cameraRaster.cards!.budget);
+  return cache;
+}
 let imageCache=createImageCache();
 let animationDamage:Rect|undefined,windowFocused=document.hasFocus();
 let timers:ReturnType<typeof boardTimers>|undefined;
@@ -961,6 +974,8 @@ function presentScriptedFrame(frame:typeof scriptedFrame){
 }
 let readRuntime:ReturnType<typeof import("./interaction-workbench.ts").openWorkbench>|undefined;
 let priorPaint:{camera:Camera;doc:BoardDocument;patch:ReadonlyMap<Id,DrawGroup>;visibility:number;selection:readonly Id[];
+  missing?:ImageDamage;
+  restoreClean?:boolean;
   topics:typeof editor.selectedTopics;selectionFrame?:Rect;
   costlyView:boolean;drawnSelection:readonly Id[];guides:EditorSession["alignmentGuides"];
   snapshot?:{pixels:OffscreenCanvas;camera:Camera;assets:Set<Id>};
@@ -2892,6 +2907,7 @@ function requestPointerFeedback(){
 }
 function invalidate(){
   if(lifetime.signal.aborted)return;
+  previewWarmup.cancel();
   repaintMain=true;
   if(viewportPaused)return;
   frameDebug?.meter.request();
@@ -2954,9 +2970,13 @@ function displayFrame(timestamp:number,firstFrame=false){
     const scaledPreview=scale!==dpr;
     // Cancelling the flight can leave only a pointer update queued.
     if(dpr!==ratio||scale!==displayRatio)repaintMain=true;
+    const decoded=priorPaint?.missing?.take();
+    // A timer or animated frame has independent invalidation and placement work.
+    if(decoded&&animationDamage)repaintMain=true;
+    const imageArea=repaintMain?undefined:decoded;
     const frameDamage=repaintMain?undefined:animationDamage;
     animationDamage=undefined;
-    if(!repaintMain&&!frameDamage){
+    if(!repaintMain&&!frameDamage&&!imageArea){
       const decor=passiveFlow()?flowFeedback():undefined;
       const updated=pointerFeedback.draw(pointerOutline(),decor,editor.camera,activeTheme,width,height,ratio,nodeFeedback());
       const preview=Boolean(decor?.draft&&decor.arrow);
@@ -2965,7 +2985,7 @@ function displayFrame(timestamp:number,firstFrame=false){
       return;
     }
     repaintMain=false;
-    cancelPreviewWarmup();
+    previewWarmup.cancel();
     const sharpen=sharpenNext;
     sharpenNext=false;
     if(motion.active&&motion.tick(Number.isFinite(timestamp)?timestamp:performance.now()))scenePatchDirty=true;
@@ -3025,11 +3045,16 @@ function displayFrame(timestamp:number,firstFrame=false){
       (passive||!flowDecor)&&!downstream.patch;
     const dragSurface=simpleContent&&!editor.marquee&&!mindDecor?.range?.length&&!mindDecor?.drop;
     const canDamage=dragSurface&&!guides?.length;
+    const staticImages=canDamage&&!moving&&!scaledPreview&&!editor.busy&&!editor.preview&&!scenePatch.size&&
+      !selected.length&&!resize&&!mindDecor?.selected&&!ink.preview&&!vault.hasAnimations&&!filesOnCanvas.hasFrames;
+    let missing:ImageDamage|undefined;
     const cachedBitmap=(image:Id,owner:Id)=>animations.frame(owner,image)??imageCache.get(image);
     const sampleBitmap=(image:Id,owner:Id,box?:Box)=>{
       // Selection, shadows and the scene query margin can extend past the actual viewport.
       if(box&&boxIntersectsRect(box,fileView))paintedImages.add(image);
-      return cachedBitmap(image,owner);
+      const bitmap=cachedBitmap(image,owner);
+      if(!bitmap&&box&&staticImages)(missing??=new ImageDamage(camera,width,height,ratio)).missing(image,box);
+      return bitmap;
     };
     if(!stable){
       cameraRaster.clear(old?.doc.id===editor.doc.id&&old.theme===activeTheme&&old.doc.theme===editor.doc.theme);
@@ -3101,6 +3126,15 @@ function displayFrame(timestamp:number,firstFrame=false){
       damage=dragDamage(projector,old.patch,scenePatch,camera,width,height,ratio,activeTheme,old.guides,guides);
       if(damage)for(const image of old.assets)paintedImages.add(image);
     }
+    const imageRepair=imageArea&&staticImages&&stable&&!cameraChanged&&!content&&!damage?
+      old.missing?.resolve(imageArea,projector,activeTheme):undefined;
+    if(imageRepair){
+      damage=imageRepair;
+      // Keep every visible reference so the single decoder can advance even
+      // when the next missing asset is outside this particular repair.
+      missing=old!.missing;
+      for(const id of old!.assets)paintedImages.add(id);
+    }
     // A timed image frame changes no geometry. Repaint its bounds with the original stacking order.
     const partialAnimation=frameDamage&&stable&&!cameraChanged&&!content&&!damage&&!motion.active&&!editor.busy;
     if(partialAnimation){
@@ -3153,7 +3187,7 @@ function displayFrame(timestamp:number,firstFrame=false){
           min.x*camera.zoom+camera.offset.x>=16&&min.y*camera.zoom+camera.offset.y>=16&&
           max.x*camera.zoom+camera.offset.x<=width-16&&max.y*camera.zoom+camera.offset.y<=height-16;
       })){
-      const job=sharpObjects(displayed,camera,width,height,ratio,activeTheme,sampleBitmap,editor.doc.theme);
+      const job=sharpObjects(displayed,camera,width,height,ratio,activeTheme,sampleBitmap,editor.doc.theme,cameraRaster.cards);
       if(!job.step(sharpen&&old?performance.now()+5:Infinity)&&old){
         // Keep the last complete preview on screen until every pen sample
         // has been redrawn. New input supersedes this pass immediately.
@@ -3209,17 +3243,20 @@ function displayFrame(timestamp:number,firstFrame=false){
     // paints see only a subset of the images and text in that scene.
     const costlyView=!large&&(content||damage?!!old?.costlyView:view.paintedCardCharacters>=512||wide&&paintedImages.size>=8);
     priorPaint={camera,doc:editor.doc,patch:scenePatch,visibility:editor.visibilityRevision,selection:editor.selectedIds,costlyView,drawnSelection:selected,guides,
+      missing:!content&&!objects&&(!damage||imageRepair)?missing:undefined,
       topics:editor.selectedTopics,selectionFrame:editor.marquee||editor.preview||downstream.scope?undefined:frame,
       snapshot:objects?{pixels:objects,camera,assets:paintedImages}:moving||editor.preview?snapshot:whole,
       width,height,ratio,theme:activeTheme,assets:paintedImages,canDamage:!scaledPreview&&dragSurface&&!content&&!(resize?.kind==="group"&&resize.rotation),
-      clean:!scaledPreview&&(large||costlyView||motionCost.active(traceStart))&&canDamage&&!content&&!damage&&!scenePatch.size&&!editor.preview&&!resize&&!selected.length&&
+      clean:!scaledPreview&&(large||costlyView||motionCost.active(traceStart))&&canDamage&&!content&&
+        (!damage||!!imageRepair&&!!old?.restoreClean)&&!scenePatch.size&&!editor.preview&&!resize&&!selected.length&&
         !mindDecor?.selected&&!ink.preview&&!vault.hasAnimations&&!filesOnCanvas.hasFrames&&!visible.some(group=>group.section)};
-    if(wide&&costlyView&&canDamage&&!moving&&!content&&!damage&&
-      !editor.busy&&!scenePatch.size&&!vault.hasAnimations&&!filesOnCanvas.hasFrames)prepareMotionPreviews();
+    if(wide&&(costlyView||large&&priorPaint.clean)&&canDamage&&!moving&&!content&&(!damage||imageRepair)&&
+      !editor.busy&&!scenePatch.size&&!vault.hasAnimations&&!filesOnCanvas.hasFrames)
+      prepareMotionPreviews(large&&view.paintedCardCharacters<512);
     // A hidden WebView may not run rAF. Visibility changes also request a fresh paint.
     if(firstFrame){
       if(paintedImages.size||visible.some(group=>group.filePreview))invalidate();
-    }else if(!content&&!damage)imageCache.updateVisible(paintedImages,vault,wide&&costlyView&&!moving?4:1);
+    }else if(!content&&(!damage||imageRepair))imageCache.updateVisible(paintedImages,vault,wide&&costlyView&&!moving?4:1);
     else if(content&&moving)imageCache.cancelPending();
     if(!firstFrame&&vault.hasAnimations){
       animations.place(content||damage?visibleScene([]):visible,camera,width,height,vault,imageCache,
@@ -5996,7 +6033,7 @@ function updateViewportVisibility(paused:boolean){
   soundPlayer.stop();
   endRightPan();
   clearTimeout(cameraSettle);cameraSettle=undefined;movingFiles=false;
-  clearTimeout(cameraTrim);cameraTrim=undefined;motionCost.reset();cancelPreviewWarmup();
+  clearTimeout(cameraTrim);cameraTrim=undefined;motionCost.reset();previewWarmup.cancel();
   imageCache.cancelPending();filesOnCanvas.suspend();cameraRaster.clear();clearInteractionRaster();
   pendingPreview=undefined;zoomMotion.cancel();motion.clear();scenePatchDirty=true;
   outlineEditor.cancelDrag();
@@ -11524,7 +11561,7 @@ return ()=>{
   lifetime.abort();
   for(const dispose of cleanups.reverse())dispose();
   mounted=false;
-  clearTimeout(cameraSettle);clearTimeout(cameraTrim);cancelPreviewWarmup();setFrameDebug(false);
+  clearTimeout(cameraSettle);clearTimeout(cameraTrim);previewWarmup.dispose();setFrameDebug(false);
   filesOnCanvas.clear();imageCache.reset();cameraRaster.clear();clearInteractionRaster();motion.clear();
   releaseProperties();
   ui.mindOutline.set(undefined);

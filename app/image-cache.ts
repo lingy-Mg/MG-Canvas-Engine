@@ -4,6 +4,7 @@ import type { Decoded } from "../features/standalone.ts";
 import type { Id } from "../core/document.ts";
 import {isImageAsset} from "../core/document.ts";
 import {PhotoPreviews} from "../renderers/canvas2d/photo-preview.ts";
+import type {PreviewBudget} from "../renderers/canvas2d/preview-budget.ts";
 
 export type Bitmap = ImageBitmap | HTMLImageElement | HTMLCanvasElement;
 export function releaseBitmap(image:Bitmap):void {
@@ -142,15 +143,17 @@ const area=(bitmap:Bitmap)=>bitmap.width*bitmap.height;
 
 export class ImageCache {
   private scaler=new PreviewScaler();
-  private previews=new PhotoPreviews();
+  private previews:PhotoPreviews;
   private images=new Map<Id,Bitmap>();
   private pixels=0;
   private visible:ReadonlySet<Id>=new Set();
   private loading?:PendingDecode;
   private failed=new Set<Id>();
-  private invalidate:()=>void;
+  private invalidate:(decoded?:Id)=>void;
   private onFailure?:()=>void;
-  constructor(invalidate:()=>void,onFailure?:()=>void){this.invalidate=invalidate;this.onFailure=onFailure;}
+  constructor(invalidate:(decoded?:Id)=>void,onFailure?:()=>void,budget?:PreviewBudget){
+    this.invalidate=invalidate;this.onFailure=onFailure;this.previews=new PhotoPreviews(budget);
+  }
   get(id:Id):Bitmap|undefined{return this.images.get(id);}
   private store(id:Id,image:Bitmap,preview?:ImageBitmap){
     this.images.set(id,image);this.pixels+=area(image);this.previews.track(image,preview);
@@ -226,6 +229,7 @@ export class ImageCache {
   }
   private async decode(job:PendingDecode,bytes:Uint8Array,header:ImageHeader):Promise<void>{
     const {signal}=job.controller;
+    let decoded:Id|undefined;
     try{
       const result=await decodeBrowserImage(bytes,header,{signal,scaler:this.scaler,previews:this.previews});
       const stale=signal.aborted||this.images.has(job.id);
@@ -234,12 +238,13 @@ export class ImageCache {
         if(!stale)this.failed.add(job.id);
       }else{
         this.store(job.id,result.handle,result.preview);
+        decoded=job.id;
       }
     }catch{if(!signal.aborted&&!this.images.has(job.id))this.failed.add(job.id);}
     finally{
       this.loading=undefined;
       if(job.notify){
-        this.invalidate();
+        this.invalidate(decoded);
         // Keep the single decoder busy until the requested repaint. Several
         // images can then appear together without a full draw per result.
         const next=job.next;

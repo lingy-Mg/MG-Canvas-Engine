@@ -2,11 +2,13 @@ import type {Primitive} from "../../scene/board.ts";
 import {estimatedTextWidth,FLOW_LABEL_LINE_HEIGHT,flowLabelCapacity,textRows,verticalTextRows} from "../../features/text-layout.ts";
 import {inkWidth,nodeFont,resolvedFont} from "../../platform/text-metrics.ts";
 import type {InkMetrics} from "../../platform/text-metrics.ts";
+import {PreviewBudget} from "./preview-budget.ts";
 
 type NodeLabel=Extract<Primitive,{kind:"nodeLabel"}>;
 type Metric=InkMetrics;
 type Measure=(text:string)=>Metric;
 type Run=Readonly<{text:string;x:number;baseline:number;fit?:number}>;
+type Measured={family:ReturnType<typeof resolvedFont>;stack?:string;font:string;runs:readonly Run[]};
 function paintRun(c:CanvasRenderingContext2D|OffscreenCanvasRenderingContext2D,run:Run,x=0,y=0){
   if(run.fit)c.fillText(run.text,x+run.x,y+run.baseline,run.fit);
   else c.fillText(run.text,x+run.x,y+run.baseline);
@@ -51,6 +53,9 @@ export function nodeTextRuns(rows:readonly string[],fontSize:number,lineHeight:n
   });
 }
 export class NodeLabelPainter{
+  // The projection keeps immutable labels across camera queries. Keep one
+  // measurement per live label even when a scan exceeds the value cache.
+  private measured=new WeakMap<NodeLabel,Measured>();
   private cache=new Map<string,readonly Run[]>();
   private prepared=new WeakSet<NodeLabel>();
   private tiles=new Map<readonly Run[],Tile>();
@@ -60,6 +65,15 @@ export class NodeLabelPainter{
   private sheets:Sheet[]=[];
   private remaining=0;
   private overviewRows=new WeakMap<NodeLabel,readonly string[]>();
+  private readonly budget:PreviewBudget;
+  constructor(budget=new PreviewBudget()){this.budget=budget;}
+  clear(){
+    for(const tile of this.tiles.values())tile.canvas.width=0;
+    for(const sheet of this.sheets)sheet.canvas.width=0;
+    this.budget.release(this.pixels+this.sheets.length*SHEET_SIDE*SHEET_SIDE);
+    this.pixels=0;this.sheets=[];this.tiles.clear();this.cache.clear();
+    this.measured=new WeakMap();this.prepared=new WeakSet();this.overviewRows=new WeakMap();
+  }
   // A continuously changing font transform would rasterize the same glyphs
   // at a new size on every tick. Limit creation work, even on a cold board.
   beginZoomFrame(){this.frame++;this.until=performance.now()+3.5;this.remaining=12;}
@@ -86,9 +100,11 @@ export class NodeLabelPainter{
         const stale=this.sheets.findIndex(s=>s.frame<this.frame-1);
         if(stale<0)return;
         this.sheets.splice(stale,1)[0].canvas.width=0;
+        this.budget.release(SHEET_SIDE*SHEET_SIDE);
       }
+      if(!this.budget.fits(SHEET_SIDE*SHEET_SIDE)){this.remaining=0;return;}
       const canvas=new OffscreenCanvas(SHEET_SIDE,SHEET_SIDE),ctx=canvas.getContext("2d");
-      if(!ctx){canvas.width=0;this.remaining=0;return;}
+      if(!ctx||!this.budget.reserve(SHEET_SIDE*SHEET_SIDE)){canvas.width=0;this.remaining=0;return;}
       sheet={canvas,ctx,labels:new Map(),texts:new Set(),x:0,y:0,bottom:0,frame:this.frame};
       this.sheets.push(sheet);
     }
@@ -149,6 +165,7 @@ export class NodeLabelPainter{
     if(!runs.length||typeof OffscreenCanvas==="undefined"||performance.now()>=this.until)return;
     // Two labels can share their measured layout but use different ink.
     if(old?.frame===this.frame)return;
+    if(!old&&this.tiles.size>=MAX_TILES&&this.tiles.values().next().value!.frame>=this.frame-1)return;
     const scale=24/item.fontSize;
     // Include overhangs from measured rows, including narrow vertical labels.
     let halfWidth=0,halfHeight=0;
@@ -166,17 +183,20 @@ export class NodeLabelPainter{
       if(tile.frame>=this.frame-1)return;
       this.evict(first,tile);
     }
+    if(!this.budget.fits(w*h))return;
     const canvas=new OffscreenCanvas(w,h),ctx=canvas.getContext("2d");
-    if(!ctx)return;
+    if(!ctx){canvas.width=0;return;}
     ctx.setTransform(scale,0,0,scale,w/2,h/2);
     ctx.font=c.font;ctx.fillStyle=color;ctx.textAlign="center";ctx.textBaseline="alphabetic";
     for(const run of runs)paintRun(ctx,run);
+    if(!this.budget.reserve(w*h)){canvas.width=0;return;}
     const tile={canvas,scale,color,frame:this.frame};
     this.tiles.set(runs,tile);this.pixels+=w*h;
     return tile;
   }
   private evict(runs:readonly Run[],tile:Tile){
-    this.tiles.delete(runs);this.pixels-=tile.canvas.width*tile.canvas.height;
+    const size=tile.canvas.width*tile.canvas.height;
+    this.tiles.delete(runs);this.pixels-=size;this.budget.release(size);
     tile.canvas.width=0;
   }
   // Use spare time before the label crosses the readability threshold.
@@ -189,30 +209,43 @@ export class NodeLabelPainter{
   runs(c:CanvasRenderingContext2D,item:NodeLabel,stack?:string):readonly Run[]{
     const {box:b,fontSize,weight,text,maxLines,vertical}=item;
     if(b.width<=0||b.height<fontSize*.8)return [];
-    const font=stack?weight+" "+fontSize+"px "+stack:nodeFont(fontSize,weight,item.fontFamily);
+    const family=resolvedFont(item.fontFamily),prior=this.measured.get(item);
+    const reuse=prior&&prior.family===family&&prior.stack===stack;
+    const font=reuse?prior.font:stack?weight+" "+fontSize+"px "+stack:nodeFont(fontSize,weight,family);
     c.font=font;c.textBaseline="alphabetic";c.textAlign="center";
-    const key=JSON.stringify([font,item.rows??text,b.width,b.height,maxLines,vertical,item.align,item.verticalAlign]);
+    if(reuse)return prior.runs;
+    const key=JSON.stringify([font,family,item.rows??text,b.width,b.height,maxLines,vertical,item.align,item.verticalAlign]);
     let runs=this.cache.get(key);
     if(!runs){
       // Preserve authored row breaks, alignment and line capacity. Only the
       // ink changes. Keep tile and run caches separate for each typeface.
       if(stack)c.font=nodeFont(fontSize,weight,item.fontFamily);
-      const measure=(s:string)=>c.measureText(s)??{width:estimatedTextWidth(s,fontSize),actualBoundingBoxAscent:0,actualBoundingBoxDescent:0,actualBoundingBoxLeft:0,actualBoundingBoxRight:0};
+      // Wrapping, optical placement and the height check usually ask for
+      // the same single line. Reuse its ink only within this font pass.
+      let last:string|undefined,metrics:Metric|undefined;
+      const measure=(s:string)=>{
+        if(last!==s||!metrics){
+          metrics=c.measureText(s)??{width:estimatedTextWidth(s,fontSize),actualBoundingBoxAscent:0,actualBoundingBoxDescent:0,actualBoundingBoxLeft:0,actualBoundingBoxRight:0};
+          last=s;
+        }
+        return metrics;
+      };
       if(item.rows){
         runs=nodeTextRuns(item.rows,fontSize,fontSize*1.35,measure,item);
       }else{
         const lineHeight=fontSize*FLOW_LABEL_LINE_HEIGHT;
         const capacity=flowLabelCapacity(b.height,fontSize);
         let cap=vertical?capacity:Math.min(maxLines,capacity);
+        const single=!vertical&&cap>0&&text.length<=128&&!/[\r\n]/.test(text)&&inkWidth(measure(text))<=b.width;
         do{
-          const rows=vertical?verticalTextRows(text,cap,glyph=>inkWidth(measure(glyph))<=b.width):nodeTextRows(text,b.width,cap,measure);
+          const rows=single?[text]:vertical?verticalTextRows(text,cap,glyph=>inkWidth(measure(glyph))<=b.width):nodeTextRows(text,b.width,cap,measure);
           runs=nodeTextRuns(rows,fontSize,lineHeight,measure,item);
           if(runs.every(({text,baseline})=>{const m=bounds(measure(text),fontSize);return baseline-m.ascent>=-b.height/2-1e-6&&baseline+m.descent<=b.height/2+1e-6;}))break;
           if(--cap<1)runs=[];
         }while(cap>0);
       }
       if(stack){
-        c.font=font;
+        c.font=font;last=undefined;
         runs=runs.map(run=>{
           const fit=Math.max(1,b.width-2*Math.abs(run.x));
           return measure(run.text).width>fit?{...run,fit}:run;
@@ -221,6 +254,7 @@ export class NodeLabelPainter{
       if(this.cache.size>=1024)this.cache.delete(this.cache.keys().next().value!);
       this.cache.set(key,runs);
     }
+    this.measured.set(item,{family,stack,font,runs});
     return runs;
   }
   draw(c:CanvasRenderingContext2D,item:NodeLabel,color=item.color,zooming=false,stack?:string){

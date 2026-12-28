@@ -1,7 +1,7 @@
 import {screenToWorld,ZOOM} from "../../core/geometry.ts";
 import type {Camera,Rect} from "../../core/geometry.ts";
 import type {CanvasBackground,WorkspaceTheme} from "../../platform/theme.ts";
-import type {Scene} from "../../scene/board.ts";
+import type {DrawGroup,Scene} from "../../scene/board.ts";
 import {compactSection} from "../../scene/section-layout.ts";
 import {CanvasView,CardTiles} from "./canvas.ts";
 import type {FileFrameLookup} from "./file-frame.ts";
@@ -14,6 +14,7 @@ type Bitmap=(assetId:string,owner:string)=>CanvasImageSource|undefined;
 type Build={capture:Capture;scene:Scene;next:number};
 type EdgeTile={canvas:OffscreenCanvas;view:CanvasView};
 const edgeSize=1024;
+const cameraMargin=.18,cameraPixels=4_000_000;
 
 function drawRegion(view:CanvasView,scene:Scene,pose:Camera,bitmap:Bitmap,damage:Rect){
   view.draw(scene,pose,[],undefined,bitmap,undefined,undefined,undefined,undefined,undefined,undefined,undefined,undefined,{damage});
@@ -50,29 +51,53 @@ function blocks(frame:Capture,x:number,y:number,w:number,h:number,
   }
 }
 
+// Tables and charts never sample the backdrop. Reading their lazy items
+// would lay out all rows, even when only a thin strip is visible.
+const transparentBoxes={light:new WeakMap<DrawGroup["items"],boolean>(),dark:new WeakMap<DrawGroup["items"],boolean>()};
+function samplesBackdrop(group:DrawGroup,theme:WorkspaceTheme){
+  if(group.table||group.gantt)return false;
+  const items=group.items;
+  // Only retain results for long immutable lists. A calendar, for example,
+  // can replace its list without replacing the group when the date changes.
+  const cache=items.length>=16?transparentBoxes[theme]:undefined;
+  const known=cache?.get(items);
+  if(known!==undefined)return known;
+  const result=items.some(i=>i.kind==="box"&&(theme==="dark"?i.darkFill??i.fill:i.fill)==="transparent");
+  cache?.set(items,result);
+  return result;
+}
+
 // A batch may start a fresh CanvasView pass only if it doesn't depend on the
 // backdrop bounds tracked by earlier groups. Section titles are painted last.
 function independentBatches(scene:Scene,theme:WorkspaceTheme){
-  return scene.every(group=>group.table||group.gantt||!group.section&&!group.topicCount&&group.items.every(item=>
-    item.kind!=="box"||(theme==="dark"?item.darkFill??item.fill:item.fill)!=="transparent"));
+  return scene.every(group=>!group.section&&!group.topicCount&&!samplesBackdrop(group,theme));
 }
 
-function advance(build:Build,bitmap:Bitmap,deadline:number){
+// Idle preparation must not force a lazy document layout or a costly file
+// preview. Limit each batch to simple, independently painted primitives.
+function simpleZoomGroup(group:DrawGroup){
+  if(group.section||group.topicCount||group.filePreview||group.calendar||group.table||group.gantt)return false;
+  return group.items.length<=4&&group.items.every(item=>item.kind==="box"||item.kind==="image"||
+    (item.kind==="text"||item.kind==="nodeLabel")&&item.text.length<=256||
+    item.kind==="path"&&item.points.length<=64);
+}
+
+function advance(build:Build,bitmap:Bitmap,deadline:number,shouldYield?:()=>boolean){
   const {scene,capture:{camera,view}}=build;
   do{
     const start=build.next;
-    build.next=Math.min(start+64,scene.length);
+    build.next=Math.min(start+(shouldYield?32:64),scene.length);
     view.draw(scene.slice(start,build.next),camera,[],undefined,bitmap,undefined,undefined,undefined,
       undefined,undefined,undefined,undefined,undefined,{append:start>0});
-  }while(build.next<scene.length&&performance.now()<deadline);
+  }while(build.next<scene.length&&performance.now()<deadline&&!shouldYield?.());
   return build.next===scene.length;
 }
 
 /** Full-resolution object pixels, without grid or selection decorations. The
  * caller can interrupt a settled pass between frames without publishing it. */
-export function sharpObjects(scene:Scene,camera:Camera,width:number,height:number,ratio:number,theme:WorkspaceTheme,bitmap:Bitmap,drawingTheme="paper"){
+export function sharpObjects(scene:Scene,camera:Camera,width:number,height:number,ratio:number,theme:WorkspaceTheme,bitmap:Bitmap,drawingTheme="paper",cardTiles?:CardTiles){
   const canvas=new OffscreenCanvas(1,1);
-  const view=new CanvasView(canvas,{interactive:true,overviewDetail:true,cardPlaceholders:true,transparentBackground:true});
+  const view=new CanvasView(canvas,{interactive:true,overviewDetail:true,cardPlaceholders:true,transparentBackground:true,cardTiles});
   view.size(width,height,ratio);view.setTheme(theme);view.setDrawingTheme(drawingTheme);
   const build:Build={capture:{canvas,view,camera,width,height,ratio,theme,sections:[]},scene,next:0};
   return {canvas,step:(deadline:number)=>advance(build,bitmap,deadline)};
@@ -101,6 +126,7 @@ export class CameraRaster{
   private panFrame?:Capture;
   private edgeTile?:EdgeTile;
   private pending?:Build;
+  private preparing?:Camera;
   private background:CanvasBackground="dots";
   private drawingTheme="paper";
   work:"none"|"reuse"|"extend"|"rebuild"="none";
@@ -131,6 +157,7 @@ export class CameraRaster{
 
   // Moving an object invalidates its placement but not immutable text layouts.
   clearPositions(keepCurrent=false){
+    this.preparing=undefined;
     if(this.edgeTile){
       this.edgeTile.canvas.width=this.edgeTile.canvas.height=0;
       this.edgeTile=undefined;
@@ -181,6 +208,7 @@ export class CameraRaster{
   // Keep one native surface, separate from the lower-resolution zoom levels.
   pan(camera:Camera,w:number,h:number,ratio:number,theme:WorkspaceTheme,query:(region:Rect)=>Scene,
     bitmap:Bitmap,clean?:CleanFrame):Paint|undefined{
+    this.preparing=undefined;
     this.work="none";this.queriedGroups=0;
     if(typeof OffscreenCanvas==="undefined"||w<1||h<1)return;
     const pw=Math.ceil(w*ratio),ph=Math.ceil(h*ratio);
@@ -266,7 +294,8 @@ export class CameraRaster{
   // costs more. Transparent cards can sample a backdrop outside the tile.
   private edgeSurface(frame:Capture,scene:Scene){
     if(!frame.wrap||frame.canvas.width*frame.canvas.height<8_000_000||frame.ratio>8)return;
-    if(scene.some(g=>g.items.some(i=>i.kind==="box"&&(frame.theme==="dark"?i.darkFill??i.fill:i.fill)==="transparent")))return;
+    // CanvasView never samples behind a topic. Keep its viewport index lazy.
+    if(scene.some(g=>!g.topicCount&&samplesBackdrop(g,frame.theme)))return;
     if(!this.edgeTile){
       const canvas=new OffscreenCanvas(edgeSize,edgeSize);
       if(!canvas.getContext("2d"))return;
@@ -297,16 +326,60 @@ export class CameraRaster{
     if(hasSections)frame.sections=this.groups(query,camera,{min:{x:0,y:0},max:{x:width/ratio,y:height/ratio}}).filter(g=>g.section);
   }
 
+  private motionView(canvas:OffscreenCanvas,transparent=false){
+    const view=new CanvasView(canvas,{interactive:true,overviewDetail:true,motionPreview:true,cardPlaceholders:true,deferSectionTitles:true,
+      background:this.background,transparentBackground:transparent,fileFrame:this.fileFrame,cardTiles:this.cards});
+    view.setDrawingTheme(this.drawingTheme);
+    return view;
+  }
+
+  // Start with an empty cache. Dense labels can fill the other two vacant
+  // levels at half and quarter scale around the exact same centre. Stop on
+  // any gesture. Never evict a real capture or sample unfinished pixels.
+  prepareZoom(camera:Camera,w:number,h:number,ratio:number,theme:WorkspaceTheme,query:(region:Rect)=>Scene,
+    bitmap:Bitmap,shouldYield:()=>boolean):boolean{
+    const level=this.captures.length;
+    if(this.mode!=="camera"||level>=3||level&&this.preparing!==camera||
+      typeof OffscreenCanvas==="undefined"||w<1||h<1)return false;
+    const mx=Math.ceil(w*cameraMargin),my=Math.ceil(h*cameraMargin),width=w+2*mx,height=h+2*my;
+    ratio=rasterRatio(width,height,ratio,cameraPixels);
+    const zoom=Math.max(ZOOM.min,camera.zoom/(2**level)),k=zoom/camera.zoom;
+    const pose={zoom,offset:{x:width/2+(camera.offset.x-w/2)*k,y:height/2+(camera.offset.y-h/2)*k}};
+    const old=this.pending?.capture;
+    if(old&&(old.width!==width||old.height!==height||old.ratio!==ratio||old.theme!==theme||
+      old.camera.zoom!==pose.zoom||old.camera.offset.x!==pose.offset.x||old.camera.offset.y!==pose.offset.y)){
+      old.canvas.width=old.canvas.height=0;
+      this.pending=undefined;
+    }
+    if(shouldYield())return true;
+    if(!this.pending){
+      const scene=this.groups(query,pose,{min:{x:0,y:0},max:{x:width,y:height}});
+      if(scene.length<120||!scene.every(simpleZoomGroup)||!independentBatches(scene,theme))return false;
+      const canvas=new OffscreenCanvas(1,1),view=this.motionView(canvas);
+      view.sizePixels(Math.ceil(width*ratio),Math.ceil(height*ratio),ratio);view.setTheme(theme);
+      this.pending={capture:{canvas,view,camera:pose,width,height,ratio,theme,sections:[]},scene,next:0};
+    }
+    const job=this.pending;
+    if(shouldYield()||!advance(job,bitmap,Infinity,shouldYield))return true;
+    if(this.pending!==job)return false;
+    this.pending=undefined;this.captures.push(job.capture);
+    if(level===0&&job.scene.length>=1200&&job.scene.some(g=>g.items.some(item=>item.kind==="nodeLabel")))
+      this.preparing=camera;
+    if(zoom<=ZOOM.min||this.captures.length===3)this.preparing=undefined;
+    return this.preparing===camera;
+  }
+
   paint(camera:Camera,w:number,h:number,ratio:number,theme:WorkspaceTheme,query:(region:Rect)=>Scene,
     bitmap:Bitmap,animatingZoom=false,clean?:CleanFrame,prepareUntil?:number):Paint|undefined{
+    this.preparing=undefined;
     this.work="none";
     this.queriedGroups=0;
     if(typeof OffscreenCanvas==="undefined"||w<1||h<1)return;
-    const margin=this.mode==="stationary"||this.mode==="foreground"?0:.18;
+    const margin=this.mode==="stationary"||this.mode==="foreground"?0:cameraMargin;
     const marginX=Math.ceil(w*margin),marginY=Math.ceil(h*margin),width=w+2*marginX,height=h+2*marginY;
     // Share ~12 megapixels between zoom levels. Smaller surfaces can retain
     // more levels on reversal without stretching low-DPI pixels any further.
-    ratio=rasterRatio(width,height,ratio,this.mode==="camera"?4_000_000:6_000_000);
+    ratio=rasterRatio(width,height,ratio,this.mode==="camera"?cameraPixels:6_000_000);
     const pixels=Math.ceil(width*ratio)*Math.ceil(height*ratio);
     const capacity=this.mode==="camera"?Math.max(3,Math.min(5,Math.floor(12_000_000/pixels))):2;
     const current=this.captures[0]??this.pending?.capture;
@@ -388,9 +461,7 @@ export class CameraRaster{
     }
     const canvas=spare?.canvas??new OffscreenCanvas(1,1);
     const transparent=this.mode==="translation"||this.mode==="foreground";
-    const view=spare?.view??new CanvasView(canvas,{interactive:true,overviewDetail:true,motionPreview:true,cardPlaceholders:true,deferSectionTitles:true,
-      background:this.background,transparentBackground:transparent,fileFrame:this.fileFrame,cardTiles:this.cards});
-    if(!spare)view.setDrawingTheme(this.drawingTheme);
+    const view=spare?.view??this.motionView(canvas,transparent);
     // An inward zoom can start from the last sharp, undecorated viewport.
     // Snapshot it once, then crop the original on every tick to avoid cumulative blur.
     const initial=clean&&crop(clean.camera,camera,w,h,w,h,maxScale);

@@ -1,4 +1,4 @@
-import {test} from "node:test";
+import {test,type TestContext} from "node:test";
 import assert from "node:assert/strict";
 import {SmoothZoom} from "../app/smooth-zoom.ts";
 import {CameraResolution} from "../app/camera-resolution.ts";
@@ -10,16 +10,18 @@ import type {BoardObject,BoardDocument} from "../core/document.ts";
 import {CameraRaster,rasterRatio} from "../renderers/canvas2d/camera-raster.ts";
 import {EditorSession} from "../session/editor.ts";
 import {SceneProjection} from "../scene/projector.ts";
+import {placeTopics} from "../scene/topic-placement.ts";
+import type {DrawGroup} from "../scene/board.ts";
 import {box} from "./fixtures/viewport-access.ts";
 
 const origin:Camera={zoom:1,offset:{x:38,y:-42}},point={x:277.5,y:61.25};
-test("native pan rolls only exposed strips and covers every fractional-DPI edge exactly once",t=>{
+function panSurfaces(t:TestContext){
   const prior=Object.getOwnPropertyDescriptor(globalThis,"OffscreenCanvas");
-  const surfaces:Surface[]=[],seeds:unknown[][]=[];
+  const surfaces:Surface[]=[],seeds:unknown[][]=[],titles:string[]=[];
   class Surface{
     width:number;height:number;
     constructor(w:number,h:number){this.width=w;this.height=h;surfaces.push(this);}
-    getContext(){return new Proxy({drawImage:(...args:unknown[])=>seeds.push(args)},
+    getContext(){return new Proxy({drawImage:(...args:unknown[])=>seeds.push(args),fillText:(text:string)=>titles.push(text)},
       {get:(obj,key)=>Reflect.get(obj,key)??(()=>{})});}
   }
   Object.defineProperty(globalThis,"OffscreenCanvas",{configurable:true,value:Surface});
@@ -27,6 +29,10 @@ test("native pan rolls only exposed strips and covers every fractional-DPI edge 
     if(prior)Object.defineProperty(globalThis,"OffscreenCanvas",prior);
     else Reflect.deleteProperty(globalThis,"OffscreenCanvas");
   });
+  return {surfaces,seeds,titles};
+}
+test("native pan rolls only exposed strips and covers every fractional-DPI edge exactly once",t=>{
+  const {surfaces,seeds}=panSurfaces(t);
   const raster=new CameraRaster(),ratio=1.25,w=3441,h=1393;
   const pw=Math.ceil(w*ratio),ph=Math.ceil(h*ratio);
   const clean={canvas:{} as HTMLCanvasElement,camera:origin,ratio};
@@ -40,7 +46,7 @@ test("native pan rolls only exposed strips and covers every fractional-DPI edge 
     },()=>undefined,clean);
     assert(paint);
     const crops:number[][]=[];
-    paint({save(){},setTransform(){},restore(){},drawImage:(surface:Surface,...args:number[])=>{
+    paint({save(){},setTransform(){},restore(){},drawImage:(surface:OffscreenCanvas,...args:number[])=>{
       assert.equal(surface,surfaces[0]);assert(args.every(Number.isInteger));
       const [sx,sy,sw,sh,dx,dy,dw,dh]=args;
       assert(sx>=0&&sy>=0&&sx+sw<=surface.width&&sy+sh<=surface.height);
@@ -79,6 +85,33 @@ test("native pan rolls only exposed strips and covers every fractional-DPI edge 
   assert.equal(ring.width,0);assert.equal(tile.width,0);
   assert.equal(raster.pan(origin,7680,4320,1,"light",()=>[],()=>undefined),undefined);
   assert.equal(surfaces.length,2);
+});
+test("wide pan checks transparent cards per theme without projecting an entire mind map",t=>{
+  const {seeds}=panSurfaces(t);
+  const bounds={min:{x:-6000,y:-6000},max:{x:6000,y:6000}};
+  const map=placeTopics({id:"m",topicCount:128,bounds,picks:[],
+    items:Array.from({length:128},(_,i)=>({kind:"image",assetId:"p",
+      box:{at:{x:i*80-5000,y:0},width:40,height:20,rotation:0}}))},{x:5,y:3});
+  Object.defineProperty(map,"items",{get(){assert.fail("the viewport index needs only local items");}});
+  let scans=0;
+  const card={kind:"box",shape:"rect",radius:0,stroke:"#000",fill:"#fff",darkFill:"transparent",
+    box:{at:{x:-90,y:120},width:80,height:40,rotation:0}} as const;
+  const items=new Proxy(Object.freeze(Array.from({length:16},()=>card)),{
+    get(target,key){if(key==="some")scans++;return Reflect.get(target,key);}
+  });
+  const group:DrawGroup={id:"card",bounds,picks:[],items};
+  const pan=(theme:"light"|"dark",cards:DrawGroup)=>{
+    const raster=new CameraRaster();raster.setBackground("none");
+    seeds.length=0;
+    assert(raster.pan(origin,3840,2160,1,theme,()=>[map,cards],()=>undefined,
+      {canvas:{} as HTMLCanvasElement,camera:origin,ratio:1}));
+    return seeds.filter(([source])=>source instanceof OffscreenCanvas).length;
+  };
+  assert(pan("light",group)>0);
+  assert.equal(scans,1);
+  assert.equal(pan("dark",group),0);
+  assert.equal(scans,2);
+  assert.equal(pan("light",{...group,items:[{...card,fill:"transparent"}]}),0);
 });
 test("the motion cache learns actual draw cost, never a long wait between cheap draws",()=>{
   const budget=new MotionCost();
@@ -251,6 +284,88 @@ test("zoom reuses clean pixels and previous levels, but never pans into an uncap
     if(prior)Object.defineProperty(globalThis,"OffscreenCanvas",prior);
     else Reflect.deleteProperty(globalThis,"OffscreenCanvas");
   }
+});
+function zoomTitles(count:number):DrawGroup[]{
+  return Array.from({length:count},(_,i)=>{
+    const at={x:i%80*72-400,y:Math.floor(i/80)*44};
+    return {id:String(i),drawing:"shape",bounds:{min:at,max:{x:at.x+70,y:at.y+42}},picks:[],
+      items:[{kind:"nodeLabel",box:{at,width:70,height:42,rotation:0},text:String(i),fontSize:12,
+        weight:500,color:"#000",maxLines:1}]};
+  });
+}
+test("idle zoom fills one current-scale level in paint order before the first outward wheel step",t=>{
+  const {surfaces,titles}=panSurfaces(t);
+  const raster=new CameraRaster(),scene=zoomTitles(4000);
+  raster.setBackground("none");
+  let queries=0;
+  const prepare=(yieldNow:()=>boolean)=>raster.prepareZoom(origin,5120,2880,1,"light",
+    ()=>{queries++;return scene;},()=>undefined,yieldNow);
+  assert(prepare(()=>true));assert.equal(queries,0);
+  assert(prepare(()=>titles.length>0));
+  assert(titles.length>0&&titles.length<scene.length);
+  assert(prepare(()=>false));
+  assert.equal(queries,1);
+  assert.deepEqual(titles,scene.map(g=>g.id));
+  assert.equal(surfaces.length,1);
+  assert(surfaces[0].width*surfaces[0].height<4_010_000);
+  const out=zoomAt(origin,{x:2560,y:1440},Math.exp(-.3));
+  const paint=raster.paint(out,5120,2880,1,"light",()=>assert.fail("cold rebuild"),()=>undefined);
+  assert(paint);assert.equal(raster.work,"reuse");
+  paint({drawImage:(source:unknown)=>assert.equal(source,surfaces[0])} as unknown as CanvasRenderingContext2D);
+  assert.equal(titles.length,4000);
+  assert(!prepare(()=>false)); // An input cancels further idle levels.
+});
+test("dense text can fill two vacant zoom levels without changing the camera centre",t=>{
+  panSurfaces(t);
+  const raster=new CameraRaster(),scene=zoomTitles(1400);
+  raster.setBackground("none");
+  let queries=0;
+  const prepare=()=>raster.prepareZoom(origin,5120,2880,1,"light",()=>{queries++;return scene;},()=>undefined,()=>false);
+  assert(prepare());assert(prepare());assert(!prepare());assert(!prepare());
+  assert.equal(queries,3);
+  for(const factor of [.98,.73,.5,.37,.28,.22,.4,.8,1]){
+    const pose=zoomAt(origin,{x:2560,y:1440},factor);
+    assert(raster.paint(pose,5120,2880,1,"light",()=>assert.fail("unexpected rebuild"),()=>undefined));
+    assert.equal(raster.work,"reuse");
+  }
+});
+test("unfinished idle zoom levels never survive changed poses, themes, invalidation or a real zoom",t=>{
+  const {surfaces,titles}=panSurfaces(t);
+  const raster=new CameraRaster(),scene=zoomTitles(160);
+  raster.setBackground("none");
+  const start=(camera:Camera,theme:"light"|"dark"="light")=>{
+    titles.length=0;
+    assert(raster.prepareZoom(camera,5120,2880,1,theme,()=>scene,()=>undefined,()=>titles.length>0));
+    assert.equal(titles[0],"0");
+  };
+  start(origin);
+  start({...origin,offset:point});assert.equal(surfaces[0].width,0);
+  start(origin);assert.equal(surfaces[1].width,0);
+  start(origin,"dark");assert.equal(surfaces[2].width,0);
+  raster.clearPositions(true);
+  assert(surfaces.every(s=>s.width===0));
+  start(origin);
+  titles.length=0;
+  const out=zoomAt(origin,{x:2560,y:1440},.9);
+  assert(raster.paint(out,5120,2880,1,"light",()=>scene,()=>undefined));
+  assert.equal(raster.work,"rebuild");
+  assert.deepEqual(titles,scene.map(g=>g.id));
+  assert.equal(surfaces.filter(s=>s.width>0).length,1);
+});
+test("zoom preparation skips sparse, dependent and expensive scenes without forcing a full layout",t=>{
+  const {surfaces}=panSurfaces(t);
+  const raster=new CameraRaster(),scene=zoomTitles(119);
+  const skip=(extra?:DrawGroup)=>assert(!raster.prepareZoom(origin,5120,2880,1,"light",
+    ()=>extra?[...scene,extra]:scene,()=>undefined,()=>false));
+  skip();
+  const base={id:"extra",bounds:{min:point,max:point},picks:[]};
+  const lazy={...base,get items():never{return assert.fail("full layout");}};
+  skip(Object.assign(Object.create(lazy),{topicCount:5000}));
+  skip(Object.assign(Object.create(lazy),{table:{}}));
+  skip(Object.assign(Object.create(lazy),{filePreview:{}}));
+  skip({...base,items:[{kind:"box",shape:"rect",box:{at:point,width:90,height:90,rotation:0},
+    radius:0,stroke:"#000",fill:"transparent"}]});
+  assert.equal(surfaces.length,0);
 });
 test("sliced captures never expose partial geometry and release unfinished layers on invalidation",t=>{
   const prior=Object.getOwnPropertyDescriptor(globalThis,"OffscreenCanvas");

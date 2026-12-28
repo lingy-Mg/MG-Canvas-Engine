@@ -2,6 +2,8 @@ import { test,type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { demo } from "../app/demo.ts";
 import { buildScene,flowLabelBox,hitTest } from "../scene/board.ts";
+import {SceneProjection} from "../scene/projector.ts";
+import {defaultFont,setDefaultFont} from "../platform/text-metrics.ts";
 import {localToWorld} from "../core/geometry.ts";
 import { nodeTextRuns,nodeTextRows,NodeLabelPainter } from "../renderers/canvas2d/node-text.ts";
 import { renderMindMapSvg } from "../renderers/mindmap-svg.ts";
@@ -79,6 +81,57 @@ test("node wrapping has strict measured width, line cap, ellipsis, and intact gr
   assert.deepEqual(nodeTextRows("é中文",10,3,fake),["é","中","文"]);
   assert.deepEqual(nodeTextRows("任务A\n完成",35,2,fake),["任务A","完成"]);
   assert.deepEqual(nodeTextRows("审批",1,1,fake),[]);
+});
+
+test("4000 distinct projected labels measure once, then pan and settle without rescanning text",()=>{
+  const source=demo.objects["flow-source"];assert(source.kind==="shape");
+  const nodes=Array.from({length:4000},(_,i)=>({...source,id:"shape"+i,label:"标题 "+i,
+    at:{x:i%80*200,y:Math.floor(i/80)*100},width:180,height:80}));
+  const projection=new SceneProjection({...demo,order:nodes.map(n=>n.id),objects:Object.fromEntries(nodes.map(n=>[n.id,n]))});
+  const painter=new NodeLabelPainter();
+  let measured=0,painted=0;
+  const ctx={measureText(text:string){
+    measured++;
+    const width=text.length*9;
+    return {width,actualBoundingBoxAscent:10,actualBoundingBoxDescent:3,actualBoundingBoxLeft:width/2,actualBoundingBoxRight:width/2};
+  },fillText(){painted++;}} as unknown as CanvasRenderingContext2D;
+  const draw=(x:number,width:number,ink:string)=>{
+    const scene=projection.query({min:{x,y:0},max:{x:x+width,y:5000}});
+    for(const group of scene)for(const item of group.items)if(item.kind==="nodeLabel")painter.draw(ctx,item,ink);
+  };
+  draw(0,16000,"#000");
+  assert.equal(measured,4000);assert.equal(painted,4000);
+  draw(12000,4000,"#000");draw(0,16000,"#fff");
+  assert.equal(painted,9000);assert.equal(measured,4000);
+});
+
+test("label measurements follow the resolved typeface, hand fit and font invalidation across contexts",t=>{
+  const previous=defaultFont();t.after(()=>{setDefaultFont(previous);});
+  setDefaultFont("system-sans");
+  const painter=new NodeLabelPainter(),box={at:{x:0,y:0},width:100,height:40,rotation:0};
+  const item={kind:"nodeLabel",text:"文字",box,fontSize:16,weight:500,maxLines:1,color:"#111"} as const;
+  let measured=0;
+  const context=()=>({font:"",measureText(this:CanvasRenderingContext2D,text:string){
+    measured++;
+    return {...fake(text),width:this.font.includes("Hand")?180:20};
+  }} as unknown as CanvasRenderingContext2D);
+  const main=context(),layer=context(),plain=painter.runs(main,item);
+  assert.equal(plain[0].fit,undefined);
+  const hand=painter.runs(main,item,"Custom Hand");
+  assert.equal(hand[0].fit,box.width-2*Math.abs(plain[0].x));assert.equal(measured,3);
+  assert.equal(painter.runs(layer,item,"Custom Hand"),hand);
+  assert.match(layer.font,/Custom Hand/);assert.equal(layer.textAlign,"center");
+  assert.equal(measured,3);
+  setDefaultFont("kaiti");
+  assert.notEqual(painter.runs(layer,item),plain);assert.match(layer.font,/KaiTi/);
+  const after=measured;
+  painter.clear();
+  painter.runs(main,item);
+  assert.equal(measured,after+1);
+  const fixed={...item,fontFamily:"simhei" as const},fixedRuns=painter.runs(main,fixed);
+  setDefaultFont("arial");
+  assert.equal(painter.runs(layer,fixed),fixedRuns);
+  assert.match(layer.font,/SimHei/);
 });
 
 test("flow labels keep blank lines after editing and only truncate when the node is too short",()=>{
