@@ -79,12 +79,13 @@ test("batch outlines survive undo, SVG, both JSON encodings and native archives"
   const before=editor.doc,ids=before.order;
   assert.equal(commonOutline(before,ids),"solid");
   const edits=planOutline(before,ids,"dashed")!;
-  assert.equal(edits.size,ids.length);
+  const outlines=ids.filter(id=>before.objects[id].kind!=="text");
+  assert.deepEqual([...edits.keys()],outlines);
   assert(editor.commitEdit({label:"修改线型",patches:Array.from(edits.values(),value=>({op:"putObject" as const,value}))},editor.generation));
   const doc=editor.doc;
   assert.equal(commonOutline(doc,ids),"dashed");
   const svg=renderSceneSvg(buildScene(doc),"basic",0,0,1500,1000);
-  assert.equal(svg.match(/stroke-dasharray=/g)?.length,ids.length);
+  assert.equal(svg.match(/stroke-dasharray=/g)?.length,outlines.length);
   for(const encoding of ["legacy","editable"] as const){
     const json=encodeProject(doc,vault,{},encoding);
     assert.deepEqual({...decodeProject(json).document.objects},{...doc.objects});
@@ -98,7 +99,7 @@ test("batch outlines survive undo, SVG, both JSON encodings and native archives"
   const opened=await readProjectInput(await encodeProjectArchive(doc,vault));
   assert.deepEqual({...opened.document.objects},{...doc.objects});
   const solid=planOutline(doc,ids,"solid")!;
-  assert.equal(solid.size,ids.length);
+  assert.deepEqual([...solid.keys()],outlines);
   for(const item of solid.values())assert(!("linePattern" in item));
   editor.undo();assert.deepEqual(editor.doc,before);
 });

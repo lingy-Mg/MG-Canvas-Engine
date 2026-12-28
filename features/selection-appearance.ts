@@ -11,6 +11,7 @@ import type { MovePlan } from "../session/transform.ts";
 import {fittedCard,withCardPaper} from "./card-content.ts";
 import {planTextStyle} from "./standalone.ts";
 import {withPathAppearance} from "./vector-path.ts";
+import {wireframeText} from "./wireframes.ts";
 
 type PaintValue = string | number;
 type StorageKey = "stroke" | "strokeWidth" | "baseWidth" | "color" | "fill" | "cornerRadius" | "fontSize";
@@ -23,9 +24,19 @@ type Edits = ReadonlyMap<AppearanceKey, PaintValue>;
 export function canStyleOutline(item:BoardObject):item is Extract<BoardObject,{kind:"shape"|"path"|"connector"}>{
   return item.kind==="path"||item.kind==="connector"||item.kind==="shape"&&!isCard(item)&&!isComponentOrGantt(item)&&!item.imageSettings?.only;
 }
+// Styling a whole frame affects its strokes. A directly selected title is
+// still ordinary text, and translations always include the entire selection.
+export function appearanceTargets(doc:BoardDocument,ids:readonly Id[]){
+  if(!doc.flowGroups||ids.length<2||!ids.some(id=>doc.objects[id]?.kind==="text"))return ids;
+  const selected=new Set(ids);
+  return ids.filter(id=>{
+    const bar=wireframeText(doc,id);
+    return !bar||!bar.ids.every(member=>selected.has(member));
+  });
+}
 export function commonOutline(doc:BoardDocument,ids:readonly Id[]):OutlinePattern|undefined{
   let common:OutlinePattern|undefined;
-  for(const id of ids){
+  for(const id of appearanceTargets(doc,ids)){
     const item=doc.objects[id];
     if(!item||!canStyleOutline(item))return;
     const pattern=item.linePattern??"solid";
@@ -37,7 +48,7 @@ export function commonOutline(doc:BoardDocument,ids:readonly Id[]):OutlinePatter
 export function planOutline(doc:BoardDocument,ids:readonly Id[],pattern:OutlinePattern){
   if(pattern!=="solid"&&pattern!=="dashed")return;
   const changed=new Map<Id,BoardObject>();
-  for(const id of ids){
+  for(const id of appearanceTargets(doc,ids)){
     const item=doc.objects[id];
     if(!item||!canStyleOutline(item))return;
     if((item.linePattern??"solid")===pattern)continue;
@@ -91,18 +102,20 @@ export class SelectionProperties {
   private readonly locks:number;
   private readonly visibility:number;
   private readonly ids:readonly Id[];
+  readonly appearanceIds:readonly Id[];
 
   private readonly doc:BoardDocument;
   constructor(editor:EditorSession,doc=editor.doc){
     this.doc=doc;
     this.editor=editor;this.locks=editor.lockRevision;this.visibility=editor.visibilityRevision;this.history=editor.history;this.generation=editor.generation;this.ids=editor.selectedIds;
+    this.appearanceIds=appearanceTargets(doc,this.ids);
     if(this.ids.length<2)return;
     this.movePlan=planBoardMove(doc,this.ids,editor.hiddenIds);
     for(const key of Object.keys(captions) as AppearanceKey[]){
-      const first=member(doc.objects[this.ids[0]],key);
+      const first=member(doc.objects[this.appearanceIds[0]],key);
       if(!first)continue;
       let common=true,mixed=false,min=first.min,max=first.max;
-      for(const id of this.ids.slice(1)){
+      for(const id of this.appearanceIds.slice(1)){
         const next=member(doc.objects[id],key);
         if(!next){common=false;break;}
         if(comparable(first.value)!==comparable(next.value))mixed=true;
@@ -141,7 +154,7 @@ export class SelectionProperties {
         changed.set(id,item);
       }
     }
-    if(edits.size)for(const id of this.ids){
+    if(edits.size)for(const id of this.appearanceIds){
       const original=this.doc.objects[id];
       let updated=changed.get(id)??original;
       for(const [key,value] of edits){

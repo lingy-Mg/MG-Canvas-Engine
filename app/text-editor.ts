@@ -14,7 +14,7 @@ import type {CopyCode} from "./code-copy-button.ts";
 import type {DraftTarget,TextDraft} from "../platform/workspace-store.ts";
 import {FLOW_LABEL_LINE_HEIGHT,overflowEdit} from "../features/text-layout.ts";
 import { editKey, topicEditKey,textBoxWithSize,textHeight,MAX_LABEL_LENGTH,MAX_TOPIC_LENGTH,MAX_TEXT_LENGTH } from "../features/plain-text.ts";
-type NodeStyle=Readonly<{fill:string;weight:number}&({kind:"label";multiline:boolean;darkFill?:string;vertical?:boolean;nodeStyle?:FlowNodeStyle;backdrop?:()=>string|undefined}|{kind:"topic";darkFill:string;darkColor:string;layout:(value:string)=>Box;present?:()=>Box|undefined})>
+type NodeStyle=Readonly<{fill:string;weight:number}&({kind:"label";multiline:boolean;singleLineLabel?:string;darkFill?:string;vertical?:boolean;nodeStyle?:FlowNodeStyle;backdrop?:()=>string|undefined}|{kind:"topic";darkFill:string;darkColor:string;layout:(value:string)=>Box;present?:()=>Box|undefined})>
   | Readonly<{kind:"cell";next?:(step:number)=>void}>;
 type Follow="child"|"sibling";
 type Finish=(text?:string,follow?:Follow,outside?:boolean)=>void;
@@ -86,6 +86,7 @@ export class TextOverlay {
     this.edited=true;input.value=draft.value;this.refreshInput(input,false);input.setSelectionRange(draft.start,draft.end);
   }
   get active():boolean {return Boolean(this.session||this.card);}
+  get singleLine(){const node=this.session?.node;return node?.kind==="label"&&!!node.singleLineLabel;}
   get nodeBox():Box|undefined {
     const s=this.session;
     if(s&&!s.inline&&(s.node?.kind==="topic"||s.node?.kind==="label"))return s.box;
@@ -141,7 +142,13 @@ export class TextOverlay {
       finish:save=>{if(this.session?.input===input){if(save)this.submit();else this.close();}}});
     const {frame,input}=view,actions=view.actions??undefined;
     if(draft&&inline)input.value=draft.value;
-    const budget=mode==="topic"?MAX_TOPIC_LENGTH:mode==="label"?MAX_LABEL_LENGTH:MAX_TEXT_LENGTH;
+    const singleLine=node?.kind==="label"&&node.singleLineLabel;
+    if(singleLine){
+      frame.dataset.singleLine="";
+      input.setAttribute("aria-label",singleLine);
+      input.placeholder="";input.wrap="off";input.spellcheck=false;
+    }
+    const budget=mode==="topic"?MAX_TOPIC_LENGTH:mode==="label"&&!singleLine?MAX_LABEL_LENGTH:MAX_TEXT_LENGTH;
     this.budget=Math.max(item.text.length,budget);
     const limit=limitTextInput(input,this.budget);
     if(node&&!inline){frame.dataset.value=input.value;frame.style.color=item.color;}
@@ -150,10 +157,16 @@ export class TextOverlay {
     this.session={item,box:item,layoutValue:input.value,node,frame,actions,input,unmount:view.close,finish,target,inline:Boolean(inline)};
     if(node)input.addEventListener("beforeinput",event=>{
       // Some IMEs also send a textarea line break with the candidate-confirmation Enter.
-      if((event.inputType==="insertLineBreak"||event.inputType==="insertParagraph")&&
-        (this.composing||event.isComposing||performance.now()-this.endedAt<45))event.preventDefault();
+      if(event.inputType!=="insertLineBreak"&&event.inputType!=="insertParagraph")return;
+      if(this.composing||event.isComposing||performance.now()-this.endedAt<45)event.preventDefault();
+      else if(singleLine){event.preventDefault();this.submit();}
     });
     input.addEventListener("input",()=>{
+      if(singleLine&&!this.composing&&input.value.includes("\n")){
+        const {selectionStart,selectionEnd}=input;
+        input.value=input.value.replaceAll("\n"," ");
+        input.setSelectionRange(selectionStart,selectionEnd);
+      }
       if(!this.composing)untouchedTopic=false;
       else if(this.session?.input===input)this.preedit(true);
       this.refreshInput(input);
@@ -193,7 +206,7 @@ export class TextOverlay {
       // or another sibling in the outline. Restored drafts can differ from item.text.
       if(event.key==="Escape"){
         const emptyTopic=newTopic&&(!input.value.trim()||untouchedTopic&&input.value===item.text);
-        if(!this.edited||emptyTopic){this.close();return;}
+        if(singleLine||!this.edited||emptyTopic){this.close();return;}
       }
       const continueOnEnter=inline&&addition&&event.key==="Enter";
       this.submit(action==="child"?"child":continueOnEnter?"sibling":undefined);

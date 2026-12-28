@@ -2144,6 +2144,9 @@ details.font-picker>summary{
 .node-editor::before,.node-editor .inline-text{padding:2px 0;white-space:pre-wrap;overflow-wrap:anywhere}
 .node-editor::before{content:attr(data-value) "\200b";display:block;visibility:hidden}
 .node-editor .inline-text{position:absolute;inset:0;height:100%;text-align:inherit;background:transparent;scrollbar-width:none}
+.node-editor[data-single-line]{outline:1px solid var(--focus);outline-offset:1px}
+.node-editor[data-single-line]::before{content:"\200b"}
+.node-editor[data-single-line] .inline-text{white-space:pre;overflow-y:hidden}
 .node-editor .inline-text::placeholder{color:currentColor;opacity:.65}
 .node-editor .inline-text::selection{background:rgb(67 133 228 / 27%);color:inherit}
 :root[data-workspace-theme=dark] .node-editor .inline-text::selection{background:rgb(132 185 255 / 32%)}

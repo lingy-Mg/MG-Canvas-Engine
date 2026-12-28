@@ -7,6 +7,7 @@ import runpy
 from zipfile import ZipFile
 
 from playwright.sync_api import expect, sync_playwright
+from node_editing_browser import canvas_tool
 from workspace_browser_controls import export_action, professional_context, history_action
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -24,6 +25,53 @@ def source():
         dict(id="gif", mime="image/gif", pixelWidth=80, pixelHeight=64, base64=GIF),
         dict(id="csv", mime="application/octet-stream", byteLength=len(FILE), base64=base64.b64encode(FILE).decode())
     ], groups={"media": ["photo", "sheet"]})
+
+
+def check_wireframe_header(page, variant, name, value):
+    canvas = page.locator("#canvas")
+    state = canvas_tool(page, scope="selection", kind="text", detail="full")
+    [row] = state["objects"]
+    item = row["object"]
+    assert row["group"] and item["heightMode"] == "fixed" and item["text"] == ""
+    view = state["viewport"]
+    point = {axis: view["offset"][axis] + (item["at"][axis] + item[size] / 2) * view["zoom"]
+             for axis, size in (("x", "width"), ("y", "height"))}
+    field = page.locator(".node-editor").get_by_role("textbox", name=name, exact=True)
+    prop = page.locator('input[name="wireframeText"]')
+
+    def saved():
+        [current] = canvas_tool(page, ids=[item["id"]], detail="full")["objects"]
+        assert current["group"] == row["group"]
+        return current["object"]["text"]
+
+    canvas.click(position=point)
+    expect(field).to_be_focused()
+    expect(field).to_have_value("")
+    field.fill(value)
+    field.press("Enter")
+    expect(field).to_be_hidden()
+    assert saved() == value
+    expect(prop).to_have_value(value)
+    canvas.screenshot(path=OUT / f"wireframe-{variant}.png")
+    canvas.dblclick(position=point)
+    field.fill("取消这次修改")
+    field.press("Escape")
+    expect(field).to_be_hidden()
+    assert saved() == value
+    canvas.dblclick(position=point)
+    expect(field).to_have_value(value)
+    field.fill("")
+    field.press("Enter")
+    assert saved() == ""
+    canvas.press("Control+z")
+    assert saved() == value
+    canvas.press("Control+z")
+    assert saved() == ""
+    prop.fill(value)
+    prop.press("Enter")
+    assert saved() == value
+    canvas.press("Control+z")
+    assert saved() == ""
 
 
 def check_shelf(browser, url):
@@ -49,14 +97,17 @@ def check_shelf(browser, url):
         expect(shelf.locator('[data-component="button"]')).to_be_visible()
         expect(shelf.locator('[data-preset="textarea.todo"]')).to_be_visible()
         shelf.screenshot(path=OUT / "shelf.png")
-        shelf.get_by_role("button",name="原型外框",exact=True).click()
-        expect(shelf.locator("[data-frame]:visible")).to_have_count(3)
-        shelf.locator('[data-frame="browser"]').click()
-        canvas.click(position={"x":710,"y":420})
-        expect(shelf).to_be_hidden()
-        expect(page.locator(".mc-widget")).to_have_count(0)
-        page.keyboard.press("Control+z")
-        opener.click()
+        for variant, name, value in (("browser", "地址栏", "https://example.org/图书"),
+                                     ("windows", "窗口标题", "书单 · 未命名")):
+            shelf.get_by_role("button", name="原型外框", exact=True).click()
+            expect(shelf.locator("[data-frame]:visible")).to_have_count(3)
+            shelf.locator(f'[data-frame="{variant}"]').click()
+            canvas.click(position={"x": 710, "y": 420})
+            expect(shelf).to_be_hidden()
+            expect(page.locator(".mc-widget")).to_have_count(0)
+            check_wireframe_header(page, variant, name, value)
+            canvas.press("Control+z")
+            opener.click()
         shelf.get_by_role("button",name="常用",exact=True).click()
         shelf.locator('[data-component="select"]').click()
         canvas.click(position={"x":715, "y":210})
@@ -260,7 +311,7 @@ def check(browser, url):
         expect(dialog.locator(".mc-control-entry").first).to_be_visible()
         snapshot_controls = OUT / "control-library.png"
         dialog.screenshot(path=snapshot_controls)
-        # Static frames use ordinary path groups. Interactive controls open an inspector.
+        # Wireframes use native groups. Interactive controls open an inspector.
         entries = dialog.locator(".mc-control-entry")
         expect(entries).to_have_count(39)
         assert len(set(entries.evaluate_all("nodes => nodes.map(n => n.dataset.family)"))) == 39
@@ -270,7 +321,9 @@ def check(browser, url):
             entry.drag_to(canvas, target_position={"x":700,"y":205}, steps=8)
             if name in ("浏览器外框","手机外框","Windows 窗口"):
                 state = status()
-                assert len(state["selection"]["ids"]) == state["board"]["objectCount"] - 2 > 1
+                assert state["selection"]["count"] == state["board"]["objectCount"] - 2 > 1
+                if name == "手机外框":
+                    assert not canvas_tool(page, scope="selection", kind="text")["objects"]
                 expect(page.locator(".mc-widget")).to_have_count(0)
                 history_action(page, "undo")
                 assert status()["board"]["objectCount"] == 2

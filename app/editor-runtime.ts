@@ -93,7 +93,8 @@ import {contentAppearance,tableStructure} from "./content-appearance.ts";
 import {mindTarget,tableTarget,type PropertyTarget} from "./property-target.ts";
 import {branchSelection} from "../features/mindmap-branches.ts";
 import { selectionProperties } from "./selection-properties.ts";
-import {canStyleOutline,commonOutline,planOutline} from "../features/selection-appearance.ts";
+import {appearanceTargets,canStyleOutline,commonOutline,planOutline} from "../features/selection-appearance.ts";
+import {saveWireframeField,wireframeFieldAt,wireframeHeader,wireframeText,type WireframeHeader} from "../features/wireframes.ts";
 import {bindTouchMenu} from "./touch-menu.ts";
 import {imageProperties} from "./image-properties.ts";
 import {imageCompanion} from "../session/image-properties.ts";
@@ -1558,7 +1559,7 @@ function updateSelectionControls(change?:ChangeSet) {
   // selection. Keep the image controls, which also own aspect-ratio behavior.
   if(lite()&&item?.kind!=="image"&&!isWeb(item)){
     const ids=editor.selectedIds;
-    if(!textOverlay.active&&!editor.selectionLocked&&ids.length&&ids.every(id=>{
+    if(!textOverlay.active&&!editor.selectionLocked&&ids.length&&appearanceTargets(editor.doc,ids).every(id=>{
       const obj=editor.doc.objects[id];return !professionalObject(obj)&&canStyleOutline(obj);
     })){
       const buttonHost=node("span"),pattern=commonOutline(editor.doc,ids)==="dashed"?"solid":"dashed";
@@ -2326,7 +2327,8 @@ function updateChrome() {
   // measurements to the toolbar while the canvas is showing a different pose.
   const guidance=editingNote?editingNote.readOnly?chromeText.noteReadOnly:touchLayout.matches?chromeText.noteTouch:
     chromeText.noteLine+(shortcuts().apple?"⌘":"Ctrl")+chromeText.noteSave:
-    multiSelect?chromeText.multiHint:hand||space?chromeText.pan:downstream.hint??(textOverlay.active?chromeText.finishText:
+    multiSelect?chromeText.multiHint:hand||space?chromeText.pan:downstream.hint??(textOverlay.singleLine?tr("Enter 或点别处保存 · Esc 取消"):
+    textOverlay.active?chromeText.finishText:
     drawing?(paths.points.length===MAX_PATH_VERTICES?chromeText.maxVertices:chromeText.drawPath+keyHint("path-finish",chromeText.finishPath)+chromeText.closePath+keyHint("path-cancel",chromeText.cancel)):
     paths.inserting?chromeText.insertHere+keyHint("path-finish",chromeText.midpoint)+keyHint("path-cancel",chromeText.cancel):
     editingAnchors?chromeText.editPath+keyHint("path-insert",chromeText.insertPoint):
@@ -3702,6 +3704,28 @@ function pickArea(screen:Point,touch:boolean){
 function targetAt(screen:Point,touch=false){
   return pickArea(screen,touch).hit?.group.id;
 }
+function wireframeAt(screen:Point,touch=false){
+  const doc=editor.doc;
+  if(!doc.flowGroups)return;
+  const {outside,hit,near,point}=pickArea(screen,touch);
+  if(outside)return;
+  const member=hit?.group.id;
+  if(member&&doc.objects[member]?.kind!=="path"){
+    const bar=wireframeText(doc,member);
+    if(bar)return {bar,field:bar.text};
+    return;
+  }
+  // Padding and older empty bars have no filled hit target. Only consider
+  // visible, in-scope outlines, in paint order, respecting objects above them.
+  for(let i=near.length-1;i>=0;i--){
+    const id=near[i].id;
+    if(member&&id!==member)continue;
+    const bar=wireframeHeader(doc,flowGroupOf(doc,id));
+    if(!bar||!member&&id!==bar.outline.id||bar.text&&editor.isHidden(bar.text.id))continue;
+    const field=wireframeFieldAt(bar,point);
+    if(field)return {bar,field};
+  }
+}
 function calendarPreview(p:Point){
   const item=editor.doc.objects[targetAt(p)??""];
   if(item?.kind!=="calendar"||editor.groupAt(item.id)){taskLinks.calendarHover();return;}
@@ -4206,7 +4230,8 @@ function startCanvasPointer(event:PointerEvent,finishedText:boolean){
   }else if(flowPress&&flow.mode!=="connect"&&flow.down(event.pointerId,event.pointerType,p)){
     updateChrome();invalidate();
   }else{
-    const hit=targetAt(p,touch),item=hit?editor.doc.objects[hit]:undefined;
+    const header=renameOnTap&&!mind.armed&&!flow.mode?wireframeAt(p,touch):undefined;
+    const hit=header?.bar.text?.id??header?.bar.outline.id??targetAt(p,touch),item=hit?editor.doc.objects[hit]:undefined;
     if(item?.kind==="timer"&&renameOnTap&&!mind.armed&&!flow.mode&&!editor.groupAt(item.id)&&!editor.isLocked(item.id)&&
       (editor.selectedIds.length<=1||!editor.selectedIds.includes(item.id))){
       const command=timers?.hit(item,screenToWorld(p,editor.camera));
@@ -4289,6 +4314,11 @@ function startCanvasPointer(event:PointerEvent,finishedText:boolean){
     }else if(mindPress&&!event.shiftKey&&!event.ctrlKey&&!event.altKey&&!event.metaKey&&isCard(item)&&!editor.groupAt(item.id)&&(item.content.kind==="markdown"||!item.label)&&!editor.isLocked(item.id)&&
       !obsidian?.noteTarget(item.label)&&cardOffsetAt(item,worldToLocal(screenToWorld(p,editor.camera),item),true)!==undefined){
       nodeTap={id:event.pointerId,start:p,finish:()=>startCard(item,p)};
+    }else if(header&&item){
+      nodeTap={id:event.pointerId,start:p,finish:()=>{
+        if(generation===editor.generation&&editor.doc.objects[item.id]===item&&editor.selectedIds.includes(item.id))
+          startWireframeField(header.bar,header.field);
+      }};
     }else if(renameOnTap&&item&&!isChart(item)&&!editor.groupAt(item.id)&&item.id===editor.selection&&editor.selectedIds.length===1&&!editor.isLocked(item.id)){
       // A selected note card normally enters text editing on pointerup, before dblclick.
       if(item.kind==="shape"&&!(obsidian&&item.content&&obsidian.noteTarget(item.label)))
@@ -4410,7 +4440,8 @@ function moveOnCanvas(event:PointerEvent,p:Point,bounds:DOMRect){
       const link=canPoint&&noteLinkAt(p);
       const summaryHit=canEdit&&editor.doc.schemaVersion>=15?pickArea(p,false).hit:undefined;
       summaries.point(summaryHit?.group.id,summaryHit?.summary);
-      const chart=canEdit&&editor.doc.schemaVersion>=9?editor.doc.objects[targetAt(p)??""]:undefined;
+      const chart=canEdit&&(editor.doc.schemaVersion>=9||editor.doc.flowGroups)?editor.doc.objects[targetAt(p)??""]:undefined;
+      const header=chart?.kind==="text"&&wireframeText(editor.doc,chart.id);
       const timerAction=chart?.kind==="timer"&&!editor.isLocked(chart.id)&&!editor.groupAt(chart.id)?
         timers?.hit(chart,screenToWorld(p,editor.camera)):undefined;
       const chartPointer=isChart(chart)&&!editor.isLocked(chart.id)&&!editor.groupAt(chart.id)?
@@ -4426,7 +4457,7 @@ function moveOnCanvas(event:PointerEvent,p:Point,bounds:DOMRect){
       canvas.style.cursor=handle?handleCursor(handle):flow.mode||flow.overButton?"crosshair":link||canEdit&&fileScrollAt(p)?.track?"pointer":
         timeline&&map?timelineFeedback.track(timeline,map,p,editor.camera):
         summaryHit?.summary?(summaryHit.summary.part==="title"?"grab":"pointer"):
-        preview||action||timerAction!==undefined?"pointer":chartPointer??"default";
+        header&&!editor.anyLocked(header.ids)?"text":preview||action||timerAction!==undefined?"pointer":chartPointer??"default";
     }
   }
   requestPointerFeedback();
@@ -4623,6 +4654,10 @@ listen(canvas,"dblclick",event=>{
     return;
   }
   const member=hit?.group.id;
+  if(!flow.mode&&!space&&!event.ctrlKey&&!event.metaKey&&!event.altKey&&!event.shiftKey){
+    const header=wireframeAt(point);
+    if(header){event.preventDefault();startWireframeField(header.bar,header.field);return;}
+  }
   if(member&&editor.groupAt(member)){
     event.preventDefault();
     if(groupPreferences.value.doubleClick==="direct")editor.selectDirect(member);
@@ -6686,8 +6721,25 @@ function selectSectionContents(section:SectionObject){
   if(selected.length)editor.selectObjects(selected);
   else clipboardStatus(tr("区域内没有完整包含的可见对象。"));
 }
+function startWireframeField(bar:WireframeHeader,item:TextObject){
+  if(reopening||editor.busy||textOverlay.active||editor.anyLocked(bar.ids)||
+    bar.ids.some(id=>editor.isHidden(id)||!editor.isInEditingScope(id)))return;
+  inspectorDraft?.reset();activateSelectionTool();dismissCanvasPanel();
+  editor.select(bar.text?.id??bar.outline.id);
+  const generation=editor.generation;
+  const caption=bar.variant==="browser"?tr("地址栏"):tr("窗口标题");
+  textOverlay.show(item,(text,_follow,outside)=>{
+    if(text!==undefined)saveWireframeField(editor,bar,item,text,generation);
+    updateSelectionControls();updateChrome();invalidate();
+    if(!outside)canvas.focus({preventScroll:true});
+  },{kind:"label",multiline:false,singleLineLabel:caption,fill:"transparent",weight:item.fontWeight??500,
+    nodeStyle:{textColor:standaloneInk(item,activeTheme)}},true,bar.text?{kind:"text",id:item.id}:undefined);
+  updateSelectionControls();updateChrome();placeOverlay();invalidate();
+}
 function startText(item:TextObject,initial=false,placed?:History){
   if(reopening||editor.busy||textOverlay.active||editor.isLocked(item.id)||editor.isHidden(item.id))return;
+  const header=wireframeText(editor.doc,item.id);
+  if(header)return startWireframeField(header,item);
   inspectorDraft?.reset();exitMind();setFlowMode();armText(false);editor.setTool("select");dismissCanvasPanel();
   const generation=editor.generation, existing=objectById(editor.doc,item.id);
   if(existing)editor.select(item.id);

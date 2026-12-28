@@ -1,6 +1,9 @@
 import {tr} from "./i18n.ts";
 import type {BoardDocument,Id} from "../core/document.ts";
 import {SelectionProperties} from "../features/selection-appearance.ts";
+import {wireframeHeader} from "../features/wireframes.ts";
+import {MAX_TEXT_LENGTH} from "../features/plain-text.ts";
+import {propertyWidget} from "./property-view.ts";
 import type {EditorSession} from "../session/editor.ts";
 import {standaloneInk} from "../platform/theme.ts";
 import type {WorkspaceTheme} from "../platform/theme.ts";
@@ -29,8 +32,23 @@ export function selectionProperties(editor:EditorSession,enabled:()=>boolean,top
   }
   const original=model(editor.doc);
   if(!original.fields.length)return live;
+  const bar=wireframeHeader(editor.doc,editor.selectedGroup);
+  if(bar?.text&&bar.ids.every(id=>!editor.isHidden(id))){
+    const {id}=bar.text,caption=bar.variant==="browser"?tr("地址栏"):tr("窗口标题");
+    const section=propertySection(form,tr("原型外框"));
+    const row=propertyWidget(section,{kind:"input",name:"wireframeText",label:caption,caption,className:"flat-input"});
+    row.style.gridColumn="1 / -1";
+    const field=row.querySelector("input")!;
+    field.spellcheck=false;
+    field.maxLength=Math.max(bar.text.text.length,MAX_TEXT_LENGTH);
+    live.input(field,tr("编辑")+caption,doc=>{
+      const item=doc.objects[id];return item?.kind==="text"?item.text:undefined;
+    },doc=>{
+      const item=doc.objects[id];return item?.kind==="text"?{...item,text:field.value}:undefined;
+    });
+  }
   const grid=propertySection(form,tr("共同外观"));
-  outlineProperties(grid,live,editor,editor.selectedIds);
+  outlineProperties(grid,live,editor,original.appearanceIds);
   for(const field of original.fields){
     const read=(d:BoardDocument)=>model(d).fields.find(f=>f.key===field.key)?.value;
     const change=(d:BoardDocument,value:string|number)=>model(d).plan(new Map([[field.key,value]]));

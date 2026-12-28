@@ -31,6 +31,7 @@ import type { InkNib,InkPoint } from "../features/ink.ts";
 import type {TextFace,TextPaint} from "../core/text-style.ts";
 import {automaticTextColor} from "../core/text-style.ts";
 import { plainTextWidth,textBoxWithSize,textFrame,wrapPlainText } from "../features/plain-text.ts";
+import {wireframeText} from "../features/wireframes.ts";
 import {flowLabelCapacity,normalizeBreaks} from "../features/text-layout.ts";
 import {flowPictureLayout,pictureSize as topicPictureSize} from "../features/node-picture.ts";
 import { flowLabelAnchor } from "../features/flow.ts";
@@ -475,7 +476,7 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
       continue;
     } else if (object.kind === "text") {
       const fixed=object.heightMode==="fixed";
-      const lines=wrapPlainText(object.text,object.width,object.fontSize,object);
+      const lines=wrapPlainText(object.text,object.width,object.fontSize,object,fixed&&wireframeText(doc,id)?1:undefined);
       const range=textFrame(object,lines);
       let width=object.width;
       if(!fixed&&width<object.fontSize)for(const row of lines)width=Math.max(width,plainTextWidth(row,object.fontSize,object));

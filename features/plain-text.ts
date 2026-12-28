@@ -16,12 +16,12 @@ export function plainTextWidth(text:string,fontSize:number,face:TextFace={}):num
   ctx.font=standaloneFont(fontSize,face);
   return inkWidth(ctx.measureText(text));
 }
-export function wrapPlainText(input:string,width:number,fontSize:number,face:TextFace={}):string[] {
+export function wrapPlainText(input:string,width:number,fontSize:number,face:TextFace={},maxLines?:number):string[] {
   const normalized=normalizeBreaks(input),display=graphemePrefix(normalized,MAX_TEXT_LENGTH);
   const context=topicMeasureContext();
   if(context)context.font=standaloneFont(fontSize,face);
   const measure=context?(value:string)=>context.measureText(value).width:undefined;
-  return textRows(display,width,fontSize,{measure,wordWrap:true,truncated:display.length<normalized.length});
+  return textRows(display,width,fontSize,{measure,maxLines,wordWrap:true,truncated:display.length<normalized.length});
 }
 export function textHeight(input:string,width:number,fontSize:number,face:TextFace={}):number {
   return Math.ceil(Math.max(1,wrapPlainText(input,width,fontSize,face).length)*fontSize*1.4);
