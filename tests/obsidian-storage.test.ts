@@ -1,7 +1,7 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import type {TFile, TFolder} from "obsidian";
-import {boardModified, BoardStorage, createBoard, readBoard, recoverBoard} from "../obsidian-plugin/src/storage.ts";
+import {boardModified,boardSnapshots,BoardStorage,createBoard,readBoard,recoverBoard,recoverSnapshot} from "../obsidian-plugin/src/storage.ts";
 import {BoardSnapshots} from "../obsidian-plugin/src/host-snapshots.ts";
 import {blankBoard,MAX_PROJECT_ARCHIVE_BYTES} from "../platform/project-format.ts";
 import {readValidatedProjectInput} from "../platform/project-archive.ts";
@@ -58,7 +58,8 @@ function fixture() {
       async exists(path: string) { return dirs.has(path) || backups.has(path); },
       async mkdir(path: string) { dirs.add(path); },
       async list(path: string) {
-        return {files:Array.from(backups.keys()).filter(p=>p.startsWith(path+"/")),folders:[]};
+        return {files:Array.from(backups.keys()).filter(p=>p.startsWith(path+"/")),
+          folders:Array.from(dirs).filter(p=>p.startsWith(path+"/"))};
       },
       async stat(path: string) {
         const data = backups.get(path);
@@ -151,8 +152,8 @@ test("Obsidian keeps two pre-save generations and recovers a checked sibling wit
   const {vault,open,read,file,backups}=fixture(), storage=open();
   await assert.rejects(recoverBoard(vault,file),/没有写入前的备份/);
   for(const text of ["second","third","fourth"])await storage.write(bytes(text));
-  assert.equal(backups.size,2);
-  const last=Array.from(backups.keys()).sort().at(-1)!;
+  assert.equal(backups.size,3);
+  const last=(await boardSnapshots(vault)).find(item=>!item.edit)!.path;
   const other=last.slice(0,last.lastIndexOf("/"))+"/user.mgcanvas";
   backups.set(other,bytes("unrelated"));
   const first=await recoverBoard(vault,file);
@@ -175,7 +176,7 @@ test("Obsidian repeated retries retain the preceding different version and never
   const write = vault.modifyBinary;
   vault.modifyBinary=async()=>{throw new Error("full");};
   for (let n=0;n<3;n++)await assert.rejects(storage.write(bytes("third")),/full/);
-  assert.deepEqual(Array.from(backups.values(),decode),["first","second"]);
+  assert.deepEqual(Array.from(backups.values(),decode),["first","second","third"]);
   const oldest=Array.from(backups.keys()).sort()[0];
   backups.set(oldest,bytes("edited"));
   vault.modifyBinary=write;
@@ -204,7 +205,7 @@ test("Obsidian aborts before modify on backup failures or changed bytes during t
     }else{
       await assert.rejects(store.write(bytes("local")),/full|备份完整/);
       assert.equal(read(file),"saved");
-      assert.equal(backups.size,1);
+      assert.equal(backups.size,2);
       assert.equal(read(await recoverBoard(vault,file)),"first");
     }
     assert.equal(writes,0);
@@ -222,6 +223,38 @@ test("Obsidian can recover the pre-write file even if modify truncated it and th
   assert.equal(read(recovered),"first");
   assert.equal(read(file),"");
   assert.equal(storage.target,file);
+  const pending=(await boardSnapshots(vault)).find(item=>item.edit)!;
+  assert.equal(read(await recoverSnapshot(vault,pending)),"local");
+});
+
+test("Obsidian recovers the last edit after deletion, even when the previous backup is damaged",async()=>{
+  const {vault,file,open,read,files,paths,backups}=fixture(),store=open();
+  for(const value of ["one","two","three","four"])await store.write(bytes(value));
+  paths.delete(file.path);
+  files.delete(file);
+  const snapshots=await boardSnapshots(vault);
+  assert.equal(snapshots.length,3);
+  assert.equal(snapshots.filter(item=>item.edit).length,1);
+  const latest=snapshots.find(item=>item.edit)!;
+  const previous=snapshots.find(item=>!item.edit)!;
+  backups.set(previous.path,bytes("tampered"));
+  await assert.rejects(recoverSnapshot(vault,previous),/无法确认备份/);
+  await assert.rejects(recoverSnapshot(vault,{...latest,path:"../file"}),/无法确认备份/);
+  const copy=await recoverSnapshot(vault,latest);
+  assert.equal(copy.path,"计划 - 恢复副本.mgcanvas");
+  assert.equal(read(copy),"four");
+  assert.equal(paths.has(file.path),false);
+});
+
+test("Obsidian refuses to replace the original when the latest edit snapshot is truncated",async()=>{
+  const {vault,file,open,read}=fixture(),store=open();
+  await store.write(bytes("second"));
+  const write=vault.adapter.writeBinary;
+  vault.adapter.writeBinary=(path,data)=>write(path,path.includes("-edit-")?bytes("half"):data);
+  await assert.rejects(store.write(bytes("third")),/备份完整/);
+  assert.equal(read(file),"second");
+  const latest=(await boardSnapshots(vault)).find(item=>item.edit)!;
+  assert.equal(read(await recoverSnapshot(vault,latest)),"second");
 });
 
 test("Obsidian verifies a same-size peer replacement, partial success and the recovery copy itself", async () => {

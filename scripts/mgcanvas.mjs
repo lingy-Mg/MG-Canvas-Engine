@@ -14,7 +14,7 @@ import {encodeProjectArchive,readProjectInput} from "../platform/project-archive
 import { canvasThemes } from "../platform/theme.ts";
 import {checkCreatedBoard,runDiskBatch} from "../platform/disk-batch.ts";
 import { startBridge, sessionCall } from "./ai/bridge.mjs";
-import { newOutput, openOutline, openProject, preview, saveProject } from "./ai/files.mjs";
+import { newBoardOutput, newOutput, openOutline, openProject, preview, saveProject } from "./ai/files.mjs";
 import { pack, verifyArchive } from "./ai/archive.mjs";
 import { renderPng } from "./ai/png.mjs";
 
@@ -130,7 +130,7 @@ async function main() {
     const encoded=format===undefined||format==="archive"?await archiveBytes(doc,vault):
       encodeProject(doc,vault,undefined,format);
     const review=initial?await checkCreatedBoard(encoded,doc,vault,initial.results):{};
-    const output=await newOutput(path,encoded);
+    const output=await newBoardOutput(path,encoded);
     print({source:"disk",...output,revision:(await openOutline(path)).revision,...review});return;
   }
   if(command==="serve"){
@@ -225,8 +225,8 @@ async function main() {
   else if(command==="pack")artifact=await pack(path,snap.project);
   else if(exportArchive){
     const opened=project??await readProjectInput(snap.project);
-    artifact=await newOutput(path,await archiveBytes(opened.document,new AssetVault(opened.assets),opened));
-  }else artifact=await newOutput(path,command==="preview"?await preview(snap.project):snap.project);
+    artifact=await newBoardOutput(path,await archiveBytes(opened.document,new AssetVault(opened.assets),opened));
+  }else artifact=command==="preview"?await newOutput(path,await preview(snap.project)):await newBoardOutput(path,snap.project);
   print({source,revision:snap.revision,...artifact});
 }
 async function archiveBytes(document,vault,names){

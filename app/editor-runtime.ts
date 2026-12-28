@@ -2041,7 +2041,8 @@ function updateStatus() {
   const selected=activeCopy??defaultCopy;
   const alternates=alternateCopies(selected),target=writeSlot();
   const manualLockHint=selected==="fallback"&&localCopies?.fallbackReadOnly()?chromeText.noLock:undefined;
-  const auto=recovery?.state==="saved"?(android?tr("已保存到应用内"):chromeText.autosavedTo+localPlace):recovery?.state==="pending"?chromeText.autosaving:undefined;
+  const auto=recovery?.state==="saved"?(recovery.onReserve?tr("已保存到备用副本，请导出工程"):
+    android?tr("已保存到应用内"):chromeText.autosavedTo+localPlace):recovery?.state==="pending"?chromeText.autosaving:undefined;
   const linked=original&&androidDocumentStatus(original.state,original.persisted);
   const fileStatus=linked&&(original?.blocked?linked+(auto?" · "+auto:""):localDraft()?tr("输入草稿仅保存在应用内"):linked);
   const journal=desktopAutosave;
@@ -8051,7 +8052,7 @@ function publishDesktopCheckpoint(){
   const generation=editor.generation,revision=editor.history.revision;
   const resources=savedResources(editor.doc,vault);
   // Publish only this draft-free checkpoint. Native code verifies both disk versions before replacing the file.
-  return saveDesktopProject(undefined,fileId,"","current",{checkpoint:receipt}).then(result=>{
+  return saveDesktopProject(undefined,fileId,"","current",{checkpoint:receipt,emptyBoard:!editor.doc.order.length}).then(result=>{
     if(lifetime.signal.aborted||generation!==editor.generation||desktopFileId!==fileId)return;
     if(!result)throw new Error(tr("未能写入当前工程。"));
     acceptDesktopSave(result,generation,revision,"current","",resources);
@@ -8093,11 +8094,11 @@ async function writeDesktopCheckpoint():Promise<string|null>{
     let result:DesktopSavedProject|null=null;
     if(pinned){
       const manifest=await previewArchive(doc,projectManifestDownload(doc,projectMetadata(names),lifetime.signal));
-      result=await saveDesktopProject(manifest,fileId,nodeName,"automatic",{manifest:true});
+      result=await saveDesktopProject(manifest,fileId,nodeName,"automatic",{manifest:true,emptyBoard:!doc.order.length});
     }
     if(!result){
       const archive=await previewArchive(doc,projectDownload(doc,assets,projectMetadata(names),"archive",lifetime.signal,pinned));
-      result=await saveDesktopProject(archive,fileId,nodeName,"automatic");
+      result=await saveDesktopProject(archive,fileId,nodeName,"automatic",{emptyBoard:!doc.order.length});
     }
     if(!result)throw new Error(tr("未能保存到桌面。"));
     if(!lifetime.signal.aborted&&generation===editor.generation)acceptDesktopSave(result,generation,revision,"automatic",nodeName,resources);
@@ -8133,6 +8134,7 @@ function saveToProjectFile(mode?:Exclude<DesktopSaveMode,"rename">|{rename:strin
         desktopFileId?(target==="automatic"?nodeName??"":fallbackName):chooseFirstPath?fallbackName:nodeName??fallbackName;
       const boundTarget=desktopDiskState!=="deleted"&&(target==="current"||target==="automatic"||target==="rename");
       const fileId=desktopFileId,doc=projectSnapshot(),assets=vault,resources=savedResources(doc,assets);
+      const emptyBoard=!doc.order.length;
       const advancing=timers?.advancing();
       const unchanged=Boolean(fileId&&!advancing&&!desktopChanged&&names===projectNames&&boundTarget&&!refreshThumbnail);
       const receipt=!unchanged&&!advancing&&boundTarget?currentCheckpoint(fileId,editor.doc,assets,names)?.receipt??undefined:undefined;
@@ -8142,16 +8144,16 @@ function saveToProjectFile(mode?:Exclude<DesktopSaveMode,"rename">|{rename:strin
       if(pinned){
         const manifest=await previewArchive(doc,projectManifestDownload(doc,projectMetadata(names),lifetime.signal));
         if(closeSignal?.aborted)return false;
-        result=await saveDesktopProject(manifest,fileId,suggestedName,target,{manifest:true,recreateMissing});
+        result=await saveDesktopProject(manifest,fileId,suggestedName,target,{manifest:true,recreateMissing,emptyBoard});
       }else if(unchanged||receipt){
-        result=await saveDesktopProject(undefined,fileId,suggestedName,target,{checkpoint:receipt,recreateMissing});
+        result=await saveDesktopProject(undefined,fileId,suggestedName,target,{checkpoint:receipt,recreateMissing,emptyBoard});
       }
       if(!result){
         const archive=await previewArchive(doc,projectDownload(doc,assets,projectMetadata(names),"archive",lifetime.signal,pinned));
         // Cancelling a slow close during preparation must not open a picker later.
         if(closeSignal?.aborted)return false;
-        result=desktopEncrypted&&target==="choose"?await writeProtectedProject(archive,"copy"):
-          await saveDesktopProject(archive,fileId,suggestedName,target,{recreateMissing});
+        result=desktopEncrypted&&target==="choose"?await writeProtectedProject(archive,"copy",emptyBoard):
+          await saveDesktopProject(archive,fileId,suggestedName,target,{recreateMissing,emptyBoard});
       }
       if(lifetime.signal.aborted||generation!==editor.generation)return false;
       if(!result){savedHint=tr("已取消选择保存位置");return false;}
@@ -8371,6 +8373,7 @@ function bindAndroidDocument(origin:AndroidOrigin,access?:DocumentAccess){
       const {generation,history:{revision}}=editor;
       const pinned=vault.captureSnapshot(frame.doc);
       // An interrupted provider write must never be the only copy of an edit.
+      let mirror:{id:string;token:string}|undefined;
       if(recovery?.state!=="saved"){
         if(!library)return "failed";
         // One detached slot per session. A stale workspace cannot overwrite
@@ -8378,11 +8381,18 @@ function bindAndroidDocument(origin:AndroidOrigin,access?:DocumentAccess){
         rescueId??=allocateId("board");
         await library.save({id:rescueId,title:currentBoardTitle()+tr("（恢复副本）"),time:Date.now()},frame);
         void listAndroidBoards().catch(()=>{});
+      }else if(library&&androidBoardId){
+        // Keep the proposed contents independently of both the provider and
+        // active-workspace database. Never bind a rescue copy to a URI.
+        mirror={id:androidBoardId,token:allocateId("mirror")};
+        const time=await library.save({id:mirror.id,title:currentBoardTitle(),time:Date.now(),mirror:mirror.token},frame);
+        if(original===session)showAndroidHistory(mirror.id,time);
       }
       signal.throwIfAborted();
       const blob=await projectDownload(frame.doc,frame.vault,projectMetadata(frame.names),"archive",signal,pinned);
       if(blob.size>MAX_PROJECT_CHARS)return "failed";
       const result=await saveAndroidFile(blob,frame.names.fileName??"Board.mgcanvas",signal,{origin:target});
+      if(mirror&&validDigest(result))await library?.confirm(mirror.id,mirror.token,result).catch(()=>{});
       if(original===session&&validDigest(result))editor.markSaved(generation,revision);
       return result??"failed";
     },
@@ -8533,9 +8543,14 @@ function watchAndroidDocuments(){
   cleanups.push(()=>{clearInterval(poll);clearTimeout(retry);});
   void drain();
 }
+function showAndroidHistory(id?:string,time?:number){
+  if(lifetime.signal.aborted||id!==androidBoardId)return;
+  ui.patch("android-history",{value:time?id:undefined,title:time?String(time):undefined});
+}
 async function listAndroidBoards(){
   if(!library)return;
   const boards=await library.list();
+  showAndroidHistory(androidBoardId,boards.find(item=>item.id===androidBoardId)?.checkpoint);
   if(!lifetime.signal.aborted)ui.androidBoards.set(boards.filter(item=>item.id!==androidBoardId));
 }
 async function keepAndroidBoard(force=false,detach=false){
@@ -8548,9 +8563,10 @@ async function keepAndroidBoard(force=false,detach=false){
     await original?.flush();
     if(lifetime.signal.aborted||generation!==editor.generation||doc!==editor.doc)return false;
     if(!library)library=await androidLibrary(window.indexedDB);
-    await library.save({id:androidBoardId,title:currentBoardTitle(),time:Date.now()},
+    const time=await library.save({id:androidBoardId,title:currentBoardTitle(),time:Date.now()},
       {doc:projectSnapshot(),vault,camera:boardCamera(),names:projectNames,draft,androidOrigin:detach?undefined:original?.origin});
     if(lifetime.signal.aborted||generation!==editor.generation||doc!==editor.doc)return false;
+    showAndroidHistory(androidBoardId,time);
     return true;
   }catch{
     savedHint=tr("应用内保存失败，请检查可用空间或导出工程。");showCanvasNotice(savedHint);return false;
@@ -8563,6 +8579,19 @@ if(android){
     const current=original;
     await current?.check(true);
     await current?.flush();
+  });
+  ui.on("android-history","click",async()=>{
+    const {value:id,title:time}=ui.control("android-history").read();
+    if(!library||!id||id!==androidBoardId||!time||keepingBoard||saving||reopening||choosingDesktopFile)return;
+    keepingBoard=true;updateStatus();
+    try{
+      const title=currentBoardTitle()+tr("（恢复副本）");
+      await library.restore(id,Number(time),{id:allocateId("board"),title,time:Date.now()});
+      await listAndroidBoards();
+      if(!lifetime.signal.aborted)showCanvasNotice(tr("已将历史快照另存到「最近画板」。"));
+    }catch{
+      if(!lifetime.signal.aborted)showCanvasNotice(tr("无法另存历史快照，请检查可用空间。"));
+    }finally{keepingBoard=false;updateStatus();}
   });
   ui.on("android-board","click",async event=>{
     const button=event.target instanceof Element&&event.target.closest<HTMLElement>("[data-android-board]");
@@ -9783,11 +9812,11 @@ ui.on("quick-open","click",openSettings);
 ui.on("switch-workspace-mode","click",switchWorkspaceMode);
 ui.on("desktop-drafts-open","click",()=>openDesktopSettings("save"));
 ui.on("desktop-legacy-open","click",()=>void openLegacyDesktop());
-async function writeProtectedProject(archive:Blob,mode:"create"|"copy"|"change"){
+async function writeProtectedProject(archive:Blob,mode:"create"|"copy"|"change",emptyBoard:boolean){
   const fileId=desktopFileId;
   const result=await requestPassword(mode,mode==="create"?"":currentBoardTitle(),lifetime.signal,async credentials=>{
     if(lifetime.signal.aborted||fileId!==desktopFileId)throw new Error(tr("请先完成当前编辑或文件操作。"));
-    return saveDesktopProject(archive,fileId,tr("加密画板"),mode==="change"?"current":"choose",credentials);
+    return saveDesktopProject(archive,fileId,tr("加密画板"),mode==="change"?"current":"choose",{...credentials,emptyBoard});
   });
   return result??null;
 }
@@ -9807,7 +9836,7 @@ async function protectCurrentBoard(mode:"create"|"copy"|"change"){
     const {doc,history:{revision}}=editor;
     const archive=await projectDownload(projectSnapshot(),vault,projectMetadata(projectNames),"archive",lifetime.signal);
     if(lifetime.signal.aborted||doc!==editor.doc)return false;
-    const saved=await writeProtectedProject(archive,mode);
+    const saved=await writeProtectedProject(archive,mode,!doc.order.length);
     if(!saved||lifetime.signal.aborted||generation!==editor.generation)return false;
     desktopDraftId=allocateId("draft");
     acceptDesktopSave(saved,generation,revision,"choose",saved.fileName);
@@ -9968,7 +9997,8 @@ async function openProjectFile(file:File){
   const prefix=new Uint8Array(await file.slice(0,8).arrayBuffer());
   if(isEncryptedProject(prefix)&&file.size<=MAX_PROJECT_CHARS+ENCRYPTED_OVERHEAD)return importProtectedCopy(file.name,file);
   if(file.size>MAX_PROJECT_CHARS){savedHint=tr("项目文件过大。");updateStatus();return;}
-  await importProject(file.name,async()=>isProjectArchive(prefix)?file:file.text());
+  await importProject(file.name,async()=>isProjectArchive(prefix)?file:
+    new TextDecoder("utf-8",{fatal:true}).decode(await file.arrayBuffer()));
 }
 async function openDesktopProject(source:DesktopOpen):Promise<CanvasToolPayload>{
   const blockers=projectOpenBlockers();
@@ -10171,7 +10201,7 @@ async function importProject(fileName:string,read:()=>ProjectInput|undefined|Pro
       if(native?.encrypted&&!fileId){
         // Recovery copies cannot pass through the ordinary untitled-board autosave path.
         const archive=await projectDownload(doc,new AssetVault(opened.assets),projectMetadata(opened),"archive",lifetime.signal);
-        const saved=await writeProtectedProject(archive,"copy");
+        const saved=await writeProtectedProject(archive,"copy",!doc.order.length);
         if(!saved)return {ok:false,code:"CANCELLED",message:tr("已取消打开项目。")};
         fileId=saved.fileId;fileName=saved.fileName;
       }else await bindDesktopProject(desktopFileId,fileId,native?.draftId);

@@ -6,7 +6,7 @@ import {mixed} from "./fixtures/mixed.ts";
 import {openLocalBoardCopies} from "../platform/local-board-copies.ts";
 import {SaveConflictError} from "../platform/store.ts";
 import {WorkspaceRecovery} from "../platform/workspace-recovery.ts";
-import {checkedHead,localWorkspace} from "../platform/workspace-store.ts";
+import {checkedHead,localWorkspace,pairedWorkspace} from "../platform/workspace-store.ts";
 import type {WorkspaceChanges,WorkspaceData,WorkspaceFrame,WorkspaceHead,WorkspaceStore} from "../platform/workspace-store.ts";
 
 function memoryStorage(){
@@ -20,7 +20,7 @@ const manualKey="mg-canvas-engine:m1:board";
 function memoryLocks(key=manualKey):LockManager{
   let tail:Promise<unknown>=Promise.resolve();
   return {request(name:string,action:()=>unknown){
-    assert.equal(name,key);
+    assert(name===key||name.startsWith(key+"\0rescue:"));
     const run=tail.then(action);
     tail=run.catch(()=>{});
     return run;
@@ -146,17 +146,33 @@ for(const lost of ["document","assets","pointer","metadata","document with journ
   else if(lost==="pointer")storage.setItem(key,"{");
   else if(lost==="metadata")storage.setItem(key,JSON.stringify({...pointer,head:{...pointer.head,camera:null}}));
   else storage.setItem(key+":doc:"+pointer.docSlot,"{");
-  const values=()=>Array.from({length:storage.length},(_,i)=>storage.getItem(storage.key(i)!));
+  const values=()=>Array.from({length:storage.length},(_,i)=>storage.key(i)!).filter(k=>!k.includes("\0rescue:"))
+    .map(k=>storage.getItem(k));
   const original=values();
-  const recovery=new WorkspaceRecovery(entry,storage,()=>f,()=>{},()=>false);
+  let current=f;
+  const open=()=>new WorkspaceRecovery(entry,storage,()=>current,()=>{},()=>false);
+  const recovery=open(),stale=open();
   const copy=await recovery.prepare(Promise.resolve(store));
   assert.equal(copy?.project.document.id,lost==="document with journal"?"last":lost==="metadata"?"third":"second");
   assert.equal(copy?.head.androidBoardId,undefined);
   assert(recovery.rescued);
-  recovery.activate(true,true);recovery.changed();recovery.flush(true);await turn();
-  assert.equal(recovery.state,"unavailable");
+  await stale.prepare(Promise.resolve(store));stale.activate(true);
+  current={...f,doc:copy!.project.document};
+  recovery.activate(true);
+  assert.equal(recovery.state,"ready");
+  current={...current,draft:{target:{kind:"label",id:"label"},value:"救回",start:0,end:2}};
+  recovery.changed();recovery.flush(true);await turn();
+  assert.equal(recovery.state,"saved");
+  stale.changed();stale.flush(true);await turn();assert.equal(stale.state,"conflict");
+  const restart=open(),saved=await restart.prepare(Promise.resolve(store));
+  assert.deepEqual(saved?.head.draft,current.draft);
+  assert.deepEqual(saved?.project.document,current.doc);
+  restart.activate(true);current=edited("again");restart.changed();restart.flush(true);await turn();
+  assert.equal(restart.state,"saved");
+  const reloaded=open();
+  assert.equal((await reloaded.prepare(Promise.resolve(store)))?.project.document.id,"again");
   assert.deepEqual(values(),original);
-  recovery.dispose();
+  for(const tab of [recovery,stale,restart,reloaded])tab.dispose();
 });
 
 test("an invalid final edit cannot displace a recoverable exit journal",async()=>{
@@ -175,6 +191,42 @@ test("an invalid final edit cannot displace a recoverable exit journal",async()=
   restart.dispose();
 });
 
+test("a second damaged branch keeps both sources and starts another independently writable copy",async()=>{
+  const entry="/repeated",key="mg-canvas:workspace-local:"+entry,storage=memoryStorage();
+  const locks=memoryLocks(key),store=localWorkspace(storage,locks,entry);
+  let current=frame();
+  const open=async()=>{
+    const writer=new WorkspaceRecovery(entry,storage,()=>current,()=>{},()=>false);
+    const copy=await writer.prepare(Promise.resolve(store));
+    writer.activate(Boolean(copy));
+    return {writer,copy};
+  };
+  const edit=async(writer:WorkspaceRecovery,id:string)=>{
+    current={...current,doc:{...current.doc,id}};
+    writer.changed();writer.flush(true);await turn();
+    assert.equal(writer.state,"saved");
+  };
+  const {writer}=await open();
+  await edit(writer,"first");await edit(writer,"second");writer.dispose();
+  const damaged=(prefix:string)=>{
+    const slot=JSON.parse(storage.getItem(prefix)!).docSlot;
+    const broken=prefix+":doc:"+slot;storage.setItem(broken,"{");return broken;
+  };
+  const original=damaged(key);
+  const child=await open();
+  assert.equal(child.copy?.project.document.id,"first");
+  await edit(child.writer,"third");await edit(child.writer,"fourth");child.writer.dispose();
+  const nestedKey=key+"\0rescue:"+JSON.parse(storage.getItem(key)!).head.token;
+  const isolated=damaged(nestedKey);
+  const nested=await open();
+  assert.equal(nested.copy?.project.document.id,"third");
+  await edit(nested.writer,"fifth");nested.writer.dispose();
+  const next=await open();
+  assert.equal(next.copy?.project.document.id,"fifth");
+  assert.equal(storage.getItem(original),"{");assert.equal(storage.getItem(isolated),"{");
+  next.writer.dispose();
+});
+
 function memoryBackend(){
   let data:WorkspaceData|undefined;
   const calls:WorkspaceChanges[]=[];
@@ -184,6 +236,104 @@ function memoryBackend(){
   }};
   return {store,calls};
 }
+
+test("a failed primary writes a separate reserve and fences other tabs across a restart",async()=>{
+  const locks=memoryLocks("mg-canvas:workspace-pair:/file"),primary=memoryBackend(),reserve=memoryBackend();
+  let full=false;
+  const backend={...primary.store,async write(...args:Parameters<WorkspaceStore["write"]>){
+    if(full)throw new DOMException("quota","QuotaExceededError");
+    return primary.store.write(...args);
+  }};
+  const pair=(offline=false)=>pairedWorkspace("/file",locks,offline?undefined:backend,reserve.store,true);
+  const head=(token:string):WorkspaceHead=>({version:1,token,camera:frame().camera});
+  const save=(s:WorkspaceStore,base:string|null,id:string)=>s.write(base,head(id),
+    {...frame(),doc:{...frame().doc,id}},{document:true,assets:!base});
+  const first=pair(),stale=pair();
+  assert(await save(first,null,"first"));
+  assert.equal((await stale.read())?.head.token,"first");
+  assert.equal((await reserve.store.read())?.head.token,"first");
+  full=true;
+  assert(await save(first,"first","second"));
+  assert.equal((await primary.store.read())?.head.token,"first");
+  const offline=pair(true);
+  assert.equal((await offline.read())?.project.document.id,"second");
+  assert(await save(offline,"second","third"));
+  full=false;
+  assert.equal((await pair().read())?.project.document.id,"third");
+  assert.equal(await save(stale,"first","stale"),false);
+  assert.equal(await save(first,"second","stale"),false);
+  assert.equal((await primary.store.read())?.project.document.id,"first");
+  assert.equal((await reserve.store.read())?.project.document.id,"third");
+});
+
+test("a full reserve does not invalidate a primary success or claim a failed write",async()=>{
+  const locks=memoryLocks("mg-canvas:workspace-pair:/file"),primary=memoryBackend();
+  const fail=async()=>{throw new DOMException("quota","QuotaExceededError");};
+  const reserve={...memoryBackend().store,write:fail};
+  const pair=pairedWorkspace("/file",locks,primary.store,reserve,true);
+  const head=(token:string):WorkspaceHead=>({version:1,token,camera:frame().camera});
+  const all={document:true,assets:true};
+  assert(await pair.write(null,head("good"),frame(),all));
+  primary.store.write=fail;
+  await assert.rejects(pair.write("good",head("bad"),frame(),all),{name:"QuotaExceededError"});
+  assert.equal((await pair.read())?.head.token,"good");
+  assert.equal(await reserve.read(),undefined);
+});
+
+test("when reserve quota is exhausted, rejoin only a verified, unchanged primary",async()=>{
+  const locks=memoryLocks("mg-canvas:workspace-pair:/restart"),primary=memoryBackend(),reserve=memoryBackend();
+  const pair=pairedWorkspace("/restart",locks,primary.store,reserve.store,true);
+  const saveReserve=reserve.store.write;
+  const head=(token:string):WorkspaceHead=>({version:1,token,camera:frame().camera});
+  const all={document:true,assets:true};
+  assert(await pair.write(null,head("initial"),frame(),all));
+  const save=primary.store.write,read=primary.store.read;
+  const full=async()=>{throw new DOMException("quota","QuotaExceededError");};
+  primary.store.write=full;
+  assert(await pair.write("initial",head("spare"),frame(),all));
+  assert(pair.onReserve?.());
+  primary.store.write=save;reserve.store.write=full;
+  primary.store.read=async()=>{throw new Error("broken");};
+  await assert.rejects(pair.write("spare",head("must-not-write"),frame(),all),{name:"QuotaExceededError"});
+  primary.store.read=read;
+  assert.equal((await primary.store.read())?.head.token,"initial");
+  assert(await pair.write("spare",head("back"),frame(),all));
+  assert.equal(pair.onReserve?.(),false);
+  assert.equal((await pair.read())?.head.token,"back");
+  assert.equal((await reserve.store.read())?.head.token,"spare");
+  // The primary may advance several times before the reserve has free space.
+  assert(await pair.write("back",head("stillFull"),frame(),all));
+  reserve.store.write=saveReserve;
+  const restarted=pairedWorkspace("/restart",locks,primary.store,reserve.store,true);
+  assert.equal((await restarted.read())?.head.token,"stillFull");
+  assert(await restarted.write("stillFull",head("synced"),frame(),{document:false,assets:false}));
+  assert.equal((await reserve.store.read())?.head.token,"synced");
+  assert.equal((await reserve.store.read())?.head.standbyFor,"synced");
+  assert.deepEqual(reserve.calls.at(-1),all);
+  primary.store.write=full;
+  assert(await restarted.write("synced",head("spareAgain"),frame(),all));
+  assert.equal((await reserve.store.read())?.head.token,"spareAgain");
+});
+
+test("an independent reserve edit after a rejoin must not be replaced by the primary",async()=>{
+  const locks=memoryLocks("mg-canvas:workspace-pair:/peer"),primary=memoryBackend(),reserve=memoryBackend();
+  const pair=pairedWorkspace("/peer",locks,primary.store,reserve.store,true);
+  const head=(token:string):WorkspaceHead=>({version:1,token,camera:frame().camera});
+  const all={document:true,assets:true},save=primary.store.write,saveReserve=reserve.store.write;
+  const full=async()=>{throw new DOMException("quota","QuotaExceededError");};
+  // The very first primary write failed. Rejoin an explicitly verified empty store.
+  primary.store.write=full;
+  assert(await pair.write(null,head("reserve"),frame(),all));
+  primary.store.write=save;reserve.store.write=full;
+  assert(await pair.write("reserve",head("primary"),frame(),all));
+  reserve.store.write=saveReserve;
+  assert(await reserve.store.write("reserve",{...head("peer"),standbyFor:null},frame(),all));
+  assert(await pair.write("primary",head("next"),frame(),all));
+  assert.equal((await reserve.store.read())?.head.token,"peer");
+  primary.store.write=full;
+  await assert.rejects(pair.write("next",head("blocked"),frame(),all),{name:"QuotaExceededError"});
+  assert.equal((await reserve.store.read())?.head.token,"peer");
+});
 
 test("phone checkpoints coalesce one edit and immediately drain new drafts queued behind a write",async t=>{
   t.mock.timers.enable({apis:["setTimeout","Date"],now:10000});

@@ -58,6 +58,7 @@ test("new --ops verifies serialized tables and original asset bytes before publi
     assert.deepEqual(created.audit.issues[0].ids,["file"]);
     assert.equal(run(["verify","--file",file]).revision,created.revision);
     const saved=readFileSync(file);
+    assert.deepEqual(readFileSync(join(dir,"checked.mgcanvas-history",created.backup)),saved);
     assert.deepEqual(Buffer.from((await readProjectInput(saved)).assets[0].bytes),readFileSync(source));
     assert.equal(run(args,3,[table]).code,"EXISTS");
     assert.deepEqual(readFileSync(file),saved);
@@ -167,7 +168,7 @@ function temp(t:{after:(cb:()=>void)=>void}){
   t.after(()=>removeTestFiles(dir));
   return dir;
 }
-test("disk CLI preserves two verified originals and refuses to write without history",async t=>{
+test("disk CLI keeps the newest save, its predecessors and a time anchor, and refuses an unsafe write",async t=>{
   const {openProject,saveProject}=await import("../scripts/ai/files.mjs");
   const dir=temp(t),file=join(dir,"example.mgcanvas"),history=join(dir,"example.mgcanvas-history");
   writeFileSync(file,initial);
@@ -179,8 +180,12 @@ test("disk CLI preserves two verified originals and refuses to write without his
   assert.equal(readFileSync(history,"utf8"),"unrelated");
   unlinkSync(history);
   for(const name of ["one","two","three"])revision=await saveProject(file,revision,version(name));
-  assert.deepEqual(readdirSync(history).sort().map(name=>readFileSync(join(history,name),"utf8")),[version("one"),version("two")]);
+  assert.deepEqual(readdirSync(history).sort().map(name=>readFileSync(join(history,name),"utf8")),[initial,version("one"),version("two"),version("three")]);
   assert.equal(readFileSync(file,"utf8"),version("three"));
+  writeFileSync(join(dir,"example.mgcanvas-recovery"),"pending");
+  await assert.rejects(saveProject(file,revision,version("four")),/恢复记录/);
+  assert.equal(readFileSync(file,"utf8"),version("three"));
+  assert.equal(readdirSync(history).length,4);
 });
 test("disk operations reject removed layouts without creating or changing files",t=>{
   const dir=temp(t),file=join(dir,"layouts.mgcanvas");

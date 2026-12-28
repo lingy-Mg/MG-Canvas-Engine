@@ -372,8 +372,43 @@ mod cli {
         }
     }
 
-    fn output_metadata(path: &Path, bytes: &[u8]) -> Result<Map<String, Value>> {
+    fn write_new_board(path: &Path, bytes: &[u8]) -> Result<()> {
+        let _lock = lock_project(path)?;
+        if path.try_exists().map_err(Failure::io)? {
+            return Err(Failure::new("EXISTS", "Output already exists"));
+        }
+        mg_canvas_desktop::project_tail::require_idle(path)?;
+        if path
+            .with_extension("mgcanvas-recovery")
+            .try_exists()
+            .map_err(Failure::io)?
+        {
+            return Err(Failure::new(
+                "CONFLICT",
+                "Recovery exists. Choose another name.",
+            ));
+        }
+        let history = mg_canvas_desktop::project_history::History::prepare(
+            path,
+            None,
+            Sha256::digest(bytes).into(),
+            &[bytes],
+        )
+        .map_err(Failure::io)?;
         write_new(path, bytes)?;
+        history.published();
+        Ok(())
+    }
+
+    fn output_metadata(path: &Path, bytes: &[u8]) -> Result<Map<String, Value>> {
+        if path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("mgcanvas"))
+        {
+            write_new_board(path, bytes)?;
+        } else {
+            write_new(path, bytes)?;
+        }
         Ok(Map::from_iter([
             ("ok".into(), json!(true)),
             ("path".into(), json!(path)),
@@ -587,7 +622,7 @@ mod cli {
             if bytes.is_empty() {
                 return Err(invalid("Empty project result"));
             }
-            write_new(&path, &bytes)?;
+            write_new_board(&path, &bytes)?;
             report["revision"] = json!(disk_revision(&bytes));
         } else if tool == "apply" {
             let _lock = lock_project(&path)?;
@@ -602,12 +637,18 @@ mod cli {
                 let stage = stage_output(&path, &bytes)?;
                 let hash = Sha256::digest(&original).into();
                 drop(original);
-                mg_canvas_desktop::project_history::preserve(&path, &mut open_input(&path)?, hash)
-                    .map_err(Failure::io)?;
+                let history = mg_canvas_desktop::project_history::History::prepare(
+                    &path,
+                    Some((&mut open_input(&path)?, hash)),
+                    Sha256::digest(&bytes).into(),
+                    &[&bytes],
+                )
+                .map_err(Failure::io)?;
                 if Some(disk_revision(&read_project_bytes(&path)?)) != revision {
                     return Err(Failure::new("STALE", "Project changed before saving"));
                 }
                 stage.publish(true).map_err(Failure::io)?;
+                history.published();
                 report["revision"] = json!(disk_revision(&bytes));
             } else {
                 report["revision"] = json!(revision);
@@ -706,6 +747,32 @@ mod cli {
     #[cfg(test)]
     mod tests {
         use super::*;
+
+        #[test]
+        fn new_project_writes_history_once_and_preserves_a_pending_recovery() {
+            let root = tempfile::tempdir().unwrap();
+            let path = root.path().join("new.mgcanvas");
+            let recovery = path.with_extension("mgcanvas-recovery");
+            let history = path.with_extension("mgcanvas-history");
+            std::fs::write(&recovery, b"pending").unwrap();
+            assert_eq!(
+                write_new_board(&path, b"first").unwrap_err().code,
+                "CONFLICT"
+            );
+            assert!(!history.exists());
+            assert_eq!(std::fs::read(&recovery).unwrap(), b"pending");
+            std::fs::remove_file(recovery).unwrap();
+            write_new_board(&path, b"first").unwrap();
+            assert_eq!(
+                write_new_board(&path, b"second").unwrap_err().code,
+                "EXISTS"
+            );
+            let entries: Vec<_> = std::fs::read_dir(history)
+                .unwrap()
+                .map(|entry| std::fs::read(entry.unwrap().path()).unwrap())
+                .collect();
+            assert_eq!(entries, [b"first"]);
+        }
 
         #[test]
         fn new_accepts_only_nonempty_operation_arrays() {

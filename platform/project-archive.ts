@@ -51,10 +51,8 @@ async function writeArchive(doc:BoardDocument,assets:ReadonlyMap<Id,Uint8Array>|
   const text=JSON.stringify({format:ARCHIVE_FORMAT,version:1,...readProjectNames(names),document:doc});
   const manifest=new Blob([text]);
   if(manifest.size>MAX_PROJECT_CHARS)throw new Error("项目内容过大。");
-  // Revalidate the actual serialized tree, including derived metadata. Both
-  // worker transfers and incremental saves may bypass the editor's validator.
-  const stored:unknown=JSON.parse(text).document;
-  assertDocument(stored);
+  // A worker transfer or fast history path may not have checked the final tree.
+  assertDocument(doc);
   // Assemble the final Blob directly from ZIP chunks instead of flattening the stream first.
   const chunks:Uint8Array<ArrayBuffer>[]=[];
   let size=0;
@@ -68,15 +66,19 @@ async function writeArchive(doc:BoardDocument,assets:ReadonlyMap<Id,Uint8Array>|
   let total=0;
   for(const id of ids){
     const bytes=assets?.get(id);
-    const meta=stored.assets[id];
+    const meta=doc.assets[id];
     if(!bytes||!meta||bytes.length>assetByteLimit(meta)||(total+=bytes.length)>MAX_TOTAL_ASSET_BYTES)throw invalid();
-    assertAsset(meta,bytes);
     await zip.add(entryName(id),new ProjectBytesReader(bytes),{...options,level:0});
   }
   await zip.add(MANIFEST,new BlobReader(manifest),{...options,level:6});
   await zip.close();
   signal?.throwIfAborted();
-  return new Blob(chunks,{type:"application/zip"});
+  const output=new Blob(chunks,{type:"application/zip"});
+  // Do not give storage a successful receipt until the finalized container
+  // passes the reader, including CRCs and the decoded manifest and originals.
+  await readArchive(output,{text,assets},signal);
+  signal?.throwIfAborted();
+  return output;
 }
 
 export function encodeProjectArchive(doc:BoardDocument,vault:AssetVault,names?:ProjectNames){
@@ -149,7 +151,9 @@ export async function readStartupArchive(tail:Blob,prefixSize:number,load:(offse
   return readArchive(reader,true,signal,preview,originalsChecked);
 }
 
-async function readArchive(input:Blob|Uint8Array|StartupReader,loadResources:boolean,signal?:AbortSignal,preview?:ProjectPreview,originalsChecked=false){
+type VerifyWrite={text:string;assets?:ReadonlyMap<Id,Uint8Array>};
+async function readArchive(input:Blob|Uint8Array|StartupReader,loadResources:boolean|VerifyWrite,signal?:AbortSignal,preview?:ProjectPreview,originalsChecked=false){
+  const verify=typeof loadResources==="object"?loadResources:undefined;
   signal?.throwIfAborted();
   if((input instanceof Uint8Array?input.byteLength:input.size)>MAX_PROJECT_ARCHIVE_BYTES)throw tooLarge();
   // One bounded read avoids a Blob read for every local header in projects with many small assets.
@@ -170,9 +174,16 @@ async function readArchive(input:Blob|Uint8Array|StartupReader,loadResources:boo
     const board=parts.get(MANIFEST);
     if(!board)throw invalid();
     const bytes=await entryBytes(board,MAX_PROJECT_CHARS,signal);
-    const data:unknown=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(bytes));
+    const text=new TextDecoder("utf-8",{fatal:true}).decode(bytes);
+    if(verify&&verify.text!==text)throw invalid();
+    const data:unknown=JSON.parse(text);
     if(!isRecord(data)||data.format!==ARCHIVE_FORMAT||data.version!==1)throw new Error("不支持此 ZIP 工程版本。");
     const document=readHistoryInput(data.document);
+    // An incremental tail contains just board.json. Its originals are on disk.
+    if(verify&&!verify.assets){
+      if(parts.size!==1)throw invalid();
+      return {document,assets:[],...readProjectNames(data)};
+    }
     const metas=Object.values(document.assets);
     if(parts.size!==metas.length+1)throw invalid();
     let total=0;
@@ -192,7 +203,12 @@ async function readArchive(input:Blob|Uint8Array|StartupReader,loadResources:boo
       // Only the native bridge can attest to CRCs on this exact stored ZIP snapshot.
       const bytes=await entryBytes(part,assetByteLimit(meta),signal,originalsChecked);
       assertAsset(meta,bytes);
-      assets.push({meta,bytes});
+      if(verify){
+        // Compare and release one entry at a time rather than retaining another vault.
+        const original=verify.assets!.get(meta.id);
+        if(!original||original.length!==bytes.length)throw invalid();
+        for(let i=0;i<bytes.length;i++)if(bytes[i]!==original[i])throw invalid();
+      }else assets.push({meta,bytes});
     }
     return {document,assets,...names};
   }finally{await zip.close();}
@@ -243,8 +259,11 @@ async function readInput<T extends ProjectPackage>(input:ProjectInput,readLegacy
   if((input instanceof Blob?input.size:input.byteLength)>MAX_PROJECT_ARCHIVE_BYTES)throw new Error("项目文件过大。");
   if(input instanceof Blob){
     if(isProjectArchive(prefix))return readProjectArchive(input,signal);
-    return readLegacy((await input.text()).replace(/^\uFEFF/,""));
+    input=new Uint8Array(await input.arrayBuffer());
+    signal?.throwIfAborted();
   }
   if(isProjectArchive(input))return readArchive(Uint8Array.from(input),true,signal);
-  return readLegacy(new TextDecoder().decode(input).replace(/^\uFEFF/,""));
+  // A replacement character would turn a torn UTF-8 sequence into a valid,
+  // silently changed document which the next autosave could make permanent.
+  return readLegacy(new TextDecoder("utf-8",{fatal:true}).decode(input).replace(/^\uFEFF/,""));
 }

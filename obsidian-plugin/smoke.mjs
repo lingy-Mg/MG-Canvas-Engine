@@ -430,6 +430,18 @@ async function checkBoards(page) {
   await loaded();
   assert.equal(await count("Plan 2.mgcanvas"),4);
   console.log("Recovery menu reopened the pre-write version as a separate board");
+  // Lose the path in this disposable vault. The snapshot command must work
+  // without a file-menu entry or any live editor for the original board.
+  await page.evaluate(async()=>{
+    const vault=window.app.vault;
+    await vault.rename(vault.getFileByPath("Plan 2.mgcanvas"),"Moved.mgcanvas");
+  });
+  assert(await command("recover-board"));
+  await page.locator(".suggestion-item:visible").filter({hasText:"Plan 2 · 最近编辑"}).first().click();
+  await waitFor(async()=>await count("Plan 2 - 恢复副本 2.mgcanvas")===4);
+  assert.equal(await count("Moved.mgcanvas"),4);
+  assert.equal(await count("Plan 2.mgcanvas"),undefined);
+  console.log("Snapshot command restored the last edit without the original path");
   const originalBoard=await readFile(join(vault,"Plan.mgcanvas"));
   // Keep the normal route broken throughout recovery. Repeating the same
   // navigation or accepting a port without waiting for ready must not pass.

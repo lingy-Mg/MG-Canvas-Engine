@@ -24,17 +24,20 @@ HOOK = """(() => {
   if (window === top && ['file:', 'http:', 'https:'].includes(location.protocol))
     localStorage.setItem('mg-canvas:workspace-mode', 'pro');
   window.recoveryWrites = [];
+  window.recoveryEntries = [];
   const put = IDBObjectStore.prototype.put;
   IDBObjectStore.prototype.put = function(value, key) {
     if (this.transaction.db.name === 'mg-canvas-workspaces') {
-      if (window.failWorkspace) throw new DOMException('quota test', 'QuotaExceededError');
+      if (window.failWorkspace || window.failIndexed) throw new DOMException('quota test', 'QuotaExceededError');
       window.recoveryWrites.push(key[1]);
+      window.recoveryEntries.push(key[0]);
     }
     return put.apply(this, arguments);
   };
   const set = Storage.prototype.setItem;
   Storage.prototype.setItem = function(key, value) {
-    if (window.failWorkspace && key.includes('workspace-exit')) throw new DOMException('quota test', 'QuotaExceededError');
+    if (window.failWorkspace && (key.includes('workspace-exit') || key.includes('standby')))
+      throw new DOMException('quota test', 'QuotaExceededError');
     return set.apply(this, arguments);
   };
   window.checkpoint = () => new Promise((resolve, reject) => {
@@ -630,9 +633,10 @@ def test_browser(chromium, root, channel, entry):
     ready(p)
     expect(p.locator('#layers [data-id="flow-submit"]')).to_have_attribute("aria-label", "newer tab")
     ctx.close()
-    # If the established IndexedDB temporarily disappears, a fallback starter must not take ownership.
+    # A temporary IndexedDB outage reopens the verified reserve, never a blank starter.
     ctx, p = boot(chromium, profile, channel, entry, DENY_INDEXED)
-    expect(p.locator("#status")).to_contain_text("现场存储不可用")
+    expect(p.locator("#status")).to_contain_text("已保存到备用副本")
+    expect(p.locator('#layers [data-id="flow-submit"]')).to_have_attribute("aria-label", "newer tab")
     assert not p.evaluate("localStorage.getItem('mg-canvas:workspace-local:'+location.pathname)")
     ctx.close()
     ctx, p = boot(chromium, profile, channel, entry)
@@ -674,7 +678,7 @@ def test_damaged_checkpoint(chromium, root, channel, entry):
             edit_label(page, label)
             latest(page, label_is(label))
         assert page.evaluate("recoveryWrites.filter(k => k === 'mirror').length") == 1
-        for part, expected in [("assets", "most recent"), ("document", "prior")]:
+        for part, expected in [("assets", "most recent"), ("document", "most recent")]:
             page.evaluate("""part => new Promise((resolve, reject) => {
               const open = indexedDB.open('mg-canvas-workspaces');
               open.onsuccess = () => {
@@ -686,12 +690,39 @@ def test_damaged_checkpoint(chromium, root, channel, entry):
             })""", part)
             page.reload()
             expect(page.locator('#layers [data-id="flow-submit"]')).to_have_attribute("aria-label", expected)
-            expect(page.locator("#status")).to_have_attribute("data-workspace", "unavailable")
-            edit_label(page, "keep the damaged record")
-            page.wait_for_timeout(450)
+            expect(page.locator("#status")).to_have_attribute("data-workspace", "ready")
             assert page.evaluate("recoveryWrites") == []
             assert not page.evaluate("async () => (await checkpoint()).images.length")
-        print("Recovered the latest board from an asset mirror and the previous board after both primary rows failed.")
+        # Destroy the reserve as well. The prior document and its independent
+        # resource mirror are still usable, and new edits go to a distinct key.
+        page.evaluate("Object.keys(localStorage).filter(k=>k.includes('standby')).forEach(k=>localStorage.removeItem(k))")
+        page.reload()
+        node = page.locator('#layers [data-id="flow-submit"]')
+        expect(node).to_have_attribute("aria-label", "prior")
+        edit_label(page, "edit the recovered copy")
+        page.wait_for_function("recoveryEntries.length > 0")
+        expect(page.locator("#status")).to_have_attribute("data-workspace", "saved")
+        assert page.evaluate("recoveryEntries.every(k => k !== location.pathname)")
+        page.reload()
+        expect(node).to_have_attribute("aria-label", "edit the recovered copy")
+        assert page.evaluate("async () => !Object.keys((await checkpoint()).doc).length")
+        page.evaluate("window.failIndexed=true")
+        edit_label(page, "reserve takes over")
+        expect(page.locator("#status")).to_contain_text("已保存到备用副本")
+        page.reload()
+        expect(node).to_have_attribute("aria-label", "reserve takes over")
+        # A total IndexedDB outage must not make the branch undiscoverable
+        # just because its damaged parent was in the same database.
+        page.add_init_script("if (sessionStorage.getItem('deny-at-startup')) {" + DENY_INDEXED + "}")
+        page.evaluate("sessionStorage.setItem('deny-at-startup', 'yes')")
+        page.reload()
+        expect(node).to_have_attribute("aria-label", "reserve takes over")
+        edit_label(page, "edited with database offline")
+        expect(page.locator("#status")).to_contain_text("已保存到备用副本")
+        page.evaluate("sessionStorage.removeItem('deny-at-startup')")
+        page.reload()
+        expect(node).to_have_attribute("aria-label", "edited with database offline")
+        print("Recovered from a prior board. Edits survived write failure, an offline database, and restart.")
     finally:
         ctx.close()
 

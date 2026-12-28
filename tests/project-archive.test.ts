@@ -66,6 +66,23 @@ test("mismatched originals are rejected before a ZIP or JSON is handed to storag
     assert.throws(()=>encodeValidatedProject(doc,captured,{},encoding),/附件数据/);
 });
 
+test("a torn UTF-8 sequence in a JSON label is never saved as a replacement character",async()=>{
+  const text=encodeProject(demo,new AssetVault(),{title:"原件"});
+  const bytes=Buffer.from(text);
+  bytes[bytes.indexOf("原件")+1]=0xff;
+  for(const input of [bytes,new Blob([bytes])])await assert.rejects(readProjectInput(input),TypeError);
+});
+
+test("a changed original during ZIP packing fails verification even with a valid header and CRC",async()=>{
+  const {editor,vault}=fixture();
+  const originals=new Map(vault.capture(editor.doc));
+  const file=Object.values(editor.doc.assets).find(item=>"byteLength" in item&&item.byteLength===raw.length)!;
+  const get=originals.get.bind(originals);
+  let reads=0;
+  originals.get=id=>id===file.id&&++reads>1?raw.slice().reverse():get(id);
+  await assert.rejects(writeProjectArchive(editor.doc,originals),/清单或资源/);
+});
+
 test("ZIP keeps the manifest separate from original files, and older JSON remains readable",async()=>{
   const {editor,vault,files}=fixture(),names={title:"带附件的流程"};
   const image=editor.doc.objects[editor.selectedIds[2]];

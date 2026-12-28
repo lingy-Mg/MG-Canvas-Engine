@@ -426,6 +426,17 @@ pub fn stage_output(path: &Path, data: &[u8]) -> Result<StagedOutput, Failure> {
     stage_output_parts(path, &[data])
 }
 
+pub(crate) fn publish_new_stage(
+    file: tempfile::NamedTempFile,
+    destination: &Path,
+) -> io::Result<()> {
+    StagedOutput {
+        file,
+        destination: destination.to_owned(),
+    }
+    .publish_new_durably()
+}
+
 pub fn stage_output_parts(path: &Path, parts: &[&[u8]]) -> Result<StagedOutput, Failure> {
     let path = std::path::absolute(path).map_err(Failure::io)?;
     let parent = path
@@ -443,20 +454,7 @@ pub fn stage_output_parts(path: &Path, parts: &[&[u8]]) -> Result<StagedOutput, 
     } else {
         path
     };
-    let mut temp = if let Some((host, created)) = stage_owner() {
-        reap_staged_outputs(&parent, host);
-        tempfile::Builder::new()
-            .prefix(&format!(
-                "{STAGE_PREFIX}{host}-{:08x}-{created:016x}-",
-                std::process::id()
-            ))
-            .rand_bytes(16)
-            .suffix(".tmp")
-            .tempfile_in(&parent)
-    } else {
-        tempfile::NamedTempFile::new_in(&parent)
-    }
-    .map_err(Failure::io)?;
+    let mut temp = stage_file(&parent).map_err(Failure::io)?;
     for part in parts {
         temp.write_all(part).map_err(Failure::io)?;
     }
@@ -472,6 +470,22 @@ pub fn stage_output_parts(path: &Path, parts: &[&[u8]]) -> Result<StagedOutput, 
         file: temp,
         destination,
     })
+}
+
+pub(crate) fn stage_file(parent: &Path) -> io::Result<tempfile::NamedTempFile> {
+    if let Some((host, created)) = stage_owner() {
+        reap_staged_outputs(parent, host);
+        tempfile::Builder::new()
+            .prefix(&format!(
+                "{STAGE_PREFIX}{host}-{:08x}-{created:016x}-",
+                std::process::id()
+            ))
+            .rand_bytes(16)
+            .suffix(".tmp")
+            .tempfile_in(parent)
+    } else {
+        tempfile::NamedTempFile::new_in(parent)
+    }
 }
 
 pub fn write_new(path: &Path, data: &[u8]) -> Result<(), Failure> {

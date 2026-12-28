@@ -35,6 +35,7 @@ export class WorkspaceRecovery {
   private armed=false;
   private disposed=false;
   private retryJournal=false;
+  private seedCopy=false;
   private timer?:ReturnType<typeof setTimeout>;
   private first=0;
   private eager=false;
@@ -51,6 +52,7 @@ export class WorkspaceRecovery {
   }
   private status(value:State){if(value!==this.state){this.state=value;if(!this.disposed)this.notify();}}
   get pending(){return this.serial!==this.durable;}
+  get onReserve(){return Boolean(this.store?.onReserve?.());}
   /** A closing page leaves a synchronous, parent-tagged record until the browser finishes its transaction. */
   private newestJournal(saved:WorkspaceData|undefined,damaged?:DamagedCheckpoint){
     const candidates:{key:string;time:number;head:WorkspaceHead;project?:unknown;document?:unknown}[]=[],s=this.storage;
@@ -78,7 +80,7 @@ export class WorkspaceRecovery {
   }
   async prepare(backend:Promise<WorkspaceStore>):Promise<WorkspaceData|undefined>{
     try{
-      const store=await backend;
+      let store=await backend,seed:WorkspaceData|undefined;
       if(this.disposed){store.close?.();return;}
       this.store=store;
       while(!this.disposed){
@@ -87,19 +89,36 @@ export class WorkspaceRecovery {
         catch(error){
           if(this.disposed)return;
           if(!(error instanceof DamagedCheckpoint))throw error;
-          const copy=this.newestJournal(undefined,error)?.data??error.fallback;
-          if(!copy)throw error;
-          // Keep the primary and any exit journals intact. Never let a recovered
-          // older frame overwrite an Android original or a newer library entry.
-          this.rescued=true;this.status("unavailable");
-          const {androidBoardId,androidOrigin,...head}=copy.head;
-          return {head,project:copy.project};
+          const copy=this.newestJournal(undefined,error)?.data??error.fallback??seed;
+          if(copy){
+            const {androidBoardId,androidOrigin,standbyFor,...head}=copy.head;
+            seed={head,project:copy.project};
+          }
+          // Neither the damaged record nor its exit journal grants permission
+          // to overwrite it. A second failure starts a child of this branch.
+          this.rescued=true;
+          const token=error.token??error.fallback?.head.token??"orphan";
+          const next=await store.fork?.(token).catch(()=>undefined);
+          if(!next){
+            if(!seed)throw error;
+            this.status("unavailable");return seed;
+          }
+          if(this.disposed){next.close?.();return;}
+          store.close?.();this.store=store=next;
+          this.prefix=this.prefix.slice(0,-1)+"%00rescue%3A"+encodeURIComponent(token)+":";
+          this.ownKey=this.prefix+unique();
+          continue;
         }
         if(this.disposed)return;
         this.base=saved?.head.token??null;
-        const journal=this.newestJournal(saved);if(!journal)return saved;
+        const journal=this.newestJournal(saved);
+        if(!journal){
+          if(saved)return saved;
+          if(this.rescued&&!seed)throw new Error("无法恢复自动保存的现场。");
+          this.seedCopy=Boolean(seed);return seed;
+        }
         const {project,head}=journal.data;
-        const frame={doc:project.document,vault:new AssetVault(journal.changes.assets?project.assets:[]),camera:head.camera};
+        const frame={doc:project.document,vault:new AssetVault(project.assets),camera:head.camera};
         try{
           if(!await store.write(this.base,head,frame,journal.changes))continue;
           this.base=head.token;
@@ -112,8 +131,10 @@ export class WorkspaceRecovery {
   activate(restored:boolean,edited=false,eager=false){
     if(this.disposed||!this.store||this.state==="unavailable")return;
     this.armed=true;this.eager=eager;
-    if(restored&&!this.retryJournal)this.last=this.capture();
-    this.status(restored?"saved":"ready");
+    // A recovered seed is not yet present in the new store. Even a draft-only
+    // first edit must write a self-contained board with all its assets.
+    if(restored&&!this.retryJournal&&!this.seedCopy)this.last=this.capture();
+    this.status(restored&&!this.seedCopy?"saved":"ready");
     if(edited||this.retryJournal)this.changed();
   }
   conflict(reason:"conflict"|"startup-edited"="conflict"){this.armed=false;clearTimeout(this.timer);this.status(reason);}

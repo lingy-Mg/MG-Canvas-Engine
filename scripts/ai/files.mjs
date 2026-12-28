@@ -1,4 +1,5 @@
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
+import {historyFolder,preserve,requireBoardTarget,requireCleanTarget,rotate,sha256,syncDirectory} from "./project-history.mjs";
 import { open, link, realpath, rename, unlink, lstat, readFile, mkdir, readdir, rmdir } from "node:fs/promises";
 import { hostname } from "node:os";
 import { basename, dirname, extname, join, resolve } from "node:path";
@@ -8,7 +9,7 @@ import {isProjectArchive,readProjectInput,readProjectStructure,readValidatedProj
 import { reject } from "../../features/board-commands.ts";
 import { previewFile } from "../release.mjs";
 
-export const sha256 = bytes => createHash("sha256").update(bytes).digest("hex");
+export {sha256};
 export const privateTemp = path => join(dirname(resolve(path)), "."+basename(path)+"."+randomUUID()+".tmp");
 async function requireFinishedSave(path) {
   const ext=extname(path);
@@ -122,46 +123,31 @@ async function acquireLock(file){
   }
 }
 
-// Share the native workbench's history location and version names. A backup
-// must own its bytes: the workbench may later update a ZIP in place.
-async function preserveOriginal(file,bytes) {
-  const ext=extname(file);
-  const folder=(ext.toLowerCase()===".mgcanvas"?file.slice(0,-ext.length):file)+".mgcanvas-history";
-  try{await mkdir(folder,{mode:0o700});}
-  catch(error){if(error.code!=="EEXIST")throw error;}
-  if(!(await lstat(folder)).isDirectory())reject("CONFLICT","Project history path is occupied. Save a new copy.");
-  const prior=(await readdir(folder)).filter(name=>/^backup-v1-\d{20}-[0-9a-f]{64}\.mgcanvas$/.test(name)).sort().reverse();
-  const hash=sha256(bytes),last=prior.length?BigInt(prior[0].slice(10,30)):0n;
-  const stamp=String(BigInt(Date.now())>last?BigInt(Date.now()):last+1n).padStart(20,"0");
-  const target=join(folder,`backup-v1-${stamp}-${hash}.mgcanvas`);
-  await newOutput(target,bytes);
-  if(!(await readFile(target)).equals(bytes))reject("INVALID","Backup verification failed. Original unchanged.");
-  if(process.platform!=="win32"){
-    const dir=await open(folder,"r");
-    try{await dir.sync();}finally{await dir.close();}
-  }
-  let kept=false;
-  for(const name of prior){
-    const old=join(folder,name),digest=name.slice(31,95);
-    try{
-      const info=await lstat(old);
-      if(!info.isFile()||info.size>MAX_PROJECT_CHARS+1024*1024||sha256(await readFile(old))!==digest)continue;
-      if(!kept&&digest!==hash){kept=true;continue;}
-      const current=await lstat(old);
-      if(current.ino===info.ino&&current.mtimeMs===info.mtimeMs)await unlink(old);
-    }catch{/* A busy or changed history file is left in place. */}
-  }
+export async function newBoardOutput(path,encoded){
+  requireBoardTarget(resolve(path));
+  const bytes=Buffer.from(encoded);
+  await readValidatedProjectInput(bytes);
+  if(await lockExists(path))throw Object.assign(new Error("Project already exists"),{code:"EEXIST",path});
+  await requireCleanTarget(path);
+  // No pruning on creation: this name may previously have belonged to another project.
+  const backup=await preserve(historyFolder(path),bytes);
+  await requireCleanTarget(path);
+  const output=await newOutput(path,bytes);
+  await syncDirectory(dirname(path));
+  if(!(await readFile(path)).equals(bytes))reject("STALE","New project changed. Check project history.");
+  return {...output,backup:backup.name};
 }
 
 export async function saveProject(path, expected, encoded) {
-  const project=await readValidatedProjectInput(encoded);
+  let bytes=Buffer.from(encoded);
+  const project=await readValidatedProjectInput(bytes);
   const file=await realpath(path);
+  requireBoardTarget(file);
   const {directory,token}=await acquireLock(file);
   const tmp=join(directory,stageName(token));
   try {
     const first=await snapshot(file);
     if(first.revision!==expected)reject("STALE","Disk project changed. Inspect disk before saving.");
-    let bytes=typeof encoded==="string"?Buffer.from(encoded):encoded;
     if(isProjectArchive(first.bytes)&&!isProjectArchive(bytes)){
       const captured=new Map(project.assets.map(item=>[item.meta.id,item.bytes]));
       bytes=Buffer.from(await (await writeProjectArchive(project.document,captured,project)).arrayBuffer());
@@ -169,11 +155,18 @@ export async function saveProject(path, expected, encoded) {
     if(first.bytes.equals(bytes))return first.revision;
     await stage(tmp,bytes);
     if(!(await readFile(tmp)).equals(bytes))reject("INVALID","Staged project differs from the requested bytes.");
-    await preserveOriginal(file,first.bytes);
+    await requireCleanTarget(file);
+    const folder=historyFolder(file);
+    const previous=await preserve(folder,first.bytes,true);
+    const latest=await preserve(folder,bytes);
     if((await snapshot(file)).revision!==expected)reject("STALE","Disk project changed before publication");
+    await requireCleanTarget(file);
     await rename(tmp,file);
+    await syncDirectory(dirname(file));
     const saved=await snapshot(file);
     if(!saved.bytes.equals(bytes))reject("STALE","Disk project changed during publication. Check project history.");
+    // A failed, stale or interrupted write must never retire a known-good version.
+    await rotate(folder,latest,!project.document.order.length,previous).catch(()=>{});
     return saved.revision;
   } finally { await releaseLock(directory,token); }
 }

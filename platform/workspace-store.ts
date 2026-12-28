@@ -28,15 +28,22 @@ export type DraftTarget =
   | {kind:"map";mapId:string;id:string;at:Point;layout?:MindLayout};
 export type DraftStyle=TextFace&TextPaint&Readonly<{fontSize:number;align:"left"|"center"|"right"}>;
 export type TextDraft = Readonly<{target:DraftTarget;value:string;start:number;end:number;style?:DraftStyle}>;
-export type WorkspaceHead = Readonly<{version:1;token:string;camera:Camera;draft?:TextDraft;lineage?:BoardDocument["schemaVersion"];names?:ProjectNames;androidBoardId?:string;androidOrigin?:AndroidOrigin}>;
+export type WorkspaceHead = Readonly<{version:1;token:string;camera:Camera;draft?:TextDraft;lineage?:BoardDocument["schemaVersion"];names?:ProjectNames;androidBoardId?:string;androidOrigin?:AndroidOrigin;standbyFor?:string|null;
+  rejoined?:Readonly<{token:string;source:string|null}>}>;
 export type WorkspaceData = Readonly<{head:WorkspaceHead;project:ProjectPackage}>;
 export type WorkspaceFrame = Readonly<{doc:BoardDocument;vault:AssetVault;camera:Camera;draft?:TextDraft;lineage?:BoardDocument["schemaVersion"];names?:ProjectNames;androidBoardId?:string;androidOrigin?:AndroidOrigin}>;
 export type WorkspaceChanges = Readonly<{document:boolean;assets:boolean}>;
 export interface WorkspaceStore {
   read():Promise<WorkspaceData|undefined>;
   write(base:string|null,head:WorkspaceHead,frame:WorkspaceFrame,changes:WorkspaceChanges):Promise<boolean>;
+  peek?():Promise<WorkspaceHead|undefined>;
+  fork?(token:string):Promise<WorkspaceStore>;
+  onReserve?():boolean;
   close?():void;
 }
+// A pathname and board id cannot contain a literal NUL. A branch never shares
+// a key with its source, another path, or the next generation of that source.
+const branch=(entry:string,token:string)=>entry+"\0rescue:"+token;
 
 function validTarget(t:unknown):t is DraftTarget {
   if(!isRecord(t)||!isId(t.id))return false;
@@ -55,6 +62,9 @@ function validTarget(t:unknown):t is DraftTarget {
 }
 export function checkedHead(value:unknown):WorkspaceHead {
   if(!isRecord(value)||value.version!==1||value.androidBoardId!==undefined&&!isId(value.androidBoardId)||!isId(value.token)||!isRecord(value.camera)||!isPoint(value.camera.offset)||
+    value.standbyFor!==undefined&&value.standbyFor!==null&&!isId(value.standbyFor)||
+    value.rejoined!==undefined&&(!isRecord(value.rejoined)||!isId(value.rejoined.token)||
+      value.rejoined.source!==null&&!isId(value.rejoined.source))||
     value.androidOrigin!==undefined&&!validOrigin(value.androidOrigin)||
     typeof value.camera.zoom!=="number"||!(value.camera.zoom>0&&value.camera.zoom<=ZOOM.max)||
     value.lineage!==undefined&&(typeof value.lineage!=="number"||!DOCUMENT_SCHEMA_VERSIONS.some(version=>version===value.lineage)))throw new Error("自动保存的现场信息无效。");
@@ -112,8 +122,10 @@ export function indexedWorkspace(factory:IDBFactory,entry:string,background?:Bac
   return new Promise((resolve,reject)=>{
     const open=factory.open("mg-canvas-workspaces",1);
     open.onupgradeneeded=()=>open.result.createObjectStore("sessions");
-    open.onerror=()=>reject(open.error);open.onblocked=()=>reject(new Error("现场存储被占用。"));
+    let blocked=false;
+    open.onerror=()=>reject(open.error);open.onblocked=()=>{blocked=true;reject(new Error("现场存储被占用。"));};
     open.onsuccess=()=>{
+      if(blocked){open.result.close();return;}
       const db=open.result;db.onversionchange=()=>db.close();
       const key=(part:string)=>[entry,part];
       const read=(keys:string[],probe?:string)=>new Promise<unknown[]>((done,fail)=>{
@@ -125,6 +137,11 @@ export function indexedWorkspace(factory:IDBFactory,entry:string,background?:Bac
       });
       resolve({
         close:()=>db.close(),
+        fork:token=>indexedWorkspace(factory,branch(entry,token),background),
+        async peek(){
+          const [head]=await read(["head"]);
+          return head===undefined?undefined:checkedHead(head);
+        },
         async read(){
           const values=await read(["head","document","assets"],"previous");
           if(values.every(row=>row===undefined))return;
@@ -261,6 +278,10 @@ export function localWorkspace(storage:Storage,locks:LockManager,entry:string):W
   }
   const discard=(suffix:string)=>{try{storage.removeItem(key+suffix);}catch{/* Neither slot is needed after publication. */}};
   return {
+    fork:async token=>localWorkspace(storage,locks,branch(entry,token)),
+    peek:()=>locks.request(key,()=>{
+      const prior=load();return prior?checkedHead(prior.head):undefined;
+    }),
     read:()=>locks.request(key,restore),
     write:(base,head,frame,changes)=>locks.request(key,()=>{
       const prior=load();if((prior?checkedHead(prior.head).token:null)!==base)return false;
@@ -292,18 +313,158 @@ export function localWorkspace(storage:Storage,locks:LockManager,entry:string):W
   };
 }
 
-export function workspaceBackend(host:Window,entry:string,background?:BackgroundWrite):Promise<WorkspaceStore> {
-  const local=()=>{try{return host.localStorage;}catch{return undefined;}};const storage=local();
+// The Web Lock fences the handoff between two independently atomic stores.
+// standbyFor is the exact primary token the reserve was copied from. Once its
+// token advances independently, writers still on that primary must stop.
+export function pairedWorkspace(entry:string,locks:LockManager,primary:WorkspaceStore|undefined,
+    reserve:WorkspaceStore,localReserve:boolean):WorkspaceStore{
+  const lock="mg-canvas:workspace-pair:"+entry;
+  let switched=false,source:string|null=null;
+  const peek=async(store:WorkspaceStore)=>store.peek?store.peek():(await store.read())?.head;
+  return {
+    close(){primary?.close?.();reserve.close?.();},
+    onReserve:()=>switched,
+    read:()=>locks.request(lock,async()=>{
+      let saved:WorkspaceData|undefined,problem:unknown;
+      try{saved=await primary?.read();}catch(error){problem=error;}
+      const head=await peek(reserve).catch(()=>undefined);
+      const token=saved?.head.token;
+      const ahead=head&&head.standbyFor!==head.token;
+      if(!saved||ahead&&head.standbyFor===token){
+        let copy:WorkspaceData|undefined;
+        try{copy=await reserve.read();}
+        catch(error){
+          if(ahead||!saved&&!problem)throw error;
+        }
+        if(problem instanceof DamagedCheckpoint){
+          // The original remains quarantined. Prefer an intact mirror over
+          // the previous generation, never a stale mirror over a newer board.
+          if(copy&&(copy.head.standbyFor===problem.token||!problem.fallback)){
+            problem.fallback=copy;
+            if(copy.head.standbyFor===problem.token)problem.assets=copy.project.assets;
+          }
+          throw problem;
+        }
+        if(copy){
+          switched=true;source=copy.head.standbyFor??null;
+          if(!saved){
+            const {androidOrigin,androidBoardId,...detached}=copy.head;
+            return {head:detached,project:copy.project};
+          }
+          return copy;
+        }
+      }
+      if(problem)throw problem;
+      if(!primary)throw new Error("上次使用的本地现场暂时不可用。");
+      switched=false;return saved;
+    }),
+    write:(base,head,frame,changes)=>locks.request(lock,async()=>{
+      if(switched){
+        if(primary){
+          const token=await peek(primary).then(h=>h?.token??null,()=>source);
+          if(token!==null&&token!==source)return false;
+        }
+        try{return await reserve.write(base,{...head,standbyFor:source},frame,changes);}
+        catch(error){
+          if(!primary)throw error;
+          // A second outage may fill the reserve after the primary recovers.
+          // Rejoin only after verifying both the complete original and the
+          // reserve CAS token. A damaged primary never reaches this path.
+          let anchor:WorkspaceData|undefined;
+          try{anchor=await primary.read();}catch{throw error;}
+          if((anchor?.head.token??null)!==source)throw error;
+          const prior=await peek(reserve);
+          if(!prior||prior.token!==base||prior.standbyFor!==source)return false;
+          // Persist the exact reserve generation included in the new primary.
+          // The reserve may still be full for several saves or across a restart.
+          const rejoined={token:prior.token,source};
+          if(!await primary.write(source,{...head,rejoined},frame,{document:true,assets:true}))return false;
+          switched=false;return true;
+        }
+      }
+      if(!primary)throw new Error("上次使用的本地现场暂时不可用。");
+      let prior:WorkspaceHead|undefined,readable=true;
+      try{prior=await peek(reserve);}catch{readable=false;}
+      let rejoined:WorkspaceHead["rejoined"];
+      if(!readable||prior&&prior.standbyFor!==prior.token){
+        if(prior&&prior.standbyFor===base)return false;
+        const anchor=await peek(primary).catch(()=>undefined);
+        if(anchor?.token===base)rejoined=anchor.rejoined;
+        // Only the exact branch incorporated by a verified rejoin is safe to
+        // refresh. A peer could have advanced the reserve independently.
+        if(prior&&(!rejoined||prior.token!==rejoined.token||prior.standbyFor!==rejoined.source))readable=false;
+      }
+      const contiguous=prior&&prior.token===base;
+      const canCopy=readable&&(!localReserve||frame.vault.byteLength<=3*1024*1024);
+      const duplicate=(standbyFor:string|null)=>reserve.write(prior?.token??null,{...head,standbyFor},frame,
+        contiguous?changes:{document:true,assets:true});
+      try{
+        if(!await primary.write(base,rejoined?{...head,rejoined}:head,frame,changes))return false;
+      }catch(error){
+        if(!canCopy)throw error;
+        // A storage exception is not a CAS success. Check that another tab
+        // has not advanced the primary before publishing a recovery branch.
+        let current:WorkspaceHead|undefined;
+        try{current=await peek(primary);}catch{if(!contiguous)throw error;current=prior;}
+        if((current?.token??null)!==base)return false;
+        if(!await duplicate(base))return false;
+        source=base;switched=true;return true;
+      }
+      // A small independent copy is best-effort. Quota in one backend must
+      // not invalidate an already committed transaction in the other.
+      if(canCopy)await duplicate(head.token).catch(()=>false);
+      return true;
+    }),
+  };
+}
+
+export async function workspaceBackend(host:Window,entry:string,background?:BackgroundWrite):Promise<WorkspaceStore> {
+  let storage:Storage|undefined;try{storage=host.localStorage;}catch{}
   const marker="mg-canvas:workspace-backend:"+entry;
   let preferred:string|null=null;try{preferred=storage?.getItem(marker)??null;}catch{}
   const locks=host.navigator?.locks;
-  if(preferred==="local")return storage&&locks?Promise.resolve(localWorkspace(storage,locks,entry)):
-    Promise.reject(new Error("上次使用的本地现场暂时不可用。"));
-  const remember=(kind:string)=>{try{storage?.setItem(marker,kind);}catch{}};
-  return Promise.resolve().then(()=>indexedWorkspace(host.indexedDB,entry,background)).then(store=>{
-    remember("indexed");return store;
-  },error=>{
-    if(!storage||!locks||preferred==="indexed")throw error;
-    remember("local");return localWorkspace(storage,locks,entry);
-  });
+  if(!storage||!locks){
+    if(preferred==="local")throw new Error("上次使用的本地现场暂时不可用。");
+    return indexedWorkspace(host.indexedDB,entry,background);
+  }
+  const open=async(name:string,localFirst:boolean):Promise<WorkspaceStore>=>{
+    const spare=name+"\0standby";
+    const indexed=await Promise.resolve().then(()=>indexedWorkspace(host.indexedDB,localFirst?spare:name,background)).catch(()=>undefined);
+    if(!indexed&&preferred===null&&name===entry)localFirst=true;
+    if(name===entry&&preferred===null){
+      try{storage.setItem(marker,localFirst?"local":"indexed");}catch{}
+    }
+    const local=localWorkspace(storage,locks,localFirst?name:spare);
+    const store=localFirst?(indexed?pairedWorkspace(name,locks,local,indexed,false):local):
+      pairedWorkspace(name,locks,indexed,local,true);
+    // A branch can outlive even the header that identified its source. Keep
+    // a small locator outside IndexedDB so a subsequent database outage can
+    // still find the branch's reserve. A healthy primary always wins.
+    const locator="mg-canvas:workspace-branch:"+name,read=store.read;
+    store.read=async()=>{
+      let token:string|null=null;
+      try{token=storage.getItem(locator);}catch{}
+      if(!isId(token))return read();
+      let saved:WorkspaceData|undefined;
+      try{saved=await read();}
+      catch(error){
+        if(error instanceof DamagedCheckpoint){error.token??=token;throw error;}
+        if(indexed)throw error;
+      }
+      if(saved&&(!store.onReserve?.()||saved.head.token!==token&&saved.head.standbyFor!==token))return saved;
+      const missing=new DamagedCheckpoint({token},saved?.project.assets);
+      missing.fallback=saved;throw missing;
+    };
+    store.fork=async token=>{
+      const child=await open(branch(name,token),localFirst),write=child.write;
+      child.write=async(...args)=>{
+        const saved=await write(...args);
+        if(saved)try{storage.setItem(locator,token);}catch{}
+        return saved;
+      };
+      return child;
+    };
+    return store;
+  };
+  return open(entry,preferred==="local");
 }

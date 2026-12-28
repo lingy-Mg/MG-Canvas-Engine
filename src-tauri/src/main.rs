@@ -535,6 +535,7 @@ mod workbench {
         file_id: Option<String>,
         suggested_name: String,
         mode: SaveMode,
+        empty_board: Option<bool>,
         #[serde(default)]
         recreate_missing: bool,
         checkpoint: Option<String>,
@@ -805,6 +806,7 @@ mod workbench {
                 file_id,
                 suggested_name,
                 mode,
+                empty_board,
                 recreate_missing,
                 checkpoint,
                 upload_id,
@@ -956,6 +958,9 @@ mod workbench {
                 )?;
                 Ok::<_, Failure>(Some(path))
             })();
+            if empty_board == Some(true) && !recreate {
+                file.protect_before_clear()?;
+            }
             let written = if let Some(pass) = password {
                 let bytes =
                     archive.ok_or_else(|| Failure::new("INVALID", "加密需要完整的工程。"))?;
@@ -979,6 +984,9 @@ mod workbench {
             };
             if let Ok(false) = written {
                 return Ok((file, None));
+            }
+            if matches!(written, Ok(true)) && empty_board == Some(false) {
+                file.resume_rotation();
             }
             let result = written.map(|_| {
                 rename_plan

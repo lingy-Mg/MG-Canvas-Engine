@@ -297,7 +297,7 @@ async function writeNativeProject<T>(command:string,args:Record<string,unknown>,
   return invoke<T>(command,frame);
 }
 export function saveDesktopProject(archive:Blob|undefined,fileId:string|undefined,suggestedName:string,mode:DesktopSaveMode,
-    options:{checkpoint?:string;manifest?:boolean;recreateMissing?:boolean;password?:string;oldPassword?:string}={}){
+    options:{emptyBoard:boolean;checkpoint?:string;manifest?:boolean;recreateMissing?:boolean;password?:string;oldPassword?:string}){
   // Native filenames use the first 110 Unicode characters of the suggestion.
   return writeNativeProject<DesktopSavedProject|null>("desktop_save_project",
     {fileId,suggestedName:Array.from(suggestedName).slice(0,110).join(""),mode,...options},archive);

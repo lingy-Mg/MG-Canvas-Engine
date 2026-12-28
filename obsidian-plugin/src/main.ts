@@ -1,11 +1,11 @@
-import {Notice, Plugin, PluginSettingTab, Setting, TFile, TFolder} from "obsidian";
+import {FuzzySuggestModal, Notice, Plugin, PluginSettingTab, Setting, TFile, TFolder} from "obsidian";
 import {importCopy, boardLinkReader} from "./interchange.ts";
 import {registerBacklinks} from "./backlinks.ts";
 import {blankBoard} from "../../platform/project-format.ts";
 import {BOARD_VIEW, BoardView} from "./host-view.ts";
 import {registerNotes} from "./notes.ts";
 import {Workbench} from "./workbench.ts";
-import {createBoard, recoverBoard} from "./storage.ts";
+import {boardSnapshots,createBoard,recoverBoard,recoverSnapshot,type BoardSnapshot} from "./storage.ts";
 import {isPreference,readPreferences} from "../../platform/obsidian/board-preferences.ts";
 import type {PreferenceChange} from "../../platform/obsidian/protocol.ts";
 
@@ -35,6 +35,7 @@ export default class MapItOut extends Plugin {
     this.addSettingTab(new BoardSettings(this));
     this.addRibbonIcon("layout-dashboard", "新建画板", () => this.create());
     this.addCommand({id: "new-board", name: "新建画板", callback: () => this.create()});
+    this.addCommand({id:"recover-board", name:"从快照找回画板", callback:()=>this.recover()});
     this.boardAction("save-board", "保存画板", view => void view.save());
     this.boardAction("insert-vault-file", "插入库内笔记、图片或附件", view => view.insertVaultFile());
     this.boardAction("export-markdown", "导出为 Markdown 笔记", view => view.markdown());
@@ -71,6 +72,29 @@ export default class MapItOut extends Plugin {
       if (view && !checking) run(view);
       return !!view;
     }});
+  }
+
+  private async recover() {
+    const app=this.app;
+    try {
+      const snapshots=await boardSnapshots(app.vault);
+      if (!snapshots.length) { new Notice("当前库没有可用的画板快照。"); return; }
+      const picker=new class extends FuzzySuggestModal<BoardSnapshot> {
+        getItems(){return snapshots;}
+        getItemText(item:BoardSnapshot) {
+          return item.name+" · "+(item.edit?"最近编辑":"写入前")+" · "+new Date(item.time).toLocaleString();
+        }
+        async onChooseItem(item:BoardSnapshot){
+          try{
+            const copy=await recoverSnapshot(app.vault,item);
+            new Notice("已将快照保存到 "+copy.path);
+            await app.workspace.getLeaf("tab").openFile(copy);
+          }catch(error){new Notice("恢复快照失败 · "+String(error));}
+        }
+      }(app);
+      picker.setPlaceholder("搜索画板快照，另存到库根目录");
+      picker.open();
+    } catch (error) { new Notice("读取快照失败 · "+String(error)); }
   }
 
   private async create(folder?: TFolder) {

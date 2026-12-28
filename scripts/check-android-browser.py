@@ -1064,6 +1064,36 @@ def check_documents(context, width):
         menu()
         # Opening the fallback must not adopt or overwrite the damaged slot.
         expect(page.locator(f'.android-boards:visible button[data-android-board="{damaged}"]:not([data-remove])')).to_have_count(1)
+        # Lose both working generations and the list index. The independent
+        # checkpoint remains discoverable and cannot inherit a write grant.
+        await_damage = """id=>new Promise((resolve,reject)=>{
+            const open=indexedDB.open("mg-canvas-android-boards");
+            open.onsuccess=()=>{
+                const tx=open.result.transaction(["projects","recent"],"readwrite");
+                const store=tx.objectStore("projects");
+                store.delete(id);
+                store.put({doc:null},[id,"previous"]);
+                tx.objectStore("recent").delete(id);
+                const check=store.get([id,"checkpoint"]);
+                check.onsuccess=()=>{
+                    const row=check.result;
+                    if(!row?.doc?.objects?.damagedLocal||row.head.androidOrigin)tx.abort();
+                };
+                tx.oncomplete=()=>{open.result.close();resolve()};
+                tx.onabort=()=>reject(Error("Missing independent checkpoint"));
+            };
+        })"""
+        page.evaluate(await_damage,damaged)
+        page.locator("[data-command=project-new]:visible").tap()
+        menu()
+        if not page.locator(".android-boards[open]:visible").count():
+            page.locator(".android-boards summary:visible").tap()
+        orphan=page.locator(f'button[data-android-board="{damaged}"]:not([data-remove]):visible')
+        expect(orphan).to_contain_text(damaged[-8:])
+        orphan.tap()
+        page.wait_for_function("""async()=> (await mgCanvasTools.callTool("canvas_read",{})).structuredContent
+            .objects.some(o=>o.id==="damagedLocal")""")
+        expect(status).not_to_contain_text("原文件已连接")
     assert not errors, errors
 
 
@@ -1153,6 +1183,64 @@ def check_document_stop(context, fault):
         return
     x, y = add_input_node(page, "BeforeCrash")
     expect(page.locator("#status")).to_contain_text("已写回原文件")
+    if fault=="history":
+        # Valid empty saves must stay empty. A manual recovery creates a
+        # separate local board, even after two different blank revisions.
+        for serial, name in enumerate(["BeforeCrash","Temporary"],start=1):
+            if serial==2:
+                add_input_node(page,name)
+                page.wait_for_function("()=>commits===3")
+                expect(page.locator("#status")).to_contain_text("已写回原文件")
+            canvas_tool(page,"canvas_edit",baseRevision=canvas_tool(page)["revision"],
+                operationId="clear"+name,operations=[{"op":"remove","id":name}])
+            page.wait_for_function("count=>commits===count",arg=serial*2)
+            expect(page.locator("#status")).to_contain_text("已写回原文件")
+        empty=page.evaluate("source.data")
+        assert not project_payload(base64.b64decode(empty))["document"]["order"]
+        page.locator("#phone-menu-open").tap()
+        page.locator('[data-command="android-history"]:visible').tap()
+        page.wait_for_function("""async()=> (await copies()).some(row=>
+            !row.head.androidOrigin&&row.head.names?.title?.includes("恢复副本")&&row.doc.order.includes("BeforeCrash"))""")
+        assert not canvas_tool(page)["objects"]
+        page.locator("#phone-menu-open").tap()
+        page.locator(".android-boards summary:visible").tap()
+        page.locator(".android-boards button:not([data-remove]):visible").filter(has_text="恢复副本").tap()
+        page.wait_for_function("""async()=> (await mgCanvasTools.callTool("canvas_read",{})).structuredContent
+            .objects.some(o=>o.id==="BeforeCrash")""")
+        expect(page.locator("#status")).not_to_contain_text("原文件已连接")
+        assert page.evaluate("source.data") == empty and page.evaluate("commits")==4
+        return
+    if fault=="lost":
+        # Rapid provider commits must not rotate out the older checkpoint.
+        for serial, name in enumerate(["More", "Latest"], start=2):
+            add_input_node(page,name)
+            page.wait_for_function("count=>commits===count",arg=serial)
+            expect(page.locator("#status")).to_contain_text("已写回原文件")
+        assert page.evaluate("""async()=> (await copies()).map(row=>row.doc.order.length).sort()""")==[1,2,3]
+        # Wipe just this isolated test context's workspace, then remove access
+        # to the provider. The application library must hold the latest edit.
+        page.evaluate("""()=>new Promise((resolve,reject)=>{
+            localStorage.clear();
+            localStorage.setItem("source",JSON.stringify({...source,lost:true,data:""}));
+            const open=indexedDB.open("mg-canvas-workspaces");
+            open.onsuccess=()=>{
+                const tx=open.result.transaction("sessions","readwrite");
+                tx.objectStore("sessions").clear();
+                tx.oncomplete=()=>{open.result.close();resolve()};
+                tx.onabort=()=>reject(tx.error);
+            };
+        })""")
+        page.close(run_before_unload=False)
+        page=start()
+        expect(page.locator("#status")).to_have_attribute("data-workspace","ready")
+        page.locator("#phone-menu-open").tap()
+        page.locator(".android-boards summary:visible").tap()
+        page.locator(".android-boards button:not([data-remove]):visible").filter(has_text="Vault").tap()
+        page.wait_for_function("""async()=> (await mgCanvasTools.callTool("canvas_read",{})).structuredContent
+            .objects.some(o=>o.id==="Latest")""")
+        expect(page.locator("#status")).not_to_contain_text("原文件已连接")
+        assert page.evaluate("commits") == 0
+        return
     before = node_position(page, "BeforeCrash")
     if fault == "drag":
         page.mouse.move(x, y)
@@ -1835,7 +1923,7 @@ if __name__ == "__main__":
     )
     with sync_playwright() as playwright, playwright.chromium.launch(channel="chrome") as browser:
         if args.documents_only or not (args.pen_only or args.gestures_only or args.legacy_only):
-            for fault in ("drag", "ime", "cancel", "delay", "quota", "legacy"):
+            for fault in ("drag", "ime", "cancel", "delay", "quota", "legacy", "lost", "history"):
                 check(browser, 390, 844, stop=fault)
                 print("Android process stop verified:", fault, flush=True)
             for viewport in ((390, 844), (1024, 768)):

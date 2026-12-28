@@ -84,6 +84,7 @@ node --test tests/diagram-skill.test.ts tests/ai-cli.test.ts tests/canvas-tools.
 | 改动范围 | 验证路径 |
 | --- | --- |
 | 文档或技能 | 查相对链接和锚点，执行涉及的示例。技能测试检查操作目录、实时输入、工程重开、独立分发和资源引用 |
+| 保存与容灾 | `npm run check:recovery` 覆盖全部原生样板的三种编码、资源一致性和多重故障恢复。按平台补做[存储故障与恢复演练](Board-Recovery.md) |
 | 纯逻辑或事务 | 用 `node --test tests/文件名.test.ts` 验证改动涉及的行为。关注失败前后的文档、选择、资源、历史与代次 |
 | 工作台和前端 | `npm run build` 后按需跑 `npm run check:ui-smoke`、`check:storage-smoke`、`check:clipboard-smoke` 或 `check:atomic`。语言、窄窗、轻量与专业都可能改变入口 |
 | 控件和素材库 | 构建后执行 `python -X utf8 scripts/check-components-browser.py` 验证控件联动、甘特图、离线编辑和重开。执行 `python -X utf8 scripts/check-component-catalog.py` 验证专业模式侧栏、模拟安卓横条、项目及全局素材拖放 |

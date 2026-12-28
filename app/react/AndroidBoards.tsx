@@ -28,12 +28,21 @@ function AndroidOriginal(){
 
 export function AndroidBoards(){
   const ui=useWorkspace(),boards=useView(ui.androidBoards);
-  return <><AndroidOriginal/>{boards.length>0&&<details className="android-boards" open={!ui.phone.read()}>
+  const history=useView(ui.control("android-history")),source=useView(ui.control("android-original"));
+  return <><AndroidOriginal/>
+    {history.value&&<section className="android-original">
+      <small>{tr("历史快照")} · {new Date(Number(history.title)).toLocaleString()}</small>
+      <button type="button" data-command="android-history" disabled={source.disabled} onClick={event=>{
+        event.currentTarget.closest("dialog")?.close();
+        ui.dispatch("android-history","click",event.nativeEvent);
+      }}>{tr("将快照另存到最近画板")}</button>
+    </section>}
+    {boards.length>0&&<details className="android-boards" open={!ui.phone.read()}>
     <summary><HeaderGlyph name="history"/>{tr("最近画板")} · {boards.length}</summary>
     <ul>{boards.map(board=><li key={board.id}>
       <button type="button" data-android-board={board.id}
         onClick={event=>ui.dispatch("android-board","click",event.nativeEvent)}>
-        <strong>{board.title}</strong><small>{new Date(board.time).toLocaleString()}</small>
+        <strong>{board.title}</strong><small>{board.time?new Date(board.time).toLocaleString():tr("（恢复副本）")}</small>
       </button>
       <button type="button" data-android-board={board.id} data-remove="true" aria-label={tr("删除")+" "+board.title}
         onClick={event=>ui.dispatch("android-board","click",event.nativeEvent)}>

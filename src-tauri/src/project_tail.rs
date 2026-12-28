@@ -305,10 +305,13 @@ pub fn publish(
     project_hash.update(new);
     let revision = project_hash.finalize().into();
     let old = read_end(file, offset).map_err(Failure::io)?;
+    let history =
+        crate::project_history::History::prepare_tail(path, file, previous, revision, offset, new)
+            .map_err(Failure::io)?;
     if old == new {
+        history.published();
         return Ok(revision);
     }
-    crate::project_history::preserve(path, file, previous).map_err(Failure::io)?;
     let marker = write_marker(path, file, offset, prefix, &old, new)?;
     if let Err(error) = write_end(file, offset, new) {
         if write_end(file, offset, &old).is_ok() {
@@ -317,6 +320,7 @@ pub fn publish(
         return Err(Failure::io(error));
     }
     fs::remove_file(marker).map_err(Failure::io)?;
+    history.published();
     Ok(revision)
 }
 
@@ -518,8 +522,15 @@ mod tests {
         let saved = fs::read(&path).unwrap();
         assert!(Layout::inspect_for_open(&saved).is_some());
         assert_eq!(saved, [&original[..offset], &tail].concat());
-        let backup = fs::read_dir(history).unwrap().next().unwrap().unwrap();
-        assert_eq!(fs::read(backup.path()).unwrap(), original);
+        fs::write(&path, b"truncated").unwrap();
+        let mut copies = fs::read_dir(history)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .collect::<Vec<_>>();
+        copies.sort();
+        assert_eq!(copies.len(), 2);
+        assert_eq!(fs::read(&copies[0]).unwrap(), original);
+        assert_eq!(fs::read(&copies[1]).unwrap(), saved);
     }
 
     #[test]

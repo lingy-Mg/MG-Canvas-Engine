@@ -127,6 +127,7 @@ impl ProjectFile {
         }
         self.key = Some(Arc::new(key));
         self.locked = None;
+        let (main, recovery) = opening_versions(&self.path, main, recovery);
         Ok((main, recovery, self.unreadable_recovery))
     }
 
@@ -159,10 +160,13 @@ impl ProjectFile {
         if key.open(Purpose::Project, &staged)? != archive {
             return Err(desktop_encryption::invalid());
         }
-        backup_before_replace(&self.path, self.revision, DISK_LIMIT, digest(&sealed))?;
+        let hash = digest(&sealed);
+        let history =
+            backup_before_replace(&self.path, self.revision, DISK_LIMIT, hash, &[&sealed])?;
         require_no_recovery(&self.path)?;
         let file = publish_replacement(temp, self.revision.is_some())?;
-        self.revision = Some(FileVersion::new(&file, digest(&sealed)));
+        history.published();
+        self.revision = Some(FileVersion::new(&file, hash));
         self.key = Some(key);
         self.tail = None;
         self.journal = None;
@@ -270,13 +274,31 @@ mod tests {
                 .draft,
             Some(draft.clone())
         );
-        let (main, side, warning) = pending(&path).unlock(&password()).unwrap();
+        let mut reopened = pending(&path);
+        let (main, side, warning) = reopened.unlock(&password()).unwrap();
         assert!(!warning);
         assert_eq!(main.unwrap(), ONE);
         let side = side.unwrap();
         assert_eq!(side.contents, TWO);
-        assert_eq!(side.draft, Some(draft));
+        assert_eq!(side.draft, Some(draft.clone()));
         assert!(!side.copy_only);
+        let raw = fs::read(path.with_extension(RECOVERY_EXT)).unwrap();
+        reopened
+            .checkpoint_archive(Some(Arc::new(ONE.to_vec())), None)
+            .unwrap();
+        let saved = fs::read_dir(path.with_extension("mgcanvas-history"))
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .find(|file| file.extension().is_some_and(|ext| ext == RECOVERY_EXT))
+            .unwrap();
+        assert_eq!(fs::read(&saved).unwrap(), raw);
+        assert!(raw.starts_with(ENCRYPTED_MAGIC));
+        let (original, recovered, _) = pending(&project_path(saved)).unlock(&password()).unwrap();
+        assert!(original.is_none());
+        let recovered = recovered.unwrap();
+        assert!(recovered.copy_only);
+        assert_eq!(recovered.contents, TWO);
+        assert_eq!(recovered.draft, Some(draft));
         fs::remove_file(&path).unwrap();
         let (main, side, _) = pending(&path).unlock(&password()).unwrap();
         assert!(main.is_none() && side.unwrap().copy_only);
@@ -310,11 +332,23 @@ mod tests {
             .unwrap()
             .map(|entry| fs::read(entry.unwrap().path()).unwrap())
             .collect();
-        assert_eq!(history.len(), 2);
+        assert_eq!(history.len(), 4);
+        assert!(history.contains(&first));
+        assert!(history.contains(&fs::read(&path).unwrap()));
         assert!(history.contains(&original));
         assert!(history
             .iter()
             .all(|bytes| bytes.starts_with(ENCRYPTED_MAGIC)));
+        let old = fs::read_dir(path.with_extension("mgcanvas-history"))
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .find(|path| fs::read(path).unwrap() == first)
+            .unwrap();
+        let (original, copy, _) = pending(&old).unlock(&password()).unwrap();
+        assert!(original.is_none());
+        let copy = copy.unwrap();
+        assert!(copy.copy_only);
+        assert_eq!(copy.contents, ONE);
         let mut other = pending(&path);
         assert!(other.unlock(&password()).is_err());
         assert_eq!(other.unlock(&changed()).unwrap().0.unwrap(), TWO);
