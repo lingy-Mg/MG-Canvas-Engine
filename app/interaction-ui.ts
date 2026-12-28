@@ -1,7 +1,7 @@
 import {localized,tr} from "./i18n.ts";
 import type {Point} from "../core/geometry.ts";
 import type {EditorSession} from "../session/editor.ts";
-import type {Reference,Field} from "../core/interactions.ts";
+import type {Reference,Field,Interaction} from "../core/interactions.ts";
 import type {Write} from "../features/interaction-edits.ts";
 export type NativePlan=(tx:import("../core/history.ts").Transaction,ops:readonly unknown[])=>import("../core/history.ts").Transaction;
 export type Host={
@@ -11,6 +11,7 @@ export type Host={
   reserveDrawer?:(panel:HTMLElement,signal:AbortSignal)=>void;
   browseControls?:(container:HTMLElement,signal:AbortSignal)=>{layout:(left:boolean)=>void;cancel:()=>void;menu:HTMLDetailsElement};
   prepareComponentDrag?:()=>void;
+  drawPrototype?:(entry:import("../features/prototype-shapes.ts").PrototypeShape,first?:Point)=>void;
   placeWeb?:(at?:Point)=>void;
   web?:Pick<ReturnType<typeof import("./web-layer.ts").webLayer>,"subscribe"|"status"|"prepare">;
   native:NativePlan;ready:()=>boolean;nativeFaces:(ids:ReadonlySet<string>)=>void;covered:(id:string)=>boolean;

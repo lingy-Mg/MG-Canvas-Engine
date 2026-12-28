@@ -348,19 +348,10 @@ export function ToolDock({phoneMenus=false}:{phoneMenus?:boolean}){
     </Control>
     <ConnectorTools/>
     <Control as="div" id="shape-palette" className="tool-strip secondary-tools" role="group" aria-label={tr("形状工具")} hidden>
-      <Control as="button" id="shape-rectangle" className="tool" type="button"><svg className="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14"/></svg><span>{tr("矩形")}</span></Control>
-      <Control as="button" id="shape-circle" className="tool" type="button"><svg className="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/></svg><span>{tr("圆形")}</span></Control>
-      <Control as="button" id="shape-triangle" className="tool" type="button"><svg className="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#glyph-triangle"/></svg><span>{tr("三角形")}</span></Control>
-      <Control as="button" id="shape-capsule" className="tool" type="button"><svg className="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><rect x="2" y="7" width="20" height="10" rx="5"/></svg><span>{tr("胶囊")}</span></Control>
-      <Control as="button" id="shape-solid" className="tool" type="button"><svg className="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 19 21 5"/></svg><span>{tr("直线")}</span></Control>
-      <Control as="button" id="shape-dashed" className="tool" type="button"><svg className="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 19 21 5" strokeDasharray="4 5"/></svg><span>{tr("虚线")}</span></Control>
-      <span className="tool-sep" aria-hidden="true"/>
       <Control as="button" id="shape-process" className="tool" type="button"><svg className="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#glyph-rect"/></svg><span>{tr("矩形 · 流程")}</span></Control>
       <Control as="button" id="shape-decision" className="tool" type="button"><svg className="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#glyph-diamond"/></svg><span>{tr("菱形 · 判断")}</span></Control>
       <Control as="button" id="shape-line" className="tool" type="button"><svg className="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#glyph-line"/></svg><span>{tr("自由直线")}</span></Control>
       <Control as="button" id="shape-arrow" className="tool" type="button"><svg className="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#glyph-arrow"/></svg><span>{tr("箭头")}</span></Control>
-      <span className="tool-sep" aria-hidden="true"/>
-      <Control as="button" id="shape-outline" className="tool" type="button" title={tr("新图形使用虚线边框")}><svg className="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" strokeDasharray="3 5"/></svg><span>{tr("虚线边框")}</span></Control>
       {lite&&<Control as="button" id="shape-stickers" className="tool" type="button" aria-controls="sticker-picker" aria-expanded={false}>
         <svg className="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#glyph-sticker"/></svg><span>{tr("贴画")}</span>
       </Control>}

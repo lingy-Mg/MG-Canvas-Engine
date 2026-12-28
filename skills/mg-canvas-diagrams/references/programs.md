@@ -11,9 +11,9 @@
 
 ## 素材与实例
 
-素材可单独使用。右键一张图片或脑图可直接保存为组件。点底栏「组件」后选「素材库」或「可编程控件」。右上角的布局图标可在底部横条和常驻左侧面板之间切换，点 × 收起。左侧素材与控件只支持拖入画布，单击不插入。布局保存在本机，CLI 和 MCP 无需打开面板。保存时选项目或全局，素材行仅保留删除。同一控件的变体在右侧切换。应用参数模板独立放在「组件 → 可编程控件 → … → 应用模板」。
+素材可单独使用。右键一张图片或脑图可直接保存为组件。点底栏「组件」后选「素材库」或「原型设计」。原型图形和交互控件分开浏览，矩形、胶囊、多边形等仍是原生对象，见[原生对象起步示例](operations.md#原生对象起步示例)。右上角的布局图标可在底部横条和常驻左侧面板之间切换，点 × 收起。左侧素材与控件只支持拖入画布，单击不插入。布局保存在本机，CLI 和 MCP 无需打开面板。保存时选项目或全局，素材行仅保留删除。同一控件的变体在右侧切换。应用参数模板独立放在「组件 → 原型设计 → … → 应用模板」。
 
-实时先读 `canvas_read` 的 `detail:"status"`。若 `programmingEnabled:false`，工作台已关闭可编程控件，底栏「组件」直接打开素材库。可继续保存或插入普通素材，禁止代用户开启编程、执行程序或改用磁盘绕开。已有程序和数据保留。需要交互功能时说明「设置 → 创作与输入 → 高级功能」入口。旧版本可能没有这个状态字段。
+实时先读 `canvas_read` 的 `detail:"status"`。若 `programmingEnabled:false`，工作台已关闭「原型设计」，底栏「组件」直接打开素材库。可继续保存或插入普通素材，禁止代用户开启编程、执行程序或改用磁盘绕开。已有程序和数据保留。需要交互功能时说明「设置 → 创作与输入 → 高级功能」入口。旧版本可能没有这个状态字段。
 
 `defineComponent` 传 `{"op":"defineComponent","name":"图例","id":"card","members":["icon","caption"],"generic":true}`，`id` 是选区内一个对象，`members` 是其余对象。单张图可省略 `members`，不需要主按钮。`insertComponent` 传 `{"op":"insertComponent","name":"图例","newId":"card2","x":600,"y":40}`，取回新的对象映射，勿拼接副本 ID。`inspectComponents` 列定义，`renameComponent` 传 `name,newName`，`removeComponent` 移除模板。CLI 和实时批次只操作项目库。全局库通过工作台「组件 → 素材库」管理，存于同一应用来源。旧 `app()` 需要保留参数和跟随更新时，按[旧式交互指南](interactions.md)操作。
 
@@ -21,7 +21,7 @@
 
 从网址、单文件或多文件项目建板，见 [Web 组件制作与验收](web.md)。[联动示例](../examples/web-events.mgcanvas)可以直接在随包工作台打开。
 
-专业模式在「组件 → 可编程控件」拖入 Web 组件。使用实际编程编号，旧工程可能保留附件编号。对已有网页设置 `setProgram` 的 `event:"web"`，用 `event.type` 区分 `load`、`message`、`click` 和 `change`，读取 `event.name`、`event.data` 或 `event.value`。例如 HTML 调用 `mgCanvas.emit("pick", {id:7})`，网页自己的画布程序可在 `event.type==="message" && event.name==="pick"` 时读取 `event.data.id`。
+专业模式在「组件 → 原型设计」拖入 Web 组件。使用实际编程编号，旧工程可能保留附件编号。对已有网页设置 `setProgram` 的 `event:"web"`，用 `event.type` 区分 `load`、`message`、`click` 和 `change`，读取 `event.name`、`event.data` 或 `event.value`。例如 HTML 调用 `mgCanvas.emit("pick", {id:7})`，网页自己的画布程序可在 `event.type==="message" && event.name==="pick"` 时读取 `event.data.id`。
 
 按钮程序可用 `const web=canvas.get("Web01")`，连接后调用 `web.send("show",7)`，本地页面用 `mgCanvas.on("show",callback)` 接收。`web.navigate("next.html")`、`web.back()`、`web.home()` 和 `web.reload()` 仅改变当前会话。打开工程后由用户加载网页。CLI 和 MCP 中 `previewAutomation` 不发消息，`runAutomation` 拒绝包含网页操作的事务。
 

@@ -24,7 +24,7 @@ test("settings expose only the controls available on the current surface",()=>{
       assert.deepEqual(results(surface,word),["noteStyle"]);
     assert.deepEqual(results(surface,"手绘"),["drawingTheme"]);
     assert.deepEqual(results(surface,"excalidraw"),["drawingTheme"]);
-    assert.deepEqual(results(surface,"可编程控件"),["programming"]);
+    assert.deepEqual(results(surface,"原型设计"),["programming"]);
     assert.deepEqual(results(surface,"工具栏"),["dockStyle","dock"]);
     for(const term of ["旧版","经典图文","纯图标","classic"])assert.deepEqual(results(surface,term),["dockStyle"]);
     assert.deepEqual(results(surface,"自定义界面"),surface==="windows"||surface==="offline"?["dock"]:[]);

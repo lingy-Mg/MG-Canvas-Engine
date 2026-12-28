@@ -10,6 +10,8 @@ import {drawingThemes} from "../renderers/drawing-theme.ts";
 import {styleNames} from "../features/creation-styles.ts";
 import {noteColors} from "../features/calendar-notes.ts";
 import {inkColors} from "../features/ink-palette.ts";
+import {prototypeShapes} from "../features/prototype-catalog.ts";
+import {wireframes} from "../features/wireframes.ts";
 import {families} from "../features/component-catalog.ts";
 import {componentIcons,feedbackLabels,library} from "../features/component-library.ts";
 import {layoutsFor} from "../features/component-variants.ts";
@@ -19,6 +21,7 @@ import {layoutsFor} from "../features/component-variants.ts";
 function optionDictionary(controls){
   const names=controls?[
     "常用","单行输入","点击现有元素",...Object.values(componentIcons),...Object.values(feedbackLabels),
+    ...[...wireframes,...prototypeShapes].flatMap(entry=>[entry.label,entry.category]),
     ...families.flatMap(f=>[f.label,...f.modes.map(m=>m.name)]),
     ...library.flatMap(({label,category,kind,variant})=>[label,category,...Object.values(layoutsFor(kind,variant))]),
   ]:[

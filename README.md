@@ -6,7 +6,7 @@
 
 Windows 版可以从[设置里的「自定义界面」](docs/Editing.md#windows-自定义界面)调整按钮、菜单和面板。把常用命令拖到画布四角，或把工具栏移到顶部。应用后，本机打开的工作台窗口一起切换。
 
-试用[通用组件库与画板编程](docs/Programming.md)。点「组件」打开素材库或可编程控件。Windows 版默认在左侧打开，点 × 收起。单张图片、脑图也能右键存为组件。可在「设置 → 创作与输入」关闭编程功能。开启后按 F4 编辑 JavaScript、TypeScript 和对象变量。用[双台计价器](docs/fixtures/Counter-10.mgcanvas)测试复制和解组，在[晨星 10](docs/fixtures/Dawn-10.mgcanvas)里试播分离与回收。请用当前源码构建的工作台打开。旧式应用见[组件工作台](docs/Component-Studio.md)。
+试用[通用组件库与画板编程](docs/Programming.md)。专业模式下点「组件」打开素材库或[原型设计](docs/Programming.md#原型设计)。可拖入浏览器和手机外框、图形及交互控件，也可点选「任意多边形」逐点绘制。Windows 版默认在左侧打开，点 × 收起。单张图片、脑图也能右键存为组件。可在「设置 → 创作与输入」关闭「原型设计」。开启后按 F4 编辑 JavaScript、TypeScript 和对象变量。用[双台计价器](docs/fixtures/Counter-10.mgcanvas)测试复制和解组，在[晨星 10](docs/fixtures/Dawn-10.mgcanvas)里试播分离与回收。请用当前源码构建的工作台打开。旧式应用见[组件工作台](docs/Component-Studio.md)。
 
 # ![图个明白 · Map It Out](docs/images/map-it-out.png)
 
@@ -18,7 +18,7 @@ Windows、网页版和安卓平板共用工作台。默认打开**轻量模式**
 
 两种模式共用同一个 `.mgcanvas` 工程。收到带表格、甘特图、日历或控件的画板，可以直接打开、查看、加便签并保存。创建这些内容时切换到专业模式，原有工具、快捷键和个人布局都在。下面涉及高级工具的操作以专业模式为例。详见[工作台模式](docs/Editing.md#工作台模式)。
 
-点底部「组件」放置[按钮、输入框、下拉框等](docs/Interaction-Guide.md)，在画布上直接操作，选中后在右侧编辑。打开[版本发布示例](docs/fixtures/Interaction-Table.mgcanvas?raw=true)可试用表格、脑图和甘特图双向同步。从「组件 → 可编程控件 → … → 表格绑定」按记录生成节点。[展览排班示例](docs/fixtures/Interaction-Launch.mgcanvas?raw=true)包含表单、甘特窗口和自动脚本。普通规则随画板生效，自动脚本需单独授权。扩展脚本与表格映射使用 v10，请保留旧工程副本。详见[画板脚本使用手册](docs/Scripting.md)。
+点底部「组件」放置[按钮、输入框、下拉框等](docs/Interaction-Guide.md)，在画布上直接操作，选中后在右侧编辑。打开[版本发布示例](docs/fixtures/Interaction-Table.mgcanvas?raw=true)可试用表格、脑图和甘特图双向同步。从「组件 → 原型设计 → … → 表格绑定」按记录生成节点。[展览排班示例](docs/fixtures/Interaction-Launch.mgcanvas?raw=true)包含表单、甘特窗口和自动脚本。普通规则随画板生效，自动脚本需单独授权。扩展脚本与表格映射使用 v10，请保留旧工程副本。详见[画板脚本使用手册](docs/Scripting.md)。
 
 试试[极光 08 · 冰湾发射与分段回收](docs/fixtures/Polaris-08.mgcanvas)。选择「手动回收」，点「启动发射」，把顶部时间轴拖到第 38 秒后点「开伞」。选中发射按钮按 F2，打开「开发工作台 → 调试」，可以拖动挂点或一次预览多个时刻。[操作与复用](docs/Interaction-Guide.md#试用画板应用) · [用实时 WebMCP 从空板生成并检查画面](scripts/aurora-demo/README.md#极光-08)
 

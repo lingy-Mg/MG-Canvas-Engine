@@ -601,8 +601,11 @@ export class CanvasView {
       c.setTransform(r,0,0,r,0,0);c.strokeStyle=palette.accent;c.lineWidth=1.6;c.setLineDash([]);
       if(vector.drawing){
         c.beginPath();c.moveTo(first.x,first.y);for(const p of points.slice(1))c.lineTo(p.x,p.y);c.stroke();
-        if(vector.hover){const end=worldToScreen(vector.hover,camera);
-          c.setLineDash([4,3]);c.beginPath();c.moveTo(last.x,last.y);c.lineTo(end.x,end.y);c.stroke();c.setLineDash([]);
+        if(vector.hover||vector.polygon&&points.length>=3){
+          c.setLineDash([4,3]);c.beginPath();c.moveTo(last.x,last.y);
+          if(vector.hover){const end=worldToScreen(vector.hover,camera);c.lineTo(end.x,end.y);}
+          if(vector.polygon&&points.length>=(vector.hover?2:3))c.lineTo(first.x,first.y);
+          c.stroke();c.setLineDash([]);
         }
       }
       if(vector.selected){

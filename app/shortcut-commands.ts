@@ -22,13 +22,15 @@ export function shortcutCommands(platform:ShortcutPlatform){
   }
   add(tr("工具"),[
     ["tool-select",tr("选择"),"V"],["tool-hand",tr("平移"),"H"],["tool-multi",tr("多选")],["tool-shapes",tr("图形工具")],
-    ["shape-rectangle",tr("矩形")],["shape-circle",tr("圆形")],["shape-triangle",tr("三角形")],["shape-capsule",tr("胶囊")],
-    ["shape-solid",tr("直线")],["shape-dashed",tr("虚线")],["shape-outline",tr("虚线边框")],
     ["shape-process",tr("矩形 · 流程"),"R"],["shape-decision",tr("菱形 · 判断")],
     ["shape-line",tr("自由直线"),"L"],["shape-arrow",tr("箭头")],["tool-connect",tr("连接"),"C"],["tool-mind",tr("脑图"),"M"],
     ["tool-document",tr("Markdown 文档")],["tool-sticky",tr("便签"),"T"],["tool-text",tr("无底色便签（文字）")],["tool-table",tr("表格")],["tool-gantt",tr("甘特图")],["tool-todo",tr("待办清单")],["tool-calculator",tr("计算卡片")],["tool-timer",tr("计时器")],
     ["tool-section",tr("区域框")],["tool-path",tr("路径")],["tool-ink",tr("手写"),"P"],["tool-image",tr("导入图片")],
     ["tool-element-notes",tr("所选元素的备注"),undefined,board|outline],
+  ],tools);
+  add(tr("原型设计"),[
+    ["shape-rectangle",tr("矩形")],["shape-circle",tr("圆形")],["shape-triangle",tr("三角形")],["shape-capsule",tr("胶囊")],
+    ["shape-solid",tr("直线")],["shape-dashed",tr("虚线")],["shape-outline",tr("虚线边框")],
   ],tools);
   add(tr("编辑"),[
     ["undo",tr("撤销"),"Ctrl+Z",all],["redo",tr("重做"),"Ctrl+Y Ctrl+Shift+Z",all],

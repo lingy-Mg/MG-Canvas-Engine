@@ -8,6 +8,7 @@ import { DEFAULT_FLOW_ROUTE,addWaypoint, anchoredFlowPath, connectDroppedNode, c
 import {hasShapePorts,pickPort,portSearchArea,portSurfaces,resolveFlowEndpoint,shapePorts,surfacePorts} from "./flow-ports.ts";
 import type {Port,TopicRows} from "./flow-ports.ts";
 import {placementBox,placementDragged} from "./placement.ts";
+import {insertPrototype,prototypeLineStyle,type PrototypeShape} from "./prototype-shapes.ts";
 import {isBasicShape,placementStyle,wirePaint} from "./flow.ts";
 import {directionalTarget,endpointTarget} from "./flow-target.ts";
 import {dependentLines,objectTarget} from "./object-snap.ts";
@@ -62,15 +63,19 @@ function shapeOutline(box:Pick<Box,"at"|"width"|"height">,preset:Preset):Point[]
 export class FlowInput {
   mode:Preset|"connect"|undefined;
   private basicLine?:ShapeObject["linePattern"];
-  private lastPlacement?:readonly Id[];
+  prototypeShape?:PrototypeShape;
   private pattern?:ShapeObject["linePattern"];
   get paletteTool(){return this.basicLine??this.shapeTool;}
-  get paletteOpen(){return !!this.paletteTool||this.lastPlacement===this.editor.selectedIds;}
+  get paletteOpen(){return !this.prototypeShape&&(this.mode==="process"||this.mode==="decision");}
   get outlinePattern(){
-    return this.pattern??(this.shapeTool&&placementStyle(this.shapeTool,this.editor.creationStyles).linePattern)??"solid";
+    if(this.prototypeShape)return this.prototypeShape.paint==="dash"?"dashed":"solid";
+    return (isBasicShape(this.shapeTool)?this.pattern:undefined)??(this.shapeTool&&placementStyle(this.shapeTool,this.editor.creationStyles).linePattern)??"solid";
   }
   togglePattern(){
-    if(!this.working)this.pattern=this.outlinePattern==="solid"?"dashed":"solid";
+    if(this.working)return;
+    const dashed=this.outlinePattern==="solid";
+    if(this.prototypeShape&&!this.basicLine)this.prototypeShape={...this.prototypeShape,paint:dashed?"dash":undefined};
+    else this.pattern=dashed?"dashed":"solid";
   }
   private settings=defaults;
   get options(){return this.settings;}
@@ -97,13 +102,13 @@ export class FlowInput {
   constructor(editor:EditorSession,hit:ObjectQuery,candidates?:PortCandidates,topicRows?:TopicRows){
     this.editor=editor;this.hit=hit;this.candidates=candidates;this.topicRows=topicRows;
   }
-  setMode(mode?:FlowMode){
+  setMode(mode?:FlowMode,prototypeShape?:PrototypeShape){
     this.cancel();
-    this.lastPlacement=undefined;
+    this.prototypeShape=prototypeShape;
     this.basicLine=mode==="solid"||mode==="dashed"?mode:undefined;
     if(mode==="solid"||mode==="dashed"){
       this.mode="connect";
-      this.settings={...defaults,snap:false,routing:"straight",arrow:"none",linePattern:mode};
+      this.settings={...defaults,snap:false,routing:"straight",arrow:prototypeShape?.arrow??"none",linePattern:prototypeShape?.pattern??mode};
       return;
     }
     const shortcut=mode==="arrow"||mode==="line";
@@ -118,6 +123,7 @@ export class FlowInput {
   }
   private startLine(from:Endpoint):Extract<Action,{kind:"new"}>{
     const {routing,arrow,arrowhead,linePattern}=this.mode==="connect"?this.settings:this.connectionDefaults();
+    if(this.prototypeShape&&this.basicLine)return {kind:"new",from,style:prototypeLineStyle(this.prototypeShape,this.editor.creationStyles),generation:this.editor.generation};
     const saved=this.editor.creationStyles.connector;
     const base:Omit<NewLineStyle,"routing"|"arrow">=saved??(arrow==="none"?{stroke:this.basicLine?wirePaint.stroke:"#617797"}:{stroke:connectorOrange,strokeWidth:2.5});
     const {linePattern:_pattern,arrowhead:_head,...paint}=base;
@@ -136,7 +142,7 @@ export class FlowInput {
   cancel(clearMode=false){
     this.pointer=undefined;this.pending=undefined;this.released=undefined;this.focusedPin=undefined;this.screen=undefined;
     this.hovered=undefined;this.touch=this.pen=this.overGrip=false;
-    if(clearMode){this.mode=undefined;this.basicLine=undefined;this.lastPlacement=undefined;}
+    if(clearMode){this.mode=undefined;this.basicLine=undefined;this.prototypeShape=undefined;}
   }
   clearHover(){if(!this.pointer){this.screen=undefined;this.hovered=undefined;}}
   get drop():ConnectionDrop|undefined{
@@ -356,10 +362,10 @@ export class FlowInput {
     if(action.generation!==this.editor.generation){this.cancel(true);return true;}
     if(action.kind==="shape"){
       const dragged=pointer.dragged||placementDragged(start,screen);
-      const bounds=placementBox(action.preset,screen,this.editor.camera,dragged?start:undefined,this.editor.activeGrid);
-      const placed=createFlowNode(this.editor,action.preset,world,{...bounds,rotation:0},this.pattern);
+      const bounds=placementBox(action.preset,screen,this.editor.camera,dragged?start:undefined,this.editor.activeGrid,this.prototypeShape);
+      if(this.prototypeShape)insertPrototype(this.editor,this.prototypeShape,bounds);
+      else createFlowNode(this.editor,action.preset,world,{...bounds,rotation:0},isBasicShape(action.preset)?this.pattern:undefined);
       this.setMode();
-      if(placed&&isBasicShape(action.preset))this.lastPlacement=this.editor.selectedIds;
       return true;
     }
     if(action.kind==="waypoint"){
@@ -379,10 +385,7 @@ export class FlowInput {
     }
     else{
       const placed=connectFlow(this.editor,action.from,target.end,action.style,target.autoTarget);
-      if(placed&&this.basicLine){
-        this.setMode();
-        this.lastPlacement=this.editor.selectedIds;
-      }
+      if(placed&&this.basicLine)this.setMode();
       this.clearHover();
     }
     return true;

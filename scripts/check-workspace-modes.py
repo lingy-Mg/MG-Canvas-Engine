@@ -340,7 +340,7 @@ def check_switch(page, desktop):
     if desktop:
         settings.locator("[data-settings-page=project]").click()
         expect(settings.locator("[data-setting=prewarm]")).to_be_visible()
-    settings.get_by_role("searchbox").fill("可编程控件")
+    settings.get_by_role("searchbox").fill("原型设计")
     expect(settings.locator("[data-setting=programming]")).to_be_visible()
     page.keyboard.press("Escape")
     expect(nav).to_have_count(len(sections))

@@ -6,6 +6,8 @@ import {DEFAULT_SECTION_TITLE} from "../core/section.ts";
 import {gridPoint,screenToWorld,worldToScreen} from "../core/geometry.ts";
 import type {Camera,Point} from "../core/geometry.ts";
 import {cardPadding,defaultMarkdownFill,defaultStickyFill,initialCardFontSizes,initialPlainStickyBox,initialStickyBox} from "../features/card-content.ts";
+import {prototypeGlyph} from "./prototype-glyph.ts";
+import {prototypeRadius,type PrototypeShape} from "../features/prototype-shapes.ts";
 import {flowPresets,isFlowPreset,placementStyle} from "../features/flow.ts";
 import {nibScale,type InkBrush} from "../features/ink.ts";
 import type {CreationStyles} from "../features/creation-styles.ts";
@@ -70,6 +72,8 @@ export class PlacementPreview{
     this.colors();
   }
   private tool?:PreviewTool;
+  private prototypeShape?:PrototypeShape;
+  private outline?:SVGSVGElement;
   private brush?:InkBrush;
   private mindRoot?:ReturnType<typeof measureMindRoot>;
   private example?:{map:MindMap;box:ReturnType<typeof previewExample>};
@@ -160,13 +164,17 @@ export class PlacementPreview{
     else delete this.frame.dataset.outline;
   }
   get stickyTool(){return this.color==="transparent"?"text":"sticky";}
-  arm(tool?:PreviewTool,brush?:InkBrush){
-    if(tool===this.tool&&brush?.color===this.brush?.color&&brush?.baseWidth===this.brush?.baseWidth&&brush?.brushVersion===this.brush?.brushVersion)return;
+  arm(tool?:PreviewTool,brush?:InkBrush,entry?:PrototypeShape){
+    if(tool===this.tool&&entry===this.prototypeShape&&brush?.color===this.brush?.color&&brush?.baseWidth===this.brush?.baseWidth&&brush?.brushVersion===this.brush?.brushVersion)return;
     if(this.tool==="mind"&&tool!=="mind")this.setMindMap();
     this.tool=tool;this.brush=brush;this.dimensions=undefined;
     this.ui.patch("sticky-palette",{hidden:tool!=="sticky"});
     const frame=this.frame;
     frame.hidden=true;
+    this.prototypeShape=entry;
+    this.outline?.remove();
+    this.outline=entry?prototypeGlyph(entry,true):undefined;
+    if(this.outline)frame.append(this.outline);
     if(!tool)return;
     frame.dataset.kind=tool;
     delete frame.dataset.hint;
@@ -182,6 +190,12 @@ export class PlacementPreview{
     const style=this.frame.style,px=(n:number)=>n*zoom+"px";
     style.width=px(width);style.height=px(height);
     const content=tool==="mind"&&this.mindRoot?this.mindRoot:frameContent(tool,this.styles,this.color==="transparent");
+    if(this.prototypeShape){
+      const r=prototypeRadius(this.prototypeShape,width,height),rect=this.outline?.querySelector("rect");
+      rect?.setAttribute("rx",String(100*r/width));
+      rect?.setAttribute("ry",String(100*r/height));
+      return;
+    }
     if(content.label)this.frame.dataset.hint=content.label;
     const radius=tool==="circle"||tool==="capsule"?Math.min(width,height)/2:Math.min(width/2,height/2,content.radius);
     style.borderRadius=px(radius);
@@ -216,7 +230,7 @@ export class PlacementPreview{
       }else this.size(tool,width,height,camera.zoom);
       ({x,y}=worldToScreen({x:origin.x+at.x,y:origin.y+at.y},camera));
     }else{
-      const box=placementBox(tool==="sticky"?this.stickyTool:tool,point,camera,gesture?.dragged?gesture.start:undefined,grid);
+      const box=placementBox(tool==="sticky"?this.stickyTool:tool,point,camera,gesture?.dragged?gesture.start:undefined,grid,this.prototypeShape);
       this.size(tool,box.width,box.height,camera.zoom);
       ({x,y}=worldToScreen(box.at,camera));
     }

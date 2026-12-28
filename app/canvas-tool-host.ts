@@ -302,7 +302,7 @@ export function createCanvasTools(h:Hooks):CanvasTools{
             if(!h.display)reject("UNSUPPORTED","No live canvas surface");
             const {baseRevision,region,...sheet}=args;
             if(Object.keys(sheet).some(key=>key!=="maxEdge")){
-              if(!h.editor.programmingEnabled)reject("UNSUPPORTED","已关闭可编程控件，不能执行动画程序");
+              if(!h.editor.programmingEnabled)reject("UNSUPPORTED","已关闭「原型设计」，不能执行动画程序");
               if(region!==undefined)reject("INVALID","多帧预演请用 world 指定画板范围，不能混用视口 region");
               const editor=h.editor,doc=editor.doc,stamp=state(live),vault=h.vault();
               const guard=()=>{

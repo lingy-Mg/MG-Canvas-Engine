@@ -217,7 +217,7 @@ def check(browser, url):
             page.locator("#undo").click()
             assert status()["board"]["objectCount"] == count
         page.locator("#tool-interactions").click()
-        drawer.get_by_role("button",name="可编程控件").click()
+        drawer.get_by_role("button",name="原型设计").click()
         drawer.get_by_role("button",name="切换到底部横条").click()
         shelf.get_by_role("button",name="关闭",exact=True).click()
         selection_dialog("gift")

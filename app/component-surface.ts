@@ -7,6 +7,10 @@ import type {Reference} from "../core/interactions.ts";
 import {allocateId} from "../core/id.ts";
 import {fromLibrary,type LibraryItem} from "../features/component-library.ts";
 import {webSize} from "../features/web-component.ts";
+import {prototypeShapes,prototypeCategories} from "../features/prototype-catalog.ts";
+import {insertPrototype,type PrototypeShape} from "../features/prototype-shapes.ts";
+import {placementBox} from "../features/placement.ts";
+import {prototypeGlyph} from "./prototype-glyph.ts";
 import {insertWireframe,wireframes,type Wireframe} from "../features/wireframes.ts";
 import {isTodo} from "../features/todo.ts";
 import {families,matchFamily,componentName,type Family} from "../features/component-catalog.ts";
@@ -46,7 +50,7 @@ export function componentSurface(host:Host,actions:ComponentActions){
   shelf.setAttribute("role","toolbar");shelf.setAttribute("aria-label",tr("插入组件"));
   canvas.after(layer);
   view.append(ghost,message);ghost.hidden=message.hidden=true;
-  type Entry=LibraryItem|Wireframe|{kind:"web";category:"展示";label:"Web 组件"};
+  type Entry=LibraryItem|Wireframe|PrototypeShape|{kind:"web";category:"展示";label:"Web 组件"};
   let pending:Entry|undefined,previewItem:{width:number;height:number}|undefined;
   const enabled=e.programmingEnabled,canAuthor=()=>host.workspaceMode.read()==="pro";
   const active=(id:string)=>enabled&&isComponent(e.doc.objects[id]);
@@ -81,7 +85,7 @@ export function componentSurface(host:Host,actions:ComponentActions){
     delete view.dataset.componentPick;
     ghost.hidden=message.hidden=true;
     layer.inert=!host.ready();
-    for(const b of view.querySelectorAll('.mc-strip button[aria-pressed="true"],.mc-control-entry[aria-pressed="true"]'))b.setAttribute("aria-pressed","false");
+    for(const b of view.querySelectorAll('.mc-strip button[aria-pressed="true"],.mc-control-entry[aria-pressed="true"],.mc-prototype[aria-pressed="true"]'))b.setAttribute("aria-pressed","false");
   }
   const unsubscribeMode=host.workspaceMode.subscribe(()=>{if(!canAuthor()){cancel();panel.hide();}});
   signal.addEventListener("abort",unsubscribeMode,{once:true});
@@ -89,16 +93,25 @@ export function componentSurface(host:Host,actions:ComponentActions){
     cancel();more.open=false;dismissShelf(host);
   }
   function toggle(){openComponents(host);}
-  function arm(entry:Entry,b:HTMLElement){
+  function arm(entry:Entry,b:HTMLElement,drag=false){
     if(!canAuthor())return;
     cancel();host.prepareComponentDrag?.();
     // Keep a covered inspector mounted so a new drag does not shift the shared tabs.
     if(host.componentDock.desktop?.visible("properties")!==false)panel.hide();
+    if(entry.kind==="prototype"&&!drag){
+      hideShelf();
+      host.drawPrototype?.(entry);
+      return;
+    }
     pending=entry;view.dataset.componentPick=entry.kind;
-    previewItem=entry.kind==="web"?webSize:entry.kind==="frame"?entry:fromLibrary(entry,"preview",{x:0,y:0});
+    previewItem=entry.kind==="web"?webSize:entry.kind==="frame"||entry.kind==="prototype"?entry:fromLibrary(entry,"preview",{x:0,y:0});
     b.setAttribute("aria-pressed","true");
     layer.inert=true;if(shelf.contains(b))tip(tr("在画布上放置")+b.title);
-    ghost.textContent=b.title;
+    ghost.classList.toggle("mc-shape-ghost",entry.kind==="prototype");
+    if(entry.kind==="prototype"&&entry.mode==="polygon"){
+      previewItem={width:8,height:8};
+      ghost.replaceChildren(el("span","","mc-first-vertex"));
+    }else ghost.replaceChildren(entry.kind==="prototype"?prototypeGlyph(entry):b.title);
   }
   const local=(event:PointerEvent)=>{
     const box=canvas.getBoundingClientRect();
@@ -109,13 +122,27 @@ export function componentSurface(host:Host,actions:ComponentActions){
     if(!pending)return;
     const {width:w,height:h}=previewItem!,z=e.camera.zoom;
     ghost.hidden=!inside(p);
-    Object.assign(ghost.style,{width:w+"px",height:h+"px",transform:"translate("+(p.x-w*z/2)+"px,"+(p.y-h*z/2)+"px) scale("+z+")"});
+    const shape=pending.kind==="prototype"?pending:undefined,vertex=shape?.mode==="polygon";
+    const scale=vertex?1:z;
+    const origin=shape&&!vertex?worldToScreen(placementBox("rectangle",p,e.camera,undefined,e.activeGrid,shape).at,e.camera):
+      {x:p.x-w*scale/2,y:p.y-h*scale/2};
+    Object.assign(ghost.style,{width:w+"px",height:h+"px",transform:"translate("+origin.x+"px,"+origin.y+"px) scale("+scale+")"});
   }
   function place(p:Point){
     if(!pending||!inside(p))return;
     if(!host.ready()){cancel();return;}
     const {width:w,height:h}=previewItem!,pos=screenToWorld(p,e.camera);
     const at={x:Math.round(pos.x-w/2),y:Math.round(pos.y-h/2)};
+    if(pending.kind==="prototype"){
+      const entry=pending;
+      hideShelf();
+      if(entry.mode==="polygon")host.drawPrototype?.(entry,pos);
+      else{
+        const box=placementBox("rectangle",p,e.camera,undefined,e.activeGrid,entry);
+        if(!insertPrototype(e,entry,box))host.notify(tr("未能放置组件"),true);
+      }
+      canvas.focus({preventScroll:true});return;
+    }
     if(pending.kind==="web"){
       hideShelf();host.placeWeb?.(at);canvas.focus({preventScroll:true});return;
     }
@@ -136,14 +163,14 @@ export function componentSurface(host:Host,actions:ComponentActions){
     }else host.notify(tr("未能放置组件"),true);
   }
   const bar=el("div","","mc-filters"),tabs=el("div","","mc-families");
-  const search=input("","search",tr("搜索组件或属性")),counter=el("span","","mc-found");
-  search.setAttribute("aria-label",tr("搜索组件或属性"));
+  const search=input("","search",tr("搜索图形、控件或属性")),counter=el("span","","mc-found");
+  search.setAttribute("aria-label",tr("搜索图形、控件或属性"));
   counter.setAttribute("role","status");
   type Card={family:{entry:Entry;label:string;common:boolean};entry:Entry;button:HTMLButtonElement;hint:HTMLElement;
     find:(needle:string)=>Entry|undefined};
   const cards:Card[]=[];
   let currentCategory="常用";
-  const empty=el("span",tr("未找到组件，试试“下拉”或“评分”"),"mc-none");
+  const empty=el("span",tr("没有匹配的图形或控件"),"mc-none");
   function filter(group:string,query=""){
     if(pending)cancel();
     if(!query)search.value="";
@@ -167,7 +194,7 @@ export function componentSurface(host:Host,actions:ComponentActions){
     counter.textContent=count+tr(" 项");empty.hidden=!!count;strip.scrollLeft=0;
     updateArrows();
   }
-  for(const family of ["常用","原型外框","输入","选择","日期时间","数值","操作","导航","展示"]){
+  for(const family of ["常用","原型外框",...prototypeCategories,"输入","选择","日期时间","数值","操作","导航","展示"]){
     const tab=btn(optionLabel(family),()=>filter(family));
     tab.dataset.category=family;tabs.append(tab);
   }
@@ -189,6 +216,15 @@ export function componentSurface(host:Host,actions:ComponentActions){
       cards.push({family:{entry,label:entry.label,common:false},entry,button,hint,
         find:q=>[entry.label,entry.category,entry.keywords,optionLabel(entry.label),"wireframe"].some(s=>s.toLowerCase().includes(q))?entry:undefined});
       strip.append(button);enableDrag(button,()=>arm(entry,button));
+    }
+    for(const entry of prototypeShapes){
+      const button=btn("",()=>arm(entry,button)),hint=el("small");
+      button.dataset.prototype=entry.label;
+      button.append(prototypeGlyph(entry),el("span",optionLabel(entry.label)),hint);
+      cards.push({family:{entry,label:entry.label,common:false},entry,button,hint,
+        find:q=>[entry.label,entry.category,entry.keywords,optionLabel(entry.label),optionLabel(entry.category),"图形 shapes 原型 prototype"]
+          .some(s=>s.toLowerCase().includes(q))?entry:undefined});
+      strip.append(button);enableDrag(button,()=>arm(entry,button,true));
     }
     for(const family of families){
       const {entry,label}=family,{kind:k,variant}=entry;
@@ -242,32 +278,45 @@ export function componentSurface(host:Host,actions:ComponentActions){
         drawer?.classList.remove("mc-dragging");drag=undefined;cancel();
       };
   }
-  // The quick strip and the sidebar share one entry per family and the
-  // same placement path. Style variants stay in the inspector.
+  // The quick strip and the sidebar share the same catalog and placement tools.
   if(enabled)host.browseControls=(container,scope)=>{
     if(!cards.length)buildStrip();
-    const find=input("","search",tr("搜索控件或属性"));
-    const field=panelSearch(find),hint=el("small",tr("将控件拖到画布"));
-    find.setAttribute("aria-label",tr("搜索控件或属性"));
-    const result=el("div","","mc-drawer-results"),none=el("p",tr("没有匹配的控件"),"mc-empty-catalog");
+    const find=input("","search",tr("搜索图形、控件或属性"));
+    const field=panelSearch(find),hint=el("small",tr("拖到画布放置，或点选图形开始绘制"));
+    find.setAttribute("aria-label",tr("搜索图形、控件或属性"));
+    const result=el("div","","mc-drawer-results"),none=el("p",tr("没有匹配的图形或控件"),"mc-empty-catalog");
+    const groups=el("div","","mc-prototype-filters");
+    let group="all";
+    const filters=[["all",()=>tr("全部")],["shapes",()=>tr("图形")],["controls",()=>tr("交互控件")]] as const;
+    for(const [id,label] of filters){
+      const tab=btn(label(),()=>{group=id;find.value="";filterLeft();});
+      tab.dataset.filter=id;groups.append(tab);
+    }
+    function tileLabel(label:string){
+      if(language()==="en")return optionLabel(label);
+      return label==="虚线圆角矩形"?"虚线圆角":label==="实心圆角矩形"?"实心圆角":label==="双向虚线箭头"?"双向虚线":label;
+    }
     const sections=new Map<string,HTMLElement>();
     const entries=cards.map(card=>{
-      const {family}=card;
+      const {family}=card,shape=family.entry.kind==="prototype";
+      const graphic=shape||family.entry.kind==="frame";
       let section=sections.get(family.entry.category);
       if(!section){
         section=el("section","","mc-control-category");
+        if(shape)section.classList.add("mc-prototype-grid");
         section.append(el("h3",optionLabel(family.entry.category)));
         sections.set(family.entry.category,section);result.append(section);
       }
       let entry=family.entry;
-      const begin=()=>arm(entry,b);
-      const b=el("div","","mc-control-entry");
-      b.append(card.button.querySelector("svg")!.cloneNode(true),el("span",optionLabel(family.label)));
+      const b=shape?btn("",()=>arm(entry,b),"mc-prototype"):el("div","","mc-control-entry");
+      if(shape)b.dataset.prototype=family.label;
+      if(shape)b.setAttribute("aria-label",optionLabel(family.label));
+      b.append(card.button.querySelector("svg")!.cloneNode(true),el("span",tileLabel(family.label)));
       b.dataset.family=family.label;b.title=optionLabel(family.label);
       b.setAttribute("aria-pressed","false");
-      section.append(b);enableDrag(b,begin,container.parentElement!);
+      section.append(b);enableDrag(b,()=>arm(entry,b,true),container.parentElement!);
       return (q:string)=>{
-        const match=q?card.find(q):family.entry;
+        const match=q?card.find(q):group==="all"||graphic===(group==="shapes")?family.entry:undefined;
         setHidden(b,!match);
         if(!match)return;
         entry=match;
@@ -279,6 +328,7 @@ export function componentSurface(host:Host,actions:ComponentActions){
     function filterLeft(){
       if(pending)cancel();
       const query=find.value.trim().toLowerCase(),matches=new Set<HTMLElement>();
+      for(const tab of groups.querySelectorAll("button"))tab.setAttribute("aria-pressed",String(!query&&tab.dataset.filter===group));
       for(const filter of entries){
         const section=filter(query);
         if(section)matches.add(section);
@@ -288,18 +338,27 @@ export function componentSurface(host:Host,actions:ComponentActions){
       result.scrollTop=0;
     };
     find.oninput=filterLeft;
+    find.onkeydown=event=>{
+      if(event.key==="Enter"&&find.value.trim()&&!event.isComposing&&event.keyCode!==229){
+        const first=result.querySelector<HTMLButtonElement>(".mc-prototype:not([hidden])");
+        if(first){event.preventDefault();first.click();}
+      }
+    };
     const refresh=subscribeLanguage(()=>{
-      find.placeholder=tr("搜索控件或属性");find.setAttribute("aria-label",find.placeholder);
-      hint.textContent=tr("将控件拖到画布");none.textContent=tr("没有匹配的控件");
+      find.placeholder=tr("搜索图形、控件或属性");find.setAttribute("aria-label",find.placeholder);
+      hint.textContent=tr("拖到画布放置，或点选图形开始绘制");none.textContent=tr("没有匹配的图形或控件");
+      filters.forEach(([,label],i)=>groups.children[i].textContent=label());
       for(const [key,section] of sections)section.querySelector("h3")!.textContent=optionLabel(key);
-      for(const entry of result.querySelectorAll<HTMLElement>(".mc-control-entry")){
-        entry.querySelector("span")!.textContent=optionLabel(entry.dataset.family!);
+      for(const entry of result.querySelectorAll<HTMLElement>("[data-family]")){
+        const label=entry.dataset.family!;
+        entry.querySelector("span")!.textContent=tileLabel(label);
+        if(entry.dataset.prototype)entry.setAttribute("aria-label",optionLabel(label));
       }
       if(!field.hidden)filterLeft();
     });
     scope.addEventListener("abort",refresh,{once:true});
     none.hidden=true;result.append(none);
-    container.append(field,result,hint,shelf);
+    container.append(field,groups,result,hint,shelf);
     filter("常用");
     scope.addEventListener("abort",()=>{
       cancel();more.open=false;more.remove();shelf.remove();
@@ -313,7 +372,7 @@ export function componentSurface(host:Host,actions:ComponentActions){
         search.value=find.value;
         filter(currentCategory,search.value);
       }
-      shelf.hidden=left;field.hidden=result.hidden=hint.hidden=!left;
+      shelf.hidden=left;field.hidden=groups.hidden=result.hidden=hint.hidden=!left;
     }};
   };
   const more=el("details","","mc-more"),menu=el("div");
@@ -347,8 +406,8 @@ export function componentSurface(host:Host,actions:ComponentActions){
   const stopLanguage=subscribeLanguage(()=>{
     layer.setAttribute("aria-label",tr("画布组件"));
     shelf.setAttribute("aria-label",tr("插入组件"));
-    search.placeholder=tr("搜索组件或属性");search.setAttribute("aria-label",search.placeholder);
-    empty.textContent=tr("未找到组件，试试“下拉”或“评分”");
+    search.placeholder=tr("搜索图形、控件或属性");search.setAttribute("aria-label",search.placeholder);
+    empty.textContent=tr("没有匹配的图形或控件");
     tools.title=tr("管理");tools.setAttribute("aria-label",tools.title);
     prev.setAttribute("aria-label",tr("前面的组件"));next.setAttribute("aria-label",tr("更多组件"));
     for(const tab of tabs.querySelectorAll("button"))tab.textContent=optionLabel(tab.dataset.category!);

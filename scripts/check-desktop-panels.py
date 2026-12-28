@@ -136,7 +136,7 @@ def run(browser, components, properties, hidden=False):
             expect(drawer).to_be_visible()
             expect(drawer.get_by_label("搜索素材")).to_have_value("侧栏按钮")
             expect(inspector).to_be_hidden()
-            drawer.get_by_role("button", name="可编程控件", exact=True).click()
+            drawer.get_by_role("button", name="原型设计", exact=True).click()
             expect(tabs.first).to_have_attribute("aria-selected", "true")
             tabs.first.press("ArrowRight")
             expect(drawer).to_be_hidden()

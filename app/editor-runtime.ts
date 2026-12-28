@@ -209,6 +209,7 @@ import { limitTextInput,TextOverlay } from "./text-editor.ts";
 import {layoutSelectedFlow} from "../features/flow-layout.ts";
 import {DownstreamAction} from "./downstream-action.ts";
 import { addDownstream } from "../features/flow-keyboard.ts";
+import type {PrototypeShape} from "../features/prototype-shapes.ts";
 import { FlowInput,shapeModes } from "../features/flow-input.ts";
 import type { ConnectionDrop, FlowMode } from "../features/flow-input.ts";
 import {isBasicShape,type DropNode} from "../features/flow.ts";
@@ -2241,7 +2242,7 @@ function updateChrome() {
   else if(textArmed)placement.arm(sectionArmed?"section":tableTool??cardArmed);
   else if(inkArmed&&!inkTools.eraser&&!inkTools.laser)placement.arm("ink",inkTools.brush());
   else if(paths.mode==="draw"&&!paths.points.length)placement.arm("path");
-  else placement.arm(flow.shapeTool??(flow.mode==="connect"&&!flow.working?"connector":undefined));
+  else placement.arm(flow.shapeTool??(flow.mode==="connect"&&!flow.working?"connector":undefined),undefined,flow.shapeTool?flow.prototypeShape:undefined);
   placement.setOutline(flow.shapeTool?flow.outlinePattern:undefined);
   syncEditingTarget();
   inspectorDraft?.syncMode?.();
@@ -2261,7 +2262,7 @@ function updateChrome() {
   setPressed("tool-path",drawing);
   ui.patch("path-tools",{hidden:!paths.mode||textOverlay.active});
   const finishCaption=editingAnchors?chromeText.finishEdit:chromeText.finishPath;
-  ui.patch("path-finish",{caption:finishCaption,shortcut:!paths.inserting,title:finishCaption,
+  ui.patch("path-finish",{hidden:paths.polygon,caption:finishCaption,shortcut:!paths.inserting,title:finishCaption,
     disabled:Boolean(paths.pointer)||drawing&&paths.points.length<2});
   ui.patch("path-segment-label",{hidden:!editingAnchors});
   ui.patch("path-convert",{hidden:!editingAnchors,disabled:Boolean(paths.pointer)||paths.inserting,caption:paths.curved?chromeText.toLine:chromeText.toCurve});
@@ -2270,7 +2271,7 @@ function updateChrome() {
     title:paths.canInsert?chromeText.toggleInsert:chromeText.pathFull});
   ui.patch("path-segment",{disabled:Boolean(paths.pointer),...(editingAnchors?{max:String(paths.segmentCount)}:{})});
   if(editingAnchors&&document.activeElement!==segmentPicker)segmentPicker.value=String(paths.segment+1);
-  ui.patch("path-close",{hidden:!drawing,disabled:Boolean(paths.pointer)||paths.points.length<3});
+  ui.patch("path-close",{hidden:!drawing,caption:paths.polygon?tr("完成多边形"):tr("闭合路径"),disabled:Boolean(paths.pointer)||paths.points.length<3});
   setPressed("tool-ink",inkArmed);setPressed("ink-finger",fingerInk);inkTools.sync(ink.erasing);
   ui.patch("ink-tools",{hidden:!inkArmed||textOverlay.active});
   const mindSelection=mindDockSelection();
@@ -2290,8 +2291,7 @@ function updateChrome() {
   ui.patch(lite()?"shape-stickers":"tool-stickers",{selected:!!stickers.armed,"aria-expanded":stickers.visible});
   ui.patch("tool-shapes",{selected:choosingShape,"aria-expanded":choosingShape});
   ui.patch("shape-palette",{hidden:!choosingShape});
-  for(const kind of shapeModes)setPressed("shape-"+kind,flow.paletteTool===kind);
-  setPressed("shape-outline",flow.outlinePattern==="dashed");
+  for(const kind of ["process","decision","line","arrow"])setPressed("shape-"+kind,choosingShape&&flow.paletteTool===kind);
   setPressed("tool-mind",mind.armed||!desktop&&mind.active);
   const focused=mind.selected,layoutRef=mind.armed?undefined:focused??gridOwner(),map=layoutRef&&getMap(editor,layoutRef.mapId);
   const topic=map&&focused?map.topics[focused.topicId]:undefined;
@@ -2334,6 +2334,7 @@ function updateChrome() {
     chromeText.noteLine+(shortcuts().apple?"⌘":"Ctrl")+chromeText.noteSave:
     multiSelect?chromeText.multiHint:hand||space?chromeText.pan:downstream.hint??(textOverlay.singleLine?tr("Enter 或点别处保存 · Esc 取消"):
     textOverlay.active?chromeText.finishText:
+    paths.polygon?tr("依次点击顶点，点击起点或按 Enter 闭合，Esc 取消"):
     drawing?(paths.points.length===MAX_PATH_VERTICES?chromeText.maxVertices:chromeText.drawPath+keyHint("path-finish",chromeText.finishPath)+chromeText.closePath+keyHint("path-cancel",chromeText.cancel)):
     paths.inserting?chromeText.insertHere+keyHint("path-finish",chromeText.midpoint)+keyHint("path-cancel",chromeText.cancel):
     editingAnchors?chromeText.editPath+keyHint("path-insert",chromeText.insertPoint):
@@ -3907,11 +3908,12 @@ function applyInkActions(actions:readonly InkAction[]){
   if(actions.length&&actions[0].kind!=="laser-motion")invalidate();
 }
 function refreshPath(){updateChrome();invalidate();}
-function beginPathMode(item?:VectorPath){
+function beginPathMode(item?:VectorPath,polygon?:{first?:Point}){
   if(reopening||textOverlay.active||editor.busy||ink.drawing||item&&(item!==editor.doc.objects[item.id]||editor.isLocked(item.id)))return;
   stickers.dismiss();
   setInkMode(false);exitMind();setFlowMode();armText(false);editor.setTool("select");editor.select(item?.id);
-  paths.start(item);setPanel(undefined);canvas.focus({preventScroll:true});refreshPath();
+  if(polygon)paths.startPolygon(polygon.first);else paths.start(item);
+  setPanel(undefined);canvas.focus({preventScroll:true});refreshPath();
 }
 function endPath(closed:boolean){
   if(paths.mode==="anchors"){if(!paths.pointer)paths.cancel();}
@@ -5013,6 +5015,12 @@ function openInteractions(palette=false,kind?:import("./interaction-ui.ts").Requ
       },
       animation:presentScriptedFrame,
       reserveDrawer,componentDock,prepareComponentDrag:activateSelectionTool,componentVault:()=>vault,placeWeb,web:webPages,
+      drawPrototype(entry,first){
+        if(lite()||!editor.programmingEnabled||lockControlsBusy()||textOverlay.active)return;
+        if(entry.mode==="polygon")beginPathMode(undefined,{first});
+        else setFlowMode(entry.mode,entry);
+        canvas.focus({preventScroll:true});
+      },
       componentBitmap:(image,owner)=>animations.frame(owner,image)??imageCache.get(image),
       covered:id=>interactionMask?.has(id)??false,
       async sampleFrames(args,signal){
@@ -6087,6 +6095,9 @@ listen(document,"keydown",event=>{
   }
   if(paths.mode&&onCanvas){
     if(action==="path-cancel"){event.preventDefault();if(!event.repeat)cancelPathStep();return;}
+    if(paths.polygon&&(action==="undo"||event.key==="Backspace")){
+      event.preventDefault();paths.undoPolygonPoint();refreshPath();return;
+    }
     if(action==="delete"&&paths.vertex!==undefined){
       event.preventDefault();if(!event.repeat&&paths.removeVertex())refreshPath();return;
     }
@@ -6448,17 +6459,20 @@ for(const id of ["tool-stickers","shape-stickers"])ui.on(id,"click",()=>{
   if(lockControlsBusy()||textOverlay.active)return;
   activateSelectionTool();stickers.show();
 });
+// Keep assigned shortcuts for the original six tools without putting them back on the flow palette.
 for(const mode of shapeModes)ui.on("shape-"+mode,"click",()=>{
+  if((isBasicShape(mode)||mode==="solid"||mode==="dashed")&&(lite()||!editor.programmingEnabled))return;
   setFlowMode(mode);canvas.focus({preventScroll:true});
 });
 ui.on("shape-outline","click",()=>{
+  if(lite()||!editor.programmingEnabled)return;
   flow.togglePattern();updateChrome();invalidate();canvas.focus({preventScroll:true});
 });
-function setFlowMode(mode?:FlowMode){
+function setFlowMode(mode?:FlowMode,prototypeShape?:PrototypeShape){
   if(mode)stickers.dismiss();else stickers.setArmed();
   paths.cancel();
   if(mode){setInkMode(false);exitMind();armText(false);}
-  flow.setMode(mode);
+  flow.setMode(mode,prototypeShape);
   if(mode){editor.cancel();editor.setTool("select");}
   updateChrome();invalidate();
 }
@@ -6534,6 +6548,7 @@ function attachComponents(change?:{added:readonly Id[];updated:readonly Id[]}){
 let componentLifetime=new AbortController();
 let programmingPreference=editor.programmingEnabled;
 function releaseComponents(){
+  if(paths.polygon||flow.prototypeShape||isBasicShape(flow.shapeTool)||flow.freeDrawing&&flow.paletteTool)setFlowMode();
   componentLifetime.abort();
   componentLifetime=new AbortController();
   readRuntime=undefined;componentInspector=undefined;panelUI?.control();
@@ -9933,7 +9948,7 @@ async function requestDesktopClose(fromTray=false,locking=false){
     if(textOverlay.active){savedHint=tr("请先完成正在输入的文字。");return;}
     applyInkActions(ink.interrupt(true));
     flow.cancel();mind.cancelPointer();editor.resetPointers();
-    if(paths.mode==="draw"&&!paths.pointer&&paths.points.length>=2)endPath(false);else paths.cancel();
+    if(paths.mode==="draw"&&!paths.pointer&&paths.points.length>=(paths.polygon?3:2))endPath(false);else paths.cancel();
     desktopSettings.close();workspace.inert=true;
     if(locking)workspace.classList.add("securing-board");
     const askSlow=(signal:AbortSignal)=>chooseDialog(required<HTMLDialogElement>("desktop-close-wait"),abortOnEither(signal,lifetime.signal));

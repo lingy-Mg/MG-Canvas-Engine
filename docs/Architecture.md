@@ -2,7 +2,7 @@
 
 [按现象定位源码与回归](AI-Development.md#按现象定位) · [工程版本速查](Project-Format.md#先辨认版本) · [AI 工具调用路径](AI-Development.md#修改-ai-工具和技能)
 
-[控件与联动操作手册](Interaction-Guide.md) · [完整设计提案](Interactions.md) · [引擎与性能基线](Interaction-Engine.md) · [对象自动避让设计提案](Collision-Design.md) · [打印预览与矢量分页](Printing-Design.md) · [基础图形与低保真原型提案](Basic-Shapes-Design.md) · [原型外框](Programming.md#原型外框)
+[控件与联动操作手册](Interaction-Guide.md) · [完整设计提案](Interactions.md) · [引擎与性能基线](Interaction-Engine.md) · [对象自动避让设计提案](Collision-Design.md) · [打印预览与矢量分页](Printing-Design.md) · [原型设计与图形目录](Basic-Shapes-Design.md) · [原型外框](Programming.md#原型外框)
 
 双击 HTML 可打开装入对应工程的离线编辑器。原生工程可直接导入画板，修改卡片文字、移动节点和调整连线。
 
@@ -85,7 +85,7 @@ Windows 后台预热按主进程管理。[驻留状态](../src-tauri/src/workben
 
 ### 画板绘图风格
 
-在 [绘图风格目录](../renderers/drawing-theme.ts) 注册稳定的 `id`、显示名称和绘制策略。设置和预览直接读取该目录。文档只保存已有的 `theme` 字符串，单独切换时复用对象、布局和空间索引。工作区明暗与脑图配色分别处理。场景按对象标记 `drawing`，表格和编程控件（含甘特图）不参与换肤。新增类型需在场景明确指定适用的绘图类别。
+在 [绘图风格目录](../renderers/drawing-theme.ts) 注册稳定的 `id`、显示名称和绘制策略。设置和预览直接读取该目录。文档只保存已有的 `theme` 字符串，单独切换时复用对象、布局和空间索引。工作区明暗与脑图配色分别处理。场景按对象标记 `drawing`，表格和交互控件（含甘特图）不参与换肤。新增类型需在场景明确指定适用的绘图类别。
 
 可分别注册配色和笔触。场景保留脑图层级、分支和日历文字、网格、日程等用途。[配色器](../renderers/drawing-palette.ts) 在可见性筛选后按用途计算底色、边框、文字、路径和局部装饰。每个不可变图元仅弱引用缓存最近一次配色结果，Canvas 和 SVG 共享。默认和手绘直接使用原图元。新增配色时同步更新设置搜索词、翻译、CLI 说明及性能脚本的可选值。
 

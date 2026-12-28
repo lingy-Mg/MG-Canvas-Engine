@@ -128,7 +128,7 @@ export async function scriptHelpForTools(query:string){
 export function loadInteractionCommands(raw:unknown,programmingEnabled=true){
   if(!Array.isArray(raw)||!raw.some(x=>typeof x?.op==="string"&&Object.hasOwn(interactionFields,x.op)))return;
   const execute=raw.some(x=>x?.op==="previewAutomation"||x?.op==="runAutomation");
-  if(execute&&!programmingEnabled)reject("UNSUPPORTED","已关闭可编程控件，请在设置 → 创作与输入中开启");
+  if(execute&&!programmingEnabled)reject("UNSUPPORTED","已关闭「原型设计」，请在设置 → 创作与输入中开启");
   if(interactionCommands)return execute?interactionCommands.initJSEngine():undefined;
   return import("./interaction-commands.ts").then(async api=>{
     interactionCommands=api;
@@ -484,7 +484,7 @@ function prepare(editor: EditorSession, input: unknown,detachEdgesOnRemove:boole
       if(Object.hasOwn(interactionFields,name)&&!library&&!gantt||
           name==="create"&&isRecord(op.value)&&isRecord(op.value.interaction)&&op.value.interaction.kind!=="gantt"||
           name==="update"&&isRecord(op.fields)&&"interaction" in op.fields)
-        reject("UNSUPPORTED","已关闭可编程控件，请在设置 → 创作与输入中开启");
+        reject("UNSUPPORTED","已关闭「原型设计」，请在设置 → 创作与输入中开启");
     }
     if(["setVariables","setProgram","setJSModule","inspectAutomation","previewAutomation","runAutomation"].includes(name)){
       if(!interactionCommands)reject("INVALID","Interaction tools have not loaded");

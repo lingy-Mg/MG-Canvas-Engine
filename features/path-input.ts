@@ -8,7 +8,7 @@ import type {EditorSession} from "../session/editor.ts";
 import type {MovePreview} from "../session/transform.ts";
 import {commitPathEdit,finishPath,withPathVertex,withoutPathVertex,withPathControl,withSegmentKind,withInsertedVertex,interiorSplit} from "./vector-path.ts";
 
-export type PathDecor=Readonly<{points:readonly Point[];vertex?:number;hover?:Point;drawing:boolean;selected?:PathSegment;insertAt?:Point}>;
+export type PathDecor=Readonly<{points:readonly Point[];vertex?:number;hover?:Point;drawing:boolean;polygon?:boolean;selected?:PathSegment;insertAt?:Point}>;
 type Insertion=Readonly<{index:number;t:number;point:Point}>;
 type Press={id:number;type:string;camera:Camera;start:Point;current:Point;index?:number;control?:"out"|"in";site?:Insertion;dragged?:boolean};
 const distance=(a:Point,b:Point)=>Math.hypot(a.x-b.x,a.y-b.y);
@@ -30,6 +30,7 @@ export class PathInput {
   pointer?:Press;
   preview?:MovePreview;
   points:Point[]=[];
+  polygon=false;
   private hover?:Point;
   private source?:BoardDocument;
   private generation?:symbol;
@@ -122,7 +123,16 @@ export class PathInput {
         .reduce((count,o)=>count+(o.kind==="path"?o.vertices.length:0),0)<MAX_BOARD_PATH_VERTICES;
     }
   }
+  startPolygon(first?:Point){
+    this.start();
+    this.polygon=true;
+    if(first)this.points.push(gridPoint(first));
+  }
+  undoPolygonPoint(){
+    if(this.polygon&&!this.pointer)this.points.pop();
+  }
   cancel(){
+    this.polygon=false;
     this.mode=undefined;this.vertex=undefined;this.pointer=undefined;this.points=[];this.hover=undefined;
     this.segments=[];this.marker=undefined;this.inserting=false;this.canInsert=false;
     this.source=undefined;this.generation=undefined;this.item=undefined;this.candidate=undefined;this.preview=undefined;
@@ -147,7 +157,7 @@ export class PathInput {
       (this.item?this.editor.isLocked(this.item.id)||this.editor.selection!==this.item.id||this.editor.selectedIds.length!==1:this.editor.selectedIds.length>0)))this.cancel();
   }
   decor():PathDecor|undefined{
-    if(this.mode==="draw")return {points:this.points,hover:this.hover,drawing:true};
+    if(this.mode==="draw")return {points:this.points,hover:this.hover,drawing:true,...(this.polygon&&{polygon:true})};
     if(this.item){
       const value=this.candidate??this.item;
       return {points:worldVertices(value),vertex:this.vertex,drawing:false,selected:(this.candidate?pathSegments(value):this.segments)[this.segment],insertAt:this.marker?.point};
@@ -232,7 +242,7 @@ export class PathInput {
   }
   finish(closed:boolean):boolean{
     if(this.mode!=="draw"||this.pointer||!this.generation)return false;
-    const applied=finishPath(this.editor,this.generation,this.points,closed);
+    const applied=finishPath(this.editor,this.generation,this.points,closed||this.polygon);
     if(applied)this.cancel();
     return applied;
   }

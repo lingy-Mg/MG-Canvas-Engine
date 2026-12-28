@@ -81,7 +81,7 @@ def stickers(page):
 def catalog(page):
     page.locator("#tool-interactions").click()
     drawer = page.locator("#component-drawer")
-    field = drawer.get_by_role("searchbox", name="搜索控件或属性")
+    field = drawer.get_by_role("searchbox", name="搜索图形、控件或属性")
     entries = drawer.locator(".mc-control-entry:visible")
     expect(field).to_be_visible()
     families = entries.count()

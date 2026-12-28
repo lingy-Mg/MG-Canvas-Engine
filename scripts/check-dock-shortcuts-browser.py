@@ -137,7 +137,7 @@ def check(browser, preview, output, narrow=False, apple=False):
             expect(redo).to_have_accessible_name("重做")
         if narrow:
             p.locator("#toggle-creation").click()
-        for id in ("tool-table","tool-document","tool-path","tool-image","shape-triangle","shape-decision"):
+        for id in ("tool-table","tool-document","tool-path","tool-image","shape-decision"):
             assert p.locator("#"+id+" .dock-key").count()==0
         for key,id in [("h","tool-hand"),("v","tool-select"),("m","tool-mind"),("c","tool-connect"),("t","tool-sticky")]:
             press(key)
@@ -175,8 +175,7 @@ def check(browser, preview, output, narrow=False, apple=False):
         click_tool("tool-shapes")
         expect(p.locator("#shape-palette")).to_be_visible()
         if narrow:
-            walk_focus(p,"shape-palette",["shape-rectangle","shape-circle","shape-triangle","shape-capsule",
-                "shape-solid","shape-dashed","shape-process","shape-decision","shape-line","shape-arrow","shape-outline"])
+            walk_focus(p,"shape-palette",["shape-process","shape-decision","shape-line","shape-arrow"])
         for id in ("shape-process","shape-line"):
             item=p.locator("#"+id)
             item.scroll_into_view_if_needed()
@@ -339,41 +338,80 @@ def check_basic_shapes(browser, preview, output, lite):
                 .structuredContent.objects.map(item=>item.object)""")
 
         page.locator("#tool-shapes").click()
-        for i, (kind, start, end) in enumerate([
-            ("rectangle", (320, 190), (1040, 605)), ("circle", (510, 366), (390, 300)),
-            ("triangle", (624, 267), (734, 350)), ("capsule", (789, 282), (972, 337)),
-            ("solid", (395, 443), (958, 443)), ("dashed", (395, 525), (958, 525))]):
-            if kind == "triangle":
-                page.locator("#shape-outline").click()
-            page.locator("#shape-" + kind).click()
+        palette = page.locator("#shape-palette")
+        expect(palette).to_be_visible()
+        expect(palette.locator("#shape-process")).to_have_attribute("aria-pressed", "true")
+        for name in ("rectangle", "circle", "capsule", "triangle", "solid", "dashed", "outline"):
+            expect(palette.locator("#shape-"+name)).to_have_count(0)
+        page.screenshot(path=output/("flow-lite.png" if lite else "flow-pro.png"))
+        if lite:
+            page.set_viewport_size({"width": 360, "height": 720})
+            for kind in ("process", "decision", "stickers"):
+                expect(page.locator("#shape-"+kind)).to_be_in_viewport(ratio=1)
+            expect(page.locator("#tool-interactions")).to_be_hidden()
+            page.screenshot(path=output/"flow-narrow.png")
+            return
+        page.keyboard.press("Escape")
+        page.locator("#tool-interactions").click()
+        drawer = page.locator("#component-drawer")
+        expect(drawer.get_by_role("button",name="原型设计",exact=True)).to_have_attribute("aria-pressed", "true")
+        expect(drawer.locator(".mc-prototype")).to_have_count(48)
+        drawer.screenshot(path=output/"prototype-shapes.png")
+        drawer.get_by_role("button",name="交互控件",exact=True).click()
+        expect(drawer.locator(".mc-prototype:visible")).to_have_count(0)
+        expect(drawer.locator(".mc-control-entry:visible").first).to_be_visible()
+        drawer.get_by_role("button",name="图形",exact=True).click()
+        canvas = page.locator("#canvas")
+        for i, (name, start, end) in enumerate([
+            ("空心矩形", (350, 190), (1040, 605)), ("圆形", (510, 366), (390, 300)),
+            ("虚线三角形", (624, 267), (734, 350)), ("虚线胶囊", (789, 282), (972, 337)),
+            ("直线", (395, 443), (958, 443)), ("虚线", (395, 525), (958, 525))]):
+            drawer.locator(f'.mc-prototype[data-prototype="{name}"]').click()
             page.mouse.move(*start)
             page.mouse.down()
             page.mouse.move(*end, steps=6)
             page.mouse.up()
-            expect(page.locator("#shape-palette")).to_be_visible()
+            expect(palette).to_be_hidden()
             items = objects()
-            assert len(items) == i + 1, items
+            assert len(items) == i + 1, (name, items)
             item = items[-1]
-            assert (item.get("linePattern") == "dashed") == (kind in ("triangle", "capsule", "dashed"))
-            if kind == "rectangle":
-                for pattern, label in (("dashed", "虚线"), ("solid", "实线")):
-                    if lite:
-                        page.locator("button:visible:not(#shape-dashed)").filter(has_text=re.compile("^"+label+"$")).click()
-                    else:
-                        page.locator("input[name=outlinePattern][value="+pattern+"]").locator("..").click()
+            assert (item.get("linePattern") == "dashed") == name.startswith("虚线"), item
+            if name == "空心矩形":
+                for pattern in ("dashed", "solid"):
+                    page.locator("input[name=outlinePattern][value="+pattern+"]").locator("..").click()
                     assert objects()[-1].get("linePattern", "solid") == pattern
-            if kind == "circle":
+            if name == "圆形":
                 assert item["width"] == item["height"] == 2 * item["cornerRadius"]
+        search = drawer.get_by_role("searchbox")
+        search.fill("六边形")
+        expect(drawer.locator(".mc-prototype:visible")).to_have_count(1)
+        drawer.locator(".mc-prototype:visible").drag_to(canvas,target_position={"x":698,"y":665},steps=10)
+        assert objects()[-1]["closed"] and len(objects()[-1]["vertices"]) == 6
+        search.fill("任意多边形")
+        search.press("Enter")
+        expect(page.locator("#path-finish")).to_be_hidden()
+        expect(page.locator("#path-close")).to_have_text("完成多边形")
+        for pt in [(830,365),(925,388),(864,405),(830,423),(815,392)]:
+            page.mouse.click(*pt)
+        page.keyboard.press("Backspace")
+        page.keyboard.press("Enter")
+        assert len(objects()) == 8 and objects()[-1]["closed"] and len(objects()[-1]["vertices"]) == 4
+        canvas.press("Control+z")
+        assert len(objects()) == 7
+        canvas.press("Control+y")
+        assert len(objects()) == 8
+        drawer.locator(".mc-prototype:visible").drag_to(canvas,target_position={"x":560,"y":400},steps=8)
+        for pt in [(510,500),(595,510)]:
+            page.mouse.click(*pt)
+        page.locator("#path-close").click()
+        assert len(objects()) == 9 and len(objects()[-1]["vertices"]) == 3
+        canvas.press("Control+z")
+        drawer.locator(".mc-prototype:visible").click()
+        page.mouse.click(800,390)
         page.keyboard.press("Escape")
-        expect(page.locator("#shape-palette")).to_be_hidden()
-        page.mouse.click(290, 660)
-        page.screenshot(path=output/("basic-lite.png" if lite else "basic-pro.png"))
-        if lite:
-            page.set_viewport_size({"width": 360, "height": 720})
-            page.locator("#tool-shapes").click()
-            for kind in ("rectangle", "circle", "triangle", "capsule", "solid", "dashed"):
-                expect(page.locator("#shape-"+kind)).to_be_in_viewport(ratio=1)
-            page.screenshot(path=output/"basic-narrow.png")
+        assert len(objects()) == 8
+        search.fill("")
+        page.screenshot(path=output/"prototype-board.png")
 
 
 if __name__=="__main__":

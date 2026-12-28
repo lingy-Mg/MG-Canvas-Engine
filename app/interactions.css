@@ -471,6 +471,24 @@
 .mc-control-entry svg{color:var(--secondary)}
 .mc-control-entry:is(:hover,[aria-pressed=true]) svg{color:var(--accent-ink)}
 .mc-control-entry[aria-pressed=true]{background:var(--soft);color:var(--accent-ink)}
+.mc-prototype-filters{display:flex;gap:3px;margin:0 12px}
+#component-drawer .mc-prototype-filters button{flex:1;white-space:nowrap}
+#component-drawer .mc-prototype-filters button[aria-pressed=true]{color:var(--accent-ink);background:var(--soft);font-weight:600}
+#component-drawer .mc-prototype-grid{grid-template-columns:repeat(4,minmax(0,1fr));gap:2px}
+#component-drawer .mc-prototype-grid .mc-prototype{
+  flex-direction:column;min-width:0;min-height:57px;gap:4px;padding:4px 1px;color:var(--secondary);
+  font-size:11px;line-height:1.2;cursor:grab;touch-action:pan-y;user-select:none
+}
+#component-drawer .mc-prototype-grid .mc-prototype:is(:hover,:focus-visible,[aria-pressed=true]){color:var(--accent-ink);background:var(--soft)}
+#component-drawer .mc-prototype span{max-width:100%;text-wrap:balance;overflow-wrap:anywhere}
+#component-drawer .mc-prototype-grid .prototype-glyph,.mc-strip [data-prototype] .prototype-glyph{width:34px;height:24px;overflow:visible;stroke-width:1.5}
+.mc-ghost.mc-shape-ghost{background:none;border:0;opacity:.8;color:var(--focus)}
+.mc-first-vertex{width:9px;height:9px;border:2px solid currentColor;background:var(--surface)}
+.mc-ghost .prototype-glyph{width:100%;height:100%;overflow:visible;stroke:currentColor;stroke-width:2;stroke-linejoin:round}
+#component-shelf .mc-strip [data-prototype]{max-width:none}
+:lang(en) #component-drawer .mc-prototype-grid{grid-template-columns:repeat(3,minmax(0,1fr))}
+:lang(en) #component-drawer .mc-prototype-grid .mc-prototype{justify-content:flex-start}
+@media(pointer:coarse){#component-drawer .mc-prototype-filters button{min-height:36px}}
 @media(max-width:720px){
   #component-drawer{left:8px;top:8px;width:min(288px,calc(100% - 24px));max-height:min(64%,calc(100% - var(--dock-height,62px) - var(--dock-bottom,12px) - 16px))}
   /* Keep the captured pointer alive while exposing the canvas under the drawer. */

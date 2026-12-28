@@ -39,7 +39,7 @@ const catalog=localized(()=>([
     ]},
     {title:tr("绘图风格"),items:[
       {id:"drawingTheme",label:tr("绘图风格"),terms:"画板主题 手绘风格 手写字 方角 商务 线条 排线 草图 速写 行楷 钢笔 Fine Line Blue Manuscript Excalidraw Monochrome Color Blocks Soft Pastels Pen Wash Highlighter "+drawingThemes.map(t=>t.label+" "+t.id).join(" "),
-        hint:tr("风格随当前画板保存。表格、甘特图和编程控件保持原样。")},
+        hint:tr("风格随当前画板保存。表格、甘特图和交互控件保持原样。")},
     ]},
   ]},
   {id:"interaction",title:tr("操作与性能"),short:tr("操作"),summary:tr("缩放、吸附与动效"),icon:"sliders",groups:[
@@ -79,7 +79,7 @@ const catalog=localized(()=>([
       {id:"styles",label:tr("全局默认样式"),terms:"默认值 样式恢复 恢复内置样式 保存所选元素 形状 文字 便签 文档 表格 连线 脑图 画笔"},
     ]},
     {title:tr("高级功能"),items:[
-      {id:"programming",label:tr("可编程控件"),terms:"编程 高级 组件 控件 开发工作台 脚本 JS TS 变量",hint:tr("启用控件、脚本和数据联动。关闭后保留画板内容，素材库仍可使用。")},
+      {id:"programming",label:tr("原型设计"),terms:"图形 外框 编程 高级 组件 控件 开发工作台 脚本 JS TS 变量",hint:tr("启用原型图形、控件、脚本和数据联动。关闭后保留画板内容，素材库仍可使用。")},
     ]},
     {title:tr("输入工具"),items:[
       {id:"shortcuts",label:tr("快捷键"),terms:"自定义 键盘 热键 按键 shortcut"},

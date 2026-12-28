@@ -34,6 +34,6 @@ await writeFile(resolve(dir,"controls.mgcanvas"),JSON.stringify({
 }));
 const variants=library.map((entry,i)=>fromLibrary(entry,"variant-"+i,{x:i%10*450,y:Math.floor(i/10)*230}));
 await writeFile(resolve(dir,"control-styles.mgcanvas"),JSON.stringify({
-  format:"mg-canvas.project",version:3,id:"control-styles",title:"可编程控件样式",objects:variants
+  format:"mg-canvas.project",version:3,id:"control-styles",title:"原型设计样式",objects:variants
 }));
 console.log(resolve(dir,"preview.html"));

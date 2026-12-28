@@ -1,6 +1,6 @@
 import {rememberDock} from "./component-dock.ts";
 import {webSize} from "../features/web-component.ts";
-import {language,subscribeLanguage,tr} from "./i18n.ts";
+import {subscribeLanguage,tr} from "./i18n.ts";
 import {panelGlyph,panelSearch} from "./component-glyphs.ts";
 import {allocateId} from "../core/id.ts";
 import type {ComponentDefinition} from "../core/document.ts";
@@ -26,8 +26,7 @@ function drawer(host:Host,saveSelection:boolean){
   panel.setAttribute("aria-label",tr("组件面板"));
   const header=el("header"),body=el("div","","mi-body"),foot=el("footer"),message=el("output");
   const modes=el("div","","mc-drawer-modes"),controls=el("div","","mc-drawer-controls");
-  // Leave room for the three panel buttons in the narrow sidebar.
-  const controlsLabel=()=>language()==="en"?"Controls":"可编程控件";
+  const controlsLabel=()=>tr("原型设计");
   const materials=btn(tr("素材库"),()=>switchPage(false)),builtins=btn(controlsLabel(),()=>switchPage(true));
   const orient=btn("",()=>{
     state.dock=state.dock==="left"?"bottom":"left";

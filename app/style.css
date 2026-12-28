@@ -1194,7 +1194,8 @@ input.desktop-file-name{width:280px;user-select:text;background:var(--surface);b
   position:absolute;left:0;top:0;z-index:0;pointer-events:none;user-select:none;
   fill:none;stroke:var(--focus);line-height:1.35;white-space:nowrap
 }
-#placement-preview[data-example] .placement-shape{display:none}
+#placement-preview[data-example] .placement-shape,#placement-preview:has(.prototype-glyph) .placement-shape{display:none}
+#placement-preview .prototype-glyph{display:block;width:100%;height:100%;overflow:visible;color:var(--focus);stroke:currentColor;stroke-width:1.6;stroke-linejoin:round}
 #placement-preview .mind-example-preview{width:100%;height:100%;pointer-events:none}
 .placement-shape{
   position:absolute;inset:0;width:100%;height:100%;overflow:visible;
@@ -3210,7 +3211,7 @@ details.font-picker>summary{
 .windows-workspace[data-compact-tools] #creation-tools #ink-main-color{inset-inline-start:14px;top:auto;bottom:6px}
 .windows-workspace .secondary-tools:not(.ink-tools) .tool{height:32px;min-height:32px;align-content:center;padding:0 8px}
 @media(max-width:530px){
-  .windows-workspace #shape-palette{width:336px;display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}
+  .windows-workspace #shape-palette{width:246px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
   .windows-workspace #shape-palette .tool-sep{display:none}
   .windows-workspace #shape-palette :is(#shape-process,#shape-line) .ui-icon{display:none}
   .windows-workspace #shape-palette :is(#shape-process,#shape-line){display:flex;align-items:center}
