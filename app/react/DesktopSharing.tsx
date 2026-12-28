@@ -22,6 +22,7 @@ const icons={
   router:"M3 13h18v7H3z M6.5 16.5h.2 M10 16.5h.2 M12 10h.01 M8.5 7.2a5.5 5.5 0 0 1 7 0 M5.5 4.5a10 10 0 0 1 13 0",
   forward:"M3 7h17m-4-4 4 4-4 4 M21 17H4m4 4-4-4 4-4",
   shield:"M12 2.5 20 6v6c0 4-3 7-8 9.5C7 19 4 16 4 12V6z M9 12l2 2 4-4",
+  eye:"M2 12Q12 -3 22 12Q12 27 2 12Z M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0",
   info:"M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0 M12 11v5 M12 7.5v.3",
   arrow:"M9 6l6 6-6 6",
   copy:"M9 9h11v12H9z M5 15H3V3h11v2",
@@ -39,7 +40,18 @@ function Icon({name}:{name:keyof typeof icons}){
 
 function Privacy({active=false}:{active?:boolean}){
   return <div className="share-privacy"><Icon name="info"/><div>{tr("邀请含")}<strong>{tr("真实 IP")}</strong>{tr(" 和临时密钥，")}{active?tr("仅限可信成员。停止共享即失效。"):
-      tr("可能包含内网、IPv6 和公网地址。持有链接的人可编辑整张画板，含附件和隐藏图层。")}{tr("成员可见彼此的连接 IP 和视野，可让你跟随其画面，随时可退出。")}{tr("网页通过 HTTP 加载，请仅在可信网络使用。")}</div></div>;
+      tr("可能包含内网、IPv6 和公网地址。成员可保存整张画板的副本，含附件和隐藏图层。")}{tr("成员可见彼此的连接 IP 和视野，可让你跟随其画面，随时可退出。")}{tr("网页通过 HTTP 加载，请仅在可信网络使用。")}</div></div>;
+}
+
+function SharePermission({state}:{state:ShareView}){
+  return <div className="share-option share-permission">
+    <label htmlFor="share-read-only"><Icon name="eye"/>{tr("只读共享")}
+      <Control as="input" type="checkbox" role="switch" id="share-read-only" checked={!!state.readOnly}
+        aria-describedby="share-permission-help"/>
+    </label>
+    <div id="share-permission-help">{state.readOnly?tr("只有你可以编辑，其他成员只能查看和保存副本。"):
+      tr("所有成员都可以编辑。共享期间可随时切换。")}</div>
+  </div>;
 }
 
 function NetworkSettings({state}:{state:ShareView}){
@@ -132,6 +144,7 @@ function StartShare({state,join,setJoin}:{state:ShareView;join:boolean;setJoin:(
       <p>{ui.android?tr("核对地址并填写名称后，确认加入才会连接。"):tr("在新窗口核对地址、填写名称并确认加入，当前画板会保留。")}</p>
       <button type="submit" className="button primary share-main" disabled={!link.trim()}><Icon name="enter"/>{ui.android?tr("核对邀请"):tr("在新窗口打开")}</button>
     </form>:<>
+      <SharePermission state={state}/>
       <NetworkSettings state={state}/>
       {!state.localOnly&&<Privacy/>}
       <Control as="button" type="button" id="share-host" className="button primary share-main"
@@ -206,7 +219,8 @@ function ShareDialog({view}:{view:ViewState<ShareView>}){
     </div>
     {mode==="idle"&&(ui.webGuest?!message&&<p>{tr("如需加入共享，请打开主持人发来的完整网页邀请。")}</p>:<StartShare state={state} join={join} setJoin={switchPage}/>)}
     {mode==="starting"&&<p role="status">{tr("正在创建邀请…")}</p>}
-    {host&&<HostSettings state={state}/>}
+    {host&&<><SharePermission state={state}/><HostSettings state={state}/></>}
+    {guest&&state.readOnly&&<div className="share-local-note"><Icon name="eye"/>{tr("只读共享")}</div>}
     {invitation&&<p>{info?.localOnly?tr("将以独立成员身份加入本机窗口。"):tr("请核对地址，只加入可信的邀请。")}{tr("其他成员可看到你的名称、连接 IP、画板操作和视野，也可让你跟随其画面。平移、缩放或按 Esc 即可退出跟随。")}</p>}
     {joining&&<p role="status">{tr("正在连接主持人并读取画板…")}</p>}
     {(review||guest)&&state.versionWarning&&<div className="share-version" role="alert"><Icon name="info"/>{state.versionWarning}</div>}
@@ -224,7 +238,7 @@ function ShareDialog({view}:{view:ViewState<ShareView>}){
       <ul className="share-people" aria-label={tr("在线成员")}>{people.map(({id})=>
         <li key={id}><i style={{background:memberColor(id)}}/><bdi>{memberLabel(id,people)}{id===me&&tr("（我）")}</bdi></li>)}</ul>
       {host&&people.map(p=>p.versionWarning&&<div key={p.id} className="share-version"><Icon name="info"/>{p.versionWarning}</div>)}
-      {guest&&<p>{tr("离开后仍可编辑并保存本地副本。")}</p>}
+      {guest&&<p>{state.readOnly?tr("你可以浏览画板、跟随成员，也可以保存副本。离开共享后可编辑副本。"):tr("离开后仍可编辑并保存本地副本。")}</p>}
     </section>}
     {message&&<div role="status" className="share-message">{message}</div>}
     {invitation&&<form onSubmit={e=>{e.preventDefault();ui.dispatch("share-join","click",e.nativeEvent);}}>
@@ -255,9 +269,9 @@ export function mountSharing(ui:WorkspaceUI,viewport:HTMLElement,control:Control
     {createPortal(<SharedRoster view={view} screens={screens} viewport={viewport} control={control} settings={settings}/>,viewport)}
   </>;
   const refresh=()=>{
-    const {mode,people}=view.read();
+    const {mode,people,readOnly}=view.read();
     const active=mode==="host"||mode==="guest";
-    const caption=active?people.length+tr(" 人在线"):mode==="joining"||mode==="review"?tr("连接中"):tr("共享");
+    const caption=active?people.length+tr(" 人在线")+(readOnly?tr(" · 只读"):""):mode==="joining"||mode==="review"?tr("连接中"):tr("共享");
     ui.shareButton.set({caption,active,panel});
   };
   flushSync(refresh);
@@ -323,6 +337,7 @@ function Roster({state,me,...props}:RosterProps&{state:ShareView;me:number}){
       onPointerEnter={e=>{if(e.pointerType!=="touch"&&!e.buttons)setHover(true);}}
       onClick={()=>{if(pinned)dismiss();else setPinned(true);}}>
       <span className="share-total"><Icon name="people"/>{people.length}</span>
+      {state.readOnly&&<span className="share-view-only" title={tr("只读共享")}><Icon name="eye"/></span>}
       {people.slice(0,4).map(({id})=><Avatar key={id} id={id}/>)}
       {people.length>4&&<span className="share-more">+{people.length-4}</span>}
     </button>
@@ -405,8 +420,9 @@ function RosterList({state,me,screens,viewport,control,settings}:RosterProps&{st
 }
 
 function SharePointers({view,positions}:{view:ViewState<ShareView>;positions:ViewState<readonly PointerView[]>}){
-  const pointers=useView(positions),{notice,people}=useView(view);
+  const pointers=useView(positions),{notice,people,mode,readOnly}=useView(view);
   return <>
+    {mode==="guest"&&readOnly&&<div className="share-read-only-hint"><Icon name="eye"/>{tr("只读共享 · 拖动画布平移")}</div>}
     {!!pointers.length&&<svg id="shared-pointers" aria-hidden="true" width="100%" height="100%">
       {pointers.map(pointer=><MemberPointer key={pointer.member} pointer={pointer} name={memberLabel(pointer.member,people)}/>)}
     </svg>}

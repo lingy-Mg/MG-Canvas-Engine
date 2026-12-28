@@ -43,6 +43,23 @@ const edge=(id:string,from:string,to:string)=>({op:"edge",id,from,to});
 const update=(id:string,fields:Record<string,unknown>)=>({op:"update",id,fields});
 const batch=(baseRevision:string,operationId:string,operations:unknown[])=>({baseRevision,operationId,operations});
 
+test("a read-only member can inspect and navigate but cannot edit or undo through live tools",async()=>{
+  const b=board();
+  await b.call("canvas_edit",batch(b.revision(),"before",[node("a")]));
+  const revision=b.revision();
+  b.editor.setReadOnly(true);
+  const status=await b.call("canvas_read",{detail:"status"});
+  assert.equal(status.readOnly,true);
+  assert.equal(status.canUndo,false);
+  await b.call("canvas_view",{action:"locate",ids:["a"]});
+  const edit=batch(revision,"after",[node("b")]);
+  await b.call("canvas_edit",edit,"CONFLICT");
+  await b.call("canvas_history",{baseRevision:revision,operationId:"undo",action:"undo"},"CONFLICT");
+  assert.equal(b.revision(),revision);
+  b.editor.setReadOnly(false);
+  await b.call("canvas_edit",edit);
+});
+
 test("live mind-map creation, layout edits and branch overrides offer the same ten choices and reject retired writes atomically",async()=>{
   const b=board(),catalog=await b.call("canvas_read",{detail:"status",ops:["mindmap","setMapLayout","topic","create","update"]});
   const layouts=["left","right","balanced","tree","logic","org","bracket","grid","fishbone","timeline"];

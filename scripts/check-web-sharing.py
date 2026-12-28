@@ -58,9 +58,13 @@ async def check(browser, process, version):
         "encoded": desktop["FIXTURE"].read_text(encoding="utf-8"), "fileId": "web", "fileName": "协作.mgcanvas"})
     assert opened["ok"]
     await host.locator("#desktop-share").click()
+    permission = host.locator("#share-read-only")
+    await expect(permission).not_to_be_checked()
+    await permission.check()
     await host.locator(".share-firewall summary").click()
     await host.locator("#share-scope").select_option("local")
     await host.locator("#share-host").click()
+    await expect(permission).to_be_checked()
     await expect(host.locator("#share-web-link")).to_be_visible()
     await expect(host.locator("#share-link")).to_have_count(0)
     invitation = await host.locator("#share-web-link").input_value()
@@ -82,7 +86,12 @@ async def check(browser, process, version):
     assert await guest.locator("#desktop-share-panel").evaluate("el=>el.scrollWidth<=el.clientWidth")
     await guest.locator("#share-name").fill("网页成员")
     await guest.locator("#share-join").click()
-    await expect(guest.locator("#desktop-share")).to_have_text("2 人在线", timeout=10000)
+    await expect(guest.locator("#desktop-share")).to_have_text("2 人在线 · 只读", timeout=10000)
+    await expect(guest.locator("#main-tools")).to_be_hidden()
+    await guest.locator("#desktop-share").click()
+    await expect(guest.locator("#share-read-only")).to_have_count(0)
+    await expect(guest.locator("#desktop-share-panel")).to_contain_text("只读共享")
+    await guest.keyboard.press("Escape")
     assert sockets == ["ws://" + url.netloc + "/socket"]
     await host.locator("#desktop-share").click()
     await expect(host.locator(".share-people")).to_contain_text("网页成员")
@@ -95,17 +104,19 @@ async def check(browser, process, version):
     await stale.locator("#share-join").click()
     await expect(stale.locator(".share-message")).to_contain_text("无法加入")
     await expect(stale.locator("#shared-roster,#share-host")).to_have_count(0)
-    await expect(host.locator("#desktop-share")).to_have_text("2 人在线")
+    await expect(host.locator("#desktop-share")).to_have_text("2 人在线 · 只读")
     await stale.close()
 
-    async def change(page, label):
+    async def change(page, label, allowed=True):
         result = await page.evaluate("""async ([label,operationId])=>{
           const call=async (name,args)=>(await mgCanvasTools.callTool(name,args)).structuredContent;
           const {revision}=await call("canvas_read",{ids:["flow-submit"]});
           return call("canvas_edit",{baseRevision:revision,operationId,
             operations:[{op:"update",id:"flow-submit",fields:{label}}]});
         }""", [label, str(uuid4())])
-        assert result["ok"], result
+        assert result["ok"] == allowed, result
+        if not allowed:
+            assert result["code"] == "CONFLICT", result
 
     async def synced(page, label):
         await page.wait_for_function("""async label=>{
@@ -113,8 +124,47 @@ async def check(browser, process, version):
           return result.ok && result.objects[0]?.label===label;
         }""", arg=label, timeout=6000)
 
+    async def switch(read_only, *members):
+        await host.locator("#desktop-share").click()
+        await permission.set_checked(read_only)
+        assert await host.locator("#share-web-link").input_value() == invitation
+        await host.keyboard.press("Escape")
+        caption = f"{2 + len(members)} 人在线" + (" · 只读" if read_only else "")
+        for page in (guest, *members):
+            await expect(page.locator("#desktop-share")).to_have_text(caption)
+
+    async def locate_node():
+        return await guest.evaluate("""async ()=>{
+          const call=async (name,args)=>(await mgCanvasTools.callTool(name,args)).structuredContent;
+          const ids=["flow-submit"], {viewport:v}=await call("canvas_view",{action:"locate",ids});
+          const {objects}=await call("canvas_read",{ids,detail:"full"}), n=objects[0].object;
+          return {x:v.offset.x+v.zoom*(n.at.x+n.width/2),y:v.offset.y+v.zoom*(n.at.y+n.height/2)};
+        }""")
+
+    await change(host, "只读演示")
+    await synced(guest, "只读演示")
+    canvas = guest.locator("#canvas")
+    field = guest.locator(".node-editor textarea")
+    await canvas.dblclick(position=await locate_node())
+    await expect(field).to_have_count(0)
+    await canvas.press("t")
+    await expect(guest.locator("#tool-sticky")).not_to_have_attribute("aria-pressed", "true")
+    await change(guest, "只读时禁止修改", False)
+    await synced(guest, "只读演示")
+    await synced(host, "只读演示")
+    await switch(False)
+    await expect(guest.locator("#main-tools")).to_be_visible()
     await change(guest, "来自浏览器")
     await synced(host, "来自浏览器")
+    await canvas.click(position=await locate_node())
+    await canvas.press("F2")
+    await expect(field).to_be_focused()
+    await field.fill("尚未确认的文字")
+    await switch(True)
+    await expect(field).to_have_count(0)
+    await canvas.press("Control+z")
+    await change(guest, "再次禁止修改", False)
+    await synced(guest, "来自浏览器")
     await change(host, "来自主持人")
     await synced(guest, "来自主持人")
     await guest.locator("#share-roster-toggle").click()
@@ -124,10 +174,28 @@ async def check(browser, process, version):
     await expect(host.locator("#shared-pointers [data-member='1']")).to_be_visible()
     await host.mouse.move(360, 260)
     await expect(guest.locator("#shared-pointers [data-member='0']")).to_be_attached()
+    # A later join via the original link sees the current permission, and both
+    # connections resume editing together without a fresh handshake.
+    late = await guests.new_page()
+    await late.goto(invitation)
+    await late.locator("#share-name").fill("后来加入")
+    await late.locator("#share-join").click()
+    await expect(late.locator("#desktop-share")).to_have_text("3 人在线 · 只读")
+    await change(late, "新成员禁止修改", False)
+    await switch(False, late)
+    await change(late, "多人编辑")
+    await synced(guest, "多人编辑")
+    await synced(host, "多人编辑")
+    await switch(True, late)
+    await change(guest, "多人只读", False)
+    await change(late, "多人只读", False)
     await host.locator("#desktop-share").click()
     await host.locator("#share-stop").click()
     await expect(guest.locator("#shared-roster")).to_have_count(0)
-    await synced(guest, "来自主持人")
+    await expect(late.locator("#shared-roster")).to_have_count(0)
+    await synced(guest, "多人编辑")
+    await expect(guest.locator("#main-tools")).to_be_visible()
+    await change(guest, "离开后的本地副本")
     async with guest.expect_download(timeout=8000) as saved:
         await guest.keyboard.press("Control+s")
     assert (await saved.value).suggested_filename.endswith(".mgcanvas")
@@ -140,7 +208,7 @@ async def check(browser, process, version):
     await guests.close()
     await ctx.close()
     reader.cancel()
-    print("Loopback HTTP, browser confirmation, authenticated edits, cursors, stop and retained copy passed.")
+    print("Loopback HTTP, confirmation, read-only join, live access changes, edits, cursors, stop and retained copy passed.")
 
 
 async def main():

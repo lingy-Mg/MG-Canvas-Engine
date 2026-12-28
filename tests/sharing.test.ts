@@ -5,7 +5,7 @@ import {watchRules,transactionFor,lookup} from "../features/interaction-edits.ts
 import {bindCell} from "../core/binding-keys.ts";
 import {EditorSession} from "../session/editor.ts";
 import {AssetVault} from "../features/image-assets.ts";
-import {compactChange,GuestBoard,HostBoard,openSnapshot,probeChange} from "../platform/shared-board.ts";
+import {compactChange,GuestBoard,HostBoard,openSnapshot,probeChange,readShareAccess} from "../platform/shared-board.ts";
 import type {Ack,Proposal} from "../platform/shared-board.ts";
 import {EditInbox,ShareStream,frames} from "../platform/share-stream.ts";
 import {decodeProject,encodeProject} from "../platform/project.ts";
@@ -97,6 +97,110 @@ function accept(host:HostBoard,edit:Proposal):Ack{
   assert.equal(result.kind,"commit");
   return {kind:"ack",seq:result.seq,ticket:edit.ticket!};
 }
+
+test("read-only starts at the host, applies to legacy and modern edits and never locks the original",()=>{
+  const main=session(),host=new HostBoard(main,true);
+  const a=createFlowNode(main.editor,"process",origin)!;
+  host.local();
+  const snapshot=wire(host.snapshot()),history=main.editor.history;
+  assert.deepEqual(readShareAccess(wire(host.access)),{readOnly:true,revision:0});
+  assert.equal(readShareAccess(undefined),undefined);
+  for(const invalid of [null,{}, {readOnly:1,revision:0},{readOnly:false,revision:-1}])
+    assert.throws(()=>readShareAccess(invalid));
+  for(const realtime of [false,true]){
+    const other=session(openSnapshot(snapshot)),guest=new GuestBoard(other,1,snapshot.seq,realtime);
+    assert(setFlowNodeLabel(other.editor,a.id,"不允许的写入"));
+    const edit=guest.local()!;
+    assert.equal(host.receive(1,wire(edit),realtime).kind,"reject");
+    assert.equal(host.receive(1,{...wire(edit),accessRevision:0},realtime).kind,"reject");
+    assert.equal(main.editor.history,history);
+    assert.deepEqual(wire(host.snapshot()),snapshot);
+  }
+  const remote=session(openSnapshot(snapshot)),guest=new GuestBoard(remote,2,snapshot.seq,true,host.access);
+  remote.editor.setReadOnly(true);
+  assert(setFlowNodeLabel(main.editor,a.id,"仅发起人更新"));
+  guest.receive(wire(host.local()!));
+  assert.deepEqual(wire(remote.editor.doc),wire(main.editor.doc));
+  assert.equal(guest.local(),undefined);
+  assert.equal(main.editor.readOnly,false);
+  assert.equal(remote.editor.doc.layerLocks,undefined);
+});
+
+test("switching permissions discards pending edits, keeps accepted changes and ignores late rejections",()=>{
+  for(const realtime of [false,true]){
+    const {main,remote,host,a,b,same}=room(realtime);
+    const guest=new GuestBoard(remote,1,host.snapshot().seq,realtime,wire(host.access));
+    const {editor}=remote;
+    assert(setFlowNodeLabel(editor,a.id,"切换前已确认"));
+    const first=guest.local()!;
+    assert.equal(first.accessRevision,0);
+    const accepted=realtime?accept(host,first):host.receive(1,wire(first));
+    assert.equal(accepted.kind,realtime?"ack":"commit");
+    guest.receive(wire(accepted));
+    assert(setFlowNodeLabel(editor,a.id,"尚在传输"));
+    const pending=guest.local()!;
+    assert(setFlowNodeLabel(editor,b.id,"尚未发送"));
+    assert(setFlowNodeLabel(main.editor,b.id,"主持人优先"));
+    const update=host.local()!;
+    host.setReadOnly(true);
+    editor.setReadOnly(true);
+    guest.receive(wire(update));
+    const denied=host.receive(1,wire(pending),realtime);
+    assert.equal(denied.kind,"reject");
+    guest.setAccess(wire(host.access));
+    assert(!guest.waiting);
+    same();
+    host.setReadOnly(false);
+    // Simulate an edit queued for image decoding until after the unlock.
+    assert.equal(host.receive(1,wire(pending),realtime).kind,"reject");
+    guest.setAccess(wire(host.access));
+    editor.setReadOnly(false);
+    assert.equal(guest.local(),undefined);
+    assert(setFlowNodeLabel(editor,a.id,"恢复读写"));
+    const next=guest.local()!;
+    assert.equal(next.accessRevision,2);
+    assert(!guest.receive(wire(denied)).conflict);
+    assert(guest.waiting);
+    guest.receive(realtime?accept(host,next):wire(host.receive(1,wire(next))));
+    assert(!guest.waiting);same();
+  }
+});
+
+test("viewing blocks history, new objects and prepared edits, cancels drags and still allows navigation",()=>{
+  const {remote:{editor},a}=room();
+  assert(setFlowNodeLabel(editor,a.id,"可撤销"));
+  assert(setFlowNodeLabel(editor,a.id,"可重做"));
+  editor.undo();
+  assert(editor.canUndo&&editor.canRedo);
+  const {history,generation}=editor;
+  const tx={label:"更新",patches:[{op:"putObject" as const,value:{...editor.doc.objects[a.id],label:"禁止写入"}}]};
+  const planned=editor.prepareConfirmation(tx);
+  editor.select(a.id);
+  editor.down(1,"mouse",origin,a.id,false);
+  editor.move(1,{x:40,y:30});
+  assert(editor.preview);
+  editor.setReadOnly(true);
+  assert(!editor.preview&&!editor.busy&&!editor.canUndo&&!editor.canRedo);
+  editor.undo();editor.redo();
+  assert.equal(editor.permitsEdit(tx),false);
+  assert.equal(editor.commitEdit(tx,generation),false);
+  assert.equal(editor.commitBatchEdit(tx,generation,()=>assert.fail("must not stage assets")),"conflict");
+  assert(!createFlowNode(editor,"process",origin));
+  assert(!editor.setBoardLocks([a.id],true));
+  const before=editor.camera;
+  editor.down(2,"mouse",origin,a.id,false);
+  editor.move(2,{x:40,y:30});
+  editor.up(2,{x:40,y:30});
+  assert.notDeepEqual(editor.camera,before);
+  assert.equal(editor.history,history);
+  editor.setReadOnly(false);
+  assert.throws(()=>planned.commit());
+  assert(editor.canUndo&&editor.canRedo);
+  assert(editor.commitEdit(tx,generation));
+  editor.setReadOnly(true);
+  editor.open(blank,true);
+  assert(!editor.readOnly);
+});
 
 test("saved locks sync to guests, stop a stale translation, and unlock by undo without leaking temporary locks",()=>{
   const {main,remote,host,guest,a,b,same}=room(true);

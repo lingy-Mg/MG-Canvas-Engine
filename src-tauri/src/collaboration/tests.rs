@@ -382,7 +382,7 @@ fn web_assets_and_native_invites_end_with_the_loopback_room() {
         socket.read_to_string(&mut response).await.unwrap();
         response
     }
-    pipe::runtime().unwrap().block_on(async {
+    runtime().unwrap().block_on(async {
         let host = Sharing::default();
         let start = || {
             host.handle(Action::Host {
@@ -444,7 +444,7 @@ fn web_assets_and_native_invites_end_with_the_loopback_room() {
 #[ignore = "requires the headless browser harness"]
 fn browser_loopback_host() {
     use std::io::{BufRead, Write};
-    pipe::runtime().unwrap().block_on(async {
+    runtime().unwrap().block_on(async {
         let host = Arc::new(Sharing::default());
         let (tx, mut rx) = mpsc::channel(32);
         tokio::task::spawn_blocking(move || {

@@ -4244,7 +4244,7 @@ function startCanvasPointer(event:PointerEvent,finishedText:boolean){
   resetInspectorForCanvas();
   if(event.button===0&&!space&&!propertyPress)desktopProperties?.leaveDetail();
   if(ganttSelection.current&&event.button===0&&!space)selectGanttChart();
-  if(inkDown(event))return;
+  if(!editor.readOnly&&inkDown(event))return;
   if(textOverlay.active)return;
   event.preventDefault();
   if(android||event.pointerType!=="touch")canvas.focus({preventScroll:true});
@@ -4263,6 +4263,18 @@ function startCanvasPointer(event:PointerEvent,finishedText:boolean){
     captureCanvas(event);updateChrome();invalidate();return;
   }
   if(first&&first.type!==event.pointerType)return;
+  if(editor.readOnly){
+    const browse=!editor.busy&&!first&&!space&&event.button===0;
+    const scroll=browse&&fileScrollAt(p);
+    nodeTap=undefined;
+    if(scroll&&(scroll.track||touch))filesOnCanvas.begin(scroll,event.pointerId,event.pointerType,p,editor.camera.zoom);
+    else{
+      const attachment=browse&&attachmentActionAt(p);
+      if(attachment)nodeTap={id:event.pointerId,start:p,finish:()=>attachment.run(attachment.id)};
+      editor.down(event.pointerId,event.pointerType,p,undefined,true);
+    }
+    captureCanvas(event);return;
+  }
   if(paths.mode){
     if(first)return;
     if(event.button===0&&!space&&paths.down(event.pointerId,event.pointerType,p)){
@@ -4583,6 +4595,12 @@ function moveOnCanvas(event:PointerEvent,p:Point,bounds:DOMRect){
   }
   editor.move(id,p,snap,bypass);
   if(editor.busy)return;
+  if(editor.readOnly){
+    const action=attachmentActionAt(p);
+    filesOnCanvas.hover(action?.id,action&&"hover" in action?action.hover:action?.run===previewProject?"preview":"download");
+    canvas.style.cursor=action||fileScrollAt(p)?.track?"pointer":"grab";
+    return;
+  }
   if(!mind.armed&&!textArmed&&!stickers.armed&&!textOverlay.active&&editor.tool==="select"&&!space){
     const handle=boxHandleAt(p,event.pointerType==="touch",event.shiftKey,!event.altKey&&!event.ctrlKey&&!event.metaKey);
     if(!mind.active){
@@ -4791,6 +4809,7 @@ function suppressMiddleDefault(event:MouseEvent){if((inkArmed||ink.drawing)&&eve
 listen(canvas,"mousedown",suppressMiddleDefault);
 listen(canvas,"auxclick",suppressMiddleDefault);
 listen(canvas,"dblclick",event=>{
+  if(editor.readOnly)return;
   if(stickers.armed)return;
   if(penCanvasPress||paths.mode||inkArmed||ink.drawing||multiSelect||editor.busy)return;
   if(timelineDialog.open||textOverlay.active||textArmed||mind.armed||(flow.mode&&flow.mode!=="connect")||flow.working||editor.tool==="hand")return;
@@ -5113,7 +5132,7 @@ function copySelectionItem(label:string):MenuEntry{
 }
 let setWorkbenchLanguage:typeof import("./i18n.ts").applyLanguage|undefined;
 function readyForWidgets(){
-  return !multiSelect&&!space&&!inkArmed&&!textArmed&&!stickers.armed&&!mind.armed&&!paths.mode&&!flow.mode&&!tableTool&&!sectionArmed&&
+  return !editor.readOnly&&!multiSelect&&!space&&!inkArmed&&!textArmed&&!stickers.armed&&!mind.armed&&!paths.mode&&!flow.mode&&!tableTool&&!sectionArmed&&
     !textOverlay.active&&!outlineEditor.active&&editor.tool==="select"&&!lockControlsBusy();
 }
 // Share the lazy UI bundle and styles without opening the programming workbench.
@@ -5295,7 +5314,7 @@ function separateObjects(){
 }
 function openArrange(id:Id|undefined,client:Point,source:HTMLElement,pinIndex?:number,anchor:"pointer"|"control"="pointer"){
   dismissArrange();
-  if(lockControlsBusy())return false;
+  if(editor.readOnly||lockControlsBusy())return false;
   formatBar.close();
   if(avoidance)updateScene();
   const rect=canvas.getBoundingClientRect();
@@ -5820,7 +5839,7 @@ function insideSelectionFrame(point:Point){
     point.x>=frame.min.x&&point.x<=frame.max.x&&point.y>=frame.min.y&&point.y<=frame.max.y;
 }
 function openCanvasContextMenu(point:Point,client:Point,touch=false){
-  if(summaries.picking)return;
+  if(editor.readOnly||summaries.picking)return;
   if(editor.doc.schemaVersion>=15&&editor.tool==="select"&&!inkArmed&&!paths.mode&&!flow.mode&&!mind.armed&&!textArmed){
     const hit=pickArea(point,touch).hit;
     if(hit?.summary&&summaries.context(hit.group.id,hit.summary,items=>showArrange(canvas,items,tr("概要"),client)))return;
@@ -6008,7 +6027,7 @@ function keyboardLayer(target:EventTarget|null):HTMLElement|undefined{
   if(row?.dataset.id&&row.parentElement===layers&&layerRows.has(row.dataset.id)&&editor.isInEditingScope(row.dataset.id))return row;
 }
 function typeIntoSelection(first?:string){
-  if(reopening||textOverlay.active||!arrangeMenu.hidden||editor.tool!=="select"||editor.busy||space||
+  if(editor.readOnly||reopening||textOverlay.active||!arrangeMenu.hidden||editor.tool!=="select"||editor.busy||space||
     paths.mode||inkArmed||textArmed||mind.armed||mind.pointer||flow.working||flow.mode&&flow.mode!=="connect"||
     editor.selectedIds.length!==1||!editor.selection||editor.selectionLocked||editor.isHidden(editor.selection))return false;
   const item=editor.doc.objects[editor.selection];
@@ -6215,6 +6234,13 @@ listen(document,"keydown",event=>{
   if(event.key==="Escape"&&!event.ctrlKey&&!event.metaKey&&!event.altKey&&event.target instanceof Element&&
     resetInspectorForCanvas()){event.preventDefault();return;}
   const row=onCanvas?undefined:keyboardLayer(event.target);
+  if(editor.readOnly&&(onCanvas||row)&&action&&!Object.hasOwn(navigationActions,action)&&
+    !["pan","cancel","save","copy","copy-markdown","copy-board-markdown","settings","theme-toggle","theme-system",
+      "desktop-share","desktop-file","desktop-save-as","desktop-export","project-print","window-close","toggle-layers",
+      "desktop-open","project-new","project-open","layer-locate","layer-newer","layer-older"].includes(action)&&
+    !action.startsWith("project-export")){
+    event.preventDefault();return;
+  }
   if(!onCanvas&&!row){
     if(elementNoteBubbles.owns(event.target)){
       const action=shortcuts().match(event);
@@ -9320,6 +9346,7 @@ listen(viewport,"dragover",e=>{
   }
 });
 listen(viewport,"drop",e=>{
+  if(editor.readOnly){e.preventDefault();return;}
   if(e.target instanceof Element&&e.target.closest("[data-sticker-ui]"))return;
   if(!e.dataTransfer||e.defaultPrevented)return;
   const drop=droppedWebData(e.dataTransfer),{files,roots}=drop,file=files[0];
@@ -9353,6 +9380,7 @@ listen(viewport,"drop",e=>{
 });
 // Clipboard shortcuts belong only to the canvas. Property/text fields keep native behavior.
 function canvasClipboardReady(copyOnly=false){
+  if(editor.readOnly&&!copyOnly)return false;
   const preview=editor.preview;
   const groupCopy=copyOnly&&editor.draggingObjects&&editor.doc.flowGroups&&preview&&
     preview.ids.length===editor.selectedIds.length&&preview.ids.every((id,i)=>id===editor.selectedIds[i])&&editor.selectedIds.some(id=>flowGroupOf(editor.doc,id));
@@ -11396,6 +11424,22 @@ if(!bridgePage){
           if(lifetime.signal.aborted)return;
           return attachSharing({
             ui,editor,canvas,webJoin,files:filesOnCanvas,viewport:hosts.viewport,signal:lifetime.signal,vault:()=>vault,
+            setReadOnly(value){
+              workspaceRoot.toggleAttribute("data-share-read-only",value);
+              if(editor.readOnly===value)return;
+              // Block commits before dismissing editors: blur handlers may try to submit a draft.
+              editor.setReadOnly(value);
+              if(!value)return;
+              interruptCanvas(true);resetInspectorForCanvas();
+              pictureImports.cancel();pictureBackpressure=false;
+              textOverlay.close();activeNote()?.finish("cancel",false);
+              dayEditor.reset();chartEditor.cancel();taskLinks.reset();
+              notesDialog.close();outlineDialog.close();timelineDialog.close();ganttDialog.close();ui.chartTask.set(undefined);
+              formatBar.close();stickers.dismiss();paths.cancel();flow.cancel();dismissArrange();
+              if(creationOpen())setCreationTools(false);
+              outlineEditor.close();activateSelectionTool();editor.select();
+              if(!root.querySelector("dialog[open]"))canvas.focus({preventScroll:true});
+            },
             blocked:()=>storageRead==="checking"||choosingDesktopFile||canvasBlockers().some(reason=>reason!=="PATH_TOOL"),
             blank:()=>!desktopFileId&&!desktopChanged&&!editor.history.revision&&!editor.doc.order.length,
             copyLink:nativeWrite?writeNativeText:link=>navigator.clipboard.writeText(link),

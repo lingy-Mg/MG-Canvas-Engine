@@ -43,7 +43,8 @@ export function createLiveCommands({editor,vault,epoch,busy,focusedTopic,save,na
     return [...reasons];
   }
   function status(skipSaving=false) {
-    return {source:"session",revision:revision(),dirty:editor.dirty,busy:blockers(skipSaving).length>0,canUndo:editor.canUndo,canRedo:editor.canRedo};
+    return {source:"session",revision:revision(),dirty:editor.dirty,busy:blockers(skipSaving).length>0,
+      ...(editor.readOnly?{readOnly:true}:{}),canUndo:editor.canUndo,canRedo:editor.canRedo};
   }
   function snapshot(projectNames=names,projectEncoding=encoding) {
     return {...status(),project:encodeProject(capture?.()??editor.doc,vault,projectNames,projectEncoding)};
@@ -109,6 +110,7 @@ export function createLiveCommands({editor,vault,epoch,busy,focusedTopic,save,na
       return {...status(),operationId,appliedRevision:prior.appliedRevision,...prior.outcome,replayed:true};
     }
     guard(args.baseRevision);
+    if(editor.readOnly)reject("CONFLICT","The host has made this shared board read-only");
     if(receipts.size>=4096)reject("BUSY","Session receipt capacity reached. Save and start a new session.");
     // No await between the revision check, the native transaction and its receipt.
     const outcome=apply(),appliedRevision=revision();

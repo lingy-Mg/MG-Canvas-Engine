@@ -81,6 +81,16 @@ export class EditorSession {
   /** Workspace preference. It never travels with the board or its undo history. */
   deleteConnectedLines=true;
   private state:History;
+  // Session-only access. Remote revisions still integrate without becoming local edits.
+  private viewing=false;
+  get readOnly(){return this.viewing;}
+  setReadOnly(value:boolean){
+    if(value===this.viewing)return;
+    this.viewing=value;
+    this.locksRevision++;
+    if(value)this.resetPointers();
+    this.emit();
+  }
   private temporaryLocks=new Set<Id>();
   private lockCache?:{saved:readonly Id[];revision:number;ids:ReadonlySet<Id>};
   private get locked():ReadonlySet<Id>{
@@ -226,8 +236,8 @@ export class EditorSession {
       preservesLayerLocks(this.doc,frame.kind==="geometry"?this.doc:frame.doc,frame.forward,this.locked));
     return this.historyAccess={scope:this.groupScope,state:this.state,undo:allowed(this.state.past.at(-1)),redo:allowed(this.state.future.at(-1))};
   }
-  get canUndo():boolean{return this.permittedHistory().undo;}
-  get canRedo():boolean{return this.permittedHistory().redo;}
+  get canUndo():boolean{return !this.readOnly&&this.permittedHistory().undo;}
+  get canRedo():boolean{return !this.readOnly&&this.permittedHistory().redo;}
 
   camera: Camera;
   private picked: readonly Id[] = [];
@@ -565,6 +575,7 @@ export class EditorSession {
   }
   private switchBoard(state:History,saved:boolean):void{
     this.resetPointers();
+    this.viewing=false;
     this.prepareInteraction=undefined;
     this.state=state;this.groupScope=undefined;this.outsideCache=undefined;this.visibility.clear();this.temporaryLocks.clear();this.lockCache=undefined;this.groupCache=undefined;this.locksRevision++;this.historyAccess=undefined;
     this.savedRevision = saved ? 0 : -1;
@@ -596,6 +607,7 @@ export class EditorSession {
     this.installState(r.state);this.keep(this.picked);this.emit(r.changeSet,"redo");
   }
   private accepts(result:HistoryResult,report:boolean):boolean{
+    if(this.readOnly)return false;
     if(!this.preservesScope(result.state.doc,result.changeSet)){
       if(report)this.onOutsideEdit?.();
       return false;
@@ -626,7 +638,7 @@ export class EditorSession {
       if(report&&error.message.startsWith("taskLinks: "))this.onTaskLinkError?.(error.message.slice(11));
     }
   }
-  permitsEdit(transaction:Transaction):boolean{return !this.busy&&(!this.groupScope&&!this.locked.size&&!this.hiddenIds.size||Boolean(this.proposal(transaction)));}
+  permitsEdit(transaction:Transaction):boolean{return !this.readOnly&&!this.busy&&(!this.groupScope&&!this.locked.size&&!this.hiddenIds.size||Boolean(this.proposal(transaction)));}
   private rotationRoutes(objects:ReadonlyMap<Id,BoardObject|undefined>){
     return rotatedFlowLinks(this.doc,objects,id=>!this.isLocked(id)&&!this.isHidden(id)&&this.isInEditingScope(id));
   }
@@ -639,6 +651,7 @@ export class EditorSession {
     return {...raw,objects};
   }
   private apply(transaction:Transaction,translation?:Point):ChangeSet|undefined{
+    if(this.readOnly)return;
     if(this.prepareAvoidance){
       const planned=this.prepareAvoidance(transaction);
       if(!planned)return;
@@ -688,7 +701,7 @@ export class EditorSession {
     return true;
   }
   commitEdit(transaction:Transaction, generation: symbol, selected?: readonly Id[],placement?:History,series?:{start:History;head:History}):boolean {
-    if(this.busy||this.generation!==generation||series&&series.head!==this.state)return false;
+    if(this.readOnly||this.busy||this.generation!==generation||series&&series.head!==this.state)return false;
     if(this.prepareInteraction&&!series){
       const planned=this.prepareInteraction(transaction);if(!planned)return false;
       transaction=planned;
@@ -722,6 +735,7 @@ export class EditorSession {
   }
   /** Stage the validated result once. Publish resource bytes before notifying document observers. */
   commitBatchEdit(transaction:Transaction,generation:symbol,stageAssets:()=>void):"unchanged"|"conflict"|"committed" {
+    if(this.readOnly)return "conflict";
     const previous=this.state;
     if(this.prepareInteraction){
       if(this.busy||this.generation!==generation)return "conflict";
@@ -801,7 +815,7 @@ export class EditorSession {
       this.emit();
       return;
     }
-    const useHand = hand || this.tool === "hand";
+    const useHand = this.readOnly || hand || this.tool === "hand";
     if(intent==="multi"&&!useHand){
       const target=hit&&!this.isHidden(hit)&&objectById(this.doc,hit)?hit:undefined;
       this.gesture={kind:"pending",id,start:screen,target,action:target?"tap":"marquee",shift:true,tapSelect:false,moved:false};

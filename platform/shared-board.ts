@@ -14,12 +14,19 @@ type Files=Record<string,string>;
 type Move=[string,number,number];
 type Change={delta:Revision;files:Files;moves?:Move[]};
 export type Snapshot={kind:"snapshot";seq:number;document:BoardDocument;files:Files};
-export type Proposal={kind:"edit";base:number;ticket?:number;after?:number}&Change;
-export type Decision={kind:"commit";seq:number;author:number}&Change|{kind:"reject";seq:number};
+export type ShareAccess=Readonly<{readOnly:boolean;revision:number}>;
+export type Proposal={kind:"edit";base:number;ticket?:number;after?:number;accessRevision?:number}&Change;
+export type Decision={kind:"commit";seq:number;author:number}&Change|{kind:"reject";seq:number;accessRevision?:number};
 export type Ack={kind:"ack";seq:number;ticket:number};
 export type SharedEditor={editor:EditorSession;vault:()=>AssetVault};
 const invalid=():never=>{throw new Error("共享画板数据无效。");};
 const number=(value:unknown)=>Number.isSafeInteger(value)&&Number(value)>=0;
+
+export function readShareAccess(value:unknown):ShareAccess|undefined{
+  if(value===undefined)return; // Older hosts always allow edits.
+  if(!isRecord(value)||typeof value.readOnly!=="boolean"||!number(value.revision))return invalid();
+  return {readOnly:value.readOnly,revision:Number(value.revision)};
+}
 
 function pack(vault:AssetVault,assets:readonly BoardAsset[]):Files{
   const files:Files=Object.create(null);
@@ -132,7 +139,22 @@ export class HostBoard {
   private previousOrderAuthorSeq=0;
   private linkedRevision=0;
   private accepted=new Map<number,{ticket:number;base:number;seq:number}>();
-  constructor(board:SharedEditor){this.board=board;this.head=board.editor.doc;}
+  private permissions:ShareAccess;
+  constructor(board:SharedEditor,readOnly=false){
+    this.board=board;this.head=board.editor.doc;
+    this.permissions={readOnly,revision:0};
+  }
+  get access(){return this.permissions;}
+  setReadOnly(readOnly:boolean){
+    if(this.permissions.readOnly===readOnly)return;
+    this.permissions={readOnly,revision:this.permissions.revision+1};
+    this.accepted.clear();
+  }
+  denied(proposal:Proposal):Decision|undefined{
+    const {accessRevision}=proposal;
+    if(!this.access.readOnly&&(accessRevision===undefined||accessRevision===this.access.revision))return;
+    return {kind:"reject",seq:this.seq,...number(accessRevision)&&{accessRevision}};
+  }
   get document(){return this.head;}
   leave(member:number){this.accepted.delete(member);}
   snapshot():Snapshot{
@@ -164,6 +186,10 @@ export class HostBoard {
     const reject:Decision={kind:"reject",seq:this.seq};
     const {base,ticket,after}=proposal,previous=this.accepted.get(author);
     this.accepted.delete(author);
+    // Check at integration, even if the edit arrived before a permission change
+    // and was waiting for image validation or the host's current gesture.
+    const denied=this.denied(proposal);
+    if(denied)return denied;
     if(!number(base)||base>this.seq||proposal.kind!=="edit")return reject;
     if(realtime){
       if(!ticket||!number(ticket)||after!==undefined&&
@@ -211,12 +237,27 @@ export class GuestBoard {
   private deferred=false;
   private rejected:BoardDocument[]=[];
   private incoming=new Map<string,AssetPayload>();
-  constructor(board:SharedEditor,member:number,seq:number,realtime=false){
+  private access?:ShareAccess;
+  constructor(board:SharedEditor,member:number,seq:number,realtime=false,access?:ShareAccess){
     this.board=board;this.member=member;this.seq=seq;this.confirmed=board.editor.doc;
-    this.realtime=realtime;
+    this.realtime=realtime;this.access=access;
   }
   get waiting(){return !!this.sent.length;}
+  /** Delivered in commit order. All writes accepted before the switch have
+   * already been acknowledged. Never retry the remaining edits on unlock. */
+  setAccess(access:ShareAccess){
+    if(this.access&&access.revision<=this.access.revision)return;
+    this.access=access;
+    if(!access.readOnly)return;
+    this.sent=[];this.rejected=[];this.deferred=false;
+    if(this.confirmed!==this.board.editor.doc){
+      integrate(this.board,this.confirmed as ValidatedDocument,this.incoming.values());
+      this.confirmed=this.board.editor.doc;
+    }
+    this.incoming.clear();
+  }
   local():Proposal|undefined{
+    if(this.access?.readOnly||this.board.editor.readOnly)return;
     const doc=this.board.editor.doc;
     const previous=this.sent.at(-1),before=previous?.doc??this.confirmed;
     if(before===doc||this.deferred||this.sent.length>=(this.realtime?6:1))return;
@@ -225,6 +266,7 @@ export class GuestBoard {
     const edit=change(before,doc,this.board.vault());
     if(!edit)return;
     const proposal:Proposal={kind:"edit",base:this.seq,...edit};
+    if(this.access)proposal.accessRevision=this.access.revision;
     if(this.realtime){
       proposal.ticket=++this.ticket;
       if(previous)proposal.after=previous.proposal.ticket;
@@ -259,6 +301,7 @@ export class GuestBoard {
   receive(event:Decision|Ack):{conflict:boolean;next?:Proposal}{
     const first=this.sent[0];
     if(event.kind==="reject"){
+      if(event.accessRevision!==undefined&&this.access&&event.accessRevision<this.access.revision)return {conflict:false};
       if(event.seq!==this.seq||!first)return invalid();
       this.rejected.push(first.doc);
       this.deferred=true;

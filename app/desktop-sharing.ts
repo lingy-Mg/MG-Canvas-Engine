@@ -6,8 +6,8 @@ import {isImageAsset} from "../core/document.ts";
 import type {BoardDocument} from "../core/document.ts";
 import {screenToWorld} from "../core/geometry.ts";
 import type {Point} from "../core/geometry.ts";
-import {compactChange,GuestBoard,HostBoard,openSnapshot,probeChange} from "../platform/shared-board.ts";
-import type {Ack,Decision,Proposal,SharedEditor,Snapshot} from "../platform/shared-board.ts";
+import {compactChange,GuestBoard,HostBoard,openSnapshot,probeChange,readShareAccess} from "../platform/shared-board.ts";
+import type {Ack,Decision,Proposal,ShareAccess,SharedEditor,Snapshot} from "../platform/shared-board.ts";
 import {EditInbox,ShareStream,withinInboxLimit} from "../platform/share-stream.ts";
 import {decodeBrowserImage,releaseBitmap} from "./image-cache.ts";
 import type {ProjectPackage} from "../platform/project.ts";
@@ -33,7 +33,7 @@ type Report={state:"active";external:External;protocol:string;link:string}
   |{state:"failed";message:string}|{state:"off";warning?:string};
 export type ShareView={
   mode:"idle"|"starting"|"invitation"|"joining"|"review"|"host"|"guest";
-  versionWarning?:string;replaceBoard?:boolean;webAddress?:string;
+  versionWarning?:string;replaceBoard?:boolean;webAddress?:string;readOnly?:boolean;
   people:Member[];me?:number;info?:Invitation;message?:string;notice?:string;copiedLink?:string;
   autoMap?:boolean;localOnly?:boolean;mapping?:Report|{state:"starting"|"stopping"};
   manual?:{address:string;pending?:boolean;error?:string;applied?:Applied};
@@ -46,6 +46,7 @@ type Hooks=SharedEditor&{
   ui:WorkspaceUI;canvas:HTMLCanvasElement;viewport:HTMLElement;signal:AbortSignal;
   copyLink:(link:string)=>Promise<void>;saveBeforeJoin:()=>Promise<boolean>;
   blocked:()=>boolean;blank:()=>boolean;adopt:(project:ProjectPackage)=>void;
+  setReadOnly:(value:boolean)=>void;
   preview:(at:Point,pressed:boolean)=>Presence;
 };
 type Message=Record<string,unknown>;
@@ -54,7 +55,7 @@ type Room={
   files:ShareFileScroll;
   events:AbortController;
   id:string;generation:symbol;host?:HostBoard;guest?:GuestBoard;
-  version?:string;name?:string;
+  version?:string;name?:string;accessRevision?:number;
   review?:{welcome:Message;queued:{message:Message;size:number}[];size:number};
   streams:Map<number,ShareStream>;pointers:Map<number,PointerTrack>;
   views:ReturnType<typeof watchViews>;offered?:boolean;ip?:string;localIp?:string;stopping?:number;
@@ -105,6 +106,7 @@ export function attachSharing(hooks:Hooks){
     cancelAnimationFrame(pointerFrame);cancelAnimationFrame(paintFrame);pointerFrame=paintFrame=lastSample=0;
     old?.inbox.close();old?.outgoing.clear();
     old?.events.abort();mouse=undefined;pressed=false;
+    if(old?.guest)hooks.setReadOnly(false);
     for(const stream of old?.streams.values()??[])stream.close();
     if(old){
       old.review=undefined;
@@ -160,7 +162,7 @@ export function attachSharing(hooks:Hooks){
   }
   function roster(r:Room,people:Member[]){
     updatePeople(r,people);
-    const base={kind:"members",people:people.map(p=>p.id)};
+    const base={kind:"members",people:people.map(p=>p.id),access:r.host!.access};
     const legacy=JSON.stringify(base);
     const details=people.map(({id,views,ip,following,name})=>views?{id,views,ip,following,name}:{id,views});
     const views=Array.from(r.views.screens,([id,sample])=>[id,...sample]);
@@ -193,7 +195,7 @@ export function attachSharing(hooks:Hooks){
     const stream=new ShareStream(data=>r.web?r.web.send(data):command("send",{id:r.id,peer,data}),()=>drop(r,peer),realtime);
     r.streams.set(peer,stream);
     if(r.host){
-      stream.send({kind:"welcome",me:peer,people:[0,...r.streams.keys()],version:r.version,
+      stream.send({kind:"welcome",me:peer,people:[0,...r.streams.keys()],version:r.version,access:r.host.access,
         views:realtime?1:undefined,names:realtime?1:undefined,fileScroll:realtime?1:undefined,
         filePositions:realtime?hooks.files.snapshot(r.host.document):undefined,snapshot:r.host.snapshot()});
       const warning=realtime?undefined:versionWarning(r.version,undefined,tr("成员 ")+peer);
@@ -219,6 +221,13 @@ export function attachSharing(hooks:Hooks){
         const decision=r.host.receive(peer,proposal,stream.realtime);
         if(decision.kind==="reject")stream.send(decision);
         else publish(r,before,decision,proposal.ticket);
+      }else if(r.guest&&message.kind==="access"){
+        const access=message.access as ShareAccess;
+        r.guest.setAccess(access);
+        if(!access.readOnly&&r.accessRevision===access.revision){
+          hooks.setReadOnly(false);display({readOnly:false});
+          notify(tr("发起人已允许成员编辑画板。"));
+        }
       }else if(r.guest){
         const {conflict,next}=r.guest.receive(message as Decision|Ack);
         if(conflict)notify(tr("同一内容已有新修改，未能合并这次操作。已显示主持人确认的版本。"));
@@ -246,6 +255,7 @@ export function attachSharing(hooks:Hooks){
         show();
         return;
       }
+      const access=readShareAccess(message.access);
       const snapshot=message.snapshot as Snapshot;
       const project=openSnapshot(snapshot);
       await checkImages(r,project.assets);
@@ -262,10 +272,12 @@ export function attachSharing(hooks:Hooks){
       applying=true;
       try{
         hooks.adopt(project);r.generation=editor.generation;
-        r.guest=new GuestBoard(hooks,message.me,snapshot.seq,stream.realtime);
+        r.guest=new GuestBoard(hooks,message.me,snapshot.seq,stream.realtime,access);
+        r.accessRevision=access?.revision;
+        hooks.setReadOnly(!!access?.readOnly);
       }finally{applying=false;}
       clearTimeout(joinTimer);
-      display({mode:"guest",me:message.me,message:undefined,info:undefined,people});
+      display({mode:"guest",me:message.me,message:undefined,info:undefined,people,readOnly:!!access?.readOnly});
       r.views.update(message.me,people);
       if(stream.realtime&&message.fileScroll===1){
         r.files.enable(peer,stream,editor.doc);
@@ -273,7 +285,7 @@ export function attachSharing(hooks:Hooks){
       }
       if(stream.realtime)stream.send({kind:"ready",views:r.offered?1:undefined,version:r.version,fileScroll:r.files.enabled(peer)?1:undefined,
         name:r.offered&&message.names===1?r.name:undefined});
-      dialog.close();canvas.focus({preventScroll:true});notify(tr("已加入共享画板。"));
+      dialog.close();canvas.focus({preventScroll:true});notify(access?.readOnly?tr("已加入只读共享。"):tr("已加入共享画板。"));
       return;
     }
     if(message.kind==="ready"&&r.host&&stream.realtime){
@@ -306,6 +318,19 @@ export function attachSharing(hooks:Hooks){
     if(!r.host&&message.kind==="members"){
       const me=view.read().me!;
       const people=readMembers(message.people,r.offered?message.details:undefined,me,r.ip,r.localIp);
+      const access=readShareAccess(message.access);
+      if(access&&access.revision!==r.accessRevision){
+        if(r.accessRevision===undefined||access.revision!==r.accessRevision+1)throw Error();
+        r.accessRevision=access.revision;
+        // Stop input immediately, even during a gesture. Reconcile outstanding
+        // proposals and resume editing in order with commits already in the inbox.
+        if(access.readOnly){
+          hooks.setReadOnly(true);display({readOnly:true});
+          notify(tr("发起人已开启只读共享，未确认的修改不会同步。"));
+        }
+        r.inbox.push({peer,message:{kind:"access",access},size});
+        if(room!==r)return;
+      }
       const self=people.find(p=>p.id===me)!;
       if(r.stopping!==undefined&&self.following===r.stopping)self.following=undefined;
       else r.stopping=undefined;
@@ -323,6 +348,12 @@ export function attachSharing(hooks:Hooks){
     }
     if(r.host?message.kind!=="edit":message.kind!=="commit"&&message.kind!=="reject"&&message.kind!=="ack")throw Error();
     const edit=message as Proposal;
+    // Stamp legacy proposals on arrival so queued edits cannot cross a lock/unlock.
+    if(r.host){
+      if(edit.accessRevision===undefined)edit.accessRevision=r.host.access.revision;
+      const denied=r.host.denied(edit);
+      if(denied){stream.send(denied);return;}
+    }
     const images=(message.kind==="edit"||message.kind==="commit")&&edit.delta.assets.some(isImageAsset);
     r.inbox.push({peer,message,size,
       prepare:images?()=>probeChange(edit,assets=>checkImages(r,assets)):undefined});
@@ -474,7 +505,7 @@ export function attachSharing(hooks:Hooks){
       if(room!==r){await command("stop",{id});return;}
       r.version=version;
       if(info){
-        r.host=new HostBoard(hooks);
+        r.host=new HostBoard(hooks,!!draft.readOnly);
         const {manual:applied,...base}=info;
         const people=[{id:0,ip:base.ips[0],views:true}];
         display({mode:"host",people,me:0,info:base,manual:applied?{address:applied.forward.address,applied}:undefined});
@@ -567,6 +598,15 @@ export function attachSharing(hooks:Hooks){
     window.addEventListener("blur",hide,{signal});
   }
   ui.on("share-host","click",()=>{if(view.read().mode==="idle")void start();});
+  ui.on("share-read-only","change",event=>{
+    const readOnly=(event.target as HTMLInputElement).checked;
+    if(view.read().mode==="idle")display({readOnly});
+    else if(room?.host){
+      room.host.setReadOnly(readOnly);
+      display({readOnly});
+      roster(room,view.read().people);
+    }
+  });
   ui.on("share-scope","change",event=>{
     if(view.read().mode==="idle")display({localOnly:(event.target as HTMLSelectElement).value==="local",message:undefined});
   });
