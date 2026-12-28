@@ -2413,7 +2413,6 @@ function updateChrome() {
   setPressed("tool-calendar",tableTool==="calendar");
   setPressed("tool-todo",tableTool==="todo");
   setPressed("tool-timer",tableTool==="timer");
-  setPressed("place-task-gantt",tableTool==="task-gantt");
   setPressed("tool-section",sectionArmed);
   if(zen){
     const tool=["multi","hand","path","ink","connect","shapes","mind","table","section","document","sticky"]
@@ -5181,13 +5180,19 @@ function openArrange(id:Id|undefined,client:Point,source:HTMLElement,pinIndex?:n
       item("text",tr("添加文字"),()=>{activateSelectionTool();placeCard("sticky",point,"transparent");},"add-text"),
     ]);
     const visible=editor.doc.order.some(key=>!editor.isHidden(key));
+    const gantt=menuBranch("board-gantt",tr("全板甘特图"),[
+      item("place-task-gantt",tr("插入甘特图 · 全板任务"),()=>{
+        armText(true,"task-gantt");canvas.focus({preventScroll:true});
+      }),
+      item("view-board-gantt",tr("查看全板甘特图"),()=>{activateSelectionTool();openBoardGantt(point);}),
+    ]);
     const board=menuGroups([
       editor.doc.order.length?item("copy-board-markdown",tr("复制整张画布为 Markdown"),copyBoardMarkdown):undefined,
       editor.programmingEnabled?item("board-program",tr("开发工作台…"),()=>openInteractions(false,"automation")):undefined,
     ]);
     const separate=visible&&avoidance?.hasOverlap()?item("separate",tr("分开已有重叠…"),separateObjects):undefined;
     showArrange(source,menuGroups([
-      item("paste",tr("粘贴到此处"),()=>void desktopClipboard("paste",point)),insert,
+      item("paste",tr("粘贴到此处"),()=>void desktopClipboard("paste",point)),insert,gantt,
       visible?item("all",tr("全选可见对象"),selectBoardObjects,"select-all"):undefined,
     ],separate&&editor.lockCount&&board.length>1?[menuBranch("board",tr("画板操作"),board)]:board,[
       separate,
@@ -6659,6 +6664,8 @@ function positionTableOptions(){
 // workspace preset. Re-evaluate on membership and selection changes only.
 function syncToolboxSelection(){
   const active=tableOptions.querySelector('button[aria-pressed="true"]');
+  const count=tableOptions.querySelectorAll("button").length;
+  tableOptions.style.setProperty("--tool-count",String(count||4));
   ui.patch("tool-table",{selected:!!active,"data-box-command":active?.id});
 }
 const toolboxSelection=new MutationObserver(syncToolboxSelection);
@@ -6685,24 +6692,11 @@ listen(tableOptions,"keydown",event=>{
   const choices=Array.from(tableOptions.querySelectorAll("button:enabled")).filter(button=>button.getClientRects().length);
   if(!choices.length)return;
   const i=choices.findIndex(b=>b===event.target);
-  if(event.key==="ArrowUp"||event.key==="ArrowDown"){
-    const current=choices[i]?.getBoundingClientRect();
-    if(!current)return;
-    const direction=event.key==="ArrowUp"?-1:1;
-    const candidates=choices.map(button=>({button,rect:button.getBoundingClientRect()}))
-      .filter(({rect})=>direction*(rect.top-current.top)>1);
-    const dx=(r:DOMRect)=>Math.abs(r.left+r.width/2-current.left-current.width/2);
-    candidates.sort((a,b)=>direction*(a.rect.top-b.rect.top)||dx(a.rect)-dx(b.rect));
-    candidates[0]?.button.focus();
-    return;
-  }
-  const next=event.key==="Home"?0:event.key==="End"?choices.length-1:(i+(event.key==="ArrowLeft"?-1:1)+choices.length)%choices.length;
+  const step=event.key==="ArrowLeft"||event.key==="ArrowUp"?-1:1;
+  const next=event.key==="Home"?0:event.key==="End"?choices.length-1:(i+step+choices.length)%choices.length;
   choices[next].focus();
 });
-ui.on("board-gantt","click",()=>{
-  hidePopup(tableOptions);activateSelectionTool();openBoardGantt(screenToWorld({x:unobstructedCenter(),y:height/2},editor.camera));
-});
-for(const [id,tool] of [["place-table","table"],["tool-gantt","gantt"],["tool-calendar","calendar"],["tool-todo","todo"],["tool-calculator","calculator"],["tool-timer","timer"],["place-task-gantt","task-gantt"]] as const)ui.on(id,"click",()=>{
+for(const [id,tool] of [["place-table","table"],["tool-gantt","gantt"],["tool-calendar","calendar"],["tool-todo","todo"],["tool-calculator","calculator"],["tool-timer","timer"]] as const)ui.on(id,"click",()=>{
   hidePopup(tableOptions);armText(true,tool);canvas.focus({preventScroll:true});
 });
 ui.on("tool-table","click",event=>{
@@ -7300,8 +7294,8 @@ listen(document,"pointerdown",event=>{
 listen(compactTools,"change",()=>{
   const restoreFocus=compactTools.matches&&creationTools.contains(document.activeElement);
   workspaceRoot.toggleAttribute("data-compact-tools",compactTools.matches);
-  hidePopup(tableOptions);
   setCreationTools(false,restoreFocus);
+  if(tableOptions.matches(openPopover))positionTableOptions();
 });
 
 for(const strip of root.querySelectorAll<HTMLElement>(".tool-strip,[data-canvas-bottom]")){

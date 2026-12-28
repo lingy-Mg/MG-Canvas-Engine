@@ -604,7 +604,8 @@ def check_gestures(page, phone):
 
 
 def check_gantt(page):
-    def choose(selector="#tool-gantt"):
+    def choose():
+        selector = "#tool-gantt"
         if page.locator("#toggle-creation").is_visible():
             page.locator("#toggle-creation").tap()
         page.locator("#tool-table").tap()
@@ -622,7 +623,9 @@ def check_gantt(page):
     expand.tap()
     expect(page.locator("#mind-gantt-dialog")).to_be_visible()
     page.locator("#mind-gantt-dialog").get_by_role("button",name="关闭甘特图").tap()
-    choose("#place-task-gantt")
+    page.locator("#canvas").click(button="right", position={"x": 40, "y": 120})
+    page.locator("#arrange-menu").get_by_role("menuitem", name="全板甘特图", exact=True).tap()
+    page.locator("#arrange-submenu").get_by_role("menuitem", name="插入甘特图 · 全板任务").tap()
     page.touchscreen.tap(page.viewport_size["width"] // 2, 150)
     expect(expand).to_be_in_viewport(ratio=1)
     expand.tap()
@@ -634,7 +637,7 @@ def check_phone_calendar(page):
     page.locator("#tool-table").tap()
     picker = page.locator("#table-options")
     expect(picker).to_be_in_viewport(ratio=1)
-    expect(picker.locator("button")).to_have_count(8)
+    expect(picker.locator("button")).to_have_count(7)
     expect(picker.locator("#tool-stickers")).to_be_in_viewport(ratio=1)
     expect(picker.locator("#tool-timer")).to_be_in_viewport(ratio=1)
     expect(picker.get_by_role("button", name="计算卡片", exact=True)).to_be_in_viewport(ratio=1)

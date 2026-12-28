@@ -367,7 +367,7 @@ def verify_lite(page, url):
     open_editor(page, url)
     expect(page.locator("#workspace")).to_have_attribute("data-mode", "lite")
     panel = page.locator(".timer-controls")
-    art = page.locator("#tool-timer .toolbox-art")
+    art = page.locator("#tool-timer .dock-symbol")
     expect(panel).to_have_count(0)
     expect(art).to_have_count(0)
     canvas = page.locator("#canvas")

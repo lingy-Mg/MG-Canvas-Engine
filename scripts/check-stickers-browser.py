@@ -69,7 +69,7 @@ def check_stamps(page):
     toolbox.click()
     menu = page.locator("#table-options")
     expect(menu).to_be_in_viewport(ratio=1)
-    expect(menu.locator("strong")).to_have_text(["表格", "甘特图", "日历", "计算卡片", "计时器", "贴画"])
+    expect(menu.locator("button > span")).to_have_text(["表格", "甘特图", "日历", "待办清单", "计算卡片", "计时器", "贴画"])
     expect(toolbox).to_have_attribute("aria-expanded", "true")
     toolbox.click()
     expect(menu).to_be_hidden()

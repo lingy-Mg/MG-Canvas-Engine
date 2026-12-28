@@ -1,4 +1,4 @@
-import {defaultToolbox,sameOrder} from "../toolbox.ts";
+import {defaultToolbox} from "../toolbox.ts";
 import {autoPopup} from "../popovers.ts";
 import {language,tr} from "../i18n.ts";
 import {useLayoutEffect,useRef,useState} from "react";
@@ -81,64 +81,21 @@ function CreationToggle({empty,phone,label}:{empty:boolean;phone:boolean;label:s
   </Control>;
 }
 
-function ToolboxArt({id}:{id:string}){
-  switch(id){
-    case "place-table":return <svg className="toolbox-art" aria-hidden="true" viewBox="0 0 64 40">
-        <rect x="3" y="3" width="58" height="34" rx="4"/>
-        <path className="sample-head" d="M3 7q0-4 4-4h50q4 0 4 4v6H3Z"/>
-        <path d="M3 13h58M3 25h58M23 13v24M42 13v24"/>
-      </svg>;
-    case "tool-gantt":return <svg className="toolbox-art" aria-hidden="true" viewBox="0 0 64 40">
-        <rect x="3" y="3" width="58" height="34" rx="4"/>
-        <path d="M20 3v34M34 3v34M48 3v34M8 11h7M8 20h7M8 29h7"/>
-        <path className="sample-bars" d="M25 11h11M31 20h17M45 29h10"/>
-      </svg>;
-    case "tool-calendar":return <svg className="toolbox-art" aria-hidden="true" viewBox="0 0 64 40">
-        <rect x="6" y="5" width="52" height="32" rx="4"/>
-        <path className="sample-head" d="M6 9q0-4 4-4h44q4 0 4 4v6H6Z"/>
-        <path d="M17 2v7M47 2v7M6 15h52M15 22h2m9 0h1m10 0h1m9 0h2M15 30h2m9 0h1m20 0h2"/>
-        <circle cx="37.5" cy="30" r="3"/>
-      </svg>;
-    case "tool-todo":return <svg className="toolbox-art" aria-hidden="true" viewBox="0 0 64 40">
-        <rect x="7" y="3" width="50" height="34" rx="4"/>
-        <path d="M28 13h21M14 23h7v7h-7zM28 26h16"/>
-        <path style={{stroke:"var(--brand)",strokeWidth:3}} d="M13 12l3 3 6-7"/>
-      </svg>;
-    case "tool-calculator":return <svg className="toolbox-art" aria-hidden="true" viewBox="0 0 64 40">
-        <rect x="7" y="3" width="50" height="34" rx="4"/>
-        <path d="M14 12h12m-12 8h17m-17 8h22M38 11h5m-5 3h5m-5 6h5m-5 3h5"/>
-        <path className="sample-bars" d="M48 13h2m-2 9h2m-5 7h5"/>
-      </svg>;
-    case "tool-timer":return <svg className="toolbox-art" aria-hidden="true" viewBox="0 0 64 40">
-        <path d="M27 3h10m-5 0v6m10 4 4-4M32 9a14 14 0 1 1 0 28 14 14 0 1 1 0-28Z"/>
-        <path d="M32 14v9l6 3" stroke="var(--brand)" strokeWidth="2.5"/>
-        <circle cx="32" cy="23" r="2"/>
-      </svg>;
-    case "tool-stickers":return <svg className="toolbox-art" aria-hidden="true" viewBox="0 0 64 40">
-        <path d="M34 36H23A15 15 0 0 1 8 21 15 15 0 0 1 23 6h9a14 14 0 0 1 14 14v4Z"/>
-        <path className="sample-head" d="M34 36v-7q0-5 5-5h7Z"/>
-        <path d="M20 16v2m12-2v2m-12 5q6 7 12 0" strokeWidth="2"/>
-        <path fill="var(--brand)" stroke="none" d="m49 1 2.6 5.5 6 .8-4.4 4.2 1.1 6-5.3-2.9-5.3 2.9 1.1-6-4.4-4.2 6-.8Z"/>
-      </svg>;
-  }
-}
-
 function ToolboxItem({tool,omitted,lite}:{tool:typeof toolboxTools[number];omitted:boolean;lite:boolean}){
   const {command,label,icon,title}=tool;
   // The layout manager needs the same button across mode switches.
-  // Lite never opens the toolbox, so defer its artwork and labels.
+  // Lite never opens the toolbox, so defer its icons and labels.
   if(lite)return <Control as="button" dock id={command} className="tool toolbox-item" type="button" aria-label={label} title={title}/>;
-  return <Control as="button" dock id={command} data-omitted={omitted||undefined} className="tool toolbox-item" type="button" aria-label={command==="board-gantt"||command==="place-task-gantt"?title:label} title={title}
+  const short=language()==="en"?shortEnglishLabels[tool.id]:tool.id==="todo"?"待办":tool.id==="calculator"?"计算":undefined;
+  return <Control as="button" dock id={command} data-omitted={omitted||undefined} className="tool toolbox-item" type="button" aria-label={label} title={title}
     aria-controls={"controls" in tool?tool.controls:undefined} aria-expanded={command==="tool-stickers"?false:undefined}>
-    <DockSymbol name={icon}/><span>{label}</span>
-    <ToolboxArt id={command}/>{command!=="board-gantt"&&command!=="place-task-gantt"&&<strong>{label}</strong>}<small>{title}</small>
+    <DockSymbol name={icon}/><span data-short={short}>{label}</span>
   </Control>;
 }
 function Toolbox(){
   const layout=useActiveDock(),ui=useWorkspace();
   // Windows projects these same controls out of their original DOM slots.
   const commands=ui.desktop?defaultToolbox:dockBox(layout).filter(id=>!isDockHidden(layout,id));
-  const standard=sameOrder(commands,defaultToolbox);
   function item(id:string){
     const tool=allCreationTools.find(t=>commandOf(t)===id);
     if(tool)return <CreationButton key={id} tool={tool} omitted={false}/>;
@@ -147,10 +104,8 @@ function Toolbox(){
       <DockSymbol name={action.icon}/><span>{action.label}</span>
     </Control>;
   }
-  return <div id="table-options" {...autoPopup} role="group" aria-label={tr("工具箱")} tabIndex={-1}
-    data-arranged={!standard||undefined}>
-    {(standard?commands.slice(0,-2):commands).map(item)}
-    <div className="toolbox-tasks">{standard&&commands.slice(-2).map(item)}</div>
+  return <div id="table-options" {...autoPopup} role="group" aria-label={tr("工具箱")} tabIndex={-1}>
+    {commands.map(item)}
     <p className="toolbox-empty">{tr("工具箱已空，可在「自定义」中添加工具。")}</p>
   </div>;
 }
@@ -171,6 +126,7 @@ function CustomizeDock({compact=false}:{compact?:boolean}){
 
 const shortEnglishLabels:Partial<Record<typeof allCreationTools[number]["id"],string>>={
   sticky:"Note",shapes:"Shape",mind:"Mind",connect:"Link",
+  gantt:"Gantt",calendar:"Dates",todo:"To-do",calculator:"Calc",stickers:"Art",
 };
 function CreationButton({tool,omitted}:{tool:typeof allCreationTools[number];omitted:boolean}){
   const {id,label,icon,title}=tool;

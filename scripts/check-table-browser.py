@@ -7,7 +7,7 @@ from pathlib import Path
 from PIL import Image
 from project_test_utils import project_payload
 from playwright.sync_api import expect, sync_playwright
-from workspace_browser_controls import open_header_disclosure, set_workspace_theme
+from workspace_browser_controls import open_header_disclosure, open_menu_group, set_workspace_theme
 from ai.render_png import local_browser
 
 
@@ -16,7 +16,7 @@ def check_table_picker(page, canvas, export, reopen, shots):
     arrow = page.locator("#table-picker")
     arrow.click()
     expect(picker).to_be_in_viewport(ratio=1)
-    expect(picker.locator("strong")).to_have_text(["表格", "甘特图", "日历", "计算卡片", "计时器", "贴画"])
+    expect(picker.locator("button > span")).to_have_text(["表格", "甘特图", "日历", "待办清单", "计算卡片", "计时器", "贴画"])
     expect(page.locator("#place-table")).to_be_focused()
     if shots:
         picker.screenshot(path=shots / "table-picker.png")
@@ -34,8 +34,8 @@ def check_table_picker(page, canvas, export, reopen, shots):
     page.keyboard.press("Escape")
     expect(preview).to_be_hidden()
     assert not export()["document"]["objects"]
-    arrow.click()
-    page.locator("#place-task-gantt").click()
+    canvas.click(button="right", position={"x": 90, "y": 125})
+    open_menu_group(page, "全板甘特图").get_by_role("menuitem", name="插入甘特图 · 全板任务").click()
     page.mouse.move(x, y)
     page.mouse.down()
     page.mouse.move(x + 480, y + 230, steps=6)
@@ -92,8 +92,8 @@ def check_table_picker(page, canvas, export, reopen, shots):
     toggle.click()
     expect(toggle).to_have_attribute("aria-checked", "false")
     page.locator("#view-settings-close").click()
-    arrow.click()
-    page.locator("#board-gantt").click()
+    canvas.click(button="right", position={"x": 90, "y": 125})
+    open_menu_group(page, "全板甘特图").get_by_role("menuitem", name="查看全板甘特图").click()
     dialog.get_by_role("button", name="新增任务", exact=True).click()
     add.get_by_label("任务名称").fill("关闭编程后排期")
     add.get_by_role("button", name="添加", exact=True).click()

@@ -29,8 +29,6 @@ export const toolboxTools=localized(()=>([
   {id:"calculator",command:"tool-calculator",label:tr("计算卡片"),icon:"calculator",title:tr("逐行计算")},
   {id:"timer",command:"tool-timer",label:tr("计时器"),icon:"timer",title:tr("正计时与倒计时")},
   {id:"stickers",command:"tool-stickers",label:tr("贴画"),icon:"sticker",title:tr("表情与自定义贴画"),controls:"sticker-picker"},
-  {id:"task-gantt",command:"place-task-gantt",label:tr("任务甘特图"),icon:"gantt",title:tr("插入甘特图 · 全板任务")},
-  {id:"board-gantt",command:"board-gantt",label:tr("全板甘特图"),icon:"layers",title:tr("查看全板甘特图")},
 ] as const));
 export const allCreationTools=localized(()=>[...creationTools,...toolboxTools]);
 const creationById=new Map(allCreationTools.map((tool,index)=>[tool.id,index]));

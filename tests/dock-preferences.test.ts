@@ -76,6 +76,13 @@ test("old hidden arrays migrate without changing the default phone shortcuts",()
   assert.deepEqual(parseDockPreferences('{"hidden":["ink"]}'),{...defaults,hidden:["ink"]});
 });
 
+test("old toolbox snapshots drop both board Gantt buttons and keep the seven tools in order",()=>{
+  const tools=["place-table","tool-gantt","tool-calendar","tool-todo","tool-calculator","tool-timer","tool-stickers"];
+  const layout=parseDockLayout({toolbox:[...tools,"place-task-gantt","board-gantt"],order:[],hidden:[]});
+  assert.deepEqual(dockRows(layout).box,tools);
+  assert.deepEqual(layout.order,[]);
+});
+
 test("old toolboxes gain a list beside calendar without moving an explicit pin",()=>{
   const toolbox=["tool-calendar","tool-timer"];
   const layout=parseDockLayout({toolbox,hidden:[],order:[]});

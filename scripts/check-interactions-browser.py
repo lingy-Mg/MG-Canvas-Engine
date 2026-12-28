@@ -6,6 +6,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
 from playwright.sync_api import expect, sync_playwright
+from workspace_browser_controls import open_menu_group
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -39,8 +40,8 @@ def management(page, title):
 
 
 def board_gantt(page):
-    page.locator("#table-picker").click()
-    page.locator("#board-gantt").click()
+    page.locator("#canvas").click(button="right", position={"x": 35, "y": 100})
+    open_menu_group(page, "全板甘特图").get_by_role("menuitem", name="查看全板甘特图").click()
     return page.locator("#mind-gantt-dialog")
 
 

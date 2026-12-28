@@ -157,7 +157,7 @@ test("classic visibility migrates and round-trips without rewriting the icon pre
 
 test("older desktop toolboxes get a visible to-do list after calendar",t=>{
   const {records}=profile(t),stock=defaultLayout();
-  const layout={...stock,toolbox:stock.toolbox.filter(id=>id!=="tool-todo")};
+  const layout={...stock,toolbox:[...stock.toolbox.filter(id=>id!=="tool-todo"),"place-task-gantt","board-gantt"]};
   records.set(layoutKey,JSON.stringify({version:1,revision:3,layout}));
   assert.deepEqual(readLayout().layout,stock);
 });

@@ -1,5 +1,4 @@
 import {hidePopup,openPopover,popupAttribute} from "./popovers.ts";
-import {defaultToolbox,sameOrder} from "./toolbox.ts";
 import {language,tr} from "./i18n.ts";
 import {dockDisplay} from "./dock-style.ts";
 import {desktopItems,zoneIds,type DesktopLayout,type LayoutItem,type ZoneId} from "./desktop-layout.ts";
@@ -96,7 +95,6 @@ export function createLayoutSlots(workspace:HTMLElement,signal:AbortSignal,chang
   const bar=workspace.querySelector<HTMLElement>(".desktop-toolbar")!;
   const drag=bar.querySelector<HTMLElement>(".desktop-toolbar-project")!;
   const toolbox=workspace.querySelector<HTMLElement>("#table-options")!;
-  const tasks=toolbox.querySelector<HTMLElement>(".toolbox-tasks")!;
   const hidden=document.createElement("div");hidden.hidden=true;hidden.className="layout-storage";
   const slots=Object.fromEntries(zoneIds.map(id=>[id,slot(id)])) as Record<ZoneId,Slot>;
   const all=zoneIds.map(k=>slots[k]),{menuLeft,menuRight,topLeft,topRight,bottomLeft,bottomRight,center}=slots;
@@ -141,7 +139,6 @@ export function createLayoutSlots(workspace:HTMLElement,signal:AbortSignal,chang
   function restore(){
     if(!active)return;
     active=undefined;dismiss();
-    toolbox.removeAttribute("data-arranged");
     for(const [node,placeholder] of origins){
       placeholder.after(node);
       delete node.dataset.layoutId;
@@ -281,8 +278,6 @@ export function createLayoutSlots(workspace:HTMLElement,signal:AbortSignal,chang
     const used=new Set<string>();
     shortcuts.clear();
     const box=layout.toolbox.filter(id=>!layout.hidden.includes(id));
-    const arranged=!sameOrder(box,defaultToolbox);
-    toolbox.toggleAttribute("data-arranged",arranged);
     function take(id:string){
       const item=items.get(id);
       if(!item||used.has(id)||layout.hidden.includes(id)&&id!=="settings")return;
@@ -303,8 +298,7 @@ export function createLayoutSlots(workspace:HTMLElement,signal:AbortSignal,chang
       const node=take(id);
       if(!node)continue;
       delete node.dataset.layoutId;
-      if(!arranged&&(id==="place-task-gantt"||id==="board-gantt"))tasks.append(node);
-      else toolbox.insertBefore(node,tasks);
+      toolbox.append(node);
     }
     for(const s of all){
       s.nodes=[];
