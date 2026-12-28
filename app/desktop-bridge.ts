@@ -21,16 +21,20 @@ export type DesktopOpen=Readonly<{fileName:string;encoded?:string;read?:()=>Prom
   encrypted?:boolean;warning?:boolean;unlock?:(password:string)=>Promise<DesktopOpen>;
   startup?:{prefixSize:number;readPrefix:(offset:number)=>Promise<Blob|ArrayBuffer>;originalsChecked?:boolean}}>;
 export type DesktopSaveMode="current"|"choose"|"desktop"|"automatic"|"rename";
-export type DesktopSavedProject=Readonly<{fileId:string;fileName:string;filePath:string;renameError?:string;tailSave?:boolean;encrypted?:boolean}>;
+export type DesktopSavedProject=Readonly<{fileId:string;fileName:string;filePath:string;renameError?:string;tailSave?:boolean;encrypted?:boolean;versionWarning?:string|null}>;
+export type DesktopVersion=Readonly<{id:string;boardId:string;fileName:string;time:number;size:number;encrypted:boolean}>;
+export const listDesktopVersions=(fileId?:string)=>invoke<DesktopVersion[]>("desktop_versions",{fileId});
+export const readDesktopVersion=async(id:string,password?:string,fileId?:string)=>
+  new Blob([await invoke<ArrayBuffer>("desktop_versions",{id,password,fileId})]);
 type CheckpointSaved=Readonly<{warning:string|null;checkpoint:string|null;needsArchive?:boolean}>;
 type DesktopProjectUpdate={kind:"current";watch?:boolean}|{kind:"deleted"}|{kind:"changed";revision:string;hasData?:boolean}|{kind:"invalid";revision:string};
 type DesktopProjectUpdateRequest={kind:"wait"}|{kind:"probe";read:boolean;rejected?:string}|{kind:"accept";revision:string};
 export type DesktopProjectPreferences=Readonly<{openMode:"newWindow"|"reuseWindow";startup:"blank"|"lastProject";prewarm:boolean;watchExternalChanges:boolean;blankStart:boolean;recentProjects?:readonly string[];
   trayActive:boolean;startAtLogin:boolean|null;loginError?:string|null;
-  fileIcon:"branch"|"face"|"tag";thumbnails:boolean;fileDisplayInstalled:boolean}>;
+  fileIcon:"branch"|"face"|"tag";thumbnails:boolean;fileDisplayInstalled:boolean;versionHistory:boolean}>;
 export type DesktopPreferenceChange=
   {key:"fileIcon";value:DesktopProjectPreferences["fileIcon"]}|
-  {key:"thumbnails"|"prewarm"|"startAtLogin"|"watchExternalChanges";value:boolean}|
+  {key:"thumbnails"|"prewarm"|"startAtLogin"|"watchExternalChanges"|"versionHistory";value:boolean}|
   {key:"openMode";value:DesktopProjectPreferences["openMode"]}|
   {key:"startup";value:DesktopProjectPreferences["startup"]};
 type Hooks={

@@ -79,8 +79,12 @@ export async function recoverSnapshot(vault:RecoveryVault,snapshot:BoardSnapshot
   const {path}=snapshot, folder=path.slice(0,path.lastIndexOf("/"));
   const bytes=snapshotParts(folder,path)&&await verifiedBackup(vault,path);
   if (!bytes) throw new Error("无法确认备份完整，请选择其他时间的快照。");
+  return recoverToRoot(vault,snapshot.name,bytes);
+}
+
+export async function recoverToRoot(vault:BoardVault,name:string,bytes:ArrayBuffer) {
   requirePlainBoard(bytes);
-  const copy=await createBoard(vault,"/",hint(snapshot.name)+" - 恢复副本",()=>bytes);
+  const copy=await createBoard(vault,"/",hint(name)+" - 恢复副本",()=>bytes);
   if (!equal(await readBoard(vault,copy),bytes)||vault.getAbstractFileByPath(copy.path)!==copy)
     throw new Error("无法确认副本完整，请检查保存位置。");
   return copy;

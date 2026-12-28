@@ -63,11 +63,11 @@ function PhoneExports(){
   return <section className="phone-export-section" aria-labelledby="phone-export-title">
     <div className="phone-section-heading"><h2 id="phone-export-title">{tr("导出")}</h2></div>
     <div className="phone-action-list phone-export-list">
-      <PhoneAction command="project-export" icon="save" label={tr("工程文件")} accessibleLabel={tr("导出工程文件")} hint=".mgcanvas"/>
+      <PhoneAction command="project-export" icon="save" label={tr("工程文件")} accessibleLabel={tr("导出工程文件")} hint={tr("含历史和旧附件")}/>
       <PhoneAction command="project-export-png" icon="image" label={tr("画板图片")} accessibleLabel={tr("导出画板图片为 PNG")} hint=".png"/>
       <PhoneAction command="project-export-html" icon="document" label={tr("只读画板")} accessibleLabel={tr("导出画板为 HTML")} hint=".html"/>
       <PhoneAction command="project-export-markdown" icon="document" label={tr("Markdown 文档")} accessibleLabel={tr("导出 Markdown 文档")} hint=".md"/>
-      <PhoneAction command="project-export-editable" icon="edit" label={tr("易读工程")} accessibleLabel={tr("导出易读工程")} hint={tr("文本格式")}/>
+      <PhoneAction command="project-export-editable" icon="edit" label={tr("易读工程")} accessibleLabel={tr("导出易读工程")} hint={tr("仅当前版")}/>
     </div>
   </section>;
 }
@@ -91,6 +91,7 @@ function PhoneOverview(){
         <PhoneAction command="project-new" label={tr("新建画板")} icon="plus"/>
         <PhoneAction command="android-pick" label={tr("打开原文件")} icon="file"/>
         <PhoneAction command="project-open" label={tr("导入为副本")} icon="import"/>
+        <PhoneAction command="board-versions" label={tr("历史版本")} icon="history"/>
         {useView(useWorkspace().mode)==="lite"&&<PhoneAction command="tool-image" label={tr("插入图片")} icon="image"/>}
       </div>
     </section>

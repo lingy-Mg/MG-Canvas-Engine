@@ -110,6 +110,7 @@ export function requestPassword<T>(mode:Mode,name:string,signal:AbortSignal,run:
         dialog.close();
       }catch(reason){
         error.textContent=reason instanceof Error?reason.message:String(reason);
+        if(mode==="unlock")error.textContent+=" "+tr("若文件受损，可从「文件 → 历史版本」选择本机副本，用保存时的密码打开。");
         for(const input of fields){input.disabled=false;input.value="";}
         cancel.disabled=confirm.disabled=toggle.disabled=busy=false;
         confirm.textContent=label;fields[0].focus();

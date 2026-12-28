@@ -5,14 +5,19 @@ from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
+import re
 from shutil import copyfileobj
 from tempfile import TemporaryDirectory
+from time import time_ns
 from urllib.parse import quote
 from zipfile import BadZipFile, ZIP_DEFLATED, ZipFile
+from zlib import error as ZlibError
 
 
 PROJECT_LIMIT = 72 * 1024 * 1024
 ASSET_LIMIT = 48 * 1024 * 1024
+ENTRY_LIMIT = 16_384
+HISTORY = ("history/0.json", "history/1.json", "history/2.json")
 
 
 @contextmanager
@@ -30,21 +35,57 @@ def open_package(path):
             yield package, None
             return
         with ZipFile(stream) as archive:
-            manifest = archive.getinfo("board.json")
-            if manifest.file_size > PROJECT_LIMIT:
-                raise ValueError("Board manifest exceeds 72 MiB.")
-            package = json.loads(archive.read(manifest).decode("utf-8"))
-            if (package.get("format") != "mg-canvas.archive" or type(package.get("version")) is not int
-                    or package["version"] != 1):
-                raise ValueError("Unsupported MG Canvas archive.")
-            assets = package["document"]["assets"]
-            expected = {asset_entry(key) for key in assets}
             entries = archive.infolist()
-            if len(entries) != len(expected) + 1 or set(archive.namelist()) != expected | {"board.json"}:
+            if (len(entries) > ENTRY_LIMIT or len(entries) != len(set(archive.namelist()))
+                    or any(e.orig_filename != e.filename or e.flag_bits & 1 for e in entries)):
+                raise BadZipFile("Duplicate, malformed or encrypted archive entries.")
+            package = _current(archive)
+            assets = _asset_paths(package)
+            expected = {"board.json", *assets.values()}
+            if "historyCount" in package:
+                count, extra = package["historyCount"], package.get("historyAssets")
+                if (type(count) is not int or not 1 <= count <= 3
+                        or type(extra) is not int or not 0 <= extra <= ENTRY_LIMIT):
+                    raise BadZipFile("Invalid history limits.")
+                expected.update(HISTORY[:count])
+                expected.update(f"history/assets/{i}.bin" for i in range(extra))
+            if set(archive.namelist()) != expected:
                 raise BadZipFile("Archive entries do not match the manifest.")
-            if sum(entry.file_size for entry in entries if entry.filename != "board.json") > ASSET_LIMIT:
+            # Keep outlines and single-resource extraction lazy, including historical media.
+            if sum(archive.getinfo(name).file_size for name in assets.values()) > ASSET_LIMIT:
                 raise ValueError("Combined resources exceed 48 MiB.")
+            if (any(e.file_size > PROJECT_LIMIT for e in entries)
+                    or sum(e.file_size for e in entries if e.filename.endswith(".bin")) > PROJECT_LIMIT):
+                raise ValueError("Archive resource budget exceeded.")
             yield package, archive
+
+
+def _manifest(archive, name):
+    entry = archive.getinfo(name)
+    if entry.file_size > PROJECT_LIMIT:
+        raise ValueError("Board manifest exceeds 72 MiB.")
+    package = json.loads(archive.read(entry).decode("utf-8"))
+    if (not isinstance(package, dict) or package.get("format") != "mg-canvas.archive"
+            or type(package.get("version")) is not int or package["version"] != 1):
+        raise ValueError("Unsupported MG Canvas archive.")
+    return package
+
+
+def _current(archive):
+    try:
+        return _manifest(archive, "board.json")
+    except (BadZipFile, ZlibError, UnicodeError, ValueError, EOFError):
+        if HISTORY[0] not in archive.namelist():
+            raise
+        return _manifest(archive, HISTORY[0])
+
+
+def _asset_paths(package):
+    assets = package["document"]["assets"]
+    if (not isinstance(assets, dict) or "assetEntries" in package
+            or any(not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}", key) for key in assets)):
+        raise BadZipFile("Invalid archive asset directory.")
+    return {key: asset_entry(key) for key in assets}
 
 
 def asset_entry(key):
@@ -77,22 +118,85 @@ def new_output(output):
             os.link(staged, output)
 
 
-def write_new_copy(output, package, archive):
+def _encode(package):
     manifest = json.dumps(package, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
     encoded = manifest.encode("utf-8", errors="backslashreplace")
     if len(encoded) > PROJECT_LIMIT:
         raise ValueError("Project content exceeds 72 MiB.")
+    return encoded
+
+
+def _copy_plan(package, archive):
+    # This helper edits the document only. Assets stay in the source ZIP.
+    prior = _current(archive)
+    if (package["document"]["id"] != prior["document"]["id"]
+            or package["document"]["assets"] != prior["document"]["assets"]):
+        raise ValueError("A document-only copy must keep the board and original assets.")
+    current = package.copy()
+    sources = {name: name for name in _asset_paths(current).values()}
+    older = []
+    if prior != current:
+        current["savedAt"] = time_ns() // 1_000_000
+        older.append({**prior, "assetEntries": {}})
+    for index in range(1, prior.get("historyCount", 1)):
+        if len(older) >= 2:
+            break
+        older.append(_manifest(archive, HISTORY[index]))
+
+    # Compact the paths so the retired generation leaves no orphaned files.
+    remapped = {}
+    for version in older:
+        paths = version.pop("assetEntries", None)
+        assets = _asset_paths(version)
+        if (version["document"]["id"] != current["document"]["id"] or not isinstance(paths, dict)
+                or set(paths) - assets.keys()):
+            raise BadZipFile("Invalid historical asset references.")
+        total = 0
+        links = {}
+        for key, default in assets.items():
+            name = paths.get(key, default)
+            if not isinstance(name, str):
+                raise BadZipFile("Invalid historical resource.")
+            if name.startswith("history/assets/"):
+                target = remapped.setdefault(name, f"history/assets/{len(remapped)}.bin")
+                sources[target] = name
+            elif name in sources and name.startswith("assets/"):
+                target = name
+            else:
+                raise BadZipFile("Unknown historical resource.")
+            total += archive.getinfo(name).file_size
+            if total > ASSET_LIMIT:
+                raise ValueError("Historical resources exceed 48 MiB.")
+            if target != default:
+                links[key] = target
+        for key in ("historyCount", "historyAssets", "historyWarning"):
+            version.pop(key, None)
+        version["assetEntries"] = links
+    current.update(historyCount=1 + len(older), historyAssets=len(remapped))
+    return sources, older, current
+
+
+def write_new_copy(output, package, archive):
     # Publish only after every entry has been copied and its CRC checked by ZipFile.
     with new_output(output) as staged:
         if archive is None:
-            staged.write_bytes(encoded)
+            staged.write_bytes(_encode(package))
         else:
+            sources, older, current = _copy_plan(package, archive)
+            if len(sources) + len(older) + 2 > ENTRY_LIMIT:
+                raise ValueError("Too many ZIP entries.")
             with ZipFile(staged, "w") as dest:
-                for entry in archive.infolist():
-                    if entry.filename != "board.json":
-                        with archive.open(entry) as src, dest.open(entry.filename, "w") as target:
-                            copyfileobj(src, target)
+                for name, original in sources.items():
+                    with archive.open(original) as src, dest.open(name, "w") as target:
+                        copyfileobj(src, target)
+                for index, version in enumerate(older, 1):
+                    dest.writestr(HISTORY[index], _encode(version), compress_type=ZIP_DEFLATED)
+                encoded = _encode(current)
+                dest.writestr(HISTORY[0], encoded, compress_type=ZIP_DEFLATED)
                 dest.writestr("board.json", encoded, compress_type=ZIP_DEFLATED)
+            with ZipFile(staged) as check:
+                if check.testzip() is not None:
+                    raise BadZipFile("Copy did not pass ZIP integrity checks.")
         size = staged.stat().st_size
         if size > PROJECT_LIMIT:
             raise ValueError("Output exceeds 72 MiB.")

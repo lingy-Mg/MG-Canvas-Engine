@@ -32,6 +32,7 @@ pub fn build(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         .separator()
         .item(&item(app, "save", "保存本机副本", Some("CmdOrCtrl+S"))?)
         .item(&item(app, "reopen-local", "重开本机副本", None)?)
+        .item(&item(app, "board-versions", "历史版本…", None)?)
         .item(&item(app, "project-export", "导出工程文件…", None)?)
         .item(&item(
             app,
@@ -97,6 +98,7 @@ pub fn dispatch(app: &AppHandle, event: MenuEvent) {
         "open-project" => "open-project",
         "save" => "save",
         "reopen-local" => "reopen-local",
+        "board-versions" => "board-versions",
         "project-export" => "project-export",
         "project-export-editable" => "project-export-editable",
         "project-export-markdown" => "project-export-markdown",

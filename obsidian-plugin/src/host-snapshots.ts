@@ -10,6 +10,9 @@ export class BoardSnapshots {
   private timer?: ReturnType<typeof setTimeout>;
   private running?: Promise<Snapshot>;
   private latest?: Snapshot;
+  private baseline = 0;
+  private runningBase = 0;
+  private latestBase = 0;
   private current = 0;
   private durable = 0;
   private closing = false;
@@ -27,6 +30,7 @@ export class BoardSnapshots {
   }
 
   saved(revision: number) {
+    if(this.durable!==revision)this.baseline++;
     this.durable = revision;
     if (this.latest?.revision === revision) this.latest = undefined;
   }
@@ -42,19 +46,24 @@ export class BoardSnapshots {
   }
 
   async read(flush: boolean): Promise<Snapshot> {
-    if (!flush && this.latest?.revision === this.current) return this.latest;
-    if (this.running) {
-      if (!flush) return this.running;
+    // Keep an older speculative capture for emergency use after a detach.
+    // A normal write must encode against the latest successful receipt so
+    // its embedded history includes that revision, even with a slow vault.
+    while (this.running) {
+      if (!flush && this.runningBase===this.baseline) return this.running;
       await this.running.catch(() => {});
     }
+    if (!flush && this.latestBase===this.baseline && this.latest?.revision === this.current) return this.latest;
     clearTimeout(this.timer);
     this.timer = undefined;
+    this.runningBase=this.baseline;
     this.running = this.capture(flush).then(snapshot => {
+      this.latestBase=this.runningBase;
       this.latest = snapshot;
       if (!this.closing) {
         this.timer = setTimeout(() => {
           this.timer = undefined;
-          if (this.dirty && this.latest?.revision !== this.current) this.prime();
+          if (this.dirty && (this.latestBase!==this.baseline || this.latest?.revision !== this.current)) this.prime();
         }, 500);
       }
       return snapshot;

@@ -1,0 +1,156 @@
+"""Test version selection, opt-in persistence and recovery with a real offline editor."""
+from io import BytesIO
+import json
+from pathlib import Path
+import runpy
+import time
+from zipfile import ZipFile
+
+from playwright.sync_api import expect, sync_playwright
+from project_test_utils import project_payload
+from workspace_browser_controls import professional_context, export_action
+
+
+ROOT = Path(__file__).resolve().parents[1]
+helpers = runpy.run_path(str(ROOT / "scripts/check-recovery-browser.py"))
+edit_label = helpers["edit_label"]
+RECORDS = """async () => {
+  const db = await new Promise((ok,fail) => {
+    const r = indexedDB.open('mg-canvas-board-versions');
+    r.onsuccess = () => ok(r.result); r.onerror = () => fail(r.error);
+  });
+  try {
+    return await new Promise((ok,fail) => {
+      const r = db.transaction('versions').objectStore('versions').getAll();
+      r.onsuccess = () => ok(r.result.map(v => v.id + ':' + v.hash));
+      r.onerror = () => fail(r.error);
+    });
+  } finally {db.close();}
+}"""
+
+
+def label(doc):
+    return doc["document"]["objects"]["flow-submit"]["label"]
+
+
+def wait_for_rows(page, predicate):
+    deadline = time.monotonic() + 12
+    while time.monotonic() < deadline:
+        rows = page.evaluate(RECORDS)
+        if predicate(rows):
+            return rows
+        page.wait_for_timeout(50)
+    raise AssertionError((len(rows), page.locator("#status").inner_text()))
+
+
+def versions(page):
+    page.locator("#desktop-file").click()
+    page.locator('[data-workbench-command="board-versions"]').click()
+    dialog = page.locator("dialog.board-versions")
+    expect(dialog).to_be_visible()
+    return dialog
+
+
+def export(page):
+    with page.expect_download() as pending:
+        export_action(page, "project-export").click()
+    return pending.value.path().read_bytes()
+
+
+def load(page, data):
+    page.locator("#project-picker").set_input_files({
+        "name": "history.mgcanvas", "mimeType": "application/octet-stream", "buffer": data})
+    expect(page.locator('#layers [data-id="flow-submit"]')).to_be_attached()
+
+
+def damage(data, names):
+    result = BytesIO()
+    with ZipFile(BytesIO(data)) as source, ZipFile(result, "w") as dest:
+        for entry in source.infolist():
+            dest.writestr(entry, b"{" if entry.filename in names else source.read(entry))
+    return result.getvalue()
+
+
+def main():
+    with sync_playwright() as driver:
+        browser = driver.chromium.launch(channel="chrome", headless=True)
+        errors = []
+
+        def start():
+            context = professional_context(browser, viewport={"width": 1440, "height": 900})
+            context.set_offline(True)
+            page = context.new_page()
+            page.on("pageerror", lambda error: errors.append(str(error)))
+            page.on("dialog", lambda dialog: dialog.accept())
+            page.set_default_timeout(9000)
+            page.goto((ROOT / "dist/Canvas-M5BE-Preview.html").as_uri())
+            expect(page.locator("#status")).to_have_attribute("data-workspace", "ready")
+            return page
+
+        page = start()
+        source = (ROOT / "docs/fixtures/Meeting-Room-Mobile-QA.mgcanvas").read_bytes()
+        load(page, source)
+        for i in range(4):
+            edit_label(page, "revision-" + str(i))
+            data = export(page)
+            assert label(project_payload(data)) == "revision-" + str(i)
+        with ZipFile(BytesIO(data)) as saved:
+            assert [label(json.loads(saved.read(f"history/{i}.json"))) for i in range(3)] == [
+                "revision-3", "revision-2", "revision-1"]
+            assert saved.read("history/0.json") == saved.read("board.json")
+        assert "mg-canvas-board-versions" not in page.evaluate("async()=> (await indexedDB.databases()).map(v=>v.name)")
+        dialog = versions(page)
+        toggle = dialog.locator('input[type="checkbox"]')
+        expect(toggle).not_to_be_checked()
+        expect(dialog.locator("section button")).to_have_count(3)
+        toggle.check()
+        expect(toggle).to_be_enabled()
+        dialog.locator("section button").nth(1).click()
+        expect(page.locator('#layers [data-id="flow-submit"]')).to_contain_text("revision-2")
+        assert label(project_payload(export(page))) == "revision-2"
+        wait_for_rows(page, bool)
+        for i in range(12):
+            before = page.evaluate(RECORDS)
+            edit_label(page, "retained-" + str(i))
+            wait_for_rows(page, lambda ids: set(ids) - set(before))
+        wait_for_rows(page, lambda ids: len(ids) == 10)
+        page.reload()
+        expect(page.locator("#status")).to_have_attribute("data-workspace", "saved")
+        # Refuse the main database on the next boot, and remove the small
+        # standby snapshots. The separate version library must still work.
+        page.evaluate("""() => {
+            for (const key of Object.keys(localStorage))
+                if (key.includes('standby')) localStorage.removeItem(key);
+        }""")
+        page.add_init_script("""const originalOpen = IDBFactory.prototype.open;
+        IDBFactory.prototype.open = function(name, ...args) {
+            if (name === 'mg-canvas-workspaces') throw new DOMException('offline', 'SecurityError');
+            return originalOpen.call(this, name, ...args);
+        };""")
+        page.reload()
+        expect(page.locator('#layers [data-id="flow-submit"]')).to_contain_text("retained-11")
+        assert label(project_payload(export(page))) == "retained-11"
+        dialog = versions(page)
+        expect(toggle).to_be_checked()
+        rows = dialog.locator("select + section button")
+        expect(rows).to_have_count(10)
+        toggle.uncheck()
+        expect(toggle).to_be_enabled()
+        before = page.evaluate(RECORDS)
+        rows.last.click()
+        expect(page.locator('#layers [data-id="flow-submit"]')).to_contain_text("retained-2")
+        assert label(project_payload(export(page))) == "retained-2"
+        assert page.evaluate(RECORDS) == before
+        page.context.close()
+        for count in range(1, 4):
+            page = start()
+            load(page, damage(data, ["board.json", "history/0.json", "history/1.json"][:count]))
+            assert label(project_payload(export(page))) == "revision-" + str(4-count)
+            page.context.close()
+        assert not errors, errors
+        browser.close()
+        print("Verified 3 ZIP versions, 3 corruption levels, local history opt-in, 10-version rotation, restart, opt-out and both restore actions.")
+
+
+if __name__ == "__main__":
+    main()

@@ -11,7 +11,9 @@ export async function attachBoardThumbnail(archive:Blob,base64:string):Promise<B
   const end=new DataView(await archive.slice(-22).arrayBuffer());
   if(end.getUint32(0,true)!==0x06054b50||end.getUint16(20,true)!==0)return archive;
   end.setUint16(20,comment.length,true);
-  return new Blob([archive.slice(0,-22),end,comment],{type:archive.type});
+  const result=new Blob([archive.slice(0,-22),end,comment],{type:archive.type});
+  if("historyWarning" in archive)Object.assign(result,{historyWarning:archive.historyWarning});
+  return result;
 }
 
 function render(doc:BoardDocument,hidden:ReadonlySet<Id>,bitmap:(id:Id)=>CanvasImageSource|undefined){

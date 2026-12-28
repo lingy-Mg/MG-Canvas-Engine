@@ -2,6 +2,7 @@ import type {BoardSnapshot, FromBoard, ToBoard, PreferenceChange, HostShortcut, 
 import type {ThemePreference} from "../../platform/theme.ts";
 import type {Workbench} from "./workbench.ts";
 import {hostKeyInit} from "../../platform/obsidian/shortcuts.ts";
+import {MAX_PROJECT_ARCHIVE_BYTES} from "../../platform/project-format.ts";
 import projectLinks from "../../app/desktop-links.json";
 
 interface Options {
@@ -19,12 +20,13 @@ interface Options {
   onMode?: (mode:"lite" | "pro") => void;
   onChange?: (revision: number) => void;
   onSave?: () => void;
+  onRestoreCopy?: (data:ArrayBuffer,automatic:boolean)=>void;
   onBeforeClose?: () => Promise<boolean>;
   onOpen?: (link: string) => void;
   onMarkdown?: (title: string, text: string) => void;
   onError?: (message: string) => void;
   onStartupIssue: (message:string) => void;
-  onReady?: () => void;
+  onReady?: (recovered:boolean) => void;
 }
 
 interface Pending {
@@ -40,6 +42,7 @@ export class BoardFrame {
   private offered?: MessagePort;
   private url?: string;
   private serial = 0;
+  private captures = new WeakMap<ArrayBuffer,number>();
   private pending = new Map<number, Pending>();
   private detach?: MutationObserver;
   private closed = false;
@@ -204,7 +207,16 @@ export class BoardFrame {
     } else if (msg.type === "loaded") {
       this.win.clearTimeout(this.startup);
       this.loaded = true;
-      opts.onReady?.();
+      opts.onReady?.(msg.recovered===true);
+    } else if (!opts.preview && !this.initial && msg.type === "restore-copy" && (this.loaded || msg.automatic===true)) {
+      if (Object.prototype.toString.call(msg.data)!=="[object ArrayBuffer]" ||
+          !msg.data.byteLength || msg.data.byteLength>MAX_PROJECT_ARCHIVE_BYTES) {
+        if(msg.automatic===true)this.fail("恢复副本无效，原件未改动。");
+        else opts.onError?.("恢复副本无效，原件未改动。");
+        return;
+      }
+      if(msg.automatic===true)this.win.clearTimeout(this.startup);
+      opts.onRestoreCopy?.(msg.data,msg.automatic===true);
     } else if (msg.type === "error") {
       const pending = msg.id != null && this.take(msg.id);
       if (pending) pending.reject(new Error(msg.message));
@@ -236,7 +248,10 @@ export class BoardFrame {
           if (!Number.isSafeInteger(msg.revision) || msg.revision < 0 ||
               Object.prototype.toString.call(msg.data) !== "[object ArrayBuffer]" || !msg.data.byteLength)
             pending.reject(new Error("画板快照无效。"));
-          else pending.resolve({revision:msg.revision, data:msg.data});
+          else {
+            this.captures.set(msg.data,msg.id);
+            pending.resolve({revision:msg.revision, data:msg.data});
+          }
           break;
         }
         case "markdown":
@@ -304,7 +319,15 @@ export class BoardFrame {
     });
   }
 
-  saved(revision:number, message:string) { this.send({type:"saved", revision, message}); }
+  saved(revision:number, message:string, data:ArrayBuffer) {
+    // A newer speculative capture or export can have replaced the iframe's
+    // pending blob while the vault was writing. Only then resend this receipt.
+    const archive=this.captures.get(data)===this.serial?undefined:new Blob([data]);
+    this.send({type:"saved", revision, message,archive});
+  }
+  history(){
+    if(this.loaded&&!this.closed&&!this.options.preview)this.send({type:"history"});
+  }
   preference(change:PreferenceChange) { this.send(change); }
   theme(dark:boolean,theme?:ThemePreference) {
     this.options.dark = dark;

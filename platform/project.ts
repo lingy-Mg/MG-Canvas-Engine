@@ -19,7 +19,8 @@ import {EDITABLE_PROJECT_VERSION,MAX_PROJECT_ARCHIVE_BYTES,PROJECT_NAME} from ".
 export type BoardView=Readonly<{center:Readonly<{x:number;y:number}>;zoom:number}>;
 export type ProjectNames=Readonly<{title?:string;fileName?:string;view?:BoardView}>;
 export type ProjectEncoding="legacy"|"editable";
-export type ProjectPackage=Readonly<{ document:BoardDocument; assets:readonly AssetPayload[]; encoding?:"editable" }>&ProjectNames;
+export type ProjectPackage=Readonly<{ document:BoardDocument; assets:readonly AssetPayload[]; encoding?:"editable";
+  recoveredVersion?:number; historyWarning?:string }>&ProjectNames;
 export {PROJECT_NAME};
 export const MAX_PROJECT_CHARS=MAX_PROJECT_ARCHIVE_BYTES;
 

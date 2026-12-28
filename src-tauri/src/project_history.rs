@@ -200,6 +200,47 @@ fn history_error(error: io::Error) -> io::Error {
 }
 
 impl History {
+    #[cfg(windows)]
+    pub fn version_name(name: &str) -> Option<(u64, &str)> {
+        Kind::Board.parse(name)
+    }
+
+    // Independent opt-in versions are collected after the main file has
+    // succeeded. They do not use or prune the project's adjacent history.
+    #[cfg(windows)]
+    pub fn store_version(path: &Path, source: &mut File, expected: [u8; 32]) -> io::Result<()> {
+        const LIMIT_VERSIONS: usize = 10;
+        let mut history = Self::open(path, Kind::Board, false)?;
+        history.capture(expected, |out| {
+            source.rewind()?;
+            if io::copy(&mut source.take(LIMIT + 1), out)? > LIMIT {
+                return Err(io::Error::other("原文件过大。"));
+            }
+            Ok(())
+        })?;
+        let mut hashes = HashSet::new();
+        if history.versions.len() <= LIMIT_VERSIONS
+            && history
+                .versions
+                .iter()
+                .all(|v| hashes.insert(v.hash.clone()))
+        {
+            return Ok(());
+        }
+        // Count verified files only. Failed or interrupted writes cannot
+        // displace a valid older copy. Undo promotes an older revision.
+        hashes.clear();
+        for entry in history.versions.iter_mut().rev() {
+            if !entry.verify() {
+                continue;
+            }
+            if !hashes.insert(entry.hash.clone()) || hashes.len() > LIMIT_VERSIONS {
+                verify_history(&entry.path, &entry.hash, true)?;
+            }
+        }
+        Ok(())
+    }
+
     pub fn is_copy(path: &Path) -> bool {
         path.parent()
             .and_then(Path::extension)

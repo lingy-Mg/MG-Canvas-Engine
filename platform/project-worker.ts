@@ -11,7 +11,7 @@ import type {ProjectInput} from "./project-archive.ts";
 type DocumentHeader=Omit<BoardDocument,"objects">;
 type ObjectBatch=readonly (readonly [Id,BoardObject])[];
 export type ProjectFileEncoding=ProjectEncoding|"archive";
-type WriteSnapshot={assets:ReadonlyMap<Id,Uint8Array>;names:ProjectNames;encoding:ProjectFileEncoding|"manifest"};
+type WriteSnapshot={assets:ReadonlyMap<Id,Uint8Array>;names:ProjectNames;encoding:ProjectFileEncoding|"manifest";previous?:Blob};
 export type ProjectWork=
   | {kind:"checkpoint";entry:string;base:string;head:WorkspaceHead;header:Omit<DocumentHeader,"order">}
   | {kind:"rows";items:readonly BoardObject[]}
@@ -26,8 +26,8 @@ export type ProjectReply=
   | {kind:"manifest";header:DocumentHeader;ordered:boolean;view?:ProjectNames["view"]}
   | {kind:"prefix";offset:number}
   | {kind:"objects";entries:ObjectBatch}
-  | {kind:"read-end";assets:AssetPayload[];names:ProjectNames;encoding?:ProjectPackage["encoding"]}
-  | {kind:"written";blob:Blob}
+  | {kind:"read-end";assets:AssetPayload[];names:ProjectNames;encoding?:ProjectPackage["encoding"];recoveredVersion?:number;historyWarning?:string}
+  | {kind:"written";blob:Blob;historyWarning?:string}
   | {kind:"invalid";message:string};
 
 const PROJECT_OBJECT_BATCH=1024;
@@ -57,11 +57,11 @@ function sendManifest(doc:ValidatedDocument,view?:ProjectNames["view"]){
 }
 
 /** Only the editor's private transport supplies validated history snapshots. */
-async function writeProject(doc:ValidatedDocument,{assets,names,encoding}:WriteSnapshot){
+async function writeProject(doc:ValidatedDocument,{assets,names,encoding,previous}:WriteSnapshot){
   const blob=encoding==="manifest"?await writeProjectManifest(doc,names):
-    encoding==="archive"?await writeProjectArchive(doc,assets,names):
+    encoding==="archive"?await writeProjectArchive(doc,assets,names,undefined,previous,Date.now()):
     new Blob([encodeValidatedProject(doc,assets,names,encoding)],{type:"application/json"});
-  port.postMessage({kind:"written",blob});
+  port.postMessage({kind:"written",blob,historyWarning:(blob as Blob&{historyWarning?:string}).historyWarning});
 }
 
 port.onmessage=async ({data})=>{
@@ -70,10 +70,10 @@ port.onmessage=async ({data})=>{
       case "read":{
         const {encoded,prefixSize}=data;
         const split=prefixSize!==undefined&&encoded instanceof Blob;
-        const {document:doc,assets,encoding,title,fileName,view}=split?
+        const {document:doc,assets,encoding,title,fileName,view,recoveredVersion,historyWarning}=split?
           await readStartupArchive(encoded,prefixSize,requestPrefix,sendManifest,undefined,data.originalsChecked):await readValidatedProjectInput(encoded);
         if(!split)sendManifest(doc);
-        port.postMessage({kind:"read-end",assets:[...assets],names:{title,fileName,view},encoding},
+        port.postMessage({kind:"read-end",assets:[...assets],names:{title,fileName,view},encoding,recoveredVersion,historyWarning},
           assets.map(item=>item.bytes.buffer));
         break;
       }

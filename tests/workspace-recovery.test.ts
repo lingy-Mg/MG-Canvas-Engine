@@ -354,7 +354,7 @@ test("phone checkpoints coalesce one edit and immediately drain new drafts queue
   w.dispose();
 });
 
-test("hidden phone exit journal survives death with a stuck checkpoint and does not replace a peer",async()=>{
+for(const exit of [false,true])test("phone journal survives a stuck write "+(exit?"with":"without")+" an exit event and does not replace a peer",async()=>{
   for(const peer of [false,true]){
     const {store}=memoryBackend(),storage=memoryStorage();
     let f=frame();
@@ -365,7 +365,8 @@ test("hidden phone exit journal survives death with a stuck checkpoint and does 
     f={...f,doc:{...f.doc,id:"moved"}};
     w.changed();await turn();
     f={...f,draft:{target:{kind:"label",id:"label"},value:"候选",start:0,end:2}};
-    w.changed();assert(w.protectExit());
+    w.changed();
+    if(exit)assert(w.protectExit());else await turn();
     if(peer)await store.write(saved!.head.token,{...saved!.head,token:"peer"},frame(),{document:true,assets:true});
     const restarted=new WorkspaceRecovery("/phone",storage,()=>f,()=>{},()=>false);
     const recovered=await restarted.prepare(Promise.resolve(store));

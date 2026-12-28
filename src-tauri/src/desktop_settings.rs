@@ -37,6 +37,7 @@ pub struct ProjectPreferences {
     pub startup: Startup,
     pub prewarm: bool,
     pub watch_external_changes: bool,
+    pub version_history: bool,
 }
 
 impl Default for ProjectPreferences {
@@ -47,6 +48,7 @@ impl Default for ProjectPreferences {
             startup: Startup::default(),
             prewarm: false,
             watch_external_changes: true,
+            version_history: false,
         }
     }
 }
@@ -61,6 +63,7 @@ pub enum PreferenceChange {
     Prewarm(bool),
     StartAtLogin(bool),
     WatchExternalChanges(bool),
+    VersionHistory(bool),
 }
 
 #[derive(Clone, Default, Deserialize, PartialEq, Eq, Serialize)]
@@ -191,6 +194,9 @@ impl ProjectSettings {
             PreferenceChange::WatchExternalChanges(value) => {
                 candidate.preferences.watch_external_changes = value
             }
+            PreferenceChange::VersionHistory(value) => {
+                candidate.preferences.version_history = value
+            }
             PreferenceChange::FileIcon(value) => candidate.preferences.display.icon = value,
             PreferenceChange::Thumbnails(value) => candidate.preferences.display.thumbnails = value,
         }
@@ -264,6 +270,24 @@ impl ProjectSettings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn version_history_is_opt_in_for_new_and_upgraded_profiles() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("settings.json");
+        let load = || ProjectSettings::load(Some(path.clone()));
+        assert!(!load().preferences().version_history);
+        fs::write(&path, r#"{"watchExternalChanges":false}"#).unwrap();
+        assert!(!load().preferences().version_history);
+        let change = serde_json::from_str(r#"{"key":"versionHistory","value":true}"#).unwrap();
+        assert!(load().change(change).unwrap());
+        assert!(load().preferences().version_history);
+        assert!(!load().preferences().watch_external_changes);
+        load()
+            .change(PreferenceChange::VersionHistory(false))
+            .unwrap();
+        assert!(!load().preferences().version_history);
+    }
 
     #[test]
     fn external_watch_defaults_on_for_new_and_upgraded_profiles_and_remembers_opt_out() {

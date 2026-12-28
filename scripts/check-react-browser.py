@@ -2211,6 +2211,41 @@ def verify_autosave_thumbnails(context, url, invoke_on):
     page.close()
 
 
+def verify_desktop_version_fallback(context, url, invoke_on):
+    page = context.new_page()
+    page.goto(url)
+    invoke_on(page, "snapshot")
+    page.evaluate("""encoded => {
+        const host = window.__TAURI_INTERNALS__, invoke = host.invoke;
+        window.versionReads = [];
+        host.invoke = (command, args, options) => {
+            if (command !== "desktop_versions") return invoke(command, args, options);
+            versionReads.push(JSON.parse(JSON.stringify(args)));
+            if (!args.id) return Promise.resolve(["torn", "healthy"].map(id => ({
+                id, boardId:"local", fileName:"example.mgcanvas", encrypted:false, time:12345, size:encoded.length
+            })));
+            return Promise.resolve(new TextEncoder().encode(args.id === "torn" ? "{" : encoded).buffer);
+        };
+    }""", FIXTURE.read_text(encoding="utf-8"))
+    # An unreadable primary, invalid inner journal and torn newest local file
+    # must not hide an earlier valid copy or bind it to the original.
+    opened = invoke_on(page, "open", fileName="example.mgcanvas", fileId="damaged", encoded="{}",
+                       recovery=dict(encoded="{", copyOnly=False))
+    assert opened["ok"], opened
+    assert page.evaluate("versionReads") == [{"fileId": "damaged"},
+        {"fileId": "damaged", "id": "torn"}, {"fileId": "damaged", "id": "healthy"}]
+    assert page.evaluate("desktopTestFiles.bindings.at(-1).fileId == null && !desktopTestFiles.saves.length")
+    assert "flow-submit" in project_payload(invoke_on(page, "snapshot")["encoded"])["document"]["order"]
+    page.locator("#desktop-file").click()
+    page.locator('[data-workbench-command="board-versions"]').click()
+    toggle = page.locator("dialog.board-versions input[type=checkbox]")
+    expect(toggle).not_to_be_checked()
+    toggle.check()
+    expect(toggle).to_be_enabled()
+    expect(toggle).to_be_checked()
+    page.close()
+
+
 def verify_editable_desktop_save(context, url, invoke_on):
     page = context.new_page()
     page.goto(url)
@@ -2249,6 +2284,11 @@ def verify_editable_desktop_save(context, url, invoke_on):
         idle = page.evaluate("desktopTestFiles.saves.at(-1)")
         assert idle["fileId"] == "editable-file" and idle["mode"] == "current" and idle["checkpoint"]
         assert project_payload(idle["encoded"])["document"]["objects"]["request"]["label"] == label
+    # A queued edit must use the just-acknowledged checkpoint as its parent.
+    with zipfile.ZipFile(BytesIO(base64.b64decode(idle["encoded"].split("\n", 1)[1]))) as archive:
+        assert archive.read("board.json") == archive.read("history/0.json")
+        assert [json.loads(archive.read(f"history/{i}.json"))["document"]["objects"]["request"]["label"]
+                for i in range(3)] == ["写回期间的新编辑", "空闲写回", "保存新版工程"]
     page.evaluate("fileName => desktopTestFiles.finish({fileId: 'editable-file', fileName})", fixture.name)
     expect(page.locator("#status")).to_have_text("已保存到工程文件")
     assert invoke_on(page, "snapshot")["revision"] == result["revision"]
@@ -4105,6 +4145,7 @@ def verify_desktop_bridge(context, url):
     def invoke(action, **args):
         return invoke_on(page, action, **args)
 
+    verify_desktop_version_fallback(context, url, invoke_on)
     verify_desktop_onboarding(page, url, invoke_on)
     first_frame = context.new_page()
     first_frame.goto(url + "?window=project-open-first-frame")

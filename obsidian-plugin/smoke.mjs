@@ -6,7 +6,7 @@ import {setTimeout as delay} from "node:timers/promises";
 import assert from "node:assert/strict";
 import {chromium} from "playwright-core";
 import {PDFDocument} from "pdf-lib";
-import {isProjectArchive, readValidatedProjectInput, writeProjectArchive} from "../platform/project-archive.ts";
+import {isProjectArchive, readProjectVersion, readValidatedProjectInput, writeProjectArchive} from "../platform/project-archive.ts";
 import {blankBoard} from "../platform/project-format.ts";
 
 const executable = process.env.OBSIDIAN_EXE ?? join(process.env.LOCALAPPDATA ?? "", "Programs/Obsidian/Obsidian.exe");
@@ -402,6 +402,11 @@ async function checkBoards(page) {
   console.log("Host command palette, vault picker and reindex passed");
   // Refuse just this board's writes in the disposable vault, then retry the
   // same close shortcut without waiting for the next autosave.
+  assert.deepEqual(await page.evaluate(async()=>{
+    const versions=window.app.plugins.plugins["map-it-out"].versions;
+    const before=(await indexedDB.databases()).some(db=>db.name.startsWith("mg-canvas-board-versions:obsidian:"));
+    return [versions.enabled(),before,versions.setEnabled(true)];
+  }),[false,false,true]);
   await page.evaluate(()=>{
     const {vault}=window.app, write=vault.modifyBinary;
     vault.modifyBinary=async function(file,...args) {
@@ -416,6 +421,11 @@ async function checkBoards(page) {
   await status.filter({hasText:"simulated write failure"}).waitFor();
   assert.equal(await count("Plan 2.mgcanvas"),3);
   assert.equal(await page.evaluate(()=>window.app.workspace.getActiveFile()?.path),"Plan 2.mgcanvas");
+  assert.equal(await page.evaluate(async()=>{
+    const versions=window.app.plugins.plugins["map-it-out"].versions;
+    await versions.pending;
+    return (await versions.library(false).list("Plan 2.mgcanvas")).length;
+  }),0);
   await page.evaluate(()=>window.restoreWrite());
   await canvas.focus();
   await page.keyboard.press("Control+w");
@@ -442,6 +452,90 @@ async function checkBoards(page) {
   assert.equal(await count("Moved.mgcanvas"),4);
   assert.equal(await count("Plan 2.mgcanvas"),undefined);
   console.log("Snapshot command restored the last edit without the original path");
+  // Local history is independent of both the original and the hidden vault
+  // snapshots. Turning off future collection must leave this copy readable.
+  assert.equal(await page.evaluate(async()=>{
+    const versions=window.app.plugins.plugins["map-it-out"].versions;
+    await versions.pending;
+    return versions.setEnabled(false);
+  }),false);
+  assert(await command("local-versions"));
+  await page.locator(".suggestion-item:visible").filter({hasText:"Plan 2.mgcanvas"}).first().click();
+  await waitFor(async()=>await count("Plan 2 - 恢复副本 3.mgcanvas")===4);
+  await page.waitForFunction(()=>window.app.workspace.getActiveFile()?.path==="Plan 2 - 恢复副本 3.mgcanvas");
+  await loaded();
+  assert.equal(await count("Plan 2.mgcanvas"),undefined);
+  assert.equal(await count("Moved.mgcanvas"),4);
+  console.log("Opt-in local history excluded a failed write and restored a missing board after disabling");
+  await page.evaluate(async()=>{
+    const {vault,workspace}=window.app;
+    const file=await vault.createBinary("Plan 2.mgcanvas",new TextEncoder().encode("{").buffer);
+    await workspace.getLeaf("tab").openFile(file);
+  });
+  await status.getByRole("button",{name:"从本机历史恢复"}).click();
+  await page.locator(".suggestion-item:visible").filter({hasText:"Plan 2.mgcanvas"}).first().click();
+  await waitFor(async()=>await count("Plan 2 - 恢复副本 4.mgcanvas")===4);
+  assert.equal(await readFile(join(vault,"Plan 2.mgcanvas"),"utf8"),"{");
+  console.log("Unreadable original offered recovery and kept its exact bytes");
+
+  // The archive saved earlier carries three verified generations with
+  // attachments. Choose the middle one, then tear just the primary manifest.
+  await open("Archive.mgcanvas");
+  await loaded();
+  await status.waitFor({state:"hidden"});
+  assert(await command("board-history"));
+  const previous=frame.locator("dialog.board-versions section>div").filter({hasText:"上一版"});
+  await previous.getByRole("button",{name:"恢复副本"}).click();
+  await waitFor(async()=>await count("Archive - 恢复副本.mgcanvas")===before+3);
+  const chosen=await read("Archive - 恢复副本.mgcanvas");
+  for(const name of ["插图.png","文档.pdf","数据.csv"]){
+    const bytes=await readFile(join(vault,name));
+    assert(chosen.assets.some(asset=>bytes.equals(asset.bytes)));
+  }
+  assert.deepEqual(await readFile(join(vault,"Archive.mgcanvas")),archive);
+  const torn=Buffer.from(archive);
+  const start=torn.indexOf("board.json")-30;
+  assert.equal(torn.readUInt32LE(start),0x04034b50);
+  torn[start+30+torn.readUInt16LE(start+26)+torn.readUInt16LE(start+28)]^=1;
+  assert.equal((await readValidatedProjectInput(torn)).recoveredVersion,0);
+  await page.evaluate(async value=>{
+    const {vault,workspace}=window.app;
+    const file=await vault.createBinary("Damaged.mgcanvas",Uint8Array.from(atob(value),ch=>ch.charCodeAt(0)).buffer);
+    await workspace.getLeaf("tab").openFile(file);
+  },torn.toString("base64"));
+  await waitFor(async()=>await count("Damaged - 恢复副本.mgcanvas")===before+4);
+  await page.waitForFunction(()=>window.app.workspace.getActiveFile()?.path==="Damaged - 恢复副本.mgcanvas");
+  await loaded();
+  assert.equal((await read("Damaged - 恢复副本.mgcanvas")).recoveredVersion,undefined);
+  await page.evaluate(async()=>{
+    const leaf=window.app.workspace.getLeavesOfType("mgcanvas-board").find(leaf=>leaf.view.file?.path==="Damaged.mgcanvas");
+    await leaf.view.save();
+    leaf.detach();
+  });
+  assert.deepEqual(await readFile(join(vault,"Damaged.mgcanvas")),torn);
+  console.log("Embedded version picker and automatic fallback created independent, verified copies");
+  const recoveredPath="Damaged - 恢复副本.mgcanvas";
+  await page.evaluate(path=>{
+    const {vault,workspace}=window.app,write=vault.modifyBinary;
+    vault.modifyBinary=async function(file,...args){
+      if(file.path===path){
+        vault.modifyBinary=write;
+        window.slowRevision=workspace.activeLeaf.view.session.snapshots.cached.revision;
+        await new Promise(resolve=>{window.finishWrite=resolve;});
+      }
+      return write.call(this,file,...args);
+    };
+  },recoveredPath);
+  await shape(180,190);
+  await page.waitForFunction(()=>!!window.finishWrite);
+  await shape(290,260);
+  await page.waitForFunction(()=>window.app.workspace.activeLeaf.view.session.snapshots.cached?.revision>window.slowRevision);
+  await page.evaluate(()=>window.finishWrite());
+  await waitFor(async()=>await count(recoveredPath)===before+6);
+  const consecutive=await readFile(join(vault,recoveredPath));
+  assert.equal((await readProjectVersion(consecutive,1)).document.order.length,before+5);
+  assert.equal((await readProjectVersion(consecutive,2)).document.order.length,before+4);
+  console.log("Edits during a slow vault write kept both consecutive predecessors");
   const originalBoard=await readFile(join(vault,"Plan.mgcanvas"));
   // Keep the normal route broken throughout recovery. Repeating the same
   // navigation or accepting a port without waiting for ready must not pass.

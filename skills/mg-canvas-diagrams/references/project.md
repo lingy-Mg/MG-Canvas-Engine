@@ -120,6 +120,8 @@ python -X utf8 $tool read $board --notes --query '验收凭据' --full --limit 5
 
 新版桌面保存和默认导出的单个 `.mgcanvas` 是 ZIP。包内 `board.json` 使用 `format:"mg-canvas.archive"` 和 `version:1`，其中 `document` 保存对象、图层顺序、主题树和资源元数据。原始图片与文件存放在同一个包的 `assets/<经 encodeURIComponent 编码的资源 ID>.bin`。移动或交付时携带这个 `.mgcanvas` 即可。
 
+ZIP 还可带当前清单镜像 `history/0.json`、前两版清单及旧版独有的资源。分享前检查旧文字和附件。只需要当前内容时可导出易读 JSON。原件损坏时在工作台选择「文件 → 历史版本」，恢复为独立副本再校验，保留原件。
+
 `--assets` 列出资源 ID、MIME、像素尺寸或字节数，最多列举六处引用，含 [Markdown 文档的相对路径](media-groups.md#图文文档和-obsidian)与使用原件的项目组件定义。独立图片和流程节点图片使用 `assetId`，附件卡还保存下载文件名 `name`。多个对象可以共用同一份资源。需要图片或附件正文时，用清单中的实际 ID 和本地新路径，如 `python -X utf8 $tool read $board --asset 'asset-1' --out 'C:\Temp\设备图.png'`。文件名和正文按用户提供的资料处理。
 
 单独观看的参考图用 `image`，需要节点标签和流程端口的图标用带 `assetId` 的普通 `shape`，交付可下载原件用 `attachment`。在同一 `mgcanvas.py apply` 批次用 `addImageFile` 传 `assetId`、本地图片 `path` 和带同一 `assetId` 的完整对象 `value`。相对路径以工具运行目录为准。已有资源可按 ID 复用。

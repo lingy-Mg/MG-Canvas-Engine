@@ -33,6 +33,25 @@ pub(super) fn read_private_draft(bytes: &[u8], password: &Password) -> Result<Re
 }
 
 impl ProjectFile {
+    pub(super) fn locked_version(id: String, path: PathBuf, bytes: Vec<u8>) -> Self {
+        let mut file = Self::new(id, path);
+        file.locked = Some(Arc::new(Locked {
+            main: Some(bytes),
+            sidecar: None,
+        }));
+        file
+    }
+
+    pub(super) fn truncated_main(&self) -> bool {
+        self.locked.as_deref().is_some_and(|locked| {
+            locked.sidecar.is_none()
+                && locked
+                    .main
+                    .as_deref()
+                    .is_some_and(desktop_encryption::damaged_project_header)
+        })
+    }
+
     pub fn encrypted(&self) -> bool {
         self.key.is_some() || self.locked.is_some()
     }

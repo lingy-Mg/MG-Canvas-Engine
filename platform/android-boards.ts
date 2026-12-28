@@ -1,6 +1,7 @@
 import {assertDocument,isId} from "../core/document.ts";
-import {sameAssetMetadata,type AssetPayload} from "../features/image-assets.ts";
+import {AssetVault,sameAssetMetadata,type AssetPayload} from "../features/image-assets.ts";
 import {checkedHead,checkedProject,imageRows,type WorkspaceData,type WorkspaceFrame} from "./workspace-store.ts";
+import type {BoardVersions} from "./board-versions.ts";
 
 export type AndroidBoard=Readonly<{id:string;title:string;time:number;source?:string;mirror?:string;receipt?:string;checkpoint?:number}>;
 type OpenBoard=WorkspaceData&{recovered?:boolean};
@@ -23,7 +24,7 @@ function sameAssets(before:readonly AssetPayload[],after:readonly AssetPayload[]
 
 // Private to the app's WebView. A board from a peer may have the same document
 // id as a local board, so only a locally allocated library id can select a slot.
-export async function androidLibrary(factory:IDBFactory){
+export async function androidLibrary(factory:IDBFactory,versions?:BoardVersions){
   const db=await new Promise<IDBDatabase>((resolve,reject)=>{
     const request=factory.open("mg-canvas-android-boards",1);
     request.onupgradeneeded=()=>{
@@ -103,6 +104,7 @@ export async function androidLibrary(factory:IDBFactory){
       return ()=>undefined;
     }),
     save:(item:AndroidBoard,frame:WorkspaceFrame)=>run(true,tx=>{
+      const record=versions?.prepare({...frame,androidBoardId:item.id});
       const {id}=item;
       const head=checkedHead({version:1,token:id,camera:frame.camera,names:frame.names,draft:frame.draft,androidOrigin:frame.androidOrigin});
       assertDocument(frame.doc);
@@ -146,12 +148,13 @@ export async function androidLibrary(factory:IDBFactory){
           };
         }catch{tx.abort();}
       };
-      return ()=>checkpoint;
+      return ()=>{record?.();return checkpoint;};
     }),
     // Extract the exact snapshot shown in the menu into a fresh local slot.
     // Never switch the active editor, flush its provider or reuse a grant.
     restore:(id:string,time:number,copy:AndroidBoard)=>run(true,tx=>{
       const projects=tx.objectStore("projects"),source=projects.get(checkpointKey(id));
+      let record:(()=>void)|undefined;
       source.onsuccess=()=>{
         try{
           const row=source.result;
@@ -159,9 +162,11 @@ export async function androidLibrary(factory:IDBFactory){
           const head=checkedHead({...row.head,token:copy.id,names:{title:copy.title},androidOrigin:undefined,androidBoardId:undefined});
           projects.add({head,doc:row.doc,assets:row.assets},copy.id);
           tx.objectStore("recent").add({id:copy.id,title:copy.title,time:copy.time},copy.id);
+          if(versions)record=versions.prepare({doc:row.doc,vault:AssetVault.takeProjectAssets(row.assets),camera:head.camera,
+            names:head.names,androidBoardId:copy.id});
         }catch{tx.abort();}
       };
-      return ()=>undefined;
+      return ()=>record?.();
     }),
     read:(id:string)=>run<OpenBoard>(false,tx=>{
       const projects=tx.objectStore("projects"),item=tx.objectStore("recent").get(id);

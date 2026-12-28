@@ -8,8 +8,9 @@ export type ToBoard =
   | {type:"theme";dark:boolean;theme?:ThemePreference}
   | PreferenceChange
   | {type:"rename";title:string}
+  | {type:"history"}
   | {type:"snapshot";id:number;flush?:boolean}
-  | {type:"saved";revision:number;message:string}
+  | {type:"saved";revision:number;message:string;archive?:Blob}
   | {type:"note";link:string;x:number;y:number;excerpt?:string;media?:NoteMedia}
   | {type:"text-drop";text:string;x:number;y:number}
   | {type:"file";path:string;data:ArrayBuffer;x:number;y:number}
@@ -21,13 +22,14 @@ export type HostShortcut = {type:"shortcut";key:"p"|"o"|"w"|"Tab";meta:boolean;s
 export type FromBoard =
   | {type:"ready"}
   | {type:"rendering"}
-  | {type:"loaded"}
+  | {type:"loaded";recovered?:boolean}
   | {type:"changed";revision:number}
   | {type:"mode";mode:"lite"|"pro"}
   | {type:"theme";theme:ThemePreference}
   | PreferenceChange
   | HostShortcut
   | {type:"save"}
+  | {type:"restore-copy";data:ArrayBuffer;automatic?:boolean}
   | ({type:"snapshot";id:number}&BoardSnapshot)
   | {type:"open";link:string}
   | {type:"announcement-link";resource:AnnouncementResource}

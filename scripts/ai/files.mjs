@@ -126,7 +126,7 @@ async function acquireLock(file){
 export async function newBoardOutput(path,encoded){
   requireBoardTarget(resolve(path));
   const bytes=Buffer.from(encoded);
-  await readValidatedProjectInput(bytes);
+  if((await readValidatedProjectInput(bytes)).recoveredVersion!==undefined)reject("INVALID","The primary board is damaged. Restore to a new project first.");
   if(await lockExists(path))throw Object.assign(new Error("Project already exists"),{code:"EEXIST",path});
   await requireCleanTarget(path);
   // No pruning on creation: this name may previously have belonged to another project.
@@ -141,6 +141,7 @@ export async function newBoardOutput(path,encoded){
 export async function saveProject(path, expected, encoded) {
   let bytes=Buffer.from(encoded);
   const project=await readValidatedProjectInput(bytes);
+  if(project.recoveredVersion!==undefined)reject("INVALID","Cannot save a damaged primary board.");
   const file=await realpath(path);
   requireBoardTarget(file);
   const {directory,token}=await acquireLock(file);
@@ -148,9 +149,12 @@ export async function saveProject(path, expected, encoded) {
   try {
     const first=await snapshot(file);
     if(first.revision!==expected)reject("STALE","Disk project changed. Inspect disk before saving.");
-    if(isProjectArchive(first.bytes)&&!isProjectArchive(bytes)){
+    if(first.bytes.equals(bytes))return first.revision;
+    if(isProjectArchive(first.bytes)){
+      if((await readValidatedProjectInput(first.bytes)).recoveredVersion!==undefined)
+        reject("CONFLICT","The original requires recovery. Open it in the workbench as a copy.");
       const captured=new Map(project.assets.map(item=>[item.meta.id,item.bytes]));
-      bytes=Buffer.from(await (await writeProjectArchive(project.document,captured,project)).arrayBuffer());
+      bytes=Buffer.from(await (await writeProjectArchive(project.document,captured,project,undefined,first.bytes,Date.now())).arrayBuffer());
     }
     if(first.bytes.equals(bytes))return first.revision;
     await stage(tmp,bytes);

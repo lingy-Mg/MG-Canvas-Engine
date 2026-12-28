@@ -3,8 +3,10 @@ import {AssetVault} from "../features/image-assets.ts";
 import {decodeProject,encodeProject} from "./project.ts";
 import {checkedHead,checkedProject,DamagedCheckpoint} from "./workspace-store.ts";
 import type {WorkspaceChanges,WorkspaceData,WorkspaceFrame,WorkspaceHead,WorkspaceStore} from "./workspace-store.ts";
+import type {BoardVersions} from "./board-versions.ts";
 
 const delay=280,maxDelay=1400;
+export const workspaceVersionKey=(entry:string)=>"mg-canvas:workspace-version:"+entry;
 const quotaError=(error:unknown)=>typeof error==="object"&&error!==null&&"name" in error&&error.name==="QuotaExceededError";
 const unique=()=>Array.from(crypto.getRandomValues(new Uint32Array(4)),n=>n.toString(16).padStart(8,"0")).join("");
 type State="starting"|"ready"|"pending"|"saved"|"failed"|"quota"|"conflict"|"startup-edited"|"unavailable";
@@ -26,7 +28,7 @@ export class WorkspaceRecovery {
   private store?:WorkspaceStore;
   private base:string|null=null;
   private last?:WorkspaceFrame;
-  private writing?:{frame:WorkspaceFrame;head:WorkspaceHead};
+  private writing?:{frame:WorkspaceFrame;head:WorkspaceHead;serial:number};
   private serial=0;
   private durable=0;
   private quotaSerial?:number;
@@ -46,7 +48,11 @@ export class WorkspaceRecovery {
   private capture:()=>WorkspaceFrame;
   private notify:()=>void;
   private inGesture:()=>boolean;
-  constructor(entry:string,storage:Storage|undefined,capture:()=>WorkspaceFrame,notify:()=>void,inGesture:()=>boolean){
+  private versions?:BoardVersions;
+  private readonly versionKey:string;
+  constructor(entry:string,storage:Storage|undefined,capture:()=>WorkspaceFrame,notify:()=>void,inGesture:()=>boolean,versions?:BoardVersions){
+    this.versions=versions;
+    this.versionKey=workspaceVersionKey(entry);
     this.prefix="mg-canvas:workspace-exit:"+encodeURIComponent(entry)+":";
     this.ownKey=this.prefix+unique();this.storage=storage;this.capture=capture;this.notify=notify;this.inGesture=inGesture;
   }
@@ -143,7 +149,7 @@ export class WorkspaceRecovery {
     if(this.disposed||!this.armed)return;
     this.serial++;this.status("pending");
     this.first||=Date.now();
-    if(!this.writing)this.scheduleEdit();
+    if(this.eager||!this.writing)this.scheduleEdit();
   }
   private scheduleEdit(){
     if(!this.eager){this.schedule(Math.max(0,Math.min(delay,this.first+maxDelay-Date.now())));return;}
@@ -151,7 +157,16 @@ export class WorkspaceRecovery {
     // A phone may be stopped before even a short debounce timer gets to run.
     if(this.queued)return;
     this.queued=true;
-    queueMicrotask(()=>{this.queued=false;if(!this.disposed)this.flush();});
+    queueMicrotask(()=>{
+      this.queued=false;
+      if(this.disposed||!this.armed)return;
+      if(!this.writing)this.flush();
+      else if(this.writing.serial!==this.serial&&!this.inGesture()){
+        // An older write may still be waiting for another tab's lock.
+        const frame=this.capture();
+        this.stageJournal(frame,this.head(frame),true);
+      }
+    });
   }
   private schedule(ms:number){clearTimeout(this.timer);this.timer=setTimeout(()=>this.flush(),ms);}
   private head(frame:WorkspaceFrame):WorkspaceHead {
@@ -165,11 +180,22 @@ export class WorkspaceRecovery {
     if(sameFrame(frame,this.last)){
       this.durable=serial;this.first=0;this.clearJournal();this.status("saved");return;
     }
-    const head=this.head(frame);
-    this.writing={frame,head};this.first=0;
-    void this.store.write(this.base,head,frame,changes(frame,this.last)).then(matched=>{
+    const head=this.head(frame),changed=changes(frame,this.last);
+    // Android can stop a WebView without a pagehide event. Preserve the
+    // edit before waiting for the pair lock or starting any IDB transaction.
+    if(this.eager&&this.journal?.serial!==serial)this.stageJournal(frame,head,true);
+    // A draft, pan, zoom or grant acknowledgement cannot displace a
+    // distinct, committed version. A rejected primary save has no receipt.
+    const record=changed.document||changed.assets?this.versions?.prepare(frame,key=>{
+      // A locator only, never a grant or a document. A failed save cannot
+      // redirect recovery to an unrelated board.
+      try{this.storage?.setItem(this.versionKey,key);}catch{}
+    }):undefined;
+    this.writing={frame,head,serial};this.first=0;
+    void this.store.write(this.base,head,frame,changed).then(matched=>{
       if(!matched){this.conflict();return;}
       this.base=head.token;this.last=frame;this.durable=serial;this.retryJournal=false;
+      record?.();
       if(!this.pending){
         this.clearJournal();
         this.status("saved");
@@ -213,18 +239,25 @@ export class WorkspaceRecovery {
     if(!this.pending)return true;
     if(this.journal?.serial===this.serial&&this.journal.parents.includes(this.base)){this.flush(true);return true;}
     if(this.exitQuotaSerial===this.serial)return false;
-    const frame=this.capture(),head=this.head(frame),parents=[this.base];
+    const frame=this.capture(),written=this.stageJournal(frame,this.head(frame),false);
+    this.flush(true);return written;
+  }
+  private stageJournal(frame:WorkspaceFrame,head:WorkspaceHead,early:boolean){
+    const parents=[this.base];
     let written=false;
     try{
       if(this.storage){
         const base=changes(frame,this.last),active=this.writing;
         const flight=active?changes(frame,active.frame):undefined;
         if(active)parents.push(active.head.token);
+        // Keep worker-sized documents off the input thread. Draft-only
+        // deltas still get a synchronous journal on very large boards.
+        if(early&&(base.document||flight?.document)&&frame.doc.order.length>=10000)return false;
         // Never expand a large attachment into base64 on the lifecycle thread.
         // A delta against an in-flight asset set is valid only if that write lands.
         let includeAssets=base.assets||flight?.assets;
         if(includeAssets&&frame.vault.byteLength>3*1024*1024){
-          if(!active||flight?.assets){this.flush(true);return false;}
+          if(!active||flight?.assets)return false;
           parents.shift();includeAssets=false;
         }
         checkedHead(head);
@@ -235,10 +268,11 @@ export class WorkspaceRecovery {
         this.journal={serial:this.serial,parents};written=true;
       }
     }catch(error){
+      if(early)return false; // The primary store can still accept this edit.
       const quota=quotaError(error);
       if(quota)this.exitQuotaSerial=this.serial;
       this.status(quota?"quota":"failed");
     }
-    this.flush(true);return written;
+    return written;
   }
 }

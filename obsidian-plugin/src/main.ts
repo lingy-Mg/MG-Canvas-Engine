@@ -5,6 +5,7 @@ import {blankBoard} from "../../platform/project-format.ts";
 import {BOARD_VIEW, BoardView} from "./host-view.ts";
 import {registerNotes} from "./notes.ts";
 import {Workbench} from "./workbench.ts";
+import {LocalVersions} from "./versions.ts";
 import {boardSnapshots,createBoard,recoverBoard,recoverSnapshot,type BoardSnapshot} from "./storage.ts";
 import {isPreference,readPreferences} from "../../platform/obsidian/board-preferences.ts";
 import type {PreferenceChange} from "../../platform/obsidian/protocol.ts";
@@ -14,6 +15,7 @@ const themes = {system: "跟随 Obsidian", light: "浅色", dark: "深色"};
 
 export default class MapItOut extends Plugin {
   readonly workbench = new Workbench(this);
+  readonly versions = new LocalVersions(this.app);
   private *openViews() {
     for (const leaf of this.app.workspace.getLeavesOfType(BOARD_VIEW))
       if (leaf.view instanceof BoardView) yield leaf.view;
@@ -36,6 +38,8 @@ export default class MapItOut extends Plugin {
     this.addRibbonIcon("layout-dashboard", "新建画板", () => this.create());
     this.addCommand({id: "new-board", name: "新建画板", callback: () => this.create()});
     this.addCommand({id:"recover-board", name:"从快照找回画板", callback:()=>this.recover()});
+    this.addCommand({id:"local-versions", name:"从本机历史版本找回画板", callback:()=>this.versions.recover()});
+    this.boardAction("board-history", "画板内历史版本", view => view.history());
     this.boardAction("save-board", "保存画板", view => void view.save());
     this.boardAction("insert-vault-file", "插入库内笔记、图片或附件", view => view.insertVaultFile());
     this.boardAction("export-markdown", "导出为 Markdown 笔记", view => view.markdown());
@@ -166,6 +170,11 @@ class BoardSettings extends PluginSettingTab {
       .addDropdown(control => control.addOptions(delays).setValue(String(owner.settings.autosave)).onChange(value => {
         owner.settings.autosave = Number(value);
         return owner.preferences();
+      }));
+    new Setting(containerEl).setName("在本机保留画板历史版本")
+      .setDesc("开启后，按库内路径保留最近 10 个不同的保存版本，含附件。关闭后已有版本仍保留。可用「从本机历史版本找回画板」另存副本。")
+      .addToggle(control=>control.setValue(owner.versions.enabled()).onChange(value=>{
+        control.setValue(owner.versions.setEnabled(value));
       }));
   }
 }

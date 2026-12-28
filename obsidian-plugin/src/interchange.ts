@@ -12,7 +12,7 @@ async function startWorker() {
   finally { URL.revokeObjectURL(url); }
 }
 
-async function convert(source:string|ArrayBuffer,title:string,scanner?:Worker):Promise<string|ArrayBuffer|string[]> {
+async function convert(source:string|ArrayBuffer|Blob,title:string,scanner?:Worker,check?:"validate"|"rebuild"):Promise<string|ArrayBuffer|string[]> {
   const job=scanner??await startWorker();
   let timer: number | undefined;
   try {
@@ -21,13 +21,24 @@ async function convert(source:string|ArrayBuffer,title:string,scanner?:Worker):P
       job.onerror = event => reject(new Error(event.message || "无法加载转换器"));
       job.onmessage = ({data}) => data.error ? reject(new Error(data.error)) : resolve(data.result);
       // An editor snapshot may still be needed for recovery. Never detach it.
-      job.postMessage({source,title,links:!!scanner}, scanner && source instanceof ArrayBuffer ? [source] : []);
+      job.postMessage({source,title,check,links:!!scanner}, scanner && source instanceof ArrayBuffer ? [source] : []);
     });
   } finally {
     window.clearTimeout(timer);
     job.onmessage=job.onerror=null;
     if(!scanner)job.terminate();
   }
+}
+
+export async function intactBoard(data:Blob){
+  return await convert(data,"",undefined,"validate")==="intact";
+}
+
+export async function recoverableBoard(data:Blob){
+  const result=await convert(data,"",undefined,"rebuild");
+  if(result==="intact")return data.arrayBuffer();
+  if(result instanceof ArrayBuffer)return result;
+  throw new Error("画板历史版本不完整。");
 }
 
 // The index scans one file at a time. Reuse the codec during a burst without

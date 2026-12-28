@@ -27,6 +27,7 @@
     "check:ui-smoke": "python scripts/check-workspace-modes.py && python scripts/check-react-browser.py && python scripts/check-react-clipboard.py && python scripts/check-language.py && python scripts/check-atomic-browser.py --rounds 1",
     "check:clipboard-smoke": "python scripts/check-react-clipboard.py",
     "check:storage-smoke": "python scripts/check-react-browser.py --storage",
+    "check:versions": "node scripts/check-board-versions.mjs && python -X utf8 scripts/check-version-browser.py",
     "check:recovery": "node --test tests/recovery-layers.test.ts tests/project-archive.test.ts tests/script-objects.test.ts tests/workspace-recovery.test.ts tests/desktop-autosave.test.ts tests/desktop-close.test.ts tests/desktop-project-watch.test.ts tests/android-document.test.ts tests/obsidian-storage.test.ts",
     "bench:commit": "node --expose-gc scripts/bench-commit.ts",
     "desktop:assets": "node scripts/build.mjs --desktop",

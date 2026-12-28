@@ -6,7 +6,7 @@ import {join} from "node:path";
 import {fileURLToPath} from "node:url";
 import {AssetVault} from "../features/image-assets.ts";
 import {encodeProject} from "../platform/project.ts";
-import {encodeProjectArchive,readValidatedProjectInput} from "../platform/project-archive.ts";
+import {encodeProjectArchive,listProjectVersions,readProjectVersion,readValidatedProjectInput} from "../platform/project-archive.ts";
 import {backUpBoard,checkBackups,restoreBackup} from "../scripts/board-backup.mjs";
 import {historyFolder,preserve,retained,rotate,versions} from "../scripts/ai/project-history.mjs";
 import {newBoardOutput,openProject,saveProject} from "../scripts/ai/files.mjs";
@@ -34,6 +34,20 @@ test("every shipped fixture survives all three encoders with identical content a
       assert.deepEqual([read.title,read.fileName,read.view],[project.title,project.fileName,project.view],label);
     }
   }
+});
+
+test("disk editing rotates the embedded versions even when a caller supplies only the new document",async t=>{
+  const file=join(await directory(t),"three.mgcanvas");
+  const original=await input(),project=await readValidatedProjectInput(original);
+  const archive=await encodeProjectArchive(project.document,new AssetVault(project.assets),{title:"first"});
+  await newBoardOutput(file,await archive.arrayBuffer());
+  for(const title of ["second","third","fourth"]){
+    await saveProject(file,(await openProject(file)).revision,renamed(original,title));
+  }
+  const bytes=await readFile(file);
+  assert.deepEqual((await listProjectVersions(bytes)).map(v=>v.title),["fourth","third","second"]);
+  assert.deepEqual((await readProjectVersion(bytes,2)).assets,project.assets);
+  assert.ok((await versions(historyFolder(file))).length>=3);
 });
 
 test("rapid saves preserve the newest three revisions, hourly anchors and the day's first snapshot",()=>{

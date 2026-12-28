@@ -124,7 +124,9 @@ export async function readProjectForOpen(encoded:ProjectInput,signal:AbortSignal
         if(reply.ordered)rememberMatchingOrder(doc);
         startup?.preview(doc,reply.view);
       }else if(reply.kind==="read-end"&&doc){
-        return {...reply.names,encoding:reply.encoding,document:doc,assets:reply.assets};
+        return {...reply.names,encoding:reply.encoding,document:doc,assets:reply.assets,
+          ...(reply.recoveredVersion!==undefined&&{recoveredVersion:reply.recoveredVersion}),
+          ...(reply.historyWarning&&{historyWarning:reply.historyWarning})};
       }
     },worker=>worker.postMessage({kind:"read",encoded,prefixSize:startup?.prefixSize,originalsChecked:startup?.originalsChecked} satisfies ProjectWork));
     if(result)return result;
@@ -133,22 +135,22 @@ export async function readProjectForOpen(encoded:ProjectInput,signal:AbortSignal
   return readValidatedProjectInput(encoded,signal);
 }
 export async function projectDownload(doc:BoardDocument,vault:AssetVault,names:ProjectNames,
-    encoding:ProjectFileEncoding,signal:AbortSignal,pinned?:()=>ReadonlyMap<Id,Uint8Array>):Promise<Blob>{
+    encoding:ProjectFileEncoding,signal:AbortSignal,pinned?:()=>ReadonlyMap<Id,Uint8Array>,previous?:Blob):Promise<Blob>{
   signal.throwIfAborted();
   const validated=isValidatedHistoryDocument(doc);
   if(!validated){
     if(encoding!=="archive")return new Blob([encodeProject(doc,vault,names,encoding)],{type:"application/json"});
     assertDocument(doc);
-    return writeProjectArchive(doc,pinned?.()??vault.capture(doc),names,signal);
+    return writeProjectArchive(doc,pinned?.()??vault.capture(doc),names,signal,previous,Date.now());
   }
   const capture=pinned??vault.captureSnapshot(doc);
   if(encoding==="archive"||doc.order.length>=WRITE_BATCH||Object.keys(doc.assets).length){
-    const result=await writeWithWorker(doc,names,encoding,signal,capture);
+    const result=await writeWithWorker(doc,names,encoding,signal,capture,previous);
     if(result)return result;
   }
   signal.throwIfAborted();
   const assets=capture();
-  if(encoding==="archive")return writeProjectArchive(doc,assets,names,signal);
+  if(encoding==="archive")return writeProjectArchive(doc,assets,names,signal,previous,Date.now());
   return new Blob([encodeValidatedProject(doc,assets,names,encoding)],{type:"application/json"});
 }
 
@@ -161,15 +163,16 @@ export async function projectManifestDownload(doc:BoardDocument,names:ProjectNam
 }
 
 function writeWithWorker(doc:ValidatedDocument,names:ProjectNames,encoding:ProjectFileEncoding|"manifest",signal:AbortSignal,
-    capture?:()=>ReadonlyMap<Id,Uint8Array>){
-  return exchange<Blob>(signal,reply=>reply.kind==="written"?reply.blob:undefined,async(worker,active)=>{
+    capture?:()=>ReadonlyMap<Id,Uint8Array>,previous?:Blob){
+  return exchange<Blob>(signal,reply=>reply.kind==="written"?
+    Object.assign(reply.blob,reply.historyWarning?{historyWarning:reply.historyWarning}:{}):undefined,async(worker,active)=>{
     const assets=capture?.()??new Map<Id,Uint8Array>(),transfer=[...assets.values()].map(bytes=>bytes.buffer);
     if(doc.order.length<WRITE_BATCH){
-      worker.postMessage({kind:"write",doc,assets,names,encoding} satisfies ProjectWork,transfer);
+      worker.postMessage({kind:"write",doc,assets,names,encoding,previous} satisfies ProjectWork,transfer);
       return;
     }
     const {objects,...header}=doc;
-    worker.postMessage({kind:"write-start",header,assets,names,encoding} satisfies ProjectWork,transfer);
+    worker.postMessage({kind:"write-start",header,assets,names,encoding,previous} satisfies ProjectWork,transfer);
     await yieldToEditor();
     if(!active())return;
     let slice=performance.now();

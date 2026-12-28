@@ -142,7 +142,11 @@ async function main() {
   if(command==="verify"){
     const file=required(opts,"file");
     if(file.toLowerCase().endsWith(".zip"))print({verified:true,...verifyArchive(file)});
-    else {const {project,revision}=await openProject(file);print({verified:true,revision,schemaVersion:project.document.schemaVersion,documentId:project.document.id,assets:project.assets.length,animatedAssetIds:animatedAssetIds(project.assets)});}
+    else {
+      const {project,revision}=await openProject(file);
+      if(project.recoveredVersion!==undefined)reject("INVALID","The primary board is damaged. Export a recovered copy to a new path.");
+      print({verified:true,revision,schemaVersion:project.document.schemaVersion,documentId:project.document.id,assets:project.assets.length,animatedAssetIds:animatedAssetIds(project.assets)});
+    }
     return;
   }
   if(Boolean(opts.file)===Boolean(opts.session))reject("USAGE","Choose exactly one of --file and --session");
@@ -225,12 +229,13 @@ async function main() {
   else if(command==="pack")artifact=await pack(path,snap.project);
   else if(exportArchive){
     const opened=project??await readProjectInput(snap.project);
-    artifact=await newBoardOutput(path,await archiveBytes(opened.document,new AssetVault(opened.assets),opened));
+    artifact=await newBoardOutput(path,await archiveBytes(opened.document,new AssetVault(opened.assets),opened,
+      disk?.archive&&opened.recoveredVersion===undefined?disk.bytes:undefined));
   }else artifact=command==="preview"?await newOutput(path,await preview(snap.project)):await newBoardOutput(path,snap.project);
   print({source,revision:snap.revision,...artifact});
 }
-async function archiveBytes(document,vault,names){
-  return new Uint8Array(await (await encodeProjectArchive(document,vault,names)).arrayBuffer());
+async function archiveBytes(document,vault,names,previous){
+  return new Uint8Array(await (await encodeProjectArchive(document,vault,names,previous,Date.now())).arrayBuffer());
 }
 main().catch(error=>{
   let code=error instanceof CommandError?error.code:"IO";

@@ -11,6 +11,9 @@ import {isEncryptedProject,MAX_PROJECT_ARCHIVE_BYTES} from "./project-format.ts"
 
 const ARCHIVE_FORMAT="mg-canvas.archive";
 const MANIFEST="board.json";
+const HISTORY=["history/0.json","history/1.json","history/2.json"];
+const olderAsset=/^history\/assets\/(0|[1-9][0-9]{0,4})\.bin$/;
+const currentAsset=/^assets\/[A-Za-z0-9](?:[A-Za-z0-9_.-]|%3A){0,127}\.bin$/;
 const ZIP_WIRE="MG-CANVAS-ZIP/1\n";
 const MAX_ARCHIVE_ENTRIES=16_384;
 const MAX_BUFFERED_ARCHIVE_BYTES=16*1024*1024;
@@ -18,12 +21,15 @@ export const PROJECT_TRANSFER_CHUNK=4*1024*1024;
 export {MAX_PROJECT_ARCHIVE_BYTES};
 export type ProjectInput=string|Blob|Uint8Array;
 export type ValidatedProjectPackage=ProjectPackage&{document:ValidatedDocument};
+export type ProjectVersion=ProjectNames&{index:number;savedAt?:number;objectCount:number;recovered?:boolean;unavailable?:boolean;historyWarning?:string};
+export type ProjectArchiveBlob=Blob&{historyWarning?:string};
 export type ProjectPreview=(doc:ValidatedDocument,view?:ProjectNames["view"])=>void;
 const entryName=(id:Id)=>"assets/"+encodeURIComponent(id)+".bin";
 export const isProjectArchive=(bytes:Uint8Array)=>bytes[0]===80&&bytes[1]===75&&bytes[2]===3&&bytes[3]===4;
 export const isProjectArchiveWire=(text:string)=>text.startsWith(ZIP_WIRE);
 const invalid=()=>new Error("ZIP 工程清单或资源不完整。");
-const tooLarge=()=>new Error("ZIP 工程文件超过 72 MiB。");
+class ArchiveCapacityError extends Error{}
+const tooLarge=()=>new ArchiveCapacityError("ZIP 工程文件超过 72 MiB。");
 const date=new Date(1980,0,1);
 
 // The archive codec runs locally inside the project worker (or CLI).
@@ -40,50 +46,159 @@ export function writeProjectManifest(doc:BoardDocument,names?:ProjectNames,signa
   return writeArchive(doc,undefined,names,signal);
 }
 
-export function writeProjectArchive(doc:BoardDocument,assets:ReadonlyMap<Id,Uint8Array>,names?:ProjectNames,signal?:AbortSignal):Promise<Blob>{
-  return writeArchive(doc,assets,names,signal);
+export function writeProjectArchive(doc:BoardDocument,assets:ReadonlyMap<Id,Uint8Array>,names?:ProjectNames,signal?:AbortSignal,
+    previous?:ProjectInput,savedAt?:number):Promise<ProjectArchiveBlob>{
+  return writeArchive(doc,assets,names,signal,previous,savedAt);
 }
 
-async function writeArchive(doc:BoardDocument,assets:ReadonlyMap<Id,Uint8Array>|undefined,names?:ProjectNames,signal?:AbortSignal):Promise<Blob>{
+type Snapshot={doc:BoardDocument;names:ProjectNames;assets:ReadonlyMap<Id,Uint8Array>;savedAt?:number};
+type PlannedManifest={name:string;text:string;assets?:ReadonlyMap<Id,Uint8Array>};
+const timestamp=(value:unknown)=>typeof value==="number"&&Number.isSafeInteger(value)&&value>0&&value<=8640000000000000?value:undefined;
+const warnings=[
+  undefined,"部分历史版本损坏，已保留可读取的版本。","工程容量不足，已减少内嵌的历史版本。",
+  "部分历史版本损坏或超出容量，已保留可读取且能装入工程的版本。",
+];
+function sameBytes(a:Uint8Array|undefined,b:Uint8Array){
+  if(!a||a.length!==b.length)return false;
+  for(let i=0;i<a.length;i++)if(a[i]!==b[i])return false;
+  return true;
+}
+function sameData(a:unknown,b:unknown):boolean{
+  if(a===b)return true;
+  if(Array.isArray(a))return Array.isArray(b)&&a.length===b.length&&a.every((item,i)=>sameData(item,b[i]));
+  if(!isRecord(a)||!isRecord(b))return false;
+  const keys=Object.keys(a).filter(k=>a[k]!==undefined);
+  return keys.length===Object.keys(b).filter(k=>b[k]!==undefined).length&&keys.every(k=>Object.hasOwn(b,k)&&sameData(a[k],b[k]));
+}
+function sameSnapshot(a:Snapshot,b:Snapshot){
+  if(a.assets.size!==b.assets.size||!sameData(a.names,b.names)||!sameData(a.doc,b.doc))return false;
+  for(const [id,bytes] of b.assets)if(!sameBytes(a.assets.get(id),bytes))return false;
+  return true;
+}
+// A quick bucket key narrows the search. Only byte-for-byte matches share a ZIP entry.
+function bucket(bytes:Uint8Array){
+  let key=bytes.length;
+  for(let i=0;i<bytes.length;i++)key=Math.imul(key^bytes[i],16777619);
+  return key;
+}
+function manifestText(snapshot:Snapshot,extra?:Record<string,unknown>){
+  return JSON.stringify({format:ARCHIVE_FORMAT,version:1,...snapshot.names,savedAt:snapshot.savedAt,
+    document:snapshot.doc,...extra});
+}
+
+async function writeArchive(doc:BoardDocument,assets:ReadonlyMap<Id,Uint8Array>|undefined,names?:ProjectNames,signal?:AbortSignal,
+    previous?:ProjectInput,savedAt?:number):Promise<ProjectArchiveBlob>{
   signal?.throwIfAborted();
-  const ids=assets?Object.keys(doc.assets):[];
-  if(assets&&(ids.length>=MAX_ARCHIVE_ENTRIES||ids.length!==assets.size))throw invalid();
-  const text=JSON.stringify({format:ARCHIVE_FORMAT,version:1,...readProjectNames(names),document:doc});
-  const manifest=new Blob([text]);
-  if(manifest.size>MAX_PROJECT_CHARS)throw new Error("项目内容过大。");
   // A worker transfer or fast history path may not have checked the final tree.
   assertDocument(doc);
+  const current:Snapshot={doc,names:readProjectNames(names),assets:assets??new Map(),savedAt:timestamp(savedAt)};
+  if(!assets)return packArchive([], [{name:MANIFEST,text:manifestText(current)}],signal);
+  const ids=Object.keys(doc.assets);
+  if(ids.length!==assets.size)throw invalid();
+  const originals:[string,Uint8Array][]=[];
+  let total=0;
+  for(const id of ids){
+    const bytes=assets.get(id),meta=doc.assets[id];
+    if(!bytes||bytes.length>assetByteLimit(meta)||(total+=bytes.length)>MAX_TOTAL_ASSET_BYTES)throw invalid();
+    assertAsset(meta,bytes);
+    originals.push([entryName(id),bytes]);
+  }
+  const older:Snapshot[]=[];
+  let warning=0;
+  if(previous!==undefined){
+    try{
+      await visitVersions(previous,signal,(index,candidate,recovered)=>{
+        if(!candidate){warning|=1;return;}
+        if(recovered)warning|=1;
+        const {project}=candidate;
+        if(project.document.id!==doc.id)return false;
+        const saved={doc:project.document,names:readProjectNames(project),savedAt:candidate.savedAt,
+          assets:new Map(project.assets.map(item=>[item.meta.id,item.bytes]))};
+        if(sameSnapshot(older.at(-1)??current,saved)){
+          if(index===0){current.savedAt=saved.savedAt;current.doc=saved.doc;}
+        }else older.push(saved);
+        return older.length<2;
+      });
+    }catch(error){
+      signal?.throwIfAborted();
+      if(error instanceof EncryptedArchiveError)throw error;
+      warning|=1;
+    }
+  }
+  for(;;){
+    signal?.throwIfAborted();
+    const files=originals.slice(),manifests:PlannedManifest[]=[];
+    const paths=new Map<number,[string,Uint8Array][]>();
+    const remember=(pair:[string,Uint8Array])=>{
+      const key=bucket(pair[1]),group=paths.get(key);
+      if(group)group.push(pair);else paths.set(key,[pair]);
+    };
+    if(older.length)for(const pair of originals)remember(pair);
+    for(const [i,snapshot] of older.entries()){
+      const assetEntries:Record<string,string>=Object.create(null);
+      for(const [id,bytes] of snapshot.assets){
+        const shared=paths.get(bucket(bytes))?.find(([,other])=>sameBytes(other,bytes));
+        if(shared){if(shared[0]!==entryName(id))assetEntries[id]=shared[0];continue;}
+        const path="history/assets/"+(files.length-originals.length)+".bin";
+        const pair:[string,Uint8Array]=[path,bytes];
+        assetEntries[id]=path;files.push(pair);remember(pair);
+      }
+      manifests.push({name:HISTORY[i+1],text:manifestText(snapshot,{assetEntries}),assets:snapshot.assets});
+    }
+    const text=manifestText(current,{historyCount:older.length+1,historyAssets:files.length-originals.length,
+      ...(warning?{historyWarning:warning}:{})});
+    manifests.push({name:HISTORY[0],text,assets},{name:MANIFEST,text,assets});
+    try{
+      const blob=await packArchive(files,manifests,signal);
+      if(warning)blob.historyWarning=warnings[warning];
+      return blob;
+    }catch(error){
+      signal?.throwIfAborted();
+      if(!(error instanceof ArchiveCapacityError)||!older.length)throw error;
+      older.pop();warning|=2;
+    }
+  }
+}
+
+async function packArchive(files:[string,Uint8Array][],manifests:PlannedManifest[],signal?:AbortSignal):Promise<ProjectArchiveBlob>{
+  if(files.length+manifests.length>MAX_ARCHIVE_ENTRIES||files.reduce((n,[,bytes])=>n+bytes.length,0)>MAX_PROJECT_ARCHIVE_BYTES)
+    throw tooLarge();
   // Assemble the final Blob directly from ZIP chunks instead of flattening the stream first.
   const chunks:Uint8Array<ArrayBuffer>[]=[];
   let size=0;
   const zip=new ZipWriter(new WritableStream<Uint8Array<ArrayBuffer>>({write(chunk){
     size+=chunk.byteLength;
-    if(size>MAX_PROJECT_ARCHIVE_BYTES)throw tooLarge();
-    chunks.push(chunk);
+    if(size<=MAX_PROJECT_ARCHIVE_BYTES)chunks.push(chunk);
   }}),{useWebWorkers:false});
   const options={lastModDate:date,extendedTimestamp:false,signal};
   // Stored assets keep their bytes and CRC stable across text edits. The manifest is compressed separately.
-  let total=0;
-  for(const id of ids){
-    const bytes=assets?.get(id);
-    const meta=doc.assets[id];
-    if(!bytes||!meta||bytes.length>assetByteLimit(meta)||(total+=bytes.length)>MAX_TOTAL_ASSET_BYTES)throw invalid();
-    await zip.add(entryName(id),new ProjectBytesReader(bytes),{...options,level:0});
+  for(const [name,bytes] of files){
+    await zip.add(name,new ProjectBytesReader(bytes),{...options,level:0});
   }
-  await zip.add(MANIFEST,new BlobReader(manifest),{...options,level:6});
+  for(const {name,text} of manifests){
+    const blob=new Blob([text]);
+    if(blob.size>MAX_PROJECT_CHARS)throw new ArchiveCapacityError("项目内容过大。");
+    await zip.add(name,new BlobReader(blob),{...options,level:6});
+  }
   await zip.close();
   signal?.throwIfAborted();
+  if(size>MAX_PROJECT_ARCHIVE_BYTES)throw tooLarge();
   const output=new Blob(chunks,{type:"application/zip"});
   // Do not give storage a successful receipt until the finalized container
   // passes the reader, including CRCs and the decoded manifest and originals.
-  await readArchive(output,{text,assets},signal);
+  await withParts(output,true,signal,async parts=>{
+    if(parts.size!==files.length+manifests.length)throw invalid();
+    const verified=new Map<string,Uint8Array>();
+    for(const manifest of manifests)await readCandidate(parts,manifest.name,{signal,verify:manifest,cache:verified});
+    if(verified.size!==files.length)throw invalid();
+  });
   signal?.throwIfAborted();
   return output;
 }
 
-export function encodeProjectArchive(doc:BoardDocument,vault:AssetVault,names?:ProjectNames){
+export function encodeProjectArchive(doc:BoardDocument,vault:AssetVault,names?:ProjectNames,previous?:ProjectInput,savedAt?:number){
   if(!isValidatedHistoryDocument(doc))assertDocument(doc);
-  return writeProjectArchive(doc,vault.capture(doc),names);
+  return writeProjectArchive(doc,vault.capture(doc),names,undefined,previous,savedAt);
 }
 
 async function entryBytes(entry:FileEntry,limit:number,signal?:AbortSignal,originalChecked=false){
@@ -151,13 +266,12 @@ export async function readStartupArchive(tail:Blob,prefixSize:number,load:(offse
   return readArchive(reader,true,signal,preview,originalsChecked);
 }
 
-type VerifyWrite={text:string;assets?:ReadonlyMap<Id,Uint8Array>};
-async function readArchive(input:Blob|Uint8Array|StartupReader,loadResources:boolean|VerifyWrite,signal?:AbortSignal,preview?:ProjectPreview,originalsChecked=false){
-  const verify=typeof loadResources==="object"?loadResources:undefined;
+type Parts=Map<string,FileEntry>;
+type Candidate={project:ValidatedProjectPackage;savedAt?:number;count:number};
+async function withParts<T>(input:Blob|Uint8Array|StartupReader,loadResources:boolean,signal:AbortSignal|undefined,
+    visit:(parts:Parts)=>Promise<T>):Promise<T>{
   signal?.throwIfAborted();
   if((input instanceof Uint8Array?input.byteLength:input.size)>MAX_PROJECT_ARCHIVE_BYTES)throw tooLarge();
-  // One bounded read avoids a Blob read for every local header in projects with many small assets.
-  // Keep large archives and structure-only reads on the range-based reader.
   if(input instanceof Blob&&loadResources&&input.size<=MAX_BUFFERED_ARCHIVE_BYTES){
     input=new Uint8Array(await input.arrayBuffer());
     signal?.throwIfAborted();
@@ -165,53 +279,164 @@ async function readArchive(input:Blob|Uint8Array|StartupReader,loadResources:boo
   const reader=input instanceof Blob?new BlobReader(input):input instanceof Uint8Array?new ProjectBytesReader(input):input;
   const zip=new ZipReader(reader,{useWebWorkers:false});
   try{
-    const parts=new Map<string,FileEntry>();
+    const parts:Parts=new Map();
     for await(const entry of zip.getEntriesGenerator()){
       signal?.throwIfAborted();
-      if(entry.directory||entry.encrypted||parts.size>=MAX_ARCHIVE_ENTRIES||parts.has(entry.filename))throw invalid();
-      parts.set(entry.filename,entry);
+      const name=entry.filename;
+      if(entry.directory||entry.encrypted||parts.size>=MAX_ARCHIVE_ENTRIES||parts.has(name)||
+        name!==MANIFEST&&!HISTORY.includes(name)&&!currentAsset.test(name)&&!olderAsset.test(name))throw invalid();
+      parts.set(name,entry);
     }
-    const board=parts.get(MANIFEST);
-    if(!board)throw invalid();
-    const bytes=await entryBytes(board,MAX_PROJECT_CHARS,signal);
-    const text=new TextDecoder("utf-8",{fatal:true}).decode(bytes);
-    if(verify&&verify.text!==text)throw invalid();
-    const data:unknown=JSON.parse(text);
-    if(!isRecord(data)||data.format!==ARCHIVE_FORMAT||data.version!==1)throw new Error("不支持此 ZIP 工程版本。");
-    const document=readHistoryInput(data.document);
-    // An incremental tail contains just board.json. Its originals are on disk.
-    if(verify&&!verify.assets){
-      if(parts.size!==1)throw invalid();
-      return {document,assets:[],...readProjectNames(data)};
-    }
-    const metas=Object.values(document.assets);
-    if(parts.size!==metas.length+1)throw invalid();
-    let total=0;
-    const entries=metas.map(meta=>{
-      const part=parts.get(entryName(meta.id));
-      if(!part)throw invalid();
-      if(loadResources){
-        const size=part.uncompressedSize;
-        if(!Number.isSafeInteger(size)||size<0||size>assetByteLimit(meta)||(total+=size)>MAX_TOTAL_ASSET_BYTES)throw invalid();
-      }
-      return {meta,part};
-    });
-    const names=readProjectNames(data);
-    preview?.(document,names.view);
-    const assets:AssetPayload[]=[];
-    if(loadResources)for(const {meta,part} of entries){
-      // Only the native bridge can attest to CRCs on this exact stored ZIP snapshot.
-      const bytes=await entryBytes(part,assetByteLimit(meta),signal,originalsChecked);
-      assertAsset(meta,bytes);
-      if(verify){
-        // Compare and release one entry at a time rather than retaining another vault.
-        const original=verify.assets!.get(meta.id);
-        if(!original||original.length!==bytes.length)throw invalid();
-        for(let i=0;i<bytes.length;i++)if(bytes[i]!==original[i])throw invalid();
-      }else assets.push({meta,bytes});
-    }
-    return {document,assets,...names};
+    return await visit(parts);
   }finally{await zip.close();}
+}
+
+// Every candidate stands on its own. No names, asset ids or metadata from an
+// unreadable generation are mixed into the one returned to the editor.
+type ReadOptions={loadResources?:boolean;signal?:AbortSignal;preview?:ProjectPreview;originalsChecked?:boolean;
+  verify?:PlannedManifest;cache?:Map<string,Uint8Array>};
+async function readCandidate(parts:Parts,name:string,options:ReadOptions):Promise<Candidate>{
+  const {loadResources=true,signal,preview,originalsChecked=false,verify,cache}=options;
+  const board=parts.get(name);
+  if(!board)throw invalid();
+  const text=new TextDecoder("utf-8",{fatal:true}).decode(await entryBytes(board,MAX_PROJECT_CHARS,signal));
+  if(verify&&verify.text!==text)throw invalid();
+  const data:unknown=JSON.parse(text);
+  if(!isRecord(data)||data.format!==ARCHIVE_FORMAT||data.version!==1)throw new Error("不支持此 ZIP 工程版本。");
+  const document=readHistoryInput(data.document),names=readProjectNames(data);
+  if(verify&&!verify.assets){
+    if(parts.size!==1)throw invalid();
+    return {project:{document,assets:[],...names},count:1};
+  }
+  const current=name===MANIFEST||name===HISTORY[0];
+  const metas=Object.values(document.assets);
+  const paths=data.assetEntries;
+  if(current){
+    if(paths!==undefined)throw invalid();
+    if(data.historyCount===undefined){
+      if(parts.size!==metas.length+1)throw invalid();
+    }else{
+      if(![1,2,3].includes(Number(data.historyCount))||typeof data.historyCount!=="number"||
+        typeof data.historyAssets!=="number"||!Number.isSafeInteger(data.historyAssets)||
+        data.historyAssets<0||data.historyAssets>MAX_ARCHIVE_ENTRIES)throw invalid();
+      let count=0;
+      for(const key of parts.keys()){
+        if(currentAsset.test(key))count++;
+        const asset=olderAsset.exec(key);
+        if(asset&&Number(asset[1])>=data.historyAssets||HISTORY.indexOf(key)>=data.historyCount)throw invalid();
+      }
+      if(count!==metas.length)throw invalid();
+    }
+  }else if(!isRecord(paths)||Object.entries(paths).some(([id,path])=>!Object.hasOwn(document.assets,id)||
+      typeof path!=="string"||!currentAsset.test(path)&&!olderAsset.test(path)))throw invalid();
+  let total=0;
+  const entries=metas.map(meta=>{
+    const path=isRecord(paths)&&Object.hasOwn(paths,meta.id)?paths[meta.id]:entryName(meta.id);
+    const part=typeof path==="string"?parts.get(path):undefined;
+    if(!part)throw invalid();
+    const size=part.uncompressedSize;
+    if(!Number.isSafeInteger(size)||size<0||size>assetByteLimit(meta)||(total+=size)>MAX_TOTAL_ASSET_BYTES)throw invalid();
+    return {meta,part};
+  });
+  preview?.(document,names.view);
+  const assets:AssetPayload[]=[];
+  if(loadResources)for(const {meta,part} of entries){
+    const bytes=cache?.get(part.filename)??await entryBytes(part,assetByteLimit(meta),signal,originalsChecked&&current);
+    assertAsset(meta,bytes);
+    if(verify){
+      const original=verify.assets!.get(meta.id);
+      if(!original||original!==bytes&&!sameBytes(original,bytes))throw invalid();
+      // The verified source can stand in for its own ZIP entry on subsequent
+      // manifests. Do not retain another copy of every large attachment.
+      cache?.set(part.filename,original);
+    }else{
+      cache?.set(part.filename,bytes);
+      assets.push({meta,bytes});
+    }
+  }
+  const historyWarning=typeof data.historyWarning==="number"?warnings[data.historyWarning]:undefined;
+  return {project:{document,assets,...names,...(historyWarning?{historyWarning}:{})},
+    savedAt:timestamp(data.savedAt),count:current?Number(data.historyCount??1):1};
+}
+
+async function readArchive(input:Blob|Uint8Array|StartupReader,loadResources:boolean,signal?:AbortSignal,
+    preview?:ProjectPreview,originalsChecked=false,requested?:number):Promise<ValidatedProjectPackage>{
+  return withParts(input,loadResources,signal,async parts=>{
+    const order=requested===undefined?[MANIFEST,...HISTORY]:requested===0?[MANIFEST,HISTORY[0]]:[HISTORY[requested]];
+    // A startup preview cannot be retracted. When an older board might win,
+    // publish only after knowing which complete set of originals is valid.
+    const defer=parts.has(HISTORY[1])||parts.has(HISTORY[2]);
+    let firstError:unknown,published=false;
+    for(const name of order){
+      if(!parts.has(name))continue;
+      try{
+        const early=preview&&!defer?(doc:ValidatedDocument,view?:ProjectNames["view"])=>{
+          published=true;preview(doc,view);
+        }:undefined;
+        const {project}=await readCandidate(parts,name,{loadResources,signal,preview:early,originalsChecked});
+        signal?.throwIfAborted();
+        if(preview&&defer){published=true;preview(project.document,project.view);signal?.throwIfAborted();}
+        return name===MANIFEST?project:{...project,recoveredVersion:HISTORY.indexOf(name)};
+      }catch(error){
+        signal?.throwIfAborted();
+        if(published)throw error;
+        firstError??=error;
+      }
+    }
+    throw firstError??invalid();
+  });
+}
+
+class EncryptedArchiveError extends Error{}
+async function versionInput(input:ProjectInput,signal?:AbortSignal){
+  signal?.throwIfAborted();
+  if(typeof input==="string"&&isProjectArchiveWire(input))input=decodeBase64(input.slice(ZIP_WIRE.length),MAX_PROJECT_ARCHIVE_BYTES);
+  if(typeof input!=="string"){
+    const prefix=input instanceof Blob?new Uint8Array(await input.slice(0,8).arrayBuffer()):input;
+    if(isEncryptedProject(prefix))throw new EncryptedArchiveError("请使用支持加密画板的 Windows 工作台打开。");
+    if(isProjectArchive(prefix))return {archive:input};
+  }
+  return {legacy:await readValidatedProjectInput(input,signal)};
+}
+async function visitVersions(input:ProjectInput,signal:AbortSignal|undefined,
+    visit:(index:number,candidate?:Candidate,recovered?:boolean)=>boolean|void){
+  const {archive,legacy}=await versionInput(input,signal);
+  if(legacy){visit(0,{project:legacy,count:1});return;}
+  await withParts(archive!,true,signal,async parts=>{
+    const cache=new Map<string,Uint8Array>();
+    let count=parts.has(HISTORY[2])?3:parts.has(HISTORY[1])?2:1;
+    for(let index=0;index<count;index++){
+      let candidate:Candidate|undefined,recovered=false;
+      for(const name of index===0?[MANIFEST,HISTORY[0]]:[HISTORY[index]]){
+        if(!parts.has(name))continue;
+        try{
+          candidate=await readCandidate(parts,name,{signal,cache});
+          recovered=name===HISTORY[0];
+          break;
+        }catch{signal?.throwIfAborted();}
+      }
+      if(candidate)count=Math.max(count,candidate.count);
+      if(visit(index,candidate,recovered)===false)break;
+    }
+  });
+}
+
+export async function listProjectVersions(input:ProjectInput,signal?:AbortSignal):Promise<ProjectVersion[]>{
+  const versions:ProjectVersion[]=[];
+  await visitVersions(input,signal,(index,candidate,recovered)=>{
+    if(!candidate){versions.push({index,objectCount:0,unavailable:true});return;}
+    const {project,savedAt}=candidate;
+    versions.push({index,objectCount:project.document.order.length,...readProjectNames(project),
+      ...(savedAt?{savedAt}:{}),...(recovered?{recovered}:{}),...(project.historyWarning?{historyWarning:project.historyWarning}:{})});
+  });
+  return versions;
+}
+
+export async function readProjectVersion(input:ProjectInput,index:number,signal?:AbortSignal):Promise<ValidatedProjectPackage>{
+  if(!Number.isInteger(index)||index<0||index>=HISTORY.length)throw new Error("画板版本不存在。");
+  const {archive,legacy}=await versionInput(input,signal);
+  if(legacy){if(index!==0)throw new Error("画板版本不存在。");return legacy;}
+  return readArchive(archive!,true,signal,undefined,false,index);
 }
 
 export function readProjectArchive(blob:Blob,signal?:AbortSignal):Promise<ValidatedProjectPackage>{
@@ -223,7 +448,8 @@ export async function readProjectStructure(bytes:Uint8Array){
   const project=isProjectArchive(bytes)
     ?await readArchive(bytes,false)
     :await readProjectInput(bytes);
-  return {document:project.document,title:project.title,fileName:project.fileName};
+  return {document:project.document,title:project.title,fileName:project.fileName,
+    ...(project.recoveredVersion!==undefined&&{recoveredVersion:project.recoveredVersion})};
 }
 
 /** The native workbench's existing recovery and command envelope carries a ZIP as a single binary payload. */

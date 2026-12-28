@@ -9,7 +9,8 @@ import {newBoardOutput,openProject} from "./ai/files.mjs";
 import {preserve,sha256,verifiedVersion,versions} from "./ai/project-history.mjs";
 
 async function check(bytes){
-  const {document,assets}=await readValidatedProjectInput(bytes);
+  const {document,assets,recoveredVersion}=await readValidatedProjectInput(bytes);
+  if(recoveredVersion!==undefined)throw new Error("主清单已损坏，可在工作台中恢复内部副本。");
   return {id:document.id,objects:document.order.length,assets:assets.length};
 }
 

@@ -9,10 +9,11 @@ import {languageKey,readLanguage} from "./workspace-language.ts";
 import {newCard} from "../features/card-content.ts";
 import type {Point} from "../core/geometry.ts";
 import type {EditorSession} from "../session/editor.ts";
-import type {AssetVault} from "../features/image-assets.ts";
+import {AssetVault} from "../features/image-assets.ts";
 import {mindMapMarkdown} from "../features/mindmap-markdown.ts";
 import {encodeBoardMarkdown} from "../platform/board-markdown.ts";
-import {isProjectArchive} from "../platform/project-archive.ts";
+import {isProjectArchive,readProjectVersion} from "../platform/project-archive.ts";
+import {showVersions} from "./version-dialog.ts";
 import {projectDownload,readProjectForOpen} from "./project-transfer.ts";
 
 type Load=Extract<ToBoard,{type:"load"}>;
@@ -60,7 +61,7 @@ export async function openObsidianPort(port:MessagePort,embedded=false){
 }
 
 async function initializeBoard(port:MessagePort,embedded:boolean){
-  const send=(packet:FromBoard)=>port.postMessage(packet,packet.type==="snapshot"?[packet.data]:[]);
+  const send=(packet:FromBoard)=>port.postMessage(packet,packet.type==="snapshot"||packet.type==="restore-copy"?[packet.data]:[]);
   const fail=(error:unknown,id?:number)=>send({type:"error",message:error instanceof Error?error.message:String(error),id});
   const {data,dark,theme,preview,title,mode,preferences}=await new Promise<Load>(resolve=>{
     port.onmessage=({data}:MessageEvent<ToBoard>)=>{if(data.type==="load")resolve(data);};
@@ -86,6 +87,8 @@ async function initializeBoard(port:MessagePort,embedded:boolean){
   };
   const bytes=new Uint8Array(data),archive=isProjectArchive(bytes);
   const initial=await readProjectForOpen(bytes,new AbortController().signal);
+  const recovered=initial.recoveredVersion!==undefined;
+  let baseline=new Blob([data]);
   send({type:"rendering"});
   const encoding=archive?"archive":initial.encoding??"legacy";
   let timerChanged:(()=>void)|undefined;
@@ -97,7 +100,7 @@ async function initializeBoard(port:MessagePort,embedded:boolean){
     rememberTheme(theme:ThemePreference){if(!preview)send({type:"theme",theme});},
     open(){send({type:"open",link:""});},
     openResource(resource:AnnouncementResource){if(!preview)send({type:"announcement-link",resource});},
-    save(){if(!preview)send({type:"save"});},
+    save(){if(!preview&&!recovered)send({type:"save"});},
     noteTarget(label:string){
       const reference=label.includes("\n> [[")?label.slice(label.lastIndexOf("\n> [[")+3):label;
       if(!/^\[\[[^\[\]\r\n]+\]\]$/u.test(reference.trim()))return;
@@ -111,12 +114,19 @@ async function initializeBoard(port:MessagePort,embedded:boolean){
       actions.theme(pending.dark,pending.theme);
       if(pending.title)actions.rename(pending.title);
       let history=editor.history.revision,revision=history;
+      let pendingWrite:{revision:number;blob:Blob}|undefined;
+      const restore=async(source:Blob,index:number,automatic=false)=>{
+        const project=await readProjectVersion(source,index,signal);
+        const blob=await projectDownload(project.document,new AssetVault(project.assets),project,"archive",signal);
+        const data=await blob.arrayBuffer();
+        if(!signal.aborted)send({type:"restore-copy",data,automatic});
+      };
       // The host tracks saves as well as edits. Timer checkpoints do not add undo frames.
       timerChanged=()=>{
-        if(!preview&&generation===editor.generation)send({type:"changed",revision:++revision});
+        if(!preview&&!recovered&&generation===editor.generation)send({type:"changed",revision:++revision});
       };
       const off=editor.listen(()=>{
-        if(preview||generation!==editor.generation||history===editor.history.revision)return;
+        if(preview||recovered||generation!==editor.generation||history===editor.history.revision)return;
         history=editor.history.revision;
         send({type:"changed",revision:++revision});
       });
@@ -146,8 +156,18 @@ async function initializeBoard(port:MessagePort,embedded:boolean){
           if(msg.type==="preference"){preference(msg);return;}
           if(msg.type==="rename"){actions.rename(msg.title);return;}
           if(preview)return;
+          if(msg.type==="history"){
+            if(document.querySelector("dialog[open]"))return;
+            const source=baseline;
+            const item=await showVersions(source,undefined,signal);
+            if(item&&"index" in item)await restore(source,item.index);
+            return;
+          }
+          if(recovered)return;
           switch(msg.type){
             case "saved":
+              if(msg.archive){baseline=msg.archive;pendingWrite=undefined;}
+              else if(pendingWrite?.revision===msg.revision){baseline=pendingWrite.blob;pendingWrite=undefined;}
               if(msg.revision===revision){editor.markSaved(generation,history);actions.status(msg.message);}
               break;
             case "snapshot":{
@@ -156,7 +176,8 @@ async function initializeBoard(port:MessagePort,embedded:boolean){
               const captured=revision;
               const title=actions.title();
               const names=initial.fileName?{title,fileName:title+".mgcanvas"}:{title};
-              const blob=await projectDownload(actions.capture?.()??editor.doc,vault,names,encoding,signal);
+              const blob=await projectDownload(actions.capture?.()??editor.doc,vault,names,encoding,signal,undefined,archive?baseline:undefined);
+              pendingWrite={revision:captured,blob};
               const data=await blob.arrayBuffer();
               if(!signal.aborted)send({type:"snapshot",id:msg.id,data,revision:captured});
               break;
@@ -184,7 +205,12 @@ async function initializeBoard(port:MessagePort,embedded:boolean){
           }
         }catch(error){if(!signal.aborted)fail(error,msg.type==="snapshot"?msg.id:undefined);}
       };
-      send({type:"loaded"});
+      send({type:"loaded",...(recovered&&{recovered:true})});
+      if(!preview&&recovered){
+        const workspace=document.getElementById("workspace");
+        if(workspace)workspace.inert=true;
+        void restore(baseline,initial.recoveredVersion!,true).catch(error=>fail(error));
+      }
     },
   };
 }

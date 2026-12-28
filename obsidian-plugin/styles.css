@@ -29,6 +29,9 @@
 
 .mgc-status {
   display: flex;
+  /* Obsidian's floating status bar can intercept bottom-right recovery actions. */
+  order: -1;
+  flex-wrap: wrap;
   flex: none;
   align-items: center;
   gap: var(--size-4-2);

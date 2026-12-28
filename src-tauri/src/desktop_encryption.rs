@@ -81,6 +81,11 @@ fn inspect(data: &[u8], purpose: Purpose) -> Result<[u8; 16], Failure> {
     Ok(data[12..28].try_into().unwrap())
 }
 
+pub(crate) fn damaged_project_header(data: &[u8]) -> bool {
+    // Leave a newer format to the normal version error on unlock.
+    inspect(data, Purpose::Project).is_err_and(|error| error.code == "AUTH")
+}
+
 impl Key {
     fn derive(password: &Password, salt: [u8; 16], creating: bool) -> Result<Self, Failure> {
         if password.0.len() > 4096 {

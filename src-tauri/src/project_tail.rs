@@ -463,6 +463,34 @@ mod tests {
     }
 
     #[test]
+    fn embedded_history_bypasses_tail_updates_and_round_trips_through_cli() {
+        use crate::desktop_control::{project_disk_bytes, project_wire, read_project_bytes};
+        let board = manifest_zip();
+        let mut local = board[..42].to_vec();
+        let mut entry = board[42..98].to_vec();
+        let name = b"history/0.json";
+        local[26] = name.len() as u8;
+        local.splice(30..40, name.iter().copied());
+        entry[28] = name.len() as u8;
+        entry.splice(46..56, name.iter().copied());
+        let mut zip = [&local[..], &board[..42], &entry[..], &board[42..]].concat();
+        let central = local.len() + 42;
+        zip[central + entry.len() + 42] = local.len() as u8;
+        let end = zip.len() - 22;
+        zip[end + 8] = 2;
+        zip[end + 10] = 2;
+        zip[end + 12] = (entry.len() + 56) as u8;
+        zip[end + 16] = central as u8;
+        assert!(Layout::inspect(&zip).is_none());
+        assert!(Layout::inspect_for_open(&zip).is_none());
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("history.mgcanvas");
+        fs::write(&path, &zip).unwrap();
+        let wire = project_wire(read_project_bytes(&path).unwrap()).unwrap();
+        assert_eq!(project_disk_bytes(&wire).unwrap().as_ref(), zip);
+    }
+
+    #[test]
     fn only_verified_stored_originals_may_skip_the_second_crc_pass() {
         let mut zip = archive_with_asset();
         let central = 45 + 42;

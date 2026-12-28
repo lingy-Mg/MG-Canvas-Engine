@@ -52,7 +52,7 @@ mod workbench {
     use super::desktop_encryption::Password;
     use super::desktop_project::{
         choose_path, draft_path, list_drafts, project_path, read_draft_with_password, read_import,
-        save_draft, unused_desktop_project, ProjectDialog, ProjectFile, ProjectLocation,
+        save_draft, unused_desktop_project, versions, ProjectDialog, ProjectFile, ProjectLocation,
         ProjectUpdate,
     };
     use super::desktop_queue::Job;
@@ -88,6 +88,12 @@ mod workbench {
         instance_storage(webview.path().app_local_data_dir().ok())
             .map(|path| path.join("recovery"))
             .ok_or_else(|| "找不到恢复文件目录。".into())
+    }
+
+    fn versions_directory(app: &AppHandle) -> Result<PathBuf, String> {
+        instance_storage(app.path().app_local_data_dir().ok())
+            .map(|path| path.join("versions"))
+            .ok_or_else(|| "找不到本机版本目录。".into())
     }
 
     fn release_draft(webview: &Webview, state: &Arc<ProjectWindow>, remove: bool) {
@@ -479,6 +485,7 @@ mod workbench {
             "startAtLogin": login.as_ref().ok(),
             "loginError": login.err(),
             "watchExternalChanges": preferences.watch_external_changes,
+            "versionHistory": preferences.version_history,
             "fileIcon": preferences.display.icon,
             "thumbnails": preferences.display.thumbnails,
             "fileDisplayInstalled": preferences.display.installed,
@@ -515,6 +522,8 @@ mod workbench {
         tail_save: bool,
         #[serde(skip_serializing_if = "Option::is_none")]
         rename_error: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        version_warning: Option<String>,
     }
 
     #[derive(Deserialize)]
@@ -1005,6 +1014,17 @@ mod workbench {
                 let saved = ProjectLocation::at_canonical_path(file.path.clone());
                 workbenches.bind_window(&window, Some(saved))?;
             }
+            let result = result.map(|rename_error| {
+                let warning = if workbenches.project_settings().preferences().version_history {
+                    versions_directory(owner.app_handle())
+                        .and_then(|dir| file.archive_version(&dir).map_err(|e| e.message))
+                        .err()
+                        .map(|message| format!("工程已保存，但未能保存独立历史版本。{message}"))
+                } else {
+                    None
+                };
+                (rename_error, warning)
+            });
             Ok::<_, Failure>((file, Some(result)))
         })
         .await
@@ -1021,7 +1041,7 @@ mod workbench {
         {
             files.current = Some(file.clone());
         }
-        let rename_error = result.map_err(|failure| failure.message)?;
+        let (rename_error, version_warning) = result.map_err(|failure| failure.message)?;
         release_draft(&webview, &state, !file.encrypted() || protected);
         Ok(Some(SavedProject {
             encrypted: file.encrypted(),
@@ -1035,6 +1055,7 @@ mod workbench {
             file_path: file.path.to_string_lossy().into_owned(),
             tail_save: file.can_save_tail(),
             rename_error: rename_error.map(|failure| failure.message),
+            version_warning,
         }))
     }
 
@@ -1156,6 +1177,47 @@ mod workbench {
                     InvokeResponseBody::Json(json!(list).to_string())
                 })
                 .map_err(|failure| failure.message)
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+
+    #[tauri::command]
+    async fn desktop_versions(
+        webview: Webview,
+        file_id: Option<String>,
+        id: Option<String>,
+        password: Option<Password>,
+    ) -> Result<InvokeResponseBody, String> {
+        let state = authorize(&webview)?;
+        let directory = versions_directory(webview.app_handle())?;
+        let board = if let Some(file_id) = file_id {
+            let files = state.files.lock().await;
+            let file = files
+                .pending
+                .as_ref()
+                .map(|pending| &pending.file)
+                .filter(|file| file.id == file_id)
+                .or_else(|| files.current.as_ref().filter(|file| file.id == file_id))
+                .ok_or("当前工程已切换。")?;
+            Some(versions::board_id(&file.path))
+        } else {
+            None
+        };
+        let sharing = state.sharing.get().is_some_and(|session| session.active());
+        tokio::task::spawn_blocking(move || {
+            if let Some(id) = id {
+                if board.as_deref().is_some_and(|key| id.split_once(':').map(|v| v.0) != Some(key)) {
+                    return Err("此历史版本不属于当前工程。".into());
+                }
+                versions::read(&directory, &id, password.as_ref(), sharing)
+                    .map(InvokeResponseBody::Raw)
+                    .map_err(|failure| failure.message)
+            } else {
+                versions::list(&directory, board.as_deref())
+                    .map(|list| InvokeResponseBody::Json(json!(list).to_string()))
+                    .map_err(|failure| failure.message)
+            }
         })
         .await
         .map_err(|error| error.to_string())?
@@ -1657,7 +1719,7 @@ mod workbench {
         tokio::task::spawn_blocking(move || {
             let workbenches = app.state::<Workbenches>();
             let _disk = workbenches.disk_writes.lock().unwrap();
-            let location = ProjectLocation::resolve(path)?;
+            let location = versions::resolve_for_open(path, versions_directory(&app).ok())?;
             // ProjectFile also checks for a recoverable sidecar if the original is gone.
             workbenches.route(location, origin)
         })
@@ -1729,7 +1791,8 @@ mod workbench {
     fn begin_read(app: &AppHandle, opening: &OpeningProject) -> ProjectRead {
         let id = app.state::<Workbenches>().id();
         let path = opening.location.path.clone();
-        tokio::task::spawn_blocking(move || ProjectFile::open_bytes(id, path))
+        let directory = versions_directory(app).ok();
+        tokio::task::spawn_blocking(move || versions::open_with_fallback(id, path, directory))
     }
 
     async fn run_open(
@@ -2280,6 +2343,7 @@ mod workbench {
                 desktop_save_project,
                 desktop_checkpoint,
                 desktop_drafts,
+                desktop_versions,
                 desktop_project_update,
                 desktop_project_data,
                 desktop_unlock_project,

@@ -6,7 +6,7 @@ import type {PreferenceChange} from "../../platform/obsidian/protocol.ts";
 import {BoardSnapshots} from "./host-snapshots.ts";
 import {bindNoteDrop, chooseVaultFile, exportNote, openNote} from "./notes.ts";
 import {BoardStorage, readBoard} from "./storage.ts";
-import {exportCopy} from "./interchange.ts";
+import {exportCopy,intactBoard} from "./interchange.ts";
 
 export const BOARD_VIEW = "mgcanvas-board";
 // Learn only from a completed startup. Never persist an environment-specific
@@ -30,12 +30,21 @@ class BoardSession {
   private closing?: Promise<void>;
   private pending?: Promise<boolean>;
   private stale = false;
+  private recovering = false;
 
   constructor(view: BoardView, panel: HTMLElement, file: TFile, data: ArrayBuffer, release: () => void, reconnect?: () => void) {
     this.view = view;
     const plugin = view.plugin;
     this.storage = new BoardStorage(plugin.app.vault, file, data);
     this.snapshots = new BoardSnapshots(flush => this.frame.snapshot(flush));
+    let restoring=false;
+    const protectOriginal=()=>{
+      this.recovering=true;
+      this.ready=false;
+      clearTimeout(this.timer);
+      this.frame.iframe.inert=true;
+      view.status("正在从画板内历史版本恢复副本…");
+    };
     this.frame = new BoardFrame(panel, data, {
       workbench: plugin.workbench,
       compatibility: !reconnect,
@@ -53,41 +62,86 @@ class BoardSession {
         plugin.settings.mode = mode;
         void plugin.persist();
       },
-      onReady: () => {
+      onReady: recovered => {
         release();
+        if(this.recovering)return;
+        if(recovered){protectOriginal();return;}
         if (!reconnect && !this.closing) compatibilityWindows.add(panel.ownerDocument);
         this.ready = true;
         this.report();
       },
       onChange: revision => {
+        if(this.recovering)return;
         this.snapshots.change(revision);
         this.schedule();
         this.report();
       },
       onSave: () => void this.save(),
+      onRestoreCopy:(bytes,automatic)=>{
+        if(this.closing||restoring||this.recovering&&!automatic)return;
+        restoring=true;
+        if(automatic){
+          // A fallback can arrive before "loaded". It must never become
+          // an editable session whose save target is the damaged original.
+          protectOriginal();
+          release();
+        }
+        void this.restoreCopy(bytes,automatic).finally(()=>{if(!automatic)restoring=false;});
+      },
       onBeforeClose: async () => {
         return await this.save() && !this.snapshots.dirty && !this.closing;
       },
       onOpen: link => void openNote(plugin, this.storage.target, link).catch(error => new Notice(describe(error))),
       onMarkdown: (title, text) => void exportNote(plugin, this.storage.target, title, text)
         .catch(error => new Notice(describe(error))),
-      onError: message => view.status(message, true),
+      onError: message => {
+        if(!this.recovering){view.status(message,true);return;}
+        view.status(message,true,"重试",()=>void view.reload());
+        view.offerVersions(file);
+      },
       onStartupIssue: message => {
         release();
-        if(this.closing||this.ready)return;
+        if(this.closing||this.ready||this.recovering)return;
         view.status(message,true,"重试",()=>{
           if(this.ready||this.closing)return;
           compatibilityWindows.delete(panel.ownerDocument);
           void view.reload();
         });
+        view.offerVersions(file);
       },
     });
     this.unbind = bindNoteDrop(plugin, this.frame, file);
   }
 
+  private async restoreCopy(data:ArrayBuffer,automatic:boolean){
+    const {plugin}=this.view;
+    const original=this.storage.target;
+    try{
+      if(!await intactBoard(new Blob([data])))throw new Error("画板版本不完整。");
+      // Do not redirect a still-editable original when picking an old version.
+      const copy=await new BoardStorage(plugin.app.vault,original,data).copy(data,"恢复副本");
+      plugin.versions.remember(copy,data);
+      const message=(automatic?"原件损坏，已从画板内历史恢复到 ":"已将所选版本另存到 ")+copy.path;
+      new Notice(message,10000);
+      if(this.closing)return;
+      const open=async()=>{
+        try{await plugin.app.workspace.getLeaf("tab").openFile(copy);}
+        catch{new Notice("副本已保存到 "+copy.path+"，请从库中打开。",10000);}
+      };
+      if(automatic)this.view.status(message,true,"打开副本",()=>void open());
+      await open();
+    }catch(error){
+      const message="恢复副本失败，原件未改动 · "+describe(error);
+      if(automatic&&!this.closing){
+        this.view.status(message,true,"重试",()=>void this.restoreCopy(data,true));
+        this.view.offerVersions(original);
+      }else new Notice(message,10000);
+    }
+  }
+
   schedule() {
     clearTimeout(this.timer);
-    if (this.closing || !this.snapshots.dirty) return;
+    if (this.closing || this.recovering || !this.snapshots.dirty) return;
     // Continuous pen strokes must not keep postponing the next write.
     const now = performance.now();
     this.deadline ??= now + 5000;
@@ -127,10 +181,17 @@ class BoardSession {
     this.report();
   }
 
+  exportCanvas(){
+    if(!this.ready||this.closing||this.recovering)return;
+    // Export must share the encoder queue. An out-of-order reply from a
+    // second encoder could otherwise displace the pending save receipt.
+    void exportCopy(this.view.plugin,this.storage.target,this.snapshots.read(true));
+  }
+
   // Serialize *captures* too. A slow encoder must not overwrite a later save.
   save(flush = true): Promise<boolean> {
     if (this.closing) return this.closing.then(() => false);
-    if (!this.ready) return Promise.resolve(false);
+    if (!this.ready || this.recovering) return Promise.resolve(false);
     clearTimeout(this.timer);
     this.deadline = undefined;
     const run = () => this.persist(flush);
@@ -149,6 +210,7 @@ class BoardSession {
         if (this.closing && snapshots.cached) return snapshots.cached;
         throw error;
       });
+      if(this.recovering)return false;
       if (!snapshots.dirty) {
         snapshots.saved(snapshot.revision);
         this.report();
@@ -156,13 +218,14 @@ class BoardSession {
       }
       const previous = this.storage.target;
       const file = await this.storage.write(snapshot.data);
+      this.view.plugin.versions.remember(file,snapshot.data);
       this.stale = false;
       snapshots.saved(snapshot.revision);
       if (file !== previous) {
         new Notice("原文件已变更，编辑已保留到 " + file.path, 10000);
         this.frame.rename(file.basename);
       }
-      this.frame.saved(snapshot.revision, "");
+      this.frame.saved(snapshot.revision, "",snapshot.data);
       this.report();
       if (snapshots.dirty) this.schedule();
       return true;
@@ -185,6 +248,7 @@ class BoardSession {
       const snapshot = this.snapshots.cached;
       if (snapshot) {
         const target = await this.storage.copy(snapshot.data, "恢复副本");
+        this.view.plugin.versions.remember(target,snapshot.data);
         this.snapshots.saved(snapshot.revision);
         new Notice("关闭时未能写回原件，已保留 " + target.path, 10000);
       }
@@ -231,7 +295,7 @@ export class BoardView extends FileView {
       if (this.session?.storage.target === file) void this.session.checkExternal(this.session.storage.target);
     }));
     this.registerEvent(this.app.workspace.on("css-change", () => this.session?.frame.theme(this.dark(),this.plugin.settings.theme)));
-    this.registerEvent(this.app.workspace.on("quit", tasks => tasks.addPromise(this.save())));
+    this.registerEvent(this.app.workspace.on("quit", tasks => tasks.addPromise(this.save().then(()=>this.plugin.versions.pending))));
   }
 
   dark() {
@@ -252,6 +316,10 @@ export class BoardView extends FileView {
     this.statusEl.setText(text);
     this.statusEl.toggleClass("is-warning", warning);
     if (button && action) this.statusEl.createEl("button", {text: button}).onclick = action;
+  }
+
+  offerVersions(file:TFile){
+    this.statusEl.createEl("button",{text:"从本机历史恢复"}).onclick=()=>void this.plugin.versions.recover(file.path);
   }
 
   async onLoadFile(file: TFile) {
@@ -319,8 +387,10 @@ export class BoardView extends FileView {
       } catch (error) {
         clearTimeout(slowRead);
         release();
-        if (this.version === version)
+        if (this.version === version){
           this.status("无法打开画板 · " + describe(error), true, "重试", () => void this.reload());
+          this.offerVersions(file);
+        }
       }
     });
     this.cancelStartup = () => { clearTimeout(slowRead); unwatch(); cancel(); };
@@ -337,9 +407,8 @@ export class BoardView extends FileView {
     if(session)chooseVaultFile(this.plugin,session.frame,session.storage.target);
   }
   markdown() { this.session?.frame.markdown(); }
-  exportCanvas() {
-    if (this.session) void exportCopy(this.plugin, this.session.storage.target, this.session.frame.snapshot(true));
-  }
+  history() { this.session?.frame.history(); }
+  exportCanvas() { this.session?.exportCanvas(); }
 
   async disposeBoard() {
     const version = ++this.version;

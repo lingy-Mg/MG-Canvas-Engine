@@ -1,6 +1,6 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {BlobReader,BlobWriter,TextReader,Uint8ArrayWriter,ZipReader,ZipWriter} from "@zip.js/zip.js/lib/zip-core-custom.js";
+import {BlobReader,BlobWriter,TextReader,Uint8ArrayReader,Uint8ArrayWriter,ZipReader,ZipWriter} from "@zip.js/zip.js/lib/zip-core-custom.js";
 import {demo} from "../app/demo.ts";
 import {projectDownload,projectManifestDownload} from "../app/project-transfer.ts";
 import {createValidatedHistory} from "../core/history.ts";
@@ -14,7 +14,7 @@ import {AssetVault} from "../features/image-assets.ts";
 import {decodeBase64,encodeProject,encodeValidatedProject} from "../platform/project.ts";
 import {MAX_PROJECT_ARCHIVE_BYTES} from "../platform/project-format.ts";
 import {isEncryptedProject} from "../platform/project-format.ts";
-import {encodeProjectArchive,projectArchiveWire,PROJECT_TRANSFER_CHUNK,readProjectInput,readProjectStructure,readStartupArchive,writeProjectArchive,writeProjectManifest} from "../platform/project-archive.ts";
+import {encodeProjectArchive,listProjectVersions,projectArchiveWire,PROJECT_TRANSFER_CHUNK,readProjectInput,readProjectStructure,readProjectVersion,readStartupArchive,writeProjectArchive,writeProjectManifest} from "../platform/project-archive.ts";
 import {EditorSession} from "../session/editor.ts";
 import {png} from "./fixtures/images.ts";
 
@@ -95,13 +95,17 @@ test("ZIP keeps the manifest separate from original files, and older JSON remain
   const zip=new ZipReader(new BlobReader(blob),{useWebWorkers:false});
   try{
     const entries=await zip.getEntries();
-    assert.equal(entries.length,4);
+    assert.equal(entries.length,5);
     assert.equal(entries.at(-1)!.filename,"board.json");
     assert.equal(entries.at(-1)!.compressionMethod,8);
-    assert(entries.slice(0,-1).every(entry=>entry.compressionMethod===0));
+    assert.equal(entries.at(-2)!.filename,"history/0.json");
+    assert.equal(entries.at(-2)!.compressionMethod,8);
+    assert(entries.slice(0,-2).every(entry=>entry.compressionMethod===0));
     const board=entries.at(-1)!;assert(!board.directory);
     const manifest=await board.getData(new Uint8ArrayWriter());
     assert(!new TextDecoder().decode(manifest).includes("base64"));
+    const mirror=entries.at(-2)!;assert(!mirror.directory&&mirror.offset!==board.offset);
+    assert.deepEqual(await mirror.getData(new Uint8ArrayWriter()),manifest);
   }finally{await zip.close();}
   const padded=new Uint8Array(expected.length+9);
   padded.set(expected,3);
@@ -147,6 +151,11 @@ test("a startup ZIP presents the manifest first, then checks the same original b
   const directory=Buffer.from(manifestCRC).lastIndexOf("PK\x01\x02");
   assert(directory>0);
   manifestCRC[directory+16]^=1;
+  const rescued=await readStartupArchive(new Blob([manifestCRC]),cut,async offset=>part(archive,offset),()=>{},undefined,true);
+  assert.deepEqual(rescued,{...expected,recoveredVersion:0});
+  const second=Buffer.from(manifestCRC).lastIndexOf("PK\x01\x02",directory-1);
+  assert(second>0);
+  manifestCRC[second+16]^=1;
   await assert.rejects(readStartupArchive(new Blob([manifestCRC]),cut,async offset=>part(archive,offset),()=>{},undefined,true));
   const taken=AssetVault.takeProjectAssets(opened.assets);
   assert.deepEqual(taken.capture(opened.document),vault.capture(editor.doc));
@@ -228,5 +237,135 @@ test("ZIP open rejects unfamiliar entries, a missing asset, and corrupt original
     await zip.add("board.json",new TextReader(JSON.stringify({format:"mg-canvas.archive",version:1,document:editor.doc})));
     if(extra)await zip.add(extra,new TextReader("unlisted"));
     await assert.rejects(readProjectInput(await zip.close()),/清单或资源|Unsafe filename/);
+  }
+});
+
+async function corruptEntries(source:Blob,...names:string[]){
+  const zip=new ZipReader(new BlobReader(source),{useWebWorkers:false});
+  const bytes=await source.bytes();
+  try{
+    const entries=await zip.getEntries();
+    for(const name of names){
+      const entry=entries.find(item=>item.filename===name);
+      assert(entry&&entry.compressedSize>0,name);
+      const header=new DataView(bytes.buffer,entry.offset,30);
+      const start=entry.offset+30+header.getUint16(26,true)+header.getUint16(28,true);
+      bytes[start+Math.floor(entry.compressedSize/2)]^=0x40;
+    }
+  }finally{await zip.close();}
+  return new Blob([bytes]);
+}
+
+test("the archive keeps three versions including current, without rotating an unchanged CLI rewrite",async()=>{
+  const {editor,vault}=fixture();
+  const write=(title:string,when:number,previous?:Blob)=>encodeProjectArchive(editor.doc,vault,{title},previous,when);
+  const first=await write("first",1);
+  const mirror=await readProjectInput(await corruptEntries(first,"board.json"));
+  assert.equal(mirror.recoveredVersion,0);
+  assert.equal(mirror.title,"first");
+  const second=await write("second",2,first),third=await write("third",3,second),fourth=await write("fourth",4,third);
+  const identical=await write("fourth",5,fourth);
+  assert.deepEqual(await identical.bytes(),await fourth.bytes());
+  const rearranged=Object.fromEntries(Object.entries(editor.doc).reverse()) as typeof editor.doc;
+  const same=await encodeProjectArchive(rearranged,vault,{title:"fourth"},identical,6);
+  assert.deepEqual(await same.bytes(),await fourth.bytes());
+  for(const input of [fourth,await fourth.bytes(),await projectArchiveWire(fourth)]){
+    assert.deepEqual((await listProjectVersions(input)).map(v=>[v.index,v.title,v.savedAt]),[[0,"fourth",4],[1,"third",3],[2,"second",2]]);
+    const restored=await readProjectVersion(input,2);
+    assert.equal(restored.title,"second");
+    assert.deepEqual(restored.assets,mirror.assets);
+  }
+  await assert.rejects(readProjectVersion(fourth,3),/版本不存在/);
+  await assert.rejects(readProjectVersion(first,1));
+  const foreign=await encodeProjectArchive({...editor.doc,id:"other"},vault,{},fourth);
+  assert.equal((await listProjectVersions(foreign)).length,1);
+});
+
+test("a damaged manifest falls back independently through mirror and validated previous generations",async()=>{
+  const vault=new AssetVault();
+  const a=await encodeProjectArchive(demo,vault,{title:"oldest"},undefined,11);
+  const b=await encodeProjectArchive(demo,vault,{title:"previous"},a,12);
+  const c=await encodeProjectArchive(demo,vault,{title:"current"},b,13);
+  const broken=await corruptEntries(c,"board.json");
+  assert.equal((await listProjectVersions(broken))[0].recovered,true);
+  assert.equal((await readProjectVersion(broken,0)).recoveredVersion,0);
+  const fallback=await corruptEntries(broken,"history/0.json");
+  assert.equal((await readProjectInput(fallback)).recoveredVersion,1);
+  await assert.rejects(readProjectVersion(fallback,0));
+  const older=await corruptEntries(fallback,"history/1.json");
+  const result=await readProjectInput(older);
+  assert.equal(result.recoveredVersion,2);
+  assert.equal(result.title,"oldest");
+  assert.deepEqual((await listProjectVersions(older)).map(v=>v.unavailable),[true,true,undefined]);
+  const repaired=await encodeProjectArchive(demo,vault,{title:"new"},older);
+  assert.match(repaired.historyWarning!,/损坏/);
+  assert.equal((await readProjectInput(repaired)).historyWarning,repaired.historyWarning);
+  assert.equal((await readProjectVersion(repaired,1)).title,"oldest");
+  await assert.rejects(readProjectInput(await corruptEntries(older,"history/2.json")));
+});
+
+test("a changed or deleted attachment retains old bytes and shared originals occupy only one entry",async()=>{
+  const {editor,vault}=fixture();
+  const doc=editor.doc,originals=vault.capture(doc);
+  const id=Object.values(doc.assets).find(meta=>"byteLength" in meta&&meta.byteLength===raw.length)!.id;
+  const first=await writeProjectArchive(doc,originals);
+  const changed=new Map(originals);changed.set(id,raw.slice().reverse());
+  const second=await writeProjectArchive(doc,changed,{},undefined,first);
+  const broken=await corruptEntries(second,"assets/"+encodeURIComponent(id)+".bin");
+  const restored=await readProjectInput(broken);
+  assert.equal(restored.recoveredVersion,1);
+  assert.deepEqual(restored.assets.find(a=>a.meta.id===id)?.bytes,raw);
+  const previews:string[]=[];
+  const split=Math.floor(broken.size/2);
+  const startup=await readStartupArchive(broken.slice(split),split,()=>broken.slice(0,split).arrayBuffer(),doc=>previews.push(doc.id));
+  assert.equal(startup.recoveredVersion,1);assert.deepEqual(previews,[doc.id]);
+  assert(deleteBoardSelection(editor));
+  const third=await writeProjectArchive(editor.doc,new Map(),{},undefined,second);
+  const zip=new ZipReader(new BlobReader(third),{useWebWorkers:false});
+  try{
+    const entries=await zip.getEntries();
+    assert.equal(entries.filter(e=>e.filename.startsWith("history/assets/")).length,4);
+    assert(!entries.some(e=>e.filename.startsWith("assets/")));
+  }finally{await zip.close();}
+  assert.equal((await readProjectInput(third)).assets.length,0);
+  for(const [i,expected] of [[1,changed],[2,originals]] as const){
+    const version=await readProjectVersion(third,i);
+    assert.deepEqual(new AssetVault(version.assets).capture(version.document),expected);
+  }
+  const damaged=await corruptEntries(third,"history/assets/0.bin");
+  assert.equal((await readProjectInput(damaged)).recoveredVersion,undefined);
+  assert.equal((await listProjectVersions(damaged))[1].unavailable,true);
+  await assert.rejects(readProjectVersion(damaged,1));
+  assert.equal((await readProjectVersion(damaged,2)).assets.length,3);
+});
+
+test("an oversized history drops the oldest resources and reports the reduction after reopening",async()=>{
+  const {editor,vault}=fixture(),doc=editor.doc;
+  const file=Object.values(doc.assets).find(meta=>"byteLength" in meta&&meta.byteLength===raw.length)!;
+  const resized=(byteLength:number)=>({...doc,assets:{...doc.assets,[file.id]:{...file,byteLength}}});
+  const assets=new Map(vault.capture(doc)),previous=new ZipWriter(new BlobWriter(),{useWebWorkers:false});
+  const previousSize=47*1024*1024,currentSize=26*1024*1024;
+  for(const [id,bytes] of assets){
+    const data=id===file.id?new Uint8Array(previousSize):bytes;
+    await previous.add("assets/"+encodeURIComponent(id)+".bin",new Uint8ArrayReader(data),{level:6});
+  }
+  await previous.add("board.json",new TextReader(JSON.stringify({format:"mg-canvas.archive",version:1,document:resized(previousSize)})));
+  assets.set(file.id,new Uint8Array(currentSize));
+  const saved=await writeProjectArchive(resized(currentSize),assets,{},undefined,await previous.close());
+  assert.match(saved.historyWarning!,/容量/);
+  const reopened=await readProjectInput(saved);
+  assert.equal(reopened.historyWarning,saved.historyWarning);
+  assert.equal(reopened.assets.find(item=>item.meta.id===file.id)?.bytes.length,currentSize);
+  assert.equal((await listProjectVersions(saved)).length,1);
+});
+
+test("a legacy ZIP or JSON can seed history without changing the old project",async()=>{
+  const vault=new AssetVault(),zip=new ZipWriter(new BlobWriter(),{useWebWorkers:false});
+  await zip.add("board.json",new TextReader(JSON.stringify({format:"mg-canvas.archive",version:1,document:demo,title:"old"})));
+  for(const previous of [await zip.close(),encodeProject(demo,vault,{title:"old"})]){
+    assert.equal((await listProjectVersions(previous)).length,1);
+    const current=await encodeProjectArchive(demo,vault,{title:"latest"},previous,20);
+    assert.equal((await readProjectVersion(current,1)).title,"old");
+    assert.equal((await readProjectVersion(previous,0)).title,"old");
   }
 });

@@ -929,7 +929,9 @@ def check_documents(context, width):
     page.evaluate('source.hash="d".repeat(64)')
     add_input_node(page, "conflicting")
     expect(status).to_contain_text("原文件已更改")
-    assert page.evaluate("commits") == 1
+    # After restart only a grant and digest survive. Reopening the original
+    # to build embedded history must catch the conflict before any commit.
+    assert page.evaluate("commits===0 && source.hash==='d'.repeat(64) && released.includes('opened')")
     menu()
     pick.tap()
     expect(status).to_contain_text("原文件已更改")
@@ -946,7 +948,7 @@ def check_documents(context, width):
     expect(status).to_contain_text("无法访问原文件")
     add_input_node(page, "noGrant")
     expect(status).to_contain_text("已保存到应用内")
-    assert page.evaluate("commits") == 1
+    assert page.evaluate("commits") == 0
     menu()
     if phone:
         page.locator(".android-boards summary:visible").tap()
@@ -967,7 +969,7 @@ def check_documents(context, width):
     menu()
     pick.tap()
     page.wait_for_function("() => source.recovered")
-    assert page.evaluate("commits") == 1
+    assert page.evaluate("commits") == 0
     assert [o["id"] for o in canvas_tool(page)["objects"]] == ["offline"]
     # The in-session recovery action remains available without switching boards.
     menu()
@@ -978,7 +980,7 @@ def check_documents(context, width):
     menu()
     page.locator('[data-command="android-backup"]:visible').tap()
     page.wait_for_function("() => source.recovered")
-    assert page.evaluate("commits") == 1
+    assert page.evaluate("commits") == 0
     # Bad native grants, oversize and malformed snapshots must not strand the following intent.
     page.evaluate("""() => {
         window.queue=["UNAVAILABLE","TOO_LARGE","NOT_BOARD","invalid"];
@@ -1107,6 +1109,15 @@ def check_document_stop(context, fault):
       for(const event of ["pagehide","beforeunload","blur","visibilitychange","freeze"])
         window.addEventListener(event,e=>e.stopImmediatePropagation(),true);
       const transaction=IDBDatabase.prototype.transaction;
+      const set=Storage.prototype.setItem;
+      Storage.prototype.setItem=function(key,value){
+        // This legacy checkpoint predates both the paired reserve and
+        // the pre-lock journal. Do not accidentally restore the new edit
+        // from a current-format fallback before checking the old library.
+        if(window.fault==="legacy"&&/^mg-canvas:workspace-(local|exit):/.test(key))
+          throw new DOMException("Full","QuotaExceededError");
+        return set.call(this,key,value);
+      };
       IDBDatabase.prototype.transaction=function(stores,mode,...args){
         if(this.name==="mg-canvas-workspaces" && mode==="readwrite" && window.fault){
           window.blocked=true;
@@ -1170,6 +1181,9 @@ def check_document_stop(context, fault):
         page.close(run_before_unload=False)
         page = start()
         expect(page.locator("#status")).to_contain_text("原文件已更改")
+        if fault=="quota":
+            expect(page.locator("#status")).to_contain_text("已保存到备用副本")
+            assert any(o["id"]=="LocalUnsynced" for o in canvas_tool(page)["objects"])
         page.locator("#phone-menu-open").tap()
         expect(page.locator(".android-boards button:not([data-remove])")).to_have_count(1)
         page.locator("[data-command=project-new]:visible").tap()
@@ -1246,13 +1260,22 @@ def check_document_stop(context, fault):
         return
     before = node_position(page, "BeforeCrash")
     if fault == "drag":
+        # Force the process to die before the pair lock is available. A
+        # naked IndexedDB read can otherwise race the reserve check, even
+        # when the edit was queued synchronously at pointerup.
+        page.evaluate("""()=>new Promise(acquired=>{
+          navigator.locks.request("mg-canvas:workspace-pair:"+location.pathname,()=>{
+            acquired();
+            return new Promise(()=>{});
+          });
+        })""")
         page.mouse.move(x, y)
         page.mouse.down()
         page.mouse.move(x + 75, y + 60, steps=6)
         page.mouse.up()
-        # A read queued at pointerup must already see the new transaction.
-        saved = page.evaluate("async()=>(await sessions()).find(s=>s.order).objects.BeforeCrash.at")
+        saved = node_position(page, "BeforeCrash")
         assert saved != before, (saved, before)
+        assert page.evaluate("async()=>(await sessions()).find(s=>s.order).objects.BeforeCrash.at") == before
     else:
         page.mouse.click(x, y)
         page.locator("#canvas").press("F2")
@@ -1263,7 +1286,8 @@ def check_document_stop(context, fault):
           field.value="未确认候选";field.setSelectionRange(2,4);
           field.dispatchEvent(new InputEvent("input",{isComposing:true,bubbles:true}));
         }""")
-        assert page.evaluate("async()=>(await sessions()).some(s=>s.draft?.value==='未确认候选')")
+        assert page.evaluate("""()=>navigator.locks.request("mg-canvas:workspace-pair:"+location.pathname,
+            async()=>(await sessions()).some(s=>s.draft?.value==='未确认候选'))""")
         if fault == "cancel":
             field.evaluate("""field=>{
               field.value="BeforeCrash";
@@ -1288,8 +1312,11 @@ def check_document_stop(context, fault):
 
 
 def has_detached_copy(page):
-    return page.evaluate("""async()=>(await copies()).some(row=>
-        !row.head.androidOrigin && row.doc.order.includes("LocalUnsynced"))""")
+    return page.evaluate("""async()=>{
+        const current=(await sessions()).find(row=>row.androidOrigin)?.androidBoardId;
+        return (await copies()).some(row=>row.head.token!==current &&
+          !row.head.androidOrigin && row.doc.order.includes("LocalUnsynced"));
+    }""")
 
 
 def check(browser, width, height, pen_only=False, gestures=False, calendar=False, gantt=False, legacy=False, node_editing=False, sharing=False, documents=False, stop=None):

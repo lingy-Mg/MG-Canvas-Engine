@@ -60,6 +60,8 @@ use super::desktop_encryption::{self, Key, Password, Purpose, DISK_LIMIT};
 use mg_canvas_desktop::desktop_control::{encrypted_path, require_unencrypted, ENCRYPTED_MAGIC};
 #[path = "protected_project.rs"]
 mod protected;
+#[path = "desktop_versions.rs"]
+pub mod versions;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]

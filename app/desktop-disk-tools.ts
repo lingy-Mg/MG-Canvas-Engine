@@ -65,6 +65,7 @@ export async function runDiskTool(command:string,options:Record<string,unknown>,
     return {report:readBoardOutline(document,args,title??fileName)};
   }
   const project=await readProjectInput(input),doc=project.document;
+  if(project.recoveredVersion!==undefined)reject("INVALID","工程需要从内部历史恢复，请在工作台另存副本。");
   if(command==="verify")return {report:{verified:true,documentId:doc.id,objectCount:doc.order.length,assetCount:project.assets.length,
     animatedAssetIds:animatedAssetIds(project.assets),requirements:projectRequirements(doc)}};
   if(command!=="apply")reject("INVALID","Unknown disk tool");
@@ -73,7 +74,7 @@ export async function runDiskTool(command:string,options:Record<string,unknown>,
   const {editor,vault,changed,results}=await runDiskBatch(doc,project.assets,args.operations,readAssetFile,args.label as string|undefined);
   const report={changed,results,operationId:args.operationId};
   if(!changed)return {report};
-  const output=isProjectArchive(input)?await encodeProjectArchive(editor.doc,vault,project):
+  const output=isProjectArchive(input)?await encodeProjectArchive(editor.doc,vault,project,input,Date.now()):
     new Blob([encodeProject(editor.doc,vault,project,project.encoding)]);
   return {report,output};
 }
