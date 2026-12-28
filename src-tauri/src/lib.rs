@@ -2,6 +2,8 @@
 mod android_files;
 #[cfg(target_os = "android")]
 mod collaboration;
+#[cfg(any(windows, target_os = "macos"))]
+pub mod project_wire;
 #[cfg(windows)]
 pub mod desktop_control;
 #[cfg(windows)]

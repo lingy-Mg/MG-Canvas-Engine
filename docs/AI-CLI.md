@@ -12,7 +12,7 @@
 
 源码 CLI 修改 ZIP 工程时保留当前版镜像和最多两个旧版，可能含已删除的内容。主清单损坏后能读到后备版本时，`verify` 仍报告原件损坏，禁止直接写回原件。请在工作台「文件 → 历史版本」选择副本或用 CLI 导出到新路径，校验后再编辑。
 
-密码保护的画板只能在支持加密的 Windows 工作台中打开。磁盘 CLI 拒绝读取和改写加密工程，实时工具在画板解锁后也无法访问内容。不要向 CLI、脚本或聊天发送画板密码。
+密码保护的画板只能在支持加密的 Windows 或 Mac 工作台中打开。磁盘 CLI 拒绝读取和改写加密工程，实时工具在画板解锁后也无法访问内容。不要向 CLI、脚本或聊天发送画板密码。
 
 | 用户要做什么 | 从这里开始 | 保存位置 |
 | --- | --- | --- |
@@ -24,7 +24,7 @@
 
 首次安装、聊天提示词和完整流程见[安装和使用 AI 绘图](AI-Quickstart.md)。本页提供磁盘工具、实时工作台和源码 CLI 的命令参考。
 
-在 Windows 工作台中，点顶部「文件」，再点左侧「AI」，可查看技能安装、试用提示词和本机 MCP 说明，并复制命令或指南链接。
+在 Windows 或 Mac 工作台的专业模式中，点顶部「文件」，再点左侧「AI」，可查看技能安装、试用提示词和本机 MCP 说明，并复制命令或指南链接。
 
 ## Python 与原生 CLI
 
@@ -150,7 +150,7 @@ codex mcp add mg_canvas -- python -B -X utf8 "$HOME/.agents/skills/mg-canvas-dia
 
 | 场景 | 使用方法 |
 | --- | --- |
-| Windows 桌面工作台 | [配置本机 MCP](Desktop-MCP.md) · [CLI 命令和快照](Desktop-MCP.md#实时工作台) · [外部文件变更](Desktop-MCP.md#外部保存与实时协作) |
+| Windows、Mac 桌面工作台 | [配置本机 MCP](Desktop-MCP.md) · [CLI 命令和快照](Desktop-MCP.md#实时工作台) · [外部文件变更](Desktop-MCP.md#外部保存与实时协作) |
 | 仓库中的 Node CLI | [桥接到指定页面](AI-Sessions.md#在打开的-html-中编辑) · [stdio](AI-Sessions.md#通过-mcp-stdio-连接授权页) · [磁盘、会话和重试](AI-Sessions.md#磁盘会话和重试) |
 | 源码 PNG | `npm run build` 后用 `node scripts/mgcanvas.mjs png --file 工程.mgcanvas --out 新图.png`。依赖 Python Playwright 和本机浏览器，可加 `--id` 或 `--scale`。[坐标换算](AI-Batches.md#让-ai-读取画布-png) |
 | Windows PNG | `mgcanvas.exe png --file 工程.mgcanvas --region X,Y,W,H --out 局部.png`。普通 `mgcanvas.py png` 仍使用桌面渲染器，`--repo .` 不会把普通 PNG 切换到 Node。`--frames` 另有源码路径 |

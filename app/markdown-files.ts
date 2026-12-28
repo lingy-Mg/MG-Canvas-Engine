@@ -15,6 +15,10 @@ export const suppliedFiles=(files:File[]):DroppedEntry[]=>files.map(file=>({
   path:file.webkitRelativePath||file.name,read:async()=>file,file
 }));
 
+export type ReadMarkdownFiles=(paths:string[])=>Promise<[string,string][]>;
+const resources=(files:[string,string][])=>files.map(([path,data])=>({
+  path,name:path.split("/").pop()!,bytes:decodeBase64(data,MAX_TOTAL_ASSET_BYTES),
+}));
 type Bridge={postMessageWithAdditionalObjects?:(data:string,files:File[])=>void};
 function siblings(file:File,paths:string[]):Promise<Resource[]>{
   const host=(globalThis as typeof globalThis&{chrome?:{webview?:Bridge}}).chrome?.webview;
@@ -25,7 +29,7 @@ function siblings(file:File,paths:string[]):Promise<Resource[]>{
     const receive=(e:Event)=>{
       const [id,files]=(e as CustomEvent<[string,[string,string][]]>).detail;
       if(id!==key)return;
-      try{done(files.map(([path,data])=>({path,name:path.split("/").pop()!,bytes:decodeBase64(data,MAX_TOTAL_ASSET_BYTES)})));}
+      try{done(resources(files));}
       catch{done([]);}
     };
     const timer=setTimeout(()=>done([]),15000);
@@ -35,7 +39,7 @@ function siblings(file:File,paths:string[]):Promise<Resource[]>{
   });
 }
 // Resolve paths relative to each note, but read shared attachments only once per drop.
-export async function readMarkdownDrop(entries:readonly DroppedEntry[],current:()=>boolean){
+export async function readMarkdownDrop(entries:readonly DroppedEntry[],current:()=>boolean,read?:ReadMarkdownFiles){
   const notes=entries.filter(e=>e.file?markdownFile(e.file):markdownPath(e.path));
   if(!notes.length)throw new Error(tr("请拖入 Markdown 文档及相关附件"));
   const resolve=mediaResolver(entries),cache=new Map<DroppedEntry,Resource>();
@@ -69,7 +73,8 @@ export async function readMarkdownDrop(entries:readonly DroppedEntry[],current:(
       files.push({...item,path});
     }
     if(!current())return;
-    for(const item of await siblings(note,unresolved)){reserve(item.bytes.length);files.push(item);}
+    const attachments=read&&unresolved.length?resources(await read(unresolved)):await siblings(note,unresolved);
+    for(const item of attachments){reserve(item.bytes.length);files.push(item);}
     documents.push({markdown,files});
     missing+=paths.size-files.length;linked+=files.length;
   }

@@ -11,7 +11,16 @@ import { inputMarker, newOutput } from "./files.mjs";
 const run=promisify(execFile);
 const worker=fileURLToPath(new URL("./render_png.py",import.meta.url));
 const pngSignature=Buffer.from("89504e470d0a1a0a","hex");
-export async function renderPng(path,project,{id,scale:rawScale,frames}){
+function worldRegion(value){
+  const parts=value.split(",");
+  const [x,y,width,height]=parts.map(Number);
+  if(parts.length!==4||parts.some(part=>!part.trim())||![x,y,width,height,x+width,y+height].every(Number.isFinite)||x+width<=x||y+height<=y)
+    reject("INVALID","--region expects finite X,Y,WIDTH,HEIGHT with positive width and height");
+  return {x,y,width,height};
+}
+export async function renderPng(path,project,{id,scale:rawScale,frames,region:rawRegion}){
+  const region=rawRegion===undefined?undefined:worldRegion(rawRegion);
+  if(region&&id!==undefined)reject("INVALID","Use either --id or --region");
   if(id!==undefined&&!isId(id))reject("INVALID","Expected a valid board object ID");
   const scale=rawScale===undefined||rawScale==="auto"?undefined:Number(rawScale);
   if(scale!==undefined&&(!Number.isFinite(scale)||scale<0.05||scale>8))
@@ -21,7 +30,7 @@ export async function renderPng(path,project,{id,scale:rawScale,frames}){
   catch(error){if(error.code==="ENOENT")reject("RENDER_DEPENDENCY","Build the PNG renderer with npm run build");throw error;}
   if(!template.includes(inputMarker)||!template.includes('<script type="module" data-mgcanvas-png-renderer>'))reject("RENDER_DEPENDENCY","Rebuild the PNG renderer with npm run build");
   const tag=(key,json)=>'<script type="application/json" id="'+key+'">'+json.replaceAll("<","\\u003c")+'</script>';
-  const html=template.replace(inputMarker,()=>tag("mgcanvas-project",project)+tag("png-options",JSON.stringify({id,scale,frames})));
+  const html=template.replace(inputMarker,()=>tag("mgcanvas-project",project)+tag("png-options",JSON.stringify({id,scale,frames,region})));
   const dir=await mkdtemp(join(tmpdir(),"mgcanvas-png-")),page=join(dir,"render.html"),file=join(dir,"image.png");
   try{
     await writeFile(page,html,{mode:0o600});

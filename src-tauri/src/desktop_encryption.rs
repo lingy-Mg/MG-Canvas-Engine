@@ -1,7 +1,10 @@
 //! MGCE v1. The authenticated unit is one full archive or one complete recovery
 //! checkpoint. Only the fixed header is parsed before authenticating the payload.
 use argon2::{Algorithm, Argon2, Block, Params, Version};
-use mg_canvas_desktop::desktop_control::{Failure, ENCRYPTED_MAGIC, PROJECT_LIMIT};
+use crate::desktop_recovery::{decode_recovery, Journal, Recovery, Revision};
+use serde_json::Value;
+use std::sync::Arc;
+use mg_canvas_desktop::project_wire::{Failure, ENCRYPTED_MAGIC, PROJECT_LIMIT};
 use ring::{
     aead, hkdf,
     rand::{SecureRandom, SystemRandom},
@@ -188,6 +191,31 @@ impl Key {
         clear.truncate(body.len() - TAG);
         Ok(clear)
     }
+}
+
+pub(crate) fn recovery_bytes(
+    key: &Key,
+    base: Option<Revision>,
+    archive: Arc<Vec<u8>>,
+    draft: Option<&Value>,
+) -> Result<(Vec<u8>, Journal), Failure> {
+    let (header, hash, journal) = Journal::start(base, archive.clone(), draft)?;
+    let bytes = key.seal(Purpose::Recovery, &[&header, &archive, &hash])?;
+    Ok((bytes, journal))
+}
+
+pub(crate) fn recover(key: &Key, data: &[u8]) -> Result<(Option<Revision>, Recovery), Failure> {
+    let bytes = key.open(Purpose::Recovery, data)?;
+    decode_recovery(&bytes)
+        .filter(|(_, r)| r.contents.starts_with(b"PK\x03\x04"))
+        .ok_or_else(invalid)
+}
+
+pub(crate) fn read_private_draft(bytes: &[u8], password: &Password) -> Result<Recovery, Failure> {
+    let key = Key::unlock(password, bytes, Purpose::Recovery)?;
+    let (_, mut recovery) = recover(&key, bytes)?;
+    recovery.copy_only = true;
+    Ok(recovery)
 }
 
 #[cfg(test)]

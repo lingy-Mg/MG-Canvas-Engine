@@ -1,7 +1,9 @@
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tauri::{Monitor, PhysicalPosition, PhysicalSize, Window};
+#[cfg(windows)]
 use windows_sys::Win32::Graphics::Gdi::{EnumDisplayDevicesW, DISPLAY_DEVICEW};
+#[cfg(windows)]
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     GetWindowPlacement, EDD_GET_DEVICE_INTERFACE_NAME, WINDOWPLACEMENT, WPF_RESTORETOMAXIMIZED,
 };
@@ -87,9 +89,11 @@ struct Screen {
     area: Rect,
     anchor: Anchor,
     // GetWindowPlacement returns workspace coordinates, even when minimized.
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
     inset: (i32, i32),
 }
 
+#[cfg(windows)]
 fn display_id(name: &str) -> String {
     // Windows can reassign DISPLAY1/2 on reconnect. Prefer the monitor interface
     // and keep only an opaque key in WebView storage.
@@ -117,6 +121,11 @@ fn display_id(name: &str) -> String {
         name.to_owned()
     };
     format!("{:x}", Sha256::digest(identity.as_bytes()))
+}
+
+#[cfg(target_os = "macos")]
+fn display_id(name: &str) -> String {
+    format!("{:x}", Sha256::digest(name.as_bytes()))
 }
 
 impl Screen {
@@ -276,6 +285,7 @@ impl NormalSize {
     }
 }
 
+#[cfg(windows)]
 pub(crate) fn recheck_display(window: Window, normal: Option<NormalSize>) -> Result<(), String> {
     place(&window, None, true, true, normal).map(|_| ())
 }
@@ -292,7 +302,9 @@ pub(super) async fn placement(
     let owner = window.clone();
     window
         .run_on_main_thread(move || {
+            #[cfg(windows)]
             let explicit = restore.is_some();
+            #[cfg(windows)]
             if check
                 && !displays_changed
                 && !explicit
@@ -303,6 +315,7 @@ pub(super) async fn placement(
                 return;
             }
             let result = place(&owner, restore, check, displays_changed, None);
+            #[cfg(windows)]
             if explicit && result.is_ok() {
                 crate::desktop_shutdown::reset_normal_size(&owner);
             }
@@ -356,13 +369,16 @@ fn place(
     let maximized = window.is_maximized().unwrap_or(false);
     let pos = window.outer_position().map_err(|e| e.to_string())?;
     let size = window.outer_size().map_err(|e| e.to_string())?;
-    let mut current = Rect {
+    let current = Rect {
         x: pos.x,
         y: pos.y,
         width: size.width,
         height: size.height,
         maximized,
     };
+    #[cfg(windows)]
+    let mut current = current;
+    #[cfg(windows)]
     if minimized || maximized {
         let hwnd = window.hwnd().map_err(|e| e.to_string())?;
         let mut info = WINDOWPLACEMENT {

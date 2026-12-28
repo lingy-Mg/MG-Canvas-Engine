@@ -71,7 +71,7 @@ fn bind(addr: SocketAddr) -> io::Result<TcpListener> {
     TcpListener::from_std(socket.into())
 }
 
-#[cfg(target_os = "android")]
+#[cfg(any(target_os = "android", target_os = "macos"))]
 use libc::{EADDRNOTAVAIL as ADDR_NOT_AVAILABLE, EAFNOSUPPORT as FAMILY_UNSUPPORTED};
 
 fn listen(port: u16, local: bool) -> io::Result<(TcpListener, bool)> {

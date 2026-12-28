@@ -13,6 +13,7 @@ use std::{
     time::Duration,
 };
 use tokio::{sync::mpsc, time::timeout};
+#[cfg(windows)]
 use windows_sys::Win32::{
     NetworkManagement::IpHelper::{GetBestRoute2, MIB_IPFORWARD_ROW2},
     Networking::WinSock::{AF_INET, SOCKADDR_INET},
@@ -48,7 +49,8 @@ struct Gateway {
 }
 
 impl Gateway {
-    fn current(invite: &Invite) -> Result<Self> {
+    #[cfg(windows)]
+    fn route() -> Result<(Ipv4Addr, Ipv4Addr)> {
         // Windows routing-table lookup only. No probe is sent to the documentation address.
         let mut dst = SOCKADDR_INET::default();
         dst.Ipv4.sin_family = AF_INET;
@@ -77,6 +79,29 @@ impl Gateway {
                 Ipv4Addr::from(route.NextHop.Ipv4.sin_addr.S_un.S_addr.to_ne_bytes()),
             )
         };
+        Ok((local, ip))
+    }
+
+    #[cfg(target_os = "macos")]
+    fn route() -> Result<(Ipv4Addr, Ipv4Addr)> {
+        // Read the numeric IPv4 default route only. No shell, DNS lookup or
+        // address supplied by a peer. Reject tunnels and off-link gateways.
+        let output = std::process::Command::new("/sbin/route")
+            .args(["-n", "get", "-inet", "default"])
+            .env_clear()
+            .output()
+            .map_err(|_| UNAVAILABLE)?;
+        if !output.status.success() {
+            return Err(UNAVAILABLE.into());
+        }
+        let text = std::str::from_utf8(&output.stdout).map_err(|_| UNAVAILABLE)?;
+        let (interface, ip) = mac_route(text).ok_or(UNAVAILABLE)?;
+        let local = super::invite::gateway_source(interface, ip).ok_or(UNAVAILABLE)?;
+        Ok((local, ip))
+    }
+
+    fn current(invite: &Invite) -> Result<Self> {
+        let (local, ip) = Self::route()?;
         if !ip.is_private()
             || !local.is_private()
             || ip == local
@@ -88,6 +113,23 @@ impl Gateway {
         }
         Ok(Self { local, ip })
     }
+}
+
+#[cfg(target_os = "macos")]
+fn mac_route(output: &str) -> Option<(&str, Ipv4Addr)> {
+    let field = |name| output.lines().find_map(|line| {
+        let (key, value) = line.trim().split_once(':')?;
+        (key == name).then(|| value.trim())
+    });
+    if field("destination")? != "default" || field("mask")? != "default" {
+        return None;
+    }
+    let flags: Vec<_> = field("flags")?.trim_matches(['<', '>']).split(',').collect();
+    if !flags.contains(&"UP") || !flags.contains(&"GATEWAY")
+        || flags.iter().any(|flag| matches!(*flag, "REJECT" | "BLACKHOLE" | "HOST")) {
+        return None;
+    }
+    Some((field("interface")?, field("gateway")?.parse().ok()?))
 }
 
 struct Lease {

@@ -2,7 +2,7 @@
 mod invite;
 mod ports;
 mod preview;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 mod router;
 #[cfg(test)]
 mod tests;
@@ -61,7 +61,7 @@ pub enum Action {
     Open {
         link: String,
     },
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     OpenLocal {
         id: String,
     },
@@ -71,7 +71,7 @@ pub enum Action {
         local_only: bool,
         forward: Option<String>,
     },
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     Mapping {
         id: String,
         enabled: bool,
@@ -144,7 +144,7 @@ enum Event {
     Left {
         peer: u32,
     },
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     Mapping {
         report: router::Report,
     },
@@ -153,9 +153,9 @@ enum Event {
 struct Host {
     invite: Invite,
     _port: Arc<ports::Port>,
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     events: mpsc::WeakSender<Event>,
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     mapping: Option<mpsc::Sender<bool>>,
 }
 
@@ -199,7 +199,7 @@ fn forwarded(base: &Invite, forward: invite::Forward) -> Value {
 }
 
 impl Sharing {
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     pub fn active(&self) -> bool {
         self.session.lock().unwrap().is_some()
     }
@@ -208,12 +208,12 @@ impl Sharing {
         *self.invitation.lock().unwrap() = Some(invitation);
     }
 
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     pub fn has_invitation(&self) -> bool {
         self.invitation.lock().unwrap().is_some()
     }
 
-    #[cfg(any(windows, test))]
+    #[cfg(any(windows, target_os = "macos", test))]
     pub fn local_member(&self, id: &str) -> Result<Invite, String> {
         self.current(id, |session| {
             session
@@ -259,9 +259,9 @@ impl Sharing {
                 let host = Host {
                     invite,
                     _port: reservation,
-                    #[cfg(windows)]
+                    #[cfg(any(windows, target_os = "macos"))]
                     events: events.downgrade(),
-                    #[cfg(windows)]
+                    #[cfg(any(windows, target_os = "macos"))]
                     mapping: None,
                 };
                 (
@@ -316,7 +316,7 @@ impl Sharing {
                 self.invitation.lock().unwrap().take();
             }
             Action::Open { .. } => return Err(invite::INVALID.into()),
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "macos"))]
             Action::OpenLocal { .. } => return Err(invite::INVALID.into()),
             Action::Host {
                 id,
@@ -344,7 +344,7 @@ impl Sharing {
                     Ok(forwarded(&host.invite, forward))
                 })?;
             }
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "macos"))]
             Action::Mapping { id, enabled } => {
                 self.current(&id, |session| {
                     let host = session

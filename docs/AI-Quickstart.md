@@ -9,10 +9,25 @@
 | 打开和手工编辑画板 | Windows x64 桌面版 |
 | 让 AI 阅读工程、查询分支和备注、取出附件 | Codex 或 Claude Code、绘图技能、Python 3 |
 | 让 AI 新建、修改、校验工程和生成 PNG | Windows 桌面版、绘图技能、Python 3 |
-| 让 AI 编辑 Windows 当前窗口里尚未保存的内容 | 打开的 Windows 工作台和本机 MCP |
+| 让 AI 编辑当前窗口里尚未保存的内容 | 打开的 Windows 或 Mac 工作台和本机 MCP |
 | 从源码在没有 Windows 工作台的环境读写工程 | 项目源码、Node.js 24.3 或更新版本、Python 3 |
 
 图个明白的技能和本机 MCP 沿用你的 AI 客户端。画板应用、磁盘工具和本机 MCP 都在本地运行，无需另外配置模型密钥。AI 客户端会按自身配置处理你给它的内容和工具结果。
+
+## 使用 Mac 包内文件工具
+
+读取普通工程只需 Python 3。编辑、校验、检查布局和生成单文件预览还需在本机安装 Node.js 24.3 或更新版本。离线 PNG 导出另需 Python Playwright 和本地 Chromium 或 Chrome。应用包内已有命令行程序和离线模板，无需源码目录。程序路径包含空格，终端命令保留双引号。
+
+~~~sh
+cd "/Applications/图个明白 · Map It Out.app/Contents/Resources/ai-tools"
+python3 mgcanvas.py tools
+python3 mgcanvas.py read "$HOME/Desktop/Board.mgcanvas"
+python3 mgcanvas.py verify "$HOME/Desktop/Board.mgcanvas"
+python3 mgcanvas.py png "$HOME/Desktop/Board.mgcanvas" --region=0,0,640,480 --out "$HOME/Desktop/Board-area.png"
+node scripts/ai/mgcanvas.mjs preview --file "$HOME/Desktop/Board.mgcanvas" --out "$HOME/Desktop/Board.html"
+~~~
+
+替换应用和工程路径，为导出文件使用新名称。磁盘工具读取已落盘的工程。要操作尚未保存的编辑，使用[本机 MCP](Desktop-MCP.md#mac-工作台)。加密工程需要在工作台中打开，禁止交给外部工具处理。
 
 ## 安装 Windows 桌面版
 
@@ -69,7 +84,7 @@ python -X utf8 $tool png 审批流程.mgcanvas --out 审批流程.png
 
 ## 连接当前工作台
 
-安装 Windows 桌面版，在当前 Windows 用户会话里打开目标画板。使用上节确定的 `$mg` 路径，只执行下列两组命令中的一组。
+Mac 请使用[应用包内的命令](Desktop-MCP.md#mac-工作台)。Windows 请安装桌面版，在当前 Windows 用户会话里打开目标画板。使用上节确定的 `$mg` 路径，只执行下列两组命令中的一组。
 
 ```powershell
 # Codex
@@ -89,7 +104,7 @@ claude mcp list
 | --- | --- |
 | 技能没有出现在当前会话 | 确认安装命令在正确的项目运行。检查技能目录里有 `SKILL.md`，再重新打开该项目的会话。 |
 | 只能读取，无法制图或写入 | 安装最新 Windows 发行版，检查 `mgcanvas.exe --version` 和 `mgcanvas.py tools`，或用 `--cli`、`--repo` 指定支持所需操作的后端。 |
-| MCP 返回 `NO_WINDOW` | 在运行 AI 客户端的同一 Windows 用户会话中打开工作台。 |
+| MCP 返回 `NO_WINDOW` | 在运行 AI 客户端的同一用户会话中打开工作台。Mac 需要指向正在运行的同一份应用。 |
 | 当前画板返回 `BUSY`，或写入返回 `STALE` | 完成工作台里进行中的输入或文件操作，重新定位对象并读取修订后提交。 |
 | PNG 导出失败 | 检查 WebView2 和输出路径，运行 `mgcanvas.exe self-test`，并用 `verify` 核对工程与目标构建的兼容性。 |
 

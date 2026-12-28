@@ -80,6 +80,8 @@ export class WorkspaceUI {
   readonly offline:boolean;
   readonly windows:boolean;
   webGuest=false;
+  readonly mac:boolean;
+  readonly projectFiles:boolean;
   readonly android:boolean;
   readonly phoneView?:MediaQueryList;
   readonly phone:ViewState<boolean>;
@@ -98,10 +100,12 @@ export class WorkspaceUI {
     this.shortcuts=new ViewState(loadShortcuts(platform));
     this.offline=platform==="offline";
     this.windows=platform==="desktop";
+    this.mac=platform==="mac";
+    this.projectFiles=this.windows||this.mac;
     this.android=platform==="android";
     if(this.android)this.phoneView=window.matchMedia("(max-width: 720px), (max-height: 500px)");
     this.phone=new ViewState(!!this.phoneView?.matches);
-    this.desktop=(platform==="desktop"||this.offline)&&typeof __DESKTOP_LAYOUT__!=="undefined"&&__DESKTOP_LAYOUT__;
+    this.desktop=(this.projectFiles||this.offline)&&typeof __DESKTOP_LAYOUT__!=="undefined"&&__DESKTOP_LAYOUT__;
     // Windows loads the active workspace snapshot separately from the preset library.
     this.dockPreferences=new ViewState<DockSettings>(this.desktop?{...defaultDockLayout(false),layouts:[]}:loadDockPreferences(this.android));
   }

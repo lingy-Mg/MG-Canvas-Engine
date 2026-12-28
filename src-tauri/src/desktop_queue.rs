@@ -1,4 +1,8 @@
-use mg_canvas_desktop::desktop_control::{pipe, Failure};
+use mg_canvas_desktop::project_wire::Failure;
+#[cfg(windows)]
+use mg_canvas_desktop::desktop_control::pipe;
+#[cfg(target_os = "macos")]
+use crate::macos_mcp as pipe;
 use serde::Serialize;
 use serde_json::Value;
 use std::{
@@ -166,7 +170,10 @@ impl Queue {
 }
 
 fn closed_result() -> Value {
-    super::desktop_windows::closed_workbench().result()
+    #[cfg(windows)]
+    return super::desktop_windows::closed_workbench().result();
+    #[cfg(target_os = "macos")]
+    return pipe::closed_workbench().result();
 }
 
 #[cfg(test)]

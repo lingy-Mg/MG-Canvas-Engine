@@ -135,7 +135,7 @@ impl<S> Connection<S> {
 
 #[test]
 fn authenticated_records_reject_modified_replayed_and_wrong_direction_data() {
-    mg_canvas_desktop::desktop_control::pipe::runtime()
+    super::tests::runtime()
         .unwrap()
         .block_on(async {
             let prk = hkdf::Salt::new(hkdf::HKDF_SHA256, &[1; 64]).extract(&[2; 32]);
@@ -163,7 +163,7 @@ pub async fn handshake(socket: TcpStream, token: &[u8; 32], host: bool) -> io::R
 
 #[test]
 fn negotiated_compression_and_mixed_version_connections() {
-    mg_canvas_desktop::desktop_control::pipe::runtime()
+    super::tests::runtime()
         .unwrap()
         .block_on(async {
             for (guest_offer, host_offer) in [(false, true), (true, false), (true, true)] {

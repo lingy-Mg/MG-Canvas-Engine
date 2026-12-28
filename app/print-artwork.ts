@@ -16,6 +16,7 @@ import {tr} from "./i18n.ts";
 export type PrintSource={
   title:string;theme:string;all:Scene;selection:Scene;view:Rect;query:(area:Rect)=>Scene;
   control?:(id:string)=>SVGForeignObjectElement|undefined;
+  print?:(widthMm:number,heightMm:number)=>Promise<void>;
   asset:ReadPrintAsset;current:()=>boolean;finish:()=>void;
 };
 

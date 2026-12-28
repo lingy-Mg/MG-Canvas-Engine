@@ -62,6 +62,18 @@ test("import is atomic, shared bytes survive save, cross-board paste, removal an
   editor.redo();assert.equal(Object.keys(editor.doc.assets).length,2);
 });
 
+test("the Mac picker only reads references missing from the supplied Markdown files",async()=>{
+  const entries=suppliedFiles([new File([source],"笔记.md"),new File([pdf],"a b.pdf")]);
+  const batch=await readMarkdownDrop(entries,()=>true,async paths=>{
+    assert.deepEqual(paths,["素材/图.png"]);
+    return [["素材/图.png",png]];
+  });
+  assert(batch);
+  assert.equal(batch.linked,2);
+  assert.equal(batch.missing,0);
+  assert.deepEqual(batch.documents[0].files.find(item=>item.path==="素材/图.png")?.bytes,image);
+});
+
 test("a folder of Markdown notes resolves each relative path and commits one undoable batch",async()=>{
   const reads=new Map<string,number>();
   function entry(path:string,data:string|Uint8Array){

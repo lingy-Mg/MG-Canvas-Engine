@@ -7,30 +7,8 @@ pub(super) struct Locked {
     sidecar: Option<Vec<u8>>,
 }
 
-fn recovery_bytes(
-    key: &Key,
-    base: Option<Revision>,
-    archive: Arc<Vec<u8>>,
-    draft: Option<&Value>,
-) -> Result<(Vec<u8>, Journal), Failure> {
-    let (header, hash, journal) = Journal::start(base, archive.clone(), draft)?;
-    let bytes = key.seal(Purpose::Recovery, &[&header, &archive, &hash])?;
-    Ok((bytes, journal))
-}
-
-fn recover(key: &Key, data: &[u8]) -> Result<(Option<Revision>, Recovery), Failure> {
-    let bytes = key.open(Purpose::Recovery, data)?;
-    decode_recovery(&bytes)
-        .filter(|(_, r)| r.contents.starts_with(b"PK\x03\x04"))
-        .ok_or_else(desktop_encryption::invalid)
-}
-
-pub(super) fn read_private_draft(bytes: &[u8], password: &Password) -> Result<Recovery, Failure> {
-    let key = Key::unlock(password, bytes, Purpose::Recovery)?;
-    let (_, mut recovery) = recover(&key, bytes)?;
-    recovery.copy_only = true;
-    Ok(recovery)
-}
+use crate::desktop_encryption::{recover, recovery_bytes};
+pub(super) use crate::desktop_encryption::read_private_draft;
 
 impl ProjectFile {
     pub(super) fn locked_version(id: String, path: PathBuf, bytes: Vec<u8>) -> Self {

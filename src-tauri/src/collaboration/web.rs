@@ -48,7 +48,7 @@ fn asset(path: &str) -> Option<(&'static str, Vec<u8>)> {
     let assets = ASSETS.get_or_init(|| {
         #[cfg(target_os = "android")]
         use crate::desktop_context;
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "macos"))]
         use mg_canvas_desktop::desktop_context;
         desktop_context().set_assets(Box::new(tauri::utils::assets::EmbeddedAssets::new(
             Default::default(),

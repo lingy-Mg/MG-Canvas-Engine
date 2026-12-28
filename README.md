@@ -59,6 +59,8 @@ Windows、网页版和安卓平板共用工作台。默认打开**轻量模式**
 
 Android 9 及以上设备请按设备架构选择 ARM64 或 x86_64 安装包。旧版若仅提供通用 APK，可直接使用。Mac 用户可下载通用 DMG（Apple 芯片和 Intel）。Mac 版采用临时签名，未经 Apple 公证，首次打开时系统可能提示无法验证开发者。
 
+Mac 版请先把应用拖到「应用程序」。在专业模式的「设置 → 工程与启动」里可以开启后台预热和登录预热。开启「显示画板缩略图」并保存后，选中工程按空格键可在访达快速查看。加密画板不含预览。[Mac 预热与快速查看](docs/Editing.md#mac-预热与快速查看)
+
 在发行页下载 `Map-It-Out-版本-windows-x64-setup.exe`，用同页的 `.sha256` 文件校验。安装包按当前用户安装，包含桌面工作台和 `mgcanvas.exe`。从 0.2.17 起，安装向导、开始菜单和 Windows「已安装的应用」均显示「图个明白 · Map It Out」。从 MG Canvas 升级会沿用原安装目录。[Windows 发行版本](https://github.com/lingy-Mg/MG-Canvas-Engine/releases)
 
 从 0.2.19 起，安装向导会使用电脑上已有的 WebView2，仅在缺失时联网从微软下载。离线电脑可以先安装微软的 Evergreen 独立安装程序，再运行图个明白安装包。[微软 WebView2 下载](https://developer.microsoft.com/microsoft-edge/webview2/#download-section)
@@ -74,7 +76,7 @@ Android 9 及以上设备请按设备架构选择 ARM64 或 x86_64 安装包。�
 
 ## 安装 AI 绘图技能
 
-先按[完整安装指南](docs/AI-Quickstart.md)安装桌面版、Python 3 和技能。只读 `.mgcanvas` 可直接使用技能内的 Python 工具。Windows 桌面版提供完整的制图、编辑、校验、PNG 导出和当前窗口 MCP。
+先按[完整安装指南](docs/AI-Quickstart.md)安装桌面版、Python 3 和技能。只读 `.mgcanvas` 可直接使用技能内的 Python 工具。Windows 桌面版提供制图、编辑、校验和 PNG 导出。Mac 版的[包内文件工具](docs/AI-Quickstart.md#使用-mac-包内文件工具)可配合 Node.js 24 使用。两端都能通过[本机 MCP](docs/Desktop-MCP.md)编辑当前工作台，也能从「文件 → 画板安全」[新建或解锁加密画板](docs/Editing.md#桌面画板安全)。加密画板禁止 MCP 访问。
 
 **没有源码也可以画。** 拿到技能包后，将解压出的整个 `mg-canvas-diagrams` 文件夹放进 `~/.agents/skills/`。在 Codex App 新对话里选择 `$mg-canvas-diagrams`，试试这句话。
 
@@ -104,7 +106,7 @@ npx skills add lingy-Mg/MG-Canvas-Engine --skill mg-canvas-diagrams -a codex -a 
 
 [AI 开发导航](docs/AI-Development.md)按问题列出源码入口、样例、回归测试和平台差异。修改绘图工具时可直接查看[磁盘、会话与技能的调用路径](docs/AI-Development.md#修改-ai-工具和技能)。
 
-Windows 和安卓可发起[多人实时协作](docs/Collaboration.md)。安卓手机点「菜单 → 共享」，平板点顶栏「共享」，Windows 专业模式点「共享 → 发起共享」。共享后可分别复制「网页邀请」和「客户端邀请」。网页邀请用浏览器打开，填写名称即可加入，无需安装软件。页面通过 HTTP 加载，请仅在可信网络使用。在应用内加入时粘贴客户端邀请。邀请包含地址和临时密钥，只发给信任的人。默认使用 TCP 45870，多开或占用时依次尝试至 45889。Windows 开始网络共享时默认尝试自动映射路由器端口，可提前关闭或选「frp 端口转发 → 手动设置」。不同窗口分别管理共享，停止后两种链接都失效。只想本机多开时，在「防火墙与端口」选择「仅此电脑」，共享后点「在本机添加成员」或在本机浏览器打开网页邀请。
+Windows、Mac 和安卓支持[多人实时协作](docs/Collaboration.md)。Mac 轻量和专业模式都可以点右上角「共享」，也可以选系统菜单「文件 → 共享画板…」。点「共享此窗口」发起，或在「加入共享」粘贴邀请并在新窗口确认。Mac 默认不申请路由器端口映射。安卓手机点「菜单 → 共享」，平板点顶栏「共享」，Windows 专业模式点「共享 → 发起共享」。共享后可分别复制「网页邀请」和「客户端邀请」。网页邀请用浏览器打开，填写名称即可加入，无需安装软件。页面通过 HTTP 加载，请仅在可信网络使用。在应用内加入时粘贴客户端邀请。邀请包含地址和临时密钥，只发给信任的人。默认使用 TCP 45870，多开或占用时依次尝试至 45889。Windows 开始网络共享时默认尝试自动映射路由器端口，可提前关闭或选「frp 端口转发 → 手动设置」。不同窗口分别管理共享，停止后两种链接都失效。只想本机多开时，在「防火墙与端口」选择「仅此电脑」，共享后点「在本机添加成员」或在本机浏览器打开网页邀请。
 
 纯前端改动直接使用浏览器开发与验收，无需反复编译 Tauri。调试网页入口需要 Node.js 24.3 或更高版本。在源码根目录运行以下命令，再打开终端给出的本机地址。
 

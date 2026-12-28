@@ -2,7 +2,7 @@ import {test} from "node:test";
 import assert from "node:assert/strict";
 import type {BoardObject} from "../core/document.ts";
 import {WorkspaceUI} from "../app/react/workspace-ui.ts";
-import {recoverySettings,settingsFor,visibleSettings} from "../app/settings-catalog.ts";
+import {quickSettingsFor,recoverySettings,settingsFor,visibleSettings} from "../app/settings-catalog.ts";
 import {liteCommand,liteDock,liteMenu,modeKey,professionalObject,readMode,rememberMode} from "../app/workspace-mode.ts";
 
 test("workspace preference defaults to Lite and does not follow another live window",t=>{
@@ -83,4 +83,31 @@ test("Pro opens the complete catalog by category while Lite file recovery expose
     const recovery=recoverySettings(pages);
     assert.deepEqual([...visibleSettings(recovery,"save","").items],windows?["drafts"]:[]);
   }
+});
+
+test("Mac exposes sharing in Lite and Pro, including the default name and management search",()=>{
+  const ui=new WorkspaceUI("mac");
+  assert.ok(ui.mac&&ui.projectFiles&&!ui.windows);
+  assert.equal(liteCommand("desktop-share"),true);
+  const pages=settingsFor("mac");
+  assert.deepEqual([...visibleSettings(pages,"share","").items],["name"]);
+  assert.deepEqual([...visibleSettings(pages,undefined,"管理共享").items],["name"]);
+  assert.deepEqual([...visibleSettings(pages,undefined,"默认名称").pages],["share"]);
+  for(const surface of ["offline","native","web"] as const)
+    assert.equal(settingsFor(surface).some(page=>page.id==="share"),false);
+});
+
+test("Mac provides login prewarming and Quick Look without Windows shell options",()=>{
+  const pages=settingsFor("mac");
+  assert.deepEqual([...visibleSettings(settingsFor("windows"),undefined,"托盘").items],["prewarm","startAtLogin"]);
+  const fields=(query:string)=>[...visibleSettings(pages,undefined,query).items];
+  assert.deepEqual(fields("快速启动"),["prewarm"]);
+  assert.deepEqual(fields("登录项"),["startAtLogin"]);
+  assert.deepEqual(fields("Quick Look"),["thumbnails"]);
+  assert.deepEqual(fields("访达"),["thumbnails"]);
+  assert.deepEqual([...visibleSettings(settingsFor("windows"),undefined,"Quick Look").items],[]);
+  assert.deepEqual(fields("工程文件图标"),[]);
+  assert.deepEqual(fields("托盘"),[]);
+  for(const id of ["prewarm","startAtLogin","thumbnails"])
+    assert.ok(!quickSettingsFor("mac").some(g=>g.items.some(item=>item.id===id)));
 });

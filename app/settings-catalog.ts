@@ -2,7 +2,7 @@ import {localized,subscribeLanguage,tr} from "./i18n.ts";
 import type {CanvasBackground} from "../platform/theme.ts";
 import {drawingThemes} from "../renderers/drawing-theme.ts";
 
-export type SettingsSurface="windows"|"offline"|"native"|"web"|"android";
+export type SettingsSurface="windows"|"mac"|"offline"|"native"|"web"|"android";
 
 export const themes=localized(()=>([["light",tr("浅色"),"sun"],["dark",tr("深色"),"moon"],["system",tr("跟随系统"),"display"]] as const));
 export const dockStyles=localized(()=>([["icons",tr("纯图标")],["classic",tr("经典图文")]] as const));
@@ -12,6 +12,7 @@ export const backgrounds=localized(()=>([
   ["none",tr("空白")],["dots",tr("点阵")],["grid",tr("方格")],["lines",tr("横线")],["cross",tr("十字")],["isometric",tr("等距网格")],
 ] as const satisfies readonly (readonly [CanvasBackground,string])[]));
 
+const externalWatch=()=>({id:"watchExternalChanges",label:tr("监听外部文件变化"),terms:"工程 修改 自动同步 更新 监控 通知"} as const);
 const catalog=localized(()=>([
   {id:"appearance",title:tr("常用设置"),short:tr("常用"),summary:tr("主题、语言与音效"),icon:"display",groups:[
     {title:tr("主题"),items:[
@@ -23,7 +24,7 @@ const catalog=localized(()=>([
     {title:tr("工作台"),items:[
       {id:"language",label:tr("界面语言"),terms:"界面语言 简体中文 英语 英文 中英 language english chinese"},
       {id:"sounds",label:tr("画布音效"),terms:"调整音效 adjust sounds 声音 音量 静音 试听 轻木 水滴 风铃 像素 音效丰富度 极简 轻量 丰富 完整 逐项设置 放置 移除 删除 编辑 子主题 同级主题 纸笔音效 纸笔音量 手写摩擦声 书写声 笔触声 橡皮擦声 擦除声 eraser erasing paper sounds sound audio volume mute wood bubble chime pixel minimal light rich full individual pen on paper handwriting"},
-      {id:"dock",label:tr("自定义界面"),terms:"底栏 工具栏 工具条 隐藏 显示工具 方案 精简 工具名称 快捷键提示 布局 菜单 面板 toolbar dock layout interface",only:["windows","offline"]},
+      {id:"dock",label:tr("自定义界面"),terms:"底栏 工具栏 工具条 隐藏 显示工具 方案 精简 工具名称 快捷键提示 布局 菜单 面板 toolbar dock layout interface",only:["windows","offline","mac"]},
       {id:"dock",label:tr("自定义底部工具栏"),terms:"底栏 工具条 隐藏 显示工具 方案 精简 工具名称 快捷键提示 toolbar dock",only:["web","android","native"]},
       {id:"navigation",label:tr("显示选择和平移工具"),terms:"底栏 导航 手指",only:["android"]},
     ]},
@@ -91,20 +92,22 @@ const catalog=localized(()=>([
     {title:tr("打开工程"),items:[
       {id:"startup",label:tr("启动时"),terms:"新建空白画板 打开上次使用的工程 最近"},
       {id:"openMode",label:tr("打开不同工程时"),terms:"新窗口 复用当前窗口 多窗口"},
-      {id:"watchExternalChanges",label:tr("监听外部文件变化"),terms:"工程 修改 自动同步 更新 监控 通知"},
+      externalWatch(),
     ]},
     {title:tr("重新打开时"),fold:tr("画布视野、窗口大小与位置"),items:[
       {id:"boardView",label:tr("画布位置与缩放"),hint:tr("写入画板后，其他人也能从这个视图打开。"),terms:"跟随文件 本机 适配全部 画布视野 画布视图 board view"},
       {id:"windowSize",label:tr("窗口大小"),hint:tr("包括最大化状态。窗口设置只保存在本机。"),terms:"最大化 全局共享 按文件"},
       {id:"windowPosition",label:tr("窗口位置"),hint:tr("显示器断开时，窗口会移回可用屏幕。"),terms:"多显示器 全局共享 按文件"},
     ]},
-    {title:tr("系统托盘"),items:[
-      {id:"prewarm",label:tr("后台预热"),terms:"快速启动 常驻 驻留 退出 关闭窗口 空画板 内存 开机自启 自动预热"},
-      {id:"startAtLogin",label:tr("开机自动预热"),terms:"登录 Windows 自启动 开机自启 随系统启动"},
+    {title:tr("系统托盘"),macTitle:tr("后台与登录"),items:[
+      {id:"prewarm",only:["windows","mac"],label:tr("后台预热"),terms:"快速启动 常驻 驻留 退出 关闭窗口 空画板 内存 开机自启 自动预热"},
+      {id:"startAtLogin",only:["windows"],label:tr("开机自动预热"),terms:"登录 Windows 自启动 开机自启 随系统启动"},
+      {id:"startAtLogin",only:["mac"],label:tr("登录时自动预热"),terms:"登录项 自动启动 开机自启 随系统启动 Login Items"},
     ]},
-    {title:tr("资源管理器"),items:[
-      {id:"icons",label:tr("工程文件图标"),terms:"品牌笑脸 橙色分支 MG 文件签 ico"},
-      {id:"thumbnails",label:tr("显示画板缩略图"),terms:"文件预览 大图标"},
+    {title:tr("资源管理器"),macTitle:tr("访达与快速查看"),items:[
+      {id:"icons",only:["windows"],label:tr("工程文件图标"),terms:"品牌笑脸 橙色分支 MG 文件签 ico"},
+      {id:"thumbnails",only:["windows"],label:tr("显示画板缩略图"),terms:"文件预览 大图标"},
+      {id:"thumbnails",only:["mac"],label:tr("显示画板缩略图"),terms:"文件预览 大图标 Quick Look Finder 空格键"},
     ]},
   ]},
   {id:"save",title:tr("保存与恢复"),short:tr("保存"),summary:tr("自动保存与草稿"),icon:"save",windowsOnly:true,groups:[
@@ -117,7 +120,7 @@ const catalog=localized(()=>([
   ]},
   {id:"share",title:tr("共享"),short:tr("共享"),summary:tr("名称与共享管理"),icon:"people",groups:[
     {title:tr("加入共享"),items:[
-      {id:"name",label:tr("默认名称"),only:["windows","android"],terms:"多人 协作 昵称 共享名称 用户名 名字 管理共享 共享管理 manage sharing"},
+      {id:"name",label:tr("默认名称"),only:["windows","mac","android"],terms:"多人 协作 昵称 共享名称 用户名 名字 管理共享 共享管理 manage sharing"},
     ]},
   ]},
 ] as const));
@@ -128,13 +131,17 @@ export type Setting=typeof catalog[number]["groups"][number]["items"][number];
 const normalize=(text:string)=>text.normalize("NFKC").toLowerCase();
 
 function buildCatalog(surface:SettingsSurface){
-  const pages=catalog.filter(page=>!("windowsOnly" in page)||surface==="windows");
+  const pages=catalog.filter(page=>!("windowsOnly" in page)||surface==="windows"||surface==="mac");
   return pages.map(page=>{
     const groups=page.groups.map(group=>{
       const available=group.items.filter(item=>!("only" in item)||item.only.some(mode=>mode===surface));
+      // The search index is cached per item and includes its group title.
+      if(surface==="mac"&&"macTitle" in group)
+        return {...group,title:group.macTitle,items:available.map(item=>({...item}))};
       return {...group,items:available};
     });
-    return {...page,groups:groups.filter(group=>group.items.length)};
+    const summary=surface==="mac"&&page.id==="project"?tr("窗口、登录与快速查看"):page.summary;
+    return {...page,summary,groups:groups.filter(group=>group.items.length)};
   }).filter(page=>page.groups.length);
 }
 

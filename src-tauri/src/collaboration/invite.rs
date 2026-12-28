@@ -361,7 +361,7 @@ fn interfaces() -> io::Result<Vec<(IpAddr, u32)>> {
     Err(io::Error::other("Network interfaces changed repeatedly"))
 }
 
-#[cfg(target_os = "android")]
+#[cfg(any(target_os = "android", target_os = "macos"))]
 fn interfaces() -> io::Result<Vec<(IpAddr, u32)>> {
     let mut list = std::ptr::null_mut();
     let mut result = Vec::new();
@@ -402,4 +402,75 @@ fn interfaces() -> io::Result<Vec<(IpAddr, u32)>> {
         libc::freeifaddrs(list);
     }
     Ok(result)
+}
+
+// Darwin can omit trailing zero bytes from a sockaddr netmask. In
+// particular, a /24 mask may be only seven bytes including the header.
+#[cfg(target_os = "macos")]
+fn same_subnet(local: Ipv4Addr, gateway: Ipv4Addr, raw: &[u8]) -> bool {
+    let start = std::mem::offset_of!(libc::sockaddr_in, sin_addr);
+    let Some(bytes) = raw.get(start..raw.len().min(start + 4)) else {
+        return false;
+    };
+    let mut mask = [0; 4];
+    mask[..bytes.len()].copy_from_slice(bytes);
+    let mask = u32::from_be_bytes(mask);
+    mask != 0 && mask.leading_ones() == mask.count_ones()
+        && (u32::from(local) ^ u32::from(gateway)) & mask == 0
+}
+
+#[cfg(all(test, target_os = "macos"))]
+#[test]
+fn darwin_accepts_short_netmasks_only_for_the_same_subnet() {
+    let local = Ipv4Addr::new(192, 168, 1, 22);
+    let gateway = Ipv4Addr::new(192, 168, 1, 1);
+    let short = [7, 2, 0, 0, 255, 255, 255];
+    assert!(same_subnet(local, gateway, &short));
+    assert!(same_subnet(local, gateway, &[16, 2, 0, 0, 255, 255, 255, 0, 0]));
+    assert!(!same_subnet(local, Ipv4Addr::new(192, 168, 2, 1), &short));
+    assert!(!same_subnet(local, gateway, &short[..3]));
+    assert!(!same_subnet(local, gateway, &[7, 2, 0, 0, 255, 0, 255]));
+    assert!(!same_subnet(local, gateway, &[0; 8]));
+}
+
+#[cfg(target_os = "macos")]
+pub(super) fn gateway_source(interface: &str, gateway: Ipv4Addr) -> Option<Ipv4Addr> {
+    let mut list = std::ptr::null_mut();
+    let mut source = None;
+    // SAFETY: getifaddrs supplies the interface name, address and netmask
+    // for the duration of this walk. Only inspect IPv4 broadcast interfaces.
+    unsafe {
+        if libc::getifaddrs(&mut list) != 0 {
+            return None;
+        }
+        let mut next = list;
+        while let Some(entry) = next.as_ref() {
+            next = entry.ifa_next;
+            let flags = entry.ifa_flags as i32;
+            if flags & (libc::IFF_UP | libc::IFF_BROADCAST) != (libc::IFF_UP | libc::IFF_BROADCAST)
+                || flags & (libc::IFF_LOOPBACK | libc::IFF_POINTOPOINT) != 0
+                || entry.ifa_name.is_null()
+                || std::ffi::CStr::from_ptr(entry.ifa_name).to_bytes() != interface.as_bytes()
+                || entry.ifa_addr.is_null()
+                || entry.ifa_netmask.is_null()
+                || (*entry.ifa_addr).sa_family as i32 != libc::AF_INET
+                || ((*entry.ifa_addr).sa_len as usize) < std::mem::size_of::<libc::sockaddr_in>()
+                || (*entry.ifa_netmask).sa_family as i32 != libc::AF_INET
+            {
+                continue;
+            }
+            let local = (*entry.ifa_addr.cast::<libc::sockaddr_in>()).sin_addr.s_addr;
+            let local = Ipv4Addr::from(local.to_ne_bytes());
+            let mask = std::slice::from_raw_parts(
+                entry.ifa_netmask.cast::<u8>(),
+                (*entry.ifa_netmask).sa_len as usize,
+            );
+            if same_subnet(local, gateway, mask) {
+                source = Some(local);
+                break;
+            }
+        }
+        libc::freeifaddrs(list);
+    }
+    source
 }

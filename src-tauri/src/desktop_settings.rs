@@ -1,8 +1,13 @@
+#[cfg(target_os = "macos")]
+use crate::macos_login::{Login, Status};
+#[cfg(windows)]
 use crate::{
     desktop_login::Login,
     file_display::{FileDisplay, FileIcon},
 };
+#[cfg(windows)]
 pub use mg_canvas_desktop::desktop_control::instance_storage;
+#[cfg(windows)]
 use mg_canvas_desktop::desktop_control::stage_output;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -31,11 +36,14 @@ pub enum Startup {
 #[derive(Clone, Copy, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct ProjectPreferences {
+    #[cfg(windows)]
     #[serde(skip)]
     pub display: FileDisplay,
     pub open_mode: OpenMode,
     pub startup: Startup,
     pub prewarm: bool,
+    #[cfg(target_os = "macos")]
+    pub thumbnails: bool,
     pub watch_external_changes: bool,
     pub version_history: bool,
 }
@@ -43,10 +51,13 @@ pub struct ProjectPreferences {
 impl Default for ProjectPreferences {
     fn default() -> Self {
         Self {
+            #[cfg(windows)]
             display: FileDisplay::default(),
             open_mode: OpenMode::default(),
             startup: Startup::default(),
             prewarm: false,
+            #[cfg(target_os = "macos")]
+            thumbnails: false,
             watch_external_changes: true,
             version_history: false,
         }
@@ -56,6 +67,7 @@ impl Default for ProjectPreferences {
 #[derive(Deserialize)]
 #[serde(tag = "key", content = "value", rename_all = "camelCase")]
 pub enum PreferenceChange {
+    #[cfg(windows)]
     FileIcon(FileIcon),
     Thumbnails(bool),
     OpenMode(OpenMode),
@@ -118,6 +130,7 @@ pub struct ProjectSettings {
 }
 
 impl ProjectSettings {
+    #[cfg(windows)]
     pub fn for_app(directory: Option<PathBuf>) -> Self {
         let mut settings =
             Self::load(instance_storage(directory).map(|dir| dir.join("project-settings.json")));
@@ -152,12 +165,25 @@ impl ProjectSettings {
         self.state.lock().unwrap().stored.preferences
     }
 
+    #[cfg(target_os = "macos")]
+    pub fn for_app(file: Option<PathBuf>, home: Option<PathBuf>) -> Self {
+        let mut settings = Self::load(file);
+        settings.login = home.and_then(Login::current);
+        settings
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn login_status(&self) -> Status {
+        self.login.as_ref().map_or(Status::Unavailable, Login::status)
+    }
+
     fn login(&self) -> Result<&Login, String> {
         self.login
             .as_ref()
             .ok_or_else(|| "无法确定当前程序的启动路径。".into())
     }
 
+    #[cfg(windows)]
     pub fn start_at_login(&self) -> Result<bool, String> {
         if !self.preferences().prewarm {
             return Ok(false);
@@ -197,12 +223,17 @@ impl ProjectSettings {
             PreferenceChange::VersionHistory(value) => {
                 candidate.preferences.version_history = value
             }
+            #[cfg(windows)]
             PreferenceChange::FileIcon(value) => candidate.preferences.display.icon = value,
+            #[cfg(target_os = "macos")]
+            PreferenceChange::Thumbnails(value) => candidate.preferences.thumbnails = value,
+            #[cfg(windows)]
             PreferenceChange::Thumbnails(value) => candidate.preferences.display.thumbnails = value,
         }
         if before == candidate.preferences {
             return Ok(false);
         }
+        #[cfg(windows)]
         if before.display != candidate.preferences.display {
             candidate.preferences.display.apply(before.display)?;
             let mut state = self.state.lock().unwrap();
@@ -241,6 +272,21 @@ impl ProjectSettings {
         state.stored != state.durable
     }
 
+    #[cfg(target_os = "macos")]
+    pub fn renamed(&self, old: &Path, new: &Path) {
+        let mut state = self.state.lock().unwrap();
+        let stored = &mut state.stored;
+        if stored.last_project.as_deref() == Some(old) {
+            stored.last_project = Some(new.to_owned());
+        }
+        if stored.recent_projects.iter().any(|path| path == old) {
+            stored.recent_projects.retain(|path| path != new);
+            for path in &mut stored.recent_projects {
+                if path == old { *path = new.to_owned(); }
+            }
+        }
+    }
+
     pub fn flush(&self) -> Result<bool, String> {
         let _write = self.writes.lock().unwrap();
         let candidate = {
@@ -259,10 +305,20 @@ impl ProjectSettings {
         let path = self.file.as_ref().ok_or("找不到设置目录。")?;
         fs::create_dir_all(path.parent().unwrap()).map_err(|error| error.to_string())?;
         let bytes = serde_json::to_vec(stored).map_err(|error| error.to_string())?;
+        #[cfg(windows)]
         stage_output(path, &bytes)
             .map_err(|failure| failure.message)?
             .publish(true)
             .map_err(|error| error.to_string())?;
+        #[cfg(target_os = "macos")]
+        {
+            use std::io::Write;
+            let mut temp = tempfile::NamedTempFile::new_in(path.parent().unwrap())
+                .map_err(|error| error.to_string())?;
+            temp.write_all(&bytes).map_err(|error| error.to_string())?;
+            temp.as_file().sync_all().map_err(|error| error.to_string())?;
+            temp.persist(path).map_err(|error| error.to_string())?;
+        }
         Ok(())
     }
 }
@@ -320,6 +376,7 @@ mod tests {
         assert!(settings.preferences().open_mode == OpenMode::NewWindow);
         assert!(settings.preferences().startup == Startup::Blank);
         assert!(!settings.preferences().prewarm);
+        #[cfg(windows)]
         assert!(!settings.start_at_login().unwrap());
         assert!(settings
             .change(PreferenceChange::StartAtLogin(true))
@@ -345,6 +402,20 @@ mod tests {
             .change(PreferenceChange::OpenMode(OpenMode::NewWindow))
             .unwrap();
         assert_eq!(ProjectSettings::load(file).startup_project(), Some(project));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn finder_previews_are_opt_in_and_independent_of_prewarm() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = Some(directory.path().join("工程 偏好.json"));
+        let settings = ProjectSettings::load(path.clone());
+        assert!(!settings.preferences().thumbnails);
+        assert!(settings.change(PreferenceChange::Thumbnails(true)).unwrap());
+        assert!(!settings.change(PreferenceChange::Thumbnails(true)).unwrap());
+        let reopened = ProjectSettings::load(path);
+        assert!(reopened.preferences().thumbnails);
+        assert!(!reopened.preferences().prewarm);
     }
 
     #[test]

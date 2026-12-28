@@ -213,5 +213,12 @@
   }
   body:has(>#print-pages)>:not(#print-pages),#print-dialog,.print-sheet>label,.print-sheet:after,.print-sheet.skip {display:none!important}
   .print-sheet {width:var(--w);height:var(--h);box-shadow:none;break-inside:avoid;break-after:page;print-color-adjust:exact}
+  /* Leave room for WebKit's pagination rounding within the unused outer
+     margin. Keep the artwork at the exact planned size, including tiled pages. */
+  #print-pages[data-native-print] .print-sheet {height:calc(var(--h) - 2mm)}
+  #print-pages[data-native-print] .print-sheet>svg {
+    left:var(--tile-x)!important;top:var(--tile-y)!important;
+    width:var(--tile-width)!important;height:var(--tile-height)!important
+  }
   .print-sheet:last-child {break-after:auto}
 }

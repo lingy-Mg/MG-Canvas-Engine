@@ -13,7 +13,7 @@ import {Control,useView,useWorkspace} from "./Controls.tsx";
 import {HeaderGlyph} from "./HeaderCanvasActions.tsx";
 import {ShareName} from "./ShareName.tsx";
 
-export const idleShare=(android=false):ShareView=>({mode:"idle",people:[],autoMap:!android});
+export const idleShare=(autoMap:boolean):ShareView=>({mode:"idle",people:[],autoMap});
 
 const icons={
   people:"M3 20v-1a5 5 0 0 1 5-5h3a5 5 0 0 1 5 5v1 M13 7.5a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0 M16 4.5a3.5 3.5 0 0 1 0 6.5 M18 14.5a4.5 4.5 0 0 1 3 4.3V20",
@@ -91,7 +91,7 @@ function NetworkSettings({state}:{state:ShareView}){
         {local?<p>{tr("只监听 127.0.0.1，无需放行防火墙。共享后可在本机添加成员。")}</p>:<>
           <p><strong>{tr("本机端口")}</strong>{tr("　优先用 TCP 45870，多开或占用时依次尝试至 45889。")}</p>
           {!ui.android&&<>
-          <p><strong>{tr("入站规则")}</strong>{tr("　在 Windows 防火墙中选 mg-canvas-desktop.exe，仅对可信网络和来源放行当前端口，多开可用 45870–45889。软件不会修改防火墙。")}</p>
+          <p><strong>{tr("入站规则")}</strong>{ui.mac?tr("　请仅在可信网络中共享。若无法连接，请检查 macOS 的本地网络权限和防火墙入站设置。软件不会修改防火墙。"):tr("　在 Windows 防火墙中选 mg-canvas-desktop.exe，仅对可信网络和来源放行当前端口，多开可用 45870–45889。软件不会修改防火墙。")}</p>
           <p><strong>{tr("自动映射")}</strong>{tr("　通过 PCP、NAT-PMP 或 UPnP 申请端口。外部端口可能不同。关闭映射不会撤销已发邀请，撤销请停止共享。")}</p>
           </>}
         </>}
@@ -245,7 +245,7 @@ const actions=localized(()=>({select:"",move:tr(" · 拖动"),draw:tr(" · 绘�
 
 type ControlView=(action:ViewAction,target:number)=>void;
 export function mountSharing(ui:WorkspaceUI,viewport:HTMLElement,control:ControlView,settings:()=>void){
-  const view=new ViewState<ShareView>(idleShare(ui.android));
+  const view=new ViewState<ShareView>(idleShare(ui.windows));
   const pointers=new ViewState<readonly PointerView[]>([]);
   const screens=new ViewState<Screens>(new Map());
   const panel=<>

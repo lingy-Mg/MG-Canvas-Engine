@@ -1,5 +1,5 @@
 use super::*;
-use mg_canvas_desktop::desktop_control::pipe;
+use crate::collaboration::tests::runtime;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, UdpSocket},
@@ -147,7 +147,7 @@ async fn igd(version: u8, replaced: bool) {
 
 #[test]
 fn igd_assigned_port_conflict_renewal_and_ownership_checked_cleanup() {
-    pipe::runtime().unwrap().block_on(async {
+    runtime().unwrap().block_on(async {
         timeout(Duration::from_secs(10), async {
             igd(2, false).await;
             igd(1, false).await;
@@ -168,7 +168,7 @@ async fn sockets() -> (UdpSocket, UdpSocket) {
 
 #[test]
 fn pcp_confirms_nonce_actual_endpoint_renewal_and_deletion() {
-    pipe::runtime().unwrap().block_on(async {
+    runtime().unwrap().block_on(async {
         let (server, client) = sockets().await;
         let responder = tokio::spawn(async move {
             let mut packet = [0; 60];
@@ -220,7 +220,7 @@ fn pcp_confirms_nonce_actual_endpoint_renewal_and_deletion() {
 
 #[test]
 fn disabling_while_discovering_sends_no_mapping_request() {
-    pipe::runtime().unwrap().block_on(async {
+    runtime().unwrap().block_on(async {
         let (server,client)=sockets().await;
         let invite=Invite::loopback(LAN,[47;32]);
         let (tx,rx)=mpsc::channel(1);
@@ -246,7 +246,7 @@ fn disabling_while_discovering_sends_no_mapping_request() {
 
 #[test]
 fn pmp_worker_uses_router_assigned_port_and_revokes_on_window_close() {
-    pipe::runtime().unwrap().block_on(async {
+    runtime().unwrap().block_on(async {
         let (server, client) = sockets().await;
         let responder = tokio::spawn(async move {
             let mut b = [0; 60];
@@ -346,5 +346,21 @@ fn never_advertise_an_internal_or_reserved_address_as_public() {
         "0.0.0.0",
     ] {
         assert!(public(ip.parse().unwrap()).is_err(), "{ip}");
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn mac_only_uses_a_numeric_default_gateway_on_an_active_route() {
+    let table = "destination: default\nmask: default\n gateway: 192.168.1.1\n interface: en0\nflags: <UP,GATEWAY,DONE,STATIC>";
+    assert_eq!(mac_route(table), Some(("en0", Ipv4Addr::new(192, 168, 1, 1))));
+    for invalid in [
+        table.replace("default", "10.0.0.0"),
+        table.replace("192.168.1.1", "router.local"),
+        table.replace("UP,", ""),
+        table.replace("GATEWAY", "REJECT"),
+        table.replace("STATIC", "BLACKHOLE"),
+    ] {
+        assert!(mac_route(&invalid).is_none());
     }
 }

@@ -25,6 +25,9 @@ from context_menu_browser import verify_context_menus
 from node_editing_browser import check_node_editing
 
 
+TEXT_START = "Meta+ArrowUp" if sys.platform == "darwin" else "Control+Home"
+TEXT_END = "Meta+ArrowDown" if sys.platform == "darwin" else "Control+End"
+
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = ROOT / "docs/fixtures/Meeting-Room-Mobile-QA.mgcanvas"
 
@@ -136,7 +139,7 @@ def verify_calendar(context, url):
     expect(page.locator("#calendar-edit-day")).to_contain_text("3月1日")
     field.fill("已有日程")
     panel.locator("[data-prev]").click()
-    field.press("Control+Home")
+    field.press(TEXT_START)
     page.keyboard.insert_text("甲" * 4001)
     expect(field).to_have_value(entries["2024-02-29"])
     expect(panel.locator("output")).to_contain_text("已保留原文")
@@ -258,7 +261,7 @@ def verify_calendar(context, url):
     expect(field).to_have_value("尚未确认的日程")
     expect(holiday).to_have_value("标注草稿")
     assert panel.evaluate("e=>e.scrollWidth<=e.clientWidth")
-    field.press("Control+End")
+    field.press(TEXT_END)
     page.keyboard.insert_text("，立即刷新")
     page.reload()
     expect(field).to_have_value("尚未确认的日程，立即刷新")
@@ -1270,7 +1273,7 @@ def verify_card_edges(page):
         expect(field).to_have_value(text + "完成")
         field.press("Control+z")
         expect(field).to_have_value(text)
-        field.press("Control+Home")
+        field.press(TEXT_START)
         field.press("ArrowRight")
         page.keyboard.insert_text("新")
         field.press("Control+z")
@@ -1746,10 +1749,11 @@ def verify_sticky_escape(page):
     expect(field).to_be_focused()
     expect(page.locator(".card-editor")).to_have_css("background-color", "rgba(0, 0, 0, 0)")
     bar = page.locator("#text-format-bar")
+    title_prefix, aria_prefix = ("⌘", "Meta+") if sys.platform == "darwin" else ("Ctrl+", "Control+")
     for label, key in (("粗体", "B"), ("斜体", "I")):
         button = bar.get_by_role("button", name=label, exact=True)
-        expect(button).to_have_attribute("title", f"{label}（Ctrl+{key}）")
-        expect(button).to_have_attribute("aria-keyshortcuts", f"Control+{key}")
+        expect(button).to_have_attribute("title", f"{label}（{title_prefix}{key}）")
+        expect(button).to_have_attribute("aria-keyshortcuts", f"{aria_prefix}{key}")
     bar.get_by_role("button", name="便签纸色 · 天蓝").click()
     expect(page.locator(".card-editor")).to_have_css("background-color", "rgb(205, 229, 253)")
     bar.get_by_role("button", name="便签纸色 · 无底色").click()
@@ -1979,14 +1983,14 @@ def verify(context, url):
     inline.evaluate("el => { const n = el.value.indexOf('\\n'); el.setSelectionRange(n, n + 1) }")
     inline.press("Shift+Enter")
     expect(inline).to_have_value(device["label"])
-    inline.press("Control+End")
+    inline.press(TEXT_END)
     inline.press("Backspace")
     inline.press("7")
     inline.press("Enter")
     expect(inline).to_be_hidden()
     label_section("节点文字")
     expect(label).to_have_value(device["label"].replace("26", "27"))
-    label.press("Control+End")
+    label.press(TEXT_END)
     label.press("Backspace")
     label.press("8")
     label.press("Enter")
@@ -3593,12 +3597,12 @@ def verify_windows_toolbar_commands(context, url, invoke_on, encoded):
     canvas.press("F2")
     inline = page.locator(".node-editor textarea")
     expect(inline).to_be_focused()
-    inline.press("End")
+    inline.press(TEXT_END)
     inline.press("x")
     expect(inline).to_have_value(label + "x")
-    inline.press("Control+z")
+    inline.press("ControlOrMeta+z")
     expect(inline).to_have_value(label)
-    inline.press("Control+y")
+    inline.press("Meta+Shift+z" if sys.platform == "darwin" else "Control+y")
     expect(inline).to_have_value(label + "x")
     inline.press("Escape")
     label += "x"
@@ -4059,6 +4063,9 @@ def verify_desktop_onboarding(page, url, invoke_on):
 def install_windows_bridge(context):
     # Exercise the official Tauri JS wrapper against a queue in this isolated context.
     context.add_init_script("""{
+      // Match the mocked Windows host even when Chrome runs on macOS.
+      Object.defineProperty(navigator, 'platform', {value: 'Win32'});
+      Object.defineProperty(navigator, 'userAgentData', {value: {platform: 'Windows'}});
       const state = {next: null, serial: 0, jobs: [], replies: new Map(), recovery: new Map(),
         preferences: {openMode: "newWindow", startup: "blank", prewarm: false, fileIcon:"branch", thumbnails:false,
           fileDisplayInstalled:true, recentProjects: ["C:/Boards/最近使用的工程.mgcanvas"]}};
@@ -4452,7 +4459,7 @@ def verify_desktop_bridge(context, url):
     expect(draft).to_be_focused()
     first_focus = page.evaluate("window.draftAtFirstFocus")
     assert first_focus == [draft_value, 2, 5, True], first_focus
-    page.keyboard.press("Control+a")
+    page.keyboard.press("ControlOrMeta+a")
     assert draft.evaluate("field => [field.selectionStart, field.selectionEnd]") == [0, len(draft_value)]
     assert snapshot()[1]["assets"] == expected["assets"]
     page.evaluate("window.dispatchEvent(new Event('mgcanvas-close-request'))")
@@ -5075,7 +5082,7 @@ def verify_mixed_tools(page, invoke):
     page.set_viewport_size({"width": 1280, "height": 800})
     expect(panel).to_be_visible()
     page.locator("#fit").click()
-    page.keyboard.press("End")
+    page.keyboard.press(TEXT_END)
     page.keyboard.insert_text("物资")
     theme = page.locator("#desktop-theme-toggle")
     theme.click()
@@ -5087,7 +5094,7 @@ def verify_mixed_tools(page, invoke):
     canvas.press("Control+z")
     assert item("doc")["label"] == card["label"]
     bar.get_by_role("button", name="编辑文档").click()
-    page.keyboard.press("End")
+    page.keyboard.press(TEXT_END)
     page.keyboard.insert_text("确认")
     panel.get_by_role("heading", name="整篇文字").click()
     expect(page.locator(".markdown-field")).to_be_hidden()
@@ -6144,11 +6151,32 @@ def verify_new_desktop_project(main, invoke):
 def verify_macos_frontend(context, url):
     context.add_init_script("""{
       Object.defineProperty(navigator, 'platform', {value: 'MacIntel'});
+      Object.defineProperty(navigator, 'userAgentData', {value: {platform: 'macOS'}});
       window.isTauri = true;
+      const settings={openMode:"reuseWindow",startup:"blank",prewarm:false,startAtLogin:false,
+        thumbnails:false,fileDisplayInstalled:true,watchExternalChanges:true,blankStart:false};
+      const fileId="mac-board", fileName="中文 画板 #1.mgcanvas";
       window.macRead={text:"原生剪贴板"};
       window.__TAURI_INTERNALS__ = {
         metadata: {currentWindow: {label: 'project-macos-qa'}},
         async invoke(command,body,options) {
+          if(command==="desktop_next")return new Promise(()=>{});
+          if(command==="desktop_project_settings"){
+            if(body.menu)return null;
+            if(body.change)settings[body.change.key]=body.change.value;
+            if(!settings.prewarm)settings.startAtLogin=false;
+            return {...settings};
+          }
+          if(command==="desktop_placement")return {bounds:{x:20,y:30,width:980,height:720,maximized:false}};
+          if(command==="desktop_open_project"){
+            if(body.pending||body.release)return null;
+            return {fileId,fileName,hasData:true};
+          }
+          if(command==="desktop_project_data"&&body.fileId===fileId)return Uint8Array.fromBase64(window.macSource).buffer;
+          if(command==="desktop_bind_project"){window.macBound=body.fileId;return;}
+          if(command==="desktop_project_update")return {kind:"current"};
+          if(command==="desktop_checkpoint")return {warning:null,checkpoint:"mac-checkpoint"};
+          if(command==="desktop_drafts")return [];
           if(command==="macos_clipboard"){
             if(!(body instanceof ArrayBuffer))return macRead;
             const parts=window.macParts={}, bytes=new Uint8Array(body);
@@ -6162,6 +6190,7 @@ def verify_macos_frontend(context, url):
           if(command==="macos_export"){
             window.macFile=JSON.parse(options.headers["x-mgcanvas-name"]);
             window.macSize=body.byteLength;
+            window.macExport=new Uint8Array(body).toBase64();
             return macFile;
           }
           throw Error(command);
@@ -6175,15 +6204,30 @@ def verify_macos_frontend(context, url):
     expect(page.locator("#project-title")).to_have_text("未命名")
     native_menu(page, "desktop-settings-open")
     expect(page.locator("#desktop-settings")).to_be_visible()
-    expect(page.locator("#desktop-save-settings")).to_be_hidden()
+    settings = page.locator("#desktop-settings")
+    expect(settings.get_by_role("button", name="保存与恢复")).to_be_visible()
+    settings.get_by_role("button", name="工程与启动").click()
+    expect(settings.locator(".file-icons")).to_have_count(0)
+    resident = settings.get_by_role("switch", name="后台预热")
+    login = settings.get_by_role("switch", name="登录时自动预热")
+    expect(login).to_be_disabled()
+    resident.click()
+    expect(login).to_be_enabled()
+    login.click()
+    expect(login).to_be_checked()
+    resident.click()
+    expect(login).not_to_be_checked()
+    expect(login).to_be_disabled()
+    thumbnails = settings.get_by_role("switch", name="显示画板缩略图")
+    expect(thumbnails).not_to_be_checked()
+    thumbnails.click()
+    expect(thumbnails).to_be_checked()
     page.keyboard.press("Escape")
+    # The native panel returns a file ID. The editor fetches the bytes separately.
+    page.evaluate("encoded => window.macSource = encoded", base64.b64encode(FIXTURE.read_bytes()).decode())
     native_menu(page, "open-project")
-    picker = page.get_by_role("dialog", name="打开工程")
-    expect(picker).to_be_visible()
-    with page.expect_file_chooser() as chosen:
-        picker.get_by_role("button", name="选择文件…").click()
-    chosen.value.set_files(FIXTURE)
-    expect(picker).to_be_hidden()
+    page.wait_for_function("() => window.macBound === 'mac-board'")
+    expect(page.locator("button.desktop-file-name")).to_have_text("中文 画板 #1")
     expect(page.locator("#status")).to_contain_text("项目已打开")
     canvas = page.locator("#canvas")
     canvas.press("Meta+v")
@@ -6206,6 +6250,9 @@ def verify_macos_frontend(context, url):
     native_menu(page, "project-export")
     page.wait_for_function("() => window.macSize>0")
     assert page.evaluate("macFile.endsWith('.mgcanvas')")
+    with zipfile.ZipFile(BytesIO(base64.b64decode(page.evaluate("macExport")))) as board:
+        assert board.comment.startswith(b"MGCANVAS-PNG/1:")
+        assert max(png_size(base64.b64decode(board.comment[15:], validate=True))) <= 256
     assert not errors, errors
 
 
@@ -6376,7 +6423,7 @@ def desktop_route():
 def verify_desktop(browser):
     verify_windows_node_editing(browser)
     request, url = desktop_route()
-    with browser.new_context() as context:
+    with browser.new_context(locale="zh-CN") as context:
         context.route("**/*", request)
         install_windows_bridge(context)
         verify_startup_media(context, url, file_view=True)

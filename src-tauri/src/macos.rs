@@ -11,6 +11,94 @@ use tauri::{
     Webview,
 };
 
+// Dock Quit sends an Apple event directly to AppKit. Hold its reply until
+// every editor has used the common save-before-close path, or one cancels.
+mod quit_event {
+    use objc2::{define_class, msg_send, rc::Retained, sel, DefinedClass, MainThreadMarker, MainThreadOnly};
+    use objc2_foundation::{
+        NSAppleEventDescriptor, NSAppleEventManager, NSAppleEventManagerSuspensionID, NSObject,
+    };
+    use std::cell::RefCell;
+    use tauri::AppHandle;
+
+    thread_local! {
+        static PENDING: RefCell<Vec<NSAppleEventManagerSuspensionID>> = const { RefCell::new(Vec::new()) };
+        static HANDLER: RefCell<Option<Retained<MGCanvasQuitHandler>>> = const { RefCell::new(None) };
+    }
+
+    define_class!(
+        // SAFETY: NSObject permits subclassing. AppKit dispatches this selector on the main thread.
+        #[unsafe(super = NSObject)]
+        #[thread_kind = MainThreadOnly]
+        #[ivars = AppHandle]
+        struct MGCanvasQuitHandler;
+
+        impl MGCanvasQuitHandler {
+            #[unsafe(method(handleQuit:withReplyEvent:))]
+            fn handle_quit(&self, _event: &NSAppleEventDescriptor, _reply: Option<&NSAppleEventDescriptor>) {
+                let id = NSAppleEventManager::sharedAppleEventManager().suspendCurrentAppleEvent();
+                if !id.is_null() { PENDING.with_borrow_mut(|items| items.push(id)); }
+                crate::workbench_menu::quit(self.ivars());
+            }
+        }
+    );
+
+    pub fn install(app: &AppHandle) {
+        let mtm = MainThreadMarker::new().expect("AppKit setup must run on the main thread");
+        let object = MGCanvasQuitHandler::alloc(mtm).set_ivars(app.clone());
+        // SAFETY: NSObject.init and the two-descriptor handler above use AppKit's
+        // signatures. AEEventClass / AEEventID are big-endian four-character codes.
+        unsafe {
+            let handler: Retained<MGCanvasQuitHandler> = msg_send![super(object), init];
+            let manager = NSAppleEventManager::sharedAppleEventManager();
+            let _: () = msg_send![&manager,
+                setEventHandler: &*handler,
+                andSelector: sel!(handleQuit:withReplyEvent:),
+                forEventClass: u32::from_be_bytes(*b"aevt"),
+                andEventID: u32::from_be_bytes(*b"quit")
+            ];
+            HANDLER.with_borrow_mut(|slot| *slot = Some(handler));
+        }
+    }
+
+    pub fn finish(cancelled: bool) {
+        let pending = PENDING.with_borrow_mut(std::mem::take);
+        for id in pending {
+            let manager = NSAppleEventManager::sharedAppleEventManager();
+            // SAFETY: Each suspension belongs to this thread and is resumed exactly
+            // once. keyErrorNumber = 'errn', userCanceledErr = -128.
+            unsafe {
+                if cancelled {
+                    let reply = manager.replyAppleEventForSuspensionID(id);
+                    let error = NSAppleEventDescriptor::descriptorWithInt32(-128);
+                    let _: () = msg_send![&reply, setParamDescriptor: &*error, forKeyword: u32::from_be_bytes(*b"errn")];
+                }
+                manager.resumeWithSuspensionID(id);
+            }
+        }
+    }
+}
+
+pub(super) use quit_event::{finish as finish_quit, install as install_quit};
+
+// On the final resize when leaving a fullscreen Space, AppKit can make
+// the NSWindow itself the first responder. Never displace a field, sheet,
+// another window or a webview which already has keyboard focus.
+pub(super) fn restore_webview_focus(window: &tauri::Window) {
+    use objc2_app_kit::{NSApplication, NSWindow};
+    let Some(mtm) = MainThreadMarker::new() else { return };
+    let Some(key) = NSApplication::sharedApplication(mtm).keyWindow() else { return };
+    let ptr = std::ptr::from_ref::<NSWindow>(&key).cast::<std::ffi::c_void>();
+    if !key.firstResponder().is_some_and(|r| std::ptr::from_ref(&*r).cast() == ptr)
+        || !window.ns_window().is_ok_and(|handle| handle.cast_const() == ptr)
+    {
+        return;
+    }
+    if let Some(view) = tauri::Manager::get_webview_window(window, window.label()) {
+        let _ = view.as_ref().set_focus();
+    }
+}
+
 #[tauri::command]
 pub fn desktop_fonts(webview: Webview) -> Result<Vec<String>, String> {
     authorize(&webview)?;
@@ -34,7 +122,7 @@ const FORMATS: &[(&str, &str)] = &[
     ("image/svg+xml", "public.svg-image"),
 ];
 
-fn authorize(view: &Webview) -> Result<(), String> {
+pub(super) fn authorize(view: &Webview) -> Result<(), String> {
     if view
         .url()
         .is_ok_and(|u| super::workbench_menu::workbench_page(&u))
@@ -140,15 +228,99 @@ pub fn open_sticky_link(webview: Webview, url: String) -> Result<(), String> {
     Ok(())
 }
 
+mod printing {
+    use objc2::{define_class, msg_send, rc::Retained, sel, ClassType, MainThreadOnly};
+    use objc2_app_kit::{NSPaperOrientation, NSPrintInfo, NSPrintOperation, NSWindow};
+    use objc2_foundation::{NSCopying, NSObject, NSObjectProtocol, NSSize};
+    use std::{cell::RefCell, collections::HashMap, ffi::c_void};
+    use tokio::sync::oneshot::Sender;
+
+    // Keep the prepared SVG pages and their image URLs alive until AppKit has
+    // finished with them. Each open document can have its own print sheet.
+    type Reply = Sender<Result<(), String>>;
+    thread_local! {
+        static JOBS: RefCell<HashMap<*const NSPrintOperation, Reply>> = RefCell::default();
+    }
+
+    define_class!(
+        // SAFETY: AppKit calls the documented completion selector on the main thread.
+        #[unsafe(super = NSObject)]
+        #[thread_kind = MainThreadOnly]
+        struct MGCanvasPrintHandler;
+
+        impl MGCanvasPrintHandler {
+            #[unsafe(method(printOperationDidRun:success:contextInfo:))]
+            fn finished(operation: &NSPrintOperation, _success: bool, _context: *mut c_void) {
+                // AppKit also reports false when the user simply cancels.
+                if let Some(reply) = JOBS.with_borrow_mut(|jobs| jobs.remove(&std::ptr::from_ref(operation))) {
+                    let _ = reply.send(Ok(()));
+                }
+            }
+        }
+    );
+
+    pub(super) fn start(view: tauri::webview::PlatformWebview, width: f64, height: f64, reply: Reply) {
+        // SAFETY: Tauri passes the WKWebView and its host window on the main thread.
+        let wk = unsafe { &*view.inner().cast::<NSObject>() };
+        let window = unsafe { view.ns_window().cast::<NSWindow>().as_ref() };
+        let Some(window) = window.filter(|_| wk.respondsToSelector(sel!(printOperationWithPrintInfo:))) else {
+            let _ = reply.send(Err("当前系统不支持网页打印。".into()));
+            return;
+        };
+        // NSPrintInfo is shared with the rest of the application. Only change a copy.
+        let info = NSPrintInfo::sharedPrintInfo().copy();
+        let points = |mm: f64| mm * 72.0 / 25.4;
+        info.setPaperSize(NSSize::new(points(width.min(height)), points(width.max(height))));
+        info.setOrientation(if width > height {
+            NSPaperOrientation::Landscape
+        } else {
+            NSPaperOrientation::Portrait
+        });
+        info.setScalingFactor(1.0);
+        info.setTopMargin(0.0);
+        info.setBottomMargin(0.0);
+        info.setLeftMargin(0.0);
+        info.setRightMargin(0.0);
+        // SAFETY: The selector above is available from macOS 11. Use a document
+        // sheet so WebKit can render during printing. Blocking here can emit blank pages.
+        unsafe {
+            let operation: Retained<NSPrintOperation> = msg_send![wk, printOperationWithPrintInfo: &*info];
+            operation.setCanSpawnSeparateThread(true);
+            JOBS.with_borrow_mut(|jobs| jobs.insert(Retained::as_ptr(&operation), reply));
+            operation.runOperationModalForWindow_delegate_didRunSelector_contextInfo(
+                window,
+                Some(MGCanvasPrintHandler::class().as_ref()),
+                Some(sel!(printOperationDidRun:success:contextInfo:)),
+                std::ptr::null_mut(),
+            );
+        }
+    }
+}
+
+#[tauri::command]
+pub async fn desktop_export_document(
+    webview: Webview,
+    width_mm: f64,
+    height_mm: f64,
+) -> Result<(), String> {
+    authorize(&webview)?;
+    if ![width_mm, height_mm].into_iter().all(|mm| (25.0..=2000.0).contains(&mm)) {
+        return Err("纸张尺寸无效。".into());
+    }
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    webview
+        .with_webview(move |view| printing::start(view, width_mm, height_mm, tx))
+        .map_err(|e| e.to_string())?;
+    rx.await.map_err(|e| e.to_string())?
+}
+
 #[tauri::command]
 pub async fn macos_export(
     webview: Webview,
     request: Request<'_>,
 ) -> Result<Option<String>, String> {
     authorize(&webview)?;
-    let InvokeBody::Raw(bytes) = request.body() else {
-        return Err("文件数据无效。".into());
-    };
+    let export = super::macos_project::security::Export::prepare(&webview, &request).await?;
     let name = request
         .headers()
         .get("x-mgcanvas-name")
@@ -171,18 +343,5 @@ pub async fn macos_export(
     let Some(path) = rx.await.map_err(|e| e.to_string())? else {
         return Ok(None);
     };
-    if path
-        .extension()
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("mgcanvas"))
-    {
-        mg_canvas_desktop::project_history::export_board(&path, bytes)
-            .map_err(|error| error.to_string())?;
-    } else {
-        let mut temp = tempfile::NamedTempFile::new_in(path.parent().ok_or("保存位置无效。")?)
-            .map_err(|e| e.to_string())?;
-        std::io::Write::write_all(&mut temp, bytes).map_err(|e| e.to_string())?;
-        temp.as_file().sync_all().map_err(|e| e.to_string())?;
-        temp.persist(&path).map_err(|e| e.to_string())?;
-    }
-    Ok(path.file_name().map(|s| s.to_string_lossy().into_owned()))
+    export.save(webview, path).await
 }
