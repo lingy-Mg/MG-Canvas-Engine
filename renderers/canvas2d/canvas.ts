@@ -14,6 +14,7 @@ import { NodeLabelPainter } from "./node-text.ts";
 import {MIN_INDEXED_TOPICS,TopicViewport} from "./topic-viewport.ts";
 import { BackgroundPainter } from "./background.ts";
 import {PhotoPass} from "./photo-preview.ts";
+import {TextThumbnails} from "./text-thumbnails.ts";
 import {drawFileFrame,type FileFrameLookup} from "./file-frame.ts";
 import {topicPlacement} from "../../scene/topic-placement.ts";
 import {tablePrimitives} from "../../scene/table-layout.ts";
@@ -48,21 +49,28 @@ const readableText=5;
 const smallImage=24;
 const sharpCardScale=new WeakMap<CardLayout,number>();
 type CardTile={canvas:OffscreenCanvas|ImageBitmap;ink:string;scale:number;width:number;height:number};
-/** Only motion previews use these pixels. The sharp view still paints native
- * glyphs, and supplies a scale whose fonts are already warm in the browser. */
+/** Share immutable document pixels between the editor and motion surfaces.
+ * At reading size the settled view always paints native glyphs. */
 export class CardTiles{
+  readonly thumbnails=new TextThumbnails();
+  labels=new NodeLabelPainter();
   private tiles=new Map<CardLayout,CardTile>();
   private pixels=0;
   has(layout:CardLayout){return this.tiles.has(layout);}
-  clear(){
+  clear(keepThumbnails=false){
+    if(!keepThumbnails){this.thumbnails.clear();this.labels=new NodeLabelPainter();}
     for(const {canvas} of this.tiles.values()){
       if("close" in canvas)canvas.close();else canvas.width=0;
     }
     this.tiles.clear();this.pixels=0;
   }
+  find(layout:CardLayout,ink:string,w:number,h:number){
+    const tile=this.tiles.get(layout);
+    return tile?.ink===ink&&tile.width===w&&tile.height===h?tile:undefined;
+  }
   get(layout:CardLayout,ink:string,w:number,h:number,draw:(c:CanvasRenderingContext2D)=>void,warming=false){
     const old=this.tiles.get(layout);
-    if(old)return old.ink===ink&&old.width===w&&old.height===h?old:undefined;
+    if(old)return this.find(layout,ink,w,h);
     // During input stick to the font scale already used in the editor.
     // While idle, pack more neighbouring cards into the same pixel budget.
     const scale=Math.min(warming ? .75 : 1,sharpCardScale.get(layout)??.75);
@@ -160,7 +168,8 @@ function drawTextWidthGrips(c:CanvasRenderingContext2D,box:Box,camera:Camera,vie
 export class CanvasView {
   private canvas:HTMLCanvasElement|OffscreenCanvas;
   private ctx:CanvasRenderingContext2D;
-  private labels=new NodeLabelPainter();
+  private readonly localLabels?:NodeLabelPainter;
+  private get labels(){return this.cardTiles?.labels??this.localLabels!;}
   private zooming=false;
   private readonly cardPlaceholders:boolean|CardHints;
   private readonly interactive:boolean;
@@ -240,7 +249,8 @@ export class CanvasView {
   constructor(canvas:HTMLCanvasElement|OffscreenCanvas,options:{interactive?:boolean;cardPlaceholders?:boolean|CardHints;overviewDetail?:boolean;motionPreview?:boolean;cardTiles?:CardTiles;deferSectionTitles?:boolean;background?:CanvasBackground;transparentBackground?:boolean;solidBackground?:string;contentClip?:Rect;fileFrame?:FileFrameLookup}={}) {
     this.motionPreview=Boolean(options.motionPreview);
     if(this.motionPreview)this.photoPass=new PhotoPass();
-    if(this.motionPreview)this.cardTiles=options.cardTiles;
+    this.cardTiles=options.cardTiles;
+    if(!this.cardTiles)this.localLabels=new NodeLabelPainter();
     this.fileFrame=options.fileFrame;
     const ctx=canvas.getContext("2d") as CanvasRenderingContext2D|null;
     if (!ctx) throw new Error("Canvas 2D unavailable");
@@ -292,7 +302,8 @@ export class CanvasView {
     this.photoPass?.begin();
     this.pixelsPerUnit=z*r;this.pixelOriginX=o.x*r;this.pixelOriginY=o.y*r;
     this.zooming=Boolean(reuse?.zooming);
-    if(this.zooming)this.labels.beginZoomFrame();
+    if(this.zooming||this.motionPreview)this.labels.beginZoomFrame();
+    this.cardTiles?.thumbnails.begin();
     const detailScale=this.overviewDetail?z:Infinity;
     // Quantize the tolerance so pan and nearby wheel positions reuse the same samples.
     const inkScale=this.motionPreview?z:this.pixelsPerUnit;
@@ -421,7 +432,7 @@ export class CanvasView {
       for(const source of items){
         if(replaced!==undefined&&source.summaryId===replaced)continue;
         if(source.editorOnly&&!this.interactive)continue;
-        if(place&&source.kind==="nodeLabel"&&source.fontSize*this.detailScale<readableText){
+        if(!this.interactive&&place&&source.kind==="nodeLabel"&&source.fontSize*this.detailScale<readableText){
           if(this.zooming)this.drawItem(source,group.id,bitmap);
           continue;
         }
@@ -767,12 +778,46 @@ export class CanvasView {
       if(run.strike)c.fillRect(run.x,baseline-run.size*.32,run.width,thickness);
     }
   }
+  private paintLines(c:CanvasRenderingContext2D,item:Extract<PaintedItem,{kind:"textBlock"}>,pen?:CanvasPen){
+    const {width:w,height:h}=item.box;
+    const {fontSize,textAlign}=item, x=textAlign==="right"?w:textAlign==="center"?w/2:0;
+    if(item.mark)paintMark(c,item.mark);
+    const font=letteredFont(standaloneFont(fontSize*(item.letterScale??1),item),lettering(pen?.style,item.fontFamily,item.face));
+    c.font=font;c.fillStyle=standaloneInk(item,this.theme);c.textAlign=textAlign;c.textBaseline="alphabetic";
+    const lineHeight=fontSize*1.4;
+    let baseline=this.textBaselines.get(font);
+    if(baseline===undefined){
+      const metrics=c.measureText("国Mg"),ascent=metrics?.fontBoundingBoxAscent??fontSize*.8;
+      const descent=metrics?.fontBoundingBoxDescent??fontSize*.2;
+      baseline=(lineHeight-ascent-descent)/2+ascent;
+      if(this.textBaselines.size>=128)this.textBaselines.clear();
+      this.textBaselines.set(font,baseline);
+    }
+    for(let i=0;i<item.lines.length;i++){
+      if(item.clip&&i*lineHeight>=h)break;
+      const y=i*lineHeight+baseline;
+      const row=item.lines[i];
+      // Soft-wrapped textarea lines can have hanging spaces outside the
+      // frame. Passing that advance as a constrained run compresses its ink.
+      const line=row.endsWith(" ")&&(c.measureText(row)?.width??0)>w?row.replace(/ +$/u,""):row;
+      if(w<fontSize&&plainTextWidth(line,fontSize,item)>w)c.fillText(line,x,y);
+      else c.fillText(line,x,y,w);
+      if(item.strike||item.underline){
+        const length=Math.min(w,c.measureText(line).width);
+        const left=textAlign==="left"?0:textAlign==="center"?(w-length)/2:w-length;
+        const thick=Math.max(1,fontSize/16);
+        if(item.strike)c.fillRect(left,y-fontSize*.32,length,thick);
+        if(item.underline)c.fillRect(left,y+thick,length,thick);
+      }
+    }
+  }
   private drawItem(item:PaintedItem,owner:string,bitmap?:BitmapLookup,backdrop?:string,pen?:CanvasPen,role?:DrawGroup["drawing"],colors?:DrawingPalette,damage?:Rect) {
     const c=this.ctx,palette=canvasThemes[this.theme];
     if(item.kind==="cardText"){
       const b=item.box,w=b.width,h=b.height;
       if(!b.label&&!this.cardPlaceholders&&b.content.kind!=="calculator")return;
-      if(b.content.fontSize*2*this.detailScale<readableText)return;
+      const miniature=this.interactive&&b.label.length>0&&b.content.fontSize*this.detailScale<6;
+      if(!miniature&&b.content.fontSize*2*this.detailScale<readableText)return;
       // Exported HTML carries pre-laid-out runs. It never needs the source
       // parser or an empty editor placeholder in its embedded viewer.
       const layout=b.label||typeof __PAINT_ONLY__!=="undefined"&&__PAINT_ONLY__?item.layout:
@@ -784,17 +829,34 @@ export class CanvasView {
       if(this.overviewDetail){
         const zoom=this.pixelsPerUnit/this.ratio;
         const x=b.at.x*zoom+this.pixelOriginX/this.ratio,y=b.at.y*zoom+this.pixelOriginY/this.ratio;
-        c.translate((Math.round(x)-x)/zoom,(Math.round(y)-y)/zoom);
+        const r=this.interactive?this.ratio:1;
+        const left=Math.round(x*r)/r,up=Math.round(y*r)/r;
+        c.translate((left-x)/zoom,(up-y)/zoom);
         if(!b.rotation){
-          top=((damage?.min.y??0)-Math.round(y))/zoom;
-          bottom=((damage?.max.y??this.height)-Math.round(y))/zoom;
+          top=((damage?.min.y??0)-up)/zoom;
+          bottom=((damage?.max.y??this.height)-up)/zoom;
         }
       }
       c.translate(b.at.x+w/2,b.at.y+h/2);c.rotate(b.rotation);c.translate(-w/2,-h/2);
       c.beginPath();c.rect(0,0,w,h);c.clip();c.fillStyle=ink;
+      if(miniature){
+        this.cardCharacters+=b.label.length;
+        c.imageSmoothingQuality="medium";
+        const ready=this.motionPreview&&!colors&&!item.mark&&!item.bullet&&this.cardTiles?.find(layout,ink,w,h);
+        if(ready)c.drawImage(ready.canvas,0,0,ready.canvas.width/ready.scale,ready.canvas.height/ready.scale);
+        else{
+          const paint=(ctx:CanvasRenderingContext2D)=>{
+            ctx.fillStyle=ink;
+            this.paintCard(ctx,item,layout,ink,-Infinity,Infinity,pen,colors,true);
+          };
+          const style=[ink,item.bullet,item.mark?.fill,lettering(pen?.style,b.content.fontFamily)].join("|");
+          if(!this.cardTiles?.thumbnails.draw(c,layout,style,w,h,b.content.fontSize,paint))paint(c);
+        }
+        c.restore();return;
+      }
       if(this.overviewDetail&&b.label.length>=512&&b.content.kind==="markdown"&&!colors&&!item.mark&&!item.bullet){
         if(!this.motionPreview&&this.pixelsPerUnit>=.5)sharpCardScale.set(layout,this.pixelsPerUnit);
-        if(this.cardTiles&&this.pixelsPerUnit<.75&&layout.glyphs.every(g=>g.size*this.detailScale>=readableText)){
+        if(this.motionPreview&&this.cardTiles&&this.pixelsPerUnit<.75&&layout.glyphs.every(g=>g.size*this.detailScale>=readableText)){
           const tile=this.cardTiles.get(layout,ink,w,h,ctx=>this.paintCard(ctx,item,layout,ink,-Infinity,Infinity));
           if(tile){
             c.drawImage(tile.canvas,0,0,tile.canvas.width/tile.scale,tile.canvas.height/tile.scale);
@@ -806,11 +868,12 @@ export class CanvasView {
       c.restore();
     }else if(item.kind==="nodeLabel"){
       const hidden=item.fontSize*this.detailScale<readableText;
-      if(hidden&&!this.zooming)return;
+      if(hidden&&!this.interactive&&!this.zooming)return;
       const darkInk=this.theme==="dark"?item.darkColor:undefined;
       const ink=darkInk??(item.labelFill!==undefined?diagramInk(backdrop??labelSurface(item.labelFill,this.theme),this.theme):item.color);
       const stack=lettering(pen?.style,item.fontFamily);
-      if(hidden)this.labels.warm(c,item,ink,stack);
+      if(hidden&&this.interactive)this.labels.overview(c,item,ink,stack,this.motionPreview||this.zooming);
+      else if(hidden)this.labels.warm(c,item,ink,stack);
       else this.labels.draw(c,item,ink,this.zooming&&item.fontSize*this.detailScale*this.ratio<=42,stack);
     } else if (item.kind==="text") {
       if(item.size*this.detailScale<readableText)return;
@@ -883,6 +946,12 @@ export class CanvasView {
         if(item.clip){c.beginPath();c.rect(0,0,w,h);c.clip();}
         // A cell's full background is already under the grid. Keep its color for ink contrast.
         if(item.background&&!item.cell){c.fillStyle=item.background;c.fillRect(0,0,w,h);}
+        if(!detail&&this.interactive&&this.cardTiles){
+          const style=[standaloneInk(item,this.theme),item.mark?.fill,item.letterScale,lettering(pen?.style,item.fontFamily,item.face)].join("|");
+          const cached=this.cardTiles.thumbnails.draw(c,item,style,w,h,item.fontSize,ctx=>this.paintLines(ctx,item,pen));
+          if(!cached)this.paintLines(c,item,pen);
+          c.restore();return;
+        }
         if(!detail){
           if(!item.cell){
             c.fillStyle=standaloneInk(item,this.theme);c.globalAlpha*=.45;
@@ -895,36 +964,7 @@ export class CanvasView {
           }
           c.restore();return;
         }
-        const {fontSize,textAlign}=item, x=textAlign==="right"?w:textAlign==="center"?w/2:0;
-        if(item.mark)paintMark(c,item.mark);
-        const font=letteredFont(standaloneFont(fontSize*(item.letterScale??1),item),lettering(pen?.style,item.fontFamily,item.face));
-        c.font=font;c.fillStyle=standaloneInk(item,this.theme);c.textAlign=textAlign;c.textBaseline="alphabetic";
-        const lineHeight=fontSize*1.4;
-        let baseline=this.textBaselines.get(font);
-        if(baseline===undefined){
-          const metrics=c.measureText("国Mg"),ascent=metrics?.fontBoundingBoxAscent??fontSize*.8;
-          const descent=metrics?.fontBoundingBoxDescent??fontSize*.2;
-          baseline=(lineHeight-ascent-descent)/2+ascent;
-          if(this.textBaselines.size>=128)this.textBaselines.clear();
-          this.textBaselines.set(font,baseline);
-        }
-        for(let i=0;i<item.lines.length;i++){
-          if(item.clip&&i*lineHeight>=h)break;
-          const y=i*lineHeight+baseline;
-          const row=item.lines[i];
-          // Soft-wrapped textarea lines can have hanging spaces outside the
-          // frame. Passing that advance as a constrained run compresses its ink.
-          const line=row.endsWith(" ")&&(c.measureText(row)?.width??0)>w?row.replace(/ +$/u,""):row;
-          if(w<fontSize&&plainTextWidth(line,fontSize,item)>w)c.fillText(line,x,y);
-          else c.fillText(line,x,y,w);
-          if(item.strike||item.underline){
-            const length=Math.min(w,c.measureText(line).width);
-            const left=textAlign==="left"?0:textAlign==="center"?(w-length)/2:w-length;
-            const thick=Math.max(1,fontSize/16);
-            if(item.strike)c.fillRect(left,y-fontSize*.32,length,thick);
-            if(item.underline)c.fillRect(left,y+thick,length,thick);
-          }
-        }
+        this.paintLines(c,item,pen);
       }
       c.restore();
     } else if (item.kind==="box") {

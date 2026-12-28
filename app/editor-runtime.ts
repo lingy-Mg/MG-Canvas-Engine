@@ -411,7 +411,9 @@ syncImportLabel();
 let liveCommands: Awaited<ReturnType<typeof attachBridge>>|undefined;
 function assetPaintChanged(){cameraRaster.clear();clearInteractionRaster();priorPaint=undefined;invalidate();}
 const filesOnCanvas=new FilePreviews(assetPaintChanged);
-const view = new CanvasView(canvas,{interactive:true,cardPlaceholders:cardHints,overviewDetail:true,fileFrame:filesOnCanvas.frame});
+const cameraRaster=new CameraRaster("camera",filesOnCanvas.frame);
+const view = new CanvasView(canvas,{interactive:true,cardPlaceholders:cardHints,overviewDetail:true,
+  fileFrame:filesOnCanvas.frame,cardTiles:cameraRaster.cards});
 const pointerFeedback=new PointerFeedback(hosts.feedback);
 const timelineFeedback=new TimelineFeedback(required("timeline-preview"));
 const motion=new SceneMotion(),motionPreference=window.matchMedia?.("(prefers-reduced-motion: no-preference)");
@@ -719,8 +721,8 @@ formatBar.register(()=>{
       editor.commitEdit({label:"设置"+cardName(style.kind)+"格式",patches:[{op:"putObject",value:next}]},generation,undefined,undefined,formatSeries(gesture,editor.history));
     },focus:()=>{if(textOverlay.card)textOverlay.card.focus();else canvas.focus({preventScroll:true});}}};
 });
-const cameraRaster=new CameraRaster("camera",filesOnCanvas.frame);
 let cameraTrim:ReturnType<typeof setTimeout>|undefined,lastCameraUse=0;
+let lastZoomRaster=-Infinity;
 // Retain reversal levels across short pauses, then keep only the current
 // surface. There is at most one timer, even on a high-refresh-rate display.
 const trimDelay=3500;
@@ -2942,7 +2944,12 @@ function displayFrame(timestamp:number,firstFrame=false){
       !ink.drawing&&!editor.preview&&(!editor.busy||editor.navigating);
     // A smooth flight has an exact final sample. Restore it without waiting for wheel idle.
     const landed=animatingZoom&&!zoomMotion.active;
-    const scale=cameraResolution.scale(width*height,dpr,navigating&&!landed,zoomMotion.active&&!large,
+    // A trackpad can interleave short translation bursts with pinch samples.
+    // Keep the zoom surface through those gaps. A pointer drag, a settled
+    // frame or sustained scrolling must immediately take the native path.
+    const sameZoom=priorPaint?.camera.zoom===editor.camera.zoom&&!animatingZoom;
+    const panning=sameZoom&&(editor.navigating||traceStart-lastZoomRaster>=60);
+    const scale=cameraResolution.scale(width*height,dpr,navigating&&!landed&&!panning,zoomMotion.active&&!large,
       timestamp,traceStart);
     const scaledPreview=scale!==dpr;
     // Cancelling the flight can leave only a pointer update queued.
@@ -3024,7 +3031,10 @@ function displayFrame(timestamp:number,firstFrame=false){
       if(box&&boxIntersectsRect(box,fileView))paintedImages.add(image);
       return cachedBitmap(image,owner);
     };
-    if(!stable){cameraRaster.clear();motionCost.reset();}
+    if(!stable){
+      cameraRaster.clear(old?.doc.id===editor.doc.id&&old.theme===activeTheme&&old.doc.theme===editor.doc.theme);
+      motionCost.reset();
+    }
     else if(old.patch!==scenePatch)cameraRaster.clearPositions();
     const traceScene=debug?performance.now():0;
     let content:ReturnType<CameraRaster["paint"]>,damage:Rect|undefined;
@@ -3075,14 +3085,17 @@ function displayFrame(timestamp:number,firstFrame=false){
       // One high-resolution document can cost more to repaint than many simple shapes.
       // Bound the temporary moving surface on high-DPI displays. The settled frame uses full resolution.
       const movingRatio=movingFiles?Math.min(ratio,Math.sqrt(4_800_000/(width*height))):ratio;
-      const clean=old.clean&&camera.zoom>old.camera.zoom?{canvas,camera:old.camera,ratio}:undefined;
-      content=cameraRaster.paint(camera,width,height,movingRatio,activeTheme,rasterGroups,cachedBitmap,animatingZoom,clean);
+      const clean=old.clean&&(camera.zoom>old.camera.zoom||panning)?{canvas,camera:old.camera,ratio}:undefined;
+      content=panning?cameraRaster.pan(camera,width,height,ratio,activeTheme,rasterGroups,cachedBitmap,clean):
+        cameraRaster.paint(camera,width,height,movingRatio,activeTheme,rasterGroups,cachedBitmap,animatingZoom,clean);
       if(content){
+        if(!sameZoom)lastZoomRaster=traceStart;
         lastCameraUse=traceStart;
         cameraTrim??=setTimeout(trimCameraLevels,trimDelay);
       }
     }
     const traceCache=debug?performance.now():0;
+    if(!content||!moving||panning)lastZoomRaster=-Infinity;
     if(!content&&dragSurface&&stable&&(large||measured||wide&&old.costlyView)&&!cameraChanged&&old.canDamage&&
       old.selection===editor.selectedIds&&editor.draggingObjects&&editor.preview&&sameDragSelection(old.drawnSelection,selected)){
       damage=dragDamage(projector,old.patch,scenePatch,camera,width,height,ratio,activeTheme,old.guides,guides);

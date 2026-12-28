@@ -124,7 +124,10 @@ TRACE = """() => {
       return fillRect.apply(this,arguments);
     };
     proto.drawImage=function(image){
-      if(this.canvas.id==="canvas"&&image instanceof OffscreenCanvas)mark("bitmap");
+      if(this.canvas.id==="canvas"&&image instanceof OffscreenCanvas){
+        mark("bitmap");
+        if(window.panWatch)window.panWatch(this,arguments);
+      }
       if(this.canvas.id==="canvas"&&arguments.length===3&&image?.probePoints)
         Object.assign(window.probes,image.probePoints);
       return drawImage.apply(this,arguments);
@@ -144,13 +147,22 @@ TRACE = """() => {
         }
         return paint.apply(this,arguments);
       };
-      const clear=off.fillRect;
+      const clear=off.fillRect,stripEnds=new WeakMap();
       off.fillRect=function(x,y,w,h){
         const t=this.getTransform();
         if(t.e===0&&t.f===0&&t.a===t.d){
           const fullX=Math.abs(w*t.a-this.canvas.width)<1.01,fullY=Math.abs(h*t.d-this.canvas.height)<1.01;
           if(x===0&&y===0&&fullX&&fullY)window.cacheBuilds++;
           else if(fullX||fullY)window.cacheStrips++;
+          // A scrolling buffer can split a full-height strip at its wrap row.
+          // Count it only when both parts cover the same columns in this frame.
+          else if(y>0&&Math.abs((y+h)*t.d-this.canvas.height)<.01)stripEnds.set(this,{at:timestamp,x,y,w});
+          else if(y===0){
+            const part=stripEnds.get(this);
+            if(part&&part.at===timestamp&&part.x===x&&part.w===w&&Math.abs(part.y-h)<.01){
+              window.cacheStrips++;stripEnds.delete(this);
+            }
+          }
         }
         return clear.apply(this,arguments);
       };
@@ -373,8 +385,9 @@ def check_card_zoom(page):
     board = page.locator("#canvas")
     # Read through a separate canvas. Repeated readbacks from the editor
     # itself can switch Chromium to software rendering in mid-test.
-    board.evaluate("""c => {
+    pan = board.evaluate("""async c => {
       const read = new OffscreenCanvas(c.width, c.height).getContext('2d', {willReadFrequently:true});
+      read.globalCompositeOperation = 'copy';
       const pixels = () => {
         read.drawImage(c, 0, 0);
         return read.getImageData(0, 0, c.width, c.height).data;
@@ -391,7 +404,53 @@ def check_card_zoom(page):
         }
         return true;
       };
+      if(devicePixelRatio!==1)return;
+      // At 100% zoom whole 22 px grid steps preserve the background phase.
+      // Compare both empty margins, including newly exposed rows and columns,
+      // against the stationary image. Follow the text itself through each pan.
+      const w=c.width,h=c.height,box=c.getBoundingClientRect(),samples=[];
+      const cx=Math.floor(w/2)-200,cy=Math.floor(h/2)-100;
+      const mismatch=(next,left,top,width,height,dx,dy)=>{
+        let changed=0;
+        for(let y=top;y<top+height;y++){
+          const first=4*(y*w+left),shift=4*(dy*w+dx);
+          for(let i=first;i<first+4*width;i++)
+            if(Math.abs(sharp[i]-next[i+shift])>1)changed++;
+        }
+        return changed;
+      };
+      let ink=0,transferred=0,x=0,y=0;
+      for(let j=cy;j<cy+200;j++)for(let i=cx;i<cx+400;i++)if(sharp[4*(j*w+i)]<160)ink++;
+      window.panWatch=(ctx,[source,sx,sy,sw,sh,dx,dy,dw,dh])=>{
+        if(ctx.getTransform().isIdentity&&[sx,sy,sw,sh,dx,dy].every(Number.isInteger)&&
+          sw===dw&&sh===dh&&sx>=0&&sy>=0&&sx+sw<=source.width&&sy+sh<=source.height&&
+          dx>=0&&dy>=0&&dx+dw<=w&&dy+dh<=h)transferred+=sw*sh;
+        else transferred=NaN;
+      };
+      try{
+        for(const [tx,ty] of [[22,22],[176,110],[352,220],[616,396],[176,110],[0,0],[-352,-220],[-616,-396],[0,0]]){
+          const strips=window.cacheStrips;
+          transferred=0;
+          c.dispatchEvent(new WheelEvent('wheel',{bubbles:true,cancelable:true,deltaX:x-tx,deltaY:y-ty,
+            clientX:box.left+box.width/2,clientY:box.top+box.height/2}));
+          await new Promise(requestAnimationFrame);
+          x=tx;y=ty;
+          const next=pixels();
+          samples.push({x,y,native:transferred===w*h,strips:window.cacheStrips-strips,
+            text:mismatch(next,cx,cy,400,200,x,y),
+            paper:mismatch(next,8,8,720,h-16,0,0)+mismatch(next,w-728,8,720,h-16,0,0)});
+        }
+      }finally{delete window.panWatch;}
+      return {ink,samples};
     }""")
+    if pan:
+        assert pan["ink"] > 1000, "the text probe must contain visible glyphs"
+        for sample in pan["samples"]:
+            assert sample["native"] and not sample["text"] and not sample["paper"], sample
+        assert sum(s["strips"] > 0 for s in pan["samples"][1:]) >= 2, pan
+        page.wait_for_function("paints.at(-1)?.kind === 'full'", timeout=3000)
+        assert page.evaluate("sharpFrame()"), "reversing a native pan changed the settled frame"
+        print(json.dumps({"native_pan_checks": pan}), flush=True)
     page.evaluate("window.paints=[]")
     for gesture in ("pan", "zoom", "pan"):
         page.evaluate(GESTURE, {"kind": gesture, "count": 24})

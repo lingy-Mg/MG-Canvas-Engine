@@ -6,7 +6,12 @@ const SIDE=8;
 const RADIUS=.85;
 const opacity={lines:.85,grid:.66,isometric:.55,cross:1};
 
-const phase=(value:number,period:number)=>((value%period)+period)%period;
+function phase(value:number,period:number){
+  const offset=((value%period)+period)%period;
+  // Reversing a pan can leave the camera a few ulps either side of a
+  // grid line. Keep the mark at the viewport edge in both directions.
+  return offset<1e-7||period-offset<1e-7?0:offset;
+}
 
 function mark(path:CanvasPath,x:number,y:number,cross:boolean){
   if(cross){

@@ -1,4 +1,4 @@
-import { test } from "node:test";
+import { test,type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { demo } from "../app/demo.ts";
 import { buildScene,flowLabelBox,hitTest } from "../scene/board.ts";
@@ -173,6 +173,79 @@ test("smooth zoom warms text once, keeps its ink centered and restores native gl
   assert.deepEqual(native,["新","缩放","缩放","缩放",long]);
   assert.equal(images.length,3);
   assert.equal(images[0].canvas.width,0);
+});
+
+function overviewFixture(t:TestContext){
+  const prior=Object.getOwnPropertyDescriptor(globalThis,"OffscreenCanvas");
+  const surfaces:Surface[]=[],ink:{text:string;font:string;color:string}[]=[],native:string[]=[];
+  const copies:number[][]=[],rotations:number[]=[],moves:number[][]=[];
+  let now=0,measured=0;
+  class Surface{
+    width:number;height:number;
+    constructor(w:number,h:number){this.width=w;this.height=h;surfaces.push(this);}
+    getContext(){
+      return {font:"",fillStyle:"",save(){},beginPath(){},rect(){},clip(){},setTransform(){},restore(){},
+        fillText(text:string){ink.push({text,font:this.font,color:this.fillStyle});}};
+    }
+  }
+  Object.defineProperty(globalThis,"OffscreenCanvas",{configurable:true,value:Surface});
+  t.after(()=>{
+    if(prior)Object.defineProperty(globalThis,"OffscreenCanvas",prior);
+    else Reflect.deleteProperty(globalThis,"OffscreenCanvas");
+  });
+  t.mock.method(performance,"now",()=>now);
+  const c={measureText:(text:string)=>{measured++;return fake(text);},fillText:(text:string)=>native.push(text),
+    drawImage:(_:Surface,...args:number[])=>copies.push(args),save(){},restore(){},
+    translate:(x:number,y:number)=>moves.push([x,y]),rotate:(angle:number)=>rotations.push(angle)} as unknown as CanvasRenderingContext2D;
+  const box={at:{x:5,y:10},width:120,height:60,rotation:0};
+  const item={kind:"nodeLabel",box,text:"审批\nDesk",rows:["审批","Desk"],fontSize:14,weight:500,color:"#222",maxLines:2} as const;
+  const painter=new NodeLabelPainter();
+  painter.beginZoomFrame();
+  return {painter,c,item,surfaces,ink,native,copies,moves,rotations,measures:()=>measured,expire:()=>{now+=10;}};
+}
+
+test("overview stamps reuse real label rows when moved or rotated and distinguish ink and typeface",t=>{
+  const {painter,c,item,surfaces,ink,native,copies,moves,rotations,measures}=overviewFixture(t);
+  painter.overview(c,item);
+  const first=measures();
+  assert.deepEqual(ink.map(g=>g.text),item.rows);
+  painter.overview(c,{...item,box:{...item.box,at:{x:17,y:24},rotation:.5}});
+  assert.deepEqual(copies[0].slice(0,4),copies[1].slice(0,4));
+  assert.deepEqual(moves,[[77,54]]);assert.deepEqual(rotations,[.5]);
+  assert.equal(copies[1][4]+copies[1][6]/2,0);assert.equal(copies[1][5]+copies[1][7]/2,0);
+  assert.equal(measures(),first);
+  painter.overview(c,item,"#fff");
+  painter.overview(c,{...item,fontFamily:"kaiti"});
+  painter.overview(c,item,item.color,"Custom Hand");
+  assert.equal(ink[2].color,"#fff");assert.match(ink[4].font,/KaiTi/);assert.match(ink[6].font,/Custom Hand/);
+  painter.overview(c,{...item,rows:undefined,text:"流程\n复核"});
+  assert.deepEqual(ink.slice(-2).map(g=>g.text),["流程","复核"]);
+  assert.equal(surfaces.length,1);assert.equal(copies.length,6);assert.equal(native.length,0);
+  painter.draw(c,item);
+  assert.deepEqual(native,item.rows);
+});
+
+test("a cold overview bounds measurements and pages while keeping every title visible",t=>{
+  const {painter,c,item,surfaces,ink,native,copies,measures,expire}=overviewFixture(t);
+  const box={...item.box,width:420,height:217};
+  for(let i=0;i<2000;i++){
+    const text="节点 "+i;
+    painter.overview(c,{...item,box,text,rows:[text]});
+  }
+  assert.equal(copies.length,12);assert.equal(measures(),12);
+  assert.equal(surfaces.length,2);assert(surfaces.reduce((sum,s)=>sum+s.width*s.height,0)<=524288);
+  assert.deepEqual([...ink.map(g=>g.text),...native],Array.from({length:2000},(_,i)=>"节点 "+i));
+  painter.beginZoomFrame();expire();
+  painter.overview(c,{...item,box,text:"节点 1",rows:["节点 1"]});
+  assert.equal(copies.length,13);
+  painter.overview(c,{...item,rows:undefined,text:"初审\n完成"});
+  painter.overview(c,{...item,rows:undefined,text:"运👩‍💻维",vertical:true});
+  assert.deepEqual(native.slice(-5),["初审","完成","运","👩‍💻","维"]);
+  assert.equal(measures(),12);
+  painter.beginZoomFrame();painter.beginZoomFrame();
+  painter.overview(c,{...item,box});
+  assert.equal(surfaces.filter(s=>s.width>0).length,2);
+  assert.equal(copies.length,14);
 });
 
 test("vertical flow labels paint a centered column of intact graphemes beyond the horizontal line cap",()=>{

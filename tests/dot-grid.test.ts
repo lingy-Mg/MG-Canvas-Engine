@@ -82,7 +82,20 @@ test("subpixel panning tracks the same world dots through a modulo wrap and whol
   for(let n=-16;n<=16;n++){
     const dx=period+n/8,dy=-period+n/8;
     close(paint(grid,356,248,z,r,dx,dy).centers,expected(356,248,z,r,dx,dy));
-    close(paint(grid,356,248,z,r,dx+period*16,dy-period*16).centers,expected(356,248,z,r,dx+period*16,dy-period*16));
+    close(paint(grid,356,248,z,r,dx+period*16,dy-period*16).centers,expected(356,248,z,r,dx,dy));
+  }
+});
+test("reversing a fractional pan preserves the first row and column at a whole grid period",()=>{
+  const x=387.2;
+  let returned=x;
+  for(const direction of [-1,1])for(let i=0;i<12;i++)returned+=direction*95.25;
+  for(const cached of [false,true]){
+    const grid=painter(cached);
+    for(const [zoom,offset] of [[.05,x],[.05,returned],[1,22-1e-12],[.64,14.08+1e-12]]){
+      const origin=paint(grid,356,248,zoom,1.25);
+      const shifted=paint(grid,356,248,zoom,1.25,offset,-offset);
+      assert.deepEqual(shifted.centers,origin.centers);
+    }
   }
 });
 test("a full-HD lattice reuses native tiles across frames, fractional pan and DPR",()=>{

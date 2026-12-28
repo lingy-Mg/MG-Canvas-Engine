@@ -13,6 +13,57 @@ import {SceneProjection} from "../scene/projector.ts";
 import {box} from "./fixtures/viewport-access.ts";
 
 const origin:Camera={zoom:1,offset:{x:38,y:-42}},point={x:277.5,y:61.25};
+test("native pan rolls only exposed strips and covers every fractional-DPI edge exactly once",t=>{
+  const prior=Object.getOwnPropertyDescriptor(globalThis,"OffscreenCanvas");
+  const surfaces:Surface[]=[],seeds:unknown[][]=[];
+  class Surface{
+    width:number;height:number;
+    constructor(w:number,h:number){this.width=w;this.height=h;surfaces.push(this);}
+    getContext(){return new Proxy({drawImage:(...args:unknown[])=>seeds.push(args)},
+      {get:(obj,key)=>Reflect.get(obj,key)??(()=>{})});}
+  }
+  Object.defineProperty(globalThis,"OffscreenCanvas",{configurable:true,value:Surface});
+  t.after(()=>{
+    if(prior)Object.defineProperty(globalThis,"OffscreenCanvas",prior);
+    else Reflect.deleteProperty(globalThis,"OffscreenCanvas");
+  });
+  const raster=new CameraRaster(),ratio=1.25,w=3441,h=1393;
+  const pw=Math.ceil(w*ratio),ph=Math.ceil(h*ratio);
+  const clean={canvas:{} as HTMLCanvasElement,camera:origin,ratio};
+  raster.setBackground("none");
+  const pan=(x:number,y:number)=>{
+    const camera={zoom:1,offset:{x:origin.offset.x+x,y:origin.offset.y+y}};
+    let queries=0;
+    const paint=raster.pan(camera,w,h,ratio,"light",({min,max})=>{
+      assert(max.x-min.x<w/2||max.y-min.y<h/2);
+      queries++;return [];
+    },()=>undefined,clean);
+    assert(paint);
+    const crops:number[][]=[];
+    paint({save(){},setTransform(){},restore(){},drawImage:(surface:Surface,...args:number[])=>{
+      assert.equal(surface,surfaces[0]);assert(args.every(Number.isInteger));
+      const [sx,sy,sw,sh,dx,dy,dw,dh]=args;
+      assert(sx>=0&&sy>=0&&sx+sw<=surface.width&&sy+sh<=surface.height);
+      assert(sw===dw&&sh===dh&&dw>0&&dh>0&&dx>=0&&dy>=0&&dx+dw<=pw&&dy+dh<=ph);
+      for(const [a,b,c,d] of crops)assert(dx>=a+c||dy>=b+d||dx+dw<=a||dy+dh<=b);
+      crops.push([dx,dy,dw,dh]);
+    }} as unknown as CanvasRenderingContext2D);
+    assert.equal(crops.reduce((n,[,,a,b])=>n+a*b,0),pw*ph);
+    assert(crops.length<=4);
+    return queries;
+  };
+  assert.equal(pan(8,4),4);
+  assert.equal(pan(70,80),0);
+  assert.equal(pan(600,400),2);
+  assert.equal(pan(-8,-4),2);
+  assert.equal(pan(0,0),0);
+  assert.equal(seeds.length,1);assert.equal(seeds[0][0],clean.canvas);
+  assert.equal(surfaces.length,1);
+  raster.clearPositions(true);
+  assert.equal(surfaces[0].width,0);
+  assert.equal(raster.pan(origin,7680,4320,1,"light",()=>[],()=>undefined),undefined);
+  assert.equal(surfaces.length,1);
+});
 test("the motion cache learns actual draw cost, never a long wait between cheap draws",()=>{
   const budget=new MotionCost();
   for(const t of [0,7,52,108,908]){budget.record(t,1.2);assert(!budget.active(t));}

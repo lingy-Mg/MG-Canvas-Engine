@@ -77,6 +77,48 @@ test("a tall card submits only nearby rows, keeping visible lines, decorations a
   assert(render({...card,rotation:Math.PI/2}).texts.has("row0"));
   assert(render({...card,content:{...card.content,underline:true}}).texts.has(" "));
 });
+test("tiny document and sticky text retain real lines, reuse their pixels and return to native type",t=>{
+  const prior=Object.getOwnPropertyDescriptor(globalThis,"OffscreenCanvas");
+  const glyphs:string[]=[],native:string[]=[],tiles:Tile[]=[],copies:Tile[]=[];
+  const context=(output:string[])=>new Proxy({
+    fillText:(text:string)=>output.push(text),drawImage:(source:Tile)=>copies.push(source),
+    measureText:(text:string)=>({width:8*text.length})
+  },{get:(obj,key)=>Reflect.get(obj,key)??(()=>{})});
+  class Tile{
+    width:number;height:number;
+    constructor(w:number,h:number){this.width=w;this.height=h;tiles.push(this);}
+    getContext(){return context(glyphs);}
+  }
+  Object.defineProperty(globalThis,"OffscreenCanvas",{configurable:true,value:Tile});
+  t.after(()=>{
+    if(prior)Object.defineProperty(globalThis,"OffscreenCanvas",prior);
+    else Reflect.deleteProperty(globalThis,"OffscreenCanvas");
+  });
+  const a=newCard("markdown",{x:250,y:200},"长文\n甲乙"),b=newCard("sticky",{x:620,y:200},"便签");
+  const scene=buildScene({...demo,order:[a.id,b.id],objects:{[a.id]:a,[b.id]:b}});
+  const cardTiles=new CardTiles();
+  const view=new CanvasView({getContext:()=>context(native)} as unknown as HTMLCanvasElement,
+    {interactive:true,overviewDetail:true,cardTiles,background:"none"});
+  view.size(1100,700,1);
+  const render=(zoom:number)=>view.draw(scene,{zoom,offset:{x:20,y:20}});
+  render(.05);
+  assert.match(glyphs.join(""),/长文甲乙便签/);
+  assert.equal(tiles.length,2);assert.equal(copies.length,2);
+  const before=glyphs.length;
+  cardTiles.clear(true);
+  render(.24);
+  assert.equal(glyphs.length,before);assert.equal(copies.length,4);
+  assert.equal(copies[0],copies[2]);assert.equal(copies[1],copies[3]);
+  assert.equal(native.length,0);
+  render(1);
+  assert.match(native.join(""),/长文甲乙便签/);
+  assert.equal(copies.length,4);
+  cardTiles.clear();
+  assert(tiles.every(tile=>!tile.width));
+  Reflect.deleteProperty(globalThis,"OffscreenCanvas");
+  native.length=0;render(.05);
+  assert.match(native.join(""),/长文甲乙便签/);
+});
 test("dense Markdown reuses bounded motion pixels across zoom levels while sharp paints retain native glyphs",t=>{
   const prior=Object.getOwnPropertyDescriptor(globalThis,"OffscreenCanvas");
   const allocations:Tile[]=[];

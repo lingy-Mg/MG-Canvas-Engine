@@ -7,11 +7,28 @@ import {CanvasView,CardTiles} from "./canvas.ts";
 import type {FileFrameLookup} from "./file-frame.ts";
 
 type Capture={canvas:OffscreenCanvas;view:CanvasView;camera:Camera;width:number;height:number;ratio:number;theme:WorkspaceTheme;sections:Scene;viewportOnly?:boolean;
-  dirty?:Map<string,Rect>};
+  dirty?:Map<string,Rect>;wrap?:{x:number;y:number}};
 type CleanFrame={canvas:HTMLCanvasElement;camera:Camera;ratio:number};
 type Paint=(context:CanvasRenderingContext2D)=>Scene;
 type Bitmap=(assetId:string,owner:string)=>CanvasImageSource|undefined;
 type Build={capture:Capture;scene:Scene;next:number};
+
+// The pan surface is a rolling buffer. Its logical top left can be anywhere
+// in the texture. Split at the two wrap points, never resampling a pixel.
+function blocks(frame:Capture,x:number,y:number,w:number,h:number,
+  visit:(sx:number,sy:number,width:number,height:number,dx:number,dy:number)=>void){
+  const {canvas,wrap}=frame;
+  if(!wrap){visit(x,y,w,h,0,0);return;}
+  for(let dy=0;dy<h;){
+    const sy=(y+dy+wrap.y)%canvas.height,rows=Math.min(h-dy,canvas.height-sy);
+    for(let dx=0;dx<w;){
+      const sx=(x+dx+wrap.x)%canvas.width,cols=Math.min(w-dx,canvas.width-sx);
+      visit(sx,sy,cols,rows,dx,dy);
+      dx+=cols;
+    }
+    dy+=rows;
+  }
+}
 
 // A batch may start a fresh CanvasView pass only if it doesn't depend on the
 // backdrop bounds tracked by earlier groups. Section titles are painted last.
@@ -61,6 +78,7 @@ export function rasterRatio(width:number,height:number,ratio:number,limit=6_000_
 export class CameraRaster{
   readonly cards?:CardTiles;
   private captures:Capture[]=[];
+  private panFrame?:Capture;
   private pending?:Build;
   private background:CanvasBackground="dots";
   private drawingTheme="paper";
@@ -85,13 +103,17 @@ export class CameraRaster{
     this.clear();
   }
 
-  clear(){
-    this.cards?.clear();
+  clear(keepThumbnails=false){
+    this.cards?.clear(keepThumbnails);
     this.clearPositions();
   }
 
   // Moving an object invalidates its placement but not immutable text layouts.
   clearPositions(keepCurrent=false){
+    if(this.panFrame){
+      this.panFrame.canvas.width=this.panFrame.canvas.height=0;
+      this.panFrame=undefined;
+    }
     const keep=keepCurrent&&this.captures.length?1:0;
     if(this.pending){this.captures.push(this.pending.capture);this.pending=undefined;}
     while(this.captures.length>keep){
@@ -103,6 +125,7 @@ export class CameraRaster{
   // Content-only changes keep the same footprint. Coalesce repeated ticks by
   // object and repair each zoom level only if its pixels are actually reused.
   invalidateContent(id:string,bounds:Rect){
+    if(this.panFrame)this.mark(this.panFrame,id,bounds);
     for(const capture of this.captures)this.mark(capture,id,bounds);
     if(this.pending)this.mark(this.pending.capture,id,bounds);
   }
@@ -119,15 +142,114 @@ export class CameraRaster{
 
   private repair(capture:Capture,query:(region:Rect)=>Scene,bitmap:Bitmap){
     if(!capture.dirty)return;
-    const {view,camera}=capture;
+    const {camera}=capture;
     for(const [id,damage] of capture.dirty){
       const scene=this.groups(query,camera,damage);
       // A drag has separate stationary, moving and foreground layers. Redraw
       // only the owning layer, including everything overlapping the object.
-      if(scene.some(group=>group.id===id))
-        view.draw(scene,camera,[],undefined,bitmap,undefined,undefined,undefined,undefined,undefined,undefined,undefined,undefined,{damage});
+      if(scene.some(group=>group.id===id))this.paintRegion(capture,scene,damage,bitmap);
     }
     capture.dirty=undefined;
+  }
+
+  // A pan preserves every glyph, photo and grid line from the settled view.
+  // Keep one native surface, separate from the lower-resolution zoom levels.
+  pan(camera:Camera,w:number,h:number,ratio:number,theme:WorkspaceTheme,query:(region:Rect)=>Scene,
+    bitmap:Bitmap,clean?:CleanFrame):Paint|undefined{
+    this.work="none";this.queriedGroups=0;
+    if(typeof OffscreenCanvas==="undefined"||w<1||h<1)return;
+    const pw=Math.ceil(w*ratio),ph=Math.ceil(h*ratio);
+    const mx=Math.min(256,Math.ceil(pw*.12)),my=Math.min(256,Math.ceil(ph*.12));
+    const width=pw+2*mx,height=ph+2*my;
+    // Oversized displays can still use the regular native renderer.
+    if(width*height>20_000_000||width>8192||height>8192)return;
+    const old=this.panFrame;
+    const same=old&&old.ratio===ratio&&old.theme===theme&&old.canvas.width===width&&old.canvas.height===height;
+    const previous=same&&old.camera.zoom===camera.zoom?old:undefined;
+    if(previous){
+      this.repair(previous,query,bitmap);
+      const x=Math.round((previous.camera.offset.x-camera.offset.x)*ratio);
+      const y=Math.round((previous.camera.offset.y-camera.offset.y)*ratio);
+      if(x>=0&&y>=0&&x+pw<=width&&y+ph<=height){
+        this.work="reuse";
+        return this.panCrop(previous,x,y,pw,ph);
+      }
+    }
+    const canvas=old?.canvas??new OffscreenCanvas(width,height);
+    const view=old?.view??new CanvasView(canvas,{interactive:true,overviewDetail:true,cardPlaceholders:true,
+      deferSectionTitles:true,background:this.background,fileFrame:this.fileFrame,cardTiles:this.cards});
+    view.sizePixels(width,height,ratio);view.setTheme(theme);view.setDrawingTheme(this.drawingTheme);
+    const source=previous??(clean?.ratio===ratio&&clean.camera.zoom===camera.zoom?clean:undefined);
+    const sx=source?mx+Math.round((camera.offset.x-source.camera.offset.x)*ratio):0;
+    const sy=source?my+Math.round((camera.offset.y-source.camera.offset.y)*ratio):0;
+    const extend=source&&Math.abs(sx)<width*.7&&Math.abs(sy)<height*.7;
+    const pose={zoom:camera.zoom,offset:extend?
+      {x:source.camera.offset.x+sx/ratio,y:source.camera.offset.y+sy/ratio}:
+      {x:camera.offset.x+mx/ratio,y:camera.offset.y+my/ratio}};
+    const frame:Capture={canvas,view,camera:pose,width:width/ratio,height:height/ratio,ratio,theme,sections:[]};
+    if(extend){
+      this.work="extend";
+      if(previous){
+        // No full-size texture copy when we run out of margin. The newly
+        // exposed bands replace just the pixels that scrolled out.
+        frame.wrap={x:((previous.wrap?.x??0)-sx+width)%width,y:((previous.wrap?.y??0)-sy+height)%height};
+      }else{
+        const ctx=canvas.getContext("2d")!;
+        ctx.setTransform(1,0,0,1,0,0);
+        ctx.drawImage(source.canvas,sx,sy);
+      }
+      // A fractional last row/column on the on-screen canvas may only be
+      // partly opaque. Repaint it once before it enters the rolling buffer.
+      const covered=previous?canvas:{width:Math.floor(w*ratio),height:Math.floor(h*ratio)};
+      this.paintEdges(frame,query,bitmap,sx,sy,covered,!!previous?.sections.length);
+    }else{
+      this.work="rebuild";
+      const scene=this.groups(query,pose,{min:{x:0,y:0},max:{x:frame.width,y:frame.height}});
+      frame.sections=scene.filter(g=>g.section);
+      view.draw(scene,pose,[],undefined,bitmap);
+    }
+    this.panFrame=frame;
+    return this.panCrop(frame,mx,my,pw,ph);
+  }
+
+  private panCrop(frame:Capture,x:number,y:number,w:number,h:number):Paint{
+    return context=>{
+      context.save();
+      context.setTransform(1,0,0,1,0,0);
+      blocks(frame,x,y,w,h,(sx,sy,width,height,dx,dy)=>{
+        context.drawImage(frame.canvas,sx,sy,width,height,dx,dy,width,height);
+      });
+      context.restore();
+      return frame.sections;
+    };
+  }
+
+  private paintRegion(frame:Capture,scene:Scene,area:Rect,bitmap:Bitmap){
+    const {view,camera,ratio:r}=frame;
+    const x=Math.round(area.min.x*r),y=Math.round(area.min.y*r);
+    blocks(frame,x,y,Math.round(area.max.x*r)-x,Math.round(area.max.y*r)-y,(sx,sy,w,h,dx,dy)=>{
+      const pose=frame.wrap?{zoom:camera.zoom,offset:{
+        x:camera.offset.x+(sx-x-dx)/r,y:camera.offset.y+(sy-y-dy)/r}}:camera;
+      const damage={min:{x:sx/r,y:sy/r},max:{x:(sx+w)/r,y:(sy+h)/r}};
+      view.draw(scene,pose,[],undefined,bitmap,undefined,undefined,undefined,undefined,undefined,undefined,undefined,undefined,{damage});
+    });
+  }
+
+  // Use backing pixels throughout. CSS widths rounded up at allocation can
+  // otherwise leave a translucent last column that travels across later pans.
+  private paintEdges(frame:Capture,query:(region:Rect)=>Scene,bitmap:Bitmap,sx:number,sy:number,
+    source:{width:number;height:number},hasSections:boolean){
+    const {canvas:{width,height},camera,ratio}=frame;
+    const left=Math.max(0,sx),right=Math.min(width,sx+source.width);
+    const top=Math.max(0,sy),bottom=Math.min(height,sy+source.height);
+    for(const [x0,y0,x1,y1] of [[0,0,left,height],[right,0,width,height],[left,0,right,top],[left,bottom,right,height]]){
+      if(x1<=x0||y1<=y0)continue;
+      const damage={min:{x:x0/ratio,y:y0/ratio},max:{x:x1/ratio,y:y1/ratio}};
+      const strip=this.groups(query,camera,damage);
+      hasSections||=strip.some(group=>group.section);
+      this.paintRegion(frame,strip,damage,bitmap);
+    }
+    if(hasSections)frame.sections=this.groups(query,camera,{min:{x:0,y:0},max:{x:width/ratio,y:height/ratio}}).filter(g=>g.section);
   }
 
   paint(camera:Camera,w:number,h:number,ratio:number,theme:WorkspaceTheme,query:(region:Rect)=>Scene,
@@ -150,16 +272,18 @@ export class CameraRaster{
     // Denser captures allow a wider reuse interval during motion.
     const maxScale=animatingZoom||this.mode==="camera"&&this.captures.length===capacity?
       3.25:Math.max(1.6,Math.min(2.25,ratio*1.5));
-    let match:Capture|undefined,region:ReturnType<typeof crop>;
+    let match:Capture|undefined,region:ReturnType<typeof crop>,best=Infinity;
     for(const content of this.captures){
-      if(match&&match.camera.zoom>=content.camera.zoom)continue;
+      // Prefer 1:1 on reversal. Penalize enlargement a little more than
+      // reduction because the coarser level may have omitted small text.
+      const scale=camera.zoom/content.camera.zoom;
+      const cost=scale>1?(scale-1)*1.25:1/scale-1;
+      if(cost>=best)continue;
       const area=crop(content.camera,camera,w,h,content.viewportOnly?w:width,content.viewportOnly?h:height,maxScale);
       if(!area)continue;
       if(area.scale!==1&&content.sections.some(group=>compactSection(group,camera.zoom)!==compactSection(group,content.camera.zoom)))continue;
-      match=content;region=area;
-      // On reversal prefer a ready, more legible level to magnifying a
-      // distant overview that may have omitted small text entirely.
-      if(area.scale<=1.5)break;
+      match=content;region=area;best=cost;
+      if(area.scale===1)break;
     }
     if(match&&region){
       const content=match,{x,y,scale}=region;
@@ -244,7 +368,7 @@ export class CameraRaster{
     let pose:Camera={zoom:camera.zoom,offset:reuse?
       {x:previous.camera.offset.x+shiftX,y:previous.camera.offset.y+shiftY}:{x:baseX,y:baseY}};
     let sections:Scene=[];
-    view.size(width,height,ratio);view.setTheme(theme);
+    view.sizePixels(Math.ceil(width*ratio),Math.ceil(height*ratio),ratio);view.setTheme(theme);
     const ctx=canvas.getContext("2d")!;
     // Align the cache to device pixels; the final crop retains the fractional camera position.
     if(reuse){
@@ -253,18 +377,9 @@ export class CameraRaster{
       ctx.setTransform(1,0,0,1,0,0);
       if(transparent)ctx.clearRect(0,0,canvas.width,canvas.height);
       ctx.drawImage(previous.canvas,shiftPixelsX,shiftPixelsY);
-      let hasSections=previous.sections.length>0;
-      const left=Math.max(0,shiftX),right=Math.min(width,width+shiftX);
-      const top=Math.max(0,shiftY),bottom=Math.min(height,height+shiftY);
-      for(const [x0,y0,x1,y1] of [[0,0,left,height],[right,0,width,height],[left,0,right,top],[left,bottom,right,height]]){
-        if(x1<=x0||y1<=y0)continue;
-        const damage={min:{x:x0,y:y0},max:{x:x1,y:y1}};
-        const strip=this.groups(query,pose,damage);
-        hasSections||=strip.some(group=>group.section);
-        view.draw(strip,pose,[],undefined,bitmap,undefined,undefined,undefined,undefined,undefined,undefined,undefined,undefined,{damage});
-      }
-      // Only section titles need a separate pass in the original paint order.
-      if(hasSections)sections=this.groups(query,pose,{min:{x:0,y:0},max:{x:width,y:height}}).filter(group=>group.section);
+      const frame={canvas,view,camera:pose,width,height,ratio,theme,sections};
+      this.paintEdges(frame,query,bitmap,shiftPixelsX,shiftPixelsY,previous.canvas,previous.sections.length>0);
+      sections=frame.sections;
     }else{
       this.work="rebuild";
       // When zooming out, reserve more world space for subsequent ticks instead
