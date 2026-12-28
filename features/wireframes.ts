@@ -1,8 +1,10 @@
-import type {BoardDocument,CubicHandles,Id,TextObject,VectorPath} from "../core/document.ts";
+import {incidentConnectorIds} from "../core/connection-index.ts";
+import {isBox,validPathGeometry,type BoardDocument,type BoardObject,type CubicHandles,type Endpoint,type Id,type TextObject,type VectorPath} from "../core/document.ts";
 import {flowGroupOf,groupedMembers} from "../core/flow-groups.ts";
-import {gridBox,worldToLocal,type Point} from "../core/geometry.ts";
+import {gridBox,gridPoint,localToWorld,worldToLocal,type Box,type Point} from "../core/geometry.ts";
 import {allocateId} from "../core/id.ts";
-import {similarity} from "../core/similarity.ts";
+import {closestSegment,nearestParameter,pathSegments,segmentPoint} from "../core/path-geometry.ts";
+import {orientChild,similarity} from "../core/similarity.ts";
 import {DEFAULT_TEXT_COLOR} from "../core/text-style.ts";
 import type {EditorSession} from "../session/editor.ts";
 
@@ -18,9 +20,9 @@ const bars={
   windows:{divider:40,x:44,width:540,paths:8}
 } as const;
 type Variant=keyof typeof bars;
-function field(variant:Variant,transform:ReturnType<typeof similarity>):TextObject{
+function field(variant:Variant,transform:ReturnType<typeof similarity>,extraWidth=0):TextObject{
   const {x,width,divider}=bars[variant];
-  const box=transform.box({at:{x,y:divider/2-11},width,height:22,rotation:0});
+  const box=transform.box({at:{x,y:divider/2-11},width:width+extraWidth,height:22,rotation:0});
   return {...gridBox(box),kind:"text",id:allocateId("text"),text:"",align:"left",
     heightMode:"fixed",fontSize:16*transform.scale,color:DEFAULT_TEXT_COLOR};
 }
@@ -96,6 +98,110 @@ export function wireframeHeader(doc:BoardDocument,group?:Id){
 }
 export type WireframeHeader=NonNullable<ReturnType<typeof wireframeHeader>>;
 
+// The midpoints of the four straight sides survive a group rotation. Recover
+// their axes from the actual outline rather than its axis-aligned paint bounds.
+function outlineBox(path:VectorPath):Box{
+  const v=path.vertices;
+  const dx=(v[2].x+v[3].x-v[6].x-v[7].x)/2,dy=(v[2].y+v[3].y-v[6].y-v[7].y)/2;
+  const width=Math.round(Math.hypot(dx,dy));
+  const height=Math.round(Math.hypot(v[4].x+v[5].x-v[0].x-v[1].x,v[4].y+v[5].y-v[0].y-v[1].y)/2);
+  const at={x:path.at.x+(v[6].x+v[7].x+dx-width)/2,y:path.at.y+(v[6].y+v[7].y+dy-height)/2};
+  return {at,width,height,rotation:Math.atan2(dy,dx)};
+}
+function headerHeight(box:Box,divider:VectorPath){
+  const [a,b]=divider.vertices;
+  return Math.round(worldToLocal({x:divider.at.x+(a.x+b.x)/2,y:divider.at.y+(a.y+b.y)/2},box).y);
+}
+export function wireframeInfo(doc:BoardDocument,group?:Id,preview?:ReadonlyMap<Id,BoardObject>){
+  const ids=group&&doc.flowGroups?.members[group];
+  if(!group||!ids||ids.length<8||ids.length>11)return;
+  const header=wireframeHeader(doc,group);
+  const variant=header?.variant??"phone";
+  if(!header&&ids.length!==9)return;
+  const parts=ids.map(id=>preview?.get(id)??doc.objects[id]);
+  const outline=parts[0],second=parts[1];
+  if(outline?.kind!=="path"||!outline.closed||!outline.curves||outline.vertices.length!==8||
+    second?.kind!=="path"||second.closed||second.vertices.length!==2)return;
+  const box=outlineBox(outline);
+  let top:number,bottom=0,scale:number;
+  if(variant==="phone"){
+    const home=parts[2],battery=parts[7];
+    if(home?.kind!=="path"||battery?.kind!=="path"||!battery.closed||!battery.curves||battery.vertices.length!==8||
+      parts.some((part,i)=>i!==0&&i!==7&&(part?.kind!=="path"||part.closed||part.vertices.length!==2)))return;
+    const [a,b]=home.vertices;
+    scale=Math.hypot(b.x-a.x,b.y-a.y)/104;
+    top=Math.round(36*scale);bottom=Math.round(28*scale);
+  }else{
+    top=headerHeight(box,second);
+    scale=top/bars[variant].divider;
+  }
+  if(!box.width||top<=0||top+bottom>=box.height)return;
+  const content=orientChild(box,{at:{x:box.at.x,y:box.at.y+top},width:box.width,height:box.height-top-bottom,rotation:0});
+  const minWidth=Math.ceil((variant==="phone"?240:224)*scale),minHeight=Math.ceil((variant==="phone"?128:104)*scale);
+  return {doc,group,ids,variant,outline,box,content,minWidth,minHeight,parts};
+}
+export type WireframeInfo=NonNullable<ReturnType<typeof wireframeInfo>>;
+
+// Path anchors store offsets. Keep their position on the same segment even
+// when only one end of the divider (or one side of a rounded box) moves.
+function reanchor(end:Endpoint,before:VectorPath,after:VectorPath):Endpoint{
+  if(end.kind!=="anchor"||end.objectId!==before.id||!end.relative)return end;
+  const point={x:before.at.x+end.relative.x,y:before.at.y+end.relative.y};
+  const segments=pathSegments(before),index=closestSegment(segments,point,1);
+  if(index===undefined)return end;
+  const t=nearestParameter(segments[index],point);
+  const a=segmentPoint(segments[index],t),b=segmentPoint(pathSegments(after)[index],t);
+  const x=end.relative.x+(b.x-a.x)-(after.at.x-before.at.x),y=end.relative.y+(b.y-a.y)-(after.at.y-before.at.y);
+  return x===end.relative.x&&y===end.relative.y?end:{...end,relative:{x,y}};
+}
+
+/** Keep fixed-size controls attached to their edge. Only the outline, divider,
+ * address field and text span stretch. Original IDs, paints and curves survive. */
+export function resizeWireframe(info:WireframeInfo,width:number,height:number,at?:Point){
+  const {box,variant,parts}=info;
+  width=Math.round(width);height=Math.round(height);
+  if(!Number.isFinite(width+height)||width<info.minWidth||height<info.minHeight||width>1e6||height>1e6)return;
+  const result=new Map<Id,BoardObject>();
+  const dx=width-box.width,dy=height-box.height;
+  if(!dx&&!dy)return result;
+  const origin=localToWorld({x:0,y:0},box);
+  const target=at?localToWorld({x:0,y:0},{at,width,height,rotation:box.rotation}):origin;
+  const change=similarity({x:target.x-origin.x,y:target.y-origin.y},box.rotation);
+  for(const [i,item] of parts.entries()){
+    if(item.kind==="text"){
+      const p=change.point({x:dx/2,y:0});
+      const next={...item,width:item.width+dx,at:gridPoint({x:item.at.x+p.x-dx/2,y:item.at.y+p.y})};
+      if(!isBox(next))return;
+      result.set(item.id,next);
+      continue;
+    }
+    if(item.kind!=="path")return;
+    const start=gridPoint({x:item.at.x+target.x-origin.x,y:item.at.y+target.y-origin.y});
+    const vertices=item.vertices.map((v,j)=>{
+      let x=0,y=0;
+      if(!i||variant==="browser"&&i===6){
+        if(j>=1&&j<=4)x=dx;
+        if(!i&&j>=3&&j<=6)y=dy;
+      }else if(variant==="phone"){
+        x=i<=2?Math.round(width/2)-Math.round(box.width/2):dx;
+        if(i===2)y=dy;
+      }else if(i===1?j===1:i>=(variant==="browser"?7:4))x=dx;
+      const shift=change.vector({x,y});
+      return gridPoint({x:v.x+shift.x,y:v.y+shift.y});
+    });
+    const next={...item,at:start,vertices};
+    if(!validPathGeometry(next))return;
+    result.set(item.id,next);
+    for(const id of incidentConnectorIds(info.doc,item.id)){
+      const line=result.get(id)??info.doc.objects[id];
+      if(line.kind!=="connector")continue;
+      const from=reanchor(line.from,item,next),to=reanchor(line.to,item,next);
+      if(from!==line.from||to!==line.to)result.set(id,{...line,from,to});
+    }
+  }
+  return result;
+}
+
 export function wireframeText(doc:BoardDocument,id:Id){
   const item=doc.objects[id];
   if(item?.kind!=="text"||item.heightMode!=="fixed")return;
@@ -114,14 +220,14 @@ export function wireframeFieldAt(bar:WireframeHeader,point:Point){
   }
   // Older projects only have paths. Infer their transform from the full-width
   // separator and add the missing text only after a nonempty edit.
-  const [a,b]=divider.vertices,dx=b.x-a.x,dy=b.y-a.y;
-  const transform=similarity({x:divider.at.x+a.x,y:divider.at.y+a.y},Math.atan2(dy,dx),
-    Math.hypot(dx,dy)/wireframes[0].width,{x:0,y:bars[variant].divider});
-  const origin=transform.point({x:0,y:0});
+  const box=outlineBox(outline),scale=headerHeight(box,divider)/bars[variant].divider;
+  if(scale<=0)return;
+  const origin=localToWorld({x:0,y:0},box),transform=similarity(origin,box.rotation,scale);
   if(Math.hypot(origin.x-outline.at.x,origin.y-outline.at.y)>3)return;
   const {x,y}=transform.local(point),spec=bars[variant];
-  if(x<spec.x-pad||x>spec.x+spec.width+pad||Math.abs(y-spec.divider/2)>15)return;
-  return field(variant,transform);
+  const extra=box.width/scale-wireframes[0].width;
+  if(x<spec.x-pad||x>spec.x+spec.width+extra+pad||Math.abs(y-spec.divider/2)>15)return;
+  return field(variant,transform,extra);
 }
 
 export function saveWireframeField(editor:EditorSession,bar:WireframeHeader,item:TextObject,input:string,generation:symbol){

@@ -1,7 +1,7 @@
 import {tr} from "./i18n.ts";
 import type {BoardDocument,Id} from "../core/document.ts";
 import {SelectionProperties} from "../features/selection-appearance.ts";
-import {wireframeHeader} from "../features/wireframes.ts";
+import {resizeWireframe,wireframeHeader,wireframeInfo} from "../features/wireframes.ts";
 import {MAX_TEXT_LENGTH} from "../features/plain-text.ts";
 import {propertyWidget} from "./property-view.ts";
 import type {EditorSession} from "../session/editor.ts";
@@ -32,20 +32,48 @@ export function selectionProperties(editor:EditorSession,enabled:()=>boolean,top
   }
   const original=model(editor.doc);
   if(!original.fields.length)return live;
-  const bar=wireframeHeader(editor.doc,editor.selectedGroup);
-  if(bar?.text&&bar.ids.every(id=>!editor.isHidden(id))){
-    const {id}=bar.text,caption=bar.variant==="browser"?tr("地址栏"):tr("窗口标题");
+  const frame=wireframeInfo(editor.doc,editor.selectedGroup);
+  if(frame&&frame.ids.every(id=>!editor.isHidden(id))){
     const section=propertySection(form,tr("原型外框"));
-    const row=propertyWidget(section,{kind:"input",name:"wireframeText",label:caption,caption,className:"flat-input"});
-    row.style.gridColumn="1 / -1";
-    const field=row.querySelector("input")!;
-    field.spellcheck=false;
-    field.maxLength=Math.max(bar.text.text.length,MAX_TEXT_LENGTH);
-    live.input(field,tr("编辑")+caption,doc=>{
-      const item=doc.objects[id];return item?.kind==="text"?item.text:undefined;
-    },doc=>{
-      const item=doc.objects[id];return item?.kind==="text"?{...item,text:field.value}:undefined;
+    const bar=wireframeHeader(editor.doc,frame.group);
+    if(bar?.text){
+      const {id}=bar.text,caption=bar.variant==="browser"?tr("地址栏"):tr("窗口标题");
+      const row=propertyWidget(section,{kind:"input",name:"wireframeText",label:caption,caption,className:"flat-input"});
+      row.style.gridColumn="1 / -1";
+      const field=row.querySelector("input")!;
+      field.spellcheck=false;
+      field.maxLength=Math.max(bar.text.text.length,MAX_TEXT_LENGTH);
+      live.input(field,tr("编辑")+caption,doc=>{
+        const item=doc.objects[id];return item?.kind==="text"?item.text:undefined;
+      },doc=>{
+        const item=doc.objects[id];return item?.kind==="text"?{...item,text:field.value}:undefined;
+      });
+    }
+    const read=(d:BoardDocument)=>wireframeInfo(d,frame.group);
+    live.number(section,"wireframeWidth",tr("宽度"),d=>read(d)?.box.width,(d,n)=>{
+      const current=read(d);return current&&resizeWireframe(current,n,current.box.height);
+    },frame.minWidth,1e6,true,1);
+    live.number(section,"wireframeHeight",tr("高度"),d=>read(d)?.box.height,(d,n)=>{
+      const current=read(d);return current&&resizeWireframe(current,current.box.width,n);
+    },frame.minHeight,1e6,true,1);
+    const followRow=propertyWidget(section,{kind:"switch",name:"wireframeFollow",caption:tr("内容跟随")},form);
+    const clipRow=propertyWidget(section,{kind:"switch",name:"wireframeClip",caption:tr("内容裁剪")},form);
+    const follow=followRow.querySelector("input")!,clip=clipRow.querySelector("input")!;
+    followRow.title=tr("完整放入的对象随外框移动，完全拖出即可分离");
+    live.watch(()=>{
+      const settings=read(editor.doc)?.outline.wireframe;
+      follow.checked=!!settings;clip.checked=!!settings?.clip;clip.disabled=!settings;
+      clipRow.title=settings?tr("隐藏超出内容区的部分，关闭后恢复显示"):tr("先开启内容跟随");
     });
+    follow.addEventListener("change",()=>live.write(follow,tr("内容跟随"),d=>{
+      const current=read(d);if(!current)return;
+      const {wireframe,...outline}=current.outline;
+      return follow.checked?{...outline,wireframe:{contents:[]}}:outline;
+    },false));
+    clip.addEventListener("change",()=>live.write(clip,tr("内容裁剪"),d=>{
+      const outline=read(d)?.outline;if(!outline?.wireframe)return;
+      return {...outline,wireframe:{contents:outline.wireframe.contents,...(clip.checked?{clip:true as const}:{})}};
+    },false));
   }
   const grid=propertySection(form,tr("共同外观"));
   outlineProperties(grid,live,editor,original.appearanceIds);

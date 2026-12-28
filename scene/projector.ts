@@ -2,14 +2,15 @@ import type { BoardDocument,BoardObject,Connector,Id } from "../core/document.ts
 import {rememberEmptyConnections} from "../core/connection-index.ts";
 import {flowGroupOf,groupUnit,insideGroup,selectionGroupOf} from "../core/flow-groups.ts";
 import {Dependencies} from "../features/interaction-dependencies.ts";
+import {wireframeClips,wireframeList} from "../features/wireframe-content.ts";
 import {isTaskSource} from "../features/task-view.ts";
 import {formulaRevision} from "../platform/formulas.ts";
-import type { Rect } from "../core/geometry.ts";
-import {gridPoint} from "../core/geometry.ts";
+import type { Box,Rect } from "../core/geometry.ts";
+import {boxBounds,gridPoint} from "../core/geometry.ts";
 import type { ChangeSet } from "../core/history.ts";
-import { alignmentBounds,marqueeBounds,marqueeHit,mergeBounds,projectGeometry,sectionsBehind,type MarqueeRule } from "./board.ts";
+import { alignmentBounds,marqueeBounds,marqueeHit,mergeBounds,projectGeometry,sectionsBehind,visibleBounds,type MarqueeRule } from "./board.ts";
 import {connectorLabelPlacements,hasConnectorLabel,labelIndexBounds,placeConnectorLabels} from "./connector-labels.ts";
-import {DragAlignment} from "../session/drag-alignment.ts";
+import {DragAlignment,wireframeGuides} from "../session/drag-alignment.ts";
 import {ResizeAlignment} from "../session/resize-alignment.ts";
 import {resizable} from "../session/resize.ts";
 import {planBoardMove} from "./section-move.ts";
@@ -22,7 +23,20 @@ import type {GridQueryWork} from "./spatial-grid.ts";
 import {defaultFont} from "../platform/text-metrics.ts";
 
 export type SceneOverride=Readonly<{objects:ReadonlyMap<Id,BoardObject>;extra?:readonly Id[];topicLayouts?:ReadonlyMap<Id,readonly PaintedTopic[]>}>;
+// A frame can move or resize without changing its children's geometry.
+function invalidateClips(before:ReadonlyMap<Id,Box>,after:ReadonlyMap<Id,Box>,dirty:Set<Id>){
+  if(before===after)return;
+  for(const [id,a] of before){
+    const b=after.get(id);
+    if(a!==b&&(!b||a.width!==b.width||a.height!==b.height||a.rotation!==b.rotation||a.at.x!==b.at.x||a.at.y!==b.at.y))
+      dirty.add(id);
+  }
+  for(const id of after.keys())if(!before.has(id))dirty.add(id);
+}
 export type AlignmentQueryWork=Readonly<{cells:number;memberships:number;objects:number;returned:number;limited:boolean}>;
+type WireframeSnaps={list:ReturnType<typeof wireframeList>;hidden:ReadonlySet<Id>;zones:SnapSections;
+  guides:Map<Rect,ReturnType<typeof wireframeGuides>>;chrome:Set<Id>};
+type SnapScope={region?:SnapRegion;wireframes?:WireframeSnaps};
 export type ProjectionUpdate=Readonly<{mode:"none"|"full"|"incremental"|"reuse";projected:number}>;
 // Optional drag assistance gives way to free movement above either budget.
 const SNAP_PROBES=256,SNAP_ENTRIES=512;
@@ -302,12 +316,16 @@ export class SceneProjection {
       this.previous=this.snapshot();
       return this.reset(doc);
     }
-    if(doc.objects===this.doc.objects&&doc.order===this.doc.order&&doc.assets===this.doc.assets){
+    const dirty=new Set<Id>();
+    invalidateClips(wireframeClips(this.doc),wireframeClips(doc),dirty);
+    if(!dirty.size&&doc.objects===this.doc.objects&&doc.order===this.doc.order&&doc.assets===this.doc.assets){
       this.doc=doc;return {mode:"none",projected:0};
     }
     if(doc.schemaVersion!==this.doc.schemaVersion)return this.reset(doc);
     const direct=new Set([...change.added,...change.updated,...change.removed]);
-    const dirty=new Set([...direct,...change.invalidatedMaps,...change.invalidatedConnectors]);
+    for(const id of direct)dirty.add(id);
+    for(const id of change.invalidatedMaps)dirty.add(id);
+    for(const id of change.invalidatedConnectors)dirty.add(id);
     if(doc.schemaVersion>=9&&(this.controls||change.added.some(id=>doc.objects[id]?.interaction)||
         change.updated.some(id=>doc.objects[id]?.interaction))){
       const base=(id:Id)=>this.doc.objects[id],get=(id:Id)=>doc.objects[id];
@@ -361,6 +379,7 @@ export class SceneProjection {
   overlay(override?:SceneOverride,viewport?:Rect):ReadonlyMap<Id,DrawGroup>{
     if(!override||!override.objects.size&&!override.topicLayouts?.size)return EMPTY;
     const dirty=new Set(override.objects.keys());
+    invalidateClips(wireframeClips(this.doc),wireframeClips(this.doc,override.objects),dirty);
     for(const id of override.topicLayouts?.keys()??[])dirty.add(id);
     for(const id of dirty)for(const link of this.adjacency.get(id)??[])dirty.add(link);
     const ids=[...dirty].filter(id=>!this.hidden.has(id));
@@ -380,11 +399,12 @@ export class SceneProjection {
       budget.memberships-=work.memberships;
     },budget);
   }
-  selectedBounds(ids:readonly Id[],patch:ReadonlyMap<Id,DrawGroup>=EMPTY){
+  selectedBounds(ids:readonly Id[],patch:ReadonlyMap<Id,DrawGroup>=EMPTY,visible=false){
     let result:Rect|undefined;
     for(const id of ids){
       const group=this.group(id,patch);
-      if(group)result=mergeBounds(result,group.bounds);
+      const bounds=group&&(visible?visibleBounds(group):group.bounds);
+      if(bounds)result=mergeBounds(result,bounds);
     }
     return result;
   }
@@ -405,7 +425,7 @@ export class SceneProjection {
     });
     const hits=marqueeHit(singles,area,topics,rule);
     for(const group of groups){
-      const ids=groupUnit(doc,group),bounds=this.selectedBounds(ids,patch);
+      const ids=groupUnit(doc,group),bounds=this.selectedBounds(ids,patch,true);
       if(!bounds||!marqueeBounds(area,bounds,rule))continue;
       // The session expands one visible member to the unit and applies its locks.
       const first=ids.find(id=>this.group(id,patch));
@@ -420,8 +440,9 @@ export class SceneProjection {
   }
   /** Search nearby first, then use the tile directory to reach across sparse strips. */
   private alignmentTargets(near:Rect,strips:readonly Rect[],excluded:ReadonlySet<Id>,
-      scope:{region?:SnapRegion;area?:Rect;editingGroup?:Id;frames:boolean},audit?:(work:AlignmentQueryWork)=>void){
+      scope:SnapScope & {area?:Rect;editingGroup?:Id;frames:boolean},audit?:(work:AlignmentQueryWork)=>void){
     const {region,area,editingGroup,frames}=scope;
+    const chrome=area&&scope.wireframes?.guides.has(area)?scope.wireframes.chrome:undefined;
     const targets:{id:Id;bounds:Rect}[]=[];
     let cells=0,memberships=0,objects=0;
     const finish=(limited=false)=>{
@@ -450,7 +471,7 @@ export class SceneProjection {
       for(const strip of strips)if(!collect(strip))limited=true;
     }
     for(const id of ids){
-      if(excluded.has(id)||!direct&&editingGroup&&!insideGroup(this.doc,id,editingGroup))continue;
+      if(excluded.has(id)||chrome?.has(id)||!direct&&editingGroup&&!insideGroup(this.doc,id,editingGroup))continue;
       const group=this.identity.get(id);
       if(!group||!!group.section!==frames||!searched.some(rect=>overlaps(group.bounds,rect)))continue;
       const item=this.doc.objects[id];objects++;
@@ -461,19 +482,54 @@ export class SceneProjection {
     return finish(limited);
   }
 
+  private wireframeSnaps?:WireframeSnaps;
+  private snapScope(excluded:ReadonlySet<Id>,frames:boolean):SnapScope{
+    const {doc,hidden,rank}=this,section=this.sections.resolver(rank,excluded,frames);
+    if(frames||!doc.flowGroups)return {region:section};
+    const list=wireframeList(doc);
+    if(!list.length)return {region:section};
+    if(this.wireframeSnaps?.list!==list||this.wireframeSnaps.hidden!==hidden){
+      const zones=new SnapSections(),guides=new Map<Rect,ReturnType<typeof wireframeGuides>>(),chrome=new Set<Id>();
+      for(const {outline,content,ids} of list){
+        // World-axis guides are accurate only for axis-aligned content areas.
+        if(hidden.has(outline.id)||Math.abs(Math.sin(2*content.rotation))>1e-7)continue;
+        const area=boxBounds(content);
+        zones.add(outline.id,area);guides.set(area,wireframeGuides(outline.id,area));
+        for(const id of ids)chrome.add(id);
+      }
+      this.wireframeSnaps={list,hidden,zones,guides,chrome};
+    }
+    const {zones,chrome}=this.wireframeSnaps;
+    const interior=zones.resolver(rank,excluded,false);
+    if(!interior)return {region:section};
+    for(const id of excluded)if(chrome.has(id))return {region:section};
+    // Keep the innermost region, including a wireframe placed inside a section.
+    const size=(b:Rect)=>(b.max.x-b.min.x)*(b.max.y-b.min.y);
+    const region:SnapRegion=section?box=>{
+      const a=section(box),b=interior(box);
+      if(a===null||b===null)return null;
+      return a&&b?(size(a)<size(b)?a:b):a??b;
+    }:interior;
+    return {region,wireframes:this.wireframeSnaps};
+  }
   private dragAlignment(source:Rect|undefined,viewport:Rect,zoom:number,excluded:ReadonlySet<Id>,frames:boolean,audit?:(work:AlignmentQueryWork)=>void){
     if(!source||!finite(source)||!finite(viewport)||zoom<=0||!Number.isFinite(zoom))return;
-    const doc=this.doc,region=this.sections.resolver(this.rank,excluded,frames);
-    return new DragAlignment(source,viewport,zoom,(near,strips,area,editingGroup)=>this.doc===doc?
-      this.alignmentTargets(near,strips,excluded,{region,area,editingGroup,frames},audit):[],region);
+    const doc=this.doc,scope=this.snapScope(excluded,frames);
+    return new DragAlignment(source,viewport,zoom,(near,strips,area,editingGroup)=>{
+      if(this.doc!==doc)return [];
+      const targets=this.alignmentTargets(near,strips,excluded,{...scope,area,editingGroup,frames},audit);
+      const guides=area&&scope.wireframes?.guides.get(area);
+      if(guides&&(!editingGroup||insideGroup(doc,guides.id,editingGroup)))targets.push(...guides.targets);
+      return targets;
+    },scope.region);
   }
   prepareResize(id:Id,viewport:Rect,zoom:number){
     const doc=this.doc,excluded=new Set([id]);
-    const frames=doc.objects[id]?.kind==="section",region=this.sections.resolver(this.rank,excluded,frames);
+    const frames=doc.objects[id]?.kind==="section",scope=this.snapScope(excluded,frames);
     return new ResizeAlignment(viewport,zoom,(near,area,editingGroup)=>{
       if(this.doc!==doc)return [];
-      return this.alignmentTargets(near,[],excluded,{region,area,editingGroup,frames}).map(t=>doc.objects[t.id]).filter(resizable);
-    },region);
+      return this.alignmentTargets(near,[],excluded,{...scope,area,editingGroup,frames}).map(t=>doc.objects[t.id]).filter(resizable);
+    },scope.region);
   }
   /** Split a contiguous run of freely moving objects from its static surroundings.
    * Backdrop-dependent drawing and connector routing still use the live projection. */
@@ -487,7 +543,7 @@ export class SceneProjection {
     for(const item of movers){
       if(item!==doc.objects[item.id]||this.hidden.has(item.id)||this.adjacency.has(item.id)||!independent(item))return;
       const rank=this.rank.get(item.id),group=this.identity.get(item.id);
-      if(rank===undefined||!group)return;
+      if(rank===undefined||!group||group.clip)return;
       first=Math.min(first,rank);last=Math.max(last,rank);
       ids.add(item.id);groups.push(group);
     }

@@ -135,7 +135,8 @@ export type MindMap = Readonly<{
 }>;
 export type InkObject = InkGeometry & Readonly<{ kind:"ink"; id:Id }>;
 export type CubicHandles=Readonly<{out:Point;in:Point}>;
-export type VectorPath = Readonly<{kind:"path";id:Id;at:Point;vertices:readonly Point[];closed:boolean;stroke:string;strokeWidth:number;linePattern?:OutlinePattern;fill?:string;curves?:Readonly<Record<string,CubicHandles>>}>;
+export type WireframeContent=Readonly<{contents:readonly Id[];clip?:true}>;
+export type VectorPath = Readonly<{kind:"path";id:Id;at:Point;vertices:readonly Point[];closed:boolean;stroke:string;strokeWidth:number;linePattern?:OutlinePattern;fill?:string;curves?:Readonly<Record<string,CubicHandles>>;wireframe?:WireframeContent}>;
 export const MAX_PATH_VERTICES=4096, MAX_BOARD_PATH_VERTICES=200_000, MAX_PATH_STROKE=64;
 export const MAX_BOARD_INK_SAMPLES = 200_000;
 export type BoardObject = (ShapeObject | TextObject | ImageObject | AttachmentObject | Connector | MindMap | InkObject | VectorPath | TableObject | CalendarObject | TimerObject | CanvasGanttObject | SectionObject)&Readonly<{interaction?:Interaction;taskLinks?:readonly TaskMember[]}>;
@@ -523,6 +524,7 @@ function validateStructure(input: unknown,owned=false): readonly ValidationIssue
   const { objects, assets, order } = input;
   if("componentDefinitions" in input)validateComponents(input.componentDefinitions,assets,add);
   const ordered = new Set<Id>();
+  const followed = new Set<Id>();
   for (const id of order) {
     if (!isId(id) || !has(objects, id)) { add("order", "unknown object id"); continue; }
     if (ordered.has(id)) add("order", "duplicate object " + id);
@@ -638,7 +640,15 @@ function validateStructure(input: unknown,owned=false): readonly ValidationIssue
       const file=isId(obj.assetId)&&has(assets,obj.assetId)&&assets[obj.assetId];
       if(!isBox(obj)||!validAttachmentName(obj.name)||!isRecord(file)||file.mime!==FILE_ASSET_MIME)add(path,"invalid attachment or missing file asset");
     } else if(obj.kind==="path"){
-      reportUnknownFields(obj,["id","kind","at","vertices","closed","stroke","strokeWidth","linePattern","fill","curves"],path,add);
+      reportUnknownFields(obj,["id","kind","at","vertices","closed","stroke","strokeWidth","linePattern","fill","curves","wireframe"],path,add);
+      if("wireframe" in obj){
+        const frame=obj.wireframe;
+        if(!obj.closed||!isRecord(frame)||!allowedKeys(frame,["contents","clip"])||"clip" in frame&&frame.clip!==true||
+          !Array.isArray(frame.contents)||!frame.contents.every(id=>{
+            if(!isId(id)||id===obj.id||!ordered.has(id)||followed.has(id))return false;
+            followed.add(id);return true;
+          }))add(path+".wireframe","invalid wireframe contents");
+      }
       if("linePattern" in obj&&!inList(obj.linePattern,["solid","dashed"]))add(path+".linePattern","invalid path line pattern");
       if(input.schemaVersion<3||!isPoint(obj.at)||typeof obj.closed!=="boolean"||!isHexPaint(obj.stroke)||!inRange(obj.strokeWidth,.25,MAX_PATH_STROKE)||
         ("fill" in obj&&(!obj.closed||!isHexPaint(obj.fill)))||!validVertices(obj.vertices,obj.closed,obj.at)||

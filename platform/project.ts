@@ -309,6 +309,7 @@ function serializeSnapshot(source:BoardDocument,captured:ReadonlyMap<Id,Uint8Arr
   const flowNotes:Record<Id,string>=Object.create(null);
   const connectorStyles:Record<Id,Pick<Connector,"linePattern"|"arrowhead">>=Object.create(null);
   const outlinePatterns:Record<Id,NonNullable<ShapeObject["linePattern"]>>=Object.create(null);
+  const wireframes:Record<Id,import("../core/document.ts").WireframeContent>=Object.create(null);
   const mindLayouts:Record<Id,StructuredMindLayout>=Object.create(null);
   const fishboneDirections:Record<Id,NonNullable<MindMap["fishboneDirection"]>>=Object.create(null);
   const mindStructureOptions:Record<Id,MindStructureOptions>=Object.create(null);
@@ -318,6 +319,10 @@ function serializeSnapshot(source:BoardDocument,captured:ReadonlyMap<Id,Uint8Arr
   const document=projectObjects(doc,object=>{
     let item=object;
     // Older readers reject unknown object fields even in v9+ documents.
+    if(item.kind==="path"&&item.wireframe){
+      const {wireframe,...base}=item;
+      wireframes[item.id]=wireframe;item=base;
+    }
     if((item.kind==="shape"||item.kind==="path")&&item.linePattern){
       const {linePattern,...base}=item;
       outlinePatterns[item.id]=linePattern;item=base;
@@ -396,6 +401,7 @@ function serializeSnapshot(source:BoardDocument,captured:ReadonlyMap<Id,Uint8Arr
   const result=JSON.stringify({format:PROJECT_NAME,version:1,document,assets,...readProjectNames(names),...(Object.keys(flowLabelSizes).length?{flowLabelSizes}:{}),
     ...(Object.keys(connectorStyles).length?{connectorStyles}:{}),
     ...(Object.keys(outlinePatterns).length?{outlinePatterns}:{}),
+    ...(Object.keys(wireframes).length?{wireframes}:{}),
     ...(Object.keys(flowLabelWeights).length?{flowLabelWeights}:{}),
     ...(Object.keys(flowLabelDirections).length?{flowLabelDirections}:{}),
     ...(Object.keys(flowNodeStyles).length?{flowNodeStyles}:{}),
@@ -457,7 +463,8 @@ export function decodeProject(json:string):ProjectPackage {
   const pictured=unpackTopicField(aligned,"topicImages" in data?data.topicImages:undefined,"image",value=>isTopicImage(value,aligned.assets),"工程中的脑图图片或资源引用无效。");
   const shapes=unpackFlowImages(pictured,"flowImages" in data?data.flowImages:undefined);
   const outlines=unpackOutlinePatterns(shapes,"outlinePatterns" in data?data.outlinePatterns:undefined);
-  const lines=unpackConnectorStyles(outlines,"connectorStyles" in data?data.connectorStyles:undefined);
+  const frames=unpackWireframes(outlines,"wireframes" in data?data.wireframes:undefined);
+  const lines=unpackConnectorStyles(frames,"connectorStyles" in data?data.connectorStyles:undefined);
   const doc=unpackFlowNotes(lines,"flowNotes" in data?data.flowNotes:undefined);
   return {document:doc,assets:readAssets(doc,data.assets as Record<Id,unknown>),...readProjectNames(data)};
 }
@@ -471,6 +478,20 @@ function unpackFlowImages(doc:BoardDocument,stored:unknown):BoardDocument{
     if(item?.kind!=="shape"||item.imageSettings||!isRecord(settings)||!("imageSettings" in settings)||
       Object.keys(settings).some(key=>key!=="imageSettings"&&key!=="imageFrame"))throw new Error(error);
     objects[id]={...item,...settings};
+  }
+  const next={...doc,objects};
+  assertDocument(next);
+  return freezeData(next);
+}
+function unpackWireframes(doc:BoardDocument,stored:unknown):BoardDocument{
+  if(stored===undefined)return doc;
+  const error="工程中的原型外框或内容引用无效。";
+  if(!isRecord(stored))throw new Error(error);
+  const objects:Record<Id,unknown>={...doc.objects};
+  for(const [id,wireframe] of Object.entries(stored)){
+    const item=objectById(doc,id);
+    if(item?.kind!=="path"||item.wireframe)throw new Error(error);
+    objects[id]={...item,wireframe};
   }
   const next={...doc,objects};
   assertDocument(next);

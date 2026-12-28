@@ -2,6 +2,7 @@ import type {BoardDocument,BoardObject,Connector,Id} from "../core/document.ts";
 import {selectionGroupOf,groupUnit} from "../core/flow-groups.ts";
 import {boxBounds,type Rect} from "../core/geometry.ts";
 import {sectionContains} from "../features/sections.ts";
+import {withWireframeContents} from "../features/wireframe-content.ts";
 import {planMove,type MovePlan} from "../session/transform.ts";
 import {projectGeometry,type Scene} from "./board.ts";
 
@@ -13,7 +14,7 @@ type MoveIndex={
 
 /** Freeze section membership and route ownership at the start of a translation. */
 export function planBoardMove(doc:BoardDocument,selected:readonly Id[],hidden?:ReadonlySet<Id>,index?:MoveIndex):MovePlan{
-  if(!index&&!selected.some(id=>doc.objects[id]?.kind==="section"))return planMove(doc,selected,undefined,hidden);
+  if(!index&&!selected.some(id=>doc.objects[id]?.kind==="section"))return planMove(doc,withWireframeContents(doc,selected,hidden),undefined,hidden);
   const ids=new Set(selected),contained=new Set<Id>(),lines=new Set<Connector>(),areas:Rect[]=[];
   let scene:Scene|undefined;
   for(const id of ids){
@@ -44,6 +45,7 @@ export function planBoardMove(doc:BoardDocument,selected:readonly Id[],hidden?:R
     });
     if(nodes.every(node=>contained.has(node)||ids.has(node)))for(const node of nodes)ids.add(node);
   }
+  if(doc.flowGroups)for(const id of withWireframeContents(doc,[...ids],hidden))ids.add(id);
   if(index)for(const id of ids){
     const item=index.display?.get(id)??doc.objects[id];
     if(item?.kind==="connector")lines.add(item);

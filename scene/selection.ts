@@ -1,5 +1,6 @@
 import type {BoardDocument,Id} from "../core/document.ts";
 import {layoutGroups,layoutMap} from "../features/mindmap-layout.ts";
+import {withWireframeContents} from "../features/wireframe-content.ts";
 import type {MindLayoutGroup} from "../features/mindmap-mixed.ts";
 import {buildScene,projectGeometry} from "./board.ts";
 import type {Scene} from "./board.ts";
@@ -35,7 +36,7 @@ function selectedGroup(scope:MindLayoutGroup,range:ReadonlySet<Id>):MindLayoutGr
  * Project partial topic ranges separately so omitted topics cannot move bound wires. */
 export function selectionScene(doc:BoardDocument,selected:readonly Id[],hidden:ReadonlySet<Id>,
   topics:ReadonlyMap<Id,ReadonlySet<Id>>,projection?:SceneProjection):Scene{
-  const ids=new Set(selected);
+  const ids=new Set(withWireframeContents(doc,selected,hidden));
   function groups(){
     if(projection)return [...ids].flatMap(id=>hidden.has(id)?[]:projection.group(id)??[])
       .sort((a,b)=>projection.paintOrder(a.id)-projection.paintOrder(b.id));

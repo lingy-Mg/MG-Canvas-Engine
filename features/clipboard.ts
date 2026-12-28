@@ -3,7 +3,8 @@ import {pruneLinks,setMembers} from "../core/task-links.ts";
 import {mapWebFiles} from "../core/web.ts";
 import {remapPredecessors} from "./topic-task.ts";
 import {remapMindSummaries,validSplitSummaries,type SplitSummary} from "./mindmap-summary.ts";
-import {groupUnit,selectionGroupOf} from "../core/flow-groups.ts";
+import {flowGroupOf,groupUnit,selectionGroupOf} from "../core/flow-groups.ts";
+import {withWireframeContents} from "./wireframe-content.ts";
 import {mapReferences} from "../core/interactions.ts";
 import type {Reference} from "../core/interactions.ts";
 import {libraryReferences,moduleLinks,resolveAppSource} from "./interaction-linker.ts";
@@ -70,6 +71,7 @@ function rewire(item:BoardObject,remap:(r:Reference)=>Reference):BoardObject{
   return interaction===item.interaction?item:{...item,interaction};
 }
 export function selectionDocument(doc:BoardDocument,selected:readonly Id[],hidden?:ReadonlySet<Id>,ranges?:ReadonlyMap<Id,ReadonlySet<Id>>,split?:SplitSummary[]):BoardDocument|undefined{
+  selected=withWireframeContents(doc,selected,hidden);
   const ids=new Set(hidden?.size?selected.filter(id=>!hidden.has(id)):selected),members:Record<Id,readonly Id[]>=Object.create(null);
   if(doc.flowGroups){
     const rows=doc.flowGroups.members,complete=new Map<Id,boolean>();
@@ -120,6 +122,12 @@ export function selectionDocument(doc:BoardDocument,selected:readonly Id[],hidde
   };
   for(const id of order){
     const item=objects[id];
+    if(item.kind==="path"&&item.wireframe){
+      const {wireframe,...path}=item;
+      const contents=wireframe.contents.filter(key=>Object.hasOwn(objects,key));
+      const group=flowGroupOf(doc,id);
+      objects[id]=group&&members[group]?{...path,wireframe:{...wireframe,contents}}:path;
+    }
     if(item.kind!=="connector")continue;
     const next=detachEndpoints(doc,item,end=>!owner(end)),from=remap(next.from),to=remap(next.to);
     objects[id]=from===next.from&&to===next.to?next:{...next,from,to};
@@ -299,6 +307,8 @@ export function remapTopicImages(map:MindMap,assets:ReadonlyMap<Id,Id>):MindMap{
 }
 function remapObject(item:BoardObject,id:Id,objects:ReadonlyMap<Id,Id>,assets:ReadonlyMap<Id,Id>,
   mapTopics:ReadonlyMap<Id,ReadonlyMap<Id,Id>>,delta:Point,allocate:(kind:string)=>Id):BoardObject{
+  if(item.kind==="path"&&item.wireframe)return {...item,id,at:shift(item.at,delta),
+    wireframe:{...item.wireframe,contents:item.wireframe.contents.map(key=>objects.get(key)!)}};
   if(item.kind==="connector"){
     const endpoint=(end:Endpoint):Endpoint=>end.kind==="free"?{kind:"free",point:shift(end.point,delta)}:
       end.topicId===undefined?{...end,objectId:objects.get(end.objectId)!}:

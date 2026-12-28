@@ -6,7 +6,8 @@ import type {SnapRegion} from "../scene/snap-sections.ts";
 
 type Axis="x"|"y";
 type Anchor=0|1|2;
-type Target=Readonly<{id:Id;bounds:Rect}>;
+// Frame guides are references only. They never occupy a row or obscure its guides.
+type Target=Readonly<{id:Id;bounds:Rect;frame?:"edge"|"inset"}>;
 type Span=Readonly<{min:number;max:number}>;
 /** axis is the translation axis. Alignment lines cross it; spacing rulers run along it. */
 type GuideSpan=Readonly<{axis:Axis;at:number;from:number;to:number;targetId:Id}>;
@@ -31,13 +32,24 @@ const other=(axis:Axis):Axis=>axis==="x"?"y":"x";
 const value=(b:Rect,a:Axis,i:Anchor)=>i===0?b.min[a]:i===2?b.max[a]:b.min[a]/2+b.max[a]/2;
 const apart=(a:Rect,b:Rect,axis:Axis)=>Math.max(0,a.min[axis]-b.max[axis],b.min[axis]-a.max[axis]);
 const shifted=(b:Rect,d:Point):Rect=>({min:{x:b.min.x+d.x,y:b.min.y+d.y},max:{x:b.max.x+d.x,y:b.max.y+d.y}});
+export function wireframeGuides(id:Id,bounds:Rect){
+  const {min,max}=bounds,pad=16;
+  const inset={min:{x:min.x+pad,y:min.y+pad},max:{x:max.x-pad,y:max.y-pad}};
+  const targets:Target[]=[{id,bounds,frame:"edge"}];
+  if(inset.min.x<inset.max.x&&inset.min.y<inset.max.y)targets.push({id,bounds:inset,frame:"inset"});
+  return {id,targets};
+}
+// Match like edges only. The inset shares the frame's center.
+function supportsPair(target:Target,source:Anchor,edge:Anchor){
+  return !target.frame||source===edge&&!(target.frame==="inset"&&edge===1);
+}
 function anchorRank(match:AnchorMatch):number{
   if(match.source===match.edge)return match.source===1?0:1;
   return match.source===1||match.edge===1?3:2;
 }
 
 function sameMatch(a:Match,b:Match|undefined):boolean{
-  if(a.kind==="alignment")return b?.kind===a.kind&&a.target.id===b.target.id&&a.source===b.source&&a.edge===b.edge;
+  if(a.kind==="alignment")return b?.kind===a.kind&&a.target.id===b.target.id&&a.target.frame===b.target.frame&&a.source===b.source&&a.edge===b.edge;
   return b?.kind===a.kind&&a.first.id===b.first.id&&a.second.id===b.second.id&&a.slot===b.slot;
 }
 function preferred(a:Match,b:Match):boolean{
@@ -96,7 +108,7 @@ function alignmentRuns(axis:Axis,at:number,from:number,to:number,source:Rect,tar
   // The square grips extend 4.5 CSS pixels past the selected corners.
   if(paired)cover(source.min[along]-4/zoom,source.max[along]+4/zoom);
   else coverBox(source);
-  for(const target of targets)coverBox(target.bounds);
+  for(const target of targets)if(!target.frame)coverBox(target.bounds);
   for(const ruler of rulers)if(ruler.axis===along&&Math.abs(ruler.at-at)*zoom<12)cover(ruler.from,ruler.to);
   covered.sort((a,b)=>a.min-b.min);
   const runs:Span[]=[];
@@ -113,8 +125,8 @@ function alignmentRuns(axis:Axis,at:number,from:number,to:number,source:Rect,tar
 /** The lock determines a single movement. Describe the actual rounded pose
  * separately, so a simultaneous equal gap cannot hide the aligned edges. */
 function alignedLines(axis:Axis,match:Match,box:Rect,targets:readonly Target[],centersOnly:boolean,view:Rect,zoom:number):Aligned[]{
-  const aligned=(i:Anchor,n:number)=>targets.filter(t=>Math.abs(value(t.bounds,axis,i)-n)<1e-7);
-  const primary=match.kind==="alignment"?{source:match.source,edge:match.edge,at:match.at,peers:aligned(match.edge,match.at)}:undefined;
+  const aligned=(i:Anchor,n:number,source=i)=>targets.filter(t=>supportsPair(t,source,i)&&Math.abs(value(t.bounds,axis,i)-n)<1e-7);
+  const primary=match.kind==="alignment"?{source:match.source,edge:match.edge,at:match.at,peers:aligned(match.edge,match.at,match.source)}:undefined;
   if(centersOnly||primary&&primary.source!==primary.edge||(box.max[axis]-box.min[axis])*zoom<24)return primary?[primary]:[];
   const lines:Aligned[]=[];
   for(const i of anchors){
@@ -139,7 +151,7 @@ function alignedLines(axis:Axis,match:Match,box:Rect,targets:readonly Target[],c
 /** Follow a repeated gap only along the actual ruler, stopping at a blocker. */
 function repeatedGaps(rulers:SpacingGuide[],start:Rect,end:Rect,targets:readonly Target[],view:Rect){
   const first=rulers[0],{axis,at}=first,across=other(axis),gap=first.to-first.from;
-  const row=targets.filter(({bounds:b})=>b.min[across]<=at&&at<=b.max[across]);
+  const row=targets.filter(({bounds:b,frame})=>!frame&&b.min[across]<=at&&at<=b.max[across]);
   for(const side of ["min","max"] as const){
     const before=side==="min",facing=before?"max":"min";
     let cursor=before?start.min[axis]:end.max[axis],lane=first.lane;
@@ -164,6 +176,7 @@ function spacingMatches(axis:Axis,box:Rect,targets:readonly Target[],view:Rect,c
   if(min>=max)return;
   const before:Target[]=[],after:Target[]=[],center=value(box,axis,1);
   for(const t of targets){
+    if(t.frame)continue;
     const b=t.bounds;
     if(Math.max(b.min[across],min)>=Math.min(b.max[across],max)||b.min[axis]>view.max[axis]||b.max[axis]<view.min[axis])continue;
     (value(b,axis,1)<center?before:after).push(t);
@@ -247,12 +260,17 @@ export class DragAlignment{
       if(apart(box,target.bounds,axis)*z>ALIGN_RELEASE)continue;
       const acrossGap=apart(box,target.bounds,across);
       for(const i of candidates)for(const j of candidates){
+        if(!supportsPair(target,i,j))continue;
         const at=value(target.bounds,axis,j),delta=at-value(box,axis,i);
         if(Math.abs(delta)*z<=ALIGN_RELEASE)consider({kind:"alignment",target,source:i,edge:j,at,delta,acrossGap});
       }
     }
     if(!centersOnly)spacingMatches(axis,box,targets,view,consider);
     if(!latch||!best||latch===best)return latch??best;
+    // The 16-unit margin is often within the edge's release band. Let a
+    // deliberate drag between the two reach either guide without a detour.
+    if(best.kind==="alignment"&&latch.kind==="alignment"&&best.target.frame&&latch.target.frame)
+      return (Math.abs(latch.delta)-Math.abs(best.delta))*z>=SWITCH_LEAD?best:latch;
     const competing=best.kind==="spacing"||best.kind==="alignment"&&latch.kind==="alignment"&&
       best.target.id!==latch.target.id&&best.source===best.edge&&latch.source===latch.edge;
     return competing&&Math.abs(best.delta)*z<=SWITCH_NEAR&&
@@ -315,7 +333,7 @@ export class DragAlignment{
     const visible:Target[]=[],locks:Matches={};
     for(const target of targets){
       const d=offset(target.id);
-      const next=d?{id:target.id,bounds:shifted(target.bounds,d)}:target;
+      const next=d?{...target,bounds:shifted(target.bounds,d)}:target;
       if(d&&(this.region?.(next.bounds)!==this.priorArea||apart(next.bounds,this.viewport,"x")||apart(next.bounds,this.viewport,"y")))continue;
       visible.push(next);
       for(const axis of axes){
@@ -364,7 +382,7 @@ export class DragAlignment{
     const guides:AlignmentGuide[]=[];
     for(const axis of axes)for(const {source,edge,at,peers,paired} of lines[axis]){
       const match=locks[axis]!;
-      const across=other(axis),margin=paired?0:4/this.zoom;
+      const across=other(axis),margin=paired||peers.some(peer=>peer.frame)?0:4/this.zoom;
       let from=final.min[across],to=final.max[across];
       for(const {bounds} of peers){from=Math.min(from,bounds.min[across]);to=Math.max(to,bounds.max[across]);}
       from=Math.max(view.min[across],from-margin);to=Math.min(view.max[across],to+margin);

@@ -1,4 +1,6 @@
 import {GroupTransform} from "./group-transform.ts";
+import {wireframeMembershipPatches} from "./wireframe-members.ts";
+import {wireframeInfo} from "../features/wireframes.ts";
 import type {MarqueeRule} from "../scene/board.ts";
 import {transformCompletedInk} from "../features/ink.ts";
 import {rotatedFlowLinks,rotatedFlowNode} from "../features/flow-ports.ts";
@@ -338,6 +340,8 @@ export class EditorSession {
   groupFrame(group:Id,measure:()=>Rect|undefined):Box|undefined{
     const active=this.groupTransform;
     if(active?.group===group)return active.box;
+    const frameInfo=wireframeInfo(this.doc,group);
+    if(frameInfo)return frameInfo.box;
     const cached=this.frames.get(this.doc)?.get(group);
     if(cached)return cached;
     const bounds=measure();if(!bounds)return;
@@ -604,9 +608,17 @@ export class EditorSession {
     if(report)this.onHiddenEdit?.();
     return false;
   }
+  private evaluate(transaction:Transaction){
+    const result=dispatch(this.history,transaction,this.programmingEnabled);
+    if(result.state===this.history||!this.doc.flowGroups)return result;
+    const extra=wireframeMembershipPatches(this.doc,result.state.doc,result.changeSet,this.hiddenIds,
+      id=>!this.isLocked(id)&&!this.isHidden(id)&&this.isInEditingScope(id));
+    // Rebuild only a membership-changing edit, keeping a single undo frame.
+    return extra.length?dispatch(this.history,{...transaction,patches:[...transaction.patches,...extra]},this.programmingEnabled):result;
+  }
   private proposal(transaction:Transaction,report=false){
     try{
-      const result=dispatch(this.history,transaction,this.programmingEnabled);
+      const result=this.evaluate(transaction);
       if(result.state!==this.state&&this.accepts(result,report))return result;
     }catch(error){
       // An invalid final overlap or numeric transform must not publish partial history.
@@ -695,7 +707,7 @@ export class EditorSession {
   /** Confirm a fully planned preview without running its automatic rules twice. */
   prepareConfirmation(transaction:Transaction){
     const base=this.state,generation=this.generation,locks=this.lockRevision,visibility=this.visibilityRevision,rule=this.prepareInteraction,scope=this.groupScope;
-    const result=dispatch(base,transaction,this.programmingEnabled);
+    const result=this.evaluate(transaction);
     if(!this.accepts(result,false))throw new Error("受保护的目标不能修改");
     let used=false;
     return {change:result.changeSet,after:result.state.doc,losses:result.lostBindings,commit:()=>{
@@ -716,7 +728,7 @@ export class EditorSession {
       const planned=this.prepareInteraction(transaction);if(!planned)return "conflict";
       transaction=planned;
     }
-    const result=dispatch(previous,transaction,this.programmingEnabled);
+    const result=this.evaluate(transaction);
     if(result.state===previous)return "unchanged";
     if(this.busy||this.generation!==generation||!this.accepts(result,true))return "conflict";
     const locks=this.lockRevision,visibility=this.visibilityRevision,scope=this.groupScope;
@@ -798,10 +810,11 @@ export class EditorSession {
     const copy=intent==="copy",options=copy||intent==="multi"?undefined:intent;
     if(options&&"groupBox" in options&&options.groupBox&&!useHand){
       const group=this.transformableGroup;
-      if(!group||hit!==group||options.id!==group||"corner" in options&&isResizeSide(options.corner)){
+      const frame=wireframeInfo(this.doc,group);
+      if(!group||hit!==group||options.id!==group||"corner" in options&&isResizeSide(options.corner)&&!frame){
         this.gesture={kind:"blocked"};return;
       }
-      const gesture=new GroupTransform(id,group,this.doc,this.picked,options.groupBox,this.camera,screen,"corner" in options?options.corner:undefined);
+      const gesture=new GroupTransform(id,group,this.doc,this.picked,frame?.box??options.groupBox,this.camera,screen,"corner" in options?options.corner:undefined,frame);
       if(this.anyLocked(gesture.related)||gesture.related.some(key=>this.isHidden(key))){
         this.gesture={kind:"blocked"};this.onLockedEdit?.();return;
       }
@@ -868,7 +881,7 @@ export class EditorSession {
   }
   setRotationSnap(snap:boolean):void {
     const g=this.gesture;
-    if(g?.kind==="rotate"||g?.kind==="pathTransform"&&!g.axis||g?.kind==="groupTransform"&&!g.scaling){
+    if(g?.kind==="rotate"||g?.kind==="pathTransform"&&!g.axis||g?.kind==="groupTransform"&&(!g.scaling||g.resize)){
       const pointer=this.pointers.get(g.id);
       if(pointer)this.move(g.id,pointer.point,snap);
     }
@@ -1135,7 +1148,7 @@ export class EditorSession {
             this.emit();return;
           }
         }
-        const label=g.kind==="gantt"?"调整甘特图排期":g.kind==="groupTransform"?(g.scaling?"等比缩放分组":"旋转分组"):g.kind==="tableBand"?(g.divider.axis==="row"?"调整表格行高":"调整表格列宽"):
+        const label=g.kind==="gantt"?"调整甘特图排期":g.kind==="groupTransform"?(g.resize?"调整外框尺寸":g.scaling?"等比缩放分组":"旋转分组"):g.kind==="tableBand"?(g.divider.axis==="row"?"调整表格行高":"调整表格列宽"):
           g.kind==="textWidth"?"调整文字行宽":g.kind==="pathTransform"?(g.axis?"等比缩放路径":"旋转路径"):g.kind==="rotate"?"旋转对象":g.action==="resize"?"调整对象尺寸":"移动对象";
         if(g.kind==="gantt"&&boardSource(g.item)){
           const next=this.preview.objects.get(g.item.id);

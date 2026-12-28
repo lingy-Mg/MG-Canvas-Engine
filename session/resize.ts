@@ -31,10 +31,10 @@ export function cornerPoint(box:Box,corner:ResizeHandle,other=false):Point{
 }
 /** Reserve edge centers for flow ports and table dividers. Cards use normal
  * centered grips. All offsets are in CSS pixels. */
-type GripBox=Box&{kind?:string;content?:unknown;contour?:Pick<Box,"width"|"height">};
+type GripBox=Box&{kind?:string;content?:unknown;resizableGroup?:boolean;contour?:Pick<Box,"width"|"height">};
 export function sideGrips(box:GripBox,camera:Camera){
   const grips:{side:ResizeSide;center:Point;horizontal:boolean}[]=[];
-  if(box.kind==="group")return grips;
+  if(box.kind==="group"&&!box.resizableGroup)return grips;
   for(const side of ["n","e","s","w"] as const){
     const {x,y}=signs(side),horizontal=x!==0;
     if(horizontal&&box.kind==="text")continue;

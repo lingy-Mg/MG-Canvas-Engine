@@ -321,6 +321,7 @@ export function boardTimers(editor:EditorSession,canvas:HTMLCanvasElement,
       let saved=faces.get(group);
       if(!saved||saved.english!==english||saved.round!==round){
         saved={round,english,face:timerGroup({...item,...hit.box},round,optionLabel)};
+        if(group.clip)Object.assign(saved.face,{clip:group.clip});
         faces.set(group,saved);
       }
       (result??=scene.slice())[i]=saved.face;

@@ -1,8 +1,9 @@
 import {screenToWorld,worldToScreen,type Camera,type Rect} from "../core/geometry.ts";
 import {htmlPath} from "../core/web.ts";
+import {widgetClip} from "./wireframe-clip.ts";
 import {webEvent,type WebAction,type WebEvent,type WebStatus} from "../features/web-program.ts";
 import type {EditorSession} from "../session/editor.ts";
-import type {DrawGroup} from "../scene/board.ts";
+import {visibleBounds,type DrawGroup} from "../scene/board.ts";
 import type {AssetVault} from "../features/image-assets.ts";
 import {checkWebSize,isWeb,readWeb,webLink,type WebObject} from "../features/web-component.ts";
 import {projectURL,projectPath,sitePage} from "../platform/web-site.ts";
@@ -40,10 +41,12 @@ function sameSource(a:WebObject,b:WebObject){
 // A cached camera frame supplies the full, ordered scene. Apply the same
 // padded viewport and selection exceptions as the normal scene query.
 export function webCovered(groups:readonly DrawGroup[],index:number,view?:Rect,include?:readonly string[]){
-  const {min,max}=groups[index].bounds;
+  const visible=visibleBounds(groups[index]);
+  if(!visible)return true;
+  const {min,max}=visible;
   for(let i=index+1;i<groups.length;i++){
-    const group=groups[i],b=group.bounds;
-    if(b.min.x>=max.x||b.min.y>=max.y||b.max.x<=min.x||b.max.y<=min.y)continue;
+    const group=groups[i],b=visibleBounds(group);
+    if(!b||b.min.x>=max.x||b.min.y>=max.y||b.max.x<=min.x||b.max.y<=min.y)continue;
     if(!view||b.max.x>=view.min.x&&b.min.x<=view.max.x&&b.max.y>=view.min.y&&b.min.y<=view.max.y||
       include?.includes(group.id))return true;
   }
@@ -292,6 +295,7 @@ export function webLayer(editor:EditorSession,viewport:HTMLElement,canvas:HTMLCa
         if(using||!webCovered(groups,i,view,include)){
           const view=page.view,inset=selected?5:1;
           page.visible=true;
+          view.style.clipPath=group.clip?widgetClip(group.clip,{x:bounds.min.x+inset/zoom,y:bounds.min.y+inset/zoom}):"";
           view.style.width=Math.max(1,(right.x-origin.x-2*inset)/zoom)+"px";
           view.style.height=Math.max(1,(right.y-origin.y-2*inset)/zoom)+"px";
           view.style.transform="translate("+(origin.x+inset)+"px,"+(origin.y+inset)+"px) scale("+zoom+")";

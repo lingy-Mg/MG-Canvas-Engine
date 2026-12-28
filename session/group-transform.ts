@@ -7,7 +7,8 @@ import {gridPoint,gridSize,worldToScreen} from "../core/geometry.ts";
 import {gridPath} from "../core/document-grid.ts";
 import {center,similarity} from "../core/similarity.ts";
 import {transformCompletedInk,MIN_INK_WIDTH,MAX_INK_WIDTH} from "../features/ink.ts";
-import {constrainRotation,cornerPoint,dragRotation} from "./resize.ts";
+import {resizeWireframe,type WireframeInfo} from "../features/wireframes.ts";
+import {constrainRotation,cornerPoint,dragRotation,resizeAroundOpposite} from "./resize.ts";
 import type {ResizeHandle} from "./resize.ts";
 import type {TableObject} from "../core/table.ts";
 import type {MovePreview} from "./transform.ts";
@@ -157,6 +158,7 @@ export class GroupTransform{
   readonly start:Point;
   readonly frame:Box;
   readonly scaling:boolean;
+  readonly resize?:{info:WireframeInfo;corner:ResizeHandle;zoom:number};
   readonly ids:readonly Id[];
   private readonly geometry:GroupGeometry;
   readonly related:Id[];
@@ -169,12 +171,13 @@ export class GroupTransform{
   scale=1;
   box:Box;
   preview?:MovePreview;
-  constructor(id:number,group:Id,doc:BoardDocument,ids:readonly Id[],frame:Box,camera:Camera,start:Point,corner?:ResizeHandle){
+  constructor(id:number,group:Id,doc:BoardDocument,ids:readonly Id[],frame:Box,camera:Camera,start:Point,corner?:ResizeHandle,info?:WireframeInfo){
     this.id=id;this.group=group;this.ids=ids;this.frame=this.box=frame;this.start=start;this.raw=frame.rotation;
     this.scaling=!!corner;
     this.pivot=corner?cornerPoint(frame,corner,true):center(frame);
     this.screenPivot=worldToScreen(this.pivot,camera);
-    if(corner){
+    if(corner&&info)this.resize={info,corner,zoom:camera.zoom};
+    else if(corner){
       const grab=worldToScreen(cornerPoint(frame,corner),camera);
       this.axis={x:grab.x-this.screenPivot.x,y:grab.y-this.screenPivot.y};
     }
@@ -182,6 +185,17 @@ export class GroupTransform{
     this.related=this.geometry.related;
   }
   update(screen:Point,snap:boolean):boolean{
+    if(this.resize){
+      const {corner,info,zoom}=this.resize;
+      const delta={x:(screen.x-this.start.x)/zoom,y:(screen.y-this.start.y)/zoom};
+      const box=resizeAroundOpposite(this.frame,corner,delta,snap,{width:info.minWidth,height:info.minHeight},true);
+      if(box.width===this.box.width&&box.height===this.box.height)return false;
+      const objects=resizeWireframe(info,box.width,box.height,box.at);
+      if(!objects)return false;
+      this.box=box;
+      this.preview=objects.size?{ids:this.ids,objects}:undefined;
+      return true;
+    }
     let rotation=0,scale=1;
     if(this.axis){
       const {x,y}=this.axis,d=x*x+y*y;

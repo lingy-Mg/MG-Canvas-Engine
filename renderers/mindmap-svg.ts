@@ -332,6 +332,18 @@ export function renderSceneSvg(scene:Scene,title:string,x:number,y:number,width:
     if(colors)paper=colors.paper;
     const placement=topicPlacement(group),matrix=placement?.origin.transform?.matrix;
     const view=matrix?undefined:tile;
+    if(group.clip){
+      const box=group.clip,key=[box.at.x,box.at.y,box.width,box.height,box.rotation].join(" ");
+      let id=clips.get(key);
+      if(!id){
+        id=(sheet?.prefix??"")+"frame-clip-"+defs.length;
+        const {at,width,height,rotation}=box;
+        const transform=rotation?`transform="rotate(${coordinate(rotation*180/Math.PI)} ${at.x+width/2} ${at.y+height/2})"`:"";
+        defs.push(`<clipPath id="${id}">${rect(at.x,at.y,width,height,transform)}</clipPath>`);
+        clips.set(key,id);
+      }
+      markup.push(`<g clip-path="url(#${id})">`);
+    }
     if(matrix)markup.push(`<g transform="matrix(${matrix.join(" ")})">`);
     for(const source of sheet?sheet.items(group):matrix?placement!.local.items:group.items){
     if(sheet&&source.editorOnly)continue;
@@ -402,6 +414,7 @@ export function renderSceneSvg(scene:Scene,title:string,x:number,y:number,width:
     if(role)markup.push("</g>");
     }
     if(matrix)markup.push("</g>");
+    if(group.clip)markup.push("</g>");
   }
   const writing=installedWriting(pen?.handwriting);
   if(!sheet&&writing&&markup.some(part=>part.includes(handFamilies[writing.hand].latin))){

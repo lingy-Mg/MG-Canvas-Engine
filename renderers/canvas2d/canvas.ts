@@ -309,6 +309,16 @@ export class CanvasView {
       const {min,max}=group.bounds;
       const left=min.x*z+o.x,top=min.y*z+o.y,right=max.x*z+o.x,bottom=max.y*z+o.y;
       if(left>w+30||top>h+30||right< -30||bottom< -30)continue;
+      // Establish the clip in world coordinates, before any object-local pose.
+      if(group.clip){
+        const {at,width,height,rotation}=group.clip;
+        c.save();c.beginPath();
+        if(rotation){
+          c.save();c.translate(at.x+width/2,at.y+height/2);c.rotate(rotation);
+          c.rect(-width/2,-height/2,width,height);c.restore();
+        }else c.rect(at.x,at.y,width,height);
+        c.clip();
+      }
       let items:readonly Primitive[],place:ReturnType<typeof topicPlacement>;
       const compact=compactSection(group,detailScale);
       const placement=topicPlacement(group),transform=placement?.origin.transform;
@@ -417,6 +427,7 @@ export class CanvasView {
       }
       if(alpha!==1)c.restore();
       if(transform)c.restore();
+      if(group.clip)c.restore();
       if(trackPainted){
         paintedLeft=Math.min(left,paintedLeft);paintedTop=Math.min(top,paintedTop);
         paintedRight=Math.max(right,paintedRight);paintedBottom=Math.max(bottom,paintedBottom);

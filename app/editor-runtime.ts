@@ -94,7 +94,7 @@ import {mindTarget,tableTarget,type PropertyTarget} from "./property-target.ts";
 import {branchSelection} from "../features/mindmap-branches.ts";
 import { selectionProperties } from "./selection-properties.ts";
 import {appearanceTargets,canStyleOutline,commonOutline,planOutline} from "../features/selection-appearance.ts";
-import {saveWireframeField,wireframeFieldAt,wireframeHeader,wireframeText,type WireframeHeader} from "../features/wireframes.ts";
+import {saveWireframeField,wireframeFieldAt,wireframeHeader,wireframeInfo,wireframeText,type WireframeHeader} from "../features/wireframes.ts";
 import {bindTouchMenu} from "./touch-menu.ts";
 import {imageProperties} from "./image-properties.ts";
 import {imageCompanion} from "../session/image-properties.ts";
@@ -1833,7 +1833,8 @@ function updateSelectionControls(change?:ChangeSet) {
     }
     if(inspectorDraft&&!inside.contains(inspectorDraft.form))inside.append(inspectorDraft.form);
   }
-  if(desktop&&!local&&!editor.selectionLocked&&!editor.selectedTopics.size&&
+  const selectedWireframe=wireframeInfo(editor.doc,editor.selectedGroup);
+  if(desktop&&!local&&!selectedWireframe&&!editor.selectionLocked&&!editor.selectedTopics.size&&
       (nodeIds.length||editor.selectedIds.length>1&&!batchTopics)){
     const alignment=objectAlignment(inside,editor,enabled,shortcutLabel);
     if(editor.selectedIds.length>1)inside.prepend(alignment);
@@ -1864,7 +1865,8 @@ function updateSelectionControls(change?:ChangeSet) {
         // Node and connector fonts belong to their labels. Keep the same
         // picker alive as tabs switch, without exposing it on style pages.
         if(item?.kind!=="mindmap"){
-          const target=sections.find(s=>s.key==="label")??sections.find(s=>s.key!=="group"&&s.key!=="alignment");
+          const target=selectedWireframe?sections.find(s=>s.key===tr("共同外观")):
+            sections.find(s=>s.key==="label")??sections.find(s=>s.key!=="group"&&s.key!=="alignment");
           if(target)target.parts.unshift(live.form);
           else add("font",tr("字体"),live.form);
         }
@@ -2341,6 +2343,7 @@ function updateChrome() {
     editor.draggingObjects&&editor.preview?(avoidance?null:dragSnapHint()):
     editor.resizingObject&&box&&box.kind!=="path"&&box.kind!=="text"?(avoidance&&editor.preview?null:resizeHint(box)):
     editor.resizingText&&box?.kind==="text"?`${chromeText.lineWidth}${Number(box.width.toFixed(2))}${chromeText.release}`:
+    editor.groupTransform?.resize?editor.groupTransform.box.width+" × "+editor.groupTransform.box.height+keyHint("cancel",chromeText.cancel):
     editor.groupTransform?(editor.groupTransform.scaling?
       chromeText.scaleGroup+Math.round(editor.groupTransform.scale*100)+chromeText.cancelScale:
       chromeText.rotateGroup+Math.round(editor.groupTransform.angle*180/Math.PI)+chromeText.angleStep):
@@ -2373,6 +2376,7 @@ function updateChrome() {
     editor.selectionLocked?(editor.lockedSelectionCount===editor.selectedIds.length?chromeText.locked+keyHint("lock",chromeText.unlock):chromeText.includes+editor.lockedSelectionCount+chromeText.lockedCount):
     editor.selectedTopics.size&&editor.canGroup?chromeText.groupMap+keyHint("group",groupLabels.group):
     editor.editingGroup?"":
+    box?.kind==="group"&&box.resizableGroup?tr("拖动边或角调整尺寸 · Shift 等比缩放"):
     editor.doc.flowGroups&&editor.selectedGroup?(groupPreferences.value.doubleClick==="direct"?tr("双击直接选中元素"):chromeText.transformGroup)+keyHint("enter",groupLabels.enter):
     selectedObject?.kind==="connector"&&selectedObject.routing==="orthogonal"&&!editor.selectionLocked?
       (selectedObject.waypoints.length?chromeText.waypoints:chromeText.autoRoute):
@@ -2661,7 +2665,7 @@ function selectionBox(){
   const group=editor.transformableGroup;
   if(group&&!flow.mode&&!editor.draggingObjects){
     const frame=editor.groupFrame(group,()=>projector.selectedBounds(ids));
-    if(frame)return {...frame,id:group,kind:"group" as const};
+    if(frame)return {...frame,id:group,kind:"group" as const,resizableGroup:!!wireframeInfo(editor.doc,group)};
   }
   if(ids.length!==1||editor.isLocked(ids[0])||editor.selectedGroup)return;
   const id=ids[0];
@@ -2681,8 +2685,8 @@ function boxHandleAt(screen:Point,touch=false,shift=false,allowDivider=true,pen=
   if(flow.mode==="connect"&&(item?.kind!=="shape"||isCard(item)))return;
   if(item?.kind==="group"){
     if(hitRotationHandle(item,editor.camera,screen,touch))return {id:item.id,rotate:true,groupBox:item};
-    const corner=hitResizeHandle(item,editor.camera,screen,touch);
-    return corner?{id:item.id,corner,lockRatio:true,groupBox:item}:undefined;
+    const corner=hitResizeHandle(item,editor.camera,screen,touch)??hitResizeSide(item,editor.camera,screen,touch);
+    return corner?{id:item.id,corner,lockRatio:!item.resizableGroup||shift,groupBox:item}:undefined;
   }
   if(item&&isNodeBox(item)){
     const {control}=nodeProbe(item,editor.camera,screen,touch||pen);

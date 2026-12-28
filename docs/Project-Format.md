@@ -162,6 +162,8 @@ Web 组件沿用 `attachment` 的尺寸和附件资源，增加可选 `web` 字�
 
 普通图形（无卡片内容的 `shape`）和矢量路径（`path`）的可选字段 `linePattern` 取 `solid` 或 `dashed`，省略时为实线。ZIP 和易读 JSON 直接保存对象字段，兼容 JSON 在顶层 `outlinePatterns` 中按对象 ID 保存，旧版按实线显示。圆形和胶囊沿用 `rect`，圆角为短边一半，圆形宽高相等。
 
+浏览器、手机和 Windows 原型外框沿用原生路径分组。开启「内容跟随」时，外轮廓闭合路径附带 `wireframe`，其中 `contents` 为跟随的独立对象 ID 数组，允许为空。开启「内容裁剪」时另存 `clip: true`。每个对象至多归属一个外框，裁剪不改变对象几何数据。关闭跟随后省略整个字段。ZIP 和易读 JSON 直接保存，兼容 JSON 在顶层 `wireframes` 中按外轮廓 ID 保存，旧版仍可显示普通路径和完整内容。
+
 连线的 `arrow` 可设为 `none`、`start`、`end` 或 `both`。`linePattern` 可选 `solid`（默认实线）、`dashed`（虚线）、`dotted`（点线）或 `dashDot`（点划线）。`arrowhead` 可选 `triangle`（默认实心）、`open`（开放）、`stealth`（燕尾）或 `diamond`（菱形）。ZIP 和易读 JSON 在连线对象上保存线型和箭头形状。兼容 JSON 将两项放在顶层 `connectorStyles` 中，以连线 ID 为键，旧版可按实线和实心箭头显示。
 
 普通流程形状和连线可用 `labelFontSize`（8–72 的整数）设置标签字号，用 `labelFontWeight`（400、500、600、700）设置字重。省略时采用该对象类型的默认样式。兼容 JSON 将这两个字段分别放在按对象 ID 索引的 `flowLabelSizes` 和 `flowLabelWeights` 中。

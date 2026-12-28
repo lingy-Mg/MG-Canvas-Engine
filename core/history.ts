@@ -327,6 +327,14 @@ export function dispatch(state: History, transaction: Transaction, syncBindings=
     catch(error){throw new DocumentValidationError([{path:"taskLinks",message:error instanceof Error?error.message:"任务绑定无效"}]);}
     for(const obj of Object.values(objects))if(!Object.isFrozen(obj))freezeData(obj);
   }
+  if(removed&&objects){
+    for(const item of Object.values(objects)){
+      if(item.kind!=="path"||!Array.isArray(item.wireframe?.contents))continue;
+      const contents=item.wireframe.contents.filter(id=>has(objects!,id));
+      if(contents.length!==item.wireframe.contents.length)
+        objects[item.id]=freezeData({...item,wireframe:{...item.wireframe,contents}});
+    }
+  }
   const finalObjects=objects??doc.objects;
   if(removed&&members&&!explicitGroups)members=pruneGroups(members,finalObjects);
   const previous=baseSchema(doc);

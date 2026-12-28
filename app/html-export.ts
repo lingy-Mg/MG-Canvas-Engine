@@ -38,8 +38,8 @@ function paintItem(item:Primitive):Primitive{
   return "box" in item?{...item,box:geometry(item.box)}:item;
 }
 
-function paintGroup({id,bounds,items,topicCount,section,drawing}:DrawGroup):DrawGroup{
-  return {id,drawing,bounds,items:items.map(paintItem),picks:[],topicCount,
+function paintGroup({id,bounds,items,topicCount,section,drawing,clip}:DrawGroup):DrawGroup{
+  return {id,drawing,bounds,items:items.map(paintItem),picks:[],topicCount,...(clip&&{clip:geometry(clip)}),
     ...(section?{section:{...section,fontFamily:viewerFont(section.fontFamily),frame:section.frame.map(paintItem),picks:[]}}:{})};
 }
 

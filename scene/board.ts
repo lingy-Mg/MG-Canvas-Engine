@@ -25,13 +25,14 @@ import type {WorkspaceTheme} from "../platform/theme.ts";
 import { DEFAULT_CONNECTOR_STROKE,DEFAULT_SHAPE_STROKE,flowLabelDefaults } from "../core/document.ts";
 import {closestSegment,insideVector,mapSegment,pathSegments,segmentDistance,vectorBounds} from "../core/path-geometry.ts";
 import type {PathSegment} from "../core/path-geometry.ts";
-import { boxBounds, localToWorld, shapeOutlinePoints, worldToLocal } from "../core/geometry.ts";
+import { boxBounds, boxIntersectsRect, localToWorld, shapeOutlinePoints, worldToLocal } from "../core/geometry.ts";
 import { hitInk,inkBounds,inkPoints,inkSegmentHull,inkVersions,isHighlighter } from "../features/ink.ts";
 import type { InkNib,InkPoint } from "../features/ink.ts";
 import type {TextFace,TextPaint} from "../core/text-style.ts";
 import {automaticTextColor} from "../core/text-style.ts";
 import { plainTextWidth,textBoxWithSize,textFrame,wrapPlainText } from "../features/plain-text.ts";
 import {wireframeText} from "../features/wireframes.ts";
+import {wireframeClips} from "../features/wireframe-content.ts";
 import {flowLabelCapacity,normalizeBreaks} from "../features/text-layout.ts";
 import {flowPictureLayout,pictureSize as topicPictureSize} from "../features/node-picture.ts";
 import { flowLabelAnchor } from "../features/flow.ts";
@@ -77,7 +78,7 @@ export function outlineRadius(box:Box){return outlineRadii.get(box)??0;}
 // Opt in by visual role before discarding executable data. A control can
 // consist entirely of boxes and paths, just like a drawing.
 export type DrawingRole="shape"|"card"|"sticky"|"text"|"connector"|"path"|"mindmap"|"section"|"calendar";
-export type DrawGroup = Readonly<{ id:Id; drawing?:DrawingRole; items:readonly Primitive[]; picks:readonly ScenePick[]; bounds:Bounds; table?:TableObject; calendar?:ReturnType<typeof calendarLayout>; gantt?:ReturnType<typeof ganttLayout>; filePreview?:Box; section?:SectionOverview; topicCount?:number; topicIds?:readonly Id[] }>;
+export type DrawGroup = Readonly<{ id:Id; drawing?:DrawingRole; items:readonly Primitive[]; picks:readonly ScenePick[]; bounds:Bounds; clip?:Box; table?:TableObject; calendar?:ReturnType<typeof calendarLayout>; gantt?:ReturnType<typeof ganttLayout>; filePreview?:Box; section?:SectionOverview; topicCount?:number; topicIds?:readonly Id[] }>;
 export type Scene = readonly DrawGroup[];
 export function sectionsBehind(scene:Scene):Scene{
   if(!scene.some(group=>group.section))return scene;
@@ -535,6 +536,16 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
       groups.push(oriented?placeTopics(group,center(source),{rotation:source.rotation,scale:1},center(source)):group);
     }
   }
+  const clips=wireframeClips(doc,preview?.objects);
+  if(clips.size)for(let i=0;i<groups.length;i++){
+    const group=groups[i],clip=clips.get(group.id);
+    if(!clip)continue;
+    // Maps at (0,0) can be their cached local geometry. Keep the mask on
+    // a projection of its own so another view can still use that geometry.
+    if(group.drawing==="mindmap"&&!topicPlacement(group))
+      groups[i]=placeTopics(group,point(0,0),{rotation:0,scale:1});
+    Object.assign(groups[i],{clip});
+  }
   return groups;
 }
 function nearSegment(p:Point,a:Point,b:Point):number {
@@ -569,6 +580,7 @@ function nearbyTopics(source:DrawGroup,region:Rect){
 export function hitDetail(scene:Scene, world:Point,tolerance:number,zoom=1):SceneHit|undefined {
   for (let i=scene.length-1;i>=0;i--) {
     const group=scene[i],pose=topicPlacement(group),point=pose?localPoint(world,pose.origin):world;
+    if(group.clip&&!hitShape(world,group.clip,"rect"))continue;
     const source=pose?.local??group,near=nearbyTopics(source,{min:point,max:point});
     const picks=compactSection(group,zoom)?.picks??source.picks;
     for(let j=0,n=near?.length??picks.length;j<n;j++){
@@ -591,8 +603,24 @@ export function hitDetail(scene:Scene, world:Point,tolerance:number,zoom=1):Scen
   }
 }
 export function hitTest(scene:Scene,world:Point,tolerance:number):Id|undefined{return hitDetail(scene,world,tolerance)?.group.id;}
+function clippedBounds(bounds:Bounds,clip?:Box):Bounds|undefined {
+  if(!clip)return bounds;
+  const area=boxBounds(clip);
+  if(!overlaps(area,bounds))return;
+  // A straight connector or an axis-aligned marquee can be a line.
+  if(clip.rotation&&bounds.min.x<bounds.max.x&&bounds.min.y<bounds.max.y&&!boxIntersectsRect(clip,bounds))return;
+  const {min,max}=area;
+  return {min:point(Math.max(min.x,bounds.min.x),Math.max(min.y,bounds.min.y)),
+    max:point(Math.min(max.x,bounds.max.x),Math.min(max.y,bounds.max.y))};
+}
+export function visibleBounds(group:DrawGroup){return clippedBounds(group.bounds,group.clip);}
 export function groupBounds(scene:Scene, ids?:ReadonlySet<Id>):Bounds|undefined {
-  return scene.reduce<Bounds|undefined>((bounds,group)=>!ids||ids.has(group.id)?mergeBounds(bounds,group.bounds):bounds,undefined);
+  let bounds:Bounds|undefined;
+  for(const group of scene)if(!ids||ids.has(group.id)){
+    const visible=visibleBounds(group);
+    if(visible)bounds=mergeBounds(bounds,visible);
+  }
+  return bounds;
 }
 const contains=(r:Bounds,p:Point,epsilon=0):boolean=>p.x>=r.min.x-epsilon&&p.x<=r.max.x+epsilon&&p.y>=r.min.y-epsilon&&p.y<=r.max.y+epsilon;
 const overlaps=(a:Bounds,b:Bounds):boolean=>a.min.x<=b.max.x&&b.min.x<=a.max.x&&a.min.y<=b.max.y&&b.min.y<=a.max.y;
@@ -618,14 +646,17 @@ export function marqueeBounds(area:Bounds,bounds:Bounds,rule:MarqueeRule):boolea
 }
 export function marqueeHit(scene:Scene, world:Bounds,topics?:Map<Id,Set<Id>>,rule:MarqueeRule="intersect"):Id[]{
   return scene.filter(group=>{
-    if(!overlaps(group.bounds,world))return false;
-    if(group.section)return contains(world,group.bounds.min)&&contains(world,group.bounds.max);
-    const pose=topicPlacement(group),rectangle=pose?localRect(world,pose.origin):world;
+    const bounds=visibleBounds(group);
+    if(!bounds||!overlaps(bounds,world))return false;
+    if(group.section)return contains(world,bounds.min)&&contains(world,bounds.max);
+    const area=clippedBounds(world,group.clip);
+    if(!area)return false;
+    const pose=topicPlacement(group),rectangle=pose?localRect(area,pose.origin):area;
     const source=pose?.local??group;
     if(topics&&source.topicIds){
       // Full enclosure selects the map itself. Allow only screen/world round-off
       // at the edges; intersecting every topic is still a partial marquee.
-      if(marqueeBounds(world,group.bounds,"contain"))return true;
+      if(marqueeBounds(world,bounds,"contain"))return true;
       const ids=new Set<Id>();
       const near=nearbyTopics(source,rectangle);
       for(let j=0,n=near?.length??source.picks.length;j<n;j++){
@@ -635,7 +666,7 @@ export function marqueeHit(scene:Scene, world:Bounds,topics?:Map<Id,Set<Id>>,rul
       if(ids.size)topics.set(group.id,ids);
       return ids.size>0;
     }
-    if(rule!=="intersect")return source.picks.length>0&&marqueeBounds(world,group.bounds,rule);
+    if(rule!=="intersect")return source.picks.length>0&&marqueeBounds(world,bounds,rule);
     return source.picks.some(target=>{
       if("ink" in target){
         if(corners(rectangle).some(corner=>hitInk(target.ink,corner)))return true;

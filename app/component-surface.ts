@@ -1,6 +1,7 @@
 import {language,optionLabel,subscribeLanguage,tr} from "./i18n.ts";
 import {screenToWorld,worldToScreen,localToWorld} from "../core/geometry.ts";
 import {componentPlayback} from "./component-playback.ts";
+import {widgetClip,widgetClips} from "./wireframe-clip.ts";
 import {observeViewportVisibility} from "./viewport-lifecycle.ts";
 import type {Point} from "../core/geometry.ts";
 import type {Reference} from "../core/interactions.ts";
@@ -519,6 +520,7 @@ export function componentSurface(host:Host,actions:ComponentActions){
       }
       plane.style.transform="translate("+p.x+"px,"+p.y+"px) scale("+z+")";
     }
+    const clips=showFaces?widgetClips(e):undefined;
     if(showFaces)for(const id of candidates(w,h)){
       const item=e.doc.objects[id];
       if(!isComponent(item)||!e.isInEditingScope(id)||e.isHidden(id)||host.covered(id))continue;
@@ -542,6 +544,8 @@ export function componentSurface(host:Host,actions:ComponentActions){
         drawFace(node,item,host,faceActions,edit);cell.item=item;
       }
       node.classList.toggle("selected",selected?.has(id)??selection.includes(id));
+      const clip=clips?.get(id);
+      if(clip||node.style.clipPath)node.style.clipPath=clip?widgetClip(clip,point,rotation):"";
       if(cell.width!==width){node.style.width=width+"px";cell.width=width;}
       if(cell.height!==height){node.style.height=height+"px";cell.height=height;}
       const x=point.x-base.x,y=point.y-base.y;

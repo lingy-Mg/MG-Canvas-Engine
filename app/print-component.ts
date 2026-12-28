@@ -2,6 +2,9 @@ import type {Component} from "../features/components.ts";
 import type {Host} from "./interaction-ui.ts";
 import type {ComponentPlayback} from "./component-playback.ts";
 import {drawFace} from "./component-face.ts";
+import {localToWorld} from "../core/geometry.ts";
+import {wireframeClips} from "../features/wireframe-content.ts";
+import {widgetClip} from "./wireframe-clip.ts";
 
 const noop=()=>{};
 
@@ -36,6 +39,8 @@ export function printFace(item:Component,editor:Host["editor"],canvas:HTMLCanvas
     for(const key of ["id","name","aria-describedby","aria-controls"])node.removeAttribute(key);
   }
   const {at,width,height,rotation}=item;
+  const clip=wireframeClips(editor.doc).get(item.id);
+  copy.style.clipPath=clip?widgetClip(clip,localToWorld({x:0,y:0},item),rotation):"";
   const layer=document.createElementNS("http://www.w3.org/2000/svg","foreignObject");
   layer.classList.add("paper-control");
   layer.setAttribute("x",String(at.x));layer.setAttribute("y",String(at.y));

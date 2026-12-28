@@ -4,6 +4,7 @@ import {localToWorld,worldToScreen} from "../core/geometry.ts";
 import {formatTodos,isTodo,parseTodos,todosFit} from "../features/todo.ts";
 import {contrastInk} from "../platform/theme.ts";
 import {componentGestures} from "./component-gestures.ts";
+import {widgetClip,widgetClips} from "./wireframe-clip.ts";
 import {panelGlyph} from "./component-glyphs.ts";
 import {drawTodo,type TodoContext} from "./component-todo.ts";
 import {tr} from "./i18n.ts";
@@ -115,6 +116,7 @@ export function todoSurface(host:TodoHost){
     layer.inert=!host.ready();
     const faces=new Set<string>(),camera=e.camera,z=camera.zoom,drag=e.dragTranslation;
     const moving=drag&&new Set(drag.plan.movers.map(o=>o.id));
+    const clips=widgetClips(e);
     const w=canvas.clientWidth,h=canvas.clientHeight;
     if(z>=.15)for(const id of ids){
       const item=e.doc.objects[id];
@@ -134,6 +136,8 @@ export function todoSurface(host:TodoHost){
       }
       const {node}=cell;
       node.classList.toggle("selected",e.selectedIds.includes(id));
+      const clip=clips.get(id);
+      if(clip||node.style.clipPath)node.style.clipPath=clip?widgetClip(clip,point,rotation):"";
       node.style.width=width+"px";node.style.height=height+"px";
       node.style.transform="translate("+at.x+"px,"+at.y+"px) rotate("+rotation+"rad) scale("+z+")";
       if(!node.childElementCount||item!==cell.item||cell.locked!==locked){

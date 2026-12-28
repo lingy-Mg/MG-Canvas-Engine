@@ -5,7 +5,7 @@ import {writePngArchive} from "../platform/png-archive.ts";
 import {encodePngStrips} from "../platform/png-stream.ts";
 import {contrastInk,type CanvasBackground,type WorkspaceTheme} from "../platform/theme.ts";
 import {CanvasView} from "../renderers/canvas2d/canvas.ts";
-import {groupBounds,type Scene} from "../scene/board.ts";
+import {groupBounds,visibleBounds,type Scene} from "../scene/board.ts";
 import {tr} from "./i18n.ts";
 import {MAX_CACHE_PIXELS} from "./image-cache.ts";
 import {pngImages} from "./png-render.ts";
@@ -38,7 +38,7 @@ export function pngTargets(source:PngSource){
   for(const {id,section,bounds} of all)if(section)
     targets.push({id:"section:"+id,kind:"section",name:source.label(id),bounds});
   if(selection.length>1)for(const group of selection)
-    targets.push({id:"object:"+group.id,kind:"object",name:source.label(group.id),bounds:group.bounds,scene:[group]});
+    targets.push({id:"object:"+group.id,kind:"object",name:source.label(group.id),bounds:visibleBounds(group),scene:[group]});
   return targets;
 }
 
