@@ -9,6 +9,8 @@ import {PictureImports} from "../app/picture-imports.ts";
 import type {Bitmap} from "../app/image-cache.ts";
 import {AssetVault,inspectImage} from "../features/image-assets.ts";
 import {buildScene} from "../scene/board.ts";
+import {CanvasView} from "../renderers/canvas2d/canvas.ts";
+import {PhotoPass,PhotoPreviews} from "../renderers/canvas2d/photo-preview.ts";
 import {decodeBase64} from "../platform/project.ts";
 import {cacheFixture,cacheId,cachePNG} from "./fixtures/cache-images.ts";
 import {animatedGif,png} from "./fixtures/images.ts";
@@ -79,6 +81,80 @@ test("an animation waits for paint, cancels pending frames and releases stale de
 function handle(width=1500,height=1000){
   let closed=0;return {bitmap:{width,height,close:()=>{closed++;}} as unknown as Bitmap,closes:()=>closed};
 }
+function photoTiles(t:TestContext){
+  const prior=Object.getOwnPropertyDescriptor(globalThis,"OffscreenCanvas"),tiles:Tile[]=[];
+  class Tile{
+    width:number;height:number;source?:Bitmap;
+    constructor(w:number,h:number){this.width=w;this.height=h;tiles.push(this);}
+    getContext(){return {drawImage:(source:Bitmap)=>{this.source=source;}};}
+    transferred?:ReturnType<typeof handle>;
+    transferToImageBitmap(){
+      this.transferred=handle(this.width,this.height);
+      return this.transferred.bitmap;
+    }
+  }
+  Object.defineProperty(globalThis,"OffscreenCanvas",{value:Tile,configurable:true});
+  t.after(()=>{
+    if(prior)Object.defineProperty(globalThis,"OffscreenCanvas",prior);
+    else Reflect.deleteProperty(globalThis,"OffscreenCanvas");
+  });
+  return tiles;
+}
+test("idle photo previews transfer once, release on upgrade and close with the source",t=>{
+  const tiles=photoTiles(t),pool=new PhotoPreviews(),pass=new PhotoPass(),source=handle().bitmap;
+  pool.track(source);pass.begin(3);
+  assert(pass.warm(source,100,80));assert(!pass.warm(source,100,80));
+  const first=tiles[0].transferred!;
+  assert.equal(tiles[0].width,0);assert.equal(pass.get(source,100,80),first.bitmap);
+  assert(pass.warm(source,240,160));assert.equal(first.closes(),1);
+  const second=tiles[1].transferred!;
+  assert.equal(pool.pixels,375*250);assert.equal(pass.get(source,180,100),second.bitmap);
+  pool.release(source);pool.release(source);
+  assert.equal(second.closes(),1);assert.equal(pool.pixels,0);
+});
+test("motion downsamples only static residents and keeps the original for sharp paints and exports",t=>{
+  const tiles=photoTiles(t),cache=new ImageCache(()=>{}),image=handle();
+  cache.add("photo",image.bitmap);
+  const draws:CanvasImageSource[]=[];
+  const context=new Proxy({drawImage:(source:CanvasImageSource)=>draws.push(source)},
+    {get:(target,key)=>Reflect.get(target,key)??(()=>{})});
+  const render=(motionPreview:boolean,ratio:number,rotation=0,overviewDetail=true)=>{
+    const view=new CanvasView({getContext:()=>context} as unknown as HTMLCanvasElement,
+      {background:"none",motionPreview,overviewDetail});
+    const box={at:{x:50,y:50},width:150,height:100,rotation};
+    const item={kind:"image" as const,assetId:"photo",box};
+    view.size(800,480,ratio);
+    view.draw([{id:"photo",items:[item],picks:[],bounds:{min:box.at,max:{x:200,y:150}}}],
+      {zoom:1,offset:{x:0,y:0}},[],undefined,id=>cache.get(id));
+    return draws.at(-1);
+  };
+  assert.equal(render(false,1),image.bitmap);assert.equal(tiles.length,0);
+  assert.equal(render(true,1),tiles[0]);assert.equal(tiles[0].width,187);
+  assert.equal(render(true,1,.2),tiles[0]);assert.equal(tiles.length,1);
+  assert.equal(render(true,2,.2),tiles[1]);assert.equal(tiles[1].width,375);
+  assert.equal(tiles[0].width,0);assert.equal(tiles[1].source,image.bitmap);
+  assert.equal(render(true,1),tiles[1]);assert.equal(render(true,3),image.bitmap);
+  assert.equal(render(false,1),image.bitmap);assert.equal(render(false,1,0,false),image.bitmap);
+  cache.reset();assert.equal(tiles[1].width,0);assert.equal(image.closes(),1);
+});
+
+test("photo previews bound cold allocations and pixels and never freeze live animation canvases",t=>{
+  const tiles=photoTiles(t),pool=new PhotoPreviews(),pass=new PhotoPass();
+  const canvas=()=>({width:1500,height:1000,getContext(){}} as unknown as HTMLCanvasElement);
+  const live=canvas(),photos=Array.from({length:22},canvas);
+  pass.begin();assert.equal(pass.get(live,80,60),live);
+  for(const source of photos)pool.track(source);
+  const draw=()=>photos.map(source=>pass.get(source,300,200));
+  assert.equal(draw()[1],photos[1]);assert.equal(tiles.length,1);
+  for(let i=0;i<7;i++){pass.begin(3);draw();}
+  assert.equal(tiles.length,21);assert.equal(pool.pixels,21*375*250);
+  assert.equal(draw()[21],photos[21]);
+  pool.release(photos[0]);assert.equal(tiles[0].width,0);
+  pass.begin();assert.equal(draw()[21],tiles[21]);
+  for(const source of photos)pool.release(source);
+  assert.equal(pool.pixels,0);assert(tiles.every(tile=>tile.width===0));
+});
+
 type Gate={tag:number;resolve:(bitmap:Bitmap)=>void;reject:()=>void};
 function setup(t:TestContext){
   const original=globalThis.createImageBitmap,requests:Gate[]=[];let invalidations=0,active=0,peak=0;
@@ -95,14 +171,38 @@ function setup(t:TestContext){
   return {cache,vault,ids,paint,fill,requests,frames:()=>invalidations,peak:()=>peak};
 }
 
+test("a stationary batch can decode ahead of the next paint but stops on a new viewport or cancellation",async t=>{
+  const {cache,ids,vault,requests,frames,peak}=setup(t);
+  const visible=new Set(ids.slice(0,6));
+  cache.updateVisible(visible,vault,2);await tick();
+  requests[0].resolve(handle().bitmap);await tick();
+  assert.equal(requests[1].tag,1);
+  requests[1].resolve(handle().bitmap);await tick();
+  assert.equal(requests.length,2);
+  cache.updateVisible(visible,vault,4);await tick();
+  cache.updateVisible(new Set([ids[2]]),vault);
+  requests[2].resolve(handle().bitmap);await tick();
+  assert.equal(requests.length,3);
+  cache.updateVisible(visible,vault,4);await tick();
+  cache.cancelPending();
+  const stale=handle();requests[3].resolve(stale.bitmap);await tick();
+  assert.equal(stale.closes(),1);assert.equal(frames(),3);
+  assert.equal(requests.length,4);assert.equal(peak(),1);cache.reset();
+});
+
 test("a full cache releases only the oldest offscreen pixels for a new visible image",async t=>{
   const {cache,ids,paint,fill,requests}=setup(t),resident=fill(20);
+  const tiles=photoTiles(t),pass=new PhotoPass();pass.begin(3);
+  for(const image of resident.slice(0,2))pass.get(image.bitmap,100,70);
   cache.retain(new Set(ids));paint([ids[0],ids[20],ids[20]]);await tick();
   assert.equal(resident[0].closes(),0);assert.equal(resident[1].closes(),1);assert.equal(requests.length,1);
+  assert(tiles[0].width>0);assert.equal(tiles[1].width,0);
   const image=handle();requests[0].resolve(image.bitmap);await tick();
   assert.equal(cache.get(ids[20]),image.bitmap);assert.equal(cache.get(ids[0]),resident[0].bitmap);
+  assert.equal(pass.get(image.bitmap,100,70),tiles[2]);
   assert.equal(ids.filter(id=>cache.get(id)).length,20);assert.equal(resident.slice(2).reduce((n,i)=>n+i.closes(),0),0);
   cache.reset();assert(resident.every(i=>i.closes()===1));assert.equal(image.closes(),1);
+  assert(tiles.every(tile=>tile.width===0));
 });
 
 test("a dense stationary view keeps its residents and skips oversized misses to serve smaller ones",async t=>{

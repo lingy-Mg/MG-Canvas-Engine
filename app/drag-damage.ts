@@ -2,13 +2,20 @@ import {screenToWorld,worldToScreen,type Camera,type Rect} from "../core/geometr
 import {mergeBounds,type DrawGroup} from "../scene/board.ts";
 import type {SceneProjection} from "../scene/projector.ts";
 import type {WorkspaceTheme} from "../platform/theme.ts";
+import type {SnapGuide} from "../renderers/canvas2d/snap-guides.ts";
 
 type Patch=ReadonlyMap<string,DrawGroup>;
+
+/** A drag can switch the visible outline before the session commits its selection. */
+export function sameDragSelection(previous:readonly string[],next:readonly string[]):boolean{
+  return !previous.length||previous===next||previous.length===next.length&&previous.every((id,i)=>id===next[i]);
+}
 
 /** Cover both poses, including neighbours and routed labels that join or
  * leave the preview. Keep the clip aligned to whole backing pixels. */
 export function dragDamage(projector:SceneProjection,previous:Patch,current:Patch,camera:Camera,
-  width:number,height:number,ratio:number,theme:WorkspaceTheme):Rect|undefined{
+  width:number,height:number,ratio:number,theme:WorkspaceTheme,
+  previousGuides?:readonly SnapGuide[],currentGuides?:readonly SnapGuide[]):Rect|undefined{
   let total:Rect|undefined;
   function include(patch:Patch,other:Patch){
     for(const [id,group] of patch){
@@ -27,6 +34,20 @@ export function dragDamage(projector:SceneProjection,previous:Patch,current:Patc
     };
   };
   let area=clip(total,52);
+  // Alignment runs are ordered in world space. Include old lines on release
+  // and allow four CSS pixels for ticks and antialiasing at either end.
+  // Spacing and size labels can move outside the runs to avoid other objects.
+  for(const guides of [previousGuides,currentGuides]){
+    if(!guides)continue;
+    for(const guide of guides){
+      if(guide.kind!=="alignment")return;
+      const {axis,at,runs}=guide;
+      if(!runs.length)continue;
+      const from=runs[0].min,to=runs[runs.length-1].max;
+      const bounds=axis==="x"?{min:{x:at,y:from},max:{x:at,y:to}}:{min:{x:from,y:at},max:{x:to,y:at}};
+      area=mergeBounds(area,clip(bounds,4));
+    }
+  }
   // A transparent card chooses the ink of the entire card from a sample at
   // its centre. Never resample stale pixels or change only half its text.
   // Expand once, then fall back to a full paint for chains of overlaps.

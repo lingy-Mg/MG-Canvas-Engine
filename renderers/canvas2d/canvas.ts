@@ -13,6 +13,7 @@ import {foldPill} from "../../features/mindmap-fold.ts";
 import { NodeLabelPainter } from "./node-text.ts";
 import {MIN_INDEXED_TOPICS,TopicViewport} from "./topic-viewport.ts";
 import { BackgroundPainter } from "./background.ts";
+import {PhotoPass} from "./photo-preview.ts";
 import {drawFileFrame,type FileFrameLookup} from "./file-frame.ts";
 import {topicPlacement} from "../../scene/topic-placement.ts";
 import {tablePrimitives} from "../../scene/table-layout.ts";
@@ -46,20 +47,25 @@ import type {CellAddress} from "../../features/table.ts";
 const readableText=5;
 const smallImage=24;
 const sharpCardScale=new WeakMap<CardLayout,number>();
-type CardTile={canvas:OffscreenCanvas;ink:string;scale:number;width:number;height:number};
+type CardTile={canvas:OffscreenCanvas|ImageBitmap;ink:string;scale:number;width:number;height:number};
 /** Only motion previews use these pixels. The sharp view still paints native
  * glyphs, and supplies a scale whose fonts are already warm in the browser. */
 export class CardTiles{
   private tiles=new Map<CardLayout,CardTile>();
   private pixels=0;
+  has(layout:CardLayout){return this.tiles.has(layout);}
   clear(){
-    for(const {canvas} of this.tiles.values())canvas.width=0;
+    for(const {canvas} of this.tiles.values()){
+      if("close" in canvas)canvas.close();else canvas.width=0;
+    }
     this.tiles.clear();this.pixels=0;
   }
-  get(layout:CardLayout,ink:string,w:number,h:number,draw:(c:CanvasRenderingContext2D)=>void){
+  get(layout:CardLayout,ink:string,w:number,h:number,draw:(c:CanvasRenderingContext2D)=>void,warming=false){
     const old=this.tiles.get(layout);
     if(old)return old.ink===ink&&old.width===w&&old.height===h?old:undefined;
-    const scale=sharpCardScale.get(layout)??.75;
+    // During input stick to the font scale already used in the editor.
+    // While idle, pack more neighbouring cards into the same pixel budget.
+    const scale=Math.min(warming ? .75 : 1,sharpCardScale.get(layout)??.75);
     const width=Math.ceil(w*scale),height=Math.ceil(h*scale);
     if(width>2048||height>2048||this.tiles.size>=16||this.pixels+width*height>2_000_000)return;
     const canvas=new OffscreenCanvas(width,height),ctx=canvas.getContext("2d") as unknown as CanvasRenderingContext2D|null;
@@ -67,7 +73,11 @@ export class CardTiles{
     ctx.scale(scale,scale);ctx.fillStyle=ink;
     draw(ctx);
     this.pixels+=width*height;
-    const tile={canvas,ink,scale,width:w,height:h};
+    // OffscreenCanvas may defer rasterizing all the text until drawImage.
+    // Finalize the tile while idle so the first wheel tick can just sample it.
+    const pixels=warming&&canvas.transferToImageBitmap?canvas.transferToImageBitmap():canvas;
+    if(pixels!==canvas)canvas.width=0;
+    const tile={canvas:pixels,ink,scale,width:w,height:h};
     this.tiles.set(layout,tile);
     return tile;
   }
@@ -101,21 +111,6 @@ type BitmapLookup=(assetId:string,owner:string,box:Box)=>CanvasImageSource|undef
 type OverviewInk=Readonly<{step:number;points:readonly InkPoint[];minRadius:number;maxRadius:number}>;
 // Immutable world samples at a given tolerance are identical across backing surfaces.
 const overviewInk=new WeakMap<readonly InkPoint[],readonly OverviewInk[]>();
-// Tiny instances of a photo shouldn't submit a megapixel source on every
-// preview layer. Bound the extra area to 4% of the immutable resident images.
-const smallPhotos=new WeakMap<ImageBitmap,OffscreenCanvas>();
-function previewPhoto(source:CanvasImageSource,w:number,h:number){
-  if(typeof ImageBitmap==="undefined"||!(source instanceof ImageBitmap)||typeof OffscreenCanvas==="undefined"||
-    source.width*source.height<250_000||w*5>source.width||h*5>source.height)return source;
-  const old=smallPhotos.get(source);
-  if(old)return old;
-  const canvas=new OffscreenCanvas(Math.floor(source.width/5),Math.floor(source.height/5));
-  const ctx=canvas.getContext("2d");
-  if(!ctx)return source;
-  ctx.drawImage(source,0,0,canvas.width,canvas.height);
-  smallPhotos.set(source,canvas);
-  return canvas;
-}
 type InkPath={ox:number;oy:number;width?:number;body:Path2D;halo?:Path2D};
 // The sharp viewport and a transparent object layer trace the same immutable
 // samples. Each path also checks the viewport-local origin before reuse.
@@ -192,6 +187,7 @@ export class CanvasView {
   private detailScale=Infinity;
   private inkStep=0;
   private readonly motionPreview:boolean;
+  private readonly photoPass?:PhotoPass;
   private readonly cardTiles?:CardTiles;
   private readonly cacheOverviewPaths=typeof Path2D!=="undefined"&&typeof Path2D.prototype.roundRect==="function";
   private overviewBoxPaths=new Map<string,Path2D>();
@@ -243,6 +239,7 @@ export class CanvasView {
   private readonly fileFrame?:FileFrameLookup;
   constructor(canvas:HTMLCanvasElement|OffscreenCanvas,options:{interactive?:boolean;cardPlaceholders?:boolean|CardHints;overviewDetail?:boolean;motionPreview?:boolean;cardTiles?:CardTiles;deferSectionTitles?:boolean;background?:CanvasBackground;transparentBackground?:boolean;solidBackground?:string;contentClip?:Rect;fileFrame?:FileFrameLookup}={}) {
     this.motionPreview=Boolean(options.motionPreview);
+    if(this.motionPreview)this.photoPass=new PhotoPass();
     if(this.motionPreview)this.cardTiles=options.cardTiles;
     this.fileFrame=options.fileFrame;
     const ctx=canvas.getContext("2d") as CanvasRenderingContext2D|null;
@@ -292,6 +289,7 @@ export class CanvasView {
     const c=this.ctx,r=this.ratio,w=this.width,h=this.height,z=camera.zoom,o=camera.offset,palette=canvasThemes[this.theme];
     const paper=this.paper,bg=this.backgroundColor;
     this.cardCharacters=0;
+    this.photoPass?.begin();
     this.pixelsPerUnit=z*r;this.pixelOriginX=o.x*r;this.pixelOriginY=o.y*r;
     this.zooming=Boolean(reuse?.zooming);
     if(this.zooming)this.labels.beginZoomFrame();
@@ -715,7 +713,16 @@ export class CanvasView {
     if(xEnd!==x2){c.beginPath();traceBranchTaper(c,xEnd,x2,b.y,width,end);c.fill();}
     c.restore();
   }
-  private paintCard(c:CanvasRenderingContext2D,item:Extract<PaintedItem,{kind:"cardText"}>,layout:CardLayout,ink:string,top:number,bottom:number,pen?:CanvasPen,colors?:DrawingPalette){
+  /** Reuse the immutable layout, without sampling the display or changing the
+   * last frame's counters. A different ink or size still misses at paint time. */
+  warmCard(group:DrawGroup,tiles:CardTiles){
+    if(this.paper&&group.drawing||group.table||group.gantt||group.topicCount)return false;
+    const item=group.items.find(item=>item.kind==="cardText");
+    if(!item||item.box.content.kind!=="markdown"||item.box.label.length<512||tiles.has(item.layout))return false;
+    const {box,layout}=item,ink=cardInk(box,this.theme,this.backgroundColor);
+    return !!tiles.get(layout,ink,box.width,box.height,ctx=>this.paintCard(ctx,item,layout,ink,-Infinity,Infinity,undefined,undefined,true),true);
+  }
+  private paintCard(c:CanvasRenderingContext2D,item:Extract<PaintedItem,{kind:"cardText"}>,layout:CardLayout,ink:string,top:number,bottom:number,pen?:CanvasPen,colors?:DrawingPalette,warming=false){
     const b=item.box;
     for(const band of layout.bands){
       c.save();
@@ -740,14 +747,14 @@ export class CanvasView {
     const darkPaper=syntaxInk&&contrastInk(ink)==="#000";
     let previousFont:string|undefined;
     for(const run of layout.glyphs){
-      if(run.size*this.detailScale<readableText)continue;
+      if(!warming&&run.size*this.detailScale<readableText)continue;
       if(run.formula){drawFormula(c,run.formula,run.x,run.baseline,run.width);continue;}
       const baseline=this.overviewDetail?Math.round(run.baseline):run.baseline;
       // The layout owns advances, including whitespace. Skip only invisible
       // ink, retaining a generous margin for ascenders and overhangs.
       if(baseline+run.size*2<top||baseline-run.size*2>bottom)continue;
       if(this.overviewDetail&&b.label&&!run.link&&!run.underline&&!run.strike&&/^[ \t]+$/.test(run.text))continue;
-      this.cardCharacters+=run.text.length;
+      if(!warming)this.cardCharacters+=run.text.length;
       const font=letteredFont(run.font,stack);
       if(font!==previousFont){c.font=font;previousFont=font;}
       if(b.content.kind==="calculator")c.fillStyle=colors?.ink??run.color??ink;
@@ -786,7 +793,7 @@ export class CanvasView {
       c.translate(b.at.x+w/2,b.at.y+h/2);c.rotate(b.rotation);c.translate(-w/2,-h/2);
       c.beginPath();c.rect(0,0,w,h);c.clip();c.fillStyle=ink;
       if(this.overviewDetail&&b.label.length>=512&&b.content.kind==="markdown"&&!colors&&!item.mark&&!item.bullet){
-        if(!this.motionPreview&&this.pixelsPerUnit>=.5)sharpCardScale.set(layout,Math.min(1,this.pixelsPerUnit));
+        if(!this.motionPreview&&this.pixelsPerUnit>=.5)sharpCardScale.set(layout,this.pixelsPerUnit);
         if(this.cardTiles&&this.pixelsPerUnit<.75&&layout.glyphs.every(g=>g.size*this.detailScale>=readableText)){
           const tile=this.cardTiles.get(layout,ink,w,h,ctx=>this.paintCard(ctx,item,layout,ink,-Infinity,Infinity));
           if(tile){
@@ -846,10 +853,14 @@ export class CanvasView {
       const b=item.box,w=b.width,h=b.height;
       // Small moving photos don't need per-image shadow masks or a local transform.
       // Keep their actual bitmap and original stacking order, including alpha.
-      const img=item.kind==="image"?bitmap?.(item.assetId,owner,b):undefined;
+      let img=item.kind==="image"?bitmap?.(item.assetId,owner,b):undefined;
+      if(img&&this.photoPass){
+        const scale=this.overviewDetail?this.detailScale*this.ratio:this.pixelsPerUnit;
+        img=this.photoPass.get(img,w*scale,h*scale);
+      }
       if(img&&item.kind==="image"&&this.motionPreview&&!b.rotation&&
         (item.shadow===false||Math.min(w,h)*this.detailScale<72)){
-        c.drawImage(previewPhoto(img,w*this.pixelsPerUnit,h*this.pixelsPerUnit),b.at.x,b.at.y,w,h);return;
+        c.drawImage(img,b.at.x,b.at.y,w,h);return;
       }
       const detail=item.kind==="textBlock"&&item.fontSize*this.detailScale>=readableText;
       if(item.kind==="textBlock"&&!detail&&item.cell)return;

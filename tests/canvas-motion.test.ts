@@ -2,7 +2,9 @@ import {test} from "node:test";
 import assert from "node:assert/strict";
 import {SmoothZoom} from "../app/smooth-zoom.ts";
 import {CameraResolution} from "../app/camera-resolution.ts";
-import {dragDamage} from "../app/drag-damage.ts";
+import {MotionCost} from "../app/motion-cost.ts";
+import {dragDamage,sameDragSelection} from "../app/drag-damage.ts";
+import type {SnapGuide} from "../renderers/canvas2d/snap-guides.ts";
 import {screenToWorld,zoomAt,ZOOM,type Camera} from "../core/geometry.ts";
 import type {BoardObject,BoardDocument} from "../core/document.ts";
 import {CameraRaster,rasterRatio} from "../renderers/canvas2d/camera-raster.ts";
@@ -11,6 +13,22 @@ import {SceneProjection} from "../scene/projector.ts";
 import {box} from "./fixtures/viewport-access.ts";
 
 const origin:Camera={zoom:1,offset:{x:38,y:-42}},point={x:277.5,y:61.25};
+test("the motion cache learns actual draw cost, never a long wait between cheap draws",()=>{
+  const budget=new MotionCost();
+  for(const t of [0,7,52,108,908]){budget.record(t,1.2);assert(!budget.active(t));}
+  budget.record(1000,5);budget.record(1016,1);budget.record(1032,5);
+  assert(!budget.active(1040));
+  budget.record(1300,4);
+  assert(!budget.active(1301));
+  budget.record(1316,4);
+  assert(budget.active(1320));
+  for(let t=1330;t<=4500;t+=10){assert(budget.active(t));budget.reused(t);}
+  assert(!budget.active(6100));
+  budget.reused(6100);assert(!budget.active(6101));
+  budget.record(6200,12);assert(budget.active(6201));
+  budget.reset();assert(!budget.active(6202));
+  budget.record(6210,4);assert(!budget.active(6211));
+});
 test("camera resolution ignores steady clocks, isolated stalls and short gestures",()=>{
   for(const hz of [30,60,120,170]){
     const resolution=new CameraResolution();
@@ -151,6 +169,11 @@ test("zoom reuses clean pixels and previous levels, but never pans into an uncap
     const before=queries;
     for(const z of [.08,.14,.24,.4,.62])assert.equal(render(zoomAt(origin,center,z)),"reuse");
     assert.equal(queries,before);
+    raster.clearPositions(true);
+    assert.equal(surfaces.filter(s=>s.width*s.height>0).length,1);
+    assert.equal(render(zoomAt(origin,center,.62)),"reuse");
+    assert.equal(queries,before);
+    assert.equal(render(zoomAt(origin,center,.05)),"rebuild");
     raster.setBackground("grid");
     assert(surfaces.every(s=>!s.width&&!s.height));
     const levels=[.05,.085,.145,.247,.42];
@@ -224,6 +247,20 @@ function board(items:BoardObject[]):BoardDocument{
 const ink={kind:"ink",id:"ink",at:{x:0,y:0},baseWidth:4,color:"#123456",brushVersion:1,samples:[[0,0,.5],[20,20,.8]]} as const;
 const image={kind:"image",id:"photo",assetId:"img",at:{x:10,y:3},width:100,height:60,rotation:0} as const;
 const file={kind:"attachment",id:"data",assetId:"data",name:"data.csv",at:{x:40,y:10},width:290,height:160,rotation:0} as const;
+test("starting a drag on a different object must clear the old selection outline",()=>{
+  const editor=new EditorSession(board([box("a",2400,500),box("b",200,230)]),origin);
+  editor.select("a");
+  const before=editor.selectedIds;
+  editor.down(1,"mouse",{x:258,y:208},"b",false);
+  editor.move(1,{x:318,y:251});
+  const shown=editor.preview!.ids;
+  assert.deepEqual(shown,["b"]);
+  assert(!sameDragSelection(before,shown));
+  assert(sameDragSelection([],shown));
+  assert(sameDragSelection(shown,[...shown]));
+  assert(!sameDragSelection(shown,[]));
+  assert(!sameDragSelection(["a","b"],["a","copy"]));
+});
 test("drag damage includes both poses of joining and departing neighbours and snaps outwards to backing pixels",()=>{
   const a=box("a",200,100),b=box("b",800,200);
   const projector=new SceneProjection(board([a,b]));
@@ -236,6 +273,47 @@ test("drag damage includes both poses of joining and departing neighbours and sn
   for(const v of [area.min.x,area.min.y,area.max.x,area.max.y])assert(Number.isInteger(v*1.25));
   assert.deepEqual(dragDamage(projector,next,first,camera,3440,1440,1.25,"light"),area);
   assert.equal(dragDamage(projector,first,next,camera,800,400,1.25,"light"),undefined);
+});
+test("paired alignment lines repaint through acquisition and release, including the far end of each exposed run",()=>{
+  const doc=board([box("b",200,230),box("c",700,330)]),projector=new SceneProjection(doc);
+  const view={min:{x:0,y:0},max:{x:3840,y:2160}},camera={offset:view.min,zoom:1};
+  const editor=new EditorSession(doc,camera,(ids,c)=>projector.prepareDrag(ids,view,c.zoom));
+  editor.setSnapping(true,"none");editor.select("b");
+  editor.down(1,"mouse",{x:220,y:250},"b",false);
+  const pose=(y:number)=>{
+    editor.move(1,{x:280,y});
+    return {patch:projector.overlay(editor.preview),guides:editor.alignmentGuides};
+  };
+  const before=pose(293),aligned=pose(345),released=pose(380);
+  assert.equal(aligned.guides?.length,2);
+  assert(!before.guides?.length&&!released.guides?.length);
+  for(const [a,b] of [[before,aligned],[aligned,released]]){
+    const area=dragDamage(projector,a.patch,b.patch,camera,3840,2160,1,"light",a.guides,b.guides);
+    assert(area&&area.max.x>=702&&area.max.x<710);
+  }
+});
+test("alignment damage respects the camera, skips hidden runs and rejects measurement labels in either frame",()=>{
+  const projector=new SceneProjection(board([box("a",200,100)]));
+  const moved=projector.overlay({objects:new Map([["a",box("a",220,130)]])});
+  const camera={offset:{x:17.25,y:21.5},zoom:.75};
+  const damage=(before:SnapGuide[],after:SnapGuide[])=>dragDamage(projector,new Map(),moved,camera,3440,1440,1.25,"light",before,after);
+  const guide={kind:"alignment",axis:"x",source:1,edge:1,count:3,targetId:"b",at:650.5,from:0,to:1800,
+    runs:[{min:185,max:300},{min:340,max:980}]} as const;
+  const area=damage([guide],[])!;
+  assert.deepEqual(area.max,{x:509.6,y:760.8});
+  const turned=damage([guide],[{...guide,axis:"y"}])!;
+  assert.deepEqual(turned.max,{x:756.8,y:760.8});
+  assert.deepEqual(damage([],[{...guide,runs:[]}]),damage([],[]));
+  assert.equal(damage([],[{...guide,at:4300,runs:[{min:0,max:1800}]}]),undefined);
+  const frame={min:{x:0,y:0},max:{x:100,y:30}};
+  const labels:SnapGuide[]=[
+    {kind:"spacing",axis:"x",targetId:"b",at:230,from:200,to:260,lane:{min:200,max:250},label:"60"},
+    {kind:"size",axis:"x",targetId:"b",size:100,reference:frame,box:frame}
+  ];
+  for(const label of labels){
+    assert.equal(damage([label],[guide]),undefined);
+    assert.equal(damage([guide],[label]),undefined);
+  }
 });
 test("partial drags repaint a whole overlapping transparent card, falling back for chains of overlaps",()=>{
   const mover=box("m",100,100),front=box("front",170,90,380,300,"transparent");

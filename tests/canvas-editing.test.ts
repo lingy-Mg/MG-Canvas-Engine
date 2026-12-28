@@ -80,12 +80,16 @@ test("a tall card submits only nearby rows, keeping visible lines, decorations a
 test("dense Markdown reuses bounded motion pixels across zoom levels while sharp paints retain native glyphs",t=>{
   const prior=Object.getOwnPropertyDescriptor(globalThis,"OffscreenCanvas");
   const allocations:Tile[]=[];
-  let glyphs=0,copies=0;
+  let glyphs=0,copies=0,transferred=0,closed=0;
   const context=new Proxy({fillText:()=>glyphs++,drawImage:()=>copies++},{get:(obj,key)=>Reflect.get(obj,key)??(()=>{})});
   class Tile{
     width:number;height:number;
     constructor(w:number,h:number){this.width=w;this.height=h;allocations.push(this);}
     getContext(){return context;}
+    transferToImageBitmap(){
+      transferred=this.width;
+      return {width:this.width,height:this.height,close(){closed++;}};
+    }
   }
   Object.defineProperty(globalThis,"OffscreenCanvas",{configurable:true,value:Tile});
   t.after(()=>{
@@ -99,6 +103,7 @@ test("dense Markdown reuses bounded motion pixels across zoom levels while sharp
     const view=new CanvasView(canvas,{overviewDetail:true,cardTiles,motionPreview,background:"none"});
     view.size(1280,850,motionPreview?.5:1);
     view.draw(scene,{zoom,offset:{x:0,y:0}});
+    return view;
   };
   render(false,.6);assert(glyphs>0);assert.equal(copies,0);
   render(true,.65);
@@ -112,6 +117,14 @@ test("dense Markdown reuses bounded motion pixels across zoom levels while sharp
   assert.equal(cardTiles.get(layout,"#ffaa00",420,1200,fail),undefined);
   assert.equal(cardTiles.get({...layout},"#000",4000,4000,fail),undefined);
   cardTiles.clear();assert.equal(allocations[0].width,0);
+  const sharp=render(false,1.25),characters=sharp.paintedCardCharacters;
+  assert(sharp.warmCard(scene[0],cardTiles));
+  assert(!sharp.warmCard(scene[0],cardTiles));
+  assert.equal(sharp.paintedCardCharacters,characters);
+  assert.equal(transferred,315);assert.equal(allocations[1].width,0);
+  const warmed=glyphs;
+  render(true,.7);assert.equal(glyphs,warmed);assert.equal(copies,3);
+  cardTiles.clear();cardTiles.clear();assert.equal(closed,1);
 });
 test("diamonds without an explicit stroke width retain round corners on a fresh canvas",()=>{
   const original=demo.objects["flow-decision"];assert(original.kind==="shape");

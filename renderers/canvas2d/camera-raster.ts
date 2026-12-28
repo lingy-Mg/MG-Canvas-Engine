@@ -59,7 +59,7 @@ export function rasterRatio(width:number,height:number,ratio:number,limit=6_000_
 
 /** Reproject a bounded, overscanned content bitmap while live overlays use current geometry. */
 export class CameraRaster{
-  private readonly cards?:CardTiles;
+  readonly cards?:CardTiles;
   private captures:Capture[]=[];
   private pending?:Build;
   private background:CanvasBackground="dots";
@@ -91,10 +91,13 @@ export class CameraRaster{
   }
 
   // Moving an object invalidates its placement but not immutable text layouts.
-  clearPositions(){
+  clearPositions(keepCurrent=false){
+    const keep=keepCurrent&&this.captures.length?1:0;
     if(this.pending){this.captures.push(this.pending.capture);this.pending=undefined;}
-    for(const {canvas} of this.captures){canvas.width=0;canvas.height=0;}
-    this.captures.length=0;
+    while(this.captures.length>keep){
+      const {canvas}=this.captures.pop()!;
+      canvas.width=0;canvas.height=0;
+    }
   }
 
   // Content-only changes keep the same footprint. Coalesce repeated ticks by

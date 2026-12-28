@@ -3,6 +3,7 @@ import type { ImageHeader } from "../features/image-assets.ts";
 import type { Decoded } from "../features/standalone.ts";
 import type { Id } from "../core/document.ts";
 import {isImageAsset} from "../core/document.ts";
+import {PhotoPreviews} from "../renderers/canvas2d/photo-preview.ts";
 
 export type Bitmap = ImageBitmap | HTMLImageElement | HTMLCanvasElement;
 export function releaseBitmap(image:Bitmap):void {
@@ -114,11 +115,13 @@ async function decodeBitmap(bytes:Uint8Array,header:ImageHeader,{signal,exportRa
   }catch(error){releaseBitmap(image);throw error;}
   finally{URL.revokeObjectURL(url);}
 }
-type PendingDecode={id:Id;pixels:number;controller:AbortController;notify:boolean};
+type PendingDecode={id:Id;pixels:number;controller:AbortController;notify:boolean;
+  next?:{ids:ReadonlySet<Id>;vault:AssetVault;remaining:number}};
 const area=(bitmap:Bitmap)=>bitmap.width*bitmap.height;
 
 export class ImageCache {
   private scaler=new PreviewScaler();
+  private previews=new PhotoPreviews();
   private images=new Map<Id,Bitmap>();
   private pixels=0;
   private visible:ReadonlySet<Id>=new Set();
@@ -128,7 +131,11 @@ export class ImageCache {
   private onFailure?:()=>void;
   constructor(invalidate:()=>void,onFailure?:()=>void){this.invalidate=invalidate;this.onFailure=onFailure;}
   get(id:Id):Bitmap|undefined{return this.images.get(id);}
+  private store(id:Id,image:Bitmap){
+    this.images.set(id,image);this.pixels+=area(image);this.previews.track(image);
+  }
   private drop(id:Id,image:Bitmap):void{
+    this.previews.release(image);
     this.images.delete(id);this.pixels-=area(image);releaseBitmap(image);
   }
   /** Retain visible residents. Evict in admission order, only if the entire request fits. */
@@ -151,13 +158,16 @@ export class ImageCache {
     if(!Number.isSafeInteger(size)||size<=0||size>MAX_BITMAP_PIXELS||!this.makeRoom(size+(this.loading?.pixels??0))){
       releaseBitmap(bitmap);return;
     }
-    this.images.set(id,bitmap);this.pixels+=size;
+    this.store(id,bitmap);
     if(notify)this.invalidate();
   }
   retain(ids:ReadonlySet<Id>):void{
     for(const [id,image] of this.images)if(!ids.has(id))this.drop(id,image);
     for(const id of this.failed)if(!ids.has(id))this.failed.delete(id);
-    if(this.loading&&!ids.has(this.loading.id))this.loading.controller.abort();
+    if(this.loading){
+      this.loading.next=undefined;
+      if(!ids.has(this.loading.id))this.loading.controller.abort();
+    }
   }
   reset():void{
     this.retain(new Set());this.visible=new Set();this.scaler.close();
@@ -169,7 +179,7 @@ export class ImageCache {
     this.scaler.close();
   }
   /** IDs come from bitmap lookups performed by this paint, including cache hits. */
-  updateVisible(ids:ReadonlySet<Id>,vault:AssetVault):void{
+  updateVisible(ids:ReadonlySet<Id>,vault:AssetVault,batch=1):void{
     this.visible=ids;
     if(this.loading){
       // The settled viewport may arrive before the cancelled decoder returns.
@@ -187,6 +197,7 @@ export class ImageCache {
       if(pixels>available)continue;
       const payload=vault.get(id);if(!payload||!this.makeRoom(pixels))continue;
       const job:PendingDecode={id,pixels,controller:new AbortController(),notify:true};this.loading=job;
+      if(batch>1)job.next={ids,vault,remaining:batch-1};
       void this.decode(job,payload.bytes,{mime:meta.mime,width:meta.pixelWidth,height:meta.pixelHeight});
       return;
     }
@@ -200,12 +211,18 @@ export class ImageCache {
       else if(result.width!==header.width||result.height!==header.height||area(result.handle)!==job.pixels){
         releaseBitmap(result.handle);this.failed.add(job.id);
       }else{
-        this.images.set(job.id,result.handle);this.pixels+=job.pixels;
+        this.store(job.id,result.handle);
       }
     }catch{if(!signal.aborted&&!this.images.has(job.id))this.failed.add(job.id);}
     finally{
       this.loading=undefined;
-      if(job.notify)this.invalidate();
+      if(job.notify){
+        this.invalidate();
+        // Keep the single decoder busy until the requested repaint. Several
+        // images can then appear together without a full draw per result.
+        const next=job.next;
+        if(next&&!signal.aborted&&next.ids===this.visible&&!this.loading)this.updateVisible(next.ids,next.vault,next.remaining);
+      }
       if(this.failed.has(job.id))this.onFailure?.();
     }
   }

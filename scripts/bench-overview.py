@@ -418,6 +418,46 @@ def check_card_zoom(page):
     print(json.dumps({"wide_cached_frames": reused, "wide_drag_partial_frames": partial}), flush=True)
 
 
+def check_measured_cost(page):
+    # Keep the same one-shape scene and viewport throughout. Neither counts
+    # nor the frame meter can trigger the cache in this test.
+    project = dict(format="mg-canvas.project", version=3, id="measured-pan", assets=[],
+                   view=dict(center=dict(x=0, y=0), zoom=1),
+                   objects=[dict(kind="shape", id="a", at=dict(x=-80, y=-50),
+                                 width=160, height=100, fill="#317ab0", label="A")])
+    page.locator("#project-picker").set_input_files(dict(
+        name="measured.mgcanvas", mimeType="application/json", buffer=json.dumps(project).encode()))
+    expect(page.locator("#status")).to_contain_text("项目已打开")
+    expect(page.locator("#frame-meter")).to_have_count(0)
+    page.wait_for_timeout(350)
+    # Inject work inside actual full canvas draws. Nothing delays the wheel
+    # dispatch or raster transfers. This checks policy, not measured FPS.
+    page.evaluate("""() => {
+      const ctx=document.querySelector('#canvas').getContext('2d'),fill=ctx.fillRect;
+      window.paints=[]; window.delays=0;
+      ctx.fillRect=function(x,y,w,h){
+        if(x===0 && y===0 && w===this.canvas.clientWidth && window.delays<2){
+          window.delays++;
+          const until=performance.now()+5;
+          while(performance.now()<until){}
+        }
+        return fill.apply(this,arguments);
+      };
+      window.restoreFill=()=>{delete ctx.fillRect;};
+    }""")
+    try:
+        page.evaluate(GESTURE, {"kind": "pan", "count": 16})
+    finally:
+        page.evaluate("restoreFill()")
+    paints = page.evaluate("paints.map(p=>p.kind)")
+    assert paints[0] == "full" and paints.count("bitmap") >= 12, paints
+    page.wait_for_timeout(1800)
+    page.evaluate("window.paints=[]")
+    page.evaluate(GESTURE, {"kind": "pan", "count": 2})
+    assert page.evaluate("paints[0]?.kind") == "full"
+    print(json.dumps({"adaptive_pan": paints, "expired_after_idle": True}), flush=True)
+
+
 def check_layer(page):
     # Leave the upper probe stationary. Move all 6145 lower objects beneath it.
     canvas = page.locator("#canvas")
@@ -753,6 +793,7 @@ def main():
                             card_page.goto(preview.resolve().as_uri())
                             expect(card_page.locator("#status")).to_have_attribute("data-workspace", "ready")
                             check_card_zoom(card_page)
+                            check_measured_cost(card_page)
                     if args.check_layer:
                         check_layer(page)
                     if args.check_cap:
