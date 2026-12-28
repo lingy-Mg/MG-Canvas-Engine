@@ -59,7 +59,7 @@ const catalog=localized(()=>([
     ]},
     {title:tr("显示与性能"),items:[
       {id:"motion",label:tr("减少编辑动效"),terms:"动画 过渡 重排 减少动态效果 motion",hint:tr("跳过元素和脑图的过渡动画。关闭时跟随系统。")},
-      {id:"performance",label:tr("帧率调试"),terms:"最大帧率 限帧 刷新率 FPS 30 60 120 140 170 无限制",hint:tr("显示近 6 秒最低帧率，开启后可设置最大帧率。")},
+      {id:"performance",label:tr("帧率调试"),terms:"最大帧率 限帧 刷新率 卡顿 掉帧 FPS 30 60 120 140 170 无限制",hint:tr("查看近 6 秒的帧率曲线和最慢帧耗时，可设置最大帧率。")},
     ]},
   ]},
   {id:"selection",title:tr("选择与分组"),short:tr("选择"),summary:tr("框选、流程图与隔离"),icon:"select",groups:[

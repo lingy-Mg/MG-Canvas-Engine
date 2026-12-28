@@ -895,6 +895,7 @@ function presentScriptedFrame(frame:typeof scriptedFrame){
 let readRuntime:ReturnType<typeof import("./interaction-workbench.ts").openWorkbench>|undefined;
 let priorPaint:{camera:Camera;doc:BoardDocument;patch:ReadonlyMap<Id,DrawGroup>;visibility:number;selection:readonly Id[];
   topics:typeof editor.selectedTopics;selectionFrame?:Rect;
+  denseCards:boolean;
   snapshot?:{pixels:OffscreenCanvas;camera:Camera;assets:Set<Id>};
   width:number;height:number;ratio:number;theme:WorkspaceTheme;assets:Set<Id>;drag?:Rect;canDamage:boolean;clean:boolean}|undefined;
 let cameraSettle:ReturnType<typeof setTimeout>|undefined;
@@ -2997,7 +2998,8 @@ function displayFrame(timestamp:number,firstFrame=false){
       }
     }
     if(movingIds&&!content){selectionCamera=undefined;updateScene();}
-    if(!content&&(large||movingFiles)&&moving&&canDamage&&!scenePatch.size&&resize?.kind!=="text"&&!editor.preview){
+    const cardZoom=old?.denseCards&&old.camera.zoom!==camera.zoom;
+    if(!content&&(large||movingFiles||cardZoom)&&moving&&canDamage&&!scenePatch.size&&resize?.kind!=="text"&&!editor.preview){
       // One high-resolution document can cost more to repaint than many simple shapes.
       // Bound the temporary moving surface on high-DPI displays. The settled frame uses full resolution.
       const movingRatio=movingFiles?Math.min(ratio,Math.sqrt(4_800_000/(width*height))):ratio;
@@ -3119,11 +3121,14 @@ function displayFrame(timestamp:number,firstFrame=false){
       debug?.meter.rendered(timestamp,frameRequest,debug.pace.expectedGap());
       return;
     }
-    priorPaint={camera,doc:editor.doc,patch:scenePatch,visibility:editor.visibilityRevision,selection:editor.selectedIds,
+    // A few cards can rasterize hundreds of glyphs at a new scale every tick.
+    // Count only visible text and keep the hint across cached and partial paints.
+    const denseCards=!large&&(content||damage?!!old?.denseCards:view.paintedCardCharacters>=512);
+    priorPaint={camera,doc:editor.doc,patch:scenePatch,visibility:editor.visibilityRevision,selection:editor.selectedIds,denseCards,
       topics:editor.selectedTopics,selectionFrame:editor.marquee||editor.preview||downstream.scope?undefined:frame,
       snapshot:objects?{pixels:objects,camera,assets:paintedImages}:moving||editor.preview?snapshot:whole,
       width,height,ratio,theme:activeTheme,assets:paintedImages,drag,canDamage:!scaledPreview&&canDamage&&!content,
-      clean:!scaledPreview&&large&&canDamage&&!content&&!damage&&!scenePatch.size&&!editor.preview&&!resize&&!selected.length&&
+      clean:!scaledPreview&&(large||denseCards)&&canDamage&&!content&&!damage&&!scenePatch.size&&!editor.preview&&!resize&&!selected.length&&
         !mindDecor?.selected&&!ink.preview&&!vault.hasAnimations&&!filesOnCanvas.hasFrames&&!visible.some(group=>group.section)};
     // A hidden WebView may not run rAF. Visibility changes also request a fresh paint.
     if(firstFrame){
@@ -3170,11 +3175,11 @@ function displayFrame(timestamp:number,firstFrame=false){
     if(content)elementNoteBubbles.clear();
     else placeCanvasNotes(damage?undefined:displayed);
     if(menuDrop)placeArrange();
-    debug?.trace.record(timestamp,frameRequest,{start:traceStart,scene:traceScene,cache:traceCache,query:traceQuery,canvas:traceCanvas,end:performance.now()},
+    const frameDetail=debug?.trace.record(timestamp,frameRequest,{start:traceStart,scene:traceScene,cache:traceCache,query:traceQuery,canvas:traceCanvas,end:performance.now()},
       {phase:cameraChanged?(old&&old.camera.zoom!==camera.zoom?"zoom":"pan"):editor.draggingObjects?"drag":sharpen?"settle":"edit",
         paint:content?"bitmap":damage?"damage":"full",cache:content?usedRaster.work:"none",zoom:camera.zoom,
         canvasGroups:displayed.length,cacheGroups:content?usedRaster.queriedGroups+extraRasterGroups:0,selected:selected.length});
-    debug?.meter.rendered(timestamp,frameRequest,debug.pace.expectedGap());
+    debug?.meter.rendered(timestamp,frameRequest,debug.pace.expectedGap(),frameDetail);
     if(!content&&!damage&&simpleContent&&!scenePatch.size&&selected===editor.selectedIds&&
       !editor.editingGroup&&!editor.busy&&!moving&&!vault.hasAnimations&&!ranges.size&&!editor.selectionLocked)prepareSelectedLayer(selected);
     if(motion.active||avoidance?.animating)invalidate();

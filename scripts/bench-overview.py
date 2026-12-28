@@ -7,7 +7,7 @@ import subprocess
 from pathlib import Path
 
 from playwright.sync_api import expect, sync_playwright
-from workspace_browser_controls import open_header_disclosure
+from workspace_browser_controls import open_header_disclosure, professional_context
 
 
 FIXTURE = r"""
@@ -158,16 +158,29 @@ TRACE = """() => {
     window.cacheBuilds=0;window.cacheStrips=0;
 }"""
 MINIMUM = re.compile(r"(\d+\.\d) FPS · (\d+\.\d) ms")
+UNDO = '#desktop-history [data-workbench-command="undo"]:visible, #undo:visible'
+
+
+def open_performance_settings(page):
+    gear = page.locator("#desktop-settings-open:visible")
+    if gear.count():
+        if not page.locator("#desktop-settings:visible").count():
+            gear.click()
+        page.locator("[data-settings-page=interaction]").click()
+    else:
+        open_header_disclosure(page, "diagnostics")
 
 
 def enable_frame_debug(page):
-    switch = page.locator("#frame-debug")
-    if not switch.count() and not page.locator("#view-settings .settings-layout").count():
+    if page.locator("#frame-meter").count():
         return
-    summary = open_header_disclosure(page, "diagnostics")
+    switch = page.locator("#frame-debug")
+    if not switch.count() and not page.locator("#desktop-settings-open:visible, #view-settings .settings-layout").count():
+        return
+    open_performance_settings(page)
     if switch.get_attribute("aria-checked") == "false":
         switch.click()
-    summary.press("Escape")
+    page.keyboard.press("Escape")
 
 
 def check_stall(page, screenshot, check_trace=False):
@@ -202,6 +215,20 @@ def check_stall(page, screenshot, check_trace=False):
     expect(minimum).to_have_text(f"{fps:.1f} FPS · {milliseconds:.1f} ms")
     expect(state).to_have_text("空闲")
     expect(minimum).to_have_text(f"{fps:.1f} FPS · {milliseconds:.1f} ms")
+    # Older builds used only the minimum and a sparkline.
+    details = page.locator("#frame-meter-details")
+    if details.count():
+        recent, average, counts, action, queue, work = details.locator("dd").all_inner_texts()
+        long_frames, total = map(int, counts.split("/"))
+        assert 0 < long_frames <= total and float(recent) > 0 and float(average) >= fps
+        assert action.startswith("平移 ") and float(queue.split()[0]) >= 745 and work.endswith(" ms")
+        toggle = page.locator("#frame-meter button")
+        toggle.click()
+        expect(details).to_be_hidden()
+        expect(minimum).to_have_text(f"{fps:.1f} FPS · {milliseconds:.1f} ms")
+        toggle.click()
+        expect(details).to_be_visible()
+        expect(details.locator("dd").nth(4)).to_have_text(queue)
     page.evaluate("""() => {
         Object.defineProperty(document,"hidden",{configurable:true,value:true});
         document.dispatchEvent(new Event("visibilitychange"));
@@ -220,14 +247,16 @@ def check_stall(page, screenshot, check_trace=False):
     print(json.dumps({"single_stall_ms": milliseconds, "minimum_fps": fps, "recovered_ms": recovered}), flush=True)
 
 def check_cap(page):
+    open_performance_settings(page)
     control = page.locator("#frame-rate")
     assert control.locator("option").evaluate_all("nodes => nodes.map(n => n.value)") == [
         "30", "60", "120", "140", "170", "unlimited"
     ]
     expect(control).to_have_value("unlimited")
     for value in ("30", "60", "120", "140", "170", "unlimited"):
-        open_header_disclosure(page, "diagnostics")
+        open_performance_settings(page)
         control.select_option(value)
+        page.keyboard.press("Escape")
         assert page.evaluate("localStorage.getItem('mg-canvas:workspace-frame-rate')") == value
         page.evaluate(GESTURE, {"kind": "pan", "count": 16})
         page.evaluate("() => window.paints=[]")
@@ -240,8 +269,9 @@ def check_cap(page):
         else:
             expect(page.locator("#frame-meter-budget")).to_have_attribute("visibility", "hidden")
         print(json.dumps({"cap": value, "presented_updates_per_second": round(fps, 1)}), flush=True)
-    open_header_disclosure(page, "diagnostics")
+    open_performance_settings(page)
     control.select_option("30")
+    page.keyboard.press("Escape")
     page.evaluate(GESTURE, {"kind": "pan", "count": 45})
     page.wait_for_timeout(440)
     page.evaluate(GESTURE, {"kind": "pan", "count": 45})
@@ -253,9 +283,10 @@ def check_cap(page):
     gap = float(MINIMUM.fullmatch(minimum.inner_text()).group(2))
     assert gap >= 430
     print(json.dumps({"cap": "30", "injected_pause_ms": 441, "longest_queued_frame_ms": gap}), flush=True)
-    open_header_disclosure(page, "diagnostics")
+    open_performance_settings(page)
     debug = page.locator("#frame-debug")
-    if debug.count():
+    has_debug = debug.count()
+    if has_debug:
         debug.click()
         expect(page.locator("#frame-meter")).to_have_count(0)
         page.keyboard.press("Escape")
@@ -267,8 +298,9 @@ def check_cap(page):
     else:
         control.select_option("30")
     page.reload()
-    if debug.count():
-        open_header_disclosure(page, "diagnostics")
+    if has_debug:
+        expect(page.locator("#canvas")).to_be_visible()
+        open_performance_settings(page)
         expect(debug).not_to_be_checked()
         expect(control).to_be_hidden()
         expect(page.locator("#frame-meter")).to_have_count(0)
@@ -304,9 +336,35 @@ def check_camera(page):
     rebuilds = page.evaluate("window.cacheBuilds")
     assert 1 < rebuilds < 18, rebuilds
     expect(page.locator("#zoom-read")).to_have_text("5%")
-    expect(page.locator("#undo")).to_be_disabled()
+    expect(page.locator(UNDO)).to_be_disabled()
     expect(page.locator("#status")).to_have_attribute("data-workspace", "saved")
     print(json.dumps({"fast_pan_uncovered_strips": strips,"zoom_cache_rebuilds": rebuilds}), flush=True)
+
+
+def check_card_zoom(page):
+    # One dense transparent card is enough to make zooming costly, even on a small board.
+    project = dict(format="mg-canvas.project", version=3, id="card-zoom", assets=[],
+                   view=dict(center=dict(x=0, y=0), zoom=1),
+                   objects=[dict(kind="shape", id="doc", at=dict(x=-260, y=-1200),
+                                 width=520, height=2400, fill="transparent", content=dict(kind="markdown"),
+                                 label="Canvas frame sample 0123456789 " * 100)])
+    page.locator("#project-picker").set_input_files(dict(
+        name="card.mgcanvas", mimeType="application/json", buffer=json.dumps(project).encode()))
+    expect(page.locator("#status")).to_contain_text("项目已打开")
+    expect(page.locator("#zoom-read")).to_have_text("100%")
+    page.wait_for_timeout(300)
+    page.evaluate("window.paints=[]")
+    page.evaluate(GESTURE, {"kind": "zoom", "count": 24})
+    cached = page.evaluate("paints.filter(p => p.kind === 'bitmap').length")
+    assert cached >= 20, cached
+    page.wait_for_function("paints.at(-1)?.kind === 'full'", timeout=3000)
+    expect(page.locator("#zoom-read")).to_have_text("100%")
+    exact = page.locator("#canvas").evaluate("c => c.toDataURL()")
+    page.evaluate("window.paints=[];window.dispatchEvent(new Event('blur'))")
+    page.wait_for_function("paints.at(-1)?.kind === 'full'", timeout=3000)
+    assert exact == page.locator("#canvas").evaluate("c => c.toDataURL()")
+    expect(page.locator(UNDO)).to_be_disabled()
+    print(json.dumps({"card_zoom_cached_frames": cached, "sharp_after_zoom": True}), flush=True)
 
 
 def check_layer(page):
@@ -335,7 +393,7 @@ def check_layer(page):
     page.keyboard.press("Escape")
     page.mouse.up()
     page.mouse.click(20, 300)
-    expect(page.locator("#undo")).to_be_disabled()
+    expect(page.locator(UNDO)).to_be_disabled()
     print(json.dumps({"drag_below_foreground": colors}), flush=True)
     # Commit an immediate whole-board move and verify a single undo restores
     # the original pixels. The old cached position must not survive the edit.
@@ -347,14 +405,14 @@ def check_layer(page):
     page.mouse.down()
     page.mouse.move(first[0]+48, first[1]+65, steps=3)
     page.mouse.up()
-    expect(page.locator("#undo")).to_be_enabled()
+    expect(page.locator(UNDO)).to_be_enabled()
     page.mouse.click(20, 300)
     page.wait_for_timeout(250)
     colors = canvas.evaluate("""(c,[x,y])=>[[x,y],[x+48,y+65]].map(([a,b])=>Array.from(c.getContext('2d')
         .getImageData(a*devicePixelRatio,b*devicePixelRatio,1,1).data.slice(0,3)))""", probes["#d40ad4"])
     assert colors[0] != [212, 10, 212] and colors[1] == [212, 10, 212], colors
     page.keyboard.press("Control+z")
-    expect(page.locator("#undo")).to_be_disabled()
+    expect(page.locator(UNDO)).to_be_disabled()
     page.mouse.click(20, 300)
     page.wait_for_timeout(250)
     assert before == canvas.evaluate("c=>c.toDataURL()"), "whole-board undo changed exact pixels"
@@ -362,12 +420,12 @@ def check_layer(page):
 
 
 def check_smooth(page):
-    page.locator("#diagnostics-toggle").click()
+    open_performance_settings(page)
     switch = page.locator("#smooth-zoom")
     expect(switch).not_to_be_checked()
     switch.click()
     expect(switch).to_be_checked()
-    page.locator("#view-settings-close").click()
+    page.keyboard.press("Escape")
     assert page.evaluate("localStorage.getItem('mg-canvas:workspace-smooth-zoom')") == "on"
     # Fixed total input over a continuous burst. Zoom must stop and retain the exact target.
     bursts = page.evaluate("""async () => {
@@ -418,9 +476,10 @@ def check_smooth(page):
     expect(read).to_have_text("12%")
     page.wait_for_timeout(250)
     assert page.evaluate("window.paints.filter(p=>p.kind==='bitmap').length") <= 1
-    expect(page.locator("#undo")).to_be_disabled()
+    expect(page.locator(UNDO)).to_be_disabled()
     page.reload()
-    page.locator("#diagnostics-toggle").click()
+    expect(page.locator("#canvas")).to_be_visible()
+    open_performance_settings(page)
     expect(switch).to_be_checked()
 
 
@@ -568,11 +627,11 @@ def main():
     with sync_playwright() as pw, pw.chromium.launch(channel="chrome", headless=not args.headed, args=launch_args) as browser:
         for run in range(args.runs):
             for preview in args.previews[::1 if run % 2 == 0 else -1]:
-                with browser.new_context(viewport={"width": 1280, "height": 800}, device_scale_factor=args.dpr, reduced_motion="no-preference") as context:
+                with professional_context(browser, viewport={"width": 1280, "height": 800}, device_scale_factor=args.dpr, reduced_motion="no-preference") as context:
                     page = context.new_page()
                     page.add_init_script("(" + TRACE + ")()")
                     page.goto(preview.resolve().as_uri())
-                    expect(page.locator("#layers .layer").first).to_be_attached()
+                    expect(page.locator("#canvas")).to_be_visible()
                     page.locator("#project-picker").set_input_files({
                         "name": "overview-benchmark.mgcanvas", "mimeType": "application/json", "buffer": board
                     })
@@ -636,6 +695,13 @@ def main():
                         check_stall(page, args.screenshot, args.check_trace)
                     if args.check_camera:
                         check_camera(page)
+                        # Keep the previous board's autosave and restoration out of this sample.
+                        with professional_context(browser, device_scale_factor=args.dpr) as isolated:
+                            card_page = isolated.new_page()
+                            card_page.add_init_script("(" + TRACE + ")()")
+                            card_page.goto(preview.resolve().as_uri())
+                            expect(card_page.locator("#status")).to_have_attribute("data-workspace", "ready")
+                            check_card_zoom(card_page)
                     if args.check_layer:
                         check_layer(page)
                     if args.check_cap:

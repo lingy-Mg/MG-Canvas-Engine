@@ -177,6 +177,9 @@ export class CanvasView {
     return path;
   }
   private textBaselines=new Map<string,number>();
+  private cardCharacters=0;
+  /** Approximate text workload of the last pass, excluding culled rows. */
+  get paintedCardCharacters(){return this.cardCharacters;}
   private editingSurface?:{id:string;color:string};
   private editingInk?:string;
   get editorColors(){return this.paper&&{palette:this.paper,ink:this.editingInk};}
@@ -259,6 +262,7 @@ export class CanvasView {
     const summary=typeof __PAINT_ONLY__!=="undefined"&&__PAINT_ONLY__?undefined:reuse?.summary;
     const c=this.ctx,r=this.ratio,w=this.width,h=this.height,z=camera.zoom,o=camera.offset,palette=canvasThemes[this.theme];
     const paper=this.paper,bg=this.backgroundColor;
+    this.cardCharacters=0;
     this.pixelsPerUnit=z*r;this.pixelOriginX=o.x*r;this.pixelOriginY=o.y*r;
     this.zooming=Boolean(reuse?.zooming);
     if(this.zooming)this.labels.beginZoomFrame();
@@ -296,6 +300,20 @@ export class CanvasView {
     let textOutline:Box|undefined,topicWindow:Rect|undefined;
     const trackPainted=detailScale>=.25||Boolean(editing)||resize?.kind==="text";
     let paintedLeft=Infinity,paintedTop=Infinity,paintedRight=-Infinity,paintedBottom=-Infinity;
+    // The bounding rectangle of separate groups can span bare paper. Avoid
+    // synchronizing the entire canvas to read a pixel in one of those gaps.
+    // Allow for shadows and strokes, and bound the extra work per draw pass.
+    let backdropProbes=0;
+    const mayCover=(point:Point,current:DrawGroup)=>{
+      const pad=Math.max(30/z,4);
+      for(const prior of scene){
+        if(prior===current)return false;
+        if(++backdropProbes>8192)return true;
+        const {min,max}=prior.bounds;
+        if(point.x>=min.x-pad&&point.x<=max.x+pad&&point.y>=min.y-pad&&point.y<=max.y+pad)return true;
+      }
+      return true;
+    };
     this.editingSurface=undefined;
     this.editingInk=undefined;
     const compactGroups:DrawGroup[]=[];
@@ -388,10 +406,12 @@ export class CanvasView {
         }
         if(item.kind==="box"&&!item.underline&&!group.topicCount&&(!colors||editing?.objectId===group.id)&&
           (editingCard||(this.theme==="dark"?item.darkFill??item.fill:item.fill)==="transparent")){
-          const center=worldToScreen({x:item.box.at.x+item.box.width/2,y:item.box.at.y+item.box.height/2},camera);
+          const point={x:item.box.at.x+item.box.width/2,y:item.box.at.y+item.box.height/2};
+          const center=worldToScreen(point,camera);
           backdrop=bg;
-          // Only read the already-painted layer when geometry could be underneath this transparent frame.
-          if((this.detailScale>=.25||editing?.objectId===group.id)&&center.x>=paintedLeft&&center.x<=paintedRight&&center.y>=paintedTop&&center.y<=paintedBottom&&center.x>=0&&center.x<w&&center.y<h){
+          if((this.detailScale>=.25||editing?.objectId===group.id)&&center.x>=paintedLeft&&center.x<=paintedRight&&
+            center.y>=paintedTop&&center.y<=paintedBottom&&center.x>=0&&center.x<w&&center.y>=0&&center.y<h&&
+            (!this.overviewDetail||transform||source!==items[0]||mayCover(point,group))){
             const data=c.getImageData?.(Math.floor(center.x*r),Math.floor(center.y*r),1,1)?.data;
             if(data?.length===4)backdrop="#"+[data[0],data[1],data[2]].map(v=>v.toString(16).padStart(2,"0")).join("");
           }
@@ -678,11 +698,16 @@ export class CanvasView {
         cardDisplayLayout(b,typeof this.cardPlaceholders==="object"?this.cardPlaceholders:undefined);
       const ink=b.label?colors?.ink??cardInk(b,this.theme,backdrop):colors?.muted??cardPlaceholderInk(b,this.theme,backdrop);
       c.save();
+      let top=-Infinity,bottom=Infinity;
       // The native editor snaps its origin in screen CSS pixels and each line before the zoom transform.
       if(this.overviewDetail){
         const zoom=this.pixelsPerUnit/this.ratio;
         const x=b.at.x*zoom+this.pixelOriginX/this.ratio,y=b.at.y*zoom+this.pixelOriginY/this.ratio;
         c.translate((Math.round(x)-x)/zoom,(Math.round(y)-y)/zoom);
+        if(!b.rotation){
+          top=-Math.round(y)/zoom;
+          bottom=(this.height-Math.round(y))/zoom;
+        }
       }
       c.translate(b.at.x+w/2,b.at.y+h/2);c.rotate(b.rotation);c.translate(-w/2,-h/2);
       c.beginPath();c.rect(0,0,w,h);c.clip();c.fillStyle=ink;
@@ -707,12 +732,18 @@ export class CanvasView {
       const stack=lettering(pen?.style,b.content.fontFamily);
       const syntaxInk=layout.hasJson&&!b.content.color&&!colors;
       const darkPaper=syntaxInk&&contrastInk(ink)==="#000";
+      let previousFont:string|undefined;
       for(const run of layout.glyphs){
         if(run.size*this.detailScale<readableText)continue;
         if(run.formula){drawFormula(c,run.formula,run.x,run.baseline,run.width);continue;}
         const baseline=this.overviewDetail?Math.round(run.baseline):run.baseline;
+        // The layout owns advances, including whitespace. Skip only invisible
+        // ink, retaining a generous margin for ascenders and overhangs.
+        if(baseline+run.size*2<top||baseline-run.size*2>bottom)continue;
+        if(this.overviewDetail&&b.label&&!run.link&&!run.underline&&!run.strike&&/^[ \t]+$/.test(run.text))continue;
+        this.cardCharacters+=run.text.length;
         const font=letteredFont(run.font,stack);
-        c.font=font;
+        if(font!==previousFont){c.font=font;previousFont=font;}
         if(b.content.kind==="calculator")c.fillStyle=colors?.ink??run.color??ink;
         else if(syntaxInk)c.fillStyle=run.color?(darkPaper?darkJsonInk[run.color]:run.color):ink;
         else if(item.bullet)c.fillStyle=run.marker&&run.text==="●"?item.bullet:ink;

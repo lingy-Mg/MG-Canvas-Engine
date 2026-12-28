@@ -30,6 +30,7 @@ function recorded(scene:Scene,editing?:{objectId:string;topicId?:string},theme:"
   const captions:{text:string;x:number;y:number;font:string;align:string}[]=[];
   const strokes:{color:string;cap:string;join:string;points:Point[];width:number}[]=[];
   const paints:{color:string;path?:Path2D}[]=[];
+  const samples:Point[]=[];
   let path:Point[]=[];
   const arcs=new Map<string,number>();
   const methods={beginPath:()=>{path=[];},moveTo:(x:number,y:number)=>path.push({x,y}),lineTo:(x:number,y:number)=>path.push({x,y}),
@@ -37,6 +38,7 @@ function recorded(scene:Scene,editing?:{objectId:string;topicId?:string},theme:"
     stroke(){strokes.push({color:this.strokeStyle,cap:this.lineCap,join:this.lineJoin,points:path,width:this.lineWidth});},
     fillStyle:"",fill(outline?:Path2D){fills.add(this.fillStyle);paints.push({color:this.fillStyle,path:outline});if(path.length===3)triangles.push(path);},
     arc(){arcs.set(this.fillStyle,(arcs.get(this.fillStyle)??0)+1);},
+    getImageData(x:number,y:number){samples.push({x,y});return {data:[0,0,0,255]};},
     font:"",textAlign:"",fillText(text:string,x:number,y:number){
       texts.add(text);textColors.set(text,this.fillStyle);captions.push({text,x,y,font:this.font,align:this.textAlign});
     },measureText:(text:string)=>({width:Array.from(text).length*8})};
@@ -44,8 +46,37 @@ function recorded(scene:Scene,editing?:{objectId:string;topicId?:string},theme:"
   const view=new CanvasView({getContext:()=>context} as unknown as HTMLCanvasElement,{cardPlaceholders,overviewDetail:overviewZoom!==undefined});
   const camera=overviewZoom===undefined?fitScene(scene,800,550):{zoom:overviewZoom,offset:{x:40,y:40}};
   view.setTheme(theme);view.size(800,550,1);view.draw(scene,camera,[],undefined,undefined,editing);
-  return {texts,textColors,fills,triangles,strokes,arcs,paints,captions};
+  return {texts,textColors,fills,triangles,strokes,arcs,paints,captions,samples,cardCharacters:view.paintedCardCharacters};
 }
+test("transparent cards in the gap between objects avoid pixel readback but retain contrast over artwork",()=>{
+  const left=shapePreset("process",{x:90,y:80}),right=shapePreset("process",{x:630,y:400});
+  const card={...newCard("markdown",{x:0,y:0},"说明","transparent"),at:{x:260,y:140},width:200,height:160};
+  const under={...shapePreset("process",{x:360,y:220}),fill:"#000000"};
+  const render=(zoom:number,...items:ShapeObject[])=>recorded(buildScene({...demo,
+    order:items.map(i=>i.id),objects:Object.fromEntries(items.map(i=>[i.id,i]))}),undefined,"light",false,zoom);
+  for(const zoom of [.35,.75,1]){
+    const gap=render(zoom,left,right,card,under);
+    assert.deepEqual(gap.samples,[]);
+    assert.equal(gap.textColors.get("说明"),render(zoom,card).textColors.get("说明"));
+    const overlap=render(zoom,left,right,under,card);
+    assert.deepEqual(overlap.samples,[{x:Math.floor(360*zoom+40),y:Math.floor(220*zoom+40)}]);
+    assert(contrastRatio(overlap.textColors.get("说明")!,"#000000")!>=4.5);
+  }
+});
+test("a tall card submits only nearby rows, keeping visible lines, decorations and rotated text",()=>{
+  const card={...newCard("markdown",{x:0,y:0},Array.from({length:100},(_,i)=>"row"+i+" words").join("\n")),
+    at:{x:30,y:-950}};
+  const render=(item:typeof card)=>recorded(buildScene({...demo,order:[item.id],objects:{[item.id]:item}}),undefined,"light",false,1);
+  const {texts,cardCharacters,captions}=render(card);
+  assert.equal(cardCharacters,captions.reduce((sum,line)=>sum+line.text.length,0));
+  assert(cardCharacters>0&&cardCharacters<card.label.length/2);
+  const rows=cardLayout(card).glyphs.filter(g=>g.text.startsWith("row"));
+  assert(!texts.has("row0")&&!texts.has("row99")&&!texts.has(" "));
+  const visible=rows.filter(g=>g.baseline+card.at.y+40>=0&&g.baseline+card.at.y+40<=550);
+  assert(visible.length>10&&visible.every(g=>texts.has(g.text)));
+  assert(render({...card,rotation:Math.PI/2}).texts.has("row0"));
+  assert(render({...card,content:{...card.content,underline:true}}).texts.has(" "));
+});
 test("diamonds without an explicit stroke width retain round corners on a fresh canvas",()=>{
   const original=demo.objects["flow-decision"];assert(original.kind==="shape");
   const shape={...original,shape:"diamond" as const,strokeWidth:undefined};
