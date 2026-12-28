@@ -1,6 +1,8 @@
-"""Drag a blank to-do list onto a board, edit it in place, export and reopen it."""
+"""Place a blank toolbox to-do list onto a board, edit it in place, export and reopen it."""
 from pathlib import Path
+import json
 import runpy
+import zipfile
 
 from playwright.sync_api import expect, sync_playwright
 from workspace_browser_controls import export_action, history_action, professional_context, set_workspace_theme
@@ -190,19 +192,18 @@ def edit_in_place(page, todo, paste):
 
 
 def exercise(page, url):
+    page.add_init_script("localStorage.setItem('mg-canvas:programmable-controls','off')")
     page.goto(url)
     canvas = page.locator("#canvas")
     page.locator("#project-picker").set_input_files(dict(
         name="empty.mgcanvas", mimeType="application/json",
         buffer=b'{"format":"mg-canvas.project","id":"todo","version":3,"objects":[],"assets":[]}'))
     expect(page.locator("#status")).to_contain_text("项目已打开")
-    page.locator("#tool-interactions").click()
-    drawer = page.locator("#component-drawer")
-    drawer.get_by_role("button", name="可编程控件", exact=True).click()
-    drawer.get_by_label("搜索控件或属性").fill("todo")
-    entry = drawer.locator(".mc-control-entry:visible")
-    expect(entry).to_have_text("待办清单")
-    entry.drag_to(canvas, target_position={"x": 680, "y": 360}, steps=8)
+    assert page.evaluate("localStorage.getItem('mg-canvas:programmable-controls')") == "off"
+    page.locator("#tool-table").click()
+    page.locator("#table-options").screenshot(path=OUT / "toolbox.png")
+    page.locator("#tool-todo").click()
+    canvas.click(position={"x": 580, "y": 280})
     todo = page.locator(".mc-face[data-variant=todo]")
     draft = todo.get_by_role("textbox", name="添加待办")
     rows = todo.get_by_role("listitem")
@@ -210,9 +211,10 @@ def exercise(page, url):
     expect(rows).to_have_count(0)
     expect(count).to_have_text("0 / 0")
     expect(draft).to_be_focused()
-    panel = page.locator("#component-properties")
-    expect(panel.get_by_label("更新时机")).to_have_count(0)
-    title = panel.locator("input[data-title]")
+    draft.press("F2")
+    panel = page.get_by_role("dialog", name="编辑待办清单")
+    title = panel.get_by_label("清单标题")
+    save = panel.get_by_role("button", name="保存", exact=True)
     title.fill("周末出行")
     title.press("Enter")
     expect(todo.locator(".mc-label")).to_have_text("周末出行")
@@ -273,6 +275,12 @@ def exercise(page, url):
         page.mouse.move(380, 150)
         todo.screenshot(path=OUT / (theme+".png"))
     path = export_list(page, "todo.mgcanvas")
+    with zipfile.ZipFile(path) as archive:
+        data = json.loads(archive.read(archive.namelist()[0]))
+    board = data["document"]
+    card = board["objects"][board["order"][0]]
+    assert card["content"]["kind"] == "todo" and "interaction" not in card
+    assert card["content"]["title"] == "周末出行" and card["label"].startswith("- [x] 订好车票")
     paste("\n".join("第"+str(i)+"项" for i in range(10)))
     expect(count).to_have_text("2 / 14")
     listing = todo.get_by_role("list")
@@ -316,22 +324,26 @@ def exercise(page, url):
     page.locator("#project-picker").set_input_files(path)
     expect(count).to_have_text("2 / 4")
     reorder_and_filter(page, todo)
-    todo.locator(".mc-todo-head").click()
+    todo.locator(".mc-label").dblclick()
     batch = panel.get_by_label("待办内容（每行一项）")
     batch.fill("一\n[x] 二\n三")
-    batch.blur()
+    save.click()
     expect(count).to_have_text("1 / 3")
     expect(rows.nth(1).get_by_role("checkbox")).to_be_checked()
+    draft.press("F2")
     batch.fill("x"*5995+"\n"+"y"*5995)
-    batch.blur()
+    save.click()
     expect(panel.get_by_text("清单过长，请缩短内容后再试", exact=True)).to_be_visible()
     assert listing.locator("textarea").evaluate_all("fields => fields.map(f => f.value)") == ["一", "二", "三"]
+    panel.get_by_role("button", name="取消").click()
     draft.fill("长"*12000)
     draft.press("Enter")
     expect(count).to_have_text("1 / 3")
     assert draft.evaluate("field => !field.validity.valid && field.value.length === 12000")
     draft.press("Escape")
-    panel.get_by_label("状态", exact=True).select_option("readOnly")
+    draft.press("F2")
+    panel.get_by_label("只读", exact=True).check()
+    save.click()
     expect(rows.first.get_by_role("checkbox")).to_be_disabled()
     expect(draft).to_be_hidden()
     expect(rows.first.get_by_role("button")).to_be_hidden()
@@ -344,6 +356,28 @@ def exercise(page, url):
     expect(draft).to_be_hidden()
     expect(readonly).to_have_value("一")
     expect(count).to_have_text("1 / 3")
+
+    # Legacy local lists still edit their original value with programs disabled.
+    board["schemaVersion"] = 9
+    card["interaction"] = dict(version=1, kind="textarea", settings=dict(variant="todo"), value=card["label"])
+    card["label"] = card.pop("content")["title"]
+    page.locator("#project-picker").set_input_files(dict(
+        name="legacy.mgcanvas", mimeType="application/json", buffer=json.dumps(board).encode()))
+    expect(count).to_have_text("2 / 4")
+    rows.last.get_by_role("checkbox").check()
+    expect(count).to_have_text("3 / 4")
+    page.locator("#tool-table").click()
+    page.locator("#tool-todo").click()
+    rect = canvas.bounding_box()
+    page.mouse.move(rect["x"]+110, rect["y"]+100)
+    page.mouse.down()
+    page.mouse.move(rect["x"]+460, rect["y"]+350, steps=8)
+    page.mouse.up()
+    expect(todo).to_have_count(2)
+    placed = page.locator(".mc-widget.selected .mc-face[data-variant=todo]")
+    expect(placed.locator(".mc-todo-add textarea")).to_be_focused()
+    size = placed.bounding_box()
+    assert abs(size["width"]-350)<1 and abs(size["height"]-250)<1, size
 
 
 def touch(browser, url):

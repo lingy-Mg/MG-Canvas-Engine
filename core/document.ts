@@ -19,7 +19,7 @@ export {isId} from "./id.ts";
 import {checkLinks,validTaskMembers,type TaskMember} from "./task-links.ts";
 import {validTimer,type TimerObject} from "./timer.ts";
 import {validCalendar,type CalendarObject} from "./calendar.ts";
-import {MAX_CARD_TEXT,validCardStyle} from "./card.ts";
+import {MAX_CARD_TEXT,MAX_TODO_TEXT,validCardStyle} from "./card.ts";
 import type {CardStyle} from "./card.ts";
 import {validCellStyle,validTableCells,validTableWeights} from "./table.ts";
 import {validGanttRange,validGanttTasks,validGanttTitle,type GanttObject as CanvasGanttObject} from "./gantt.ts";
@@ -372,8 +372,10 @@ function validateShape(row:RecordValue,path:string,add:AddIssue,imageRef:(id:unk
   if("labelDirection" in row)field("labelDirection",!card&&isFlowLabelDirection(row.labelDirection),"invalid flow label direction");
   if("nodeStyle" in row)field("nodeStyle",!card&&isFlowNodeStyle(row.nodeStyle),"invalid flow node style");
   if(card){
-    field("content",row.shape==="rect"&&validCardStyle(row.content),"invalid rectangular card style");
-    if(typeof row.label==="string")field("label",row.label.length<=MAX_CARD_TEXT,"card text is too long");
+    const content=row.content,valid=validCardStyle(content);
+    field("content",row.shape==="rect"&&valid,"invalid rectangular card style");
+    const limit=valid&&content.kind==="todo"?MAX_TODO_TEXT:MAX_CARD_TEXT;
+    if(typeof row.label==="string")field("label",row.label.length<=limit,"card text is too long");
   }
 }
 

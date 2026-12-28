@@ -268,6 +268,21 @@ test("Markdown does not auto-link inside code, math, explicit links or invalid a
   assert.equal(links[0].marks?.length,1);
 });
 
+test("toolbox lists preserve their own content, title and checkmarks without programming",()=>{
+  const editor=new EditorSession(demo),vault=new AssetVault();
+  editor.programmingEnabled=false;
+  const card=newCard("todo",{x:20,y:10},"打包\n[x] 订票");
+  const value={...card,content:{...card.content,title:"出发前",readOnly:true}};
+  assert(editor.commitEdit({label:"待办清单",patches:[{op:"putObject",value}]},editor.generation));
+  const board=decodeProject(encodeProject(editor.doc,vault)).document;
+  assert.deepEqual(board.objects[value.id],value);
+  const group=buildScene(board,undefined,[value.id])[0];
+  const lines=group.items.flatMap(p=>p.kind==="textBlock"?p.lines:[]);
+  assert.deepEqual(lines,["出发前","1/2","打包","订票"]);
+  assert(group.items.some(p=>p.kind==="textBlock"&&p.strike&&p.lines[0]==="订票"));
+  assert(!validCardStyle({...value.content,kind:"sticky"}));
+});
+
 test("cards round-trip and copy without offering new ports, while legacy ports still resolve",()=>{
   const editor=new EditorSession(demo),vault=new AssetVault();
   const doc=newCard("markdown",{x:10,y:15},source),note=newCard("sticky",{x:90,y:130},"便签第一行\n明天继续");

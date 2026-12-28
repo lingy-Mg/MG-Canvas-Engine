@@ -4,7 +4,7 @@ import {SceneGrid} from "./spatial-grid.ts";
 import {connectorArrows} from "./connector-arrows.ts";
 import {layoutSceneLabels,registerConnectorLabel} from "./connector-labels.ts";
 import {isCard,isDirectionalMindLayout,isGantt,isImageAsset} from "../core/document.ts";
-import {controlLayout} from "./control-layout.ts";
+import {controlLayout,todoLayout} from "./control-layout.ts";
 import {isComponentOrGantt} from "../features/components.ts";
 import {projectBoardChart} from "../features/board-gantt.ts";
 import {enabled} from "../features/interaction-values.ts";
@@ -263,7 +263,10 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
       groups.push(projectSection(object));continue;
     }
     if (object.kind === "shape") {
-      if(isCard(object)){
+      if(object.content?.kind==="todo"){
+        box(object,object.shape,object.cornerRadius,object.fill,object.stroke,object.strokeWidth);
+        todoLayout({...object,label:object.content.title||"待办清单",fontFamily:object.content.fontFamily},object.label,items);
+      }else if(isCard(object)){
         const layout=cardLayout(object);
         // Older documents may not have reserved room for rich previews.
         // Expand only the projected paper, without editing the shared document.

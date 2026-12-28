@@ -95,7 +95,7 @@ test("all supported variants share the AI directory, validate and survive an edi
     if(c.value)validateValue(c,c.value,c.options??[]);
     return item;
   });
-  assert.equal(library.length,127);
+  assert.equal(library.length,126);
   assert(!("gantt" in catalogue));
   assert(!("variable" in catalogue));
   assert.throws(()=>scriptHelp("variants.variable"));
@@ -107,23 +107,18 @@ test("all supported variants share the AI directory, validate and survive an edi
   assert(auto.kind==="shape"&&auto.width>=282&&auto.height>=80);
 });
 
-test("the todo list has its own searchable entry, without joining the default form",()=>{
-  const matches=families.filter(f=>matchFamily(f," ToDo "));
-  assert.equal(matches.length,1);
-  const [todo]=matches;
-  assert(todo.common);
-  assert.equal(todo.label,"待办清单");
-  assert.equal(matchFamily(todo,"待办"),todo.entry);
-  assert.equal(todo.entry.category,"输入");
-  const item=fromLibrary(todo.entry,"list",{x:50,y:80});
-  assert.equal(item.label,todo.label);
-  assert.equal(item.interaction.kind,"textarea");
-  assert.equal(item.interaction.value,"");
-  assert.deepEqual(item.interaction.settings,{variant:"todo"});
-  assert(!validInteraction({...item.interaction,kind:"text"}));
-  const ai=makeControl("list",{...item.at,label:item.label,config:item.interaction});
-  assert(ai.kind==="shape");
-  assert.deepEqual([ai.width,ai.height],[item.width,item.height]);
+test("toolbox lists are independent cards and are absent from the programmable library",async()=>{
+  assert(!families.some(f=>matchFamily(f," ToDo ")||matchFamily(f,"待办")));
+  assert(!library.some(entry=>entry.variant==="todo"));
+  assert(!("todo" in variantsFor("textarea")));
+  const operations=[{op:"card",kind:"todo",id:"packing",x:100,y:80,title:"出行",text:"票\n[x] 证件"}];
+  const result=await runDiskTool("new",{arguments:{operations}},new Uint8Array());
+  const {document:doc}=await readProjectInput(await result.output!.bytes());
+  const item=doc.objects.packing;
+  assert(item.kind==="shape"&&item.content?.kind==="todo");
+  assert.equal(item.content.title,"出行");
+  assert.equal(item.label,"- [ ] 票\n- [x] 证件");
+  assert.equal(item.interaction,undefined);
   assert.deepEqual([item.width,item.height],[320,220]);
 });
 

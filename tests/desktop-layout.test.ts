@@ -155,6 +155,13 @@ test("classic visibility migrates and round-trips without rewriting the icon pre
   assert.deepEqual(readLayout(),{layout,revision:2,custom:false});
 });
 
+test("older desktop toolboxes get a visible to-do list after calendar",t=>{
+  const {records}=profile(t),stock=defaultLayout();
+  const layout={...stock,toolbox:stock.toolbox.filter(id=>id!=="tool-todo")};
+  records.set(layoutKey,JSON.stringify({version:1,revision:3,layout}));
+  assert.deepEqual(readLayout().layout,stock);
+});
+
 test("stock icon-only layouts skip projection, while saved display choices still project",async t=>{
   const {records}=profile(t),stock=defaultLayout();
   for(const old of [[],{},["labels","keys"],["unknown"],{hidden:false},{hidden:["labels","keys"]}]){

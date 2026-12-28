@@ -1,5 +1,6 @@
 import {bindMedia,mediaSize,type BoundRef} from "./markdown-media.ts";
 import {MAX_CARD_TEXT} from "../core/card.ts";
+import {formatTodos,parseTodos} from "./todo.ts";
 import {calculatorLayout} from "./calculator-layout.ts";
 import {layoutJsonBlock,type JsonControls} from "./json-layout.ts";
 import {jsonViewSource,type JsonAction} from "./json-document.ts";
@@ -159,8 +160,8 @@ export function cardBlocks(source:string):CardBlock[]{
   }
   return blocks;
 }
-export const cardName=(kind:CardKind)=>kind==="calculator"?"计算卡片":kind==="sticky"?"便签":"Markdown 文档";
-export const cardPlaceholders={calculator:"输入算式或变量，如 人数 = 30",sticky:"写点什么…",markdown:"输入或粘贴 Markdown…"} as const;
+export const cardName=(kind:CardKind)=>kind==="todo"?"待办清单":kind==="calculator"?"计算卡片":kind==="sticky"?"便签":"Markdown 文档";
+export const cardPlaceholders={todo:"添加待办",calculator:"输入算式或变量，如 人数 = 30",sticky:"写点什么…",markdown:"输入或粘贴 Markdown…"} as const;
 // Stickies keep their literal source, including Markdown syntax and UTF-16 offsets.
 function trimUrlEnd(raw:string){
   const pairs:Record<string,string>={")":"(","]":"[","}":"{"};
@@ -209,7 +210,7 @@ function stickyBlocks(source:string):CardBlock[]{
   });
 }
 export function cardTitle(item:CardObject){
-  if(item.content.kind==="calculator")return item.content.title?.trim()||cardName("calculator");
+  if(item.content.kind==="calculator"||item.content.kind==="todo")return item.content.title?.trim()||cardName(item.content.kind);
   const first=item.label.trimStart().split("\n",1)[0]??"";
   if(item.content.kind==="sticky")return first||cardName("sticky");
   return cardBlocks(first)[0].runs.map(r=>r.text).join("").trim()||cardName(item.content.kind);
@@ -465,11 +466,13 @@ export function cardOffsetAt(item:CardObject,point:Point,inkOnly=false):number|u
   return g.at+last;
 }
 const cardGraphemes=new Intl.Segmenter(undefined,{granularity:"grapheme"});
-export const minimumCardWidth=(kind:CardKind)=>kind==="calculator"?336:kind==="markdown"?160:84;
+export const minimumCardWidth=(kind:CardKind)=>kind==="todo"?minimumTodoBox.width:kind==="calculator"?336:kind==="markdown"?160:84;
 export const initialStickyBox=gridDimensions(10,9);
 export const initialDocumentBox=gridDimensions(21,11);
+export const minimumTodoBox={width:200,height:128};
+export const initialTodoBox={width:320,height:220};
 export const initialCalculatorBox=gridDimensions(30,16);
-export const initialCardFontSizes={sticky:19,markdown:16,calculator:22} as const;
+export const initialCardFontSizes={sticky:19,markdown:16,calculator:22,todo:14} as const;
 export const defaultStickyFill="#f9e7a6",defaultMarkdownFill="#fcfdff";
 // A new text note starts one line tall. Changing paper later keeps the user's box.
 const plainWidth=16*GRID_STEP,plainSize=initialCardFontSizes.sticky;
@@ -486,6 +489,7 @@ export function withCardPaper(item:CardObject,fill:string):CardObject{
   return item.fill===fill?item:{...item,fill};
 }
 export function fittedCard(item:CardObject):CardObject{
+  if(item.content.kind==="todo")return item;
   const height=Math.max(item.height,cardLayout(item).height);return height===item.height?item:{...item,height};
 }
 export function changeJsonView(item:CardObject,bodyStart:number,action:JsonAction):CardObject|undefined{
@@ -519,8 +523,10 @@ function cardDraft(kind:CardKind,at:Point,label:string,fill:string):CardObject{
     cornerRadius:note?3:kind==="calculator"?7:5,fill,stroke:note?"#be9b50":"#b7c5d9",strokeWidth:plain?0:1,
     label,content:{kind,fontSize:initialCardFontSizes[kind]}};
 }
-export function newCard(kind:CardKind,at:Point,source="",fill=kind==="sticky"?defaultStickyFill:kind==="calculator"?"#ffffff":defaultMarkdownFill,width?:number):CardObject{
+export function newCard(kind:CardKind,at:Point,source="",fill=kind==="sticky"?defaultStickyFill:kind==="calculator"||kind==="todo"?"#ffffff":defaultMarkdownFill,width?:number):CardObject{
   const draft=cardDraft(kind,at,normalizeBreaks(source.replace(/^\uFEFF/,"")),fill);
+  if(kind==="todo")return {...draft,...initialTodoBox,width:width??initialTodoBox.width,cornerRadius:10,
+    label:formatTodos(parseTodos(draft.label)),content:{...draft.content,title:cardName(kind)}};
   return width===undefined?fitNewCard(draft):fittedCard({...draft,width});
 }
 const maxFittedStickyWidth=29*GRID_STEP;

@@ -469,7 +469,7 @@ def shelf(page):
     tray=page.locator("#component-shelf")
     expect(tray).to_be_visible()
     buttons=tray.locator('.mc-strip button:visible:not([data-component="web"])')
-    expect(buttons).to_have_count(14)
+    expect(buttons).to_have_count(13)
     expect(tray.locator("[data-component=variable]")).to_have_count(0)
     expect(tray.locator("[data-component=gantt]")).to_have_count(0)
     seen=set()
@@ -479,16 +479,16 @@ def shelf(page):
         assert len(set(titles))==len(titles) and not set(titles)&seen
         seen.update(titles)
         if group=="输入":
-            assert titles==["单行输入","多行输入","待办清单","标签输入","取色器","分格码"],titles
+            assert titles==["单行输入","多行输入","标签输入","取色器","分格码"],titles
             tray.screenshot(path=OUT/"shelf-input.png")
-    assert len(seen)==35 and "甘特窗口" not in seen,seen
+    assert len(seen)==34 and "甘特窗口" not in seen,seen
     query=tray.get_by_role("searchbox")
     for word in ("共享变量","variable","甘特","gantt","没有此控件"):
         query.fill(word)
         expect(tray.locator(".mc-none")).to_be_visible()
     query.press("Escape")
     expect(tray.get_by_role("button",name="展示",exact=True)).to_have_attribute("aria-pressed","true")
-    for word in ["单行输入","邮箱","下拉多选","仪表盘","待办清单","todo","爱心","评分"]:
+    for word in ["单行输入","邮箱","下拉多选","仪表盘","爱心","评分"]:
         query.fill(word)
         expect(buttons).to_have_count(1)
     tray.screenshot(path=OUT/"shelf-rating.png")
@@ -665,7 +665,7 @@ def check():
                 page.set_default_timeout(5000)
                 page.on("pageerror",lambda error:errors.append(str(error)))
                 page.goto(offline.as_uri())
-                expect(page.locator(".mc-widget")).to_have_count(81)
+                expect(page.locator(".mc-widget")).to_have_count(80)
                 expect(page.locator('[data-state="invalid"]')).to_have_count(0)
                 return page
             page=gallery()

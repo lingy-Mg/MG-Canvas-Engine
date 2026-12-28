@@ -7,7 +7,7 @@ import {minimumCalendarBox} from "../features/calendar.ts";
 import {ganttMinimum} from "../features/gantt-chart.ts";
 import {SECTION_MIN} from "../core/section.ts";
 import {stretchPath} from "../core/path-transform.ts";
-import {cardLayout,minimumCardWidth} from "../features/card-content.ts";
+import {cardLayout,minimumCardWidth,minimumTodoBox} from "../features/card-content.ts";
 import {textFrame} from "../features/plain-text.ts";
 import type {TextEdge} from "./text-width.ts";
 import type {TableDivider} from "../features/table-geometry.ts";
@@ -119,7 +119,7 @@ export function resizeAroundOpposite(box:Box,corner:ResizeHandle,delta:Point,loc
 function minimumSize(item:Resizable){
   if(isGantt(item))return ganttMinimum;
   return item.kind==="gantt"?ganttMinimum:item.kind==="calendar"?minimumCalendarBox:item.kind==="timer"?minimumTimerBox:item.kind==="attachment"?PREVIEW_MIN:item.kind==="section"?SECTION_MIN:item.kind==="table"?{width:item.cells[0].length*32,height:item.cells.length*24}:
-    isCard(item)?{width:minimumCardWidth(item.content.kind),height:48}:{width:8,height:8};
+    isCard(item)&&item.content.kind==="todo"?minimumTodoBox:isCard(item)?{width:minimumCardWidth(item.content.kind),height:48}:{width:8,height:8};
 }
 
 export function gridResizeDelta(item:Resizable,corner:ResizeHandle,delta:Point,grid:CanvasGrid){
@@ -139,7 +139,7 @@ export function resizeObject(item:Resizable|VectorPath|TextObject,corner:ResizeH
   const minimum=minimumSize(item);
   const only=item.kind==="shape"&&item.imageSettings?.only;
   let geometry=resizeAroundOpposite(item,corner,delta,!!only||lockRatio,minimum,!!only);
-  if(isCard(item)&&geometry!==item){
+  if(isCard(item)&&item.content.kind!=="todo"&&geometry!==item){
     const height=cardLayout({...item,width:geometry.width}).height;
     if(height>geometry.height){
       if(corner==="e"||corner==="w"){

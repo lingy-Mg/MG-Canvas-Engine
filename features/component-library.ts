@@ -34,7 +34,7 @@ const stages=["计划","设计","开发","验收"];
 const samples:Record<string,string>={
   color:"#FF6000",rating:"3",hearts:"3",pagination:"3",pager:"3",badge:"8",alert:"尚有 2 项待确认",avatar:"林夏",
   spinner:"正在加载",collapse:"在这里写补充信息。点击标题可展开或收起。",statistic:"1,280",empty:"暂无记录",
-  timeline:"需求确认\n界面设计\n交付验收",divider:"详细信息",skeleton:"",todo:""
+  timeline:"需求确认\n界面设计\n交付验收",divider:"详细信息",skeleton:""
 };
 export function fromLibrary(entry:LibraryItem,id:string,at:Point):Component{
   const {kind,variant,label}=entry;
@@ -46,7 +46,7 @@ export function fromLibrary(entry:LibraryItem,id:string,at:Point):Component{
     extra&&["select","multi","radio"].includes(kind)?{options:stages,value:kind==="multi"?"设计、开发":"设计"}:
     variant==="rating"||variant==="hearts"?{min:0,max:5,step:1}:
     variant==="pagination"||variant==="pager"?{min:1,max:12,step:1}:{};
-  const settings=variant==="todo"?{variant}:{...c.settings,variant,...(variant==="count"?{limit:200}:{}),...(variant==="otp"?{limit:6}:{})};
+  const settings={...c.settings,variant,...(variant==="count"?{limit:200}:{}),...(variant==="otp"?{limit:6}:{})};
   const interaction={...c,...patch,kind,settings,...(Object.hasOwn(samples,variant)?{value:samples[variant]}:{})};
   const [width,height]=footprint(variant)??[item.width,item.height];
   const title=extra&&!["task","switch","checkbox","button","form"].includes(kind)?label:item.label;
@@ -55,5 +55,5 @@ export function fromLibrary(entry:LibraryItem,id:string,at:Point):Component{
 
 // Machine-readable, lazy help. Keep the full catalogue out of every tools/list response.
 export function controlStyles(kind?:string){
-  return Object.fromEntries(kinds.filter(k=>!kind||kind===k).map(k=>[k,["default",...componentVariants[k]].join(" ")]));
+  return Object.fromEntries(kinds.filter(k=>!kind||kind===k).map(k=>[k,["default",...componentVariants[k].filter(v=>v!=="todo")].join(" ")]));
 }

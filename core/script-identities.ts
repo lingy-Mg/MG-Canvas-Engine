@@ -17,7 +17,7 @@ const controls={button:"按钮",checkbox:"复选框",switch:"开关",select:"下
   task:"任务",progress:"进度条",display:"动态文本",variable:"共享变量",form:"表单"
 } satisfies Record<Exclude<ControlKind,"hotspot">,string>;
 // Allocation and validation must use the same prefixes, even after all cards of a kind are deleted.
-const cards={sticky:"便签",markdown:"文档",calculator:"计算卡片"} satisfies Record<CardKind,string>;
+const cards={sticky:"便签",markdown:"文档",calculator:"计算卡片",todo:"待办清单"} satisfies Record<CardKind,string>;
 const types=new Set([...Object.values(kinds),...Object.values(controls),...Object.values(cards),"主题","Web"]);
 
 export function scriptType(item:BoardObject){
@@ -92,7 +92,7 @@ export function numberScriptObjects(doc:BoardDocument,previous?:ScriptIdentities
     if(old&&(old.replace(/\d+$/,"")===type||type==="Web"&&old.startsWith("附件")))ids[key]=old;
     else{
       same=false;
-      const avoidNames=type==="Web"||type===cards.calculator;
+      const avoidNames=type==="Web"||type===cards.calculator||type===cards.todo;
       if(avoidNames)reserved??=new Set(Object.values(previous?.names??{}));
       do{
         last[type]=(last[type]??0)+1;

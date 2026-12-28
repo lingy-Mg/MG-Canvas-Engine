@@ -16,7 +16,7 @@ const labels:Record<string,string>={
 };
 
 export function variantsFor(kind:ControlKind):Record<string,string>{
-  return {default:"标准",...Object.fromEntries(componentVariants[kind].map(key=>[key,labels[key]]))};
+  return {default:"标准",...Object.fromEntries(componentVariants[kind].filter(key=>key!=="todo").map(key=>[key,labels[key]]))};
 }
 
 export function layoutsFor(kind:ControlKind,variant?:string):Record<string,string>{

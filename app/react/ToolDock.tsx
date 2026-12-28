@@ -99,6 +99,11 @@ function ToolboxArt({id}:{id:string}){
         <path d="M17 2v7M47 2v7M6 15h52M15 22h2m9 0h1m10 0h1m9 0h2M15 30h2m9 0h1m20 0h2"/>
         <circle cx="37.5" cy="30" r="3"/>
       </svg>;
+    case "tool-todo":return <svg className="toolbox-art" aria-hidden="true" viewBox="0 0 64 40">
+        <rect x="7" y="3" width="50" height="34" rx="4"/>
+        <path d="M28 13h21M14 23h7v7h-7zM28 26h16"/>
+        <path style={{stroke:"var(--brand)",strokeWidth:3}} d="M13 12l3 3 6-7"/>
+      </svg>;
     case "tool-calculator":return <svg className="toolbox-art" aria-hidden="true" viewBox="0 0 64 40">
         <rect x="7" y="3" width="50" height="34" rx="4"/>
         <path d="M14 12h12m-12 8h17m-17 8h22M38 11h5m-5 3h5m-5 6h5m-5 3h5"/>
@@ -144,8 +149,8 @@ function Toolbox(){
   }
   return <div id="table-options" {...autoPopup} role="group" aria-label={tr("工具箱")} tabIndex={-1}
     data-arranged={!standard||undefined}>
-    {(standard?commands.slice(0,6):commands).map(item)}
-    <div className="toolbox-tasks">{standard&&commands.slice(6).map(item)}</div>
+    {(standard?commands.slice(0,-2):commands).map(item)}
+    <div className="toolbox-tasks">{standard&&commands.slice(-2).map(item)}</div>
     <p className="toolbox-empty">{tr("工具箱已空，可在「自定义」中添加工具。")}</p>
   </div>;
 }

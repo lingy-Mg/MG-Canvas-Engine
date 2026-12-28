@@ -479,7 +479,7 @@ const pictureImports=new PictureImports(()=>reopening,()=>{
   updateStatus();
 });
 const importsBusy=()=>Boolean(importing||pictureImports.busy);
-type TableTool="table"|"task-gantt"|"gantt"|"calendar"|"timer";
+type TableTool="todo"|"table"|"task-gantt"|"gantt"|"calendar"|"timer";
 let tableTool:TableTool|undefined;
 let sectionArmed=false;
 let cardArmed:CardKind|undefined;
@@ -662,7 +662,7 @@ const creation=bindCreationPreferences(ui,editor,lifetime.signal,()=>tables.rang
 formatBar.register(()=>{
   const editing=textOverlay.card,id=editor.selection;
   const item=editing?.item??(id&&editor.selectedIds.length===1?(editor.preview?.objects.get(id)??editor.doc.objects[id]):undefined);
-  if(!isCard(item)||item.content.kind==="calculator"||reopening||editor.isHidden(item.id)||editor.isLocked(item.id)||!editing&&(!wholePathMode()||editor.draggingCopies))return;
+  if(!isCard(item)||item.content.kind==="calculator"||item.content.kind==="todo"||reopening||editor.isHidden(item.id)||editor.isLocked(item.id)||!editing&&(!wholePathMode()||editor.draggingCopies))return;
   const box=boxBounds(item),a=worldToScreen(box.min,editor.camera),b=worldToScreen(box.max,editor.camera);
   const style=item.content,generation=editor.generation;
   const top=editing?a.y:Math.min(a.y,rotationHandle(item,editor.camera).knob.y-5);
@@ -839,6 +839,9 @@ let pendingPreview:{id:number;point:Point;snap:boolean;bypass:boolean}|undefined
 let flushingPreview=false;
 let interactionMask:ReadonlySet<Id>|undefined;
 let nativeFaces:ReadonlySet<Id>=new Set();
+let todoFaces:ReadonlySet<Id>=new Set();
+let todos:ReturnType<typeof import("./interaction-workbench.ts").mountTodos>|undefined;
+let loadingTodos:ReturnType<typeof mountTodoLayer>|undefined;
 let scriptedFrame:import("../features/interaction-animation.ts").AnimationFrame|undefined;
 let scriptedCanvas:typeof scriptedFrame;
 // Native controls paint in their DOM layer. Keep their projections for snapshots,
@@ -1286,10 +1289,10 @@ if(panelUI){
   },{signal:lifetime.signal});
   panelUI.observe();
 }
-function onlyCalculators(){
+function onlySelfEditingCards(){
   return editor.selectedIds.length>0&&editor.selectedIds.every(id=>{
     const item=editor.doc.objects[id];
-    return isCard(item)&&item.content.kind==="calculator";
+    return isCard(item)&&(item.content.kind==="calculator"||item.content.kind==="todo");
   });
 }
 function syncMindPanel(){
@@ -1307,7 +1310,7 @@ function syncMindPanel(){
   }
   present(()=>{
     ui.patch("mind-quick-panel",{hidden:!open});
-    ui.patch("toggle-mind-properties",{hidden:!available&&(!desktop||onlyCalculators()),disabled:!available&&!componentAvailable,
+    ui.patch("toggle-mind-properties",{hidden:!available&&(!desktop||onlySelfEditingCards()),disabled:!available&&!componentAvailable,
       "aria-controls":componentOwned&&componentInspector?componentInspector.root.id:"mind-quick-panel",
       "aria-expanded":panelUI?panelUI.visible("properties"):open||!!(componentAvailable&&componentInspector?.visible())});
   });
@@ -1473,7 +1476,7 @@ function propertyTarget():PropertyTarget{
   }
   if(isWeb(item))return {title:tr("Web 组件"),caption:item.name,icon:"file"};
   if(isChart(item))return {title:tr("甘特图"),caption:item.kind==="gantt"?item.title:item.label,icon:"gantt"};
-  const kind=editor.selectedGroup?tr("分组"):!item||batch?tr("选区"):isComponent(item)?tr("组件"):isCard(item)?item.content.kind==="calculator"?tr("计算卡片"):item.content.kind==="sticky"?tr("便签"):tr("文档"):names[item.kind];
+  const kind=editor.selectedGroup?tr("分组"):!item||batch?tr("选区"):isComponent(item)?tr("组件"):isCard(item)?item.content.kind==="todo"?tr("待办清单"):item.content.kind==="calculator"?tr("计算卡片"):item.content.kind==="sticky"?tr("便签"):tr("文档"):names[item.kind];
   const caption=batch?editor.selectedElementCount+tr(" 个元素"):
     item?.kind==="path"?(item.closed?tr("闭合"):tr("开放"))+tr("路径 · ")+item.vertices.length+tr(" 个顶点"):
     item?.kind==="image"?item.width+" × "+item.height:item?title(item):"";
@@ -1527,7 +1530,7 @@ function updateSelectionControls(change?:ChangeSet) {
   componentOwned=editor.doc.schemaVersion>=9&&!!componentSelection(editor);
   if(hadComponents&&!componentOwned)componentInspector?.reset();
   // Calculators use their own header. Skip both the inspector and floating format actions.
-  if(componentOwned||onlyCalculators()){
+  if(componentOwned||onlySelfEditingCards()){
     mindPanelAvailable=false;
     desktopProperties?.clear();
     mindPanelFields.replaceChildren();delete mindPanelFields.dataset.context;
@@ -2225,6 +2228,7 @@ function updateEmptyHint(){
     tr("双击写字，也可以粘贴图片"):tr("双击贴便签，也可以粘贴图片")):""});
 }
 function updateChrome() {
+  todos?.refresh();
   if(android)workspaceRoot.toggleAttribute("data-node-editing",!!textOverlay.nodeBox);
   updateEmptyHint();
   if(practice?.visible){
@@ -2373,6 +2377,7 @@ function updateChrome() {
     sectionArmed?chromeText.placeFrame+keyHint("cancel",chromeText.cancel):
     cardArmed==="sticky"?chromeText.placeSticky+keyHint("cancel",chromeText.cancel):
     cardArmed?chromeText.place+(cardArmed==="calculator"?tr("计算卡片"):cardName(cardArmed)):
+    tableTool==="todo"?tr("放置待办清单")+keyHint("cancel",chromeText.cancel):
     tableTool==="timer"?tr("放置计时器")+keyHint("cancel",chromeText.cancel):
     tableTool==="calendar"?chromeText.placeCalendar+keyHint("cancel",chromeText.cancel):
     tableTool==="task-gantt"?tr("插入甘特图 · 全板任务")+keyHint("cancel",chromeText.cancel):
@@ -2404,6 +2409,7 @@ function updateChrome() {
   setPressed("place-table",tableTool==="table");
   setPressed("tool-gantt",tableTool==="gantt");
   setPressed("tool-calendar",tableTool==="calendar");
+  setPressed("tool-todo",tableTool==="todo");
   setPressed("tool-timer",tableTool==="timer");
   setPressed("place-task-gantt",tableTool==="task-gantt");
   setPressed("tool-section",sectionArmed);
@@ -2882,7 +2888,7 @@ function displayFrame(timestamp:number,firstFrame=false){
       });
     }
     const summaryDecor=summaries.decor;
-    const simpleContent=!summaryDecor&&!taskLinks.pick.active&&!editor.editingGroup&&!nativeFaces.size&&!motion.active&&!editing&&!paths.mode&&!ink.drawing&&!erasedInk.size&&!mind.pointer&&
+    const simpleContent=!summaryDecor&&!taskLinks.pick.active&&!editor.editingGroup&&!nativeFaces.size&&!todoFaces.size&&!motion.active&&!editing&&!paths.mode&&!ink.drawing&&!erasedInk.size&&!mind.pointer&&
       (passive||!flowDecor)&&!downstream.patch;
     const canDamage=simpleContent&&!editor.marquee&&!guides?.length&&!mindDecor?.range?.length&&!mindDecor?.drop;
     const cachedBitmap=(image:Id,owner:Id)=>animations.frame(owner,image)??imageCache.get(image);
@@ -3036,7 +3042,7 @@ function displayFrame(timestamp:number,firstFrame=false){
     const calendar=dayEditor.active&&editor.selection&&!editor.busy?editor.doc.objects[editor.selection]:undefined;
     const selectedDay=calendar?.kind==="calendar"?dayEditor.selectedDay(calendar):undefined;
     // The editor uses real form elements. Keep the original geometry for selection, exports and snapshots.
-    const painted=nativeFaces.size?displayed.map(group=>nativeFaces.has(group.id)?{...group,items:[]}:group):displayed;
+    const painted=nativeFaces.size||todoFaces.size?displayed.map(group=>nativeFaces.has(group.id)||todoFaces.has(group.id)?{...group,items:[]}:group):displayed;
     const scope=editor.editingGroup,fade=scope?groupPreferences.value.outsideOpacity/100:1;
     const isolation=scope?{
       bounds:projector.selectedBounds(groupUnit(editor.doc,scope),scenePatch),
@@ -4522,6 +4528,7 @@ listen(canvas,"pointerup",event=>{
         const box=placementBox(dragTool,p,editor.camera,dragged?pending.start:undefined,editor.activeGrid);
         if(dragTool==="gantt"||dragTool==="task-gantt")placeGantt(box,dragged,dragTool==="task-gantt");
         else if(dragTool==="calendar")placeCalendar(box);
+        else if(dragTool==="todo")placeTodo(box);
         else if(dragTool==="timer")placeTimer(box);
         else if(sectionArmed)placeSection(box);
         else placeCard("sticky",box.at,placement.color,box);
@@ -4954,6 +4961,29 @@ function copySelectionItem(label:string):MenuEntry{
   }};
 }
 let setWorkbenchLanguage:typeof import("./i18n.ts").applyLanguage|undefined;
+function readyForWidgets(){
+  return !multiSelect&&!space&&!inkArmed&&!textArmed&&!stickers.armed&&!mind.armed&&!paths.mode&&!flow.mode&&!tableTool&&!sectionArmed&&
+    !textOverlay.active&&!outlineEditor.active&&editor.tool==="select"&&!lockControlsBusy();
+}
+// Share the lazy UI bundle and styles without opening the programming workbench.
+async function mountTodoLayer(){
+  const {mountTodos,applyLanguage}=await import("./interaction-workbench.ts");
+  if(lifetime.signal.aborted)return;
+  setWorkbenchLanguage=applyLanguage;
+  applyLanguage(language());
+  todos=mountTodos({editor,canvas,signal:lifetime.signal,ready:readyForWidgets,
+    covered:id=>interactionMask?.has(id)??false,
+    componentMenu:(id,client)=>openArrange(id,client,canvas),
+    nativeFaces:ids=>{
+      if(ids.size===todoFaces.size&&Array.from(ids).every(id=>todoFaces.has(id)))return;
+      todoFaces=ids;priorPaint=undefined;invalidate();
+    }
+  });
+  return todos;
+}
+function loadTodos(){
+  return loadingTodos??=mountTodoLayer();
+}
 function openInteractions(palette=false,kind?:import("./interaction-ui.ts").Request["kind"],target?:string){
   if(desktopEncrypted||securityBusy){
     if(palette||kind&&kind!=="restore")showCanvasNotice(tr("加密画板已限制共享、脚本和外部工具访问。"));
@@ -4973,8 +5003,7 @@ function openInteractions(palette=false,kind?:import("./interaction-ui.ts").Requ
     if(palette){stickers.dismiss();activateSelectionTool();}
     readRuntime=openWorkbench({editor,canvas,tables,ui,desktop,sharing:__DESKTOP_SHARING__,showGantt:openBoardGantt,
       workspaceMode:ui.mode,
-      ready:()=>!multiSelect&&!space&&!inkArmed&&!textArmed&&!stickers.armed&&!mind.armed&&!paths.mode&&!flow.mode&&!tableTool&&!sectionArmed&&
-        !textOverlay.active&&!outlineEditor.active&&editor.tool==="select"&&!lockControlsBusy(),
+      ready:readyForWidgets,
       nativeFaces:ids=>{
         if(ids.size===nativeFaces.size&&Array.from(ids).every(id=>nativeFaces.has(id)))return;
         nativeFaces=ids;
@@ -5137,6 +5166,7 @@ function openArrange(id:Id|undefined,client:Point,source:HTMLElement,pinIndex?:n
       item("picture-node",tr("添加图片流程节点…"),()=>{activateSelectionTool();openPicturePicker({kind:"new-node",at:point});}),
       item("gantt",tr("添加甘特图"),()=>placeGantt(placementBox("gantt",worldToScreen(point,editor.camera),editor.camera,undefined,editor.activeGrid))),
       item("calendar",tr("添加日历"),()=>placeCalendar({at:gridTarget(point,editor.activeGrid)})),
+      item("todo",tr("添加待办清单"),()=>placeTodo({at:gridTarget(point,editor.activeGrid)})),
       item("timer",tr("添加计时器"),()=>placeTimer({at:gridTarget(point,editor.activeGrid)})),
       item("calculator",tr("添加计算卡片"),()=>{activateSelectionTool();placeCard("calculator",point);}),
       item("text",tr("添加文字"),()=>{activateSelectionTool();placeCard("sticky",point,"transparent");},"add-text"),
@@ -5211,7 +5241,7 @@ function selectionOutput(save?:MenuEntry,...additional:MenuEntry[]):MenuEntry{
 function objectDeleteLabel(item:BoardObject):string{
   if(isGantt(item))return tr("删除甘特图");
   if(isComponent(item))return tr("删除组件");
-  if(isCard(item))return item.content.kind==="calculator"?tr("删除计算卡片"):item.content.kind==="markdown"?tr("删除文档"):tr("删除便签");
+  if(isCard(item))return item.content.kind==="todo"?tr("删除待办清单"):item.content.kind==="calculator"?tr("删除计算卡片"):item.content.kind==="markdown"?tr("删除文档"):tr("删除便签");
   switch(item.kind){
     case "shape":return tr("删除节点");
     case "connector":return tr("删除连线");
@@ -6533,9 +6563,22 @@ if(obsidian){
   if(editor.programmingEnabled===enabled)return;
   releaseComponents();
   editor.programmingEnabled=enabled;
+  todos?.refresh();
   dockSession=checkedBoard=undefined;
   attachComponents();syncMindPanel();invalidate();
 });
+let todoDocument:typeof editor.doc|undefined;
+function attachTodos(change?:{added:readonly Id[];updated:readonly Id[]}){
+  if(loadingTodos||todoDocument===editor.doc)return;
+  todoDocument=editor.doc;
+  const has=(id:Id)=>{
+    const item=editor.doc.objects[id];
+    return item?.kind==="shape"&&(item.content?.kind==="todo"||item.interaction?.settings?.variant==="todo");
+  };
+  if(change?change.added.some(has)||change.updated.some(has):editor.doc.order.some(has))void loadTodos();
+}
+cleanups.push(editor.listen(attachTodos));
+attachTodos();
 cleanups.push(editor.listen(attachComponents));
 attachComponents();
 function placeProcess(point:Point){
@@ -6544,8 +6587,18 @@ function placeProcess(point:Point){
 }
 function resizablePlacement(){
   if(sectionArmed)return "section";
-  if(tableTool==="calendar"||tableTool==="timer"||tableTool==="gantt"||tableTool==="task-gantt")return tableTool;
+  if(tableTool==="todo"||tableTool==="calendar"||tableTool==="timer"||tableTool==="gantt"||tableTool==="task-gantt")return tableTool;
   if(cardArmed==="sticky")return placement.stickyTool;
+}
+function placeTodo(box:{at:Point;width?:number;height?:number}){
+  if(reopening||lite())return;
+  const base=newCard("todo",box.at);
+  const value={...base,...box,content:{...base.content,title:tr("待办清单")}};
+  activateSelectionTool();
+  if(editor.commitEdit({label:tr("添加待办清单"),patches:[{op:"putObject",value}]},editor.generation,[value.id])){
+    canvas.focus({preventScroll:true});
+    void loadTodos().then(surface=>surface?.focus(value.id));
+  }
 }
 function placeTimer(box:{at:Point;width?:number;height?:number}){
   if(reopening||lite())return;
@@ -6633,7 +6686,7 @@ listen(tableOptions,"keydown",event=>{
 ui.on("board-gantt","click",()=>{
   hidePopup(tableOptions);activateSelectionTool();openBoardGantt(screenToWorld({x:unobstructedCenter(),y:height/2},editor.camera));
 });
-for(const [id,tool] of [["place-table","table"],["tool-gantt","gantt"],["tool-calendar","calendar"],["tool-calculator","calculator"],["tool-timer","timer"],["place-task-gantt","task-gantt"]] as const)ui.on(id,"click",()=>{
+for(const [id,tool] of [["place-table","table"],["tool-gantt","gantt"],["tool-calendar","calendar"],["tool-todo","todo"],["tool-calculator","calculator"],["tool-timer","timer"],["place-task-gantt","task-gantt"]] as const)ui.on(id,"click",()=>{
   hidePopup(tableOptions);armText(true,tool);canvas.focus({preventScroll:true});
 });
 ui.on("tool-table","click",event=>{
@@ -6653,7 +6706,7 @@ function armText(active:boolean,kind?:TableTool|"section"|CardKind){
   if(active){paths.cancel();setInkMode(false);}
   if(active&&textOverlay.active)textOverlay.close();
   if(active){editor.cancel();flow.cancel(true);mind.reset();}
-  tableTool=active&&(kind==="table"||kind==="task-gantt"||kind==="gantt"||kind==="calendar"||kind==="timer")?kind:undefined;
+  tableTool=active&&(kind==="table"||kind==="task-gantt"||kind==="gantt"||kind==="calendar"||kind==="todo"||kind==="timer")?kind:undefined;
   sectionArmed=active&&kind==="section";
   cardArmed=active&&(kind==="sticky"||kind==="markdown"||kind==="calculator")?kind:undefined;
   textArmed=active;textPointer=undefined;
@@ -6661,7 +6714,7 @@ function armText(active:boolean,kind?:TableTool|"section"|CardKind){
 }
 function placeCard(kind:CardKind,at:Point,fill?:string,size?:Pick<CardObject,"width"|"height">){
   if(reopening)return;
-  const style=kind==="calculator"?undefined:editor.creationStyles[kind==="sticky"&&fill==="transparent"?"text":kind];
+  const style=kind==="calculator"||kind==="todo"?undefined:editor.creationStyles[kind==="sticky"&&fill==="transparent"?"text":kind];
   const card=newCard(kind,size?at:gridTarget(at,editor.activeGrid),"",fill??style?.fill);
   const draft=fittedCard({...card,...style,fill:card.fill,width:size?.width??card.width,height:size?.height??card.height});
   if(kind==="sticky"&&!creation.keepEmpty){
@@ -6765,6 +6818,10 @@ function revealCanvasBox(item:Box){
 function startCard(item:CardObject,screen?:Point,placed?:History,deferPlacement=false){
   if(reopening||editor.busy||textOverlay.active||editor.isLocked(item.id)||editor.isHidden(item.id))return;
   inspectorDraft?.reset();activateSelectionTool();dismissCanvasPanel();
+  if(item.content.kind==="todo"){
+    void loadTodos().then(surface=>{if(editor.doc.objects[item.id]===item)surface?.edit(item.id);});
+    return;
+  }
   const generation=editor.generation;
   let existing=objectById(editor.doc,item.id);
   editor.select(existing?item.id:undefined);

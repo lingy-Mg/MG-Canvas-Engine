@@ -6,6 +6,7 @@ import {assertDocument} from "../core/document.ts";
 import type {BoardDocument,BoardObject,Topic} from "../core/document.ts";
 import {encodeBoardMarkdown} from "../platform/board-markdown.ts";
 import {decodeProject} from "../platform/project.ts";
+import {newCard} from "../features/card-content.ts";
 import {mixed} from "./fixtures/mixed.ts";
 
 const start=mixed.objects["shape-start"],link=mixed.objects["link-main"];
@@ -85,6 +86,11 @@ test("todo controls export complete Markdown task lists with escaped titles and 
   const doc:BoardDocument={...mixed,schemaVersion:9,objects:{[list.id]:list},order:[list.id],assets:{}};
   assertDocument(doc);
   const source=encodeBoardMarkdown(doc,"旅行");
+  const card=newCard("todo",{x:0,y:0},list.interaction.value);
+  const native={...card,content:{...card.content,title:list.label}};
+  const board:BoardDocument={...doc,schemaVersion:1,objects:{[native.id]:native},order:[native.id]};
+  assertDocument(board);
+  assert.equal(encodeBoardMarkdown(board,"旅行"),source);
   assert.equal(source,"# 旅行\n\n## 待办清单\n\n### 出发前\n\n- [x] 确认 \\*车次\\*\n- [ ] 带证件\n- [ ] 带证件\n- [ ] 锁门\n- [x] 取票\n");
 });
 

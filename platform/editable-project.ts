@@ -16,16 +16,17 @@ const shapeStyles={
   triangle:{width:100,height:82,cornerRadius:0,fill:"#d8efe9",stroke:"#37877c"},
 };
 const cardStyles={
+  todo:{width:320,height:220,cornerRadius:10,fill:"#ffffff",stroke:"#b7c5d9"},
   calculator:{width:660,height:352,cornerRadius:7,fill:"#ffffff",stroke:"#b7c5d9"},
   markdown:{width:470,height:240,cornerRadius:5,fill:"#fcfdff",stroke:"#b7c5d9"},
   sticky:{width:216,height:188,cornerRadius:3,fill:"#f9e7a6",stroke:"#be9b50"},
 };
-const cardFontSize=(kind:unknown)=>kind==="calculator"?22:kind==="sticky"?19:16;
+const cardFontSize=(kind:unknown)=>kind==="todo"?14:kind==="calculator"?22:kind==="sticky"?19:16;
 function objectDefaults(item:Row):Row{
   switch(item.kind){
     case "shape":{
       const card=isRecord(item.content)?item.content.kind:undefined;
-      const style=card==="calculator"||card==="markdown"||card==="sticky"?cardStyles[card]:
+      const style=card==="todo"||card==="calculator"||card==="markdown"||card==="sticky"?cardStyles[card]:
         item.shape==="diamond"||item.shape==="triangle"?shapeStyles[item.shape]:shapeStyles.rect;
       return {shape:"rect",rotation:0,label:"",...style};
     }

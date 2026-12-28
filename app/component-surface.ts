@@ -72,7 +72,7 @@ export function componentSurface(host:Host,actions:ComponentActions){
     if(!cell||!isComponent(item)||cell.item!==item)return;
     drawFace(cell.node,item,host,faceActions,()=>{if(enabled&&canAuthor()&&!e.isLocked(id)){e.select(id);panel.show(item,true);}});
   }
-  componentGestures(host,layer,item=>{if(enabled&&canAuthor())panel.show(item,true);});
+  componentGestures(host,layer,isComponent,item=>{if(enabled&&canAuthor())panel.show(item,true);});
   function tip(text:string){
     message.replaceChildren(el("span",text),btn(tr("取消"),cancel));message.hidden=false;
   }
@@ -126,18 +126,13 @@ export function componentSurface(host:Host,actions:ComponentActions){
       canvas.focus({preventScroll:true});return;
     }
     const item=fromLibrary(pending,allocateId("control"),at);
-    const todo=pending.variant==="todo",generation=e.generation;
-    const purpose=todo?tr("待办清单"):componentName(item.interaction);
+    const generation=e.generation,purpose=componentName(item.interaction);
     // New labels describe the purpose even after a switch from stars to hearts.
     const placed=pending.variant==="default"||pending.label!==item.label?item:{...item,label:purpose};
     hideShelf();
     if(e.commitEdit({label:tr("添加")+purpose,patches:[{op:"putObject",value:placed}]},generation,[placed.id])){
       // A placement updates the inspector without stealing the library tab.
       panel.show(placed,!host.componentDock.desktop);canvas.focus({preventScroll:true});
-      if(todo)requestAnimationFrame(()=>{
-        if(!signal.aborted&&document.activeElement===canvas&&e.selection===placed.id&&e.generation===generation)
-          cells.get(placed.id)?.node.querySelector<HTMLTextAreaElement>(".mc-todo-add textarea")?.focus({preventScroll:true});
-      });
     }else host.notify(tr("未能放置组件"),true);
   }
   const bar=el("div","","mc-filters"),tabs=el("div","","mc-families");

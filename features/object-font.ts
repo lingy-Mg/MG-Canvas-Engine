@@ -18,7 +18,7 @@ export function mindFontTopics(map:MindMap,topicId:Id,scope:MindFontScope):Topic
 
 function fontTarget(item?:BoardObject){
   switch(item?.kind){
-    case "shape":return item.content?.kind==="calculator"||isGantt(item)?undefined:item;
+    case "shape":return item.content?.kind==="calculator"||item.content?.kind==="todo"||isGantt(item)?undefined:item;
     case "text":case "connector":case "mindmap":case "table":case "calendar":case "section":return item;
   }
 }

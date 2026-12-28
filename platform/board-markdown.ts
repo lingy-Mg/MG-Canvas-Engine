@@ -59,7 +59,7 @@ function flowSection(doc:BoardDocument,shapes:readonly Extract<BoardObject,Shape
   for(const link of links)for(const endpoint of [link.from,link.to])if(endpoint.kind==="anchor")bound.add(endpoint.objectId);
   const nodes=shapes.filter(({id,content,interaction})=>(!content&&!isTodo(interaction))||bound.has(id)||flowGroupOf(doc,id));
   const labels=itemLabels(nodes.map(({id,content,label})=>[id,content?
-    (content.kind==="calculator"?"计算卡片":content.kind==="sticky"?"便签":"Markdown 文档")+(label.trim()?`「${firstLine(label)}」`:""):label.trim()]),"节点");
+    (content.kind==="todo"?"待办清单":content.kind==="calculator"?"计算卡片":content.kind==="sticky"?"便签":"Markdown 文档")+(label.trim()?`「${firstLine(label)}」`:""):label.trim()]),"节点");
   function endpointLabel(endpoint:Endpoint){
     if(endpoint.kind==="free")return `自由端点（${endpoint.point.x}, ${endpoint.point.y}）`;
     if(endpoint.topicId===undefined){
@@ -181,16 +181,17 @@ export function encodeBoardMarkdown(doc:BoardDocument,title:string,media?:Markdo
   }));
 
   const shapes=positioned.filter(item=>item.kind==="shape");
-  section("待办清单",shapes.flatMap(({interaction:c,id,label})=>{
-    if(!c||!isTodo(c))return [];
-    const value=readField(key=>doc.objects[key],controlSource(id,c),controlField(c));
+  section("待办清单",shapes.flatMap(({interaction:c,id,label,content})=>{
+    const card=content?.kind==="todo";
+    if(!card&&(!c||!isTodo(c)))return [];
+    const value=card?label:readField(key=>doc.objects[key],controlSource(id,c!),controlField(c!));
     const rows=parseTodos(value??"").map(row=>({...row,text:inline(row.text)}));
-    return ["### "+(inline(label)||"待办清单")+"\n\n"+(formatTodos(rows)||"（空白）")];
+    return ["### "+(inline(card?content.title??"":label)||"待办清单")+"\n\n"+(formatTodos(rows)||"（空白）")];
   }));
   section("流程与连线",flowSection(doc,shapes,objects.filter(item=>item.kind==="connector"),mindLabels));
   section("文字、便签与文档",positioned.flatMap(item=>{
     if(item.kind==="text")return ["### 文字\n\n"+(plainMarkdown(item.text)||"（空白）")];
-    if(item.kind!=="shape"||!item.content)return [];
+    if(item.kind!=="shape"||!item.content||item.content.kind==="todo")return [];
     if(item.content.kind==="calculator")return ["### "+inline(item.content.title||"计算卡片")+"\n\n"+(plainMarkdown(item.label)||"（空白）")];
     if(item.content.kind==="sticky")return ["### 便签\n\n"+(plainMarkdown(item.label)||"（空白）")];
     return ["### Markdown 文档\n\n"+(item.label.trim()?quoteMarkdown(documentSource(item)):"（空白）")];

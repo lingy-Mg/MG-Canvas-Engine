@@ -53,7 +53,7 @@ Windows 版加密画板沿用 `.mgcanvas`。读取时先检查前 8 字节，命
 
 独立组件沿用 `interaction.kind` 与 `settings.variant`。目录按用途分组，分类和搜索结果不写入工程。邮箱等专用输入可用可选字段 `settings.fieldStyle` 保存附加外观（`line`、`filled`、`stacked`），校验仍按 `variant` 执行。既有 `kind:"variable"` 保留原编号、值与引用，已停止新建。本版扩展变体白名单，新增可选的 `size`、`icon`、`feedback` 和 `feedbackText`。未绑定的复选框可用字符串 `mixed` 表示部分选中。展开位置、悬停、下拉搜索草稿和键盘焦点不写入工程。旧工程无需迁移，使用新样式或新字段后旧版严格校验器可能拒绝打开，请另存副本。控件的配置版本与工程顶层版本彼此独立。
 
-待办清单用 `kind:"textarea"` 和 `settings.variant:"todo"`，默认不加入表单。未绑定时 `value` 保存 Markdown 任务列表，每行以 `- [ ] ` 或 `- [x] ` 开头，普通文本行按未完成处理。允许同名，忽略空行，保留原顺序。沿用控件值的 12000 个 UTF-16 代码单元上限，包含标记和换行。完成数由内容计算。
+工具箱的待办清单使用矩形卡片，`content.kind` 为 `todo`，`content.title` 是标题，`content.readOnly` 为可选只读设置。`label` 保存 Markdown 任务列表，每行以 `- [ ] ` 或 `- [x] ` 开头。普通文本行按未完成处理，允许同名，忽略空行，保留原顺序。编辑时最多 12000 个 UTF-16 代码单元，包含标记和换行。完成数由内容计算。旧版 `textarea` 控件的 `settings.variant:"todo"` 和 `value` 仍可读取。
 
 ## ZIP、缩略图与资源
 

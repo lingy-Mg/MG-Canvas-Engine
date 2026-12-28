@@ -62,7 +62,7 @@ export function labelled(label:string,...nodes:HTMLElement[]){
 export function row(...nodes:HTMLElement[]){
   const line=el("div","","mi-row");line.append(...nodes);return line;
 }
-export function dialog(host:Host,title:string,kind=""){
+export function dialog(host:Pick<Host,"signal"|"canvas"|"editor">,title:string,kind=""){
   const panel=el("dialog","","mi-panel "+kind),body=el("div","","mi-body"),foot=el("footer"),message=el("output");
   const close=()=>{
     if(panel.open)panel.close();

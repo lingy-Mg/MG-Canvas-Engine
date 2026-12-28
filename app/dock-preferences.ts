@@ -1,6 +1,6 @@
 import {classicOverride,type DockAppearance} from "./dock-style.ts";
 import {localized,tr} from "./i18n.ts";
-import {canBox,defaultToolbox,sameOrder,type Drop} from "./toolbox.ts";
+import {canBox,defaultToolbox,includeTodo,sameOrder,type Drop} from "./toolbox.ts";
 // The rail and its preview share the same order. The settings list groups by purpose instead.
 export const creationSections=localized(()=>([
   [
@@ -25,6 +25,7 @@ export const toolboxTools=localized(()=>([
   {id:"grid",command:"place-table",label:tr("表格"),icon:"table",title:tr("整理数据")},
   {id:"gantt",command:"tool-gantt",label:tr("甘特图"),icon:"gantt",title:tr("项目任务")},
   {id:"calendar",command:"tool-calendar",label:tr("日历"),icon:"calendar",title:tr("记录日程")},
+  {id:"todo",command:"tool-todo",label:tr("待办清单"),icon:"todo",title:tr("逐项勾选")},
   {id:"calculator",command:"tool-calculator",label:tr("计算卡片"),icon:"calculator",title:tr("逐行计算")},
   {id:"timer",command:"tool-timer",label:tr("计时器"),icon:"timer",title:tr("正计时与倒计时")},
   {id:"stickers",command:"tool-stickers",label:tr("贴画"),icon:"sticker",title:tr("表情与自定义贴画"),controls:"sticker-picker"},
@@ -179,7 +180,9 @@ export function parseDockLayout(value:unknown,android=false):DockLayout{
     layout.order=layout.order.filter(id=>!toolboxTools.some(tool=>tool.id===id));
     return layout;
   }
-  const box=new Set<string>(toolbox.filter(id=>commandKeys.has(id)&&canBox(id)));
+  const saved=toolbox.filter(id=>commandKeys.has(id)&&canBox(id));
+  if(!layout.order.includes("todo")&&!layout.hidden.includes("todo"))includeTodo(saved);
+  const box=new Set<string>(saved);
   const pinned=toolboxTools.filter(t=>!box.has(t.command));
   if(layout.order.length||pinned.length){
     layout.order=orderedTools([...layout.order,...pinned.map(t=>t.id)])

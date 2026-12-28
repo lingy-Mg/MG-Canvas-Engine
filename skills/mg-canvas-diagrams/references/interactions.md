@@ -127,7 +127,7 @@ python -X utf8 examples/mgcanvas.py inspect 发布验收台.mgcanvas --kind bind
 
 - 可编辑单行值用 `text`，只读输入加 `settings.readOnly:true`，显示结果用 `display`。不要新建 `variable`。共享值用 `bind(object("输入框01").value)` 指向没有其他绑定的输入框，或直接共用同一目标字段。
 - 普通输入的下划线、填充、标题在上分别用 `variant:"line"`、`"filled"`、`"stacked"`。专用编辑器保留功能键，用 `settings.fieldStyle` 叠加上述样式，例如 `{"variant":"email","fieldStyle":"line"}`。仅 search、email、url、tel、time、datetime、month、week、count、code、combobox、listbox、dropdown 可叠加。
-- `text` 有 search、email、url、tel、time、datetime、month、week、color、otp、tags。颜色用 `#RRGGBB`，标签用顿号，分格码只写虚构演示数字。`textarea` 有 count、code、[todo](#待办清单)。`date.today` 与 `dates.periods` 是带快捷按钮的日期输入。
+- `text` 有 search、email、url、tel、time、datetime、month、week、color、otp、tags。颜色用 `#RRGGBB`，标签用顿号，分格码只写虚构演示数字。`textarea` 有 count、code。`date.today` 与 `dates.periods` 是带快捷按钮的日期输入。
 - `select` 有 combobox、listbox、tabs、steps、breadcrumb、tree、cascader。树与级联用 `options:["华东/上海","华东/杭州"]`，值为完整路径。`multi` 有 dropdown、transfer，多选值用顿号。`radio` 和 `multi` 的 segmented 可配排列。标签页等只更新选择值，不自行切换页面。
 - `number` 有 rating、hearts（0–5）、pagination、pager（正整数）。`range` 有 ticks、vertical。`progress` 有 dashboard、striped。`display` 有 badge、alert、avatar、skeleton、spinner、collapse、statistic、empty、timeline、divider。
 - 按钮或表单用 `variant:"leading"` 或 `"icon"` 配合 `icon:"add"|"check"|"edit"|"search"|"arrow"|"save"|"send"|"delete"|"star"|"refresh"|"close"|"more"`。尺寸可省略以便取推荐起始值。反馈可设 `feedback:"info"|"success"|"warning"|"error"|"loading"` 与 `feedbackText`，可选 `size:"small"|"large"`。加载状态阻止操作，错误提示不代替校验。未绑定复选框的 `value:"mixed"` 表示部分选中。旧后端拒绝新字段时别覆盖原件。
@@ -154,15 +154,15 @@ python -X utf8 examples/mgcanvas.py inspect 发布验收台.mgcanvas --kind bind
 
 ### 待办清单
 
-用 `tools --script variants.textarea` 确认当前后端列出 `todo`。磁盘批次与实时编辑都可用下面的操作。省略 `value` 得到空清单。
+用 `tools --op card` 确认后端支持 `kind:"todo"`。清单位于工具箱，关闭编程功能后也能编辑。用 `text:""` 创建空清单。
 
 ```json
 [
-  {"op":"control","id":"packing","x":100,"y":80,"label":"周末出行","config":{"version":1,"kind":"textarea","settings":{"variant":"todo"},"value":"- [x] 订好车票\n- [ ] 带上相机"}}
+  {"op":"card","kind":"todo","id":"packing","x":100,"y":80,"title":"周末出行","text":"- [x] 订好车票\n- [ ] 带上相机"}
 ]
 ```
 
-每行一项，普通文字视为未完成。保留顺序和重名事项。用 `inspect 文件 --id packing` 或 `canvas_read` 的 `detail:"full"` 读出完整值。用 `{"op":"triggerInteraction","id":"packing","input":"- [x] 订好车票\n- [x] 带上相机"}` 一次提交完整清单。各行只记录文字和勾选状态，不参加跨图任务绑定。
+每行一项，普通文字视为未完成。保留顺序和重名事项。用 `inspect 文件 --id packing` 或 `canvas_read` 的 `detail:"full"` 读出完整 `label`。用 `{"op":"update","id":"packing","fields":{"label":"- [x] 订好车票\n- [x] 带上相机"}}` 更新清单。各行只记录文字和勾选状态，不参加跨图任务绑定。
 
 画板上可拖动行右侧的六个点排序，或点完成数暂时隐藏已完成项。筛选不写入工程。通过工具重新排序时，先回读完整清单，调整行顺序后连同已完成项一起写回。
 

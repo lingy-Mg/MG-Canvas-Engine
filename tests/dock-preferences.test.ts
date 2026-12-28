@@ -3,7 +3,7 @@ import {test} from "node:test";
 import assert from "node:assert/strict";
 import {
   applyDockPreset,creationSections,dockGroups,dockPresets,dockStorageKey,dockTools,loadDockPreferences,
-  commandOf,dockRows,placeDockCommand,moveDockTool,orderedTools,parseDockPreferences,phoneTools,sameDockLayout,saveDockPreferences,setDockVisible,
+  commandOf,dockRows,parseDockLayout,placeDockCommand,moveDockTool,orderedTools,parseDockPreferences,phoneTools,sameDockLayout,saveDockPreferences,setDockVisible,
   type CreationId,type DockSettings,
 } from "../app/dock-preferences.ts";
 
@@ -74,6 +74,16 @@ test("old hidden arrays migrate without changing the default phone shortcuts",()
   const legacy='["keys","select","customize","ink","ink",null,5,["mind"],"__proto__","tool-image"]';
   assert.deepEqual(parseDockPreferences(legacy),{...defaults,hidden:["ink","keys"]});
   assert.deepEqual(parseDockPreferences('{"hidden":["ink"]}'),{...defaults,hidden:["ink"]});
+});
+
+test("old toolboxes gain a list beside calendar without moving an explicit pin",()=>{
+  const toolbox=["tool-calendar","tool-timer"];
+  const layout=parseDockLayout({toolbox,hidden:[],order:[]});
+  assert.deepEqual(dockRows(layout).box,["tool-calendar","tool-todo","tool-timer"]);
+  const pinned=placeDockCommand(layout,"tool-todo",{tray:"rail"});
+  assert(!dockRows(parseDockLayout(pinned)).box.includes("tool-todo"));
+  const hidden=placeDockCommand(layout,"tool-todo",{tray:"hidden"});
+  assert(dockRows(parseDockLayout(hidden)).hidden.includes("tool-todo"));
 });
 
 test("phone and web layouts move, reorder, hide and restore toolbox commands without duplicates",()=>{

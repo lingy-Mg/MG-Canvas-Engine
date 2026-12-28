@@ -16,7 +16,7 @@ export function controlLayout(id:Id,object:ShapeObject,action:Interaction,lookup
   if(isTodo(action)&&object.shape==="rect"&&!object.assetId){
     const value=readField(lookup,controlSource(id,action),controlField(action));
     if(value!==undefined){
-      todoLayout(object,action,value,items);
+      todoLayout(object,value,items,!!action.settings?.hideLabel);
       return "";
     }
   }
@@ -34,7 +34,7 @@ export function controlLayout(id:Id,object:ShapeObject,action:Interaction,lookup
 
 /** A static scene has no scroll position. Keep the first rows, the full count
  * and an overflow marker inside the original (possibly rotated) frame. */
-function todoLayout(object:ShapeObject,action:Interaction,value:string,items:Primitive[]){
+export function todoLayout(object:ShapeObject,value:string,items:Primitive[],hideLabel=false){
   const rows=parseTodos(value),count=rows.filter(row=>row.done).length+"/"+rows.length;
   const scale=Math.min(1,object.width/160,object.height/112);
   const width=object.width/scale,height=object.height/scale;
@@ -52,7 +52,7 @@ function todoLayout(object:ShapeObject,action:Interaction,value:string,items:Pri
       lines,fontSize:size*scale,color,colorMode,
       textAlign:right?"right":"left",strike,clip:true});
   }
-  const showTitle=!action.settings?.hideLabel&&object.label.trim();
+  const showTitle=!hideLabel&&object.label.trim();
   const header=showTitle?48:10;
   if(showTitle){
     const titleWidth=width-118;

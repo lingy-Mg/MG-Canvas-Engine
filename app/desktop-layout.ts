@@ -2,7 +2,7 @@ import {classicOverride,type DockAppearance,type DockFlags} from "./dock-style.t
 import {isTauri} from "@tauri-apps/api/core";
 import {englishMode,tr} from "./i18n.ts";
 import {commandOf,dockBox,dockStorageKey,dockTools,loadDockPreferences,parseDockLayout,primaryTools,toolboxTools,type DockLayout} from "./dock-preferences.ts";
-import {canBox,defaultToolbox} from "./toolbox.ts";
+import {canBox,defaultToolbox,includeTodo} from "./toolbox.ts";
 import {geometryArrangeGroups,layerArrangeGroup,type DesktopMenuCommand} from "./desktop-menus.ts";
 
 export const zoneIds=["menuLeft","menuRight","topLeft","topRight","bottomLeft","bottomRight","center"] as const;
@@ -163,6 +163,9 @@ function repair(raw:unknown):DesktopLayout{
   if(Array.isArray(raw.toolbox))for(const id of raw.toolbox){
     if(!ids.has(id)||seen.has(id)||!canBox(id))continue;
     seen.add(id);box.push(id);
+  }
+  if(Array.isArray(raw.toolbox)&&!seen.has("tool-todo")){
+    includeTodo(box);seen.add("tool-todo");
   }
   const hidden=new Set<string>();
   for(const id of defaultToolbox)if(!seen.has(id)){

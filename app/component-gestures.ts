@@ -1,10 +1,12 @@
-import {isComponent,type Component} from "../features/components.ts";
+import type {BoardObject} from "../core/document.ts";
 import {bindTouchMenu} from "./touch-menu.ts";
 import type {Host} from "./interaction-ui.ts";
 
 /** Buttons activate on release. Defer dragging until the pointer has travelled,
  * then transfer capture to the canvas for snapping, cancellation and one undo. */
-export function componentGestures(host:Host,layer:HTMLElement,edit:(item:Component)=>void){
+export function componentGestures<T extends BoardObject>(
+  host:Pick<Host,"canvas"|"editor"|"signal"|"ready"|"componentMenu">,layer:HTMLElement,
+  accepts:(item:BoardObject|undefined)=>item is T,edit:(item:T)=>void){
   const {canvas,editor:e,signal}=host;
   let press:{id:number;key:string;x:number;y:number;shift:boolean;select:boolean;generation:number}|undefined;
   const reset=()=>{press=undefined;};
@@ -27,7 +29,7 @@ export function componentGestures(host:Host,layer:HTMLElement,edit:(item:Compone
     if(!force&&target.closest(".mc-options,.mc-todo-list")&&!target.closest("label,button"))return;
     const select=force||event.shiftKey||!target.closest("button,label,input,[role=button]");
     if(select)event.preventDefault();
-    (select?layer:target).setPointerCapture(event.pointerId);
+    (select&&!target.closest(".mc-todo-head")?layer:target).setPointerCapture(event.pointerId);
     press={id:event.pointerId,key,x:event.clientX,y:event.clientY,shift:event.shiftKey,select,generation:e.generation};
   },{signal});
   layer.addEventListener("pointermove",event=>{
@@ -35,7 +37,7 @@ export function componentGestures(host:Host,layer:HTMLElement,edit:(item:Compone
     const {id,key,x,y,shift,generation}=press;
     if(Math.hypot(event.clientX-x,event.clientY-y)<(event.pointerType==="touch"?8:5))return;
     reset();
-    if(!(event.buttons&1)||generation!==e.generation||!host.ready()||e.isLocked(key)||e.isHidden(key)||!isComponent(e.doc.objects[key]))return;
+    if(!(event.buttons&1)||generation!==e.generation||!host.ready()||e.isLocked(key)||e.isHidden(key)||!accepts(e.doc.objects[key]))return;
     const box=canvas.getBoundingClientRect();
     canvas.focus({preventScroll:true});
     canvas.setPointerCapture(id);
@@ -52,7 +54,7 @@ export function componentGestures(host:Host,layer:HTMLElement,edit:(item:Compone
     if(!select||generation!==e.generation||!host.ready())return;
     canvas.focus({preventScroll:true});
     const item=e.doc.objects[key];
-    if(!isComponent(item)||e.isHidden(key)||e.isLocked(key))return;
+    if(!accepts(item)||e.isHidden(key)||e.isLocked(key))return;
     e.select(key,shift);
     if(!shift&&e.selectedIds.length===1)edit(item);
   },{signal});

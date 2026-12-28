@@ -20,7 +20,11 @@ function reveal(list:HTMLElement,field:HTMLElement,atEnd:boolean){
   else if(bottom>list.scrollTop+list.clientHeight)list.scrollTop=bottom-list.clientHeight;
 }
 
-export function drawTodo(ctx:FaceContext){
+export type TodoContext=Omit<FaceContext,"item"|"c"|"bindInput">&{
+  item:Pick<FaceContext["item"],"id"|"rotation">;
+  c:Pick<FaceContext["c"],"settings">;
+};
+export function drawTodo(ctx:TodoContext){
   const {root,box,title,caption,blocked,named,value,c,submit,host,item}=ctx;
   const {editor}=host;
   if(filters.get(editor)?.generation!==editor.generation)

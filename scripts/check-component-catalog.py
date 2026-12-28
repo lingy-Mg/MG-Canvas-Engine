@@ -95,7 +95,7 @@ def check_shelf(browser, url):
         expect(shelf.locator('[data-component="web"]')).to_have_count(1)
         expect(shelf.locator('[data-component="gantt"],[data-component="variable"]')).to_have_count(0)
         expect(shelf.locator('[data-component="button"]')).to_be_visible()
-        expect(shelf.locator('[data-preset="textarea.todo"]')).to_be_visible()
+        expect(shelf.locator('[data-preset="textarea.todo"]')).to_have_count(0)
         shelf.screenshot(path=OUT / "shelf.png")
         for variant, name, value in (("browser", "地址栏", "https://example.org/图书"),
                                      ("windows", "窗口标题", "书单 · 未命名")):
@@ -313,8 +313,8 @@ def check(browser, url):
         dialog.screenshot(path=snapshot_controls)
         # Wireframes use native groups. Interactive controls open an inspector.
         entries = dialog.locator(".mc-control-entry")
-        expect(entries).to_have_count(39)
-        assert len(set(entries.evaluate_all("nodes => nodes.map(n => n.dataset.family)"))) == 39
+        expect(entries).to_have_count(38)
+        assert len(set(entries.evaluate_all("nodes => nodes.map(n => n.dataset.family)"))) == 38
         inspector = page.locator("#component-properties")
         for entry in entries.all():
             name = entry.get_attribute("data-family")
@@ -347,7 +347,7 @@ def check(browser, url):
         dialog.get_by_label("搜索控件或属性").fill("wireframe")
         expect(dialog.locator(".mc-control-entry:visible")).to_have_count(3)
         dialog.get_by_label("搜索控件或属性").fill("todo")
-        expect(dialog.locator(".mc-control-entry:visible")).to_have_text("待办清单")
+        expect(dialog.locator(".mc-control-entry:visible")).to_have_count(0)
         dialog.get_by_label("搜索控件或属性").fill("开关")
         button(dialog,"素材库").click()
         button(dialog,"可编程控件").click()

@@ -1,3 +1,4 @@
+import {MAX_TODO_TEXT} from "../core/card.ts";
 import type {Interaction} from "../core/interactions.ts";
 
 export type Todo=Readonly<{text:string;done:boolean}>;
@@ -22,7 +23,7 @@ export function formatTodos(items:readonly Todo[]){
 }
 
 export function todosFit(value:string,limit?:number){
-  return value.length<=12000&&(!limit||Array.from(value).length<=limit);
+  return value.length<=MAX_TODO_TEXT&&(!limit||Array.from(value).length<=limit);
 }
 
 // Both indices refer to the full list. When filtering, only redistribute

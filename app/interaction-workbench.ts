@@ -37,6 +37,13 @@ import type {Apply,Host,Request} from "./interaction-ui.ts";
 // The web bundler resolves the lazy commands import to this same entry.
 // Keep every command available in the browser as well as the disk CLI.
 export * from "../features/interaction-commands.ts";
+import {todoSurface} from "./todo-surface.ts";
+
+export function mountTodos(host:Parameters<typeof todoSurface>[0]){
+  installStyles();
+  return todoSurface(host);
+}
+
 export {applyLanguage} from "./i18n.ts";
 export {sampleAppSheet} from "../features/interaction-snapshot.ts";
 declare const __INTERACTION_STYLES__:string;

@@ -49,6 +49,7 @@ function frameContent(tool:PlacementTool,styles:CreationStyles,plain:boolean){
       fontSize:style?.content.fontSize??initialCardFontSizes[tool],weight:style?.content.fontWeight??400};
   }
   if(tool==="calculator")return {label:tr("计算卡片"),radius:7,fontSize:22,weight:600};
+  if(tool==="todo")return {label:tr("待办清单"),radius:10,fontSize:16,weight:600};
   if(tool==="timer")return {label:tr("计时器"),radius:16,fontSize:20,weight:600};
   if(tool==="calendar")return {label:tr("日历"),radius:12,fontSize:19,weight:600};
   if(tool==="task-gantt")return {label:tr("插入甘特图 · 全板任务"),radius:10,fontSize:17,weight:600};
@@ -132,7 +133,7 @@ export class PlacementPreview{
     this.frame.toggleAttribute("data-plain",tool==="sticky"&&this.color==="transparent");
     style.color=tool==="sticky"&&this.color!=="transparent"||tool==="markdown"||tool==="calculator"?canvasThemes.light.ink:palette.ink;
     style.backgroundColor=tool==="calculator"?"#ffffff":tool==="sticky"?this.color:tool==="markdown"?this.styles.markdown?.fill??defaultMarkdownFill:
-      tool==="table"||tool==="calendar"||tool==="timer"||tool==="gantt"||tool==="task-gantt"?palette.table:tool==="ink"?this.brush?.color??"":"";
+      tool==="table"||tool==="calendar"||tool==="timer"||tool==="todo"||tool==="gantt"||tool==="task-gantt"?palette.table:tool==="ink"?this.brush?.color??"":"";
   }
   setTheme(theme:WorkspaceTheme){
     if(this.theme===theme)return;
