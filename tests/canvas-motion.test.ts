@@ -53,16 +53,32 @@ test("native pan rolls only exposed strips and covers every fractional-DPI edge 
     return queries;
   };
   assert.equal(pan(8,4),4);
+  const initial=seeds.length;
+  assert(initial>4);assert.equal(seeds[0][0],clean.canvas);
+  assert.equal(surfaces.length,2);
+  const [ring,tile]=surfaces;
+  assert(tile.width*tile.height<=1024*1024);
+  let added=0;
+  for(const [source,...values] of seeds.slice(1)){
+    assert.equal(source,tile);
+    assert(values.every(Number.isInteger));
+    const [x,y,a,b,dx,dy,dw,dh]=values as number[];
+    assert(x>0&&y>0&&x+a<tile.width&&y+b<tile.height);
+    assert(dw===a&&dh===b&&dx>=0&&dy>=0&&dx+a<=ring.width&&dy+b<=ring.height);
+    added+=a*b;
+  }
+  assert.equal(added,ring.width*ring.height-Math.floor(w*ratio)*Math.floor(h*ratio));
   assert.equal(pan(70,80),0);
+  assert.equal(seeds.length,initial);
   assert.equal(pan(600,400),2);
   assert.equal(pan(-8,-4),2);
   assert.equal(pan(0,0),0);
-  assert.equal(seeds.length,1);assert.equal(seeds[0][0],clean.canvas);
-  assert.equal(surfaces.length,1);
+  assert(seeds.length>initial&&seeds.slice(1).every(args=>args[0]===tile));
+  assert.equal(surfaces.length,2);
   raster.clearPositions(true);
-  assert.equal(surfaces[0].width,0);
+  assert.equal(ring.width,0);assert.equal(tile.width,0);
   assert.equal(raster.pan(origin,7680,4320,1,"light",()=>[],()=>undefined),undefined);
-  assert.equal(surfaces.length,1);
+  assert.equal(surfaces.length,2);
 });
 test("the motion cache learns actual draw cost, never a long wait between cheap draws",()=>{
   const budget=new MotionCost();

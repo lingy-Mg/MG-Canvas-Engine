@@ -149,6 +149,11 @@ test("photo previews bound cold allocations and pixels and never freeze live ani
   for(let i=0;i<7;i++){pass.begin(3);draw();}
   assert.equal(tiles.length,21);assert.equal(pool.pixels,21*375*250);
   assert.equal(draw()[21],photos[21]);
+  assert.equal(pool.quarter(1500,1000),undefined);
+  const late=handle(375,250),extra=canvas();
+  pool.track(extra,late.bitmap as ImageBitmap);
+  assert.equal(late.closes(),1);assert.equal(pool.pixels,21*375*250);
+  pool.release(extra);
   pool.release(photos[0]);assert.equal(tiles[0].width,0);
   pass.begin();assert.equal(draw()[21],tiles[21]);
   for(const source of photos)pool.release(source);
@@ -356,14 +361,14 @@ test("a large PNG preview uses a sized bitmap, and raster export and EXIF use na
 });
 
 test("viewport PNG scaling cancels stale workers, reuses a live worker and falls back when unavailable",async t=>{
-  const {cache,vault,paint,requests}=setup(t);
+  const {cache,vault,ids,paint,requests}=setup(t);
   const previous=globalThis.Worker,workers:Scaler[]=[];
   class Scaler{
     closed=false;
-    requests:ImageBitmapOptions[]=[];
-    onmessage?:(event:{data:Bitmap|undefined})=>void;
+    requests:{resize?:ImageBitmapOptions;thumbnail?:{width:number;height:number}}[]=[];
+    onmessage?:(event:{data:Bitmap|{bitmap:Bitmap;preview:Bitmap}|undefined})=>void;
     constructor(){workers.push(this);}
-    postMessage({resize}:{resize:ImageBitmapOptions}){this.requests.push(resize);}
+    postMessage({resize,thumbnail}:Scaler["requests"][number]){this.requests.push({resize,thumbnail});}
     terminate(){this.closed=true;}
   }
   globalThis.Worker=Scaler as unknown as typeof Worker;
@@ -374,14 +379,28 @@ test("viewport PNG scaling cancels stale workers, reuses a live worker and falls
     vault.add({meta:{id,mime:"image/png",pixelWidth:2000,pixelHeight:2000},bytes});
   }
   paint(["a"]);await tick();
-  assert.deepEqual(workers[0].requests,[{resizeWidth:1224,resizeHeight:1224,resizeQuality:"high"}]);
+  assert.deepEqual(workers[0].requests,[{resize:{resizeWidth:1224,resizeHeight:1224,resizeQuality:"high"},thumbnail:{width:306,height:306}}]);
   paint([]);await tick();assert(workers[0].closed);assert(!cache.get("a"));
+  const stale=handle(1224,1224),late=handle(306,306);
+  workers[0].onmessage!({data:{bitmap:stale.bitmap,preview:late.bitmap}});
+  assert.equal(stale.closes(),1);assert.equal(late.closes(),1);
   paint(["b"]);await tick();
+  // A worker without thumbnail support can still deliver the decoded image.
   const image=handle(1224,1224);
   workers[1].onmessage!({data:image.bitmap});await tick();
-  assert.equal(cache.get("b"),image.bitmap);
+  assert.equal(cache.get("b"),image.bitmap);assert.equal(requests.length,0);
+  paint([ids[0]]);await tick();
+  assert.deepEqual(workers[1].requests[1],{resize:undefined,thumbnail:{width:375,height:250}});
+  const full=handle(),preview=handle(375,250);
+  workers[1].onmessage!({data:{bitmap:full.bitmap,preview:preview.bitmap}});await tick();
+  assert.equal(cache.get(ids[0]),full.bitmap);
+  const pass=new PhotoPass();
+  assert.equal(pass.get(full.bitmap,300,200),preview.bitmap);
+  pass.begin();assert(!pass.warm(full.bitmap,100,80));assert.equal(requests.length,0);
+  cache.retain(new Set(["b"]));
+  assert.equal(full.closes(),1);assert.equal(preview.closes(),1);
   paint(["a","b"]);await tick();
-  assert.equal(workers[1].requests.length,2);
+  assert.equal(workers[1].requests.length,3);
   workers[1].onmessage!({data:undefined});await tick();
   assert(workers[1].closed);assert.equal(requests.length,1);
   const fallback=handle(1224,1224);

@@ -48,7 +48,7 @@ import type {CellAddress} from "../../features/table.ts";
 const readableText=5;
 const smallImage=24;
 const sharpCardScale=new WeakMap<CardLayout,number>();
-type CardTile={canvas:OffscreenCanvas|ImageBitmap;ink:string;scale:number;width:number;height:number};
+type CardTile={canvas:OffscreenCanvas|ImageBitmap;ink:string;stack?:string;scale:number;width:number;height:number};
 /** Share immutable document pixels between the editor and motion surfaces.
  * At reading size the settled view always paints native glyphs. */
 export class CardTiles{
@@ -64,13 +64,13 @@ export class CardTiles{
     }
     this.tiles.clear();this.pixels=0;
   }
-  find(layout:CardLayout,ink:string,w:number,h:number){
+  find(layout:CardLayout,ink:string,w:number,h:number,stack?:string){
     const tile=this.tiles.get(layout);
-    return tile?.ink===ink&&tile.width===w&&tile.height===h?tile:undefined;
+    return tile?.ink===ink&&tile.width===w&&tile.height===h&&tile.stack===stack?tile:undefined;
   }
-  get(layout:CardLayout,ink:string,w:number,h:number,draw:(c:CanvasRenderingContext2D)=>void,warming=false){
+  get(layout:CardLayout,ink:string,w:number,h:number,draw:(c:CanvasRenderingContext2D)=>void,warming=false,stack?:string){
     const old=this.tiles.get(layout);
-    if(old)return this.find(layout,ink,w,h);
+    if(old)return this.find(layout,ink,w,h,stack);
     // During input stick to the font scale already used in the editor.
     // While idle, pack more neighbouring cards into the same pixel budget.
     const scale=Math.min(warming ? .75 : 1,sharpCardScale.get(layout)??.75);
@@ -85,7 +85,7 @@ export class CardTiles{
     // Finalize the tile while idle so the first wheel tick can just sample it.
     const pixels=warming&&canvas.transferToImageBitmap?canvas.transferToImageBitmap():canvas;
     if(pixels!==canvas)canvas.width=0;
-    const tile={canvas:pixels,ink,scale,width:w,height:h};
+    const tile={canvas:pixels,ink,stack,scale,width:w,height:h};
     this.tiles.set(layout,tile);
     return tile;
   }
@@ -422,9 +422,8 @@ export class CanvasView {
       const effect=motion?.get(group.id);
       const alpha=(effect?.alpha??1)*(reuse?.isolation?.opacity(group.id)??1);
       if(alpha!==1){c.save();c.globalAlpha*=alpha;}
-      // Below a quarter pixel per world unit the stroke variation is
-      // subpixel. Keep the regular fast overview paths and skip textures.
-      const pen=group.drawing&&this.detailScale>=.25?this.pen:undefined;
+      // Low zoom simplifies strokes, never the typeface used for the text.
+      const pen=group.drawing?this.pen:undefined;
       const colors=group.drawing?paper:undefined;
       // Transformed maps paint in local coordinates. The bitmap cache tests visibility in world space.
       const readBitmap:BitmapLookup|undefined=transform&&bitmap?(asset,owner,box)=>bitmap(asset,owner,transform.box(box)):bitmap;
@@ -433,7 +432,7 @@ export class CanvasView {
         if(replaced!==undefined&&source.summaryId===replaced)continue;
         if(source.editorOnly&&!this.interactive)continue;
         if(!this.interactive&&place&&source.kind==="nodeLabel"&&source.fontSize*this.detailScale<readableText){
-          if(this.zooming)this.drawItem(source,group.id,bitmap);
+          if(this.zooming)this.drawItem(source,group.id,bitmap,undefined,pen);
           continue;
         }
         const original=place?.worldItem(source)??source;
@@ -731,9 +730,11 @@ export class CanvasView {
     const item=group.items.find(item=>item.kind==="cardText");
     if(!item||item.box.content.kind!=="markdown"||item.box.label.length<512||tiles.has(item.layout))return false;
     const {box,layout}=item,ink=cardInk(box,this.theme,this.backgroundColor);
-    return !!tiles.get(layout,ink,box.width,box.height,ctx=>this.paintCard(ctx,item,layout,ink,-Infinity,Infinity,undefined,undefined,true),true);
+    const stack=lettering(group.drawing?this.pen?.style:undefined,box.content.fontFamily);
+    return !!tiles.get(layout,ink,box.width,box.height,
+      ctx=>this.paintCard(ctx,item,layout,ink,-Infinity,Infinity,stack,undefined,true),true,stack);
   }
-  private paintCard(c:CanvasRenderingContext2D,item:Extract<PaintedItem,{kind:"cardText"}>,layout:CardLayout,ink:string,top:number,bottom:number,pen?:CanvasPen,colors?:DrawingPalette,warming=false){
+  private paintCard(c:CanvasRenderingContext2D,item:Extract<PaintedItem,{kind:"cardText"}>,layout:CardLayout,ink:string,top:number,bottom:number,stack?:string,colors?:DrawingPalette,warming=false){
     const b=item.box;
     for(const band of layout.bands){
       c.save();
@@ -753,7 +754,6 @@ export class CanvasView {
     }
     c.textAlign="left";c.textBaseline="alphabetic";
     if(item.mark){paintMark(c,item.mark);c.fillStyle=ink;}
-    const stack=lettering(pen?.style,b.content.fontFamily);
     const syntaxInk=layout.hasJson&&!b.content.color&&!colors;
     const darkPaper=syntaxInk&&contrastInk(ink)==="#000";
     let previousFont:string|undefined;
@@ -813,6 +813,7 @@ export class CanvasView {
   }
   private drawItem(item:PaintedItem,owner:string,bitmap?:BitmapLookup,backdrop?:string,pen?:CanvasPen,role?:DrawGroup["drawing"],colors?:DrawingPalette,damage?:Rect) {
     const c=this.ctx,palette=canvasThemes[this.theme];
+    if(this.detailScale<.25&&(item.kind==="box"||item.kind==="path"))pen=undefined;
     if(item.kind==="cardText"){
       const b=item.box,w=b.width,h=b.height;
       if(!b.label&&!this.cardPlaceholders&&b.content.kind!=="calculator")return;
@@ -823,6 +824,7 @@ export class CanvasView {
       const layout=b.label||typeof __PAINT_ONLY__!=="undefined"&&__PAINT_ONLY__?item.layout:
         cardDisplayLayout(b,typeof this.cardPlaceholders==="object"?this.cardPlaceholders:undefined);
       const ink=b.label?colors?.ink??cardInk(b,this.theme,backdrop):colors?.muted??cardPlaceholderInk(b,this.theme,backdrop);
+      const stack=lettering(pen?.style,b.content.fontFamily);
       c.save();
       let top=-Infinity,bottom=Infinity;
       // The native editor snaps its origin in screen CSS pixels and each line before the zoom transform.
@@ -830,7 +832,9 @@ export class CanvasView {
         const zoom=this.pixelsPerUnit/this.ratio;
         const x=b.at.x*zoom+this.pixelOriginX/this.ratio,y=b.at.y*zoom+this.pixelOriginY/this.ratio;
         const r=this.interactive?this.ratio:1;
-        const left=Math.round(x*r)/r,up=Math.round(y*r)/r;
+        // Tile-local and viewport coordinates can land a few ulps on
+        // opposite sides of a half pixel, notably at 150% display scaling.
+        const left=Math.round(x*r+1e-7)/r,up=Math.round(y*r+1e-7)/r;
         c.translate((left-x)/zoom,(up-y)/zoom);
         if(!b.rotation){
           top=((damage?.min.y??0)-up)/zoom;
@@ -842,14 +846,14 @@ export class CanvasView {
       if(miniature){
         this.cardCharacters+=b.label.length;
         c.imageSmoothingQuality="medium";
-        const ready=this.motionPreview&&!colors&&!item.mark&&!item.bullet&&this.cardTiles?.find(layout,ink,w,h);
+        const ready=this.motionPreview&&!colors&&!item.mark&&!item.bullet&&this.cardTiles?.find(layout,ink,w,h,stack);
         if(ready)c.drawImage(ready.canvas,0,0,ready.canvas.width/ready.scale,ready.canvas.height/ready.scale);
         else{
           const paint=(ctx:CanvasRenderingContext2D)=>{
             ctx.fillStyle=ink;
-            this.paintCard(ctx,item,layout,ink,-Infinity,Infinity,pen,colors,true);
+            this.paintCard(ctx,item,layout,ink,-Infinity,Infinity,stack,colors,true);
           };
-          const style=[ink,item.bullet,item.mark?.fill,lettering(pen?.style,b.content.fontFamily)].join("|");
+          const style=[ink,item.bullet,item.mark?.fill,stack].join("|");
           if(!this.cardTiles?.thumbnails.draw(c,layout,style,w,h,b.content.fontSize,paint))paint(c);
         }
         c.restore();return;
@@ -857,14 +861,14 @@ export class CanvasView {
       if(this.overviewDetail&&b.label.length>=512&&b.content.kind==="markdown"&&!colors&&!item.mark&&!item.bullet){
         if(!this.motionPreview&&this.pixelsPerUnit>=.5)sharpCardScale.set(layout,this.pixelsPerUnit);
         if(this.motionPreview&&this.cardTiles&&this.pixelsPerUnit<.75&&layout.glyphs.every(g=>g.size*this.detailScale>=readableText)){
-          const tile=this.cardTiles.get(layout,ink,w,h,ctx=>this.paintCard(ctx,item,layout,ink,-Infinity,Infinity));
+          const tile=this.cardTiles.get(layout,ink,w,h,ctx=>this.paintCard(ctx,item,layout,ink,-Infinity,Infinity,stack),false,stack);
           if(tile){
             c.drawImage(tile.canvas,0,0,tile.canvas.width/tile.scale,tile.canvas.height/tile.scale);
             c.restore();return;
           }
         }
       }
-      this.paintCard(c,item,layout,ink,top,bottom,pen,colors);
+      this.paintCard(c,item,layout,ink,top,bottom,stack,colors);
       c.restore();
     }else if(item.kind==="nodeLabel"){
       const hidden=item.fontSize*this.detailScale<readableText;

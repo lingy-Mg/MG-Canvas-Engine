@@ -29,8 +29,9 @@ function reduceBitmap(source:Bitmap,width:number,height:number,freeze=false,limi
 }
 // File validation, direct import and viewport demand use one native decoder at a time.
 let decoderReady:Promise<void>=Promise.resolve();
-type DecodeOptions={signal?:AbortSignal;exportRaster?:boolean;scaler?:PreviewScaler;pixelLimit?:number};
-export function decodeBrowserImage(bytes:Uint8Array,header:ImageHeader,options:DecodeOptions={}):Promise<Decoded<Bitmap>>{
+type DecodeOptions={signal?:AbortSignal;exportRaster?:boolean;scaler?:PreviewScaler;pixelLimit?:number;previews?:PhotoPreviews};
+type DecodedPhoto=Decoded<Bitmap>&{preview?:ImageBitmap};
+export function decodeBrowserImage(bytes:Uint8Array,header:ImageHeader,options:DecodeOptions={}):Promise<DecodedPhoto>{
   const result=decoderReady.then(()=>{
     options.signal?.throwIfAborted();
     return decodeBitmap(bytes,header,options);
@@ -38,29 +39,43 @@ export function decodeBrowserImage(bytes:Uint8Array,header:ImageHeader,options:D
   decoderReady=result.then(()=>{},()=>{});
   return result;
 }
-function pngPreviewSize(bytes:Uint8Array,header:ImageHeader,limit=MAX_BITMAP_PIXELS):ImageBitmapOptions|undefined {
-  if(header.mime!=="image/png"||header.width*header.height<=limit)return;
+function pngPreview(bytes:Uint8Array,header:ImageHeader,limit=MAX_BITMAP_PIXELS,previews?:PhotoPreviews){
+  if(header.mime!=="image/png"||header.exif||header.animated)return;
+  const [resizeWidth,resizeHeight]=renderShape(header.width,header.height,limit);
+  const thumbnail=previews?.quarter(resizeWidth,resizeHeight);
+  const resize:ImageBitmapOptions|undefined=header.width*header.height>limit?{resizeWidth,resizeHeight,resizeQuality:"high"}:undefined;
+  if(!resize&&!thumbnail)return;
   const png=inspectImage(bytes);
   // An unrotated PNG has authoritative dimensions in IHDR. Keep native dimensions for EXIF.
-  if(png.exif||png.width!==header.width||png.height!==header.height)return;
-  const [resizeWidth,resizeHeight]=renderShape(png.width,png.height,limit);
-  return {resizeWidth,resizeHeight,resizeQuality:"high"};
+  if(png.mime!==header.mime||png.exif||png.animated||png.width!==header.width||png.height!==header.height)return;
+  return {resize,thumbnail};
 }
 // In Chromium, createImageBitmap can run its high-quality resize on the calling thread.
 // Keep one worker for a run of visible large PNGs. The decoder queue serializes requests.
 const scaleSource=`onmessage=async({data})=>{
   if(typeof createImageBitmap!=="function"){postMessage(undefined);return;}
-  try{
-    const bitmap=await createImageBitmap(data.source,data.resize);
-    postMessage(bitmap,[bitmap]);
-  }catch{postMessage(null);}
+  let bitmap;
+  try{bitmap=await (data.resize?createImageBitmap(data.source,data.resize):createImageBitmap(data.source));}
+  catch{postMessage(null);return;}
+  if(data.thumbnail){
+    let preview;
+    try{
+      const {width,height}=data.thumbnail,canvas=new OffscreenCanvas(width,height);
+      canvas.getContext("2d").drawImage(bitmap,0,0,width,height);
+      preview=canvas.transferToImageBitmap();
+      postMessage({bitmap,preview},[bitmap,preview]);return;
+    }catch{preview?.close();}
+  }
+  try{postMessage(bitmap,[bitmap]);}catch{bitmap.close();postMessage(null);}
 };`;
+type WorkerPhoto={bitmap:ImageBitmap;preview?:ImageBitmap};
 class PreviewScaler {
   private worker?:Worker;
   private unavailable=false;
   close(){this.worker?.terminate();this.worker=undefined;}
-  async scale(source:Blob,resize:ImageBitmapOptions,signal?:AbortSignal){
-    if(this.unavailable||typeof Worker==="undefined")return;
+  get available(){return !this.unavailable&&typeof Worker!=="undefined";}
+  async scale(source:Blob,plan:NonNullable<ReturnType<typeof pngPreview>>,signal?:AbortSignal){
+    if(!this.available)return;
     let cancel:(()=>void)|undefined;
     try{
       if(!this.worker){
@@ -68,13 +83,17 @@ class PreviewScaler {
         try{this.worker=new Worker(url);}finally{URL.revokeObjectURL(url);}
       }
       const worker=this.worker;
-      const result=await new Promise<ImageBitmap|null|undefined>((resolve,reject)=>{
+      const result=await new Promise<WorkerPhoto|null|undefined>((resolve,reject)=>{
         cancel=()=>reject(signal?.reason);
         signal?.addEventListener("abort",cancel,{once:true});
         worker.onerror=event=>{event.preventDefault();resolve(undefined);};
         worker.onmessageerror=()=>resolve(undefined);
-        worker.onmessage=event=>resolve(event.data);
-        worker.postMessage({source,resize});
+        worker.onmessage=({data})=>{
+          const photo:WorkerPhoto|null|undefined=data&&!("bitmap" in data)?{bitmap:data}:data;
+          if(signal?.aborted){photo?.bitmap.close();photo?.preview?.close();}
+          else resolve(photo);
+        };
+        worker.postMessage({source,...plan});
       });
       if(result!==undefined)return result;
     }catch{
@@ -86,21 +105,23 @@ class PreviewScaler {
     this.unavailable=true;this.close();
   }
 }
-async function decodeBitmap(bytes:Uint8Array,header:ImageHeader,{signal,exportRaster,scaler,pixelLimit}:DecodeOptions):Promise<Decoded<Bitmap>>{
+async function decodeBitmap(bytes:Uint8Array,header:ImageHeader,{signal,exportRaster,scaler,pixelLimit,previews}:DecodeOptions):Promise<DecodedPhoto>{
   const blobBytes=bytes.buffer instanceof ArrayBuffer?bytes as Uint8Array<ArrayBuffer>:Uint8Array.from(bytes);
   const source=new Blob([blobBytes],{type:header.mime});
   const vector=header.mime==="image/svg+xml";
   if(!vector&&typeof createImageBitmap==="function"){
-    const resize=exportRaster?undefined:pngPreviewSize(bytes,header,pixelLimit);
-    const scaled=resize&&scaler?await scaler.scale(source,resize,signal):undefined;
+    const plan=exportRaster?undefined:pngPreview(bytes,header,pixelLimit,scaler?.available?previews:undefined);
+    const resize=plan?.resize;
+    const scaled=plan&&scaler?await scaler.scale(source,plan,signal):undefined;
     if(scaled===null)throw new Error("图片解码失败。");
     if(!scaled)signal?.throwIfAborted();
-    const image=scaled??await (resize?createImageBitmap(source,resize):createImageBitmap(source));
-    if(signal?.aborted){releaseBitmap(image);signal.throwIfAborted();}
+    const image=scaled?.bitmap??await (resize?createImageBitmap(source,resize):createImageBitmap(source));
+    if(signal?.aborted){releaseBitmap(image);scaled?.preview?.close();signal.throwIfAborted();}
     const {width,height}=image;
-    if(resize&&width===resize.resizeWidth&&height===resize.resizeHeight){
-      return {width:header.width,height:header.height,handle:image};
+    if(plan&&width===(resize?.resizeWidth??header.width)&&height===(resize?.resizeHeight??header.height)){
+      return {width:header.width,height:header.height,handle:image,preview:scaled?.preview};
     }
+    scaled?.preview?.close();
     return {width,height,handle:reduceBitmap(image,width,height,false,pixelLimit)};
   }
   const url=URL.createObjectURL(source), image=vector?new Image(...renderShape(header.width,header.height,pixelLimit)):new Image();
@@ -131,8 +152,8 @@ export class ImageCache {
   private onFailure?:()=>void;
   constructor(invalidate:()=>void,onFailure?:()=>void){this.invalidate=invalidate;this.onFailure=onFailure;}
   get(id:Id):Bitmap|undefined{return this.images.get(id);}
-  private store(id:Id,image:Bitmap){
-    this.images.set(id,image);this.pixels+=area(image);this.previews.track(image);
+  private store(id:Id,image:Bitmap,preview?:ImageBitmap){
+    this.images.set(id,image);this.pixels+=area(image);this.previews.track(image,preview);
   }
   private drop(id:Id,image:Bitmap):void{
     this.previews.release(image);
@@ -206,12 +227,13 @@ export class ImageCache {
   private async decode(job:PendingDecode,bytes:Uint8Array,header:ImageHeader):Promise<void>{
     const {signal}=job.controller;
     try{
-      const result=await decodeBrowserImage(bytes,header,{signal,scaler:this.scaler});
-      if(signal.aborted||this.images.has(job.id))releaseBitmap(result.handle);
-      else if(result.width!==header.width||result.height!==header.height||area(result.handle)!==job.pixels){
-        releaseBitmap(result.handle);this.failed.add(job.id);
+      const result=await decodeBrowserImage(bytes,header,{signal,scaler:this.scaler,previews:this.previews});
+      const stale=signal.aborted||this.images.has(job.id);
+      if(stale||result.width!==header.width||result.height!==header.height||area(result.handle)!==job.pixels){
+        releaseBitmap(result.handle);result.preview?.close();
+        if(!stale)this.failed.add(job.id);
       }else{
-        this.store(job.id,result.handle);
+        this.store(job.id,result.handle,result.preview);
       }
     }catch{if(!signal.aborted&&!this.images.has(job.id))this.failed.add(job.id);}
     finally{

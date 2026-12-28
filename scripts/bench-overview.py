@@ -477,6 +477,59 @@ def check_card_zoom(page):
     print(json.dumps({"wide_cached_frames": reused, "wide_drag_partial_frames": partial}), flush=True)
 
 
+def check_pan_tiles(page):
+    # Bring an initially offscreen document onto a 4K surface, crossing
+    # both the ring wrap and the seams between scratch tiles.
+    dpr = page.evaluate("devicePixelRatio")
+    page.set_viewport_size({"width": round(3840/dpr), "height": round(2160/dpr)})
+    cards = [dict(kind="shape", id=f"tile-{i}", at=dict(x=x, y=-620), width=408,
+                  height=1240, fill="#fffefe", content=dict(kind="markdown"),
+                  label="Local edge painting 0123456789 " * 90)
+             for i, x in enumerate([-200, round(1980/dpr)])]
+    project = dict(format="mg-canvas.project", version=3, id="edge-tiles", assets=[],
+                   view=dict(center=dict(x=0, y=0), zoom=1), objects=cards)
+    page.locator("#project-picker").set_input_files(dict(
+        name="edge.mgcanvas", mimeType="application/json", buffer=json.dumps(project).encode()))
+    expect(page.locator("#zoom-read")).to_have_text("100%")
+    page.wait_for_timeout(450)
+    result = page.locator("#canvas").evaluate("""async c=>{
+      const off=OffscreenCanvasRenderingContext2D.prototype,draw=off.drawImage;
+      const read=new OffscreenCanvas(680,c.height-40).getContext('2d',{willReadFrequently:true});
+      const sample=()=>{
+        const {width:w,height:h}=read.canvas;
+        read.drawImage(c,c.width-w-10,20,w,h,0,0,w,h);
+        return read.getImageData(0,0,w,h).data;
+      };
+      const tick=()=>new Promise(requestAnimationFrame),box=c.getBoundingClientRect();
+      let tiles=0;
+      off.drawImage=function(src,...args){
+        if(this.canvas.width*this.canvas.height>=8000000&&src instanceof OffscreenCanvas&&
+           args.length===8&&args[0]>0&&args[1]>0&&args[2]===args[6]&&args[3]===args[7])tiles++;
+        return draw.call(this,src,...args);
+      };
+      let moving;
+      try{
+        for(const [x,y] of [[88,0],[396,88],[220,-88]]){
+          c.dispatchEvent(new WheelEvent('wheel',{bubbles:true,cancelable:true,deltaX:x/devicePixelRatio,
+            deltaY:y/devicePixelRatio,clientX:box.left+500,clientY:box.top+500}));
+          await tick();
+        }
+        moving=sample();
+      }finally{off.drawImage=draw;}
+      await new Promise(done=>setTimeout(done,350));
+      const sharp=sample();
+      let ink=0,mismatch=0;
+      for(let i=0;i<sharp.length;i+=4){
+        if(sharp[i]<150)ink++;
+        if(Math.abs(sharp[i]-moving[i])>2)mismatch++;
+      }
+      return {tiles,ink,mismatch};
+    }""")
+    print(json.dumps({"pan_tiles": result}), flush=True)
+    assert result["tiles"] > 1 and result["ink"] > 1000, result
+    assert not result["mismatch"], result
+
+
 def check_measured_cost(page):
     # Keep the same one-shape scene and viewport throughout. Neither counts
     # nor the frame meter can trigger the cache in this test.
@@ -853,6 +906,7 @@ def main():
                             expect(card_page.locator("#status")).to_have_attribute("data-workspace", "ready")
                             check_card_zoom(card_page)
                             check_measured_cost(card_page)
+                            check_pan_tiles(card_page)
                     if args.check_layer:
                         check_layer(page)
                     if args.check_cap:

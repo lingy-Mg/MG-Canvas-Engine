@@ -168,6 +168,71 @@ test("dense Markdown reuses bounded motion pixels across zoom levels while sharp
   render(true,.7);assert.equal(glyphs,warmed);assert.equal(copies,3);
   cardTiles.clear();cardTiles.clear();assert.equal(closed,1);
 });
+test("sketch Markdown keeps its lettering and fitted advances in cold, warmed and miniature previews",t=>{
+  type Sample={text:string;font:string;limit?:number};
+  let painted=0;
+  class Surface{
+    samples:Sample[]=[];
+    copies:Surface[]=[];
+    width:number;height:number;
+    constructor(w:number,h:number){this.width=w;this.height=h;}
+    getContext(){
+      const {samples,copies}=this;
+      return new Proxy({font:"",createPattern:false,
+        fillText(text:string,x:number,y:number,limit?:number){
+          painted++;
+          if(text==="Saturated"||text==="Hydrocarbon"||text==="正文")samples.push({text,font:this.font,limit});
+        },
+        drawImage(source:Surface){copies.push(source);samples.push(...source.samples);}
+      },{get:(obj,key)=>Reflect.get(obj,key)??(()=>{})});
+    }
+  }
+  class Path{closePath(){} moveTo(){} lineTo(){} bezierCurveTo(){}}
+  for(const [key,value] of Object.entries({OffscreenCanvas:Surface,Path2D:Path})){
+    const prior=Object.getOwnPropertyDescriptor(globalThis,key);
+    Object.defineProperty(globalThis,key,{configurable:true,value});
+    t.after(()=>{if(prior)Object.defineProperty(globalThis,key,prior);else Reflect.deleteProperty(globalThis,key);});
+  }
+  const source="# Saturated Hydrocarbon\n正文 "+"数据记录 ".repeat(120);
+  const base=newCard("markdown",{x:0,y:0},source);
+  for(const fontFamily of [undefined,"simhei"] as const){
+    const card={...base,at:{x:20,y:10},width:462,height:1200,content:{...base.content,fontFamily,fontSize:16}};
+    const widths=new Map(cardLayout(card).glyphs.map(g=>[g.text,g.width]));
+    const scene=buildScene({...demo,order:[card.id],objects:{[card.id]:card}});
+    const cardTiles=new CardTiles();
+    const render=(motionPreview:boolean,zoom:number,theme="sketch")=>{
+      const surface=new Surface(1280,850);
+      const view=new CanvasView(surface as unknown as HTMLCanvasElement,
+        {interactive:true,overviewDetail:true,cardTiles,motionPreview,background:"none"});
+      view.setDrawingTheme(theme);view.size(1280,850,motionPreview?.5:1);
+      view.draw(scene,{zoom,offset:{x:0,y:0}});
+      return {view,...surface};
+    };
+    const sharp=render(false,1.25),plain=render(false,1.25,"paper");
+    for(const {samples} of [sharp,plain])assert.deepEqual(samples.map(s=>s.text),["Saturated","Hydrocarbon","正文"]);
+    for(const run of sharp.samples){
+      assert.match(run.font,fontFamily?/SimHei/:/Segoe Print/);
+      assert.equal(run.limit,fontFamily?undefined:widths.get(run.text));
+    }
+    assert(plain.samples.every(s=>!s.font.includes("Segoe Print")&&s.limit===undefined));
+    const cold=render(true,.7);
+    assert.equal(cold.copies.length,1);
+    assert.deepEqual(cold.samples,sharp.samples);
+    cardTiles.clear();
+    assert(sharp.view.warmCard(scene[0],cardTiles));
+    const warmed=painted;
+    const warm=render(true,.7);
+    assert.equal(warm.copies.length,1);
+    assert.deepEqual(warm.samples,sharp.samples);
+    assert.equal(render(true,.24).copies[0],warm.copies[0]);
+    assert.equal(painted,warmed);
+    for(const zoom of [.7,.24])assert.deepEqual(render(true,zoom,"paper").samples,plain.samples);
+    cardTiles.clear();
+    const tiny=render(true,.24);
+    assert.equal(tiny.copies.length,1);
+    assert.deepEqual(tiny.samples,sharp.samples);
+  }
+});
 test("diamonds without an explicit stroke width retain round corners on a fresh canvas",()=>{
   const original=demo.objects["flow-decision"];assert(original.kind==="shape");
   const shape={...original,shape:"diamond" as const,strokeWidth:undefined};

@@ -12,6 +12,26 @@ type CleanFrame={canvas:HTMLCanvasElement;camera:Camera;ratio:number};
 type Paint=(context:CanvasRenderingContext2D)=>Scene;
 type Bitmap=(assetId:string,owner:string)=>CanvasImageSource|undefined;
 type Build={capture:Capture;scene:Scene;next:number};
+type EdgeTile={canvas:OffscreenCanvas;view:CanvasView};
+const edgeSize=1024;
+
+function drawRegion(view:CanvasView,scene:Scene,pose:Camera,bitmap:Bitmap,damage:Rect){
+  view.draw(scene,pose,[],undefined,bitmap,undefined,undefined,undefined,undefined,undefined,undefined,undefined,undefined,{damage});
+}
+
+// Keep path rasterization off the large display-sized surface. Render the
+// gutter too, so text and antialiasing crossing a tile seam are not clipped.
+function drawEdge(tile:EdgeTile,frame:Capture,scene:Scene,bitmap:Bitmap,pose:Camera,sx:number,sy:number,w:number,h:number){
+  const ctx=frame.canvas.getContext("2d")!,r=frame.ratio;
+  ctx.setTransform(1,0,0,1,0,0);
+  const pad=Math.ceil(8*r),side=edgeSize-2*pad;
+  for(let j=0;j<h;j+=side)for(let i=0;i<w;i+=side){
+    const width=Math.min(side,w-i),height=Math.min(side,h-j);
+    const local={zoom:pose.zoom,offset:{x:pose.offset.x+(pad-sx-i)/r,y:pose.offset.y+(pad-sy-j)/r}};
+    drawRegion(tile.view,scene,local,bitmap,{min:{x:0,y:0},max:{x:(width+2*pad)/r,y:(height+2*pad)/r}});
+    ctx.drawImage(tile.canvas,pad,pad,width,height,sx+i,sy+j,width,height);
+  }
+}
 
 // The pan surface is a rolling buffer. Its logical top left can be anywhere
 // in the texture. Split at the two wrap points, never resampling a pixel.
@@ -79,6 +99,7 @@ export class CameraRaster{
   readonly cards?:CardTiles;
   private captures:Capture[]=[];
   private panFrame?:Capture;
+  private edgeTile?:EdgeTile;
   private pending?:Build;
   private background:CanvasBackground="dots";
   private drawingTheme="paper";
@@ -110,6 +131,10 @@ export class CameraRaster{
 
   // Moving an object invalidates its placement but not immutable text layouts.
   clearPositions(keepCurrent=false){
+    if(this.edgeTile){
+      this.edgeTile.canvas.width=this.edgeTile.canvas.height=0;
+      this.edgeTile=undefined;
+    }
     if(this.panFrame){
       this.panFrame.canvas.width=this.panFrame.canvas.height=0;
       this.panFrame=undefined;
@@ -186,7 +211,7 @@ export class CameraRaster{
     const pose={zoom:camera.zoom,offset:extend?
       {x:source.camera.offset.x+sx/ratio,y:source.camera.offset.y+sy/ratio}:
       {x:camera.offset.x+mx/ratio,y:camera.offset.y+my/ratio}};
-    const frame:Capture={canvas,view,camera:pose,width:width/ratio,height:height/ratio,ratio,theme,sections:[]};
+    const frame:Capture={canvas,view,camera:pose,width:width/ratio,height:height/ratio,ratio,theme,sections:[],wrap:{x:0,y:0}};
     if(extend){
       this.work="extend";
       if(previous){
@@ -227,12 +252,32 @@ export class CameraRaster{
   private paintRegion(frame:Capture,scene:Scene,area:Rect,bitmap:Bitmap){
     const {view,camera,ratio:r}=frame;
     const x=Math.round(area.min.x*r),y=Math.round(area.min.y*r);
+    const tile=this.edgeSurface(frame,scene);
     blocks(frame,x,y,Math.round(area.max.x*r)-x,Math.round(area.max.y*r)-y,(sx,sy,w,h,dx,dy)=>{
       const pose=frame.wrap?{zoom:camera.zoom,offset:{
         x:camera.offset.x+(sx-x-dx)/r,y:camera.offset.y+(sy-y-dy)/r}}:camera;
+      if(tile)return drawEdge(tile,frame,scene,bitmap,pose,sx,sy,w,h);
       const damage={min:{x:sx/r,y:sy/r},max:{x:(sx+w)/r,y:(sy+h)/r}};
-      view.draw(scene,pose,[],undefined,bitmap,undefined,undefined,undefined,undefined,undefined,undefined,undefined,undefined,{damage});
+      drawRegion(view,scene,pose,bitmap,damage);
     });
+  }
+
+  // Only native pan buffers wrap. On smaller surfaces the extra transfer
+  // costs more. Transparent cards can sample a backdrop outside the tile.
+  private edgeSurface(frame:Capture,scene:Scene){
+    if(!frame.wrap||frame.canvas.width*frame.canvas.height<8_000_000||frame.ratio>8)return;
+    if(scene.some(g=>g.items.some(i=>i.kind==="box"&&(frame.theme==="dark"?i.darkFill??i.fill:i.fill)==="transparent")))return;
+    if(!this.edgeTile){
+      const canvas=new OffscreenCanvas(edgeSize,edgeSize);
+      if(!canvas.getContext("2d"))return;
+      const view=new CanvasView(canvas,{interactive:true,overviewDetail:true,cardPlaceholders:true,
+        deferSectionTitles:true,background:this.background,fileFrame:this.fileFrame,cardTiles:this.cards});
+      this.edgeTile={canvas,view};
+    }
+    const {view,canvas}=this.edgeTile;
+    view.sizePixels(canvas.width,canvas.height,frame.ratio);
+    view.setTheme(frame.theme);view.setDrawingTheme(this.drawingTheme);
+    return this.edgeTile;
   }
 
   // Use backing pixels throughout. CSS widths rounded up at allocation can

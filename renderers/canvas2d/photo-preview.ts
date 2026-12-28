@@ -15,9 +15,23 @@ function discard(photo:Photo){
 /** One budget per resident image cache, shared by all its motion layers. */
 export class PhotoPreviews{
   pixels=0;
-  track(source:Poster){
-    if(source.width*source.height>=160_000&&("close" in source||"getContext" in source))
-      photos.set(source,{pool:this,image:source});
+  quarter(w:number,h:number){
+    const width=Math.floor(w/4),height=Math.floor(h/4);
+    if(w*h>=160_000&&width>0&&height>0&&width<=2048&&height<=2048&&this.pixels+width*height<=MAX_PIXELS)
+      return {width,height};
+  }
+  track(source:Poster,preview?:ImageBitmap){
+    if(source.width*source.height>=160_000&&("close" in source||"getContext" in source)&&!photos.has(source)){
+      const photo:Photo={pool:this,image:source};
+      photos.set(source,photo);
+      // Other photos may have warmed while the worker was decoding this one.
+      const size=preview&&this.quarter(source.width,source.height);
+      if(preview&&size&&size.width===preview.width&&size.height===preview.height){
+        photo.canvas=preview;this.pixels+=preview.width*preview.height;
+        return;
+      }
+    }
+    preview?.close();
   }
   release(source:Poster){
     const photo=photos.get(source);
@@ -38,10 +52,10 @@ export class PhotoPass{
   }
   get(source:CanvasImageSource,w:number,h:number,warming=false){
     const photo=photos.get(source);
-    if(!photo||typeof OffscreenCanvas==="undefined"||!(w>0&&h>0))return source;
+    if(!photo||!(w>0&&h>0))return source;
     const old=photo.canvas;
     if(old&&old.width>=w&&old.height>=h)return old;
-    if(!this.remaining)return source;
+    if(!this.remaining||typeof OffscreenCanvas==="undefined")return source;
     const {image}=photo;
     const divisor=Math.ceil(w)*8<=image.width&&Math.ceil(h)*8<=image.height?8:4;
     const width=Math.floor(image.width/divisor),height=Math.floor(image.height/divisor);
