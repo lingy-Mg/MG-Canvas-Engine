@@ -2,6 +2,7 @@ import {test} from "node:test";
 import assert from "node:assert/strict";
 import {SmoothZoom} from "../app/smooth-zoom.ts";
 import {CameraResolution} from "../app/camera-resolution.ts";
+import {dragDamage} from "../app/drag-damage.ts";
 import {screenToWorld,zoomAt,ZOOM,type Camera} from "../core/geometry.ts";
 import type {BoardObject,BoardDocument} from "../core/document.ts";
 import {CameraRaster,rasterRatio} from "../renderers/canvas2d/camera-raster.ts";
@@ -143,6 +144,13 @@ test("zoom reuses clean pixels and previous levels, but never pans into an uncap
     for(const zoom of [8,16,2,.25,.05])render(zoomAt(origin,center,zoom));
     assert.equal(surfaces.length,3);
     assert(surfaces.reduce((sum,s)=>sum+s.width*s.height,0)<12_030_000);
+    // A final small step to the zoom floor must not evict the detailed
+    // level. The three captures still cover the entire reverse sweep.
+    raster.clear();
+    for(const z of [.48,.22,.105,.05])render(zoomAt(origin,center,z));
+    const before=queries;
+    for(const z of [.08,.14,.24,.4,.62])assert.equal(render(zoomAt(origin,center,z)),"reuse");
+    assert.equal(queries,before);
     raster.setBackground("grid");
     assert(surfaces.every(s=>!s.width&&!s.height));
     const levels=[.05,.085,.145,.247,.42];
@@ -216,6 +224,31 @@ function board(items:BoardObject[]):BoardDocument{
 const ink={kind:"ink",id:"ink",at:{x:0,y:0},baseWidth:4,color:"#123456",brushVersion:1,samples:[[0,0,.5],[20,20,.8]]} as const;
 const image={kind:"image",id:"photo",assetId:"img",at:{x:10,y:3},width:100,height:60,rotation:0} as const;
 const file={kind:"attachment",id:"data",assetId:"data",name:"data.csv",at:{x:40,y:10},width:290,height:160,rotation:0} as const;
+test("drag damage includes both poses of joining and departing neighbours and snaps outwards to backing pixels",()=>{
+  const a=box("a",200,100),b=box("b",800,200);
+  const projector=new SceneProjection(board([a,b]));
+  const first=projector.overlay({objects:new Map([[a.id,box("a",420,180)]])});
+  const next=projector.overlay({objects:new Map([[b.id,box("b",510,160)]])});
+  const camera={offset:{x:.1,y:.3},zoom:1};
+  const area=dragDamage(projector,first,next,camera,3440,1440,1.25,"light");
+  assert(area);
+  assert(area.min.x<200&&area.min.y<100&&area.max.x>876&&area.max.y>243);
+  for(const v of [area.min.x,area.min.y,area.max.x,area.max.y])assert(Number.isInteger(v*1.25));
+  assert.deepEqual(dragDamage(projector,next,first,camera,3440,1440,1.25,"light"),area);
+  assert.equal(dragDamage(projector,first,next,camera,800,400,1.25,"light"),undefined);
+});
+test("partial drags repaint a whole overlapping transparent card, falling back for chains of overlaps",()=>{
+  const mover=box("m",100,100),front=box("front",170,90,380,300,"transparent");
+  const behind=box("second",510,210,280,420,"transparent");
+  const damage=(items:BoardObject[])=>{
+    const projector=new SceneProjection(board([mover,...items]));
+    const moved=projector.overlay({objects:new Map([[mover.id,box("m",115,120)]])});
+    return dragDamage(projector,new Map(),moved,{offset:{x:0,y:0},zoom:1},3440,1440,1,"light");
+  };
+  assert(damage([front])!.max.x>=550);
+  assert(damage([{...front,fill:"#112233"}])!.max.x<300);
+  assert.equal(damage([front,behind]),undefined);
+});
 test("mixed drags preserve static foreground order and cannot detach an anchored connector",()=>{
   const movers=[ink,image,file],under=box("lower",0,0),plan={movers,connectors:[]};
   const projection=new SceneProjection(board([under,...movers]));

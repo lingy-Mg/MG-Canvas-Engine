@@ -366,6 +366,57 @@ def check_card_zoom(page):
     expect(page.locator(UNDO)).to_be_disabled()
     print(json.dumps({"card_zoom_cached_frames": cached, "sharp_after_zoom": True}), flush=True)
 
+    # Large displays should stay on the same preview path when switching
+    # between pan and zoom. A narrow object drag should damage only its strip.
+    page.set_viewport_size({"width": 3440, "height": 1440})
+    page.wait_for_timeout(300)
+    board = page.locator("#canvas")
+    # Read through a separate canvas. Repeated readbacks from the editor
+    # itself can switch Chromium to software rendering in mid-test.
+    board.evaluate("""c => {
+      const read = new OffscreenCanvas(c.width, c.height).getContext('2d', {willReadFrequently:true});
+      const pixels = () => {
+        read.drawImage(c, 0, 0);
+        return read.getImageData(0, 0, c.width, c.height).data;
+      };
+      const sharp = pixels();
+      window.sharpFrame = () => {
+        const next = pixels();
+        if (next.length !== sharp.length) return false;
+        // GPU glyph antialiasing can round a few edge samples one level differently.
+        let changed = 0;
+        for (let i=0; i<sharp.length; i++) {
+          if (sharp[i] === next[i]) continue;
+          if (Math.abs(sharp[i]-next[i]) > 1 || ++changed > sharp.length*.0005) return false;
+        }
+        return true;
+      };
+    }""")
+    page.evaluate("window.paints=[]")
+    for gesture in ("pan", "zoom", "pan"):
+        page.evaluate(GESTURE, {"kind": gesture, "count": 24})
+    reused = page.evaluate("paints.filter(p => p.kind === 'bitmap').length")
+    assert reused >= 66, reused
+    page.wait_for_function("paints.at(-1)?.kind === 'full'", timeout=3000)
+    assert page.evaluate("sharpFrame()"), "pan/zoom did not restore the sharp frame"
+    bounds = board.bounding_box()
+    x, y = bounds["x"] + bounds["width"] / 2, bounds["y"] + bounds["height"] / 2
+    page.mouse.move(x, y)
+    page.mouse.down()
+    page.mouse.move(x + 10, y + 6)
+    page.evaluate("window.paints=[]")
+    page.mouse.move(x + 100, y + 40, steps=10)
+    page.mouse.move(x - 65, y - 35, steps=10)
+    partial = page.evaluate("paints.filter(p => p.kind === 'damage').length")
+    assert partial > 0, partial
+    page.keyboard.press("Escape")
+    page.mouse.up()
+    page.keyboard.press("Escape")
+    page.wait_for_timeout(250)
+    expect(page.locator(UNDO)).to_be_disabled()
+    assert page.evaluate("sharpFrame()"), "cancelled drag left stale pixels"
+    print(json.dumps({"wide_cached_frames": reused, "wide_drag_partial_frames": partial}), flush=True)
+
 
 def check_layer(page):
     # Leave the upper probe stationary. Move all 6145 lower objects beneath it.

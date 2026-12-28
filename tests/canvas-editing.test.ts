@@ -10,7 +10,7 @@ import {mindPalette} from "../scene/mindmap-palette.ts";
 import {connectorArrows} from "../scene/connector-arrows.ts";
 import {canvasStroke,canvasThemes,contrastRatio} from "../platform/theme.ts";
 import type {Scene} from "../scene/board.ts";
-import {CanvasView} from "../renderers/canvas2d/canvas.ts";
+import {CanvasView,CardTiles} from "../renderers/canvas2d/canvas.ts";
 import {paintConnector} from "../renderers/canvas2d/connector.ts";
 import {revealPrimitive} from "../renderers/canvas2d/reveal.ts";
 import {cardDisplayLayout,cardLayout,cardOffsetAt,cardPlaceholders,newCard,stickyRowTop} from "../features/card-content.ts";
@@ -76,6 +76,42 @@ test("a tall card submits only nearby rows, keeping visible lines, decorations a
   assert(visible.length>10&&visible.every(g=>texts.has(g.text)));
   assert(render({...card,rotation:Math.PI/2}).texts.has("row0"));
   assert(render({...card,content:{...card.content,underline:true}}).texts.has(" "));
+});
+test("dense Markdown reuses bounded motion pixels across zoom levels while sharp paints retain native glyphs",t=>{
+  const prior=Object.getOwnPropertyDescriptor(globalThis,"OffscreenCanvas");
+  const allocations:Tile[]=[];
+  let glyphs=0,copies=0;
+  const context=new Proxy({fillText:()=>glyphs++,drawImage:()=>copies++},{get:(obj,key)=>Reflect.get(obj,key)??(()=>{})});
+  class Tile{
+    width:number;height:number;
+    constructor(w:number,h:number){this.width=w;this.height=h;allocations.push(this);}
+    getContext(){return context;}
+  }
+  Object.defineProperty(globalThis,"OffscreenCanvas",{configurable:true,value:Tile});
+  t.after(()=>{
+    if(prior)Object.defineProperty(globalThis,"OffscreenCanvas",prior);
+    else Reflect.deleteProperty(globalThis,"OffscreenCanvas");
+  });
+  const card={...newCard("markdown",{x:0,y:0},"图文资料 ".repeat(180)),at:{x:20,y:10},width:420,height:1200};
+  const scene=buildScene({...demo,order:[card.id],objects:{[card.id]:card}});
+  const cardTiles=new CardTiles(),canvas={getContext:()=>context} as unknown as HTMLCanvasElement;
+  const render=(motionPreview:boolean,zoom:number)=>{
+    const view=new CanvasView(canvas,{overviewDetail:true,cardTiles,motionPreview,background:"none"});
+    view.size(1280,850,motionPreview?.5:1);
+    view.draw(scene,{zoom,offset:{x:0,y:0}});
+  };
+  render(false,.6);assert(glyphs>0);assert.equal(copies,0);
+  render(true,.65);
+  const count=glyphs;
+  assert.equal(allocations.length,1);assert.equal(allocations[0].width,252);
+  render(true,.7);assert.equal(glyphs,count);assert.equal(copies,2);
+  render(true,.1);assert.equal(copies,2);
+  render(false,.7);assert(glyphs>count);assert.equal(copies,2);
+  const layout=cardLayout(card);
+  const fail=()=>assert.fail("changed colour or geometry must not reuse the same pixels");
+  assert.equal(cardTiles.get(layout,"#ffaa00",420,1200,fail),undefined);
+  assert.equal(cardTiles.get({...layout},"#000",4000,4000,fail),undefined);
+  cardTiles.clear();assert.equal(allocations[0].width,0);
 });
 test("diamonds without an explicit stroke width retain round corners on a fresh canvas",()=>{
   const original=demo.objects["flow-decision"];assert(original.kind==="shape");

@@ -1,4 +1,4 @@
-import type {Point} from "../../core/geometry.ts";
+import type {Point,Rect} from "../../core/geometry.ts";
 import type {CanvasBackground} from "../../platform/theme.ts";
 import {canvasGrid,ISO_SLOPE} from "../../scene/canvas-grid.ts";
 
@@ -48,10 +48,33 @@ type Tile={cols:number;rows:number;path:Path2D};
 /** CSS-space geometry only. The four slots represent full, right, bottom and corner
  * tiles. Color, device ratio and fractional pan are applied when painting. */
 export class BackgroundPainter {
+  private dot?:{step:number;ratio:number;color:string;pattern:CanvasPattern};
   private step=0;
   private cross=false;
   private tiles:(Tile|undefined)[]=[];
   private readonly Path=typeof Path2D==="function"?Path2D:undefined;
+
+  // A bounded 5K motion surface can contain 80,000 subpixel circles.
+  // Repeat one antialiased mark, keeping the fractional world step in CSS
+  // coordinates. The native, settled pass still draws the original paths.
+  private repeatDots(ctx:CanvasRenderingContext2D,width:number,height:number,ratio:number,step:number,offset:Point,color:string){
+    if(typeof OffscreenCanvas==="undefined"||!ctx.createPattern)return false;
+    const side=Math.ceil(step*ratio)|1;
+    let dot=this.dot;
+    if(!dot||dot.step!==step||dot.ratio!==ratio||dot.color!==color){
+      const tile=new OffscreenCanvas(side,side),brush=tile.getContext("2d");
+      if(!brush)return false;
+      brush.fillStyle=color;brush.beginPath();
+      brush.arc(side/2,side/2,RADIUS*side/step,0,2*Math.PI);brush.fill();
+      const pattern=ctx.createPattern(tile,"repeat");
+      if(!pattern?.setTransform)return false;
+      this.dot=dot={step,ratio,color,pattern};
+    }
+    dot.pattern.setTransform({a:step/side,d:step/side,e:phase(offset.x,step)-step/2,f:phase(offset.y,step)-step/2});
+    ctx.fillStyle=dot.pattern;
+    ctx.fillRect(0,0,width,height);
+    return true;
+  }
 
   private tile(cols:number,rows:number,step:number){
     if(!this.Path)return;
@@ -62,16 +85,19 @@ export class BackgroundPainter {
     return path;
   }
 
-  /** The caller sets the CSS-to-device transform and resets it before drawing objects. */
+  /** The caller applies the CSS-to-device transform and any CSS-space damage clip. */
   draw(ctx:CanvasRenderingContext2D,width:number,height:number,ratio:number,zoom:number,offset:Point,
-    pattern:CanvasBackground,color:string){
+    pattern:CanvasBackground,color:string,damage?:Rect,preview=false){
+    if(damage&&(Math.max(0,damage.min.x)>=Math.min(width,damage.max.x)||
+      Math.max(0,damage.min.y)>=Math.min(height,damage.max.y)))return;
     const grid=canvasGrid(pattern,zoom);
     if(!grid||pattern==="none")return;
     const step=grid.step*zoom;
     if(!Number.isFinite(step)||step<=0)return;
     if(pattern==="dots"){
+      if(preview&&ratio<.9&&width*height>15_000*step*step&&this.repeatDots(ctx,width,height,ratio,step,offset,color))return;
       ctx.fillStyle=color;
-      this.marks(ctx,width,height,ratio,step,offset,false);
+      this.marks(ctx,width,height,ratio,step,offset,false,damage);
       return;
     }
     // A wide, intersecting stroke can dominate a software-rendered high-DPI frame.
@@ -93,36 +119,44 @@ export class BackgroundPainter {
       ctx.lineJoin="miter";
       ctx.lineWidth=thickness;
       ctx.strokeStyle=color;
-      if(pattern==="cross")this.marks(ctx,width,height,ratio,step,offset,true);
+      if(pattern==="cross")this.marks(ctx,width,height,ratio,step,offset,true,damage);
       else strokeGrid(ctx,width,height,step,offset,pattern);
     }
     ctx.restore();
   }
 
-  private marks(ctx:CanvasRenderingContext2D,width:number,height:number,ratio:number,step:number,offset:Point,cross:boolean){
+  private marks(ctx:CanvasRenderingContext2D,width:number,height:number,ratio:number,step:number,offset:Point,cross:boolean,damage?:Rect){
     const pad=cross?3:0;
     if(step!==this.step||cross!==this.cross){this.step=step;this.cross=cross;this.tiles=[];}
     const left=phase(offset.x+pad,step)-pad,top=phase(offset.y+pad,step)-pad;
     width+=pad;height+=pad;
     if(left>=width||top>=height)return;
 
+    // Keep the full-frame tile origins and edge shapes, even on a fractional pan.
+    // Marks outside the clip can reach it by their radius plus one device pixel.
+    const reach=(cross?pad:RADIUS)+1/ratio;
+    const minX=damage?damage.min.x-reach:-Infinity,maxX=damage?damage.max.x+reach:Infinity;
+    const minY=damage?damage.min.y-reach:-Infinity,maxY=damage?damage.max.y+reach:Infinity;
+
     // Small grids (including high zoom) already fit in one inexpensive path.
     if(Math.ceil(width/step)*Math.ceil(height/step)<=SIDE*SIDE){
       ctx.beginPath();
       for(let x=left;x<width;x+=step)for(let y=top;y<height;y+=step){
-        mark(ctx,x,y,cross);
+        if(x>=minX&&x<=maxX&&y>=minY&&y<=maxY)mark(ctx,x,y,cross);
       }
       if(cross)ctx.stroke();else ctx.fill();
       return;
     }
 
     // Advance the actual visible centers, including at the last partially visible tile.
-    for(let x=left;x<width;){
+    for(let x=left;x<width&&x<=maxX;){
       const tileX=x;let cols=0;
       while(cols<SIDE&&x<width){cols++;x+=step;}
-      for(let y=top;y<height;){
+      if(x-step<minX)continue;
+      for(let y=top;y<height&&y<=maxY;){
         const tileY=y;let rows=0;
         while(rows<SIDE&&y<height){rows++;y+=step;}
+        if(y-step<minY)continue;
         const path=this.tile(cols,rows,step);
         ctx.setTransform(ratio,0,0,ratio,tileX*ratio,tileY*ratio);
         if(path){

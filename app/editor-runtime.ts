@@ -80,6 +80,7 @@ import type { ChangeSet } from "../core/history.ts";
 import type { BoardDocument,BoardObject,Connector,Id,ImageObject,MindMap,ShapeObject,TextObject } from "../core/document.ts";
 import {SmoothZoom} from "./smooth-zoom.ts";
 import {CameraResolution} from "./camera-resolution.ts";
+import {dragDamage} from "./drag-damage.ts";
 import {wheelZoomFactor} from "../session/navigation.ts";
 import {bindZoomWheel,isCanvasNavigation,wheelPreference,wheelIntent,webkitPinch,zoomLabel,zoomStep} from "./canvas-navigation.ts";
 import { boxBounds,boxIntersectsRect,clientToScreen,normalizeWheel,panBy,portWorld,PORT_IDS,rectBetween,screenToWorld,worldToScreen,ZOOM } from "../core/geometry.ts";
@@ -895,9 +896,9 @@ function presentScriptedFrame(frame:typeof scriptedFrame){
 let readRuntime:ReturnType<typeof import("./interaction-workbench.ts").openWorkbench>|undefined;
 let priorPaint:{camera:Camera;doc:BoardDocument;patch:ReadonlyMap<Id,DrawGroup>;visibility:number;selection:readonly Id[];
   topics:typeof editor.selectedTopics;selectionFrame?:Rect;
-  denseCards:boolean;
+  costlyView:boolean;
   snapshot?:{pixels:OffscreenCanvas;camera:Camera;assets:Set<Id>};
-  width:number;height:number;ratio:number;theme:WorkspaceTheme;assets:Set<Id>;drag?:Rect;canDamage:boolean;clean:boolean}|undefined;
+  width:number;height:number;ratio:number;theme:WorkspaceTheme;assets:Set<Id>;canDamage:boolean;clean:boolean}|undefined;
 let cameraSettle:ReturnType<typeof setTimeout>|undefined;
 let movingFiles=false;
 let sharpenNext=false;
@@ -2957,9 +2958,10 @@ function displayFrame(timestamp:number,firstFrame=false){
       if(box&&boxIntersectsRect(box,fileView))paintedImages.add(image);
       return cachedBitmap(image,owner);
     };
-    if(!stable||old.patch!==scenePatch)cameraRaster.clear();
+    if(!stable)cameraRaster.clear();
+    else if(old.patch!==scenePatch)cameraRaster.clearPositions();
     const traceScene=debug?performance.now():0;
-    let content:ReturnType<CameraRaster["paint"]>,damage:Rect|undefined,drag:Rect|undefined;
+    let content:ReturnType<CameraRaster["paint"]>,damage:Rect|undefined;
     const snapshot=stable&&!vault.hasAnimations&&!filesOnCanvas.hasFrames?old.snapshot:undefined;
     // Returning to the exact overview after a zoom burst also avoids a second
     // full-pressure ink pass. Allow only roundoff in the camera's CSS offsets.
@@ -2998,8 +3000,11 @@ function displayFrame(timestamp:number,firstFrame=false){
       }
     }
     if(movingIds&&!content){selectionCamera=undefined;updateScene();}
-    const cardZoom=old?.denseCards&&old.camera.zoom!==camera.zoom;
-    if(!content&&(large||movingFiles||cardZoom)&&moving&&canDamage&&!scenePatch.size&&resize?.kind!=="text"&&!editor.preview){
+    // On large displays, interleaving pan and zoom must not switch back to a
+    // full repaint of every visible image and glyph on each pan sample.
+    const wide=width*height*ratio*ratio>=3_500_000;
+    const cacheView=old?.costlyView&&(wide||old.camera.zoom!==camera.zoom);
+    if(!content&&(large||movingFiles||cacheView)&&moving&&canDamage&&!scenePatch.size&&resize?.kind!=="text"&&!editor.preview){
       // One high-resolution document can cost more to repaint than many simple shapes.
       // Bound the temporary moving surface on high-DPI displays. The settled frame uses full resolution.
       const movingRatio=movingFiles?Math.min(ratio,Math.sqrt(4_800_000/(width*height))):ratio;
@@ -3007,22 +3012,9 @@ function displayFrame(timestamp:number,firstFrame=false){
       content=cameraRaster.paint(camera,width,height,movingRatio,activeTheme,rasterGroups,cachedBitmap,animatingZoom,clean);
     }
     const traceCache=debug?performance.now():0;
-    if(!content&&large&&canDamage&&stable&&!cameraChanged&&old.canDamage&&old.selection===editor.selectedIds&&editor.draggingObjects&&editor.preview){
-      for(const id of scenePatch.keys()){
-        const next=scenePatch.get(id),before=projector.group(id);
-        if(next)drag=mergeBounds(drag,next.bounds);
-        if(!old.drag&&before)drag=mergeBounds(drag,before.bounds);
-      }
-      if(drag){
-        const total=old.drag?mergeBounds(drag,old.drag):drag;
-        const a=worldToScreen(total.min,camera),b=worldToScreen(total.max,camera);
-        const min={x:Math.max(0,Math.floor((a.x-52)*ratio)/ratio),y:Math.max(0,Math.floor((a.y-52)*ratio)/ratio)};
-        const max={x:Math.min(width,Math.ceil((b.x+52)*ratio)/ratio),y:Math.min(height,Math.ceil((b.y+52)*ratio)/ratio)};
-        if(max.x>min.x&&max.y>min.y&&(max.x-min.x)*(max.y-min.y)<width*height*.38){
-          damage={min,max};
-          for(const image of old.assets)paintedImages.add(image);
-        }
-      }
+    if(!content&&canDamage&&stable&&(large||wide&&old.costlyView)&&!cameraChanged&&old.canDamage&&old.selection===editor.selectedIds&&editor.draggingObjects&&editor.preview){
+      damage=dragDamage(projector,old.patch,scenePatch,camera,width,height,ratio,activeTheme);
+      if(damage)for(const image of old.assets)paintedImages.add(image);
     }
     // A timed image frame changes no geometry. Repaint its bounds with the original stacking order.
     const partialAnimation=frameDamage&&stable&&!cameraChanged&&!content&&!damage&&!motion.active&&!editor.busy;
@@ -3121,14 +3113,14 @@ function displayFrame(timestamp:number,firstFrame=false){
       debug?.meter.rendered(timestamp,frameRequest,debug.pace.expectedGap());
       return;
     }
-    // A few cards can rasterize hundreds of glyphs at a new scale every tick.
-    // Count only visible text and keep the hint across cached and partial paints.
-    const denseCards=!large&&(content||damage?!!old?.denseCards:view.paintedCardCharacters>=512);
-    priorPaint={camera,doc:editor.doc,patch:scenePatch,visibility:editor.visibilityRevision,selection:editor.selectedIds,denseCards,
+    // Base the decision on the last complete visible scene. Cached and partial
+    // paints see only a subset of the images and text in that scene.
+    const costlyView=!large&&(content||damage?!!old?.costlyView:view.paintedCardCharacters>=512||wide&&paintedImages.size>=8);
+    priorPaint={camera,doc:editor.doc,patch:scenePatch,visibility:editor.visibilityRevision,selection:editor.selectedIds,costlyView,
       topics:editor.selectedTopics,selectionFrame:editor.marquee||editor.preview||downstream.scope?undefined:frame,
       snapshot:objects?{pixels:objects,camera,assets:paintedImages}:moving||editor.preview?snapshot:whole,
-      width,height,ratio,theme:activeTheme,assets:paintedImages,drag,canDamage:!scaledPreview&&canDamage&&!content,
-      clean:!scaledPreview&&(large||denseCards)&&canDamage&&!content&&!damage&&!scenePatch.size&&!editor.preview&&!resize&&!selected.length&&
+      width,height,ratio,theme:activeTheme,assets:paintedImages,canDamage:!scaledPreview&&canDamage&&!content,
+      clean:!scaledPreview&&(large||costlyView)&&canDamage&&!content&&!damage&&!scenePatch.size&&!editor.preview&&!resize&&!selected.length&&
         !mindDecor?.selected&&!ink.preview&&!vault.hasAnimations&&!filesOnCanvas.hasFrames&&!visible.some(group=>group.section)};
     // A hidden WebView may not run rAF. Visibility changes also request a fresh paint.
     if(firstFrame){

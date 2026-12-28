@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import {test} from "node:test";
 import {BackgroundPainter} from "../renderers/canvas2d/background.ts";
 import {canvasGrid,gridTarget} from "../scene/canvas-grid.ts";
-import {worldToScreen} from "../core/geometry.ts";
+import {worldToScreen,type Rect} from "../core/geometry.ts";
 
 type Dot={x:number;y:number;r:number};
 class RecordingPath {
@@ -18,6 +18,7 @@ class Drawing extends RecordingPath {
   batchSizes:number[]=[];
   moves=0;
   centers:Dot[]=[];
+  segments:number[][]=[];
   matrix=[1,1,0,0];
   lineWidth=0;
   strokeWidths:number[]=[];
@@ -29,6 +30,8 @@ class Drawing extends RecordingPath {
   stroke(path?:RecordingPath){
     this.strokeWidths.push(this.matrix[0]*this.lineWidth);
     if(path)this.paths.push(path);
+    const [a,d,e,f]=this.matrix;
+    for(const [x,y,u,v] of (path??this).lines)this.segments.push([a*x+e,d*y+f,a*u+e,d*v+f]);
   }
   fill(path?:RecordingPath){
     this.batchSizes.push((path??this).dots.length);
@@ -44,9 +47,9 @@ function painter(cached:boolean){
     if(old)Object.defineProperty(globalThis,"Path2D",old);else Reflect.deleteProperty(globalThis,"Path2D");
   }
 }
-function paint(grid:BackgroundPainter,w:number,h:number,z:number,dpr:number,x=0,y=0,pattern:"dots"|"cross"="dots"){
+function paint(grid:BackgroundPainter,w:number,h:number,z:number,dpr:number,x=0,y=0,pattern:"dots"|"cross"="dots",damage?:Rect){
   const c=new Drawing();c.setTransform(dpr,0,0,dpr,0,0);
-  grid.draw(c as unknown as CanvasRenderingContext2D,w,h,dpr,z,{x,y},pattern,"#aaa");
+  grid.draw(c as unknown as CanvasRenderingContext2D,w,h,dpr,z,{x,y},pattern,"#aaa",damage);
   return c;
 }
 function expected(w:number,h:number,z:number,r:number,dx:number,dy:number){
@@ -88,6 +91,80 @@ test("a full-HD lattice reuses native tiles across frames, fractional pan and DP
   assert.equal(new Set(a.paths).size,4);assert.deepEqual([...new Set(a.paths)].map(p=>p.dots.length),[64,48,48,36]);
   for(const next of [paint(grid,1920,1080,.05,1),paint(grid,1920,1080,.05,2,.25,-17.5)])
     assert(next.paths.length===a.paths.length&&next.paths.every((p,i)=>p===a.paths[i]));
+});
+test("large preview lattices repeat a subpixel dot at the world phase and still use paths when settled",t=>{
+  const prior=Object.getOwnPropertyDescriptor(globalThis,"OffscreenCanvas");
+  const arcs:number[][]=[],matrices:DOMMatrix2DInit[]=[];
+  class Tile{
+    getContext(){return {beginPath(){},arc:(...values:number[])=>arcs.push(values),fill(){}};}
+  }
+  Object.defineProperty(globalThis,"OffscreenCanvas",{configurable:true,value:Tile});
+  t.after(()=>{
+    if(prior)Object.defineProperty(globalThis,"OffscreenCanvas",prior);
+    else Reflect.deleteProperty(globalThis,"OffscreenCanvas");
+  });
+  const grid=painter(true),ctx=Object.assign(new Drawing(),{
+    createPattern:()=>({setTransform:(m:DOMMatrix2DInit)=>matrices.push(m)}),fillRect(){}
+  });
+  const step=17.6,ratio=.38;
+  const draw=(x:number,y:number,preview:boolean)=>grid.draw(ctx as unknown as CanvasRenderingContext2D,
+    5200,2800,ratio,.05,{x,y},"dots","#abc",undefined,preview);
+  for(const [x,y] of [[1.25,-.25],[-33.5,93]]){
+    draw(x,y,true);
+    const {a,d,e,f}=matrices.at(-1)!;
+    const [cx,cy,r]=arcs[0];
+    assert(Math.abs(cx*2*a!-step)<1e-8&&Math.abs(cy*2*d!-step)<1e-8);
+    assert(Math.abs(r*a!-.85)<1e-8);
+    assert(Math.abs(e!+cx*a!-((x%step+step)%step))<1e-8);
+    assert(Math.abs(f!+cy*d!-((y%step+step)%step))<1e-8);
+  }
+  assert.equal(arcs.length,1);assert.equal(ctx.paths.length,0);
+  draw(1.25,-.25,false);
+  assert(ctx.paths.length>0);assert.equal(matrices.length,2);
+});
+test("damage submits nearby dot and cross tiles with the same device geometry as a full frame",()=>{
+  for(const cached of [true,false])for(const pattern of ["dots","cross"] as const){
+    const grid=painter(cached);
+    for(const [w,h,z,dpr,dx,dy] of [[3840,2160,1,1.25,10.375,-7.25],[831,590,.64,2,2**40+.125,-(2**40)-.875]]){
+      const render=(damage?:Rect)=>paint(grid,w,h,z,dpr,dx,dy,pattern,damage);
+      const full=render(),step=canvasGrid(pattern,z)!.step*z;
+      const pad=pattern==="cross"?3:0;
+      const last=(v:number)=>(((v+pad)%step)+step)%step-pad+7*step;
+      const x=last(dx),y=last(dy);
+      for(const damage of [
+        // Marks on both sides of a tile seam reach into the clip from outside.
+        {min:{x:x+.25,y:y-1},max:{x:x+step-.25,y:y+1}},
+        {min:{x:x-1,y:y+.25},max:{x:x+1,y:y+step-.25}},
+        {min:{x:0,y:0},max:{x:30,y:30}},
+        {min:{x:w-30,y:h-30},max:{x:w+3,y:h+2}},
+      ]){
+        const part=render(damage),{min,max}=damage;
+        const overlaps=(x:number,y:number,u:number,v:number,r:number)=>
+          u+r>=min.x*dpr&&v+r>=min.y*dpr&&x-r<=max.x*dpr&&y-r<=max.y*dpr;
+        const visible=(c:Drawing)=>pattern==="dots"?c.centers.filter(({x,y,r})=>overlaps(x,y,x,y,r)):
+          c.segments.filter(([x,y,u,v])=>overlaps(x,y,u,v,.5));
+        const target=visible(full);
+        assert(target.length>0);
+        assert.deepEqual(visible(part),target);
+        assert(part.batchSizes.length+part.strokeWidths.length<=4);
+        if(cached)assert(part.paths.length>0&&part.paths.every(p=>full.paths.includes(p)));
+      }
+    }
+  }
+});
+test("sparse damage retains clipped marks at the viewport edge and skips empty rectangles",()=>{
+  for(const pattern of ["dots","cross"] as const){
+    const grid=painter(true);
+    const render=(damage:Rect)=>paint(grid,900,500,16,2,pattern==="cross"?-2:.5,4,pattern,damage);
+    const edge=render({min:{x:0,y:0},max:{x:1,y:8}});
+    assert.equal(edge.paths.length,0);
+    if(pattern==="dots")assert.deepEqual(edge.centers,[{x:1,y:8,r:1.7}]);
+    else assert.deepEqual(edge.segments,[[-10,8,2,8],[-4,2,-4,14]]);
+    for(const damage of [{min:{x:1,y:0},max:{x:1,y:40}},{min:{x:900,y:5},max:{x:920,y:40}}]){
+      const empty=render(damage);
+      assert.equal(empty.batchSizes.length+empty.strokeWidths.length,0);
+    }
+  }
 });
 test("the full tile survives resizes, edge and corner slots are replaced, and a new spacing clears all four",()=>{
   const grid=painter(true);

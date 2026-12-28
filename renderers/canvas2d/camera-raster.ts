@@ -3,7 +3,7 @@ import type {Camera,Rect} from "../../core/geometry.ts";
 import type {CanvasBackground,WorkspaceTheme} from "../../platform/theme.ts";
 import type {Scene} from "../../scene/board.ts";
 import {compactSection} from "../../scene/section-layout.ts";
-import {CanvasView} from "./canvas.ts";
+import {CanvasView,CardTiles} from "./canvas.ts";
 import type {FileFrameLookup} from "./file-frame.ts";
 
 type Capture={canvas:OffscreenCanvas;view:CanvasView;camera:Camera;width:number;height:number;ratio:number;theme:WorkspaceTheme;sections:Scene;viewportOnly?:boolean;
@@ -41,9 +41,10 @@ export function sharpObjects(scene:Scene,camera:Camera,width:number,height:numbe
   return {canvas,step:(deadline:number)=>advance(build,bitmap,deadline)};
 }
 
+const minScale=.74;
 function crop(source:Camera,camera:Camera,w:number,h:number,width:number,height:number,maxScale:number){
   const scale=camera.zoom/source.zoom;
-  if(scale<.74||scale>maxScale)return;
+  if(scale<minScale||scale>maxScale)return;
   const x=source.offset.x-camera.offset.x/scale,y=source.offset.y-camera.offset.y/scale;
   // Reversing a wheel burst can return a few ulps beyond the original edge.
   const epsilon=1e-7;
@@ -58,6 +59,7 @@ export function rasterRatio(width:number,height:number,ratio:number,limit=6_000_
 
 /** Reproject a bounded, overscanned content bitmap while live overlays use current geometry. */
 export class CameraRaster{
+  private readonly cards?:CardTiles;
   private captures:Capture[]=[];
   private pending?:Build;
   private background:CanvasBackground="dots";
@@ -66,7 +68,10 @@ export class CameraRaster{
   queriedGroups=0;
   private readonly mode:"camera"|"stationary"|"translation"|"foreground";
   private readonly fileFrame?:FileFrameLookup;
-  constructor(mode:CameraRaster["mode"]="camera",fileFrame?:FileFrameLookup){this.mode=mode;this.fileFrame=fileFrame;}
+  constructor(mode:CameraRaster["mode"]="camera",fileFrame?:FileFrameLookup){
+    this.mode=mode;this.fileFrame=fileFrame;
+    if(mode==="camera")this.cards=new CardTiles();
+  }
 
   setBackground(pattern:CanvasBackground){
     if(this.background===pattern)return;
@@ -81,6 +86,12 @@ export class CameraRaster{
   }
 
   clear(){
+    this.cards?.clear();
+    this.clearPositions();
+  }
+
+  // Moving an object invalidates its placement but not immutable text layouts.
+  clearPositions(){
     if(this.pending){this.captures.push(this.pending.capture);this.pending=undefined;}
     for(const {canvas} of this.captures){canvas.width=0;canvas.height=0;}
     this.captures.length=0;
@@ -136,11 +147,19 @@ export class CameraRaster{
     // Denser captures allow a wider reuse interval during motion.
     const maxScale=animatingZoom||this.mode==="camera"&&this.captures.length===capacity?
       3.25:Math.max(1.6,Math.min(2.25,ratio*1.5));
+    let match:Capture|undefined,region:ReturnType<typeof crop>;
     for(const content of this.captures){
-      const region=crop(content.camera,camera,w,h,content.viewportOnly?w:width,content.viewportOnly?h:height,maxScale);
-      if(!region)continue;
-      const {x,y,scale}=region;
-      if(scale!==1&&content.sections.some(group=>compactSection(group,camera.zoom)!==compactSection(group,content.camera.zoom)))continue;
+      if(match&&match.camera.zoom>=content.camera.zoom)continue;
+      const area=crop(content.camera,camera,w,h,content.viewportOnly?w:width,content.viewportOnly?h:height,maxScale);
+      if(!area)continue;
+      if(area.scale!==1&&content.sections.some(group=>compactSection(group,camera.zoom)!==compactSection(group,content.camera.zoom)))continue;
+      match=content;region=area;
+      // On reversal prefer a ready, more legible level to magnifying a
+      // distant overview that may have omitted small text entirely.
+      if(area.scale<=1.5)break;
+    }
+    if(match&&region){
+      const content=match,{x,y,scale}=region;
       if(content!==current){
         this.captures.splice(this.captures.indexOf(content),1);
         this.captures.unshift(content);
@@ -183,11 +202,22 @@ export class CameraRaster{
         return fallback;
       }
     }
-    const spare=pending?.capture??(this.captures.length===capacity?this.captures.pop():undefined);
+    const zoomOut=previous&&camera.zoom<previous.camera.zoom&&camera.zoom>ZOOM.min;
+    const nextZoom=zoomOut?Math.max(ZOOM.min,camera.zoom*(animatingZoom ? .5 : .68)):camera.zoom;
+    let spare=pending?.capture;
+    if(!spare&&this.captures.length===capacity){
+      // Near the zoom floor the new capture covers the previous overview
+      // and can reach the next level on reversal. Keep the detailed end of
+      // the sweep instead of evicting and rebuilding both ends in turn.
+      const reach=nextZoom*maxScale;
+      const replaceOverview=this.mode==="camera"&&camera.zoom<previous.camera.zoom&&previous.camera.zoom<=reach&&
+        this.captures.some(c=>!c.viewportOnly&&c.camera.zoom>previous.camera.zoom&&c.camera.zoom*minScale<=reach);
+      spare=replaceOverview?this.captures.shift():this.captures.pop();
+    }
     const canvas=spare?.canvas??new OffscreenCanvas(1,1);
     const transparent=this.mode==="translation"||this.mode==="foreground";
     const view=spare?.view??new CanvasView(canvas,{interactive:true,overviewDetail:true,motionPreview:true,cardPlaceholders:true,deferSectionTitles:true,
-      background:this.background,transparentBackground:transparent,fileFrame:this.fileFrame});
+      background:this.background,transparentBackground:transparent,fileFrame:this.fileFrame,cardTiles:this.cards});
     if(!spare)view.setDrawingTheme(this.drawingTheme);
     // An inward zoom can start from the last sharp, undecorated viewport.
     // Snapshot it once, then crop the original on every tick to avoid cumulative blur.
@@ -237,9 +267,9 @@ export class CameraRaster{
       // When zooming out, reserve more world space for subsequent ticks instead
       // of rebuilding at every edge. Keep the current CSS viewport centered.
       const full={min:{x:0,y:0},max:{x:width,y:height}};
-      if(previous&&camera.zoom<previous.camera.zoom&&camera.zoom>ZOOM.min){
-        const zoom=Math.max(ZOOM.min,camera.zoom*(animatingZoom ? .5 : .68)),k=zoom/camera.zoom;
-        pose={zoom,offset:{x:width/2+(camera.offset.x-w/2)*k,y:height/2+(camera.offset.y-h/2)*k}};
+      if(zoomOut){
+        const k=nextZoom/camera.zoom;
+        pose={zoom:nextZoom,offset:{x:width/2+(camera.offset.x-w/2)*k,y:height/2+(camera.offset.y-h/2)*k}};
       }
       let scene=this.groups(query,pose,full);
       sections=scene.filter(group=>group.section);

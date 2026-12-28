@@ -38,13 +38,40 @@ import type { MindDecor } from "../../features/mindmap-input.ts";
 import type { FlowDecor } from "../../features/flow-input.ts";
 import type { DrawGroup, MarqueeRule, Primitive, Scene } from "../../scene/board.ts";
 import {compactSection} from "../../scene/section-layout.ts";
-import {type CardHints,cardDisplayLayout,cardInk,cardPlaceholderInk} from "../../features/card-content.ts";
+import {type CardHints,type CardLayout,cardDisplayLayout,cardInk,cardPlaceholderInk} from "../../features/card-content.ts";
 declare const __PAINT_ONLY__:boolean;
 import type {Formula,MathShape} from "../../platform/formulas.ts";
 import type {CellAddress} from "../../features/table.ts";
 
 const readableText=5;
 const smallImage=24;
+const sharpCardScale=new WeakMap<CardLayout,number>();
+type CardTile={canvas:OffscreenCanvas;ink:string;scale:number;width:number;height:number};
+/** Only motion previews use these pixels. The sharp view still paints native
+ * glyphs, and supplies a scale whose fonts are already warm in the browser. */
+export class CardTiles{
+  private tiles=new Map<CardLayout,CardTile>();
+  private pixels=0;
+  clear(){
+    for(const {canvas} of this.tiles.values())canvas.width=0;
+    this.tiles.clear();this.pixels=0;
+  }
+  get(layout:CardLayout,ink:string,w:number,h:number,draw:(c:CanvasRenderingContext2D)=>void){
+    const old=this.tiles.get(layout);
+    if(old)return old.ink===ink&&old.width===w&&old.height===h?old:undefined;
+    const scale=sharpCardScale.get(layout)??.75;
+    const width=Math.ceil(w*scale),height=Math.ceil(h*scale);
+    if(width>2048||height>2048||this.tiles.size>=16||this.pixels+width*height>2_000_000)return;
+    const canvas=new OffscreenCanvas(width,height),ctx=canvas.getContext("2d") as unknown as CanvasRenderingContext2D|null;
+    if(!ctx)return;
+    ctx.scale(scale,scale);ctx.fillStyle=ink;
+    draw(ctx);
+    this.pixels+=width*height;
+    const tile={canvas,ink,scale,width:w,height:h};
+    this.tiles.set(layout,tile);
+    return tile;
+  }
+}
 const formulaPaths=new WeakMap<MathShape,Path2D>();
 function drawFormula(c:CanvasRenderingContext2D,f:Formula,x:number,baseline:number,width:number){
   c.save();c.translate(x,baseline);c.scale(width/f.width,width/f.width);
@@ -165,6 +192,7 @@ export class CanvasView {
   private detailScale=Infinity;
   private inkStep=0;
   private readonly motionPreview:boolean;
+  private readonly cardTiles?:CardTiles;
   private readonly cacheOverviewPaths=typeof Path2D!=="undefined"&&typeof Path2D.prototype.roundRect==="function";
   private overviewBoxPaths=new Map<string,Path2D>();
   private overviewBoxPath({shape,box,radius}:BoxPrimitive):Path2D|undefined{
@@ -213,8 +241,9 @@ export class CanvasView {
   private readonly contentClip?:Rect;
   private readonly solidBackground?:string;
   private readonly fileFrame?:FileFrameLookup;
-  constructor(canvas:HTMLCanvasElement|OffscreenCanvas,options:{interactive?:boolean;cardPlaceholders?:boolean|CardHints;overviewDetail?:boolean;motionPreview?:boolean;deferSectionTitles?:boolean;background?:CanvasBackground;transparentBackground?:boolean;solidBackground?:string;contentClip?:Rect;fileFrame?:FileFrameLookup}={}) {
+  constructor(canvas:HTMLCanvasElement|OffscreenCanvas,options:{interactive?:boolean;cardPlaceholders?:boolean|CardHints;overviewDetail?:boolean;motionPreview?:boolean;cardTiles?:CardTiles;deferSectionTitles?:boolean;background?:CanvasBackground;transparentBackground?:boolean;solidBackground?:string;contentClip?:Rect;fileFrame?:FileFrameLookup}={}) {
     this.motionPreview=Boolean(options.motionPreview);
+    if(this.motionPreview)this.cardTiles=options.cardTiles;
     this.fileFrame=options.fileFrame;
     const ctx=canvas.getContext("2d") as CanvasRenderingContext2D|null;
     if (!ctx) throw new Error("Canvas 2D unavailable");
@@ -283,7 +312,7 @@ export class CanvasView {
       else{
         c.fillStyle=bg;c.fillRect(area.min.x,area.min.y,width,height);
         const pattern=this.background==="dots"?paper?.dots??this.background:this.background;
-        this.backdrop.draw(c,w,h,r,z,o,pattern,paper?.grid??palette.grid);
+        this.backdrop.draw(c,w,h,r,z,o,pattern,paper?.grid??palette.grid,damage,this.motionPreview);
       }
       if(reuse?.objects){
         c.setTransform(1,0,0,1,0,0);
@@ -426,7 +455,7 @@ export class CanvasView {
         }
         const faded=item.topicAlpha!==undefined&&item.topicAlpha<1;
         if(faded){c.save();c.globalAlpha*=item.topicAlpha!;}
-        this.drawItem(effect&&effect.reveal<1?revealPrimitive(item,effect.reveal):item,group.id,readBitmap,backdrop,pen,group.drawing,colors);
+        this.drawItem(effect&&effect.reveal<1?revealPrimitive(item,effect.reveal):item,group.id,readBitmap,backdrop,pen,group.drawing,colors,transform?undefined:damage);
         if(editing?.nodeEditing&&group.id===editing.objectId&&item.kind==="box"&&item.topicId===editing.topicId){
           // Follow the real silhouette, including rotated shapes and moving mind-map topics.
           const b=item.box,scale=z*(transform?.scale??1);
@@ -686,7 +715,52 @@ export class CanvasView {
     if(xEnd!==x2){c.beginPath();traceBranchTaper(c,xEnd,x2,b.y,width,end);c.fill();}
     c.restore();
   }
-  private drawItem(item:PaintedItem,owner:string,bitmap?:BitmapLookup,backdrop?:string,pen?:CanvasPen,role?:DrawGroup["drawing"],colors?:DrawingPalette) {
+  private paintCard(c:CanvasRenderingContext2D,item:Extract<PaintedItem,{kind:"cardText"}>,layout:CardLayout,ink:string,top:number,bottom:number,pen?:CanvasPen,colors?:DrawingPalette){
+    const b=item.box;
+    for(const band of layout.bands){
+      c.save();
+      if(band.kind==="icon"){
+        c.translate(band.x,band.y);c.strokeStyle=ink;c.lineWidth=1.7;c.lineCap="round";
+        c.stroke(new Path2D(band.path));
+      }else if(band.kind==="leader"){
+        c.globalAlpha*=.25;c.setLineDash([1,5]);c.strokeStyle=ink;c.lineWidth=1;
+        c.beginPath();c.moveTo(band.x,band.y);c.lineTo(band.x+band.width,band.y);c.stroke();
+      }else if(band.kind==="code"){
+        c.globalAlpha*=.08;c.beginPath();
+        c.roundRect(band.x,band.y,band.width,band.height,Math.min(8,band.width/2,band.height/2));c.fill();
+      }else{
+        c.globalAlpha*=.42;c.fillRect(band.x,band.y,band.width,band.height);
+      }
+      c.restore();
+    }
+    c.textAlign="left";c.textBaseline="alphabetic";
+    if(item.mark){paintMark(c,item.mark);c.fillStyle=ink;}
+    const stack=lettering(pen?.style,b.content.fontFamily);
+    const syntaxInk=layout.hasJson&&!b.content.color&&!colors;
+    const darkPaper=syntaxInk&&contrastInk(ink)==="#000";
+    let previousFont:string|undefined;
+    for(const run of layout.glyphs){
+      if(run.size*this.detailScale<readableText)continue;
+      if(run.formula){drawFormula(c,run.formula,run.x,run.baseline,run.width);continue;}
+      const baseline=this.overviewDetail?Math.round(run.baseline):run.baseline;
+      // The layout owns advances, including whitespace. Skip only invisible
+      // ink, retaining a generous margin for ascenders and overhangs.
+      if(baseline+run.size*2<top||baseline-run.size*2>bottom)continue;
+      if(this.overviewDetail&&b.label&&!run.link&&!run.underline&&!run.strike&&/^[ \t]+$/.test(run.text))continue;
+      this.cardCharacters+=run.text.length;
+      const font=letteredFont(run.font,stack);
+      if(font!==previousFont){c.font=font;previousFont=font;}
+      if(b.content.kind==="calculator")c.fillStyle=colors?.ink??run.color??ink;
+      else if(syntaxInk)c.fillStyle=run.color?(darkPaper?darkJsonInk[run.color]:run.color):ink;
+      else if(item.bullet)c.fillStyle=run.marker&&run.text==="●"?item.bullet:ink;
+      if(font!==run.font)c.fillText(run.text,run.x,baseline,run.width);
+      else c.fillText(run.text,run.x,baseline);
+      const thickness=Math.max(1,run.size/16);
+      if(run.link||run.underline)c.fillRect(run.x,baseline+thickness,run.width,thickness);
+      if(run.strike)c.fillRect(run.x,baseline-run.size*.32,run.width,thickness);
+    }
+  }
+  private drawItem(item:PaintedItem,owner:string,bitmap?:BitmapLookup,backdrop?:string,pen?:CanvasPen,role?:DrawGroup["drawing"],colors?:DrawingPalette,damage?:Rect) {
     const c=this.ctx,palette=canvasThemes[this.theme];
     if(item.kind==="cardText"){
       const b=item.box,w=b.width,h=b.height;
@@ -705,54 +779,23 @@ export class CanvasView {
         const x=b.at.x*zoom+this.pixelOriginX/this.ratio,y=b.at.y*zoom+this.pixelOriginY/this.ratio;
         c.translate((Math.round(x)-x)/zoom,(Math.round(y)-y)/zoom);
         if(!b.rotation){
-          top=-Math.round(y)/zoom;
-          bottom=(this.height-Math.round(y))/zoom;
+          top=((damage?.min.y??0)-Math.round(y))/zoom;
+          bottom=((damage?.max.y??this.height)-Math.round(y))/zoom;
         }
       }
       c.translate(b.at.x+w/2,b.at.y+h/2);c.rotate(b.rotation);c.translate(-w/2,-h/2);
       c.beginPath();c.rect(0,0,w,h);c.clip();c.fillStyle=ink;
-      for(const band of layout.bands){
-        c.save();
-        if(band.kind==="icon"){
-          c.translate(band.x,band.y);c.strokeStyle=ink;c.lineWidth=1.7;c.lineCap="round";
-          c.stroke(new Path2D(band.path));
-        }else if(band.kind==="leader"){
-          c.globalAlpha*=.25;c.setLineDash([1,5]);c.strokeStyle=ink;c.lineWidth=1;
-          c.beginPath();c.moveTo(band.x,band.y);c.lineTo(band.x+band.width,band.y);c.stroke();
-        }else if(band.kind==="code"){
-          c.globalAlpha*=.08;c.beginPath();
-          c.roundRect(band.x,band.y,band.width,band.height,Math.min(8,band.width/2,band.height/2));c.fill();
-        }else{
-          c.globalAlpha*=.42;c.fillRect(band.x,band.y,band.width,band.height);
+      if(this.overviewDetail&&b.label.length>=512&&b.content.kind==="markdown"&&!colors&&!item.mark&&!item.bullet){
+        if(!this.motionPreview&&this.pixelsPerUnit>=.5)sharpCardScale.set(layout,Math.min(1,this.pixelsPerUnit));
+        if(this.cardTiles&&this.pixelsPerUnit<.75&&layout.glyphs.every(g=>g.size*this.detailScale>=readableText)){
+          const tile=this.cardTiles.get(layout,ink,w,h,ctx=>this.paintCard(ctx,item,layout,ink,-Infinity,Infinity));
+          if(tile){
+            c.drawImage(tile.canvas,0,0,tile.canvas.width/tile.scale,tile.canvas.height/tile.scale);
+            c.restore();return;
+          }
         }
-        c.restore();
       }
-      c.textAlign="left";c.textBaseline="alphabetic";
-      if(item.mark){paintMark(c,item.mark);c.fillStyle=ink;}
-      const stack=lettering(pen?.style,b.content.fontFamily);
-      const syntaxInk=layout.hasJson&&!b.content.color&&!colors;
-      const darkPaper=syntaxInk&&contrastInk(ink)==="#000";
-      let previousFont:string|undefined;
-      for(const run of layout.glyphs){
-        if(run.size*this.detailScale<readableText)continue;
-        if(run.formula){drawFormula(c,run.formula,run.x,run.baseline,run.width);continue;}
-        const baseline=this.overviewDetail?Math.round(run.baseline):run.baseline;
-        // The layout owns advances, including whitespace. Skip only invisible
-        // ink, retaining a generous margin for ascenders and overhangs.
-        if(baseline+run.size*2<top||baseline-run.size*2>bottom)continue;
-        if(this.overviewDetail&&b.label&&!run.link&&!run.underline&&!run.strike&&/^[ \t]+$/.test(run.text))continue;
-        this.cardCharacters+=run.text.length;
-        const font=letteredFont(run.font,stack);
-        if(font!==previousFont){c.font=font;previousFont=font;}
-        if(b.content.kind==="calculator")c.fillStyle=colors?.ink??run.color??ink;
-        else if(syntaxInk)c.fillStyle=run.color?(darkPaper?darkJsonInk[run.color]:run.color):ink;
-        else if(item.bullet)c.fillStyle=run.marker&&run.text==="●"?item.bullet:ink;
-        if(font!==run.font)c.fillText(run.text,run.x,baseline,run.width);
-        else c.fillText(run.text,run.x,baseline);
-        const thickness=Math.max(1,run.size/16);
-        if(run.link||run.underline)c.fillRect(run.x,baseline+thickness,run.width,thickness);
-        if(run.strike)c.fillRect(run.x,baseline-run.size*.32,run.width,thickness);
-      }
+      this.paintCard(c,item,layout,ink,top,bottom,pen,colors);
       c.restore();
     }else if(item.kind==="nodeLabel"){
       const hidden=item.fontSize*this.detailScale<readableText;

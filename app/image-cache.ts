@@ -114,7 +114,7 @@ async function decodeBitmap(bytes:Uint8Array,header:ImageHeader,{signal,exportRa
   }catch(error){releaseBitmap(image);throw error;}
   finally{URL.revokeObjectURL(url);}
 }
-type PendingDecode={id:Id;pixels:number;controller:AbortController};
+type PendingDecode={id:Id;pixels:number;controller:AbortController;notify:boolean};
 const area=(bitmap:Bitmap)=>bitmap.width*bitmap.height;
 
 export class ImageCache {
@@ -162,11 +162,18 @@ export class ImageCache {
   reset():void{
     this.retain(new Set());this.visible=new Set();this.scaler.close();
   }
-  cancelPending():void{this.loading?.controller.abort();this.scaler.close();}
+  cancelPending():void{
+    // Keep the decoder and its pixel reservation until it drains. A discarded
+    // result must not invalidate the camera raster during a cached gesture.
+    if(this.loading){this.loading.notify=false;this.loading.controller.abort();}
+    this.scaler.close();
+  }
   /** IDs come from bitmap lookups performed by this paint, including cache hits. */
   updateVisible(ids:ReadonlySet<Id>,vault:AssetVault):void{
     this.visible=ids;
     if(this.loading){
+      // The settled viewport may arrive before the cancelled decoder returns.
+      if(ids.size)this.loading.notify=true;
       if(!ids.has(this.loading.id))this.loading.controller.abort();
       return;
     }
@@ -179,7 +186,7 @@ export class ImageCache {
       const [w,h]=renderShape(meta.pixelWidth,meta.pixelHeight),pixels=w*h;
       if(pixels>available)continue;
       const payload=vault.get(id);if(!payload||!this.makeRoom(pixels))continue;
-      const job:PendingDecode={id,pixels,controller:new AbortController()};this.loading=job;
+      const job:PendingDecode={id,pixels,controller:new AbortController(),notify:true};this.loading=job;
       void this.decode(job,payload.bytes,{mime:meta.mime,width:meta.pixelWidth,height:meta.pixelHeight});
       return;
     }
@@ -198,7 +205,7 @@ export class ImageCache {
     }catch{if(!signal.aborted&&!this.images.has(job.id))this.failed.add(job.id);}
     finally{
       this.loading=undefined;
-      this.invalidate();
+      if(job.notify)this.invalidate();
       if(this.failed.has(job.id))this.onFailure?.();
     }
   }

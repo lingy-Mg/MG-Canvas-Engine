@@ -127,6 +127,31 @@ test("an import respects the active reservation and cannot evict visible residen
   cache.reset();
 });
 
+test("a decode cancelled by camera motion releases late pixels without waking the renderer",async t=>{
+  const {cache,ids,paint,requests,frames}=setup(t),id=ids[2];
+  paint([id]);await tick();
+  cache.cancelPending();cache.cancelPending();
+  const stale=handle();requests[0].resolve(stale.bitmap);await tick();
+  assert.equal(stale.closes(),1);assert(!cache.get(id));assert.equal(frames(),0);
+  paint([id]);cache.cancelPending();paint([]);await tick();
+  assert.equal(requests.length,1);assert.equal(frames(),0);
+  paint([id]);await tick();
+  const live=handle();requests[1].resolve(live.bitmap);await tick();
+  assert.equal(cache.get(id),live.bitmap);assert.equal(frames(),1);cache.reset();
+});
+
+test("a settled viewport wakes once if it requests images before cancellation finishes",async t=>{
+  const {cache,ids,paint,requests,frames,peak}=setup(t);
+  paint([ids[2]]);await tick();cache.cancelPending();
+  paint([ids[3]]);paint([ids[3]]);await tick();
+  assert.equal(requests.length,1);assert.equal(frames(),0);
+  requests[0].reject();await tick();assert.equal(frames(),1);
+  paint([ids[3]]);await tick();assert.equal(requests[1].tag,3);
+  const live=handle();requests[1].resolve(live.bitmap);await tick();
+  assert.equal(cache.get(ids[3]),live.bitmap);assert.equal(frames(),2);
+  assert.equal(peak(),1);cache.reset();
+});
+
 test("late successes and rejections cannot populate or blacklist a replacement with the same asset ID",async t=>{
   const {cache,vault,ids,paint,requests,peak}=setup(t),id=ids[20],other=cacheFixture(true);
   paint([id]);await tick();cache.reset();cache.updateVisible(new Set([id]),other.vault);await tick();assert.equal(requests.length,1);
