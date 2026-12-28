@@ -9,7 +9,7 @@ import {layoutOverrides,resetLayoutOptions} from "./mind-inspector-state.ts";
 
 export const mindLayoutLabels=localized(()=>({
   left:tr("向左"),balanced:tr("双向"),right:tr("向右"),tree:tr("树形图"),logic:tr("逻辑图"),
-  org:tr("组织结构图"),bracket:tr("括号图"),"tree-table":tr("树型表格"),grid:tr("网格"),
+  org:tr("组织结构图"),bracket:tr("括号图"),grid:tr("网格"),
   fishbone:tr("鱼骨图"),timeline:tr("时间轴"),
 } satisfies Record<SelectableMindLayout,string>));
 

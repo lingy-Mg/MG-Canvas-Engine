@@ -42,8 +42,8 @@ export function parseCell(link:CellLink,text:string){
 }
 export function mapping(get:Lookup,cell:Reference,task:Reference,field:MappedField,both=false,labels?:readonly string[]):CellLink{
   const original=readField(get,cell,"text");
-  if(original===undefined||cell.row===undefined&&!cell.columnId)throw new Error("请选择有效单元格");
-  if(task.row!==undefined||task.columnId||readField(get,task,field)===undefined)throw new Error("目标不支持该任务字段");
+  if(original===undefined||cell.row===undefined)throw new Error("请选择有效单元格");
+  if(task.row!==undefined||readField(get,task,field)===undefined)throw new Error("目标不支持该任务字段");
   if(labels&&(!labels.length||labels.length!==defaultLabels(field)?.length||new Set(labels).size!==labels.length||
     labels.some(label=>!label||label!==label.trim()||label.length>80)))throw new Error("请为每种状态提供不重复的名称");
   return {cell,task,field,original,...(both?{both:true}:{}),...(labels?{labels}:{})};

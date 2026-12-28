@@ -29,12 +29,12 @@ def check_picker(board):
     opener, menu = page.locator("#mind-create-layout"), page.locator("#mind-create-menu")
     visible_control(opener).click()
     choices = menu.locator("button")
-    expect(choices).to_have_count(11)
+    expect(choices).to_have_count(10)
     expect(menu.locator("[aria-pressed=true]")).to_be_focused()
     for choice in choices.all():
         visible_control(choice)
     layouts = choices.evaluate_all("buttons => buttons.map(b => b.id.slice('mind-create-'.length))")
-    assert "matrix" not in layouts
+    assert set(layouts) == {"left", "right", "balanced", "tree", "logic", "org", "bracket", "grid", "fishbone", "timeline"}
     return layouts
 
 
@@ -64,37 +64,20 @@ def place(board, layout, title, y=.55):
     board.frame()
 
 
-def empty_table(board, shot):
+def blank_map(board, shot):
     page = board.p
-    place(board, "tree-table", "交付清单")
+    place(board, "right", "交付清单")
     original, = board.objects().values()
-    assert original["layout"] == "tree-table" and len(original["topics"]) == 1
+    assert original["layout"] == "right" and len(original["topics"]) == 1
     root = original["rootId"]
-    assert not original["topics"][root].get("structureData", {}).get("columns")
-    add = visible_control(page.locator("#mind-add-column"))
-    shot("empty-tree-table")
-    add.click()
-    cell = page.locator(".table-cell-editor textarea")
-    expect(cell).to_be_focused()
-    visible_control(cell).fill("负责人")
-    cell.press("Tab")
-    expect(cell).to_have_value("")
-    visible_control(cell).fill("刘莎")
-    cell.press("Enter")
-    expect(board.canvas).to_be_focused()
-
-    def data():
-        return board.objects()[original["id"]]["topics"][root]["structureData"]
-
-    column, = data()["columns"]
-    assert column["title"] == "负责人" and data()["cells"][column["id"]] == "刘莎"
-    # Do not refocus the canvas here. Losing keyboard focus breaks the next
-    # undo even when the document has a perfectly valid history.
+    assert original["topics"][root]["text"] == "交付清单"
+    # The next shortcut must work without refocusing the canvas.
     page.keyboard.press("Control+z")
-    assert data()["columns"] == [column] and not data().get("cells")
+    assert not board.objects()
     page.keyboard.press("Control+y")
-    assert data()["cells"][column["id"]] == "刘莎"
-    shot("filled-tree-table")
+    assert board.objects() == {original["id"]: original}
+    board.frame()
+    shot("blank-map")
 
 
 def timeline(board, shot):
@@ -186,7 +169,7 @@ def verify(browser, assets, shots, width, height, lite=False):
         layouts = check_picker(board)
         shot("creation")
         cancel_picker(board)
-        empty_table(board, shot)
+        blank_map(board, shot)
         if lite:
             old = board.objects()
             place(board, "logic", "下一张脑图", .75)

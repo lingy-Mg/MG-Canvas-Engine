@@ -16,9 +16,9 @@
         {"id":"prep","parentId":"schedule","text":"本地部署","date":"2026-12-01","completed":true},
         {"id":"pilot","parentId":"schedule","text":"试点联调","date":"2026-12-04"},
         {"id":"launch","parentId":"schedule","text":"正式上线","date":"2026-12-10"},
-        {"id":"acceptance","parentId":"release-root","text":"验收分工","side":"right","branchStructure":{"layout":"tree-table"},"structureData":{"columns":[{"id":"owner","title":"责任方"},{"id":"proof","title":"验收凭据"}]}},
-        {"id":"qa-panel","parentId":"acceptance","text":"门禁面板","structureData":{"cells":{"owner":"设备组","proof":"实机开门记录"}}},
-        {"id":"qa-booking","parentId":"acceptance","text":"预约小程序","structureData":{"cells":{"owner":"应用组","proof":"审批回归记录"}}}
+        {"id":"acceptance","parentId":"release-root","text":"验收分工","side":"right","branchStructure":{"layout":"org"}},
+        {"id":"qa-panel","parentId":"acceptance","text":"门禁面板 · 设备组\n实机开门记录"},
+        {"id":"qa-booking","parentId":"acceptance","text":"预约小程序 · 应用组\n审批回归记录"}
       ]
     },
     {"id":"notify","kind":"shape","at":{"x":340,"y":60},"width":174,"label":"归档门禁验收结果"}

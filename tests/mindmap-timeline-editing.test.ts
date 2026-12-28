@@ -183,19 +183,22 @@ test("rollup uses staged and folded descendants, excludes sub-layout internals a
   editor.redo();assert.strictEqual(getMap(editor,"map"),after);
 });
 
-test("updating a timeline inside an inferred matrix row does not materialize or rename its enclosing matrix",()=>{
+test("updating a nested timeline preserves its enclosing grid and ignores stale drafts",()=>{
   const map:MindMap={...timeline({
-    root:topic("root",["column"]),column:topic("column",["phase"]),
+    root:topic("root",["group"]),group:topic("group",["phase"]),
     phase:topic("phase",["detail"],{branchStructure:{layout:"timeline"}}),detail:topic("detail"),
-  }),layout:"matrix"};
+  }),layout:"grid",structureOptions:{gridColumns:3}};
   const editor=new EditorSession(board(map),{zoom:1,offset:{x:0,y:0}}),before=editor.doc;
   const draft=timelineDraft(editor,ref("phase"))!;
   assert(finishSchedule(editor,draft,new Map([["detail",{date:"2027-02-12"}]]),[]));
-  assert.equal(getMap(editor,"map")!.topics.root.structureData,undefined);
+  assert.deepEqual(getMap(editor,"map")!.topics.root,map.topics.root);
   assert(!finishTimelineDraft(editor,draft,"2027-01-01",""));
   assert(finishTimelineDraft(editor,timelineDraft(editor,ref("phase"))!,"2027-02-10",""));
   const after=getMap(editor,"map")!;
-  assert.equal(after.topics.phase.structureData,undefined);
+  assert.equal(after.layout,"grid");
+  assert.deepEqual(after.structureOptions,map.structureOptions);
+  assert.deepEqual(after.topics.group,map.topics.group);
+  assert.deepEqual(after.topics.phase.branchStructure,map.topics.phase.branchStructure);
   assert.equal(after.topics.phase.date,"2027-02-10");
   assert.equal(after.topics.detail.date,"2027-02-12");
   editor.undo();editor.undo();assert.strictEqual(editor.doc,before);

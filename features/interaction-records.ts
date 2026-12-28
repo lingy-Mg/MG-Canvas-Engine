@@ -15,7 +15,7 @@ import {editTableAxis} from "./table.ts";
 
 export type LinkMode="both"|"read"|"import"|"export"|"push";
 export type RecordRequest={cell:Reference;task?:Reference;field:MappedField;labels?:readonly string[];
-  action:"bind"|"tasks"|"records"|"nodes"|"match"|"column"|"tree"|"unlink"|"restore"|"refresh";
+  action:"bind"|"tasks"|"records"|"nodes"|"match"|"column"|"unlink"|"restore"|"refresh";
   mode:LinkMode;matchBy?:string;mirrors?:boolean;rows?:readonly number[];keyCol?:number;end?:number;x?:number;y?:number;template?:Reference};
 const bad=(message:string):never=>{throw new Error(message);};
 export function planRecords(base:Lookup,available:(id:string)=>boolean,request:RecordRequest){
@@ -23,7 +23,8 @@ export function planRecords(base:Lookup,available:(id:string)=>boolean,request:R
   const staged=new Map<string,BoardObject>(),writes:Write[]=[],changes:CellLink[]=[],created:string[]=[];
   const get:Lookup=id=>staged.get(id)??base(id);
   const owner=base(cell.id)??bad("表格已移除");
-  const table=owner.kind==="table"?owner:undefined,pos=table&&address(table,cell);
+  if(owner.kind!=="table")throw new Error("请选择表格单元格");
+  const table=owner,pos=address(table,cell);
   const previous=owner.interaction?.links??[],links=new Map(previous.map(l=>[referenceKey(l.cell),l]));
   const both=mode==="both"||mode==="push",temporary=mode==="import"||mode==="export";
   let units=0,reads=0,reused=0,empty=0,changed=0;
@@ -57,20 +58,10 @@ export function planRecords(base:Lookup,available:(id:string)=>boolean,request:R
       if(action==="restore")writes.push({target:cell,field:"text",value:link.original??""});
     }
     changes.push(link);
-  }else if(action==="tree"){
-    if(owner.kind!=="mindmap"||!cell.treeRoot||!cell.columnId)throw new Error("请选择树型表格列");
-    const root=owner.topics[cell.treeRoot],pending=[...root.childIds];
-    for(let i=0;i<pending.length;i++){
-      if(pending.length>256)bad("子树超过 256 个主题");
-      const topicId=pending[i],topic=owner.topics[topicId];
-      pending.push(...topic.childIds);
-      if(!topic.childIds.length)bind({...cell,topicId},{id:owner.id,topicId},field);
-    }
-    reads=pending.length;
   }else if(action==="bind"){
     bind(cell,target??bad("请选择绑定目标"),field);
   }else{
-    if(!table||!pos)throw new Error("请指定普通表格的起始格");
+    if(!pos)throw new Error("请指定表格的起始格");
     const end=request.end??table.cells.length-1;
     const map=target?.topicId?base(target.id):undefined;
     if(target&&!available(target.id))bad("目标已锁定或隐藏");
@@ -179,7 +170,6 @@ export function recordRequest(name:import("./interaction-catalog.ts").Operation,
   switch(name){
     case "table.bind":return {...initial,action:"bind",task:a.handle(1).ref,field:linkField(a.str(2)),mode:mode(3)};
     case "table.unbind":return {...initial,action:a.size>1&&mode(1)==="both"?"restore":"unlink"};
-    case "tree.bind":return {...initial,action:"tree",field:linkField(a.str(1)),mode:mode(2)};
     case "table.generate":return {...initial,action:"nodes",template:a.handle(1).ref,x:a.coord(2),y:a.coord(3),end:end(4)};
     case "table.nodes":return {...initial,action:"nodes",x:a.coord(1),y:a.coord(2),end:end(3)};
     case "table.map":return {...initial,action:"column",keyCol:a.num(1)-1,field:linkField(a.str(2)),mode:mode(3),end:end(4)};

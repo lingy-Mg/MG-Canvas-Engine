@@ -23,7 +23,7 @@ const grouped=new Set(["group","follow","attach"]);
 const coordKeys=["x","y","anchorX","anchorY"] as const;
 const byId=(aliases:Interaction["aliases"],name:string)=>{
   const ref=aliases?.[name];
-  if(!ref||ref.lost||ref.topicId||ref.row!==undefined||ref.treeRoot||ref.columnId)
+  if(!ref||ref.lost||ref.topicId||ref.row!==undefined)
     return problem("挂点需要有效的完整对象引用 · "+name);
   return ref.id;
 };
@@ -163,7 +163,7 @@ function draft(doc:BoardDocument,op:Args,available:Available){
   const aliases={...c.aliases};
   function reference(key:string){
     for(const [name,r] of Object.entries(aliases))
-      if(r.id===key&&!r.lost&&!r.topicId&&r.row===undefined&&!r.treeRoot&&!r.columnId)return name;
+      if(r.id===key&&!r.lost&&!r.topicId&&r.row===undefined)return name;
     if(Object.keys(aliases).length>=32)
       return problem("每个应用最多有 32 个别名，无法再引用 "+key+"。请选择已有别名的成员，或先在脚本中移除未用的引用。");
     let n=1;

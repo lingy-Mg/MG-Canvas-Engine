@@ -86,7 +86,7 @@ export function scriptObjects(doc:BoardDocument):ScriptObjectIndex{
 /** Empty names restore the live title. Renaming does not alter displayed text. */
 export function renameScriptObject(doc:BoardDocument,ref:Reference,name:string):Transaction{
   const key=scriptKey(doc,ref);
-  if(!key||ref.row!==undefined||ref.columnId)throw new Error("请选择现有对象或脑图主题");
+  if(!key||ref.row!==undefined)throw new Error("请选择现有对象或脑图主题");
   name=name.trim();
   if(name&&!validScriptName(name))throw new Error("编程名称限 120 个字符，不能换行或使用保留的编号");
   return {label:"修改编程名称",patches:[{op:"setScriptName",key,name}]};

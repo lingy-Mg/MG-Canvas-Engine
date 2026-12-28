@@ -601,7 +601,7 @@ def check(page, preview, shots, quick_add_only=False):
     expect(page.locator("#status")).to_contain_text("已转换为脑图")
     assert outline(current(), current()["rootId"]) == outline(original, original["rootId"])
 
-    # Exercise all selectable layouts. Legacy matrix documents are display-only.
+    # Exercise all selectable layouts.
     layouts = json.loads(check_output(["node", "--input-type=module", "-e",
         "import {MIND_LAYOUTS} from './core/document.ts'; console.log(JSON.stringify(MIND_LAYOUTS));"], cwd=root))
     layout_project = deepcopy(data)
@@ -613,7 +613,6 @@ def check(page, preview, shots, quick_add_only=False):
         expect(panel.locator("#mind-panel-title")).to_have_text("脑图")
         expect(panel.locator('[name="mindSkin"]')).to_have_count(3)
         expect(panel.locator('[name="mindPalette"]')).to_have_count(4)
-        expect(panel.locator('[name="mindLayout"][value="matrix"]')).to_have_count(0)
         radio = page.locator(f'[name="mindLayout"][value="{variant}"]')
         show(layout, radio).check()
         expect(page.locator('[name="mindLayout"]')).to_have_count(len(layouts))

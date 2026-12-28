@@ -35,7 +35,7 @@ import {flowLabelCapacity,normalizeBreaks} from "../features/text-layout.ts";
 import {flowPictureLayout,pictureSize as topicPictureSize} from "../features/node-picture.ts";
 import { flowLabelAnchor } from "../features/flow.ts";
 import {connectorRoutes} from "../features/flow-ports.ts";
-import { layoutGroups,layoutIndex,layoutMap,previousTaskLayout,topicCornerRadius,topicFoldBadge,topicHorizontalPadding,topicTableSource,topicTextAlign,topicTier,topicUnderlined,TOPIC_CHECK_SPACE,TOPIC_IMAGE_GAP } from "../features/mindmap-layout.ts";
+import { layoutGroups,layoutIndex,layoutMap,previousTaskLayout,topicCornerRadius,topicFoldBadge,topicHorizontalPadding,topicTextAlign,topicTier,topicUnderlined,TOPIC_CHECK_SPACE,TOPIC_IMAGE_GAP } from "../features/mindmap-layout.ts";
 import type {LocalTopic} from "../features/mindmap-layout.ts";
 import type {MindLayoutGroup} from "../features/mindmap-mixed.ts";
 import {TIMELINE_TICK_FONT,timelineCaption} from "../features/mindmap-timeline.ts";
@@ -47,8 +47,6 @@ import {hitSummaryLayouts,layoutMindSummaries,type SummaryHit,type SummaryLayout
 import {summaryLanguage,summaryPrimitives} from "./mindmap-summary-paint.ts";
 import {mindBranches,mindBranchWidth} from "./mindmap-branches.ts";
 import type {UnderlineJunction} from "./mindmap-branches.ts";
-import {registerTreeTablePicks} from "./tree-table-picks.ts";
-import type {TreeTableLayout} from "../features/mindmap-tree-table.ts";
 import {registerTimelinePicks} from "./timeline-picks.ts";
 import type {TimelineTrack} from "./timeline-picks.ts";
 import {ganttLayout} from "./gantt-layout.ts";
@@ -136,7 +134,7 @@ export function flowLabelBox(shape:ShapeObject,asset?:ImageAsset):Box{
 }
 export function topicContentBoxes({topic,box,depth,side,fold,checkLabelWidth,timelineDateHeight=0}:LocalTopic,scale:number):{label:Box;picture?:Box}{
   const image=topic.image;
-  // Table cells and animated outlines can be taller or narrower than the measured image.
+  // Animated outlines can be taller or narrower than the measured image.
   if(image?.only){
     const fit=topicPictureSize(image,image,box.width/scale,box.height/scale);
     const w=fit.width*scale,h=fit.height*scale;
@@ -180,8 +178,7 @@ export function topicPaint(map:MindMap,topic:Topic,placement:LocalTopic|"left"|"
   const depth=row?.depth??(topic.id===map.rootId?0:1),style=topic.appearance;
   const slot=branchSlot(map,row);
   const layout=row?.scopeLayout??map.layout,underline=topicUnderlined(layout,depth,topic);
-  const plain=layout==="bracket"&&depth>=2||layout==="matrix"&&depth===2||
-    (layout==="tree"||layout==="logic")&&depth>=3;
+  const plain=layout==="bracket"&&depth>=2||(layout==="tree"||layout==="logic")&&depth>=3;
   const dark=topicColors(map.theme,"dark",slot,depth,underline||plain,style);
   const paint=workspace==="dark"?dark:topicColors(map.theme,"light",slot,depth,underline||plain,style);
   const strokeWidth=style?.strokeWidth??(underline?mindBranchWidth(map):plain&&!style?.stroke?0:undefined);
@@ -328,15 +325,12 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
         for(let i=0;i<reuse.branchCount;i++)items.push(reuse.group.items[i]);
         bounds=reuse.branchBounds;
       }
-      const treeTableScopes:{rootId:Id;layout:TreeTableLayout;offset:Point}[]=[];
       const tracks:TimelineTrack[]=[],dateBoxes=new Map<Id,Box>();
       if(!reuse)for(const scope of preview?.topicGroups?.get(id)??layoutGroups(object,local)){
         const {view,rows,offset,attachments}=scope;
         const shift=({x,y}:Point)=>point(x+offset.x,y+offset.y);
-        const shiftBox=(box:Box):Box=>offset.x||offset.y?{...box,at:shift(box.at)}:box;
         const style=view.rootId===object.rootId?object:{...view,theme:object.theme,skin:object.skin};
         const root=rows[0],axis=root?.timelineAxis,scale=object.scale??1,vertical=style.structureOptions?.timelineFlow==="vertical";
-        if(root?.treeTableLayout)treeTableScopes.push({rootId:root.topic.id,layout:root.treeTableLayout,offset});
         const along=vertical?"y":"x",cross=vertical?"x":"y";
         const track:TimelineTrack|undefined=root&&style.layout==="timeline"?{
           rootId:root.topic.id,along,offset:offset[along],scale,axis,
@@ -359,14 +353,6 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
           if(alpha!==undefined&&alpha<1)items[items.length-1]={...items[items.length-1],topicAlpha:alpha};
           if(timelineRail)track?.rails.push({start:placed[0][along],end:placed[1][along]});
           if(timelinePoint)track?.marks.push({at:placed[0][along],topicId:timelinePoint});
-        }
-        for(const {box,lines,fontSize} of root?.matrixLayout?.labels??[]){
-          items.push({kind:"nodeLabel",fontFamily:root.topic.appearance?.fontFamily,box:shiftBox(box),rows:lines,text:lines.join("\n"),fontSize,weight:topicTier(2).weight,
-            color:canvasThemes.light.mutedInk,darkColor:canvasThemes.dark.mutedInk,maxLines:lines.length});
-        }
-        for(const {box,lines,fontSize,header} of root?.treeTableLayout?.labels??[]){
-          items.push({kind:"nodeLabel",fontFamily:root.topic.appearance?.fontFamily,box:shiftBox(box),rows:lines,text:lines.join("\n"),fontSize,weight:header?700:500,
-            color:canvasThemes.light.mutedInk,darkColor:canvasThemes.dark.mutedInk,maxLines:lines.length});
         }
         if(axis&&track){
           const edge=track.cross-offset[cross]+12*scale;
@@ -418,15 +404,7 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
         }else box(node.box,"rect",radius,paint.fill,paint.stroke,paint.strokeWidth,underline,{fill:paint.darkFill,stroke:paint.darkStroke},
           {topicId:node.topic.id,topicDepth,branch,topicSide:side});
         if(node.retiring)picks.pop();
-        else{
-          topicIds.push(node.topic.id);topicCount++;
-          const root=topicTableSource(local,node),table=root?.treeTableLayout;
-          if(table){
-            const left=table.edges[0];
-            picks.push({shape:"rect",box:makeBox(point(left+(root?.scopeOffset?.x??0),at.y),table.edges.at(-1)!-left,node.box.height)});
-            topicIds.push(node.topic.id);
-          }
-        }
+        else{topicIds.push(node.topic.id);topicCount++;}
         const scale=(node.retiring??object).scale??1,{label:textBox,picture}=topicContentBoxes(node,scale);
         if(image&&picture){
           items.push({kind:"image",box:picture,assetId:image.assetId,shadow:false,topicDepth,branch,
@@ -434,8 +412,7 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
           if(image.only)continue;
         }
         const tone=paint.darkColor!==paint.textColor?{darkColor:paint.darkColor}:{};
-        const cell=node.depth===2&&node.matrixAddress!==undefined;
-        items.push({kind:"nodeLabel",topicDepth,branch,box:textBox,fontFamily:node.topic.appearance?.fontFamily,topicId:node.topic.id,text:cell?node.topic.text:node.topic.text||"未命名",rows:node.lines,fontSize:node.fontSize,
+        items.push({kind:"nodeLabel",topicDepth,branch,box:textBox,fontFamily:node.topic.appearance?.fontFamily,topicId:node.topic.id,text:node.topic.text||"未命名",rows:node.lines,fontSize:node.fontSize,
           weight:topicTier(node.depth).weight,color:paint.textColor,maxLines:node.lines.length,align:paint.align,...tone,
           ...(topicDepth<=1&&paint.fill==="transparent"?{shapeFill:paint.fill}:{})});
         if(node.timelineDateHeight&&node.topic.date){
@@ -465,7 +442,6 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
         }
         const group:DrawGroup={id,drawing:"mindmap",items,picks,bounds,topicCount,topicIds};
         if(summaries?.length)summaryTargets.set(group,summaries);
-        if(treeTableScopes.length)registerTreeTablePicks(group,treeTableScopes);
         if(tracks.length)registerTimelinePicks(group,tracks,dateBoxes);
         topicGeometry.set(local,{id,theme:object.theme,skin:object.skin,colors:object.branchColors,
           summaries:object.summaries,language,group,branchCount,branchBounds});

@@ -74,8 +74,8 @@ export function documentEdit(name:Operation,item:BoardObject,a:ScriptArgs,budget
       return withCardPaper(item,fill);
     }
     case "topic.import":{
-      const {topicId,columnId}=a.handle(0).ref;
-      if(item.kind!=="mindmap"||!topicId||columnId)throw new Error("请选择父主题");
+      const {topicId}=a.handle(0).ref;
+      if(item.kind!=="mindmap"||!topicId)throw new Error("请选择父主题");
       const source=a.str(1);
       budget(source.length);
       const rows=parseTopicOutline(source);
@@ -103,8 +103,8 @@ export function toCard(item:BoardObject,a:ScriptArgs,budget:Budget,sticky:boolea
     const {fontFamily="system",fontSize,fontWeight=500,italic=false,align,color}=item;
     return newFittedSticky(at,item.text,{style:{fontFamily,fontSize,fontWeight,italic,align,color},fill:item.background});
   }
-  const {topicId,columnId}=a.handle(0).ref;
-  if(item.kind!=="mindmap"||!topicId||columnId)throw new Error("请选择脑图主题");
+  const {topicId}=a.handle(0).ref;
+  if(item.kind!=="mindmap"||!topicId)throw new Error("请选择脑图主题");
   let source="";
   for(const part of mindMapMarkdownRows(item,topicId)){
     if(source.length+part.length>12000)throw new Error("请选择较小的分支");

@@ -15,7 +15,7 @@ import type {DraftTarget,TextDraft} from "../platform/workspace-store.ts";
 import {FLOW_LABEL_LINE_HEIGHT,overflowEdit} from "../features/text-layout.ts";
 import { editKey, topicEditKey,textBoxWithSize,textHeight,MAX_LABEL_LENGTH,MAX_TOPIC_LENGTH,MAX_TEXT_LENGTH } from "../features/plain-text.ts";
 type NodeStyle=Readonly<{fill:string;weight:number}&({kind:"label";multiline:boolean;darkFill?:string;vertical?:boolean;nodeStyle?:FlowNodeStyle;backdrop?:()=>string|undefined}|{kind:"topic";darkFill:string;darkColor:string;layout:(value:string)=>Box;present?:()=>Box|undefined})>
-  | Readonly<{kind:"cell";next?:(step:number)=>void;maxLength?:number}>;
+  | Readonly<{kind:"cell";next?:(step:number)=>void}>;
 type Follow="child"|"sibling";
 type Finish=(text?:string,follow?:Follow,outside?:boolean)=>void;
 
@@ -141,8 +141,7 @@ export class TextOverlay {
       finish:save=>{if(this.session?.input===input){if(save)this.submit();else this.close();}}});
     const {frame,input}=view,actions=view.actions??undefined;
     if(draft&&inline)input.value=draft.value;
-    const budget=node?.kind==="cell"?node.maxLength??MAX_TEXT_LENGTH:
-      mode==="topic"?MAX_TOPIC_LENGTH:mode==="label"?MAX_LABEL_LENGTH:MAX_TEXT_LENGTH;
+    const budget=mode==="topic"?MAX_TOPIC_LENGTH:mode==="label"?MAX_LABEL_LENGTH:MAX_TEXT_LENGTH;
     this.budget=Math.max(item.text.length,budget);
     const limit=limitTextInput(input,this.budget);
     if(node&&!inline){frame.dataset.value=input.value;frame.style.color=item.color;}

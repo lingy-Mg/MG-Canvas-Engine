@@ -232,7 +232,7 @@ export function configure(optionsIn:Options){
     if(!presets.hidden&&dest){
       presetAction.replaceChildren(new Option(tr("按目标选择…"),""));
       for(const [i,[title,cmd,key]] of common.entries())if(readField(lookup(doc),dest,key)!==undefined&&
-        (cmd!=="outline"||dest.topicId&&!dest.columnId)&&(cmd!=="toggle"||["checkbox","switch"].includes(doc.objects[dest.id].interaction?.kind??""))&&(cmd!=="cycle"||!!doc.objects[dest.id].interaction?.options))
+        (cmd!=="outline"||dest.topicId)&&(cmd!=="toggle"||["checkbox","switch"].includes(doc.objects[dest.id].interaction?.kind??""))&&(cmd!=="cycle"||!!doc.objects[dest.id].interaction?.options))
         presetAction.add(new Option(title,String(i)));
     }
     if(button&&["complete","reopen","toggle"].includes(command.value))field.value=command.value==="toggle"&&dest&&
@@ -301,7 +301,7 @@ export function configure(optionsIn:Options){
       if((cmd==="gantt"||cmd==="filter")&&[...(ref?[ref]:[]),...aliases.values()].some(t=>readField(lookup(doc),t,"date")===undefined))
         throw new Error(tr("甘特图只能引用脑图任务或独立任务"));
       if(cmd==="focus"&&(!ref||!doc.objects[ref.id].interaction))throw new Error(tr("请选择输入控件"));
-      if((cmd==="child"||cmd==="outline")&&(!ref?.topicId||ref.columnId))throw new Error(tr("请选择父主题"));
+      if((cmd==="child"||cmd==="outline")&&!ref?.topicId)throw new Error(tr("请选择父主题"));
       if(!isScript&&cmd!=="locate"&&cmd!=="focus"&&ref&&readField(lookup(doc),ref,f)===undefined)throw new Error(tr("该目标不支持所选字段，请检查绑定"));
       if(check&&ref&&f!=="completed"&&f!=="value")throw new Error(tr("复选框和开关需要绑定完成状态或开关值"));
       if(f==="count"&&kind!=="display")throw new Error(tr("完成数只能用于动态文本"));

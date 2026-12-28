@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import {test} from "node:test";
 import {readFileSync} from "node:fs";
-import {changeTreeTableColumn} from "../features/mindmap-table-data.ts";
 import {Dependencies} from "../features/interaction-dependencies.ts";
 import {createTable,cellRange,editTableAxis,pasteCells,formatCells,cellAppearance} from "../features/table.ts";
 import {moveTableBands,sortTableRows} from "../features/table-arrange.ts";
@@ -164,40 +163,27 @@ test("an interactive destructive edit can be declined before a broken binding re
   assert(e.commitEdit(tx,e.generation));assert(e.doc.objects.box.interaction?.effects?.[0].target.lost);
   e.undo();assert.equal(e.doc,start.doc);
 });
-test("tree-table bindings follow stable columns and remap the owning root and row on copy",async()=>{
-  const original=board.objects[target.id] as MindMap;
-  const map=changeTreeTableColumn(changeTreeTableColumn(original,parent.topicId,"add"),parent.topicId,"add");
-  const columnId=map.topics[parent.topicId].structureData!.columns![0].id;
-  const ref={...target,treeRoot:parent.topicId,columnId},display:Interaction={version:1,kind:"display",field:"text",target:ref};
-  const e=editor({...board,objects:{...objects,[map.id]:map,box:{...objects.box,interaction:display}}});
-  const move=(action:"right"|"remove")=>e.commitEdit({label:"改列",patches:[{op:"putObject",
-    value:changeTreeTableColumn(e.doc.objects[map.id] as MindMap,parent.topicId,action,columnId)}]},e.generation);
-  const before=read(e,"text");
-  assert.deepEqual(taskWindow(lookup(e.doc),[ref],[],5),[]);
-  assert.equal(scheduleEntry(lookup(e.doc),ref),undefined);
-  assert.throws(()=>setPredecessor(lookup(e.doc),ref,target),/失效/);
-  assert.throws(()=>send(e,write("completed","true",ref)));
-  assert(send(e,write("text","跟进",ref)));assert.equal(read(e,"text"),before);
-  assert(move("right"));assert.equal(read(e,"text",ref),"跟进");
-  assert.throws(()=>send(e,write("text","x".repeat(401),ref)),/400/);
+test("topic text bindings persist, detect a missing topic and remap both identifiers on copy",async()=>{
+  const display:Interaction={version:1,kind:"display",field:"text",target};
+  const e=editor({...board,objects:{...objects,box:{...objects.box,interaction:display}}});
+  assert(send(e,write("text","跟进")));
   const vault=new AssetVault(),copy=captureClipboard(e.doc,[target.id,"box"],vault)!;
   for(const encoded of [encodeProject(e.doc,vault),encodeProject(e.doc,vault,{encoding:"editable"}),await encodeProjectArchive(e.doc,vault)]){
     const {document}=await readProjectInput(encoded),linked=document.objects.box.interaction!.target!;
-    assert.deepEqual(linked,ref);assert.equal(readField(lookup(document),linked,"text"),"跟进");
+    assert.deepEqual(linked,target);assert.equal(readField(lookup(document),linked,"text"),"跟进");
   }
   const edited=JSON.parse(encodeProject(e.doc,vault,{encoding:"editable"}));
   const row=edited.objects.find((item:BoardObject)=>item.id==="box");
-  row.interaction.target.columnId="removed";
+  row.interaction.target.topicId="removed";
   const {document}=await readValidatedProjectInput(JSON.stringify(edited));
   assert.equal(document.objects.box.interaction?.target?.lost,true);
   assert(Object.isFrozen(document.objects.box.interaction?.target));
-  row.interaction.target.columnId=42;
+  row.interaction.target.topicId=42;
   await assert.rejects(()=>readValidatedProjectInput(JSON.stringify(edited)));
   assert(pasteClipboard(e,vault,copy));
   const clone=e.selectedIds.map(id=>e.doc.objects[id]).find(item=>item.interaction)!.interaction!.target!;
-  assert.notEqual(clone.treeRoot,ref.treeRoot);assert.equal(read(e,"text",clone),"跟进");
-  assert(move("remove"));assert(e.doc.objects.box.interaction?.target?.lost);
-  e.undo();assert.equal(read(e,"text",ref),"跟进");
+  assert.notEqual(clone.id,target.id);assert.notEqual(clone.topicId,target.topicId);
+  assert.equal(read(e,"text",clone),"跟进");
 });
 test("linked cells survive sort, move, paste, insert, save, undo, copying and deleting then recreating a row",()=>{
   const grid={...createTable({x:100,y:100}),id:"grid",cells:[[{text:"z"},{text:"first"}],[{text:"a"},{text:"second"}]]};

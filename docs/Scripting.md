@@ -205,7 +205,6 @@ cell.set(record, concat("新开始日 ", addDays(target.date, 1)))
 | 控件 | `value` 是未另绑目标的控件值，按文字读取。即使内容像数字或 `"false"` 也仍为文字。`disabled` 为布尔值 |
 | 外观 | 依目标可有 `fill`、`color`、`stroke`、`strokeWidth`、`strike`。前三项为颜色文字，线宽为数字或 `null`，删除线为布尔值 |
 | 普通表格 | 单元格有 `text`、`color`、`fill`、`strike`。局部样式优先，没有局部设置时读取整表默认值。旧脚本如果用空串判断颜色，应检查整表是否设置了颜色。表格中的 `"60"` 仍是文字 |
-| 脑图树型表格 | 选行主题，再指定「树型表格列」。该格只有 `text`，上限 400 个字符。还要改任务时，另加一个引用指向同一行的主题本身 |
 
 普通表格在界面从第 1 行、第 1 列开始选。引用跟随所选行列，排序、移动或插入后仍指向原格。删除原行、列或对象后，重新建一个同名对象或在相同位置插入都不会自动接管。请撤销删除或用「管理联动」改绑。当前限制及对应操作见[表格联动检查](Table-Interactions.md)。
 
@@ -333,7 +332,7 @@ table.tasks(title, parent)
 table.map(status, 1, "status", true)
 ```
 
-- `table.bind(cell, task, "progress", true)` 建双向绑定，传 false 只从任务更新单元格。`table.unbind(cell, true)` 解除并还原原文，省略 true 保留当前文本。用 `tree.bind(treeCell, "owner", true)` 把树型表格这一列绑定到末级任务的负责人。
+- `table.bind(cell, task, "progress", true)` 建双向绑定，传 false 只从任务更新单元格。`table.unbind(cell, true)` 解除并还原原文，省略 true 保留当前文本。
 - `table.match(status, parent, 1, "status", true)` 按第一列标题匹配直接子任务，重名或缺失时报错。`table.records(title, parent)` 追加缺少的记录。`table.nodes(title, 800, 100)` 生成缺少的流程节点。更多选项见[表格绑定](Interaction-Guide.md#表格绑定)。
 - 自动脚本可使用查询和命名创建结果。选择「复用命名结果」，本次单独授权后才会执行。例如 `let badge = shape.create("状态", 40, 20)` 后接 `content.set(badge, event.value)`。首次触发建图，以后只更新内容。一次自动联动最多 8 项结构操作，移除和改绑需要手动预演。
 

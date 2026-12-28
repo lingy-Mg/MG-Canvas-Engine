@@ -93,19 +93,17 @@ test("a partial timeline retains selected dates and durations without adding a b
   }
 });
 
-test("cropped tree-table rows keep just their own wrapped values, including in a transformed nested table",()=>{
+test("cropped topics keep their wrapped text and position in a transformed nested branch",()=>{
   const map:MindMap={...sample,layout:"left",boardTransform:{rotation:.2,scale:1.2},topics:{...sample.topics,
-    a:topic("a",["detail","other"],{branchStructure:{layout:"tree-table"},
-      structureData:{columns:[{id:"status",title:"进度"}],cells:{status:"根值"}}}),
-    detail:topic("detail",[],{structureData:{cells:{status:"选中行\n下一行"}}}),
-    other:topic("other",[],{structureData:{cells:{status:"排除的值"}}}),
+    a:topic("a",["detail","other"],{branchStructure:{layout:"tree"}}),
+    detail:topic("detail",[],{text:"选中行\n下一行"}),
+    other:topic("other",[],{text:"排除的值"}),
   }};
   const [full]=buildScene(board(map)),row=selected(map,"detail"),range=selected(map,"a","detail");
-  assert.deepEqual(titles(row),["选中行\n下一行","detail"]);
-  const value=(group:DrawGroup)=>group.items.find(item=>item.kind==="nodeLabel"&&item.text.startsWith("选中行"));
+  assert.deepEqual(titles(row),["选中行\n下一行"]);
+  const value=(group:DrawGroup)=>group.items.find(item=>item.kind==="nodeLabel"&&item.topicId==="detail");
   assert.deepEqual(value(row),value(full));
-  assert.ok(titles(range).includes("进度")&&titles(range).includes("根值"));
-  assert.doesNotMatch(titles(range).join(" "),/排除的值|other|omit/);
+  assert.deepEqual(titles(range),["a","选中行\n下一行"]);
 });
 
 test("SVG exports actual scene vectors, escaped text, handwriting and only referenced image data",t=>{

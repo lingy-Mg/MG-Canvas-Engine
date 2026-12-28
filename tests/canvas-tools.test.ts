@@ -43,30 +43,33 @@ const edge=(id:string,from:string,to:string)=>({op:"edge",id,from,to});
 const update=(id:string,fields:Record<string,unknown>)=>({op:"update",id,fields});
 const batch=(baseRevision:string,operationId:string,operations:unknown[])=>({baseRevision,operationId,operations});
 
-test("live mind-map creation, layout edits and branch overrides offer the same eleven choices and reject retired writes atomically",async()=>{
+test("live mind-map creation, layout edits and branch overrides offer the same ten choices and reject retired writes atomically",async()=>{
   const b=board(),catalog=await b.call("canvas_read",{detail:"status",ops:["mindmap","setMapLayout","topic","create","update"]});
-  const layouts=["left","right","balanced","tree","logic","org","bracket","tree-table","grid","fishbone","timeline"];
+  const layouts=["left","right","balanced","tree","logic","org","bracket","grid","fishbone","timeline"];
   const {mindmap,setMapLayout,topic,create,update}=catalog.schemas as Record<string,ToolSchema>;
   for(const schema of [mindmap.properties?.layout,setMapLayout.properties?.layout,topic.properties?.fields.properties?.branchStructure.properties?.layout,
     create.properties?.value.properties?.layout,update.properties?.fields.properties?.layout])assert.deepEqual(schema?.enum,layouts);
   const root={id:"r",text:"主题",collapsed:false,childIds:["a"]},a={id:"a",text:"内容",collapsed:false,childIds:[]};
-  const topics={r:root,a},mixed={r:root,a:{...a,branchStructure:{layout:"matrix"}}};
+  const topics={r:root,a};
   const map={kind:"mindmap",id:"map",rootId:"r",origin:{x:0,y:0},layout:"right",topics};
   const seed={op:"create",value:map},before=b.editor.doc;
-  const invalid=[
-    {op:"mindmap",id:"other",x:0,y:0,markdown:"# 示例",layout:"matrix"},
-    {op:"create",value:{...map,id:"other",layout:"matrix"}},
-    {op:"create",value:{...map,id:"other",topics:mixed}},
-    {op:"setMapLayout",id:"map",layout:"matrix"},
-    {op:"update",id:"map",fields:{layout:"matrix"}},
-    {op:"update",id:"map",fields:{topics:mixed}},
-    {op:"topic",id:"map",topicId:"a",fields:{branchStructure:{layout:"matrix"}}},
-  ];
-  for(const [i,op] of invalid.entries()){
-    const operations=[seed,op],baseRevision=b.revision();
-    await b.call("canvas_plan",{baseRevision,operations},"INVALID");
-    await b.call("canvas_edit",batch(baseRevision,"invalid-"+i,operations),"INVALID");
-    assert.equal(b.editor.doc,before);
+  for(const layout of ["matrix","tree-table"]){
+    const mixed={r:root,a:{...a,branchStructure:{layout}}};
+    const invalid=[
+      {op:"mindmap",id:"other",x:0,y:0,markdown:"# 示例",layout},
+      {op:"create",value:{...map,id:"other",layout}},
+      {op:"create",value:{...map,id:"other",topics:mixed}},
+      {op:"setMapLayout",id:"map",layout},
+      {op:"update",id:"map",fields:{layout}},
+      {op:"update",id:"map",fields:{topics:mixed}},
+      {op:"topic",id:"map",topicId:"a",fields:{branchStructure:{layout}}},
+    ];
+    for(const [i,op] of invalid.entries()){
+      const operations=[seed,op],baseRevision=b.revision();
+      await b.call("canvas_plan",{baseRevision,operations},"INVALID");
+      await b.call("canvas_edit",batch(baseRevision,"invalid-"+layout+"-"+i,operations),"INVALID");
+      assert.equal(b.editor.doc,before);
+    }
   }
   await b.call("canvas_edit",batch(b.revision(),"available",[seed,...layouts.flatMap(layout=>[
     {op:"setMapLayout",id:"map",layout},

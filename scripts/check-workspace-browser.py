@@ -125,7 +125,7 @@ def check_layout(page, entry, width, height, output):
             shot(page,output,"workspace-map-"+theme)
         style = page.locator(".mind-style")
         expect(style.locator('select[name="mindLayout"],select[name="mindSkin"],select[name="mindPalette"]')).to_have_count(0)
-        for group, count in (("mindLayout", 11), ("mindSkin", 3), ("mindPalette", 4)):
+        for group, count in (("mindLayout", 10), ("mindSkin", 3), ("mindPalette", 4)):
             expect(style.locator(f'input[type="radio"][name="{group}"]')).to_have_count(count)
         open_mind_section(page, "主题与配色")
         warm = style.get_by_role("radio", name="暖橙")

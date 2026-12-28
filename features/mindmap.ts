@@ -18,8 +18,6 @@ import {inheritTopicParents,parentIndex,topicBox,topicStructureView,topicTextAli
 import {removedTopicEndpointPatches} from "./flow-ports.ts";
 export {parentIndex} from "./mindmap-layout.ts";
 import {topicCompletionLabel,withTopicCompletion} from "./mindmap-completion.ts";
-import {pastedTableTree,projectLegacyFragment} from "./mindmap-table-paste.ts";
-import {pinLegacyRows} from "./mindmap-table-data.ts";
 import {branchStructureView} from "./mindmap-mixed.ts";
 import {canvasOrder,timelineSiblings} from "./mindmap-navigation.ts";
 
@@ -123,7 +121,7 @@ export function selectedTopicTrees(map:MindMap,include:(id:Id)=>boolean,split?:S
     const {branchColors:_colors,...base}=rootId===map.rootId?map:branchStructureView(map,topics[rootId]);
     prunePredecessors(topics);
     const tree={...base,id:i?allocateId("map"):map.id,rootId,origin,topics};
-    return rootId===map.rootId?keepBranchColors(map,tree):projectLegacyFragment(map,tree);
+    return rootId===map.rootId?keepBranchColors(map,tree):tree;
   });
   return map.summaries?projectedSummaries(map,projected,split):projected;
 }
@@ -227,21 +225,13 @@ export function planTopicAddition(map:MindMap,targetId:Id,relation:TopicRelation
   return {map:next,parentId:parent.id,position};
 }
 
-export function commitMindTableChange(editor:EditorSession,map:MindMap,label:string):boolean{
-  const before=getMap(editor,map.id);
-  if(before?.summaries&&map.topics!==before.topics)map=pruneMindSummaries(before,map,summaryAnchor);
-  return !!before&&map!==before&&editMap(editor,map,label);
-}
-
 export function planTopicPaste(map:MindMap,targetId:Id,trees:readonly MindMap[],split?:readonly SplitSummary[]){
   if(!trees.length||!Object.hasOwn(map.topics,targetId)||split&&!validSplitSummaries(split,trees))return;
   const parent=map.topics[targetId],childIds=[...parent.childIds],topics={...map.topics};
   const used=new Set(Object.keys(topics));
   const summaries=[...map.summaries??[]],owners=new Map<Id,Map<Id,Id>>();
   const slots=split&&targetId===map.rootId&&map.layout==="balanced"?summaryPasteSlots(trees,split):undefined;
-  const local=trees.some(tree=>tree.id===map.id);
-  for(const [i,item] of trees.entries()){
-    const tree=pastedTableTree(item,map,targetId,local);
+  for(const [i,tree] of trees.entries()){
     const ids=new Map<Id,Id>();
     for(const oldId of Object.keys(tree.topics)){
       let id=allocateId("topic");while(used.has(id))id=allocateId("topic");
@@ -344,18 +334,12 @@ export function finishTopicDraft(editor:EditorSession,draft:TopicDraft,input:str
   const label=draft.newTopic?(draft.before?"新增脑图主题":"创建脑图"):"修改脑图主题";
   return editor.commitEdit({label,patches:[{op:"putObject",value:map}]},draft.generation,[map.id]);
 }
-export function beforeTopicRename(map:MindMap,id:Id):MindMap{
-  const parents=parentIndex(map),column=parents.get(id),root=column&&parents.get(column);
-  return root&&column&&!map.topics[column].branchStructure&&rootLayout(map,root)==="matrix"?
-    pinLegacyRows(map,root):map;
-}
 export function withTopicInput(map:MindMap,id:Id,input:string,newTopic:boolean):MindMap {
   const topic=map.topics[id],before=newTopic?"":normalizeBreaks(topic.text);
   const entered=boundedTextEdit(before,normalizeBreaks(input),Math.max(MAX_TOPIC_LENGTH,before.length));
   const text=newTopic&&!entered?topic.text:entered;
   if(text===topic.text)return map;
-  const base=newTopic?map:beforeTopicRename(map,id);
-  return {...base,topics:{...base.topics,[id]:{...base.topics[id],text}}};
+  return {...map,topics:{...map.topics,[id]:{...topic,text}}};
 }
 export function withTopicDate(map:MindMap,id:Id,date:string|undefined,endDate?:string):MindMap|undefined{
   return withSchedule(map,new Map([[id,{date,endDate}]]));

@@ -204,7 +204,7 @@ node scripts/mgcanvas.mjs export --file readable.mgcanvas --format legacy --out 
 
 脑图的 `structureOptions` 保存展开方向、网格列数与对齐、时间轴方向和刻度等设置，整图鱼骨方向沿用 `fishboneDirection`。分支根的 `branchStructure` 可指定独立布局及其 `options`。整图根或独立分支根的直属子项可用 `side` 记录左右偏好。兼容 JSON 保留整图一级分支的原有字段，按脑图 ID、主题 ID 分别把独立结构存入 `topicBranchStructures`，把嵌套结构下的侧别存入 `topicBranchSides`。读取时先还原结构再校验侧别。
 
-树型表格的根主题在 `structureData.columns` 保存带 `id` 和 `title` 的数据列，行主题在 `structureData.cells` 按列 ID 保存文字。旧工程中的 `matrix`、边框、行定义 `structureData.rows` 和单元格行引用 `structureData.rowId` 仍可回读、显示和保存。新建及切换布局只接受当前的 11 种类型。
+整图和分支共用[十种脑图布局](../skills/mg-canvas-diagrams/references/mindmap.md#选用结构布局)，新建脑图默认向右（`right`）。含已移除布局、主题行列数据或相关单元格绑定的旧工程无法打开。需要行列数据时，使用独立的 `table` 对象。
 
 时间轴主题用 `date` 表示里程碑或任务起点，选填 `endDate` 表示结束日期，两者均为 `YYYY-MM-DD`。结束日期必须有起点且不得早于起点，工期包含首尾两天。可编辑格式直接写在主题上，兼容 JSON 分别存放在 `topicDates` 和 `topicEndDates`，按脑图 ID 和主题 ID 索引。只有 `date` 的旧工程仍按里程碑打开。旧版软件可能忽略结束日期或不识别新结构选项。[可编辑示例](fixtures/Timeline-Launch.mgcanvas)
 

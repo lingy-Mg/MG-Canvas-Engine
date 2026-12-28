@@ -14,7 +14,7 @@ DIRECTIONS = {
     "org": ("orgDirection", "up"), "bracket": ("bracketDirection", "left"),
     "fishbone": ("fishboneDirection", "right"),
 }
-LAYOUTS = ("left", "balanced", "right", *DIRECTIONS, "grid", "timeline", "tree-table")
+LAYOUTS = ("left", "balanced", "right", *DIRECTIONS, "grid", "timeline")
 LABELS = ["测试分组", "预算", "邀请外部讲师", "现场布置清单", "复盘"]
 
 
@@ -176,17 +176,6 @@ def check(board, nested):
                 set_value("timelineTicks", tick)
             set_value("timelineScale", "equal")
             expect(panel.locator(f'[name="{prefix}timelineTicks"]')).to_be_hidden()
-        elif layout == "tree-table":
-            add = panel.get_by_role("button", name="新增数据列")
-            before = read()
-            add.click()
-            board.frame()
-            changed = read()
-            assert len(changed["topics"]["group"]["structureData"]["columns"]) == 1
-            board.key("Control+z")
-            assert read() == before
-            board.key("Control+y")
-            assert read() == changed
         else:
             group, a, b, *_ = positions()
             assert (a[0] < group[0]) == (layout == "left")
@@ -246,42 +235,37 @@ def check(board, nested):
 
 def conversion(board):
     page = board.p
-    for layout, warning in (("tree-table", "表格数据"), ("timeline", "日期")):
-        diagram = H["mind"](layout)
-        topics = diagram["topics"]
-        if layout == "tree-table":
-            topics["root"]["structureData"] = {"columns": [{"id": "owner", "title": "负责人"}]}
-            topics["first"]["structureData"] = {"cells": {"owner": "小陈"}}
-        else:
-            topics["first"].update(date="2027-01-03", endDate="2027-01-09")
-        panel = select_scope(board, H["project"](diagram), topics["root"]["text"])
-        button = mind_action(panel, "转换为 Markdown 文档")
-        revision = board.read()["revision"]
-        for confirm in (False, True):
-            prompts = []
+    diagram = H["mind"]("timeline")
+    topics = diagram["topics"]
+    topics["first"].update(date="2027-01-03", endDate="2027-01-09")
+    panel = select_scope(board, H["project"](diagram), topics["root"]["text"])
+    button = mind_action(panel, "转换为 Markdown 文档")
+    revision = board.read()["revision"]
+    for confirm in (False, True):
+        prompts = []
 
-            def handle(dialog):
-                prompts.append((dialog.type, dialog.message))
-                if confirm:
-                    dialog.accept()
-                else:
-                    dialog.dismiss()
+        def handle(dialog):
+            prompts.append((dialog.type, dialog.message))
+            if confirm:
+                dialog.accept()
+            else:
+                dialog.dismiss()
 
-            page.once("dialog", handle)
-            button.click()
-            board.frame()
-            (kind, message), = prompts
-            assert kind == "confirm" and warning in message and "不会保留" in message, prompts
-            assert "复制为 Markdown" in message
-            if not confirm:
-                assert board.read()["revision"] == revision and board.objects() == {"map": diagram}
-        converted = board.objects()["map"]
-        assert converted["kind"] == "shape" and converted["content"]["kind"] == "markdown"
-        assert converted["label"] == "# 回归根主题\n\n- 分支一\n  - 分支一的子项\n- 分支二\n"
-        page.keyboard.press("Control+z")
+        page.once("dialog", handle)
+        button.click()
         board.frame()
-        assert board.objects() == {"map": diagram}
-    print("Verified Markdown conversion warning, cancellation and full undo for tables and timelines.", flush=True)
+        (kind, message), = prompts
+        assert kind == "confirm" and "日期" in message and "不会保留" in message, prompts
+        assert "复制为 Markdown" in message
+        if not confirm:
+            assert board.read()["revision"] == revision and board.objects() == {"map": diagram}
+    converted = board.objects()["map"]
+    assert converted["kind"] == "shape" and converted["content"]["kind"] == "markdown"
+    assert converted["label"] == "# 回归根主题\n\n- 分支一\n  - 分支一的子项\n- 分支二\n"
+    page.keyboard.press("Control+z")
+    board.frame()
+    assert board.objects() == {"map": diagram}
+    print("Verified Markdown conversion warning, cancellation and full undo for timelines.", flush=True)
 
 
 def mixed_dates(board):

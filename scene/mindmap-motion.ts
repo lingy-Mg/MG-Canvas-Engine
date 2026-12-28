@@ -49,7 +49,7 @@ export class MindLayoutMotion{
   }
   transition(before:MindMap,after:MindMap,now:number){
     const id=after.id,track=this.tracks.get(id);
-    if(before.id!==id||before.rootId!==after.rootId||after.layout==="matrix"||
+    if(before.id!==id||before.rootId!==after.rootId||
       before.structureOptions!==after.structureOptions||
       after.layout==="fishbone"&&(before.fishboneDirection??"left")!==(after.fishboneDirection??"left")||
       before.layout!==after.layout&&!(isDirectionalMindLayout(before.layout)&&isDirectionalMindLayout(after.layout))){
@@ -57,8 +57,8 @@ export class MindLayoutMotion{
     }
     if(track?.goal===after)return;
     const target=layoutMap(after),priorGoal=layoutMap(track?.goal??before);
-    // Table cells and chart axes have their own hit geometry. They must move with their topics.
-    if([target[0],priorGoal[0]].some(row=>row?.timelineAxis||row?.treeTableLayout||row?.scopeRoot)){this.forget(id);return;}
+    // Chart axes and embedded layouts have their own hit geometry. They must move with their topics.
+    if([target[0],priorGoal[0]].some(row=>row?.timelineAxis||row?.scopeRoot)){this.forget(id);return;}
     const structural=!sameTree(priorGoal,target);
     if(!structural&&!track)return;
     if(track&&target===priorGoal){track.goal=after;return;}

@@ -13,7 +13,7 @@ function topicRecord(topic:Topic):TaskRecord{
 /** Keep the shape (and its geometry, anchors and group) as a view after removing its independent record. */
 export function mergeTask(doc:BoardDocument,id:string,ref:Reference,useLocal:ReadonlySet<Choice>):Transaction{
   const source=doc.objects[id],map=doc.objects[ref.id],c=source?.interaction;
-  if(source?.kind!=="shape"||!c?.task||ref.lost||ref.columnId||!ref.topicId||map?.kind!=="mindmap")throw new Error("请选择独立任务和脑图任务");
+  if(source?.kind!=="shape"||!c?.task||ref.lost||!ref.topicId||map?.kind!=="mindmap")throw new Error("请选择独立任务和脑图任务");
   const topic=map.topics[ref.topicId];
   if(!topic||topic.childIds.length)throw new Error("只能合并到末级主题");
   const a=c.task,b=topicRecord(topic),select=(key:Choice)=>useLocal.has(key)?a:b;
@@ -54,7 +54,7 @@ export function mergeTask(doc:BoardDocument,id:string,ref:Reference,useLocal:Rea
 export function detachTask(doc:BoardDocument,id:string):Transaction{
   const source=doc.objects[id],c=source?.interaction,ref=c?.target;
   const map=ref&&doc.objects[ref.id];
-  if(source?.kind!=="shape"||c?.kind!=="checkbox"||ref?.lost||ref?.columnId||!ref?.topicId||map?.kind!=="mindmap")throw new Error("请选择绑定到主题的复选框");
+  if(source?.kind!=="shape"||c?.kind!=="checkbox"||ref?.lost||!ref?.topicId||map?.kind!=="mindmap")throw new Error("请选择绑定到主题的复选框");
   const topic=map.topics[ref.topicId];
   if(!topic||topic.childIds.length)throw new Error("请选择末级主题");
   const {target,template,trigger,script,...plain}=c;

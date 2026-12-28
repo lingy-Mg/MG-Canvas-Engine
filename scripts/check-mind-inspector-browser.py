@@ -111,7 +111,6 @@ def branch_controls(ui):
     expect(field("branch-timelineTicks")).to_have_value("week")
     expect(field("topicSide").first).to_be_hidden()
     expect(ui.scope("schedule")).to_have_count(0)
-    expect(ui.scope("table")).to_have_count(0)
     expect(ui.scope("branch").locator("[name=mindDepth]")).to_be_visible()
     ui.snapshot("branch-dark", "branch", "actions")
     reset = ui.scope("branch").locator(".mi-heading > .mi-reset")
@@ -241,10 +240,9 @@ def topic_and_map(ui):
 
     board.label("项目计划")
     ui.panel.locator("#property-parent").click()
-    expect(field("mindLayout")).to_have_count(11)
+    expect(field("mindLayout")).to_have_count(10)
     expect(field("mindLayout", "balanced")).to_be_checked()
     expect(ui.scope("schedule")).to_have_count(0)
-    expect(ui.scope("table")).to_have_count(0)
     ui.snapshot("map-light", "layout", "spacing", "levels", "colors", "actions")
     field("mindLayout", "right").check()
     right = ui.read()
@@ -272,66 +270,6 @@ def topic_and_map(ui):
     expect(field("mindLayout", "balanced")).to_be_enabled()
     expect(field("mindLayout", "balanced")).to_be_checked()
     print("Checked date fields, side ownership, multi-selection, spacing, undo and lock.", flush=True)
-
-
-def table_columns(ui):
-    board, field = ui.board, ui.field
-    diagram = H["mind"]("tree-table")
-    topics = diagram["topics"]
-    topics["root"]["structureData"] = dict(columns=[dict(id="owner", title="负责人")])
-    topics["first"]["structureData"] = dict(cells=dict(owner="小陈"))
-    topics["leaf"]["structureData"] = dict(cells=dict(owner="小李"))
-    ui.open(diagram, "分支一")
-    expect(ui.scope("schedule")).to_have_count(0)
-    cell = field("treeValue-owner")
-    expect(cell).to_have_value("小陈")
-    cell.fill("小陈、老林")
-    board.canvas.focus()
-    assert ui.read()["topics"]["first"]["structureData"]["cells"]["owner"] == "小陈、老林"
-    ui.undo(diagram)
-    ui.panel.locator("#property-parent").click()
-    ui.panel.locator(".mi-column-add").click()
-    board.frame()
-    columns = ui.read()["topics"]["root"]["structureData"]["columns"]
-    assert len(columns) == 2
-    slug = columns[-1]["id"]
-    column = field("treeColumn-" + slug)
-    expect(column).to_be_focused()
-    assert column.evaluate("e => e.value.length > 0 && e.selectionStart === 0 && e.selectionEnd === e.value.length")
-    ui.page.keyboard.insert_text("审核人")
-    ui.page.keyboard.press("Enter")
-    board.frame()
-    assert ui.read()["topics"]["root"]["structureData"]["columns"][-1] == dict(id=slug, title="审核人")
-    for direction, index in (("left", 0), ("right", 1)):
-        column.locator("..").locator(".mi-column-" + direction).click()
-        board.frame()
-        expect(column).to_be_focused()
-        assert ui.read()["topics"]["root"]["structureData"]["columns"][index]["id"] == slug
-    saved = ui.read()
-    revision = board.read()["revision"]
-    remove = field("treeColumn-owner").locator("..").locator(".mi-column-delete")
-    remove.click()
-    ask = ui.panel.locator(".mi-column-confirm")
-    expect(ask).to_be_visible()
-    expect(ask).to_contain_text("负责人")
-    expect(ask).to_contain_text("2 个有内容的单元格")
-    expect(ask.get_by_role("button", name="取消")).to_be_focused()
-    ui.snapshot("table-delete", "table")
-    ui.page.keyboard.press("Escape")
-    expect(ask).to_be_hidden()
-    expect(remove).to_be_focused()
-    assert board.read()["revision"] == revision and ui.read() == saved
-    remove.click()
-    ask.locator(".mi-column-delete").click()
-    board.frame()
-    expect(column).to_be_focused()
-    expect(field("treeColumn-owner")).to_have_count(0)
-    rows = ui.read()["topics"]
-    for key in ("first", "leaf"):
-        assert "owner" not in rows[key].get("structureData", {}).get("cells", {})
-    ui.undo(saved)
-    expect(field("treeColumn-owner")).to_have_value("负责人")
-    print("Checked row edits, direct column rename, focus after reorder, cancel, delete and restore.", flush=True)
 
 
 def short_touch(ui):
@@ -383,5 +321,4 @@ if __name__ == "__main__":
                     inspector = Inspector(context, args.shots)
                     branch_controls(inspector)
                     topic_and_map(inspector)
-                    table_columns(inspector)
                 assert not errors, errors

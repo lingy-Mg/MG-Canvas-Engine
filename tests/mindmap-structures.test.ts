@@ -8,14 +8,13 @@ import {resolveFlowEndpoint} from "../features/flow-ports.ts";
 import {AssetVault} from "../features/image-assets.ts";
 import {MindMapInput} from "../features/mindmap-input.ts";
 import {layoutGroups,layoutIndex,layoutMap,topicAt,topicBox} from "../features/mindmap-layout.ts";
-import {commitMindTableChange,finishTimelineDraft,finishTopicDraft,foldTopic,getMap,planTopicMove,setMindStyle,topicDraft,topSide,
+import {finishTimelineDraft,finishTopicDraft,foldTopic,getMap,planTopicMove,setMindStyle,topicDraft,topSide,
   withBranchLayout,withBranchOption,withFishboneDirection,withMindLayout,withMindStructureOption,withTopicDate,withTopicSide} from "../features/mindmap.ts";
 import {finishSchedule} from "../features/mindmap.ts";
 import {durationDays,parseSchedule,reschedule,scheduleOverview,scheduleRows,scheduleStatus,withSchedule} from "../features/mindmap-schedule.ts";
 import {timelineCaption,timelineDateAt,timelineDayAt,timelineCoordinate} from "../features/mindmap-timeline.ts";
 import {beginTimelineDrag,previewTimelineDrag} from "../features/timeline-drag.ts";
 import {calendarDay} from "../core/calendar-date.ts";
-import {changeTreeTableColumn,withTreeTableValue} from "../features/mindmap-table-data.ts";
 import {decodeProject,encodeProject} from "../platform/project.ts";
 import {buildScene,hitDetail,hitTest} from "../scene/board.ts";
 import type {DrawGroup} from "../scene/board.ts";
@@ -99,47 +98,15 @@ test("grid configuration changes the placement and round-trips even after changi
   assert.throws(()=>decodeProject(JSON.stringify({...legacy,mindStructureOptions:{map:{gridColumns:0}}})),/结构设置无效/);
 });
 
-test("tree table data columns render multiline editing values, retain the row hit, and survive a project round trip",()=>{
-  let map:MindMap={...source,layout:"tree-table"};
-  map=changeTreeTableColumn(changeTreeTableColumn(map,"root","add"),"root","add");
-  const [first,second]=map.topics.root.structureData!.columns!;
-  map=changeTreeTableColumn(map,"root","rename",first.id,"负责人");
-  map=withTreeTableValue(map,"root","a",first.id,"王明\n协助人：李珊");
-  map=changeTreeTableColumn(map,"root","left",second.id);
-  const rows=layoutMap(map),table=rows[0].treeTableLayout!;
-  assert.deepEqual(table.columnIds,[second.id,first.id]);
-  assert(table.labels.some(label=>label.lines.join("\n")==="王明\n协助人：李珊"));
-  const row=topicBox(map,"a")!,p={x:map.origin.x+(table.edges[1]+table.edges[2])/2,y:center(row.box).y};
-  assert.deepEqual(topicAt(map,p),{topicId:"a",box:row.box,columnId:first.id});
-  const doc={...board,objects:{...board.objects,map}};
-  const group=buildScene(doc).find(group=>group.id===map.id)!;
-  assert.equal(group.topicCount,visible.length);
-  assert.equal(hitDetail([group],p)?.topicId,"a");
-  assert(group.items.some(item=>item.kind==="nodeLabel"&&item.text==="负责人"));
-  for(const encoding of ["legacy","editable"] as const)assert.deepEqual(decodeProject(encodeProject(doc,new AssetVault(),undefined,encoding)).document.objects.map,map);
-  const {editor}=setup(doc);
-  assert(commitMindTableChange(editor,changeTreeTableColumn(map,"root","remove",first.id),"删除列"));
-  assert.equal(getMap(editor,map.id)?.topics.a.structureData,undefined);
-  editor.undo();assert.equal(getMap(editor,map.id)?.topics.a.structureData?.cells?.[first.id],"王明\n协助人：李珊");
-});
-
-test("retired matrix is absent from creation and switching, but existing rows and nested references still reopen",()=>{
-  assert.equal(MIND_LAYOUTS.length,11);
-  assert.equal(withMindLayout(source,"matrix"),undefined);
-  assert.equal(withBranchLayout(source,"a","matrix"),undefined);
-  const map:MindMap={...source,layout:"matrix",structureOptions:{matrixBorders:"headers"},topics:{...source.topics,
-    root:{...source.topics.root,structureData:{rows:[{id:"effort",title:"预估工期"}]}},
-    a1:{...source.topics.a1,text:"4 人日",structureData:{rowId:"effort"}},
-    c:{...source.topics.c,branchStructure:{layout:"matrix"}},
-  }};
-  const doc={...board,objects:{...board.objects,map}};
-  assert.equal(layoutMap(map)[0].matrixLayout!.labels[0].title,"预估工期");
-  assert(layoutGroups(map,layoutMap(map)).some(({view})=>view.rootId==="c"&&view.layout==="matrix"));
-  for(const encoding of ["legacy","editable"] as const)assert.deepEqual(decodeProject(encodeProject(doc,new AssetVault(),undefined,encoding)).document.objects.map,map);
-  const {editor}=setup(doc);
-  assert(setMindStyle(editor,"map","balanced",map.theme));
-  assert.deepEqual(getMap(editor,"map")!.topics,map.topics);
-  editor.undo();assert.deepEqual(getMap(editor,"map"),map);
+test("removed table layouts are rejected for the whole map and independent branches",()=>{
+  assert.equal(readDocument(board).objects.map.kind,"mindmap");
+  for(const layout of ["matrix","tree-table"]){
+    assert.equal(withMindLayout(source,layout),undefined);
+    assert.equal(withBranchLayout(source,"a",layout),undefined);
+    assert.throws(()=>readDocument({...board,objects:{...board.objects,map:{...source,layout}}}));
+    const a={...source.topics.a,branchStructure:{layout}};
+    assert.throws(()=>readDocument({...board,objects:{...board.objects,map:{...source,topics:{...source.topics,a}}}}));
+  }
 });
 
 test("every structure can own a nested branch without covering adjacent native topics",()=>{
@@ -162,24 +129,22 @@ test("every structure can own a nested branch without covering adjacent native t
   }
 });
 
-test("nested calendar and tree-table scopes keep settings, dates and clickable cells across undo and both project formats",()=>{
+test("nested calendar and grid scopes keep settings, dates and topic hits across undo and both project formats",()=>{
   let map=withBranchLayout({...source,layout:"logic"},"a","timeline")!;
   map=withBranchOption(map,"a","timelineFlow","vertical")!;
   map=withTopicDate(withTopicDate(map,"a1","2026-06-20")!,"a2","2026-06-01")!;
   map=withBranchLayout(map,"a1","fishbone")!;
   map=withBranchOption(map,"a1","fishboneDirection","right")!;
-  map=withBranchLayout(map,"c","tree-table")!;
-  map=changeTreeTableColumn(map,"c","add");
-  const column=map.topics.c.structureData!.columns![0].id;
-  map=withTreeTableValue(map,"c","c1",column,"审批组");
-  const rows=layoutMap(map),index=layoutIndex(rows),c=index.get("c")!,table=c.treeTableLayout!;
+  map=withBranchLayout(map,"c","grid")!;
+  map=withBranchOption(map,"c","gridColumns",1)!;
+  const rows=layoutMap(map),index=layoutIndex(rows);
   assert(center(index.get("a2")!.box).y<center(index.get("a1")!.box).y);
   assert(center(index.get("detail")!.box).x>center(index.get("a1")!.box).x);
-  const dataPoint={x:map.origin.x+c.scopeOffset!.x+(table.edges[0]+table.edges[1])/2,y:center(topicBox(map,"c1")!.box).y};
-  assert.equal(topicAt(map,dataPoint)?.columnId,column);
+  const dataPoint=center(topicBox(map,"c1")!.box);
+  assert.equal(topicAt(map,dataPoint)?.topicId,"c1");
   const doc={...board,objects:{...board.objects,map}},group=buildScene(doc).find(part=>part.id===map.id)!;
   assert.equal(hitDetail([group],dataPoint,0)?.topicId,"c1");
-  assert(group.items.some(item=>item.kind==="nodeLabel"&&item.text==="审批组"));
+  assert(index.get("c2")!.box.at.y>index.get("c1")!.box.at.y);
   assert(group.items.some(item=>item.kind==="nodeLabel"&&item.text==="2026-06-08"));
   const {editor,mind}=setup(doc),before=editor.doc;
   assert(mind.focus(map.id,"root"));assert(mind.navigate("arrowright"));
@@ -386,27 +351,6 @@ test("a brace in a mixed map points to its actual child topics while reserving s
   assert(Math.abs(center(topicBox(map,"root")!.box).y-(first+last)/2)<1e-8);
 });
 
-test("tree table uses a hierarchy column and a separate topic column in pre-order rows",()=>{
-  const map={...source,layout:"tree-table"} as const,rows=layoutMap(map);
-  assert.deepEqual(rows.map(row=>row.topic.id),visible);
-  assert(rows.every(row=>row.box.at.x===rows[0].box.at.x));
-  const [group]=buildScene({...board,objects:{map},order:[map.id]});
-  const [frame,divider,...paths]=incoming(group);
-  assert.equal(frame.points.length,5);
-  assert.deepEqual(frame.points[0],frame.points[4]);
-  const [north,south]=divider.points,x=north.x;
-  assert.equal(south.x,x);
-  assert(rows.every(({topic})=>x<topicBox(map,topic.id)!.box.at.x));
-  for(let i=1;i<rows.length;i++){
-    const above=topicBox(map,rows[i-1].topic.id)!.box,below=topicBox(map,rows[i].topic.id)!.box;
-    const [a,b]=paths[i-1].points;
-    assert(a.y>above.at.y+above.height&&a.y<below.at.y&&a.y===b.y&&a.x<x&&b.x>x);
-  }
-  assert.equal(group.picks.length,rows.length);
-  assert.equal(hitDetail([group],{x:x-1,y:center(topicBox(map,"a1")!.box).y}),undefined);
-  assert.equal(hitDetail([group],center(topicBox(map,"a1")!.box))?.topicId,"a1");
-});
-
 test("grid wraps siblings into rows, reserves space for descendants and routes wrapped links around the cells",()=>{
   const map={...source,layout:"grid"} as const,rows=layoutMap(map),index=layoutIndex(rows);
   const a=index.get("a")!,b=index.get("b")!,c=index.get("c")!,deep=index.get("detail")!;
@@ -467,9 +411,9 @@ test("dropping on a grid card's center moves the sibling into that row in either
   }
 });
 
-test("table, grid, fishbone and timeline layouts keep a deep tree editable without truncating its layout",()=>{
+test("grid, fishbone and timeline layouts keep a deep tree editable without truncating its layout",()=>{
   const deep=mindViewportBoard(220);
-  for(const layout of ["tree-table","grid","fishbone","timeline"] as const){
+  for(const layout of ["grid","fishbone","timeline"] as const){
     const map={...deep.objects.map as MindMap,layout};
     const editor=new EditorSession({...deep,objects:{map}},camera);
     const id="t219",last=topicBox(map,id)!;
@@ -927,46 +871,11 @@ test("chain schedules honor inclusive durations, calendar gaps, weekends, fixed 
   assert.equal(plan.get("a")!.endDate,"2027-03-05");assert.equal(empty.size,0);
 });
 
-const matrixMap:MindMap={...source,layout:"matrix",topics:{...source.topics,
-  a:{...source.topics.a,childIds:["a1","a2","a3"]},a1:{...source.topics.a1,text:"成本"},
-  a2:{...source.topics.a2,text:"交付"},a3:topic("a3",[],{text:"成本"}),
-  c:{...source.topics.c,childIds:["c1","c2","c3","c4"]},c1:{...source.topics.c1,text:"交付"},
-  c2:{...source.topics.c2,text:" 成本 "},c3:topic("c3",[],{text:"成本"}),c4:topic("c4",[],{text:"维护"}),
-}};
-const matrixBoard:BoardDocument={...board,objects:{...board.objects,map:matrixMap}};
-
-test("legacy matrix rendering aligns matching dimensions across columns while preserving duplicate and deeply nested topics",()=>{
-  const layout=layoutMap(matrixMap),index=layoutIndex(layout);
-  const {columns,rows,labels}=index.get("root")!.matrixLayout!;
-  assert.deepEqual(labels.map(label=>label.lines.join("\n")),["成本","交付","成本","第 4 行"]);
-  const addresses={root:[0,0],a:[1,0],b:[2,0],c:[3,0],a1:[1,1],detail:[1,1],a2:[1,2],a3:[1,3],
-    c1:[3,2],c2:[3,1],c3:[3,3],c4:[3,4]};
-  for(const [id,[column,row]] of Object.entries(addresses)){
-    const pose=index.get(id)!;
-    assert.deepEqual(pose.matrixAddress,{column,row});
-    const {at,width,height}=pose.box;
-    assert(at.x>columns[column]&&at.x+width<columns[column+1]);
-    assert(at.y>rows[row]&&at.y+height<rows[row+1]);
-  }
-  assert.equal(index.get("hidden"),undefined);
-  assert.deepEqual(center(index.get("root")!.box),{x:0,y:0});
-  assert(index.get("detail")!.box.at.x>index.get("a1")!.box.at.x);
-  const group=buildScene(matrixBoard).find(g=>g.id===source.id)!;
-  assert.equal(group.topicCount,Object.keys(addresses).length);
-  const paths=incoming(group),frame=paths[0];
-  assert.deepEqual(frame.points[0],frame.points.at(-1));
-  assert.equal(paths.length,1+(columns.length-2)+(rows.length-2)+1);
-  const captions=group.items.filter(item=>item.kind==="nodeLabel"&&item.topicId===undefined);
-  assert.deepEqual(captions.map(item=>item.text),["成本","交付","成本","第 4 行"]);
-  for(const {box} of captions)assert.equal(hitDetail([group],center(box)),undefined);
-  assert.equal(hitDetail([group],center(topicBox(matrixMap,"detail")!.box))?.topicId,"detail");
-});
-
 test("structured layouts navigate, edit, fold and keep root branch preferences on reorder",()=>{
   for(const layout of STRUCTURED_MIND_LAYOUTS){
     const {editor,mind}=setup();
     const fishbone=layout==="fishbone",vertical=layout==="org"||layout==="grid"||layout==="timeline";
-    const reading=layout==="tree"||layout==="tree-table"||layout==="timeline";
+    const reading=layout==="tree"||layout==="timeline";
     assert(setMindStyle(editor,source.id,layout,source.theme));
     assert(mind.focus(source.id,"a"));
     assert(mind.navigate(fishbone?"arrowleft":vertical?"arrowdown":"arrowright"));

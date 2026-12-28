@@ -18,7 +18,7 @@ type Access=(r:Reference)=>BoardObject;
 const invalid=(message:string):never=>{throw new Error(message);};
 export function port(item:BoardObject,ref:Reference,key:string):Endpoint{
   const portId=PORT_IDS.find(p=>p===key)??invalid("请选择 north、east、south 或 west 端口");
-  if(item.kind==="mindmap"&&ref.topicId&&!ref.columnId&&(portId==="east"||portId==="west"))
+  if(item.kind==="mindmap"&&ref.topicId&&(portId==="east"||portId==="west"))
     return {kind:"anchor",objectId:item.id,topicId:ref.topicId,portId};
   if(item.kind!=="shape"||item.content)invalid("请选择流程节点或使用 east、west 的脑图主题");
   return {kind:"anchor",objectId:item.id,portId};
@@ -94,8 +94,8 @@ function connector(name:Operation,line:Connector,a:ScriptArgs,access:Access):Con
 export function drawingEdit(name:Operation,item:BoardObject,a:ScriptArgs,access:Access,doc:BoardDocument):BoardObject|undefined{
   if(item.kind==="connector")return connector(name,item,a,access);
   if(item.kind==="mindmap"){
-    const {topicId:id,columnId}=a.handle(0).ref;
-    if(!id||columnId)return;
+    const {topicId:id}=a.handle(0).ref;
+    if(!id)return;
     switch(name){
       case "branch.layout":return withBranchLayout(item,id,a.str(1)==="inherit"?undefined:a.str(1))??invalid("需要非根主题和有效布局");
       case "map.theme":return withMindStyle(item,item.layout,a.str(1))??invalid("无效配色");

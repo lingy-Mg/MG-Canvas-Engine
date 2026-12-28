@@ -13,7 +13,7 @@ const verticalBranches=({layout,structureOptions}:MindMap)=>layout==="org"||layo
 
 /** Structural ordering shared by arrows, insert buttons and drop indicators. */
 export function siblingOrder(scope:MindMap,depth:number,branch:number){
-  const horizontal=verticalBranches(scope)||scope.layout==="matrix"&&depth===1;
+  const horizontal=verticalBranches(scope);
   return {axis:horizontal?"x" as const:"y" as const,reverse:scope.layout==="fishbone"&&depth===2&&branch%2===1};
 }
 
@@ -69,19 +69,6 @@ function closestPeer(from:LocalTopic,rows:readonly LocalTopic[],direction:number
     const gap=(coordinate(row)-here)*direction;
     // Opposite branches can share a row. Break numerical ties in visible order.
     if(gap>1e-8&&gap<best-1e-8){best=gap;nearest=row;}
-  }
-  return nearest;
-}
-
-function matrixTopic(from:LocalTopic,rows:readonly LocalTopic[],vertical:boolean,direction:number){
-  const {column,row}=from.matrixAddress!,y=centerY(from);
-  let nearest:LocalTopic|undefined,best=Infinity,alignment=Infinity;
-  for(const candidate of rows){
-    const cell=candidate.matrixAddress;
-    if(!cell||(vertical?cell.column!==column:cell.row!==row))continue;
-    const offset=centerY(candidate)-y,gap=(vertical?offset:cell.column-column)*direction;
-    if(gap<=0||gap>best||gap===best&&Math.abs(offset)>=alignment)continue;
-    best=gap;alignment=Math.abs(offset);nearest=candidate;
   }
   return nearest;
 }
@@ -152,10 +139,6 @@ export class MindNavigation{
       const root=attachments.get(row.topic.id)?.root;
       return root?center({...row,box:root}):center(row);
     }:center;
-    if(from.matrixAddress){
-      this.reset();
-      return matrixTopic(from,rows,vertical,direction);
-    }
     if(vertical===alongY){
       if(this.path?.root!==rootId)this.path={root:rootId,coordinate:coordinate(from),lastChild:{left:new Map(),right:new Map()}};
       const side=direction<0?"left":"right";
@@ -177,7 +160,7 @@ export class MindNavigation{
       return nearest;
     }
     this.reset();
-    if(layout==="tree"||layout==="tree-table"||layout==="timeline")return rows[rows.indexOf(from)+direction];
+    if(layout==="tree"||layout==="timeline")return rows[rows.indexOf(from)+direction];
     if(layout==="grid"||layout==="bracket"||layout==="fishbone"&&from.parent){
       if(!from.parent)return;
       const siblings=view.topics[from.parent].childIds;

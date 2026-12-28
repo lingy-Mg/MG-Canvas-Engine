@@ -11,20 +11,8 @@ function selectedGroup(scope:MindLayoutGroup,range:ReadonlySet<Id>):MindLayoutGr
   const {view}=scope,rows=scope.rows.filter(row=>range.has(row.topic.id));
   if(!rows.length)return [];
   if(rows.length===scope.rows.length)return [scope];
-  const first=rows[0],table=scope.rows[0].treeTableLayout;
-  if(table){
-    // Cell labels share their row's top even when a cell wraps or the topic
-    // has a nested structure. Don't copy text just because it lies in the crop.
-    const tops=new Set(rows.map(row=>row.box.at.y));
-    const labels=table.labels.filter(({header,box})=>header?!first.depth:tops.has(box.at.y));
-    const top=first.depth?first.box.at.y-10*(view.scale??1):table.top;
-    rows[0]={...first,treeTableLayout:{...table,labels,top,headerBottom:first.depth?top:table.headerBottom}};
-  }else if(view.layout==="matrix"){
-    // A partial grid has no header-to-cell branches. Preserve only the
-    // internal trees below the cells and paint the selected boxes separately.
-    const branches=rows.filter(row=>row.depth>=2);
-    return branches.length?[{...scope,rows:branches}]:[];
-  }else if(!first.depth&&(view.layout==="timeline"||view.layout==="fishbone")){
+  const first=rows[0];
+  if(!first.depth&&(view.layout==="timeline"||view.layout==="fishbone")){
     if(!rows.some(row=>row.depth===1))rows.shift();
     else if(first.timelineAxis){
       const axis=first.timelineAxis,vertical=view.structureOptions?.timelineFlow==="vertical";

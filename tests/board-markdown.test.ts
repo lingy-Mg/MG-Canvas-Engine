@@ -26,10 +26,9 @@ const board:BoardDocument={
   // Reverse the layer order of the two text blocks to check their reading order.
   order:[...mixed.order,...extra.map(item=>item.id).reverse()],
   objects:{...mixed.objects,...Object.fromEntries(extra.map(item=>[item.id,item])),"map-a":{
-    ...map,layout:"tree-table",topics:{...map.topics,
-      "root-a":{...map.topics["root-a"],structureData:{columns:[{id:"owner",title:"负责人"}]}},
+    ...map,topics:{...map.topics,
       "child-a":{...map.topics["child-a"],childIds:["leaf"],collapsed:true},
-      leaf:{id:"leaf",text:"确认 *门禁*\n留档",childIds:[],collapsed:false,completed:true,date:"2026-01-20",structureData:{cells:{owner:"张三"}}},
+      leaf:{id:"leaf",text:"确认 *门禁*\n留档",childIds:[],collapsed:false,completed:true,date:"2026-01-20"},
     },
   }},
 };
@@ -38,7 +37,7 @@ test("whole-board Markdown retains text, folded topics, flow directions and all 
   assertDocument(board);
   const source=encodeBoardMarkdown(board,"项目 #1\n移交");
   assert.ok(source.startsWith("# 项目 #1 移交\n"));
-  assert.match(source,/### 会议室系统 · 列：负责人\n\n- \[x\] 预约\n  - \[x\] 确认 \\\*门禁\\\*<br>留档 · 2026-01-20 · 负责人：张三/);
+  assert.match(source,/### 会议室系统\n\n- \[x\] 预约\n  - \[x\] 确认 \\\*门禁\\\*<br>留档 · 2026-01-20/);
   assert.match(source,/### 另一个脑图/);
   assert.match(source,/### 流程组 1[\s\S]*- 提交预约（节点 \d+） → 需要审批？（提交后）/);
   assert.match(source,/↔ 脑图「会议室系统」 \/ 确认 \\\*门禁\\\*<br>留档（转到）/);

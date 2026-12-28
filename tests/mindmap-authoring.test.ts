@@ -37,11 +37,6 @@ for(const layout of MIND_LAYOUTS)test(layout+" creates editable localized exampl
           box.at.y+box.height<=b.at.y+.001||b.at.y+b.height<=box.at.y+.001,topic.text+" overlaps "+other.text);
       }
     }
-    if(layout==="tree-table"){
-      const columns=root.structureData?.columns;
-      assert.deepEqual(columns?.map(c=>c.id),["owner","state"]);
-      for(const t of topics)if(t!==root)for(const c of columns!)assert.ok(t.structureData?.cells?.[c.id]);
-    }
     if(layout==="timeline"){
       assert.equal(map.topics[root.childIds[0]].date,"2028-02-26");
       assert.equal(map.topics[root.childIds[1]].endDate,"2028-03-02");
@@ -87,18 +82,17 @@ test("new maps and outlines open to the right, while old editable files with no 
   }
 });
 
-test("creation and recovery reject invalid layouts and sides, while older drafts still load",()=>{
-  const editor=new EditorSession(doc(),camera);
-  assert.equal(importTopicOutline(editor,"x",blank.origin,undefined,"matrix" as SelectableMindLayout),undefined);
-  assert.deepEqual(editor.doc.order,[]);
-  const map={kind:"map",id:"r",mapId:"m",at:blank.origin};
+test("creation and recovery reject invalid layouts and sides while accepting default map drafts",()=>{
+  const editor=new EditorSession(doc(),camera),map={kind:"map",id:"r",mapId:"m",at:blank.origin};
   assert.deepEqual(head(map).draft?.target,map);
-  assert.throws(()=>head({...map,layout:"matrix"}),/草稿/);
+  for(const layout of ["unknown","matrix","tree-table"]){
+    assert.equal(importTopicOutline(editor,"x",blank.origin,undefined,layout as SelectableMindLayout),undefined);
+    assert.throws(()=>head({...map,layout}),/草稿/);
+  }
+  assert.deepEqual(editor.doc.order,[]);
   const child={kind:"child",id:"new",mapId:"map",relativeTo:"root"};
   for(const side of [undefined,"left","right"])assert.deepEqual(head({...child,side}).draft?.target,{...child,side});
   assert.throws(()=>head({...child,side:"diagonal"}),/草稿/);
-  const old={kind:"matrix-cell",id:"topic",mapId:"map",rootId:"root",columnId:"col",rowSlot:0};
-  assert.deepEqual(head(old).draft?.target,old);
 });
 
 test("both add buttons pin the intended side, respect rotation, screen edges and obstacles",()=>{

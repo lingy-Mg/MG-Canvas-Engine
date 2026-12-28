@@ -18,7 +18,7 @@ export function scriptInputs(get:Lookup,bindings:Record<string,Reference>,extend
     if(extended){
       const obj=get(ref.id);
       if(!obj||ref.lost||ref.topicId&&!(obj.kind==="mindmap"&&obj.topics[ref.topicId]))throw new Error("引用失效 · "+name);
-      if(ref.row===undefined&&!ref.columnId){
+      if(ref.row===undefined){
         row.kind=obj.kind;
         if("at" in obj){row.x=obj.at.x;row.y=obj.at.y;}
         if("width" in obj){row.width=obj.width;row.height=obj.height;}

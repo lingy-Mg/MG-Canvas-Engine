@@ -8,7 +8,7 @@ import {moveObjects,planMove} from "../session/transform.ts";
 import { SceneProjection } from "../scene/projector.ts";
 import { planFlowLayout } from "./flow-layout.ts";
 import { acceptsGap, arrangeCommands, isArrangeCommand, planArrange } from "./arrange.ts";
-import { beforeTopicRename, newMindDraft, planTopicAddition, planTopicDeletion, planTopicMove, topSide, withBranchSide, withMindLayout, withTopicInput, withTopicRows } from "./mindmap.ts";
+import { newMindDraft, planTopicAddition, planTopicDeletion, planTopicMove, topSide, withBranchSide, withMindLayout, withTopicInput, withTopicRows } from "./mindmap.ts";
 import {markdownOutline} from "./mindmap-markdown.ts";
 import {mindDensity,withMindDensity} from "./mindmap-density.ts";
 import {bindTask,detachTask,requireTask,reviseTask} from "./task-linking.ts";
@@ -39,16 +39,14 @@ import { removedEndpointPatches } from "./flow.ts";
 import { removedTopicEndpointPatches } from "./flow-ports.ts";
 
 export function reject(code: string, message: string): never { throw new CommandError(code, message); }
-// Native projects accept historical layouts. Raw tool writes may preserve an
-// existing branch in a whole-topic replacement, but cannot assign it elsewhere.
-function checkBranchLayout(branch:unknown,previous?:Topic){
-  if(isRecord(branch)&&!isMindLayout(branch.layout)&&branch.layout!==previous?.branchStructure?.layout)
+function checkBranchLayout(branch:unknown){
+  if(isRecord(branch)&&!isMindLayout(branch.layout))
     reject("INVALID","Expected a branch layout: "+MIND_LAYOUTS.join(", "));
 }
-function checkMapLayouts(fields:Record<string,unknown>,previous?:MindMap){
+function checkMapLayouts(fields:Record<string,unknown>){
   if(fields.layout!==undefined&&!isMindLayout(fields.layout))reject("INVALID","Expected a mind map layout: "+MIND_LAYOUTS.join(", "));
-  if(isRecord(fields.topics))for(const [id,topic] of Object.entries(fields.topics)){
-    if(isRecord(topic))checkBranchLayout(topic.branchStructure,previous?.topics?.[id]);
+  if(isRecord(fields.topics))for(const topic of Object.values(fields.topics)){
+    if(isRecord(topic))checkBranchLayout(topic.branchStructure);
   }
 }
 function operationError(error:unknown,index:number):CommandError{
@@ -112,7 +110,7 @@ const interactionFields={
   configureScript:["id","config","group"],
   previewScript:["id","group","clicked","selection","steps","watch","checksOnly"],
   reviewRecords:["id","group","offset","limit","choices"],
-  mapRecords:["id","action","matchBy","row","col","rows","topicId","treeRoot","columnId","task","field","mode","end","keyCol","x","y","template","labels","group","taskGroup"],
+  mapRecords:["id","action","matchBy","row","col","rows","task","field","mode","end","keyCol","x","y","template","labels","group","taskGroup"],
   configureInteraction:["id","config","group"],
   inspectInteraction:["id","topicId","group"],
   previewInteraction:["id","input","end","rules","group"],
@@ -837,8 +835,7 @@ function prepare(editor: EditorSession, input: unknown,detachEdgesOnRemove:boole
       const topicId = string(op.topicId, "topicId");
       if (current.kind !== "mindmap" || !Object.hasOwn(current.topics, topicId)) reject("NOT_FOUND", "Unknown map/topic");
       checkBranchLayout(fields.branchStructure);
-      const base=typeof fields.text==="string"&&fields.text!==current.topics[topicId].text?beforeTopicRename(current,topicId):current;
-      const topic = {...base.topics[topicId], ...fields} as Record<string,unknown>;
+      const topic = {...current.topics[topicId], ...fields} as Record<string,unknown>;
       if(fields.date===null){
         delete topic.date;
         if(fields.endDate===undefined)delete topic.endDate;
@@ -846,7 +843,7 @@ function prepare(editor: EditorSession, input: unknown,detachEdgesOnRemove:boole
       if(fields.endDate===null)delete topic.endDate;
       if(fields.task===null)delete topic.task;
       if(fields.note===null)delete topic.note;
-      put({...base, topics:{...base.topics, [topicId]:topic as Topic}});
+      put({...current, topics:{...current.topics, [topicId]:topic as Topic}});
     } else {
       if(current.kind==="calendar"&&Object.hasOwn(fields,"holidays")){
         const {holidays,...other}=fields;
@@ -854,7 +851,7 @@ function prepare(editor: EditorSession, input: unknown,detachEdgesOnRemove:boole
         put({...calendar,...other} as BoardObject);
         return;
       }
-      if(current.kind==="mindmap")checkMapLayouts(fields,current);
+      if(current.kind==="mindmap")checkMapLayouts(fields);
       const next={...current,...fields};
       if(fields.note===null&&(next.kind==="shape"||next.kind==="connector"))delete next.note;
       put(next as BoardObject);

@@ -2,7 +2,7 @@
 
 主题上的 `image` 引用工程内的图片。修改或复制时保留原件、尺寸和显示设置。`only:true` 仅隐藏标题和外框，原文仍在。工作台中可单选主题后粘贴图片，拖图片的角等比缩放，双击查看原图。流程节点在 `assetId` 和 `imageSettings` 中保存图片与设置。
 
-阅读已有脑图时，先按[磁盘读取示例](project.md#先读目录再展开分支)取目标图的一层大纲或所问分支。纯文字需求可直接用这份 Markdown 回答。要判断左右分支、日期、表格内容或节点外观，再读取相关字段或局部渲染图。
+阅读已有脑图时，先按[磁盘读取示例](project.md#先读目录再展开分支)取目标图的一层大纲或所问分支。纯文字需求可直接用这份 Markdown 回答。要判断左右分支、日期、备注或节点外观，再读取相关字段或局部渲染图。
 
 用[磁盘工具](project.md)从 Markdown 创建原生主题树。省略布局时，新建脑图默认向右展开（`right`）。现有窗口支持 `mindmap` 操作时，可在 `canvas_edit` 提供新 `id`、空区的整数 `x`、`y` 与 `markdown`。局部修改用 `topic`、`addTopic`、`deleteTopic` 或 `moveTopic`，布局和侧别用 `setMapLayout`、`setBranchSide`。公开范围以当前磁盘操作目录或实时工具 Schema 为准。[种子示例](#创建并选择正确的画板)可用于不支持结构操作的旧版本。
 
@@ -28,7 +28,7 @@
 
 ## 选用结构布局
 
-内容有更明确的组织方式时，按其信息关系选择结构。先确定根和分支的含义，再用列表原顺序或日期校对实际阅读方向。整图可用标准 `left`、`right`、`balanced` 或下表的 `layout`。下表设置写在 `structureOptions` 中，省略时由引擎采用默认值。
+内容有更明确的组织方式时，按其信息关系选择结构。先确定根和分支的含义，再用列表原顺序或日期校对实际阅读方向。整图与分支共用十种布局，包括 `left`、`right`、`balanced` 和下表中的七种结构。下表设置写在 `structureOptions` 中，省略时由引擎采用默认值。
 
 | `layout` | 适用内容与检查 | 可用设置 |
 | --- | --- | --- |
@@ -36,18 +36,17 @@
 | `logic` 逻辑图 | 问题分解和有层级的论证。同深度对齐，检查父子分组。 | `logicDirection` 为 `left` 或 `right` |
 | `org` 组织结构图 | 汇报、职责或上下级。检查纵向层级和横向同级顺序。 | `orgDirection` 为 `down` 或 `up` |
 | `bracket` 括号图 | 用括号呈现归纳、包含关系和并列例项。 | `bracketDirection` 为 `left` 或 `right` |
-| `tree-table` 树型表格 | 分层任务清单和多属性记录。根主题 `structureData.columns` 写 `[{id,title}]`，行主题 `structureData.cells` 按列 ID 写文字。 | 检查列标题、行层级和文本对应 |
 | `grid` 网格 | 大量并列小类或条目。检查网格顺序和列宽留白。 | `gridColumns` 为 1–12，省略为自动；`gridAlignment` 为 `left`、`center` 或 `right` |
 | `fishbone` 鱼骨图 | 一个结果及多类原因。主轴两侧的枝条表达原因类别。 | `fishboneDirection` 为 `left` 或 `right` |
 | `timeline` 时间轴 | 里程碑用 `date`，跨天任务再加 `endDate`。同日保留原顺序，未排期事项检查跟随关系。 | `timelineFlow` 为 `off-axis`（横向交替）、`horizontal`（横向单侧）或 `vertical`。`timelineScale` 选 `calendar`（真实间隔）或 `equal`（日期等距）。日历刻度 `timelineTicks` 选 `auto/day/week/month/quarter/year` |
 
-同一图的子树需要不同结构时，在分支起点主题写 `branchStructure:{"layout":"timeline","options":{"timelineFlow":"vertical"}}`。未覆写的子树继承上层，原来的主题 ID、父子层级和顺序继续有效。确认每个分支的结构都有实际用途，再核对混排后相邻子树、同侧顺序、轴与日期、数据行列及跨对象连线。[混排工程样例](../examples/mixed-layout.mgcanvas)
+同一图的子树需要不同结构时，在分支起点主题写 `branchStructure:{"layout":"timeline","options":{"timelineFlow":"vertical"}}`。未覆写的子树继承上层，原来的主题 ID、父子层级和顺序继续有效。确认每个分支的结构都有实际用途，再核对混排后相邻子树、同侧顺序、时间轴日期及跨对象连线。[混排工程样例](../examples/mixed-layout.mgcanvas)
 
 **甘特图排期。** 任意脑图都能在工作台打开「甘特图」。先查 `tools --op topic` 或实时 Schema，确认支持 `task`。磁盘和实时 MCP 都可以提交 `{"op":"topic","id":"plan","topicId":"launch","fields":{"date":"2027-03-02","endDate":"2027-03-08","task":{"owner":"陈夏","progress":40,"predecessors":["review"]}}}`。负责人最长 64 个 UTF-16 代码单元。部分进度为 1 至 99 的整数，0 省略，完成或重开用 `setTopicCompletion`。分支按叶子任务汇总。
 
 前置任务使用同图已有主题 ID，最多 100 个，不能重复或成环。后项最早在前置全部结束的次日开始。改期不会自动顺延。先单独提交 `{"op":"resolveTopicDependencies","id":"plan","preview":true}` 查看整图顺延结果，确认需要顺延后在同一修订用新的操作 ID 提交 `preview:false`。预览只约束这一项操作，同批其他编辑仍会生效。回执 `count` 是总数，`changes` 最多列出前 100 项，`truncated` 提醒是否截断。先读回 `task` 合并再写，字段整体替换。用 `task:null` 清除负责人、部分进度和依赖。用 `read --map 图名 --tasks --ids` 核对。甘特图 SVG、CSV 导出在界面操作，CLI 的 PNG 仍按脑图布局绘制。
 
-用磁盘 `topic.fields` 可改 `date`、`completed`、`appearance`、`branchStructure` 和 `structureData`。嵌套字段会整体替换，先用 `inspect --id` 读取原值，再合并相关列或样式。时间轴按日历日期排布，未标日期的子项跟随最近的已排期父主题，其他未排期事项在轴末端，大纲顺序沿用原主题树。树型表格的列和行值使用 `structureData`。要按相同维度横向比较多个对象，用[独立表格](reports.md)的 `table` 操作创建，再用 `cell` 修改单元格。界面上可从「整图属性」调整布局与配色，从「分支操作」选「子分支结构」或改日期、外观和完成状态。
+用磁盘 `topic.fields` 可改 `date`、`completed`、`note`、`appearance` 和 `branchStructure`。嵌套字段会整体替换，先用 `inspect --id` 读取原值，再合并布局或样式。时间轴按日历日期排布，未标日期的子项跟随最近的已排期父主题，其他未排期事项在轴末端，大纲顺序沿用原主题树。要按相同维度横向比较多个对象，用[独立表格](reports.md)的 `table` 操作创建，再用 `cell` 修改单元格。界面上可从「整图属性」调整布局与配色，从「分支操作」选「子分支结构」或改日期、外观和完成状态。
 
 后台新增里程碑可在同一批次先用 `addTopic` 指定 `newId`，再用 `topic` 对该 ID 设置 `date:"YYYY-MM-DD"`。时间段可用 `{"op":"topic","id":"plan","topicId":"launch","fields":{"date":"2027-03-02","endDate":"2027-03-08"}}`，含首尾共 7 天。先查目标工具是否支持 `endDate`。磁盘和实时工具都可用 `endDate:null` 恢复为里程碑，`date:null` 清除起止日期。编辑编组脑图时带直接父组 `group`。用 `read --tasks` 回读日期。工作台的「排期管理」支持批量平移和粘贴新增，脚本需要对各主题逐项计算日期，并放在同一批次中。
 

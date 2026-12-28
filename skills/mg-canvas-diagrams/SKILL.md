@@ -52,7 +52,7 @@ python -X utf8 $tool --repo . inspect 书市.mgcanvas --kind taskLink
 | 网页、HTML 单文件、多文件站点、跨页跳转、网页与画布联动 | 用 [web-component.py](examples/web-component.py) 从网址、HTML 或目录建板。交互用 `canvas.get("Web01")`、`mgCanvas.on` 和 `mgCanvas.emit`。[制作与验收](references/web.md) · [可运行示例](examples/web-events.mgcanvas) |
 | 跨模块架构与业务全景 | 用 `section`、`shape` 和 `connector` 组织主线与分区，就近放置明细。见[工具借还与检修](examples/tool-loan.mgcanvas) |
 | 单一流程、网络拓扑 | `new 文件 --mermaid 流程.mmd` 自动排流程。精确布局用原生节点与绑定线。[分支示例](examples/branch-flow.mmd) · [端点和分区](references/flow.md) |
-| 层级、时间轴、树型表格、大纲 | `new 文件 --markdown 提纲.md` 建主题树，`read 文件 --map 图名 --tasks --ids` 查分支。用 `topic` 改局部，`setTopicCompletion` 影响整支。[十一种布局与混排](references/mindmap.md) |
+| 层级、时间轴、大纲 | `new 文件 --markdown 提纲.md` 建主题树，`read 文件 --map 图名 --tasks --ids` 查分支。用 `topic` 改局部，`setTopicCompletion` 影响整支。[十种布局与混排](references/mindmap.md) |
 | 项目排期、跨图任务、按月日程 | 独立项目用 `create` 建 `gantt`，改行用 `ganttTask`。沿用脑图排期改主题。`taskLink` 同步任务，日历普通文字和日期标注分开更新。[四处同步示例](examples/linked-plan.json) · [选图、改期与核验](references/gantt.md) |
 | 独立计时器 | 用 `create` 建 `kind:"timer"`，写入 `id`、`at`、宽高、`rotation:0`、`mode`（`countdown` 或 `stopwatch`）、`seconds`（1–5999 的整数）和布尔值 `audible`。可写单行 `title`。用 `inspect --kind timer` 核对。新建时省略 `progress`，修改已有计时器时保留其中的已用毫秒数及分段。重开时暂停，开始和记段在窗口内操作，不附脚本。 |
 | 便签、网址、正文、公式、计算卡片 | `card` 可选 `sticky`、`markdown` 或 `calculator`。计算卡片在 `text` 中逐行写算式，变量仅供本卡后续行引用。正文在 `label`，备注用 `note`。`--markdown` 会建脑图。图文卡保留 `content.media`。[混合画板](references/project.md#混合画板) · [文档资源](references/media-groups.md#图文文档和-obsidian) |

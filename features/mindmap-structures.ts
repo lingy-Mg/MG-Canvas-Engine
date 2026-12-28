@@ -3,15 +3,12 @@ import type {Box,Point} from "../core/geometry.ts";
 import {halfGridGap} from "../core/grid-metrics.ts";
 import type {MindStructureOptions} from "../core/mind-structure.ts";
 import type {LocalTopic,TopicSize} from "./mindmap-layout.ts";
-import {placeMatrix} from "./mindmap-matrix.ts";
-import type {MatrixAddress,MatrixLayout} from "./mindmap-matrix.ts";
 import {branchLane,placeTimeline} from "./mindmap-timeline.ts";
 import type {TimelineAxis} from "./mindmap-timeline.ts";
-import {measureTreeTable} from "./mindmap-tree-table.ts";
 
 export type MeasuredTopic={
   topic:Topic;size:TopicSize;depth:number;branch:number;parent?:Id;
-  children:MeasuredTopic[];x:number;y:number;gridRow?:number;gridRail?:number;matrixAddress?:MatrixAddress;
+  children:MeasuredTopic[];x:number;y:number;gridRow?:number;gridRail?:number;
   timelineRail?:number;timelineMark?:number;timelineAxis?:TimelineAxis;timelineSide?:-1|1;
 };
 type Measure=(topic:Topic,depth:number)=>TopicSize;
@@ -32,7 +29,6 @@ function visibleTree(map:MindMap,measure:Measure):MeasuredTopic[]{
 }
 
 export const treeIndent=(scale:number,spacing:number)=>halfGridGap((27+spacing/3)*scale);
-export const treeTableStep=(scale:number,spacing:number)=>(16+spacing/5)*scale;
 export const gridLevelGap=(scale:number,spacing:number)=>halfGridGap((30+spacing)*scale);
 export const orgLevelGap=(scale:number,spacing:number)=>halfGridGap((26+spacing)*scale);
 export const fishboneRun=(rise:number)=>rise/2;
@@ -220,13 +216,11 @@ function placeFishbone(rows:readonly MeasuredTopic[],scale:number,spacing:number
   }
 }
 
-export function structuredLayout(map:MindMap,layout:StructuredMindLayout,measure:Measure,scale:number,spacing:number,source=map):readonly LocalTopic[]{
+export function structuredLayout(map:MindMap,layout:StructuredMindLayout,measure:Measure,scale:number,spacing:number):readonly LocalTopic[]{
   const axes=structureAxes(map),vertical=axes==="vertical";
   const rows=visibleTree(map,vertical?(topic,depth)=>{
     const size=measure(topic,depth);return {...size,width:size.height,height:size.width};
   }:measure);
-  let matrixLayout:MatrixLayout|undefined;
-  const treeTable=layout==="tree-table"?measureTreeTable(rows,scale):undefined;
   // Custom stroke widths are in canvas units, including on a half-size map.
   const gap=spacing*scale>=MAX_TOPIC_STROKE+scale?spacing*scale:
     rows.reduce((n,row)=>Math.max(n,(row.topic.appearance?.strokeWidth??0)+scale),spacing*scale);
@@ -235,19 +229,14 @@ export function structuredLayout(map:MindMap,layout:StructuredMindLayout,measure
     case "logic":placeLevels(rows,false,logicLevelGap(scale,spacing),gap);break;
     case "org":placeLevels(rows,true,orgLevelGap(scale,spacing),gap);break;
     case "bracket":placeBrackets(rows,gridLevelGap(scale,spacing),gap);break;
-    case "tree-table":placeRows(rows,0,(18+spacing/2)*scale);break;
     case "grid":placeGrid(rows,scale,spacing,map.structureOptions);break;
     case "fishbone":placeFishbone(rows,scale,spacing,gap);break;
     case "timeline":placeTimeline(rows,scale,spacing,map.structureOptions);break;
-    case "matrix":matrixLayout=placeMatrix(rows,source,scale,spacing);break;
   }
   const fishbone=layout==="fishbone",mirror=fishbone&&map.fishboneDirection==="right";
-  const treeTableLayout=treeTable?.();
-  return rows.map(({topic,depth,branch,parent,x,y,gridRow,gridRail,matrixAddress,timelineRail,timelineMark,timelineAxis,timelineSide,size:{width,height,lines,fontSize,checkLabelWidth,fold,timelineDateHeight}})=>({
+  return rows.map(({topic,depth,branch,parent,x,y,gridRow,gridRail,timelineRail,timelineMark,timelineAxis,timelineSide,size:{width,height,lines,fontSize,checkLabelWidth,fold,timelineDateHeight}})=>({
     topic,depth,branch,parent,side:depth>0&&(fishbone&&!mirror||axes==="reverse-x"||axes==="reverse-y")?"left":"right",
     box:structureBox({at:{x:mirror?-x-width:x,y},width,height,rotation:0},axes),lines,fontSize,checkLabelWidth,fold,gridRow,gridRail,
-    ...(matrixAddress?{matrixAddress}:{}),...(matrixLayout&&!depth?{matrixLayout}:{}),
-    ...(treeTableLayout&&!depth?{treeTableLayout}:{}),
     ...(timelineRail===undefined?{}:{timelineRail}),
     ...(timelineSide===undefined?{}:{timelineSide}),
     ...(timelineMark===undefined?{}:{timelineMark}),...(timelineAxis?{timelineAxis}:{}),

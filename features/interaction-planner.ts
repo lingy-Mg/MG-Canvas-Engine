@@ -185,7 +185,7 @@ export function planCommands(doc:BoardDocument,key:string,c:Interaction,program:
       case "link.arrow":put(arrow(item,a.str(1)));return;
       case "task.after":case "task.unlink":put(setPredecessor(get,ref,name==="task.after"?a.handle(1).ref:undefined,a.size>2?a.num(2):0));return;
       case "gantt.schedule":case "gantt.resolve":{
-        if(item.kind!=="mindmap"||!ref.topicId||ref.columnId)throw new Error("请选择脑图分支");
+        if(item.kind!=="mindmap"||!ref.topicId)throw new Error("请选择脑图分支");
         const batch=schedule(item,ref.topicId,get,a,name==="gantt.resolve");
         touch(0,batch.length);writes.push(...batch);touched.add(id);return;
       }
@@ -284,7 +284,7 @@ export function planCommands(doc:BoardDocument,key:string,c:Interaction,program:
     const drawing=drawingEdit(name,item,a,access,doc);
     if(drawing){put(drawing);return;}
     if(name.startsWith("topic.")||name==="map.layout"){
-      if(item.kind!=="mindmap"||!ref.topicId||ref.columnId)throw new Error("请选择脑图主题");
+      if(item.kind!=="mindmap"||!ref.topicId)throw new Error("请选择脑图主题");
       const topicId=ref.topicId,topic=item.topics[topicId];
       switch(name){
         case "topic.create":{

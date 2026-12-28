@@ -12,7 +12,6 @@ import {onGrid,ZOOM} from "../core/geometry.ts";
 import type {Camera,Point} from "../core/geometry.ts";
 import {assertAsset,AssetVault,MAX_TOTAL_ASSET_BYTES,sameAssetMetadata} from "../features/image-assets.ts";
 import type {AssetPayload} from "../features/image-assets.ts";
-import type {LegacyMatrixDraftTarget} from "../features/mindmap-legacy-draft.ts";
 import {decodeProject,encodeProject,readProjectNames} from "./project.ts";
 import type {ProjectNames,ProjectPackage} from "./project.ts";
 
@@ -22,8 +21,6 @@ export type DraftTarget =
   | {kind:"calendar";id:string;day:string;before:string;holiday?:string;beforeHoliday?:string}
   | {kind:"card";id:string;at:Point;content:CardStyle;fill:string;sourceMode?:boolean}
   | {kind:"cell";id:string;row:number;col:number;style?:CellStyle}
-  | LegacyMatrixDraftTarget
-  | {kind:"tree-cell";id:string;mapId:string;rootId:string;columnId:string;header:boolean}
   | {kind:"topic";mapId:string;id:string}
   | {kind:"child";mapId:string;id:string;relativeTo:string;side?:"left"|"right"}
   | {kind:"sibling";mapId:string;id:string;relativeTo:string;before?:true}
@@ -51,8 +48,6 @@ function validTarget(t:unknown):t is DraftTarget {
     (t.style===undefined||validCellStyle(t.style));
   if(t.kind==="text")return t.at===undefined||isPoint(t.at)&&onGrid(t.at);
   if(!isId(t.mapId))return false;
-  if(t.kind==="matrix-cell")return isId(t.rootId)&&isId(t.columnId)&&Number.isSafeInteger(t.rowSlot)&&Number(t.rowSlot)>=0;
-  if(t.kind==="tree-cell")return isId(t.rootId)&&isId(t.columnId)&&typeof t.header==="boolean"&&(!t.header||t.id===t.rootId);
   return t.kind==="topic"||t.kind==="child"&&isId(t.relativeTo)&&(t.side===undefined||t.side==="left"||t.side==="right")||
     t.kind==="sibling"&&isId(t.relativeTo)&&(t.before===undefined||t.before===true)||
     t.kind==="map"&&isPoint(t.at)&&onGrid(t.at)&&(t.layout===undefined||isMindLayout(t.layout));

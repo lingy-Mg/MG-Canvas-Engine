@@ -157,41 +157,40 @@ function temp(t:{after:(cb:()=>void)=>void}){
   t.after(()=>{for(const name of readdirSync(dir))unlinkSync(join(dir,name));rmdirSync(dir);});
   return dir;
 }
-test("disk writes reject retired layouts on every assignment path and preserve existing native maps",t=>{
+test("disk operations reject removed layouts without creating or changing files",t=>{
   const dir=temp(t),file=join(dir,"layouts.mgcanvas");
   const root={id:"r",text:"主题",collapsed:false,childIds:["a"]},a={id:"a",text:"内容",collapsed:false,childIds:[]};
-  const topics={r:root,a},oldTopics={r:root,a:{...a,branchStructure:{layout:"matrix"}}};
+  const topics={r:root,a};
   const map={id:"map",kind:"mindmap",rootId:"r",layout:"right",origin:{x:0,y:0},topics};
   const seed={op:"create",value:map};
-  for(const op of [
-    {op:"mindmap",id:"other",x:0,y:0,markdown:"# 示例",layout:"matrix"},
-    {op:"create",value:{...map,id:"other",layout:"matrix"}},
-    {op:"create",value:{...map,id:"other",topics:oldTopics}},
-    {op:"setMapLayout",id:"map",layout:"matrix"},
-    {op:"update",id:"map",fields:{layout:"matrix"}},
-    {op:"update",id:"map",fields:{topics:oldTopics}},
-    {op:"topic",id:"map",topicId:"a",fields:{branchStructure:{layout:"matrix"}}},
-  ]){
-    const failed=run(["new","--out",file,"--ops","-"],2,[seed,op]);
-    assert.equal(failed.code,"INVALID");
-    assert.deepEqual(readdirSync(dir),[]);
+  const project={format:"mg-canvas.project",version:1,assets:{},document:{
+    id:"legacy",theme:"paper",schemaVersion:1,order:["map"],objects:{map},assets:{},
+  }};
+  assert.deepEqual(decodeProject(JSON.stringify(project)).document.objects.map,map);
+  for(const layout of ["matrix","tree-table"]){
+    const oldTopics={r:root,a:{...a,branchStructure:{layout}}};
+    for(const op of [
+      {op:"mindmap",id:"other",x:0,y:0,markdown:"# 示例",layout},
+      {op:"create",value:{...map,id:"other",layout}},
+      {op:"create",value:{...map,id:"other",topics:oldTopics}},
+      {op:"setMapLayout",id:"map",layout},
+      {op:"update",id:"map",fields:{layout}},
+      {op:"update",id:"map",fields:{topics:oldTopics}},
+      {op:"topic",id:"map",topicId:"a",fields:{branchStructure:{layout}}},
+    ]){
+      const failed=run(["new","--out",file,"--ops","-"],2,[seed,op]);
+      assert.equal(failed.code,"INVALID");
+      assert.deepEqual(readdirSync(dir),[]);
+    }
+    for(const metadata of [{mindLayouts:{map:layout}},{topicBranchStructures:{map:{a:{layout}}}}]){
+      const source=JSON.stringify({...project,...metadata});
+      writeFileSync(file,source);
+      assert.equal(run(["inspect","--file",file],2).code,"INVALID");
+      assert.equal(readFileSync(file,"utf8"),source);
+      unlinkSync(file);
+    }
   }
-  const legacy={...map,layout:"matrix",topics:oldTopics};
-  writeFileSync(file,JSON.stringify({format:"mg-canvas.project",version:1,assets:{},document:{
-    id:"legacy",theme:"paper",schemaVersion:1,order:["map"],objects:{map:legacy},assets:{},
-  }}));
-  const before=run(["inspect","--file",file]);
-  assert.deepEqual(before.data.objects.map,legacy);
-  const edited={...oldTopics,a:{...oldTopics.a,text:"已更新"}};
-  const apply=["apply","--file",file,"--batch","-"];
-  assert.equal(run(apply,2,batch(before.revision,[{op:"setMapLayout",id:"map",layout:"matrix"}])).code,"INVALID");
-  const saved=run(apply,0,batch(before.revision,[{op:"update",id:"map",fields:{topics:edited}}]));
-  assert.deepEqual(run(["inspect","--file",file]).data.objects.map,{...legacy,topics:edited});
-  run(apply,0,batch(saved.revision,[{op:"setMapLayout",id:"map",layout:"tree-table"},
-    {op:"topic",id:"map",topicId:"a",fields:{branchStructure:{layout:"timeline"}}}]));
-  const changed=run(["inspect","--file",file]).data.objects.map;
-  assert.equal(changed.layout,"tree-table");
-  assert.deepEqual(changed.topics.a.branchStructure,{layout:"timeline"});
+  assert.throws(()=>decodeProject(JSON.stringify({...project,topicStructureData:{map:{a:{cells:{owner:"设备组"}}}}})),/脑图表格/);
 });
 test("disk CLI rejects partial, fractional and stale batches; saved edits retain image bytes and bindings",t=>{
   const dir=temp(t),file=join(dir,"board.mgcanvas");writeFileSync(file,initial);

@@ -42,8 +42,10 @@ test("small maps, full views and unavailable ink metrics use complete paint list
   assert.equal(again.work.mode,"fallback");assert(!again.work.built);assert.equal(fallback.measures(),1);
 });
 
-test("large matrices index derived row captions without registering selectable topics for them",()=>{
-  const doc=mindViewportBoard(160,"tree"),map={...doc.objects.map as MindMap,layout:"matrix"} as const;
+test("large timelines index derived date captions without registering selectable topics for them",()=>{
+  const doc=mindViewportBoard(160,"tree"),base=doc.objects.map as MindMap;
+  const map:MindMap={...base,layout:"timeline",topics:{...base.topics,
+    t1:{...base.topics.t1,date:"2027-01-01"},t2:{...base.topics.t2,date:"2027-01-10"}}};
   const [group]=buildScene({...doc,objects:{map}}),{query}=setup();
   const caption=group.items.find(item=>item.kind==="nodeLabel"&&item.topicId===undefined);
   assert(caption?.kind==="nodeLabel");

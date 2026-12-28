@@ -168,14 +168,14 @@ python -X utf8 examples/mgcanvas.py inspect 发布验收台.mgcanvas --kind bind
 
 ## 表格与任务
 
-`mapRecords` 用 `id` 指定表格，`row,col` 使用当前零基行列。树型表格改用 `topicId,treeRoot,columnId`。组内对象给直接父组 `group`，跨组任务给 `taskGroup`。先核对锁定和隐藏状态。普通表格的引用对象 `{id,row,col}` 用单元格上下文中的 `rowKey,colKey` 填入稳定键，无键时用零基位置。脚本内的 `table.cell(grid,2,1)` 使用从 1 开始的行列。试算依赖点击或选区时，传零基 `clicked:{id,row,col}` 或 `selection:{id,row,col,endRow,endCol}`，不改变实际选区。
+`mapRecords` 用 `id` 指定表格，`row,col` 使用当前零基行列。组内对象给直接父组 `group`，跨组任务给 `taskGroup`。先核对锁定和隐藏状态。普通表格的引用对象 `{id,row,col}` 用单元格上下文中的 `rowKey,colKey` 填入稳定键，无键时用零基位置。脚本内的 `table.cell(grid,2,1)` 使用从 1 开始的行列。试算依赖点击或选区时，传零基 `clicked:{id,row,col}` 或 `selection:{id,row,col,endRow,endCol}`，不改变实际选区。
 
 | action | 做法 |
 | --- | --- |
 | `bind` | 单格绑定 `task:{id,topicId}` 与 `field`。独立任务只需 `{id}` |
 | `match` → `column` | `match` 给父主题 `task`，用 `keyCol` 唯一匹配子任务标题。也可指定 `matchBy` 为 `id`、`note`、`tags` 或 `text`，工单号保留前导零。其他列用 `column` 沿用该列的映射，省去逐格操作 |
 | `tasks` / `nodes` | 从选中行的非空文字生成子任务或图形。前者给父主题 `task`，后者可给样板 `template:{id}` 和起点 `x,y` |
-| `records` / `tree` | 将父主题未列出的子任务追加到表尾，或绑定树型列的叶子主题 |
+| `records` | 将父主题未列出的子任务追加到表尾 |
 | `refresh` / `unlink` / `restore` | 从任务刷新单格、解除绑定保留现值、解除并恢复原文 |
 
 - `match,column,tasks,nodes` 可给包含末行的 `end`，或给不重复的 `rows` 明确选择零基行号，两者互斥。单次最多绑定 256 格、生成 64 条。筛选后传具体行，避免误改隐藏记录。

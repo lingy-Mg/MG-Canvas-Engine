@@ -321,7 +321,7 @@ def main():
     new.add_argument("--check", action="store_true", help="Create, verify and audit in one request. Return a short report.")
     new.add_argument("--map-id", default="mindmap")
     new.add_argument("--layout", default="right", choices=(
-        "left", "right", "balanced", "tree", "logic", "org", "bracket", "tree-table", "grid", "fishbone", "timeline"))
+        "left", "right", "balanced", "tree", "logic", "org", "bracket", "grid", "fishbone", "timeline"))
     audit = sub.add_parser("audit", help="Review layout without modifying a saved board")
     audit.add_argument("file", type=Path)
     audit.add_argument("--id", action="append", help="Focus object ID, repeat for multiple targets")

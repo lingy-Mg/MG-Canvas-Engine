@@ -13,7 +13,6 @@ import type {Write} from "../features/interaction-edits.ts";
 import {readField} from "../features/interaction-values.ts";
 import {bindCell,address} from "../core/binding-keys.ts";
 import {editTableAxis} from "../features/table.ts";
-import {changeTreeTableColumn} from "../features/mindmap-table-data.ts";
 import {sortTableRows} from "../features/table-arrange.ts";
 import type {Transaction} from "../core/history.ts";
 import type {BoardObject} from "../core/document.ts";
@@ -108,22 +107,18 @@ test("task and flow generation use stable cells and do not duplicate results",()
   }
 });
 
-test("tree-table cells share stable task fields on the same map and detach on column removal",()=>{
-  const e=open(),map=e.doc.objects.project;assert.ok(map.kind==="mindmap");
-  const tree=changeTreeTableColumn(map,root.topicId,"add");
-  put(e,tree);
-  const columnId=tree.topics.root.structureData!.columns![0].id;
-  const ref={...task,treeRoot:root.topicId,columnId};
-  bind(e,{action:"tree",cell:ref,field:"owner"});
+test("a table cell shares the task owner in both directions and detaches on column removal",()=>{
+  const e=open();
+  bind(e,{field:"owner"});
   const plan=watchRules(e.doc)!;
   e.prepareInteraction=tx=>plan(e.doc,tx);
-  assert.ok(run(e,{target:ref,field:"text",value:"林工"}));
+  assert.ok(run(e,{target:cell,field:"text",value:"林工"}));
   assert.equal(read(e,task,"owner"),"林工");
   assert.ok(run(e,{target:task,field:"owner",value:"周工"}));
-  assert.equal(read(e,ref),"周工");
-  const before=e.doc,m=e.doc.objects.project;assert.ok(m.kind==="mindmap");
-  put(e,changeTreeTableColumn(m,root.topicId,"remove",columnId));
-  assert.ok(e.doc.objects.project.interaction?.links?.[0].cell.lost);
+  assert.equal(read(e),"周工");
+  const before=e.doc;
+  put(e,editTableAxis(grid(e),"col",cell.col,true)!);
+  assert.ok(grid(e).interaction?.links?.[0].cell.lost);
   e.undo();assert.equal(e.doc,before);
 });
 

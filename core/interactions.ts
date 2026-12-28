@@ -39,7 +39,7 @@ export const componentVariants:Readonly<Record<ControlKind,readonly string[]>>={
 };
 export const feedbackStates=["info","success","warning","error","loading"] as const;
 export const controlIcons=["add","check","edit","search","arrow","save","send","delete","star","refresh","close","more"] as const;
-export type Reference=Readonly<{id:Id;topicId?:Id;treeRoot?:Id;columnId?:Id;row?:number;col?:number;lost?:true}>;
+export type Reference=Readonly<{id:Id;topicId?:Id;row?:number;col?:number;lost?:true}>;
 export type Work=Readonly<{stage?:"todo"|"active"|"blocked";progress?:number;owner?:string;priority?:string;tags?:string;
   after?:Reference;gap?:number}>;
 export type TaskRecord=Work&Readonly<{completed?:boolean;date?:string;endDate?:string}>;
@@ -66,14 +66,13 @@ const row=(x:unknown,keys:readonly string[]):x is Record<string,unknown>=>typeof
 const string=(v:unknown,limit=12000)=>typeof v==="string"&&v.length<=limit;
 const listed=(choices:readonly string[],v:unknown)=>typeof v==="string"&&choices.includes(v);
 function reference(r:unknown):r is Reference{
-  if(!row(r,["id","topicId","treeRoot","columnId","row","col","lost"])||!isId(r.id)||"lost" in r&&r.lost!==true)return false;
-  if(("treeRoot" in r||"columnId" in r)&&(!isId(r.treeRoot)||!isId(r.columnId)||!isId(r.topicId)))return false;
+  if(!row(r,["id","topicId","row","col","lost"])||!isId(r.id)||"lost" in r&&r.lost!==true)return false;
   if("topicId" in r)return isId(r.topicId)&&!("row" in r||"col" in r);
   return !("row" in r||"col" in r)||[r.row,r.col].every(n=>typeof n==="number"&&Number.isSafeInteger(n)&&n>=0);
 }
 export function validWork(w:unknown,standalone=false):w is Work{
   return row(w,["stage","progress","owner","priority","tags","after","gap",...(standalone?["completed","date","endDate"]:[])])&&
-    (!("after" in w)||reference(w.after)&&w.after.row===undefined&&!w.after.columnId)&&
+    (!("after" in w)||reference(w.after)&&w.after.row===undefined)&&
     (!("gap" in w)||"after" in w&&typeof w.gap==="number"&&Number.isInteger(w.gap)&&w.gap>=0&&w.gap<=36500)&&
     (!("stage" in w)||listed(["todo","active","blocked"],w.stage))&&
     (!("progress" in w)||typeof w.progress==="number"&&Number.isInteger(w.progress)&&w.progress>=0&&w.progress<100&&(!w.progress||w.stage==="active"||w.stage==="blocked"))&&
@@ -103,12 +102,12 @@ export function validInteraction(x:unknown):x is Interaction{
     if("links" in x){
       const links=x.links;
       if(x.kind!=="hotspot"||x.sourceTopic||!Array.isArray(links)||links.length>10000||!links.length||
-        !links.every(l=>row(l,["cell","task","field","both","labels","original"])&&reference(l.cell)&&(l.cell.row!==undefined||!!l.cell.columnId)&&
-          reference(l.task)&&l.task.row===undefined&&!l.task.columnId&&listed(mappedFields,l.field)&&
+        !links.every(l=>row(l,["cell","task","field","both","labels","original"])&&reference(l.cell)&&l.cell.row!==undefined&&
+          reference(l.task)&&l.task.row===undefined&&listed(mappedFields,l.field)&&
           (!("both" in l)||l.both===true)&&(!("original" in l)||string(l.original))&&
           (!("labels" in l)||Array.isArray(l.labels)&&l.labels.length===(l.field==="completed"?2:l.field==="status"?4:0)&&
             new Set(l.labels).size===l.labels.length&&l.labels.every(s=>string(s,80)&&s.length>0)))||
-          new Set(links.map(l=>l.cell.columnId?l.cell.topicId+"/"+l.cell.treeRoot+"/"+l.cell.columnId:l.cell.row+"/"+l.cell.col)).size!==links.length)return false;
+          new Set(links.map(l=>l.cell.row+"/"+l.cell.col)).size!==links.length)return false;
     }
     if("retain" in x&&(!x.script||x.retain!=="reuse"&&x.retain!=="stop"))return false;
     if("outputs" in x&&(!x.retain||!x.outputs||typeof x.outputs!=="object"||Array.isArray(x.outputs)||

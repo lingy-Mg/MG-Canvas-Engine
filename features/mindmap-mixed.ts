@@ -2,7 +2,7 @@ import type {Id,MindMap,Topic} from "../core/document.ts";
 import type {Box,Point,Rect} from "../core/geometry.ts";
 import {halfGridGap} from "../core/grid-metrics.ts";
 import type {LocalTopic,TopicSize} from "./mindmap-layout.ts";
-import {structureAxes,treeTableStep} from "./mindmap-structures.ts";
+import {structureAxes} from "./mindmap-structures.ts";
 
 export type MeasureTopic=(topic:Topic,depth:number)=>TopicSize;
 type Edge="north"|"east"|"south"|"west";
@@ -31,22 +31,13 @@ function openingSide(view:MindMap):Edge{
 
 function envelope(view:MindMap,rows:readonly LocalTopic[],margin:number):Rect{
   const root=rows[0],scale=view.scale??1;
-  let minX=Infinity,minY=Infinity,maxX=-Infinity,maxY=-Infinity,depth=0;
+  let minX=Infinity,minY=Infinity,maxX=-Infinity,maxY=-Infinity;
   const include=(left:number,top:number,right:number,bottom:number)=>{
     minX=Math.min(minX,left);minY=Math.min(minY,top);maxX=Math.max(maxX,right);maxY=Math.max(maxY,bottom);
   };
-  for(const {box,depth:level,gridRail} of rows){
-    include(box.at.x,box.at.y,box.at.x+box.width,box.at.y+box.height);depth=Math.max(depth,level);
+  for(const {box,gridRail} of rows){
+    include(box.at.x,box.at.y,box.at.x+box.width,box.at.y+box.height);
     if(gridRail!==undefined)minX=Math.min(minX,box.at.x+box.width/2+gridRail);
-  }
-  if(view.layout==="tree-table"){
-    const attached=root.treeTableLayout;
-    const span=treeTableStep(scale,view.spacing??17)*(depth+1)+10*scale;
-    include(minX-span,attached?.top??minY-10*scale,attached?.edges.at(-1)??maxX+10*scale,maxY+10*scale);
-  }
-  if(root.matrixLayout){
-    const {columns,rows}=root.matrixLayout;
-    include(columns[0],rows[0],columns.at(-1)!,rows.at(-1)!);
   }
   if(view.layout==="timeline"){
     const edge=root.timelineAxis?Math.max(root.timelineAxis.end+42*scale,root.timelineAxis.undated?.end??0):0;
@@ -68,8 +59,7 @@ export function mixedLayout(map:MindMap,place:(view:MindMap,proxySize:(topic:Top
   while(pending.length){
     const {id,scope}=pending.pop()!,topic=map.topics[id];
     let owner=scope;
-    const ownTable=topic.branchStructure?.layout==="tree-table"&&topic.structureData?.columns?.length;
-    if(id!==map.rootId&&topic.branchStructure&&(ownTable||!topic.collapsed&&topic.childIds.length)){
+    if(id!==map.rootId&&topic.branchStructure&&!topic.collapsed&&topic.childIds.length){
       owner=make(branchStructureView(map,topic),scope);
       scope.children.set(id,owner);scopes.push(owner);
       scope.topics[id]={...topic,childIds:[]};
@@ -106,7 +96,7 @@ export function mixedLayout(map:MindMap,place:(view:MindMap,proxySize:(topic:Top
     const outer=row.depth===0?scope.outer:undefined;
     rows.push({...row,box:translated(row.box,scope.offset),scopeRoot:scope.view.rootId,scopeLayout:scope.view.layout,
       scopeOffset:scope.offset,...(outer?{parent:outer.parent,gridRow:outer.gridRow,outerSide:outer.side,
-        outerDepth:outer.depth,outerBranch:outer.branch,outerMatrixAddress:outer.matrixAddress}:{})});
+        outerDepth:outer.depth,outerBranch:outer.branch}:{})});
   }
   storedGroups.set(rows,scopes);
   return rows;

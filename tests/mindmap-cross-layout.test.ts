@@ -12,10 +12,9 @@ import {EditorSession} from "../session/editor.ts";
 
 const topic=(id:string,childIds:string[]=[],extra?:Partial<Topic>):Topic=>({id,text:id,childIds,collapsed:false,...extra});
 const sample:MindMap={id:"map",kind:"mindmap",layout:"right",rootId:"root",origin:{x:30,y:70},theme:"mint",topics:{
-  root:topic("root",["a","b"],{structureData:{columns:[{id:"owner",title:"负责人"}]}}),
-  a:topic("a",["detail"],{date:"2026-03-01",endDate:"2026-03-05",
-    structureData:{cells:{owner:"王明"},columns:[{id:"status",title:"进度"}]}}),
-  detail:topic("detail",[],{structureData:{cells:{status:"复核"}}}),
+  root:topic("root",["a","b"]),
+  a:topic("a",["detail"],{date:"2026-03-01",endDate:"2026-03-05",note:"负责人：王明"}),
+  detail:topic("detail",[],{note:"复核"}),
   b:topic("b",[],{date:"2026-03-09"}),
 }};
 const camera={zoom:1,offset:{x:0,y:0}},assets=new AssetVault();
@@ -55,8 +54,8 @@ for(const [index,layout] of MIND_LAYOUTS.entries())test(`${layout} supports edit
     step("change layout",()=>setMindStyle(editor,"map",alternate,initial.theme));
     step("restore layout",()=>setMindStyle(editor,"map",layout,initial.theme));
     assert.deepEqual(read(),moved,label);
-    assert.deepEqual(moved.topics.a.structureData,initial.topics.a.structureData,label);
-    assert.deepEqual(moved.topics.detail.structureData,initial.topics.detail.structureData,label);
+    assert.equal(moved.topics.a.note,initial.topics.a.note,label);
+    assert.equal(moved.topics.detail.note,initial.topics.detail.note,label);
     assert.deepEqual(moved.topics.a.branchStructure,initial.topics.a.branchStructure,label);
     assert.equal(moved.topics.a.date,initial.topics.a.date,label);
     assert.equal(moved.topics.a.endDate,initial.topics.a.endDate,label);

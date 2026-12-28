@@ -172,11 +172,11 @@ export class MindMapInput {
     const visible=this.exact?id:visibleTopic(map,id);
     if(visible!==selected.topicId)this.selected={mapId:map.id,topicId:visible};
   }
-  at(screen:Point,touch=false):(TopicRef&{columnId?:Id})|undefined{
+  at(screen:Point,touch=false):TopicRef|undefined{
     const match=this.hit(screen,touch),map=match&&getMap(this.editor,match);
     if(!map||!this.editor.isInEditingScope(map.id)||this.editor.groupAt(map.id)||this.editor.isHidden(map.id)||this.editor.isLocked(map.id))return;
     const hit=topicAt(this.paintedMap(map),screenToWorld(screen,this.editor.camera),0,this.displayedRows?.(map.id));
-    if(hit)return {mapId:map.id,topicId:hit.topicId,...(hit.columnId?{columnId:hit.columnId}:{})};
+    if(hit)return {mapId:map.id,topicId:hit.topicId};
   }
   downTimeline(id:number,type:string,screen:Point,ref:TopicRef,grip:TimelineGrip,addDate:string|undefined,review:TimelinePress["review"]):boolean{
     const map=getMap(this.editor,ref.mapId);

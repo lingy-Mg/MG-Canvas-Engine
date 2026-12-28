@@ -54,6 +54,6 @@ test("only active non-default layout options can be reset, including whole-map f
   assert.equal(reset.fishboneDirection,undefined);
   assert.equal(reset.structureOptions,fish.structureOptions);
   assert.deepEqual(layoutOverrides({...tree,layout:"tree",structureOptions:{treeDirection:"right"}},"root"),[]);
-  const old:MindMap={...tree,layout:"matrix",structureOptions:{matrixBorders:"headers"}};
-  assert.equal(resetLayoutOptions(old,"root"),old);
+  const inactive:MindMap={...tree,structureOptions:{gridColumns:4}};
+  assert.equal(resetLayoutOptions(inactive,"root"),inactive);
 });

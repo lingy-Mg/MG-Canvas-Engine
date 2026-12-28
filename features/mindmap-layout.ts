@@ -13,19 +13,16 @@ import {completedTopicIds} from "./mindmap-completion.ts";
 import {pictureSize} from "./node-picture.ts";
 import {FOLD_FONT,foldedCount,foldPill,measureFold,type TopicFold} from "./mindmap-fold.ts";
 import {structuredLayout} from "./mindmap-structures.ts";
-import type {MatrixAddress,MatrixLayout} from "./mindmap-matrix.ts";
 import {TIMELINE_DATE_HEIGHT,TIMELINE_TICK_FONT,timelineCaption} from "./mindmap-timeline.ts";
 import type {TimelineAxis} from "./mindmap-timeline.ts";
-import type {TreeTableLayout} from "./mindmap-tree-table.ts";
 import {branchStructureView,mixedLayout,mixedLayoutGroups} from "./mindmap-mixed.ts";
 import type {MeasureTopic,MindLayoutGroup} from "./mindmap-mixed.ts";
 
 export type LocalTopic=Readonly<{topic:Topic;box:Box;depth:number;branch:number;side:"left"|"right";parent?:Id;
   lines:readonly string[];fontSize:number;checkLabelWidth?:number;fold?:TopicFold;gridRow?:number;gridRail?:number;
-  matrixAddress?:MatrixAddress;matrixLayout?:MatrixLayout;treeTableLayout?:TreeTableLayout;
   timelineRail?:number;timelineMark?:number;timelineAxis?:TimelineAxis;timelineDateHeight?:number;timelineSide?:-1|1;
   scopeRoot?:Id;scopeLayout?:MindMap["layout"];scopeOffset?:Point;
-  outerSide?:"left"|"right";outerDepth?:number;outerBranch?:number;outerMatrixAddress?:MatrixAddress}>;
+  outerSide?:"left"|"right";outerDepth?:number;outerBranch?:number}>;
 export type TopicSize=Readonly<{width:number;height:number;lines:readonly string[];fontSize:number;checkLabelWidth?:number;fold?:TopicFold;
   pictureHeight?:number;timelineDateHeight?:number;branchCenterX?:number;branchCenterY?:number;branchWidth?:number}>;
 const layouts=new WeakMap<MindMap["topics"],{context?:CanvasRenderingContext2D;entries:Map<string,readonly LocalTopic[]>}>();
@@ -163,9 +160,8 @@ export function layoutMap(map:MindMap):readonly LocalTopic[]{
   function measure(topic:Topic,depth:number,layout:MindMap["layout"],outerTimeline=false):TopicSize{
     const base=size(topic,depth,completed.has(topic.id),foldedCount(map.topics,topic),context);
     const dated=(layout==="timeline"||outerTimeline)&&topic.date!==undefined;
-    const display=layout==="matrix"&&depth===2&&topic.text===""?{...base,lines:[""]}:base;
     const height=mode==="compact"&&isDirectionalMindLayout(layout)?compactHeight(base,topic,depth):base.height;
-    const scaled=scale===1&&height===base.height?display:{...display,width:base.width*scale,height:height*scale,fontSize:base.fontSize*scale};
+    const scaled=scale===1&&height===base.height?base:{...base,width:base.width*scale,height:height*scale,fontSize:base.fontSize*scale};
     if(!dated||topic.image?.only)return scaled;
     const caption=timelineCaption(topic);
     if(context)context.font=nodeFont(TIMELINE_TICK_FONT,600,topic.appearance?.fontFamily);
@@ -176,7 +172,7 @@ export function layoutMap(map:MindMap):readonly LocalTopic[]{
   function place(view:MindMap,proxySize?:(topic:Topic)=>TopicSize|undefined,outerTimeline=false){
     const measureTopic:MeasureTopic=(topic,depth)=>proxySize?.(topic)??measure(topic,depth,view.layout,outerTimeline&&!depth);
     return isDirectionalMindLayout(view.layout)?directionalLayout(view,view.layout,measureTopic,scale,gap,mode):
-      structuredLayout(view,view.layout,measureTopic,scale,spacing,map);
+      structuredLayout(view,view.layout,measureTopic,scale,spacing);
   }
   const prior=previousTaskTopics(map.topics);
   if(prior){
@@ -359,21 +355,13 @@ export function topicBox(map:MindMap,id:Id,rows=layoutMap(map)):LocalTopic|undef
       ...(row.timelineDateHeight?{timelineDateHeight:row.timelineDateHeight*k}:{})})};
   }
 }
-export function topicTableSource(rows:readonly LocalTopic[],row:LocalTopic):LocalTopic|undefined{
-  const root=row.scopeRoot?layoutIndex(rows).get(row.scopeRoot):rows[0];
-  if(root?.treeTableLayout)return root;
-}
-export function topicAt(map:MindMap,point:Point,margin=0,locals=layoutMap(map)):{topicId:Id;box:Box;columnId?:Id}|undefined{
+export function topicAt(map:MindMap,point:Point,margin=0,locals=layoutMap(map)):{topicId:Id;box:Box}|undefined{
   const {x,y}=mapLocalPoint(map,point);
   margin/=map.boardTransform?.scale??1;
   if(margin>0&&mindDensity(map)==="compact")margin=Math.min(margin,MIN_COMPACT_GAP*(map.scale??1)/2);
   for(let i=locals.length-1;i>=0;i--){
-    const row=locals[i],{topic,box}=row;
-    if(y>=box.at.y-margin&&y<=box.at.y+box.height+margin){
-      if(x>=box.at.x-margin&&x<=box.at.x+box.width+margin)return {topicId:topic.id,box:topicWorldBox(map,box)};
-      const root=topicTableSource(locals,row),table=root?.treeTableLayout,localX=x-(root?.scopeOffset?.x??0);
-      const column=table?.columnIds.find((_,i)=>localX>=table.edges[i]&&localX<table.edges[i+1]);
-      if(column)return {topicId:topic.id,box:topicWorldBox(map,box),columnId:column};
-    }
+    const {topic,box}=locals[i];
+    if(y>=box.at.y-margin&&y<=box.at.y+box.height+margin&&x>=box.at.x-margin&&x<=box.at.x+box.width+margin)
+      return {topicId:topic.id,box:topicWorldBox(map,box)};
   }
 }

@@ -4,7 +4,7 @@ import {controlField,gateValue,readField} from "./interaction-values.ts";
 import {boardSchedule} from "./task-view.ts";
 import type {Lookup} from "./interaction-values.ts";
 
-export const referenceKey=(r:Reference)=>JSON.stringify([r.id,r.topicId,r.row,r.col,r.treeRoot,r.columnId]);
+export const referenceKey=(r:Reference)=>JSON.stringify([r.id,r.topicId,r.row,r.col]);
 type Source=Field|"gate"|"window";
 type Bucket<T>={ref:Reference;field:Source;readers:Set<T>};
 

@@ -282,7 +282,7 @@ def verify_element_notes(context, url):
               "collapsed": True, "branchStructure": {"layout": "grid", "options": {"gridColumns": 6}}}]
     topics += [{"id": f"review-{i}", "parentId": "fold", "text": "复核", "note": f"材料记录 {i:02}"} for i in range(72)]
     project = {"format": "mg-canvas.project", "version": 3, "id": "note-qa", "objects": [
-        {"id": "map", "kind": "mindmap", "origin": {"x": 560, "y": 280}, "layout": "tree-table", "topics": topics},
+        {"id": "map", "kind": "mindmap", "origin": {"x": 560, "y": 280}, "layout": "right", "topics": topics},
         {"id": "send", "kind": "shape", "at": {"x": 0, "y": 0}, "label": "提交"},
         {"id": "review", "kind": "shape", "at": {"x": 152, "y": 75}, "label": "复核"},
         {"id": "wire", "kind": "connector", "from": "send", "to": "review"},
@@ -5428,7 +5428,7 @@ def verify_mindmap_completion(page, invoke):
     expect(panel.locator("#mind-panel-topic")).to_contain_text("5 个主题")
     expect(panel.locator("#property-parent")).to_be_hidden()
     expect(panel.locator("#property-geometry")).to_be_visible()
-    expect(panel.locator('input[name="mindLayout"]')).to_have_count(11)
+    expect(panel.locator('input[name="mindLayout"]')).to_have_count(10)
     expect(panel.locator('input[name="mindSkin"]')).to_have_count(3)
     expect(panel.locator('input[name="mindPalette"]')).to_have_count(4)
     panel.get_by_role("button", name="折叠脑图", exact=True).click()
@@ -5689,9 +5689,9 @@ def verify_mindmap_completion(page, invoke):
     click_topic(216, 28.5)
     panel.locator("#property-parent").click()
     choices = panel.locator('input[name="mindLayout"]')
-    expect(choices).to_have_count(11)
+    expect(choices).to_have_count(10)
     layouts = choices.evaluate_all("inputs => inputs.map(input => input.value)")
-    assert set(layouts) == {"left","right","balanced","tree","logic","org","bracket","tree-table","grid","fishbone","timeline"}
+    assert set(layouts) == {"left","right","balanced","tree","logic","org","bracket","grid","fishbone","timeline"}
     for layout in layouts:
         choice = panel.locator(f'input[name="mindLayout"][value="{layout}"]')
         choice.check()

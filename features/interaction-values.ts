@@ -64,11 +64,6 @@ export function readField(get:Lookup,ref:Reference,field:Field):string|undefined
   }
   const topic=ref.topicId&&item.kind==="mindmap"?item.topics[ref.topicId]:undefined;
   if(ref.topicId&&!topic)return;
-  if(ref.columnId){
-    if(field==="text"&&topic&&item.kind==="mindmap"&&ref.treeRoot&&
-      item.topics[ref.treeRoot]?.structureData?.columns?.some(col=>col.id===ref.columnId))return topic.structureData?.cells?.[ref.columnId]??"";
-    return;
-  }
   if(field==="disabled")return !topic&&item.interaction?String(!!item.interaction.disabled):undefined;
   if(field==="description")return item.kind==="section"?item.description:undefined;
   if(field==="strike")return item.kind==="shape"&&item.content?String(!!item.content.strike):undefined;
@@ -157,7 +152,6 @@ export function enabled(get:Lookup,id:Id,c:Interaction){
 }
 
 export function cellLocation(get:Lookup,ref:Reference){
-  if(ref.columnId)return ref.id+" · "+ref.topicId+" / "+ref.columnId;
   if(ref.row===undefined)return;
   const table=get(ref.id),pos=table?.kind==="table"&&address(table,ref);
   if(!pos)return ref.id+" · 已失效";

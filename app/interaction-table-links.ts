@@ -19,16 +19,16 @@ import {picker,targets} from "./interaction-targets.ts";
 export function tableLinks(host:Host,enable:(auto:boolean)=>void,origin?:Reference){
   const e=host.editor,doc=e.doc,get=lookup(doc);
   const d=dialog(host,tr("表格绑定")),list=targets(doc,e.hiddenIds);
-  const tables=list.filter(t=>t.ref.row!==undefined||t.tree);
+  const tables=list.filter(t=>t.ref.row!==undefined);
   const selected=e.selection&&get(e.selection);
   const selection=selected&&selected.kind==="table"?host.selection(selected.id):undefined;
   const edges=selected&&selected.kind==="table"&&selection?rangeEdges(selected,selection):undefined;
   const start=selected&&selected.kind==="table"&&edges?bindCell(selected,edges.top,edges.left):undefined;
-  const cell=picker(tables,origin??start??tables[0]?.ref,tr("起始单元格"),tr("选择表格或树型表格列"),host);
+  const cell=picker(tables,origin??start??tables[0]?.ref,tr("起始单元格"),tr("请选择表格"),host);
   const task=picker(list.filter(t=>t.ref.row===undefined&&!t.table),undefined,tr("任务、父主题或标题来源"),tr("请选择任务"),host);
   const template=picker(list.filter(t=>get(t.ref.id)?.kind==="shape"),undefined,tr("样板图形"),tr("使用默认流程节点"),host);
   const action=choose({bind:tr("绑定一格"),match:tr("按标题匹配子任务"),tasks:tr("按行生成子任务"),records:tr("将子任务追加为记录"),
-    column:tr("沿用标题列的任务"),nodes:tr("按行生成流程节点"),tree:tr("树型表格整列绑定末级任务")});
+    column:tr("沿用标题列的任务"),nodes:tr("按行生成流程节点")});
   const field=choose(Object.fromEntries(mappedFields.map(f=>[f,names[f]])),"status");
   const mode=choose({both:tr("双向，首次采用任务值"),push:tr("双向，首次采用表格值"),read:tr("只读，任务更新表格"),import:tr("一次导入到任务"),export:tr("一次写入到表格")});
   const labels=input("","text",tr("按显示次序以 | 分隔")),col=input("1","number"),last=input("","number",tr("留空至末行"));
@@ -45,7 +45,7 @@ export function tableLinks(host:Host,enable:(auto:boolean)=>void,origin?:Referen
     keys.hidden=action.value!=="match";
     useSelection.hidden=end.hidden||!edges;skipHeader.hidden=end.hidden;
     last.disabled=!useSelection.hidden&&selectedRows.checked;
-    task.box.hidden=["tree","nodes","column"].includes(action.value);
+    task.box.hidden=["nodes","column"].includes(action.value);
     template.box.hidden=action.value!=="nodes";
     fieldRow.hidden=direction.hidden=gen;
     const defaults=defaultLabels(field.value);
@@ -191,7 +191,7 @@ export function tableLinks(host:Host,enable:(auto:boolean)=>void,origin?:Referen
     let first=ref,limit=last.value?Number(last.value)-1:undefined;
     if(!end.hidden){
       const table=get(ref.id);
-      if(table?.kind!=="table")return d.error(tr("请选择普通表格"));
+      if(table?.kind!=="table")return d.error(tr("请选择表格"));
       const col=table.bindingKeys?.cols.indexOf(ref.col!)??ref.col!;
       let row=table.bindingKeys?.rows.indexOf(ref.row!)??ref.row!;
       if(!useSelection.hidden&&selectedRows.checked&&edges){

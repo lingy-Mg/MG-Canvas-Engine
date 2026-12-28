@@ -283,38 +283,6 @@ def connector_drop(board):
             "dragCancelledByEscape":True,"validBindings":1,"freeEnds":1}
 
 
-def tree_table_escape(board):
-    p = board.p
-    table = mind("tree-table")
-    table["topics"]["root"]["structureData"] = {"columns":[{"id":"status","title":"状态栏"}]}
-    table["topics"]["second"]["structureData"] = {"cells":{"status":"待确认"}}
-    board.open(project(table))
-    initial = board.objects()["map"]
-    board.label("待确认")
-    field = p.locator(".table-cell-editor textarea")
-    expect(field).to_have_value("待确认")
-    field.press("Escape")
-    expect(board.canvas).to_be_focused()
-    assert board.objects()["map"] == initial
-    board.label("待确认")
-    field.fill("待复核")
-    field.press("Escape")
-    expect(board.canvas).to_be_focused()
-    edited = board.objects()["map"]
-    assert edited["topics"]["second"]["structureData"]["cells"]["status"] == "待复核"
-    board.label("状态栏")
-    field.fill("验收节点")
-    field.press("Escape")
-    expect(board.canvas).to_be_focused()
-    renamed = board.objects()["map"]
-    assert renamed["topics"]["root"]["structureData"]["columns"] == [{"id":"status","title":"验收节点"}]
-    board.key("Control+z")
-    assert board.objects()["map"] == edited
-    board.key("Control+z")
-    assert board.objects()["map"] == initial
-    return {"cell":True,"columnHeading":True,"independentUndoSteps":2}
-
-
 def touch_navigation(board):
     page = board.p
     board.open(project(mind()))
@@ -1582,7 +1550,7 @@ CASES = {
     "shortcuts":custom_shortcuts,"desktop-shortcuts":custom_shortcuts,
     "redo-draft":redo_draft, "connector-drop":connector_drop, "timeline-close":timeline_close,
     "touch-navigation":touch_navigation,
-    "topic-repeat":topic_repeat, "tree-table-escape":tree_table_escape, "ime-zoom":ime_zoom, "hand-mode":hand_mode,
+    "topic-repeat":topic_repeat, "ime-zoom":ime_zoom, "hand-mode":hand_mode,
     "number-wheel":number_wheel, "dock-wheel":dock_wheel,
     "wheel-limits":wheel_limits, "mind-export-notice":mind_export_notice,
     "select-all-focus":select_all_focus, "select-all-fields":select_all_fields,

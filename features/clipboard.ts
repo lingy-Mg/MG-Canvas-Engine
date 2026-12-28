@@ -11,7 +11,6 @@ import {portableAutomation,copyAutomation,initializeCopy} from "./automation-cop
 import {scopeContents} from "./automation-scopes.ts";
 import {app,appMembers,independentInteraction} from "./app-members.ts";
 import {getMap,planTopicPaste,selectedTopicTrees,withoutSelectedTopics} from "./mindmap.ts";
-import {projectTreeTableRows} from "./mindmap-table-paste.ts";
 import type {TopicRef} from "./mindmap.ts";
 import {detachEndpoints,removedEndpointPatches} from "./flow-ports.ts";
 import type { Anchor, BoardAsset, BoardDocument, BoardObject, Endpoint, Id, MindMap, Topic } from "../core/document.ts";
@@ -98,7 +97,7 @@ export function selectionDocument(doc:BoardDocument,selected:readonly Id[],hidde
       const owners=new Map<Id,Id>();
       copiedTopics.set(id,owners);
       for(const tree of selectedTopicTrees(item,id=>range.has(id),split)){
-        order.push(tree.id);objects[tree.id]=projectTreeTableRows(item,tree);
+        order.push(tree.id);objects[tree.id]=tree;
         for(const asset of objectAssetIds(tree))assets[asset]=doc.assets[asset];
         for(const topicId of Object.keys(tree.topics))owners.set(topicId,tree.id);
       }
@@ -130,7 +129,7 @@ export function selectionDocument(doc:BoardDocument,selected:readonly Id[],hidde
     objects[id]=rewire(item,r=>{
       if(r.lost)return r;
       const host=r.topicId&&copiedTopics.has(r.id)?copiedTopics.get(r.id)!.get(r.topicId):r.id;
-      if(!host||!objects[host]||r.treeRoot&&copiedTopics.has(r.id)&&copiedTopics.get(r.id)!.get(r.treeRoot)!==host)return {...r,lost:true};
+      if(!host||!objects[host])return {...r,lost:true};
       return host===r.id?r:{...r,id:host};
     });
   }
@@ -355,11 +354,10 @@ export function cloneFragment(before:BoardDocument,source:BoardDocument,assetIds
     if(source.schemaVersion<9){objects.set(id,copy);continue;}
     const next=rewire(copy,r=>{
       const host=ids.get(r.id),topicId=r.topicId&&mapTopics.get(r.id)?.get(r.topicId);
-      const treeRoot=r.treeRoot&&mapTopics.get(r.id)?.get(r.treeRoot);
       // A dangling row is still owned by the copied table. Preserve the lost
       // marker and remap its owner even when the old row or topic is gone.
-      if(!host||r.topicId&&!topicId||r.treeRoot&&!treeRoot)return {...r,id:host??r.id,lost:true};
-      return {...r,id:host,...(topicId?{topicId}:{}),...(treeRoot?{treeRoot}:{})};
+      if(!host||r.topicId&&!topicId)return {...r,id:host??r.id,lost:true};
+      return {...r,id:host,...(topicId?{topicId}:{})};
     });
     const interaction=next.interaction;
     const topics=mapTopics.get(old);

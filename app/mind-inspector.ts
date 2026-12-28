@@ -3,9 +3,8 @@ import type {PropertyScope} from "./desktop-properties.ts";
 import type {LiveProperties} from "./property-draft.ts";
 import type {EditorSession} from "../session/editor.ts";
 import {selectionFont} from "./font-picker.ts";
-import {tr} from "./i18n.ts";
 
-type Group="layout"|"branch"|"levels"|"spacing"|"colors"|"content"|"appearance"|"schedule"|"table"|"actions"|"move"|"transfer"|"danger";
+type Group="layout"|"branch"|"levels"|"spacing"|"colors"|"content"|"appearance"|"schedule"|"actions"|"move"|"transfer"|"danger";
 type GroupOptions={count?:string;fold?:string;open?:boolean};
 
 /** A group has one job. Keep field labels and native controls in the existing
@@ -72,19 +71,4 @@ export function mindInspectorFont(editor:EditorSession,live:LiveProperties,topic
     if(slot&&slot!==host.parentElement)slot.append(host);
     picker.setScope(scope);
   }};
-}
-
-export function legacyLayoutNotice(parent:HTMLElement,select?:HTMLSelectElement){
-  const text=document.createElement("p");
-  text.className="mi-legacy";
-  text.textContent=tr("这是旧版矩阵图。切换布局后可撤销，原有行数据会保留。");
-  parent.prepend(text);
-  if(select){
-    // Do not add a selectable matrix entry. The empty select still needs an
-    // accessible, visible value on boards created with older versions.
-    const badge=document.createElement("span");
-    badge.className="mi-legacy-value";badge.textContent=tr("旧版矩阵图");badge.setAttribute("aria-hidden","true");
-    select.parentElement!.classList.add("mi-legacy-picker");
-    select.after(badge);select.setAttribute("aria-description",text.textContent);
-  }
 }

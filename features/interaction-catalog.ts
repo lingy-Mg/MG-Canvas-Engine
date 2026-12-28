@@ -113,7 +113,6 @@ export const catalog={
   "table.map":spec("@起始格,标题列号,字段,双向?,末行?","沿用标题列绑定的任务"),
   "table.matchBy":spec("@起始格,@父主题,键列号,任务键,字段,双向?,末行?","用 id、note、tags 或 text 唯一匹配子任务"),
   "table.match":spec("@起始格,@父主题,标题列号,字段,双向?,末行?","按唯一标题匹配子任务"),
-  "tree.bind":spec("@树型单元格,字段,双向?","按树型表格列绑定末级任务"),
   "table.fit":spec("@表格","适应内容"),
   "column.insert":spec("@表格,列号","插入列","ref"),
   "column.append":spec("@表格","追加一列","ref"),

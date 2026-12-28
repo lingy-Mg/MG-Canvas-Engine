@@ -23,9 +23,8 @@ import {liveProperties,numericInput} from "./property-draft.ts";
 import type {LiveProperties} from "./property-draft.ts";
 import {fillPresets,propertyColor,liveSwatches,strokePresets} from "./property-color.ts";
 import type {ObjectSection} from "./text-format-bar.ts";
-import {mindTableProperties} from "./mind-table-properties.ts";
 import {mindLayoutLabels,structureOptionControls} from "./mind-structure-options.ts";
-import {legacyLayoutNotice,mindFontSlot,mindGroup,mindPair} from "./mind-inspector.ts";
+import {mindFontSlot,mindGroup,mindPair} from "./mind-inspector.ts";
 import {visibleDepthChoice} from "./mind-inspector-state.ts";
 
 // Keep typed values local until committed. A canceled or invalid draft must
@@ -83,7 +82,6 @@ export function liteMindLayoutControls(editor:EditorSession,map:MindMap,live:Liv
   field.className="transform-fields appearance-fields mind-layout-select";choices.append(field);
   const input=propertyWidget(field,{kind:"select",name:"mindLayout",caption:tr("排列方式"),
     values:Object.entries(mindLayoutLabels)}).querySelector("select")!;
-  if(map.layout==="matrix")legacyLayoutNotice(choices,input);
   live.watch(()=>{input.value=get(editor.doc).layout;});
   input.addEventListener("change",()=>{
     if(!live.current())return;
@@ -160,8 +158,7 @@ function mindLayoutAdjustments(editor:EditorSession,map:MindMap,live:LivePropert
 function mapStyleControls(editor:EditorSession,map:MindMap,live:LiveProperties,section:(key:string,title:string)=>HTMLElement,actions:TopicActions){
   const desktop=actions.desktopScopes;
   const layout=section("layout",tr("整图布局")),themeBody=section("theme",desktop?tr("脑图配色"):tr("主题与配色"));
-  const choices=mindGroup(layout,"layout",tr("整图布局"),{count:map.layout==="matrix"?tr("旧版矩阵图"):mindLayoutLabels[map.layout]});
-  if(map.layout==="matrix")legacyLayoutNotice(choices);
+  const choices=mindGroup(layout,"layout",tr("整图布局"),{count:mindLayoutLabels[map.layout]});
   const get=(d:BoardDocument)=>d.objects[map.id] as MindMap;
   const caption=tr("排列方式");
   const group=propertyWidget(choices,{kind:"mind-choice",name:"mindLayout",caption,values:mindLayoutLabels});
@@ -267,10 +264,9 @@ function branchStructureControls(editor:EditorSession,live:LiveProperties,body:H
   const layouts=Object.entries(mindLayoutLabels).map(([value,label])=>[value,value==="left"||value==="right"||value==="balanced"?tr("思维导图 · ")+label:label] as const);
   const map=get(editor.doc),parent=parentIndex(map).get(topicId);
   const parentLayout=parent?topicStructureView(map,parent).layout:map.layout;
-  const inherited=parentLayout==="matrix"?tr("旧版矩阵图"):mindLayoutLabels[parentLayout];
+  const inherited=mindLayoutLabels[parentLayout];
   const input=propertyWidget(field,{kind:"select",name:"branchStructure",caption:tr("子分支结构"),
     values:[["",tr("继承上层")+" · "+inherited],...layouts]}).querySelector("select")!;
-  if(map.topics[topicId].branchStructure?.layout==="matrix")legacyLayoutNotice(section,input);
   live.watch(()=>{input.value=get(editor.doc).topics[topicId].branchStructure?.layout??"";});
   input.addEventListener("change",()=>{
     if(!live.current())return;
@@ -334,7 +330,7 @@ export function mindProperties(editor:EditorSession,map:MindMap,ref:TopicRef|und
     }
   }
 
-  // Content, dates and row values edit a single topic, even at a branch root.
+  // Content and dates edit a single topic, even at a branch root.
   // Putting these above appearance avoids formatting the wrong selection.
   if(ref&&appearance&&desktop&&!actions.editing){
     const content=mindGroup(appearance,"content",tr("主题文字"));
@@ -348,7 +344,6 @@ export function mindProperties(editor:EditorSession,map:MindMap,ref:TopicRef|und
   if(!desktop||ref)topicDateControl(editor,live,local,target,actions);
   const branchFields=!root&&(!desktop||branch||topic.branchStructure)?mindGroup(structure,"branch",tr("分支布局")):undefined;
   if(branchFields)branchStructureControls(editor,live,branchFields,target,actions.revealLayout);
-  mindTableProperties(editor,map,target,live,layout??structure,local);
   if(ref&&appearance){
     if(!actions.editing&&!actions.outlineMode)actions.picture?.(appearance,ref);
     if(desktop)mindFontSlot(appearance,"appearance");

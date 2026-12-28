@@ -2,7 +2,7 @@ import type {MindMap,SelectableMindLayout,Topic} from "../core/document.ts";
 import {offsetCalendarDate} from "../core/calendar-date.ts";
 import {allocateId} from "../core/id.ts";
 
-type Content=Pick<Topic,"structureData"|"date"|"endDate">;
+type Content=Pick<Topic,"date"|"endDate">;
 type Entry=Content&{text:string;children:readonly Entry[]};
 
 /** Sample content is a regular editable tree. Keep the chosen origin, palette
@@ -10,8 +10,6 @@ type Entry=Content&{text:string;children:readonly Entry[]};
 export function mindExample(blank:MindMap&{layout:SelectableMindLayout},english:boolean,today:string):MindMap{
   const t=(zh:string,en:string)=>english?en:zh;
   const n=(zh:string,en:string,children:Entry[]=[],content?:Content):Entry=>({text:t(zh,en),children,...content});
-  const row=(zh:string,en:string,owner:string,state:string,children:Entry[]=[])=>n(zh,en,children,
-    {structureData:{cells:{owner,state}}});
   const day=(days:number)=>offsetCalendarDate(today,days)??today;
   function content():Entry{
     switch(blank.layout){
@@ -62,15 +60,6 @@ export function mindExample(blank:MindMap&{layout:SelectableMindLayout},english:
         n("照明","Lighting",[n("可调台灯","Task lamp")]),n("绿植","Plants",[n("窗台盆栽","Window pots")]),
         n("收纳","Storage",[n("杂志篮","Magazine bin")]),n("装饰","Decor",[n("照片墙","Photo wall")]),
       ]);
-      case "tree-table":return n("市集筹备","Market plan",[
-        row("场地","Venue",t("小林","Lin"),t("已确定","Booked"),[
-          row("摊位分区","Stall layout",t("小林","Lin"),t("待确认","In review")),
-          row("用电检查","Power check",t("小何","He"),t("待安排","To plan")),
-        ]),
-        row("招募","Vendors",t("小陈","Chen"),t("进行中","In progress"),[
-          row("报名表","Sign-up form",t("小陈","Chen"),t("已发布","Published")),
-        ]),
-      ],{structureData:{columns:[{id:"owner",title:t("负责人","Owner")},{id:"state",title:t("进度","Status")}]}});
       case "timeline":return n("新刊上线","Magazine launch",[
         n("选题会","Kickoff",[],{date:day(0)}),
         n("采编","Editorial",[n("采访","Interview",[],{date:day(2)}),n("定稿","Final draft",[],{date:day(5)})],

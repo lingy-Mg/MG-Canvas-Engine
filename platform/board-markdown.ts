@@ -1,7 +1,6 @@
 import type {BoardDocument,BoardObject,Connector,Endpoint,Id,MindMap,ShapeObject,TopicImage} from "../core/document.ts";
 import {isImageAsset,objectAssetId} from "../core/document.ts";
 import {flowGroupOf} from "../core/flow-groups.ts";
-import type {MindStructureData} from "../core/mind-structure.ts";
 import {walkTopics} from "../core/topic-tree.ts";
 import {appointments} from "../features/calendar-notes.ts";
 import {ganttPlan} from "../features/gantt.ts";
@@ -35,12 +34,8 @@ function mindMapSection(map:MindMap,title:string,picture:(image:TopicImage)=>str
   const rows=[...walkTopics(map)],completed=completedTopicIds(map);
   const labels=itemLabels(rows.slice(1).map(({topic})=>[topic.id,topic.text.trim()]),"主题");
   labels.set(map.rootId,title);
-  const columns:MindStructureData["columns"][]=[],matrixRows:MindStructureData["rows"][]=[];
   const lines:string[]=[];
   for(const {topic,parentId,depth} of rows){
-    const data=topic.structureData;
-    columns[depth]=data?.columns??columns[depth-1];
-    matrixRows[depth]=data?.rows??matrixRows[depth-1];
     const details:string[]=[];
     if(topic.image)details.push(picture(topic.image));
     // Very deep trees can exhaust a Markdown parser's stack or repeat huge amounts of indentation.
@@ -49,13 +44,6 @@ function mindMapSection(map:MindMap,title:string,picture:(image:TopicImage)=>str
     if(topic.task?.owner)details.push("负责人 "+inline(topic.task.owner));
     if(topic.task?.progress&&!topic.childIds.length)details.push(topic.task.progress+"%");
     if(topic.task?.predecessors)details.push("前置 "+topic.task.predecessors.map(id=>inline(labels.get(id)!)).join("、"));
-    if(data?.columns?.length)details.push("列："+data.columns.map(column=>inline(column.title)).join("、"));
-    if(data?.rows?.length)details.push("行："+data.rows.map(row=>inline(row.title)).join("、"));
-    const row=data?.rowId&&matrixRows[depth]?.find(row=>row.id===data.rowId);
-    if(row)details.push("行："+inline(row.title));
-    for(const [id,text] of Object.entries(data?.cells??{})){
-      details.push(inline(columns[depth]?.find(column=>column.id===id)?.title??id)+"："+inline(text));
-    }
     const label=inline(labels.get(topic.id)!)+(details.length?" · "+details.join(" · "):"");
     if(depth===0)lines.push("### "+label+(completed.has(topic.id)?" · 已完成":""),"");
     else lines.push("  ".repeat(Math.min(depth-1,maxListIndent))+"- "+(completed.has(topic.id)?"[x] ":"")+label);

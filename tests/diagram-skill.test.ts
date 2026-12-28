@@ -26,15 +26,15 @@ test("disk operation catalogs, examples, live schemas and the skill index stay i
   const schema=canvasToolDefinitions.find(t=>t.name==="canvas_edit")!.inputSchema;
   const live=schema.properties!.operations.items!.oneOf!.map(s=>s.properties!.op.const!);
   const index=readFileSync(join(examples,"../references/operations.md"),"utf8");
-  const layouts=["left","right","balanced","tree","logic","org","bracket","tree-table","grid","fishbone","timeline"];
+  const layouts=["left","right","balanced","tree","logic","org","bracket","grid","fishbone","timeline"];
   assert.deepEqual(node.operationDetails.mindmap.layout,layouts);
   assert.deepEqual(node.operationDetails.setMapLayout.layout,layouts);
   assert.deepEqual(node.operationDetails.topic.branchStructure.layout,layouts);
   const help=run("mgcanvas.py","new","--help");
   assert.equal(help.status,0);
   assert.ok(help.stdout.includes(layouts.join(",")));
-  assert.doesNotMatch(help.stdout,/matrix/);
-  assert.doesNotMatch(readFileSync(join(examples,"../references/mindmap.md"),"utf8"),/matrix|矩阵图/);
+  assert.doesNotMatch(help.stdout,/matrix|tree-table/);
+  assert.doesNotMatch(readFileSync(join(examples,"../references/mindmap.md"),"utf8"),/matrix|tree-table|树型表格|矩阵图/);
   for(const op of Object.keys(node.operations)){
     const details=node.operationDetails[op];
     assert.deepEqual(details,(report.operationDetails as Record<string,unknown>)[op]);

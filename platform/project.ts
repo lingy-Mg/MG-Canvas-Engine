@@ -5,8 +5,8 @@ import { assertDocument, connectorHeads, connectorPatterns, freezeData, isBranch
 import type { BoardDocument, BoardObject, Connector, Id, MindBranchStructure, MindMap, StructuredMindLayout, TextObject, Topic, ValidatedDocument } from "../core/document.ts";
 import {validTask,type TopicTask} from "../core/topic-task.ts";
 import {calendarDay,validDateRange} from "../core/calendar-date.ts";
-import {isMindStructureData,isMindStructureOptions} from "../core/mind-structure.ts";
-import type {MindStructureData,MindStructureOptions} from "../core/mind-structure.ts";
+import {isMindStructureOptions} from "../core/mind-structure.ts";
+import type {MindStructureOptions} from "../core/mind-structure.ts";
 import {MAX_CARD_TEXT,validCardStyle} from "../core/card.ts";
 import {isFlowNodeStyle,isTopicImage,type FlowLabelDirection,type FlowNodeStyle,type ShapeObject,type TopicImage} from "../core/document.ts";
 import {isTextWeight} from "../core/text-style.ts";
@@ -59,12 +59,12 @@ function unpackMapStyle(map:MindMap):MindMap{
 
 type TopicValues<T>=Record<Id,Record<Id,T>>;
 // Keep the v1 project readable by releases that validate the original topic keys.
-function packTopicFields(map:MindMap,completions:TopicValues<boolean>,dates:TopicValues<string>,endDates:TopicValues<string>,tasks:TopicValues<TopicTask>,tables:TopicValues<MindStructureData>,
+function packTopicFields(map:MindMap,completions:TopicValues<boolean>,dates:TopicValues<string>,endDates:TopicValues<string>,tasks:TopicValues<TopicTask>,
   branches:TopicValues<MindBranchStructure>,sides:TopicValues<NonNullable<Topic["side"]>>,notes:TopicValues<string>,alignments:TopicValues<TextObject["align"]>):MindMap{
   let topics:Record<Id,Topic>|undefined;
   let primary:Set<Id>|undefined;
   for(const topic of Object.values(map.topics)){
-    const {completed,date,endDate,task,structureData,branchStructure,note,...base}=topic;
+    const {completed,date,endDate,task,branchStructure,note,...base}=topic;
     // The v1 tree has no nested structures, so only its own direct children
     // may have a side until the branch definitions have been restored.
     const nestedSide=base.side&&!(primary??=new Set(map.topics[map.rootId].childIds)).has(topic.id)?base.side:undefined;
@@ -76,19 +76,18 @@ function packTopicFields(map:MindMap,completions:TopicValues<boolean>,dates:Topi
       const {align,...appearance}=base.appearance;
       (alignments[map.id]??=Object.create(null))[topic.id]=align;
       if(Object.keys(appearance).length)base.appearance=appearance;else delete base.appearance;
-    }else if(!nestedSide&&completed===undefined&&date===undefined&&task===undefined&&structureData===undefined&&branchStructure===undefined&&note===undefined)continue;
+    }else if(!nestedSide&&completed===undefined&&date===undefined&&task===undefined&&branchStructure===undefined&&note===undefined)continue;
     if(completed!==undefined)(completions[map.id]??=Object.create(null))[topic.id]=completed;
     if(date!==undefined)(dates[map.id]??=Object.create(null))[topic.id]=date;
     if(task)(tasks[map.id]??=Object.create(null))[topic.id]=task;
     if(endDate!==undefined)(endDates[map.id]??=Object.create(null))[topic.id]=endDate;
-    if(structureData!==undefined)(tables[map.id]??=Object.create(null))[topic.id]=structureData;
     if(branchStructure!==undefined)(branches[map.id]??=Object.create(null))[topic.id]=branchStructure;
     if(note!==undefined)(notes[map.id]??=Object.create(null))[topic.id]=note;
     (topics??={...map.topics})[topic.id]=base;
   }
   return topics?{...map,topics}:map;
 }
-function unpackTopicField(doc:BoardDocument,stored:unknown,field:"completed"|"date"|"endDate"|"task"|"structureData"|"branchStructure"|"side"|"note"|"align"|"image",valid:(value:unknown,topic:Topic)=>boolean,error:string):BoardDocument{
+function unpackTopicField(doc:BoardDocument,stored:unknown,field:"completed"|"date"|"endDate"|"task"|"branchStructure"|"side"|"note"|"align"|"image",valid:(value:unknown,topic:Topic)=>boolean,error:string):BoardDocument{
   if(stored===undefined)return doc;
   if(!isRecord(stored))throw new Error(error);
   const objects={...doc.objects};
@@ -282,7 +281,6 @@ function encodeSnapshot(source:BoardDocument,captured:ReadonlyMap<Id,Uint8Array>
   const topicTasks:TopicValues<TopicTask>=Object.create(null);
   const topicDates:TopicValues<string>=Object.create(null);
   const topicEndDates:TopicValues<string>=Object.create(null);
-  const topicStructureData:TopicValues<MindStructureData>=Object.create(null);
   const topicBranchStructures:TopicValues<MindBranchStructure>=Object.create(null);
   const topicBranchSides:TopicValues<NonNullable<Topic["side"]>>=Object.create(null);
   const topicNotes:TopicValues<string>=Object.create(null);
@@ -344,7 +342,7 @@ function encodeSnapshot(source:BoardDocument,captured:ReadonlyMap<Id,Uint8Array>
         mindLayouts[item.id]=item.layout;
         item={...item,layout:legacyMindLayout};
       }
-      return packTopicFields(packMapStyle(item),topicCompletions,topicDates,topicEndDates,topicTasks,topicStructureData,topicBranchStructures,topicBranchSides,topicNotes,topicAlignments);
+      return packTopicFields(packMapStyle(item),topicCompletions,topicDates,topicEndDates,topicTasks,topicBranchStructures,topicBranchSides,topicNotes,topicAlignments);
     }
     if(item.kind==="shape"){
       if(item.nodeStyle!==undefined){
@@ -386,7 +384,6 @@ function encodeSnapshot(source:BoardDocument,captured:ReadonlyMap<Id,Uint8Array>
     ...(Object.keys(topicDates).length?{topicDates}:{}),
     ...(Object.keys(topicTasks).length?{topicTasks}:{}),
     ...(Object.keys(topicEndDates).length?{topicEndDates}:{}),
-    ...(Object.keys(topicStructureData).length?{topicStructureData}:{}),
     ...(Object.keys(topicBranchStructures).length?{topicBranchStructures}:{}),
     ...(Object.keys(topicBranchSides).length?{topicBranchSides}:{}),
     ...(Object.keys(topicAlignments).length?{topicAlignments}:{}),
@@ -430,8 +427,8 @@ export function decodeProject(json:string):ProjectPackage {
   const ranged=unpackTopicField(dated,"topicEndDates" in data?data.topicEndDates:undefined,"endDate",(value,topic)=>validDateRange(topic.date,value),"工程中的脑图结束日期无效。");
   const tasks=unpackTopicField(ranged,"topicTasks" in data?data.topicTasks:undefined,"task",validTask,"工程中的甘特图任务无效。");
   if("topicTasks" in data)assertDocument(tasks);
-  const table=unpackTopicField(tasks,"topicStructureData" in data?data.topicStructureData:undefined,"structureData",isMindStructureData,"工程中的脑图表格数据无效。");
-  const branches=unpackTopicField(table,"topicBranchStructures" in data?data.topicBranchStructures:undefined,"branchStructure",isMindBranchStructure,"工程中的子分支结构无效。");
+  if("topicStructureData" in data)throw new Error("不支持此工程中的脑图表格数据。");
+  const branches=unpackTopicField(tasks,"topicBranchStructures" in data?data.topicBranchStructures:undefined,"branchStructure",isMindBranchStructure,"工程中的子分支结构无效。");
   const sided=unpackTopicField(branches,"topicBranchSides" in data?data.topicBranchSides:undefined,"side",value=>value==="left"||value==="right","工程中的子分支方向无效。");
   if("topicBranchSides" in data)assertDocument(sided);
   const noted=unpackTopicField(sided,"topicNotes" in data?data.topicNotes:undefined,"note",validElementNote,"工程中的主题备注无效。");

@@ -20,7 +20,7 @@ export function reviewMerge(host:Host,id:string,done:()=>void){
   const commit=btn(tr("合并并改绑"),()=>{
     try{
       const ref=target.read();
-      if(!ref||ref.columnId||doc!==e.doc)throw new Error(tr("请重新选择当前目标"));
+      if(!ref||doc!==e.doc)throw new Error(tr("请重新选择当前目标"));
       const tx=mergeTask(doc,id,ref,choices);
       if(!window.confirm(tr("本次会更新 ")+tx.patches.length+tr(" 个对象。原独立任务将转为绑定复选框，确认合并？")))return;
       if(!e.commitEdit(tx,e.generation))throw new Error(tr("无法保存，检查受影响对象的锁定状态与规则"));

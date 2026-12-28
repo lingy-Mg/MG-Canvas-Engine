@@ -58,17 +58,6 @@
 .mind-inspector .mi-group+.mi-font:not(:empty){
   border-block-start:1px solid var(--line);padding-block-start:6px;margin-block-end:calc(6px - var(--mi-section))
 }
-.mind-inspector .mi-legacy{
-  margin:0;padding:8px 10px;color:var(--secondary);font-size:12px;line-height:1.5;
-  background:var(--well);border-radius:var(--radius-control)
-}
-.mind-inspector .mi-legacy-picker{position:relative}
-.mind-inspector .mi-legacy-picker select,.mind-inspector .mi-legacy-value{grid-area:1/2}
-.mind-inspector .mi-legacy-picker .mi-legacy-value{
-  position:relative;pointer-events:none;margin-inline:11px 24px;font-size:13px;color:var(--head);
-  overflow:hidden;text-overflow:ellipsis;white-space:nowrap
-}
-
 /* Align compact fields at a common edge. Wider legends get a separate row. */
 .mind-inspector .mi-fields :is(.mind-adjustments,.mind-options){
   --caption:calc(var(--mi-label) - var(--mi-gap));--target:var(--mi-row);gap:var(--mi-gap)
@@ -145,7 +134,7 @@
 /* Eleven layouts: three columns of related structures and two equal final choices. */
 .mind-inspector .mind-choice-grid{grid-template-columns:repeat(6,minmax(0,1fr));gap:6px}
 .mind-inspector .mind-choice-grid label{grid-column:span 2}
-.mind-inspector .mind-choice-grid label:nth-last-child(-n+2){grid-column:span 3}
+.mind-inspector .mind-choice-grid label:nth-last-child(-n+4){grid-column:span 3}
 #mind-panel-fields .mind-inspector .mind-choice-card{
   min-height:50px;height:100%;gap:3px;padding:5px 2px;line-height:16px;text-align:center;
   background:var(--well);border-color:transparent;color:var(--secondary)
@@ -181,42 +170,6 @@
 }
 #mind-panel-fields .mind-inspector [data-mi=transfer] .mi-fields>:is(.button,.mind-command):enabled:hover{background:var(--hover)}
 #mind-panel-fields .mind-inspector [data-mi=danger] .button{color:var(--danger)}
-
-/* The column editor is a list. Its controls stay in the same order on touch screens. */
-.mind-inspector .mi-column{
-  display:grid;align-items:center;gap:4px;
-  grid-template-columns:18px minmax(0,1fr) repeat(3,var(--mi-row))
-}
-.mind-inspector .mi-column-num{
-  font-size:12px;font-variant-numeric:tabular-nums;color:var(--muted);text-align:center
-}
-.mind-inspector .mi-column-name{
-  min-width:0;width:100%;min-height:var(--mi-row);border-radius:var(--radius-control);
-  padding-inline:8px;background:var(--well);color:var(--head);border:1px solid transparent;font-size:13px
-}
-.mind-inspector .mi-column-name:focus{outline:2px solid var(--focus);outline-offset:-1px}
-.mind-inspector .mi-column-name:not(:focus){text-overflow:ellipsis}
-.mind-inspector .mi-column-name[aria-invalid=true]{border-color:var(--danger)}
-#mind-panel-fields .mind-inspector .mi-column .button.mi-column-command{
-  padding:0;border:0;background:var(--well)
-}
-.mind-inspector .mi-column-left .ui-icon{transform:rotate(90deg)}
-.mind-inspector .mi-column-right .ui-icon{transform:rotate(-90deg)}
-#mind-panel-fields .mind-inspector .mi-column .button.mi-column-command:enabled:hover{
-  background:var(--hover)
-}
-#mind-panel-fields .mind-inspector .mi-column .button.mi-column-command:disabled{opacity:.45}
-#mind-panel-fields .mind-inspector .mi-columns .button.mi-column-delete{color:var(--danger)}
-#mind-panel-fields .mind-inspector .mi-columns .button.mi-column-delete:enabled:hover{
-  background:color-mix(in srgb,var(--danger) 12%,var(--surface))
-}
-.mind-inspector .mi-column-confirm{
-  display:grid;gap:var(--mi-gap);padding:10px;border-radius:var(--radius-control);
-  color:var(--text);background:var(--well);font-size:12px;line-height:1.5;overflow-wrap:anywhere
-}
-#mind-panel-fields .mind-inspector .mi-row-values .mind-cell-input textarea{
-  line-height:1.45;min-height:var(--mi-row);padding-block:6px
-}
 
 @container mind-block (max-width:255px){
   .mind-inspector .mi-fields .property-choice:has(label:nth-child(3)){display:block}

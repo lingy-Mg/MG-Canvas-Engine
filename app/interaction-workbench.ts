@@ -174,7 +174,7 @@ function mount(host:Host){
         if(c.target?.lost)throw new Error(tr("目标已失效"));
         if(cmd==="locate"&&c.target)host.locate(c.target);
         else if(cmd==="child"){
-          if(!c.target?.topicId||c.target.columnId)throw new Error(tr("请选择父主题"));
+          if(!c.target?.topicId)throw new Error(tr("请选择父主题"));
           const ref=c.target,d=dialog(host,tr("新增子任务"),"mi-small"),name=input(""),date=input("","date"),end=input("","date");
           d.body.append(el("p",tr("父项 · ")+readField(get,ref,"text")),labelled(tr("任务名"),name),row(labelled(tr("开始日"),date),labelled(tr("结束日"),end)));
           d.foot.append(btn(tr("取消"),d.close),btn(tr("确认创建"),()=>{

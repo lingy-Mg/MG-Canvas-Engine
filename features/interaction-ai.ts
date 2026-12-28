@@ -208,24 +208,19 @@ export function reviewRecords(doc:BoardDocument,owner:BoardObject,op:Args,put:(i
 }
 
 export function mapTableRecords(doc:BoardDocument,owner:BoardObject,op:Args,put:(item:BoardObject)=>void,available:Available){
-  const get=lookup(doc),{action,mode="both",row,col,rows,topicId,treeRoot,columnId,end,keyCol,x,y,labels,matchBy}=op;
-  if(typeof action!=="string"||!["bind","tasks","records","nodes","match","column","tree","unlink","restore","refresh"].includes(action)||
+  const get=lookup(doc),{action,mode="both",row,col,rows,end,keyCol,x,y,labels,matchBy}=op;
+  if(typeof action!=="string"||!["bind","tasks","records","nodes","match","column","unlink","restore","refresh"].includes(action)||
     typeof mode!=="string"||!["both","push","read","import","export"].includes(mode))throw new Error("未知表格绑定动作或方向");
   if([end,keyCol,x,y].some(v=>v!==undefined&&!integer(v))||labels!==undefined&&(!Array.isArray(labels)||labels.some(v=>typeof v!=="string")))
     bad("请检查行列、坐标和状态名称");
-  let cell:Reference;
-  if(owner.kind==="table"&&integer(row)&&integer(col)&&topicId===undefined&&treeRoot===undefined&&columnId===undefined){
-    cell=bindCell(owner,row,col);
-    if(cell.lost||action==="tree"||keyCol!==undefined&&(!integer(keyCol)||!owner.cells[0][keyCol]))bad("表格行列越界或动作不适用");
-  }else if(owner.kind==="mindmap"&&isId(topicId)&&isId(treeRoot)&&isId(columnId)&&row===undefined&&col===undefined&&
-      Object.hasOwn(owner.topics,treeRoot)&&Object.hasOwn(owner.topics,topicId)&&["tree","bind","unlink","restore","refresh"].includes(action)){
-    cell={id:owner.id,topicId,treeRoot,columnId};
-  }else throw new Error("请选择普通表格的零基行列或树型单元格");
+  if(owner.kind!=="table"||!integer(row)||!integer(col))throw new Error("请选择表格的零基行列");
+  const cell=bindCell(owner,row,col);
+  if(cell.lost||keyCol!==undefined&&(!integer(keyCol)||!owner.cells[0][keyCol]))bad("表格行列越界");
   const task=targetRef(op.task,get,available),template=targetRef(op.template,get,available);
   if(["bind","tasks","records","match"].includes(action)!==!!task)bad("请检查此动作是否需要 task 引用");
   if(task&&op.taskGroup!==flowGroupOf(doc,task.id))bad("请提供目标的直接父组 taskGroup");
   if(["tasks","nodes","records"].includes(action)&&!["read","both"].includes(mode))bad("生成记录请选择 read 或 both");
-  if(["bind","tree","column","match"].includes(action)&&typeof op.field!=="string")bad("请指定映射字段 field");
+  if(["bind","column","match"].includes(action)&&typeof op.field!=="string")bad("请指定映射字段 field");
   if(op.field!==undefined&&typeof op.field!=="string")bad("无效的绑定字段");
   if(template&&action!=="nodes"||action!=="nodes"&&(x!==undefined||y!==undefined))bad("仅 nodes 接受样板和位置");
   if(rows!==undefined&&(end!==undefined||!["match","column","tasks","nodes"].includes(action)||

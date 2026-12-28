@@ -33,7 +33,7 @@
 | 局部编组与保护 | `groupObjects` 组合同级对象或子组，`ungroup` 只解散一层，`transformGroup` 移动、等比缩放或旋转。`groups` 会覆盖全部组。`setLocked` 传对象 ID。新版 `setGroupLocked` 传 `groupId` 直接处理整组。两者均须单独成批。用 `context` 的 `kind:"group"` 查 `members`、`objectIds` 和 `lockedIds` |
 | 对齐、间距、层级 | `arrange` 的 `command` 可取 `left/center/right/top/middle/bottom`。`distribute-x/distribute-y` 默认固定首尾、至少三个单位。给 `gap:32` 则固定第一个，两个起即可。`front/back/forward/backward` 置顶、置底、上移、下移。`order` 替换整板自底向上的对象 ID 列表。`theme` 只改工程主题标识 |
 | 匹配宽高、排成行列 | `arrange` 的 `same-width/same-height/same-size` 以首个框为准，原位匹配宽、高或两者。`stack-x/stack-y` 同时统一宽高，按原有顺序顶对齐成行或左对齐成列。可用 `gap` 指定等距。至少两个未旋转、可独立调整大小的框，保留最小尺寸和图片比例锁。例如 `{"op":"arrange","command":"stack-y","ids":["a","b","c"],"gap":32}`。拖动辅助线仅在界面显示 |
-| 原生表格 | 用 `table` 从二维数据创建，首行 `headerStyle`，相对列宽 `columnWeights`，自动测行高。修改后用 `fitTableRows` 仅增高需要的行。[复杂报告](reports.md) · `cell` 的 `row,col` 从零开始，只改文字。样式、增删行列用 `update` 合并完整 `cells`，同步 `rowWeights,columnWeights`。每轴最多 256，合计最多 10000 格。树型表格脑图用 `topic` 修改行值，Excel 附件仅预览 |
+| 原生表格 | 用 `table` 从二维数据创建，首行 `headerStyle`，相对列宽 `columnWeights`，自动测行高。修改后用 `fitTableRows` 仅增高需要的行。[复杂报告](reports.md) · `cell` 的 `row,col` 从零开始，只改文字。样式、增删行列用 `update` 合并完整 `cells`，同步 `rowWeights,columnWeights`。每轴最多 256，合计最多 10000 格。Excel 附件仅预览 |
 | 备注 | 流程节点或连线用 `update.fields.note`，脑图用 `topic.fields.note`。非空、最多 4000 个 UTF-16 代码单元。新版用 `null` 清除，`read --notes --query … --full` 核验。普通标签与备注分开搜索 |
 
 ## 原生对象起步示例

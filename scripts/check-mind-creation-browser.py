@@ -9,7 +9,7 @@ from project_test_utils import project_payload
 
 ROOT = Path(__file__).resolve().parents[1]
 HELPERS = run_path(str(ROOT / "scripts/check-editor-interactions-browser.py"))
-LAYOUTS = ("balanced", "left", "right", "tree", "logic", "org", "bracket", "tree-table", "grid", "fishbone", "timeline")
+LAYOUTS = ("balanced", "left", "right", "tree", "logic", "org", "bracket", "grid", "fishbone", "timeline")
 EMPTY = {"format": "mg-canvas.project", "version": 1, "assets": {},
          "document": {"schemaVersion": 1, "id": "creation", "theme": "paper", "assets": {}, "order": [], "objects": {}}}
 
@@ -317,8 +317,6 @@ def check(browser, assets, shots):
                 sample = one()
                 root = sample["topics"][sample["rootId"]]
                 assert sample["layout"] == layout and len(root["childIds"]) >= 2, sample
-                if layout == "tree-table":
-                    assert len(root["structureData"]["columns"]) >= 2
                 if layout == "timeline":
                     assert any("endDate" in item for item in sample["topics"].values())
                 board.key("Control+z")

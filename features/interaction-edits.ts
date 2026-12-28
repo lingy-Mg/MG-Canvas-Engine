@@ -6,7 +6,6 @@ import {enabled,gateValue,commandKind,controlField,controlSource,readField} from
 import type {Lookup} from "./interaction-values.ts";
 import {address} from "../core/binding-keys.ts";
 import type {TableCell} from "../core/table.ts";
-import {withTreeCell} from "./mindmap-table-data.ts";
 import {withTask} from "./topic-task.ts";
 import {withTopicCompletion} from "./mindmap-completion.ts";
 import {integer,offset,updateTask} from "./task-fields.ts";
@@ -50,11 +49,6 @@ function applyValues(item:BoardObject,r:Reference,v:Values,topics?:Record<Id,Top
   }
   if(r.topicId&&item.kind==="mindmap"){
     const topic=item.topics[r.topicId];
-    if(r.columnId&&text!==undefined){
-      const table=topics??{...item.topics};
-      table[r.topicId]=withTreeCell(topic,r.columnId,text);
-      return {...item,topics:table};
-    }
     if(topic.childIds.length&&(v.progress!==undefined||v.status!==undefined))fail("分支进度与状态由末级任务汇总，请使用完成或重开");
     const current={...topic.work,...(topic.completed?{completed:true}:{}),...(topic.date?{date:topic.date}:{}),...(topic.endDate?{endDate:topic.endDate}:{})};
     const {completed,date,endDate,...work}=updateTask(current,task);

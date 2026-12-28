@@ -19,7 +19,6 @@ LAYOUTS = (
     ("logic", "实施步骤", "ArrowRight", "编写草案"),
     ("org", "实施步骤", "ArrowDown", "编写草案"),
     ("bracket", "实施步骤", "ArrowRight", "编写草案"),
-    ("tree-table", "项目计划", "ArrowDown", "实施步骤"),
     ("grid", "实施步骤", "ArrowDown", "编写草案"),
     ("fishbone", "实施步骤", "ArrowLeft", "编写草案"),
     ("timeline", "项目计划", "ArrowRight", "实施步骤"),
@@ -319,66 +318,6 @@ def verify(browser, assets, shots):
         expect(columns).to_have_value("1")
 
         load(project_fixture())
-        choose_layout("tree-table")
-        options = map_fields()
-        options.get_by_role("button", name="新增数据列").click()
-        options.get_by_label("第 1 列名称").fill("负责人")
-        value = panel.get_by_label("负责人")
-        for topic, owner in (("实施步骤", "王明"), ("内部发布", "李欣")):
-            select(topic)
-            value.fill(owner)
-            value.press("Tab")
-        table_data = topic_values(snapshot(), "structureData")
-        column_id = table_data["root"]["columns"][0]["id"]
-        assert table_data["steps"]["cells"] == {column_id: "王明"}
-        assert table_data["release"]["cells"] == {column_id: "李欣"}
-        menu("fit")
-        # Cell and heading editors follow the actual painted table, including
-        # leaf and root rows that do not have a branch tab.
-        page.wait_for_function("() => document.elementFromPoint(...(paintedLabels['李欣'] ?? [-1,-1]))?.id === 'canvas'")
-        page.mouse.click(*page.evaluate("paintedLabels['李欣']"))
-        cell = page.locator(".table-cell-editor textarea")
-        expect(cell).to_be_focused()
-        expect(cell).to_have_value("李欣")
-        cell.fill("李欣\n周四复核")
-        cell.press("Tab")
-        expect(cell).to_be_focused()
-        cell.press("Shift+Tab")
-        expect(cell).to_have_value("李欣\n周四复核")
-        cell.press("Enter")
-        assert topic_values(snapshot(), "structureData")["release"]["cells"][column_id] == "李欣\n周四复核"
-        menu("undo")
-        assert topic_values(snapshot(), "structureData") == table_data
-        menu("fit")
-        page.mouse.click(*page.evaluate("paintedLabels['负责人']"))
-        expect(cell).to_have_value("负责人")
-        cell.fill("复核人")
-        cell.press("Tab")
-        expect(cell).to_have_value("")
-        cell.fill("项目组")
-        cell.press("Enter")
-        changed_table = snapshot()
-        root_data = topic_values(changed_table, "structureData")["root"]
-        assert root_data["columns"][0]["title"] == "复核人" and root_data["cells"][column_id] == "项目组"
-        load(changed_table)
-        svg = export("svg").decode()
-        assert all(text in svg for text in ("王明", "李欣", "复核人", "项目组"))
-
-        # Legacy files still render their row titles and values. The retired
-        # layout is absent from the authoring controls and keyboard commands.
-        legacy = project_fixture()
-        old = mind(legacy)
-        old["layout"] = "matrix"
-        old["topics"]["root"]["structureData"] = {"rows": [{"id": "cost", "title": "预算基准"}]}
-        old["topics"]["draft"]["structureData"] = {"rowId": "cost"}
-        load(legacy)
-        assert "预算基准" in export("svg").decode()
-        choose_layout("logic")
-        expect(panel.locator('input[name="mindLayout"][value="matrix"]')).to_have_count(0)
-        menu("undo")
-        assert mind(snapshot()) == old
-
-        load(project_fixture())
         choose_layout("logic")
         select("实施步骤")
         panel.get_by_role("button", name="整个分支").click()
@@ -458,7 +397,7 @@ def verify(browser, assets, shots):
         expect(panel).to_be_visible()
         assert not errors, errors
         print(f"Verified the chooser, undo/redo, topic navigation, shared outline, reopen and SVG/PDF/PPTX export for {len(LAYOUTS)} layouts.")
-        print("Verified calendar dates and on-canvas editing, grid settings, tree-table editing, legacy compatibility, and independently configured nested layouts.")
+        print("Verified calendar dates and on-canvas editing, grid settings, and independently configured nested layouts.")
 
 
 if __name__ == "__main__":

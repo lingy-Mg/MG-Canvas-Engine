@@ -54,7 +54,7 @@ export function updateTask(task:TaskRecord,v:Values):TaskRecord{
 type Entry=Work&{date?:string;endDate?:string};
 const key=(ref:Reference)=>ref.id+"/"+(ref.topicId??"");
 export function scheduleEntry(get:Lookup,ref:Reference):Entry|undefined{
-  if(ref.lost||ref.columnId||ref.row!==undefined)return;
+  if(ref.lost||ref.row!==undefined)return;
   const item=get(ref.id);
   if(!ref.topicId)return item?.interaction?.task;
   if(item?.kind!=="mindmap")return;

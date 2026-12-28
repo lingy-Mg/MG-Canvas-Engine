@@ -74,7 +74,7 @@ test("one-sided directional layouts mirror their geometry and suppress unsupport
   assert.equal(summarySide(balanced,ids),undefined);
   assert.equal(summarySide(balanced,["addition","elimination"]),"left");
   assert.equal(summarySide(map,["root","bond"]),undefined);
-  for(const unsupported of [balanced,folded(balanced,"root"),{...map,layout:"matrix" as const}])
+  for(const unsupported of [balanced,folded(balanced,"root"),{...map,layout:"grid" as const}])
     assert.deepEqual(layoutMindSummaries(unsupported),[]);
   assert.deepEqual(layoutMindSummaries({...balanced,layout:"right"}),[rightLayout]);
 });

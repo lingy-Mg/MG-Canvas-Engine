@@ -5,8 +5,8 @@ import type { Box, Point, PortId, ShapeKind } from "./geometry.ts";
 import { hasIntegerGeometry, migrateObjectGeometry, restoreConnectorSpan } from "./document-grid.ts";
 import {isTextWeight,isTextFamily,type TextFamily} from "./text-style.ts";
 import {calendarDay,validDateRange} from "./calendar-date.ts";
-import {isMindStructureData,isMindStructureOptions} from "./mind-structure.ts";
-import type {MindStructureData,MindStructureOptions} from "./mind-structure.ts";
+import {isMindStructureOptions} from "./mind-structure.ts";
+import type {MindStructureOptions} from "./mind-structure.ts";
 import {isId} from "./id.ts";
 import {validWebSource,type WebSource} from "./web.ts";
 import {validAutomation,markAutomationChecked,type Automation} from "./automation.ts";
@@ -96,23 +96,20 @@ export const DEFAULT_CONNECTOR_STROKE=1.65;
 export const MAX_CONNECTOR_STROKE=64;
 export const MIN_TOPIC_WIDTH=52, MAX_TOPIC_WIDTH=196, MAX_TOPIC_STROKE=8;
 export type TopicAppearance = Readonly<{fontFamily?:TextFamily;fill?:string;textColor?:string;align?:TextObject["align"];stroke?:string;strokeWidth?:number;width?:number}>;
-export type Topic = ElementNote & Readonly<{ id: Id; text: string; childIds: readonly Id[]; collapsed: boolean; side?: "left" | "right"; appearance?:TopicAppearance; image?:TopicImage; completed?:boolean; date?:string; endDate?:string; work?:Work; task?:TopicTask; structureData?:MindStructureData; branchStructure?:MindBranchStructure }>;
+export type Topic = ElementNote & Readonly<{ id: Id; text: string; childIds: readonly Id[]; collapsed: boolean; side?: "left" | "right"; appearance?:TopicAppearance; image?:TopicImage; completed?:boolean; date?:string; endDate?:string; work?:Work; task?:TopicTask; branchStructure?:MindBranchStructure }>;
 export type MindSkin="rounded"|"square"|"capsule";
 export const DIRECTIONAL_MIND_LAYOUTS=["left","right","balanced"] as const;
-export const STRUCTURED_MIND_LAYOUTS=["tree","logic","org","bracket","tree-table","grid","fishbone","timeline"] as const;
+export const STRUCTURED_MIND_LAYOUTS=["tree","logic","org","bracket","grid","fishbone","timeline"] as const;
 export const MIND_LAYOUTS=[...DIRECTIONAL_MIND_LAYOUTS,...STRUCTURED_MIND_LAYOUTS] as const;
 export type DirectionalMindLayout=typeof DIRECTIONAL_MIND_LAYOUTS[number];
-// Matrix was retired as an authoring layout. Existing files still carry its
-// row keys, branch references and geometry, which must survive a round trip.
-export type StructuredMindLayout=typeof STRUCTURED_MIND_LAYOUTS[number]|"matrix";
+export type StructuredMindLayout=typeof STRUCTURED_MIND_LAYOUTS[number];
 export type SelectableMindLayout=typeof MIND_LAYOUTS[number];
 /** Authoring default. Keep the serialized fallback for older projects independent. */
 export const DEFAULT_MIND_LAYOUT="right" as const satisfies SelectableMindLayout;
-export type MindLayout=SelectableMindLayout|"matrix";
+export type MindLayout=SelectableMindLayout;
 export const isDirectionalMindLayout=(value:unknown):value is DirectionalMindLayout=>inList(value,DIRECTIONAL_MIND_LAYOUTS);
-export const isStructuredMindLayout=(value:unknown):value is StructuredMindLayout=>value==="matrix"||inList(value,STRUCTURED_MIND_LAYOUTS);
+export const isStructuredMindLayout=(value:unknown):value is StructuredMindLayout=>inList(value,STRUCTURED_MIND_LAYOUTS);
 export const isMindLayout=(value:unknown):value is SelectableMindLayout=>inList(value,MIND_LAYOUTS);
-export const isStoredMindLayout=(value:unknown):value is MindLayout=>value==="matrix"||isMindLayout(value);
 export const MIND_DENSITIES=["compact","default","loose"] as const;
 export type MindDensity=typeof MIND_DENSITIES[number];
 export type MindDensitySettings=Readonly<{mode?:Exclude<MindDensity,"default">;compact?:number;loose?:number}>;
@@ -123,7 +120,7 @@ export function isMindDensitySettings(value:unknown):value is MindDensitySetting
 }
 export type MindBranchStructure=Readonly<{layout:MindLayout;options?:MindStructureOptions}>;
 export function isMindBranchStructure(value:unknown):value is MindBranchStructure{
-  return isRecord(value)&&allowedKeys(value,["layout","options"])&&isStoredMindLayout(value.layout)&&
+  return isRecord(value)&&allowedKeys(value,["layout","options"])&&isMindLayout(value.layout)&&
     (!("options" in value)||isMindStructureOptions(value.options));
 }
 /** Independent annotations. topicIds never establish ownership or affect layout of the tree. */
@@ -559,7 +556,7 @@ function validateStructure(input: unknown,owned=false): readonly ValidationIssue
         add(path+".interaction","控件或联动配置无效");
       else{
         if(interaction.version===2)extendedScripts=true;
-        if(interaction.links&&interaction.links.some(({cell})=>cell.id!==id||(cell.columnId?raw.kind!=="mindmap":raw.kind!=="table")))
+        if(interaction.links&&interaction.links.some(({cell})=>cell.id!==id||raw.kind!=="table"))
           add(path,"绑定单元格应属于当前表格");
         if(interaction.script)scriptBytes+=new TextEncoder().encode(interaction.script).length;
         if(interaction.hotspots){
@@ -655,12 +652,13 @@ function validateStructure(input: unknown,owned=false): readonly ValidationIssue
       reportUnknownFields(obj,["id", "kind", "origin", "boardTransform", "rootId", "layout", "topics", "theme","spacing","density","scale","skin","branchColors","fishboneDirection","structureOptions","summaries"],path,add);
       if("summaries" in obj)hasSummaries=true;
       if("boardTransform" in obj&&!validBoardTransform(obj.boardTransform))add(path+".boardTransform","脑图画布变换无效");
-      if (!isPoint(obj.origin) || !isStoredMindLayout(obj.layout) || (obj.theme !== undefined && typeof obj.theme !== "string") ||
+      if(!isMindLayout(obj.layout))add(path+".layout","不支持此脑图布局");
+      if (!isPoint(obj.origin) || (obj.theme !== undefined && typeof obj.theme !== "string") ||
         obj.fishboneDirection!==undefined&&!inList(obj.fishboneDirection,["left","right"])||
         obj.structureOptions!==undefined&&!isMindStructureOptions(obj.structureOptions)||
         obj.density!==undefined&&!isMindDensitySettings(obj.density)||
         obj.spacing!==undefined&&!inRange(obj.spacing,4,80)||obj.scale!==undefined&&!inRange(obj.scale,.5,2)||
-        obj.skin!==undefined&&!inList(obj.skin,["rounded","square","capsule"])) add(path, "invalid mind map origin, layout or style");
+        obj.skin!==undefined&&!inList(obj.skin,["rounded","square","capsule"])) add(path, "invalid mind map origin or style");
       if(validateTree(obj, path, add,assets))work=true;
     } else {
       add(path, "unknown object kind");
@@ -818,7 +816,7 @@ function validateTree(map: RecordValue, path: string, add: AddIssue,assets:Recor
       add(topicPath, "invalid topic");validTopics=false;
       continue;
     }
-    reportUnknownFields(info,["id","text","childIds","collapsed","side","appearance","image","completed","date","endDate","work","task","structureData","branchStructure","note"],topicPath,add);
+    reportUnknownFields(info,["id","text","childIds","collapsed","side","appearance","image","completed","date","endDate","work","task","branchStructure","note"],topicPath,add);
     if("image" in info&&!isTopicImage(info.image,assets))add(topicPath+".image","invalid topic image or inconsistent image asset");
     if("work" in info){work=true;if(!validWork(info.work))add(topicPath+".work","任务阶段或进度无效");}
     if ("appearance" in info && !isTopicAppearance(info.appearance)) add(topicPath+".appearance", "invalid topic appearance");
@@ -830,7 +828,6 @@ function validateTree(map: RecordValue, path: string, add: AddIssue,assets:Recor
     }
     if ("date" in info && calendarDay(info.date)===undefined) add(topicPath+".date", "invalid topic date");
     if ("endDate" in info && (info.endDate===undefined||!validDateRange(info.date,info.endDate))) add(topicPath+".endDate", "invalid topic end date");
-    if ("structureData" in info && !isMindStructureData(info.structureData)) add(topicPath+".structureData", "invalid topic structure data");
     if ("branchStructure" in info && !isMindBranchStructure(info.branchStructure)) add(topicPath+".branchStructure", "invalid branch structure");
     if ("note" in info && !validElementNote(info.note)) add(topicPath+".note", "invalid element note");
     if (info.side !== undefined && !inList(info.side, ["left", "right"])) add(topicPath, "invalid branch side");

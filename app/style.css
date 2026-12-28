@@ -1557,7 +1557,7 @@ input.desktop-file-name{width:280px;user-select:text;background:var(--surface);b
 #mind-create-menu button:focus-visible{outline:2px solid var(--focus);outline-offset:1px}
 #mind-create-menu[data-compact] .mind-choice-card{min-height:48px;padding-block:2px;gap:2px}
 @media(min-width:420px){
-  #mind-create-menu[data-compact]{width:min(468px,calc(100vw - 16px));grid-template-columns:repeat(4,minmax(0,1fr))}
+  #mind-create-menu[data-compact]{width:min(510px,calc(100vw - 16px));grid-template-columns:repeat(5,minmax(0,1fr))}
 }
 /* Keep the actual button names in the accessibility tree when the command strip is tight. */
 @media(max-width:1100px){
@@ -2052,10 +2052,7 @@ details.font-picker>summary{
 .mind-transfer .mind-command{justify-content:flex-start;gap:10px;padding-inline:9px;background:transparent;text-align:start}
 .mind-transfer .ui-icon{color:var(--secondary)}
 :lang(en) .mind-shortcuts .mind-command{flex-direction:column;gap:3px}
-.mind-table-actions,.branch-structure-options{grid-column:1/-1;display:grid;gap:7px;min-width:0}
-.mind-table-actions h3{margin:0;color:var(--secondary);font-size:12px;font-weight:650}
-.mind-table-actions>.button{justify-self:start}
-.mind-dimension-buttons{display:flex;flex-wrap:wrap;gap:5px}
+.branch-structure-options{grid-column:1/-1;display:grid;gap:7px;min-width:0}
 .mind-cell-input{display:grid;min-width:0;gap:4px;color:var(--secondary);font-size:12px}
 .mind-cell-input textarea{width:100%;min-width:0;resize:vertical;padding:6px 8px;border:1px solid var(--line);border-radius:7px;background:var(--well);color:var(--text)}
 .mind-options,.mind-adjustments{--caption:56px;--target:30px;display:grid;gap:6px;min-width:0}

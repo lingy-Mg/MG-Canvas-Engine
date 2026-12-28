@@ -320,7 +320,6 @@ export function ToolDock({phoneMenus=false}:{phoneMenus?:boolean}){
         </Control>
         <MindDockAction id="mind-child" glyph="child" title={tr("添加子主题")} label={tr("子主题")}/>
         <MindDockAction id="mind-sibling" glyph="sibling" title={tr("添加同级主题")} label={tr("同级主题")} compact={tr("同级")}/>
-        <MindDockAction id="mind-add-column" glyph="plus" label={tr("新增数据列")} compact={tr("加列")} hidden/>
         <Control as="label" id="mind-grid-column-control" className="dock-control" hidden>
           <span>{tr("网格")}</span>
           <Control as="select" id="mind-grid-columns" value="" aria-label={tr("网格列数")}>

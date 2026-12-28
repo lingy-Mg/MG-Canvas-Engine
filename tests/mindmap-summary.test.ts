@@ -4,7 +4,7 @@ import {assertDocument,contentVersion,organization,readDocument,type BoardDocume
 import {timerDefaults,type TimerObject} from "../core/timer.ts";
 import {captureClipboard,decodeClipboard,encodeClipboard,pasteClipboard,pasteTopicClipboard} from "../features/clipboard.ts";
 import {AssetVault} from "../features/image-assets.ts";
-import {commitMindTableChange,deleteTopic,getMap,planTopicAddition,planTopicMove,withoutSelectedTopics} from "../features/mindmap.ts";
+import {deleteTopic,getMap,planTopicAddition,planTopicMove,withoutSelectedTopics} from "../features/mindmap.ts";
 import {putMindSummary,removeMindSummary} from "../features/mindmap-summary.ts";
 import {copyVersion} from "../platform/local-board-copies.ts";
 import {decodeProject,encodeProject} from "../platform/project.ts";
@@ -66,12 +66,10 @@ test("summary validation rejects invalid references, coordinates, stale versions
   assert.strictEqual(e.doc,before);assert.equal(e.history.past.length,0);
 });
 
-test("removing a table row cleans summary sources and keeps the text in the same undo step",()=>{
+test("removing multiple topics cleans summary sources and keeps the text in the same undo step",()=>{
   const editor=new EditorSession(board(marked),camera),start=editor.doc;
   const before=getMap(editor,map.id)!;
-  const {a2,b2,...topics}=before.topics;
-  topics.a=node("a","a1");topics.b=node("b","b1","b3");
-  assert(commitMindTableChange(editor,{...before,topics},"删除行"));
+  assert(commit(editor,withoutSelectedTopics(before,new Set(["a2","b2"]))!));
   const saved=getMap(editor,map.id)!.summaries![0];
   assert.deepEqual(saved,{id:summary.id,text:summary.text,topicIds:[],anchor:summaryAnchor(before,summary.id)});
   editor.undo();assert.strictEqual(editor.doc,start);

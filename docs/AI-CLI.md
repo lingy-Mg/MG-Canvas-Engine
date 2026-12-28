@@ -68,7 +68,7 @@ python -X utf8 $tool --repo . inspect $board --kind taskLink
 
 `--ops` 接收 1–1000 项的 UTF-8 JSON 数组或标准输入 `-`。单独使用 `--markdown 提纲.md` 建脑图，`--mermaid 流程.mmd` 建流程。放 Markdown 正文请用 `card`。[操作数组](AI-Batches.md#用一批操作生成混合画板) · [Mermaid 与紧凑图](AI-Flow-Drawing.md) · [CSV 和 TSV](../skills/mg-canvas-diagrams/references/reports.md#已有-csv-或-tsv)
 
-新建脑图默认向右展开（`right`），可加 `--layout timeline` 指定其他布局。磁盘批次和实时工具使用同一组[十一种脑图布局](../skills/mg-canvas-diagrams/references/mindmap.md#选用结构布局)。用 `mindmap.layout` 新建，`setMapLayout` 切换整图，`topic.fields.branchStructure.layout` 调整分支。要给层级主题补充属性列，选 `tree-table`。要按行列对照数据，用 `table` 创建独立表格。
+新建脑图默认向右展开（`right`），可加 `--layout timeline` 指定其他布局。磁盘批次和实时工具使用同一组[十种脑图布局](../skills/mg-canvas-diagrams/references/mindmap.md#选用结构布局)。用 `mindmap.layout` 新建，`setMapLayout` 切换整图，`topic.fields.branchStructure.layout` 调整分支。要按行列对照数据，用 `table` 创建独立表格。
 
 `addDownstream` 与画布上的 Tab 共用创建规则。在工作台旋转节点时，自动端口就近换边，手动拖过的端点单独固定。
 
