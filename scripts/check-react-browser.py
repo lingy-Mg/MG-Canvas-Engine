@@ -2,7 +2,6 @@
 
 import argparse
 import base64
-from contextlib import nullcontext
 from io import BytesIO
 import json
 import os
@@ -2188,7 +2187,11 @@ def verify_autosave_thumbnails(context, url, invoke_on):
         page.wait_for_function("n => desktopTestFiles.saves.length === n", arg=count, timeout=12000)
         save = page.evaluate("desktopTestFiles.saves.at(-1)")
         assert save["checkpoint"] and save["mode"] == "current"
-        assert page.evaluate("desktopTestFiles.checkpoints.at(-1).manifest")
+        # Full archives carry the versioned assets as well as the preview.
+        checkpoint = page.evaluate("desktopTestFiles.checkpoints.at(-1)")
+        assert not checkpoint.get("manifest") and save["encoded"] == checkpoint["encoded"]
+        with zipfile.ZipFile(BytesIO(base64.b64decode(save["encoded"].split("\n", 1)[1]))) as archive:
+            assert archive.read("history/0.json") == archive.read("board.json")
         return save["encoded"]
 
     initial = thumbnail(published(1))
@@ -2312,6 +2315,88 @@ def verify_editable_desktop_save(context, url, invoke_on):
     page.wait_for_function("() => desktopTestFiles.closeRequests === 1")
     assert page.evaluate("desktopTestFiles.saves.length") == 3
     page.close()
+
+    # Save As must still stage a complete ZIP. Cancelling it leaves the
+    # confirmed checkpoint available for the next current-file save.
+    copy = context.new_page()
+    copy.goto(url)
+    original = invoke_on(copy, "open", fileName=fixture.name, encoded=json.dumps(source), fileId="saved-copy")
+    assert original["ok"], original
+    changed = invoke_on(copy, "call", name="canvas_edit", arguments={
+        "baseRevision": original["revision"], "operationId": "copy-edit",
+        "operations": [{"op": "update", "id": "request", "fields": {"label": "另存同一份检查点"}}],
+    })
+    assert changed["ok"], changed
+    expect(copy.locator("#status")).to_have_text("已自动保存恢复文件")
+    before = copy.evaluate("desktopTestFiles.checkpoints.at(-1).encoded")
+    native_menu(copy, "desktop-save-as")
+    copy.wait_for_function("() => desktopTestFiles.saves.length === 1")
+    chosen = copy.evaluate("desktopTestFiles.saves[0]")
+    assert chosen["mode"] == "choose" and not chosen.get("checkpoint") and chosen["encoded"] == before
+    copy.evaluate("desktopTestFiles.finish(null)")
+    expect(copy.locator("#status")).to_contain_text("已取消选择保存位置")
+    native_menu(copy, "save")
+    copy.wait_for_function("() => desktopTestFiles.saves.length === 2")
+    current = copy.evaluate("desktopTestFiles.saves[1]")
+    assert current["mode"] == "current" and current.get("checkpoint") and current["encoded"] == before
+    copy.evaluate("desktopTestFiles.finish({fileId:'saved-copy',fileName:'copy.mgcanvas'})")
+    expect(copy.locator("#status")).to_have_text("已保存到工程文件")
+
+    # A full manual save can update the journal before the disk replacement
+    # fails. Undo must re-upload A, never attach the receipt for B to A.
+    for step in ("A", "B"):
+        changed = invoke_on(copy, "call", name="canvas_edit", arguments={
+            "baseRevision": changed["revision"], "operationId": "failed-save-" + step,
+            "operations": [{"op": "update", "id": "request", "fields": {"label": step}}],
+        })
+        assert changed["ok"], changed
+        if step == "A":
+            expect(copy.locator("#status")).to_have_text("已自动保存恢复文件")
+    native_menu(copy, "save")
+    copy.wait_for_function("() => desktopTestFiles.saves.length === 3")
+    attempt = copy.evaluate("desktopTestFiles.saves.at(-1)")
+    assert not attempt.get("checkpoint") and project_payload(attempt["encoded"])["document"]["objects"]["request"]["label"] == "B"
+    count = copy.evaluate("desktopTestFiles.checkpoints.length")
+    copy.evaluate("desktopTestFiles.finish(null,'journal written, replace failed')")
+    native_menu(copy, "undo")
+    copy.wait_for_function("n => desktopTestFiles.checkpoints.length > n", arg=count)
+    restored = copy.evaluate("desktopTestFiles.checkpoints.at(-1)")
+    assert project_payload(restored["encoded"])["document"]["objects"]["request"]["label"] == "A"
+    native_menu(copy, "save")
+    copy.wait_for_function("() => desktopTestFiles.saves.length === 4")
+    assert copy.evaluate("desktopTestFiles.saves.at(-1).encoded") == restored["encoded"]
+    copy.evaluate("desktopTestFiles.finish({fileId:'saved-copy',fileName:'copy.mgcanvas'})")
+    expect(copy.locator("#status")).to_have_text("已保存到工程文件")
+
+    # Complete an export while a checkpoint is in flight. The first
+    # receipt has the old ZIP parent and must be superseded before idle save.
+    copy.evaluate("""() => {
+        const bridge=window.__TAURI_INTERNALS__, invoke=bridge.invoke;
+        bridge.invoke=function(command, ...args) {
+            const result=invoke.call(this, command, ...args);
+            if (command !== "desktop_checkpoint") return result;
+            bridge.invoke=invoke;
+            return new Promise(resolve => {window.acknowledge=()=>resolve(result);});
+        };
+    }""")
+    changed = invoke_on(copy, "call", name="canvas_edit", arguments={
+        "baseRevision": invoke_on(copy, "snapshot")["revision"], "operationId": "export-during-checkpoint",
+        "operations": [{"op": "update", "id": "request", "fields": {"label": "并发导出"}}],
+    })
+    assert changed["ok"], changed
+    copy.wait_for_function("() => typeof window.acknowledge === 'function'")
+    count = copy.evaluate("desktopTestFiles.checkpoints.length")
+    export_action(copy, "project-export").click()
+    copy.wait_for_function("() => !!desktopTestFiles.exports.mgcanvas")
+    copy.evaluate("window.acknowledge()")
+    copy.wait_for_function("n => desktopTestFiles.checkpoints.length > n", arg=count)
+    copy.wait_for_function("() => desktopTestFiles.saves.length === 5", timeout=12000)
+    rebased = copy.evaluate("desktopTestFiles.saves.at(-1)")
+    assert rebased["checkpoint"] == str(count+1)
+    assert project_payload(rebased["encoded"])["document"]["objects"]["request"]["label"] == "并发导出"
+    copy.evaluate("desktopTestFiles.finish({fileId:'saved-copy',fileName:'copy.mgcanvas'})")
+    expect(copy.locator("#status")).to_have_text("已保存到工程文件")
+    copy.close()
 
 
 def preview_file():
@@ -4084,6 +4169,8 @@ def install_windows_bridge(context):
             const saved = state.recovery.get(args.fileId);
             if (args.encoded || saved?.receipt !== args.checkpoint) throw Error("Expected a current checkpoint receipt without an archive");
             args = {...args, encoded:saved.encoded};
+          } else if (args.fileId && args.mode === "current" && args.encoded) {
+            state.recovery.set(args.fileId, {receipt:null, encoded:args.encoded});
           }
           files.saves.push(args);
           return new Promise((resolve, reject) => { state.save = {resolve, reject}; });
@@ -6149,16 +6236,26 @@ def verify_project_worker(context, url, worker=True):
     picker = page.locator("#project-picker")
     status = page.locator("#status")
 
-    def codec_launch():
-        return page.expect_event("worker", timeout=12000) if worker else nullcontext()
+    # A warm codec can serve more than one job. Count actual transfers
+    # independently of the lifetime of the underlying browser worker.
+    if worker:
+        page.evaluate("""() => {
+            const post = Worker.prototype.postMessage;
+            window.codecJobs = [];
+            Worker.prototype.postMessage = function(message, ...rest) {
+                if (message.kind === 'read' || message.kind === 'write-start')
+                    codecJobs.push(message.encoding || message.kind);
+                return post.call(this, message, ...rest);
+            };
+        }""")
 
     def upload(name, data, caption):
         assert len(data.decode("utf-8")) >= 256 * 1024
-        with codec_launch() as launched:
-            picker.set_input_files({"name": name + ".mgcanvas", "mimeType": "application/json", "buffer": data})
-        if worker:
-            assert launched.value.url.startswith("blob:")
+        reads = page.evaluate("window.codecJobs?.filter(k => k==='read').length || 0")
+        picker.set_input_files({"name": name + ".mgcanvas", "mimeType": "application/json", "buffer": data})
         expect(status).to_contain_text(caption, timeout=12000)
+        if worker:
+            assert page.evaluate("codecJobs.filter(k => k==='read').length") == reads + 1
 
     def board():
         return page.evaluate("""async () => (await mgCanvasTools.callTool("canvas_read",{limit:1})).structuredContent.board""")
@@ -6166,17 +6263,19 @@ def verify_project_worker(context, url, worker=True):
     upload("worker-legacy", json.dumps(package, ensure_ascii=False).encode(), "项目已打开")
     assert board()["objectCount"] == len(order)
     export = export_action(page, "project-export-editable")
-    with codec_launch(), page.expect_download() as download:
+    with page.expect_download() as download:
         export.click()
     editable = download.value.path().read_bytes()
     assert json.loads(editable)["assets"][0]["base64"] == encoded
-    codecs = len(workers)
+    codecs = page.evaluate("window.codecJobs || []")
+    if worker:
+        assert codecs[-1] == "editable"
     export = export_action(page, "project-export-editable")
     with page.expect_download() as repeat:
         export.click()
     assert repeat.value.url == download.value.url
     assert repeat.value.path().read_bytes() == editable
-    assert len(workers) == codecs
+    assert page.evaluate("window.codecJobs || []") == codecs
 
     upload("worker-editable", editable, "项目已打开")
     adopted = board()
@@ -6186,7 +6285,7 @@ def verify_project_worker(context, url, worker=True):
     document["schemaVersion"] = 999
     upload("worker-invalid", json.dumps(package, ensure_ascii=False).encode(), "打开失败")
     assert board() == adopted
-    assert len(workers) == (4 if worker else 0)
+    assert bool(workers) == worker and all(url.startswith("blob:") for url in workers)
     # A duplicate in the layer list is repairable. Keep the actual object
     # and its original bytes exactly once, through both codec entry points.
     document["schemaVersion"] = 1

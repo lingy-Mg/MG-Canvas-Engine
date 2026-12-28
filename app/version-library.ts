@@ -1,5 +1,6 @@
 import {boardVersions,type BoardVersions} from "../platform/board-versions.ts";
 import type {WorkspaceFrame} from "../platform/workspace-store.ts";
+import {encodeVersion,verifyVersion} from "./project-transfer.ts";
 
 // Do not trust an imported title or document ID to select a recovery file.
 // Only native file grants can identify a lost external file unambiguously.
@@ -22,6 +23,7 @@ export function versionSource(frame:Pick<WorkspaceFrame,"androidOrigin"|"android
 export function localVersionLibrary(allowed:()=>boolean,failed:()=>void):BoardVersions|undefined{
   try{
     if(!window.indexedDB)return;
-    return boardVersions(window.indexedDB,{enabled:()=>allowed()&&versionsEnabled(),identify:versionSource,failed});
+    return boardVersions(window.indexedDB,{enabled:()=>allowed()&&versionsEnabled(),identify:versionSource,failed,
+      encode:encodeVersion,decode:verifyVersion});
   }catch{return;}
 }

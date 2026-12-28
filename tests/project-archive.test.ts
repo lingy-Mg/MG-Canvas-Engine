@@ -2,7 +2,7 @@ import {test} from "node:test";
 import assert from "node:assert/strict";
 import {BlobReader,BlobWriter,TextReader,Uint8ArrayReader,Uint8ArrayWriter,ZipReader,ZipWriter} from "@zip.js/zip.js/lib/zip-core-custom.js";
 import {demo} from "../app/demo.ts";
-import {projectDownload,projectManifestDownload} from "../app/project-transfer.ts";
+import {archiveForOpen,encodeVersion,projectDownload,projectManifestDownload,verifyVersion} from "../app/project-transfer.ts";
 import {readRecoverableProjectInput,readValidatedProjectInput} from "../platform/project-archive.ts";
 import {createValidatedHistory} from "../core/history.ts";
 import type {ValidatedDocument} from "../core/document.ts";
@@ -18,6 +18,7 @@ import {isEncryptedProject} from "../platform/project-format.ts";
 import {encodeProjectArchive,listProjectVersions,projectArchiveWire,PROJECT_TRANSFER_CHUNK,readProjectInput,readProjectStructure,readProjectVersion,readStartupArchive,writeProjectArchive,writeProjectManifest} from "../platform/project-archive.ts";
 import {EditorSession} from "../session/editor.ts";
 import {png} from "./fixtures/images.ts";
+import {largeBoard} from "./fixtures/large-board.ts";
 
 const camera={offset:{x:0,y:0},zoom:1},raw=Uint8Array.of(0,1,255,50);
 test("locked containers are not opened as legacy JSON, thumbnails, or structure-only projects",async()=>{
@@ -280,6 +281,80 @@ test("the archive keeps three versions including current, without rotating an un
   await assert.rejects(readProjectVersion(first,1));
   const foreign=await encodeProjectArchive({...editor.doc,id:"other"},vault,{},fourth);
   assert.equal((await listProjectVersions(foreign)).length,1);
+});
+
+test("large mirror and primary have independent streams, CRC checks and frozen published objects",async()=>{
+  const {document:doc}=largeBoard(2400);
+  const first=await writeProjectArchive(doc,new Map(),{title:"earlier"});
+  const second=await writeProjectArchive(doc,new Map(),{title:"newer"},undefined,first);
+  const reader=new ZipReader(new BlobReader(second),{useWebWorkers:false});
+  try{
+    const entries=await reader.getEntries();
+    const [mirror,main]=entries.slice(-2);
+    assert(!mirror.directory&&!main.directory);
+    assert(mirror.uncompressedSize>64*1024);
+    assert.equal(mirror.compressionMethod,8);
+    assert.equal(main.compressionMethod,8);
+    assert(mirror.offset+mirror.compressedSize<main.offset);
+    assert.deepEqual(await mirror.getData(new Uint8ArrayWriter(),{checkSignature:true}),
+      await main.getData(new Uint8ArrayWriter(),{checkSignature:true}));
+  }finally{await reader.close();}
+  assert(await verifyVersion(second));
+  const badMain=await corruptEntries(second,"board.json");
+  assert(!await verifyVersion(badMain));
+  const current=await readValidatedProjectInput(badMain);
+  assert.equal(current.recoveredVersion,0);
+  assert.equal(current.title,"newer");
+  assert.deepEqual(current.document.order,doc.order);
+  const shape=current.document.objects["s-0"];
+  assert(shape.kind==="shape"&&Object.isFrozen(shape.at));
+  const both=await corruptEntries(badMain,"history/0.json");
+  const previous=await readValidatedProjectInput(both);
+  assert.equal(previous.recoveredVersion,1);
+  assert.equal(previous.title,"earlier");
+  assert(Object.isFrozen(previous.document.objects["s-0"]));
+});
+
+test("background version encoding is stable and recovery re-encoding never consumes originals",async()=>{
+  const {editor,vault}=fixture(),doc=editor.doc;
+  const capture=vault.captureSnapshot(doc),frame={doc,vault,camera,names:{title:"版本"}};
+  const signal=new AbortController().signal;
+  const first=await encodeVersion(frame,capture);
+  const project=await readValidatedProjectInput(first);
+  vault.retain(new Set());
+  assert.deepEqual(await (await encodeVersion(frame,capture)).bytes(),await first.bytes());
+  assert.equal((await listProjectVersions(first))[0].savedAt,undefined);
+  const copied=await archiveForOpen(project,{title:"copy"},signal,first);
+  for(const version of [0,1]){
+    const reopened=await readProjectVersion(copied,version);
+    assert.deepEqual(reopened.assets,project.assets);
+    assert.deepEqual(new AssetVault(reopened.assets).capture(reopened.document),capture());
+  }
+  await assert.rejects(archiveForOpen(project,{},AbortSignal.abort()),{name:"AbortError"});
+});
+
+test("sharing never confuses different byte offsets, renamed resources, or a changed trailing byte",async()=>{
+  const size=4099;
+  function snapshot(ids:string[],values:number[]){
+    const assets=new Map<string,Uint8Array>(),metas:Record<string,{id:string;mime:"application/octet-stream";byteLength:number}>={};
+    for(const [i,id] of ids.entries()){
+      const bytes=new Uint8Array(size+i+1).subarray(i+1);
+      bytes[size-1]=values[i];
+      assets.set(id,bytes);
+      metas[id]={id,mime:"application/octet-stream",byteLength:size};
+    }
+    return {doc:{...demo,assets:metas},assets};
+  }
+  const snapshots=[snapshot(["a","b","d"],[1,2,3]),snapshot(["a","c","d"],[1,3,2]),snapshot(["a","c","d"],[4,3,2])];
+  let archive:Blob|undefined;
+  for(const {doc,assets} of snapshots)archive=await writeProjectArchive(doc,assets,{},undefined,archive);
+  for(const [index,expected] of snapshots.reverse().entries()){
+    const saved=await readProjectVersion(archive!,index);
+    assert.deepEqual(new AssetVault(saved.assets).capture(saved.document),expected.assets);
+  }
+  const reader=new ZipReader(new BlobReader(archive!),{useWebWorkers:false});
+  try{assert.equal((await reader.getEntries()).filter(f=>f.filename.endsWith(".bin")).length,4);}
+  finally{await reader.close();}
 });
 
 test("a damaged manifest falls back independently through mirror and validated previous generations",async()=>{

@@ -7,7 +7,7 @@ import type {ProjectNames} from "../platform/project.ts";
 import {isProjectArchiveWire,projectArchiveWire,readRecoverableProjectInput,readStartupArchive,readValidatedProjectInput,writeProjectArchive,writeProjectManifest} from "../platform/project-archive.ts";
 import type {ProjectInput,ProjectPreview,ValidatedProjectPackage} from "../platform/project-archive.ts";
 import type {ProjectFileEncoding,ProjectReply,ProjectWork} from "../platform/project-worker.ts";
-import type {BackgroundWrite} from "../platform/workspace-store.ts";
+import type {BackgroundWrite,WorkspaceFrame} from "../platform/workspace-store.ts";
 
 declare const __PROJECT_WORKER_SOURCE__:string;
 const WORKER_MIN_CHARS=256*1024;
@@ -32,23 +32,29 @@ function createProjectWorker(){
 }
 
 let prepared:Worker|undefined;
-export function preloadProjectWorker(){
-  if(prepared)return;
-  const worker=prepared=createProjectWorker();
-  if(!worker)return;
-  // A failed file read or cancelled open may never claim this idle worker.
+let idleTimer:ReturnType<typeof setTimeout>|undefined;
+function idleWorker(worker:Worker){
+  if(prepared){worker.terminate();return;}
+  worker.onmessage=worker.onmessageerror=null;
+  prepared=worker;
   const discard=()=>{if(prepared===worker){prepared=undefined;worker.terminate();}};
   worker.onerror=discard;
-  setTimeout(discard,5000);
+  idleTimer=setTimeout(discard,5000);
+}
+export function preloadProjectWorker(){
+  if(prepared)return;
+  const worker=createProjectWorker();
+  if(worker)idleWorker(worker);
 }
 
 async function exchange<T>(signal:AbortSignal,read:(reply:ProjectReply,resume:(work:Promise<ProjectWork>)=>void)=>T|undefined,
     send:(worker:Worker,active:()=>boolean)=>void|Promise<void>):Promise<T|undefined>{
   signal.throwIfAborted();
   const worker=prepared??createProjectWorker();
+  clearTimeout(idleTimer);
   prepared=undefined;
   if(!worker)return;
-  let active=true;
+  let active=true,reusable=false;
   let onAbort:()=>void=()=>{};
   try{
     return await new Promise<T|undefined>((resolve,reject)=>{
@@ -67,7 +73,12 @@ async function exchange<T>(signal:AbortSignal,read:(reply:ProjectReply,resume:(w
               worker.postMessage(message,transfer);
             }).catch(reject);
           });
-          if(result!==undefined){active=false;resolve(result);}
+          if(result!==undefined){
+            // Only these terminal replies have no outstanding reads, row
+            // buffers or open databases. Never reuse a cancelled worker.
+            reusable=reply.kind==="written"||reply.kind==="verified";
+            active=false;resolve(result);
+          }
         }catch(error){active=false;reject(error);}
       };
       Promise.resolve(send(worker,()=>active)).catch(error=>{active=false;reject(error);});
@@ -75,7 +86,8 @@ async function exchange<T>(signal:AbortSignal,read:(reply:ProjectReply,resume:(w
   }finally{
     active=false;
     signal.removeEventListener("abort",onAbort);
-    worker.terminate();
+    if(reusable&&!signal.aborted)idleWorker(worker);
+    else worker.terminate();
   }
 }
 
@@ -137,6 +149,35 @@ export async function readProjectForOpen(encoded:ProjectInput,signal:AbortSignal
   }
   return (rescue?readRecoverableProjectInput:readValidatedProjectInput)(encoded,signal);
 }
+// Versions use content-based deduplication. No per-attempt timestamp and
+// no previous ZIP. Only a boolean comes back from each strict read check.
+export async function encodeVersion({doc,names,vault}:WorkspaceFrame,capture:()=>ReadonlyMap<Id,Uint8Array>){
+  if(isValidatedHistoryDocument(doc)&&(doc.order.length>=2048||vault.byteLength>=1024*1024||Object.keys(doc.assets).length>=32)){
+    const result=await writeWithWorker(doc,names??{},"version",new AbortController().signal,capture);
+    if(result)return result;
+  }
+  return writeProjectArchive(doc,capture(),names);
+}
+export async function verifyVersion(data:Blob){
+  if(data.size>=1024*1024||(prepared&&data.size>=64*1024)){
+    const result=await exchange<boolean>(new AbortController().signal,r=>r.kind==="verified"?r.intact:undefined,
+      worker=>worker.postMessage({kind:"verify",data} satisfies ProjectWork));
+    if(result!==undefined)return result;
+  }
+  return (await readValidatedProjectInput(data)).recoveredVersion===undefined;
+}
+
+/** A decoded package already owns the original bytes. Copy only the buffers
+ * transferred to the codec, so the in-progress open can still adopt them. */
+export async function archiveForOpen(project:OpenProjectPackage,names:ProjectNames,signal:AbortSignal,previous?:Blob){
+  const {document:doc,assets}=project;
+  const capture=()=>new Map(assets.map(({meta,bytes})=>[meta.id,new Uint8Array(bytes)]));
+  const result=await writeWithWorker(doc,names,"archive",signal,capture,previous);
+  if(result)return result;
+  signal.throwIfAborted();
+  return writeProjectArchive(doc,new Map(assets.map(({meta,bytes})=>[meta.id,bytes])),names,signal,previous,Date.now());
+}
+
 export async function projectDownload(doc:BoardDocument,vault:AssetVault,names:ProjectNames,
     encoding:ProjectFileEncoding,signal:AbortSignal,pinned?:()=>ReadonlyMap<Id,Uint8Array>,previous?:Blob):Promise<Blob>{
   signal.throwIfAborted();
@@ -165,7 +206,7 @@ export async function projectManifestDownload(doc:BoardDocument,names:ProjectNam
   return writeProjectManifest(doc,names,signal);
 }
 
-function writeWithWorker(doc:ValidatedDocument,names:ProjectNames,encoding:ProjectFileEncoding|"manifest",signal:AbortSignal,
+function writeWithWorker(doc:ValidatedDocument,names:ProjectNames,encoding:ProjectFileEncoding|"manifest"|"version",signal:AbortSignal,
     capture?:()=>ReadonlyMap<Id,Uint8Array>,previous?:Blob){
   return exchange<Blob>(signal,reply=>reply.kind==="written"?
     Object.assign(reply.blob,reply.historyWarning?{historyWarning:reply.historyWarning}:{}):undefined,async(worker,active)=>{

@@ -1,5 +1,5 @@
 import {assertDocument,isId} from "../core/document.ts";
-import {AssetVault,sameAssetMetadata,type AssetPayload} from "../features/image-assets.ts";
+import {AssetVault,equalBytes,sameAssetMetadata,type AssetPayload} from "../features/image-assets.ts";
 import {checkedHead,checkedProject,imageRows,type WorkspaceData,type WorkspaceFrame} from "./workspace-store.ts";
 import type {BoardVersions} from "./board-versions.ts";
 
@@ -16,9 +16,7 @@ const validItem=(item:AndroidBoard|undefined):item is AndroidBoard=>
 function sameAssets(before:readonly AssetPayload[],after:readonly AssetPayload[]){
   return before.length===after.length&&before.every(({meta,bytes},index)=>{
     const next=after[index];
-    if(meta.id!==next.meta.id||!sameAssetMetadata(meta,next.meta)||bytes.length!==next.bytes.length)return false;
-    for(let pos=0;pos<bytes.length;pos++)if(bytes[pos]!==next.bytes[pos])return false;
-    return true;
+    return meta.id===next.meta.id&&sameAssetMetadata(meta,next.meta)&&equalBytes(bytes,next.bytes);
   });
 }
 
@@ -84,11 +82,11 @@ export async function androidLibrary(factory:IDBFactory,versions?:BoardVersions)
             // A confirmed mirror is a known baseline for more recent edits
             // in the workspace. An unconfirmed divergent copy must stay apart.
             if(item.result.source||item.result.receipt&&item.result.receipt===workspace.head.androidOrigin?.hash)return;
-            if(JSON.stringify(row.doc)===JSON.stringify(workspace.project.document)&&
-              sameAssets(project.assets,workspace.project.assets)&&
-              JSON.stringify(head.draft)===JSON.stringify(workspace.head.draft)&&
+            if(JSON.stringify(head.draft)===JSON.stringify(workspace.head.draft)&&
               JSON.stringify(head.names)===JSON.stringify(workspace.head.names)&&
-              (item.result.mirror||JSON.stringify(head.androidOrigin)===JSON.stringify(workspace.head.androidOrigin)))return;
+              (item.result.mirror||JSON.stringify(head.androidOrigin)===JSON.stringify(workspace.head.androidOrigin))&&
+              JSON.stringify(row.doc)===JSON.stringify(workspace.project.document)&&
+              sameAssets(project.assets,workspace.project.assets))return;
             separate=true;
             if(head.androidOrigin)projects.put({...row,head:{...head,androidOrigin:undefined}},id);
           }catch{tx.abort();}
@@ -118,8 +116,10 @@ export async function androidLibrary(factory:IDBFactory,versions?:BoardVersions)
           let changed=!old;
           if(old){
             const oldHead=checkedHead(old.head),project=checkedProject(old.doc,old.assets);
-            changed=!sameAssets(project.assets,assets)||JSON.stringify(old.doc)!==JSON.stringify(frame.doc)||
-              JSON.stringify(oldHead.draft)!==JSON.stringify(head.draft);
+            // A draft or document change already requires a full predecessor.
+            // Only scan attachment bytes when they could be the sole change.
+            changed=JSON.stringify(oldHead.draft)!==JSON.stringify(head.draft)||
+              JSON.stringify(old.doc)!==JSON.stringify(frame.doc)||!sameAssets(project.assets,assets);
             if(changed){
               // Keep this single predecessor self-contained even if the
               // entire primary record disappears, including all asset bytes.

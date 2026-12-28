@@ -85,6 +85,7 @@ node --test tests/diagram-skill.test.ts tests/ai-cli.test.ts tests/canvas-tools.
 | --- | --- |
 | 文档或技能 | 查相对链接和锚点，执行涉及的示例。技能测试检查操作目录、实时输入、工程重开、独立分发和资源引用 |
 | 保存与容灾 | `npm run check:recovery` 覆盖全部原生样板的三种编码、局部 JSON 错误、资源一致性和多重故障恢复。构建后用 `npm run check:versions` 验证工程内三版、本机十版、异常定位及恢复副本编辑重开。按平台补做[存储故障与恢复演练](Board-Recovery.md) |
+| 保存性能 | `node --expose-gc scripts/bench-project-archive.ts 5 --history` 测三版 ZIP 封包及校验。`node scripts/check-board-versions.mjs --bench` 在独立 Chrome 配置中测 IndexedDB 满十版轮换、事务次数和哈希读取量，附件样本从已封包的 ZIP 开始计时。比较时固定样本和运行环境，分开运行各组 |
 | 纯逻辑或事务 | 用 `node --test tests/文件名.test.ts` 验证改动涉及的行为。关注失败前后的文档、选择、资源、历史与代次 |
 | 工作台和前端 | `npm run build` 后按需跑 `npm run check:ui-smoke`、`check:storage-smoke`、`check:clipboard-smoke` 或 `check:atomic`。语言、窄窗、轻量与专业都可能改变入口 |
 | 控件和素材库 | 构建后执行 `python -X utf8 scripts/check-components-browser.py` 验证控件联动、甘特图、离线编辑和重开。执行 `python -X utf8 scripts/check-component-catalog.py` 验证专业模式侧栏、模拟安卓横条、项目及全局素材拖放 |

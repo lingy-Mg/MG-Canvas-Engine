@@ -33,6 +33,8 @@ pub fn verify_written(file: &mut File, parts: &[&[u8]]) -> io::Result<()> {
 }
 
 fn revision(file: &mut File) -> io::Result<[u8; 32]> {
+    #[cfg(test)]
+    tests::HASH_PASSES.with(|count| count.set(count.get() + 1));
     if !file.metadata()?.is_file() {
         return Err(io::Error::other("请选择普通工程文件。"));
     }
@@ -231,11 +233,16 @@ impl History {
         // displace a valid older copy. Undo promotes an older revision.
         hashes.clear();
         for entry in history.versions.iter_mut().rev() {
-            if !entry.verify() {
-                continue;
-            }
-            if !hashes.insert(entry.hash.clone()) || hashes.len() > LIMIT_VERSIONS {
-                verify_history(&entry.path, &entry.hash, true)?;
+            if hashes.len() == LIMIT_VERSIONS || hashes.contains(&entry.hash) {
+                // The delete handle verifies the complete file. If it cannot
+                // be opened, report only failures for readable, valid copies.
+                if let Err(error) = verify_history(&entry.path, &entry.hash, true) {
+                    if entry.verify() {
+                        return Err(error);
+                    }
+                }
+            } else if entry.verify() {
+                hashes.insert(entry.hash.clone());
             }
         }
         Ok(())
@@ -527,8 +534,14 @@ impl History {
         if keep.len() == self.versions.len() {
             return;
         }
-        self.versions.retain_mut(Snapshot::verify);
-        keep = self.selection();
+        // Removing unselected files cannot change the newest distinct hashes,
+        // time anchors, pins or recovery pair. Only a failed retention candidate
+        // needs a full rescan. Otherwise hash old files only on the delete handle.
+        if let Some(&invalid) = keep.iter().find(|&&i| !self.versions[i].verify()) {
+            self.versions.remove(invalid);
+            self.versions.retain_mut(Snapshot::verify);
+            keep = self.selection();
+        }
         for (index, old) in self.versions.iter().enumerate() {
             if !keep.contains(&index) {
                 let _ = verify_history(&old.path, &old.hash, true);
@@ -634,6 +647,111 @@ pub fn export_board(path: &Path, bytes: &[u8]) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    thread_local! {
+        pub(super) static HASH_PASSES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    fn seed(path: &Path, kind: Kind, contents: &[u8]) -> History {
+        let history = History::open(path, kind, true).unwrap();
+        let (prefix, suffix) = kind.pattern();
+        for (stamp, &byte) in contents.iter().enumerate() {
+            let hash = hex(Sha256::digest([byte]).into());
+            let name = format!("{prefix}{stamp:020}-{hash}{suffix}");
+            fs::write(history.directory.join(name), [byte]).unwrap();
+        }
+        History::open(path, kind, true).unwrap()
+    }
+
+    #[test]
+    fn rotation_hashes_once_and_spares_pins_sidecars_and_modified_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut history = seed(
+            &dir.path().join("board.mgcanvas"),
+            Kind::Board,
+            b"ABCDEFGHI",
+        );
+        history.pins.insert(history.versions[1].hash.clone());
+        let paths: Vec<_> = history.versions.iter().map(|v| v.path.clone()).collect();
+        fs::write(&paths[2], b"user").unwrap();
+        fs::write(paths[3].with_extension("mgcanvas-tail"), b"tail").unwrap();
+        fs::write(paths[4].with_extension("mgcanvas-recovery"), b"draft").unwrap();
+        HASH_PASSES.set(0);
+        history.published();
+        assert_eq!(HASH_PASSES.get(), paths.len());
+        for (index, path) in paths.iter().enumerate() {
+            assert_eq!(path.exists(), index != 5, "{path:?}");
+        }
+        assert_eq!(fs::read(&paths[2]).unwrap(), b"user");
+    }
+
+    #[test]
+    fn corrupt_hourly_anchor_promotes_the_prior_hour_before_pruning() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut history = seed(&dir.path().join("board.mgcanvas"), Kind::Board, b"ABCDEFGH");
+        for (v, hour) in history.versions.iter_mut().zip([0, 2, 3, 6, 6, 6, 6, 6]) {
+            v.stamp += hour * 3_600_000;
+        }
+        let paths: Vec<_> = history.versions.iter().map(|v| v.path.clone()).collect();
+        fs::write(&paths[2], b"bad").unwrap();
+        history.published();
+        for (index, path) in paths.iter().enumerate() {
+            assert_eq!(path.exists(), index != 4, "{path:?}");
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn locked_and_corrupt_recoveries_never_displace_the_last_good_pair() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let history = seed(&dir.path().join("board.mgcanvas"), Kind::Recovery, b"ABCDE");
+        let paths: Vec<_> = history.versions.iter().map(|v| v.path.clone()).collect();
+        fs::write(&paths[3], b"bad").unwrap();
+        let lock = File::options()
+            .read(true)
+            .share_mode(0)
+            .open(&paths[4])
+            .unwrap();
+        history.published();
+        drop(lock);
+        assert!(!paths[0].exists());
+        assert!(paths[1..].iter().all(|p| p.exists()));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn version_rotation_verifies_each_file_once_and_respects_delete_locks() {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("versions.mgcanvas");
+        let history = seed(&path, Kind::Board, b"0123456789");
+        let store = |bytes: &[u8]| {
+            let mut source = tempfile::tempfile().unwrap();
+            source.write_all(bytes).unwrap();
+            History::store_version(&path, &mut source, Sha256::digest(bytes).into())
+        };
+        HASH_PASSES.set(0);
+        store(b"3").unwrap();
+        assert_eq!(HASH_PASSES.get(), 11); // ten originals and one staged copy
+        assert!(!history.versions[3].path.exists());
+        fs::write(&history.versions[9].path, b"bad").unwrap();
+        store(b"A").unwrap();
+        let oldest = &history.versions[0].path;
+        let lock = File::options()
+            .read(true)
+            .share_mode(FILE_SHARE_READ)
+            .open(oldest)
+            .unwrap();
+        assert!(store(b"B").is_err());
+        drop(lock);
+        assert!(oldest.exists());
+        store(b"B").unwrap();
+        assert!(!oldest.exists());
+        assert!(history.versions[1].path.exists());
+        assert_eq!(fs::read(&history.versions[9].path).unwrap(), b"bad");
+    }
 
     #[test]
     fn verify_rejects_short_long_and_changed_staged_files() {

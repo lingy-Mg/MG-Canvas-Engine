@@ -154,6 +154,29 @@ def main():
             edit_label(page, "revision-" + str(i))
             data = export(page)
             assert label(project_payload(data)) == "revision-" + str(i)
+        # No edit, no new encoding. Undo to a previously exported document
+        # must instead keep the ZIP just exported as its parent.
+        page.evaluate("""() => {
+            const send = Worker.prototype.postMessage;
+            window.zipWrites = 0;
+            Worker.prototype.postMessage = function(message, ...rest) {
+                if (message.encoding === 'archive') window.zipWrites++;
+                return send.call(this, message, ...rest);
+            };
+        }""")
+        assert export(page) == data
+        assert page.evaluate("zipWrites") == 0
+        page.locator("#desktop-history [data-workbench-command=undo]").click()
+        with ZipFile(BytesIO(export(page))) as undone:
+            assert [label(json.loads(undone.read(f"history/{i}.json"))) for i in range(2)] == [
+                "revision-2", "revision-3"]
+        assert page.evaluate("zipWrites") == 1
+        page.locator("#desktop-history [data-workbench-command=redo]").click()
+        assert label(project_payload(export(page))) == "revision-3"
+        # Start the independent history checks with the original three versions.
+        page.context.close()
+        page = start()
+        load(page, data)
         with ZipFile(BytesIO(data)) as saved:
             assert [label(json.loads(saved.read(f"history/{i}.json"))) for i in range(3)] == [
                 "revision-3", "revision-2", "revision-1"]

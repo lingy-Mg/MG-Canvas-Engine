@@ -18,7 +18,21 @@ const u24le=(b:Uint8Array,i:number)=>u8(b,i)+u8(b,i+1)*256+u8(b,i+2)*65536;
 const u32be=(b:Uint8Array,i:number)=>u16be(b,i)*65536+u16be(b,i+2);
 const u32le=(b:Uint8Array,i:number)=>u24le(b,i)+u8(b,i+3)*16777216;
 const hasText=(b:Uint8Array,i:number,s:string)=>[...s].every((c,j)=>u8(b,i+j)===c.charCodeAt(0));
-const equalBytes=(a:Uint8Array,b:Uint8Array)=>a.length===b.length&&a.every((c,i)=>c===b[i]);
+// Compare aligned original data four bytes at a time. Always include the
+// tail, and compare unaligned subarrays exactly without copying them.
+export function equalBytes(a:Uint8Array|undefined,b:Uint8Array){
+  if(!a||a.length!==b.length)return false;
+  if(a===b)return true;
+  let i=0;
+  if(a.length>=128&&a.byteOffset%4===0&&b.byteOffset%4===0){
+    const n=Math.floor(a.length/4);
+    const x=new Uint32Array(a.buffer,a.byteOffset,n),y=new Uint32Array(b.buffer,b.byteOffset,n);
+    for(let j=0;j<n;j++)if(x[j]!==y[j])return false;
+    i=n*4;
+  }
+  for(;i<a.length;i++)if(a[i]!==b[i])return false;
+  return true;
+}
 const invalid=(msg="图片数据无效或不完整。")=>new Error(msg);
 
 const SVG_MIME="image/svg+xml";

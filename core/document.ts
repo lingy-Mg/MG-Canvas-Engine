@@ -907,13 +907,26 @@ export function assertDocument(input: unknown): asserts input is BoardDocument {
 }
 /** Load an owned snapshot (freshly parsed or cloned). Validate old data before converting it. */
 export function readDocument(input: unknown): ValidatedDocument {
+  const doc=decodeDocument(input,true);
+  freezeData(doc);markAutomationChecked(doc);
+  for(const def of Object.values(doc.componentDefinitions??{}))knownDefinitions.add(def);
+  return doc as ValidatedDocument;
+}
+
+/** For transient checks of freshly parsed data only. Runs the complete
+ * reader, including migrations, without publishing a trusted snapshot. */
+export function readTransientDocument(input:unknown):BoardDocument{
+  return decodeDocument(input,false);
+}
+
+function decodeDocument(input:unknown,publish:boolean):BoardDocument{
   // Earlier standalone Gantt previews used v9, since assigned to interactive controls.
   if(isRecord(input)&&input.schemaVersion===9&&isRecord(input.objects)&&Object.values(input.objects).some(o=>isRecord(o)&&o.kind==="gantt")){
     const upgraded:Record<string,unknown>={...input,schemaVersion:13};
     for(const key of ["flowGroups","layerLocks"])if(isRecord(input[key]))upgraded[key]={...input[key],baseVersion:13};
     input=upgraded;
   }
-  const errors = validateStructure(input,true);
+  const errors = validateStructure(input,publish);
   if (errors.length) throw new DocumentValidationError(errors);
   const doc = input as BoardDocument;
   let objects: Record<Id, BoardObject> | undefined;
@@ -927,11 +940,7 @@ export function readDocument(input: unknown): ValidatedDocument {
     const linked=stabilize(objects??doc.objects);
     if(linked!==doc.objects)objects=linked;
   }
-  if (!objects){
-    freezeData(doc);markAutomationChecked(doc);
-    for(const def of Object.values(doc.componentDefinitions??{}))knownDefinitions.add(def);
-    return doc as ValidatedDocument;
-  }
+  if (!objects)return doc;
   const next = { ...doc, objects };
   for (const id of doc.order) {
     const item=objects[id];
@@ -943,9 +952,7 @@ export function readDocument(input: unknown): ValidatedDocument {
     }
   }
   assertDocument(next);
-  freezeData(next);markAutomationChecked(next);
-  for(const def of Object.values(next.componentDefinitions??{}))knownDefinitions.add(def);
-  return next as ValidatedDocument;
+  return next;
 }
 export function parseDocument(json: string): BoardDocument {
   return readDocument(JSON.parse(json));

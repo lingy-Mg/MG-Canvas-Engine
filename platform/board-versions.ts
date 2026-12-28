@@ -13,13 +13,19 @@ type Options={
   enabled?:()=>boolean;
   identify?:(frame:WorkspaceFrame)=>VersionSource|undefined;
   failed?:(error:unknown)=>void;
+  encode?:(frame:WorkspaceFrame,capture:()=>ReadonlyMap<string,Uint8Array>)=>Promise<Blob>;
+  decode?:(data:Blob)=>Promise<boolean>;
 };
 
 // Pin before starting the primary save. The vault can collect an old
 // attachment or the editor can switch boards while that save is in flight.
-function snapshot(input:Blob|WorkspaceFrame){
+function snapshot(input:Blob|WorkspaceFrame,encode?:Options["encode"]){
   if(input instanceof Blob)return ()=>Promise.resolve(input);
   const {doc,names,vault}=input,capture=vault.captureSnapshot(doc);
+  if(encode){
+    const frame={...input};
+    return ()=>encode(frame,capture);
+  }
   return ()=>writeProjectArchive(doc,capture(),names);
 }
 
@@ -29,7 +35,7 @@ export function boardVersions(factory:IDBFactory,options:Options={}):BoardVersio
   const enabled=()=>options.enabled?.()===true;
   const store=boardVersionStore(factory,{
     enabled,
-    decode:async data=>(await readValidatedProjectInput(data)).recoveredVersion===undefined,
+    decode:options.decode??(async data=>(await readValidatedProjectInput(data)).recoveredVersion===undefined),
   });
   function report(error:unknown){
     try{options.failed?.(error);}catch{/* A detached host must not affect the primary receipt. */}
@@ -37,14 +43,14 @@ export function boardVersions(factory:IDBFactory,options:Options={}):BoardVersio
   return {
     ...store,
     async save(source,input){
-      if(enabled())await store.save(source,snapshot(input));
+      if(enabled())await store.save(source,snapshot(input,options.encode));
     },
     prepare(frame,committed){
       try{
         if(!enabled())return;
         const source=options.identify?.(frame);
         if(!source)return;
-        const capture=snapshot(frame);
+        const capture=snapshot(frame,options.encode);
         return ()=>{void store.save(source,capture).then(saved=>{
           if(saved&&enabled())committed?.(source.key);
         }).catch(report);};

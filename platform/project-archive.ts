@@ -3,9 +3,9 @@ import type {FileEntry} from "@zip.js/zip.js";
 import {isValidatedHistoryDocument,readHistoryInput} from "../core/history.ts";
 import {rescueDocument,type RescueIssue} from "../core/document-rescue.ts";
 import {parseDamagedJson,rescueJsonProject} from "./json-rescue.ts";
-import {assertDocument,isRecord} from "../core/document.ts";
+import {assertDocument,isRecord,readTransientDocument} from "../core/document.ts";
 import type {BoardDocument,Id,ValidatedDocument} from "../core/document.ts";
-import {assertAsset,assetByteLimit,MAX_TOTAL_ASSET_BYTES} from "../features/image-assets.ts";
+import {assertAsset,assetByteLimit,equalBytes,MAX_TOTAL_ASSET_BYTES} from "../features/image-assets.ts";
 import type {AssetPayload,AssetVault} from "../features/image-assets.ts";
 import {decodeBase64,decodeProject,encodeBase64,MAX_PROJECT_CHARS,readProjectNames} from "./project.ts";
 import type {ProjectNames,ProjectPackage} from "./project.ts";
@@ -60,11 +60,6 @@ const warnings=[
   undefined,"部分历史版本损坏，已保留可读取的版本。","工程容量不足，已减少内嵌的历史版本。",
   "部分历史版本损坏或超出容量，已保留可读取且能装入工程的版本。",
 ];
-function sameBytes(a:Uint8Array|undefined,b:Uint8Array){
-  if(!a||a.length!==b.length)return false;
-  for(let i=0;i<a.length;i++)if(a[i]!==b[i])return false;
-  return true;
-}
 function sameData(a:unknown,b:unknown):boolean{
   if(a===b)return true;
   if(Array.isArray(a))return Array.isArray(b)&&a.length===b.length&&a.every((item,i)=>sameData(item,b[i]));
@@ -74,7 +69,7 @@ function sameData(a:unknown,b:unknown):boolean{
 }
 function sameSnapshot(a:Snapshot,b:Snapshot){
   if(a.assets.size!==b.assets.size||!sameData(a.names,b.names)||!sameData(a.doc,b.doc))return false;
-  for(const [id,bytes] of b.assets)if(!sameBytes(a.assets.get(id),bytes))return false;
+  for(const [id,bytes] of b.assets)if(!equalBytes(a.assets.get(id),bytes))return false;
   return true;
 }
 // A quick bucket key narrows the search. Only byte-for-byte matches share a ZIP entry.
@@ -130,20 +125,35 @@ async function writeArchive(doc:BoardDocument,assets:ReadonlyMap<Id,Uint8Array>|
   for(;;){
     signal?.throwIfAborted();
     const files=originals.slice(),manifests:PlannedManifest[]=[];
-    const paths=new Map<number,[string,Uint8Array][]>();
+    // Most edits leave every resource in place. Compare a matching ID
+    // directly, building the cross-ID index only on a miss. Older generations
+    // can point at the same already checked entry of the previous archive.
+    const matched=new Map<Uint8Array,string>();
+    let paths:Map<number,[string,Uint8Array][]>|undefined;
     const remember=(pair:[string,Uint8Array])=>{
+      if(!paths)return;
       const key=bucket(pair[1]),group=paths.get(key);
       if(group)group.push(pair);else paths.set(key,[pair]);
     };
-    if(older.length)for(const pair of originals)remember(pair);
+    const sharedPath=(id:string,bytes:Uint8Array)=>{
+      if(equalBytes(current.assets.get(id),bytes))return entryName(id);
+      if(!paths){
+        paths=new Map();
+        for(const pair of files)remember(pair);
+      }
+      return paths.get(bucket(bytes))?.find(([,other])=>equalBytes(other,bytes))?.[0];
+    };
     for(const [i,snapshot] of older.entries()){
       const assetEntries:Record<string,string>=Object.create(null);
       for(const [id,bytes] of snapshot.assets){
-        const shared=paths.get(bucket(bytes))?.find(([,other])=>sameBytes(other,bytes));
-        if(shared){if(shared[0]!==entryName(id))assetEntries[id]=shared[0];continue;}
-        const path="history/assets/"+(files.length-originals.length)+".bin";
-        const pair:[string,Uint8Array]=[path,bytes];
-        assetEntries[id]=path;files.push(pair);remember(pair);
+        let path=matched.get(bytes)??sharedPath(id,bytes);
+        if(!path){
+          path="history/assets/"+(files.length-originals.length)+".bin";
+          const pair:[string,Uint8Array]=[path,bytes];
+          files.push(pair);remember(pair);
+        }
+        matched.set(bytes,path);
+        if(path!==entryName(id))assetEntries[id]=path;
       }
       manifests.push({name:HISTORY[i+1],text:manifestText(snapshot,{assetEntries}),assets:snapshot.assets});
     }
@@ -177,10 +187,28 @@ async function packArchive(files:[string,Uint8Array][],manifests:PlannedManifest
   for(const [name,bytes] of files){
     await zip.add(name,new ProjectBytesReader(bytes),{...options,level:0});
   }
+  let mirror:{data:Blob;crc32:number;uncompressedSize:number}|undefined;
   for(const {name,text} of manifests){
+    if(name===MANIFEST&&mirror){
+      // Write an independent local header, stream and central directory
+      // record. Both copies are inflated and checked from the finished ZIP.
+      const {data,crc32,uncompressedSize}=mirror;
+      await zip.add(name,new BlobReader(data),{...options,passThrough:true,compressionMethod:8,crc32,uncompressedSize});
+      continue;
+    }
     const blob=new Blob([text]);
     if(blob.size>MAX_PROJECT_CHARS)throw new ArchiveCapacityError("项目内容过大。");
-    await zip.add(name,new BlobReader(blob),{...options,level:6});
+    if(name===HISTORY[0]&&blob.size>=64*1024){
+      // With no trailing data descriptor, the final compressedSize bytes
+      // of this entry are exactly the raw deflate stream.
+      const start=chunks.length;
+      const entry=await zip.add(name,new BlobReader(blob),{...options,level:6,dataDescriptor:false});
+      if(size>MAX_PROJECT_ARCHIVE_BYTES)throw tooLarge();
+      if(entry.compressionMethod===8&&entry.crc32!==undefined&&entry.compressedSize>0){
+        const data=new Blob(chunks.slice(start)).slice(-entry.compressedSize);
+        mirror={data,crc32:entry.crc32,uncompressedSize:blob.size};
+      }
+    }else await zip.add(name,new BlobReader(blob),{...options,level:6});
   }
   await zip.close();
   signal?.throwIfAborted();
@@ -191,7 +219,16 @@ async function packArchive(files:[string,Uint8Array][],manifests:PlannedManifest
   await withParts(output,true,signal,async parts=>{
     if(parts.size!==files.length+manifests.length)throw invalid();
     const verified=new Map<string,Uint8Array>();
-    for(const manifest of manifests)await readCandidate(parts,manifest.name,{signal,verify:manifest,cache:verified});
+    for(const manifest of manifests){
+      if(manifest.name===HISTORY[0]){
+        // Verify this physically independent stream, including its own CRC.
+        // The main entry below must match exactly the same text and pass the
+        // complete decoder and resource checks before the ZIP can be used.
+        const main=manifests.at(-1);
+        if(main?.name!==MANIFEST||main.text!==manifest.text||main.assets!==manifest.assets||
+            await manifestContents(parts,manifest.name,signal)!==manifest.text)throw invalid();
+      }else await readCandidate(parts,manifest.name,{signal,internal:true,verify:manifest,cache:verified});
+    }
     if(verified.size!==files.length)throw invalid();
   });
   signal?.throwIfAborted();
@@ -269,7 +306,7 @@ export async function readStartupArchive(tail:Blob,prefixSize:number,load:(offse
 }
 
 type Parts=Map<string,FileEntry>;
-type Candidate={project:ValidatedProjectPackage;savedAt?:number;count:number};
+type Candidate<T extends ProjectPackage=ProjectPackage>={project:T;savedAt?:number;count:number};
 async function withParts<T>(input:Blob|Uint8Array|StartupReader,loadResources:boolean,signal:AbortSignal|undefined,
     visit:(parts:Parts)=>Promise<T>):Promise<T>{
   signal?.throwIfAborted();
@@ -295,17 +332,24 @@ async function withParts<T>(input:Blob|Uint8Array|StartupReader,loadResources:bo
 
 // Every candidate stands on its own. No names, asset ids or metadata from an
 // unreadable generation are mixed into the one returned to the editor.
-type ReadOptions={loadResources?:boolean;signal?:AbortSignal;preview?:ProjectPreview;originalsChecked?:boolean;
-  verify?:PlannedManifest;cache?:Map<string,Uint8Array>};
-async function readCandidate(parts:Parts,name:string,options:ReadOptions):Promise<Candidate>{
-  const {loadResources=true,signal,preview,originalsChecked=false,verify,cache}=options;
+type ReadOptions={loadResources?:boolean;signal?:AbortSignal;originalsChecked?:boolean};
+type OpenOptions=ReadOptions&{internal?:false;preview?:ProjectPreview;verify?:never;cache?:never};
+type CheckOptions=ReadOptions&{internal:true;preview?:never;verify?:PlannedManifest;cache:Map<string,Uint8Array>};
+async function manifestContents(parts:Parts,name:string,signal?:AbortSignal){
   const board=parts.get(name);
   if(!board)throw invalid();
-  const text=new TextDecoder("utf-8",{fatal:true}).decode(await entryBytes(board,MAX_PROJECT_CHARS,signal));
+  return new TextDecoder("utf-8",{fatal:true}).decode(await entryBytes(board,MAX_PROJECT_CHARS,signal));
+}
+function readCandidate(parts:Parts,name:string,options:OpenOptions):Promise<Candidate<ValidatedProjectPackage>>;
+function readCandidate(parts:Parts,name:string,options:CheckOptions):Promise<Candidate>;
+async function readCandidate(parts:Parts,name:string,options:OpenOptions|CheckOptions):Promise<Candidate>{
+  const {loadResources=true,signal,preview,originalsChecked=false,verify,cache}=options;
+  const text=await manifestContents(parts,name,signal);
   if(verify&&verify.text!==text)throw invalid();
   const data:unknown=JSON.parse(text);
   if(!isRecord(data)||data.format!==ARCHIVE_FORMAT||data.version!==1)throw new Error("不支持此 ZIP 工程版本。");
-  const document=readHistoryInput(data.document),names=readProjectNames(data);
+  const snapshot=options.internal?undefined:readHistoryInput(data.document);
+  const document=snapshot??readTransientDocument(data.document),names=readProjectNames(data);
   if(verify&&!verify.assets){
     if(parts.size!==1)throw invalid();
     return {project:{document,assets:[],...names},count:1};
@@ -340,14 +384,14 @@ async function readCandidate(parts:Parts,name:string,options:ReadOptions):Promis
     if(!Number.isSafeInteger(size)||size<0||size>assetByteLimit(meta)||(total+=size)>MAX_TOTAL_ASSET_BYTES)throw invalid();
     return {meta,part};
   });
-  preview?.(document,names.view);
+  if(snapshot)preview?.(snapshot,names.view);
   const assets:AssetPayload[]=[];
   if(loadResources)for(const {meta,part} of entries){
     const bytes=cache?.get(part.filename)??await entryBytes(part,assetByteLimit(meta),signal,originalsChecked&&current);
     assertAsset(meta,bytes);
     if(verify){
       const original=verify.assets!.get(meta.id);
-      if(!original||original!==bytes&&!sameBytes(original,bytes))throw invalid();
+      if(!original||!equalBytes(original,bytes))throw invalid();
       // The verified source can stand in for its own ZIP entry on subsequent
       // manifests. Do not retain another copy of every large attachment.
       cache?.set(part.filename,original);
@@ -486,7 +530,7 @@ async function visitVersions(input:ProjectInput,signal:AbortSignal|undefined,
       for(const name of index===0?[MANIFEST,HISTORY[0]]:[HISTORY[index]]){
         if(!parts.has(name))continue;
         try{
-          candidate=await readCandidate(parts,name,{signal,cache});
+          candidate=await readCandidate(parts,name,{signal,internal:true,cache});
           recovered=name===HISTORY[0];
           break;
         }catch{signal?.throwIfAborted();}

@@ -173,7 +173,7 @@ import type {WorkspaceRecovery} from "../platform/workspace-recovery.ts";
 import type {DraftTarget,TextDraft,WorkspaceData} from "../platform/workspace-store.ts";
 import { decodeBase64,encodeProject,MAX_PROJECT_CHARS,readProjectNames } from "../platform/project.ts";
 import type { ProjectEncoding,ProjectNames,ProjectPackage } from "../platform/project.ts";
-import {desktopProjectWire,projectDownload,readProjectForOpen,yieldToEditor,writeCheckpoint} from "./project-transfer.ts";
+import {archiveForOpen,desktopProjectWire,projectDownload,readProjectForOpen,yieldToEditor,writeCheckpoint} from "./project-transfer.ts";
 import {isProjectArchive,isProjectArchiveWire,readProjectVersion,readRecoverableJson,type ProjectInput} from "../platform/project-archive.ts";
 import {withBoardThumbnail} from "./board-thumbnail.ts";
 import type {OpenProjectPackage} from "./project-transfer.ts";
@@ -433,6 +433,7 @@ let projectEncoding:ProjectEncoding="legacy";
 let desktopFileId:string|undefined;
 let desktopEncrypted=false,securityBusy=false;
 let archiveBase:Blob|undefined;
+let lastArchiveExport:{doc:BoardDocument;vault:AssetVault;assetRevision:number;key:string;downloadKey:string}|undefined;
 let rescueMarkers:ReturnType<typeof markRescuedBoard>|undefined;
 cleanups.push(()=>rescueMarkers?.dispose());
 const versionLibrary=windows||bridgePage||webJoin||portable?undefined:
@@ -442,6 +443,7 @@ function versionFailure(){
 }
 function rememberArchive(archive?:Blob){
   if(!archive)return;
+  lastArchiveExport=undefined;
   archiveBase=archive;
   const warning=(archive as Blob&{historyWarning?:string}).historyWarning;
   if(warning)warnVersion(warning);
@@ -8039,7 +8041,8 @@ function previewArchive(doc:BoardDocument,archive:Promise<Blob>){
   return thumbnails&&!desktopEncrypted?withBoardThumbnail(archive,doc,editor.hiddenIds,id=>imageCache.get(id)):archive;
 }
 type SavedResources=Readonly<{revision:number;timerRevision:number;thumbnails:boolean}>;
-let checkpointed:Readonly<{fileId:string;doc:BoardDocument;assets:AssetVault;assetRevision:number;timerRevision:number;names:ProjectNames;receipt:string|null;archive:Blob}>|undefined;
+let checkpointed:Readonly<{fileId?:string;draftId:string;parent?:Blob;revision:number;doc:BoardDocument;assets:AssetVault;assetRevision:number;
+  timerRevision:number;names:ProjectNames;receipt:string|null;archive:Blob}>|undefined;
 const savedResources=(assets:AssetVault):SavedResources=>({revision:assets.revision,timerRevision,thumbnails});
 function currentView(){return fitPending?pendingView:captureView(boardCamera(),width,height);}
 function projectMetadata(names:ProjectNames){
@@ -8060,7 +8063,8 @@ function hasPendingDesktopView(){
   return Boolean(desktopFileId&&!desktopDiskState&&desktopSaveNames(false)!==projectNames);
 }
 function currentCheckpoint(fileId:string|undefined,doc:BoardDocument,assets:AssetVault,names:ProjectNames){
-  if(fileId&&checkpointed?.fileId===fileId&&checkpointed.doc===doc&&checkpointed.timerRevision===timerRevision&&
+  if(checkpointed&&checkpointed.fileId===fileId&&checkpointed.draftId===desktopDraftId&&checkpointed.parent===archiveBase&&
+    checkpointed.revision===editor.history.revision&&checkpointed.doc===doc&&checkpointed.timerRevision===timerRevision&&
     checkpointed.assets===assets&&checkpointed.assetRevision===assets.revision&&checkpointed.names===names)
     return checkpointed;
 }
@@ -8113,26 +8117,32 @@ function publishDesktopCheckpoint(){
 }
 async function writeDesktopCheckpoint():Promise<string|null>{
   const generation=editor.generation,revision=editor.history.revision,source=editor.doc,doc=projectSnapshot();
-  const fileId=desktopFileId,draftId=desktopDraftId,draft=localDraft();
+  const fileId=desktopFileId,draftId=desktopDraftId,draft=localDraft(),parent=archiveBase;
   if(desktopChanged)projectNames=desktopSaveNames(true);
   const names=projectNames,assets=vault;
   const resources=savedResources(assets);
   function acceptCheckpoint(result:Awaited<ReturnType<typeof checkpointDesktop>>,archive:Blob){
-    if(fileId&&generation===editor.generation&&resources.thumbnails===thumbnails){
-      checkpointed=result.warning?undefined:{fileId,doc:source,assets,assetRevision:resources.revision,
+    if(generation===editor.generation&&fileId===desktopFileId&&draftId===desktopDraftId&&resources.thumbnails===thumbnails){
+      checkpointed=result.warning?undefined:{fileId,draftId,parent,revision,doc:source,assets,assetRevision:resources.revision,
         timerRevision:resources.timerRevision,names,receipt:result.checkpoint,archive};
     }
     return result.warning;
   }
   const checkpoint=async()=>{
-    const same=currentCheckpoint(fileId,source,assets,names);
-    if(!desktopEncrypted&&!timers?.advancing()&&same){
+    const same=timers?.advancing()?undefined:currentCheckpoint(fileId,source,assets,names);
+    // A failed write can still replace the native journal. A receipt is
+    // reusable only after the latest attempt has been acknowledged.
+    checkpointed=undefined;
+    if(fileId&&!desktopEncrypted&&same){
       try{return acceptCheckpoint(await checkpointDesktop(undefined,fileId,draftId,draft),same.archive);}
       catch{checkpointed=undefined;}
     }
+    // Untitled drafts and failed journal updates still send a complete ZIP.
+    // A text composition change only needs a new draft envelope.
+    if(same&&!desktopEncrypted&&!thumbnails)return acceptCheckpoint(await checkpointDesktop(same.archive,fileId,draftId,draft),same.archive);
     // A manifest-only tail cannot rotate historical assets. Keep the last
     // published archive as the parent until this exact receipt is committed.
-    const archive=await previewArchive(doc,projectDownload(doc,assets,fileId?projectMetadata(names):names,"archive",lifetime.signal,undefined,archiveBase));
+    const archive=await previewArchive(doc,projectDownload(doc,assets,fileId?projectMetadata(names):names,"archive",lifetime.signal,undefined,parent));
     return acceptCheckpoint(await checkpointDesktop(archive,fileId,draftId,draft),archive);
   };
   const nodeName=desktopNodeName();
@@ -8141,6 +8151,7 @@ async function writeDesktopCheckpoint():Promise<string|null>{
   if(desktopDiskState||(chooseFirstPath&&!fileId)||!needsName||!nodeName||draft||desktopLabelDraft?.matches(":focus")||saving||closeMode!=="desktop")return checkpoint();
   try{
     const archive=await previewArchive(doc,projectDownload(doc,assets,projectMetadata(names),"archive",lifetime.signal,undefined,archiveBase));
+    checkpointed=undefined;
     const result=await saveDesktopProject(archive,fileId,nodeName,"automatic",{emptyBoard:!doc.order.length});
     if(!result)throw new Error(tr("未能保存到桌面。"));
     if(!lifetime.signal.aborted&&generation===editor.generation)acceptDesktopSave(result,generation,revision,"automatic",nodeName,resources,archive);
@@ -8179,17 +8190,22 @@ function saveToProjectFile(mode?:Exclude<DesktopSaveMode,"rename">|{rename:strin
       const emptyBoard=!doc.order.length;
       const advancing=timers?.advancing();
       const unchanged=Boolean(fileId&&!advancing&&!desktopChanged&&names===projectNames&&boundTarget&&!refreshThumbnail);
-      const receipt=!unchanged&&!advancing&&boundTarget?currentCheckpoint(fileId,editor.doc,assets,names)?.receipt??undefined:undefined;
-      let archive=receipt?checkpointed?.archive:undefined;
+      const selected=fileId&&!advancing?currentCheckpoint(fileId,editor.doc,assets,names):undefined;
+      const receipt=!unchanged&&boundTarget?selected?.receipt??undefined:undefined;
+      // Save As always sends a full archive. Only a matching, already verified
+      // checkpoint is reusable, and only when no preview needs to be painted.
+      const reuseCopy=target==="choose"&&!desktopEncrypted&&!thumbnails;
+      let archive=receipt||reuseCopy?selected?.archive:undefined;
       if(receipt)checkpointed=undefined;
       let result:DesktopSavedProject|null=null;
       if(unchanged||receipt){
         result=await saveDesktopProject(undefined,fileId,suggestedName,target,{checkpoint:receipt,recreateMissing,emptyBoard});
       }
       if(!result){
-        archive=await previewArchive(doc,projectDownload(doc,assets,projectMetadata(names),"archive",lifetime.signal,undefined,archiveBase));
+        archive??=await previewArchive(doc,projectDownload(doc,assets,projectMetadata(names),"archive",lifetime.signal,undefined,archiveBase));
         // Cancelling a slow close during preparation must not open a picker later.
         if(closeSignal?.aborted)return false;
+        if(target!=="choose")checkpointed=undefined;
         result=desktopEncrypted&&target==="choose"?await writeProtectedProject(archive,"copy",emptyBoard):
           await saveDesktopProject(archive,fileId,suggestedName,target,{recreateMissing,emptyBoard});
       }
@@ -8201,7 +8217,10 @@ function saveToProjectFile(mode?:Exclude<DesktopSaveMode,"rename">|{rename:strin
       if(!desktopChanged)desktopAutosave?.reset();
       return true;
     }catch(error){
-      if(generation===editor.generation)desktopSaveError=tr("保存失败 · ")+(error instanceof Error?error.message:String(error));
+      if(generation===editor.generation){
+        desktopSaveError=tr("保存失败 · ")+(error instanceof Error?error.message:String(error));
+        if(desktopFileId&&desktopChanged&&!checkpointed&&!desktopAutosave?.pending)desktopAutosave?.changed();
+      }
       return false;
     }finally{
       desktopSaveTask=undefined;saving--;desktopAutosave?.schedule();updateStatus();
@@ -8801,7 +8820,7 @@ function adopt(project:ProjectPackage,saved:boolean,names:ProjectNames=project,d
     desktopAutoNamed=false;desktopAutomaticName=undefined;desktopRenameHint=undefined;
   }
   resetDesktopDiskState();
-  archiveBase=undefined;checkpointed=undefined;desktopNamingId=undefined;desktopConfirmedNode=undefined;desktopLabelDraft=undefined;
+  archiveBase=undefined;lastArchiveExport=undefined;checkpointed=undefined;desktopNamingId=undefined;desktopConfirmedNode=undefined;desktopLabelDraft=undefined;
   vault=staged;
   if(android){
     androidBoardId=allocateId("board");
@@ -9897,6 +9916,7 @@ async function writeProtectedProject(archive:Blob,mode:"create"|"copy"|"change",
   const fileId=desktopFileId;
   const result=await requestPassword(mode,mode==="create"?"":currentBoardTitle(),lifetime.signal,async credentials=>{
     if(lifetime.signal.aborted||fileId!==desktopFileId)throw new Error(tr("请先完成当前编辑或文件操作。"));
+    if(mode==="change")checkpointed=undefined;
     return saveDesktopProject(archive,fileId,tr("加密画板"),mode==="change"?"current":"choose",{...credentials,emptyBoard});
   });
   return result??null;
@@ -10328,15 +10348,14 @@ async function importProject(fileName:string,read:()=>ProjectInput|undefined|Pro
       // Make the pre-edit copy available to undo a later save. A failure to
       // package history must never prevent the verified document from opening.
       try{
-        baseline=await projectDownload(project.document,new AssetVault(project.assets),readProjectNames(project),
-          "archive",lifetime.signal,undefined,startup?undefined:baseline);
+        baseline=await archiveForOpen(project,readProjectNames(project),lifetime.signal,startup?undefined:baseline);
       }catch(error){
         check();
         issues.push({path:fileName,reason:tr("未能创建编辑前的恢复快照，请保留原文件。")+(error instanceof Error?error.message.slice(0,180):"")});
         baseline=undefined;
       }
     }else if((startup&&!useRecovery)||!baseline){
-      baseline=await projectDownload(project.document,new AssetVault(project.assets),readProjectNames(project),"archive",lifetime.signal);
+      baseline=await archiveForOpen(project,readProjectNames(project),lifetime.signal);
     }else if(baseline instanceof File){
       // An OS-backed File can become unreadable after a provider replaces it.
       baseline=new Blob([await baseline.arrayBuffer()]);
@@ -10362,7 +10381,7 @@ async function importProject(fileName:string,read:()=>ProjectInput|undefined|Pro
       if(!stillCurrent())return changed();
       if(native?.encrypted&&!fileId){
         // Recovery copies cannot pass through the ordinary untitled-board autosave path.
-        const archive=await projectDownload(doc,new AssetVault(opened.assets),projectMetadata(opened),"archive",lifetime.signal,undefined,baseline);
+        const archive=await archiveForOpen(opened,projectMetadata(opened),lifetime.signal,baseline);
         const saved=await writeProtectedProject(archive,"copy",!doc.order.length);
         if(!saved)return {ok:false,code:"CANCELLED",message:tr("已取消打开项目。")};
         fileId=saved.fileId;fileName=saved.fileName;baseline=archive;
@@ -10461,7 +10480,7 @@ async function downloadResource(item:Pick<CardMedia,"assetId"|"name">){
     if(!lifetime.signal.aborted)clipboardStatus(tr("保存附件失败 · ")+String(error),true);
   }finally{if(nativePicker){choosingDesktopFile=false;updateStatus();}}
 }
-let exportingProject:{doc:BoardDocument;key:string;blob:Promise<Blob>}|undefined;
+let exportingProject:{doc:BoardDocument;key:string;vault:AssetVault;assetRevision:number;parent?:Blob;blob:Promise<Blob>}|undefined;
 async function exportToDisk(bytes:Uint8Array,format:Parameters<typeof saveDesktopExport>[1],name:string,plain=false){
   if(!desktopEncrypted)return saveDesktopExport(bytes,format,name);
   const fileId=desktopFileId;
@@ -10480,14 +10499,23 @@ async function exportProjectFile(encoding:"archive"|"editable",plain=false){
   const boardTitle=currentBoardTitle();
   const metadata={title,view:android?projectNames.view:windows&&preference("boardView")==="file"?currentView():undefined};
   const key=JSON.stringify([encoding,metadata]),name=(android||mac||ui.offline?exportFileStem(boardTitle)||tr("画板"):doc.id)+".mgcanvas";
+  // Only reuse a successful export of this exact snapshot. Undoing back
+  // to an old document after another export must keep the newer ZIP parent.
+  const assets=vault,assetRevision=assets.revision;
+  const cacheable=encoding==="archive"&&!plain&&!desktopEncrypted&&!thumbnails&&!timers?.advancing();
+  const repeat=cacheable&&lastArchiveExport&&lastArchiveExport.doc===doc&&lastArchiveExport.vault===assets&&
+    lastArchiveExport.assetRevision===assetRevision&&lastArchiveExport.key===key?lastArchiveExport:undefined;
+  const downloadKey=encoding==="archive"?repeat?.downloadKey??key+allocateId("export"):key;
   if(nativePicker){choosingDesktopFile=true;savedHint=undefined;updateStatus();}
   try{
     let produced:Blob|undefined;
     let download=windows||encoding==="archive"?undefined:boardDownloads.repeat(doc,key,name);
     if(!download){
-      if(exportingProject&&(exportingProject.doc!==doc||exportingProject.key!==key))return;
-      const pending=exportingProject??={doc,key,blob:encoding==="archive"?
-        previewArchive(doc,projectDownload(doc,vault,metadata,encoding,lifetime.signal,undefined,plain?undefined:archiveBase)):
+      const parent=encoding==="archive"&&!plain?archiveBase:undefined;
+      if(exportingProject&&(exportingProject.doc!==doc||exportingProject.key!==key||exportingProject.parent!==parent||
+          exportingProject.vault!==assets||exportingProject.assetRevision!==assetRevision))return;
+      const pending=exportingProject??={doc,key,vault:assets,assetRevision,parent,blob:repeat&&parent?Promise.resolve(parent):encoding==="archive"?
+        previewArchive(doc,projectDownload(doc,assets,metadata,encoding,lifetime.signal,undefined,parent)):
         projectDownload(doc,vault,metadata,encoding,lifetime.signal)};
       try{
         const blob=await pending.blob;
@@ -10496,14 +10524,19 @@ async function exportProjectFile(encoding:"archive"|"editable",plain=false){
           const bytes=new Uint8Array(await blob.arrayBuffer());
           if(lifetime.signal.aborted||generation!==editor.generation)return;
           download=exportToDisk(bytes,encoding==="editable"?"mgcanvas-editable":"mgcanvas",boardTitle,plain);
-        }else download=boardDownloads.download(doc,encoding==="archive"?key+allocateId("export"):key,blob.type,name,()=>blob);
+        }else download=boardDownloads.download(doc,downloadKey,blob.type,name,()=>blob);
         produced=blob;
       }finally{if(exportingProject===pending)exportingProject=undefined;}
     }
     const saved=await download;
     if(saved&&generation===editor.generation&&!lifetime.signal.aborted){
       if(encoding==="archive"&&produced&&!plain){
+        const rebase=desktopFileId&&desktopChanged&&archiveBase!==produced;
         rememberArchive(produced);
+        // A checkpoint already in flight may still refer to the parent
+        // from before this export. Queue its replacement even if it succeeds.
+        if(rebase)desktopAutosave?.changed();
+        if(cacheable)lastArchiveExport={doc,vault:assets,assetRevision,key,downloadKey};
         if(mac||android)void versionLibrary?.save(versionSource({doc,names:projectNames,androidBoardId,androidOrigin:original?.origin}),produced).catch(versionFailure);
       }
       savedHint=nativePicker?tr("已导出工程 · ")+saved:tr("已生成项目下载");

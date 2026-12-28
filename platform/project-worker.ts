@@ -11,8 +11,9 @@ import type {ProjectInput} from "./project-archive.ts";
 type DocumentHeader=Omit<BoardDocument,"objects">;
 type ObjectBatch=readonly (readonly [Id,BoardObject])[];
 export type ProjectFileEncoding=ProjectEncoding|"archive";
-type WriteSnapshot={assets:ReadonlyMap<Id,Uint8Array>;names:ProjectNames;encoding:ProjectFileEncoding|"manifest";previous?:Blob};
+type WriteSnapshot={assets:ReadonlyMap<Id,Uint8Array>;names:ProjectNames;encoding:ProjectFileEncoding|"manifest"|"version";previous?:Blob};
 export type ProjectWork=
+  | {kind:"verify";data:Blob}
   | {kind:"checkpoint";entry:string;base:string;head:WorkspaceHead;header:Omit<DocumentHeader,"order">}
   | {kind:"rows";items:readonly BoardObject[]}
   | {kind:"read";encoded:ProjectInput;prefixSize?:number;originalsChecked?:boolean;rescue?:boolean}
@@ -22,6 +23,7 @@ export type ProjectWork=
   | {kind:"objects";entries:ObjectBatch}
   | {kind:"write-end"};
 export type ProjectReply=
+  | {kind:"verified";intact:boolean}
   | {kind:"saved";matched:boolean}
   | {kind:"manifest";header:DocumentHeader;ordered:boolean;view?:ProjectNames["view"]}
   | {kind:"prefix";offset:number}
@@ -37,7 +39,7 @@ const port=self as unknown as {
 };
 let writing:Extract<ProjectWork,{kind:"write-start"}>|undefined;
 const prefixReads=new Map<number,(data:Blob|ArrayBuffer)=>void>();
-const objects:Record<Id,BoardObject>=Object.create(null);
+let objects:Record<Id,BoardObject>=Object.create(null);
 const order:Id[]=[];
 
 function requestPrefix(offset:number){
@@ -59,6 +61,7 @@ function sendManifest(doc:ValidatedDocument,view?:ProjectNames["view"]){
 /** Only the editor's private transport supplies validated history snapshots. */
 async function writeProject(doc:ValidatedDocument,{assets,names,encoding,previous}:WriteSnapshot){
   const blob=encoding==="manifest"?await writeProjectManifest(doc,names):
+    encoding==="version"?await writeProjectArchive(doc,assets,names):
     encoding==="archive"?await writeProjectArchive(doc,assets,names,undefined,previous,Date.now()):
     new Blob([encodeValidatedProject(doc,assets,names,encoding)],{type:"application/json"});
   port.postMessage({kind:"written",blob,historyWarning:(blob as Blob&{historyWarning?:string}).historyWarning});
@@ -67,6 +70,11 @@ async function writeProject(doc:ValidatedDocument,{assets,names,encoding,previou
 port.onmessage=async ({data})=>{
   try{
     switch(data.kind){
+      case "verify":{
+        const project=await readValidatedProjectInput(data.data);
+        port.postMessage({kind:"verified",intact:project.recoveredVersion===undefined});
+        break;
+      }
       case "read":{
         const {encoded,prefixSize}=data;
         const split=prefixSize!==undefined&&encoded instanceof Blob;
@@ -102,7 +110,10 @@ port.onmessage=async ({data})=>{
       }
       case "write-end":{
         if(!writing)throw new Error("未收到工程数据。");
-        await writeProject({...writing.header,objects} as ValidatedDocument,writing);
+        const snapshot=writing,doc={...snapshot.header,objects} as ValidatedDocument;
+        writing=undefined;
+        objects=Object.create(null);
+        await writeProject(doc,snapshot);
         break;
       }
     }
