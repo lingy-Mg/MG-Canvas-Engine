@@ -43,7 +43,7 @@ test("undated groups share one rail slot per branch and keep scheduled children 
     const scene=buildScene(board(view));
     for(const id of ["waiting","next"]){
       const at=position(id),p={...view.origin,[along]:view.origin[along]+at};
-      const pick=pickTimeline(scene,p,4,hitDetail(scene,p));
+      const pick=pickTimeline(scene,p,4,hitDetail(scene,p,4));
       assert.equal(pick?.target.topicId,id);
       assert.equal(pick?.grip?.mode,"assign");
     }
@@ -58,7 +58,7 @@ test("a near miss at fit zoom reaches the rail, with existing milestones taking 
     function pick(date:string,offset:number){
       const at=timelineCoordinate(axis,calendarDay(date)!),{x,y}=view.origin;
       const p=vertical?{x:x-offset/zoom,y:y+at}:{x:x+at,y:y-offset/zoom};
-      return pickTimeline(scene,p,5/zoom,hitDetail(scene,p));
+      return pickTimeline(scene,p,5/zoom,hitDetail(scene,p,5/zoom,zoom));
     }
     assert.deepEqual(pick("2026-06-11",6.3)?.target,{kind:"add",...ref("root"),date:"2026-06-11"});
     assert.deepEqual(pick("2026-06-01",6.3)?.target,{kind:"edit",...ref("a")});
@@ -76,7 +76,7 @@ test("vertical calendar shows every day in a short sprint with separate, clickab
       if(i)assert(tick.x-axis.ticks[i-1].x>=30*scale);
       assert.equal(timelineDateAt(axis,tick.x),tick.label);
       const p={x:view.origin.x+35*scale,y:view.origin.y+tick.x};
-      const pick=pickTimeline(scene,p,3,hitDetail(scene,p));
+      const pick=pickTimeline(scene,p,3,hitDetail(scene,p,3));
       assert(pick,tick.label);
       if(pick.target.kind==="add")assert.equal(pick.target.date,tick.label);
       else assert.equal(view.topics[pick.target.topicId].date,tick.label);
