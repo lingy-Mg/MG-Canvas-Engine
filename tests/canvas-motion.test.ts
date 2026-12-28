@@ -7,7 +7,7 @@ import {dragDamage,sameDragSelection} from "../app/drag-damage.ts";
 import type {SnapGuide} from "../renderers/canvas2d/snap-guides.ts";
 import {screenToWorld,zoomAt,ZOOM,type Camera} from "../core/geometry.ts";
 import type {BoardObject,BoardDocument} from "../core/document.ts";
-import {CameraRaster,rasterRatio} from "../renderers/canvas2d/camera-raster.ts";
+import {CameraRaster,rasterRatio,zoomLayerPixels} from "../renderers/canvas2d/camera-raster.ts";
 import {EditorSession} from "../session/editor.ts";
 import {SceneProjection} from "../scene/projector.ts";
 import {placeTopics} from "../scene/topic-placement.ts";
@@ -226,6 +226,86 @@ test("overscanned high DPI layers stay bounded and normal displays keep their na
     assert(scale>0&&scale<=dpr&&Math.ceil(w*scale)<=8192);
     assert(Math.ceil(w*scale)*Math.ceil(h*scale)<6_020_000);
   }
+});
+test("desktop zoom tiers use device pixels, cap working sets and preserve the small-screen defaults",t=>{
+  const {surfaces}=panSurfaces(t),raster=new CameraRaster();
+  raster.setBackground("none");
+  const tiers=[[1920,1080,1,4],[2560,1440,1,6],[1920,1080,2,8],[5120,2880,1,9],[7680,4320,1,9]];
+  let lastTier=0;
+  for(const [w,h,dpr,mp] of tiers){
+    assert.equal(zoomLayerPixels(w*h*dpr*dpr),mp*1e6);
+    raster.setViewportPixels(w*h*dpr*dpr);
+    if(mp!==lastTier)assert(surfaces.every(s=>!s.width));
+    lastTier=mp;
+    assert.equal(raster.cards!.budget.limit,8_000_000+(mp-4)*1_300_000);
+    const layerWidth=(zoom:number)=>Math.ceil((w+2*Math.ceil(w*.18))*raster.previewRatio(w,h,dpr,zoom));
+    const center={x:w/2,y:h/2};
+    for(const scale of [1,.42,.18,.075,.25,.96,1.7]){
+      const pose=zoomAt(origin,center,scale);
+      const paint=raster.paint(pose,w,h,dpr,"light",()=>[],()=>undefined);
+      assert(paint);
+      const active=surfaces.filter(s=>s.width);
+      assert(active.length>0&&active.length<=3);
+      assert(active.every(s=>s.width===layerWidth(1)||s.width===layerWidth(.25)));
+      if(scale===1)assert.equal(active[0].width,layerWidth(1));
+    }
+    assert(surfaces.reduce((sum,s)=>sum+s.width*s.height,0)<3*mp*1e6+50_000);
+  }
+  raster.setViewportPixels(5120*2880,true);
+  assert.equal(raster.cards!.budget.limit,8_000_000);
+  assert(surfaces.every(s=>!s.width));
+});
+test("large-screen inward zoom samples one native settled viewport and refuses uncovered edges",t=>{
+  const {surfaces,seeds}=panSurfaces(t),raster=new CameraRaster();
+  const w=5120,h=2834,center={x:w/2,y:h/2};
+  raster.setBackground("none");raster.setViewportPixels(w*h);
+  const canvas={} as HTMLCanvasElement;
+  let queries=0;
+  const render=(camera:Camera,seed?:Camera)=>{
+    const paint=raster.paint(camera,w,h,1,"light",()=>{queries++;return [];},()=>undefined,false,
+      seed?{camera:seed,ratio:1,canvas}:undefined);
+    assert(paint);return raster.work;
+  };
+  assert.equal(render(zoomAt(origin,center,1.02),origin),"reuse");
+  assert.deepEqual(seeds[0],[canvas,0,0,w,h,0,0,w,h]);
+  assert.equal(render(zoomAt(origin,center,1.4)),"reuse");
+  assert.equal(render(zoomAt(origin,center,2.7)),"reuse");
+  assert.equal(render(origin),"reuse");assert.equal(queries,0);
+  assert.equal(render({...origin,offset:{...origin.offset,x:origin.offset.x+1}}),"rebuild");
+  assert.equal(queries,1);
+  for(const zoom of [2,4,7,10]){
+    const seed=zoomAt(origin,center,zoom);
+    assert.equal(render(zoomAt(origin,center,zoom*1.05),seed),"reuse");
+    assert(surfaces.filter(s=>s.width===w).length<=1);
+    assert(surfaces.reduce((n,s)=>n+s.width*s.height,0)<33_030_000);
+  }
+});
+test("5K zoom keeps the denser source on reversal and bounds the distant overview",t=>{
+  const {surfaces}=panSurfaces(t),raster=new CameraRaster();
+  const w=5120,h=2834,center={x:w/2,y:h/2};
+  raster.setBackground("none");
+  raster.setViewportPixels(w*h);
+  const render=(zoom:number,seed=false)=>{
+    const camera=zoomAt(origin,center,zoom);
+    const paint=raster.paint(camera,w,h,1,"light",()=>[],()=>undefined,false,
+      seed?{camera:origin,ratio:1,canvas:{} as HTMLCanvasElement}:undefined);
+    assert(paint);
+    let source:OffscreenCanvas|undefined;
+    paint({drawImage(s:OffscreenCanvas){source=s;}} as unknown as CanvasRenderingContext2D);
+    assert(source);
+    return source;
+  };
+  const medium=render(1.2),snapshot=render(1.18,true);
+  assert.notEqual(medium,snapshot);
+  assert(medium.width<=4096);
+  assert.equal(snapshot.width,w);
+  assert.equal(render(1.2),snapshot);
+  assert.equal(render(1.24),snapshot);
+  const overview=render(.35);
+  assert(overview.width*overview.height<4_010_000);
+  assert.equal(render(.32),overview);
+  assert.equal(render(1.2),snapshot);
+  assert.equal(surfaces.length,3);
 });
 test("zoom reuses clean pixels and previous levels, but never pans into an uncaptured margin",()=>{
   const prior=Object.getOwnPropertyDescriptor(globalThis,"OffscreenCanvas");

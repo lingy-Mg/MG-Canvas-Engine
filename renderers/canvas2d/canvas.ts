@@ -750,12 +750,18 @@ export class CanvasView {
   warmCard(group:DrawGroup,tiles:CardTiles,resolution?:number){
     if(this.paper&&group.drawing||group.table||group.gantt||group.topicCount)return false;
     const item=group.items.find(item=>item.kind==="cardText");
-    if(!item||item.box.content.kind!=="markdown"||item.box.label.length<512||tiles.has(item.layout))return false;
+    if(!item||item.box.content.kind!=="markdown"||item.box.label.length<512)return false;
     const {box,layout}=item,ink=cardInk(box,this.theme,this.backgroundColor);
     const stack=lettering(group.drawing?this.pen?.style:undefined,box.content.fontFamily);
-    if(resolution&&box.height*.75>2048)
-      return tiles.pages.warm(layout,ink,box.width,box.height,stack,resolution,
+    if(resolution&&(box.height*.75>2048||tiles.pages.detailed&&box.width*box.height<=2_000_000)){
+      const warm=tiles.pages.warm(layout,ink,box.width,box.height,stack,resolution,
         (ctx,top,bottom)=>this.paintCard(ctx,item,layout,ink,top,bottom,stack,undefined,true));
+      if(box.height*.75>2048)return warm;
+      // Reserve a separate idle slice for the small overview. Sampling a
+      // large reading page at tiny scales can stall a zoom-out on the GPU.
+      if(warm)return "continue" as const;
+    }
+    if(tiles.has(item.layout))return false;
     return !!tiles.get(layout,ink,box.width,box.height,
       ctx=>this.paintCard(ctx,item,layout,ink,-Infinity,Infinity,stack,undefined,true),true,stack);
   }
@@ -877,10 +883,11 @@ export class CanvasView {
       }
       c.translate(b.at.x+w/2,b.at.y+h/2);c.rotate(b.rotation);c.translate(-w/2,-h/2);
       c.beginPath();c.rect(0,0,w,h);c.clip();c.fillStyle=ink;
-      if(this.motionPreview&&this.cardTiles&&h*.75>2048&&!colors&&!item.mark&&!item.bullet&&
+      if(this.motionPreview&&this.cardTiles&&(h*.75>2048||!miniature&&this.cardTiles.pages.detailed)&&!colors&&!item.mark&&!item.bullet&&
         b.content.kind==="markdown"&&(miniature||minimumCardSize(layout)*this.detailScale>=readableText)){
         const page=this.cardTiles.pages.find(layout,ink,w,h,stack,this.pixelsPerUnit);
         if(page){
+          if(this.pixelsPerUnit*2<page.scale)c.imageSmoothingQuality="medium";
           c.drawImage(page.canvas,0,0,page.canvas.width/page.scale,page.canvas.height/page.scale);
           c.restore();return;
         }

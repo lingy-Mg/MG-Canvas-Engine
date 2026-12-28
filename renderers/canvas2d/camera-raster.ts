@@ -4,6 +4,7 @@ import type {CanvasBackground,WorkspaceTheme} from "../../platform/theme.ts";
 import type {DrawGroup,Scene} from "../../scene/board.ts";
 import {compactSection} from "../../scene/section-layout.ts";
 import {CanvasView,CardTiles} from "./canvas.ts";
+import {cardPreviewBudget} from "./card-pages.ts";
 import type {FileFrameLookup} from "./file-frame.ts";
 
 type Capture={canvas:OffscreenCanvas;view:CanvasView;camera:Camera;width:number;height:number;ratio:number;theme:WorkspaceTheme;sections:Scene;viewportOnly?:boolean;
@@ -14,7 +15,14 @@ type Bitmap=(assetId:string,owner:string)=>CanvasImageSource|undefined;
 type Build={capture:Capture;scene:Scene;next:number};
 type EdgeTile={canvas:OffscreenCanvas;view:CanvasView};
 const edgeSize=1024;
-const cameraMargin=.18,cameraPixels=4_000_000;
+const cameraMargin=.18,basePixels=4_000_000,largePixels=9_000_000;
+// Size tiers use physical viewport pixels. Android keeps the smaller cache.
+export function zoomLayerPixels(pixels:number,android=false){
+  if(android||pixels<3_500_000)return basePixels;
+  // At 5K the 9 MP surface stays below 4096 px wide. The next larger
+  // surfaces repeatedly missed a refresh when first drawn in the zoom test.
+  return pixels<6_000_000?6_000_000:pixels<10_000_000?8_000_000:largePixels;
+}
 
 function drawRegion(view:CanvasView,scene:Scene,pose:Camera,bitmap:Bitmap,damage:Rect){
   view.draw(scene,pose,[],undefined,bitmap,undefined,undefined,undefined,undefined,undefined,undefined,undefined,undefined,{damage});
@@ -122,6 +130,7 @@ export function rasterRatio(width:number,height:number,ratio:number,limit=6_000_
 /** Reproject a bounded, overscanned content bitmap while live overlays use current geometry. */
 export class CameraRaster{
   readonly cards?:CardTiles;
+  private layerPixels=basePixels;
   private captures:Capture[]=[];
   private panFrame?:Capture;
   private edgeTile?:EdgeTile;
@@ -136,6 +145,21 @@ export class CameraRaster{
   constructor(mode:CameraRaster["mode"]="camera",fileFrame?:FileFrameLookup){
     this.mode=mode;this.fileFrame=fileFrame;
     if(mode==="camera")this.cards=new CardTiles();
+  }
+
+  setViewportPixels(pixels:number,android=false){
+    const limit=zoomLayerPixels(pixels,android);
+    if(!this.cards||this.layerPixels===limit)return;
+    this.clear();
+    this.layerPixels=limit;
+    this.cards.pages.setCameraPixels(limit);
+    this.cards.budget.resize(cardPreviewBudget(limit));
+  }
+  previewRatio(w:number,h:number,ratio:number,zoom=1){
+    // A distant overview mostly contains thumbnails. Keep its first raster
+    // small even if reading layers use a larger budget on the same screen.
+    const limit=zoom<.4?basePixels:this.layerPixels;
+    return rasterRatio(w+2*Math.ceil(w*cameraMargin),h+2*Math.ceil(h*cameraMargin),ratio,limit);
   }
 
   setBackground(pattern:CanvasBackground){
@@ -342,8 +366,8 @@ export class CameraRaster{
     if(this.mode!=="camera"||level>=3||level&&this.preparing!==camera||
       typeof OffscreenCanvas==="undefined"||w<1||h<1)return false;
     const mx=Math.ceil(w*cameraMargin),my=Math.ceil(h*cameraMargin),width=w+2*mx,height=h+2*my;
-    ratio=rasterRatio(width,height,ratio,cameraPixels);
     const zoom=Math.max(ZOOM.min,camera.zoom/(2**level)),k=zoom/camera.zoom;
+    ratio=this.previewRatio(w,h,ratio,zoom);
     const pose={zoom,offset:{x:width/2+(camera.offset.x-w/2)*k,y:height/2+(camera.offset.y-h/2)*k}};
     const old=this.pending?.capture;
     if(old&&(old.width!==width||old.height!==height||old.ratio!==ratio||old.theme!==theme||
@@ -377,33 +401,44 @@ export class CameraRaster{
     if(typeof OffscreenCanvas==="undefined"||w<1||h<1)return;
     const margin=this.mode==="stationary"||this.mode==="foreground"?0:cameraMargin;
     const marginX=Math.ceil(w*margin),marginY=Math.ceil(h*margin),width=w+2*marginX,height=h+2*marginY;
-    // Share ~12 megapixels between zoom levels. Smaller surfaces can retain
-    // more levels on reversal without stretching low-DPI pixels any further.
-    ratio=rasterRatio(width,height,ratio,this.mode==="camera"?cameraPixels:6_000_000);
+    // A settled viewport has no overscan. Keep its native pixels for an
+    // inward gesture when possible, bounded separately from the three levels.
+    const detailed=this.layerPixels>basePixels;
+    const displayRatio=ratio;
+    const snapshotPixels=this.layerPixels===largePixels?15_000_000:this.layerPixels*1.5;
+    const snapshotRatio=detailed?rasterRatio(w,h,ratio,snapshotPixels):undefined;
+    ratio=this.mode==="camera"?this.previewRatio(w,h,ratio):rasterRatio(width,height,ratio,6_000_000);
     const pixels=Math.ceil(width*ratio)*Math.ceil(height*ratio);
     const capacity=this.mode==="camera"?Math.max(3,Math.min(5,Math.floor(12_000_000/pixels))):2;
     const current=this.captures[0]??this.pending?.capture;
-    if(current&&(current.width!==width||current.height!==height||current.ratio!==ratio||current.theme!==theme)){
+    const expected=current?.viewportOnly?snapshotRatio??ratio:current&&detailed?this.previewRatio(w,h,displayRatio,current.camera.zoom):ratio;
+    if(current&&(current.width!==width||current.height!==height||current.ratio!==expected||current.theme!==theme)){
       this.clear();
     }
     // On a reversal an earlier surface may already cover the requested area.
     // Denser captures allow a wider reuse interval during motion.
-    const maxScale=animatingZoom||this.mode==="camera"&&this.captures.length===capacity?
+    const maxScale=detailed&&camera.zoom>=.75?2:animatingZoom||this.mode==="camera"&&this.captures.length===capacity?
       3.25:Math.max(1.6,Math.min(2.25,ratio*1.5));
+    const snapshotScale=snapshotRatio?Math.min(3.25,maxScale*snapshotRatio/ratio):maxScale;
+    const initial=clean&&crop(clean.camera,camera,w,h,w,h,snapshotScale);
     let match:Capture|undefined,region:ReturnType<typeof crop>,best=Infinity;
     for(const content of this.captures){
       // Prefer 1:1 on reversal. Penalize enlargement a little more than
       // reduction because the coarser level may have omitted small text.
-      const scale=camera.zoom/content.camera.zoom;
+      // A native snapshot can contain more pixels than a nominally closer
+      // overscanned layer. Compare their actual sampling densities.
+      const scale=camera.zoom/content.camera.zoom*(detailed?displayRatio/content.ratio:1);
       const cost=scale>1?(scale-1)*1.25:1/scale-1;
       if(cost>=best)continue;
-      const area=crop(content.camera,camera,w,h,content.viewportOnly?w:width,content.viewportOnly?h:height,maxScale);
+      const area=crop(content.camera,camera,w,h,content.viewportOnly?w:width,content.viewportOnly?h:height,content.viewportOnly?snapshotScale:maxScale);
       if(!area)continue;
       if(area.scale!==1&&content.sections.some(group=>compactSection(group,camera.zoom)!==compactSection(group,content.camera.zoom)))continue;
       match=content;region=area;best=cost;
-      if(area.scale===1)break;
+      if(cost===0)break;
     }
-    if(match&&region){
+    const preferSnapshot=snapshotRatio&&clean&&initial&&match&&
+      clean.camera.zoom*snapshotRatio>match.camera.zoom*match.ratio*1.25;
+    if(match&&region&&!preferSnapshot){
       const content=match,{x,y,scale}=region;
       if(content!==current){
         this.captures.splice(this.captures.indexOf(content),1);
@@ -417,7 +452,7 @@ export class CameraRaster{
     // While the previous image still covers every pixel, refine the next zoom
     // level in paint order over several frames. Never publish a partial surface.
     let fallback:Paint|undefined;
-    if(this.mode==="camera")for(const content of this.captures){
+    if(!preferSnapshot&&this.mode==="camera")for(const content of this.captures){
       if(content.sections.length||camera.zoom<=content.camera.zoom)continue;
       const region=crop(content.camera,camera,w,h,content.viewportOnly?w:width,content.viewportOnly?h:height,this.pending?9:5);
       if(!region)continue;
@@ -450,6 +485,14 @@ export class CameraRaster{
     const zoomOut=previous&&camera.zoom<previous.camera.zoom&&camera.zoom>ZOOM.min;
     const nextZoom=zoomOut?Math.max(ZOOM.min,camera.zoom*(animatingZoom ? .5 : .68)):camera.zoom;
     let spare=pending?.capture;
+    if(detailed&&initial){
+      // Replace an older settled viewport instead of retaining two full-size copies.
+      const index=this.captures.findIndex(c=>c.viewportOnly);
+      if(index>=0){
+        if(spare)spare.canvas.width=spare.canvas.height=0;
+        spare=this.captures.splice(index,1)[0];
+      }
+    }
     if(!spare&&this.captures.length===capacity){
       // Near the zoom floor the new capture covers the previous overview
       // and can reach the next level on reversal. Keep the detailed end of
@@ -464,8 +507,8 @@ export class CameraRaster{
     const view=spare?.view??this.motionView(canvas,transparent);
     // An inward zoom can start from the last sharp, undecorated viewport.
     // Snapshot it once, then crop the original on every tick to avoid cumulative blur.
-    const initial=clean&&crop(clean.camera,camera,w,h,w,h,maxScale);
     if(clean&&initial){
+      ratio=snapshotRatio??ratio;
       view.size(w,h,ratio);view.setTheme(theme);
       const ctx=canvas.getContext("2d")!;
       ctx.setTransform(1,0,0,1,0,0);
@@ -475,6 +518,7 @@ export class CameraRaster{
       this.work="reuse";
       return this.transfer(capture,initial.x,initial.y,w,h,initial.scale);
     }
+    if(detailed)ratio=this.previewRatio(w,h,displayRatio,camera.zoom);
     const baseX=camera.offset.x+marginX,baseY=camera.offset.y+marginY;
     const shiftPixelsX=previous?Math.round((baseX-previous.camera.offset.x)*ratio):0;
     const shiftPixelsY=previous?Math.round((baseY-previous.camera.offset.y)*ratio):0;
@@ -484,12 +528,15 @@ export class CameraRaster{
     let pose:Camera={zoom:camera.zoom,offset:reuse?
       {x:previous.camera.offset.x+shiftX,y:previous.camera.offset.y+shiftY}:{x:baseX,y:baseY}};
     let sections:Scene=[];
-    view.sizePixels(Math.ceil(width*ratio),Math.ceil(height*ratio),ratio);view.setTheme(theme);
-    const ctx=canvas.getContext("2d")!;
+    const resize=()=>{
+      view.sizePixels(Math.ceil(width*ratio),Math.ceil(height*ratio),ratio);view.setTheme(theme);
+    };
     // Align the cache to device pixels; the final crop retains the fractional camera position.
     if(reuse){
       this.work="extend";
       this.repair(previous,query,bitmap);
+      resize();
+      const ctx=canvas.getContext("2d")!;
       ctx.setTransform(1,0,0,1,0,0);
       if(transparent)ctx.clearRect(0,0,canvas.width,canvas.height);
       ctx.drawImage(previous.canvas,shiftPixelsX,shiftPixelsY);
@@ -512,6 +559,8 @@ export class CameraRaster{
         scene=this.groups(query,pose,full);
         sections=scene.filter(group=>group.section);
       }
+      if(detailed)ratio=this.previewRatio(w,h,displayRatio,pose.zoom);
+      resize();
       if((fallback||prepareUntil!==undefined)&&scene.length>=120&&independentBatches(scene,theme)){
         const capture={canvas,view,camera:pose,width,height,ratio,theme,sections};
         const job={capture,scene,next:0};

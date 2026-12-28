@@ -1,7 +1,7 @@
-import { AssetVault,inspectImage } from "../features/image-assets.ts";
-import type { ImageHeader } from "../features/image-assets.ts";
+import { AssetVault,animatedAssetIds,inspectImage } from "../features/image-assets.ts";
+import type { AssetPayload,ImageHeader } from "../features/image-assets.ts";
 import type { Decoded } from "../features/standalone.ts";
-import type { Id } from "../core/document.ts";
+import type { BoardAsset,Id } from "../core/document.ts";
 import {isImageAsset} from "../core/document.ts";
 import {PhotoPreviews} from "../renderers/canvas2d/photo-preview.ts";
 import type {PreviewBudget} from "../renderers/canvas2d/preview-budget.ts";
@@ -13,7 +13,20 @@ export function releaseBitmap(image:Bitmap):void {
   else image.removeAttribute("src");
 }
 const MAX_BITMAP_PIXELS=1_500_000;
+const LARGE_BITMAP_PIXELS=6_000_000;
 export const MAX_CACHE_PIXELS=30_000_000;
+// Charge each source once at its original dimensions, even when several
+// objects share it. The larger per-image allowance never raises the pool cap.
+function staticImagesFit<T>(items:readonly T[],metadata:(item:T)=>BoardAsset|undefined){
+  let total=0;
+  for(const item of items){
+    const meta=metadata(item);
+    if(!isImageAsset(meta))continue;
+    const pixels=meta.pixelWidth*meta.pixelHeight;
+    if(!Number.isSafeInteger(pixels)||pixels<=0||(total+=pixels)>MAX_CACHE_PIXELS)return false;
+  }
+  return true;
+}
 function renderShape(width:number,height:number,limit=MAX_BITMAP_PIXELS):[number,number]{
   const scale=Math.min(1,Math.sqrt(limit/(width*height)));
   const side=(length:number)=>Math.min(limit,Math.max(1,Math.floor(length*scale)));
@@ -137,7 +150,7 @@ async function decodeBitmap(bytes:Uint8Array,header:ImageHeader,{signal,exportRa
   }catch(error){releaseBitmap(image);throw error;}
   finally{URL.revokeObjectURL(url);}
 }
-type PendingDecode={id:Id;pixels:number;controller:AbortController;notify:boolean;
+type PendingDecode={id:Id;pixels:number;limit:number;previous?:Bitmap;controller:AbortController;notify:boolean;
   next?:{ids:ReadonlySet<Id>;vault:AssetVault;remaining:number}};
 const area=(bitmap:Bitmap)=>bitmap.width*bitmap.height;
 
@@ -149,16 +162,39 @@ export class ImageCache {
   private visible:ReadonlySet<Id>=new Set();
   private loading?:PendingDecode;
   private failed=new Set<Id>();
+  private upgradesFailed=new WeakSet<Bitmap>();
+  private large=new Set<Id>();
   private invalidate:(decoded?:Id)=>void;
   private onFailure?:()=>void;
-  constructor(invalidate:(decoded?:Id)=>void,onFailure?:()=>void,budget?:PreviewBudget){
+  private wide?:()=>boolean;
+  private limit=MAX_BITMAP_PIXELS;
+  private checked?:{vault:AssetVault;revision:number;fits:boolean};
+  constructor(invalidate:(decoded?:Id)=>void,onFailure?:()=>void,budget?:PreviewBudget,wide?:()=>boolean){
     this.invalidate=invalidate;this.onFailure=onFailure;this.previews=new PhotoPreviews(budget);
+    this.wide=wide;
+  }
+  get pixelLimit(){return this.limit;}
+  // Opening a project can decode its posters before a vault exists. Do not
+  // interfere with the importer reporting broken assets or validating them.
+  prepareProject(assets:readonly AssetPayload[]){
+    this.limit=MAX_BITMAP_PIXELS;
+    if(!this.wide?.()||!staticImagesFit(assets,a=>a.meta))return;
+    try{if(!animatedAssetIds(assets).length)this.limit=LARGE_BITMAP_PIXELS;}
+    catch{/* Keep the ordinary preview size for a damaged project. */}
+  }
+  private viewportLimit(vault:AssetVault){
+    if(!this.wide?.()||vault.hasAnimations)return MAX_BITMAP_PIXELS;
+    if(this.checked?.vault!==vault||this.checked.revision!==vault.revision)
+      this.checked={vault,revision:vault.revision,fits:staticImagesFit(vault.assetIds(),id=>vault.metadata(id))};
+    return this.checked.fits?LARGE_BITMAP_PIXELS:MAX_BITMAP_PIXELS;
   }
   get(id:Id):Bitmap|undefined{return this.images.get(id);}
   private store(id:Id,image:Bitmap,preview?:ImageBitmap){
+    if(area(image)>MAX_BITMAP_PIXELS)this.large.add(id);
     this.images.set(id,image);this.pixels+=area(image);this.previews.track(image,preview);
   }
   private drop(id:Id,image:Bitmap):void{
+    this.large.delete(id);
     this.previews.release(image);
     this.images.delete(id);this.pixels-=area(image);releaseBitmap(image);
   }
@@ -179,7 +215,7 @@ export class ImageCache {
     const existing=this.images.get(id),size=area(bitmap);
     if(existing){if(existing!==bitmap)releaseBitmap(bitmap);return;}
     this.failed.delete(id);
-    if(!Number.isSafeInteger(size)||size<=0||size>MAX_BITMAP_PIXELS||!this.makeRoom(size+(this.loading?.pixels??0))){
+    if(!Number.isSafeInteger(size)||size<=0||size>this.limit||!this.makeRoom(size+(this.loading?.pixels??0))){
       releaseBitmap(bitmap);return;
     }
     this.store(id,bitmap);
@@ -195,6 +231,7 @@ export class ImageCache {
   }
   reset():void{
     this.retain(new Set());this.visible=new Set();this.scaler.close();
+    this.checked=undefined;this.limit=MAX_BITMAP_PIXELS;
   }
   cancelPending():void{
     // Keep the decoder and its pixel reservation until it drains. A discarded
@@ -202,45 +239,86 @@ export class ImageCache {
     if(this.loading){this.loading.notify=false;this.loading.controller.abort();}
     this.scaler.close();
   }
+  // Newly added pictures can push a once-small project over the admission
+  // threshold. Avoid starving them behind enlarged visible posters. Reclaim
+  // only when a missing picture needs the space, after the settled paint.
+  private reclaim(available:number){
+    for(const id of this.large){
+      const source=this.images.get(id)!;
+      const [width,height]=renderShape(source.width,source.height);
+      const poster=document.createElement("canvas");
+      poster.width=width;poster.height=height;
+      const ctx=poster.getContext("2d");
+      if(!ctx)continue;
+      ctx.drawImage(source,0,0,width,height);
+      available+=area(source)-area(poster);
+      this.drop(id,source);this.store(id,poster);
+      if(available>=MAX_BITMAP_PIXELS)break;
+    }
+    return available;
+  }
   /** IDs come from bitmap lookups performed by this paint, including cache hits. */
   updateVisible(ids:ReadonlySet<Id>,vault:AssetVault,batch=1):void{
     this.visible=ids;
+    const limit=this.limit=this.viewportLimit(vault);
     if(this.loading){
       // The settled viewport may arrive before the cancelled decoder returns.
       if(ids.size)this.loading.notify=true;
-      if(!ids.has(this.loading.id))this.loading.controller.abort();
+      if(!ids.has(this.loading.id)||this.loading.pixels>limit)this.loading.controller.abort();
       return;
     }
-    let available=MAX_CACHE_PIXELS;
-    for(const id of ids){const image=this.images.get(id);if(image)available-=area(image);}
-    if(available<=0){this.scaler.close();return;}
+    if(limit===MAX_BITMAP_PIXELS)for(const id of this.large){
+      if(!ids.has(id))this.drop(id,this.images.get(id)!);
+    }
+    let available=MAX_CACHE_PIXELS,missing=false;
     for(const id of ids){
-      if(this.images.has(id)||this.failed.has(id))continue;
+      const image=this.images.get(id);
+      if(image)available-=area(image);
+      else if(!this.failed.has(id))missing=true;
+    }
+    if(missing&&this.large.size&&limit===MAX_BITMAP_PIXELS&&available<limit)available=this.reclaim(available);
+    if(available<=0){this.scaler.close();return;}
+    // Missing pictures take precedence over upgrading an existing poster
+    // when switching to full screen. Keep the original visible until swap.
+    let request:{id:Id;pixels:number;previous?:Bitmap}|undefined;
+    for(const id of ids){
+      const previous=this.images.get(id);
+      if(this.failed.has(id)||previous&&(limit===MAX_BITMAP_PIXELS||request||this.upgradesFailed.has(previous)))continue;
       const meta=vault.metadata(id);if(!isImageAsset(meta))continue;
-      const [w,h]=renderShape(meta.pixelWidth,meta.pixelHeight),pixels=w*h;
+      const [w,h]=renderShape(meta.pixelWidth,meta.pixelHeight,limit),pixels=w*h;
       if(pixels>available)continue;
-      const payload=vault.get(id);if(!payload||!this.makeRoom(pixels))continue;
-      const job:PendingDecode={id,pixels,controller:new AbortController(),notify:true};this.loading=job;
-      if(batch>1)job.next={ids,vault,remaining:batch-1};
-      void this.decode(job,payload.bytes,{mime:meta.mime,width:meta.pixelWidth,height:meta.pixelHeight});
-      return;
+      if(previous&&pixels<=area(previous))continue;
+      request={id,pixels,previous};
+      if(!previous)break;
+    }
+    if(request){
+      const payload=vault.get(request.id);
+      if(payload&&isImageAsset(payload.meta)&&this.makeRoom(request.pixels)){
+        const job:PendingDecode={...request,limit,controller:new AbortController(),notify:true};this.loading=job;
+        if(batch>1)job.next={ids,vault,remaining:batch-1};
+        const {mime,pixelWidth:width,pixelHeight:height}=payload.meta;
+        void this.decode(job,payload.bytes,{mime,width,height});
+        return;
+      }
     }
     this.scaler.close();
   }
   private async decode(job:PendingDecode,bytes:Uint8Array,header:ImageHeader):Promise<void>{
     const {signal}=job.controller;
+    const failed=()=>job.previous?this.upgradesFailed.add(job.previous):this.failed.add(job.id);
     let decoded:Id|undefined;
     try{
-      const result=await decodeBrowserImage(bytes,header,{signal,scaler:this.scaler,previews:this.previews});
-      const stale=signal.aborted||this.images.has(job.id);
+      const result=await decodeBrowserImage(bytes,header,{signal,scaler:this.scaler,previews:this.previews,pixelLimit:job.limit});
+      const stale=signal.aborted||this.images.get(job.id)!==job.previous;
       if(stale||result.width!==header.width||result.height!==header.height||area(result.handle)!==job.pixels){
         releaseBitmap(result.handle);result.preview?.close();
-        if(!stale)this.failed.add(job.id);
+        if(!stale)failed();
       }else{
+        if(job.previous)this.drop(job.id,job.previous);
         this.store(job.id,result.handle,result.preview);
         decoded=job.id;
       }
-    }catch{if(!signal.aborted&&!this.images.has(job.id))this.failed.add(job.id);}
+    }catch{if(!signal.aborted&&this.images.get(job.id)===job.previous)failed();}
     finally{
       this.loading=undefined;
       if(job.notify){

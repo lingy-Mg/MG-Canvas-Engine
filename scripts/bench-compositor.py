@@ -111,6 +111,7 @@ def run(browser, options, board, mode, repeat):
             gaps, cpu = data["gaps"], data["cpu"]
             record = dict(run=repeat, fixture=options.fixture, mode=mode, gesture=gesture, n=len(gaps),
                           gaps_ms=summary(gaps), callback_ms=summary(cpu), over16=sum(t>16.7 for t in gaps),
+                          lowest_raf_fps=round(1000/max(gaps), 1),
                           over40=sum(t>=40 for t in gaps), first=round(gaps[0], 2), **data["stats"])
             if record["invalid"] or errors or (mode != "canvas" and not record["cached"]):
                 raise AssertionError((record, errors))
@@ -123,7 +124,7 @@ def run(browser, options, board, mode, repeat):
                 page.evaluate("args=>drive(...args)", [gesture, 31, True])
                 result = check(page)
                 print(json.dumps(dict(check=mode, gesture=gesture, **result)), flush=True)
-                if result["mae"] > .1 or (gesture not in ("zoom","burst") and result["max_channel"] > 2):
+                if result["mae"] > .1 or (gesture in ("pan","sweep") and result["max_channel"] > 2):
                     raise AssertionError(result)
 
 
@@ -132,7 +133,7 @@ def main():
     ap.add_argument("preview", type=Path)
     ap.add_argument("--fixture", choices=["embedded","docs","titles","shapes","images"], default="embedded")
     ap.add_argument("--modes", nargs="+", choices=["canvas","layer","webgl2"], default=["canvas","layer","webgl2"])
-    ap.add_argument("--gestures", nargs="+", choices=["pan","sweep","zoom","burst"], default=["pan","sweep","zoom"])
+    ap.add_argument("--gestures", nargs="+", choices=["pan","sweep","zoom","burst","in"], default=["pan","sweep","zoom"])
     ap.add_argument("--width", type=int, default=5120)
     ap.add_argument("--height", type=int, default=2880)
     ap.add_argument("--frames", type=int, default=480)

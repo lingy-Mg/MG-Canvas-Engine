@@ -176,6 +176,118 @@ function setup(t:TestContext){
   return {cache,vault,ids,paint,fill,requests,frames:()=>invalidations,peak:()=>peak};
 }
 
+function largePoster(id:string,width=2000,height=2800){
+  const bytes=Buffer.from(cachePNG(1));
+  // The decoder is mocked. Only the header matters for eligibility.
+  bytes.writeUInt32BE(width,16);bytes.writeUInt32BE(height,20);
+  return {meta:{id,mime:"image/png" as const,pixelWidth:width,pixelHeight:height},bytes};
+}
+
+test("large static posters are opt-in and the complete set must fit the ordinary resident pool",()=>{
+  const full=Array.from({length:5},(_,i)=>largePoster(String(i),3000,2000));
+  const gif={meta:{id:"animated",mime:"image/gif" as const,pixelWidth:80,pixelHeight:64},bytes:decodeBase64(animatedGif,4096)};
+  const normal=new ImageCache(()=>{}),wide=new ImageCache(()=>{},undefined,undefined,()=>true);
+  normal.prepareProject(full);assert.equal(normal.pixelLimit,1_500_000);
+  wide.prepareProject(full);assert.equal(wide.pixelLimit,6_000_000);
+  wide.prepareProject([...full,largePoster("extra",1,1)]);assert.equal(wide.pixelLimit,1_500_000);
+  wide.prepareProject([full[0],gif]);assert.equal(wide.pixelLimit,1_500_000);
+  wide.prepareProject([full[0],{...gif,bytes:new Uint8Array()}]);assert.equal(wide.pixelLimit,1_500_000);
+  wide.prepareProject(full);
+  const oversized=handle(3001,2000);wide.add("too big",oversized.bitmap);
+  assert.equal(oversized.closes(),1);
+  const posters=full.map(({meta})=>{const p=handle(3000,2000);wide.add(meta.id,p.bitmap);return p;});
+  assert(posters.every(p=>p.closes()===0));
+  wide.reset();assert.equal(wide.pixelLimit,1_500_000);
+  assert(posters.every(p=>p.closes()===1));
+});
+
+test("fullscreen upgrades wait for visible misses, keep the old poster through cancellation and release it after swap",async t=>{
+  const {requests}=setup(t);
+  let wide=false;
+  const vault=new AssetVault([largePoster("table"),largePoster("small",1500,1000)]);
+  const cache=new ImageCache(()=>{},undefined,undefined,()=>wide);
+  const old=handle(1035,1449),small=handle();
+  cache.add("table",old.bitmap);
+  const paint=()=>cache.updateVisible(new Set(["table","small"]),vault);
+  wide=true;paint();await tick();
+  requests[0].resolve(small.bitmap);await tick();
+  assert.equal(cache.get("small"),small.bitmap);assert.equal(cache.get("table"),old.bitmap);
+  paint();await tick();assert.equal(cache.pixelLimit,6_000_000);
+  assert.equal(old.closes(),0);
+  wide=false;paint();
+  const cancelled=handle(2000,2800);
+  requests[1].resolve(cancelled.bitmap);await tick();
+  assert.equal(cancelled.closes(),1);assert.equal(cache.get("table"),old.bitmap);
+  wide=true;paint();await tick();
+  const sharp=handle(2000,2800);
+  requests[2].resolve(sharp.bitmap);await tick();
+  assert.equal(cache.get("table"),sharp.bitmap);assert.equal(old.closes(),1);
+  paint();await tick();assert.equal(requests.length,3);
+  vault.add({meta:{id:"gif",mime:"image/gif",pixelWidth:80,pixelHeight:64},bytes:decodeBase64(animatedGif,4096)});
+  paint();assert.equal(cache.pixelLimit,1_500_000);assert.equal(cache.get("table"),sharp.bitmap);
+  cache.updateVisible(new Set(),vault);assert.equal(sharp.closes(),1);
+  vault.retain(new Set(["small","table"]));
+  paint();await tick();assert.equal(cache.pixelLimit,6_000_000);
+  const next=handle(2000,2800);requests[3].resolve(next.bitmap);await tick();
+  assert.equal(cache.get("table"),next.bitmap);
+  cache.reset();assert.equal(next.closes(),1);assert.equal(small.closes(),1);
+});
+
+test("first-frame viewport decode reserves the same 6 MP dimensions as the project-open path",async t=>{
+  const poster=largePoster("scan",6000,4000),vault=new AssetVault([poster]);
+  const original=globalThis.createImageBitmap;
+  const calls:(ImageBitmapOptions|undefined)[]=[];
+  globalThis.createImageBitmap=(async(_blob:Blob,opts?:ImageBitmapOptions)=>{
+    calls.push(opts);
+    return handle(opts?.resizeWidth,opts?.resizeHeight).bitmap;
+  }) as typeof createImageBitmap;
+  t.after(()=>{globalThis.createImageBitmap=original;});
+  const cache=new ImageCache(()=>{},undefined,undefined,()=>true);
+  cache.updateVisible(new Set(["scan"]),vault);await tick();
+  assert.equal(cache.get("scan")?.width,3000);assert.equal(cache.get("scan")?.height,2000);
+  cache.reset();
+  cache.prepareProject([poster]);
+  const decoded=await decodeBrowserImage(poster.bytes,inspectImage(poster.bytes),{pixelLimit:cache.pixelLimit});
+  cache.add("scan",decoded.handle);
+  assert.equal(cache.get("scan"),decoded.handle);
+  const dimensions={resizeWidth:3000,resizeHeight:2000,resizeQuality:"high"};
+  assert.deepEqual(calls,[dimensions,dimensions]);
+  cache.reset();
+});
+
+test("a failed optional upgrade keeps usable pixels and never loops or reports a broken asset",async t=>{
+  const {requests}=setup(t);
+  const vault=new AssetVault([largePoster("poster")]);
+  const cache=new ImageCache(()=>{},()=>assert.fail("usable poster"),undefined,()=>true);
+  const prior=handle(1035,1449);
+  cache.add("poster",prior.bitmap);
+  const paint=()=>cache.updateVisible(new Set(["poster"]),vault);
+  paint();await tick();requests[0].reject();await tick();
+  paint();await tick();assert.equal(requests.length,1);assert.equal(cache.get("poster"),prior.bitmap);
+  cache.reset();assert.equal(prior.closes(),1);
+});
+
+test("growing the board beyond 30 MP makes space for a new visible poster without dropping the others",async t=>{
+  const {requests}=setup(t);
+  const full=Array.from({length:5},(_,i)=>largePoster(String(i),3000,2000));
+  const vault=new AssetVault(full),cache=new ImageCache(()=>{},undefined,undefined,()=>true);
+  const oldDocument=globalThis.document;
+  const source:Bitmap[]=[];
+  globalThis.document={createElement:()=>({width:0,height:0,getContext:()=>({drawImage:(img:Bitmap)=>source.push(img)})})} as unknown as Document;
+  t.after(()=>{globalThis.document=oldDocument;});
+  cache.prepareProject(full);
+  const posters=full.map(({meta})=>{const p=handle(3000,2000);cache.add(meta.id,p.bitmap);return p;});
+  const paint=()=>cache.updateVisible(new Set(vault.assetIds()),vault);
+  paint();await tick();assert.equal(requests.length,0);
+  vault.add(largePoster("new",1500,1000));
+  paint();await tick();assert.equal(cache.pixelLimit,1_500_000);
+  assert.equal(source.length,1);assert.equal(posters[0].closes(),1);
+  const next=handle();requests[0].resolve(next.bitmap);await tick();
+  assert.equal(cache.get("new"),next.bitmap);
+  assert(full.every(({meta})=>cache.get(meta.id)));
+  cache.reset();assert.equal(next.closes(),1);assert(posters.every(p=>p.closes()===1));
+});
+
 test("a stationary batch can decode ahead of the next paint but stops on a new viewport or cancellation",async t=>{
   const {cache,ids,vault,requests,frames,peak}=setup(t);
   const visible=new Set(ids.slice(0,6));

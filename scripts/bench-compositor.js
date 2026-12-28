@@ -172,12 +172,13 @@
     active=true;dirty=true;check=validate;
     for(let i=1;i<=count;i++){
       frame={index:i,area:0,blits:0,cpu:0};
-      const before=stats.glyphRuns,deep=kind==="burst",zoom=deep||kind==="zoom",wide=kind==="sweep";
+      const before=stats.glyphRuns,deep=kind==="burst"||kind==="in",zoom=deep||kind==="zoom",wide=kind==="sweep";
+      const step=kind==="in"?-9:14;
       const x=Math.round(Math.sin(i/38)*(wide?870:154));
       const y=Math.round(Math.sin(i*1.6/38)*(wide?480:93));
       screen.dispatchEvent(new WheelEvent("wheel",{bubbles:true,cancelable:true,ctrlKey:zoom,
         clientX:b.left+b.width*.51,clientY:b.top+b.height*.46,
-        deltaX:zoom?0:px-x,deltaY:deep?((i-1)%72<36?1:-1)*14:zoom?((i-1)%48<24?1:-1)*6:py-y}));
+        deltaX:zoom?0:px-x,deltaY:deep?((i-1)%72<36?1:-1)*step:zoom?((i-1)%48<24?1:-1)*6:py-y}));
       px=x;py=y;
       const next=await tick();
       if(frame.blits&&Math.abs(frame.area-screen.width*screen.height)>2)stats.invalid++;

@@ -143,7 +143,7 @@ import {isNodeBox,nodeProbe,type NodeFeedback} from "../session/node-handles.ts"
 import type { BoxHandle } from "../session/resize.ts";
 import {hitTextWidthGrip,textWidthCursor} from "../session/text-width.ts";
 import { CanvasView } from "../renderers/canvas2d/canvas.ts";
-import { CameraRaster,rasterRatio,sharpObjects } from "../renderers/canvas2d/camera-raster.ts";
+import { CameraRaster,sharpObjects,zoomLayerPixels } from "../renderers/canvas2d/camera-raster.ts";
 import {PhotoPass} from "../renderers/canvas2d/photo-preview.ts";
 import { FrameMeter } from "./frame-meter.ts";
 import { FrameTrace } from "./frame-trace.ts";
@@ -742,7 +742,7 @@ function prepareMotionPreviews(dense:boolean){
   if(!tiles||typeof OffscreenCanvas==="undefined"||!window.requestIdleCallback)return;
   const photos=new PhotoPass(tiles.budget);
   const camera=editor.camera,paint=priorPaint;
-  const scale=rasterRatio(width*1.36,height*1.36,ratio,4_000_000)*camera.zoom;
+  const scale=cameraRaster.previewRatio(width,height,ratio,camera.zoom)*camera.zoom;
   let candidates:readonly DrawGroup[]|undefined,index=0;
   previewWarmup.schedule(shouldYield=>{
     if(lifetime.signal.aborted||viewportPaused||editor.busy||repaintMain||!paint||paint!==priorPaint||
@@ -877,7 +877,7 @@ function createImageCache():ImageCache{
   },()=>{
     if(cache!==imageCache)return;
     showCanvasNotice(tr("图片无法显示，工程仍保留原始文件。"));updateStatus();
-  },cameraRaster.cards!.budget);
+  },cameraRaster.cards!.budget,()=>zoomLayerPixels(width*height*(window.devicePixelRatio||1)**2,android)>4_000_000);
   return cache;
 }
 let imageCache=createImageCache();
@@ -2955,6 +2955,7 @@ function displayFrame(timestamp:number,firstFrame=false){
     // Keep the document caches, input and overlays at native scale. Only the
     // main display surface may use a temporary resolution during navigation.
     const dpr=window.devicePixelRatio||1;
+    cameraRaster.setViewportPixels(width*height*dpr*dpr,android);
     const navigating=!!priorPaint&&priorPaint.camera!==editor.camera&&priorPaint.doc===editor.doc&&
       priorPaint.width===width&&priorPaint.height===height&&dpr===ratio&&!firstFrame&&
       !ink.drawing&&!editor.preview&&(!editor.busy||editor.navigating);
@@ -10420,11 +10421,13 @@ async function prepareProjectView(project:OpenProjectPackage,check:()=>void,prev
   if(previews&&project.assets.length)for(const item of Object.values(project.document.objects))
     if(isCard(item))for(const m of item.content.media??[])embedded.add(m.assetId);
   const failed=new Map<Id,string>();
+  previews?.prepareProject(project.assets);
   if(previews)for(const {meta,bytes} of project.assets){
     check();
     if(!isImageAsset(meta)||embedded.has(meta.id))continue;
     try{
-      const decoded=await decodeBrowserImage(bytes,{mime:meta.mime,width:meta.pixelWidth,height:meta.pixelHeight},{signal:lifetime.signal});
+      const decoded=await decodeBrowserImage(bytes,{mime:meta.mime,width:meta.pixelWidth,height:meta.pixelHeight},
+        {signal:lifetime.signal,pixelLimit:previews.pixelLimit});
       if(decoded.width!==meta.pixelWidth||decoded.height!==meta.pixelHeight){
         releaseBitmap(decoded.handle);throw new Error(tr("项目图片尺寸不一致。"));
       }
