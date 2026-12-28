@@ -71,7 +71,9 @@ import { arrangeSelection, canArrange, isArrangeCommand } from "../features/arra
 import {alignDesktopTopics,desktopMenuSections,geometryArrangeGroups,layerArrangeGroup} from "./desktop-menus.ts";
 import {menuBranch,menuGroups,selectionMenu} from "./context-menu.ts";
 import type {ArrangeMenuCommand,DesktopMenuCommand,DesktopMenuKind} from "./desktop-menus.ts";
-import { DEFAULT_MIND_LAYOUT,MIND_LAYOUTS,objectById } from "../core/document.ts";
+import { DEFAULT_MIND_LAYOUT,MIND_LAYOUTS,objectAssetIds,objectById } from "../core/document.ts";
+import type {RescueIssue} from "../core/document-rescue.ts";
+import {markRescuedBoard} from "./rescue-markers.ts";
 import {mindExample} from "./mind-examples.ts";
 import {localToday} from "../features/gantt-chart.ts";
 import type { ChangeSet } from "../core/history.ts";
@@ -169,10 +171,10 @@ import {checkedHead} from "../platform/workspace-store.ts";
 import {androidLibrary} from "../platform/android-boards.ts";
 import type {WorkspaceRecovery} from "../platform/workspace-recovery.ts";
 import type {DraftTarget,TextDraft,WorkspaceData} from "../platform/workspace-store.ts";
-import { decodeBase64,decodeProject, encodeProject,MAX_PROJECT_CHARS,readProjectNames } from "../platform/project.ts";
+import { decodeBase64,encodeProject,MAX_PROJECT_CHARS,readProjectNames } from "../platform/project.ts";
 import type { ProjectEncoding,ProjectNames,ProjectPackage } from "../platform/project.ts";
 import {desktopProjectWire,projectDownload,readProjectForOpen,yieldToEditor,writeCheckpoint} from "./project-transfer.ts";
-import {isProjectArchive,isProjectArchiveWire,readProjectVersion,type ProjectInput} from "../platform/project-archive.ts";
+import {isProjectArchive,isProjectArchiveWire,readProjectVersion,readRecoverableJson,type ProjectInput} from "../platform/project-archive.ts";
 import {withBoardThumbnail} from "./board-thumbnail.ts";
 import type {OpenProjectPackage} from "./project-transfer.ts";
 import {avoidanceHost} from "../session/avoidance-host.ts";
@@ -431,6 +433,8 @@ let projectEncoding:ProjectEncoding="legacy";
 let desktopFileId:string|undefined;
 let desktopEncrypted=false,securityBusy=false;
 let archiveBase:Blob|undefined;
+let rescueMarkers:ReturnType<typeof markRescuedBoard>|undefined;
+cleanups.push(()=>rescueMarkers?.dispose());
 const versionLibrary=windows||bridgePage||webJoin||portable?undefined:
   localVersionLibrary(()=>!desktopEncrypted&&!ui.shareButton.read().active,versionFailure);
 function versionFailure(){
@@ -2908,6 +2912,7 @@ function displayFrame(timestamp:number,firstFrame=false){
     const cameraChanged=old?.camera!==camera;
     const moving=stable&&cameraChanged;
     const fileView={min:screenToWorld({x:0,y:0},camera),max:screenToWorld({x:width,y:height},camera)};
+    rescueMarkers?.update?.(projector.query(fileView,scenePatch),camera,id=>movingIds?.has(id)?translation?.delta:undefined);
     timers?.viewChanged(fileView);
     if(filesOnCanvas.hasFrames){
       if(moving)movingFiles=true;
@@ -7113,6 +7118,19 @@ ui.on("layer-locate","click",()=>{
   else if(layerTerm){clearLayerInput();applyLayerSearch("",id);}
   showLayer(id,true);
 });
+function locateRescuedObject(id:Id){
+  if(!objectById(editor.doc,id)||editor.busy||textOverlay.active||reopening||ink.drawing||closingDesktop)return false;
+  if(editor.isHidden(id)&&!changeVisibility([id],true))return false;
+  activateSelectionTool();
+  updateScene();
+  const group=projector.group(id,scenePatch);
+  if(!group)return false;
+  rescueMarkers?.focus(id);
+  zoomMotion.cancel();editor.select(id);
+  editor.setCamera(fitCanvas([group],canvasViewport(true)));
+  canvas.focus({preventScroll:true});invalidate();
+  return true;
+}
 function revealLayerObject(id:Id){
   const bounds=projector.selectedBounds([id],displayPatch());if(!bounds)return;
   const a=worldToScreen(bounds.min,editor.camera),b=worldToScreen(bounds.max,editor.camera);
@@ -8790,6 +8808,8 @@ function adopt(project:ProjectPackage,saved:boolean,names:ProjectNames=project,d
     void listAndroidBoards().catch(()=>{});
   }
   if(install)install(saved);else editor.open(project.document,saved);
+  rescueMarkers?.dispose();
+  rescueMarkers=project.rescueIssues?.length?markRescuedBoard(viewport,project.rescueIssues,locateRescuedObject):undefined;
   projectNames=readProjectNames({...names,view:project.view??names.view});updateProjectHeading();
   if(windows){
     if(!refreshAssets){desktopDraftId=draftId??allocateId("draft");desktopImported=!saved;}
@@ -10153,20 +10173,35 @@ function recoveryChoice(fileName:string,original:boolean,copyOnly:boolean,firstF
   return choice;
 }
 type DesktopImport=Partial<DesktopOpen>&{draftId?:string;placement?:{fileId:string;view?:ProjectNames["view"]}};
-async function prepareProjectView(project:OpenProjectPackage,check:()=>void,previews?:ImageCache){
+async function prepareProjectView(project:OpenProjectPackage,check:()=>void,previews?:ImageCache,issues?:RescueIssue[]){
   // Embedded images already passed header and asset validation. The visible
   // scene requests their bitmaps through the same bounded cache as pictures.
   const embedded=new Set<Id>();
   if(previews&&project.assets.length)for(const item of Object.values(project.document.objects))
     if(isCard(item))for(const m of item.content.media??[])embedded.add(m.assetId);
+  const failed=new Map<Id,string>();
   if(previews)for(const {meta,bytes} of project.assets){
     check();
     if(!isImageAsset(meta)||embedded.has(meta.id))continue;
-    const decoded=await decodeBrowserImage(bytes,{mime:meta.mime,width:meta.pixelWidth,height:meta.pixelHeight},{signal:lifetime.signal});
-    if(decoded.width!==meta.pixelWidth||decoded.height!==meta.pixelHeight){
-      releaseBitmap(decoded.handle);throw new Error(tr("项目图片尺寸不一致。"));
+    try{
+      const decoded=await decodeBrowserImage(bytes,{mime:meta.mime,width:meta.pixelWidth,height:meta.pixelHeight},{signal:lifetime.signal});
+      if(decoded.width!==meta.pixelWidth||decoded.height!==meta.pixelHeight){
+        releaseBitmap(decoded.handle);throw new Error(tr("项目图片尺寸不一致。"));
+      }
+      previews.add(meta.id,decoded.handle,false);
+    }catch(error){
+      check();
+      if(!issues)throw error;
+      failed.set(meta.id,tr("图片无法显示，已保留原始文件。")+(error instanceof Error?error.message.slice(0,180):""));
     }
-    previews.add(meta.id,decoded.handle,false);
+  }
+  if(issues&&failed.size){
+    const linked=new Set<Id>();
+    for(const item of Object.values(project.document.objects))for(const id of objectAssetIds(item)){
+      const reason=failed.get(id);
+      if(reason){linked.add(id);issues.push({path:"assets."+id,reason,objectId:item.id});}
+    }
+    for(const [id,reason] of failed)if(!linked.has(id))issues.push({path:"assets."+id,reason});
   }
   check();
   const doc=project.document;
@@ -10218,7 +10253,7 @@ async function importProject(fileName:string,read:()=>ProjectInput|undefined|Pro
   }
   try{
     const startup=native?.startup&&{...native.startup,preview};
-    const decode=(value:ProjectInput)=>readProjectForOpen(value,lifetime.signal,startup);
+    const decode=(value:ProjectInput)=>readProjectForOpen(value,lifetime.signal,startup,true);
     let bytes:ProjectInput|undefined;
     let project:OpenProjectPackage|undefined,draft:TextDraft|undefined,fileId=native?.fileId,useRecovery=false,decodeError:unknown;
     try{
@@ -10231,12 +10266,13 @@ async function importProject(fileName:string,read:()=>ProjectInput|undefined|Pro
     if(native?.recovery){
       try{
         const recoveryBytes=await native.recovery.read();
-        const recovered=await readProjectForOpen(recoveryBytes,lifetime.signal);
+        const recovered=await readProjectForOpen(recoveryBytes,lifetime.signal,undefined,true);
         if(!stillCurrent())return changed();
         let recoveredDraft:TextDraft|undefined;
         try{recoveredDraft=checkedHead({version:1,token:"desktop",camera:editor.camera,draft:native.recovery.draft??undefined}).draft;}
         catch{/* A valid project can still be restored without the draft. */}
-        const copyOnly=native.recovery.copyOnly||!project||project.recoveredVersion!==undefined||recovered.recoveredVersion!==undefined;
+        const copyOnly=native.recovery.copyOnly||!project||project.recoveredVersion!==undefined||recovered.recoveredVersion!==undefined||
+          !!project.rescueIssues?.length||!!recovered.rescueIssues?.length;
         const choice=native.draftId?"restore":await recoveryChoice(fileName,Boolean(project),copyOnly,native.firstFrame);
         if(!stillCurrent())return changed();
         if(choice!=="restore"&&(choice!=="original"||!project))return {ok:false,code:"CANCELLED",message:tr("已取消打开项目。")};
@@ -10276,7 +10312,10 @@ async function importProject(fileName:string,read:()=>ProjectInput|undefined|Pro
       }
     }
     if(!project)throw decodeError??new Error(tr("无法读取工程或恢复文件。"));
-    if(project.recoveredVersion!==undefined||rescued){
+    const issues=[...(project.rescueIssues??[])];
+    if(rescued&&decodeError&&!issues.length)issues.push({path:fileName,
+      reason:tr("原件无法读取，已打开独立副本。")+(decodeError instanceof Error?decodeError.message.slice(0,320):"")});
+    if(project.recoveredVersion!==undefined||rescued||issues.length){
       rescued=true;fileId=undefined;access=undefined;useRecovery=true;
     }
     if(!stillCurrent())return changed();
@@ -10285,17 +10324,33 @@ async function importProject(fileName:string,read:()=>ProjectInput|undefined|Pro
     let baseline=bytes instanceof Blob?bytes:bytes===undefined?undefined:
       typeof bytes==="string"&&isProjectArchiveWire(bytes)?new Blob([decodeBase64(bytes.slice(bytes.indexOf("\n")+1),MAX_PROJECT_CHARS)]):
       new Blob([typeof bytes==="string"?bytes:Uint8Array.from(bytes)]);
-    if((startup&&!useRecovery)||!baseline){
+    if(project.rescueIssues?.length){
+      // Make the pre-edit copy available to undo a later save. A failure to
+      // package history must never prevent the verified document from opening.
+      try{
+        baseline=await projectDownload(project.document,new AssetVault(project.assets),readProjectNames(project),
+          "archive",lifetime.signal,undefined,startup?undefined:baseline);
+      }catch(error){
+        check();
+        issues.push({path:fileName,reason:tr("未能创建编辑前的恢复快照，请保留原文件。")+(error instanceof Error?error.message.slice(0,180):"")});
+        baseline=undefined;
+      }
+    }else if((startup&&!useRecovery)||!baseline){
       baseline=await projectDownload(project.document,new AssetVault(project.assets),readProjectNames(project),"archive",lifetime.signal);
     }else if(baseline instanceof File){
       // An OS-backed File can become unreadable after a provider replaces it.
       baseline=new Blob([await baseline.arrayBuffer()]);
     }
     let localView:ProjectNames["view"];
-    const opened=project,doc=opened.document;
+    const doc=project.document;
     if(!native?.firstFrame)previews=createImageCache();
     const prepared=previewDoc===doc?await preparing:undefined;
-    const projection=prepared??await prepareProjectView(project,check,previews);
+    const projection=prepared??await prepareProjectView(project,check,previews,issues);
+    const opened=issues.length?{...project,rescueIssues:issues}:project;
+    if(issues.length){
+      rescued=true;fileId=undefined;access=undefined;useRecovery=true;
+      if(!native?.encrypted)fileName=fileName.replace(/\.(mgcanvas|json)$/i,"")+tr("（恢复副本）")+".mgcanvas";
+    }
     if(!stillCurrent())return changed();
     if(windows){
       if(native?.fileId&&textOverlay.active){
@@ -10346,7 +10401,8 @@ async function importProject(fileName:string,read:()=>ProjectInput|undefined|Pro
     }
     if(rescued){
       chooseFirstPath=windows&&!fileId;
-      showCanvasNotice(tr("已从历史版本恢复副本，原文件保持不变。请检查内容并另存。"));
+      showCanvasNotice(issues.length?tr("请保留原文件。检查标记的内容后，将恢复副本另存到新位置。"):
+        tr("已从历史版本恢复副本，原文件保持不变。请检查内容并另存。"));
     }else if(opened.historyWarning)warnVersion(opened.historyWarning);
     refreshThumbnail=Boolean(fileId&&thumbnails&&!desktopEncrypted);
     if(native?.warning&&fileId===native.fileId)showCanvasNotice(tr("恢复记录与工程不匹配，原记录已保留。请另存加密副本。"));
@@ -11132,7 +11188,7 @@ if(portable){
       canvas.focus({preventScroll:true});
     },
   },lifetime.signal);
-}else if(embeddedProject)adopt(decodeProject(embeddedProject),false);
+}else if(embeddedProject)adopt(readRecoverableJson(embeddedProject),false);
 if(!bridgePage){
   layoutController?.connect();
   const ready=startBrowserWorkspace().finally(()=>{if(lifetime.signal.aborted)return;updateStatus();if(!obsidian)void exposeCanvasTools(window,document,canvasTools,lifetime.signal);});

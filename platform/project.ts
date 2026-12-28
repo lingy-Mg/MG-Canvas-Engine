@@ -1,4 +1,5 @@
 import {ZOOM} from "../core/geometry.ts";
+import type {RescueIssue} from "../core/document-rescue.ts";
 import {isMindDensitySettings,isPoint,type MindDensitySettings} from "../core/document.ts";
 import {readHistoryInput} from "../core/history.ts";
 import { assertDocument, connectorHeads, connectorPatterns, freezeData, isBranchColors, isCard, isFlowLabelDirection, isMindBranchStructure, isRecord, isStructuredMindLayout, isTextAlign, objectById, validElementNote, validFlowLabelSize } from "../core/document.ts";
@@ -20,7 +21,7 @@ export type BoardView=Readonly<{center:Readonly<{x:number;y:number}>;zoom:number
 export type ProjectNames=Readonly<{title?:string;fileName?:string;view?:BoardView}>;
 export type ProjectEncoding="legacy"|"editable";
 export type ProjectPackage=Readonly<{ document:BoardDocument; assets:readonly AssetPayload[]; encoding?:"editable";
-  recoveredVersion?:number; historyWarning?:string }>&ProjectNames;
+  recoveredVersion?:number; historyWarning?:string; rescueIssues?:readonly RescueIssue[] }>&ProjectNames;
 export {PROJECT_NAME};
 export const MAX_PROJECT_CHARS=MAX_PROJECT_ARCHIVE_BYTES;
 
@@ -440,6 +441,13 @@ export function decodeProject(json:string):ProjectPackage {
   if(!data||typeof data!=="object"||!("format" in data)||data.format!==PROJECT_NAME||
       !("version" in data)||data.version!==1||!("document" in data)||!("assets" in data)||
       !data.assets||typeof data.assets!=="object"||Array.isArray(data.assets))throw new Error("不支持此项目格式。");
+  const doc=readLegacyDocument(data);
+  return {document:doc,assets:readAssets(doc,data.assets as Record<Id,unknown>),...readProjectNames(data)};
+}
+
+// Also used after isolating damaged v1 records. Keep the exact same legacy
+// field ordering and reference checks in both readers.
+export function readLegacyDocument(data:Record<string,unknown>):BoardDocument {
   const unpacked=readProjectDocument(data.document,"uneditedConnectors" in data?data.uneditedConnectors:undefined,
     "shadowlessImages" in data?data.shadowlessImages:undefined,"portCurves" in data?data.portCurves:undefined,
     "autoFrom" in data?data.autoFrom:undefined,"autoTo" in data?data.autoTo:undefined,"flowLabelSizes" in data?data.flowLabelSizes:undefined);
@@ -467,7 +475,7 @@ export function decodeProject(json:string):ProjectPackage {
   const frames=unpackWireframes(outlines,"wireframes" in data?data.wireframes:undefined);
   const lines=unpackConnectorStyles(frames,"connectorStyles" in data?data.connectorStyles:undefined);
   const doc=unpackFlowNotes(lines,"flowNotes" in data?data.flowNotes:undefined);
-  return {document:doc,assets:readAssets(doc,data.assets as Record<Id,unknown>),...readProjectNames(data)};
+  return doc;
 }
 function unpackFlowImages(doc:BoardDocument,stored:unknown):BoardDocument{
   if(stored===undefined)return doc;

@@ -11,6 +11,8 @@ import {commitCanvasFiles} from "../features/attachments.ts";
 import {encodeProject} from "../platform/project.ts";
 import {encodeProjectArchive,isProjectArchive,readProjectInput} from "../platform/project-archive.ts";
 import type {FromBoard,ToBoard} from "../platform/obsidian/protocol.ts";
+import {rescueReport} from "../platform/obsidian/protocol.ts";
+import type {RescueIssue} from "../core/document-rescue.ts";
 
 const camera={offset:{x:0,y:0},zoom:1};
 const raw=Uint8Array.of(0,1,255);
@@ -32,7 +34,8 @@ test("Obsidian stores only workspace preferences, independently per vault, witho
   assert.throws(()=>a.storage.setItem(key,"a".repeat(131073)));
   assert.equal(a.storage.length,0);
 });
-async function connect(signal:AbortSignal,data:ArrayBuffer,preview=false,mode?:"lite"|"pro"){
+async function connect(signal:AbortSignal,data:ArrayBuffer,preview=false,mode?:"lite"|"pro",
+    rescueIssues?:readonly RescueIssue[],recovered=false){
   const {port1,port2}=new MessageChannel();
   signal.addEventListener("abort",()=>{port1.close();port2.close();},{once:true});
   const messages=on(port2,"message",{signal});
@@ -40,7 +43,7 @@ async function connect(signal:AbortSignal,data:ArrayBuffer,preview=false,mode?:"
   const send=(message:ToBoard)=>port2.postMessage(message);
   const opening=openObsidianPort(port1);
   assert.deepEqual(await next(),{type:"ready"});
-  send({type:"load",data,preview,dark:true,mode});
+  send({type:"load",data,preview,dark:true,mode,rescueIssues});
   const board=await opening;
   assert.deepEqual(await next(),{type:"rendering"});
   const editor=new EditorSession(board.initial.document,camera),vault=new AssetVault(board.initial.assets);
@@ -57,9 +60,45 @@ async function connect(signal:AbortSignal,data:ArrayBuffer,preview=false,mode?:"
       if(++flushes===1)assert(commitCanvasFiles(editor,vault,[{name:"原件.bin",bytes:raw}],{x:0,y:0},editor.generation));
     },
   },signal);
-  assert.deepEqual(await next(),{type:"loaded"});
+  assert.deepEqual(await next(),{type:"loaded",...(recovered&&{recovered:true})});
   return {board,editor,next,send,notes,texts,themes,status,files,renamed:renamed.promise};
 }
+
+test("Obsidian repairs once, protects the old target and only passes diagnostics to the editable copy",{timeout:5000},async t=>{
+  const json=JSON.stringify({format:"mg-canvas.project",version:3,id:"test",objects:[
+    {id:"kept",kind:"shape",at:{x:0,y:0},label:"unchanged"},
+    {id:"broken",kind:"shape",at:{x:100,y:0},width:-1},
+  ]});
+  const data=new TextEncoder().encode(json).buffer;
+  const original=await connect(t.signal,data,false,"lite",undefined,true);
+  const copy=await original.next();
+  assert(copy.type==="restore-copy"&&copy.automatic&&copy.rescueIssues?.length);
+  assert(copy.rescueIssues.some(row=>row.path==="objects[1].width"&&row.objectId==="broken"));
+  assert(isProjectArchive(new Uint8Array(copy.data)));
+  assert.equal((await readProjectInput(new Uint8Array(copy.data))).rescueIssues,undefined);
+  original.board.save();
+  original.send({type:"snapshot",id:1,flush:true});
+  original.send({type:"rename",title:"still protected"});
+  await original.renamed;
+  original.board.open();
+  assert.deepEqual(await original.next(),{type:"open",link:""});
+  assert.equal(new TextDecoder().decode(data),json);
+
+  const editable=await connect(t.signal,copy.data,false,"lite",copy.rescueIssues);
+  assert.deepEqual(editable.board.initial.rescueIssues,copy.rescueIssues);
+  editable.send({type:"snapshot",id:2,flush:true});
+  assert.deepEqual(await editable.next(),{type:"changed",revision:1});
+  const save=await editable.next();
+  assert(save.type==="snapshot"&&save.revision===1);
+  const opened=await connect(t.signal,save.data);
+  assert.equal(opened.board.initial.rescueIssues,undefined);
+  assert.equal(opened.board.initial.document.order.length,3);
+  const bad=[{path:"test",reason:"bad",objectId:{} as string}];
+  const untrusted=await connect(t.signal,copy.data,false,"lite",bad);
+  assert.equal(untrusted.board.initial.rescueIssues,undefined);
+  for(const value of [null,{},[1],[{path:"p",reason:0}],[{path:"p",reason:"oops",placeholder:"yes"}]])
+    assert.equal(rescueReport(value),undefined);
+});
 
 test("Obsidian mode is restored by the host and switching does not edit the board",{timeout:5000},async t=>{
   const data=new TextEncoder().encode(encodeProject(demo,new AssetVault())).buffer;

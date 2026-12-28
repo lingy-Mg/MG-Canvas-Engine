@@ -1,4 +1,6 @@
 import type {BoardSnapshot, FromBoard, ToBoard, PreferenceChange, HostShortcut, NoteMedia} from "../../platform/obsidian/protocol.ts";
+import {rescueReport} from "../../platform/obsidian/protocol.ts";
+import type {RescueIssue} from "../../core/document-rescue.ts";
 import type {ThemePreference} from "../../platform/theme.ts";
 import type {Workbench} from "./workbench.ts";
 import {hostKeyInit} from "../../platform/obsidian/shortcuts.ts";
@@ -15,12 +17,13 @@ interface Options {
   mode?: "lite" | "pro";
   theme?: ThemePreference;
   preferences?: Record<string,string>;
+  rescueIssues?: readonly RescueIssue[];
   onPreference?: (change:PreferenceChange) => void;
   onTheme?: (theme:ThemePreference) => void;
   onMode?: (mode:"lite" | "pro") => void;
   onChange?: (revision: number) => void;
   onSave?: () => void;
-  onRestoreCopy?: (data:ArrayBuffer,automatic:boolean)=>void;
+  onRestoreCopy?: (data:ArrayBuffer,automatic:boolean,issues?:readonly RescueIssue[])=>void;
   onBeforeClose?: () => Promise<boolean>;
   onOpen?: (link: string) => void;
   onMarkdown?: (title: string, text: string) => void;
@@ -200,7 +203,8 @@ export class BoardFrame {
       this.scriptError = undefined;
       this.progress("读取画板内容");
       this.send({type:"load", data:this.initial, preview:opts.preview, dark:opts.dark, title:opts.title,
-        mode:opts.mode, theme:opts.theme, preferences:opts.preferences});
+        mode:opts.mode, theme:opts.theme, preferences:opts.preferences,rescueIssues:opts.rescueIssues});
+      this.options.rescueIssues=undefined;
       this.initial = undefined;
     } else if (msg.type === "rendering") {
       this.progress("初始化画布");
@@ -216,7 +220,7 @@ export class BoardFrame {
         return;
       }
       if(msg.automatic===true)this.win.clearTimeout(this.startup);
-      opts.onRestoreCopy?.(msg.data,msg.automatic===true);
+      opts.onRestoreCopy?.(msg.data,msg.automatic===true,msg.automatic===true?rescueReport(msg.rescueIssues):undefined);
     } else if (msg.type === "error") {
       const pending = msg.id != null && this.take(msg.id);
       if (pending) pending.reject(new Error(msg.message));

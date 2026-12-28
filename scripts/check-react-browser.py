@@ -2212,6 +2212,22 @@ def verify_autosave_thumbnails(context, url, invoke_on):
 
 
 def verify_desktop_version_fallback(context, url, invoke_on):
+    copy = context.new_page()
+    copy.goto(url)
+    bad = json.loads(FIXTURE.read_bytes())
+    bad["document"]["objects"]["flow-submit"]["width"] = -20
+    opened = invoke_on(copy, "open", fileName="bad.mgcanvas", fileId="bad-original", encoded=json.dumps(bad))
+    assert opened["ok"], opened
+    expect(copy.locator('[data-rescue-id="flow-submit"]')).to_be_visible()
+    assert copy.evaluate("desktopTestFiles.bindings.at(-1).fileId == null")
+    native_menu(copy, "save")
+    copy.wait_for_function("() => desktopTestFiles.saves.length === 1")
+    save = copy.evaluate("desktopTestFiles.saves[0]")
+    assert save["mode"] == "choose" and not save.get("fileId"), save["mode"]
+    assert project_payload(save["encoded"])["document"]["objects"]["flow-submit"]["width"] > 0
+    copy.evaluate("desktopTestFiles.finish({fileId:'safe-copy',fileName:'safe.mgcanvas'})")
+    expect(copy.locator("#status")).to_have_text("已保存到工程文件")
+    copy.close()
     page = context.new_page()
     page.goto(url)
     invoke_on(page, "snapshot")
@@ -6165,12 +6181,29 @@ def verify_project_worker(context, url, worker=True):
     upload("worker-editable", editable, "项目已打开")
     adopted = board()
     assert adopted["id"] == "qa-project-worker" and adopted["objectCount"] == len(order)
-    # An invalid large file must leave the currently published board intact.
-    document["order"] = [*order, order[-1]]
+    # A future schema must leave the currently published board intact.
     document["id"] = "qa-invalid-worker"
+    document["schemaVersion"] = 999
     upload("worker-invalid", json.dumps(package, ensure_ascii=False).encode(), "打开失败")
     assert board() == adopted
     assert len(workers) == (4 if worker else 0)
+    # A duplicate in the layer list is repairable. Keep the actual object
+    # and its original bytes exactly once, through both codec entry points.
+    document["schemaVersion"] = 1
+    document["order"] = [*order, order[-1]]
+    upload("worker-order", json.dumps(package, ensure_ascii=False).encode(), "已恢复编辑")
+    assert board()["id"] == document["id"] and board()["objectCount"] == len(order)
+    notice = page.locator(".rescue-notice")
+    expect(notice.locator(":scope > button")).to_contain_text("重复")
+    notice.locator(":scope > button").click()
+    expect(notice.locator("ol")).to_contain_text("document.order")
+    expect(notice.locator("ol button")).to_have_count(0)
+    page.keyboard.press("Escape")
+    with page.expect_download() as saved:
+        export_action(page, "project-export").click()
+    repaired = project_payload(saved.value.path().read_bytes())
+    assert repaired["document"] == {**document, "order": order}
+    assert repaired["assets"] == package["assets"]
     assert not errors, errors
     page.close()
 

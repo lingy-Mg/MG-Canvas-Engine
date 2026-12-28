@@ -71,6 +71,66 @@ def damage(data, names):
     return result.getvalue()
 
 
+def verify_rescue(start, source, archive):
+    # Keep the latest edits even if a writer produced the same invalid
+    # metadata in the main JSON and its mirror. Earlier versions are valid.
+    broken = BytesIO()
+    with ZipFile(BytesIO(archive)) as original, ZipFile(broken, "w") as output:
+        for entry in original.infolist():
+            data = original.read(entry)
+            if entry.filename in ("board.json", "history/0.json"):
+                manifest = json.loads(data)
+                manifest["document"]["scriptObjects"] = {"last": {"unknown": 1}, "ids": {}}
+                data = json.dumps(manifest).encode()
+            output.writestr(entry, data)
+    page = start()
+    load(page, broken.getvalue())
+    notice = page.locator(".rescue-notice")
+    notice.locator(":scope > button").click()
+    expect(notice.locator("ol")).to_contain_text("scriptObjects")
+    expect(notice.locator("ol")).to_contain_text("编号")
+    page.keyboard.press("Escape")
+    assert label(project_payload(export(page))) == "revision-3"
+    page.context.close()
+
+    page = start()
+    raw = json.loads(source)
+    doc = raw["document"]
+    doc["objects"]["flow-submit"]["width"] = -1
+    doc["objects"]["flow-review"]["kind"] = "unrecognized"
+    doc["damagedMetadata"] = "bad"
+    load(page, json.dumps(raw).encode())
+    notice = page.locator(".rescue-notice")
+    marker = page.locator('[data-rescue-id="flow-submit"]')
+    expect(marker).to_be_visible()
+    expect(page.locator('[data-rescue-id="flow-review"]')).to_be_visible()
+    notice.locator(":scope > button").click()
+    expect(notice.locator("ol")).to_contain_text("占位对象")
+    metadata = notice.locator("li").filter(has_text="damagedMetadata")
+    expect(metadata).to_have_count(1)
+    expect(metadata.locator("button")).to_have_count(0)
+    notice.locator("li").filter(has_text="flow-submit.width").locator("button").click()
+    expect(notice.locator("section")).to_be_hidden()
+    expect(marker).to_be_in_viewport()
+    page.keyboard.press("F2")
+    field = page.locator("textarea.inline-text")
+    field.fill("edited after recovery")
+    field.press("Enter")
+    result = export(page)
+    saved = project_payload(result)
+    assert label(saved) == "edited after recovery"
+    with ZipFile(BytesIO(result)) as repaired:
+        assert label(json.loads(repaired.read("history/1.json"))) == label(raw)
+    assert saved["document"]["order"] == doc["order"]
+    assert saved["document"]["objects"]["flow-review"]["kind"] == "shape"
+    assert "damagedMetadata" not in saved["document"]
+    load(page, result)
+    expect(page.locator(".rescue-notice")).to_have_count(0)
+    expect(page.locator("[data-rescue-id]")).to_have_count(0)
+    assert label(project_payload(export(page))) == "edited after recovery"
+    page.context.close()
+
+
 def main():
     with sync_playwright() as driver:
         browser = driver.chromium.launch(channel="chrome", headless=True)
@@ -142,6 +202,7 @@ def main():
         assert label(project_payload(export(page))) == "retained-2"
         assert page.evaluate(RECORDS) == before
         page.context.close()
+        verify_rescue(start, source, data)
         for count in range(1, 4):
             page = start()
             load(page, damage(data, ["board.json", "history/0.json", "history/1.json"][:count]))
@@ -149,7 +210,7 @@ def main():
             page.context.close()
         assert not errors, errors
         browser.close()
-        print("Verified 3 ZIP versions, 3 corruption levels, local history opt-in, 10-version rotation, restart, opt-out and both restore actions.")
+        print("Verified 3 ZIP versions, 3 corruption levels, opt-in history, 10-version rotation, restart, both restore actions, field diagnostics and editing a repaired copy.")
 
 
 if __name__ == "__main__":

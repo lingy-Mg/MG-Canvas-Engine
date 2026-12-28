@@ -1,6 +1,8 @@
 import {BlobReader,Reader,Uint8ArrayReader,ZipReader,ZipWriter} from "@zip.js/zip.js/lib/zip-core-custom.js";
 import type {FileEntry} from "@zip.js/zip.js";
 import {isValidatedHistoryDocument,readHistoryInput} from "../core/history.ts";
+import {rescueDocument,type RescueIssue} from "../core/document-rescue.ts";
+import {parseDamagedJson,rescueJsonProject} from "./json-rescue.ts";
 import {assertDocument,isRecord} from "../core/document.ts";
 import type {BoardDocument,Id,ValidatedDocument} from "../core/document.ts";
 import {assertAsset,assetByteLimit,MAX_TOTAL_ASSET_BYTES} from "../features/image-assets.ts";
@@ -259,11 +261,11 @@ class StartupReader extends Reader<Uint8Array>{
 
 /** Preview only. Never publish a project or save from it until the returned promise succeeds. */
 export async function readStartupArchive(tail:Blob,prefixSize:number,load:(offset:number)=>Promise<Blob|ArrayBuffer>,
-    preview:ProjectPreview,signal?:AbortSignal,originalsChecked=false):Promise<ValidatedProjectPackage>{
+    preview:ProjectPreview,signal?:AbortSignal,originalsChecked=false,rescue=false):Promise<ValidatedProjectPackage>{
   if(!Number.isSafeInteger(prefixSize)||prefixSize<=0||prefixSize+tail.size>MAX_PROJECT_ARCHIVE_BYTES)throw invalid();
   signal?.throwIfAborted();
   const reader=new StartupReader(new Uint8Array(await tail.arrayBuffer()),prefixSize,load);
-  return readArchive(reader,true,signal,preview,originalsChecked);
+  return readArchive(reader,true,signal,preview,originalsChecked,undefined,rescue);
 }
 
 type Parts=Map<string,FileEntry>;
@@ -359,29 +361,103 @@ async function readCandidate(parts:Parts,name:string,options:ReadOptions):Promis
     savedAt:timestamp(data.savedAt),count:current?Number(data.historyCount??1):1};
 }
 
+// Only the interactive open path may reconstruct a copy. Never use this for
+// verification, a write receipt, automatic refresh or a background backup.
+async function rescueManifest(parts:Parts,name:string,signal?:AbortSignal):Promise<ValidatedProjectPackage|undefined>{
+  const entry=parts.get(name);
+  if(!entry)return;
+  const text=new TextDecoder("utf-8",{fatal:true}).decode(await entryBytes(entry,MAX_PROJECT_CHARS,signal));
+  const parsed=parseDamagedJson(text),data=parsed?.value;
+  if(!parsed||!isRecord(data)||data.format!==ARCHIVE_FORMAT||data.version!==1)return;
+  const index=HISTORY.indexOf(name),paths=data.assetEntries;
+  if(index>0?!isRecord(paths):paths!==undefined)return;
+  let saved=rescueDocument(data.document);
+  if(!saved)return;
+  const issues:RescueIssue[]=[...parsed.issues];
+  if(index>0)issues.push({path:name,reason:"没有完整可用的版本，已从较早版本恢复可读取的内容。"});
+  const missing=new Set<Id>(),available=new Map<Id,Uint8Array>();
+  let total=0;
+  const metas=Object.values(saved.document.assets);
+  if(metas.length>=MAX_ARCHIVE_ENTRIES)return;
+  for(const meta of metas){
+    signal?.throwIfAborted();
+    const path=isRecord(paths)&&Object.hasOwn(paths,meta.id)?paths[meta.id]:entryName(meta.id);
+    if(typeof path!=="string"||!currentAsset.test(path)&&!olderAsset.test(path))return;
+    const part=parts.get(path);
+    try{
+      if(!part)throw new Error("工程内缺少资源文件。");
+      const size=part.uncompressedSize;
+      if(!Number.isSafeInteger(size)||size<0||size>assetByteLimit(meta)||(total+=size)>MAX_TOTAL_ASSET_BYTES)
+        throw new Error("资源大小超出限制。");
+      const bytes=await entryBytes(part,assetByteLimit(meta),signal);
+      assertAsset(meta,bytes);
+      available.set(meta.id,bytes);
+    }catch(error){
+      signal?.throwIfAborted();
+      missing.add(meta.id);
+      issues.push({path,reason:error instanceof Error?error.message:"资源校验失败。"});
+    }
+  }
+  if(missing.size)saved=rescueDocument(data.document,missing);
+  if(!saved)return;
+  const document=readHistoryInput(saved.document),assets:AssetPayload[]=[];
+  for(const meta of Object.values(document.assets)){
+    const bytes=available.get(meta.id);
+    if(!bytes)return;
+    assertAsset(meta,bytes);
+    assets.push({meta,bytes});
+  }
+  issues.push(...saved.issues);
+  if(!issues.length)issues.push({path:name,reason:"工程清单和文件目录不一致，已重新核对正文和引用的资源。"});
+  return {document,assets,...readProjectNames(data),rescueIssues:issues,...(index>0?{recoveredVersion:index}:{})};
+}
+
 async function readArchive(input:Blob|Uint8Array|StartupReader,loadResources:boolean,signal?:AbortSignal,
-    preview?:ProjectPreview,originalsChecked=false,requested?:number):Promise<ValidatedProjectPackage>{
+    preview?:ProjectPreview,originalsChecked=false,requested?:number,rescue=false):Promise<ValidatedProjectPackage>{
   return withParts(input,loadResources,signal,async parts=>{
     const order=requested===undefined?[MANIFEST,...HISTORY]:requested===0?[MANIFEST,HISTORY[0]]:[HISTORY[requested]];
-    // A startup preview cannot be retracted. When an older board might win,
-    // publish only after knowing which complete set of originals is valid.
+    // Avoid briefly previewing a different generation during startup.
     const defer=parts.has(HISTORY[1])||parts.has(HISTORY[2]);
-    let firstError:unknown,published=false;
+    let firstError:unknown,published=false,previewFailed=false;
+    const present:ProjectPreview|undefined=preview&&((doc,view)=>{
+      published=true;
+      try{preview(doc,view);}
+      catch(error){previewFailed=true;throw error;}
+      signal?.throwIfAborted();
+    });
+    const repair=async(names:string[])=>{
+      for(const path of names){
+        let copy:ValidatedProjectPackage|undefined;
+        try{copy=await rescueManifest(parts,path,signal);}catch{signal?.throwIfAborted();}
+        if(copy){signal?.throwIfAborted();present?.(copy.document,copy.view);return copy;}
+      }
+    };
     for(const name of order){
+      if(rescue&&name===HISTORY[1]){
+        // A complete current mirror wins. Try to recover the latest edits
+        // before falling back to a different generation.
+        const latest=await repair([MANIFEST,HISTORY[0]]);
+        if(latest)return latest;
+      }
       if(!parts.has(name))continue;
       try{
-        const early=preview&&!defer?(doc:ValidatedDocument,view?:ProjectNames["view"])=>{
-          published=true;preview(doc,view);
-        }:undefined;
-        const {project}=await readCandidate(parts,name,{loadResources,signal,preview:early,originalsChecked});
+        const {project}=await readCandidate(parts,name,{loadResources,signal,preview:defer?undefined:present,originalsChecked});
         signal?.throwIfAborted();
-        if(preview&&defer){published=true;preview(project.document,project.view);signal?.throwIfAborted();}
-        return name===MANIFEST?project:{...project,recoveredVersion:HISTORY.indexOf(name)};
+        if(defer)present?.(project.document,project.view);
+        if(name===MANIFEST)return project;
+        const reason=firstError instanceof Error?firstError.message.slice(0,320):"缺少主清单。";
+        const source=name===HISTORY[0]?"已从当前版本镜像读取。":"已从较早版本读取。";
+        return {...project,recoveredVersion:HISTORY.indexOf(name),
+          ...(rescue&&{rescueIssues:[{path:MANIFEST,reason:source+reason}]})};
       }catch(error){
         signal?.throwIfAborted();
-        if(published)throw error;
+        if(previewFailed||published&&!rescue)throw error;
         firstError??=error;
       }
+    }
+    if(rescue){
+      const earlier=await repair(HISTORY.slice(1));
+      if(earlier)return earlier;
     }
     throw firstError??invalid();
   });
@@ -462,33 +538,45 @@ export function readProjectInput(input:ProjectInput,signal?:AbortSignal):Promise
 }
 
 export function readValidatedProjectInput(input:ProjectInput,signal?:AbortSignal):Promise<ValidatedProjectPackage>{
-  return readInput(input,text=>{
-    const project=decodeProject(text);
-    // Compatibility fields are applied after the original legacy document has been read.
-    // Editable files have already passed final validation without a compatibility overlay.
-    if(project.encoding!=="editable")assertDocument(project.document);
-    return project as ValidatedProjectPackage;
-  },signal);
+  return readInput(input,validatedJson,signal);
+}
+function validatedJson(text:string):ValidatedProjectPackage{
+  const project=decodeProject(text);
+  // Compatibility fields are applied after the original legacy document has been read.
+  if(project.encoding!=="editable")assertDocument(project.document);
+  return project as ValidatedProjectPackage;
+}
+export function readRecoverableJson(text:string):ValidatedProjectPackage{
+  try{return validatedJson(text);}
+  catch(error){
+    if(text.length>MAX_PROJECT_CHARS)throw error;
+    const copy=rescueJsonProject(text);
+    if(!copy?.rescueIssues?.length)throw error;
+    return {...copy,document:readHistoryInput(copy.document)};
+  }
+}
+export function readRecoverableProjectInput(input:ProjectInput,signal?:AbortSignal):Promise<ValidatedProjectPackage>{
+  return readInput(input,readRecoverableJson,signal,true);
 }
 
 async function readInput<T extends ProjectPackage>(input:ProjectInput,readLegacy:(text:string)=>T,
-    signal?:AbortSignal):Promise<T|ValidatedProjectPackage>{
+    signal?:AbortSignal,rescue=false):Promise<T|ValidatedProjectPackage>{
   signal?.throwIfAborted();
   if(typeof input==="string"){
     if(!isProjectArchiveWire(input))return readLegacy(input.replace(/^\uFEFF/,""));
     const bytes=decodeBase64(input.slice(ZIP_WIRE.length),MAX_PROJECT_ARCHIVE_BYTES);
     if(!isProjectArchive(bytes))throw invalid();
-    return readArchive(bytes,true,signal);
+    return readArchive(bytes,true,signal,undefined,false,undefined,rescue);
   }
   const prefix=input instanceof Blob?new Uint8Array(await input.slice(0,8).arrayBuffer()):input;
   if(isEncryptedProject(prefix))throw new Error("请使用支持加密画板的 Windows 工作台打开。");
   if((input instanceof Blob?input.size:input.byteLength)>MAX_PROJECT_ARCHIVE_BYTES)throw new Error("项目文件过大。");
   if(input instanceof Blob){
-    if(isProjectArchive(prefix))return readProjectArchive(input,signal);
+    if(isProjectArchive(prefix))return readArchive(input,true,signal,undefined,false,undefined,rescue);
     input=new Uint8Array(await input.arrayBuffer());
     signal?.throwIfAborted();
   }
-  if(isProjectArchive(input))return readArchive(Uint8Array.from(input),true,signal);
+  if(isProjectArchive(input))return readArchive(Uint8Array.from(input),true,signal,undefined,false,undefined,rescue);
   // A replacement character would turn a torn UTF-8 sequence into a valid,
   // silently changed document which the next autosave could make permanent.
   return readLegacy(new TextDecoder("utf-8",{fatal:true}).decode(input).replace(/^\uFEFF/,""));

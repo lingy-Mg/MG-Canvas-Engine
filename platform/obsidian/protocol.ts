@@ -1,10 +1,27 @@
 import type {ThemePreference} from "../theme.ts";
+import type {RescueIssue} from "../../core/document-rescue.ts";
 export type PreferenceChange = {type:"preference";key:string;value:string|null};
+
+// Optional diagnostics cross the private port separately from project bytes.
+// Both endpoints only use validated fields, never a recovery flag from the report.
+export function rescueReport(value:unknown):readonly RescueIssue[]|undefined{
+  if(!Array.isArray(value)||!value.length)return;
+  const issues:RescueIssue[]=[];
+  for(const row of value){
+    if(!row||typeof row!=="object"||Array.isArray(row))return;
+    const {path,reason,objectId,placeholder}=row;
+    if(typeof path!=="string"||typeof reason!=="string"||
+       objectId!==undefined&&typeof objectId!=="string"||
+       placeholder!==undefined&&typeof placeholder!=="boolean")return;
+    issues.push({path,reason,...(objectId!==undefined&&{objectId}),...(placeholder!==undefined&&{placeholder})});
+  }
+  return issues;
+}
 
 // Only plain data crosses this boundary. The editor never receives a Vault or a file handle.
 export type NoteMedia={source:string;files:{path:string;name:string;data:ArrayBuffer}[]};
 export type ToBoard =
-  | {type:"load";data:ArrayBuffer;dark:boolean;theme?:ThemePreference;preview:boolean;title?:string;mode?:"lite"|"pro";preferences?:Record<string,string>}
+  | {type:"load";data:ArrayBuffer;dark:boolean;theme?:ThemePreference;preview:boolean;title?:string;mode?:"lite"|"pro";preferences?:Record<string,string>;rescueIssues?:readonly RescueIssue[]}
   | {type:"theme";dark:boolean;theme?:ThemePreference}
   | PreferenceChange
   | {type:"rename";title:string}
@@ -29,7 +46,7 @@ export type FromBoard =
   | PreferenceChange
   | HostShortcut
   | {type:"save"}
-  | {type:"restore-copy";data:ArrayBuffer;automatic?:boolean}
+  | {type:"restore-copy";data:ArrayBuffer;automatic?:boolean;rescueIssues?:readonly RescueIssue[]}
   | ({type:"snapshot";id:number}&BoardSnapshot)
   | {type:"open";link:string}
   | {type:"announcement-link";resource:AnnouncementResource}

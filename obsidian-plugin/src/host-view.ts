@@ -3,6 +3,7 @@ import type MapItOut from "./main.ts";
 import {BoardFrame} from "./frame.ts";
 import {editorStartups} from "./startup-queue.ts";
 import type {PreferenceChange} from "../../platform/obsidian/protocol.ts";
+import type {RescueIssue} from "../../core/document-rescue.ts";
 import {BoardSnapshots} from "./host-snapshots.ts";
 import {bindNoteDrop, chooseVaultFile, exportNote, openNote} from "./notes.ts";
 import {BoardStorage, readBoard} from "./storage.ts";
@@ -12,6 +13,13 @@ export const BOARD_VIEW = "mgcanvas-board";
 // Learn only from a completed startup. Never persist an environment-specific
 // workaround in the vault or carry it into another window.
 const compatibilityWindows = new WeakSet<Document>();
+// A renamed file keeps its identity, but an external write can change its
+// contents before the newly created leaf becomes visible. Match both.
+const reports = new WeakMap<TFile,{hash:string;issues:readonly RescueIssue[]}>();
+async function reportHash(data:ArrayBuffer){
+  try{return new Uint8Array(await crypto.subtle.digest("SHA-256",data)).join(".");}
+  catch{return undefined;} // Missing diagnostics must never prevent a verified copy.
+}
 
 function describe(error: unknown) {
   return error instanceof Error ? error.message : String(error);
@@ -32,7 +40,8 @@ class BoardSession {
   private stale = false;
   private recovering = false;
 
-  constructor(view: BoardView, panel: HTMLElement, file: TFile, data: ArrayBuffer, release: () => void, reconnect?: () => void) {
+  constructor(view: BoardView, panel: HTMLElement, file: TFile, data: ArrayBuffer, release: () => void, reconnect?: () => void,
+              rescueIssues?:readonly RescueIssue[]) {
     this.view = view;
     const plugin = view.plugin;
     this.storage = new BoardStorage(plugin.app.vault, file, data);
@@ -43,13 +52,14 @@ class BoardSession {
       this.ready=false;
       clearTimeout(this.timer);
       this.frame.iframe.inert=true;
-      view.status("正在从画板内历史版本恢复副本…");
+      view.status("正在恢复画板副本，原件保持不变…");
     };
     this.frame = new BoardFrame(panel, data, {
       workbench: plugin.workbench,
       compatibility: !reconnect,
       onMissingConnection: reconnect,
       title: file.basename, dark: view.dark(), preview: false,
+      rescueIssues,
       mode: plugin.settings.mode,
       preferences:plugin.settings.preferences,
       theme:plugin.settings.theme,
@@ -66,6 +76,7 @@ class BoardSession {
         release();
         if(this.recovering)return;
         if(recovered){protectOriginal();return;}
+        if(!this.closing)reports.delete(file);
         if (!reconnect && !this.closing) compatibilityWindows.add(panel.ownerDocument);
         this.ready = true;
         this.report();
@@ -77,7 +88,7 @@ class BoardSession {
         this.report();
       },
       onSave: () => void this.save(),
-      onRestoreCopy:(bytes,automatic)=>{
+      onRestoreCopy:(bytes,automatic,issues)=>{
         if(this.closing||restoring||this.recovering&&!automatic)return;
         restoring=true;
         if(automatic){
@@ -86,7 +97,7 @@ class BoardSession {
           protectOriginal();
           release();
         }
-        void this.restoreCopy(bytes,automatic).finally(()=>{if(!automatic)restoring=false;});
+        void this.restoreCopy(bytes,automatic,issues).finally(()=>{if(!automatic)restoring=false;});
       },
       onBeforeClose: async () => {
         return await this.save() && !this.snapshots.dirty && !this.closing;
@@ -113,15 +124,17 @@ class BoardSession {
     this.unbind = bindNoteDrop(plugin, this.frame, file);
   }
 
-  private async restoreCopy(data:ArrayBuffer,automatic:boolean){
+  private async restoreCopy(data:ArrayBuffer,automatic:boolean,issues?:readonly RescueIssue[]){
     const {plugin}=this.view;
     const original=this.storage.target;
     try{
       if(!await intactBoard(new Blob([data])))throw new Error("画板版本不完整。");
+      const hash=issues&&await reportHash(data);
       // Do not redirect a still-editable original when picking an old version.
       const copy=await new BoardStorage(plugin.app.vault,original,data).copy(data,"恢复副本");
+      if(hash&&issues)reports.set(copy,{hash,issues});
       plugin.versions.remember(copy,data);
-      const message=(automatic?"原件损坏，已从画板内历史恢复到 ":"已将所选版本另存到 ")+copy.path;
+      const message=(automatic?"已保留受损原件，恢复副本已保存到 ":"已将所选版本另存到 ")+copy.path;
       new Notice(message,10000);
       if(this.closing)return;
       const open=async()=>{
@@ -133,7 +146,7 @@ class BoardSession {
     }catch(error){
       const message="恢复副本失败，原件未改动 · "+describe(error);
       if(automatic&&!this.closing){
-        this.view.status(message,true,"重试",()=>void this.restoreCopy(data,true));
+        this.view.status(message,true,"重试",()=>void this.restoreCopy(data,true,issues));
         this.view.offerVersions(original);
       }else new Notice(message,10000);
     }
@@ -371,6 +384,8 @@ export class BoardView extends FileView {
       }, 15000);
       try {
         const data = await readBoard(this.app.vault, file);
+        const report=reports.get(file);
+        const issues=report&&report.hash===await reportHash(data)?report.issues:undefined;
         clearTimeout(slowRead);
         if (this.version !== version) return; // Already cancelled by unload or reload.
         if (!priority()) {
@@ -383,7 +398,7 @@ export class BoardView extends FileView {
         const reconnect = () => {
           if (this.version === version) void this.loadBoard(file, false);
         };
-        this.session = new BoardSession(this, panel, file, data, release, mayReconnect ? reconnect : undefined);
+        this.session = new BoardSession(this, panel, file, data, release, mayReconnect ? reconnect : undefined,issues);
       } catch (error) {
         clearTimeout(slowRead);
         release();

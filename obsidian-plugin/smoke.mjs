@@ -107,9 +107,95 @@ async function checkBoards(page) {
   const status = page.locator(".mgc-status:visible");
   const loaded = () => frame.locator("#canvas").waitFor();
   const read = async file => readValidatedProjectInput(new Uint8Array(await readFile(join(vault,file))));
+  const shape = async (x,y) => {
+    await frame.locator("#tool-shapes").click();
+    await frame.locator("#shape-decision").click();
+    await frame.locator("#canvas").click({position:{x,y}});
+    await frame.locator("textarea:visible").first().press("Enter");
+  };
+  // A filesystem poll can observe the brief truncate/write interval.
+  const count = async path => (await read(path).catch(() => undefined))?.document.order.length;
+  async function checkRescue(){
+    const name="Fields.mgcanvas",copy="Fields - 恢复副本.mgcanvas";
+    const damaged=JSON.stringify({...JSON.parse(new TextDecoder().decode(blankBoard("Fields"))),objects:[
+      {id:"preserved",kind:"shape",at:{x:0,y:0},label:"保留原文"},
+      {id:"damaged",kind:"shape",at:{x:190,y:0},label:"损坏位置",width:-1},
+    ]});
+    await assert.rejects(readValidatedProjectInput(damaged));
+    await page.evaluate(async({name,damaged})=>{
+      const {vault,workspace}=window.app;
+      const file=await vault.create(name,damaged);
+      await workspace.getLeaf("tab").openFile(file);
+    },{name,damaged});
+    await page.waitForFunction(path=>window.app.workspace.getActiveFile()?.path===path,copy);
+    await loaded();
+    await status.waitFor({state:"hidden"});
+    assert(isProjectArchive(await readFile(join(vault,copy))));
+    const restored=await read(copy);
+    assert.equal(restored.document.objects.preserved.label,"保留原文");
+    assert.equal(restored.document.objects.damaged.label,"损坏位置");
+    assert.equal(restored.recoveredVersion,undefined);
+    assert.equal(restored.rescueIssues,undefined);
+    const notice=frame.locator(".rescue-notice");
+    await notice.locator(":scope > button").click();
+    const issue=notice.locator("li").filter({hasText:"objects[1].width"});
+    await issue.locator("button").click();
+    await notice.locator("section").waitFor({state:"hidden"});
+    await frame.locator('.rescue-markers [data-rescue-id="damaged"]').waitFor();
+    await shape(100,160);
+    await page.keyboard.press("Control+s");
+    await waitFor(async()=>await count(copy)===3);
+    await page.evaluate(async path=>{
+      const leaf=window.app.workspace.getLeavesOfType("mgcanvas-board").find(l=>l.view.file?.path===path);
+      if(!leaf.view.session.frame.iframe.inert)throw Error("Original is still editable");
+      await leaf.view.save();
+      leaf.detach();
+    },name);
+    assert.equal(await readFile(join(vault,name),"utf8"),damaged);
+    await open(copy);
+    await loaded();
+    await status.waitFor({state:"hidden"});
+    assert.equal(await notice.count(),0);
+    assert.deepEqual((await readdir(vault)).filter(file=>file.startsWith("Fields - ")),[copy]);
+    console.log("Damaged JSON opened as a marked, editable ZIP copy and preserved the original");
+  }
+  async function checkMirror(archive,expected){
+    const torn=Buffer.from(archive);
+    const start=torn.indexOf("board.json")-30;
+    assert.equal(torn.readUInt32LE(start),0x04034b50);
+    torn[start+30+torn.readUInt16LE(start+26)+torn.readUInt16LE(start+28)]^=1;
+    assert.equal((await readValidatedProjectInput(torn)).recoveredVersion,0);
+    await page.evaluate(async value=>{
+      const {vault,workspace}=window.app;
+      const file=await vault.createBinary("Damaged.mgcanvas",Uint8Array.from(atob(value),ch=>ch.charCodeAt(0)).buffer);
+      await workspace.getLeaf("tab").openFile(file);
+    },torn.toString("base64"));
+    const path="Damaged - 恢复副本.mgcanvas";
+    await waitFor(async()=>await count(path)===expected);
+    await page.waitForFunction(path=>window.app.workspace.getActiveFile()?.path===path,path);
+    await loaded();
+    await status.waitFor({state:"hidden"});
+    assert.equal((await read(path)).recoveredVersion,undefined);
+    const notice=frame.locator(".rescue-notice");
+    await notice.locator(":scope > button").click();
+    await notice.locator("li code").filter({hasText:"board.json"}).waitFor();
+    await notice.locator("header button").click();
+    await page.evaluate(async()=>{
+      const leaf=window.app.workspace.getLeavesOfType("mgcanvas-board").find(leaf=>leaf.view.file?.path==="Damaged.mgcanvas");
+      await leaf.view.save();
+      leaf.detach();
+    });
+    assert.deepEqual(await readFile(join(vault,"Damaged.mgcanvas")),torn);
+    console.log("A torn primary manifest used the ZIP mirror and opened a verified, marked copy");
+    return path;
+  }
   await page.waitForFunction(() => window.app.commands.commands["map-it-out:new-board"] !== undefined);
   if (await page.locator(".modal-title").filter({hasText:"CLI"}).count()) await page.keyboard.press("Escape");
   if (performanceTest) return performanceTest.measure({page,open,frame,example,community});
+  if (process.argv.includes("--rescue")) {
+    await checkRescue();
+    return checkMirror(await readFile(join(vault,"Fields - 恢复副本.mgcanvas")),3);
+  }
   await open(example);
   await loaded();
   await frame.locator("#canvas-navigation").waitFor();
@@ -214,14 +300,6 @@ async function checkBoards(page) {
   await waitFor(async()=>(await prefs())?.mode==="lite");
   console.log("Vault settings, plugin restart, Escape and mode switch passed");
   console.log("Floating controls without header passed");
-  const shape = async (x,y) => {
-    await frame.locator("#tool-shapes").click();
-    await frame.locator("#shape-decision").click();
-    await frame.locator("#canvas").click({position:{x,y}});
-    await frame.locator("textarea:visible").first().press("Enter");
-  };
-  // A filesystem poll can observe the brief truncate/write interval.
-  const count = async path => (await read(path).catch(() => undefined))?.document.order.length;
   await shape(120,130);
   await page.keyboard.press("Control+z");
   await frame.locator("#undo:disabled").waitFor({state:"attached"});
@@ -493,28 +571,7 @@ async function checkBoards(page) {
     assert(chosen.assets.some(asset=>bytes.equals(asset.bytes)));
   }
   assert.deepEqual(await readFile(join(vault,"Archive.mgcanvas")),archive);
-  const torn=Buffer.from(archive);
-  const start=torn.indexOf("board.json")-30;
-  assert.equal(torn.readUInt32LE(start),0x04034b50);
-  torn[start+30+torn.readUInt16LE(start+26)+torn.readUInt16LE(start+28)]^=1;
-  assert.equal((await readValidatedProjectInput(torn)).recoveredVersion,0);
-  await page.evaluate(async value=>{
-    const {vault,workspace}=window.app;
-    const file=await vault.createBinary("Damaged.mgcanvas",Uint8Array.from(atob(value),ch=>ch.charCodeAt(0)).buffer);
-    await workspace.getLeaf("tab").openFile(file);
-  },torn.toString("base64"));
-  await waitFor(async()=>await count("Damaged - 恢复副本.mgcanvas")===before+4);
-  await page.waitForFunction(()=>window.app.workspace.getActiveFile()?.path==="Damaged - 恢复副本.mgcanvas");
-  await loaded();
-  assert.equal((await read("Damaged - 恢复副本.mgcanvas")).recoveredVersion,undefined);
-  await page.evaluate(async()=>{
-    const leaf=window.app.workspace.getLeavesOfType("mgcanvas-board").find(leaf=>leaf.view.file?.path==="Damaged.mgcanvas");
-    await leaf.view.save();
-    leaf.detach();
-  });
-  assert.deepEqual(await readFile(join(vault,"Damaged.mgcanvas")),torn);
-  console.log("Embedded version picker and automatic fallback created independent, verified copies");
-  const recoveredPath="Damaged - 恢复副本.mgcanvas";
+  const recoveredPath=await checkMirror(archive,before+4);
   await page.evaluate(path=>{
     const {vault,workspace}=window.app,write=vault.modifyBinary;
     vault.modifyBinary=async function(file,...args){
@@ -675,4 +732,5 @@ async function checkBoards(page) {
   });
   assert(modules>0);
   console.log("Offline deferred modules passed",modules);
+  await checkRescue();
 }

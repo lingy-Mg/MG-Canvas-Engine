@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {BlobReader,BlobWriter,TextReader,Uint8ArrayReader,Uint8ArrayWriter,ZipReader,ZipWriter} from "@zip.js/zip.js/lib/zip-core-custom.js";
 import {demo} from "../app/demo.ts";
 import {projectDownload,projectManifestDownload} from "../app/project-transfer.ts";
+import {readRecoverableProjectInput,readValidatedProjectInput} from "../platform/project-archive.ts";
 import {createValidatedHistory} from "../core/history.ts";
 import type {ValidatedDocument} from "../core/document.ts";
 import {attachBoardThumbnail} from "../app/board-thumbnail.ts";
@@ -302,6 +303,72 @@ test("a damaged manifest falls back independently through mirror and validated p
   assert.equal((await readProjectInput(repaired)).historyWarning,repaired.historyWarning);
   assert.equal((await readProjectVersion(repaired,1)).title,"oldest");
   await assert.rejects(readProjectInput(await corruptEntries(older,"history/2.json")));
+});
+
+test("interactive recovery saves recent edits despite a repeated numbering bug in both current manifests",async()=>{
+  const invalid={...demo,scriptObjects:{ids:{},last:{unknown:1}}};
+  const manifest=(title:string,document:unknown)=>JSON.stringify({format:"mg-canvas.archive",version:1,title,document,
+    historyCount:2,historyAssets:0});
+  const current=manifest("latest",invalid),previous=JSON.stringify({format:"mg-canvas.archive",version:1,
+    title:"previous",document:demo,assetEntries:{}});
+  const damaged=async(source:string,older=previous)=>{
+    const writer=new ZipWriter(new BlobWriter(),{useWebWorkers:false});
+    await writer.add("board.json",new TextReader(source));
+    await writer.add("history/0.json",new TextReader(source));
+    await writer.add("history/1.json",new TextReader(older));
+    return writer.close();
+  };
+  for(const text of [current,current.slice(0,-1)+",}"]){
+    const source=await damaged(text);
+    assert.equal((await readValidatedProjectInput(source)).title,"previous");
+    for(const data of [source,await source.bytes(),await projectArchiveWire(source)]){
+      const copy=await readRecoverableProjectInput(data);
+      assert.equal(copy.title,"latest");
+      assert.ok(copy.rescueIssues?.some(issue=>issue.path.includes("scriptObjects")));
+      assert.deepEqual(copy.document.order,demo.order);
+      const archive=await encodeProjectArchive(copy.document,new AssetVault(copy.assets),copy,source);
+      const reopened=await readValidatedProjectInput(archive);
+      assert.equal(reopened.rescueIssues,undefined);
+      assert.equal(reopened.recoveredVersion,undefined);
+      assert.deepEqual(reopened.document,copy.document);
+      assert.equal((await readProjectVersion(archive,1)).title,"previous");
+    }
+  }
+  const unknown=await damaged(manifest("future",{...demo,schemaVersion:9999}));
+  assert.equal((await readRecoverableProjectInput(unknown)).title,"previous");
+  const noCompleteVersion=await damaged("{",JSON.stringify({...JSON.parse(previous),document:invalid}));
+  await assert.rejects(readValidatedProjectInput(noCompleteVersion));
+  const earlier=await readRecoverableProjectInput(noCompleteVersion);
+  assert.equal(earlier.title,"previous");
+  assert.equal(earlier.recoveredVersion,1);
+  assert.deepEqual(earlier.document.order,demo.order);
+  assert.ok(earlier.rescueIssues?.some(issue=>issue.path==="scriptObjects"));
+  const aborted=AbortSignal.abort();
+  await assert.rejects(readRecoverableProjectInput(unknown,aborted),{name:"AbortError"});
+});
+
+test("a missing or corrupt ZIP attachment only affects its owners, including a late startup read",async()=>{
+  const {editor,vault}=fixture(),original=await encodeProjectArchive(editor.doc,vault);
+  const attachment=editor.doc.objects[editor.selectedIds[0]];
+  assert.equal(attachment.kind,"attachment");
+  const key=attachment.assetId;
+  const damaged=await corruptEntries(original,"assets/"+encodeURIComponent(key)+".bin");
+  await assert.rejects(readValidatedProjectInput(damaged));
+  const cut=Math.floor(damaged.size/2),previews:ValidatedDocument[]=[];
+  let attempts=0;
+  await assert.rejects(readStartupArchive(original.slice(cut),cut,()=>original.slice(0,cut).arrayBuffer(),
+    ()=>{attempts++;throw new Error("view replaced");},undefined,false,true),/view replaced/);
+  assert.equal(attempts,1);
+  for(const repaired of [await readRecoverableProjectInput(damaged),
+    await readStartupArchive(damaged.slice(cut),cut,()=>damaged.slice(0,cut).arrayBuffer(),doc=>previews.push(doc),undefined,false,true)]){
+    assert.deepEqual(repaired.document.order,editor.doc.order);
+    assert.ok(repaired.rescueIssues?.some(i=>i.objectId===attachment.id&&i.placeholder));
+    assert.equal(repaired.assets.length,2);
+    for(const item of repaired.assets)assert.deepEqual(item.bytes,vault.get(item.meta.id)!.bytes);
+    const copy=await encodeProjectArchive(repaired.document,new AssetVault(repaired.assets));
+    assert.deepEqual((await readValidatedProjectInput(copy)).document,repaired.document);
+  }
+  assert.equal(previews.at(-1)?.objects[attachment.id].kind,"shape");
 });
 
 test("a changed or deleted attachment retains old bytes and shared originals occupy only one entry",async()=>{

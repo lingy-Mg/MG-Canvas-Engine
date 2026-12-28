@@ -4,7 +4,7 @@ import {isValidatedHistoryDocument} from "../core/history.ts";
 import type {AssetVault} from "../features/image-assets.ts";
 import {encodeProject,encodeValidatedProject} from "../platform/project.ts";
 import type {ProjectNames} from "../platform/project.ts";
-import {isProjectArchiveWire,projectArchiveWire,readStartupArchive,readValidatedProjectInput,writeProjectArchive,writeProjectManifest} from "../platform/project-archive.ts";
+import {isProjectArchiveWire,projectArchiveWire,readRecoverableProjectInput,readStartupArchive,readValidatedProjectInput,writeProjectArchive,writeProjectManifest} from "../platform/project-archive.ts";
 import type {ProjectInput,ProjectPreview,ValidatedProjectPackage} from "../platform/project-archive.ts";
 import type {ProjectFileEncoding,ProjectReply,ProjectWork} from "../platform/project-worker.ts";
 import type {BackgroundWrite} from "../platform/workspace-store.ts";
@@ -106,11 +106,11 @@ export const writeCheckpoint:BackgroundWrite=async(entry,base,head,doc)=>{
 };
 
 type StartupArchive={prefixSize:number;readPrefix:(offset:number)=>Promise<Blob|ArrayBuffer>;preview:ProjectPreview;originalsChecked?:boolean};
-export async function readProjectForOpen(encoded:ProjectInput,signal:AbortSignal,startup?:StartupArchive):Promise<OpenProjectPackage>{
+export async function readProjectForOpen(encoded:ProjectInput,signal:AbortSignal,startup?:StartupArchive,rescue=false):Promise<OpenProjectPackage>{
   // A small compressed file can expand to a large manifest.
   if(typeof encoded!=="string"||encoded.length>=WORKER_MIN_CHARS||isProjectArchiveWire(encoded)){
     let doc:ValidatedDocument|undefined;
-    const objects:Record<Id,BoardObject>=Object.create(null);
+    let objects:Record<Id,BoardObject>=Object.create(null);
     const result=await exchange<OpenProjectPackage>(signal,(reply,resume)=>{
       if(reply.kind==="prefix"&&startup){
         const {offset}=reply;
@@ -121,18 +121,21 @@ export async function readProjectForOpen(encoded:ProjectInput,signal:AbortSignal
         // Only the private codec worker can supply these converted, validated objects.
         // Structured clone drops frozen state, so freeze each batch before publishing.
         doc=Object.freeze({...freezeData(reply.header),objects:Object.freeze(objects)}) as ValidatedDocument;
+        // A late asset failure can replace a split startup preview with a repaired snapshot.
+        objects=Object.create(null);
         if(reply.ordered)rememberMatchingOrder(doc);
         startup?.preview(doc,reply.view);
       }else if(reply.kind==="read-end"&&doc){
         return {...reply.names,encoding:reply.encoding,document:doc,assets:reply.assets,
+          ...(reply.rescueIssues?.length&&{rescueIssues:reply.rescueIssues}),
           ...(reply.recoveredVersion!==undefined&&{recoveredVersion:reply.recoveredVersion}),
           ...(reply.historyWarning&&{historyWarning:reply.historyWarning})};
       }
-    },worker=>worker.postMessage({kind:"read",encoded,prefixSize:startup?.prefixSize,originalsChecked:startup?.originalsChecked} satisfies ProjectWork));
+    },worker=>worker.postMessage({kind:"read",encoded,prefixSize:startup?.prefixSize,originalsChecked:startup?.originalsChecked,rescue} satisfies ProjectWork));
     if(result)return result;
-    if(startup&&encoded instanceof Blob)return readStartupArchive(encoded,startup.prefixSize,startup.readPrefix,startup.preview,signal,startup.originalsChecked);
+    if(startup&&encoded instanceof Blob)return readStartupArchive(encoded,startup.prefixSize,startup.readPrefix,startup.preview,signal,startup.originalsChecked,rescue);
   }
-  return readValidatedProjectInput(encoded,signal);
+  return (rescue?readRecoverableProjectInput:readValidatedProjectInput)(encoded,signal);
 }
 export async function projectDownload(doc:BoardDocument,vault:AssetVault,names:ProjectNames,
     encoding:ProjectFileEncoding,signal:AbortSignal,pinned?:()=>ReadonlyMap<Id,Uint8Array>,previous?:Blob):Promise<Blob>{

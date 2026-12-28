@@ -1,6 +1,6 @@
 import {tr} from "./i18n.ts";
 import type {Point} from "../core/geometry.ts";
-import {decodeProject} from "../platform/project.ts";
+import {readRecoverableJson} from "../platform/project-archive.ts";
 import {connectBoardHost} from "./mcp-board.ts";
 import {connectObsidian} from "./obsidian-workspace.ts";
 import {bindViewerGestures} from "./viewer-gestures.ts";
@@ -74,7 +74,7 @@ export async function openEmbeddedWorkspace(root:HTMLElement,marker:HTMLElement)
     else if(editing)setEditing(false);
   }):undefined;
   const obsidian=marker.hasAttribute("data-obsidian")?await connectObsidian():undefined;
-  const initial=obsidian?.initial??decodeProject(host?.project??marker.textContent!);
+  const initial=obsidian?.initial??readRecoverableJson(host?.project??marker.textContent!);
   marker.remove();
   html.dataset.boardHost=obsidian?"obsidian":host?"app":"offline";
   function setTitle(title:string){

@@ -1,5 +1,13 @@
 // English UI copy. Chinese source labels are the type-checked message IDs.
 export const english={
+  "恢复副本 · {n} 处异常":"Recovered copy · Issues ({n})",
+  "恢复详情":"Recovery details",
+  "未能创建编辑前的恢复快照，请保留原文件。":"Could not create a recovery snapshot. Keep the original file.",
+  "请保留原文件。检查标记的内容后，将恢复副本另存到新位置。":"Keep the original file. Review the marked content and save the recovered copy to a new location.",
+  "占位对象":"Placeholder",
+  "当前无法定位此对象。":"Cannot locate this object right now.",
+  "图片无法显示，已保留原始文件。":"Image unavailable. The original bytes are preserved.",
+  "原件无法读取，已打开独立副本。":"The original could not be read. Opened a separate copy.",
   "历史版本":"Version history",
   "若文件受损，可从「文件 → 历史版本」选择本机副本，用保存时的密码打开。":"If the file is damaged, choose a local copy in File → Version history and use its original password.",
   "含最近 3 版，可能保留已删除的文字和附件":"Up to 3 versions, possibly including deleted text and attachments",

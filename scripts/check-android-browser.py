@@ -1099,6 +1099,21 @@ def check_documents(context, width):
         page.wait_for_function("""async()=> (await mgCanvasTools.callTool("canvas_read",{})).structuredContent
             .objects.some(o=>o.id==="damagedLocal")""")
         expect(status).not_to_contain_text("原文件已连接")
+    # A semantically damaged board is still displayable. The read grant must
+    # never be promoted to a write grant when a repaired copy is adopted.
+    page.evaluate("""()=>{
+        source.writable=true;source.backup=false;source.previous=undefined;
+        source.data=btoa(JSON.stringify({format:"mg-canvas.project",version:3,id:"bad-test",objects:[{id:"badOne",kind:"unknown"}]}));
+        window.untouched=source.data;window.accepted=[];window.released=[];
+        window.incoming=true;window.dispatchEvent(new Event("mgcanvas-document"));
+    }""")
+    expect(page.locator(".rescue-notice>button")).to_be_visible()
+    page.wait_for_function('() => released.includes("incoming")')
+    expect(status).not_to_contain_text("原文件已连接")
+    add_input_node(page, "postRecovery")
+    page.wait_for_timeout(1100)
+    assert page.evaluate("source.data===untouched && !accepted.length && commits===0")
+    assert any(o["id"]=="postRecovery" for o in canvas_tool(page)["objects"])
     assert not errors, errors
 
 

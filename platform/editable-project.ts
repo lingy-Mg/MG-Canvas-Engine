@@ -152,7 +152,9 @@ function expandTopics(item:Row,path:string){
   return {rootId,topics};
 }
 
-function expandObject(item:Row,path:string):BoardObject{
+// Recovery expands rows independently so one malformed row cannot suppress
+// defaults or valid topology in the remaining rows. Validation is still required.
+export function expandObject(item:Row,path:string):BoardObject{
   const row=withDefaults(item,objectDefaults(item));
   switch(row.kind){
     case "mindmap":Object.assign(row,expandTopics(row,path));break;

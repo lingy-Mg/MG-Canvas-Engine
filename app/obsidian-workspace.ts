@@ -1,4 +1,5 @@
 import type {AnnouncementResource,FromBoard,ToBoard,NoteMedia} from "../platform/obsidian/protocol.ts";
+import {rescueReport} from "../platform/obsidian/protocol.ts";
 import {hostShortcut} from "../platform/obsidian/shortcuts.ts";
 import type {WorkspaceMode} from "./workspace-mode.ts";
 import {wikiLinks} from "../platform/obsidian/board-links.ts";
@@ -13,6 +14,7 @@ import {AssetVault} from "../features/image-assets.ts";
 import {mindMapMarkdown} from "../features/mindmap-markdown.ts";
 import {encodeBoardMarkdown} from "../platform/board-markdown.ts";
 import {isProjectArchive,readProjectVersion} from "../platform/project-archive.ts";
+import {readProjectNames,type ProjectPackage} from "../platform/project.ts";
 import {showVersions} from "./version-dialog.ts";
 import {projectDownload,readProjectForOpen} from "./project-transfer.ts";
 
@@ -63,10 +65,12 @@ export async function openObsidianPort(port:MessagePort,embedded=false){
 async function initializeBoard(port:MessagePort,embedded:boolean){
   const send=(packet:FromBoard)=>port.postMessage(packet,packet.type==="snapshot"||packet.type==="restore-copy"?[packet.data]:[]);
   const fail=(error:unknown,id?:number)=>send({type:"error",message:error instanceof Error?error.message:String(error),id});
-  const {data,dark,theme,preview,title,mode,preferences}=await new Promise<Load>(resolve=>{
-    port.onmessage=({data}:MessageEvent<ToBoard>)=>{if(data.type==="load")resolve(data);};
+  const {data,dark,theme,preview,title,mode,preferences,rescueIssues:report}=await new Promise<Load>(resolve=>{
+    port.onmessage=({data}:MessageEvent<ToBoard>)=>{if(data?.type==="load")resolve(data);};
     send({type:"ready"});
   });
+  if(Object.prototype.toString.call(data)!=="[object ArrayBuffer]"||typeof preview!=="boolean"||typeof dark!=="boolean")
+    throw new Error("画板加载数据无效。");
   // Loading a large archive in a worker can outlast a rename or a theme change.
   const pending={dark,theme,title};
   const receive=embedded&&!preview?installBoardPreferences(preferences,send):undefined;
@@ -86,8 +90,12 @@ async function initializeBoard(port:MessagePort,embedded:boolean){
     if(data.type==="rename")pending.title=data.title;
   };
   const bytes=new Uint8Array(data),archive=isProjectArchive(bytes);
-  const initial=await readProjectForOpen(bytes,new AbortController().signal);
-  const recovered=initial.recoveredVersion!==undefined;
+  // Only a repair made while decoding these bytes protects the current target.
+  // A report sent by the host belongs to an already verified, editable copy.
+  const {rescueIssues,...decoded}=await readProjectForOpen(bytes,new AbortController().signal,undefined,true);
+  const recovered=rescueIssues!==undefined||decoded.recoveredVersion!==undefined;
+  const display=!preview&&!recovered?rescueReport(report):undefined;
+  const initial=display?{...decoded,rescueIssues:display}:decoded;
   let baseline=new Blob([data]);
   send({type:"rendering"});
   const encoding=archive?"archive":initial.encoding??"legacy";
@@ -115,11 +123,12 @@ async function initializeBoard(port:MessagePort,embedded:boolean){
       if(pending.title)actions.rename(pending.title);
       let history=editor.history.revision,revision=history;
       let pendingWrite:{revision:number;blob:Blob}|undefined;
-      const restore=async(source:Blob,index:number,automatic=false)=>{
-        const project=await readProjectVersion(source,index,signal);
-        const blob=await projectDownload(project.document,new AssetVault(project.assets),project,"archive",signal);
+      const restore=async(project:ProjectPackage,automatic=false)=>{
+        // Encode only the validated result. The source may be malformed JSON
+        // with no ZIP manifest, and must not become the new archive's parent.
+        const blob=await projectDownload(project.document,new AssetVault(project.assets),readProjectNames(project),"archive",signal);
         const data=await blob.arrayBuffer();
-        if(!signal.aborted)send({type:"restore-copy",data,automatic});
+        if(!signal.aborted)send({type:"restore-copy",data,automatic,...(automatic&&rescueIssues&&{rescueIssues})});
       };
       // The host tracks saves as well as edits. Timer checkpoints do not add undo frames.
       timerChanged=()=>{
@@ -155,15 +164,14 @@ async function initializeBoard(port:MessagePort,embedded:boolean){
           if(msg.type==="theme"){actions.theme(msg.dark,msg.theme);return;}
           if(msg.type==="preference"){preference(msg);return;}
           if(msg.type==="rename"){actions.rename(msg.title);return;}
-          if(preview)return;
+          if(preview||recovered)return;
           if(msg.type==="history"){
             if(document.querySelector("dialog[open]"))return;
             const source=baseline;
             const item=await showVersions(source,undefined,signal);
-            if(item&&"index" in item)await restore(source,item.index);
+            if(item&&"index" in item)await restore(await readProjectVersion(source,item.index,signal));
             return;
           }
-          if(recovered)return;
           switch(msg.type){
             case "saved":
               if(msg.archive){baseline=msg.archive;pendingWrite=undefined;}
@@ -207,9 +215,9 @@ async function initializeBoard(port:MessagePort,embedded:boolean){
       };
       send({type:"loaded",...(recovered&&{recovered:true})});
       if(!preview&&recovered){
-        const workspace=document.getElementById("workspace");
+        const workspace=globalThis.document?.getElementById("workspace");
         if(workspace)workspace.inert=true;
-        void restore(baseline,initial.recoveredVersion!,true).catch(error=>fail(error));
+        void restore(initial,true).catch(error=>{if(!signal.aborted)fail(error);});
       }
     },
   };

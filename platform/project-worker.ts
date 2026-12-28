@@ -5,7 +5,7 @@ import {AssetVault} from "../features/image-assets.ts";
 import {indexedWorkspace,type WorkspaceHead} from "./workspace-store.ts";
 import {encodeValidatedProject} from "./project.ts";
 import type {ProjectEncoding,ProjectNames,ProjectPackage} from "./project.ts";
-import {readStartupArchive,readValidatedProjectInput,writeProjectArchive,writeProjectManifest} from "./project-archive.ts";
+import {readRecoverableProjectInput,readStartupArchive,readValidatedProjectInput,writeProjectArchive,writeProjectManifest} from "./project-archive.ts";
 import type {ProjectInput} from "./project-archive.ts";
 
 type DocumentHeader=Omit<BoardDocument,"objects">;
@@ -15,7 +15,7 @@ type WriteSnapshot={assets:ReadonlyMap<Id,Uint8Array>;names:ProjectNames;encodin
 export type ProjectWork=
   | {kind:"checkpoint";entry:string;base:string;head:WorkspaceHead;header:Omit<DocumentHeader,"order">}
   | {kind:"rows";items:readonly BoardObject[]}
-  | {kind:"read";encoded:ProjectInput;prefixSize?:number;originalsChecked?:boolean}
+  | {kind:"read";encoded:ProjectInput;prefixSize?:number;originalsChecked?:boolean;rescue?:boolean}
   | {kind:"prefix";offset:number;data:Blob|ArrayBuffer}
   | ({kind:"write";doc:ValidatedDocument}&WriteSnapshot)
   | ({kind:"write-start";header:DocumentHeader}&WriteSnapshot)
@@ -26,7 +26,7 @@ export type ProjectReply=
   | {kind:"manifest";header:DocumentHeader;ordered:boolean;view?:ProjectNames["view"]}
   | {kind:"prefix";offset:number}
   | {kind:"objects";entries:ObjectBatch}
-  | {kind:"read-end";assets:AssetPayload[];names:ProjectNames;encoding?:ProjectPackage["encoding"];recoveredVersion?:number;historyWarning?:string}
+  | {kind:"read-end";assets:AssetPayload[];names:ProjectNames;encoding?:ProjectPackage["encoding"];recoveredVersion?:number;historyWarning?:string;rescueIssues?:ProjectPackage["rescueIssues"]}
   | {kind:"written";blob:Blob;historyWarning?:string}
   | {kind:"invalid";message:string};
 
@@ -70,10 +70,11 @@ port.onmessage=async ({data})=>{
       case "read":{
         const {encoded,prefixSize}=data;
         const split=prefixSize!==undefined&&encoded instanceof Blob;
-        const {document:doc,assets,encoding,title,fileName,view,recoveredVersion,historyWarning}=split?
-          await readStartupArchive(encoded,prefixSize,requestPrefix,sendManifest,undefined,data.originalsChecked):await readValidatedProjectInput(encoded);
+        const {document:doc,assets,encoding,title,fileName,view,recoveredVersion,historyWarning,rescueIssues}=split?
+          await readStartupArchive(encoded,prefixSize,requestPrefix,sendManifest,undefined,data.originalsChecked,data.rescue):
+          await (data.rescue?readRecoverableProjectInput:readValidatedProjectInput)(encoded);
         if(!split)sendManifest(doc);
-        port.postMessage({kind:"read-end",assets:[...assets],names:{title,fileName,view},encoding,recoveredVersion,historyWarning},
+        port.postMessage({kind:"read-end",assets:[...assets],names:{title,fileName,view},encoding,recoveredVersion,historyWarning,rescueIssues},
           assets.map(item=>item.bytes.buffer));
         break;
       }
